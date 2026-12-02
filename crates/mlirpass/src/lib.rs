@@ -47,8 +47,6 @@ pub use rewrite::*;
 pub use typed::*;
 
 pub use mlirpass_macros::{blocks, ops, pass, patterns};
-#[cfg(feature = "target.spirv")]
-pub use mlirbytecode;
 
 /// The extension traits the lowerings into spirv and emitc call on the rewriters.
 pub mod prelude {

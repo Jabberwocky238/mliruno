@@ -54,8 +54,26 @@ all-dialects = ["dialect.acc", "dialect.affine", "dialect.amdgpu", "dialect.arit
 "dialect.xevm" = ["mlirpass/dialect.xevm"]
 "dialect.glsl" = ["mlirpass/dialect.glsl", "dialect.spirv"]
 "dialect.nir" = ["mlirpass/dialect.nir"]
-# mlirpass's conversions into spirv and emitc.
-all-targets = ["target.emitc", "target.spirv", "target.glsl"]
+# mlirpass's conversions into spirv and emitc; CPU machine code from the llvm dialect (`codegen`).
+all-targets = ["target.emitc", "target.spirv", "target.glsl", "target.x86_64", "target.aarch64", "target.x86", "target.mips32", "target.mips64", "target.riscv32"]
 "target.emitc" = ["mlirpass/target.emitc", "dialect.emitc"]
 "target.spirv" = ["mlirpass/target.spirv", "dialect.spirv"]
 "target.glsl" = ["mlirpass/target.glsl", "dialect.glsl", "target.spirv"]
+# CPU machine code from the llvm dialect: whole functions and a JIT's stencils (`StencilEmit`).
+"target.x86_64" = ["dialect.llvm"]
+"target.aarch64" = ["dialect.llvm"]
+# i686 with SSE2 (cdecl), MIPS32r2 (o32, little-endian), MIPS64r2 (n64, little-endian), RV32I (ilp32):
+# LLVM's fast selector at -O0, every value in a frame slot.
+"target.x86" = ["dialect.llvm"]
+"target.mips32" = ["dialect.llvm"]
+"target.mips64" = ["dialect.llvm"]
+"target.riscv32" = ["dialect.llvm"]
+
+[dev-dependencies]
+# Executable memory for the machine code tests.
+libc = "0.2"
+
+# Each backend's encodings against llvm-mc (`LLVM_MC`), and the code run in process.
+[[test]]
+name = "machine_code"
+required-features = ["target.x86_64", "target.aarch64"]

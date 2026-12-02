@@ -1,8 +1,8 @@
 use std::io::Read;
 use std::process::ExitCode;
 
-use mlirtarget::mlirpass::{Ctx, Interfaces, Invocation};
-use mlirtarget::mlirpass::mlirformat::MlirOpt;
+use mlirpass::{Ctx, Interfaces, Invocation};
+use mlirformat::MlirOpt;
 
 #[cfg(not(target_env = "msvc"))]
 #[global_allocator]

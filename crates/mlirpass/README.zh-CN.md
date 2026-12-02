@@ -6,11 +6,13 @@
 [mlirformat](https://github.com/Jabberwocky238/mlirformat) 之上；mlirformat 负责语法、方言和 MLIR 字节码
 （MLIR 文本 ⇄ IR ⇄ 类型化的 Rust op）。
 
-> **已拆分。** target 及其下降已移到本工作区中位于本 crate 之上的两个 crate：`crates/mlirllvm`（LLVM 类型转换器、
-> `convert-to-llvm`、所有 `*-to-llvm` / nvvm / rocdl / xevm 下降）和 `crates/mlirtarget`（EmitC、SPIR-V、GLSL、
-> x86-64 与 AArch64 机器码、stencil、对应的下降、`gpu-module-to-binary`、`mlirpass` 命令行）。本 crate 保留 IR、
-> 改写、方言转换、pass 管理器、各方言的折叠与规范化，以及方言到方言的 pass；`mlirtarget::passes()` 是三者全部的
-> pass。下文关于 target 的部分描述的是这两个 crate。
+> **已拆分，照上游 llvm-project 的分法。** 本 crate 是 MLIR 的 `Dialect` 和 `Conversion` 这一侧：IR、改写、
+> 方言转换、pass 管理器、各方言的折叠与规范化、方言到方言的 pass，以及到 spirv 和 emitc 的转换（`src/convert`：
+> 上游的 `Conversion/*ToSPIRV`、`*ToEmitC`，连同 SPIR-V 的 target env 和类型转换器）。工作区其余部分：
+> `crates/mlirllvm`（LLVM 类型转换器、所有 `*-to-llvm` / nvvm / rocdl / xevm 下降，以及从 llvm 方言到 CPU 机器码的
+> `src/codegen`，对应 LLVM 的 `CodeGen` 和 `Target/*`）、`crates/mlirbytecode`（双向读写的格式：MLIR bytecode、
+> SPIR-V 二进制、GLSL 源码）、`crates/mlirtarget`（最后单向产出的东西：从 SPIR-V 写出的 GLSL、GPU 机器码和镜像；
+> `mlirpass` 命令行）。`mlirtarget::passes()` 是全部的 pass。下文关于 target 的部分描述的是那些 crate。
 
 六个 target：上游 MLIR `mlir/lib/Target` 的四个，加上从 llvm 方言出 CPU 机器码的两个（见下文「CPU 机器码」）。
 - `llvm`
@@ -62,13 +64,14 @@ MLIR 行为对齐 **MLIR 23.1.5**（llvm-project `llvmorg-23.1.5`）：每个 pa
 ## Features
 
 缺省构建带全部上游方言和上游后端（`all-dialects`、`all-targets`）。使用方只编自己要跑的，例如
-`default-features = false, features = ["std", "dialect.scf", "dialect.arith", "target.llvm"]`。
+`default-features = false, features = ["std", "dialect.scf", "dialect.arith", "target.spirv"]`。
 
 - `dialect.<name>`：一个方言的 op 接口、折叠、规范化模式、它自己的变换，以及它到别的方言的下降
   （`dialects/<name>.rs`、`patterns/<name>/`、`passes/<name>/`）。代码用到别的方言时会打开那个方言。
   不开某个方言的 feature，它的 op 照样能解析和打印（mlirformat 都认识），只是对折叠和模式不透明。
-- `target.<backend>`：一个后端。它的规则和 pass 和别的一样放在 `patterns/` / `passes/`（`arith/to_llvm.rs`
-  需要 `dialect.arith` 和 `target.llvm`）；`src/targets` 放它们共用的东西。
+- `target.<backend>`：到 spirv / emitc 的转换（`src/convert`：`passes/`、`patterns/` 按方言分，如
+  `convert/patterns/arith/to_spirv.rs` 需要 `dialect.arith` 和 `target.spirv`），以及它们共用的东西（`convert/spirv`、
+  `convert/emitc`）。
 - GLSL 源码方言（`dialect.glsl`）不在 `all-dialects` 里；`target.glsl` 会打开它。
 
 每个 feature 的说明、缺省与否、编进来的 pass，见 [README.md 的 feature 表](README.md#features)（由
@@ -202,6 +205,7 @@ impl TensorCanon {
 
 ## CPU 机器码
 
+在 `crates/mlirllvm`（`src/codegen`、`scripts/isel.py`、`tests/machine_code.rs`；下文路径都是那个 crate 的）。
 `target.x86_64` 和 `target.aarch64` 照 LLVM 的做法把 llvm 方言变成机器码，分 `OptLevel` 四档（`O0` .. `O3`，
 `X86_64Emit { level }`、`AArch64Emit { level }`）：
 
@@ -211,7 +215,7 @@ impl TensorCanon {
 - `O0` 照 LLVM 的快速指令选择器，一次一个 op；`O1` 起用 LLVM 的 SelectionDAG 模式：把一个块的 op 看成
   `X86ISelLowering` / `AArch64ISelLowering` 下降后的节点，每个根按匹配表的顺序匹配，单次使用的操作数折叠进去
   （load、地址、立即数、移位寄存器、比较并进分支或 select）；没有模式接的 op 回落到快速选择器。
-- `scripts/isel.py`（和 `isel_dag.py`）从 llvm-project 23.1.5 的 TableGen 生成 `src/targets/{x86_64,aarch64}/isel.gen.rs`：
+- `scripts/isel.py`（和 `isel_dag.py`）从 llvm-project 23.1.5 的 TableGen 生成 `src/codegen/<backend>/isel.gen.rs`：
   快速选择器的模式（`llvm-tblgen -gen-fast-isel`）、带推导类型 / 谓词 / 模式谓词的 SelectionDAG 模式
   （`-gen-dag-isel`），按 x86-64 v1 / Armv8-A 取；以及 `--dump-json` 里这些指令和手写部分用到的指令：操作数、
   绑定操作数、隐式寄存器、编码；寄存器类、C 调用约定（`CallingConv.td`）、被调用者保存寄存器，和
@@ -221,7 +225,7 @@ impl TensorCanon {
   python3 scripts/isel.py --llvm $LLVM          # llvm-tblgen 取 $LLVM/build/bin，或 --tblgen 指定
   ```
 
-- LLVM 手写的部分在 `src/targets/{x86_64,aarch64}/`：下降和复杂模式（`selectAddr`、`SelectAddrModeIndexed`、
+- LLVM 手写的部分在 `src/codegen/{x86_64,aarch64}/`：下降和复杂模式（`selectAddr`、`SelectAddrModeIndexed`、
   移位寄存器、加减和逻辑立即数）在 `dag.rs`，读写内存、调用、除法等 `X86FastISel.cpp` / `AArch64FastISel.cpp`
   的内容在 `mod.rs`；编码照 LLVM（`X86MCCodeEmitter` 的传统编码路径、AArch64 的 `Inst` 位和操作数编码函数），
   由表驱动。`machine/select.rs` 是两个目标共用的匹配。
@@ -233,7 +237,7 @@ impl TensorCanon {
   ```sh
   CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
   CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER="qemu-aarch64-static -L /usr/aarch64-linux-gnu" \
-  cargo test --target aarch64-unknown-linux-gnu --test machine_code
+  cargo test -p mlirllvm --features all-targets --target aarch64-unknown-linux-gnu --test machine_code
   ```
 
 ## Fixtures

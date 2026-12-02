@@ -6,7 +6,7 @@ has them, their types are scalar, and every node is one the target's lowering bu
 import re
 import sys
 
-# The nodes each target's lowering (`src/targets/<t>/dag.rs`, as `X86ISelLowering` /
+# The nodes each target's lowering (`src/codegen/<t>/dag.rs`, as `X86ISelLowering` /
 # `AArch64ISelLowering` would leave them) builds from the llvm dialect.
 LOWERED = {
     "x86_64": set("""bb add sub mul and or xor shl srl sra ld st imm timm fpimm X86cmp X86setcc X86brcond X86cmov

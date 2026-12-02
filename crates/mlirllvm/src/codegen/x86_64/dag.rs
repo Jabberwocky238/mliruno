@@ -14,8 +14,8 @@ use smallvec::SmallVec;
 use super::encode::{Cc, Mem, X};
 use super::isel::{Class, Complex, Opcode, PATTERNS, Pred, Reg, SubReg, XForm};
 use super::{Lower, Pool};
-use crate::targets::machine::{Base, Cap, Kid, Lowering, Match as M, Pred as Predicate, Selector, View};
-use crate::targets::{DagDst, DagPattern, Mvt, Sd};
+use crate::codegen::machine::{Base, Cap, Kid, Lowering, Match as M, Pred as Predicate, Selector, View};
+use crate::codegen::{DagDst, DagPattern, Mvt, Sd};
 use crate::{BlockId, HoleKind, OpId, ValueId};
 
 type Dst<'t> = DagDst<'t, Opcode, Reg, SubReg, XForm>;

@@ -8,7 +8,8 @@ use std::process::Command;
 use common::Fixtures;
 use mlirpass::mlirformat::{Attribute, Const, Scalar, Type};
 use mlirpass::{Body, Ctx, Emit, Interfaces, Invocation, OpId, ValueId};
-use mlirtarget::{SpirvBinary, SpirvGlsl};
+use mlirpass::SpirvBinary;
+use mlirtarget::SpirvGlsl;
 
 const LAVAPIPE: &str = "/usr/share/vulkan/icd.d/lvp_icd.json";
 
@@ -321,7 +322,7 @@ fn vulkan_integration() {
     let built = Command::new("cc").args(["-O1", "-o"]).arg(&vkrun).arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/vkrun.c")).arg("-lvulkan").status().unwrap();
     assert!(built.success(), "vkrun does not build");
 
-    let (opt, interfaces, passes) = (mlirpass::mlirformat::MlirOpt::upstream(), Interfaces::upstream(), mlirtarget::passes());
+    let (opt, interfaces, passes) = (mlirformat::MlirOpt::upstream(), Interfaces::upstream(), mlirtarget::passes());
     let ctx = Ctx::new(&opt, &interfaces);
     let filter = std::env::var("FILTER").ok();
     let show = std::env::var_os("SHOW").is_some();
@@ -442,7 +443,7 @@ fn cooperative_matrix_on_device() {
   }}
 }}"
     );
-    let (opt, interfaces, passes) = (mlirpass::mlirformat::MlirOpt::upstream(), Interfaces::upstream(), mlirtarget::passes());
+    let (opt, interfaces, passes) = (mlirformat::MlirOpt::upstream(), Interfaces::upstream(), mlirtarget::passes());
     let ctx = Ctx::new(&opt, &interfaces);
     let mut body = Body::parse(ctx, &text).unwrap();
     let inv = Invocation::parse(&passes, &["--pass-pipeline=builtin.module(convert-gpu-to-spirv,spirv.module(spirv-lower-abi-attrs,spirv-update-vce))"]).unwrap();

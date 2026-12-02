@@ -26,12 +26,6 @@ pub mod dialects;
 #[cfg(feature = "target.gpu")]
 pub mod binary;
 
-pub use ::mlirllvm;
-pub use ::mlirpass;
 pub use registry::{add_passes, passes};
 pub use targets::*;
 
-/// The extension traits mlirpass's and mlirllvm's lowerings call on the rewriters.
-pub mod prelude {
-    pub use mlirllvm::prelude::*;
-}

@@ -22,17 +22,13 @@ BEGIN, END = "<!-- features -->", "<!-- /features -->"
 # What a feature is, for those whose name does not say it: by hand.
 WHAT = {
     "std": "the standard library (without it the crate is `no_std` and needs `alloc`), threads (moremath's `ThreadMulti`, the default `Exec`), mlirformat's `std`",
-    "cli": "the `mlirpass` command line: `mlir-opt`'s, for the passes this crate has, with jemalloc as its global allocator (not on MSVC)",
     "all-dialects": "every upstream `dialect.*` below (not the GPU instruction sets)",
-    "all-targets": "`target.llvm`, `target.emitc`, `target.spirv`, `target.glsl`, `target.x86_64` and `target.aarch64`",
-    "target.x86_64": "x86-64 machine code from the llvm dialect, whole functions (`X86_64Emit`, the C convention) and a JIT's stencils (`StencilEmit`); at `O0` .. `O3` (`OptLevel`): LLVM's fast selector at `O0`, its SelectionDAG patterns above, both generated from LLVM's X86 TableGen by `scripts/isel.py`, and every instruction it emits is checked against `llvm-mc`'s disassembler (`tests/machine_code.rs`)",
-    "target.aarch64": "AArch64 machine code from the llvm dialect, whole functions (`AArch64Emit`, AAPCS) and a JIT's stencils (`StencilEmit`); at `O0` .. `O3` (`OptLevel`): LLVM's fast selector at `O0`, its SelectionDAG patterns above, both generated from LLVM's AArch64 TableGen by `scripts/isel.py`, and every instruction it emits is checked against `llvm-mc`'s disassembler (`tests/machine_code.rs`)",
-    "target.glsl": "GLSL (ES 1.00 / 3.00) source read into the `glsl` dialect and written back (`GlslFormat`, `GlslReader` puts a shader in a body), and a `spirv.module` written as GLSL 4.50 for Vulkan (`SpirvGlsl`)",
+    "all-targets": "`target.emitc`, `target.spirv` and `target.glsl`",
+    "target.glsl": "the GLSL source dialect's passes with the conversion into spirv (`GlslFormat` is mlirbytecode's, `GlslReader` and `SpirvGlsl` mlirtarget's)",
     "dialect.nir": "Mesa's NIR ALU opcodes (mlirformat's `nir` dialect, generated from Mesa 25.2.8's `nir_opcodes.py`) and the algebraic rules of Mesa's `nir_opt_algebraic` / `_before_ffma` / `_late` / `_distribute_src_mods`, written by `scripts/nir_algebraic.py` from `nir_opt_algebraic.py` as Mesa's own parser reads it (`NirRules`) (not an upstream dialect)",
     "dialect.glsl": "GLSL (ES 1.00 / 3.00) shaders: the `glsl` dialect is mlirformat's (`glsl.shader`, its globals, loads / stores, constructors, built-in functions, derivatives, texture sampling, `discard`; the rest of a shader is `func` / `arith` / `math` / `vector` / `scf`, aggregates and samplers `!spirv.*` types), GLSL source is read and written with `target.glsl`; the passes lower it: `convert-glsl-to-spirv{client=opengl}` keeps what Mesa's GLSL compiler computes, checked pixel for pixel against the local OpenGL (`tests/gl.rs`) (not an upstream dialect)",
-    "target.llvm": "the type converter, dialect → `llvm` (the CPU dialect `x86` too: `convert-vector-to-llvm=enable-x86`), the llvm folds and memory-slot interfaces",
     "target.emitc": "dialect → `emitc`: the EmitC type converter",
-    "target.spirv": "target env, type converter, dialect → `spirv`, the spirv dialect's own transforms; SPIR-V binaries written and read as `mlir-translate --serialize-spirv` / `--deserialize-spirv` do (`SpirvWriter`, `SpirvReader`, `SpirvBinary` from a body)",
+    "target.spirv": "target env, type converter, dialect → `spirv`, the spirv dialect's own transforms; a body written as a SPIR-V binary (`SpirvBinary`, with mlirbytecode's `SpirvWriter`)",
 }
 
 FEATURE = re.compile(r'feature = "([^"]+)"')
@@ -112,7 +108,7 @@ def table():
         note = ("with " + ", ".join(rest) if rest else "") + ("" if alone or not either else ("; " if rest else "") + f"or with {alts} instead")
         by_feature.setdefault(home, []).append((name, note))
     rows = ["| feature | default | what it is |", "|---|---|---|"]
-    order = ["std", "cli", "all-dialects", "all-targets"]
+    order = ["std", "all-dialects", "all-targets"]
     upstream = sorted(f for f in feats if f.startswith("dialect.") and f in closure(feats, ["all-dialects"]))
     own = sorted(f for f in feats if f.startswith("dialect.") and f not in upstream)
     targets = sorted(f for f in feats if f.startswith("target."))

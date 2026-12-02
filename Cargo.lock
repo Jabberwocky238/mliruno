@@ -194,6 +194,7 @@ dependencies = [
 name = "mlirllvm"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "libm",
  "mlirformat",
  "mlirpass",
@@ -229,7 +230,6 @@ dependencies = [
 name = "mlirtarget"
 version = "0.1.0"
 dependencies = [
- "libc",
  "libm",
  "mlirbytecode",
  "mlirformat",

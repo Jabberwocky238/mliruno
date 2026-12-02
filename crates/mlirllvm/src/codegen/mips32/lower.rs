@@ -18,8 +18,8 @@ use mlirformat::llvm::{FCmpPredicate, ICmpPredicate};
 use super::encode::{A, Asm};
 use super::isa;
 use super::isel::{Class, FAST, ImmPred, Opcode, Reg};
-use crate::targets::machine::{Constant, Frame, Index, MachineCode, MachineReloc, Ops, Pred, RelocKind, SLOT};
-use crate::targets::{Fast, FastEmit, Isd, Kinds, Mvt, OperandKind};
+use crate::codegen::machine::{Constant, Frame, Index, MachineCode, MachineReloc, Ops, Pred, RelocKind, SLOT};
+use crate::codegen::{Fast, FastEmit, Isd, Kinds, Mvt, OperandKind};
 use crate::{BlockId, Body, OpId, ValueId};
 
 const ZERO: u32 = 0;

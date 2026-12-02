@@ -12,8 +12,8 @@ use smallvec::SmallVec;
 use super::encode::A;
 use super::isel::{Class, Complex, Opcode, PATTERNS, Pred, Reg, SubReg, XForm};
 use super::{Lower, Pool};
-use crate::targets::machine::{Cap, Kid, Lowering, Match as M, Pred as Predicate, Selector, View};
-use crate::targets::{DagDst, DagPattern, Mvt, Sd};
+use crate::codegen::machine::{Cap, Kid, Lowering, Match as M, Pred as Predicate, Selector, View};
+use crate::codegen::{DagDst, DagPattern, Mvt, Sd};
 use crate::{BlockId, OpId, ValueId};
 
 type Dst<'t> = DagDst<'t, Opcode, Reg, SubReg, XForm>;
@@ -179,7 +179,7 @@ impl Lowering for AArch64 {
                 let a = s.address(v, root, m);
                 let ok = a.index.is_none() && a.disp % size == 0 && (0..IMM12).contains(&i64::from(a.disp / size));
                 let (base, off) = match (a.base, ok) {
-                    (crate::targets::machine::Base::Val(b), true) => (b, a.disp / size),
+                    (crate::codegen::machine::Base::Val(b), true) => (b, a.disp / size),
                     _ => {
                         let g = s.body.def_op(v);
                         m.folded.retain(|&f| Some(f) != g);
@@ -199,7 +199,7 @@ impl Lowering for AArch64 {
                 };
                 let a = s.address(v, root, m);
                 match (a.base, a.index, a.disp) {
-                    (crate::targets::machine::Base::Val(b), Some((i, scale)), 0) if scale == size || scale == 1 => {
+                    (crate::codegen::machine::Base::Val(b), Some((i, scale)), 0) if scale == size || scale == 1 => {
                         m.set(names[0], Cap::Val(b));
                         m.set(names[1], Cap::Val(i));
                         // `ro_Xextend`: {sign, shift}; an X index is `lsl`, shifted by the size.

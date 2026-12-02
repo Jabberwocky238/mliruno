@@ -2,7 +2,7 @@
 
 #![allow(non_camel_case_types, dead_code)]
 
-use crate::targets::{DagDst, DagPattern, DagSrc, Fast, FastEmit, Isd, Kinds, MachineOperand, Mvt, OperandKind};
+use crate::codegen::{DagDst, DagPattern, DagSrc, Fast, FastEmit, Isd, Kinds, MachineOperand, Mvt, OperandKind};
 
 /// Every instruction the selector emits, by its X86 name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

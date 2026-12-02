@@ -19,7 +19,7 @@ use mlirformat::Error;
 use mlirformat::llvm::{FCmpPredicate, ICmpPredicate};
 
 use super::machine::{Constant, Frame, Index, MachineCode, MachineReloc, Ops, Pred, RelocKind, SLOT};
-use crate::targets::{Fast, FastEmit, Isd, Kinds, Mvt, OperandKind};
+use crate::codegen::{Fast, FastEmit, Isd, Kinds, Mvt, OperandKind};
 use crate::{BlockId, Body, Emit, OpId, ValueId};
 use encode::{Asm, Cc, Mem, X};
 use isel::{Class, FAST, ImmPred, Opcode, Reg};

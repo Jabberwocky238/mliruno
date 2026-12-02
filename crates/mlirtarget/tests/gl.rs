@@ -4,7 +4,8 @@ use std::process::Command;
 
 use mlirpass::mlirformat::MlirOpt;
 use mlirpass::{Body, Ctx, Emit, GlslDialect, GlslStage, Interfaces, PassManager};
-use mlirtarget::{GlslReader, SpirvBinary};
+use mlirpass::SpirvBinary;
+use mlirtarget::GlslReader;
 
 const SIZE: u32 = 64;
 const FLOAT: usize = 4;
@@ -219,7 +220,7 @@ impl Case {
     /// The shaders read and written back as GLSL (`GlslFormat`) must draw what the source drew; where
     /// Mesa reassociates the source, what our SPIR-V draws (glslang's), within the ulps allowed
     fn written(&self, gl: &Gl, res: Option<&Path>, reference: &[u8], ours: &[u8]) -> Result<(), String> {
-        use mlirtarget::GlslFormat;
+        use mlirbytecode::GlslFormat;
         let name = &self.name;
         let mut paths = Vec::new();
         for (src, stage, ext) in [(&self.vert, GlslStage::Vertex, "vert"), (&self.frag, GlslStage::Fragment, "frag")] {

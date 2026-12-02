@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use mlirformat::spirv_types::SpirvType;
 use mlirformat::{Attribute, Dim, FloatKind, ShapedKind, Type};
 
-use super::{Arg, Avail, EnumSpec, OpSpec};
+use mlirbytecode::{Arg, Avail, EnumSpec, OpSpec};
 use crate::{Body, OpId};
 
 pub type Needs = Vec<Vec<String>>;

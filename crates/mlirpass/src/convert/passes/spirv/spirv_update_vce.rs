@@ -2,7 +2,8 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use mlirformat::{Attribute, Error, Type};
-use crate::{EnumSpec, Needs, OpSpec, TargetEnv};
+use crate::{Needs, TargetEnv};
+use mlirbytecode::{EnumSpec, OpSpec};
 use crate::{Body, OpId};
 
 #[crate::pass("spirv-update-vce", on = "spirv.module")]

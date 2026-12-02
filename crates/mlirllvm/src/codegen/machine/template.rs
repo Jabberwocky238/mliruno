@@ -255,11 +255,11 @@ pub struct Constant;
 
 impl Constant {
     /// The value's bits as a `t` (an integer masked to its width, a float's IEEE bits).
-    pub fn bits(body: &Body<'_>, op: OpId, t: crate::targets::Mvt) -> Result<u64, Error> {
+    pub fn bits(body: &Body<'_>, op: OpId, t: crate::codegen::Mvt) -> Result<u64, Error> {
         let value = body[op].get("value").ok_or_else(|| Error("llvm.mlir.constant without a value".into()))?;
         let bits: u64 = match (value, t) {
             (Attribute::Bool(b), _) => u64::from(*b),
-            (Attribute::Float { lit, .. }, crate::targets::Mvt::F32) => match lit.strip_prefix("0x").or_else(|| lit.strip_prefix("0X")) {
+            (Attribute::Float { lit, .. }, crate::codegen::Mvt::F32) => match lit.strip_prefix("0x").or_else(|| lit.strip_prefix("0X")) {
                 Some(h) => u64::from_str_radix(h, 16).map_err(|_| Error(format!("bad float {lit}")))?,
                 None => u64::from(lit.parse::<f32>().map_err(|_| Error(format!("bad float {lit}")))?.to_bits()),
             },
@@ -301,7 +301,7 @@ impl Allocas {
                     .first()
                     .and_then(|&n| body.def_op(n))
                     .filter(|&d| body[d].name == "llvm.mlir.constant")
-                    .map(|d| Constant::bits(body, d, crate::targets::Mvt::I64))
+                    .map(|d| Constant::bits(body, d, crate::codegen::Mvt::I64))
                     .transpose()?
                     .ok_or_else(|| Error("llvm.alloca of a count not constant".into()))?;
                 let dl = crate::DataLayout::closest(body, op);

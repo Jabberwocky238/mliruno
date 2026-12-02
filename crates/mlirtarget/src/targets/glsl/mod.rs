@@ -4,7 +4,7 @@
 
 mod spirv;
 
-pub use mlirbytecode::GlslFormat;
+use mlirbytecode::GlslFormat;
 pub use spirv::SpirvGlsl;
 
 use alloc::string::String;

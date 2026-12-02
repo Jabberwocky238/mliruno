@@ -41,7 +41,7 @@ impl Mips32Emit {
 /// The instructions and convention `lower.rs` uses, MIPS32's.
 mod isa {
     use super::isel::{Class, Opcode};
-    use crate::targets::Mvt;
+    use crate::codegen::Mvt;
 
     pub const NAME: &str = "mips32";
     pub const PTR: Mvt = Mvt::I32;

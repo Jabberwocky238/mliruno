@@ -6,13 +6,16 @@ MLIR passes in Rust: mutable IR, pattern rewriting, dialect conversion, the pass
 upstream lowerings and transforms — on top of [mlirformat](https://github.com/Jabberwocky238/mlirformat),
 which owns the syntax, the dialects and MLIR bytecode (MLIR text ⇄ IR ⇄ typed Rust ops).
 
-> **Moved.** The targets and the lowerings into them now live in the crates above this one, in
-> this workspace: `crates/mlirllvm` (the LLVM type converter, `convert-to-llvm`, every `*-to-llvm` /
-> nvvm / rocdl / xevm lowering) and `crates/mlirtarget` (EmitC, SPIR-V, GLSL, x86-64 and AArch64
-> machine code, stencils, their lowerings, `gpu-module-to-binary`, the `mlirpass` command line). This
-> crate keeps the IR, rewriting, conversion, the pass manager, the dialects' folds and canonicalizations
-> and the dialect-to-dialect passes; `mlirtarget::passes()` is every pass of the three. The sections
-> below on targets describe those crates.
+> **Split, as upstream llvm-project is.** This crate is MLIR's `Dialect` and `Conversion` side: the
+> IR, rewriting, conversion, the pass manager, the dialects' folds and canonicalizations, the
+> dialect-to-dialect passes and the conversions into spirv and emitc (`src/convert`: upstream
+> `Conversion/*ToSPIRV`, `*ToEmitC`, with SPIR-V's target env and type converter). The rest of this
+> workspace: `crates/mlirllvm` (the LLVM type converter, every `*-to-llvm` / nvvm / rocdl / xevm
+> lowering, and from the llvm dialect CPU machine code, `src/codegen`: LLVM's `CodeGen` and
+> `Target/*`), `crates/mlirbytecode` (formats read and written both ways: MLIR bytecode, SPIR-V
+> binaries, GLSL source) and `crates/mlirtarget` (what is emitted one way at the end: GLSL from
+> SPIR-V, GPU machine code and images; the `mlirpass` command line). `mlirtarget::passes()` is every
+> pass. The sections below on targets describe those crates.
 
 Six targets: the four of upstream MLIR's `mlir/lib/Target` — `llvm`, `emitc`, `spirv` (SPIR-V binaries
 written and read as `mlir-translate` does) and `glsl` (GLSL source read and written) — and CPU machine
@@ -56,15 +59,16 @@ own target env (`tests/support/vkinfo.c`) is checked against the host's product 
 
 The default build has every upstream dialect and every backend (`all-dialects`,
 `all-targets`); a user builds only what it runs (`default-features = false, features = ["std",
-"dialect.scf", "dialect.arith", "target.llvm"]`):
+"dialect.scf", "dialect.arith", "target.spirv"]`):
 
 - `dialect.<name>`: one dialect's op interfaces, folds, canonicalization patterns, its own
   transforms and its lowerings to other dialects (`dialects/<name>.rs`, `patterns/<name>/`,
   `passes/<name>/`). A dialect whose code uses another's turns that one on. Without a dialect's
   feature its ops still parse and print (mlirformat knows them all); they are just opaque to folds
   and patterns.
-- `target.<backend>`: a backend. Its rules and passes sit in `patterns/` / `passes/` like any other
-  (`arith/to_llvm.rs` needs `dialect.arith` and `target.llvm`); `src/targets` keeps what they share.
+- `target.<backend>`: the conversions into spirv / emitc (`src/convert`: `passes/`, `patterns/` by
+  dialect, as `convert/patterns/arith/to_spirv.rs` needs `dialect.arith` and `target.spirv`) and what
+  they share (`convert/spirv`, `convert/emitc`).
 - The GLSL source dialect (`dialect.glsl`) is not in `all-dialects`; `target.glsl` turns it on.
 
 A pass is listed under the feature that compiles it in, with the others it needs too
@@ -74,28 +78,27 @@ A pass is listed under the feature that compiles it in, with the others it needs
 | feature | default | what it is |
 |---|---|---|
 | `std` | yes | the standard library (without it the crate is `no_std` and needs `alloc`), threads (moremath's `ThreadMulti`, the default `Exec`), mlirformat's `std` |
-| `cli` | yes | the `mlirpass` command line: `mlir-opt`'s, for the passes this crate has, with jemalloc as its global allocator (not on MSVC); turns on `std` |
 | `all-dialects` | yes | every upstream `dialect.*` below (not the GPU instruction sets) |
-| `all-targets` | yes | `target.llvm`, `target.emitc`, `target.spirv`, `target.glsl`, `target.x86_64` and `target.aarch64` |
+| `all-targets` | no | `target.emitc`, `target.spirv` and `target.glsl` |
 | `dialect.acc` | yes | `acc`: its op interfaces, folds and patterns |
 | `dialect.affine` | yes | `affine`: its op interfaces, folds and patterns; turns on `dialect.arith`; passes: `convert-affine-for-to-gpu`, `lower-affine` |
-| `dialect.amdgpu` | yes | `amdgpu`: its op interfaces, folds and patterns; turns on `dialect.memref`; passes: `convert-amdgpu-to-rocdl` (with `target.llvm`), `convert-arith-to-amdgpu` (with `dialect.vector`, one of `target.emitc` / `target.llvm` / `target.spirv`) |
-| `dialect.arith` | yes | `arith`: its op interfaces, folds and patterns; passes: `convert-arith-to-emitc` (with `target.emitc`), `convert-arith-to-llvm` (with `target.llvm`), `convert-arith-to-spirv` (with `target.spirv`) |
+| `dialect.amdgpu` | yes | `amdgpu`: its op interfaces, folds and patterns; turns on `dialect.memref`; passes: `convert-arith-to-amdgpu` (with `dialect.vector`) |
+| `dialect.arith` | yes | `arith`: its op interfaces, folds and patterns; passes: `convert-arith-to-emitc` (with `target.emitc`), `convert-arith-to-spirv` (with `target.spirv`) |
 | `dialect.bufferization` | yes | `bufferization`: its op interfaces, folds and patterns; turns on `dialect.memref`; passes: `buffer-results-to-out-params`, `convert-bufferization-to-memref`, `drop-equivalent-buffer-results`, `one-shot-bufferize`, `promote-buffers-to-stack` |
-| `dialect.cf` | yes | `cf`: its op interfaces, folds and patterns; passes: `convert-cf-to-llvm` (with `target.llvm`), `convert-cf-to-spirv` (with `target.spirv`), `lift-cf-to-scf` (with `dialect.scf`, `dialect.func`) |
-| `dialect.complex` | yes | `complex`: its op interfaces, folds and patterns; turns on `dialect.arith`; passes: `convert-complex-to-libm`, `convert-complex-to-llvm` (with `target.llvm`), `convert-complex-to-rocdl-library-calls` (with `dialect.func`), `convert-complex-to-spirv` (with `target.spirv`), `convert-complex-to-standard` |
+| `dialect.cf` | yes | `cf`: its op interfaces, folds and patterns; passes: `convert-cf-to-spirv` (with `target.spirv`), `lift-cf-to-scf` (with `dialect.scf`, `dialect.func`) |
+| `dialect.complex` | yes | `complex`: its op interfaces, folds and patterns; turns on `dialect.arith`; passes: `convert-complex-to-libm`, `convert-complex-to-rocdl-library-calls` (with `dialect.func`), `convert-complex-to-spirv` (with `target.spirv`), `convert-complex-to-standard` |
 | `dialect.emitc` | yes | `emitc`: its op interfaces, folds and patterns |
-| `dialect.func` | yes | `func`: its op interfaces, folds and patterns; passes: `convert-func-to-emitc` (with `target.emitc`), `convert-func-to-llvm` (with `target.llvm`), `convert-func-to-spirv` (with `target.spirv`) |
-| `dialect.gpu` | yes | `gpu`: its op interfaces, folds and patterns; turns on `dialect.arith`, `dialect.memref`; passes: `convert-gpu-to-llvm-spv` (with `target.llvm`), `convert-gpu-to-nvvm` (with `target.llvm`, `dialect.nvvm`), `convert-gpu-to-rocdl` (with `target.llvm`, `dialect.amdgpu`, `dialect.math`), `convert-gpu-to-spirv` (with `target.spirv`, `dialect.func`, `dialect.scf`, `dialect.vector`), `gpu-kernel-outlining`, `gpu-launch-sink-index-computations`, `gpu-module-to-binary`, `xevm-attach-target` |
-| `dialect.index` | yes | `index`: its op interfaces, folds and patterns; turns on `dialect.arith`; passes: `convert-index-to-llvm` (with `target.llvm`), `convert-index-to-spirv` (with `target.spirv`) |
+| `dialect.func` | yes | `func`: its op interfaces, folds and patterns; passes: `convert-func-to-emitc` (with `target.emitc`), `convert-func-to-spirv` (with `target.spirv`) |
+| `dialect.gpu` | yes | `gpu`: its op interfaces, folds and patterns; turns on `dialect.arith`, `dialect.memref`; passes: `convert-gpu-to-spirv` (with `target.spirv`, `dialect.func`, `dialect.scf`, `dialect.vector`), `gpu-kernel-outlining`, `gpu-launch-sink-index-computations`, `gpu-module-to-binary`, `xevm-attach-target` |
+| `dialect.index` | yes | `index`: its op interfaces, folds and patterns; turns on `dialect.arith`; passes: `convert-index-to-spirv` (with `target.spirv`) |
 | `dialect.linalg` | yes | `linalg`: its op interfaces, folds and patterns; turns on `dialect.arith`, `dialect.affine`, `dialect.memref`, `dialect.tensor`; passes: `convert-elementwise-to-linalg`, `convert-linalg-to-affine-loops`, `convert-linalg-to-loops`, `convert-linalg-to-parallel-loops`, `convert-tensor-to-linalg`, `convert-tensor-to-spirv` (with `target.spirv`, `dialect.func`), `linalg-fold-unit-extent-dims` |
 | `dialect.llvm` | yes | `llvm`: its op interfaces, folds and patterns |
-| `dialect.math` | yes | `math`: its op interfaces, folds and patterns; turns on `dialect.arith`, `dialect.vector`; passes: `convert-math-to-emitc` (with `target.emitc`), `convert-math-to-funcs`, `convert-math-to-libm`, `convert-math-to-llvm` (with `target.llvm`), `convert-math-to-rocdl` (with `target.llvm`), `convert-math-to-spirv` (with `target.spirv`), `convert-math-to-xevm` (with `target.llvm`) |
-| `dialect.memref` | yes | `memref`: its op interfaces, folds and patterns; turns on `dialect.arith`, `dialect.affine`; passes: `convert-memref-to-emitc` (with `target.emitc`), `convert-memref-to-spirv` (with `target.spirv`), `expand-strided-metadata`, `finalize-memref-to-llvm` (with `target.llvm`), `fold-memref-alias-ops`, `map-memref-spirv-storage-class` (with `target.spirv`), `resolve-ranked-shaped-type-result-dims`, `resolve-shaped-type-result-dims` |
+| `dialect.math` | yes | `math`: its op interfaces, folds and patterns; turns on `dialect.arith`, `dialect.vector`; passes: `convert-math-to-emitc` (with `target.emitc`), `convert-math-to-funcs`, `convert-math-to-libm`, `convert-math-to-spirv` (with `target.spirv`) |
+| `dialect.memref` | yes | `memref`: its op interfaces, folds and patterns; turns on `dialect.arith`, `dialect.affine`; passes: `convert-memref-to-emitc` (with `target.emitc`), `convert-memref-to-spirv` (with `target.spirv`), `expand-strided-metadata`, `fold-memref-alias-ops`, `map-memref-spirv-storage-class` (with `target.spirv`), `resolve-ranked-shaped-type-result-dims`, `resolve-shaped-type-result-dims` |
 | `dialect.ml_program` | yes | `ml_program`: its op interfaces, folds and patterns |
 | `dialect.mpi` | yes | `mpi`: its op interfaces, folds and patterns; turns on `dialect.arith` |
-| `dialect.nvgpu` | yes | `nvgpu`: its op interfaces, folds and patterns; turns on `dialect.nvvm`, `dialect.memref`, `dialect.scf`, `dialect.arith`; passes: `convert-nvgpu-to-nvvm` (with `target.llvm`) |
-| `dialect.nvvm` | yes | `nvvm`: its op interfaces, folds and patterns; passes: `convert-nvvm-to-llvm` (with `target.llvm`) |
+| `dialect.nvgpu` | yes | `nvgpu`: its op interfaces, folds and patterns; turns on `dialect.nvvm`, `dialect.memref`, `dialect.scf`, `dialect.arith` |
+| `dialect.nvvm` | yes | `nvvm`: its op interfaces, folds and patterns |
 | `dialect.omp` | yes | `omp`: its op interfaces, folds and patterns |
 | `dialect.ptr` | yes | `ptr`: its op interfaces, folds and patterns |
 | `dialect.quant` | yes | `quant`: its op interfaces, folds and patterns |
@@ -106,19 +109,16 @@ A pass is listed under the feature that compiles it in, with the others it needs
 | `dialect.tensor` | yes | `tensor`: its op interfaces, folds and patterns; turns on `dialect.arith`, `dialect.affine` |
 | `dialect.test` | yes | `test`: its op interfaces, folds and patterns |
 | `dialect.tosa` | yes | `tosa`: its op interfaces, folds and patterns; passes: `tosa-to-arith`, `tosa-to-linalg`, `tosa-to-linalg-named`, `tosa-to-scf`, `tosa-to-tensor` |
-| `dialect.ub` | yes | `ub`: its op interfaces, folds and patterns; passes: `convert-ub-to-llvm` (with `target.llvm`), `convert-ub-to-spirv` (with `target.spirv`) |
-| `dialect.vector` | yes | `vector`: its op interfaces, folds and patterns; turns on `dialect.affine`, `dialect.arith`, `dialect.memref`, `dialect.ub`; passes: `convert-vector-to-llvm` (with `target.llvm`), `convert-vector-to-scf`, `convert-vector-to-spirv` (with `target.spirv`) |
+| `dialect.ub` | yes | `ub`: its op interfaces, folds and patterns; passes: `convert-ub-to-spirv` (with `target.spirv`) |
+| `dialect.vector` | yes | `vector`: its op interfaces, folds and patterns; turns on `dialect.affine`, `dialect.arith`, `dialect.memref`, `dialect.ub`; passes: `convert-vector-to-scf`, `convert-vector-to-spirv` (with `target.spirv`) |
 | `dialect.x86` | yes | `x86`: its op interfaces, folds and patterns; turns on `dialect.memref` |
-| `dialect.xegpu` | yes | `xegpu`: its op interfaces, folds and patterns; turns on `dialect.xevm`, `dialect.vector`, `dialect.memref`, `dialect.arith`, `dialect.index`, `dialect.scf`, `dialect.gpu`; passes: `convert-vector-to-xegpu`, `convert-xegpu-to-xevm` (with `target.llvm`) |
-| `dialect.xevm` | yes | `xevm`: its op interfaces, folds and patterns; passes: `convert-xevm-to-llvm` (with `target.llvm`) |
-| `dialect.glsl` | yes | GLSL (ES 1.00 / 3.00) shaders: the `glsl` dialect is mlirformat's (`glsl.shader`, its globals, loads / stores, constructors, built-in functions, derivatives, texture sampling, `discard`; the rest of a shader is `func` / `arith` / `math` / `vector` / `scf`, aggregates and samplers `!spirv.*` types), GLSL source is read and written with `target.glsl`; the passes lower it: `convert-glsl-to-spirv{client=opengl}` keeps what Mesa's GLSL compiler computes, checked pixel for pixel against the local OpenGL (`tests/gl.rs`) (not an upstream dialect); turns on `target.spirv`; passes: `convert-glsl-to-spirv` (with `dialect.math`, `dialect.scf`, `dialect.func`), `glsl-default-block` (with `dialect.math`, `dialect.scf`, `dialect.func`), `glsl-link` (with `dialect.math`, `dialect.scf`, `dialect.func`) |
+| `dialect.xegpu` | yes | `xegpu`: its op interfaces, folds and patterns; turns on `dialect.xevm`, `dialect.vector`, `dialect.memref`, `dialect.arith`, `dialect.index`, `dialect.scf`, `dialect.gpu`; passes: `convert-vector-to-xegpu` |
+| `dialect.xevm` | yes | `xevm`: its op interfaces, folds and patterns |
+| `dialect.glsl` | no | GLSL (ES 1.00 / 3.00) shaders: the `glsl` dialect is mlirformat's (`glsl.shader`, its globals, loads / stores, constructors, built-in functions, derivatives, texture sampling, `discard`; the rest of a shader is `func` / `arith` / `math` / `vector` / `scf`, aggregates and samplers `!spirv.*` types), GLSL source is read and written with `target.glsl`; the passes lower it: `convert-glsl-to-spirv{client=opengl}` keeps what Mesa's GLSL compiler computes, checked pixel for pixel against the local OpenGL (`tests/gl.rs`) (not an upstream dialect); turns on `dialect.spirv`; passes: `convert-glsl-to-spirv` (with `target.spirv`, `dialect.math`, `dialect.scf`, `dialect.func`), `glsl-default-block` (with `target.spirv`, `dialect.math`, `dialect.scf`, `dialect.func`), `glsl-link` (with `target.spirv`, `dialect.math`, `dialect.scf`, `dialect.func`) |
 | `dialect.nir` | no | Mesa's NIR ALU opcodes (mlirformat's `nir` dialect, generated from Mesa 25.2.8's `nir_opcodes.py`) and the algebraic rules of Mesa's `nir_opt_algebraic` / `_before_ffma` / `_late` / `_distribute_src_mods`, written by `scripts/nir_algebraic.py` from `nir_opt_algebraic.py` as Mesa's own parser reads it (`NirRules`) (not an upstream dialect) |
-| `target.aarch64` | yes | AArch64 machine code from the llvm dialect, whole functions (`AArch64Emit`, AAPCS) and a JIT's stencils (`StencilEmit`); at `O0` .. `O3` (`OptLevel`): LLVM's fast selector at `O0`, its SelectionDAG patterns above, both generated from LLVM's AArch64 TableGen by `scripts/isel.py`, and every instruction it emits is checked against `llvm-mc`'s disassembler (`tests/machine_code.rs`); turns on `dialect.llvm` |
-| `target.emitc` | yes | dialect → `emitc`: the EmitC type converter; turns on `dialect.emitc`; passes: `convert-to-emitc` |
-| `target.glsl` | yes | GLSL (ES 1.00 / 3.00) source read into the `glsl` dialect and written back (`GlslFormat`, `GlslReader` puts a shader in a body), and a `spirv.module` written as GLSL 4.50 for Vulkan (`SpirvGlsl`); turns on `dialect.glsl`, `target.spirv` |
-| `target.llvm` | yes | the type converter, dialect → `llvm` (the CPU dialect `x86` too: `convert-vector-to-llvm=enable-x86`), the llvm folds and memory-slot interfaces; turns on `dialect.llvm`; passes: `convert-to-llvm`, `llvm-request-c-wrappers`, `set-llvm-module-datalayout` |
-| `target.spirv` | yes | target env, type converter, dialect → `spirv`, the spirv dialect's own transforms; SPIR-V binaries written and read as `mlir-translate --serialize-spirv` / `--deserialize-spirv` do (`SpirvWriter`, `SpirvReader`, `SpirvBinary` from a body); turns on `dialect.spirv`; passes: `convert-spirv-cf-to-cf`, `convert-spirv-entry-points`, `decorate-spirv-composite-type-layout`, `spirv-attach-target`, `spirv-canonicalize-gl`, `spirv-lower-abi-attrs`, `spirv-promote-to-replicated-constants`, `spirv-rewrite-inserts`, `spirv-unify-aliased-resource`, `spirv-update-vce`, `spirv-webgpu-prepare` |
-| `target.x86_64` | yes | x86-64 machine code from the llvm dialect, whole functions (`X86_64Emit`, the C convention) and a JIT's stencils (`StencilEmit`); at `O0` .. `O3` (`OptLevel`): LLVM's fast selector at `O0`, its SelectionDAG patterns above, both generated from LLVM's X86 TableGen by `scripts/isel.py`, and every instruction it emits is checked against `llvm-mc`'s disassembler (`tests/machine_code.rs`); turns on `dialect.llvm` |
+| `target.emitc` | no | dialect → `emitc`: the EmitC type converter; turns on `dialect.emitc`; passes: `convert-to-emitc` |
+| `target.glsl` | no | the GLSL source dialect's passes with the conversion into spirv (`GlslFormat` is mlirbytecode's, `GlslReader` and `SpirvGlsl` mlirtarget's); turns on `dialect.glsl`, `target.spirv` |
+| `target.spirv` | no | target env, type converter, dialect → `spirv`, the spirv dialect's own transforms; a body written as a SPIR-V binary (`SpirvBinary`, with mlirbytecode's `SpirvWriter`); turns on `dialect.spirv`; passes: `convert-spirv-cf-to-cf`, `convert-spirv-entry-points`, `decorate-spirv-composite-type-layout`, `spirv-attach-target`, `spirv-canonicalize-gl`, `spirv-lower-abi-attrs`, `spirv-promote-to-replicated-constants`, `spirv-rewrite-inserts`, `spirv-unify-aliased-resource`, `spirv-update-vce`, `spirv-webgpu-prepare` |
 
 Always compiled in, whatever the features: `canonicalize`, `cse`, `inline`, `loop-invariant-code-motion`, `mem2reg`, `optimize`, `reconcile-unrealized-casts`, `remove-dead-values`, `sccp`, `sroa`, `strip-debuginfo`, `symbol-dce`, `symbol-privatize`.
 <!-- /features -->
@@ -252,7 +252,8 @@ speculatability, branch and region-branch successors, calls), so core names no d
 
 ## CPU machine code
 
-`target.x86_64` and `target.aarch64` turn the llvm dialect into machine code as LLVM does, at a level
+In `crates/mlirllvm` (`src/codegen`, `scripts/isel.py`, `tests/machine_code.rs`; paths below are
+that crate's). `target.x86_64` and `target.aarch64` turn the llvm dialect into machine code as LLVM does, at a level
 of `OptLevel` (`O0` .. `O3`, `X86_64Emit { level }`, `AArch64Emit { level }`):
 
 - `OptLevel::pipeline` lists each level's IR passes in LLVM's order with this crate's passes for
@@ -264,7 +265,7 @@ of `OptLevel` (`O0` .. `O3`, `X86_64Emit { level }`, `AArch64Emit { level }`):
   each root matched in the matcher's order, single-use operands folded in (loads, addresses,
   immediates, shifted registers, a compare into its branch or select); what no pattern takes goes
   to the fast selector.
-- `scripts/isel.py` (and `isel_dag.py`) generates `src/targets/{x86_64,aarch64}/isel.gen.rs` from
+- `scripts/isel.py` (and `isel_dag.py`) generates `src/codegen/<backend>/isel.gen.rs` from
   llvm-project 23.1.5's TableGen: the fast selector's patterns (`llvm-tblgen -gen-fast-isel`), the
   SelectionDAG patterns with their inferred types, predicates and pattern predicates
   (`-gen-dag-isel`), for x86-64 v1 / Armv8-A, and from `--dump-json` the instructions they give and
@@ -276,7 +277,7 @@ of `OptLevel` (`O0` .. `O3`, `X86_64Emit { level }`, `AArch64Emit { level }`):
   python3 scripts/isel.py --llvm $LLVM          # llvm-tblgen from $LLVM/build/bin, or --tblgen
   ```
 
-- What LLVM writes by hand is in `src/targets/{x86_64,aarch64}/`: the lowering and the complex
+- What LLVM writes by hand is in `src/codegen/{x86_64,aarch64}/`: the lowering and the complex
   patterns (`selectAddr`, `SelectAddrModeIndexed`, shifted registers, add/sub and logical
   immediates) in `dag.rs`, memory, calls, divisions and the rest of `X86FastISel.cpp` /
   `AArch64FastISel.cpp` in `mod.rs`; the encoding is LLVM's (`X86MCCodeEmitter`'s legacy path,
@@ -292,7 +293,7 @@ of `OptLevel` (`O0` .. `O3`, `X86_64Emit { level }`, `AArch64Emit { level }`):
   ```sh
   CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
   CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER="qemu-aarch64-static -L /usr/aarch64-linux-gnu" \
-  cargo test --target aarch64-unknown-linux-gnu --test machine_code
+  cargo test -p mlirllvm --features all-targets --target aarch64-unknown-linux-gnu --test machine_code
   ```
 
 ## Fixtures

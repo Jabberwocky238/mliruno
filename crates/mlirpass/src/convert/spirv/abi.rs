@@ -6,7 +6,8 @@ use alloc::vec::Vec;
 use mlirformat::spirv_types::{SpirvMember, SpirvType};
 use mlirformat::{Attribute, Error, FunctionType, ShapedKind, Type};
 
-use super::{EnumSpec, TargetEnv};
+use super::TargetEnv;
+use mlirbytecode::EnumSpec;
 use crate::{Body, OpData, OpId};
 
 pub struct VulkanLayout;

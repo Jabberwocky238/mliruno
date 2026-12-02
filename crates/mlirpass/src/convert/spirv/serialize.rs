@@ -3,7 +3,8 @@ use alloc::vec::Vec;
 
 use mlirformat::{Error, Item, Module};
 
-use crate::{Body, Ctx, Emit, OpId, SpirvReader, SpirvWriter};
+use crate::{Body, Ctx, Emit, OpId};
+use mlirbytecode::{SpirvReader, SpirvWriter};
 
 /// A `spirv.module` as SPIR-V words and back (as `mlir-translate
 /// --serialize-spirv` / `--deserialize-spirv`)

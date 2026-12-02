@@ -43,7 +43,7 @@ impl Mips64Emit {
 /// 64-bit ones.
 mod isa {
     use super::isel::{Class, Opcode};
-    use crate::targets::Mvt;
+    use crate::codegen::Mvt;
 
     pub const NAME: &str = "mips64";
     pub const PTR: Mvt = Mvt::I64;

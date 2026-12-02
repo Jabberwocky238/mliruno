@@ -44,13 +44,13 @@ fn check(triple: &str, codes: Vec<(String, Vec<u8>)>, same: &[(&str, &str)]) {
 #[test]
 #[cfg(feature = "target.x86_64")]
 fn x86_64() {
-    check("x86_64", mlirtarget::X86_64Emit::encodings(), &[]);
+    check("x86_64", mlirllvm::X86_64Emit::encodings(), &[]);
 }
 
 #[test]
 #[cfg(feature = "target.x86")]
 fn x86() {
-    check("i686", mlirtarget::X86Emit::encodings(), &[]);
+    check("i686", mlirllvm::X86Emit::encodings(), &[]);
 }
 
 /// The codegen-only MIPS instructions and the one each is encoded as: a 64-bit register twin
@@ -70,7 +70,7 @@ fn mips_twins(codes: &[(String, Vec<u8>)]) -> Vec<(String, String)> {
 #[test]
 #[cfg(feature = "target.mips32")]
 fn mips32() {
-    let codes = mlirtarget::Mips32Emit::encodings();
+    let codes = mlirllvm::Mips32Emit::encodings();
     let same = mips_twins(&codes);
     check("mipsel -mcpu=mips32r2", codes, &same.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect::<Vec<_>>());
 }
@@ -78,7 +78,7 @@ fn mips32() {
 #[test]
 #[cfg(feature = "target.mips64")]
 fn mips64() {
-    let codes = mlirtarget::Mips64Emit::encodings();
+    let codes = mlirllvm::Mips64Emit::encodings();
     let same = mips_twins(&codes);
     check("mips64el -mcpu=mips64r2", codes, &same.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect::<Vec<_>>());
 }
@@ -86,7 +86,7 @@ fn mips64() {
 #[test]
 #[cfg(feature = "target.riscv32")]
 fn riscv32() {
-    check("riscv32", mlirtarget::Riscv32Emit::encodings(), &[]);
+    check("riscv32", mlirllvm::Riscv32Emit::encodings(), &[]);
 }
 
 /// Machine code in executable memory, with its calls resolved.
@@ -138,9 +138,9 @@ fn compiled(level: mlirpass::OptLevel) -> Vec<(String, Mapped)> {
     level.pipeline().unwrap().run(&mut body, root).unwrap_or_else(|e| panic!("{level:?}: {}", e.0));
     let symbols = [("twice", twice as *const () as usize), ("hypot", hypot as *const () as usize)];
     #[cfg(target_arch = "x86_64")]
-    let codes = mlirtarget::X86_64Emit { level }.emit(&body, body.root).unwrap_or_else(|e| panic!("{level:?}: {}", e.0));
+    let codes = mlirllvm::X86_64Emit { level }.emit(&body, body.root).unwrap_or_else(|e| panic!("{level:?}: {}", e.0));
     #[cfg(all(target_arch = "aarch64", feature = "target.aarch64"))]
-    let codes = mlirtarget::AArch64Emit { level }.emit(&body, body.root).unwrap_or_else(|e| panic!("{level:?}: {}", e.0));
+    let codes = mlirllvm::AArch64Emit { level }.emit(&body, body.root).unwrap_or_else(|e| panic!("{level:?}: {}", e.0));
     codes
         .into_iter()
         .map(|c| {
@@ -225,7 +225,7 @@ fn run_all(level: mlirpass::OptLevel) {
 #[test]
 #[cfg(feature = "target.aarch64")]
 fn aarch64() {
-    check("aarch64", mlirtarget::AArch64Emit::encodings(), &[]);
+    check("aarch64", mlirllvm::AArch64Emit::encodings(), &[]);
 }
 
 /// Assembles `asm` with llvm-mc (`--show-encoding`).
@@ -278,15 +278,15 @@ const SLOT_B: i32 = -208;
 /// `harness(ctx, x) = 2 * b + (jumped)` around the stencil with hole 0 = `k`.
 fn stitched(k: i64) -> Option<Mapped> {
     use mlirpass::{Ctx, Interfaces, PassManager};
-use mlirtarget::{HoleKind, Stencil, Stencils};
+use mlirllvm::{HoleKind, Stencil, Stencils};
     let opt = mlirpass::mlirformat::MlirOpt::upstream();
     let interfaces = Interfaces::upstream();
-    let passes = mlirtarget::passes();
+    let passes = mlirllvm::passes();
     let pipeline = PassManager::parse(&passes, "builtin.module(llvm.func(canonicalize, cse))").unwrap();
     #[cfg(target_arch = "x86_64")]
     let (triple, emit, pre, small, post) = (
         "x86_64",
-        mlirtarget::X86_64Emit { level: mlirpass::OptLevel::O2 },
+        mlirllvm::X86_64Emit { level: mlirpass::OptLevel::O2 },
         "push rbp\nmov rbp, rsp\npush rbx\npush r12\npush r13\npush r14\npush r15\nsub rsp, 256\nmov r15, rdi\nmov qword ptr [rbp - 200], rsi\nmov qword ptr [rbp - 216], 1\n",
         "mov qword ptr [rbp - 216], 0\n",
         "mov rax, qword ptr [rbp - 208]\nadd rax, rax\nadd rax, qword ptr [rbp - 216]\nlea rsp, [rbp - 40]\npop r15\npop r14\npop r13\npop r12\npop rbx\npop rbp\nret\n",
@@ -294,7 +294,7 @@ use mlirtarget::{HoleKind, Stencil, Stencils};
     #[cfg(target_arch = "aarch64")]
     let (triple, emit, pre, small, post) = (
         "aarch64",
-        mlirtarget::AArch64Emit { level: mlirpass::OptLevel::O2 },
+        mlirllvm::AArch64Emit { level: mlirpass::OptLevel::O2 },
         "stp x29, x30, [sp, #-16]!\nmov x29, sp\nsub sp, sp, #256\nstp x19, x20, [sp]\nstp x21, x22, [sp, #16]\nstr x23, [sp, #32]\nmov x23, x0\nstur x1, [x29, #-200]\nmov x9, #1\nstur x9, [x29, #-216]\n",
         "stur xzr, [x29, #-216]\n",
         "ldur x0, [x29, #-208]\nldur x9, [x29, #-216]\nadd x0, x9, x0, lsl #1\nldp x19, x20, [sp]\nldp x21, x22, [sp, #16]\nldr x23, [sp, #32]\nmov sp, x29\nldp x29, x30, [sp], #16\nret\n",
@@ -342,16 +342,16 @@ fn cross() {
     use mlirpass::{Body, Ctx, Emit, Interfaces, OptLevel};
     let opt = mlirpass::mlirformat::MlirOpt::upstream();
     let interfaces = Interfaces::upstream();
-    type Compile = fn(&Body<'_>) -> Result<Vec<mlirtarget::MachineCode>, mlirpass::mlirformat::Error>;
+    type Compile = fn(&Body<'_>) -> Result<Vec<mlirllvm::MachineCode>, mlirpass::mlirformat::Error>;
     let targets: &[(&str, &str, Compile, &[&str])] = &[
         #[cfg(feature = "target.x86")]
-        ("x86", "i686", |b| mlirtarget::X86Emit.emit(b, b.root), &["run32", "run32f"]),
+        ("x86", "i686", |b| mlirllvm::X86Emit.emit(b, b.root), &["run32", "run32f"]),
         #[cfg(feature = "target.mips32")]
-        ("mips32", "mipsel -mcpu=mips32r2", |b| mlirtarget::Mips32Emit.emit(b, b.root), &["run32", "run32f"]),
+        ("mips32", "mipsel -mcpu=mips32r2", |b| mlirllvm::Mips32Emit.emit(b, b.root), &["run32", "run32f"]),
         #[cfg(feature = "target.mips64")]
-        ("mips64", "mips64el -mcpu=mips64r2", |b| mlirtarget::Mips64Emit.emit(b, b.root), &["run", "run32", "run32f"]),
+        ("mips64", "mips64el -mcpu=mips64r2", |b| mlirllvm::Mips64Emit.emit(b, b.root), &["run", "run32", "run32f"]),
         #[cfg(feature = "target.riscv32")]
-        ("riscv32", "riscv32", |b| mlirtarget::Riscv32Emit.emit(b, b.root), &["run32"]),
+        ("riscv32", "riscv32", |b| mlirllvm::Riscv32Emit.emit(b, b.root), &["run32"]),
     ];
     let modules = [("run", include_str!("machine_code/run.mlir")), ("run32", include_str!("machine_code/run32.mlir")), ("run32f", include_str!("machine_code/run32f.mlir"))];
     for (module, src) in modules {

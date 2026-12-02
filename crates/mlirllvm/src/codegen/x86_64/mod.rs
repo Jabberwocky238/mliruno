@@ -20,7 +20,7 @@ use mlirformat::Error;
 use mlirformat::llvm::{FCmpPredicate, ICmpPredicate};
 
 use super::machine::{Allocas, Callee, Constant, Interval, Pred, Template};
-use crate::targets::{Fast, FastEmit, Isd, Kinds, Mvt};
+use crate::codegen::{Fast, FastEmit, Isd, Kinds, Mvt};
 use crate::{Body, BlockId, Emit, Hole, HoleKind, OpId, OptLevel, Stencil, StencilEmit, ValueId};
 use encode::{Asm, Cc, Mem, X};
 use isel::{Class, FAST, ImmPred, Opcode, Reg};

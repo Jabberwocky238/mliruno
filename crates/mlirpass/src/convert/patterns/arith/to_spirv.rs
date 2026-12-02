@@ -4,7 +4,8 @@ use alloc::vec::Vec;
 use crate::patterns;
 use mlirformat::{ApFloat, ApInt, Attribute, Const, FloatKind, Scalar, ShapedKind, Type};
 
-use crate::{ConversionRewriter, OpData, OpId, OpSpec, ValueId};
+use crate::{ConversionRewriter, OpData, OpId, ValueId};
+use mlirbytecode::OpSpec;
 use crate::prelude::*;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
