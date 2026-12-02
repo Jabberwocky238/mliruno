@@ -12,7 +12,7 @@ exclude = ["tests"]
 
 [dependencies]
 mlirformat.workspace = true
-moremath = { version = "0.2.1", default-features = false, features = ["alloc"] }
+moremath = { workspace = true, features = ["alloc"] }
 
 [features]
 default = ["std"]

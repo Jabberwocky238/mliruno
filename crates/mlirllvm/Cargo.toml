@@ -11,7 +11,7 @@ mlirformat.workspace = true
 mlirpass = { workspace = true, features = ["dialect.llvm"] }
 libm = "0.2"
 smallvec = { version = "1.15", default-features = false, features = ["union", "const_generics"] }
-moremath = { version = "0.2.1", default-features = false, features = ["alloc"] }
+moremath = { workspace = true, features = ["alloc"] }
 
 [features]
 default = ["std", "all-dialects"]

@@ -14,7 +14,7 @@ serde = { version = "1", default-features = false, features = ["derive", "alloc"
 thiserror = { version = "2", default-features = false }
 libm = "0.2"
 smallvec = { version = "1.15", default-features = false, features = ["union", "const_generics"] }
-moremath = { version = "0.2.1", default-features = false, features = ["alloc"] }
+moremath = { workspace = true, features = ["alloc"] }
 
 # The command line's global allocator: glibc malloc fragments on the exact-length lists the parser
 # allocates. The library leaves the allocator to the program that links it.

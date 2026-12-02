@@ -18,7 +18,7 @@ thiserror = { version = "2", default-features = false }
 # A list being read: a few inline, then one allocation of the exact length (`Parser::list`).
 smallvec = { version = "1.15", default-features = false, features = ["union", "const_generics"] }
 # `Executor`: `MlirOpt::parse_in` reads a big module's ops on it (`ThreadMulti` with `std`).
-moremath = { version = "0.2.1", default-features = false, features = ["alloc"] }
+moremath = { workspace = true, features = ["alloc"] }
 clap = { version = "4", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
 

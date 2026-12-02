@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/moremath",
+    "crates/moremath/macros",
     "crates/mlirformat",
     "crates/mlirformat/macros",
     "crates/mlirbytecode",
@@ -25,10 +27,12 @@ edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
+# Numbers beyond the standard library and the executors the IR's passes run on.
+moremath = { path = "crates/moremath", version = "0.2.3", default-features = false }
+moremath-macros = { path = "crates/moremath/macros", version = "=0.2.3" }
 mlirformat = { path = "crates/mlirformat", version = "0.9.1", default-features = false }
 mlirformat-macros = { path = "crates/mlirformat/macros", version = "0.9.0" }
 mlirbytecode = { path = "crates/mlirbytecode", version = "0.7.0" }
 mlirpass = { path = "crates/mlirpass", version = "0.15.0", default-features = false }
 mlirpass-macros = { path = "crates/mlirpass/macros", version = "0.5.0" }
 mlirllvm = { path = "crates/mlirllvm", default-features = false }
-mlirtarget = { path = "crates/mlirtarget", default-features = false }
