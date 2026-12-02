@@ -6,7 +6,8 @@
 //! At `Optimism::O0` every value lives in a frame slot (`machine::Frame`); from `O1` an integer
 //! lives in `ebx`, `esi` or `edi` where the allocation (`machine::Homes`) gives it one,
 //! zero-extended from its width; from `O2` a constant is put where it is read and an `icmp` only
-//! its branch reads is that branch (`cmp` and `jcc`). Floats are computed in `xmm` registers
+//! its branch reads is that branch (`cmp` and `jcc`); from `O3` a float no call crosses lives in
+//! `xmm3`..`xmm7` (cdecl keeps no `xmm` register across a call). Floats are computed in `xmm` registers
 //! and returned in `st(0)`, as cdecl has them. Integers wider than 32 bits are not supported.
 
 mod encode;
@@ -123,6 +124,8 @@ const FRAME: Reg = Reg::EBP;
 const SIGN32: i64 = 1 << 31;
 /// The registers values live in from `O1`, which a call keeps.
 const POOL: [Reg; 3] = [Reg::EBX, Reg::ESI, Reg::EDI];
+/// The registers floats live in from `O3` where no call crosses them (the lowering's are `xmm0`..`xmm2`).
+const FPOOL: [Reg; 5] = [Reg::XMM3, Reg::XMM4, Reg::XMM5, Reg::XMM6, Reg::XMM7];
 
 struct Lower<'b, 'a> {
     body: &'b Body<'a>,
@@ -172,7 +175,10 @@ impl<'b, 'a> Lower<'b, 'a> {
         // `eax`, `ecx` and `edx` are the lowering's: no register a call clobbers is free.
         let calls_at = |op| is_call(body, op);
         let fits = |v| Ops::mvt(body, v, PTR).is_ok_and(|t| !t.is_float()) && Self::remat_of(body, optimism, v).is_none();
-        let homes = Homes::of(body, f, optimism, Pools { kept: &POOL, clobbered: &[], calls_at: &calls_at }, fits).map_err(at)?;
+        let mut homes = Homes::of(body, f, optimism, Pools { kept: &POOL, clobbered: &[], calls_at: &calls_at }, fits).map_err(at)?;
+        // The `xmm` homes beside the integer ones: none of them is saved.
+        let floats = |v| optimism.o3() && Ops::mvt(body, v, PTR).is_ok_and(|t| t.is_float());
+        homes.regs.extend(Homes::of(body, f, optimism, Pools { kept: &[], clobbered: &FPOOL, calls_at: &calls_at }, floats).map_err(at)?.regs);
         let fused = if optimism.o2() { fused_compares(body, f) } else { BTreeSet::new() };
         let saved: Vec<(Reg, i32)> = homes.saved.iter().enumerate().map(|(k, &r)| (r, -4 * (k as i32 + 1))).collect();
         let top = (4 * saved.len() as i32 + 7) / 8 * 8;
@@ -217,6 +223,12 @@ impl<'b, 'a> Lower<'b, 'a> {
         let t = self.mvt(v)?;
         let m = self.mem(v, 0)?;
         if class.is_float() {
+            if let Some(h) = self.homes.reg(v) {
+                if h != unit {
+                    self.inst(Opcode::MOVAPSrr, &[X::R(unit), X::R(h)]);
+                }
+                return Ok(unit);
+            }
             let load = if t == Mvt::F64 { Opcode::MOVSDrm } else { Opcode::MOVSSrm };
             self.inst(load, &[X::R(unit), m]);
             return Ok(unit);
@@ -254,9 +266,15 @@ impl<'b, 'a> Lower<'b, 'a> {
         Ok(class.of(unit))
     }
 
-    /// An integer `v` in a register of `class` as `read` gives it: its own register's, or the one
-    /// of `unit` it is read into.
+    /// `v` in a register of `class` as `read` gives it: its own register's, or the one of `unit`
+    /// it is read into.
     fn src(&mut self, v: ValueId, unit: Reg, class: Class, signed: bool) -> Result<Reg, Error> {
+        if class.is_float() {
+            return match self.homes.reg(v) {
+                Some(h) => Ok(h),
+                None => self.read(v, unit, class, signed),
+            };
+        }
         let width = match class {
             Class::GR8 => 8,
             Class::GR16 => 16,
@@ -271,6 +289,14 @@ impl<'b, 'a> Lower<'b, 'a> {
     /// The result `v` from `src` (an integer's bits past its width cleared first).
     fn write(&mut self, v: ValueId, src: Reg) -> Result<(), Error> {
         let t = self.mvt(v)?;
+        if let Some(h) = self.homes.reg(v)
+            && t.is_float()
+        {
+            if h != src {
+                self.inst(Opcode::MOVAPSrr, &[X::R(h), X::R(src)]);
+            }
+            return Ok(());
+        }
         if let Some(h) = self.homes.reg(v) {
             let bits = self.bits(v)?;
             let e = Class::GR32.of(src);
@@ -302,6 +328,11 @@ impl<'b, 'a> Lower<'b, 'a> {
         Ok(())
     }
 
+    /// The `xmm` class of a float type.
+    fn fclass(t: Mvt) -> Class {
+        if t == Mvt::F64 { Class::FR64 } else { Class::FR32 }
+    }
+
     /// The result `v` from the 32-bit `e`, which holds it zero-extended from its width.
     fn put(&mut self, v: ValueId, e: Reg) -> Result<(), Error> {
         match self.homes.reg(v) {
@@ -323,7 +354,12 @@ impl<'b, 'a> Lower<'b, 'a> {
         }
         if let Some(h) = self.homes.reg(v) {
             let m = self.mem(v, 0)?;
-            self.inst(Opcode::MOV32mr, &[m, X::R(h)]);
+            let store = match self.mvt(v)? {
+                Mvt::F64 => Opcode::MOVSDmr,
+                Mvt::F32 => Opcode::MOVSSmr,
+                _ => Opcode::MOV32mr,
+            };
+            self.inst(store, &[m, X::R(h)]);
         }
         Ok(())
     }
@@ -332,7 +368,11 @@ impl<'b, 'a> Lower<'b, 'a> {
     fn reload(&mut self, v: ValueId) -> Result<(), Error> {
         if let Some(h) = self.homes.reg(v) {
             let m = self.mem(v, 0)?;
-            self.load(h, m, self.bits(v)?);
+            match self.mvt(v)? {
+                Mvt::F64 => _ = self.inst(Opcode::MOVSDrm, &[X::R(h), m]),
+                Mvt::F32 => _ = self.inst(Opcode::MOVSSrm, &[X::R(h), m]),
+                _ => self.load(h, m, self.bits(v)?),
+            }
         }
         Ok(())
     }
@@ -429,7 +469,9 @@ impl<'b, 'a> Lower<'b, 'a> {
                 let r = Ops::result(body, op)?;
                 let t = self.mvt(r)?;
                 let bits = Constant::bits(body, op, t)?;
-                if let Some(h) = self.homes.reg(r) {
+                if let Some(h) = self.homes.reg(r)
+                    && !t.is_float()
+                {
                     self.inst(Opcode::MOV32ri, &[X::R(h), X::I(i64::from(bits as u32))]);
                     return self.write(r, h);
                 }
@@ -442,19 +484,19 @@ impl<'b, 'a> Lower<'b, 'a> {
                         self.write(r, Reg::EAX)?;
                     }
                 }
-                Ok(())
+                if t.is_float() { self.reload(r) } else { Ok(()) }
             }
             "llvm.mlir.zero" | "llvm.mlir.undef" | "llvm.mlir.poison" => {
                 let r = Ops::result(body, op)?;
                 self.inst(Opcode::XOR32rr, &[X::R(Reg::EAX), X::R(Reg::EAX), X::R(Reg::EAX)]);
-                if self.homes.reg(r).is_some() {
+                if self.homes.reg(r).is_some() && !self.mvt(r)?.is_float() {
                     return self.write(r, Reg::EAX);
                 }
                 for k in 0..SLOT / 4 {
                     let m = self.mem(r, 4 * k)?;
                     self.inst(Opcode::MOV32mr, &[m, X::R(Reg::EAX)]);
                 }
-                Ok(())
+                self.reload(r)
             }
             "llvm.shl" | "llvm.lshr" | "llvm.ashr" => self.shift(op, name),
             "llvm.sdiv" | "llvm.udiv" | "llvm.srem" | "llvm.urem" => self.divide(op, name),
@@ -470,12 +512,13 @@ impl<'b, 'a> Lower<'b, 'a> {
             "llvm.fneg" => {
                 let (r, a) = (Ops::result(body, op)?, Ops::operand(body, op, 0)?);
                 let high = if self.mvt(a)? == Mvt::F64 { 4 } else { 0 };
+                self.flush(a)?;
                 self.copy(Mem::at(FRAME, self.frame.slot(r)?), Mem::at(FRAME, self.frame.slot(a)?), SLOT);
                 let m = self.mem(r, high)?;
                 self.inst(Opcode::MOV32rm, &[X::R(Reg::EAX), m]);
                 self.inst(Opcode::XOR32ri, &[X::R(Reg::EAX), X::R(Reg::EAX), X::I(SIGN32)]);
                 self.inst(Opcode::MOV32mr, &[m, X::R(Reg::EAX)]);
-                Ok(())
+                self.reload(r)
             }
             "llvm.select" => {
                 let r = Ops::result(body, op)?;
@@ -488,6 +531,9 @@ impl<'b, 'a> Lower<'b, 'a> {
                     self.inst(Opcode::CMOV32rr, &[X::R(Reg::ECX), X::R(Reg::ECX), X::R(t), X::C(Cc::Ne)]);
                     return self.write(r, Reg::ECX);
                 }
+                // A float's words, chosen in its slot (`mov` keeps the flags).
+                self.flush(t)?;
+                self.flush(e)?;
                 for k in 0..SLOT / 4 {
                     let (em, tm, rm) = (self.mem(e, 4 * k)?, self.mem(t, 4 * k)?, self.mem(r, 4 * k)?);
                     self.inst(Opcode::MOV32rm, &[X::R(Reg::ECX), em]);
@@ -495,7 +541,7 @@ impl<'b, 'a> Lower<'b, 'a> {
                     self.inst(Opcode::CMOV32rr, &[X::R(Reg::ECX), X::R(Reg::ECX), X::R(Reg::EDX), X::C(Cc::Ne)]);
                     self.inst(Opcode::MOV32mr, &[rm, X::R(Reg::ECX)]);
                 }
-                Ok(())
+                self.reload(r)
             }
             "llvm.zext" | "llvm.sext" | "llvm.trunc" | "llvm.ptrtoint" | "llvm.inttoptr" => {
                 let r = Ops::result(body, op)?;
@@ -539,7 +585,7 @@ impl<'b, 'a> Lower<'b, 'a> {
                 }
                 let n = if self.mvt(r)?.is_float() { stack_bytes(self.mvt(r)?) } else { self.bytes(r)? };
                 self.copy(Mem::at(FRAME, self.frame.slot(r)?), Mem::at(p, 0), n);
-                Ok(())
+                self.reload(r)
             }
             "llvm.store" => {
                 let v = Ops::operand(body, op, 0)?;
@@ -555,6 +601,7 @@ impl<'b, 'a> Lower<'b, 'a> {
                     return Ok(());
                 }
                 let n = if self.mvt(v)?.is_float() { stack_bytes(self.mvt(v)?) } else { self.bytes(v)? };
+                self.flush(v)?;
                 self.copy(Mem::at(p, 0), Mem::at(FRAME, self.frame.slot(v)?), n);
                 Ok(())
             }
@@ -608,6 +655,10 @@ impl<'b, 'a> Lower<'b, 'a> {
             }
             "llvm.return" => {
                 if let Some(&v) = body[op].operands.first() {
+                    // A float is returned in `st(0)`, loaded from its slot.
+                    if self.mvt(v)?.is_float() {
+                        self.flush(v)?;
+                    }
                     match self.mvt(v)? {
                         Mvt::F32 => {
                             let m = self.mem(v, 0)?;
@@ -680,7 +731,7 @@ impl<'b, 'a> Lower<'b, 'a> {
         let tied = desc.tied.contains(&(1, 0));
         // A 32-bit result straight in its register (`esi` and `edi` have no 8-bit part).
         let dst = match self.homes.reg(r) {
-            Some(h) if class == Class::GR32 && desc.outs == 1 && f.copies.is_empty() => h,
+            Some(h) if (class == Class::GR32 || class.is_float()) && desc.outs == 1 && f.copies.is_empty() => h,
             _ if class.is_float() => FTEMPS[0],
             _ => TEMPS[0],
         };
@@ -704,7 +755,7 @@ impl<'b, 'a> Lower<'b, 'a> {
             }
             let pos = temps.iter().position(|t| t.is_xmm() == c.is_float()).ok_or_else(|| Error("out of temporaries".into()))?;
             let t = temps.remove(pos);
-            ops.push(X::R(if c.is_float() { self.read(v, t, c, signed)? } else { self.src(v, t, c, signed)? }));
+            ops.push(X::R(self.src(v, t, c, signed)?));
         }
         self.inst(opcode, &ops);
         let out = if outs == 1 { class.of(dst) } else { *desc.defs.first().ok_or_else(|| Error(format!("{} has no result", opcode.name())))? };
@@ -855,6 +906,7 @@ impl<'b, 'a> Lower<'b, 'a> {
         for v in args {
             let t = self.mvt(v)?;
             if t.is_float() {
+                self.flush(v)?;
                 self.copy(Mem::at(Reg::ESP, at), Mem::at(FRAME, self.frame.slot(v)?), stack_bytes(t));
             } else {
                 self.read(v, Reg::EAX, Class::GR32, false)?;
@@ -870,10 +922,12 @@ impl<'b, 'a> Lower<'b, 'a> {
                 Mvt::F32 => {
                     let m = self.mem(r, 0)?;
                     self.inst(Opcode::ST_FP32m, &[m]);
+                    self.reload(r)?;
                 }
                 Mvt::F64 => {
                     let m = self.mem(r, 0)?;
                     self.inst(Opcode::ST_FP64m, &[m]);
+                    self.reload(r)?;
                 }
                 _ => self.write(r, Reg::EAX)?,
             }
@@ -886,18 +940,23 @@ impl<'b, 'a> Lower<'b, 'a> {
     fn jump(&mut self, values: &[ValueId], to: BlockId, last: bool) -> Result<(), Error> {
         let moves = Ops::moves(self.body, values, to)?;
         let at = |o: i32| Mem::at(FRAME, o);
-        // A float slot to slot, an integer through `eax`, zero-extended.
+        // A float through `xmm0`, an integer through `eax`, zero-extended.
         for step in self.homes.copies(&self.frame, &moves)? {
             match step {
-                Step::Copy(s, d) if self.mvt(s)?.is_float() => self.copy(at(self.frame.slot(d)?), at(self.frame.slot(s)?), SLOT),
+                Step::Copy(s, d) if self.mvt(s)?.is_float() => {
+                    let x = self.src(s, FTEMPS[0], Self::fclass(self.mvt(s)?), false)?;
+                    self.write(d, x)?;
+                }
                 Step::Copy(s, d) => {
                     let x = self.src(s, Reg::EAX, Class::GR32, false)?;
                     self.put(d, x)?;
                 }
                 Step::Stash(s, k) => {
                     let scratch = at(self.frame.scratch + SLOT * k as i32);
-                    if self.mvt(s)?.is_float() {
-                        self.copy(scratch, at(self.frame.slot(s)?), SLOT);
+                    let t = self.mvt(s)?;
+                    if t.is_float() {
+                        let x = self.src(s, FTEMPS[0], Self::fclass(t), false)?;
+                        self.inst(if t == Mvt::F64 { Opcode::MOVSDmr } else { Opcode::MOVSSmr }, &[X::M(scratch), X::R(x)]);
                     } else {
                         let x = self.src(s, Reg::EAX, Class::GR32, false)?;
                         self.inst(Opcode::MOV32mr, &[X::M(scratch), X::R(x)]);
@@ -905,8 +964,10 @@ impl<'b, 'a> Lower<'b, 'a> {
                 }
                 Step::Unstash(k, d) => {
                     let scratch = at(self.frame.scratch + SLOT * k as i32);
-                    if self.mvt(d)?.is_float() {
-                        self.copy(at(self.frame.slot(d)?), scratch, SLOT);
+                    let t = self.mvt(d)?;
+                    if t.is_float() {
+                        self.inst(if t == Mvt::F64 { Opcode::MOVSDrm } else { Opcode::MOVSSrm }, &[X::R(FTEMPS[0]), X::M(scratch)]);
+                        self.write(d, FTEMPS[0])?;
                     } else {
                         self.inst(Opcode::MOV32rm, &[X::R(Reg::EAX), X::M(scratch)]);
                         self.put(d, Reg::EAX)?;

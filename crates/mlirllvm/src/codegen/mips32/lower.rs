@@ -9,7 +9,9 @@
 //! `read` would give it unsigned: zero-extended from its width, an `i32` of MIPS64 sign-extended
 //! (as n64 and the 32-bit instructions keep it). From `O2` a value no call crosses may also live
 //! in `$v1`, `$t4`..`$t7` or `$t8`, a constant is put where it is read, and an `icmp` only its
-//! branch reads is that branch (`beq`, or `slt` and `bne`). An instruction names registers by the
+//! branch reads is that branch (`beq`, or `slt` and `bne`). From `O3` a float lives in an FPU
+//! register too (`isa::FKEPT`, saved, or where no call crosses it `isa::FCLOBBERED`), synced
+//! with its slot around an op that reads or writes the slot's bytes. An instruction names registers by the
 //! class it takes (`$8` is `T0` or `T0_64`); `inst` puts each register in its operand's class.
 
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -165,8 +167,12 @@ struct Lower<'b, 'a> {
     asm: Asm,
     frame: Frame,
     homes: Homes<u32>,
+    /// The FPU registers floats live in (`O3`), apart from `homes`: a code is the FPU's.
+    fhomes: Homes<u32>,
     /// The saved registers and their offsets from the frame pointer.
     saved: Vec<(u32, i32)>,
+    /// The saved FPU registers (64 bits each) and their offsets.
+    fsaved: Vec<(u32, i32)>,
     optimism: Optimism,
     /// The `icmp`s each lowered as part of the branch after it (`O2`).
     fused: BTreeSet<OpId>,
@@ -195,10 +201,18 @@ pub fn code(body: &Body<'_>, func: OpId, optimism: Optimism) -> Result<MachineCo
     let calls_at = |op| is_call(body, op);
     let homes = Homes::of(body, func, optimism, Pools { kept: &POOL, clobbered: &CLOBBERED, calls_at: &calls_at }, fits).map_err(at)?;
     let fused = if optimism.o2() { fused_compares(body, func) } else { BTreeSet::new() };
+    let floats = |v| optimism.o3() && Ops::mvt(body, v, isa::PTR).is_ok_and(|t| t.is_float());
+    let fhomes = if optimism.o3() {
+        Homes::of(body, func, optimism, Pools { kept: isa::FKEPT, clobbered: isa::FCLOBBERED, calls_at: &calls_at }, floats).map_err(at)?
+    } else {
+        Homes::none()
+    };
     let saved: Vec<(u32, i32)> = homes.saved.iter().enumerate().map(|(k, &r)| (r, -SAVED - isa::WORD * (k as i32 + 1))).collect();
-    let top = SAVED + (isa::WORD * saved.len() as i32 + 7) / 8 * 8;
+    let words = (isa::WORD * saved.len() as i32 + 7) / 8 * 8;
+    let fsaved: Vec<(u32, i32)> = fhomes.saved.iter().enumerate().map(|(k, &r)| (r, -SAVED - words - 8 * (k as i32 + 1))).collect();
+    let top = SAVED + words + 8 * fsaved.len() as i32;
     let frame = Frame::of(body, func, top, bottom, 0).map_err(at)?;
-    let mut lower = Lower { body, asm: Asm::default(), frame, homes, saved, optimism, fused, blocks: BTreeMap::new(), next: None, fixups: Vec::new(), relocs: Vec::new() };
+    let mut lower = Lower { body, asm: Asm::default(), frame, homes, fhomes, saved, fsaved, optimism, fused, blocks: BTreeMap::new(), next: None, fixups: Vec::new(), relocs: Vec::new() };
     lower.function().map_err(at)?;
     Ok(MachineCode { name, bytes: lower.asm.bytes, relocs: lower.relocs })
 }
@@ -426,6 +440,12 @@ impl<'b, 'a> Lower<'b, 'a> {
 
     /// A value in a register into its slot, for an op that reads the slot's bytes.
     fn flush(&mut self, v: ValueId) -> Result<(), Error> {
+        if let Some(h) = self.fhomes.reg(v) {
+            let t = self.mvt(v)?;
+            let m = self.slot(v, 0)?;
+            self.inst(if t == Mvt::F64 { isa::SDC1 } else { Opcode::SWC1 }, &[A::R(freg(t, h)), m]);
+            return Ok(());
+        }
         if self.remat(v).is_some() {
             self.read(v, T[0], false)?;
             let m = self.slot(v, 0)?;
@@ -440,6 +460,12 @@ impl<'b, 'a> Lower<'b, 'a> {
 
     /// A value in a register from its slot, after an op that wrote the slot's bytes.
     fn reload(&mut self, v: ValueId) -> Result<(), Error> {
+        if let Some(h) = self.fhomes.reg(v) {
+            let t = self.mvt(v)?;
+            let m = self.slot(v, 0)?;
+            self.inst(if t == Mvt::F64 { isa::LDC1 } else { Opcode::LWC1 }, &[A::R(freg(t, h)), m]);
+            return Ok(());
+        }
         if let Some(h) = self.homes.reg(v) {
             let m = self.slot(v, 0)?;
             self.inst(Self::load_op(self.bytes(v)?, self.canonical(v)?), &[A::R(g(h)), m]);
@@ -447,15 +473,40 @@ impl<'b, 'a> Lower<'b, 'a> {
         Ok(())
     }
 
+    /// A float `v` into the FPU register `code`.
     fn fread(&mut self, v: ValueId, code: u32) -> Result<(), Error> {
         let t = self.mvt(v)?;
+        if let Some(h) = self.fhomes.reg(v) {
+            self.fmov(t, code, h);
+            return Ok(());
+        }
         let m = self.slot(v, 0)?;
         self.inst(if t == Mvt::F64 { isa::LDC1 } else { Opcode::LWC1 }, &[A::R(freg(t, code)), m]);
         Ok(())
     }
 
+    /// The FPU register a float `v` is read from: its own, or `code` it is read into.
+    fn fsrc(&mut self, v: ValueId, code: u32) -> Result<u32, Error> {
+        match self.fhomes.reg(v) {
+            Some(h) => Ok(h),
+            None => self.fread(v, code).map(|()| code),
+        }
+    }
+
+    /// `mov.fmt` unless `dst` is `src`.
+    fn fmov(&mut self, t: Mvt, dst: u32, src: u32) {
+        if dst != src {
+            self.inst(if t == Mvt::F64 { isa::FMOV_D } else { Opcode::FMOV_S }, &[A::R(freg(t, dst)), A::R(freg(t, src))]);
+        }
+    }
+
+    /// The float result `v` from the FPU register `code`.
     fn fwrite(&mut self, v: ValueId, code: u32) -> Result<(), Error> {
         let t = self.mvt(v)?;
+        if let Some(h) = self.fhomes.reg(v) {
+            self.fmov(t, h, code);
+            return Ok(());
+        }
         let m = self.slot(v, 0)?;
         self.inst(if t == Mvt::F64 { isa::SDC1 } else { Opcode::SWC1 }, &[A::R(freg(t, code)), m]);
         Ok(())
@@ -508,17 +559,26 @@ impl<'b, 'a> Lower<'b, 'a> {
         for (r, at) in self.saved.clone() {
             self.inst(isa::SD, &[A::R(g(r)), A::M(g(FP), at.into())]);
         }
+        for (r, at) in self.fsaved.clone() {
+            self.inst(isa::SDC1, &[A::R(freg(Mvt::F64, r)), A::M(g(FP), at.into())]);
+        }
         let blocks = self.frame.blocks.clone();
         let params: Vec<ValueId> = body[blocks[0]].args.iter().copied().collect();
         let types = params.iter().map(|&v| self.mvt(v)).collect::<Result<Vec<_>, _>>()?;
         for ((&p, &t), loc) in params.iter().zip(&types).zip(assign(&types)) {
             match loc {
-                Loc::Gpr(r) => self.write(p, r)?,
+                Loc::Gpr(r) => {
+                    self.write(p, r)?;
+                    if t.is_float() {
+                        self.reload(p)?;
+                    }
+                }
                 Loc::Pair(r) => {
                     for k in 0..2 {
                         let m = self.slot(p, 4 * k)?;
                         self.inst(isa::SW, &[A::R(g(r + k as u32)), m]);
                     }
+                    self.reload(p)?;
                 }
                 Loc::Fpr(r) => self.fwrite(p, r)?,
                 Loc::Stack(o) => {
@@ -580,7 +640,7 @@ impl<'b, 'a> Lower<'b, 'a> {
                         let m = self.slot(r, 4 * k)?;
                         self.inst(isa::SW, &[A::R(g(T[0])), m]);
                     }
-                    return Ok(());
+                    return self.reload(r);
                 }
                 let v = match t {
                     Mvt::F32 | Mvt::F64 => bits.cast_signed(),
@@ -589,6 +649,10 @@ impl<'b, 'a> Lower<'b, 'a> {
                 let d = self.dst(r);
                 self.li(d, v);
                 // `li` gives the constant sign-extended: an `i32` as MIPS64 holds it.
+                if t.is_float() {
+                    self.write(r, d)?;
+                    return self.reload(r);
+                }
                 if self.bits(r)? >= 32 { self.put(r, d) } else { self.write(r, d) }
             }
             "llvm.mlir.zero" | "llvm.mlir.undef" | "llvm.mlir.poison" => {
@@ -600,7 +664,7 @@ impl<'b, 'a> Lower<'b, 'a> {
                     let m = self.slot(r, isa::WORD * k)?;
                     self.inst(isa::SD, &[A::R(g(ZERO)), m]);
                 }
-                Ok(())
+                self.reload(r)
             }
             "llvm.mul" => {
                 let r = Ops::result(body, op)?;
@@ -650,6 +714,8 @@ impl<'b, 'a> Lower<'b, 'a> {
                     return self.write(r, T[1]);
                 }
                 self.read(c, T[0], false)?;
+                self.flush(t)?;
+                self.flush(e)?;
                 let (rs, ts, es) = (self.frame.slot(r)?, self.frame.slot(t)?, self.frame.slot(e)?);
                 for k in 0..SLOT / isa::WORD {
                     let at = isa::WORD * k;
@@ -661,7 +727,7 @@ impl<'b, 'a> Lower<'b, 'a> {
                     let m = self.near(FP, rs + at);
                     self.inst(isa::SD, &[A::R(g(T[1])), m]);
                 }
-                Ok(())
+                self.reload(r)
             }
             "llvm.zext" | "llvm.sext" | "llvm.trunc" | "llvm.ptrtoint" | "llvm.inttoptr" => {
                 let r = Ops::result(body, op)?;
@@ -688,7 +754,7 @@ impl<'b, 'a> Lower<'b, 'a> {
                 self.read(Ops::operand(body, op, 0)?, T[1], false)?;
                 let (bytes, slot) = (self.bytes(r)?, self.frame.slot(r)?);
                 self.copy(|s, k| s.near(FP, slot + k), |_, k| A::M(g(T[1]), k.into()), bytes);
-                Ok(())
+                self.reload(r)
             }
             "llvm.store" => {
                 let v = Ops::operand(body, op, 0)?;
@@ -699,6 +765,7 @@ impl<'b, 'a> Lower<'b, 'a> {
                     return Ok(());
                 }
                 self.read(Ops::operand(body, op, 1)?, T[1], false)?;
+                self.flush(v)?;
                 let (bytes, slot) = (self.bytes(v)?, self.frame.slot(v)?);
                 self.copy(|_, k| A::M(g(T[1]), k.into()), |s, k| s.near(FP, slot + k), bytes);
                 Ok(())
@@ -780,6 +847,9 @@ impl<'b, 'a> Lower<'b, 'a> {
                 for (r, at) in self.saved.clone() {
                     self.inst(isa::LD, &[A::R(g(r)), A::M(g(FP), at.into())]);
                 }
+                for (r, at) in self.fsaved.clone() {
+                    self.inst(isa::LDC1, &[A::R(freg(Mvt::F64, r)), A::M(g(FP), at.into())]);
+                }
                 self.inst(isa::ADDU, &[A::R(g(SP)), A::R(g(FP)), A::R(g(ZERO))]);
                 self.inst(isa::LD, &[A::R(g(RA)), A::M(g(SP), -w)]);
                 self.inst(isa::LD, &[A::R(g(FP)), A::M(g(SP), -2 * w)]);
@@ -826,7 +896,7 @@ impl<'b, 'a> Lower<'b, 'a> {
         }
         let signed = matches!(node, Isd::Sra | Isd::Sdiv | Isd::SignExtend | Isd::SintToFp);
         let float = Class::FLOAT[class as usize];
-        let d = if float { FT[0] } else { self.dst(r) };
+        let d = if float { self.fhomes.reg(r).unwrap_or(FT[0]) } else { self.dst(r) };
         let mut ops = alloc::vec![A::R(if float { freg(ret, d) } else { g(d) })];
         for (n, &a) in f.args.iter().enumerate() {
             let o = desc.operands[1 + n];
@@ -836,8 +906,8 @@ impl<'b, 'a> Lower<'b, 'a> {
             }
             let v = args[usize::from(a)];
             if o.class.is_some_and(|c| Class::FLOAT[c as usize]) {
-                self.fread(v, FT[1 + n])?;
-                ops.push(A::R(freg(self.mvt(v)?, FT[1 + n])));
+                let x = self.fsrc(v, FT[1 + n])?;
+                ops.push(A::R(freg(self.mvt(v)?, x)));
             } else {
                 let signed = signed || self.canonical(v)?;
                 ops.push(A::R(g(self.src(v, T[1 + n], signed)?)));
@@ -948,11 +1018,10 @@ impl<'b, 'a> Lower<'b, 'a> {
         };
         let (a, b) = (Ops::operand(body, op, 0)?, Ops::operand(body, op, 1)?);
         let t = self.mvt(a)?;
-        self.fread(a, FT[1])?;
-        self.fread(b, FT[2])?;
+        let (x, y) = (self.fsrc(a, FT[1])?, self.fsrc(b, FT[2])?);
         let c = if t == Mvt::F64 { isa::C_D[cond] } else { isa::C_S[cond] };
         let fcc = A::R(Reg::of(isa::FCC, 0));
-        self.inst(c, &[fcc, A::R(freg(t, FT[1])), A::R(freg(t, FT[2]))]);
+        self.inst(c, &[fcc, A::R(freg(t, x)), A::R(freg(t, y))]);
         self.li(T[0], 1);
         let t0 = A::R(g(T[0]));
         self.inst(if negate { isa::MOVT } else { isa::MOVF }, &[t0, A::R(g(ZERO)), fcc, t0]);
@@ -982,9 +1051,9 @@ impl<'b, 'a> Lower<'b, 'a> {
         if !signed && self.bits(r)? >= 8 * isa::WORD as u32 {
             return Err(Error(format!("fptoui to i{} is not supported", self.bits(r)?)));
         }
-        self.fread(a, FT[1])?;
+        let x = self.fsrc(a, FT[1])?;
         let int = freg(if isa::WORD == 8 { Mvt::F64 } else { Mvt::F32 }, FT[0]);
-        self.inst(if from == Mvt::F64 { isa::TRUNC_D } else { isa::TRUNC_S }, &[A::R(int), A::R(freg(from, FT[1]))]);
+        self.inst(if from == Mvt::F64 { isa::TRUNC_D } else { isa::TRUNC_S }, &[A::R(int), A::R(freg(from, x))]);
         self.inst(isa::MFC1, &[A::R(g(T[0])), A::R(int)]);
         self.write(r, T[0])
     }
@@ -1000,6 +1069,7 @@ impl<'b, 'a> Lower<'b, 'a> {
             match loc {
                 Loc::Gpr(r) => self.read(v, r, self.canonical(v)?)?,
                 Loc::Pair(r) => {
+                    self.flush(v)?;
                     for k in 0..2 {
                         let m = self.slot(v, 4 * k)?;
                         self.inst(isa::LW, &[A::R(g(r + k as u32)), m]);
@@ -1042,18 +1112,28 @@ impl<'b, 'a> Lower<'b, 'a> {
     /// instruction) and `to` comes next.
     fn jump(&mut self, values: &[ValueId], to: BlockId, last: bool) -> Result<(), Error> {
         let moves = Ops::moves(self.body, values, to)?;
-        // A float slot to slot, an integer through `$t0` as its register holds it.
-        for step in self.homes.copies(&self.frame, &moves)? {
+        let (fmoves, imoves): (Vec<_>, Vec<_>) = moves.iter().copied().partition(|&(s, _)| self.mvt(s).is_ok_and(|t| t.is_float()));
+        // A float through `$f0` (its slot if `O3` gives it no register), an integer through `$t0`
+        // as its register holds it: the two kinds of homes apart.
+        let mut steps = self.homes.copies(&self.frame, &imoves)?;
+        steps.extend(self.fhomes.copies(&self.frame, &fmoves)?);
+        for step in steps {
             match step {
-                Step::Copy(s, d) if self.mvt(s)?.is_float() => self.move_slot(self.frame.slot(d)?, self.frame.slot(s)?),
+                Step::Copy(s, d) if self.mvt(s)?.is_float() => {
+                    let x = self.fsrc(s, FT[0])?;
+                    self.fwrite(d, x)?;
+                }
                 Step::Copy(s, d) => {
                     let x = self.src(s, T[0], self.canonical(s)?)?;
                     self.put(d, x)?;
                 }
                 Step::Stash(s, k) => {
                     let at = self.frame.scratch + SLOT * k as i32;
-                    if self.mvt(s)?.is_float() {
-                        self.move_slot(at, self.frame.slot(s)?);
+                    let t = self.mvt(s)?;
+                    if t.is_float() {
+                        let x = self.fsrc(s, FT[0])?;
+                        let m = self.near(FP, at);
+                        self.inst(if t == Mvt::F64 { isa::SDC1 } else { Opcode::SWC1 }, &[A::R(freg(t, x)), m]);
                     } else {
                         let x = self.src(s, T[0], self.canonical(s)?)?;
                         let m = self.near(FP, at);
@@ -1062,8 +1142,11 @@ impl<'b, 'a> Lower<'b, 'a> {
                 }
                 Step::Unstash(k, d) => {
                     let at = self.frame.scratch + SLOT * k as i32;
-                    if self.mvt(d)?.is_float() {
-                        self.move_slot(self.frame.slot(d)?, at);
+                    let t = self.mvt(d)?;
+                    if t.is_float() {
+                        let m = self.near(FP, at);
+                        self.inst(if t == Mvt::F64 { isa::LDC1 } else { Opcode::LWC1 }, &[A::R(freg(t, FT[0])), m]);
+                        self.fwrite(d, FT[0])?;
                     } else {
                         let m = self.near(FP, at);
                         self.inst(isa::LD, &[A::R(g(T[0])), m]);

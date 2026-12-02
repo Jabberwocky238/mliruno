@@ -360,7 +360,7 @@ fn cross() {
         let mut body = Body::parse(Ctx::new(&opt, &interfaces), src).unwrap();
         let root = body.root;
         OptLevel::O0.pipeline().unwrap().run(&mut body, root).unwrap();
-        for (&(name, triple, compile, takes), optimism) in targets.iter().flat_map(|t| [(t, Optimism::O0), (t, Optimism::O1), (t, Optimism::O2)]) {
+        for (&(name, triple, compile, takes), optimism) in targets.iter().flat_map(|t| [(t, Optimism::O0), (t, Optimism::O1), (t, Optimism::O2), (t, Optimism::O3)]) {
             let got = compile(&body, optimism);
             if !takes.contains(&module) {
                 // `i64` on a 32-bit target, floats on RV32I.

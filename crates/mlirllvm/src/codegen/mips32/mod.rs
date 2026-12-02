@@ -79,6 +79,11 @@ mod isa {
     pub const SH: Opcode = Opcode::SH;
     pub const SW: Opcode = Opcode::SW;
     pub const SD: Opcode = Opcode::SW;
+    pub const FMOV_D: Opcode = Opcode::FMOV_D32;
+    /// The FPU registers floats live in from `O3` (o32 with the FPU's 32-bit registers: a double in an even pair; `$f20`..`$f31` kept by a call): those a call keeps, and those it
+    /// may clobber that are none of the lowering's (`$f0`..`$f5`) nor an argument's.
+    pub const FKEPT: &[u32] = &[20, 22, 24, 26, 28, 30];
+    pub const FCLOBBERED: &[u32] = &[6, 8, 10, 16, 18];
     pub const LDC1: Opcode = Opcode::LDC1;
     pub const SDC1: Opcode = Opcode::SDC1;
     pub const MULT: Opcode = Opcode::MULT;

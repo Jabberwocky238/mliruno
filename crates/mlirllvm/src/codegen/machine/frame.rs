@@ -29,7 +29,8 @@ use crate::{BlockId, Body, OpId, ValueId};
 /// - `O2`: `O1`, and a value no call crosses may take a register a call clobbers (no save);
 ///   an integer constant is put where it is read instead of living anywhere (rematerialized);
 ///   an `icmp` only its `llvm.cond_br` reads is that branch's compare (`blt`, `cmp` + `jl`).
-/// - `O3`: `O2`'s code for now.
+/// - `O3`: `O2`, and floats in registers as well (`xmm3`..`xmm7` where no call crosses them;
+///   MIPS's callee-saved and free caller-saved FPU registers); RV32I has none.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Optimism {
     #[default]
@@ -49,6 +50,11 @@ impl Optimism {
     /// clobbers allocated.
     pub fn o2(self) -> bool {
         self >= Optimism::O2
+    }
+
+    /// Whether floats get registers too.
+    pub fn o3(self) -> bool {
+        self >= Optimism::O3
     }
 }
 
