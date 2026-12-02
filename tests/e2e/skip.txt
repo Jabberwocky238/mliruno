@@ -1,0 +1,10 @@
+# <target> <program> <why> — programs a target has no means to run, not failures.
+# 32-bit targets: no __int128 in their C ABI.
+elf-i686 int128 no __int128 on 32-bit targets
+elf-mipsel int128 no __int128 on 32-bit targets
+elf-riscv32 int128 no __int128 on 32-bit targets
+# The bare RV32 runtime (picolibc, no OS): no C++ runtime, no threads.
+elf-riscv32 exceptions no libstdc++ for bare RV32
+elf-riscv32 tls no thread pointer setup in the bare runtime
+elf-riscv32 atomics no libatomic in the bare runtime
+elf-riscv32 setjmp picolibc setjmp left out of the bare runtime
