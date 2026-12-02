@@ -8,7 +8,7 @@
 //! (`Optimism`) the integers get callee-saved registers instead (`Homes`): a linear scan over
 //! their live intervals, each value in one register or its slot for the whole function.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -22,10 +22,14 @@ use crate::{BlockId, Body, OpId, ValueId};
 
 /// How much a slot backend optimizes, chosen when it is made (`X86Emit { optimism }`).
 ///
-/// `O0` is LLVM's fast selector without a register allocator: every value in its frame slot.
-/// `O1` and up allocate registers: each integer value in a callee-saved register for its whole
-/// life where one is free (linear scan, the longest-lived spilled), so an op reads and writes
-/// registers instead of memory. `O2` and `O3` give `O1`'s code for now.
+/// - `O0`: LLVM's fast selector without a register allocator, every value in its frame slot.
+/// - `O1`: registers allocated: each integer value in a callee-saved register for its whole life
+///   where one is free (linear scan, the longest-lived spilled), so an op reads and writes
+///   registers instead of memory.
+/// - `O2`: `O1`, and a value no call crosses may take a register a call clobbers (no save);
+///   an integer constant is put where it is read instead of living anywhere (rematerialized);
+///   an `icmp` only its `llvm.cond_br` reads is that branch's compare (`blt`, `cmp` + `jl`).
+/// - `O3`: `O2`'s code for now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Optimism {
     #[default]
@@ -40,6 +44,12 @@ impl Optimism {
     pub fn allocates(self) -> bool {
         self >= Optimism::O1
     }
+
+    /// Whether constants are rematerialized, compares fused into branches, and registers a call
+    /// clobbers allocated.
+    pub fn o2(self) -> bool {
+        self >= Optimism::O2
+    }
 }
 
 impl From<OptLevel> for Optimism {
@@ -51,6 +61,48 @@ impl From<OptLevel> for Optimism {
             OptLevel::O3 => Optimism::O3,
         }
     }
+}
+
+/// The registers a target allocates: those a call keeps, those it may clobber (that none of the
+/// lowering's own temporaries or argument registers are), and the ops that are calls.
+#[derive(Clone, Copy)]
+pub struct Pools<'p, R> {
+    pub kept: &'p [R],
+    pub clobbered: &'p [R],
+    pub calls_at: &'p dyn Fn(OpId) -> bool,
+}
+
+/// An `llvm.call`: the ops that are calls for a slot backend that makes no libcalls.
+pub fn is_call(body: &Body<'_>, op: OpId) -> bool {
+    Interval::clobbers(body, op)
+}
+
+/// The `icmp`s of `f` that are the compare of the `llvm.cond_br` right after them and nothing
+/// else (`O2` fuses each into that branch).
+pub fn fused_compares(body: &Body<'_>, f: OpId) -> BTreeSet<OpId> {
+    let region = body[f].regions[0];
+    let mut reads: BTreeMap<ValueId, usize> = BTreeMap::new();
+    for &b in body[region].blocks.iter() {
+        for op in body.block_ops(b) {
+            for &v in body[op].operands.iter() {
+                *reads.entry(v).or_default() += 1;
+            }
+        }
+    }
+    let mut out = BTreeSet::new();
+    for &b in body[region].blocks.iter() {
+        let ops = body.block_ops(b);
+        if let [.., cmp, br] = ops[..]
+            && body[cmp].name == "llvm.icmp"
+            && body[br].name == "llvm.cond_br"
+            && let Some(&c) = body[cmp].results.first()
+            && body[br].operands.first() == Some(&c)
+            && reads.get(&c) == Some(&1)
+        {
+            out.insert(cmp);
+        }
+    }
+    out
 }
 
 /// Where a value lives: a register, or its slot (an offset from the frame pointer).
@@ -72,34 +124,41 @@ impl<R: Copy + PartialEq> Homes<R> {
         Homes { regs: BTreeMap::new(), saved: Vec::new() }
     }
 
-    /// Linear scan of the live intervals of `f`'s values that `fits` takes over `pool` (registers
-    /// a call keeps): a value without a free register takes the one of the active value that
-    /// lives longest, if that lives longer than it, and that value its slot.
-    pub fn of(body: &Body<'_>, f: OpId, optimism: Optimism, pool: &[R], fits: impl Fn(ValueId) -> bool) -> Result<Homes<R>, Error> {
+    /// Linear scan of the live intervals of `f`'s values that `fits` takes: over `kept` (registers
+    /// a call keeps, which the function saves) and, from `O2`, for a value no call crosses (one
+    /// of `calls_at`'s ops), `clobbered` first (registers a call may change, which it need not
+    /// save). A value without a free register takes the one of the active value that lives
+    /// longest, if that lives longer than it and the register is one it may have; that value
+    /// goes to its slot.
+    pub fn of(body: &Body<'_>, f: OpId, optimism: Optimism, pools: Pools<'_, R>, fits: impl Fn(ValueId) -> bool) -> Result<Homes<R>, Error> {
         if !optimism.allocates() {
             return Ok(Self::none());
         }
+        let clobbered = if optimism.o2() { pools.clobbered } else { &[] };
         let region = body[f].regions[0];
         let blocks: Vec<BlockId> = body[region].blocks.iter().copied().collect();
         let mut regs = BTreeMap::new();
         let mut active: Vec<(u32, ValueId, R)> = Vec::new();
         let mut saved = Vec::new();
-        for iv in Interval::of(body, &blocks, &BTreeMap::new())? {
+        for iv in Interval::of_with(body, &blocks, &BTreeMap::new(), pools.calls_at)? {
             if !fits(iv.value) {
                 continue;
             }
             active.retain(|&(hi, ..)| hi >= iv.lo);
-            let free = pool.iter().copied().find(|&r| !active.iter().any(|&(.., a)| a == r));
+            let allowed = |r: &R| pools.kept.contains(r) || !iv.across_call && clobbered.contains(r);
+            let order = if iv.across_call { &[][..] } else { clobbered };
+            let free = order.iter().chain(pools.kept).copied().find(|&r| !active.iter().any(|&(.., a)| a == r));
             let r = match free {
                 Some(r) => r,
                 None => {
-                    let Some(k) = (0..active.len()).max_by_key(|&k| active[k].0).filter(|&k| active[k].0 > iv.hi) else { continue };
+                    let victim = (0..active.len()).filter(|&k| allowed(&active[k].2)).max_by_key(|&k| active[k].0);
+                    let Some(k) = victim.filter(|&k| active[k].0 > iv.hi) else { continue };
                     let (_, spilled, r) = active.swap_remove(k);
                     regs.remove(&spilled);
                     r
                 }
             };
-            if !saved.contains(&r) {
+            if pools.kept.contains(&r) && !saved.contains(&r) {
                 saved.push(r);
             }
             regs.insert(iv.value, r);

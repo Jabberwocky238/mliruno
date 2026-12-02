@@ -5,7 +5,7 @@ use crate::{Fold, Folded};
 use mlirformat::{ApFloat, ApInt, Const, Scalar};
 
 macro_rules! cmath {
-    (exact: $($e:ident $ef:ident),*; inexact: $($f:ident $ff:ident),*;) => {
+    (exact: $($e:ident $ef:ident),*; portable: $($p:ident $pf:ident),*; inexact: $($f:ident $ff:ident),*;) => {
         #[cfg(feature = "std")]
         mod c {
             unsafe extern "C" {
@@ -22,6 +22,7 @@ macro_rules! cmath {
         fn cmath(op: &str) -> Option<(fn(f64) -> f64, fn(f32) -> f32, bool)> {
             match op {
                 $(stringify!($e) => Some((libm::$e, libm::$ef, true)),)*
+                $(stringify!($p) => Some((libm::$p, libm::$pf, false)),)*
                 #[cfg(feature = "std")]
                 "cbrt" => Some((|x| c::cbrt(x), |x| c::cbrtf(x), false)),
                 $(#[cfg(feature = "std")]
@@ -48,9 +49,12 @@ macro_rules! cmath {
 
 cmath! {
     exact: sqrt sqrtf, round roundf, trunc truncf;
+    // Folded with the libm crate, not the host's C library: mlir-opt's fixtures come from glibc, whose
+    // `expm1f(1)` is 1.71828175 as libm's (fdlibm's) is; macOS's rounds it to 1.71828187.
+    portable: expm1 expm1f;
     inexact: acos acosf, acosh acoshf, asin asinf, asinh asinhf, atan atanf, atanh atanhf, cos cosf, cosh coshf,
         sin sinf, sinh sinhf, erf erff, erfc erfcf, log logf, log2 log2f, log10 log10f, log1p log1pf, exp expf,
-        exp2 exp2f, expm1 expm1f, tan tanf, tanh tanhf;
+        exp2 exp2f, tan tanf, tanh tanhf;
 }
 
 trait FloatFolds: Sized {

@@ -3,7 +3,9 @@
 //! calls and the `ilp32` convention) is here, and the encoding is `encode.rs`.
 //!
 //! At `Optimism::O0` every value lives in a frame slot (`machine::Frame`); from `O1` an integer
-//! lives in one of `s1`..`s11` where the allocation (`machine::Homes`) gives it one. Without `M`, a multiplication or a
+//! lives in one of `s1`..`s11` where the allocation (`machine::Homes`) gives it one (from `O2`
+//! also `t3`..`t5` if no call crosses it); from `O2` a constant is put where it is read and an
+//! `icmp` only its branch reads is that branch (`blt`, `bgeu`, ...). Without `M`, a multiplication or a
 //! division is LLVM's libcall (`__mulsi3`, `__divsi3`, ...); without `F`, floats are not supported,
 //! nor are integers wider than 32 bits.
 
@@ -11,7 +13,7 @@ mod encode;
 #[path = "isel.gen.rs"]
 mod isel;
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -19,7 +21,7 @@ use alloc::vec::Vec;
 use mlirformat::Error;
 use mlirformat::llvm::ICmpPredicate;
 
-use super::machine::{Frame, Homes, Index, MachineCode, MachineReloc, Ops, Optimism, Pred, RelocKind, SLOT, Step};
+use super::machine::{Frame, Homes, Index, MachineCode, MachineReloc, Ops, Optimism, Pools, Pred, RelocKind, SLOT, Step, fused_compares, is_call};
 use crate::codegen::{Fast, FastEmit, Isd, Kinds, Mvt, OperandKind};
 use crate::{BlockId, Body, Emit, OpId, ValueId};
 use encode::{A, Asm};
@@ -109,6 +111,8 @@ const ARGS: [Reg; 8] = [Reg::X10, Reg::X11, Reg::X12, Reg::X13, Reg::X14, Reg::X
 const SAVED: i32 = 16;
 /// The registers values live in from `O1`: `s1`..`s11`, which a call keeps.
 const POOL: [Reg; 11] = [Reg::X9, Reg::X18, Reg::X19, Reg::X20, Reg::X21, Reg::X22, Reg::X23, Reg::X24, Reg::X25, Reg::X26, Reg::X27];
+/// And from `O2`, for a value no call crosses: `t3`..`t5`, which the lowering leaves alone.
+const CLOBBERED: [Reg; 3] = [Reg::X28, Reg::X29, Reg::X30];
 
 struct Lower<'b, 'a> {
     body: &'b Body<'a>,
@@ -117,6 +121,9 @@ struct Lower<'b, 'a> {
     /// The values in registers (each zero-extended from its width), and the saved registers' offsets.
     homes: Homes<Reg>,
     saved: Vec<(Reg, i32)>,
+    optimism: Optimism,
+    /// The `icmp`s each lowered as part of the branch after it (`O2`).
+    fused: BTreeSet<OpId>,
     blocks: BTreeMap<BlockId, usize>,
     /// The block after the one being lowered, which its last jump falls through to.
     next: Option<BlockId>,
@@ -129,13 +136,28 @@ impl<'b, 'a> Lower<'b, 'a> {
     fn code(body: &'b Body<'a>, f: OpId, optimism: Optimism) -> Result<MachineCode, Error> {
         let name = Ops::name(body, f).map_err(|e| Error(format!("riscv32: {}", e.0)))?;
         let at = |e: Error| Error(format!("riscv32: @{name}: {}", e.0));
-        let homes = Homes::of(body, f, optimism, &POOL, |v| Ops::mvt(body, v, PTR).is_ok_and(|t| !t.is_float())).map_err(at)?;
+        // A multiplication or a division is a call too (a libcall).
+        let calls_at = |op: OpId| is_call(body, op) || libcall(&body[op].name, 32).is_some();
+        let pools = Pools { kept: &POOL, clobbered: &CLOBBERED, calls_at: &calls_at };
+        let fits = |v| Ops::mvt(body, v, PTR).is_ok_and(|t| !t.is_float()) && Self::remat_of(body, optimism, v).is_none();
+        let homes = Homes::of(body, f, optimism, pools, fits).map_err(at)?;
+        let fused = if optimism.o2() { fused_compares(body, f) } else { BTreeSet::new() };
         let saved: Vec<(Reg, i32)> = homes.saved.iter().enumerate().map(|(k, &r)| (r, -SAVED - 4 * (k as i32 + 1))).collect();
         let top = SAVED + (4 * saved.len() as i32 + 7) / 8 * 8;
         let frame = Frame::of(body, f, top, 0, 0).map_err(at)?;
-        let mut lower = Lower { body, asm: Asm::default(), frame, homes, saved, blocks: BTreeMap::new(), next: None, fixups: Vec::new(), relocs: Vec::new() };
+        let mut lower = Lower { body, asm: Asm::default(), frame, homes, saved, optimism, fused, blocks: BTreeMap::new(), next: None, fixups: Vec::new(), relocs: Vec::new() };
         lower.function().map_err(at)?;
         Ok(MachineCode { name, bytes: lower.asm.bytes, relocs: lower.relocs })
+    }
+
+    /// The constant `v` is, if `O2` puts it where it is read instead of anywhere.
+    fn remat_of(body: &Body<'_>, optimism: Optimism, v: ValueId) -> Option<i64> {
+        let def = body.def_op(v)?;
+        (optimism.o2() && body[def].name == "llvm.mlir.constant").then(|| Ops::constant(body, v)).flatten()
+    }
+
+    fn remat(&self, v: ValueId) -> Option<i64> {
+        Self::remat_of(self.body, self.optimism, v)
     }
 
     fn inst(&mut self, op: Opcode, ops: &[A]) -> usize {
@@ -179,6 +201,11 @@ impl<'b, 'a> Lower<'b, 'a> {
     fn read(&mut self, v: ValueId, r: Reg, signed: bool) -> Result<(), Error> {
         self.mvt(v)?;
         let bits = Ops::bits(self.body, v, PTR)?;
+        if let Some(c) = self.remat(v) {
+            // Sign-extended from its width already.
+            self.li(r, if signed || bits >= 32 { c } else { c & ((1 << bits) - 1) });
+            return Ok(());
+        }
         if let Some(h) = self.homes.reg(v) {
             if h != r {
                 self.inst(Opcode::ADDI, &[A::R(r), A::R(h), A::I(0)]);
@@ -205,6 +232,9 @@ impl<'b, 'a> Lower<'b, 'a> {
 
     /// The register `v` is read from as `read` gives it: its own, or `temp` it is read into.
     fn src(&mut self, v: ValueId, temp: Reg, signed: bool) -> Result<Reg, Error> {
+        if self.remat(v) == Some(0) {
+            return Ok(ZERO);
+        }
         match self.homes.reg(v) {
             Some(h) if !signed || Ops::bits(self.body, v, PTR)? >= 32 => Ok(h),
             _ => self.read(v, temp, signed).map(|()| temp),
@@ -323,6 +353,10 @@ impl<'b, 'a> Lower<'b, 'a> {
     fn op(&mut self, op: OpId) -> Result<(), Error> {
         let body = self.body;
         let name: &str = &body[op].name;
+        // A constant put where it is read, a compare lowered with its branch.
+        if self.fused.contains(&op) || name == "llvm.mlir.constant" && body[op].results.first().is_some_and(|&r| self.remat(r).is_some()) {
+            return Ok(());
+        }
         if let Some(node) = Isd::of(body, op)
             && self.fast(op, node)?
         {
@@ -443,14 +477,18 @@ impl<'b, 'a> Lower<'b, 'a> {
             }
             "llvm.cond_br" => {
                 let (c, [(t, tv), (f, fv)]) = Ops::cond_br(body, op)?;
-                let c = self.src(c, T[0], false)?;
-                let at = self.inst(Opcode::BNE, &[A::R(c), A::R(ZERO), A::I(0)]);
+                // To the true block's copies, past the false one's.
+                let (branch, x, y) = match body.def_op(c).filter(|d| self.fused.contains(d)) {
+                    Some(cmp) => self.compare_branch(cmp)?,
+                    None => (Opcode::BNE, self.src(c, T[0], false)?, ZERO),
+                };
+                let at = self.inst(branch, &[A::R(x), A::R(y), A::I(0)]);
                 self.jump(&fv, f, false)?;
                 let rel = (self.asm.here() - at) as i64;
                 if rel >= 1 << 12 {
                     return Err(Error("a branch's block arguments past four kilobytes".into()));
                 }
-                self.asm.put(at, Opcode::BNE, &[A::R(c), A::R(ZERO), A::I(rel)]);
+                self.asm.put(at, branch, &[A::R(x), A::R(y), A::I(rel)]);
                 self.jump(&tv, t, true)
             }
             "llvm.return" => {
@@ -545,6 +583,28 @@ impl<'b, 'a> Lower<'b, 'a> {
             }
         }
         self.put(r, d)
+    }
+
+    /// The branch an `icmp` fused into its `llvm.cond_br` is: the instruction and the registers it
+    /// compares, taken when the predicate holds.
+    fn compare_branch(&mut self, cmp: OpId) -> Result<(Opcode, Reg, Reg), Error> {
+        let body = self.body;
+        let p = Pred::of::<ICmpPredicate>(body, cmp)?;
+        let signed = matches!(p, ICmpPredicate::Slt | ICmpPredicate::Sle | ICmpPredicate::Sgt | ICmpPredicate::Sge);
+        let x = self.src(Ops::operand(body, cmp, 0)?, T[1], signed)?;
+        let y = self.src(Ops::operand(body, cmp, 1)?, T[2], signed)?;
+        Ok(match p {
+            ICmpPredicate::Eq => (Opcode::BEQ, x, y),
+            ICmpPredicate::Ne => (Opcode::BNE, x, y),
+            ICmpPredicate::Slt => (Opcode::BLT, x, y),
+            ICmpPredicate::Sge => (Opcode::BGE, x, y),
+            ICmpPredicate::Sgt => (Opcode::BLT, y, x),
+            ICmpPredicate::Sle => (Opcode::BGE, y, x),
+            ICmpPredicate::Ult => (Opcode::BLTU, x, y),
+            ICmpPredicate::Uge => (Opcode::BGEU, x, y),
+            ICmpPredicate::Ugt => (Opcode::BLTU, y, x),
+            ICmpPredicate::Ule => (Opcode::BGEU, y, x),
+        })
     }
 
     /// An op RV32I has no instruction for, as LLVM's libcall (`RTLIB`).

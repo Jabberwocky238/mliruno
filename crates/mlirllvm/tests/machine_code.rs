@@ -334,7 +334,7 @@ fn stencils() {
     }
 }
 
-/// The 32-bit targets and MIPS64 compile the test modules at `Optimism::O0` and `O1`, and llvm-mc
+/// The 32-bit targets and MIPS64 compile the test modules at `Optimism::O0`, `O1` and `O2`, and llvm-mc
 /// reads every byte of the code back as an instruction (the code is run under an emulator outside
 /// the tests).
 #[test]
@@ -360,7 +360,7 @@ fn cross() {
         let mut body = Body::parse(Ctx::new(&opt, &interfaces), src).unwrap();
         let root = body.root;
         OptLevel::O0.pipeline().unwrap().run(&mut body, root).unwrap();
-        for (&(name, triple, compile, takes), optimism) in targets.iter().flat_map(|t| [(t, Optimism::O0), (t, Optimism::O1)]) {
+        for (&(name, triple, compile, takes), optimism) in targets.iter().flat_map(|t| [(t, Optimism::O0), (t, Optimism::O1), (t, Optimism::O2)]) {
             let got = compile(&body, optimism);
             if !takes.contains(&module) {
                 // `i64` on a 32-bit target, floats on RV32I.

@@ -23,14 +23,22 @@ pub struct Interval {
 impl Interval {
     const PSEUDO: [&str; 3] = [Template::HOLE, Template::SLOT, Template::JUMP];
 
-    fn clobbers(body: &Body<'_>, op: OpId) -> bool {
+    /// A call: an `llvm.call` but a stencil's pseudo-calls (holes, slots, jumps).
+    pub fn clobbers(body: &Body<'_>, op: OpId) -> bool {
         body[op].name == "llvm.call" && !body[op].get("callee").and_then(|a| Attrs::as_symbol(a).ok()).is_some_and(|c| Self::PSEUDO.iter().any(|p| c.starts_with(p)))
     }
 
     /// Live intervals of the function's values over its ops in block order. `folded` maps an op
     /// the instruction selector folded into another (a load into an add) to that op, where its
     /// operands are read.
+    #[cfg(any(feature = "target.x86_64", feature = "target.aarch64"))]
     pub fn of(body: &Body<'_>, blocks: &[BlockId], folded: &BTreeMap<OpId, OpId>) -> Result<Vec<Interval>, Error> {
+        Self::of_with(body, blocks, folded, &|op| Self::clobbers(body, op))
+    }
+
+    /// `of`, with the ops a call's clobbers count at (`across_call`) the ones `calls` says: a
+    /// libcall the target makes for an op as well as `llvm.call`.
+    pub fn of_with(body: &Body<'_>, blocks: &[BlockId], folded: &BTreeMap<OpId, OpId>, calls_at: &dyn Fn(OpId) -> bool) -> Result<Vec<Interval>, Error> {
         let mut op_pos: BTreeMap<OpId, u32> = BTreeMap::new();
         let mut index: BTreeMap<ValueId, u32> = BTreeMap::new();
         let mut values: Vec<ValueId> = Vec::new();
@@ -64,7 +72,7 @@ impl Interval {
                     let k = define(r, pos, &mut index, &mut values, &mut def, &mut used);
                     defs[bi].push(k);
                 }
-                if Self::clobbers(body, op) {
+                if calls_at(op) {
                     calls.push(pos);
                 }
                 succs[bi] = body[op].successors.iter().filter_map(|s| block_at.get(s).copied()).collect();
