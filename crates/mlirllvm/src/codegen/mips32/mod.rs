@@ -1,5 +1,5 @@
-//! MIPS32r2 machine code (o32, little-endian, the FPU's 32-bit mode) from the llvm dialect, at
-//! `-O0` as LLVM's fast instruction selector does: the patterns are `isel.gen.rs` (`scripts/isel.py`,
+//! MIPS32r2 machine code (o32, little-endian, the FPU's 32-bit mode) from the llvm dialect, as
+//! LLVM's fast instruction selector does (from `O1` its integers in registers): the patterns are `isel.gen.rs` (`scripts/isel.py`,
 //! from LLVM's `Mips` TableGen), the rest `lower.rs`, shared with MIPS64. Integers wider than
 //! 32 bits are not supported.
 
@@ -13,12 +13,14 @@ use alloc::vec::Vec;
 
 use mlirformat::Error;
 
-use super::machine::{MachineCode, Ops};
+use super::machine::{MachineCode, Ops, Optimism};
 use crate::{Body, Emit, OpId};
 
-/// MIPS32r2 code (o32, little-endian), at `-O0`: LLVM's fast selector.
+/// MIPS32r2 code (o32, little-endian), LLVM's fast selector, its integers in registers from `O1`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Mips32Emit;
+pub struct Mips32Emit {
+    pub optimism: Optimism,
+}
 
 impl Emit for Mips32Emit {
     type Output = Vec<MachineCode>;
@@ -26,7 +28,7 @@ impl Emit for Mips32Emit {
     fn emit(&self, body: &Body<'_>, op: OpId) -> Result<Vec<MachineCode>, Error> {
         let mut fs = Vec::new();
         Ops::functions(body, op, &mut fs);
-        fs.into_iter().map(|f| lower::code(body, f)).collect()
+        fs.into_iter().map(|f| lower::code(body, f, self.optimism)).collect()
     }
 }
 

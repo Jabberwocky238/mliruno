@@ -5,14 +5,13 @@ use alloc::vec::Vec;
 use alloc::format;
 
 use mlirformat::Error;
-#[cfg(any(feature = "target.x86_64", feature = "target.aarch64"))]
 use mlirformat::{FloatKind, Type};
 use mlirformat::Attribute;
 
 use crate::{Attrs, Body, BlockId, OpId, ValueId};
 
-#[cfg(any(feature = "target.x86_64", feature = "target.aarch64"))]
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(any(feature = "target.x86_64", feature = "target.aarch64")), allow(dead_code, reason = "the slot backends' allocation reads only the bounds"))]
 pub struct Interval {
     pub value: ValueId,
     pub lo: u32,
@@ -21,7 +20,6 @@ pub struct Interval {
     pub across_call: bool,
 }
 
-#[cfg(any(feature = "target.x86_64", feature = "target.aarch64"))]
 impl Interval {
     const PSEUDO: [&str; 3] = [Template::HOLE, Template::SLOT, Template::JUMP];
 

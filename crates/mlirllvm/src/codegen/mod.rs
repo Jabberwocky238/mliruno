@@ -32,6 +32,6 @@ pub use mips64::Mips64Emit;
 #[cfg(feature = "target.riscv32")]
 pub use riscv32::Riscv32Emit;
 #[cfg(any(feature = "target.x86", feature = "target.mips32", feature = "target.mips64", feature = "target.riscv32"))]
-pub use machine::{MachineCode, MachineReloc, RelocKind};
+pub use machine::{MachineCode, MachineReloc, Optimism, RelocKind};
 #[cfg(any(feature = "target.x86_64", feature = "target.aarch64", feature = "target.x86", feature = "target.mips32", feature = "target.mips64", feature = "target.riscv32"))]
 pub use machine::{Callee, DagDst, DagPattern, DagSrc, Fast, FastEmit, Isd, Kinds, MachineOperand, Mvt, OperandKind, Sd, Template};

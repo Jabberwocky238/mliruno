@@ -131,7 +131,7 @@ extern "C" fn hypot(x: f64, y: f64) -> f64 {
 /// Every function of `run.mlir`, optimized at `level`, compiled for this machine and mapped.
 fn compiled(level: mlirpass::OptLevel) -> Vec<(String, Mapped)> {
     use mlirpass::{Body, Ctx, Emit, Interfaces};
-    let opt = mlirpass::mlirformat::MlirOpt::upstream();
+    let opt = mlirformat::MlirOpt::upstream();
     let interfaces = Interfaces::upstream();
     let mut body = Body::parse(Ctx::new(&opt, &interfaces), include_str!("machine_code/run.mlir")).unwrap();
     let root = body.root;
@@ -279,7 +279,7 @@ const SLOT_B: i32 = -208;
 fn stitched(k: i64) -> Option<Mapped> {
     use mlirpass::{Ctx, Interfaces, PassManager};
 use mlirllvm::{HoleKind, Stencil, Stencils};
-    let opt = mlirpass::mlirformat::MlirOpt::upstream();
+    let opt = mlirformat::MlirOpt::upstream();
     let interfaces = Interfaces::upstream();
     let passes = mlirllvm::passes();
     let pipeline = PassManager::parse(&passes, "builtin.module(llvm.func(canonicalize, cse))").unwrap();
@@ -334,38 +334,40 @@ fn stencils() {
     }
 }
 
-/// The 32-bit targets and MIPS64 compile the test modules at `-O0`, and llvm-mc reads every byte
-/// of the code back as an instruction (the code is run under an emulator outside the tests).
+/// The 32-bit targets and MIPS64 compile the test modules at `Optimism::O0` and `O1`, and llvm-mc
+/// reads every byte of the code back as an instruction (the code is run under an emulator outside
+/// the tests).
 #[test]
 #[cfg(any(feature = "target.x86", feature = "target.mips32", feature = "target.mips64", feature = "target.riscv32"))]
 fn cross() {
+    use mlirllvm::Optimism;
     use mlirpass::{Body, Ctx, Emit, Interfaces, OptLevel};
-    let opt = mlirpass::mlirformat::MlirOpt::upstream();
+    let opt = mlirformat::MlirOpt::upstream();
     let interfaces = Interfaces::upstream();
-    type Compile = fn(&Body<'_>) -> Result<Vec<mlirllvm::MachineCode>, mlirpass::mlirformat::Error>;
+    type Compile = fn(&Body<'_>, Optimism) -> Result<Vec<mlirllvm::MachineCode>, mlirformat::Error>;
     let targets: &[(&str, &str, Compile, &[&str])] = &[
         #[cfg(feature = "target.x86")]
-        ("x86", "i686", |b| mlirllvm::X86Emit.emit(b, b.root), &["run32", "run32f"]),
+        ("x86", "i686", |b, optimism| mlirllvm::X86Emit { optimism }.emit(b, b.root), &["run32", "run32f"]),
         #[cfg(feature = "target.mips32")]
-        ("mips32", "mipsel -mcpu=mips32r2", |b| mlirllvm::Mips32Emit.emit(b, b.root), &["run32", "run32f"]),
+        ("mips32", "mipsel -mcpu=mips32r2", |b, optimism| mlirllvm::Mips32Emit { optimism }.emit(b, b.root), &["run32", "run32f"]),
         #[cfg(feature = "target.mips64")]
-        ("mips64", "mips64el -mcpu=mips64r2", |b| mlirllvm::Mips64Emit.emit(b, b.root), &["run", "run32", "run32f"]),
+        ("mips64", "mips64el -mcpu=mips64r2", |b, optimism| mlirllvm::Mips64Emit { optimism }.emit(b, b.root), &["run", "run32", "run32f"]),
         #[cfg(feature = "target.riscv32")]
-        ("riscv32", "riscv32", |b| mlirllvm::Riscv32Emit.emit(b, b.root), &["run32"]),
+        ("riscv32", "riscv32", |b, optimism| mlirllvm::Riscv32Emit { optimism }.emit(b, b.root), &["run32"]),
     ];
     let modules = [("run", include_str!("machine_code/run.mlir")), ("run32", include_str!("machine_code/run32.mlir")), ("run32f", include_str!("machine_code/run32f.mlir"))];
     for (module, src) in modules {
         let mut body = Body::parse(Ctx::new(&opt, &interfaces), src).unwrap();
         let root = body.root;
         OptLevel::O0.pipeline().unwrap().run(&mut body, root).unwrap();
-        for &(name, triple, compile, takes) in targets {
-            let got = compile(&body);
+        for (&(name, triple, compile, takes), optimism) in targets.iter().flat_map(|t| [(t, Optimism::O0), (t, Optimism::O1)]) {
+            let got = compile(&body, optimism);
             if !takes.contains(&module) {
                 // `i64` on a 32-bit target, floats on RV32I.
                 assert!(got.is_err(), "{name} compiled {module}");
                 continue;
             }
-            let codes = got.unwrap_or_else(|e| panic!("{name}: {module}: {}", e.0));
+            let codes = got.unwrap_or_else(|e| panic!("{name} {optimism:?}: {module}: {}", e.0));
             assert!(!codes.is_empty());
             let mc = std::env::var("LLVM_MC").unwrap_or_else(|_| "llvm-mc-22".into());
             let mut words = triple.split_whitespace();
@@ -377,7 +379,7 @@ fn cross() {
             child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
             let out = child.wait_with_output().unwrap();
             let errors = String::from_utf8_lossy(&out.stderr);
-            assert!(!errors.contains("invalid instruction"), "{name}: {module}:\n{errors}");
+            assert!(!errors.contains("invalid instruction"), "{name} {optimism:?}: {module}:\n{errors}");
         }
     }
 }

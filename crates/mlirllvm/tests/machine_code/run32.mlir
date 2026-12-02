@@ -39,6 +39,21 @@ module {
   ^done:
     llvm.return %a : i32
   }
+  // x and y swapped n times, then x - y: block arguments that are each other's (a cycle)
+  llvm.func @swap(%n: i32, %x: i32, %y: i32) -> i32 {
+    %zero = llvm.mlir.constant(0 : i32) : i32
+    %one = llvm.mlir.constant(1 : i32) : i32
+    llvm.br ^head(%x, %y, %zero : i32, i32, i32)
+  ^head(%a: i32, %b: i32, %i: i32):
+    %more = llvm.icmp "slt" %i, %n : i32
+    llvm.cond_br %more, ^body, ^done
+  ^body:
+    %i2 = llvm.add %i, %one : i32
+    llvm.br ^head(%b, %a, %i2 : i32, i32, i32)
+  ^done:
+    %r = llvm.sub %a, %b : i32
+    llvm.return %r : i32
+  }
   // (a / b) * 1000 + a % b, signed
   llvm.func @divs(%a: i32, %b: i32) -> i32 {
     %k = llvm.mlir.constant(1000 : i32) : i32

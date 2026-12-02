@@ -4,7 +4,9 @@
 //! A slot is eight bytes below the frame pointer and holds a value's bytes from its start: each
 //! op reads its operands from their slots into scratch registers (an integer narrower than a
 //! register zero- or sign-extended as it is read), computes, and stores its result at its width.
-//! That is LLVM's fast selector at `-O0` without its register allocator.
+//! That is LLVM's fast selector at `-O0` without its register allocator. From `O1`
+//! (`Optimism`) the integers get callee-saved registers instead (`Homes`): a linear scan over
+//! their live intervals, each value in one register or its slot for the whole function.
 
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -14,8 +16,158 @@ use alloc::vec::Vec;
 use mlirformat::llvm_types::LlvmType;
 use mlirformat::{Attribute, Error, FloatKind, Type};
 
-use super::{Allocas, Constant, Mvt, Template};
+use super::{Allocas, Constant, Interval, Mvt, Template};
+use mlirpass::OptLevel;
 use crate::{BlockId, Body, OpId, ValueId};
+
+/// How much a slot backend optimizes, chosen when it is made (`X86Emit { optimism }`).
+///
+/// `O0` is LLVM's fast selector without a register allocator: every value in its frame slot.
+/// `O1` and up allocate registers: each integer value in a callee-saved register for its whole
+/// life where one is free (linear scan, the longest-lived spilled), so an op reads and writes
+/// registers instead of memory. `O2` and `O3` give `O1`'s code for now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Optimism {
+    #[default]
+    O0,
+    O1,
+    O2,
+    O3,
+}
+
+impl Optimism {
+    /// Whether values get registers.
+    pub fn allocates(self) -> bool {
+        self >= Optimism::O1
+    }
+}
+
+impl From<OptLevel> for Optimism {
+    fn from(level: OptLevel) -> Optimism {
+        match level {
+            OptLevel::O0 => Optimism::O0,
+            OptLevel::O1 => Optimism::O1,
+            OptLevel::O2 => Optimism::O2,
+            OptLevel::O3 => Optimism::O3,
+        }
+    }
+}
+
+/// Where a value lives: a register, or its slot (an offset from the frame pointer).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Home<R> {
+    Reg(R),
+    Slot(i32),
+}
+
+/// The registers values live in, and the callee-saved ones the function uses (it saves them).
+pub struct Homes<R> {
+    pub regs: BTreeMap<ValueId, R>,
+    pub saved: Vec<R>,
+}
+
+impl<R: Copy + PartialEq> Homes<R> {
+    /// No value in a register (`O0`).
+    pub fn none() -> Homes<R> {
+        Homes { regs: BTreeMap::new(), saved: Vec::new() }
+    }
+
+    /// Linear scan of the live intervals of `f`'s values that `fits` takes over `pool` (registers
+    /// a call keeps): a value without a free register takes the one of the active value that
+    /// lives longest, if that lives longer than it, and that value its slot.
+    pub fn of(body: &Body<'_>, f: OpId, optimism: Optimism, pool: &[R], fits: impl Fn(ValueId) -> bool) -> Result<Homes<R>, Error> {
+        if !optimism.allocates() {
+            return Ok(Self::none());
+        }
+        let region = body[f].regions[0];
+        let blocks: Vec<BlockId> = body[region].blocks.iter().copied().collect();
+        let mut regs = BTreeMap::new();
+        let mut active: Vec<(u32, ValueId, R)> = Vec::new();
+        let mut saved = Vec::new();
+        for iv in Interval::of(body, &blocks, &BTreeMap::new())? {
+            if !fits(iv.value) {
+                continue;
+            }
+            active.retain(|&(hi, ..)| hi >= iv.lo);
+            let free = pool.iter().copied().find(|&r| !active.iter().any(|&(.., a)| a == r));
+            let r = match free {
+                Some(r) => r,
+                None => {
+                    let Some(k) = (0..active.len()).max_by_key(|&k| active[k].0).filter(|&k| active[k].0 > iv.hi) else { continue };
+                    let (_, spilled, r) = active.swap_remove(k);
+                    regs.remove(&spilled);
+                    r
+                }
+            };
+            if !saved.contains(&r) {
+                saved.push(r);
+            }
+            regs.insert(iv.value, r);
+            active.push((iv.hi, iv.value, r));
+        }
+        Ok(Homes { regs, saved })
+    }
+
+    pub fn reg(&self, v: ValueId) -> Option<R> {
+        self.regs.get(&v).copied()
+    }
+
+    /// A jump's block-argument copies (`Ops::moves`) as steps in an order that reads each home
+    /// before it is written: a copy whose destination no other copy still reads goes first, and
+    /// a cycle (`(a, b) -> (b, a)`) is broken by one value through a scratch slot.
+    pub fn copies(&self, frame: &Frame, moves: &[(ValueId, ValueId)]) -> Result<Vec<Step>, Error> {
+        #[derive(Clone, Copy)]
+        enum Src {
+            Value(ValueId),
+            Scratch(usize),
+        }
+        let home = |v: ValueId| -> Result<Home<R>, Error> { Ok(self.reg(v).map_or(Home::Slot(frame.slot(v)?), Home::Reg)) };
+        // (source, its home if still there, destination, its home)
+        let mut pending: Vec<(Src, Option<Home<R>>, ValueId, Home<R>)> = Vec::new();
+        for &(s, d) in moves {
+            let (hs, hd) = (home(s)?, home(d)?);
+            if hs != hd {
+                pending.push((Src::Value(s), Some(hs), d, hd));
+            }
+        }
+        let mut steps = Vec::new();
+        let mut scratch = 0;
+        while !pending.is_empty() {
+            let free = pending.iter().position(|&(.., hd)| !pending.iter().any(|&(_, hs, ..)| hs == Some(hd)));
+            if let Some(i) = free {
+                let (s, _, d, _) = pending.remove(i);
+                steps.push(match s {
+                    Src::Value(v) => Step::Copy(v, d),
+                    Src::Scratch(k) => Step::Unstash(k, d),
+                });
+                continue;
+            }
+            // Only cycles are left, each of values in their homes.
+            let Some(&(Src::Value(v), Some(hv), ..)) = pending.iter().find(|m| matches!(m.0, Src::Value(_))) else {
+                return Err(Error("block argument copies that cannot be ordered".into()));
+            };
+            steps.push(Step::Stash(v, scratch));
+            for m in &mut pending {
+                if m.1 == Some(hv) {
+                    *m = (Src::Scratch(scratch), None, m.2, m.3);
+                }
+            }
+            scratch += 1;
+        }
+        Ok(steps)
+    }
+}
+
+/// One step of a jump's block-argument copies (`Homes::copies`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// A value into a block argument.
+    Copy(ValueId, ValueId),
+    /// A value into scratch slot `k` (`Frame::scratch` + `SLOT * k`), before its home is written.
+    Stash(ValueId, usize),
+    /// Scratch slot `k` into a block argument, of the type of the value stashed there.
+    Unstash(usize, ValueId),
+}
 
 /// A function's machine code: its symbol, bytes and the places a symbol's address goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -226,11 +378,6 @@ impl Ops {
             return Err(Error("a jump with the wrong number of block arguments".into()));
         }
         Ok(values.iter().copied().zip(args).filter(|(s, d)| s != d).collect())
-    }
-
-    /// Whether a copy's destination is another's source: they go through the scratch slots.
-    pub fn overlap(moves: &[(ValueId, ValueId)]) -> bool {
-        moves.iter().any(|&(_, d)| moves.iter().any(|&(s, _)| s == d))
     }
 
     /// A `getelementptr` of one index over a scalar: its base and the offset.
