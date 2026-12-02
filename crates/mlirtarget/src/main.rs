@@ -21,7 +21,7 @@ fn main() -> ExitCode {
 
 /// What `llc` would be asked, taken out of the arguments before `mlir-opt`'s are parsed:
 /// `--emit=obj` writes an object file of the (llvm dialect) module after its passes, for
-/// `--target=<triple>` at `-O0`..`-O3`.
+/// `--target=<triple>` at `-O0`..`-O3`; `--emit=llvm` / `--emit=bc` write it as LLVM IR / bitcode.
 struct Llc {
     emit: Option<String>,
     triple: Option<String>,
@@ -58,13 +58,20 @@ fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let (llc, args) = Llc::take(args)?;
     let args = &args[..];
     let inv = Invocation::parse(&passes, args)?;
-    let src = match inv.input.as_deref() {
+    let bytes = match inv.input.as_deref() {
         None | Some("-") => {
-            let mut s = String::new();
-            std::io::stdin().read_to_string(&mut s)?;
-            s
+            let mut b = Vec::new();
+            std::io::stdin().read_to_end(&mut b)?;
+            b
         }
-        Some(path) => std::fs::read_to_string(path)?,
+        Some(path) => std::fs::read(path)?,
+    };
+    // LLVM IR (`.ll`) and bitcode (`.bc`) come in as the llvm dialect, as `mlir-translate --import-llvm`
+    let src = if mlirbytecode::Read::recognizes(&mlirbytecode::LlvmBitcodeFormat::default(), &bytes) {
+        mlirbytecode::LlvmBitcodeFormat::to_mlir(&bytes)?
+    } else {
+        let text = String::from_utf8(bytes).map_err(|_| "the input is not text, LLVM IR or bitcode")?;
+        if mlirbytecode::Read::recognizes(&mlirbytecode::LlvmIrFormat::default(), text.as_bytes()) { mlirbytecode::LlvmIrFormat::to_mlir(&text)? } else { text }
     };
     let out = inv.run(Ctx::new(&opt, &interfaces), &src)?;
     match llc.emit.as_deref() {
@@ -83,7 +90,17 @@ fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             }
             return Ok(());
         }
-        Some(other) => return Err(format!("--emit={other}: only obj is written (asm comes with the assembly printer)").into()),
+        // the module after its passes as LLVM IR or bitcode, as `mlir-translate --mlir-to-llvmir`
+        Some(kind @ ("llvm" | "bc")) => {
+            let op = opt.parse_op(&out)?;
+            let bytes = if kind == "llvm" { mlirbytecode::LlvmIrFormat::source(&op)?.into_bytes() } else { mlirbytecode::LlvmBitcodeFormat::bitcode(&op)? };
+            match inv.output.as_deref() {
+                None | Some("-") => std::io::Write::write_all(&mut std::io::stdout(), &bytes)?,
+                Some(path) => std::fs::write(path, bytes)?,
+            }
+            return Ok(());
+        }
+        Some(other) => return Err(format!("--emit={other}: obj, llvm and bc are written (asm comes with the assembly printer)").into()),
     }
     match inv.output.as_deref() {
         None | Some("-") => print!("{out}"),
