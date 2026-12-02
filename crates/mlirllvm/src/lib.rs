@@ -29,8 +29,10 @@ pub use patterns::*;
 pub use registry::{add_passes, passes};
 pub use targets::*;
 
-/// The extension traits the lowerings into llvm call on mlirpass's rewriters.
+/// The extension traits the lowerings into llvm call on mlirpass's rewriters, and mlirpass's.
 pub mod prelude {
+    #[allow(unused_imports, reason = "empty without spirv and emitc")]
+    pub use mlirpass::prelude::*;
     #[cfg(feature = "dialect.gpu")]
     pub use crate::GpuIndexBuild;
     pub use crate::{LlvmLibcalls, LlvmPatterns, LlvmSignatures, LlvmTypes, LlvmValues, MemrefDescAccess, MemrefDescBuild};

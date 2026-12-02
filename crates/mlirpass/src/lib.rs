@@ -9,6 +9,7 @@ mod aliases;
 mod bufferize;
 mod cfg_to_scf;
 mod conversion;
+mod convert;
 mod diag;
 mod emit;
 mod dialects;
@@ -28,6 +29,8 @@ mod typed;
 pub use bufferize::*;
 pub use cfg_to_scf::{transform_cfg_to_scf, At as CfgAt, CfgToScfInterface};
 pub use conversion::*;
+#[allow(unused_imports)]
+pub use convert::*;
 pub use diag::{Diagnostic, Note, Severity};
 pub use emit::{escape, unescape, Emit, Target};
 
@@ -44,5 +47,19 @@ pub use rewrite::*;
 pub use typed::*;
 
 pub use mlirpass_macros::{blocks, ops, pass, patterns};
+#[cfg(feature = "target.spirv")]
+pub use mlirbytecode;
+
+/// The extension traits the lowerings into spirv and emitc call on the rewriters.
+pub mod prelude {
+    #[cfg(all(feature = "dialect.arith", feature = "target.spirv"))]
+    pub use crate::ArithSpirvBuild;
+    #[cfg(all(feature = "dialect.memref", feature = "target.spirv"))]
+    pub use crate::MemrefSpirvBuild;
+    #[cfg(feature = "target.emitc")]
+    pub use crate::EmitcBuild;
+    #[cfg(feature = "target.spirv")]
+    pub use crate::SpirvBuild;
+}
 pub use mlirformat;
 pub use mlirformat::{AffineBin, AffineExpr, AffineMap, ApFloat, ApInt, Const, IntegerSet, Scalar};

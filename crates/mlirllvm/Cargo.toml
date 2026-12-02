@@ -54,3 +54,8 @@ all-dialects = ["dialect.acc", "dialect.affine", "dialect.amdgpu", "dialect.arit
 "dialect.xevm" = ["mlirpass/dialect.xevm"]
 "dialect.glsl" = ["mlirpass/dialect.glsl", "dialect.spirv"]
 "dialect.nir" = ["mlirpass/dialect.nir"]
+# mlirpass's conversions into spirv and emitc.
+all-targets = ["target.emitc", "target.spirv", "target.glsl"]
+"target.emitc" = ["mlirpass/target.emitc", "dialect.emitc"]
+"target.spirv" = ["mlirpass/target.spirv", "dialect.spirv"]
+"target.glsl" = ["mlirpass/target.glsl", "dialect.glsl", "target.spirv"]

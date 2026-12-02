@@ -1,7 +1,3 @@
-#[cfg(feature = "target.emitc")]
-mod emitc;
-#[cfg(feature = "target.spirv")]
-mod spirv;
 #[cfg(feature = "target.glsl")]
 mod glsl;
 #[cfg(feature = "target.x86_64")]
@@ -21,10 +17,9 @@ mod machine;
 mod stencil;
 
 pub use stencil::*;
-#[cfg(feature = "target.emitc")]
-pub use emitc::*;
+// SPIR-V binaries: mlirpass's, the writer mlirbytecode's.
 #[cfg(feature = "target.spirv")]
-pub use spirv::*;
+pub use mlirpass::SpirvBinary;
 #[cfg(feature = "target.glsl")]
 pub use glsl::*;
 #[cfg(feature = "target.x86_64")]

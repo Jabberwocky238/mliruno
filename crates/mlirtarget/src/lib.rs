@@ -1,8 +1,9 @@
 //! 最终产出：目标代码与产物。
 //!
-//! What mlirpass compiles to — EmitC, SPIR-V binaries, GLSL source, x86-64 and AArch64 machine
-//! code — and the lowerings into them, on top of mlirpass and mlirllvm. Its passes register with
-//! [`add_passes`]; [`passes`] is every pass of the three crates.
+//! What the compiler emits at the end, one way: GLSL source from SPIR-V, x86-64 / AArch64 / i686 /
+//! MIPS / RV32 machine code and a JIT's stencils, GPU machine code and images. The lowerings into
+//! spirv and emitc are mlirpass's, into llvm mlirllvm's. [`passes`] is every pass of the three
+//! crates.
 
 #![no_std]
 
@@ -17,8 +18,6 @@ use mlirllvm::*;
 #[allow(unused_imports)]
 use mlirpass::*;
 
-mod passes;
-mod patterns;
 #[path = "registry.gen.rs"]
 mod registry;
 mod targets;
@@ -29,23 +28,10 @@ pub mod binary;
 
 pub use ::mlirllvm;
 pub use ::mlirpass;
-// Empty when no dialect the crate lowers is on.
-#[allow(unused_imports)]
-pub use passes::*;
-#[allow(unused_imports)]
-pub use patterns::*;
 pub use registry::{add_passes, passes};
 pub use targets::*;
 
-/// The extension traits the lowerings here call on mlirpass's rewriters, and mlirllvm's.
+/// The extension traits mlirpass's and mlirllvm's lowerings call on the rewriters.
 pub mod prelude {
     pub use mlirllvm::prelude::*;
-    #[cfg(all(feature = "dialect.arith", feature = "target.spirv"))]
-    pub use crate::ArithSpirvBuild;
-    #[cfg(all(feature = "dialect.memref", feature = "target.spirv"))]
-    pub use crate::MemrefSpirvBuild;
-    #[cfg(feature = "target.emitc")]
-    pub use crate::EmitcBuild;
-    #[cfg(feature = "target.spirv")]
-    pub use crate::SpirvBuild;
 }

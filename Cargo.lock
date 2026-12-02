@@ -207,6 +207,7 @@ version = "0.15.0"
 dependencies = [
  "libc",
  "libm",
+ "mlirbytecode",
  "mlirformat",
  "mlirpass-macros",
  "moremath",

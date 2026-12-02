@@ -65,12 +65,12 @@ all-dialects = ["dialect.acc", "dialect.affine", "dialect.amdgpu", "dialect.arit
 "dialect.xevm" = ["mlirllvm/dialect.xevm"]
 "dialect.glsl" = ["mlirllvm/dialect.glsl", "target.spirv"]
 "dialect.nir" = ["mlirllvm/dialect.nir"]
-# One feature per backend (`src/targets`): its type converter, `convert-to-*`, the lowerings
-# into it, and what it emits.
+# One feature per target. The conversions into spirv and emitc are mlirpass's; what is emitted
+# from them (SPIR-V's GLSL source, `SpirvGlsl`) is here.
 all-targets = ["target.emitc", "target.spirv", "target.glsl", "target.x86_64", "target.aarch64", "target.x86", "target.mips32", "target.mips64", "target.riscv32", "target.gpu"]
-"target.emitc" = ["dialect.emitc"]
-"target.spirv" = ["dialect.spirv"]
-"target.glsl" = ["dialect.glsl", "target.spirv"]
+"target.emitc" = ["mlirllvm/target.emitc", "dialect.emitc"]
+"target.spirv" = ["mlirllvm/target.spirv", "dialect.spirv"]
+"target.glsl" = ["mlirllvm/target.glsl", "dialect.glsl", "target.spirv"]
 # CPU machine code from the llvm dialect: whole functions and a JIT's stencils (`StencilEmit`).
 "target.x86_64" = ["dialect.llvm"]
 "target.aarch64" = ["dialect.llvm"]
