@@ -1,0 +1,112 @@
+[package]
+name = "mlirtarget"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "What mlirpass compiles to: EmitC, SPIR-V binaries, GLSL source and CPU machine code, and the lowerings into them"
+
+[dependencies]
+mlirformat.workspace = true
+mlirpass.workspace = true
+mlirllvm.workspace = true
+mlirbytecode.workspace = true
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+thiserror = { version = "2", default-features = false }
+libm = "0.2"
+smallvec = { version = "1.15", default-features = false, features = ["union", "const_generics"] }
+moremath = { version = "0.2.1", default-features = false, features = ["alloc"] }
+
+# The command line's global allocator: glibc malloc fragments on the exact-length lists the parser
+# allocates. The library leaves the allocator to the program that links it.
+[target.'cfg(not(target_env = "msvc"))'.dependencies]
+tikv-jemallocator = { version = "0.7", optional = true }
+
+[features]
+default = ["std", "cli", "all-dialects", "all-targets"]
+std = ["mlirllvm/std", "mlirpass/std", "mlirformat/std", "mlirbytecode/std", "moremath/std", "serde/std", "thiserror/std"]
+# The `mlirpass` command line, every pass of mlirpass, mlirllvm and this crate, with jemalloc as
+# its allocator (not on MSVC).
+cli = ["std", "dep:tikv-jemallocator"]
+# One feature per dialect, as mlirpass's: its lowerings into the targets here.
+all-dialects = ["dialect.acc", "dialect.affine", "dialect.amdgpu", "dialect.arith", "dialect.bufferization", "dialect.cf", "dialect.complex", "dialect.emitc", "dialect.func", "dialect.gpu", "dialect.index", "dialect.linalg", "dialect.llvm", "dialect.math", "dialect.memref", "dialect.ml_program", "dialect.mpi", "dialect.nvgpu", "dialect.nvvm", "dialect.omp", "dialect.ptr", "dialect.quant", "dialect.scf", "dialect.shape", "dialect.sparse_tensor", "dialect.spirv", "dialect.tensor", "dialect.test", "dialect.tosa", "dialect.ub", "dialect.vector", "dialect.x86", "dialect.xegpu", "dialect.xevm"]
+"dialect.acc" = ["mlirllvm/dialect.acc"]
+"dialect.affine" = ["mlirllvm/dialect.affine", "dialect.arith"]
+"dialect.amdgpu" = ["mlirllvm/dialect.amdgpu", "dialect.memref"]
+"dialect.arith" = ["mlirllvm/dialect.arith"]
+"dialect.bufferization" = ["mlirllvm/dialect.bufferization", "dialect.memref"]
+"dialect.cf" = ["mlirllvm/dialect.cf"]
+"dialect.complex" = ["mlirllvm/dialect.complex", "dialect.arith"]
+"dialect.emitc" = ["mlirllvm/dialect.emitc"]
+"dialect.func" = ["mlirllvm/dialect.func"]
+"dialect.gpu" = ["mlirllvm/dialect.gpu", "dialect.arith", "dialect.memref"]
+"dialect.index" = ["mlirllvm/dialect.index", "dialect.arith"]
+"dialect.linalg" = ["mlirllvm/dialect.linalg", "dialect.arith", "dialect.affine", "dialect.memref", "dialect.tensor"]
+"dialect.llvm" = ["mlirllvm/dialect.llvm"]
+"dialect.math" = ["mlirllvm/dialect.math", "dialect.arith", "dialect.vector"]
+"dialect.memref" = ["mlirllvm/dialect.memref", "dialect.arith", "dialect.affine"]
+"dialect.ml_program" = ["mlirllvm/dialect.ml_program"]
+"dialect.mpi" = ["mlirllvm/dialect.mpi", "dialect.arith"]
+"dialect.nvgpu" = ["mlirllvm/dialect.nvgpu", "dialect.nvvm", "dialect.memref", "dialect.scf", "dialect.arith"]
+"dialect.nvvm" = ["mlirllvm/dialect.nvvm"]
+"dialect.omp" = ["mlirllvm/dialect.omp"]
+"dialect.ptr" = ["mlirllvm/dialect.ptr"]
+"dialect.quant" = ["mlirllvm/dialect.quant"]
+"dialect.scf" = ["mlirllvm/dialect.scf"]
+"dialect.shape" = ["mlirllvm/dialect.shape", "dialect.arith"]
+"dialect.sparse_tensor" = ["mlirllvm/dialect.sparse_tensor"]
+"dialect.spirv" = ["mlirllvm/dialect.spirv"]
+"dialect.tensor" = ["mlirllvm/dialect.tensor", "dialect.arith", "dialect.affine"]
+"dialect.test" = ["mlirllvm/dialect.test"]
+"dialect.tosa" = ["mlirllvm/dialect.tosa"]
+"dialect.ub" = ["mlirllvm/dialect.ub"]
+"dialect.vector" = ["mlirllvm/dialect.vector", "dialect.affine", "dialect.arith", "dialect.memref", "dialect.ub"]
+"dialect.x86" = ["mlirllvm/dialect.x86", "dialect.memref"]
+"dialect.xegpu" = ["mlirllvm/dialect.xegpu", "dialect.xevm", "dialect.vector", "dialect.memref", "dialect.arith", "dialect.index", "dialect.scf", "dialect.gpu"]
+"dialect.xevm" = ["mlirllvm/dialect.xevm"]
+"dialect.glsl" = ["mlirllvm/dialect.glsl", "target.spirv"]
+"dialect.nir" = ["mlirllvm/dialect.nir"]
+# One feature per backend (`src/targets`): its type converter, `convert-to-*`, the lowerings
+# into it, and what it emits.
+all-targets = ["target.emitc", "target.spirv", "target.glsl", "target.x86_64", "target.aarch64"]
+"target.emitc" = ["dialect.emitc"]
+"target.spirv" = ["dialect.spirv"]
+"target.glsl" = ["dialect.glsl", "target.spirv"]
+# CPU machine code from the llvm dialect: whole functions and a JIT's stencils (`StencilEmit`).
+"target.x86_64" = ["dialect.llvm"]
+"target.aarch64" = ["dialect.llvm"]
+
+[[bin]]
+name = "mlirpass"
+path = "src/main.rs"
+required-features = ["cli"]
+
+[dev-dependencies]
+# Executable memory for the machine code tests.
+libc = "0.2"
+
+# The fixtures run every dialect's and backend's passes.
+[[test]]
+name = "passes"
+required-features = ["all-dialects", "all-targets"]
+
+[[test]]
+name = "spirv_binary"
+required-features = ["target.glsl"]
+
+[[test]]
+name = "spirv_glsl"
+required-features = ["all-dialects", "target.glsl"]
+
+# The same shaders through the local OpenGL: as GLSL source, and as the SPIR-V convert-glsl-to-spirv makes (ARB_gl_spirv).
+[[test]]
+name = "gl"
+required-features = ["target.glsl"]
+
+# The CPU targets: encodings against llvm-mc, machine code run in process.
+[[test]]
+name = "machine_code"
+required-features = ["target.x86_64", "target.aarch64"]
+
+[[test]]
+name = "vulkan"
+required-features = ["all-dialects", "target.spirv"]

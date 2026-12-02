@@ -1,0 +1,30 @@
+1	verify	'arm_sme.get_tile' op result #0 must be a vector type that fits into a SME tile, but got 'vector<[16]xi8>'
+2	verify	'arm_sme.get_tile' op result #0 must be a vector type that fits into a SME tile, but got 'vector<[16]x[16]xi4>'
+3	verify	'arm_sme.get_tile' op result #0 must be a vector type that fits into a SME tile, but got 'vector<16x[16]xi8>'
+4	verify	'arm_sme.get_tile' op result #0 must be a vector type that fits into a SME tile, but got 'vector<[16]x16xi8>'
+5	verify	'arm_sme.get_tile' op result #0 must be a vector type that fits into a SME tile, but got 'vector<[4]x[16]xi8>'
+6	verify	'arm_sme.insert_tile_slice' op failed to verify that type of 'vector' matches type of 'tile' slice
+7	verify	'arm_sme.insert_tile_slice' op failed to verify that type of 'vector' matches type of 'tile' slice
+8	verify	'arm_sme.insert_tile_slice' op failed to verify that type of 'vector' matches type of 'tile' slice
+9	verify	'arm_sme.extract_tile_slice' op failed to verify that type of 'result' matches type of 'tile' slice
+10	verify	'arm_sme.extract_tile_slice' op failed to verify that type of 'result' matches type of 'tile' slice
+11	parse	use of value '%pad' expects different type than prior uses: 'f64' vs 'f32'
+12	parse	use of value '%mask' expects different type than prior uses: 'vector<[2]x[2]xi1>' vs 'vector<[4]x[4]xi1>'
+13	verify	'arm_sme.tile_load' op failed to verify that both `padding` and `mask` should be provided or neither
+14	verify	'arm_sme.tile_load' op operand #0 must be 2D memref of any non-token type values, but got 'memref<?xf64>'
+15	verify	'arm_sme.tile_load' op failed to verify that all of {result, base} have same element type
+16	verify	'arm_sme.load_tile_slice' op failed to verify that `mask` has i1 element type and the shape is a slice of `result`
+17	verify	'arm_sme.load_tile_slice' op failed to verify that all of {tile, base} have same element type
+18	parse	use of value '%mask' expects different type than prior uses: 'vector<[16]x[16]xi1>' vs 'vector<[1]x[1]xi1>'
+19	verify	'arm_sme.tile_store' op operand #1 must be 2D memref of any non-token type values, but got 'memref<?xi8>'
+20	verify	'arm_sme.tile_store' op failed to verify that all of {valueToStore, base} have same element type
+21	verify	'arm_sme.store_tile_slice' op failed to verify that `mask` has i1 element type and the shape is a slice of `tile`
+22	verify	'arm_sme.store_tile_slice' op failed to verify that all of {tile, base} have same element type
+23	verify	'arm_sme.outerproduct' op result #0 must be a vector type that fits into a SME tile, but got 'vector<[2]x[2]xi16>'
+24	verify	'arm_sme.outerproduct' op failed to verify that all of {lhs, rhs} have same type
+25	verify	'arm_sme.fmopa_2way' op failed to verify that all of {lhs, rhs} have same type
+26	parse	use of value '%maskA' expects different type than prior uses: 'vector<[8]xi1>' vs 'vector<[4]xi1>'
+27	parse	use of value '%maskB' expects different type than prior uses: 'vector<[8]xi1>' vs 'vector<[4]xi1>'
+28	verify	'arm_sme.fmopa_2way' op failed to verify that both `lhsMask` and `rhsMask` should be provided or neither
+29	parse	use of value '%acc' expects different type than prior uses: 'vector<[4]x[4]xf32>' vs 'vector<[2]x[2]xi64>'
+30	verify	'arm_sme.smopa_4way' op failed to verify that tile element size equals input element size * 4

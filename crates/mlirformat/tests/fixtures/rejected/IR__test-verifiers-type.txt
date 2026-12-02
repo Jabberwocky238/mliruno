@@ -1,0 +1,6 @@
+1	parse	failed to verify 'param': 16-bit signless integer or 32-bit signless integer
+4	parse	failed to verify 'elementType': VectorElementTypeInterface instance
+6	parse	failed to verify that value must be positive
+9	parse	failed to verify that value must be at least min
+11	parse	failed to verify 'elementType': 16-bit signless integer or 32-bit signless integer
+12	parse	failed to verify that count must match number of elements

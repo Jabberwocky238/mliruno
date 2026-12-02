@@ -1,0 +1,86 @@
+[package]
+name = "mlirpass"
+version = "0.15.0"
+edition = "2024"
+description = "MLIR passes in Rust: mutable IR, pattern rewriting, dialect conversion and the upstream lowerings, on top of mlirformat"
+license = "MIT"
+repository = "https://github.com/Jabberwocky238/mlirpass"
+readme = "README.md"
+keywords = ["mlir", "compiler", "ir", "pass", "lowering"]
+categories = ["compilers", "no-std"]
+# The mlir-opt fixtures stay in the repository.
+exclude = ["tests", "fuzz"]
+
+[dependencies]
+mlirpass-macros.workspace = true
+mlirformat.workspace = true
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+thiserror = { version = "2", default-features = false }
+# f64 trunc / ldexp / rint without std (all exact).
+libm = "0.2"
+# An op's operands, results, successors and regions, a block's arguments, a value's uses: a few
+# inline, no allocation each (`ir::Ids`).
+smallvec = { version = "1.15", default-features = false, features = ["union", "const_generics"] }
+# What runs tasks: a pipeline runs on any `moremath::Executor` (`ThreadMulti` by default), the kind
+# mlirformat's `parse_in` / `print_in` take too.
+moremath = { version = "0.2.1", default-features = false, features = ["alloc"] }
+
+
+[features]
+default = ["std", "all-dialects"]
+std = ["mlirformat/std", "moremath/std", "serde/std", "thiserror/std"]
+# One feature per dialect: its op interfaces, folds, canonicalization patterns, its own
+# transforms and its lowerings to other dialects (`dialect.scf`). A lowering into a backend
+# lives in mlirllvm / mlirtarget.
+all-dialects = ["dialect.acc", "dialect.affine", "dialect.amdgpu", "dialect.arith", "dialect.bufferization", "dialect.cf", "dialect.complex", "dialect.emitc", "dialect.func", "dialect.gpu", "dialect.index", "dialect.linalg", "dialect.llvm", "dialect.math", "dialect.memref", "dialect.ml_program", "dialect.mpi", "dialect.nvgpu", "dialect.nvvm", "dialect.omp", "dialect.ptr", "dialect.quant", "dialect.scf", "dialect.shape", "dialect.sparse_tensor", "dialect.spirv", "dialect.tensor", "dialect.test", "dialect.tosa", "dialect.ub", "dialect.vector", "dialect.x86", "dialect.xegpu", "dialect.xevm"]
+"dialect.acc" = []
+"dialect.affine" = ["dialect.arith"]
+"dialect.amdgpu" = ["dialect.memref"]
+"dialect.arith" = []
+"dialect.bufferization" = ["dialect.memref"]
+"dialect.cf" = []
+"dialect.complex" = ["dialect.arith"]
+"dialect.emitc" = []
+"dialect.func" = []
+"dialect.gpu" = ["dialect.arith", "dialect.memref"]
+"dialect.index" = ["dialect.arith"]
+"dialect.linalg" = ["dialect.arith", "dialect.affine", "dialect.memref", "dialect.tensor"]
+"dialect.llvm" = []
+"dialect.math" = ["dialect.arith", "dialect.vector"]
+"dialect.memref" = ["dialect.arith", "dialect.affine"]
+"dialect.ml_program" = []
+"dialect.mpi" = ["dialect.arith"]
+"dialect.nvgpu" = ["dialect.nvvm", "dialect.memref", "dialect.scf", "dialect.arith"]
+"dialect.nvvm" = []
+"dialect.omp" = []
+"dialect.ptr" = []
+"dialect.quant" = []
+"dialect.scf" = []
+"dialect.shape" = ["dialect.arith"]
+"dialect.sparse_tensor" = []
+"dialect.spirv" = []
+"dialect.tensor" = ["dialect.arith", "dialect.affine"]
+"dialect.test" = []
+"dialect.tosa" = []
+"dialect.ub" = []
+"dialect.vector" = ["dialect.affine", "dialect.arith", "dialect.memref", "dialect.ub"]
+"dialect.x86" = ["dialect.memref"]
+"dialect.xegpu" = ["dialect.xevm", "dialect.vector", "dialect.memref", "dialect.arith", "dialect.index", "dialect.scf", "dialect.gpu"]
+"dialect.xevm" = []
+# GLSL (ES 1.00 / 3.00) shaders: mlirformat's glsl dialect, lowered by the passes here.
+"dialect.glsl" = ["dialect.spirv"]
+# Mesa's NIR ALU opcodes (mlirformat's nir dialect): the algebraic rules of nir_opt_algebraic, as Mesa's drivers apply them.
+"dialect.nir" = []
+
+[dev-dependencies]
+# Executable memory for the machine code tests.
+libc = "0.2"
+
+[[test]]
+name = "asm_names"
+required-features = ["all-dialects"]
+
+[[test]]
+name = "glsl"
+required-features = ["dialect.glsl"]
+

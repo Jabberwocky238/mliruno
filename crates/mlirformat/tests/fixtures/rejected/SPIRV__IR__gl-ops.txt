@@ -1,0 +1,57 @@
+1	verify	'spirv.GL.Exp' op operand #0 must be 16/32-bit float or fixed-length vector of 16/32-bit float values of length 2/3/4/8/16 of ranks 1, but got 'i32'
+2	verify	'spirv.GL.Exp' op operand #0 must be 16/32-bit float or fixed-length vector of 16/32-bit float values of length 2/3/4/8/16 of ranks 1, but got 'vector<5xf32>'
+3	parse	expected ':'
+4	parse	expected non-function type
+5	verify	'spirv.GL.Exp' op operand #0 must be 16/32-bit float or fixed-length vector of 16/32-bit float values of length 2/3/4/8/16 of ranks 1, but got 'bf16'
+7	verify	'spirv.GL.FMax' op operand #0 must be 16/32/64-bit float or fixed-length vector of 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'vector<3xbf16>'
+10	verify	'spirv.GL.Atan2' op operand #0 must be 16/32-bit float or fixed-length vector of 16/32-bit float values of length 2/3/4/8/16 of ranks 1, but got 'i32'
+25	verify	member zero of the resulting struct type must be the same type as the operand
+26	verify	'spirv.GL.FrexpStruct' op operand #0 must be 16/32/64-bit float or fixed-length vector of 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'i32'
+27	verify	member one of the resulting struct type must have the same number of components as the operand type
+28	verify	member one of the resulting struct type must be a scalar or vector of 32 bit integer type
+31	verify	'spirv.GL.Ldexp' op operands must both be scalars or vectors
+32	verify	'spirv.GL.Ldexp' op operands must both be scalars or vectors
+33	verify	'spirv.GL.Ldexp' op operands must have the same number of elements
+36	verify	'spirv.GL.FindILsb' op operand #0 must be 8/16/32/64-bit integer or fixed-length vector of 8/16/32/64-bit integer values of length 2/3/4/8/16 of ranks 1, but got 'f32'
+38	verify	'spirv.GL.FindSMsb' op operand #0 must be Int32 or fixed-length vector of Int32 values of length 2/3/4/8/16 of ranks 1, but got 'i64'
+40	verify	'spirv.GL.FindUMsb' op operand #0 must be Int32 or fixed-length vector of Int32 values of length 2/3/4/8/16 of ranks 1, but got 'i64'
+42	verify	'spirv.GL.Distance' op operand #0 must be 16/32/64-bit float or fixed-length vector of 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'i32'
+43	verify	'spirv.GL.Distance' op failed to verify that all of {p0, p1} have same type
+44	verify	'spirv.GL.Distance' op operand #0 must be 16/32/64-bit float or fixed-length vector of 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'vector<5xf32>'
+45	verify	'spirv.GL.Distance' op result #0 must be 16/32/64-bit float, but got 'i32'
+47	verify	'spirv.GL.Cross' op operand #0 must be 16/32/64-bit float or fixed-length vector of 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'vector<3xi32>'
+49	verify	'spirv.GL.Normalize' op operand #0 must be 16/32/64-bit float or fixed-length vector of 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'i32'
+51	verify	'spirv.GL.Reflect' op operand #0 must be 16/32/64-bit float or fixed-length vector of 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'i32'
+53	verify	'spirv.GL.Step' op operand #0 must be 16/32/64-bit float or fixed-length vector of 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'i32'
+56	verify	'spirv.GL.Fract' op operand #0 must be 16/32/64-bit float or fixed-length vector of 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'i32'
+58	verify	'spirv.GL.Log2' op operand #0 must be 16/32-bit float or fixed-length vector of 16/32-bit float values of length 2/3/4/8/16 of ranks 1, but got 'i32'
+60	verify	'spirv.GL.Tanh' op operand #0 must be 16/32-bit float or fixed-length vector of 16/32-bit float values of length 2/3/4/8/16 of ranks 1, but got 'i32'
+62	verify	'spirv.GL.Exp2' op operand #0 must be 16/32-bit float or fixed-length vector of 16/32-bit float values of length 2/3/4/8/16 of ranks 1, but got 'i32'
+64	verify	'spirv.GL.PackHalf2x16' op result #0 must be Int32, but got 'i16'
+65	verify	'spirv.GL.PackHalf2x16' op operand #0 must be vector of Float32 values of length 2, but got 'vector<3xf32>'
+66	verify	'spirv.GL.PackHalf2x16' op operand #0 must be vector of Float32 values of length 2, but got 'vector<2xi32>'
+67	parse	custom op 'spirv.GL.PackHalf2x16' invalid kind of type specified: expected builtin.vector, but found 'f32'
+68	parse	custom op 'spirv.GL.PackHalf2x16' invalid kind of type specified: expected builtin.integer, but found 'vector<2xi32>'
+70	verify	'spirv.GL.UnpackHalf2x16' op operand #0 must be Int32, but got 'i16'
+71	verify	'spirv.GL.UnpackHalf2x16' op result #0 must be vector of Float32 values of length 2, but got 'vector<3xf32>'
+72	verify	'spirv.GL.UnpackHalf2x16' op result #0 must be vector of Float32 values of length 2, but got 'vector<2xi32>'
+73	parse	custom op 'spirv.GL.UnpackHalf2x16' invalid kind of type specified: expected builtin.integer, but found 'vector<2xf32>'
+74	parse	custom op 'spirv.GL.UnpackHalf2x16' invalid kind of type specified: expected builtin.vector, but found 'f32'
+76	verify	'spirv.GL.PackSnorm4x8' op result #0 must be Int32, but got 'i16'
+77	verify	'spirv.GL.PackSnorm4x8' op operand #0 must be vector of Float32 values of length 4, but got 'vector<3xf32>'
+78	verify	'spirv.GL.PackSnorm4x8' op operand #0 must be vector of Float32 values of length 4, but got 'vector<4xi32>'
+79	parse	custom op 'spirv.GL.PackSnorm4x8' invalid kind of type specified: expected builtin.vector, but found 'f32'
+80	parse	custom op 'spirv.GL.PackSnorm4x8' invalid kind of type specified: expected builtin.integer, but found 'vector<4xi32>'
+82	verify	'spirv.GL.UnpackSnorm4x8' op operand #0 must be Int32, but got 'i16'
+83	verify	'spirv.GL.UnpackSnorm4x8' op result #0 must be vector of Float32 values of length 4, but got 'vector<3xf32>'
+84	verify	'spirv.GL.UnpackSnorm4x8' op result #0 must be vector of Float32 values of length 4, but got 'vector<4xi32>'
+85	parse	custom op 'spirv.GL.UnpackSnorm4x8' invalid kind of type specified: expected builtin.integer, but found 'vector<4xf32>'
+86	parse	custom op 'spirv.GL.UnpackSnorm4x8' invalid kind of type specified: expected builtin.vector, but found 'f32'
+88	verify	'spirv.GL.Length' op operand #0 must be 16/32/64-bit float or fixed-length vector of 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'i32'
+89	verify	'spirv.GL.Length' op failed to verify that result type must match operand element type
+90	verify	'spirv.GL.Length' op operand #0 must be 16/32/64-bit float or fixed-length vector of 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'vector<3xi32>'
+91	verify	'spirv.GL.Length' op failed to verify that result type must match operand element type
+92	verify	'spirv.GL.Length' op result #0 must be 16/32/64-bit float, but got 'i32'
+93	verify	'spirv.GL.Length' op result #0 must be 16/32/64-bit float, but got 'vector<3xf32>'
+95	verify	'spirv.GL.Radians' op operand #0 must be 16/32-bit float or fixed-length vector of 16/32-bit float values of length 2/3/4/8/16 of ranks 1, but got 'i32'
+97	verify	'spirv.GL.Degrees' op operand #0 must be 16/32-bit float or fixed-length vector of 16/32-bit float values of length 2/3/4/8/16 of ranks 1, but got 'i32'

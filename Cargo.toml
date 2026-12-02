@@ -1,0 +1,44 @@
+[package]
+name = "mliruno"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+mlirformat.workspace = true
+mlirbytecode.workspace = true
+mlirpass.workspace = true
+mlirllvm.workspace = true
+mlirtarget.workspace = true
+
+[workspace]
+resolver = "3"
+members = [
+    "crates/mlirformat",
+    "crates/mlirformat/macros",
+    "crates/mlirbytecode",
+    "crates/mlirpass",
+    "crates/mlirpass/macros",
+    "crates/mlirllvm",
+    "crates/mlirtarget",
+]
+# Crates of their own, depending on a member by path.
+exclude = [
+    "crates/mlirformat/sampleplugin",
+    "crates/mlirformat/tests/nostd",
+    "crates/mlirpass/fuzz",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+mlirformat = { path = "crates/mlirformat", version = "0.9.1", default-features = false }
+mlirformat-macros = { path = "crates/mlirformat/macros", version = "0.9.0" }
+mlirbytecode = { path = "crates/mlirbytecode", version = "0.7.0" }
+mlirpass = { path = "crates/mlirpass", version = "0.15.0", default-features = false }
+mlirpass-macros = { path = "crates/mlirpass/macros", version = "0.5.0" }
+mlirllvm = { path = "crates/mlirllvm", default-features = false }
+mlirtarget = { path = "crates/mlirtarget", default-features = false }

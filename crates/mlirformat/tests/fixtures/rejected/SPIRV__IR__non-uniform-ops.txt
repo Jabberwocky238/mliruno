@@ -1,0 +1,59 @@
+1	verify	'spirv.GroupNonUniformBallot' op failed to verify that execution_scope must be 'Workgroup' or 'Subgroup'
+2	verify	'spirv.GroupNonUniformBallot' op result #0 must be vector of 8/16/32/64-bit signless/unsigned integer values of length 4 of ranks 1, but got 'vector<4xsi32>'
+4	verify	'spirv.GroupNonUniformBallotFindLSB' op failed to verify that execution_scope must be 'Workgroup' or 'Subgroup'
+5	verify	'spirv.GroupNonUniformBallotFindLSB' op result #0 must be 8/16/32/64-bit signless/unsigned integer, but got 'si32'
+7	verify	'spirv.GroupNonUniformBallotFindMSB' op failed to verify that execution_scope must be 'Workgroup' or 'Subgroup'
+8	verify	'spirv.GroupNonUniformBallotFindMSB' op result #0 must be 8/16/32/64-bit signless/unsigned integer, but got 'si32'
+11	verify	'spirv.GroupNonUniformBroadcast' op failed to verify that execution_scope must be 'Workgroup' or 'Subgroup'
+12	verify	'spirv.GroupNonUniformBroadcast' op id must be the result of a constant op
+13	verify	'spirv.GroupNonUniformBroadcast' op operand #0 must be 8/16/32/64-bit integer or 16/32/64-bit float or bool or vector of bool or 8/16/32/64-bit integer or 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'bf16'
+14	verify	'spirv.GroupNonUniformBroadcast' op operand #0 must be 8/16/32/64-bit integer or 16/32/64-bit float or bool or vector of bool or 8/16/32/64-bit integer or 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'f8E4M3FN'
+18	verify	'spirv.GroupNonUniformBroadcastFirst' op failed to verify that execution_scope must be 'Subgroup'
+19	verify	'spirv.GroupNonUniformBroadcastFirst' op operand #0 must be 8/16/32/64-bit integer or 16/32/64-bit float or bool or vector of bool or 8/16/32/64-bit integer or 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got '!spirv.array<3 x i32>'
+20	verify	'spirv.GroupNonUniformBroadcastFirst' op failed to verify that all of {value, result} have same type
+22	verify	'spirv.GroupNonUniformElect' op failed to verify that execution_scope must be 'Workgroup' or 'Subgroup'
+24	verify	'spirv.GroupNonUniformFMul' op operand #0 must be 16/32/64-bit float or fixed-length vector of 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'bf16'
+26	verify	'spirv.GroupNonUniformFMax' op operand #0 must be 16/32/64-bit float or fixed-length vector of 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'bf16'
+29	verify	'spirv.GroupNonUniformIAdd' op failed to verify that execution_scope must be 'Workgroup' or 'Subgroup'
+30	verify	'spirv.GroupNonUniformIAdd' op cluster size operand must be provided for 'ClusteredReduce' group operation
+31	verify	'spirv.GroupNonUniformIAdd' op cluster size operand must come from a constant op
+32	verify	'spirv.GroupNonUniformIAdd' op cluster size operand must be a power of two
+37	verify	'spirv.GroupNonUniformShuffle' op operand #0 must be 8/16/32/64-bit integer or 16/32/64-bit float or bool or vector of bool or 8/16/32/64-bit integer or 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'bf16'
+38	verify	'spirv.GroupNonUniformShuffle' op operand #0 must be 8/16/32/64-bit integer or 16/32/64-bit float or bool or vector of bool or 8/16/32/64-bit integer or 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'f8E4M3FN'
+39	verify	'spirv.GroupNonUniformShuffle' op failed to verify that execution_scope must be 'Workgroup' or 'Subgroup'
+40	verify	'spirv.GroupNonUniformShuffle' op second operand must be a singless/unsigned integer
+42	verify	'spirv.GroupNonUniformShuffleXor' op operand #0 must be 8/16/32/64-bit integer or 16/32/64-bit float or bool or vector of bool or 8/16/32/64-bit integer or 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'bf16'
+43	verify	'spirv.GroupNonUniformShuffleXor' op operand #0 must be 8/16/32/64-bit integer or 16/32/64-bit float or bool or vector of bool or 8/16/32/64-bit integer or 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'f8E4M3FN'
+44	verify	'spirv.GroupNonUniformShuffleXor' op failed to verify that execution_scope must be 'Workgroup' or 'Subgroup'
+45	verify	'spirv.GroupNonUniformShuffleXor' op second operand must be a singless/unsigned integer
+47	verify	'spirv.GroupNonUniformShuffleUp' op operand #0 must be 8/16/32/64-bit integer or 16/32/64-bit float or bool or vector of bool or 8/16/32/64-bit integer or 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'bf16'
+48	verify	'spirv.GroupNonUniformShuffleUp' op operand #0 must be 8/16/32/64-bit integer or 16/32/64-bit float or bool or vector of bool or 8/16/32/64-bit integer or 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'f8E4M3FN'
+49	verify	'spirv.GroupNonUniformShuffleUp' op failed to verify that execution_scope must be 'Workgroup' or 'Subgroup'
+50	verify	'spirv.GroupNonUniformShuffleUp' op second operand must be a singless/unsigned integer
+52	verify	'spirv.GroupNonUniformShuffleDown' op operand #0 must be 8/16/32/64-bit integer or 16/32/64-bit float or bool or vector of bool or 8/16/32/64-bit integer or 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'bf16'
+53	verify	'spirv.GroupNonUniformShuffleDown' op operand #0 must be 8/16/32/64-bit integer or 16/32/64-bit float or bool or vector of bool or 8/16/32/64-bit integer or 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got 'f8E4M3FN'
+54	verify	'spirv.GroupNonUniformShuffleDown' op failed to verify that execution_scope must be 'Workgroup' or 'Subgroup'
+55	verify	'spirv.GroupNonUniformShuffleDown' op second operand must be a singless/unsigned integer
+59	verify	'spirv.GroupNonUniformBitwiseAnd' op operand #0 must be 8/16/32/64-bit integer or fixed-length vector of 8/16/32/64-bit integer values of length 2/3/4/8/16 of ranks 1, but got 'i1'
+61	verify	'spirv.GroupNonUniformBitwiseOr' op operand #0 must be 8/16/32/64-bit integer or fixed-length vector of 8/16/32/64-bit integer values of length 2/3/4/8/16 of ranks 1, but got 'i1'
+63	verify	'spirv.GroupNonUniformBitwiseXor' op operand #0 must be 8/16/32/64-bit integer or fixed-length vector of 8/16/32/64-bit integer values of length 2/3/4/8/16 of ranks 1, but got 'i1'
+65	verify	'spirv.GroupNonUniformLogicalAnd' op operand #0 must be bool or fixed-length vector of bool values of length 2/3/4/8/16 of ranks 1, but got 'i32'
+67	verify	'spirv.GroupNonUniformLogicalOr' op operand #0 must be bool or fixed-length vector of bool values of length 2/3/4/8/16 of ranks 1, but got 'i32'
+69	verify	'spirv.GroupNonUniformLogicalXor' op operand #0 must be bool or fixed-length vector of bool values of length 2/3/4/8/16 of ranks 1, but got 'i32'
+72	verify	'spirv.GroupNonUniformRotateKHR' op failed to verify that execution_scope must be 'Workgroup' or 'Subgroup'
+73	verify	'spirv.GroupNonUniformRotateKHR' op operand #1 must be 8/16/32/64-bit signless/unsigned integer, but got 'si32'
+74	verify	'spirv.GroupNonUniformRotateKHR' op operand #2 must be 8/16/32/64-bit signless/unsigned integer, but got 'si32'
+75	verify	'spirv.GroupNonUniformRotateKHR' op cluster size operand must come from a constant op
+76	verify	'spirv.GroupNonUniformRotateKHR' op cluster size operand must be a power of two
+78	verify	'spirv.GroupNonUniformAll' op failed to verify that execution_scope must be 'Subgroup'
+80	verify	'spirv.GroupNonUniformAny' op failed to verify that execution_scope must be 'Subgroup'
+83	verify	'spirv.GroupNonUniformAllEqual' op failed to verify that execution_scope must be 'Subgroup'
+86	verify	'spirv.GroupNonUniformQuadSwap' op failed to verify that execution_scope must be 'Subgroup'
+87	parse	expected '<'
+88	verify	'spirv.GroupNonUniformQuadSwap' op operand #0 must be 8/16/32/64-bit integer or 16/32/64-bit float or bool or vector of bool or 8/16/32/64-bit integer or 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1, but got '!spirv.array<3 x i32>'
+90	verify	'spirv.GroupNonUniformBallotBitCount' op failed to verify that execution_scope must be 'Subgroup'
+91	verify	'spirv.GroupNonUniformBallotBitCount' op operand #0 must be vector of 32-bit signless/unsigned integer values of length 4 of ranks 1, but got 'vector<3xi32>'
+92	verify	'spirv.GroupNonUniformBallotBitCount' op operand #0 must be vector of 32-bit signless/unsigned integer values of length 4 of ranks 1, but got 'vector<4xi8>'
+93	verify	'spirv.GroupNonUniformBallotBitCount' op operand #0 must be vector of 32-bit signless/unsigned integer values of length 4 of ranks 1, but got 'vector<4xsi32>'
+94	verify	'spirv.GroupNonUniformBallotBitCount' op result #0 must be 8/16/32/64-bit signless/unsigned integer, but got 'f32'
+95	verify	'spirv.GroupNonUniformBallotBitCount' op result #0 must be 8/16/32/64-bit signless/unsigned integer, but got 'si32'

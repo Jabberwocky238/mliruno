@@ -1,0 +1,81 @@
+2	verify	'spirv.mlir.addressof' op expected spirv.GlobalVariable symbol
+3	verify	'spirv.mlir.addressof' op result type mismatch with the referenced global variable's type
+5	verify	'spirv.Constant' op cannot have attribute: unit
+6	verify	'spirv.Constant' op result or element type ('vector<2xf32>') does not match value type ('vector<2xi32>'), must be the same or spirv.array
+7	verify	'spirv.Constant' op must have spirv.array or spirv.struct result type for array value
+8	verify	'spirv.Constant' op only support nested array result type
+9	verify	'spirv.Constant' op result or element type ('vector<4xi32>') does not match value type ('tensor<4xi32>'), must be the same or spirv.array
+10	verify	'spirv.Constant' op result element type ('i32') does not match value element type ('f32')
+11	verify	'spirv.Constant' op result number of elements (6) does not match value number of elements (4)
+12	verify	'spirv.Constant' op expected a splat dense attribute for cooperative matrix constant, but found dense<[[1.000000e+00, 2.000000e+00], [3.000000e+00, 4.000000e+00]]> : !spirv.coopmatrix<2x2xf32, Subgroup, MatrixAcc>
+13	verify	'spirv.Constant' op number of constituents (1) does not match number of struct members (2)
+14	verify	'spirv.Constant' op result type ('f32') does not match value type ('i32')
+15	verify	'spirv.Constant' op cannot have an identified struct as a constant type
+16	parse	floating point value not valid for specified type
+17	parse	unexpected decimal integer literal for a floating point value
+18	verify	'spirv.EXT.ConstantCompositeReplicate' op result #0 must be vector of bool or 8/16/32/64-bit integer or 16/32/64-bit float values of length 2/3/4/8/16 of ranks 1 or vector of BFloat16 or Float8E4M3 or Float8E5M2 values of length 2/3/4/8/16 of ranks 1 or any SPIR-V array type or any SPIR-V runtime array type or any SPIR-V struct type or any SPIR-V cooperative matrix type or any SPIR-V matrix type or any SPIR-V tensorArm type, but got 'i32'
+19	verify	expected value attribute type 'f32', but got: 'i32'
+20	verify	expected value attribute type '!spirv.array<3 x i32>' or 'i32', but got: 'vector<2xi32>'
+21	verify	expected value attribute type 'f32', but got: 'i32'
+22	verify	expected value attribute type 'vector<3xi32>' or 'i32', but got: 'vector<2xi32>'
+24	parse	custom op 'spirv.EntryPoint' invalid kind of attribute specified
+25	verify	function 'do_something' not found in 'spirv.module'
+26	verify	'spirv.EntryPoint' op failed to verify that op must appear in a module-like op's block
+27	verify	duplicate of a previous EntryPointOp
+28	parse	custom op 'spirv.EntryPoint' invalid execution_model attribute specification: "ContractionOff"
+30	parse	custom op 'spirv.ExecutionMode' invalid execution_mode attribute specification: "GLCompute"
+32	parse	expected attribute value
+33	verify	'spirv.ExecutionModeId' op expected ExecutionMode that takes extra operands that are <id> operands, got: ContractionOff
+34	parse	custom op 'spirv.ExecutionModeId' invalid execution_mode attribute specification: "GLCompute"
+35	parse	custom op 'spirv.ExecutionModeId' invalid kind of attribute specified
+38	verify	'spirv.module' cannot contain external functions without 'Import' linkage_attributes (LinkageAttributes)
+39	parse	custom op 'spirv.func' expected function_control attribute specified as string
+40	verify	'spirv.func' op cannot have more than one result
+41	parse	custom op 'spirv.func' expected SSA identifier
+42	verify	'spirv.func' op failed to verify that op must appear in a module-like op's block
+51	parse	custom op 'spirv.GlobalVariable' expected spirv.ptr type
+52	verify	'spirv.GlobalVariable' op result must be of a !spv.ptr type
+53	verify	'spirv.GlobalVariable' op initializer must be result of a spirv.SpecConstant or spirv.SpecConstantCompositeOp op
+54	verify	'spirv.GlobalVariable' op storage class cannot be 'Generic'
+55	verify	'spirv.GlobalVariable' op storage class cannot be 'Function'
+56	verify	'spirv.GlobalVariable' op with Import linkage type must not have an initializer
+57	verify	'spirv.GlobalVariable' op failed to verify that op must appear in a module-like op's block
+59	verify	'spirv.GlobalVariable' op  with physical buffer pointer must be decorated either 'AliasedPointer' or 'RestrictPointer'
+60	verify	'spirv.GlobalVariable' op  with physical buffer pointer must have exactly one aliasing decoration
+62	verify	'spirv.GlobalVariable' op  with physical buffer pointer must be decorated either 'AliasedPointer' or 'RestrictPointer'
+63	verify	'spirv.GlobalVariable' op  with physical buffer pointer must have exactly one aliasing decoration
+65	parse	custom op 'spirv.module' expected valid keyword
+66	parse	custom op 'spirv.module' invalid addressing_model attribute specification: Physical
+67	parse	custom op 'spirv.module' expected valid keyword
+68	parse	custom op 'spirv.module' invalid memory_model attribute specification: Bla
+69	verify	'spirv.module' op expects region #0 to have 0 or 1 blocks
+70	verify	'spirv.module' can only contain spirv.* ops
+71	verify	functions in 'spirv.module' can only contain spirv.* ops
+72	verify	'spirv.module' cannot contain external functions without 'Import' linkage_attributes (LinkageAttributes)
+76	verify	'spirv.mlir.referenceof' op expected spirv.SpecConstant or spirv.SpecConstantComposite symbol
+77	verify	'spirv.mlir.referenceof' op result type mismatch with the referenced specialization constant's type
+78	verify	'spirv.mlir.referenceof' op result type mismatch with the referenced specialization constant's type
+80	verify	'spirv.SpecConstant' op SpecId cannot be negative
+81	verify	'spirv.SpecConstant' op default value bitwidth disallowed
+82	verify	'spirv.SpecConstant' op default value can only be a bool, integer, or float scalar
+83	verify	'spirv.SpecConstant' op failed to verify that op must appear in a module-like op's block
+84	verify	result type must be a composite type, but provided 'i32'
+86	verify	has incorrect number of operands: expected 4, but provided 3
+87	verify	has incorrect types of operands: expected 'f32', but provided 'i32'
+89	verify	has incorrect number of operands: expected 2, but provided 3
+90	verify	has incorrect types of operands: expected 'i32', but provided 'f32'
+92	verify	has incorrect number of operands: expected 4, but provided 3
+93	verify	has incorrect types of operands: expected 'f32', but provided 'i32'
+96	verify	has incorrect types of operands: expected '!spirv.array<3 x f32>', but provided '!spirv.array<2 x f32>'
+97	verify	unsupported constituent "gv": must reference a spirv.SpecConstant or spirv.SpecConstantComposite
+98	verify	unknown constituent symbol "does_not_exist"
+99	verify	unsupported composite type  '!spirv.coopmatrix<8x16xf32, Device, MatrixA>'
+100	verify	result type must be a composite type, but provided 'i32'
+101	verify	splat spec constant reference defining constituent not found
+102	verify	constituent has incorrect type: expected 'i32', but provided 'f32'
+103	verify	constituent has incorrect type: expected 'i32', but provided 'f32'
+104	verify	constituent has incorrect type: expected 'i32', but provided 'f32'
+107	verify	'spirv.mlir.yield' op expects parent op 'spirv.SpecConstantOperation'
+108	verify	'spirv.SpecConstantOperation' op invalid enclosed op
+109	verify	'spirv.SpecConstantOperation' op invalid operand, must be defined by a constant operation
+110	verify	'spirv.SpecConstantOperation' op invalid operand, must be defined by a constant operation

@@ -1,0 +1,11 @@
+[package]
+name = "mlirformat-sampleplugin"
+version = "0.1.0"
+edition = "2024"
+description = "A sample out-of-tree dialect for mlirformat"
+license = "MIT"
+publish = false
+
+[dependencies]
+mlirformat = { path = ".." }
+serde = { version = "1", features = ["derive"] }
