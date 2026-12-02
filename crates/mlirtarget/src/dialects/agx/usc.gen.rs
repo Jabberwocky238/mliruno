@@ -2337,12 +2337,12 @@ impl super::UscOperand for AddOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[imm, sx]) => Self::Imm { imm, sx },
             (1, &[uniform, sx, size32]) => Self::Uniform { uniform, sx, size32 },
             (2, &[reg, sx, hint, size64, size32]) => Self::Reg { reg, sx, hint, size64, size32 },
-            _ => return Err(crate::Error(format!("add: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("add: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -2395,12 +2395,12 @@ impl super::UscOperand for AluOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[imm]) => Self::Imm { imm },
             (1, &[uniform, size32]) => Self::Uniform { uniform, size32 },
             (2, &[reg, hint, size32]) => Self::Reg { reg, hint, size32 },
-            _ => return Err(crate::Error(format!("alu: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("alu: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -2451,11 +2451,11 @@ impl super::UscOperand for AtomicDestOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[reg]) => Self::Reg { reg },
             (1, []) => Self::None,
-            _ => return Err(crate::Error(format!("atomic_dest: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("atomic_dest: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -2506,11 +2506,11 @@ impl super::UscOperand for AtomicSourceOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[reg]) => Self::Reg0 { reg },
             (1, &[reg]) => Self::Reg1 { reg },
-            _ => return Err(crate::Error(format!("atomic_source: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("atomic_source: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -2561,11 +2561,11 @@ impl super::UscOperand for CfOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[cf]) => Self::Cf { cf },
             (1, &[reg]) => Self::Reg { reg },
-            _ => return Err(crate::Error(format!("cf: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("cf: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -2614,10 +2614,10 @@ impl super::UscOperand for CfperspectiveOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[cf]) => Self::Cf { cf },
-            _ => return Err(crate::Error(format!("cfperspective: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("cfperspective: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -2667,12 +2667,12 @@ impl super::UscOperand for CmpselOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[imm]) => Self::Imm { imm },
             (1, &[reg, hint, size32]) => Self::Reg { reg, hint, size32 },
             (2, &[uniform, size32]) => Self::Uniform { uniform, size32 },
-            _ => return Err(crate::Error(format!("cmpsel: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("cmpsel: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -2723,11 +2723,11 @@ impl super::UscOperand for CoordOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[reg, lu]) => Self::Reg0 { reg, lu },
             (1, &[reg, lu]) => Self::Reg1 { reg, lu },
-            _ => return Err(crate::Error(format!("coord: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("coord: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -2776,10 +2776,10 @@ impl super::UscOperand for DaluOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[reg, cache, size32]) => Self::Reg { reg, cache, size32 },
-            _ => return Err(crate::Error(format!("dalu: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("dalu: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -2831,12 +2831,12 @@ impl super::UscOperand for Dalu64Operand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[reg, cache]) => Self::Reg0 { reg, cache },
             (1, &[reg, cache]) => Self::Reg1 { reg, cache },
             (2, &[reg, cache]) => Self::Reg2 { reg, cache },
-            _ => return Err(crate::Error(format!("dalu64: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("dalu64: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -2886,10 +2886,10 @@ impl super::UscOperand for DhalfOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[reg, cache]) => Self::Reg { reg, cache },
-            _ => return Err(crate::Error(format!("dhalf: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("dhalf: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -2939,11 +2939,11 @@ impl super::UscOperand for DiscardOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[reg]) => Self::Reg { reg },
             (1, &[imm]) => Self::Imm { imm },
-            _ => return Err(crate::Error(format!("discard: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("discard: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -2992,10 +2992,10 @@ impl super::UscOperand for DiterOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[reg, size32, count]) => Self::Reg { reg, size32, count },
-            _ => return Err(crate::Error(format!("diter: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("diter: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -3043,10 +3043,10 @@ impl super::UscOperand for DldcfOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[reg, size32]) => Self::Reg { reg, size32 },
-            _ => return Err(crate::Error(format!("dldcf: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("dldcf: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -3094,10 +3094,10 @@ impl super::UscOperand for Exreg16Operand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[reg]) => Self::Reg { reg },
-            _ => return Err(crate::Error(format!("exreg16: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("exreg16: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -3145,10 +3145,10 @@ impl super::UscOperand for Exreg32Operand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[reg]) => Self::Reg { reg },
-            _ => return Err(crate::Error(format!("exreg32: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("exreg32: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -3200,12 +3200,12 @@ impl super::UscOperand for FloatOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[fimm, abs, neg]) => Self::Fimm { fimm, abs, neg },
             (1, &[uniform, abs, neg, size32]) => Self::Uniform { uniform, abs, neg, size32 },
             (2, &[reg, abs, neg, hint, size32]) => Self::Reg { reg, abs, neg, hint, size32 },
-            _ => return Err(crate::Error(format!("float: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("float: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -3258,12 +3258,12 @@ impl super::UscOperand for HalfOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[fimm, abs, neg]) => Self::Fimm { fimm, abs, neg },
             (1, &[uniform, abs, neg]) => Self::Uniform { uniform, abs, neg },
             (2, &[reg, abs, neg, hint]) => Self::Reg { reg, abs, neg, hint },
-            _ => return Err(crate::Error(format!("half: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("half: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -3314,11 +3314,11 @@ impl super::UscOperand for HeapOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, []) => Self::None,
             (1, &[uniform]) => Self::Uniform { uniform },
-            _ => return Err(crate::Error(format!("heap: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("heap: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -3366,11 +3366,11 @@ impl super::UscOperand for HeapOffsOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[reg]) => Self::Reg { reg },
             (1, &[imm]) => Self::Imm { imm },
-            _ => return Err(crate::Error(format!("heap_offs: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("heap_offs: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -3423,12 +3423,12 @@ impl super::UscOperand for ItersampleOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[reg]) => Self::Reg { reg },
             (1, &[imm]) => Self::Imm { imm },
             (2, []) => Self::None,
-            _ => return Err(crate::Error(format!("itersample: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("itersample: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -3479,11 +3479,11 @@ impl super::UscOperand for LocalAtomicDestOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[reg]) => Self::Reg { reg },
             (1, []) => Self::None,
-            _ => return Err(crate::Error(format!("local_atomic_dest: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("local_atomic_dest: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -3536,12 +3536,12 @@ impl super::UscOperand for LocalmembaseOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[reg]) => Self::Reg { reg },
             (1, []) => Self::None,
             (2, &[uniform]) => Self::Uniform { uniform },
-            _ => return Err(crate::Error(format!("localmembase: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("localmembase: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -3592,11 +3592,11 @@ impl super::UscOperand for LocalmemindexOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[reg]) => Self::Reg { reg },
             (1, &[imm]) => Self::Imm { imm },
-            _ => return Err(crate::Error(format!("localmemindex: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("localmemindex: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -3661,7 +3661,7 @@ impl super::UscOperand for LodOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[imm]) => Self::Imm { imm },
             (1, &[reg]) => Self::Reg1 { reg },
@@ -3672,7 +3672,7 @@ impl super::UscOperand for LodOperand {
             (6, &[reg]) => Self::Reg6 { reg },
             (7, &[reg]) => Self::Reg7 { reg },
             (8, &[reg]) => Self::Reg8 { reg },
-            _ => return Err(crate::Error(format!("lod: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("lod: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -3727,11 +3727,11 @@ impl super::UscOperand for MembaseOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[reg]) => Self::Reg { reg },
             (1, &[uniform]) => Self::Uniform { uniform },
-            _ => return Err(crate::Error(format!("membase: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("membase: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -3784,12 +3784,12 @@ impl super::UscOperand for MemindexOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[reg, zx]) => Self::Reg { reg, zx },
             (1, &[imm]) => Self::Imm1 { imm },
             (2, &[imm]) => Self::Imm2 { imm },
-            _ => return Err(crate::Error(format!("memindex: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("memindex: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -3838,10 +3838,10 @@ impl super::UscOperand for MemoryOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[reg, size32, mask]) => Self::Reg { reg, size32, mask },
-            _ => return Err(crate::Error(format!("memory: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("memory: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -3895,12 +3895,12 @@ impl super::UscOperand for MulOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[imm, sx]) => Self::Imm { imm, sx },
             (1, &[uniform, sx, size32]) => Self::Uniform { uniform, sx, size32 },
             (2, &[reg, sx, hint, size32]) => Self::Reg { reg, sx, hint, size32 },
-            _ => return Err(crate::Error(format!("mul: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("mul: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -3951,11 +3951,11 @@ impl super::UscOperand for PbesourceOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[reg]) => Self::Reg0 { reg },
             (1, &[reg]) => Self::Reg1 { reg },
-            _ => return Err(crate::Error(format!("pbesource: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("pbesource: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -4006,11 +4006,11 @@ impl super::UscOperand for SamplerOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[ss]) => Self::Ss { ss },
             (1, &[reg]) => Self::Reg { reg },
-            _ => return Err(crate::Error(format!("sampler: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("sampler: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -4061,11 +4061,11 @@ impl super::UscOperand for SamplesOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[reg]) => Self::Reg { reg },
             (1, &[imm]) => Self::Imm { imm },
-            _ => return Err(crate::Error(format!("samples: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("samples: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -4114,10 +4114,10 @@ impl super::UscOperand for SsOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[ss]) => Self::Ss { ss },
-            _ => return Err(crate::Error(format!("ss: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("ss: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -4169,13 +4169,13 @@ impl super::UscOperand for TextureOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[ts]) => Self::Ts { ts },
             (1, &[reg]) => Self::Reg1 { reg },
             (2, &[imm]) => Self::Imm { imm },
             (3, &[reg]) => Self::Reg3 { reg },
-            _ => return Err(crate::Error(format!("texture: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("texture: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -4227,11 +4227,11 @@ impl super::UscOperand for TilecoordOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[imm]) => Self::Imm { imm },
             (1, &[reg]) => Self::Reg { reg },
-            _ => return Err(crate::Error(format!("tilecoord: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("tilecoord: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -4280,10 +4280,10 @@ impl super::UscOperand for TsOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[ts]) => Self::Ts { ts },
-            _ => return Err(crate::Error(format!("ts: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("ts: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -4339,7 +4339,7 @@ impl super::UscOperand for UniformDestOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[uniform]) => Self::Uniform0 { uniform },
             (1, &[uniform]) => Self::Uniform1 { uniform },
@@ -4347,7 +4347,7 @@ impl super::UscOperand for UniformDestOperand {
             (3, &[uniform]) => Self::Uniform3 { uniform },
             (4, &[uniform]) => Self::Uniform4 { uniform },
             (5, &[uniform]) => Self::Uniform5 { uniform },
-            _ => return Err(crate::Error(format!("uniform_dest: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("uniform_dest: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -4403,7 +4403,7 @@ impl super::UscOperand for UniformSrcOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[reg]) => Self::Reg0 { reg },
             (1, &[reg]) => Self::Reg1 { reg },
@@ -4411,7 +4411,7 @@ impl super::UscOperand for UniformSrcOperand {
             (3, &[reg]) => Self::Reg3 { reg },
             (4, &[reg]) => Self::Reg4 { reg },
             (5, &[reg]) => Self::Reg5 { reg },
-            _ => return Err(crate::Error(format!("uniform_src: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("uniform_src: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -4464,10 +4464,10 @@ impl super::UscOperand for Ureg64Operand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[uniform]) => Self::Uniform { uniform },
-            _ => return Err(crate::Error(format!("ureg64: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("ureg64: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -4513,10 +4513,10 @@ impl super::UscOperand for Ureg64Shift2Operand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[uniform]) => Self::Uniform { uniform },
-            _ => return Err(crate::Error(format!("ureg64_shift2: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("ureg64_shift2: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -4564,11 +4564,11 @@ impl super::UscOperand for UvsOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, &[reg]) => Self::Reg { reg },
             (1, &[imm]) => Self::Imm { imm },
-            _ => return Err(crate::Error(format!("uvs: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("uvs: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -4623,13 +4623,13 @@ impl super::UscOperand for ZsOperand {
         }
     }
 
-    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {
+    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {
         Ok(match (case, values) {
             (0, []) => Self::None,
             (1, &[reg]) => Self::Reg1 { reg },
             (2, &[reg]) => Self::Reg2 { reg },
             (3, &[reg]) => Self::Reg3 { reg },
-            _ => return Err(crate::Error(format!("zs: case {case} with {} values", values.len()))),
+            _ => return Err(mlirformat::Error(format!("zs: case {case} with {} values", values.len()))),
         })
     }
 }
@@ -4667,7 +4667,7 @@ impl<'de> serde::Deserialize<'de> for ZsOperand {
 
 impl Enc {
     /// ⭐ The `reg` and `mask` fields of operand `a` of this encoding (its dictionary read as its typed enum).
-    pub fn regs(self, a: &crate::Attribute<'_>) -> Result<(Option<u32>, Option<u32>), crate::Error> {
+    pub fn regs(self, a: &mlirformat::Attribute<'_>) -> Result<(Option<u32>, Option<u32>), mlirformat::Error> {
         match self {
             Self::Add => super::Usc::of_attr::<AddOperand>(a).map(|o| (o.reg(), o.mask())),
             Self::Alu => super::Usc::of_attr::<AluOperand>(a).map(|o| (o.reg(), o.mask())),
@@ -4716,46 +4716,46 @@ impl Enc {
 }
 
 /// `agx.usc.and`.
-#[crate::mlir::op("agx.usc.and", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.and", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscAnd<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.andn1`.
-#[crate::mlir::op("agx.usc.andn1", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.andn1", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscAndn1<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.andn2`.
-#[crate::mlir::op("agx.usc.andn2", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.andn2", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscAndn2<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.asr`.
-#[crate::mlir::op("agx.usc.asr", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.asr", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscAsr<'a> {
     pub bitmask: Option<i64>,
     pub d0: Option<DaluOperand>,
@@ -4763,14 +4763,14 @@ pub struct UscAsr<'a> {
     pub s1: Option<AluOperand>,
     pub s2: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.asrh`.
-#[crate::mlir::op("agx.usc.asrh", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.asrh", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscAsrh<'a> {
     pub bitmask: Option<i64>,
     pub d0: Option<DaluOperand>,
@@ -4778,14 +4778,14 @@ pub struct UscAsrh<'a> {
     pub s1: Option<AluOperand>,
     pub s2: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.atomic`.
-#[crate::mlir::op("agx.usc.atomic", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.atomic", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscAtomic<'a> {
     pub op: Option<i64>,
     pub coherency: Option<i64>,
@@ -4795,35 +4795,35 @@ pub struct UscAtomic<'a> {
     pub s1: Option<MembaseOperand>,
     pub s2: Option<MemindexOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.ballot`.
-#[crate::mlir::op("agx.usc.ballot", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.ballot", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscBallot<'a> {
     pub d0: Option<DaluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.barrier`.
-#[crate::mlir::op("agx.usc.barrier", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.barrier", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscBarrier<'a> {
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.bfeil`.
-#[crate::mlir::op("agx.usc.bfeil", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.bfeil", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscBfeil<'a> {
     pub bitmask: Option<i64>,
     pub d0: Option<DaluOperand>,
@@ -4831,14 +4831,14 @@ pub struct UscBfeil<'a> {
     pub s1: Option<AluOperand>,
     pub s2: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.bfi`.
-#[crate::mlir::op("agx.usc.bfi", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.bfi", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscBfi<'a> {
     pub bitmask: Option<i64>,
     pub d0: Option<DaluOperand>,
@@ -4846,48 +4846,48 @@ pub struct UscBfi<'a> {
     pub s1: Option<AluOperand>,
     pub s2: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.bitrev`.
-#[crate::mlir::op("agx.usc.bitrev", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.bitrev", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscBitrev<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.call`.
-#[crate::mlir::op("agx.usc.call", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.call", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscCall<'a> {
     pub offset: Option<i64>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.call_reg`.
-#[crate::mlir::op("agx.usc.call_reg", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.call_reg", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscCallReg<'a> {
     pub s0: Option<Exreg32Operand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.ceil`.
-#[crate::mlir::op("agx.usc.ceil", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.ceil", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscCeil<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -4897,34 +4897,34 @@ pub struct UscCeil<'a> {
     pub neg0: bool,
     pub abs0: bool,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.device_barrier_1`.
-#[crate::mlir::op("agx.usc.device_barrier_1", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.device_barrier_1", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscDeviceBarrier1<'a> {
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.device_barrier_2`.
-#[crate::mlir::op("agx.usc.device_barrier_2", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.device_barrier_2", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscDeviceBarrier2<'a> {
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.dfdx`.
-#[crate::mlir::op("agx.usc.dfdx", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.dfdx", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscDfdx<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -4934,14 +4934,14 @@ pub struct UscDfdx<'a> {
     pub neg0: bool,
     pub abs0: bool,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.dfdy`.
-#[crate::mlir::op("agx.usc.dfdy", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.dfdy", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscDfdy<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -4951,25 +4951,25 @@ pub struct UscDfdy<'a> {
     pub neg0: bool,
     pub abs0: bool,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.doorbell`.
-#[crate::mlir::op("agx.usc.doorbell", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.doorbell", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscDoorbell<'a> {
     pub imm: Option<i64>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.else_fcmp`.
-#[crate::mlir::op("agx.usc.else_fcmp", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.else_fcmp", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscElseFcmp<'a> {
     pub cache: Option<i64>,
     pub cond: Option<i64>,
@@ -4981,14 +4981,14 @@ pub struct UscElseFcmp<'a> {
     pub neg1: bool,
     pub abs1: bool,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.else_icmp`.
-#[crate::mlir::op("agx.usc.else_icmp", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.else_icmp", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscElseIcmp<'a> {
     pub cache: Option<i64>,
     pub cond: Option<i64>,
@@ -4996,14 +4996,14 @@ pub struct UscElseIcmp<'a> {
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.exp2`.
-#[crate::mlir::op("agx.usc.exp2", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.exp2", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscExp2<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -5013,14 +5013,14 @@ pub struct UscExp2<'a> {
     pub neg0: bool,
     pub abs0: bool,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.extr`.
-#[crate::mlir::op("agx.usc.extr", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.extr", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscExtr<'a> {
     pub bitmask: Option<i64>,
     pub d0: Option<DaluOperand>,
@@ -5028,66 +5028,66 @@ pub struct UscExtr<'a> {
     pub s1: Option<AluOperand>,
     pub s2: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.f_to_s16`.
-#[crate::mlir::op("agx.usc.f_to_s16", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.f_to_s16", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscFToS16<'a> {
     pub round: Option<i64>,
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.f_to_s32`.
-#[crate::mlir::op("agx.usc.f_to_s32", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.f_to_s32", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscFToS32<'a> {
     pub round: Option<i64>,
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.f_to_u16`.
-#[crate::mlir::op("agx.usc.f_to_u16", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.f_to_u16", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscFToU16<'a> {
     pub round: Option<i64>,
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.f_to_u32`.
-#[crate::mlir::op("agx.usc.f_to_u32", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.f_to_u32", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscFToU32<'a> {
     pub round: Option<i64>,
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.fadd`.
-#[crate::mlir::op("agx.usc.fadd", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.fadd", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscFadd<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -5100,14 +5100,14 @@ pub struct UscFadd<'a> {
     pub neg1: bool,
     pub abs1: bool,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.fcmp_ballot`.
-#[crate::mlir::op("agx.usc.fcmp_ballot", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.fcmp_ballot", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscFcmpBallot<'a> {
     pub quad: Option<i64>,
     pub condition: Option<i64>,
@@ -5119,14 +5119,14 @@ pub struct UscFcmpBallot<'a> {
     pub neg1: bool,
     pub abs1: bool,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.fcsel`.
-#[crate::mlir::op("agx.usc.fcsel", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.fcsel", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscFcsel<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -5141,14 +5141,14 @@ pub struct UscFcsel<'a> {
     pub s2: Option<CmpselOperand>,
     pub s3: Option<CmpselOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.ffma`.
-#[crate::mlir::op("agx.usc.ffma", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.ffma", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscFfma<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -5164,26 +5164,26 @@ pub struct UscFfma<'a> {
     pub neg2: bool,
     pub abs2: bool,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.ffs`.
-#[crate::mlir::op("agx.usc.ffs", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.ffs", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscFfs<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.floor`.
-#[crate::mlir::op("agx.usc.floor", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.floor", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscFloor<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -5193,24 +5193,24 @@ pub struct UscFloor<'a> {
     pub neg0: bool,
     pub abs0: bool,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.flush_memory_to_texture`.
-#[crate::mlir::op("agx.usc.flush_memory_to_texture", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.flush_memory_to_texture", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscFlushMemoryToTexture<'a> {
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.fmul`.
-#[crate::mlir::op("agx.usc.fmul", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.fmul", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscFmul<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -5223,14 +5223,14 @@ pub struct UscFmul<'a> {
     pub neg1: bool,
     pub abs1: bool,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.hadd`.
-#[crate::mlir::op("agx.usc.hadd", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.hadd", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscHadd<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -5243,14 +5243,14 @@ pub struct UscHadd<'a> {
     pub neg1: bool,
     pub abs1: bool,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.hfma`.
-#[crate::mlir::op("agx.usc.hfma", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.hfma", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscHfma<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -5266,14 +5266,14 @@ pub struct UscHfma<'a> {
     pub neg2: bool,
     pub abs2: bool,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.hmul`.
-#[crate::mlir::op("agx.usc.hmul", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.hmul", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscHmul<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -5286,14 +5286,14 @@ pub struct UscHmul<'a> {
     pub neg1: bool,
     pub abs1: bool,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.iadd`.
-#[crate::mlir::op("agx.usc.iadd", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.iadd", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscIadd<'a> {
     pub shift: Option<i64>,
     pub saturate: Option<i64>,
@@ -5301,14 +5301,14 @@ pub struct UscIadd<'a> {
     pub s0: Option<AddOperand>,
     pub s1: Option<AddOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.icmp_ballot`.
-#[crate::mlir::op("agx.usc.icmp_ballot", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.icmp_ballot", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscIcmpBallot<'a> {
     pub quad: Option<i64>,
     pub condition: Option<i64>,
@@ -5316,14 +5316,14 @@ pub struct UscIcmpBallot<'a> {
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.icsel`.
-#[crate::mlir::op("agx.usc.icsel", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.icsel", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscIcsel<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -5334,14 +5334,14 @@ pub struct UscIcsel<'a> {
     pub s2: Option<CmpselOperand>,
     pub s3: Option<CmpselOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.if_fcmp`.
-#[crate::mlir::op("agx.usc.if_fcmp", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.if_fcmp", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscIfFcmp<'a> {
     pub cache: Option<i64>,
     pub cond: Option<i64>,
@@ -5353,14 +5353,14 @@ pub struct UscIfFcmp<'a> {
     pub neg1: bool,
     pub abs1: bool,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.if_icmp`.
-#[crate::mlir::op("agx.usc.if_icmp", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.if_icmp", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscIfIcmp<'a> {
     pub cache: Option<i64>,
     pub cond: Option<i64>,
@@ -5368,14 +5368,14 @@ pub struct UscIfIcmp<'a> {
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.imadd`.
-#[crate::mlir::op("agx.usc.imadd", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.imadd", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscImadd<'a> {
     pub shift: Option<i64>,
     pub saturate: Option<i64>,
@@ -5384,54 +5384,54 @@ pub struct UscImadd<'a> {
     pub s1: Option<MulOperand>,
     pub s2: Option<AddOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.image_barrier_1`.
-#[crate::mlir::op("agx.usc.image_barrier_1", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.image_barrier_1", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscImageBarrier1<'a> {
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.image_barrier_2`.
-#[crate::mlir::op("agx.usc.image_barrier_2", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.image_barrier_2", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscImageBarrier2<'a> {
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.image_barrier_3`.
-#[crate::mlir::op("agx.usc.image_barrier_3", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.image_barrier_3", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscImageBarrier3<'a> {
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.image_barrier_4`.
-#[crate::mlir::op("agx.usc.image_barrier_4", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.image_barrier_4", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscImageBarrier4<'a> {
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.imgw`.
-#[crate::mlir::op("agx.usc.imgw", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.imgw", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscImgw<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -5444,14 +5444,14 @@ pub struct UscImgw<'a> {
     pub s3: Option<CoordOperand>,
     pub s4: Option<UvsOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.imgwblk`.
-#[crate::mlir::op("agx.usc.imgwblk", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.imgwblk", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscImgwblk<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -5465,14 +5465,14 @@ pub struct UscImgwblk<'a> {
     pub s3: Option<CoordOperand>,
     pub s4: Option<UvsOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.imsub`.
-#[crate::mlir::op("agx.usc.imsub", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.imsub", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscImsub<'a> {
     pub shift: Option<i64>,
     pub saturate: Option<i64>,
@@ -5481,41 +5481,41 @@ pub struct UscImsub<'a> {
     pub s1: Option<MulOperand>,
     pub s2: Option<AddOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.imul`.
-#[crate::mlir::op("agx.usc.imul", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.imul", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscImul<'a> {
     pub saturate: Option<i64>,
     pub d0: Option<Dalu64Operand>,
     pub s0: Option<MulOperand>,
     pub s1: Option<MulOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.intl`.
-#[crate::mlir::op("agx.usc.intl", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.intl", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscIntl<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.isub`.
-#[crate::mlir::op("agx.usc.isub", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.isub", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscIsub<'a> {
     pub shift: Option<i64>,
     pub saturate: Option<i64>,
@@ -5523,14 +5523,14 @@ pub struct UscIsub<'a> {
     pub s0: Option<AddOperand>,
     pub s1: Option<AddOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.iter`.
-#[crate::mlir::op("agx.usc.iter", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.iter", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscIter<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -5542,14 +5542,14 @@ pub struct UscIter<'a> {
     pub s0: Option<CfOperand>,
     pub s1: Option<ItersampleOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.iterproj`.
-#[crate::mlir::op("agx.usc.iterproj", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.iterproj", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscIterproj<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -5562,58 +5562,58 @@ pub struct UscIterproj<'a> {
     pub s1: Option<CfperspectiveOperand>,
     pub s2: Option<ItersampleOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.jmp_any`.
-#[crate::mlir::op("agx.usc.jmp_any", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.jmp_any", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscJmpAny<'a> {
     pub offset: Option<i64>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.jmp_if_skipping_doorbell`.
-#[crate::mlir::op("agx.usc.jmp_if_skipping_doorbell", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.jmp_if_skipping_doorbell", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscJmpIfSkippingDoorbell<'a> {
     pub offset: Option<i64>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.jmp_incomplete`.
-#[crate::mlir::op("agx.usc.jmp_incomplete", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.jmp_incomplete", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscJmpIncomplete<'a> {
     pub offset: Option<i64>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.jmp_none`.
-#[crate::mlir::op("agx.usc.jmp_none", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.jmp_none", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscJmpNone<'a> {
     pub offset: Option<i64>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.latomic`.
-#[crate::mlir::op("agx.usc.latomic", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.latomic", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscLatomic<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -5623,14 +5623,14 @@ pub struct UscLatomic<'a> {
     pub s1: Option<LocalmembaseOperand>,
     pub s2: Option<LocalmemindexOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.ld_tile`.
-#[crate::mlir::op("agx.usc.ld_tile", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.ld_tile", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscLdTile<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -5641,14 +5641,14 @@ pub struct UscLdTile<'a> {
     pub s0: Option<TilecoordOperand>,
     pub s1: Option<SamplesOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.ldcf`.
-#[crate::mlir::op("agx.usc.ldcf", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.ldcf", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscLdcf<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -5656,42 +5656,42 @@ pub struct UscLdcf<'a> {
     pub s0: Option<CfOperand>,
     pub s1: Option<ItersampleOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.ldimm16`.
-#[crate::mlir::op("agx.usc.ldimm16", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.ldimm16", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscLdimm16<'a> {
     /// The long form (1).
     pub long: Option<i64>,
     pub imm: Option<i64>,
     pub d0: Option<DaluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.ldimm32`.
-#[crate::mlir::op("agx.usc.ldimm32", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.ldimm32", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscLdimm32<'a> {
     /// The long form (1).
     pub long: Option<i64>,
     pub imm: Option<i64>,
     pub d0: Option<DaluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.lload`.
-#[crate::mlir::op("agx.usc.lload", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.lload", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscLload<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -5701,14 +5701,14 @@ pub struct UscLload<'a> {
     pub s0: Option<LocalmembaseOperand>,
     pub s1: Option<LocalmemindexOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.load`.
-#[crate::mlir::op("agx.usc.load", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.load", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscLoad<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -5721,14 +5721,14 @@ pub struct UscLoad<'a> {
     pub s0: Option<MembaseOperand>,
     pub s1: Option<MemindexOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.log2`.
-#[crate::mlir::op("agx.usc.log2", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.log2", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscLog2<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -5738,14 +5738,14 @@ pub struct UscLog2<'a> {
     pub neg0: bool,
     pub abs0: bool,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.lstore`.
-#[crate::mlir::op("agx.usc.lstore", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.lstore", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscLstore<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -5755,267 +5755,267 @@ pub struct UscLstore<'a> {
     pub s1: Option<LocalmembaseOperand>,
     pub s2: Option<LocalmemindexOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.map`.
-#[crate::mlir::op("agx.usc.map", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.map", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscMap<'a> {
     pub target: Option<i64>,
     pub v: Option<i64>,
     pub s0: Option<Exreg32Operand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.memory_barrier`.
-#[crate::mlir::op("agx.usc.memory_barrier", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.memory_barrier", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscMemoryBarrier<'a> {
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.memory_barrier_2`.
-#[crate::mlir::op("agx.usc.memory_barrier_2", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.memory_barrier_2", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscMemoryBarrier2<'a> {
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.memory_barrier_3`.
-#[crate::mlir::op("agx.usc.memory_barrier_3", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.memory_barrier_3", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscMemoryBarrier3<'a> {
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.mfsr`.
-#[crate::mlir::op("agx.usc.mfsr", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.mfsr", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscMfsr<'a> {
     pub sr: Option<i64>,
     pub d0: Option<DaluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.mov`.
-#[crate::mlir::op("agx.usc.mov", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.mov", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscMov<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.mov_a`.
-#[crate::mlir::op("agx.usc.mov_a", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.mov_a", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscMovA<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.nand`.
-#[crate::mlir::op("agx.usc.nand", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.nand", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscNand<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.no_var`.
-#[crate::mlir::op("agx.usc.no_var", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.no_var", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscNoVar<'a> {
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.nor`.
-#[crate::mlir::op("agx.usc.nor", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.nor", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscNor<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.not`.
-#[crate::mlir::op("agx.usc.not", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.not", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscNot<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.not_a`.
-#[crate::mlir::op("agx.usc.not_a", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.not_a", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscNotA<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.one`.
-#[crate::mlir::op("agx.usc.one", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.one", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscOne<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.or`.
-#[crate::mlir::op("agx.usc.or", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.or", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscOr<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.orn1`.
-#[crate::mlir::op("agx.usc.orn1", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.orn1", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscOrn1<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.orn2`.
-#[crate::mlir::op("agx.usc.orn2", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.orn2", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscOrn2<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.pixrel`.
-#[crate::mlir::op("agx.usc.pixrel", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.pixrel", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscPixrel<'a> {
     pub i: Option<i64>,
     pub j: Option<i64>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.pixwait`.
-#[crate::mlir::op("agx.usc.pixwait", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.pixwait", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscPixwait<'a> {
     pub i: Option<i64>,
     pub j: Option<i64>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.pop_exec`.
-#[crate::mlir::op("agx.usc.pop_exec", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.pop_exec", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscPopExec<'a> {
     pub cache: Option<i64>,
     pub nest: Option<i64>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.popcnt`.
-#[crate::mlir::op("agx.usc.popcnt", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.popcnt", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscPopcnt<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.quad`.
-#[crate::mlir::op("agx.usc.quad", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.quad", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscQuad<'a> {
     pub prefix: Option<i64>,
     pub op: Option<i64>,
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.rcp`.
-#[crate::mlir::op("agx.usc.rcp", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.rcp", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscRcp<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -6025,25 +6025,25 @@ pub struct UscRcp<'a> {
     pub neg0: bool,
     pub abs0: bool,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.ret`.
-#[crate::mlir::op("agx.usc.ret", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.ret", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscRet<'a> {
     pub s0: Option<Exreg32Operand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.rint`.
-#[crate::mlir::op("agx.usc.rint", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.rint", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscRint<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -6053,14 +6053,14 @@ pub struct UscRint<'a> {
     pub neg0: bool,
     pub abs0: bool,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.rsqrt`.
-#[crate::mlir::op("agx.usc.rsqrt", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.rsqrt", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscRsqrt<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -6070,14 +6070,14 @@ pub struct UscRsqrt<'a> {
     pub neg0: bool,
     pub abs0: bool,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.rsqrts`.
-#[crate::mlir::op("agx.usc.rsqrts", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.rsqrts", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscRsqrts<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -6087,92 +6087,92 @@ pub struct UscRsqrts<'a> {
     pub neg0: bool,
     pub abs0: bool,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.s16_to_f`.
-#[crate::mlir::op("agx.usc.s16_to_f", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.s16_to_f", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscS16ToF<'a> {
     pub round: Option<i64>,
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.s32_to_f`.
-#[crate::mlir::op("agx.usc.s32_to_f", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.s32_to_f", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscS32ToF<'a> {
     pub round: Option<i64>,
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.s8_to_f`.
-#[crate::mlir::op("agx.usc.s8_to_f", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.s8_to_f", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscS8ToF<'a> {
     pub round: Option<i64>,
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.sample_mask`.
-#[crate::mlir::op("agx.usc.sample_mask", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.sample_mask", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscSampleMask<'a> {
     pub s0: Option<DiscardOperand>,
     pub s1: Option<DiscardOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.sampler_state_store`.
-#[crate::mlir::op("agx.usc.sampler_state_store", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.sampler_state_store", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscSamplerStateStore<'a> {
     pub group: Option<i64>,
     pub d0: Option<SsOperand>,
     pub s0: Option<Ureg64Shift2Operand>,
     pub s1: Option<HeapOffsOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.shl`.
-#[crate::mlir::op("agx.usc.shl", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.shl", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscShl<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.shlhi`.
-#[crate::mlir::op("agx.usc.shlhi", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.shlhi", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscShlhi<'a> {
     pub bitmask: Option<i64>,
     pub d0: Option<DaluOperand>,
@@ -6180,27 +6180,27 @@ pub struct UscShlhi<'a> {
     pub s1: Option<AluOperand>,
     pub s2: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.shr`.
-#[crate::mlir::op("agx.usc.shr", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.shr", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscShr<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.shrhi`.
-#[crate::mlir::op("agx.usc.shrhi", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.shrhi", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscShrhi<'a> {
     pub bitmask: Option<i64>,
     pub d0: Option<DaluOperand>,
@@ -6208,14 +6208,14 @@ pub struct UscShrhi<'a> {
     pub s1: Option<AluOperand>,
     pub s2: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.shuffle`.
-#[crate::mlir::op("agx.usc.shuffle", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.shuffle", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscShuffle<'a> {
     pub quad: Option<i64>,
     pub rotate: Option<i64>,
@@ -6224,28 +6224,28 @@ pub struct UscShuffle<'a> {
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.simd`.
-#[crate::mlir::op("agx.usc.simd", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.simd", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscSimd<'a> {
     pub prefix: Option<i64>,
     pub op: Option<i64>,
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.sinc`.
-#[crate::mlir::op("agx.usc.sinc", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.sinc", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscSinc<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -6255,14 +6255,14 @@ pub struct UscSinc<'a> {
     pub neg0: bool,
     pub abs0: bool,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.sinr`.
-#[crate::mlir::op("agx.usc.sinr", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.sinr", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscSinr<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -6272,14 +6272,14 @@ pub struct UscSinr<'a> {
     pub neg0: bool,
     pub abs0: bool,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.smpf`.
-#[crate::mlir::op("agx.usc.smpf", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.smpf", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscSmpf<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -6302,14 +6302,14 @@ pub struct UscSmpf<'a> {
     pub s4: Option<LodOperand>,
     pub s5: Option<ZsOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.smpi`.
-#[crate::mlir::op("agx.usc.smpi", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.smpi", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscSmpi<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -6332,14 +6332,14 @@ pub struct UscSmpi<'a> {
     pub s4: Option<LodOperand>,
     pub s5: Option<ZsOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.st_tile`.
-#[crate::mlir::op("agx.usc.st_tile", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.st_tile", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscStTile<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -6351,40 +6351,40 @@ pub struct UscStTile<'a> {
     pub s1: Option<TilecoordOperand>,
     pub s2: Option<SamplesOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.st_var`.
-#[crate::mlir::op("agx.usc.st_var", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.st_var", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscStVar<'a> {
     pub last: Option<i64>,
     pub s0: Option<Exreg32Operand>,
     pub s1: Option<UvsOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.stack_adjust`.
-#[crate::mlir::op("agx.usc.stack_adjust", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.stack_adjust", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscStackAdjust<'a> {
     /// The long form (1).
     pub long: Option<i64>,
     pub s0: Option<MemindexOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.stack_load`.
-#[crate::mlir::op("agx.usc.stack_load", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.stack_load", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscStackLoad<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -6395,14 +6395,14 @@ pub struct UscStackLoad<'a> {
     pub d0: Option<MemoryOperand>,
     pub s0: Option<MemindexOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.stack_store`.
-#[crate::mlir::op("agx.usc.stack_store", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.stack_store", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscStackStore<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -6413,24 +6413,24 @@ pub struct UscStackStore<'a> {
     pub s0: Option<MemoryOperand>,
     pub s1: Option<MemindexOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.stop`.
-#[crate::mlir::op("agx.usc.stop", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.stop", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscStop<'a> {
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.store`.
-#[crate::mlir::op("agx.usc.store", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.store", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscStore<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -6443,38 +6443,38 @@ pub struct UscStore<'a> {
     pub s1: Option<MembaseOperand>,
     pub s2: Option<MemindexOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.tex_state_store`.
-#[crate::mlir::op("agx.usc.tex_state_store", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.tex_state_store", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscTexStateStore<'a> {
     pub group: Option<i64>,
     pub d0: Option<TsOperand>,
     pub s0: Option<Ureg64Shift2Operand>,
     pub s1: Option<HeapOffsOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.trap`.
-#[crate::mlir::op("agx.usc.trap", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.trap", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscTrap<'a> {
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.trunc`.
-#[crate::mlir::op("agx.usc.trunc", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.trunc", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscTrunc<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -6484,67 +6484,67 @@ pub struct UscTrunc<'a> {
     pub neg0: bool,
     pub abs0: bool,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.u16_to_f`.
-#[crate::mlir::op("agx.usc.u16_to_f", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.u16_to_f", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscU16ToF<'a> {
     pub round: Option<i64>,
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.u32_to_f`.
-#[crate::mlir::op("agx.usc.u32_to_f", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.u32_to_f", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscU32ToF<'a> {
     pub round: Option<i64>,
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.u8_to_f`.
-#[crate::mlir::op("agx.usc.u8_to_f", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.u8_to_f", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscU8ToF<'a> {
     pub round: Option<i64>,
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.uniform_store`.
-#[crate::mlir::op("agx.usc.uniform_store", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.uniform_store", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscUniformStore<'a> {
     /// The long form (1).
     pub long: Option<i64>,
     pub d0: Option<UniformDestOperand>,
     pub s0: Option<UniformSrcOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.uniform_store_unk`.
-#[crate::mlir::op("agx.usc.uniform_store_unk", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.uniform_store_unk", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscUniformStoreUnk<'a> {
     /// The long form (1).
     pub long: Option<i64>,
@@ -6555,69 +6555,69 @@ pub struct UscUniformStoreUnk<'a> {
     pub s0: Option<MemoryOperand>,
     pub s1: Option<MemindexOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.unknown_barrier_1`.
-#[crate::mlir::op("agx.usc.unknown_barrier_1", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.unknown_barrier_1", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscUnknownBarrier1<'a> {
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.unknown_barrier_2`.
-#[crate::mlir::op("agx.usc.unknown_barrier_2", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.unknown_barrier_2", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscUnknownBarrier2<'a> {
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.unmap`.
-#[crate::mlir::op("agx.usc.unmap", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.unmap", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscUnmap<'a> {
     pub target: Option<i64>,
     pub v: Option<i64>,
     pub s0: Option<Exreg32Operand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.update_exec`.
-#[crate::mlir::op("agx.usc.update_exec", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.update_exec", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscUpdateExec<'a> {
     pub cache: Option<i64>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.wait`.
-#[crate::mlir::op("agx.usc.wait", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.wait", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscWait<'a> {
     pub group: Option<i64>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.while_fcmp`.
-#[crate::mlir::op("agx.usc.while_fcmp", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.while_fcmp", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscWhileFcmp<'a> {
     pub cache: Option<i64>,
     pub cond: Option<i64>,
@@ -6629,14 +6629,14 @@ pub struct UscWhileFcmp<'a> {
     pub neg1: bool,
     pub abs1: bool,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.while_icmp`.
-#[crate::mlir::op("agx.usc.while_icmp", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.while_icmp", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscWhileIcmp<'a> {
     pub cache: Option<i64>,
     pub cond: Option<i64>,
@@ -6644,66 +6644,66 @@ pub struct UscWhileIcmp<'a> {
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.xnor`.
-#[crate::mlir::op("agx.usc.xnor", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.xnor", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscXnor<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.xor`.
-#[crate::mlir::op("agx.usc.xor", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.xor", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscXor<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.zero`.
-#[crate::mlir::op("agx.usc.zero", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.zero", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscZero<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 /// `agx.usc.zs_emit`.
-#[crate::mlir::op("agx.usc.zs_emit", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+#[mlirformat::mlir::op("agx.usc.zs_emit", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscZsEmit<'a> {
     pub s0: Option<DiscardOperand>,
     pub s1: Option<ZsOperand>,
     #[slot(types)]
-    pub operands: Vec<crate::Value<'a>>,
-    pub types: Vec<crate::Type<'a>>,
+    pub operands: Vec<mlirformat::Value<'a>>,
+    pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
-    pub results: Vec<crate::Type<'a>>,
+    pub results: Vec<mlirformat::Type<'a>>,
 }
 
 impl UscOp {
     /// ⭐ Reads `op` as this instruction's typed op: its fields as the op declares them.
-    pub fn verify(self, op: &crate::Operation<'_>) -> Result<(), crate::Error> {
+    pub fn verify(self, op: &mlirformat::Operation<'_>) -> Result<(), mlirformat::Error> {
         match self {
             Self::And => UscAnd::try_from(op).map(drop),
             Self::Andn1 => UscAndn1::try_from(op).map(drop),
@@ -6846,5 +6846,5 @@ impl UscOp {
 }
 
 /// The USC instructions' ops.
-#[crate::mlir::dialect("agx", ops = [UscAnd, UscAndn1, UscAndn2, UscAsr, UscAsrh, UscAtomic, UscBallot, UscBarrier, UscBfeil, UscBfi, UscBitrev, UscCall, UscCallReg, UscCeil, UscDeviceBarrier1, UscDeviceBarrier2, UscDfdx, UscDfdy, UscDoorbell, UscElseFcmp, UscElseIcmp, UscExp2, UscExtr, UscFToS16, UscFToS32, UscFToU16, UscFToU32, UscFadd, UscFcmpBallot, UscFcsel, UscFfma, UscFfs, UscFloor, UscFlushMemoryToTexture, UscFmul, UscHadd, UscHfma, UscHmul, UscIadd, UscIcmpBallot, UscIcsel, UscIfFcmp, UscIfIcmp, UscImadd, UscImageBarrier1, UscImageBarrier2, UscImageBarrier3, UscImageBarrier4, UscImgw, UscImgwblk, UscImsub, UscImul, UscIntl, UscIsub, UscIter, UscIterproj, UscJmpAny, UscJmpIfSkippingDoorbell, UscJmpIncomplete, UscJmpNone, UscLatomic, UscLdTile, UscLdcf, UscLdimm16, UscLdimm32, UscLload, UscLoad, UscLog2, UscLstore, UscMap, UscMemoryBarrier, UscMemoryBarrier2, UscMemoryBarrier3, UscMfsr, UscMov, UscMovA, UscNand, UscNoVar, UscNor, UscNot, UscNotA, UscOne, UscOr, UscOrn1, UscOrn2, UscPixrel, UscPixwait, UscPopExec, UscPopcnt, UscQuad, UscRcp, UscRet, UscRint, UscRsqrt, UscRsqrts, UscS16ToF, UscS32ToF, UscS8ToF, UscSampleMask, UscSamplerStateStore, UscShl, UscShlhi, UscShr, UscShrhi, UscShuffle, UscSimd, UscSinc, UscSinr, UscSmpf, UscSmpi, UscStTile, UscStVar, UscStackAdjust, UscStackLoad, UscStackStore, UscStop, UscStore, UscTexStateStore, UscTrap, UscTrunc, UscU16ToF, UscU32ToF, UscU8ToF, UscUniformStore, UscUniformStoreUnk, UscUnknownBarrier1, UscUnknownBarrier2, UscUnmap, UscUpdateExec, UscWait, UscWhileFcmp, UscWhileIcmp, UscXnor, UscXor, UscZero, UscZsEmit])]
+#[mlirformat::mlir::dialect("agx", ops = [UscAnd, UscAndn1, UscAndn2, UscAsr, UscAsrh, UscAtomic, UscBallot, UscBarrier, UscBfeil, UscBfi, UscBitrev, UscCall, UscCallReg, UscCeil, UscDeviceBarrier1, UscDeviceBarrier2, UscDfdx, UscDfdy, UscDoorbell, UscElseFcmp, UscElseIcmp, UscExp2, UscExtr, UscFToS16, UscFToS32, UscFToU16, UscFToU32, UscFadd, UscFcmpBallot, UscFcsel, UscFfma, UscFfs, UscFloor, UscFlushMemoryToTexture, UscFmul, UscHadd, UscHfma, UscHmul, UscIadd, UscIcmpBallot, UscIcsel, UscIfFcmp, UscIfIcmp, UscImadd, UscImageBarrier1, UscImageBarrier2, UscImageBarrier3, UscImageBarrier4, UscImgw, UscImgwblk, UscImsub, UscImul, UscIntl, UscIsub, UscIter, UscIterproj, UscJmpAny, UscJmpIfSkippingDoorbell, UscJmpIncomplete, UscJmpNone, UscLatomic, UscLdTile, UscLdcf, UscLdimm16, UscLdimm32, UscLload, UscLoad, UscLog2, UscLstore, UscMap, UscMemoryBarrier, UscMemoryBarrier2, UscMemoryBarrier3, UscMfsr, UscMov, UscMovA, UscNand, UscNoVar, UscNor, UscNot, UscNotA, UscOne, UscOr, UscOrn1, UscOrn2, UscPixrel, UscPixwait, UscPopExec, UscPopcnt, UscQuad, UscRcp, UscRet, UscRint, UscRsqrt, UscRsqrts, UscS16ToF, UscS32ToF, UscS8ToF, UscSampleMask, UscSamplerStateStore, UscShl, UscShlhi, UscShr, UscShrhi, UscShuffle, UscSimd, UscSinc, UscSinr, UscSmpf, UscSmpi, UscStTile, UscStVar, UscStackAdjust, UscStackLoad, UscStackStore, UscStop, UscStore, UscTexStateStore, UscTrap, UscTrunc, UscU16ToF, UscU32ToF, UscU8ToF, UscUniformStore, UscUniformStoreUnk, UscUnknownBarrier1, UscUnknownBarrier2, UscUnmap, UscUpdateExec, UscWait, UscWhileFcmp, UscWhileIcmp, UscXnor, UscXor, UscZero, UscZsEmit])]
 pub struct UscOps;

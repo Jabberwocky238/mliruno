@@ -11,22 +11,22 @@ use alloc::vec::Vec;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Attribute, Error, NamedAttr, Region, Str, Type, mlir};
+use mlirformat::{Attribute, Error, NamedAttr, Region, Str, Type, mlir};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ImageDialect;
 
-impl crate::Dialect for ImageDialect {
+impl mlirformat::Dialect for ImageDialect {
     fn namespace(&self) -> &'static str {
         "image"
     }
 
-    fn ops(&self) -> Vec<crate::Template> {
+    fn ops(&self) -> Vec<mlirformat::Template> {
         Containers.ops()
     }
 
-    fn op_infos(&self) -> Vec<crate::OpInfo> {
-        ImageDialect::INHERENT.iter().map(|(name, inherent)| crate::OpInfo { name, traits: &[], effects: crate::Effects::Unknown, inherent }).collect()
+    fn op_infos(&self) -> Vec<mlirformat::OpInfo> {
+        ImageDialect::INHERENT.iter().map(|(name, inherent)| mlirformat::OpInfo { name, traits: &[], effects: mlirformat::Effects::Unknown, inherent }).collect()
     }
 }
 
@@ -244,7 +244,7 @@ impl TryFrom<&Attribute<'_>> for Fill {
     type Error = Error;
 
     fn try_from(a: &Attribute<'_>) -> Result<Fill, Error> {
-        let path = |s: &[crate::Str<'_>]| s.iter().map(|x| x.to_string()).collect();
+        let path = |s: &[mlirformat::Str<'_>]| s.iter().map(|x| x.to_string()).collect();
         match a {
             Attribute::Int { .. } => Ok(Fill::Int(a.int()?)),
             Attribute::Bool(b) => Ok(Fill::Bool(*b)),
@@ -344,11 +344,11 @@ impl<T: serde::Serialize> serde::Serialize for Fields<T> {
 
 impl<'de, T: serde::de::DeserializeOwned> serde::Deserialize<'de> for Fields<T> {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        use crate::IntoStatic;
+        use mlirformat::IntoStatic;
         let err = |m: String| <D::Error as serde::de::Error>::custom(m);
         let Attribute::Dict(fields) = attribute_of(d)? else { return Err(err("not a dictionary".into())) };
-        let map = fields.into_iter().map(|n| (crate::Content::Str(n.name.to_string()), crate::Content::Attr(n.value.unwrap_or(Attribute::Unit).into_static()))).collect();
-        crate::Content::Map(map).to().map(Fields).map_err(|e| err(e.to_string()))
+        let map = fields.into_iter().map(|n| (mlirformat::Content::Str(n.name.to_string()), mlirformat::Content::Attr(n.value.unwrap_or(Attribute::Unit).into_static()))).collect();
+        mlirformat::Content::Map(map).to().map(Fields).map_err(|e| err(e.to_string()))
     }
 }
 
@@ -374,7 +374,7 @@ impl<'a> From<Real> for Attribute<'a> {
             Some(at) if !s[..at].contains('.') => format!("{}.0{}", &s[..at], &s[at..]),
             _ => s,
         };
-        Attribute::Float { lit: lit.into(), ty: Some(Type::Float(crate::FloatKind::F32)) }
+        Attribute::Float { lit: lit.into(), ty: Some(Type::Float(mlirformat::FloatKind::F32)) }
     }
 }
 

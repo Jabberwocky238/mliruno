@@ -243,7 +243,7 @@ impl Isa {
                     writeln!(out, "            Self::{v} {{ {} }} => ({k}, vec![{}]),", f.join(", "), f.join(", ")).unwrap();
                 }
             }
-            out.push_str("        }\n    }\n\n    fn of_parts(case: usize, values: &[u32]) -> Result<Self, crate::Error> {\n        Ok(match (case, values) {\n");
+            out.push_str("        }\n    }\n\n    fn of_parts(case: usize, values: &[u32]) -> Result<Self, mlirformat::Error> {\n        Ok(match (case, values) {\n");
             for (k, (c, v)) in cases.iter().zip(&variants).enumerate() {
                 let f = fields(c);
                 if f.is_empty() {
@@ -252,7 +252,7 @@ impl Isa {
                     writeln!(out, "            ({k}, &[{}]) => Self::{v} {{ {} }},", f.join(", "), f.join(", ")).unwrap();
                 }
             }
-            writeln!(out, "            _ => return Err(crate::Error(format!(\"{kind}: case {{case}} with {{}} values\", values.len()))),\n        }})\n    }}\n}}\n").unwrap();
+            writeln!(out, "            _ => return Err(mlirformat::Error(format!(\"{kind}: case {{case}} with {{}} values\", values.len()))),\n        }})\n    }}\n}}\n").unwrap();
             for field in ["reg", "mask"] {
                 writeln!(out, "impl {ty} {{\n    /// Its `{field}` field, if its case has one.\n    pub fn {field}(&self) -> Option<u32> {{").unwrap();
                 let has: Vec<&String> = cases.iter().zip(&variants).filter(|(c, _)| fields(c).iter().any(|f| f == field)).map(|(_, v)| v).collect();
@@ -273,7 +273,7 @@ impl Isa {
             writeln!(out, "impl serde::Serialize for {ty} {{\n    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {{\n        super::Usc::serialize_operand(self, s)\n    }}\n}}\n").unwrap();
             writeln!(out, "impl<'de> serde::Deserialize<'de> for {ty} {{\n    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {{\n        super::Usc::deserialize_operand(d)\n    }}\n}}\n").unwrap();
         }
-        out.push_str("impl Enc {\n    /// ⭐ The `reg` and `mask` fields of operand `a` of this encoding (its dictionary read as its typed enum).\n    pub fn regs(self, a: &crate::Attribute<'_>) -> Result<(Option<u32>, Option<u32>), crate::Error> {\n        match self {\n");
+        out.push_str("impl Enc {\n    /// ⭐ The `reg` and `mask` fields of operand `a` of this encoding (its dictionary read as its typed enum).\n    pub fn regs(self, a: &mlirformat::Attribute<'_>) -> Result<(Option<u32>, Option<u32>), mlirformat::Error> {\n        match self {\n");
         for kind in self.encodings.keys() {
             let ty = format!("{}Operand", Name::camel(kind));
             writeln!(out, "            Self::{} => super::Usc::of_attr::<{ty}>(a).map(|o| (o.reg(), o.mask())),", Name::camel(kind)).unwrap();
@@ -282,7 +282,7 @@ impl Isa {
         let format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?";
         for i in &self.instructions {
             let ty = format!("Usc{}", Name::camel(&i.name));
-            writeln!(out, "/// `agx.usc.{}`.\n#[crate::mlir::op(\"agx.usc.{}\", format = \"{format}\", results(results))]\npub struct {ty}<'a> {{", i.name, i.name).unwrap();
+            writeln!(out, "/// `agx.usc.{}`.\n#[mlirformat::mlir::op(\"agx.usc.{}\", format = \"{format}\", results(results))]\npub struct {ty}<'a> {{", i.name, i.name).unwrap();
             if i.length_bit.is_some() {
                 out.push_str("    /// The long form (1).\n    pub long: Option<i64>,\n");
             }
@@ -298,14 +298,14 @@ impl Isa {
                     writeln!(out, "    pub neg{k}: bool,\n    pub abs{k}: bool,").unwrap();
                 }
             }
-            out.push_str("    #[slot(types)]\n    pub operands: Vec<crate::Value<'a>>,\n    pub types: Vec<crate::Type<'a>>,\n    pub slots: Option<Vec<super::Slot>>,\n    pub results: Vec<crate::Type<'a>>,\n}\n\n");
+            out.push_str("    #[slot(types)]\n    pub operands: Vec<mlirformat::Value<'a>>,\n    pub types: Vec<mlirformat::Type<'a>>,\n    pub slots: Option<Vec<super::Slot>>,\n    pub results: Vec<mlirformat::Type<'a>>,\n}\n\n");
         }
-        out.push_str("impl UscOp {\n    /// ⭐ Reads `op` as this instruction's typed op: its fields as the op declares them.\n    pub fn verify(self, op: &crate::Operation<'_>) -> Result<(), crate::Error> {\n        match self {\n");
+        out.push_str("impl UscOp {\n    /// ⭐ Reads `op` as this instruction's typed op: its fields as the op declares them.\n    pub fn verify(self, op: &mlirformat::Operation<'_>) -> Result<(), mlirformat::Error> {\n        match self {\n");
         for i in &self.instructions {
             writeln!(out, "            Self::{} => Usc{}::try_from(op).map(drop),", Name::camel(&i.name), Name::camel(&i.name)).unwrap();
         }
         out.push_str("        }\n    }\n}\n\n");
-        out.push_str("/// The USC instructions' ops.\n#[crate::mlir::dialect(\"agx\", ops = [");
+        out.push_str("/// The USC instructions' ops.\n#[mlirformat::mlir::dialect(\"agx\", ops = [");
         out.push_str(&self.instructions.iter().map(|i| format!("Usc{}", Name::camel(&i.name))).collect::<Vec<_>>().join(", "));
         out.push_str("])]\npub struct UscOps;\n");
     }
@@ -337,7 +337,7 @@ fn main() {
     let mut out = String::new();
     out.push_str("// @generated by tools/agxgen from cmdbuf.xml (AGX). Do not edit.\n//\n");
     out.push_str("// Struct layouts are Mesa's asahi genxml (src/asahi/genxml, Copyright Alyssa Rosenzweig, Valve Corporation, MIT license).\n\n");
-    out.push_str("#[allow(unused_imports, reason = \"what the structs use\")]\nuse alloc::vec::Vec;\n\nuse crate::image::{Field, Item, Ty};\n\n");
+    out.push_str("#[allow(unused_imports, reason = \"what the structs use\")]\nuse alloc::vec::Vec;\n\nuse crate::dialects::image::{Field, Item, Ty};\n\n");
     out.push_str("/// Every struct's layout, sorted by op name; `num` is its length in bytes.\npub const AGX_ITEMS: &[Item] = &[\n");
     for (op, name, bytes, fields) in &items {
         writeln!(out, "    Item {{\n        name: \"{name}\",\n        op: \"{op}\",\n        length: {},\n        bias: 0,\n        num: {bytes},\n        fields: &[", bytes.div_ceil(4)).unwrap();
@@ -349,24 +349,24 @@ fn main() {
     }
     out.push_str("];\n\n");
     for (op, name, _, fields) in &items {
-        writeln!(out, "/// `{op}`: Mesa's {name}.\n#[crate::mlir::op(\"{op}\", format = \"attr-dict\")]\n#[derive(Default)]\npub struct {} {{", Name::camel(&op["agx.".len()..])).unwrap();
+        writeln!(out, "/// `{op}`: Mesa's {name}.\n#[mlirformat::mlir::op(\"{op}\", format = \"attr-dict\")]\n#[derive(Default)]\npub struct {} {{", Name::camel(&op["agx.".len()..])).unwrap();
         for f in fields.iter().filter(|f| f.ty != "Ty::Exact") {
             let ty = match f.ty.as_str() {
                 "Ty::Bool" => "bool",
-                "Ty::Float" | "Ty::Half" | "Ty::Lod" => "crate::image::Real",
-                _ => "crate::image::Fill",
+                "Ty::Float" | "Ty::Half" | "Ty::Lod" => "crate::dialects::image::Real",
+                _ => "crate::dialects::image::Fill",
             };
             let ident = if f.name == "type" { "r#type".to_owned() } else { f.name.clone() };
             writeln!(out, "    pub {ident}: Option<{ty}>,").unwrap();
         }
         out.push_str("}\n\n");
     }
-    out.push_str("/// The structs' typed ops.\npub struct AgxStructs;\n\nimpl AgxStructs {\n    /// ⭐ Reads `op` as its struct's typed op (`None`: not a struct).\n    pub fn verify(op: &crate::Operation<'_>) -> Option<Result<(), crate::Error>> {\n        Some(match &*op.name {\n");
+    out.push_str("/// The structs' typed ops.\npub struct AgxStructs;\n\nimpl AgxStructs {\n    /// ⭐ Reads `op` as its struct's typed op (`None`: not a struct).\n    pub fn verify(op: &mlirformat::Operation<'_>) -> Option<Result<(), mlirformat::Error>> {\n        Some(match &*op.name {\n");
     for (op, ..) in &items {
         writeln!(out, "            \"{op}\" => {}::try_from(op).map(drop),", Name::camel(&op["agx.".len()..])).unwrap();
     }
     out.push_str("            _ => return None,\n        })\n    }\n}\n\n");
-    out.push_str("/// The structs' ops.\n#[crate::mlir::dialect(\"agx\", ops = [");
+    out.push_str("/// The structs' ops.\n#[mlirformat::mlir::dialect(\"agx\", ops = [");
     out.push_str(&items.iter().map(|(op, ..)| Name::camel(&op["agx.".len()..])).collect::<Vec<_>>().join(", "));
     out.push_str("])]\npub struct StructOps;\n\n");
     let mut consts = BTreeMap::new();

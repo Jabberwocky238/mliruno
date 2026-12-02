@@ -11,9 +11,9 @@ mod regs;
 use alloc::format;
 use alloc::vec::Vec;
 
-use crate::image::Layouts;
-use crate::isa::{OpRows, RegType, ShaderStage};
-use crate::{Attribute, Error, Region, Type, mlir};
+use crate::dialects::image::Layouts;
+use crate::dialects::isa::{OpRows, RegType, ShaderStage};
+use mlirformat::{Attribute, Error, Region, Type, mlir};
 
 pub use isa::{Ds as Rdna2Ds, Family as Rdna2Family, Fields as Rdna2Fields, Flag as Rdna2Flag, Flat as Rdna2Flat, Format as Rdna2Format, Int as Rdna2Int, Key as Rdna2Key, Operand as Rdna2Operand, Reg as Rdna2Reg, Salu as Rdna2Salu, Slot as Rdna2Slot, Smem as Rdna2Smem, Valu as Rdna2Valu};
 pub use opcodes::{HASHES as RDNA2_HASHES, Opcode as Rdna2Opcode};
@@ -62,16 +62,16 @@ impl Rdna2Dialect {
     pub const INHERENT: &[(&str, &[&str])] = &[("rdna2.isa.input", &["reg"]), ("rdna2.kernel", &["sym_name", "stage", "params", "sgprs", "vgprs", "pad", "align"])];
 }
 
-impl crate::Dialect for Rdna2Dialect {
+impl mlirformat::Dialect for Rdna2Dialect {
     fn namespace(&self) -> &'static str {
         "rdna2"
     }
 
-    fn ops(&self) -> Vec<crate::Template> {
+    fn ops(&self) -> Vec<mlirformat::Template> {
         [TypedRegOps.ops(), PacketOps.ops(), SetOps.ops(), PseudoOps.ops(), IsaOps.ops()].concat()
     }
 
-    fn op_infos(&self) -> Vec<crate::OpInfo> {
+    fn op_infos(&self) -> Vec<mlirformat::OpInfo> {
         OpRows::of(&self.ops(), &[RDNA2_INHERENT, Self::INHERENT].concat())
     }
 }

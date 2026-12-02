@@ -5,9 +5,12 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
+/// `triple` may carry more llvm-mc flags after it (`mipsel -mcpu=mips32r2`).
 fn disassemble(triple: &str, codes: &[(String, Vec<u8>)]) -> Option<Vec<String>> {
     let mc = std::env::var("LLVM_MC").unwrap_or_else(|_| "llvm-mc-22".into());
-    let mut child = Command::new(mc).args(["--disassemble", "--show-inst", &format!("--triple={triple}")]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
+    let mut words = triple.split_whitespace();
+    let triple = words.next().unwrap_or_default();
+    let mut child = Command::new(mc).args(["--disassemble", "--show-inst", &format!("--triple={triple}")]).args(words).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
     let mut input = String::new();
     for (_, bytes) in codes {
         let hex: Vec<String> = bytes.iter().map(|b| format!("0x{b:02x}")).collect();
@@ -42,6 +45,48 @@ fn check(triple: &str, codes: Vec<(String, Vec<u8>)>, same: &[(&str, &str)]) {
 #[cfg(feature = "target.x86_64")]
 fn x86_64() {
     check("x86_64", mlirtarget::X86_64Emit::encodings(), &[]);
+}
+
+#[test]
+#[cfg(feature = "target.x86")]
+fn x86() {
+    check("i686", mlirtarget::X86Emit::encodings(), &[]);
+}
+
+/// The codegen-only MIPS instructions and the one each is encoded as: a 64-bit register twin
+/// (`AND64`, `MOVN_I64_I64`, `SLL64_32`) is its 32-bit instruction, `LEA_ADDiu` an `addiu`.
+#[cfg(any(feature = "target.mips32", feature = "target.mips64"))]
+fn mips_twins(codes: &[(String, Vec<u8>)]) -> Vec<(String, String)> {
+    let mut same: Vec<(String, String)> = [("LEA_ADDiu", "ADDiu"), ("LEA_ADDiu64", "DADDiu"), ("MFC1", "MFC1_D64"), ("MTC1", "MTC1_D64")].map(|(a, b)| (a.into(), b.into())).into();
+    for (name, _) in codes {
+        let base = name.trim_end_matches("_32").trim_end_matches("_64").replace("64", "");
+        if base != *name {
+            same.push((name.clone(), base));
+        }
+    }
+    same
+}
+
+#[test]
+#[cfg(feature = "target.mips32")]
+fn mips32() {
+    let codes = mlirtarget::Mips32Emit::encodings();
+    let same = mips_twins(&codes);
+    check("mipsel -mcpu=mips32r2", codes, &same.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect::<Vec<_>>());
+}
+
+#[test]
+#[cfg(feature = "target.mips64")]
+fn mips64() {
+    let codes = mlirtarget::Mips64Emit::encodings();
+    let same = mips_twins(&codes);
+    check("mips64el -mcpu=mips64r2", codes, &same.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect::<Vec<_>>());
+}
+
+#[test]
+#[cfg(feature = "target.riscv32")]
+fn riscv32() {
+    check("riscv32", mlirtarget::Riscv32Emit::encodings(), &[]);
 }
 
 /// Machine code in executable memory, with its calls resolved.
@@ -286,5 +331,53 @@ fn stencils() {
         let f: extern "C" fn(i64, i64) -> i64 = unsafe { std::mem::transmute(m.at) };
         let y = x * k;
         assert_eq!(f(0, x), 2 * y + i64::from(y > 100), "k = {k}, x = {x}");
+    }
+}
+
+/// The 32-bit targets and MIPS64 compile the test modules at `-O0`, and llvm-mc reads every byte
+/// of the code back as an instruction (the code is run under an emulator outside the tests).
+#[test]
+#[cfg(any(feature = "target.x86", feature = "target.mips32", feature = "target.mips64", feature = "target.riscv32"))]
+fn cross() {
+    use mlirpass::{Body, Ctx, Emit, Interfaces, OptLevel};
+    let opt = mlirpass::mlirformat::MlirOpt::upstream();
+    let interfaces = Interfaces::upstream();
+    type Compile = fn(&Body<'_>) -> Result<Vec<mlirtarget::MachineCode>, mlirpass::mlirformat::Error>;
+    let targets: &[(&str, &str, Compile, &[&str])] = &[
+        #[cfg(feature = "target.x86")]
+        ("x86", "i686", |b| mlirtarget::X86Emit.emit(b, b.root), &["run32", "run32f"]),
+        #[cfg(feature = "target.mips32")]
+        ("mips32", "mipsel -mcpu=mips32r2", |b| mlirtarget::Mips32Emit.emit(b, b.root), &["run32", "run32f"]),
+        #[cfg(feature = "target.mips64")]
+        ("mips64", "mips64el -mcpu=mips64r2", |b| mlirtarget::Mips64Emit.emit(b, b.root), &["run", "run32", "run32f"]),
+        #[cfg(feature = "target.riscv32")]
+        ("riscv32", "riscv32", |b| mlirtarget::Riscv32Emit.emit(b, b.root), &["run32"]),
+    ];
+    let modules = [("run", include_str!("machine_code/run.mlir")), ("run32", include_str!("machine_code/run32.mlir")), ("run32f", include_str!("machine_code/run32f.mlir"))];
+    for (module, src) in modules {
+        let mut body = Body::parse(Ctx::new(&opt, &interfaces), src).unwrap();
+        let root = body.root;
+        OptLevel::O0.pipeline().unwrap().run(&mut body, root).unwrap();
+        for &(name, triple, compile, takes) in targets {
+            let got = compile(&body);
+            if !takes.contains(&module) {
+                // `i64` on a 32-bit target, floats on RV32I.
+                assert!(got.is_err(), "{name} compiled {module}");
+                continue;
+            }
+            let codes = got.unwrap_or_else(|e| panic!("{name}: {module}: {}", e.0));
+            assert!(!codes.is_empty());
+            let mc = std::env::var("LLVM_MC").unwrap_or_else(|_| "llvm-mc-22".into());
+            let mut words = triple.split_whitespace();
+            let Ok(mut child) = Command::new(mc).arg("--disassemble").arg(format!("--triple={}", words.next().unwrap())).args(words).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else {
+                eprintln!("llvm-mc not found, skipped");
+                return;
+            };
+            let input: String = codes.iter().flat_map(|c| c.bytes.iter().map(|b| format!("0x{b:02x} "))).collect();
+            child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+            let out = child.wait_with_output().unwrap();
+            let errors = String::from_utf8_lossy(&out.stderr);
+            assert!(!errors.contains("invalid instruction"), "{name}: {module}:\n{errors}");
+        }
     }
 }

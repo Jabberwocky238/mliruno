@@ -6,8 +6,8 @@
 use alloc::format;
 use alloc::vec::Vec;
 
-use crate::isa::{RegType, ShaderStage};
-use crate::{Attribute, Error, Region, Type, mlir};
+use crate::dialects::isa::{RegType, ShaderStage};
+use mlirformat::{Attribute, Error, Region, Type, mlir};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Apple9Type<'e>(pub &'e str);
@@ -36,17 +36,17 @@ impl Apple9Dialect {
     pub const INHERENT: &[(&str, &[&str])] = &[("apple9.kernel", &["sym_name", "stage", "params", "gprs"])];
 }
 
-impl crate::Dialect for Apple9Dialect {
+impl mlirformat::Dialect for Apple9Dialect {
     fn namespace(&self) -> &'static str {
         "apple9"
     }
 
-    fn ops(&self) -> Vec<crate::Template> {
+    fn ops(&self) -> Vec<mlirformat::Template> {
         [PseudoOps.ops(), IsaOps.ops()].concat()
     }
 
-    fn op_infos(&self) -> Vec<crate::OpInfo> {
-        crate::isa::OpRows::of(&self.ops(), Self::INHERENT)
+    fn op_infos(&self) -> Vec<mlirformat::OpInfo> {
+        crate::dialects::isa::OpRows::of(&self.ops(), Self::INHERENT)
     }
 }
 

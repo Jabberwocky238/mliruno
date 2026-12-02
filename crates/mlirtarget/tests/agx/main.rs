@@ -1,8 +1,8 @@
 //! Apple AGX machine code and command buffers: USC instructions encoded as Mesa's disassembler
 //! cases are, structs packed as Mesa's `agx_pack` packs them
 
-use mlirbytecode::{AgxIsa, Pack};
-use mlirformat::agx::{AGX, AgxDialect, AgxStructs, Usc};
+use mlirtarget::binary::{AgxIsa, Pack};
+use mlirtarget::dialects::agx::{AGX, AgxDialect, AgxStructs, Usc};
 use mlirformat::{Attribute, Item, MlirOpt, Module, NamedAttr, Operation};
 
 /// An op's attributes, inherent and not

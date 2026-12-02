@@ -8,11 +8,11 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlirformat::apple9::{APPLE9_GPRS, Apple9Kernel, Apple9Op};
-use mlirformat::isa::ShaderStage;
+use crate::dialects::apple9::{APPLE9_GPRS, Apple9Kernel, Apple9Op};
+use crate::dialects::isa::ShaderStage;
 use mlirformat::{Attribute, Error, NamedAttr, Op, Operation};
 
-use crate::{Ir, OpId, Pool, Write};
+use mlirbytecode::{Ir, OpId, Pool, Write};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Apple9Code {

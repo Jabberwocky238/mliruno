@@ -1,8 +1,8 @@
 //! AMD RDNA2 machine code and registers: instructions encoded as llvm-mc assembles them, registers
 //! packed as Mesa's `S_*` macros pack them
 
-use mlirbytecode::{Pack, Rdna2Isa};
-use mlirformat::rdna2::{RDNA2, Rdna2Dialect, Rdna2Format as Format, Rdna2Regs, Rdna2Valu as Valu};
+use mlirtarget::binary::{Pack, Rdna2Isa};
+use mlirtarget::dialects::rdna2::{RDNA2, Rdna2Dialect, Rdna2Format as Format, Rdna2Regs, Rdna2Valu as Valu};
 use mlirformat::{Attribute, Item, MlirOpt, Module, NamedAttr, Operation};
 
 /// An op's attributes, inherent and not

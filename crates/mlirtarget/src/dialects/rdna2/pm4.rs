@@ -4,9 +4,9 @@ use alloc::format;
 use alloc::vec;
 
 use super::RDNA2_PM4_OPCODES;
-use crate::image::Fill;
-use crate::isa::IsaInt;
-use crate::{Attribute, Error};
+use crate::dialects::image::Fill;
+use crate::dialects::isa::IsaInt;
+use mlirformat::{Attribute, Error};
 
 /// A register space and the `SET_*_REG` packet that sets it
 pub struct Pm4Space {
@@ -56,7 +56,7 @@ impl serde::Serialize for Word {
 
 impl<'de> serde::Deserialize<'de> for Word {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        Word::try_from(&crate::image::attribute_of(d)?).map_err(serde::de::Error::custom)
+        Word::try_from(&crate::dialects::image::attribute_of(d)?).map_err(serde::de::Error::custom)
     }
 }
 

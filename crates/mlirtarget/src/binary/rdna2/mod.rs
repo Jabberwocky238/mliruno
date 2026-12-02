@@ -8,11 +8,12 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlirformat::isa::{IsaInt, ShaderStage};
-use mlirformat::rdna2::{Pm4Nop, Pm4Space, RDNA2, Rdna2Fields as Fields, Rdna2Flag as Flag, Rdna2Format as Format, Rdna2Int as Int, Rdna2Kernel, Rdna2Operand as Operand, Rdna2Reg as Reg};
+use crate::dialects::isa::{IsaInt, ShaderStage};
+use crate::dialects::rdna2::{Pm4Nop, Pm4Space, RDNA2, Rdna2Fields as Fields, Rdna2Flag as Flag, Rdna2Format as Format, Rdna2Int as Int, Rdna2Kernel, Rdna2Operand as Operand, Rdna2Reg as Reg};
 use mlirformat::{Attribute, Error, NamedAttr, Op, Operation};
 
-use crate::{ImageTarget, Ir, OpId, Pack, Pool, Write};
+use mlirbytecode::{Ir, OpId, Pool, Write};
+use crate::binary::image::{ImageTarget, Pack};
 
 /// The GFX10 encoder
 pub struct Rdna2Isa;

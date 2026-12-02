@@ -8,10 +8,10 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlirformat::image::{Data, Field, Item, Layouts, MemType, Memory, Placed, Stream, Ty, Words};
+use crate::dialects::image::{Data, Field, Item, Layouts, MemType, Memory, Placed, Stream, Ty, Words};
 use mlirformat::{Attribute, Const, Error, NamedAttr, Op, Operation};
 
-use crate::{Ir, OpId};
+use mlirbytecode::{Ir, OpId};
 
 /// What a GPU gives an image: where its memories start and how they are paged, and the bytes of
 /// its command streams and of its records

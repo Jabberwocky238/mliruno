@@ -1,7 +1,7 @@
 //! Apple G13 ("apple9") machine code: each instruction encoded as the M4 ran it
 
-use mlirbytecode::Apple9Isa;
-use mlirformat::apple9::Apple9Dialect;
+use mlirtarget::binary::Apple9Isa;
+use mlirtarget::dialects::apple9::Apple9Dialect;
 use mlirformat::{Attribute, Item, MlirOpt, Module, NamedAttr, Operation};
 
 /// An op's attributes, inherent and not

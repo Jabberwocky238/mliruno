@@ -4,11 +4,14 @@ use alloc::vec::Vec;
 
 use alloc::format;
 
-use mlirformat::{Error, FloatKind, Type};
+use mlirformat::Error;
+#[cfg(any(feature = "target.x86_64", feature = "target.aarch64"))]
+use mlirformat::{FloatKind, Type};
 use mlirformat::Attribute;
 
 use crate::{Attrs, Body, BlockId, OpId, ValueId};
 
+#[cfg(any(feature = "target.x86_64", feature = "target.aarch64"))]
 #[derive(Clone, Copy, Debug)]
 pub struct Interval {
     pub value: ValueId,
@@ -18,6 +21,7 @@ pub struct Interval {
     pub across_call: bool,
 }
 
+#[cfg(any(feature = "target.x86_64", feature = "target.aarch64"))]
 impl Interval {
     const PSEUDO: [&str; 3] = [Template::HOLE, Template::SLOT, Template::JUMP];
 

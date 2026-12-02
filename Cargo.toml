@@ -21,6 +21,9 @@ members = [
     "crates/mlirpass/macros",
     "crates/mlirllvm",
     "crates/mlirtarget",
+    # The GPU dialects' generators, from Mesa's data (crates/mlirtarget/data).
+    "crates/mlirtarget/tools/agxgen",
+    "crates/mlirtarget/tools/rdna2gen",
 ]
 # Crates of their own, depending on a member by path.
 exclude = [

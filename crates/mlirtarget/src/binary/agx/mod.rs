@@ -7,11 +7,12 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlirformat::agx::{AGX, AgxKernel, Usc, UscKind};
-use mlirformat::isa::{IsaInt, ShaderStage};
+use crate::dialects::agx::{AGX, AgxKernel, Usc, UscKind};
+use crate::dialects::isa::{IsaInt, ShaderStage};
 use mlirformat::{Attribute, Error, NamedAttr, Op, Operation};
 
-use crate::{ImageTarget, Ir, OpId, Pack, Pool, Write};
+use mlirbytecode::{Ir, OpId, Pool, Write};
+use crate::binary::image::{ImageTarget, Pack};
 
 /// The USC encoder: an instruction's fields and operands placed by its table
 pub struct AgxIsa;
@@ -20,7 +21,7 @@ impl AgxIsa {
     /// Bytes an encoding is at most (`u128`)
     const WIDEST: u32 = 16;
 
-    fn operand(enc: mlirformat::agx::Enc, a: &Attribute<'_>) -> Result<u128, Error> {
+    fn operand(enc: crate::dialects::agx::Enc, a: &Attribute<'_>) -> Result<u128, Error> {
         let kind = enc.name();
         let Attribute::Dict(d) = a else { return Err(Error(format!("{kind}: {a} is not an operand dictionary"))) };
         let k = d.iter().find(|n| n.name == "case").and_then(|n| n.value.as_ref()).ok_or_else(|| Error(format!("{kind}: no case")))?;

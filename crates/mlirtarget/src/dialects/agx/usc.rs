@@ -7,11 +7,11 @@ use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::{Attribute, Error, NamedAttr};
+use mlirformat::{Attribute, Error, NamedAttr};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::{Enc, USC_HASHES, UscOp};
-use crate::isa::IsaInt;
+use crate::dialects::isa::IsaInt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {

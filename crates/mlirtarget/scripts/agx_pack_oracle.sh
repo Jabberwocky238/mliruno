@@ -8,7 +8,8 @@
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 mesa=${MESA:-$HOME/coding/mesa}
-format=${MLIRFORMAT:-$root/../mlirformat}
+# The GPU data (data/apple, data/amd) is this crate's.
+format=$root
 pass=${MLIRPASS:-$root/../mlirpass}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

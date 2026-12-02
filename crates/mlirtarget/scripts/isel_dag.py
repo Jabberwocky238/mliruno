@@ -143,7 +143,7 @@ def pointer(iptr):
 class Dag:
     """The kept patterns of one target and the names they use, ready to write as Rust."""
 
-    def __init__(self, rec, target, text, holds, camel, encodable, expand, iptr="I64"):
+    def __init__(self, rec, target, text, holds, camel, encodable, expand, iptr="I64", illegal=()):
         pointer(iptr)
         self.rec, self.target, self.camel, self.expand = rec, target, camel, expand
         self.sd, self.preds, self.complex, self.xforms, self.subregs = set(), set(), set(), set(), set()
@@ -156,6 +156,9 @@ class Dag:
             except ValueError:
                 continue
             if not all(scalar(n) for n in walk(src)) or not all(scalar(n) for n in walk(dst)):
+                continue
+            # A type the target has no registers for (`i64` on a 32-bit target).
+            if any(SCALAR.get(x.strip()) in illegal for n in [*walk(src), *walk(dst)] for t in n["ty"] for x in t.split(",")):
                 continue
             try:
                 if not all(holds(c) for c in conds):

@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Extended, Type};
+use mlirformat::{Error, Extended, Type};
 
 /// A register type: the dialect's register type name and what it holds (`!apple9.r<u32>`)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,12 +49,12 @@ pub enum ShaderStage {
 pub struct OpRows;
 
 impl OpRows {
-    pub fn of(ops: &[crate::Template], inherent: &[(&'static str, &'static [&'static str])]) -> Vec<crate::OpInfo> {
+    pub fn of(ops: &[mlirformat::Template], inherent: &[(&'static str, &'static [&'static str])]) -> Vec<mlirformat::OpInfo> {
         let inherent: BTreeMap<&str, &'static [&'static str]> = inherent.iter().rev().copied().collect();
         ops.iter()
             .map(|t| {
                 let inherent = inherent.get(t.name).copied().unwrap_or_default();
-                crate::OpInfo { name: t.name, traits: &[], effects: crate::Effects::Unknown, inherent }
+                mlirformat::OpInfo { name: t.name, traits: &[], effects: mlirformat::Effects::Unknown, inherent }
             })
             .collect()
     }
@@ -66,16 +66,16 @@ macro_rules! attr_ops {
     ($ns:tt $set:ident; $($ty:ident $op:literal,)*) => {
         $(
             #[doc = concat!("`", $op, "`")]
-            #[$crate::mlir::op($op, format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
+            #[::mlirformat::mlir::op($op, format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
             pub struct $ty<'a> {
                 #[slot(types)]
-                pub operands: Vec<$crate::Value<'a>>,
-                pub types: Vec<$crate::Type<'a>>,
-                pub results: Vec<$crate::Type<'a>>,
+                pub operands: Vec<::mlirformat::Value<'a>>,
+                pub types: Vec<::mlirformat::Type<'a>>,
+                pub results: Vec<::mlirformat::Type<'a>>,
             }
         )*
 
-        #[$crate::mlir::dialect($ns, ops = [$($ty),*])]
+        #[::mlirformat::mlir::dialect($ns, ops = [$($ty),*])]
         pub struct $set;
     };
 }
@@ -84,12 +84,12 @@ macro_rules! attr_ops {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IsaInt(pub i64);
 
-impl TryFrom<&crate::Attribute<'_>> for IsaInt {
+impl TryFrom<&mlirformat::Attribute<'_>> for IsaInt {
     type Error = Error;
 
-    fn try_from(a: &crate::Attribute<'_>) -> Result<IsaInt, Error> {
+    fn try_from(a: &mlirformat::Attribute<'_>) -> Result<IsaInt, Error> {
         match a {
-            crate::Attribute::Int { lit, .. } => match lit.strip_prefix("0x") {
+            mlirformat::Attribute::Int { lit, .. } => match lit.strip_prefix("0x") {
                 Some(h) => i64::from_str_radix(h, 16),
                 None => lit.parse(),
             }

@@ -2,7 +2,7 @@
 
 #![allow(non_camel_case_types, dead_code)]
 
-use crate::targets::{DagDst, DagPattern, DagSrc, Fast, FastEmit, Isd, Kinds, MachineOperand, Mvt, OperandKind, Sd};
+use crate::targets::{DagDst, DagPattern, DagSrc, Fast, FastEmit, Isd, Kinds, MachineOperand, Mvt, OperandKind};
 
 /// Every instruction the selector emits, by its X86 name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -11,8 +11,6 @@ pub enum Opcode {
     ADD16rr,
     ADD32ri,
     ADD32rr,
-    ADD64ri32,
-    ADD64rr,
     ADD8ri,
     ADD8rr,
     ADDSDrr,
@@ -21,12 +19,9 @@ pub enum Opcode {
     AND16rr,
     AND32ri,
     AND32rr,
-    AND64ri32,
-    AND64rr,
     AND8ri,
     AND8rr,
     BSWAP32r,
-    BSWAP64r,
     CALL32r,
     CALLpcrel32,
     CDQ,
@@ -36,19 +31,13 @@ pub enum Opcode {
     CMP32ri,
     CMP32rr,
     CMP8rr,
-    CVTSD2SI64rr,
     CVTSD2SIrr,
     CVTSD2SSrr,
     CVTSI2SDrr,
     CVTSI2SSrr,
-    CVTSI642SDrr,
-    CVTSI642SSrr,
     CVTSS2SDrr,
-    CVTSS2SI64rr,
     CVTSS2SIrr,
-    CVTTSD2SI64rr,
     CVTTSD2SIrr,
-    CVTTSS2SI64rr,
     CVTTSS2SIrr,
     CWD,
     DIV16r,
@@ -63,8 +52,6 @@ pub enum Opcode {
     IMUL16rri,
     IMUL32rr,
     IMUL32rri,
-    IMUL64rr,
-    IMUL64rri32,
     JCC_1,
     JCC_4,
     JMP_1,
@@ -72,7 +59,6 @@ pub enum Opcode {
     LD_F32m,
     LD_F64m,
     LEA32r,
-    LEA64r,
     MAXSDrr,
     MAXSSrr,
     MINSDrr,
@@ -86,8 +72,6 @@ pub enum Opcode {
     MOV32ri,
     MOV32rm,
     MOV32rr,
-    MOV64ri,
-    MOV64toSDrr,
     MOV8mr,
     MOV8ri,
     MOV8rm,
@@ -96,7 +80,6 @@ pub enum Opcode {
     MOVDI2SSrr,
     MOVSDmr,
     MOVSDrm,
-    MOVSDto64rr,
     MOVSS2DIrr,
     MOVSSmr,
     MOVSSrm,
@@ -104,8 +87,6 @@ pub enum Opcode {
     MOVSX32rm8,
     MOVSX32rr16,
     MOVSX32rr8,
-    MOVSX64rr16,
-    MOVSX64rr8,
     MOVZX32rm16,
     MOVZX32rm8,
     MOVZX32rr16,
@@ -117,8 +98,6 @@ pub enum Opcode {
     OR16rr,
     OR32ri,
     OR32rr,
-    OR64ri32,
-    OR64rr,
     OR8ri,
     OR8rr,
     POP32r,
@@ -126,19 +105,16 @@ pub enum Opcode {
     RET32,
     ROL16ri,
     ROL32ri,
-    ROL64ri,
     ROL8rCL,
     ROL8ri,
     ROR16ri,
     ROR32ri,
-    ROR64ri,
     ROR8rCL,
     ROR8ri,
     SAR16rCL,
     SAR16ri,
     SAR32rCL,
     SAR32ri,
-    SAR64ri,
     SAR8rCL,
     SAR8ri,
     SETCCr,
@@ -146,14 +122,12 @@ pub enum Opcode {
     SHL16ri,
     SHL32rCL,
     SHL32ri,
-    SHL64ri,
     SHL8rCL,
     SHL8ri,
     SHR16rCL,
     SHR16ri,
     SHR32rCL,
     SHR32ri,
-    SHR64ri,
     SHR8rCL,
     SHR8ri,
     SQRTSDr,
@@ -164,8 +138,6 @@ pub enum Opcode {
     SUB16rr,
     SUB32ri,
     SUB32rr,
-    SUB64ri32,
-    SUB64rr,
     SUB8ri,
     SUB8rr,
     SUBSDrr,
@@ -180,15 +152,13 @@ pub enum Opcode {
     XOR16rr,
     XOR32ri,
     XOR32rr,
-    XOR64ri32,
-    XOR64rr,
     XOR8ri,
     XOR8rr,
 }
 
 impl Opcode {
-    pub const NAMES: &[&str] = &["ADD16ri", "ADD16rr", "ADD32ri", "ADD32rr", "ADD64ri32", "ADD64rr", "ADD8ri", "ADD8rr", "ADDSDrr", "ADDSSrr", "AND16ri", "AND16rr", "AND32ri", "AND32rr", "AND64ri32", "AND64rr", "AND8ri", "AND8rr", "BSWAP32r", "BSWAP64r", "CALL32r", "CALLpcrel32", "CDQ", "CMOV16rr", "CMOV32rr", "CMP16rr", "CMP32ri", "CMP32rr", "CMP8rr", "CVTSD2SI64rr", "CVTSD2SIrr", "CVTSD2SSrr", "CVTSI2SDrr", "CVTSI2SSrr", "CVTSI642SDrr", "CVTSI642SSrr", "CVTSS2SDrr", "CVTSS2SI64rr", "CVTSS2SIrr", "CVTTSD2SI64rr", "CVTTSD2SIrr", "CVTTSS2SI64rr", "CVTTSS2SIrr", "CWD", "DIV16r", "DIV32r", "DIV8r", "DIVSDrr", "DIVSSrr", "IDIV16r", "IDIV32r", "IDIV8r", "IMUL16rr", "IMUL16rri", "IMUL32rr", "IMUL32rri", "IMUL64rr", "IMUL64rri32", "JCC_1", "JCC_4", "JMP_1", "JMP_4", "LD_F32m", "LD_F64m", "LEA32r", "LEA64r", "MAXSDrr", "MAXSSrr", "MINSDrr", "MINSSrr", "MOV16mr", "MOV16ri", "MOV16rm", "MOV16rr", "MOV32mr", "MOV32r0", "MOV32ri", "MOV32rm", "MOV32rr", "MOV64ri", "MOV64toSDrr", "MOV8mr", "MOV8ri", "MOV8rm", "MOV8rr", "MOVAPSrr", "MOVDI2SSrr", "MOVSDmr", "MOVSDrm", "MOVSDto64rr", "MOVSS2DIrr", "MOVSSmr", "MOVSSrm", "MOVSX32rm16", "MOVSX32rm8", "MOVSX32rr16", "MOVSX32rr8", "MOVSX64rr16", "MOVSX64rr8", "MOVZX32rm16", "MOVZX32rm8", "MOVZX32rr16", "MOVZX32rr8", "MUL8r", "MULSDrr", "MULSSrr", "OR16ri", "OR16rr", "OR32ri", "OR32rr", "OR64ri32", "OR64rr", "OR8ri", "OR8rr", "POP32r", "PUSH32r", "RET32", "ROL16ri", "ROL32ri", "ROL64ri", "ROL8rCL", "ROL8ri", "ROR16ri", "ROR32ri", "ROR64ri", "ROR8rCL", "ROR8ri", "SAR16rCL", "SAR16ri", "SAR32rCL", "SAR32ri", "SAR64ri", "SAR8rCL", "SAR8ri", "SETCCr", "SHL16rCL", "SHL16ri", "SHL32rCL", "SHL32ri", "SHL64ri", "SHL8rCL", "SHL8ri", "SHR16rCL", "SHR16ri", "SHR32rCL", "SHR32ri", "SHR64ri", "SHR8rCL", "SHR8ri", "SQRTSDr", "SQRTSSr", "ST_FP32m", "ST_FP64m", "SUB16ri", "SUB16rr", "SUB32ri", "SUB32rr", "SUB64ri32", "SUB64rr", "SUB8ri", "SUB8rr", "SUBSDrr", "SUBSSrr", "TEST32rr", "TEST8ri", "TEST8rr", "TRAP", "UCOMISDrr", "UCOMISSrr", "XOR16ri", "XOR16rr", "XOR32ri", "XOR32rr", "XOR64ri32", "XOR64rr", "XOR8ri", "XOR8rr"];
-    pub const ALL: &[Opcode] = &[Opcode::ADD16ri, Opcode::ADD16rr, Opcode::ADD32ri, Opcode::ADD32rr, Opcode::ADD64ri32, Opcode::ADD64rr, Opcode::ADD8ri, Opcode::ADD8rr, Opcode::ADDSDrr, Opcode::ADDSSrr, Opcode::AND16ri, Opcode::AND16rr, Opcode::AND32ri, Opcode::AND32rr, Opcode::AND64ri32, Opcode::AND64rr, Opcode::AND8ri, Opcode::AND8rr, Opcode::BSWAP32r, Opcode::BSWAP64r, Opcode::CALL32r, Opcode::CALLpcrel32, Opcode::CDQ, Opcode::CMOV16rr, Opcode::CMOV32rr, Opcode::CMP16rr, Opcode::CMP32ri, Opcode::CMP32rr, Opcode::CMP8rr, Opcode::CVTSD2SI64rr, Opcode::CVTSD2SIrr, Opcode::CVTSD2SSrr, Opcode::CVTSI2SDrr, Opcode::CVTSI2SSrr, Opcode::CVTSI642SDrr, Opcode::CVTSI642SSrr, Opcode::CVTSS2SDrr, Opcode::CVTSS2SI64rr, Opcode::CVTSS2SIrr, Opcode::CVTTSD2SI64rr, Opcode::CVTTSD2SIrr, Opcode::CVTTSS2SI64rr, Opcode::CVTTSS2SIrr, Opcode::CWD, Opcode::DIV16r, Opcode::DIV32r, Opcode::DIV8r, Opcode::DIVSDrr, Opcode::DIVSSrr, Opcode::IDIV16r, Opcode::IDIV32r, Opcode::IDIV8r, Opcode::IMUL16rr, Opcode::IMUL16rri, Opcode::IMUL32rr, Opcode::IMUL32rri, Opcode::IMUL64rr, Opcode::IMUL64rri32, Opcode::JCC_1, Opcode::JCC_4, Opcode::JMP_1, Opcode::JMP_4, Opcode::LD_F32m, Opcode::LD_F64m, Opcode::LEA32r, Opcode::LEA64r, Opcode::MAXSDrr, Opcode::MAXSSrr, Opcode::MINSDrr, Opcode::MINSSrr, Opcode::MOV16mr, Opcode::MOV16ri, Opcode::MOV16rm, Opcode::MOV16rr, Opcode::MOV32mr, Opcode::MOV32r0, Opcode::MOV32ri, Opcode::MOV32rm, Opcode::MOV32rr, Opcode::MOV64ri, Opcode::MOV64toSDrr, Opcode::MOV8mr, Opcode::MOV8ri, Opcode::MOV8rm, Opcode::MOV8rr, Opcode::MOVAPSrr, Opcode::MOVDI2SSrr, Opcode::MOVSDmr, Opcode::MOVSDrm, Opcode::MOVSDto64rr, Opcode::MOVSS2DIrr, Opcode::MOVSSmr, Opcode::MOVSSrm, Opcode::MOVSX32rm16, Opcode::MOVSX32rm8, Opcode::MOVSX32rr16, Opcode::MOVSX32rr8, Opcode::MOVSX64rr16, Opcode::MOVSX64rr8, Opcode::MOVZX32rm16, Opcode::MOVZX32rm8, Opcode::MOVZX32rr16, Opcode::MOVZX32rr8, Opcode::MUL8r, Opcode::MULSDrr, Opcode::MULSSrr, Opcode::OR16ri, Opcode::OR16rr, Opcode::OR32ri, Opcode::OR32rr, Opcode::OR64ri32, Opcode::OR64rr, Opcode::OR8ri, Opcode::OR8rr, Opcode::POP32r, Opcode::PUSH32r, Opcode::RET32, Opcode::ROL16ri, Opcode::ROL32ri, Opcode::ROL64ri, Opcode::ROL8rCL, Opcode::ROL8ri, Opcode::ROR16ri, Opcode::ROR32ri, Opcode::ROR64ri, Opcode::ROR8rCL, Opcode::ROR8ri, Opcode::SAR16rCL, Opcode::SAR16ri, Opcode::SAR32rCL, Opcode::SAR32ri, Opcode::SAR64ri, Opcode::SAR8rCL, Opcode::SAR8ri, Opcode::SETCCr, Opcode::SHL16rCL, Opcode::SHL16ri, Opcode::SHL32rCL, Opcode::SHL32ri, Opcode::SHL64ri, Opcode::SHL8rCL, Opcode::SHL8ri, Opcode::SHR16rCL, Opcode::SHR16ri, Opcode::SHR32rCL, Opcode::SHR32ri, Opcode::SHR64ri, Opcode::SHR8rCL, Opcode::SHR8ri, Opcode::SQRTSDr, Opcode::SQRTSSr, Opcode::ST_FP32m, Opcode::ST_FP64m, Opcode::SUB16ri, Opcode::SUB16rr, Opcode::SUB32ri, Opcode::SUB32rr, Opcode::SUB64ri32, Opcode::SUB64rr, Opcode::SUB8ri, Opcode::SUB8rr, Opcode::SUBSDrr, Opcode::SUBSSrr, Opcode::TEST32rr, Opcode::TEST8ri, Opcode::TEST8rr, Opcode::TRAP, Opcode::UCOMISDrr, Opcode::UCOMISSrr, Opcode::XOR16ri, Opcode::XOR16rr, Opcode::XOR32ri, Opcode::XOR32rr, Opcode::XOR64ri32, Opcode::XOR64rr, Opcode::XOR8ri, Opcode::XOR8rr];
+    pub const NAMES: &[&str] = &["ADD16ri", "ADD16rr", "ADD32ri", "ADD32rr", "ADD8ri", "ADD8rr", "ADDSDrr", "ADDSSrr", "AND16ri", "AND16rr", "AND32ri", "AND32rr", "AND8ri", "AND8rr", "BSWAP32r", "CALL32r", "CALLpcrel32", "CDQ", "CMOV16rr", "CMOV32rr", "CMP16rr", "CMP32ri", "CMP32rr", "CMP8rr", "CVTSD2SIrr", "CVTSD2SSrr", "CVTSI2SDrr", "CVTSI2SSrr", "CVTSS2SDrr", "CVTSS2SIrr", "CVTTSD2SIrr", "CVTTSS2SIrr", "CWD", "DIV16r", "DIV32r", "DIV8r", "DIVSDrr", "DIVSSrr", "IDIV16r", "IDIV32r", "IDIV8r", "IMUL16rr", "IMUL16rri", "IMUL32rr", "IMUL32rri", "JCC_1", "JCC_4", "JMP_1", "JMP_4", "LD_F32m", "LD_F64m", "LEA32r", "MAXSDrr", "MAXSSrr", "MINSDrr", "MINSSrr", "MOV16mr", "MOV16ri", "MOV16rm", "MOV16rr", "MOV32mr", "MOV32r0", "MOV32ri", "MOV32rm", "MOV32rr", "MOV8mr", "MOV8ri", "MOV8rm", "MOV8rr", "MOVAPSrr", "MOVDI2SSrr", "MOVSDmr", "MOVSDrm", "MOVSS2DIrr", "MOVSSmr", "MOVSSrm", "MOVSX32rm16", "MOVSX32rm8", "MOVSX32rr16", "MOVSX32rr8", "MOVZX32rm16", "MOVZX32rm8", "MOVZX32rr16", "MOVZX32rr8", "MUL8r", "MULSDrr", "MULSSrr", "OR16ri", "OR16rr", "OR32ri", "OR32rr", "OR8ri", "OR8rr", "POP32r", "PUSH32r", "RET32", "ROL16ri", "ROL32ri", "ROL8rCL", "ROL8ri", "ROR16ri", "ROR32ri", "ROR8rCL", "ROR8ri", "SAR16rCL", "SAR16ri", "SAR32rCL", "SAR32ri", "SAR8rCL", "SAR8ri", "SETCCr", "SHL16rCL", "SHL16ri", "SHL32rCL", "SHL32ri", "SHL8rCL", "SHL8ri", "SHR16rCL", "SHR16ri", "SHR32rCL", "SHR32ri", "SHR8rCL", "SHR8ri", "SQRTSDr", "SQRTSSr", "ST_FP32m", "ST_FP64m", "SUB16ri", "SUB16rr", "SUB32ri", "SUB32rr", "SUB8ri", "SUB8rr", "SUBSDrr", "SUBSSrr", "TEST32rr", "TEST8ri", "TEST8rr", "TRAP", "UCOMISDrr", "UCOMISSrr", "XOR16ri", "XOR16rr", "XOR32ri", "XOR32rr", "XOR8ri", "XOR8rr"];
+    pub const ALL: &[Opcode] = &[Opcode::ADD16ri, Opcode::ADD16rr, Opcode::ADD32ri, Opcode::ADD32rr, Opcode::ADD8ri, Opcode::ADD8rr, Opcode::ADDSDrr, Opcode::ADDSSrr, Opcode::AND16ri, Opcode::AND16rr, Opcode::AND32ri, Opcode::AND32rr, Opcode::AND8ri, Opcode::AND8rr, Opcode::BSWAP32r, Opcode::CALL32r, Opcode::CALLpcrel32, Opcode::CDQ, Opcode::CMOV16rr, Opcode::CMOV32rr, Opcode::CMP16rr, Opcode::CMP32ri, Opcode::CMP32rr, Opcode::CMP8rr, Opcode::CVTSD2SIrr, Opcode::CVTSD2SSrr, Opcode::CVTSI2SDrr, Opcode::CVTSI2SSrr, Opcode::CVTSS2SDrr, Opcode::CVTSS2SIrr, Opcode::CVTTSD2SIrr, Opcode::CVTTSS2SIrr, Opcode::CWD, Opcode::DIV16r, Opcode::DIV32r, Opcode::DIV8r, Opcode::DIVSDrr, Opcode::DIVSSrr, Opcode::IDIV16r, Opcode::IDIV32r, Opcode::IDIV8r, Opcode::IMUL16rr, Opcode::IMUL16rri, Opcode::IMUL32rr, Opcode::IMUL32rri, Opcode::JCC_1, Opcode::JCC_4, Opcode::JMP_1, Opcode::JMP_4, Opcode::LD_F32m, Opcode::LD_F64m, Opcode::LEA32r, Opcode::MAXSDrr, Opcode::MAXSSrr, Opcode::MINSDrr, Opcode::MINSSrr, Opcode::MOV16mr, Opcode::MOV16ri, Opcode::MOV16rm, Opcode::MOV16rr, Opcode::MOV32mr, Opcode::MOV32r0, Opcode::MOV32ri, Opcode::MOV32rm, Opcode::MOV32rr, Opcode::MOV8mr, Opcode::MOV8ri, Opcode::MOV8rm, Opcode::MOV8rr, Opcode::MOVAPSrr, Opcode::MOVDI2SSrr, Opcode::MOVSDmr, Opcode::MOVSDrm, Opcode::MOVSS2DIrr, Opcode::MOVSSmr, Opcode::MOVSSrm, Opcode::MOVSX32rm16, Opcode::MOVSX32rm8, Opcode::MOVSX32rr16, Opcode::MOVSX32rr8, Opcode::MOVZX32rm16, Opcode::MOVZX32rm8, Opcode::MOVZX32rr16, Opcode::MOVZX32rr8, Opcode::MUL8r, Opcode::MULSDrr, Opcode::MULSSrr, Opcode::OR16ri, Opcode::OR16rr, Opcode::OR32ri, Opcode::OR32rr, Opcode::OR8ri, Opcode::OR8rr, Opcode::POP32r, Opcode::PUSH32r, Opcode::RET32, Opcode::ROL16ri, Opcode::ROL32ri, Opcode::ROL8rCL, Opcode::ROL8ri, Opcode::ROR16ri, Opcode::ROR32ri, Opcode::ROR8rCL, Opcode::ROR8ri, Opcode::SAR16rCL, Opcode::SAR16ri, Opcode::SAR32rCL, Opcode::SAR32ri, Opcode::SAR8rCL, Opcode::SAR8ri, Opcode::SETCCr, Opcode::SHL16rCL, Opcode::SHL16ri, Opcode::SHL32rCL, Opcode::SHL32ri, Opcode::SHL8rCL, Opcode::SHL8ri, Opcode::SHR16rCL, Opcode::SHR16ri, Opcode::SHR32rCL, Opcode::SHR32ri, Opcode::SHR8rCL, Opcode::SHR8ri, Opcode::SQRTSDr, Opcode::SQRTSSr, Opcode::ST_FP32m, Opcode::ST_FP64m, Opcode::SUB16ri, Opcode::SUB16rr, Opcode::SUB32ri, Opcode::SUB32rr, Opcode::SUB8ri, Opcode::SUB8rr, Opcode::SUBSDrr, Opcode::SUBSSrr, Opcode::TEST32rr, Opcode::TEST8ri, Opcode::TEST8rr, Opcode::TRAP, Opcode::UCOMISDrr, Opcode::UCOMISSrr, Opcode::XOR16ri, Opcode::XOR16rr, Opcode::XOR32ri, Opcode::XOR32rr, Opcode::XOR8ri, Opcode::XOR8rr];
 }
 
 /// The registers the classes below hold, and the implicit ones.
@@ -227,23 +197,20 @@ pub enum Reg {
     SSP,
     FPSW,
     FPCW,
-    RAX,
-    RDX,
-    RCX,
     FP0,
     FP1,
 }
 
 impl Reg {
-    pub const NAMES: &[&str] = &["XMM0", "XMM1", "XMM2", "XMM3", "XMM4", "XMM5", "XMM6", "XMM7", "AX", "CX", "DX", "SI", "DI", "BX", "BP", "SP", "EAX", "ECX", "EDX", "ESI", "EDI", "EBX", "EBP", "ESP", "AL", "CL", "DL", "BL", "EFLAGS", "MXCSR", "SSP", "FPSW", "FPCW", "RAX", "RDX", "RCX", "FP0", "FP1"];
+    pub const NAMES: &[&str] = &["XMM0", "XMM1", "XMM2", "XMM3", "XMM4", "XMM5", "XMM6", "XMM7", "AX", "CX", "DX", "SI", "DI", "BX", "BP", "SP", "EAX", "ECX", "EDX", "ESI", "EDI", "EBX", "EBP", "ESP", "AL", "CL", "DL", "BL", "EFLAGS", "MXCSR", "SSP", "FPSW", "FPCW", "FP0", "FP1"];
     /// `HWEncoding`, by `Reg`.
-    pub const ENCODINGS: &[u8] = &[0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 6, 7, 3, 5, 4, 0, 1, 2, 6, 7, 3, 5, 4, 0, 1, 2, 3, 0, 0, 0, 0, 0, 0, 2, 1, 0, 0];
+    pub const ENCODINGS: &[u8] = &[0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 6, 7, 3, 5, 4, 0, 1, 2, 6, 7, 3, 5, 4, 0, 1, 2, 3, 0, 0, 0, 0, 0, 0, 0];
     /// The widest register each one is part of, by `Reg`.
-    pub const UNITS: &[Reg] = &[Reg::XMM0, Reg::XMM1, Reg::XMM2, Reg::XMM3, Reg::XMM4, Reg::XMM5, Reg::XMM6, Reg::XMM7, Reg::RAX, Reg::RCX, Reg::RDX, Reg::ESI, Reg::EDI, Reg::EBX, Reg::EBP, Reg::ESP, Reg::RAX, Reg::RCX, Reg::RDX, Reg::ESI, Reg::EDI, Reg::EBX, Reg::EBP, Reg::ESP, Reg::RAX, Reg::RCX, Reg::RDX, Reg::EBX, Reg::EFLAGS, Reg::MXCSR, Reg::SSP, Reg::FPSW, Reg::FPCW, Reg::RAX, Reg::RDX, Reg::RCX, Reg::FP0, Reg::FP1];
+    pub const UNITS: &[Reg] = &[Reg::XMM0, Reg::XMM1, Reg::XMM2, Reg::XMM3, Reg::XMM4, Reg::XMM5, Reg::XMM6, Reg::XMM7, Reg::EAX, Reg::ECX, Reg::EDX, Reg::ESI, Reg::EDI, Reg::EBX, Reg::EBP, Reg::ESP, Reg::EAX, Reg::ECX, Reg::EDX, Reg::ESI, Reg::EDI, Reg::EBX, Reg::EBP, Reg::ESP, Reg::EAX, Reg::ECX, Reg::EDX, Reg::EBX, Reg::EFLAGS, Reg::MXCSR, Reg::SSP, Reg::FPSW, Reg::FPCW, Reg::FP0, Reg::FP1];
     /// The C calling convention's argument registers (`CC_X86_32_C`), by value type.
-    pub const ARGS: &[(Mvt, &[Reg])] = &[(Mvt::I32, &[]), (Mvt::I64, &[]), (Mvt::F32, &[]), (Mvt::F64, &[])];
+    pub const ARGS: &[(Mvt, &[Reg])] = &[(Mvt::I32, &[]), (Mvt::F32, &[]), (Mvt::F64, &[])];
     /// Its return registers (`RetCC_X86_32_C`).
-    pub const RETS: &[(Mvt, &[Reg])] = &[(Mvt::I32, &[Reg::EAX, Reg::EDX, Reg::ECX]), (Mvt::I64, &[Reg::RAX, Reg::RDX, Reg::RCX]), (Mvt::F32, &[Reg::FP0, Reg::FP1]), (Mvt::F64, &[Reg::FP0, Reg::FP1])];
+    pub const RETS: &[(Mvt, &[Reg])] = &[(Mvt::I32, &[Reg::EAX, Reg::EDX, Reg::ECX]), (Mvt::F32, &[Reg::FP0, Reg::FP1]), (Mvt::F64, &[Reg::FP0, Reg::FP1])];
     /// Callee-saved (`CSR_32`).
     pub const SAVED: &[Reg] = &[Reg::ESI, Reg::EDI, Reg::EBX, Reg::EBP];
 }
@@ -255,20 +222,18 @@ pub enum Class {
     FR64,
     GR16,
     GR32,
-    GR64,
     GR8,
     VR128,
 }
 
 impl Class {
     /// Whether a class holds floats or vectors (its `RegTypes`), by `Class`.
-    pub const FLOAT: &[bool] = &[true, true, false, false, false, false, true];
+    pub const FLOAT: &[bool] = &[true, true, false, false, false, true];
     pub const MEMBERS: &[&[Reg]] = &[
         &[Reg::XMM0, Reg::XMM1, Reg::XMM2, Reg::XMM3, Reg::XMM4, Reg::XMM5, Reg::XMM6, Reg::XMM7],
         &[Reg::XMM0, Reg::XMM1, Reg::XMM2, Reg::XMM3, Reg::XMM4, Reg::XMM5, Reg::XMM6, Reg::XMM7],
         &[Reg::AX, Reg::CX, Reg::DX, Reg::SI, Reg::DI, Reg::BX, Reg::BP, Reg::SP],
         &[Reg::EAX, Reg::ECX, Reg::EDX, Reg::ESI, Reg::EDI, Reg::EBX, Reg::EBP, Reg::ESP],
-        &[],
         &[Reg::AL, Reg::CL, Reg::DL, Reg::BL],
         &[Reg::XMM0, Reg::XMM1, Reg::XMM2, Reg::XMM3, Reg::XMM4, Reg::XMM5, Reg::XMM6, Reg::XMM7],
     ];
@@ -277,15 +242,12 @@ impl Class {
 /// Immediate predicates of the patterns (`ImmLeaf`), their C++ as LLVM writes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ImmPred {
-    /// `return isInt<32>(Imm);`
-    I64immSExt32,
 }
 
 /// Sub-register indices a pattern extracts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SubReg {
     Sub16bit,
-    Sub32bit,
     Sub8bit,
 }
 
@@ -300,8 +262,6 @@ pub enum Pred {
 pub enum Complex {
     /// `selectLEAAddr`
     Lea32addr,
-    /// `selectLEAAddr`
-    Lea64addr,
     /// `selectRelocImm`
     RelocImm,
 }
@@ -371,8 +331,6 @@ pub enum ImmT {
     Imm16,
     Imm32,
     Imm32PCRel,
-    Imm32S,
-    Imm64,
     Imm8,
     Imm8PCRel,
     NoImm,
@@ -413,10 +371,6 @@ impl Opcode {
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x81, form: Form::MRM0r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::Imm32 }) },
         // ADD32rr: 'add{l}\t{$src2, $src1|$src1, $src2}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x01, form: Form::MRMDestReg, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::NoImm }) },
-        // ADD64ri32: 'add{q}\t{$src2, $src1|$src1, $src2}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x81, form: Form::MRM0r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::Imm32S }) },
-        // ADD64rr: 'add{q}\t{$src2, $src1|$src1, $src2}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x01, form: Form::MRMDestReg, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // ADD8ri: 'add{b}\t{$src2, $src1|$src1, $src2}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x80, form: Form::MRM0r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSizeFixed, imm: ImmT::Imm8 }) },
         // ADD8rr: 'add{b}\t{$src2, $src1|$src1, $src2}'
@@ -433,18 +387,12 @@ impl Opcode {
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x81, form: Form::MRM4r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::Imm32 }) },
         // AND32rr: 'and{l}\t{$src2, $src1|$src1, $src2}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x21, form: Form::MRMDestReg, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::NoImm }) },
-        // AND64ri32: 'and{q}\t{$src2, $src1|$src1, $src2}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x81, form: Form::MRM4r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::Imm32S }) },
-        // AND64rr: 'and{q}\t{$src2, $src1|$src1, $src2}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x21, form: Form::MRMDestReg, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // AND8ri: 'and{b}\t{$src2, $src1|$src1, $src2}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x80, form: Form::MRM4r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSizeFixed, imm: ImmT::Imm8 }) },
         // AND8rr: 'and{b}\t{$src2, $src1|$src1, $src2}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x20, form: Form::MRMDestReg, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // BSWAP32r: 'bswap{l}\t$dst'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[], uses: &[], encoding: Some(Encoding { opcode: 0xc8, form: Form::AddRegFrm, prefix: Prefix::NoPrfx, map: Map::TB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::NoImm }) },
-        // BSWAP64r: 'bswap{q}\t$dst'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[], uses: &[], encoding: Some(Encoding { opcode: 0xc8, form: Form::AddRegFrm, prefix: Prefix::NoPrfx, map: Map::TB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // CALL32r: 'call{l}\t{*}$dst'
         Desc { outs: 0, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[Reg::ESP, Reg::SSP], encoding: Some(Encoding { opcode: 0xff, form: Form::MRM2r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::NoImm }) },
         // CALLpcrel32: 'call{l}\t$dst'
@@ -463,8 +411,6 @@ impl Opcode {
         Desc { outs: 0, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x39, form: Form::MRMDestReg, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::NoImm }) },
         // CMP8rr: 'cmp{b}\t{$src2, $src1|$src1, $src2}'
         Desc { outs: 0, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x38, form: Form::MRMDestReg, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
-        // CVTSD2SI64rr: 'cvtsd2si\t{$src, $dst|$dst, $src}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::FR64), subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[Reg::MXCSR], encoding: Some(Encoding { opcode: 0x2d, form: Form::MRMSrcReg, prefix: Prefix::XD, map: Map::TB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // CVTSD2SIrr: 'cvtsd2si\t{$src, $dst|$dst, $src}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::FR64), subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[Reg::MXCSR], encoding: Some(Encoding { opcode: 0x2d, form: Form::MRMSrcReg, prefix: Prefix::XD, map: Map::TB, rex_w: false, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // CVTSD2SSrr: 'cvtsd2ss\t{$src, $dst|$dst, $src}'
@@ -473,22 +419,12 @@ impl Opcode {
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::FR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[], encoding: Some(Encoding { opcode: 0x2a, form: Form::MRMSrcReg, prefix: Prefix::XD, map: Map::TB, rex_w: false, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // CVTSI2SSrr: 'cvtsi2ss\t{$src, $dst|$dst, $src}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::FR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[Reg::MXCSR], encoding: Some(Encoding { opcode: 0x2a, form: Form::MRMSrcReg, prefix: Prefix::XS, map: Map::TB, rex_w: false, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
-        // CVTSI642SDrr: 'cvtsi2sd\t{$src, $dst|$dst, $src}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::FR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[Reg::MXCSR], encoding: Some(Encoding { opcode: 0x2a, form: Form::MRMSrcReg, prefix: Prefix::XD, map: Map::TB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
-        // CVTSI642SSrr: 'cvtsi2ss\t{$src, $dst|$dst, $src}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::FR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[Reg::MXCSR], encoding: Some(Encoding { opcode: 0x2a, form: Form::MRMSrcReg, prefix: Prefix::XS, map: Map::TB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // CVTSS2SDrr: 'cvtss2sd\t{$src, $dst|$dst, $src}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::FR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::FR32), subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[Reg::MXCSR], encoding: Some(Encoding { opcode: 0x5a, form: Form::MRMSrcReg, prefix: Prefix::XS, map: Map::TB, rex_w: false, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
-        // CVTSS2SI64rr: 'cvtss2si\t{$src, $dst|$dst, $src}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::FR32), subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[Reg::MXCSR], encoding: Some(Encoding { opcode: 0x2d, form: Form::MRMSrcReg, prefix: Prefix::XS, map: Map::TB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // CVTSS2SIrr: 'cvtss2si\t{$src, $dst|$dst, $src}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::FR32), subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[Reg::MXCSR], encoding: Some(Encoding { opcode: 0x2d, form: Form::MRMSrcReg, prefix: Prefix::XS, map: Map::TB, rex_w: false, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
-        // CVTTSD2SI64rr: 'cvttsd2si\t{$src, $dst|$dst, $src}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::FR64), subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[Reg::MXCSR], encoding: Some(Encoding { opcode: 0x2c, form: Form::MRMSrcReg, prefix: Prefix::XD, map: Map::TB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // CVTTSD2SIrr: 'cvttsd2si\t{$src, $dst|$dst, $src}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::FR64), subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[Reg::MXCSR], encoding: Some(Encoding { opcode: 0x2c, form: Form::MRMSrcReg, prefix: Prefix::XD, map: Map::TB, rex_w: false, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
-        // CVTTSS2SI64rr: 'cvttss2si\t{$src, $dst|$dst, $src}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::FR32), subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[Reg::MXCSR], encoding: Some(Encoding { opcode: 0x2c, form: Form::MRMSrcReg, prefix: Prefix::XS, map: Map::TB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // CVTTSS2SIrr: 'cvttss2si\t{$src, $dst|$dst, $src}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::FR32), subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[Reg::MXCSR], encoding: Some(Encoding { opcode: 0x2c, form: Form::MRMSrcReg, prefix: Prefix::XS, map: Map::TB, rex_w: false, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // CWD: '{cwtd|cwd}'
@@ -517,10 +453,6 @@ impl Opcode {
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0xaf, form: Form::MRMSrcReg, prefix: Prefix::NoPrfx, map: Map::TB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::NoImm }) },
         // IMUL32rri: 'imul{l}\t{$src2, $src1, $dst|$dst, $src1, $src2}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x69, form: Form::MRMSrcReg, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::Imm32 }) },
-        // IMUL64rr: 'imul{q}\t{$src2, $src1|$src1, $src2}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0xaf, form: Form::MRMSrcReg, prefix: Prefix::NoPrfx, map: Map::TB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
-        // IMUL64rri32: 'imul{q}\t{$src2, $src1, $dst|$dst, $src1, $src2}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x69, form: Form::MRMSrcReg, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::Imm32S }) },
         // JCC_1: 'j${cond}\t$dst'
         Desc { outs: 0, operands: &[MachineOperand { kind: OperandKind::PcRel, class: None, subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Cond, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[Reg::EFLAGS], encoding: Some(Encoding { opcode: 0x70, form: Form::AddCCFrm, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSizeFixed, imm: ImmT::Imm8PCRel }) },
         // JCC_4: 'j${cond}\t$dst'
@@ -535,8 +467,6 @@ impl Opcode {
         Desc { outs: 0, operands: &[MachineOperand { kind: OperandKind::Mem, class: None, subs: 5, encoder: Encoder::Plain }], tied: &[], defs: &[Reg::FPSW], uses: &[Reg::FPCW], encoding: Some(Encoding { opcode: 0xdd, form: Form::MRM0m, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // LEA32r: 'lea{l}\t{$src|$dst}, {$dst|$src}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Mem, class: None, subs: 5, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[], encoding: Some(Encoding { opcode: 0x8d, form: Form::MRMSrcMem, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::NoImm }) },
-        // LEA64r: 'lea{q}\t{$src|$dst}, {$dst|$src}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Mem, class: None, subs: 5, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[], encoding: Some(Encoding { opcode: 0x8d, form: Form::MRMSrcMem, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // MAXSDrr: 'maxsd\t{$src2, $dst|$dst, $src2}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::FR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::FR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::FR64), subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[], uses: &[Reg::MXCSR], encoding: Some(Encoding { opcode: 0x5f, form: Form::MRMSrcReg, prefix: Prefix::XD, map: Map::TB, rex_w: false, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // MAXSSrr: 'maxss\t{$src2, $dst|$dst, $src2}'
@@ -563,10 +493,6 @@ impl Opcode {
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Mem, class: None, subs: 5, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[], encoding: Some(Encoding { opcode: 0x8b, form: Form::MRMSrcMem, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::NoImm }) },
         // MOV32rr: 'mov{l}\t{$src, $dst|$dst, $src}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[], encoding: Some(Encoding { opcode: 0x89, form: Form::MRMDestReg, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::NoImm }) },
-        // MOV64ri: 'movabs{q}\t{$src, $dst|$dst, $src}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[], encoding: Some(Encoding { opcode: 0xb8, form: Form::AddRegFrm, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::Imm64 }) },
-        // MOV64toSDrr: 'movq\t{$src, $dst|$dst, $src}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::FR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[], encoding: Some(Encoding { opcode: 0x6e, form: Form::MRMSrcReg, prefix: Prefix::PD, map: Map::TB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // MOV8mr: 'mov{b}\t{$src, $dst|$dst, $src}'
         Desc { outs: 0, operands: &[MachineOperand { kind: OperandKind::Mem, class: None, subs: 5, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[], encoding: Some(Encoding { opcode: 0x88, form: Form::MRMDestMem, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // MOV8ri: 'mov{b}\t{$src, $dst|$dst, $src}'
@@ -583,8 +509,6 @@ impl Opcode {
         Desc { outs: 0, operands: &[MachineOperand { kind: OperandKind::Mem, class: None, subs: 5, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::FR64), subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[], encoding: Some(Encoding { opcode: 0x11, form: Form::MRMDestMem, prefix: Prefix::XD, map: Map::TB, rex_w: false, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // MOVSDrm: 'movsd\t{$src, $dst|$dst, $src}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::VR128), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Mem, class: None, subs: 5, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[], encoding: Some(Encoding { opcode: 0x10, form: Form::MRMSrcMem, prefix: Prefix::XD, map: Map::TB, rex_w: false, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
-        // MOVSDto64rr: 'movq\t{$src, $dst|$dst, $src}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::FR64), subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[], encoding: Some(Encoding { opcode: 0x7e, form: Form::MRMDestReg, prefix: Prefix::PD, map: Map::TB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // MOVSS2DIrr: 'movd\t{$src, $dst|$dst, $src}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::FR32), subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[], encoding: Some(Encoding { opcode: 0x7e, form: Form::MRMDestReg, prefix: Prefix::PD, map: Map::TB, rex_w: false, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // MOVSSmr: 'movss\t{$src, $dst|$dst, $src}'
@@ -599,10 +523,6 @@ impl Opcode {
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR16), subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[], encoding: Some(Encoding { opcode: 0xbf, form: Form::MRMSrcReg, prefix: Prefix::NoPrfx, map: Map::TB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::NoImm }) },
         // MOVSX32rr8: 'movs{bl|x}\t{$src, $dst|$dst, $src}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[], encoding: Some(Encoding { opcode: 0xbe, form: Form::MRMSrcReg, prefix: Prefix::NoPrfx, map: Map::TB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::NoImm }) },
-        // MOVSX64rr16: 'movs{wq|x}\t{$src, $dst|$dst, $src}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR16), subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[], encoding: Some(Encoding { opcode: 0xbf, form: Form::MRMSrcReg, prefix: Prefix::NoPrfx, map: Map::TB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
-        // MOVSX64rr8: 'movs{bq|x}\t{$src, $dst|$dst, $src}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[], encoding: Some(Encoding { opcode: 0xbe, form: Form::MRMSrcReg, prefix: Prefix::NoPrfx, map: Map::TB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // MOVZX32rm16: 'movz{wl|x}\t{$src, $dst|$dst, $src}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Mem, class: None, subs: 5, encoder: Encoder::Plain }], tied: &[], defs: &[], uses: &[], encoding: Some(Encoding { opcode: 0xb7, form: Form::MRMSrcMem, prefix: Prefix::NoPrfx, map: Map::TB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::NoImm }) },
         // MOVZX32rm8: 'movz{bl|x}\t{$src, $dst|$dst, $src}'
@@ -625,10 +545,6 @@ impl Opcode {
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x81, form: Form::MRM1r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::Imm32 }) },
         // OR32rr: 'or{l}\t{$src2, $src1|$src1, $src2}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x09, form: Form::MRMDestReg, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::NoImm }) },
-        // OR64ri32: 'or{q}\t{$src2, $src1|$src1, $src2}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x81, form: Form::MRM1r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::Imm32S }) },
-        // OR64rr: 'or{q}\t{$src2, $src1|$src1, $src2}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x09, form: Form::MRMDestReg, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // OR8ri: 'or{b}\t{$src2, $src1|$src1, $src2}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x80, form: Form::MRM1r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSizeFixed, imm: ImmT::Imm8 }) },
         // OR8rr: 'or{b}\t{$src2, $src1|$src1, $src2}'
@@ -643,8 +559,6 @@ impl Opcode {
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR16), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR16), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0xc1, form: Form::MRM0r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSize16, imm: ImmT::Imm8 }) },
         // ROL32ri: 'rol{l}\t{$src2, $src1|$src1, $src2}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0xc1, form: Form::MRM0r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::Imm8 }) },
-        // ROL64ri: 'rol{q}\t{$src2, $src1|$src1, $src2}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0xc1, form: Form::MRM0r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::Imm8 }) },
         // ROL8rCL: 'rol{b}\t{%cl, $src1|$src1, cl}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[Reg::CL], encoding: Some(Encoding { opcode: 0xd2, form: Form::MRM0r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // ROL8ri: 'rol{b}\t{$src2, $src1|$src1, $src2}'
@@ -653,8 +567,6 @@ impl Opcode {
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR16), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR16), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0xc1, form: Form::MRM1r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSize16, imm: ImmT::Imm8 }) },
         // ROR32ri: 'ror{l}\t{$src2, $src1|$src1, $src2}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0xc1, form: Form::MRM1r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::Imm8 }) },
-        // ROR64ri: 'ror{q}\t{$src2, $src1|$src1, $src2}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0xc1, form: Form::MRM1r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::Imm8 }) },
         // ROR8rCL: 'ror{b}\t{%cl, $src1|$src1, cl}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[Reg::CL], encoding: Some(Encoding { opcode: 0xd2, form: Form::MRM1r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // ROR8ri: 'ror{b}\t{$src2, $src1|$src1, $src2}'
@@ -667,8 +579,6 @@ impl Opcode {
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[Reg::CL], encoding: Some(Encoding { opcode: 0xd3, form: Form::MRM7r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::NoImm }) },
         // SAR32ri: 'sar{l}\t{$src2, $src1|$src1, $src2}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0xc1, form: Form::MRM7r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::Imm8 }) },
-        // SAR64ri: 'sar{q}\t{$src2, $src1|$src1, $src2}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0xc1, form: Form::MRM7r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::Imm8 }) },
         // SAR8rCL: 'sar{b}\t{%cl, $src1|$src1, cl}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[Reg::CL], encoding: Some(Encoding { opcode: 0xd2, form: Form::MRM7r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // SAR8ri: 'sar{b}\t{$src2, $src1|$src1, $src2}'
@@ -683,8 +593,6 @@ impl Opcode {
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[Reg::CL], encoding: Some(Encoding { opcode: 0xd3, form: Form::MRM4r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::NoImm }) },
         // SHL32ri: 'shl{l}\t{$src2, $src1|$src1, $src2}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0xc1, form: Form::MRM4r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::Imm8 }) },
-        // SHL64ri: 'shl{q}\t{$src2, $src1|$src1, $src2}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0xc1, form: Form::MRM4r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::Imm8 }) },
         // SHL8rCL: 'shl{b}\t{%cl, $src1|$src1, cl}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[Reg::CL], encoding: Some(Encoding { opcode: 0xd2, form: Form::MRM4r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // SHL8ri: 'shl{b}\t{$src2, $src1|$src1, $src2}'
@@ -697,8 +605,6 @@ impl Opcode {
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[Reg::CL], encoding: Some(Encoding { opcode: 0xd3, form: Form::MRM5r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::NoImm }) },
         // SHR32ri: 'shr{l}\t{$src2, $src1|$src1, $src2}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0xc1, form: Form::MRM5r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::Imm8 }) },
-        // SHR64ri: 'shr{q}\t{$src2, $src1|$src1, $src2}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0xc1, form: Form::MRM5r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::Imm8 }) },
         // SHR8rCL: 'shr{b}\t{%cl, $src1|$src1, cl}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[Reg::CL], encoding: Some(Encoding { opcode: 0xd2, form: Form::MRM5r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // SHR8ri: 'shr{b}\t{$src2, $src1|$src1, $src2}'
@@ -719,10 +625,6 @@ impl Opcode {
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x81, form: Form::MRM5r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::Imm32 }) },
         // SUB32rr: 'sub{l}\t{$src2, $src1|$src1, $src2}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x29, form: Form::MRMDestReg, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::NoImm }) },
-        // SUB64ri32: 'sub{q}\t{$src2, $src1|$src1, $src2}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x81, form: Form::MRM5r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::Imm32S }) },
-        // SUB64rr: 'sub{q}\t{$src2, $src1|$src1, $src2}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x29, form: Form::MRMDestReg, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // SUB8ri: 'sub{b}\t{$src2, $src1|$src1, $src2}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x80, form: Form::MRM5r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSizeFixed, imm: ImmT::Imm8 }) },
         // SUB8rr: 'sub{b}\t{$src2, $src1|$src1, $src2}'
@@ -751,10 +653,6 @@ impl Opcode {
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x81, form: Form::MRM6r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::Imm32 }) },
         // XOR32rr: 'xor{l}\t{$src2, $src1|$src1, $src2}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR32), subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x31, form: Form::MRMDestReg, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSize32, imm: ImmT::NoImm }) },
-        // XOR64ri32: 'xor{q}\t{$src2, $src1|$src1, $src2}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x81, form: Form::MRM6r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::Imm32S }) },
-        // XOR64rr: 'xor{q}\t{$src2, $src1|$src1, $src2}'
-        Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR64), subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x31, form: Form::MRMDestReg, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: true, opsize: OpSize::OpSizeFixed, imm: ImmT::NoImm }) },
         // XOR8ri: 'xor{b}\t{$src2, $src1|$src1, $src2}'
         Desc { outs: 1, operands: &[MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Reg, class: Some(Class::GR8), subs: 1, encoder: Encoder::Plain }, MachineOperand { kind: OperandKind::Imm, class: None, subs: 1, encoder: Encoder::Plain }], tied: &[(1, 0)], defs: &[Reg::EFLAGS], uses: &[], encoding: Some(Encoding { opcode: 0x80, form: Form::MRM6r, prefix: Prefix::NoPrfx, map: Map::OB, rex_w: false, opsize: OpSize::OpSizeFixed, imm: ImmT::Imm8 }) },
         // XOR8rr: 'xor{b}\t{$src2, $src1|$src1, $src2}'
@@ -764,7 +662,7 @@ impl Opcode {
 
 impl Opcode {
     /// Codegen-only instructions and the one with the same encoding a disassembler names.
-    pub const TWINS: &[(Opcode, &str)] = &[(Opcode::ADDSDrr, "ADDSDrr_Int"), (Opcode::ADDSSrr, "ADDSSrr_Int"), (Opcode::CVTSD2SI64rr, "CVTSD2SI64rr_Int"), (Opcode::CVTSD2SIrr, "CVTSD2SIrr_Int"), (Opcode::CVTSD2SSrr, "CVTSD2SSrr_Int"), (Opcode::CVTSI2SDrr, "CVTSI2SDrr_Int"), (Opcode::CVTSI2SSrr, "CVTSI2SSrr_Int"), (Opcode::CVTSI642SDrr, "CVTSI642SDrr_Int"), (Opcode::CVTSI642SSrr, "CVTSI642SSrr_Int"), (Opcode::CVTSS2SDrr, "CVTSS2SDrr_Int"), (Opcode::CVTSS2SI64rr, "CVTSS2SI64rr_Int"), (Opcode::CVTSS2SIrr, "CVTSS2SIrr_Int"), (Opcode::CVTTSD2SI64rr, "CVTTSD2SI64rr_Int"), (Opcode::CVTTSD2SIrr, "CVTTSD2SIrr_Int"), (Opcode::CVTTSS2SI64rr, "CVTTSS2SI64rr_Int"), (Opcode::CVTTSS2SIrr, "CVTTSS2SIrr_Int"), (Opcode::DIVSDrr, "DIVSDrr_Int"), (Opcode::DIVSSrr, "DIVSSrr_Int"), (Opcode::MAXSDrr, "MAXSDrr_Int"), (Opcode::MAXSSrr, "MAXSSrr_Int"), (Opcode::MINSDrr, "MINSDrr_Int"), (Opcode::MINSSrr, "MINSSrr_Int"), (Opcode::MOV64toSDrr, "MOV64toPQIrr"), (Opcode::MOVDI2SSrr, "MOVDI2PDIrr"), (Opcode::MOVSDto64rr, "MOVPQIto64rr"), (Opcode::MOVSS2DIrr, "MOVPDI2DIrr"), (Opcode::MULSDrr, "MULSDrr_Int"), (Opcode::MULSSrr, "MULSSrr_Int"), (Opcode::SQRTSDr, "SQRTSDr_Int"), (Opcode::SQRTSSr, "SQRTSSr_Int"), (Opcode::SUBSDrr, "SUBSDrr_Int"), (Opcode::SUBSSrr, "SUBSSrr_Int")];
+    pub const TWINS: &[(Opcode, &str)] = &[(Opcode::ADDSDrr, "ADDSDrr_Int"), (Opcode::ADDSSrr, "ADDSSrr_Int"), (Opcode::CVTSD2SIrr, "CVTSD2SIrr_Int"), (Opcode::CVTSD2SSrr, "CVTSD2SSrr_Int"), (Opcode::CVTSI2SDrr, "CVTSI2SDrr_Int"), (Opcode::CVTSI2SSrr, "CVTSI2SSrr_Int"), (Opcode::CVTSS2SDrr, "CVTSS2SDrr_Int"), (Opcode::CVTSS2SIrr, "CVTSS2SIrr_Int"), (Opcode::CVTTSD2SIrr, "CVTTSD2SIrr_Int"), (Opcode::CVTTSS2SIrr, "CVTTSS2SIrr_Int"), (Opcode::DIVSDrr, "DIVSDrr_Int"), (Opcode::DIVSSrr, "DIVSSrr_Int"), (Opcode::MAXSDrr, "MAXSDrr_Int"), (Opcode::MAXSSrr, "MAXSSrr_Int"), (Opcode::MINSDrr, "MINSDrr_Int"), (Opcode::MINSSrr, "MINSSrr_Int"), (Opcode::MOVDI2SSrr, "MOVDI2PDIrr"), (Opcode::MOVSS2DIrr, "MOVPDI2DIrr"), (Opcode::MULSDrr, "MULSDrr_Int"), (Opcode::MULSSrr, "MULSSrr_Int"), (Opcode::SQRTSDr, "SQRTSDr_Int"), (Opcode::SQRTSSr, "SQRTSSr_Int"), (Opcode::SUBSDrr, "SUBSDrr_Int"), (Opcode::SUBSSrr, "SUBSSrr_Int")];
 }
 
 /// The patterns of one node, by node, value type, result type and operand kinds; the first whose predicate holds wins.
@@ -775,27 +673,19 @@ pub const FAST: &[Fast<'_, Opcode, Class, ImmPred, SubReg, Reg>] = &[
     Fast { node: Isd::Add, vt: Mvt::I16, ret: Mvt::I16, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::ADD16rr, Class::GR16) },
     Fast { node: Isd::Add, vt: Mvt::I32, ret: Mvt::I32, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::ADD32ri, Class::GR32) },
     Fast { node: Isd::Add, vt: Mvt::I32, ret: Mvt::I32, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::ADD32rr, Class::GR32) },
-    Fast { node: Isd::Add, vt: Mvt::I64, ret: Mvt::I64, kinds: Kinds::Ri, pred: Some(ImmPred::I64immSExt32), copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::ADD64ri32, Class::GR64) },
-    Fast { node: Isd::Add, vt: Mvt::I64, ret: Mvt::I64, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::ADD64rr, Class::GR64) },
     Fast { node: Isd::And, vt: Mvt::I8, ret: Mvt::I8, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::AND8ri, Class::GR8) },
     Fast { node: Isd::And, vt: Mvt::I8, ret: Mvt::I8, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::AND8rr, Class::GR8) },
     Fast { node: Isd::And, vt: Mvt::I16, ret: Mvt::I16, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::AND16ri, Class::GR16) },
     Fast { node: Isd::And, vt: Mvt::I16, ret: Mvt::I16, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::AND16rr, Class::GR16) },
     Fast { node: Isd::And, vt: Mvt::I32, ret: Mvt::I32, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::AND32ri, Class::GR32) },
     Fast { node: Isd::And, vt: Mvt::I32, ret: Mvt::I32, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::AND32rr, Class::GR32) },
-    Fast { node: Isd::And, vt: Mvt::I64, ret: Mvt::I64, kinds: Kinds::Ri, pred: Some(ImmPred::I64immSExt32), copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::AND64ri32, Class::GR64) },
-    Fast { node: Isd::And, vt: Mvt::I64, ret: Mvt::I64, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::AND64rr, Class::GR64) },
     Fast { node: Isd::AnyExtend, vt: Mvt::I8, ret: Mvt::I32, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::MOVZX32rr8, Class::GR32) },
     Fast { node: Isd::Bitcast, vt: Mvt::I32, ret: Mvt::F32, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::MOVDI2SSrr, Class::FR32) },
-    Fast { node: Isd::Bitcast, vt: Mvt::I64, ret: Mvt::F64, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::MOV64toSDrr, Class::FR64) },
     Fast { node: Isd::Bitcast, vt: Mvt::F32, ret: Mvt::I32, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::MOVSS2DIrr, Class::GR32) },
-    Fast { node: Isd::Bitcast, vt: Mvt::F64, ret: Mvt::I64, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::MOVSDto64rr, Class::GR64) },
     Fast { node: Isd::Bswap, vt: Mvt::I32, ret: Mvt::I32, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::BSWAP32r, Class::GR32) },
-    Fast { node: Isd::Bswap, vt: Mvt::I64, ret: Mvt::I64, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::BSWAP64r, Class::GR64) },
     Fast { node: Isd::Constant, vt: Mvt::I8, ret: Mvt::I8, kinds: Kinds::I, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::MOV8ri, Class::GR8) },
     Fast { node: Isd::Constant, vt: Mvt::I16, ret: Mvt::I16, kinds: Kinds::I, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::MOV16ri, Class::GR16) },
     Fast { node: Isd::Constant, vt: Mvt::I32, ret: Mvt::I32, kinds: Kinds::I, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::MOV32ri, Class::GR32) },
-    Fast { node: Isd::Constant, vt: Mvt::I64, ret: Mvt::I64, kinds: Kinds::I, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::MOV64ri, Class::GR64) },
     Fast { node: Isd::Fadd, vt: Mvt::F32, ret: Mvt::F32, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::ADDSSrr, Class::FR32) },
     Fast { node: Isd::Fadd, vt: Mvt::F64, ret: Mvt::F64, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::ADDSDrr, Class::FR64) },
     Fast { node: Isd::Fdiv, vt: Mvt::F32, ret: Mvt::F32, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::DIVSSrr, Class::FR32) },
@@ -805,34 +695,24 @@ pub const FAST: &[Fast<'_, Opcode, Class, ImmPred, SubReg, Reg>] = &[
     Fast { node: Isd::FpExtend, vt: Mvt::F32, ret: Mvt::F64, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::CVTSS2SDrr, Class::FR64) },
     Fast { node: Isd::FpRound, vt: Mvt::F64, ret: Mvt::F32, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::CVTSD2SSrr, Class::FR32) },
     Fast { node: Isd::FpToSint, vt: Mvt::F32, ret: Mvt::I32, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::CVTTSS2SIrr, Class::GR32) },
-    Fast { node: Isd::FpToSint, vt: Mvt::F32, ret: Mvt::I64, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::CVTTSS2SI64rr, Class::GR64) },
     Fast { node: Isd::FpToSint, vt: Mvt::F64, ret: Mvt::I32, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::CVTTSD2SIrr, Class::GR32) },
-    Fast { node: Isd::FpToSint, vt: Mvt::F64, ret: Mvt::I64, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::CVTTSD2SI64rr, Class::GR64) },
     Fast { node: Isd::Fsqrt, vt: Mvt::F32, ret: Mvt::F32, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::SQRTSSr, Class::FR32) },
     Fast { node: Isd::Fsqrt, vt: Mvt::F64, ret: Mvt::F64, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::SQRTSDr, Class::FR64) },
     Fast { node: Isd::Fsub, vt: Mvt::F32, ret: Mvt::F32, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::SUBSSrr, Class::FR32) },
     Fast { node: Isd::Fsub, vt: Mvt::F64, ret: Mvt::F64, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::SUBSDrr, Class::FR64) },
-    Fast { node: Isd::Llrint, vt: Mvt::F32, ret: Mvt::I64, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::CVTSS2SI64rr, Class::GR64) },
-    Fast { node: Isd::Llrint, vt: Mvt::F64, ret: Mvt::I64, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::CVTSD2SI64rr, Class::GR64) },
     Fast { node: Isd::Lrint, vt: Mvt::F32, ret: Mvt::I32, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::CVTSS2SIrr, Class::GR32) },
-    Fast { node: Isd::Lrint, vt: Mvt::F32, ret: Mvt::I64, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::CVTSS2SI64rr, Class::GR64) },
     Fast { node: Isd::Lrint, vt: Mvt::F64, ret: Mvt::I32, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::CVTSD2SIrr, Class::GR32) },
-    Fast { node: Isd::Lrint, vt: Mvt::F64, ret: Mvt::I64, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::CVTSD2SI64rr, Class::GR64) },
     Fast { node: Isd::Mul, vt: Mvt::I8, ret: Mvt::I8, kinds: Kinds::Rr, pred: None, copies: &[(0, Reg::AL)], args: &[1], emit: FastEmit::Inst(Opcode::MUL8r, Class::GR8) },
     Fast { node: Isd::Mul, vt: Mvt::I16, ret: Mvt::I16, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::IMUL16rri, Class::GR16) },
     Fast { node: Isd::Mul, vt: Mvt::I16, ret: Mvt::I16, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::IMUL16rr, Class::GR16) },
     Fast { node: Isd::Mul, vt: Mvt::I32, ret: Mvt::I32, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::IMUL32rri, Class::GR32) },
     Fast { node: Isd::Mul, vt: Mvt::I32, ret: Mvt::I32, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::IMUL32rr, Class::GR32) },
-    Fast { node: Isd::Mul, vt: Mvt::I64, ret: Mvt::I64, kinds: Kinds::Ri, pred: Some(ImmPred::I64immSExt32), copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::IMUL64rri32, Class::GR64) },
-    Fast { node: Isd::Mul, vt: Mvt::I64, ret: Mvt::I64, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::IMUL64rr, Class::GR64) },
     Fast { node: Isd::Or, vt: Mvt::I8, ret: Mvt::I8, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::OR8ri, Class::GR8) },
     Fast { node: Isd::Or, vt: Mvt::I8, ret: Mvt::I8, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::OR8rr, Class::GR8) },
     Fast { node: Isd::Or, vt: Mvt::I16, ret: Mvt::I16, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::OR16ri, Class::GR16) },
     Fast { node: Isd::Or, vt: Mvt::I16, ret: Mvt::I16, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::OR16rr, Class::GR16) },
     Fast { node: Isd::Or, vt: Mvt::I32, ret: Mvt::I32, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::OR32ri, Class::GR32) },
     Fast { node: Isd::Or, vt: Mvt::I32, ret: Mvt::I32, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::OR32rr, Class::GR32) },
-    Fast { node: Isd::Or, vt: Mvt::I64, ret: Mvt::I64, kinds: Kinds::Ri, pred: Some(ImmPred::I64immSExt32), copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::OR64ri32, Class::GR64) },
-    Fast { node: Isd::Or, vt: Mvt::I64, ret: Mvt::I64, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::OR64rr, Class::GR64) },
     Fast { node: Isd::PseudoFmax, vt: Mvt::F32, ret: Mvt::F32, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::MAXSSrr, Class::FR32) },
     Fast { node: Isd::PseudoFmax, vt: Mvt::F64, ret: Mvt::F64, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::MAXSDrr, Class::FR64) },
     Fast { node: Isd::PseudoFmin, vt: Mvt::F32, ret: Mvt::F32, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::MINSSrr, Class::FR32) },
@@ -841,35 +721,26 @@ pub const FAST: &[Fast<'_, Opcode, Class, ImmPred, SubReg, Reg>] = &[
     Fast { node: Isd::Rotl, vt: Mvt::I8, ret: Mvt::I8, kinds: Kinds::Rr, pred: None, copies: &[(1, Reg::CL)], args: &[0], emit: FastEmit::Inst(Opcode::ROL8rCL, Class::GR8) },
     Fast { node: Isd::Rotl, vt: Mvt::I16, ret: Mvt::I16, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::ROL16ri, Class::GR16) },
     Fast { node: Isd::Rotl, vt: Mvt::I32, ret: Mvt::I32, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::ROL32ri, Class::GR32) },
-    Fast { node: Isd::Rotl, vt: Mvt::I64, ret: Mvt::I64, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::ROL64ri, Class::GR64) },
     Fast { node: Isd::Rotr, vt: Mvt::I8, ret: Mvt::I8, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::ROR8ri, Class::GR8) },
     Fast { node: Isd::Rotr, vt: Mvt::I8, ret: Mvt::I8, kinds: Kinds::Rr, pred: None, copies: &[(1, Reg::CL)], args: &[0], emit: FastEmit::Inst(Opcode::ROR8rCL, Class::GR8) },
     Fast { node: Isd::Rotr, vt: Mvt::I16, ret: Mvt::I16, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::ROR16ri, Class::GR16) },
     Fast { node: Isd::Rotr, vt: Mvt::I32, ret: Mvt::I32, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::ROR32ri, Class::GR32) },
-    Fast { node: Isd::Rotr, vt: Mvt::I64, ret: Mvt::I64, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::ROR64ri, Class::GR64) },
     Fast { node: Isd::Shl, vt: Mvt::I8, ret: Mvt::I8, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::SHL8ri, Class::GR8) },
     Fast { node: Isd::Shl, vt: Mvt::I8, ret: Mvt::I8, kinds: Kinds::Rr, pred: None, copies: &[(1, Reg::CL)], args: &[0], emit: FastEmit::Inst(Opcode::SHL8rCL, Class::GR8) },
     Fast { node: Isd::Shl, vt: Mvt::I16, ret: Mvt::I16, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::SHL16ri, Class::GR16) },
     Fast { node: Isd::Shl, vt: Mvt::I32, ret: Mvt::I32, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::SHL32ri, Class::GR32) },
-    Fast { node: Isd::Shl, vt: Mvt::I64, ret: Mvt::I64, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::SHL64ri, Class::GR64) },
     Fast { node: Isd::SignExtend, vt: Mvt::I8, ret: Mvt::I32, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::MOVSX32rr8, Class::GR32) },
-    Fast { node: Isd::SignExtend, vt: Mvt::I8, ret: Mvt::I64, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::MOVSX64rr8, Class::GR64) },
     Fast { node: Isd::SignExtend, vt: Mvt::I16, ret: Mvt::I32, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::MOVSX32rr16, Class::GR32) },
-    Fast { node: Isd::SignExtend, vt: Mvt::I16, ret: Mvt::I64, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::MOVSX64rr16, Class::GR64) },
     Fast { node: Isd::SintToFp, vt: Mvt::I32, ret: Mvt::F32, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::CVTSI2SSrr, Class::FR32) },
     Fast { node: Isd::SintToFp, vt: Mvt::I32, ret: Mvt::F64, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::CVTSI2SDrr, Class::FR64) },
-    Fast { node: Isd::SintToFp, vt: Mvt::I64, ret: Mvt::F32, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::CVTSI642SSrr, Class::FR32) },
-    Fast { node: Isd::SintToFp, vt: Mvt::I64, ret: Mvt::F64, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::CVTSI642SDrr, Class::FR64) },
     Fast { node: Isd::Sra, vt: Mvt::I8, ret: Mvt::I8, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::SAR8ri, Class::GR8) },
     Fast { node: Isd::Sra, vt: Mvt::I8, ret: Mvt::I8, kinds: Kinds::Rr, pred: None, copies: &[(1, Reg::CL)], args: &[0], emit: FastEmit::Inst(Opcode::SAR8rCL, Class::GR8) },
     Fast { node: Isd::Sra, vt: Mvt::I16, ret: Mvt::I16, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::SAR16ri, Class::GR16) },
     Fast { node: Isd::Sra, vt: Mvt::I32, ret: Mvt::I32, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::SAR32ri, Class::GR32) },
-    Fast { node: Isd::Sra, vt: Mvt::I64, ret: Mvt::I64, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::SAR64ri, Class::GR64) },
     Fast { node: Isd::Srl, vt: Mvt::I8, ret: Mvt::I8, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::SHR8ri, Class::GR8) },
     Fast { node: Isd::Srl, vt: Mvt::I8, ret: Mvt::I8, kinds: Kinds::Rr, pred: None, copies: &[(1, Reg::CL)], args: &[0], emit: FastEmit::Inst(Opcode::SHR8rCL, Class::GR8) },
     Fast { node: Isd::Srl, vt: Mvt::I16, ret: Mvt::I16, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::SHR16ri, Class::GR16) },
     Fast { node: Isd::Srl, vt: Mvt::I32, ret: Mvt::I32, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::SHR32ri, Class::GR32) },
-    Fast { node: Isd::Srl, vt: Mvt::I64, ret: Mvt::I64, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::SHR64ri, Class::GR64) },
     Fast { node: Isd::StrictFadd, vt: Mvt::F32, ret: Mvt::F32, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::ADDSSrr, Class::FR32) },
     Fast { node: Isd::StrictFadd, vt: Mvt::F64, ret: Mvt::F64, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::ADDSDrr, Class::FR64) },
     Fast { node: Isd::StrictFdiv, vt: Mvt::F32, ret: Mvt::F32, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::DIVSSrr, Class::FR32) },
@@ -879,9 +750,7 @@ pub const FAST: &[Fast<'_, Opcode, Class, ImmPred, SubReg, Reg>] = &[
     Fast { node: Isd::StrictFpExtend, vt: Mvt::F32, ret: Mvt::F64, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::CVTSS2SDrr, Class::FR64) },
     Fast { node: Isd::StrictFpRound, vt: Mvt::F64, ret: Mvt::F32, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::CVTSD2SSrr, Class::FR32) },
     Fast { node: Isd::StrictFpToSint, vt: Mvt::F32, ret: Mvt::I32, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::CVTTSS2SIrr, Class::GR32) },
-    Fast { node: Isd::StrictFpToSint, vt: Mvt::F32, ret: Mvt::I64, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::CVTTSS2SI64rr, Class::GR64) },
     Fast { node: Isd::StrictFpToSint, vt: Mvt::F64, ret: Mvt::I32, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::CVTTSD2SIrr, Class::GR32) },
-    Fast { node: Isd::StrictFpToSint, vt: Mvt::F64, ret: Mvt::I64, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::CVTTSD2SI64rr, Class::GR64) },
     Fast { node: Isd::StrictFsqrt, vt: Mvt::F32, ret: Mvt::F32, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::SQRTSSr, Class::FR32) },
     Fast { node: Isd::StrictFsqrt, vt: Mvt::F64, ret: Mvt::F64, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::SQRTSDr, Class::FR64) },
     Fast { node: Isd::StrictFsub, vt: Mvt::F32, ret: Mvt::F32, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::SUBSSrr, Class::FR32) },
@@ -892,28 +761,19 @@ pub const FAST: &[Fast<'_, Opcode, Class, ImmPred, SubReg, Reg>] = &[
     Fast { node: Isd::StrictPseudoFmin, vt: Mvt::F64, ret: Mvt::F64, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::MINSDrr, Class::FR64) },
     Fast { node: Isd::StrictSintToFp, vt: Mvt::I32, ret: Mvt::F32, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::CVTSI2SSrr, Class::FR32) },
     Fast { node: Isd::StrictSintToFp, vt: Mvt::I32, ret: Mvt::F64, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::CVTSI2SDrr, Class::FR64) },
-    Fast { node: Isd::StrictSintToFp, vt: Mvt::I64, ret: Mvt::F32, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::CVTSI642SSrr, Class::FR32) },
-    Fast { node: Isd::StrictSintToFp, vt: Mvt::I64, ret: Mvt::F64, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::CVTSI642SDrr, Class::FR64) },
     Fast { node: Isd::Sub, vt: Mvt::I8, ret: Mvt::I8, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::SUB8ri, Class::GR8) },
     Fast { node: Isd::Sub, vt: Mvt::I8, ret: Mvt::I8, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::SUB8rr, Class::GR8) },
     Fast { node: Isd::Sub, vt: Mvt::I16, ret: Mvt::I16, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::SUB16ri, Class::GR16) },
     Fast { node: Isd::Sub, vt: Mvt::I16, ret: Mvt::I16, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::SUB16rr, Class::GR16) },
     Fast { node: Isd::Sub, vt: Mvt::I32, ret: Mvt::I32, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::SUB32ri, Class::GR32) },
     Fast { node: Isd::Sub, vt: Mvt::I32, ret: Mvt::I32, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::SUB32rr, Class::GR32) },
-    Fast { node: Isd::Sub, vt: Mvt::I64, ret: Mvt::I64, kinds: Kinds::Ri, pred: Some(ImmPred::I64immSExt32), copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::SUB64ri32, Class::GR64) },
-    Fast { node: Isd::Sub, vt: Mvt::I64, ret: Mvt::I64, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::SUB64rr, Class::GR64) },
     Fast { node: Isd::Truncate, vt: Mvt::I32, ret: Mvt::I16, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Extract(SubReg::Sub16bit) },
-    Fast { node: Isd::Truncate, vt: Mvt::I64, ret: Mvt::I8, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Extract(SubReg::Sub8bit) },
-    Fast { node: Isd::Truncate, vt: Mvt::I64, ret: Mvt::I16, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Extract(SubReg::Sub16bit) },
-    Fast { node: Isd::Truncate, vt: Mvt::I64, ret: Mvt::I32, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Extract(SubReg::Sub32bit) },
     Fast { node: Isd::Xor, vt: Mvt::I8, ret: Mvt::I8, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::XOR8ri, Class::GR8) },
     Fast { node: Isd::Xor, vt: Mvt::I8, ret: Mvt::I8, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::XOR8rr, Class::GR8) },
     Fast { node: Isd::Xor, vt: Mvt::I16, ret: Mvt::I16, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::XOR16ri, Class::GR16) },
     Fast { node: Isd::Xor, vt: Mvt::I16, ret: Mvt::I16, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::XOR16rr, Class::GR16) },
     Fast { node: Isd::Xor, vt: Mvt::I32, ret: Mvt::I32, kinds: Kinds::Ri, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::XOR32ri, Class::GR32) },
     Fast { node: Isd::Xor, vt: Mvt::I32, ret: Mvt::I32, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::XOR32rr, Class::GR32) },
-    Fast { node: Isd::Xor, vt: Mvt::I64, ret: Mvt::I64, kinds: Kinds::Ri, pred: Some(ImmPred::I64immSExt32), copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::XOR64ri32, Class::GR64) },
-    Fast { node: Isd::Xor, vt: Mvt::I64, ret: Mvt::I64, kinds: Kinds::Rr, pred: None, copies: &[], args: &[0, 1], emit: FastEmit::Inst(Opcode::XOR64rr, Class::GR64) },
     Fast { node: Isd::ZeroExtend, vt: Mvt::I8, ret: Mvt::I32, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::MOVZX32rr8, Class::GR32) },
     Fast { node: Isd::ZeroExtend, vt: Mvt::I16, ret: Mvt::I32, kinds: Kinds::R, pred: None, copies: &[], args: &[0], emit: FastEmit::Inst(Opcode::MOVZX32rr16, Class::GR32) },
 ];
@@ -921,11 +781,8 @@ pub const FAST: &[Fast<'_, Opcode, Class, ImmPred, SubReg, Reg>] = &[
 /// The SelectionDAG patterns (`-gen-dag-isel`), in the matcher's order: complexity, then table order.
 pub const PATTERNS: &[DagPattern<'_, Opcode, Class, Reg, Pred, Complex, SubReg, XForm>] = &[
     DagPattern { complexity: 18, src: DagSrc::Complex { pat: Complex::Lea32addr, names: &[0] }, dst: DagDst::Inst { op: Opcode::LEA32r, vt: Some(Mvt::I32), kids: &[DagDst::Ref(0)] } },
-    DagPattern { complexity: 18, src: DagSrc::Complex { pat: Complex::Lea64addr, names: &[0] }, dst: DagDst::Inst { op: Opcode::LEA64r, vt: Some(Mvt::I64), kids: &[DagDst::Ref(0)] } },
     DagPattern { complexity: 15, src: DagSrc::Int(0), dst: DagDst::Inst { op: Opcode::MOV32r0, vt: Some(Mvt::I32), kids: &[] } },
     DagPattern { complexity: 15, src: DagSrc::Int(0), dst: DagDst::Extract(&DagDst::Inst { op: Opcode::MOV32r0, vt: Some(Mvt::I32), kids: &[] }, SubReg::Sub8bit) },
     DagPattern { complexity: 15, src: DagSrc::Int(0), dst: DagDst::Extract(&DagDst::Inst { op: Opcode::MOV32r0, vt: Some(Mvt::I32), kids: &[] }, SubReg::Sub16bit) },
-    DagPattern { complexity: 15, src: DagSrc::Int(0), dst: DagDst::SubregToReg(&DagDst::Inst { op: Opcode::MOV32r0, vt: Some(Mvt::I32), kids: &[] }, SubReg::Sub32bit) },
     DagPattern { complexity: 3, src: DagSrc::Complex { pat: Complex::RelocImm, names: &[0] }, dst: DagDst::Inst { op: Opcode::MOV32ri, vt: Some(Mvt::I32), kids: &[DagDst::Ref(0)] } },
-    DagPattern { complexity: 3, src: DagSrc::Complex { pat: Complex::RelocImm, names: &[0] }, dst: DagDst::Inst { op: Opcode::MOV64ri, vt: Some(Mvt::I64), kids: &[DagDst::Ref(0)] } },
 ];

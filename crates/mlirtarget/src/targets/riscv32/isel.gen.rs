@@ -2,7 +2,7 @@
 
 #![allow(non_camel_case_types, dead_code)]
 
-use crate::targets::{DagDst, DagPattern, DagSrc, Fast, FastEmit, Isd, Kinds, MachineOperand, Mvt, OperandKind, Sd};
+use crate::targets::{DagPattern, Fast, FastEmit, Isd, Kinds, MachineOperand, Mvt, OperandKind};
 
 /// Every instruction the selector emits, by its RISCV name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -97,9 +97,9 @@ impl Reg {
     /// The widest register each one is part of, by `Reg`.
     pub const UNITS: &[Reg] = &[Reg::X10, Reg::X11, Reg::X12, Reg::X13, Reg::X14, Reg::X15, Reg::X16, Reg::X17, Reg::X5, Reg::X6, Reg::X7, Reg::X28, Reg::X29, Reg::X30, Reg::X31, Reg::X8, Reg::X9, Reg::X18, Reg::X19, Reg::X20, Reg::X21, Reg::X22, Reg::X23, Reg::X24, Reg::X25, Reg::X26, Reg::X27, Reg::X0, Reg::X1, Reg::X2, Reg::X3, Reg::X4];
     /// The C calling convention's argument registers (`the ABI's`), by value type.
-    pub const ARGS: &[(Mvt, &[Reg])] = &[(Mvt::I32, &[Reg::X10, Reg::X11, Reg::X12, Reg::X13, Reg::X14, Reg::X15, Reg::X16, Reg::X17]), (Mvt::I64, &[]), (Mvt::F32, &[]), (Mvt::F64, &[])];
+    pub const ARGS: &[(Mvt, &[Reg])] = &[(Mvt::I32, &[Reg::X10, Reg::X11, Reg::X12, Reg::X13, Reg::X14, Reg::X15, Reg::X16, Reg::X17]), (Mvt::F32, &[]), (Mvt::F64, &[])];
     /// Its return registers (`the ABI's`).
-    pub const RETS: &[(Mvt, &[Reg])] = &[(Mvt::I32, &[Reg::X10, Reg::X11]), (Mvt::I64, &[]), (Mvt::F32, &[]), (Mvt::F64, &[])];
+    pub const RETS: &[(Mvt, &[Reg])] = &[(Mvt::I32, &[Reg::X10, Reg::X11]), (Mvt::F32, &[]), (Mvt::F64, &[])];
     /// Callee-saved (`CSR_ILP32_LP64`).
     pub const SAVED: &[Reg] = &[Reg::X1, Reg::X8, Reg::X9, Reg::X18, Reg::X19, Reg::X20, Reg::X21, Reg::X22, Reg::X23, Reg::X24, Reg::X25, Reg::X26, Reg::X27];
 }

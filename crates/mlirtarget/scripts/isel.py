@@ -102,7 +102,7 @@ EXTRA = {
     "mips32": """
         LW LH LHu LB LBu SW SH SB LWC1 SWC1 LDC1 SDC1
         ADDiu ADDu SUBu LUi ORi ANDi XORi OR AND XOR NOR SLL SRL SRA SLLV SRLV SRAV SLT SLTu SLTi SLTiu
-        BEQ BNE J JAL JALR JR MUL SDIV UDIV MFHI MFLO TEQ MOVN_I_I MOVZ_I_I SEB SEH
+        BEQ BNE J JAL JALR JR MUL MULT SDIV UDIV MFHI MFLO TEQ MOVN_I_I MOVZ_I_I SEB SEH SLLV SRLV SRAV
         MTC1 MFC1 MTHC1_D32 MFHC1_D32 FMOV_S FMOV_D32 FNEG_S FNEG_D32
         C_F_S C_UN_S C_EQ_S C_UEQ_S C_OLT_S C_ULT_S C_OLE_S C_ULE_S C_F_D32 C_UN_D32 C_EQ_D32 C_UEQ_D32 C_OLT_D32 C_ULT_D32 C_OLE_D32 C_ULE_D32
         MOVT_I MOVF_I CVT_S_W CVT_D32_W TRUNC_W_S TRUNC_W_D32 BREAK
@@ -111,7 +111,7 @@ EXTRA = {
         LD SD LW LWu LH LHu LB LBu SW SH SB LW64 LWu LH64 LHu64 LB64 LBu64 SW64 SH64 SB64 LWC1 SWC1 LDC164 SDC164
         ADDiu ADDu SUBu DADDiu DADDu DSUBu LUi64 ORi64 ANDi64 XORi64 OR64 AND64 XOR64 NOR64
         SLL SRL SRA DSLL DSRL DSRA DSLL32 DSRL32 DSRA32 DSLLV DSRLV DSRAV SLL64_32 SLL64_64
-        SLT64 SLTu64 SLTi64 SLTiu64 BEQ64 BNE64 J JAL JALR64 JR64 DMULT DMULTu DSDIV DUDIV MFHI64 MFLO64 TEQ
+        SLT64 SLTu64 SLTi64 SLTiu64 BEQ64 BNE64 J JAL JALR64 JR64 DMULT DMULTu DSDIV DUDIV MFHI64 MFLO64 TEQ SLLV SRLV SRAV
         MOVN_I64_I64 MOVZ_I64_I64 DMTC1 DMFC1 MTC1 MFC1 FMOV_S FMOV_D64 FNEG_S FNEG_D64
         C_F_S C_UN_S C_EQ_S C_UEQ_S C_OLT_S C_ULT_S C_OLE_S C_ULE_S C_F_D64 C_UN_D64 C_EQ_D64 C_UEQ_D64 C_OLT_D64 C_ULT_D64 C_OLE_D64 C_ULE_D64
         MOVT_I64 MOVF_I64 CVT_S_L CVT_D64_L CVT_S_W CVT_D64_W TRUNC_L_S TRUNC_L_D64 TRUNC_W_S TRUNC_W_D64 BREAK
@@ -506,7 +506,7 @@ def generate(llvm, backend, fast_text, dag_text, j):
     rec = Records(j, backend)
     target = rec.target
     rows, preds = fast_isel(fast_text, backend)
-    dag = isel_dag.Dag(rec, backend, dag_text, lambda c: holds(c, SUBTARGETS[backend]), camel, lambda i: encodable(rec, i), expansions(llvm, target), IPTR[backend])
+    dag = isel_dag.Dag(rec, backend, dag_text, lambda c: holds(c, SUBTARGETS[backend]), camel, lambda i: encodable(rec, i), expansions(llvm, target), IPTR[backend], {t.upper() for t in ILLEGAL.get(backend, ())})
     insts = sorted({e[1] for *_, e in rows if e[0] == "inst"} | set(EXTRA[backend]) | dag.insts)
     expand = {p: r for p, r in expansions(llvm, target).items() if p in insts or p in dag.insts}
     insts = sorted(set(insts) | set(expand.values()))
@@ -672,7 +672,13 @@ def generate(llvm, backend, fast_text, dag_text, j):
     lines += ["];", ""]
     lines += dag.rust()
     nodes = sorted({r[0] for r in rows})
-    return "\n".join(lines), nodes, dag.sd, len(rows), len(insts), len(dag.kept)
+    text = "\n".join(lines)
+    # Only the pattern types the tables name (a backend of the fast selector alone names none).
+    body = text.split("\n", 5)[5]
+    for t in ("DagDst", "DagSrc", "Sd"):
+        if not re.search(rf"\b{t}::", body):
+            text = text.replace(f"{t}, ", "", 1) if f"{t}, " in text.split("\n", 5)[4] else text.replace(f", {t}}};", "};", 1)
+    return text, nodes, dag.sd, len(rows), len(insts), len(dag.kept)
 
 
 def main():

@@ -6,12 +6,12 @@ use alloc::string::ToString;
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::{Attribute, Error, Type, Value, mlir};
+use mlirformat::{Attribute, Error, Type, Value, mlir};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::{HASHES, Opcode};
-use crate::NamedAttr;
-use crate::isa::IsaInt;
+use mlirformat::NamedAttr;
+use crate::dialects::isa::IsaInt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -507,7 +507,7 @@ pub enum Family {
 
 impl Family {
     pub fn of(name: &str) -> Option<Family> {
-        use crate::Op;
+        use mlirformat::Op;
         [(Salu::NAME, Family::Salu), (Valu::NAME, Family::Valu), (Smem::NAME, Family::Smem), (Flat::NAME, Family::Flat), (Ds::NAME, Family::Ds)].into_iter().find(|(n, _)| *n == name).map(|(_, f)| f)
     }
 

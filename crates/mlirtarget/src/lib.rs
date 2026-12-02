@@ -22,6 +22,10 @@ mod patterns;
 #[path = "registry.gen.rs"]
 mod registry;
 mod targets;
+#[cfg(feature = "target.gpu")]
+pub mod dialects;
+#[cfg(feature = "target.gpu")]
+pub mod binary;
 
 pub use ::mlirllvm;
 pub use ::mlirpass;

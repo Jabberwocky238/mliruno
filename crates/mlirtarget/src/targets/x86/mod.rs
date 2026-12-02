@@ -1,0 +1,694 @@
+//! i686 machine code (SSE2, cdecl) from the llvm dialect, at `-O0` as LLVM's fast instruction
+//! selector does: the patterns of one node are `isel.gen.rs` (`scripts/isel.py`, from LLVM's `X86`
+//! TableGen without 64-bit mode); what `X86FastISel.cpp` writes by hand (memory, compares,
+//! branches, calls, divisions, shifts by a register) is here, and the encoding is `encode.rs`.
+//!
+//! Every value lives in a frame slot (`machine::Frame`); floats are computed in `xmm` registers
+//! and returned in `st(0)`, as cdecl has them. Integers wider than 32 bits are not supported.
+
+mod encode;
+#[path = "isel.gen.rs"]
+mod isel;
+
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+use mlirformat::Error;
+use mlirformat::llvm::{FCmpPredicate, ICmpPredicate};
+
+use super::machine::{Constant, Frame, Index, MachineCode, MachineReloc, Ops, Pred, RelocKind, SLOT};
+use crate::targets::{Fast, FastEmit, Isd, Kinds, Mvt, OperandKind};
+use crate::{BlockId, Body, Emit, OpId, ValueId};
+use encode::{Asm, Cc, Mem, X};
+use isel::{Class, FAST, ImmPred, Opcode, Reg};
+
+const PTR: Mvt = Mvt::I32;
+
+/// i686 code with SSE2 (cdecl), at `-O0`: LLVM's fast selector.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct X86Emit;
+
+impl Emit for X86Emit {
+    type Output = Vec<MachineCode>;
+
+    fn emit(&self, body: &Body<'_>, op: OpId) -> Result<Vec<MachineCode>, Error> {
+        let mut fs = Vec::new();
+        Ops::functions(body, op, &mut fs);
+        fs.into_iter().map(|f| Lower::code(body, f)).collect()
+    }
+}
+
+impl X86Emit {
+    /// Every instruction the selector emits, each encoded once with sample operands: the LLVM
+    /// instruction a disassembler should read back (a codegen-only one's twin) and the bytes.
+    pub fn encodings() -> Vec<(String, Vec<u8>)> {
+        Opcode::ALL
+            .iter()
+            .filter(|op| op.desc().encoding.is_some())
+            .map(|&op| {
+                let mut asm = Asm::default();
+                asm.inst(op, &op.sample());
+                let name = Opcode::TWINS.iter().find(|(o, _)| *o == op).map_or(op.name(), |(_, t)| t);
+                (name.to_string(), asm.bytes)
+            })
+            .collect()
+    }
+}
+
+impl ImmPred {
+    #[allow(clippy::unused_self, reason = "the table has no immediate predicates on i686")]
+    fn holds(self, _v: i64) -> bool {
+        true
+    }
+}
+
+impl Class {
+    fn members<'t>(self) -> &'t [Reg] {
+        Class::MEMBERS[self as usize]
+    }
+
+    fn is_float(self) -> bool {
+        Class::FLOAT[self as usize]
+    }
+
+    /// The member of the class that is part of `unit`.
+    fn of(self, unit: Reg) -> Reg {
+        let unit = unit.unit();
+        self.members().iter().copied().find(|r| r.unit() == unit).unwrap_or_else(|| panic!("{self:?} has no part of {unit:?}"))
+    }
+}
+
+impl Opcode {
+    /// Sample operands: registers of each class (a tied pair the same), immediates as wide as the
+    /// encoding takes, `[esi + 0x40]`.
+    fn sample(self) -> Vec<X> {
+        let desc = self.desc();
+        let mut out: Vec<X> = Vec::new();
+        for (i, o) in desc.operands.iter().enumerate() {
+            let tied = desc.tied.iter().find(|&&(a, _)| usize::from(a) == i).map(|&(_, b)| usize::from(b));
+            out.push(match (tied, o.kind, o.class) {
+                (Some(t), _, _) => out[t],
+                (_, OperandKind::Reg, Some(c)) => X::R(c.members()[(i + 1) % c.members().len()]),
+                (_, OperandKind::Mem, _) => X::M(Mem::at(Reg::ESI, 0x40)),
+                (_, OperandKind::PcRel, _) => X::Rel,
+                (_, OperandKind::Cond, _) => X::C(Cc::Ne),
+                _ => X::I(match desc.encoding.map(|e| e.imm) {
+                    Some(isel::ImmT::Imm8 | isel::ImmT::Imm8PCRel) => 0x12,
+                    Some(isel::ImmT::Imm16) => 0x1234,
+                    _ => 0x1234_5678,
+                }),
+            });
+        }
+        out
+    }
+}
+
+impl Reg {
+    fn is_xmm(self) -> bool {
+        Class::FR64.members().contains(&self.unit())
+    }
+}
+
+/// What one op computes in: the result and two more operands; floats in `xmm0`..`xmm2`.
+const TEMPS: [Reg; 3] = [Reg::EAX, Reg::ECX, Reg::EDX];
+const FTEMPS: [Reg; 3] = [Reg::XMM0, Reg::XMM1, Reg::XMM2];
+const FRAME: Reg = Reg::EBP;
+const SIGN32: i64 = 1 << 31;
+
+struct Lower<'b, 'a> {
+    body: &'b Body<'a>,
+    asm: Asm,
+    frame: Frame,
+    blocks: BTreeMap<BlockId, usize>,
+    fixups: Vec<(usize, BlockId)>,
+    relocs: Vec<MachineReloc>,
+}
+
+/// An argument's bytes on the stack: four, or eight for a double.
+fn stack_bytes(t: Mvt) -> i32 {
+    if t == Mvt::F64 { 8 } else { 4 }
+}
+
+/// The condition codes of `X86::getX86SSEConditionCode`: whether the operands swap, the
+/// condition, and a second one it is and-ed (`oeq`) or or-ed (`une`) with.
+enum Both {
+    One,
+    And(Cc),
+    Or(Cc),
+}
+
+impl<'b, 'a> Lower<'b, 'a> {
+    fn code(body: &'b Body<'a>, f: OpId) -> Result<MachineCode, Error> {
+        let name = Ops::name(body, f).map_err(|e| Error(format!("x86: {}", e.0)))?;
+        let at = |e: Error| Error(format!("x86: @{name}: {}", e.0));
+        let region = body[f].regions[0];
+        let mut bottom = 0;
+        for &block in body[region].blocks.iter() {
+            for op in body.block_ops(block) {
+                if body[op].name == "llvm.call" {
+                    let bytes = body[op].operands.iter().map(|&v| Ops::mvt(body, v, PTR).map(stack_bytes)).sum::<Result<i32, _>>().map_err(at)?;
+                    bottom = bottom.max(bytes);
+                }
+            }
+        }
+        // `ebp` is eight bytes past a 16-byte boundary (the return address and the saved `ebp`).
+        let frame = Frame::of(body, f, 0, bottom, 8).map_err(at)?;
+        let mut lower = Lower { body, asm: Asm::default(), frame, blocks: BTreeMap::new(), fixups: Vec::new(), relocs: Vec::new() };
+        lower.function().map_err(at)?;
+        Ok(MachineCode { name, bytes: lower.asm.bytes, relocs: lower.relocs })
+    }
+
+    fn inst(&mut self, op: Opcode, ops: &[X]) -> encode::Placed {
+        self.asm.inst(op, ops)
+    }
+
+    fn mvt(&self, v: ValueId) -> Result<Mvt, Error> {
+        Ops::mvt(self.body, v, PTR)
+    }
+
+    fn bits(&self, v: ValueId) -> Result<u32, Error> {
+        Ops::bits(self.body, v, PTR)
+    }
+
+    fn mem(&self, v: ValueId, past: i32) -> Result<X, Error> {
+        Ok(X::M(Mem::at(FRAME, self.frame.slot(v)? + past)))
+    }
+
+    /// `v` in the register of `class` part of `unit` (an integer zero- or sign-extended to 32 bits
+    /// in it), or in the `xmm` register `unit`.
+    fn read(&mut self, v: ValueId, unit: Reg, class: Class, signed: bool) -> Result<Reg, Error> {
+        let t = self.mvt(v)?;
+        let m = self.mem(v, 0)?;
+        if class.is_float() {
+            let load = if t == Mvt::F64 { Opcode::MOVSDrm } else { Opcode::MOVSSrm };
+            self.inst(load, &[X::R(unit), m]);
+            return Ok(unit);
+        }
+        let bits = self.bits(v)?;
+        let e = Class::GR32.of(unit);
+        let load = match (bits, signed) {
+            (..=8, false) => Opcode::MOVZX32rm8,
+            (..=8, true) => Opcode::MOVSX32rm8,
+            (..=16, false) => Opcode::MOVZX32rm16,
+            (..=16, true) => Opcode::MOVSX32rm16,
+            _ => Opcode::MOV32rm,
+        };
+        self.inst(load, &[X::R(e), m]);
+        if signed && !matches!(bits, 8 | 16 | 32) {
+            let n = i64::from(32 - bits);
+            self.inst(Opcode::SHL32ri, &[X::R(e), X::R(e), X::I(n)]);
+            self.inst(Opcode::SAR32ri, &[X::R(e), X::R(e), X::I(n)]);
+        }
+        Ok(class.of(unit))
+    }
+
+    /// The result `v` from `src` (an integer's bits past its width cleared first).
+    fn write(&mut self, v: ValueId, src: Reg) -> Result<(), Error> {
+        let t = self.mvt(v)?;
+        let m = self.mem(v, 0)?;
+        if t.is_float() {
+            let store = if t == Mvt::F64 { Opcode::MOVSDmr } else { Opcode::MOVSSmr };
+            self.inst(store, &[m, X::R(src)]);
+            return Ok(());
+        }
+        let bits = self.bits(v)?;
+        if !matches!(bits, 8 | 16 | 32) {
+            let e = Class::GR32.of(src);
+            self.inst(Opcode::AND32ri, &[X::R(e), X::R(e), X::I((1i64 << bits) - 1)]);
+        }
+        let (store, class) = match bits {
+            ..=8 => (Opcode::MOV8mr, Class::GR8),
+            ..=16 => (Opcode::MOV16mr, Class::GR16),
+            _ => (Opcode::MOV32mr, Class::GR32),
+        };
+        self.inst(store, &[m, X::R(class.of(src))]);
+        Ok(())
+    }
+
+    /// `bytes` bytes from `src` to `dst` through `eax`.
+    fn copy(&mut self, dst: Mem, src: Mem, bytes: i32) {
+        match bytes {
+            1 => {
+                self.inst(Opcode::MOVZX32rm8, &[X::R(Reg::EAX), X::M(src)]);
+                self.inst(Opcode::MOV8mr, &[X::M(dst), X::R(Reg::AL)]);
+            }
+            2 => {
+                self.inst(Opcode::MOVZX32rm16, &[X::R(Reg::EAX), X::M(src)]);
+                self.inst(Opcode::MOV16mr, &[X::M(dst), X::R(Reg::AX)]);
+            }
+            _ => {
+                for k in (0..bytes).step_by(4) {
+                    self.inst(Opcode::MOV32rm, &[X::R(Reg::EAX), X::M(Mem { disp: src.disp + k, ..src })]);
+                    self.inst(Opcode::MOV32mr, &[X::M(Mem { disp: dst.disp + k, ..dst }), X::R(Reg::EAX)]);
+                }
+            }
+        }
+    }
+
+    fn bytes(&self, v: ValueId) -> Result<i32, Error> {
+        Ok(match self.bits(v)? {
+            ..=8 => 1,
+            ..=16 => 2,
+            ..=32 => 4,
+            _ => 8,
+        })
+    }
+
+    fn function(&mut self) -> Result<(), Error> {
+        let body = self.body;
+        self.inst(Opcode::PUSH32r, &[X::R(FRAME)]);
+        self.inst(Opcode::MOV32rr, &[X::R(FRAME), X::R(Reg::ESP)]);
+        let size = self.frame.size + 8;
+        self.inst(Opcode::SUB32ri, &[X::R(Reg::ESP), X::R(Reg::ESP), X::I(size.into())]);
+        let blocks = self.frame.blocks.clone();
+        // cdecl: every parameter on the stack past the return address and the saved `ebp`.
+        let mut at = 8;
+        for &p in body[blocks[0]].args.iter() {
+            let t = self.mvt(p)?;
+            let n = if t.is_float() { stack_bytes(t) } else { self.bytes(p)? };
+            self.copy(Mem::at(FRAME, self.frame.slot(p)?), Mem::at(FRAME, at), n);
+            at += stack_bytes(t);
+        }
+        for &block in &blocks {
+            self.blocks.insert(block, self.asm.here());
+            for op in body.block_ops(block) {
+                self.op(op)?;
+            }
+        }
+        for (at, block) in core::mem::take(&mut self.fixups) {
+            let target = self.blocks[&block];
+            self.asm.patch(at, 4, target);
+        }
+        Ok(())
+    }
+
+    fn op(&mut self, op: OpId) -> Result<(), Error> {
+        let body = self.body;
+        let name: &str = &body[op].name;
+        if let Some(node) = Isd::of(body, op)
+            && self.fast(op, node)?
+        {
+            return Ok(());
+        }
+        match name {
+            "llvm.mlir.constant" => {
+                let r = Ops::result(body, op)?;
+                let t = self.mvt(r)?;
+                let bits = Constant::bits(body, op, t)?;
+                for k in 0..if t == Mvt::F64 { 2 } else { 1 } {
+                    self.inst(Opcode::MOV32ri, &[X::R(Reg::EAX), X::I(i64::from((bits >> (32 * k)) as u32))]);
+                    if t.is_float() {
+                        let m = self.mem(r, 4 * k)?;
+                        self.inst(Opcode::MOV32mr, &[m, X::R(Reg::EAX)]);
+                    } else {
+                        self.write(r, Reg::EAX)?;
+                    }
+                }
+                Ok(())
+            }
+            "llvm.mlir.zero" | "llvm.mlir.undef" | "llvm.mlir.poison" => {
+                let r = Ops::result(body, op)?;
+                self.inst(Opcode::XOR32rr, &[X::R(Reg::EAX), X::R(Reg::EAX), X::R(Reg::EAX)]);
+                for k in 0..SLOT / 4 {
+                    let m = self.mem(r, 4 * k)?;
+                    self.inst(Opcode::MOV32mr, &[m, X::R(Reg::EAX)]);
+                }
+                Ok(())
+            }
+            "llvm.shl" | "llvm.lshr" | "llvm.ashr" => self.shift(op, name),
+            "llvm.sdiv" | "llvm.udiv" | "llvm.srem" | "llvm.urem" => self.divide(op, name),
+            "llvm.mul" => {
+                let r = Ops::result(body, op)?;
+                let a = self.read(Ops::operand(body, op, 0)?, Reg::EAX, Class::GR32, false)?;
+                let b = self.read(Ops::operand(body, op, 1)?, Reg::ECX, Class::GR32, false)?;
+                self.inst(Opcode::IMUL32rr, &[X::R(a), X::R(a), X::R(b)]);
+                self.write(r, Reg::EAX)
+            }
+            "llvm.icmp" => self.icmp(op),
+            "llvm.fcmp" => self.fcmp(op),
+            "llvm.fneg" => {
+                let (r, a) = (Ops::result(body, op)?, Ops::operand(body, op, 0)?);
+                let high = if self.mvt(a)? == Mvt::F64 { 4 } else { 0 };
+                self.copy(Mem::at(FRAME, self.frame.slot(r)?), Mem::at(FRAME, self.frame.slot(a)?), SLOT);
+                let m = self.mem(r, high)?;
+                self.inst(Opcode::MOV32rm, &[X::R(Reg::EAX), m]);
+                self.inst(Opcode::XOR32ri, &[X::R(Reg::EAX), X::R(Reg::EAX), X::I(SIGN32)]);
+                self.inst(Opcode::MOV32mr, &[m, X::R(Reg::EAX)]);
+                Ok(())
+            }
+            "llvm.select" => {
+                let r = Ops::result(body, op)?;
+                let (c, t, e) = (Ops::operand(body, op, 0)?, Ops::operand(body, op, 1)?, Ops::operand(body, op, 2)?);
+                let c = self.read(c, Reg::EAX, Class::GR32, false)?;
+                self.inst(Opcode::TEST32rr, &[X::R(c), X::R(c)]);
+                for k in 0..SLOT / 4 {
+                    let (em, tm, rm) = (self.mem(e, 4 * k)?, self.mem(t, 4 * k)?, self.mem(r, 4 * k)?);
+                    self.inst(Opcode::MOV32rm, &[X::R(Reg::ECX), em]);
+                    self.inst(Opcode::MOV32rm, &[X::R(Reg::EDX), tm]);
+                    self.inst(Opcode::CMOV32rr, &[X::R(Reg::ECX), X::R(Reg::ECX), X::R(Reg::EDX), X::C(Cc::Ne)]);
+                    self.inst(Opcode::MOV32mr, &[rm, X::R(Reg::ECX)]);
+                }
+                Ok(())
+            }
+            "llvm.zext" | "llvm.sext" | "llvm.trunc" | "llvm.ptrtoint" | "llvm.inttoptr" => {
+                let r = Ops::result(body, op)?;
+                self.read(Ops::operand(body, op, 0)?, Reg::EAX, Class::GR32, name == "llvm.sext")?;
+                self.write(r, Reg::EAX)
+            }
+            "llvm.bitcast" => {
+                let (r, a) = (Ops::result(body, op)?, Ops::operand(body, op, 0)?);
+                self.copy(Mem::at(FRAME, self.frame.slot(r)?), Mem::at(FRAME, self.frame.slot(a)?), SLOT);
+                Ok(())
+            }
+            "llvm.sitofp" | "llvm.uitofp" => {
+                let (r, a) = (Ops::result(body, op)?, Ops::operand(body, op, 0)?);
+                let signed = name == "llvm.sitofp";
+                if !signed && self.bits(a)? >= 32 {
+                    return Err(Error(format!("uitofp from i{} is not supported", self.bits(a)?)));
+                }
+                let src = self.read(a, Reg::EAX, Class::GR32, signed)?;
+                let (cvt, class) = if self.mvt(r)? == Mvt::F64 { (Opcode::CVTSI2SDrr, Class::FR64) } else { (Opcode::CVTSI2SSrr, Class::FR32) };
+                self.inst(cvt, &[X::R(class.of(FTEMPS[0])), X::R(src)]);
+                self.write(r, FTEMPS[0])
+            }
+            "llvm.fptosi" | "llvm.fptoui" => {
+                let (r, a) = (Ops::result(body, op)?, Ops::operand(body, op, 0)?);
+                if name == "llvm.fptoui" && self.bits(r)? >= 32 {
+                    return Err(Error(format!("fptoui to i{} is not supported", self.bits(r)?)));
+                }
+                let from = self.mvt(a)?;
+                let x = self.read(a, FTEMPS[1], if from == Mvt::F64 { Class::FR64 } else { Class::FR32 }, false)?;
+                let cvt = if from == Mvt::F64 { Opcode::CVTTSD2SIrr } else { Opcode::CVTTSS2SIrr };
+                self.inst(cvt, &[X::R(Reg::EAX), X::R(x)]);
+                self.write(r, Reg::EAX)
+            }
+            "llvm.load" => {
+                let r = Ops::result(body, op)?;
+                let p = self.read(Ops::operand(body, op, 0)?, Reg::ECX, Class::GR32, false)?;
+                let n = if self.mvt(r)?.is_float() { stack_bytes(self.mvt(r)?) } else { self.bytes(r)? };
+                self.copy(Mem::at(FRAME, self.frame.slot(r)?), Mem::at(p, 0), n);
+                Ok(())
+            }
+            "llvm.store" => {
+                let v = Ops::operand(body, op, 0)?;
+                let p = self.read(Ops::operand(body, op, 1)?, Reg::ECX, Class::GR32, false)?;
+                let n = if self.mvt(v)?.is_float() { stack_bytes(self.mvt(v)?) } else { self.bytes(v)? };
+                self.copy(Mem::at(p, 0), Mem::at(FRAME, self.frame.slot(v)?), n);
+                Ok(())
+            }
+            "llvm.getelementptr" => {
+                let r = Ops::result(body, op)?;
+                let (base, index) = Ops::gep(body, op, PTR)?;
+                let a = self.read(base, Reg::EAX, Class::GR32, false)?;
+                match index {
+                    Index::Bytes(0) => {}
+                    Index::Bytes(n) => {
+                        self.inst(Opcode::ADD32ri, &[X::R(a), X::R(a), X::I(i64::from(n as i32))]);
+                    }
+                    Index::Scaled(i, shift) => {
+                        let b = self.read(i, Reg::ECX, Class::GR32, true)?;
+                        if shift > 0 {
+                            self.inst(Opcode::SHL32ri, &[X::R(b), X::R(b), X::I(shift.into())]);
+                        }
+                        self.inst(Opcode::ADD32rr, &[X::R(a), X::R(a), X::R(b)]);
+                    }
+                }
+                self.write(r, Reg::EAX)
+            }
+            "llvm.alloca" => {
+                let r = Ops::result(body, op)?;
+                let at = *self.frame.allocas.get(&r).ok_or_else(|| Error("an llvm.alloca without a frame area".into()))?;
+                self.inst(Opcode::LEA32r, &[X::R(Reg::EAX), X::M(Mem::at(FRAME, at))]);
+                self.write(r, Reg::EAX)
+            }
+            "llvm.call" => self.call(op),
+            "llvm.br" => {
+                let to = *body[op].successors.first().ok_or_else(|| Error("llvm.br without a successor".into()))?;
+                let values: Vec<ValueId> = body[op].operands.iter().copied().collect();
+                self.jump(&values, to)
+            }
+            "llvm.cond_br" => {
+                let (c, [(t, tv), (e, ev)]) = Ops::cond_br(body, op)?;
+                let c = self.read(c, Reg::EAX, Class::GR32, false)?;
+                self.inst(Opcode::TEST32rr, &[X::R(c), X::R(c)]);
+                let to_false = self.inst(Opcode::JCC_4, &[X::Rel, X::C(Cc::E)]).imm.expect("a jump");
+                self.jump(&tv, t)?;
+                let here = self.asm.here();
+                self.asm.patch(to_false, 4, here);
+                self.jump(&ev, e)
+            }
+            "llvm.return" => {
+                if let Some(&v) = body[op].operands.first() {
+                    match self.mvt(v)? {
+                        Mvt::F32 => {
+                            let m = self.mem(v, 0)?;
+                            self.inst(Opcode::LD_F32m, &[m]);
+                        }
+                        Mvt::F64 => {
+                            let m = self.mem(v, 0)?;
+                            self.inst(Opcode::LD_F64m, &[m]);
+                        }
+                        _ => {
+                            self.read(v, Reg::EAX, Class::GR32, false)?;
+                        }
+                    }
+                }
+                self.inst(Opcode::MOV32rr, &[X::R(Reg::ESP), X::R(FRAME)]);
+                self.inst(Opcode::POP32r, &[X::R(FRAME)]);
+                self.inst(Opcode::RET32, &[X::I(0)]);
+                Ok(())
+            }
+            "llvm.unreachable" => {
+                self.inst(Opcode::TRAP, &[]);
+                Ok(())
+            }
+            other => Err(Error(format!("{other} is not supported"))),
+        }
+    }
+
+    /// A node a pattern of the fast selector takes: `false` if none does.
+    fn fast(&mut self, op: OpId, node: Isd) -> Result<bool, Error> {
+        let body = self.body;
+        let args: Vec<ValueId> = body[op].operands.iter().copied().collect();
+        let (Some(&first), Some(&r)) = (args.first(), body[op].results.first()) else { return Ok(false) };
+        if args.len() > 2 {
+            return Ok(false);
+        }
+        let (vt, ret) = (self.mvt(first)?.legal(), self.mvt(r)?.legal());
+        // An `i1` or `i7` is not the `i8` it is selected as when its sign is read.
+        let exact = |s: &Self, v: ValueId| -> Result<bool, Error> { Ok(s.mvt(v)?.is_float() || s.bits(v)? == s.mvt(v)?.legal().bits()) };
+        if matches!(node, Isd::SignExtend | Isd::Sra | Isd::SintToFp) && (!exact(self, first)? || !exact(self, r)?) {
+            return Ok(false);
+        }
+        let imm = if args.len() == 2 { Ops::constant(body, args[1]) } else { None };
+        let kinds = if args.len() == 1 { Kinds::R } else { Kinds::Rr };
+        let pick = imm.and_then(|i| Fast::find(FAST, node, vt, ret, Kinds::Ri, Some(i), ImmPred::holds)).map(|f| (f, imm));
+        let Some((f, imm)) = pick.or_else(|| Fast::find(FAST, node, vt, ret, kinds, None, ImmPred::holds).map(|f| (f, None))) else {
+            return Ok(false);
+        };
+        let signed = matches!(node, Isd::SignExtend | Isd::Sra | Isd::SintToFp);
+        let (opcode, class) = match f.emit {
+            FastEmit::Inst(o, c) => (o, c),
+            FastEmit::Extract(_) => {
+                self.read(first, Reg::EAX, Class::GR32, false)?;
+                self.write(r, Reg::EAX)?;
+                return Ok(true);
+            }
+        };
+        let desc = opcode.desc();
+        if desc.encoding.is_none() {
+            return Ok(false);
+        }
+        let mut taken: Vec<Reg> = Vec::new();
+        for &(k, phys) in f.copies {
+            let v = args[usize::from(k)];
+            self.read(v, phys.unit(), Class::GR32, signed)?;
+            taken.push(phys.unit());
+        }
+        let dst = if class.is_float() { FTEMPS[0] } else { TEMPS[0] };
+        let tied = desc.tied.contains(&(1, 0));
+        let mut temps: Vec<Reg> = TEMPS.iter().chain(&FTEMPS).copied().filter(|t| !taken.contains(t) && *t != dst).collect();
+        let outs = usize::from(desc.outs);
+        let mut ops: Vec<X> = Vec::new();
+        if outs == 1 {
+            ops.push(X::R(class.of(dst)));
+        }
+        for (n, &a) in f.args.iter().enumerate() {
+            let o = desc.operands[outs + n];
+            if o.kind != OperandKind::Reg {
+                ops.push(X::I(imm.unwrap_or(0)));
+                continue;
+            }
+            let c = o.class.unwrap_or(class);
+            let v = args[usize::from(a)];
+            if tied && outs + n == 1 {
+                ops.push(X::R(self.read(v, dst, c, signed)?));
+                continue;
+            }
+            let pos = temps.iter().position(|t| t.is_xmm() == c.is_float()).ok_or_else(|| Error("out of temporaries".into()))?;
+            let t = temps.remove(pos);
+            ops.push(X::R(self.read(v, t, c, signed)?));
+        }
+        self.inst(opcode, &ops);
+        let out = if outs == 1 { class.of(dst) } else { *desc.defs.first().ok_or_else(|| Error(format!("{} has no result", opcode.name())))? };
+        self.write(r, out)?;
+        Ok(true)
+    }
+
+    /// `X86FastISel::X86SelectShift`: the amount in `cl`, in 32 bits.
+    fn shift(&mut self, op: OpId, name: &str) -> Result<(), Error> {
+        let body = self.body;
+        let r = Ops::result(body, op)?;
+        let opcode = match name {
+            "llvm.shl" => Opcode::SHL32rCL,
+            "llvm.lshr" => Opcode::SHR32rCL,
+            _ => Opcode::SAR32rCL,
+        };
+        self.read(Ops::operand(body, op, 1)?, Reg::ECX, Class::GR32, false)?;
+        self.read(Ops::operand(body, op, 0)?, Reg::EAX, Class::GR32, name == "llvm.ashr")?;
+        self.inst(opcode, &[X::R(Reg::EAX), X::R(Reg::EAX)]);
+        self.write(r, Reg::EAX)
+    }
+
+    /// `X86FastISel::X86SelectDivRem`: `cdq` + `idiv`, or zeroed `edx` + `div`, on operands
+    /// extended to 32 bits.
+    fn divide(&mut self, op: OpId, name: &str) -> Result<(), Error> {
+        let body = self.body;
+        let r = Ops::result(body, op)?;
+        let signed = matches!(name, "llvm.sdiv" | "llvm.srem");
+        self.read(Ops::operand(body, op, 1)?, Reg::ECX, Class::GR32, signed)?;
+        self.read(Ops::operand(body, op, 0)?, Reg::EAX, Class::GR32, signed)?;
+        if signed {
+            self.inst(Opcode::CDQ, &[]);
+        } else {
+            self.inst(Opcode::XOR32rr, &[X::R(Reg::EDX), X::R(Reg::EDX), X::R(Reg::EDX)]);
+        }
+        self.inst(if signed { Opcode::IDIV32r } else { Opcode::DIV32r }, &[X::R(Reg::ECX)]);
+        self.write(r, if matches!(name, "llvm.srem" | "llvm.urem") { Reg::EDX } else { Reg::EAX })
+    }
+
+    fn icmp(&mut self, op: OpId) -> Result<(), Error> {
+        let body = self.body;
+        let r = Ops::result(body, op)?;
+        let p = Pred::of::<ICmpPredicate>(body, op)?;
+        let (cc, signed) = match p {
+            ICmpPredicate::Eq => (Cc::E, false),
+            ICmpPredicate::Ne => (Cc::Ne, false),
+            ICmpPredicate::Slt => (Cc::L, true),
+            ICmpPredicate::Sle => (Cc::Le, true),
+            ICmpPredicate::Sgt => (Cc::G, true),
+            ICmpPredicate::Sge => (Cc::Ge, true),
+            ICmpPredicate::Ult => (Cc::B, false),
+            ICmpPredicate::Ule => (Cc::Be, false),
+            ICmpPredicate::Ugt => (Cc::A, false),
+            ICmpPredicate::Uge => (Cc::Ae, false),
+        };
+        let x = self.read(Ops::operand(body, op, 0)?, Reg::ECX, Class::GR32, signed)?;
+        let y = self.read(Ops::operand(body, op, 1)?, Reg::EDX, Class::GR32, signed)?;
+        self.inst(Opcode::CMP32rr, &[X::R(x), X::R(y)]);
+        self.inst(Opcode::SETCCr, &[X::R(Reg::AL), X::C(cc)]);
+        self.write(r, Reg::EAX)
+    }
+
+    fn fcmp(&mut self, op: OpId) -> Result<(), Error> {
+        let body = self.body;
+        let r = Ops::result(body, op)?;
+        let pred = Pred::of::<FCmpPredicate>(body, op)?;
+        let (a, b) = (Ops::operand(body, op, 0)?, Ops::operand(body, op, 1)?);
+        let (swap, cc, both) = match pred {
+            FCmpPredicate::False | FCmpPredicate::True => {
+                self.inst(Opcode::MOV32ri, &[X::R(Reg::EAX), X::I(i64::from(pred == FCmpPredicate::True))]);
+                return self.write(r, Reg::EAX);
+            }
+            FCmpPredicate::Oeq => (false, Cc::E, Both::And(Cc::Np)),
+            FCmpPredicate::Une => (false, Cc::Ne, Both::Or(Cc::P)),
+            FCmpPredicate::Ogt => (false, Cc::A, Both::One),
+            FCmpPredicate::Oge => (false, Cc::Ae, Both::One),
+            FCmpPredicate::Olt => (true, Cc::A, Both::One),
+            FCmpPredicate::Ole => (true, Cc::Ae, Both::One),
+            FCmpPredicate::Ugt => (true, Cc::B, Both::One),
+            FCmpPredicate::Uge => (true, Cc::Be, Both::One),
+            FCmpPredicate::Ult => (false, Cc::B, Both::One),
+            FCmpPredicate::Ule => (false, Cc::Be, Both::One),
+            FCmpPredicate::One => (false, Cc::Ne, Both::One),
+            FCmpPredicate::Ueq => (false, Cc::E, Both::One),
+            FCmpPredicate::Ord => (false, Cc::Np, Both::One),
+            FCmpPredicate::Uno => (false, Cc::P, Both::One),
+        };
+        let (x, y) = if swap { (b, a) } else { (a, b) };
+        let t = self.mvt(x)?;
+        let class = if t == Mvt::F32 { Class::FR32 } else { Class::FR64 };
+        let xr = self.read(x, FTEMPS[0], class, false)?;
+        let yr = self.read(y, FTEMPS[1], class, false)?;
+        self.inst(if t == Mvt::F32 { Opcode::UCOMISSrr } else { Opcode::UCOMISDrr }, &[X::R(xr), X::R(yr)]);
+        self.inst(Opcode::SETCCr, &[X::R(Reg::AL), X::C(cc)]);
+        match both {
+            Both::One => {}
+            Both::And(c2) | Both::Or(c2) => {
+                self.inst(Opcode::SETCCr, &[X::R(Reg::CL), X::C(c2)]);
+                let combine = if matches!(both, Both::And(_)) { Opcode::AND8rr } else { Opcode::OR8rr };
+                self.inst(combine, &[X::R(Reg::AL), X::R(Reg::AL), X::R(Reg::CL)]);
+            }
+        }
+        self.write(r, Reg::EAX)
+    }
+
+    /// `X86FastISel::fastLowerCall` for cdecl: the arguments at the stack pointer, the callee's
+    /// absolute address in `eax` (`R_386_32`), a float result from `st(0)`.
+    fn call(&mut self, op: OpId) -> Result<(), Error> {
+        let body = self.body;
+        let callee = Ops::callee(body, op)?;
+        let mut at = 0;
+        let args: Vec<ValueId> = body[op].operands.iter().copied().collect();
+        for v in args {
+            let t = self.mvt(v)?;
+            if t.is_float() {
+                self.copy(Mem::at(Reg::ESP, at), Mem::at(FRAME, self.frame.slot(v)?), stack_bytes(t));
+            } else {
+                self.read(v, Reg::EAX, Class::GR32, false)?;
+                self.inst(Opcode::MOV32mr, &[X::M(Mem::at(Reg::ESP, at)), X::R(Reg::EAX)]);
+            }
+            at += stack_bytes(t);
+        }
+        let imm = self.inst(Opcode::MOV32ri, &[X::R(Reg::EAX), X::I(0)]).imm.expect("an immediate");
+        self.relocs.push(MachineReloc { offset: imm, symbol: callee, kind: RelocKind::Abs32 });
+        self.inst(Opcode::CALL32r, &[X::R(Reg::EAX)]);
+        if let Some(&r) = body[op].results.first() {
+            match self.mvt(r)? {
+                Mvt::F32 => {
+                    let m = self.mem(r, 0)?;
+                    self.inst(Opcode::ST_FP32m, &[m]);
+                }
+                Mvt::F64 => {
+                    let m = self.mem(r, 0)?;
+                    self.inst(Opcode::ST_FP64m, &[m]);
+                }
+                _ => self.write(r, Reg::EAX)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Block arguments copied (through the scratch slots if they overlap), then `jmp to`.
+    fn jump(&mut self, values: &[ValueId], to: BlockId) -> Result<(), Error> {
+        let moves = Ops::moves(self.body, values, to)?;
+        let at = |o: i32| Mem::at(FRAME, o);
+        if Ops::overlap(&moves) {
+            for (i, &(s, _)) in moves.iter().enumerate() {
+                self.copy(at(self.frame.scratch + SLOT * i as i32), at(self.frame.slot(s)?), SLOT);
+            }
+            for (i, &(_, d)) in moves.iter().enumerate() {
+                self.copy(at(self.frame.slot(d)?), at(self.frame.scratch + SLOT * i as i32), SLOT);
+            }
+        } else {
+            for &(s, d) in &moves {
+                self.copy(at(self.frame.slot(d)?), at(self.frame.slot(s)?), SLOT);
+            }
+        }
+        let fix = self.inst(Opcode::JMP_4, &[X::Rel]).imm.expect("a jump");
+        self.fixups.push((fix, to));
+        Ok(())
+    }
+}

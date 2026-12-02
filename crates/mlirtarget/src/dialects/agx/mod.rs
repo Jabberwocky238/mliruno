@@ -9,9 +9,9 @@ use usc::{Kind, Slot};
 use alloc::format;
 use alloc::vec::Vec;
 
-use crate::image::Layouts;
-use crate::isa::{OpRows, RegType, ShaderStage};
-use crate::{Attribute, Error, Region, Type, mlir};
+use crate::dialects::image::Layouts;
+use crate::dialects::isa::{OpRows, RegType, ShaderStage};
+use mlirformat::{Attribute, Error, Region, Type, mlir};
 
 /// The command-buffer structs' layouts
 pub const AGX: Layouts<'_> = Layouts(AGX_ITEMS);
@@ -47,16 +47,16 @@ impl<'t> TryFrom<&'t Type<'_>> for AgxType<'t> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct AgxDialect;
 
-impl crate::Dialect for AgxDialect {
+impl mlirformat::Dialect for AgxDialect {
     fn namespace(&self) -> &'static str {
         "agx"
     }
 
-    fn ops(&self) -> Vec<crate::Template> {
+    fn ops(&self) -> Vec<mlirformat::Template> {
         [StructOps.ops(), UscOps.ops(), PseudoOps.ops()].concat()
     }
 
-    fn op_infos(&self) -> Vec<crate::OpInfo> {
+    fn op_infos(&self) -> Vec<mlirformat::OpInfo> {
         OpRows::of(&self.ops(), &[("agx.usc.input", &["uniform"]), ("agx.kernel", &["sym_name", "stage", "params", "gprs", "align"])])
     }
 }

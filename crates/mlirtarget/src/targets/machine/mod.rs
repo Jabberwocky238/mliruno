@@ -5,6 +5,9 @@
 #[path = "isd.gen.rs"]
 mod isd;
 mod dag;
+#[cfg(any(feature = "target.x86", feature = "target.mips32", feature = "target.mips64", feature = "target.riscv32"))]
+mod frame;
+#[cfg(any(feature = "target.x86_64", feature = "target.aarch64"))]
 mod select;
 mod template;
 
@@ -15,6 +18,9 @@ use crate::{Body, OpId};
 
 pub use isd::*;
 pub use dag::*;
+#[cfg(any(feature = "target.x86", feature = "target.mips32", feature = "target.mips64", feature = "target.riscv32"))]
+pub use frame::*;
+#[cfg(any(feature = "target.x86_64", feature = "target.aarch64"))]
 pub use select::*;
 pub use template::*;
 
