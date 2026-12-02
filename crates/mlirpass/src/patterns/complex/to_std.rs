@@ -3,7 +3,8 @@ use mlirformat::arith::CmpFPredicate as P;
 use mlirformat::{Attribute, FloatKind, Type};
 
 use crate::FromOp;
-use crate::{ApFloat, Const, ConversionRewriter, Fmf, OpData, OpId, Scalar, ValueId};
+use crate::{ConversionRewriter, Fmf, OpData, OpId, ValueId};
+use mlirformat::{ApFloat, Const, Scalar};
 
 /// What [`Cx`] builds its scalar arithmetic as when not arith / math: another dialect's ops
 /// (complex-to-llvm builds llvm's, in mlirllvm).

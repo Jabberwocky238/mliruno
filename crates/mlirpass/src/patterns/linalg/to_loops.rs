@@ -4,7 +4,8 @@ use alloc::vec::Vec;
 use mlirformat::{Attribute, Dim, Type};
 
 use crate::MemrefOfr as Ofr;
-use crate::{AffineExpr, AffineMap, Body, Def, GreedyConfig, Mapping, OpData, OpId, Pattern, Rewriter, ValueId};
+use crate::{Body, Def, GreedyConfig, Mapping, OpData, OpId, Pattern, Rewriter, ValueId};
+use mlirformat::{AffineExpr, AffineMap};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LinalgLoops {

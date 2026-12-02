@@ -6,7 +6,8 @@ use alloc::vec::Vec;
 use mlirformat::{arith, Attribute, FunctionType, Type};
 use crate::{blocks, patterns};
 
-use crate::{ApFloat, BlockId, Body, Const, ConversionRewriter, OpData, OpId, RegionId, Scalar, ValueId};
+use crate::{BlockId, Body, ConversionRewriter, OpData, OpId, RegionId, ValueId};
+use mlirformat::{ApFloat, Const, Scalar};
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -359,7 +360,7 @@ impl MathToFuncs {
         let shape = vt.dims().unwrap_or_default();
         let zero: Attribute = match &et {
             Type::Float(k) => Const::splat(Scalar::Float(ApFloat::from_f64(*k, 0.0).expect("a float")), vt.clone()).into(),
-            _ => Const::splat(Scalar::Int(crate::ApInt::new(Self::width(&et), 0)), vt.clone()).into(),
+            _ => Const::splat(Scalar::Int(mlirformat::ApInt::new(Self::width(&et), 0)), vt.clone()).into(),
         };
         let mut result = cr.emit(&arith::Constant::new(zero, vt.clone()));
         let n: i64 = shape.iter().product();

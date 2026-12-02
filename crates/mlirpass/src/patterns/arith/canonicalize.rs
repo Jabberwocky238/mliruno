@@ -4,7 +4,8 @@ use core::cmp::Ordering;
 
 use mlirformat::{arith, Attribute, FloatKind, Type};
 
-use crate::{ApFloat, ApInt, Body, Const, Fold, Folded, OpData, OpId, Rewriter, Scalar, ValueId};
+use crate::{Body, Fold, Folded, OpData, OpId, Rewriter, ValueId};
+use mlirformat::{ApFloat, ApInt, Const, Scalar};
 
 const EQ: i64 = 0;
 const NE: i64 = 1;

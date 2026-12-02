@@ -4,7 +4,8 @@ use alloc::vec::Vec;
 use crate::pass;
 use mlirformat::{Error, FloatKind, ShapedKind, Type};
 
-use crate::{Body, EffectKind, OpData, OpId, Run, RegionId, Trait, ValueId};
+use crate::{Body, OpData, OpId, Run, RegionId, ValueId};
+use mlirformat::{EffectKind, Trait};
 
 #[pass("promote-buffers-to-stack", on = "func.func")]
 pub struct PromoteBuffersToStack {

@@ -2,7 +2,8 @@ use alloc::vec::Vec;
 
 use mlirformat::{Attribute, Type};
 
-use crate::{Body, Const, Fold, Folded, OpData, OpId, Scalar};
+use crate::{Body, Fold, Folded, OpData, OpId};
+use mlirformat::{Const, Scalar};
 use mlirformat::llvm_types::LlvmType;
 
 fn positions(b: &Body<'_>, op: OpId) -> Vec<i64> {
@@ -79,7 +80,7 @@ fn icmp<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
     let (l, r) = (b[op].operands[0], b[op].operands[1]);
     let ty = b[b[op].results[0]].ty.clone();
     let boolean = |v: bool| match &ty {
-        Type::Shaped(_) => Const::splat(Scalar::Int(crate::ApInt::new(1, i128::from(v))), ty.clone()).into(),
+        Type::Shaped(_) => Const::splat(Scalar::Int(mlirformat::ApInt::new(1, i128::from(v))), ty.clone()).into(),
         _ => Attribute::Bool(v),
     };
     if l == r {

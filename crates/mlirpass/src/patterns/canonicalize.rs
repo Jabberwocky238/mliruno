@@ -3,7 +3,8 @@ use alloc::vec::Vec;
 
 use mlirformat::{Attribute, NamedAttr, Type};
 
-use crate::{Body, MemrefLayout, OpData, OpId, PatternSet, Trait, ValueId};
+use crate::{Body, MemrefLayout, OpData, OpId, PatternSet, ValueId};
+use mlirformat::Trait;
 
 impl<'a> OpData<'a> {
     pub fn build(name: &str) -> Self {
@@ -304,7 +305,7 @@ impl<'a> Body<'a> {
     }
 
     pub fn int_range(&self, v: ValueId) -> Option<IntRange> {
-        let int = |a: &Attribute<'_>| crate::Const::try_from(a).ok().and_then(|c| c.as_int());
+        let int = |a: &Attribute<'_>| mlirformat::Const::try_from(a).ok().and_then(|c| c.as_int());
         if let Some(c) = self.constant_of(v).as_ref().and_then(int) {
             return Some(IntRange { umin: c.unsigned(), umax: c.unsigned(), smin: c.signed(), smax: c.signed() });
         }

@@ -2,7 +2,8 @@ use alloc::vec::Vec;
 
 use mlirformat::{AffineMap, ShapedKind, Type};
 
-use crate::{patterns, Body, ConversionRewriter as Cr, OpData, OpId, Trait, ValueId};
+use crate::{patterns, Body, ConversionRewriter as Cr, OpData, OpId, ValueId};
+use mlirformat::Trait;
 
 pub struct ElementwiseToLinalg;
 

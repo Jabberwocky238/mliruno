@@ -6,7 +6,8 @@ use mlirformat::{Attribute, Dim, FloatKind, Type, tosa};
 
 use crate::patterns::{Named, i64_elements};
 use crate::MemrefOfr as Ofr;
-use crate::{AffineExpr, AffineMap, ApFloat, Const, ConversionRewriter, Mapping, OpData, OpId, Scalar, ValueId};
+use crate::{ConversionRewriter, Mapping, OpData, OpId, ValueId};
+use mlirformat::{AffineExpr, AffineMap, ApFloat, Const, Scalar};
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 

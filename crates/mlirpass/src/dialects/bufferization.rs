@@ -1,6 +1,7 @@
 use alloc::vec::Vec;
 
-use crate::{Body, EffectInstance, EffectKind, OpId, OpInterfaces};
+use crate::{Body, EffectInstance, OpId, OpInterfaces};
+use mlirformat::EffectKind;
 
 pub struct BufferizationDialect;
 

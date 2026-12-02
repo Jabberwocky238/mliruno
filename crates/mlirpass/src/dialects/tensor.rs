@@ -3,7 +3,8 @@ use alloc::vec::Vec;
 
 use mlirformat::{Dim, Type};
 
-use crate::{AffineExpr, AffineMap, Body, DialectInliner, InlineAll, MemrefOfr as Ofr, OpData, OpId, OpInterfaces, Rewriter};
+use crate::{Body, DialectInliner, InlineAll, MemrefOfr as Ofr, OpData, OpId, OpInterfaces, Rewriter};
+use mlirformat::{AffineExpr, AffineMap};
 
 pub struct TensorDialect;
 
@@ -163,7 +164,8 @@ mod bufferizable {
     use mlirformat::{Dim, Error, Type};
 
     use super::TensorDialect;
-    use crate::{buffer_of, buffer_type, replace_with_buffers, AffineExpr, AffineMap, AliasingValue, AnalysisState, Body, Bufferizable, BufferizationOptions, MemrefLayout, MemrefOfr as Ofr, MemrefReshape, OpData, OpId, Operand, RegionId, Rewriter, ValueId};
+    use crate::{buffer_of, buffer_type, replace_with_buffers, AliasingValue, AnalysisState, Body, Bufferizable, BufferizationOptions, MemrefLayout, MemrefOfr as Ofr, MemrefReshape, OpData, OpId, Operand, RegionId, Rewriter, ValueId};
+    use mlirformat::{AffineExpr, AffineMap};
 
     struct Cast;
     struct Collapse;

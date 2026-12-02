@@ -4,7 +4,8 @@ use alloc::vec::Vec;
 
 use mlirformat::{arith, Attribute, Dim, ShapedKind, Type};
 
-use crate::{Body, Const, Fold, Folded, MemrefLayout, OpData, OpId, Pattern, Rewriter, ValueId};
+use crate::{Body, Fold, Folded, MemrefLayout, OpData, OpId, Pattern, Rewriter, ValueId};
+use mlirformat::Const;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ofr {

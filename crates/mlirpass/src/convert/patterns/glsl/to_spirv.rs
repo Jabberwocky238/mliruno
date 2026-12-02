@@ -10,7 +10,8 @@ use mlirformat::spirv_types::SpirvType;
 use mlirformat::{Attribute, Dim, Error, Op, ShapedKind, Type};
 
 use crate::patterns;
-use crate::{Attrs, Body, Builtin, BuiltinVar, GlslCall, GlslConstruct, ConversionRewriter, GlslDeriv, Derivative, GlslGlobal, GlslStage, Heads, Interpolation, GlslLoad, Lod, OpData, OpId, Quiet, Rewriter, GlslShader, Storage, GlslStore, Symbol, GlslTexelFetch, GlslTexture, ValueId};
+use crate::{Attrs, Body, ConversionRewriter, Heads, OpData, OpId, Quiet, Rewriter, Symbol, ValueId};
+use mlirformat::glsl::{Builtin, BuiltinVar, GlslCall, GlslConstruct, GlslDeriv, Derivative, GlslGlobal, GlslStage, Interpolation, GlslLoad, Lod, GlslShader, Storage, GlslStore, GlslTexelFetch, GlslTexture};
 use crate::prelude::*;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;

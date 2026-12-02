@@ -1,6 +1,7 @@
 use mlirformat::{Attribute, Const, Type};
 
-use crate::{ApInt, Body, Fold, Folded, OpData, OpId};
+use crate::{Body, Fold, Folded, OpData, OpId};
+use mlirformat::ApInt;
 
 const INDEX_BITS: u32 = 64;
 const NARROW_BITS: u32 = 32;

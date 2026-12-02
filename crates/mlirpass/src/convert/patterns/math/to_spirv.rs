@@ -89,7 +89,7 @@ impl MathToSpirv {
 
     fn odd_mask(cr: &Cr<'_, '_, '_>, v: ValueId) -> Option<Vec<bool>> {
         let b = &cr.rw.body;
-        let d = b.def_op(v).filter(|d| b.has(*d, crate::Trait::ConstantLike))?;
+        let d = b.def_op(v).filter(|d| b.has(*d, mlirformat::Trait::ConstantLike))?;
         let c = mlirformat::Const::try_from(b[d].get("value")?).ok()?;
         c.values.iter().map(|x| match x {
             Scalar::Float(f) => {
@@ -128,8 +128,8 @@ impl MathToSpirv {
         let Some(bits) = Type::Float(k).bit_width() else { return false };
         let mut int = Type::int(bits);
         let sign_bit = 1u128 << (bits - 1);
-        let mut sign = cr.spirv_const(int.clone(), crate::Const::int(ApInt::from_bits(bits, sign_bit), int.clone()).into());
-        let mut value = cr.spirv_const(int.clone(), crate::Const::int(ApInt::from_bits(bits, sign_bit - 1), int.clone()).into());
+        let mut sign = cr.spirv_const(int.clone(), mlirformat::Const::int(ApInt::from_bits(bits, sign_bit), int.clone()).into());
+        let mut value = cr.spirv_const(int.clone(), mlirformat::Const::int(ApInt::from_bits(bits, sign_bit - 1), int.clone()).into());
         if let Type::Shaped(s) = &ty {
             let n = ty.element_count().unwrap_or(1);
             int = Type::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { elem: int.into(), ..*s.clone() }));

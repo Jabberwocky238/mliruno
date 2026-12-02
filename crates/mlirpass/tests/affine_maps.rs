@@ -3,7 +3,7 @@ mod common;
 use std::collections::BTreeSet;
 
 use common::Fixtures;
-use mlirpass::{AffineMap, IntegerSet};
+use mlirformat::{AffineMap, IntegerSet};
 
 fn bodies<'t>(text: &'t str, keyword: &str) -> Vec<&'t str> {
     let mut out = Vec::new();

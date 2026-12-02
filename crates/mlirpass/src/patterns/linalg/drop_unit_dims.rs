@@ -5,7 +5,8 @@ use alloc::vec::Vec;
 use mlirformat::{arith, memref, tensor, AffineExpr, AffineMap, Attribute, Dim, Shaped, ShapedKind, Type};
 
 use crate::{MemrefOfr as Ofr, Reshape};
-use crate::{ops, Body, Def, Mapping, MemrefLayout, OpData, OpId, PatternSet, Rewriter, Trait, TypedOp, ValueId};
+use crate::{ops, Body, Def, Mapping, MemrefLayout, OpData, OpId, PatternSet, Rewriter, TypedOp, ValueId};
+use mlirformat::Trait;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Strategy {

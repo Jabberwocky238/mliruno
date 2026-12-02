@@ -142,7 +142,7 @@ impl Body<'_> {
             Some(a) => a.clone(),
             None => self.constant_of(*self[op].operands.get(2)?)?,
         };
-        let i = crate::Const::try_from(&len).ok().filter(|c| !c.elements)?.as_int()?;
+        let i = mlirformat::Const::try_from(&len).ok().filter(|c| !c.elements)?.as_int()?;
         (i.width <= 64).then(|| i.unsigned() as u64)
     }
 

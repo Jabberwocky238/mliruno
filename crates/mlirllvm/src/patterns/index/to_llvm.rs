@@ -175,8 +175,8 @@ impl IndexToLlvm {
         let Some(tc) = cr.type_converter() else { return false };
         let Some(ty) = tc.convert(&Type::Index) else { return false };
         let w = ty.bit_width().unwrap_or(64);
-        let Some(v) = cr.rw.body[op].get("value").and_then(|a| crate::Const::try_from(a).ok()).and_then(|c| c.as_int()) else { return false };
-        let value: Attribute = crate::Const::int(v.trunc(w), ty.clone()).into();
+        let Some(v) = cr.rw.body[op].get("value").and_then(|a| mlirformat::Const::try_from(a).ok()).and_then(|c| c.as_int()) else { return false };
+        let value: Attribute = mlirformat::Const::int(v.trunc(w), ty.clone()).into();
         cr.replace_new(op, OpData::build("llvm.mlir.constant").with("value", value), &[ty]);
         true
     }

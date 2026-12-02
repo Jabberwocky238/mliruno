@@ -4,7 +4,8 @@ use alloc::vec::Vec;
 use crate::pass;
 use mlirformat::Error;
 
-use crate::{Body, OpId, RegionId, Trait, ValueId};
+use crate::{Body, OpId, RegionId, ValueId};
+use mlirformat::Trait;
 
 #[pass("loop-invariant-code-motion")]
 pub fn loop_invariant_code_motion<'a>(body: &mut Body<'a>, op: OpId) -> Result<(), Error> {

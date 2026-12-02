@@ -1,7 +1,8 @@
 use mlirformat::{FloatKind, Type};
 
 use crate::ArithFolder as Folder;
-use crate::{ApFloat, ApInt, Const, Fold, Folded, Scalar};
+use crate::{Fold, Folded};
+use mlirformat::{ApFloat, ApInt, Const, Scalar};
 
 macro_rules! cmath {
     (exact: $($e:ident $ef:ident),*; inexact: $($f:ident $ff:ident),*;) => {

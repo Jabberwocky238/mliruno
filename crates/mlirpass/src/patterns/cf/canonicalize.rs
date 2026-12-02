@@ -3,7 +3,8 @@ use alloc::vec::Vec;
 
 use mlirformat::{arith, Attribute, Type};
 
-use crate::{ApInt, Body, BlockId, Const, OpData, OpId, Rewriter, ValueId};
+use crate::{Body, BlockId, OpData, OpId, Rewriter, ValueId};
+use mlirformat::{ApInt, Const};
 
 impl<'a> Body<'a> {
     pub fn single_predecessor(&self, b: BlockId) -> Option<BlockId> {
@@ -86,7 +87,7 @@ impl<'a> Rewriter<'_, 'a> {
         let mut data = OpData::build("cf.switch").operands(&operands).successors(&core::iter::once(default.0).chain(cases.iter().map(|c| c.1)).collect::<Vec<_>>()).segments(&[1, default.1.len(), segs.iter().sum()]).with("case_operand_segments", Attribute::dense_i32(&segs));
         if !cases.is_empty() {
             let shape = Type::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { kind: mlirformat::ShapedKind::Vector, shape: Some(vec![mlirformat::Dim::Static(cases.len() as i64)]), elem: flag_ty.into(), extras: Vec::new() }));
-            let values = cases.iter().map(|c| crate::Scalar::Int(c.0)).collect();
+            let values = cases.iter().map(|c| mlirformat::Scalar::Int(c.0)).collect();
             data = data.with("case_values", Const { ty: shape, values, elements: true }.into());
         }
         self.replace_with(op, data, &[]);
@@ -132,7 +133,7 @@ impl CfCanon {
 
     #[rewrite("_")]
     fn simplify_uniform_block_arguments(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
-        if !rw.body.has(op, crate::Trait::BranchOpInterface) {
+        if !rw.body.has(op, mlirformat::Trait::BranchOpInterface) {
             return false;
         }
         let succs = rw.body[op].successors.to_vec();
@@ -396,7 +397,7 @@ impl CfCanon {
             }
             let mut common = None;
             for (t, k) in &preds {
-                if !b.has(*t, crate::Trait::BranchOpInterface) {
+                if !b.has(*t, mlirformat::Trait::BranchOpInterface) {
                     common = None;
                     break;
                 }

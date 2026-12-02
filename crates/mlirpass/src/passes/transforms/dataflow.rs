@@ -6,7 +6,8 @@ use alloc::vec::Vec;
 use mlirformat::Attribute;
 
 use crate::{Point, Succ};
-use crate::{Body, BlockId, Const, Def, Fold, Folded, OpId, RegionId, Trait, ValueId, Visibility};
+use crate::{Body, BlockId, Def, Fold, Folded, OpId, RegionId, ValueId, Visibility};
+use mlirformat::{Const, Trait};
 
 #[derive(Debug, Clone)]
 pub enum Cv<'a> {

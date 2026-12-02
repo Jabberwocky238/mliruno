@@ -11,7 +11,7 @@ impl OpInterfaces for ShapeDialect {
 
     fn asm_result_names(&self, b: &crate::Body<'_>, op: crate::OpId) -> alloc::vec::Vec<(crate::ValueId, alloc::borrow::Cow<'static, str>)> {
         match &*b[op].name {
-            "shape.const_size" => match b[op].get("value").and_then(|a| crate::Const::try_from(a).ok()).and_then(|c| c.as_int()) {
+            "shape.const_size" => match b[op].get("value").and_then(|a| mlirformat::Const::try_from(a).ok()).and_then(|c| c.as_int()) {
                 Some(i) => b.result_named(op, alloc::format!("c{}", i.signed())),
                 None => alloc::vec::Vec::new(),
             },

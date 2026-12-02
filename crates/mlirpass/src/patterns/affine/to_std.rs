@@ -4,7 +4,8 @@ use alloc::vec::Vec;
 use crate::patterns;
 use mlirformat::{arith, Attribute, Type};
 
-use crate::{AffineBin, AffineExpr, AffineMap, Build, ConversionRewriter, OpData, OpId, TypedOp, ValueId};
+use crate::{Build, ConversionRewriter, OpData, OpId, TypedOp, ValueId};
+use mlirformat::{AffineBin, AffineExpr, AffineMap};
 
 pub trait AffineExpand<'a>: Build<'a> {
     fn index_constant(&mut self, v: i64) -> ValueId {

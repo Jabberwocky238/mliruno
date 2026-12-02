@@ -5,7 +5,8 @@ use crate::patterns;
 use mlirformat::{Attribute, NamedAttr, Type};
 
 use crate::llvm_fastmath;
-use crate::{ApFloat, Const, ConversionRewriter, OpData, OpId, Scalar, ValueId};
+use crate::{ConversionRewriter, OpData, OpId, ValueId};
+use mlirformat::{ApFloat, Const, Scalar};
 use mlirformat::llvm_types::LlvmType;
 use crate::prelude::*;
 

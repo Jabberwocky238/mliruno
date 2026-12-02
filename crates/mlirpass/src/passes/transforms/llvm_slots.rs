@@ -6,7 +6,8 @@ use mlirformat::llvm_types::LlvmType;
 use mlirformat::{llvm, Attribute, ShapedKind, Type, Value};
 
 use crate::{Deletion, Destructurable, DestructurableMemorySlot, MemorySlot, Promotable, Slots};
-use crate::{Body, Const, DataLayout, OpData, OpId, Rewriter, TypedOp, Use, ValueId};
+use crate::{Body, DataLayout, OpData, OpId, Rewriter, TypedOp, Use, ValueId};
+use mlirformat::Const;
 
 pub struct LlvmSlots;
 

@@ -6,7 +6,8 @@ use alloc::vec::Vec;
 
 use mlirformat::{Attribute, Error, Str, Type};
 
-use crate::{BlockId, Body, DialectInliner, InsertPoint, Mapping, OpId, PassManager, RegionId, Trait, ValueId};
+use crate::{BlockId, Body, DialectInliner, InsertPoint, Mapping, OpId, PassManager, RegionId, ValueId};
+use mlirformat::Trait;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Edge {

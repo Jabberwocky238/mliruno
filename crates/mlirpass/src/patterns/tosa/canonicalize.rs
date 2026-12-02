@@ -3,7 +3,8 @@ use alloc::vec::Vec;
 use mlirformat::{Attribute, Dim, FloatKind, Signedness, Type, UniformQuantized};
 
 use crate::patterns::Broadcast;
-use crate::{ApFloat, ApInt, Body, Const, Fold, Folded, OpData, OpId, Scalar, ValueId};
+use crate::{Body, Fold, Folded, OpData, OpId, ValueId};
+use mlirformat::{ApFloat, ApInt, Const, Scalar};
 
 const INFERABLE_DIM: i64 = -1;
 
@@ -989,7 +990,7 @@ impl TosaCanon {
             return false;
         }
         let Some(user) = b[out].uses.iter().next().map(|u| u.op) else { return false };
-        let binary = b[user].operands.len() == 2 && b.has(user, crate::Trait::TosaElementwiseOperator);
+        let binary = b[user].operands.len() == 2 && b.has(user, mlirformat::Trait::TosaElementwiseOperator);
         if !binary && b[user].name != "tosa.mul" {
             return false;
         }

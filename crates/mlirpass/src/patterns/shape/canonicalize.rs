@@ -3,7 +3,8 @@ use alloc::vec::Vec;
 
 use mlirformat::{Attribute, Dim, ShapedKind, Type};
 
-use crate::{ApInt, Body, Const, Fold, Folded, OpData, OpId, Rewriter, Scalar, ValueId};
+use crate::{Body, Fold, Folded, OpData, OpId, Rewriter, ValueId};
+use mlirformat::{ApInt, Const, Scalar};
 
 struct Shp;
 

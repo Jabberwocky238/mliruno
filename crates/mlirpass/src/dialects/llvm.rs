@@ -4,7 +4,8 @@ use alloc::vec::Vec;
 
 use mlirformat::{Attribute, Extended, Type};
 
-use crate::{Body, BlockId, BranchLayout, EffectInstance, EffectKind, OpId, OpInterfaces};
+use crate::{Body, BlockId, BranchLayout, EffectInstance, OpId, OpInterfaces};
+use mlirformat::EffectKind;
 
 pub struct LlvmDialect;
 
@@ -104,7 +105,7 @@ impl crate::DialectInliner for LlvmDialect {
             return false;
         }
         let Some(&region) = f.regions.first() else { return false };
-        if !b[region].blocks.iter().all(|k| b.last_op(*k).is_some_and(|t| b.has(t, crate::Trait::IsTerminator))) {
+        if !b[region].blocks.iter().all(|k| b.last_op(*k).is_some_and(|t| b.has(t, mlirformat::Trait::IsTerminator))) {
             return false;
         }
         let ops = b.ops_in(callable);

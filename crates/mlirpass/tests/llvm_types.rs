@@ -3,8 +3,8 @@ mod common;
 use std::collections::BTreeSet;
 
 use common::Fixtures;
-use mlirpass::mlirformat::llvm_types::LlvmType;
-use mlirpass::mlirformat::{MlirOpt, Parser, Type};
+use mlirformat::llvm_types::LlvmType;
+use mlirformat::{MlirOpt, Parser, Type};
 
 #[test]
 fn llvm_types_print_as_mlir_opt() {

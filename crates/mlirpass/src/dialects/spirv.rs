@@ -78,7 +78,7 @@ impl SpirvDialect {
         use mlirformat::{ShapedKind, Signedness, Type};
         let ty = &b[b[op].results[0]].ty;
         let mut name = alloc::string::String::from("cst");
-        let int = b[op].get("value").and_then(|a| crate::Const::try_from(a).ok()).filter(|c| !c.elements).and_then(|c| c.as_int());
+        let int = b[op].get("value").and_then(|a| mlirformat::Const::try_from(a).ok()).filter(|c| !c.elements).and_then(|c| c.as_int());
         if let (Some(i), Type::Integer { signedness, width }) = (int, ty) {
             if *width == 1 {
                 return alloc::borrow::Cow::Borrowed(if i.is_zero() { "false" } else { "true" });

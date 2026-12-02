@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use common::Fixtures;
-use mlirpass::mlirformat::{Attribute, Const, Scalar, Type};
+use mlirformat::{Attribute, Const, Scalar, Type};
 use mlirpass::{Body, Ctx, Emit, Interfaces, Invocation, OpId, ValueId};
 use mlirpass::SpirvBinary;
 use mlirtarget::SpirvGlsl;
@@ -41,7 +41,7 @@ impl Buf {
         let bits: u128 = match s {
             Scalar::Int(v) => v.bits(),
             Scalar::Float(f) => match self.elem {
-                Type::Float(k) => u128::from(mlirpass::mlirformat::ApFloat::from_f64(k, f.to_f64()).expect("a float").bits),
+                Type::Float(k) => u128::from(mlirformat::ApFloat::from_f64(k, f.to_f64()).expect("a float").bits),
                 _ => u128::from(f.bits),
             },
             other => panic!("no buffer element for {other:?}"),
@@ -458,12 +458,12 @@ fn cooperative_matrix_on_device() {
         (0..k * n).map(|x| ((x * 5) % 7 - 3) as f32).collect(),
         (0..m * n).map(|x| (x % 11 - 5) as f32).collect(),
     );
-    let f16 = |v: &[f32]| v.iter().flat_map(|x| (mlirpass::mlirformat::ApFloat::from_f64(mlirpass::mlirformat::FloatKind::F16, f64::from(*x)).unwrap().bits as u16).to_le_bytes()).collect::<Vec<u8>>();
+    let f16 = |v: &[f32]| v.iter().flat_map(|x| (mlirformat::ApFloat::from_f64(mlirformat::FloatKind::F16, f64::from(*x)).unwrap().bits as u16).to_le_bytes()).collect::<Vec<u8>>();
     let buf = |elem: Type<'static>, shape: Vec<i64>, data: Vec<u8>| Buf { elem, shape, data };
     let mut bufs = vec![
-        buf(Type::Float(mlirpass::mlirformat::FloatKind::F16), vec![m, k], f16(&a)),
-        buf(Type::Float(mlirpass::mlirformat::FloatKind::F16), vec![k, n], f16(&b)),
-        buf(Type::Float(mlirpass::mlirformat::FloatKind::F32), vec![m, n], c.iter().flat_map(|x| x.to_le_bytes()).collect()),
+        buf(Type::Float(mlirformat::FloatKind::F16), vec![m, k], f16(&a)),
+        buf(Type::Float(mlirformat::FloatKind::F16), vec![k, n], f16(&b)),
+        buf(Type::Float(mlirformat::FloatKind::F32), vec![m, n], c.iter().flat_map(|x| x.to_le_bytes()).collect()),
     ];
     let dir = target.join("cooperative_matrix");
     fs::create_dir_all(&dir).unwrap();

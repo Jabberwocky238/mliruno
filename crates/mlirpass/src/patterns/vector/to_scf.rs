@@ -6,7 +6,8 @@ use mlirformat::{Attribute, Dim, ShapedKind, Shaped, Type};
 use crate::Build;
 use crate::patterns::{VectorBuild, elem, vshape};
 use crate::MemrefOfr as Ofr;
-use crate::{AffineExpr, AffineMap, Body, MemrefLayout, OpData, OpId, Pattern, PatternSet, Rewriter, Trait, ValueId};
+use crate::{Body, MemrefLayout, OpData, OpId, Pattern, PatternSet, Rewriter, ValueId};
+use mlirformat::{AffineExpr, AffineMap, Trait};
 
 const LABEL: &str = "__vector_to_scf_lowering__";
 

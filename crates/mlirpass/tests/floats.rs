@@ -3,8 +3,8 @@ mod common;
 use std::collections::BTreeSet;
 
 use common::Fixtures;
-use mlirpass::ApFloat;
-use mlirpass::mlirformat::FloatKind;
+use mlirformat::ApFloat;
+use mlirformat::FloatKind;
 
 #[test]
 fn floats_print_as_mlir_opt() {

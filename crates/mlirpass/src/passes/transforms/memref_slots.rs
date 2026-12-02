@@ -4,7 +4,8 @@ use mlirformat::{Attribute, Shaped, ShapedKind, Type};
 
 use crate::MemrefSlots;
 use super::memslot::{Deletion, Destructurable, DestructurableMemorySlot, MemorySlot, Promotable, Slots};
-use crate::{Body, Const, OpData, OpId, Rewriter, Use, ValueId};
+use crate::{Body, OpData, OpId, Rewriter, Use, ValueId};
+use mlirformat::Const;
 
 struct Access<'o> {
     memref: ValueId,

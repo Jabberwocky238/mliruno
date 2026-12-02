@@ -5,7 +5,8 @@ use crate::patterns;
 
 use crate::patterns::Named;
 use crate::MemrefOfr as Ofr;
-use crate::{Body, ConversionRewriter as Cr, OpData, OpId, Trait, ValueId};
+use crate::{Body, ConversionRewriter as Cr, OpData, OpId, ValueId};
+use mlirformat::Trait;
 
 pub struct TensorToLinalg;
 

@@ -6,7 +6,8 @@ use alloc::vec::Vec;
 use mlirformat::spirv_types::SpirvType;
 use mlirformat::{Attribute, Error, Op, Type};
 
-use crate::{Body, GlslGlobal, GlslShader, GlslStage, Heads, OpId, Quiet, Rewriter, Storage, Symbol, pass};
+use crate::{Body, Heads, OpId, Quiet, Rewriter, Symbol, pass};
+use mlirformat::glsl::{GlslGlobal, GlslShader, GlslStage, Storage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Slot {

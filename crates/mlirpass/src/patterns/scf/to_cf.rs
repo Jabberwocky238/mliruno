@@ -223,8 +223,8 @@ impl ScfToCf {
         let mut data = OpData::build("cf.switch").operands(&[v]).successors(&all).segments(&[1, 0, 0]).with("case_operand_segments", Attribute::DenseArray { ty: Type::int(32), values: vec!["0".into(); succs.len()].into() });
         if !cases.is_empty() {
             let ty = Type::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { kind: mlirformat::ShapedKind::Vector, shape: Some(vec![mlirformat::Dim::Static(cases.len() as i64)]), elem: Type::int(64).into(), extras: Vec::new() }));
-            let values = cases.iter().map(|c| crate::Scalar::Int(crate::ApInt::new(64, i128::from(*c as i64)))).collect();
-            data.set("case_values", crate::Const { ty, values, elements: true }.into());
+            let values = cases.iter().map(|c| mlirformat::Scalar::Int(mlirformat::ApInt::new(64, i128::from(*c as i64)))).collect();
+            data.set("case_values", mlirformat::Const { ty, values, elements: true }.into());
         }
         cr.rw.create(data, &[]);
         cr.replace_values(op, &results);

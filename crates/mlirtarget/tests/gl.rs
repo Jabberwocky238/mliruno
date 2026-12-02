@@ -2,8 +2,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use mlirpass::mlirformat::MlirOpt;
-use mlirpass::{Body, Ctx, Emit, GlslDialect, GlslStage, Interfaces, PassManager};
+use mlirformat::MlirOpt;
+use mlirpass::{Body, Ctx, Emit, Interfaces, PassManager};
+use mlirformat::glsl::{GlslDialect, GlslStage};
 use mlirpass::SpirvBinary;
 use mlirtarget::GlslReader;
 
@@ -49,11 +50,11 @@ impl Lowered {
         let mut found = Vec::new();
         body.walk(body.root, &mut |o| found.push(o));
         let Some(pairs) = found.into_iter().find_map(|o| body[o].get("offsets").filter(|_| body[o].get("sym_name").is_some_and(|n| n.to_string().contains(Lowered::BLOCK)))) else { return Ok(Vec::new()) };
-        let mlirpass::mlirformat::Attribute::Array(pairs) = pairs else { return Err(format!("offsets: {pairs}")) };
+        let mlirformat::Attribute::Array(pairs) = pairs else { return Err(format!("offsets: {pairs}")) };
         pairs
             .iter()
             .map(|p| match p {
-                mlirpass::mlirformat::Attribute::Array(lo) if lo.len() == 2 => Ok((lo[0].int().map_err(|e| e.to_string())?, lo[1].int().map_err(|e| e.to_string())?)),
+                mlirformat::Attribute::Array(lo) if lo.len() == 2 => Ok((lo[0].int().map_err(|e| e.to_string())?, lo[1].int().map_err(|e| e.to_string())?)),
                 p => Err(format!("offsets: {p}")),
             })
             .collect()

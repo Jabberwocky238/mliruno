@@ -4,7 +4,8 @@ use alloc::vec::Vec;
 use mlirformat::{arith, Attribute, Dim, Type};
 
 use crate::MemrefOfr as Ofr;
-use crate::{AffineMap, ConversionRewriter, OpData, OpId, ValueId};
+use crate::{ConversionRewriter, OpData, OpId, ValueId};
+use mlirformat::AffineMap;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -52,8 +53,8 @@ pub fn i64_elements<'a>(v: &[i64], vector: bool) -> Attribute<'a> {
     use mlirformat::{Shaped, ShapedKind};
     let kind = if vector { ShapedKind::Vector } else { ShapedKind::Tensor };
     let ty = Type::Shaped(alloc::boxed::Box::new(Shaped { kind, shape: Some(vec![Dim::Static(v.len() as i64)]), elem: Type::int(64).into(), extras: Vec::new() }));
-    let values = v.iter().map(|x| crate::Scalar::Int(crate::ApInt::new(64, i128::from(*x)))).collect();
-    crate::Const { ty, values, elements: true }.into()
+    let values = v.iter().map(|x| mlirformat::Scalar::Int(mlirformat::ApInt::new(64, i128::from(*x)))).collect();
+    mlirformat::Const { ty, values, elements: true }.into()
 }
 
 impl<'a> Cr<'_, 'a, '_> {

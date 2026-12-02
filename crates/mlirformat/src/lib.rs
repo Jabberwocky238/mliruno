@@ -60,9 +60,6 @@ pub use bytecode::{Bytecode, Prop, PropKind};
 pub use ir::{BlockId, BlockNode, Ir, OpId, OpNode, RegionId, RegionNode, ValueId, ValueNode};
 pub use mliropt::*;
 
-pub use moremath::{Execute, Executor, ThreadSingle};
-#[cfg(feature = "std")]
-pub use moremath::ThreadMulti;
 pub use traits::{Effect, EffectKind, EffectOn, Effects, OpInfo, OpInfos, Trait};
 pub use values::*;
 pub use verifier::{Invalid, Verifier, Verify};

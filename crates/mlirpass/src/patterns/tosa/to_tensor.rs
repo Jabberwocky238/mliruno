@@ -5,7 +5,8 @@ use crate::patterns;
 use mlirformat::{arith, Attribute, Dim, Shaped, ShapedKind, Signedness, Type};
 
 use crate::MemrefOfr as Ofr;
-use crate::{Const, ConversionRewriter, OpData, OpId, Rewriter, TypeConverter, ValueId};
+use crate::{ConversionRewriter, OpData, OpId, Rewriter, TypeConverter, ValueId};
+use mlirformat::Const;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 

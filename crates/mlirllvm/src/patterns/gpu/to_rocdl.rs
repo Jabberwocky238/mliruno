@@ -113,7 +113,7 @@ impl GpuToRocdl {
         let b = &*cr.rw.body;
         let Some(count) = b.int_constant(b[op].operands[0]) else { return false };
         let mut func = b.parent_op(op);
-        while let Some(f) = func.filter(|f| !b.has(*f, crate::Trait::FunctionOpInterface)) {
+        while let Some(f) = func.filter(|f| !b.has(*f, mlirformat::Trait::FunctionOpInterface)) {
             func = b.parent_op(f);
         }
         let Some(table) = func.and_then(|f| b.parent_op(f)).filter(|t| b.is_symbol_table(*t)) else { return false };

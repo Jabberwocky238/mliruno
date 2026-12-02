@@ -3,7 +3,7 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::Fixtures;
-use mlirpass::mlirformat::MlirOpt;
+use mlirformat::MlirOpt;
 use mlirpass::{Body, Ctx, Interfaces, Invocation};
 
 const FLOOR: usize = 7616;

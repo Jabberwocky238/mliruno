@@ -4,7 +4,8 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 use mlirformat::{Type, Attribute};
-use crate::{Mapping, Body, BlockId, OpData, OpId, RegionId, TypedOp, ValueId, Fold, Folded, Trait};
+use crate::{Mapping, Body, BlockId, OpData, OpId, RegionId, TypedOp, ValueId, Fold, Folded};
+use mlirformat::Trait;
 
 pub trait Listener<'a> {
     fn inserted(&mut self, _body: &Body<'a>, _op: OpId) {}
@@ -159,7 +160,7 @@ impl<'r, 'a, L: Listener<'a> + ?Sized> Rewriter<'r, 'a, L> {
             Some(b) => self.body.insert_before(op, b),
             None => self.body.insert(op, ip.block, None),
         }
-        let constant = self.body.has(op, crate::Trait::ConstantLike);
+        let constant = self.body.has(op, mlirformat::Trait::ConstantLike);
         if !constant && let crate::Fold::Results(folded) = self.body.fold(op) {
             let name = alloc::string::String::from(&*self.body[op].name);
             let mut out = Vec::new();

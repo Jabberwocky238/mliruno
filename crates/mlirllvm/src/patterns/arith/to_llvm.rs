@@ -6,7 +6,8 @@ use mlirformat::arith::CmpIPredicate;
 use mlirformat::{arith, Attribute, NamedAttr, Type};
 
 use crate::llvm_fastmath;
-use crate::{ApInt, Const, ConversionRewriter, OpData, OpId, Scalar, ValueId};
+use crate::{ConversionRewriter, OpData, OpId, ValueId};
+use mlirformat::{ApInt, Const, Scalar};
 use mlirformat::llvm_types::LlvmType;
 use crate::prelude::*;
 

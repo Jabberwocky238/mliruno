@@ -4,7 +4,8 @@ use core::ops::Range;
 
 use mlirformat::Attribute;
 
-use crate::{BlockId, Body, EffectInstance, EffectKind, Resource, BranchLayout, DialectInliner, InsertPoint, OpData, OpId, OpInterfaces, Operand, Point, Succ, ValueId};
+use crate::{BlockId, Body, EffectInstance, Resource, BranchLayout, DialectInliner, InsertPoint, OpData, OpId, OpInterfaces, Operand, Point, Succ, ValueId};
+use mlirformat::EffectKind;
 
 pub struct TestDialect;
 

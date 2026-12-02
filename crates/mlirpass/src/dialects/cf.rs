@@ -3,7 +3,8 @@ use alloc::vec::Vec;
 
 use mlirformat::Attribute;
 
-use crate::{BlockId, Body, BranchLayout, Const, DialectInliner, EffectInstance, EffectKind, InlineAll, OpId, OpInterfaces};
+use crate::{BlockId, Body, BranchLayout, DialectInliner, EffectInstance, InlineAll, OpId, OpInterfaces};
+use mlirformat::{Const, EffectKind};
 
 pub struct CfDialect;
 

@@ -591,7 +591,7 @@ impl<'a> LlvmValues<'a> for ConversionRewriter<'_, 'a, '_> {
         let n = data.len();
         let arr = LlvmType::array(n as u64, Type::int(8));
         let tensor = Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::Tensor, shape: Some(vec![Dim::Static(n as i64)]), elem: Type::int(8).into(), extras: Vec::new() }));
-        let value = crate::Const { ty: tensor, values: data.iter().map(|b| crate::Scalar::Int(crate::ApInt::new(8, *b as i8 as i128))).collect(), elements: true };
+        let value = mlirformat::Const { ty: tensor, values: data.iter().map(|b| mlirformat::Scalar::Int(mlirformat::ApInt::new(8, *b as i8 as i128))).collect(), elements: true };
         let name = self.unique_symbol(module, symbol, counter);
         let saved = self.rw.ip;
         let block = self.rw.body.top_block(module);

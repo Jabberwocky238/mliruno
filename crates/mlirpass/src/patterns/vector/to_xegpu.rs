@@ -5,7 +5,8 @@ use alloc::vec::Vec;
 
 use mlirformat::{Attribute, Dim, Shaped, ShapedKind, Type};
 
-use crate::{AffineExpr, AffineMap, Chip, MemrefLayout, MemrefOfr as Ofr, OpData, OpId, Rewriter, ValueId};
+use crate::{Chip, MemrefLayout, MemrefOfr as Ofr, OpData, OpId, Rewriter, ValueId};
+use mlirformat::{AffineExpr, AffineMap};
 
 type Rw<'r, 'a> = Rewriter<'r, 'a>;
 
@@ -544,11 +545,11 @@ impl VectorToXegpu {
 impl VectorToXegpu {
     fn zero_constant(rw: &Rw<'_, '_>, v: ValueId) -> bool {
         let Some(d) = rw.body.def_named(v, "arith.constant") else { return false };
-        let Some(c) = rw.body[d].get("value").and_then(|a| crate::Const::try_from(a).ok()) else { return false };
+        let Some(c) = rw.body[d].get("value").and_then(|a| mlirformat::Const::try_from(a).ok()) else { return false };
         !c.elements
             && match c.values.first() {
-                Some(crate::Scalar::Int(i)) => i.is_zero(),
-                Some(crate::Scalar::Float(f)) => f.is_zero(),
+                Some(mlirformat::Scalar::Int(i)) => i.is_zero(),
+                Some(mlirformat::Scalar::Float(f)) => f.is_zero(),
                 _ => false,
             }
     }

@@ -2,7 +2,7 @@ mod common;
 
 use common::Fixtures;
 use mlirpass::{Body, Ctx, Interfaces};
-use mlirpass::mlirformat::{Attribute, Item, MlirOpt};
+use mlirformat::{Attribute, Item, MlirOpt};
 
 fn is_alias(i: &Item<'_>) -> bool {
     matches!(i, Item::AttrAlias { .. } | Item::TypeAlias { .. })

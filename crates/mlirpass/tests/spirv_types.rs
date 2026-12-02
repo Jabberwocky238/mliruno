@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 use std::fs;
 
 use common::Fixtures;
-use mlirpass::mlirformat::spirv_types::SpirvType;
-use mlirpass::mlirformat::{MlirOpt, Parser, Type};
+use mlirformat::spirv_types::SpirvType;
+use mlirformat::{MlirOpt, Parser, Type};
 
 #[test]
 fn spirv_types_print_as_mlir_opt() {

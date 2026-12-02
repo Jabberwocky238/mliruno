@@ -201,12 +201,12 @@ impl MemrefCanon {
         let mut work: Vec<OpId> = children(op);
         let mut potential = false;
         while let Some(o) = work.pop() {
-            let itself = !b.has(o, crate::Trait::HasRecursiveMemoryEffects) && (!b.has(o, crate::Trait::MemoryEffectOpInterface) || b[o].name == "memref.alloca");
+            let itself = !b.has(o, mlirformat::Trait::HasRecursiveMemoryEffects) && (!b.has(o, mlirformat::Trait::MemoryEffectOpInterface) || b[o].name == "memref.alloca");
             if itself {
                 potential = true;
                 break;
             }
-            if !b.has(o, crate::Trait::AutomaticAllocationScope) {
+            if !b.has(o, mlirformat::Trait::AutomaticAllocationScope) {
                 work.extend(children(o));
             }
         }
@@ -215,7 +215,7 @@ impl MemrefCanon {
             let block = b[op].parent.expect("placed");
             let ops = &b.block_ops(block);
             let last = ops.len() >= 2 && ops[ops.len() - 2] == op;
-            if !b.has(parent, crate::Trait::AutomaticAllocationScope) || !last {
+            if !b.has(parent, mlirformat::Trait::AutomaticAllocationScope) || !last {
                 return false;
             }
         }
@@ -232,12 +232,12 @@ impl MemrefCanon {
     #[rewrite("memref.alloca_scope")]
     fn alloca_scope_hoister(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let auto = |o: OpId| b.has(o, crate::Trait::AutomaticAllocationScope);
+        let auto = |o: OpId| b.has(o, mlirformat::Trait::AutomaticAllocationScope);
         let last = |o: OpId| {
             let Some(block) = b[o].parent else { return false };
             let ops = b.block_ops(block);
             let one = b[block].parent.is_some_and(|r| b[r].blocks.len() == 1);
-            one && ops.len() >= 2 && ops[ops.len() - 2] == o && ops.last().is_some_and(|t| b.might_have(*t, crate::Trait::IsTerminator))
+            one && ops.len() >= 2 && ops[ops.len() - 2] == o && ops.last().is_some_and(|t| b.might_have(*t, mlirformat::Trait::IsTerminator))
         };
         let mut up = op;
         let has_scope = loop {

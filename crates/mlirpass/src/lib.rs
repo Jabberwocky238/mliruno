@@ -59,5 +59,3 @@ pub mod prelude {
     #[cfg(feature = "target.spirv")]
     pub use crate::SpirvBuild;
 }
-pub use mlirformat;
-pub use mlirformat::{AffineBin, AffineExpr, AffineMap, ApFloat, ApInt, Const, IntegerSet, Scalar};

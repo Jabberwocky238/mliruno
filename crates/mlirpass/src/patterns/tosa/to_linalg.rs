@@ -8,7 +8,8 @@ use mlirformat::{Attribute, Dim, FloatKind, Signedness, Type};
 use crate::patterns::Named;
 use crate::TosaToTensor;
 use crate::MemrefOfr as Ofr;
-use crate::{AffineExpr, AffineMap, ApFloat, Body, Const, ConversionRewriter, OpData, OpId, Scalar, ValueId};
+use crate::{Body, ConversionRewriter, OpData, OpId, ValueId};
+use mlirformat::{AffineExpr, AffineMap, ApFloat, Const, Scalar};
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -771,7 +772,7 @@ impl TosaToLinalg {
         let g = cr.generic(core::slice::from_ref(&gt), &[input], &[empty], &[read, AffineMap::identity(gshape.len() as u32)], &vec![true; gshape.len()], &mut |_, a| vec![a[0]]);
         let gr = cr.rw.body[g].results[0];
         let rdims: Vec<i64> = rt.dims().unwrap_or_default().iter().map(|d| if *d == Dim::DYNAMIC { -1 } else { *d }).collect();
-        let values = rdims.iter().map(|x| Scalar::Int(crate::ApInt::new(64, i128::from(*x)))).collect();
+        let values = rdims.iter().map(|x| Scalar::Int(mlirformat::ApInt::new(64, i128::from(*x)))).collect();
         let attr = Const { ty: Type::tensor(&[rdims.len() as i64], Type::Index), values, elements: true };
         let sv = cr.build(OpData::build("tosa.const_shape").with("values", attr.into()), Self::shape_type(rdims.len()));
         cr.replace_new(op, OpData::build("tosa.reshape").operands(&[gr, sv]), &[rt]);
@@ -965,7 +966,7 @@ impl TosaToLinalg {
                 } else {
                     let ty = Type::tensor(&[vals.len() as i64], et.clone());
                     let w = if shift { 8 } else { 32 };
-                    let values = vals.iter().map(|x| Scalar::Int(crate::ApInt::new(w, if shift { i128::from(*x as i8) } else { i128::from(*x) }))).collect();
+                    let values = vals.iter().map(|x| Scalar::Int(mlirformat::ApInt::new(w, if shift { i128::from(*x as i8) } else { i128::from(*x) }))).collect();
                     let attr: Attribute = Const { ty: ty.clone(), values, elements: true }.into();
                     inputs.push(cr.constant(attr, ty));
                     maps.push(last.clone());

@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 mlirpass = { path = ".." }
+mlirformat = { path = "../../mlirformat" }
 
 [profile.release]
 debug = "line-tables-only"

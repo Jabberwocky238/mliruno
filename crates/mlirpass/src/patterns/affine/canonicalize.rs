@@ -5,7 +5,8 @@ use alloc::vec::Vec;
 
 use mlirformat::{arith, Attribute, Type};
 
-use crate::{AffineExpr, AffineMap, Body, Def, Fold, Folded, IntegerSet, OpData, OpId, RegionId, Trait, ValueId};
+use crate::{Body, Def, Fold, Folded, OpData, OpId, RegionId, ValueId};
+use mlirformat::{AffineExpr, AffineMap, IntegerSet, Trait};
 
 pub trait MapOrSet: Clone {
     fn dims(&self) -> u32;
@@ -530,7 +531,7 @@ impl<'a> Body<'a> {
     }
 
     fn simplify_expr_with(&self, expr: &AffineExpr, nd: u32, ns: u32, ops: &[ValueId]) -> AffineExpr {
-        use crate::AffineBin as B;
+        use mlirformat::AffineBin as B;
         let AffineExpr::Bin(k, l, r) = expr else { return expr.clone() };
         let e = AffineExpr::binary(*k, self.simplify_expr_with(l, nd, ns, ops), self.simplify_expr_with(r, nd, ns, ops));
         let AffineExpr::Bin(k @ (B::FloorDiv | B::CeilDiv | B::Mod), l, r) = &e else { return e };
@@ -648,7 +649,7 @@ impl<'a> Body<'a> {
 }
 
 fn shorten_add_chains(e: &AffineExpr, expected: &[AffineExpr], new: &AffineExpr, repl: &mut Vec<(AffineExpr, AffineExpr)>) {
-    use crate::AffineBin as B;
+    use mlirformat::AffineBin as B;
     let AffineExpr::Bin(k, l, r) = e else { return };
     if *k != B::Add {
         shorten_add_chains(l, expected, new, repl);
@@ -880,13 +881,13 @@ fn fold_load<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
     let Some(c) = b.constant_global(b[op].operands[0]) else { return Fold::Failed };
     let elem = c.ty.element_type().clone();
     if c.is_splat() {
-        return Folded::Attr(crate::Const::scalar(c.values[0], elem).into()).into();
+        return Folded::Attr(mlirformat::Const::scalar(c.values[0], elem).into()).into();
     }
     let Some(map) = b.affine_map(op, "map") else { return Fold::Failed };
     let Some(indices) = map.results.iter().map(AffineExpr::as_const).collect::<Option<Vec<i64>>>() else { return Fold::Failed };
     let Some(shape) = c.ty.shape().map(|s| s.iter().map(|d| if let mlirformat::Dim::Static(n) = d { *n } else { 1 }).collect::<Vec<i64>>()) else { return Fold::Failed };
     let at = indices.iter().zip(&shape).fold(0i64, |acc, (i, d)| acc * d + i);
-    Folded::Attr(crate::Const::scalar(c.at(at as usize), elem).into()).into()
+    Folded::Attr(mlirformat::Const::scalar(c.at(at as usize), elem).into()).into()
 }
 
 fn fold_parallel<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
@@ -1183,7 +1184,7 @@ impl<'a> crate::Rewriter<'_, 'a> {
     fn zero_of(&mut self, ty: &Type<'a>) -> ValueId {
         let value = match ty {
             Type::Index => Attribute::index(0),
-            t => crate::Const::splat(crate::Scalar::Int(crate::ApInt::zero(64)), t.clone()).into(),
+            t => mlirformat::Const::splat(mlirformat::Scalar::Int(mlirformat::ApInt::zero(64)), t.clone()).into(),
         };
         let o = self.emit(&arith::Constant::new(value, ty.clone()));
         self.body[o].results[0]

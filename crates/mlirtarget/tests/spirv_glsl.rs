@@ -5,7 +5,7 @@ use std::fs;
 use std::process::Command;
 
 use common::Fixtures;
-use mlirpass::mlirformat::MlirOpt;
+use mlirformat::MlirOpt;
 use mlirpass::{Body, Ctx, Emit, Interfaces};
 use mlirtarget::{SpirvGlsl};
 

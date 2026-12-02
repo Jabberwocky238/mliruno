@@ -3,7 +3,8 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use mlirformat::{Attribute, Error};
-use crate::{Body, Mapping, OpData, OpId, Trait};
+use crate::{Body, Mapping, OpData, OpId};
+use mlirformat::Trait;
 
 #[crate::pass("gpu-kernel-outlining", on = "builtin.module")]
 pub struct GpuKernelOutlining {

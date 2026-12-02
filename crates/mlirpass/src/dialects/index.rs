@@ -9,7 +9,7 @@ impl OpInterfaces for IndexDialect {
 
     fn asm_result_names(&self, b: &crate::Body<'_>, op: crate::OpId) -> alloc::vec::Vec<(crate::ValueId, alloc::borrow::Cow<'static, str>)> {
         match &*b[op].name {
-            "index.constant" => match b[op].get("value").and_then(|a| crate::Const::try_from(a).ok()).and_then(|c| c.as_int()) {
+            "index.constant" => match b[op].get("value").and_then(|a| mlirformat::Const::try_from(a).ok()).and_then(|c| c.as_int()) {
                 Some(i) => b.result_named(op, alloc::format!("idx{}", i.signed())),
                 None => alloc::vec::Vec::new(),
             },

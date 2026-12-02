@@ -659,7 +659,7 @@ impl PartialEq for Outside<'_> {
 }
 
 impl<'a> Body<'a> {
-    pub fn resource_const(&self, attr: &Attribute<'a>) -> Option<crate::Const<'a>> {
+    pub fn resource_const(&self, attr: &Attribute<'a>) -> Option<mlirformat::Const<'a>> {
         let Attribute::Builtin { name, body, ty: Some(ty) } = attr else { return None };
         if name != "dense_resource" {
             return None;
@@ -691,7 +691,7 @@ impl<'a> Body<'a> {
             })
         };
         let values = data.chunks(size).map(scalar).collect::<Option<Vec<_>>>()?;
-        Some(crate::Const { ty: ty.clone(), values, elements: true })
+        Some(mlirformat::Const { ty: ty.clone(), values, elements: true })
     }
 }
 
@@ -1246,12 +1246,12 @@ impl Body<'_> {
         folded
     }
 
-    pub fn const_int(&self, v: ValueId) -> Option<crate::ApInt> {
-        crate::Const::try_from(&self.constant_of(v)?).ok().filter(|c| !c.elements)?.as_int()
+    pub fn const_int(&self, v: ValueId) -> Option<mlirformat::ApInt> {
+        mlirformat::Const::try_from(&self.constant_of(v)?).ok().filter(|c| !c.elements)?.as_int()
     }
 
-    pub fn splat_int(&self, v: ValueId) -> Option<crate::ApInt> {
-        crate::Const::try_from(&self.constant_of(v)?).ok()?.as_int()
+    pub fn splat_int(&self, v: ValueId) -> Option<mlirformat::ApInt> {
+        mlirformat::Const::try_from(&self.constant_of(v)?).ok()?.as_int()
     }
 
     pub fn const_index(&self, v: ValueId) -> Option<i64> {
@@ -1424,10 +1424,10 @@ impl<'a> Body<'a> {
         self.create(data, &types)
     }
 
-    fn segment_sizes(info: &crate::OpInfo, name: &str) -> bool {
+    fn segment_sizes(info: &mlirformat::OpInfo, name: &str) -> bool {
         match name {
-            "operandSegmentSizes" => info.traits.contains(&crate::Trait::AttrSizedOperandSegments),
-            "resultSegmentSizes" => info.traits.contains(&crate::Trait::AttrSizedResultSegments),
+            "operandSegmentSizes" => info.traits.contains(&mlirformat::Trait::AttrSizedOperandSegments),
+            "resultSegmentSizes" => info.traits.contains(&mlirformat::Trait::AttrSizedResultSegments),
             _ => false,
         }
     }
@@ -2216,7 +2216,7 @@ impl<'i, 'a, X: moremath::Executor + Sync> Import<'i, 'a, X> {
         let top = !self.lone && self.body.block_owner(block) == Some(self.body.root);
         for op in ops {
             let home = self.body.home;
-            if top && self.body.ctx.opt.op_info(&op.name).is_some_and(|i| i.has(crate::Trait::IsIsolatedFromAbove)) {
+            if top && self.body.ctx.opt.op_info(&op.name).is_some_and(|i| i.has(mlirformat::Trait::IsIsolatedFromAbove)) {
                 self.body.home = self.body.new_seg(Seg::default());
             }
             let p = self.shell(op);

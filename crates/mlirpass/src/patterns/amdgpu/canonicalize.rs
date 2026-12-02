@@ -2,7 +2,8 @@ use alloc::vec::Vec;
 
 use mlirformat::{Attribute, Const, Dim, Type};
 
-use crate::{ApFloat, ApInt, Body, MemrefLayout, OpData, OpId, Scalar, ValueId};
+use crate::{Body, MemrefLayout, OpData, OpId, ValueId};
+use mlirformat::{ApFloat, ApInt, Scalar};
 
 const RAW_BUFFER_OPS: [(&str, usize); 7] = [
     ("amdgpu.raw_buffer_load", 0),

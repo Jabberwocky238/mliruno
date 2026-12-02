@@ -2,7 +2,8 @@ use alloc::vec::Vec;
 
 use mlirformat::{AffineExpr, AffineMap, Dim};
 
-use crate::{Body, EffectInstance, EffectKind, OpId, OpInterfaces};
+use crate::{Body, EffectInstance, OpId, OpInterfaces};
+use mlirformat::EffectKind;
 
 #[path = "linalg_named.gen.rs"]
 mod named;

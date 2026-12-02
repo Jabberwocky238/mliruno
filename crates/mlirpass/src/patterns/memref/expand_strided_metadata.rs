@@ -4,7 +4,8 @@ use alloc::vec::Vec;
 use mlirformat::{Attribute, Dim, Shaped, ShapedKind, Type, arith};
 
 use crate::MemrefOfr as Ofr;
-use crate::{AffineExpr, AffineMap, Body, Def, MemrefLayout, OpData, OpId, PatternSet, Rewriter, ValueId};
+use crate::{Body, Def, MemrefLayout, OpData, OpId, PatternSet, Rewriter, ValueId};
+use mlirformat::{AffineExpr, AffineMap};
 
 fn memref<'t, 'a>(t: &'t Type<'a>) -> Option<&'t Shaped<'a>> {
     match t {
@@ -111,7 +112,7 @@ impl<'a> Rewriter<'_, 'a> {
     fn ofr_of(&self, v: ValueId) -> Ofr {
         let b = &*self.body;
         match b.def_op(v) {
-            Some(d) if b.has(d, crate::Trait::ConstantLike) => b.ofr_int(Ofr::V(v)).map_or(Ofr::V(v), Ofr::C),
+            Some(d) if b.has(d, mlirformat::Trait::ConstantLike) => b.ofr_int(Ofr::V(v)).map_or(Ofr::V(v), Ofr::C),
             _ => Ofr::V(v),
         }
     }

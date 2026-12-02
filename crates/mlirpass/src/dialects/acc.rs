@@ -1,6 +1,7 @@
 use alloc::vec::Vec;
 
-use crate::{Body, EffectInstance, EffectKind, OpId, OpInterfaces, Resource};
+use crate::{Body, EffectInstance, OpId, OpInterfaces, Resource};
+use mlirformat::EffectKind;
 
 pub struct AccDialect;
 

@@ -1,7 +1,7 @@
 mod common;
 
 use common::Fixtures;
-use mlirpass::mlirformat::{Item, MlirOpt};
+use mlirformat::{Item, MlirOpt};
 use mlirpass::{Body, Ctx, Interfaces};
 
 #[test]

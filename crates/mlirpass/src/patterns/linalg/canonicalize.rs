@@ -6,7 +6,8 @@ use mlirformat::{arith, linalg, Attribute, Dim, NamedAttr, Shaped, ShapedKind, S
 
 use crate::MemrefOfr as Ofr;
 use crate::patterns::RegionLocs;
-use crate::{AffineExpr, AffineMap, Body, OpDsl, Const, Def, Fold, Folded, Mapping, OpData, OpId, Rewriter, Trait, TypedOp, ValueId};
+use crate::{Body, OpDsl, Def, Fold, Folded, Mapping, OpData, OpId, Rewriter, TypedOp, ValueId};
+use mlirformat::{AffineExpr, AffineMap, Const, Trait};
 
 struct Lg;
 

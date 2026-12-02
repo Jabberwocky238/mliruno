@@ -6,7 +6,8 @@ use mlirformat::{Attribute, Dim, ShapedKind, Type};
 use mlirformat::emitc_types::EmitcType;
 
 use crate::Emitc;
-use crate::{Body, Const, ConversionRewriter, OpData, OpId, ValueId, Visibility};
+use crate::{Body, ConversionRewriter, OpData, OpId, ValueId, Visibility};
+use mlirformat::Const;
 use crate::prelude::*;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;

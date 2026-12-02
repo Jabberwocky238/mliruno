@@ -62,7 +62,7 @@ impl<'a> LlvmLibcalls<'a> for Cr<'_, 'a, '_> {
         let b = &*self.rw.body;
         let mut at = b.parent_op(op);
         while let Some(o) = at {
-            if b.has(o, crate::Trait::FunctionOpInterface) {
+            if b.has(o, mlirformat::Trait::FunctionOpInterface) {
                 return Some(o);
             }
             at = b.parent_op(o);

@@ -7,7 +7,8 @@ use alloc::vec::Vec;
 use mlirformat::spirv_types::{SpirvDecoration, SpirvMember, SpirvType};
 use mlirformat::{Attribute, Dim, Error, Op, Type};
 
-use crate::{A, Body, GlslGlobal, GlslLoad, GlslShader, Heads, OpData, OpId, Quiet, Rewriter, Run, Storage, Symbol, pass};
+use crate::{A, Body, Heads, OpData, OpId, Quiet, Rewriter, Run, Symbol, pass};
+use mlirformat::glsl::{GlslGlobal, GlslLoad, GlslShader, Storage};
 
 #[pass("glsl-default-block", on = "builtin.module")]
 pub struct GlslDefaultBlock {

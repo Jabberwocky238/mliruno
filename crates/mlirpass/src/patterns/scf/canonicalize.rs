@@ -4,7 +4,8 @@ use alloc::vec::Vec;
 
 use mlirformat::{arith, Attribute, Type};
 
-use crate::{ApInt, Body, BlockId, Const, Fold, Mapping, MemrefOfr as Ofr, OpData, OpId, Point, RegionId, Rewriter, Succ, ValueId};
+use crate::{Body, BlockId, Fold, Mapping, MemrefOfr as Ofr, OpData, OpId, Point, RegionId, Rewriter, Succ, ValueId};
+use mlirformat::{ApInt, Const};
 
 impl<'a> Body<'a> {
     pub fn region_terminator(&self, op: OpId, r: usize) -> Option<OpId> {
@@ -51,7 +52,7 @@ impl ScfCanon {
             return false;
         }
         let Some(parent) = b.parent_op(op) else { return false };
-        if !(b.has(parent, crate::Trait::FunctionOpInterface) || b[parent].name == "scf.execute_region") {
+        if !(b.has(parent, mlirformat::Trait::FunctionOpInterface) || b[parent].name == "scf.execute_region") {
             return false;
         }
         let prev = b[op].parent.expect("placed");
@@ -1014,7 +1015,7 @@ impl crate::Pattern for InlineRegionBranch {
         if b[op].name == "scf.execute_region" && b[op].get("no_inline").is_some() {
             return false;
         }
-        if !b.has(op, crate::Trait::HasRecursiveMemoryEffects) {
+        if !b.has(op, mlirformat::Trait::HasRecursiveMemoryEffects) {
             return false;
         }
         let Some(path) = Self::path(b, op) else { return false };

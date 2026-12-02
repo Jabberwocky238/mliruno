@@ -12,7 +12,8 @@ use alloc::vec::Vec;
 
 use mlirformat::{Attribute, Error, Shaped, ShapedKind, StridedLayout, Type};
 
-use crate::{Body, Def, MemrefOfr as Ofr, OpData, OpId, Operand, Rewriter, Trait, ValueId};
+use crate::{Body, Def, MemrefOfr as Ofr, OpData, OpId, Operand, Rewriter, ValueId};
+use mlirformat::Trait;
 
 pub(crate) use driver::{buffer_type_in, fold_to_buffer_to_tensor};
 pub use driver::{bufferize_block_signature, buffer_of, buffer_type, cast_or_realloc, one_shot_bufferize, one_shot_module_bufferize, replace_with_buffers};
@@ -181,7 +182,7 @@ impl BufferizationOptions {
             Attribute::Int { lit, ty: Some(t) } if t == Type::int(64) => Attribute::Int { lit, ty: None },
             s => s,
         });
-        let layout = layout.filter(|l| !crate::AffineMap::try_from(l).is_ok_and(|m| m.syms == 0 && m.is_identity()));
+        let layout = layout.filter(|l| !mlirformat::AffineMap::try_from(l).is_ok_and(|m| m.syms == 0 && m.is_identity()));
         let extras = layout.into_iter().chain(space).collect();
         Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: tensor.shape.clone(), elem: tensor.elem.clone(), extras }))
     }

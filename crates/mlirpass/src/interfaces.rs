@@ -5,7 +5,7 @@ use core::ops::Range;
 use mlirformat::{Attribute, Type, ShapedKind, Str};
 use crate::{BlockId, Body, InsertPoint, OpId, RegionId, ValueId, BranchLayout as Layout};
 
-pub use mlirformat::{Effect, EffectKind, EffectOn, Effects, OpInfo, Trait};
+use mlirformat::{EffectKind, EffectOn, Effects, Trait};
 
 pub const CONDITIONAL_GROUPS: [usize; 2] = [1, 2];
 

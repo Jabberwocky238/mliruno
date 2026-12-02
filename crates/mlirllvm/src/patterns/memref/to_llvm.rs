@@ -652,8 +652,8 @@ impl MemrefToLlvm {
             data.set("alignment", Attribute::i64(a));
         }
         if let Some(v) = init.filter(|_| !uninitialized) {
-            let v = match crate::Const::try_from(&v).ok().and_then(|c| c.splat_value()) {
-                Some(x) if Self::rank(&s) == 0 => Attribute::from(crate::Const::scalar(x, (*s.elem).clone())),
+            let v = match mlirformat::Const::try_from(&v).ok().and_then(|c| c.splat_value()) {
+                Some(x) if Self::rank(&s) == 0 => Attribute::from(mlirformat::Const::scalar(x, (*s.elem).clone())),
                 _ => v,
             };
             data.set("value", v);

@@ -3,7 +3,8 @@ use alloc::vec::Vec;
 
 use mlirformat::{arith, Attribute, Dim, ShapedKind, Type};
 
-use crate::{ApInt, Body, Build, Const, MemrefLayout, OpData, OpId, PatternSet, Rewriter, Scalar, ValueId};
+use crate::{Body, Build, MemrefLayout, OpData, OpId, PatternSet, Rewriter, ValueId};
+use mlirformat::{ApInt, Const, Scalar};
 
 pub fn vshape(t: &Type<'_>) -> Option<(Vec<i64>, Vec<bool>)> {
     match t {
@@ -21,7 +22,7 @@ pub fn elem<'x, 'a>(t: &'x Type<'a>) -> &'x Type<'a> {
 
 pub fn zeros<'a>(ty: &Type<'a>) -> Attribute<'a> {
     let z = match elem(ty) {
-        Type::Float(k) => Scalar::Float(crate::ApFloat::from_f64(*k, 0.0).expect("zero")),
+        Type::Float(k) => Scalar::Float(mlirformat::ApFloat::from_f64(*k, 0.0).expect("zero")),
         t => Scalar::Int(ApInt::new(t.bit_width().unwrap_or(64), 0)),
     };
     Const::splat(z, ty.clone()).into()
@@ -90,8 +91,8 @@ impl<'a> Body<'a> {
     pub fn xfer_perm(&self, op: OpId) -> Option<(u32, Vec<Option<u32>>)> {
         let m = self.affine_map(op, "permutation_map")?;
         let r = m.results.iter().map(|e| match e {
-            crate::AffineExpr::Dim(d) => Some(Some(*d)),
-            crate::AffineExpr::Const(0) => Some(None),
+            mlirformat::AffineExpr::Dim(d) => Some(Some(*d)),
+            mlirformat::AffineExpr::Const(0) => Some(None),
             _ => None,
         });
         Some((m.dims, r.collect::<Option<Vec<_>>>()?))

@@ -1,7 +1,8 @@
 use alloc::vec;
 use alloc::collections::{BTreeSet, BTreeMap};
 use alloc::vec::Vec;
-use crate::{Body, BlockId, OpId, RegionId, Trait, ValueId};
+use crate::{Body, BlockId, OpId, RegionId, ValueId};
+use mlirformat::Trait;
 
 struct IdSet<T> {
     segs: Vec<Vec<u64>>,

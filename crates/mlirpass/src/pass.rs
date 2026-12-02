@@ -5,7 +5,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 use mlirformat::{Error, Item};
-use crate::{Body, OpId, OpData, Shift, Trait, ValueId, Ctx};
+use crate::{Body, OpId, OpData, Shift, ValueId, Ctx};
+use mlirformat::Trait;
 
 pub trait PassDecl {
     const NAME: &'static str;

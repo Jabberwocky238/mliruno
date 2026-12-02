@@ -4,7 +4,8 @@ use alloc::vec::Vec;
 use mlirformat::{arith, Attribute, Dim, ShapedKind, Type};
 
 use super::vshape;
-use crate::{ApInt, Body, Const, Def, Fold, Folded, OpData, OpId, Scalar, ValueId};
+use crate::{Body, Def, Fold, Folded, OpData, OpId, ValueId};
+use mlirformat::{ApInt, Const, Scalar};
 
 const POISON: i64 = -1;
 
@@ -775,7 +776,7 @@ impl<'a> Folder<'_, 'a> {
             (Scalar::Float(f), Type::Float(mlirformat::FloatKind::F16), Type::Float(mlirformat::FloatKind::F32)) => {
                 let bits = f.bits as u32 & 0xffff;
                 let packed = (bits << 16) | bits;
-                let Some(v) = crate::ApFloat::from_bits(mlirformat::FloatKind::F32, u64::from(packed)) else { return Fold::Failed };
+                let Some(v) = mlirformat::ApFloat::from_bits(mlirformat::FloatKind::F32, u64::from(packed)) else { return Fold::Failed };
                 Self::attr(Const::splat(Scalar::Float(v), rt).into())
             }
             (Scalar::Int(i), Type::Integer { width: sw, .. }, Type::Integer { width: dw, .. }) if dw > sw && dw % sw == 0 => {

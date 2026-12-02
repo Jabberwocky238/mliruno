@@ -5,7 +5,8 @@ use mlirformat::{arith, Attribute, Dim, Shaped, ShapedKind, Type};
 
 use crate::{ComposeCollapseOfExpand, ComposeExpandOfCollapse, ComposeReassociative, Reassoc, Reshape};
 use crate::MemrefOfr as Ofr;
-use crate::{AffineExpr, AffineMap, Body, Const, Fold, Folded, Mapping, OpData, OpId, Rewriter, Trait, ValueId};
+use crate::{Body, Fold, Folded, Mapping, OpData, OpId, Rewriter, ValueId};
+use mlirformat::{AffineExpr, AffineMap, Const, Trait};
 
 struct Tn;
 

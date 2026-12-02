@@ -2,7 +2,8 @@ use alloc::vec::Vec;
 
 use mlirformat::{Dim, Shaped, Type};
 
-use crate::{Body, Def, EffectKind, Fold, Folded, OpData, OpId, Rewriter, Trait, ValueId};
+use crate::{Body, Def, Fold, Folded, OpData, OpId, Rewriter, ValueId};
+use mlirformat::{EffectKind, Trait};
 
 pub struct BufferizationCanon;
 

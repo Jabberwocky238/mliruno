@@ -1,5 +1,6 @@
 use mlirformat::{MlirOpt, Op};
-use mlirpass::{Body, Builtin, BuiltinVar, Ctx, GlslCall, GlslDialect, GlslGlobal, GlslShader, GlslStage, GlslTexture, Heads, Interfaces, Lod, Storage};
+use mlirpass::{Body, Ctx, Heads, Interfaces};
+use mlirformat::glsl::{Builtin, BuiltinVar, GlslCall, GlslDialect, GlslGlobal, GlslShader, GlslStage, GlslTexture, Lod, Storage};
 
 #[test]
 fn glsl_prints_and_reads_back() {

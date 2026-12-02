@@ -1,7 +1,8 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use mlirformat::Error;
-use crate::{pass, Body, BlockId, DomTree, EffectKind, OpId, RegionId, Trait, ValueId};
+use crate::{pass, Body, BlockId, DomTree, OpId, RegionId, ValueId};
+use mlirformat::{EffectKind, Trait};
 
 #[pass("cse")]
 pub fn cse<'a>(body: &mut Body<'a>, op: OpId) -> Result<(), Error> {

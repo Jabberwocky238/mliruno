@@ -39,7 +39,7 @@ impl Bench {
             }
             t.elapsed()
         });
-        let pool = mlirformat::ThreadMulti::default();
+        let pool = moremath::ThreadMulti::default();
         let parse_in = self.best(|| {
             let t = Instant::now();
             for c in &chunks {
@@ -77,7 +77,7 @@ impl Bench {
             ms(custom),
             ms(generic),
             ms(parse + custom),
-            mlirformat::Executor::threads(&pool),
+            moremath::Executor::threads(&pool),
             ms(parse_in)
         );
         println!(

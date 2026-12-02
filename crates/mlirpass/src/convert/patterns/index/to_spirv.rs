@@ -4,7 +4,8 @@ use mlirformat::{Attribute, Type};
 
 use crate::patterns;
 
-use crate::{ArithSpirvOptions, ArithToSpirv, Const, ConversionRewriter, OpData, OpId, ValueId};
+use crate::{ArithSpirvOptions, ArithToSpirv, ConversionRewriter, OpData, OpId, ValueId};
+use mlirformat::Const;
 use crate::prelude::*;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;

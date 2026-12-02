@@ -1,6 +1,7 @@
 use alloc::vec::Vec;
 
-use crate::{Body, DialectInliner, EffectInstance, EffectKind, InlineAll, OpId, OpInterfaces};
+use crate::{Body, DialectInliner, EffectInstance, InlineAll, OpId, OpInterfaces};
+use mlirformat::EffectKind;
 
 pub struct VectorDialect;
 

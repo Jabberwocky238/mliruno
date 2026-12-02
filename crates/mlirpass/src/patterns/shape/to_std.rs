@@ -169,7 +169,7 @@ impl ShapeToStd {
         if Self::is(&rt, "shape.shape") {
             return false;
         }
-        let Some(c) = cr.rw.body[op].get("shape").and_then(|a| crate::Const::try_from(a).ok()) else { return false };
+        let Some(c) = cr.rw.body[op].get("shape").and_then(|a| mlirformat::Const::try_from(a).ok()) else { return false };
         let n = c.ty.element_count().unwrap_or(0);
         let ext: Vec<ValueId> = (0..n).map(|i| Self::cidx(cr, c.at(i).int().map_or(0, |x| x.unsigned() as i64))).collect();
         let t = Type::tensor(&[n as i64], Type::Index);
@@ -180,7 +180,7 @@ impl ShapeToStd {
 
     #[convert("shape.const_size")]
     fn const_size(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        let Some(v) = cr.rw.body[op].get("value").and_then(|a| crate::Const::try_from(a).ok()).and_then(|c| c.at(0).int()) else { return false };
+        let Some(v) = cr.rw.body[op].get("value").and_then(|a| mlirformat::Const::try_from(a).ok()).and_then(|c| c.at(0).int()) else { return false };
         cr.replace_by(op, &arith::Constant::new(Attribute::index(v.signed() as i64), Type::Index));
         true
     }

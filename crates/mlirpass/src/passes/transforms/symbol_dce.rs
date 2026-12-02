@@ -5,7 +5,8 @@ use alloc::vec::Vec;
 use crate::pass;
 use mlirformat::Error;
 
-use crate::{Body, OpId, Trait, Visibility};
+use crate::{Body, OpId, Visibility};
+use mlirformat::Trait;
 
 #[pass("symbol-dce")]
 pub fn symbol_dce<'a>(body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
