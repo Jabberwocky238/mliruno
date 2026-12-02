@@ -2,6 +2,7 @@
 //! selectors (`Fast`, the `Isd` nodes, instruction operands), the llvm dialect ops each node is,
 //! and the stencil conventions and liveness both backends use.
 
+mod code;
 #[path = "isd.gen.rs"]
 mod isd;
 mod dag;
@@ -16,6 +17,7 @@ use mlirformat::{Error, FloatKind, Type};
 
 use crate::{Body, OpId};
 
+pub use code::*;
 pub use isd::*;
 pub use dag::*;
 #[cfg(any(feature = "target.x86", feature = "target.mips32", feature = "target.mips64", feature = "target.riscv32"))]

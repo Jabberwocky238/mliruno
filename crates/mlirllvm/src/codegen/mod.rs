@@ -20,9 +20,9 @@ mod stencil;
 
 pub use stencil::*;
 #[cfg(feature = "target.x86_64")]
-pub use x86_64::{X86_64Code, X86_64Emit, X86_64Reloc};
+pub use x86_64::X86_64Emit;
 #[cfg(feature = "target.aarch64")]
-pub use aarch64::{AArch64Code, AArch64Emit, AArch64Reloc};
+pub use aarch64::AArch64Emit;
 #[cfg(feature = "target.x86")]
 pub use x86::X86Emit;
 #[cfg(feature = "target.mips32")]
@@ -32,6 +32,6 @@ pub use mips64::Mips64Emit;
 #[cfg(feature = "target.riscv32")]
 pub use riscv32::Riscv32Emit;
 #[cfg(any(feature = "target.x86", feature = "target.mips32", feature = "target.mips64", feature = "target.riscv32"))]
-pub use machine::{MachineCode, MachineReloc, Optimism, RelocKind};
+pub use machine::Optimism;
 #[cfg(any(feature = "target.x86_64", feature = "target.aarch64", feature = "target.x86", feature = "target.mips32", feature = "target.mips64", feature = "target.riscv32"))]
-pub use machine::{Callee, DagDst, DagPattern, DagSrc, Fast, FastEmit, Isd, Kinds, MachineOperand, Mvt, OperandKind, Sd, Template};
+pub use machine::{Callee, CodeModel, DagDst, DagPattern, DagSrc, Fast, FastEmit, Isd, Kinds, MachineCode, MachineOperand, MachineReloc, Mvt, OperandKind, RelocKind, Sd, Template};

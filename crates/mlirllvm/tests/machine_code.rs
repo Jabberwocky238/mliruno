@@ -96,11 +96,13 @@ struct Mapped {
 }
 
 impl Mapped {
-    fn new(bytes: &[u8], relocs: &[(usize, String)], symbols: &[(&str, usize)]) -> Mapped {
+    fn new(bytes: &[u8], relocs: &[mlirllvm::MachineReloc], symbols: &[(&str, usize)]) -> Mapped {
         let mut bytes = bytes.to_vec();
-        for (offset, symbol) in relocs {
-            let (_, addr) = symbols.iter().find(|(n, _)| n == symbol).unwrap_or_else(|| panic!("no symbol {symbol}"));
-            bytes[*offset..offset + 8].copy_from_slice(&(*addr as u64).to_le_bytes());
+        for r in relocs {
+            // A JIT's code (`CodeModel::Large`): absolute addresses, wherever the code is.
+            assert_eq!(r.kind, mlirllvm::RelocKind::Abs64, "{r:?}");
+            let (_, addr) = symbols.iter().find(|(n, _)| *n == r.symbol).unwrap_or_else(|| panic!("no symbol {}", r.symbol));
+            r.apply(&mut bytes, 0, *addr as u64, false);
         }
         let len = bytes.len().max(1);
         unsafe {
@@ -138,15 +140,12 @@ fn compiled(level: mlirpass::OptLevel) -> Vec<(String, Mapped)> {
     level.pipeline().unwrap().run(&mut body, root).unwrap_or_else(|e| panic!("{level:?}: {}", e.0));
     let symbols = [("twice", twice as *const () as usize), ("hypot", hypot as *const () as usize)];
     #[cfg(target_arch = "x86_64")]
-    let codes = mlirllvm::X86_64Emit { level }.emit(&body, body.root).unwrap_or_else(|e| panic!("{level:?}: {}", e.0));
+    let codes = mlirllvm::X86_64Emit { level, code_model: mlirllvm::CodeModel::Large }.emit(&body, body.root).unwrap_or_else(|e| panic!("{level:?}: {}", e.0));
     #[cfg(all(target_arch = "aarch64", feature = "target.aarch64"))]
-    let codes = mlirllvm::AArch64Emit { level }.emit(&body, body.root).unwrap_or_else(|e| panic!("{level:?}: {}", e.0));
+    let codes = mlirllvm::AArch64Emit { level, code_model: mlirllvm::CodeModel::Large }.emit(&body, body.root).unwrap_or_else(|e| panic!("{level:?}: {}", e.0));
     codes
         .into_iter()
-        .map(|c| {
-            let relocs: Vec<(usize, String)> = c.relocs.iter().map(|r| (r.offset, r.symbol.clone())).collect();
-            (c.name.clone(), Mapped::new(&c.bytes, &relocs, &symbols))
-        })
+        .map(|c| (c.name.clone(), Mapped::new(&c.bytes, &c.relocs, &symbols)))
         .collect()
 }
 
@@ -286,7 +285,7 @@ use mlirllvm::{HoleKind, Stencil, Stencils};
     #[cfg(target_arch = "x86_64")]
     let (triple, emit, pre, small, post) = (
         "x86_64",
-        mlirllvm::X86_64Emit { level: mlirpass::OptLevel::O2 },
+        mlirllvm::X86_64Emit { level: mlirpass::OptLevel::O2, code_model: mlirllvm::CodeModel::Large },
         "push rbp\nmov rbp, rsp\npush rbx\npush r12\npush r13\npush r14\npush r15\nsub rsp, 256\nmov r15, rdi\nmov qword ptr [rbp - 200], rsi\nmov qword ptr [rbp - 216], 1\n",
         "mov qword ptr [rbp - 216], 0\n",
         "mov rax, qword ptr [rbp - 208]\nadd rax, rax\nadd rax, qword ptr [rbp - 216]\nlea rsp, [rbp - 40]\npop r15\npop r14\npop r13\npop r12\npop rbx\npop rbp\nret\n",
@@ -294,7 +293,7 @@ use mlirllvm::{HoleKind, Stencil, Stencils};
     #[cfg(target_arch = "aarch64")]
     let (triple, emit, pre, small, post) = (
         "aarch64",
-        mlirllvm::AArch64Emit { level: mlirpass::OptLevel::O2 },
+        mlirllvm::AArch64Emit { level: mlirpass::OptLevel::O2, code_model: mlirllvm::CodeModel::Large },
         "stp x29, x30, [sp, #-16]!\nmov x29, sp\nsub sp, sp, #256\nstp x19, x20, [sp]\nstp x21, x22, [sp, #16]\nstr x23, [sp, #32]\nmov x23, x0\nstur x1, [x29, #-200]\nmov x9, #1\nstur x9, [x29, #-216]\n",
         "stur xzr, [x29, #-216]\n",
         "ldur x0, [x29, #-208]\nldur x9, [x29, #-216]\nadd x0, x9, x0, lsl #1\nldp x19, x20, [sp]\nldp x21, x22, [sp, #16]\nldr x23, [sp, #32]\nmov sp, x29\nldp x29, x30, [sp], #16\nret\n",

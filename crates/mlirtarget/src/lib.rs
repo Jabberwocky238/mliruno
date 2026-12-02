@@ -1,7 +1,8 @@
 //! 最终产出：目标代码与产物。
 //!
 //! What the compiler emits at the end, one way: GLSL source from SPIR-V, x86-64 / AArch64 / i686 /
-//! MIPS / RV32 machine code and a JIT's stencils, GPU machine code and images. The lowerings into
+//! MIPS / RV32 machine code and a JIT's stencils, their object files (ELF, Mach-O, COFF), GPU
+//! machine code and images. The lowerings into
 //! spirv and emitc are mlirpass's, into llvm mlirllvm's. [`passes`] is every pass of the three
 //! crates.
 
@@ -21,6 +22,8 @@ use mlirpass::*;
 #[path = "registry.gen.rs"]
 mod registry;
 mod targets;
+#[cfg(any(feature = "target.x86_64", feature = "target.aarch64", feature = "target.x86", feature = "target.mips32", feature = "target.mips64", feature = "target.riscv32"))]
+pub mod object;
 #[cfg(feature = "target.gpu")]
 pub mod dialects;
 #[cfg(feature = "target.gpu")]

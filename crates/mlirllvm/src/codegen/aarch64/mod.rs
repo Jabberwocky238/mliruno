@@ -21,36 +21,24 @@ use mlirformat::Error;
 use mlirformat::llvm::{FCmpPredicate, ICmpPredicate};
 
 use super::machine::{Allocas, Callee, Constant, Interval, Pred, Template};
-use crate::codegen::{Fast, FastEmit, Isd, Kinds, Mvt};
+use crate::codegen::{CodeModel, Fast, FastEmit, Isd, Kinds, MachineCode, MachineReloc, Mvt, RelocKind};
 use crate::{Body, BlockId, Emit, Hole, HoleKind, OpId, OptLevel, Stencil, StencilEmit, ValueId};
 use encode::{A, Asm, Cond, Placed};
 use isel::{Class, EXPAND, FAST, ImmPred, Opcode, Reg};
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AArch64Code {
-    pub name: String,
-    pub bytes: Vec<u8>,
-    pub relocs: Vec<AArch64Reloc>,
-}
-
-/// Eight bytes at `offset` take `symbol`'s address.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AArch64Reloc {
-    pub offset: usize,
-    pub symbol: String,
-}
 
 /// AArch64 code at an optimization level: `O0` is LLVM's fast selector, `O1` and up its
 /// SelectionDAG patterns (the IR passes of a level are `OptLevel::pipeline`'s, run before).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AArch64Emit {
     pub level: OptLevel,
+    /// How far a callee may be: `Large` for a JIT, `Small` for an object file.
+    pub code_model: CodeModel,
 }
 
 impl Emit for AArch64Emit {
-    type Output = Vec<AArch64Code>;
+    type Output = Vec<MachineCode>;
 
-    fn emit(&self, body: &Body<'_>, op: OpId) -> Result<Vec<AArch64Code>, Error> {
+    fn emit(&self, body: &Body<'_>, op: OpId) -> Result<Vec<MachineCode>, Error> {
         let mut out = Vec::new();
         self.collect(body, op, &mut out)?;
         Ok(out)
@@ -58,12 +46,12 @@ impl Emit for AArch64Emit {
 }
 
 impl AArch64Emit {
-    fn collect(&self, body: &Body<'_>, op: OpId, out: &mut Vec<AArch64Code>) -> Result<(), Error> {
+    fn collect(&self, body: &Body<'_>, op: OpId, out: &mut Vec<MachineCode>) -> Result<(), Error> {
         if body[op].name == "llvm.func" {
             if let Some(&region) = body[op].regions.first()
                 && !body[region].blocks.is_empty()
             {
-                out.push(AArch64Code::of(body, op, self.level)?);
+                out.push(code(body, op, self.level, self.code_model)?);
             }
             return Ok(());
         }
@@ -106,13 +94,13 @@ impl StencilEmit for AArch64Emit {
     }
 }
 
-impl AArch64Code {
-    pub fn of(body: &Body<'_>, f: OpId, level: OptLevel) -> Result<AArch64Code, Error> {
-        let name = body[f].get_str("sym_name").ok_or_else(|| Error("aarch64: a function without a name".into()))?.to_string();
-        let mut lower = Lower::new(body, f, level).map_err(|e| Error(format!("aarch64: @{name}: {}", e.0)))?;
-        lower.function(f).map_err(|e| Error(format!("aarch64: @{name}: {}", e.0)))?;
-        Ok(AArch64Code { name, bytes: lower.asm.bytes, relocs: lower.relocs })
-    }
+/// One function's code.
+fn code(body: &Body<'_>, f: OpId, level: OptLevel, model: CodeModel) -> Result<MachineCode, Error> {
+    let name = body[f].get_str("sym_name").ok_or_else(|| Error("aarch64: a function without a name".into()))?.to_string();
+    let mut lower = Lower::new(body, f, level).map_err(|e| Error(format!("aarch64: @{name}: {}", e.0)))?;
+    lower.model = model;
+    lower.function(f).map_err(|e| Error(format!("aarch64: @{name}: {}", e.0)))?;
+    Ok(MachineCode { name, bytes: lower.asm.bytes, relocs: lower.relocs })
 }
 
 impl ImmPred {
@@ -223,7 +211,9 @@ struct Lower<'b, 'a> {
     frame: i32,
     blocks: BTreeMap<BlockId, usize>,
     fixups: Vec<(Placed, BlockId)>,
-    relocs: Vec<AArch64Reloc>,
+    relocs: Vec<MachineReloc>,
+    /// How calls reach their callee.
+    model: CodeModel,
     stencil: Option<Stenciled>,
     /// Each `llvm.alloca`'s frame offset.
     allocas: BTreeMap<ValueId, i32>,
@@ -290,7 +280,7 @@ impl<'b, 'a> Lower<'b, 'a> {
             allocas.insert(v, next);
         }
         let frame = (-next + 15) & !15;
-        Ok(Lower { body, asm: Asm::default(), slots, saved, frame, blocks: BTreeMap::new(), fixups: Vec::new(), relocs: Vec::new(), stencil, allocas, selected })
+        Ok(Lower { body, asm: Asm::default(), slots, saved, frame, blocks: BTreeMap::new(), fixups: Vec::new(), relocs: Vec::new(), model: CodeModel::Large, stencil, allocas, selected })
     }
 
     fn allocate(intervals: &[Interval], stencil: bool) -> (BTreeMap<ValueId, Loc>, Vec<Reg>) {
@@ -1040,13 +1030,18 @@ impl<'b, 'a> Lower<'b, 'a> {
             *n += 1;
             self.read_into(v, r)?;
         }
-        let at = self.literal64(Pool::TEMPS[0]);
-        if self.stencil.is_some() {
-            self.hole(at, HoleKind::Abs64, callee);
+        if self.stencil.is_none() && self.model == CodeModel::Small {
+            let at = self.inst(Opcode::BL, &[A::Rel]).at;
+            self.relocs.push(MachineReloc { offset: at, symbol: callee, kind: RelocKind::Branch26 });
         } else {
-            self.relocs.push(AArch64Reloc { offset: at, symbol: callee });
+            let at = self.literal64(Pool::TEMPS[0]);
+            if self.stencil.is_some() {
+                self.hole(at, HoleKind::Abs64, callee);
+            } else {
+                self.relocs.push(MachineReloc { offset: at, symbol: callee, kind: RelocKind::Abs64 });
+            }
+            self.inst(Opcode::BLR, &[A::R(Pool::TEMPS[0])]);
         }
-        self.inst(Opcode::BLR, &[A::R(Pool::TEMPS[0])]);
         if let Some(&r) = self.body[op].results.first() {
             let t = self.mvt(r)?;
             let ret = Reg::rets(if t.is_float() { Mvt::F64 } else { Mvt::I64 })[0];
