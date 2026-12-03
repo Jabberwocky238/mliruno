@@ -81,6 +81,7 @@ const DIRECTIVES: &[(&str, Directive)] = &[
     ("OffloadingHandler", Directive { parse: offloading_parse, print: offloading_print, ahead: never_ahead }),
     ("VariableOpTypeOrInitialValue", Directive { parse: tosa_variable_parse, print: tosa_variable_print, ahead: never_ahead }),
     ("IteratorHeader", Directive { parse: iterator_header_parse, print: iterator_header_print, ahead: never_ahead }),
+    ("EmitCGlobalOpTypeAndInitialValue", Directive { parse: emitc_global_parse, print: emitc_global_print, ahead: never_ahead }),
     ("TransformMatchDims", Directive { parse: match_dims_parse, print: match_dims_print, ahead: never_ahead }),
 ];
 
@@ -2294,4 +2295,44 @@ fn iterator_header_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p:
     }
     p.write_str(") ").map_err(io)?;
     p.region(body, false).map_err(io)
+}
+
+/// `custom<EmitCGlobalOpTypeAndInitialValue>($type, $initial_value)` (EmitC.cpp): `t`, then
+/// ` = value` written without its type: that of `t`, a tensor of an `!emitc.array`'s
+fn emitc_global_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [ty_attr, initial] = at(p, fields::<2>(f, "EmitCGlobalOpTypeAndInitialValue", args))?;
+    let t = p.ty()?;
+    if p.eat("=") {
+        let implied = match &t {
+            Type::Extended(e) if e.name == "emitc.array" => {
+                let text = format!("tensor<{}>", e.inner().unwrap_or(""));
+                match Parser::read(&text, |q| q.ty()) {
+                    Ok(t) => t.owned(),
+                    Err(e) => return p.err(format!("{e:?}")),
+                }
+            }
+            t => t.clone(),
+        };
+        let a = match p.attr()? {
+            Attribute::Builtin { name, body, ty: None } => Attribute::Builtin { name, body, ty: Some(implied) },
+            Attribute::Int { lit, ty: None } => Attribute::Int { lit, ty: Some(implied) },
+            Attribute::Float { lit, ty: None } => Attribute::Float { lit, ty: Some(implied) },
+            a => a,
+        };
+        r.set(initial, a);
+    }
+    r.set(ty_attr, Attribute::Type(t));
+    Ok(())
+}
+
+fn emitc_global_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [ty_attr, initial] = fields::<2>(f, "EmitCGlobalOpTypeAndInitialValue", args)?;
+    match v.prop(ty_attr)?.as_deref() {
+        Some(Attribute::Type(t)) => write!(p, "{t}").map_err(io)?,
+        _ => return Err(Error("custom<EmitCGlobalOpTypeAndInitialValue>: a type".into())),
+    }
+    match v.prop(initial)?.as_deref() {
+        None => Ok(()),
+        Some(a) => write!(p, " = {}", crate::printer::Untyped(a)).map_err(io),
+    }
 }

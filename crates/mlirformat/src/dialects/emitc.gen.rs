@@ -927,9 +927,7 @@ pub struct GetGlobalOp<'a> {
 /// // Constant global variable with internal linkage
 /// emitc.global static const @x : i32 = 0
 /// ```
-///
-/// Generic form only (directive `custom<EmitCGlobalOpTypeAndInitialValue>`).
-#[mlir::op("emitc.global")]
+#[mlir::op("emitc.global", format = "(`extern` $extern_specifier^)? (`static` $static_specifier^)? (`const` $const_specifier^)? $sym_name `:` custom<EmitCGlobalOpTypeAndInitialValue>($type, $initial_value) attr-dict")]
 pub struct GlobalOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
