@@ -3,10 +3,13 @@ use alloc::vec::Vec;
 
 use mlirformat::llvm::{AllocaOp, ConstantOp, GEPOp, MemcpyInlineOp, MemcpyOp, MemmoveOp, MemsetInlineOp, MemsetOp};
 use mlirformat::llvm_types::LlvmType;
-use mlirformat::{llvm, Attribute, ShapedKind, Type, Value};
+use mlirformat::{llvm, Attribute, ShapedKind, Type};
 
-use crate::{Deletion, Destructurable, DestructurableMemorySlot, MemorySlot, Promotable, Slots};
-use crate::{Body, DataLayout, OpData, OpId, Rewriter, TypedOp, Use, ValueId};
+use crate::{Destructurable, Promotable, Slots};
+use mlirformat::interfaces::types::{Deletion, DestructurableMemorySlot, MemorySlot};
+use mlirformat::Op;
+
+use crate::{Body, DataLayout, OpId, Rewriter, Use, ValueId};
 use mlirformat::Const;
 
 pub struct LlvmSlots;
@@ -25,7 +28,7 @@ enum Role {
 
 impl Role {
     fn of(b: &Body<'_>, op: OpId) -> Option<Self> {
-        Some(match &*b[op].name {
+        Some(match &*b[op].name() {
             "llvm.alloca" => Self::Alloca,
             "llvm.load" => Self::Load,
             "llvm.store" => Self::Store,
@@ -92,12 +95,11 @@ impl Ty {
 }
 
 impl<'a> Rewriter<'_, 'a> {
-    fn slot_fold(&mut self, op: &impl TypedOp) -> ValueId {
-        let (data, types) = op.split();
-        self.create_or_fold(data, &types)[0]
+    fn slot_fold<O: Op<'a>>(&mut self, op: O) -> ValueId {
+        self.emit_or_fold(op)[0]
     }
 
-    fn slot_emit(&mut self, op: &impl TypedOp) -> ValueId {
+    fn slot_emit<O: Op<'a>>(&mut self, op: O) -> ValueId {
         let o = self.emit(op);
         self.body[o].results[0]
     }
@@ -112,7 +114,7 @@ impl<'a> Rewriter<'_, 'a> {
             return v;
         }
         let int = Ty::int(dl.size_in_bits(&t));
-        if Ty::is_ptr(&t) { self.slot_fold(&llvm::PtrToIntOp::new(v.into(), t, int)) } else { self.slot_fold(&llvm::BitcastOp::new(v.into(), t, int)) }
+        if Ty::is_ptr(&t) { self.slot_fold(llvm::PtrToIntOp::new(v.into(), t, int)) } else { self.slot_fold(llvm::BitcastOp::new(v.into(), t, int)) }
     }
 
     fn int_to(&mut self, v: ValueId, target: &Type<'a>) -> ValueId {
@@ -120,7 +122,7 @@ impl<'a> Rewriter<'_, 'a> {
         if &t == target {
             return v;
         }
-        if Ty::is_ptr(target) { self.slot_fold(&llvm::IntToPtrOp::new(v.into(), None, t, target.clone())) } else { self.slot_fold(&llvm::BitcastOp::new(v.into(), t, target.clone())) }
+        if Ty::is_ptr(target) { self.slot_fold(llvm::IntToPtrOp::new(v.into(), None, t, target.clone())) } else { self.slot_fold(llvm::BitcastOp::new(v.into(), t, target.clone())) }
     }
 
     fn same_sized(&mut self, dl: &DataLayout, v: ValueId, target: &Type<'a>) -> ValueId {
@@ -129,7 +131,7 @@ impl<'a> Rewriter<'_, 'a> {
             return v;
         }
         if Ty::is_ptr(&t) && Ty::is_ptr(target) {
-            return self.slot_fold(&llvm::AddrSpaceCastOp::new(v.into(), t, target.clone()));
+            return self.slot_fold(llvm::AddrSpaceCastOp::new(v.into(), t, target.clone()));
         }
         let int = self.to_same_sized_int(dl, v);
         self.int_to(int, target)
@@ -143,11 +145,11 @@ impl<'a> Rewriter<'_, 'a> {
         }
         let mut int = self.to_same_sized_int(dl, v);
         if dl.big_endian() {
-            let by = self.slot_emit(&llvm::ConstantOp::new(Ty::int_attr(u128::from(src - dst), &vt), vt.clone()));
-            int = self.slot_fold(&llvm::LShrOp::new(v.into(), by.into(), false, vt));
+            let by = self.slot_emit(llvm::ConstantOp::new(Ty::int_attr(u128::from(src - dst), &vt), vt.clone()));
+            int = self.slot_fold(llvm::LShrOp::new(v.into(), by.into(), false, vt));
         }
         let it = self.ty(int);
-        let trunc = self.slot_emit(&llvm::TruncOp::new(int.into(), None, it, Ty::int(dst)));
+        let trunc = self.slot_emit(llvm::TruncOp::new(int.into(), None, it, Ty::int(dst)));
         self.int_to(trunc, target)
     }
 
@@ -160,56 +162,56 @@ impl<'a> Rewriter<'_, 'a> {
         let def = self.to_same_sized_int(dl, reaching);
         let value = self.to_same_sized_int(dl, v);
         let (dt, vt) = (self.ty(def), self.ty(value));
-        let mut value = self.slot_fold(&llvm::ZExtOp::new(value.into(), false, vt, dt.clone()));
+        let mut value = self.slot_fold(llvm::ZExtOp::new(value.into(), false, vt, dt.clone()));
         let diff = slot_bits - value_bits;
         let mask = if dl.big_endian() {
-            let by = self.slot_emit(&llvm::ConstantOp::new(Ty::int_attr(u128::from(diff), &dt), dt.clone()));
-            value = self.slot_fold(&llvm::ShlOp::new(value.into(), by.into(), None, dt.clone()));
+            let by = self.slot_emit(llvm::ConstantOp::new(Ty::int_attr(u128::from(diff), &dt), dt.clone()));
+            value = self.slot_fold(llvm::ShlOp::new(value.into(), by.into(), None, dt.clone()));
             (1u128 << diff) - 1
         } else {
             !((1u128 << value_bits) - 1)
         };
-        let mask = self.slot_emit(&llvm::ConstantOp::new(Ty::int_attr(mask, &dt), dt.clone()));
-        let masked = self.slot_fold(&llvm::AndOp::new(def.into(), mask.into(), dt.clone()));
-        let combined = self.slot_fold(&llvm::OrOp::new(masked.into(), value.into(), false, dt));
+        let mask = self.slot_emit(llvm::ConstantOp::new(Ty::int_attr(mask, &dt), dt.clone()));
+        let masked = self.slot_fold(llvm::AndOp::new(def.into(), mask.into(), dt.clone()));
+        let combined = self.slot_fold(llvm::OrOp::new(masked.into(), value.into(), false, dt));
         self.int_to(combined, &rt)
     }
 
     fn dbg_value(&mut self, declare: OpId, v: ValueId) {
-        let var = self.body[declare].get("varInfo").cloned().expect("a declared variable");
-        let expr = self.body[declare].get("locationExpr").cloned();
+        let var = self.body[declare].get("varInfo").expect("a declared variable");
+        let expr = self.body[declare].get("locationExpr");
         let t = self.ty(v);
-        self.emit(&llvm::DbgValueOp::new(v.into(), var, expr, t));
+        self.emit(llvm::DbgValueOp::new(v.into(), var, expr, t));
     }
 
     fn memset_value(&mut self, op: OpId, slot: &MemorySlot<'a>) -> ValueId {
-        let val = self.body[op].operands[1];
+        let val = self.body[op].operands()[1];
         let width = Ty::width(&slot.elem).expect("checked by canUsesBeRemoved");
         let int = Ty::int(width);
         let v = if let Some(byte) = self.body.const_index(val) {
             let byte = (byte as u128) & 0xff;
             let pattern = (0..width / 8).fold(0u128, |acc, k| acc | (byte << (8 * k)));
-            self.slot_emit(&llvm::ConstantOp::new(Ty::int_attr(pattern, &int), int.clone()))
+            self.slot_emit(llvm::ConstantOp::new(Ty::int_attr(pattern, &int), int.clone()))
         } else if width == 8 {
             val
         } else {
-            let mut cur = self.slot_emit(&llvm::ZExtOp::new(val.into(), false, Type::int(8), int.clone()));
+            let mut cur = self.slot_emit(llvm::ZExtOp::new(val.into(), false, Type::int(8), int.clone()));
             let mut covered = 8;
             while covered < width {
-                let by = self.slot_emit(&llvm::ConstantOp::new(Ty::int_attr(u128::from(covered), &int), int.clone()));
-                let shifted = self.slot_emit(&llvm::ShlOp::new(cur.into(), by.into(), None, int.clone()));
-                cur = self.slot_emit(&llvm::OrOp::new(cur.into(), shifted.into(), false, int.clone()));
+                let by = self.slot_emit(llvm::ConstantOp::new(Ty::int_attr(u128::from(covered), &int), int.clone()));
+                let shifted = self.slot_emit(llvm::ShlOp::new(cur.into(), by.into(), None, int.clone()));
+                cur = self.slot_emit(llvm::OrOp::new(cur.into(), shifted.into(), false, int.clone()));
                 covered *= 2;
             }
             cur
         };
-        if matches!(slot.elem, Type::Float(_)) { self.slot_emit(&llvm::BitcastOp::new(v.into(), int, slot.elem.clone())) } else { v }
+        if matches!(slot.elem, Type::Float(_)) { self.slot_emit(llvm::BitcastOp::new(v.into(), int, slot.elem.clone())) } else { v }
     }
 }
 
 impl Body<'_> {
     fn only_slot_use(&self, slot: &MemorySlot<'_>, blocking: &[Use]) -> bool {
-        matches!(blocking, [u] if self[u.op].operands[u.index as usize] == slot.ptr)
+        matches!(blocking, [u] if self[u.op].operands()[u.index as usize] == slot.ptr)
     }
 }
 
@@ -231,12 +233,12 @@ impl Promotable for LlvmSlots {
     }
 
     fn default_value<'a>(&self, rw: &mut Rewriter<'_, 'a>, _alloc: OpId, slot: &MemorySlot<'a>) -> ValueId {
-        rw.slot_emit(&llvm::UndefOp::new(slot.elem.clone()))
+        rw.slot_emit(llvm::UndefOp::new(slot.elem.clone()))
     }
 
     fn handle_block_argument<'a>(&self, rw: &mut Rewriter<'_, 'a>, alloc: OpId, _slot: &MemorySlot<'a>, arg: ValueId) {
         let r = rw.body[alloc].results[0];
-        let declares: Vec<OpId> = rw.body[r].uses.iter().rev().map(|u| u.op).filter(|o| rw.body[*o].name == "llvm.intr.dbg.declare").collect();
+        let declares: Vec<OpId> = rw.body[r].uses.iter().rev().map(|u| u.op).filter(|o| rw.body[*o].name() == "llvm.intr.dbg.declare").collect();
         for d in declares {
             rw.dbg_value(d, arg);
         }
@@ -259,16 +261,16 @@ impl Promotable for LlvmSlots {
 
     fn loads_from<'a>(&self, b: &Body<'a>, op: OpId, slot: &MemorySlot<'a>) -> bool {
         match Role::of(b, op) {
-            Some(Role::Load) => b[op].operands[0] == slot.ptr,
-            Some(Role::Memcpy) => b[op].operands[1] == slot.ptr,
+            Some(Role::Load) => b[op].operands()[0] == slot.ptr,
+            Some(Role::Memcpy) => b[op].operands()[1] == slot.ptr,
             _ => false,
         }
     }
 
     fn stores_to<'a>(&self, b: &Body<'a>, op: OpId, slot: &MemorySlot<'a>) -> bool {
         match Role::of(b, op) {
-            Some(Role::Store) => b[op].operands[1] == slot.ptr,
-            Some(Role::Memset | Role::Memcpy) => b[op].operands[0] == slot.ptr,
+            Some(Role::Store) => b[op].operands()[1] == slot.ptr,
+            Some(Role::Memset | Role::Memcpy) => b[op].operands()[0] == slot.ptr,
             _ => false,
         }
     }
@@ -276,15 +278,15 @@ impl Promotable for LlvmSlots {
     fn stored<'a>(&self, rw: &mut Rewriter<'_, 'a>, op: OpId, slot: &MemorySlot<'a>, reaching: ValueId) -> ValueId {
         match Role::of(rw.body, op) {
             Some(Role::Store) => {
-                let v = rw.body[op].operands[0];
+                let v = rw.body[op].operands()[0];
                 let dl = DataLayout::closest(rw.body, op);
                 rw.insert_and_cast(&dl, v, reaching)
             }
             Some(Role::Memset) => rw.memset_value(op, slot),
             Some(Role::Memcpy) => {
-                let src = rw.body[op].operands[1];
+                let src = rw.body[op].operands()[1];
                 let st = rw.ty(src);
-                rw.slot_emit(&llvm::LoadOp::new(src.into(), None, false, false, false, false, None, None, None, None, None, None, None, st, slot.elem.clone()))
+                rw.slot_emit(llvm::LoadOp::new(src.into(), None, false, false, false, false, None, None, None, None, None, None, None, st, slot.elem.clone()))
             }
             _ => unreachable!("not a storing op"),
         }
@@ -303,13 +305,13 @@ impl Promotable for LlvmSlots {
             (Role::Forward, None) => forward(new_blocking),
             (Role::Drop, None) => true,
             (Role::DbgValue, None) => matches!(blocking, [u] if u.index == 0),
-            (Role::Load, Some(s)) => b.only_slot_use(s, blocking) && b[op].operands[0] == s.ptr && Ty::compatible(&dl, &b[b[op].results[0]].ty, &s.elem, true) && b[op].get("volatile_").is_none(),
+            (Role::Load, Some(s)) => b.only_slot_use(s, blocking) && b[op].operands()[0] == s.ptr && Ty::compatible(&dl, &b[b[op].results[0]].ty, &s.elem, true) && b[op].get("volatile_").is_none(),
             (Role::Store, Some(s)) => {
-                let (value, addr) = (b[op].operands[0], b[op].operands[1]);
+                let (value, addr) = (b[op].operands()[0], b[op].operands()[1]);
                 b.only_slot_use(s, blocking) && addr == s.ptr && value != s.ptr && Ty::compatible(&dl, &s.elem, &b[value].ty, false) && b[op].get("volatile_").is_none()
             }
             (Role::Memset, Some(s)) => Ty::width(&s.elem).is_some_and(|w| w % 8 == 0 && w > 0) && !b.is_volatile(op) && b.mem_intr_len(op) == Some(dl.size(&s.elem)),
-            (Role::Memcpy, Some(_)) if b[op].operands[0] == b[op].operands[1] => false,
+            (Role::Memcpy, Some(_)) if b[op].operands()[0] == b[op].operands()[1] => false,
             (Role::Memcpy, Some(s)) => !b.is_volatile(op) && b.mem_intr_len(op) == Some(dl.size(&s.elem)),
             _ => return None,
         })
@@ -328,17 +330,17 @@ impl Promotable for LlvmSlots {
             Some(Role::Memcpy) => {
                 let slot = slot.expect("a memory op's slot");
                 if self.loads_from(rw.body, op, slot) {
-                    let (def, dst) = (reaching.expect("a reaching definition"), rw.body[op].operands[0]);
+                    let (def, dst) = (reaching.expect("a reaching definition"), rw.body[op].operands()[0]);
                     let (vt, dt) = (rw.ty(def), rw.ty(dst));
-                    rw.emit(&llvm::StoreOp::new(def.into(), dst.into(), None, false, false, false, None, None, None, None, None, None, vt, dt));
+                    rw.emit(llvm::StoreOp::new(def.into(), dst.into(), None, false, false, false, None, None, None, None, None, None, vt, dt));
                 }
                 Deletion::Delete
             }
             Some(Role::DbgValue) => {
-                let v = rw.body[op].operands[0];
+                let v = rw.body[op].operands()[0];
                 rw.set_before(op);
                 let t = rw.ty(v);
-                let undef = rw.slot_emit(&llvm::UndefOp::new(t));
+                let undef = rw.slot_emit(llvm::UndefOp::new(t));
                 rw.body.set_operand(op, 0, undef);
                 Deletion::Keep
             }
@@ -347,7 +349,7 @@ impl Promotable for LlvmSlots {
     }
 
     fn requires_replaced_values(&self, b: &Body<'_>, op: OpId) -> bool {
-        b[op].name == "llvm.intr.dbg.declare"
+        b[op].name() == "llvm.intr.dbg.declare"
     }
 
     fn visit_replaced_values<'a>(&self, rw: &mut Rewriter<'_, 'a>, op: OpId, replaced: &[(OpId, ValueId)]) {
@@ -360,7 +362,7 @@ impl Promotable for LlvmSlots {
 
 macro_rules! intr {
     ($ty:ident($a:expr, $b:expr, $len:expr, $vol:expr; $($t:expr),*)) => {
-        $ty::new(Value::from($a), Value::from($b), $len, $vol, None, None, None, None, None, None, $($t),*)
+        $ty::new($a, $b, $len, $vol, None, None, None, None, None, None, $($t),*)
     };
 }
 
@@ -379,7 +381,7 @@ enum Access {
 
 impl Access {
     fn of(b: &Body<'_>, op: OpId) -> Option<Self> {
-        Some(match &*b[op].name {
+        Some(match &*b[op].name() {
             "llvm.alloca" => Self::Alloca,
             "llvm.load" => Self::Load,
             "llvm.store" => Self::Store,
@@ -428,17 +430,17 @@ impl<'a> Body<'a> {
 
     fn intr_len(&self, op: OpId) -> Option<Attribute<'a>> {
         match Access::of(self, op)?.inline() {
-            true => self[op].get("len").cloned(),
-            false => self.constant_of(self[op].operands[2]),
+            true => self[op].get("len"),
+            false => self.constant_of(self[op].operands()[2]),
         }
     }
 
     fn writes_within(&self, dl: &DataLayout, op: OpId, slot: &MemorySlot<'_>) -> bool {
-        self.is_llvm_ptr(slot.ptr) && self[op].operands[0] == slot.ptr && self.mem_intr_len(op).is_some_and(|l| l <= dl.size(&slot.elem))
+        self.is_llvm_ptr(slot.ptr) && self[op].operands()[0] == slot.ptr && self.mem_intr_len(op).is_some_and(|l| l <= dl.size(&slot.elem))
     }
 
     fn gep_offset(&self, dl: &DataLayout, op: OpId) -> Option<u64> {
-        let raw = self[op].get("rawConstantIndices").and_then(Attribute::dense_values).unwrap_or_default();
+        let raw = self[op].get("rawConstantIndices").as_ref().and_then(Attribute::dense_values).unwrap_or_default();
         let indices: Vec<u64> = raw.into_iter().map(|i: i64| u64::try_from(i).ok()).collect::<Option<_>>()?;
         let mut ty = self.type_attr(op, "elem_type")?;
         let mut offset = indices[0] * dl.size(&ty);
@@ -528,7 +530,7 @@ impl<'r, 'a> Rewriter<'r, 'a> {
         };
         let len = Body::int_of(&len_attr).expect("an integer length");
         let packed = matches!(LlvmType::try_from(&slot.slot.elem), Ok(LlvmType::Struct { packed: true, .. }));
-        let (val, vol) = (b[op].operands[1], b[op].get("isVolatile").cloned().unwrap_or(Attribute::Bool(false)));
+        let (val, vol) = (b[op].operands()[1], b[op].get("isVolatile").unwrap_or(Attribute::Bool(false)));
         let mut covered = 0u64;
         for (i, (_, elem)) in slot.subelements.iter().enumerate() {
             if !packed {
@@ -541,11 +543,11 @@ impl<'r, 'a> Rewriter<'r, 'a> {
                 let n = Attribute::integer(i128::from((len - covered).min(dl.size(elem))), len_ty.clone());
                 let (ptr_ty, val_ty) = (self.body[sub.ptr].ty.clone(), self.body[val].ty.clone());
                 if inline {
-                    self.emit(&intr!(MemsetInlineOp(sub.ptr, val, n, vol.clone(); ptr_ty, val_ty)));
+                    self.emit(intr!(MemsetInlineOp(sub.ptr, val, n, vol.clone(); ptr_ty, val_ty)));
                 } else {
-                    let c = self.emit(&ConstantOp::new(n, len_ty.clone()));
-                    let c = Value::from(self.body[c].results[0]);
-                    self.emit(&intr!(MemsetOp(sub.ptr, val, c, vol.clone(); ptr_ty, val_ty, len_ty.clone())));
+                    let c = self.emit(ConstantOp::new(n, len_ty.clone()));
+                    let c = self.body[c].results[0];
+                    self.emit(intr!(MemsetOp(sub.ptr, val, c, vol.clone(); ptr_ty, val_ty, len_ty.clone())));
                 }
             }
             covered += dl.size(elem);
@@ -555,31 +557,31 @@ impl<'r, 'a> Rewriter<'r, 'a> {
     fn memcpy_rewire(&mut self, dl: &DataLayout, op: OpId, slot: &DestructurableMemorySlot<'a>, subslots: &[(Attribute<'a>, MemorySlot<'a>)]) {
         let b = &*self.body;
         let role = Access::of(b, op).expect("a memcpy-like op");
-        let (dst, src) = (b[op].operands[0], b[op].operands[1]);
+        let (dst, src) = (b[op].operands()[0], b[op].operands()[1]);
         let is_dst = slot.slot.ptr == dst;
         let other = if is_dst { src } else { dst };
-        let vol = b[op].get("isVolatile").cloned().unwrap_or(Attribute::Bool(false));
+        let vol = b[op].get("isVolatile").unwrap_or(Attribute::Bool(false));
         let len_ty = match b.intr_len(op) {
             Some(Attribute::Int { ty: Some(t), .. }) => t,
-            _ => b[b[op].operands[2]].ty.clone(),
+            _ => b[b[op].operands()[2]].ty.clone(),
         };
         let ptr = LlvmType::ptr();
         for i in 0..slot.subelements.len() as u64 {
             let Some(sub) = Subslot::from(i).find(subslots) else { continue };
-            let gep = GEPOp::new(Value::from(other), Vec::new(), Attribute::dense_i32(&[0, i]), Attribute::Type(slot.slot.elem.clone()), None, ptr.clone(), Vec::new(), ptr.clone());
-            let gep = self.emit(&gep);
+            let gep = GEPOp::new(other, Vec::new(), Attribute::dense_i32(&[0, i]), Attribute::Type(slot.slot.elem.clone()), None, ptr.clone(), Vec::new(), ptr.clone());
+            let gep = self.emit(gep);
             let in_other = self.body[gep].results[0];
             let (d, s) = if is_dst { (sub.ptr, in_other) } else { (in_other, sub.ptr) };
             let n = Attribute::integer(i128::from(dl.size(&sub.elem)), len_ty.clone());
             if role == Access::MemcpyInline {
-                self.emit(&intr!(MemcpyInlineOp(d, s, n, vol.clone(); ptr.clone(), ptr.clone())));
+                self.emit(intr!(MemcpyInlineOp(d, s, n, vol.clone(); ptr.clone(), ptr.clone())));
                 continue;
             }
-            let c = self.emit(&ConstantOp::new(n, len_ty.clone()));
-            let c = Value::from(self.body[c].results[0]);
+            let c = self.emit(ConstantOp::new(n, len_ty.clone()));
+            let c = self.body[c].results[0];
             match role {
-                Access::Memcpy => self.emit(&intr!(MemcpyOp(d, s, c, vol.clone(); ptr.clone(), ptr.clone(), len_ty.clone()))),
-                _ => self.emit(&intr!(MemmoveOp(d, s, c, vol.clone(); ptr.clone(), ptr.clone(), len_ty.clone()))),
+                Access::Memcpy => self.emit(intr!(MemcpyOp(d, s, c, vol.clone(); ptr.clone(), ptr.clone(), len_ty.clone()))),
+                _ => self.emit(intr!(MemmoveOp(d, s, c, vol.clone(); ptr.clone(), ptr.clone(), len_ty.clone()))),
             };
         }
     }
@@ -615,7 +617,7 @@ impl Destructurable for LlvmSlots {
     fn destructurable_slots<'a>(&self, cx: Slots<'_>, b: &Body<'a>, op: OpId) -> Option<Vec<DestructurableMemorySlot<'a>>> {
         (Access::of(b, op)? == Access::Alloca).then_some(())?;
         let slot = || {
-            let one = b.constant_of(b[op].operands[0]).and_then(|a| Body::int_of(&a)) == Some(1);
+            let one = b.constant_of(b[op].operands()[0]).and_then(|a| Body::int_of(&a)) == Some(1);
             let elem = b.type_attr(op, "elem_type").filter(|_| one)?;
             Some(DestructurableMemorySlot { subelements: cx.subelements(&elem)?, slot: MemorySlot { ptr: b[op].results[0], elem } })
         };
@@ -624,11 +626,11 @@ impl Destructurable for LlvmSlots {
 
     fn destructure<'a>(&self, cx: Slots<'_>, rw: &mut Rewriter<'_, 'a>, alloc: OpId, slot: &DestructurableMemorySlot<'a>, used: &[Attribute<'a>], allocators: &mut Vec<OpId>) -> Vec<(Attribute<'a>, MemorySlot<'a>)> {
         rw.set_after(alloc);
-        let n = rw.body[alloc].operands[0];
+        let n = rw.body[alloc].operands()[0];
         let n_ty = rw.body[n].ty.clone();
         let mut sub = |at: &Attribute<'a>| {
             let elem = cx.type_at(&slot.slot.elem, at).expect("used index must exist");
-            let op = rw.emit(&AllocaOp::new(Value::from(n), None, Attribute::Type(elem.clone()), false, n_ty.clone(), LlvmType::ptr()));
+            let op = rw.emit(AllocaOp::new(n, None, Attribute::Type(elem.clone()), false, n_ty.clone(), LlvmType::ptr()));
             allocators.push(op);
             (at.clone(), MemorySlot { ptr: rw.body[op].results[0], elem })
         };
@@ -641,7 +643,7 @@ impl Destructurable for LlvmSlots {
     }
 
     fn ensure_only_safe_accesses<'a>(&self, cx: Slots<'_>, b: &Body<'a>, op: OpId, slot: &MemorySlot<'a>, must_be_safe: &mut Vec<MemorySlot<'a>>) -> Option<bool> {
-        let (dl, ops) = (cx.layout, &b[op].operands);
+        let (dl, ops) = (cx.layout, &b[op].operands());
         Some(match Access::of(b, op)? {
             Access::Alloca => return None,
             Access::Load => ops[0] != slot.ptr || dl.size(&b[b[op].results[0]].ty) <= dl.size(&slot.elem),
@@ -664,7 +666,7 @@ impl Destructurable for LlvmSlots {
     }
 
     fn can_rewire<'a>(&self, cx: Slots<'_>, b: &Body<'a>, op: OpId, slot: &DestructurableMemorySlot<'a>, used: &mut Vec<Attribute<'a>>, must_be_safe: &mut Vec<MemorySlot<'a>>) -> bool {
-        let (dl, ops, ptr) = (cx.layout, &b[op].operands, slot.slot.ptr);
+        let (dl, ops, ptr) = (cx.layout, &b[op].operands(), slot.slot.ptr);
         let Some(role) = Access::of(b, op) else { return false };
         match role {
             Access::Alloca => false,
@@ -720,10 +722,9 @@ impl Destructurable for LlvmSlots {
                 let access = rw.body.subslot_access(dl, &slot.slot, op).expect("checked by can_rewire");
                 let new = Subslot::from(access.index).find(subslots).expect("subslot").ptr;
                 let res = rw.body[op].results[0];
-                let flags = rw.body[op].get("noWrapFlags").cloned().unwrap_or(Attribute::i32(0));
-                let gep = GEPOp::new(Value::from(new), Vec::new(), Attribute::dense_i32(&[access.offset]), Attribute::Type(Type::int(8)), Some(flags), rw.body[new].ty.clone(), Vec::new(), rw.body[res].ty.clone());
-                let (data, types) = OpData::of(&gep).expect("a gep has no regions");
-                let to = rw.create_or_fold(data, &types)[0];
+                let flags = rw.body[op].get("noWrapFlags").unwrap_or(Attribute::i32(0));
+                let gep = GEPOp::new(new, Vec::new(), Attribute::dense_i32(&[access.offset]), Attribute::Type(Type::int(8)), Some(flags), rw.body[new].ty.clone(), Vec::new(), rw.body[res].ty.clone());
+                let to = rw.emit_or_fold(gep)[0];
                 rw.replace_all_uses(res, to);
             }
             r if r.memset() => rw.memset_rewire(dl, op, slot, subslots),

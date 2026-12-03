@@ -281,16 +281,6 @@ impl DialectRules for Test {
         r.map_err(|why| Invalid::DialectType { ty: t.to_string(), why })
     }
 
-    fn op(&self, v: &Verifier<'_>, op: &crate::Operation<'_>) -> Result<(), Invalid> {
-        let (Some(raw), "test.token.consume") = (&op.raw, &*op.name) else { return Ok(()) };
-        let Some(crate::Piece::Text(text)) = raw.first() else { return Ok(()) };
-        let name = text.trim_start().strip_prefix('%').map(|r| r.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '.' | '-'))).next().unwrap_or(""));
-        match name.and_then(|n| v.visible(n)).and_then(|tys| tys.first()?.as_deref()) {
-            Some(t) if *t != Type::Token => Err(Invalid::ValueType(name.unwrap_or("").into(), "token".into())),
-            _ => Ok(()),
-        }
-    }
-
     fn attr(&self, v: &Verifier<'_>, a: &Attribute<'_>) -> Result<(), Invalid> {
         let Attribute::Extended { ext, .. } = a else { return Ok(()) };
         let body = ext.body.as_deref();

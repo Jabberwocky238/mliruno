@@ -53,9 +53,9 @@ impl Body<'_> {
             })
             .collect();
         self[op].set("mapping", Attribute::Array(attrs));
-        let body = self[self[op].regions[0]].blocks[0];
+        let body = self[self[op].regions()[0]].blocks[0];
         for o in self.block_ops(body) {
-            if self[o].name == "scf.parallel" {
+            if self[o].name() == "scf.parallel" {
                 self.map_parallel(o, (level + 1).min(2), innermost);
             }
         }
@@ -64,7 +64,7 @@ impl Body<'_> {
     fn parent_of_named(&self, op: OpId, name: &str) -> bool {
         let mut p = self.parent_op(op);
         while let Some(o) = p {
-            if self[o].name == name {
+            if self[o].name() == name {
                 return true;
             }
             p = self.parent_op(o);
@@ -74,8 +74,8 @@ impl Body<'_> {
 
     fn may_alias(&self, a: ValueId, b: ValueId) -> bool {
         let base = |mut v: ValueId| {
-            while let Some(d) = self.def_op(v).filter(|d| matches!(&*self[*d].name, "memref.subview" | "memref.cast" | "memref.view" | "memref.reinterpret_cast" | "memref.collapse_shape" | "memref.expand_shape")) {
-                v = self[d].operands[0];
+            while let Some(d) = self.def_op(v).filter(|d| matches!(&*self[*d].name(), "memref.subview" | "memref.cast" | "memref.view" | "memref.reinterpret_cast" | "memref.collapse_shape" | "memref.expand_shape")) {
+                v = self[d].operands()[0];
             }
             v
         };
@@ -83,7 +83,7 @@ impl Body<'_> {
         if a == b {
             return true;
         }
-        let alloc = |v: ValueId| self.def_op(v).is_some_and(|d| matches!(&*self[d].name, "memref.alloc" | "memref.alloca"));
+        let alloc = |v: ValueId| self.def_op(v).is_some_and(|d| matches!(&*self[d].name(), "memref.alloc" | "memref.alloca"));
         let arg = |v: ValueId| self.def_op(v).is_none();
         !((alloc(a) && alloc(b)) || (alloc(a) && arg(b)) || (arg(a) && alloc(b)))
     }
@@ -136,7 +136,7 @@ impl ParallelToLaunch {
     fn static_upper_bound(cr: &mut Cr<'_, '_, '_>, ub: ValueId) -> Option<ValueId> {
         let b = &cr.rw.body;
         let def = b.def_op(ub)?;
-        match &*b[def].name {
+        match &*b[def].name() {
             "arith.constant" if b[ub].ty == Type::Index => Some(ub),
             "affine.min" => {
                 let map = b.affine_map(def, "map")?;
@@ -144,11 +144,11 @@ impl ParallelToLaunch {
                 Some(Self::index(cr, c))
             }
             "arith.minsi" => {
-                let ops = b[def].operands.clone();
+                let ops = b[def].operands();
                 ops.into_iter().find_map(|o| Self::static_upper_bound(cr, o))
             }
             "arith.muli" => {
-                let ops = b[def].operands.clone();
+                let ops = b[def].operands();
                 let l = Self::static_upper_bound(cr, ops[0]).and_then(|v| cr.rw.body.int_value(v))?;
                 let r = Self::static_upper_bound(cr, ops[1]).and_then(|v| cr.rw.body.int_value(v))?;
                 if (l < 0) != (r < 0) {
@@ -161,17 +161,17 @@ impl ParallelToLaunch {
     }
 
     fn process(cr: &mut Cr<'_, '_, '_>, par: OpId, launch: OpId, map: &mut Mapping, work: &mut Vec<Work>, bounds: &mut Vec<(usize, ValueId)>) -> bool {
-        let Some(Attribute::Array(mapping)) = cr.rw.body[par].get("mapping").cloned() else { return false };
+        let Some(Attribute::Array(mapping)) = cr.rw.body[par].get("mapping") else { return false };
         if cr.rw.body[par].results.len() > 1 {
             return false;
         }
-        let loc = cr.rw.body[par].loc.clone();
+        let loc = cr.rw.body[par].loc();
         let segs = cr.rw.body.segments(par, "operandSegmentSizes").unwrap_or_default();
-        let ops = cr.rw.body[par].operands.clone();
+        let ops = cr.rw.body[par].operands();
         let n = segs[0];
-        let entry = cr.rw.body[cr.rw.body[par].regions[0]].blocks[0];
+        let entry = cr.rw.body[cr.rw.body[par].regions()[0]].blocks[0];
         let ivs = cr.rw.body[entry].args.clone();
-        let launch_args = cr.rw.body[cr.rw.body[cr.rw.body[launch].regions[0]].blocks[0]].args.clone();
+        let launch_args = cr.rw.body[cr.rw.body[cr.rw.body[launch].regions()[0]].blocks[0]].args.clone();
         for (i, attr) in mapping.iter().enumerate().take(n) {
             let (iv, lb, ub, step) = (ivs[i], ops[i], ops[n + i], ops[2 * n + i]);
             let Ok(dm) = DimMapping::try_from(attr) else { return false };
@@ -227,7 +227,7 @@ impl ParallelToLaunch {
                         let y = b.create(OpData::build("scf.yield"), &[]);
                         b.insert(y, blk, None);
                     });
-                    let then = cr.rw.body[cr.rw.body[if_op].regions[0]].blocks[0];
+                    let then = cr.rw.body[cr.rw.body[if_op].regions()[0]].blocks[0];
                     cr.rw.set_start(then);
                     work.push(Work::Leave);
                 }
@@ -240,7 +240,7 @@ impl ParallelToLaunch {
                     let y = b.create(OpData::build("scf.yield"), &[]);
                     b.insert(y, blk, None);
                 });
-                let blk = cr.rw.body[cr.rw.body[for_op].regions[0]].blocks[0];
+                let blk = cr.rw.body[cr.rw.body[for_op].regions()[0]].blocks[0];
                 new_index = cr.rw.body[blk].args[0];
                 cr.rw.set_start(blk);
                 work.push(Work::Leave);
@@ -255,7 +255,7 @@ impl ParallelToLaunch {
         }
         let ops = cr.rw.body.block_ops(entry);
         let (term, rest) = ops.split_last().expect("a terminator");
-        if cr.rw.body[*term].name == "scf.reduce" && cr.rw.body[*term].operands.len() == 1 {
+        if cr.rw.body[*term].name() == "scf.reduce" && cr.rw.body[*term].operands().len() == 1 {
             work.push(Work::Op(*term));
         }
         work.extend(rest.iter().rev().map(|o| Work::Op(*o)));
@@ -277,7 +277,7 @@ impl ParallelToLaunch {
         if cr.rw.body.parent_of_named(par, "scf.parallel") {
             return false;
         }
-        let loc = cr.rw.body[par].loc.clone();
+        let loc = cr.rw.body[par].loc();
         cr.rw.set_before(par);
         let one = Self::index(cr, 1);
         let mut data = OpData::build("gpu.launch").operands(&[one; 6]).with("operandSegmentSizes", Attribute::dense_i32(&[0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0]));
@@ -290,7 +290,7 @@ impl ParallelToLaunch {
             let t = b.create(t, &[]);
             b.insert(t, blk, None);
         });
-        let block = cr.rw.body[cr.rw.body[launch].regions[0]].blocks[0];
+        let block = cr.rw.body[cr.rw.body[launch].regions()[0]].blocks[0];
         cr.rw.set_start(block);
         let mut map = Mapping::default();
         let mut bounds = Vec::new();
@@ -310,7 +310,7 @@ impl ParallelToLaunch {
                     side_effects = false;
                     written.clear();
                 }
-                Work::Op(op) if cr.rw.body[op].name == "scf.parallel" => {
+                Work::Op(op) if cr.rw.body[op].name() == "scf.parallel" => {
                     if side_effects && !Self::independent_of(&cr.rw.body, op, &written) {
                         return false;
                     }
@@ -318,14 +318,14 @@ impl ParallelToLaunch {
                         return false;
                     }
                 }
-                Work::Op(op) if cr.rw.body[op].name == "scf.reduce" => {
-                    let Some(parent) = cr.rw.body.parent_op(op).filter(|p| cr.rw.body[*p].name == "scf.parallel") else { return false };
-                    let operand = cr.rw.body[op].operands[0];
+                Work::Op(op) if cr.rw.body[op].name() == "scf.reduce" => {
+                    let Some(parent) = cr.rw.body.parent_op(op).filter(|p| cr.rw.body[*p].name() == "scf.parallel") else { return false };
+                    let operand = cr.rw.body[op].operands()[0];
                     let Some(&value) = map.values.get(&operand) else { return false };
                     if !matches!(cr.rw.body[operand].ty, Type::Integer { signedness: mlirformat::Signedness::Signless, .. } | Type::Float(_)) {
                         return false;
                     }
-                    let region = cr.rw.body[op].regions[0];
+                    let region = cr.rw.body[op].regions()[0];
                     if !cr.rw.body.used_values_defined_above(region).is_empty() {
                         return false;
                     }
@@ -338,15 +338,16 @@ impl ParallelToLaunch {
                     let r0 = cr.rw.body[parent].results[0];
                     let rr = cr.rw.body[red].results[0];
                     map.map(r0, rr);
-                    let into = cr.rw.body[red].regions[0];
+                    let into = cr.rw.body[red].regions()[0];
                     cr.rw.inline_region_before(region, into, None);
                     let first = cr.rw.body[into].blocks[0];
                     let ret = cr.rw.body.last_op(first).expect("a terminator");
-                    let v = cr.rw.body[ret].operands[0];
+                    let v = cr.rw.body[ret].operands()[0];
                     let saved = cr.rw.ip;
                     cr.rw.set_end(first);
                     let y = cr.rw.create(OpData::build("gpu.yield").operands(&[v]), &[]);
-                    cr.rw.body[y].loc = cr.rw.body[ret].loc.clone();
+                    let l = cr.rw.body[ret].loc();
+                    cr.rw.body[y].set_loc(l);
                     cr.rw.erase_op(ret);
                     cr.rw.ip = saved;
                 }
@@ -360,7 +361,7 @@ impl ParallelToLaunch {
                             written.push(v);
                         }
                     }
-                    side_effects |= !free || !b[c].regions.is_empty();
+                    side_effects |= !free || !b[c].regions().is_empty();
                     if side_effects && left_scope {
                         return false;
                     }

@@ -32,7 +32,7 @@ impl<'a> Sc<'_, '_, 'a, '_> {
             }
             _ => Attribute::Int { lit: mlirformat::Str::Owned(format!("{v}")), ty: Some(ty.clone()) },
         };
-        self.cr.emit(&arith::Constant::new(attr, ty.clone()))
+        self.cr.emit(arith::Constant::new(attr, ty.clone()))
     }
 
     fn op(&mut self, name: &str, ops: &[ValueId], ty: &Type<'a>) -> ValueId {
@@ -105,9 +105,9 @@ pub struct TosaToArith;
 impl TosaToArith {
     #[convert("tosa.const")]
     fn constant(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        let Some(v) = cr.rw.body[op].get("values").cloned() else { return false };
+        let Some(v) = cr.rw.body[op].get("values") else { return false };
         let ty = cr.rw.body[cr.rw.body[op].results[0]].ty.clone();
-        cr.replace_by(op, &arith::Constant::new(v, ty));
+        cr.replace_by(op, arith::Constant::new(v, ty));
         true
     }
 

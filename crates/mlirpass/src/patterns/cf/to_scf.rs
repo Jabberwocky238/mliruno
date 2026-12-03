@@ -30,14 +30,14 @@ impl ControlFlowToScf {
 
 impl<'a> CfgToScfInterface<'a> for ControlFlowToScf {
     fn can_convert_multi_successor(&self, body: &Body<'a>, op: OpId) -> bool {
-        matches!(&*body[op].name, "cf.cond_br" | "cf.switch")
+        matches!(&*body[op].name(), "cf.cond_br" | "cf.switch")
     }
 
     fn branch_region_op(&mut self, body: &mut Body<'a>, at: At, cond: OpId, result_types: &[Type<'a>], regions: Vec<Vec<BlockId>>) -> Result<OpId, Error> {
-        let loc = body[cond].loc.clone();
-        match &*body[cond].name {
+        let loc = body[cond].loc();
+        match &*body[cond].name() {
             "cf.cond_br" => {
-                let c = body[cond].operands[0];
+                let c = body[cond].operands()[0];
                 let op = Self::make(body, at, OpData::build("scf.if").operands(&[c]), loc, result_types);
                 for blocks in regions {
                     Self::take_blocks(body, op, blocks);
@@ -45,11 +45,11 @@ impl<'a> CfgToScfInterface<'a> for ControlFlowToScf {
                 Ok(op)
             }
             "cf.switch" => {
-                let flag = body[cond].operands[0];
+                let flag = body[cond].operands()[0];
                 let cast = Self::make(body, at, OpData::build("arith.index_castui").operands(&[flag]), loc.clone(), &[Type::Index]);
                 let cv = body[cast].results[0];
                 let cases: Vec<i64> = match body[cond].get("case_values") {
-                    Some(a) => mlirformat::Const::try_from(a).map(|c| c.values.iter().filter_map(|v| v.int()).map(|i| i.unsigned() as i64).collect()).unwrap_or_default(),
+                    Some(a) => mlirformat::Const::try_from(&a).map(|c| c.values.iter().filter_map(|v| v.int()).map(|i| i.unsigned() as i64).collect()).unwrap_or_default(),
                     None => Vec::new(),
                 };
                 let op = Self::make(body, at, OpData::build("scf.index_switch").operands(&[cv]).with("cases", Attribute::dense_i64(&cases)), loc, result_types);
@@ -72,7 +72,7 @@ impl<'a> CfgToScfInterface<'a> for ControlFlowToScf {
     }
 
     fn do_while_loop(&mut self, body: &mut Body<'a>, at: At, replaced: OpId, init: &[ValueId], condition: ValueId, next: &[ValueId], loop_body: Vec<BlockId>) -> Result<OpId, Error> {
-        let loc = body[replaced].loc.clone();
+        let loc = body[replaced].loc();
         let types = body.types(init);
         let op = Self::make(body, at, OpData::build("scf.while").operands(init), loc.clone(), &types);
         let before = Self::take_blocks(body, op, loop_body);
@@ -121,8 +121,8 @@ impl<'a> CfgToScfInterface<'a> for ControlFlowToScf {
 
     fn unreachable_terminator(&mut self, body: &mut Body<'a>, at: At, loc: Option<Str<'a>>, region: RegionId) -> Result<OpId, Error> {
         let parent = body[region].parent;
-        if body[parent].name != "func.func" {
-            let msg = format!("Cannot create unreachable terminator for '{}'", body[parent].name);
+        if body[parent].name() != "func.func" {
+            let msg = format!("Cannot create unreachable terminator for '{}'", body[parent].name());
             body.emit_error(parent, msg.clone());
             return Err(Error(msg));
         }

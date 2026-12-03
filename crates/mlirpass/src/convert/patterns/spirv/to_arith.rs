@@ -87,7 +87,7 @@ impl SpirvToArith {
     #[convert("spirv.Constant")]
     fn constant(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
         let ty = cr.rw.body[cr.rw.body[op].results[0]].ty.clone();
-        let Some(v) = cr.rw.body[op].get("value").cloned() else { return false };
+        let Some(v) = cr.rw.body[op].get("value") else { return false };
         cr.replace_new(op, OpData::build("arith.constant").with("value", v), &[ty]);
         true
     }

@@ -7,7 +7,8 @@ use alloc::vec::Vec;
 use mlirformat::{Attribute, Error};
 
 use super::{is_tensor_type as is_tensor, OneShot, BufferizationOptions, BufferRelation, AnalysisState, TraversalConfig};
-use crate::{Body, Def, OpId, Operand, RegionId, ValueId};
+use crate::{Body, Def, OpId, RegionId, ValueId};
+use mlirformat::interfaces::types::{Operand};
 
 struct Mt19937 {
     state: [u32; 624],
@@ -133,14 +134,14 @@ impl Body<'_> {
     }
 
     fn region_index(&self, r: RegionId) -> usize {
-        self[self[r].parent].regions.iter().position(|x| *x == r).expect("a region of its op")
+        self[self[r].parent].regions().iter().position(|x| *x == r).expect("a region of its op")
     }
 
     fn block_reachable(&self, from: crate::BlockId, to: crate::BlockId, except: crate::BlockId) -> bool {
         if to == except {
             return false;
         }
-        let succs = |blk: crate::BlockId| self.last_op(blk).map(|t| self[t].successors.to_vec()).unwrap_or_default();
+        let succs = |blk: crate::BlockId| self.last_op(blk).map(|t| self[t].successors().to_vec()).unwrap_or_default();
         let mut work = succs(from);
         let mut seen = BTreeSet::new();
         while let Some(blk) = work.pop() {
@@ -189,7 +190,7 @@ impl BufferizationOptions {
 }
 
 fn subset_insertion(b: &Body<'_>, op: OpId) -> Option<(usize, usize)> {
-    matches!(&*b[op].name, "tensor.insert_slice" | "tensor.parallel_insert_slice" | "bufferization.materialize_in_destination").then_some((0, 1))
+    matches!(&*b[op].name(), "tensor.insert_slice" | "tensor.parallel_insert_slice" | "bufferization.materialize_in_destination").then_some((0, 1))
 }
 
 impl<'o> AnalysisState<'o> {
@@ -205,14 +206,14 @@ impl<'o> AnalysisState<'o> {
         if !self.shot_mut().inplace.insert(u) {
             return;
         }
-        let v = b[u.0].operands[u.1];
+        let v = b[u.0].operands()[u.1];
         for a in self.aliasing_values(b, u) {
             self.shot_mut().alias.union(a.value, v);
         }
     }
 
     fn definitions_cached(&mut self, b: &Body<'_>, u: Operand) -> Vec<ValueId> {
-        let v = b[u.0].operands[u.1];
+        let v = b[u.0].operands()[u.1];
         if let Some(d) = self.shot().definitions.get(&v) {
             return d.clone();
         }
@@ -290,14 +291,14 @@ impl<'o> AnalysisState<'o> {
 
     fn equivalent_subset(&self, b: &Body<'_>, insert: OpId, candidate: ValueId) -> bool {
         let Def::Result(ext, _) = b[candidate].def else { return false };
-        let dest = b[insert].operands[1];
-        if b[insert].name == "bufferization.materialize_in_destination" {
+        let dest = b[insert].operands()[1];
+        if b[insert].name() == "bufferization.materialize_in_destination" {
             return self.equivalent(candidate, dest);
         }
-        if b[ext].name != "tensor.extract_slice" || !self.equivalent(b[ext].operands[0], dest) {
+        if b[ext].name() != "tensor.extract_slice" || !self.equivalent(b[ext].operands()[0], dest) {
             return false;
         }
-        let same = |x: &[crate::MemrefOfr], y: &[crate::MemrefOfr]| x.len() == y.len() && x.iter().zip(y).all(|(p, q)| p == q || (b.ofr_int(*p).is_some() && b.ofr_int(*p) == b.ofr_int(*q)));
+        let same = |x: &[mlirformat::interfaces::types::Ofr], y: &[mlirformat::interfaces::types::Ofr]| x.len() == y.len() && x.iter().zip(y).all(|(p, q)| p == q || (b.ofr_int(*p).is_some() && b.ofr_int(*p) == b.ofr_int(*q)));
         let (e, i) = (b.slice_lists(ext), b.slice_lists(insert));
         (0..3).all(|k| same(&e[k], &i[k]))
     }
@@ -319,7 +320,7 @@ impl<'o> AnalysisState<'o> {
         }
         if let Some((src, dst)) = subset_insertion(b, write.0)
             && write.1 == dst
-            && self.equivalent(b[read.0].operands[read.1], b[write.0].operands[src])
+            && self.equivalent(b[read.0].operands()[read.1], b[write.0].operands()[src])
             && self.matches_insert_destination(b, (write.0, src), write.0)
         {
             return true;
@@ -351,7 +352,7 @@ impl<'o> AnalysisState<'o> {
                     }
                     if w.0 == r.0
                         && o.bufferizable(b, r.0).is_some_and(|i| i.elementwise(self, b, &[r, w]))
-                        && (self.equivalent_in_chain(b, r, b[w.0].operands[w.1]) || self.equivalent_in_chain(b, w, b[r.0].operands[r.1]))
+                        && (self.equivalent_in_chain(b, r, b[w.0].operands()[w.1]) || self.equivalent_in_chain(b, w, b[r.0].operands()[r.1]))
                     {
                         continue;
                     }
@@ -391,7 +392,7 @@ impl<'o> AnalysisState<'o> {
 
     fn would_create_raw(&mut self, b: &Body<'_>, u: Operand, consistency_only: bool) -> bool {
         let (mut reads, mut writes) = (Vec::new(), Vec::new());
-        let v = b[u.0].operands[u.1];
+        let v = b[u.0].operands()[u.1];
         self.aliasing_reads(b, v, &mut reads);
         self.aliasing_in_place_writes(b, v, &mut writes);
         for a in self.aliasing_values(b, u) {
@@ -406,7 +407,7 @@ impl<'o> AnalysisState<'o> {
 
     fn would_write_read_only(&self, b: &Body<'_>, u: Operand, consistency_only: bool) -> bool {
         let mut found = !consistency_only && self.writes(b, u);
-        let v = b[u.0].operands[u.1];
+        let v = b[u.0].operands()[u.1];
         if !found {
             let mut w = Vec::new();
             self.aliasing_in_place_writes(b, v, &mut w);
@@ -426,7 +427,7 @@ impl<'o> AnalysisState<'o> {
     }
 
     fn analyze_single(&mut self, b: &Body<'_>, op: OpId) {
-        for i in 0..b[op].operands.len() {
+        for i in 0..b[op].operands().len() {
             let u = (op, i);
             if !b.tensor_operand(u) {
                 continue;
@@ -439,7 +440,7 @@ impl<'o> AnalysisState<'o> {
     }
 
     fn tensor_semantics(b: &Body<'_>, op: OpId) -> bool {
-        match b.ctx.interfaces.of(&b[op].name).and_then(|i| i.bufferizable(&b[op].name)) {
+        match b.ctx.interfaces.of(&b[op].name()).and_then(|i| i.bufferizable(&b[op].name())) {
             Some(i) => i.tensor_semantics(b, op),
             None => b.default_tensor_semantics(op),
         }
@@ -458,7 +459,7 @@ impl<'o> AnalysisState<'o> {
                 continue;
             }
             traversed.push(term);
-            let mut work: Vec<ValueId> = b[term].operands.iter().copied().filter(|v| is_tensor(&b[*v].ty) && matches!(b[*v].def, Def::Result(..))).collect();
+            let mut work: Vec<ValueId> = b[term].operands().iter().copied().filter(|v| is_tensor(&b[*v].ty) && matches!(b[*v].def, Def::Result(..))).collect();
             while let Some(r) = work.pop() {
                 let Def::Result(def, _) = b[r].def else { continue };
                 if traversed.contains(&def) {
@@ -470,7 +471,7 @@ impl<'o> AnalysisState<'o> {
                     continue;
                 }
                 for a in self.aliasing_operands(b, r) {
-                    let v = b[a.operand.0].operands[a.operand.1];
+                    let v = b[a.operand.0].operands()[a.operand.1];
                     if is_tensor(&b[v].ty) && matches!(b[v].def, Def::Result(..)) {
                         work.push(v);
                     }
@@ -488,7 +489,7 @@ impl<'o> AnalysisState<'o> {
 
     fn reverse_post_order(b: &Body<'_>, op: OpId) -> Vec<OpId> {
         let mut out = Vec::new();
-        for r in b[op].regions.iter().rev() {
+        for r in b[op].regions().iter().rev() {
             for blk in b[*r].blocks.iter().rev() {
                 for o in b.block_ops(*blk).iter().rev() {
                     out.extend(Self::reverse_post_order(b, *o));
@@ -537,13 +538,13 @@ impl<'o> AnalysisState<'o> {
                     continue;
                 }
                 let aliases = self.aliasing_operands(b, r);
-                let Some(first) = aliases.first().map(|a| b[a.operand.0].operands[a.operand.1]) else { continue };
+                let Some(first) = aliases.first().map(|a| b[a.operand.0].operands()[a.operand.1]) else { continue };
                 let mut all = true;
                 let mut done = false;
                 for a in &aliases {
                     let equiv = a.relation == BufferRelation::Equivalent;
                     let in_place = self.in_place(b, a.operand);
-                    let operand = b[a.operand.0].operands[a.operand.1];
+                    let operand = b[a.operand.0].operands()[a.operand.1];
                     if equiv && in_place && a.definite {
                         self.shot_mut().equiv.union(r, operand);
                         all = false;
@@ -590,27 +591,27 @@ impl<'o> AnalysisState<'o> {
         let o = self.options;
         for &op in &ops {
             let Some(i) = o.bufferizable(b, op) else { continue };
-            if !i.unstructured_control_flow(b, op) && b[op].regions.iter().any(|r| b[*r].blocks.len() > 1) {
-                return Err(Error(format!("'{}' op op or BufferizableOpInterface implementation does not support unstructured control flow, but at least one region has multiple blocks", b[op].name)));
+            if !i.unstructured_control_flow(b, op) && b[op].regions().iter().any(|r| b[*r].blocks.len() > 1) {
+                return Err(Error(format!("'{}' op op or BufferizableOpInterface implementation does not support unstructured control flow, but at least one region has multiple blocks", b[op].name())));
             }
         }
         for &op in &ops {
             if o.bufferizable(b, op).is_none() {
                 continue;
             }
-            if b[op].name == "bufferization.to_tensor" && b[op].get("restrict").is_none() && !b[b[op].results[0]].uses.is_empty() {
-                return Err(Error(format!("'{}' op to_tensor ops without `restrict` are not supported by One-Shot Analysis", b[op].name)));
+            if b[op].name() == "bufferization.to_tensor" && b[op].get("restrict").is_none() && !b[b[op].results[0]].uses.is_empty() {
+                return Err(Error(format!("'{}' op to_tensor ops without `restrict` are not supported by One-Shot Analysis", b[op].name())));
             }
-            for i in 0..b[op].operands.len() {
+            for i in 0..b[op].operands().len() {
                 let u = (op, i);
                 if !b.tensor_operand(u) {
                     continue;
                 }
                 if self.would_create_raw(b, u, true) {
-                    return Err(Error(format!("'{}' op not bufferizable under the given constraints: cannot avoid RaW conflict", b[op].name)));
+                    return Err(Error(format!("'{}' op not bufferizable under the given constraints: cannot avoid RaW conflict", b[op].name())));
                 }
                 if self.in_place(b, u) && self.would_write_read_only(b, u, true) {
-                    return Err(Error(format!("'{}' op not bufferizable under the given constraints: would write to read-only buffer", b[op].name)));
+                    return Err(Error(format!("'{}' op not bufferizable under the given constraints: would write to read-only buffer", b[op].name())));
                 }
             }
         }
@@ -625,7 +626,7 @@ impl<'o> AnalysisState<'o> {
                 shot.alias.insert(*r);
                 shot.equiv.insert(*r);
             }
-            for reg in b[op].regions.iter() {
+            for reg in b[op].regions().iter() {
                 for blk in b[*reg].blocks.iter() {
                     for a in b[*blk].args.iter().filter(|a| is_tensor(&b[**a].ty)) {
                         shot.alias.insert(*a);
@@ -638,7 +639,7 @@ impl<'o> AnalysisState<'o> {
         b.walk(root, &mut |op| ops.push(op));
         for op in ops {
             let Some(i) = options.bufferizable(b, op) else { continue };
-            for k in 0..b[op].operands.len() {
+            for k in 0..b[op].operands().len() {
                 if b.tensor_operand((op, k)) && i.must_in_place(&s, b, (op, k)) {
                     s.bufferize_in_place(b, (op, k));
                 }
@@ -679,7 +680,7 @@ impl<'o> AnalysisState<'o> {
         let mut info_aliasing: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         let mut info_equiv: BTreeMap<usize, usize> = BTreeMap::new();
         let returns = return_ops(b, f);
-        let entry = b[f].regions.first().and_then(|r| b[*r].blocks.first()).copied();
+        let entry = b[f].regions().first().and_then(|r| b[*r].blocks.first()).copied();
         match entry {
             None => {
                 for (i, t) in inputs.iter().enumerate() {
@@ -695,7 +696,7 @@ impl<'o> AnalysisState<'o> {
             }
             Some(blk) => {
                 if returns.is_empty() {
-                    return Err(Error(format!("'{}' op cannot bufferize func.func without func.return", b[f].name)));
+                    return Err(Error(format!("'{}' op cannot bufferize func.func without func.return", b[f].name())));
                 }
                 let args = b[blk].args.to_vec();
                 let ranked = |v: ValueId| matches!(&b[v].ty, mlirformat::Type::Shaped(s) if s.kind == mlirformat::ShapedKind::Tensor && s.shape.is_some());
@@ -705,7 +706,7 @@ impl<'o> AnalysisState<'o> {
                     }
                     let mut aliases: Vec<usize> = Vec::new();
                     for r in &returns {
-                        for (k, v) in b[*r].operands.iter().enumerate() {
+                        for (k, v) in b[*r].operands().iter().enumerate() {
                             if ranked(*v) && self.aliasing(*v, *a) && !aliases.contains(&k) {
                                 aliases.push(k);
                             }
@@ -719,9 +720,9 @@ impl<'o> AnalysisState<'o> {
                     }
                     args.iter().position(|a| ranked(*a) && s.equivalent(v, *a))
                 };
-                for k in 0..b[returns[0]].operands.len() {
-                    let Some(arg) = equivalent_arg(self, b[returns[0]].operands[k]) else { continue };
-                    if returns[1..].iter().all(|r| equivalent_arg(self, b[*r].operands[k]) == Some(arg)) {
+                for k in 0..b[returns[0]].operands().len() {
+                    let Some(arg) = equivalent_arg(self, b[returns[0]].operands()[k]) else { continue };
+                    if returns[1..].iter().all(|r| equivalent_arg(self, b[*r].operands()[k]) == Some(arg)) {
                         info_equiv.insert(k, arg);
                     }
                 }
@@ -782,13 +783,13 @@ impl<'o> AnalysisState<'o> {
         Ok(s)
     }
 
-    pub fn annotate_module(&self, b: &mut Body<'_>, module: OpId) {
+    pub fn annotate_module<X: moremath::Executor + Sync>(&self, b: &mut Body<'_>, module: OpId, x: &X) {
         let (ordered, remaining) = funcs_by_calls(b, module);
         for f in ordered.iter().chain(&remaining) {
             if self.options.allowed(b, *f) {
                 self.annotate(b, *f);
                 if self.options.dump_alias_sets {
-                    self.annotate_alias_sets(b, *f);
+                    self.annotate_alias_sets(b, *f, x);
                 }
             }
         }
@@ -797,18 +798,18 @@ impl<'o> AnalysisState<'o> {
                 continue;
             }
             let returns = return_ops(b, f);
-            if let Some(blk) = b[f].regions.first().and_then(|r| b[*r].blocks.first()).copied() {
+            if let Some(blk) = b[f].regions().first().and_then(|r| b[*r].blocks.first()).copied() {
                 let args = b[blk].args.to_vec();
                 let ranked = |b: &Body<'_>, v: ValueId| matches!(&b[v].ty, mlirformat::Type::Shaped(s) if s.kind == mlirformat::ShapedKind::Tensor && s.shape.is_some());
                 if let Some(&first) = returns.first() {
-                    for k in 0..b[first].operands.len() {
+                    for k in 0..b[first].operands().len() {
                         for (n, r) in returns.iter().enumerate() {
-                            let v = b[*r].operands[k];
+                            let v = b[*r].operands()[k];
                             let arg = if is_tensor(&b[v].ty) { args.iter().position(|a| ranked(b, *a) && self.equivalent(v, *a)) } else { None };
                             let Some(arg) = arg else { break };
                             let mut marks: Vec<i64> = match b[*r].get("__equivalent_func_args__") {
                                 Some(Attribute::Array(xs)) => xs.iter().map(|x| if let Attribute::Int { lit, .. } = x { lit.parse().unwrap_or(-1) } else { -1 }).collect(),
-                                _ => vec![-1; b[*r].operands.len()],
+                                _ => vec![-1; b[*r].operands().len()],
                             };
                             marks[k] = arg as i64;
                             b[*r].set("__equivalent_func_args__", Attribute::int_array(&marks));
@@ -839,7 +840,7 @@ impl<'o> AnalysisState<'o> {
         let mut ops = Vec::new();
         b.walk_post(root, &mut |op| ops.push(op));
         for op in ops {
-            let n = b[op].operands.len();
+            let n = b[op].operands().len();
             if !(0..n).any(|i| b.tensor_operand((op, i))) {
                 continue;
             }
@@ -862,14 +863,14 @@ pub(crate) fn func_signature<'a>(b: &Body<'a>, f: OpId) -> (Vec<mlirformat::Type
 }
 
 pub(crate) fn return_ops(b: &Body<'_>, f: OpId) -> Vec<OpId> {
-    let Some(r) = b[f].regions.first() else { return Vec::new() };
-    b[*r].blocks.iter().filter_map(|blk| b.last_op(*blk)).filter(|t| b[*t].name == "func.return").collect()
+    let Some(r) = b[f].regions().first().copied() else { return Vec::new() };
+    b[r].blocks.iter().filter_map(|blk| b.last_op(*blk)).filter(|t| b[*t].name() == "func.return").collect()
 }
 
-pub(crate) fn func_arg_attr<'b, 'a>(b: &'b Body<'a>, f: OpId, i: usize, name: &str) -> Option<&'b Attribute<'a>> {
+pub(crate) fn func_arg_attr<'a>(b: &Body<'a>, f: OpId, i: usize, name: &str) -> Option<Attribute<'a>> {
     match b[f].get("arg_attrs")? {
-        Attribute::Array(ds) => match ds.get(i)? {
-            Attribute::Dict(d) => d.iter().find(|a| a.name == name)?.value.as_ref(),
+        Attribute::Array(mut ds) => match ds.get_mut(i)? {
+            Attribute::Dict(d) => d.iter_mut().find(|a| a.name == name)?.value.take(),
             _ => None,
         },
         _ => None,
@@ -894,7 +895,7 @@ pub(crate) fn set_func_arg_attr<'a>(b: &mut Body<'a>, f: OpId, i: usize, name: &
 }
 
 pub(crate) fn remove_func_arg_attr(b: &mut Body<'_>, f: OpId, name: &str) {
-    let Some(Attribute::Array(ds)) = b[f].get("arg_attrs").cloned() else { return };
+    let Some(Attribute::Array(ds)) = b[f].get("arg_attrs") else { return };
     let dicts: Vec<Attribute<'_>> = ds.into_iter().map(|d| match d {
         Attribute::Dict(mut d) => {
             d.retain(|a| a.name != name);
@@ -915,11 +916,11 @@ pub(crate) fn callee(b: &Body<'_>, call: OpId) -> Option<OpId> {
     while !b.is_symbol_table(table) {
         table = b.parent_op(table)?;
     }
-    b.lookup_path(table, path)?.last().copied().filter(|f| b[*f].name == "func.func")
+    b.lookup_path(table, &path)?.last().copied().filter(|f| b[*f].name() == "func.func")
 }
 
 pub(crate) fn funcs_by_calls(b: &Body<'_>, module: OpId) -> (Vec<OpId>, Vec<OpId>) {
-    let funcs: Vec<OpId> = b[module].regions.iter().flat_map(|r| b[*r].blocks.iter()).flat_map(|blk| b.ops(*blk)).filter(|o| b[*o].name == "func.func").collect();
+    let funcs: Vec<OpId> = b[module].regions().iter().flat_map(|r| b[*r].blocks.iter()).flat_map(|blk| b.ops(*blk)).filter(|o| b[*o].name() == "func.func").collect();
     let tensor_signature = |f: OpId| {
         let (i, r) = func_signature(b, f);
         i.iter().chain(&r).any(is_tensor)
@@ -930,7 +931,7 @@ pub(crate) fn funcs_by_calls(b: &Body<'_>, module: OpId) -> (Vec<OpId>, Vec<OpId
         count.insert(f, 0);
         let mut calls = Vec::new();
         b.walk(f, &mut |o| {
-            if b[o].name == "func.call" {
+            if b[o].name() == "func.call" {
                 calls.push(o);
             }
         });
@@ -965,8 +966,8 @@ pub(crate) fn funcs_by_calls(b: &Body<'_>, module: OpId) -> (Vec<OpId>, Vec<OpId
 }
 
 impl AnalysisState<'_> {
-    pub fn annotate_alias_sets(&self, b: &mut Body<'_>, root: OpId) {
-        let names = crate::Names::of(b, root, true);
+    pub fn annotate_alias_sets<X: moremath::Executor + Sync>(&self, b: &mut Body<'_>, root: OpId, x: &X) {
+        let names = crate::ir::Namer::of(b, root, true, x);
         let set = |v: ValueId| Attribute::Array(self.shot().alias.of(v).into_iter().map(|a| Attribute::str(&names.print(a))).collect());
         let mut ops = Vec::new();
         b.walk_post(root, &mut |op| ops.push(op));
@@ -977,7 +978,7 @@ impl AnalysisState<'_> {
             }
             let mut any = false;
             let regions: Vec<Attribute<'_>> = b[op]
-                .regions
+                .regions()
                 .iter()
                 .map(|r| {
                     Attribute::Array(

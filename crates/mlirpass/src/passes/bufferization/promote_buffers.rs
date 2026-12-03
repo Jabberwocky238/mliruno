@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use crate::pass;
 use mlirformat::{Error, FloatKind, ShapedKind, Type};
 
-use crate::{Body, OpData, OpId, Run, RegionId, ValueId};
+use crate::{Body, OpId, Run, RegionId, ValueId};
 use mlirformat::{EffectKind, Trait};
 
 #[pass("promote-buffers-to-stack", on = "func.func")]
@@ -24,29 +24,29 @@ impl ViewFlow {
         let mut f = Self { deps: BTreeMap::new() };
         for op in b.ops_in(root) {
             let d = &b[op];
-            if d.name == "arith.select" {
-                f.add(d.operands[1], d.results[0]);
-                f.add(d.operands[2], d.results[0]);
+            if d.name() == "arith.select" {
+                f.add(d.operands()[1], d.results[0]);
+                f.add(d.operands()[2], d.results[0]);
             } else if b.has(op, Trait::ViewLikeOpInterface) {
-                if let (Some(s), Some(r)) = (d.operands.first(), d.results.first()) {
+                if let (Some(s), Some(r)) = (d.operands().first(), d.results.first()) {
                     f.add(*s, *r);
                 }
-            } else if !d.successors.is_empty() {
-                for (i, succ) in d.successors.iter().enumerate() {
+            } else if !d.successors().is_empty() {
+                for (i, succ) in d.successors().iter().enumerate() {
                     let Some(range) = b.successor_operands(op, i) else { continue };
-                    for (v, a) in d.operands[range].iter().zip(&b[*succ].args) {
+                    for (v, a) in d.operands()[range].iter().zip(&b[*succ].args) {
                         f.add(*v, *a);
                     }
                 }
             } else if b.is_region_branch(op) {
                 for ((owner, i), inputs) in b.operand_inputs(op) {
                     for input in inputs {
-                        f.add(b[owner].operands[i], input);
+                        f.add(b[owner].operands()[i], input);
                     }
                 }
             } else if b.has(op, Trait::RegionBranchTerminatorOpInterface) {
             } else if b.has(op, Trait::CallOpInterface) {
-                for v in &d.operands {
+                for v in &d.operands() {
                     for r in &d.results {
                         f.add(*v, *r);
                     }
@@ -76,7 +76,7 @@ impl ViewFlow {
 
 impl Body<'_> {
     fn is_loop(&self, op: OpId) -> bool {
-        self.has(op, Trait::LoopLikeOpInterface) || self[op].name == "scf.while"
+        self.has(op, Trait::LoopLikeOpInterface) || self[op].name() == "scf.while"
     }
 
     fn has_allocation_scope(&self, alloc: ValueId, aliases: &BTreeSet<ValueId>) -> bool {
@@ -128,7 +128,7 @@ impl Body<'_> {
         let Some(dims) = &s.shape else { return false };
         match self[v].ty.element_count() {
             Some(n) => Self::element_bits(&s.elem, u64::from(crate::DataLayout::index_bitwidth(self, def))).is_some_and(|bits| n as u64 * bits <= max_bytes * 8),
-            None => dims.len() <= max_rank && self[def].operands.iter().all(|o| self.def_named(*o, "memref.rank").is_some()),
+            None => dims.len() <= max_rank && self[def].operands().iter().all(|o| self.def_named(*o, "memref.rank").is_some()),
         }
     }
 }
@@ -139,7 +139,7 @@ impl Run for PromoteBuffersToStack {
         let mut allocs = Vec::new();
         for o in body.ops_in(op) {
             let Some(es) = body.effects_of(o) else { continue };
-            let heap: Vec<ValueId> = es.iter().filter(|e| e.kind == EffectKind::Allocate && e.resource != crate::Resource::AutomaticAllocationScope).filter_map(|e| e.value).filter(|v| body[o].results.contains(v)).collect();
+            let heap: Vec<ValueId> = es.iter().filter(|e| e.kind == EffectKind::Allocate && e.resource != mlirformat::interfaces::types::Resource::AutomaticAllocationScope).filter_map(|e| e.value).filter(|v| body[o].results.contains(v)).collect();
             let [v] = heap[..] else { continue };
             if let Some(dealloc) = body.find_dealloc(v) {
                 allocs.push((v, dealloc));
@@ -150,9 +150,9 @@ impl Run for PromoteBuffersToStack {
                 continue;
             }
             let Some(alloc) = body.def_op(v) else { continue };
-            let d = body[alloc].clone();
-            let data = OpData { name: "memref.alloca".into(), results: crate::Ids::new(), regions: crate::Ids::new(), parent: None, ..d };
-            let new = body.create(data, core::slice::from_ref(&body[v].ty.clone()));
+            let Some(a) = body[alloc].typed::<mlirformat::memref::AllocOp<'_>>().cloned() else { continue };
+            let mlirformat::memref::AllocOp { dynamic_sizes, symbol_operands, alignment, dynamic_sizes_ty, symbol_operands_ty, memref, attrs, loc } = a;
+            let new = body.create_op(alloc::boxed::Box::new(mlirformat::memref::AllocaOp { dynamic_sizes, symbol_operands, alignment, dynamic_sizes_ty, symbol_operands_ty, memref, attrs, loc }));
             body.insert_before(new, alloc);
             let r = body[new].results[0];
             body.replace_all_uses(v, r);

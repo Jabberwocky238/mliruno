@@ -89,10 +89,10 @@ impl IndexCanon {
     }
 
     pub fn fold<'a>(b: &mut Body<'a>, op: OpId, c: &[Option<Attribute<'a>>]) -> Fold<'a> {
-        if b[op].name == "index.constant" {
-            return b[op].get("value").cloned().map_or(Fold::Failed, |v| Folded::Attr(v).into());
+        if b[op].name() == "index.constant" {
+            return b[op].get("value").map_or(Fold::Failed, |v| Folded::Attr(v).into());
         }
-        let Some(k) = Binary::of(&b[op].name) else { return Fold::Failed };
+        let Some(k) = Binary::of(&b[op].name()) else { return Fold::Failed };
         let (l, r) = (Self::int(c.first().and_then(Option::as_ref)), Self::int(c.get(1).and_then(Option::as_ref)));
         if let (Some(l), Some(r)) = (l, r) {
             let (l, r) = (l.sext(INDEX_BITS), r.sext(INDEX_BITS));
@@ -105,7 +105,7 @@ impl IndexCanon {
                 return Folded::Attr(Attribute::index(w.signed() as i64)).into();
             }
         }
-        let x = b[op].operands[0];
+        let x = b[op].operands()[0];
         match (k, r) {
             (Binary::Add | Binary::Sub, Some(r)) if r.is_zero() => Folded::Value(x).into(),
             (Binary::Mul, Some(r)) if r.is_one() => Folded::Value(x).into(),

@@ -6,7 +6,8 @@ use mlirformat::{Attribute, Dim, ShapedKind, Type};
 use mlirformat::emitc_types::EmitcType;
 
 use crate::Emitc;
-use crate::{Body, ConversionRewriter, OpData, OpId, ValueId, Visibility};
+use crate::{Body, ConversionRewriter, OpData, OpId, ValueId};
+use mlirformat::interfaces::types::{Visibility};
 use mlirformat::Const;
 use crate::prelude::*;
 
@@ -51,7 +52,7 @@ impl MemrefToEmitc {
             return Some(v);
         }
         let c = cr.rw.body.def_named(v, "builtin.unrealized_conversion_cast")?;
-        match cr.rw.body[c].operands.as_slice() {
+        match cr.rw.body[c].operands().as_slice() {
             [x] if is_ptr(*x) => Some(*x),
             _ => None,
         }
@@ -149,7 +150,7 @@ impl MemrefToEmitc {
     #[convert("memref.copy")]
     fn copy(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
-        let (src, dst) = (cr.rw.body[op].operands[0], cr.rw.body[op].operands[1]);
+        let (src, dst) = (cr.rw.body[op].operands()[0], cr.rw.body[op].operands()[1]);
         let (Some(s), Some(_)) = (Self::legal(cr, src), Self::legal(cr, dst)) else { return false };
         let Some(elem) = Self::elem(cr, &s) else { return false };
         if s.dims().is_some_and(|d| d.is_empty()) {
@@ -171,7 +172,7 @@ impl MemrefToEmitc {
 
     #[convert("memref.global")]
     fn global(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        let Some(Attribute::Type(ty)) = cr.rw.body[op].get("type").cloned() else { return false };
+        let Some(Attribute::Type(ty)) = cr.rw.body[op].get("type") else { return false };
         let Type::Shaped(s) = &ty else { return false };
         if s.shape.is_none() || s.dims().unwrap_or_default().contains(&Dim::DYNAMIC) || Self::alignment(cr, op).unwrap_or(1) > 1 {
             return false;
@@ -181,7 +182,7 @@ impl MemrefToEmitc {
             Visibility::Nested => return false,
             v => v == Visibility::Private,
         };
-        let mut init = cr.rw.body[op].get("initial_value").cloned();
+        let mut init = cr.rw.body[op].get("initial_value");
         if s.shape.as_ref().is_some_and(Vec::is_empty) {
             let Some(p) = Self::pointee(&res) else { return false };
             res = p;
@@ -189,7 +190,7 @@ impl MemrefToEmitc {
                 init = c.splat_value().map(|v| Const::scalar(v, (*s.elem).clone()).into());
             }
         }
-        let name = cr.rw.body[op].get("sym_name").cloned().unwrap_or(Attribute::Unit);
+        let name = cr.rw.body[op].get("sym_name").unwrap_or(Attribute::Unit);
         let mut data = OpData::build("emitc.global").with("sym_name", name).with("type", Attribute::Type(res));
         if let Some(i) = init.filter(|a| *a != Attribute::Unit) {
             data.set("initial_value", i);
@@ -206,7 +207,7 @@ impl MemrefToEmitc {
     fn get_global(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
         let ty = cr.ty(cr.rw.body[op].results[0]);
         let Some(res) = cr.type_converter().and_then(|tc| tc.convert(&ty)) else { return false };
-        let name = cr.rw.body[op].get("name").cloned().unwrap_or(Attribute::Unit);
+        let name = cr.rw.body[op].get("name").unwrap_or(Attribute::Unit);
         let data = OpData::build("emitc.get_global").with("name", name);
         if matches!(&ty, Type::Shaped(s) if s.kind == ShapedKind::MemRef && s.shape.as_ref().is_some_and(Vec::is_empty)) {
             let Some(elem) = Self::pointee(&res) else { return false };
@@ -222,7 +223,7 @@ impl MemrefToEmitc {
     fn load(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = cr.converted_result(op) else { return false };
-        let memref = cr.rw.body[op].operands[0];
+        let memref = cr.rw.body[op].operands()[0];
         let Some(sub) = Self::element(cr, memref, ops[0], &ops[1..]) else { return false };
         cr.replace_new(op, OpData::build("emitc.load").operands(&[sub]), &[ty]);
         true
@@ -231,7 +232,7 @@ impl MemrefToEmitc {
     #[convert("memref.store")]
     fn store(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
-        let memref = cr.rw.body[op].operands[1];
+        let memref = cr.rw.body[op].operands()[1];
         let Some(sub) = Self::element(cr, memref, ops[1], &ops[2..]) else { return false };
         cr.replace_new(op, OpData::build("emitc.assign").operands(&[sub, ops[0]]), &[]);
         true
@@ -241,16 +242,16 @@ impl MemrefToEmitc {
         let ops = body.ops_in(module);
         let mut have: Vec<alloc::string::String> = ops
             .iter()
-            .filter(|o| body[**o].name == "emitc.include" && body[**o].get("is_standard_include").is_some())
+            .filter(|o| body[**o].name() == "emitc.include" && body[**o].get("is_standard_include").is_some())
             .filter_map(|o| body[*o].get_str("include").map(alloc::string::String::from))
             .collect();
         let block = body.top_block(module);
         let first = body.first_op(block);
         for o in ops {
-            if body[o].name != "emitc.call_opaque" {
+            if body[o].name() != "emitc.call_opaque" {
                 continue;
             }
-            let header = match body[o].get_str("callee") {
+            let header = match body[o].get_str("callee").as_deref() {
                 Some("aligned_alloc" | "free" | "malloc") => if cpp { "cstdlib" } else { "stdlib.h" },
                 Some("memcpy") => if cpp { "cstring" } else { "string.h" },
                 _ => continue,
@@ -258,7 +259,7 @@ impl MemrefToEmitc {
             if have.iter().any(|h| h == header) {
                 continue;
             }
-            let loc = body[module].loc.clone();
+            let loc = body[module].loc();
             let data = OpData::build("emitc.include").with("include", Attribute::str(header)).flag("is_standard_include").located(loc);
             let inc = body.create(data, &[]);
             match first {

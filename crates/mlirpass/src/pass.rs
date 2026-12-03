@@ -5,7 +5,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 use mlirformat::{Error, Item};
-use crate::{Body, OpId, OpData, Shift, ValueId, Ctx};
+use crate::{Body, OpId, Shift, ValueId, Ctx};
 use mlirformat::Trait;
 
 pub trait PassDecl {
@@ -262,9 +262,9 @@ impl PassManager {
 
     pub(crate) fn run_exec(&self, body: &mut Body<'_>, op: OpId, exec: &crate::Exec<'_>) -> Result<(), Error> {
         if let Some(anchor) = &self.anchor
-            && body[op].name != **anchor
+            && body[op].name() != &**anchor
         {
-            return Err(Error(format!("can't run '{anchor}' pass manager on '{}' op", body[op].name)));
+            return Err(Error(format!("can't run '{anchor}' pass manager on '{}' op", body[op].name())));
         }
         for e in &self.entries {
             match e {
@@ -279,12 +279,12 @@ impl PassManager {
                 }
                 Entry::Adaptor(mgrs) => {
                     let work: Vec<(OpId, &PassManager)> = body[op]
-                        .regions
+                        .regions()
                         .iter()
                         .flat_map(|r| &body[*r].blocks)
                         .flat_map(|b| body.ops(*b))
                         .filter_map(|c| {
-                            let name = &body[c].name;
+                            let name = &body[c].name();
                             mgrs.iter().find(|m| m.anchor.as_deref() == Some(&**name)).or_else(|| mgrs.iter().find(|m| m.anchor.is_none())).map(|m| (c, m))
                         })
                         .collect();
@@ -463,11 +463,11 @@ const MOVE_NS_PER_OP: f64 = 300.0;
 
 impl Body<'_> {
     pub fn op_count(&self, op: OpId) -> usize {
-        1 + self[op].regions.iter().flat_map(|r| &self[*r].blocks).flat_map(|b| self.ops(*b)).map(|o| self.op_count(o)).sum::<usize>()
+        1 + self[op].regions().iter().flat_map(|r| &self[*r].blocks).flat_map(|b| self.ops(*b)).map(|o| self.op_count(o)).sum::<usize>()
     }
 
     pub fn children(&self, op: OpId) -> Vec<OpId> {
-        self[op].regions.iter().flat_map(|r| &self[*r].blocks).flat_map(|b| self.ops(*b)).collect()
+        self[op].regions().iter().flat_map(|r| &self[*r].blocks).flat_map(|b| self.ops(*b)).collect()
     }
 }
 
@@ -583,14 +583,14 @@ impl<'a> Body<'a> {
             at = self.parent_op(a);
         }
         for a in ancestors.into_iter().rev() {
-            for n in &self[a].attributes {
+            for n in &self[a].attributes() {
                 let root = sub.root;
                 sub[root].set(&n.name, n.value.clone().unwrap_or(mlirformat::Attribute::Unit));
             }
         }
         sub.home = sub.new_seg(crate::Seg::default());
         let moved = sub.transplant(self, op);
-        sub.home = crate::Id::seg(sub.root);
+        sub.home = mlirformat::Id::seg(sub.root);
         let block = sub.top_block(sub.root);
         sub.insert(moved, block, None);
         (sub, moved)
@@ -601,7 +601,7 @@ impl<'a> Body<'a> {
         self.detach(new);
         let results = self[new].results.clone();
         self.swap_in(op, new);
-        if !self[op].operands.is_empty() {
+        if !self[op].operands().is_empty() {
             self.set_operands(op, Vec::new());
         }
         if !results.is_empty() {
@@ -620,24 +620,27 @@ impl<'a> Body<'a> {
         blocks.sort_unstable();
         let value = |v: ValueId| values.binary_search_by_key(&v, |p| p.0).map(|i| values[i].1).expect("an isolated op uses only its own values");
         for (old, new) in made {
-            let operands: crate::Ids<_> = from[old].operands.iter().map(|v| value(*v)).collect();
-            self.set_operands(new, operands);
-            self[new].successors = from[old].successors.iter().map(|b| blocks[blocks.binary_search_by_key(b, |p| p.0).expect("a successor in the op")].1).collect();
+            let operands: Vec<ValueId> = from[old].operands().iter().map(|v| value(*v)).collect();
+            let successors: Vec<crate::BlockId> = from[old].successors().iter().map(|b| blocks[blocks.binary_search_by_key(b, |p| p.0).expect("a successor in the op")].1).collect();
+            self.relink(new, &operands, &successors);
         }
         new
     }
 
     fn shell(&mut self, from: &Body<'a>, op: OpId, values: &mut Vec<(ValueId, ValueId)>, blocks: &mut Vec<(crate::BlockId, crate::BlockId)>, made: &mut Vec<(OpId, OpId)>) -> OpId {
         let d = &from[op];
-        let data = OpData { operands: crate::Ids::new(), results: crate::Ids::new(), successors: crate::Ids::new(), regions: crate::Ids::new(), parent: None, defaults: false, ..d.clone() };
-        let new = self.push_op(data, &from.types(&d.results));
+        let mut copy = d.op.clone_box();
+        let old_regions = d.regions();
+        let fresh: Vec<crate::RegionId> = old_regions.iter().map(|_| self.new_region()).collect();
+        copy.parts_mut().regions().zip(&fresh).for_each(|(r, f)| *r = *f);
+        let new = self.push_node(copy, false);
+        self[new].given = fresh.len() as u32;
         for (a, b) in d.results.iter().zip(self[new].results.clone()) {
             self[b].loc = from[*a].loc.clone();
             values.push((*a, b));
         }
         made.push((op, new));
-        for r in &d.regions {
-            let nr = self.add_region(new);
+        for (r, nr) in old_regions.iter().zip(fresh) {
             for b in &from[*r].blocks {
                 let args: Vec<_> = from[*b].args.iter().map(|a| (from[*a].ty.clone(), from[*a].loc.clone())).collect();
                 let nb = self.add_block(nr, &args);
@@ -872,11 +875,11 @@ impl Body<'_> {
     }
 
     fn verify_branch_op(&self, op: OpId) -> Result<(), mlirformat::Error> {
-        for (i, succ) in self[op].successors.iter().enumerate() {
+        for (i, succ) in self[op].successors().iter().enumerate() {
             let Some(range) = self.successor_operands(op, i) else { continue };
             let args = &self[*succ].args;
-            if let Some(j) = self[op].operands[range].iter().zip(args).position(|(v, a)| self[*v].ty != self[*a].ty) {
-                return Err(mlirformat::Error(format!("'{}' op type mismatch for bb argument #{j} of successor #{i}", self[op].name)));
+            if let Some(j) = self[op].operands()[range].iter().zip(args).position(|(v, a)| self[*v].ty != self[*a].ty) {
+                return Err(mlirformat::Error(format!("'{}' op type mismatch for bb argument #{j} of successor #{i}", self[op].name())));
             }
         }
         Ok(())
@@ -936,10 +939,10 @@ impl Body<'_> {
         let scope = self.affine_scope(op);
         for (i, v) in operands.iter().enumerate() {
             if i < dims && !self.is_valid_dim_in(*v, scope) {
-                return Err(Error(format!("'{}' op operand cannot be used as a dimension id", self[op].name)));
+                return Err(Error(format!("'{}' op operand cannot be used as a dimension id", self[op].name())));
             }
             if i >= dims && !self.is_valid_symbol_in(*v, scope) {
-                return Err(Error(format!("'{}' op operand cannot be used as a symbol", self[op].name)));
+                return Err(Error(format!("'{}' op operand cannot be used as a symbol", self[op].name())));
             }
         }
         Ok(())
@@ -949,19 +952,19 @@ impl Body<'_> {
     fn verify_affine(&self, op: OpId) -> Result<(), Error> {
         let d = &self[op];
         let dims = |name: &str| self.affine_map(op, name).map_or(0, |m| m.dims as usize);
-        match &*d.name {
-            "affine.load" | "affine.vector_load" => self.verify_identifiers(op, &d.operands[1..], dims("map")),
-            "affine.store" | "affine.vector_store" => self.verify_identifiers(op, &d.operands[2..], dims("map")),
-            "affine.if" => self.verify_identifiers(op, &d.operands, self.integer_set(op, "condition").map_or(0, |s| s.dims as usize)),
+        match &*d.name() {
+            "affine.load" | "affine.vector_load" => self.verify_identifiers(op, &d.operands()[1..], dims("map")),
+            "affine.store" | "affine.vector_store" => self.verify_identifiers(op, &d.operands()[2..], dims("map")),
+            "affine.if" => self.verify_identifiers(op, &d.operands(), self.integer_set(op, "condition").map_or(0, |s| s.dims as usize)),
             "affine.for" => {
                 let Some(sizes) = self.segments(op, "operandSegmentSizes") else { return Ok(()) };
-                let (lb, ub) = (&d.operands[..sizes[0]], &d.operands[sizes[0]..sizes[0] + sizes[1]]);
+                let (lb, ub) = (&d.operands()[..sizes[0]], &d.operands()[sizes[0]..sizes[0] + sizes[1]]);
                 self.verify_identifiers(op, lb, dims("lowerBoundMap"))?;
                 self.verify_identifiers(op, ub, dims("upperBoundMap"))
             }
             "affine.apply" => {
                 let scope = self.affine_scope(op);
-                let misplaced = d.operands.iter().skip(dims("map")).any(|v| self.is_valid_dim_in(*v, scope) && !self.is_valid_symbol_in(*v, scope));
+                let misplaced = d.operands().iter().skip(dims("map")).any(|v| self.is_valid_dim_in(*v, scope) && !self.is_valid_symbol_in(*v, scope));
                 if misplaced { Err(Error(String::from("'affine.apply' op dimensional operand cannot be used as a symbol"))) } else { Ok(()) }
             }
             _ => Ok(()),

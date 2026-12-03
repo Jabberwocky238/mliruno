@@ -60,8 +60,8 @@ impl MathToLibm {
         let Some((shape, _)) = vshape(&ty) else { return false };
         let elem = crate::patterns::elem(&ty).clone();
         let mut result = cr.constant(zeros(&ty), ty.clone());
-        let operands = cr.rw.body[op].operands.clone();
-        let name = alloc::string::String::from(&*cr.rw.body[op].name);
+        let operands = cr.rw.body[op].operands();
+        let name = alloc::string::String::from(&*cr.rw.body[op].name());
         let count: i64 = shape.iter().product();
         for linear in 0..count {
             let mut pos = Vec::new();
@@ -85,9 +85,9 @@ impl MathToLibm {
             return false;
         }
         let f32 = Type::Float(FloatKind::F32);
-        let operands = cr.rw.body[op].operands.clone();
+        let operands = cr.rw.body[op].operands();
         let ext: Vec<ValueId> = operands.iter().map(|v| cr.build(OpData::build("arith.extf").operands(&[*v]), f32.clone())).collect();
-        let name = alloc::string::String::from(&*cr.rw.body[op].name);
+        let name = alloc::string::String::from(&*cr.rw.body[op].name());
         let r = cr.build(OpData::build(&name).operands(&ext), f32);
         cr.replace_new(op, OpData::build("arith.truncf").operands(&[r]), &[ty]);
         true

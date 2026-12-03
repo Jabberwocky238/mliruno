@@ -5,7 +5,8 @@ use crate::patterns;
 use mlirformat::emitc_types::EmitcType;
 use mlirformat::{Attribute, Extended, FunctionType, Type};
 
-use crate::{ConversionRewriter, OpData, OpId, SignatureConversion, ValueId, Visibility};
+use crate::{ConversionRewriter, OpData, OpId, SignatureConversion, ValueId};
+use mlirformat::interfaces::types::{Visibility};
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -31,7 +32,7 @@ impl FuncToEmitc {
         }
         let Some(st) = Self::multi_return_type(cr, op, &types) else { return false };
         cr.rw.set_before(op);
-        let callee = cr.rw.body[op].get("callee").cloned().unwrap_or(Attribute::Unit);
+        let callee = cr.rw.body[op].get("callee").unwrap_or(Attribute::Unit);
         let call = cr.rw.create(OpData::build("emitc.call").operands(&ops).with("callee", callee), &[st]);
         let packed = cr.rw.body[call].results[0];
         let mut values = Vec::new();
@@ -49,7 +50,7 @@ impl FuncToEmitc {
 
     #[convert("func.func")]
     fn func(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], cpp: bool) -> bool {
-        let Some(Attribute::Type(Type::Function(fty))) = cr.rw.body[op].get("function_type").cloned() else { return false };
+        let Some(Attribute::Type(Type::Function(fty))) = cr.rw.body[op].get("function_type") else { return false };
         if fty.results.len() > 1 && cpp {
             return false;
         }
@@ -68,13 +69,13 @@ impl FuncToEmitc {
             },
         };
         let new_ty = Type::Function(alloc::boxed::Box::new(FunctionType { inputs: sig.converted_types().to_vec(), results }));
-        let mut data = OpData::build("emitc.func").with("sym_name", cr.rw.body[op].get("sym_name").cloned().unwrap_or(Attribute::Unit)).with("function_type", Attribute::Type(new_ty));
+        let mut data = OpData::build("emitc.func").with("sym_name", cr.rw.body[op].get("sym_name").unwrap_or(Attribute::Unit)).with("function_type", Attribute::Type(new_ty));
         for a in cr.all_attrs(op) {
             if a.name != "function_type" && a.name != "sym_name" {
                 data.set(&a.name, a.value.unwrap_or(Attribute::Unit));
             }
         }
-        let region = cr.rw.body[op].regions[0];
+        let region = cr.rw.body[op].regions()[0];
         let declaration = cr.rw.body[region].blocks.is_empty();
         let private = cr.rw.body.visibility(op) == Visibility::Private;
         if declaration || private {
@@ -85,7 +86,7 @@ impl FuncToEmitc {
             b.add_region(f);
         });
         if !declaration {
-            let into = cr.rw.body[new].regions[0];
+            let into = cr.rw.body[new].regions()[0];
             cr.inline_region(region, into, None);
             let Some(current) = cr.current else { return false };
             if cr.convert_region_types(into, current, Some(&sig)).is_none() {
@@ -157,16 +158,16 @@ impl FuncToEmitc {
         };
         match body.find_symbol(table, &name) {
             Some(class) => {
-                if body[class].name != "emitc.class" || !matches!(body[class].get("class_type"), Some(Attribute::Int { lit, .. }) if lit == "1") {
+                if body[class].name() != "emitc.class" || !matches!(body[class].get("class_type"), Some(Attribute::Int { lit, .. }) if lit == "1") {
                     return None;
                 }
                 let fields: Vec<OpId> = body.ops_in(class).into_iter().filter(|f| body.parent_op(*f) == Some(class)).collect();
-                if fields.iter().any(|f| body[*f].name == "emitc.func") {
+                if fields.iter().any(|f| body[*f].name() == "emitc.func") {
                     return None;
                 }
-                let fields: Vec<OpId> = fields.into_iter().filter(|f| body[*f].name == "emitc.field").collect();
+                let fields: Vec<OpId> = fields.into_iter().filter(|f| body[*f].name() == "emitc.field").collect();
                 let same = fields.len() == types.len()
-                    && fields.iter().zip(types).enumerate().all(|(i, (f, t))| body[*f].get_str("sym_name") == Some(&Self::field(i)) && body[*f].get("type") == Some(&Attribute::Type(t.clone())));
+                    && fields.iter().zip(types).enumerate().all(|(i, (f, t))| body[*f].get_str("sym_name") == Some(Self::field(i)) && body[*f].get("type") == Some(Attribute::Type(t.clone())));
                 if !same {
                     return None;
                 }
@@ -178,7 +179,7 @@ impl FuncToEmitc {
                     let r = b.add_region(c);
                     b.add_block(r, &[]);
                 });
-                let block = cr.rw.body[cr.rw.body[class].regions[0]].blocks[0];
+                let block = cr.rw.body[cr.rw.body[class].regions()[0]].blocks[0];
                 cr.rw.set_start(block);
                 for (i, t) in types.iter().enumerate() {
                     cr.rw.create(OpData::build("emitc.field").with("sym_name", Attribute::str(&Self::field(i))).with("type", Attribute::Type(t.clone())), &[]);

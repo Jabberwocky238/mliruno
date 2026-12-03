@@ -25,12 +25,12 @@ impl ConvertAffineForToGpu {
         if self.threads > 3 {
             return Err(Error(String::from("'affine.for' op cannot map to more than 3 thread dimensions")));
         }
-        let limit = body[root].regions[0];
+        let limit = body[root].regions()[0];
         let mut f = root;
         let n = (self.blocks + self.threads) as usize;
         for i in 0..n {
             let segs = body.segments(f, "operandSegmentSizes").unwrap_or_default();
-            let bounds = &body[f].operands[..segs[0] + segs[1]];
+            let bounds = &body[f].operands()[..segs[0] + segs[1]];
             let above = bounds.iter().all(|v| body.value_block(*v).and_then(|b| body[b].parent).is_none_or(|r| !Self::within(body, r, limit)));
             if !above {
                 return Err(Error(String::from("'affine.for' op loops with bounds depending on other mapped loops are not supported")));
@@ -38,13 +38,13 @@ impl ConvertAffineForToGpu {
             if i == n - 1 {
                 break;
             }
-            let blk = body[body[f].regions[0]].blocks[0];
+            let blk = body[body[f].regions()[0]].blocks[0];
             if body.len_ops(blk) != 2 {
                 return Err(Error(String::from("'affine.for' op expected perfectly nested loops in the body")));
             }
             let nested = body.first_op(blk).expect("an op in the block");
-            if body[nested].name != "affine.for" {
-                return Err(Error(format!("'{}' op expected a nested loop", body[nested].name)));
+            if body[nested].name() != "affine.for" {
+                return Err(Error(format!("'{}' op expected a nested loop", body[nested].name())));
             }
             f = nested;
         }
@@ -71,7 +71,7 @@ impl ConvertAffineForToGpu {
         let mut cur = root;
         for i in 0..n {
             let segs = rw.body.segments(cur, "operandSegmentSizes").unwrap_or_default();
-            let ops = rw.body[cur].operands.clone();
+            let ops = rw.body[cur].operands();
             if ops.len() > segs[0] + segs[1] {
                 return None;
             }
@@ -87,14 +87,14 @@ impl ConvertAffineForToGpu {
             }
             dims.push(range);
             lbs.push(lb);
-            let blk = rw.body[rw.body[cur].regions[0]].blocks[0];
+            let blk = rw.body[rw.body[cur].regions()[0]].blocks[0];
             ivs.push(rw.body[blk].args[0]);
             steps.push((step, step_v));
             if i != n - 1 {
                 cur = rw.body.first_op(blk).expect("an op in the block");
             }
         }
-        let loc = rw.body[root].loc.clone();
+        let loc = rw.body[root].loc();
         let one = (blocks < 3 || threads < 3).then(|| rw.index_constant(1));
         let size = |k: usize, have: usize, off: usize| if k < have { Some(dims[off + k]) } else { one };
         let sizes: Vec<ValueId> = (0..3).map(|k| size(k, blocks, 0)).chain((0..3).map(|k| size(k, threads, blocks))).collect::<Option<_>>()?;
@@ -104,14 +104,14 @@ impl ConvertAffineForToGpu {
             let r = b.add_region(o);
             b.add_block(r, &vec![(Type::Index, loc.clone()); 12]);
         });
-        let inner = rw.body[rw.body[cur].regions[0]].blocks[0];
+        let inner = rw.body[rw.body[cur].regions()[0]].blocks[0];
         let term = rw.body.last_op(inner)?;
         let mut t = OpData::build("gpu.terminator");
-        t.loc = rw.body[term].loc.clone();
+        t.loc = rw.body[term].loc();
         rw.body.erase(term);
         let t = rw.body.create(t, &[]);
         rw.body.insert(t, inner, None);
-        let lblock: BlockId = rw.body[rw.body[launch].regions[0]].blocks[0];
+        let lblock: BlockId = rw.body[rw.body[launch].regions()[0]].blocks[0];
         let front = rw.body.first_op(lblock);
         rw.body.splice(inner, None, lblock, front);
         rw.ip = Some(InsertPoint { block: lblock, before: rw.body.first_op(lblock) });
@@ -132,8 +132,8 @@ impl ConvertAffineForToGpu {
 
 impl crate::Run for ConvertAffineForToGpu {
     fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
-        let Some(&region) = body[op].regions.first() else { return Ok(()) };
-        let loops: Vec<OpId> = body[region].blocks.iter().flat_map(|b| body.block_ops(*b)).filter(|o| body[*o].name == "affine.for").collect();
+        let Some(&region) = body[op].regions().first() else { return Ok(()) };
+        let loops: Vec<OpId> = body[region].blocks.iter().flat_map(|b| body.block_ops(*b)).filter(|o| body[*o].name() == "affine.for").collect();
         for f in loops {
             self.mappable(body, f)?;
             let mut quiet = crate::Quiet;

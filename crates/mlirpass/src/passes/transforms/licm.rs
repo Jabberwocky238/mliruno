@@ -24,7 +24,7 @@ impl<'a> Body<'a> {
     }
 
     fn post_order_into(&self, op: OpId, out: &mut Vec<OpId>) {
-        for r in &self[op].regions {
+        for r in &self[op].regions() {
             for b in &self[*r].blocks {
                 for o in &self.block_ops(*b) {
                     self.post_order_into(*o, out);
@@ -38,8 +38,8 @@ impl<'a> Body<'a> {
         if !self.has(op, Trait::LoopLikeOpInterface) {
             return None;
         }
-        let r = &self[op].regions;
-        Some(match &*self[op].name {
+        let r = &self[op].regions();
+        Some(match &*self[op].name() {
             "scf.while" => r.clone().to_vec(),
             _ => r.first().map(|x| alloc::vec![*x]).unwrap_or_default(),
         })
@@ -70,7 +70,7 @@ impl<'a> Body<'a> {
         }
         let mut ok = true;
         self.walk(op, &mut |child| {
-            for v in &self[child].operands {
+            for v in &self[child].operands() {
                 let owner = match self[*v].def {
                     crate::Def::Result(o, _) => self.parent_op(o),
                     crate::Def::Arg(b, _) => self.block_owner(b),

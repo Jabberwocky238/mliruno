@@ -208,10 +208,16 @@ impl OpArgs {
         if let Some(r) = self.results.iter().find(|r| !marked.iter().any(|m| m.ident == **r && matches!(m.kind, Kind::DType(..)))) {
             return Err(Error::new(r.span(), format!("`{r}` is not a #[dtype] field")));
         }
-        let lt = item.generics.lifetimes().next().map_or(quote!('static), |l| {
-            let l = &l.lifetime;
+        if item.generics.type_params().next().is_some() || item.generics.const_params().next().is_some() || item.generics.lifetimes().count() > 1 {
+            return Err(Error::new_spanned(&item.generics, "#[mlir::op] takes a struct of at most one lifetime"));
+        }
+        if item.generics.lifetimes().next().is_none() {
+            item.generics.params.push(parse_quote!('a));
+        }
+        let lt = {
+            let l = &item.generics.lifetimes().next().expect("a lifetime").lifetime;
             quote!(#l)
-        });
+        };
         let (args, idents): (Vec<_>, Vec<_>) = named.named.iter().map(|f| {
             let (id, t) = (&f.ident, &f.ty);
             (quote!(#id: #t), quote!(#id))
@@ -229,9 +235,7 @@ impl OpArgs {
         }).collect();
         let extra = |name: &str, role: Ts| quote!(::mlirformat::Field { name: #name, variadic: false, role: ::mlirformat::Role::#role, ty: ::mlirformat::FieldType::Attr { required: false } });
         fields.extend([extra("{}", quote!(Attrs)), extra("@", quote!(Loc))]);
-        let fields = quote! {
-            const KEYS: &'static [&'static str] = &[#(#keys),*];
-            const FIELDS: &'static [::mlirformat::Field] = &[#(#fields),*];
+        let fns = quote! {
             fn from_fields(f: &mut ::mlirformat::Fields) -> ::core::result::Result<Self, ::mlirformat::Error> {
                 ::core::result::Result::Ok(Self { #(#takes),* })
             }
@@ -264,27 +268,166 @@ impl OpArgs {
                 }
             }
         };
-        let op_impl = match (&self.format, self.custom) {
-            (_, true) => quote! {
-                impl #ig ::mlirformat::Op for #ty #tg #wc {
-                    const NAME: &'static str = #name;
-                    const FORMAT: &'static str = "";
-                    #fields
-                }
-            },
-            (format, false) => {
-                let (format, custom) = format.as_ref().map_or_else(|| (quote!(""), quote!(const CUSTOM: bool = false;)), |f| (quote!(#f), quote!()));
-                quote! {
-                    impl #ig ::mlirformat::Op for #ty #tg #wc {
-                        const NAME: &'static str = #name;
-                        const FORMAT: &'static str = #format;
-                        #custom
-                        #fields
-                    }
+        let (format, custom, dual) = match (&self.format, self.custom) {
+            (_, true) => (quote!(""), true, quote!()),
+            (Some(f), false) => (quote!(#f), true, dual),
+            (None, false) => (quote!(""), false, dual),
+        };
 
-                    #dual
+        // the groups, a slice of each field
+        let slices = |pick: &dyn Fn(&Marked) -> bool| -> (Vec<Ts>, Vec<Ts>) {
+            marked.iter().filter(|m| pick(m)).map(|m| {
+                let id = &m.ident;
+                match m.variadic {
+                    true => (quote!(&self.#id[..]), quote!(&mut self.#id[..])),
+                    false => (quote!(::core::slice::from_ref(&self.#id)), quote!(::core::slice::from_mut(&mut self.#id))),
+                }
+            }).unzip()
+        };
+        let (operands, operands_mut) = slices(&|m| matches!(m.kind, Kind::Slot(_)));
+        let (successors, successors_mut) = slices(&|m| matches!(m.kind, Kind::Successor));
+        let (regions, regions_mut) = slices(&|m| matches!(m.kind, Kind::Region));
+        let (results, results_mut): (Vec<Ts>, Vec<Ts>) = self.results.iter().map(|r| {
+            let m = marked.iter().find(|m| m.ident == *r).expect("a result field");
+            match m.variadic {
+                true => (quote!(&self.#r[..]), quote!(&mut self.#r[..])),
+                false => (quote!(::core::slice::from_ref(&self.#r)), quote!(::core::slice::from_mut(&mut self.#r))),
+            }
+        }).unzip();
+
+        // the properties: how each reads as an attribute and is set from one
+        let unit = quote!(::mlirformat::Attribute::Unit);
+        let (mut gets, mut sets, mut prop_keys) = (Vec::new(), Vec::new(), Vec::new());
+        for ((i, m), f) in marked.iter().enumerate().zip(named.named.iter()).filter(|((_, m), _)| matches!(m.kind, Kind::Prop { .. })) {
+            let (id, key) = (&m.ident, &m.name);
+            let field = quote!(<Self as ::mlirformat::Op<#lt>>::spec().fields[#i]);
+            let inner = option_of(&f.ty);
+            let is_attr = last_segment(inner.unwrap_or(&f.ty)).as_deref() == Some("Attribute");
+            let without = format!("`{}` cannot be without `{key}`", self.name.value());
+            let required = quote!(::core::result::Result::Err(::core::convert::From::from(#without)));
+            let of = |t: &Type| quote!(::mlirformat::Content::Attr(::mlirformat::IntoStatic::into_static(a)).to::<#t>()?);
+            let (get, set) = match (is_attr, inner, m.unit) {
+                (true, None, _) => (quote!(#field.retype(::core::option::Option::Some(self.#id.clone())).ok().flatten()), quote!(match a {
+                    ::core::option::Option::Some(a) => self.#id = a,
+                    ::core::option::Option::None => return #required,
+                })),
+                (true, Some(_), _) => (quote!(#field.retype(self.#id.clone()).ok().flatten()), quote!(self.#id = a)),
+                (_, _, true) => (quote!(self.#id.then_some(#unit)), quote!(match a {
+                    ::core::option::Option::None => self.#id = false,
+                    ::core::option::Option::Some(#unit) => self.#id = true,
+                    ::core::option::Option::Some(_) => return ::core::result::Result::Err(::core::convert::From::from("a unit attribute")),
+                })),
+                (false, Some(t), _) => {
+                    let of = of(t);
+                    (quote!(#field.attr(::mlirformat::Content::of(&self.#id).ok()?).ok().flatten()), quote!(self.#id = match a {
+                        ::core::option::Option::Some(a) => ::core::option::Option::Some(#of),
+                        ::core::option::Option::None => ::core::option::Option::None,
+                    }))
+                }
+                (false, None, _) => {
+                    let of = of(&f.ty);
+                    (quote!(#field.attr(::mlirformat::Content::of(&self.#id).ok()?).ok().flatten()), quote!(match a {
+                        ::core::option::Option::Some(a) => self.#id = #of,
+                        ::core::option::Option::None => return #required,
+                    }))
+                }
+            };
+            gets.push(get);
+            sets.push(set);
+            prop_keys.push(key.clone());
+        }
+        let static_ty = quote!(#ty<'static>);
+        let op_impl = quote! {
+            // SAFETY: `type_key` is the struct's of `'static`; the struct is `Op` of its own lifetime alone
+            unsafe impl #ig ::mlirformat::Op<#lt> for #ty #tg #wc {
+                #[inline]
+                fn spec() -> &'static ::mlirformat::OpSpec {
+                    const { &::mlirformat::OpSpec { name: #name, keys: &[#(#keys),*], fields: &[#(#fields),*], format: #format, custom: #custom } }
+                }
+
+                #[inline]
+                fn static_key() -> ::core::any::TypeId {
+                    ::core::any::TypeId::of::<#static_ty>()
+                }
+
+                #[inline]
+                fn build<'__b>(op: ::mlirformat::Operation<'__b>) -> ::core::result::Result<::mlirformat::__Box<dyn ::mlirformat::Op<'__b> + '__b>, (::mlirformat::Error, ::mlirformat::Operation<'__b>)> {
+                    match op.to_op::<#ty<'__b>>() {
+                        ::core::result::Result::Ok(x) => ::core::result::Result::Ok(::mlirformat::__Box::new(x)),
+                        ::core::result::Result::Err(e) => ::core::result::Result::Err((e, op)),
+                    }
+                }
+
+                #fns
+
+                #[inline]
+                fn name(&self) -> &str {
+                    #name
+                }
+
+                #[inline]
+                fn type_key(&self) -> ::core::any::TypeId {
+                    ::core::any::TypeId::of::<#static_ty>()
+                }
+
+                #[inline]
+                fn parts(&self) -> ::mlirformat::Parts<'_, #lt> {
+                    let mut p = ::mlirformat::Parts::default();
+                    #(p.operands.push(#operands);)*
+                    #(p.results.push(#results);)*
+                    #(p.successors.push(#successors);)*
+                    #(p.regions.push(#regions);)*
+                    p.attrs = &self.attrs;
+                    p.loc = self.loc.as_ref();
+                    p
+                }
+
+                #[inline]
+                fn parts_mut(&mut self) -> ::mlirformat::PartsMut<'_, #lt> {
+                    let mut p = ::mlirformat::PartsMut::default();
+                    #(p.operands.push(#operands_mut);)*
+                    #(p.results.push(#results_mut);)*
+                    #(p.successors.push(#successors_mut);)*
+                    #(p.regions.push(#regions_mut);)*
+                    p.attrs = ::core::option::Option::Some(&mut self.attrs);
+                    p.loc = ::core::option::Option::Some(&mut self.loc);
+                    p
+                }
+
+                #[inline]
+                fn attr(&self, name: &str) -> ::core::option::Option<::mlirformat::Attribute<#lt>> {
+                    match name {
+                        #(#prop_keys => #gets,)*
+                        _ => self.attrs.iter().find(|a| a.name == name).map(::mlirformat::__value_of),
+                    }
+                }
+
+                #[allow(unreachable_code)]
+                fn set_attr(&mut self, name: &str, a: ::core::option::Option<::mlirformat::Attribute<#lt>>) -> ::core::result::Result<(), ::mlirformat::Error> {
+                    match name {
+                        #(#prop_keys => { #sets; })*
+                        _ => ::mlirformat::__set_in(&mut self.attrs, name, a),
+                    }
+                    ::core::result::Result::Ok(())
+                }
+
+                #[inline]
+                fn to_operation(&self) -> ::core::result::Result<::mlirformat::Operation<#lt>, ::mlirformat::Error> {
+                    ::mlirformat::Operation::of_op(self)
+                }
+
+                #[inline]
+                fn clone_box(&self) -> ::mlirformat::__Box<dyn ::mlirformat::Op<#lt> + #lt> {
+                    ::mlirformat::__Box::new(::core::clone::Clone::clone(self))
+                }
+
+                #[inline]
+                fn eq_dyn(&self, other: &dyn ::mlirformat::Op<#lt>) -> bool {
+                    ::mlirformat::downcast_ref::<Self>(other).is_some_and(|o| o == self)
                 }
             }
+
+            #dual
         };
         Ok(quote! {
             #[derive(::core::fmt::Debug, ::core::clone::Clone, ::core::cmp::PartialEq)]
@@ -302,8 +445,8 @@ impl OpArgs {
             impl #de_ig ::mlirformat::__serde::Deserialize<'de> for #ty #tg #wc {
                 #[inline]
                 fn deserialize<D: ::mlirformat::__serde::Deserializer<'de>>(d: D) -> ::core::result::Result<Self, D::Error> {
-                    let mut f = ::mlirformat::Fields::read(d, #name, <Self as ::mlirformat::Op>::KEYS)?;
-                    <Self as ::mlirformat::Op>::from_fields(&mut f).map_err(<D::Error as ::mlirformat::__serde::de::Error>::custom)
+                    let mut f = ::mlirformat::Fields::read(d, #name, <Self as ::mlirformat::Op<#lt>>::spec().keys)?;
+                    <Self as ::mlirformat::Op<#lt>>::from_fields(&mut f).map_err(<D::Error as ::mlirformat::__serde::de::Error>::custom)
                 }
             }
 
@@ -312,6 +455,14 @@ impl OpArgs {
                 #[inline]
                 pub fn new(#(#args),*) -> Self {
                     Self { #(#idents,)* attrs: ::mlirformat::__Vec::new(), loc: ::core::option::Option::None }
+                }
+            }
+
+            impl #ty<'static> {
+                /// How the op reads and prints, to load into an [`MlirOpt`](::mlirformat::MlirOpt)
+                #[inline]
+                pub fn template() -> ::mlirformat::Template {
+                    ::mlirformat::Template::of::<Self>()
                 }
             }
 
@@ -336,7 +487,7 @@ impl OpArgs {
                 #[inline]
                 fn try_from(src: &str) -> ::mlirformat::R<Self> {
                     ::mlirformat::Parser::read(src, |p| {
-                        p.op_name(<Self as ::mlirformat::Op>::NAME)?;
+                        p.op_name(<Self as ::mlirformat::Op<#lt>>::spec().name)?;
                         <Self as ::mlirformat::Parse>::parse(p)
                     })
                 }

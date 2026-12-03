@@ -1,3 +1,4 @@
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -5,7 +6,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 pub use crate::common::*;
-pub use crate::dialects::{affine, affine_ops, arith, bufferization, bufferization_ops as bufferization_hand, scf_ops as scf_hand, vector_ops as vector_hand, gpu_ops as gpu_hand, llvm_ops as llvm_hand, linalg_ops as linalg_hand, builtin, cf, complex, emitc, emitc_types, func, gpu, index, linalg, llvm, llvm_types, math, memref, pdl, r#async, scf, shape, spirv, spirv_types, tensor, tosa, ub, vector, x86, amdgpu, arm_neon, arm_sme, arm_sve, glsl, nir, nvgpu, nvvm, rocdl, xegpu, xevm, acc, irdl, ml_program, mpi, omp, pdl_interp, ptr, quant, shard, smt, sparse_tensor, transform, vcix, wasmssa};
+pub use crate::dialects::{affine, affine_ops, arith, bufferization, bufferization_ops as bufferization_hand, tosa_ops as tosa_hand, transform_ops as transform_hand, spirv_ops as spirv_hand, wasmssa_ops as wasmssa_hand, omp_ops as omp_hand, scf_ops as scf_hand, vector_ops as vector_hand, gpu_ops as gpu_hand, llvm_ops as llvm_hand, linalg_ops as linalg_hand, builtin, cf, complex, emitc, emitc_types, func, gpu, index, linalg, llvm, llvm_types, math, memref, pdl, r#async, scf, shape, spirv, spirv_types, tensor, tosa, ub, vector, x86, amdgpu, arm_neon, arm_sme, arm_sve, glsl, nir, nvgpu, nvvm, rocdl, xegpu, xevm, acc, irdl, ml_program, mpi, omp, pdl_interp, ptr, quant, shard, smt, sparse_tensor, transform, vcix, wasmssa};
 pub use crate::printer::{Emit, IdText, Ids, IntoStatic, Printer, Reborrow, Sep, Shown, ShownFrom, ShownIn, Signature, Spacer, Untyped};
 use crate::Source;
 pub use crate::parser::{Fields, Parser, R, Read};
@@ -129,7 +130,8 @@ impl MlirOpt {
             .inject(gpu_hand::LaunchFunc::template())
             .inject(linalg_hand::Generic::template())
             .inject(linalg_hand::Yield::template());
-        for t in llvm_hand::LlvmHand::templates() {
+        for t in llvm_hand::LlvmHand::templates().into_iter().chain(tosa_hand::templates()).chain(affine_ops::by_hand::templates()).chain(transform_hand::templates()).chain(spirv_hand::templates()).chain(wasmssa_hand::templates()).chain(vector_hand::by_hand::templates()).chain(scf_hand::by_hand::templates()).chain(omp_hand::templates())
+            .chain(crate::dialects::llvm_more_ops::templates()) {
             opt.inject(t);
         }
         for t in linalg_hand::named_templates().into_iter().chain(linalg_hand::contraction_templates()).chain(linalg_hand::dst_templates()) {
@@ -181,6 +183,14 @@ impl MlirOpt {
     #[inline]
     pub fn format(&self, name: &str) -> Option<&Format<'static>> {
         self.formats.get(name).map(|f| &**f)
+    }
+
+    /// `op` as its op struct, or `op` back where no struct of its name takes it
+    pub fn build<'a>(&self, op: Operation<'a>) -> Result<Box<dyn Op<'a> + 'a>, Operation<'a>> {
+        match self.ops.get(&*op.name) {
+            Some(t) => (t.build)(op).map_err(|(_, op)| op),
+            None => Err(op),
+        }
     }
 
     #[inline]
@@ -255,25 +265,26 @@ impl MlirOpt {
 
 impl Template {
     #[inline]
-    pub fn of<O: Op + 'static>() -> Self {
-        Self { name: O::NAME, custom: O::CUSTOM, parse: Self::parse_as::<O>, print: Self::print_as::<O>, defaults: Self::defaults_of::<O>, format: Self::format_of::<O> }
+    pub fn of<O: Op<'static> + Parse>() -> Self {
+        let s = O::spec();
+        Self { name: s.name, custom: s.custom, parse: Self::parse_as::<O>, print: Self::print_as::<O>, defaults: Self::defaults_of::<O>, format: Self::format_of::<O>, schema: Schema::of::<O>, build: O::build }
     }
 
     #[inline]
-    fn format_of<O: Op>() -> Option<Format<'static>> {
-        (O::CUSTOM && !O::FORMAT.is_empty()).then(|| Format::of::<O>().ok()).flatten()
+    fn format_of<O: Op<'static> + Parse>() -> Option<Format<'static>> {
+        (O::spec().custom && !O::spec().format.is_empty()).then(|| Format::of::<O>().ok()).flatten()
     }
 
     #[inline]
-    fn defaults_of<O: Op>() -> Vec<NamedAttr<'static>> {
+    fn defaults_of<O: Op<'static> + Parse>() -> Vec<NamedAttr<'static>> {
         Schema::of::<O>().defaults()
     }
 
     #[inline]
-    fn parse_as<'a, O: Op>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
-        if O::CUSTOM && !O::FORMAT.is_empty() {
+    fn parse_as<'a, O: Op<'static> + Parse>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+        if O::spec().custom && !O::spec().format.is_empty() {
             let opt = p.opt();
-            return match opt.format(O::NAME) {
+            return match opt.format(O::spec().name) {
                 Some(f) => f.parse_op(p),
                 None => Format::of::<O>().or_else(|e| p.err(e.0))?.parse_op(p),
             };
@@ -282,9 +293,9 @@ impl Template {
         Operation::of_owned_op(op).or_else(|e| p.err(e.0))
     }
 
-    fn print_as<O: Op>(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
-        O::CUSTOM.then_some(())?;
-        match O::FORMAT {
+    fn print_as<O: Op<'static> + Parse>(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+        O::spec().custom.then_some(())?;
+        match O::spec().format {
             "" => {
                 let typed = op.to_op::<O>().ok()?;
                 p.attempt(|q| Some(typed.print(q)))
@@ -292,7 +303,7 @@ impl Template {
             _ => {
                 let opt = p.opt();
                 let built;
-                let format = match opt.format(O::NAME) {
+                let format = match opt.format(O::spec().name) {
                     Some(f) => f,
                     None => {
                         built = Format::of::<O>().ok()?;

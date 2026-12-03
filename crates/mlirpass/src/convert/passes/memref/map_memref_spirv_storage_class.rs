@@ -28,7 +28,7 @@ impl crate::Run for MapMemrefSpirvStorageClass {
             at = body.parent_op(o);
         }
         match api.map_memory_spaces(body, op).first() {
-            Some(bad) => Err(mlirformat::Error(alloc::format!("'{}' op failed to legalize memory space", body[*bad].name))),
+            Some(bad) => Err(mlirformat::Error(alloc::format!("'{}' op failed to legalize memory space", body[*bad].name()))),
             None => Ok(()),
         }
     }

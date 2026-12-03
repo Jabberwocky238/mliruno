@@ -9,7 +9,7 @@ impl crate::Run for ConvertVectorToXegpu {
         let mut set = crate::PatternSet::default();
         VectorToXegpu::patterns(&mut set);
         PrepareVectorToMma::patterns(&mut set);
-        for r in body[op].regions.clone() {
+        for r in body[op].regions() {
             body.apply_greedily(r, &set, &GreedyConfig::default());
         }
         Ok(())

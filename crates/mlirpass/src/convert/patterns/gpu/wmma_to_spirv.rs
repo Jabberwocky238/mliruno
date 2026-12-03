@@ -39,8 +39,8 @@ impl WmmaToSpirv {
     fn const_indices<'a>(cr: &Cr<'_, 'a, '_>, idx: &[ValueId]) -> Option<Attribute<'a>> {
         let b = &cr.rw.body;
         let vals = idx.iter().map(|v| {
-            let d = b.def_op(*v).filter(|d| b[*d].name == "arith.constant" && b[*v].ty == Type::Index)?;
-            let i = Const::try_from(b[d].get("value")?).ok()?.as_int()?.signed();
+            let d = b.def_op(*v).filter(|d| b[*d].name() == "arith.constant" && b[*v].ty == Type::Index)?;
+            let i = Const::try_from(&b[d].get("value")?).ok()?.as_int()?.signed();
             Some(Attribute::i32((i as i32).into()))
         });
         Some(Attribute::Array(vals.collect::<Option<Vec<_>>>()?))
@@ -61,14 +61,14 @@ impl WmmaToSpirv {
     }
 
     fn stride_layout<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId) -> Option<(ValueId, Attribute<'a>)> {
-        let stride = Const::try_from(cr.rw.body[op].get("leadDimension")?).ok()?.as_int()?.signed();
+        let stride = Const::try_from(&cr.rw.body[op].get("leadDimension")?).ok()?.as_int()?.signed();
         let col = cr.rw.body[op].get("transpose").is_some_and(|a| !matches!(a, Attribute::Bool(false)));
         let s = cr.spirv_const(Type::int(32), Attribute::integer(stride, Type::int(32)));
         Some((s, Cr::spirv_enum("coop_matrix_layout_khr", if col { "ColumnMajor" } else { "RowMajor" })))
     }
 
     fn ptr(cr: &mut Cr<'_, '_, '_>, op: OpId, ops: &[ValueId], at: usize, o: MemrefSpirvOptions) -> Option<ValueId> {
-        let m = cr.rw.body[op].operands[at];
+        let m = cr.rw.body[op].operands()[at];
         let Type::Shaped(s) = cr.rw.body[m].ty.clone() else { return None };
         MemrefToSpirv::element_ptr(cr, &s, ops[at], &ops[at + 1..], o)
     }
@@ -123,7 +123,7 @@ impl WmmaToSpirv {
     fn extract(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MemrefSpirvOptions) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Ok(SpirvType::CoopMatrix { elem, .. }) = SpirvType::try_from(&cr.rw.body[ops[0]].ty) else { return false };
-        let idx = cr.rw.body[op].operands[1..].to_vec();
+        let idx = cr.rw.body[op].operands()[1..].to_vec();
         let Some(indices) = Self::const_indices(cr, &idx) else { return false };
         cr.replace_new(op, OpData::build("spirv.CompositeExtract").operands(&ops[..1]).with("indices", indices), &[(*elem).owned()]);
         true
@@ -133,7 +133,7 @@ impl WmmaToSpirv {
     fn insert(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MemrefSpirvOptions) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let ty = cr.rw.body[ops[1]].ty.clone();
-        let idx = cr.rw.body[op].operands[2..].to_vec();
+        let idx = cr.rw.body[op].operands()[2..].to_vec();
         let Some(indices) = Self::const_indices(cr, &idx) else { return false };
         cr.replace_new(op, OpData::build("spirv.CompositeInsert").operands(&ops[..2]).with("indices", indices), &[ty]);
         true
@@ -176,16 +176,16 @@ impl WmmaToSpirv {
         if !matches!(b[op].get("opType"), Some(Attribute::Extended { ext, .. }) if ext.body.as_deref().unwrap_or("").contains("mulf")) {
             return false;
         }
-        let is_const = |v: ValueId| b.def_op(v).is_some_and(|d| b[d].name == "gpu.subgroup_mma_constant_matrix");
-        let (splat, matrix) = if is_const(b[op].operands[0]) {
+        let is_const = |v: ValueId| b.def_op(v).is_some_and(|d| b[d].name() == "gpu.subgroup_mma_constant_matrix");
+        let (splat, matrix) = if is_const(b[op].operands()[0]) {
             (ops[0], ops[1])
-        } else if is_const(b[op].operands[1]) {
+        } else if is_const(b[op].operands()[1]) {
             (ops[1], ops[0])
         } else {
             return false;
         };
-        let Some(cc) = b.def_op(splat).filter(|d| b[*d].name == "spirv.CompositeConstruct") else { return false };
-        let [scalar] = b[cc].operands[..] else { return false };
+        let Some(cc) = b.def_op(splat).filter(|d| b[*d].name() == "spirv.CompositeConstruct") else { return false };
+        let [scalar] = b[cc].operands()[..] else { return false };
         let Some(ty) = Self::result_ty(cr, op) else { return false };
         cr.replace_new(op, OpData::build("spirv.MatrixTimesScalar").operands(&[matrix, scalar]), &[ty]);
         true

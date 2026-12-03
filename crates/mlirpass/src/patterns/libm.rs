@@ -22,7 +22,7 @@ impl Libm {
             table = b.parent_op(t);
         }
         let Some(table) = table else { return false };
-        let operands = b[op].operands.clone();
+        let operands = b[op].operands();
         let results = b.types(&b[op].results);
         if b.lookup(table, name).is_none() {
             let ty = FunctionType { inputs: b.types(&operands), results: results.clone() };
@@ -32,7 +32,7 @@ impl Libm {
             }
             let f = cr.rw.body.create(data, &[]);
             cr.rw.body.add_region(f);
-            let top = cr.rw.body[cr.rw.body[table].regions[0]].blocks[0];
+            let top = cr.rw.body[cr.rw.body[table].regions()[0]].blocks[0];
             let first = cr.rw.body.first_op(top);
             cr.rw.move_before(f, top, first);
         }

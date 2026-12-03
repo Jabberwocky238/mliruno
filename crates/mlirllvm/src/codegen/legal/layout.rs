@@ -38,6 +38,10 @@ impl Layout {
         let mut ints: BTreeMap<u32, u64> = [(1, 1), (8, 1), (16, 2), (32, 4), (64, 8), (128, 16)].into_iter().collect();
         let mut floats: BTreeMap<u32, u64> = [(16, 2), (32, 4), (64, 8), (80, 16), (128, 16)].into_iter().collect();
         let mut ptr_bytes = u64::from(ptr_bits / 8);
+        // LLVM's own default under a layout string is `i64:32:64` (what i386's leaves as it is)
+        if !spec.is_empty() {
+            ints.insert(64, 4);
+        }
         for part in spec.split('-') {
             let bits = |s: &str| s.split(':').nth(1).and_then(|a| a.parse::<u64>().ok()).map(|b| b / 8);
             if let Some(rest) = part.strip_prefix('i')

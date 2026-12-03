@@ -335,9 +335,6 @@ impl<'x> Verify<'x> for Item<'x> {
 
 impl<'x> Verify<'x> for Operation<'x> {
     fn verify(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
-        if self.raw.is_some() && v.opt.template(&self.name).is_some_and(|t| t.custom) {
-            return Err(Invalid::CustomForm(self.name.to_string()));
-        }
         v.loc(&self.loc)?;
         if let Some(ir) = v.ir {
             let entry_names = || self.regions.iter().filter_map(|r| ir.blocks(*r).first()).flat_map(|b| &ir.node(*b).args).filter_map(|a| v.spelled(a.value)).map(|(n, _)| n);
@@ -355,7 +352,9 @@ impl<'x> Verify<'x> for Operation<'x> {
             _ => &[],
         };
         for (name, c) in ods::C::of_op(&self.name) {
-            if let Some(a) = props.iter().chain(&self.attributes).find(|a| a.name == *name)
+            // a unit property unset is `false` in the dictionary of properties
+            let unset = |a: &NamedAttr<'_>| matches!((c, &a.value), (ods::C::Unit, Some(Attribute::Bool(false))));
+            if let Some(a) = props.iter().find(|a| a.name == *name).filter(|a| !unset(a)).or_else(|| self.attributes.iter().find(|a| a.name == *name))
                 && !c.admits(a.value.as_ref())
             {
                 return Err(Invalid::AttrConstraint { op: self.name.to_string(), attr: (*name).into() });
@@ -372,20 +371,10 @@ impl<'x> Verify<'x> for Operation<'x> {
         self.properties.verify(v)?;
         self.attributes.verify(v)?;
         self.ty.verify(v)?;
-        for t in self.raw.iter().flatten().filter_map(|p| if let crate::Piece::Text(t) = p { Some(t) } else { None }) {
-            v.raw_text(t)?;
-        }
         let isolated = v.opt.op_info(&self.name).is_some_and(|i| i.has(crate::Trait::IsIsolatedFromAbove));
-        let raw = self.raw.iter().flatten().filter_map(|p| if let crate::Piece::Region(r) = p { Some(*r) } else { None });
-        let names = self.raw.iter().flatten().any(|p| matches!(p, crate::Piece::Text(t) if t.contains('%')));
         v.regions(self.regions.iter().copied(), isolated, false)?;
-        v.regions(raw, isolated, names)?;
         let counts = self.results.len();
-        let raw_tys = self.raw.as_ref().and_then(|_| rules(&self.name)?.raw_results(v, self)).filter(|ts| ts.len() == counts);
-        let given: Vec<Cow<'x, Type<'x>>> = match raw_tys {
-            Some(ts) => ts.into_iter().map(Cow::Owned).collect(),
-            None => self.ty.results.iter().map(Cow::Borrowed).collect(),
-        };
+        let given: Vec<Cow<'x, Type<'x>>> = self.ty.results.iter().map(Cow::Borrowed).collect();
         let typed = counts == given.len();
         let mut tys = given.into_iter().map(Some).chain(core::iter::repeat(None)).map(|t| t.filter(|_| typed));
         let Some(ir) = v.ir else { return Ok(()) };
@@ -512,10 +501,6 @@ trait DialectRules: Sync {
         Ok(())
     }
 
-    #[inline]
-    fn raw_results<'x>(&self, _v: &Verifier<'x>, _op: &'x Operation<'x>) -> Option<Vec<Type<'x>>> {
-        None
-    }
 }
 
 const DIALECTS: &[&dyn DialectRules] = &[&acc::Acc, &arm_sve::ArmSve, &builtin::Builtin, &llvm::Llvm, &ptr::Ptr, &quant::Quant, &rocdl::Rocdl, &spirv::Spirv, &test::Test, &tosa::Tosa, &xegpu::XeGpu];

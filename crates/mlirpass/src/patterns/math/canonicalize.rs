@@ -148,7 +148,7 @@ impl<'x, 'a> Folder<'x, 'a> {
     }
 
     pub fn math(&mut self) -> Fold<'a> {
-        let name = self.b[self.op].name.clone();
+        let name = alloc::string::String::from(self.b[self.op].name());
         let Some(op) = name.strip_prefix("math.") else { return Fold::Failed };
         match op {
             "absf" => self.float_unary(|a| Some(if a.is_negative() { a.neg() } else { a })),

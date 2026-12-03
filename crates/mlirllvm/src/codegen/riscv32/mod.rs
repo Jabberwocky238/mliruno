@@ -22,7 +22,7 @@ use mlirformat::Error;
 use mlirformat::llvm::ICmpPredicate;
 
 use super::machine::{Frame, Homes, Index, MachineCode, MachineReloc, Ops, Optimism, Pools, Pred, RelocKind, SLOT, Step, Template, fused_compares, is_call};
-use crate::codegen::{Fast, FastEmit, Isd, Kinds, Mvt, OperandKind};
+use crate::codegen::{ArgAbi, Fast, FastEmit, Isd, Kinds, Mvt, OperandKind};
 use crate::{BlockId, Body, Emit, OpId, ValueId};
 use encode::{A, Asm};
 use isel::{FAST, ImmPred, Opcode, Reg};
@@ -105,6 +105,28 @@ const T: [Reg; 3] = [Reg::X5, Reg::X6, Reg::X7];
 /// The address of a slot too far from the frame pointer for an offset.
 const FAR: Reg = Reg::X31;
 const ARGS: [Reg; 8] = [Reg::X10, Reg::X11, Reg::X12, Reg::X13, Reg::X14, Reg::X15, Reg::X16, Reg::X17];
+
+/// The stack offset of each argument word past `a7` (`None` for one in a register) and the area's
+/// bytes: the ilp32 psABI puts a two-word scalar (an `i64`, a `double`) that starts on the stack
+/// at an 8-aligned offset; a composite's words are 4-aligned.
+fn stack_offsets(abi: &[ArgAbi], n: usize) -> (Vec<Option<i32>>, i32) {
+    let (mut out, mut at) = (Vec::with_capacity(n), 0);
+    for i in 0..n {
+        if i < ARGS.len() {
+            out.push(None);
+            continue;
+        }
+        if let Some(a) = abi.get(i) {
+            let first = i == 0 || abi.get(i - 1).map(|p| p.group) != Some(a.group);
+            if first && !a.has(ArgAbi::COMPOSITE) && a.align >= 8 {
+                at = (at + 7) & !7;
+            }
+        }
+        out.push(Some(at));
+        at += 4;
+    }
+    (out, at)
+}
 /// The frame pointer and return address, saved at the frame's top.
 const SAVED: i32 = 16;
 /// The registers values live in from `O1`: `s1`..`s11`, which a call keeps.
@@ -134,6 +156,8 @@ struct Lower<'b, 'a> {
     pad: i32,
     /// The outgoing argument area at the stack pointer, rounded up to 16: a dynamic `alloca` is past it.
     bottom: i32,
+    /// What the legalizer says of the parameters (`legal.params`).
+    params: Vec<ArgAbi>,
 }
 
 /// The thread pointer.
@@ -158,14 +182,15 @@ impl<'b, 'a> Lower<'b, 'a> {
         for &block in body[region].blocks.iter() {
             for op in body.block_ops(block) {
                 if body[op].name == "llvm.call" {
-                    bottom = bottom.max(4 * (body[op].operands.len() as i32 - ARGS.len() as i32));
+                    let abi = ArgAbi::of(body, op, "legal.args").unwrap_or_default();
+                    bottom = bottom.max(stack_offsets(&abi, body[op].operands.len()).1);
                 }
             }
         }
         let frame = Frame::of(body, f, top, bottom, 0).map_err(at)?;
         let variadic = matches!(body[f].get("function_type"), Some(mlirformat::Attribute::Type(t)) if matches!(mlirformat::llvm_types::LlvmType::try_from(t), Ok(mlirformat::llvm_types::LlvmType::Func { vararg: true, .. })));
         let pad = if variadic { VA_PAD } else { 0 };
-        let mut lower = Lower { body, asm: Asm::default(), frame, homes, saved, optimism, fused, blocks: BTreeMap::new(), next: None, fixups: Vec::new(), relocs: Vec::new(), variadic, pad, bottom: (bottom + 15) & !15 };
+        let mut lower = Lower { body, asm: Asm::default(), frame, homes, saved, optimism, fused, blocks: BTreeMap::new(), next: None, fixups: Vec::new(), relocs: Vec::new(), variadic, pad, bottom: (bottom + 15) & !15, params: ArgAbi::of(body, f, "legal.params").unwrap_or_default() };
         lower.function().map_err(at)?;
         Ok(MachineCode { name, bytes: lower.asm.bytes, relocs: lower.relocs })
     }
@@ -352,12 +377,13 @@ impl<'b, 'a> Lower<'b, 'a> {
         }
         let blocks = self.frame.blocks.clone();
         let params: Vec<ValueId> = body[blocks[0]].args.iter().copied().collect();
+        let (offsets, _) = stack_offsets(&self.params, params.len());
         for (i, &p) in params.iter().enumerate() {
             match ARGS.get(i) {
                 Some(&r) => self.write(p, r)?,
                 None => {
                     // past the register save area, if any: the caller's stack arguments
-                    let (b, o) = self.near(FP, self.pad + 4 * (i - ARGS.len()) as i32);
+                    let (b, o) = self.near(FP, self.pad + offsets[i].unwrap_or(0));
                     self.inst(Opcode::LW, &[A::R(T[0]), A::R(b), A::I(o)]);
                     self.write(p, T[0])?;
                 }
@@ -502,9 +528,10 @@ impl<'b, 'a> Lower<'b, 'a> {
             }
             "llvm.call" => {
                 let all: Vec<ValueId> = body[op].operands.iter().copied().collect();
+                let abi = ArgAbi::of(body, op, "legal.args").unwrap_or_default();
                 match Template::callee(body, op) {
-                    Some(callee) => self.call(callee, &all, false)?,
-                    None => self.call_at(Some(all[0]), "", &all[1..], false)?,
+                    Some(callee) => self.call_at(None, callee, &all, false, &abi)?,
+                    None => self.call_at(Some(all[0]), "", &all[1..], false, &abi)?,
                 }
                 // from `a0`, `a1`: the last first (neither is a home)
                 let results: Vec<ValueId> = body[op].results.iter().copied().collect();
@@ -718,15 +745,18 @@ impl<'b, 'a> Lower<'b, 'a> {
 
     /// `call callee` (`auipc` / `jalr`, `R_RISCV_CALL_PLT`) with `args` in `a0`..`a7`.
     fn call(&mut self, callee: &str, args: &[ValueId], signed: bool) -> Result<(), Error> {
-        self.call_at(None, callee, args, signed)
+        self.call_at(None, callee, args, signed, &[])
     }
 
     /// `call_at`: the arguments past `a7` in words at the stack pointer; through `target`'s
     /// address (`jalr`) if given.
-    fn call_at(&mut self, target: Option<ValueId>, callee: &str, args: &[ValueId], signed: bool) -> Result<(), Error> {
-        for (k, &v) in args.iter().enumerate().skip(ARGS.len()) {
-            let x = self.src(v, T[0], signed)?;
-            self.inst(Opcode::SW, &[A::R(x), A::R(SP), A::I(4 * (k - ARGS.len()) as i64)]);
+    fn call_at(&mut self, target: Option<ValueId>, callee: &str, args: &[ValueId], signed: bool, abi: &[ArgAbi]) -> Result<(), Error> {
+        let (offsets, _) = stack_offsets(abi, args.len());
+        for (k, &v) in args.iter().enumerate() {
+            if let Some(o) = offsets[k] {
+                let x = self.src(v, T[0], signed)?;
+                self.inst(Opcode::SW, &[A::R(x), A::R(SP), A::I(o.into())]);
+            }
         }
         for (&v, &r) in args.iter().zip(&ARGS) {
             self.read(v, r, signed)?;

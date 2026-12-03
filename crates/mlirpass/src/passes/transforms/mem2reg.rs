@@ -5,14 +5,15 @@ use alloc::vec::Vec;
 use crate::pass;
 use mlirformat::Error;
 
-use super::memslot::{Deletion, MemorySlot, Promotable};
+use super::memslot::{Promotable};
+use mlirformat::interfaces::types::{Deletion, MemorySlot};
 use crate::{BlockId, Body, DomTree, OpId, Quiet, RegionId, Rewriter, Use, ValueId};
 
 #[pass("mem2reg", ty = Mem2Reg, extra = ["region-simplify"])]
 pub fn mem2reg<'a>(body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
     let dialects: &[&dyn Promotable] = &[#[cfg(feature = "dialect.llvm")] &crate::LlvmSlots, #[cfg(feature = "dialect.memref")] &crate::MemrefSlots, #[cfg(feature = "dialect.scf")] &crate::ScfSlots, #[cfg(feature = "dialect.spirv")] &crate::SpirvSlots, #[cfg(all(feature = "dialect.memref", feature = "dialect.test"))] &crate::TestSlots];
     let promotion = Promotion { dialects };
-    for r in body[op].regions.clone() {
+    for r in body[op].regions() {
         if body[r].blocks.is_empty() {
             continue;
         }
@@ -78,12 +79,12 @@ impl<'a> Info<'a> {
     }
 
     fn op_slot(&self, b: &Body<'a>, root: &MemorySlot<'a>, op: OpId) -> MemorySlot<'a> {
-        b[op].operands.iter().find_map(|v| self.parent_slot(root, *v)).unwrap_or_else(|| root.clone())
+        b[op].operands().iter().find_map(|v| self.parent_slot(root, *v)).unwrap_or_else(|| root.clone())
     }
 
     fn one_alias(&self, b: &Body<'a>, root: &MemorySlot<'a>, op: OpId) -> bool {
         let mut seen: Option<ValueId> = None;
-        for v in &b[op].operands {
+        for v in &b[op].operands() {
             let Some(s) = self.parent_slot(root, *v) else { continue };
             if seen.is_some_and(|p| p != s.ptr) {
                 return false;
@@ -98,7 +99,7 @@ impl<'a> Info<'a> {
         let mut at = alias.ptr;
         while at != root.ptr {
             let Some(a) = self.alias(at) else { break };
-            let through = b[a.op].operands[a.operand];
+            let through = b[a.op].operands()[a.operand];
             let Some(parent) = self.parent_slot(root, through) else { break };
             out.push((a.op, parent, a.slot.clone()));
             at = through;
@@ -120,7 +121,7 @@ impl<'d> Promotion<'d> {
         let mut out = Vec::new();
         for block in &b[region].blocks {
             for op in &b.block_ops(*block) {
-                for r in &b[*op].regions {
+                for r in &b[*op].regions() {
                     out.extend(self.allocators(b, *r));
                 }
                 if self.at(b, *op).is_some_and(|d| d.promotable_slots(b, *op).is_some()) {
@@ -223,8 +224,8 @@ impl<'d> Promotion<'d> {
             let Some(mut uses) = info.blocking_of(region, user).cloned() else { continue };
             uses.sort_by_key(|u| u.index);
             let d = self.at(b, user)?;
-            for i in 0..b[user].operands.len() {
-                let Some(parent) = info.parent_slot(slot, b[user].operands[i]) else { continue };
+            for i in 0..b[user].operands().len() {
+                let Some(parent) = info.parent_slot(slot, b[user].operands()[i]) else { continue };
                 for alias in d.slot_aliases(b, user, i, &parent).unwrap_or_default() {
                     if info.alias(alias.ptr).is_none() {
                         info.aliases.push((alias.ptr, Alias { slot: alias, op: user, operand: i }));
@@ -400,7 +401,7 @@ impl<'a> Promoter<'_, '_, '_, '_, 'a> {
                 }
             }
             if let Some(d) = self.p.at(self.rw.body, op).filter(|d| d.is_region_op(self.rw.body, op)) {
-                let regions = self.rw.body[op].regions.to_vec();
+                let regions = self.rw.body[op].regions().to_vec();
                 let wanted: Vec<bool> = regions.iter().filter_map(|r| self.info.regions.get(r).copied()).collect();
                 if wanted.is_empty() {
                     continue;
@@ -445,7 +446,7 @@ impl<'a> Promoter<'_, '_, '_, '_, 'a> {
             if let Some(t) = self.rw.body.last_op(block)
                 && self.rw.body.is_branch(t)
             {
-                for (i, s) in self.rw.body[t].successors.clone().into_iter().enumerate() {
+                for (i, s) in self.rw.body[t].successors().into_iter().enumerate() {
                     if self.info.merge_points.contains(&s) {
                         let v = match def {
                             Some(v) => v,
@@ -530,7 +531,7 @@ impl<'a> Promoter<'_, '_, '_, '_, 'a> {
                     self.rw.body.append_successor_operands(t, i, &[d]);
                     range = self.rw.body.successor_operands(t, i).expect("a branch");
                 }
-                let v = self.rw.body[t].operands[range.start + n - 1];
+                let v = self.rw.body[t].operands()[range.start + n - 1];
                 if unused.remove(&v) {
                     used.push(v);
                 }
@@ -580,7 +581,7 @@ impl Body<'_> {
         if !self.is_branch(op) {
             return None;
         }
-        self[op].successors.iter().enumerate().find_map(|(i, s)| {
+        self[op].successors().iter().enumerate().find_map(|(i, s)| {
             let r = self.successor_operands(op, i)?;
             r.contains(&index).then(|| (*s, index - r.start))
         })

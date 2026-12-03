@@ -33,7 +33,7 @@ impl<'a> Var<'a> {
     fn of(body: &Body<'a>, g: OpId) -> Result<(String, Var<'a>), Error> {
         let name = body[g].get_str("sym_name").ok_or_else(|| Error("spirv.GlobalVariable without a name".into()))?.to_owned();
         let Some(Attribute::Type(t)) = body[g].get("type") else { return Err(Error(format!("@{name}: no type"))) };
-        let Ok(SpirvType::Ptr { pointee, storage }) = SpirvType::try_from(t) else { return Err(Error(format!("@{name}: not a pointer"))) };
+        let Ok(SpirvType::Ptr { pointee, storage }) = SpirvType::try_from(&t) else { return Err(Error(format!("@{name}: not a pointer"))) };
         let a = body[g].all_attrs();
         let a = Attrs(&a);
         let class = match &*storage {
@@ -70,7 +70,7 @@ impl<'a> Entry<'_, '_, 'a> {
         let mut used: Vec<(String, Var<'a>)> = Vec::new();
         let mut named: BTreeMap<ValueId, String> = BTreeMap::new();
         for &op in &all {
-            if self.rw.body[op].name == "spirv.mlir.addressof" {
+            if self.rw.body[op].name() == "spirv.mlir.addressof" {
                 let a = self.rw.body[op].all_attrs();
                 let n = Attrs(&a).symbol("variable")?.to_owned();
                 let (n, v) = var(&n)?;
@@ -84,9 +84,9 @@ impl<'a> Entry<'_, '_, 'a> {
         let mut local: BTreeSet<String> = BTreeSet::new();
         for &op in &all {
             let o = &self.rw.body[op];
-            let Some(n) = o.operands.first().and_then(|p| named.get(p)) else { continue };
+            let Some(n) = o.operands().first().and_then(|p| named.get(p)) else { continue };
             let nested = o.parent != Some(from);
-            if output(n) && ((o.name == "spirv.Store" && nested) || o.name == "spirv.Load") {
+            if output(n) && ((o.name() == "spirv.Store" && nested) || o.name() == "spirv.Load") {
                 local.insert(n.clone());
             }
         }
@@ -94,7 +94,7 @@ impl<'a> Entry<'_, '_, 'a> {
         let mut args: Vec<Type<'a>> = inputs.iter().map(|(_, v)| v.ty.clone()).collect();
         args.extend(used.iter().map(|(_, v)| v.ptr.clone()));
         let fty = FunctionType { inputs: args.clone(), results: outputs.iter().map(|(_, v)| v.ty.clone()).collect() };
-        let name = self.rw.body[f].get("sym_name").cloned().ok_or_else(|| Error("spirv.func without a name".into()))?;
+        let name = self.rw.body[f].get("sym_name").ok_or_else(|| Error("spirv.func without a name".into()))?;
         let mut data = OpData::build("func.func").with("sym_name", name).with("function_type", Attribute::Type(Type::Function(Box::new(fty))));
         data.set("spirv.execution_model", model);
         if !used.is_empty() {
@@ -108,8 +108,8 @@ impl<'a> Entry<'_, '_, 'a> {
             b.add_block(region, &args.iter().map(|t| (t.clone(), None)).collect::<Vec<_>>());
         });
         let block = self.rw.body.top_block(new);
-        let region = self.rw.body[f].regions[0];
-        let into = self.rw.body[new].regions[0];
+        let region = self.rw.body[f].regions()[0];
+        let into = self.rw.body[new].regions()[0];
         self.rw.inline_block_before(from, block, None, &[]);
         self.rw.inline_region_before(region, into, None);
 
@@ -127,7 +127,7 @@ impl<'a> Entry<'_, '_, 'a> {
         let mut ptrs: BTreeMap<ValueId, String> = BTreeMap::new();
         let mut stored: BTreeMap<String, ValueId> = BTreeMap::new();
         for op in all {
-            match &*self.rw.body[op].name {
+            match &*self.rw.body[op].name() {
                 "spirv.mlir.addressof" => {
                     let a = self.rw.body[op].all_attrs();
                     let v = Attrs(&a).symbol("variable")?.to_owned();
@@ -143,15 +143,15 @@ impl<'a> Entry<'_, '_, 'a> {
                     self.rw.erase_op(op);
                 }
                 "spirv.Load" => {
-                    let Some(v) = ptrs.get(&self.rw.body[op].operands[0]) else { continue };
+                    let Some(v) = ptrs.get(&self.rw.body[op].operands()[0]) else { continue };
                     let i = inputs.iter().position(|(n, _)| n == v).ok_or_else(|| Error(format!("spirv.Load of @{v}: not an input")))?;
                     let (arg, r) = (self.rw.body[block].args[i], self.rw.body[op].results[0]);
                     self.rw.replace_all_uses(r, arg);
                     self.rw.erase_op(op);
                 }
                 "spirv.Store" => {
-                    let Some(v) = ptrs.get(&self.rw.body[op].operands[0]) else { continue };
-                    stored.insert(v.clone(), self.rw.body[op].operands[1]);
+                    let Some(v) = ptrs.get(&self.rw.body[op].operands()[0]) else { continue };
+                    stored.insert(v.clone(), self.rw.body[op].operands()[1]);
                     self.rw.erase_op(op);
                 }
                 "spirv.Return" => {
@@ -193,7 +193,7 @@ impl Calls {
         for _ in 0..Calls::DEPTH {
             let mut calls = Vec::new();
             rw.body.walk(module, &mut |o| {
-                if rw.body[o].name == Calls::CALL {
+                if rw.body[o].name() == Calls::CALL {
                     calls.push(o);
                 }
             });
@@ -213,13 +213,13 @@ impl Calls {
             _ => return Err(Error(format!("{} without a callee", Calls::CALL))),
         };
         let top = rw.body.top_block(module);
-        let callee = rw.body.ops(top).find(|f| rw.body[*f].name == "spirv.func" && rw.body[*f].get_str("sym_name") == Some(&name)).ok_or_else(|| Error(format!("no spirv.func @{name}")))?;
-        let from = rw.body[callee].regions.first().copied().ok_or_else(|| Error(format!("@{name}: no body")))?;
+        let callee = rw.body.ops(top).find(|f| rw.body[*f].name() == "spirv.func" && rw.body[*f].get_str("sym_name").as_ref() == Some(&name)).ok_or_else(|| Error(format!("no spirv.func @{name}")))?;
+        let from = rw.body[callee].regions().first().copied().ok_or_else(|| Error(format!("@{name}: no body")))?;
         let entry = *rw.body[from].blocks.first().ok_or_else(|| Error(format!("@{name}: no block")))?;
         let block = rw.body[call].parent.ok_or_else(|| Error("a detached call".into()))?;
         let region = rw.body[block].parent.ok_or_else(|| Error("a detached block".into()))?;
         let mut map = Mapping::default();
-        for (a, v) in rw.body[entry].args.clone().into_iter().zip(rw.body[call].operands.clone()) {
+        for (a, v) in rw.body[entry].args.clone().into_iter().zip(rw.body[call].operands()) {
             map.map(a, v);
         }
         let rest = rw.split_block(block, call);
@@ -231,8 +231,8 @@ impl Calls {
         let made = rw.body.clone_region_into(from, region, Some(rest), &mut map);
         for &b in &made {
             let Some(t) = rw.body.last_op(b) else { continue };
-            let back = match &*rw.body[t].name {
-                "spirv.ReturnValue" | "spirv.Return" => rw.body[t].operands.clone(),
+            let back = match &*rw.body[t].name() {
+                "spirv.ReturnValue" | "spirv.Return" => rw.body[t].operands(),
                 _ => continue,
             };
             rw.set_before(t);
@@ -250,7 +250,7 @@ impl Calls {
 pub fn convert_spirv_entry_points<'a>(body: &mut Body<'a>, op: OpId, exec: &crate::Exec<'_>) -> Result<(), Error> {
     let mut modules = Vec::new();
     body.walk(op, &mut |m| {
-        if body[m].name == "spirv.module" && body.parent_op(m).is_some_and(|p| body[p].name == "gpu.module") {
+        if body[m].name() == "spirv.module" && body.parent_op(m).is_some_and(|p| body[p].name() == "gpu.module") {
             modules.push(m);
         }
     });
@@ -262,14 +262,14 @@ pub fn convert_spirv_entry_points<'a>(body: &mut Body<'a>, op: OpId, exec: &crat
         Calls::inline(&mut rw, m)?;
         let inner = rw.body.top_block(m);
         let ops = rw.body.block_ops(inner);
-        let vars: BTreeMap<String, Var<'a>> = ops.iter().filter(|g| rw.body[**g].name == "spirv.GlobalVariable").map(|g| Var::of(rw.body, *g)).collect::<Result<_, _>>()?;
-        let entries: Vec<OpId> = ops.iter().copied().filter(|e| rw.body[*e].name == "spirv.EntryPoint").collect();
+        let vars: BTreeMap<String, Var<'a>> = ops.iter().filter(|g| rw.body[**g].name() == "spirv.GlobalVariable").map(|g| Var::of(rw.body, *g)).collect::<Result<_, _>>()?;
+        let entries: Vec<OpId> = ops.iter().copied().filter(|e| rw.body[*e].name() == "spirv.EntryPoint").collect();
         for e in entries {
             let a = rw.body[e].all_attrs();
             let a = Attrs(&a);
             let model = a.get("execution_model").cloned().ok_or_else(|| Error("entry point without an execution model".into()))?;
             let name = a.symbol("fn")?;
-            let f = ops.iter().copied().find(|f| rw.body[*f].name == "spirv.func" && rw.body[*f].get_str("sym_name") == Some(name));
+            let f = ops.iter().copied().find(|f| rw.body[*f].name() == "spirv.func" && rw.body[*f].get_str("sym_name").as_deref() == Some(name));
             let f = f.ok_or_else(|| Error(format!("entry point: no spirv.func @{name}")))?;
             let interface: Vec<String> = a.array("interface")?.iter().map(|i| Attrs::as_symbol(i).map(str::to_owned)).collect::<Result<_, _>>()?;
             funcs.push(Entry { rw: &mut rw, vars: &vars }.func(f, model, &interface, m)?);

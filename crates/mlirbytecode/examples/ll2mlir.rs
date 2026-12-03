@@ -57,7 +57,7 @@ fn main() {
         let ir = mlirformat::Index::new(&op.ir, op.first_op().expect("an op")).unwrap();
         let (n, ..) = ir.counts();
         for i in 0..n {
-            let o = &ir[mlirformat::index::OpId(i as u32)];
+            let o = &ir[mlirformat::numbering::OpId(i as u32)];
             println!("{} {:?}", o.name, o.all_attrs().iter().map(|a| format!("{} = {:?}", a.name, a.value)).collect::<Vec<_>>());
             for r in &o.results {
                 println!("    -> {:?} / {}", ir[*r].ty, ir[*r].ty);

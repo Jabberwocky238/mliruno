@@ -5,9 +5,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlirformat::arith::Constant;
-use mlirformat::{Attribute, Error, FunctionType, NamedAttr, Op, Operation, Region, ResultDef, Role, Type, Value};
+use mlirformat::{Attribute, Error, NamedAttr, Op, Type};
 
-use crate::{BlockId, Body, OpData, OpId, Quiet, Rewriter, ValueId};
+use crate::{Body, OpData, OpId, Quiet, Rewriter};
 
 
 #[derive(Clone, Copy, Debug)]
@@ -209,98 +209,34 @@ impl<'r, 'a> Attrs<'r, 'a> {
 }
 
 pub trait Heads<'a> {
-    fn head<O: Op>(&self, op: OpId) -> Result<O, Error>;
-    fn store<O>(&mut self, op: OpId, typed: &O) -> Result<(), Error>
-    where
-        for<'o> Operation<'static>: TryFrom<&'o O, Error = Error>;
-    fn update<O: Op>(&mut self, op: OpId, f: impl FnOnce(&mut O)) -> Result<(), Error>
-    where
-        for<'o> Operation<'static>: TryFrom<&'o O, Error = Error>,
-    {
-        let mut typed = self.head::<O>(op)?;
-        f(&mut typed);
-        self.store(op, &typed)
-    }
-    fn container<O>(&mut self, typed: &O) -> Result<(OpId, BlockId), Error>
-    where
-        for<'o> Operation<'static>: TryFrom<&'o O, Error = Error>;
+    /// A copy of the op struct `O` that `op` is
+    fn head<O: Op<'a> + Clone>(&self, op: OpId) -> Result<O, Error>;
+    /// Changes the op struct `O` that `op` is
+    fn update<O: Op<'a>>(&mut self, op: OpId, f: impl FnOnce(&mut O)) -> Result<(), Error>;
 }
 
-pub trait Updates {
-    fn update<O: Op>(&mut self, op: OpId, f: impl FnOnce(&mut O)) -> Result<(), Error>
-    where
-        for<'o> Operation<'static>: TryFrom<&'o O, Error = Error>;
+pub trait Updates<'a> {
+    fn update<O: Op<'a>>(&mut self, op: OpId, f: impl FnOnce(&mut O)) -> Result<(), Error>;
 }
 
-impl Updates for Rewriter<'_, '_> {
-    fn update<O: Op>(&mut self, op: OpId, f: impl FnOnce(&mut O)) -> Result<(), Error>
-    where
-        for<'o> Operation<'static>: TryFrom<&'o O, Error = Error>,
-    {
+impl<'a> Updates<'a> for Rewriter<'_, 'a> {
+    fn update<O: Op<'a>>(&mut self, op: OpId, f: impl FnOnce(&mut O)) -> Result<(), Error> {
         let mut done = Ok(());
         self.modify(op, |b| done = b.update(op, f));
         done
     }
 }
 
-pub trait OpHead<'a>: Sized {
-    fn head<O>(typed: &O) -> Result<Self, Error>
-    where
-        for<'o> Operation<'static>: TryFrom<&'o O, Error = Error>;
-}
-
-impl<'a> OpHead<'a> for OpData<'a> {
-    fn head<O>(typed: &O) -> Result<Self, Error>
-    where
-        for<'o> Operation<'static>: TryFrom<&'o O, Error = Error>,
-    {
-        let g = Operation::try_from(typed)?;
-        let mut data = OpData::build(&g.name);
-        if let Some(Attribute::Dict(props)) = g.properties {
-            props.into_iter().for_each(|a| data.set(&a.name, a.value.unwrap_or(Attribute::Unit)));
-        }
-        g.attributes.into_iter().for_each(|a| data.set(&a.name, a.value.unwrap_or(Attribute::Unit)));
-        Ok(data)
-    }
-}
-
 impl<'a> Heads<'a> for Body<'a> {
-    fn head<O: Op>(&self, op: OpId) -> Result<O, Error> {
-        let d = &self[op];
-        let (props, attributes): (Vec<_>, Vec<_>) = d.all_attrs().into_iter().partition(|a| O::FIELDS.iter().any(|f| matches!(f.role, Role::Prop { .. }) && f.name == &*a.name));
-        let value = |v: &ValueId| Value::from(*v);
-        let types = |vs: &[ValueId]| vs.iter().map(|v| self[*v].ty.clone()).collect();
-        let g = Operation {
-            name: d.name.clone(),
-            results: d.results.first().map(|r| ResultDef { name: value(r).name, count: (d.results.len() > 1).then_some(d.results.len() as u32) }).into_iter().collect(),
-            operands: d.operands.iter().map(value).collect(),
-            properties: (!props.is_empty()).then_some(Attribute::Dict(props)),
-            attributes,
-            regions: d.regions.iter().map(|_| Region { blocks: Vec::new() }).collect(),
-            ty: FunctionType { inputs: types(&d.operands), results: types(&d.results) },
-            ..Default::default()
-        };
-        g.to_op()
+    fn head<O: Op<'a> + Clone>(&self, op: OpId) -> Result<O, Error> {
+        self[op].typed::<O>().cloned().ok_or_else(|| Error(format!("`{}` is not the op asked for", self[op].name())))
     }
 
-    fn store<O>(&mut self, op: OpId, typed: &O) -> Result<(), Error>
-    where
-        for<'o> Operation<'static>: TryFrom<&'o O, Error = Error>,
-    {
-        let data = OpData::head(typed)?;
-        for a in data.all_attrs() {
-            self[op].set(&a.name, a.value.unwrap_or(Attribute::Unit));
-        }
+    fn update<O: Op<'a>>(&mut self, op: OpId, f: impl FnOnce(&mut O)) -> Result<(), Error> {
+        let name = String::from(self[op].name());
+        let typed = self[op].typed_mut::<O>().ok_or_else(|| Error(format!("`{name}` is not the op asked for")))?;
+        f(typed);
         Ok(())
-    }
-
-    fn container<O>(&mut self, typed: &O) -> Result<(OpId, BlockId), Error>
-    where
-        for<'o> Operation<'static>: TryFrom<&'o O, Error = Error>,
-    {
-        let op = self.create(OpData::head(typed)?, &[]);
-        let r = self.add_region(op);
-        Ok((op, self.add_block(r, &[])))
     }
 }
 
@@ -336,7 +272,7 @@ pub struct Rewrites;
 impl Rewrites {
     pub fn apply(body: &mut Body<'_>, op: OpId, patterns: &crate::PatternSet) {
         let config = crate::GreedyConfig { region_simplify: crate::RegionSimplify::Disabled, fold: false, cse_constants: false, ..Default::default() };
-        let region = body[op].regions[0];
+        let region = body[op].regions()[0];
         body.apply_greedily(region, patterns, &config);
     }
 }
@@ -350,7 +286,7 @@ impl SinkConstants for Body<'_> {
         let mut constants = Vec::new();
         for &f in shaders {
             self.walk(f, &mut |o| {
-                if self[o].name == Constant::NAME {
+                if self[o].typed::<Constant>().is_some() {
                     constants.push(o);
                 }
             });
@@ -359,14 +295,11 @@ impl SinkConstants for Body<'_> {
         let mut rw = Rewriter::new(self, &mut quiet);
         for k in constants {
             let v = rw.body[k].results[0];
-            let ty = rw.body[v].ty.clone();
             let uses: BTreeSet<OpId> = rw.body[v].uses.iter().map(|u| u.op).collect();
             for user in uses {
-                let mut data = OpData::build(Constant::NAME);
-                data.properties = rw.body[k].properties.clone();
-                data.attributes = rw.body[k].attributes.clone();
+                let copy = rw.body[k].op.clone_box();
                 rw.set_before(user);
-                let c = rw.create(data, core::slice::from_ref(&ty));
+                let c = rw.emit_box(copy);
                 let cv = rw.body[c].results[0];
                 rw.replace_uses_if(v, cv, |_, u| u.op == user);
             }

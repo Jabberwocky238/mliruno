@@ -10,7 +10,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use crate::{BlockArg, BlockId, Error, Head, Id, IdVec, Name, NameTable, Operation, Piece, RegionId, Str, ValueId};
+use crate::{BlockArg, BlockId, Error, Head, Id, IdVec, Name, NameTable, Operation, RegionId, Str, ValueId};
 
 /// The index bit of an id that stands for a name not yet looked up (a use read before the names
 /// of its scopes are all known)
@@ -87,6 +87,26 @@ impl<'a> Ir<'a> {
         let id = BlockId::at(r.seg(), self.blocks.push(r.seg(), b));
         self.regions.get_mut(r).push(id);
         id
+    }
+
+    /// Puts region `r` with `blocks` at the id it already has (an IR built elsewhere, its ids kept)
+    pub fn put_region(&mut self, r: RegionId, blocks: Vec<BlockId>) {
+        self.regions.set(r, blocks);
+    }
+
+    /// Puts block `b` at the id it already has (an IR built elsewhere, its ids kept)
+    pub fn put_block(&mut self, b: BlockId, node: BlockNode<'a>) {
+        self.blocks.set(b, node);
+    }
+
+    /// Makes segment `seg` count at least `n` values, so that [`value`](Self::value) gives none of
+    /// the ids below `n` again
+    pub fn reserve_values(&mut self, seg: u32, n: u32) {
+        let s = seg as usize;
+        if self.values.len() <= s {
+            self.values.resize(s + 1, 0);
+        }
+        self.values[s] = self.values[s].max(n);
     }
 
     /// The blocks of `r`, in order
@@ -187,9 +207,7 @@ impl<'a> Ir<'a> {
         for b in &mut op.successors {
             *b = self.resolved_block(*b);
         }
-        let mut regions = op.regions.clone();
-        regions.extend(op.raw.iter().flatten().filter_map(|p| if let Piece::Region(r) = p { Some(*r) } else { None }));
-        for r in regions {
+        for r in op.regions.clone() {
             self.resolve_region(r, cut, free);
         }
     }

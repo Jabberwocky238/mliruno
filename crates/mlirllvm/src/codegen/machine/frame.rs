@@ -279,9 +279,11 @@ impl Frame {
         let mut allocas = BTreeMap::new();
         for (v, size, align) in Allocas::of(body, &blocks)? {
             let size = i32::try_from(size).map_err(|_| Error("an llvm.alloca larger than a frame".into()))?;
-            // 8 at least for 8 bytes and more: clang moves a struct coerced to registers (`{i64, i64}`
-            // of an align-4 struct) with doubleword loads that MIPS64 traps on misaligned.
-            let align = i32::try_from(align).unwrap_or(16).min(16).max(if size >= 8 { 8 } else { 1 });
+            // At least the alignment of its size (up to 8): clang moves a struct coerced to registers
+            // with loads of the registers' width (an `i32` of a 2-aligned `{i16, i8}`, an `i64` of a
+            // 4-aligned struct), which MIPS traps on misaligned.
+            let natural = u32::try_from(size).unwrap_or(1).max(1).next_power_of_two().min(8) as i32;
+            let align = i32::try_from(align).unwrap_or(16).min(16).max(natural);
             next = ((next - size + bias) & !(align - 1)) - bias;
             allocas.insert(v, next);
         }

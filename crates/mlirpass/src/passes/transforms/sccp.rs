@@ -5,7 +5,8 @@ use crate::pass;
 use mlirformat::{Attribute, Error, Type};
 
 use super::dataflow::{Cv, Solver};
-use crate::{Body, BlockId, IdVec, OpId, RegionId, Run, ValueId};
+use crate::{Body, BlockId, OpId, RegionId, Run, ValueId};
+use mlirformat::IdVec;
 
 struct Rewrite<'s, 'b, 'a> {
     body: &'b mut Body<'a>,
@@ -63,7 +64,7 @@ impl Rewrite<'_, '_, '_> {
     }
 
     fn add(body: &Body<'_>, work: &mut Vec<BlockId>, op: OpId) {
-        for r in &body[op].regions {
+        for r in &body[op].regions() {
             work.extend(body[*r].blocks.iter().rev());
         }
     }

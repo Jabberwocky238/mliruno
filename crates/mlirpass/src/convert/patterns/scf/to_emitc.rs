@@ -54,7 +54,7 @@ impl ScfToEmitc {
     fn lower_yield(cr: &mut Cr<'_, '_, '_>, vars: &Vars<'_>, yield_op: OpId) -> bool {
         let saved = cr.rw.ip;
         cr.rw.set_before(yield_op);
-        let operands = cr.rw.body[yield_op].operands.clone();
+        let operands = cr.rw.body[yield_op].operands();
         let Some(values) = Self::remapped(cr, &operands) else { return false };
         Self::assign(cr, &values, vars);
         cr.rw.create(OpData::build("emitc.yield"), &[]);
@@ -93,7 +93,7 @@ impl ScfToEmitc {
         let mut replacing = vec![cr.rw.body[body].args[0]];
         replacing.extend(Self::load(cr, &vars));
         cr.rw.ip = saved;
-        let region = cr.rw.body[op].regions[0];
+        let region = cr.rw.body[op].regions()[0];
         let Some(current) = cr.current else { return false };
         if cr.convert_region_types(region, current, None).is_none() {
             return false;
@@ -117,7 +117,7 @@ impl ScfToEmitc {
             b.add_region(f);
             b.add_region(f);
         });
-        let (from, into) = (cr.rw.body[op].regions.clone(), cr.rw.body[new].regions.clone());
+        let (from, into) = (cr.rw.body[op].regions(), cr.rw.body[new].regions());
         if !Self::lower_region(cr, &vars, from[0], into[0]) {
             return false;
         }
@@ -134,14 +134,14 @@ impl ScfToEmitc {
     fn switch(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(vars) = Self::result_vars(cr, op) else { return false };
-        let cases = cr.rw.body[op].get("cases").cloned().unwrap_or(Attribute::Unit);
-        let from = cr.rw.body[op].regions.clone();
+        let cases = cr.rw.body[op].get("cases").unwrap_or(Attribute::Unit);
+        let from = cr.rw.body[op].regions();
         let new = cr.rw.create_with(OpData::build("emitc.switch").operands(&ops[..1]).with("cases", cases), &[], |b, f| {
             for _ in &from {
                 b.add_region(f);
             }
         });
-        let into = cr.rw.body[new].regions.clone();
+        let into = cr.rw.body[new].regions();
         for i in (1..from.len()).chain([0]) {
             if !Self::lower_region(cr, &vars, from[i], into[i]) {
                 return false;
@@ -159,7 +159,7 @@ impl ScfToEmitc {
         let saved = cr.rw.ip;
         cr.rw.set_before(op);
         let mut loop_vars = Vec::new();
-        for init in cr.rw.body[op].operands.clone() {
+        for init in cr.rw.body[op].operands() {
             let Some(ty) = cr.type_converter().and_then(|tc| tc.convert(&cr.ty(init))) else { return false };
             let var = Self::variable(cr, &ty);
             cr.rw.create(OpData::build("emitc.assign").operands(&[var, init]), &[]);
@@ -182,12 +182,12 @@ impl ScfToEmitc {
             b.add_region(d);
             b.add_region(d);
         });
-        let [before, after] = cr.rw.body[op].regions[..] else { return false };
+        let [before, after] = cr.rw.body[op].regions()[..] else { return false };
         let Some(current) = cr.current else { return false };
         if cr.convert_region_types(before, current, None).is_none() || cr.convert_region_types(after, current, None).is_none() {
             return false;
         }
-        let [body_region, cond_region] = cr.rw.body[lowered].regions[..] else { return false };
+        let [body_region, cond_region] = cr.rw.body[lowered].regions()[..] else { return false };
         let before_block = cr.rw.body[before].blocks[0];
         let body_block = cr.rw.body.add_block(body_region, &[]);
         cr.rw.set_start(body_block);
@@ -195,7 +195,7 @@ impl ScfToEmitc {
         cr.merge_blocks(before_block, body_block, &replacing);
         let Some(cond_op) = Self::terminator(cr, body_region) else { return false };
         cr.rw.set_before(cond_op);
-        let operands = cr.rw.body[cond_op].operands.clone();
+        let operands = cr.rw.body[cond_op].operands();
         let Some(args) = Self::remapped(cr, &operands[1..]) else { return false };
         Self::assign(cr, &args, results);
         let Some(condition) = cr.remapped(operands[0]) else { return false };
@@ -206,7 +206,7 @@ impl ScfToEmitc {
                 b.add_region(f);
                 b.add_region(f);
             });
-            let then = cr.rw.body[if_op].regions[0];
+            let then = cr.rw.body[if_op].regions()[0];
             let if_body = cr.rw.body.add_block(then, &[]);
             cr.rw.set_end(if_body);
             let Some(args) = Self::remapped(cr, &operands[1..]) else { return false };

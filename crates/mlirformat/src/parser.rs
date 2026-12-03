@@ -91,7 +91,15 @@ macro_rules! entry {
     )*};
 }
 
-entry!(Module => module, Type => ty, Attribute => attr);
+entry!(Type => ty, Attribute => attr);
+
+/// A module reads with the dialects of an [`MlirOpt`] alone: `MlirOpt::parse`, not from a `&str`
+impl<'a> Read<'a> for Module<'a> {
+    #[inline]
+    fn read(p: &mut Parser<'a, '_>) -> R<Self> {
+        p.module()
+    }
+}
 
 const fn is_id(c: u8) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b'.')
@@ -100,11 +108,6 @@ const fn is_id(c: u8) -> bool {
 const fn is_suffix(c: u8) -> bool {
     is_id(c) || c == b'-'
 }
-
-const CLAUSES: &[&str] = &[
-    "attributes", "ins", "outs", "to", "step", "iter_args", "else", "do", "into", "from", "by",
-    "at", "inits", "shared_outs", "init", "with", "then", "in", "on", "dimensions", "permutation",
-];
 
 const fn closer(c: u8) -> u8 {
     match c {
@@ -916,7 +919,7 @@ impl<'a, 'd> Parser<'a, 'd> {
         self.results = named.try_into().unwrap_or(0);
         let mut op = if self.at(b'"') { self.generic()? } else { self.custom()? };
         let typed = op.ty.results.len();
-        if named != 0 && op.raw.is_none() && named as usize != typed {
+        if named != 0 && named as usize != typed {
             self.ir.problems.push(Error(format!("`{}`: {} result names for {typed} result types", op.name, results.len())));
         }
         let n = if named != 0 { named as usize } else { typed };
@@ -929,7 +932,8 @@ impl<'a, 'd> Parser<'a, 'd> {
         Ok(op)
     }
 
-    /// Names `ids` as `%a, %b:2 = ...` reads: in packs, each value with its place in its pack
+    /// Names `ids` as `%a, %b:2 = ...` reads: in packs, each value with its place in its pack;
+    /// `%a:1` is `%a`, as MLIR prints it
     fn name_results(&mut self, ids: &[ValueId], defs: &[ResultDef<'a>]) {
         let (mut at, mut starts) = (0usize, Vec::with_capacity(defs.len()));
         for d in defs {
@@ -937,7 +941,7 @@ impl<'a, 'd> Parser<'a, 'd> {
             let k = d.count.unwrap_or(1) as usize;
             starts.push(at as u32);
             for (i, v) in ids.iter().skip(at).take(k).enumerate() {
-                self.ir.names.name(*v, Some(Name { head, index: d.count.map(|_| i as u32) }));
+                self.ir.names.name(*v, Some(Name { head, index: d.count.filter(|n| *n > 1).map(|_| i as u32) }));
             }
             at += k;
         }
@@ -975,7 +979,10 @@ impl<'a, 'd> Parser<'a, 'd> {
     }
 
     fn generic(&mut self) -> R<Operation<'a>> {
-        let name = self.string()?.into();
+        let name: Str<'a> = self.string()?.into();
+        if self.opt.template(&name).is_none() {
+            return self.err(format!("unregistered op `{name}`"));
+        }
         self.expect("(")?;
         let operands = self.list(")", Self::value)?;
         let successors = self.opt_list("[", "]", Self::successor)?;
@@ -987,7 +994,19 @@ impl<'a, 'd> Parser<'a, 'd> {
             None
         };
         let regions = self.opt_list("(", ")", Self::region)?;
-        let attributes = self.opt_dict()?;
+        let mut attributes = self.opt_dict()?;
+        let mut properties = properties;
+        if properties.is_none() {
+            // without `<{...}>`, the op's inherent attributes in the dictionary are its properties,
+            // as MLIR reads them
+            let inherent = self.opt.op_info(&name).map_or(&[][..], |i| i.inherent);
+            let (mut props, rest): (Vec<NamedAttr<'a>>, Vec<NamedAttr<'a>>) = attributes.into_iter().partition(|a| inherent.contains(&&*a.name));
+            attributes = rest;
+            if !props.is_empty() {
+                props.sort_by(|a, b| a.name.cmp(&b.name));
+                properties = Some(Attribute::Dict(props));
+            }
+        }
         self.expect(":")?;
         let ty = self.fn_ty()?;
         let loc = self.opt_loc()?;
@@ -1004,137 +1023,19 @@ impl<'a, 'd> Parser<'a, 'd> {
             Some(t) => alloc::vec![t],
             None => qualified().collect(),
         };
+        let mut first = None;
         for t in templates {
             match (t.parse)(self) {
                 Ok(op) => return Ok(op),
-                Err(_) => self.pos = start,
-            }
-        }
-        self.raw_custom(name)
-    }
-
-    fn raw_custom(&mut self, name: &'a str) -> R<Operation<'a>> {
-        let mut pieces = Vec::new();
-        let mut stack = Vec::new();
-        let mut start = self.pos;
-        loop {
-            let Some(c) = self.peek() else { break };
-            match c {
-                b'\n' if stack.is_empty() && !self.continues(start) => break,
-                b'/' if self.peek_at(1) == Some(b'/') => {
-                    let line_start = self.pos;
-                    self.skip_line();
-                    if stack.is_empty() && !self.continues(start) {
-                        self.pos = line_start;
-                        break;
-                    }
+                Err(e) => {
+                    first.get_or_insert(e);
+                    self.pos = start;
                 }
-                b'"' => drop(self.skip_string()?),
-                b'{' if self.region_ahead() => {
-                    Self::push_text(&mut pieces, self.since(start));
-                    pieces.push(Piece::Region(self.region()?));
-                    start = self.pos;
-                }
-                b'-' if self.peek_at(1) == Some(b'>') => self.pos += 2,
-                b'<' if self.peek_at(1) == Some(b'=') => self.pos += 2,
-                b'<' if self.peek_at(1) == Some(b'-') && self.peek_at(2).is_some_and(|c| c.is_ascii_whitespace()) => self.pos += 2,
-                b'<' | b'(' | b'[' | b'{' => {
-                    stack.push(closer(c));
-                    self.pos += 1;
-                }
-                b'>' | b')' | b']' | b'}' if stack.last() == Some(&c) => {
-                    stack.pop();
-                    self.pos += 1;
-                }
-                b'>' => self.pos += 1,
-                b')' | b']' | b'}' if stack.is_empty() => break,
-                b')' | b']' | b'}' => return self.err("mismatched delimiter in custom op"),
-                _ => self.pos += 1,
             }
         }
-        Self::push_text(&mut pieces, self.since(start).trim_end());
-        Ok(Operation { name: name.into(), raw: Some(pieces), ..Operation::default() })
-    }
-
-    fn continues(&self, start: usize) -> bool {
-        let mut prev = self.src[start..self.pos].trim_end();
-        while let Some((head, last)) = prev.rsplit_once('\n')
-            && last.trim_start().starts_with("//")
-        {
-            prev = head.trim_end();
-        }
-        if [",", "->", "=", ":", "("].iter().any(|t| prev.ends_with(t)) {
-            return true;
-        }
-        let mut next = self.rest();
-        loop {
-            next = next.trim_start();
-            match next.strip_prefix("//") {
-                Some(c) => next = c.split_once('\n').map_or("", |(_, r)| r),
-                None => break,
-            }
-        }
-        let Some(&c) = next.as_bytes().first() else { return false };
-        if c.is_ascii_alphabetic() || c == b'_' {
-            let word = &next[..next.bytes().position(|c| !is_id(c)).unwrap_or(next.len())];
-            let after = &next[word.len()..];
-            let assign = after.trim_start().strip_prefix('=').is_some_and(|r| !r.starts_with('='));
-            return !word.contains('.') && (after.starts_with('(') || assign || CLAUSES.contains(&word));
-        }
-        match c {
-            b'%' => !self.results_ahead(self.src.len() - next.len()),
-            b'"' => {
-                let b = next.as_bytes();
-                let mut i = 1;
-                while i < b.len() && b[i] != b'"' {
-                    i += if b[i] == b'\\' { 2 } else { 1 };
-                }
-                !next.get(i + 1..).is_some_and(|r| r.starts_with('('))
-            }
-            b'#' | b'!' => {
-                let name = next[1..].bytes().position(|c| !is_id(c)).map_or(&next[1..], |n| &next[1..1 + n]);
-                !next[1 + name.len()..].trim_start().strip_prefix('=').is_some_and(|r| !r.starts_with('='))
-            }
-            _ => !matches!(c, b'^' | b'}'),
-        }
-    }
-
-    fn results_ahead(&self, pos: usize) -> bool {
-        let mut p = Parser { src: self.src, pos, opt: self.opt, default_ns: None, bare: false, aliases: Vec::new(), type_aliases: Vec::new(), results: 0, fork: None, file: None, ir: Ir::default(), seg: 0, segs: None };
-        loop {
-            if p.sigil('%').is_err() {
-                return false;
-            }
-            if p.peek() == Some(b':') && p.peek_at(1).is_some_and(|c| c.is_ascii_digit()) {
-                p.pos += 1;
-                p.take_while(|c| c.is_ascii_digit());
-            }
-            if !p.eat(",") {
-                return p.eat("=") && p.peek() != Some(b'=');
-            }
-        }
-    }
-
-    #[inline]
-    fn push_text(pieces: &mut Vec<Piece<'a>>, text: &'a str) {
-        if !text.is_empty() {
-            pieces.push(Piece::Text(text.into()));
-        }
-    }
-
-    fn region_ahead(&self) -> bool {
-        let rest = &self.rest()[1..];
-        let line_end = rest.find('\n').unwrap_or(rest.len());
-        let tail = rest[..line_end].trim();
-        if !(tail.is_empty() || tail.starts_with("//")) || line_end == rest.len() {
-            return false;
-        }
-        let mut probe = Parser { src: self.src, pos: self.pos + 1 + line_end, opt: self.opt, default_ns: None, bare: false, aliases: Vec::new(), type_aliases: Vec::new(), results: 0, fork: None, file: None, ir: Ir::default(), seg: 0, segs: None };
-        probe.ws();
-        match probe.peek() {
-            Some(b'%' | b'^' | b'}') => true,
-            Some(b'"') => probe.skip_string().is_ok() && probe.at(b'('),
-            _ => probe.ident().is_ok() && { probe.ws(); !matches!(probe.peek(), Some(b'=' | b',' | b'}')) },
+        match first {
+            Some(e) => Err(e),
+            None => self.err(format!("unregistered op `{name}`")),
         }
     }
 
@@ -1776,8 +1677,9 @@ impl Fields {
 
 impl Schema {
     #[inline]
-    pub fn of<O: Op>() -> Self {
-        Self { name: O::NAME, fields: O::FIELDS }
+    pub fn of<'o, O: Op<'o>>() -> Self {
+        let s = O::spec();
+        Self { name: s.name, fields: s.fields }
     }
 }
 
@@ -1914,13 +1816,13 @@ impl Content {
 
 impl<'a> Operation<'a> {
     #[inline]
-    pub fn to_op<O: Op>(&self) -> Result<O, Error> {
+    pub fn to_op<'o, O: Op<'o>>(&self) -> Result<O, Error> {
         let schema = Schema::of::<O>();
         O::from_content(self.view(&schema)?.content(schema.name)?)
     }
 
     pub(crate) fn view<'o>(&'o self, schema: &Schema) -> Result<View<'o, 'a>, Error> {
-        if self.name != schema.name || self.raw.is_some() {
+        if self.name != schema.name {
             return Err(format!("`{}` is not `{}`", self.name, schema.name).into());
         }
         let mut props: Vec<&'o NamedAttr<'a>> = match &self.properties {
@@ -2134,7 +2036,7 @@ pub(crate) const SENTINEL: &str = "-9223372036854775808";
 const ATTR_WORDS: &[&str] = &["true", "false", "unit", "dense", "dense_resource", "array", "affine_map", "affine_set", "sparse", "strided", "distinct", "opaque", "loc"];
 
 impl Format<'_> {
-    pub fn parse<O: Op>(&self, p: &mut Parser<'_, '_>) -> R<O> {
+    pub fn parse<'o, O: Op<'o>>(&self, p: &mut Parser<'_, '_>) -> R<O> {
         let results = p.results;
         let mut r = Slots::default();
         self.read(&self.elems, None, &mut r, p)?;

@@ -44,7 +44,7 @@ pub fn broadcastable(src: &Type<'_>, dst: &Type<'_>) -> bool {
 
 impl<'a> Body<'a> {
     fn dense_array(&self, op: OpId, name: &str) -> Vec<i64> {
-        self[op].get(name).and_then(Attribute::dense_values).unwrap_or_default()
+        self[op].get(name).as_ref().and_then(Attribute::dense_values).unwrap_or_default()
     }
 
     fn set_dense_array(&mut self, op: OpId, name: &str, v: &[i64]) {
@@ -56,20 +56,21 @@ impl<'a> Body<'a> {
     }
 
     fn fixed_operands(&self, op: OpId) -> usize {
-        if self[op].name == "vector.insert" { 2 } else { 1 }
+        if self[op].name() == "vector.insert" { 2 } else { 1 }
     }
 
     fn has_dynamic_position(&self, op: OpId) -> bool {
-        self[op].operands.len() > self.fixed_operands(op)
+        self[op].operands().len() > self.fixed_operands(op)
     }
 
     fn mixed_position(&self, op: OpId) -> Vec<Result<i64, ValueId>> {
-        let mut dynamic = self[op].operands[self.fixed_operands(op)..].iter();
+        let dynamic_operands = self[op].operands();
+        let mut dynamic = dynamic_operands[self.fixed_operands(op)..].iter();
         self.static_position(op).into_iter().map(|p| if p == Dim::DYNAMIC { Err(*dynamic.next().expect("dynamic position")) } else { Ok(p) }).collect()
     }
 
     fn set_mixed_position(&mut self, op: OpId, pos: &[Result<i64, ValueId>]) {
-        let mut operands: Vec<ValueId> = self[op].operands[..self.fixed_operands(op)].to_vec();
+        let mut operands: Vec<ValueId> = self[op].operands()[..self.fixed_operands(op)].to_vec();
         operands.extend(pos.iter().filter_map(|p| p.err()));
         let statics: Vec<i64> = pos.iter().map(|p| p.unwrap_or(Dim::DYNAMIC)).collect();
         self.set_operands(op, operands);
@@ -81,11 +82,11 @@ impl<'a> Body<'a> {
     }
 
     fn operand_ty(&self, op: OpId, i: usize) -> Type<'a> {
-        self[self[op].operands[i]].ty.clone()
+        self[self[op].operands()[i]].ty.clone()
     }
 
     fn broadcast_like(&self, op: OpId) -> bool {
-        match &*self[op].name {
+        match &*self[op].name() {
             "vector.broadcast" => true,
             "vector.shape_cast" => {
                 let (Some((s, _)), Some((d, _))) = (vshape(&self.operand_ty(op, 0)), vshape(&self.result_ty(op))) else { return false };
@@ -140,11 +141,11 @@ impl<'a> Folder<'_, 'a> {
     }
 
     fn def(&self, i: usize, name: &str) -> Option<OpId> {
-        self.b.def_named(self.b[self.op].operands[i], name)
+        self.b.def_named(self.b[self.op].operands()[i], name)
     }
 
     pub fn fold(&mut self) -> Fold<'a> {
-        let name = self.b[self.op].name.clone();
+        let name = alloc::string::String::from(self.b[self.op].name());
         match name.strip_prefix("vector.").unwrap_or("") {
             "extract" => self.extract(),
             "insert" => self.insert(),
@@ -159,13 +160,13 @@ impl<'a> Folder<'_, 'a> {
             "mask" => self.mask(),
             "multi_reduction" => {
                 if self.b.dense_array(self.op, "reduction_dims").is_empty() {
-                    return Self::value(self.b[self.op].operands[0]);
+                    return Self::value(self.b[self.op].operands()[0]);
                 }
                 Fold::Failed
             }
             "insert_strided_slice" => {
                 if self.b.operand_ty(self.op, 0) == self.b.operand_ty(self.op, 1) {
-                    return Self::value(self.b[self.op].operands[0]);
+                    return Self::value(self.b[self.op].operands()[0]);
                 }
                 Fold::Failed
             }
@@ -209,7 +210,7 @@ impl<'a> Folder<'_, 'a> {
 
     fn extract(&mut self) -> Fold<'a> {
         let (b, op) = (&*self.b, self.op);
-        let src = b[op].operands[0];
+        let src = b[op].operands()[0];
         if b.static_position(op).is_empty() && b[src].ty == b.result_ty(op) {
             return Self::value(src);
         }
@@ -269,12 +270,12 @@ impl<'a> Folder<'_, 'a> {
                 return None;
             }
             global.extend(self.b.static_position(current).into_iter().rev());
-            match self.b.def_named(self.b[current].operands[0], "vector.extract") {
+            match self.b.def_named(self.b[current].operands()[0], "vector.extract") {
                 Some(n) => current = n,
                 None => break,
             }
         }
-        let src = self.b[current].operands[0];
+        let src = self.b[current].operands()[0];
         self.b.set_operand(op, 0, src);
         global.reverse();
         self.b.set_dense_array(op, "static_position", &global);
@@ -292,11 +293,11 @@ impl<'a> Folder<'_, 'a> {
         let mut position = self.b.static_position(op);
         position.extend(&sentinels);
         let can_fold = |position: &[i64], extracted_rank: usize| position[extracted_rank..] == sentinels[..];
-        let mut from = self.b[op].operands[0];
+        let mut from = self.b[op].operands()[0];
         loop {
             let def = self.b.def_op(from);
-            let insert = def.filter(|d| self.b[*d].name == "vector.insert");
-            let transpose = def.filter(|d| self.b[*d].name == "vector.transpose");
+            let insert = def.filter(|d| self.b[*d].name() == "vector.insert");
+            let transpose = def.filter(|d| self.b[*d].name() == "vector.transpose");
             if insert.is_none() && transpose.is_none() {
                 break;
             }
@@ -307,7 +308,7 @@ impl<'a> Folder<'_, 'a> {
                     inv[*p as usize] = i;
                 }
                 position = inv.iter().map(|i| position[*i]).collect();
-                from = self.b[t].operands[0];
+                from = self.b[t].operands()[0];
                 continue;
             }
             let ins = insert.expect("an insert");
@@ -316,13 +317,13 @@ impl<'a> Folder<'_, 'a> {
             }
             let inserted = self.b.static_position(ins);
             if inserted[..] == position[..extracted_rank] {
-                let v = self.b[ins].operands[0];
+                let v = self.b[ins].operands()[0];
                 return can_fold(&position, extracted_rank).then(|| Self::value(v));
             }
             if inserted.len() <= position.len() && position[..inserted.len()] == inserted[..] {
                 position.drain(..inserted.len());
                 extracted_rank = position.len() - sentinels.len();
-                let v = self.b[ins].operands[0];
+                let v = self.b[ins].operands()[0];
                 return self.extract_in_place(v, &position, extracted_rank, can_fold(&position, extracted_rank));
             }
             let contained = position.len() <= inserted.len() && inserted[..position.len()] == position[..];
@@ -330,14 +331,14 @@ impl<'a> Folder<'_, 'a> {
             if contained || intersects {
                 return None;
             }
-            from = self.b[ins].operands[1];
+            from = self.b[ins].operands()[1];
         }
         let ok = can_fold(&position, extracted_rank);
         self.extract_in_place(from, &position, extracted_rank, ok)
     }
 
     fn extract_in_place(&mut self, source: ValueId, position: &[i64], rank: usize, can_fold: bool) -> Option<Fold<'a>> {
-        if source == self.b[self.op].operands[0] || !can_fold {
+        if source == self.b[self.op].operands()[0] || !can_fold {
             return None;
         }
         self.b.set_dense_array(self.op, "static_position", &position[..rank]);
@@ -347,8 +348,8 @@ impl<'a> Folder<'_, 'a> {
 
     fn extract_broadcast(&mut self) -> Option<Fold<'a>> {
         let op = self.op;
-        let def = self.b.def_op(self.b[op].operands[0]).filter(|d| self.b.broadcast_like(*d))?;
-        let input = self.b[def].operands[0];
+        let def = self.b.def_op(self.b[op].operands()[0]).filter(|d| self.b.broadcast_like(*d))?;
+        let input = self.b[def].operands()[0];
         let rt = self.b.result_ty(op);
         if rt == self.b[input].ty {
             return Some(Self::value(input));
@@ -385,7 +386,7 @@ impl<'a> Folder<'_, 'a> {
         let n = vshape(&self.b.operand_ty(sh, 0))?.0[0];
         let mask = self.b.dense_array(sh, "mask");
         let idx = mask[self.b.static_position(op)[0] as usize];
-        let (src, i) = if idx < n { (self.b[sh].operands[0], idx) } else { (self.b[sh].operands[1], idx - n) };
+        let (src, i) = if idx < n { (self.b[sh].operands()[0], idx) } else { (self.b[sh].operands()[1], idx - n) };
         self.b.set_operand(op, 0, src);
         self.b.set_dense_array(op, "static_position", &[i]);
         Some(Fold::InPlace)
@@ -438,14 +439,14 @@ impl<'a> Folder<'_, 'a> {
             })
             .collect();
         self.b.set_dense_array(op, "static_position", &new_pos);
-        let src = self.b[sc].operands[0];
+        let src = self.b[sc].operands()[0];
         self.b.set_operand(op, 0, src);
         Some(Fold::InPlace)
     }
 
     fn has_zero_d(&self, op: OpId) -> bool {
         let b = &*self.b;
-        b[op].operands.iter().chain(&b[op].results).any(|v| vrank(&b[*v].ty) == Some(0))
+        b[op].operands().iter().chain(&b[op].results).any(|v| vrank(&b[*v].ty) == Some(0))
     }
 
     fn extract_strided(&mut self) -> Option<Fold<'a>> {
@@ -475,7 +476,7 @@ impl<'a> Folder<'_, 'a> {
         for (i, o) in offsets.iter().enumerate() {
             pos[i] += o;
         }
-        let s = self.b[es].operands[0];
+        let s = self.b[es].operands()[0];
         self.b.set_operand(op, 0, s);
         self.b.set_dense_array(op, "static_position", &pos);
         Some(Fold::InPlace)
@@ -518,11 +519,11 @@ impl<'a> Folder<'_, 'a> {
                         return None;
                     }
                 }
-                let v = self.b[ins].operands[0];
+                let v = self.b[ins].operands()[0];
                 set(self.b, self.op, v, diffs);
                 return Some(Fold::InPlace);
             }
-            ins = self.b.def_named(self.b[ins].operands[1], "vector.insert_strided_slice")?;
+            ins = self.b.def_named(self.b[ins].operands()[1], "vector.insert_strided_slice")?;
         }
     }
 
@@ -550,12 +551,12 @@ impl<'a> Folder<'_, 'a> {
             return None;
         }
         let idx = linearize(&self.b.static_position(op), &strides(&shape));
-        Some(Self::value(self.b[fe].operands[idx as usize]))
+        Some(Self::value(self.b[fe].operands()[idx as usize]))
     }
 
     fn insert(&mut self) -> Fold<'a> {
         let op = self.op;
-        let (v, dest) = (self.b[op].operands[0], self.b[op].operands[1]);
+        let (v, dest) = (self.b[op].operands()[0], self.b[op].operands()[1]);
         if self.b.static_position(op).is_empty() && self.b[v].ty == self.b.result_ty(op) {
             return Self::value(v);
         }
@@ -563,7 +564,7 @@ impl<'a> Folder<'_, 'a> {
         if let Some(prev) = self.b.def_named(dest, "vector.insert")
             && self.b.mixed_position(op) == self.b.mixed_position(prev)
         {
-            let d = self.b[prev].operands[1];
+            let d = self.b[prev].operands()[1];
             self.b.set_operand(op, 1, d);
             return Fold::InPlace;
         }
@@ -621,7 +622,7 @@ impl<'a> Folder<'_, 'a> {
 
     fn broadcast(&mut self) -> Fold<'a> {
         let op = self.op;
-        let src = self.b[op].operands[0];
+        let src = self.b[op].operands()[0];
         let rt = self.b.result_ty(op);
         if self.b[src].ty == rt {
             return Self::value(src);
@@ -633,7 +634,7 @@ impl<'a> Folder<'_, 'a> {
                 let (c, _) = vshape(&self.b.result_ty(sc)).unwrap_or_default();
                 let n = s.len().min(c.len());
                 if s[s.len() - n..] == c[c.len() - n..] {
-                    let inner = self.b[sc].operands[0];
+                    let inner = self.b[sc].operands()[0];
                     self.b.set_operand(op, 0, inner);
                     return Fold::InPlace;
                 }
@@ -669,10 +670,10 @@ impl<'a> Folder<'_, 'a> {
         let mask = self.b.dense_array(op, "mask");
         let step = |begin: i64, width: i64| mask.len() as i64 == width && mask.iter().enumerate().all(|(i, m)| *m == begin + i as i64);
         if step(0, s1[0]) {
-            return Self::value(self.b[op].operands[0]);
+            return Self::value(self.b[op].operands()[0]);
         }
         if step(s1[0], s2[0]) {
-            return Self::value(self.b[op].operands[1]);
+            return Self::value(self.b[op].operands()[1]);
         }
         let (q1, q2) = (self.cst(0).is_some_and(Attribute::is_poison), self.cst(1).is_some_and(Attribute::is_poison));
         if q1 || q2 {
@@ -720,18 +721,18 @@ impl<'a> Folder<'_, 'a> {
     fn shape_cast(&mut self) -> Fold<'a> {
         let op = self.op;
         let rt = self.b.result_ty(op);
-        let src = self.b[op].operands[0];
+        let src = self.b[op].operands()[0];
         if self.b[src].ty == rt {
             return Self::value(src);
         }
         if let Some(prev) = self.def(0, "vector.shape_cast") {
-            let s = self.b[prev].operands[0];
+            let s = self.b[prev].operands()[0];
             self.b.set_operand(op, 0, s);
             return Fold::InPlace;
         }
         if let Some(t) = self.def(0, "vector.transpose") {
             if self.b.order_preserving(t) {
-                let s = self.b[t].operands[0];
+                let s = self.b[t].operands()[0];
                 self.b.set_operand(op, 0, s);
                 return Fold::InPlace;
             }
@@ -740,7 +741,7 @@ impl<'a> Folder<'_, 'a> {
         if let Some(bc) = self.def(0, "vector.broadcast")
             && self.b.operand_ty(bc, 0) == rt
         {
-            return Self::value(self.b[bc].operands[0]);
+            return Self::value(self.b[bc].operands()[0]);
         }
         match self.cst(0) {
             Some(a) if a.is_poison() => Self::poison(),
@@ -755,12 +756,12 @@ impl<'a> Folder<'_, 'a> {
     fn bitcast(&mut self) -> Fold<'a> {
         let op = self.op;
         let rt = self.b.result_ty(op);
-        let src = self.b[op].operands[0];
+        let src = self.b[op].operands()[0];
         if self.b[src].ty == rt {
             return Self::value(src);
         }
         if let Some(prev) = self.def(0, "vector.bitcast") {
-            let s = self.b[prev].operands[0];
+            let s = self.b[prev].operands()[0];
             if self.b[s].ty == rt {
                 return Self::value(s);
             }
@@ -803,19 +804,19 @@ impl<'a> Folder<'_, 'a> {
             }
         }
         if self.b.operand_ty(op, 0) == rt && self.b.order_preserving(op) {
-            return Self::value(self.b[op].operands[0]);
+            return Self::value(self.b[op].operands()[0]);
         }
         Fold::Failed
     }
 
     fn from_elements(&mut self) -> Fold<'a> {
         let op = self.op;
-        let elems = self.b[op].operands.clone();
+        let elems = self.b[op].operands();
         if let Some(&first) = elems.first()
             && let Some(te) = self.b.def_named(first, "vector.to_elements")
             && elems.iter().all(|e| self.b.def_op(*e) == Some(te))
         {
-            let input = self.b[te].operands[0];
+            let input = self.b[te].operands()[0];
             if self.b[input].ty == self.b.result_ty(op) && self.b[te].results == elems {
                 return Self::value(input);
             }
@@ -839,10 +840,10 @@ impl<'a> Folder<'_, 'a> {
     fn to_elements(&mut self) -> Fold<'a> {
         let op = self.op;
         if let Some(fe) = self.def(0, "vector.from_elements") {
-            return Fold::Results(self.b[fe].operands.iter().map(|v| Folded::Value(*v)).collect());
+            return Fold::Results(self.b[fe].operands().iter().map(|v| Folded::Value(*v)).collect());
         }
         if let Some(bc) = self.def(0, "vector.broadcast") {
-            let s = self.b[bc].operands[0];
+            let s = self.b[bc].operands()[0];
             if vrank(&self.b[s].ty).is_some() {
                 return Fold::Failed;
             }
@@ -872,15 +873,15 @@ impl<'a> Folder<'_, 'a> {
 
     fn mask(&mut self) -> Fold<'a> {
         let op = self.op;
-        let region = self.b[op].regions[0];
+        let region = self.b[op].regions()[0];
         let Some(&block) = self.b[region].blocks.first() else { return Fold::Failed };
         let ops = self.b.block_ops(block);
-        let passthru = self.b[op].operands.len() > 1;
+        let passthru = self.b[op].operands().len() > 1;
         if ops.len() == 1 && !passthru {
             let y = ops[0];
-            return Fold::Results(self.b[y].operands.iter().map(|v| Folded::Value(*v)).collect());
+            return Fold::Results(self.b[y].operands().iter().map(|v| Folded::Value(*v)).collect());
         }
-        if self.b.mask_format(self.b[op].operands[0]) != Some(true) || ops.len() < 2 {
+        if self.b.mask_format(self.b[op].operands()[0]) != Some(true) || ops.len() < 2 {
             return Fold::Failed;
         }
         let maskable = ops[0];
@@ -897,7 +898,7 @@ impl<'a> Folder<'_, 'a> {
         let op = self.op;
         let rt = self.b.result_ty(op);
         if self.b.operand_ty(op, 0) == rt {
-            return Self::value(self.b[op].operands[0]);
+            return Self::value(self.b[op].operands()[0]);
         }
         if self.strided_from_insert_chain() {
             return Fold::InPlace;
@@ -971,7 +972,7 @@ impl<'a> Folder<'_, 'a> {
                 break;
             }
             if !disjoint && !partial {
-                let v = self.b[i].operands[0];
+                let v = self.b[i].operands()[0];
                 self.b.set_operand(op, 0, v);
                 self.b[op].set("offsets", Attribute::int_array(&diffs));
                 return true;
@@ -979,7 +980,7 @@ impl<'a> Folder<'_, 'a> {
             if !disjoint {
                 return false;
             }
-            ins = self.b.def_named(self.b[i].operands[1], "vector.insert_strided_slice");
+            ins = self.b.def_named(self.b[i].operands()[1], "vector.insert_strided_slice");
         }
         false
     }
@@ -1000,9 +1001,9 @@ impl<'a> Folder<'_, 'a> {
     fn transfer_write(&mut self) -> Fold<'a> {
         let op = self.op;
         let b = &*self.b;
-        let base = b[op].operands[1];
+        let base = b[op].operands()[1];
         let tensor = matches!(&b[base].ty, Type::Shaped(s) if s.kind == ShapedKind::Tensor && s.shape.is_some());
-        if tensor && let Some(read) = b.def_named(b[op].operands[0], "vector.transfer_read") {
+        if tensor && let Some(read) = b.def_named(b[op].operands()[0], "vector.transfer_read") {
             let (rp, wp) = (b.perm(read), b.perm(op));
             let minor = |p: &Option<Perm>| p.as_ref().is_some_and(Perm::minor_identity);
             let zero = |vs: Vec<ValueId>| vs.iter().all(|v| b.const_index(*v) == Some(0));
@@ -1017,16 +1018,16 @@ impl<'a> Folder<'_, 'a> {
                 && !b.out_of_bounds(op)
                 && b.transfer_mask(read).is_none()
                 && b.transfer_mask(op).is_none()
-                && b[b[read].operands[0]].ty == b[base].ty
+                && b[b[read].operands()[0]].ty == b[base].ty
                 && b.result_ty(read) == b.operand_ty(op, 0)
                 && rshape == tshape
                 && zero(b.transfer_indices(read))
                 && zero(b.transfer_indices(op))
             {
-                return Self::value(b[read].operands[0]);
+                return Self::value(b[read].operands()[0]);
             }
-            if b[read].operands[0] == base && b.transfer_indices(read) == b.transfer_indices(op) && b[read].get("permutation_map") == b[op].get("permutation_map") && b.result_ty(read) == b.operand_ty(op, 0) && b.transfer_mask(read).is_none() && b.transfer_mask(op).is_none() {
-                return Self::value(b[read].operands[0]);
+            if b[read].operands()[0] == base && b.transfer_indices(read) == b.transfer_indices(op) && b[read].get("permutation_map") == b[op].get("permutation_map") && b.result_ty(read) == b.operand_ty(op, 0) && b.transfer_mask(read).is_none() && b.transfer_mask(op).is_none() {
+                return Self::value(b[read].operands()[0]);
             }
         }
         if self.b.transfer_in_bounds(op) || self.b.transfer_full_mask(op) {
@@ -1037,7 +1038,7 @@ impl<'a> Folder<'_, 'a> {
 
     fn fold_raw(&self) -> Option<ValueId> {
         let (b, op) = (&*self.b, self.op);
-        let base = b[op].operands[0];
+        let base = b[op].operands()[0];
         if !matches!(&b[base].ty, Type::Shaped(s) if s.kind == ShapedKind::Tensor && s.shape.is_some()) {
             return None;
         }
@@ -1045,12 +1046,12 @@ impl<'a> Folder<'_, 'a> {
         while let Some(write) = w {
             let same = !b.out_of_bounds(write) && b.transfer_indices(write) == b.transfer_indices(op) && b.operand_ty(write, 0) == b.result_ty(op) && b[write].get("permutation_map") == b[op].get("permutation_map") && b.transfer_mask(write).is_none() && b.transfer_mask(op).is_none();
             if same {
-                return Some(b[write].operands[0]);
+                return Some(b[write].operands()[0]);
             }
             if !b.disjoint_transfers(write, op) {
                 break;
             }
-            w = b.def_named(b[write].operands[1], "vector.transfer_write");
+            w = b.def_named(b[write].operands()[1], "vector.transfer_write");
         }
         None
     }
@@ -1058,10 +1059,10 @@ impl<'a> Folder<'_, 'a> {
     fn tensor_cast(&mut self) -> Fold<'a> {
         let op = self.op;
         let mut changed = false;
-        for i in 0..self.b[op].operands.len() {
-            let v = self.b[op].operands[i];
+        for i in 0..self.b[op].operands().len() {
+            let v = self.b[op].operands()[i];
             let Some(cast) = self.b.def_named(v, "tensor.cast") else { continue };
-            let src = self.b[cast].operands[0];
+            let src = self.b[cast].operands()[0];
             if Body::preserves_static(&self.b[v].ty, &self.b[src].ty) {
                 self.b.set_operand(op, i, src);
                 changed = true;
@@ -1078,9 +1079,9 @@ impl<'a> Folder<'_, 'a> {
 impl<'a> Body<'a> {
     pub fn mask_format(&self, mask: ValueId) -> Option<bool> {
         let d = self.def_op(mask)?;
-        match &*self[d].name {
+        match &*self[d].name() {
             "arith.constant" => {
-                let c = Const::try_from(self[d].get("value")?).ok().filter(|c| c.elements)?;
+                let c = Const::try_from(&self[d].get("value")?).ok().filter(|c| c.elements)?;
                 let n = c.ty.element_count()?;
                 let mut val: i64 = 0;
                 for i in 0..n {
@@ -1109,8 +1110,8 @@ impl<'a> Body<'a> {
                 }
             }
             "vector.create_mask" => {
-                for o in &self[d].operands {
-                    if let Some(c) = self.def_named(*o, "arith.constant").and_then(|c| Const::try_from(self[c].get("value")?).ok()).and_then(|c| c.as_int())
+                for o in &self[d].operands() {
+                    if let Some(c) = self.def_named(*o, "arith.constant").and_then(|c| Const::try_from(&self[c].get("value")?).ok()).and_then(|c| c.as_int())
                         && c.signed() <= 0
                     {
                         return Some(false);
@@ -1149,13 +1150,13 @@ use alloc::string::String;
 impl<'a> Body<'a> {
     fn perm(&self, op: OpId) -> Option<Perm> {
         match self[op].get("permutation_map")? {
-            Attribute::Builtin { body, .. } => Perm::parse(body),
+            Attribute::Builtin { body, .. } => Perm::parse(&body),
             _ => None,
         }
     }
 
     fn transfer_rank(&self, op: OpId) -> usize {
-        let v = if self[op].name == "vector.transfer_read" { self.result_ty(op) } else { self.operand_ty(op, 0) };
+        let v = if self[op].name() == "vector.transfer_read" { self.result_ty(op) } else { self.operand_ty(op, 0) };
         vrank(&v).unwrap_or(0)
     }
 
@@ -1165,14 +1166,14 @@ impl<'a> Body<'a> {
 
     fn transfer_indices(&self, op: OpId) -> Vec<ValueId> {
         let s = self.transfer_segments(op);
-        let start = if self[op].name == "vector.transfer_read" { s[0] } else { s[0] + s[1] };
-        let n = if self[op].name == "vector.transfer_read" { s[1] } else { s[2] };
-        self[op].operands[start..start + n].to_vec()
+        let start = if self[op].name() == "vector.transfer_read" { s[0] } else { s[0] + s[1] };
+        let n = if self[op].name() == "vector.transfer_read" { s[1] } else { s[2] };
+        self[op].operands()[start..start + n].to_vec()
     }
 
     fn transfer_mask(&self, op: OpId) -> Option<ValueId> {
         let s = self.transfer_segments(op);
-        (s.last() == Some(&1)).then(|| *self[op].operands.last().expect("mask"))
+        (s.last() == Some(&1)).then(|| *self[op].operands().last().expect("mask"))
     }
 
     fn in_bounds(&self, op: OpId) -> Vec<bool> {
@@ -1192,9 +1193,9 @@ impl<'a> Body<'a> {
             return false;
         }
         let Some(perm) = self.perm(op) else { return false };
-        let shaped = if self[op].name == "vector.transfer_read" { self.operand_ty(op, 0) } else { self.operand_ty(op, 1) };
+        let shaped = if self[op].name() == "vector.transfer_read" { self.operand_ty(op, 0) } else { self.operand_ty(op, 1) };
         let sshape: Vec<i64> = shaped.shape().map_or(Vec::new(), |d| d.iter().map(|x| if let Dim::Static(n) = x { *n } else { Dim::DYNAMIC }).collect());
-        let vt = if self[op].name == "vector.transfer_read" { self.result_ty(op) } else { self.operand_ty(op, 0) };
+        let vt = if self[op].name() == "vector.transfer_read" { self.result_ty(op) } else { self.operand_ty(op, 0) };
         let (vs, _) = vshape(&vt).unwrap_or_default();
         let indices = self.transfer_indices(op);
         let old = self.in_bounds(op);
@@ -1234,7 +1235,7 @@ impl<'a> Body<'a> {
         if self.mask_format(m) != Some(true) {
             return false;
         }
-        let mut ops = self[op].operands.clone();
+        let mut ops = self[op].operands();
         ops.pop();
         self.set_operands(op, ops);
         let mut s = self.transfer_segments(op);
@@ -1244,7 +1245,7 @@ impl<'a> Body<'a> {
     }
 
     fn disjoint_transfers(&self, a: OpId, b: OpId) -> bool {
-        let vt = |o: OpId| if self[o].name == "vector.transfer_read" { self.result_ty(o) } else { self.operand_ty(o, 0) };
+        let vt = |o: OpId| if self[o].name() == "vector.transfer_read" { self.result_ty(o) } else { self.operand_ty(o, 0) };
         let (ta, tb) = (vt(a), vt(b));
         if ta != tb {
             return false;
@@ -1269,7 +1270,7 @@ impl<'a> Body<'a> {
 
 fn splat_source(b: &Body<'_>, v: ValueId) -> Option<ValueId> {
     let d = b.def_named(v, "vector.broadcast")?;
-    let s = b[d].operands[0];
+    let s = b[d].operands()[0];
     vrank(&b[s].ty).is_none().then_some(s)
 }
 
@@ -1335,7 +1336,7 @@ impl<'a> crate::Rewriter<'_, 'a> {
 
 fn masking_op(b: &Body<'_>, op: OpId) -> Option<OpId> {
     let p = b.parent_op(op)?;
-    (b[p].name == "vector.mask").then_some(p)
+    (b[p].name() == "vector.mask").then_some(p)
 }
 
 pub struct VectorCanon;
@@ -1353,8 +1354,8 @@ impl VectorCanon {
         let Some(k) = kind(b, op) else { return false };
         let mask_op = masking_op(b, op);
         let root = mask_op.unwrap_or(op);
-        let mask = mask_op.map(|m| b[m].operands[0]);
-        let (src, acc) = (b[op].operands[0], b[op].operands[1]);
+        let mask = mask_op.map(|m| b[m].operands()[0]);
+        let (src, acc) = (b[op].operands()[0], b[op].operands()[1]);
         let dt = b.result_ty(op);
         rw.set_before(root);
         let (cast, mask) = if let Some((ds, dsc)) = vshape(&dt) {
@@ -1388,10 +1389,10 @@ impl VectorCanon {
         let Some(k) = kind(b, op) else { return false };
         let mask_op = masking_op(b, op);
         let root = mask_op.unwrap_or(op);
-        let mask = mask_op.map(|m| b[m].operands[0]);
-        let v = b[op].operands[0];
-        let acc = b[op].operands.get(1).copied();
-        let fm = b[op].get("fastmath").cloned();
+        let mask = mask_op.map(|m| b[m].operands()[0]);
+        let v = b[op].operands()[0];
+        let acc = b[op].operands().get(1).copied();
+        let fm = b[op].get("fastmath");
         rw.set_before(root);
         let mask = mask.map(|m| {
             let r = vrank(&rw.body[m].ty).unwrap_or(0);
@@ -1409,12 +1410,12 @@ impl VectorCanon {
     #[rewrite("vector.extract")]
     fn extract_op_from_broadcast(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(def) = b.def_op(b[op].operands[0]).filter(|d| b.broadcast_like(*d)) else { return false };
+        let Some(def) = b.def_op(b[op].operands()[0]).filter(|d| b.broadcast_like(*d)) else { return false };
         let rt = b.result_ty(op);
         if vrank(&rt).is_none() {
             return false;
         }
-        let src = b[def].operands[0];
+        let src = b[def].operands()[0];
         if !broadcastable(&b[src].ty, &rt) {
             return false;
         }
@@ -1424,16 +1425,16 @@ impl VectorCanon {
     #[rewrite("vector.extract")]
     fn extract_op_from_create_mask(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(cm) = b.def_named(b[op].operands[0], "vector.create_mask") else { return false };
+        let Some(cm) = b.def_named(b[op].operands()[0], "vector.create_mask") else { return false };
         let rt = b.result_ty(op);
         if vrank(&rt).is_none() {
             return false;
         }
-        let operands = b[cm].operands.clone();
+        let operands = b[cm].operands();
         let pos = b.static_position(op);
         let (mshape, _) = vshape(&b.result_ty(cm)).unwrap_or_default();
         let mut unknown = false;
-        let mut all_false = b.mask_format(b[op].operands[0]) == Some(false);
+        let mut all_false = b.mask_format(b[op].operands()[0]) == Some(false);
         let mut i = 0;
         while !all_false && i < pos.len() {
             let Some(bound) = b.def_named(operands[i], "arith.constant").and_then(|c| b.const_index(b[c].results[0])) else {
@@ -1450,7 +1451,7 @@ impl VectorCanon {
         }
         if all_false {
             let c: Attribute = Const::splat(Scalar::Int(ApInt::new(1, 0)), rt.clone()).into();
-            rw.replace_by(op, &arith::Constant::new(c, rt));
+            rw.replace_by(op, arith::Constant::new(c, rt));
         } else if !unknown {
             rw.replace_with(op, OpData::build("vector.create_mask").operands(&operands[pos.len()..]), &[rt]);
         } else {
@@ -1460,19 +1461,19 @@ impl VectorCanon {
     }
 
     #[rewrite("vector.extract")]
-    fn extract_op_from_constant_mask(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    fn extract_op_from_constant_mask<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(cm) = b.def_named(b[op].operands[0], "vector.constant_mask") else { return false };
+        let Some(cm) = b.def_named(b[op].operands()[0], "vector.constant_mask") else { return false };
         let rt = b.result_ty(op);
         let pos = b.static_position(op);
         let sizes = b.dense_array(cm, "mask_dim_sizes");
         let (mshape, _) = vshape(&b.result_ty(cm)).unwrap_or_default();
-        let constant = |rw: &mut crate::Rewriter<'_, '_>, v: bool| {
+        let constant = |rw: &mut crate::Rewriter<'_, 'a>, v: bool| {
             let value: Attribute = match &rt {
                 Type::Shaped(_) => Const::splat(Scalar::Int(ApInt::new(1, i128::from(v))), rt.clone()).into(),
                 _ => Attribute::Bool(v),
             };
-            rw.replace_by(op, &arith::Constant::new(value, rt.clone()));
+            rw.replace_by(op, arith::Constant::new(value, rt.clone()));
         };
         for (i, p) in pos.iter().enumerate() {
             if *p == Dim::DYNAMIC {
@@ -1503,10 +1504,10 @@ impl VectorCanon {
         if vrank(&rt).is_none() || n != m {
             return false;
         }
-        if !b.mixed_position(op).iter().all(|p| *p == Ok(0) || p.err().is_some_and(|v| b.ofr_int(crate::MemrefOfr::V(v)) == Some(0))) {
+        if !b.mixed_position(op).iter().all(|p| *p == Ok(0) || p.err().is_some_and(|v| b.ofr_int(mlirformat::interfaces::types::Ofr::V(v)) == Some(0))) {
             return false;
         }
-        let src = b[op].operands[0];
+        let src = b[op].operands()[0];
         rw.replace_with(op, OpData::build("vector.shape_cast").operands(&[src]), &[rt]);
         true
     }
@@ -1517,7 +1518,7 @@ impl VectorCanon {
         if b.has_dynamic_position(op) {
             return false;
         }
-        let Some(ins) = b.def_named(b[op].operands[0], "vector.insert") else { return false };
+        let Some(ins) = b.def_named(b[op].operands()[0], "vector.insert") else { return false };
         if b.has_dynamic_position(ins) {
             return false;
         }
@@ -1529,7 +1530,7 @@ impl VectorCanon {
         if ss[ep.len()..].iter().any(|d| *d != 1) {
             return false;
         }
-        let value = b[ins].operands[0];
+        let value = b[ins].operands()[0];
         let rt = b.result_ty(op);
         let name = if vrank(&b[value].ty).is_some() { "vector.shape_cast" } else { "vector.broadcast" };
         rw.replace_with(op, OpData::build(name).operands(&[value]), &[rt]);
@@ -1539,7 +1540,7 @@ impl VectorCanon {
     #[rewrite("vector.broadcast")]
     fn broadcast_to_shape_cast(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let src = b[op].operands[0];
+        let src = b[op].operands()[0];
         let rt = b.result_ty(op);
         let (Some((ss, _)), Some((ds, _))) = (vshape(&b[src].ty), vshape(&rt)) else { return false };
         if ss.iter().product::<i64>() != ds.iter().product::<i64>() {
@@ -1552,8 +1553,8 @@ impl VectorCanon {
     #[rewrite("vector.shape_cast")]
     fn fold_shape_cast_of_from_elements(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(fe) = b.def_named(b[op].operands[0], "vector.from_elements") else { return false };
-        let elems = b[fe].operands.to_vec();
+        let Some(fe) = b.def_named(b[op].operands()[0], "vector.from_elements") else { return false };
+        let elems = b[fe].operands().to_vec();
         let rt = b.result_ty(op);
         rw.replace_with(op, OpData::build("vector.from_elements").operands(&elems), &[rt]);
         true
@@ -1573,7 +1574,7 @@ impl VectorCanon {
         let is_poison = |v: ValueId| b.def_named(v, "ub.poison").is_some();
         let used = [mask.iter().any(|m| *m != POISON && *m < lead), mask.iter().any(|m| *m != POISON && *m >= lead)];
         for i in 0..2 {
-            let v = b[op].operands[i];
+            let v = b[op].operands()[i];
             if !used[i] && !is_poison(v) {
                 let t = b[v].ty.clone();
                 rw.set_before(op);
@@ -1589,13 +1590,13 @@ impl VectorCanon {
     #[rewrite("vector.extract")]
     fn extract_from_shape_cast_to_shape_cast(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(sc) = b.def_named(b[op].operands[0], "vector.shape_cast") else { return false };
+        let Some(sc) = b.def_named(b[op].operands()[0], "vector.shape_cast") else { return false };
         let rt = b.result_ty(op);
         let (Some((ts, _)), Some((ss, _))) = (vshape(&rt), vshape(&b.operand_ty(sc, 0))) else { return false };
         if ts.iter().product::<i64>() != ss.iter().product::<i64>() {
             return false;
         }
-        let s = b[sc].operands[0];
+        let s = b[sc].operands()[0];
         rw.replace_unary(op, "vector.shape_cast", s, rt)
     }
 
@@ -1607,7 +1608,7 @@ impl VectorCanon {
         }
         let rt = b.result_ty(op);
         let Some((rs, rsc)) = vshape(&rt) else { return false };
-        let Some(fe) = b.def_named(b[op].operands[0], "vector.from_elements") else { return false };
+        let Some(fe) = b.def_named(b[op].operands()[0], "vector.from_elements") else { return false };
         let Some((is, isc)) = vshape(&b.result_ty(fe)) else { return false };
         if rsc.contains(&true) || isc.contains(&true) {
             return false;
@@ -1616,7 +1617,7 @@ impl VectorCanon {
         first.extend(core::iter::repeat_n(0, rs.len()));
         let flat = linearize(&first, &strides(&is)) as usize;
         let n: i64 = rs.iter().product();
-        let elems = b[fe].operands[flat..flat + n as usize].to_vec();
+        let elems = b[fe].operands()[flat..flat + n as usize].to_vec();
         rw.replace_with(op, OpData::build("vector.from_elements").operands(&elems), &[rt]);
         true
     }
@@ -1624,8 +1625,8 @@ impl VectorCanon {
     #[rewrite("vector.to_elements")]
     fn to_elements_of_broadcast(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(bc) = b.def_named(b[op].operands[0], "vector.broadcast") else { return false };
-        let src = b[bc].operands[0];
+        let Some(bc) = b.def_named(b[op].operands()[0], "vector.broadcast") else { return false };
+        let src = b[bc].operands()[0];
         let Some((ss, _)) = vshape(&b[src].ty) else { return false };
         let Some((ds, _)) = vshape(&b.operand_ty(op, 0)) else { return false };
         let et = elem(&b[src].ty).clone();
@@ -1649,7 +1650,7 @@ impl VectorCanon {
     #[rewrite("vector.from_elements")]
     fn from_elements_as_broadcast(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let e = &b[op].operands;
+        let e = &b[op].operands();
         if e.is_empty() || !e.iter().all(|v| *v == e[0]) {
             return false;
         }
@@ -1669,9 +1670,9 @@ impl VectorCanon {
         let mut source = None;
         let mut combined = Vec::new();
         let mut expected = Vec::new();
-        for (i, e) in b[op].operands.iter().enumerate() {
+        for (i, e) in b[op].operands().iter().enumerate() {
             let Some(ex) = b.def_named(*e, "vector.extract") else { return false };
-            let src = b[ex].operands[0];
+            let src = b[ex].operands()[0];
             if i == 0 {
                 source = Some(src);
             } else if Some(src) != source {
@@ -1711,16 +1712,16 @@ impl VectorCanon {
     #[rewrite("vector.broadcast")]
     fn broadcast_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(inner) = b.def_named(b[op].operands[0], "vector.broadcast") else { return false };
-        let (s, rt) = (b[inner].operands[0], b.result_ty(op));
+        let Some(inner) = b.def_named(b[op].operands()[0], "vector.broadcast") else { return false };
+        let (s, rt) = (b[inner].operands()[0], b.result_ty(op));
         rw.replace_unary(op, "vector.broadcast", s, rt)
     }
 
     #[rewrite("vector.shuffle")]
     fn shuffle_splat(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(s) = splat_source(b, b[op].operands[0]) else { return false };
-        if splat_source(b, b[op].operands[1]) != Some(s) {
+        let Some(s) = splat_source(b, b[op].operands()[0]) else { return false };
+        if splat_source(b, b[op].operands()[1]) != Some(s) {
             return false;
         }
         let rt = b.result_ty(op);
@@ -1745,7 +1746,7 @@ impl VectorCanon {
         if (0..half).any(|i| mask[2 * i as usize] != i || mask[2 * i as usize + 1] != half + i) {
             return false;
         }
-        let (a, c) = (b[op].operands[0], b[op].operands[1]);
+        let (a, c) = (b[op].operands()[0], b[op].operands()[1]);
         rw.replace_with(op, OpData::build("vector.interleave").operands(&[a, c]), &[rt]);
         true
     }
@@ -1759,7 +1760,7 @@ impl VectorCanon {
             return false;
         }
         let rt = Type::vector(&[1], &[false], elem(&t1).clone());
-        let src = if mask[0] == 0 { b[op].operands[0] } else { b[op].operands[1] };
+        let src = if mask[0] == 0 { b[op].operands()[0] } else { b[op].operands()[1] };
         rw.replace_unary(op, "vector.broadcast", src, rt)
     }
 
@@ -1773,15 +1774,15 @@ impl VectorCanon {
         if dn != vs.iter().product::<i64>() {
             return false;
         }
-        let v = b[op].operands[0];
+        let v = b[op].operands()[0];
         rw.replace_unary(op, "vector.broadcast", v, dt)
     }
 
     #[rewrite("vector.insert")]
     fn insert_splat_to_splat(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(s) = splat_source(b, b[op].operands[0]) else { return false };
-        if splat_source(b, b[op].operands[1]) != Some(s) {
+        let Some(s) = splat_source(b, b[op].operands()[0]) else { return false };
+        if splat_source(b, b[op].operands()[1]) != Some(s) {
             return false;
         }
         let rt = b.result_ty(op);
@@ -1797,7 +1798,7 @@ impl VectorCanon {
             return false;
         }
         let r = b[op].results[0];
-        if b[r].uses.iter().any(|u| b[u.op].name == "vector.insert" && u.index == 1) {
+        if b[r].uses.iter().any(|u| b[u.op].name() == "vector.insert" && u.index == 1) {
             return false;
         }
         let mut chain = Vec::new();
@@ -1807,7 +1808,7 @@ impl VectorCanon {
                 return false;
             }
             chain.push(c);
-            current = b.def_named(b[c].operands[1], "vector.insert");
+            current = b.def_named(b[c].operands()[1], "vector.insert");
             if let Some(n) = current && b[b[n].results[0]].uses.len() != 1 {
                 return false;
             }
@@ -1825,7 +1826,7 @@ impl VectorCanon {
             let mut full = vec![0; ds.len()];
             full[..pos.len()].copy_from_slice(&pos);
             let begin = linearize(&full, &st);
-            let v = b[c].operands[0];
+            let v = b[c].operands()[0];
             let n: i64 = vshape(&b[v].ty).map_or(1, |s| s.0.iter().product());
             for i in begin..begin + n {
                 if !init[i as usize] {
@@ -1862,8 +1863,8 @@ impl VectorCanon {
     #[rewrite("vector.insert_strided_slice")]
     fn fold_insert_strided_slice_splat(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let dst = b[op].operands[1];
-        let Some(s) = splat_source(b, b[op].operands[0]) else { return false };
+        let dst = b[op].operands()[1];
+        let Some(s) = splat_source(b, b[op].operands()[0]) else { return false };
         if splat_source(b, dst) != Some(s) {
             return false;
         }
@@ -1874,9 +1875,9 @@ impl VectorCanon {
     #[rewrite("vector.insert_strided_slice")]
     fn fold_insert_strided_slice_of_extract(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(es) = b.def_named(b[op].operands[0], "vector.extract_strided_slice") else { return false };
-        let dst = b[op].operands[1];
-        if b[es].operands[0] != dst || b[es].get("strides") != b[op].get("strides") || b[es].get("offsets") != b[op].get("offsets") {
+        let Some(es) = b.def_named(b[op].operands()[0], "vector.extract_strided_slice") else { return false };
+        let dst = b[op].operands()[1];
+        if b[es].operands()[0] != dst || b[es].get("strides") != b[op].get("strides") || b[es].get("offsets") != b[op].get("offsets") {
             return false;
         }
         rw.replace_op(op, &[dst]);
@@ -1886,7 +1887,7 @@ impl VectorCanon {
     #[rewrite("vector.insert_strided_slice")]
     fn insert_strided_slice_constant_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let (src, dst) = (b[op].operands[0], b[op].operands[1]);
+        let (src, dst) = (b[op].operands()[0], b[op].operands()[1]);
         let (Some(da), Some(sa)) = (b.constant_of(dst), b.constant_of(src)) else { return false };
         let dt = b[dst].ty.clone();
         let Some((ds, dsc)) = vshape(&dt) else { return false };
@@ -1929,19 +1930,19 @@ impl VectorCanon {
             }
         }
         let c: Attribute = Const { ty: dt.clone(), values, elements: true }.into();
-        rw.replace_by(op, &arith::Constant::new(c, dt));
+        rw.replace_by(op, arith::Constant::new(c, dt));
         true
     }
 
     #[rewrite("vector.extract_strided_slice")]
     fn strided_slice_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(first) = b.def_named(b[op].operands[0], "vector.extract_strided_slice") else { return false };
+        let Some(first) = b.def_named(b[op].operands()[0], "vector.extract_strided_slice") else { return false };
         if [op, first].iter().any(|o| b.ints(*o, "strides").iter().any(|s| *s != 1)) {
             return false;
         }
         let (o1, s1, o2, s2) = (b.ints(first, "offsets"), b.ints(first, "sizes"), b.ints(op, "offsets"), b.ints(op, "sizes"));
-        let src = b[first].operands[0];
+        let src = b[first].operands()[0];
         let Some(shape) = b[src].ty.shape().map(|d| d.iter().map(|x| if let mlirformat::Dim::Static(n) | mlirformat::Dim::Scalable(n) = x { *n } else { 0 }).collect::<Vec<i64>>()) else { return false };
         let rank = o1.len().max(o2.len());
         let offsets: Vec<i64> = (0..rank).map(|i| o1.get(i).copied().unwrap_or(0) + o2.get(i).copied().unwrap_or(0)).collect();
@@ -1955,11 +1956,11 @@ impl VectorCanon {
     #[rewrite("vector.extract_strided_slice")]
     fn strided_slice_create_mask_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(cm) = b.def_named(b[op].operands[0], "vector.create_mask") else { return false };
+        let Some(cm) = b.def_named(b[op].operands()[0], "vector.create_mask") else { return false };
         if b.ints(op, "strides").iter().any(|s| *s != 1) {
             return false;
         }
-        let sizes = b[cm].operands.clone();
+        let sizes = b[cm].operands();
         let offsets = b.ints(op, "offsets");
         let n = offsets.len().min(b.ints(op, "sizes").len()).min(sizes.len());
         let rt = b.result_ty(op);
@@ -1967,7 +1968,7 @@ impl VectorCanon {
         let mut new = Vec::new();
         for i in 0..n {
             let ty = rw.body[sizes[i]].ty.clone();
-            let c = rw.emit(&arith::Constant::new(Attribute::Int { lit: alloc::format!("{}", offsets[i]).into(), ty: Some(ty.clone()) }, ty.clone()));
+            let c = rw.emit(arith::Constant::new(Attribute::Int { lit: alloc::format!("{}", offsets[i]).into(), ty: Some(ty.clone()) }, ty.clone()));
             let cv = rw.body[c].results[0];
             let s = rw.create(OpData::build("arith.subi").operands(&[sizes[i], cv]), &[ty]);
             new.push(rw.body[s].results[0]);
@@ -1980,7 +1981,7 @@ impl VectorCanon {
     #[rewrite("vector.extract_strided_slice")]
     fn strided_slice_constant_mask_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(cm) = b.def_named(b[op].operands[0], "vector.constant_mask") else { return false };
+        let Some(cm) = b.def_named(b[op].operands()[0], "vector.constant_mask") else { return false };
         if b.ints(op, "strides").iter().any(|s| *s != 1) {
             return false;
         }
@@ -1999,8 +2000,8 @@ impl VectorCanon {
     #[rewrite("vector.extract_strided_slice")]
     fn strided_slice_broadcast(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(bc) = b.def_named(b[op].operands[0], "vector.broadcast") else { return false };
-        let src = b[bc].operands[0];
+        let Some(bc) = b.def_named(b[op].operands()[0], "vector.broadcast") else { return false };
+        let src = b[bc].operands()[0];
         let (ss, ssc) = vshape(&b[src].ty).unwrap_or_default();
         let rt = b.result_ty(op);
         let Some((ds, _)) = vshape(&rt) else { return false };
@@ -2030,7 +2031,7 @@ impl VectorCanon {
     #[rewrite("vector.extract_strided_slice")]
     fn strided_slice_splat(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(s) = splat_source(b, b[op].operands[0]) else { return false };
+        let Some(s) = splat_source(b, b[op].operands()[0]) else { return false };
         let rt = b.result_ty(op);
         rw.replace_unary(op, "vector.broadcast", s, rt)
     }
@@ -2041,7 +2042,7 @@ impl VectorCanon {
         if b.ints(op, "strides").iter().any(|s| *s != 1) {
             return false;
         }
-        let src = b[op].operands[0];
+        let src = b[op].operands()[0];
         let Some((ss, ssc)) = vshape(&b[src].ty) else { return false };
         if ssc.contains(&true) || ss.is_empty() {
             return false;
@@ -2067,15 +2068,15 @@ impl VectorCanon {
     #[rewrite("vector.maskedload")]
     fn masked_load_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let n = b[op].operands.len();
-        match b.mask_format(b[op].operands[n - 2]) {
+        let n = b[op].operands().len();
+        match b.mask_format(b[op].operands()[n - 2]) {
             Some(true) => {
-                let operands = b[op].operands[..n - 2].to_vec();
+                let operands = b[op].operands()[..n - 2].to_vec();
                 let rt = b.result_ty(op);
                 rw.replace_with(op, OpData::build("vector.load").operands(&operands), &[rt]);
             }
             Some(false) => {
-                let p = b[op].operands[n - 1];
+                let p = b[op].operands()[n - 1];
                 rw.replace_op(op, &[p]);
             }
             None => return false,
@@ -2091,11 +2092,11 @@ impl VectorCanon {
     #[rewrite("vector.maskedstore")]
     fn masked_store_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let n = b[op].operands.len();
-        match b.mask_format(b[op].operands[n - 2]) {
+        let n = b[op].operands().len();
+        match b.mask_format(b[op].operands()[n - 2]) {
             Some(true) => {
-                let mut operands = vec![b[op].operands[n - 1]];
-                operands.extend(&b[op].operands[..n - 2]);
+                let mut operands = vec![b[op].operands()[n - 1]];
+                operands.extend(&b[op].operands()[..n - 2]);
                 rw.replace_with(op, OpData::build("vector.store").operands(&operands), &[]);
             }
             Some(false) => rw.erase_op(op),
@@ -2112,11 +2113,11 @@ impl VectorCanon {
     #[rewrite("vector.gather")]
     fn gather_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let n = b[op].operands.len();
-        if b.mask_format(b[op].operands[n - 2]) != Some(false) {
+        let n = b[op].operands().len();
+        if b.mask_format(b[op].operands()[n - 2]) != Some(false) {
             return false;
         }
-        let p = b[op].operands[n - 1];
+        let p = b[op].operands()[n - 1];
         rw.replace_op(op, &[p]);
         true
     }
@@ -2124,16 +2125,16 @@ impl VectorCanon {
     #[rewrite("vector.gather")]
     fn fold_contiguous_gather(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let base = b[op].operands[0];
+        let base = b[op].operands()[0];
         if !matches!(&b[base].ty, Type::Shaped(s) if s.kind == ShapedKind::MemRef) {
             return false;
         }
-        let n = b[op].operands.len();
-        if !zero_based_seq(b, b[op].operands[n - 3]) {
+        let n = b[op].operands().len();
+        if !zero_based_seq(b, b[op].operands()[n - 3]) {
             return false;
         }
-        let mut operands = b[op].operands[..n - 3].to_vec();
-        operands.extend(&b[op].operands[n - 2..]);
+        let mut operands = b[op].operands()[..n - 3].to_vec();
+        operands.extend(&b[op].operands()[n - 2..]);
         let rt = b.result_ty(op);
         rw.replace_with(op, OpData::build("vector.maskedload").operands(&operands), &[rt]);
         true
@@ -2142,14 +2143,14 @@ impl VectorCanon {
     #[rewrite("vector.scatter")]
     fn scatter_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let base = b[op].operands[0];
+        let base = b[op].operands()[0];
         let memref = matches!(&b[base].ty, Type::Shaped(s) if s.kind == ShapedKind::MemRef);
         let tensor = matches!(&b[base].ty, Type::Shaped(s) if s.kind == ShapedKind::Tensor && s.shape.is_some());
         if !memref && !tensor {
             return false;
         }
-        let n = b[op].operands.len();
-        if b.mask_format(b[op].operands[n - 2]) != Some(false) {
+        let n = b[op].operands().len();
+        if b.mask_format(b[op].operands()[n - 2]) != Some(false) {
             return false;
         }
         if memref {
@@ -2163,16 +2164,16 @@ impl VectorCanon {
     #[rewrite("vector.scatter")]
     fn fold_contiguous_scatter(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let base = b[op].operands[0];
+        let base = b[op].operands()[0];
         if !matches!(&b[base].ty, Type::Shaped(s) if s.kind == ShapedKind::MemRef) {
             return false;
         }
-        let n = b[op].operands.len();
-        if !zero_based_seq(b, b[op].operands[n - 3]) {
+        let n = b[op].operands().len();
+        if !zero_based_seq(b, b[op].operands()[n - 3]) {
             return false;
         }
-        let mut operands = b[op].operands[..n - 3].to_vec();
-        operands.extend(&b[op].operands[n - 2..]);
+        let mut operands = b[op].operands()[..n - 3].to_vec();
+        operands.extend(&b[op].operands()[n - 2..]);
         rw.replace_with(op, OpData::build("vector.maskedstore").operands(&operands), &[]);
         true
     }
@@ -2180,8 +2181,8 @@ impl VectorCanon {
     #[rewrite("vector.shape_cast")]
     fn shape_cast_create_mask_folder_trailing_one_dim(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let src = b[op].operands[0];
-        let def = b.def_op(src).filter(|d| matches!(&*b[*d].name, "vector.create_mask" | "vector.constant_mask"));
+        let src = b[op].operands()[0];
+        let def = b.def_op(src).filter(|d| matches!(&*b[*d].name(), "vector.create_mask" | "vector.constant_mask"));
         let Some(def) = def else { return false };
         let rt = b.result_ty(op);
         let Some((ss, ssc)) = vshape(&b[src].ty) else { return false };
@@ -2201,8 +2202,8 @@ impl VectorCanon {
         if drop == 0 {
             return false;
         }
-        if b[def].name == "vector.create_mask" {
-            let ops = b[def].operands.clone();
+        if b[def].name() == "vector.create_mask" {
+            let ops = b[def].operands();
             if ops[ops.len() - drop..].iter().any(|o| b.def_named(*o, "arith.constant").is_none() || b.const_index(*o) != Some(1)) {
                 return false;
             }
@@ -2220,8 +2221,8 @@ impl VectorCanon {
     #[rewrite("vector.shape_cast")]
     fn shape_cast_broadcast_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(bc) = b.def_named(b[op].operands[0], "vector.broadcast") else { return false };
-        let src = b[bc].operands[0];
+        let Some(bc) = b.def_named(b[op].operands()[0], "vector.broadcast") else { return false };
+        let src = b[bc].operands()[0];
         let rt = b.result_ty(op);
         if let Some((ss, _)) = vshape(&b[src].ty) {
             let rn: i64 = vshape(&rt).map_or(1, |s| s.0.iter().product());
@@ -2238,11 +2239,11 @@ impl VectorCanon {
     #[rewrite("vector.transpose")]
     fn fold_transpose_create_mask(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let src = b[op].operands[0];
+        let src = b[op].operands()[0];
         let perm = b.dense_array(op, "permutation");
         let rt = b.result_ty(op);
         if let Some(cm) = b.def_named(src, "vector.create_mask") {
-            let ops: Vec<ValueId> = perm.iter().map(|p| b[cm].operands[*p as usize]).collect();
+            let ops: Vec<ValueId> = perm.iter().map(|p| b[cm].operands()[*p as usize]).collect();
             rw.replace_with(op, OpData::build("vector.create_mask").operands(&ops), &[rt]);
             return true;
         }
@@ -2256,21 +2257,21 @@ impl VectorCanon {
     #[rewrite("vector.transpose")]
     fn fold_transpose_shape_cast(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(sc) = b.def_named(b[op].operands[0], "vector.shape_cast") else { return false };
+        let Some(sc) = b.def_named(b[op].operands()[0], "vector.shape_cast") else { return false };
         if !b.order_preserving(op) {
             return false;
         }
-        let (s, rt) = (b[sc].operands[0], b.result_ty(op));
+        let (s, rt) = (b[sc].operands()[0], b.result_ty(op));
         rw.replace_unary(op, "vector.shape_cast", s, rt)
     }
 
     #[rewrite("vector.transpose")]
     fn transpose_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(parent) = b.def_named(b[op].operands[0], "vector.transpose") else { return false };
+        let Some(parent) = b.def_named(b[op].operands()[0], "vector.transpose") else { return false };
         let (p1, p2) = (b.dense_array(parent, "permutation"), b.dense_array(op, "permutation"));
         let perm: Vec<i64> = p2.iter().map(|i| p1[*i as usize]).collect();
-        let (s, rt) = (b[parent].operands[0], b.result_ty(op));
+        let (s, rt) = (b[parent].operands()[0], b.result_ty(op));
         rw.replace_with(op, OpData::build("vector.transpose").operands(&[s]).with("permutation", Attribute::dense_i64(&perm)), &[rt]);
         true
     }
@@ -2278,7 +2279,7 @@ impl VectorCanon {
     #[rewrite("vector.transpose")]
     fn fold_transpose_splat(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(s) = splat_source(b, b[op].operands[0]) else { return false };
+        let Some(s) = splat_source(b, b[op].operands()[0]) else { return false };
         let rt = b.result_ty(op);
         rw.replace_unary(op, "vector.broadcast", s, rt)
     }
@@ -2286,7 +2287,7 @@ impl VectorCanon {
     #[rewrite("vector.transpose")]
     fn fold_transpose_from_elements(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(fe) = b.def_named(b[op].operands[0], "vector.from_elements") else { return false };
+        let Some(fe) = b.def_named(b[op].operands()[0], "vector.from_elements") else { return false };
         let (Some((ss, _)), rt) = (vshape(&b.result_ty(fe)), b.result_ty(op)) else { return false };
         let Some((ds, _)) = vshape(&rt) else { return false };
         let perm = b.dense_array(op, "permutation");
@@ -2295,7 +2296,7 @@ impl VectorCanon {
             inv[*p as usize] = i;
         }
         let (sst, dst) = (strides(&ss), strides(&ds));
-        let old = b[fe].operands.clone();
+        let old = b[fe].operands();
         let n: i64 = ds.iter().product();
         let new: Vec<ValueId> = (0..n)
             .map(|lin| {
@@ -2312,8 +2313,8 @@ impl VectorCanon {
     #[rewrite("vector.transpose")]
     fn fold_transpose_broadcast(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(bc) = b.def_named(b[op].operands[0], "vector.broadcast") else { return false };
-        let src = b[bc].operands[0];
+        let Some(bc) = b.def_named(b[op].operands()[0], "vector.broadcast") else { return false };
+        let src = b[bc].operands()[0];
         let rt = b.result_ty(op);
         if let Some((is, _)) = vshape(&b[src].ty) {
             let perm = b.dense_array(op, "permutation");
@@ -2346,7 +2347,7 @@ impl VectorCanon {
     #[rewrite("vector.transfer_write")]
     fn fold_waw(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let base = b[op].operands[1];
+        let base = b[op].operands()[1];
         if !matches!(&b[base].ty, Type::Shaped(s) if s.kind == ShapedKind::Tensor && s.shape.is_some()) {
             return false;
         }
@@ -2355,7 +2356,7 @@ impl VectorCanon {
         while let Some(def) = w {
             let same = b.transfer_indices(def) == b.transfer_indices(op) && b.transfer_mask(def) == b.transfer_mask(op) && b.operand_ty(def, 0) == b.operand_ty(op, 0) && b[def].get("permutation_map") == b[op].get("permutation_map");
             if same {
-                let nb = b[def].operands[1];
+                let nb = b[def].operands()[1];
                 rw.modify(target, |b| b.set_operand(target, 1, nb));
                 return true;
             }
@@ -2363,7 +2364,7 @@ impl VectorCanon {
                 break;
             }
             target = def;
-            w = b.def_named(b[def].operands[1], "vector.transfer_write");
+            w = b.def_named(b[def].operands()[1], "vector.transfer_write");
         }
         false
     }
@@ -2378,7 +2379,7 @@ impl VectorCanon {
             scal = vec![false];
         }
         let mut dims = Vec::new();
-        for (i, v) in b[op].operands.iter().enumerate() {
+        for (i, v) in b[op].operands().iter().enumerate() {
             if let Some(c) = b.const_index(*v) {
                 if scal[i] && c >= 0 {
                     return false;
@@ -2406,9 +2407,9 @@ impl VectorCanon {
     #[rewrite("vector.transfer_read")]
     fn transfer_read_after_write_to_broadcast(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(write) = b.def_named(b[op].operands[0], "vector.transfer_write") else { return false };
+        let Some(write) = b.def_named(b[op].operands()[0], "vector.transfer_write") else { return false };
         let tensor = |v: ValueId| matches!(&b[v].ty, Type::Shaped(s) if s.kind == ShapedKind::Tensor);
-        if !tensor(b[op].operands[0]) || !tensor(b[write].operands[1]) {
+        if !tensor(b[op].operands()[0]) || !tensor(b[write].operands()[1]) {
             return false;
         }
         if b.transfer_mask(op).is_some() || b.transfer_mask(write).is_some() || b.transfer_indices(op) != b.transfer_indices(write) || b.out_of_bounds(op) || b.out_of_bounds(write) {
@@ -2416,7 +2417,7 @@ impl VectorCanon {
         }
         let (Some(rp), Some(wp)) = (b.perm(op), b.perm(write)) else { return false };
         let read_ty = b.result_ty(op);
-        let written = b[write].operands[0];
+        let written = b[write].operands()[0];
         let (Some((rshape, rscal)), Some((wshape, _))) = (vshape(&read_ty), vshape(&b[written].ty)) else { return false };
         let chunk = |p: &Perm, shape: &[i64]| {
             let mut c = vec![1i64; p.dims];
@@ -2461,22 +2462,22 @@ impl VectorCanon {
     #[rewrite("tensor.insert_slice")]
     fn swap_extract_slice_of_transfer_write(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let unit = |l: &[crate::MemrefOfr]| l.iter().all(|x| b.ofr_int(*x) == Some(1));
+        let unit = |l: &[mlirformat::interfaces::types::Ofr]| l.iter().all(|x| b.ofr_int(*x) == Some(1));
         let ins = b.slice_lists(op);
         if !unit(&ins[2]) {
             return false;
         }
-        let Some(ext) = b.def_named(b[op].operands[0], "tensor.extract_slice") else { return false };
+        let Some(ext) = b.def_named(b[op].operands()[0], "tensor.extract_slice") else { return false };
         let exl = b.slice_lists(ext);
         let ext_r = b[ext].results[0];
         if !unit(&exl[2]) || b[ext_r].uses.len() != 1 {
             return false;
         }
-        let Some(write) = b.def_named(b[ext].operands[0], "vector.transfer_write") else { return false };
+        let Some(write) = b.def_named(b[ext].operands()[0], "vector.transfer_write") else { return false };
         if b[write].results.first().is_none_or(|r| b[*r].uses.len() != 1) {
             return false;
         }
-        let src_ty = b[b[op].operands[0]].ty.clone();
+        let src_ty = b[b[op].operands()[0]].ty.clone();
         if vrank(&src_ty) != Some(b.transfer_rank(write)) && src_ty.shape().map(|s| s.len()) != Some(b.transfer_rank(write)) {
             return false;
         }
@@ -2487,16 +2488,16 @@ impl VectorCanon {
             return false;
         }
         let Some(perm) = b.perm(write) else { return false };
-        let base_ty = b[b[write].operands[1]].ty.clone();
+        let base_ty = b[b[write].operands()[1]].ty.clone();
         let Some(tshape) = base_ty.shape().map(|d| d.iter().map(|x| if let Dim::Static(n) = x { *n } else { Dim::DYNAMIC }).collect::<Vec<i64>>()) else { return false };
         let written: Vec<i64> = perm.results.iter().map(|r| r.map_or(0, |d| tshape[d])).collect();
-        let vec = b[write].operands[0];
+        let vec = b[write].operands()[0];
         if b.transfer_mask(write).is_some() || vshape(&b[vec].ty).map(|s| s.0) != Some(written) {
             return false;
         }
         let indices = b.transfer_indices(write);
-        let pmap = b[write].get("permutation_map").cloned().unwrap_or(Attribute::Unit);
-        let dest = b[op].operands[1];
+        let pmap = b[write].get("permutation_map").unwrap_or(Attribute::Unit);
+        let dest = b[op].operands()[1];
         rw.set_before(op);
         let slice = rw.create(OpData::sliced("tensor.extract_slice", &[dest], &ins), &[src_ty.clone()]);
         let sv = rw.body[slice].results[0];
@@ -2517,12 +2518,12 @@ impl VectorCanon {
     #[rewrite("vector.interleave")]
     fn interleave_deinterleave_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let (l, r) = (b[op].operands[0], b[op].operands[1]);
+        let (l, r) = (b[op].operands()[0], b[op].operands()[1]);
         let (Def::Result(dl, 0), Def::Result(dr, 1)) = (b[l].def, b[r].def) else { return false };
-        if dl != dr || b[dl].name != "vector.deinterleave" {
+        if dl != dr || b[dl].name() != "vector.deinterleave" {
             return false;
         }
-        let src = b[dl].operands[0];
+        let src = b[dl].operands()[0];
         rw.replace_op(op, &[src]);
         true
     }
@@ -2530,13 +2531,13 @@ impl VectorCanon {
     #[rewrite("vector.mask")]
     fn canonicalize_empty_mask_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let region = b[op].regions[0];
+        let region = b[op].regions()[0];
         let Some(&block) = b[region].blocks.first() else { return false };
-        if b.len_ops(block) != 1 || b[op].operands.len() < 2 {
+        if b.len_ops(block) != 1 || b[op].operands().len() < 2 {
             return false;
         }
         let y = b.first_op(block).expect("an op in the block");
-        let (m, p, v) = (b[op].operands[0], b[op].operands[1], b[y].operands[0]);
+        let (m, p, v) = (b[op].operands()[0], b[op].operands()[1], b[y].operands()[0]);
         let types = b.types(&b[op].results.clone());
         let mask_shape = vshape(&b[m].ty).map(|s| s.0);
         if types.iter().any(|t| vshape(t).map(|s| s.0) != mask_shape) {
@@ -2552,10 +2553,10 @@ impl VectorCanon {
         let r = b[op].results[0];
         let n: i64 = vshape(&b[r].ty).map_or(1, |s| s.0.iter().product());
         for u in b[r].uses.iter().rev() {
-            if b[u.op].name != "arith.cmpi" || u.index != 0 {
+            if b[u.op].name() != "arith.cmpi" || u.index != 0 {
                 continue;
             }
-            let Some(c) = b.const_index(b[u.op].operands[1]) else { continue };
+            let Some(c) = b.const_index(b[u.op].operands()[1]) else { continue };
             let Some(pred) = b[u.op].get("predicate").and_then(|a| if let Attribute::Int { lit, .. } = a { lit.parse::<i64>().ok() } else { None }) else { continue };
             let splat = match pred {
                 6 | 9 if n <= c => Some(pred == 6),
@@ -2571,7 +2572,7 @@ impl VectorCanon {
             }
             rw.set_after(cmp);
             let c: Attribute = Const::splat(Scalar::Int(ApInt::new(1, i128::from(v))), ty.clone()).into();
-            let o = rw.emit(&arith::Constant::new(c, ty));
+            let o = rw.emit(arith::Constant::new(c, ty));
             let nv = rw.body[o].results[0];
             rw.replace_op(cmp, &[nv]);
             return true;
@@ -2583,11 +2584,11 @@ impl VectorCanon {
 fn contract_add(rw: &mut crate::Rewriter<'_, '_>, op: OpId) -> bool {
     for (x, other) in [(0, 1), (1, 0)] {
         let b = &*rw.body;
-        let (v, o) = (b[op].operands[x], b[op].operands[other]);
+        let (v, o) = (b[op].operands()[x], b[op].operands()[other]);
         let Some(c) = b.def_named(v, "vector.contract") else { continue };
-        let acc = b[c].operands[2];
+        let acc = b[c].operands()[2];
         let Some(k) = b.def_named(acc, "arith.constant") else { continue };
-        let zero = b[k].get("value").and_then(|a| Const::try_from(a).ok()).is_some_and(|c| c.values.iter().all(|s| match s {
+        let zero = b[k].get("value").and_then(|a| Const::try_from(&a).ok()).is_some_and(|c| c.values.iter().all(|s| match s {
             Scalar::Int(i) => i.is_zero(),
             Scalar::Float(f) => f.bits == 0,
             Scalar::Complex(..) | Scalar::ComplexFloat(..) | Scalar::Wide(_) => false,
@@ -2623,7 +2624,7 @@ fn vscale_multiplier(b: &Body<'_>, v: ValueId) -> Option<i64> {
         return Some(1);
     }
     let m = b.def_named(v, "arith.muli")?;
-    let (l, r) = (b[m].operands[0], b[m].operands[1]);
+    let (l, r) = (b[m].operands()[0], b[m].operands()[1]);
     if b.def_named(l, "vector.vscale").is_some() {
         return b.const_index(r);
     }

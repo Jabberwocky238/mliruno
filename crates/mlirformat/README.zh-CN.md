@@ -12,6 +12,27 @@ cargo add mlirformat        # 库（--no-default-features 时为 no_std + alloc�
 cargo install mlirformat    # `mlirformat` 命令行（tblgen）
 ```
 
+## 强类型：不声明就报错
+
+mlirformat 是一个**强类型**解析器。它接受的每个 op 都必须事先声明为 Rust 结构体（`#[mlir::op]`，
+或手写 `Print` / `Parse`），并通过所属方言注册进 `MlirOpt`（`opt.load(...)`、`MlirOpt::upstream()`）。
+声明就是契约：op 的名字、操作数、结果、region、后继、属性以及它们的类型。文本与声明对不上就报错，
+绝不猜测。
+
+- **未声明的 op → 报错。** 名字没有注册 template 的 op 一律报 ``unregistered op `x.y` ``，自定义形式
+  和通用形式 `"x.y"(...)` 都一样。没有 `allow-unregistered-dialect` 模式，也没有把未知文本原样留存的兜底。
+- **类型或形状对不上 → 报错。** 文本与声明的 op 不符（操作数缺了或多了、结果个数不对、类型不满足
+  其类型变量、属性种类不对），op 的 `parse` 就会失败，错误指向出问题的文本。
+- **自定义形式必须按声明解析。** op 自己的 `parse` 拒绝了文本，报的就是这个错误；解析器不会改为把
+  op 存成原始文本。
+- **要接受新 op，就先声明它。** 写一个 `#[mlir::op]` 结构体（或用 `mlirformat tblgen` 从 ODS 生成），
+  放进 `#[mlir::dialect]`，再 `load` 这个方言。
+
+```rust
+let opt = MlirOpt::upstream();
+assert!(opt.parse(r#"%0 = "demo.max"(%a, %b) : (i32, i32) -> i32"#).is_err()); // 没有加载 demo
+```
+
 ## 架构
 
 mlirformat 由五个部分组成，每部分只负责一件事：
@@ -170,8 +191,8 @@ MLIR 名字默认就是字段名，可用 `name = "..."` 另行指定。
 
 - **Parser** 读取别名（`#a = …`、`!t = …`）、`{-# … #-}` 元数据、通用形式
   `"x.y"(…) : (…) -> …`、region、块、块参数和位置，边读边构建 `Ir`。遇到自定义形式时，按 op 名
-  （也会尝试加上默认方言和 `builtin` 前缀）查找 template 并调用其 `parse`。如果没有 template 能接受
-  这段文本，就把 op 存成 `raw` 片段（`Piece::Text` / `Piece::Region`），仍能原样写回。
+  （也会尝试加上默认方言和 `builtin` 前缀）查找 template 并调用其 `parse`。没有 template 的 op 报
+  ``unregistered op `x.y` ``，template 的 `parse` 拒绝的文本同样报错。
   供 op 的 `parse` 使用的原语：`value` / `successor` / `region` / `block_arg`（文本 → id），以及
   `ty`、`attr`、`fn_ty`、`list`、`opt_dict`、`eat`、`expect` 等。
 - **Printer** 写出 item、op 结果（连同成组写法 `%a, %b:2 = `）和通用形式。对每个 op 调用其

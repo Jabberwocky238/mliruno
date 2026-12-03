@@ -148,7 +148,7 @@ impl Print for Switch<'_> {
             return Err(fmt::Error);
         }
         let modulus = 1i128 << self.width();
-        p.op_name(Self::NAME)?;
+        p.op_name(Self::spec().name)?;
         p.write_char(' ')?;
         p.value(self.flag)?;
         write!(p, " : {}, [", self.flag_ty)?;

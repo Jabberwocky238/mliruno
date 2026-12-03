@@ -52,9 +52,9 @@ impl crate::Run for XevmAttachTarget {
         let target = self.target();
         let matcher = Regex(self.module.as_bytes());
         let mut modules = Vec::new();
-        for r in body[op].regions.clone() {
+        for r in body[op].regions() {
             for b in body[r].blocks.clone() {
-                modules.extend(body.ops(b).filter(|o| body[*o].name == "gpu.module"));
+                modules.extend(body.ops(b).filter(|o| body[*o].name() == "gpu.module"));
             }
         }
         for m in modules {

@@ -8,10 +8,10 @@ pub fn spirv_promote_to_replicated_constants<'a>(body: &mut Body<'a>, module: Op
     let mut ops = Vec::new();
     body.walk_post(module, &mut |o| ops.push(o));
     for o in ops {
-        let replacement = match &*body[o].name {
+        let replacement = match &*body[o].name() {
             "spirv.Constant" => {
                 let ty = body[body[o].results[0]].ty.clone();
-                let Some((value, n)) = body[o].get("value").and_then(|v| splat(v, Some(&ty))) else { continue };
+                let Some((value, n)) = body[o].get("value").and_then(|v| splat(&v, Some(&ty))) else { continue };
                 if n == 1 {
                     continue;
                 }
@@ -22,15 +22,15 @@ pub fn spirv_promote_to_replicated_constants<'a>(body: &mut Body<'a>, module: Op
                 c
             }
             "spirv.SpecConstantComposite" => {
-                let Some(Attribute::Type(ty)) = body[o].get("type").cloned() else { continue };
+                let Some(Attribute::Type(ty)) = body[o].get("type") else { continue };
                 if !is_composite(&ty) {
                     continue;
                 }
-                let Some(Attribute::Array(parts)) = body[o].get("constituents").cloned() else { continue };
+                let Some(Attribute::Array(parts)) = body[o].get("constituents") else { continue };
                 if parts.len() == 1 || !parts.iter().all(|p| *p == parts[0]) || !matches!(&parts[0], Attribute::SymbolRef(s) if s.len() == 1) {
                     continue;
                 }
-                let Some(name) = body[o].get("sym_name").cloned() else { continue };
+                let Some(name) = body[o].get("sym_name") else { continue };
                 let data = OpData::build("spirv.EXT.SpecConstantCompositeReplicate").with("constituent", parts[0].clone()).with("sym_name", name).with("type", Attribute::Type(ty));
                 let c = body.create(data, &[]);
                 body.insert_before(c, o);
@@ -38,7 +38,8 @@ pub fn spirv_promote_to_replicated_constants<'a>(body: &mut Body<'a>, module: Op
             }
             _ => continue,
         };
-        body[replacement].loc = body[o].loc.clone();
+        let l = body[o].loc();
+        body[replacement].set_loc(l);
         body.erase(o);
     }
     Ok(())

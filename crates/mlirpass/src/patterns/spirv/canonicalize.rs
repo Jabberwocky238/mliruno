@@ -13,7 +13,7 @@ pub struct Folder<'x, 'a> {
 
 impl<'x, 'a> Folder<'x, 'a> {
     fn v(&self, i: usize) -> ValueId {
-        self.b[self.op].operands[i]
+        self.b[self.op].operands()[i]
     }
 
     fn ty(&self) -> Type<'a> {
@@ -120,8 +120,8 @@ impl<'x, 'a> Folder<'x, 'a> {
         let one = |i: Option<ApInt>| i.is_some_and(|x| x.bits() == 1 || (x.width == 1 && x.bits() == 1));
         let zero = |i: Option<ApInt>| i.is_some_and(ApInt::is_zero);
         let w = |a: &ApInt| a.width;
-        match self.b[self.op].name.strip_prefix("spirv.").unwrap_or("") {
-            "Constant" => self.b[self.op].get("value").cloned().map_or(Fold::Failed, Self::attr),
+        match self.b[self.op].name().strip_prefix("spirv.").unwrap_or("") {
+            "Constant" => self.b[self.op].get("value").map_or(Fold::Failed, Self::attr),
             "IAdd" if zero(self.int(1)) => self.value(0),
             "IAdd" => self.binary(false, |a, b| Some(ApInt::new(w(&a), a.signed().wrapping_add(b.signed())))),
             "IMul" if zero(self.int(1)) => self.value(1),
@@ -152,9 +152,9 @@ impl<'x, 'a> Folder<'x, 'a> {
                 Some(ApInt::new(w(&a), r))
             }),
             "UMod" => self.binary(false, |a, b| (!b.is_zero()).then(|| ApInt::from_bits(w(&a), a.bits() % b.bits()))),
-            "SNegate" | "Not" | "LogicalNot" if self.b.def_op(self.v(0)).is_some_and(|d| self.b[d].name == self.b[self.op].name) => {
+            "SNegate" | "Not" | "LogicalNot" if self.b.def_op(self.v(0)).is_some_and(|d| self.b[d].name() == self.b[self.op].name()) => {
                 let d = self.b.def_op(self.v(0)).expect("defined");
-                Fold::Results(alloc::vec![Folded::Value(self.b[d].operands[0])])
+                Fold::Results(alloc::vec![Folded::Value(self.b[d].operands()[0])])
             }
             "SNegate" => self.unary(|a| ApInt::new(a.width, a.signed().wrapping_neg())),
             "Not" => self.unary(|a| ApInt::from_bits(a.width, !a.bits())),
@@ -192,8 +192,8 @@ impl<'x, 'a> Folder<'x, 'a> {
             "BitwiseAnd" => match self.int(1) {
                 Some(m) if m.is_zero() => self.value(1),
                 Some(m) if m.bits() == ApInt::all_ones(m.width).bits() => self.value(0),
-                Some(m) if self.b.def_op(self.v(0)).is_some_and(|d| self.b[d].name == "spirv.UConvert" && {
-                    let bits = self.b[self.b[d].operands[0]].ty.element_type().bit_width().unwrap_or(0);
+                Some(m) if self.b.def_op(self.v(0)).is_some_and(|d| self.b[d].name() == "spirv.UConvert" && {
+                    let bits = self.b[self.b[d].operands()[0]].ty.element_type().bit_width().unwrap_or(0);
                     bits < 128 && m.bits() & ((1u128 << bits) - 1) == (1u128 << bits) - 1
                 }) => self.value(0),
                 _ => self.binary(false, |a, b| Some(ApInt::from_bits(a.width, a.bits() & b.bits()))),
@@ -233,8 +233,8 @@ impl<'a> Folder<'_, 'a> {
     }
 
     fn bitcast_chain(&mut self) -> Fold<'a> {
-        let Some(prev) = self.b.def_op(self.v(0)).filter(|d| self.b[*d].name == "spirv.Bitcast") else { return Fold::Failed };
-        let input = self.b[prev].operands[0];
+        let Some(prev) = self.b.def_op(self.v(0)).filter(|d| self.b[*d].name() == "spirv.Bitcast") else { return Fold::Failed };
+        let input = self.b[prev].operands()[0];
         if self.b[input].ty == self.ty() {
             return Fold::Results(alloc::vec![Folded::Value(input)]);
         }
@@ -246,16 +246,16 @@ impl<'a> Folder<'_, 'a> {
         let Some(Attribute::Array(idx)) = self.b[self.op].get("indices") else { return Fold::Failed };
         let idx: Vec<i64> = idx.iter().filter_map(|a| Const::try_from(a).ok()?.as_int().map(|i| i.signed() as i64)).collect();
         let mut composite = self.v(0);
-        while let Some(ins) = self.b.def_op(composite).filter(|d| self.b[*d].name == "spirv.CompositeInsert") {
+        while let Some(ins) = self.b.def_op(composite).filter(|d| self.b[*d].name() == "spirv.CompositeInsert") {
             if self.b[ins].get("indices") == self.b[self.op].get("indices") {
-                return Fold::Results(alloc::vec![Folded::Value(self.b[ins].operands[0])]);
+                return Fold::Results(alloc::vec![Folded::Value(self.b[ins].operands()[0])]);
             }
-            composite = self.b[ins].operands[1];
+            composite = self.b[ins].operands()[1];
         }
-        if let Some(cons) = self.b.def_op(composite).filter(|d| self.b[*d].name == "spirv.CompositeConstruct")
+        if let Some(cons) = self.b.def_op(composite).filter(|d| self.b[*d].name() == "spirv.CompositeConstruct")
             && let [i] = idx[..]
         {
-            let parts = &self.b[cons].operands;
+            let parts = &self.b[cons].operands();
             let ty = &self.b[self.b[cons].results[0]].ty;
             let n = match SpirvType::try_from(ty) {
                 Ok(SpirvType::Array { len, .. }) => Some(len as usize),
@@ -320,7 +320,7 @@ fn constant_pair<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, first: Attribute<'a>, 
 }
 
 fn extended_binary(rw: &mut Rewriter<'_, '_>, op: OpId, sub: bool) -> bool {
-    let (lhs, rhs) = (rw.body[op].operands[0], rw.body[op].operands[1]);
+    let (lhs, rhs) = (rw.body[op].operands()[0], rw.body[op].operands()[1]);
     if is_int(rw.body, rhs, 0) {
         construct(rw, op, &if sub { [lhs, rhs] } else { [rhs, lhs] });
         return true;
@@ -339,7 +339,7 @@ fn extended_binary(rw: &mut Rewriter<'_, '_>, op: OpId, sub: bool) -> bool {
 
 fn mul_extended(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool) -> bool {
     rw.set_before(op);
-    let (lhs, rhs) = (rw.body[op].operands[0], rw.body[op].operands[1]);
+    let (lhs, rhs) = (rw.body[op].operands()[0], rw.body[op].operands()[1]);
     let ct = rw.body[lhs].ty.clone();
     if is_int(rw.body, rhs, 0) {
         let zero = match &ct {
@@ -363,8 +363,8 @@ fn mul_extended(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool) -> bool {
 }
 
 fn negate_compare(rw: &mut Rewriter<'_, '_>, op: OpId, from: &str, to: &str) -> bool {
-    let Some(cmp) = rw.body.def_op(rw.body[op].operands[0]).filter(|d| rw.body[*d].name == from) else { return false };
-    let ops = rw.body[cmp].operands.clone();
+    let Some(cmp) = rw.body.def_op(rw.body[op].operands()[0]).filter(|d| rw.body[*d].name() == from) else { return false };
+    let ops = rw.body[cmp].operands();
     let ty = rw.body[rw.body[op].results[0]].ty.clone();
     rw.replace_with(op, OpData::build(to).operands(&ops), &[ty]);
     true
@@ -380,23 +380,23 @@ fn clamp(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         ("spirv.ULessThanEqual", "spirv.GL.UClamp"),
     ];
     let b = &*rw.body;
-    let def = |v: ValueId, name: &str| b.def_op(v).filter(|d| b[*d].name == name);
-    let [c, t, f] = b[op].operands[..] else { return false };
+    let def = |v: ValueId, name: &str| b.def_op(v).filter(|d| b[*d].name() == name);
+    let [c, t, f] = b[op].operands()[..] else { return false };
     let found = PAIRS.iter().find_map(|(cmp, clamp)| {
         let outer = def(c, cmp)?;
-        let [l, r] = b[outer].operands[..] else { return None };
+        let [l, r] = b[outer].operands()[..] else { return None };
         let first = (|| {
             let inner = def(l, "spirv.Select")?;
-            let [ic, it, if_] = b[inner].operands[..] else { return None };
+            let [ic, it, if_] = b[inner].operands()[..] else { return None };
             let icmp = def(ic, cmp)?;
-            let [min, input] = b[icmp].operands[..] else { return None };
+            let [min, input] = b[icmp].operands()[..] else { return None };
             (it == input && if_ == min && r == f && t == l).then_some([input, min, f])
         })();
         let second = || {
             let inner = def(f, "spirv.Select")?;
-            let [ic, it, if_] = b[inner].operands[..] else { return None };
+            let [ic, it, if_] = b[inner].operands()[..] else { return None };
             let icmp = def(ic, cmp)?;
-            let [input, min] = b[icmp].operands[..] else { return None };
+            let [input, min] = b[icmp].operands()[..] else { return None };
             (l == t && r == input && it == min && if_ == input).then_some([input, min, t])
         };
         Some((*clamp, first.or_else(second)?))
@@ -413,9 +413,9 @@ pub struct SpirvCanon;
 impl SpirvCanon {
     #[rewrite("spirv.AccessChain")]
     fn combine_chained_access_chain(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
-        let Some(parent) = rw.body.def_op(rw.body[op].operands[0]).filter(|d| rw.body[*d].name == "spirv.AccessChain") else { return false };
-        let mut ops = rw.body[parent].operands.clone();
-        ops.extend_from_slice(&rw.body[op].operands[1..]);
+        let Some(parent) = rw.body.def_op(rw.body[op].operands()[0]).filter(|d| rw.body[*d].name() == "spirv.AccessChain") else { return false };
+        let mut ops = rw.body[parent].operands();
+        ops.extend_from_slice(&rw.body[op].operands()[1..]);
         let ty = rw.body[rw.body[op].results[0]].ty.clone();
         rw.replace_with(op, OpData::build("spirv.AccessChain").operands(&ops), &[ty]);
         true
@@ -443,7 +443,7 @@ impl SpirvCanon {
 
     #[rewrite("spirv.UMulExtended")]
     fn u_mul_extended_op_x_one(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
-        let (lhs, rhs) = (rw.body[op].operands[0], rw.body[op].operands[1]);
+        let (lhs, rhs) = (rw.body[op].operands()[0], rw.body[op].operands()[1]);
         if !is_int(rw.body, rhs, 1) {
             return false;
         }
@@ -462,13 +462,13 @@ impl SpirvCanon {
     #[rewrite("spirv.UMod")]
     fn u_mod_simplification(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(prev) = b.def_op(b[op].operands[0]).filter(|d| b[*d].name == "spirv.UMod") else { return false };
-        let (Some(p), Some(c)) = (constant(b, b[prev].operands[1]), constant(b, b[op].operands[1])) else { return false };
+        let Some(prev) = b.def_op(b[op].operands()[0]).filter(|d| b[*d].name() == "spirv.UMod") else { return false };
+        let (Some(p), Some(c)) = (constant(b, b[prev].operands()[1]), constant(b, b[op].operands()[1])) else { return false };
         let n = p.values.len().max(c.values.len());
         if !(0..n).all(|i| matches!((p.at(i).int(), c.at(i).int()), (Some(x), Some(y)) if x.urem(y).is_some_and(ApInt::is_zero))) {
             return false;
         }
-        let ops = [b[prev].operands[0], b[op].operands[1]];
+        let ops = [b[prev].operands()[0], b[op].operands()[1]];
         let ty = b[b[op].results[0]].ty.clone();
         rw.replace_with(op, OpData::build("spirv.UMod").operands(&ops), &[ty]);
         true
@@ -502,30 +502,30 @@ impl SpirvCanon {
     #[rewrite("spirv.mlir.selection")]
     fn convert_selection_op_to_select(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(&region) = b[op].regions.first() else { return false };
+        let Some(&region) = b[op].regions().first() else { return false };
         let blocks = &b[region].blocks;
         if blocks.len() != 4 {
             return false;
         }
         let (header, merge) = (blocks[0], blocks[3]);
         let [br] = b.block_ops(header)[..] else { return false };
-        if b[br].name != "spirv.BranchConditional" {
+        if b[br].name() != "spirv.BranchConditional" {
             return false;
         }
-        let [tb, fb] = b[br].successors[..] else { return false };
+        let [tb, fb] = b[br].successors()[..] else { return false };
         let arm = |blk: crate::BlockId| {
             let [store, jump] = b.block_ops(blk)[..] else { return None };
-            (b[store].name == "spirv.Store" && b[jump].name == "spirv.Branch" && b[jump].successors.first() == Some(&merge)).then_some(store)
+            (b[store].name() == "spirv.Store" && b[jump].name() == "spirv.Branch" && b[jump].successors().first() == Some(&merge)).then_some(store)
         };
         let (Some(ts), Some(fs)) = (arm(tb), arm(fb)) else { return false };
-        let (ptr, tv, fv) = (b[ts].operands[0], b[ts].operands[1], b[fs].operands[1]);
+        let (ptr, tv, fv) = (b[ts].operands()[0], b[ts].operands()[1], b[fs].operands()[1]);
         let ty = b[tv].ty.clone();
         let scalar_or_vector = matches!(&ty, Type::Integer { .. } | Type::Float(_)) || matches!(&ty, Type::Shaped(s) if s.kind == mlirformat::ShapedKind::Vector);
-        if ptr != b[fs].operands[0] || b[ts].all_attrs() != b[fs].all_attrs() || !scalar_or_vector {
+        if ptr != b[fs].operands()[0] || b[ts].all_attrs() != b[fs].all_attrs() || !scalar_or_vector {
             return false;
         }
         let attrs = b[ts].all_attrs();
-        let cond = b[br].operands[0];
+        let cond = b[br].operands()[0];
         rw.set_before(op);
         let sel = rw.create(OpData::build("spirv.Select").operands(&[cond, tv, fv]), core::slice::from_ref(&ty));
         let sel = rw.body[sel].results[0];

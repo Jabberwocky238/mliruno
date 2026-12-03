@@ -24,8 +24,8 @@ impl ScfToCf {
     }
 
     fn loop_attrs(cr: &mut Cr<'_, '_, '_>, from: OpId, to: OpId) {
-        let attrs: Vec<NamedAttr> = cr.rw.body[from].attributes.iter().filter(|a| a.value.as_ref().is_some_and(|v| matches!(v, Attribute::Extended { ext, .. } if ext.name.starts_with("llvm.")))).cloned().collect();
-        cr.rw.body[to].attributes = attrs;
+        let attrs: Vec<NamedAttr> = cr.rw.body[from].attributes().iter().filter(|a| a.value.as_ref().is_some_and(|v| matches!(v, Attribute::Extended { ext, .. } if ext.name.starts_with("llvm.")))).cloned().collect();
+        cr.rw.body[to].set_attributes(attrs);
     }
 
     fn region_of(cr: &Cr<'_, '_, '_>, op: OpId) -> crate::RegionId {
@@ -40,7 +40,7 @@ impl ScfToCf {
     #[convert("scf.for")]
     fn for_op(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
         let (init, end) = Self::split(cr, op);
-        let region = cr.rw.body[op].regions[0];
+        let region = cr.rw.body[op].regions()[0];
         let cond = cr.rw.body[region].blocks[0];
         let head = cr.rw.body.first_op(cond).expect("an op in the block");
         let first = cr.rw.split_block(cond, head);
@@ -50,10 +50,10 @@ impl ScfToCf {
         let iv = cr.rw.body[cond].args[0];
         let term = cr.rw.body.last_op(last).expect("terminator");
         cr.rw.set_end(last);
-        let ops = cr.rw.body[op].operands.clone();
+        let ops = cr.rw.body[op].operands();
         let stepped = cr.bin("arith.addi", iv, ops[2]);
         let mut carried = vec![stepped];
-        carried.extend(cr.rw.body[term].operands.clone());
+        carried.extend(cr.rw.body[term].operands());
         let b = Self::br(cr, cond, &carried);
         Self::loop_attrs(cr, op, b);
         cr.erase(term);
@@ -72,7 +72,7 @@ impl ScfToCf {
 
     fn yield_to(cr: &mut Cr<'_, '_, '_>, block: BlockId, to: BlockId) {
         let term = cr.rw.body.last_op(block).expect("terminator");
-        let ops = cr.rw.body[term].operands.clone();
+        let ops = cr.rw.body[term].operands();
         cr.rw.set_end(block);
         Self::br(cr, to, &ops);
         cr.erase(term);
@@ -93,7 +93,7 @@ impl ScfToCf {
             Self::br(cr, rest, &[]);
             b
         };
-        let [then_r, else_r] = [0, 1].map(|i| cr.rw.body[op].regions[i]);
+        let [then_r, else_r] = [0, 1].map(|i| cr.rw.body[op].regions()[i]);
         let then_block = cr.rw.body[then_r].blocks[0];
         let then_last = *cr.rw.body[then_r].blocks.last().expect("then");
         Self::yield_to(cr, then_last, cont);
@@ -106,7 +106,7 @@ impl ScfToCf {
             cr.inline_region(else_r, parent, Some(cont));
         }
         cr.rw.set_end(cond_block);
-        let c = cr.rw.body[op].operands[0];
+        let c = cr.rw.body[op].operands()[0];
         Self::cond_br(cr, c, then_block, &[], else_block, &[]);
         let results = cr.rw.body[cont].args.clone();
         cr.replace_values(op, &results);
@@ -116,12 +116,12 @@ impl ScfToCf {
     #[convert("scf.execute_region")]
     fn execute_region(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
         let (cond_block, rest) = Self::split(cr, op);
-        let region = cr.rw.body[op].regions[0];
+        let region = cr.rw.body[op].regions()[0];
         cr.rw.set_end(cond_block);
         let entry = cr.rw.body[region].blocks[0];
         Self::br(cr, entry, &[]);
         for b in cr.rw.body[region].blocks.clone() {
-            if cr.rw.body.last_op(b).is_some_and(|t| cr.rw.body[t].name == "scf.yield") {
+            if cr.rw.body.last_op(b).is_some_and(|t| cr.rw.body[t].name() == "scf.yield") {
                 Self::yield_to(cr, b, rest);
             }
         }
@@ -139,23 +139,23 @@ impl ScfToCf {
     fn while_op(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
         let saved = cr.rw.ip;
         let (current, cont) = Self::split(cr, op);
-        let [before_r, after_r] = [0, 1].map(|i| cr.rw.body[op].regions[i]);
+        let [before_r, after_r] = [0, 1].map(|i| cr.rw.body[op].regions()[i]);
         let after = cr.rw.body[after_r].blocks[0];
         let before = cr.rw.body[before_r].blocks[0];
         let parent = Self::region_of(cr, op);
         cr.inline_region(after_r, parent, Some(cont));
         cr.inline_region(before_r, parent, Some(after));
         cr.rw.set_end(current);
-        let inits = cr.rw.body[op].operands.clone();
+        let inits = cr.rw.body[op].operands();
         Self::br(cr, before, &inits);
         let cond = cr.rw.body.last_op(before).expect("condition");
-        let co = cr.rw.body[cond].operands.clone();
+        let co = cr.rw.body[cond].operands();
         cr.rw.set_before(cond);
         let new = Self::cond_br(cr, co[0], after, &co[1..], cont, &[]);
         let _ = new;
         cr.erase(cond);
         let y = cr.rw.body.last_op(after).expect("yield");
-        let yo = cr.rw.body[y].operands.clone();
+        let yo = cr.rw.body[y].operands();
         cr.rw.set_before(y);
         let latch = Self::br(cr, before, &yo);
         cr.erase(y);
@@ -167,23 +167,23 @@ impl ScfToCf {
 
     #[convert("scf.while", benefit = 2)]
     fn do_while(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        let after_r = cr.rw.body[op].regions[1];
+        let after_r = cr.rw.body[op].regions()[1];
         let after = cr.rw.body[after_r].blocks[0];
         let [y] = cr.rw.body.block_ops(after)[..] else { return false };
-        if cr.rw.body[y].name != "scf.yield" || cr.rw.body[y].operands != cr.rw.body[after].args {
+        if cr.rw.body[y].name() != "scf.yield" || cr.rw.body[y].operands() != cr.rw.body[after].args {
             return false;
         }
         let saved = cr.rw.ip;
         let (current, cont) = Self::split(cr, op);
-        let before_r = cr.rw.body[op].regions[0];
+        let before_r = cr.rw.body[op].regions()[0];
         let before = cr.rw.body[before_r].blocks[0];
         let parent = Self::region_of(cr, op);
         cr.inline_region(before_r, parent, Some(cont));
         cr.rw.set_end(current);
-        let inits = cr.rw.body[op].operands.clone();
+        let inits = cr.rw.body[op].operands();
         Self::br(cr, before, &inits);
         let cond = cr.rw.body.last_op(before).expect("condition");
-        let co = cr.rw.body[cond].operands.clone();
+        let co = cr.rw.body[cond].operands();
         cr.rw.set_end(before);
         let latch = Self::cond_br(cr, co[0], before, &co[1..], cont, &[]);
         Self::loop_attrs(cr, op, latch);
@@ -204,19 +204,19 @@ impl ScfToCf {
         let convert = |cr: &mut Cr<'_, '_, '_>, region: crate::RegionId| {
             let block = cr.rw.body[region].blocks[0];
             let y = cr.rw.body.last_op(block).expect("yield");
-            let yo = cr.rw.body[y].operands.clone();
+            let yo = cr.rw.body[y].operands();
             cr.rw.set_before(y);
             Self::br(cr, cont, &yo);
             cr.erase(y);
             cr.inline_region(region, parent, Some(cont));
             block
         };
-        let regions = cr.rw.body[op].regions.clone();
+        let regions = cr.rw.body[op].regions();
         let cases = cr.rw.body.segments(op, "cases").unwrap_or_default();
         let succs: Vec<BlockId> = regions[1..].iter().map(|r| convert(cr, *r)).collect();
         let default = convert(cr, regions[0]);
         cr.rw.set_end(cond_block);
-        let arg = cr.rw.body[op].operands[0];
+        let arg = cr.rw.body[op].operands()[0];
         let v = cr.op1("arith.index_cast", &[arg], Type::int(64));
         let mut all = vec![default];
         all.extend(&succs);
@@ -252,11 +252,11 @@ impl ScfToCf {
     fn parallel(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
         let body = cr.rw.body.top_block(op);
         let Some(reduce) = cr.terminator(body) else { return false };
-        if cr.rw.body[reduce].name != "scf.reduce" {
+        if cr.rw.body[reduce].name() != "scf.reduce" {
             return false;
         }
         let seg = cr.rw.body.segments(op, "operandSegmentSizes").unwrap_or_default();
-        let ops = cr.rw.body[op].operands.clone();
+        let ops = cr.rw.body[op].operands();
         let n = seg[0];
         let mut iter_args: Vec<ValueId> = ops[3 * n..].to_vec();
         let mut ivs = Vec::new();
@@ -278,12 +278,12 @@ impl ScfToCf {
         }
         let mut yields = Vec::new();
         for i in 0..cr.rw.body[op].results.len() {
-            let rb = cr.rw.body[cr.rw.body[reduce].regions[i]].blocks[0];
+            let rb = cr.rw.body[cr.rw.body[reduce].regions()[i]].blocks[0];
             let ret = cr.rw.body.last_op(rb).expect("reduce.return");
-            yields.push(cr.rw.body[ret].operands[0]);
+            yields.push(cr.rw.body[ret].operands()[0]);
             cr.erase(ret);
             let arg = iter_args[i];
-            let operand = cr.rw.body[reduce].operands[i];
+            let operand = cr.rw.body[reduce].operands()[i];
             cr.inline_block_before(rb, body, Some(reduce), &[arg, operand]);
         }
         cr.erase(reduce);
@@ -306,7 +306,7 @@ impl ScfToCf {
         if seg.get(3).copied().unwrap_or(0) != 0 {
             return false;
         }
-        let ops = cr.rw.body[op].operands.clone();
+        let ops = cr.rw.body[op].operands();
         let mut dynamic = ops.into_iter();
         let mut mixed = |cr: &mut Cr<'_, '_, '_>, name: &str| -> Vec<ValueId> {
             let st = cr.rw.body.dense_i64(op, name);
@@ -320,14 +320,14 @@ impl ScfToCf {
         operands.extend(&steps);
         let k = lbs.len();
         let mut data = OpData::build("scf.parallel").operands(&operands).segments(&[k, k, k, 0]);
-        if let Some(m) = cr.rw.body[op].get("mapping").cloned() {
+        if let Some(m) = cr.rw.body[op].get("mapping") {
             data.set("mapping", m);
         }
-        let region = cr.rw.body[op].regions[0];
+        let region = cr.rw.body[op].regions()[0];
         let p = cr.rw.create_with(data, &[], |b, o| {
             b.add_region(o);
         });
-        let pr = cr.rw.body[p].regions[0];
+        let pr = cr.rw.body[p].regions()[0];
         cr.inline_region(region, pr, None);
         let blk = cr.rw.body[pr].blocks[0];
         let term = cr.rw.body.last_op(blk).expect("in_parallel");

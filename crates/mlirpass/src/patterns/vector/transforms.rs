@@ -63,8 +63,8 @@ impl<'a> Body<'a> {
 
     pub fn xfer_parts(&self, op: OpId) -> (ValueId, Vec<ValueId>, ValueId, Option<ValueId>) {
         let s = self.xfer_segments(op);
-        let o = &self[op].operands;
-        if self[op].name == "vector.transfer_read" {
+        let o = &self[op].operands();
+        if self[op].name() == "vector.transfer_read" {
             let idx = o[1..1 + s[1]].to_vec();
             (o[0], idx, o[1 + s[1]], (s[3] == 1).then(|| *o.last().expect("mask")))
         } else {
@@ -74,7 +74,7 @@ impl<'a> Body<'a> {
     }
 
     pub fn xfer_vector_type(&self, op: OpId) -> Type<'a> {
-        if self[op].name == "vector.transfer_read" { self[self[op].results[0]].ty.clone() } else { self[self[op].operands[0]].ty.clone() }
+        if self[op].name() == "vector.transfer_read" { self[self[op].results[0]].ty.clone() } else { self[self[op].operands()[0]].ty.clone() }
     }
 
     pub fn xfer_out_of_bounds(&self, op: OpId) -> bool {
@@ -85,7 +85,7 @@ impl<'a> Body<'a> {
     }
 
     pub fn in_mask(&self, op: OpId) -> bool {
-        self.parent_op(op).is_some_and(|p| self[p].name == "vector.mask")
+        self.parent_op(op).is_some_and(|p| self[p].name() == "vector.mask")
     }
 
     pub fn xfer_perm(&self, op: OpId) -> Option<(u32, Vec<Option<u32>>)> {
@@ -337,7 +337,7 @@ impl Rules {
     #[rewrite("vector.broadcast")]
     fn broadcast_op_lowering(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let src = b[op].operands[0];
+        let src = b[op].operands()[0];
         let dt = b[b[op].results[0]].ty.clone();
         let Some((ss, ssc)) = vshape(&b[src].ty) else { return false };
         let Some((ds, dsc)) = vshape(&dt) else { return false };
@@ -391,7 +391,7 @@ impl Rules {
         let Some(positions) = unroll_positions(&shape, &scal) else { return false };
         let k = positions[0].len();
         let bt = Type::vector(&shape[k..], &scal[k..], elem(&rt).clone());
-        let src = b[op].operands[0];
+        let src = b[op].operands()[0];
         rw.set_before(op);
         let mut r = rw.poison(rt);
         for pos in positions {
@@ -409,7 +409,7 @@ impl Rules {
         let rt = b[b[op].results[0]].ty.clone();
         let Some((shape, scal)) = vshape(&rt) else { return false };
         let Some(positions) = unroll_positions(&shape, &scal) else { return false };
-        let (l, r0) = (b[op].operands[0], b[op].operands[1]);
+        let (l, r0) = (b[op].operands()[0], b[op].operands()[1]);
         let k = positions[0].len();
         let it = Type::vector(&shape[k..], &scal[k..], elem(&rt).clone());
         rw.set_before(op);
@@ -429,7 +429,7 @@ impl Rules {
         let rt = b[b[op].results[0]].ty.clone();
         let Some((shape, scal)) = vshape(&rt) else { return false };
         let Some(positions) = unroll_positions(&shape, &scal) else { return false };
-        let src = b[op].operands[0];
+        let src = b[op].operands()[0];
         let k = positions[0].len();
         let dt = Type::vector(&shape[k..], &scal[k..], elem(&rt).clone());
         rw.set_before(op);
@@ -456,18 +456,18 @@ impl Rules {
         }
         let n: i64 = shape.iter().product();
         let c: Attribute = Const { ty: rt.clone(), values: (0..n).map(|i| Scalar::Int(ApInt::new(64, i128::from(i)))).collect(), elements: true }.into();
-        rw.replace_by(op, &arith::Constant::new(c, rt));
+        rw.replace_by(op, arith::Constant::new(c, rt));
         true
     }
 
     #[rewrite("vector.gather")]
     fn unroll_gather(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let ops = b[op].operands.clone();
+        let ops = b[op].operands();
         let n = ops.len();
         let (idx, mask, pass) = (ops[n - 3], ops[n - 2], ops[n - 1]);
         let fixed = ops[..n - 3].to_vec();
-        let align = b[op].get("alignment").cloned();
+        let align = b[op].get("alignment");
         unroll_op(rw, op, |rw, sub, i| {
             let (a, m, p) = (rw.vextract_(idx, &[i]), rw.vextract_(mask, &[i]), rw.vextract_(pass, &[i]));
             let mut operands = fixed.clone();
@@ -482,7 +482,7 @@ impl Rules {
 
     #[rewrite("vector.from_elements")]
     fn unroll_from_elements(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
-        let all = rw.body[op].operands.clone();
+        let all = rw.body[op].operands();
         unroll_op(rw, op, |rw, sub, i| {
             let n: i64 = vshape(&sub).map_or(1, |s| s.0.iter().product());
             let slice = &all[(i * n) as usize..((i + 1) * n) as usize];
@@ -493,7 +493,7 @@ impl Rules {
     #[rewrite("vector.to_elements")]
     fn unroll_to_elements(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let src = b[op].operands[0];
+        let src = b[op].operands()[0];
         let Some((shape, scal)) = vshape(&b[src].ty) else { return false };
         if shape.len() < 2 || scal[0] {
             return false;
@@ -515,7 +515,7 @@ impl Rules {
     fn convert1_d_extract_strided_slice_into_extract_insert_chain(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
         let dt = b[b[op].results[0]].ty.clone();
-        let src = b[op].operands[0];
+        let src = b[op].operands()[0];
         let scalable = vshape(&dt).is_some_and(|s| s.1.contains(&true)) || vshape(&b[src].ty).is_some_and(|s| s.1.contains(&true));
         let (offs, sizes, strides) = (b.ints(op, "offsets"), b.ints(op, "sizes"), b.ints(op, "strides"));
         if !scalable || offs.len() != 1 {
@@ -544,7 +544,7 @@ impl Rules {
         if shape.len() <= 1 || scal[0] {
             return false;
         }
-        let ops = b[op].operands.clone();
+        let ops = b[op].operands();
         let low = Type::vector(&shape[1..], &scal[1..], Type::int(1));
         rw.set_before(op);
         let t = rw.make1(OpData::build("vector.create_mask").operands(&ops[1..]), low.clone());
@@ -572,13 +572,13 @@ impl Rules {
         };
         if shape.is_empty() {
             let c = bool_const(vec![dims[0] == 1], &dt);
-            rw.replace_by(op, &arith::Constant::new(c, dt));
+            rw.replace_by(op, arith::Constant::new(c, dt));
             return true;
         }
         let t = dims[0];
         if shape.len() == 1 {
             let c = if t == 0 || t == shape[0] { bool_const(vec![t != 0], &dt) } else { bool_const((0..shape[0]).map(|i| i < t).collect(), &dt) };
-            rw.replace_by(op, &arith::Constant::new(c, dt));
+            rw.replace_by(op, arith::Constant::new(c, dt));
             return true;
         }
         if scal[0] {
@@ -603,7 +603,7 @@ impl Rules {
         if shape.len() < 2 {
             return false;
         }
-        let (l, r, a) = (b[op].operands[0], b[op].operands[1], b[op].operands[2]);
+        let (l, r, a) = (b[op].operands()[0], b[op].operands()[1], b[op].operands()[2]);
         let et = elem(&vt).clone();
         rw.set_before(op);
         let zero_attr = match &et {
@@ -636,17 +636,17 @@ impl Rules {
         if rshape.len() >= 2 && rscal.iter().all(|s| *s) {
             return false;
         }
-        let (lhs, rhs) = (b[op].operands[0], b[op].operands[1]);
-        let acc = b[op].operands.get(2).copied();
+        let (lhs, rhs) = (b[op].operands()[0], b[op].operands()[1]);
+        let acc = b[op].operands().get(2).copied();
         let et = elem(&rt).clone();
         let is_int = matches!(et, Type::Integer { .. } | Type::Index);
         let kind = match b[op].get("kind") {
             Some(Attribute::Extended { ext, .. }) => alloc::string::String::from(ext.inner().unwrap_or("add")),
             _ => "add".into(),
         };
-        let mask_op = b.parent_op(op).filter(|p| b[*p].name == "vector.mask");
+        let mask_op = b.parent_op(op).filter(|p| b[*p].name() == "vector.mask");
         let root = mask_op.unwrap_or(op);
-        let mask = mask_op.map(|m| b[m].operands[0]);
+        let mask = mask_op.map(|m| b[m].operands()[0]);
         let lt = b[lhs].ty.clone();
         let rhs_ty = b[rhs].ty.clone();
         rw.set_before(root);
@@ -672,7 +672,7 @@ impl Rules {
     #[rewrite("vector.insert_strided_slice")]
     fn decompose_different_rank_insert_strided_slice(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let (src, dst) = (b[op].operands[0], b[op].operands[1]);
+        let (src, dst) = (b[op].operands()[0], b[op].operands()[1]);
         let offsets = b.ints(op, "offsets");
         let strides = b.ints(op, "strides");
         if offsets.is_empty() {
@@ -697,7 +697,7 @@ impl Rules {
     #[rewrite("vector.shape_cast", name = "ShapeCastOpRewritePattern")]
     fn shape_cast_op_rewrite_pattern(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let (source, rt) = (b[op].operands[0], b[b[op].results[0]].ty.clone());
+        let (source, rt) = (b[op].operands()[0], b[b[op].results[0]].ty.clone());
         let (Some((ss, sscal)), Some((rs, rscal))) = (vshape(&b[source].ty), vshape(&rt)) else { return false };
         if sscal.iter().chain(&rscal).any(|s| *s) {
             return false;
@@ -783,7 +783,7 @@ impl Rules {
             return false;
         }
         let dt = b[b[op].results[0]].ty.clone();
-        let src = b[op].operands[0];
+        let src = b[op].operands()[0];
         let et = elem(&dt).clone();
         rw.set_before(op);
         let zero_attr = match &et {
@@ -815,7 +815,7 @@ impl Rules {
     #[rewrite("vector.insert_strided_slice")]
     fn convert_same_rank_insert_strided_slice_into_shuffle(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let (src, dst) = (b[op].operands[0], b[op].operands[1]);
+        let (src, dst) = (b[op].operands()[0], b[op].operands()[1]);
         let (st, dt) = (b[src].ty.clone(), b[dst].ty.clone());
         let (Some((ss, ssc)), Some((ds, dsc))) = (vshape(&st), vshape(&dt)) else { return false };
         if (ssc.contains(&true) || dsc.contains(&true)) && ss.len() == 1 {
@@ -867,7 +867,7 @@ impl Rules {
     fn convert1_d_extract_strided_slice_into_shuffle(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
         let dt = b[b[op].results[0]].ty.clone();
-        let src = b[op].operands[0];
+        let src = b[op].operands()[0];
         let (Some((_, dsc)), Some((_, ssc))) = (vshape(&dt), vshape(&b[src].ty)) else { return false };
         if dsc.contains(&true) || ssc.contains(&true) {
             return false;
@@ -891,16 +891,16 @@ impl Rules {
         let b = &*rw.body;
         let ty = b[b[op].results[0]].ty.clone();
         let Some((shape, scal)) = vshape(&ty) else { return false };
-        if *elem(&ty) != Type::int(1) || vshape(&b[b[op].operands[0]].ty).is_some() || shape != [1] || scal[0] {
+        if *elem(&ty) != Type::int(1) || vshape(&b[b[op].operands()[0]].ty).is_some() || shape != [1] || scal[0] {
             return false;
         }
         let all = |v: ValueId, want: bool| {
-            b.def_named(v, "arith.constant").and_then(|c| Const::try_from(b[c].get("value")?).ok()).is_some_and(|c| c.is_splat() && c.values[0].int().is_some_and(|i| i.is_one() == want))
+            b.def_named(v, "arith.constant").and_then(|c| Const::try_from(&b[c].get("value")?).ok()).is_some_and(|c| c.is_splat() && c.values[0].int().is_some_and(|i| i.is_one() == want))
         };
-        if !all(b[op].operands[1], true) || !all(b[op].operands[2], false) {
+        if !all(b[op].operands()[1], true) || !all(b[op].operands()[2], false) {
             return false;
         }
-        let cond = b[op].operands[0];
+        let cond = b[op].operands()[0];
         let bt = Type::vector(&[1], &[false], Type::int(1));
         rw.replace_with(op, OpData::build("vector.broadcast").operands(&[cond]), &[bt]);
         true
@@ -923,7 +923,7 @@ impl crate::Pattern for CreateMaskMaterialize {
         if scal.contains(&true) || shape.len() > 1 {
             return false;
         }
-        let bound = b[op].operands[0];
+        let bound = b[op].operands()[0];
         rw.set_before(op);
         let c = vector_comparison(rw, shape.first().copied().unwrap_or(0), bound, None, self.0.0);
         rw.replace_op(op, &[c]);
@@ -965,7 +965,7 @@ impl crate::Pattern for MaterializeTransferMask {
         }
         let _ = self.1;
         rw.modify(op, |b| {
-            let mut ops = b[op].operands.clone();
+            let mut ops = b[op].operands();
             let mut segs = b.segments(op, "operandSegmentSizes").unwrap_or_default();
             if segs[3] == 1 {
                 *ops.last_mut().expect("mask") = m;

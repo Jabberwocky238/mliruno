@@ -7,7 +7,9 @@ use alloc::{format, vec};
 
 use mlirformat::{Error, NamedAttr, Str, Type};
 
-use crate::{BlockId, Body, InsertPoint, Listener, OpData, OpId, RegionId, Rewriter, TypedOp, ValueId};
+use mlirformat::Op;
+
+use crate::{BlockId, Body, InsertPoint, Listener, OpData, OpId, RegionId, Rewriter, ValueId};
 
 const PURE: &str = "__pure_type_conversion__";
 
@@ -82,7 +84,7 @@ impl<'c> ConversionTarget<'c> {
     }
 
     pub fn is_legal(&self, b: &Body<'_>, op: OpId) -> Option<bool> {
-        let (action, recursive) = self.info(&b[op].name)?;
+        let (action, recursive) = self.info(&b[op].name())?;
         let legal = match action {
             Action::Dynamic(f) => f(b, op).unwrap_or(false),
             Action::Legal => true,
@@ -92,7 +94,7 @@ impl<'c> ConversionTarget<'c> {
     }
 
     pub fn is_illegal(&self, b: &Body<'_>, op: OpId) -> bool {
-        match self.info(&b[op].name) {
+        match self.info(&b[op].name()) {
             None => false,
             Some((Action::Dynamic(f), _)) => f(b, op).is_some_and(|l| !l),
             Some((a, _)) => matches!(a, Action::Illegal),
@@ -171,14 +173,14 @@ impl<'c> TypeConverter<'c> {
     }
 
     pub fn is_legal_op(&self, b: &Body<'_>, op: OpId) -> bool {
-        b[op].operands.iter().chain(&b[op].results).all(|v| self.is_legal(&b[*v].ty))
+        b[op].operands().iter().chain(&b[op].results).all(|v| self.is_legal(&b[*v].ty))
     }
 
     pub fn scf_structural_legal(&self, b: &Body<'_>, op: OpId) -> bool {
         let all = |vs: &[ValueId]| vs.iter().all(|v| self.is_legal(&b[*v].ty));
-        match &*b[op].name {
+        match &*b[op].name() {
             "scf.for" | "scf.if" | "scf.index_switch" => all(&b[op].results),
-            "scf.yield" => !b.parent_op(op).is_some_and(|p| matches!(&*b[p].name, "scf.for" | "scf.if" | "scf.while" | "scf.index_switch")) || all(&b[op].operands),
+            "scf.yield" => !b.parent_op(op).is_some_and(|p| matches!(&*b[p].name(), "scf.for" | "scf.if" | "scf.while" | "scf.index_switch")) || all(&b[op].operands()),
             "scf.while" | "scf.condition" => self.is_legal_op(b, op),
             _ => true,
         }
@@ -268,7 +270,7 @@ enum Rewrite {
 
 #[derive(Debug, Clone, Default)]
 pub struct ConvState<'a> {
-    one: crate::IdVec<ValueId, u32>,
+    one: mlirformat::IdVec<ValueId, u32>,
     targets: Vec<Vec<ValueId>>,
     many: BTreeMap<Vec<ValueId>, Vec<ValueId>>,
     mapped_to: Bits,
@@ -362,18 +364,18 @@ impl<P: crate::Pattern> ConversionPattern for Plain<P> {
 }
 
 #[derive(Debug, Clone)]
-struct Bits(crate::IdVec<Word, u64>);
+struct Bits(mlirformat::IdVec<Word, u64>);
 
 impl Default for Bits {
     fn default() -> Self {
-        Self(crate::IdVec::new(0))
+        Self(mlirformat::IdVec::new(0))
     }
 }
 
 #[derive(Debug, Clone, Copy)]
 struct Word(u32, u32);
 
-impl crate::Id for Word {
+impl mlirformat::Id for Word {
     fn seg(self) -> u32 {
         self.0
     }
@@ -384,11 +386,11 @@ impl crate::Id for Word {
 }
 
 impl Bits {
-    fn word(i: impl crate::Id) -> (Word, u64) {
+    fn word(i: impl mlirformat::Id) -> (Word, u64) {
         (Word(i.seg(), i.index() / 64), 1u64 << (i.index() % 64))
     }
 
-    fn insert(&mut self, i: impl crate::Id) -> bool {
+    fn insert(&mut self, i: impl mlirformat::Id) -> bool {
         let (k, b) = Self::word(i);
         let w = self.0.get_mut(k);
         let new = *w & b == 0;
@@ -396,14 +398,14 @@ impl Bits {
         new
     }
 
-    fn remove(&mut self, i: impl crate::Id) {
+    fn remove(&mut self, i: impl mlirformat::Id) {
         let (k, b) = Self::word(i);
         if *self.0.get(k) & b != 0 {
             *self.0.get_mut(k) &= !b;
         }
     }
 
-    fn contains(&self, i: impl crate::Id) -> bool {
+    fn contains(&self, i: impl mlirformat::Id) -> bool {
         let (k, b) = Self::word(i);
         self.0.get(k) & b != 0
     }
@@ -760,9 +762,13 @@ impl<'r, 'a, 'p> ConversionRewriter<'r, 'a, 'p> {
         self.replace(op, values.iter().map(|v| vec![*v]).collect());
     }
 
-    pub fn replace_by(&mut self, op: OpId, with: &impl TypedOp) -> OpId {
-        let (data, types) = with.split();
-        self.replace_new(op, data, &types)
+    /// Replaces `op` with the op struct `with`
+    pub fn replace_by<O: Op<'a>>(&mut self, op: OpId, with: O) -> OpId {
+        self.rw.set_before(op);
+        let n = self.rw.emit(with);
+        let results = self.rw.body[n].results.clone();
+        self.replace_values(op, &results);
+        n
     }
 
     pub fn replace_new(&mut self, op: OpId, data: OpData<'a>, types: &[Type<'a>]) -> OpId {
@@ -826,7 +832,7 @@ impl<'r, 'a, 'p> ConversionRewriter<'r, 'a, 'p> {
         blocks.insert(pos + 1, new);
         self.rw.body.splice(block, None, new, None);
         for (t, s) in self.rw.body.predecessors(block) {
-            self.rw.body[t].successors[s] = new;
+            self.rw.body[t].successors()[s] = new;
         }
         for (i, arg) in self.rw.body[block].args.clone().into_iter().enumerate() {
             match sig.remapped[i].clone() {
@@ -1023,9 +1029,9 @@ impl<'x, 'c, 'p> Converter<'x, 'c, 'p> {
                 ok
             }
             crate::Fold::Results(results) => {
-                let name = body[op].name.clone();
+                let name = alloc::string::String::from(body[op].name());
                 let types = body.types(&body[op].results.clone());
-                let loc = body[op].loc.clone();
+                let loc = body[op].loc();
                 let mut values = Vec::new();
                 let mut new_ops = Vec::new();
                 for (r, ty) in results.into_iter().zip(&types) {
@@ -1065,7 +1071,7 @@ impl<'x, 'c, 'p> Converter<'x, 'c, 'p> {
     }
 
     fn legalize_with_pattern<'a>(&mut self, body: &mut Body<'a>, state: &mut ConvState<'a>, op: OpId) -> bool {
-        let name = body[op].name.clone();
+        let name = alloc::string::String::from(body[op].name());
         for i in self.patterns_for(&name) {
             if !self.applied.insert(i) {
                 continue;
@@ -1078,9 +1084,9 @@ impl<'x, 'c, 'p> Converter<'x, 'c, 'p> {
                 let mut cr = self.rewriter(body, state);
                 cr.current = tc;
                 cr.rw.set_before(op);
-                let loc = cr.rw.body[op].loc.clone();
+                let loc = cr.rw.body[op].loc();
                 cr.rw.loc.clone_from(&loc);
-                let operands = cr.rw.body[op].operands.clone();
+                let operands = cr.rw.body[op].operands();
                 match cr.remap(&operands, loc) {
                     Some(remapped) => self.patterns.patterns[i].0.rewrite(&mut cr, op, &remapped),
                     None => false,
@@ -1112,8 +1118,8 @@ impl<'x, 'c, 'p> Converter<'x, 'c, 'p> {
             return Ok(());
         }
         match mode {
-            Mode::Full => Err(Error(format!("failed to legalize operation '{}'", body[op].name))),
-            Mode::Partial if self.target.is_illegal(body, op) => Err(Error(format!("failed to legalize operation '{}' that was explicitly marked illegal", body[op].name))),
+            Mode::Full => Err(Error(format!("failed to legalize operation '{}'", body[op].name()))),
+            Mode::Partial if self.target.is_illegal(body, op) => Err(Error(format!("failed to legalize operation '{}' that was explicitly marked illegal", body[op].name()))),
             Mode::Partial => Ok(()),
         }
     }
@@ -1123,7 +1129,7 @@ impl<'x, 'c, 'p> Converter<'x, 'c, 'p> {
         if self.target.is_legal(body, op) == Some(true) {
             return;
         }
-        for r in &body[op].regions {
+        for r in &body[op].regions() {
             let Some(&entry) = body[*r].blocks.first() else { continue };
             for b in body.depth_first(entry) {
                 for o in &body.block_ops(b) {
@@ -1142,7 +1148,7 @@ impl<'x, 'c, 'p> Converter<'x, 'c, 'p> {
         let cp = body.checkpoint();
         let home = body.home;
         for op in ops {
-            body.home = crate::Id::seg(op);
+            body.home = mlirformat::Id::seg(op);
             if let Err(e) = self.convert_op(body, &mut state, op, mode) {
                 body.home = home;
                 body.rollback(cp);
@@ -1229,7 +1235,7 @@ impl<'x, 'c, 'p> Converter<'x, 'c, 'p> {
             let Some(tc) = info.converter.map(|i| self.patterns.converters[i]) else {
                 return Err(Error("failed to legalize unresolved materialization".into()));
             };
-            let inputs = body[c].operands.clone();
+            let inputs = body[c].operands();
             let types = body.types(&body[c].results.clone());
             let mut quiet = crate::Quiet;
             let mut rw = Rewriter::new(body, &mut quiet);
@@ -1250,7 +1256,7 @@ impl<'x, 'c, 'p> Converter<'x, 'c, 'p> {
 impl<'a> Body<'a> {
     pub fn value_loc(&self, v: ValueId) -> Option<Str<'a>> {
         match self[v].def {
-            crate::Def::Result(op, _) => self[op].loc.clone(),
+            crate::Def::Result(op, _) => self[op].loc(),
             crate::Def::Arg(..) => self[v].loc.clone(),
         }
     }
@@ -1276,19 +1282,19 @@ impl<'a> Body<'a> {
     pub fn reconcile_casts(&mut self, casts: &[OpId]) -> Vec<OpId> {
         let set: BTreeSet<OpId> = casts.iter().copied().collect();
         let input_cast = |b: &Body<'_>, c: OpId| -> Option<OpId> {
-            let first = *b[c].operands.first()?;
-            let ic = b.def_op(first).filter(|o| b[*o].name == "builtin.unrealized_conversion_cast")?;
-            (b[ic].results == b[c].operands).then_some(ic)
+            let first = *b[c].operands().first()?;
+            let ic = b.def_op(first).filter(|o| b[*o].name() == "builtin.unrealized_conversion_cast")?;
+            (b[ic].results == b[c].operands()).then_some(ic)
         };
         let mut work: Vec<OpId> = casts.to_vec();
         while let Some(c) = work.pop() {
             let mut next = Some(c);
             while let Some(n) = next {
-                if self.types(&self[n].operands) == self.types(&self[c].results) {
-                    if self[n].operands.iter().any(|v| self.def_op(*v) == Some(c)) {
+                if self.types(&self[n].operands()) == self.types(&self[c].results) {
+                    if self[n].operands().iter().any(|v| self.def_op(*v) == Some(c)) {
                         break;
                     }
-                    let (results, inputs) = (self[c].results.clone(), self[n].operands.clone());
+                    let (results, inputs) = (self[c].results.clone(), self[n].operands());
                     for (r, i) in results.into_iter().zip(inputs) {
                         self.replace_all_uses(r, i);
                     }
@@ -1302,12 +1308,12 @@ impl<'a> Body<'a> {
             if live.contains(c) {
                 continue;
             }
-            let used_outside = self[*c].results.iter().any(|r| self[*r].uses.iter().any(|u| self[u.op].name != "builtin.unrealized_conversion_cast" || !set.contains(&u.op)));
+            let used_outside = self[*c].results.iter().any(|r| self[*r].uses.iter().any(|u| self[u.op].name() != "builtin.unrealized_conversion_cast" || !set.contains(&u.op)));
             if used_outside {
                 let mut stack = vec![*c];
                 while let Some(o) = stack.pop() {
                     if live.insert(o) {
-                        for v in &self[o].operands {
+                        for v in &self[o].operands() {
                             if let Some(d) = self.def_op(*v).filter(|d| set.contains(d)) {
                                 stack.push(d);
                             }
@@ -1414,7 +1420,7 @@ impl<'a> ConversionRewriter<'_, 'a, '_> {
         self.rw.body[o].results[0]
     }
 
-    pub fn emit(&mut self, op: &impl TypedOp) -> ValueId {
+    pub fn emit<O: Op<'a>>(&mut self, op: O) -> ValueId {
         let o = self.rw.emit(op);
         self.rw.body[o].results[0]
     }

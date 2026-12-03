@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use mlirformat::{Attribute, Dim, Type};
 
-use crate::MemrefOfr as Ofr;
+use mlirformat::interfaces::types::Ofr;
 use crate::{Body, Def, GreedyConfig, Mapping, OpData, OpId, Pattern, Rewriter, ValueId};
 use mlirformat::{AffineExpr, AffineMap};
 
@@ -20,7 +20,7 @@ impl LinalgLoops {
         set.retain(|p| matches!(p.root(), Some("memref.dim" | "tensor.dim" | "affine.apply")));
         set.add(LinalgRewrite(self));
         set.add(FoldAffineOp);
-        for r in body[op].regions.clone() {
+        for r in body[op].regions() {
             body.apply_greedily(r, &set, &GreedyConfig::default());
         }
     }
@@ -38,7 +38,7 @@ impl Pattern for LinalgRewrite {
     }
 
     fn rewrite(&self, rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-        if !rw.body[op].name.starts_with("linalg.") || !rw.body.pure_buffer(op) {
+        if !rw.body[op].name().starts_with("linalg.") || !rw.body.pure_buffer(op) {
             return false;
         }
         let Some(maps) = rw.body.indexing_maps(op) else { return false };
@@ -86,7 +86,7 @@ impl Pattern for FoldAffineOp {
                 true
             }
             (AffineExpr::Dim(_) | AffineExpr::Sym(_), 1) => {
-                let v = rw.body[op].operands[0];
+                let v = rw.body[op].operands()[0];
                 rw.replace_op(op, &[v]);
                 true
             }
@@ -101,7 +101,7 @@ impl Body<'_> {
         if let Some(Attribute::Array(its)) = self[op].get("iterator_types") {
             return its.iter().map(|a| alloc::format!("{a}").contains("reduction")).collect();
         }
-        if let Some(dsl) = crate::OpDsl::of(&self[op].name).filter(|d| !d.rank_polymorphic()) {
+        if let Some(dsl) = crate::OpDsl::of(&self[op].name()).filter(|d| !d.rank_polymorphic()) {
             return dsl.reductions.to_vec();
         }
         let inits = self.dps_inits(op).unwrap_or(0..0);
@@ -114,7 +114,7 @@ type Range = [Ofr; 3];
 impl<'a> Rewriter<'_, 'a> {
     fn loop_ranges(&mut self, op: OpId, maps: &[AffineMap]) -> Option<Vec<Range>> {
         let mut sizes = Vec::new();
-        for v in self.body[op].operands.clone() {
+        for v in self.body[op].operands() {
             let ty = self.body[v].ty.clone();
             for (i, d) in ty.dims().unwrap_or_default().into_iter().enumerate() {
                 sizes.push(match Dim::from(d) {
@@ -221,7 +221,7 @@ impl<'a> Rewriter<'_, 'a> {
 
     fn scalar_implementation(&mut self, op: OpId, maps: &[AffineMap], ivs: &[ValueId], affine: bool) {
         let inits = self.body.dps_inits(op).unwrap_or(0..0);
-        let operands = self.body[op].operands.clone();
+        let operands = self.body[op].operands();
         let mut indexed = Vec::new();
         for (i, v) in operands.iter().enumerate() {
             if !inits.contains(&i) && self.body[*v].ty.dims().is_none() {
@@ -242,7 +242,7 @@ impl<'a> Rewriter<'_, 'a> {
         for o in payload {
             self.clone(*o, &mut map);
         }
-        for (v, (buffer, at)) in self.body[*yielded].operands.clone().into_iter().zip(outs) {
+        for (v, (buffer, at)) in self.body[*yielded].operands().into_iter().zip(outs) {
             let mut operands = vec![map.get(v), buffer];
             operands.extend(at);
             let data = if affine { OpData::build("affine.store").with("map", self.access_map(buffer)) } else { OpData::build("memref.store") };
@@ -268,7 +268,7 @@ impl<'a> Rewriter<'_, 'a> {
         let Some(&last) = ivs.last() else { return };
         let Def::Arg(block, _) = self.body[last].def else { return };
         for o in self.body.block_ops(block) {
-            if self.body[o].name == "linalg.index"
+            if self.body[o].name() == "linalg.index"
                 && let Some(d) = self.body[o].get("dim").and_then(|d| d.int().ok()).and_then(|d| usize::try_from(d).ok())
             {
                 self.replace_op(o, &[ivs[d]]);

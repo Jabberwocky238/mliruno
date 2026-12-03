@@ -4,7 +4,7 @@ use mlirformat::{Attribute, Dim, Type};
 use crate::patterns;
 
 use crate::patterns::Named;
-use crate::MemrefOfr as Ofr;
+use mlirformat::interfaces::types::Ofr;
 use crate::{Body, ConversionRewriter as Cr, OpData, OpId, ValueId};
 use mlirformat::Trait;
 
@@ -15,7 +15,7 @@ impl TensorToLinalg {
     #[convert("tensor.pad")]
     fn pad(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
         let Some(pad_value) = Self::constant_padding(cr, op) else { return false };
-        let src = cr.rw.body[op].operands[0];
+        let src = cr.rw.body[op].operands()[0];
         let (low, high) = (Self::mixed(cr.rw.body, op, "static_low", 1), Self::mixed(cr.rw.body, op, "static_high", 2));
         let rt = cr.rw.body[cr.rw.body[op].results[0]].ty.clone();
         let dims = rt.dims().unwrap_or_default();
@@ -29,7 +29,7 @@ impl TensorToLinalg {
         }
         let Type::Shaped(s) = &rt else { return false };
         let empty = cr.empty(&dims, (*s.elem).clone(), &dynamic);
-        if let Some(def) = cr.rw.body.def_op(pad_value).filter(|d| cr.rw.body[*d].parent == cr.rw.body[op].regions.first().and_then(|r| cr.rw.body[*r].blocks.first().copied())) {
+        if let Some(def) = cr.rw.body.def_op(pad_value).filter(|d| cr.rw.body[*d].parent == cr.rw.body[op].regions().first().and_then(|r| cr.rw.body[*r].blocks.first().copied())) {
             let block = cr.rw.body[op].parent.expect("tensor.pad is in a block");
             cr.rw.move_before(def, block, Some(op));
         }
@@ -45,9 +45,9 @@ impl TensorToLinalg {
 impl TensorToLinalg {
     fn constant_padding(cr: &Cr<'_, '_, '_>, op: OpId) -> Option<ValueId> {
         let b = &*cr.rw.body;
-        let block = *b[*b[op].regions.first()?].blocks.first()?;
+        let block = *b[*b[op].regions().first()?].blocks.first()?;
         let y = b.last_op(block)?;
-        let v = *b[y].operands.first()?;
+        let v = *b[y].operands().first()?;
         match b.def_op(v) {
             Some(d) if b[d].parent == Some(block) => b.has(d, Trait::ConstantLike).then_some(v),
             _ if b[block].args.contains(&v) => None,
@@ -62,7 +62,8 @@ impl TensorToLinalg {
             _ => return Vec::new(),
         };
         let start: usize = sizes.iter().take(segment).sum();
-        let mut dynamic = b[op].operands[start..].iter();
+        let dynamic_operands = b[op].operands();
+        let mut dynamic = dynamic_operands[start..].iter();
         values.iter().filter_map(|v| v.parse::<i64>().ok()).map(|v| match v {
             Dim::DYNAMIC => {
                 let d = *dynamic.next().expect("a value per dynamic entry");

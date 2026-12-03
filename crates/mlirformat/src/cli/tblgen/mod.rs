@@ -1,3 +1,4 @@
+mod interfaces;
 mod records;
 mod td;
 
@@ -19,6 +20,9 @@ pub struct Args {
     dump_json: bool,
     #[arg(long)]
     dialect: Option<String>,
+    /// Writes a trait for each op interface of the `.td` files, `<out>/<file>.gen.rs` each
+    #[arg(long)]
+    interfaces: bool,
     #[arg(long = "params", value_name = "NS=PATH")]
     params: Vec<String>,
 }
@@ -35,6 +39,9 @@ impl Args {
             let [td] = self.td.as_slice() else { return Err("--dump-json takes exactly one `.td` file".into()) };
             print!("{}", td::dump_json(core::slice::from_ref(td), &self.includes).map_err(|e| e.to_string())?);
             return Ok(());
+        }
+        if self.interfaces {
+            return interfaces::run(&self.td, &self.includes, &self.out).map(|lines| lines.iter().for_each(|l| println!("{l}")));
         }
         if self.dialect.is_some() {
             return self.one(&self.td).map(|lines| lines.iter().for_each(|l| println!("{l}")));

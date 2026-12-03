@@ -100,11 +100,11 @@ impl OneShotBufferize {
 }
 
 impl Run for OneShotBufferize {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, x: &crate::Exec<'_>) -> Result<(), Error> {
         let o = self.options()?;
         if o.function_boundaries {
-            return one_shot_module_bufferize(body, &o, op);
+            return one_shot_module_bufferize(body, &o, op, x);
         }
-        one_shot_bufferize(body, &o, op)
+        one_shot_bufferize(body, &o, op, x)
     }
 }

@@ -511,7 +511,7 @@ impl<'o, 'a, 's> Emitter<'o, 'a, 's> {
     }
 
     fn global(&mut self, name: &str, ty: Type<'a>, storage: Storage, attrs: Vec<(&'static str, Attribute<'a>)>) -> Result<(), Error> {
-        let mut data = OpData::build(<GlslGlobal as Op>::NAME).with("sym_name", Attribute::str(name)).with("ty", Attribute::Type(ty)).with("storage", Self::enum_attr(storage as i64));
+        let mut data = OpData::build(GlslGlobal::spec().name).with("sym_name", Attribute::str(name)).with("ty", Attribute::Type(ty)).with("storage", Self::enum_attr(storage as i64));
         for (k, v) in attrs {
             data = data.with(k, v);
         }
@@ -721,7 +721,7 @@ impl<'o, 'a, 's> Emitter<'o, 'a, 's> {
         if name == GlslReader::MAIN {
             for (g, init, ty) in self.inits.clone() {
                 let v = self.rvalue_of(&init, &ty)?;
-                self.create(OpData::build(<GlslStore as Op>::NAME).operands(&[v]).with("var", Attribute::SymbolRef(vec![String::from(g).into()])), None);
+                self.create(OpData::build(GlslStore::spec().name).operands(&[v]).with("var", Attribute::SymbolRef(vec![String::from(g).into()])), None);
             }
         }
         self.stmts(body)?;
@@ -830,7 +830,7 @@ impl<'o, 'a, 's> Emitter<'o, 'a, 's> {
                 if self.stage != GlslStage::Fragment {
                     return Self::err("discard outside a fragment shader");
                 }
-                self.create(OpData::build(<GlslDiscard as Op>::NAME), None);
+                self.create(OpData::build(GlslDiscard::spec().name), None);
                 Ok(())
             }
             Stmt::Return(v, line) => {
@@ -1032,7 +1032,7 @@ impl<'o, 'a, 's> Emitter<'o, 'a, 's> {
                 self.op("spirv.Load", &[ptr], ty)
             }
             Place::Global(g, ix, _) => {
-                let data = OpData::build(<GlslLoad as Op>::NAME).operands(ix).with("var", Attribute::SymbolRef(vec![g.clone().into()]));
+                let data = OpData::build(GlslLoad::spec().name).operands(ix).with("var", Attribute::SymbolRef(vec![g.clone().into()]));
                 self.create(data, Some(ty)).unwrap_or_else(|| unreachable!())
             }
         })
@@ -1057,7 +1057,7 @@ impl<'o, 'a, 's> Emitter<'o, 'a, 's> {
             Place::Global(g, ix, _) => {
                 let mut ops = vec![v];
                 ops.extend_from_slice(ix);
-                self.create(OpData::build(<GlslStore as Op>::NAME).operands(&ops).with("var", Attribute::SymbolRef(vec![g.clone().into()])), None);
+                self.create(OpData::build(GlslStore::spec().name).operands(&ops).with("var", Attribute::SymbolRef(vec![g.clone().into()])), None);
             }
         }
         Ok(())
@@ -1106,7 +1106,7 @@ impl<'o, 'a, 's> Emitter<'o, 'a, 's> {
             return Ok(v);
         }
         let ty = Ty::Vec(s, n).mlir(false)?;
-        Ok(self.create(OpData::build(<GlslConstruct as Op>::NAME).operands(&[v]), Some(ty)).unwrap_or_else(|| unreachable!()))
+        Ok(self.create(OpData::build(GlslConstruct::spec().name).operands(&[v]), Some(ty)).unwrap_or_else(|| unreachable!()))
     }
 
     fn expr(&mut self, e: &Expr<'s>) -> Result<(ValueId, Ty), Error> {
@@ -1275,7 +1275,7 @@ impl<'o, 'a, 's> Emitter<'o, 'a, 's> {
     }
 
     fn builtin_call(&mut self, f: Builtin, args: &[ValueId], ty: Type<'a>) -> ValueId {
-        self.create(OpData::build(<GlslCall as Op>::NAME).operands(args).with("func", Self::enum_attr(f as i64)), Some(ty)).unwrap_or_else(|| unreachable!())
+        self.create(OpData::build(GlslCall::spec().name).operands(args).with("func", Self::enum_attr(f as i64)), Some(ty)).unwrap_or_else(|| unreachable!())
     }
 
     fn arith(&mut self, op: BinOp, a: (ValueId, Ty), b: (ValueId, Ty)) -> Result<(ValueId, Ty), Error> {
@@ -1497,14 +1497,14 @@ impl<'o, 'a, 's> Emitter<'o, 'a, 's> {
 
     fn matrix(&mut self, cols: &[ValueId], c: u32, r: u32) -> Result<ValueId, Error> {
         let mty = Ty::Mat(c, r).mlir(false)?;
-        Ok(self.create(OpData::build(<GlslConstruct as Op>::NAME).operands(cols), Some(mty)).unwrap_or_else(|| unreachable!()))
+        Ok(self.create(OpData::build(GlslConstruct::spec().name).operands(cols), Some(mty)).unwrap_or_else(|| unreachable!()))
     }
 
     fn vector_of(&mut self, lanes: &[ValueId], s: Scalar) -> Result<ValueId, Error> {
         let ty = Ty::of(s, u32::try_from(lanes.len()).unwrap_or(u32::MAX)).mlir(false)?;
         Ok(match lanes {
             [one] => *one,
-            _ => self.create(OpData::build(<GlslConstruct as Op>::NAME).operands(lanes), Some(ty)).unwrap_or_else(|| unreachable!()),
+            _ => self.create(OpData::build(GlslConstruct::spec().name).operands(lanes), Some(ty)).unwrap_or_else(|| unreachable!()),
         })
     }
 
@@ -1561,7 +1561,7 @@ impl<'o, 'a, 's> Emitter<'o, 'a, 's> {
             return Ok(flat[0]);
         }
         let ty = Ty::Vec(s, n).mlir(false)?;
-        Ok(self.create(OpData::build(<GlslConstruct as Op>::NAME).operands(&flat), Some(ty)).unwrap_or_else(|| unreachable!()))
+        Ok(self.create(OpData::build(GlslConstruct::spec().name).operands(&flat), Some(ty)).unwrap_or_else(|| unreachable!()))
     }
 
     fn construct(&mut self, ty: &Ty, args: &[Expr<'s>]) -> Result<(ValueId, Ty), Error> {
@@ -1871,7 +1871,7 @@ impl<'o, 'a, 's> Emitter<'o, 'a, 's> {
                 ops.extend(*dref);
                 ops.extend(lod_args.iter().map(|r| r.0));
                 ops.extend(off.map(|o| o.0));
-                let mut data = OpData::build(<GlslTexture as Op>::NAME).operands(&ops).with("lod", Self::enum_attr(lod as i64));
+                let mut data = OpData::build(GlslTexture::spec().name).operands(&ops).with("lod", Self::enum_attr(lod as i64));
                 if dref.is_some() {
                     data = data.with("dref", Attribute::Unit);
                 }
@@ -1888,7 +1888,7 @@ impl<'o, 'a, 's> Emitter<'o, 'a, 's> {
                 let ty = t.mlir(false)?;
                 let mut ops = vec![*sm, *p, *l];
                 ops.extend(rest.iter().map(|r| r.0));
-                let mut data = OpData::build(<GlslTexelFetch as Op>::NAME).operands(&ops);
+                let mut data = OpData::build(GlslTexelFetch::spec().name).operands(&ops);
                 if offset {
                     data = data.with("offset", Attribute::Unit);
                 }
@@ -1897,11 +1897,11 @@ impl<'o, 'a, 's> Emitter<'o, 'a, 's> {
             (Func::Size, [(sm, Ty::Sampler(_, dim, _)), (l, Ty::Scalar(Scalar::Int))]) => {
                 let t = Ty::Vec(Scalar::Int, dim.size_lanes());
                 let ty = t.mlir(false)?;
-                (self.create(OpData::build(<GlslTextureSize as Op>::NAME).operands(&[*sm, *l]), Some(ty)).unwrap_or_else(|| unreachable!()), t)
+                (self.create(OpData::build(GlslTextureSize::spec().name).operands(&[*sm, *l]), Some(ty)).unwrap_or_else(|| unreachable!()), t)
             }
             (Func::Derivative(d), [(v, t)]) if float => {
                 let ty = t.mlir(false)?;
-                (self.create(OpData::build(<GlslDeriv as Op>::NAME).operands(&[*v]).with("kind", Self::enum_attr(d as i64)), Some(ty)).unwrap_or_else(|| unreachable!()), t.clone())
+                (self.create(OpData::build(GlslDeriv::spec().name).operands(&[*v]).with("kind", Self::enum_attr(d as i64)), Some(ty)).unwrap_or_else(|| unreachable!()), t.clone())
             }
             (Func::BitsToFloat, [(v, t)]) if matches!(s, Some(Scalar::Int | Scalar::Uint)) => {
                 let out = Ty::of(Scalar::Float, t.lanes());

@@ -22,13 +22,13 @@ struct AliasAnalysis {
 
 impl AliasAnalysis {
     fn int(body: &Body<'_>, op: OpId, name: &str) -> Option<i64> {
-        body[op].get(name).and_then(|a| Const::try_from(a).ok()?.as_int()).map(|i| i.signed() as i64)
+        body[op].get(name).and_then(|a| Const::try_from(&a).ok()?.as_int()).map(|i| i.signed() as i64)
     }
 
     fn collect(body: &Body<'_>, module: OpId) -> BTreeMap<Descriptor, Vec<OpId>> {
         let mut out: BTreeMap<Descriptor, Vec<OpId>> = BTreeMap::new();
         body.walk(module, &mut |o| {
-            if body[o].name == "spirv.GlobalVariable"
+            if body[o].name() == "spirv.GlobalVariable"
                 && body[o].get("aliased").is_some()
                 && let (Some(set), Some(binding)) = (Self::int(body, o, "descriptor_set"), Self::int(body, o, "binding"))
             {
@@ -92,11 +92,11 @@ impl AliasAnalysis {
         let mut a = Self::default();
         for (d, vars) in Self::collect(body, module) {
             let Some(types) = vars.iter().map(|v| match body[*v].get("type") {
-                Some(Attribute::Type(t)) => Self::runtime_array_elem(t).filter(|e| Self::is_scalar(e) || Self::is_vector(e)),
+                Some(Attribute::Type(t)) => Self::runtime_array_elem(&t).filter(|e| Self::is_scalar(e) || Self::is_vector(e)),
                 _ => None,
             }).collect::<Option<Vec<_>>>() else { continue };
             let Some(index) = Self::deduce(&types) else { continue };
-            let name = |v: OpId| body[v].get("sym_name").and_then(symbol_text).unwrap_or_default();
+            let name = |v: OpId| body[v].get("sym_name").as_ref().and_then(symbol_text).unwrap_or_default();
             a.canonical.insert(d, name(vars[index]));
             for (v, t) in vars.iter().zip(types) {
                 a.descriptor.insert(name(*v), d);
@@ -111,18 +111,18 @@ impl AliasAnalysis {
     }
 
     fn var_of(body: &Body<'_>, addr: OpId) -> Option<String> {
-        body[addr].get("variable").and_then(symbol_text)
+        body[addr].get("variable").as_ref().and_then(symbol_text)
     }
 
     fn should_unify(&self, body: &Body<'_>, op: Option<OpId>) -> bool {
         let Some(op) = op else { return false };
-        match &*body[op].name {
+        match &*body[op].name() {
             "spirv.GlobalVariable" => {
-                let name = body[op].get("sym_name").and_then(symbol_text).unwrap_or_default();
+                let name = body[op].get("sym_name").as_ref().and_then(symbol_text).unwrap_or_default();
                 self.canonical_of(&name).is_some_and(|c| c != name)
             }
             "spirv.mlir.addressof" => Self::var_of(body, op).is_some_and(|v| self.canonical_of(&v).is_some_and(|c| c != v)),
-            "spirv.AccessChain" | "spirv.Load" | "spirv.Store" => self.should_unify(body, body.def_op(body[op].operands[0])),
+            "spirv.AccessChain" | "spirv.Load" | "spirv.Store" => self.should_unify(body, body.def_op(body[op].operands()[0])),
             _ => false,
         }
     }
@@ -156,12 +156,12 @@ impl Unify<'_> {
         let Some(dst) = self.an.canonical_of(&var) else { return false };
         let b = &cr.rw.body;
         let mut module = b.parent_op(op);
-        while let Some(o) = module.filter(|o| b[*o].name != "spirv.module") {
+        while let Some(o) = module.filter(|o| b[*o].name() != "spirv.module") {
             module = b.parent_op(o);
         }
         let Some(m) = module else { return false };
-        let global = b.ops(b.top_block(m)).find(|g| b[*g].get("sym_name").and_then(symbol_text).as_deref() == Some(dst));
-        let Some(Attribute::Type(ty)) = global.and_then(|g| b[g].get("type").cloned()) else { return false };
+        let global = b.ops(b.top_block(m)).find(|g| b[*g].get("sym_name").as_ref().and_then(symbol_text).as_deref() == Some(dst));
+        let Some(Attribute::Type(ty)) = global.and_then(|g| b[g].get("type")) else { return false };
         cr.replace_new(op, OpData::build("spirv.mlir.addressof").with("variable", Attribute::SymbolRef(alloc::vec![String::from(dst).into()])), &[ty]);
         true
     }
@@ -169,12 +169,12 @@ impl Unify<'_> {
     fn access_chain(&self, cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let b = &cr.rw.body;
-        let Some(addr) = b.def_op(b[op].operands[0]).filter(|d| b[*d].name == "spirv.mlir.addressof") else { return false };
+        let Some(addr) = b.def_op(b[op].operands()[0]).filter(|d| b[*d].name() == "spirv.mlir.addressof") else { return false };
         let Some(src) = AliasAnalysis::var_of(b, addr) else { return false };
         let Some(dst) = self.an.canonical_of(&src) else { return false };
         let (Some(st), Some(dt)) = (self.an.elem.get(&src).cloned(), self.an.elem.get(dst).cloned()) else { return false };
         let base = ops[0];
-        let mut indices = b[op].operands[1..].to_vec();
+        let mut indices = b[op].operands()[1..].to_vec();
         let same_width = AliasAnalysis::is_scalar(&st) && AliasAnalysis::is_scalar(&dt) && st.bit_width() == dt.bit_width();
         if st != dt && !same_width {
             let (Some(sb), Some(db)) = (AliasAnalysis::bytes(&st), AliasAnalysis::bytes(&dt)) else { return false };
@@ -208,7 +208,7 @@ impl Unify<'_> {
             Ok(SpirvType::Ptr { pointee, .. }) => Some((*pointee).owned()),
             _ => None,
         };
-        let (Some(st), Some(dt)) = (pointee(&cr.rw.body[cr.rw.body[op].operands[0]].ty), pointee(&cr.rw.body[ops[0]].ty)) else { return false };
+        let (Some(st), Some(dt)) = (pointee(&cr.rw.body[cr.rw.body[op].operands()[0]].ty), pointee(&cr.rw.body[ops[0]].ty)) else { return false };
         let first = cr.build(OpData::build("spirv.Load").operands(&[ops[0]]), dt.clone());
         if st == dt {
             cr.replace_values(op, &[first]);
@@ -229,10 +229,10 @@ impl Unify<'_> {
         if ratio > 4 {
             return false;
         }
-        let Some(ac) = cr.rw.body.def_op(ops[0]).filter(|d| cr.rw.body[*d].name == "spirv.AccessChain") else { return false };
+        let Some(ac) = cr.rw.body.def_op(ops[0]).filter(|d| cr.rw.body[*d].name() == "spirv.AccessChain") else { return false };
         let one = cr.spirv_const(Type::int(32), Attribute::i32(1));
-        let base = cr.rw.body[ac].operands[0];
-        let mut indices = cr.rw.body[ac].operands[1..].to_vec();
+        let base = cr.rw.body[ac].operands()[0];
+        let mut indices = cr.rw.body[ac].operands()[1..].to_vec();
         let mut parts = alloc::vec![first];
         for _ in 1..ratio {
             let last = *indices.last().expect("an index");
@@ -267,7 +267,7 @@ impl Unify<'_> {
             Ok(SpirvType::Ptr { pointee, .. }) => Some((*pointee).owned()),
             _ => None,
         };
-        let (Some(st), Some(dt)) = (pointee(&cr.rw.body[cr.rw.body[op].operands[0]].ty), pointee(&cr.rw.body[ops[0]].ty)) else { return false };
+        let (Some(st), Some(dt)) = (pointee(&cr.rw.body[cr.rw.body[op].operands()[0]].ty), pointee(&cr.rw.body[ops[0]].ty)) else { return false };
         if !AliasAnalysis::is_scalar(&st) || !AliasAnalysis::is_scalar(&dt) || st.bit_width() != dt.bit_width() {
             return false;
         }

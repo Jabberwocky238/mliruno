@@ -77,16 +77,16 @@ impl Body<'_> {
     fn cse_key(&self, op: OpId) -> u64 {
         let d = &self[op];
         let mut h = Mix(0);
-        h.bytes(d.name.as_bytes());
-        if d.operands.len() > 1 && self.has(op, Trait::IsCommutative) {
-            let mut operands: Vec<u64> = d.operands.iter().map(|v| v.raw()).collect();
+        h.bytes(d.name().as_bytes());
+        if d.operands().len() > 1 && self.has(op, Trait::IsCommutative) {
+            let mut operands: Vec<u64> = d.operands().iter().map(|v| v.raw()).collect();
             operands.sort_unstable();
             operands.into_iter().for_each(|w| h.word(w));
         } else {
-            d.operands.iter().for_each(|v| h.word(v.raw()));
+            d.operands().iter().for_each(|v| h.word(v.raw()));
         }
-        h.word((d.results.len() as u64) << 32 | d.regions.len() as u64);
-        for a in d.properties.iter().chain(d.attributes.iter()) {
+        h.word((d.results.len() as u64) << 32 | d.regions().len() as u64);
+        for a in d.properties().iter().chain(d.attributes().iter()) {
             match &a.value {
                 Some(mlirformat::Attribute::Int { lit, .. } | mlirformat::Attribute::Float { lit, .. } | mlirformat::Attribute::Str { lit, .. }) => h.bytes(lit.as_bytes()),
                 Some(mlirformat::Attribute::Bool(b)) => h.word(u64::from(*b)),
@@ -132,8 +132,9 @@ impl Driver {
                 self.erase.push(op);
             }
         }
-        if body[existing].loc.as_deref() == Some("unknown") && body[op].loc.as_deref().is_some_and(|l| l != "unknown") {
-            body[existing].loc = body[op].loc.clone();
+        if body[existing].loc().as_deref() == Some("unknown") && body[op].loc().as_deref().is_some_and(|l| l != "unknown") {
+            let l = body[op].loc();
+            body[existing].set_loc(l);
         }
     }
 
@@ -145,7 +146,7 @@ impl Driver {
             self.erase.push(op);
             return true;
         }
-        if !body[op].regions.iter().all(|r| body[*r].blocks.len() <= 1) {
+        if !body[op].regions().iter().all(|r| body[*r].blocks.len() <= 1) {
             return false;
         }
         if !body.is_memory_effect_free(op) {
@@ -174,7 +175,7 @@ impl Driver {
 
     fn block(&mut self, body: &mut Body<'_>, known: &mut Known, block: BlockId, ssa: bool) {
         for op in body.block_ops(block) {
-            let regions = body[op].regions.clone();
+            let regions = body[op].regions();
             if !regions.is_empty() {
                 if body.might_have(op, Trait::IsIsolatedFromAbove) {
                     let mut nested = Known::default();
@@ -217,7 +218,7 @@ impl Body<'_> {
     pub fn cse(&mut self, op: OpId) -> bool {
         let mut d = Driver::default();
         let mut known = Known::default();
-        for r in self[op].regions.clone() {
+        for r in self[op].regions() {
             d.region(self, &mut known, r);
         }
         let changed = !d.erase.is_empty();
@@ -260,14 +261,14 @@ impl Body<'_> {
             return true;
         }
         let (a, b) = (&self[l], &self[r]);
-        if a.attributes != b.attributes || a.name != b.name || a.regions.len() != b.regions.len() || a.successors.len() != b.successors.len() || a.operands.len() != b.operands.len() || a.results.len() != b.results.len() || a.properties != b.properties {
+        if a.attributes() != b.attributes() || a.name() != b.name() || a.regions().len() != b.regions().len() || a.successors().len() != b.successors().len() || a.operands().len() != b.operands().len() || a.results.len() != b.results.len() || a.properties() != b.properties() {
             return false;
         }
         if self.has(l, Trait::IsCommutative) {
-            if !eq.check_commutative(&a.operands, &b.operands) {
+            if !eq.check_commutative(&a.operands(), &b.operands()) {
                 return false;
             }
-        } else if !a.operands.iter().zip(&b.operands).all(|(x, y)| x == y || (self[*x].ty == self[*y].ty && eq.check(*x, *y))) {
+        } else if !a.operands().iter().zip(&b.operands()).all(|(x, y)| x == y || (self[*x].ty == self[*y].ty && eq.check(*x, *y))) {
             return false;
         }
         for (x, y) in a.results.iter().zip(&b.results) {
@@ -276,7 +277,7 @@ impl Body<'_> {
             }
             eq.values.insert(*x, *y);
         }
-        a.regions.iter().zip(&b.regions).all(|(x, y)| self.regions_equivalent(*x, *y, eq))
+        a.regions().iter().zip(&b.regions()).all(|(x, y)| self.regions_equivalent(*x, *y, eq))
     }
 
     fn regions_equivalent(&self, l: RegionId, r: RegionId, eq: &mut Equivalence) -> bool {
@@ -304,7 +305,7 @@ impl Body<'_> {
                 if !self.equivalent_in(*o, *p, eq) {
                     return false;
                 }
-                for (s, t) in self[*o].successors.iter().zip(&self[*p].successors) {
+                for (s, t) in self[*o].successors().iter().zip(&self[*p].successors()) {
                     if *blocks.entry(*s).or_insert(*t) != *t {
                         return false;
                     }

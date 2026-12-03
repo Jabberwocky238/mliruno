@@ -53,11 +53,11 @@ impl MapOrSet for IntegerSet {
 
 impl<'a> Body<'a> {
     pub fn affine_map(&self, op: OpId, name: &str) -> Option<AffineMap> {
-        AffineMap::try_from(self[op].get(name)?).ok()
+        AffineMap::try_from(&self[op].get(name)?).ok()
     }
 
     pub fn integer_set(&self, op: OpId, name: &str) -> Option<IntegerSet> {
-        IntegerSet::try_from(self[op].get(name)?).ok()
+        IntegerSet::try_from(&self[op].get(name)?).ok()
     }
 
     fn parent_region_of(&self, v: ValueId) -> Option<RegionId> {
@@ -93,11 +93,11 @@ impl<'a> Body<'a> {
     pub fn affine_iv_owner(&self, v: ValueId) -> Option<OpId> {
         let Def::Arg(b, _) = self[v].def else { return None };
         let o = self.block_owner(b)?;
-        matches!(&*self[o].name, "affine.for" | "affine.parallel").then_some(o)
+        matches!(&*self[o].name(), "affine.for" | "affine.parallel").then_some(o)
     }
 
     pub fn affine_for_iv_owner(&self, v: ValueId) -> Option<OpId> {
-        self.affine_iv_owner(v).filter(|o| self[*o].name == "affine.for")
+        self.affine_iv_owner(v).filter(|o| self[*o].name() == "affine.for")
     }
 
     pub fn is_valid_dim(&self, v: ValueId) -> bool {
@@ -122,9 +122,9 @@ impl<'a> Body<'a> {
             return true;
         }
         let Def::Result(op, _) = self[v].def else { return self.affine_iv_owner(v).is_some() };
-        match &*self[op].name {
-            "affine.apply" | "affine.delinearize_index" | "affine.linearize_index" => self[op].operands.iter().all(|o| self.is_valid_dim_in(*o, region)),
-            "memref.dim" | "tensor.dim" => self.is_top_level_value(self[op].operands[0]),
+        match &*self[op].name() {
+            "affine.apply" | "affine.delinearize_index" | "affine.linearize_index" => self[op].operands().iter().all(|o| self.is_valid_dim_in(*o, region)),
+            "memref.dim" | "tensor.dim" => self.is_top_level_value(self[op].operands()[0]),
             _ => false,
         }
     }
@@ -171,31 +171,31 @@ impl<'a> Body<'a> {
         if self.has(d, Trait::ConstantLike) {
             return true;
         }
-        if self.is_pure(d) && self[d].operands.iter().all(|o| self.is_valid_symbol_in(*o, region)) {
+        if self.is_pure(d) && self[d].operands().iter().all(|o| self.is_valid_symbol_in(*o, region)) {
             return true;
         }
-        if matches!(&*self[d].name, "memref.dim" | "tensor.dim") {
+        if matches!(&*self[d].name(), "memref.dim" | "tensor.dim") {
             return self.dim_op_valid_symbol(d, region);
         }
         false
     }
 
     fn dim_op_valid_symbol(&self, d: OpId, region: Option<RegionId>) -> bool {
-        let shaped = self[d].operands[0];
+        let shaped = self[d].operands()[0];
         if self.is_top_level_value(shaped) {
             return true;
         }
         let Def::Result(mut op, _) = self[shaped].def else { return false };
-        let Some(index) = self.const_index(self[d].operands[1]) else { return false };
-        while self[op].name == "memref.cast" {
-            let s = self[op].operands[0];
+        let Some(index) = self.const_index(self[d].operands()[1]) else { return false };
+        while self[op].name() == "memref.cast" {
+            let s = self[op].operands()[0];
             if self[s].ty.shape().is_none() {
                 return false;
             }
             let Def::Result(o, _) = self[s].def else { return false };
             op = o;
         }
-        if !matches!(&*self[op].name, "memref.view" | "memref.subview" | "memref.alloc") {
+        if !matches!(&*self[op].name(), "memref.view" | "memref.subview" | "memref.alloc") {
             return false;
         }
         let rt = &self[self[op].results[0]].ty;
@@ -205,13 +205,13 @@ impl<'a> Body<'a> {
             return true;
         }
         let pos = shape[..index as usize].iter().filter(|d| !matches!(d, mlirformat::Dim::Static(_))).count();
-        let sizes = match &*self[op].name {
-            "memref.alloc" => self[op].operands.clone(),
-            "memref.view" => self[op].operands[2..].to_vec().into(),
+        let sizes = match &*self[op].name() {
+            "memref.alloc" => self[op].operands(),
+            "memref.view" => self[op].operands()[2..].to_vec().into(),
             _ => {
                 let segs = self.segments(op, "operandSegmentSizes").unwrap_or_default();
                 let start: usize = segs.iter().take(2).sum();
-                self[op].operands[start..start + segs.get(2).copied().unwrap_or(0)].to_vec().into()
+                self[op].operands()[start..start + segs.get(2).copied().unwrap_or(0)].to_vec().into()
             }
         };
         sizes.get(pos).is_some_and(|s| self.is_valid_symbol_in(*s, region))
@@ -353,7 +353,7 @@ impl<'a> Body<'a> {
             syms[p] = None;
         }
         let Some(mut cm) = self.affine_map(apply, "map") else { return false };
-        let mut cops = self[apply].operands.clone();
+        let mut cops = self[apply].operands();
         self.canonicalize_map_or_set(&mut cm, &mut cops);
         let repl = cm.shifted(dims.len() as u32, syms.len() as u32).results[0].clone();
         let to_replace = if is_dim { AffineExpr::Dim(p as u32) } else { AffineExpr::Sym(p as u32) };
@@ -406,9 +406,9 @@ impl<'a> Body<'a> {
             return false;
         }
         if is_dim {
-            dims.push(Some(self[d].operands[0]));
+            dims.push(Some(self[d].operands()[0]));
         } else {
-            syms.push(Some(self[d].operands[0]));
+            syms.push(Some(self[d].operands()[0]));
         }
         *map = AffineMap { dims: dims.len() as u32, syms: syms.len() as u32, results: map.results.iter().map(|r| r.replace_all(&repl)).collect() };
         for e in &res {
@@ -694,11 +694,11 @@ fn fold_apply<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
     let Some(map) = b.affine_map(op, "map") else { return Fold::Failed };
     let Some(e) = map.results.first() else { return Fold::Failed };
     match e {
-        AffineExpr::Dim(d) => return Folded::Value(b[op].operands[*d as usize]).into(),
-        AffineExpr::Sym(s) => return Folded::Value(b[op].operands[(map.dims + s) as usize]).into(),
+        AffineExpr::Dim(d) => return Folded::Value(b[op].operands()[*d as usize]).into(),
+        AffineExpr::Sym(s) => return Folded::Value(b[op].operands()[(map.dims + s) as usize]).into(),
         _ => {}
     }
-    let consts: Vec<Option<i64>> = b[op].operands.iter().map(|v| b.const_index(*v)).collect();
+    let consts: Vec<Option<i64>> = b[op].operands().iter().map(|v| b.const_index(*v)).collect();
     match map.constant_fold(&consts) {
         Err(()) => Folded::Attr(Attribute::dialect("ub.poison", "")).into(),
         Ok(Some(r)) => Folded::Attr(Attribute::index(r[0])).into(),
@@ -708,7 +708,7 @@ fn fold_apply<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
 
 fn fold_min_max<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
     let Some(map) = b.affine_map(op, "map") else { return Fold::Failed };
-    let consts: Vec<Option<i64>> = b[op].operands.iter().map(|v| b.const_index(*v)).collect();
+    let consts: Vec<Option<i64>> = b[op].operands().iter().map(|v| b.const_index(*v)).collect();
     let mut folded = map.clone();
     let mut results = Some(Vec::new());
     for r in &mut folded.results {
@@ -723,7 +723,7 @@ fn fold_min_max<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
         }
     }
     if folded.syms == 1 && folded.results == [AffineExpr::Sym(0)] {
-        return Folded::Value(b[op].operands[0]).into();
+        return Folded::Value(b[op].operands()[0]).into();
     }
     let Some(results) = results.filter(|r| !r.is_empty()) else {
         if folded == map {
@@ -732,14 +732,14 @@ fn fold_min_max<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
         b[op].set("map", Attribute::from(&folded));
         return Fold::InPlace;
     };
-    let v = if b[op].name == "affine.min" { results.iter().min() } else { results.iter().max() };
+    let v = if b[op].name() == "affine.min" { results.iter().min() } else { results.iter().max() };
     Folded::Attr(Attribute::index(*v.expect("non-empty"))).into()
 }
 
 impl<'a> Body<'a> {
     fn for_operands(&self, f: OpId) -> (crate::Ids<ValueId>, crate::Ids<ValueId>, crate::Ids<ValueId>) {
         let s = self.segments(f, "operandSegmentSizes").unwrap_or_default();
-        let o = &self[f].operands;
+        let o = &self[f].operands();
         (o[..s[0]].to_vec().into(), o[s[0]..s[0] + s[1]].to_vec().into(), o[s[0] + s[1]..].to_vec().into())
     }
 
@@ -834,7 +834,7 @@ fn fold_for<'a>(b: &mut Body<'a>, f: OpId) -> Fold<'a> {
 }
 
 fn empty_loop_folder(b: &Body<'_>, f: OpId) -> Option<Vec<ValueId>> {
-    let body = b[b[f].regions[0]].blocks[0];
+    let body = b[b[f].regions()[0]].blocks[0];
     if b.len_ops(body) != 1 || b[f].results.is_empty() {
         return None;
     }
@@ -848,7 +848,7 @@ fn empty_loop_folder(b: &Body<'_>, f: OpId) -> Option<Vec<ValueId>> {
     let iv = b[body].args[0];
     let (mut outside, mut unordered) = (false, false);
     let mut repl = Vec::new();
-    for (i, v) in b[y].operands.iter().enumerate() {
+    for (i, v) in b[y].operands().iter().enumerate() {
         if *v == iv {
             return None;
         }
@@ -878,7 +878,7 @@ fn fold_load<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
     if b.fold_memref_cast(op, None) {
         return Fold::InPlace;
     }
-    let Some(c) = b.constant_global(b[op].operands[0]) else { return Fold::Failed };
+    let Some(c) = b.constant_global(b[op].operands()[0]) else { return Fold::Failed };
     let elem = c.ty.element_type().clone();
     if c.is_splat() {
         return Folded::Attr(mlirformat::Const::scalar(c.values[0], elem).into()).into();
@@ -893,7 +893,7 @@ fn fold_load<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
 fn fold_parallel<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
     let (Some(lbm), Some(ubm)) = (b.affine_map(op, "lowerBoundsMap"), b.affine_map(op, "upperBoundsMap")) else { return Fold::Failed };
     let n = (lbm.dims + lbm.syms) as usize;
-    let all = b[op].operands.clone();
+    let all = b[op].operands();
     let (lbo, ubo) = all.split_at(n.min(all.len()));
     let mut changed = false;
     let mut bounds = Vec::new();
@@ -917,7 +917,7 @@ fn fold_parallel<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
 
 fn fold_if<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
     let Some(old) = b.integer_set(op, "condition") else { return Fold::Failed };
-    let old_ops = b[op].operands.clone();
+    let old_ops = b[op].operands();
     let mut set = old.clone();
     let mut ops = old_ops.clone();
     if ops.iter().any(|v| b.def_named(*v, "affine.apply").is_some()) {
@@ -961,9 +961,9 @@ fn replace_min_max(rw: &mut crate::Rewriter<'_, '_>, op: OpId, name: &str, map: 
 
 fn merge_min_max(rw: &mut crate::Rewriter<'_, '_>, op: OpId) -> bool {
     let b = &*rw.body;
-    let name = b[op].name.clone();
+    let name = alloc::string::String::from(b[op].name());
     let Some(old) = b.affine_map(op, "map") else { return false };
-    let ops = &b[op].operands;
+    let ops = &b[op].operands();
     let (dims, syms) = (&ops[..old.dims as usize], &ops[old.dims as usize..]);
     let (mut nd, mut ns) = (dims.to_vec(), syms.to_vec());
     let mut exprs = Vec::new();
@@ -986,7 +986,7 @@ fn merge_min_max(rw: &mut crate::Rewriter<'_, '_>, op: OpId) -> bool {
     let (mut used_d, mut used_s) = (old.dims, old.syms);
     for p in producers {
         let Some(pm) = b.affine_map(p, "map") else { return false };
-        let pops = &b[p].operands;
+        let pops = &b[p].operands();
         nd.extend(&pops[..pm.dims as usize]);
         ns.extend(&pops[pm.dims as usize..]);
         let dr: Vec<AffineExpr> = (0..pm.dims).map(|d| AffineExpr::Dim(d + used_d)).collect();
@@ -1009,16 +1009,16 @@ enum Ofr {
 
 impl<'a> Body<'a> {
     fn dynamic_basis(&self, op: OpId) -> Vec<ValueId> {
-        if self[op].name == "affine.delinearize_index" {
-            return self[op].operands[1..].to_vec();
+        if self[op].name() == "affine.delinearize_index" {
+            return self[op].operands()[1..].to_vec();
         }
         let segs = self.segments(op, "operandSegmentSizes").unwrap_or_default();
-        self[op].operands[segs[0]..].to_vec()
+        self[op].operands()[segs[0]..].to_vec()
     }
 
     fn multi_index(&self, op: OpId) -> Vec<ValueId> {
         let segs = self.segments(op, "operandSegmentSizes").unwrap_or_default();
-        self[op].operands[..segs[0]].to_vec()
+        self[op].operands()[..segs[0]].to_vec()
     }
 
     fn mixed_basis(&self, op: OpId) -> Vec<Ofr> {
@@ -1031,7 +1031,7 @@ impl<'a> Body<'a> {
     }
 
     fn has_outer_bound(&self, op: OpId) -> bool {
-        let n = if self[op].name == "affine.delinearize_index" { self[op].results.len() } else { self.multi_index(op).len() };
+        let n = if self[op].name() == "affine.delinearize_index" { self[op].results.len() } else { self.multi_index(op).len() };
         n == self.dense_i64(op, "static_basis").len()
     }
 
@@ -1059,8 +1059,8 @@ impl<'a> Body<'a> {
         let mixed = self.mixed_basis(op);
         let statics: Vec<i64> = mixed.iter().map(|o| self.ofr_const(*o).unwrap_or(i64::MIN)).collect();
         let keep: Vec<ValueId> = dynamic.iter().filter(|v| self.const_index(**v).is_none()).copied().collect();
-        let delin = self[op].name == "affine.delinearize_index";
-        let mut operands = if delin { vec![self[op].operands[0]] } else { self.multi_index(op) };
+        let delin = self[op].name() == "affine.delinearize_index";
+        let mut operands = if delin { vec![self[op].operands()[0]] } else { self.multi_index(op) };
         let n = operands.len();
         operands.extend(&keep);
         self.set_operands(op, operands);
@@ -1077,9 +1077,9 @@ fn fold_delinearize<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
         return Fold::InPlace;
     }
     if b[op].results.len() == 1 {
-        return Folded::Value(b[op].operands[0]).into();
+        return Folded::Value(b[op].operands()[0]).into();
     }
-    let Some(mut high) = b.const_index(b[op].operands[0]) else { return Fold::Failed };
+    let Some(mut high) = b.const_index(b[op].operands()[0]) else { return Fold::Failed };
     if !b.dynamic_basis(op).is_empty() {
         return Fold::Failed;
     }
@@ -1087,7 +1087,7 @@ fn fold_delinearize<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
     if b.has_outer_bound(op) {
         basis.remove(0);
     }
-    let ty = b[b[op].operands[0]].ty.clone();
+    let ty = b[b[op].operands()[0]].ty.clone();
     let attr = |v: i64| Attribute::Int { lit: format!("{v}").into(), ty: Some(ty.clone()) };
     let mut out = Vec::new();
     for m in basis.iter().rev() {
@@ -1186,7 +1186,7 @@ impl<'a> crate::Rewriter<'_, 'a> {
             Type::Index => Attribute::index(0),
             t => mlirformat::Const::splat(mlirformat::Scalar::Int(mlirformat::ApInt::zero(64)), t.clone()).into(),
         };
-        let o = self.emit(&arith::Constant::new(value, ty.clone()));
+        let o = self.emit(arith::Constant::new(value, ty.clone()));
         self.body[o].results[0]
     }
 
@@ -1220,7 +1220,7 @@ impl<'a> crate::Rewriter<'_, 'a> {
 }
 
 fn map_operands(b: &Body<'_>, op: OpId) -> Option<(&'static str, usize)> {
-    Some(match &*b[op].name {
+    Some(match &*b[op].name() {
         "affine.apply" | "affine.min" | "affine.max" => ("map", 0),
         "affine.load" | "affine.vector_load" | "affine.prefetch" => ("map", 1),
         "affine.store" | "affine.vector_store" => ("map", 2),
@@ -1232,7 +1232,7 @@ fn simplify_affine_op(rw: &mut crate::Rewriter<'_, '_>, op: OpId) -> bool {
     let b = &*rw.body;
     let Some((attr, start)) = map_operands(b, op) else { return false };
     let Some(old) = b.affine_map(op, attr) else { return false };
-    let old_ops = b[op].operands[start..].to_vec();
+    let old_ops = b[op].operands()[start..].to_vec();
     let mut map = old.clone();
     let mut ops: crate::Ids<ValueId> = old_ops[..].into();
     b.compose_map(&mut map, &mut ops);
@@ -1241,11 +1241,11 @@ fn simplify_affine_op(rw: &mut crate::Rewriter<'_, '_>, op: OpId) -> bool {
     if map == old && ops[..] == old_ops[..] {
         return false;
     }
-    let mut operands = b[op].operands[..start].to_vec();
+    let mut operands = b[op].operands()[..start].to_vec();
     operands.extend(ops);
     let types = b.types(&b[op].results.clone());
-    let mut data = OpData::build(&b[op].name.clone()).operands(&operands).attrs(b[op].attributes.clone());
-    data.properties = b[op].properties.clone();
+    let mut data = OpData::build(&alloc::string::String::from(b[op].name())).operands(&operands).attrs(b[op].attributes().clone());
+    data.properties = b[op].properties().clone();
     data.set(attr, Attribute::from(&map));
     rw.replace_with(op, data, &types);
     true
@@ -1258,7 +1258,7 @@ impl AffineCanon {
     #[rewrite("affine.delinearize_index")]
     fn cancel_delinearize_of_linearize_disjoint_exact_tail(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(lin) = b.def_named(b[op].operands[0], "affine.linearize_index") else { return false };
+        let Some(lin) = b.def_named(b[op].operands()[0], "affine.linearize_index") else { return false };
         if !b.disjoint(lin) {
             return false;
         }
@@ -1286,7 +1286,7 @@ impl AffineCanon {
         let b = &*rw.body;
         let padded = b.padded_basis(op);
         let n = b[op].results.len();
-        let index = b[op].operands[0];
+        let index = b[op].operands()[0];
         let unit: Vec<bool> = padded.iter().map(|o| *o != Ofr::None && b.ofr_const(*o) == Some(1)).collect();
         let new_basis: Vec<Ofr> = padded.iter().zip(&unit).filter(|(_, u)| !**u).map(|(o, _)| *o).collect();
         if new_basis.len() == n {
@@ -1318,7 +1318,7 @@ impl AffineCanon {
     #[rewrite("affine.delinearize_index")]
     fn split_delinearize_spanning_last_linearize_arg(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(lin) = b.def_named(b[op].operands[0], "affine.linearize_index") else { return false };
+        let Some(lin) = b.def_named(b[op].operands()[0], "affine.linearize_index") else { return false };
         if !b.disjoint(lin) {
             return false;
         }
@@ -1373,7 +1373,7 @@ impl AffineCanon {
         let mut i = 0;
         while i < multi.len() {
             let Def::Result(d, r) = b[multi[i]].def else { i += 1; continue };
-            if b[d].name != "affine.delinearize_index" {
+            if b[d].name() != "affine.delinearize_index" {
                 i += 1;
                 continue;
             }
@@ -1419,14 +1419,14 @@ impl AffineCanon {
             let size = rw.product(&merge);
             let b = &*rw.body;
             if m.len == b[m.d].results.len() {
-                new_index.push(b[m.d].operands[0]);
+                new_index.push(b[m.d].operands()[0]);
                 new_basis.push(size);
                 repls.push(Vec::new());
                 continue;
             }
             let mut nb = b.padded_basis(m.d);
             nb.splice(m.delin_start..m.delin_start + m.len, [size]);
-            let index = b[m.d].operands[0];
+            let index = b[m.d].operands()[0];
             let fresh = rw.delinearize(index, &nb, true);
             let combined = fresh[m.delin_start];
             let residual = rw.delinearize(combined, &merge, true);
@@ -1514,7 +1514,7 @@ impl AffineCanon {
     #[rewrite("affine.if")]
     fn simplify_dead_else(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let er = b[op].regions[1];
+        let er = b[op].regions()[1];
         let Some(&blk) = b[er].blocks.first() else { return false };
         if b.len_ops(blk) != 1 || !b[op].results.is_empty() {
             return false;
@@ -1530,20 +1530,20 @@ impl AffineCanon {
         let Some(set) = b.integer_set(op, "condition") else { return false };
         let empty = set.constraints == [(AffineExpr::Const(1), true)];
         let always = set.constraints == [(AffineExpr::Const(0), true)];
-        let has_else = b[b[op].regions[1]].blocks.first().is_some();
+        let has_else = b[b[op].regions()[1]].blocks.first().is_some();
         let block = if empty {
             if b[op].results.is_empty() && !has_else {
                 rw.erase_op(op);
                 return true;
             }
-            b[b[op].regions[1]].blocks[0]
+            b[b[op].regions()[1]].blocks[0]
         } else if always {
-            b[b[op].regions[0]].blocks[0]
+            b[b[op].regions()[0]].blocks[0]
         } else {
             return false;
         };
         let term = b.last_op(block).expect("terminator");
-        let vals = b[term].operands.clone();
+        let vals = b[term].operands();
         rw.inline_block_before(block, b[op].parent.expect("placed"), Some(op), &[]);
         rw.replace_op(op, &vals);
         rw.erase_op(term);
@@ -1602,7 +1602,7 @@ impl AffineCanon {
 fn single_result_min_max(rw: &mut crate::Rewriter<'_, '_>, op: OpId) -> bool {
     let b = &*rw.body;
     let Some(map) = b.affine_map(op, "map").filter(|m| m.results.len() == 1) else { return false };
-    let ops = b[op].operands.clone();
+    let ops = b[op].operands();
     replace_min_max(rw, op, "affine.apply", &map, &ops)
 }
 
@@ -1618,14 +1618,14 @@ fn dedup_min_max(rw: &mut crate::Rewriter<'_, '_>, op: OpId) -> bool {
     if exprs.len() == map.results.len() {
         return false;
     }
-    let (name, ops) = (b[op].name.clone(), b[op].operands.clone());
+    let (name, ops) = (alloc::string::String::from(b[op].name()), b[op].operands());
     replace_min_max(rw, op, &name, &AffineMap { results: exprs, ..map }, &ops)
 }
 
 fn order_min_max(rw: &mut crate::Rewriter<'_, '_>, op: OpId) -> bool {
     let b = &*rw.body;
     let Some(map) = b.affine_map(op, "map").and_then(|m| sort_min_max_terms(&m)) else { return false };
-    let (name, ops) = (b[op].name.clone(), b[op].operands.clone());
+    let (name, ops) = (alloc::string::String::from(b[op].name()), b[op].operands());
     replace_min_max(rw, op, &name, &map, &ops)
 }
 
@@ -1635,7 +1635,7 @@ impl AffineCanon {
     }
 
     pub fn fold<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
-        match &*b[op].name {
+        match &*b[op].name() {
             "affine.apply" => fold_apply(b, op),
             "affine.delinearize_index" => fold_delinearize(b, op),
             "affine.min" | "affine.max" => fold_min_max(b, op),
@@ -1677,14 +1677,14 @@ impl AffineCanon {
 }
 
 impl crate::Rewriter<'_, '_> {
-    pub fn composed_folded_apply(&mut self, map: AffineMap, operands: &[crate::MemrefOfr]) -> crate::MemrefOfr {
+    pub fn composed_folded_apply(&mut self, map: AffineMap, operands: &[mlirformat::interfaces::types::Ofr]) -> mlirformat::interfaces::types::Ofr {
         let mut values = crate::Ids::new();
         let (mut nd, mut ns) = (0, 0);
         let dims: Vec<AffineExpr> = operands[..map.dims as usize]
             .iter()
             .map(|o| match o {
-                crate::MemrefOfr::C(c) => AffineExpr::Const(*c),
-                crate::MemrefOfr::V(v) => {
+                mlirformat::interfaces::types::Ofr::C(c) => AffineExpr::Const(*c),
+                mlirformat::interfaces::types::Ofr::V(v) => {
                     values.push(*v);
                     nd += 1;
                     AffineExpr::Dim(nd - 1)
@@ -1694,8 +1694,8 @@ impl crate::Rewriter<'_, '_> {
         let syms: Vec<AffineExpr> = operands[map.dims as usize..]
             .iter()
             .map(|o| match o {
-                crate::MemrefOfr::C(c) => AffineExpr::Const(*c),
-                crate::MemrefOfr::V(v) => {
+                mlirformat::interfaces::types::Ofr::C(c) => AffineExpr::Const(*c),
+                mlirformat::interfaces::types::Ofr::V(v) => {
                     values.push(*v);
                     ns += 1;
                     AffineExpr::Sym(ns - 1)
@@ -1714,24 +1714,24 @@ impl crate::Rewriter<'_, '_> {
             Fold::Results(r) if !r.is_empty() => {
                 self.body.erase(op);
                 match &r[0] {
-                    Folded::Value(v) => crate::MemrefOfr::V(*v),
-                    Folded::Attr(Attribute::Int { lit, .. }) => crate::MemrefOfr::C(lit.parse().unwrap_or(0)),
+                    Folded::Value(v) => mlirformat::interfaces::types::Ofr::V(*v),
+                    Folded::Attr(Attribute::Int { lit, .. }) => mlirformat::interfaces::types::Ofr::C(lit.parse().unwrap_or(0)),
                     Folded::Attr(_) => unreachable!("affine.apply folds to an index"),
                 }
             }
             _ => {
                 self.notify_inserted(op);
-                crate::MemrefOfr::V(self.body[op].results[0])
+                mlirformat::interfaces::types::Ofr::V(self.body[op].results[0])
             }
         }
     }
 
-    pub fn composed_apply(&mut self, map: AffineMap, operands: &[crate::MemrefOfr]) -> ValueId {
+    pub fn composed_apply(&mut self, map: AffineMap, operands: &[mlirformat::interfaces::types::Ofr]) -> ValueId {
         let mut values = crate::Ids::new();
         let (mut nd, mut ns) = (0, 0);
-        let mut fold = |o: &crate::MemrefOfr, sym: bool| match o {
-            crate::MemrefOfr::C(c) => AffineExpr::Const(*c),
-            crate::MemrefOfr::V(v) => {
+        let mut fold = |o: &mlirformat::interfaces::types::Ofr, sym: bool| match o {
+            mlirformat::interfaces::types::Ofr::C(c) => AffineExpr::Const(*c),
+            mlirformat::interfaces::types::Ofr::V(v) => {
                 values.push(*v);
                 if sym {
                     ns += 1;

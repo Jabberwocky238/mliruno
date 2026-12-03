@@ -32,13 +32,13 @@ impl MpiCanon {
 
     fn fold_to_dlti(rw: &mut Rewriter<'_, '_>, op: OpId, key: &str) -> bool {
         let b = &*rw.body;
-        if b.def_named(b[op].operands[0], "mpi.comm_world").is_none() || b[op].results.len() != 1 {
+        if b.def_named(b[op].operands()[0], "mpi.comm_world").is_none() || b[op].results.len() != 1 {
             return false;
         }
         let Some(v) = Self::dlti(b, op, key) else { return false };
         let i32 = Type::int(32);
         rw.set_before(op);
-        let c = rw.emit(&arith::Constant::new(Attribute::of_int(v.into(), i32.clone()), i32));
+        let c = rw.emit(arith::Constant::new(Attribute::of_int(v.into(), i32.clone()), i32));
         let r = rw.body[c].results[0];
         rw.replace_op(op, &[r]);
         true
@@ -47,12 +47,12 @@ impl MpiCanon {
     fn fold_cast(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         let b = &*rw.body;
         let static_shape = |v: ValueId| b[v].ty.dims().is_some_and(|d| !d.contains(&Dim::DYNAMIC));
-        let buf = b[op].operands[0];
+        let buf = b[op].operands()[0];
         if static_shape(buf) {
             return false;
         }
         let Some(cast) = b.def_named(buf, "memref.cast") else { return false };
-        let src = b[cast].operands[0];
+        let src = b[cast].operands()[0];
         if !static_shape(src) {
             return false;
         }

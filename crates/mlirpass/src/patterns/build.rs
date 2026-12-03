@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use mlirformat::{arith, Attribute, Dim, Type};
 
-use crate::MemrefOfr as Ofr;
+use mlirformat::interfaces::types::Ofr;
 use crate::{ConversionRewriter, OpData, OpId, ValueId};
 use mlirformat::AffineMap;
 
@@ -59,11 +59,11 @@ pub fn i64_elements<'a>(v: &[i64], vector: bool) -> Attribute<'a> {
 
 impl<'a> Cr<'_, 'a, '_> {
     pub fn cidx(&mut self, v: i64) -> ValueId {
-        self.emit(&arith::Constant::new(Attribute::index(v), Type::Index))
+        self.emit(arith::Constant::new(Attribute::index(v), Type::Index))
     }
 
     pub fn constant(&mut self, value: Attribute<'a>, ty: Type<'a>) -> ValueId {
-        self.emit(&arith::Constant::new(value, ty))
+        self.emit(arith::Constant::new(value, ty))
     }
 
     pub fn op1(&mut self, name: &str, ops: &[ValueId], ty: Type<'a>) -> ValueId {

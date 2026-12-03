@@ -6,7 +6,7 @@ use crate::{Body, OpId};
 pub fn gpu_launch_sink_index_computations<'a>(body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
     let mut launches = Vec::new();
     body.walk_post(op, &mut |o| {
-        if body[o].name == "gpu.launch" {
+        if body[o].name() == "gpu.launch" {
             launches.push(o);
         }
     });

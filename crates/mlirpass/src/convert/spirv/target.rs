@@ -304,7 +304,7 @@ impl TargetEnv {
     pub(crate) fn op_needs(body: &Body<'_>, op: OpId, spec: &OpSpec<'_>) -> (Option<u8>, Option<u8>, Needs, Needs) {
         let (mut lo, mut hi) = (spec.avail.min, spec.avail.max);
         if spec.name == "spirv.Select" {
-            let cond = &body[body[op].operands[0]].ty;
+            let cond = &body[body[op].operands()[0]].ty;
             let res = &body[body[op].results[0]].ty;
             let composite = Self::is_valid_vector(res) || SpirvType::try_from(res).is_ok_and(|t| matches!(t, SpirvType::Array { .. } | SpirvType::Struct { .. } | SpirvType::Matrix { .. } | SpirvType::CoopMatrix { .. }));
             lo = Some(if Self::is_scalar(cond) && composite { 4 } else { 0 });
@@ -314,7 +314,7 @@ impl TargetEnv {
         for a in spec.args {
             let Arg::Attr(n, _, Some(class)) = a else { continue };
             let (Some(attr), Some(e)) = (body[op].get(n), EnumSpec::of(class)) else { continue };
-            let Some(v) = EnumSpec::attr_value(attr) else { continue };
+            let Some(v) = EnumSpec::attr_value(&attr) else { continue };
             for c in e.cases_of(v) {
                 lo = match (lo, c.avail.min) {
                     (Some(a), Some(b)) => Some(a.max(b)),
@@ -331,17 +331,17 @@ impl TargetEnv {
     }
 
     pub fn op_legal(&self, body: &Body<'_>, op: OpId) -> bool {
-        let Some(spec) = OpSpec::of(&body[op].name) else { return false };
+        let Some(spec) = OpSpec::of(&body[op].name()) else { return false };
         let (lo, hi, caps, exts) = Self::op_needs(body, op, spec);
         if lo.is_some_and(|v| v > self.version) || hi.is_some_and(|v| v < self.version) || !self.satisfies(&caps, &exts) {
             return false;
         }
         let d = &body[op];
-        let mut types: Vec<Type<'_>> = d.operands.iter().chain(&d.results).map(|v| body[*v].ty.clone()).collect();
+        let mut types: Vec<Type<'_>> = d.operands().iter().chain(&d.results).map(|v| body[*v].ty.clone()).collect();
         if types.iter().any(|t| !Self::is_spirv_type(t)) {
             return false;
         }
-        if d.name == "spirv.GlobalVariable"
+        if d.name() == "spirv.GlobalVariable"
             && let Some(Attribute::Type(t)) = d.get("type")
         {
             types.push(t.clone());

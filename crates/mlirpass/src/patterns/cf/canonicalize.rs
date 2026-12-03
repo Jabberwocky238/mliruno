@@ -28,25 +28,25 @@ impl<'a> Body<'a> {
         if self.len_ops(succ) != 1 {
             return None;
         }
-        let br = self.terminator(succ).filter(|t| self[*t].name == "cf.br")?;
+        let br = self.terminator(succ).filter(|t| self[*t].name() == "cf.br")?;
         if self[succ].args.iter().any(|a| self[*a].uses.iter().any(|u| u.op != br)) {
             return None;
         }
-        let dest = self[br].successors[0];
+        let dest = self[br].successors()[0];
         if dest == succ {
             return None;
         }
         let mut visited = vec![succ, dest];
-        let mut next = self.terminator(dest).filter(|t| self[*t].name == "cf.br");
+        let mut next = self.terminator(dest).filter(|t| self[*t].name() == "cf.br");
         while let Some(n) = next {
-            let d = self[n].successors[0];
+            let d = self[n].successors()[0];
             if visited.contains(&d) {
                 return None;
             }
             visited.push(d);
-            next = self.terminator(d).filter(|t| self[*t].name == "cf.br");
+            next = self.terminator(d).filter(|t| self[*t].name() == "cf.br");
         }
-        let fwd = &self[br].operands;
+        let fwd = &self[br].operands();
         if self[succ].args.is_empty() {
             return Some((dest, fwd.clone().to_vec()));
         }
@@ -58,11 +58,11 @@ impl<'a> Body<'a> {
     }
 
     fn succ_operands(&self, op: OpId, i: usize) -> Vec<ValueId> {
-        self.successor_operands(op, i).map(|r| self[op].operands[r].to_vec()).unwrap_or_default()
+        self.successor_operands(op, i).map(|r| self[op].operands()[r].to_vec()).unwrap_or_default()
     }
 
     fn case_values(&self, op: OpId) -> Option<(Const<'a>, Vec<ApInt>)> {
-        let c = Const::try_from(self[op].get("case_values")?).ok()?;
+        let c = Const::try_from(&self[op].get("case_values")?).ok()?;
         let n = c.ty.element_count()?;
         let values = (0..n).map(|i| c.at(i).int()).collect::<Option<Vec<_>>>()?;
         Some((c, values))
@@ -102,7 +102,7 @@ impl CfCanon {
     #[rewrite("cf.assert")]
     fn assert_true(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let one = b.constant_of(b[op].operands[0]).and_then(|a| Const::try_from(&a).ok()).and_then(|c| c.as_int()).is_some_and(ApInt::is_one);
+        let one = b.constant_of(b[op].operands()[0]).and_then(|a| Const::try_from(&a).ok()).and_then(|c| c.as_int()).is_some_and(ApInt::is_one);
         if !one {
             return false;
         }
@@ -113,15 +113,15 @@ impl CfCanon {
     #[rewrite("cf.br")]
     fn branch_canonicalize(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let succ = b[op].successors[0];
+        let succ = b[op].successors()[0];
         let parent = b[op].parent.expect("placed");
         if succ != parent && b.predecessors(succ).len() == 1 {
-            let operands = b[op].operands.clone();
+            let operands = b[op].operands();
             rw.erase_op(op);
             rw.merge_blocks(succ, parent, &operands);
             return true;
         }
-        let operands = b[op].operands.clone();
+        let operands = b[op].operands();
         if succ == parent {
             return false;
         }
@@ -136,23 +136,23 @@ impl CfCanon {
         if !rw.body.has(op, mlirformat::Trait::BranchOpInterface) {
             return false;
         }
-        let succs = rw.body[op].successors.to_vec();
+        let succs = rw.body[op].successors().to_vec();
         succs.into_iter().fold(false, |changed, s| CfCanon::uniform_block_args(rw, s) | changed)
     }
 
     #[rewrite("cf.cond_br")]
     fn simplify_const_cond_branch_pred(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(c) = b.constant_of(b[op].operands[0]).and_then(|a| Const::try_from(&a).ok()).and_then(|c| c.as_int()) else { return false };
+        let Some(c) = b.constant_of(b[op].operands()[0]).and_then(|a| Const::try_from(&a).ok()).and_then(|c| c.as_int()) else { return false };
         let i = usize::from(c.is_zero());
-        let (dest, operands) = (b[op].successors[i], b.succ_operands(op, i));
+        let (dest, operands) = (b[op].successors()[i], b.succ_operands(op, i));
         rw.br(op, dest, &operands)
     }
 
     #[rewrite("cf.cond_br")]
     fn simplify_pass_through_cond_branch(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let (t, f) = (b[op].successors[0], b[op].successors[1]);
+        let (t, f) = (b[op].successors()[0], b[op].successors()[1]);
         let (to, fo) = (b.succ_operands(op, 0), b.succ_operands(op, 1));
         let ct = b.collapse_branch(t, &to);
         let cf = b.collapse_branch(f, &fo);
@@ -161,9 +161,9 @@ impl CfCanon {
         }
         let (t, to) = ct.unwrap_or((t, to));
         let (f, fo) = cf.unwrap_or((f, fo));
-        let cond = b[op].operands[0];
+        let cond = b[op].operands()[0];
         let mut data = OpData::build("cf.cond_br").operands(&[&[cond][..], &to, &fo].concat()).successors(&[t, f]).segments(&[1, to.len(), fo.len()]);
-        if let Some(w) = b[op].get("branch_weights").cloned() {
+        if let Some(w) = b[op].get("branch_weights") {
             data = data.with("branch_weights", w);
         }
         rw.replace_with(op, data, &[]);
@@ -173,8 +173,8 @@ impl CfCanon {
     #[rewrite("cf.cond_br")]
     fn simplify_cond_branch_identical_successors(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let dest = b[op].successors[0];
-        if dest != b[op].successors[1] {
+        let dest = b[op].successors()[0];
+        if dest != b[op].successors()[1] {
             return false;
         }
         let (to, fo) = (b.succ_operands(op, 0), b.succ_operands(op, 1));
@@ -184,7 +184,7 @@ impl CfCanon {
         if b.unique_predecessor(dest) != b[op].parent {
             return false;
         }
-        let cond = b[op].operands[0];
+        let cond = b[op].operands()[0];
         rw.set_before(op);
         let mut merged = Vec::new();
         for (x, y) in to.into_iter().zip(fo) {
@@ -204,21 +204,21 @@ impl CfCanon {
         let b = &*rw.body;
         let current = b[op].parent.expect("placed");
         let Some(pred) = b.single_predecessor(current) else { return false };
-        let Some(pb) = b.terminator(pred).filter(|t| b[*t].name == "cf.cond_br") else { return false };
-        if b[pb].operands[0] != b[op].operands[0] {
+        let Some(pb) = b.terminator(pred).filter(|t| b[*t].name() == "cf.cond_br") else { return false };
+        if b[pb].operands()[0] != b[op].operands()[0] {
             return false;
         }
-        let i = usize::from(b[pb].successors[0] != current);
-        let (dest, operands) = (b[op].successors[i], b.succ_operands(op, i));
+        let i = usize::from(b[pb].successors()[0] != current);
+        let (dest, operands) = (b[op].successors()[i], b.succ_operands(op, i));
         rw.br(op, dest, &operands)
     }
 
     #[rewrite("cf.cond_br")]
     fn cond_branch_truth_propagation(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let mut replaced = false;
-        let cond = rw.body[op].operands[0];
+        let cond = rw.body[op].operands()[0];
         for (i, value) in [(0, true), (1, false)] {
-            let dest = rw.body[op].successors[i];
+            let dest = rw.body[op].successors()[i];
             if rw.body.single_predecessor(dest).is_none() {
                 continue;
             }
@@ -232,7 +232,7 @@ impl CfCanon {
                     Some(c) => c,
                     None => {
                         rw.set_before(op);
-                        let c = rw.emit(&arith::Constant::new(Attribute::Bool(value), Type::I1));
+                        let c = rw.emit(arith::Constant::new(Attribute::Bool(value), Type::I1));
                         let v = rw.body[c].results[0];
                         constant = Some(v);
                         v
@@ -247,8 +247,8 @@ impl CfCanon {
     #[rewrite("cf.cond_br")]
     fn drop_unreachable_cond_branch(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let (t, f) = (b[op].successors[0], b[op].successors[1]);
-        let unreachable = |blk: BlockId| b.len_ops(blk) == 1 && b.terminator(blk).is_some_and(|o| b[o].name == "ub.unreachable");
+        let (t, f) = (b[op].successors()[0], b[op].successors()[1]);
+        let unreachable = |blk: BlockId| b.len_ops(blk) == 1 && b.terminator(blk).is_some_and(|o| b[o].name() == "ub.unreachable");
         if unreachable(t) {
             let operands = b.succ_operands(op, 1);
             return rw.br(op, f, &operands);
@@ -263,10 +263,10 @@ impl CfCanon {
     #[rewrite("cf.switch")]
     fn simplify_switch_with_only_default(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        if b[op].successors.len() != 1 {
+        if b[op].successors().len() != 1 {
             return false;
         }
-        let (dest, operands) = (b[op].successors[0], b.succ_operands(op, 0));
+        let (dest, operands) = (b[op].successors()[0], b.succ_operands(op, 0));
         rw.br(op, dest, &operands)
     }
 
@@ -274,11 +274,11 @@ impl CfCanon {
     fn drop_switch_cases_that_match_default(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
         let Some((_, values)) = b.case_values(op) else { return false };
-        let default = (b[op].successors[0], b.succ_operands(op, 0));
+        let default = (b[op].successors()[0], b.succ_operands(op, 0));
         let mut cases = Vec::new();
         let mut changed = false;
         for (i, v) in values.into_iter().enumerate() {
-            let (d, o) = (b[op].successors[i + 1], b.succ_operands(op, i + 1));
+            let (d, o) = (b[op].successors()[i + 1], b.succ_operands(op, i + 1));
             if d == default.0 && o == default.1 {
                 changed = true;
                 continue;
@@ -288,16 +288,16 @@ impl CfCanon {
         if !changed {
             return false;
         }
-        let flag = b[op].operands[0];
+        let flag = b[op].operands()[0];
         rw.switch(op, flag, default, cases)
     }
 
     #[rewrite("cf.switch")]
     fn simplify_const_switch_value(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(v) = b.constant_of(b[op].operands[0]).and_then(|a| Const::try_from(&a).ok()).and_then(|c| c.as_int()) else { return false };
+        let Some(v) = b.constant_of(b[op].operands()[0]).and_then(|a| Const::try_from(&a).ok()).and_then(|c| c.as_int()) else { return false };
         let i = b.case_values(op).and_then(|(_, vals)| vals.iter().position(|x| *x == v)).map_or(0, |k| k + 1);
-        let (dest, operands) = (b[op].successors[i], b.succ_operands(op, i));
+        let (dest, operands) = (b[op].successors()[i], b.succ_operands(op, i));
         rw.br(op, dest, &operands)
     }
 
@@ -308,7 +308,7 @@ impl CfCanon {
         let mut changed = false;
         let mut cases = Vec::new();
         for (i, v) in values.into_iter().enumerate() {
-            let (d, o) = (b[op].successors[i + 1], b.succ_operands(op, i + 1));
+            let (d, o) = (b[op].successors()[i + 1], b.succ_operands(op, i + 1));
             let (d, o) = match b.collapse_branch(d, &o) {
                 Some(c) => {
                     changed = true;
@@ -318,7 +318,7 @@ impl CfCanon {
             };
             cases.push((v, d, o));
         }
-        let (d, o) = (b[op].successors[0], b.succ_operands(op, 0));
+        let (d, o) = (b[op].successors()[0], b.succ_operands(op, 0));
         let default = match b.collapse_branch(d, &o) {
             Some(c) => {
                 changed = true;
@@ -329,7 +329,7 @@ impl CfCanon {
         if !changed {
             return false;
         }
-        let flag = b[op].operands[0];
+        let flag = b[op].operands()[0];
         rw.switch(op, flag, default, cases)
     }
 
@@ -338,18 +338,18 @@ impl CfCanon {
         let b = &*rw.body;
         let current = b[op].parent.expect("placed");
         let Some(pred) = b.single_predecessor(current) else { return false };
-        let Some(ps) = b.terminator(pred).filter(|t| b[*t].name == "cf.switch") else { return false };
-        if b[ps].operands[0] != b[op].operands[0] || b[ps].successors[0] == current {
+        let Some(ps) = b.terminator(pred).filter(|t| b[*t].name() == "cf.switch") else { return false };
+        if b[ps].operands()[0] != b[op].operands()[0] || b[ps].successors()[0] == current {
             return false;
         }
-        let i = match b[ps].successors[1..].iter().position(|d| *d == current) {
+        let i = match b[ps].successors()[1..].iter().position(|d| *d == current) {
             Some(k) => {
                 let value = b.case_values(ps).map(|(_, v)| v[k]);
                 value.and_then(|v| b.case_values(op).and_then(|(_, vals)| vals.iter().position(|x| *x == v))).map_or(0, |j| j + 1)
             }
             None => 0,
         };
-        let (dest, operands) = (b[op].successors[i], b.succ_operands(op, i));
+        let (dest, operands) = (b[op].successors()[i], b.succ_operands(op, i));
         rw.br(op, dest, &operands)
     }
 
@@ -358,12 +358,12 @@ impl CfCanon {
         let b = &*rw.body;
         let current = b[op].parent.expect("placed");
         let Some(pred) = b.single_predecessor(current) else { return false };
-        let Some(ps) = b.terminator(pred).filter(|t| b[*t].name == "cf.switch") else { return false };
-        if b[ps].operands[0] != b[op].operands[0] || b[ps].successors[0] != current {
+        let Some(ps) = b.terminator(pred).filter(|t| b[*t].name() == "cf.switch") else { return false };
+        if b[ps].operands()[0] != b[op].operands()[0] || b[ps].successors()[0] != current {
             return false;
         }
         let pred_values = b.case_values(ps).map(|(_, v)| v).unwrap_or_default();
-        let remove: Vec<ApInt> = pred_values.iter().enumerate().filter(|(i, _)| b[ps].successors[i + 1] != current).map(|(_, v)| *v).collect();
+        let remove: Vec<ApInt> = pred_values.iter().enumerate().filter(|(i, _)| b[ps].successors()[i + 1] != current).map(|(_, v)| *v).collect();
         let Some((_, values)) = b.case_values(op) else { return false };
         let mut changed = false;
         let mut cases = Vec::new();
@@ -372,13 +372,13 @@ impl CfCanon {
                 changed = true;
                 continue;
             }
-            cases.push((v, b[op].successors[i + 1], b.succ_operands(op, i + 1)));
+            cases.push((v, b[op].successors()[i + 1], b.succ_operands(op, i + 1)));
         }
         if !changed {
             return false;
         }
-        let default = (b[op].successors[0], b.succ_operands(op, 0));
-        let flag = b[op].operands[0];
+        let default = (b[op].successors()[0], b.succ_operands(op, 0));
+        let flag = b[op].operands()[0];
         rw.switch(op, flag, default, cases)
     }
 }

@@ -1,22 +1,23 @@
 use mlirformat::Attribute;
 
-use crate::{Body, OpId, OpInterfaces};
+use alloc::format;
+
+use mlirformat::interfaces::op_asm_interface::OpAsmOpInterface;
+use mlirformat::interfaces::Implementations;
+use mlirformat::shape::ConstSizeOp;
+use mlirformat::Const;
+
+use crate::{asm_result_names_only, Body, BodyCx, Dialect, OpId, ValueId};
 
 pub struct ShapeDialect;
 
-impl OpInterfaces for ShapeDialect {
+impl Dialect for ShapeDialect {
     fn namespace(&self) -> &str {
         "shape"
     }
 
-    fn asm_result_names(&self, b: &crate::Body<'_>, op: crate::OpId) -> alloc::vec::Vec<(crate::ValueId, alloc::borrow::Cow<'static, str>)> {
-        match &*b[op].name {
-            "shape.const_size" => match b[op].get("value").and_then(|a| mlirformat::Const::try_from(a).ok()).and_then(|c| c.as_int()) {
-                Some(i) => b.result_named(op, alloc::format!("c{}", i.signed())),
-                None => alloc::vec::Vec::new(),
-            },
-            _ => b.ods_result_names(op),
-        }
+    fn implement(&self, i: &mut Implementations) {
+        mlirformat::implement!(i, BodyCx, ConstSizeOp: OpAsmOpInterface);
     }
 
     #[cfg(feature = "dialect.bufferization")]
@@ -30,12 +31,22 @@ impl OpInterfaces for ShapeDialect {
 
     fn constant_value<'a>(&self, b: &Body<'a>, op: OpId) -> Option<Attribute<'a>> {
         let d = &b[op];
-        match &*d.name {
-            "shape.const_shape" => d.get("shape").cloned(),
-            "shape.const_witness" => d.get("passing").cloned(),
-            _ => d.get("value").cloned(),
+        match &*d.name() {
+            "shape.const_shape" => d.get("shape"),
+            "shape.const_witness" => d.get("passing"),
+            _ => d.get("value"),
         }
     }
+}
+
+impl<'a> OpAsmOpInterface<'a, BodyCx> for ConstSizeOp<'a> {
+    fn get_asm_result_names(&self, b: &Body<'a>, op: OpId, set_name_fn: &mut dyn FnMut(ValueId, &str)) {
+        if let Some(i) = Const::try_from(&self.value).ok().and_then(|c| c.as_int()) {
+            set_name_fn(b[op].results[0], &format!("c{}", i.signed()));
+        }
+    }
+
+    asm_result_names_only!();
 }
 
 #[cfg(feature = "dialect.bufferization")]
@@ -45,13 +56,14 @@ mod bufferizable {
 
     use mlirformat::Error;
 
-    use crate::{buffer_of, is_tensor, AliasingOperand, AliasingValue, AnalysisState, Body, BufferRelation, Bufferizable, BufferizationOptions, Def, OpData, OpId, Operand, Rewriter, ValueId};
+    use crate::{buffer_of, is_tensor, AliasingOperand, AliasingValue, AnalysisState, Body, BufferRelation, Bufferizable, BufferizationOptions, Def, OpData, OpId, Rewriter, ValueId};
+use mlirformat::interfaces::types::{Operand};
 
     pub(super) struct Assuming;
     pub(super) struct AssumingYield;
 
     fn yield_of(b: &Body<'_>, op: OpId) -> OpId {
-        b.last_op(b[b[op].regions[0]].blocks[0]).expect("a terminator")
+        b.last_op(b[b[op].regions()[0]].blocks[0]).expect("a terminator")
     }
 
     impl Bufferizable for Assuming {
@@ -62,15 +74,10 @@ mod bufferizable {
 
         fn bufferize(&self, rw: &mut Rewriter<'_, '_>, _: &BufferizationOptions, op: OpId) -> Result<(), Error> {
             let y = yield_of(rw.body, op);
-            let types: Vec<_> = rw.body[y].operands.iter().map(|v| rw.body[*v].ty.clone()).collect();
+            let types: Vec<_> = rw.body[y].operands().iter().map(|v| rw.body[*v].ty.clone()).collect();
             let old = rw.body[op].clone();
-            let mut data = OpData::named(old.name.clone()).operands(&old.operands);
-            data.properties.clone_from(&old.properties);
-            data.attributes.clone_from(&old.attributes);
-            let n = rw.create_with(data, &types, |b, o| {
-                b.add_region(o);
-            });
-            let (from, to) = (rw.body[op].regions[0], rw.body[n].regions[0]);
+            let n = rw.remake(op, &old.operands(), &types);
+            let (from, to) = (rw.body[op].regions()[0], rw.body[n].regions()[0]);
             rw.inline_region_before(from, to, None);
             rw.set_after(n);
             let mut results = Vec::new();
@@ -104,10 +111,10 @@ mod bufferizable {
 
         fn bufferize(&self, rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, op: OpId) -> Result<(), Error> {
             let mut new = Vec::new();
-            for v in rw.body[op].operands.to_vec() {
+            for v in rw.body[op].operands().to_vec() {
                 new.push(if is_tensor(&rw.body[v].ty) { buffer_of(rw, o, v)? } else { v });
             }
-            rw.replace_with(op, OpData::named(rw.body[op].name.clone()).operands(&new), &[]);
+            rw.replace_with(op, OpData::named(alloc::string::String::from(rw.body[op].name())).operands(&new), &[]);
             Ok(())
         }
     }

@@ -9,15 +9,7 @@ set -u
 OBJDUMP=${OBJDUMP:-$(command -v llvm-objdump || command -v llvm-objdump-14)}
 fail=0
 for t in "$@"; do
-    cc=$(cc_of "$t"); run=$(runner_of "$t")
-    # Libraries after the objects (gcc links --as-needed): libm, and libatomic for __atomic_*.
-    libs="-lm"
-    case $t in
-        elf-i686 | elf-mipsel) cc="$cc -no-pie"; libs="$libs -latomic" ;;
-        elf-mips64el) cc="$cc -static"; libs="$libs -latomic" ;;
-        elf-aarch64 | elf-x86_64) libs="$libs -latomic" ;;
-        elf-riscv32) libs="" ;;
-    esac
+    cc=$(ld_of "$t"); libs=$(libs_of "$t"); run=$(runner_of "$t")
     for o in 0 1 2 3; do
         d=$OUT/m3/$t.O$o; [ -d "$d" ] || continue
         pass=0; failed=""

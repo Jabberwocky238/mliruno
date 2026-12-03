@@ -45,7 +45,7 @@ impl FuncToSpirv {
 
     #[convert("func.func")]
     fn func(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        let Some(Attribute::Type(Type::Function(fty))) = cr.rw.body[op].get("function_type").cloned() else { return false };
+        let Some(Attribute::Type(Type::Function(fty))) = cr.rw.body[op].get("function_type") else { return false };
         if fty.results.len() > 1 {
             return false;
         }
@@ -64,7 +64,7 @@ impl FuncToSpirv {
         };
         let new_ty = Type::Function(alloc::boxed::Box::new(FunctionType { inputs: sig.converted_types().to_vec(), results }));
         let mut data = OpData::build("spirv.func")
-            .with("sym_name", cr.rw.body[op].get("sym_name").cloned().unwrap_or(Attribute::Unit))
+            .with("sym_name", cr.rw.body[op].get("sym_name").unwrap_or(Attribute::Unit))
             .with("function_type", Attribute::Type(new_ty))
             .with("function_control", Attribute::dialect("spirv.function_control", "<None>"));
         for a in cr.all_attrs(op) {
@@ -72,12 +72,12 @@ impl FuncToSpirv {
                 data.set(&a.name, a.value.unwrap_or(Attribute::Unit));
             }
         }
-        let region = cr.rw.body[op].regions[0];
+        let region = cr.rw.body[op].regions()[0];
         cr.rw.set_before(op);
         let new = cr.rw.create_with(data, &[], |b, f| {
             b.add_region(f);
         });
-        let into = cr.rw.body[new].regions[0];
+        let into = cr.rw.body[new].regions()[0];
         cr.inline_region(region, into, None);
         let Some(current) = cr.current else { return false };
         if cr.convert_region_types(into, current, Some(&sig)).is_none() {

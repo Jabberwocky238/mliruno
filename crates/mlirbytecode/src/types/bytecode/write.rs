@@ -10,7 +10,7 @@ use super::emit::{Emitter, Section};
 use super::entity::{Enc, Entities, Kind, Piece};
 use super::{MAGIC, Mask, Prop, PropKind, VERSION};
 use mlirformat::Index;
-use mlirformat::index::{BlockId, OpId, RegionId, ValueId};
+use mlirformat::numbering::{BlockId, OpId, RegionId, ValueId};
 
 /// Where an op's properties come from
 enum Props<'o, 'a> {

@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use crate::patterns;
 use mlirformat::{arith, Attribute, Dim, Shaped, ShapedKind, Signedness, Type};
 
-use crate::MemrefOfr as Ofr;
+use mlirformat::interfaces::types::Ofr;
 use crate::{ConversionRewriter, OpData, OpId, Rewriter, TypeConverter, ValueId};
 use mlirformat::Const;
 
@@ -49,7 +49,7 @@ impl TosaToTensor {
     pub fn const_shape(cr: &Cr<'_, '_, '_>, v: ValueId) -> Option<Vec<i64>> {
         let b = &*cr.rw.body;
         let d = b.def_named(v, "tosa.const_shape")?;
-        let c = Const::try_from(b[d].get("values")?).ok()?;
+        let c = Const::try_from(&b[d].get("values")?).ok()?;
         let n = c.ty.element_count()?;
         (0..n).map(|i| c.at(i).int().map(|x| x.signed() as i64)).collect()
     }
@@ -152,7 +152,7 @@ impl TosaToTensor {
     }
 
     fn cidx(cr: &mut Cr<'_, '_, '_>, v: i64) -> ValueId {
-        cr.emit(&arith::Constant::new(Attribute::index(v), Type::Index))
+        cr.emit(arith::Constant::new(Attribute::index(v), Type::Index))
     }
 
     fn mixed_sizes(cr: &mut Cr<'_, '_, '_>, v: ValueId) -> Vec<Ofr> {
@@ -240,7 +240,7 @@ impl TosaToTensor {
         if !matches!(&it, Type::Shaped(s) if s.kind == ShapedKind::Tensor) {
             return false;
         }
-        let shape_v = cr.rw.body[op].operands[1];
+        let shape_v = cr.rw.body[op].operands()[1];
         let Some(shape) = Self::const_shape(cr, shape_v) else { return false };
         let in_ty = if shape.is_empty() { Self::with_shape(&it, &vec![1; it.dims().map_or(0, |d| d.len())]) } else { it.clone() };
         let ex = Self::expanded_type(&in_ty, &shape);
@@ -261,7 +261,7 @@ impl TosaToTensor {
         let b = &*cr.rw.body;
         let rt = b[b[op].results[0]].ty.clone();
         let Some(rdims) = rt.dims() else { return false };
-        let (start_v, size_v) = (b[op].operands[1], b[op].operands[2]);
+        let (start_v, size_v) = (b[op].operands()[1], b[op].operands()[2]);
         let (Some(starts), Some(sizes0)) = (Self::const_shape(cr, start_v), Self::const_shape(cr, size_v)) else { return false };
         let strides = vec![1i64; rdims.len()];
         let mut sizes = Vec::new();
@@ -294,7 +294,7 @@ impl TosaToTensor {
     #[convert("tosa.pad")]
     fn pad(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
         let b = &*cr.rw.body;
-        let (input, padding, pad_const) = (b[op].operands[0], b[op].operands[1], b[op].operands[2]);
+        let (input, padding, pad_const) = (b[op].operands()[0], b[op].operands()[1], b[op].operands()[2]);
         let rt = b[b[op].results[0]].ty.clone();
         let Some(vals) = Self::const_shape(cr, padding) else { return false };
         let rank = cr.rw.body[input].ty.dims().map_or(0, |d| d.len());

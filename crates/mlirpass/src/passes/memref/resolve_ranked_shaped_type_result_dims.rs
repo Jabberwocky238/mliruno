@@ -13,11 +13,11 @@ pub struct ResolveRankedShapedTypeResultDims {
 impl ResolveRankedShapedTypeResultDims {
     pub(crate) fn resolve(body: &mut Body<'_>, op: OpId, set: &PatternSet, error_on_limit: bool) -> Result<(), Error> {
         let mut converged = true;
-        for r in body[op].regions.clone() {
+        for r in body[op].regions() {
             converged &= body.apply_greedily(r, set, &GreedyConfig::default());
         }
         if error_on_limit && !converged {
-            return Err(Error(format!("'{}' op dim operation resolution hit pattern iteration limit", body[op].name)));
+            return Err(Error(format!("'{}' op dim operation resolution hit pattern iteration limit", body[op].name())));
         }
         Ok(())
     }

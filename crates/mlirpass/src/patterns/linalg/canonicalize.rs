@@ -4,9 +4,9 @@ use alloc::vec::Vec;
 
 use mlirformat::{arith, linalg, Attribute, Dim, NamedAttr, Shaped, ShapedKind, Str, Type};
 
-use crate::MemrefOfr as Ofr;
+use mlirformat::interfaces::types::Ofr;
 use crate::patterns::RegionLocs;
-use crate::{Body, OpDsl, Def, Fold, Folded, Mapping, OpData, OpId, Rewriter, TypedOp, ValueId};
+use crate::{Body, OpDsl, Def, Fold, Folded, Mapping, OpData, OpId, Rewriter, ValueId};
 use mlirformat::{AffineExpr, AffineMap, Const, Trait};
 
 struct Lg;
@@ -150,10 +150,10 @@ impl<'a> Body<'a> {
                 .collect();
         }
         let inits = self.dps_inits(op)?;
-        let rank = Lg::dims(&self[*self[op].operands.get(inits.start)?].ty)?.len() as u32;
+        let rank = Lg::dims(&self[*self[op].operands().get(inits.start)?].ty)?.len() as u32;
         let id = AffineMap::identity(rank);
         let map = |results: Vec<AffineExpr>| AffineMap { dims: rank, syms: 0, results };
-        match &*self[op].name {
+        match &*self[op].name() {
             "linalg.transpose" => {
                 let inv = Lg::invert(&self.dense_i64(op, "permutation"));
                 Some(vec![map(inv.iter().map(|i| AffineExpr::Dim(*i as u32)).collect()), id])
@@ -163,7 +163,7 @@ impl<'a> Body<'a> {
                 Some(vec![map((0..rank).filter(|d| !drop.contains(&i64::from(*d))).map(AffineExpr::Dim).collect()), id])
             }
             n if let Some(dsl) = OpDsl::of(n).filter(|d| !d.rank_polymorphic()) => dsl.indexing_maps(|a| Some(self.dense_i64(op, a)).filter(|v| !v.is_empty())),
-            n if Lg::rank_polymorphic(n) => Some(self[op].operands.iter().map(|v| if Lg::dims(&self[*v].ty).is_none_or(|d| d.is_empty()) { map(Vec::new()) } else { id.clone() }).collect()),
+            n if Lg::rank_polymorphic(n) => Some(self[op].operands().iter().map(|v| if Lg::dims(&self[*v].ty).is_none_or(|d| d.is_empty()) { map(Vec::new()) } else { id.clone() }).collect()),
             _ => None,
         }
     }
@@ -171,18 +171,18 @@ impl<'a> Body<'a> {
     fn static_loop_ranges(&self, op: OpId) -> Option<Vec<i64>> {
         let maps = self.indexing_maps(op)?;
         let mut flat = Vec::new();
-        for (v, m) in self[op].operands.iter().zip(&maps) {
+        for (v, m) in self[op].operands().iter().zip(&maps) {
             flat.extend(m.results.iter().zip(Lg::dims(&self[*v].ty).unwrap_or_default()));
         }
         (0..maps.first()?.dims).map(|d| flat.iter().find(|(e, _)| **e == AffineExpr::Dim(d)).map(|(_, s)| *s)).collect()
     }
 
     fn pure_tensor(&self, op: OpId) -> bool {
-        self[op].operands.iter().all(|v| !Lg::is_memref(&self[*v].ty))
+        self[op].operands().iter().all(|v| !Lg::is_memref(&self[*v].ty))
     }
 
     pub(crate) fn pure_buffer(&self, op: OpId) -> bool {
-        self[op].operands.iter().all(|v| !Lg::is_tensor(&self[*v].ty))
+        self[op].operands().iter().all(|v| !Lg::is_tensor(&self[*v].ty))
     }
 
     fn same_int_or_value(&self, a: Ofr, b: Ofr) -> bool {
@@ -211,12 +211,12 @@ struct Relayout<'a> {
 
 impl<'a> Relayout<'a> {
     fn of(b: &Body<'a>, op: OpId) -> Self {
-        let ops = &b[op].operands;
-        let pack = b[op].name == "linalg.pack";
+        let ops = &b[op].operands();
+        let pack = b[op].name() == "linalg.pack";
         let padding = pack.then(|| b.segments(op, "operandSegmentSizes")).flatten().and_then(|s| (s.get(2) == Some(&1)).then(|| ops[2]));
         let mut dynamic = ops[2 + usize::from(padding.is_some())..].iter();
         let tiles = b.dense_i64(op, "static_inner_tiles").into_iter().map(|t| if t == Dim::DYNAMIC { Ofr::V(*dynamic.next().expect("a dynamic tile")) } else { Ofr::C(t) }).collect();
-        Self { pack, source: ops[0], dest: ops[1], padding, tiles, inner: b.dense_i64(op, "inner_dims_pos"), outer: b.dense_i64(op, "outer_dims_perm"), attrs: b[op].attributes.clone() }
+        Self { pack, source: ops[0], dest: ops[1], padding, tiles, inner: b.dense_i64(op, "inner_dims_pos"), outer: b.dense_i64(op, "outer_dims_perm"), attrs: b[op].attributes().clone() }
     }
 
     fn create(&self, rw: &mut Rewriter<'_, 'a>) -> ValueId {
@@ -234,14 +234,17 @@ impl<'a> Relayout<'a> {
         }
         let outer = (!self.outer.is_empty()).then(|| Attribute::dense_i64(&self.outer));
         let (src_ty, ty) = (b[self.source].ty.clone(), b[self.dest].ty.clone());
-        let (data, types) = if self.pack {
-            let pad: Vec<_> = self.padding.iter().map(|v| (*v).into()).collect();
+        let op = if self.pack {
+            let pad: Vec<ValueId> = self.padding.into_iter().collect();
             let pad_ty = self.padding.iter().map(|v| b[*v].ty.clone()).collect();
-            linalg::PackOp::new(self.source.into(), self.dest.into(), pad, dy, outer, Attribute::dense_i64(&self.inner), Attribute::dense_i64(&st), src_ty, pad_ty, Type::Index, ty).split()
+            let mut p = linalg::PackOp::new(self.source, self.dest, pad, dy, outer, Attribute::dense_i64(&self.inner), Attribute::dense_i64(&st), src_ty, pad_ty, Type::Index, ty);
+            p.attrs = self.attrs.clone();
+            rw.emit(p)
         } else {
-            linalg::UnPackOp::new(self.source.into(), self.dest.into(), dy, outer, Attribute::dense_i64(&self.inner), Attribute::dense_i64(&st), src_ty, Type::Index, ty).split()
+            let mut u = linalg::UnPackOp::new(self.source, self.dest, dy, outer, Attribute::dense_i64(&self.inner), Attribute::dense_i64(&st), src_ty, Type::Index, ty);
+            u.attrs = self.attrs.clone();
+            rw.emit(u)
         };
-        let op = rw.create(data.attrs(self.attrs.clone()), &types);
         rw.body[op].results[0]
     }
 
@@ -376,7 +379,7 @@ impl<'a> Rewriter<'_, 'a> {
     }
 
     fn tensor_dim(&mut self, v: ValueId, i: usize) -> ValueId {
-        let k = self.emit(&arith::Constant::new(Attribute::index(i as i64), Type::Index));
+        let k = self.emit(arith::Constant::new(Attribute::index(i as i64), Type::Index));
         let k = self.body[k].results[0];
         let d = self.create(OpData::build("tensor.dim").operands(&[v, k]), &[Type::Index]);
         self.body[d].results[0]
@@ -397,7 +400,7 @@ impl<'a> Rewriter<'_, 'a> {
         }
         let blk = b.top_block(op);
         let [y] = b.block_ops(blk)[..] else { return false };
-        if b[y].name != "linalg.yield" {
+        if b[y].name() != "linalg.yield" {
             return false;
         }
         let own_arg = |b: &Body<'_>, v: ValueId| match b[v].def {
@@ -405,8 +408,8 @@ impl<'a> Rewriter<'_, 'a> {
             _ => None,
         };
         if b.pure_buffer(op) {
-            let ops = &b[op].operands;
-            if ops.len() != 2 || b.dps_inits(op) != Some(1..2) || ops[0] != ops[1] || b[y].operands.first().and_then(|v| own_arg(b, *v)).is_none() {
+            let ops = &b[op].operands();
+            if ops.len() != 2 || b.dps_inits(op) != Some(1..2) || ops[0] != ops[1] || b[y].operands().first().and_then(|v| own_arg(b, *v)).is_none() {
                 return false;
             }
             self.erase_op(op);
@@ -415,13 +418,13 @@ impl<'a> Rewriter<'_, 'a> {
         if !b.pure_tensor(op) {
             return false;
         }
-        let yielded = b[y].operands.clone();
+        let yielded = b[y].operands();
         self.set_before(op);
         let mut out = Vec::new();
         for (k, v) in yielded.into_iter().enumerate() {
             let b = &*self.body;
             let (Some(n), Some(r)) = (own_arg(b, v), b[op].results.get(k)) else { return false };
-            let arg = b[op].operands[n];
+            let arg = b[op].operands()[n];
             let (at, rt) = (b[arg].ty.clone(), b[*r].ty.clone());
             out.push(if at == rt {
                 arg
@@ -443,11 +446,11 @@ impl<'a> Rewriter<'_, 'a> {
 
     fn fill_reshape(&mut self, op: OpId) -> bool {
         let b = &*self.body;
-        let Some(fill) = b.def_named(b[op].operands[0], "linalg.fill") else { return false };
-        let (value, init) = (b[fill].operands[0], b[fill].operands[1]);
-        let mut ops = b[op].operands.clone();
+        let Some(fill) = b.def_named(b[op].operands()[0], "linalg.fill") else { return false };
+        let (value, init) = (b[fill].operands()[0], b[fill].operands()[1]);
+        let mut ops = b[op].operands();
         ops[0] = init;
-        let mut data = OpData::build(&*b[op].name).operands(&ops);
+        let mut data = OpData::build(&*b[op].name()).operands(&ops);
         for a in ["reassociation", "static_output_shape"] {
             if let Some(v) = b[op].get(a) {
                 data.set(a, v.clone());
@@ -468,7 +471,7 @@ impl<'a> Rewriter<'_, 'a> {
         if !b.pure_tensor(op) {
             return false;
         }
-        let Some(k) = b.constant_of(b[op].operands[0]).and_then(|a| Const::try_from(&a).ok()).filter(|k| k.elements && k.is_splat()) else { return false };
+        let Some(k) = b.constant_of(b[op].operands()[0]).and_then(|a| Const::try_from(&a).ok()).filter(|k| k.elements && k.is_splat()) else { return false };
         let ty = b[r].ty.clone();
         if static_only && !Lg::static_shape(&ty) {
             return false;
@@ -484,10 +487,10 @@ impl<'a> Rewriter<'_, 'a> {
             return false;
         }
         let foldable = |v: &ValueId| !matches!(b[*v].def, Def::Arg(..)) && b.foldable_cast(*v).is_some();
-        if !b[op].operands.iter().any(foldable) {
+        if !b[op].operands().iter().any(foldable) {
             return false;
         }
-        let through = |v: ValueId| b.foldable_cast(v).map_or(v, |c| b[c].operands[0]);
+        let through = |v: ValueId| b.foldable_cast(v).map_or(v, |c| b[c].operands()[0]);
         let mut r = Relayout::of(b, op);
         (r.source, r.dest) = (through(r.source), through(r.dest));
         let packed = Lg::dims(&b[if r.pack { r.dest } else { r.source }].ty).unwrap_or_default();
@@ -518,7 +521,7 @@ impl<'a> Rewriter<'_, 'a> {
             }
         }
         if p.padding.is_some() && p.padding_not_needed(b) {
-            let mut ops = b[op].operands.clone();
+            let mut ops = b[op].operands();
             ops.remove(2);
             self.modify(op, |b| {
                 b.set_operands(op, ops);
@@ -562,13 +565,13 @@ impl<'a> Rewriter<'_, 'a> {
         if let Some(d) = b.def_op(u.dest).filter(|d| b.has(*d, Trait::DestinationStyleOpInterface))
             && let (Def::Result(_, n), Some(inits)) = (b[u.dest].def, b.dps_inits(d))
         {
-            let init = b[d].operands[inits.start + n as usize];
+            let init = b[d].operands()[inits.start + n as usize];
             self.modify(op, |b| b.set_operand(op, 1, init));
             return true;
         }
         let Some(&r) = b[op].results.first() else { return false };
         if let Some(user) = b[r].uses.single()
-            && b[user.op].name == "tensor.extract_slice"
+            && b[user.op].name() == "tensor.extract_slice"
             && u.can_fold_slice(b, user.op)
         {
             let lists = b.slice_lists(user.op);
@@ -602,7 +605,7 @@ impl LinalgCanon {
     #[rewrite(_)]
     fn erase_dead_linalg_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        if !b.has(op, Trait::LinalgOp) || !b[op].operands.iter().any(|v| Lg::is_memref(&b[*v].ty) && Lg::dims(&b[*v].ty).is_some_and(|d| d.contains(&0))) {
+        if !b.has(op, Trait::LinalgOp) || !b[op].operands().iter().any(|v| Lg::is_memref(&b[*v].ty) && Lg::dims(&b[*v].ty).is_some_and(|d| d.contains(&0))) {
             return false;
         }
         rw.erase_op(op);
@@ -615,7 +618,7 @@ impl LinalgCanon {
         if !b.cast_into_producer(op) {
             return false;
         }
-        let src = b[op].operands[0];
+        let src = b[op].operands()[0];
         let Some(l) = b.def_op(src).filter(|l| b.has(*l, Trait::LinalgOp)) else { return false };
         let (Some(inits), Def::Result(_, n)) = (b.dps_inits(l), b[src].def) else { return false };
         if b[op].parent != b[l].parent {
@@ -623,7 +626,7 @@ impl LinalgCanon {
         }
         let n = n as usize;
         let (rt, old) = (b[b[op].results[0]].ty.clone(), b[src].ty.clone());
-        let mut operands = b[l].operands.clone();
+        let mut operands = b[l].operands();
         let mut types = b.types(&b[l].results);
         types[n] = rt.clone();
         rw.set_before(l);
@@ -657,7 +660,7 @@ impl LinalgCanon {
         if !maps.iter().all(Lg::projected_permutation) {
             return false;
         }
-        let operands = b[op].operands.clone();
+        let operands = b[op].operands();
         let mut known: Vec<(u32, i64)> = Vec::new();
         for (v, m) in operands.iter().zip(&maps) {
             if Lg::is_scalar(&b[*v].ty) {
@@ -734,7 +737,7 @@ impl LinalgCanon {
     #[rewrite("linalg.broadcast")]
     fn fold_broadcasts(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let (input, init) = (b[op].operands[0], b[op].operands[1]);
+        let (input, init) = (b[op].operands()[0], b[op].operands()[1]);
         let Some(d) = b.def_named(input, "linalg.broadcast") else { return false };
         let dims = b.dense_i64(op, "dimensions");
         let rank = Lg::dims(&b[init].ty).map_or(0, |d| d.len()) as i64;
@@ -742,7 +745,7 @@ impl LinalgCanon {
         let mut folded = dims.clone();
         folded.extend(b.dense_i64(d, "dimensions").into_iter().map(|x| map[x as usize]));
         folded.sort_unstable();
-        let src = b[d].operands[0];
+        let src = b[d].operands()[0];
         rw.set_before(op);
         let r = rw.broadcast(src, init, &folded);
         rw.replace_op(op, &r);
@@ -763,7 +766,7 @@ impl LinalgCanon {
     fn erase_self_copy(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
         let Some(inits) = b.dps_inits(op) else { return false };
-        let ops = &b[op].operands;
+        let ops = &b[op].operands();
         if ops[..inits.start] != ops[inits.clone()] {
             return false;
         }
@@ -779,15 +782,15 @@ impl LinalgCanon {
     #[rewrite("tensor.concat")]
     fn fold_concats_of_fill(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let ins = &b[op].operands;
+        let ins = &b[op].operands();
         let Some(first) = ins.first().and_then(|v| b.def_named(*v, "linalg.fill")) else { return false };
-        let value = b[first].operands[0];
-        let mut outs = vec![b[first].operands[1]];
+        let value = b[first].operands()[0];
+        let mut outs = vec![b[first].operands()[1]];
         for v in &ins[1..] {
-            let Some(f) = b.def_named(*v, "linalg.fill").filter(|f| b.same_fold_result(b[*f].operands[0], value)) else { return false };
-            outs.push(b[f].operands[1]);
+            let Some(f) = b.def_named(*v, "linalg.fill").filter(|f| b.same_fold_result(b[*f].operands()[0], value)) else { return false };
+            outs.push(b[f].operands()[1]);
         }
-        let Some(dim) = b[op].get("dim").cloned() else { return false };
+        let Some(dim) = b[op].get("dim") else { return false };
         let Some(ty) = Lg::int(Some(&dim)).and_then(|d| b.concat_type(&outs, d as usize)) else { return false };
         rw.set_before(op);
         let c = rw.create(OpData::build("tensor.concat").operands(&outs).with("dim", dim), &[ty]);
@@ -800,8 +803,8 @@ impl LinalgCanon {
     #[rewrite("linalg.copy")]
     fn fold_fill_with_copy(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let (input, output) = (b[op].operands[0], b[op].operands[1]);
-        let (from, into) = (b.def_named(input, "linalg.fill").map(|f| b[f].operands[0]), b.def_named(output, "linalg.fill").map(|f| b[f].operands[1]));
+        let (input, output) = (b[op].operands()[0], b[op].operands()[1]);
+        let (from, into) = (b.def_named(input, "linalg.fill").map(|f| b[f].operands()[0]), b.def_named(output, "linalg.fill").map(|f| b[f].operands()[1]));
         rw.set_before(op);
         let r = match (from, into) {
             (Some(value), _) => rw.fill(value, output),
@@ -815,8 +818,8 @@ impl LinalgCanon {
     #[rewrite("tensor.extract")]
     fn fold_fill_with_tensor_extract(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(f) = b.def_named(b[op].operands[0], "linalg.fill") else { return false };
-        let v = b[f].operands[0];
+        let Some(f) = b.def_named(b[op].operands()[0], "linalg.fill") else { return false };
+        let v = b[f].operands()[0];
         rw.replace_op(op, &[v]);
         true
     }
@@ -826,7 +829,7 @@ impl LinalgCanon {
         let b = &*rw.body;
         let p = Relayout::of(b, op);
         let Some(f) = b.def_named(p.source, "linalg.fill") else { return false };
-        let value = b[f].operands[0];
+        let value = b[f].operands()[0];
         if p.padding.is_some_and(|pad| !b.same_int_or_value(Ofr::V(pad), Ofr::V(value))) || b.uses_len(p.dest) != 1 {
             return false;
         }
@@ -839,9 +842,9 @@ impl LinalgCanon {
     #[rewrite("tensor.pad")]
     fn fold_fill_with_pad(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let src = b[op].operands[0];
+        let src = b[op].operands()[0];
         let Some(f) = b.def_named(src, "linalg.fill") else { return false };
-        let Some(value) = b.constant_padding(op).filter(|v| *v == b[f].operands[0]) else { return false };
+        let Some(value) = b.constant_padding(op).filter(|v| *v == b[f].operands()[0]) else { return false };
         let rt = b[b[op].results[0]].ty.clone();
         let Some(dims) = Lg::dims(&rt) else { return false };
         let [low, high] = b.pad_lists(op);
@@ -853,7 +856,7 @@ impl LinalgCanon {
                 sizes.push(Ofr::C(*d));
                 continue;
             }
-            let k = rw.emit(&arith::Constant::new(Attribute::index(i as i64), Type::Index));
+            let k = rw.emit(arith::Constant::new(Attribute::index(i as i64), Type::Index));
             let k = rw.body[k].results[0];
             let dim = rw.create_or_fold(OpData::build("tensor.dim").operands(&[src, k]), &[Type::Index])[0];
             sizes.push(rw.composed_folded_apply(sum.clone(), &[Ofr::V(dim), low[i], high[i]]));
@@ -880,16 +883,16 @@ impl LinalgCanon {
     #[rewrite("tensor.insert_slice")]
     fn fold_insert_pad_into_fill(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(pad) = b.def_named(b[op].operands[0], "tensor.pad") else { return false };
+        let Some(pad) = b.def_named(b[op].operands()[0], "tensor.pad") else { return false };
         let rank = |v: ValueId| Lg::dims(&b[v].ty).map_or(0, |d| d.len());
         let flat = |o: OpId| ["static_offsets", "static_sizes", "static_strides"].map(|n| b.dense_i64(o, n));
-        if rank(b[op].results[0]) != rank(b[op].operands[0]) {
+        if rank(b[op].results[0]) != rank(b[op].operands()[0]) {
             return false;
         }
         let [io, is, it] = flat(op);
-        let mut first = b[op].operands[1];
+        let mut first = b[op].operands()[1];
         while let Some(prev) = b.def_named(first, "tensor.insert_slice") {
-            if rank(b[prev].results[0]) != rank(b[prev].operands[0]) {
+            if rank(b[prev].results[0]) != rank(b[prev].operands()[0]) {
                 return false;
             }
             let [po, ps, pt] = flat(prev);
@@ -903,15 +906,15 @@ impl LinalgCanon {
             if !disjoint {
                 break;
             }
-            first = b[prev].operands[1];
+            first = b[prev].operands()[1];
         }
         let Some(fill) = b.def_named(first, "linalg.fill") else { return false };
-        if b.constant_padding(pad) != Some(b[fill].operands[0]) {
+        if b.constant_padding(pad) != Some(b[fill].operands()[0]) {
             return false;
         }
         let [low, _] = b.pad_lists(pad);
         let [offsets, _, strides] = b.slice_lists(op);
-        let (psrc, dst, rt) = (b[pad].operands[0], b[op].operands[1], b[b[op].results[0]].ty.clone());
+        let (psrc, dst, rt) = (b[pad].operands()[0], b[op].operands()[1], b[b[op].results[0]].ty.clone());
         let pdims = Lg::dims(&b[psrc].ty).unwrap_or_default();
         rw.set_before(op);
         let add = AffineMap { dims: 0, syms: 2, results: vec![AffineExpr::Sym(0).add(AffineExpr::Sym(1))] };
@@ -930,8 +933,8 @@ impl LinalgCanon {
     #[rewrite("linalg.transpose")]
     fn fold_fill_with_transpose(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(f) = b.def_named(b[op].operands[0], "linalg.fill") else { return false };
-        let (value, init) = (b[f].operands[0], b[op].operands[1]);
+        let Some(f) = b.def_named(b[op].operands()[0], "linalg.fill") else { return false };
+        let (value, init) = (b[f].operands()[0], b[op].operands()[1]);
         rw.set_before(op);
         let r = rw.fill(value, init);
         rw.replace_op(op, &r);
@@ -951,9 +954,9 @@ impl LinalgCanon {
     #[rewrite("linalg.transpose")]
     fn fold_transpose_with_transpose(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(d) = b.def_named(b[op].operands[0], "linalg.transpose") else { return false };
+        let Some(d) = b.def_named(b[op].operands()[0], "linalg.transpose") else { return false };
         let folded = Lg::permute(&b.dense_i64(d, "permutation"), &b.dense_i64(op, "permutation"));
-        let (input, init) = (b[d].operands[0], b[op].operands[1]);
+        let (input, init) = (b[d].operands()[0], b[op].operands()[1]);
         rw.set_before(op);
         let r = rw.transpose(input, init, &folded);
         rw.replace_op(op, &r);
@@ -963,13 +966,13 @@ impl LinalgCanon {
     #[rewrite("linalg.transpose")]
     fn swap_transpose_with_broadcast(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let input = b[op].operands[0];
+        let input = b[op].operands()[0];
         let Some(bc) = b.def_named(input, "linalg.broadcast").filter(|_| b.uses_len(input) == 1) else { return false };
         let (dims, perm) = (b.dense_i64(bc, "dimensions"), b.dense_i64(op, "permutation"));
         let result_perm = Lg::drop_dims(&perm, &dims);
         let inv = Lg::invert(&perm);
         let result_dims: Vec<i64> = dims.iter().map(|d| inv[*d as usize]).collect();
-        let (src, init) = (b[bc].operands[0], b[op].operands[1]);
+        let (src, init) = (b[bc].operands()[0], b[op].operands()[1]);
         let (shape, elem) = (Lg::dims(&b[src].ty).unwrap_or_default(), b[src].ty.element_type().clone());
         rw.set_before(op);
         let mut sizes = Vec::new();
@@ -991,16 +994,16 @@ impl LinalgCanon {
 
 impl LinalgCanon {
     pub fn fold<'a>(b: &mut Body<'a>, op: OpId, c: &[Option<Attribute<'a>>]) -> Fold<'a> {
-        let name = b[op].name.clone();
+        let name = alloc::string::String::from(b[op].name());
         match &*name {
             "linalg.transpose" => {
-                let input = b[op].operands[0];
+                let input = b[op].operands()[0];
                 let p = b.dense_i64(op, "permutation");
                 if Lg::is_tensor(&b[input].ty) && Lg::is_identity(&p) { Folded::Value(input).into() } else { Fold::Failed }
             }
             "linalg.index" => {
                 let ranges = b.parent_op(op).filter(|p| b.has(*p, Trait::LinalgOp)).and_then(|p| b.static_loop_ranges(p));
-                match (ranges, Lg::int(b[op].get("dim"))) {
+                match (ranges, Lg::int(b[op].get("dim").as_ref())) {
                     (Some(r), Some(d)) if r.get(d as usize) == Some(&1) => Folded::Attr(Attribute::index(0)).into(),
                     _ => Fold::Failed,
                 }

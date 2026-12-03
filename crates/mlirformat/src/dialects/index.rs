@@ -88,7 +88,7 @@ impl Print for CmpOp<'_> {
         if self.ty != Type::Index || self.result != Type::I1 {
             return Err(fmt::Error);
         }
-        p.op_name(Self::NAME)?;
+        p.op_name(Self::spec().name)?;
         let ids = p.ids();
         write!(p, " {}({}, {})", self.predicate().ok_or(fmt::Error)?, ids.v(self.lhs), ids.v(self.rhs))?;
         p.attr_dict("", &self.attrs, &[])?;

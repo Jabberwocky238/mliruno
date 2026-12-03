@@ -5,56 +5,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::ops::{Index, IndexMut};
 
-use mlirformat::{Attribute, Block, BlockArg, Error, Extended, FunctionType, IntoStatic, Item, MlirOpt, Module, NamedAttr, Operation, Reborrow, Region, ResultDef, Source, Str, Type, Value};
+use mlirformat::{Attribute, BlockArg, BlockId, Error, Extended, FunctionType, Head, Id, IntoStatic, Item, MlirOpt, Module, Name, NameTable, NamedAttr, Op, OpId, Operation, Reborrow, RegionId, Source, Str, StrAt, Type, ValueId};
 
-pub trait Id: Copy {
-    fn seg(self) -> u32;
-    fn index(self) -> u32;
-}
 
 macro_rules! ids {
-    ($($(#[$m:meta])* $id:ident => $data:ident $(<$lt:lifetime>)?, $field:ident, $kind:ident;)*) => {$(
-        $(#[$m])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        pub struct $id(core::num::NonZeroU64);
-
-        impl $id {
-            #[inline]
-            pub(crate) const fn at(seg: u32, index: u32) -> Self {
-                match core::num::NonZeroU64::new(((seg as u64 + 1) << 32) | index as u64) {
-                    Some(n) => Self(n),
-                    None => unreachable!(),
-                }
-            }
-
-            #[inline]
-            #[allow(dead_code)]
-            pub(crate) const fn raw(self) -> u64 {
-                self.0.get()
-            }
-
-            #[inline]
-            #[allow(dead_code)]
-            pub(crate) const fn from_raw(raw: u64) -> Self {
-                match core::num::NonZeroU64::new(raw) {
-                    Some(n) => Self(n),
-                    None => unreachable!(),
-                }
-            }
-        }
-
-        impl Id for $id {
-            #[inline]
-            fn seg(self) -> u32 {
-                ((self.0.get() >> 32) - 1) as u32
-            }
-
-            #[inline]
-            fn index(self) -> u32 {
-                self.0.get() as u32
-            }
-        }
-
+    ($($id:ident => $data:ident $(<$lt:lifetime>)?, $field:ident, $kind:ident;)*) => {$(
         impl<'a> Index<$id> for Body<'a> {
             type Output = $data $(<$lt>)?;
             #[inline]
@@ -120,7 +75,7 @@ macro_rules! ids {
 }
 
 ids! {
-    OpId => OpData<'a>, ops, Op;
+    OpId => OpNode<'a>, ops, Op;
     BlockId => BlockData, blocks, Block;
     RegionId => RegionData, regions, Region;
     ValueId => ValueData<'a>, values, Value;
@@ -178,11 +133,22 @@ macro_rules! shift_fields {
 }
 
 shift_fields! {
-    OpData<'a> { operands, results, successors, regions, parent, prev, next }
     BlockData { args, first, last, parent }
     RegionData { blocks, parent }
     ValueData<'a> { def, uses }
     Use { op }
+}
+
+impl Shift for OpNode<'_> {
+    fn shift(mut self, o: &Offsets) -> Self {
+        {
+            let mut parts = self.op.parts_mut();
+            parts.operands().for_each(|v| *v = v.shift(o));
+            parts.successors().for_each(|b| *b = b.shift(o));
+            parts.regions().for_each(|r| *r = r.shift(o));
+        }
+        OpNode { results: self.results.shift(o), parent: self.parent.shift(o), prev: self.prev.shift(o), next: self.next.shift(o), ..self }
+    }
 }
 
 impl Shift for Def {
@@ -202,7 +168,7 @@ impl<'a> Shift for Seg<'a> {
 
 ids! {
     @saved
-    Op => OpId, OpData<'a>, ops;
+    Op => OpId, OpNode<'a>, ops;
     Block => BlockId, BlockData, blocks;
     Region => RegionId, RegionData, regions;
     Value => ValueId, ValueData<'a>, values;
@@ -256,77 +222,6 @@ pub struct Lent(Links);
 const PARTS_PER_THREAD: usize = 4;
 
 #[derive(Debug, Clone)]
-pub struct IdVec<K, T> {
-    base: u32,
-    segs: Vec<Vec<T>>,
-    fill: T,
-    _k: core::marker::PhantomData<K>,
-}
-
-impl<K: Id, T: Clone + Default> Default for IdVec<K, T> {
-    fn default() -> Self {
-        Self::new(T::default())
-    }
-}
-
-impl<K: Id, T: Clone> IdVec<K, T> {
-    pub fn new(fill: T) -> Self {
-        Self { base: 0, segs: Vec::new(), fill, _k: core::marker::PhantomData }
-    }
-
-    #[inline]
-    pub fn get(&self, k: K) -> &T {
-        self.segs.get(k.seg().wrapping_sub(self.base) as usize).and_then(|s| s.get(k.index() as usize)).unwrap_or(&self.fill)
-    }
-
-    pub fn get_mut(&mut self, k: K) -> &mut T {
-        let fill = self.fill.clone();
-        let (row, i) = (self.row(k.seg()), k.index() as usize);
-        if row.len() <= i {
-            row.resize(i + 1, fill);
-        }
-        &mut row[i]
-    }
-
-    fn row(&mut self, seg: u32) -> &mut Vec<T> {
-        if self.segs.is_empty() {
-            self.base = seg;
-        } else if seg < self.base {
-            self.segs.splice(0..0, (seg..self.base).map(|_| Vec::new()));
-            self.base = seg;
-        }
-        let s = (seg - self.base) as usize;
-        if self.segs.len() <= s {
-            self.segs.resize_with(s + 1, Vec::new);
-        }
-        &mut self.segs[s]
-    }
-
-    pub fn push(&mut self, seg: u32, v: T) -> u32 {
-        let row = self.row(seg);
-        row.push(v);
-        row.len() as u32 - 1
-    }
-
-    pub fn take_row(&mut self, seg: u32) -> Vec<T> {
-        core::mem::take(self.row(seg))
-    }
-
-    pub fn put_row(&mut self, seg: u32, row: Vec<T>) {
-        *self.row(seg) = row;
-    }
-
-    pub fn entries_mut(&mut self) -> impl Iterator<Item = &mut T> {
-        self.segs.iter_mut().flatten()
-    }
-
-    #[inline]
-    pub fn set(&mut self, k: K, v: T) {
-        *self.get_mut(k) = v;
-    }
-}
-
-#[derive(Debug, Clone)]
 enum Undo<'a> {
     Saved(alloc::boxed::Box<Saved<'a>>),
     Link(OpId, Links),
@@ -378,7 +273,7 @@ pub struct Checkpoint {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Seg<'a> {
-    ops: Vec<OpData<'a>>,
+    ops: Vec<OpNode<'a>>,
     blocks: Vec<BlockData>,
     regions: Vec<RegionData>,
     values: Vec<ValueData<'a>>,
@@ -508,23 +403,51 @@ impl PartialEq for UseSlots {
     }
 }
 
+/// An op of a body: its op struct, and where the body keeps it
+pub struct OpNode<'a> {
+    pub op: alloc::boxed::Box<dyn Op<'a> + 'a>,
+    pub results: Ids<ValueId>,
+    pub parent: Option<BlockId>,
+    pub info: Option<&'a mlirformat::OpInfo>,
+    /// How many of its regions `add_region` has handed out
+    pub(crate) given: u32,
+    /// Erased: its regions are emptied and its operands no longer used
+    pub(crate) erased: bool,
+    pub(crate) prev: Option<OpId>,
+    pub(crate) next: Option<OpId>,
+    pub(crate) order: Order,
+    pub(crate) slots: UseSlots,
+}
+
+impl Clone for OpNode<'_> {
+    fn clone(&self) -> Self {
+        OpNode { op: self.op.clone_box(), results: self.results.clone(), parent: self.parent, info: self.info, given: self.given, erased: self.erased, prev: self.prev, next: self.next, order: self.order.clone(), slots: self.slots.clone() }
+    }
+}
+
+impl PartialEq for OpNode<'_> {
+    fn eq(&self, o: &Self) -> bool {
+        self.op.eq_dyn(&*o.op) && self.results == o.results && self.parent == o.parent && self.erased == o.erased
+    }
+}
+
+impl core::fmt::Debug for OpNode<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("OpNode").field("name", &self.op.name()).field("results", &self.results).field("parent", &self.parent).finish_non_exhaustive()
+    }
+}
+
+/// An op to build, by name (being replaced by the op structs: `emit`)
 #[derive(Debug, Clone, PartialEq)]
 pub struct OpData<'a> {
     pub name: Str<'a>,
     pub operands: Ids<ValueId>,
-    pub results: Ids<ValueId>,
     pub successors: Ids<BlockId>,
     pub properties: Vec<NamedAttr<'a>>,
     pub regions: Ids<RegionId>,
     pub attributes: Vec<NamedAttr<'a>>,
     pub loc: Option<Str<'a>>,
-    pub parent: Option<BlockId>,
     pub defaults: bool,
-    pub info: Option<&'a mlirformat::OpInfo>,
-    pub(crate) prev: Option<OpId>,
-    pub(crate) next: Option<OpId>,
-    pub(crate) order: Order,
-    pub(crate) slots: UseSlots,
 }
 
 #[derive(Debug, Default)]
@@ -656,7 +579,7 @@ impl PartialEq for SymbolIndex {
 
 #[derive(Debug)]
 pub(crate) struct Outside<'a> {
-    symbols: alloc::sync::Arc<BTreeMap<String, OpData<'a>>>,
+    symbols: alloc::sync::Arc<BTreeMap<String, OpNode<'a>>>,
     made: Vec<OpId>,
     escaped: core::sync::atomic::AtomicBool,
 }
@@ -712,7 +635,7 @@ impl<'a> Body<'a> {
 
 impl<'a> Body<'a> {
     pub fn top_block(&self, op: OpId) -> BlockId {
-        self[self[op].regions[0]].blocks[0]
+        self[self[op].regions()[0]].blocks[0]
     }
 
     pub fn checkpoint(&mut self) -> Checkpoint {
@@ -927,7 +850,7 @@ impl<'a> Body<'a> {
             .map(|segs| {
                 move || {
                     for s in segs {
-                        s.ops.iter_mut().for_each(|o| o.loc = None);
+                        s.ops.iter_mut().for_each(|o| o.set_loc(None));
                         s.values.iter_mut().for_each(|v| v.loc = None);
                     }
                 }
@@ -947,7 +870,7 @@ impl<'a> Body<'a> {
     pub fn lendable(&self, op: OpId) -> bool {
         self.seg_root(op)
             && !self.seg(op.seg()).mixed
-            && self[op].operands.is_empty()
+            && self[op].operands().is_empty()
             && self[op].results.iter().all(|r| self[*r].uses.is_empty())
     }
 
@@ -961,18 +884,16 @@ impl<'a> Body<'a> {
             ancestors.push(a);
             at = self.parent_op(a);
         }
-        let attrs: Vec<NamedAttr<'a>> = ancestors.into_iter().rev().flat_map(|a| self[a].attributes.iter().cloned()).collect();
+        let attrs: Vec<NamedAttr<'a>> = ancestors.into_iter().rev().flat_map(|a| self[a].attributes()).collect();
         let (s, parent) = (op.seg(), Lent(self.links(op)));
         let seg = self.take_seg(s);
         self.seg_mut(s).away = Some(parent.0);
         let mut sub = Body { ctx: self.ctx, segs: alloc::vec![Seg::default(), seg], seg0: s - 1, home: s - 1, root: OpId::at(s - 1, 0), items: Vec::new(), journal: self.journal.lent(), outside: None, diagnostics: Vec::new(), symbols: SymbolIndex::default() };
-        let root = sub.create(OpData::named("builtin.module"), &[]);
+        let (root, block) = sub.module_op();
         sub.root = root;
         for n in attrs {
             sub[root].set(&n.name, n.value.unwrap_or(Attribute::Unit));
         }
-        let region = sub.add_region(root);
-        let block = sub.add_block(region, &[]);
         sub.raw_links(op, Links { prev: None, next: None, parent: None });
         sub.insert(op, block, None);
         sub.home = s;
@@ -991,7 +912,7 @@ impl<'a> Body<'a> {
         }
     }
 
-    pub fn outside_symbol(&self, table: OpId, name: &str) -> Option<&OpData<'a>> {
+    pub fn outside_symbol(&self, table: OpId, name: &str) -> Option<&OpNode<'a>> {
         self.outside.as_ref().filter(|_| table == self.root)?.symbols.get(name)
     }
 
@@ -1011,11 +932,11 @@ impl<'a> Body<'a> {
         }
     }
 
-    fn symbols_in(&self, op: OpId) -> BTreeMap<String, OpData<'a>> {
+    fn symbols_in(&self, op: OpId) -> BTreeMap<String, OpNode<'a>> {
         let mut out = BTreeMap::new();
         for o in self.children(op) {
             if let Some(name) = self.sym_name(o) {
-                out.entry(String::from(name)).or_insert_with(|| OpData { regions: crate::Ids::new(), operands: crate::Ids::new(), results: crate::Ids::new(), successors: crate::Ids::new(), parent: None, ..self[o].clone() });
+                out.entry(String::from(name)).or_insert_with(|| OpNode { results: crate::Ids::new(), parent: None, prev: None, next: None, ..self[o].clone() });
             }
         }
         out
@@ -1030,7 +951,7 @@ impl<'a> Body<'a> {
         if sub.ops(top).filter(|x| !o.made.contains(x)).count() != 1 {
             return false;
         }
-        let made: Vec<(String, Option<Attribute<'a>>)> = o.made.iter().filter_map(|d| Some((String::from(sub.sym_name(*d)?), sub[*d].get("function_type").cloned()))).collect();
+        let made: Vec<(String, Option<Attribute<'a>>)> = o.made.iter().filter_map(|d| Some((String::from(sub.sym_name(*d)?), sub[*d].get("function_type")))).collect();
         if made.iter().any(|(n, t)| declared.get(n).is_some_and(|have| have != t)) {
             return false;
         }
@@ -1061,21 +982,22 @@ impl<'a> Body<'a> {
     fn merge_declared(&mut self, table: OpId, made: Vec<OpId>) {
         let block = self.top_block(table);
         for d in made {
-            let have = self.sym_name(d).and_then(|n| self.find_symbol(table, n)).is_some_and(|e| self[e].name == "llvm.func");
+            let have = self.sym_name(d).and_then(|n| self.find_symbol(table, &n)).is_some_and(|e| self[e].name() == "llvm.func");
             if have {
                 continue;
             }
-            let data = OpData { regions: crate::Ids::new(), operands: crate::Ids::new(), results: crate::Ids::new(), successors: crate::Ids::new(), parent: None, ..self[d].clone() };
+            let mut decl = self[d].op.clone_box();
             let home = core::mem::replace(&mut self.home, table.seg());
-            let n = self.push_op(data, &[]);
-            self.add_region(n);
+            let fresh: Vec<RegionId> = decl.parts().regions().map(|_| self.new_region()).collect();
+            decl.parts_mut().regions().zip(fresh).for_each(|(r, f)| *r = f);
+            let n = self.create_op(decl);
             self.home = home;
             self.insert(n, block, Some(0));
         }
     }
 
     pub fn map_ops_in<X: moremath::Executor + Sync, T: Send>(&self, op: OpId, exec: &X, f: &(dyn Fn(&Self, &[OpId]) -> T + Sync)) -> Vec<T> {
-        let ops: Vec<OpId> = self[op].regions.iter().flat_map(|r| self[*r].blocks.iter()).flat_map(|b| self.ops(*b)).collect();
+        let ops: Vec<OpId> = self[op].regions().iter().flat_map(|r| self[*r].blocks.iter()).flat_map(|b| self.ops(*b)).collect();
         let chunk = ops.len().div_ceil(moremath::Executor::threads(exec).max(1) * PARTS_PER_THREAD).max(1);
         let mut found: Vec<Option<T>> = ops.chunks(chunk).map(|_| None).collect();
         let tasks = found
@@ -1144,7 +1066,7 @@ impl<'a> Body<'a> {
             })
             .collect();
         moremath::Executor::execute(exec, tasks);
-        let mut declared: BTreeMap<String, Option<Attribute<'a>>> = symbols.iter().filter(|(_, d)| d.name == "llvm.func").map(|(n, d)| (n.clone(), d.get("function_type").cloned())).collect();
+        let mut declared: BTreeMap<String, Option<Attribute<'a>>> = symbols.iter().filter(|(_, d)| d.name() == "llvm.func").map(|(n, d)| (n.clone(), d.get("function_type"))).collect();
         let decided: Vec<Option<(Result<(), Error>, Body<'a>, Lent, Checkpoint, bool)>> = done
             .into_iter()
             .map(|d| {
@@ -1207,25 +1129,6 @@ impl<'a> Body<'a> {
     }
 }
 
-impl From<ValueId> for Value<'_> {
-    fn from(v: ValueId) -> Self {
-        Value { name: Str::Owned(alloc::format!("{}", v.raw())), index: None }
-    }
-}
-
-pub trait TypedOp {
-    fn split<'a>(&self) -> (OpData<'a>, Vec<Type<'a>>);
-}
-
-impl<O> TypedOp for O
-where
-    for<'o> Operation<'static>: TryFrom<&'o O, Error = Error>,
-{
-    fn split<'a>(&self) -> (OpData<'a>, Vec<Type<'a>>) {
-        OpData::of(self).unwrap_or_else(|e| panic!("{e}"))
-    }
-}
-
 impl<'a> OpData<'a> {
     /// The op at `loc` (the location of the op it replaces, say).
     pub fn located(mut self, loc: Option<Str<'a>>) -> Self {
@@ -1250,10 +1153,10 @@ impl Body<'_> {
 
     pub fn fold_memref_cast(&mut self, op: OpId, inner: Option<ValueId>) -> bool {
         let mut folded = false;
-        for i in 0..self[op].operands.len() {
-            let v = self[op].operands[i];
+        for i in 0..self[op].operands().len() {
+            let v = self[op].operands()[i];
             let Some(c) = self.def_named(v, "memref.cast") else { continue };
-            let src = self[c].operands[0];
+            let src = self[c].operands()[0];
             if Some(v) != inner && self.is_ranked_memref(src) {
                 self.set_operand(op, i, src);
                 folded = true;
@@ -1276,27 +1179,25 @@ impl Body<'_> {
 }
 
 impl<'a> OpData<'a> {
-    pub fn of<O>(op: &O) -> Result<(Self, Vec<Type<'a>>), Error>
-    where
-        for<'o> Operation<'static>: TryFrom<&'o O, Error = Error>,
-    {
-        let g = Operation::try_from(op)?;
-        if !g.regions.is_empty() || !g.successors.is_empty() {
-            return Err(alloc::format!("`{}`: regions and successors are built in the body", g.name).into());
+    /// The op `name` as `mlir-opt`'s builders make it, filled in below (being migrated to the
+    /// op structs: `emit`)
+    pub fn build(name: &str) -> Self {
+        let mut d = OpData::named(alloc::string::String::from(name));
+        for (k, v) in builder_sets(name) {
+            d.set(k, v);
         }
-        let mut data = OpData::build(&g.name);
-        data.operands = g.operands.iter().map(|v| v.name.parse().map(ValueId).map_err(|_| Error::from(alloc::format!("`{}`: operand `%{}` is not a ValueId", g.name, v.name)))).collect::<Result<_, _>>()?;
-        if let Some(Attribute::Dict(props)) = g.properties {
-            props.into_iter().for_each(|a| data.set(&a.name, a.value.unwrap_or(Attribute::Unit)));
-        }
-        g.attributes.into_iter().for_each(|a| data.set(&a.name, a.value.unwrap_or(Attribute::Unit)));
-        Ok((data, g.ty.results))
+        d.defaults = true;
+        d
     }
-}
 
-impl<'a> OpData<'a> {
     pub fn named(name: impl Into<Str<'a>>) -> Self {
-        Self { name: name.into(), operands: crate::Ids::new(), results: crate::Ids::new(), successors: crate::Ids::new(), properties: Vec::new(), regions: crate::Ids::new(), attributes: Vec::new(), loc: None, parent: None, defaults: false, info: None, prev: None, next: None, order: Order::default(), slots: UseSlots::default() }
+        Self { name: name.into(), operands: crate::Ids::new(), successors: crate::Ids::new(), properties: Vec::new(), regions: crate::Ids::new(), attributes: Vec::new(), loc: None, defaults: false }
+    }
+
+    /// The regions the op holds, made with [`Body::new_region`]
+    pub fn regions(mut self, r: &[RegionId]) -> Self {
+        self.regions = r.to_vec().into();
+        self
     }
 
     fn dict(&self, inherent: bool) -> &[NamedAttr<'a>] {
@@ -1312,11 +1213,6 @@ impl<'a> OpData<'a> {
         out.extend(self.attributes.iter().cloned());
         out.sort_by(|a, b| a.name.cmp(&b.name));
         out
-    }
-
-    #[inline]
-    pub fn gpu_kernel(&self) -> bool {
-        self.get("kernel").is_some() || self.get("gpu.kernel").is_some()
     }
 
     #[inline]
@@ -1360,17 +1256,144 @@ impl<'a> OpData<'a> {
     }
 }
 
+impl<'a> OpNode<'a> {
+    #[inline]
+    pub fn name(&self) -> &str {
+        self.op.name()
+    }
+
+    /// Its operands, in order
+    pub fn operands(&self) -> Ids<ValueId> {
+        self.op.parts().operands().collect()
+    }
+
+    pub fn operand(&self, i: usize) -> ValueId {
+        self.op.parts().operands().nth(i).expect("an operand of the op")
+    }
+
+    pub fn successors(&self) -> Ids<BlockId> {
+        self.op.parts().successors().collect()
+    }
+
+    /// Its regions; none once erased
+    pub fn regions(&self) -> Ids<RegionId> {
+        if self.erased {
+            return Ids::new();
+        }
+        self.op.parts().regions().collect()
+    }
+
+    pub fn loc(&self) -> Option<Str<'a>> {
+        self.op.parts().loc.cloned()
+    }
+
+    pub fn set_loc(&mut self, loc: Option<Str<'a>>) {
+        if let Some(l) = self.op.parts_mut().loc {
+            *l = loc;
+        }
+    }
+
+    /// Its discardable attributes
+    pub fn attributes(&self) -> Vec<NamedAttr<'a>> {
+        self.op.parts().attrs.to_vec()
+    }
+
+    /// Sets its discardable attributes to `attrs`
+    pub fn set_attributes(&mut self, attrs: Vec<NamedAttr<'a>>) {
+        let name = String::from(self.name());
+        match self.op.parts_mut().attrs {
+            Some(a) => *a = attrs,
+            None => assert!(attrs.is_empty(), "`{name}` keeps no discardable attributes"),
+        }
+    }
+
+    /// Its inherent attributes (the properties set), by name
+    pub fn properties(&self) -> Vec<NamedAttr<'a>> {
+        match self.op.to_operation().map(|g| g.properties) {
+            Ok(Some(Attribute::Dict(mut props))) => {
+                props.sort_by(|a, b| a.name.cmp(&b.name));
+                props
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Every attribute, inherent or not, by name
+    pub fn all_attrs(&self) -> Vec<NamedAttr<'a>> {
+        let mut out = self.attributes();
+        if let Ok(g) = self.op.to_operation()
+            && let Some(Attribute::Dict(props)) = g.properties
+        {
+            out.extend(props);
+        }
+        out.sort_by(|a, b| a.name.cmp(&b.name));
+        out
+    }
+
+    #[inline]
+    pub fn gpu_kernel(&self) -> bool {
+        self.get("kernel").is_some() || self.get("gpu.kernel").is_some()
+    }
+
+    #[inline]
+    pub fn has_flag(&self, name: &str) -> bool {
+        matches!(self.get(name), Some(Attribute::Bool(true) | Attribute::Unit))
+    }
+
+    #[inline]
+    pub fn get(&self, name: &str) -> Option<Attribute<'a>> {
+        self.op.attr(name)
+    }
+
+    pub fn set(&mut self, name: &str, value: Attribute<'a>) {
+        if let Err(e) = self.op.set_attr(name, Some(value)) {
+            panic!("`{}`: {name}: {e}", self.op.name());
+        }
+    }
+
+    pub fn remove(&mut self, name: &str) -> bool {
+        self.get(name).is_some() && self.op.set_attr(name, None).is_ok()
+    }
+
+    pub fn get_str(&self, name: &str) -> Option<String> {
+        match self.get(name)? {
+            Attribute::Str { lit, .. } => Some(String::from(&*lit)),
+            _ => None,
+        }
+    }
+
+    /// The op struct `T` it is, if it is one
+    #[inline]
+    pub fn typed<T: Op<'a>>(&self) -> Option<&T> {
+        mlirformat::downcast_ref::<T>(&*self.op)
+    }
+
+    #[inline]
+    pub fn typed_mut<T: Op<'a>>(&mut self) -> Option<&mut T> {
+        mlirformat::downcast_mut::<T>(&mut *self.op)
+    }
+}
+
 impl<'a> Body<'a> {
     pub fn new(ctx: Ctx<'a>) -> Self {
         let mut body = Self { ctx, segs: alloc::vec![Seg::default()], seg0: 0, home: 0, root: OpId::at(0, 0), journal: Journal::default(), items: Vec::new(), outside: None, diagnostics: Vec::new(), symbols: SymbolIndex::default() };
-        body.root = body.create(OpData::named("builtin.module"), &[]);
-        let region = body.add_region(body.root);
-        body.add_block(region, &[]);
+        body.root = body.module_op().0;
         body
     }
 
     pub fn create(&mut self, data: OpData<'a>, types: &[Type<'a>]) -> OpId {
         self.adopt(data, types.iter().cloned())
+    }
+
+    /// `op` put in the body as [`create_op`](Self::create_op), kept with the function `block` is in
+    pub fn create_op_for(&mut self, block: BlockId, op: alloc::boxed::Box<dyn Op<'a> + 'a>) -> OpId {
+        if self[block].parent.is_some_and(|r| self[r].parent == self.root) {
+            return self.create_op(op);
+        }
+        let home = core::mem::replace(&mut self.home, block.seg());
+        let id = self.create_op(op);
+        self.home = home;
+        id
     }
 
     pub fn create_for(&mut self, block: BlockId, data: OpData<'a>, types: &[Type<'a>]) -> OpId {
@@ -1383,37 +1406,104 @@ impl<'a> Body<'a> {
         op
     }
 
-    pub fn adopt(&mut self, mut data: OpData<'a>, types: impl IntoIterator<Item = Type<'a>>) -> OpId {
+    pub fn adopt(&mut self, data: OpData<'a>, types: impl IntoIterator<Item = Type<'a>>) -> OpId {
+        let given = data.regions.len() as u32;
+        let op = self.build_op(data, types.into_iter().collect());
+        let id = self.create_op(op);
+        self[id].given = self[id].given.max(given);
+        id
+    }
+
+    pub fn push_op(&mut self, data: OpData<'a>, types: &[Type<'a>]) -> OpId {
+        self.adopt(data, types.iter().cloned())
+    }
+
+    /// The op struct `data` names, with as many regions as the struct has (new, empty ones)
+    /// when `data` gives none
+    fn build_op(&mut self, mut data: OpData<'a>, results: Vec<Type<'a>>) -> alloc::boxed::Box<dyn Op<'a> + 'a> {
         if data.defaults {
             for a in self.ctx.opt.defaults(&data.name) {
                 if data.get(&a.name).is_none() {
                     data.set(&a.name, a.value.unwrap_or(Attribute::Unit));
                 }
             }
-            data.defaults = false;
         }
-        data.info = self.ctx.opt.op_info(&data.name);
-        self.place(&mut data);
-        self.push_known(data, types)
+        let inputs = self.types(&data.operands);
+        let fresh = data.regions.is_empty();
+        let mut want = data.regions.to_vec();
+        loop {
+            let g = Operation {
+                results: Vec::new(),
+                name: data.name.clone(),
+                operands: data.operands.to_vec(),
+                successors: data.successors.to_vec(),
+                properties: (!data.properties.is_empty()).then(|| Attribute::Dict(data.properties.clone())),
+                regions: want.clone(),
+                attributes: data.attributes.clone(),
+                ty: FunctionType { inputs: inputs.clone(), results: results.clone() },
+                loc: data.loc.clone(),
+            };
+            match self.ctx.opt.build(g) {
+                Ok(mut op) => {
+                    if fresh && !want.is_empty() {
+                        let made: Vec<RegionId> = want.iter().map(|_| self.new_region()).collect();
+                        op.parts_mut().regions().zip(made).for_each(|(r, m)| *r = m);
+                    }
+                    return op;
+                }
+                Err(_) if fresh && want.len() < 4 => want.push(RegionId::at(u32::MAX - 1, want.len() as u32)),
+                Err(g) => panic!("`{}`: no op struct takes it ({} operands, {} results, {} regions)", g.name, g.operands.len(), g.ty.results.len(), g.regions.len()),
+            }
+        }
     }
 
-    pub fn push_op(&mut self, mut data: OpData<'a>, types: &[Type<'a>]) -> OpId {
-        data.info = self.ctx.opt.op_info(&data.name);
-        self.push_known(data, types.iter().cloned())
+    /// Puts `op` in the body (in no block yet): its results made, its operands used, its
+    /// regions its own
+    pub fn create_op(&mut self, op: alloc::boxed::Box<dyn Op<'a> + 'a>) -> OpId {
+        self.push_node(op, true)
     }
 
-    fn push_known(&mut self, data: OpData<'a>, types: impl IntoIterator<Item = Type<'a>>) -> OpId {
+    /// Puts the op struct `op` in the body (in no block yet)
+    pub fn emit<O: Op<'a>>(&mut self, op: O) -> OpId {
+        self.create_op(alloc::boxed::Box::new(op))
+    }
+
+    pub(crate) fn push_node(&mut self, op: alloc::boxed::Box<dyn Op<'a> + 'a>, link: bool) -> OpId {
         let s = self.home;
         let id = OpId::at(s, self.grow(Kind::Op, s));
+        let info = self.ctx.opt.op_info(op.name());
+        let (types, operands, regions): (Vec<Type<'a>>, Ids<ValueId>, Ids<RegionId>) = {
+            let p = op.parts();
+            (p.result_types().cloned().collect(), p.operands().collect(), p.regions().collect())
+        };
         let mut slots = UseSlots::default();
-        for (index, v) in data.operands.iter().enumerate() {
-            self.link(s, v.seg());
-            slots.0.push(self[*v].uses.push(Use { op: id, index: index as u32 }));
+        if link {
+            for (index, v) in operands.iter().enumerate() {
+                self.link(s, v.seg());
+                slots.0.push(self[*v].uses.push(Use { op: id, index: index as u32 }));
+            }
         }
-        self.seg_mut(s).ops.push(OpData { results: crate::Ids::new(), parent: None, prev: None, next: None, order: Order::default(), slots, ..data });
+        self.seg_mut(s).ops.push(OpNode { op, results: crate::Ids::new(), parent: None, info, given: 0, erased: false, prev: None, next: None, order: Order::default(), slots });
         let results = types.into_iter().enumerate().map(|(i, ty)| self.value(ty, Def::Result(id, i as u32), None)).collect();
         self[id].results = results;
+        for r in regions {
+            self[r].parent = id;
+        }
         id
+    }
+
+    /// Uses `operands` and `successors` in `op`, put in it without being used (as read)
+    pub(crate) fn relink(&mut self, op: OpId, operands: &[ValueId], successors: &[BlockId]) {
+        {
+            let mut parts = self[op].op.parts_mut();
+            parts.operands().zip(operands).for_each(|(o, v)| *o = *v);
+            parts.successors().zip(successors).for_each(|(o, b)| *o = *b);
+        }
+        self[op].slots.0.clear();
+        for (index, v) in operands.iter().enumerate() {
+            self.link(op.seg(), v.seg());
+            self.add_use(*v, Use { op, index: index as u32 });
+        }
     }
 
     pub fn absorb(&mut self, from: Body<'a>) -> Offsets {
@@ -1423,7 +1513,7 @@ impl<'a> Body<'a> {
         for seg in from.segs {
             let mut seg = seg.shift(&o);
             if !same {
-                seg.ops.iter_mut().for_each(|d| d.info = opt.op_info(&d.name));
+                seg.ops.iter_mut().for_each(|d| d.info = opt.op_info(d.op.name()));
             }
             self.segs.push(seg);
         }
@@ -1433,11 +1523,6 @@ impl<'a> Body<'a> {
     pub fn swap_in(&mut self, old: OpId, new: OpId) {
         self.insert_before(new, old);
         self.detach(old);
-    }
-
-    pub fn emit(&mut self, op: &impl TypedOp) -> OpId {
-        let (data, types) = op.split();
-        self.create(data, &types)
     }
 
     fn segment_sizes(info: &mlirformat::OpInfo, name: &str) -> bool {
@@ -1454,7 +1539,7 @@ impl<'a> Body<'a> {
     }
 
     pub fn place(&self, data: &mut OpData<'a>) {
-        let Some(info) = data.info.or_else(|| self.ctx.opt.op_info(&data.name)) else { return };
+        let Some(info) = self.ctx.opt.op_info(&data.name) else { return };
         let inherent = |a: &NamedAttr<'_>| info.inherent.contains(&&*a.name) || Self::segment_sizes(info, &a.name);
         if data.properties.iter().all(inherent) && !data.attributes.iter().any(inherent) {
             data.properties.sort_by(|a, b| a.name.cmp(&b.name));
@@ -1473,22 +1558,8 @@ impl<'a> Body<'a> {
         data.attributes = attrs;
     }
 
-    pub fn placed<'s>(&self, data: &'s OpData<'a>) -> (Option<Attribute<'s>>, Vec<NamedAttr<'s>>) {
-        let dict = |props: Vec<NamedAttr<'s>>| (!props.is_empty()).then_some(Attribute::Dict(props));
-        let Some(info) = data.info.or_else(|| self.ctx.opt.op_info(&data.name)) else {
-            return (dict(data.properties.reborrow()), data.attributes.reborrow());
-        };
-        let mut all: Vec<&NamedAttr<'a>> = data.properties.iter().collect();
-        all.extend(&data.attributes);
-        all.sort_by(|a, b| a.name.cmp(&b.name));
-        let (props, attrs): (Vec<_>, Vec<_>) = all.into_iter().map(|a| a.reborrow()).partition(|a| info.inherent.contains(&&*a.name) || Self::segment_sizes(info, &a.name));
-        (dict(props), attrs)
-    }
-
     pub fn discardable(&self, op: OpId) -> Vec<NamedAttr<'a>> {
-        let mut d = self[op].clone();
-        self.place(&mut d);
-        d.attributes
+        self[op].attributes()
     }
 
     fn value(&mut self, ty: Type<'a>, def: Def, loc: Option<Str<'a>>) -> ValueId {
@@ -1501,12 +1572,60 @@ impl<'a> Body<'a> {
         id
     }
 
-    pub fn add_region(&mut self, op: OpId) -> RegionId {
-        let s = op.seg();
+    /// `op`'s op struct made again with the result types `types` and new, empty regions (as
+    /// many as it has)
+    pub fn remade(&mut self, op: OpId, types: Vec<Type<'a>>) -> alloc::boxed::Box<dyn Op<'a> + 'a> {
+        let operands = self[op].operands();
+        self.remade_with(op, &operands, types, None)
+    }
+
+    /// `op`'s op struct made again with `operands` (cut in groups as `sizes` says, or as
+    /// [`Body::regrouped`] finds), the result types `types` and new, empty regions
+    pub fn remade_with(&mut self, op: OpId, operands: &[ValueId], types: Vec<Type<'a>>, sizes: Option<&[usize]>) -> alloc::boxed::Box<dyn Op<'a> + 'a> {
+        let mut g = self[op].op.to_operation().unwrap_or_else(|e| panic!("`{}`: {e}", self[op].name()));
+        g.regions = g.regions.iter().map(|_| self.new_region()).collect();
+        g.operands = operands.to_vec();
+        g.ty = FunctionType { inputs: self.types(operands), results: types };
+        self.grouped(op, g, sizes).unwrap_or_else(|g| panic!("`{}`: not made again of its fields", g.name))
+    }
+
+    /// A new `builtin.module` (in no block) and the block of its region
+    pub fn module_op(&mut self) -> (OpId, BlockId) {
+        let r = self.new_region();
+        let id = self.emit(mlirformat::builtin::ModuleOp::new(None, None, r));
+        self[id].given = 1;
+        (id, self.add_block(r, &[]))
+    }
+
+    /// A new region, in no op yet: to give to an op struct
+    pub fn new_region(&mut self) -> RegionId {
+        let s = self.home;
         let id = RegionId::at(s, self.grow(Kind::Region, s));
-        self.seg_mut(s).regions.push(RegionData { blocks: crate::Ids::new(), parent: op });
-        self[op].regions.push(id);
+        self.seg_mut(s).regions.push(RegionData { blocks: crate::Ids::new(), parent: OpId::at(s, u32::MAX >> 1) });
         id
+    }
+
+    /// The next region of `op` not handed out yet; past its last, one more (a variadic group
+    /// of its regions grown)
+    pub fn add_region(&mut self, op: OpId) -> RegionId {
+        let regions = self[op].regions();
+        let k = self[op].given as usize;
+        self[op].given += 1;
+        if let Some(r) = regions.get(k) {
+            return *r;
+        }
+        let home = core::mem::replace(&mut self.home, op.seg());
+        let r = self.new_region();
+        self.home = home;
+        self[r].parent = op;
+        let mut g = self[op].op.to_operation().unwrap_or_else(|e| panic!("`{}`: {e}", self[op].name()));
+        g.regions.push(r);
+        g.ty = FunctionType { inputs: self.types(&self[op].operands()), results: self.types(&self[op].results) };
+        match self.ctx.opt.build(g) {
+            Ok(new) => self[op].op = new,
+            Err(g) => panic!("`{}`: no region {} to add", g.name, k),
+        }
+        r
     }
 
     pub fn add_block(&mut self, region: RegionId, args: &[(Type<'a>, Option<Str<'a>>)]) -> BlockId {
@@ -1745,26 +1864,91 @@ impl<'a> Body<'a> {
     }
 
     pub fn set_operand(&mut self, op: OpId, index: usize, v: ValueId) {
-        let old = self[op].operands[index];
+        let old = self[op].operand(index);
         self.drop_use(old, Use { op, index: index as u32 });
         self.link(op.seg(), v.seg());
-        self[op].operands[index] = v;
+        *self[op].op.parts_mut().operands().nth(index).expect("an operand of the op") = v;
         self.add_use(v, Use { op, index: index as u32 });
     }
 
+    /// Sets every operand of `op`; of another count, the op struct is made again with them
     pub fn set_operands(&mut self, op: OpId, operands: impl Into<Ids<ValueId>>) {
         let operands = operands.into();
         self.drop_uses(op);
         self[op].slots.0.clear();
+        if operands.len() == self[op].operands().len() {
+            self[op].op.parts_mut().operands().zip(&operands).for_each(|(o, v)| *o = *v);
+        } else {
+            let new = self.regrouped(op, &operands, None).unwrap_or_else(|g| panic!("`{}`: not of {} operands", g.name, operands.len()));
+            self[op].op = new;
+        }
         for (index, v) in operands.iter().enumerate() {
             self.link(op.seg(), v.seg());
             self.add_use(*v, Use { op, index: index as u32 });
         }
-        self[op].operands = operands;
+    }
+
+    /// `op`'s op struct made again with `operands`, cut in groups as `sizes` says; without
+    /// `sizes`, the first group whose size can take the change in count does
+    pub(crate) fn regrouped(&self, op: OpId, operands: &[ValueId], sizes: Option<&[usize]>) -> Result<alloc::boxed::Box<dyn Op<'a> + 'a>, Operation<'a>> {
+        let mut base = self[op].op.to_operation().unwrap_or_else(|e| panic!("`{}`: {e}", self[op].name()));
+        base.operands = operands.to_vec();
+        base.ty = FunctionType { inputs: self.types(operands), results: self.types(&self[op].results) };
+        self.grouped(op, base, sizes)
+    }
+
+    /// `base` (`op` with other operands) built, its operands cut as `sizes` says or, without,
+    /// as `op`'s groups are but with the first group from the back that can take the change
+    fn grouped(&self, op: OpId, base: Operation<'a>, sizes: Option<&[usize]>) -> Result<alloc::boxed::Box<dyn Op<'a> + 'a>, Operation<'a>> {
+        let operands = base.operands.clone();
+        let with = |sizes: &[usize]| {
+            let mut g = base.clone();
+            let seg = NamedAttr { name: Str::Borrowed("operandSegmentSizes"), value: Some(Attribute::dense_i32(sizes)) };
+            match &mut g.properties {
+                Some(Attribute::Dict(d)) => match d.iter_mut().find(|a| a.name == "operandSegmentSizes") {
+                    Some(a) => *a = seg,
+                    None => d.push(seg),
+                },
+                p => *p = Some(Attribute::Dict(alloc::vec![seg])),
+            }
+            self.ctx.opt.build(g)
+        };
+        if let Some(sizes) = sizes {
+            return with(sizes);
+        }
+        let have: Vec<usize> = self[op].op.parts().operands.iter().map(|g| g.len()).collect();
+        let total: usize = have.iter().sum();
+        let mut last = self.ctx.opt.build(base.clone());
+        if last.is_ok() || have.len() < 2 {
+            return last;
+        }
+        for k in (0..have.len()).rev() {
+            let Some(n) = (have[k] + operands.len()).checked_sub(total) else { continue };
+            let mut sizes = have.clone();
+            sizes[k] = n;
+            last = with(&sizes);
+            if last.is_ok() {
+                return last;
+            }
+        }
+        last
+    }
+
+    /// Sets every successor of `op`, as many as it has
+    pub fn set_successors(&mut self, op: OpId, successors: &[BlockId]) {
+        debug_assert_eq!(successors.len(), self[op].successors().len(), "as many successors");
+        self[op].op.parts_mut().successors().zip(successors).for_each(|(o, b)| *o = *b);
+    }
+
+    pub fn set_successor(&mut self, op: OpId, index: usize, b: BlockId) {
+        *self[op].op.parts_mut().successors().nth(index).expect("a successor of the op") = b;
     }
 
     fn drop_uses(&mut self, op: OpId) {
-        for (index, v) in self[op].operands.clone().into_iter().enumerate() {
+        if self[op].erased {
+            return;
+        }
+        for (index, v) in self[op].operands().into_iter().enumerate() {
             self.drop_use(v, Use { op, index: index as u32 });
         }
     }
@@ -1807,7 +1991,7 @@ impl<'a> Body<'a> {
         }
         for u in core::mem::take(&mut self[from].uses) {
             self.link(u.op.seg(), to.seg());
-            self[u.op].operands[u.index as usize] = to;
+            *self[u.op].op.parts_mut().operands().nth(u.index as usize).expect("a used operand") = to;
             self.add_use(to, u);
         }
     }
@@ -1821,13 +2005,13 @@ impl<'a> Body<'a> {
 
     pub fn erase(&mut self, op: OpId) {
         self.detach(op);
-        for region in core::mem::take(&mut self[op].regions) {
+        for region in self[op].regions() {
             for block in core::mem::take(&mut self[region].blocks) {
                 self.erase_block_ops(block);
             }
         }
         self.drop_uses(op);
-        self[op].operands.clear();
+        self[op].erased = true;
         self[op].slots.0.clear();
     }
 
@@ -1866,11 +2050,11 @@ impl<'a> Body<'a> {
     }
 
     pub fn top(&self) -> BlockId {
-        self[self[self.root].regions[0]].blocks[0]
+        self[self[self.root].regions()[0]].blocks[0]
     }
 
     pub fn walk_post(&self, op: OpId, f: &mut impl FnMut(OpId)) {
-        for r in &self[op].regions {
+        for r in &self[op].regions() {
             for b in &self[*r].blocks {
                 for o in self.ops(*b) {
                     self.walk_post(o, f);
@@ -1882,7 +2066,7 @@ impl<'a> Body<'a> {
 
     pub fn walk(&self, op: OpId, f: &mut impl FnMut(OpId)) {
         f(op);
-        for r in &self[op].regions {
+        for r in &self[op].regions() {
             for b in &self[*r].blocks {
                 for o in self.ops(*b) {
                     self.walk(o, f);
@@ -2092,82 +2276,68 @@ impl<'a> Aliases<'a> {
     }
 }
 
-#[derive(Default)]
-struct Scope<'a> {
-    values: Vec<(Str<'a>, u32, u32)>,
-    ids: Vec<ValueId>,
-    labels: Vec<(Str<'a>, BlockId)>,
-    cut: u32,
+struct Pending {
+    id: OpId,
+    /// Its operands and successors as read, to look up once all are made
+    operands: Vec<ValueId>,
+    successors: Vec<BlockId>,
+    /// Each region as read, and the body's region it goes into
+    regions: Vec<(RegionId, RegionId)>,
 }
 
-impl<'a> Scope<'a> {
-    fn define(&mut self, name: Str<'a>, ids: &[ValueId]) {
-        self.values.push((name, self.ids.len() as u32, ids.len() as u32));
-        self.ids.extend_from_slice(ids);
-    }
+/// The blocks a parsed module's regions hold, taken out of its [`Ir`](mlirformat::Ir) as the body
+/// takes them in: from the IR itself, or from those taken out of it ahead for a thread to read
+enum Nodes<'i, 'a> {
+    Ir(&'i mut mlirformat::Ir<'a>),
+    Taken(&'i mlirformat::Ir<'a>, BTreeMap<BlockId, mlirformat::BlockNode<'a>>),
+}
 
-    fn seal(&mut self, outer: &[Scope<'a>]) -> Result<(), Error> {
-        Self::sort(&mut self.values, |v| &v.0).map_err(|n| format!("redefinition of SSA value '%{n}'"))?;
-        Self::sort(&mut self.labels, |l| &l.0).map_err(|n| format!("redefinition of block '^{n}'"))?;
-        let cuts = outer.iter().skip(1).map(|s| s.cut).chain([self.cut]);
-        let seen = |name: &str| outer.iter().zip(cuts.clone()).any(|(s, cut)| s.values.binary_search_by(|(k, ..)| (**k).cmp(name)).is_ok_and(|i| s.values[i].1 < cut));
-        match self.values.iter().find(|(n, ..)| seen(n)) {
-            Some((n, ..)) => Err(format!("redefinition of SSA value '%{n}'").into()),
-            None => Ok(()),
+impl<'a> Nodes<'_, 'a> {
+    fn ir(&self) -> &mlirformat::Ir<'a> {
+        match self {
+            Nodes::Ir(ir) => ir,
+            Nodes::Taken(ir, _) => ir,
         }
     }
 
-    fn sort<T>(xs: &mut [T], key: impl Fn(&T) -> &Str<'a>) -> Result<(), Str<'a>> {
-        xs.sort_unstable_by(|a, b| key(a).cmp(key(b)));
-        xs.windows(2).find(|w| key(&w[0]) == key(&w[1])).map_or(Ok(()), |w| Err(key(&w[0]).clone()))
+    fn blocks(&self, r: RegionId) -> Vec<BlockId> {
+        self.ir().blocks(r).to_vec()
     }
 
-    fn values(&self, name: &str) -> Option<&[ValueId]> {
-        let i = self.values.binary_search_by(|(k, ..)| (**k).cmp(name)).ok()?;
-        let (_, start, len) = self.values[i];
-        Some(&self.ids[start as usize..(start + len) as usize])
+    fn take(&mut self, b: BlockId) -> mlirformat::BlockNode<'a> {
+        match self {
+            Nodes::Ir(ir) => core::mem::take(ir.node_mut(b)),
+            Nodes::Taken(_, taken) => taken.remove(&b).unwrap_or_default(),
+        }
     }
 
-    fn label(&self, name: &str) -> Option<BlockId> {
-        self.labels.binary_search_by(|(k, _)| (**k).cmp(name)).ok().map(|i| self.labels[i].1)
+    /// Takes the blocks of `regions` and of the regions their ops hold out of `ir`
+    fn take_tree(ir: &mut mlirformat::Ir<'a>, regions: &[RegionId], out: &mut BTreeMap<BlockId, mlirformat::BlockNode<'a>>) {
+        for r in regions {
+            for b in ir.blocks(*r).to_vec() {
+                let node = core::mem::take(ir.node_mut(b));
+                for op in &node.ops {
+                    Self::take_tree(ir, &op.regions, out);
+                }
+                out.insert(b, node);
+            }
+        }
     }
-}
-
-struct Pending<'a> {
-    id: OpId,
-    cut: u32,
-    operands: Vec<Value<'a>>,
-    successors: Vec<Str<'a>>,
-    regions: Vec<Region<'a>>,
 }
 
 struct Import<'i, 'a, X> {
     body: Body<'a>,
     aliases: &'i Aliases<'a>,
-    scopes: Vec<Scope<'a>>,
+    nodes: Nodes<'i, 'a>,
+    /// The body's value for each value of the parsed IR
+    values: BTreeMap<ValueId, ValueId>,
+    /// The body's block for each block of the parsed IR
+    blocks: BTreeMap<BlockId, BlockId>,
     x: &'i X,
     lone: bool,
 }
 
 impl<'i, 'a, X: moremath::Executor + Sync> Import<'i, 'a, X> {
-    fn census(ops: &[Operation<'_>], n: &mut [usize; 4]) {
-        for op in ops {
-            n[0] += 1;
-            n[1] += op.ty.results.len();
-            n[3] += op.regions.len();
-            for b in op.regions.iter().flat_map(|r| &r.blocks) {
-                n[2] += 1;
-                n[1] += b.args.len();
-                Self::census(&b.ops, n);
-            }
-        }
-    }
-
-    fn lookup(&self, v: &Value<'_>) -> Result<ValueId, Error> {
-        let pack = self.scopes.iter().rev().find_map(|s| s.values(&v.name)).ok_or_else(|| format!("use of undefined value %{}", v.name))?;
-        pack.get(v.index.unwrap_or(0) as usize).copied().ok_or_else(|| format!("%{}#{} is out of range", v.name, v.index.unwrap_or(0)).into())
-    }
-
     fn canonical_floats(a: &mut Attribute<'a>) {
         match a {
             Attribute::Array(xs) => xs.iter_mut().for_each(Self::canonical_floats),
@@ -2186,11 +2356,8 @@ impl<'i, 'a, X: moremath::Executor + Sync> Import<'i, 'a, X> {
         }
     }
 
-    fn shell(&mut self, op: Operation<'a>) -> Result<Pending<'a>, Error> {
-        let Operation { results, name, operands, successors, properties, regions, mut attributes, ty, loc, raw } = op;
-        if raw.is_some() {
-            return Err(format!("`{name}`: custom form not understood (register its dialect, or print generic)").into());
-        }
+    fn shell(&mut self, op: Operation<'a>) -> Result<Pending, Error> {
+        let Operation { results, name, operands, successors, properties, regions, mut attributes, ty, loc } = op;
         let a = &self.aliases;
         let properties = match properties {
             Some(Attribute::Dict(mut d)) => {
@@ -2206,28 +2373,35 @@ impl<'i, 'a, X: moremath::Executor + Sync> Import<'i, 'a, X> {
                 Self::canonical_floats(v);
             }
         }
-        let data = OpData { properties, attributes, loc: a.loc(loc), ..OpData::named(name) };
-        let mut types = ty.results;
+        let (mut inputs, mut types) = (ty.inputs, ty.results);
+        a.tys(&mut inputs);
         a.tys(&mut types);
         let n = types.len();
-        let id = self.body.adopt(data, types);
-        let named: usize = results.iter().map(|r| r.count.unwrap_or(1) as usize).sum();
-        if named != 0 && named != n {
-            return Err(format!("`{}`: {} result names for {} result types", self.body[id].name, results.len(), n).into());
+        if !results.is_empty() && results.len() != n {
+            return Err(format!("`{name}`: {} result names for {n} result types", results.len()).into());
         }
-        let Import { body, scopes, .. } = self;
-        let scope = scopes.last_mut().expect("no scope");
-        let cut = scope.ids.len() as u32;
-        let mut at = 0;
-        for r in results {
-            let k = r.count.unwrap_or(1) as usize;
-            scope.define(r.name, &body[id].results[at..at + k]);
-            at += k;
+        let made: Vec<RegionId> = regions.iter().map(|_| self.body.new_region()).collect();
+        let g = Operation {
+            results: Vec::new(),
+            name,
+            operands: operands.clone(),
+            successors: successors.clone(),
+            properties: (!properties.is_empty()).then_some(Attribute::Dict(properties)),
+            regions: made.clone(),
+            attributes,
+            ty: FunctionType { inputs, results: types },
+            loc: a.loc(loc),
+        };
+        let op = self.body.ctx.opt.build(g).map_err(|g| Error::from(format!("`{}`: not an op this build knows (no op struct of the name takes it)", g.name)))?;
+        let id = self.body.push_node(op, false);
+        self.body[id].given = made.len() as u32;
+        for (from, to) in results.into_iter().zip(self.body[id].results.iter()) {
+            self.values.insert(from, *to);
         }
-        Ok(Pending { id, cut, operands, successors, regions })
+        Ok(Pending { id, operands, successors, regions: regions.into_iter().zip(made).collect() })
     }
 
-    fn place(&mut self, block: BlockId, ops: Vec<Operation<'a>>, pending: &mut Vec<Pending<'a>>) -> Result<(), Error> {
+    fn place(&mut self, block: BlockId, ops: Vec<Operation<'a>>, pending: &mut Vec<Pending>) -> Result<(), Error> {
         pending.reserve(ops.len());
         let top = !self.lone && self.body.block_owner(block) == Some(self.body.root);
         for op in ops {
@@ -2248,46 +2422,56 @@ impl<'i, 'a, X: moremath::Executor + Sync> Import<'i, 'a, X> {
         op.seg() != self.body.home
     }
 
-    fn finish(&mut self, mut pending: Vec<Pending<'a>>) -> Result<(), Error> {
-        let (scope, outer) = self.scopes.split_last_mut().expect("no scope");
-        scope.seal(outer)?;
+    fn value(&self, v: ValueId) -> Result<ValueId, Error> {
+        self.values.get(&v).copied().ok_or_else(|| Error::from(format!("use of value `{}` not defined", self.nodes.ir().names.print(v))))
+    }
+
+    fn block(&self, b: BlockId) -> Result<BlockId, Error> {
+        self.blocks.get(&b).copied().ok_or_else(|| Error::from(format!("reference to block `{}` not defined", self.nodes.ir().names.label_of(b))))
+    }
+
+    fn finish(&mut self, mut pending: Vec<Pending>) -> Result<(), Error> {
         let apart = self.apart(&mut pending);
         for (p, done) in pending.into_iter().zip(apart) {
-            let operands = p.operands.iter().map(|v| self.lookup(v)).collect::<Result<Vec<_>, _>>()?;
-            let scope = self.scopes.last().expect("no scope");
-            let successors = p.successors.iter().map(|s| scope.label(s).ok_or_else(|| Error(format!("reference to an undefined block ^{s}")))).collect::<Result<_, _>>()?;
+            let operands = p.operands.iter().map(|v| self.value(*v)).collect::<Result<Vec<_>, _>>()?;
+            let successors = p.successors.iter().map(|b| self.block(*b)).collect::<Result<Vec<_>, _>>()?;
             let apart = done.is_some();
             if let Some(seg) = done.transpose()? {
                 self.body.put_seg(p.id.seg(), seg);
             }
-            self.body.set_operands(p.id, operands);
-            self.body[p.id].successors = successors;
-            if !apart && !p.regions.is_empty() {
-                if self.owns(p.id) {
-                    self.isolate(p.id, p.regions)?;
-                } else {
-                    for r in p.regions {
-                        self.region(p.id, p.cut, r)?;
-                    }
+            self.body.relink(p.id, &operands, &successors);
+            if !apart {
+                for (r, into) in p.regions {
+                    self.region(into, r)?;
                 }
             }
         }
         Ok(())
     }
 
-    fn apart(&mut self, pending: &mut [Pending<'a>]) -> Vec<Option<Result<Seg<'a>, Error>>> {
+    fn apart(&mut self, pending: &mut [Pending]) -> Vec<Option<Result<Seg<'a>, Error>>> {
         let mut out: Vec<_> = pending.iter().map(|_| None).collect();
         let picked: Vec<usize> = (0..pending.len()).filter(|i| self.owns(pending[*i].id) && !pending[*i].regions.is_empty()).collect();
         if self.x.threads() <= 1 || picked.len() < 2 {
             return out;
         }
+        let Nodes::Ir(ir) = &mut self.nodes else { return out };
+        let mut trees = Vec::with_capacity(picked.len());
+        for i in &picked {
+            let mut taken = BTreeMap::new();
+            let read: Vec<RegionId> = pending[*i].regions.iter().map(|(r, _)| *r).collect();
+            Nodes::take_tree(ir, &read, &mut taken);
+            trees.push(taken);
+        }
+        let ir: &mlirformat::Ir<'a> = ir;
         let (ctx, aliases, x) = (self.body.ctx, self.aliases, self.x);
         let tasks: Vec<_> = picked
             .iter()
-            .map(|i| {
+            .zip(trees)
+            .map(|(i, taken)| {
                 let (op, regions) = (pending[*i].id, core::mem::take(&mut pending[*i].regions));
                 let seg = self.body.take_seg(op.seg());
-                move || Import::alone(ctx, aliases, x, op, seg, regions)
+                move || Import::alone(ctx, aliases, Nodes::Taken(ir, taken), x, op, seg, regions)
             })
             .collect();
         for (i, r) in picked.into_iter().zip(x.execute(tasks)) {
@@ -2296,76 +2480,70 @@ impl<'i, 'a, X: moremath::Executor + Sync> Import<'i, 'a, X> {
         out
     }
 
-    fn alone(ctx: crate::Ctx<'a>, aliases: &'i Aliases<'a>, x: &'i X, op: OpId, mut seg: Seg<'a>, regions: Vec<Region<'a>>) -> Result<Seg<'a>, Error> {
-        let mut n = [0, 0, 0, regions.len()];
-        for b in regions.iter().flat_map(|r| &r.blocks) {
-            n[2] += 1;
-            n[1] += b.args.len();
-            Self::census(&b.ops, &mut n);
+    fn alone(ctx: crate::Ctx<'a>, aliases: &'i Aliases<'a>, nodes: Nodes<'i, 'a>, x: &'i X, op: OpId, mut seg: Seg<'a>, regions: Vec<(RegionId, RegionId)>) -> Result<Seg<'a>, Error> {
+        if let Nodes::Taken(_, taken) = &nodes {
+            let (mut ops, mut values) = (0, 0);
+            for b in taken.values() {
+                ops += b.ops.len();
+                values += b.args.len() + b.ops.iter().map(|o| o.ty.results.len()).sum::<usize>();
+            }
+            seg.ops.reserve(ops);
+            seg.values.reserve(values);
+            seg.blocks.reserve(taken.len());
         }
-        seg.ops.reserve(n[0]);
-        seg.values.reserve(n[1]);
-        seg.blocks.reserve(n[2]);
-        seg.regions.reserve(n[3]);
         let s = op.seg();
         let body = Body { ctx, segs: alloc::vec![seg], seg0: s, home: s, root: op, items: Vec::new(), journal: crate::ir::Journal::default(), outside: None, diagnostics: Vec::new(), symbols: SymbolIndex::default() };
-        let mut im = Import { body, aliases, scopes: alloc::vec![Scope::default()], x, lone: true };
-        for r in regions {
-            im.region(op, 0, r)?;
+        let mut im = Import { body, aliases, nodes, values: BTreeMap::new(), blocks: BTreeMap::new(), x, lone: true };
+        for (r, into) in regions {
+            im.region(into, r)?;
         }
         Ok(im.body.segs.pop().expect("its seg"))
     }
 
-    fn isolate(&mut self, op: OpId, regions: Vec<Region<'a>>) -> Result<(), Error> {
-        let scopes = core::mem::replace(&mut self.scopes, alloc::vec![Scope::default()]);
-        let home = core::mem::replace(&mut self.body.home, op.seg());
-        let r = regions.into_iter().try_for_each(|r| self.region(op, 0, r).map(|_| ()));
-        self.body.home = home;
-        self.scopes = scopes;
-        r
-    }
-
-    fn region(&mut self, op: OpId, cut: u32, r: Region<'a>) -> Result<RegionId, Error> {
-        let region = self.body.add_region(op);
-        self.scopes.push(Scope { cut, ..Scope::default() });
-        let mut pending = Vec::new();
-        let lone = r.blocks.len() == 1;
-        for b in r.blocks {
-            if lone && b.label.is_none() && b.args.is_empty() && b.ops.is_empty() {
-                break;
+    fn region(&mut self, region: RegionId, r: RegionId) -> Result<RegionId, Error> {
+        let blocks = self.nodes.blocks(r);
+        let lone = blocks.len() == 1;
+        let mut made = Vec::with_capacity(blocks.len());
+        for b in &blocks {
+            let node = self.nodes.take(*b);
+            if lone && !self.nodes.ir().names.is_labeled(*b) && node.args.is_empty() && node.ops.is_empty() {
+                return Ok(region);
             }
-            let Block { label, args, ops } = b;
-            let Import { body, aliases, scopes, .. } = self;
-            let mut names = Vec::with_capacity(args.len());
+            let Import { body, aliases, values, .. } = self;
+            let mut from = Vec::with_capacity(node.args.len());
             let block = body.add_block_with(
                 region,
-                args.into_iter().map(|BlockArg { name, mut ty, loc }| {
-                    names.push(name);
+                node.args.into_iter().map(|BlockArg { value, mut ty, loc }| {
+                    from.push(value);
                     aliases.ty(&mut ty);
                     (ty, aliases.loc(loc))
                 }),
             );
-            let scope = scopes.last_mut().expect("no scope");
-            if let Some(label) = label {
-                scope.labels.push((label, block));
+            for (v, to) in from.into_iter().zip(&body[block].args) {
+                values.insert(v, *to);
             }
-            for (name, v) in names.into_iter().zip(&body[block].args) {
-                scope.define(name, core::slice::from_ref(v));
-            }
+            self.blocks.insert(*b, block);
+            made.push((block, node.ops));
+        }
+        let mut pending = Vec::new();
+        for (block, ops) in made {
             self.place(block, ops, &mut pending)?;
         }
         self.finish(pending)?;
-        self.scopes.pop();
         Ok(region)
     }
 }
 
 impl<'a> Body<'a> {
     pub fn import<X: moremath::Executor + Sync>(ctx: crate::Ctx<'a>, m: Module<'a>, x: &X) -> Result<Self, Error> {
+        let Module { items: parsed, mut ir } = m;
+        if let Some(e) = ir.problems.first() {
+            return Err(e.clone());
+        }
         let mut aliases = Aliases::default();
         let mut items = Vec::new();
         let mut ops = Vec::new();
-        for item in m.items {
+        for item in parsed {
             match item {
                 Item::AttrAlias { name, value: Attribute::Builtin { name: kw, body, .. } } if kw == "loc" => {
                     let strip = |b: &str| b.strip_prefix('(').and_then(|b| b.strip_suffix(')')).map_or(0..b.len(), |i| 1..1 + i.len());
@@ -2393,7 +2571,7 @@ impl<'a> Body<'a> {
             }
         }
         let empty = Body { ctx, segs: alloc::vec![Seg::default()], seg0: 0, home: 0, root: OpId::at(0, 0), items, journal: crate::ir::Journal::default(), outside: None, diagnostics: Vec::new(), symbols: SymbolIndex::default() };
-        let mut im = Import { body: empty, aliases: &aliases, scopes: alloc::vec![Scope::default()], x, lone: false };
+        let mut im = Import { body: empty, aliases: &aliases, nodes: Nodes::Ir(&mut ir), values: BTreeMap::new(), blocks: BTreeMap::new(), x, lone: false };
         if let [module] = ops.as_slice()
             && module.name == "builtin.module"
         {
@@ -2402,10 +2580,8 @@ impl<'a> Body<'a> {
             im.body.root = p.id;
             im.finish(alloc::vec![p])?;
         } else {
-            let root = im.body.create(OpData::named("builtin.module"), &[]);
+            let (root, block) = im.body.module_op();
             im.body.root = root;
-            let region = im.body.add_region(root);
-            let block = im.body.add_block(region, &[]);
             let mut pending = Vec::new();
             im.place(block, ops, &mut pending)?;
             im.finish(pending)?;
@@ -2421,39 +2597,8 @@ struct Counters {
     conflict: u32,
 }
 
-#[derive(Clone, Copy)]
-enum Head {
-    Num(u32),
-    Str(u32),
-}
-
-#[derive(Clone, Copy)]
-struct Name {
-    head: Head,
-    index: Option<u32>,
-}
-
-pub struct Names {
-    values: IdVec<ValueId, Option<Name>>,
-    labels: IdVec<BlockId, Option<u32>>,
-    groups: BTreeMap<OpId, Vec<u32>>,
-    nums: Vec<String>,
-    strs: IdVec<StrAt, String>,
-    bbs: Vec<String>,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct StrAt(u32, u32);
-
-impl Id for StrAt {
-    fn seg(self) -> u32 {
-        self.0
-    }
-
-    fn index(self) -> u32 {
-        self.1
-    }
-}
+/// The names a body is written with
+pub type Names = NameTable<'static, ValueId, BlockId>;
 
 struct Apart {
     names: Names,
@@ -2465,14 +2610,7 @@ struct Apart {
 
 impl Apart {
     fn shift(&mut self, base: Counters) {
-        for name in self.names.values.entries_mut().flatten() {
-            if let Head::Num(i) = &mut name.head {
-                *i += base.value;
-            }
-        }
-        for (at, k) in &self.args {
-            *self.names.strs.get_mut(*at) = format!("arg{}", k + base.arg);
-        }
+        self.names.shift(base.value, &self.args, base.arg);
     }
 }
 
@@ -2482,7 +2620,7 @@ struct NameScope {
     used: alloc::collections::BTreeSet<String>,
 }
 
-struct Namer<'n, 'b, 'a> {
+pub(crate) struct Namer<'n, 'b, 'a> {
     n: &'n mut Names,
     body: &'b Body<'a>,
     generic: bool,
@@ -2510,7 +2648,7 @@ impl<'n, 'b, 'a> Namer<'n, 'b, 'a> {
             self.region(r);
             bbs = bbs.max(body[r].blocks.len());
             let (next, scope) = (self.next, self.scope);
-            stack.extend(body[r].blocks.iter().flat_map(|b| body.ops(*b)).flat_map(|o| body[o].regions.iter()).map(|nr| (*nr, next, scope)));
+            stack.extend(body[r].blocks.iter().flat_map(|b| body.ops(*b)).flat_map(|o| body[o].regions()).map(|nr| (nr, next, scope)));
         }
         bbs
     }
@@ -2569,7 +2707,7 @@ impl<'n, 'b, 'a> Namer<'n, 'b, 'a> {
             }
         };
         self.scopes[self.scope].used.insert(unique.clone());
-        Head::Str(self.n.strs.push(seg, unique))
+        self.n.head(seg, unique)
     }
 
     fn op(&mut self, op: OpId) {
@@ -2605,10 +2743,10 @@ impl<'n, 'b, 'a> Namer<'n, 'b, 'a> {
                 _ if end - start != 1 => Some(k - start),
                 _ => None,
             };
-            self.n.values.set(*r, heads[start as usize].map(|head| Name { head, index }));
+            self.n.name(*r, heads[start as usize].map(|head| Name { head, index }));
         }
         if groups.len() > 1 {
-            self.n.groups.insert(op, groups);
+            self.n.packs(results[0], groups);
         }
     }
 
@@ -2618,13 +2756,15 @@ impl<'n, 'b, 'a> Namer<'n, 'b, 'a> {
             let parent = body[r].parent;
             for (v, name) in i.asm_block_arg_names(body, parent, r) {
                 let head = self.set(&name, v.seg());
-                self.n.values.set(v, Some(Name { head, index: None }));
+                self.n.name(v, Some(Name { head, index: None }));
             }
         }
         for (i, b) in body[r].blocks.iter().enumerate() {
-            self.n.labels.set(*b, Some(i as u32));
+            if i > 0 || !body[*b].args.is_empty() || body[*b].len == 0 {
+                self.n.number(*b, i as u32);
+            }
             for v in &body[*b].args {
-                if self.n.values.get(*v).is_some() {
+                if self.n.is_named(*v) {
                     continue;
                 }
                 let head = if i == 0 {
@@ -2638,7 +2778,7 @@ impl<'n, 'b, 'a> Namer<'n, 'b, 'a> {
                 } else {
                     self.set("", v.seg())
                 };
-                self.n.values.set(*v, Some(Name { head, index: None }));
+                self.n.name(*v, Some(Name { head, index: None }));
             }
             for o in body.ops(*b) {
                 self.op(o);
@@ -2648,31 +2788,26 @@ impl<'n, 'b, 'a> Namer<'n, 'b, 'a> {
     }
 }
 
-impl Names {
-    pub(crate) fn of(body: &Body<'_>, root: OpId, generic: bool) -> Self {
-        let mut n = Names::new();
+impl Namer<'_, '_, '_> {
+    pub(crate) fn of<X: moremath::Executor + Sync>(body: &Body<'_>, root: OpId, generic: bool, x: &X) -> Names {
+        let mut n = Names::default();
         let mut namer = Namer::new(&mut n, body, generic);
-        let stack: Vec<(RegionId, Counters, usize)> = body[root].regions.iter().map(|r| (*r, namer.next, 0)).collect();
+        let stack: Vec<(RegionId, Counters, usize)> = body[root].regions().iter().map(|r| (*r, namer.next, 0)).collect();
         namer.op(root);
         let bbs = namer.drain(stack);
         let max = namer.max.max(namer.next.value);
-        n.nums = (0..max as usize).map(|i| format!("{i}")).collect();
-        n.bbs = (0..bbs).map(|i| format!("bb{i}")).collect();
+        n.spell(max, bbs, x);
         n
     }
 
-    fn new() -> Self {
-        Names { values: IdVec::new(None), labels: IdVec::new(None), groups: BTreeMap::new(), nums: Vec::new(), strs: IdVec::new(String::new()), bbs: Vec::new() }
-    }
-
-    pub(crate) fn of_in<X: moremath::Executor + Sync>(body: &Body<'_>, root: OpId, generic: bool, x: &X) -> Self {
-        let &[r] = &body[root].regions[..] else { return Self::of(body, root, generic) };
+    pub(crate) fn of_in<X: moremath::Executor + Sync>(body: &Body<'_>, root: OpId, generic: bool, x: &X) -> Names {
+        let &[r] = &body[root].regions()[..] else { return Self::of(body, root, generic, x) };
         let order: Vec<OpId> = body[r].blocks.iter().flat_map(|b| body.ops(*b)).filter(|o| body.names_apart(*o)).collect();
         let units: BTreeMap<OpId, usize> = order.iter().enumerate().map(|(k, o)| (*o, k)).collect();
         if x.threads() <= 1 || order.len() < 2 {
-            return Self::of(body, root, generic);
+            return Self::of(body, root, generic, x);
         }
-        let mut n = Names::new();
+        let mut n = Names::default();
         let mut namer = Namer::new(&mut n, body, generic);
         namer.op(root);
         if !generic {
@@ -2683,7 +2818,7 @@ impl Names {
         namer.region(r);
         let mut bbs = body[r].blocks.len();
         let (next, scope) = (namer.next, namer.scope);
-        let held: Vec<(RegionId, Counters, usize)> = body[r].blocks.iter().flat_map(|b| body.ops(*b)).flat_map(|o| body[o].regions.iter()).map(|nr| (*nr, next, scope)).collect();
+        let held: Vec<(RegionId, Counters, usize)> = body[r].blocks.iter().flat_map(|b| body.ops(*b)).flat_map(|o| body[o].regions()).map(|nr| (nr, next, scope)).collect();
         let begin = if generic { Counters::default() } else { next };
         let scopes = &namer.scopes;
         let tasks: Vec<_> = order
@@ -2693,9 +2828,9 @@ impl Names {
             .into_iter()
             .map(|(u, scopes)| {
                 move || {
-                    let mut names = Names::new();
+                    let mut names = Names::default();
                     let mut nm = Namer { n: &mut names, body, generic, next: begin, max: 0, scopes, scope, args: generic.then(Vec::new) };
-                    let bbs = nm.drain(body[u].regions.iter().map(|nr| (*nr, begin, scope)).collect());
+                    let bbs = nm.drain(body[u].regions().iter().map(|nr| (*nr, begin, scope)).collect());
                     let (used, max, args) = (nm.next, nm.max.max(nm.next.value), nm.args.take().unwrap_or_default());
                     Apart { names, used, max, bbs, args }
                 }
@@ -2703,7 +2838,7 @@ impl Names {
             .collect();
         let mut apart: Vec<Apart> = x.execute(tasks);
         if generic && apart.iter().any(|a| a.used.conflict != 0) {
-            return Self::of(body, root, generic);
+            return Self::of(body, root, generic, x);
         }
         let mut bases = alloc::vec![Counters::default(); apart.len()];
         let mut i = held.len();
@@ -2739,140 +2874,91 @@ impl Names {
         }
         for (u, mut a) in order.iter().zip(apart) {
             let s = u.seg();
-            n.values.put_row(s, a.names.values.take_row(s));
-            n.labels.put_row(s, a.names.labels.take_row(s));
-            n.strs.put_row(s, a.names.strs.take_row(s));
-            n.groups.append(&mut a.names.groups);
+            n.take_seg(s, &mut a.names);
         }
         n.spell(max, bbs, x);
         n
     }
 
-    fn spell<X: moremath::Executor + Sync>(&mut self, max: u32, bbs: usize, x: &X) {
-        let max = max as usize;
-        let step = max.div_ceil(x.threads() * 4).max(1);
-        let runs: Vec<_> = (0..max).step_by(step).map(|from| move || (from..(from + step).min(max)).map(|i| format!("{i}")).collect::<Vec<_>>()).collect();
-        self.nums = x.execute(runs).into_iter().flatten().collect();
-        self.bbs = (0..bbs).map(|i| format!("bb{i}")).collect();
-    }
-
-    fn head(&self, h: Head, seg: u32) -> &str {
-        match h {
-            Head::Num(i) => &self.nums[i as usize],
-            Head::Str(i) => self.strs.get(StrAt(seg, i)),
-        }
-    }
-
-    #[cfg(feature = "dialect.bufferization")]
-    pub(crate) fn print(&self, v: ValueId) -> String {
-        match *self.values.get(v) {
-            Some(Name { head, index: Some(k) }) => format!("%{}#{k}", self.head(head, v.seg())),
-            Some(Name { head, index: None }) => format!("%{}", self.head(head, v.seg())),
-            None => String::from("%<<UNKNOWN SSA VALUE>>"),
-        }
-    }
 }
 
+/// A body read as the printer reads an IR: its ids are the body's, named by `names`
 struct Export<'n, 'a> {
     body: &'n Body<'a>,
     names: &'n Names,
-    deep: bool,
 }
 
 impl Source for Export<'_, '_> {
-    fn region(&self, id: u64) -> Region<'_> {
-        self.region(RegionId::from_raw(id))
+    #[inline]
+    fn names(&self) -> &NameTable<'_, ValueId, BlockId> {
+        self.names
     }
 
-    fn blocks(&self, id: u64) -> Vec<Block<'_>> {
-        self.body[RegionId::from_raw(id)].blocks.iter().enumerate().map(|(i, b)| self.block(i, *b, Vec::new())).collect()
+    #[inline]
+    fn blocks(&self, r: RegionId) -> Cow<'_, [BlockId]> {
+        Cow::Borrowed(&self.body[r].blocks)
     }
 
-    fn len(&self, id: u64, b: usize) -> usize {
-        self.body.len_ops(self.body[RegionId::from_raw(id)].blocks[b])
+    fn args(&self, b: BlockId) -> Cow<'_, [BlockArg<'_>]> {
+        Cow::Owned(self.args(b))
     }
 
-    fn op(&self, id: u64, b: usize, k: usize) -> Operation<'_> {
-        self.op(self.body.ops(self.body[RegionId::from_raw(id)].blocks[b]).nth(k).expect("an op of the block"))
+    #[inline]
+    fn len(&self, b: BlockId) -> usize {
+        self.body.len_ops(b)
     }
 
-    fn ops_iter<'s>(&'s self, id: u64, b: usize, range: core::ops::Range<usize>) -> alloc::boxed::Box<dyn Iterator<Item = Operation<'s>> + 's> {
-        let block = self.body[RegionId::from_raw(id)].blocks[b];
-        alloc::boxed::Box::new(self.body.ops(block).skip(range.start).take(range.len()).map(move |o| self.op(o)))
+    fn ops<'s>(&'s self, b: BlockId, range: core::ops::Range<usize>) -> alloc::boxed::Box<dyn Iterator<Item = Cow<'s, Operation<'s>>> + 's> {
+        alloc::boxed::Box::new(self.body.ops(b).skip(range.start).take(range.len()).map(move |o| Cow::Owned(self.op(o))))
     }
 }
 
 impl<'n, 'a> Export<'n, 'a> {
-    fn new(body: &'n Body<'a>, names: &'n Names, deep: bool) -> Self {
-        Self { body, names, deep }
+    fn new(body: &'n Body<'a>, names: &'n Names) -> Self {
+        Self { body, names }
     }
 
-    fn source(&self, r: RegionId) -> Region<'n> {
-        Region::sourced(r.raw())
+    fn args(&self, b: BlockId) -> Vec<BlockArg<'n>> {
+        self.body[b].args.iter().map(|v| BlockArg { value: *v, ty: self.body[*v].ty.reborrow(), loc: self.body[*v].loc.reborrow() }).collect()
     }
 
-    fn value(&self, v: ValueId) -> Value<'n> {
-        match *self.names.values.get(v) {
-            Some(Name { head, index }) => Value { name: Str::Borrowed(self.names.head(head, v.seg())), index },
-            None => Value { name: Str::Borrowed("INVALID"), index: None },
-        }
-    }
-
-    fn label(&self, b: BlockId) -> Str<'n> {
-        Str::Borrowed(&self.names.bbs[(*self.names.labels.get(b)).expect("placed block") as usize])
-    }
-
-    fn types(&self, vs: &[ValueId]) -> Vec<Type<'n>> {
-        vs.iter().map(|v| self.body[*v].ty.reborrow()).collect()
-    }
-
-    fn op(&self, op: OpId) -> Operation<'n> {
+    fn op(&self, op: OpId) -> Operation<'a> {
         let d = &self.body[op];
-        let (properties, attributes) = self.body.placed(d);
-        let total = d.results.len() as u32;
-        let starts = self.names.groups.get(&op).map_or(&[0][..], |g| &g[..]);
-        let results = if d.results.is_empty() {
-            Vec::new()
-        } else {
-            starts
-                .iter()
-                .enumerate()
-                .map(|(i, s)| {
-                    let count = starts.get(i + 1).copied().unwrap_or(total) - s;
-                    ResultDef { name: self.value(d.results[*s as usize]).name, count: (count > 1).then_some(count) }
-                })
-                .collect()
-        };
-        Operation {
-            results,
-            name: d.name.reborrow(),
-            operands: d.operands.iter().map(|v| self.value(*v)).collect(),
-            successors: d.successors.iter().map(|b| self.label(*b)).collect(),
-            properties,
-            regions: d.regions.iter().map(|r| if self.deep || self.body[*r].blocks.is_empty() { self.region(*r) } else { self.source(*r) }).collect(),
-            attributes,
-            ty: FunctionType { inputs: self.types(&d.operands), results: self.types(&d.results) },
-            loc: d.loc.reborrow(),
-            raw: None,
+        let mut g = d.op.to_operation().unwrap_or_else(|e| panic!("`{}`: {e}", d.name()));
+        g.results = d.results.to_vec();
+        g
+    }
+
+    /// The regions of `op` and of the ops in them, put in `ir` under the body's ids
+    fn fill(&self, op: OpId, ir: &mut mlirformat::Ir<'static>) {
+        for r in &self.body[op].regions() {
+            let blocks = self.body[*r].blocks.to_vec();
+            for b in &blocks {
+                let ops: Vec<OpId> = self.body.ops(*b).collect();
+                let node = mlirformat::BlockNode { args: self.args(*b).into_static(), ops: ops.iter().map(|o| self.op(*o).into_static()).collect() };
+                ir.put_block(*b, node);
+                for o in ops {
+                    self.fill(o, ir);
+                }
+            }
+            ir.put_region(*r, blocks);
         }
     }
 
-    fn region(&self, r: RegionId) -> Region<'n> {
-        Region { blocks: self.body[r].blocks.iter().enumerate().map(|(i, b)| self.block(i, *b, self.body.ops(*b).map(|o| self.op(o)).collect())).collect() }
-    }
-
-    fn block(&self, i: usize, b: BlockId, ops: Vec<Operation<'n>>) -> Block<'n> {
-        let data = &self.body[b];
-        Block {
-            label: (i > 0 || !data.args.is_empty() || data.len == 0).then(|| self.label(b)),
-            args: data.args.iter().map(|v| BlockArg { name: self.value(*v).name, ty: self.body[*v].ty.reborrow(), loc: self.body[*v].loc.reborrow() }).collect(),
-            ops,
+    /// `root` and what it holds, as a module of its own: the body's ids, named by `names`
+    fn standalone(&self, root: OpId) -> (Operation<'static>, mlirformat::Ir<'static>) {
+        let mut ir = mlirformat::Ir::default();
+        self.fill(root, &mut ir);
+        for (s, seg) in self.body.segs.iter().enumerate() {
+            ir.reserve_values(self.body.seg0 + s as u32, seg.values.len() as u32);
         }
+        ir.names = self.names.clone();
+        (self.op(root).into_static(), ir)
     }
 }
 
 impl<'a> Body<'a> {
-    fn module<'o>(&self, root: Operation<'o>) -> Module<'o>
+    fn module<'o>(&self, root: Operation<'o>, ir: mlirformat::Ir<'o>) -> Module<'o>
     where
         'a: 'o,
     {
@@ -2884,20 +2970,21 @@ impl<'a> Body<'a> {
             Item::Metadata { body: text } => Body::keep_resources(&text, &used).map(|t| Item::Metadata { body: t.into() }),
             m => Some(m),
         }));
-        Module { items }
+        Module { items, ir }
     }
 }
 
-impl<'a> From<&Body<'a>> for Module<'a> {
-    fn from(body: &Body<'a>) -> Self {
-        let names = body.names();
-        body.module(Export::new(body, &names, true).op(body.root).into_static())
-    }
-}
 
 impl<'a> Body<'a> {
-    pub fn names(&self) -> Names {
-        Names::of(self, self.root, false)
+    pub fn names<X: moremath::Executor + Sync>(&self, x: &X) -> Names {
+        Namer::of(self, self.root, false, x)
+    }
+
+    /// The body as a module: its op and an IR of what it holds, named as it is printed
+    pub fn to_module<X: moremath::Executor + Sync>(&self, x: &X) -> Module<'a> {
+        let names = self.names(x);
+        let (root, ir) = Export::new(self, &names).standalone(self.root);
+        self.module(root, ir)
     }
 
     pub fn show<X: moremath::Executor + Sync>(&self, opt: &MlirOpt, generic: bool, keep: impl Fn(&Item<'_>) -> bool, x: &X) -> String {
@@ -2909,9 +2996,9 @@ impl<'a> Body<'a> {
     }
 
     fn render<X: moremath::Executor + Sync>(&self, opt: &MlirOpt, generic: bool, aliased: bool, keep: impl Fn(&Item<'_>) -> bool, x: &X) -> String {
-        let names = Names::of_in(self, self.root, generic, x);
-        let ex = Export::new(self, &names, false);
-        let mut m = self.module(ex.op(self.root));
+        let names = Namer::of_in(self, self.root, generic, x);
+        let ex = Export::new(self, &names);
+        let mut m = self.module(ex.op(self.root), mlirformat::Ir::default());
         m.items.retain(|i| matches!(i, Item::Op(_)) || keep(i));
         let bare = MlirOpt::new();
         let text = if generic { &bare } else { opt }.print_in(&m, &ex, x).expect("printing into a string");
@@ -2974,9 +3061,11 @@ impl Body<'_> {
 }
 
 impl<'a> Body<'a> {
-    pub fn operation(&self, id: OpId) -> Operation<'a> {
-        let names = self.names();
-        Export::new(self, &names, true).op(id).into_static()
+    /// The op `id` as a module of its own: the op and an IR of what it holds
+    pub fn operation<X: moremath::Executor + Sync>(&self, id: OpId, x: &X) -> Module<'static> {
+        let names = self.names(x);
+        let (op, ir) = Export::new(self, &names).standalone(id);
+        Module { items: alloc::vec![Item::Op(op)], ir }
     }
 
     pub fn parse<X: moremath::Executor + Sync>(ctx: crate::Ctx<'a>, src: &'a str, x: &X) -> Result<Self, Error> {
@@ -3008,15 +3097,21 @@ impl Mapping {
 
 impl<'a> Body<'a> {
     pub fn clone_op(&mut self, op: OpId, map: &mut Mapping) -> OpId {
-        let d = self[op].clone();
-        let types = self.types(&d.results);
-        let data = OpData { operands: d.operands.iter().map(|v| map.get(*v)).collect(), successors: d.successors.iter().map(|b| map.blocks.get(b).copied().unwrap_or(*b)).collect(), regions: crate::Ids::new(), parent: None, ..d };
-        let new = self.create(data, &types);
+        let mut c = self[op].op.clone_box();
+        {
+            let mut p = c.parts_mut();
+            p.operands().for_each(|v| *v = map.get(*v));
+            p.successors().for_each(|b| *b = map.blocks.get(b).copied().unwrap_or(*b));
+        }
+        let old = self[op].regions();
+        let fresh: Vec<RegionId> = old.iter().map(|_| self.new_region()).collect();
+        c.parts_mut().regions().zip(&fresh).for_each(|(r, f)| *r = *f);
+        let new = self.create_op(c);
+        self[new].given = fresh.len() as u32;
         for (a, b) in self[op].results.clone().into_iter().zip(self[new].results.clone()) {
             map.map(a, b);
         }
-        for r in self[op].regions.clone() {
-            let nr = self.add_region(new);
+        for (r, nr) in old.into_iter().zip(fresh) {
             self.clone_region_into(r, nr, None, map);
         }
         new
@@ -3050,14 +3145,14 @@ impl<'a> Body<'a> {
         }
         for c in cloned {
             for o in self.ops_in(c) {
-                for i in 0..self[o].operands.len() {
-                    let v = self[o].operands[i];
+                for i in 0..self[o].operands().len() {
+                    let v = self[o].operands()[i];
                     let m = map.get(v);
                     if m != v {
                         self.set_operand(o, i, m);
                     }
                 }
-                for s in self[o].successors.iter_mut() {
+                for s in self[o].op.parts_mut().successors() {
                     if let Some(n) = map.blocks.get(s) {
                         *s = *n;
                     }
@@ -3092,5 +3187,15 @@ impl Regex<'_> {
             Some(b'?') => (one(s.first()) && Regex(&p[2..]).here(&s[1..])) || Regex(&p[2..]).here(s),
             _ => one(s.first()) && Regex(&p[1..]).here(&s[1..]),
         }
+    }
+}
+
+/// What `mlir-opt`'s builders set that the op's defaults do not
+fn builder_sets<'a>(name: &str) -> Vec<(&'static str, Attribute<'a>)> {
+    match name {
+        "memref.load" => alloc::vec![("nontemporal", Attribute::Bool(false)), ("invariant", Attribute::Bool(false))],
+        "vector.load" | "vector.store" | "memref.store" => alloc::vec![("nontemporal", Attribute::Bool(false))],
+        "llvm.call" | "llvm.call_intrinsic" => alloc::vec![("op_bundle_sizes", Attribute::DenseArray { ty: Type::int(32), values: Vec::new().into() })],
+        _ => Vec::new(),
     }
 }

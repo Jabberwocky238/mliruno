@@ -12,8 +12,8 @@ impl BufferizationCanon {
     #[rewrite("tensor.dim")]
     fn fold_dim_of_alloc_tensor_op(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         let b = &*rw.body;
-        let Some(a) = b.def_named(b[op].operands[0], "bufferization.alloc_tensor") else { return false };
-        let Some(i) = b.const_index(b[op].operands[1]) else { return false };
+        let Some(a) = b.def_named(b[op].operands()[0], "bufferization.alloc_tensor") else { return false };
+        let Some(i) = b.const_index(b[op].operands()[1]) else { return false };
         let dims = b[b[a].results[0]].ty.dims().unwrap_or_default();
         let Some(d) = usize::try_from(i).ok().filter(|i| *i < dims.len()) else { return false };
         if dims[d] != Dim::DYNAMIC {
@@ -22,11 +22,11 @@ impl BufferizationCanon {
         rw.set_before(op);
         let segs = rw.body.segments(a, "operandSegmentSizes").unwrap_or_default();
         let v = if segs.get(1).copied() == Some(1) {
-            let copy = rw.body[a].operands[segs[0]];
+            let copy = rw.body[a].operands()[segs[0]];
             rw.fold_dim(copy, d)
         } else {
             let k = dims[..d].iter().filter(|x| **x == Dim::DYNAMIC).count();
-            rw.body[a].operands[k]
+            rw.body[a].operands()[k]
         };
         rw.replace_op(op, &[v]);
         true
@@ -48,7 +48,7 @@ impl BufferizationCanon {
             if *d != Dim::DYNAMIC {
                 continue;
             }
-            let v = b[op].operands[at];
+            let v = b[op].operands()[at];
             at += 1;
             match b.const_index(v).or_else(|| b.int_constant(v).map(|c| c as i64)) {
                 Some(c) if c >= 0 => *d = c,
@@ -69,8 +69,8 @@ impl BufferizationCanon {
     #[rewrite("tensor.dim")]
     fn dim_of_to_tensor_folder(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         let b = &*rw.body;
-        let Some(t) = b.def_named(b[op].operands[0], "bufferization.to_tensor") else { return false };
-        let (buffer, index) = (b[t].operands[0], b[op].operands[1]);
+        let Some(t) = b.def_named(b[op].operands()[0], "bufferization.to_tensor") else { return false };
+        let (buffer, index) = (b[t].operands()[0], b[op].operands()[1]);
         rw.set_before(op);
         rw.replace_with(op, OpData::build("memref.dim").operands(&[buffer, index]), &[Type::Index]);
         true
@@ -79,8 +79,8 @@ impl BufferizationCanon {
     #[rewrite("memref.dim")]
     fn dim_of_cast_op(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         let b = &*rw.body;
-        let Some(t) = b.def_named(b[op].operands[0], "bufferization.to_buffer") else { return false };
-        let (tensor, index) = (b[t].operands[0], b[op].operands[1]);
+        let Some(t) = b.def_named(b[op].operands()[0], "bufferization.to_buffer") else { return false };
+        let (tensor, index) = (b[t].operands()[0], b[op].operands()[1]);
         rw.set_before(op);
         rw.replace_with(op, OpData::build("tensor.dim").operands(&[tensor, index]), &[Type::Index]);
         true
@@ -89,12 +89,12 @@ impl BufferizationCanon {
     #[rewrite("memref.load")]
     fn load_of_to_buffer(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         let b = &*rw.body;
-        let Some(t) = b.def_named(b[op].operands[0], "bufferization.to_buffer") else { return false };
+        let Some(t) = b.def_named(b[op].operands()[0], "bufferization.to_buffer") else { return false };
         if b[t].get("read_only").is_none() {
             return false;
         }
-        let mut operands = alloc::vec![b[t].operands[0]];
-        operands.extend(b[op].operands[1..].iter().copied());
+        let mut operands = alloc::vec![b[t].operands()[0]];
+        operands.extend(b[op].operands()[1..].iter().copied());
         let ty = b[b[op].results[0]].ty.clone();
         rw.set_before(op);
         rw.replace_with(op, OpData::build("tensor.extract").operands(&operands), &[ty]);
@@ -104,8 +104,8 @@ impl BufferizationCanon {
     #[rewrite("bufferization.to_buffer")]
     fn to_buffer_of_cast(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         let b = &*rw.body;
-        let Some(c) = b.def_named(b[op].operands[0], "tensor.cast") else { return false };
-        let src = b[c].operands[0];
+        let Some(c) = b.def_named(b[op].operands()[0], "tensor.cast") else { return false };
+        let src = b[c].operands()[0];
         let Type::Shaped(st) = &b[src].ty else { return false };
         if st.shape.is_none() {
             return false;
@@ -126,7 +126,7 @@ impl BufferizationCanon {
 
     #[rewrite("bufferization.to_buffer")]
     fn to_buffer_to_tensor_folding(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-        if rw.body.def_named(rw.body[op].operands[0], "bufferization.to_tensor").is_none() {
+        if rw.body.def_named(rw.body[op].operands()[0], "bufferization.to_tensor").is_none() {
             return false;
         }
         let o = crate::BufferizationOptions { buffer_alignment: 0, ..crate::BufferizationOptions::default() };
@@ -142,7 +142,7 @@ impl BufferizationCanon {
             rw.erase_op(op);
             return true;
         }
-        let source = b[op].operands[0];
+        let source = b[op].operands()[0];
         let (sty, cty) = (b[source].ty.clone(), b[out].ty.clone());
         if sty != cty && !crate::memref_cast_compatible(&sty, &cty) {
             return false;
@@ -150,7 +150,7 @@ impl BufferizationCanon {
         let mut canonical = source;
         while let Def::Result(d, 0) = b[canonical].def
             && b.has(d, Trait::ViewLikeOpInterface)
-            && let Some(src) = b[d].operands.first()
+            && let Some(src) = b[d].operands().first()
         {
             canonical = *src;
         }
@@ -256,7 +256,7 @@ impl BufferizationCanon {
             .iter()
             .map(|m| match b.def_named(*m, "memref.extract_strided_metadata") {
                 Some(e) => {
-                    let a = b[e].operands[0];
+                    let a = b[e].operands()[0];
                     match b[a].def {
                         Def::Result(alloc, _) if b.effect_on(alloc, EffectKind::Allocate, a) => a,
                         _ => *m,
@@ -304,7 +304,7 @@ struct Dealloc {
 impl Dealloc {
     fn of(b: &Body<'_>, op: OpId) -> Self {
         let segs = b.segments(op, "operandSegmentSizes").unwrap_or_default();
-        let ops = &b[op].operands;
+        let ops = &b[op].operands();
         let (m, c) = (segs.first().copied().unwrap_or(0), segs.get(1).copied().unwrap_or(0));
         Self { memrefs: ops[..m].to_vec(), conditions: ops[m..m + c].to_vec(), retained: ops[m + c..].to_vec() }
     }
@@ -343,7 +343,7 @@ impl Body<'_> {
             if !self.effect_on(u.op, EffectKind::Free, v) {
                 continue;
             }
-            if self[u.op].name == "memref.realloc" || found.is_some_and(|f| f != u.op) {
+            if self[u.op].name() == "memref.realloc" || found.is_some_and(|f| f != u.op) {
                 return None;
             }
             found = Some(u.op);
@@ -363,16 +363,16 @@ impl BufferizationCanon {
     }
 
     pub fn fold<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
-        if b[op].name == "bufferization.clone" {
+        if b[op].name() == "bufferization.clone" {
             return if b.fold_memref_cast(op, None) { Fold::InPlace } else { Fold::Failed };
         }
-        match &*b[op].name {
-            "bufferization.to_tensor" => match b[b[op].operands[0]].def {
-                Def::Result(m, _) if b[m].name == "bufferization.to_buffer" && b[m].parent.is_some() && b[m].parent == b[op].parent && { let ops = &b.block_ops(b[m].parent.expect("placed")); ops.iter().position(|o| *o == m).map(|i| i + 1) == ops.iter().position(|o| *o == op) } => Folded::Value(b[m].operands[0]).into(),
+        match &*b[op].name() {
+            "bufferization.to_tensor" => match b[b[op].operands()[0]].def {
+                Def::Result(m, _) if b[m].name() == "bufferization.to_buffer" && b[m].parent.is_some() && b[m].parent == b[op].parent && { let ops = &b.block_ops(b[m].parent.expect("placed")); ops.iter().position(|o| *o == m).map(|i| i + 1) == ops.iter().position(|o| *o == op) } => Folded::Value(b[m].operands()[0]).into(),
                 _ => Fold::Failed,
             },
-            "bufferization.to_buffer" => match b.def_named(b[op].operands[0], "bufferization.to_tensor") {
-                Some(t) if b[b[t].operands[0]].ty == b[b[op].results[0]].ty => Folded::Value(b[t].operands[0]).into(),
+            "bufferization.to_buffer" => match b.def_named(b[op].operands()[0], "bufferization.to_tensor") {
+                Some(t) if b[b[t].operands()[0]].ty == b[b[op].results[0]].ty => Folded::Value(b[t].operands()[0]).into(),
                 _ => Fold::Failed,
             },
             _ => Fold::Failed,

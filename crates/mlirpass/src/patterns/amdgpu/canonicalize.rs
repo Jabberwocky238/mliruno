@@ -20,11 +20,8 @@ const WAIT_COUNTERS: [&str; 5] = ["load", "store", "ds", "exp", "tensor"];
 const PACKED_SCALES: i64 = 4;
 
 impl Body<'_> {
-    fn amdgpu_group(&self, op: OpId, g: usize) -> &[ValueId] {
-        let sizes = self.segments(op, "operandSegmentSizes").unwrap_or_default();
-        let start: usize = sizes.iter().take(g).sum();
-        let n = sizes.get(g).copied().unwrap_or(0);
-        self[op].operands.get(start..start + n).unwrap_or(&[])
+    fn amdgpu_group(&self, op: OpId, g: usize) -> crate::Ids<ValueId> {
+        self.operand_group(op, g)
     }
 
     fn const_u32(&self, v: ValueId) -> Option<i64> {
@@ -55,7 +52,7 @@ impl Body<'_> {
         if strides.len() != indices.len() {
             return false;
         }
-        for (stride, idx) in strides.iter().zip(indices) {
+        for (stride, idx) in strides.iter().zip(&indices) {
             let Some(v) = self.const_u32(*idx) else { return false };
             result += stride * v;
         }
@@ -81,12 +78,12 @@ impl AmdgpuCanon {
     #[rewrite("_")]
     fn remove_statically_oob_buffer_ops(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(&(_, g)) = RAW_BUFFER_OPS.iter().find(|(n, _)| *n == b[op].name) else { return false };
+        let Some(&(_, g)) = RAW_BUFFER_OPS.iter().find(|(n, _)| *n == b[op].name()) else { return false };
         if !b.raw_buffer_out_of_bounds(op, g) {
             return false;
         }
         match b[op].results.first() {
-            Some(r) if b[op].name != "amdgpu.raw_buffer_store" => {
+            Some(r) if b[op].name() != "amdgpu.raw_buffer_store" => {
                 let ty = b[*r].ty.clone();
                 let Some(zero) = Self::zero(&ty) else { return false };
                 rw.replace_with(op, OpData::build("arith.constant").with("value", zero), &[ty]);
@@ -98,7 +95,7 @@ impl AmdgpuCanon {
 
     #[rewrite("amdgpu.lds_barrier")]
     fn erase_redundant_lds_barrier(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
-        if !rw.body.next_op(op).is_some_and(|n| rw.body[n].name == "amdgpu.lds_barrier") {
+        if !rw.body.next_op(op).is_some_and(|n| rw.body[n].name() == "amdgpu.lds_barrier") {
             return false;
         }
         rw.erase_op(op);
@@ -108,7 +105,7 @@ impl AmdgpuCanon {
     #[rewrite("amdgpu.memory_counter_wait")]
     fn fuse_memory_counter_wait(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(next) = b.next_op(op).filter(|n| b[*n].name == "amdgpu.memory_counter_wait") else { return false };
+        let Some(next) = b.next_op(op).filter(|n| b[*n].name() == "amdgpu.memory_counter_wait") else { return false };
         let merged: Vec<(&str, Option<i64>)> = WAIT_COUNTERS
             .iter()
             .map(|c| {
@@ -135,11 +132,11 @@ impl AmdgpuCanon {
         let b = &*rw.body;
         let sizes = b.segments(op, "operandSegmentSizes").unwrap_or_default();
         let (src_at, dst_at) = (0, sizes.iter().take(2).sum::<usize>());
-        let mut ops = b[op].operands.to_vec();
+        let mut ops = b[op].operands().to_vec();
         let mut changed = false;
         for at in [src_at, dst_at] {
             if let Some(cast) = b.def_named(ops[at], "memref.cast") {
-                let src = b[cast].operands[0];
+                let src = b[cast].operands()[0];
                 if crate::patterns::memref_cast_foldable(&b[src].ty, &b[ops[at]].ty) {
                     ops[at] = src;
                     changed = true;
@@ -162,7 +159,7 @@ impl AmdgpuCanon {
             rw.erase_op(op);
             return true;
         }
-        let mut ops = b[op].operands.to_vec();
+        let mut ops = b[op].operands().to_vec();
         ops.retain(|v| *v != mask);
         let mut sizes = b.segments(op, "operandSegmentSizes").unwrap_or_default();
         if let Some(last) = sizes.last_mut() {
@@ -180,13 +177,13 @@ impl AmdgpuCanon {
         let mut picks = Vec::new();
         for at in [3usize, 4] {
             let b = &*rw.body;
-            let Some(insert) = b.def_named(b[op].operands[at], "vector.insert") else { return false };
-            let stored = b[insert].operands[0];
+            let Some(insert) = b.def_named(b[op].operands()[at], "vector.insert") else { return false };
+            let stored = b[insert].operands()[0];
             if matches!(&b[stored].ty, Type::Shaped(_)) {
                 return false;
             }
             let Some(extract) = b.def_named(stored, "vector.extract") else { return false };
-            let src = b[extract].operands[0];
+            let src = b[extract].operands()[0];
             let Type::Shaped(s) = &b[src].ty else { return false };
             let Some(shape) = s.shape.as_ref().and_then(|d| d.iter().map(|d| if let Dim::Static(n) = d { Some(*n) } else { None }).collect::<Option<Vec<i64>>>()) else { return false };
             let n: i64 = shape.iter().product();

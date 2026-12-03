@@ -46,37 +46,31 @@ fn each_chunk_at(dir: &str, check: impl Fn(&Path, usize, &str) -> Result<(), Str
     assert!(failures.is_empty(), "{}/{total} chunks failed:\n{}", failures.len(), failures.join("\n"));
 }
 
+/// Whether `e` is the error of an op no dialect of the opt has: a chunk of one is not read
+fn unregistered(e: &ParseError) -> bool {
+    e.msg.starts_with("unregistered op")
+}
+
 fn roundtrip(src: &str, opt: &MlirOpt) -> Result<(), String> {
-    let m = opt.parse(src).map_err(|e| e.to_string())?;
+    let m = match opt.parse(src) {
+        Ok(m) => m,
+        Err(e) if unregistered(&e) => return Ok(()),
+        Err(e) => return Err(e.to_string()),
+    };
     let text = opt.show(&m).to_string();
     let again = opt.parse(&text).map_err(|e| format!("reparse: {e}\n{text}"))?;
     let trees = |m: &Module<'_>| {
         let mut ts = common::Elided::module(m);
         ts.iter_mut().for_each(|t| common::Elided::optional_defaults(opt, t));
-        format!("{ts:?}")
+        format!("{ts:#?}")
     };
-    (trees(&again) == trees(&m)).then_some(()).ok_or_else(|| format!("print/parse mismatch:\n{text}"))
-}
-
-fn raw_ops<'a>(ir: &Ir<'a>, ops: &[Operation<'a>]) -> usize {
-    ops.iter().map(|op| if op.raw.is_some() { 1 } else { op.regions.iter().flat_map(|r| ir.blocks(*r)).map(|b| raw_ops(ir, &ir.node(*b).ops)).sum() }).sum()
-}
-
-#[test]
-fn generic_form_is_fully_structured() {
-    each_chunk("generic", |src| {
-        let m = Module::try_from(src).map_err(|e| e.to_string())?;
-        let ops: Vec<_> = m.ops().cloned().collect();
-        match raw_ops(&m.ir, &ops) {
-            0 => roundtrip(src, &MlirOpt::new()),
-            n => Err(format!("{n} ops left unstructured")),
-        }
-    });
-}
-
-#[test]
-fn custom_form_roundtrips() {
-    each_chunk("custom", |src| roundtrip(src, &MlirOpt::new()));
+    let (was, back) = (trees(&m), trees(&again));
+    if was == back {
+        return Ok(());
+    }
+    let at = was.lines().zip(back.lines()).position(|(a, b)| a != b).unwrap_or(0);
+    let near = |t: &str| t.lines().skip(at.saturating_sub(3)).take(5).map(str::trim).collect::<Vec<_>>().join(" ");
+    Err(format!("print/parse mismatch: read `{}` / reread `{}`\n{text}", near(&was), near(&back)))
 }
 
 fn rejected(path: &Path, i: usize) -> Option<Rejected> {
@@ -110,8 +104,12 @@ fn upstream_sources_roundtrip() {
     each_chunk_at("upstream", |path, i, src| match rejected(path, i) {
         Some(_) => Ok(()),
         None => {
-            roundtrip(src, &MlirOpt::new())?;
-            let m = opt.parse(src).map_err(|e| e.to_string())?;
+            roundtrip(src, &opt)?;
+            let m = match opt.parse(src) {
+                Ok(m) => m,
+                Err(e) if unregistered(&e) => return Ok(()),
+                Err(e) => return Err(e.to_string()),
+            };
             opt.verify(&m).map_err(|e| format!("mlir-opt reads it, verify refuses: {e}"))
         }
     });

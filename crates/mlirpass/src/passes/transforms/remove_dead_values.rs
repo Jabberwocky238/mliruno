@@ -7,7 +7,8 @@ use crate::pass;
 use mlirformat::{Attribute, Error, Type};
 
 use super::dataflow::Solver;
-use crate::{Body, BlockId, OpData, OpId, Run, ValueId, Visibility};
+use crate::{Body, BlockId, OpData, OpId, Run, ValueId};
+use mlirformat::interfaces::types::{Visibility};
 use mlirformat::Trait;
 
 #[derive(Default, Clone)]
@@ -22,7 +23,7 @@ struct Cleanup {
 
 struct Rdv<'s, 'b, 'a> {
     body: &'b Body<'a>,
-    alive: &'s crate::IdVec<ValueId, bool>,
+    alive: &'s mlirformat::IdVec<ValueId, bool>,
     dead: BTreeSet<ValueId>,
     cl: Cleanup,
     users: Option<&'s BTreeMap<String, Vec<OpId>>>,
@@ -52,7 +53,7 @@ impl<'a> Rdv<'_, '_, 'a> {
     }
 
     fn simple(&mut self, op: OpId) {
-        let operands: Vec<_> = self.body()[op].operands.iter().map(|v| Some(*v)).collect();
+        let operands: Vec<_> = self.body()[op].operands().iter().map(|v| Some(*v)).collect();
         let results = self.body()[op].results.clone();
         if self.lives(&operands).contains(&false) {
             self.cl.operations.push(op);
@@ -68,7 +69,7 @@ impl<'a> Rdv<'_, '_, 'a> {
 
     fn func(&mut self, f: OpId, top: OpId) {
         let b = self.body();
-        let Some(&region) = b[f].regions.first() else { return };
+        let Some(&region) = b[f].regions().first() else { return };
         if b.visibility(f) == Visibility::Public || b[region].blocks.is_empty() {
             return;
         }
@@ -77,15 +78,15 @@ impl<'a> Rdv<'_, '_, 'a> {
         let dead_args: Vec<bool> = self.lives(&args.iter().map(|v| Some(*v)).collect::<Vec<_>>()).iter().map(|l| !l).collect();
         let name = b.sym_name(f).unwrap_or_default();
         let calls: Vec<OpId> = match self.users {
-            Some(users) => users.get(name).cloned().unwrap_or_default(),
-            None => b.ops_in(top).into_iter().filter(|o| b.symbol_uses_of(*o).iter().any(|p| p.last().is_some_and(|s| Body::symbol_eq(s, name)))).collect(),
+            Some(users) => users.get(&*name).cloned().unwrap_or_default(),
+            None => b.ops_in(top).into_iter().filter(|o| b.symbol_uses_of(*o).iter().any(|p| p.last().is_some_and(|s| Body::symbol_eq(s, &name)))).collect(),
         };
         if !calls.iter().all(|c| self.body().has(*c, Trait::CallOpInterface)) {
             return;
         }
         self.collect(&args, &dead_args);
         for c in &calls {
-            let n = self.body()[*c].operands.len();
+            let n = self.body()[*c].operands().len();
             self.cl.operands.push((*c, vec![false; n], Some(f), false));
         }
         let n_rets = match self.body()[f].get("function_type") {
@@ -101,7 +102,7 @@ impl<'a> Rdv<'_, '_, 'a> {
         }
         for blk in self.body()[region].blocks.clone() {
             let Some(t) = self.body().last_op(blk) else { continue };
-            if self.body().has(t, Trait::ReturnLike) && self.body()[t].operands.len() == n_rets {
+            if self.body().has(t, Trait::ReturnLike) && self.body()[t].operands().len() == n_rets {
                 self.cl.operands.push((t, dead_rets.clone(), None, false));
             }
         }
@@ -124,11 +125,11 @@ impl<'a> Rdv<'_, '_, 'a> {
         }
         let mut per_op: Vec<(OpId, Vec<bool>)> = Vec::new();
         for ((owner, i), inputs) in self.body().operand_inputs(op) {
-            let v = self.body()[owner].operands[i];
+            let v = self.body()[owner].operands()[i];
             if self.has_live(&[v]) && self.has_live(&inputs) {
                 continue;
             }
-            let n = self.body()[owner].operands.len();
+            let n = self.body()[owner].operands().len();
             match per_op.iter_mut().find(|e| e.0 == owner) {
                 Some(e) => e.1[i] = true,
                 None => {
@@ -144,9 +145,9 @@ impl<'a> Rdv<'_, '_, 'a> {
     }
 
     fn branch(&mut self, op: OpId) {
-        let operands: Vec<_> = self.body()[op].operands.iter().map(|v| Some(*v)).collect();
+        let operands: Vec<_> = self.body()[op].operands().iter().map(|v| Some(*v)).collect();
         let mut dead_unforwarded: Vec<bool> = self.lives(&operands).iter().map(|l| !l).collect();
-        let n = self.body()[op].successors.len();
+        let n = self.body()[op].successors().len();
         let layouts: Vec<_> = (0..n).map(|k| self.body().successor_layout(op, k).unwrap_or((0, 0..0))).collect();
         for (_, r) in &layouts {
             for i in r.clone() {
@@ -158,9 +159,9 @@ impl<'a> Rdv<'_, '_, 'a> {
             return;
         }
         for (k, (produced, r)) in layouts.into_iter().enumerate() {
-            let blk = self.body()[op].successors[k];
+            let blk = self.body()[op].successors()[k];
             let mut vals: Vec<Option<ValueId>> = vec![None; produced];
-            vals.extend(r.map(|i| Some(self.body()[op].operands[i])));
+            vals.extend(r.map(|i| Some(self.body()[op].operands()[i])));
             let dead: Vec<bool> = self.lives(&vals).iter().map(|l| !l).collect();
             let args = self.body()[blk].args.clone();
             self.collect(&args, &dead);
@@ -170,7 +171,7 @@ impl<'a> Rdv<'_, '_, 'a> {
     }
 
     fn walk(&mut self, op: OpId, top: OpId) {
-        for r in self.body()[op].regions.clone() {
+        for r in self.body()[op].regions() {
             for b in self.body()[r].blocks.clone() {
                 for o in self.body().block_ops(b) {
                     self.walk(o, top);
@@ -199,24 +200,24 @@ impl<'a> Rdv<'_, '_, 'a> {
 }
 
 impl<'s, 'b, 'a> Rdv<'s, 'b, 'a> {
-    fn new(body: &'b Body<'a>, alive: &'s crate::IdVec<ValueId, bool>, users: Option<&'s BTreeMap<String, Vec<OpId>>>) -> Self {
+    fn new(body: &'b Body<'a>, alive: &'s mlirformat::IdVec<ValueId, bool>, users: Option<&'s BTreeMap<String, Vec<OpId>>>) -> Self {
         Rdv { body, alive, dead: BTreeSet::new(), cl: Cleanup::default(), users, root: None, nested: false }
     }
 
-    fn cleanup_in<X: moremath::Executor + Sync>(body: &'b Body<'a>, top: OpId, alive: &'s crate::IdVec<ValueId, bool>, exec: &X) -> Cleanup {
+    fn cleanup_in<X: moremath::Executor + Sync>(body: &'b Body<'a>, top: OpId, alive: &'s mlirformat::IdVec<ValueId, bool>, exec: &X) -> Cleanup {
         let serial = || {
             let mut r = Rdv::new(body, alive, None);
             r.walk(top, top);
             r.cl
         };
         let children = body.children(top);
-        if moremath::Executor::threads(exec) < 2 || children.len() < 2 || !body[top].operands.is_empty() || !body[top].results.is_empty() {
+        if moremath::Executor::threads(exec) < 2 || children.len() < 2 || !body[top].operands().is_empty() || !body[top].results.is_empty() {
             return serial();
         }
         let step = children.len().div_ceil(moremath::Executor::threads(exec) * 4).max(1);
-        let private: BTreeSet<&str> = children.iter().filter(|c| body.has(**c, Trait::FunctionOpInterface) && body.visibility(**c) != Visibility::Public).filter_map(|c| body.sym_name(*c)).collect();
+        let private: BTreeSet<alloc::string::String> = children.iter().filter(|c| body.has(**c, Trait::FunctionOpInterface) && body.visibility(**c) != Visibility::Public).filter_map(|c| body.sym_name(*c)).collect();
         let naming = |o: OpId, out: &mut BTreeMap<String, Vec<OpId>>| {
-            let mut names: Vec<&str> = body.symbol_uses_of(o).iter().filter_map(|p| p.last().map(|s| Body::unquoted(s))).filter(|s| private.contains(s)).map(|s| *private.get(s).expect("a private name")).collect();
+            let mut names: Vec<String> = body.symbol_uses_of(o).iter().filter_map(|p| p.last().map(|s| Body::unquoted(s))).filter(|s| private.contains(*s)).map(alloc::string::String::from).collect();
             names.sort_unstable();
             names.dedup();
             for n in names {
@@ -282,8 +283,8 @@ impl<'a> Body<'a> {
     fn symbol_uses_of(&self, op: OpId) -> Vec<Vec<mlirformat::Str<'a>>> {
         let mut out = Vec::new();
         let mut visit = |a: &Attribute<'a>| Self::symbol_refs(a, &mut out);
-        self[op].properties.iter().filter_map(|n| n.value.as_ref()).for_each(&mut visit);
-        self[op].attributes.iter().filter_map(|n| n.value.as_ref()).for_each(visit);
+        self[op].properties().iter().filter_map(|n| n.value.as_ref()).for_each(&mut visit);
+        self[op].attributes().iter().filter_map(|n| n.value.as_ref()).for_each(visit);
         out
     }
 
@@ -327,7 +328,7 @@ impl<'a> Body<'a> {
     }
 
     fn erase_attr_entries(&mut self, op: OpId, name: &str, dead: &[bool]) {
-        let Some(Attribute::Array(xs)) = self[op].get(name).cloned() else { return };
+        let Some(Attribute::Array(xs)) = self[op].get(name) else { return };
         let kept: Vec<_> = xs.into_iter().zip(dead.iter().chain(core::iter::repeat(&false))).filter(|(_, d)| !**d).map(|(x, _)| x).collect();
         if kept.iter().all(|x| matches!(x, Attribute::Dict(d) if d.is_empty())) {
             self[op].remove(name);
@@ -337,14 +338,14 @@ impl<'a> Body<'a> {
     }
 
     fn erase_signature(&mut self, f: OpId, args: &[bool], rets: &[bool]) {
-        let Some(Attribute::Type(Type::Function(mut t))) = self[f].get("function_type").cloned() else { return };
+        let Some(Attribute::Type(Type::Function(mut t))) = self[f].get("function_type") else { return };
         let keep = |v: Vec<Type<'a>>, d: &[bool]| v.into_iter().enumerate().filter(|(i, _)| !d.get(*i).copied().unwrap_or(false)).map(|(_, x)| x).collect();
         t.inputs = keep(t.inputs, args);
         t.results = keep(t.results, rets);
         self[f].set("function_type", Attribute::Type(Type::Function(t)));
         if args.contains(&true) {
             self.erase_attr_entries(f, "arg_attrs", args);
-            let entry = self[self[f].regions[0]].blocks[0];
+            let entry = self[self[f].regions()[0]].blocks[0];
             for i in (0..args.len()).rev().filter(|i| args[*i]) {
                 let a = self[entry].args[i];
                 self.drop_all_uses(a);
@@ -366,7 +367,7 @@ impl<'a> Body<'a> {
             }).collect();
             self.set_segments(op, "operandSegmentSizes", &new);
         }
-        let kept: crate::Ids<_> = self[op].operands.iter().zip(dead).filter(|(_, d)| !**d).map(|(v, _)| *v).collect();
+        let kept: crate::Ids<_> = self[op].operands().iter().zip(dead).filter(|(_, d)| !**d).map(|(v, _)| *v).collect();
         self.set_operands(op, kept);
     }
 }
@@ -387,7 +388,7 @@ impl Cleanup {
 
     fn apply_in<X: moremath::Executor + Sync>(&self, body: &mut Body<'_>, top: OpId, exec: &X) {
         let erased = self.erased_args();
-        let owners: BTreeMap<u32, OpId> = body.children(top).into_iter().filter(|c| body.lendable(*c)).map(|c| (crate::Id::seg(c), c)).collect();
+        let owners: BTreeMap<u32, OpId> = body.children(top).into_iter().filter(|c| body.lendable(*c)).map(|c| (mlirformat::Id::seg(c), c)).collect();
         if moremath::Executor::threads(exec) < 2 || owners.len() < 2 {
             return self.apply(body, &erased);
         }
@@ -396,7 +397,7 @@ impl Cleanup {
         macro_rules! split {
             ($($list:ident => |$e:ident| $key:expr;)*) => {$(
                 for $e in &self.$list {
-                    let part = owners.get(&crate::Id::seg($key)).map_or(&mut rest, |c| parts.entry(*c).or_default());
+                    let part = owners.get(&mlirformat::Id::seg($key)).map_or(&mut rest, |c| parts.entry(*c).or_default());
                     part.$list.push($e.clone());
                 }
             )*};
@@ -431,7 +432,7 @@ impl Cleanup {
                 continue;
             }
             for i in (0..dead.len()).filter(|i| dead[*i]) {
-                let r = Self::poison(body, body[*op].operands[i], *op, &mut poisons);
+                let r = Self::poison(body, body[*op].operands()[i], *op, &mut poisons);
                 body.set_operand(*op, i, r);
             }
         }
@@ -465,7 +466,7 @@ impl Cleanup {
                 && let Some((_, args)) = erased_args.iter().find(|e| e.0 == c)
             {
                 let first = body.call_arg_range(op).start;
-                let mut flags = vec![false; body[op].operands.len()];
+                let mut flags = vec![false; body[op].operands().len()];
                 for (i, d) in args.iter().enumerate() {
                     if *d && first + i < flags.len() {
                         flags[first + i] = true;
@@ -534,7 +535,7 @@ impl Run for RemoveDeadValues {
             let mut names = alloc::collections::BTreeSet::new();
             body.walk_post(op, &mut |o| {
                 if body.is_region_branch(o) {
-                    names.insert(body[o].name.clone());
+                    names.insert(alloc::string::String::from(body[o].name()));
                 }
             });
             let mut patterns = crate::canonicalization_patterns();

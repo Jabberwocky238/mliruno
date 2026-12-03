@@ -3,7 +3,6 @@ use crate::printer::Printer;
 use crate::llvm::{AllocaOp, CallOp, FCmpOp, GEPOp, ICmpOp, LLVMFuncOp};
 use crate::llvm_types::LlvmType;
 use crate::parser::{Parser, R};
-use crate::Op;
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;

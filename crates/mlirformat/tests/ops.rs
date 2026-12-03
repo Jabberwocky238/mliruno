@@ -81,7 +81,7 @@ fn dialects_register_and_unregister() {
     assert_eq!(m.to_string(), "%0 = \"arith.addi\"(%a, %b) <{overflowFlags = #arith.overflow<nsw>}> : (i64, i64) -> i64\n");
     assert!(arith::AddI::try_from(m.first_op().unwrap()).is_ok());
     assert!(opt.unregister("arith"));
-    assert!(opt.parse_op(src).unwrap().first_op().unwrap().raw.is_some());
+    assert!(opt.parse_op(src).is_err_and(|e| e.msg == "unregistered op `arith.addi`"));
     assert!(opt.namespaces().all(|ns| ns != "arith"));
 }
 

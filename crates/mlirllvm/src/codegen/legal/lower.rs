@@ -10,7 +10,10 @@ use alloc::vec::Vec;
 use mlirformat::llvm_types::LlvmType;
 use mlirformat::{Attribute, Error, FloatKind, Str, Type};
 
-use super::{Layout, Legal, Shape, VaList};
+use super::{ArgAbi, Layout, Legal, Shape, VaList};
+
+#[path = "abi.rs"]
+mod abi;
 use crate::{BlockId, Body, OpData, OpId, RegionId, ValueId};
 
 type V = ValueId;
@@ -40,6 +43,8 @@ pub struct Tr<'x, 'a> {
     loc: Option<Str<'a>>,
     /// The module's `thread_local` globals.
     tls: &'x alloc::collections::BTreeSet<String>,
+    /// How the function returns (`abi::Ret`).
+    ret: abi::Ret,
 }
 
 fn int(w: u32) -> T {
@@ -121,24 +126,66 @@ impl<'x, 'a> Tr<'x, 'a> {
         let region = body[f].regions[0];
         let old: Vec<BlockId> = body[region].blocks.iter().copied().collect();
         let order = rpo(body, old[0]);
-        let mut tr = Tr { body, legal, layout, map: BTreeMap::new(), blocks: BTreeMap::new(), region, cur: old[0], loc: None, tls };
+        let mut tr = Tr { body, legal, layout, map: BTreeMap::new(), blocks: BTreeMap::new(), region, cur: old[0], loc: None, tls, ret: abi::Ret::default() };
+        let arg_attrs = abi::Attrs::list(&tr, f, "arg_attrs");
+        let res_attrs = abi::Attrs::list(&tr, f, "res_attrs");
+        let mut params = Vec::new();
+        let mut abis = Vec::new();
         for &b in &order {
             let nb = tr.body.add_block(region, &[]);
             tr.blocks.insert(b, nb);
             let mut words = 0;
-            for a in tr.body[b].args.iter().copied().collect::<Vec<_>>() {
+            for (i, a) in tr.body[b].args.iter().copied().collect::<Vec<_>>().into_iter().enumerate() {
                 let t = tr.body[a].ty.owned();
+                if b != old[0] {
+                    let mut leaves = Vec::new();
+                    for (lt, _) in tr.leaves(&t)? {
+                        leaves.push(tr.body.add_arg(nb, lt));
+                    }
+                    tr.map.insert(a, leaves);
+                    continue;
+                }
                 // the parameters as the arguments are passed (`call_op`): a pair on an even word
-                if b == old[0] && legal.pairs == super::Pairs::All && tr.pair(&t)? && words % 2 == 1 {
+                if legal.pairs == super::Pairs::All && tr.pair(&t)? && words % 2 == 1 {
                     tr.body.add_arg(nb, int(legal.reg_bits));
+                    abis.push(ArgAbi { group: abis.len() as u32 + 1000, size: legal.reg_bits / 8, align: legal.reg_bits / 8, flags: 0 });
                     words += 1;
                 }
-                let mut leaves = Vec::new();
-                for (lt, _) in tr.leaves(&t)? {
+                let before = tr.body[nb].args.len();
+                let attrs = arg_attrs.get(i).cloned().unwrap_or_default();
+                let p = tr.param(nb, &t, &attrs, i as u32, &mut abis)?;
+                for k in before..tr.body[nb].args.len() {
+                    let lt = tr.body[tr.body[nb].args[k]].ty.owned();
                     words += tr.words(&lt);
-                    leaves.push(tr.body.add_arg(nb, lt));
                 }
-                tr.map.insert(a, leaves);
+                if attrs.sret {
+                    tr.ret.sret = tr.body[nb].args.get(before).copied();
+                }
+                params.push((a, p));
+            }
+        }
+        // the parameters made from what the entry receives
+        tr.cur = tr.blocks[&old[0]];
+        for (a, p) in params {
+            let leaves = tr.entry(p)?;
+            tr.map.insert(a, leaves);
+        }
+        if let Some(Attribute::Type(ft)) = tr.body[f].get("function_type").cloned()
+            && let Ok(LlvmType::Func { ret, .. }) = LlvmType::try_from(&ft)
+        {
+            let ret: T = (*ret).clone();
+            let r = res_attrs.first().cloned().unwrap_or_default();
+            if matches!(tr.layout.shape(&ret)?, Shape::Void) {
+                tr.ret.ty = None;
+            } else {
+                tr.ret.sret = None;
+                if let Shape::Int(w) = tr.layout.shape(&ret)?
+                    && w < 32
+                    && (r.sext || r.zext)
+                {
+                    tr.ret.ext = Some(r.sext);
+                }
+                tr.ret.ty = Some(ret);
             }
         }
         for &b in &order {
@@ -151,6 +198,12 @@ impl<'x, 'a> Tr<'x, 'a> {
         }
         let entry = tr.blocks[&old[0]];
         let params: Vec<T> = tr.body[entry].args.iter().map(|&a| tr.body[a].ty.owned()).collect();
+        let rets: Vec<T> = match (&tr.ret.ty, tr.ret.sret, tr.ret.ext) {
+            (None, Some(_), _) => vec![ptr()],
+            (None, None, _) => Vec::new(),
+            (Some(_), _, Some(_)) => vec![int(32)],
+            (Some(t), _, None) => tr.packed_types(&t.clone())?,
+        };
         let body = tr.body;
         let ops: Vec<OpId> = old.iter().flat_map(|&b| body.block_ops(b)).collect();
         for op in ops.into_iter().rev() {
@@ -159,9 +212,8 @@ impl<'x, 'a> Tr<'x, 'a> {
         let keep: Vec<BlockId> = body[region].blocks.iter().copied().filter(|b| !old.contains(b)).collect();
         body[region].blocks = keep.into();
         if let Some(Attribute::Type(ft)) = body[f].get("function_type").cloned()
-            && let Ok(LlvmType::Func { ret, vararg, .. }) = LlvmType::try_from(&ft)
+            && let Ok(LlvmType::Func { vararg, .. }) = LlvmType::try_from(&ft)
         {
-            let rets: Vec<T> = Tr::leaves_of(layout, legal, &ret)?.into_iter().map(|(t, _)| t).collect();
             let ret = match rets.len() {
                 0 => LlvmType::void(),
                 1 => rets[0].clone(),
@@ -172,6 +224,7 @@ impl<'x, 'a> Tr<'x, 'a> {
         }
         body[f].remove("arg_attrs");
         body[f].remove("res_attrs");
+        body[f].set("legal.params", Attribute::dense_i64(&abis.iter().map(|a| a.encode()).collect::<Vec<_>>()));
         Ok(())
     }
 
@@ -492,6 +545,16 @@ impl<'x, 'a> Tr<'x, 'a> {
                 let mut vals = Vec::new();
                 for &v in &ins {
                     vals.extend(self.get(v)?);
+                }
+                match (self.ret.ty.clone(), self.ret.sret, self.ret.ext) {
+                    (None, Some(p), _) => vals = vec![p],
+                    (Some(t), _, Some(signed)) => {
+                        if let Shape::Int(w) = self.layout.shape(&t)? {
+                            vals = self.resize(w, 32, signed, &vals);
+                        }
+                    }
+                    (Some(t), _, None) => vals = self.pack(&t, &vals)?,
+                    _ => {}
                 }
                 self.emit("llvm.return", &vals, &[], vec![], &[]);
                 Ok(())
@@ -1245,25 +1308,35 @@ impl<'x, 'a> Tr<'x, 'a> {
             _ => ins.len(),
         };
         let indirect = usize::from(self.body[op].get("callee").is_none());
+        let attrs = abi::Attrs::list(self, op, "arg_attrs");
         let mut args = Vec::new();
+        let mut abis = Vec::new();
         let (mut words, mut fixed_leaves) = (0, 0);
         for (i, &v) in ins.iter().enumerate() {
             let t = self.ty(v);
+            if i < indirect {
+                args.extend(self.get(v)?);
+                if i + 1 == nfixed {
+                    fixed_leaves = args.len();
+                }
+                continue;
+            }
             let pad = match self.legal.pairs {
-                super::Pairs::All => i >= indirect,
+                super::Pairs::All => true,
                 super::Pairs::Variadic => i >= nfixed,
                 super::Pairs::None => false,
             };
             if pad && self.pair(&t)? && words % 2 == 1 {
                 let z = self.cint(int(self.legal.reg_bits), 0);
                 args.push(z);
+                abis.push(ArgAbi { group: 1000 + i as u32, size: self.legal.reg_bits / 8, align: self.legal.reg_bits / 8, flags: 0 });
                 words += 1;
             }
-            for l in self.get(v)? {
-                if i >= indirect {
-                    words += self.words(&self.ty(l));
-                }
-                args.push(l);
+            let before = args.len();
+            let a = attrs.get(i - indirect).cloned().unwrap_or_default();
+            self.pass(v, &t, &a, i as u32, &mut args, &mut abis)?;
+            for k in before..args.len() {
+                words += self.words(&self.ty(args[k]));
             }
             if i + 1 == nfixed {
                 fixed_leaves = args.len();
@@ -1272,7 +1345,7 @@ impl<'x, 'a> Tr<'x, 'a> {
         let mut rets: Vec<T> = Vec::new();
         for &r in &outs {
             let t = self.ty(r);
-            rets.extend(self.leaves(&t)?.into_iter().map(|(t, _)| t));
+            rets.extend(self.packed_types(&t)?);
         }
         let mut d = self.body[op].clone();
         d.operands = args.clone().into();
@@ -1281,6 +1354,7 @@ impl<'x, 'a> Tr<'x, 'a> {
         d.set("op_bundle_sizes", dense(&[]));
         d.remove("arg_attrs");
         d.remove("res_attrs");
+        d.set("legal.args", Attribute::dense_i64(&abis.iter().map(|a| a.encode()).collect::<Vec<_>>()));
         if let Some(Attribute::Type(ft)) = d.get("var_callee_type").cloned()
             && let Ok(LlvmType::Func { params, .. }) = LlvmType::try_from(&ft)
         {
@@ -1293,8 +1367,10 @@ impl<'x, 'a> Tr<'x, 'a> {
         let results: Vec<V> = self.body[n].results.iter().copied().collect();
         let mut at = 0;
         for &r in &outs {
-            let k = self.count(&self.ty(r))?;
-            self.set(r, results[at..at + k].to_vec());
+            let t = self.ty(r);
+            let k = self.packed_types(&t)?.len();
+            let leaves = self.unpack(&t, &results[at..at + k])?;
+            self.set(r, leaves);
             at += k;
         }
         Ok(())

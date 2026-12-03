@@ -10,7 +10,7 @@ pub struct TestCanon;
 impl TestCanon {
     #[rewrite("test.fold_to_call_op")]
     fn fold_to_call_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
-        let Some(callee) = rw.body[op].get("callee").cloned() else { return false };
+        let Some(callee) = rw.body[op].get("callee") else { return false };
         rw.replace_with(op, OpData::build("func.call").with("callee", callee), &[]);
         true
     }
@@ -25,7 +25,7 @@ impl TestCanon {
     fn dialect_canonicalization(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let i32 = Type::int(32);
         rw.set_before(op);
-        let c = rw.emit(&arith::Constant::new(Attribute::of_int(DIALECT_CANONICAL.into(), i32.clone()), i32));
+        let c = rw.emit(arith::Constant::new(Attribute::of_int(DIALECT_CANONICAL.into(), i32.clone()), i32));
         let r = rw.body[c].results[0];
         rw.replace_op(op, &[r]);
         true

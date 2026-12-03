@@ -15,7 +15,7 @@ use super::{Arg, AttrKind, Code, EnumSpec, Group, OpSpec};
 use super::SpirvReader;
 use crate::{Pool, Write};
 use mlirformat::Index;
-use mlirformat::index::{BlockId, OpId, ValueId};
+use mlirformat::numbering::{BlockId, OpId, ValueId};
 use mlirformat::Operation;
 
 /// How a `spirv.module` is written: `mlir-translate --serialize-spirv`'s options

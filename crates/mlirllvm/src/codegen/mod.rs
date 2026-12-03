@@ -19,7 +19,7 @@ mod machine;
 mod legal;
 mod stencil;
 
-pub use legal::{DataKind, DataReloc, Layout, Legal, Linkage, MachineData, ModuleData, Pairs, Shape, VaList, float_bits, legalize};
+pub use legal::{ArgAbi, DataKind, DataReloc, Layout, Legal, Linkage, MachineData, ModuleData, Pairs, Shape, VaList, float_bits, legalize};
 pub use stencil::*;
 #[cfg(feature = "target.x86_64")]
 pub use x86_64::X86_64Emit;

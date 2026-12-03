@@ -15,7 +15,7 @@ pub(crate) fn buffer_type_in<'a>(o: &BufferizationOptions, b: &Body<'a>, v: Valu
             t if BufferizationOptions::tensor_like(t).is_some() => Ok(BufferizationOptions::tensor_like(t).expect("tensor-like")),
             Type::Shaped(t) => match o.default_memory_space(t) {
                 Some(space) => Ok(o.memref_type(t, None, space)),
-                None => Err(Error(format!("'{}' op could not infer memory space", b[owner].name))),
+                None => Err(Error(format!("'{}' op could not infer memory space", b[owner].name()))),
             },
             _ => Err(Error("expected a tensor".into())),
         },
@@ -30,9 +30,9 @@ pub fn buffer_type<'a>(o: &BufferizationOptions, b: &Body<'a>, v: ValueId) -> Re
 
 pub fn buffer_of(rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, v: ValueId) -> Result<ValueId, Error> {
     if let Def::Result(d, _) = rw.body[v].def
-        && rw.body[d].name == "bufferization.to_tensor"
+        && rw.body[d].name() == "bufferization.to_tensor"
     {
-        return Ok(rw.body[d].operands[0]);
+        return Ok(rw.body[d].operands()[0]);
     }
     let saved = rw.ip;
     match rw.body[v].def {
@@ -87,9 +87,9 @@ pub fn bufferize_block_signature(rw: &mut Rewriter<'_, '_>, o: &BufferizationOpt
     }
     let preds: Vec<(OpId, usize)> = rw.body.predecessors(block);
     for (br, succ) in preds {
-        let Some(range) = rw.body.successor_operands(br, succ) else { return Err(Error(format!("'{}' op cannot bufferize ops with block references that do not implement BranchOpInterface", rw.body[br].name))) };
+        let Some(range) = rw.body.successor_operands(br, succ) else { return Err(Error(format!("'{}' op cannot bufferize ops with block references that do not implement BranchOpInterface", rw.body[br].name()))) };
         for (k, ty) in range.clone().zip(&types) {
-            let v = rw.body[br].operands[k];
+            let v = rw.body[br].operands()[k];
             if rw.body[v].ty == *ty {
                 continue;
             }
@@ -135,7 +135,7 @@ pub fn cast_or_realloc<'a>(rw: &mut Rewriter<'_, 'a>, o: &BufferizationOptions, 
     let mut dynamic = Vec::new();
     for (i, s) in shape.iter().enumerate() {
         if *s == mlirformat::Dim::DYNAMIC {
-            let k = rw.value_of(crate::MemrefOfr::C(i as i64));
+            let k = rw.value_of(mlirformat::interfaces::types::Ofr::C(i as i64));
             let dim = rw.create(OpData::build("memref.dim").operands(&[value, k]), &[Type::Index]);
             dynamic.push(rw.body[dim].results[0]);
         }
@@ -157,8 +157,8 @@ impl BufferizationOptions {
 }
 
 pub(crate) fn fold_to_buffer_to_tensor(rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, op: OpId) -> bool {
-    let Some(tt) = rw.body.def_named(rw.body[op].operands[0], "bufferization.to_tensor") else { return false };
-    let src = rw.body[tt].operands[0];
+    let Some(tt) = rw.body.def_named(rw.body[op].operands()[0], "bufferization.to_tensor") else { return false };
+    let src = rw.body[tt].operands()[0];
     let dest = rw.body[rw.body[op].results[0]].ty.clone();
     if rw.body[src].ty == dest {
         rw.replace_op(op, &[src]);
@@ -196,7 +196,7 @@ impl<'a> Listener<'a> for Tracker<'_> {
 
     fn inserted(&mut self, b: &Body<'a>, op: OpId) {
         self.erased.retain(|o| *o != op);
-        match &*b[op].name {
+        match &*b[op].name() {
             "bufferization.to_buffer" => self.to_buffers.push(op),
             "bufferization.to_tensor" => {}
             _ => {
@@ -222,7 +222,7 @@ pub(crate) fn insert_copies(body: &mut Body<'_>, s: &AnalysisState<'_>, root: Op
         }
         let Some(i) = s.options.bufferizable(rw.body, op) else { continue };
         rw.set_before(op);
-        rw.loc = rw.body[op].loc.clone();
+        rw.loc = rw.body[op].loc();
         i.resolve_conflicts(&mut rw, s, op)?;
     }
     Ok(())
@@ -235,7 +235,7 @@ pub(crate) fn bufferize_op(body: &mut Body<'_>, o: &BufferizationOptions, root: 
     }
     let mut listener = Tracker { options: o, erased: Vec::new(), to_buffers: Vec::new(), worklist: Vec::new() };
     body.walk(root, &mut |op| {
-        if body[op].name == "bufferization.to_buffer" {
+        if body[op].name() == "bufferization.to_buffer" {
             listener.to_buffers.push(op);
         }
     });
@@ -255,13 +255,13 @@ pub(crate) fn bufferize_op(body: &mut Body<'_>, o: &BufferizationOptions, root: 
         if !iface.tensor_semantics(body, next) {
             continue;
         }
-        if !iface.unstructured_control_flow(body, next) && body[next].regions.iter().any(|r| body[*r].blocks.len() > 1) {
-            return Err(Error(format!("'{}' op op or BufferizableOpInterface implementation does not support unstructured control flow, but at least one region has multiple blocks", body[next].name)));
+        if !iface.unstructured_control_flow(body, next) && body[next].regions().iter().any(|r| body[*r].blocks.len() > 1) {
+            return Err(Error(format!("'{}' op op or BufferizableOpInterface implementation does not support unstructured control flow, but at least one region has multiple blocks", body[next].name())));
         }
         let mut rw = Rewriter::new(body, &mut listener);
         rw.set_before(next);
-        rw.loc = rw.body[next].loc.clone();
-        iface.bufferize(&mut rw, o, next).map_err(|_| Error(format!("'{}' op failed to bufferize op", body[next].name)))?;
+        rw.loc = rw.body[next].loc();
+        iface.bufferize(&mut rw, o, next).map_err(|_| Error(format!("'{}' op failed to bufferize op", body[next].name())))?;
     }
     if listener.erased.contains(&root) {
         return Ok(());
@@ -271,13 +271,13 @@ pub(crate) fn bufferize_op(body: &mut Body<'_>, o: &BufferizationOptions, root: 
         let mut rw = Rewriter::new(body, &mut listener);
         for op in to_buffers {
             rw.set_before(op);
-            rw.loc = rw.body[op].loc.clone();
+            rw.loc = rw.body[op].loc();
             let _ = fold_to_buffer_to_tensor(&mut rw, o, op);
         }
         let mut to_tensors = Vec::new();
         rw.body.walk_post(root, &mut |op| to_tensors.push(op));
         for op in to_tensors {
-            if rw.body[op].parent.is_some() && rw.body[op].name == "bufferization.to_tensor" && rw.body[rw.body[op].results[0]].uses.is_empty() {
+            if rw.body[op].parent.is_some() && rw.body[op].name() == "bufferization.to_tensor" && rw.body[rw.body[op].results[0]].uses.is_empty() {
                 rw.erase_op(op);
             }
         }
@@ -296,30 +296,30 @@ pub(crate) fn bufferize_op(body: &mut Body<'_>, o: &BufferizationOptions, root: 
         if body[op].results.iter().all(|r| body[*r].uses.is_empty()) && body.is_memory_effect_free(op) {
             continue;
         }
-        if matches!(&*body[op].name, "bufferization.to_tensor" | "bufferization.to_buffer") {
+        if matches!(&*body[op].name(), "bufferization.to_tensor" | "bufferization.to_buffer") {
             continue;
         }
-        return Err(Error(format!("'{}' op op was not bufferized", body[op].name)));
+        return Err(Error(format!("'{}' op op was not bufferized", body[op].name())));
     }
     Ok(())
 }
 
 impl AnalysisState<'_> {
     pub(crate) fn tensor_semantics_of(_: &BufferizationOptions, b: &Body<'_>, op: OpId) -> bool {
-        match b.ctx.interfaces.of(&b[op].name).and_then(|i| i.bufferizable(&b[op].name)) {
+        match b.ctx.interfaces.of(&b[op].name()).and_then(|i| i.bufferizable(&b[op].name())) {
             Some(i) => i.tensor_semantics(b, op),
             None => b.default_tensor_semantics(op),
         }
     }
 }
 
-pub fn one_shot_bufferize(body: &mut Body<'_>, o: &BufferizationOptions, root: OpId) -> Result<(), Error> {
+pub fn one_shot_bufferize<X: moremath::Executor + Sync>(body: &mut Body<'_>, o: &BufferizationOptions, root: OpId, x: &X) -> Result<(), Error> {
     if !o.copy_before_write {
         let s = AnalysisState::analyze(o, body, root)?;
         if o.test_analysis_only {
             s.annotate(body, root);
             if o.dump_alias_sets {
-                s.annotate_alias_sets(body, root);
+                s.annotate_alias_sets(body, root, x);
             }
             return Ok(());
         }
@@ -342,27 +342,27 @@ impl Body<'_> {
 }
 
 fn fold_memref_casts(body: &mut Body<'_>, f: OpId) {
-    if body[f].regions.first().is_none_or(|r| body[*r].blocks.is_empty()) {
+    if body[f].regions().first().is_none_or(|r| body[*r].blocks.is_empty()) {
         return;
     }
     let returns = super::return_ops(body, f);
     let Some(&first) = returns.first() else { return };
     let unranked = |t: &Type<'_>| matches!(t, Type::Shaped(s) if s.kind == mlirformat::ShapedKind::MemRef && s.shape.is_none());
     let unpack = |b: &Body<'_>, v: ValueId| match b[v].def {
-        Def::Result(c, _) if b[c].name == "memref.cast" && !(unranked(&b[b[c].operands[0]].ty) && !unranked(&b[v].ty)) => b[c].operands[0],
+        Def::Result(c, _) if b[c].name() == "memref.cast" && !(unranked(&b[b[c].operands()[0]].ty) && !unranked(&b[v].ty)) => b[c].operands()[0],
         _ => v,
     };
-    let n = body[first].operands.len();
+    let n = body[first].operands().len();
     let mut types: Vec<Option<Type<'_>>> = Vec::new();
     for k in 0..n {
-        let t = body[unpack(body, body[first].operands[k])].ty.clone();
-        let same = returns.iter().all(|r| body[unpack(body, body[*r].operands[k])].ty == t);
+        let t = body[unpack(body, body[first].operands()[k])].ty.clone();
+        let same = returns.iter().all(|r| body[unpack(body, body[*r].operands()[k])].ty == t);
         types.push(same.then_some(t));
     }
     for r in &returns {
         for k in 0..n {
             if types[k].is_some() {
-                let v = unpack(body, body[*r].operands[k]);
+                let v = unpack(body, body[*r].operands()[k]);
                 body.set_operand(*r, k, v);
             }
         }
@@ -372,13 +372,13 @@ fn fold_memref_casts(body: &mut Body<'_>, f: OpId) {
     body[f].set("function_type", mlirformat::Attribute::Type(Type::Function(alloc::boxed::Box::new(mlirformat::FunctionType { inputs, results }))));
 }
 
-pub fn one_shot_module_bufferize(body: &mut Body<'_>, o: &BufferizationOptions, module: OpId) -> Result<(), Error> {
+pub fn one_shot_module_bufferize<X: moremath::Executor + Sync>(body: &mut Body<'_>, o: &BufferizationOptions, module: OpId, x: &X) -> Result<(), Error> {
     if !o.copy_before_write {
         let mut ao = o.clone();
         ao.deny_funcs.clone_from(&o.no_analysis_func_filter);
         let s = AnalysisState::analyze_module(&ao, body, module)?;
         if o.test_analysis_only {
-            s.annotate_module(body, module);
+            s.annotate_module(body, module, x);
             return Ok(());
         }
         insert_copies(body, &s, module)?;
@@ -386,7 +386,7 @@ pub fn one_shot_module_bufferize(body: &mut Body<'_>, o: &BufferizationOptions, 
     let (mut ordered, remaining) = super::analysis::funcs_by_calls(body, module);
     ordered.extend(remaining);
     for f in ordered {
-        let skip = body.sym_name(f).is_some_and(|n| o.no_analysis_func_filter.iter().any(|d| d == n));
+        let skip = body.sym_name(f).is_some_and(|n| o.no_analysis_func_filter.iter().any(|d| *d == n));
         if skip {
             let copy = BufferizationOptions { copy_before_write: true, ..o.clone() };
             bufferize_op(body, &copy, f)?;
@@ -397,14 +397,14 @@ pub fn one_shot_module_bufferize(body: &mut Body<'_>, o: &BufferizationOptions, 
             fold_memref_casts(body, f);
         }
     }
-    let tops: Vec<OpId> = body[module].regions.iter().flat_map(|r| body[*r].blocks.iter()).flat_map(|blk| body.ops(*blk)).collect();
+    let tops: Vec<OpId> = body[module].regions().iter().flat_map(|r| body[*r].blocks.iter()).flat_map(|blk| body.ops(*blk)).collect();
     for op in tops {
-        if body[op].parent.is_none() || body[op].name == "func.func" || body.is_symbol_table(op) {
+        if body[op].parent.is_none() || body[op].name() == "func.func" || body.is_symbol_table(op) {
             continue;
         }
         bufferize_op(body, o, op)?;
     }
-    let funcs: Vec<OpId> = body[module].regions.iter().flat_map(|r| body[*r].blocks.iter()).flat_map(|blk| body.ops(*blk)).filter(|x| body[*x].name == "func.func").collect();
+    let funcs: Vec<OpId> = body[module].regions().iter().flat_map(|r| body[*r].blocks.iter()).flat_map(|blk| body.ops(*blk)).filter(|x| body[*x].name() == "func.func").collect();
     for f in funcs {
         super::analysis::remove_func_arg_attr(body, f, "bufferization.buffer_layout");
         super::analysis::remove_func_arg_attr(body, f, "bufferization.writable");

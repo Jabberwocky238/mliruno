@@ -5,8 +5,9 @@ use alloc::vec::Vec;
 
 use mlirformat::Attribute;
 
-use crate::{Point, Succ};
-use crate::{Body, BlockId, Def, Fold, Folded, OpId, RegionId, ValueId, Visibility};
+use mlirformat::interfaces::types::{Callable, Point, Succ};
+use crate::{Body, BlockId, Def, Fold, Folded, OpId, RegionId, ValueId};
+use mlirformat::interfaces::types::{Visibility};
 use mlirformat::{Const, Trait};
 
 #[derive(Debug, Clone)]
@@ -159,18 +160,18 @@ pub struct Solver<'b, 'a> {
     live: BTreeSet<BlockId>,
     edges: BTreeSet<(BlockId, BlockId)>,
     preds: BTreeMap<Pt, Preds>,
-    lat: crate::IdVec<ValueId, Cv<'a>>,
+    lat: mlirformat::IdVec<ValueId, Cv<'a>>,
     changed: bool,
-    pub alive: crate::IdVec<ValueId, bool>,
+    pub alive: mlirformat::IdVec<ValueId, bool>,
     round: u32,
-    changed_in: crate::IdVec<ValueId, u32>,
-    folded_in: crate::IdVec<OpId, u32>,
+    changed_in: mlirformat::IdVec<ValueId, u32>,
+    folded_in: mlirformat::IdVec<OpId, u32>,
     callees: BTreeMap<OpId, Option<OpId>>,
     symbols: BTreeMap<OpId, BTreeMap<String, OpId>>,
-    uses: Option<Option<Vec<crate::SymbolUse<'a>>>>,
+    uses: Option<Option<Vec<mlirformat::interfaces::types::SymbolUse<'a>>>>,
     work: VecDeque<Item>,
-    queued_ops: crate::IdVec<OpId, bool>,
-    queued_blocks: crate::IdVec<BlockId, bool>,
+    queued_ops: mlirformat::IdVec<OpId, bool>,
+    queued_blocks: mlirformat::IdVec<BlockId, bool>,
     reads: BTreeMap<ValueId, Vec<OpId>>,
     unit: Option<Boundary<'a>>,
 }
@@ -181,7 +182,7 @@ impl<'b, 'a> Solver<'b, 'a> {
     }
 
     fn with(body: BodyRef<'b, 'a>, top: OpId) -> Self {
-        Self { unit: None, body, top, live: BTreeSet::new(), edges: BTreeSet::new(), preds: BTreeMap::new(), lat: crate::IdVec::new(Cv::Uninit), changed: false, alive: crate::IdVec::new(false), round: 0, changed_in: crate::IdVec::new(0), folded_in: crate::IdVec::new(0), callees: BTreeMap::new(), symbols: BTreeMap::new(), uses: None, work: VecDeque::new(), queued_ops: crate::IdVec::new(false), queued_blocks: crate::IdVec::new(false), reads: BTreeMap::new() }
+        Self { unit: None, body, top, live: BTreeSet::new(), edges: BTreeSet::new(), preds: BTreeMap::new(), lat: mlirformat::IdVec::new(Cv::Uninit), changed: false, alive: mlirformat::IdVec::new(false), round: 0, changed_in: mlirformat::IdVec::new(0), folded_in: mlirformat::IdVec::new(0), callees: BTreeMap::new(), symbols: BTreeMap::new(), uses: None, work: VecDeque::new(), queued_ops: mlirformat::IdVec::new(false), queued_blocks: mlirformat::IdVec::new(false), reads: BTreeMap::new() }
     }
 
     pub fn get(&self, v: ValueId) -> Cv<'a> {
@@ -215,7 +216,7 @@ impl<'b, 'a> Solver<'b, 'a> {
     }
 
     fn push_entries(&mut self, op: OpId) {
-        for r in self.body[op].regions.clone() {
+        for r in self.body[op].regions() {
             if let Some(b) = self.entry_of(r) {
                 self.push_block(b);
             }
@@ -226,7 +227,7 @@ impl<'b, 'a> Solver<'b, 'a> {
         let users: Vec<OpId> = self.body[v].uses.iter().map(|u| u.op).collect();
         for u in users {
             self.push_op(u);
-            for s in self.body[u].successors.clone() {
+            for s in self.body[u].successors() {
                 self.push_block(s);
             }
             self.push_entries(u);
@@ -271,7 +272,7 @@ impl<'b, 'a> Solver<'b, 'a> {
                 self.push_op(o);
                 if self.is_callable(o) {
                     self.push_entries(o);
-                    for r in self.body[o].regions.clone() {
+                    for r in self.body[o].regions() {
                         for b in self.body[r].blocks.clone() {
                             if let Some(t) = self.body.last_op(b) {
                                 self.push_op(t);
@@ -336,7 +337,7 @@ impl<'b, 'a> Solver<'b, 'a> {
     }
 
     fn mark_entries_live(&mut self, op: OpId) {
-        for r in self.body[op].regions.clone() {
+        for r in self.body[op].regions() {
             if let Some(b) = self.entry_of(r) {
                 self.mark_live(b);
             }
@@ -344,19 +345,19 @@ impl<'b, 'a> Solver<'b, 'a> {
     }
 
     fn is_callable(&self, op: OpId) -> bool {
-        self.body.has(op, Trait::CallableOpInterface)
+        self.body.is_callable(op)
     }
 
     fn callable_region(&self, op: OpId) -> Option<RegionId> {
-        self.body[op].regions.first().copied().filter(|r| !self.body[*r].blocks.is_empty())
+        self.body.callable_region(op)
     }
 
     fn resolve(&mut self, call: OpId) -> Option<OpId> {
         let b = &*self.body;
-        if let Some(callee) = b.interfaces(call).and_then(|i| i.indirect_callee(b, call)) {
-            return b.def_op(callee);
-        }
-        let Some(Attribute::SymbolRef(path)) = b[call].get("callee") else { return None };
+        let path = match b.callee_of(call)? {
+            Callable::Value(v) => return b.def_op(v),
+            Callable::Symbol(path) => path,
+        };
         let mut t = b.parent_op(call);
         while let Some(o) = t {
             if b.is_symbol_table(o) {
@@ -376,7 +377,7 @@ impl<'b, 'a> Solver<'b, 'a> {
         let b = &*self.body;
         let map = self.symbols.entry(table).or_insert_with(|| {
             let mut map = BTreeMap::new();
-            if let Some(region) = b[table].regions.first() {
+            if let Some(region) = b[table].regions().first() {
                 for o in b[*region].blocks.iter().flat_map(|bl| b.ops(*bl)) {
                     if let Some(n) = b.sym_name(o) {
                         map.entry(String::from(n)).or_insert(o);
@@ -398,7 +399,7 @@ impl<'b, 'a> Solver<'b, 'a> {
     }
 
     fn call_args(&self, call: OpId) -> Vec<ValueId> {
-        self.body[call].operands[self.body.call_arg_range(call)].to_vec()
+        self.body.call_args(call)
     }
 
     fn is_ancestor(&self, anc: OpId, mut op: OpId) -> bool {
@@ -415,7 +416,7 @@ impl<'b, 'a> Solver<'b, 'a> {
 
     fn operand_values(&self, op: OpId) -> Option<Vec<Option<Attribute<'a>>>> {
         self.body[op]
-            .operands
+            .operands()
             .iter()
             .map(|v| match self.get(*v) {
                 Cv::Uninit => None,
@@ -442,7 +443,7 @@ impl<'b, 'a> Solver<'b, 'a> {
             let p = match s {
                 Succ::Parent => Pt::After(branch),
                 Succ::Region(r) => {
-                    let Some(b) = self.entry_of(self.body[branch].regions[*r]) else { continue };
+                    let Some(b) = self.entry_of(self.body[branch].regions()[*r]) else { continue };
                     self.mark_live(b);
                     Pt::Block(b)
                 }
@@ -460,7 +461,7 @@ impl<'b, 'a> Solver<'b, 'a> {
         let b = &*self.body;
         let Some(blk) = b[op].parent else { return false };
         let Some(p) = b.parent_op(op) else { return false };
-        b[op].successors.is_empty() && (self.is_region_branch(p) || self.is_callable(p)) && b.last_op(blk) == Some(op)
+        b[op].successors().is_empty() && (self.is_region_branch(p) || self.is_callable(p)) && b.last_op(blk) == Some(op)
     }
 
     fn dca(&mut self, op: OpId) {
@@ -479,7 +480,7 @@ impl<'b, 'a> Solver<'b, 'a> {
                 }
             }
         }
-        if !self.body[op].regions.is_empty() {
+        if !self.body[op].regions().is_empty() {
             if self.is_region_branch(op) {
                 if let Some(c) = self.operand_values(op) {
                     let s = self.entry_successors(op, &c);
@@ -520,16 +521,16 @@ impl<'b, 'a> Solver<'b, 'a> {
                 }
             }
         }
-        if !self.body[op].successors.is_empty() {
+        if !self.body[op].successors().is_empty() {
             let from = self.body[op].parent.expect("placed");
             let targets = if self.body.forwards_to_successors(op) {
                 let Some(c) = self.operand_values(op) else { return };
                 match self.successor_for(op, &c) {
                     Some(s) => vec![s],
-                    None => self.body[op].successors.clone().to_vec(),
+                    None => self.body[op].successors().to_vec(),
                 }
             } else {
-                self.body[op].successors.clone().to_vec()
+                self.body[op].successors().to_vec()
             };
             for t in targets {
                 self.mark_live(t);
@@ -545,9 +546,9 @@ impl<'b, 'a> Solver<'b, 'a> {
         let ps = self.preds.get(&point).cloned().unwrap_or_default();
         for pred in &ps.known {
             let operands: Vec<ValueId> = if *pred == branch {
-                self.body.forwarded(branch, Point::Parent).iter().map(|(o, i)| self.body[*o].operands[*i]).collect()
+                self.body.forwarded(branch, Point::Parent).iter().map(|(o, i)| self.body[*o].operands()[*i]).collect()
             } else if self.body.has(*pred, Trait::RegionBranchTerminatorOpInterface) {
-                self.body.forwarded(branch, Point::Terminator(*pred)).iter().map(|(o, i)| self.body[*o].operands[*i]).collect()
+                self.body.forwarded(branch, Point::Terminator(*pred)).iter().map(|(o, i)| self.body[*o].operands()[*i]).collect()
             } else {
                 return self.unknown(lattices);
             };
@@ -601,23 +602,23 @@ impl<'b, 'a> Solver<'b, 'a> {
                 return self.unknown(&results);
             }
             for ret in ps.known {
-                for (o, r) in self.body[ret].operands.clone().iter().zip(&results) {
+                for (o, r) in self.body[ret].operands().iter().zip(&results) {
                     let c = self.get(*o);
                     self.join(*r, &c);
                 }
             }
             return;
         }
-        if !self.body[op].regions.is_empty() {
+        if !self.body[op].regions().is_empty() {
             return self.unknown(&results);
         }
         let last = *self.folded_in.get(op);
-        if last != 0 && self.body[op].operands.iter().all(|v| *self.changed_in.get(*v) < last) {
+        if last != 0 && self.body[op].operands().iter().all(|v| *self.changed_in.get(*v) < last) {
             return;
         }
         self.folded_in.set(op, self.round);
         let Some(consts) = self.operand_values(op) else { return };
-        let dialect = |s: &Self| Cv::dialect(&s.body[op].name);
+        let dialect = |s: &Self| Cv::dialect(&mlirformat::Str::Owned(String::from(s.body[op].name())));
         if self.body.has(op, Trait::ConstantLike)
             && let Some(v) = self.body.constant_value(op)
         {
@@ -696,7 +697,7 @@ impl<'b, 'a> Solver<'b, 'a> {
                 continue;
             }
             let Some((produced, range)) = self.body.successor_layout(t, i) else { return self.unknown(&args) };
-            let ops: Vec<ValueId> = self.body[t].operands[range].to_vec();
+            let ops: Vec<ValueId> = self.body[t].operands()[range].to_vec();
             for (k, a) in args.iter().enumerate() {
                 match k.checked_sub(produced).and_then(|k| ops.get(k)) {
                     Some(o) => {
@@ -714,7 +715,7 @@ impl<'b, 'a> Solver<'b, 'a> {
             return;
         }
         self.push_op(op);
-        for r in self.body[op].regions.clone() {
+        for r in self.body[op].regions() {
             for b in self.body[r].blocks.clone() {
                 self.push_block(b);
                 for o in self.body.block_ops(b) {
@@ -739,7 +740,7 @@ impl<'b, 'a> Solver<'b, 'a> {
         } else {
             visible = true;
         }
-        for r in &b[op].regions {
+        for r in &b[op].regions() {
             for blk in &b[*r].blocks {
                 for o in b.block_ops(*blk) {
                     Self::tables(b, o, visible, out);
@@ -788,7 +789,7 @@ impl<'b, 'a> Solver<'b, 'a> {
     }
 
     fn table_callables(&mut self, op: OpId, visible: bool) {
-        let Some(&blk) = self.body[op].regions.first().and_then(|r| self.body[*r].blocks.first()) else { return };
+        let Some(&blk) = self.body[op].regions().first().and_then(|r| self.body[*r].blocks.first()) else { return };
         let mut found = false;
         for c in self.body.block_ops(blk) {
             if !self.is_callable(c) || self.callable_region(c).is_none() || !self.body.has(c, Trait::SymbolOpInterface) {
@@ -825,7 +826,7 @@ impl<'b, 'a> Solver<'b, 'a> {
 
     pub fn run(&mut self) {
         let top = self.top;
-        for r in self.body[top].regions.clone() {
+        for r in self.body[top].regions() {
             if let Some(b) = self.entry_of(r) {
                 self.mark_live(b);
                 let args = self.body[b].args.clone();
@@ -852,7 +853,7 @@ impl<'b, 'a> Solver<'b, 'a> {
     }
 
     fn unit_return(&mut self, p: OpId, op: OpId) {
-        let values: Option<Vec<Cv<'a>>> = self.body.has(op, Trait::ReturnLike).then(|| self.body[op].operands.iter().map(|v| self.get(*v)).collect());
+        let values: Option<Vec<Cv<'a>>> = self.body.has(op, Trait::ReturnLike).then(|| self.body[op].operands().iter().map(|v| self.get(*v)).collect());
         let out = self.unit.as_mut().expect("a unit").out_returns.entry(p).or_default();
         match values {
             Some(vs) => out.join_values(&vs),
@@ -872,15 +873,15 @@ impl<'b, 'a> Solver<'b, 'a> {
         out
     }
 
-    pub fn solve_in<X: moremath::Executor + Sync>(body: &'b mut Body<'a>, top: OpId, exec: &X) -> crate::IdVec<ValueId, Cv<'a>> {
+    pub fn solve_in<X: moremath::Executor + Sync>(body: &'b mut Body<'a>, top: OpId, exec: &X) -> mlirformat::IdVec<ValueId, Cv<'a>> {
         Self::solve(body, top, exec, false).0
     }
 
-    pub fn liveness_in<X: moremath::Executor + Sync>(body: &'b mut Body<'a>, top: OpId, exec: &X) -> crate::IdVec<ValueId, bool> {
+    pub fn liveness_in<X: moremath::Executor + Sync>(body: &'b mut Body<'a>, top: OpId, exec: &X) -> mlirformat::IdVec<ValueId, bool> {
         Self::solve(body, top, exec, true).1
     }
 
-    fn solve<X: moremath::Executor + Sync>(body: &'b mut Body<'a>, top: OpId, exec: &X, liveness: bool) -> (crate::IdVec<ValueId, Cv<'a>>, crate::IdVec<ValueId, bool>) {
+    fn solve<X: moremath::Executor + Sync>(body: &'b mut Body<'a>, top: OpId, exec: &X, liveness: bool) -> (mlirformat::IdVec<ValueId, Cv<'a>>, mlirformat::IdVec<ValueId, bool>) {
         let children = body.children(top);
         if moremath::Executor::threads(exec) < 2 || children.iter().filter(|c| body.lendable(**c)).count() < 2 {
             let mut s = Solver::new(body, top);
@@ -918,12 +919,12 @@ impl<'b, 'a> Solver<'b, 'a> {
                 units.push(u);
             }
         }
-        let owner: BTreeMap<u32, usize> = lent.iter().enumerate().map(|(k, (c, _))| (crate::Id::seg(*c), k)).collect();
+        let owner: BTreeMap<u32, usize> = lent.iter().enumerate().map(|(k, (c, _))| (mlirformat::Id::seg(*c), k)).collect();
         main.unit = Some(Boundary { calls: calls.clone(), skip: lent.iter().map(|(c, _)| *c).collect(), ..Boundary::default() });
         main.work.clear();
-        main.queued_ops = crate::IdVec::new(false);
-        main.queued_blocks = crate::IdVec::new(false);
-        for r in main.body[top].regions.clone() {
+        main.queued_ops = mlirformat::IdVec::new(false);
+        main.queued_blocks = mlirformat::IdVec::new(false);
+        for r in main.body[top].regions() {
             if let Some(b) = main.entry_of(r) {
                 main.mark_live(b);
                 let args = main.body[b].args.clone();
@@ -974,7 +975,7 @@ impl<'b, 'a> Solver<'b, 'a> {
             if new_callers == callers && new_returns == returns {
                 break;
             }
-            let owner_of = |x: OpId| -> usize { owner.get(&crate::Id::seg(x)).copied().unwrap_or(usize::MAX) };
+            let owner_of = |x: OpId| -> usize { owner.get(&mlirformat::Id::seg(x)).copied().unwrap_or(usize::MAX) };
             for (c, cs) in &new_callers {
                 if callers.get(c) != Some(cs) {
                     let s = match owner_of(*c) {
@@ -1010,7 +1011,7 @@ impl<'b, 'a> Solver<'b, 'a> {
         }
         let (mut lat, mut alive) = (main.lat, main.alive);
         for (c, mut l, mut a) in parts {
-            let s = crate::Id::seg(c);
+            let s = mlirformat::Id::seg(c);
             lat.put_row(s, l.take_row(s));
             alive.put_row(s, a.take_row(s));
         }
@@ -1019,7 +1020,7 @@ impl<'b, 'a> Solver<'b, 'a> {
 
     #[allow(clippy::too_many_arguments)]
     fn liveness_rounds<X: moremath::Executor + Sync>(main: &mut Self, units: &mut Vec<Self>, top: OpId, lent: &[(OpId, crate::Lent)], owner: &BTreeMap<u32, usize>, calls: &BTreeMap<OpId, CallInfo>, callers: &BTreeMap<OpId, Callers<'a>>, exec: &X) {
-        let owner_of = |x: OpId| owner.get(&crate::Id::seg(x)).copied();
+        let owner_of = |x: OpId| owner.get(&mlirformat::Id::seg(x)).copied();
         let mut by_callee: BTreeMap<OpId, Vec<OpId>> = BTreeMap::new();
         for (call, info) in calls {
             if let Some(c) = info.callee.filter(|_| info.callable && !info.bodiless) {
@@ -1113,7 +1114,7 @@ impl<'b, 'a> Solver<'b, 'a> {
         }
     }
 
-    fn into_parts(self) -> (Body<'a>, crate::IdVec<ValueId, Cv<'a>>, crate::IdVec<ValueId, bool>) {
+    fn into_parts(self) -> (Body<'a>, mlirformat::IdVec<ValueId, Cv<'a>>, mlirformat::IdVec<ValueId, bool>) {
         match self.body {
             BodyRef::Owned(b) => (b, self.lat, self.alive),
             BodyRef::Borrowed(_) => unreachable!("a lent solver owns its body"),
@@ -1146,9 +1147,6 @@ impl Body<'_> {
         }
     }
 
-    pub fn call_arg_range(&self, call: OpId) -> core::ops::Range<usize> {
-        self.interfaces(call).and_then(|i| i.call_args(self, call)).unwrap_or(0..self[call].operands.len())
-    }
 }
 
 impl Solver<'_, '_> {
@@ -1160,7 +1158,7 @@ impl Solver<'_, '_> {
     }
 
     fn push_terminators(&mut self, op: OpId) {
-        for r in self.body[op].regions.clone() {
+        for r in self.body[op].regions() {
             for b in self.body[r].blocks.clone() {
                 if let Some(t) = self.body.last_op(b) {
                     self.push_op(t);
@@ -1230,7 +1228,7 @@ impl Solver<'_, '_> {
         if !self.block_live(op) {
             return;
         }
-        let operands = self.body[op].operands.clone();
+        let operands = self.body[op].operands();
         if self.is_region_branch(op) {
             let mut accounted = vec![false; operands.len()];
             for (i, inputs) in self.operand_inputs_at(op, Point::Parent) {
@@ -1242,7 +1240,7 @@ impl Solver<'_, '_> {
             let results_live = self.body[op].results.iter().any(|r| *self.alive.get(*r));
             for (s, inputs) in self.body.region_successors(op, Point::Parent) {
                 let Succ::Region(r) = s else { continue };
-                let Some(b) = self.entry_of(self.body[op].regions[r]) else { continue };
+                let Some(b) = self.entry_of(self.body[op].regions()[r]) else { continue };
                 let extra: Vec<ValueId> = self.body[b].args.iter().copied().filter(|a| !inputs.contains(a)).collect();
                 if results_live || !self.body.would_be_trivially_dead(op) {
                     extra.iter().for_each(|a| self.mark_alive(*a));
@@ -1257,7 +1255,7 @@ impl Solver<'_, '_> {
         }
         if self.body.forwards_to_successors(op) {
             let mut accounted = vec![false; operands.len()];
-            for (k, blk) in self.body[op].successors.clone().into_iter().enumerate() {
+            for (k, blk) in self.body[op].successors().into_iter().enumerate() {
                 let (produced, range) = self.body.successor_layout(op, k).unwrap_or((0, 0..0));
                 for (j, i) in range.enumerate() {
                     accounted[i] = true;
@@ -1364,7 +1362,7 @@ impl Solver<'_, '_> {
             return;
         }
         self.push_op(op);
-        for r in self.body[op].regions.clone() {
+        for r in self.body[op].regions() {
             for b in self.body[r].blocks.clone() {
                 for o in self.body.block_ops(b).into_iter().rev() {
                     self.enqueue_backward(o);

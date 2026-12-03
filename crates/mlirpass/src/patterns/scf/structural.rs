@@ -32,7 +32,7 @@ impl ScfStructural {
 
     #[convert("scf.index_switch")]
     fn index_switch(cr: &mut Cr<'_, '_, '_>, op: OpId, _o: &[Vec<ValueId>]) -> bool {
-        let arg = cr.rw.body[op].operands[0];
+        let arg = cr.rw.body[op].operands()[0];
         Self::structural(cr, op, Vec::from([arg]), false)
     }
 
@@ -59,7 +59,7 @@ impl ScfStructural {
             let Some(ts) = tc.convert_types(&cr.rw.body[r].ty) else { return false };
             groups.push(ts);
         }
-        let regions = cr.rw.body[op].regions.to_vec();
+        let regions = cr.rw.body[op].regions().to_vec();
         if convert_regions {
             for r in &regions {
                 if cr.convert_region_types(*r, current, None).is_none() {
@@ -67,9 +67,9 @@ impl ScfStructural {
                 }
             }
         }
-        let name = cr.rw.body[op].name.clone();
+        let name = alloc::string::String::from(cr.rw.body[op].name());
         let mut data = OpData::build(&name).operands(&operands);
-        for a in cr.rw.body[op].attributes.clone() {
+        for a in cr.rw.body[op].attributes().clone() {
             data.set(&a.name, a.value.unwrap_or(Attribute::Unit));
         }
         let flat: Vec<Type<'_>> = groups.concat();
@@ -81,7 +81,7 @@ impl ScfStructural {
             }
         });
         for (i, r) in regions.iter().enumerate() {
-            let into = cr.rw.body[new].regions[i];
+            let into = cr.rw.body[new].regions()[i];
             cr.inline_region(*r, into, None);
         }
         let mut results = cr.rw.body[new].results.iter().copied();

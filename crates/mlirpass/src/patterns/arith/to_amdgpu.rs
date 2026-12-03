@@ -194,7 +194,7 @@ impl ArithToAmdgpuPattern {
     }
 
     fn ext_f8(&self, rw: &mut Rw<'_, '_>, op: OpId) -> bool {
-        let input = rw.body[op].operands[0];
+        let input = rw.body[op].operands()[0];
         let in_ty = rw.body[input].ty.clone();
         let vec_in = vshape(&in_ty);
         let in_elem = vec_in.as_ref().map_or(in_ty.owned(), |(_, e)| e.clone());
@@ -298,7 +298,7 @@ impl ArithToAmdgpuPattern {
         let out_ty = rw.body[rw.body[op].results[0]].ty.clone();
         let out_vec = vshape(&out_ty);
         let out_elem = out_vec.as_ref().map_or(out_ty.owned(), |(_, e)| e.clone());
-        let mut input = rw.body[op].operands[0];
+        let mut input = rw.body[op].operands()[0];
         let in_elem = rw.body[input].ty.element_type().owned();
         if matches!(in_elem, Type::Float(_)) && in_elem.bit_width().is_some_and(|w| w <= 8) && saturate {
             return false;
@@ -369,7 +369,7 @@ impl ArithToAmdgpuPattern {
 
     fn trunc_f16(rw: &mut Rw<'_, '_>, op: OpId) -> bool {
         let out_ty = rw.body[rw.body[op].results[0]].ty.clone();
-        let mut input = rw.body[op].operands[0];
+        let mut input = rw.body[op].operands()[0];
         let in_elem = rw.body[input].ty.element_type().owned();
         let out_elem = out_ty.element_type().owned();
         if out_elem != Type::Float(FloatKind::F16) || in_elem != Type::Float(FloatKind::F32) {
@@ -416,10 +416,10 @@ impl ArithToAmdgpuPattern {
 
     fn original_vector(rw: &Rw<'_, '_>, mut v: ValueId) -> ValueId {
         while let Some(d) = rw.body.def_op(v) {
-            match &*rw.body[d].name {
-                "vector.shape_cast" => v = rw.body[d].operands[0],
+            match &*rw.body[d].name() {
+                "vector.shape_cast" => v = rw.body[d].operands()[0],
                 "vector.broadcast" => {
-                    v = rw.body[d].operands[0];
+                    v = rw.body[d].operands()[0];
                     break;
                 }
                 _ => break,
@@ -429,7 +429,7 @@ impl ArithToAmdgpuPattern {
     }
 
     fn scaling(rw: &mut Rw<'_, '_>, op: OpId, ext: bool) -> bool {
-        let (input, scale_orig) = (rw.body[op].operands[0], rw.body[op].operands[1]);
+        let (input, scale_orig) = (rw.body[op].operands()[0], rw.body[op].operands()[1]);
         let out_ty = rw.body[rw.body[op].results[0]].ty.clone();
         let in_elem = rw.body[input].ty.element_type().owned();
         let out_elem = out_ty.element_type().owned();

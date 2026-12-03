@@ -17,7 +17,7 @@ impl TensorToSpirv {
     #[convert("tensor.extract")]
     fn extract(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], threshold: i64) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
-        let t = cr.rw.body[op].operands[0];
+        let t = cr.rw.body[op].operands()[0];
         let Type::Shaped(s) = cr.rw.body[t].ty.clone() else { return false };
         if !TargetEnv::is_scalar(&s.elem) {
             return false;
@@ -31,7 +31,7 @@ impl TensorToSpirv {
             strides[i] = strides[i + 1] * dims[i + 1];
         }
         let tensor = ops[0];
-        if cr.rw.body.def_op(tensor).is_none_or(|d| cr.rw.body[d].name != "spirv.Constant") {
+        if cr.rw.body.def_op(tensor).is_none_or(|d| cr.rw.body[d].name() != "spirv.Constant") {
             return false;
         }
         let arr = cr.rw.body[tensor].ty.clone();

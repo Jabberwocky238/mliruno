@@ -1,5 +1,5 @@
-use mlirformat::{MlirOpt, Op};
-use mlirpass::{Body, Ctx, Heads, Interfaces};
+use mlirformat::MlirOpt;
+use mlirpass::{Body, Ctx, Interfaces};
 use mlirformat::glsl::{Builtin, BuiltinVar, GlslCall, GlslDialect, GlslGlobal, GlslShader, GlslStage, GlslTexture, Lod, Storage};
 
 #[test]
@@ -19,15 +19,14 @@ fn glsl_prints_and_reads_back() {
     let mut ops = Vec::new();
     body.walk(body.root, &mut |o| ops.push(o));
     let body = &body;
-    let named = |name: &'static str| ops.iter().copied().filter(move |&o| &*body[o].name == name);
-    let shader = body.head::<GlslShader>(named(GlslShader::NAME).next().unwrap()).unwrap();
+    let shader = ops.iter().find_map(|o| body[*o].typed::<GlslShader>().cloned()).unwrap();
     assert_eq!((shader.stage, shader.version, shader.es), (GlslStage::Vertex, 300, true));
-    let globals: Vec<GlslGlobal> = named(GlslGlobal::NAME).map(|o| body.head::<GlslGlobal>(o).unwrap()).collect();
+    let globals: Vec<GlslGlobal> = ops.iter().filter_map(|o| body[*o].typed::<GlslGlobal>().cloned()).collect();
     assert_eq!(globals.len(), 7);
     assert_eq!(globals[0].storage, Storage::In);
     assert_eq!(globals[6].builtin, Some(BuiltinVar::Position));
-    let call = body.head::<GlslCall>(named(GlslCall::NAME).next().unwrap()).unwrap();
+    let call = ops.iter().find_map(|o| body[*o].typed::<GlslCall>().cloned()).unwrap();
     assert_eq!(call.func, Builtin::MatrixTimesVector);
-    let tex = body.head::<GlslTexture>(named(GlslTexture::NAME).next().unwrap()).unwrap();
+    let tex = ops.iter().find_map(|o| body[*o].typed::<GlslTexture>().cloned()).unwrap();
     assert_eq!((tex.lod, tex.extras.len()), (Lod::Explicit, Lod::Explicit.operands()));
 }

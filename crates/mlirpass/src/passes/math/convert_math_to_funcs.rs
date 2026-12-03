@@ -21,7 +21,7 @@ impl ConvertMathToFuncs {
     }
 
     fn fpowi_ok(&self, b: &Body<'_>, op: OpId) -> bool {
-        let e = b[b[op].operands[1]].ty.element_type();
+        let e = b[b[op].operands()[1]].ty.element_type();
         matches!(e, Type::Integer { .. }) && MathToFuncs::width(e) >= self.min_width
     }
 
@@ -30,21 +30,21 @@ impl ConvertMathToFuncs {
         b.walk_post(module, &mut |o| ops.push(o));
         let mut made: Vec<String> = Vec::new();
         for o in ops {
-            let key = match &*b[o].name {
+            let key = match &*b[o].name() {
                 "math.ctlz" if self.convert_ctlz && Self::int_result(b, o) => format!("ctlz {}", MathToFuncs::elem(&b[b[o].results[0]].ty)),
                 "math.ipowi" if Self::int_result(b, o) => format!("ipowi {}", MathToFuncs::elem(&b[b[o].results[0]].ty)),
-                "math.fpowi" if self.fpowi_ok(b, o) => format!("fpowi {} {}", MathToFuncs::elem(&b[b[o].operands[0]].ty), MathToFuncs::elem(&b[b[o].operands[1]].ty)),
+                "math.fpowi" if self.fpowi_ok(b, o) => format!("fpowi {} {}", MathToFuncs::elem(&b[b[o].operands()[0]].ty), MathToFuncs::elem(&b[b[o].operands()[1]].ty)),
                 _ => continue,
             };
             if made.contains(&key) {
                 continue;
             }
             made.push(key);
-            match &*b[o].name {
+            match &*b[o].name() {
                 "math.ctlz" => MathToFuncs::ctlz(b, module, MathToFuncs::elem(&b[b[o].results[0]].ty)),
                 "math.ipowi" => MathToFuncs::ipowi(b, module, MathToFuncs::elem(&b[b[o].results[0]].ty)),
                 _ => {
-                    let ft = FunctionType { inputs: b[o].operands.iter().map(|v| MathToFuncs::elem(&b[*v].ty)).collect(), results: vec![MathToFuncs::elem(&b[b[o].results[0]].ty)] };
+                    let ft = FunctionType { inputs: b[o].operands().iter().map(|v| MathToFuncs::elem(&b[*v].ty)).collect(), results: vec![MathToFuncs::elem(&b[b[o].results[0]].ty)] };
                     MathToFuncs::fpowi(b, module, ft)
                 }
             }
@@ -67,7 +67,7 @@ impl Run for ConvertMathToFuncs {
         }
         let min = self.min_width;
         target.dynamic_op("math.fpowi", move |b, o| {
-            let e = b[b[o].operands[1]].ty.element_type();
+            let e = b[b[o].operands()[1]].ty.element_type();
             Some(!(matches!(e, Type::Integer { .. }) && MathToFuncs::width(e) >= min))
         });
         Converter::new(&target, &patterns, ConversionConfig::default()).apply(body, &[op], Mode::Partial)

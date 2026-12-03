@@ -24,7 +24,7 @@ pub struct ComplexToRocdlLibCalls;
 impl ComplexToRocdlLibCalls {
     #[convert("complex.abs", "complex.cos", "complex.exp", "complex.log", "complex.sin", "complex.sqrt", "complex.tan", "complex.tanh")]
     fn library_call(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        let name = cr.rw.body[op].name.clone();
+        let name = alloc::string::String::from(cr.rw.body[op].name());
         let Some((_, fns)) = OCML.iter().find(|(n, _)| **n == *name) else { return false };
         let ty = cr.rw.body[cr.rw.body[op].results[0]].ty.clone();
         let elem = match &ty {
@@ -37,9 +37,9 @@ impl ComplexToRocdlLibCalls {
     #[convert("complex.pow")]
     fn pow<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
         let b = &*cr.rw.body;
-        let (lhs, rhs) = (b[op].operands[0], b[op].operands[1]);
+        let (lhs, rhs) = (b[op].operands()[0], b[op].operands()[1]);
         let ty = b[b[op].results[0]].ty.clone();
-        let fm = b[op].get("fastmath").cloned();
+        let fm = b[op].get("fastmath");
         let with = |d: OpData<'a>| -> OpData<'a> {
             match &fm {
                 Some(f) => d.with("fastmath", f.clone()),
@@ -57,7 +57,7 @@ impl ComplexToRocdlLibCalls {
     #[convert("complex.powi")]
     fn powi(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
         let b = &*cr.rw.body;
-        let (lhs, rhs) = (b[op].operands[0], b[op].operands[1]);
+        let (lhs, rhs) = (b[op].operands()[0], b[op].operands()[1]);
         let ty = b[b[op].results[0]].ty.clone();
         let Type::Complex(elem) = ty.element_type().clone() else { return false };
         let elem = (*elem).clone();
@@ -67,7 +67,7 @@ impl ComplexToRocdlLibCalls {
             Type::Shaped(s) => Type::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { elem: elem.clone().into(), ..*s.clone() })),
             _ => elem.clone(),
         };
-        let fm = b[op].get("fastmath").cloned();
+        let fm = b[op].get("fastmath");
         cr.rw.set_before(op);
         let real = cr.build(OpData::build("arith.sitofp").operands(&[rhs]), exp_ty.clone());
         let zero = Scalar::Float(ApFloat::from_f64(k, 0.0).unwrap_or_else(|| ApFloat::from_f64(FloatKind::F32, 0.0).expect("f32")));

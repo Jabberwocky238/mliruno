@@ -114,7 +114,7 @@ impl RuleArgs {
             let ops_src = if args.converter && !self.untyped {
                 quote!(crate::ConversionRewriter::one_to_one(operands)?)
             } else {
-                quote!({ let _ = operands; cr.rw.body[op].operands.clone() })
+                quote!({ let _ = operands; cr.rw.body[op].operands() })
             };
             let mut n = 0usize;
             let mut fetch = Vec::new();

@@ -2,7 +2,8 @@ use alloc::vec::Vec;
 
 use mlirformat::{AffineExpr, AffineMap, Dim};
 
-use crate::{Body, EffectInstance, OpId, OpInterfaces};
+use crate::{Body, OpId, OpInterfaces};
+use mlirformat::interfaces::types::{EffectInstance};
 use mlirformat::EffectKind;
 
 #[path = "linalg_named.gen.rs"]
@@ -49,15 +50,16 @@ pub struct LinalgDialect;
 
 impl LinalgDialect {
     fn pack_speculatability(b: &Body<'_>, op: OpId) -> Option<bool> {
-        let pack = b[op].name == "linalg.pack";
+        let pack = b[op].name() == "linalg.pack";
         let segs = b.segments(op, "operandSegmentSizes");
         if pack && segs.as_ref().is_some_and(|s| s.get(2) == Some(&1)) {
             return Some(false);
         }
         let tiles = b.dense_i64(op, "static_inner_tiles");
         let first_dynamic = if pack { segs.as_ref().map_or(2, |s| s[..3].iter().sum()) } else { 2 };
-        let mut dynamic = b[op].operands[first_dynamic..].iter();
-        let packed = &b[b[op].operands[usize::from(pack)]].ty;
+        let dynamic_operands = b[op].operands();
+        let mut dynamic = dynamic_operands[first_dynamic..].iter();
+        let packed = &b[b[op].operands()[usize::from(pack)]].ty;
         let shape = packed.shape()?;
         let dims = &shape[shape.len() - tiles.len()..];
         for (d, t) in dims.iter().zip(&tiles) {
@@ -76,7 +78,7 @@ impl OpInterfaces for LinalgDialect {
     }
 
     fn asm_result_names(&self, b: &crate::Body<'_>, op: crate::OpId) -> alloc::vec::Vec<(crate::ValueId, alloc::borrow::Cow<'static, str>)> {
-        let name = match &*b[op].name {
+        let name = match &*b[op].name() {
             "linalg.map" => "mapped",
             "linalg.reduce" => "reduced",
             "linalg.transpose" => "transposed",
@@ -89,8 +91,8 @@ impl OpInterfaces for LinalgDialect {
     }
 
     fn asm_block_arg_names(&self, b: &crate::Body<'_>, op: crate::OpId, r: crate::RegionId) -> alloc::vec::Vec<(crate::ValueId, alloc::borrow::Cow<'static, str>)> {
-        let n = b[op].operands.len();
-        let (inputs, inits, out) = match &*b[op].name {
+        let n = b[op].operands().len();
+        let (inputs, inits, out) = match &*b[op].name() {
             "linalg.generic" => (b.operand_group(op, 0).len(), b.operand_group(op, 1).len(), "out"),
             "linalg.map" => (n.saturating_sub(1), 1, "init"),
             "linalg.reduce" => (n / 2, n / 2, "init"),
@@ -108,8 +110,8 @@ impl OpInterfaces for LinalgDialect {
         Self::bufferizable_op(name)
     }
 
-    fn reify<'a>(&self, rw: &mut crate::Rewriter<'_, 'a>, op: OpId) -> Option<Vec<Vec<crate::MemrefOfr>>> {
-        match &*rw.body[op].name {
+    fn reify<'a>(&self, rw: &mut crate::Rewriter<'_, 'a>, op: OpId) -> Option<Vec<Vec<mlirformat::interfaces::types::Ofr>>> {
+        match &*rw.body[op].name() {
             "linalg.softmax" => Self::reify_softmax(rw, op),
             "linalg.pack" | "linalg.unpack" => None,
             _ => Self::reify_structured(rw, op),
@@ -118,10 +120,10 @@ impl OpInterfaces for LinalgDialect {
 
     fn effects(&self, b: &Body<'_>, op: OpId) -> Option<Vec<EffectInstance>> {
         use EffectKind::{Read, Write};
-        let n = b[op].operands.len();
+        let n = b[op].operands().len();
         let inits = b.dps_inits(op).unwrap_or(n..n);
-        let (ins, outs) = (&b[op].operands[..inits.start], &b[op].operands[inits]);
-        let entry = b[op].regions.first().and_then(|r| b[*r].blocks.first()).map(|blk| &b[*blk].args);
+        let (ins, outs) = (&b[op].operands()[..inits.start], &b[op].operands()[inits]);
+        let entry = b[op].regions().first().and_then(|r| b[*r].blocks.first()).map(|blk| &b[*blk].args);
         let mut out: Vec<_> = ins.iter().filter(|v| b.is_memref(**v)).map(|v| EffectInstance::on(Read, Some(*v))).collect();
         for (j, v) in outs.iter().enumerate().filter(|(_, v)| b.is_memref(**v)) {
             let used = entry.and_then(|args| args.get(ins.len() + j)).is_some_and(|a| !b[*a].uses.is_empty());
@@ -134,17 +136,17 @@ impl OpInterfaces for LinalgDialect {
     }
 
     fn speculatability(&self, b: &Body<'_>, op: OpId) -> Option<bool> {
-        match &*b[op].name {
+        match &*b[op].name() {
             "linalg.pack" | "linalg.unpack" => Self::pack_speculatability(b, op),
-            _ => b[op].operands.iter().all(|v| !b.is_memref(*v)).then_some(true),
+            _ => b[op].operands().iter().all(|v| !b.is_memref(*v)).then_some(true),
         }
     }
 }
 
 impl LinalgDialect {
-    fn reify_softmax(rw: &mut crate::Rewriter<'_, '_>, op: OpId) -> Option<Vec<Vec<crate::MemrefOfr>>> {
-        use crate::MemrefOfr as Ofr;
-        let (input, output) = (rw.body[op].operands[0], *rw.body[op].operands.get(1)?);
+    fn reify_softmax(rw: &mut crate::Rewriter<'_, '_>, op: OpId) -> Option<Vec<Vec<mlirformat::interfaces::types::Ofr>>> {
+        use mlirformat::interfaces::types::Ofr;
+        let (input, output) = (rw.body[op].operands()[0], *rw.body[op].operands().get(1)?);
         let (ins, outs) = (rw.body[input].ty.dims()?, rw.body[output].ty.dims()?);
         let sizes = (0..outs.len())
             .map(|d| {
@@ -158,11 +160,11 @@ impl LinalgDialect {
         Some(alloc::vec![sizes])
     }
 
-    fn reify_structured(rw: &mut crate::Rewriter<'_, '_>, op: OpId) -> Option<Vec<Vec<crate::MemrefOfr>>> {
-        use crate::MemrefOfr as Ofr;
+    fn reify_structured(rw: &mut crate::Rewriter<'_, '_>, op: OpId) -> Option<Vec<Vec<mlirformat::interfaces::types::Ofr>>> {
+        use mlirformat::interfaces::types::Ofr;
         let maps = rw.body.indexing_maps(op)?;
         let inits = rw.body.dps_inits(op)?;
-        let operands = rw.body[op].operands.to_vec();
+        let operands = rw.body[op].operands().to_vec();
         let ranks: Vec<usize> = operands.iter().map(|v| rw.body[*v].ty.dims().map_or(0, |d| d.len())).collect();
         let loops = maps.first()?.dims;
         let all: Vec<AffineExpr> = maps.iter().flat_map(|m| m.results.iter().cloned()).collect();
@@ -214,7 +216,8 @@ mod bufferizable {
     use mlirformat::{AffineMap, Attribute, Error};
 
     use super::LinalgDialect;
-    use crate::{buffer_of, replace_with_buffers, AliasingValue, AnalysisState, Body, Bufferizable, BufferizationOptions, OpData, OpId, Operand, Rewriter};
+    use crate::{buffer_of, replace_with_buffers, AliasingValue, AnalysisState, Body, Bufferizable, BufferizationOptions, OpData, OpId, Rewriter};
+use mlirformat::interfaces::types::{Operand};
 
     struct Structured;
     struct Softmax;
@@ -232,12 +235,12 @@ mod bufferizable {
     }
 
     fn inits(b: &Body<'_>, op: OpId) -> core::ops::Range<usize> {
-        b.dps_inits(op).unwrap_or(b[op].operands.len()..b[op].operands.len())
+        b.dps_inits(op).unwrap_or(b[op].operands().len()..b[op].operands().len())
     }
 
     impl Bufferizable for Structured {
         fn reads(&self, _: &AnalysisState<'_>, b: &Body<'_>, (op, i): Operand) -> bool {
-            let Some(blk) = b[op].regions.first().and_then(|r| b[*r].blocks.first()) else { return true };
+            let Some(blk) = b[op].regions().first().and_then(|r| b[*r].blocks.first()) else { return true };
             b[*blk].args.get(i).is_some_and(|a| !b[*a].uses.is_empty())
         }
 
@@ -254,17 +257,17 @@ mod bufferizable {
             let Some(&(op, _)) = operands.first() else { return false };
             let parallel = match b[op].get("iterator_types") {
                 Some(Attribute::Array(xs)) => xs.iter().all(|a| *a == Attribute::dialect("linalg.iterator_type", "<parallel>")),
-                _ => matches!(&*b[op].name, "linalg.fill" | "linalg.copy" | "linalg.map" | "linalg.elementwise" | "linalg.add" | "linalg.sub" | "linalg.mul" | "linalg.div" | "linalg.div_unsigned" | "linalg.max" | "linalg.min" | "linalg.powf" | "linalg.exp" | "linalg.log" | "linalg.abs" | "linalg.ceil" | "linalg.floor" | "linalg.negf" | "linalg.reciprocal" | "linalg.round" | "linalg.sqrt" | "linalg.rsqrt" | "linalg.square" | "linalg.tanh" | "linalg.erf" | "linalg.select"),
+                _ => matches!(&*b[op].name(), "linalg.fill" | "linalg.copy" | "linalg.map" | "linalg.elementwise" | "linalg.add" | "linalg.sub" | "linalg.mul" | "linalg.div" | "linalg.div_unsigned" | "linalg.max" | "linalg.min" | "linalg.powf" | "linalg.exp" | "linalg.log" | "linalg.abs" | "linalg.ceil" | "linalg.floor" | "linalg.negf" | "linalg.reciprocal" | "linalg.round" | "linalg.sqrt" | "linalg.rsqrt" | "linalg.square" | "linalg.tanh" | "linalg.erf" | "linalg.select"),
             };
             if !parallel {
                 return false;
             }
             let Some(maps) = b.indexing_maps(op) else { return false };
-            operands.iter().all(|(_, i)| !matches!(&b[b[op].operands[*i]].ty, mlirformat::Type::Shaped(s) if s.shape.is_some()) || maps.get(*i).is_some_and(AffineMap::is_identity))
+            operands.iter().all(|(_, i)| !matches!(&b[b[op].operands()[*i]].ty, mlirformat::Type::Shaped(s) if s.shape.is_some()) || maps.get(*i).is_some_and(AffineMap::is_identity))
         }
 
         fn bufferize(&self, rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, op: OpId) -> Result<(), Error> {
-            let operands = rw.body[op].operands.to_vec();
+            let operands = rw.body[op].operands().to_vec();
             let tensor = |b: &Body<'_>, v: crate::ValueId| crate::is_tensor(&b[v].ty);
             if !operands.iter().any(|v| tensor(rw.body, *v)) && !rw.body[op].results.iter().any(|v| tensor(rw.body, *v)) {
                 return Ok(());
@@ -283,15 +286,9 @@ mod bufferizable {
             }
             new.extend(&outs);
             rw.set_before(op);
-            let old = rw.body[op].clone();
-            let mut data = OpData::named(old.name.clone()).operands(&new);
-            data.properties.clone_from(&old.properties);
-            data.attributes.clone_from(&old.attributes);
-            let region = old.regions[0];
-            let n = rw.create_with(data, &[], |b, o| {
-                b.add_region(o);
-            });
-            let into = rw.body[n].regions[0];
+            let region = rw.body[op].regions()[0];
+            let n = rw.remake(op, &new, &[]);
+            let into = rw.body[n].regions()[0];
             rw.inline_region_before(region, into, None);
             replace_with_buffers(rw, op, &outs);
             Ok(())
@@ -312,11 +309,11 @@ mod bufferizable {
         }
 
         fn bufferize(&self, rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, op: OpId) -> Result<(), Error> {
-            let (input, output) = (rw.body[op].operands[0], rw.body[op].operands[1]);
+            let (input, output) = (rw.body[op].operands()[0], rw.body[op].operands()[1]);
             let ib = buffer_of(rw, o, input)?;
             let ob = buffer_of(rw, o, output)?;
-            let mut data = OpData::named(rw.body[op].name.clone()).operands(&[ib, ob]);
-            data.properties.clone_from(&rw.body[op].properties);
+            let mut data = OpData::named(alloc::string::String::from(rw.body[op].name())).operands(&[ib, ob]);
+            data.properties.clone_from(&rw.body[op].properties());
             rw.create(data, &[]);
             replace_with_buffers(rw, op, &[ob]);
             Ok(())
@@ -342,19 +339,15 @@ mod bufferizable {
         }
 
         fn bufferize(&self, rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, op: OpId) -> Result<(), Error> {
-            let mut operands = rw.body[op].operands.to_vec();
+            let mut operands = rw.body[op].operands().to_vec();
             if !crate::is_tensor(&rw.body[operands[0]].ty) || !crate::is_tensor(&rw.body[operands[RELAYOUT_DEST]].ty) {
-                return Err(Error(alloc::format!("'{}' op mixed tensor/buffer semantic op not supported yet", rw.body[op].name)));
+                return Err(Error(alloc::format!("'{}' op mixed tensor/buffer semantic op not supported yet", rw.body[op].name())));
             }
             operands[0] = buffer_of(rw, o, operands[0])?;
             operands[RELAYOUT_DEST] = buffer_of(rw, o, operands[RELAYOUT_DEST])?;
             let dest = operands[RELAYOUT_DEST];
             rw.set_before(op);
-            let old = rw.body[op].clone();
-            let mut data = OpData::named(old.name.clone()).operands(&operands);
-            data.properties.clone_from(&old.properties);
-            data.attributes.clone_from(&old.attributes);
-            rw.create(data, &[]);
+            rw.remake(op, &operands, &[]);
             replace_with_buffers(rw, op, &[dest]);
             Ok(())
         }

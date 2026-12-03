@@ -2,7 +2,10 @@ use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::any::TypeId;
 use core::fmt;
+
+use smallvec::SmallVec;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -54,13 +57,6 @@ ast! {
         pub attributes: Vec<NamedAttr<'a>>,
         pub ty: FunctionType<'a>,
         pub loc: Option<Str<'a>>,
-        pub raw: Option<Vec<Piece<'a>>>,
-    }
-
-    /// A piece of an op in a custom form no format reads: text as it is, or a region
-    pub enum Piece<'a> {
-        Text(Str<'a>),
-        Region(RegionId),
     }
 
     pub struct BlockArg<'a> {
@@ -267,63 +263,272 @@ pub trait Parse: Sized {
     fn parse(p: &mut Parser<'_, '_>) -> R<Self>;
 }
 
-pub trait Op: Print + Parse + Serialize + DeserializeOwned {
-    const NAME: &'static str;
-    const KEYS: &'static [&'static str];
-    const FIELDS: &'static [Field];
-    const FORMAT: &'static str;
-    const CUSTOM: bool = true;
+/// What a typed op is, the same for each of its values
+#[derive(Debug, Clone, Copy)]
+pub struct OpSpec {
+    pub name: &'static str,
+    pub keys: &'static [&'static str],
+    pub fields: &'static [Field],
+    pub format: &'static str,
+    pub custom: bool,
+}
 
-    fn from_fields(f: &mut Fields) -> Result<Self, Error>;
+/// An op: a struct of `#[mlir::op]`. It is object safe: `Box<dyn Op<'a>>` holds any, and
+/// [`downcast_ref`] gets the struct back. An [`Operation`] is not one: it is the form any op
+/// takes in text, and the one an op of no struct keeps.
+///
+/// Operands, results, successors and regions come in groups, in the order the op declares
+/// them: a group is one field (one id, or a `Vec` of them for a variadic one).
+///
+/// # Safety
+///
+/// `type_key` is the `TypeId` of `Self` with each lifetime `'static`, and `static_key` the
+/// same; a type with a lifetime `'x` implements `Op<'x>` alone. [`downcast_ref`] relies on
+/// both; `#[mlir::op]` writes the impl so.
+pub unsafe trait Op<'a>: Print + Send + Sync + 'a {
+    fn spec() -> &'static OpSpec
+    where
+        Self: Sized;
 
-    fn into_fields(self) -> Result<Vec<(&'static str, Content)>, Error>;
+    fn static_key() -> TypeId
+    where
+        Self: Sized;
 
-    fn fields(&self) -> Result<Vec<(&'static str, Content)>, Error>;
+    /// Turns `op` into this struct, or gives it back with why not
+    #[allow(clippy::type_complexity)]
+    fn build<'b>(op: Operation<'b>) -> Result<Box<dyn Op<'b> + 'b>, (Error, Operation<'b>)>
+    where
+        Self: Sized;
+
+    fn from_fields(f: &mut Fields) -> Result<Self, Error>
+    where
+        Self: Sized;
+
+    fn into_fields(self) -> Result<Vec<(&'static str, Content)>, Error>
+    where
+        Self: Sized;
+
+    fn fields(&self) -> Result<Vec<(&'static str, Content)>, Error>
+    where
+        Self: Sized;
+
+    fn name(&self) -> &str;
+
+    fn type_key(&self) -> TypeId;
+
+    /// The operands, result types, successors and regions, a slice for each group, and the
+    /// discardable attributes and location
+    fn parts(&self) -> Parts<'_, 'a>;
+
+    /// As [`parts`](Self::parts), to change in place
+    fn parts_mut(&mut self) -> PartsMut<'_, 'a>;
+
+    /// The attribute `name`: a property field, else one of the dictionary
+    fn attr(&self, name: &str) -> Option<Attribute<'a>>;
+
+    /// Sets `name` (`None` takes it away): a property field if the op has one of the name (an
+    /// error if `a` is not of its kind, or it cannot be without), else the dictionary
+    fn set_attr(&mut self, name: &str, a: Option<Attribute<'a>>) -> Result<(), Error>;
+
+    /// The op as an [`Operation`], its results left for the caller
+    fn to_operation(&self) -> Result<Operation<'a>, Error>;
+
+    fn clone_box(&self) -> Box<dyn Op<'a> + 'a>;
+
+    /// Whether `other` is the same op with the same fields
+    fn eq_dyn(&self, other: &dyn Op<'a>) -> bool;
 
     #[inline]
-    fn serialize_fields<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        Content::Struct(Self::NAME, self.fields().map_err(serde::ser::Error::custom)?).serialize(s)
+    fn serialize_fields<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error>
+    where
+        Self: Sized,
+    {
+        Content::Struct(Self::spec().name, self.fields().map_err(serde::ser::Error::custom)?).serialize(s)
     }
 
     #[inline]
-    fn into_content(self) -> Result<Content, Error> {
-        Ok(Content::Struct(Self::NAME, self.into_fields()?))
+    fn into_content(self) -> Result<Content, Error>
+    where
+        Self: Sized,
+    {
+        Ok(Content::Struct(Self::spec().name, self.into_fields()?))
     }
 
     #[inline]
-    fn from_content(c: Content) -> Result<Self, Error> {
+    fn from_content(c: Content) -> Result<Self, Error>
+    where
+        Self: Sized,
+    {
         Self::from_fields(&mut Fields::try_from(c)?)
     }
 
     #[inline]
-    fn print_generic(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    fn print_generic(&self, p: &mut Printer<'_, '_>) -> fmt::Result
+    where
+        Self: Sized,
+    {
         p.generic(&Operation::of_op(self).map_err(|_| fmt::Error)?)
     }
 
     #[inline]
-    fn owned<B: Op>(borrowed: B, p: &mut Parser<'_, '_>) -> R<Self> {
+    fn owned<'b, B: Op<'b>>(borrowed: B, p: &mut Parser<'_, '_>) -> R<Self>
+    where
+        Self: Sized,
+    {
         borrowed.into_content().and_then(Self::from_content).or_else(|e| p.err(e.0))
     }
 
-    fn print_by_format(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
-        if !Self::CUSTOM {
+    fn print_by_format(&self, p: &mut Printer<'_, '_>) -> fmt::Result
+    where
+        Self: Sized,
+    {
+        if !Self::spec().custom {
             return self.print_generic(p);
         }
         Format::of::<Self>().map_err(|_| fmt::Error)?.print(self, p)
     }
 
-    fn parse_by_format(p: &mut Parser<'_, '_>) -> R<Self> {
-        if !Self::CUSTOM {
-            return p.err(format!("`{}` has no custom form", Self::NAME));
+    fn parse_by_format(p: &mut Parser<'_, '_>) -> R<Self>
+    where
+        Self: Sized,
+    {
+        if !Self::spec().custom {
+            return p.err(format!("`{}` has no custom form", Self::spec().name));
         }
         Format::of::<Self>().or_else(|e| p.err(e.0))?.parse(p)
     }
+}
 
-    fn template() -> Template
-    where
-        Self: 'static,
-    {
-        Template::of::<Self>()
+/// An [`Operation`] is the form an op takes in text, never an op
+impl<'a> !Op<'a> for Operation<'a> {}
+
+/// The groups of an op, in the order it declares them: one slice for each field
+#[derive(Debug, Default)]
+pub struct Parts<'s, 'a> {
+    pub operands: SmallVec<[&'s [ValueId]; 4]>,
+    pub results: SmallVec<[&'s [Type<'a>]; 2]>,
+    pub successors: SmallVec<[&'s [BlockId]; 2]>,
+    pub regions: SmallVec<[&'s [RegionId]; 2]>,
+    pub attrs: &'s [NamedAttr<'a>],
+    pub loc: Option<&'s Str<'a>>,
+}
+
+/// [`Parts`] to change in place
+#[derive(Debug, Default)]
+pub struct PartsMut<'s, 'a> {
+    pub operands: SmallVec<[&'s mut [ValueId]; 4]>,
+    pub results: SmallVec<[&'s mut [Type<'a>]; 2]>,
+    pub successors: SmallVec<[&'s mut [BlockId]; 2]>,
+    pub regions: SmallVec<[&'s mut [RegionId]; 2]>,
+    pub attrs: Option<&'s mut Vec<NamedAttr<'a>>>,
+    pub loc: Option<&'s mut Option<Str<'a>>>,
+}
+
+impl<'s, 'a> Parts<'s, 'a> {
+    #[inline]
+    pub fn operands(&self) -> impl Iterator<Item = ValueId> + '_ {
+        self.operands.iter().flat_map(|g| g.iter().copied())
+    }
+
+    #[inline]
+    pub fn result_types(&self) -> impl Iterator<Item = &Type<'a>> + '_ {
+        self.results.iter().flat_map(|g| g.iter())
+    }
+
+    #[inline]
+    pub fn successors(&self) -> impl Iterator<Item = BlockId> + '_ {
+        self.successors.iter().flat_map(|g| g.iter().copied())
+    }
+
+    #[inline]
+    pub fn regions(&self) -> impl Iterator<Item = RegionId> + '_ {
+        self.regions.iter().flat_map(|g| g.iter().copied())
+    }
+}
+
+impl<'s, 'a> PartsMut<'s, 'a> {
+    #[inline]
+    pub fn operands(&mut self) -> impl Iterator<Item = &mut ValueId> + '_ {
+        self.operands.iter_mut().flat_map(|g| g.iter_mut())
+    }
+
+    #[inline]
+    pub fn successors(&mut self) -> impl Iterator<Item = &mut BlockId> + '_ {
+        self.successors.iter_mut().flat_map(|g| g.iter_mut())
+    }
+
+    #[inline]
+    pub fn regions(&mut self) -> impl Iterator<Item = &mut RegionId> + '_ {
+        self.regions.iter_mut().flat_map(|g| g.iter_mut())
+    }
+}
+
+/// The attribute of `a`: [`Attribute::Unit`] where it has no value
+#[doc(hidden)]
+#[inline]
+pub fn __value_of<'a>(a: &NamedAttr<'a>) -> Attribute<'a> {
+    a.value.clone().unwrap_or(Attribute::Unit)
+}
+
+/// Sets or takes away `name` in `attrs`
+#[doc(hidden)]
+pub fn __set_in<'a>(attrs: &mut Vec<NamedAttr<'a>>, name: &str, a: Option<Attribute<'a>>) {
+    let at = attrs.iter().position(|p| p.name == name);
+    match (at, a) {
+        (Some(i), None) => {
+            attrs.remove(i);
+        }
+        (Some(i), Some(a)) => attrs[i].value = (a != Attribute::Unit).then_some(a),
+        (None, Some(a)) => attrs.push(NamedAttr { name: Str::Owned(name.into()), value: (a != Attribute::Unit).then_some(a) }),
+        (None, None) => {}
+    }
+}
+
+/// The op struct `T` in `op`, if it is one
+#[inline]
+pub fn downcast_ref<'s, 'a, T: Op<'a>>(op: &'s dyn Op<'a>) -> Option<&'s T> {
+    // SAFETY: the same type up to lifetimes, which `Op<'a>` fixes to those of `op` (see `Op`)
+    (op.type_key() == T::static_key()).then(|| unsafe { &*(op as *const dyn Op<'a> as *const T) })
+}
+
+/// The op struct `T` in `op`, if it is one
+#[inline]
+pub fn downcast_mut<'s, 'a, T: Op<'a>>(op: &'s mut dyn Op<'a>) -> Option<&'s mut T> {
+    // SAFETY: as in `downcast_ref`
+    (op.type_key() == T::static_key()).then(|| unsafe { &mut *(op as *mut dyn Op<'a> as *mut T) })
+}
+
+/// The op struct `T` in `op`, if it is one; else `op` back
+#[inline]
+pub fn downcast<'a, T: Op<'a>>(op: Box<dyn Op<'a> + 'a>) -> Result<Box<T>, Box<dyn Op<'a> + 'a>> {
+    match op.type_key() == T::static_key() {
+        // SAFETY: as in `downcast_ref`
+        true => Ok(unsafe { Box::from_raw(Box::into_raw(op) as *mut T) }),
+        false => Err(op),
+    }
+}
+
+impl<'s, 'a> dyn Op<'a> + 's {
+    #[inline]
+    pub fn is<T: Op<'a>>(&self) -> bool {
+        self.type_key() == T::static_key()
+    }
+}
+
+impl<'a> Clone for Box<dyn Op<'a> + 'a> {
+    #[inline]
+    fn clone(&self) -> Self {
+        self.clone_box()
+    }
+}
+
+impl fmt::Debug for dyn Op<'_> + '_ {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.to_operation() {
+            Ok(op) => fmt::Debug::fmt(&op, f),
+            Err(_) => write!(f, "Op({})", self.name()),
+        }
     }
 }
 
@@ -335,6 +540,10 @@ pub struct Template {
     pub print: fn(&Operation<'_>, &mut Printer<'_, '_>) -> Option<fmt::Result>,
     pub defaults: fn() -> Vec<NamedAttr<'static>>,
     pub format: fn() -> Option<Format<'static>>,
+    /// The fields of the op struct, a format or not
+    pub schema: fn() -> Schema,
+    /// The op struct of an op of the name, or the op back
+    pub build: for<'b> fn(Operation<'b>) -> Result<Box<dyn Op<'b> + 'b>, (Error, Operation<'b>)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -620,8 +829,8 @@ impl<'f> Format<'f> {
     }
 
     #[inline]
-    pub fn of<O: Op>() -> Result<Format<'static>, Error> {
-        Format::new(O::FORMAT, Schema::of::<O>())
+    pub fn of<'o, O: Op<'o>>() -> Result<Format<'static>, Error> {
+        Format::new(O::spec().format, Schema::of::<O>())
     }
 
     #[inline]

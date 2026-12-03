@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use mlirformat::{Attribute, Dim, Shaped, ShapedKind, Type, arith};
 
-use crate::MemrefOfr as Ofr;
+use mlirformat::interfaces::types::Ofr;
 use crate::{Body, Def, MemrefLayout, OpData, OpId, PatternSet, Rewriter, ValueId};
 use mlirformat::{AffineExpr, AffineMap};
 
@@ -77,7 +77,7 @@ impl<'a> Rewriter<'_, 'a> {
 
     fn subview_metadata(&mut self, sv: OpId) -> Option<Metadata> {
         let b = &*self.body;
-        let src = b[sv].operands[0];
+        let src = b[sv].operands()[0];
         let st = memref(&b[src].ty)?.clone();
         let rank = st.shape.as_ref()?.len();
         let (src_strides, src_offset) = st.strides_and_offset()?;
@@ -119,8 +119,8 @@ impl<'a> Rewriter<'_, 'a> {
 
     fn reshape_metadata(&mut self, r: OpId) -> Option<Metadata> {
         let b = &*self.body;
-        let expand = b[r].name == "memref.expand_shape";
-        let src = b[r].operands[0];
+        let expand = b[r].name() == "memref.expand_shape";
+        let src = b[r].operands()[0];
         let st = memref(&b[src].ty)?.clone();
         let rt = memref(&b[b[r].results[0]].ty)?.clone();
         let src_rank = st.shape.as_ref()?.len();
@@ -140,7 +140,7 @@ impl<'a> Rewriter<'_, 'a> {
         let (mut fs, mut fst) = (Vec::new(), Vec::new());
         for (g, group) in groups.iter().enumerate() {
             if expand {
-                let shape = Ofr::mixed(&self.body.dense_i64(r, "static_output_shape"), &self.body[r].operands[1..]);
+                let shape = ofr_mixed(&self.body.dense_i64(r, "static_output_shape"), &self.body[r].operands()[1..]);
                 let sizes: Vec<Ofr> = group.iter().map(|d| shape[*d]).collect();
                 let mut current = if strides[g] == Dim::DYNAMIC { orig_strides[g] } else { Ofr::C(strides[g]) };
                 let mut out = vec![Ofr::C(0); group.len()];
@@ -215,7 +215,7 @@ fn reassociation(b: &Body<'_>, op: OpId) -> Vec<Vec<usize>> {
 
 fn alloc_folder(rw: &mut Rewriter<'_, '_>, op: OpId, alloc: &str) -> bool {
     let b = &*rw.body;
-    let Some(a) = b.def_named(b[op].operands[0], alloc) else { return false };
+    let Some(a) = b.def_named(b[op].operands()[0], alloc) else { return false };
     let av = b[a].results[0];
     let Some(mt) = memref(&b[av].ty) else { return false };
     if mt.extras.iter().any(|x| x.is_layout()) {
@@ -223,7 +223,7 @@ fn alloc_folder(rw: &mut Rewriter<'_, '_>, op: OpId, alloc: &str) -> bool {
     }
     let dims = b.dims_of(av).unwrap_or_default();
     let rank = dims.len();
-    let dynamic = b[a].operands.clone();
+    let dynamic = b[a].operands();
     let mut d = dynamic.iter();
     let sizes: Vec<Ofr> = dims.iter().map(|s| if *s == Dim::DYNAMIC { Ofr::V(*d.next().expect("size")) } else { Ofr::C(*s) }).collect();
     let mut strides = vec![Ofr::C(1); rank];
@@ -326,7 +326,7 @@ impl Rules {
     #[rewrite("memref.extract_strided_metadata")]
     fn extract_strided_metadata_op_collapse_shape_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(r) = b.def_named(b[op].operands[0], "memref.collapse_shape") else { return false };
+        let Some(r) = b.def_named(b[op].operands()[0], "memref.collapse_shape") else { return false };
         rw.set_before(op);
         let Some(m) = rw.reshape_metadata(r) else { return false };
         rw.replace_metadata(op, m);
@@ -336,7 +336,7 @@ impl Rules {
     #[rewrite("memref.extract_strided_metadata")]
     fn extract_strided_metadata_op_expand_shape_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(r) = b.def_named(b[op].operands[0], "memref.expand_shape") else { return false };
+        let Some(r) = b.def_named(b[op].operands()[0], "memref.expand_shape") else { return false };
         rw.set_before(op);
         let Some(m) = rw.reshape_metadata(r) else { return false };
         rw.replace_metadata(op, m);
@@ -346,7 +346,7 @@ impl Rules {
     #[rewrite("memref.extract_strided_metadata")]
     fn extract_strided_metadata_op_get_global_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(g) = b.def_named(b[op].operands[0], "memref.get_global") else { return false };
+        let Some(g) = b.def_named(b[op].operands()[0], "memref.get_global") else { return false };
         let gv = b[g].results[0];
         let Some(mt) = memref(&b[gv].ty) else { return false };
         if mt.extras.iter().any(|x| x.is_layout()) {
@@ -369,7 +369,7 @@ impl Rules {
         };
         let mut results = vec![base];
         for v in core::iter::once(0).chain(dims).chain(strides) {
-            let k = rw.emit(&arith::Constant::new(Attribute::index(v), Type::Index));
+            let k = rw.emit(arith::Constant::new(Attribute::index(v), Type::Index));
             results.push(rw.body[k].results[0]);
         }
         rw.replace_op(op, &results);
@@ -379,8 +379,8 @@ impl Rules {
     #[rewrite("memref.extract_strided_metadata")]
     fn extract_strided_metadata_op_assume_alignment_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(a) = b.def_named(b[op].operands[0], "memref.assume_alignment") else { return false };
-        let src = b[a].operands[0];
+        let Some(a) = b.def_named(b[op].operands()[0], "memref.assume_alignment") else { return false };
+        let src = b[a].operands()[0];
         let types = b.types(&b[op].results.clone());
         rw.replace_with(op, OpData::build("memref.extract_strided_metadata").operands(&[src]), &types);
         true
@@ -389,12 +389,12 @@ impl Rules {
     #[rewrite("memref.extract_aligned_pointer_as_index")]
     fn rewrite_extract_aligned_pointer_as_index_of_view_like_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let src = b[op].operands[0];
+        let src = b[op].operands()[0];
         let Def::Result(v, _) = b[src].def else { return false };
-        if !matches!(&*b[v].name, "memref.subview" | "memref.reinterpret_cast") {
+        if !matches!(&*b[v].name(), "memref.subview" | "memref.reinterpret_cast") {
             return false;
         }
-        let s = b[v].operands[0];
+        let s = b[v].operands()[0];
         rw.modify(op, |b| b.set_operand(op, 0, s));
         true
     }
@@ -402,8 +402,8 @@ impl Rules {
     #[rewrite("memref.extract_strided_metadata")]
     fn extract_strided_metadata_op_reinterpret_cast_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(rc) = b.def_named(b[op].operands[0], "memref.reinterpret_cast") else { return false };
-        let src = b[rc].operands[0];
+        let Some(rc) = b.def_named(b[op].operands()[0], "memref.reinterpret_cast") else { return false };
+        let src = b[rc].operands()[0];
         if memref(&b[src].ty).is_none() {
             return false;
         }
@@ -422,7 +422,7 @@ impl Rules {
     #[rewrite("memref.extract_strided_metadata")]
     fn extract_strided_metadata_op_subview_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(sv) = b.def_named(b[op].operands[0], "memref.subview") else { return false };
+        let Some(sv) = b.def_named(b[op].operands()[0], "memref.subview") else { return false };
         rw.set_before(op);
         let Some(m) = rw.subview_metadata(sv) else { return false };
         rw.replace_metadata(op, m);
@@ -432,8 +432,8 @@ impl Rules {
     #[rewrite("memref.extract_strided_metadata")]
     fn extract_strided_metadata_op_memory_space_cast_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(c) = b.def_named(b[op].operands[0], "memref.memory_space_cast") else { return false };
-        let src = b[c].operands[0];
+        let Some(c) = b.def_named(b[op].operands()[0], "memref.memory_space_cast") else { return false };
+        let src = b[c].operands()[0];
         let cast_ty = b[b[c].results[0]].ty.clone();
         let base_used = !b[b[op].results[0]].uses.is_empty();
         rw.set_before(op);
@@ -455,7 +455,7 @@ impl Rules {
     #[rewrite("memref.extract_strided_metadata")]
     fn extract_strided_metadata_op_extract_strided_metadata_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(s) = b.def_named(b[op].operands[0], "memref.extract_strided_metadata") else { return false };
+        let Some(s) = b.def_named(b[op].operands()[0], "memref.extract_strided_metadata") else { return false };
         let base = b[s].results[0];
         rw.set_before(op);
         let zero = rw.value_of(Ofr::C(0));

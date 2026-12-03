@@ -1,4 +1,3 @@
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use mlirformat::{Attribute, NamedAttr, Type};
@@ -7,15 +6,6 @@ use crate::{Body, MemrefLayout, OpData, OpId, PatternSet, ValueId};
 use mlirformat::Trait;
 
 impl<'a> OpData<'a> {
-    pub fn build(name: &str) -> Self {
-        let mut d = OpData::named(String::from(name));
-        for (k, v) in builder_sets(name) {
-            d.set(k, v);
-        }
-        d.defaults = true;
-        d
-    }
-
     pub fn operands(mut self, v: &[ValueId]) -> Self {
         self.operands = v.to_vec().into();
         self
@@ -39,14 +29,6 @@ impl<'a> OpData<'a> {
     }
 }
 
-fn builder_sets<'a>(name: &str) -> Vec<(&'static str, Attribute<'a>)> {
-    match name {
-        "memref.load" => alloc::vec![("nontemporal", Attribute::Bool(false)), ("invariant", Attribute::Bool(false))],
-        "vector.load" | "vector.store" | "memref.store" => alloc::vec![("nontemporal", Attribute::Bool(false))],
-        "llvm.call" | "llvm.call_intrinsic" => alloc::vec![("op_bundle_sizes", Attribute::DenseArray { ty: Type::int(32), values: Vec::new().into() })],
-        _ => Vec::new(),
-    }
-}
 
 pub fn memref_cast_foldable(src: &Type<'_>, dst: &Type<'_>) -> bool {
     let (Type::Shaped(s), Type::Shaped(d)) = (src, dst) else { return false };
@@ -82,12 +64,12 @@ pub fn memref_cast_compatible(a: &Type<'_>, b: &Type<'_>) -> bool {
 
 impl<'a> Body<'a> {
     pub fn def_named(&self, v: ValueId, name: &str) -> Option<OpId> {
-        self.def_op(v).filter(|o| self[*o].name == name)
+        self.def_op(v).filter(|o| self[*o].name() == name)
     }
 }
 
 pub fn fold<'a>(body: &mut Body<'a>, op: OpId, consts: &[Option<Attribute<'a>>]) -> Fold<'a> {
-    match body[op].name.split_once('.').map(|(ns, _)| ns) {
+    match body[op].name().split_once('.').map(|(ns, _)| ns) {
         #[cfg(feature = "dialect.arith")]
         Some("arith") => crate::ArithFolder { b: body, op, c: consts }.fold(),
         #[cfg(feature = "dialect.math")]
@@ -125,7 +107,7 @@ pub fn fold<'a>(body: &mut Body<'a>, op: OpId, consts: &[Option<Attribute<'a>>])
         Some("linalg") => crate::LinalgCanon::fold(body, op, consts),
         #[cfg(feature = "dialect.spirv")]
         Some("spirv") => crate::SpirvFolder { b: body, op, c: consts }.fold(),
-        _ => match body.ctx.interfaces.of(&body[op].name) {
+        _ => match body.ctx.interfaces.of(&body[op].name()) {
             Some(i) => i.fold(body, op, consts),
             None => Fold::Failed,
         },
@@ -134,19 +116,19 @@ pub fn fold<'a>(body: &mut Body<'a>, op: OpId, consts: &[Option<Attribute<'a>>])
 
 impl<'a> Body<'a> {
     fn fold_unrealized_cast(&self, op: OpId) -> Fold<'a> {
-        if self[op].name != "builtin.unrealized_conversion_cast" {
+        if self[op].name() != "builtin.unrealized_conversion_cast" {
             return Fold::Failed;
         }
-        let (ins, outs) = (&self[op].operands, &self[op].results);
+        let (ins, outs) = (&self[op].operands(), &self[op].results);
         let values = |vs: &[ValueId]| Fold::Results(vs.iter().map(|v| Folded::Value(*v)).collect());
         if self.types(ins) == self.types(outs) {
             return values(ins);
         }
-        let Some(inner) = ins.first().and_then(|v| self.def_op(*v)).filter(|d| self[*d].name == "builtin.unrealized_conversion_cast") else { return Fold::Failed };
-        if self[inner].results != *ins || self.types(&self[inner].operands) != self.types(outs) {
+        let Some(inner) = ins.first().and_then(|v| self.def_op(*v)).filter(|d| self[*d].name() == "builtin.unrealized_conversion_cast") else { return Fold::Failed };
+        if self[inner].results != *ins || self.types(&self[inner].operands()) != self.types(outs) {
             return Fold::Failed;
         }
-        values(&self[inner].operands)
+        values(&self[inner].operands())
     }
 }
 
@@ -279,7 +261,7 @@ impl<'a> Body<'a> {
         }
         match self.interfaces(op) {
             Some(i) => i.constant_value(self, op),
-            None => self[op].get("value").cloned(),
+            None => self[op].get("value"),
         }
     }
 
@@ -310,12 +292,12 @@ impl<'a> Body<'a> {
             return Some(IntRange { umin: c.unsigned(), umax: c.unsigned(), smin: c.signed(), smax: c.signed() });
         }
         let op = self.def_named(v, "test.with_bounds")?;
-        let bound = |n: &str| self[op].get(n).and_then(int);
+        let bound = |n: &str| self[op].get(n).as_ref().and_then(int);
         Some(IntRange { umin: bound("umin")?.unsigned(), umax: bound("umax")?.unsigned(), smin: bound("smin")?.signed(), smax: bound("smax")?.signed() })
     }
 
     pub fn operand_constants(&self, op: OpId) -> Vec<Option<Attribute<'a>>> {
-        self[op].operands.iter().map(|v| self.constant_of(*v)).collect()
+        self[op].operands().iter().map(|v| self.constant_of(*v)).collect()
     }
 
     pub fn fold(&mut self, op: OpId) -> Fold<'a> {
@@ -361,7 +343,7 @@ impl<'a> Body<'a> {
     }
 
     fn fold_commutative(&mut self, op: OpId, consts: &[Option<Attribute<'a>>]) -> Fold<'a> {
-        let operands = self[op].operands.clone();
+        let operands = self[op].operands();
         if operands.len() < 2 {
             return Fold::Failed;
         }
@@ -380,24 +362,24 @@ impl<'a> Body<'a> {
 
     fn fold_cast(&self, op: OpId) -> Fold<'a> {
         let d = &self[op];
-        if d.operands.is_empty() || self.types(&d.operands) != self.types(&d.results) {
+        if d.operands().is_empty() || self.types(&d.operands()) != self.types(&d.results) {
             return Fold::Failed;
         }
-        Fold::Results(d.operands.iter().map(|v| Folded::Value(*v)).collect())
+        Fold::Results(d.operands().iter().map(|v| Folded::Value(*v)).collect())
     }
 
     fn fold_involution(&self, op: OpId) -> Fold<'a> {
-        let [x] = self[op].operands[..] else { return Fold::Failed };
+        let [x] = self[op].operands()[..] else { return Fold::Failed };
         match self.def_op(x) {
-            Some(inner) if self[inner].name == self[op].name => Folded::Value(self[inner].operands[0]).into(),
+            Some(inner) if self[inner].name() == self[op].name() => Folded::Value(self[inner].operands()[0]).into(),
             _ => Fold::Failed,
         }
     }
 
     fn fold_idempotent(&self, op: OpId) -> Fold<'a> {
-        match self[op].operands[..] {
+        match self[op].operands()[..] {
             [x] => match self.def_op(x) {
-                Some(inner) if self[inner].name == self[op].name => Folded::Value(x).into(),
+                Some(inner) if self[inner].name() == self[op].name() => Folded::Value(x).into(),
                 _ => Fold::Failed,
             },
             [x, y] if x == y => Folded::Value(x).into(),

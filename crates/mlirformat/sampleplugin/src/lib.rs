@@ -1,21 +1,21 @@
 use core::fmt::{self, Write};
 
-use mlirformat::{Attribute, Content, Op, Parse, Parser, Print, Printer, R, Region, Str, SymKind, Type, Value, mlir};
+use mlirformat::{Attribute, Content, Op, Parse, Parser, Print, Printer, R, RegionId, SymKind, Type, ValueId, BlockId, mlir};
 use serde::{Deserialize, Serialize};
 
 #[mlir::op("sample.add", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct Add<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("sample.scale", format = "$input attr-dict `:` type($result)", results(result))]
 pub struct Scale<'a> {
     #[slot(result)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     pub factor: i64,
     pub result: Type<'a>,
 }
@@ -31,7 +31,7 @@ pub enum Mode {
 pub struct Round<'a> {
     pub mode: Mode,
     #[slot(in_ty)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     pub in_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -39,7 +39,7 @@ pub struct Round<'a> {
 #[mlir::op("sample.tag", format = "$input (`checked` $checked^)? (`note` $note^)? attr-dict `:` type($input)")]
 pub struct Tag<'a> {
     #[slot(ty)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     pub checked: bool,
     pub note: Option<Attribute<'a>>,
     pub ty: Type<'a>,
@@ -48,28 +48,28 @@ pub struct Tag<'a> {
 #[mlir::op("sample.loop", format = "$lower `to` $upper $body attr-dict `:` type($lower)")]
 pub struct Loop<'a> {
     #[slot(ty)]
-    pub lower: Value<'a>,
+    pub lower: ValueId,
     #[slot(ty)]
-    pub upper: Value<'a>,
-    pub body: Region<'a>,
+    pub upper: ValueId,
+    pub body: RegionId,
     pub ty: Type<'a>,
 }
 
 #[mlir::op("sample.jump", format = "$dest (`(` $args^ `:` type($args) `)`)? attr-dict")]
 pub struct Jump<'a> {
     #[successor]
-    pub dest: Str<'a>,
+    pub dest: BlockId,
     #[slot(arg_types)]
-    pub args: Vec<Value<'a>>,
+    pub args: Vec<ValueId>,
     pub arg_types: Vec<Type<'a>>,
 }
 
 #[mlir::op("sample.pack", format = "`lhs` `(` $lhs `)` `rhs` `(` $rhs `)` attr-dict `:` `(` type($lhs) `)` `(` type($rhs) `)`")]
 pub struct Pack<'a> {
     #[slot(lhs_types)]
-    pub lhs: Vec<Value<'a>>,
+    pub lhs: Vec<ValueId>,
     #[slot(rhs_types)]
-    pub rhs: Vec<Value<'a>>,
+    pub rhs: Vec<ValueId>,
     pub lhs_types: Vec<Type<'a>>,
     pub rhs_types: Vec<Type<'a>>,
 }
@@ -77,7 +77,7 @@ pub struct Pack<'a> {
 #[mlir::op("sample.weights", format = "$input $weights attr-dict `:` type($input)")]
 pub struct Weights<'a> {
     #[slot(ty)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     pub weights: Vec<i64>,
     pub ty: Type<'a>,
 }
@@ -87,16 +87,16 @@ pub struct Comment {
     pub text: String,
 }
 
-impl Print for Comment {
+impl Print for Comment<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
-        p.op_name(<Self as Op>::NAME)?;
+        p.op_name(Self::spec().name)?;
         write!(p, " {}", Attribute::str(&self.text))?;
         p.attr_dict("", &self.attrs, &[])?;
         p.loc(&self.loc)
     }
 }
 
-impl Parse for Comment {
+impl Parse for Comment<'_> {
     fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
         let lit = Attribute::Str { lit: p.string()?.into(), ty: None };
         let text = lit.text().or_else(|e| p.err(e.0))?;
@@ -182,7 +182,7 @@ sample.comment "say \22hi\22"
         let round = Round::try_from(ops[2]).unwrap();
         assert_eq!(round.mode, Mode::Zero);
         assert_eq!(Operation::try_from(&round).unwrap(), Operation { results: Vec::new(), ..ops[2].clone() });
-        assert!(matches!(Loop::try_from(ops[5]), Ok(l) if l.body.blocks[0].ops.len() == 1));
+        assert!(matches!(Loop::try_from(ops[5]), Ok(l) if m.ir.node(m.ir.blocks(l.body)[0]).ops.len() == 1));
         assert_eq!(Weights::try_from(ops[9]).unwrap().weights, [1, 2, 3]);
         assert_eq!(Comment::try_from(ops[10]).unwrap().text, "say \"hi\"");
         let Ok(pack) = Pack::try_from(ops[8]) else { panic!() };
@@ -190,7 +190,7 @@ sample.comment "say \22hi\22"
         assert_eq!(params[1], Attribute::Type(Type::Float(mlirformat::FloatKind::F32)));
 
         assert!(opt.unregister("sample"));
-        assert_eq!(opt.show(&opt.parse(GENERIC).unwrap()).to_string(), GENERIC);
-        assert!(opt.parse(CUSTOM).unwrap().items.iter().all(|i| matches!(i, Item::Op(op) if op.raw.is_some())));
+        assert!(opt.parse(GENERIC).is_err_and(|e| e.msg == "unregistered op `sample.add`"));
+        assert!(opt.parse(CUSTOM).is_err_and(|e| e.msg == "unregistered op `sample.add`"));
     }
 }

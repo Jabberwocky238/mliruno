@@ -418,7 +418,7 @@ pub struct ComplexToStd;
 #[patterns(improved: bool, builder = Self::cx)]
 impl ComplexToStd {
     fn cx<'c, 'r, 'a, 'p>(cr: &'c mut Cr<'r, 'a, 'p>, op: OpId) -> Cx<'c, 'r, 'a, 'p> {
-        let ty = cr.rw.body[cr.rw.body[op].operands[0]].ty.clone();
+        let ty = cr.rw.body[cr.rw.body[op].operands()[0]].ty.clone();
         Cx::new(cr, ty)
     }
 

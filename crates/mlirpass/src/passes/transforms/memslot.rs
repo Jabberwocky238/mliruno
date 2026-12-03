@@ -5,24 +5,6 @@ use mlirformat::{Attribute, Type};
 
 use crate::{BlockId, Body, DataLayout, OpId, RegionId, Rewriter, Use, ValueId};
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct MemorySlot<'a> {
-    pub ptr: ValueId,
-    pub elem: Type<'a>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct DestructurableMemorySlot<'a> {
-    pub slot: MemorySlot<'a>,
-    pub subelements: Vec<(Attribute<'a>, Type<'a>)>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Deletion {
-    Keep,
-    Delete,
-}
-
 #[allow(unused_variables)]
 pub trait Promotable {
     fn dialect(&self) -> &str;
@@ -119,7 +101,7 @@ impl Body<'_> {
             if ops.contains(&op) {
                 out.push(op);
             }
-            for r in self[op].regions.iter().rev() {
+            for r in self[op].regions().iter().rev() {
                 for blk in self.blocks_by_dominance(*r).into_iter().rev() {
                     stack.extend(self.block_ops(blk).iter().rev());
                 }
@@ -130,7 +112,7 @@ impl Body<'_> {
 
     pub fn is_volatile(&self, op: OpId) -> bool {
         match self[op].get("volatile_").or_else(|| self[op].get("isVolatile")) {
-            Some(Attribute::Bool(v)) => *v,
+            Some(Attribute::Bool(v)) => v,
             Some(Attribute::Int { lit, .. }) => lit != "0" && lit != "false",
             Some(_) => true,
             None => false,
@@ -140,7 +122,7 @@ impl Body<'_> {
     pub fn mem_intr_len(&self, op: OpId) -> Option<u64> {
         let len = match self[op].get("len") {
             Some(a) => a.clone(),
-            None => self.constant_of(*self[op].operands.get(2)?)?,
+            None => self.constant_of(*self[op].operands().get(2)?)?,
         };
         let i = mlirformat::Const::try_from(&len).ok().filter(|c| !c.elements)?.as_int()?;
         (i.width <= 64).then(|| i.unsigned() as u64)
@@ -182,7 +164,7 @@ impl Body<'_> {
     }
 
     pub fn promotable<'d>(&self, dialects: &[&'d dyn Promotable], op: OpId) -> Option<&'d dyn Promotable> {
-        let ns = self[op].name.split_once('.').map(|(ns, _)| ns)?;
+        let ns = self[op].name().split_once('.').map(|(ns, _)| ns)?;
         dialects.iter().copied().find(|d| d.dialect() == ns)
     }
 }
@@ -246,7 +228,7 @@ pub trait Destructurable {
 
 impl Body<'_> {
     pub fn destructurable<'d>(&self, dialects: &[&'d dyn Destructurable], op: OpId) -> Option<&'d dyn Destructurable> {
-        let ns = self[op].name.split_once('.').map(|(ns, _)| ns)?;
+        let ns = self[op].name().split_once('.').map(|(ns, _)| ns)?;
         dialects.iter().copied().find(|d| d.dialect() == ns)
     }
 }

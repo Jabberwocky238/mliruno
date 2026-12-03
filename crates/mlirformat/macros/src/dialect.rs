@@ -80,7 +80,7 @@ impl DialectArgs {
                 }
 
                 fn ops(&self) -> ::mlirformat::__Vec<::mlirformat::Template> {
-                    ::mlirformat::__vec![#(<#ops as ::mlirformat::Op>::template()),*]
+                    ::mlirformat::__vec![#(::mlirformat::Template::of::<#ops<'static>>()),*]
                 }
 
                 #params

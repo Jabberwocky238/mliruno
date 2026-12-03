@@ -326,7 +326,7 @@ impl DataLayout {
     pub fn index_bitwidth(body: &Body<'_>, op: OpId) -> u32 {
         let mut at = Some(op);
         while let Some(o) = at {
-            if let Some(bits) = body[o].get("dlti.dl_spec").and_then(Self::spec_index) {
+            if let Some(bits) = body[o].get("dlti.dl_spec").as_ref().and_then(Self::spec_index) {
                 return bits;
             }
             at = body.parent_op(o);

@@ -2,7 +2,6 @@ use mlirformat::{Ir, MlirOpt, Operation};
 
 fn walk<'a>(ir: &Ir<'a>, ops: &[Operation<'a>], out: &mut Vec<(String, Vec<String>)>) {
     for op in ops {
-        assert!(op.raw.is_none(), "`{}` stayed raw text", op.name);
         out.push((op.name.to_string(), op.ty.results.iter().map(|t| t.to_string()).collect()));
         for b in op.regions.iter().flat_map(|r| ir.blocks(*r)) {
             walk(ir, &ir.node(*b).ops, out);

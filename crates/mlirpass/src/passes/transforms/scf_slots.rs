@@ -1,7 +1,8 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use super::memslot::{MemorySlot, Promotable};
+use super::memslot::{Promotable};
+use mlirformat::interfaces::types::{MemorySlot};
 use crate::{BlockId, Body, OpData, OpId, RegionId, Rewriter, ValueId};
 
 pub struct ScfSlots;
@@ -31,7 +32,7 @@ impl RegionOp {
     ];
 
     fn of(b: &Body<'_>, op: OpId) -> Option<Self> {
-        Self::TABLE.iter().find(|(n, _)| *n == b[op].name).map(|(_, k)| *k)
+        Self::TABLE.iter().find(|(n, _)| *n == b[op].name()).map(|(_, k)| *k)
     }
 
     fn parallel(self) -> bool {
@@ -43,7 +44,7 @@ impl ScfSlots {
     fn update_terminator(b: &mut Body<'_>, block: BlockId, default: ValueId, at_end: &BTreeMap<BlockId, Option<ValueId>>) {
         let v = at_end.get(&block).copied().flatten().unwrap_or(default);
         let t = b.last_op(block).expect("a terminator");
-        let mut ops = b[t].operands.to_vec();
+        let mut ops = b[t].operands().to_vec();
         ops.push(v);
         b.set_operands(t, ops);
     }
@@ -77,10 +78,10 @@ impl Promotable for ScfSlots {
 
     fn setup_promotion<'a>(&self, rw: &mut Rewriter<'_, 'a>, op: OpId, slot: &MemorySlot<'a>, reaching: ValueId, stores: bool) -> Vec<(RegionId, ValueId)> {
         let Some(k) = RegionOp::of(rw.body, op) else { return Vec::new() };
-        let regions = rw.body[op].regions.to_vec();
+        let regions = rw.body[op].regions().to_vec();
         match k {
             RegionOp::For | RegionOp::While if stores => {
-                let mut ops = rw.body[op].operands.to_vec();
+                let mut ops = rw.body[op].operands().to_vec();
                 ops.push(reaching);
                 rw.body.set_operands(op, ops);
                 regions.iter().map(|r| (*r, Self::add_arg(rw.body, *r, slot))).collect()
@@ -94,11 +95,11 @@ impl Promotable for ScfSlots {
         if !stores || k.parallel() {
             return reaching;
         }
-        let regions = rw.body[op].regions.to_vec();
+        let regions = rw.body[op].regions().to_vec();
         match k {
             RegionOp::ExecuteRegion => {
                 for block in rw.body[regions[0]].blocks.clone() {
-                    if rw.body.last_op(block).is_some_and(|t| rw.body[t].name == "scf.yield") {
+                    if rw.body.last_op(block).is_some_and(|t| rw.body[t].name() == "scf.yield") {
                         Self::update_terminator(rw.body, block, reaching, at_end);
                     }
                 }
@@ -119,7 +120,7 @@ impl Promotable for ScfSlots {
                     let ip = rw.ip;
                     let block = rw.body.add_block(regions[1], &[]);
                     rw.set_start(block);
-                    let loc = rw.body[op].loc.clone();
+                    let loc = rw.body[op].loc();
                     rw.create(OpData { loc, ..OpData::build("scf.yield").operands(&[reaching]) }, &[]);
                     rw.ip = ip;
                 }

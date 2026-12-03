@@ -16,7 +16,7 @@ impl Fmf {
     const CONTRACT: u8 = 0b10_0000;
 
     pub fn of(cr: &ConversionRewriter<'_, '_, '_>, op: OpId) -> Self {
-        cr.rw.body[op].get("fastmath").into()
+        cr.rw.body[op].get("fastmath").as_ref().into()
     }
 
     pub fn nnan(self) -> bool {

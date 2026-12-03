@@ -4,7 +4,8 @@ use core::ops::Range;
 
 use mlirformat::Attribute;
 
-use crate::{BlockId, Body, EffectInstance, Resource, BranchLayout, DialectInliner, InsertPoint, OpData, OpId, OpInterfaces, Operand, Point, Succ, ValueId};
+use crate::{BlockId, Body, BranchLayout, DialectInliner, InsertPoint, OpData, OpId, OpInterfaces, ValueId};
+use mlirformat::interfaces::types::{EffectInstance, Resource, Operand, Point, Succ};
 use mlirformat::EffectKind;
 
 pub struct TestDialect;
@@ -85,14 +86,14 @@ impl OpInterfaces for TestDialect {
     }
 
     fn fold<'a>(&self, b: &mut Body<'a>, op: OpId, _: &[Option<Attribute<'a>>]) -> crate::Fold<'a> {
-        match &*b[op].name {
-            "test.op_with_region_fold" | "test.op_with_variadic_results_and_folder" => crate::Fold::Results(b[op].operands.iter().map(|v| crate::Folded::Value(*v)).collect()),
+        match &*b[op].name() {
+            "test.op_with_region_fold" | "test.op_with_variadic_results_and_folder" => crate::Fold::Results(b[op].operands().iter().map(|v| crate::Folded::Value(*v)).collect()),
             _ => crate::Fold::Failed,
         }
     }
 
     fn effects(&self, b: &Body<'_>, op: OpId) -> Option<Vec<EffectInstance>> {
-        if !matches!(&*b[op].name, "test.side_effect_op" | "test.side_effect_with_region_op") {
+        if !matches!(&*b[op].name(), "test.side_effect_op" | "test.side_effect_with_region_op") {
             return None;
         }
         let Some(Attribute::Array(entries)) = b[op].get("effects") else { return Some(Vec::new()) };
@@ -100,8 +101,8 @@ impl OpInterfaces for TestDialect {
     }
 
     fn speculatability(&self, b: &Body<'_>, op: OpId) -> Option<bool> {
-        match &*b[op].name {
-            "test.conditionally_speculatable_op" => b.def_named(b[op].operands[0], "arith.constant").map(|_| false),
+        match &*b[op].name() {
+            "test.conditionally_speculatable_op" => b.def_named(b[op].operands()[0], "arith.constant").map(|_| false),
             _ => None,
         }
     }
@@ -114,7 +115,7 @@ impl OpInterfaces for TestDialect {
     fn branch_layout(&self, b: &Body<'_>, op: OpId) -> Option<BranchLayout> {
         const PRODUCING_GROUPS: [usize; 2] = [1, 0];
         const INTERNAL_GROUPS: [usize; 2] = [0, 1];
-        match &*b[op].name {
+        match &*b[op].name() {
             "test.br" => Some(BranchLayout::All),
             "test.producing_br" => Some(BranchLayout::Groups { groups: &PRODUCING_GROUPS }),
             "test.internal_br" => Some(BranchLayout::Groups { groups: &INTERNAL_GROUPS }),
@@ -123,7 +124,7 @@ impl OpInterfaces for TestDialect {
     }
 
     fn produced_successor_operands(&self, b: &Body<'_>, op: OpId, i: usize) -> Option<(usize, Range<usize>)> {
-        if b[op].name != "test.internal_br" {
+        if b[op].name() != "test.internal_br" {
             return None;
         }
         let seg = b.segments(op, "operandSegmentSizes").unwrap_or_default();
@@ -132,33 +133,33 @@ impl OpInterfaces for TestDialect {
     }
 
     fn is_region_branch(&self, b: &Body<'_>, op: OpId) -> bool {
-        b[op].name == "test.region_if"
+        b[op].name() == "test.region_if"
     }
 
     fn region_successors(&self, b: &Body<'_>, op: OpId, point: Point) -> Vec<(Succ, Vec<ValueId>)> {
-        if b[op].name != "test.region_if" {
+        if b[op].name() != "test.region_if" {
             return Vec::new();
         }
         match point {
             Point::Parent => vec![(Succ::Region(0), b.region_args(op, 0, 0)), (Succ::Region(1), b.region_args(op, 1, 0))],
-            Point::Terminator(t) if b[t].parent.and_then(|blk| b[blk].parent) == Some(b[op].regions[2]) => vec![(Succ::Parent, b[op].results.clone().to_vec())],
+            Point::Terminator(t) if b[t].parent.and_then(|blk| b[blk].parent) == Some(b[op].regions()[2]) => vec![(Succ::Parent, b[op].results.clone().to_vec())],
             Point::Terminator(_) => vec![(Succ::Region(2), b.region_args(op, 2, 0))],
         }
     }
 
     fn entry_operands(&self, b: &Body<'_>, op: OpId) -> Vec<Operand> {
-        if b[op].name != "test.region_if" {
+        if b[op].name() != "test.region_if" {
             return Vec::new();
         }
-        (0..b[op].operands.len()).map(|i| (op, i)).collect()
+        (0..b[op].operands().len()).map(|i| (op, i)).collect()
     }
 
     fn is_region_terminator(&self, b: &Body<'_>, t: OpId) -> bool {
-        b[t].name == "test.region_if_yield"
+        b[t].name() == "test.region_if_yield"
     }
 
     fn call_args(&self, b: &Body<'_>, call: OpId) -> Option<Range<usize>> {
-        if b[call].name != "test.call_with_segments" {
+        if b[call].name() != "test.call_with_segments" {
             return None;
         }
         let seg = b.segments(call, "operandSegmentSizes").unwrap_or_default();
@@ -180,26 +181,26 @@ impl DialectInliner for TestDialect {
     }
 
     fn analyze_recursively(&self, b: &Body<'_>, op: OpId) -> bool {
-        b[op].name != "test.functional_region_op"
+        b[op].name() != "test.functional_region_op"
     }
 
     fn branch_terminator(&self, b: &mut Body<'_>, op: OpId, dest: crate::BlockId) {
-        if b[op].name != "test.return" {
+        if b[op].name() != "test.return" {
             return;
         }
-        let mut data = crate::OpData::build("cf.br").operands(&b[op].operands.clone());
+        let mut data = crate::OpData::build("cf.br").operands(&b[op].operands());
         data.successors = smallvec::smallvec![dest];
-        data.loc = b[op].loc.clone();
+        data.loc = b[op].loc();
         let br = b.create(data, &[]);
         b.insert_before(br, op);
         b.erase(op);
     }
 
     fn replace_with_terminator(&self, b: &mut Body<'_>, op: OpId, results: &[ValueId]) {
-        if b[op].name != "test.return" || b[op].operands.len() != results.len() {
+        if b[op].name() != "test.return" || b[op].operands().len() != results.len() {
             return;
         }
-        for (r, v) in results.iter().zip(b[op].operands.clone()) {
+        for (r, v) in results.iter().zip(b[op].operands()) {
             b.replace_all_uses(*r, v);
         }
     }
@@ -222,7 +223,7 @@ impl DialectInliner for TestDialect {
             return value;
         }
         let mut data = OpData::build("test.type_changer").operands(&[value]);
-        data.loc = b[call].loc.clone();
+        data.loc = b[call].loc();
         let ty = b[value].ty.clone();
         let c = b.create(data, &[ty]);
         b.put(c, at);
@@ -230,7 +231,7 @@ impl DialectInliner for TestDialect {
     }
 
     fn process_inlined(&self, b: &mut Body<'_>, call: OpId, blocks: &[BlockId]) {
-        if b[call].name != "test.conversion_call_op" {
+        if b[call].name() != "test.conversion_call_op" {
             return;
         }
         let mut ops = Vec::new();
@@ -269,7 +270,7 @@ mod bufferizable {
 
     impl Bufferizable for DummyTensor {
         fn bufferize(&self, rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, op: OpId) -> Result<(), Error> {
-            let input = buffer_of(rw, o, rw.body[op].operands[0])?;
+            let input = buffer_of(rw, o, rw.body[op].operands()[0])?;
             let out = buffer_type(o, rw.body, rw.body[op].results[0])?;
             let n = rw.create(OpData::build("test.dummy_memref_op").operands(&[input]), &[out]);
             let r = rw.body[n].results.to_vec();

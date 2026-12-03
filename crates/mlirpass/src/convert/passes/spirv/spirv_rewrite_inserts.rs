@@ -7,7 +7,7 @@ use crate::{Body, OpData, OpId, ValueId};
 pub fn spirv_rewrite_inserts<'a>(body: &mut Body<'a>, module: OpId) -> Result<(), Error> {
     let mut chains = Vec::new();
     body.walk_post(module, &mut |o| {
-        if body[o].name == "spirv.CompositeInsert"
+        if body[o].name() == "spirv.CompositeInsert"
             && let Some(c) = insertion_chain(body, o)
         {
             chains.push(c);
@@ -15,10 +15,10 @@ pub fn spirv_rewrite_inserts<'a>(body: &mut Body<'a>, module: OpId) -> Result<()
     });
     for chain in chains {
         let last = *chain.last().expect("a chain");
-        let parts: Vec<ValueId> = chain.iter().map(|o| body[*o].operands[0]).collect();
+        let parts: Vec<ValueId> = chain.iter().map(|o| body[*o].operands()[0]).collect();
         let ty = body[body[last].results[0]].ty.clone();
         let mut data = OpData::build("spirv.CompositeConstruct").operands(&parts);
-        data.loc = body[last].loc.clone();
+        data.loc = body[last].loc();
         let c = body.create(data, &[ty]);
         body.insert_before(c, last);
         let (from, to) = (body[last].results[0], body[c].results[0]);

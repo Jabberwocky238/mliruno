@@ -42,7 +42,7 @@ impl Run for Canonicalize {
             i.canonicalization_patterns(&mut patterns);
         }
         patterns.retain(|p| !self.disabled.iter().any(|d| d == p.name()) && (self.enabled.is_empty() || self.enabled.iter().any(|e| e == p.name())));
-        for r in body[op].regions.clone() {
+        for r in body[op].regions() {
             let converged = body.apply_greedily(r, &patterns, &self.config());
             if !converged && self.test_convergence {
                 return Err(Error("Canonicalizer failed to converge".into()));

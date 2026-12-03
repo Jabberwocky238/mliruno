@@ -20,7 +20,7 @@ impl crate::Run for ConvertArithToAmdgpu {
         let chipset = AmdChipset::try_from(&*self.chipset).map_err(|_| Error(format!("Invalid chipset name: {}", self.chipset)))?;
         let mut set = PatternSet::default();
         ArithToAmdgpu::for_chipset(&mut set, chipset, self.saturate, self.packed_f16_rtz);
-        for r in body[op].regions.clone() {
+        for r in body[op].regions() {
             body.apply_greedily(r, &set, &GreedyConfig { region_simplify: crate::RegionSimplify::Aggressive, ..GreedyConfig::default() });
         }
         Ok(())

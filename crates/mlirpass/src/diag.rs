@@ -40,7 +40,7 @@ pub struct Diagnostic<'a> {
 
 impl<'a> Diagnostic<'a> {
     pub fn at(body: &Body<'a>, op: OpId, severity: Severity, message: impl Into<String>) -> Self {
-        Self { severity, op: Some(body[op].name.clone()), loc: body[op].loc.clone(), message: message.into(), notes: Vec::new(), fields: Vec::new() }
+        Self { severity, op: Some(Str::Owned(alloc::string::String::from(body[op].name()))), loc: body[op].loc(), message: message.into(), notes: Vec::new(), fields: Vec::new() }
     }
 
     pub fn bare(severity: Severity, message: impl Into<String>) -> Self {

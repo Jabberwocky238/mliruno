@@ -15,7 +15,7 @@ impl<T> Default for IdSet<T> {
     }
 }
 
-impl<T: crate::Id> IdSet<T> {
+impl<T: mlirformat::Id> IdSet<T> {
     fn at(id: T) -> (usize, usize, u64) {
         let i = id.index() as usize;
         (id.seg() as usize, i / 64, 1 << (i % 64))
@@ -63,9 +63,9 @@ impl LiveMap {
 
 impl Body<'_> {
     fn fed_argument(&self, op: OpId, index: usize) -> Option<ValueId> {
-        (0..self[op].successors.len()).find_map(|i| {
+        (0..self[op].successors().len()).find_map(|i| {
             let (produced, range) = self.successor_layout(op, i)?;
-            range.contains(&index).then(|| self[self[op].successors[i]].args.get(produced + index - range.start).copied()).flatten()
+            range.contains(&index).then(|| self[self[op].successors()[i]].args.get(produced + index - range.start).copied()).flatten()
         })
     }
 
@@ -86,7 +86,7 @@ impl Body<'_> {
 
     fn propagate_terminator(&self, op: OpId, live: &mut LiveMap) {
         live.set_op(op);
-        for (i, s) in self[op].successors.iter().enumerate() {
+        for (i, s) in self[op].successors().iter().enumerate() {
             let live_args = if self.is_branch(op) { self.successor_layout(op, i).map_or(0, |(p, _)| p) } else { self[*s].args.len() };
             for a in self[*s].args.iter().take(live_args) {
                 live.set_value(self, *a);
@@ -95,7 +95,7 @@ impl Body<'_> {
     }
 
     fn propagate_op(&self, op: OpId, live: &mut LiveMap) {
-        for r in &self[op].regions {
+        for r in &self[op].regions() {
             self.propagate_region(*r, live);
         }
         if self.has(op, Trait::IsTerminator) {
@@ -133,9 +133,9 @@ impl Body<'_> {
         if !self.is_branch(terminator) {
             return;
         }
-        for i in (0..self[terminator].successors.len()).rev() {
+        for i in (0..self[terminator].successors().len()).rev() {
             let Some((produced, range)) = self.successor_layout(terminator, i) else { continue };
-            let succ = self[terminator].successors[i];
+            let succ = self[terminator].successors()[i];
             let dead: Vec<usize> = (produced..produced + range.len()).filter(|a| !live.args.contains(&self[succ].args[*a])).collect();
             self.erase_successor_args(terminator, i, &dead);
         }
@@ -156,7 +156,7 @@ impl Body<'_> {
                         self.drop_result_uses(op);
                         self.erase(op);
                     } else {
-                        let inner = self[op].regions.clone();
+                        let inner = self[op].regions();
                         erased |= self.delete_dead(&inner, live);
                     }
                 }
@@ -218,7 +218,7 @@ impl Body<'_> {
         let mut out = Vec::new();
         for b in &self[region].blocks {
             if let Some(t) = self.last_op(*b) {
-                out.extend(self[t].successors.iter().enumerate().filter(|(_, s)| **s == block).map(|(i, _)| (t, i)));
+                out.extend(self[t].successors().iter().enumerate().filter(|(_, s)| **s == block).map(|(i, _)| (t, i)));
             }
         }
         out
@@ -273,7 +273,7 @@ impl Body<'_> {
         while let Some(r) = work.pop() {
             for b in self[r].blocks.clone() {
                 changed |= self.drop_redundant_block_args(b);
-                work.extend(self.block_ops(b).iter().flat_map(|o| self[*o].regions.clone()));
+                work.extend(self.block_ops(b).iter().flat_map(|o| self[*o].regions()));
             }
         }
         changed
@@ -281,7 +281,7 @@ impl Body<'_> {
 
     fn alike(&self, l: OpId, r: OpId) -> bool {
         let (a, b) = (&self[l], &self[r]);
-        a.name == b.name && a.attributes == b.attributes && a.properties == b.properties && a.regions.len() == b.regions.len() && a.successors.len() == b.successors.len() && a.operands.len() == b.operands.len() && self.types(&a.results) == self.types(&b.results) && a.operands.iter().zip(&b.operands).all(|(x, y)| x == y || self[*x].ty == self[*y].ty)
+        a.name() == b.name() && a.all_attrs() == b.all_attrs() && a.regions().len() == b.regions().len() && a.successors().len() == b.successors().len() && a.operands().len() == b.operands().len() && self.types(&a.results) == self.types(&b.results) && a.operands().iter().zip(&b.operands()).all(|(x, y)| x == y || self[*x].ty == self[*y].ty)
     }
 
     fn order_in_block(&self, v: ValueId) -> usize {
@@ -309,7 +309,7 @@ impl Body<'_> {
             if !self.alike(*l, *r) {
                 return None;
             }
-            for (k, (x, y)) in self[*l].operands.iter().zip(&self[*r].operands).enumerate() {
+            for (k, (x, y)) in self[*l].operands().iter().zip(&self[*r].operands()).enumerate() {
                 if x == y {
                     continue;
                 }
@@ -349,7 +349,7 @@ impl Body<'_> {
             for (opi, k) in operands {
                 for (c, b) in core::iter::once(leader).chain(blocks.iter().copied()).enumerate() {
                     let op = self.block_ops(b)[*opi];
-                    let v = self[op].operands[*k];
+                    let v = self[op].operands()[*k];
                     new_args[c].push(v);
                     if c == 0 {
                         let ty = self[v].ty.clone();
@@ -367,7 +367,7 @@ impl Body<'_> {
         }
         for b in blocks {
             for (t, s) in self.predecessors(*b) {
-                self[t].successors[s] = leader;
+                self[t].successors()[s] = leader;
             }
             for o in self.block_ops(*b).into_iter().rev() {
                 self.drop_result_uses(o);
@@ -422,7 +422,7 @@ impl Body<'_> {
             }
             let mut clusters: Vec<(BlockId, Vec<BlockId>, BTreeSet<(usize, usize)>)> = Vec::new();
             for b in group {
-                if self.block_ops(b).iter().any(|o| self[*o].regions.iter().any(|r| !self[*r].blocks.is_empty())) || self[b].args.iter().any(|a| self.used_outside(*a, b)) {
+                if self.block_ops(b).iter().any(|o| self[*o].regions().iter().any(|r| !self[*r].blocks.is_empty())) || self[b].args.iter().any(|a| self.used_outside(*a, b)) {
                     continue;
                 }
                 let mut placed = false;
@@ -455,7 +455,7 @@ impl Body<'_> {
             }
             for b in self[r].blocks.clone() {
                 for o in self.block_ops(b) {
-                    for nested in self[o].regions.clone() {
+                    for nested in self[o].regions() {
                         if !work.contains(&nested) {
                             work.push(nested);
                         }
@@ -475,7 +475,7 @@ impl<'r, 'a, L: crate::Listener<'a> + ?Sized> crate::Rewriter<'r, 'a, L> {
             let b = &*self.body;
             let Some(&entry) = b[r].blocks.first() else { continue };
             if b[r].blocks.len() == 1 {
-                work.extend(b.block_ops(entry).iter().flat_map(|o| b[*o].regions.clone()));
+                work.extend(b.block_ops(entry).iter().flat_map(|o| b[*o].regions()));
                 continue;
             }
             let reachable: BTreeSet<BlockId> = b.post_order(entry).into_iter().collect();
@@ -489,7 +489,7 @@ impl<'r, 'a, L: crate::Listener<'a> + ?Sized> crate::Rewriter<'r, 'a, L> {
                     continue;
                 }
                 let b = &*self.body;
-                work.extend(b.block_ops(blk).iter().flat_map(|o| b[*o].regions.clone()));
+                work.extend(b.block_ops(blk).iter().flat_map(|o| b[*o].regions()));
             }
         }
         erased
@@ -530,13 +530,13 @@ impl DomTree {
 }
 
 impl Body<'_> {
-    pub fn successors(&self, b: BlockId) -> &[BlockId] {
-        self.last_op(b).map_or(&[], |t| &self[t].successors)
+    pub fn successors(&self, b: BlockId) -> crate::Ids<BlockId> {
+        self.last_op(b).map_or_else(crate::Ids::new, |t| self[t].successors())
     }
 
     pub fn has_ssa_dominance(&self, region: RegionId) -> bool {
         let op = self[region].parent;
-        !self.has(op, Trait::HasOnlyGraphRegion) && !matches!(&*self[op].name, "test.graph_region" | "test.isolated_graph_region")
+        !self.has(op, Trait::HasOnlyGraphRegion) && !matches!(&*self[op].name(), "test.graph_region" | "test.isolated_graph_region")
     }
 
     pub fn dom_tree(&self, region: RegionId) -> DomTree {
@@ -555,7 +555,7 @@ impl Body<'_> {
         let mut preds: BTreeMap<BlockId, Vec<BlockId>> = BTreeMap::new();
         for b in &order {
             for s in self.successors(*b) {
-                preds.entry(*s).or_default().push(*b);
+                preds.entry(s).or_default().push(*b);
             }
         }
         let rpo = self.reverse_postorder(root, &number);

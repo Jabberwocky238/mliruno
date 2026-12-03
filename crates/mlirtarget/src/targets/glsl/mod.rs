@@ -34,7 +34,7 @@ impl GlslReader {
 impl Emit for SpirvGlsl {
     type Output = String;
 
-    fn emit<X: moremath::Executor + Sync>(&self, body: &Body<'_>, op: OpId, _: &X) -> Result<String, Error> {
-        SpirvGlsl::text(&body.operation(op))
+    fn emit<X: moremath::Executor + Sync>(&self, body: &Body<'_>, op: OpId, x: &X) -> Result<String, Error> {
+        SpirvGlsl::text(&body.operation(op, x))
     }
 }

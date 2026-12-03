@@ -1,10 +1,11 @@
+use mlirformat::interfaces::types::Ofr;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use mlirformat::{AffineExpr, AffineMap, Attribute, Dim, Type};
 
 use crate::rewrite::Build;
-use crate::{MemrefLayout, MemrefOfr as Ofr, OpData, OpId, Rewriter, ValueId};
+use crate::{MemrefLayout, OpData, OpId, Rewriter, ValueId};
 
 pub struct FoldAlias;
 
@@ -52,7 +53,7 @@ impl FoldAlias {
 
     #[rewrite("memref.subview")]
     fn subview_of_subview(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-        let Some(inner) = rw.body.def_named(rw.body[op].operands[0], "memref.subview") else { return false };
+        let Some(inner) = rw.body.def_named(rw.body[op].operands()[0], "memref.subview") else { return false };
         let [offsets, sizes, strides] = rw.body.slice_lists(op);
         let [p_offsets, p_sizes, p_strides] = rw.body.slice_lists(inner);
         let dropped = Self::dropped(rw, inner);
@@ -72,7 +73,7 @@ impl FoldAlias {
             t.push(rw.composed_folded_apply(mul.clone(), &[strides[consumer], p_strides[i]]));
             consumer += 1;
         }
-        let src = rw.body[inner].operands[0];
+        let src = rw.body[inner].operands()[0];
         let ty = rw.body[rw.body[op].results[0]].ty.clone();
         rw.replace_with(op, OpData::sliced("memref.subview", &[src], &[o, s, t]), &[ty]);
         true
@@ -100,10 +101,10 @@ impl FoldAlias {
 
     fn access_vector<'a>(rw: &Rewriter<'_, 'a>, op: OpId) -> Option<Type<'a>> {
         let b = &*rw.body;
-        let v = match (b[op].results.first(), &*b[op].name) {
+        let v = match (b[op].results.first(), &*b[op].name()) {
             (Some(r), _) => *r,
-            (None, "vector.store") => b[op].operands[0],
-            (None, _) => *b[op].operands.last()?,
+            (None, "vector.store") => b[op].operands()[0],
+            (None, _) => *b[op].operands().last()?,
         };
         Some(b[v].ty.clone())
     }
@@ -139,7 +140,7 @@ impl FoldAlias {
     }
 
     fn src_rank(rw: &Rewriter<'_, '_>, alias: OpId) -> usize {
-        rw.body[rw.body[alias].operands[0]].ty.dims().unwrap_or_default().len()
+        rw.body[rw.body[alias].operands()[0]].ty.dims().unwrap_or_default().len()
     }
 
     fn resolve_through(rw: &mut Rewriter<'_, '_>, alias: OpId, kind: Alias, indices: &[ValueId], inbounds: bool) -> Vec<ValueId> {
@@ -156,10 +157,10 @@ impl FoldAlias {
     }
 
     fn access(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-        let Some((at, kind)) = Self::access_kind(&rw.body[op].name) else { return false };
-        let base = rw.body[op].operands[at];
+        let Some((at, kind)) = Self::access_kind(&rw.body[op].name()) else { return false };
+        let base = rw.body[op].operands()[at];
         let Some(alias) = rw.body.def_op(base) else { return false };
-        let Some(how) = Alias::of(&rw.body[alias].name) else { return false };
+        let Some(how) = Alias::of(&rw.body[alias].name()) else { return false };
         let Some(rank) = rw.body[base].ty.dims().map(|d| d.len()) else { return false };
         let Some(accessed) = Self::accessed_rank(rw, op, kind) else { return false };
         let src_rank = Self::src_rank(rw, alias);
@@ -179,20 +180,20 @@ impl FoldAlias {
                 }
             }
         }
-        let indices = rw.body[op].operands[at + 1..at + 1 + rank].to_vec();
+        let indices = rw.body[op].operands()[at + 1..at + 1 + rank].to_vec();
         rw.set_before(op);
         let inbounds = kind != (Access::Vector { rank_zero: true }) && kind != (Access::Vector { rank_zero: false });
         let resolved = Self::resolve_through(rw, alias, how, &indices, inbounds);
-        let src = rw.body[alias].operands[0];
+        let src = rw.body[alias].operands()[0];
         Self::update_access(rw, op, at, rank, kind, src, &resolved);
         true
     }
 
     fn update_access(rw: &mut Rewriter<'_, '_>, op: OpId, at: usize, rank: usize, kind: Access, src: ValueId, indices: &[ValueId]) {
-        let mut operands = rw.body[op].operands[..at].to_vec();
+        let mut operands = rw.body[op].operands()[..at].to_vec();
         operands.push(src);
         operands.extend(indices);
-        operands.extend(&rw.body[op].operands[at + 1 + rank..]);
+        operands.extend(&rw.body[op].operands()[at + 1 + rank..]);
         let vt = match kind {
             Access::Vector { .. } => Self::access_vector(rw, op),
             _ => None,
@@ -222,11 +223,7 @@ impl FoldAlias {
         match rw.body[op].results.first().copied() {
             Some(r) => {
                 let Some(low) = lower(&rw.body[r].ty, vs, n) else { return };
-                let old = rw.body[op].clone();
-                let mut data = OpData::named(old.name.clone()).operands(&operands);
-                data.properties.clone_from(&old.properties);
-                data.attributes.clone_from(&old.attributes);
-                let new = rw.create(data, &[low]);
+                let new = rw.remake(op, &operands, &[low]);
                 let nr = rw.body[new].results[0];
                 let back = rw.make1(OpData::build("vector.shape_cast").operands(&[nr]), vt.clone());
                 rw.replace_op(op, &[back]);
@@ -237,12 +234,12 @@ impl FoldAlias {
 
     fn mem_copy(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         let b = &*rw.body;
-        if !matches!(&*b[op].name, "memref.dma_start" | "nvgpu.device_async_copy") {
+        if !matches!(&*b[op].name(), "memref.dma_start" | "nvgpu.device_async_copy") {
             return false;
         }
-        let ops = b[op].operands.to_vec();
+        let ops = b[op].operands().to_vec();
         let rank = |v: ValueId| b[v].ty.dims().map_or(0, |d| d.len());
-        let (src_at, dst_at) = match &*b[op].name {
+        let (src_at, dst_at) = match &*b[op].name() {
             "memref.dma_start" => (0, 1 + rank(ops[0])),
             _ => {
                 let nd = rank(ops[0]);
@@ -250,7 +247,7 @@ impl FoldAlias {
             }
         };
         let (src, dst) = (ops[src_at], ops[dst_at]);
-        let alias = |v: ValueId| b.def_op(v).and_then(|a| Some((a, Alias::of(&b[a].name)?)));
+        let alias = |v: ValueId| b.def_op(v).and_then(|a| Some((a, Alias::of(&b[a].name())?)));
         let (sa, da) = (alias(src), alias(dst));
         if sa.is_none() && da.is_none() {
             return false;
@@ -258,7 +255,7 @@ impl FoldAlias {
         let (src_idx, dst_idx) = (ops[src_at + 1..src_at + 1 + rank(src)].to_vec(), ops[dst_at + 1..dst_at + 1 + rank(dst)].to_vec());
         rw.set_before(op);
         let fold = |rw: &mut Rewriter<'_, '_>, a: Option<(OpId, Alias)>, base: ValueId, idx: Vec<ValueId>| match a {
-            Some((a, how)) => (rw.body[a].operands[0], Self::resolve_through(rw, a, how, &idx, true)),
+            Some((a, how)) => (rw.body[a].operands()[0], Self::resolve_through(rw, a, how, &idx, true)),
             None => (base, idx),
         };
         let (nsrc, nsrc_idx) = fold(rw, sa, src, src_idx.clone());
@@ -291,16 +288,16 @@ impl FoldAlias {
 
     fn transfer(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         let b = &*rw.body;
-        if !matches!(&*b[op].name, "vector.transfer_read" | "vector.transfer_write") {
+        if !matches!(&*b[op].name(), "vector.transfer_read" | "vector.transfer_write") {
             return false;
         }
-        let read = b[op].name == "vector.transfer_read";
+        let read = b[op].name() == "vector.transfer_read";
         let at = usize::from(!read);
-        let base = b[op].operands[at];
+        let base = b[op].operands()[at];
         let Some(alias) = b.def_op(base) else { return false };
-        let Some(how) = Alias::of(&b[alias].name) else { return false };
-        let Some(perm) = b[op].get("permutation_map").and_then(|a| AffineMap::try_from(a).ok()) else { return false };
-        let vt = if read { b[b[op].results[0]].ty.clone() } else { b[b[op].operands[0]].ty.clone() };
+        let Some(how) = Alias::of(&b[alias].name()) else { return false };
+        let Some(perm) = b[op].get("permutation_map").and_then(|a| AffineMap::try_from(&a).ok()) else { return false };
+        let vt = if read { b[b[op].results[0]].ty.clone() } else { b[b[op].operands()[0]].ty.clone() };
         let vrank = vt.shape().map_or(0, |d| d.len());
         let rank = b[base].ty.dims().map_or(0, |d| d.len());
         let src_rank = Self::src_rank(rw, alias);
@@ -340,14 +337,14 @@ impl FoldAlias {
                 AffineMap { dims: r, syms: 0, results: (r - vrank as u32..r).map(AffineExpr::Dim).collect() }
             }
         };
-        let indices = rw.body[op].operands[at + 1..at + 1 + rank].to_vec();
+        let indices = rw.body[op].operands()[at + 1..at + 1 + rank].to_vec();
         rw.set_before(op);
         let resolved = Self::resolve_through(rw, alias, how, &indices, !masked);
-        let src = rw.body[alias].operands[0];
-        let mut operands = rw.body[op].operands[..at].to_vec();
+        let src = rw.body[alias].operands()[0];
+        let mut operands = rw.body[op].operands()[..at].to_vec();
         operands.push(src);
         operands.extend(&resolved);
-        operands.extend(&rw.body[op].operands[at + 1 + rank..]);
+        operands.extend(&rw.body[op].operands()[at + 1 + rank..]);
         let n = resolved.len();
         rw.modify(op, |b| {
             b.set_operands(op, operands);
@@ -362,7 +359,7 @@ impl FoldAlias {
 
     fn dropped(rw: &Rewriter<'_, '_>, subview: OpId) -> Vec<bool> {
         let b = &*rw.body;
-        let (src, res) = (&b[b[subview].operands[0]].ty, &b[b[subview].results[0]].ty);
+        let (src, res) = (&b[b[subview].operands()[0]].ty, &b[b[subview].results[0]].ty);
         let (rank, reduced) = (src.dims().unwrap_or_default().len(), res.dims().unwrap_or_default().len());
         let sizes: Vec<i64> = b.slice_lists(subview)[1].iter().map(|s| b.ofr_int(*s).unwrap_or(Dim::DYNAMIC)).collect();
         let unused: Vec<bool> = sizes.iter().map(|s| *s == 1).collect();
@@ -429,7 +426,7 @@ impl FoldAlias {
     }
 
     fn resolve_expand(rw: &mut Rewriter<'_, '_>, ex: OpId, indices: &[ValueId], inbounds: bool) -> Vec<ValueId> {
-        let shape = Ofr::mixed(&rw.body.dense_i64(ex, "static_output_shape"), &rw.body[ex].operands[1..]);
+        let shape = ofr_mixed(&rw.body.dense_i64(ex, "static_output_shape"), &rw.body[ex].operands()[1..]);
         let mut sources = Vec::new();
         for g in &rw.body.reassociation(ex) {
             if let [d] = g.as_slice() {
@@ -450,7 +447,7 @@ impl FoldAlias {
     }
 
     fn resolve_collapse(rw: &mut Rewriter<'_, '_>, co: OpId, indices: &[ValueId], inbounds: bool) -> Vec<ValueId> {
-        let src = rw.body[co].operands[0];
+        let src = rw.body[co].operands()[0];
         let groups = rw.body.reassociation(co);
         let meta = rw.extract_metadata(src);
         let dims = rw.body[src].ty.dims().unwrap_or_default();

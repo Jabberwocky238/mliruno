@@ -88,7 +88,7 @@ impl Print for Func<'_> {
         if args.len() < ty.inputs.len() + workgroups {
             return self.print_generic(p);
         }
-        p.op_name(Self::NAME)?;
+        p.op_name(Self::spec().name)?;
         p.write_char(' ')?;
         p.sym_name(name)?;
         p.func_signature(ty, &args[..ty.inputs.len()], self.arg_attrs.as_ref(), self.res_attrs.as_ref())?;
@@ -251,7 +251,7 @@ impl Print for LaunchFunc<'_> {
         if !regular {
             return self.print_generic(p);
         }
-        p.op_name(Self::NAME)?;
+        p.op_name(Self::spec().name)?;
         p.write_char(' ')?;
         if !self.async_token.is_empty() {
             p.write_str("async")?;

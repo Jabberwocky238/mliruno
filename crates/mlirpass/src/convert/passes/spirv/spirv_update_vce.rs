@@ -26,7 +26,7 @@ pub fn spirv_update_vce<'a>(body: &mut Body<'a>, module: OpId) -> Result<(), Err
         Ok(())
     };
     for o in order {
-        let name = String::from(&*body[o].name);
+        let name = String::from(&*body[o].name());
         if let Some(spec) = OpSpec::of(&name) {
             let (lo, _, c, e) = TargetEnv::op_needs(body, o, spec);
             if let Some(v) = lo {
@@ -51,7 +51,7 @@ pub fn spirv_update_vce<'a>(body: &mut Body<'a>, module: OpId) -> Result<(), Err
             pick(&name, &to_needs(case.avail.caps), true, &mut caps)?;
             pick(&name, &to_needs(case.avail.exts), false, &mut exts)?;
         }
-        let mut types: Vec<Type<'_>> = d.operands.iter().chain(&d.results).map(|v| body[*v].ty.clone()).collect();
+        let mut types: Vec<Type<'_>> = d.operands().iter().chain(&d.results).map(|v| body[*v].ty.clone()).collect();
         if name == "spirv.GlobalVariable"
             && let Some(Attribute::Type(t)) = d.get("type")
         {

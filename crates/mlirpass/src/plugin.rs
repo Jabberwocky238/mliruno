@@ -6,7 +6,7 @@
 
 use mlirformat::MlirOpt;
 
-use crate::{Interfaces, OpInterfaces, Passes};
+use crate::{Interfaces, Passes};
 
 /// What a plugin of this crate adds to. `'i` is how long the op interfaces it registers live: as
 /// long as the plugin itself, or `'static`.
@@ -27,7 +27,7 @@ impl<'i> Registry<'_, 'i> {
     }
 
     /// Registers a dialect's op interfaces.
-    pub fn interfaces(&mut self, d: &'i dyn OpInterfaces) -> &mut Self {
+    pub fn interfaces(&mut self, d: &'i dyn crate::Dialect) -> &mut Self {
         self.interfaces.register(d);
         self
     }

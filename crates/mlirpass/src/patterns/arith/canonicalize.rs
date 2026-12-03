@@ -158,7 +158,7 @@ pub struct Folder<'x, 'a> {
 
 impl<'x, 'a> Folder<'x, 'a> {
     fn v(&self, i: usize) -> ValueId {
-        self.b[self.op].operands[i]
+        self.b[self.op].operands()[i]
     }
 
     fn res(&self) -> ValueId {
@@ -193,7 +193,7 @@ impl<'x, 'a> Folder<'x, 'a> {
         self.c.get(i).and_then(Option::as_ref).is_some_and(Attribute::is_poison)
     }
 
-    fn prop(&self, name: &str) -> Option<&Attribute<'a>> {
+    fn prop(&self, name: &str) -> Option<Attribute<'a>> {
         self.b[self.op].get(name)
     }
 
@@ -269,10 +269,10 @@ impl<'x, 'a> Folder<'x, 'a> {
     }
 
     pub fn fold(&mut self) -> Fold<'a> {
-        let name = self.b[self.op].name.clone();
+        let name = alloc::string::String::from(self.b[self.op].name());
         let Some(op) = name.strip_prefix("arith.") else { return Fold::Failed };
         match op {
-            "constant" => Self::attr(self.prop("value").cloned()),
+            "constant" => Self::attr(self.prop("value")),
             "addi" => self.addi(),
             "subi" => self.subi(),
             "muli" => {
@@ -329,7 +329,7 @@ impl<'x, 'a> Folder<'x, 'a> {
             "xori" => self.xori(),
             "negf" => {
                 if let Some(inner) = self.def(0, "arith.negf") {
-                    return Self::value(self.b[inner].operands[0]);
+                    return Self::value(self.b[inner].operands()[0]);
                 }
                 let ty = self.ty();
                 self.unary(ty, |a| Some(Scalar::Float(a.float()?.neg())))
@@ -363,7 +363,7 @@ impl<'x, 'a> Folder<'x, 'a> {
                 if self.float(1).is_some_and(|f| f.to_f64() == 1.0) {
                     return Self::value(self.v(0));
                 }
-                if fastmath_has(self.prop("fastmath"), &["nnan", "nsz"]) && self.float(1).is_some_and(ApFloat::is_zero) {
+                if fastmath_has(self.prop("fastmath").as_ref(), &["nnan", "nsz"]) && self.float(1).is_some_and(ApFloat::is_zero) {
                     return Self::value(self.v(1));
                 }
                 self.rounded_binary(Rounded::Mul)
@@ -388,7 +388,7 @@ impl<'x, 'a> Folder<'x, 'a> {
             "remf" => self.float_binary(|a, b| a.binary(b, |x, y| x % y, |x, y| x % y)),
             "extui" | "extsi" => {
                 if let Some(inner) = self.def(0, &name) {
-                    let src = self.b[inner].operands[0];
+                    let src = self.b[inner].operands()[0];
                     self.b.set_operand(self.op, 0, src);
                     return Self::value(self.res());
                 }
@@ -445,7 +445,7 @@ impl<'x, 'a> Folder<'x, 'a> {
                     });
                 }
                 if let Some(inner) = self.def(0, &name) {
-                    let x = self.b[inner].operands[0];
+                    let x = self.b[inner].operands()[0];
                     let width = |t: &Type<'_>| t.element_type().int_width().map_or(64, |w| w.0);
                     if self.b[x].ty == ty && width(&self.b[self.b[inner].results[0]].ty) >= width(&self.b[x].ty) {
                         return Self::value(x);
@@ -463,7 +463,7 @@ impl<'x, 'a> Folder<'x, 'a> {
                 if r.is_some_and(ApFloat::is_nan) {
                     l = r;
                 }
-                let (Some(l), Some(r), Some(p)) = (l, r, pred_of(self.prop("predicate"))) else { return Fold::Failed };
+                let (Some(l), Some(r), Some(p)) = (l, r, pred_of(self.prop("predicate").as_ref())) else { return Fold::Failed };
                 Self::attr(Some(Attribute::Bool(cmpf(p, l, r))))
             }
             "select" => self.select(),
@@ -496,14 +496,14 @@ impl<'x, 'a> Folder<'x, 'a> {
             return Self::value(self.v(0));
         }
         if let Some(sub) = self.def(0, "arith.subi")
-            && self.v(1) == self.b[sub].operands[1]
+            && self.v(1) == self.b[sub].operands()[1]
         {
-            return Self::value(self.b[sub].operands[0]);
+            return Self::value(self.b[sub].operands()[0]);
         }
         if let Some(sub) = self.def(1, "arith.subi")
-            && self.v(0) == self.b[sub].operands[1]
+            && self.v(0) == self.b[sub].operands()[1]
         {
-            return Self::value(self.b[sub].operands[0]);
+            return Self::value(self.b[sub].operands()[0]);
         }
         self.int_binary(|a, b| Some(a.add(b)))
     }
@@ -520,12 +520,12 @@ impl<'x, 'a> Folder<'x, 'a> {
             return Self::value(self.v(0));
         }
         if let Some(sub) = self.def(1, "arith.subi")
-            && self.b[sub].operands[0] == self.v(0)
+            && self.b[sub].operands()[0] == self.v(0)
         {
-            return Self::value(self.b[sub].operands[1]);
+            return Self::value(self.b[sub].operands()[1]);
         }
         if let Some(add) = self.def(0, "arith.addi") {
-            let (x, y) = (self.b[add].operands[0], self.b[add].operands[1]);
+            let (x, y) = (self.b[add].operands()[0], self.b[add].operands()[1]);
             if self.v(1) == y {
                 return Self::value(x);
             }
@@ -542,8 +542,8 @@ impl<'x, 'a> Folder<'x, 'a> {
         }
         if let Some(mul) = self.def(0, "arith.muli") {
             let need = if signed { 1 } else { 2 };
-            if overflow(self.b[mul].get("overflowFlags")) & need == need {
-                let (x, y) = (self.b[mul].operands[0], self.b[mul].operands[1]);
+            if overflow(self.b[mul].get("overflowFlags").as_ref()) & need == need {
+                let (x, y) = (self.b[mul].operands()[0], self.b[mul].operands()[1]);
                 if x == self.v(1) {
                     return Self::value(y);
                 }
@@ -604,15 +604,15 @@ impl<'x, 'a> Folder<'x, 'a> {
         }
         for (x, other) in [(0, 1), (1, 0)] {
             if let Some(xor) = self.def(other, "arith.xori")
-                && self.b[xor].operands[0] == self.v(x)
-                && self.b.constant_of(self.b[xor].operands[1]).and_then(|a| Const::try_from(&a).ok()).and_then(|c| c.as_int()).is_some_and(ApInt::is_all_ones)
+                && self.b[xor].operands()[0] == self.v(x)
+                && self.b.constant_of(self.b[xor].operands()[1]).and_then(|a| Const::try_from(&a).ok()).and_then(|c| c.as_int()).is_some_and(ApInt::is_all_ones)
             {
                 return Self::attr(Self::zero_attr(&self.ty()));
             }
         }
         for (prev, other) in [(0, 1), (1, 0)] {
             if let Some(p) = self.def(prev, "arith.andi")
-                && self.b[p].operands.contains(&self.v(other))
+                && self.b[p].operands().contains(&self.v(other))
             {
                 return Self::value(self.b[p].results[0]);
             }
@@ -631,10 +631,10 @@ impl<'x, 'a> Folder<'x, 'a> {
         }
         for (x, other) in [(0, 1), (1, 0)] {
             if let Some(xor) = self.def(other, "arith.xori")
-                && self.b[xor].operands[0] == self.v(x)
-                && self.b.constant_of(self.b[xor].operands[1]).and_then(|a| Const::try_from(&a).ok()).and_then(|c| c.as_int()).is_some_and(ApInt::is_all_ones)
+                && self.b[xor].operands()[0] == self.v(x)
+                && self.b.constant_of(self.b[xor].operands()[1]).and_then(|a| Const::try_from(&a).ok()).and_then(|c| c.as_int()).is_some_and(ApInt::is_all_ones)
             {
-                return Self::value(self.b[xor].operands[1]);
+                return Self::value(self.b[xor].operands()[1]);
             }
         }
         self.int_binary(|a, b| Some(a.or(b)))
@@ -649,7 +649,7 @@ impl<'x, 'a> Folder<'x, 'a> {
         }
         for (prev, other) in [(0, 1), (1, 0)] {
             if let Some(p) = self.def(prev, "arith.xori") {
-                let (pl, pr) = (self.b[p].operands[0], self.b[p].operands[1]);
+                let (pl, pr) = (self.b[p].operands()[0], self.b[p].operands()[1]);
                 if pr == self.v(other) {
                     return Self::value(pl);
                 }
@@ -687,7 +687,7 @@ impl<'x, 'a> Folder<'x, 'a> {
         let res_w = self.width_of(self.res());
         for ext in ["arith.extui", "arith.extsi"] {
             if let Some(e) = self.def(0, ext) {
-                let src = self.b[e].operands[0];
+                let src = self.b[e].operands()[0];
                 let src_w = self.width_of(src);
                 if src_w > res_w {
                     self.b.set_operand(self.op, 0, src);
@@ -699,7 +699,7 @@ impl<'x, 'a> Folder<'x, 'a> {
             }
         }
         if let Some(t) = self.def(0, "arith.trunci") {
-            let src = self.b[t].operands[0];
+            let src = self.b[t].operands()[0];
             self.b.set_operand(self.op, 0, src);
             return Self::value(self.res());
         }
@@ -717,8 +717,8 @@ impl<'x, 'a> Folder<'x, 'a> {
 
     fn extf(&mut self) -> Fold<'a> {
         if let Some(t) = self.def(0, "arith.truncf") {
-            let src = self.b[t].operands[0];
-            if self.b[src].ty == self.ty() && fastmath_has(self.b[t].get("fastmath"), &["contract"]) && fastmath_has(self.prop("fastmath"), &["contract"]) {
+            let src = self.b[t].operands()[0];
+            if self.b[src].ty == self.ty() && fastmath_has(self.b[t].get("fastmath").as_ref(), &["contract"]) && fastmath_has(self.prop("fastmath").as_ref(), &["contract"]) {
                 return Self::value(src);
             }
         }
@@ -744,7 +744,7 @@ impl<'x, 'a> Folder<'x, 'a> {
 
     fn truncf(&mut self) -> Fold<'a> {
         if let Some(e) = self.def(0, "arith.extf") {
-            let src = self.b[e].operands[0];
+            let src = self.b[e].operands()[0];
             let (s, mid, res) = (self.float_kind(src), self.float_kind(self.b[e].results[0]), self.float_kind(self.res()));
             if let (Some(s), Some(mid), Some(res)) = (s, mid, res)
                 && representable_by(s, mid)
@@ -790,14 +790,14 @@ impl<'x, 'a> Folder<'x, 'a> {
     }
 
     fn cmpi(&mut self) -> Fold<'a> {
-        let Some(pred) = pred_of(self.prop("predicate")) else { return Fold::Failed };
+        let Some(pred) = pred_of(self.prop("predicate").as_ref()) else { return Fold::Failed };
         let ty = self.ty();
         if self.v(0) == self.v(1) {
             return Self::attr(Self::bool_attr(&ty, matches!(pred, EQ | SLE | SGE | ULE | UGE)));
         }
         if self.zero(1) {
             for ext in ["arith.extsi", "arith.extui"] {
-                let src = self.def(0, ext).map(|e| self.b[e].operands[0]);
+                let src = self.def(0, ext).map(|e| self.b[e].operands()[0]);
                 let width1 = src.is_some_and(|v| match &self.b[v].ty {
                     Type::Integer { width: 1, .. } => true,
                     Type::Shaped(s) if s.kind == mlirformat::ShapedKind::Vector => matches!(*s.elem, Type::Integer { width: 1, .. }),
@@ -807,7 +807,7 @@ impl<'x, 'a> Folder<'x, 'a> {
                     && width1
                     && pred == NE
                 {
-                    return Self::value(self.b[e].operands[0]);
+                    return Self::value(self.b[e].operands()[0]);
                 }
             }
             if self.width_of(self.v(0)) == Some(1) && matches!(self.b[self.v(0)].ty.element_type(), Type::Integer { .. }) && pred == NE {
@@ -860,9 +860,9 @@ impl<'x, 'a> Folder<'x, 'a> {
             return Self::value(cond);
         }
         if let Some(cmp) = self.b.def_named(cond, "arith.cmpi")
-            && let Some(p @ (EQ | NE)) = pred_of(self.b[cmp].get("predicate"))
+            && let Some(p @ (EQ | NE)) = pred_of(self.b[cmp].get("predicate").as_ref())
         {
-            let (cl, cr) = (self.b[cmp].operands[0], self.b[cmp].operands[1]);
+            let (cl, cr) = (self.b[cmp].operands()[0], self.b[cmp].operands()[1]);
             if (cl == t && cr == f) || (cr == t && cl == f) {
                 return Self::value(if p == NE { t } else { f });
             }
@@ -915,7 +915,7 @@ impl<'x, 'a> Folder<'x, 'a> {
     }
 
     fn rounded_binary(&self, kind: Rounded) -> Fold<'a> {
-        let mode = match self.prop("roundingmode") {
+        let mode = match self.prop("roundingmode").as_ref() {
             None => RoundingMode::NearestEven,
             Some(Attribute::Int { lit, .. }) => match lit.parse::<i64>().ok().and_then(|m| RoundingMode::try_from(m).ok()) {
                 Some(m) => m,
@@ -1075,7 +1075,7 @@ fn representable_by(a: FloatKind, b: FloatKind) -> bool {
 
 impl<'a> Rewriter<'_, 'a> {
     fn constant(&mut self, value: Attribute<'a>, ty: Type<'a>) -> ValueId {
-        let c = self.emit(&arith::Constant::new(value, ty));
+        let c = self.emit(arith::Constant::new(value, ty));
         self.body[c].results[0]
     }
 
@@ -1099,7 +1099,7 @@ impl<'a> Body<'a> {
     }
 
     fn operands2(&self, op: OpId) -> (ValueId, ValueId) {
-        (self[op].operands[0], self[op].operands[1])
+        (self[op].operands()[0], self[op].operands()[1])
     }
 
     fn elem_width(&self, v: ValueId) -> i64 {
@@ -1151,7 +1151,7 @@ impl Combine {
             ConstFold::Or => c0.or(c1),
             ConstFold::Xor => c0.xor(c1),
         };
-        let flags = if self.merge_flags { overflow_attr(overflow(b[inner].get("overflowFlags")) & overflow(b[op].get("overflowFlags"))) } else { overflow_attr(0) };
+        let flags = if self.merge_flags { overflow_attr(overflow(b[inner].get("overflowFlags").as_ref()) & overflow(b[op].get("overflowFlags").as_ref())) } else { overflow_attr(0) };
         let first_const = if self.const_on_lhs { c1_v } else { c0_v };
         let mut locs = vec![op];
         locs.extend(rw.body.def_op(first_const));
@@ -1174,7 +1174,7 @@ fn hoist_ext(rw: &mut Rewriter<'_, '_>, op: OpId, root: &str, ext: &str, nneg: N
     let b = &*rw.body;
     let (l, r) = b.operands2(op);
     let (Some(el), Some(er)) = (b.def_named(l, ext), b.def_named(r, ext)) else { return false };
-    let (x, y) = (b[el].operands[0], b[er].operands[0]);
+    let (x, y) = (b[el].operands()[0], b[er].operands()[0]);
     if b[x].ty != b[y].ty {
         return false;
     }
@@ -1189,9 +1189,9 @@ fn hoist_ext(rw: &mut Rewriter<'_, '_>, op: OpId, root: &str, ext: &str, nneg: N
 
 fn collapse(rw: &mut Rewriter<'_, '_>, op: OpId, inner: &str, new: Option<&str>) -> bool {
     let b = &*rw.body;
-    let Some(i) = b.def_named(b[op].operands[0], inner) else { return false };
-    let x = b[i].operands[0];
-    let nneg = b[i].name == "arith.extui" && b[i].get("nonNeg").is_some();
+    let Some(i) = b.def_named(b[op].operands()[0], inner) else { return false };
+    let x = b[i].operands()[0];
+    let nneg = b[i].name() == "arith.extui" && b[i].get("nonNeg").is_some();
     match new {
         Some(n) => {
             rw.fuse_locs(&[op, i]);
@@ -1309,7 +1309,7 @@ impl ArithCanon {
             return false;
         }
         let mut data = OpData::build("arith.negf").operands(&[x]);
-        if let Some(f) = b[op].get("fastmath").cloned() {
+        if let Some(f) = b[op].get("fastmath") {
             data = data.with("fastmath", f);
         }
         rw.replace_new(op, data)
@@ -1406,7 +1406,7 @@ impl ArithCanon {
         }
         let ty = b[y].ty.clone();
         let Some(zero) = Folder::zero_attr(&ty) else { return false };
-        let flags = overflow_attr(overflow(b[sub].get("overflowFlags")) & overflow(b[op].get("overflowFlags")));
+        let flags = overflow_attr(overflow(b[sub].get("overflowFlags").as_ref()) & overflow(b[op].get("overflowFlags").as_ref()));
         rw.fuse_locs(&[op, sub]);
         rw.set_before(op);
         let c = rw.constant(zero, ty);
@@ -1454,7 +1454,7 @@ impl ArithCanon {
         if !b.int_attr(r).is_some_and(|(v, t)| v.is_one() && matches!(t, Type::Integer { width: 1, .. })) {
             return false;
         }
-        let Some(p) = pred_of(b[cmp].get("predicate")) else { return false };
+        let Some(p) = pred_of(b[cmp].get("predicate").as_ref()) else { return false };
         let inverted = match p {
             EQ => NE,
             NE => EQ,
@@ -1485,7 +1485,7 @@ impl ArithCanon {
     #[rewrite("arith.select", benefit = 2)]
     fn select_not_cond(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let (c, t, f) = (b[op].operands[0], b[op].operands[1], b[op].operands[2]);
+        let (c, t, f) = (b[op].operands()[0], b[op].operands()[1], b[op].operands()[2]);
         let Some(xor) = b.def_named(c, "arith.xori") else { return false };
         let (p, ones) = b.operands2(xor);
         if !b.int_attr(ones).is_some_and(|(v, _)| v.is_all_ones()) {
@@ -1500,12 +1500,12 @@ impl ArithCanon {
     #[rewrite("arith.select", benefit = 2)]
     fn redundant_select_false(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let (p, a, s) = (b[op].operands[0], b[op].operands[1], b[op].operands[2]);
+        let (p, a, s) = (b[op].operands()[0], b[op].operands()[1], b[op].operands()[2]);
         let Some(inner) = b.def_named(s, "arith.select") else { return false };
-        if b[inner].operands[0] != p {
+        if b[inner].operands()[0] != p {
             return false;
         }
-        let c = b[inner].operands[2];
+        let c = b[inner].operands()[2];
         rw.fuse_locs(&[op, inner]);
         rw.replace_new(op, OpData::build("arith.select").operands(&[p, a, c]))
     }
@@ -1513,12 +1513,12 @@ impl ArithCanon {
     #[rewrite("arith.select", benefit = 2)]
     fn redundant_select_true(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let (p, s, c) = (b[op].operands[0], b[op].operands[1], b[op].operands[2]);
+        let (p, s, c) = (b[op].operands()[0], b[op].operands()[1], b[op].operands()[2]);
         let Some(inner) = b.def_named(s, "arith.select") else { return false };
-        if b[inner].operands[0] != p {
+        if b[inner].operands()[0] != p {
             return false;
         }
-        let a = b[inner].operands[1];
+        let a = b[inner].operands()[1];
         rw.fuse_locs(&[op, inner]);
         rw.replace_new(op, OpData::build("arith.select").operands(&[p, a, c]))
     }
@@ -1526,7 +1526,7 @@ impl ArithCanon {
     #[rewrite("arith.select")]
     fn select_i1_to_not(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let (p, t, f) = (b[op].operands[0], b[op].operands[1], b[op].operands[2]);
+        let (p, t, f) = (b[op].operands()[0], b[op].operands()[1], b[op].operands()[2]);
         let i1 = |v: ValueId, want: bool| b.int_attr(v).is_some_and(|(x, ty)| matches!(ty, Type::Integer { width: 1, .. }) && x.is_one() == want);
         if !i1(t, false) || !i1(f, true) {
             return false;
@@ -1539,10 +1539,10 @@ impl ArithCanon {
     #[rewrite("arith.select", benefit = 2, name = "SelectCmpIToMinMax")]
     fn select_cmp_i_to_min_max(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let (c, t, f) = (b[op].operands[0], b[op].operands[1], b[op].operands[2]);
+        let (c, t, f) = (b[op].operands()[0], b[op].operands()[1], b[op].operands()[2]);
         let Some(cmp) = b.def_named(c, "arith.cmpi") else { return false };
         let (x, y) = b.operands2(cmp);
-        let Some(p) = pred_of(b[cmp].get("predicate")) else { return false };
+        let Some(p) = pred_of(b[cmp].get("predicate").as_ref()) else { return false };
         let direct = match p {
             SLT | SLE => "arith.minsi",
             SGT | SGE => "arith.maxsi",
@@ -1573,7 +1573,7 @@ impl ArithCanon {
         if !matches!(ty, Type::Integer { width, .. } if width != 1) {
             return false;
         }
-        let (c, t, f) = (b[op].operands[0], b[op].operands[1], b[op].operands[2]);
+        let (c, t, f) = (b[op].operands()[0], b[op].operands()[1], b[op].operands()[2]);
         let is = |v: ValueId, one: bool| b.splat_int(v).is_some_and(|x| if one { x.is_one() } else { x.is_zero() });
         if is(t, true) && is(f, false) {
             return rw.replace_new(op, OpData::build("arith.extui").operands(&[c]));
@@ -1601,7 +1601,7 @@ impl ArithCanon {
     #[rewrite("arith.trunci", benefit = 2, name = "TruncIShrSIToTrunciShrUI")]
     fn trunc_i_shr_si_to_trunci_shr_ui(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(shr) = b.def_named(b[op].operands[0], "arith.shrsi") else { return false };
+        let Some(shr) = b.def_named(b[op].operands()[0], "arith.shrsi") else { return false };
         let (x, c) = b.operands2(shr);
         let Some(attr) = b.constant_of(c) else { return false };
         let Some(amount) = b.splat_int(c) else { return false };
@@ -1609,7 +1609,7 @@ impl ArithCanon {
             return false;
         }
         let exact = b[shr].get("isExact").is_some();
-        let flags = b[op].get("overflowFlags").cloned();
+        let flags = b[op].get("overflowFlags");
         let (xty, cty) = (b[x].ty.clone(), b[c].ty.clone());
         let mut locs = vec![op];
         locs.extend(rw.body.def_op(c));
@@ -1670,8 +1670,8 @@ fn cmpi_of_ext(rw: &mut Rewriter<'_, '_>, op: OpId, ext: &str) -> bool {
     let b = &*rw.body;
     let (l, r) = b.operands2(op);
     let (Some(el), Some(er)) = (b.def_named(l, ext), b.def_named(r, ext)) else { return false };
-    let (a, c) = (b[el].operands[0], b[er].operands[0]);
-    let pred = b[op].get("predicate").cloned();
+    let (a, c) = (b[el].operands()[0], b[er].operands()[0]);
+    let pred = b[op].get("predicate");
     if b[a].ty != b[c].ty || !matches!(pred_of(pred.as_ref()), Some(EQ | NE)) {
         return false;
     }
@@ -1681,8 +1681,8 @@ fn cmpi_of_ext(rw: &mut Rewriter<'_, '_>, op: OpId, ext: &str) -> bool {
 
 fn trunc_of_ext(rw: &mut Rewriter<'_, '_>, op: OpId, ext: &str) -> bool {
     let b = &*rw.body;
-    let Some(e) = b.def_named(b[op].operands[0], ext) else { return false };
-    let x = b[e].operands[0];
+    let Some(e) = b.def_named(b[op].operands()[0], ext) else { return false };
+    let x = b[e].operands()[0];
     let (we, wt, wx) = (b.elem_width(b[e].results[0]), b.elem_width(b[op].results[0]), b.elem_width(x));
     if !(we > wt && wt > 0 && wt > wx && wx > 0) {
         return false;
@@ -1695,11 +1695,11 @@ fn trunc_of_ext(rw: &mut Rewriter<'_, '_>, op: OpId, ext: &str) -> bool {
 
 fn truncf_of_itofp(rw: &mut Rewriter<'_, '_>, op: OpId, itofp: &str) -> bool {
     let b = &*rw.body;
-    let Some(fp) = b.def_named(b[op].operands[0], itofp) else { return false };
+    let Some(fp) = b.def_named(b[op].operands()[0], itofp) else { return false };
     if b[op].get("roundingmode").is_some() {
         return false;
     }
-    let x = b[fp].operands[0];
+    let x = b[fp].operands()[0];
     let nneg = b[fp].get("nonNeg").is_some();
     rw.fuse_locs(&[op, fp]);
     let data = OpData::build(itofp).operands(&[x]);
@@ -1710,11 +1710,11 @@ fn negf_pair(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str) -> bool {
     let b = &*rw.body;
     let (l, r) = b.operands2(op);
     let (Some(nl), Some(nr)) = (b.def_named(l, "arith.negf"), b.def_named(r, "arith.negf")) else { return false };
-    let (x, y) = (b[nl].operands[0], b[nr].operands[0]);
+    let (x, y) = (b[nl].operands()[0], b[nr].operands()[0]);
     if b[x].ty != b[y].ty || b[op].get("roundingmode").is_some() {
         return false;
     }
-    let fmf = b[op].get("fastmath").cloned();
+    let fmf = b[op].get("fastmath");
     let mut d = OpData::build(name).operands(&[x, y]);
     if let Some(f) = fmf {
         d = d.with("fastmath", f);
@@ -1741,9 +1741,9 @@ fn cmpf_int_to_fp_const(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         _ => return false,
     };
     let (unsigned, x) = if let Some(si) = b.def_named(l, "arith.sitofp") {
-        (false, b[si].operands[0])
+        (false, b[si].operands()[0])
     } else if let Some(ui) = b.def_named(l, "arith.uitofp") {
-        (true, b[ui].operands[0])
+        (true, b[ui].operands()[0])
     } else {
         return false;
     };
@@ -1774,9 +1774,9 @@ fn cmpf_int_to_fp_const(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
             }
         }
     }
-    let Some(fpred) = pred_of(b[op].get("predicate")) else { return false };
+    let Some(fpred) = pred_of(b[op].get("predicate").as_ref()) else { return false };
     let constant = |rw: &mut Rewriter<'_, '_>, v: bool| {
-        let t = rw.replace_by(op, &arith::Constant::new(Attribute::Bool(v), Type::I1));
+        let t = rw.replace_by(op, arith::Constant::new(Attribute::Bool(v), Type::I1));
         let _ = t;
         true
     };

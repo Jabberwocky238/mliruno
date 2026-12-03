@@ -1,7 +1,7 @@
-use alloc::string::{String, ToString};
+use alloc::string::ToString;
 
 use super::{DialectRules, Invalid, Verifier};
-use crate::{Attribute, Operation, Piece};
+use crate::Attribute;
 
 keywords! {
     enum Processor {
@@ -12,27 +12,6 @@ keywords! {
         ThreadY = "thread_y",
         ThreadZ = "thread_z",
         Sequential = "sequential",
-    }
-}
-
-keywords! {
-    enum ReductionOperator {
-        None = "none",
-        Add = "add",
-        Mul = "mul",
-        Max = "max",
-        Min = "min",
-        Iand = "iand",
-        Ior = "ior",
-        Xor = "xor",
-        Eqv = "eqv",
-        Neqv = "neqv",
-        Land = "land",
-        Lor = "lor",
-        Maximumf = "maximumf",
-        Minimumf = "minimumf",
-        Maxnumf = "maxnumf",
-        Minnumf = "minnumf",
     }
 }
 
@@ -55,17 +34,4 @@ impl DialectRules for Acc {
         }
     }
 
-    fn op(&self, _v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
-        let (Some(raw), true) = (&op.raw, matches!(&*op.name, "acc.reduction_accumulate" | "acc.reduction_accumulate_array")) else { return Ok(()) };
-        let text: String = raw.iter().map_while(|p| if let Piece::Text(t) = p { Some(&**t) } else { None }).collect();
-        let head = text.split(':').next().unwrap_or("");
-        let Some(name) = head.rsplit_once('<').and_then(|(_, r)| r.split_once('>')).map(|(n, _)| n.trim()) else { return Ok(()) };
-        match ReductionOperator::try_from(name) {
-            Ok(_) => Ok(()),
-            Err(()) => Err(Invalid::DialectOp {
-                op: op.name.to_string(),
-                why: "expected ::mlir::acc::ReductionOperator to be one of: none, add, mul, max, min, iand, ior, xor, eqv, neqv, land, lor, maximumf, minimumf, maxnumf, minnumf".into(),
-            }),
-        }
-    }
 }

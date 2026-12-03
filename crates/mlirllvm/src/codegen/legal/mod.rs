@@ -48,6 +48,58 @@ pub struct Legal {
     /// `double`) start on an even register / an 8-byte stack slot: a padding word goes before one
     /// that would not (o32 every argument, RV32 the variadic ones).
     pub pairs: Pairs,
+    /// An `i8` / `i16` argument marked `signext` / `zeroext` is passed extended to 32 bits (not on
+    /// Apple arm64, whose stack holds it at its own size; the backend extends it in a register).
+    pub promote: bool,
+    /// A `<2 x float>` crosses a call (argument, result) as the one `double` of its bits: x86-64
+    /// SysV passes it in one SSE register.
+    pub pack_v2f32: bool,
+}
+
+/// What the legalizer says of each scalar argument of a call (`legal.args`, the callee's address
+/// not counted) and each parameter of a function (`legal.params`): the argument of the source it
+/// is part of, that argument's size and alignment, and how the ABI passes it. A backend places a
+/// group as its target's ABI places that argument (a composite is not split between registers
+/// and the stack on AAPCS64, a two-word scalar is 8-aligned on the RV32 stack, ...).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ArgAbi {
+    pub group: u32,
+    pub size: u32,
+    pub align: u32,
+    pub flags: u8,
+}
+
+impl ArgAbi {
+    /// A word of a `byval` struct's copy: passed in the stack argument area, never in a register.
+    pub const MEMORY: u8 = 1;
+    /// The hidden pointer to the result's memory (`sret`): `x8` on AArch64; an i386 callee pops it.
+    pub const SRET: u8 = 2;
+    pub const SEXT: u8 = 4;
+    pub const ZEXT: u8 = 8;
+    /// A member of a homogeneous float aggregate (up to four floats of one kind).
+    pub const HFA: u8 = 16;
+    /// Part of an aggregate (an array or a struct).
+    pub const COMPOSITE: u8 = 32;
+
+    pub fn has(self, flag: u8) -> bool {
+        self.flags & flag != 0
+    }
+
+    pub fn encode(self) -> i64 {
+        i64::from(self.flags) | i64::from(self.align.max(1).trailing_zeros()) << 8 | i64::from(self.size.min(0xf_ffff)) << 12 | i64::from(self.group) << 32
+    }
+
+    pub fn decode(v: i64) -> Self {
+        ArgAbi { flags: v as u8, align: 1 << ((v >> 8) & 15), size: ((v >> 12) & 0xf_ffff) as u32, group: (v >> 32) as u32 }
+    }
+
+    /// The `legal.args` / `legal.params` of `op`, if it has them.
+    pub fn of(body: &Body<'_>, op: OpId, attr: &str) -> Option<Vec<ArgAbi>> {
+        match body[op].get(attr)? {
+            Attribute::DenseArray { values, .. } => Some(values.iter().filter_map(|s| s.parse::<i64>().ok()).map(Self::decode).collect()),
+            _ => None,
+        }
+    }
 }
 
 /// See `Legal::pairs`.

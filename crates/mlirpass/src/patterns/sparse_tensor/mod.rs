@@ -14,7 +14,7 @@ impl SparseTensorCanon {
         let b = &*rw.body;
         let Some(Attribute::Int { lit, .. }) = b[op].get("crdUsedLvls") else { return false };
         let Ok(used) = lit.parse::<u64>() else { return false };
-        let Some(&block) = b[op].regions.first().and_then(|r| b[*r].blocks.first()) else { return false };
+        let Some(&block) = b[op].regions().first().and_then(|r| b[*r].blocks.first()) else { return false };
         let args = &b[block].args;
         let Some(iter_args) = args.len().checked_sub(1 + used.count_ones() as usize) else { return false };
         let (mut kept, mut dead) = (0u64, Vec::new());

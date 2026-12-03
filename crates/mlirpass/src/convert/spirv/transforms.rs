@@ -36,7 +36,7 @@ fn insert_index(body: &Body<'_>, op: OpId) -> Option<i64> {
 }
 
 pub(crate) fn insertion_chain(body: &Body<'_>, mut op: OpId) -> Option<Vec<OpId>> {
-    let ty = &body[body[op].operands[1]].ty;
+    let ty = &body[body[op].operands()[1]].ty;
     if matches!(SpirvType::try_from(ty), Ok(SpirvType::CoopMatrix { .. })) {
         return None;
     }
@@ -51,7 +51,7 @@ pub(crate) fn insertion_chain(body: &Body<'_>, mut op: OpId) -> Option<Vec<OpId>
         if index == 0 {
             return Some(chain);
         }
-        op = body.def_op(body[op].operands[1]).filter(|d| body[*d].name == "spirv.CompositeInsert")?;
+        op = body.def_op(body[op].operands()[1]).filter(|d| body[*d].name() == "spirv.CompositeInsert")?;
         index -= 1;
         if insert_index(body, op)? != index {
             return None;

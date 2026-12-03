@@ -1,3 +1,4 @@
+use mlirformat::interfaces::types::Ofr;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -5,7 +6,7 @@ use alloc::vec::Vec;
 
 use mlirformat::{Attribute, Dim, Shaped, ShapedKind, Type};
 
-use crate::{Chip, MemrefLayout, MemrefOfr as Ofr, OpData, OpId, Rewriter, ValueId};
+use crate::{Chip, MemrefLayout, OpData, OpId, Rewriter, ValueId};
 use mlirformat::{AffineExpr, AffineMap};
 
 type Rw<'r, 'a> = Rewriter<'r, 'a>;
@@ -79,7 +80,7 @@ impl VectorToXegpu {
     fn block_io(rw: &Rw<'_, '_>, op: OpId) -> bool {
         let b = &*rw.body;
         let mut at = b.parent_op(op);
-        while let Some(o) = at.filter(|o| b[*o].name != "gpu.module") {
+        while let Some(o) = at.filter(|o| b[*o].name() != "gpu.module") {
             at = b.parent_op(o);
         }
         let Some(Attribute::Array(ts)) = at.and_then(|m| b[m].get("targets")) else { return false };
@@ -285,8 +286,8 @@ impl VectorToXegpu {
             }
         }
         let strides = vec![Ofr::C(1); shape.len()];
-        let dropped = Ofr::dropped(&sizes, &result);
-        let ty = Ofr::subview_type(&s, &offs, &sizes, &strides, &dropped)?;
+        let dropped = ofr_dropped(&sizes, &result);
+        let ty = ofr_subview_type(&s, &offs, &sizes, &strides, &dropped)?;
         let lists = [offs, sizes, strides];
         let o = rw.create(OpData::sliced("memref.subview", &[m], &lists), &[ty]);
         Some((rw.body[o].results[0], offsets[combined..].to_vec()))
@@ -314,14 +315,14 @@ impl VectorToXegpu {
     }
 
     fn nd_op<'a>(name: &str, lead: &[ValueId], offsets: &[Ofr]) -> OpData<'a> {
-        let (statics, dynamics) = Ofr::split(offsets);
+        let (statics, dynamics) = ofr_split(offsets);
         let mut ops = lead.to_vec();
         ops.extend(dynamics);
         OpData::build(name).operands(&ops).with("const_offsets", Attribute::dense_i64(&statics))
     }
 
     fn scattered(rw: &mut Rw<'_, '_>, op: OpId) -> bool {
-        let read = rw.body[op].name == "vector.transfer_read";
+        let read = rw.body[op].name() == "vector.transfer_read";
         let (base, _, value, _) = rw.body.xfer_parts(op);
         let vt = rw.body.xfer_vector_type(op);
         let Some(shape) = vector_shape(&vt) else { return false };
@@ -452,7 +453,7 @@ impl VectorToXegpu {
     fn load_lowering(rw: &mut Rw<'_, '_>, op: OpId) -> bool {
         let vt = rw.body[rw.body[op].results[0]].ty.clone();
         let Some(shape) = vector_shape(&vt) else { return false };
-        let ops = rw.body[op].operands.clone();
+        let ops = rw.body[op].operands();
         if !Self::store_load_ok(&vt, &rw.body[ops[0]].ty) {
             return false;
         }
@@ -467,7 +468,7 @@ impl VectorToXegpu {
 
     #[rewrite("vector.store")]
     fn store_lowering(rw: &mut Rw<'_, '_>, op: OpId) -> bool {
-        let ops = rw.body[op].operands.clone();
+        let ops = rw.body[op].operands();
         let vt = rw.body[ops[0]].ty.clone();
         let Some(shape) = vector_shape(&vt) else { return false };
         if !Self::store_load_ok(&vt, &rw.body[ops[1]].ty) {
@@ -484,7 +485,7 @@ impl VectorToXegpu {
 
     #[rewrite("vector.gather")]
     fn gather_lowering(rw: &mut Rw<'_, '_>, op: OpId) -> bool {
-        let ops = rw.body[op].operands.clone();
+        let ops = rw.body[op].operands();
         let n = ops.len();
         if n < 4 || memref_of(&rw.body[ops[0]].ty).is_none() {
             return false;
@@ -503,7 +504,7 @@ impl VectorToXegpu {
 
     #[rewrite("vector.scatter")]
     fn scatter_lowering(rw: &mut Rw<'_, '_>, op: OpId) -> bool {
-        let ops = rw.body[op].operands.clone();
+        let ops = rw.body[op].operands();
         let n = ops.len();
         if n < 4 || memref_of(&rw.body[ops[0]].ty).is_none() {
             return false;
@@ -525,7 +526,7 @@ impl VectorToXegpu {
         if kind.as_deref().is_some_and(|k| k != "#vector.kind<add>") {
             return false;
         }
-        let ops = b[op].operands.clone();
+        let ops = b[op].operands();
         if ops.len() != 3 || [ops[0], ops[1], ops[2]].iter().any(|v| vector_shape(&b[*v].ty).map(|s| s.len()) != Some(2)) {
             return false;
         }
@@ -545,7 +546,7 @@ impl VectorToXegpu {
 impl VectorToXegpu {
     fn zero_constant(rw: &Rw<'_, '_>, v: ValueId) -> bool {
         let Some(d) = rw.body.def_named(v, "arith.constant") else { return false };
-        let Some(c) = rw.body[d].get("value").and_then(|a| mlirformat::Const::try_from(a).ok()) else { return false };
+        let Some(c) = rw.body[d].get("value").and_then(|a| mlirformat::Const::try_from(&a).ok()) else { return false };
         !c.elements
             && match c.values.first() {
                 Some(mlirformat::Scalar::Int(i)) => i.is_zero(),
@@ -608,7 +609,7 @@ impl PrepareVectorToMma {
         } else {
             return false;
         };
-        let ops = b[op].operands.clone();
+        let ops = b[op].operands();
         let (mut lhs, mut rhs, acc) = (ops[0], ops[1], ops[2]);
         let props: Vec<_> = b[op].all_attrs().into_iter().filter(|a| a.name != "indexing_maps").collect();
         rw.set_before(op);
@@ -640,12 +641,12 @@ impl PrepareVectorToMma {
     #[rewrite("vector.transpose")]
     fn combine_transfer_read_op_transpose(rw: &mut Rw<'_, '_>, op: OpId) -> bool {
         let b = &*rw.body;
-        let mut source = b[op].operands[0];
+        let mut source = b[op].operands()[0];
         let res_ty = b[b[op].results[0]].ty.clone();
         let ext = ["arith.extsi", "arith.extui", "arith.extf"].iter().find_map(|n| b.def_named(source, n));
         let mut read_ty = res_ty.clone();
         if let Some(e) = ext {
-            source = b[e].operands[0];
+            source = b[e].operands()[0];
             let Type::Shaped(s) = &b[source].ty else { return false };
             read_ty = res_ty.with_element((*s.elem).clone());
         }
@@ -661,10 +662,10 @@ impl PrepareVectorToMma {
         let perm = b.dense_i64(op, "permutation");
         let pmap = AffineMap { dims: perm.len() as u32, syms: 0, results: perm.iter().map(|p| AffineExpr::Dim(*p as u32)).collect() };
         let new_map = pmap.compose(&map);
-        let mut data = OpData::named(b[read].name.clone()).operands(&b[read].operands.clone());
-        data.properties.clone_from(&b[read].properties);
+        let mut data = OpData::named(alloc::string::String::from(b[read].name())).operands(&b[read].operands());
+        data.properties.clone_from(&b[read].properties());
         data.set("permutation_map", Attribute::from(&new_map));
-        let ext_name = ext.map(|e| b[e].name.clone());
+        let ext_name = ext.map(|e| alloc::string::String::from(b[e].name()));
         rw.set_before(op);
         let mut r = rw.mk(data, read_ty);
         if let Some(n) = ext_name {
@@ -679,7 +680,7 @@ impl PrepareVectorToMma {
     pub fn promote_allocas(body: &mut crate::Body<'_>, root: OpId) {
         let mut allocas = Vec::new();
         body.walk(root, &mut |o| allocas.push(o));
-        let allocas: Vec<OpId> = allocas.into_iter().filter(|o| body[*o].name == "memref.alloca" && memref_of(&body[body[*o].results[0]].ty).is_some() && !VectorToXegpu::shared_memory(&body[body[*o].results[0]].ty)).collect();
+        let allocas: Vec<OpId> = allocas.into_iter().filter(|o| body[*o].name() == "memref.alloca" && memref_of(&body[body[*o].results[0]].ty).is_some() && !VectorToXegpu::shared_memory(&body[body[*o].results[0]].ty)).collect();
         for a in allocas {
             let r = body[a].results[0];
             Self::to_slm(body, r);

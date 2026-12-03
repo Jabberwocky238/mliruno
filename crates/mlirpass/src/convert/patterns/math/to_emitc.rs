@@ -27,15 +27,15 @@ impl MathToEmitc {
     fn call_opaque(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], callee: &str, cpp11: bool) -> bool {
         let b = &*cr.rw.body;
         let f32_or_f64 = |v: &ValueId| matches!(b[*v].ty, Type::Float(FloatKind::F32 | FloatKind::F64));
-        if !b[op].operands.iter().chain(&b[op].results).all(f32_or_f64) {
+        if !b[op].operands().iter().chain(&b[op].results).all(f32_or_f64) {
             return false;
         }
-        let callee = match (cpp11, &b[b[op].operands[0]].ty) {
+        let callee = match (cpp11, &b[b[op].operands()[0]].ty) {
             (true, _) => format!("std::{callee}"),
             (false, Type::Float(FloatKind::F32)) => format!("{callee}f"),
             _ => callee.into(),
         };
-        let ops = b[op].operands.clone();
+        let ops = b[op].operands();
         let types = b.types(&b[op].results.clone());
         cr.replace_new(op, OpData::build("emitc.call_opaque").operands(&ops).with("callee", Attribute::str(&callee)), &types);
         true

@@ -135,7 +135,7 @@ impl MathToFuncs {
             .with("llvm.linkage", Attribute::dialect("llvm.linkage", "<linkonce_odr>"))
             .with("sym_visibility", Attribute::str("private"));
         let f = b.create(data, &[]);
-        let top = b[b[module].regions[0]].blocks[0];
+        let top = b[b[module].regions()[0]].blocks[0];
         b.insert(f, top, None);
         let region = b.add_region(f);
         let args: Vec<_> = inputs.into_iter().map(|t| (t, None)).collect();
@@ -337,7 +337,7 @@ impl MathToFuncs {
 
     fn call(cr: &mut Cr<'_, '_, '_>, op: OpId, name: &str) -> bool {
         let Some((_, results)) = Self::callee(cr, op, name) else { return false };
-        let ops = cr.rw.body[op].operands.clone();
+        let ops = cr.rw.body[op].operands();
         cr.replace_new(op, OpData::build("func.call").operands(&ops).with("callee", Attribute::SymbolRef(vec![String::from(name).into()])), &results);
         true
     }
@@ -362,10 +362,10 @@ impl MathToFuncs {
             Type::Float(k) => Const::splat(Scalar::Float(ApFloat::from_f64(*k, 0.0).expect("a float")), vt.clone()).into(),
             _ => Const::splat(Scalar::Int(mlirformat::ApInt::new(Self::width(&et), 0)), vt.clone()).into(),
         };
-        let mut result = cr.emit(&arith::Constant::new(zero, vt.clone()));
+        let mut result = cr.emit(arith::Constant::new(zero, vt.clone()));
         let n: i64 = shape.iter().product();
-        let name = cr.rw.body[op].name.clone();
-        let inputs = cr.rw.body[op].operands.clone();
+        let name = alloc::string::String::from(cr.rw.body[op].name());
+        let inputs = cr.rw.body[op].operands();
         for lin in 0..n {
             let mut pos = vec![0i64; shape.len()];
             let mut rest = lin;
@@ -389,7 +389,7 @@ impl MathToFuncs {
 
     #[convert("math.ipowi")]
     fn ipowi_call(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        let t = cr.rw.body[cr.rw.body[op].operands[0]].ty.clone();
+        let t = cr.rw.body[cr.rw.body[op].operands()[0]].ty.clone();
         if !matches!(t, Type::Integer { .. }) {
             return false;
         }
@@ -402,7 +402,7 @@ impl MathToFuncs {
             return false;
         }
         let b = &*cr.rw.body;
-        let (bt, pt) = (b[b[op].operands[0]].ty.clone(), b[b[op].operands[1]].ty.clone());
+        let (bt, pt) = (b[b[op].operands()[0]].ty.clone(), b[b[op].operands()[1]].ty.clone());
         Self::call(cr, op, &format!("__mlir_math_fpowi_{bt}_{pt}"))
     }
 

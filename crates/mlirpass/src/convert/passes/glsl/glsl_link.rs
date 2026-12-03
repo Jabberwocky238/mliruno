@@ -96,13 +96,13 @@ impl Linker {
 pub fn glsl_link<'a>(body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
     let mut shaders = Vec::new();
     body.walk(op, &mut |o| shaders.push(o));
-    shaders.retain(|&o| &*body[o].name == GlslShader::NAME);
+    shaders.retain(|&o| &*body[o].name() == <GlslShader<'_> as Op<'_>>::spec().name);
     let mut staged = shaders.iter().map(|&s| Ok((body.head::<GlslShader>(s)?.stage, s))).collect::<Result<Vec<_>, Error>>()?;
     staged.sort_by_key(|(stage, _)| *stage as u8);
     let mut globals = Vec::new();
     for &(stage, s) in &staged {
         for g in body.ops(body.top_block(s)) {
-            if &*body[g].name == GlslGlobal::NAME {
+            if &*body[g].name() == <GlslGlobal<'_> as Op<'_>>::spec().name {
                 globals.push((stage, g, body.head::<GlslGlobal>(g)?));
             }
         }

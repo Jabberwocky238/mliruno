@@ -27,9 +27,9 @@ pub struct QuantCanon;
 
 impl QuantCanon {
     pub fn fold<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
-        let Some(cast) = Cast::of(&b[op].name) else { return Fold::Failed };
-        let Some(src) = b.def_named(b[op].operands[0], cast.undoes()) else { return Fold::Failed };
-        let input = b[src].operands[0];
+        let Some(cast) = Cast::of(&b[op].name()) else { return Fold::Failed };
+        let Some(src) = b.def_named(b[op].operands()[0], cast.undoes()) else { return Fold::Failed };
+        let input = b[src].operands()[0];
         if b[input].ty != b[b[op].results[0]].ty {
             return Fold::Failed;
         }

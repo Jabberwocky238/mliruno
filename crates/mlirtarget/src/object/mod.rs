@@ -117,7 +117,8 @@ impl Target {
             Arch::Riscv32 => Pairs::Variadic,
             _ => Pairs::None,
         };
-        Legal { ptr_bits, reg_bits, soft_float: self.arch == Arch::Riscv32, va_list, pairs }
+        let apple64 = self.arch == Arch::AArch64 && self.format == Format::MachO;
+        Legal { ptr_bits, reg_bits, soft_float: self.arch == Arch::Riscv32, va_list, pairs, promote: !apple64, pack_v2f32: self.arch == Arch::X86_64 }
     }
 }
 

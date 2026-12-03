@@ -51,12 +51,12 @@ impl crate::Run for SpirvAttachTarget {
         let matcher = Regex(self.module.as_bytes());
         let mut modules = Vec::new();
         body.walk(op, &mut |o| {
-            if body[o].name == "gpu.module" {
+            if body[o].name() == "gpu.module" {
                 modules.push(o);
             }
         });
         for m in modules {
-            let name = body[m].get("sym_name").and_then(crate::spirv_symbol_text).unwrap_or_default();
+            let name = body[m].get("sym_name").as_ref().and_then(crate::spirv_symbol_text).unwrap_or_default();
             if !self.module.is_empty() && !matcher.search(&name) {
                 continue;
             }

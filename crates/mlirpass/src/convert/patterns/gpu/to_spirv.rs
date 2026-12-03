@@ -44,7 +44,7 @@ impl GpuToSpirv {
     #[convert("gpu.block_id", "gpu.grid_dim", "gpu.block_dim", "gpu.thread_id", "gpu.global_id")]
     fn launch_config<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], o: GpuSpirvOptions) -> bool {
         let Some(d) = Self::dim(cr, op) else { return false };
-        let name = cr.rw.body[op].name.clone();
+        let name = alloc::string::String::from(cr.rw.body[op].name());
         if name == "gpu.block_dim"
             && let Some(size) = Self::workgroup_size(cr, op)
         {
@@ -75,7 +75,7 @@ impl GpuToSpirv {
         let b = &cr.rw.body;
         let mut at = b.parent_op(op);
         while let Some(f) = at {
-            if matches!(&*b[f].name, "gpu.func" | "spirv.func" | "func.func") {
+            if matches!(&*b[f].name(), "gpu.func" | "spirv.func" | "func.func") {
                 let Some(Attribute::Extended { ext, .. }) = b[f].get("spirv.entry_point_abi") else { return None };
                 let body = ext.body.as_deref()?;
                 let list = body.split("workgroup_size").nth(1)?.split('[').nth(1)?.split(']').next()?;
@@ -88,7 +88,7 @@ impl GpuToSpirv {
 
     #[convert("gpu.subgroup_id", "gpu.num_subgroups", "gpu.subgroup_size", "gpu.lane_id")]
     fn single_dim<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], o: GpuSpirvOptions) -> bool {
-        let builtin = match &*cr.rw.body[op].name {
+        let builtin = match &*cr.rw.body[op].name() {
             "gpu.subgroup_id" => "SubgroupId",
             "gpu.num_subgroups" => "NumSubgroups",
             "gpu.subgroup_size" => "SubgroupSize",
@@ -119,7 +119,7 @@ impl GpuToSpirv {
     #[convert("gpu.shuffle")]
     fn shuffle<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: GpuSpirvOptions) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
-        let width_v = cr.rw.body[op].operands[2];
+        let width_v = cr.rw.body[op].operands()[2];
         let Some(width) = cr.rw.body.int_constant(width_v).filter(|w| *w == i128::from(o.subgroup_size)) else { return false };
         let Some(mode) = Self::gpu_case(cr, op, "mode") else { return false };
         let (value, offset) = (ops[0], ops[1]);
@@ -153,7 +153,7 @@ impl GpuToSpirv {
     #[convert("gpu.rotate")]
     fn rotate<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: GpuSpirvOptions) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
-        let attr = |n: &str| cr.rw.body[op].get(n).cloned();
+        let attr = |n: &str| cr.rw.body[op].get(n);
         let (Some(offset), Some(width_a)) = (attr("offset"), attr("width")) else { return false };
         let Some(width) = mlirformat::Const::try_from(&width_a).ok().and_then(|c| c.as_int()).map(|i| i.signed()) else { return false };
         if width > i128::from(o.subgroup_size) {
@@ -219,7 +219,7 @@ impl GpuToSpirv {
     #[convert("gpu.subgroup_reduce")]
     fn subgroup_reduce<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: GpuSpirvOptions) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
-        let int = |n: &str| cr.rw.body[op].get(n).and_then(|a| mlirformat::Const::try_from(a).ok()).and_then(|c| c.as_int()).map(|i| i.signed());
+        let int = |n: &str| cr.rw.body[op].get(n).and_then(|a| mlirformat::Const::try_from(&a).ok()).and_then(|c| c.as_int()).map(|i| i.signed());
         if int("cluster_stride").is_some_and(|s| s > 1) || !crate::TargetEnv::is_scalar(&cr.rw.body[ops[0]].ty) {
             return false;
         }
@@ -233,7 +233,7 @@ impl GpuToSpirv {
 
     fn var_name(cr: &Cr<'_, '_, '_>, table: crate::BlockId, prefix: &str) -> alloc::string::String {
         let b = &cr.rw.body;
-        let taken = |n: &str| b.block_ops(table).iter().any(|o| b[*o].get("sym_name").and_then(symbol_text).as_deref() == Some(n));
+        let taken = |n: &str| b.block_ops(table).iter().any(|o| b[*o].get("sym_name").as_ref().and_then(symbol_text).as_deref() == Some(n));
         (0..).map(|i| format!("{prefix}{i}")).find(|n| !taken(n)).expect("a free name")
     }
 
@@ -242,12 +242,12 @@ impl GpuToSpirv {
         let Some(args) = Cr::one_to_one(operands) else { return false };
         let b = &cr.rw.body;
         let mut at = b.parent_op(op);
-        while let Some(o) = at.filter(|o| b[*o].name != "spirv.module") {
+        while let Some(o) = at.filter(|o| b[*o].name() != "spirv.module") {
             at = b.parent_op(o);
         }
         let Some(module) = at else { return false };
         let table = b.top_block(module);
-        let Some(Attribute::Str { lit, .. }) = b[op].get("format").cloned() else { return false };
+        let Some(Attribute::Str { lit, .. }) = b[op].get("format") else { return false };
         let mut bytes = crate::unescape(&lit);
         bytes.push(0);
         let var = Self::var_name(cr, table, "printfMsg");
@@ -366,24 +366,24 @@ impl GpuToSpirv {
             return false;
         };
         let addressing = o.addressing;
-        let Some(name) = cr.rw.body[op].get("sym_name").and_then(symbol_text) else { return false };
+        let Some(name) = cr.rw.body[op].get("sym_name").as_ref().and_then(symbol_text) else { return false };
         let mut data = OpData::build("spirv.module")
             .with("addressing_model", Cr::spirv_enum("addressing_model", addressing))
             .with("memory_model", Cr::spirv_enum("memory_model", memory))
             .with("sym_name", Attribute::str(&format!("__spv__{name}")));
-        let env = cr.rw.body[op].get("spirv.target_env").cloned().or_else(|| match cr.rw.body[op].get("targets") {
+        let env = cr.rw.body[op].get("spirv.target_env").or_else(|| match cr.rw.body[op].get("targets") {
             Some(Attribute::Array(ts)) => ts.iter().find(|t| matches!(t, Attribute::Extended { ext, .. } if ext.name == "spirv.target_env")).cloned(),
             _ => None,
         });
         if let Some(env) = env {
             data.set("spirv.target_env", env);
         }
-        let region = cr.rw.body[op].regions[0];
+        let region = cr.rw.body[op].regions()[0];
         cr.rw.set_before(op);
         let new = cr.rw.create_with(data, &[], |b, m| {
             b.add_region(m);
         });
-        let into = cr.rw.body[new].regions[0];
+        let into = cr.rw.body[new].regions()[0];
         cr.inline_region(region, into, None);
         cr.erase(op);
         true
@@ -421,9 +421,9 @@ impl GpuToSpirv {
         if !cr.rw.body[op].gpu_kernel() {
             return false;
         }
-        let Some(Attribute::Type(Type::Function(fty))) = cr.rw.body[op].get("function_type").cloned() else { return false };
+        let Some(Attribute::Type(Type::Function(fty))) = cr.rw.body[op].get("function_type") else { return false };
         let Some(abi) = Self::arg_abi(cr, op, &fty.inputs, o) else { return false };
-        let Some(entry) = cr.rw.body[op].get("spirv.entry_point_abi").cloned() else { return false };
+        let Some(entry) = cr.rw.body[op].get("spirv.entry_point_abi") else { return false };
         if !fty.results.is_empty() || (!abi.is_empty() && abi.len() != fty.inputs.len()) {
             return false;
         }
@@ -435,7 +435,7 @@ impl GpuToSpirv {
         }
         let new_ty = Type::Function(alloc::boxed::Box::new(FunctionType { inputs: sig.converted_types().to_vec(), results: Vec::new() }));
         let mut data = OpData::build("spirv.func")
-            .with("sym_name", cr.rw.body[op].get("sym_name").cloned().unwrap_or(Attribute::Unit))
+            .with("sym_name", cr.rw.body[op].get("sym_name").unwrap_or(Attribute::Unit))
             .with("function_type", Attribute::Type(new_ty))
             .with("function_control", Cr::spirv_enum("function_control", "None"));
         for a in cr.all_attrs(op) {
@@ -457,12 +457,12 @@ impl GpuToSpirv {
             data.set("arg_attrs", Attribute::Array(dicts));
         }
         data.set("spirv.entry_point_abi", entry);
-        let region = cr.rw.body[op].regions[0];
+        let region = cr.rw.body[op].regions()[0];
         cr.rw.set_before(op);
         let new = cr.rw.create_with(data, &[], |b, f| {
             b.add_region(f);
         });
-        let into = cr.rw.body[new].regions[0];
+        let into = cr.rw.body[new].regions()[0];
         cr.inline_region(region, into, None);
         let Some(current) = cr.current else { return false };
         if cr.convert_region_types(into, current, Some(&sig)).is_none() {

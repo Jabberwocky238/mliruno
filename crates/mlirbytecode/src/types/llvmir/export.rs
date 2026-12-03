@@ -14,7 +14,7 @@ use mlirformat::{Attribute, Error, Operation};
 
 use super::quote_name;
 use mlirformat::Index;
-use mlirformat::index::{BlockId, OpId, ValueId};
+use mlirformat::numbering::{BlockId, OpId, ValueId};
 
 fn err<T>(msg: impl Into<String>) -> Result<T, Error> {
     Err(Error(format!("llvm ir export: {}", msg.into())))

@@ -12,7 +12,7 @@ pub fn convert_parallel_loops_to_gpu<'a>(body: &mut Body<'a>, op: OpId) -> Resul
     Converter::new(&target, &patterns, ConversionConfig::default()).apply(body, &[op], Mode::Partial)?;
     let mut loops = Vec::new();
     body.walk(op, &mut |o| {
-        if body[o].name == "scf.parallel" {
+        if body[o].name() == "scf.parallel" {
             loops.push(o);
         }
     });

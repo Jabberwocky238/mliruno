@@ -48,7 +48,7 @@ pub struct ArithToEmitc;
 #[map("arith.truncf" => "emitc.cast", via = Self::fp_cast)]
 impl ArithToEmitc {
     fn constant(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], to: &str) -> bool {
-        let (Some(ty), Some(v)) = (cr.converted_result(op), cr.rw.body[op].get("value").cloned()) else { return false };
+        let (Some(ty), Some(v)) = (cr.converted_result(op), cr.rw.body[op].get("value")) else { return false };
         if matches!(cr.ty(cr.rw.body[op].results[0]), mlirformat::Type::Shaped(s) if s.kind == mlirformat::ShapedKind::MemRef) {
             return false;
         }
@@ -139,7 +139,7 @@ impl ArithToEmitc {
         let ot = cr.ty(ops[0]);
         let Some(dst) = cr.converted_result(op).filter(|t| EmitcType::supported_int(&ot) && EmitcType::supported_float(t)) else { return false };
         let mut v = ops[0];
-        if cr.rw.body[op].name == "arith.uitofp" {
+        if cr.rw.body[op].name() == "arith.uitofp" {
             let u = Emitc::unsigned(Emitc::width(&ot));
             if u != ot {
                 v = cr.emitc(to, &[v], u);
@@ -155,7 +155,7 @@ impl ArithToEmitc {
             return false;
         }
         let Some(dst) = cr.converted_result(op).filter(|t| EmitcType::supported_int(t) && !Emitc::i1(t)) else { return false };
-        let unsigned = cr.rw.body[op].name == "arith.fptoui";
+        let unsigned = cr.rw.body[op].name() == "arith.fptoui";
         let actual = if unsigned { Emitc::unsigned(Emitc::width(&dst)) } else { dst.clone() };
         let mut v = cr.emitc(to, &ops, actual);
         if unsigned {

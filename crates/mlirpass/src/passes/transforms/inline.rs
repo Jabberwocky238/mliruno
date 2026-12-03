@@ -30,39 +30,9 @@ const EXTERNAL: usize = 0;
 const UNKNOWN: usize = 1;
 
 impl<'a> Body<'a> {
-    pub fn callable_region(&self, op: OpId) -> Option<RegionId> {
-        if !self.has(op, Trait::CallableOpInterface) {
-            return None;
-        }
-        self[op].regions.first().copied().filter(|r| !self[*r].blocks.is_empty())
-    }
-
-    pub fn resolve_call(&self, call: OpId) -> Option<OpId> {
-        if let Some(callee) = self.interfaces(call).and_then(|i| i.indirect_callee(self, call)) {
-            return self.def_op(callee);
-        }
-        let Some(Attribute::SymbolRef(path)) = self[call].get("callee") else { return None };
-        self.lookup_nearest(call, path)
-    }
-
-    fn lookup_nearest(&self, from: OpId, path: &[Str<'_>]) -> Option<OpId> {
-        let mut t = Some(from);
-        while let Some(o) = t {
-            if self.is_symbol_table(o) {
-                return self.lookup_path(o, path)?.last().copied();
-            }
-            t = self.parent_op(o);
-        }
-        None
-    }
-
-    fn is_call(&self, op: OpId) -> bool {
-        self.has(op, Trait::CallOpInterface)
-    }
-
     fn inliner_of(&self, op: OpId) -> Option<&'a dyn DialectInliner> {
         let interfaces: &'a crate::Interfaces<'a> = self.ctx.interfaces;
-        interfaces.of(&self[op].name).and_then(|i| i.inliner())
+        interfaces.of(&self[op].name()).and_then(|i| i.inliner())
     }
 }
 
@@ -108,7 +78,7 @@ impl CallGraph {
                 None => return,
             }
         }
-        for r in &body[op].regions {
+        for r in &body[op].regions() {
             for b in &body[*r].blocks {
                 for o in &body.block_ops(*b) {
                     self.compute(body, *o, parent, resolve);
@@ -230,8 +200,8 @@ impl UseList {
             for op in body.children(table) {
                 if let Some(n) = body.callable_region(op).and_then(|r| cg.by_region.get(&r).copied()) {
                     let symbol = body.has(op, Trait::SymbolOpInterface);
-                    let private = body.visibility(op) == crate::Visibility::Private;
-                    if symbol && (visible || private) && body.visibility(op) != crate::Visibility::Public {
+                    let private = body.visibility(op) == mlirformat::interfaces::types::Visibility::Private;
+                    if symbol && (visible || private) && body.visibility(op) != mlirformat::interfaces::types::Visibility::Public {
                         ul.discardable.entry(n).or_insert(0);
                     }
                     continue;
@@ -251,7 +221,7 @@ impl UseList {
     fn symbol_tables(body: &Body<'_>, op: OpId, mut visible: bool, out: &mut Vec<(OpId, bool)>) {
         let table = body.is_symbol_table(op);
         if table {
-            visible |= !body.has(op, Trait::SymbolOpInterface) || body.visibility(op) == crate::Visibility::Private;
+            visible |= !body.has(op, Trait::SymbolOpInterface) || body.visibility(op) == mlirformat::interfaces::types::Visibility::Private;
         } else {
             visible = true;
         }
@@ -361,7 +331,7 @@ impl Inliner {
                     }
                     continue;
                 }
-                for r in &body[op].regions {
+                for r in &body[op].regions() {
                     let node = cg.by_region.get(r).copied();
                     if nested || node.is_none() {
                         let n = node.unwrap_or(source);
@@ -389,7 +359,7 @@ impl Inliner {
         }
         let callee = body[region].parent;
         let caller = body.parent_op(c.call).expect("a placed call");
-        if body[region].blocks.len() > 1 && body[callee].name != body[caller].name && body.might_have(caller, Trait::SingleBlock) {
+        if body[region].blocks.len() > 1 && body[callee].name() != body[caller].name() && body.might_have(caller, Trait::SingleBlock) {
             return false;
         }
         self.profitable(body, cg, c)
@@ -512,7 +482,7 @@ fn callable_results<'a>(body: &Body<'a>, callable: OpId) -> Option<Vec<Type<'a>>
     use mlirformat::llvm_types::LlvmType;
     match body[callable].get("function_type") {
         Some(Attribute::Type(Type::Function(f))) => Some(f.results.clone()),
-        Some(Attribute::Type(t)) => match LlvmType::try_from(t).ok()? {
+        Some(Attribute::Type(t)) => match LlvmType::try_from(&t).ok()? {
             LlvmType::Func { ret, .. } => Some(if matches!(LlvmType::try_from(&*ret), Ok(LlvmType::Void)) { Vec::new() } else { alloc::vec![*ret] }),
             _ => None,
         },
@@ -525,11 +495,11 @@ fn callable_results<'a>(body: &Body<'a>, callable: OpId) -> Option<Vec<Type<'a>>
 
 fn legal_ops(body: &Body<'_>, src: RegionId) -> bool {
     body[src].blocks.iter().flat_map(|b| body.ops(*b)).all(|op| {
-        if body[op].name == "builtin.unrealized_conversion_cast" {
+        if body[op].name() == "builtin.unrealized_conversion_cast" {
             return true;
         }
         let Some(i) = body.inliner_of(op) else { return false };
-        i.legal_op(body, op) && (!i.analyze_recursively(body, op) || body[op].regions.iter().all(|r| legal_ops(body, *r)))
+        i.legal_op(body, op) && (!i.analyze_recursively(body, op) || body[op].regions().iter().all(|r| legal_ops(body, *r)))
     })
 }
 
@@ -540,18 +510,18 @@ fn inline_call<'a>(body: &mut Body<'a>, cg: &CallGraph, c: Call, clone: bool, ca
     let entry = body[src].blocks[0];
     let Some(result_types) = callable_results(body, callable) else { return false };
     let range = body.call_arg_range(call);
-    let operands = body[call].operands[range].to_vec();
+    let operands = body[call].operands()[range].to_vec();
     let results = body[call].results.clone();
     if operands.len() != body[entry].args.len() || results.len() != result_types.len() {
         return false;
     }
     let block = body[call].parent.expect("a placed call");
     let call_iface = body.inliner_of(call);
-    let loc = body[call].loc.clone();
+    let loc = body[call].loc();
     let mut casts: Vec<OpId> = Vec::new();
     let cleanup = |body: &mut Body<'a>, casts: &[OpId]| {
         for &c in casts {
-            let (r, o) = (body[c].results[0], body[c].operands[0]);
+            let (r, o) = (body[c].results[0], body[c].operands()[0]);
             body.replace_all_uses(r, o);
             body.erase(c);
         }
@@ -642,9 +612,9 @@ fn inline_call<'a>(body: &mut Body<'a>, cg: &CallGraph, c: Call, clone: bool, ca
                 body.walk(*o, &mut |x| ops.push(x));
             }
             for o in ops {
-                let nl = remap(body[o].loc.as_deref());
-                body[o].loc = Some(nl.into());
-                for r in body[o].regions.clone() {
+                let nl = remap(body[o].loc().as_deref());
+                body[o].set_loc(Some(nl.into()));
+                for r in body[o].regions() {
                     for blk in body[r].blocks.clone() {
                         for a in body[blk].args.clone() {
                             let al = remap(body[a].loc.as_deref());
@@ -663,8 +633,8 @@ fn inline_call<'a>(body: &mut Body<'a>, cg: &CallGraph, c: Call, clone: bool, ca
             }
         }
         for o in ops {
-            for k in 0..body[o].operands.len() {
-                let v = body[o].operands[k];
+            for k in 0..body[o].operands().len() {
+                let v = body[o].operands()[k];
                 if map.values.contains_key(&v) {
                     body.set_operand(o, k, map.get(v));
                 }
@@ -707,7 +677,7 @@ fn inline_call<'a>(body: &mut Body<'a>, cg: &CallGraph, c: Call, clone: bool, ca
     };
     if new_blocks.len() == 1 {
         let term = body.last_op(first).expect("a terminator");
-        let ops = body[term].operands.clone();
+        let ops = body[term].operands();
         handle_results(body, &ops, InsertPoint { block: first, before: Some(term) });
         if let Some(i) = body.inliner_of(term) {
             i.replace_with_terminator(body, term, &results);
@@ -718,7 +688,7 @@ fn inline_call<'a>(body: &mut Body<'a>, cg: &CallGraph, c: Call, clone: bool, ca
     } else {
         for (r, ty) in results.iter().zip(&result_types) {
             let a = body.add_arg(post, ty.clone());
-            body[a].loc = body[call].loc.clone();
+            body[a].loc = body[call].loc();
             body.replace_all_uses(*r, a);
         }
         let args = body[post].args.clone();
@@ -751,7 +721,7 @@ pub struct Inline {
 impl crate::Run for Inline {
     fn run<'a>(&self, body: &mut Body<'a>, op: OpId, exec: &crate::Exec<'_>) -> Result<(), Error> {
         if !body.is_symbol_table(op) {
-            return Err(Error(format!("'{}' op  was scheduled to run under the inliner, but does not define a symbol table", body[op].name)));
+            return Err(Error(format!("'{}' op  was scheduled to run under the inliner, but does not define a symbol table", body[op].name())));
         }
         let reg = crate::Passes::upstream();
         let op_pipelines = self.op_pipelines.iter().map(|p| PassManager::parse(&reg, p)).collect::<Result<Vec<_>, _>>()?;
@@ -778,7 +748,7 @@ impl crate::Run for Inline {
                     }
                 }
                 for &(_, callable) in &visited {
-                    let name = String::from(&*body[callable].name);
+                    let name = String::from(&*body[callable].name());
                     if let Some(pm) = op_pipelines.iter().find(|p| p.anchor.as_deref() == Some(&*name)) {
                         pm.run_exec(body, callable, exec)?;
                     } else if !default_text.is_empty() {

@@ -7,7 +7,7 @@ use mlirformat::{Attribute, Dim, FloatKind, Signedness, Type};
 
 use crate::patterns::Named;
 use crate::TosaToTensor;
-use crate::MemrefOfr as Ofr;
+use mlirformat::interfaces::types::Ofr;
 use crate::{Body, ConversionRewriter, OpData, OpId, ValueId};
 use mlirformat::{AffineExpr, AffineMap, ApFloat, Const, Scalar};
 
@@ -69,7 +69,7 @@ impl TosaToLinalg {
     }
 
     fn zp(cr: &Cr<'_, '_, '_>, op: OpId, i: usize) -> Option<i64> {
-        cr.rw.body.zp_value(*cr.rw.body[op].operands.get(i)?)
+        cr.rw.body.zp_value(*cr.rw.body[op].operands().get(i)?)
     }
 
     fn nan_ignore(cr: &Cr<'_, '_, '_>, op: OpId) -> bool {
@@ -99,20 +99,20 @@ impl TosaToLinalg {
     }
 
     fn attr_f64(cr: &Cr<'_, '_, '_>, op: OpId, name: &str) -> Option<ApFloat> {
-        match Const::try_from(cr.rw.body[op].get(name)?).ok()?.values[0] {
+        match Const::try_from(&cr.rw.body[op].get(name)?).ok()?.values[0] {
             Scalar::Float(f) => Some(f),
             _ => None,
         }
     }
 
     fn attr_int(cr: &Cr<'_, '_, '_>, op: OpId, name: &str) -> Option<i128> {
-        Const::try_from(cr.rw.body[op].get(name)?).ok()?.as_int().map(|i| i.signed())
+        Const::try_from(&cr.rw.body[op].get(name)?).ok()?.as_int().map(|i| i.signed())
     }
 
     fn elementwise_body<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, args: &[ValueId], rt: &Type<'a>) -> Option<ValueId> {
         let b = &*cr.rw.body;
-        let name = b[op].name.clone();
-        let et = elem(&b[b[op].operands[0]].ty);
+        let name = alloc::string::String::from(b[op].name());
+        let et = elem(&b[b[op].operands()[0]].ty);
         let is_f = matches!(et, Type::Float(_));
         let is_i = matches!(et, Type::Integer { .. });
         let signless = matches!(et, Type::Integer { signedness: Signedness::Signless, .. });
@@ -151,7 +151,7 @@ impl TosaToLinalg {
                 cr.op1("arith.divf", &[one, args[0]], rt)
             }
             ("tosa.mul", ..) => {
-                let shift_v = b[op].operands[2];
+                let shift_v = b[op].operands()[2];
                 let sc = b.constant_of(shift_v).and_then(|a| Const::try_from(&a).ok());
                 let constant = sc.is_some();
                 let shift = sc.and_then(|c| c.at(0).int()).map_or(0, |i| i.signed() as i64);
@@ -270,7 +270,7 @@ impl TosaToLinalg {
             ("tosa.equal", true, _) => cmpf(cr, 1, args[0], args[1]),
             ("tosa.equal", ..) if signless => cmpi(cr, 0, args[0], args[1]),
             ("tosa.select", ..) => {
-                let e1 = elem(&b[b[op].operands[1]].ty);
+                let e1 = elem(&b[b[op].operands()[1]].ty);
                 if !matches!(e1, Type::Float(_) | Type::Integer { .. }) {
                     return None;
                 }
@@ -468,7 +468,7 @@ impl TosaToLinalg {
             }
         });
         let (then, other) = (cr.rw.body.top_block(op), {
-            let r = cr.rw.body[op].regions[1];
+            let r = cr.rw.body[op].regions()[1];
             cr.rw.body[r].blocks[0]
         });
         let saved = cr.rw.ip;
@@ -500,14 +500,14 @@ impl TosaToLinalg {
     fn pointwise(cr: &mut Cr<'_, '_, '_>, op: OpId, o: &[Vec<ValueId>]) -> bool {
         let b = &*cr.rw.body;
         let ranked = |v: &ValueId| b[*v].ty.shape().is_some();
-        if !b[op].operands.iter().all(ranked) || !b[op].results.iter().all(ranked) {
+        if !b[op].operands().iter().all(ranked) || !b[op].results.iter().all(ranked) {
             return false;
         }
         let operands: Vec<ValueId> = o.iter().map(|v| v[0]).collect();
-        let name = b[op].name.clone();
+        let name = alloc::string::String::from(b[op].name());
         let take = match &*name {
             "tosa.mul" => {
-                if b.constant_of(b[op].operands[2]).is_some() { 2 } else { 3 }
+                if b.constant_of(b[op].operands()[2]).is_some() { 2 } else { 3 }
             }
             "tosa.negate" if Self::zp(cr, op, 1).is_some() || Self::zp(cr, op, 2).is_some() => 1,
             _ => operands.len(),
@@ -544,7 +544,7 @@ impl TosaToLinalg {
             })
             .collect();
         maps.push(AffineMap::identity(rank as u32));
-        let n = cr.rw.body[op].operands.len();
+        let n = cr.rw.body[op].operands().len();
         let mut failed = false;
         let g = cr.generic(core::slice::from_ref(&out_ty), &bops, &[out], &maps, &vec![true; rank], &mut |cr, a| {
             let args = &a[..n.min(a.len())];
@@ -604,8 +604,8 @@ impl TosaToLinalg {
     #[convert("tosa.reduce_all", "tosa.reduce_any", "tosa.reduce_min", "tosa.reduce_max", "tosa.reduce_sum", "tosa.reduce_product", untyped)]
     fn reduce(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
         let b = &*cr.rw.body;
-        let name = b[op].name.clone();
-        let input = b[op].operands[0];
+        let name = alloc::string::String::from(b[op].name());
+        let input = b[op].operands()[0];
         let (it, rt) = (Self::ty(cr, input), Self::ty(cr, cr.rw.body[op].results[0]));
         if it.shape().is_none() || rt.shape().is_none() {
             return false;
@@ -720,7 +720,7 @@ impl TosaToLinalg {
 
     #[convert("tosa.reverse", untyped)]
     fn reverse(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        let input = cr.rw.body[op].operands[0];
+        let input = cr.rw.body[op].operands()[0];
         let rt = Self::ty(cr, cr.rw.body[op].results[0]);
         let it = Self::ty(cr, input);
         let axis = Self::axis(cr, op);
@@ -754,7 +754,7 @@ impl TosaToLinalg {
 
     #[convert("tosa.tile", untyped)]
     fn tile(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        let (input, mv) = (cr.rw.body[op].operands[0], cr.rw.body[op].operands[1]);
+        let (input, mv) = (cr.rw.body[op].operands()[0], cr.rw.body[op].operands()[1]);
         let Some(multiples) = TosaToTensor::const_shape(cr, mv) else { return false };
         let it = Self::ty(cr, input);
         let rt = Self::ty(cr, cr.rw.body[op].results[0]);
@@ -781,7 +781,7 @@ impl TosaToLinalg {
 
     #[convert("tosa.argmax", untyped)]
     fn argmax(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        let input = cr.rw.body[op].operands[0];
+        let input = cr.rw.body[op].operands()[0];
         let it = Self::ty(cr, input);
         let rt = Self::ty(cr, cr.rw.body[op].results[0]);
         let (ie, oe) = (elem(&it), elem(&rt));
@@ -834,7 +834,7 @@ impl TosaToLinalg {
     fn gather(cr: &mut Cr<'_, '_, '_>, op: OpId, o: &[Vec<ValueId>]) -> bool {
         let (values, indices) = (o[0][0], o[1][0]);
         let rt = Self::ty(cr, cr.rw.body[op].results[0]);
-        if Self::ty(cr, cr.rw.body[op].operands[0]).shape().is_none() || rt.shape().is_none() {
+        if Self::ty(cr, cr.rw.body[op].operands()[0]).shape().is_none() || rt.shape().is_none() {
             return false;
         }
         let mut dyn_dims = Vec::new();
@@ -859,7 +859,7 @@ impl TosaToLinalg {
 
     #[convert("tosa.table", untyped)]
     fn table(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        let (input, table) = (cr.rw.body[op].operands[0], cr.rw.body[op].operands[1]);
+        let (input, table) = (cr.rw.body[op].operands()[0], cr.rw.body[op].operands()[1]);
         let it = Self::ty(cr, input);
         let rt = Self::ty(cr, cr.rw.body[op].results[0]);
         let (ie, te, re) = (elem(&it), elem(&Self::ty(cr, table)), elem(&rt));
@@ -918,7 +918,7 @@ impl TosaToLinalg {
         if mode.contains("INEXACT_ROUND") || (mode.contains("DOUBLE_ROUND") && !scale32) {
             return false;
         }
-        let ops = b[op].operands.clone();
+        let ops = b[op].operands();
         let input = ops[0];
         let it = b[input].ty.clone();
         let ot = b[b[op].results[0]].ty.clone();
@@ -1083,12 +1083,12 @@ impl TosaToLinalg {
     fn fft(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
         let b = &*cr.rw.body;
         let ranked = |v: &ValueId| b[*v].ty.shape().is_some();
-        if !b[op].operands.iter().all(ranked) || !b[op].results.iter().all(ranked) {
+        if !b[op].operands().iter().all(ranked) || !b[op].results.iter().all(ranked) {
             return false;
         }
-        let real = b[op].name == "tosa.rfft2d";
+        let real = b[op].name() == "tosa.rfft2d";
         let inverse = b[op].has_flag("inverse");
-        let inputs = b[op].operands.clone();
+        let inputs = b[op].operands();
         let results: Vec<Type> = b[op].results.iter().map(|r| b[*r].ty.clone()).collect();
         let input = inputs[0];
         let et = elem(&Self::ty(cr, input));
@@ -1175,7 +1175,7 @@ impl TosaToLinalg {
 
     #[convert("tosa.resize", benefit = 200, untyped)]
     fn resize_unary(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        let input = cr.rw.body[op].operands[0];
+        let input = cr.rw.body[op].operands()[0];
         let (it, rt) = (Self::ty(cr, input), Self::ty(cr, cr.rw.body[op].results[0]));
         let (id, rd) = (it.dims().unwrap_or_default(), rt.dims().unwrap_or_default());
         if id[1] != 1 || id[2] != 1 || rd[1] != 1 || rd[2] != 1 {
@@ -1186,7 +1186,7 @@ impl TosaToLinalg {
             cr.replace_values(op, &[input]);
             return true;
         }
-        let Some(scale) = TosaToTensor::const_shape(cr, cr.rw.body[op].operands[1]) else { return false };
+        let Some(scale) = TosaToTensor::const_shape(cr, cr.rw.body[op].operands()[1]) else { return false };
         let reassoc = [vec![0], vec![1, 2, 3]];
         let (ie, re) = (elem(&it), elem(&rt));
         let ct = Type::tensor(&[id[0], id[3]], ie.clone());
@@ -1216,7 +1216,7 @@ impl TosaToLinalg {
 
     #[convert("tosa.resize", benefit = 300, untyped)]
     fn resize_broadcast(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        let input = cr.rw.body[op].operands[0];
+        let input = cr.rw.body[op].operands()[0];
         let (it, rt) = (Self::ty(cr, input), Self::ty(cr, cr.rw.body[op].results[0]));
         if it.shape().is_none() || rt.shape().is_none() {
             return false;
@@ -1228,9 +1228,9 @@ impl TosaToLinalg {
         }
         let re = elem(&rt);
         let rshape = [batch, if ih == 1 { 1 } else { oh }, if iw == 1 { 1 } else { ow }, channels];
-        let o = &cr.rw.body[op];
-        let data = OpData { results: crate::Ids::new(), successors: crate::Ids::new(), regions: crate::Ids::new(), parent: None, ..o.clone() };
-        let resize = cr.build(data, Type::tensor(&rshape, re.clone()));
+        let ins = cr.rw.body[op].operands();
+        let made = cr.rw.remake(op, &ins, &[Type::tensor(&rshape, re.clone())]);
+        let resize = cr.rw.body[made].results[0];
         let mut reassoc = vec![vec![0], vec![1]];
         if ih != 1 {
             reassoc.push(Vec::new());
@@ -1264,7 +1264,7 @@ impl TosaToLinalg {
 
     #[convert("tosa.resize", benefit = 100, untyped)]
     fn resize<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        let ops = cr.rw.body[op].operands.clone();
+        let ops = cr.rw.body[op].operands();
         let input = ops[0];
         let (it, rt) = (Self::ty(cr, input), Self::ty(cr, cr.rw.body[op].results[0]));
         let re = elem(&rt);
@@ -1390,7 +1390,7 @@ impl TosaToLinalg {
 
     #[convert("tosa.identity", untyped)]
     fn identity(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        let ops = cr.rw.body[op].operands.clone();
+        let ops = cr.rw.body[op].operands();
         cr.replace_values(op, &ops);
         true
     }

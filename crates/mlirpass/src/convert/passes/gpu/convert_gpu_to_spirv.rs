@@ -23,7 +23,7 @@ impl ConvertGpuToSpirv {
 
 impl crate::Run for ConvertGpuToSpirv {
     fn run<'a>(&self, body: &mut crate::Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), mlirformat::Error> {
-        let modules: Vec<OpId> = body.ops_in(op).into_iter().filter(|o| body[*o].name == "gpu.module").collect();
+        let modules: Vec<OpId> = body.ops_in(op).into_iter().filter(|o| body[*o].name() == "gpu.module").collect();
         let mut clones = Vec::new();
         for gm in &modules {
             let kernel = Self::target_env(body, *gm).allows_cap("Kernel");
@@ -40,7 +40,7 @@ impl crate::Run for ConvertGpuToSpirv {
             let env = Self::target_env(body, gm);
             let api = if env.allows_cap("Kernel") { crate::ClientApi::OpenCl } else { crate::ClientApi::Vulkan };
             if let Some(bad) = api.map_memory_spaces(body, gm).first() {
-                return Err(mlirformat::Error(format!("'{}' op failed to legalize memory space", body[*bad].name)));
+                return Err(mlirformat::Error(format!("'{}' op failed to legalize memory space", body[*bad].name())));
             }
             let opts = crate::SpirvOptions { index64: self.index64, ..crate::SpirvOptions::default() };
             let types = crate::SpirvTypes { env: &env, opts };
@@ -64,17 +64,17 @@ impl crate::Run for ConvertGpuToSpirv {
             if !Self::target_env(body, gm).allows_cap("Kernel") {
                 continue;
             }
-            let funcs: Vec<OpId> = body.ops_in(gm).into_iter().filter(|o| body[*o].name == "gpu.func").collect();
+            let funcs: Vec<OpId> = body.ops_in(gm).into_iter().filter(|o| body[*o].name() == "gpu.func").collect();
             for f in funcs {
                 let mut data = OpData::build("func.func");
                 for a in ["sym_name", "function_type"] {
-                    data.set(a, body[f].get(a).cloned().unwrap_or(Attribute::Unit));
+                    data.set(a, body[f].get(a).unwrap_or(Attribute::Unit));
                 }
                 data.set("gpu.kernel", Attribute::Unit);
-                let Some(Attribute::Type(Type::Function(fty))) = body[f].get("function_type").cloned() else { continue };
+                let Some(Attribute::Type(Type::Function(fty))) = body[f].get("function_type") else { continue };
                 let new = body.create(data, &[]);
                 let r = body.add_region(new);
-                let args: Vec<_> = fty.inputs.iter().map(|t| (t.clone(), body[f].loc.clone())).collect();
+                let args: Vec<_> = fty.inputs.iter().map(|t| (t.clone(), body[f].loc())).collect();
                 let blk = body.add_block(r, &args);
                 let ret = body.create(OpData::build("func.return"), &[]);
                 body.insert(ret, blk, None);

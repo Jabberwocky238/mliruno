@@ -175,6 +175,8 @@ struct Lower<'b, 'a> {
     stack_in: i32,
     /// The register save area of a variadic function: `rdi`..`r9`, then `xmm0`..`xmm7`.
     save_area: i32,
+    /// What the legalizer says of the parameters (`legal.params`).
+    params: Vec<crate::codegen::ArgAbi>,
 }
 
 /// Where an argument goes: a register, or the stack (bytes past the outgoing area's start).
@@ -290,7 +292,7 @@ impl<'b, 'a> Lower<'b, 'a> {
             save_area = next;
         }
         let frame = (-next + 15) & !15;
-        Ok(Lower { body, asm: Asm::default(), slots, saved, frame, blocks: BTreeMap::new(), fixups: Vec::new(), relocs: Vec::new(), model: CodeModel::Large, stencil, allocas, selected, variadic, stack_in: 0, save_area })
+        Ok(Lower { body, asm: Asm::default(), slots, saved, frame, blocks: BTreeMap::new(), fixups: Vec::new(), relocs: Vec::new(), model: CodeModel::Large, stencil, allocas, selected, variadic, stack_in: 0, save_area, params: crate::codegen::ArgAbi::of(body, f, "legal.params").unwrap_or_default() })
     }
 
     fn allocate(intervals: &[Interval], stencil: bool) -> (BTreeMap<ValueId, Loc>, Vec<Reg>) {
@@ -506,7 +508,8 @@ impl<'b, 'a> Lower<'b, 'a> {
             }
         }
         let args: Vec<ValueId> = body[blocks[0]].args.iter().copied().collect();
-        let (places, stack) = self.places(&args)?;
+        let params = self.params.clone();
+        let (places, stack) = self.places(&args, &params)?;
         self.stack_in = stack;
         for (&arg, place) in args.iter().zip(places) {
             match place {
@@ -1281,13 +1284,16 @@ impl<'b, 'a> Lower<'b, 'a> {
 impl Lower<'_, '_> {
     /// SysV's places: integers in `rdi`..`r9`, floats in `xmm0`..`xmm7`, the rest in 8-byte stack
     /// slots (a variadic argument the same); and the stack bytes they take.
-    fn places(&self, args: &[ValueId]) -> Result<(Vec<Place>, i32), Error> {
+    /// Where SysV puts each argument: the next register of its class, or the next eight bytes of
+    /// the stack; the words of a `byval` copy (`ArgAbi::MEMORY`) always on the stack.
+    fn places(&self, args: &[ValueId], abi: &[crate::codegen::ArgAbi]) -> Result<(Vec<Place>, i32), Error> {
         let (mut ints, mut floats, mut stack) = (0usize, 0usize, 0i32);
         let mut out = Vec::new();
-        for &v in args {
+        for (i, &v) in args.iter().enumerate() {
             let t = self.mvt(v)?;
             let (n, list) = if t.is_float() { (&mut floats, Reg::args(Mvt::F64)) } else { (&mut ints, Reg::args(Mvt::I64)) };
-            if *n < list.len() {
+            let memory = abi.get(i).is_some_and(|a| a.has(crate::codegen::ArgAbi::MEMORY));
+            if !memory && *n < list.len() {
                 out.push(Place::Reg(list[*n]));
                 *n += 1;
             } else {
@@ -1307,7 +1313,8 @@ impl Lower<'_, '_> {
             Some(_) => (None, &ops[..]),
             None => (Some(ops[0]), &ops[1..]),
         };
-        let (places, stack) = self.places(args)?;
+        let abi = crate::codegen::ArgAbi::of(self.body, op, "legal.args").unwrap_or_default();
+        let (places, stack) = self.places(args, &abi)?;
         let area = (stack + 15) & !15;
         if area > 0 {
             self.inst(Opcode::SUB64ri32, &[X::R(Reg::RSP), X::R(Reg::RSP), X::I(area.into())]);

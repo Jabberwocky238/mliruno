@@ -4,7 +4,8 @@ use alloc::vec::Vec;
 use crate::pass;
 use mlirformat::{Attribute, Error};
 
-use super::memslot::{Deletion, Destructurable, DestructurableMemorySlot, Promotable, Slots};
+use super::memslot::{Destructurable, Promotable, Slots};
+use mlirformat::interfaces::types::{Deletion, DestructurableMemorySlot};
 use crate::{Body, DataLayout, OpId, Quiet, Rewriter, Use};
 
 #[derive(Default)]
@@ -139,7 +140,7 @@ pub fn sroa<'a>(body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
     let promotable: &[&dyn Promotable] = &[#[cfg(feature = "dialect.llvm")] &crate::LlvmSlots, #[cfg(feature = "dialect.memref")] &crate::MemrefSlots, #[cfg(feature = "dialect.spirv")] &crate::SpirvSlots, #[cfg(all(feature = "dialect.memref", feature = "dialect.test"))] &crate::TestSlots];
     let layout = DataLayout::closest(body, op);
     let sroa = Destructurer { cx: Slots { dialects, layout: &layout }, promotable };
-    for region in body[op].regions.clone() {
+    for region in body[op].regions() {
         if body[region].blocks.is_empty() {
             continue;
         }

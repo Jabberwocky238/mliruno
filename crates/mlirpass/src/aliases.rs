@@ -166,7 +166,7 @@ impl Aliases {
     }
 
     pub(crate) fn visit_generic(&mut self, b: &Body<'_>, op: OpId) {
-        for r in &b[op].regions {
+        for r in &b[op].regions() {
             for blk in &b[*r].blocks {
                 for a in &b[*blk].args {
                     self.visit(&format!("{}", b[*a].ty));
@@ -180,7 +180,7 @@ impl Aliases {
     }
 
     pub(crate) fn visit_generic_in<X: moremath::Executor + Sync>(&mut self, b: &Body<'_>, op: OpId, x: &X) {
-        for r in &b[op].regions {
+        for r in &b[op].regions() {
             for blk in &b[*r].blocks {
                 for a in &b[*blk].args {
                     self.visit(&format!("{}", b[*a].ty));
@@ -237,10 +237,11 @@ impl Aliases {
     }
 
     fn visit_own(&mut self, b: &Body<'_>, op: OpId) {
-        for v in b[op].operands.iter().chain(&b[op].results) {
+        for v in b[op].operands().iter().chain(&b[op].results) {
             self.visit(&format!("{}", b[*v].ty));
         }
-        let (properties, attributes) = b.placed(&b[op]);
+        let Ok(g) = b[op].op.to_operation() else { return };
+        let (properties, attributes) = (g.properties, g.attributes);
         let mut attrs: Vec<(&str, Option<&Attribute<'_>>)> = match &properties {
             Some(Attribute::Dict(ps)) => ps.iter().map(|a| (&*a.name, a.value.as_ref())).collect(),
             _ => Vec::new(),

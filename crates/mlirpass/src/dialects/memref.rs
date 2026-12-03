@@ -1,81 +1,105 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::{Body, DialectInliner, InlineAll, OpId, OpInterfaces, Point, Succ, ValueId};
+use mlirformat::interfaces::control_flow_interfaces::{RegionBranchOpInterface, RegionBranchTerminatorOpInterface};
+use mlirformat::interfaces::infer_type_op_interface::ReifyRankedShapedTypeOpInterface;
+use mlirformat::interfaces::op_asm_interface::OpAsmOpInterface;
+use mlirformat::interfaces::side_effect_interfaces::ConditionallySpeculatable;
+use mlirformat::interfaces::types::{Point, Speculatability, Succ};
+use mlirformat::interfaces::Implementations;
+use mlirformat::memref::{AllocOp, AllocaOp, AllocaScopeOp, AllocaScopeReturnOp, AssumeAlignmentOp, CastOp, CollapseShapeOp, DimOp, ExpandShapeOp, ExtractAlignedPointerAsIndexOp, ExtractStridedMetadataOp, MemorySpaceCastOp, ReinterpretCastOp, ReshapeOp, SubViewOp, TransposeOp, ViewOp};
+
+use super::{dim_speculatability, reify_one};
+use crate::asm_names::fixed_result_name;
+use crate::control_flow::{forward_all_terminator, region_branch_defaults};
+use crate::patterns::slice::ofr_mixed;
+use crate::{asm_result_names_only, Body, BodyCx, Dialect, DialectInliner, InlineAll, OpId, ValueId};
 
 pub struct MemrefDialect;
 
-impl OpInterfaces for MemrefDialect {
+impl Dialect for MemrefDialect {
     fn namespace(&self) -> &str {
         "memref"
     }
 
-    fn asm_result_names(&self, b: &crate::Body<'_>, op: crate::OpId) -> alloc::vec::Vec<(crate::ValueId, alloc::borrow::Cow<'static, str>)> {
-        let name = match &*b[op].name {
-            "memref.alloc" => "alloc",
-            "memref.alloca" => "alloca",
-            "memref.assume_alignment" => "assume_align",
-            "memref.cast" => "cast",
-            "memref.dim" => "dim",
-            "memref.extract_aligned_pointer_as_index" => "intptr",
-            "memref.memory_space_cast" => "memspacecast",
-            "memref.reinterpret_cast" => "reinterpret_cast",
-            "memref.collapse_shape" => "collapse_shape",
-            "memref.expand_shape" => "expand_shape",
-            "memref.reshape" => "reshape",
-            "memref.subview" => "subview",
-            "memref.transpose" => "transpose",
-            "memref.view" => "view",
-            "memref.extract_strided_metadata" => {
-                let r = &b[op].results;
-                let rank = (r.len() - 2) / 2;
-                let mut out = alloc::vec![(r[0], "base_buffer".into()), (r[1], "offset".into())];
-                if rank > 0 {
-                    out.extend([(r[2], "sizes".into()), (r[2 + rank], "strides".into())]);
-                }
-                return out;
-            }
-            _ => return alloc::vec::Vec::new(),
-        };
-        b.result_named(op, name)
+    fn implement(&self, i: &mut Implementations) {
+        mlirformat::implement!(i, BodyCx, AllocOp: OpAsmOpInterface);
+        mlirformat::implement!(i, BodyCx, AllocaOp: OpAsmOpInterface);
+        mlirformat::implement!(i, BodyCx, AssumeAlignmentOp: OpAsmOpInterface, ReifyRankedShapedTypeOpInterface);
+        mlirformat::implement!(i, BodyCx, CastOp: OpAsmOpInterface);
+        mlirformat::implement!(i, BodyCx, DimOp: OpAsmOpInterface, ConditionallySpeculatable);
+        mlirformat::implement!(i, BodyCx, ExtractAlignedPointerAsIndexOp: OpAsmOpInterface);
+        mlirformat::implement!(i, BodyCx, MemorySpaceCastOp: OpAsmOpInterface);
+        mlirformat::implement!(i, BodyCx, ReinterpretCastOp: OpAsmOpInterface);
+        mlirformat::implement!(i, BodyCx, CollapseShapeOp: OpAsmOpInterface);
+        mlirformat::implement!(i, BodyCx, ExpandShapeOp: OpAsmOpInterface, ReifyRankedShapedTypeOpInterface);
+        mlirformat::implement!(i, BodyCx, ReshapeOp: OpAsmOpInterface);
+        mlirformat::implement!(i, BodyCx, SubViewOp: OpAsmOpInterface);
+        mlirformat::implement!(i, BodyCx, TransposeOp: OpAsmOpInterface);
+        mlirformat::implement!(i, BodyCx, ViewOp: OpAsmOpInterface);
+        mlirformat::implement!(i, BodyCx, ExtractStridedMetadataOp: OpAsmOpInterface);
+        mlirformat::implement!(i, BodyCx, AllocaScopeOp: RegionBranchOpInterface);
+        mlirformat::implement!(i, BodyCx, AllocaScopeReturnOp: RegionBranchTerminatorOpInterface);
     }
 
     fn inliner(&self) -> Option<&dyn DialectInliner> {
         Some(&InlineAll { calls: false, regions: true })
     }
+}
 
-    fn speculatability(&self, b: &Body<'_>, op: OpId) -> Option<bool> {
-        if b[op].name == "memref.dim" { b.dim_speculatability(op) } else { None }
-    }
+fixed_result_name! {
+    AllocOp => "alloc", AllocaOp => "alloca", AssumeAlignmentOp => "assume_align", CastOp => "cast", DimOp => "dim",
+    ExtractAlignedPointerAsIndexOp => "intptr", MemorySpaceCastOp => "memspacecast", ReinterpretCastOp => "reinterpret_cast",
+    CollapseShapeOp => "collapse_shape", ExpandShapeOp => "expand_shape", ReshapeOp => "reshape", SubViewOp => "subview",
+    TransposeOp => "transpose", ViewOp => "view",
+}
 
-    fn is_region_branch(&self, b: &Body<'_>, op: OpId) -> bool {
-        b[op].name == "memref.alloca_scope"
-    }
-
-    fn region_successors(&self, b: &Body<'_>, op: OpId, point: Point) -> Vec<(Succ, Vec<ValueId>)> {
-        if b[op].name != "memref.alloca_scope" {
-            return Vec::new();
+impl<'a> OpAsmOpInterface<'a, BodyCx> for ExtractStridedMetadataOp<'a> {
+    fn get_asm_result_names(&self, b: &Body<'a>, op: OpId, set_name_fn: &mut dyn FnMut(ValueId, &str)) {
+        let r = &b[op].results;
+        let rank = (r.len() - 2) / 2;
+        set_name_fn(r[0], "base_buffer");
+        set_name_fn(r[1], "offset");
+        if rank > 0 {
+            set_name_fn(r[2], "sizes");
+            set_name_fn(r[2 + rank], "strides");
         }
-        match point {
-            Point::Parent => (0..b[op].regions.len()).map(|r| (Succ::Region(r), Vec::new())).collect(),
-            Point::Terminator(_) => vec![(Succ::Parent, b[op].results.clone().to_vec())],
-        }
     }
 
-    fn is_region_terminator(&self, b: &Body<'_>, t: OpId) -> bool {
-        b[t].name == "memref.alloca_scope.return"
-    }
+    asm_result_names_only!();
+}
 
-    fn reify<'a>(&self, rw: &mut crate::Rewriter<'_, 'a>, op: OpId) -> Option<Vec<Vec<crate::MemrefOfr>>> {
-        let b = &*rw.body;
-        (b[op].name == "memref.expand_shape").then(|| vec![crate::MemrefOfr::mixed(&b.dense_i64(op, "static_output_shape"), &b[op].operands[1..])])
-    }
-
-    fn reify_dim<'a>(&self, rw: &mut crate::Rewriter<'_, 'a>, op: OpId, result: usize, dim: usize) -> Option<crate::MemrefOfr> {
-        if rw.body[op].name == "memref.assume_alignment" {
-            let src = rw.body[op].operands[0];
-            return Some(rw.mixed_size(src, dim));
-        }
-        self.reify(rw, op)?.get(result)?.get(dim).copied()
+impl<'a> ConditionallySpeculatable<'a, BodyCx> for DimOp<'a> {
+    fn get_speculatability(&self, b: &Body<'a>, _: OpId) -> Speculatability {
+        dim_speculatability(b, self.index, &self.source_ty)
     }
 }
+
+reify_one! {
+    ExpandShapeOp => |o, _, _| ofr_mixed(&o.static_output_shape.dense_values().unwrap_or_default(), &o.output_shape),
+    AssumeAlignmentOp => |o, rw, dims| (0..dims.len()).map(|d| rw.mixed_size(o.memref, d)).collect(),
+}
+
+impl<'a> RegionBranchOpInterface<'a, BodyCx> for AllocaScopeOp<'a> {
+    fn get_entry_successor_operands(&self, _: &Body<'a>, _: OpId, _: Succ) -> Vec<ValueId> {
+        Vec::new()
+    }
+
+    fn get_successor_regions(&self, _: &Body<'a>, _: OpId, point: Point) -> Vec<Succ> {
+        match point {
+            Point::Parent => vec![Succ::Region(0)],
+            Point::Terminator(_) => vec![Succ::Parent],
+        }
+    }
+
+    fn get_successor_inputs(&self, b: &Body<'a>, op: OpId, successor: Succ) -> Vec<ValueId> {
+        match successor {
+            Succ::Region(_) => Vec::new(),
+            Succ::Parent => b[op].results.to_vec(),
+        }
+    }
+
+    region_branch_defaults!();
+}
+
+forward_all_terminator!(AllocaScopeReturnOp);

@@ -19,12 +19,12 @@ impl Run for ConvertVectorToScf {
         let o = VectorToScfOptions { unroll: self.unroll, target_rank: self.target_rank, lower_tensors: self.lower_tensors, lower_scalable: self.lower_scalable };
         let mut first = PatternSet::default();
         o.prepare_patterns(&mut first);
-        for r in body[op].regions.clone() {
+        for r in body[op].regions() {
             body.apply_greedily(r, &first, &GreedyConfig::default());
         }
         let mut set = PatternSet::default();
         o.patterns(&mut set);
-        for r in body[op].regions.clone() {
+        for r in body[op].regions() {
             body.apply_greedily(r, &set, &GreedyConfig::default());
         }
         Ok(())

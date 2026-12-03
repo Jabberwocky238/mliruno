@@ -185,7 +185,7 @@ pub struct Select<'a> {
 
 impl Print for Select<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
-        p.op_name(Self::NAME)?;
+        p.op_name(Self::spec().name)?;
         let ids = p.ids();
         write!(p, " {}, {}, {}", ids.v(self.condition), ids.v(self.true_value), ids.v(self.false_value))?;
         p.attr_dict("", &self.attrs, &[])?;

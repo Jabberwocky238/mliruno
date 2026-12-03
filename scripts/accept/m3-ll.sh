@@ -7,13 +7,7 @@ set -u
 fail=0
 for t in "$@"; do
     d=$OUT/m3/ll/$t; mkdir -p "$d"
-    case $t in
-        elf-i686) flags="-msse2 -mfpmath=sse" ;;
-        elf-mipsel) flags="-march=mips32r2" ;;
-        elf-mips64el) flags="-march=mips64r2" ;;
-        elf-riscv32) flags="-march=rv32imac -mabi=ilp32 -isystem /usr/lib/picolibc/riscv64-unknown-elf/include" ;;
-        *) flags="" ;;
-    esac
+    flags=$(ll_flags "$t")
     while read -r prog srcs; do
         [ "$prog" = exceptions ] && continue
         skipped "$t" "$prog" && continue

@@ -92,7 +92,7 @@ impl ComplexToSpirv {
     fn elementwise(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = Self::result_ty(cr, op) else { return false };
-        let name = if cr.rw.body[op].name == "complex.add" { "spirv.FAdd" } else { "spirv.FSub" };
+        let name = if cr.rw.body[op].name() == "complex.add" { "spirv.FAdd" } else { "spirv.FSub" };
         let p = Self::parts(cr, &ops);
         let re = Self::bin(cr, name, p[0], p[2]);
         let im = Self::bin(cr, name, p[1], p[3]);
@@ -103,7 +103,7 @@ impl ComplexToSpirv {
     fn compare(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = Self::result_ty(cr, op) else { return false };
-        let (cmp, combine) = if cr.rw.body[op].name == "complex.eq" { ("spirv.FOrdEqual", "spirv.LogicalAnd") } else { ("spirv.FUnordNotEqual", "spirv.LogicalOr") };
+        let (cmp, combine) = if cr.rw.body[op].name() == "complex.eq" { ("spirv.FOrdEqual", "spirv.LogicalAnd") } else { ("spirv.FUnordNotEqual", "spirv.LogicalOr") };
         let p = Self::parts(cr, &ops);
         let re = cr.build(OpData::build(cmp).operands(&[p[0], p[2]]), Type::I1);
         let im = cr.build(OpData::build(cmp).operands(&[p[1], p[3]]), Type::I1);
@@ -152,7 +152,7 @@ impl ComplexToSpirv {
         let Some(ty) = Self::result_ty(cr, op) else { return false };
         let p = Self::parts(cr, &ops);
         let et = cr.rw.body[p[0]].ty.clone();
-        let re = if cr.rw.body[op].name == "complex.neg" { cr.build(OpData::build("spirv.FNegate").operands(&[p[0]]), et.clone()) } else { p[0] };
+        let re = if cr.rw.body[op].name() == "complex.neg" { cr.build(OpData::build("spirv.FNegate").operands(&[p[0]]), et.clone()) } else { p[0] };
         let im = cr.build(OpData::build("spirv.FNegate").operands(&[p[1]]), et);
         Self::construct(cr, op, ty, re, im)
     }

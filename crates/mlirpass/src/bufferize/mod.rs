@@ -1,3 +1,4 @@
+use mlirformat::interfaces::types::Ofr;
 mod analysis;
 
 #[cfg(feature = "dialect.func")]
@@ -12,7 +13,8 @@ use alloc::vec::Vec;
 
 use mlirformat::{Attribute, Error, Shaped, ShapedKind, StridedLayout, Type};
 
-use crate::{Body, Def, MemrefOfr as Ofr, OpData, OpId, Operand, Rewriter, ValueId};
+use crate::{Body, Def, OpData, OpId, Rewriter, ValueId};
+use mlirformat::interfaces::types::{Operand};
 use mlirformat::Trait;
 
 pub(crate) use driver::{buffer_type_in, fold_to_buffer_to_tensor};
@@ -136,16 +138,16 @@ impl Default for BufferizationOptions {
 
 impl BufferizationOptions {
     pub fn allowed(&self, b: &Body<'_>, op: OpId) -> bool {
-        let ns = b[op].name.split_once('.').map_or(&*b[op].name, |(ns, _)| ns);
+        let ns = b[op].name().split_once('.').map_or(&*b[op].name(), |(ns, _)| ns);
         if !self.function_boundaries && ns == "func" {
             return false;
         }
         if !self.deny_funcs.is_empty() {
             let mut f = Some(op);
-            while let Some(x) = f.filter(|x| b[*x].name != "func.func") {
+            while let Some(x) = f.filter(|x| b[*x].name() != "func.func") {
                 f = b.parent_op(x);
             }
-            if f.and_then(|f| b.sym_name(f)).is_some_and(|n| self.deny_funcs.iter().any(|d| d == n)) {
+            if f.and_then(|f| b.sym_name(f)).is_some_and(|n| self.deny_funcs.iter().any(|d| *d == n)) {
                 return false;
             }
         }
@@ -156,7 +158,7 @@ impl BufferizationOptions {
         if !self.allowed(b, op) {
             return None;
         }
-        b.ctx.interfaces.of(&b[op].name)?.bufferizable(&b[op].name)
+        b.ctx.interfaces.of(&b[op].name())?.bufferizable(&b[op].name())
     }
 
     pub fn default_memory_space<'a>(&self, tensor: &Shaped<'a>) -> Option<Option<Attribute<'a>>> {
@@ -237,7 +239,7 @@ pub trait Bufferizable: Sync {
     }
 
     fn must_in_place(&self, _: &AnalysisState<'_>, b: &Body<'_>, (op, i): Operand) -> bool {
-        matches!(&b[b[op].operands[i]].ty, Type::Shaped(s) if s.shape.is_none())
+        matches!(&b[b[op].operands()[i]].ty, Type::Shaped(s) if s.shape.is_none())
     }
 
     fn aliasing_values(&self, _: &AnalysisState<'_>, _: &Body<'_>, _: Operand) -> Vec<AliasingValue> {
@@ -253,7 +255,7 @@ pub trait Bufferizable: Sync {
     }
 
     fn bufferize(&self, rw: &mut Rewriter<'_, '_>, _: &BufferizationOptions, op: OpId) -> Result<(), Error> {
-        Err(Error(alloc::format!("'{}' op bufferize not implemented", rw.body[op].name)))
+        Err(Error(alloc::format!("'{}' op bufferize not implemented", rw.body[op].name())))
     }
 
     fn writable(&self, _: &AnalysisState<'_>, b: &Body<'_>, v: ValueId) -> bool {
@@ -314,12 +316,12 @@ impl Body<'_> {
     }
 
     pub fn tensor_operand(&self, (op, i): Operand) -> bool {
-        is_tensor_type(&self[self[op].operands[i]].ty)
+        is_tensor_type(&self[self[op].operands()[i]].ty)
     }
 
     pub fn default_tensor_semantics(&self, op: OpId) -> bool {
-        self[op].regions.iter().any(|r| self[*r].blocks.iter().any(|blk| self[*blk].args.iter().any(|a| is_tensor(&self[*a].ty))))
-            || self[op].results.iter().chain(self[op].operands.iter()).any(|v| is_tensor(&self[*v].ty))
+        self[op].regions().iter().any(|r| self[*r].blocks.iter().any(|blk| self[*blk].args.iter().any(|a| is_tensor(&self[*a].ty))))
+            || self[op].results.iter().chain(self[op].operands().iter()).any(|v| is_tensor(&self[*v].ty))
     }
 }
 
@@ -423,7 +425,7 @@ impl<'o> AnalysisState<'o> {
             return Vec::new();
         }
         let Def::Result(op, _) = b[v].def else { return Vec::new() };
-        (0..b[op].operands.len()).filter(|i| b.tensor_operand((op, *i))).map(|i| AliasingOperand { operand: (op, i), relation: BufferRelation::Unknown, definite: false }).collect()
+        (0..b[op].operands().len()).filter(|i| b.tensor_operand((op, *i))).map(|i| AliasingOperand { operand: (op, i), relation: BufferRelation::Unknown, definite: false }).collect()
     }
 
     pub fn aliasing_values(&self, b: &Body<'_>, u: Operand) -> Vec<AliasingValue> {
@@ -432,7 +434,7 @@ impl<'o> AnalysisState<'o> {
         }
         let op = u.0;
         let mut r: Vec<AliasingValue> = b[op].results.iter().filter(|v| is_tensor(&b[**v].ty)).map(|v| AliasingValue::unknown(*v, false)).collect();
-        for reg in b[op].regions.iter() {
+        for reg in b[op].regions().iter() {
             if let Some(blk) = b[*reg].blocks.first() {
                 r.extend(b[*blk].args.iter().filter(|a| is_tensor(&b[**a].ty)).map(|a| AliasingValue::unknown(*a, false)));
             }
@@ -479,7 +481,7 @@ impl<'o> AnalysisState<'o> {
     pub fn reverse_chain(&self, b: &Body<'_>, start: Operand, cond: &mut dyn FnMut(&Self, ValueId) -> bool, config: TraversalConfig, mut visited_operands: Option<&mut BTreeSet<Operand>>) -> Vec<ValueId> {
         let mut visited = BTreeSet::new();
         let mut result: Vec<ValueId> = Vec::new();
-        let mut work: Vec<ValueId> = vec![b[start.0].operands[start.1]];
+        let mut work: Vec<ValueId> = vec![b[start.0].operands()[start.1]];
         if let Some(vo) = visited_operands.as_deref_mut() {
             vo.insert(start);
         }
@@ -514,7 +516,7 @@ impl<'o> AnalysisState<'o> {
                 continue;
             }
             for a in aliases {
-                let src = b[a.operand.0].operands[a.operand.1];
+                let src = b[a.operand.0].operands()[a.operand.1];
                 let cast = matches!(b[v].def, Def::Result(d, _) if b.has(d, Trait::CastOpInterface));
                 if (config.follow_equivalent_only && a.relation != BufferRelation::Equivalent)
                     || (config.follow_in_place_only && !self.in_place(b, a.operand))
@@ -554,7 +556,7 @@ impl<'o> AnalysisState<'o> {
     pub fn in_place(&self, b: &Body<'_>, u: Operand) -> bool {
         match &self.one_shot {
             Some(o) => o.inplace.contains(&u),
-            None => b[u.0].name == "bufferization.to_buffer" || !self.writes(b, u),
+            None => b[u.0].name() == "bufferization.to_buffer" || !self.writes(b, u),
         }
     }
 
@@ -616,7 +618,7 @@ impl<'o> AnalysisState<'o> {
     pub fn default_aliasing_operands(&self, b: &Body<'_>, v: ValueId) -> Vec<AliasingOperand> {
         let op = b.owner_of(v);
         let mut out = Vec::new();
-        for i in 0..b[op].operands.len() {
+        for i in 0..b[op].operands().len() {
             if !b.tensor_operand((op, i)) {
                 continue;
             }
@@ -635,7 +637,7 @@ impl<'o> AnalysisState<'o> {
         }
         let Type::Shaped(t) = &b[v].ty else { return Err(Error("expected a tensor".into())) };
         if !BufferizationOptions::valid_element(&t.elem) {
-            return Err(Error(alloc::format!("'{}' op cannot bufferize value of type '{}': element type '{}' is not a valid memref element type", b[b.owner_of(v)].name, b[v].ty, t.elem)));
+            return Err(Error(alloc::format!("'{}' op cannot bufferize value of type '{}': element type '{}' is not a valid memref element type", b[b.owner_of(v)].name(), b[v].ty, t.elem)));
         }
         if let Def::Arg(..) = b[v].def {
             return Ok(o.memref_type(t, None, None));
@@ -643,11 +645,11 @@ impl<'o> AnalysisState<'o> {
         let state = AnalysisState::new(o);
         let aliases = state.aliasing_operands(b, v);
         if let Some(a) = aliases.first().filter(|a| a.relation == BufferRelation::Equivalent) {
-            return driver::buffer_type_in(o, b, b[a.operand.0].operands[a.operand.1], stack);
+            return driver::buffer_type_in(o, b, b[a.operand.0].operands()[a.operand.1], stack);
         }
         match o.default_memory_space(t) {
             Some(space) => Ok(o.memref_type(t, None, space)),
-            None => Err(Error(alloc::format!("'{}' op could not infer memory space", b[b.owner_of(v)].name))),
+            None => Err(Error(alloc::format!("'{}' op could not infer memory space", b[b.owner_of(v)].name()))),
         }
     }
 
@@ -671,7 +673,7 @@ impl<'o> AnalysisState<'o> {
         for (br, succ) in b.predecessors(blk) {
             let Some(range) = b.successor_operands(br, succ) else { continue };
             let Some(k) = range.clone().nth(i as usize) else { continue };
-            let fv = b[br].operands[k];
+            let fv = b[br].operands()[k];
             if stack.contains(&fv) {
                 continue;
             }
@@ -679,24 +681,24 @@ impl<'o> AnalysisState<'o> {
             found = Some(match found {
                 None => caller,
                 Some(f) if f == caller => f,
-                Some(f) if space(&f) != space(&caller) => return Err(Error(alloc::format!("'{}' op incoming operands of block argument have inconsistent memory spaces", b[op].name))),
+                Some(f) if space(&f) != space(&caller) => return Err(Error(alloc::format!("'{}' op incoming operands of block argument have inconsistent memory spaces", b[op].name()))),
                 Some(f) => BufferizationOptions::fully_dynamic(t, space(&f)),
             });
         }
-        found.ok_or_else(|| Error(alloc::format!("'{}' op could not infer buffer type of block argument", b[op].name)))
+        found.ok_or_else(|| Error(alloc::format!("'{}' op could not infer buffer type of block argument", b[op].name())))
     }
 
     pub fn resolve_tensor_conflicts(&self, rw: &mut Rewriter<'_, '_>, op: OpId) -> Result<(), Error> {
         let b = &*rw.body;
         let mut out_of_place_operands: Vec<(usize, bool)> = Vec::new();
         let mut out_of_place_values: Vec<(ValueId, bool)> = Vec::new();
-        for i in 0..b[op].operands.len() {
+        for i in 0..b[op].operands().len() {
             let u = (op, i);
-            if !matches!(&b[b[op].operands[i]].ty, Type::Shaped(s) if s.kind == ShapedKind::Tensor) || self.in_place(b, u) {
+            if !matches!(&b[b[op].operands()[i]].ty, Type::Shaped(s) if s.kind == ShapedKind::Tensor) || self.in_place(b, u) {
                 continue;
             }
-            if matches!(&b[b[op].operands[i]].ty, Type::Shaped(s) if s.shape.is_none()) {
-                return Err(Error(alloc::format!("'{}' op copying of unranked tensors is not implemented", b[op].name)));
+            if matches!(&b[b[op].operands()[i]].ty, Type::Shaped(s) if s.shape.is_none()) {
+                return Err(Error(alloc::format!("'{}' op copying of unranked tensors is not implemented", b[op].name())));
             }
             let aliases = self.aliasing_values(b, u);
             let single = match aliases.as_slice() {
@@ -711,7 +713,7 @@ impl<'o> AnalysisState<'o> {
         }
         rw.set_before(op);
         for (i, copy) in out_of_place_operands {
-            let v = rw.body[op].operands[i];
+            let v = rw.body[op].operands()[i];
             let t = self.allocate_tensor_for(rw, v, copy)?;
             rw.modify(op, |b| b.set_operand(op, i, t));
         }
@@ -720,7 +722,7 @@ impl<'o> AnalysisState<'o> {
             let t = self.allocate_tensor_for(rw, v, copy)?;
             let alloc = rw.body.owner_of(t);
             for (user, k) in rw.body.uses_of(v) {
-                if user == alloc || rw.body[user].name == "tensor.dim" {
+                if user == alloc || rw.body[user].name() == "tensor.dim" {
                     continue;
                 }
                 rw.modify(user, |b| b.set_operand(user, k, t));

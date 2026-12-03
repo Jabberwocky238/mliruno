@@ -104,7 +104,7 @@ impl MemrefToSpirv {
 
     fn requirements<'a>(cr: &Cr<'_, 'a, '_>, op: OpId, ptr: ValueId) -> Option<Vec<(&'static str, Attribute<'a>)>> {
         let nontemporal = cr.rw.body[op].has_flag("nontemporal");
-        let preferred = cr.rw.body[op].get("alignment").and_then(|a| mlirformat::Const::try_from(a).ok()).and_then(|c| c.as_int()).map_or(0, |i| i.bits() as u64);
+        let preferred = cr.rw.body[op].get("alignment").and_then(|a| mlirformat::Const::try_from(&a).ok()).and_then(|c| c.as_int()).map_or(0, |i| i.bits() as u64);
         if preferred >= u64::from(u32::MAX) {
             return None;
         }
@@ -124,7 +124,7 @@ impl MemrefToSpirv {
 
     fn allocation_supported(cr: &Cr<'_, '_, '_>, op: OpId, t: &Type<'_>) -> bool {
         let Some(s) = Self::memref(t) else { return false };
-        let want = if cr.rw.body[op].name == "memref.alloca" { "Function" } else { "Workgroup" };
+        let want = if cr.rw.body[op].name() == "memref.alloca" { "Function" } else { "Workgroup" };
         if SpirvTypes::storage_class(s).as_deref() != Some(want) || s.dims().is_none_or(|d| d.contains(&mlirformat::Dim::DYNAMIC)) {
             return false;
         }
@@ -200,7 +200,7 @@ impl MemrefToSpirv {
         }
         let Some(table) = at else { return false };
         let block = b.top_block(table);
-        let n = b.block_ops(block).iter().filter(|o| b[**o].name == "spirv.GlobalVariable").count();
+        let n = b.block_ops(block).iter().filter(|o| b[**o].name() == "spirv.GlobalVariable").count();
         let name = format!("__workgroup_mem__{n}");
         let saved = cr.rw.ip;
         cr.rw.set_start(block);
@@ -215,13 +215,13 @@ impl MemrefToSpirv {
     fn atomic_rmw<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefSpirvOptions) -> bool {
         let r = cr.rw.body[op].results[0];
         let Some(ops) = Cr::one_to_one(operands) else { return false };
-        let m = cr.rw.body[op].operands[1];
+        let m = cr.rw.body[op].operands()[1];
         let mt = cr.rw.body[m].ty.clone();
         let Some(s) = Self::memref(&mt).cloned() else { return false };
         let Some(scope) = Self::atomic_scope(&s) else { return false };
         let Some(ty) = cr.converted(&cr.rw.body[r].ty.clone()) else { return false };
         let Some(ptr) = Self::element_ptr(cr, &s, ops[1], &ops[2..], o) else { return false };
-        let kind = cr.rw.body[op].get("kind").and_then(|a| mlirformat::Const::try_from(a).ok()).and_then(|c| c.as_int()).map(|i| i.signed());
+        let kind = cr.rw.body[op].get("kind").and_then(|a| mlirformat::Const::try_from(&a).ok()).and_then(|c| c.as_int()).map(|i| i.signed());
         let src_bits = s.elem.bit_width().unwrap_or(32);
         let Some(dst) = cr.converted(&mt).and_then(|t| Self::pointee_elem(&t, o.kernel)) else { return false };
         let dst_bits = dst.bit_width().unwrap_or(32);
@@ -246,8 +246,8 @@ impl MemrefToSpirv {
         if !(ori || andi) || o.kernel {
             return false;
         }
-        let Some(chain) = cr.rw.body.def_op(ptr).filter(|d| cr.rw.body[*d].name == "spirv.AccessChain") else { return false };
-        let last = *cr.rw.body[chain].operands.last().expect("indices");
+        let Some(chain) = cr.rw.body.def_op(ptr).filter(|d| cr.rw.body[*d].name() == "spirv.AccessChain") else { return false };
+        let last = *cr.rw.body[chain].operands().last().expect("indices");
         let offset = Self::bit_offset(cr, last, src_bits, dst_bits);
         let adjusted = Self::adjust_chain(cr, chain, src_bits, dst_bits);
         let elem_mask = Self::int_const(cr, &dst, (1i128 << src_bits) - 1);
@@ -269,7 +269,7 @@ impl MemrefToSpirv {
 
     #[convert("memref.dealloc")]
     fn dealloc<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: MemrefSpirvOptions) -> bool {
-        let m = cr.rw.body[op].operands[0];
+        let m = cr.rw.body[op].operands()[0];
         let t = cr.rw.body[m].ty.clone();
         if !Self::allocation_supported(cr, op, &t) {
             return false;
@@ -281,7 +281,7 @@ impl MemrefToSpirv {
     #[convert("memref.load")]
     fn load<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefSpirvOptions) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
-        let m = cr.rw.body[op].operands[0];
+        let m = cr.rw.body[op].operands()[0];
         let mt = cr.rw.body[m].ty.clone();
         let Some(s) = Self::memref(&mt).cloned() else { return false };
         if matches!(SpirvTypes::storage_class(&s).as_deref(), None | Some("Image")) {
@@ -312,8 +312,8 @@ impl MemrefToSpirv {
         if o.kernel {
             return false;
         }
-        let Some(chain) = cr.rw.body.def_op(ptr).filter(|d| cr.rw.body[*d].name == "spirv.AccessChain") else { return false };
-        let last = *cr.rw.body[chain].operands.last().expect("indices");
+        let Some(chain) = cr.rw.body.def_op(ptr).filter(|d| cr.rw.body[*d].name() == "spirv.AccessChain") else { return false };
+        let last = *cr.rw.body[chain].operands().last().expect("indices");
         let adjusted = Self::adjust_chain(cr, chain, src_bits, dst_bits);
         let Some(req) = Self::requirements(cr, op, adjusted) else { return false };
         let word = cr.build(Self::with_req(OpData::build("spirv.Load").operands(&[adjusted]), req), dst.clone());
@@ -332,7 +332,7 @@ impl MemrefToSpirv {
     #[convert("memref.load")]
     fn image_load<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MemrefSpirvOptions) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
-        let m = cr.rw.body[op].operands[0];
+        let m = cr.rw.body[op].operands()[0];
         let mt = cr.rw.body[m].ty.clone();
         let Some(s) = Self::memref(&mt).cloned() else { return false };
         if SpirvTypes::storage_class(&s).as_deref() != Some("Image") {
@@ -381,7 +381,7 @@ impl MemrefToSpirv {
     #[convert("memref.store")]
     fn store<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefSpirvOptions) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
-        let m = cr.rw.body[op].operands[1];
+        let m = cr.rw.body[op].operands()[1];
         let mt = cr.rw.body[m].ty.clone();
         let Some(s) = Self::memref(&mt).cloned() else { return false };
         let int = matches!(*s.elem, Type::Integer { signedness: mlirformat::Signedness::Signless, .. });
@@ -404,8 +404,8 @@ impl MemrefToSpirv {
         if o.kernel {
             return false;
         }
-        let Some(chain) = cr.rw.body.def_op(ptr).filter(|d| cr.rw.body[*d].name == "spirv.AccessChain") else { return false };
-        let last = *cr.rw.body[chain].operands.last().expect("indices");
+        let Some(chain) = cr.rw.body.def_op(ptr).filter(|d| cr.rw.body[*d].name() == "spirv.AccessChain") else { return false };
+        let last = *cr.rw.body[chain].operands().last().expect("indices");
         let offset = Self::bit_offset(cr, last, src_bits, dst_bits);
         let mask = Self::int_const(cr, &dst, (1i128 << src_bits) - 1);
         let clear = cr.create_or_fold(OpData::build("spirv.ShiftLeftLogical").operands(&[mask, offset]), dst.clone());
@@ -429,7 +429,7 @@ impl MemrefToSpirv {
             return false;
         }
         let Some(ops) = Cr::one_to_one(operands) else { return false };
-        let (src, r) = (cr.rw.body[op].operands[0], cr.rw.body[op].results[0]);
+        let (src, r) = (cr.rw.body[op].operands()[0], cr.rw.body[op].results[0]);
         let (Some(st), Some(rt)) = (Self::memref(&cr.rw.body[src].ty).cloned(), Self::memref(&cr.rw.body[r].ty).cloned()) else { return false };
         let (Some(ssc), Some(rsc)) = (SpirvTypes::storage_class(&st), SpirvTypes::storage_class(&rt)) else { return false };
         let Some(result_ptr) = cr.converted(&Type::Shaped(alloc::boxed::Box::new(rt))) else { return false };
@@ -464,7 +464,7 @@ impl MemrefToSpirv {
         if cr.converted(&cr.rw.body[r].ty.clone()).as_ref() != Some(&st) {
             return false;
         }
-        let Some(statics) = cr.rw.body[op].get("static_offsets").and_then(Attribute::dense_values) else { return false };
+        let Some(statics) = cr.rw.body[op].get("static_offsets").as_ref().and_then(Attribute::dense_values) else { return false };
         let Some(&first) = statics.first() else { return false };
         let offset = if first == mlirformat::Dim::DYNAMIC {
             let Some(segs) = cr.rw.body.segments(op, "operandSegmentSizes") else { return false };
@@ -559,7 +559,7 @@ impl MemrefToSpirv {
     }
 
     fn adjust_chain<'a>(cr: &mut Cr<'_, 'a, '_>, chain: OpId, src: u32, dst: u32) -> ValueId {
-        let mut indices = cr.rw.body[chain].operands.clone();
+        let mut indices = cr.rw.body[chain].operands();
         let base = indices.remove(0);
         let last = *indices.last().expect("indices");
         let ty = cr.rw.body[last].ty.clone();

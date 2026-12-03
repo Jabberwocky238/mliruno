@@ -11,7 +11,7 @@ fn scalar_or_splat<'a>(ty: &Type<'a>, v: i128) -> Attribute<'a> {
 }
 
 fn i32_operands(rw: &Rewriter<'_, '_>, op: OpId) -> Option<(ValueId, ValueId, Type<'static>)> {
-    let [l, r] = rw.body[op].operands[..] else { return None };
+    let [l, r] = rw.body[op].operands()[..] else { return None };
     let ty = rw.body[l].ty.owned();
     (matches!(ty.element_type(), Type::Integer { width: 32, .. })).then_some((l, r, ty))
 }

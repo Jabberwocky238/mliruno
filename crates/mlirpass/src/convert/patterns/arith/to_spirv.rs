@@ -70,7 +70,7 @@ impl ArithToSpirv {
     }
 
     fn src_ty<'a>(cr: &Cr<'_, 'a, '_>, op: OpId, i: usize) -> Type<'a> {
-        let v = cr.rw.body[op].operands[i];
+        let v = cr.rw.body[op].operands()[i];
         cr.rw.body[v].ty.clone()
     }
 
@@ -127,7 +127,7 @@ impl ArithToSpirv {
         if operands.first().and_then(|v| v.first()).is_some_and(|v| Self::is_bool(&cr.rw.body[*v].ty)) {
             return false;
         }
-        let (target, wrap) = match &*cr.rw.body[op].name {
+        let (target, wrap) = match &*cr.rw.body[op].name() {
             "arith.addi" => ("spirv.IAdd", true),
             "arith.subi" => ("spirv.ISub", true),
             "arith.muli" => ("spirv.IMul", true),
@@ -154,7 +154,7 @@ impl ArithToSpirv {
             return false;
         }
         let Some(dst) = Self::result_ty(cr, op) else { return false };
-        let target = match &*cr.rw.body[op].name {
+        let target = match &*cr.rw.body[op].name() {
             "arith.addi" | "arith.subi" => "spirv.LogicalNotEqual",
             "arith.maxui" | "arith.minsi" => "spirv.LogicalOr",
             _ => "spirv.LogicalAnd",
@@ -189,7 +189,7 @@ impl ArithToSpirv {
 
     #[convert("arith.maxsi", "arith.maxui", "arith.minsi", "arith.minui")]
     fn int_min_max_gl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: ArithSpirvOptions) -> bool {
-        let t = match &*cr.rw.body[op].name {
+        let t = match &*cr.rw.body[op].name() {
             "arith.maxsi" => "spirv.GL.SMax",
             "arith.maxui" => "spirv.GL.UMax",
             "arith.minsi" => "spirv.GL.SMin",
@@ -200,7 +200,7 @@ impl ArithToSpirv {
 
     #[convert("arith.maxsi", "arith.maxui", "arith.minsi", "arith.minui")]
     fn int_min_max_cl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: ArithSpirvOptions) -> bool {
-        let t = match &*cr.rw.body[op].name {
+        let t = match &*cr.rw.body[op].name() {
             "arith.maxsi" => "spirv.CL.s_max",
             "arith.maxui" => "spirv.CL.u_max",
             "arith.minsi" => "spirv.CL.s_min",
@@ -218,7 +218,7 @@ impl ArithToSpirv {
             return false;
         }
         let Some(dst) = cr.converted(&src) else { return false };
-        let Some(value) = cr.rw.body[op].get("value").cloned() else { return false };
+        let Some(value) = cr.rw.body[op].get("value") else { return false };
         let Some(c) = Const::try_from(&value).ok().or_else(|| cr.rw.body.resource_const(&value)) else { return false };
         let n = src.element_count().unwrap_or(0) as i64;
         let rank = s.shape.as_ref().map_or(0, Vec::len);
@@ -273,7 +273,7 @@ impl ArithToSpirv {
     fn constant_scalar<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], o: ArithSpirvOptions) -> bool {
         let r = cr.rw.body[op].results[0];
         let mut src = cr.rw.body[r].ty.clone();
-        let Some(mut value) = cr.rw.body[op].get("value").cloned() else { return false };
+        let Some(mut value) = cr.rw.body[op].get("value") else { return false };
         if let Type::Shaped(s) = &src {
             if src.element_count() != Some(1) {
                 return false;
@@ -348,7 +348,7 @@ impl ArithToSpirv {
     fn bitwise<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(dst) = Self::result_ty(cr, op) else { return false };
-        let and = cr.rw.body[op].name == "arith.andi";
+        let and = cr.rw.body[op].name() == "arith.andi";
         let logical = Self::is_bool(&cr.rw.body[ops[0]].ty);
         let target = match (and, logical) {
             (true, true) => "spirv.LogicalAnd",
@@ -445,7 +445,7 @@ impl ArithToSpirv {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let src = cr.rw.body[ops[0]].ty.clone();
         let Some(dst) = Self::result_ty(cr, op) else { return false };
-        let ext = cr.rw.body[op].name == "arith.extui";
+        let ext = cr.rw.body[op].name() == "arith.extui";
         if (ext && Self::is_bool(&src)) || (!ext && Self::is_bool(&dst)) {
             return false;
         }
@@ -486,7 +486,7 @@ impl ArithToSpirv {
             cr.replace_values(op, &[ops[0]]);
             return true;
         }
-        let target = match &*cr.rw.body[op].name {
+        let target = match &*cr.rw.body[op].name() {
             "arith.extf" | "arith.truncf" => "spirv.FConvert",
             "arith.uitofp" => "spirv.ConvertUToF",
             "arith.sitofp" => "spirv.ConvertSToF",
@@ -498,7 +498,7 @@ impl ArithToSpirv {
         };
         let mut ops = ops;
         if matches!(target, "spirv.ConvertUToF" | "spirv.ConvertSToF") {
-            let orig = cr.rw.body[cr.rw.body[op].operands[0]].ty.element_type().bit_width().unwrap_or(0);
+            let orig = cr.rw.body[cr.rw.body[op].operands()[0]].ty.element_type().bit_width().unwrap_or(0);
             let conv = src.element_type().bit_width().unwrap_or(0);
             if orig < conv {
                 ops[0] = if target == "spirv.ConvertSToF" {
@@ -512,7 +512,7 @@ impl ArithToSpirv {
             }
         }
         let mut data = OpData::build(target).operands(&ops);
-        if let Some(m) = cr.rw.body[op].get("roundingmode").and_then(|a| Const::try_from(a).ok()).and_then(|c| c.as_int()) {
+        if let Some(m) = cr.rw.body[op].get("roundingmode").and_then(|a| Const::try_from(&a).ok()).and_then(|c| c.as_int()) {
             let mode = match m.signed() {
                 0 => "RTE",
                 1 => "RTN",
@@ -528,7 +528,7 @@ impl ArithToSpirv {
     }
 
     fn predicate(cr: &Cr<'_, '_, '_>, op: OpId, names: &[&'static str]) -> Option<&'static str> {
-        let v = Const::try_from(cr.rw.body[op].get("predicate")?).ok()?.as_int()?.signed();
+        let v = Const::try_from(&cr.rw.body[op].get("predicate")?).ok()?.as_int()?.signed();
         names.get(v as usize).copied()
     }
 
@@ -554,7 +554,7 @@ impl ArithToSpirv {
                 };
                 let l = cr.build(OpData::build("arith.extui").operands(&[ops[0]]), ty.clone());
                 let r = cr.build(OpData::build("arith.extui").operands(&[ops[1]]), ty);
-                let pred = cr.rw.body[op].get("predicate").cloned().unwrap_or(Attribute::Unit);
+                let pred = cr.rw.body[op].get("predicate").unwrap_or(Attribute::Unit);
                 let v = cr.build(OpData::build("arith.cmpi").operands(&[l, r]).with("predicate", pred), Self::bool_like(&dst));
                 cr.replace_values(op, &[v]);
                 return true;
@@ -660,7 +660,7 @@ impl ArithToSpirv {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let ty = cr.rw.body[ops[0]].ty.clone();
         let st = Self::pair_struct(&ty);
-        let target = if cr.rw.body[op].name == "arith.addui_extended" { "spirv.IAddCarry" } else { "spirv.ISubBorrow" };
+        let target = if cr.rw.body[op].name() == "arith.addui_extended" { "spirv.IAddCarry" } else { "spirv.ISubBorrow" };
         let res = cr.build(OpData::build(target).operands(&ops), st);
         let sum = Self::extract(cr, res, 0, ty.clone());
         let carry = Self::extract(cr, res, 1, ty.clone());
@@ -683,7 +683,7 @@ impl ArithToSpirv {
     fn mul_extended<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let ty = cr.rw.body[ops[0]].ty.clone();
-        let target = if cr.rw.body[op].name == "arith.mulsi_extended" { "spirv.SMulExtended" } else { "spirv.UMulExtended" };
+        let target = if cr.rw.body[op].name() == "arith.mulsi_extended" { "spirv.SMulExtended" } else { "spirv.UMulExtended" };
         let res = cr.build(OpData::build(target).operands(&ops), Self::pair_struct(&ty));
         let lo = Self::extract(cr, res, 0, ty.clone());
         let hi = Self::extract(cr, res, 1, ty);
@@ -720,25 +720,25 @@ impl ArithToSpirv {
 
     #[convert("arith.maximumf", "arith.minimumf")]
     fn minimum_maximum_gl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
-        let t = if cr.rw.body[op].name == "arith.maximumf" { "spirv.GL.FMax" } else { "spirv.GL.FMin" };
+        let t = if cr.rw.body[op].name() == "arith.maximumf" { "spirv.GL.FMax" } else { "spirv.GL.FMin" };
         Self::min_max(cr, op, operands, t, true, true)
     }
 
     #[convert("arith.maxnumf", "arith.minnumf")]
     fn minnum_maxnum_gl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
-        let t = if cr.rw.body[op].name == "arith.maxnumf" { "spirv.GL.NMax" } else { "spirv.GL.NMin" };
+        let t = if cr.rw.body[op].name() == "arith.maxnumf" { "spirv.GL.NMax" } else { "spirv.GL.NMin" };
         Self::min_max(cr, op, operands, t, false, false)
     }
 
     #[convert("arith.maximumf", "arith.minimumf")]
     fn minimum_maximum_cl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
-        let t = if cr.rw.body[op].name == "arith.maximumf" { "spirv.CL.fmax" } else { "spirv.CL.fmin" };
+        let t = if cr.rw.body[op].name() == "arith.maximumf" { "spirv.CL.fmax" } else { "spirv.CL.fmin" };
         Self::min_max(cr, op, operands, t, true, true)
     }
 
     #[convert("arith.maxnumf", "arith.minnumf")]
     fn minnum_maxnum_cl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
-        let t = if cr.rw.body[op].name == "arith.maxnumf" { "spirv.CL.fmax" } else { "spirv.CL.fmin" };
+        let t = if cr.rw.body[op].name() == "arith.maxnumf" { "spirv.CL.fmax" } else { "spirv.CL.fmin" };
         Self::min_max(cr, op, operands, t, false, false)
     }
 }

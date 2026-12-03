@@ -13,7 +13,7 @@ pub struct ModuleOp<'a> {
 
 impl Print for ModuleOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
-        p.op_name(Self::NAME)?;
+        p.op_name(Self::spec().name)?;
         if let Some(name) = &self.sym_name {
             p.write_char(' ')?;
             p.sym_name(name)?;

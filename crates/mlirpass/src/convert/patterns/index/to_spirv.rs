@@ -36,7 +36,7 @@ impl IndexToSpirv {
 impl IndexToSpirv {
     #[convert("index.add", "index.sub", "index.mul", "index.divs", "index.divu", "index.rems", "index.remu", "index.maxs", "index.maxu", "index.mins", "index.minu", "index.shl", "index.shrs", "index.shru", "index.and", "index.or", "index.xor")]
     fn elementwise(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        let spirv = match &*cr.rw.body[op].name {
+        let spirv = match &*cr.rw.body[op].name() {
             "index.add" => "spirv.IAdd",
             "index.sub" => "spirv.ISub",
             "index.mul" => "spirv.IMul",
@@ -60,7 +60,7 @@ impl IndexToSpirv {
 
     #[convert("index.maxs", "index.maxu", "index.mins", "index.minu")]
     fn min_max_cl(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        let spirv = match &*cr.rw.body[op].name {
+        let spirv = match &*cr.rw.body[op].name() {
             "index.maxs" => "spirv.CL.s_max",
             "index.maxu" => "spirv.CL.u_max",
             "index.mins" => "spirv.CL.s_min",
@@ -71,7 +71,7 @@ impl IndexToSpirv {
 
     #[convert("index.bool.constant")]
     fn bool_constant(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        let Some(value) = cr.rw.body[op].get("value").cloned() else { return false };
+        let Some(value) = cr.rw.body[op].get("value") else { return false };
         cr.replace_new(op, OpData::build("spirv.Constant").with("value", value), &[Type::I1]);
         true
     }
@@ -80,7 +80,7 @@ impl IndexToSpirv {
     fn constant(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
         let Some(ty) = Self::index(cr) else { return false };
         let w = ty.bit_width().unwrap_or(32);
-        let Some(v) = cr.rw.body[op].get("value").and_then(|a| Const::try_from(a).ok()).and_then(|c| c.as_int()) else { return false };
+        let Some(v) = cr.rw.body[op].get("value").and_then(|a| Const::try_from(&a).ok()).and_then(|c| c.as_int()) else { return false };
         let value: Attribute = Const::int(v.trunc(w), ty.clone()).into();
         cr.replace_new(op, OpData::build("spirv.Constant").with("value", value), &[ty]);
         true
@@ -148,7 +148,7 @@ impl IndexToSpirv {
         if src == dst {
             cr.replace_values(op, &ops);
         } else {
-            let name = if cr.rw.body[op].name == "index.casts" { "spirv.SConvert" } else { "spirv.UConvert" };
+            let name = if cr.rw.body[op].name() == "index.casts" { "spirv.SConvert" } else { "spirv.UConvert" };
             cr.replace_new(op, OpData::build(name).operands(&ops), &[dst]);
         }
         true

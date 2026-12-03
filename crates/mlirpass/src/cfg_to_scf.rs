@@ -162,7 +162,7 @@ impl<'i, 'a> Lift<'i, 'a> {
     }
 
     fn successor(body: &Body<'_>, e: Edge) -> BlockId {
-        body[e.term].successors[e.index]
+        body[e.term].successors()[e.index]
     }
 
     fn term(body: &Body<'_>, b: BlockId) -> OpId {
@@ -171,7 +171,7 @@ impl<'i, 'a> Lift<'i, 'a> {
 
     fn successor_edges(body: &Body<'_>, b: BlockId) -> Vec<Edge> {
         let t = Self::term(body, b);
-        (0..body[t].successors.len()).map(|index| Edge { term: t, index }).collect()
+        (0..body[t].successors().len()).map(|index| Edge { term: t, index }).collect()
     }
 
     fn preds(&self, b: BlockId) -> Vec<Edge> {
@@ -186,13 +186,13 @@ impl<'i, 'a> Lift<'i, 'a> {
     }
 
     fn add_uses(&mut self, body: &Body<'_>, term: OpId) {
-        for (index, s) in body[term].successors.clone().into_iter().enumerate() {
+        for (index, s) in body[term].successors().into_iter().enumerate() {
             self.preds.entry(s).or_default().insert(0, Edge { term, index });
         }
     }
 
     fn drop_uses(&mut self, body: &Body<'_>, term: OpId) {
-        for s in body[term].successors.clone() {
+        for s in body[term].successors() {
             if let Some(l) = self.preds.get_mut(&s) {
                 l.retain(|e| e.term != term);
             }
@@ -204,21 +204,21 @@ impl<'i, 'a> Lift<'i, 'a> {
         if let Some(l) = self.preds.get_mut(&old) {
             l.retain(|x| *x != e);
         }
-        body[e.term].successors[e.index] = to;
+        body[e.term].successors()[e.index] = to;
         self.preds.entry(to).or_default().insert(0, e);
     }
 
     fn replace_block_uses(&mut self, body: &mut Body<'_>, from: BlockId, to: BlockId) {
         let moved = self.preds.remove(&from).unwrap_or_default();
         for e in &moved {
-            body[e.term].successors[e.index] = to;
+            body[e.term].successors()[e.index] = to;
             self.preds.entry(to).or_default().insert(0, *e);
         }
     }
 
     fn succ_operands(body: &Body<'_>, e: Edge) -> Vec<ValueId> {
         let r = body.successor_operands(e.term, e.index).unwrap_or(0..0);
-        body[e.term].operands[r].to_vec()
+        body[e.term].operands()[r].to_vec()
     }
 
     fn set_succ_operands(body: &mut Body<'_>, e: Edge, values: &[ValueId]) {
@@ -418,7 +418,7 @@ impl<'i, 'a> Lift<'i, 'a> {
     }
 
     fn equivalent(body: &Body<'_>, a: OpId, b: OpId) -> bool {
-        body[a].name == body[b].name && body[a].properties == body[b].properties && body[a].attributes == body[b].attributes && body.types(&body[a].operands) == body.types(&body[b].operands)
+        body[a].name() == body[b].name() && body[a].all_attrs() == body[b].all_attrs() && body.types(&body[a].operands()) == body.types(&body[b].operands())
     }
 
     fn combine_exit(&mut self, body: &mut Body<'a>, ret: OpId) {
@@ -431,16 +431,16 @@ impl<'i, 'a> Lift<'i, 'a> {
         let exit = match found {
             Some((_, e)) => e,
             None => {
-                let loc = body[ret].loc.clone();
-                let args: Vec<_> = body.types(&body[ret].operands).into_iter().map(|t| (t, loc.clone())).collect();
+                let loc = body[ret].loc();
+                let args: Vec<_> = body.types(&body[ret].operands()).into_iter().map(|t| (t, loc.clone())).collect();
                 let e = Self::new_block_after(body, self.region, None, args);
                 self.exits.push((ret, e));
                 e
             }
         };
         let block = body[ret].parent.expect("in a block");
-        let operands = body[ret].operands.to_vec();
-        let loc = body[ret].loc.clone();
+        let operands = body[ret].operands().to_vec();
+        let loc = body[ret].loc();
         let at = At::terminator(body, block);
         self.branch_to(body, at, loc, exit, &operands);
         if found.is_some() {
@@ -519,7 +519,7 @@ impl<'i, 'a> Lift<'i, 'a> {
         let latch = self.single_pred(body, exit).expect("the latch alone leads to the exit block");
         let region = body[header].parent.expect("in region");
         let lt = Self::term(body, latch);
-        let (hi, ei) = if body[lt].successors[0] == header { (0, 1) } else { (1, 0) };
+        let (hi, ei) = if body[lt].successors()[0] == header { (0, 1) } else { (1, 0) };
         let header_edge = Edge { term: lt, index: hi };
         let exit_edge = Edge { term: lt, index: ei };
         let mut header_operands = Self::succ_operands(body, header_edge);
@@ -625,14 +625,14 @@ impl<'i, 'a> Lift<'i, 'a> {
             if entry.len() > 1 {
                 let mut edges = entry.clone();
                 edges.extend(back.iter().copied());
-                let loc = body[Self::term(body, header)].loc.clone();
+                let loc = body[Self::term(body, header)].loc();
                 let m = self.single_entry(body, loc, &edges);
                 header = m.block;
             }
             if !cycle.contains(&header) {
                 cycle.push(header);
             }
-            let loc = body[back[0].term].loc.clone();
+            let loc = body[back[0].term].loc();
             let (latch, condition, exit) = self.single_exiting_latch(body, loc, &back, &exits)?;
             if !cycle.contains(&latch) {
                 cycle.push(latch);
@@ -764,7 +764,7 @@ impl<'i, 'a> Lift<'i, 'a> {
         let first = Self::successor(body, cont_edges[0]);
         let mut continuation = cont_edges.iter().all(|e| Self::successor(body, *e) == first).then_some(first);
         if continuation.is_none() || !post_dominates_all {
-            let loc = body[cont_edges[0].term].loc.clone();
+            let loc = body[cont_edges[0].term].loc();
             let m = self.single_entry(body, loc, &cont_edges);
             continuation = Some(m.block);
         }
@@ -801,14 +801,14 @@ impl<'i, 'a> Lift<'i, 'a> {
         self.drop_uses(body, et);
         body.erase(et);
         for (b, values) in empty {
-            let loc = body[op].loc.clone();
+            let loc = body[op].loc();
             self.interface.branch_region_terminator(body, At::end(b), loc, op, None, &values)?;
         }
         for e in self.preds(continuation) {
             let user = e.term;
             let block = body[user].parent.expect("in a block");
             let operands = Self::succ_operands(body, Edge { term: user, index: 0 });
-            let loc = body[user].loc.clone();
+            let loc = body[user].loc();
             let at = At::terminator(body, block);
             self.interface.branch_region_terminator(body, at, loc, op, Some(user), &operands)?;
             self.drop_uses(body, user);
@@ -836,7 +836,7 @@ impl<'i, 'a> Lift<'i, 'a> {
         for &b in &blocks {
             if !reachable.contains(&b) {
                 if let Some(first) = body.first_op(b) {
-                    let msg = alloc::format!("'{}' op transformation does not support unreachable blocks", body[first].name);
+                    let msg = alloc::format!("'{}' op transformation does not support unreachable blocks", body[first].name());
                     body.emit_error(first, msg);
                 }
                 return false;
@@ -849,22 +849,22 @@ impl<'i, 'a> Lift<'i, 'a> {
             }
         }
         for o in ops {
-            if body[o].successors.is_empty() {
+            if body[o].successors().is_empty() {
                 continue;
             }
             if !body.is_branch(o) {
-                let msg = alloc::format!("'{}' op transformation does not support terminators with successors not implementing BranchOpInterface", body[o].name);
+                let msg = alloc::format!("'{}' op transformation does not support terminators with successors not implementing BranchOpInterface", body[o].name());
                 body.emit_error(o, msg);
                 return false;
             }
             if !body.is_memory_effect_free(o) {
-                let msg = alloc::format!("'{}' op transformation does not support terminators with side effects", body[o].name);
+                let msg = alloc::format!("'{}' op transformation does not support terminators with side effects", body[o].name());
                 body.emit_error(o, msg);
                 return false;
             }
-            for i in 0..body[o].successors.len() {
+            for i in 0..body[o].successors().len() {
                 if body.successor_layout(o, i).is_some_and(|(produced, _)| produced > 0) {
-                    let msg = alloc::format!("'{}' op transformation does not support operations with operation-produced successor operands", body[o].name);
+                    let msg = alloc::format!("'{}' op transformation does not support operations with operation-produced successor operands", body[o].name());
                     body.emit_error(o, msg);
                     return false;
                 }
@@ -876,7 +876,7 @@ impl<'i, 'a> Lift<'i, 'a> {
             }
             let t = Lift::term(body, b);
             if !self.interface.can_convert_multi_successor(body, t) {
-                let msg = alloc::format!("'{}' op cannot convert unknown control flow op to structured control flow", body[t].name);
+                let msg = alloc::format!("'{}' op cannot convert unknown control flow op to structured control flow", body[t].name());
                 body.emit_error(t, msg);
                 return false;
             }
@@ -890,14 +890,14 @@ pub fn transform_cfg_to_scf<'a>(body: &mut Body<'a>, region: RegionId, interface
         return Ok(false);
     }
     let owner = body[region].parent;
-    let loc = body[owner].loc.clone();
+    let loc = body[owner].loc();
     let mut s = Lift { interface, region, loc, switch_values: Vec::new(), undef: Vec::new(), preds: BTreeMap::new(), dom: BTreeMap::new(), exits: Vec::new() };
     for b in body[region].blocks.to_vec() {
         for o in body.block_ops(b) {
             let mut nested = Vec::new();
             body.walk(o, &mut |x| nested.push(x));
             for x in nested {
-                if !body[x].successors.is_empty() {
+                if !body[x].successors().is_empty() {
                     s.add_uses(body, x);
                 }
             }

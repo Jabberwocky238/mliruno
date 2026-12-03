@@ -176,7 +176,7 @@ impl PassArgs {
                 }
             }
             impl ::mlirpass::Run for #ty {
-                fn run<'a>(&self, body: &mut ::mlirpass::Body<'a>, op: ::mlirpass::OpId, exec: &::mlirpass::Exec<'_>) -> Result<(), ::mlirformat::Error> {
+                fn run<'a>(&self, body: &mut ::mlirpass::Body<'a>, op: ::mlirformat::OpId, exec: &::mlirpass::Exec<'_>) -> Result<(), ::mlirformat::Error> {
                     #(#attrs)*
                     fn pass #generics (#inputs) #output #block
                     #call

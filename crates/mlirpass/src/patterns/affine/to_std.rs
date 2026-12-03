@@ -4,13 +4,12 @@ use alloc::vec::Vec;
 use crate::patterns;
 use mlirformat::{arith, Attribute, Type};
 
-use crate::{Build, ConversionRewriter, OpData, OpId, TypedOp, ValueId};
+use crate::{Build, ConversionRewriter, OpData, OpId, ValueId};
 use mlirformat::{AffineBin, AffineExpr, AffineMap};
 
 pub trait AffineExpand<'a>: Build<'a> {
     fn index_constant(&mut self, v: i64) -> ValueId {
-        let (data, types) = arith::Constant::new(Attribute::index(v), Type::Index).split();
-        let o = self.make(data, &types);
+        let o = self.make_op(alloc::boxed::Box::new(arith::Constant::new(Attribute::index(v), Type::Index)));
         self.body()[o].results[0]
     }
 
@@ -114,7 +113,7 @@ impl AffineToStd {
     #[convert("affine.apply")]
     fn apply(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
         let Some(map) = Self::map_of(cr, op, "map") else { return false };
-        let ops = cr.rw.body[op].operands.clone();
+        let ops = cr.rw.body[op].operands();
         let Some(v) = cr.expand_map(&map, &ops) else { return false };
         cr.replace_values(op, &v);
         true
@@ -132,7 +131,7 @@ impl AffineToStd {
 
     fn min_or_max(cr: &mut Cr<'_, '_, '_>, op: OpId, max: bool) -> bool {
         let Some(map) = Self::map_of(cr, op, "map") else { return false };
-        let ops = cr.rw.body[op].operands.clone();
+        let ops = cr.rw.body[op].operands();
         let Some(v) = cr.min_max(&map, &ops, max) else { return false };
         cr.replace_values(op, &[v]);
         true
@@ -140,10 +139,10 @@ impl AffineToStd {
 
     #[convert("affine.load", "affine.prefetch", "affine.store", "affine.vector_load", "affine.vector_store")]
     fn access(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        let name = alloc::string::String::from(&*cr.rw.body[op].name);
+        let name = alloc::string::String::from(&*cr.rw.body[op].name());
         let start = if name.contains("store") { 2 } else { 1 };
         let Some(map) = Self::map_of(cr, op, "map") else { return false };
-        let ops = cr.rw.body[op].operands.clone();
+        let ops = cr.rw.body[op].operands();
         let Some(idx) = cr.expand_map(&map, &ops[start..]) else { return false };
         let mut operands = ops[..start].to_vec();
         operands.extend(idx);
@@ -155,7 +154,7 @@ impl AffineToStd {
             "affine.vector_store" => OpData::build("vector.store"),
             _ => {
                 let b = &cr.rw.body[op];
-                OpData::build("memref.prefetch").with("isWrite", b.get("isWrite").cloned().unwrap_or(Attribute::Bool(false))).with("localityHint", b.get("localityHint").cloned().unwrap_or(Attribute::Unit)).with("isDataCache", b.get("isDataCache").cloned().unwrap_or(Attribute::Bool(true)))
+                OpData::build("memref.prefetch").with("isWrite", b.get("isWrite").unwrap_or(Attribute::Bool(false))).with("localityHint", b.get("localityHint").unwrap_or(Attribute::Unit)).with("isDataCache", b.get("isDataCache").unwrap_or(Attribute::Bool(true)))
             }
         };
         data = data.operands(&operands);
@@ -165,10 +164,10 @@ impl AffineToStd {
 
     #[convert("affine.yield")]
     fn yield_op(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        if cr.rw.body.parent_op(op).is_some_and(|p| cr.rw.body[p].name == "scf.parallel") {
+        if cr.rw.body.parent_op(op).is_some_and(|p| cr.rw.body[p].name() == "scf.parallel") {
             return false;
         }
-        let ops = cr.rw.body[op].operands.clone();
+        let ops = cr.rw.body[op].operands();
         cr.replace_new(op, OpData::build("scf.yield").operands(&ops), &[]);
         true
     }
@@ -177,7 +176,7 @@ impl AffineToStd {
     fn for_op(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
         let b = &*cr.rw.body;
         let segs = b.segments(op, "operandSegmentSizes").unwrap_or_default();
-        let ops = b[op].operands.clone();
+        let ops = b[op].operands();
         let (lbo, rest) = ops.split_at(segs[0]);
         let (ubo, inits) = rest.split_at(segs[1]);
         let (Some(lbm), Some(ubm)) = (Self::map_of(cr, op, "lowerBoundMap"), Self::map_of(cr, op, "upperBoundMap")) else { return false };
@@ -191,7 +190,7 @@ impl AffineToStd {
         let new = cr.rw.create_with(OpData::build("scf.for").operands(&operands), &types, |b, f| {
             b.add_region(f);
         });
-        let (from, into) = (cr.rw.body[op].regions[0], cr.rw.body[new].regions[0]);
+        let (from, into) = (cr.rw.body[op].regions()[0], cr.rw.body[new].regions()[0]);
         cr.inline_region(from, into, None);
         let r = cr.rw.body[new].results.clone();
         cr.replace_values(op, &r);
@@ -202,7 +201,7 @@ impl AffineToStd {
     fn if_op(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
         let Some(set) = cr.rw.body.integer_set(op, "condition") else { return false };
         let zero = cr.index_constant(0);
-        let ops = cr.rw.body[op].operands.clone();
+        let ops = cr.rw.body[op].operands();
         let (dims, syms) = ops.split_at(set.dims as usize);
         let mut cond: Option<ValueId> = None;
         for (e, eq) in &set.constraints {
@@ -215,7 +214,7 @@ impl AffineToStd {
         }
         let cond = match cond {
             Some(c) => c,
-            None => cr.emit(&arith::Constant::new(Attribute::Bool(true), Type::int(1))),
+            None => cr.emit(arith::Constant::new(Attribute::Bool(true), Type::int(1))),
         };
         let types = cr.rw.body.types(&cr.rw.body[op].results.clone());
         let new = cr.rw.create_with(OpData::build("scf.if").operands(&[cond]), &types, |b, f| {
@@ -223,7 +222,7 @@ impl AffineToStd {
             b.add_region(f);
         });
         for i in 0..2 {
-            let (from, into) = (cr.rw.body[op].regions[i], cr.rw.body[new].regions[i]);
+            let (from, into) = (cr.rw.body[op].regions()[i], cr.rw.body[new].regions()[i]);
             cr.inline_region(from, into, None);
         }
         let r = cr.rw.body[new].results.clone();
@@ -235,7 +234,7 @@ impl AffineToStd {
     fn dma_start(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
         let maps = ["src_map", "dst_map", "tag_map"].map(|n| Self::map_of(cr, op, n));
         let [Some(src), Some(dst), Some(tag)] = maps else { return false };
-        let ops = cr.rw.body[op].operands.clone();
+        let ops = cr.rw.body[op].operands();
         let inputs = |m: &AffineMap| (m.dims + m.syms) as usize;
         let src_at = 0;
         let dst_at = src_at + 1 + inputs(&src);
@@ -259,7 +258,7 @@ impl AffineToStd {
     #[convert("affine.dma_wait")]
     fn dma_wait(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
         let Some(tag) = Self::map_of(cr, op, "tag_map") else { return false };
-        let ops = cr.rw.body[op].operands.clone();
+        let ops = cr.rw.body[op].operands();
         let n = (tag.dims + tag.syms) as usize;
         let Some(ti) = cr.expand_map(&tag, &ops[1..1 + n]) else { return false };
         let mut operands = vec![ops[0]];
@@ -273,11 +272,11 @@ impl AffineToStd {
     fn parallel(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
         let (Some(lbm), Some(ubm)) = (Self::map_of(cr, op, "lowerBoundsMap"), Self::map_of(cr, op, "upperBoundsMap")) else { return false };
         let b = &*cr.rw.body;
-        let groups = |n: &str| b[op].get(n).and_then(|a| mlirformat::Const::try_from(a).ok()).and_then(|c| c.ints());
-        let ints = |n: &str| b[op].get(n).and_then(Attribute::int_values);
+        let groups = |n: &str| b[op].get(n).and_then(|a| mlirformat::Const::try_from(&a).ok()).and_then(|c| c.ints());
+        let ints = |n: &str| b[op].get(n).as_ref().and_then(Attribute::int_values);
         let (Some(lg), Some(ug), Some(steps), Some(reductions)) = (groups("lowerBoundsGroups"), groups("upperBoundsGroups"), ints("steps"), ints("reductions")) else { return false };
         let Some(kinds) = reductions.iter().map(|k| Reduction::of(*k)).collect::<Option<Vec<_>>>() else { return false };
-        let ops = b[op].operands.clone();
+        let ops = b[op].operands();
         let (lbo, ubo) = ops.split_at((lbm.dims + lbm.syms) as usize);
         let sub = |m: &AffineMap, groups: &[i64], i: usize| {
             let start: i64 = groups[..i].iter().sum();
@@ -295,7 +294,7 @@ impl AffineToStd {
         let mut inits = Vec::new();
         for (k, ty) in kinds.iter().zip(&types) {
             let Some(v) = k.identity(ty) else { return false };
-            inits.push(cr.emit(&arith::Constant::new(v, ty.clone())));
+            inits.push(cr.emit(arith::Constant::new(v, ty.clone())));
         }
         let n = lbs.len();
         let mut operands = lbs;
@@ -305,11 +304,11 @@ impl AffineToStd {
         let new = cr.rw.create_with(OpData::build("scf.parallel").operands(&operands).segments(&[n, n, n, inits.len()]), &types, |b, f| {
             b.add_region(f);
         });
-        let (from, into) = (cr.rw.body[op].regions[0], cr.rw.body[new].regions[0]);
+        let (from, into) = (cr.rw.body[op].regions()[0], cr.rw.body[new].regions()[0]);
         cr.inline_region(from, into, None);
         let block = cr.rw.body[into].blocks[0];
         let Some(term) = cr.terminator(block) else { return false };
-        let yielded = cr.rw.body[term].operands.clone();
+        let yielded = cr.rw.body[term].operands();
         cr.rw.set_before(term);
         let reduce = cr.rw.create_with(OpData::build("scf.reduce").operands(&yielded), &[], |b, r| {
             for v in &yielded {
@@ -319,7 +318,7 @@ impl AffineToStd {
             }
         });
         for (i, k) in kinds.iter().enumerate() {
-            let region = cr.rw.body[reduce].regions[i];
+            let region = cr.rw.body[reduce].regions()[i];
             let blk = cr.rw.body[region].blocks[0];
             let (l, r) = (cr.rw.body[blk].args[0], cr.rw.body[blk].args[1]);
             cr.rw.set_end(blk);
@@ -369,7 +368,7 @@ impl AffineToStd {
     #[convert("affine.delinearize_index")]
     fn delinearize(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
         let b = &*cr.rw.body;
-        let idx = b[op].operands[0];
+        let idx = b[op].operands()[0];
         let n = b[op].results.len();
         let mut basis = b.dense_i64(op, "static_basis");
         if n == basis.len() {
@@ -379,7 +378,7 @@ impl AffineToStd {
             cr.replace_values(op, &[idx]);
             return true;
         }
-        let dynamic = b[op].operands[1..].to_vec();
+        let dynamic = b[op].operands()[1..].to_vec();
         let strides = Self::strides(cr, &dynamic, &basis, true);
         let zero = cr.index_constant(0);
         let mut results = vec![cr.arith2("arith.floordivsi", idx, strides[0])];
@@ -426,12 +425,12 @@ impl AffineToStd {
     fn linearize(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
         let b = &*cr.rw.body;
         let segs = b.segments(op, "operandSegmentSizes").unwrap_or_default();
-        let multi = b[op].operands[..segs[0]].to_vec();
+        let multi = b[op].operands()[..segs[0]].to_vec();
         if multi.is_empty() {
-            cr.replace_by(op, &arith::Constant::new(Attribute::index(0), Type::Index));
+            cr.replace_by(op, arith::Constant::new(Attribute::index(0), Type::Index));
             return true;
         }
-        let dynamic = b[op].operands[segs[0]..].to_vec();
+        let dynamic = b[op].operands()[segs[0]..].to_vec();
         let mut basis = b.dense_i64(op, "static_basis");
         if multi.len() == basis.len() {
             basis.remove(0);

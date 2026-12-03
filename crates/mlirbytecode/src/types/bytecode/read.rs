@@ -1238,7 +1238,7 @@ impl Reader<'_> {
             }
             regions.push(region);
         }
-        Ok(Operation { results, name: name.into(), operands, successors, properties, regions, attributes, ty: FunctionType { inputs, results: result_types }, loc: Some(loc.into()), raw: None })
+        Ok(Operation { results, name: name.into(), operands, successors, properties, regions, attributes, ty: FunctionType { inputs, results: result_types }, loc: Some(loc.into()) })
     }
 
     /// An op's properties as the attribute the generic form shows

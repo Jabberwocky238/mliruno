@@ -41,7 +41,7 @@ pub struct FuncOp<'a> {
 impl Print for FuncOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let Type::Function(ty) = &self.function_type else { return Err(fmt::Error) };
-        p.op_name(Self::NAME)?;
+        p.op_name(Self::spec().name)?;
         if let Some(v) = &self.sym_visibility {
             write!(p, " {v}")?;
         }
@@ -148,7 +148,7 @@ pub struct CallIndirect<'a> {
 
 impl Print for CallIndirect<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
-        p.op_name(Self::NAME)?;
+        p.op_name(Self::spec().name)?;
         p.write_char(' ')?;
         p.value(self.callee)?;
         p.write_char('(')?;

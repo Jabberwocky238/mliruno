@@ -11,7 +11,7 @@ use mlirformat::spirv_types::{SpirvMember, SpirvType};
 use mlirformat::{Attribute, Const, Error, FloatKind, Operation, Scalar, Signedness, Type};
 
 use mlirformat::Index;
-use mlirformat::index::{BlockId, OpId, RegionId, ValueId};
+use mlirformat::numbering::{BlockId, OpId, RegionId, ValueId};
 
 fn err<T>(msg: impl Into<String>) -> Result<T, Error> {
     Err(Error(format!("glsl: {}", msg.into())))

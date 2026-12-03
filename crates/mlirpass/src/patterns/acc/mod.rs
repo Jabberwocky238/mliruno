@@ -17,7 +17,7 @@ impl AccCanon {
         if segs.get(IF_COND) != Some(&1) {
             return None;
         }
-        b.int_constant(b[op].operands[0]).map(|v| v != 0)
+        b.int_constant(b[op].operands()[0]).map(|v| v != 0)
     }
 
     fn drop_if(rw: &mut Rewriter<'_, '_>, op: OpId) {
@@ -64,11 +64,11 @@ impl AccCanon {
             Self::drop_if(rw, op);
             return true;
         }
-        let block = rw.body[rw.body[op].regions[0]].blocks[0];
+        let block = rw.body[rw.body[op].regions()[0]].blocks[0];
         let term = rw.body.last_op(block).expect("a terminator");
         let parent = rw.body[op].parent.expect("placed");
         rw.inline_block_before(block, parent, Some(op), &[]);
-        let results = rw.body[term].operands.to_vec();
+        let results = rw.body[term].operands().to_vec();
         rw.replace_op(op, &results);
         rw.erase_op(term);
         true
@@ -77,18 +77,18 @@ impl AccCanon {
     #[rewrite("acc.atomic.update", name = "AccAtomicUpdate")]
     fn atomic_update(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         let b = &*rw.body;
-        let Some(&block) = b[op].regions.first().and_then(|r| b[*r].blocks.first()) else { return false };
+        let Some(&block) = b[op].regions().first().and_then(|r| b[*r].blocks.first()) else { return false };
         let Some(first) = b.first_op(block) else { return false };
-        if b[first].name != "acc.yield" {
+        if b[first].name() != "acc.yield" {
             return false;
         }
-        let (Some(&yielded), Some(&arg)) = (b[first].operands.first(), b[block].args.first()) else { return false };
+        let (Some(&yielded), Some(&arg)) = (b[first].operands().first(), b[block].args.first()) else { return false };
         if yielded == arg {
             rw.erase_op(op);
             return true;
         }
-        let mut operands = vec![b[op].operands[0], yielded];
-        operands.extend(b[op].operands.get(1).copied());
+        let mut operands = vec![b[op].operands()[0], yielded];
+        operands.extend(b[op].operands().get(1).copied());
         rw.replace_with(op, OpData::build("acc.atomic.write").operands(&operands), &[]);
         true
     }
@@ -96,7 +96,7 @@ impl AccCanon {
     #[rewrite("acc.kernel_environment")]
     fn remove_empty_kernel_environment(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         let b = &*rw.body;
-        let block = b[b[op].regions[0]].blocks[0];
+        let block = b[b[op].regions()[0]].blocks[0];
         if b.first_op(block).is_some() {
             return false;
         }

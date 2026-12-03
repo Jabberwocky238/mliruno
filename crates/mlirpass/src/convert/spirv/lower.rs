@@ -69,7 +69,7 @@ impl ClientApi {
                     None => ok = false,
                 }
             }
-            for r in body[o].regions.clone() {
+            for r in body[o].regions() {
                 for b in body[r].blocks.clone() {
                     for a in body[b].args.clone() {
                         match self.map_type(&body[a].ty) {
@@ -79,16 +79,11 @@ impl ClientApi {
                     }
                 }
             }
-            if !body[o].properties.is_empty() {
-                match self.map_attr(&Attribute::Dict(body[o].properties.clone())) {
-                    Some(Attribute::Dict(p)) => body[o].properties = p,
-                    _ => ok = false,
-                }
-            }
-            for i in 0..body[o].attributes.len() {
-                if let Some(v) = body[o].attributes[i].value.clone() {
-                    match self.map_attr(&v) {
-                        Some(v) => body[o].attributes[i].value = Some(v),
+            for a in body[o].all_attrs() {
+                if let Some(v) = &a.value {
+                    match self.map_attr(v) {
+                        Some(m) if m != *v => body[o].set(&a.name, m),
+                        Some(_) => {}
                         None => ok = false,
                     }
                 }
@@ -119,7 +114,7 @@ impl<'a> SpirvBuild<'a> for ConversionRewriter<'_, 'a, '_> {
         let mut at = b.parent_op(op);
         while let Some(o) = at {
             if b.is_symbol_table(o) {
-                return b[b[o].regions[0]].blocks.first().copied();
+                return b[b[o].regions()[0]].blocks.first().copied();
             }
             at = b.parent_op(o);
         }
@@ -130,7 +125,7 @@ impl<'a> SpirvBuild<'a> for ConversionRewriter<'_, 'a, '_> {
         let block = self.symbol_table_block(op)?;
         let existing = self.rw.body.ops(block).find(|o| {
             let d = &self.rw.body[*o];
-            d.name == "spirv.GlobalVariable" && matches!(d.get("built_in"), Some(Attribute::Str { lit, .. }) if &**lit == builtin)
+            d.name() == "spirv.GlobalVariable" && matches!(d.get("built_in"), Some(Attribute::Str { lit, .. }) if &*lit == builtin)
         });
         let var = match existing {
             Some(v) => v,
@@ -149,8 +144,8 @@ impl<'a> SpirvBuild<'a> for ConversionRewriter<'_, 'a, '_> {
                 v
             }
         };
-        let Some(Attribute::Type(ptr)) = self.rw.body[var].get("type").cloned() else { return None };
-        let Some(Attribute::Str { lit, .. }) = self.rw.body[var].get("sym_name").cloned() else { return None };
+        let Some(Attribute::Type(ptr)) = self.rw.body[var].get("type") else { return None };
+        let Some(Attribute::Str { lit, .. }) = self.rw.body[var].get("sym_name") else { return None };
         let addr = self.build(OpData::build("spirv.mlir.addressof").with("variable", Attribute::SymbolRef(alloc::vec![lit])), ptr.clone());
         let loaded = match SpirvType::try_from(&ptr) {
             Ok(SpirvType::Ptr { pointee, .. }) => (*pointee).clone(),

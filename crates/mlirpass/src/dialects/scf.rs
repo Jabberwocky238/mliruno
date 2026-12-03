@@ -1,9 +1,11 @@
+use mlirformat::interfaces::types::Ofr;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use mlirformat::Attribute;
 
-use crate::{Body, DialectInliner, MemrefOfr as Ofr, OpId, OpInterfaces, Operand, Point, Succ, ValueId};
+use crate::{Body, DialectInliner, OpId, OpInterfaces, ValueId};
+use mlirformat::interfaces::types::{Operand, Point, Succ};
 
 pub struct ScfDialect;
 
@@ -22,19 +24,19 @@ impl OpInterfaces for ScfDialect {
     }
 
     fn speculatability(&self, b: &Body<'_>, op: OpId) -> Option<bool> {
-        match &*b[op].name {
-            "scf.for" => (b.int_constant(b[op].operands[2]) == Some(1)).then_some(true),
+        match &*b[op].name() {
+            "scf.for" => (b.int_constant(b[op].operands()[2]) == Some(1)).then_some(true),
             _ => None,
         }
     }
 
     fn is_region_branch(&self, b: &Body<'_>, op: OpId) -> bool {
-        matches!(&*b[op].name, "scf.for" | "scf.if" | "scf.while" | "scf.execute_region" | "scf.index_switch")
+        matches!(&*b[op].name(), "scf.for" | "scf.if" | "scf.while" | "scf.execute_region" | "scf.index_switch")
     }
 
     fn region_successors(&self, b: &Body<'_>, op: OpId, point: Point) -> Vec<(Succ, Vec<ValueId>)> {
         let results = b[op].results.clone();
-        match &*b[op].name {
+        match &*b[op].name() {
             "scf.for" => {
                 let body = (Succ::Region(0), b.region_args(op, 0, 1));
                 let parent = (Succ::Parent, results.to_vec());
@@ -47,18 +49,18 @@ impl OpInterfaces for ScfDialect {
             }
             "scf.if" => match point {
                 Point::Parent => {
-                    let else_empty = b[b[op].regions[1]].blocks.is_empty();
+                    let else_empty = b[b[op].regions()[1]].blocks.is_empty();
                     vec![(Succ::Region(0), Vec::new()), if else_empty { (Succ::Parent, results.to_vec()) } else { (Succ::Region(1), Vec::new()) }]
                 }
                 Point::Terminator(_) => vec![(Succ::Parent, results.to_vec())],
             },
             "scf.while" => match point {
                 Point::Parent => vec![(Succ::Region(0), b.region_args(op, 0, 0))],
-                Point::Terminator(t) if b[t].name == "scf.condition" => vec![(Succ::Region(1), b.region_args(op, 1, 0)), (Succ::Parent, results.to_vec())],
+                Point::Terminator(t) if b[t].name() == "scf.condition" => vec![(Succ::Region(1), b.region_args(op, 1, 0)), (Succ::Parent, results.to_vec())],
                 Point::Terminator(_) => vec![(Succ::Region(0), b.region_args(op, 0, 0))],
             },
             "scf.execute_region" | "scf.index_switch" => match point {
-                Point::Parent => (0..b[op].regions.len()).map(|r| (Succ::Region(r), Vec::new())).collect(),
+                Point::Parent => (0..b[op].regions().len()).map(|r| (Succ::Region(r), Vec::new())).collect(),
                 Point::Terminator(_) => vec![(Succ::Parent, results.to_vec())],
             },
             _ => Vec::new(),
@@ -66,16 +68,16 @@ impl OpInterfaces for ScfDialect {
     }
 
     fn entry_operands(&self, b: &Body<'_>, op: OpId) -> Vec<Operand> {
-        let from = match &*b[op].name {
+        let from = match &*b[op].name() {
             "scf.for" => 3,
             "scf.while" => 0,
             _ => return Vec::new(),
         };
-        (from..b[op].operands.len()).map(|i| (op, i)).collect()
+        (from..b[op].operands().len()).map(|i| (op, i)).collect()
     }
 
     fn entry_successors<'a>(&self, b: &Body<'a>, op: OpId, c: &[Option<Attribute<'a>>], all: Vec<(Succ, Vec<ValueId>)>) -> Vec<(Succ, Vec<ValueId>)> {
-        match &*b[op].name {
+        match &*b[op].name() {
             "scf.if" => match Body::selector_of(&c[0]) {
                 Some(1) => vec![all[0].clone()],
                 Some(_) => vec![all[1].clone()],
@@ -92,15 +94,15 @@ impl OpInterfaces for ScfDialect {
     }
 
     fn is_region_terminator(&self, b: &Body<'_>, t: OpId) -> bool {
-        matches!(&*b[t].name, "scf.yield" | "scf.condition")
+        matches!(&*b[t].name(), "scf.yield" | "scf.condition")
     }
 
     fn terminator_skip(&self, b: &Body<'_>, t: OpId) -> usize {
-        usize::from(b[t].name == "scf.condition")
+        usize::from(b[t].name() == "scf.condition")
     }
 
     fn terminator_successors<'a>(&self, b: &Body<'a>, t: OpId, c: &[Option<Attribute<'a>>], all: Vec<(Succ, Vec<ValueId>)>) -> Vec<(Succ, Vec<ValueId>)> {
-        if b[t].name != "scf.condition" {
+        if b[t].name() != "scf.condition" {
             return all;
         }
         match Body::selector_of(&c[0]) {
@@ -113,7 +115,7 @@ impl OpInterfaces for ScfDialect {
 
 impl ScfDialect {
     fn static_trip_count(b: &Body<'_>, op: OpId) -> Option<mlirformat::ApInt> {
-        let [lb, ub, step] = [0, 1, 2].map(|i| Ofr::V(b[op].operands[i]));
+        let [lb, ub, step] = [0, 1, 2].map(|i| Ofr::V(b[op].operands()[i]));
         b.const_trip_count(lb, ub, step, b[op].get("unsignedCmp").is_none())
     }
 }
@@ -157,14 +159,15 @@ impl Body<'_> {
             (None, None) => {
                 let (Ofr::V(lb), Ofr::V(ub)) = (lb, ub) else { return None };
                 let add = self.def_named(ub, "arith.addi")?;
-                let flags = match self[add].get("overflowFlags") {
+                let flags_attr = self[add].get("overflowFlags");
+                let flags = match &flags_attr {
                     Some(mlirformat::Attribute::Extended { ext, .. }) => ext.body.as_deref().unwrap_or(""),
                     _ => "",
                 };
-                if !flags.contains(if signed { "nsw" } else { "nuw" }) || self[add].operands[0] != lb {
+                if !flags.contains(if signed { "nsw" } else { "nuw" }) || self[add].operands()[0] != lb {
                     return None;
                 }
-                let d = cst(Ofr::V(self[add].operands[1]))?;
+                let d = cst(Ofr::V(self[add].operands()[1]))?;
                 if d.is_negative() {
                     return Some(ApInt::zero(width));
                 }
@@ -190,10 +193,10 @@ impl DialectInliner for ScfDialect {
     }
 
     fn replace_with_terminator(&self, b: &mut Body<'_>, op: OpId, results: &[ValueId]) {
-        if b[op].name != "scf.yield" {
+        if b[op].name() != "scf.yield" {
             return;
         }
-        for (r, v) in results.iter().zip(b[op].operands.clone()) {
+        for (r, v) in results.iter().zip(b[op].operands()) {
             b.replace_all_uses(*r, v);
         }
     }
@@ -208,7 +211,8 @@ mod bufferizable {
     use mlirformat::{Error, Shaped, ShapedKind, Type};
 
     use super::ScfDialect;
-    use crate::{buffer_of, buffer_type, is_tensor, replace_with_buffers, AliasingOperand, AliasingValue, AnalysisState, Body, BufferRelation, Bufferizable, BufferizationOptions, Def, OpData, OpId, Operand, RegionId, Rewriter, ValueId};
+    use crate::{buffer_of, buffer_type, is_tensor, replace_with_buffers, AliasingOperand, AliasingValue, AnalysisState, Body, BufferRelation, Bufferizable, BufferizationOptions, Def, OpData, OpId, RegionId, Rewriter, ValueId};
+use mlirformat::interfaces::types::{Operand};
 
     struct For;
     struct If;
@@ -238,7 +242,7 @@ mod bufferizable {
     }
 
     fn body_of(b: &Body<'_>, op: OpId, r: usize) -> crate::BlockId {
-        b[b[op].regions[r]].blocks[0]
+        b[b[op].regions()[r]].blocks[0]
     }
 
     fn yield_of(b: &Body<'_>, op: OpId, r: usize) -> OpId {
@@ -284,7 +288,7 @@ mod bufferizable {
             return Ok(yielded);
         }
         if memory_space(&init) != memory_space(&yielded) {
-            return Err(Error(format!("'{}' op init_arg and yielded value bufferize to inconsistent memory spaces", b[op].name)));
+            return Err(Error(format!("'{}' op init_arg and yielded value bufferize to inconsistent memory spaces", b[op].name())));
         }
         let Type::Shaped(t) = &b[arg].ty else { return Err(Error("expected a tensor".into())) };
         Ok(BufferizationOptions::fully_dynamic(t, memory_space(&yielded)))
@@ -314,7 +318,7 @@ mod bufferizable {
     }
 
     fn may_have_zero_iterations(b: &Body<'_>, op: OpId) -> bool {
-        match (b.const_index(b[op].operands[0]), b.const_index(b[op].operands[1])) {
+        match (b.const_index(b[op].operands()[0]), b.const_index(b[op].operands()[1])) {
             (Some(lb), Some(ub)) => ub <= lb,
             _ => true,
         }
@@ -327,13 +331,13 @@ mod bufferizable {
 
         fn relation(s: &AnalysisState<'_>, b: &Body<'_>, op: OpId, k: usize) -> BufferRelation {
             let arg = b[body_of(b, op, 0)].args[k + 1];
-            let yielded = b[yield_of(b, op, 0)].operands[k];
+            let yielded = b[yield_of(b, op, 0)].operands()[k];
             if s.equivalent(arg, yielded) { BufferRelation::Equivalent } else { BufferRelation::Unknown }
         }
 
         fn iter_arg_type<'a>(o: &BufferizationOptions, b: &Body<'a>, op: OpId, k: usize, stack: &mut Vec<ValueId>) -> Result<Type<'a>, Error> {
             let arg = b[body_of(b, op, 0)].args[k + 1];
-            loop_iter_arg_type(o, b, op, arg, b[op].operands[3 + k], b[yield_of(b, op, 0)].operands[k], stack)
+            loop_iter_arg_type(o, b, op, arg, b[op].operands()[3 + k], b[yield_of(b, op, 0)].operands()[k], stack)
         }
     }
 
@@ -360,13 +364,13 @@ mod bufferizable {
                 return Ok(());
             }
             let y = yield_of(rw.body, op, 0);
-            let region = rw.body[op].regions[0];
+            let region = rw.body[op].regions()[0];
             rw.set_before(y);
-            let n = rw.body[y].operands.len();
+            let n = rw.body[y].operands().len();
             for k in 0..n {
-                let v = rw.body[y].operands[k];
+                let v = rw.body[y].operands()[k];
                 let arg = rw.body[body_of(rw.body, op, 0)].args[k + 1];
-                if !is_tensor(&rw.body[rw.body[op].operands[3 + k]].ty) || no_external_alias(s, rw.body, v, region, arg) {
+                if !is_tensor(&rw.body[rw.body[op].operands()[3 + k]].ty) || no_external_alias(s, rw.body, v, region, arg) {
                     continue;
                 }
                 let t = s.allocate_tensor_for(rw, v, true)?;
@@ -388,7 +392,7 @@ mod bufferizable {
 
         fn bufferize(&self, rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, op: OpId) -> Result<(), Error> {
             let old_body = body_of(rw.body, op, 0);
-            let operands = rw.body[op].operands.to_vec();
+            let operands = rw.body[op].operands().to_vec();
             let results = rw.body[op].results.to_vec();
             let mut inits = Vec::new();
             for (k, v) in operands[3..].iter().enumerate() {
@@ -404,17 +408,12 @@ mod bufferizable {
             let types: Vec<Type<'_>> = inits.iter().map(|v| rw.body[*v].ty.clone()).collect();
             let mut new_operands = operands[..3].to_vec();
             new_operands.extend(&inits);
-            let old = rw.body[op].clone();
-            let mut data = OpData::named(old.name.clone()).operands(&new_operands);
-            data.properties.clone_from(&old.properties);
-            data.attributes.clone_from(&old.attributes);
             let old_args = rw.body[old_body].args.to_vec();
             let mut arg_types = vec![(rw.body[old_args[0]].ty.clone(), rw.body[old_args[0]].loc.clone())];
             arg_types.extend(types.iter().zip(&old_args[1..]).map(|(t, a)| (t.clone(), rw.body[*a].loc.clone())));
-            let n = rw.create_with(data, &types, |b, o| {
-                let r = b.add_region(o);
-                b.add_block(r, &arg_types);
-            });
+            let n = rw.remake(op, &new_operands, &types);
+            let r = rw.body[n].regions()[0];
+            rw.body.add_block(r, &arg_types);
             let new_body = body_of(rw.body, n, 0);
             let new_args = rw.body[new_body].args.to_vec();
             rw.set_start(new_body);
@@ -457,7 +456,7 @@ mod bufferizable {
             let Def::Result(op, k) = b[v].def else { return Err(Error("expected a result".into())) };
             let mut types = Vec::new();
             for r in 0..2 {
-                let yv = b[yield_of(b, op, r)].operands[k as usize];
+                let yv = b[yield_of(b, op, r)].operands()[k as usize];
                 types.push(if is_tensor(&b[yv].ty) { crate::buffer_type_in(o, b, yv, stack)? } else { b[yv].ty.clone() });
             }
             if types[0] == types[1] {
@@ -468,7 +467,7 @@ mod bufferizable {
                 _ => None,
             };
             if space(&types[0]) != space(&types[1]) {
-                return Err(Error(format!("'{}' op inconsistent memory space on then/else branches", b[op].name)));
+                return Err(Error(format!("'{}' op inconsistent memory space on then/else branches", b[op].name())));
             }
             let Type::Shaped(t) = &b[v].ty else { return Err(Error("expected a tensor".into())) };
             Ok(BufferizationOptions::fully_dynamic(&Shaped { kind: ShapedKind::Tensor, ..*t.clone() }, space(&types[0])))
@@ -480,16 +479,11 @@ mod bufferizable {
             for r in &results {
                 types.push(if is_tensor(&rw.body[*r].ty) { buffer_type(o, rw.body, *r)? } else { rw.body[*r].ty.clone() });
             }
-            let old = rw.body[op].clone();
-            let mut data = OpData::named(old.name.clone()).operands(&old.operands);
-            data.properties.clone_from(&old.properties);
-            data.attributes.clone_from(&old.attributes);
-            let n = rw.create_with(data, &types, |b, o| {
-                for _ in 0..2 {
-                    let r = b.add_region(o);
-                    b.add_block(r, &[]);
-                }
-            });
+            let ins = rw.body[op].operands();
+            let n = rw.remake(op, &ins, &types);
+            for r in rw.body[n].regions() {
+                rw.body.add_block(r, &[]);
+            }
             for r in 0..2 {
                 let (from, to) = (body_of(rw.body, op, r), body_of(rw.body, n, r));
                 rw.merge_blocks(from, to, &[]);
@@ -502,7 +496,7 @@ mod bufferizable {
 
     impl ExecuteRegion {
         fn unique_yield(b: &Body<'_>, op: OpId) -> Option<OpId> {
-            let mut yields = b[b[op].regions[0]].blocks.iter().filter_map(|blk| b.last_op(*blk).filter(|t| &*b[*t].name == "scf.yield"));
+            let mut yields = b[b[op].regions()[0]].blocks.iter().filter_map(|blk| b.last_op(*blk).filter(|t| &*b[*t].name() == "scf.yield"));
             let y = yields.next()?;
             yields.next().is_none().then_some(y)
         }
@@ -524,7 +518,7 @@ mod bufferizable {
         fn verify(&self, _: &AnalysisState<'_>, b: &Body<'_>, op: OpId) -> Result<(), Error> {
             match Self::unique_yield(b, op) {
                 Some(_) => Ok(()),
-                None => Err(Error(format!("'{}' op op without unique scf.yield is not supported", b[op].name))),
+                None => Err(Error(format!("'{}' op op without unique scf.yield is not supported", b[op].name()))),
             }
         }
 
@@ -538,17 +532,11 @@ mod bufferizable {
         fn bufferize(&self, rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, op: OpId) -> Result<(), Error> {
             let y = Self::unique_yield(rw.body, op).ok_or_else(|| Error("op without unique scf.yield is not supported".into()))?;
             let mut types = Vec::new();
-            for v in rw.body[y].operands.to_vec() {
+            for v in rw.body[y].operands().to_vec() {
                 types.push(if is_tensor(&rw.body[v].ty) { buffer_type(o, rw.body, v)? } else { rw.body[v].ty.clone() });
             }
-            let old = rw.body[op].clone();
-            let mut data = OpData::named(old.name.clone());
-            data.properties.clone_from(&old.properties);
-            data.attributes.clone_from(&old.attributes);
-            let n = rw.create_with(data, &types, |b, o| {
-                b.add_region(o);
-            });
-            let (from, to) = (rw.body[op].regions[0], rw.body[n].regions[0]);
+            let n = rw.remake(op, &[], &types);
+            let (from, to) = (rw.body[op].regions()[0], rw.body[n].regions()[0]);
             rw.inline_region_before(from, to, None);
             for blk in rw.body[to].blocks.to_vec() {
                 crate::bufferize_block_signature(rw, o, blk)?;
@@ -567,8 +555,8 @@ mod bufferizable {
         fn relation(s: &AnalysisState<'_>, b: &Body<'_>, op: OpId, k: usize) -> BufferRelation {
             let (before, after) = (Self::args(b, op, 0), Self::args(b, op, 1));
             let Some(cond_arg) = before.get(k).filter(|a| b[**a].ty == b[b[op].results[k]].ty) else { return BufferRelation::Unknown };
-            let cond = b[yield_of(b, op, 0)].operands[1 + k];
-            let y = b[yield_of(b, op, 1)].operands[k];
+            let cond = b[yield_of(b, op, 0)].operands()[1 + k];
+            let y = b[yield_of(b, op, 1)].operands()[k];
             if s.equivalent(*cond_arg, cond) && s.equivalent(after[k], y) { BufferRelation::Equivalent } else { BufferRelation::Unknown }
         }
 
@@ -583,7 +571,7 @@ mod bufferizable {
         }
 
         fn aliasing_values(&self, s: &AnalysisState<'_>, b: &Body<'_>, (op, i): Operand) -> Vec<AliasingValue> {
-            let Some(r) = b[op].results.get(i).filter(|r| b[**r].ty == b[b[op].operands[i]].ty) else { return Vec::new() };
+            let Some(r) = b[op].results.get(i).filter(|r| b[**r].ty == b[b[op].operands()[i]].ty) else { return Vec::new() };
             let relation = Self::relation(s, b, op, i);
             vec![AliasingValue { value: *r, relation, definite: relation == BufferRelation::Equivalent }]
         }
@@ -600,9 +588,9 @@ mod bufferizable {
             let b = &*rw.body;
             let c = yield_of(b, op, 0);
             let y = yield_of(b, op, 1);
-            let cond_args = b[c].operands[1..].to_vec();
+            let cond_args = b[c].operands()[1..].to_vec();
             let before = Self::equivalent(s, b, &Self::args(b, op, 0), &cond_args);
-            let after = Self::equivalent(s, b, &Self::args(b, op, 1), &b[y].operands);
+            let after = Self::equivalent(s, b, &Self::args(b, op, 1), &b[y].operands());
             rw.set_before(c);
             for (k, v) in cond_args.iter().enumerate() {
                 if !is_tensor(&rw.body[*v].ty) || (after.contains(&k) && before.contains(&k)) {
@@ -617,19 +605,19 @@ mod bufferizable {
         fn buffer_type<'a>(&self, o: &BufferizationOptions, b: &Body<'a>, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'a>, Error> {
             let op = b.owner_of(v);
             let k = match b[v].def {
-                Def::Arg(blk, a) if b[blk].parent == Some(b[op].regions[0]) => {
-                    let y = b[yield_of(b, op, 1)].operands[a as usize];
-                    return loop_iter_arg_type(o, b, op, v, b[op].operands[a as usize], y, stack);
+                Def::Arg(blk, a) if b[blk].parent == Some(b[op].regions()[0]) => {
+                    let y = b[yield_of(b, op, 1)].operands()[a as usize];
+                    return loop_iter_arg_type(o, b, op, v, b[op].operands()[a as usize], y, stack);
                 }
                 Def::Arg(_, a) | Def::Result(_, a) => a as usize,
             };
-            let cv = b[yield_of(b, op, 0)].operands[1 + k];
+            let cv = b[yield_of(b, op, 0)].operands()[1 + k];
             if is_tensor(&b[cv].ty) { crate::buffer_type_in(o, b, cv, stack) } else { Ok(b[cv].ty.clone()) }
         }
 
         fn bufferize(&self, rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, op: OpId) -> Result<(), Error> {
             let (old_before, old_after) = (Self::args(rw.body, op, 0), Self::args(rw.body, op, 1));
-            let operands = rw.body[op].operands.to_vec();
+            let operands = rw.body[op].operands().to_vec();
             let mut inits = Vec::new();
             for (k, v) in operands.iter().enumerate() {
                 let init = if is_tensor(&rw.body[*v].ty) { buffer_of(rw, o, *v)? } else { *v };
@@ -645,19 +633,13 @@ mod bufferizable {
                 after_types.push(if is_tensor(&rw.body[*a].ty) { buffer_type(o, rw.body, *a)? } else { rw.body[*a].ty.clone() });
             }
             let before_types: Vec<Type<'_>> = inits.iter().map(|v| rw.body[*v].ty.clone()).collect();
-            let loc = rw.body[op].loc.clone();
-            let old = rw.body[op].clone();
-            let mut data = OpData::named(old.name.clone()).operands(&inits);
-            data.properties.clone_from(&old.properties);
-            data.attributes.clone_from(&old.attributes);
+            let loc = rw.body[op].loc();
             let before_args: Vec<_> = before_types.iter().map(|t| (t.clone(), loc.clone())).collect();
             let after_args: Vec<_> = after_types.iter().map(|t| (t.clone(), loc.clone())).collect();
-            let n = rw.create_with(data, &after_types, |b, o| {
-                let r = b.add_region(o);
-                b.add_block(r, &before_args);
-                let r = b.add_region(o);
-                b.add_block(r, &after_args);
-            });
+            let n = rw.remake(op, &inits, &after_types);
+            let rs = rw.body[n].regions();
+            rw.body.add_block(rs[0], &before_args);
+            rw.body.add_block(rs[1], &after_args);
             for (r, old_args) in [(0, &old_before), (1, &old_after)] {
                 let (from, to) = (body_of(rw.body, op, r), body_of(rw.body, n, r));
                 let repl = bb_arg_replacements(rw, to, old_args);
@@ -675,7 +657,7 @@ mod bufferizable {
             for (r, skip, what) in [(0, 1, "Condition arg"), (1, 0, "Yield operand")] {
                 let t = yield_of(b, op, r);
                 let args = Self::args(b, op, r);
-                for (k, v) in b[t].operands[skip..].iter().enumerate() {
+                for (k, v) in b[t].operands()[skip..].iter().enumerate() {
                     if is_tensor(&b[*v].ty) && !args.get(k).is_some_and(|a| s.equivalent(*v, *a)) {
                         return Err(Error(format!("{what} #{k} is not equivalent to the corresponding iter bbArg")));
                     }
@@ -696,7 +678,7 @@ mod bufferizable {
 
         fn bufferize(&self, rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, op: OpId) -> Result<(), Error> {
             let w = rw.body.parent_op(op).ok_or_else(|| Error("expected an scf.while".into()))?;
-            let operands = rw.body[op].operands.to_vec();
+            let operands = rw.body[op].operands().to_vec();
             let mut new = vec![operands[0]];
             for (k, v) in operands[1..].iter().enumerate() {
                 if !is_tensor(&rw.body[*v].ty) {
@@ -708,7 +690,7 @@ mod bufferizable {
                 let ty = buffer_type(o, rw.body, arg)?;
                 new.push(cast_buffer(rw, buffer, &ty));
             }
-            rw.replace_with(op, OpData::named(rw.body[op].name.clone()).operands(&new), &[]);
+            rw.replace_with(op, OpData::named(alloc::string::String::from(rw.body[op].name())).operands(&new), &[]);
             Ok(())
         }
     }
@@ -720,7 +702,7 @@ mod bufferizable {
         }
 
         fn rank(b: &Body<'_>, op: OpId) -> usize {
-            b[body_of(b, op, 0)].args.len() - (b[op].operands.len() - Self::outputs_at(b, op))
+            b[body_of(b, op, 0)].args.len() - (b[op].operands().len() - Self::outputs_at(b, op))
         }
 
         fn repetitive(b: &Body<'_>, op: OpId) -> bool {
@@ -729,7 +711,7 @@ mod bufferizable {
             let mut lists = Vec::new();
             for (k, name) in ["staticLowerBound", "staticUpperBound", "staticStep"].iter().enumerate() {
                 let statics = b.dense_i64(op, name);
-                let dynamic = &b[op].operands[at..at + segs.get(k).copied().unwrap_or(0)];
+                let dynamic = &b[op].operands()[at..at + segs.get(k).copied().unwrap_or(0)];
                 at += dynamic.len();
                 let mut d = dynamic.iter();
                 lists.push(statics.iter().map(|s| if *s == i64::MIN { d.next().and_then(|v| b.const_index(*v)) } else { Some(*s) }).collect::<Vec<_>>());
@@ -759,7 +741,7 @@ mod bufferizable {
                 Def::Arg(_, a) => a as usize - Self::rank(b, op),
                 Def::Result(_, k) => k as usize,
             };
-            crate::buffer_type_in(o, b, b[op].operands[Self::outputs_at(b, op) + k], stack)
+            crate::buffer_type_in(o, b, b[op].operands()[Self::outputs_at(b, op) + k], stack)
         }
 
         fn repetitive_region(&self, b: &Body<'_>, op: OpId, _: usize) -> bool {
@@ -773,7 +755,7 @@ mod bufferizable {
         fn bufferize(&self, rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, op: OpId) -> Result<(), Error> {
             let at = Self::outputs_at(rw.body, op);
             let rank = Self::rank(rw.body, op);
-            let outputs = rw.body[op].operands[at..].to_vec();
+            let outputs = rw.body[op].operands()[at..].to_vec();
             let mut buffers = Vec::new();
             for v in &outputs {
                 buffers.push(buffer_of(rw, o, *v)?);
@@ -791,21 +773,16 @@ mod bufferizable {
                     }
                 }
             }
-            let old = rw.body[op].clone();
-            let mut data = OpData::named(old.name.clone()).operands(&old.operands[..at]);
-            data.properties.clone_from(&old.properties);
-            data.attributes.clone_from(&old.attributes);
+            let ins = rw.body[op].operands();
             let mut segs = rw.body.segments(op, "operandSegmentSizes").unwrap_or_default();
             if let Some(last) = segs.get_mut(3) {
                 *last = 0;
             }
             let ivs: Vec<_> = old_args[..rank].iter().map(|a| (rw.body[*a].ty.clone(), rw.body[*a].loc.clone())).collect();
             rw.set_before(op);
-            let n = rw.create_with(data, &[], |b, o| {
-                let r = b.add_region(o);
-                b.add_block(r, &ivs);
-            });
-            rw.body.set_segments(n, "operandSegmentSizes", &segs);
+            let n = rw.remake_cut(op, &ins[..at], &[], Some(&segs));
+            let r = rw.body[n].regions()[0];
+            rw.body.add_block(r, &ivs);
             let new_body = body_of(rw.body, n, 0);
             let mut repl = rw.body[new_body].args.to_vec();
             repl.extend(old_args[rank..].iter().copied());
@@ -820,20 +797,20 @@ mod bufferizable {
     impl Bufferizable for IndexSwitch {
         fn aliasing_operands(&self, _: &AnalysisState<'_>, b: &Body<'_>, v: ValueId) -> Vec<AliasingOperand> {
             let Def::Result(op, k) = b[v].def else { return Vec::new() };
-            let n = b[op].regions.len();
+            let n = b[op].regions().len();
             (1..n).chain([0]).map(|r| AliasingOperand { operand: (yield_of(b, op, r), k as usize), relation: BufferRelation::Equivalent, definite: false }).collect()
         }
 
         fn buffer_type<'a>(&self, o: &BufferizationOptions, b: &Body<'a>, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'a>, Error> {
             let Def::Result(op, k) = b[v].def else { return Err(Error("expected a result".into())) };
             let mut ty: Option<Type<'a>> = None;
-            for r in [0].into_iter().chain(1..b[op].regions.len()) {
-                let yv = b[yield_of(b, op, r)].operands[k as usize];
+            for r in [0].into_iter().chain(1..b[op].regions().len()) {
+                let yv = b[yield_of(b, op, r)].operands()[k as usize];
                 let t = if is_tensor(&b[yv].ty) { crate::buffer_type_in(o, b, yv, stack)? } else { b[yv].ty.clone() };
                 ty = Some(match ty {
                     None => t,
                     Some(prev) if prev == t => prev,
-                    Some(prev) if memory_space(&prev) != memory_space(&t) => return Err(Error(format!("'{}' op inconsistent memory space on switch cases", b[op].name))),
+                    Some(prev) if memory_space(&prev) != memory_space(&t) => return Err(Error(format!("'{}' op inconsistent memory space on switch cases", b[op].name()))),
                     Some(prev) => {
                         let Type::Shaped(s) = &b[v].ty else { return Err(Error("expected a tensor".into())) };
                         BufferizationOptions::fully_dynamic(s, memory_space(&prev))
@@ -849,18 +826,11 @@ mod bufferizable {
             for r in &results {
                 types.push(if is_tensor(&rw.body[*r].ty) { buffer_type(o, rw.body, *r)? } else { rw.body[*r].ty.clone() });
             }
-            let old = rw.body[op].clone();
-            let mut data = OpData::named(old.name.clone()).operands(&old.operands);
-            data.properties.clone_from(&old.properties);
-            data.attributes.clone_from(&old.attributes);
-            let n_regions = old.regions.len();
-            let n = rw.create_with(data, &types, |b, o| {
-                for _ in 0..n_regions {
-                    b.add_region(o);
-                }
-            });
+            let n_regions = rw.body[op].regions().len();
+            let ins = rw.body[op].operands();
+            let n = rw.remake(op, &ins, &types);
             for r in 0..n_regions {
-                let (from, to) = (rw.body[op].regions[r], rw.body[n].regions[r]);
+                let (from, to) = (rw.body[op].regions()[r], rw.body[n].regions()[r]);
                 rw.inline_region_before(from, to, None);
             }
             let new_results = rw.body[n].results.to_vec();
@@ -876,7 +846,7 @@ mod bufferizable {
 
         fn aliasing_values(&self, _: &AnalysisState<'_>, b: &Body<'_>, (op, i): Operand) -> Vec<AliasingValue> {
             let Some(p) = b.parent_op(op) else { return Vec::new() };
-            match &*b[p].name {
+            match &*b[p].name() {
                 "scf.if" => vec![AliasingValue { value: b[p].results[i], relation: BufferRelation::Equivalent, definite: false }],
                 "scf.execute_region" => vec![AliasingValue::equivalent(b[p].results[i])],
                 _ => Vec::new(),
@@ -889,11 +859,11 @@ mod bufferizable {
 
         fn bufferize(&self, rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, op: OpId) -> Result<(), Error> {
             let Some(p) = rw.body.parent_op(op) else { return Err(Error("unsupported scf::YieldOp parent".into())) };
-            let parent = rw.body[p].name.clone();
+            let parent = alloc::string::String::from(rw.body[p].name());
             if !matches!(&*parent, "scf.execute_region" | "scf.if" | "scf.index_switch" | "scf.for" | "scf.while") {
                 return Err(Error("unsupported scf::YieldOp parent".into()));
             }
-            let operands = rw.body[op].operands.to_vec();
+            let operands = rw.body[op].operands().to_vec();
             let mut new = Vec::new();
             for (k, v) in operands.iter().enumerate() {
                 if !is_tensor(&rw.body[*v].ty) {
@@ -912,7 +882,7 @@ mod bufferizable {
                 }
                 new.push(buffer);
             }
-            rw.replace_with(op, OpData::named(rw.body[op].name.clone()).operands(&new), &[]);
+            rw.replace_with(op, OpData::named(alloc::string::String::from(rw.body[op].name())).operands(&new), &[]);
             Ok(())
         }
     }

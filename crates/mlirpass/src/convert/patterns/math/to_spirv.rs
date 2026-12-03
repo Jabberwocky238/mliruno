@@ -27,7 +27,7 @@ impl MathToSpirv {
 
     fn checked(cr: &Cr<'_, '_, '_>, op: OpId) -> bool {
         let b = &cr.rw.body;
-        b[op].operands.iter().chain(&b[op].results).all(|v| Self::supported(&b[*v].ty))
+        b[op].operands().iter().chain(&b[op].results).all(|v| Self::supported(&b[*v].ty))
     }
 
     fn result_ty<'a>(cr: &Cr<'_, 'a, '_>, op: OpId) -> Option<Type<'a>> {
@@ -80,7 +80,7 @@ impl MathToSpirv {
         if !Self::checked(cr, op) {
             return false;
         }
-        let Some(ty) = cr.converted(&cr.rw.body[cr.rw.body[op].operands[0]].ty.clone()) else { return false };
+        let Some(ty) = cr.converted(&cr.rw.body[cr.rw.body[op].operands()[0]].ty.clone()) else { return false };
         let s = Self::op(cr, sin, &[x], &ty);
         let c = Self::op(cr, cos, &[x], &ty);
         cr.replace_values(op, &[s, c]);
@@ -90,7 +90,7 @@ impl MathToSpirv {
     fn odd_mask(cr: &Cr<'_, '_, '_>, v: ValueId) -> Option<Vec<bool>> {
         let b = &cr.rw.body;
         let d = b.def_op(v).filter(|d| b.has(*d, mlirformat::Trait::ConstantLike))?;
-        let c = mlirformat::Const::try_from(b[d].get("value")?).ok()?;
+        let c = mlirformat::Const::try_from(&b[d].get("value")?).ok()?;
         c.values.iter().map(|x| match x {
             Scalar::Float(f) => {
                 let f = f.to_f64();
@@ -147,7 +147,7 @@ impl MathToSpirv {
 
     #[convert("math.ctpop", "math.isinf", "math.isnan", "math.isfinite", "math.isnormal")]
     fn classify(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions) -> bool {
-        let spirv = match &*cr.rw.body[op].name {
+        let spirv = match &*cr.rw.body[op].name() {
             "math.ctpop" => "spirv.BitCount",
             "math.isinf" => "spirv.IsInf",
             "math.isnan" => "spirv.IsNan",
@@ -298,7 +298,7 @@ impl MathToSpirv {
 
     #[convert("math.absf", "math.absi", "math.atan", "math.atan2", "math.ceil", "math.clampf", "math.cos", "math.exp", "math.exp2", "math.floor", "math.fma", "math.log", "math.log2", "math.roundeven", "math.rsqrt", "math.sin", "math.sqrt", "math.tanh", "math.tan", "math.trunc", "math.asin", "math.acos", "math.sinh", "math.cosh", "math.asinh", "math.acosh", "math.atanh")]
     fn gl(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions) -> bool {
-        let spirv = match &*cr.rw.body[op].name {
+        let spirv = match &*cr.rw.body[op].name() {
             "math.absf" => "spirv.GL.FAbs",
             "math.absi" => "spirv.GL.SAbs",
             "math.atan" => "spirv.GL.Atan",
@@ -358,7 +358,7 @@ impl MathToSpirv {
 
     #[convert("math.absf", "math.absi", "math.ctlz", "math.atan", "math.atan2", "math.cbrt", "math.ceil", "math.cos", "math.erf", "math.erfc", "math.exp", "math.exp2", "math.floor", "math.fma", "math.log", "math.log2", "math.log10", "math.powf", "math.roundeven", "math.round", "math.rsqrt", "math.sin", "math.sqrt", "math.tanh", "math.tan", "math.trunc", "math.asin", "math.acos", "math.sinh", "math.cosh", "math.asinh", "math.acosh", "math.atanh")]
     fn cl(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions) -> bool {
-        let spirv = match &*cr.rw.body[op].name {
+        let spirv = match &*cr.rw.body[op].name() {
             "math.absf" => "spirv.CL.fabs",
             "math.absi" => "spirv.CL.s_abs",
             "math.ctlz" => "spirv.CL.clz",

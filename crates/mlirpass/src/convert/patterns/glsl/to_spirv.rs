@@ -284,7 +284,7 @@ impl GlslToSpirv {
     pub fn modules(body: &mut Body<'_>, root: OpId, client: GlslClient) -> Result<Vec<OpId>, Error> {
         let mut shaders = Vec::new();
         body.walk(root, &mut |o| shaders.push(o));
-        shaders.retain(|&o| &*body[o].name == GlslShader::NAME);
+        shaders.retain(|&o| &*body[o].name() == <GlslShader<'_> as Op<'_>>::spec().name);
         shaders.into_iter().map(|s| Self::module(body, s, client)).collect()
     }
 
@@ -332,7 +332,7 @@ impl GlslToSpirv {
         let block = rw.body.top_block(m);
         let mut interface = Vec::new();
         for o in inner {
-            if &*rw.body[o].name == GlslGlobal::NAME {
+            if &*rw.body[o].name() == <GlslGlobal<'_> as Op<'_>>::spec().name {
                 let g = rw.body.head::<GlslGlobal>(o)?;
                 let name = Symbol::defined(&g.sym_name)?.to_owned();
                 let var = Self::variable(&g, &name, client)?;
@@ -368,7 +368,7 @@ impl GlslToSpirv {
         for &m in modules {
             body.walk(m, &mut |o| kills.push(o));
         }
-        kills.retain(|&o| &*body[o].name == Self::KILL);
+        kills.retain(|&o| &*body[o].name() == Self::KILL);
         let mut quiet = Quiet;
         let mut rw = Rewriter::new(body, &mut quiet);
         for k in kills {
@@ -395,14 +395,14 @@ impl GlslToSpirv {
         let mut at = from;
         let module = loop {
             at = body.parent_op(at)?;
-            if &*body[at].name == "spirv.module" {
+            if &*body[at].name() == "spirv.module" {
                 break at;
             }
         };
         body.ops(body.top_block(module)).find_map(|o| {
-            let found = &*body[o].name == "spirv.GlobalVariable" && body[o].get("sym_name").and_then(|s| s.text().ok()).as_deref() == Some(name);
+            let found = &*body[o].name() == "spirv.GlobalVariable" && body[o].get("sym_name").and_then(|s| s.text().ok()).as_deref() == Some(name);
             match (found, body[o].get("type")) {
-                (true, Some(Attribute::Type(t))) => match SpirvType::try_from(t) {
+                (true, Some(Attribute::Type(t))) => match SpirvType::try_from(&t) {
                     Ok(SpirvType::Ptr { pointee, storage }) => Some((*pointee, storage)),
                     _ => None,
                 },
@@ -413,10 +413,10 @@ impl GlslToSpirv {
 
     fn constant(body: &Body<'_>, v: ValueId) -> Option<usize> {
         let d = body.def_op(v)?;
-        if !matches!(&*body[d].name, "arith.constant" | "spirv.Constant") {
+        if !matches!(&*body[d].name(), "arith.constant" | "spirv.Constant") {
             return None;
         }
-        usize::try_from(Attrs::as_int(body[d].get("value")?).ok()?).ok()
+        usize::try_from(Attrs::as_int(&body[d].get("value")?).ok()?).ok()
     }
 
     fn element<'a>(body: &Body<'a>, t: &Type<'a>, index: ValueId) -> Option<Type<'a>> {

@@ -7,7 +7,7 @@ use mlirformat::{Const, Scalar};
 use mlirformat::llvm_types::LlvmType;
 
 fn positions(b: &Body<'_>, op: OpId) -> Vec<i64> {
-    b[op].get("position").and_then(Attribute::dense_values).unwrap_or_default()
+    b[op].get("position").as_ref().and_then(Attribute::dense_values).unwrap_or_default()
 }
 
 fn set_positions(b: &mut Body<'_>, op: OpId, p: &[i64]) {
@@ -15,11 +15,11 @@ fn set_positions(b: &mut Body<'_>, op: OpId, p: &[i64]) {
 }
 
 fn extract_value<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
-    let container = b[op].operands[0];
+    let container = b[op].operands()[0];
     if let Some(prev) = b.def_named(container, "llvm.extractvalue") {
         let mut p = positions(b, prev);
         p.extend(positions(b, op));
-        let c = b[prev].operands[0];
+        let c = b[prev].operands()[0];
         set_positions(b, op, &p);
         b.set_operand(op, 0, c);
         return Fold::InPlace;
@@ -38,17 +38,17 @@ fn extract_value<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
     while let Some(ins) = b.def_named(cur, "llvm.insertvalue") {
         let ip = positions(b, ins);
         if extract == ip {
-            return Folded::Value(b[ins].operands[1]).into();
+            return Folded::Value(b[ins].operands()[1]).into();
         }
         if extract.len() > ip.len() && extract[..ip.len()] == ip[..] {
-            cur = b[ins].operands[1];
+            cur = b[ins].operands()[1];
             extract.drain(..ip.len());
             continue;
         }
         if ip.len() > extract.len() && ip[..extract.len()] == extract[..] {
             break;
         }
-        cur = b[ins].operands[0];
+        cur = b[ins].operands()[0];
     }
     if cur == container {
         return Fold::Failed;
@@ -77,7 +77,7 @@ fn element_at(attr: Attribute<'_>, i: i64) -> Option<Attribute<'_>> {
 fn icmp<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
     let pred = b[op].get("predicate").and_then(|a| if let Attribute::Int { lit, .. } = a { lit.parse::<i64>().ok() } else { None });
     let Some(pred @ (0 | 1)) = pred else { return Fold::Failed };
-    let (l, r) = (b[op].operands[0], b[op].operands[1]);
+    let (l, r) = (b[op].operands()[0], b[op].operands()[1]);
     let ty = b[b[op].results[0]].ty.clone();
     let boolean = |v: bool| match &ty {
         Type::Shaped(_) => Const::splat(Scalar::Int(mlirformat::ApInt::new(1, i128::from(v))), ty.clone()).into(),
@@ -98,14 +98,14 @@ fn icmp<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
 }
 
 fn chainable_cast<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
-    let arg = b[op].operands[0];
+    let arg = b[op].operands()[0];
     let rt = b[b[op].results[0]].ty.clone();
     if b[arg].ty == rt {
         return Folded::Value(arg).into();
     }
-    let name = b[op].name.clone();
+    let name = alloc::string::String::from(b[op].name());
     if let Some(prev) = b.def_named(arg, &name) {
-        let inner = b[prev].operands[0];
+        let inner = b[prev].operands()[0];
         if b[inner].ty == rt {
             return Folded::Value(inner).into();
         }
@@ -117,9 +117,9 @@ fn chainable_cast<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
 
 fn gep<'a>(b: &mut Body<'a>, op: OpId, consts: &[Option<Attribute<'a>>]) -> Fold<'a> {
     const DYN: i64 = i32::MIN as i64;
-    let Some(raw) = b[op].get("rawConstantIndices").and_then(Attribute::dense_values) else { return Fold::Failed };
-    let base = b[op].operands[0];
-    let dynamic: Vec<_> = b[op].operands[1..].to_vec();
+    let Some(raw) = b[op].get("rawConstantIndices").as_ref().and_then(Attribute::dense_values) else { return Fold::Failed };
+    let base = b[op].operands()[0];
+    let dynamic: Vec<_> = b[op].operands()[1..].to_vec();
     let const_of = |k: usize| consts.get(1 + k).cloned().flatten().and_then(|a| Const::try_from(&a).ok()).filter(|c| !c.elements).and_then(|c| c.as_int()).map(|i| i.signed());
     let rt = b[b[op].results[0]].ty.clone();
     if b[base].ty == rt && raw.len() == 1 {
@@ -179,7 +179,7 @@ impl LlvmCanon {
     }
 
     pub fn fold<'a>(b: &mut Body<'a>, op: OpId, consts: &[Option<Attribute<'a>>]) -> Fold<'a> {
-        let name = b[op].name.clone();
+        let name = alloc::string::String::from(b[op].name());
         match &*name {
             "llvm.extractvalue" => extract_value(b, op),
             "llvm.icmp" => icmp(b, op),
@@ -230,7 +230,7 @@ impl LlvmCanon {
             }
             "llvm.getelementptr" => gep(b, op, consts),
             "llvm.shufflevector" => {
-                let v1 = b[op].operands[0];
+                let v1 = b[op].operands()[0];
                 let single = matches!(&b[v1].ty, Type::Shaped(s) if s.shape.as_deref() == Some(&[mlirformat::Dim::Static(1)][..]));
                 if single && b.dense_i64(op, "mask") == [0] {
                     Folded::Value(v1).into()

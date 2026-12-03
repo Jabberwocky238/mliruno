@@ -16,6 +16,13 @@ pub mod llvm_types;
 pub mod scf_ops;
 pub mod vector_ops;
 pub mod bufferization_ops;
+pub mod hand;
+pub mod tosa_ops;
+pub mod transform_ops;
+pub mod spirv_ops;
+pub mod wasmssa_ops;
+pub mod omp_ops;
+pub mod llvm_more_ops;
 pub mod spirv_types;
 #[path = "affine.gen.rs"]
 pub mod affine;

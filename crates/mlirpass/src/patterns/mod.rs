@@ -45,8 +45,8 @@ mod build;
 mod libm;
 mod chipset;
 mod fastmath;
-mod reshape;
-mod slice;
+pub(crate) mod reshape;
+pub(crate) mod slice;
 #[cfg(feature = "dialect.scf")]
 mod scf;
 #[cfg(feature = "dialect.shape")]
@@ -74,7 +74,7 @@ pub(crate) use build::i64_elements;
 pub(crate) use libm::Libm;
 pub use chipset::Chipset as AmdChipset;
 pub use fastmath::Fmf;
-pub use reshape::{Ofr as MemrefOfr, Reshape, ComposeCollapseOfExpand, ComposeExpandOfCollapse, ComposeReassociative, Reassoc};
+pub use reshape::{reassoc_of, Reshape, ComposeCollapseOfExpand, ComposeExpandOfCollapse, ComposeReassociative, Reassoc};
 #[cfg(feature = "dialect.affine")]
 pub use affine::*;
 #[cfg(feature = "dialect.nir")]

@@ -33,7 +33,7 @@ impl CfToSpirv {
     #[convert("cf.br")]
     fn br(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some(args) = ConversionRewriter::one_to_one(operands) else { return false };
-        let dest = cr.rw.body[op].successors[0];
+        let dest = cr.rw.body[op].successors()[0];
         if !Self::legalize_args(cr, dest) {
             return false;
         }
@@ -46,7 +46,7 @@ impl CfToSpirv {
         let Some(ops) = ConversionRewriter::one_to_one(operands) else { return false };
         let b = &*cr.rw.body;
         let (tr, fr) = (b.successor_operands(op, 0).expect("cond_br"), b.successor_operands(op, 1).expect("cond_br"));
-        let [t, f] = b[op].successors[..] else { return false };
+        let [t, f] = b[op].successors()[..] else { return false };
         if !Self::legalize_args(cr, t) || !Self::legalize_args(cr, f) {
             return false;
         }

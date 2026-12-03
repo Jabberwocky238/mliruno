@@ -1,4 +1,5 @@
 #![no_std]
+#![feature(negative_impls)]
 
 extern crate alloc;
 
@@ -38,11 +39,12 @@ macro_rules! keywords {
 }
 
 pub mod affine_expr;
+pub mod interfaces;
 mod common;
 mod dialects;
 mod printer;
 mod ids;
-pub mod index;
+pub mod numbering;
 mod ir;
 mod mliropt;
 mod names;
@@ -60,7 +62,7 @@ mod verifier;
 
 pub use mlirformat_macros as mlir;
 pub use ids::{BlockId, OpId, RegionId, ValueId};
-pub use index::Index;
+pub use numbering::Index;
 pub use ir::{BlockNode, Ir, Source};
 pub use mliropt::*;
 pub use names::{Head, Id, IdVec, Name, NameTable, StrAt};
@@ -71,4 +73,4 @@ pub use values::*;
 pub use verifier::{Invalid, Verifier, Verify};
 
 #[doc(hidden)]
-pub use {alloc::vec as __vec, alloc::vec::Vec as __Vec, serde as __serde};
+pub use {alloc::boxed::Box as __Box, alloc::vec as __vec, alloc::vec::Vec as __Vec, serde as __serde};

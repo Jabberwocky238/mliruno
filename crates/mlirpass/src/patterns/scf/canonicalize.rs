@@ -1,20 +1,22 @@
+use mlirformat::interfaces::types::Ofr;
 use alloc::collections::BTreeSet;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use mlirformat::{arith, Attribute, Type};
 
-use crate::{Body, BlockId, Fold, Mapping, MemrefOfr as Ofr, OpData, OpId, Point, RegionId, Rewriter, Succ, ValueId};
+use crate::{Body, BlockId, Fold, Mapping, OpData, OpId, RegionId, Rewriter, ValueId};
+use mlirformat::interfaces::types::{Point, Succ};
 use mlirformat::{ApInt, Const};
 
 impl<'a> Body<'a> {
     pub fn region_terminator(&self, op: OpId, r: usize) -> Option<OpId> {
-        let region = *self[op].regions.get(r)?;
+        let region = *self[op].regions().get(r)?;
         self[region].blocks.last().and_then(|b| self.last_op(*b))
     }
 
     fn entry(&self, op: OpId, r: usize) -> Option<BlockId> {
-        self[self[op].regions[r]].blocks.first().copied()
+        self[self[op].regions()[r]].blocks.first().copied()
     }
 
     fn region_encloses(&self, region: RegionId, mut inner: RegionId) -> bool {
@@ -52,20 +54,20 @@ impl ScfCanon {
             return false;
         }
         let Some(parent) = b.parent_op(op) else { return false };
-        if !(b.has(parent, mlirformat::Trait::FunctionOpInterface) || b[parent].name == "scf.execute_region") {
+        if !(b.has(parent, mlirformat::Trait::FunctionOpInterface) || b[parent].name() == "scf.execute_region") {
             return false;
         }
         let prev = b[op].parent.expect("placed");
-        let region = b[op].regions[0];
+        let region = b[op].regions()[0];
         let entry = b[region].blocks[0];
         let post = rw.split_block(prev, op);
         rw.set_end(prev);
         rw.create(OpData::build("cf.br").successors(&[entry]), &[]);
         for blk in rw.body[region].blocks.clone() {
             let Some(t) = rw.body.last_op(blk) else { continue };
-            if rw.body[t].name == "scf.yield" {
+            if rw.body[t].name() == "scf.yield" {
                 rw.set_before(t);
-                let vals = rw.body[t].operands.clone();
+                let vals = rw.body[t].operands();
                 rw.create(OpData::build("cf.br").operands(&vals).successors(&[post]), &[]);
                 rw.erase_op(t);
             }
@@ -84,15 +86,16 @@ impl ScfCanon {
     fn for_op_tensor_cast_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         const CONTROL: usize = 3;
         let b = &*rw.body;
-        let inits = b[op].operands.get(CONTROL..).unwrap_or_default();
+        let inits_operands = b[op].operands();
+        let inits = inits_operands.get(CONTROL..).unwrap_or_default();
         let found = b[op].results.iter().zip(inits).enumerate().find_map(|(k, (r, init))| {
             let cast = b.def_named(*init, "tensor.cast")?;
-            let (src, dst) = (b[cast].operands[0], b[cast].results[0]);
+            let (src, dst) = (b[cast].operands()[0], b[cast].results[0]);
             (b[src].ty != b[dst].ty && Body::preserves_static(&b[dst].ty, &b[src].ty) && b[*r].uses.len() == 1).then_some((k, src))
         });
         let Some((k, src)) = found else { return false };
-        let (old_ty, new_ty) = (b[b[op].operands[CONTROL + k]].ty.clone(), b[src].ty.clone());
-        let loc = b[op].loc.clone();
+        let (old_ty, new_ty) = (b[b[op].operands()[CONTROL + k]].ty.clone(), b[src].ty.clone());
+        let loc = b[op].loc();
         let block = b.entry(op, 0).expect("a body");
         let arg = b[block].args[1 + k];
         let result = b[op].results[k];
@@ -108,7 +111,7 @@ impl ScfCanon {
         rw.replace_uses_if(arg, into, |b, u| b[u.op].results.first() != Some(&into));
         let y = rw.body.last_op(block).expect("a terminator");
         rw.set_before(y);
-        let yielded = rw.body[y].operands[k];
+        let yielded = rw.body[y].operands()[k];
         let out = rw.create(cast(yielded), &[new_ty.clone()]);
         let out = rw.body[out].results[0];
         rw.modify(y, |body| body.set_operand(y, k, out));
@@ -125,10 +128,10 @@ impl ScfCanon {
         if b[op].results.is_empty() {
             return false;
         }
-        let cond = b[op].operands[0];
-        let (tr, er) = (b[op].regions[0], b[op].regions[1]);
+        let cond = b[op].operands()[0];
+        let (tr, er) = (b[op].regions()[0], b[op].regions()[1]);
         let (Some(ty), Some(ey)) = (b.region_terminator(op, 0), b.region_terminator(op, 1)) else { return false };
-        let (targs, eargs) = (b[ty].operands.clone(), b[ey].operands.clone());
+        let (targs, eargs) = (b[ty].operands(), b[ey].operands());
         let in_region = |v: ValueId, r: RegionId| b.value_block(v).and_then(|blk| b[blk].parent) == Some(r);
         let non_hoistable: Vec<Type> = targs.iter().zip(&eargs).filter(|(t, e)| in_region(**t, tr) || in_region(**e, er)).map(|(t, _)| b[*t].ty.clone()).collect();
         if non_hoistable.len() == b[op].results.len() {
@@ -139,7 +142,7 @@ impl ScfCanon {
             body.add_region(n);
             body.add_region(n);
         });
-        let (nt, ne) = (rw.body[new].regions[0], rw.body[new].regions[1]);
+        let (nt, ne) = (rw.body[new].regions()[0], rw.body[new].regions()[1]);
         rw.take_body(nt, tr);
         rw.take_body(ne, er);
         let mut results = Vec::new();
@@ -173,11 +176,11 @@ impl ScfCanon {
     #[rewrite("scf.if")]
     fn condition_propagation(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let cond = b[op].operands[0];
+        let cond = b[op].operands()[0];
         if b.constant_of(cond).is_some() {
             return false;
         }
-        let (tr, er) = (b[op].regions[0], b[op].regions[1]);
+        let (tr, er) = (b[op].regions()[0], b[op].regions()[1]);
         let mut changed = false;
         let (mut t_const, mut f_const) = (None, None);
         for u in rw.body[cond].uses.clone().into_iter().rev() {
@@ -196,7 +199,7 @@ impl ScfCanon {
                 Some(c) => c,
                 None => {
                     rw.set_before(op);
-                    let c = rw.emit(&arith::Constant::new(Attribute::Bool(v), Type::I1));
+                    let c = rw.emit(arith::Constant::new(Attribute::Bool(v), Type::I1));
                     let c = rw.body[c].results[0];
                     *slot = Some(c);
                     c
@@ -214,8 +217,8 @@ impl ScfCanon {
             return false;
         }
         let (Some(ty), Some(ey)) = (b.region_terminator(op, 0), b.region_terminator(op, 1)) else { return false };
-        let triples: Vec<_> = b[ty].operands.iter().zip(&b[ey].operands).zip(&b[op].results).map(|((t, e), r)| (*t, *e, *r)).collect();
-        let cond = b[op].operands[0];
+        let triples: Vec<_> = b[ty].operands().iter().zip(&b[ey].operands()).zip(&b[op].results).map(|((t, e), r)| (*t, *e, *r)).collect();
+        let cond = b[op].operands()[0];
         rw.set_before(op);
         let mut changed = false;
         for (t, e, r) in triples {
@@ -228,7 +231,7 @@ impl ScfCanon {
             }
             let (Some(Attribute::Bool(tv)), Some(Attribute::Bool(fv))) = (rw.body.constant_of(t), rw.body.constant_of(e)) else { continue };
             if !tv && fv && !rw.body[r].uses.is_empty() {
-                let ns = rw.body[rw.body.def_op(t).expect("constant")].name.clone();
+                let ns = alloc::string::String::from(rw.body[rw.body.def_op(t).expect("constant")].name());
                 let Some(one) = rw.body.materialize(&ns, &Attribute::Bool(true), &Type::I1) else { continue };
                 let c = rw.create(one, &[Type::I1]);
                 let c = rw.body[c].results[0];
@@ -260,14 +263,11 @@ impl ScfCanon {
         if b.len_ops(eb) != 1 {
             return false;
         }
-        let tr = b[op].regions[0];
-        let data = OpData { regions: crate::Ids::new(), results: crate::Ids::new(), parent: None, ..b[op].clone() };
+        let tr = b[op].regions()[0];
+        let ins = b[op].operands();
         rw.set_before(op);
-        let new = rw.create_with(data, &[], |body, n| {
-            body.add_region(n);
-            body.add_region(n);
-        });
-        let nt = rw.body[new].regions[0];
+        let new = rw.remake(op, &ins, &[]);
+        let nt = rw.body[new].regions()[0];
         rw.inline_region_before(tr, nt, None);
         rw.erase_op(op);
         true
@@ -282,9 +282,9 @@ impl ScfCanon {
     fn while_condition_truth(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
         let Some(term) = b.region_terminator(op, 0) else { return false };
-        let cond = b[term].operands[0];
+        let cond = b[term].operands()[0];
         let after = b.entry(op, 1).expect("after");
-        let pairs: Vec<_> = b[term].operands[1..].iter().zip(&b[after].args).map(|(a, x)| (*a, *x)).collect();
+        let pairs: Vec<_> = b[term].operands()[1..].iter().zip(&b[after].args).map(|(a, x)| (*a, *x)).collect();
         let mut constant = None;
         let mut replaced = false;
         for (yielded, arg) in pairs {
@@ -294,7 +294,7 @@ impl ScfCanon {
                     None => {
                         rw.set_before(op);
                         let ty = rw.body[cond].ty.clone();
-                        let c = rw.emit(&arith::Constant::new(Attribute::Bool(true), ty));
+                        let c = rw.emit(arith::Constant::new(Attribute::Bool(true), ty));
                         let c = rw.body[c].results[0];
                         constant = Some(c);
                         c
@@ -311,25 +311,25 @@ impl ScfCanon {
     fn while_cmp_cond(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
         let Some(term) = b.region_terminator(op, 0) else { return false };
-        let Some(cmp) = b.def_named(b[term].operands[0], "arith.cmpi") else { return false };
+        let Some(cmp) = b.def_named(b[term].operands()[0], "arith.cmpi") else { return false };
         let after = b.entry(op, 1).expect("after");
-        let pairs: Vec<_> = b[term].operands[1..].iter().zip(&b[after].args).map(|(a, x)| (*a, *x)).collect();
-        let pred = b[cmp].get("predicate").cloned();
+        let pairs: Vec<_> = b[term].operands()[1..].iter().zip(&b[after].args).map(|(a, x)| (*a, *x)).collect();
+        let pred = b[cmp].get("predicate");
         let mut changed = false;
         for (yielded, arg) in pairs {
             for idx in 0..2 {
-                if yielded != rw.body[cmp].operands[idx] {
+                if yielded != rw.body[cmp].operands()[idx] {
                     continue;
                 }
                 for u in rw.body[arg].uses.clone().into_iter().rev() {
                     let cmp2 = u.op;
-                    if rw.body[cmp2].name != "arith.cmpi" || rw.body[cmp2].parent.is_none() {
+                    if rw.body[cmp2].name() != "arith.cmpi" || rw.body[cmp2].parent.is_none() {
                         continue;
                     }
-                    if rw.body[cmp2].operands[1 - idx] != rw.body[cmp].operands[1 - idx] {
+                    if rw.body[cmp2].operands()[1 - idx] != rw.body[cmp].operands()[1 - idx] {
                         continue;
                     }
-                    let (p1, p2) = (int_of(pred.as_ref()), int_of(rw.body[cmp2].get("predicate")));
+                    let (p1, p2) = (int_of(pred.as_ref()), int_of(rw.body[cmp2].get("predicate").as_ref()));
                     let same = if p1 == p2 {
                         true
                     } else if p2.zip(p1).is_some_and(|(x, y)| x == invert(y)) {
@@ -337,7 +337,7 @@ impl ScfCanon {
                     } else {
                         continue;
                     };
-                    rw.replace_by(cmp2, &arith::Constant::new(Attribute::Bool(same), Type::I1));
+                    rw.replace_by(cmp2, arith::Constant::new(Attribute::Bool(same), Type::I1));
                     changed = true;
                 }
             }
@@ -391,11 +391,11 @@ fn invert(p: i64) -> i64 {
 fn combine_ifs(rw: &mut Rewriter<'_, '_>, next: OpId) -> bool {
     let b = &*rw.body;
     let Some(prev) = b.prev_op(next) else { return false };
-    if b[prev].name != "scf.if" {
+    if b[prev].name() != "scf.if" {
         return false;
     }
-    let (nc, pc) = (b[next].operands[0], b[prev].operands[0]);
-    let has_else = |o: OpId| !b[b[o].regions[1]].blocks.is_empty();
+    let (nc, pc) = (b[next].operands()[0], b[prev].operands()[0]);
+    let has_else = |o: OpId| !b[b[o].regions()[1]].blocks.is_empty();
     let (mut next_then, mut next_else) = (None, None);
     if nc == pc {
         next_then = b.entry(next, 0);
@@ -403,7 +403,7 @@ fn combine_ifs(rw: &mut Rewriter<'_, '_>, next: OpId) -> bool {
             next_else = b.entry(next, 1);
         }
     }
-    let is_not_of = |x: ValueId, of: ValueId| b.def_named(x, "arith.xori").is_some_and(|n| b[n].operands[0] == of && b.const_int(b[n].operands[1]).is_some_and(ApInt::is_one));
+    let is_not_of = |x: ValueId, of: ValueId| b.def_named(x, "arith.xori").is_some_and(|n| b[n].operands()[0] == of && b.const_int(b[n].operands()[1]).is_some_and(ApInt::is_one));
     if is_not_of(nc, pc) || is_not_of(pc, nc) {
         next_else = b.entry(next, 0);
         if has_else(next) {
@@ -414,8 +414,8 @@ fn combine_ifs(rw: &mut Rewriter<'_, '_>, next: OpId) -> bool {
         return false;
     }
     let then_yield = b.region_terminator(prev, 0).expect("yield");
-    let prev_then_vals = b[then_yield].operands.clone();
-    let prev_else_vals = if has_else(prev) { b[b.region_terminator(prev, 1).expect("yield")].operands.clone() } else { crate::Ids::new() };
+    let prev_then_vals = b[then_yield].operands();
+    let prev_else_vals = if has_else(prev) { b[b.region_terminator(prev, 1).expect("yield")].operands() } else { crate::Ids::new() };
     let then_region = next_then.and_then(|blk| b[blk].parent);
     let else_region = next_else.and_then(|blk| b[blk].parent);
     for (i, r) in b[prev].results.clone().into_iter().enumerate() {
@@ -432,22 +432,22 @@ fn combine_ifs(rw: &mut Rewriter<'_, '_>, next: OpId) -> bool {
     let b = &*rw.body;
     let mut types = b.types(&b[prev].results);
     types.extend(b.types(&b[next].results));
-    let loc = b[next].loc.clone();
+    let loc = b[next].loc();
     rw.set_before(next);
     let combined = rw.create_with(OpData { loc, ..OpData::build("scf.if").operands(&[pc]) }, &types, |body, n| {
         body.add_region(n);
         body.add_region(n);
     });
-    let (ct, ce) = (rw.body[combined].regions[0], rw.body[combined].regions[1]);
-    let (pt, pe) = (rw.body[prev].regions[0], rw.body[prev].regions[1]);
+    let (ct, ce) = (rw.body[combined].regions()[0], rw.body[combined].regions()[1]);
+    let (pt, pe) = (rw.body[prev].regions()[0], rw.body[prev].regions()[1]);
     rw.inline_region_before(pt, ct, None);
     if let Some(nt) = next_then {
         let cblk = rw.body[ct].blocks[0];
         let y1 = rw.body.last_op(cblk).expect("yield");
         let y2 = rw.body.last_op(nt).expect("yield");
         rw.merge_blocks(nt, cblk, &[]);
-        let mut vals = rw.body[y1].operands.clone();
-        vals.extend(rw.body[y2].operands.clone());
+        let mut vals = rw.body[y1].operands();
+        vals.extend(rw.body[y2].operands());
         rw.yield_at_end(cblk, &vals);
         rw.erase_op(y1);
         rw.erase_op(y2);
@@ -462,8 +462,8 @@ fn combine_ifs(rw: &mut Rewriter<'_, '_>, next: OpId) -> bool {
             let y1 = rw.body.last_op(cblk).expect("yield");
             let y2 = rw.body.last_op(ne).expect("yield");
             rw.merge_blocks(ne, cblk, &[]);
-            let mut vals = rw.body[y1].operands.clone();
-            vals.extend(rw.body[y2].operands.clone());
+            let mut vals = rw.body[y1].operands();
+            vals.extend(rw.body[y2].operands());
             rw.yield_at_end(cblk, &vals);
             rw.erase_op(y1);
             rw.erase_op(y2);
@@ -487,16 +487,16 @@ fn combine_nested_ifs(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         return false;
     }
     let nested = b.first_op(then_blk).expect("an op in the block");
-    if b[nested].name != "scf.if" {
+    if b[nested].name() != "scf.if" {
         return false;
     }
     let nested_else = b.entry(nested, 1);
     if nested_else.is_some_and(|e| b.len_ops(e) != 1) {
         return false;
     }
-    let mut then_yield = b[b.region_terminator(op, 0).expect("yield")].operands.clone();
-    let else_yield = if else_blk.is_some() { b[b.region_terminator(op, 1).expect("yield")].operands.clone() } else { crate::Ids::new() };
-    let then_region = b[op].regions[0];
+    let mut then_yield = b[b.region_terminator(op, 0).expect("yield")].operands();
+    let else_yield = if else_blk.is_some() { b[b.region_terminator(op, 1).expect("yield")].operands() } else { crate::Ids::new() };
+    let then_region = b[op].regions()[0];
     let mut upgrade = Vec::new();
     for i in 0..then_yield.len() {
         let v = then_yield[i];
@@ -506,10 +506,10 @@ fn combine_nested_ifs(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
                 _ => unreachable!(),
             };
             let Some(ney) = b.region_terminator(nested, 1) else { return false };
-            if else_yield.get(i) != Some(&b[ney].operands[k]) {
+            if else_yield.get(i) != Some(&b[ney].operands()[k]) {
                 return false;
             }
-            then_yield[i] = b[b.region_terminator(nested, 0).expect("yield")].operands[k];
+            then_yield[i] = b[b.region_terminator(nested, 0).expect("yield")].operands()[k];
             continue;
         }
         if b.value_block(v).and_then(|blk| b[blk].parent) == Some(then_region) {
@@ -517,9 +517,9 @@ fn combine_nested_ifs(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         }
         upgrade.push(i);
     }
-    let (c1, c2) = (b[op].operands[0], b[nested].operands[0]);
+    let (c1, c2) = (b[op].operands()[0], b[nested].operands()[0]);
     let types = b.types(&b[op].results);
-    let loc = b[op].loc.clone();
+    let loc = b[op].loc();
     let nested_then = b.entry(nested, 0).expect("then");
     rw.set_before(op);
     let and = rw.create(OpData { loc: loc.clone(), ..OpData::build("arith.andi").operands(&[c1, c2]) }, &[Type::I1]);
@@ -528,7 +528,7 @@ fn combine_nested_ifs(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         body.add_region(n);
         body.add_region(n);
     });
-    let nt = rw.body[new].regions[0];
+    let nt = rw.body[new].regions()[0];
     let new_then = rw.create_block(nt, &[]);
     let mut results = rw.body[new].results.clone();
     rw.set_before(new);
@@ -542,7 +542,7 @@ fn combine_nested_ifs(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     rw.set_end(new_then);
     rw.replace_with(old_yield, OpData::build("scf.yield").operands(&then_yield), &[]);
     if !else_yield.is_empty() {
-        let ne = rw.body[new].regions[1];
+        let ne = rw.body[new].regions()[1];
         let blk = rw.create_block(ne, &[]);
         rw.yield_at_end(blk, &else_yield);
     }
@@ -555,7 +555,7 @@ fn align_before_args(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     let before = b.entry(op, 0).expect("before");
     let term = b.region_terminator(op, 0).expect("condition");
     let before_args = b[before].args.clone();
-    let term_args: Vec<ValueId> = b[term].operands[1..].to_vec();
+    let term_args: Vec<ValueId> = b[term].operands()[1..].to_vec();
     if before_args[..] == term_args[..] {
         return false;
     }
@@ -568,7 +568,7 @@ fn align_before_args(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         let Some(j) = term_args.iter().position(|x| x == a) else { return false };
         mapping[j] = i;
     }
-    let cond = b[term].operands[0];
+    let cond = b[term].operands()[0];
     rw.set_before(term);
     let mut ops = vec![cond];
     ops.extend(&before_args);
@@ -579,7 +579,7 @@ fn align_before_args(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     for (i, j) in mapping.iter().enumerate() {
         types[*j] = b[b[op].results[i]].ty.clone();
     }
-    let inits = b[op].operands.clone();
+    let inits = b[op].operands();
     let init_types = b.types(&inits);
     let after_types = types.clone();
     rw.set_before(op);
@@ -611,33 +611,33 @@ fn while_move_if_down(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     let b = &*rw.body;
     let cond_op = b.region_terminator(op, 0).expect("condition");
     let Some(if_op) = b.prev_op(cond_op) else { return false };
-    if b[if_op].name != "scf.if" || b[if_op].operands[0] != b[cond_op].operands[0] {
+    if b[if_op].name() != "scf.if" || b[if_op].operands()[0] != b[cond_op].operands()[0] {
         return false;
     }
     if b.entry(if_op, 1).is_some_and(|e| b.len_ops(e) != 1) {
         return false;
     }
     let after = b.entry(op, 1).expect("after");
-    let args: Vec<ValueId> = b[cond_op].operands[1..].to_vec();
+    let args: Vec<ValueId> = b[cond_op].operands()[1..].to_vec();
     for (idx, a) in args.iter().enumerate() {
         let ib = &*rw.body;
         if let Some(k) = ib[if_op].results.iter().position(|r| r == a) {
-            let then_v = ib[ib.region_terminator(if_op, 0).expect("yield")].operands[k];
-            let else_v = ib[ib.region_terminator(if_op, 1).expect("yield")].operands[k];
+            let then_v = ib[ib.region_terminator(if_op, 0).expect("yield")].operands()[k];
+            let else_v = ib[ib.region_terminator(if_op, 1).expect("yield")].operands()[k];
             let (res, aarg) = (ib[if_op].results[k], ib[after].args[idx]);
             rw.replace_all_uses(res, else_v);
             rw.replace_all_uses(aarg, then_v);
         }
     }
     let b = &*rw.body;
-    let then_r = b[if_op].regions[0];
-    let before_r = b[op].regions[0];
+    let then_r = b[if_op].regions()[0];
+    let before_r = b[op].regions()[0];
     let mut extra: Vec<ValueId> = Vec::new();
     for o in b.ops_in(if_op).into_iter().skip(1) {
         if !b.op_region(o).is_some_and(|r| b.region_encloses(then_r, r)) {
             continue;
         }
-        for v in &b[o].operands {
+        for v in &b[o].operands() {
             if b.value_block(*v).and_then(|blk| b[blk].parent) == Some(before_r) && !extra.contains(v) {
                 extra.push(*v);
             }
@@ -646,20 +646,20 @@ fn while_move_if_down(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     let extra_types = b.types(&extra);
     let mut types = b.types(&b[op].results);
     types.extend(extra_types.clone());
-    let inits = b[op].operands.clone();
+    let inits = b[op].operands();
     rw.set_before(op);
     let new = rw.create_with(OpData::build("scf.while").operands(&inits), &types, |body, n| {
         body.add_region(n);
         body.add_region(n);
     });
-    let (r0, r1) = (rw.body[op].regions[0], rw.body[op].regions[1]);
-    let (n0, n1) = (rw.body[new].regions[0], rw.body[new].regions[1]);
+    let (r0, r1) = (rw.body[op].regions()[0], rw.body[op].regions()[1]);
+    let (n0, n1) = (rw.body[new].regions()[0], rw.body[new].regions()[1]);
     rw.modify(new, |_| {});
     rw.take_body(n0, r0);
     rw.take_body(n1, r1);
     let new_after = rw.body[n1].blocks[0];
     let added: Vec<ValueId> = extra_types.into_iter().map(|t| rw.body.add_arg(new_after, t)).collect();
-    let mut cops = rw.body[cond_op].operands.clone();
+    let mut cops = rw.body[cond_op].operands();
     cops.extend(extra.iter().copied());
     rw.modify(cond_op, |body| body.set_operands(cond_op, cops));
     for (v, a) in extra.iter().zip(&added) {
@@ -684,7 +684,7 @@ fn parallel_single_or_zero(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         _ => return false,
     };
     let n = segs[0];
-    let ops = b[op].operands.clone();
+    let ops = b[op].operands();
     let (lbs, ubs, steps, inits) = (&ops[..n], &ops[n..2 * n], &ops[2 * n..3 * n], &ops[3 * n..]);
     let body_blk = b.entry(op, 0).expect("body");
     let ivs = b[body_blk].args.clone();
@@ -718,8 +718,8 @@ fn parallel_single_or_zero(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         for o in others {
             rw.clone(*o, &mut map);
         }
-        let reduce_ops = rw.body[*reduce].operands.clone();
-        for (i, r) in rw.body[*reduce].regions.clone().into_iter().enumerate() {
+        let reduce_ops = rw.body[*reduce].operands();
+        for (i, r) in rw.body[*reduce].regions().into_iter().enumerate() {
             let blk = rw.body[r].blocks[0];
             let (a0, a1) = (rw.body[blk].args[0], rw.body[blk].args[1]);
             map.map(a0, inits[results.len()]);
@@ -729,7 +729,7 @@ fn parallel_single_or_zero(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
             for o in body_ops {
                 rw.clone(*o, &mut map);
             }
-            results.push(map.get(rw.body[*ret].operands[0]));
+            results.push(map.get(rw.body[*ret].operands()[0]));
         }
         rw.replace_op(op, &results);
         return true;
@@ -743,7 +743,7 @@ fn parallel_single_or_zero(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     let new = rw.create_with(OpData::build("scf.parallel").operands(&all).segments(&[k, k, k, inits.len()]), &types, |body, n| {
         body.add_region(n);
     });
-    let (from, into) = (rw.body[op].regions[0], rw.body[new].regions[0]);
+    let (from, into) = (rw.body[op].regions()[0], rw.body[new].regions()[0]);
     rw.clone_region_before(from, into, None, &mut map);
     let res = rw.body[new].results.clone();
     rw.replace_op(op, &res);
@@ -757,7 +757,7 @@ fn merge_nested_parallel(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         return false;
     }
     let inner = b.first_op(outer).expect("an op in the block");
-    if b[inner].name != "scf.parallel" {
+    if b[inner].name() != "scf.parallel" {
         return false;
     }
     let seg = |o: OpId| match b[o].get("operandSegmentSizes") {
@@ -768,12 +768,12 @@ fn merge_nested_parallel(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     if so.len() != 4 || si.len() != 4 || so[3] != 0 || si[3] != 0 {
         return false;
     }
-    let iops = &b[inner].operands;
+    let iops = &b[inner].operands();
     if b[outer].args.iter().any(|a| iops.contains(a)) {
         return false;
     }
     let (no, ni) = (so[0], si[0]);
-    let oops = b[op].operands.clone();
+    let oops = b[op].operands();
     let iops = iops.clone();
     let mut all = Vec::new();
     for g in 0..3 {
@@ -839,7 +839,7 @@ impl RegionBranchPatterns {
                     }
                     Some((_, operands)) => {
                         for (owner, idx) in operands {
-                            let v = rw.body[*owner].operands[*idx];
+                            let v = rw.body[*owner].operands()[*idx];
                             if seen.insert(v) {
                                 work.push(v);
                             }
@@ -876,7 +876,7 @@ impl RegionBranchPatterns {
                     continue;
                 }
                 let ops_of = |v: ValueId| -> Vec<(OpId, ValueId)> {
-                    let mut out: Vec<_> = map.iter().find(|e| e.0 == v).map(|e| e.1.iter().map(|(o, k)| (*o, rw.body[*o].operands[*k])).collect()).unwrap_or_default();
+                    let mut out: Vec<_> = map.iter().find(|e| e.0 == v).map(|e| e.1.iter().map(|(o, k)| (*o, rw.body[*o].operands()[*k])).collect()).unwrap_or_default();
                     out.sort_by_key(|p| p.0);
                     out
                 };
@@ -969,7 +969,7 @@ pub struct InlineRegionBranch(pub &'static str);
 
 impl InlineRegionBranch {
     fn constants<'a>(b: &Body<'a>, op: OpId) -> Vec<Option<Attribute<'a>>> {
-        b[op].operands.iter().map(|v| b.constant_of(*v)).collect()
+        b[op].operands().iter().map(|v| b.constant_of(*v)).collect()
     }
 
     fn path(b: &Body<'_>, op: OpId) -> Option<Vec<(Succ, Vec<ValueId>, Option<OpId>)>> {
@@ -982,7 +982,7 @@ impl InlineRegionBranch {
                 out.push((s, inputs, None));
                 return Some(out);
             };
-            let region = b[op].regions[i];
+            let region = b[op].regions()[i];
             let [block] = b[region].blocks[..] else { return None };
             if !visited.insert(i) {
                 return None;
@@ -997,7 +997,7 @@ impl InlineRegionBranch {
     }
 
     fn non_input(b: &Body<'_>, op: OpId) -> Option<ValueId> {
-        (b[op].name == "scf.for").then(|| b[op].operands[0])
+        (b[op].name() == "scf.for").then(|| b[op].operands()[0])
     }
 }
 
@@ -1012,7 +1012,7 @@ impl crate::Pattern for InlineRegionBranch {
 
     fn rewrite(&self, rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         let b = &*rw.body;
-        if b[op].name == "scf.execute_region" && b[op].get("no_inline").is_some() {
+        if b[op].name() == "scf.execute_region" && b[op].get("no_inline").is_some() {
             return false;
         }
         if !b.has(op, mlirformat::Trait::HasRecursiveMemoryEffects) {
@@ -1030,14 +1030,14 @@ impl crate::Pattern for InlineRegionBranch {
                 }
             }
         }
-        let mut operands: Vec<ValueId> = b.forwarded(op, Point::Parent).into_iter().map(|(o, i)| b[o].operands[i]).collect();
+        let mut operands: Vec<ValueId> = b.forwarded(op, Point::Parent).into_iter().map(|(o, i)| b[o].operands()[i]).collect();
         for (s, inputs, t) in path {
             let b = &*rw.body;
             let Succ::Region(i) = s else {
                 rw.replace_op(op, &operands);
                 return true;
             };
-            let block = b[b[op].regions[i]].blocks[0];
+            let block = b[b[op].regions()[i]].blocks[0];
             let first = first_input(b, &inputs);
             let filler = Self::non_input(b, op);
             let n = b[block].args.len();
@@ -1048,7 +1048,7 @@ impl crate::Pattern for InlineRegionBranch {
             let parent = b[op].parent.expect("placed");
             rw.inline_block_before(block, parent, Some(op), &repl);
             let b = &*rw.body;
-            operands = b.forwarded(op, Point::Terminator(t)).into_iter().map(|(o, i)| b[o].operands[i]).collect();
+            operands = b.forwarded(op, Point::Terminator(t)).into_iter().map(|(o, i)| b[o].operands()[i]).collect();
             rw.erase_op(t);
         }
         unreachable!("a path ends at the parent")
@@ -1057,18 +1057,18 @@ impl crate::Pattern for InlineRegionBranch {
 
 impl ScfCanon {
     pub fn fold<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
-        if b[op].name != "scf.if" {
+        if b[op].name() != "scf.if" {
             return Fold::Failed;
         }
-        let (then_r, else_r) = (b[op].regions[0], b[op].regions[1]);
+        let (then_r, else_r) = (b[op].regions()[0], b[op].regions()[1]);
         if b[else_r].blocks.is_empty() {
             return Fold::Failed;
         }
-        let Some(xor) = b.def_named(b[op].operands[0], "arith.xori") else { return Fold::Failed };
-        if !b.constant_of(b[xor].operands[1]).and_then(|a| Const::try_from(&a).ok()).and_then(|c| c.as_int()).is_some_and(ApInt::is_one) {
+        let Some(xor) = b.def_named(b[op].operands()[0], "arith.xori") else { return Fold::Failed };
+        if !b.constant_of(b[xor].operands()[1]).and_then(|a| Const::try_from(&a).ok()).and_then(|c| c.as_int()).is_some_and(ApInt::is_one) {
             return Fold::Failed;
         }
-        let lhs = b[xor].operands[0];
+        let lhs = b[xor].operands()[0];
         b.set_operand(op, 0, lhs);
         let (tb, eb) = (core::mem::take(&mut b[then_r].blocks), core::mem::take(&mut b[else_r].blocks));
         for blk in &tb {

@@ -6,16 +6,22 @@ extern crate self as mlirpass;
 #[cfg(feature = "std")]
 extern crate std;
 
+use mlirformat::{BlockId, OpId, RegionId, ValueId};
+
 mod aliases;
 #[cfg(feature = "dialect.bufferization")]
 mod bufferize;
 mod cfg_to_scf;
 mod conversion;
 mod convert;
+mod asm_names;
+mod calls;
+mod control_flow;
 mod diag;
+mod dialect;
+mod effects;
 mod emit;
 mod dialects;
-mod interfaces;
 mod ir;
 mod layout;
 mod pass;
@@ -26,6 +32,7 @@ mod passes;
 mod patterns;
 mod region;
 mod rewrite;
+mod symbols;
 mod typed;
 
 #[cfg(feature = "dialect.bufferization")]
@@ -39,7 +46,7 @@ pub use emit::{escape, unescape, Emit, Target};
 
 #[allow(unused_imports)]
 pub use dialects::*;
-pub use interfaces::*;
+pub use dialect::{BodyCx, Dialect, DialectInliner, InlineAll, Interfaces};
 pub use ir::*;
 pub use layout::*;
 pub use pass::*;

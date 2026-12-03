@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use mlirformat::{AffineMap, ShapedKind, Type};
 
-use crate::{patterns, Body, ConversionRewriter as Cr, OpData, OpId, ValueId};
+use crate::{patterns, Body, ConversionRewriter as Cr, OpId, ValueId};
 use mlirformat::Trait;
 
 pub struct ElementwiseToLinalg;
@@ -19,24 +19,22 @@ impl ElementwiseToLinalg {
         let rank = rts[0].dims().unwrap_or_default().len() as u32;
         let id = AffineMap::identity(rank);
         let scalar = AffineMap { dims: rank, syms: 0, results: Vec::new() };
-        let mut maps: Vec<AffineMap> = d.operands.iter().map(|v| if Self::scalar_like(&cr.rw.body[*v].ty) { scalar.clone() } else { id.clone() }).collect();
+        let mut maps: Vec<AffineMap> = d.operands().iter().map(|v| if Self::scalar_like(&cr.rw.body[*v].ty) { scalar.clone() } else { id.clone() }).collect();
         maps.extend(core::iter::repeat_n(id, rts.len()));
         let mut outs = Vec::new();
         for t in &rts {
-            if let Some(v) = d.operands.iter().find(|v| cr.rw.body[**v].ty == *t) {
+            if let Some(v) = d.operands().iter().find(|v| cr.rw.body[**v].ty == *t) {
                 outs.push(*v);
                 continue;
             }
-            let sizes = cr.mixed_sizes(d.operands[0]);
+            let sizes = cr.mixed_sizes(d.operands()[0]);
             outs.push(cr.empty_mixed(&sizes, t.element_type().clone()));
         }
-        let n = d.operands.len();
+        let n = d.operands().len();
         let ets: Vec<Type<'_>> = rts.iter().map(|t| t.element_type().clone()).collect();
-        let g = cr.generic(&rts, &d.operands, &outs, &maps, &alloc::vec![true; rank as usize], &mut |cr, a| {
-            let mut data = OpData::named(d.name.clone()).operands(&a[..n]);
-            data.properties.clone_from(&d.properties);
-            data.attributes.clone_from(&d.attributes);
-            let o = cr.rw.create(data, &ets);
+        let ins = d.operands();
+        let g = cr.generic(&rts, &ins, &outs, &maps, &alloc::vec![true; rank as usize], &mut |cr, a| {
+            let o = cr.rw.remake(op, &a[..n], &ets);
             cr.rw.body[o].results.to_vec()
         });
         let results = cr.rw.body[g].results.to_vec();
@@ -58,7 +56,8 @@ impl ElementwiseToLinalg {
         if ![Trait::Elementwise, Trait::Scalarizable, Trait::Vectorizable, Trait::Tensorizable].iter().all(|t| b.has(op, *t)) {
             return false;
         }
-        let tys = b[op].operands.iter().map(|v| &b[*v].ty);
+        let tys_operands = b[op].operands();
+        let tys = tys_operands.iter().map(|v| &b[*v].ty);
         tys.clone().any(Self::ranked_tensor) && tys.into_iter().all(|t| Self::ranked_tensor(t) || Self::scalar_like(t))
     }
 }

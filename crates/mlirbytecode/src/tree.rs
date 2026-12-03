@@ -408,7 +408,6 @@ impl Tree {
             attributes: rest.into_iter().map(named).collect(),
             ty: FunctionType { inputs: n.operands.iter().map(|v| self.ty(*v).clone()).collect(), results: n.results.iter().map(|v| self.ty(*v).clone()).collect() },
             loc: None,
-            raw: None,
         }
     }
 

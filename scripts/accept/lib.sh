@@ -58,6 +58,34 @@ cxx_of() {
     esac
 }
 
+# The flags the container's clang takes besides --target to make LLVM IR as the target's compiler would.
+ll_flags() {
+    case $1 in
+        elf-i686) echo "-msse2 -mfpmath=sse" ;;
+        elf-mipsel) echo "-march=mips32r2" ;;
+        elf-mips64el) echo "-march=mips64r2" ;;
+        elf-riscv32) echo "-march=rv32imac -mabi=ilp32 -isystem /usr/lib/picolibc/riscv64-unknown-elf/include" ;;
+        *) echo "" ;;
+    esac
+}
+
+# How the container's gcc links an ELF target's objects: the driver, then libraries for after them
+# (gcc links --as-needed): libm, and libatomic for __atomic_*.
+ld_of() {
+    case $1 in
+        elf-i686 | elf-mipsel) echo "$(cc_of "$1") -no-pie" ;;
+        elf-mips64el) echo "$(cc_of "$1") -static" ;;
+        *) cc_of "$1" ;;
+    esac
+}
+libs_of() {
+    case $1 in
+        elf-riscv32) echo "" ;;
+        elf-*) echo "-lm -latomic" ;;
+        *) echo "" ;;
+    esac
+}
+
 # How a linked program of a target runs.
 runner_of() {
     case $1 in

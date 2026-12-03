@@ -1,66 +1,63 @@
+use mlirformat::interfaces::types::Ofr;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use mlirformat::{arith, Attribute, Dim, Type};
 
-use crate::{Body, MemrefOfr as Ofr, OpData, OpId, ValueId};
+use crate::{Body, OpData, OpId, ValueId};
 
-impl Ofr {
-    pub fn in_bounds(shape: &[i64], offsets: &[Ofr], sizes: &[Ofr], strides: &[Ofr]) -> bool {
-        let st = |o: &Ofr| if let Ofr::C(c) = o { *c } else { Dim::DYNAMIC };
-        for (i, s) in shape.iter().enumerate() {
-            let (Some(o), Some(z), Some(t)) = (offsets.get(i).map(st), sizes.get(i).map(st), strides.get(i).map(st)) else { continue };
-            if *s == Dim::DYNAMIC || o == Dim::DYNAMIC {
-                continue;
-            }
-            if o >= *s {
-                return false;
-            }
-            if z == Dim::DYNAMIC || t == Dim::DYNAMIC {
-                continue;
-            }
-            if o + (z - 1) * t >= *s {
-                return false;
-            }
+pub fn ofr_in_bounds(shape: &[i64], offsets: &[Ofr], sizes: &[Ofr], strides: &[Ofr]) -> bool {
+    let st = |o: &Ofr| if let Ofr::C(c) = o { *c } else { Dim::DYNAMIC };
+    for (i, s) in shape.iter().enumerate() {
+        let (Some(o), Some(z), Some(t)) = (offsets.get(i).map(st), sizes.get(i).map(st), strides.get(i).map(st)) else { continue };
+        if *s == Dim::DYNAMIC || o == Dim::DYNAMIC {
+            continue;
         }
-        true
-    }
-
-    pub fn fold_list(b: &Body<'_>, list: &mut [Ofr], non_negative: bool, non_zero: bool) -> bool {
-        let mut changed = false;
-        for o in list.iter_mut() {
-            let Ofr::V(v) = *o else { continue };
-            let Some(c) = b.const_index(v) else { continue };
-            if (non_negative && c < 0) || (non_zero && c == 0) {
-                continue;
-            }
-            *o = Ofr::C(c);
-            changed = true;
+        if o >= *s {
+            return false;
         }
-        changed
-    }
-
-    pub(crate) fn split(list: &[Ofr]) -> (Vec<i64>, Vec<ValueId>) {
-        let mut st = Vec::new();
-        let mut dy = Vec::new();
-        for o in list {
-            match o {
-                Ofr::C(c) => st.push(*c),
-                Ofr::V(v) => {
-                    st.push(Dim::DYNAMIC);
-                    dy.push(*v);
-                }
-            }
+        if z == Dim::DYNAMIC || t == Dim::DYNAMIC {
+            continue;
         }
-        (st, dy)
+        if o + (z - 1) * t >= *s {
+            return false;
+        }
     }
+    true
 }
 
-impl Ofr {
-    pub fn mixed(statics: &[i64], dynamic: &[ValueId]) -> Vec<Ofr> {
-        let mut d = dynamic.iter();
-        statics.iter().map(|s| if *s == Dim::DYNAMIC { d.next().map_or(Ofr::C(Dim::DYNAMIC), |v| Ofr::V(*v)) } else { Ofr::C(*s) }).collect()
+pub fn ofr_fold_list(b: &Body<'_>, list: &mut [Ofr], non_negative: bool, non_zero: bool) -> bool {
+    let mut changed = false;
+    for o in list.iter_mut() {
+        let Ofr::V(v) = *o else { continue };
+        let Some(c) = b.const_index(v) else { continue };
+        if (non_negative && c < 0) || (non_zero && c == 0) {
+            continue;
+        }
+        *o = Ofr::C(c);
+        changed = true;
     }
+    changed
+}
+
+pub(crate) fn ofr_split(list: &[Ofr]) -> (Vec<i64>, Vec<ValueId>) {
+    let mut st = Vec::new();
+    let mut dy = Vec::new();
+    for o in list {
+        match o {
+            Ofr::C(c) => st.push(*c),
+            Ofr::V(v) => {
+                st.push(Dim::DYNAMIC);
+                dy.push(*v);
+            }
+        }
+    }
+    (st, dy)
+}
+
+pub fn ofr_mixed(statics: &[i64], dynamic: &[ValueId]) -> Vec<Ofr> {
+    let mut d = dynamic.iter();
+    statics.iter().map(|s| if *s == Dim::DYNAMIC { d.next().map_or(Ofr::C(Dim::DYNAMIC), |v| Ofr::V(*v)) } else { Ofr::C(*s) }).collect()
 }
 
 impl<'a> OpData<'a> {
@@ -69,7 +66,7 @@ impl<'a> OpData<'a> {
         let mut segs = vec![1usize; lead.len()];
         let mut data = OpData::build(name);
         for (l, n) in lists.iter().zip(names) {
-            let (st, dy) = Ofr::split(l);
+            let (st, dy) = ofr_split(l);
             segs.push(dy.len());
             ops.extend(dy);
             data.set(n, Attribute::dense_i64(&st));
@@ -90,7 +87,8 @@ impl Body<'_> {
         let mut out: [Vec<Ofr>; 3] = Default::default();
         for (k, name) in ["static_offsets", "static_sizes", "static_strides"].iter().enumerate() {
             let n = segs.get(lead + k).copied().unwrap_or(0);
-            let mut d = self[op].operands[at..at + n].iter();
+            let d_operands = self[op].operands();
+            let mut d = d_operands[at..at + n].iter();
             out[k] = self.dense_i64(op, name).into_iter().map(|s| if s == Dim::DYNAMIC { Ofr::V(*d.next().expect("dynamic")) } else { Ofr::C(s) }).collect();
             at += n;
         }
@@ -103,7 +101,7 @@ impl crate::Rewriter<'_, '_> {
         match o {
             Ofr::V(v) => v,
             Ofr::C(c) => {
-                let k = self.emit(&arith::Constant::new(Attribute::index(c), Type::Index));
+                let k = self.emit(arith::Constant::new(Attribute::index(c), Type::Index));
                 self.body[k].results[0]
             }
         }
@@ -127,12 +125,12 @@ impl crate::Rewriter<'_, '_> {
     }
 
     pub fn reify(&mut self, op: OpId) -> Option<Vec<Vec<Ofr>>> {
-        let i = self.body.ctx.interfaces.of(&self.body[op].name)?;
+        let i = self.body.ctx.interfaces.of(&self.body[op].name())?;
         i.reify(self, op)
     }
 
     pub fn reify_dim(&mut self, op: OpId, result: usize, dim: usize) -> Option<Ofr> {
-        let i = self.body.ctx.interfaces.of(&self.body[op].name)?;
+        let i = self.body.ctx.interfaces.of(&self.body[op].name())?;
         i.reify_dim(self, op, result, dim)
     }
 }

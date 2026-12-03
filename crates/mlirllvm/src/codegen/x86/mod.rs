@@ -146,6 +146,15 @@ struct Lower<'b, 'a> {
     stack_in: i32,
     /// The outgoing argument area at the stack pointer (a multiple of 16): a dynamic `alloca` is past it.
     bottom: i32,
+    /// The bytes of arguments the function pops as it returns: the `sret` pointer's four.
+    pops: i32,
+}
+
+/// The bytes of a function's arguments (`legal.params`) or a call's (`legal.args`) the callee pops:
+/// the four of an `sret` pointer (the i386 SysV ABI).
+fn sret_pops(body: &Body<'_>, op: OpId, attr: &str) -> i32 {
+    let sret = crate::codegen::ArgAbi::of(body, op, attr).is_some_and(|v| v.first().is_some_and(|a| a.has(crate::codegen::ArgAbi::SRET)));
+    if sret { 4 } else { 0 }
 }
 
 /// An argument's bytes on the stack: four, or eight for a double.
@@ -188,7 +197,7 @@ impl<'b, 'a> Lower<'b, 'a> {
         let top = (4 * saved.len() as i32 + 7) / 8 * 8;
         let frame = Frame::of(body, f, top, bottom, 8).map_err(at)?;
         let variadic = matches!(body[f].get("function_type"), Some(Attribute::Type(t)) if matches!(LlvmType::try_from(t), Ok(LlvmType::Func { vararg: true, .. })));
-        let mut lower = Lower { body, asm: Asm::default(), frame, homes, saved, optimism, fused, blocks: BTreeMap::new(), next: None, fixups: Vec::new(), relocs: Vec::new(), variadic, stack_in: 0, bottom: (bottom + 15) & !15 };
+        let mut lower = Lower { body, asm: Asm::default(), frame, homes, saved, optimism, fused, blocks: BTreeMap::new(), next: None, fixups: Vec::new(), relocs: Vec::new(), variadic, stack_in: 0, bottom: (bottom + 15) & !15, pops: sret_pops(body, f, "legal.params") };
         lower.function().map_err(at)?;
         Ok(MachineCode { name, bytes: lower.asm.bytes, relocs: lower.relocs })
     }
@@ -795,7 +804,12 @@ impl<'b, 'a> Lower<'b, 'a> {
                 }
                 self.inst(Opcode::MOV32rr, &[X::R(Reg::ESP), X::R(FRAME)]);
                 self.inst(Opcode::POP32r, &[X::R(FRAME)]);
-                self.inst(Opcode::RET32, &[X::I(0)]);
+                if self.pops > 0 {
+                    // `ret $n`
+                    self.asm.bytes.extend_from_slice(&[0xc2, self.pops as u8, 0]);
+                } else {
+                    self.inst(Opcode::RET32, &[X::I(0)]);
+                }
                 Ok(())
             }
             "llvm.unreachable" => {
@@ -1046,6 +1060,11 @@ impl<'b, 'a> Lower<'b, 'a> {
             (None, None) => return Err(Error("a call without a callee".into())),
         }
         self.inst(Opcode::CALL32r, &[X::R(Reg::EAX)]);
+        // the callee popped its `sret` pointer: the outgoing area back where it was
+        let popped = sret_pops(body, op, "legal.args");
+        if popped > 0 {
+            self.inst(Opcode::SUB32ri, &[X::R(Reg::ESP), X::R(Reg::ESP), X::I(popped.into())]);
+        }
         if let Some(&r) = body[op].results.get(1) {
             // the high half of a split `i64` from `edx`, before `eax` is written
             self.write(r, Reg::EDX)?;

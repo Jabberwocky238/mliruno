@@ -31,7 +31,7 @@ impl<'a> Body<'a> {
         for b in &self[region].blocks {
             for o in &self.block_ops(*b) {
                 self.walk_post(*o, &mut |op| {
-                    for v in &self[op].operands {
+                    for v in &self[op].operands() {
                         let inside = self.value_block(*v).and_then(|b| self[b].parent).is_some_and(|r| self.region_within(r, region));
                         if !inside && !out.contains(v) {
                             out.push(*v);
@@ -47,11 +47,11 @@ impl<'a> Body<'a> {
         let sizes = self.segments(launch, "operandSegmentSizes").unwrap_or_default();
         let start: usize = sizes[..first].iter().sum();
         let len: usize = sizes[first..first + n].iter().sum();
-        self[launch].operands[start..start + len].to_vec()
+        self[launch].operands()[start..start + len].to_vec()
     }
 
     fn index_computation(&self, op: OpId) -> bool {
-        self.constant_value(op).is_some() || matches!(&*self[op].name, "memref.dim" | "arith.select" | "arith.cmpi")
+        self.constant_value(op).is_some() || matches!(&*self[op].name(), "memref.dim" | "arith.select" | "arith.cmpi")
     }
 
     fn beneficiary(&self, op: OpId, deps: &[ValueId], sunk: &mut Vec<OpId>, available: &mut Vec<ValueId>) -> bool {
@@ -61,7 +61,7 @@ impl<'a> Body<'a> {
         if !self.index_computation(op) {
             return false;
         }
-        for v in self[op].operands.clone() {
+        for v in self[op].operands() {
             if available.contains(&v) {
                 continue;
             }
@@ -76,7 +76,7 @@ impl<'a> Body<'a> {
     }
 
     pub(crate) fn sink_into_launch(&mut self, launch: OpId) {
-        let region = self[launch].regions[0];
+        let region = self[launch].regions()[0];
         let candidates = self.used_values_defined_above(region);
         let (mut sunk, mut available) = (Vec::new(), Vec::new());
         for v in &candidates {
@@ -123,13 +123,13 @@ impl<'a> Body<'a> {
     }
 
     pub(crate) fn outline_kernel(&mut self, launch: OpId, name: &str) -> (OpId, Vec<ValueId>) {
-        let region = self[launch].regions[0];
+        let region = self[launch].regions()[0];
         let operands = self.used_values_defined_above(region);
         let cluster = !self.launch_group(launch, CLUSTER).is_empty();
         let entry = self[region].blocks[0];
         let args = self[entry].args.clone();
         let fixed = if cluster { 18 } else { 12 };
-        let workgroup = self[launch].get("workgroup_attributions").and_then(|a| mlirformat::Const::try_from(a).ok()?.as_int()).map_or(0, |i| i.signed() as usize);
+        let workgroup = self[launch].get("workgroup_attributions").and_then(|a| mlirformat::Const::try_from(&a).ok()?.as_int()).map_or(0, |i| i.signed() as usize);
         let attributions = &args[fixed..];
         let inputs = self.types(&operands);
         let mut data = OpData::build("gpu.func").with("function_type", Attribute::Type(Type::Function(alloc::boxed::Box::new(FunctionType { inputs: inputs.clone(), results: Vec::new() }))));
@@ -145,7 +145,7 @@ impl<'a> Body<'a> {
         data.set("kernel", Attribute::Unit);
         data.set("sym_name", Attribute::str(name));
         data.set("workgroup_attributions", Attribute::i64(workgroup as i64));
-        data.loc = self[launch].loc.clone();
+        data.loc = self[launch].loc();
         let func = self.create(data, &[]);
         let body = self.add_region(func);
         let block_args: Vec<_> = inputs.into_iter().chain(self.types(attributions)).map(|t| (t, None)).collect();
@@ -164,9 +164,9 @@ impl<'a> Body<'a> {
         let cloned = self.clone_region_into(region, body, None, &mut map);
         for b in &cloned {
             let Some(t) = self.last_op(*b) else { continue };
-            if self[t].name == "gpu.terminator" {
+            if self[t].name() == "gpu.terminator" {
                 let mut ret = OpData::build("gpu.return");
-                ret.loc = self[t].loc.clone();
+                ret.loc = self[t].loc();
                 let r = self.create(ret, &[]);
                 self.insert_before(r, t);
                 self.erase(t);
@@ -203,7 +203,7 @@ impl<'a> Body<'a> {
         ops.extend(operands.iter().copied());
         let seg: Vec<i32> = sizes.iter().map(|n| *n as i32).collect();
         let mut data = OpData::build("gpu.launch_func").operands(&ops).with("kernel", Attribute::SymbolRef(vec![String::from(module).into(), String::from(func).into()])).with("operandSegmentSizes", Attribute::dense_i32(&seg));
-        data.loc = self[launch].loc.clone();
+        data.loc = self[launch].loc();
         if self[launch].get("cooperative").is_some() {
             data.set("cooperative", Attribute::Unit);
         }

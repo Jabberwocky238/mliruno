@@ -107,7 +107,7 @@ class Opcodes:
             "    fn ops(&self) -> crate::__Vec<crate::Template> {",
             "        crate::__vec![",
         ]
-        out += [f"            <{Opcodes.rust_name(o.name)} as crate::Op>::template()," for o in self.opcodes]
+        out += [f"            {Opcodes.rust_name(o.name)}::template()," for o in self.opcodes]
         out += ["        ]", "    }", "", "    fn op_infos(&self) -> crate::__Vec<crate::OpInfo> {", "        crate::__vec!["]
         for o in self.opcodes:
             traits = ["Trait::AlwaysSpeculatableImplTrait", "Trait::ConditionallySpeculatable", "Trait::MemoryEffectOpInterface"]

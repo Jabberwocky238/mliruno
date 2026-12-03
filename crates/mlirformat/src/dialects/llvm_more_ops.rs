@@ -1,0 +1,263 @@
+//! More llvm ops of a custom form of MLIR's C++ (`LLVMDialect.cpp`): `llvm.mlir.global`,
+//! `llvm.shufflevector` (its result type from the mask) and the debug intrinsics
+
+use super::hand::{by_hand, has_prop, named, prop, split, str_of, visible};
+use super::llvm_types::LlvmType;
+use crate::common::{Attribute, Dim, FunctionType, Operation, ShapedKind, Str, Template, Type};
+use crate::llvm;
+use crate::parser::{Parser, R};
+use crate::printer::Printer;
+use alloc::boxed::Box;
+use alloc::string::ToString;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::fmt::{self, Write};
+
+const LINKAGES: [&str; 11] = ["private", "internal", "available_externally", "linkonce", "weak", "common", "appending", "extern_weak", "linkonce_odr", "weak_odr", "external"];
+const VISIBILITIES: [&str; 3] = ["", "hidden", "protected"];
+const UNNAMED_ADDRS: [&str; 3] = ["", "local_unnamed_addr", "unnamed_addr"];
+
+pub fn templates() -> Vec<Template> {
+    vec![
+        by_hand(llvm::GlobalOp::template(), parse_global, print_global),
+        by_hand(llvm::ShuffleVectorOp::template(), parse_shuffle, print_shuffle),
+        by_hand(llvm::DbgValueOp::template(), parse_dbg::<0>, print_dbg::<0>),
+        by_hand(llvm::DbgDeclareOp::template(), parse_dbg::<1>, print_dbg::<1>),
+    ]
+}
+
+/// The bytes of the string literal `lit` (its escapes undone)
+fn str_len(lit: &str) -> u64 {
+    let b = lit.as_bytes();
+    let (mut i, mut n) = (0, 0);
+    while i < b.len() {
+        i += match (b[i], b.get(i + 1)) {
+            (b'\\', Some(c)) if c.is_ascii_hexdigit() => 3,
+            (b'\\', Some(_)) => 2,
+            _ => 1,
+        };
+        n += 1;
+    }
+    n
+}
+
+/// Whether the unit property `name` is set (not left out, not `false`)
+fn unit(op: &Operation<'_>, name: &str) -> bool {
+    has_prop(op, name) && !matches!(prop(op, name), Some(Attribute::Bool(false)))
+}
+
+fn int(a: Option<&Attribute<'_>>) -> i64 {
+    a.and_then(|a| a.int().ok()).and_then(|x| i64::try_from(x).ok()).unwrap_or(0)
+}
+
+/// `llvm.mlir.global linkage? visibility? thread_local? unnamed_addr? constant? @x(value?)
+/// (comdat(@c))? attr-dict (: type region?)?`
+fn parse_global<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    let mut props = Vec::new();
+    let mut linkage = "external";
+    let (mut vis, mut unnamed) = (0i64, 0i64);
+    loop {
+        let rest = p.rest().trim_start();
+        let word = rest.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).next().unwrap_or("");
+        if word.is_empty() || rest.starts_with('@') {
+            break;
+        }
+        if LINKAGES.contains(&word) && linkage == "external" && vis == 0 && unnamed == 0 {
+            linkage = p.ident()?;
+        } else if let Some(i) = VISIBILITIES.iter().position(|v| *v == word).filter(|&i| i > 0) {
+            p.ident()?;
+            vis = i as i64;
+        } else if word == "thread_local" {
+            p.ident()?;
+            props.push(named("thread_local_", Attribute::Unit));
+        } else if let Some(i) = UNNAMED_ADDRS.iter().position(|v| *v == word).filter(|&i| i > 0) {
+            p.ident()?;
+            unnamed = i as i64;
+        } else if word == "constant" {
+            p.ident()?;
+            props.push(named("constant", Attribute::Unit));
+        } else {
+            return p.err(alloc::format!("unexpected `{word}`"));
+        }
+    }
+    let sym = p.sym_name()?;
+    p.expect("(")?;
+    let value = if p.eat(")") {
+        None
+    } else {
+        let v = p.attr()?;
+        p.expect(")")?;
+        Some(v)
+    };
+    if p.eat_kw("comdat") {
+        p.expect("(")?;
+        let c = p.attr()?;
+        p.expect(")")?;
+        props.push(named("comdat", c));
+    }
+    let dict = p.opt_dict()?;
+    let mut region = p.empty_region();
+    let ty = if p.eat(":") {
+        let t = p.ty()?;
+        if p.at(b'{') {
+            region = p.region()?;
+        }
+        t
+    } else if let Some(Attribute::Str { lit, .. }) = &value {
+        LlvmType::Array(str_len(lit), Box::new(Type::int(8))).into()
+    } else {
+        return p.err("type can only be omitted for string globals");
+    };
+    props.push(named("linkage", Attribute::dialect_with("llvm.linkage", linkage)));
+    props.push(named("visibility_", Attribute::i64(vis)));
+    props.push(named("unnamed_addr", Attribute::i64(unnamed)));
+    props.push(named("sym_name", Attribute::Str { lit: Str::Owned(sym), ty: None }));
+    props.push(named("global_type", Attribute::Type(ty)));
+    if let Some(v) = value {
+        props.push(named("value", v));
+    }
+    let (properties, attributes) = split(p, "llvm.mlir.global", props, dict);
+    let loc = p.opt_loc()?;
+    Ok(Operation { name: "llvm.mlir.global".into(), properties, attributes, regions: vec![region], loc, ..Operation::default() })
+}
+
+fn print_global(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    let linkage = prop(op, "linkage")?.case_of("llvm.linkage")?;
+    let vis = VISIBILITIES.get(usize::try_from(int(prop(op, "visibility_"))).ok()?)?;
+    let unnamed = UNNAMED_ADDRS.get(usize::try_from(int(prop(op, "unnamed_addr"))).ok()?)?;
+    let sym = str_of(prop(op, "sym_name")?)?;
+    let Attribute::Type(ty) = prop(op, "global_type")? else { return None };
+    let value = prop(op, "value");
+    let [region] = op.regions.as_slice() else { return None };
+    if !op.operands.is_empty() || !op.ty.results.is_empty() {
+        return None;
+    }
+    let attrs = visible(op, &["sym_name", "global_type", "constant", "value", "linkage", "unnamed_addr", "thread_local_", "visibility_", "comdat"]);
+    let string = matches!(value, Some(Attribute::Str { .. }));
+    if string && !p.region_empty(*region) {
+        return None;
+    }
+    Some((|| {
+        p.op_name(&op.name)?;
+        write!(p, " {linkage} ")?;
+        if !vis.is_empty() {
+            write!(p, "{vis} ")?;
+        }
+        if unit(op, "thread_local_") {
+            p.write_str("thread_local ")?;
+        }
+        if !unnamed.is_empty() {
+            write!(p, "{unnamed} ")?;
+        }
+        if unit(op, "constant") {
+            p.write_str("constant ")?;
+        }
+        p.sym_name(sym)?;
+        p.write_char('(')?;
+        if let Some(v) = value {
+            write!(p, "{v}")?;
+        }
+        p.write_char(')')?;
+        if let Some(c) = prop(op, "comdat") {
+            write!(p, " comdat({c})")?;
+        }
+        p.attr_dict("", &attrs, &[])?;
+        if !string {
+            write!(p, " : {ty}")?;
+            if !p.region_empty(*region) {
+                p.write_char(' ')?;
+                p.region(*region, false)?;
+            }
+        }
+        p.loc(&op.loc)
+    })())
+}
+
+/// `%r = llvm.shufflevector %a, %b [0, 1] attr-dict : vector<4xf32>`
+fn parse_shuffle<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    let a = p.value()?;
+    p.expect(",")?;
+    let b = p.value()?;
+    p.expect("[")?;
+    let mask: Vec<i64> = p.list("]", |p| p.number())?;
+    let dict = p.opt_dict()?;
+    p.expect(":")?;
+    let t = p.ty()?;
+    let Type::Shaped(s) = &t else { return p.err("expected an LLVM compatible vector type") };
+    if s.kind != ShapedKind::Vector {
+        return p.err("expected an LLVM compatible vector type");
+    }
+    let scalable = s.shape.as_ref().is_some_and(|d| d.iter().any(|d| matches!(d, Dim::Scalable(_))));
+    let n = mask.len() as i64;
+    let mut r = (**s).clone();
+    r.shape = Some(vec![if scalable { Dim::Scalable(n) } else { Dim::Static(n) }]);
+    let result = Type::Shaped(Box::new(r));
+    let (properties, attributes) = split(p, "llvm.shufflevector", vec![named("mask", Attribute::dense_i32(&mask))], dict);
+    let loc = p.opt_loc()?;
+    Ok(Operation { name: "llvm.shufflevector".into(), operands: vec![a, b], properties, attributes, ty: FunctionType { inputs: vec![t.clone(), t], results: vec![result] }, loc, ..Operation::default() })
+}
+
+fn print_shuffle(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    let ([a, b], [ta, tb], [_]) = (op.operands.as_slice(), op.ty.inputs.as_slice(), op.ty.results.as_slice()) else { return None };
+    if ta != tb {
+        return None;
+    }
+    let mask = prop(op, "mask")?.dense_values()?;
+    let attrs = visible(op, &["mask"]);
+    Some((|| {
+        p.op_name(&op.name)?;
+        p.write_char(' ')?;
+        p.value(*a)?;
+        p.write_str(", ")?;
+        p.value(*b)?;
+        p.write_str(" [")?;
+        for (i, m) in mask.iter().enumerate() {
+            write!(p, "{}{m}", if i > 0 { ", " } else { "" })?;
+        }
+        p.write_char(']')?;
+        p.attr_dict("", &attrs, &[])?;
+        write!(p, " : {ta}")?;
+        p.loc(&op.loc)
+    })())
+}
+
+/// The name of a debug intrinsic and of its value
+const DBG: [(&str, &str); 2] = [("llvm.intr.dbg.value", "value"), ("llvm.intr.dbg.declare", "addr")];
+
+/// `llvm.intr.dbg.value #var #expr? = %v : t attr-dict`
+fn parse_dbg<'a, const K: usize>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    let name = DBG[K].0;
+    let var = p.attr()?;
+    let expr = if p.at(b'=') { Attribute::dialect_with("llvm.di_expression", "") } else { p.attr()? };
+    let expr = match expr {
+        Attribute::Extended { ext, .. } if ext.name == "llvm.di_expression" && ext.body.as_deref().is_none_or(str::is_empty) => Parser::read("#llvm.di_expression<>", |q| q.attr()).map(|a| a.owned())?,
+        e => e,
+    };
+    p.expect("=")?;
+    let v = p.value()?;
+    p.expect(":")?;
+    let t = p.ty()?;
+    let dict = p.opt_dict()?;
+    let (properties, attributes) = split(p, name, vec![named("varInfo", var), named("locationExpr", expr)], dict);
+    let loc = p.opt_loc()?;
+    Ok(Operation { name: name.into(), operands: vec![v], properties, attributes, ty: FunctionType { inputs: vec![t], results: Vec::new() }, loc, ..Operation::default() })
+}
+
+fn print_dbg<const K: usize>(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    let ([v], [t]) = (op.operands.as_slice(), op.ty.inputs.as_slice()) else { return None };
+    let var = prop(op, "varInfo")?;
+    let expr = prop(op, "locationExpr").filter(|e| e.to_string() != "#llvm.di_expression<>");
+    let attrs = visible(op, &["varInfo", "locationExpr"]);
+    Some((|| {
+        p.op_name(&op.name)?;
+        write!(p, " {var}")?;
+        if let Some(e) = expr {
+            write!(p, " {e}")?;
+        }
+        p.write_str(" = ")?;
+        p.value(*v)?;
+        write!(p, " : {t}")?;
+        p.attr_dict("", &attrs, &[])?;
+        p.loc(&op.loc)
+    })())
+}

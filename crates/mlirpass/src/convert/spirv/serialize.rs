@@ -1,7 +1,6 @@
-use alloc::vec;
 use alloc::vec::Vec;
 
-use mlirformat::{Error, Item, Module};
+use mlirformat::Error;
 
 use crate::{Body, Ctx, Emit, OpId};
 use mlirbytecode::{SpirvReader, SpirvWriter};
@@ -33,15 +32,17 @@ impl SpirvBinary {
 
     /// The `spirv.module` SPIR-V `bytes` hold, as a body of its own
     pub fn read<'a, X: moremath::Executor + Sync>(&self, ctx: Ctx<'a>, bytes: &[u8], x: &X) -> Result<Body<'a>, Error> {
-        let op = SpirvReader { structurize: self.structurize }.read_in(bytes, ctx.opt)?;
-        Body::import(ctx, Module { items: vec![Item::Op(op)] }, x)
+        let m = SpirvReader { structurize: self.structurize }.read_in(bytes, ctx.opt)?;
+        Body::import(ctx, m, x)
     }
 }
 
 impl Emit for SpirvBinary {
     type Output = Vec<u32>;
 
-    fn emit<X: moremath::Executor + Sync>(&self, body: &Body<'_>, op: OpId, _: &X) -> Result<Vec<u32>, Error> {
-        SpirvWriter { symbol_names: self.symbol_names }.words(&body.operation(op))
+    fn emit<X: moremath::Executor + Sync>(&self, body: &Body<'_>, op: OpId, x: &X) -> Result<Vec<u32>, Error> {
+        let m = body.operation(op, x);
+        let module = m.first_op().ok_or_else(|| Error::from("no op to write"))?;
+        SpirvWriter { symbol_names: self.symbol_names }.words(&m.ir, module)
     }
 }

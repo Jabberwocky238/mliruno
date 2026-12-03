@@ -7,19 +7,13 @@ use mlirformat::{arith, Attribute, Dim, ShapedKind, Type};
 use crate::{Body, Fold, Folded, MemrefLayout, OpData, OpId, Pattern, Rewriter, ValueId};
 use mlirformat::Const;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Ofr {
-    C(i64),
-    V(ValueId),
-}
-
 impl<'a> Body<'a> {
     pub fn dense_i64(&self, op: OpId, name: &str) -> Vec<i64> {
-        self[op].get(name).and_then(Attribute::dense_values).unwrap_or_default()
+        self[op].get(name).as_ref().and_then(Attribute::dense_values).unwrap_or_default()
     }
 
     pub fn ints(&self, op: OpId, name: &str) -> Vec<i64> {
-        self[op].get(name).and_then(Attribute::int_values).unwrap_or_default()
+        self[op].get(name).as_ref().and_then(Attribute::int_values).unwrap_or_default()
     }
 
     pub fn ofr_int(&self, o: Ofr) -> Option<i64> {
@@ -203,20 +197,17 @@ impl Reshape {
 
 impl<'a> Body<'a> {
     pub fn reassociation(&self, op: OpId) -> Reassoc {
-        let int = |a: &Attribute<'_>| if let Attribute::Int { lit, .. } = a { lit.parse().ok() } else { None };
-        match self[op].get("reassociation") {
-            Some(Attribute::Array(gs)) => gs.iter().map(|g| if let Attribute::Array(xs) = g { xs.iter().filter_map(int).collect() } else { Vec::new() }).collect(),
-            _ => Vec::new(),
-        }
+        self[op].get("reassociation").as_ref().map(reassoc_of).unwrap_or_default()
     }
 
     pub fn mixed_output_shape(&self, op: OpId) -> Vec<Ofr> {
-        let mut dynamic = self[op].operands[1..].iter();
+        let dynamic_operands = self[op].operands();
+        let mut dynamic = dynamic_operands[1..].iter();
         self.dense_i64(op, "static_output_shape").into_iter().map(|s| if s == Dim::DYNAMIC { Ofr::V(*dynamic.next().expect("dynamic")) } else { Ofr::C(s) }).collect()
     }
 
     pub fn fold_reshape(&mut self, op: OpId, inverse: &str, src_const: Option<&Attribute<'a>>) -> Fold<'a> {
-        let (src, res) = (self[op].operands[0], self[op].results[0]);
+        let (src, res) = (self[op].operands()[0], self[op].results[0]);
         if self[src].ty == self[res].ty {
             return Folded::Value(src).into();
         }
@@ -225,7 +216,7 @@ impl<'a> Body<'a> {
             return Folded::Attr(Const { ty: self[res].ty.clone(), ..c }.into()).into();
         }
         let Some(p) = self.def_named(src, inverse) else { return Fold::Failed };
-        let psrc = self[p].operands[0];
+        let psrc = self[p].operands()[0];
         if self[psrc].ty != self[res].ty {
             return Fold::Failed;
         }
@@ -293,14 +284,14 @@ impl Pattern for ComposeReassociative {
 
     fn rewrite(&self, rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         let b = &*rw.body;
-        let Some(s) = b.def_named(b[op].operands[0], self.root) else { return false };
+        let Some(s) = b.def_named(b[op].operands()[0], self.root) else { return false };
         let res = b[op].results[0];
-        if Reshape::non_identity(&b[b[s].operands[0]].ty) || Reshape::non_identity(&b[b[op].operands[0]].ty) || Reshape::non_identity(&b[res].ty) {
+        if Reshape::non_identity(&b[b[s].operands()[0]].ty) || Reshape::non_identity(&b[b[op].operands()[0]].ty) || Reshape::non_identity(&b[res].ty) {
             return false;
         }
         let Some(r) = Reshape::compose(&b.reassociation(s), &b.reassociation(op)) else { return false };
         let ty = b[res].ty.clone();
-        let src = b[s].operands[0];
+        let src = b[s].operands()[0];
         let data = if self.expand { Rewriter::expand_data(self.dialect, src, &r, &b.mixed_output_shape(op)) } else { Rewriter::collapse_data(self.dialect, src, &r) };
         rw.replace_with(op, data, &[ty]);
         true
@@ -326,10 +317,10 @@ impl Pattern for ComposeCollapseOfExpand {
 
     fn rewrite(&self, rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         let b = &*rw.body;
-        let Some(e) = b.def_named(b[op].operands[0], &format!("{}.expand_shape", self.dialect)) else { return false };
-        let src = b[e].operands[0];
+        let Some(e) = b.def_named(b[op].operands()[0], &format!("{}.expand_shape", self.dialect)) else { return false };
+        let src = b[e].operands()[0];
         let (st, rt) = (b[src].ty.clone(), b[b[op].results[0]].ty.clone());
-        if Reshape::non_identity(&b[b[op].operands[0]].ty) || Reshape::non_identity(&st) || Reshape::non_identity(&b[b[e].results[0]].ty) {
+        if Reshape::non_identity(&b[b[op].operands()[0]].ty) || Reshape::non_identity(&st) || Reshape::non_identity(&b[b[e].results[0]].ty) {
             return false;
         }
         let (sr, rr) = (Reshape::rank(&st), Reshape::rank(&rt));
@@ -381,7 +372,7 @@ impl Pattern for ComposeCollapseOfExpand {
                     acc = rw.index_mul(acc, val(v));
                 }
                 if statics != 1 {
-                    let k = rw.emit(&arith::Constant::new(Attribute::index(statics), Type::Index));
+                    let k = rw.emit(arith::Constant::new(Attribute::index(statics), Type::Index));
                     let k = rw.body[k].results[0];
                     acc = rw.index_mul(acc, k);
                 }
@@ -442,10 +433,10 @@ impl Pattern for ComposeExpandOfCollapse {
 
     fn rewrite(&self, rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         let b = &*rw.body;
-        let Some(c) = b.def_named(b[op].operands[0], &format!("{}.collapse_shape", self.dialect)) else { return false };
-        let src = b[c].operands[0];
+        let Some(c) = b.def_named(b[op].operands()[0], &format!("{}.collapse_shape", self.dialect)) else { return false };
+        let src = b[c].operands()[0];
         let (st, rt) = (b[src].ty.clone(), b[b[op].results[0]].ty.clone());
-        if Reshape::non_identity(&b[b[op].operands[0]].ty) || Reshape::non_identity(&st) || Reshape::non_identity(&b[b[c].results[0]].ty) {
+        if Reshape::non_identity(&b[b[op].operands()[0]].ty) || Reshape::non_identity(&st) || Reshape::non_identity(&b[b[c].results[0]].ty) {
             let fixed = st.dims().is_some_and(|d| d.iter().all(|x| *x != Dim::DYNAMIC));
             if fixed && crate::memref_cast_compatible(&st, &rt) {
                 rw.replace_with(op, OpData::build(&format!("{}.cast", self.dialect)).operands(&[src]), &[rt]);
@@ -468,5 +459,14 @@ impl Pattern for ComposeExpandOfCollapse {
         let shape = b.mixed_output_shape(op);
         rw.replace_with(op, Rewriter::expand_data(self.dialect, src, &composed, &shape), &[rt]);
         true
+    }
+}
+
+/// The groups of a reshape's `reassociation` attribute
+pub fn reassoc_of(a: &Attribute<'_>) -> Reassoc {
+    let int = |a: &Attribute<'_>| if let Attribute::Int { lit, .. } = a { lit.parse().ok() } else { None };
+    match a {
+        Attribute::Array(gs) => gs.iter().map(|g| if let Attribute::Array(xs) = g { xs.iter().filter_map(int).collect() } else { Vec::new() }).collect(),
+        _ => Vec::new(),
     }
 }

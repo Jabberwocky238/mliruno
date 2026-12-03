@@ -137,7 +137,7 @@ impl ShapeToStd {
         if Self::is(&rt, "shape.size") {
             return false;
         }
-        let name = if cr.rw.body[op].name == "shape.add" { "arith.addi" } else { "arith.muli" };
+        let name = if cr.rw.body[op].name() == "shape.add" { "arith.addi" } else { "arith.muli" };
         cr.replace_new(op, OpData::build(name).operands(&[o[0][0], o[1][0]]), &[rt]);
         true
     }
@@ -169,7 +169,7 @@ impl ShapeToStd {
         if Self::is(&rt, "shape.shape") {
             return false;
         }
-        let Some(c) = cr.rw.body[op].get("shape").and_then(|a| mlirformat::Const::try_from(a).ok()) else { return false };
+        let Some(c) = cr.rw.body[op].get("shape").and_then(|a| mlirformat::Const::try_from(&a).ok()) else { return false };
         let n = c.ty.element_count().unwrap_or(0);
         let ext: Vec<ValueId> = (0..n).map(|i| Self::cidx(cr, c.at(i).int().map_or(0, |x| x.unsigned() as i64))).collect();
         let t = Type::tensor(&[n as i64], Type::Index);
@@ -180,14 +180,14 @@ impl ShapeToStd {
 
     #[convert("shape.const_size")]
     fn const_size(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        let Some(v) = cr.rw.body[op].get("value").and_then(|a| mlirformat::Const::try_from(a).ok()).and_then(|c| c.at(0).int()) else { return false };
-        cr.replace_by(op, &arith::Constant::new(Attribute::index(v.signed() as i64), Type::Index));
+        let Some(v) = cr.rw.body[op].get("value").and_then(|a| mlirformat::Const::try_from(&a).ok()).and_then(|c| c.at(0).int()) else { return false };
+        cr.replace_by(op, arith::Constant::new(Attribute::index(v.signed() as i64), Type::Index));
         true
     }
 
     #[convert("shape.is_broadcastable")]
     fn is_broadcastable(cr: &mut Cr<'_, '_, '_>, op: OpId, o: &[Vec<ValueId>]) -> bool {
-        if cr.rw.body[op].operands.iter().any(|v| Self::is(&cr.rw.body[*v].ty, "shape.shape")) {
+        if cr.rw.body[op].operands().iter().any(|v| Self::is(&cr.rw.body[*v].ty, "shape.shape")) {
             return false;
         }
         let shapes: Vec<ValueId> = o.iter().map(|v| v[0]).collect();
@@ -220,7 +220,7 @@ impl ShapeToStd {
 
     #[convert("shape.dim")]
     fn dim_op(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        let (v, i) = (cr.rw.body[op].operands[0], cr.rw.body[op].operands[1]);
+        let (v, i) = (cr.rw.body[op].operands()[0], cr.rw.body[op].operands()[1]);
         let rt = Self::result_ty(cr, op);
         let st = match &cr.rw.body[v].ty {
             t if t.shape().is_some() => Type::tensor(&[t.dims().unwrap_or_default().len() as i64], Type::Index),
@@ -238,8 +238,8 @@ impl ShapeToStd {
             return false;
         }
         let b = &*cr.rw.body;
-        if let Some(s) = b.def_named(b[op].operands[0], "shape.shape_of") {
-            let arg = b[s].operands[0];
+        if let Some(s) = b.def_named(b[op].operands()[0], "shape.shape_of") {
+            let arg = b[s].operands()[0];
             if matches!(b[arg].ty, Type::Shaped(_)) {
                 cr.replace_new(op, OpData::build("tensor.dim").operands(&[arg, o[1][0]]), &[Type::Index]);
                 return true;
@@ -262,11 +262,11 @@ impl ShapeToStd {
     #[convert("shape.reduce")]
     fn reduce(cr: &mut Cr<'_, '_, '_>, op: OpId, o: &[Vec<ValueId>]) -> bool {
         let b = &*cr.rw.body;
-        if Self::is(&b[b[op].operands[0]].ty, "shape.shape") {
+        if Self::is(&b[b[op].operands()[0]].ty, "shape.shape") {
             return false;
         }
         let shape = o[0][0];
-        let inits = b[op].operands[1..].to_vec();
+        let inits = b[op].operands()[1..].to_vec();
         let block = b.top_block(op);
         let (bargs, bops) = (b[block].args.clone(), b.block_ops(block));
         let zero = Self::cidx(cr, 0);
@@ -284,7 +284,7 @@ impl ShapeToStd {
             for n in rest {
                 cr.rw.clone(*n, &mut map);
             }
-            cr.rw.body[*term].operands.iter().map(|v| map.get(*v)).collect()
+            cr.rw.body[*term].operands().iter().map(|v| map.get(*v)).collect()
         });
         let r = cr.rw.body[f].results.clone();
         cr.replace_values(op, &r);
@@ -293,11 +293,11 @@ impl ShapeToStd {
 
     #[convert("shape.shape_eq")]
     fn shape_eq(cr: &mut Cr<'_, '_, '_>, op: OpId, o: &[Vec<ValueId>]) -> bool {
-        if cr.rw.body[op].operands.iter().any(|v| Self::is(&cr.rw.body[*v].ty, "shape.shape")) {
+        if cr.rw.body[op].operands().iter().any(|v| Self::is(&cr.rw.body[*v].ty, "shape.shape")) {
             return false;
         }
         if o.len() <= 1 {
-            cr.replace_by(op, &arith::Constant::new(Attribute::Bool(true), Type::int(1)));
+            cr.replace_by(op, arith::Constant::new(Attribute::Bool(true), Type::int(1)));
             return true;
         }
         let zero = Self::cidx(cr, 0);
@@ -372,7 +372,7 @@ impl ShapeToStd {
     #[convert("shape.split_at")]
     fn split_at(cr: &mut Cr<'_, '_, '_>, op: OpId, o: &[Vec<ValueId>]) -> bool {
         let b = &*cr.rw.body;
-        let vals = [b[op].operands[0], b[op].results[0], b[op].results[1]];
+        let vals = [b[op].operands()[0], b[op].results[0], b[op].results[1]];
         if vals.iter().any(|v| Self::is(&b[*v].ty, "shape.shape")) {
             return false;
         }
@@ -413,9 +413,9 @@ impl ShapeToStd {
     #[convert("shape.cstr_broadcastable", "shape.cstr_eq")]
     fn cstr(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
         let b = &*cr.rw.body;
-        let shapes = b[op].operands.clone();
+        let shapes = b[op].operands();
         let wt = Self::result_ty(cr, op);
-        let (name, msg) = if b[op].name == "shape.cstr_broadcastable" { ("shape.is_broadcastable", "required broadcastable shapes") } else { ("shape.shape_eq", "required equal shapes") };
+        let (name, msg) = if b[op].name() == "shape.cstr_broadcastable" { ("shape.is_broadcastable", "required broadcastable shapes") } else { ("shape.shape_eq", "required equal shapes") };
         let c = Self::make1(cr, OpData::build(name).operands(&shapes), Type::int(1));
         cr.replace_new(op, OpData::build("shape.cstr_require").operands(&[c]).with("msg", Attribute::Str { lit: msg.into(), ty: None }), &[wt]);
         true

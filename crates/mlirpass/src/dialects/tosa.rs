@@ -1,41 +1,61 @@
-use mlirformat::Attribute;
+use alloc::vec;
+use alloc::vec::Vec;
 
-use crate::{Body, OpId, OpInterfaces};
+use mlirformat::interfaces::infer_type_op_interface::ReifyRankedShapedTypeOpInterface;
+use mlirformat::interfaces::types::Ofr;
+use mlirformat::interfaces::Implementations;
+use mlirformat::tosa::TransposeOp;
+use mlirformat::{tensor, Attribute, Dim, Error, Type};
+
+use crate::{Body, BodyCx, Dialect, OpId, Rewriter};
 
 pub struct TosaDialect;
 
-impl OpInterfaces for TosaDialect {
+impl Dialect for TosaDialect {
     fn namespace(&self) -> &str {
         "tosa"
     }
 
-    fn constant_value<'a>(&self, b: &Body<'a>, op: OpId) -> Option<Attribute<'a>> {
-        let d = &b[op];
-        match &*d.name {
-            "tosa.const" | "tosa.const_shape" => d.get("values").cloned(),
-            _ => d.get("value").cloned(),
-        }
+    fn implement(&self, i: &mut Implementations) {
+        mlirformat::implement!(i, BodyCx, TransposeOp: ReifyRankedShapedTypeOpInterface);
     }
 
-    fn reify<'a>(&self, rw: &mut crate::Rewriter<'_, 'a>, op: OpId) -> Option<alloc::vec::Vec<alloc::vec::Vec<crate::MemrefOfr>>> {
-        use crate::MemrefOfr as Ofr;
-        if rw.body[op].name != "tosa.transpose" {
-            return None;
+    fn constant_value<'a>(&self, b: &Body<'a>, op: OpId) -> Option<Attribute<'a>> {
+        let d = &b[op];
+        match &*d.name() {
+            "tosa.const" | "tosa.const_shape" => d.get("values"),
+            _ => d.get("value"),
         }
-        let input = rw.body[op].operands[0];
-        let dims = rw.body[input].ty.dims()?;
-        let perms = rw.body.dense_i64(op, "perms");
-        let mut out = alloc::vec![Ofr::C(0); dims.len()];
+    }
+}
+
+impl<'a> ReifyRankedShapedTypeOpInterface<'a, BodyCx> for TransposeOp<'a> {
+    fn reify_result_shapes(&self, rw: &mut Rewriter<'_, 'a>, _: OpId) -> Result<Vec<Vec<Ofr>>, Error> {
+        let unknown = || Error::from("tosa.transpose: the input's shape is not ranked");
+        let dims = self.input1_ty.dims().ok_or_else(unknown)?;
+        let perms = self.perms.dense_values().unwrap_or_default();
+        let mut out = vec![Ofr::C(0); dims.len()];
         for &dim in &perms {
-            let from = usize::try_from(*perms.get(usize::try_from(dim).ok()?)?).ok()?;
-            out[usize::try_from(dim).ok()?] = if dims[from] == mlirformat::Dim::DYNAMIC {
+            let at = usize::try_from(dim).map_err(|_| unknown())?;
+            let from = perms.get(at).and_then(|p| usize::try_from(*p).ok()).ok_or_else(unknown)?;
+            out[at] = if dims[from] == Dim::DYNAMIC {
                 let k = rw.value_of(Ofr::C(from as i64));
-                let d = rw.create(crate::OpData::build("tensor.dim").operands(&[input, k]), &[mlirformat::Type::Index]);
+                let d = rw.emit(tensor::DimOp::new(self.input1, k, self.input1_ty.clone(), Type::Index, Type::Index));
                 Ofr::V(rw.body[d].results[0])
             } else {
                 Ofr::C(dims[from])
             };
         }
-        Some(alloc::vec![out])
+        Ok(vec![out])
+    }
+
+    fn reify_shape_of_result(&self, rw: &mut Rewriter<'_, 'a>, op: OpId, result_index: i32) -> Result<Vec<Ofr>, Error> {
+        let mut all = self.reify_result_shapes(rw, op)?;
+        usize::try_from(result_index).ok().filter(|i| *i < all.len()).map(|i| all.swap_remove(i)).ok_or_else(|| Error::from("tosa.transpose: no such result"))
+    }
+
+    fn reify_dim_of_result(&self, rw: &mut Rewriter<'_, 'a>, op: OpId, result_index: i32, dim: i32) -> Result<Ofr, Error> {
+        let shape = self.reify_shape_of_result(rw, op, result_index)?;
+        usize::try_from(dim).ok().and_then(|d| shape.get(d).copied()).ok_or_else(|| Error::from("tosa.transpose: no such dim"))
     }
 }

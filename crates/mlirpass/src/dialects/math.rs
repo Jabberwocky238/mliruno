@@ -1,8 +1,8 @@
-use crate::{DialectInliner, InlineAll, OpInterfaces};
+use crate::{Dialect, DialectInliner, InlineAll};
 
 pub struct MathDialect;
 
-impl OpInterfaces for MathDialect {
+impl Dialect for MathDialect {
     fn namespace(&self) -> &str {
         "math"
     }

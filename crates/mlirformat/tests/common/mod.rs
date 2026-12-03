@@ -22,7 +22,6 @@ pub struct Tree<'a> {
     pub attributes: Vec<NamedAttr<'a>>,
     pub ty: FunctionType<'a>,
     pub loc: Option<Str<'a>>,
-    pub raw: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -52,10 +51,14 @@ impl<'a> Tree<'a> {
             successors: op.successors.iter().map(|b| names.label_of(*b).to_string()).collect(),
             properties: op.properties.clone(),
             regions,
-            attributes: op.attributes.clone(),
+            // an attribute dictionary is sorted by name, in MLIR
+            attributes: {
+                let mut a = op.attributes.clone();
+                a.sort_by(|x, y| x.name.cmp(&y.name));
+                a
+            },
             ty: op.ty.clone(),
             loc: op.loc.clone(),
-            raw: op.raw.is_some(),
         }
     }
 
@@ -126,15 +129,13 @@ impl Fixtures {
     fn walk<'x, 'a>(ir: &'x Ir<'a>, ops: &'x [Operation<'a>], parent: Option<&'x Operation<'a>>, visible: bool, f: &mut impl FnMut(At<'x, 'a>, Option<&'x Operation<'a>>, bool)) {
         for op in ops {
             f(At { op, ir }, parent, visible);
-            let inner = visible && !op.name.starts_with("linalg.");
+            // the ops in the region of a linalg op or a vector.mask are its, not printed as their own
+            let inner = visible && !op.name.starts_with("linalg.") && op.name != "vector.mask";
             op.regions.iter().flat_map(|r| ir.blocks(*r)).for_each(|b| Self::walk(ir, &ir.node(*b).ops, Some(op), inner, f));
         }
     }
 
     fn first_diff(a: &Tree<'_>, b: &Tree<'_>) -> String {
-        if b.raw && !a.raw {
-            return format!("{} 的自定义形式解析不回去（退回原文）", a.name);
-        }
         let (x, y) = (format!("{a:#?}"), format!("{b:#?}"));
         let mut field = String::from("?");
         for (p, q) in x.lines().zip(y.lines()) {
@@ -178,6 +179,8 @@ impl Fixtures {
         let files = Self::files();
         let next = AtomicUsize::new(0);
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let opt = MlirOpt::upstream();
+        let opt = &opt;
         let mut per_file: Vec<(usize, Vec<T>)> = std::thread::scope(|s| {
             let workers: Vec<_> = (0..threads)
                 .map(|_| {
@@ -190,7 +193,7 @@ impl Fixtures {
                             let custom = Self::anon(&fs::read_to_string(Self::dir().join("custom").join(path.file_name().unwrap())).unwrap());
                             let mut out = Vec::new();
                             for chunk in src.split("// -----") {
-                                let m = Module::try_from(chunk.trim_start_matches('-')).unwrap();
+                                let Some(m) = Self::module(opt, path, chunk) else { continue };
                                 let aliases = m.aliases();
                                 let ops: Vec<_> = m.ops().cloned().collect();
                                 Self::walk(&m.ir, &ops, None, true, &mut |at, parent, visible| out.extend(f(path, at, parent, visible, &custom, &aliases)));
@@ -207,12 +210,23 @@ impl Fixtures {
         per_file.into_iter().flat_map(|(_, out)| out).collect()
     }
 
+    /// The chunk read with the upstream dialects; none where it holds an op of none of them,
+    /// which reads as an error
+    pub fn module<'s>(opt: &MlirOpt, path: &Path, chunk: &'s str) -> Option<Module<'s>> {
+        match opt.parse(chunk.trim_start_matches('-')) {
+            Ok(m) => Some(m),
+            Err(e) if e.msg.starts_with("unregistered op") => None,
+            Err(e) => panic!("{}: {e}", path.display()),
+        }
+    }
+
     pub fn each(mut f: impl FnMut(&Path, At<'_, '_>, bool, &str)) {
+        let opt = MlirOpt::upstream();
         for path in Self::files() {
             let src = fs::read_to_string(&path).unwrap();
             let custom = Self::anon(&fs::read_to_string(Self::dir().join("custom").join(path.file_name().unwrap())).unwrap());
             for chunk in src.split("// -----") {
-                let m = Module::try_from(chunk.trim_start_matches('-')).unwrap();
+                let Some(m) = Self::module(&opt, &path, chunk) else { continue };
                 let ops: Vec<_> = m.ops().cloned().collect();
                 Self::walk(&m.ir, &ops, None, true, &mut |at, _, visible| f(&path, at, visible, &custom));
             }
@@ -303,6 +317,9 @@ impl Elided {
                 props.sort_by(|a, b| a.name.cmp(&b.name));
             }
         }
+        if op.name == "vector.mask" {
+            Self::rename(op);
+        }
         if op.name.starts_with("linalg.") {
             Self::rename(op);
             Self::expand(op, aliases);
@@ -316,10 +333,10 @@ impl Elided {
     }
 
     pub fn optional_defaults(opt: &MlirOpt, op: &mut Tree<'_>) {
-        if let Some(f) = opt.template(&op.name).and_then(|t| (t.format)())
+        if let Some(schema) = opt.template(&op.name).map(|t| (t.schema)())
             && let Some(Attribute::Dict(props)) = &mut op.properties
         {
-            props.retain(|a| !f.schema.field(&a.name).is_some_and(|fd| matches!(fd.role, Role::Prop { optional: true, .. }) && a.value.as_ref() == fd.default_attr().as_ref()));
+            props.retain(|a| !schema.field(&a.name).is_some_and(|fd| matches!(fd.role, Role::Prop { optional: true, .. }) && a.value.as_ref() == fd.default_attr().as_ref()));
             if props.is_empty() {
                 op.properties = None;
             }

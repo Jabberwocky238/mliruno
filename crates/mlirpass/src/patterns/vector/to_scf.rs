@@ -5,7 +5,7 @@ use mlirformat::{Attribute, Dim, ShapedKind, Shaped, Type};
 
 use crate::Build;
 use crate::patterns::{VectorBuild, elem, vshape};
-use crate::MemrefOfr as Ofr;
+use mlirformat::interfaces::types::Ofr;
 use crate::{Body, MemrefLayout, OpData, OpId, Pattern, PatternSet, Rewriter, ValueId};
 use mlirformat::{AffineExpr, AffineMap, Trait};
 
@@ -65,7 +65,7 @@ impl<'a> Xfer<'a> {
             _ => Vec::new(),
         };
         let tensor = matches!(&b[base].ty, Type::Shaped(s) if s.kind == ShapedKind::Tensor && s.shape.is_some());
-        Some(Self { read: b[op].name == "vector.transfer_read", base, indices, value, mask, vt: b.xfer_vector_type(op), map: b.affine_map(op, "permutation_map")?, in_bounds, tensor })
+        Some(Self { read: b[op].name() == "vector.transfer_read", base, indices, value, mask, vt: b.xfer_vector_type(op), map: b.affine_map(op, "permutation_map")?, in_bounds, tensor })
     }
 
     fn rank(&self) -> usize {
@@ -322,7 +322,8 @@ fn split(pos: &[Ofr]) -> (Vec<i64>, Vec<ValueId>) {
 }
 
 fn mixed_position(b: &Body<'_>, op: OpId, lead: usize) -> Vec<Ofr> {
-    let mut dy = b[op].operands[lead..].iter();
+    let dy_operands = b[op].operands();
+    let mut dy = dy_operands[lead..].iter();
     b.dense_i64(op, "static_position").into_iter().map(|s| if s == Dim::DYNAMIC { Ofr::V(*dy.next().expect("dynamic")) } else { Ofr::C(s) }).collect()
 }
 
@@ -365,7 +366,7 @@ macro_rules! patterns {
     )*};
 }
 
-fn check_prepare(b: &Body<'_>, op: OpId, x: &Xfer<'_>, o: VectorToScfOptions) -> bool {
+fn check_prepare<'a>(b: &Body<'a>, op: OpId, x: &Xfer<'a>, o: VectorToScfOptions) -> bool {
     b[op].get(LABEL).is_none() && x.rank() > o.target_rank && !x.scalable0() && (!x.tensor || o.lower_tensors) && elem(&x.vt) == x.shaped_elem(b)
 }
 
@@ -379,16 +380,16 @@ fn transfer_op_conversion<'a>(rw: &mut Rw<'_, 'a>, op: OpId, o: VectorToScfOptio
         let r = b[op].results[0];
         let Some(u) = b[r].uses.first() else { return false };
         let s = u.op;
-        if b[s].name != "memref.store" {
+        if b[s].name() != "memref.store" {
             return false;
         }
-        (b[s].operands[1], b[s].operands[2..].to_vec(), Some(s))
+        (b[s].operands()[1], b[s].operands()[2..].to_vec(), Some(s))
     } else {
         let Some(l) = b.def_named(x.value, "memref.load") else { return false };
-        (b[l].operands[0], b[l].operands[1..].to_vec(), None)
+        (b[l].operands()[0], b[l].operands()[1..].to_vec(), None)
     };
     let Some(casted_ty) = unpack_one_dim(&b[buffer].ty) else { return false };
-    let mask_buffer = x.mask.and_then(|m| b.def_named(m, "memref.load")).map(|l| b[l].operands[0]);
+    let mask_buffer = x.mask.and_then(|m| b.def_named(m, "memref.load")).map(|l| b[l].operands()[0]);
     let mask_rank = x.mask_rank(b);
     rw.set_before(op);
     let casted = rw.make1(OpData::build("vector.type_cast").operands(&[buffer]), casted_ty.clone());
@@ -440,15 +441,15 @@ fn transfer_op_conversion<'a>(rw: &mut Rw<'_, 'a>, op: OpId, o: VectorToScfOptio
             {
                 let saved = rw.ip;
                 rw.set_before(new);
-                let mut li: Vec<ValueId> = rw.body[mb].uses.iter().find(|u| rw.body[u.op].name == "memref.load").map(|u| rw.body[u.op].operands[1..].to_vec()).unwrap_or_default();
+                let mut li: Vec<ValueId> = rw.body[mb].uses.iter().find(|u| rw.body[u.op].name() == "memref.load").map(|u| rw.body[u.op].operands()[1..].to_vec()).unwrap_or_default();
                 if !x2.broadcast0() {
                     li.push(iv);
                 }
                 let m = rw.mload(cm, &li);
                 rw.ip = saved;
-                let k = rw.body[new].operands.len() - usize::from(x2.mask.is_some());
+                let k = rw.body[new].operands().len() - usize::from(x2.mask.is_some());
                 let _ = k;
-                let mut ops = rw.body[new].operands.clone();
+                let mut ops = rw.body[new].operands();
                 ops.push(m);
                 rw.modify(new, |b| {
                     b.set_operands(new, ops);
@@ -504,7 +505,7 @@ fn maybe_assign_mask(rw: &mut Rw<'_, '_>, x: &Xfer<'_>, new: OpId, i: i64) {
     } else {
         return;
     };
-    let mut ops = rw.body[new].operands.clone();
+    let mut ops = rw.body[new].operands();
     ops.push(mask);
     rw.modify(new, |b| {
         b.set_operands(new, ops);
@@ -529,7 +530,7 @@ patterns! {
         let new = rw.clone(op, &mut map);
         rw.body[new].set(LABEL, Attribute::Unit);
         if let Some(m) = mask {
-            let k = rw.body[new].operands.len() - 1;
+            let k = rw.body[new].operands().len() - 1;
             rw.body.set_operand(new, k, m);
         }
         let v = rw.body[new].results[0];
@@ -554,7 +555,7 @@ patterns! {
             b[op].set(LABEL, Attribute::Unit);
         });
         if let Some(m) = mask {
-            let k = rw.body[op].operands.len() - 1;
+            let k = rw.body[op].operands().len() - 1;
             rw.modify(op, |b| b.set_operand(op, k, m));
         }
         true
@@ -575,11 +576,11 @@ patterns! {
             return false;
         }
         let r = b[op].results[0];
-        let insert = b[r].uses.single().filter(|u| b[u.op].name == "vector.insert").map(|u| u.op);
+        let insert = b[r].uses.single().filter(|u| b[u.op].name() == "vector.insert").map(|u| u.op);
         let prefix = insert.map(|i| mixed_position(b, i, 2)).unwrap_or_default();
         rw.set_before(op);
         let mut vec = match insert {
-            Some(i) => rw.body[i].operands[1],
+            Some(i) => rw.body[i].operands()[1],
             None => rw.broadcast(x.vt.clone(), x.value),
         };
         let vec_ty = rw.body[vec].ty.clone();
@@ -629,7 +630,7 @@ patterns! {
             return false;
         }
         let extract = b.def_named(x.value, "vector.extract");
-        let vec = extract.map_or(x.value, |e| b[e].operands[0]);
+        let vec = extract.map_or(x.value, |e| b[e].operands()[0]);
         if x.scalable0() {
             return false;
         }
@@ -848,7 +849,7 @@ patterns! {
 
 fn decompose_print(rw: &mut Rw<'_, '_>, op: OpId) -> bool {
     let b = &*rw.body;
-    let Some(&src) = b[op].operands.first() else { return false };
+    let Some(&src) = b[op].operands().first() else { return false };
     let Some((shape0, scal)) = vshape(&b[src].ty) else { return false };
     if shape0.len() > 1 && scal.iter().any(|s| *s) {
         return false;
@@ -937,12 +938,12 @@ fn scalable_transpose_write(rw: &mut Rw<'_, '_>, op: OpId, o: VectorToScfOptions
         return false;
     }
     let Some(t) = b.def_named(x.value, "vector.transpose").filter(|t| b.dense_i64(*t, "permutation") == [1, 0]) else { return false };
-    let src = b[t].operands[0];
+    let src = b[t].operands()[0];
     let mask_dims: Option<Vec<Ofr>> = match x.mask {
         None => Some(Vec::new()),
         Some(m) => match b.def_op(m) {
-            Some(d) if b[d].name == "vector.create_mask" => Some(b[d].operands.iter().map(|v| Ofr::V(*v)).collect()),
-            Some(d) if b[d].name == "vector.constant_mask" => {
+            Some(d) if b[d].name() == "vector.create_mask" => Some(b[d].operands().iter().map(|v| Ofr::V(*v)).collect()),
+            Some(d) if b[d].name() == "vector.constant_mask" => {
                 let dims = b.dense_i64(d, "mask_dim_sizes");
                 let msc = vshape(&b[m].ty).map(|s| s.1).unwrap_or_default();
                 Some(dims.iter().zip(msc.iter().chain(core::iter::repeat(&false))).map(|(n, s)| if *s { Ofr::C(-*n - 1) } else { Ofr::C(*n) }).collect())

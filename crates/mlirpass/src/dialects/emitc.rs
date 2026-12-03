@@ -1,21 +1,34 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::{Body, EffectInstance, OpId, OpInterfaces};
+use mlirformat::emitc::CastOp;
+use mlirformat::interfaces::side_effect_interfaces::{ConditionallySpeculatable, MemoryEffectOpInterface};
+use mlirformat::interfaces::types::{EffectInstance, Speculatability};
+use mlirformat::interfaces::Implementations;
 use mlirformat::EffectKind;
+
+use crate::{Body, BodyCx, Dialect, OpId};
 
 pub struct EmitcDialect;
 
-impl OpInterfaces for EmitcDialect {
+impl Dialect for EmitcDialect {
     fn namespace(&self) -> &str {
         "emitc"
     }
 
-    fn effects(&self, b: &Body<'_>, op: OpId) -> Option<Vec<EffectInstance>> {
-        (b[op].name == "emitc.cast").then(|| if b[op].get("pure").is_some() { Vec::new() } else { vec![EffectInstance::on(EffectKind::Read, None), EffectInstance::on(EffectKind::Write, None)] })
+    fn implement(&self, i: &mut Implementations) {
+        mlirformat::implement!(i, BodyCx, CastOp: MemoryEffectOpInterface, ConditionallySpeculatable);
     }
+}
 
-    fn speculatability(&self, b: &Body<'_>, op: OpId) -> Option<bool> {
-        (b[op].name == "emitc.cast" && b[op].get("pure").is_some()).then_some(false)
+impl<'a> MemoryEffectOpInterface<'a, BodyCx> for CastOp<'a> {
+    fn get_effects(&self, _: &Body<'a>, _: OpId) -> Vec<EffectInstance> {
+        if self.pure { Vec::new() } else { vec![EffectInstance::on(EffectKind::Read, None), EffectInstance::on(EffectKind::Write, None)] }
+    }
+}
+
+impl<'a> ConditionallySpeculatable<'a, BodyCx> for CastOp<'a> {
+    fn get_speculatability(&self, _: &Body<'a>, _: OpId) -> Speculatability {
+        if self.pure { Speculatability::Speculatable } else { Speculatability::NotSpeculatable }
     }
 }

@@ -13,7 +13,7 @@ impl Run for LinalgFoldUnitExtentDims {
         let s = if self.rank_reducing_slices { Strategy::ExtractInsertSlice } else { Strategy::ReassociativeReshape };
         body.walk_and_apply(op, &s.patterns());
         let set = s.canonicalizations();
-        for r in body[op].regions.clone() {
+        for r in body[op].regions() {
             body.apply_greedily(r, &set, &GreedyConfig::default());
         }
         Ok(())

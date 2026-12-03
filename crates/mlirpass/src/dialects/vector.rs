@@ -1,20 +1,27 @@
 use alloc::vec::Vec;
 
-use crate::{Body, DialectInliner, EffectInstance, InlineAll, OpId, OpInterfaces};
-use mlirformat::EffectKind;
+use alloc::vec;
+
+use mlirformat::interfaces::op_asm_interface::OpAsmOpInterface;
+use mlirformat::interfaces::side_effect_interfaces::{ConditionallySpeculatable, MemoryEffectOpInterface};
+use mlirformat::interfaces::types::{EffectInstance, Speculatability};
+use mlirformat::interfaces::Implementations;
+use mlirformat::vector::{TransferReadOp, TransferWriteOp, VectorScaleOp};
+use mlirformat::{EffectKind, ShapedKind, Type};
+
+use crate::{asm_result_names_only, Body, BodyCx, Dialect, DialectInliner, InlineAll, OpId, ValueId};
 
 pub struct VectorDialect;
 
-impl OpInterfaces for VectorDialect {
+impl Dialect for VectorDialect {
     fn namespace(&self) -> &str {
         "vector"
     }
 
-    fn asm_result_names(&self, b: &crate::Body<'_>, op: crate::OpId) -> alloc::vec::Vec<(crate::ValueId, alloc::borrow::Cow<'static, str>)> {
-        match &*b[op].name {
-            "vector.vscale" => b.result_named(op, "vscale"),
-            _ => b.ods_result_names(op),
-        }
+    fn implement(&self, i: &mut Implementations) {
+        mlirformat::implement!(i, BodyCx, VectorScaleOp: OpAsmOpInterface);
+        mlirformat::implement!(i, BodyCx, TransferReadOp: MemoryEffectOpInterface, ConditionallySpeculatable);
+        mlirformat::implement!(i, BodyCx, TransferWriteOp: MemoryEffectOpInterface, ConditionallySpeculatable);
     }
 
     #[cfg(feature = "dialect.bufferization")]
@@ -25,21 +32,52 @@ impl OpInterfaces for VectorDialect {
     fn inliner(&self) -> Option<&dyn DialectInliner> {
         Some(&InlineAll { calls: false, regions: false })
     }
+}
 
-    fn effects(&self, b: &Body<'_>, op: OpId) -> Option<Vec<EffectInstance>> {
-        let (kind, i) = match &*b[op].name {
-            "vector.transfer_read" => (EffectKind::Read, 0),
-            "vector.transfer_write" => (EffectKind::Write, 1),
-            _ => return None,
-        };
-        Some(b[op].operands.get(i).copied().filter(|v| b.is_memref(*v)).map(|v| EffectInstance::on(kind, Some(v))).into_iter().collect())
+impl<'a> OpAsmOpInterface<'a, BodyCx> for VectorScaleOp<'a> {
+    fn get_asm_result_names(&self, b: &Body<'a>, op: OpId, set_name_fn: &mut dyn FnMut(ValueId, &str)) {
+        set_name_fn(b[op].results[0], "vscale");
     }
 
-    fn speculatability(&self, b: &Body<'_>, op: OpId) -> Option<bool> {
-        match &*b[op].name {
-            "vector.transfer_read" | "vector.transfer_write" => b[op].operands.iter().all(|v| !b.is_memref(*v)).then_some(false),
-            _ => None,
-        }
+    asm_result_names_only!();
+}
+
+/// Whether `t` is a memref
+fn is_memref(t: &Type<'_>) -> bool {
+    t.shaped().is_some_and(|s| s.kind == ShapedKind::MemRef)
+}
+
+/// A transfer `kind`s its `base` when that is a memref; on a tensor it has no effect
+fn transfer_effects(kind: EffectKind, base: ValueId, base_ty: &Type<'_>) -> Vec<EffectInstance> {
+    if is_memref(base_ty) { vec![EffectInstance::on(kind, Some(base))] } else { Vec::new() }
+}
+
+/// A transfer on a tensor is speculatable, one on a memref is not
+fn transfer_speculatability(base_ty: &Type<'_>) -> Speculatability {
+    if is_memref(base_ty) { Speculatability::NotSpeculatable } else { Speculatability::Speculatable }
+}
+
+impl<'a> MemoryEffectOpInterface<'a, BodyCx> for TransferReadOp<'a> {
+    fn get_effects(&self, _: &Body<'a>, _: OpId) -> Vec<EffectInstance> {
+        transfer_effects(EffectKind::Read, self.base, &self.base_ty)
+    }
+}
+
+impl<'a> ConditionallySpeculatable<'a, BodyCx> for TransferReadOp<'a> {
+    fn get_speculatability(&self, _: &Body<'a>, _: OpId) -> Speculatability {
+        transfer_speculatability(&self.base_ty)
+    }
+}
+
+impl<'a> MemoryEffectOpInterface<'a, BodyCx> for TransferWriteOp<'a> {
+    fn get_effects(&self, _: &Body<'a>, _: OpId) -> Vec<EffectInstance> {
+        transfer_effects(EffectKind::Write, self.base, &self.base_ty)
+    }
+}
+
+impl<'a> ConditionallySpeculatable<'a, BodyCx> for TransferWriteOp<'a> {
+    fn get_speculatability(&self, _: &Body<'a>, _: OpId) -> Speculatability {
+        transfer_speculatability(&self.base_ty)
     }
 }
 
@@ -51,7 +89,8 @@ mod bufferizable {
     use mlirformat::{Dim, Error, Type};
 
     use super::VectorDialect;
-    use crate::{buffer_of, is_tensor, replace_with_buffers, AliasingOperand, AliasingValue, AnalysisState, Body, BufferRelation, Bufferizable, BufferizationOptions, Def, OpData, OpId, Operand, Rewriter, ValueId};
+    use crate::{buffer_of, is_tensor, replace_with_buffers, AliasingOperand, AliasingValue, AnalysisState, Body, BufferRelation, Bufferizable, BufferizationOptions, Def, OpData, OpId, Rewriter, ValueId};
+use mlirformat::interfaces::types::{Operand};
 
     struct TransferRead;
     struct TransferWrite;
@@ -75,13 +114,9 @@ mod bufferizable {
     }
 
     fn rebuilt<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, at: usize, buffer: ValueId, types: &[Type<'a>]) -> OpId {
-        let old = rw.body[op].clone();
-        let mut operands = old.operands.to_vec();
+        let mut operands = rw.body[op].operands().to_vec();
         operands[at] = buffer;
-        let mut data = OpData::named(old.name.clone()).operands(&operands);
-        data.properties.clone_from(&old.properties);
-        data.attributes.clone_from(&old.attributes);
-        rw.create(data, types)
+        rw.remake(op, &operands, types)
     }
 
     impl Bufferizable for TransferRead {
@@ -90,7 +125,7 @@ mod bufferizable {
         }
 
         fn bufferize(&self, rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, op: OpId) -> Result<(), Error> {
-            let base = rw.body[op].operands[0];
+            let base = rw.body[op].operands()[0];
             let buffer = buffer_of(rw, o, base)?;
             let ty = rw.body[rw.body[op].results[0]].ty.clone();
             let n = rebuilt(rw, op, 0, buffer, &[ty]);
@@ -102,20 +137,20 @@ mod bufferizable {
 
     impl Bufferizable for TransferWrite {
         fn reads(&self, _: &AnalysisState<'_>, b: &Body<'_>, (op, _): Operand) -> bool {
-            let base = b[op].operands[1];
+            let base = b[op].operands()[1];
             let shape = b[base].ty.dims().unwrap_or_default();
             if shape.contains(&Dim::DYNAMIC) || b[base].ty.dims().is_none() {
                 return true;
             }
             let segs = b.segments(op, "operandSegmentSizes").unwrap_or_default();
             let n = segs.get(2).copied().unwrap_or(0);
-            if b[op].operands[2..2 + n].iter().any(|v| b.const_index(*v) != Some(0)) {
+            if b[op].operands()[2..2 + n].iter().any(|v| b.const_index(*v) != Some(0)) {
                 return true;
             }
             if segs.get(3).copied().unwrap_or(0) > 0 {
                 return true;
             }
-            let vshape = b[b[op].operands[0]].ty.dims().unwrap_or_default();
+            let vshape = b[b[op].operands()[0]].ty.dims().unwrap_or_default();
             shape.iter().zip(&vshape).any(|(d0, d1)| d0 > d1)
         }
 
@@ -128,7 +163,7 @@ mod bufferizable {
         }
 
         fn bufferize(&self, rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, op: OpId) -> Result<(), Error> {
-            let base = rw.body[op].operands[1];
+            let base = rw.body[op].operands()[1];
             let buffer = buffer_of(rw, o, base)?;
             rebuilt(rw, op, 1, buffer, &[]);
             replace_with_buffers(rw, op, &[buffer]);
@@ -142,7 +177,7 @@ mod bufferizable {
         }
 
         fn bufferize(&self, rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, op: OpId) -> Result<(), Error> {
-            let buffer = buffer_of(rw, o, rw.body[op].operands[0])?;
+            let buffer = buffer_of(rw, o, rw.body[op].operands()[0])?;
             rebuilt(rw, op, 0, buffer, &[]);
             replace_with_buffers(rw, op, &[buffer]);
             Ok(())
@@ -155,7 +190,7 @@ mod bufferizable {
         }
 
         fn bufferize(&self, rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, op: OpId) -> Result<(), Error> {
-            let buffer = buffer_of(rw, o, rw.body[op].operands[0])?;
+            let buffer = buffer_of(rw, o, rw.body[op].operands()[0])?;
             let ty = rw.body[rw.body[op].results[0]].ty.clone();
             let n = rebuilt(rw, op, 0, buffer, &[ty]);
             let v = rw.body[n].results[0];
@@ -166,11 +201,11 @@ mod bufferizable {
 
     impl Mask {
         fn yield_of(b: &Body<'_>, op: OpId) -> OpId {
-            b.last_op(b[b[op].regions[0]].blocks[0]).expect("a terminator")
+            b.last_op(b[b[op].regions()[0]].blocks[0]).expect("a terminator")
         }
 
         fn masked(b: &Body<'_>, op: OpId) -> Option<OpId> {
-            let ops = &b.block_ops(b[b[op].regions[0]].blocks[0]);
+            let ops = &b.block_ops(b[b[op].regions()[0]].blocks[0]);
             (ops.len() > 1).then(|| ops[0])
         }
     }
@@ -183,9 +218,9 @@ mod bufferizable {
 
         fn resolve_conflicts(&self, rw: &mut Rewriter<'_, '_>, s: &AnalysisState<'_>, op: OpId) -> Result<(), Error> {
             s.resolve_tensor_conflicts(rw, op)?;
-            let blk = rw.body[rw.body[op].regions[0]].blocks[0];
-            if rw.body.block_ops(blk).iter().any(|o| rw.body[*o].name == "bufferization.alloc_tensor") {
-                return Err(Error(alloc::format!("'{}' op body must bufferize in-place", rw.body[op].name)));
+            let blk = rw.body[rw.body[op].regions()[0]].blocks[0];
+            if rw.body.block_ops(blk).iter().any(|o| rw.body[*o].name() == "bufferization.alloc_tensor") {
+                return Err(Error(alloc::format!("'{}' op body must bufferize in-place", rw.body[op].name())));
             }
             Ok(())
         }
@@ -195,7 +230,7 @@ mod bufferizable {
             let y = Self::yield_of(rw.body, op);
             let mut returns: Vec<Option<ValueId>> = vec![None; rw.body[op].results.len()];
             let mut yielded = Vec::new();
-            for (k, v) in rw.body[y].operands.to_vec().into_iter().enumerate() {
+            for (k, v) in rw.body[y].operands().to_vec().into_iter().enumerate() {
                 if matches!(rw.body[v].def, Def::Result(d, _) if d == masked) {
                     yielded.push(v);
                 } else {
@@ -204,14 +239,9 @@ mod bufferizable {
             }
             rw.modify(y, |b| b.set_operands(y, yielded.clone()));
             let types: Vec<_> = yielded.iter().map(|v| rw.body[*v].ty.clone()).collect();
-            let old = rw.body[op].clone();
-            let mut data = OpData::named(old.name.clone()).operands(&old.operands);
-            data.properties.clone_from(&old.properties);
-            data.attributes.clone_from(&old.attributes);
-            let n = rw.create_with(data, &types, |b, o| {
-                b.add_region(o);
-            });
-            let (from, to) = (rw.body[op].regions[0], rw.body[n].regions[0]);
+            let ins = rw.body[op].operands();
+            let n = rw.remake(op, &ins, &types);
+            let (from, to) = (rw.body[op].regions()[0], rw.body[n].regions()[0]);
             rw.inline_region_before(from, to, None);
             let mut fresh = rw.body[n].results.to_vec().into_iter();
             let values: Vec<ValueId> = returns.into_iter().map(|r| r.unwrap_or_else(|| fresh.next().expect("a result"))).collect();
@@ -234,15 +264,15 @@ mod bufferizable {
         }
 
         fn bufferize(&self, rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, op: OpId) -> Result<(), Error> {
-            let Some(p) = rw.body.parent_op(op).filter(|p| rw.body[*p].name == "vector.mask") else { return Err(Error("unsupported vector::YieldOp parent".into())) };
+            let Some(p) = rw.body.parent_op(op).filter(|p| rw.body[*p].name() == "vector.mask") else { return Err(Error("unsupported vector::YieldOp parent".into())) };
             if Mask::masked(rw.body, p).filter(|m| o.bufferizable(rw.body, *m).is_some()).is_none() {
                 return Ok(());
             }
             let mut new = Vec::new();
-            for v in rw.body[op].operands.to_vec() {
+            for v in rw.body[op].operands().to_vec() {
                 new.push(if is_tensor(&rw.body[v].ty) { buffer_of(rw, o, v)? } else { v });
             }
-            rw.replace_with(op, OpData::named(rw.body[op].name.clone()).operands(&new), &[]);
+            rw.replace_with(op, OpData::named(alloc::string::String::from(rw.body[op].name())).operands(&new), &[]);
             Ok(())
         }
     }

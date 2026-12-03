@@ -305,13 +305,11 @@ impl<'p, 'd> Printer<'p, 'd> {
 
     pub fn op(&mut self, op: &Operation<'_>) -> fmt::Result {
         self.results(&op.results)?;
-        if let Some(pieces) = &op.raw {
-            self.write_str(&op.name)?;
-            return pieces.iter().try_for_each(|piece| match piece {
-                Piece::Text(t) => self.write_str(t),
-                Piece::Region(r) => self.region(*r, true),
-            });
-        }
+        self.op_body(op)
+    }
+
+    /// `op` without its results, as an op holding it prints it (`vector.mask %m { op }`)
+    pub fn op_body(&mut self, op: &Operation<'_>) -> fmt::Result {
         match self.opt.template(&op.name).and_then(|t| (t.print)(op, self)) {
             Some(r) => r,
             None => self.generic(op),
@@ -477,7 +475,7 @@ impl<'p, 'd> Printer<'p, 'd> {
     fn ops_from(&mut self, src: &dyn Source, b: BlockId, range: core::ops::Range<usize>, n: usize, elide: Option<&str>) -> fmt::Result {
         let start = range.start;
         for (k, op) in (start..).zip(src.ops(b, range)) {
-            if k + 1 == n && elide.is_some_and(|t| Self::bare_terminator(&op, t)) {
+            if k + 1 == n && elide.is_some_and(|t| Self::bare_terminator(src, &op, t)) {
                 break;
             }
             self.nl()?;
@@ -533,9 +531,12 @@ impl<'p, 'd> Printer<'p, 'd> {
         Some(src.args(b).into_owned())
     }
 
+    /// Whether `op` is the terminator `name` MLIR leaves out: nothing to it, its regions (as
+    /// `scf.forall.in_parallel`'s) an empty block at most
     #[inline]
-    fn bare_terminator(op: &Operation<'_>, name: &str) -> bool {
-        op.name == name && op.operands.is_empty() && op.results.is_empty() && op.attributes.is_empty() && op.regions.is_empty()
+    fn bare_terminator(src: &dyn Source, op: &Operation<'_>, name: &str) -> bool {
+        let empty = |r: &RegionId| src.blocks(*r).iter().all(|b| src.len(*b) == 0 && src.args(*b).is_empty()) && src.blocks(*r).len() <= 1;
+        op.name == name && op.operands.is_empty() && op.results.is_empty() && op.attributes.is_empty() && op.regions.iter().all(empty)
     }
 }
 
@@ -1053,7 +1054,7 @@ macro_rules! static_fields {
 }
 
 static_fields! {
-    Operation { results, name, operands, successors, properties, regions, attributes, ty, loc, raw }
+    Operation { results, name, operands, successors, properties, regions, attributes, ty, loc }
     BlockArg { value, ty, loc }
     NamedAttr { name, value }
     FunctionType { inputs, results }
@@ -1063,7 +1064,6 @@ static_fields! {
 
 static_fields! {
     @enum
-    Piece { Text(x), Region(x) }
     Item { AttrAlias { name, value }, TypeAlias { name, ty }, Metadata { body }, Op(x) }
     Type { Integer { signedness, width }, Float(x), Index, NoneType, Token, Complex(x), Tuple(x), Function(x), Shaped(x), Extended(x) }
     Attribute {
@@ -1157,7 +1157,7 @@ macro_rules! reborrow_fields {
 }
 
 reborrow_fields! {
-    Operation { results, name, operands, successors, properties, regions, attributes, ty, loc, raw }
+    Operation { results, name, operands, successors, properties, regions, attributes, ty, loc }
     BlockArg { value, ty, loc }
     NamedAttr { name, value }
     FunctionType { inputs, results }
@@ -1167,7 +1167,6 @@ reborrow_fields! {
 
 reborrow_fields! {
     @enum
-    Piece { Text(x), Region(x) }
     Type { Integer { signedness, width }, Float(x), Index, NoneType, Token, Complex(x), Tuple(x), Function(x), Shaped(x), Extended(x) }
     Attribute {
         Unit, Bool(x), Int { lit, ty }, Float { lit, ty }, Str { lit, ty }, Type(x), Array(x), Dict(x),
@@ -1354,12 +1353,12 @@ impl<'a> NamedAttr<'a> {
 
 impl Operation<'_> {
     #[inline]
-    pub fn of_op<O: Op>(op: &O) -> Result<Operation<'static>, Error> {
-        Self::of_content(&Schema::of::<O>(), Content::Struct(O::NAME, op.fields()?))
+    pub fn of_op<'o, O: Op<'o>>(op: &O) -> Result<Operation<'static>, Error> {
+        Self::of_content(&Schema::of::<O>(), Content::Struct(O::spec().name, op.fields()?))
     }
 
     #[inline]
-    pub fn of_owned_op<O: Op>(op: O) -> Result<Operation<'static>, Error> {
+    pub fn of_owned_op<'o, O: Op<'o>>(op: O) -> Result<Operation<'static>, Error> {
         Self::of_content(&Schema::of::<O>(), op.into_content()?)
     }
 
@@ -1482,7 +1481,7 @@ impl Spacer {
 
 impl Format<'_> {
     #[inline]
-    pub fn print<O: Op>(&self, op: &O, p: &mut Printer<'_, '_>) -> fmt::Result {
+    pub fn print<'o, O: Op<'o>>(&self, op: &O, p: &mut Printer<'_, '_>) -> fmt::Result {
         self.print_op(&Operation::of_op(op).map_err(|_| fmt::Error)?, p)
     }
 

@@ -213,9 +213,9 @@ impl<'a> Ops<'_, '_, 'a, '_> {
     fn floats(&self, v: ValueId) -> Option<Vec<f32>> {
         let body = &self.cr.rw.body;
         let d = body.def_op(v)?;
-        match &*body[d].name {
+        match &*body[d].name() {
             Ops::CONSTANT | Ops::ARITH_CONSTANT => {
-                let c = Const::try_from(body[d].get("value")?).ok()?;
+                let c = Const::try_from(&body[d].get("value")?).ok()?;
                 let n = Ops::lanes(&body[v].ty)? as usize;
                 let one = |s: &Scalar| match s {
                     Scalar::Float(f) if f.kind == FloatKind::F32 => u32::try_from(f.bits).ok().map(f32::from_bits),
@@ -228,7 +228,7 @@ impl<'a> Ops<'_, '_, 'a, '_> {
             }
             Ops::CONSTRUCT => {
                 let mut out = Vec::new();
-                for &o in &body[d].operands {
+                for &o in &body[d].operands() {
                     out.extend(self.floats(o)?);
                 }
                 Some(out)

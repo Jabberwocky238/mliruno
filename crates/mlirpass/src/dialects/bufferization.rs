@@ -1,29 +1,46 @@
+use mlirformat::interfaces::types::Ofr;
 use alloc::vec::Vec;
 
-use crate::{Body, EffectInstance, OpId, OpInterfaces};
-use mlirformat::EffectKind;
+use mlirformat::bufferization_ops::MaterializeInDestination;
+use mlirformat::interfaces::side_effect_interfaces::MemoryEffectOpInterface;
+use mlirformat::interfaces::types::EffectInstance;
+use mlirformat::interfaces::Implementations;
+use mlirformat::{EffectKind, ShapedKind, Type};
+
+use crate::{Body, BodyCx, Dialect, OpId};
 
 pub struct BufferizationDialect;
 
-impl OpInterfaces for BufferizationDialect {
+impl Dialect for BufferizationDialect {
     fn namespace(&self) -> &str {
         "bufferization"
     }
 
-    fn effects(&self, b: &Body<'_>, op: OpId) -> Option<Vec<EffectInstance>> {
-        if b[op].name != "bufferization.materialize_in_destination" {
-            return None;
-        }
-        let memref = |i: usize| b[op].operands.get(i).copied().filter(|v| b.is_memref(*v));
-        let mut out = Vec::new();
-        out.extend(memref(0).map(|v| EffectInstance::on(EffectKind::Read, Some(v))));
-        out.extend(memref(1).map(|v| EffectInstance::on(EffectKind::Write, Some(v))));
-        Some(out)
+    fn implement(&self, i: &mut Implementations) {
+        mlirformat::implement!(i, BodyCx, MaterializeInDestination: MemoryEffectOpInterface);
     }
 
     #[cfg(feature = "dialect.bufferization")]
     fn bufferizable(&self, name: &str) -> Option<&dyn crate::Bufferizable> {
         Self::bufferizable_op(name)
+    }
+}
+
+/// Whether `t` is a memref
+fn is_memref(t: &Type<'_>) -> bool {
+    t.shaped().is_some_and(|s| s.kind == ShapedKind::MemRef)
+}
+
+impl<'a> MemoryEffectOpInterface<'a, BodyCx> for MaterializeInDestination<'a> {
+    fn get_effects(&self, _: &Body<'a>, _: OpId) -> Vec<EffectInstance> {
+        let mut out = Vec::new();
+        if is_memref(&self.source_ty) {
+            out.push(EffectInstance::on(EffectKind::Read, Some(self.source)));
+        }
+        if is_memref(&self.dest_ty) {
+            out.push(EffectInstance::on(EffectKind::Write, Some(self.dest)));
+        }
+        out
     }
 }
 
@@ -34,7 +51,8 @@ mod bufferizable {
     use mlirformat::{Error, Type};
 
     use super::BufferizationDialect;
-    use crate::{buffer_of, buffer_type, replace_with_buffers, AliasingValue, AnalysisState, Body, Bufferizable, BufferizationOptions, MemrefOfr as Ofr, OpData, OpId, Operand, Rewriter, ValueId};
+    use crate::{buffer_of, buffer_type, replace_with_buffers, AliasingValue, AnalysisState, Body, Bufferizable, BufferizationOptions, OpData, OpId, Rewriter, ValueId};
+use mlirformat::interfaces::types::{Operand};
 
     struct AllocTensor;
     struct ToTensor;
@@ -100,7 +118,7 @@ mod bufferizable {
             };
             let ty = buffer_type(o, rw.body, r)?;
             let n = rw.body.segments(op, "operandSegmentSizes").map_or(0, |s| s[0]);
-            let mut dynamic = rw.body[op].operands[..n].to_vec();
+            let mut dynamic = rw.body[op].operands()[..n].to_vec();
             if let Some(c) = copy {
                 dynamic = rw.dynamic_dims(c);
             }
@@ -125,7 +143,7 @@ mod bufferizable {
             } else {
                 match o.default_memory_space(t) {
                     Some(s) => s,
-                    None => return Err(Error(alloc::format!("'{}' op could not infer memory space", b[op].name))),
+                    None => return Err(Error(alloc::format!("'{}' op could not infer memory space", b[op].name()))),
                 }
             };
             Ok(BufferizationOptions::identity(t, space))
@@ -135,7 +153,7 @@ mod bufferizable {
     impl AllocTensor {
         fn copy(b: &Body<'_>, op: OpId) -> Option<ValueId> {
             let segs = b.segments(op, "operandSegmentSizes")?;
-            (segs.get(1).copied() == Some(1)).then(|| b[op].operands[segs[0]])
+            (segs.get(1).copied() == Some(1)).then(|| b[op].operands()[segs[0]])
         }
     }
 
@@ -149,7 +167,7 @@ mod bufferizable {
         }
 
         fn buffer_type<'a>(&self, _: &BufferizationOptions, b: &Body<'a>, v: ValueId, _: &mut Vec<ValueId>) -> Result<Type<'a>, Error> {
-            Ok(b[b[b.owner_of(v)].operands[0]].ty.clone())
+            Ok(b[b[b.owner_of(v)].operands()[0]].ty.clone())
         }
     }
 
@@ -187,14 +205,14 @@ mod bufferizable {
 
         fn writable(&self, _: &AnalysisState<'_>, b: &Body<'_>, v: ValueId) -> bool {
             let op = b.owner_of(v);
-            crate::is_tensor(&b[b[op].operands[1]].ty) || b[op].get("writable").is_some()
+            crate::is_tensor(&b[b[op].operands()[1]].ty) || b[op].get("writable").is_some()
         }
 
         fn bufferize(&self, rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, op: OpId) -> Result<(), Error> {
-            let dest = rw.body[op].operands[1];
+            let dest = rw.body[op].operands()[1];
             let tensor = crate::is_tensor(&rw.body[dest].ty);
             let buffer = if tensor { buffer_of(rw, o, dest)? } else { dest };
-            let src = rw.body[op].operands[0];
+            let src = rw.body[op].operands()[0];
             let src = buffer_of(rw, o, src)?;
             rw.mem_cpy(src, buffer);
             replace_with_buffers(rw, op, if tensor { core::slice::from_ref(&buffer) } else { &[] });
@@ -212,7 +230,7 @@ mod bufferizable {
         }
 
         fn bufferize(&self, rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, op: OpId) -> Result<(), Error> {
-            let t = rw.body[op].operands[0];
+            let t = rw.body[op].operands()[0];
             let buffer = buffer_of(rw, o, t)?;
             rw.create(OpData::build("memref.dealloc").operands(&[buffer]), &[]);
             rw.erase_op(op);

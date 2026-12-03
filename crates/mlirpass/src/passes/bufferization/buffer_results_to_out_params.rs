@@ -6,7 +6,8 @@ use alloc::vec::Vec;
 use mlirformat::{Attribute, Dim, Error, FunctionType, NamedAttr, Shaped, Type};
 use crate::pass;
 
-use crate::{Body, Def, MemrefLayout, OpData, OpId, Run, ValueId, Visibility};
+use crate::{Body, Def, MemrefLayout, OpData, OpId, Run, ValueId};
+use mlirformat::interfaces::types::{Visibility};
 
 #[pass("buffer-results-to-out-params", on = "builtin.module")]
 pub struct BufferResultsToOutParams {
@@ -46,7 +47,7 @@ impl Memref {
 
 impl BufferResultsToOutParams {
     fn skip(&self, b: &Body<'_>, f: OpId) -> bool {
-        (b.visibility(f) == Visibility::Public && !self.modify_public) || b[b[f].regions[0]].blocks.is_empty()
+        (b.visibility(f) == Visibility::Public && !self.modify_public) || b[b[f].regions()[0]].blocks.is_empty()
     }
 
     fn function_type<'a>(b: &Body<'a>, f: OpId) -> FunctionType<'a> {
@@ -104,15 +105,15 @@ impl BufferResultsToOutParams {
             let kept = res.into_iter().enumerate().filter(|(i, _)| !erased.contains(i)).map(|(_, x)| x).collect();
             Self::set_dicts(b, f, "res_attrs", kept);
         }
-        let entry = b[b[f].regions[0]].blocks[0];
+        let entry = b[b[f].regions()[0]].blocks[0];
         Ok(types.into_iter().map(|t| b.add_arg(entry, t)).collect())
     }
 
     fn dynamic_size(b: &Body<'_>, v: ValueId, f: OpId) -> Vec<ValueId> {
         let Some(def) = b.def_op(v) else { return Vec::new() };
-        let entry = b[b[f].regions[0]].blocks[0];
+        let entry = b[b[f].regions()[0]].blocks[0];
         let mut out = Vec::new();
-        for s in &b[def].operands {
+        for s in &b[def].operands() {
             if b[*s].ty != Type::Index {
                 continue;
             }
@@ -125,17 +126,17 @@ impl BufferResultsToOutParams {
     }
 
     fn update_returns(&self, b: &mut Body<'_>, f: OpId, out: &[ValueId]) -> Vec<Vec<ValueId>> {
-        let rets: Vec<OpId> = b.ops_in(f).into_iter().filter(|o| b[*o].name == "func.return").collect();
+        let rets: Vec<OpId> = b.ops_in(f).into_iter().filter(|o| b[*o].name() == "func.return").collect();
         let mut first = None;
         for r in rets {
-            let ops = b[r].operands.clone();
+            let ops = b[r].operands();
             let (copy, keep): (Vec<ValueId>, Vec<ValueId>) = ops.iter().partition(|v| Memref::shaped(&b[**v].ty).is_some());
             let mut sizes = Vec::new();
             for (orig, arg) in copy.iter().zip(out) {
                 let s = Memref::shaped(&b[*orig].ty).expect("a memref").clone();
                 let st = Memref::static_shape(&s);
                 let hoist = (self.hoist_static && st) || (self.hoist_dynamic && !st);
-                let alloc = b.def_op(*orig).filter(|d| matches!(&*b[*d].name, "memref.alloc" | "memref.alloca" | "memref.realloc"));
+                let alloc = b.def_op(*orig).filter(|d| matches!(&*b[*d].name(), "memref.alloc" | "memref.alloca" | "memref.realloc"));
                 match alloc {
                     Some(d) if hoist => {
                         let ds = if !st { Self::dynamic_size(b, *orig, f) } else { Vec::new() };
@@ -162,7 +163,7 @@ impl BufferResultsToOutParams {
     fn update_calls(&self, b: &mut Body<'_>, module: OpId, sizes: &BTreeMap<OpId, Vec<Vec<ValueId>>>) -> Result<(), Error> {
         let mut calls = Vec::new();
         b.walk_post(module, &mut |o| {
-            if b[o].name == "func.call" {
+            if b[o].name() == "func.call" {
                 calls.push(o);
             }
         });
@@ -171,7 +172,7 @@ impl BufferResultsToOutParams {
                 Some(Attribute::SymbolRef(p)) if p.len() == 1 => alloc::string::String::from(p[0].trim_matches('"')),
                 _ => continue,
             };
-            let Some(callee) = b.lookup(module, &name).filter(|c| b[*c].name == "func.func") else {
+            let Some(callee) = b.lookup(module, &name).filter(|c| b[*c].name() == "func.func") else {
                 return Err(Error(format!("cannot find callee '@{name}' in symbol table")));
             };
             if self.skip(b, callee) {
@@ -193,9 +194,9 @@ impl BufferResultsToOutParams {
                     d.clear();
                 } else {
                     k += 1;
-                    let entry = b[b[callee].regions[0]].blocks[0];
+                    let entry = b[b[callee].regions()[0]].blocks[0];
                     let cargs = b[entry].args.clone();
-                    d = d.iter().flat_map(|v| b[call].operands.iter().zip(&cargs).filter(|(_, a)| *a == v).map(|(o, _)| *o).collect::<Vec<_>>()).collect();
+                    d = d.iter().flat_map(|v| b[call].operands().iter().zip(&cargs).filter(|(_, a)| *a == v).map(|(o, _)| *o).collect::<Vec<_>>()).collect();
                 }
                 let at = Memref::without_layout(&s);
                 let a = b.create(OpData::build("memref.alloc").operands(&d).segments(&[d.len(), 0]), &[at]);
@@ -209,9 +210,9 @@ impl BufferResultsToOutParams {
                 b.replace_all_uses(m, p);
                 params.push(p);
             }
-            let mut ops = b[call].operands.clone();
+            let mut ops = b[call].operands();
             ops.extend(params);
-            let callee_attr = b[call].get("callee").cloned().expect("callee");
+            let callee_attr = b[call].get("callee").expect("callee");
             let types: Vec<Type> = keep.iter().map(|v| b[*v].ty.clone()).collect();
             let n = b.create(OpData::build("func.call").operands(&ops).with("callee", callee_attr), &types);
             b.insert_before(n, call);
@@ -227,9 +228,9 @@ impl BufferResultsToOutParams {
 impl Run for BufferResultsToOutParams {
     fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
         let mut sizes = BTreeMap::new();
-        let top = body[body[op].regions[0]].blocks[0];
+        let top = body[body[op].regions()[0]].blocks[0];
         for f in body.block_ops(top) {
-            if body[f].name != "func.func" || self.skip(body, f) {
+            if body[f].name() != "func.func" || self.skip(body, f) {
                 continue;
             }
             let out = self.update_func(body, f)?;

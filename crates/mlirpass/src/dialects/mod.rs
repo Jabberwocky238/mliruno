@@ -93,13 +93,40 @@ pub use acc::AccDialect;
 pub use vector::VectorDialect;
 
 #[cfg(any(feature = "dialect.tensor", feature = "dialect.memref"))]
-use crate::{Body, OpId};
-
-#[cfg(any(feature = "dialect.tensor", feature = "dialect.memref"))]
-impl Body<'_> {
-    fn dim_speculatability(&self, op: OpId) -> Option<bool> {
-        let i = self.int_constant(self[op].operands[1])?;
-        let rank = self[self[op].operands[0]].ty.shape()?.len() as i128;
-        (i < rank).then_some(false)
+/// `tensor.dim` and `memref.dim` are speculatable when the index is a constant within the source's rank
+pub(crate) fn dim_speculatability(b: &crate::Body<'_>, index: crate::ValueId, source: &mlirformat::Type<'_>) -> mlirformat::interfaces::types::Speculatability {
+    use mlirformat::interfaces::types::Speculatability;
+    match (b.int_constant(index), source.shape()) {
+        (Some(i), Some(shape)) if i < shape.len() as i128 => Speculatability::Speculatable,
+        _ => Speculatability::NotSpeculatable,
     }
 }
+
+/// Implements `ReifyRankedShapedTypeOpInterface` for single-result op structs, `$sizes` giving
+/// the result's sizes from the op, the rewriter and the result's static shape
+macro_rules! reify_one {
+    ($($op:ident => $sizes:expr),+ $(,)?) => {$(
+        impl<'a> mlirformat::interfaces::infer_type_op_interface::ReifyRankedShapedTypeOpInterface<'a, $crate::BodyCx> for $op<'a> {
+            fn reify_result_shapes(&self, rw: &mut $crate::Rewriter<'_, 'a>, op: $crate::OpId) -> Result<alloc::vec::Vec<alloc::vec::Vec<mlirformat::interfaces::types::Ofr>>, mlirformat::Error> {
+                Ok(alloc::vec![self.reify_shape_of_result(rw, op, 0)?])
+            }
+
+            fn reify_shape_of_result(&self, rw: &mut $crate::Rewriter<'_, 'a>, op: $crate::OpId, result_index: i32) -> Result<alloc::vec::Vec<mlirformat::interfaces::types::Ofr>, mlirformat::Error> {
+                let unranked = || mlirformat::Error::from(concat!(stringify!($op), ": the result is not ranked"));
+                if result_index != 0 {
+                    return Err(mlirformat::Error::from(concat!(stringify!($op), ": no such result")));
+                }
+                let dims = rw.body[rw.body[op].results[0]].ty.dims().ok_or_else(unranked)?;
+                let sizes: fn(&Self, &mut $crate::Rewriter<'_, 'a>, &[i64]) -> alloc::vec::Vec<mlirformat::interfaces::types::Ofr> = $sizes;
+                Ok(sizes(self, rw, &dims))
+            }
+
+            fn reify_dim_of_result(&self, rw: &mut $crate::Rewriter<'_, 'a>, op: $crate::OpId, result_index: i32, dim: i32) -> Result<mlirformat::interfaces::types::Ofr, mlirformat::Error> {
+                let shape = self.reify_shape_of_result(rw, op, result_index)?;
+                usize::try_from(dim).ok().and_then(|d| shape.get(d).copied()).ok_or_else(|| mlirformat::Error::from(concat!(stringify!($op), ": no such dim")))
+            }
+        }
+    )+};
+}
+
+pub(crate) use reify_one;

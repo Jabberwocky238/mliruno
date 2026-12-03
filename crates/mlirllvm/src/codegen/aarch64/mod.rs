@@ -21,7 +21,7 @@ use mlirformat::Error;
 use mlirformat::llvm::{FCmpPredicate, ICmpPredicate};
 
 use super::machine::{Allocas, Callee, Constant, Interval, Ops, Pred, Template};
-use crate::codegen::{CodeModel, Fast, FastEmit, Isd, Kinds, MachineCode, MachineReloc, Mvt, RelocKind};
+use crate::codegen::{ArgAbi, CodeModel, Fast, FastEmit, Isd, Kinds, MachineCode, MachineReloc, Mvt, RelocKind};
 use crate::{Body, BlockId, Emit, Hole, HoleKind, OpId, OptLevel, Stencil, StencilEmit, ValueId};
 use encode::{A, Asm, Cond, Placed};
 use isel::{Class, EXPAND, FAST, ImmPred, Opcode, Reg};
@@ -144,7 +144,8 @@ impl Opcode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Place {
     Reg(Reg),
-    Stack(i32),
+    /// At this offset of the stack arguments, in this many bytes.
+    Stack(i32, u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,6 +171,10 @@ impl Pool {
     /// A stencil's context and frame registers.
     const CTX: Reg = Reg::X23;
     const FRAME: Reg = Reg::FP;
+}
+
+fn align8(x: i32) -> i32 {
+    (x + 7) & !7
 }
 
 /// Sample operands: registers a few apart, an immediate every field holds.
@@ -213,6 +218,8 @@ struct Lower<'b, 'a> {
     selected: Option<super::machine::Selected<Reg>>,
     /// Apple's arm64 ABI (variadic arguments on the stack, a `char *` `va_list`), not AAPCS64's.
     apple: bool,
+    /// What the legalizer says of the parameters (`legal.params`).
+    params: Vec<ArgAbi>,
     /// Whether the function is variadic, and the bytes of the stack its fixed arguments take.
     variadic: bool,
     stack_in: i32,
@@ -286,7 +293,7 @@ impl<'b, 'a> Lower<'b, 'a> {
             save_area = next;
         }
         let frame = (-next + 15) & !15;
-        Ok(Lower { body, asm: Asm::default(), slots, saved, frame, blocks: BTreeMap::new(), fixups: Vec::new(), relocs: Vec::new(), model: CodeModel::Large, stencil, allocas, selected, apple, variadic, stack_in: 0, save_area })
+        Ok(Lower { body, asm: Asm::default(), slots, saved, frame, blocks: BTreeMap::new(), fixups: Vec::new(), relocs: Vec::new(), model: CodeModel::Large, stencil, allocas, selected, apple, variadic, stack_in: 0, save_area, params: ArgAbi::of(body, f, "legal.params").unwrap_or_default() })
     }
 
     fn allocate(intervals: &[Interval], stencil: bool) -> (BTreeMap<ValueId, Loc>, Vec<Reg>) {
@@ -355,6 +362,20 @@ impl<'b, 'a> Lower<'b, 'a> {
         };
         let dst = if dst.is_fpr() { Class::float(t).of(dst) } else { dst.unit() };
         self.inst(op, &[A::R(dst), A::R(base), A::I(off)]);
+    }
+
+    /// A stack argument of `n` bytes at frame offset `d` into `dst`: a narrower integer zero-extended.
+    fn load_sized(&mut self, dst: Reg, t: Mvt, n: u8, d: i32) {
+        if dst.is_fpr() || n == 8 {
+            return self.load_slot(dst, if dst.is_fpr() { t } else { Mvt::I64 }, d);
+        }
+        let (base, off) = self.frame_at(d);
+        let op = match n {
+            1 => Opcode::LDURBBi,
+            2 => Opcode::LDURHHi,
+            _ => Opcode::LDURWi,
+        };
+        self.inst(op, &[A::R(Class::GPR32.of(dst)), A::R(base), A::I(off)]);
     }
 
     fn store_slot(&mut self, src: Reg, t: Mvt, d: i32) {
@@ -559,15 +580,24 @@ impl<'b, 'a> Lower<'b, 'a> {
             }
         }
         let args: Vec<ValueId> = self.body[blocks[0]].args.iter().copied().collect();
-        let (places, stack) = self.places(&args, args.len())?;
+        let abi = self.params.clone().unwrap_or_default();
+        let (places, stack) = self.places(&args, args.len(), &abi)?;
         self.stack_in = stack;
-        for (&arg, place) in args.iter().zip(places) {
-            match place {
+        // `x8` first: a far frame slot's address is made in it
+        let mut order: Vec<usize> = (0..args.len()).collect();
+        order.sort_by_key(|&k| !matches!(places[k], Place::Reg(Reg::X8)));
+        for k in order {
+            let arg = args[k];
+            match places[k] {
+                Place::Reg(Reg::X8) => {
+                    self.copy(Pool::TEMPS[1], Reg::X8);
+                    self.write(arg, Pool::TEMPS[1])?;
+                }
                 Place::Reg(r) => self.write(arg, r)?,
-                Place::Stack(off) => {
+                Place::Stack(off, n) => {
                     let t = self.mvt(arg)?;
                     let temp = if t.is_float() { Pool::FTEMPS[0] } else { Pool::TEMPS[0] };
-                    self.load_slot(temp, if t.is_float() { t } else { Mvt::I64 }, RECORD + off);
+                    self.load_sized(temp, t, n, RECORD + off);
                     self.write(arg, temp)?;
                 }
             }
@@ -1188,22 +1218,88 @@ impl<'b, 'a> Lower<'b, 'a> {
     /// Where each of `args` goes: the first `fixed` in `x0`..`x7` / `d0`..`d7` by class, the rest
     /// of a class in 8-byte stack slots; past `fixed` (variadic ones) on the stack on Apple's
     /// arm64. And the stack bytes they take.
-    fn places(&self, args: &[ValueId], fixed: usize) -> Result<(Vec<Place>, i32), Error> {
-        let (mut ints, mut floats, mut stack) = (0usize, 0usize, 0i32);
-        let mut out = Vec::new();
-        for (i, &v) in args.iter().enumerate() {
-            let t = self.mvt(v)?;
-            let (n, list) = if t.is_float() { (&mut floats, Reg::args(Mvt::F64)) } else { (&mut ints, Reg::args(Mvt::I64)) };
-            let on_stack = (self.apple && i >= fixed) || *n >= list.len();
-            if on_stack {
-                out.push(Place::Stack(stack));
-                stack += 8;
+    /// Where AAPCS64 (Apple's variant when `apple`) puts each argument, by the groups the
+    /// legalizer made (`ArgAbi`; a libcall's arguments are each their own):
+    /// - the `sret` pointer in `x8`;
+    /// - a homogeneous float aggregate in as many `v` registers, or all of it on the stack (and
+    ///   no `v` register after it);
+    /// - any other group of several scalars (a composite, an `i128`) in consecutive `x`
+    ///   registers, an even one first when 16-aligned, or all of it on the stack;
+    /// - a scalar in the next register of its class, or on the stack: in an eight-byte slot, at
+    ///   its own size and alignment on Apple; Apple's variadic arguments all in eight-byte slots.
+    fn places(&self, args: &[ValueId], fixed: usize, abi: &[ArgAbi]) -> Result<(Vec<Place>, i32), Error> {
+        let (iregs, fregs) = (Reg::args(Mvt::I64), Reg::args(Mvt::F64));
+        let (mut ngrn, mut nsrn, mut stack) = (0usize, 0usize, 0i32);
+        let mut out = Vec::with_capacity(args.len());
+        let mut i = 0;
+        while i < args.len() {
+            let a = abi.get(i).copied();
+            let n = match a {
+                Some(a) => 1 + (i + 1..args.len()).take_while(|&k| abi.get(k).is_some_and(|b| b.group == a.group)).count(),
+                None => 1,
+            };
+            let ts: Vec<Mvt> = args[i..i + n].iter().map(|&v| self.mvt(v)).collect::<Result<_, _>>()?;
+            let bytes = |t: Mvt| -> i32 { (t.bits().max(8) / 8) as i32 };
+            let align = |at: i32, to: i32| (at + to - 1) / to * to;
+            let has = |f: u8| a.is_some_and(|a| a.has(f));
+            let group_align = a.map_or(8, |a| a.align as i32);
+            if has(ArgAbi::SRET) {
+                out.push(Place::Reg(Reg::X8));
+            } else if self.apple && i >= fixed {
+                for _ in 0..n {
+                    out.push(Place::Stack(stack, 8));
+                    stack += 8;
+                }
+            } else if has(ArgAbi::HFA) || (n == 1 && ts[0].is_float()) {
+                if nsrn + n <= fregs.len() {
+                    for _ in 0..n {
+                        out.push(Place::Reg(fregs[nsrn]));
+                        nsrn += 1;
+                    }
+                } else {
+                    nsrn = fregs.len();
+                    stack = align(stack, if self.apple { bytes(ts[0]) } else { 8.max(group_align) });
+                    let start = stack;
+                    for &t in &ts {
+                        out.push(Place::Stack(stack, bytes(t) as u8));
+                        stack += bytes(t);
+                    }
+                    if !self.apple {
+                        stack = start + align(stack - start, 8);
+                    }
+                }
+            } else if n > 1 {
+                if group_align >= 16 && ngrn % 2 == 1 {
+                    ngrn += 1;
+                }
+                if ngrn + n <= iregs.len() {
+                    for _ in 0..n {
+                        out.push(Place::Reg(iregs[ngrn]));
+                        ngrn += 1;
+                    }
+                } else {
+                    ngrn = iregs.len();
+                    stack = align(stack, 8.max(group_align.min(16)));
+                    for _ in 0..n {
+                        out.push(Place::Stack(stack, 8));
+                        stack += 8;
+                    }
+                }
+            } else if ngrn < iregs.len() {
+                out.push(Place::Reg(iregs[ngrn]));
+                ngrn += 1;
+            } else if self.apple {
+                let b = bytes(ts[0]);
+                stack = align(stack, b);
+                out.push(Place::Stack(stack, b as u8));
+                stack += b;
             } else {
-                out.push(Place::Reg(list[*n]));
-                *n += 1;
+                out.push(Place::Stack(stack, 8));
+                stack += 8;
             }
+            i += n;
         }
-        Ok((out, stack))
+        Ok((out, align8(stack)))
     }
 
     /// A call: arguments placed (`places`), the callee `bl` (or through its address in `x16`
@@ -1218,26 +1314,47 @@ impl<'b, 'a> Lower<'b, 'a> {
             Some(a) => usize::try_from(crate::Attrs::as_int(a)?).unwrap_or(0) - usize::from(target.is_some()),
             None => args.len(),
         };
-        let (places, stack) = self.places(args, fixed)?;
+        let abi = ArgAbi::of(self.body, op, "legal.args").unwrap_or_default();
+        let (places, stack) = self.places(args, fixed, &abi)?;
         let area = (stack + 15) & !15;
         if area > 0 {
             self.inst(Opcode::SUBXri, &[A::R(Reg::SP), A::R(Reg::SP), A::I(area.into())]);
         }
         for (&v, &p) in args.iter().zip(&places) {
-            if let Place::Stack(off) = p {
+            if let Place::Stack(off, n) = p {
                 let t = self.mvt(v)?;
                 if t.is_float() {
-                    let x = self.read(v, Pool::FTEMPS[0], Class::FPR64)?;
-                    self.inst(Opcode::STRDui, &[A::R(Class::FPR64.of(x)), A::R(Reg::SP), A::I((off / 8).into())]);
+                    let (class, op) = if n == 4 { (Class::FPR32, Opcode::STRSui) } else { (Class::FPR64, Opcode::STRDui) };
+                    let x = self.read(v, Pool::FTEMPS[0], class)?;
+                    self.inst(op, &[A::R(class.of(x)), A::R(Reg::SP), A::I((off / i32::from(n)).into())]);
                 } else {
                     let x = self.read(v, Pool::TEMPS[0], Class::GPR64)?;
-                    self.inst(Opcode::STRXui, &[A::R(x), A::R(Reg::SP), A::I((off / 8).into())]);
+                    let (x, op) = match n {
+                        1 => (Class::GPR32.of(x), Opcode::STRBBui),
+                        2 => (Class::GPR32.of(x), Opcode::STRHHui),
+                        4 => (Class::GPR32.of(x), Opcode::STRWui),
+                        _ => (x, Opcode::STRXui),
+                    };
+                    self.inst(op, &[A::R(x), A::R(Reg::SP), A::I((off / i32::from(n)).into())]);
                 }
             }
         }
-        for (&v, &p) in args.iter().zip(&places) {
-            if let Place::Reg(r) = p {
-                self.read_into(v, r)?;
+        // `x8` last: a far frame slot's address is made in it
+        let mut regs: Vec<(usize, Reg)> = places.iter().enumerate().filter_map(|(k, p)| if let Place::Reg(r) = p { Some((k, *r)) } else { None }).collect();
+        regs.sort_by_key(|&(_, r)| r == Reg::X8);
+        for (k, r) in regs {
+            let v = args[k];
+            self.read_into(v, r)?;
+            // Apple's callee takes an `i8` / `i16` extended to 32 bits
+            if let Some(a) = abi.get(k)
+                && self.apple
+                && !r.is_fpr()
+                && (a.has(ArgAbi::SEXT) || a.has(ArgAbi::ZEXT))
+                && let bits @ (1 | 8 | 16) = self.mvt(v)?.bits()
+            {
+                let w = Class::GPR32.of(r);
+                let op = if a.has(ArgAbi::SEXT) { Opcode::SBFMWri } else { Opcode::UBFMWri };
+                self.inst(op, &[A::R(w), A::R(w), A::I(0), A::I(i64::from(bits) - 1)]);
             }
         }
         match (callee, target) {

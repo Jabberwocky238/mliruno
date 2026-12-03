@@ -79,7 +79,7 @@ macro_rules! call_ops {
                 let alias = |n: &str| p.alias(n).map(String::from);
                 match dims_of(&self.map, &alias, self.map_operands.len()) {
                     Some(dims) => {
-                        p.op_name(Self::NAME)?;
+                        p.op_name(Self::spec().name)?;
                         write_call(p, &self.map, &self.map_operands, dims)?;
                         p.attr_dict("", &self.attrs, &[])
                     }
@@ -227,7 +227,7 @@ macro_rules! memory_ops {
                 if indices::read(&list) != Some((body.clone().unwrap_or_default(), texts)) {
                     return self.print_generic(p);
                 }
-                p.op_name(Self::NAME)?;
+                p.op_name(Self::spec().name)?;
                 p.write_char(' ')?;
                 $(p.value(self.$value)?;
                 p.write_str(", ")?;)?
@@ -374,7 +374,7 @@ impl Print for For<'_> {
         let (Some((lo, hi)), Some(args), Some(step)) = (bounds, shaped, self.step_of()) else {
             return self.print_generic(p);
         };
-        p.op_name(Self::NAME)?;
+        p.op_name(Self::spec().name)?;
         p.write_char(' ')?;
         p.value(args[0].value)?;
         p.loc(&args[0].loc)?;
@@ -514,7 +514,7 @@ impl Print for If<'_> {
         let Some(set) = shaped else {
             return self.print_generic(p);
         };
-        p.op_name(Self::NAME)?;
+        p.op_name(Self::spec().name)?;
         write_call(p, &self.condition, &self.args, set.dims.len())?;
         match &*self.results {
             [] => {}
@@ -650,7 +650,7 @@ impl Print for Parallel<'_> {
             return self.print_generic(p);
         }
         let (lows, highs) = (grouped(&lm, &lt, &lg, "max"), grouped(&hm, &ht, &ug, "min"));
-        p.op_name(Self::NAME)?;
+        p.op_name(Self::spec().name)?;
         let names = entry.iter().map(|x| p.value_text(x.value)).collect::<Vec<_>>().join(", ");
         write!(p, " ({names}) = ({lows}) to ({highs})")?;
         if steps.iter().any(|s| *s != 1) {
@@ -786,4 +786,369 @@ fn grouped(map: &Map<'_>, values: &[String], groups: &[usize], word: &str) -> St
         })
         .collect();
     parts.join(", ")
+}
+
+/// The affine ops of a custom form of MLIR's C++ over their generated structs: subscripted
+/// memory ops, prefetch and DMA, and index (de)linearization
+pub mod by_hand {
+    use super::{indices, map_body, Map};
+    use crate::affine;
+    use crate::common::{Attribute, FunctionType, NamedAttr, Operation, Str, Template, Type};
+    use crate::dialects::hand::{self, by_hand, named, prop, split, visible};
+    use crate::parser::{Parser, R};
+    use crate::printer::{Printer, Sep};
+    use crate::ValueId;
+    use alloc::format;
+    use alloc::string::String;
+    use alloc::vec;
+    use alloc::vec::Vec;
+    use core::fmt::{self, Write};
+
+    pub fn templates() -> Vec<Template> {
+        vec![
+            by_hand(affine::AffineVectorLoadOp::template(), parse_vector_load, print_vector_load),
+            by_hand(affine::AffineVectorStoreOp::template(), parse_vector_store, print_vector_store),
+            by_hand(affine::AffinePrefetchOp::template(), parse_prefetch, print_prefetch),
+            by_hand(affine::AffineDmaStartOp::template(), parse_dma_start, print_dma_start),
+            by_hand(affine::AffineDmaWaitOp::template(), parse_dma_wait, print_dma_wait),
+            by_hand(affine::AffineDelinearizeIndexOp::template(), parse_delinearize, print_delinearize),
+            by_hand(affine::AffineLinearizeIndexOp::template(), parse_linearize, print_linearize),
+        ]
+    }
+
+    /// `%m[%i + 1, %j]`: the memref, the map of the subscript and its operands
+    fn read_sub<'a>(p: &mut Parser<'a, '_>) -> R<(ValueId, Attribute<'a>, Vec<ValueId>)> {
+        let memref = p.value()?;
+        let list = p.group()?;
+        let inner = list.get(1..list.len() - 1).unwrap_or_default();
+        let Some((body, names)) = indices::read(inner) else { return p.err("affine index list") };
+        let named = p.alias_named(&format!("affine_map<{body}>")).map(String::from);
+        let map = indices::attr(&body, named);
+        let mut operands = Vec::new();
+        for n in &names {
+            match p.value_named(n) {
+                Some(v) => operands.push(v),
+                None => return p.err("affine index list: an operand"),
+            }
+        }
+        Ok((memref, map, operands))
+    }
+
+    /// `[%i + 1, %j]` of `map` over `operands`, where it reads back the same
+    fn write_sub(p: &Printer<'_, '_>, map: &Attribute<'_>, operands: &[ValueId]) -> Option<String> {
+        let body = {
+            let alias = |n: &str| p.alias(n).map(String::from);
+            map_body(map, &alias)?
+        };
+        let m = Map::try_from(body.as_str()).ok()?;
+        if m.dims.len() + m.syms.as_ref().map_or(0, Vec::len) != operands.len() {
+            return None;
+        }
+        let texts = indices::texts(p, operands);
+        let list = indices::write(&m, &texts);
+        (indices::read(&list) == Some((body, texts))).then(|| format!("[{list}]"))
+    }
+
+    fn finish<'a>(p: &mut Parser<'a, '_>, name: &'static str, operands: Vec<ValueId>, props: Vec<NamedAttr<'a>>, dict: Vec<NamedAttr<'a>>, ty: FunctionType<'a>) -> R<Operation<'a>> {
+        let (properties, attributes) = split(p, name, props, dict);
+        let loc = p.opt_loc()?;
+        Ok(Operation { name: name.into(), operands, properties, attributes, ty, loc, ..Operation::default() })
+    }
+
+    fn parse_vector_load<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+        let (memref, map, idx) = read_sub(p)?;
+        let dict = p.opt_dict()?;
+        p.expect(":")?;
+        let memref_ty = p.ty()?;
+        p.expect(",")?;
+        let vector = p.ty()?;
+        let mut inputs = vec![memref_ty];
+        inputs.extend(idx.iter().map(|_| Type::Index));
+        let mut operands = vec![memref];
+        operands.extend(idx);
+        finish(p, "affine.vector_load", operands, vec![named("map", map)], dict, FunctionType { inputs, results: vec![vector] })
+    }
+
+    fn print_vector_load(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+        let ([memref, idx @ ..], [memref_ty, ..], [vector]) = (op.operands.as_slice(), op.ty.inputs.as_slice(), op.ty.results.as_slice()) else { return None };
+        let sub = write_sub(p, prop(op, "map")?, idx)?;
+        let attrs = visible(op, &["map"]);
+        Some((|| {
+            p.op_name(&op.name)?;
+            p.write_char(' ')?;
+            p.value(*memref)?;
+            p.write_str(&sub)?;
+            p.attr_dict("", &attrs, &[])?;
+            write!(p, " : {memref_ty}, {vector}")?;
+            p.loc(&op.loc)
+        })())
+    }
+
+    fn parse_vector_store<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+        let value = p.value()?;
+        p.expect(",")?;
+        let (memref, map, idx) = read_sub(p)?;
+        let dict = p.opt_dict()?;
+        p.expect(":")?;
+        let memref_ty = p.ty()?;
+        p.expect(",")?;
+        let vector = p.ty()?;
+        let mut inputs = vec![vector, memref_ty];
+        inputs.extend(idx.iter().map(|_| Type::Index));
+        let mut operands = vec![value, memref];
+        operands.extend(idx);
+        finish(p, "affine.vector_store", operands, vec![named("map", map)], dict, FunctionType { inputs, results: Vec::new() })
+    }
+
+    fn print_vector_store(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+        let ([value, memref, idx @ ..], [vector, memref_ty, ..]) = (op.operands.as_slice(), op.ty.inputs.as_slice()) else { return None };
+        let sub = write_sub(p, prop(op, "map")?, idx)?;
+        let attrs = visible(op, &["map"]);
+        Some((|| {
+            p.op_name(&op.name)?;
+            p.write_char(' ')?;
+            p.value(*value)?;
+            p.write_str(", ")?;
+            p.value(*memref)?;
+            p.write_str(&sub)?;
+            p.attr_dict("", &attrs, &[])?;
+            write!(p, " : {memref_ty}, {vector}")?;
+            p.loc(&op.loc)
+        })())
+    }
+
+    /// `affine.prefetch %m[%i], read, locality<3>, data : memref<..>`
+    fn parse_prefetch<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+        let (memref, map, idx) = read_sub(p)?;
+        p.expect(",")?;
+        let write = match p.ident()? {
+            "read" => false,
+            "write" => true,
+            _ => return p.err("rw specifier has to be 'read' or 'write'"),
+        };
+        p.expect(",")?;
+        p.expect_lit("locality")?;
+        p.expect("<")?;
+        let locality: i64 = p.number()?;
+        p.expect(">")?;
+        p.expect(",")?;
+        let data = match p.ident()? {
+            "data" => true,
+            "instr" => false,
+            _ => return p.err("cache type has to be 'data' or 'instr'"),
+        };
+        let dict = p.opt_dict()?;
+        p.expect(":")?;
+        let memref_ty = p.ty()?;
+        let props = vec![named("isDataCache", Attribute::Bool(data)), named("isWrite", Attribute::Bool(write)), named("localityHint", Attribute::i32(locality)), named("map", map)];
+        let mut inputs = vec![memref_ty];
+        inputs.extend(idx.iter().map(|_| Type::Index));
+        let mut operands = vec![memref];
+        operands.extend(idx);
+        finish(p, "affine.prefetch", operands, props, dict, FunctionType { inputs, results: Vec::new() })
+    }
+
+    fn print_prefetch(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+        let ([memref, idx @ ..], [memref_ty, ..]) = (op.operands.as_slice(), op.ty.inputs.as_slice()) else { return None };
+        let sub = write_sub(p, prop(op, "map")?, idx)?;
+        let write = matches!(prop(op, "isWrite")?, Attribute::Bool(true));
+        let data = matches!(prop(op, "isDataCache")?, Attribute::Bool(true));
+        let locality = prop(op, "localityHint")?.int().ok()?;
+        let attrs = visible(op, &["map", "isWrite", "isDataCache", "localityHint"]);
+        Some((|| {
+            p.op_name(&op.name)?;
+            p.write_char(' ')?;
+            p.value(*memref)?;
+            write!(p, "{sub}, {}, locality<{locality}>, {}", if write { "write" } else { "read" }, if data { "data" } else { "instr" })?;
+            p.attr_dict("", &attrs, &[])?;
+            write!(p, " : {memref_ty}")?;
+            p.loc(&op.loc)
+        })())
+    }
+
+    /// The number of operands of `map`
+    fn arity(p: &Printer<'_, '_>, map: &Attribute<'_>) -> Option<usize> {
+        let alias = |n: &str| p.alias(n).map(String::from);
+        let body = map_body(map, &alias)?;
+        let m = Map::try_from(body.as_str()).ok()?;
+        Some(m.dims.len() + m.syms.as_ref().map_or(0, Vec::len))
+    }
+
+    /// `affine.dma_start %src[..], %dst[..], %tag[..], %n[, %stride, %per] : src, dst, tag`
+    fn parse_dma_start<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+        let mut subs = Vec::new();
+        for _ in 0..3 {
+            subs.push(read_sub(p)?);
+            p.expect(",")?;
+        }
+        let rest = hand::values(p)?;
+        if rest.len() != 1 && rest.len() != 3 {
+            return p.err("expected the number of elements, and a stride and the elements per stride or neither");
+        }
+        let dict = p.opt_dict()?;
+        p.expect(":")?;
+        let tys = hand::types(p)?;
+        if tys.len() != 3 {
+            return p.err("expected three types");
+        }
+        let (mut operands, mut inputs, mut props) = (Vec::new(), Vec::new(), Vec::new());
+        for ((memref, map, idx), (t, key)) in subs.into_iter().zip(tys.into_iter().zip(["src_map", "dst_map", "tag_map"])) {
+            operands.push(memref);
+            inputs.push(t);
+            inputs.extend(idx.iter().map(|_| Type::Index));
+            operands.extend(idx);
+            props.push(named(key, map));
+        }
+        inputs.extend(rest.iter().map(|_| Type::Index));
+        operands.extend(rest);
+        finish(p, "affine.dma_start", operands, props, dict, FunctionType { inputs, results: Vec::new() })
+    }
+
+    fn print_dma_start(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+        let maps = [prop(op, "src_map")?, prop(op, "dst_map")?, prop(op, "tag_map")?];
+        let (mut at, mut parts, mut tys) = (0, Vec::new(), Vec::new());
+        for m in maps {
+            let n = arity(p, m)?;
+            let memref = *op.operands.get(at)?;
+            tys.push(op.ty.inputs.get(at)?.clone());
+            let sub = write_sub(p, m, op.operands.get(at + 1..at + 1 + n)?)?;
+            parts.push((memref, sub));
+            at += 1 + n;
+        }
+        let rest = op.operands.get(at..)?;
+        if rest.len() != 1 && rest.len() != 3 {
+            return None;
+        }
+        let attrs = visible(op, &["src_map", "dst_map", "tag_map"]);
+        Some((|| {
+            p.op_name(&op.name)?;
+            p.write_char(' ')?;
+            for (memref, sub) in &parts {
+                p.value(*memref)?;
+                write!(p, "{sub}, ")?;
+            }
+            p.values(rest, ", ")?;
+            p.attr_dict("", &attrs, &[])?;
+            write!(p, " : {}", Sep(&tys, ", "))?;
+            p.loc(&op.loc)
+        })())
+    }
+
+    /// `affine.dma_wait %tag[%i], %n : memref<..>`
+    fn parse_dma_wait<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+        let (tag, map, idx) = read_sub(p)?;
+        p.expect(",")?;
+        let n = p.value()?;
+        let dict = p.opt_dict()?;
+        p.expect(":")?;
+        let tag_ty = p.ty()?;
+        let mut inputs = vec![tag_ty];
+        inputs.extend(idx.iter().map(|_| Type::Index));
+        inputs.push(Type::Index);
+        let mut operands = vec![tag];
+        operands.extend(idx);
+        operands.push(n);
+        finish(p, "affine.dma_wait", operands, vec![named("tag_map", map)], dict, FunctionType { inputs, results: Vec::new() })
+    }
+
+    fn print_dma_wait(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+        let map = prop(op, "tag_map")?;
+        let n = arity(p, map)?;
+        let ([tag, rest @ ..], [tag_ty, ..]) = (op.operands.as_slice(), op.ty.inputs.as_slice()) else { return None };
+        let ([idx @ .., count], true) = (rest, rest.len() == n + 1) else { return None };
+        let sub = write_sub(p, map, idx)?;
+        let attrs = visible(op, &["tag_map"]);
+        Some((|| {
+            p.op_name(&op.name)?;
+            p.write_char(' ')?;
+            p.value(*tag)?;
+            write!(p, "{sub}, ")?;
+            p.value(*count)?;
+            p.attr_dict("", &attrs, &[])?;
+            write!(p, " : {tag_ty}")?;
+            p.loc(&op.loc)
+        })())
+    }
+
+    /// `affine.delinearize_index %i into (4, %n) : index, index`
+    fn parse_delinearize<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+        let index = p.value()?;
+        p.expect_lit("into")?;
+        let (basis, dynamic) = hand::mixed(p, "(", ")")?;
+        let dict = p.opt_dict()?;
+        p.expect(":")?;
+        let results = hand::types(p)?;
+        let index_ty = results.first().cloned().unwrap_or(Type::Index);
+        let mut inputs = vec![index_ty];
+        inputs.extend(dynamic.iter().map(|_| Type::Index));
+        let mut operands = vec![index];
+        operands.extend(dynamic);
+        finish(p, "affine.delinearize_index", operands, vec![named("static_basis", basis)], dict, FunctionType { inputs, results })
+    }
+
+    fn print_delinearize(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+        let statics = prop(op, "static_basis")?.dense_values()?;
+        let [index, dynamic @ ..] = op.operands.as_slice() else { return None };
+        if statics.iter().filter(|s| **s == i64::MIN).count() != dynamic.len() || op.ty.results.is_empty() {
+            return None;
+        }
+        let attrs = visible(op, &["static_basis"]);
+        Some((|| {
+            p.op_name(&op.name)?;
+            p.write_char(' ')?;
+            p.value(*index)?;
+            p.write_str(" into ")?;
+            hand::write_mixed(p, "(", ")", &statics, dynamic)?;
+            p.attr_dict("", &attrs, &[])?;
+            write!(p, " : {}", Sep(&op.ty.results, ", "))?;
+            p.loc(&op.loc)
+        })())
+    }
+
+    /// `affine.linearize_index disjoint [%a, %b] by (4, %n) : index`
+    fn parse_linearize<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+        let disjoint = p.eat_kw("disjoint");
+        p.expect("[")?;
+        let multi = p.list("]", |p| p.value())?;
+        p.expect_lit("by")?;
+        let (basis, dynamic) = hand::mixed(p, "(", ")")?;
+        let dict = p.opt_dict()?;
+        p.expect(":")?;
+        let ty = p.ty()?;
+        let sizes = Attribute::DenseArray { ty: Type::int(32), values: vec![Str::Owned(format!("{}", multi.len())), Str::Owned(format!("{}", dynamic.len()))].into() };
+        // unset, the unit property is `false` as MLIR keeps it
+        let disjoint = match disjoint {
+            true => NamedAttr { name: Str::Borrowed("disjoint"), value: None },
+            false => named("disjoint", Attribute::Bool(false)),
+        };
+        let props = vec![disjoint, named("operandSegmentSizes", sizes), named("static_basis", basis)];
+        let mut inputs: Vec<Type<'a>> = multi.iter().map(|_| ty.clone()).collect();
+        inputs.extend(dynamic.iter().map(|_| Type::Index));
+        let mut operands = multi;
+        operands.extend(dynamic);
+        finish(p, "affine.linearize_index", operands, props, dict, FunctionType { inputs, results: vec![ty] })
+    }
+
+    fn print_linearize(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+        let statics = prop(op, "static_basis")?.dense_values()?;
+        let sizes = prop(op, "operandSegmentSizes")?.dense_values()?;
+        let [m, d] = sizes.as_slice() else { return None };
+        let (m, d) = (usize::try_from(*m).ok()?, usize::try_from(*d).ok()?);
+        if m + d != op.operands.len() || statics.iter().filter(|s| **s == i64::MIN).count() != d {
+            return None;
+        }
+        let disjoint = hand::has_prop(op, "disjoint") && !matches!(prop(op, "disjoint"), Some(Attribute::Bool(false)));
+        let [ty] = op.ty.results.as_slice() else { return None };
+        let attrs = visible(op, &["static_basis", "operandSegmentSizes", "disjoint"]);
+        Some((|| {
+            p.op_name(&op.name)?;
+            p.write_str(if disjoint { " disjoint [" } else { " [" })?;
+            p.values(&op.operands[..m], ", ")?;
+            p.write_str("] by ")?;
+            hand::write_mixed(p, "(", ")", &statics, &op.operands[m..])?;
+            p.attr_dict("", &attrs, &[])?;
+            write!(p, " : {ty}")?;
+            p.loc(&op.loc)
+        })())
+    }
 }

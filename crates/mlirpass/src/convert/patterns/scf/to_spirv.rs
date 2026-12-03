@@ -15,12 +15,12 @@ pub struct ScfToSpirv;
 impl ScfToSpirv {
     fn construct<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, name: &str, control: (&str, &str)) -> (OpId, RegionId) {
         cr.rw.set_before(op);
-        let hint = cr.rw.body[op].get(&alloc::format!("spirv.{}", control.0)).cloned();
+        let hint = cr.rw.body[op].get(&alloc::format!("spirv.{}", control.0));
         let value = hint.unwrap_or_else(|| Cr::spirv_enum(control.1, "None"));
         let new = cr.rw.create_with(OpData::build(name).with(control.0, value), &[], |b, o| {
             b.add_region(o);
         });
-        let region = cr.rw.body[new].regions[0];
+        let region = cr.rw.body[new].regions()[0];
         (new, region)
     }
 
@@ -70,7 +70,7 @@ impl ScfToSpirv {
         let ops = &b.block_ops(b[parent].parent?);
         let at = ops.iter().position(|o| *o == parent)?;
         let vars = ops[..at].iter().rev().take(n).rev().copied().collect::<Vec<_>>();
-        (vars.len() == n && vars.iter().all(|v| b[*v].name == "spirv.Variable")).then(|| vars.iter().map(|v| b[*v].results[0]).collect())
+        (vars.len() == n && vars.iter().all(|v| b[*v].name() == "spirv.Variable")).then(|| vars.iter().map(|v| b[*v].results[0]).collect())
     }
 }
 
@@ -86,7 +86,7 @@ impl ScfToSpirv {
         types.extend(inits.iter().map(|v| cr.rw.body[*v].ty.clone()));
         let header = Self::block_at(cr, region, 1, &types);
         let iv = cr.rw.body[header].args[0];
-        let for_region = cr.rw.body[op].regions[0];
+        let for_region = cr.rw.body[op].regions()[0];
         let body = cr.rw.body[for_region].blocks[0];
         let mut sig = SignatureConversion::new(cr.rw.body[body].args.len());
         for (i, a) in cr.rw.body[header].args.clone().into_iter().enumerate() {
@@ -123,7 +123,7 @@ impl ScfToSpirv {
         let merge = cr.rw.create_block(region, &[]);
         cr.rw.create(OpData::build("spirv.mlir.merge"), &[]);
         let header = Self::block_at(cr, region, 0, &[]);
-        let [then_r, else_r] = [0, 1].map(|i| cr.rw.body[op].regions[i]);
+        let [then_r, else_r] = [0, 1].map(|i| cr.rw.body[op].regions()[i]);
         let then_block = cr.rw.body[then_r].blocks[0];
         let then_last = *cr.rw.body[then_r].blocks.last().expect("then");
         Self::br(cr, then_last, merge, &[]);
@@ -155,7 +155,7 @@ impl ScfToSpirv {
         let merge = cr.rw.create_block(region, &[]);
         cr.rw.create(OpData::build("spirv.mlir.merge"), &[]);
         let header = Self::block_at(cr, region, 0, &[]);
-        let regions = cr.rw.body[op].regions.clone();
+        let regions = cr.rw.body[op].regions();
         let inline = |cr: &mut Cr<'_, 'a, '_>, r: RegionId| {
             let first = cr.rw.body[r].blocks[0];
             let last = *cr.rw.body[r].blocks.last().expect("a block");
@@ -185,7 +185,7 @@ impl ScfToSpirv {
     fn yield_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(parent) = cr.rw.body.parent_op(op) else { return false };
-        let pname = cr.rw.body[parent].name.clone();
+        let pname = alloc::string::String::from(cr.rw.body[parent].name());
         if pname.starts_with("scf.") && !matches!(&*pname, "scf.if" | "scf.for" | "scf.while" | "scf.index_switch") {
             return false;
         }
@@ -198,12 +198,12 @@ impl ScfToSpirv {
             if pname == "spirv.mlir.loop" {
                 let block = cr.rw.body[op].parent.expect("placed");
                 let br = cr.rw.body.last_op(block).expect("terminator");
-                if cr.rw.body[br].name != "spirv.Branch" {
+                if cr.rw.body[br].name() != "spirv.Branch" {
                     return false;
                 }
-                let mut args = cr.rw.body[br].operands.clone();
+                let mut args = cr.rw.body[br].operands();
                 args.extend(ops.iter().copied());
-                let target = cr.rw.body[br].successors[0];
+                let target = cr.rw.body[br].successors()[0];
                 cr.rw.set_before(br);
                 let mut data = OpData::build("spirv.Branch").operands(&args);
                 data.successors = smallvec::smallvec![target];
@@ -219,7 +219,7 @@ impl ScfToSpirv {
     fn while_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some(inits) = Cr::one_to_one(operands) else { return false };
         let Some(current) = cr.current else { return false };
-        let [before_r, after_r] = [0, 1].map(|i| cr.rw.body[op].regions[i]);
+        let [before_r, after_r] = [0, 1].map(|i| cr.rw.body[op].regions()[i]);
         if cr.convert_region_types(before_r, current, None).is_none() || cr.convert_region_types(after_r, current, None).is_none() {
             return false;
         }
@@ -229,9 +229,9 @@ impl ScfToSpirv {
         let after = cr.rw.body[after_r].blocks[0];
         let cond = cr.rw.body.last_op(before).expect("scf.condition");
         let yield_ = cr.rw.body.last_op(after).expect("scf.yield");
-        let Some(cond_ops) = cr.remap(&cr.rw.body[cond].operands.clone(), None) else { return false };
+        let Some(cond_ops) = cr.remap(&cr.rw.body[cond].operands(), None) else { return false };
         let Some(cond_ops) = Cr::one_to_one(&cond_ops) else { return false };
-        let Some(yield_ops) = cr.remap(&cr.rw.body[yield_].operands.clone(), None) else { return false };
+        let Some(yield_ops) = cr.remap(&cr.rw.body[yield_].operands(), None) else { return false };
         let Some(yield_ops) = Cr::one_to_one(&yield_ops) else { return false };
         let (cond_v, cond_args) = (cond_ops[0], cond_ops[1..].to_vec());
         cr.inline_region(before_r, region, Some(merge));

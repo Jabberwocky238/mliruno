@@ -59,7 +59,7 @@ impl crate::Run for GpuKernelOutlining {
             let at = body.next_op(f);
             let mut launches = Vec::new();
             body.walk_post(f, &mut |o| {
-                if body[o].name == "gpu.launch" {
+                if body[o].name() == "gpu.launch" {
                     launches.push(o);
                 }
             });
@@ -68,19 +68,19 @@ impl crate::Run for GpuKernelOutlining {
                     Some(Attribute::SymbolRef(p)) => p.last().map(|s| String::from(&**s)),
                     _ => None,
                 };
-                let name = sym(body[l].get("function")).unwrap_or_else(|| {
+                let name = sym(body[l].get("function").as_ref()).unwrap_or_else(|| {
                     let mut p = body.parent_op(l);
                     while let Some(o) = p.filter(|o| !body.has(*o, Trait::SymbolOpInterface)) {
                         p = body.parent_op(o);
                     }
-                    format!("{}_kernel", p.and_then(|o| body.sym_name(o)).unwrap_or(""))
+                    format!("{}_kernel", p.and_then(|o| body.sym_name(o)).unwrap_or_default())
                 });
                 let (func, operands) = body.outline_kernel(l, &name);
-                let wanted = sym(body[l].get("module"));
-                let existing = wanted.as_deref().and_then(|m| body.lookup(module, m)).filter(|o| body[*o].name == "gpu.module");
+                let wanted = sym(body[l].get("module").as_ref());
+                let existing = wanted.as_deref().and_then(|m| body.lookup(module, m)).filter(|o| body[*o].name() == "gpu.module");
                 let kmod = existing.unwrap_or_else(|| {
                     let mut d = OpData::build("gpu.module").with("sym_name", Attribute::str(wanted.as_deref().unwrap_or(&name)));
-                    d.loc = body[func].loc.clone();
+                    d.loc = body[func].loc();
                     let m = body.create(d, &[]);
                     let r = body.add_region(m);
                     body.add_block(r, &[]);
@@ -124,8 +124,8 @@ impl crate::Run for GpuKernelOutlining {
             }
         }
         if modified {
-            body[module].attributes.retain(|a| a.name != "gpu.container_module");
-            body[module].attributes.push(mlirformat::NamedAttr { name: "gpu.container_module".into(), value: None });
+            body[module].attributes().retain(|a| a.name != "gpu.container_module");
+            body[module].attributes().push(mlirformat::NamedAttr { name: "gpu.container_module".into(), value: None });
         }
         Ok(())
     }

@@ -109,7 +109,7 @@ impl Abi {
 
     fn global<'a>(body: &mut Body<'a>, f: OpId, i: usize, arg_ty: &Type<'a>, abi: &Attribute<'a>) -> Option<OpId> {
         let (set, binding, sc) = Self::interface_var(abi)?;
-        let name = format!("{}_arg_{i}", super::lower::symbol_text(body[f].get("sym_name")?)?);
+        let name = format!("{}_arg_{i}", super::lower::symbol_text(&body[f].get("sym_name")?)?);
         let ptr = if Self::scalar_or_vector(arg_ty) {
             let st = SpirvType::Struct { name: None, members: Some(vec![SpirvMember { ty: arg_ty.clone(), offset: None, decorations: Vec::new() }]), decorations: Vec::new() };
             SpirvType::ptr(st.into(), &sc?)
@@ -125,12 +125,12 @@ impl Abi {
     }
 
     pub(crate) fn interface_vars(body: &mut Body<'_>, f: OpId) -> Result<(), Error> {
-        let Some(Attribute::Type(Type::Function(fty))) = body[f].get("function_type").cloned() else { return Err(Error(String::from("spirv.func without a type"))) };
+        let Some(Attribute::Type(Type::Function(fty))) = body[f].get("function_type") else { return Err(Error(String::from("spirv.func without a type"))) };
         let abis: Vec<_> = (0..fty.inputs.len()).map(|i| Self::arg_abi(body, f, i)).collect();
         if abis.iter().any(Option::is_none) {
             return if abis.iter().any(Option::is_some) { Err(Error(String::from("failed to legalize operation 'spirv.func'"))) } else { Ok(()) };
         }
-        let entry = body[body[f].regions[0]].blocks[0];
+        let entry = body[body[f].regions()[0]].blocks[0];
         let mut at = body.first_op(entry);
         let place = |body: &mut Body<'_>, o: OpId, at: Option<OpId>| match at {
             Some(b) => body.insert_before(o, b),
@@ -139,7 +139,7 @@ impl Abi {
         let args = body[entry].args.clone();
         for (i, (t, abi)) in fty.inputs.iter().zip(abis).enumerate() {
             let g = Self::global(body, f, i, t, &abi.expect("checked")).ok_or_else(|| Error(String::from("failed to legalize operation 'spirv.func'")))?;
-            let (Some(Attribute::Type(gt)), Some(name)) = (body[g].get("type").cloned(), body[g].get("sym_name").and_then(super::lower::symbol_text)) else { unreachable!() };
+            let (Some(Attribute::Type(gt)), Some(name)) = (body[g].get("type"), body[g].get("sym_name").as_ref().and_then(super::lower::symbol_text)) else { unreachable!() };
             let addr = body.create(OpData::build("spirv.mlir.addressof").with("variable", Attribute::SymbolRef(vec![name.into()])), core::slice::from_ref(&gt));
             place(body, addr, at);
             let mut repl = body[addr].results[0];
@@ -183,7 +183,7 @@ impl Abi {
                 _ => Vec::new(),
             }
         }
-        let Some(Attribute::Type(Type::Function(fty))) = body[g].get("function_type").cloned() else { return Err(failed()) };
+        let Some(Attribute::Type(Type::Function(fty))) = body[g].get("function_type") else { return Err(failed()) };
         let (args, results) = (abis(body, g, "arg_attrs"), abis(body, g, "res_attrs"));
         if args.iter().chain(&results).all(Option::is_none) {
             return Ok(());
@@ -191,7 +191,7 @@ impl Abi {
         if !body[g].has_flag("entry_point") {
             return Err(failed());
         }
-        let name = body[g].get("sym_name").and_then(super::lower::symbol_text).ok_or_else(failed)?;
+        let name = body[g].get("sym_name").as_ref().and_then(super::lower::symbol_text).ok_or_else(failed)?;
         let mut vars = Vec::new();
         for (kind, types, abis) in [("arg", &fty.inputs, &args), ("res", &fty.results, &results)] {
             for (i, t) in types.iter().enumerate() {
@@ -213,18 +213,18 @@ impl Abi {
     }
 
     pub(crate) fn entry_point(body: &mut Body<'_>, module: OpId, f: OpId, env: &TargetEnv) -> Result<(), Error> {
-        let Some(attr) = body[f].get("spirv.entry_point_abi").cloned() else { return Ok(()) };
+        let Some(attr) = body[f].get("spirv.entry_point_abi") else { return Ok(()) };
         let mut abi = EntryAbi::parse(&attr);
-        let name = super::lower::symbol_text(body[f].get("sym_name").expect("named")).expect("a name");
+        let name = super::lower::symbol_text(&body[f].get("sym_name").expect("named")).expect("a name");
         let block = body.top_block(module);
         let mut vars: Vec<String> = Vec::new();
         for o in body.ops_in(f) {
-            if body[o].name != "spirv.mlir.addressof" {
+            if body[o].name() != "spirv.mlir.addressof" {
                 continue;
             }
-            let Some(v) = body[o].get("variable").and_then(super::lower::symbol_text) else { continue };
-            let storage = body.block_ops(block).iter().find(|g| body[**g].get("sym_name").and_then(super::lower::symbol_text).as_deref() == Some(&v)).and_then(|g| match body[*g].get("type") {
-                Some(Attribute::Type(t)) => match SpirvType::try_from(t) {
+            let Some(v) = body[o].get("variable").as_ref().and_then(super::lower::symbol_text) else { continue };
+            let storage = body.block_ops(block).iter().find(|g| body[**g].get("sym_name").as_ref().and_then(super::lower::symbol_text).as_deref() == Some(&v)).and_then(|g| match body[*g].get("type") {
+                Some(Attribute::Type(t)) => match SpirvType::try_from(&t) {
                     Ok(SpirvType::Ptr { storage, .. }) => Some(storage),
                     _ => None,
                 },

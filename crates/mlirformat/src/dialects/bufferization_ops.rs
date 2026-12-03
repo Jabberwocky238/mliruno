@@ -21,7 +21,7 @@ pub struct MaterializeInDestination<'a> {
 
 impl Print for MaterializeInDestination<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
-        p.op_name(Self::NAME)?;
+        p.op_name(Self::spec().name)?;
         let ids = p.ids();
         write!(p, " {} in", ids.v(self.source))?;
         if self.restrict {

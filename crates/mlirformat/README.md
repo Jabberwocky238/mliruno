@@ -12,6 +12,30 @@ cargo add mlirformat        # the library (no_std + alloc with --no-default-feat
 cargo install mlirformat    # the `mlirformat` command line (tblgen)
 ```
 
+## Strictly typed: undeclared means error
+
+mlirformat is a **strictly typed** parser. Every op it accepts is declared ahead of time as a Rust
+struct (`#[mlir::op]`, or a hand-written `Print` / `Parse`) and registered in the `MlirOpt` through
+its dialect (`opt.load(...)`, `MlirOpt::upstream()`). The declaration is the contract: the op's
+name, its operands, results, regions, successors, properties and their types. Text that does not
+match it is an error, never a guess.
+
+- **Undeclared op → error.** An op whose name has no registered template fails with
+  ``unregistered op `x.y` ``, in the custom form and in the generic form `"x.y"(...)` alike. There
+  is no `allow-unregistered-dialect` mode and no opaque fallback that keeps unknown text around.
+- **Mismatched types or shape → error.** If the text does not fit the declared op (a missing or
+  extra operand, a wrong result count, a type that does not fit its type variable, a property of
+  the wrong kind), the op's `parse` fails and the error points at the offending text.
+- **The custom form must parse as declared.** When the op's own `parse` rejects the text, that is
+  the error that is reported; the parser does not store the op as raw text instead.
+- **To accept a new op, declare it.** Write a `#[mlir::op]` struct (or generate one with
+  `mlirformat tblgen` from ODS), put it in a `#[mlir::dialect]`, and `load` the dialect.
+
+```rust
+let opt = MlirOpt::upstream();
+assert!(opt.parse(r#"%0 = "demo.max"(%a, %b) : (i32, i32) -> i32"#).is_err()); // demo is not loaded
+```
+
 ## Architecture
 
 mlirformat is built on five parts. Each one has a single job:
@@ -180,8 +204,8 @@ Op-level syntax belongs to each op's `parse` / `print`.
 - **Parser** reads aliases (`#a = …`, `!t = …`), `{-# … #-}` metadata, the generic form
   `"x.y"(…) : (…) -> …`, regions, blocks, block arguments and locations, and builds the `Ir` as
   it reads. For a custom form it looks up the template by op name (also trying the default
-  dialect and `builtin` as prefixes) and calls its `parse`. If no template accepts the text, it
-  keeps the op as `raw` pieces (`Piece::Text` / `Piece::Region`), which still print back exactly.
+  dialect and `builtin` as prefixes) and calls its `parse`. An op with no template is an error
+  (``unregistered op `x.y` ``), and so is text that the template's `parse` rejects.
   Primitives for an op's `parse`: `value` / `successor` / `region` / `block_arg` (text → id),
   `ty`, `attr`, `fn_ty`, `list`, `opt_dict`, `eat`, `expect`, …
 - **Printer** writes items, op results (with their packs, `%a, %b:2 = `) and the generic form.

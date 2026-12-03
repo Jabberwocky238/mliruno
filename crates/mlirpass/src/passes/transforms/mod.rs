@@ -35,7 +35,7 @@ pub use llvm_slots::LlvmSlots;
 pub use memref_slots::TestSlots;
 #[cfg(feature = "dialect.memref")]
 pub use memslot::MemrefSlots;
-pub use memslot::{Deletion, Destructurable, DestructurableMemorySlot, MemorySlot, Promotable, Slots};
+pub use memslot::{Destructurable, Promotable, Slots};
 #[cfg(feature = "dialect.scf")]
 pub use scf_slots::ScfSlots;
 #[cfg(feature = "dialect.spirv")]

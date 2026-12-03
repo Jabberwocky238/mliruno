@@ -6,7 +6,7 @@ use crate::{pass, Body, FoldAlias, GreedyConfig, OpId, PatternSet};
 pub fn fold_memref_alias_ops<'a>(body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
     let mut set = PatternSet::default();
     FoldAlias::patterns(&mut set);
-    for r in body[op].regions.clone() {
+    for r in body[op].regions() {
         body.apply_greedily(r, &set, &GreedyConfig::default());
     }
     Ok(())

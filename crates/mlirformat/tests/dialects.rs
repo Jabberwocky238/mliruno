@@ -6,14 +6,17 @@ use mlirformat::gpu_hand::{Func as GpuFunc, LaunchFunc};
 use mlirformat::linalg_hand::{Generic as LinalgGeneric, Yield as LinalgYield};
 use mlirformat::scf_hand::{For as ScfFor, If as ScfIf, While as ScfWhile};
 use mlirformat::vector_hand::Shuffle as VectorShuffle;
-use mlirformat::{MlirOpt, Op};
+use mlirformat::MlirOpt;
 
 macro_rules! dialects {
     ($($test:ident: $ns:literal => $dialect:expr),* $(,)?) => {$(
         #[test]
         fn $test() {
-            let mut opt = MlirOpt::new();
-            opt.load($dialect);
+            // the dialect judged, among every other: an op of one not loaded reads as an error
+            let mut opt = MlirOpt::upstream();
+            if !opt.knows_dialect($ns) {
+                opt.load($dialect);
+            }
             opt.inject(Apply::template()).inject(Min::template()).inject(Max::template()).inject(Load::template()).inject(Store::template()).inject(For::template()).inject(If::template()).inject(Parallel::template()).inject(ScfFor::template()).inject(ScfIf::template()).inject(ScfWhile::template()).inject(VectorShuffle::template()).inject(GpuFunc::template()).inject(LaunchFunc::template());
             if $ns == "llvm" {
                 for t in mlirformat::llvm_hand::LlvmHand::templates() {

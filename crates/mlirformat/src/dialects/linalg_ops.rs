@@ -60,7 +60,7 @@ impl<'a> Generic<'a> {
 impl Print for Generic<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let Some(names) = Self::iterator_names(&self.iterator_types) else { return self.print_generic(p) };
-        p.op_name(Self::NAME)?;
+        p.op_name(Self::spec().name)?;
         p.write_str(" {")?;
         if let Some(d) = &self.doc {
             write!(p, "doc = {d}, ")?;
@@ -132,7 +132,7 @@ pub struct Yield<'a> {
 
 impl Print for Yield<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
-        p.op_name(Self::NAME)?;
+        p.op_name(Self::spec().name)?;
         if !self.values.is_empty() {
             let ids = p.ids();
             write!(p, " {}", ids.vs(&self.values, ", "))?;
@@ -519,7 +519,7 @@ macro_rules! named_ops {
         impl Print for $ty<'_> {
             #[inline]
             fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
-                p.op_name(Self::NAME)?;
+                p.op_name(Self::spec().name)?;
                 Named::print(p, &[$(($aname, self.$attr.as_ref())),*], &self.attrs, (&self.inputs, &self.inputs_ty), (&self.outputs, &self.outputs_ty), &self.result_tensors, &[])?;
                 p.loc(&self.loc)
             }
@@ -603,7 +603,7 @@ macro_rules! contraction_ops {
             fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
                 let Some(maps) = &self.indexing_maps else { return self.print_generic(p) };
                 let shown = Maps::$style == Maps::Always || !Contraction::is_default(p, maps, &[$($map),*]);
-                p.op_name(Self::NAME)?;
+                p.op_name(Self::spec().name)?;
                 if shown {
                     write!(p, " indexing_maps = {maps}")?;
                 }
@@ -807,7 +807,7 @@ macro_rules! identity_ops {
 
         impl Print for $ty<'_> {
             fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
-                p.op_name(Self::NAME)?;
+                p.op_name(Self::spec().name)?;
                 operands(p, "ins", &[self.input], core::slice::from_ref(&self.input_ty))?;
                 operands(p, "outs", &[self.init], core::slice::from_ref(&self.init_ty))?;
                 Dst::print_dense(p, $aname, &self.$attr)?;
@@ -853,7 +853,7 @@ pub struct Map<'a> {
 
 impl Print for Map<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
-        p.op_name(Self::NAME)?;
+        p.op_name(Self::spec().name)?;
         let short = Dst::short(p, self.mapper, false, false);
         if let Some(payload) = &short {
             Dst::print_short(p, payload)?;
@@ -902,7 +902,7 @@ pub struct Reduce<'a> {
 impl Print for Reduce<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let half = self.operands.len() / 2;
-        p.op_name(Self::NAME)?;
+        p.op_name(Self::spec().name)?;
         let short = Dst::short(p, self.combiner, true, true);
         if let Some(payload) = &short {
             Dst::print_short(p, payload)?;
@@ -981,7 +981,7 @@ impl Print for Elementwise<'_> {
         let (Some((_, arity)), Some(maps), Some(rank)) = (Self::arity(&self.kind), &self.indexing_maps, self.outputs_ty.last().and_then(|t| t.shape().map(|s| s.len()))) else {
             return self.print_generic(p);
         };
-        p.op_name(Self::NAME)?;
+        p.op_name(Self::spec().name)?;
         write!(p, " kind={}", self.kind)?;
         let defaults = Self::defaults(arity, rank);
         if !Contraction::is_default(p, maps, &defaults.iter().map(String::as_str).collect::<Vec<_>>()) {

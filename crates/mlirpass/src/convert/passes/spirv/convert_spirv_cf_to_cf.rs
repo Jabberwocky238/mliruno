@@ -28,7 +28,7 @@ impl Spirv {
     ];
 
     fn of(b: &Body<'_>, op: OpId) -> Option<Self> {
-        Self::TABLE.iter().find(|(n, _)| *n == b[op].name).map(|(_, k)| *k)
+        Self::TABLE.iter().find(|(n, _)| *n == b[op].name()).map(|(_, k)| *k)
     }
 }
 
@@ -47,12 +47,12 @@ impl ConvertSpirvCfToCf {
     /// what followed the op; its merge branches to what followed.
     fn flatten(rw: &mut Rewriter<'_, '_>, op: OpId) -> Result<(), Error> {
         if !rw.body[op].results.is_empty() {
-            return Err(Error(alloc::format!("convert-spirv-cf-to-cf: {} with results", rw.body[op].name)));
+            return Err(Error(alloc::format!("convert-spirv-cf-to-cf: {} with results", rw.body[op].name())));
         }
         let block = rw.body[op].parent.ok_or_else(|| Error(alloc::string::String::from("convert-spirv-cf-to-cf: a detached op")))?;
         let parent = rw.body[block].parent.ok_or_else(|| Error(alloc::string::String::from("convert-spirv-cf-to-cf: a detached block")))?;
         let rest = rw.split_block(block, op);
-        let region = rw.body[op].regions[0];
+        let region = rw.body[op].regions()[0];
         let blocks = rw.body[region].blocks.clone();
         let entry = *blocks.first().ok_or_else(|| Error(alloc::string::String::from("convert-spirv-cf-to-cf: an empty region")))?;
         for b in &blocks {
@@ -70,10 +70,10 @@ impl ConvertSpirvCfToCf {
     }
 
     fn branch(rw: &mut Rewriter<'_, '_>, op: OpId, kind: Spirv) {
-        let (operands, successors) = (rw.body[op].operands.clone(), rw.body[op].successors.clone());
+        let (operands, successors) = (rw.body[op].operands(), rw.body[op].successors());
         let data = match kind {
             Spirv::BranchConditional => {
-                let segments = rw.body[op].get("operandSegmentSizes").cloned();
+                let segments = rw.body[op].get("operandSegmentSizes");
                 let data = OpData::build(Self::COND_BR).operands(&operands).successors(&successors);
                 match segments {
                     Some(s) => data.with("operandSegmentSizes", s),
