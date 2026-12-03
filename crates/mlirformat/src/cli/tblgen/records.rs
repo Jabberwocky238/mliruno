@@ -169,14 +169,7 @@ const CPP_INFER: &[(&str, &str, &str)] = &[
     ("Ptr_PtrAddOp", "result", "spread = base, by = offset"),
 ];
 
-const GENERIC_ONLY: &[(&str, &str)] = &[
-    ("omp.groupprivate", "the device type attribute's own syntax not matched yet"),
-    ("omp.ordered", "the depend type attribute's own syntax not matched yet"),
-    ("shard.update_halo", "`split_axes` in the `[..]` syntax of its own attribute not matched yet"),
-    ("transform.bufferization.one_shot_bufferize", "custom form not matched yet"),
-    ("transform.structured.bufferize_to_allocation", "custom form not matched yet"),
-    ("shard.sharding", "`split_axes` in the `[..]` syntax of its own attribute not matched yet"),
-];
+const GENERIC_ONLY: &[(&str, &str)] = &[];
 
 const KEYWORDS: &[&str] = &[
     "as", "break", "const", "continue", "crate", "else", "enum", "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod",
@@ -433,9 +426,10 @@ impl Records {
     fn dialect_enum(&self, attr: &str) -> Option<(String, BTreeMap<String, String>)> {
         // (an empty literal, no space before what follows, changes nothing here)
         let format = self.text(attr, "assemblyFormat").map(|f| f.split_whitespace().collect::<String>().replace("``", ""));
-        (self.is_a(attr, "EnumAttr") && matches!(format.as_deref(), Some("`<`$value`>`" | "$value"))).then_some(())?;
+        (self.is_a(attr, "EnumAttr") && matches!(format.as_deref(), Some("`<`$value`>`" | "$value" | "`(`$value`)`"))).then_some(())?;
         let name = self.text(attr, "attrName")?.to_string();
-        let name = if format.as_deref() == Some("$value") { name.replacen('.', "<", 1) } else { name };
+        // `#omp<device_type(any)>` is `(any)` in an op, as `#omp<bindkind parallel>` is `parallel`
+        let name = if format.as_deref() == Some("`<`$value`>`") { name } else { name.replacen('.', "<", 1) };
         let info = self.field(attr, "enum").and_then(Self::def_of)?;
         let cases = self.field(info, "enumerants").and_then(Json::as_array).into_iter().flatten().filter_map(|c| {
             let c = Self::def_of(c)?;
@@ -556,6 +550,10 @@ impl Records {
         }
         if chain.iter().any(|c| self.is_a(c, "BoolAttr")) && let Some(v) = default.filter(|v| matches!(*v, "true" | "false")) {
             return (format!("#[attr({name}, default = \"{v}\")]"), "Option<Attribute<'a>>".into());
+        }
+        if chain.iter().any(|c| *c == "StrAttr" || self.is_a(c, "StrAttr")) && let Some(v) = default.map(str::trim).filter(|v| v.len() >= 2 && v.starts_with('"') && v.ends_with('"')) {
+            // a string by default (`DefaultValuedAttr<StrAttr, "\"memref.alloc\"">`)
+            return (format!("#[attr({name}, default = {v:?})]"), "Option<Attribute<'a>>".into());
         }
         if default.is_some_and(|v| v.trim() == "{}") && chain.iter().any(|c| self.is_a(c, "ArrayAttr") || self.is_a(c, "TypedArrayAttrBase")) {
             // an array of nothing by default

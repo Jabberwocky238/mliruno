@@ -1723,7 +1723,11 @@ impl Format<'_> {
                                 (_, Some(Attribute::Extended { ext, .. }))
                                     if let Some((ns, m)) = f.keyword_dialect()
                                         && ext.name == ns
-                                        && let Some(case) = ext.body.as_deref().and_then(|b| b.strip_prefix('<')?.strip_prefix(m)?.strip_prefix(' ')?.strip_suffix('>')) =>
+                                        && let Some(case) = ext.body.as_deref().and_then(|b| {
+                                            let rest = b.strip_prefix('<')?.strip_prefix(m)?.strip_suffix('>')?;
+                                            // `<m case>`: `case`; `<m(case)>`: `(case)`
+                                            rest.strip_prefix(' ').or_else(|| rest.starts_with('(').then_some(rest))
+                                        }) =>
                                 {
                                     p.write_str(case).map_err(io)?
                                 }

@@ -796,6 +796,9 @@ impl Field {
             Role::Prop { int: Some(t), default: Some(v), dialect: None, .. } => return Some(Attribute::Int { lit: Str::Borrowed(v), ty: Type::try_from(t).ok() }),
             Role::Prop { int: None, default: Some(v @ ("true" | "false")), dialect: None, .. } => return Some(Attribute::Bool(v == "true")),
             Role::Prop { int: None, dense: None, dialect: None, default: Some("[]"), .. } => return Some(Attribute::Array(Vec::new())),
+            Role::Prop { int: None, dense: None, dialect: None, default: Some(v), .. } if let Some(lit) = v.strip_prefix('"').and_then(|v| v.strip_suffix('"')) => {
+                return Some(Attribute::Str { lit: Str::Borrowed(lit), ty: None });
+            }
             Role::Prop { dense: Some(el), default: Some("{}"), .. } => return Some(Attribute::DenseArray { ty: Type::try_from(el).ok()?, values: alloc::boxed::Box::new([]) }),
             _ => {}
         }

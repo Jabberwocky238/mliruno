@@ -2377,6 +2377,14 @@ impl Format<'_> {
                             }
                             Got::Attr(a)
                         }
+                        // `(case)`: `#ns<m(case)>`
+                        Role::Prop { dialect: Some(_), .. } if let Some((ns, m)) = f.keyword_dialect() && { p.ws(); p.at(b'(') } => {
+                            p.expect("(")?;
+                            let case = p.ident()?;
+                            p.expect(")")?;
+                            let body = Some(Str::Owned(format!("<{m}({case})>")));
+                            Got::Attr(Attribute::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::Borrowed(ns), body, params: Vec::new() }), ty: None })
+                        }
                         Role::Prop { dialect: Some(_), .. } if let Some((ns, m)) = f.keyword_dialect() => {
                             p.ws();
                             let mut case = String::from(p.ident()?);

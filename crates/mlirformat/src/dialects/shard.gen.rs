@@ -827,9 +827,7 @@ pub struct ShardShapeOp<'a> {
 /// %sharding4 = shard.sharding @grid1d_4 split_axes = [[], [0]] sharded_dims_offsets = [0, 2, 5, 9, 14]
 /// %sharded2 = shard.shard %arg0 to %sharding4 : tensor<4x14xf32>
 /// ```
-///
-/// Generic form only (`split_axes` in the `[..]` syntax of its own attribute not matched yet).
-#[mlir::op("shard.sharding", results(result))]
+#[mlir::op("shard.sharding", format = "$grid `split_axes` `=` $split_axes (`halo_sizes` `=` custom<DynamicIndexList>($dynamic_halo_sizes, $static_halo_sizes)^)? (`sharded_dims_offsets` `=` custom<DynamicIndexList>($dynamic_sharded_dims_offsets, $static_sharded_dims_offsets)^)? attr-dict `:` type($result)", results(result))]
 pub struct ShardingOp<'a> {
     #[slot(dynamic_sharded_dims_offsets_ty)]
     pub dynamic_sharded_dims_offsets: Vec<ValueId>,
@@ -918,9 +916,7 @@ pub struct ShiftOp<'a> {
 ///
 /// `split_axes` specifies for each tensor axis along which grid axes its halo
 /// data is updated.
-///
-/// Generic form only (`split_axes` in the `[..]` syntax of its own attribute not matched yet).
-#[mlir::op("shard.update_halo", results(result))]
+#[mlir::op("shard.update_halo", format = "$destination `on` $grid `split_axes` `=` $split_axes (`halo_sizes` `=` custom<DynamicIndexList>($halo_sizes, $static_halo_sizes)^)? attr-dict `:` type($result)", results(result))]
 pub struct UpdateHaloOp<'a> {
     #[slot(result)]
     pub destination: ValueId,

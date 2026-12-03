@@ -1289,9 +1289,7 @@ pub struct EmptyTensorToAllocTensorOp<'a> {
 ///
 /// This operation consumes the `target` handle and produces the `transformed`
 /// handle.
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("transform.bufferization.one_shot_bufferize", results(transformed))]
+#[mlir::op("transform.bufferization.one_shot_bufferize", format = "(`layout` `{` $function_boundary_type_conversion^ `}`)? $target attr-dict `:` functional-type($target, $transformed)", results(transformed))]
 pub struct OneShotBufferizeOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -1311,6 +1309,7 @@ pub struct OneShotBufferizeOp<'a> {
     pub print_conflicts: Option<Attribute<'a>>,
     #[attr(default = "true")]
     pub check_parallel_regions: Option<Attribute<'a>>,
+    #[attr(default = "\"memref.copy\"")]
     pub memcpy_op: Option<Attribute<'a>>,
     pub target_ty: Type<'a>,
     pub transformed: Type<'a>,
@@ -2440,14 +2439,14 @@ pub struct ApplyTilingCanonicalizationPatternsOp<'a> {
 ///
 /// This operation consumes the `target` handle and produces the
 /// `allocated_buffer` and `new_ops` handles. It always succeeds.
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("transform.structured.bufferize_to_allocation", results(allocated_buffer, new_ops))]
+#[mlir::op("transform.structured.bufferize_to_allocation", format = "$target attr-dict `:` type($target)", results(allocated_buffer, new_ops))]
 pub struct BufferizeToAllocationOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
     pub memory_space: Option<Attribute<'a>>,
+    #[attr(default = "\"bufferization.materialize_in_destination\"")]
     pub memcpy_op: Option<Attribute<'a>>,
+    #[attr(default = "\"memref.alloc\"")]
     pub alloc_op: Option<Attribute<'a>>,
     pub bufferize_destination_only: bool,
     pub emit_dealloc: bool,

@@ -770,11 +770,10 @@ pub struct FuseOp<'a> {
 ///
 /// The optional `device_type` attribute specifies where the groupprivate
 /// storage should be allocated (host, nohost, or any).
-///
-/// Generic form only (the device type attribute's own syntax not matched yet).
-#[mlir::op("omp.groupprivate", results(gp_addr))]
+#[mlir::op("omp.groupprivate", format = "$sym_name (`device_type` $device_type^)? `:` type($gp_addr) attr-dict", results(gp_addr))]
 pub struct GroupprivateOp<'a> {
     pub sym_name: Attribute<'a>,
+    #[attr(dialect = "omp<device_type")]
     pub device_type: Option<Attribute<'a>>,
     pub gp_addr: Type<'a>,
 }
@@ -926,6 +925,7 @@ pub struct LoopOp<'a> {
     pub order: Option<Attribute<'a>>,
     #[attr(dialect = "omp<order_mod")]
     pub order_mod: Option<Attribute<'a>>,
+    #[attr(dialect = "omp<reduction_modifier")]
     pub reduction_mod: Option<Attribute<'a>>,
     #[attr(dense = "i1")]
     pub reduction_byref: Option<Attribute<'a>>,
@@ -1103,6 +1103,7 @@ pub struct MapInfoOp<'a> {
     pub var_ptr_type: Attribute<'a>,
     #[attr(dialect = "omp<clause_map_flags")]
     pub map_type: Attribute<'a>,
+    #[attr(dialect = "omp<variable_capture_kind")]
     pub map_capture_type: Attribute<'a>,
     pub var_ptr_ptr_type: Option<Attribute<'a>>,
     pub members_index: Option<Attribute<'a>>,
@@ -1172,12 +1173,11 @@ pub struct NewCliOp<'a> {
 /// clause or the index of the element of "vec" for the DEPEND(SINK: vec)
 /// clause. It contains the operands in multiple "vec" when multiple
 /// DEPEND(SINK: vec) clauses exist in one ORDERED directive.
-///
-/// Generic form only (the depend type attribute's own syntax not matched yet).
-#[mlir::op("omp.ordered")]
+#[mlir::op("omp.ordered", format = "( `depend_type` `` $doacross_depend_type^)? ( `depend_vec` `(` $doacross_depend_vars^ `:` type($doacross_depend_vars) `)` )? attr-dict")]
 pub struct OrderedOp<'a> {
     #[slot(doacross_depend_vars_ty)]
     pub doacross_depend_vars: Vec<ValueId>,
+    #[attr(dialect = "omp<clause_depend")]
     pub doacross_depend_type: Option<Attribute<'a>>,
     #[attr(int = "i64")]
     pub doacross_num_loops: Option<Attribute<'a>>,
@@ -1261,6 +1261,7 @@ pub struct ParallelOp<'a> {
     pub private_needs_barrier: bool,
     #[attr(dialect = "omp<procbindkind")]
     pub proc_bind_kind: Option<Attribute<'a>>,
+    #[attr(dialect = "omp<reduction_modifier")]
     pub reduction_mod: Option<Attribute<'a>>,
     #[attr(dense = "i1")]
     pub reduction_byref: Option<Attribute<'a>>,
@@ -1435,6 +1436,7 @@ pub struct ScopeOp<'a> {
     pub nowait: bool,
     pub private_syms: Option<Attribute<'a>>,
     pub private_needs_barrier: bool,
+    #[attr(dialect = "omp<reduction_modifier")]
     pub reduction_mod: Option<Attribute<'a>>,
     #[attr(dense = "i1")]
     pub reduction_byref: Option<Attribute<'a>>,
@@ -1504,6 +1506,7 @@ pub struct SectionsOp<'a> {
     pub nowait: bool,
     pub private_syms: Option<Attribute<'a>>,
     pub private_needs_barrier: bool,
+    #[attr(dialect = "omp<reduction_modifier")]
     pub reduction_mod: Option<Attribute<'a>>,
     #[attr(dense = "i1")]
     pub reduction_byref: Option<Attribute<'a>>,
@@ -1607,6 +1610,7 @@ pub struct SimdOp<'a> {
     pub order_mod: Option<Attribute<'a>>,
     pub private_syms: Option<Attribute<'a>>,
     pub private_needs_barrier: bool,
+    #[attr(dialect = "omp<reduction_modifier")]
     pub reduction_mod: Option<Attribute<'a>>,
     #[attr(dense = "i1")]
     pub reduction_byref: Option<Attribute<'a>>,
@@ -2051,7 +2055,9 @@ pub struct TargetOp<'a> {
     pub thread_limit_vars: Vec<ValueId>,
     pub depend_kinds: Option<Attribute<'a>>,
     pub depend_iterated_kinds: Option<Attribute<'a>>,
+    #[attr(dialect = "omp<access_group_modifier")]
     pub dyn_groupprivate_access_group: Option<Attribute<'a>>,
+    #[attr(dialect = "omp<fallback_modifier")]
     pub dyn_groupprivate_fallback: Option<Attribute<'a>>,
     #[attr(dense = "i1")]
     pub in_reduction_byref: Option<Attribute<'a>>,
@@ -2061,6 +2067,7 @@ pub struct TargetOp<'a> {
     pub private_needs_barrier: bool,
     #[attr(dense = "i64")]
     pub private_maps: Option<Attribute<'a>>,
+    #[attr(dialect = "omp<kernel_type")]
     pub kernel_type: Attribute<'a>,
     pub region: RegionId,
     pub allocate_vars_ty: Vec<Type<'a>>,
@@ -2461,6 +2468,7 @@ pub struct TaskloopContextOp<'a> {
     pub num_tasks_mod: Option<Attribute<'a>>,
     pub private_syms: Option<Attribute<'a>>,
     pub private_needs_barrier: bool,
+    #[attr(dialect = "omp<reduction_modifier")]
     pub reduction_mod: Option<Attribute<'a>>,
     #[attr(dense = "i1")]
     pub reduction_byref: Option<Attribute<'a>>,
@@ -2638,10 +2646,13 @@ pub struct TeamsOp<'a> {
     pub reduction_vars: Vec<ValueId>,
     #[slot(thread_limit_vars_ty)]
     pub thread_limit_vars: Vec<ValueId>,
+    #[attr(dialect = "omp<access_group_modifier")]
     pub dyn_groupprivate_access_group: Option<Attribute<'a>>,
+    #[attr(dialect = "omp<fallback_modifier")]
     pub dyn_groupprivate_fallback: Option<Attribute<'a>>,
     pub private_syms: Option<Attribute<'a>>,
     pub private_needs_barrier: bool,
+    #[attr(dialect = "omp<reduction_modifier")]
     pub reduction_mod: Option<Attribute<'a>>,
     #[attr(dense = "i1")]
     pub reduction_byref: Option<Attribute<'a>>,
@@ -2929,6 +2940,7 @@ pub struct WsloopOp<'a> {
     pub ordered: Option<Attribute<'a>>,
     pub private_syms: Option<Attribute<'a>>,
     pub private_needs_barrier: bool,
+    #[attr(dialect = "omp<reduction_modifier")]
     pub reduction_mod: Option<Attribute<'a>>,
     #[attr(dense = "i1")]
     pub reduction_byref: Option<Attribute<'a>>,
