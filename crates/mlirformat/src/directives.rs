@@ -2624,6 +2624,8 @@ fn bundles_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &m
     let (mut vs, mut ts, mut sizes, mut tags) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     // `[]`: no tags, as MLIR's parser has it
     if p.eat("]") {
+        r.set_values(ops, Vec::new());
+        r.bind(tys.name, Vec::new());
         r.set(sizes_f, Attribute::DenseArray { ty: Type::int(32), values: alloc::boxed::Box::new([]) });
         return Ok(());
     }
