@@ -27,6 +27,7 @@ pub mod spirv_ops;
 pub mod wasmssa_ops;
 pub mod omp_ops;
 pub mod nvvm_ops;
+pub mod sparse_tensor_ops;
 pub mod llvm_more_ops;
 pub mod spirv_types;
 #[path = "affine.gen.rs"]

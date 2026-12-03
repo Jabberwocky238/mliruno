@@ -71,83 +71,6 @@ pub struct ExtractValOp<'a> {
     pub result: Type<'a>,
 }
 
-/// `sparse_tensor.iterate`: Iterates over a sparse iteration space
-///
-/// The `sparse_tensor.iterate` operation represents a loop (nest) over
-/// the provided iteration space extracted from a specific sparse tensor.
-/// The operation defines an SSA value for a sparse iterator that points
-/// to the current stored element in the sparse tensor and SSA values
-/// for coordinates of the stored element. The coordinates are always
-/// converted to `index` type despite of the underlying sparse tensor
-/// storage. When coordinates are not used, the SSA values can be skipped
-/// by `_` symbols, which usually leads to simpler generated code after
-/// sparsification. For example:
-///
-/// ```mlir
-/// // The coordinate for level 0 is not used when iterating over a 2-D
-/// // iteration space.
-/// %sparse_tensor.iterate %iterator in %space at(_, %crd_1)
-///   : !sparse_tensor.iter_space<#CSR, lvls = 0 to 2>
-/// ```
-///
-/// `sparse_tensor.iterate` can also operate on loop-carried variables.
-/// It returns the final values after loop termination.
-/// The initial values of the variables are passed as additional SSA operands
-/// to the iterator SSA value and used coordinate SSA values mentioned
-/// above. The operation region has an argument for the iterator, variadic
-/// arguments for specified (used) coordiates and followed by one argument
-/// for each loop-carried variable, representing the value of the variable
-/// at the current iteration.
-/// The body region must contain exactly one block that terminates with
-/// `sparse_tensor.yield`.
-///
-/// The results of an `sparse_tensor.iterate` hold the final values after
-/// the last iteration. If the `sparse_tensor.iterate` defines any values,
-/// a yield must be explicitly present.
-/// The number and types of the `sparse_tensor.iterate` results must match
-/// the initial values in the iter_args binding and the yield operands.
-///
-///
-/// A nested `sparse_tensor.iterate` example that prints all the coordinates
-/// stored in the sparse input:
-///
-/// ```mlir
-/// func.func @nested_iterate(%sp : tensor<4x8xf32, #COO>) {
-///   // Iterates over the first level of %sp
-///   %l1 = sparse_tensor.extract_iteration_space %sp lvls = 0
-///       : tensor<4x8xf32, #COO> -> !sparse_tensor.iter_space<#COO, lvls = 0 to 1>
-///   %r1 = sparse_tensor.iterate %it1 in %l1 at (%coord0)
-///       : !sparse_tensor.iter_space<#COO, lvls = 0 to 1>  {
-///     // Iterates over the second level of %sp
-///     %l2 = sparse_tensor.extract_iteration_space %sp at %it1 lvls = 1
-///         : tensor<4x8xf32, #COO>, !sparse_tensor.iterator<#COO, lvls = 0 to 1>
-///        -> !sparse_tensor.iter_space<#COO, lvls = 1 to 2>
-///     %r2 = sparse_tensor.iterate %it2 in %l2 at (coord1)
-///         : !sparse_tensor.iter_space<#COO, lvls = 1 to 2>  {
-///        vector.print %coord0 : index
-///        vector.print %coord1 : index
-///     }
-///   }
-/// }
-///
-/// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("sparse_tensor.iterate", results(results))]
-pub struct IterateOp<'a> {
-    #[slot(iter_space_ty, name = "iterSpace")]
-    pub iter_space: ValueId,
-    #[slot(init_args_ty, name = "initArgs")]
-    pub init_args: Vec<ValueId>,
-    #[attr(name = "crdUsedLvls")]
-    pub crd_used_lvls: Attribute<'a>,
-    pub region: RegionId,
-    #[dtype(strip = "sparse_tensor.iter_space")]
-    pub iter_space_ty: Type<'a>,
-    pub init_args_ty: Vec<Type<'a>>,
-    pub results: Vec<Type<'a>>,
-}
-
 /// `sparse_tensor.assemble`: Returns a sparse tensor assembled from the given levels and values
 ///
 /// Assembles the per-level position and coordinate arrays together with
@@ -1571,10 +1494,12 @@ pub struct YieldOp<'a> {
     pub results_ty: Vec<Type<'a>>,
 }
 
+pub use super::sparse_tensor_ops::IterateOp;
+
 /// The `sparse_tensor` dialect.
 #[mlir::dialect(
     "sparse_tensor",
-    ops = [ExtractIterSpaceOp, ExtractValOp, IterateOp, AssembleOp, BinaryOp, CoIterateOp, CompressOp, ConcatenateOp, ConvertOp, CrdTranslateOp, DisassembleOp, ExpandOp, ForeachOp, GetStorageSpecifierOp, HasRuntimeLibraryOp, LoadOp, LvlOp, NewOp, NumberOfEntriesOp, OutOp, PrintOp, PushBackOp, ReduceOp, ReinterpretMapOp, ReorderCOOOp, SelectOp, SetStorageSpecifierOp, SortOp, StorageSpecifierInitOp, ToCoordinatesBufferOp, ToCoordinatesOp, ToPositionsOp, ToSliceOffsetOp, ToSliceStrideOp, ToValuesOp, UnaryOp, YieldOp],
+    ops = [ExtractIterSpaceOp, ExtractValOp, super::sparse_tensor_ops::IterateOp, AssembleOp, BinaryOp, CoIterateOp, CompressOp, ConcatenateOp, ConvertOp, CrdTranslateOp, DisassembleOp, ExpandOp, ForeachOp, GetStorageSpecifierOp, HasRuntimeLibraryOp, LoadOp, LvlOp, NewOp, NumberOfEntriesOp, OutOp, PrintOp, PushBackOp, ReduceOp, ReinterpretMapOp, ReorderCOOOp, SelectOp, SetStorageSpecifierOp, SortOp, StorageSpecifierInitOp, ToCoordinatesBufferOp, ToCoordinatesOp, ToPositionsOp, ToSliceOffsetOp, ToSliceStrideOp, ToValuesOp, UnaryOp, YieldOp],
     materializer
 )]
 pub struct SparseTensorDialect;
