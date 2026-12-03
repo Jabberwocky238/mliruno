@@ -7370,9 +7370,7 @@ pub struct ISubOp<'a> {
 /// %0 = spirv.ImageDrefGather %1, %2, %3 : !spirv.sampled_image<!spirv.image<i32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Unknown>>, vector<4xf32>, f32 -> vector<4xi32>
 /// %0 = spirv.ImageDrefGather %1, %2, %3 ["NonPrivateTexel"] : !spirv.sampled_image<!spirv.image<i32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Unknown>>, vector<4xf32>, f32 -> vector<4xi32>
 /// ```
-///
-/// Generic form only (directive `custom<ImageOperands>`).
-#[mlir::op("spirv.ImageDrefGather", results(result))]
+#[mlir::op("spirv.ImageDrefGather", format = "$sampled_image `,` $coordinate `,` $dref custom<ImageOperands>($image_operands) ( `,` $operand_arguments^)? attr-dict `:` type($sampled_image) `,` type($coordinate) `,` type($dref) ( `,` type($operand_arguments)^)? `->` type($result)", results(result))]
 pub struct ImageDrefGatherOp<'a> {
     #[slot(sampled_image_ty)]
     pub sampled_image: ValueId,
@@ -7413,9 +7411,7 @@ pub struct ImageDrefGatherOp<'a> {
 /// ```mlir
 /// %0 = spirv.ImageFetch %1, %2 : !spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NeedSampler, R32f>, vector<2xsi32> -> vector<4xf32>
 /// ```
-///
-/// Generic form only (directive `custom<ImageOperands>`).
-#[mlir::op("spirv.ImageFetch", results(result))]
+#[mlir::op("spirv.ImageFetch", format = "$image `,` $coordinate custom<ImageOperands>($image_operands) ( `,` $operand_arguments^)? attr-dict `:` type($image) `,` type($coordinate) ( `,` type($operand_arguments)^)? `->` type($result)", results(result))]
 pub struct ImageFetchOp<'a> {
     #[slot(image_ty)]
     pub image: ValueId,
@@ -7525,9 +7521,7 @@ pub struct ImageQuerySizeOp<'a> {
 /// ```mlir
 /// %0 = spirv.ImageRead %1, %2 : !spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, R32f>, vector<2xsi32> -> vector<4xf32>
 /// ```
-///
-/// Generic form only (directive `custom<ImageOperands>`).
-#[mlir::op("spirv.ImageRead", results(result))]
+#[mlir::op("spirv.ImageRead", format = "$image `,` $coordinate custom<ImageOperands>($image_operands) ( `,` $operand_arguments^)? attr-dict `:` type($image) `,` type($coordinate) ( `,` type($operand_arguments)^)? `->` type($result)", results(result))]
 pub struct ImageReadOp<'a> {
     #[slot(image_ty)]
     pub image: ValueId,
@@ -7572,9 +7566,7 @@ pub struct ImageReadOp<'a> {
 ///   !spirv.sampled_image<!spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NeedSampler, Unknown>>,
 ///   vector<2xf32> (f32) -> vector<4xf32>
 /// ```
-///
-/// Generic form only (directive `custom<ImageOperands>`).
-#[mlir::op("spirv.ImageSampleExplicitLod", results(result))]
+#[mlir::op("spirv.ImageSampleExplicitLod", format = "$sampled_image `,` $coordinate custom<ImageOperands>($image_operands) ( `,` $operand_arguments^)? attr-dict `:` type($sampled_image) `,` type($coordinate) ( `,` type($operand_arguments)^)? `->` type($result)", results(result))]
 pub struct ImageSampleExplicitLodOp<'a> {
     #[slot(sampled_image_ty)]
     pub sampled_image: ValueId,
@@ -7625,9 +7617,7 @@ pub struct ImageSampleExplicitLodOp<'a> {
 ///   !spirv.sampled_image<!spirv.image<f32, Cube, NoDepth, NonArrayed, SingleSampled, NeedSampler, Unknown>>,
 ///   vector<3xf32> -> vector<4xf32>
 /// ```
-///
-/// Generic form only (directive `custom<ImageOperands>`).
-#[mlir::op("spirv.ImageSampleImplicitLod", results(result))]
+#[mlir::op("spirv.ImageSampleImplicitLod", format = "$sampled_image `,` $coordinate custom<ImageOperands>($image_operands) ( `,` $operand_arguments^)? attr-dict `:` type($sampled_image) `,` type($coordinate) ( `,` type($operand_arguments)^)? `->` type($result)", results(result))]
 pub struct ImageSampleImplicitLodOp<'a> {
     #[slot(sampled_image_ty)]
     pub sampled_image: ValueId,
@@ -7681,9 +7671,7 @@ pub struct ImageSampleImplicitLodOp<'a> {
 ///   !spirv.sampled_image<!spirv.image<f32, Dim2D, IsDepth, NonArrayed, SingleSampled, NeedSampler, Unknown>>,
 ///   vector<4xf16>, f32 -> f32
 /// ```
-///
-/// Generic form only (directive `custom<ImageOperands>`).
-#[mlir::op("spirv.ImageSampleProjDrefImplicitLod", results(result))]
+#[mlir::op("spirv.ImageSampleProjDrefImplicitLod", format = "$sampled_image `,` $coordinate `,` $dref custom<ImageOperands>($image_operands) ( `,` $operand_arguments^)? attr-dict `:` type($sampled_image) `,` type($coordinate) `,` type($dref) ( `,` type($operand_arguments)^)? `->` type($result)", results(result))]
 pub struct ImageSampleProjDrefImplicitLodOp<'a> {
     #[slot(sampled_image_ty)]
     pub sampled_image: ValueId,
@@ -7732,9 +7720,7 @@ pub struct ImageSampleProjDrefImplicitLodOp<'a> {
 /// ```mlir
 /// spirv.ImageWrite %0, %1, %2 : !spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Rgba16>, vector<2xsi32>, vector<4xf32>
 /// ```
-///
-/// Generic form only (directive `custom<ImageOperands>`).
-#[mlir::op("spirv.ImageWrite")]
+#[mlir::op("spirv.ImageWrite", format = "$image `,` $coordinate `,` $texel custom<ImageOperands>($image_operands) ( `,` $operand_arguments^)? attr-dict `:` type($image) `,` type($coordinate) `,` type($texel) ( `,` type($operand_arguments)^)?")]
 pub struct ImageWriteOp<'a> {
     #[slot(image_ty)]
     pub image: ValueId,

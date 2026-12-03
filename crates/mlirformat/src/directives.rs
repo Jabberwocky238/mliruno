@@ -87,6 +87,7 @@ const DIRECTIVES: &[(&str, Directive)] = &[
     ("MultitileSizesTypes", Directive { parse: one_to_all_parse, print: one_to_all_print, ahead: never_ahead }),
     ("ContinuousTileSizeTypes", Directive { parse: one_to_all_parse, print: one_to_all_print, ahead: never_ahead }),
     ("OpBundles", Directive { parse: bundles_parse, print: bundles_print, ahead: bundles_ahead }),
+    ("ImageOperands", Directive { parse: image_operands_parse, print: image_operands_print, ahead: never_ahead }),
     ("TransformMatchDims", Directive { parse: match_dims_parse, print: match_dims_print, ahead: never_ahead }),
 ];
 
@@ -2698,4 +2699,30 @@ fn bundles_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Pr
 
 fn bundles_ahead(_: &Format<'_>, _: &[Elem<'_>], p: &mut Parser<'_, '_>) -> bool {
     p.at(b'[')
+}
+
+/// `custom<ImageOperands>($image_operands)` (SPIRVOpDefinition.cpp): `["Bias|Lod"]`, nothing for
+/// none
+fn image_operands_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [field] = at(p, fields::<1>(f, "ImageOperands", args))?;
+    if !p.eat("[") {
+        return Ok(());
+    }
+    let case = p.string()?;
+    p.expect("]")?;
+    let case: alloc::string::String = case.split('|').map(str::trim).collect::<Vec<_>>().join("|");
+    match Parser::read(&format!("#spirv.image_operands<{case}>"), |q| q.attr()) {
+        Ok(a) => r.set(field, a.owned()),
+        Err(e) => return p.err(format!("{e:?}")),
+    }
+    Ok(())
+}
+
+fn image_operands_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [field] = fields::<1>(f, "ImageOperands", args)?;
+    match v.prop(field)?.as_deref() {
+        None => Ok(()),
+        Some(Attribute::Extended { ext, .. }) if let Some(case) = ext.inner() => write!(p, "[\"{case}\"]").map_err(io),
+        Some(a) => Err(Error(format!("`{a}` is no image operands"))),
+    }
 }
