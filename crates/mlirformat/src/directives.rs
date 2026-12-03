@@ -84,6 +84,8 @@ const DIRECTIVES: &[(&str, Directive)] = &[
     ("EmitCGlobalOpTypeAndInitialValue", Directive { parse: emitc_global_parse, print: emitc_global_print, ahead: never_ahead }),
     ("DependVarList", Directive { parse: depend_parse, print: depend_print, ahead: never_ahead }),
     ("SwitchOpCases", Directive { parse: switch_cases_parse, print: switch_cases_print, ahead: never_ahead }),
+    ("MultitileSizesTypes", Directive { parse: one_to_all_parse, print: one_to_all_print, ahead: never_ahead }),
+    ("ContinuousTileSizeTypes", Directive { parse: one_to_all_parse, print: one_to_all_print, ahead: never_ahead }),
     ("TransformMatchDims", Directive { parse: match_dims_parse, print: match_dims_print, ahead: never_ahead }),
 ];
 
@@ -2561,4 +2563,34 @@ fn switch_cases_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
         p.write_char(']').map_err(io)?;
     }
     Ok(())
+}
+
+/// The fields the type arguments of a directive name, each a type variable
+fn type_fields<'f>(f: &'f Format<'_>, args: &[Elem<'_>]) -> Result<Vec<&'f Field>, Error> {
+    args.iter().map(|a| f.type_var(named(a)?)).collect()
+}
+
+/// `custom<MultitileSizesTypes>`, `custom<ContinuousTileSizeTypes>` (LinalgTransformOps.cpp):
+/// `(target) -> t`, every type but the first `t`
+fn one_to_all_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let fs = at(p, type_fields(f, args))?;
+    let Some((target, rest)) = fs.split_first() else { return p.err("a directive of types takes one at least") };
+    let Type::Function(ft) = p.ty()? else { return p.err("expects a trailing functional type with one argument and one result") };
+    let ([a], [res]) = (&ft.inputs[..], &ft.results[..]) else { return p.err("expects a trailing functional type with one argument and one result") };
+    r.bind(target.name, alloc::vec![a.clone()]);
+    for t in rest {
+        r.bind(t.name, alloc::vec![res.clone()]);
+    }
+    Ok(())
+}
+
+fn one_to_all_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let fs = type_fields(f, args)?;
+    let (Some(target), Some(first)) = (fs.first(), fs.get(1)) else { return Err(Error("a directive of two types at least".into())) };
+    let ([a], [res]) = (v.types(target)?, v.types(first)?) else { return Err(Error("one type each".into())) };
+    match res {
+        Type::Function(_) => write!(p, "({a}) -> ({res})"),
+        _ => write!(p, "({a}) -> {res}"),
+    }
+    .map_err(io)
 }

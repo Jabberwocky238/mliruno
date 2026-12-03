@@ -2467,9 +2467,7 @@ pub struct BufferizeToAllocationOp<'a> {
 ///
 /// Specifying the output type as !transform.param<i64> will cause `tile_sizes`
 /// and `chunk_sizes` to be computed statically and not dynamically.
-///
-/// Generic form only (directive `custom<ContinuousTileSizeTypes>`).
-#[mlir::op("transform.structured.continuous_tile_sizes", results(tile_sizes, chunk_sizes))]
+#[mlir::op("transform.structured.continuous_tile_sizes", format = "$target attr-dict `:` custom<ContinuousTileSizeTypes>(type($target), type($tile_sizes), type($chunk_sizes))", results(tile_sizes, chunk_sizes))]
 pub struct ContinuousTileSizesOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -3161,9 +3159,7 @@ pub struct MatchOp<'a> {
 ///          : !transform.any_op, !transform.any_op
 /// // ...
 /// ```
-///
-/// Generic form only (directive `custom<MultitileSizesTypes>`).
-#[mlir::op("transform.structured.multitile_sizes", results(low_size, high_size, split_point))]
+#[mlir::op("transform.structured.multitile_sizes", format = "$target attr-dict `:` custom<MultitileSizesTypes>(type($target), type($low_size), type($high_size), type($split_point))", results(low_size, high_size, split_point))]
 pub struct MultiTileSizesOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
