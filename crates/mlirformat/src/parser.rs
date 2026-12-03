@@ -699,10 +699,38 @@ impl<'a, 'd> Parser<'a, 'd> {
                 Extended { name, body: Some(b), params } if &**name == "xegpu.tensor_desc" && let Some(b) = Self::default_block(b) => {
                     Type::Extended(alloc::boxed::Box::new(Extended { name: name.clone(), body: Some(Str::Owned(b)), params: params.clone() }))
                 }
+                // the type aliases in it written out, as MLIR holds the type
+                Extended { name, body: Some(b), params } if let Some(b) = self.unaliased(b) => {
+                    Type::Extended(alloc::boxed::Box::new(Extended { name: name.clone(), body: Some(Str::Owned(b)), params: params.clone() }))
+                }
                 _ => Type::Extended(alloc::boxed::Box::new(e)),
             }),
             _ => self.keyword_ty(),
         }
+    }
+
+    /// `body` with the type aliases in it written out; `None` where it has none
+    fn unaliased(&self, body: &str) -> Option<String> {
+        if self.type_aliases.is_empty() || !body.contains('!') {
+            return None;
+        }
+        let word = |c: char| c.is_ascii_alphanumeric() || "_$.-".contains(c);
+        let (mut out, mut rest, mut changed) = (String::new(), body, false);
+        while let Some(at) = rest.find('!') {
+            out.push_str(&rest[..at]);
+            let after = &rest[at + 1..];
+            let end = after.find(|c: char| !word(c)).unwrap_or(after.len());
+            match self.type_aliases.iter().find(|(n, _)| *n == &after[..end]) {
+                Some((_, t)) => {
+                    out.push_str(&format!("{t}"));
+                    changed = true;
+                }
+                None => out.push_str(&rest[at..at + 1 + end]),
+            }
+            rest = &after[end..];
+        }
+        out.push_str(rest);
+        changed.then_some(out)
     }
 
     /// `body` of an `!xegpu.tensor_desc` without its `#xegpu.block_tdesc_attr<..>` where that holds
@@ -785,6 +813,10 @@ impl<'a, 'd> Parser<'a, 'd> {
             extras.push(self.attr()?);
         }
         self.expect(">")?;
+        // a memref's identity layout, which MLIR holds as none
+        if kind == ShapedKind::MemRef && extras.first().is_some_and(Attribute::is_identity_map) {
+            extras.remove(0);
+        }
         Ok(Shaped { kind, shape, elem, extras })
     }
 
