@@ -885,9 +885,7 @@ pub struct PrintOp<'a> {
 /// MergeHandlesOp may be used to deduplicate the associated list of payload IR
 /// ops when necessary. Furthermore, a combination of ReplicateOp and
 /// MergeHandlesOp can be used to construct arbitrary lists with repetitions.
-///
-/// Generic form only (result type `replicated` inferred in C++).
-#[mlir::op("transform.replicate", results(replicated))]
+#[mlir::op("transform.replicate", format = "`num` `(` $pattern `)` $handles attr-dict `:` type($pattern) `,` type($handles)", results(replicated))]
 pub struct ReplicateOp<'a> {
     #[slot(pattern_ty)]
     pub pattern: ValueId,
@@ -895,6 +893,7 @@ pub struct ReplicateOp<'a> {
     pub handles: Vec<ValueId>,
     pub pattern_ty: Type<'a>,
     pub handles_ty: Vec<Type<'a>>,
+    #[dtype(eq = handles_ty)]
     pub replicated: Vec<Type<'a>>,
 }
 
@@ -5957,9 +5956,7 @@ pub struct ConstrainParamsOp<'a> {
 /// The `selected_region` argument is either an `IntegerAttr` or a param holding
 /// an `IntegerAttr`, which should provide a valid zero-based index with respect
 /// to the number of alternatives, i.e. regions.
-///
-/// Generic form only (directive `custom<AlternativesOpSelectedRegion>`).
-#[mlir::op("transform.tune.alternatives", results(results))]
+#[mlir::op("transform.tune.alternatives", format = "`<` $name `>` (`selected_region` `=` custom<AlternativesOpSelectedRegion>( $selected_region_attr, $selected_region_param)^)? attr-dict-with-keyword (`:` type($selected_region_param)^)? (`->` type($results)^)? $alternatives", results(results))]
 pub struct TuneAlternativesOp<'a> {
     #[slot(selected_region_param_ty)]
     pub selected_region_param: Vec<ValueId>,

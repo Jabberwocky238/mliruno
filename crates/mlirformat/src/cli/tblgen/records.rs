@@ -748,7 +748,19 @@ impl Records {
                             infer.insert(r, format!("of = {}", Self::ident(attr)));
                         }
                     }
-                    values.iter().filter_map(|v| index(v)).collect()
+                    let members: Vec<usize> = values.iter().filter_map(|v| index(v)).collect();
+                    // variadic operands and variadic results, one group each: the results' types are
+                    // the operands', as many
+                    if let [a, b] = members[..]
+                        && groups[a].variadic
+                        && groups[b].variadic
+                        && groups[a].result != groups[b].result
+                    {
+                        let (operand, result) = if groups[a].result { (b, a) } else { (a, b) };
+                        infer.insert(result, format!("eq = {}", groups[operand].name));
+                        continue;
+                    }
+                    members
                 }
                 _ if self.is_a(t, "ShapedTypeMatchesElementCountAndTypes") => {
                     if let (Some(shaped), Some(elements)) = (self.text(t, "shaped").and_then(index), self.text(t, "elements").and_then(index)) {

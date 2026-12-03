@@ -89,6 +89,7 @@ const DIRECTIVES: &[(&str, Directive)] = &[
     ("ContinuousTileSizeTypes", Directive { parse: one_to_all_parse, print: one_to_all_print, ahead: never_ahead }),
     ("OpBundles", Directive { parse: bundles_parse, print: bundles_print, ahead: bundles_ahead }),
     ("ImageOperands", Directive { parse: image_operands_parse, print: image_operands_print, ahead: never_ahead }),
+    ("AlternativesOpSelectedRegion", Directive { parse: selected_region_parse, print: selected_region_print, ahead: selected_region_ahead }),
     ("SwitchCases", Directive { parse: case_regions_parse, print: case_regions_print, ahead: never_ahead }),
     ("ForeachMatchSymbols", Directive { parse: foreach_match_parse, print: foreach_match_print, ahead: never_ahead }),
     ("TransformMatchDims", Directive { parse: match_dims_parse, print: match_dims_print, ahead: never_ahead }),
@@ -2808,4 +2809,39 @@ fn case_regions_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
         p.region(*r, false).map_err(io)?;
     }
     Ok(())
+}
+
+/// `custom<AlternativesOpSelectedRegion>($attr, $param)` (TuneExtensionOps.cpp): an index or a
+/// param operand
+fn selected_region_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [attr, param] = at(p, fields::<2>(f, "AlternativesOpSelectedRegion", args))?;
+    p.ws();
+    if p.at(b'%') {
+        let v = p.value()?;
+        r.set_values(param, alloc::vec![v]);
+        return Ok(());
+    }
+    if !p.peek().is_some_and(|c| c.is_ascii_digit()) {
+        return p.err("expected either an integer attribute or a transform.param operand");
+    }
+    let n: u64 = p.number()?;
+    r.set(attr, Attribute::Int { lit: Str::Owned(format!("{n}")), ty: Some(Type::Index) });
+    r.set_values(param, Vec::new());
+    Ok(())
+}
+
+fn selected_region_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [attr, param] = fields::<2>(f, "AlternativesOpSelectedRegion", args)?;
+    if let Some(a) = v.prop(attr)?.as_deref() {
+        write!(p, "{}", a.int()?).map_err(io)?;
+    }
+    if let &[x] = v.values(param)? {
+        p.value(x).map_err(io)?;
+    }
+    Ok(())
+}
+
+fn selected_region_ahead(_: &Format<'_>, _: &[Elem<'_>], p: &mut Parser<'_, '_>) -> bool {
+    p.ws();
+    p.at(b'%') || p.peek().is_some_and(|c| c.is_ascii_digit())
 }
