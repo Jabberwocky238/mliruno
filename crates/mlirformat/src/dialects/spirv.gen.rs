@@ -9613,9 +9613,7 @@ pub struct SpecConstantOperationOp<'a> {
 ///   1: ^bb3(%c : i32)
 /// ]
 /// ```
-///
-/// Generic form only (directive `custom<SwitchOpCases>`).
-#[mlir::op("spirv.Switch")]
+#[mlir::op("spirv.Switch", format = "$selector `:` type($selector) `,` `[` `\\n` custom<SwitchOpCases>(ref(type($selector)),$defaultTarget, $defaultOperands, type($defaultOperands), $literals, $targets, $targetOperands, type($targetOperands)) `]` attr-dict")]
 pub struct SwitchOp<'a> {
     #[slot(selector_ty)]
     pub selector: ValueId,

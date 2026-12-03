@@ -811,41 +811,6 @@ pub struct MemorySpaceCastOp<'a> {
     pub dest: Type<'a>,
 }
 
-/// `memref.prefetch`: prefetch operation
-///
-/// The "prefetch" op prefetches data from a memref location described with
-/// subscript indices similar to memref.load, and with three attributes: a
-/// read/write specifier, a locality hint, and a cache type specifier as shown
-/// below:
-///
-/// ```mlir
-/// memref.prefetch %0[%i, %j], read, locality<3>, data : memref<400x400xi32>
-/// ```
-///
-/// The read/write specifier is either 'read' or 'write', the locality hint
-/// ranges from locality<0> (no locality) to locality<3> (extremely local keep
-/// in cache). The cache type specifier is either 'data' or 'instr'
-/// and specifies whether the prefetch is performed on data cache or on
-/// instruction cache.
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("memref.prefetch")]
-pub struct PrefetchOp<'a> {
-    #[slot(memref_ty)]
-    pub memref: ValueId,
-    #[slot(indices_ty)]
-    pub indices: Vec<ValueId>,
-    #[attr(name = "isWrite")]
-    pub is_write: Attribute<'a>,
-    #[attr(name = "localityHint", int = "i32")]
-    pub locality_hint: Attribute<'a>,
-    #[attr(name = "isDataCache")]
-    pub is_data_cache: Attribute<'a>,
-    pub memref_ty: Type<'a>,
-    #[dtype(is = index)]
-    pub indices_ty: Type<'a>,
-}
-
 /// `memref.rank`: rank operation
 ///
 /// The `memref.rank` operation takes a memref operand and returns its rank.
@@ -1386,12 +1351,13 @@ pub struct SubViewOp<'a> {
 
 pub use super::memref_ops::AllocaScopeOp;
 pub use super::memref_ops::DmaStartOp;
+pub use super::memref_ops::PrefetchOp;
 pub use super::memref_ops::TransposeOp;
 
 /// The `memref` dialect.
 #[mlir::dialect(
     "memref",
-    ops = [AssumeAlignmentOp, AtomicRMWOp, AtomicYieldOp, CopyOp, DistinctObjectsOp, GenericAtomicRMWOp, LoadOp, AllocOp, AllocaOp, super::memref_ops::AllocaScopeOp, AllocaScopeReturnOp, CastOp, CollapseShapeOp, DeallocOp, DimOp, super::memref_ops::DmaStartOp, DmaWaitOp, ExpandShapeOp, ExtractAlignedPointerAsIndexOp, ExtractStridedMetadataOp, GetGlobalOp, GlobalOp, MemorySpaceCastOp, PrefetchOp, RankOp, ReallocOp, ReinterpretCastOp, ReshapeOp, StoreOp, super::memref_ops::TransposeOp, ViewOp, SubViewOp],
+    ops = [AssumeAlignmentOp, AtomicRMWOp, AtomicYieldOp, CopyOp, DistinctObjectsOp, GenericAtomicRMWOp, LoadOp, AllocOp, AllocaOp, super::memref_ops::AllocaScopeOp, AllocaScopeReturnOp, CastOp, CollapseShapeOp, DeallocOp, DimOp, super::memref_ops::DmaStartOp, DmaWaitOp, ExpandShapeOp, ExtractAlignedPointerAsIndexOp, ExtractStridedMetadataOp, GetGlobalOp, GlobalOp, MemorySpaceCastOp, super::memref_ops::PrefetchOp, RankOp, ReallocOp, ReinterpretCastOp, ReshapeOp, StoreOp, super::memref_ops::TransposeOp, ViewOp, SubViewOp],
     dependents = ["arith", "ub"],
     materializer
 )]

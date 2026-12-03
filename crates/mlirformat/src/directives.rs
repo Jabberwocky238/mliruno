@@ -83,6 +83,7 @@ const DIRECTIVES: &[(&str, Directive)] = &[
     ("IteratorHeader", Directive { parse: iterator_header_parse, print: iterator_header_print, ahead: never_ahead }),
     ("EmitCGlobalOpTypeAndInitialValue", Directive { parse: emitc_global_parse, print: emitc_global_print, ahead: never_ahead }),
     ("DependVarList", Directive { parse: depend_parse, print: depend_print, ahead: never_ahead }),
+    ("SwitchOpCases", Directive { parse: switch_cases_parse, print: switch_cases_print, ahead: never_ahead }),
     ("TransformMatchDims", Directive { parse: match_dims_parse, print: match_dims_print, ahead: never_ahead }),
 ];
 
@@ -2394,6 +2395,170 @@ fn depend_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Pri
             p.value(*x).map_err(io)?;
             write!(p, " : {t}").map_err(io)?;
         }
+    }
+    Ok(())
+}
+
+/// `^bb(%a, %b : t, u)`, the parenthesized part optional
+fn switch_dest<'a>(p: &mut Parser<'a, '_>) -> R<(crate::BlockId, Vec<ValueId>, Vec<Type<'a>>)> {
+    let b = p.successor()?;
+    if !p.eat("(") {
+        return Ok((b, Vec::new(), Vec::new()));
+    }
+    let vs = p.values()?;
+    p.expect(":")?;
+    let ts = p.types()?;
+    p.expect(")")?;
+    Ok((b, vs, ts))
+}
+
+fn print_switch_dest(p: &mut Printer<'_, '_>, b: crate::BlockId, vs: &[ValueId], ts: &[Type<'_>]) -> Result<(), Error> {
+    p.successor(b).map_err(io)?;
+    if !vs.is_empty() {
+        p.write_char('(').map_err(io)?;
+        p.values(vs, ", ").map_err(io)?;
+        write!(p, " : {})", Sep(ts, ", ")).map_err(io)?;
+    }
+    Ok(())
+}
+
+/// The width of integer type `t`
+fn int_width(t: &Type<'_>) -> u32 {
+    match t {
+        Type::Integer { width, .. } => *width,
+        _ => 64,
+    }
+}
+
+/// `dense<..> : vector<Nxt>` of case values `vs`, signed as `t` wide
+fn switch_dense<'a>(vs: &[i128], t: &Type<'a>) -> Attribute<'a> {
+    let w = int_width(t);
+    let vs: Vec<i128> = vs.iter().map(|v| if w >= 128 { *v } else {
+        let m = v.rem_euclid(1i128 << w);
+        if m >= 1i128 << (w - 1) { m - (1i128 << w) } else { m }
+    }).collect();
+    let body = match vs.as_slice() {
+        [first, rest @ ..] if rest.iter().all(|v| v == first) => format!("<{first}>"),
+        _ => format!("<[{}]>", Sep(&vs, ", ")),
+    };
+    let n = i64::try_from(vs.len()).unwrap_or(i64::MAX);
+    let ty = Type::Shaped(alloc::boxed::Box::new(crate::common::Shaped { kind: crate::common::ShapedKind::Vector, shape: Some(alloc::vec![Dim::Static(n)]), elem: alloc::boxed::Box::new(t.clone()), extras: Vec::new() }));
+    Attribute::Builtin { name: Str::Borrowed("dense"), body: Str::Owned(body), ty: Some(ty) }
+}
+
+/// The case values of `dense<..> : vector<N x t>`
+fn switch_values(a: Option<&Attribute<'_>>) -> Result<Vec<i128>, Error> {
+    let bad = || Error("custom<SwitchOpCases>: case values no dense vector".into());
+    let Some(a) = a else { return Ok(Vec::new()) };
+    let Attribute::Builtin { name, body, ty: Some(t) } = a else { return Err(bad()) };
+    let (true, Some([Dim::Static(n)])) = (name == "dense", t.shape()) else { return Err(bad()) };
+    let body = body.strip_prefix('<').and_then(|b| b.strip_suffix('>')).ok_or_else(bad)?;
+    let numbers: Vec<i128> = body.trim_matches(['[', ']']).split(',').map(str::trim).filter(|v| !v.is_empty()).map(|v| v.parse().map_err(|_| bad())).collect::<Result<_, _>>()?;
+    match numbers[..] {
+        [v] if !body.starts_with('[') => Ok(alloc::vec![v; usize::try_from(*n).map_err(|_| bad())?]),
+        _ => Ok(numbers),
+    }
+}
+
+/// `custom<SwitchOpCases>`: LLVM's (LLVMDialect.cpp; flag type, values, destinations, operands,
+/// types) `[` then a case a line `v: ^bb(..)`, `]`; SPIR-V's (SPIRVOpDefinition.cpp; flag type,
+/// default, its operands and types, then the cases') `default: ^bb, v: ^bb(..)` a line each
+fn switch_cases_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let spirv = args.len() == 8;
+    let (flag, default, values, dests, ops, tys) = if spirv {
+        let [flag, d, dops, dtys, values, dests, ops, tys] = at(p, fields::<8>(f, "SwitchOpCases", args))?;
+        (flag, Some((d, dops, dtys)), values, dests, ops, tys)
+    } else {
+        let [flag, values, dests, ops, tys] = at(p, fields::<5>(f, "SwitchOpCases", args))?;
+        (flag, None, values, dests, ops, tys)
+    };
+    let flag_ty = r.bound(flag.name).and_then(|t| t.first()).cloned().unwrap_or(Type::int(64));
+    let sizes = at(p, group_sizes(f, ops))?;
+    let mut blocks = Vec::new();
+    if let Some((d, dops, dtys)) = default {
+        p.expect_lit("default")?;
+        p.expect(":")?;
+        let (b, vs, ts) = switch_dest(p)?;
+        r.set(d, at(p, crate::common::Content::of(&b))?);
+        r.set_values(dops, vs);
+        r.bind(dtys.name, ts);
+    } else {
+        p.expect("[")?;
+    }
+    let (mut vals, mut vs, mut ts, mut counts) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let more = |p: &mut Parser<'a, '_>, first: bool| if spirv || !first { p.eat(",") } else { !p.at(b']') };
+    let mut first = true;
+    while more(p, first) {
+        first = false;
+        p.ws();
+        let neg = p.eat("-");
+        let n: i128 = p.number()?;
+        vals.push(if neg { -n } else { n });
+        p.expect(":")?;
+        let (b, group, types) = switch_dest(p)?;
+        blocks.push(b);
+        counts.push(Str::Owned(group.len().to_string()));
+        vs.extend(group);
+        ts.extend(types);
+    }
+    if !spirv {
+        p.expect("]")?;
+    }
+    if !vals.is_empty() {
+        r.set(values, switch_dense(&vals, &flag_ty));
+    }
+    at(p, r.set_successors(dests, &blocks))?;
+    r.set_values(ops, vs);
+    r.bind(tys.name, ts);
+    r.set(sizes, Attribute::DenseArray { ty: Type::int(32), values: counts.into() });
+    Ok(())
+}
+
+fn switch_cases_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let spirv = args.len() == 8;
+    let (flag, default, values, dests, ops, tys) = if spirv {
+        let [flag, d, dops, dtys, values, dests, ops, tys] = fields::<8>(f, "SwitchOpCases", args)?;
+        (flag, Some((d, dops, dtys)), values, dests, ops, tys)
+    } else {
+        let [flag, values, dests, ops, tys] = fields::<5>(f, "SwitchOpCases", args)?;
+        (flag, None, values, dests, ops, tys)
+    };
+    let w = v.types(flag)?.first().map_or(64, int_width);
+    let sizes: Vec<usize> = match v.prop(group_sizes(f, ops)?)?.as_deref() {
+        Some(Attribute::DenseArray { values, .. }) => values.iter().map(|n| n.parse().map_err(|_| Error(format!("`{n}` is no size")))).collect::<Result<_, _>>()?,
+        _ => Vec::new(),
+    };
+    let vals = switch_values(v.prop(values)?.as_deref())?;
+    let (blocks, vs, ts) = (v.successors(dests)?, v.values(ops)?, v.types(tys)?);
+    if vals.len() != blocks.len() || sizes.len() != blocks.len() {
+        return Err(Error("custom<SwitchOpCases>: as many values as destinations".into()));
+    }
+    if let Some((d, dops, dtys)) = default {
+        let &[b] = v.successors(d)? else { return Err(Error("custom<SwitchOpCases>: one default".into())) };
+        p.write_str("  default: ").map_err(io)?;
+        print_switch_dest(p, b, v.values(dops)?, v.types(dtys)?)?;
+    } else {
+        p.write_char('[').map_err(io)?;
+        p.nl().map_err(io)?;
+    }
+    let mut at = 0;
+    for (i, ((val, &b), n)) in vals.iter().zip(blocks).zip(&sizes).enumerate() {
+        if spirv || i > 0 {
+            p.write_char(',').map_err(io)?;
+            p.nl().map_err(io)?;
+        }
+        // LLVM's signed, SPIR-V's the unsigned of the width
+        let shown = if spirv && w < 128 { val.rem_euclid(1i128 << w) } else { *val };
+        write!(p, "  {shown}: ").map_err(io)?;
+        let (group, types) = (vs.get(at..at + n).unwrap_or_default(), ts.get(at..at + n).unwrap_or_default());
+        print_switch_dest(p, b, group, types)?;
+        at += n;
+    }
+    if spirv || !blocks.is_empty() {
+        p.nl().map_err(io)?;
+    }
+    if !spirv {
+        p.write_char(']').map_err(io)?;
     }
     Ok(())
 }

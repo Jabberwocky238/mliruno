@@ -3196,9 +3196,7 @@ pub struct SubOp<'a> {
     pub res: Type<'a>,
 }
 
-///
-/// Generic form only (directive `custom<SwitchOpCases>`).
-#[mlir::op("llvm.switch")]
+#[mlir::op("llvm.switch", format = "$value `:` type($value) `,` $defaultDestination (`(` $defaultOperands^ `:` type($defaultOperands) `)`)? custom<SwitchOpCases>(ref(type($value)), $case_values, $caseDestinations, $caseOperands, type($caseOperands)) attr-dict")]
 pub struct SwitchOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
