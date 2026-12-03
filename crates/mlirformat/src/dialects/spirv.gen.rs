@@ -3821,19 +3821,14 @@ pub struct GLFAbsOp<'a> {
 /// %2 = spirv.GL.FClamp %x, %min, %max : f32
 /// %3 = spirv.GL.FClamp %x, %min, %max : vector<3xf16>
 /// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.GL.FClamp", results(result))]
+#[mlir::op("spirv.GL.FClamp", format = "$x `,` $y `,` $z attr-dict `:` type($result)", results(result))]
 pub struct GLFClampOp<'a> {
-    #[slot(x_ty)]
+    #[slot(result)]
     pub x: ValueId,
-    #[slot(y_ty)]
+    #[slot(result)]
     pub y: ValueId,
-    #[slot(z_ty)]
+    #[slot(result)]
     pub z: ValueId,
-    pub x_ty: Type<'a>,
-    pub y_ty: Type<'a>,
-    pub z_ty: Type<'a>,
     pub result: Type<'a>,
 }
 
@@ -4049,19 +4044,14 @@ pub struct GLFloorOp<'a> {
 /// %0 = spirv.GL.Fma %a, %b, %c : f32
 /// %1 = spirv.GL.Fma %a, %b, %c : vector<3xf16>
 /// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.GL.Fma", results(result))]
+#[mlir::op("spirv.GL.Fma", format = "$x `,` $y `,` $z attr-dict `:` type($result)", results(result))]
 pub struct GLFmaOp<'a> {
-    #[slot(x_ty)]
+    #[slot(result)]
     pub x: ValueId,
-    #[slot(y_ty)]
+    #[slot(result)]
     pub y: ValueId,
-    #[slot(z_ty)]
+    #[slot(result)]
     pub z: ValueId,
-    pub x_ty: Type<'a>,
-    pub y_ty: Type<'a>,
-    pub z_ty: Type<'a>,
     pub result: Type<'a>,
 }
 
@@ -4285,19 +4275,14 @@ pub struct GLLogOp<'a> {
 /// %2 = spirv.GL.NClamp %x, %min, %max : f32
 /// %3 = spirv.GL.NClamp %x, %min, %max : vector<3xf16>
 /// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.GL.NClamp", results(result))]
+#[mlir::op("spirv.GL.NClamp", format = "$x `,` $y `,` $z attr-dict `:` type($result)", results(result))]
 pub struct GLNClampOp<'a> {
-    #[slot(x_ty)]
+    #[slot(result)]
     pub x: ValueId,
-    #[slot(y_ty)]
+    #[slot(result)]
     pub y: ValueId,
-    #[slot(z_ty)]
+    #[slot(result)]
     pub z: ValueId,
-    pub x_ty: Type<'a>,
-    pub y_ty: Type<'a>,
-    pub z_ty: Type<'a>,
     pub result: Type<'a>,
 }
 
@@ -4613,19 +4598,14 @@ pub struct GLSAbsOp<'a> {
 /// %2 = spirv.GL.SClamp %x, %min, %max : si32
 /// %3 = spirv.GL.SClamp %x, %min, %max : vector<3xsi16>
 /// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.GL.SClamp", results(result))]
+#[mlir::op("spirv.GL.SClamp", format = "$x `,` $y `,` $z attr-dict `:` type($result)", results(result))]
 pub struct GLSClampOp<'a> {
-    #[slot(x_ty)]
+    #[slot(result)]
     pub x: ValueId,
-    #[slot(y_ty)]
+    #[slot(result)]
     pub y: ValueId,
-    #[slot(z_ty)]
+    #[slot(result)]
     pub z: ValueId,
-    pub x_ty: Type<'a>,
-    pub y_ty: Type<'a>,
-    pub z_ty: Type<'a>,
     pub result: Type<'a>,
 }
 
@@ -4769,19 +4749,14 @@ pub struct GLSinhOp<'a> {
 /// %2 = spirv.GL.SmoothStep %edge0, %edge1, %x : f32
 /// %3 = spirv.GL.SmoothStep %edge0, %edge1, %x : vector<3xf32>
 /// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.GL.SmoothStep", results(result))]
+#[mlir::op("spirv.GL.SmoothStep", format = "$x `,` $y `,` $z attr-dict `:` type($result)", results(result))]
 pub struct GLSmoothStepOp<'a> {
-    #[slot(x_ty)]
+    #[slot(result)]
     pub x: ValueId,
-    #[slot(y_ty)]
+    #[slot(result)]
     pub y: ValueId,
-    #[slot(z_ty)]
+    #[slot(result)]
     pub z: ValueId,
-    pub x_ty: Type<'a>,
-    pub y_ty: Type<'a>,
-    pub z_ty: Type<'a>,
     pub result: Type<'a>,
 }
 
@@ -4925,19 +4900,14 @@ pub struct GLTruncOp<'a> {
 /// %2 = spirv.GL.UClamp %x, %min, %max : i32
 /// %3 = spirv.GL.UClamp %x, %min, %max : vector<3xui16>
 /// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.GL.UClamp", results(result))]
+#[mlir::op("spirv.GL.UClamp", format = "$x `,` $y `,` $z attr-dict `:` type($result)", results(result))]
 pub struct GLUClampOp<'a> {
-    #[slot(x_ty)]
+    #[slot(result)]
     pub x: ValueId,
-    #[slot(y_ty)]
+    #[slot(result)]
     pub y: ValueId,
-    #[slot(z_ty)]
+    #[slot(result)]
     pub z: ValueId,
-    pub x_ty: Type<'a>,
-    pub y_ty: Type<'a>,
-    pub z_ty: Type<'a>,
     pub result: Type<'a>,
 }
 

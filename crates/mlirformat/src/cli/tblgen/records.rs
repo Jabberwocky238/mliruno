@@ -157,11 +157,26 @@ const CPP_FORMATS: &[(&str, &str)] = &[
         "linalg.unpack",
         "$source (`outer_dims_perm` `=` $outer_dims_perm^)? `inner_dims_pos` `=` $inner_dims_pos `inner_tiles` `=` custom<DynamicIndexList>($inner_tiles, $static_inner_tiles) `into` $dest attr-dict `:` type($source) `->` type($dest)",
     ),
+    // `parseOneResultSameOperandTypeOp` (SPIRVOps.cpp): one type for all
+    ("spirv.GL.FClamp", "$x `,` $y `,` $z attr-dict `:` type($result)"),
+    ("spirv.GL.UClamp", "$x `,` $y `,` $z attr-dict `:` type($result)"),
+    ("spirv.GL.SClamp", "$x `,` $y `,` $z attr-dict `:` type($result)"),
+    ("spirv.GL.NClamp", "$x `,` $y `,` $z attr-dict `:` type($result)"),
+    ("spirv.GL.Fma", "$x `,` $y `,` $z attr-dict `:` type($result)"),
+    ("spirv.GL.SmoothStep", "$x `,` $y `,` $z attr-dict `:` type($result)"),
 ];
 
 /// Operands and results of one type that an op's C++ parser reads the type of once (as
 /// `resolveOperand(copy, resultType)`): the def and the names
-const CPP_SAME: &[(&str, &[&str])] = &[("Bufferization_AllocTensorOp", &["copy", "result"])];
+const CPP_SAME: &[(&str, &[&str])] = &[
+    ("Bufferization_AllocTensorOp", &["copy", "result"]),
+    ("SPIRV_GLFClampOp", &["x", "y", "z", "result"]),
+    ("SPIRV_GLUClampOp", &["x", "y", "z", "result"]),
+    ("SPIRV_GLSClampOp", &["x", "y", "z", "result"]),
+    ("SPIRV_GLNClampOp", &["x", "y", "z", "result"]),
+    ("SPIRV_GLFmaOp", &["x", "y", "z", "result"]),
+    ("SPIRV_GLSmoothStepOp", &["x", "y", "z", "result"]),
+];
 
 /// Result types an op's C++ infers (`inferReturnTypes`): the def, the result, and the rule
 const CPP_INFER: &[(&str, &str, &str)] = &[
