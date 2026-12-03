@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use mlirformat::{Attribute, Error};
 use crate::{Body, Mapping, OpData, OpId};
 use mlirformat::Trait;
+use mlirformat::gpu;
 
 #[crate::pass("gpu-kernel-outlining", on = "builtin.module")]
 pub struct GpuKernelOutlining {
@@ -59,7 +60,7 @@ impl crate::Run for GpuKernelOutlining {
             let at = body.next_op(f);
             let mut launches = Vec::new();
             body.walk_post(f, &mut |o| {
-                if body[o].name() == "gpu.launch" {
+                if body[o].is::<gpu::LaunchOp>() {
                     launches.push(o);
                 }
             });
@@ -77,7 +78,7 @@ impl crate::Run for GpuKernelOutlining {
                 });
                 let (func, operands) = body.outline_kernel(l, &name);
                 let wanted = sym(body[l].get("module").as_ref());
-                let existing = wanted.as_deref().and_then(|m| body.lookup(module, m)).filter(|o| body[*o].name() == "gpu.module");
+                let existing = wanted.as_deref().and_then(|m| body.lookup(module, m)).filter(|o| body[*o].is::<gpu::GPUModuleOp>());
                 let kmod = existing.unwrap_or_else(|| {
                     let mut d = OpData::build("gpu.module").with("sym_name", Attribute::str(wanted.as_deref().unwrap_or(&name)));
                     d.loc = body[func].loc();

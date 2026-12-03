@@ -1,6 +1,7 @@
 use mlirformat::{Attribute, FloatKind, FunctionType, Type};
 
 use crate::{ConversionRewriter as Cr, OpData, OpId};
+use mlirformat::func;
 
 pub(crate) struct Libm;
 
@@ -36,7 +37,7 @@ impl Libm {
             let first = cr.rw.body.first_op(top);
             cr.rw.move_before(f, top, first);
         }
-        cr.replace_new(op, OpData::build("func.call").operands(&operands).with("callee", Attribute::SymbolRef(alloc::vec![alloc::string::String::from(name).into()])), &results);
+        cr.replace_gen_attrs::<func::Call>(op, &operands, &results, alloc::vec![mlirformat::NamedAttr::of("callee", Attribute::SymbolRef(alloc::vec![alloc::string::String::from(name).into()]))]);
         true
     }
 }

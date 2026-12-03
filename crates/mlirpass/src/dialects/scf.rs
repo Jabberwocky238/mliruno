@@ -11,6 +11,7 @@ use mlirformat::Attribute;
 
 use crate::control_flow::{forward_all_terminator, region_branch_defaults};
 use crate::{Body, BodyCx, Dialect, DialectInliner, OpId, ValueId};
+use mlirformat::arith;
 
 pub struct ScfDialect;
 
@@ -242,7 +243,7 @@ impl Body<'_> {
             (Some(_), None) | (None, Some(_)) => return None,
             (None, None) => {
                 let (Ofr::V(lb), Ofr::V(ub)) = (lb, ub) else { return None };
-                let add = self.def_named(ub, "arith.addi")?;
+                let add = self.def_of::<arith::AddI>(ub)?;
                 let flags_attr = self[add].get("overflowFlags");
                 let flags = match &flags_attr {
                     Some(mlirformat::Attribute::Extended { ext, .. }) => ext.body.as_deref().unwrap_or(""),
@@ -287,6 +288,7 @@ impl DialectInliner for ScfDialect {
 
 #[cfg(feature = "dialect.bufferization")]
 mod bufferizable {
+    use mlirformat::scf;
     use mlirformat::{bufferization, memref};
     use alloc::format;
     use alloc::vec;
@@ -398,7 +400,7 @@ mod bufferizable {
                     return *n;
                 }
                 let ty = rw.body[*o].ty.clone();
-                let t = rw.gen_op::<bufferization::ToTensorOp>(&[*n], &[ty]);
+                let t = rw.emit(bufferization::ToTensorOp::new(*n, false, false, rw.body[*n].ty.clone(), ty));
                 rw.body[t].results[0]
             })
             .collect()
@@ -508,7 +510,7 @@ mod bufferizable {
             for (k, a) in new_args[1..].iter().enumerate() {
                 if tensors[k] {
                     let ty = rw.body[old_args[k + 1]].ty.clone();
-                    let t = rw.gen_op::<bufferization::ToTensorOp>(&[*a], &[ty]);
+                    let t = rw.emit(bufferization::ToTensorOp::new(*a, false, false, rw.body[*a].ty.clone(), ty));
                     repl.push(rw.body[t].results[0]);
                 } else {
                     repl.push(*a);
@@ -583,7 +585,7 @@ mod bufferizable {
 
     impl ExecuteRegion {
         fn unique_yield(b: &Body<'_>, op: OpId) -> Option<OpId> {
-            let mut yields = b[b[op].regions()[0]].blocks.iter().filter_map(|blk| b.last_op(*blk).filter(|t| &*b[*t].name() == "scf.yield"));
+            let mut yields = b[b[op].regions()[0]].blocks.iter().filter_map(|blk| b.last_op(*blk).filter(|t| b[*t].is::<scf::YieldOp>()));
             let y = yields.next()?;
             yields.next().is_none().then_some(y)
         }
@@ -856,7 +858,7 @@ mod bufferizable {
             rw.set_start(old_body);
             for (a, buf) in old_args[rank..].iter().zip(&buffers) {
                 let ty = rw.body[*a].ty.clone();
-                let t = rw.gen_op::<bufferization::ToTensorOp>(&[*buf], &[ty]);
+                let t = rw.emit(bufferization::ToTensorOp::new(*buf, false, false, rw.body[*buf].ty.clone(), ty));
                 let tv = rw.body[t].results[0];
                 for (user, k) in rw.body.uses_of(*a) {
                     if user != rw.body.owner_of(tv) {

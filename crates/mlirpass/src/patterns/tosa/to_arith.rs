@@ -1,5 +1,6 @@
 use alloc::format;
 use alloc::vec::Vec;
+use mlirformat::tosa;
 
 use crate::{ops, patterns};
 use mlirformat::arith::CmpIPredicate;
@@ -46,7 +47,7 @@ impl<'a> Sc<'_, '_, 'a, '_> {
 
     fn cmp(&mut self, pred: i64, a: ValueId, b: ValueId) -> ValueId {
         let ty = Self::container(Type::int(1), &self.cr.rw.body[a].ty.clone());
-        self.cr.build(OpData::build("arith.cmpi").operands(&[a, b]).with("predicate", Attribute::i64(pred)), ty)
+        self.cr.emit(arith::CmpI::new(arith::CmpIPredicate::try_from((pred) as i64).expect("case"), a, b, self.cr.ty(a), ty))
     }
 
     fn select(&mut self, c: ValueId, a: ValueId, b: ValueId) -> ValueId {
@@ -103,8 +104,8 @@ pub struct TosaToArith;
 
 #[patterns(rescale: bool, use_32: bool, builder = Self::sc)]
 impl TosaToArith {
-    #[convert("tosa.const")]
-    fn constant(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(tosa::ConstOp)]
+    fn constant<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: tosa::ConstOp<'a>) -> bool {
         let Some(v) = cr.rw.body[op].get("values") else { return false };
         let ty = cr.rw.body[cr.rw.body[op].results[0]].ty.clone();
         cr.replace_by(op, arith::Constant::new(v, ty));
@@ -158,7 +159,7 @@ impl TosaToArith {
         let thirty = s.cst(&i32t, 30);
         let thirty_two = s.cst(&i32t, 32);
         let vt = s.ty(value);
-        let ext = s.cr.rw.gen_op::<arith::MulSIExtended>(&[value, mult], &[vt.clone(), vt]);
+        let ext = s.cr.rw.emit(arith::MulSIExtended::new(value, mult, vt.clone(), vt));
         let (mut low, mut high) = (s.cr.rw.body[ext].results[0], s.cr.rw.body[ext].results[1]);
         let over = s.cmp(CmpIPredicate::sge as i64, shift32, thirty_two);
         let round_high = s.cmp(CmpIPredicate::sgt as i64, shift32, thirty_two);

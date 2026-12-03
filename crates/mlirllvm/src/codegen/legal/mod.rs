@@ -124,18 +124,18 @@ pub enum VaList {
 /// Rewrites every function in `root` into ops the backends select (see the module).
 pub fn legalize(body: &mut Body<'_>, root: OpId, legal: &Legal) -> Result<(), Error> {
     let spec = match body[root].get("llvm.data_layout") {
-        Some(Attribute::Str { lit, .. }) => String::from(&**lit),
+        Some(Attribute::Str { lit, .. }) => String::from(&*lit),
         _ => String::new(),
     };
     let layout = Layout::new(&spec, legal.ptr_bits);
     let mut fs = Vec::new();
     functions(body, root, &mut fs);
     let mut tls = alloc::collections::BTreeSet::new();
-    if let Some(&r) = body[root].regions.first() {
+    if let Some(&r) = body[root].regions().first() {
         for &b in body[r].blocks.iter() {
             for op in body.block_ops(b) {
-                if body[op].name == "llvm.mlir.global" && body[op].has_flag("thread_local_") {
-                    tls.insert(String::from(body[op].get_str("sym_name").unwrap_or("")));
+                if body[op].name() == "llvm.mlir.global" && body[op].has_flag("thread_local_") {
+                    tls.insert(body[op].get_str("sym_name").unwrap_or_default());
                 }
             }
         }
@@ -149,13 +149,13 @@ pub fn legalize(body: &mut Body<'_>, root: OpId, legal: &Legal) -> Result<(), Er
 
 /// The `llvm.func`s with a body in `op`.
 fn functions(body: &Body<'_>, op: OpId, out: &mut Vec<OpId>) {
-    if body[op].name == "llvm.func" {
-        if body[op].regions.first().is_some_and(|&r| !body[r].blocks.is_empty()) {
+    if body[op].name() == "llvm.func" {
+        if body[op].regions().first().is_some_and(|&r| !body[r].blocks.is_empty()) {
             out.push(op);
         }
         return;
     }
-    for &region in body[op].regions.iter() {
+    for &region in body[op].regions().iter() {
         for &block in body[region].blocks.iter() {
             for child in body.block_ops(block) {
                 functions(body, child, out);

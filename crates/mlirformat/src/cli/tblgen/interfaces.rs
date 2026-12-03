@@ -37,6 +37,13 @@ const VALUES: &[(&str, &str)] = &[
     ("DictionaryAttr", "Attribute<'a>"),
     ("TypeAttr", "Attribute<'a>"),
     ("AffineMapAttr", "Attribute<'a>"),
+    ("arith::FastMathFlagsAttr", "Attribute<'a>"),
+    ("arith::IntegerOverflowFlagsAttr", "Attribute<'a>"),
+    ("arith::RoundingModeAttr", "Attribute<'a>"),
+    ("FastMathFlagsAttr", "Attribute<'a>"),
+    ("IntegerOverflowFlagsAttr", "Attribute<'a>"),
+    ("RoundingModeAttr", "Attribute<'a>"),
+    ("vector::MaskingOpInterface", "OpId"),
     ("PropertyRef", "Attribute<'a>"),
     ("DataLayoutEntryInterface", "Attribute<'a>"),
     ("DataLayoutSpecInterface", "Attribute<'a>"),
@@ -128,6 +135,10 @@ const TYPE_NAMES: &[&str] = &[
     "InvocationBounds", "IteratorType", "MemorySlot", "MergeResult", "Ofr", "Operand", "Point", "Range", "ReductionTilingStrategy", "RegionKind", "ShapedTypeComponents", "Speculatability",
     "StridedMetadataRange", "Succ", "SuccessorOperands", "SymbolUse", "TilingResult", "TypeSize", "Visibility",
 ];
+
+/// Methods returning a `Value` that is null where the op has none (their docs say so, or the
+/// operand or result behind it is optional)
+const NULLABLE: [&str; 5] = ["getMask", "getWriteOpVal", "getAsyncToken", "getMaskingOp", "getRoundingModeAttr"];
 
 fn find<'t>(table: &'t [(&str, &str)], key: &str) -> Option<&'t str> {
     table.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
@@ -357,8 +368,8 @@ fn method(rec: &Map<String, Json>, name: &str) -> Result<String, String> {
         }
     }
     let mut ret = if ret_cpp.is_empty() { "()".to_string() } else { owned(&ret_cpp)? };
-    if ret_cpp.ends_with('*') {
-        // a pointer returned may be null
+    if ret_cpp.ends_with('*') || (NULLABLE.contains(&text(rec, "name")) && matches!(ret.as_str(), "ValueId" | "OpId" | "Attribute<'a>")) {
+        // a pointer returned may be null, and so may a value some methods say they return none of
         ret = format!("Option<{ret}>");
     }
     if !outs.is_empty() {

@@ -1,6 +1,8 @@
 use mlirformat::{arith, Attribute, Dim, Type};
+use mlirformat::mpi;
 
 use crate::{Body, OpId, Rewriter, ValueId};
+use mlirformat::memref;
 
 const WORLD_RANK: &str = "MPI:comm_world_rank";
 const WORLD_SIZE: &str = "MPI:comm_world_size";
@@ -32,7 +34,7 @@ impl MpiCanon {
 
     fn fold_to_dlti(rw: &mut Rewriter<'_, '_>, op: OpId, key: &str) -> bool {
         let b = &*rw.body;
-        if b.def_named(b[op].operands()[0], "mpi.comm_world").is_none() || b[op].results.len() != 1 {
+        if b.def_of::<mpi::CommWorldOp>(b[op].operands()[0]).is_none() || b[op].results.len() != 1 {
             return false;
         }
         let Some(v) = Self::dlti(b, op, key) else { return false };
@@ -51,7 +53,7 @@ impl MpiCanon {
         if static_shape(buf) {
             return false;
         }
-        let Some(cast) = b.def_named(buf, "memref.cast") else { return false };
+        let Some(cast) = b.def_of::<memref::CastOp>(buf) else { return false };
         let src = b[cast].operands()[0];
         if !static_shape(src) {
             return false;
@@ -63,13 +65,13 @@ impl MpiCanon {
 
 #[crate::patterns]
 impl MpiCanon {
-    #[rewrite("mpi.comm_rank")]
-    fn fold_rank(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(mpi::CommRankOp)]
+    fn fold_rank<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: mpi::CommRankOp<'a>) -> bool {
         Self::fold_to_dlti(rw, op, WORLD_RANK)
     }
 
-    #[rewrite("mpi.comm_size")]
-    fn fold_size(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(mpi::CommSizeOp)]
+    fn fold_size<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: mpi::CommSizeOp<'a>) -> bool {
         Self::fold_to_dlti(rw, op, WORLD_SIZE)
     }
 

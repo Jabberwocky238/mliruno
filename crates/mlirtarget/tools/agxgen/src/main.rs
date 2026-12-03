@@ -298,7 +298,7 @@ impl Isa {
                     writeln!(out, "    pub neg{k}: bool,\n    pub abs{k}: bool,").unwrap();
                 }
             }
-            out.push_str("    #[slot(types)]\n    pub operands: Vec<mlirformat::Value<'a>>,\n    pub types: Vec<mlirformat::Type<'a>>,\n    pub slots: Option<Vec<super::Slot>>,\n    pub results: Vec<mlirformat::Type<'a>>,\n}\n\n");
+            out.push_str("    #[slot(types)]\n    pub operands: Vec<mlirformat::ValueId>,\n    pub types: Vec<mlirformat::Type<'a>>,\n    pub slots: Option<Vec<super::Slot>>,\n    pub results: Vec<mlirformat::Type<'a>>,\n}\n\n");
         }
         out.push_str("impl UscOp {\n    /// ⭐ Reads `op` as this instruction's typed op: its fields as the op declares them.\n    pub fn verify(self, op: &mlirformat::Operation<'_>) -> Result<(), mlirformat::Error> {\n        match self {\n");
         for i in &self.instructions {

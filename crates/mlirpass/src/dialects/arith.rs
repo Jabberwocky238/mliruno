@@ -2,7 +2,8 @@ use alloc::borrow::Cow;
 use alloc::format;
 use alloc::string::String;
 
-use mlirformat::arith::{CeilDivSI, CeilDivUI, Constant, DivSI, DivUI, MulI, RemSI, RemUI};
+use mlirformat::arith::{self, CeilDivSI, CeilDivUI, Constant, DivSI, DivUI, MulI, RemSI, RemUI};
+use mlirformat::interfaces::arith_ops_interfaces::{ArithFastMathInterface, ArithIntegerOverflowFlagsInterface, ArithNonNegFlagInterface, ArithRoundingModeInterface};
 use mlirformat::interfaces::op_asm_interface::OpAsmOpInterface;
 use mlirformat::interfaces::side_effect_interfaces::ConditionallySpeculatable;
 use mlirformat::interfaces::types::Speculatability;
@@ -11,6 +12,7 @@ use mlirformat::vector::VectorScaleOp;
 use mlirformat::{Attribute, Const, Type};
 
 use crate::{asm_result_names_only, Body, BodyCx, Dialect, DialectInliner, InlineAll, OpId, ValueId};
+use mlirformat::builtin;
 
 pub struct ArithDialect;
 
@@ -28,6 +30,7 @@ impl Dialect for ArithDialect {
         mlirformat::implement!(i, BodyCx, DivSI: ConditionallySpeculatable);
         mlirformat::implement!(i, BodyCx, CeilDivSI: ConditionallySpeculatable);
         mlirformat::implement!(i, BodyCx, RemSI: ConditionallySpeculatable);
+        implement_flags(i);
     }
 
     #[cfg(feature = "dialect.bufferization")]
@@ -132,6 +135,7 @@ fn vscale_name(b: &Body<'_>, m: &MulI<'_>) -> Option<Cow<'static, str>> {
 
 #[cfg(feature = "dialect.bufferization")]
 mod bufferizable {
+    use mlirformat::builtin;
     use mlirformat::{arith, memref};
     use alloc::format;
     use alloc::string::String;
@@ -162,7 +166,7 @@ use mlirformat::interfaces::types::{Operand};
     fn module_of(b: &Body<'_>, op: OpId) -> Option<OpId> {
         let mut at = b.parent_op(op);
         while let Some(p) = at {
-            if b[p].name() == "builtin.module" {
+            if b[p].is::<builtin::ModuleOp>() {
                 return Some(p);
             }
             at = b.parent_op(p);
@@ -229,7 +233,7 @@ use mlirformat::interfaces::types::{Operand};
                     (name, ty)
                 }
             };
-            let g = rw.create(OpData::build("memref.get_global").with("name", Attribute::SymbolRef(vec![name.into()])), &[ty]);
+            let g = rw.emit(memref::GetGlobalOp::new(Attribute::SymbolRef(vec![name.into()]), ty));
             let v = rw.body[g].results[0];
             replace_with_buffers(rw, op, &[v]);
             Ok(())
@@ -255,7 +259,7 @@ use mlirformat::interfaces::types::{Operand};
             let elem = rw.body[rw.body[op].results[0]].ty.element_type().clone();
             let Type::Shaped(m) = rw.body[source].ty.clone() else { return Err(Error("expected a memref".into())) };
             let ty = Type::Shaped(alloc::boxed::Box::new(Shaped { elem: elem.into(), ..*m }));
-            let c = rw.gen_op::<arith::IndexCast>(&[source], &[ty]);
+            let c = rw.emit(arith::IndexCast::new(source, rw.body[source].ty.clone(), ty));
             let v = rw.body[c].results[0];
             replace_with_buffers(rw, op, &[v]);
             Ok(())
@@ -302,16 +306,165 @@ use mlirformat::interfaces::types::{Operand};
                 let target = buffer_type(o, rw.body, rw.body[op].results[0])?;
                 for x in [&mut t, &mut f] {
                     if rw.body[*x].ty != target {
-                        let c = rw.gen_op::<memref::CastOp>(&[*x], &[target.clone()]);
+                        let c = rw.emit(memref::CastOp::new(*x, rw.body[*x].ty.clone(), target.clone()));
                         *x = rw.body[c].results[0];
                     }
                 }
             }
             let ty = rw.body[t].ty.clone();
-            let s = rw.gen_op::<arith::Select>(&[cond, t, f], &[ty]);
+            let s = rw.emit(arith::Select::new(cond, t, f, rw.body[cond].ty.clone(), ty));
             let v = rw.body[s].results[0];
             replace_with_buffers(rw, op, &[v]);
             Ok(())
+        }
+    }
+}
+
+/// `ArithFastMathInterface` on op structs with a `fastmath` field
+macro_rules! fast_math {
+    ($($ty:ident),+) => {$(
+        impl<'a> ArithFastMathInterface<'a, BodyCx> for arith::$ty<'a> {
+            fn get_fast_math_flags_attr(&self, _: &Body<'a>, _: OpId) -> Attribute<'a> {
+                self.fastmath.clone().unwrap_or(Attribute::Unit)
+            }
+
+            fn get_fast_math_attr_name(&self, _: &Body<'a>, _: OpId) -> String {
+                String::from("fastmath")
+            }
+        }
+    )+};
+}
+
+/// `ArithIntegerOverflowFlagsInterface` on op structs with an `overflow_flags` field
+macro_rules! overflow_flags {
+    ($($ty:ident),+) => {$(
+        impl<'a> ArithIntegerOverflowFlagsInterface<'a, BodyCx> for arith::$ty<'a> {
+            fn get_overflow_attr(&self, _: &Body<'a>, _: OpId) -> Attribute<'a> {
+                self.overflow_flags.clone().unwrap_or(Attribute::Unit)
+            }
+
+            fn has_no_unsigned_wrap(&self, _: &Body<'a>, _: OpId) -> bool {
+                flag_set(&self.overflow_flags, "nuw")
+            }
+
+            fn has_no_signed_wrap(&self, _: &Body<'a>, _: OpId) -> bool {
+                flag_set(&self.overflow_flags, "nsw")
+            }
+
+            fn get_integer_overflow_attr_name(&self, _: &Body<'a>, _: OpId) -> String {
+                String::from("overflowFlags")
+            }
+        }
+    )+};
+}
+
+/// `ArithNonNegFlagInterface` on op structs with a `non_neg` field
+macro_rules! non_neg {
+    ($($ty:ident),+) => {$(
+        impl<'a> ArithNonNegFlagInterface<'a, BodyCx> for arith::$ty<'a> {
+            fn get_non_neg(&self, _: &Body<'a>, _: OpId) -> bool {
+                self.non_neg
+            }
+
+            fn set_non_neg(&mut self, non_neg: bool) {
+                self.non_neg = non_neg;
+            }
+
+            fn get_non_neg_flag_attr_name(&self, _: &Body<'a>, _: OpId) -> String {
+                String::from("nonNeg")
+            }
+        }
+    )+};
+}
+
+/// `ArithRoundingModeInterface` on op structs with a `roundingmode` field: the mode as stored,
+/// an `i32` enum attribute
+macro_rules! rounding_mode {
+    ($($ty:ident),+) => {$(
+        impl<'a> ArithRoundingModeInterface<'a, BodyCx> for arith::$ty<'a> {
+            fn get_rounding_mode_attr(&self, _: &Body<'a>, _: OpId) -> Option<Attribute<'a>> {
+                self.roundingmode.map(|m| Attribute::integer(m as i128, Type::int(32)))
+            }
+
+            fn get_rounding_mode_attr_name(&self, _: &Body<'a>, _: OpId) -> String {
+                String::from("roundingmode")
+            }
+        }
+    )+};
+}
+
+/// Whether the flags attribute `a` (`#arith.overflow<..>`, `#arith.fastmath<..>`) has `flag`
+fn flag_set(a: &Option<Attribute<'_>>, flag: &str) -> bool {
+    matches!(a, Some(Attribute::Extended { ext, .. }) if ext.body.as_deref().is_some_and(|b| b.split(|c: char| !c.is_alphanumeric()).any(|w| w == flag)))
+}
+
+fast_math!(AddF, SubF, MulF, DivF, RemF, MaximumF, MinimumF, MaxNumF, MinNumF, NegF, FlushDenormals, CmpF, ExtF, TruncF, ConvertF, ScalingExtF, ScalingTruncF);
+overflow_flags!(AddI, SubI, MulI, ShLI, TruncI);
+non_neg!(ExtUI, UIToFP, IndexCastUI);
+rounding_mode!(AddF, SubF, MulF, DivF, TruncF, ConvertF, ScalingTruncF);
+
+/// Registers the arith flag interfaces
+fn implement_flags(i: &mut Implementations) {
+    use mlirformat::arith::{AddF, AddI, CmpF, ConvertF, DivF, ExtF, ExtUI, FlushDenormals, IndexCastUI, MaxNumF, MaximumF, MinNumF, MinimumF, MulF, MulI, NegF, RemF, ScalingExtF, ScalingTruncF, ShLI, SubF, SubI, TruncF, TruncI, UIToFP};
+    mlirformat::implement!(i, BodyCx, AddF: ArithFastMathInterface, ArithRoundingModeInterface);
+    mlirformat::implement!(i, BodyCx, SubF: ArithFastMathInterface, ArithRoundingModeInterface);
+    mlirformat::implement!(i, BodyCx, MulF: ArithFastMathInterface, ArithRoundingModeInterface);
+    mlirformat::implement!(i, BodyCx, DivF: ArithFastMathInterface, ArithRoundingModeInterface);
+    mlirformat::implement!(i, BodyCx, TruncF: ArithFastMathInterface, ArithRoundingModeInterface);
+    mlirformat::implement!(i, BodyCx, ConvertF: ArithFastMathInterface, ArithRoundingModeInterface);
+    mlirformat::implement!(i, BodyCx, ScalingTruncF: ArithFastMathInterface, ArithRoundingModeInterface);
+    mlirformat::implement!(i, BodyCx, RemF: ArithFastMathInterface);
+    mlirformat::implement!(i, BodyCx, MaximumF: ArithFastMathInterface);
+    mlirformat::implement!(i, BodyCx, MinimumF: ArithFastMathInterface);
+    mlirformat::implement!(i, BodyCx, MaxNumF: ArithFastMathInterface);
+    mlirformat::implement!(i, BodyCx, MinNumF: ArithFastMathInterface);
+    mlirformat::implement!(i, BodyCx, NegF: ArithFastMathInterface);
+    mlirformat::implement!(i, BodyCx, FlushDenormals: ArithFastMathInterface);
+    mlirformat::implement!(i, BodyCx, CmpF: ArithFastMathInterface);
+    mlirformat::implement!(i, BodyCx, ExtF: ArithFastMathInterface);
+    mlirformat::implement!(i, BodyCx, ScalingExtF: ArithFastMathInterface);
+    mlirformat::implement!(i, BodyCx, AddI: ArithIntegerOverflowFlagsInterface);
+    mlirformat::implement!(i, BodyCx, SubI: ArithIntegerOverflowFlagsInterface);
+    mlirformat::implement!(i, BodyCx, MulI: ArithIntegerOverflowFlagsInterface);
+    mlirformat::implement!(i, BodyCx, ShLI: ArithIntegerOverflowFlagsInterface);
+    mlirformat::implement!(i, BodyCx, TruncI: ArithIntegerOverflowFlagsInterface);
+    mlirformat::implement!(i, BodyCx, ExtUI: ArithNonNegFlagInterface);
+    mlirformat::implement!(i, BodyCx, UIToFP: ArithNonNegFlagInterface);
+    mlirformat::implement!(i, BodyCx, IndexCastUI: ArithNonNegFlagInterface);
+}
+
+impl<'a> Body<'a> {
+    /// The fastmath flags of `op`, through `ArithFastMathInterface`, if it has any set
+    pub fn arith_fastmath(&self, op: OpId) -> Option<Attribute<'a>> {
+        let f = self.iface::<dyn ArithFastMathInterface<'static, BodyCx>>(op)?.get_fast_math_flags_attr(self, op);
+        (f != Attribute::Unit).then_some(f)
+    }
+
+    /// The overflow flags of `op`, through `ArithIntegerOverflowFlagsInterface`, if it has any set
+    pub fn arith_overflow(&self, op: OpId) -> Option<Attribute<'a>> {
+        let f = self.iface::<dyn ArithIntegerOverflowFlagsInterface<'static, BodyCx>>(op)?.get_overflow_attr(self, op);
+        (f != Attribute::Unit).then_some(f)
+    }
+
+    /// The rounding mode of `op`, through `ArithRoundingModeInterface`, if it has one
+    pub fn arith_rounding(&self, op: OpId) -> Option<arith::RoundingMode> {
+        let a = self.iface::<dyn ArithRoundingModeInterface<'static, BodyCx>>(op)?.get_rounding_mode_attr(self, op)?;
+        let i = i64::try_from(Const::try_from(&a).ok()?.as_int()?.signed()).ok()?;
+        arith::RoundingMode::try_from(i).ok()
+    }
+
+    /// Whether the fastmath flags of `op` contain `flag` (`fast` implies all)
+    pub fn arith_fastmath_has(&self, op: OpId, flag: &str) -> bool {
+        let f = self.arith_fastmath(op);
+        flag_set(&f, flag) || flag_set(&f, "fast")
+    }
+
+    /// Whether the overflow flags of `op` contain `flag` (`nsw`, `nuw`)
+    pub fn arith_overflow_has(&self, op: OpId, flag: &str) -> bool {
+        match self.iface::<dyn ArithIntegerOverflowFlagsInterface<'static, BodyCx>>(op) {
+            Some(i) if flag == "nsw" => i.has_no_signed_wrap(self, op),
+            Some(i) if flag == "nuw" => i.has_no_unsigned_wrap(self, op),
+            _ => false,
         }
     }
 }

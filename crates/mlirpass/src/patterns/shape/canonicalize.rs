@@ -40,7 +40,7 @@ impl Shp {
 
 impl<'a> Body<'a> {
     fn shape_vec(&self, v: ValueId) -> Option<Vec<i64>> {
-        if let Some(s) = self.def_named(v, "shape.shape_of") {
+        if let Some(s) = self.def_of::<shape::ShapeOfOp>(v) {
             return (self[self[s].operands()[0]].ty).dims();
         }
         Shp::ints(&self.constant_of(v)?)
@@ -85,12 +85,12 @@ impl<'a> Rewriter<'_, 'a> {
         let b = &*self.body;
         let empty = |v: &ValueId| {
             b[*v].ty.dims().is_some_and(|d| d.first() == Some(&0)) && matches!(b[*v].ty, Type::Shaped(_))
-                || b.def_named(*v, "shape.const_shape").and_then(|c| b[c].get("shape")).as_ref().and_then(Shp::ints).is_some_and(|s| s.is_empty())
+                || b.def_of::<shape::ConstShapeOp>(*v).and_then(|c| b[c].get("shape")).as_ref().and_then(Shp::ints).is_some_and(|s| s.is_empty())
         };
         let kept: Vec<ValueId> = b[op].operands().iter().copied().filter(|v| !empty(v)).collect();
         let types = b.types(&b[op].results);
         if kept.is_empty() {
-            self.replace_with(op, OpData::build("shape.const_shape").with("shape", Shp::index_tensor(&[])), &types[..1]);
+            self.replace_gen_attrs::<shape::ConstShapeOp>(op, &[], &types[..1], alloc::vec![mlirformat::NamedAttr::of("shape", Shp::index_tensor(&[]))]);
             return true;
         }
         if kept.len() == b[op].operands().len() {
@@ -109,7 +109,7 @@ impl<'a> Rewriter<'_, 'a> {
         let ops: Vec<ValueId> = b[op]
             .operands()
             .iter()
-            .map(|v| match b.def_named(*v, "tensor.cast") {
+            .map(|v| match b.def_of::<tensor::CastOp>(*v) {
                 Some(c) if b[*v].ty.dims().is_some_and(|d| d.first() == Some(&Dim::DYNAMIC)) => {
                     changed = true;
                     b[c].operands()[0]
@@ -146,8 +146,8 @@ pub struct ShapeCanon;
 
 #[crate::patterns]
 impl ShapeCanon {
-    #[rewrite("shape.assuming")]
-    fn assuming_op_remove_unused_results(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(shape::AssumingOp)]
+    fn assuming_op_remove_unused_results<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::AssumingOp<'a>) -> bool {
         let b = &*rw.body;
         let region = b[op].regions()[0];
         let body = b[region].blocks[0];
@@ -178,22 +178,22 @@ impl ShapeCanon {
         true
     }
 
-    #[rewrite("shape.assuming")]
-    fn assuming_with_true(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(shape::AssumingOp)]
+    fn assuming_with_true<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::AssumingOp<'a>) -> bool {
         let b = &*rw.body;
-        if b.def_named(b[op].operands()[0], "shape.const_witness").is_none() {
+        if b.def_of::<shape::ConstWitnessOp>(b[op].operands()[0]).is_none() {
             return false;
         }
         rw.inline_assuming(op);
         true
     }
 
-    #[rewrite("shape.assuming_all")]
-    fn merge_assuming_all_ops(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(shape::AssumingAllOp)]
+    fn merge_assuming_all_ops<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::AssumingAllOp<'a>) -> bool {
         let b = &*rw.body;
         let mut ops = Vec::new();
         for v in &b[op].operands() {
-            match b.def_named(*v, "shape.assuming_all") {
+            match b.def_of::<shape::AssumingAllOp>(*v) {
                 Some(a) => ops.extend(b[a].operands().iter().copied()),
                 None => ops.push(*v),
             }
@@ -206,20 +206,20 @@ impl ShapeCanon {
         true
     }
 
-    #[rewrite("shape.assuming_all")]
-    fn assuming_all_one_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(shape::AssumingAllOp)]
+    fn assuming_all_one_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::AssumingAllOp<'a>) -> bool {
         let b = &*rw.body;
         let [v] = b[op].operands()[..] else { return false };
         rw.replace_op(op, &[v]);
         true
     }
 
-    #[rewrite("shape.assuming_all")]
-    fn assuming_all_of_cstr_broadcastable(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(shape::AssumingAllOp)]
+    fn assuming_all_of_cstr_broadcastable<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::AssumingAllOp<'a>) -> bool {
         let b = &*rw.body;
         let mut cstrs: Vec<OpId> = Vec::new();
         for v in &b[op].operands() {
-            let Some(c) = b.def_named(*v, "shape.cstr_broadcastable") else { return false };
+            let Some(c) = b.def_of::<shape::CstrBroadcastableOp>(*v) else { return false };
             if !cstrs.contains(&c) {
                 cstrs.push(c);
             }
@@ -252,12 +252,12 @@ impl ShapeCanon {
         true
     }
 
-    #[rewrite("shape.assuming_all")]
-    fn assuming_all_to_cstr_eq_canonicalization(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(shape::AssumingAllOp)]
+    fn assuming_all_to_cstr_eq_canonicalization<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::AssumingAllOp<'a>) -> bool {
         let b = &*rw.body;
         let mut shapes: Vec<ValueId> = Vec::new();
         for w in &b[op].operands() {
-            let Some(e) = b.def_named(*w, "shape.cstr_eq") else { return false };
+            let Some(e) = b.def_of::<shape::CstrEqOp>(*w) else { return false };
             let these = &b[e].operands();
             let disjoint = !these.iter().any(|s| shapes.contains(s));
             if !shapes.is_empty() && !these.is_empty() && disjoint {
@@ -270,13 +270,13 @@ impl ShapeCanon {
         true
     }
 
-    #[rewrite("shape.assuming_all")]
-    fn remove_duplicate_assuming_all(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(shape::AssumingAllOp)]
+    fn remove_duplicate_assuming_all<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::AssumingAllOp<'a>) -> bool {
         rw.remove_duplicate_operands(op)
     }
 
-    #[rewrite("shape.broadcast")]
-    fn broadcast_concretize_result_type(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(shape::BroadcastOp)]
+    fn broadcast_concretize_result_type<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::BroadcastOp<'a>) -> bool {
         let b = &*rw.body;
         let rt = b[b[op].results[0]].ty.clone();
         if rt.dims().and_then(|d| d.first().copied()) != Some(Dim::DYNAMIC) || !matches!(rt, Type::Shaped(_)) {
@@ -294,17 +294,17 @@ impl ShapeCanon {
         let ops = b[op].operands();
         rw.set_before(op);
         let n = rw.one(OpData::build("shape.broadcast").operands(&ops), Type::tensor(&[max], Type::Index));
-        rw.replace_gen::<tensor::CastOp>(op, &[n], &[rt]);
+        rw.replace_by(op, tensor::CastOp::new(n, rw.body[n].ty.clone(), rt));
         true
     }
 
-    #[rewrite("shape.broadcast")]
-    fn broadcast_fold_constant_operands(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(shape::BroadcastOp)]
+    fn broadcast_fold_constant_operands<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::BroadcastOp<'a>) -> bool {
         let b = &*rw.body;
         let mut folded: Vec<i64> = Vec::new();
         let mut kept = Vec::new();
         for v in &b[op].operands() {
-            if let Some(s) = b.def_named(*v, "shape.const_shape").and_then(|c| b[c].get("shape")).as_ref().and_then(Shp::ints)
+            if let Some(s) = b.def_of::<shape::ConstShapeOp>(*v).and_then(|c| b[c].get("shape")).as_ref().and_then(Shp::ints)
                 && let Some(n) = crate::patterns::Broadcast::shape(&folded, &s)
             {
                 folded = n;
@@ -323,8 +323,8 @@ impl ShapeCanon {
         true
     }
 
-    #[rewrite("shape.broadcast")]
-    fn broadcast_forward_single_operand(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(shape::BroadcastOp)]
+    fn broadcast_forward_single_operand<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::BroadcastOp<'a>) -> bool {
         let b = &*rw.body;
         let [mut v] = b[op].operands()[..] else { return false };
         let rt = b[b[op].results[0]].ty.clone();
@@ -337,90 +337,90 @@ impl ShapeCanon {
         true
     }
 
-    #[rewrite("shape.broadcast")]
-    fn skip_lossy_casts_broadcast(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(shape::BroadcastOp)]
+    fn skip_lossy_casts_broadcast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::BroadcastOp<'a>) -> bool {
         rw.skip_lossy_casts(op)
     }
 
-    #[rewrite("shape.broadcast")]
-    fn remove_duplicate_broadcast(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(shape::BroadcastOp)]
+    fn remove_duplicate_broadcast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::BroadcastOp<'a>) -> bool {
         rw.remove_duplicate_operands(op)
     }
 
-    #[rewrite("shape.broadcast")]
-    fn remove_empty_shape_broadcast(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(shape::BroadcastOp)]
+    fn remove_empty_shape_broadcast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::BroadcastOp<'a>) -> bool {
         rw.remove_empty_shape_operands(op)
     }
 
-    #[rewrite("tensor.cast", benefit = 2)]
-    fn tensor_cast_const_shape(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::CastOp, benefit = 2)]
+    fn tensor_cast_const_shape<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::CastOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(c) = b.def_named(b[op].operands()[0], "shape.const_shape") else { return false };
+        let Some(c) = b.def_of::<shape::ConstShapeOp>(b[op].operands()[0]) else { return false };
         let rt = &b[b[op].results[0]].ty;
         if !rt.dims().is_some_and(|d| !d.contains(&Dim::DYNAMIC)) {
             return false;
         }
         let Some(shape) = b[c].get("shape") else { return false };
         let n = Shp::ints(&shape).map_or(0, |v| v.len() as i64);
-        rw.replace_with(op, OpData::build("shape.const_shape").with("shape", shape), &[Type::tensor(&[n], Type::Index)]);
+        rw.replace_by(op, shape::ConstShapeOp::new(shape, Type::tensor(&[n], Type::Index)));
         true
     }
 
-    #[rewrite("shape.cstr_broadcastable")]
-    fn skip_lossy_casts_cstr_broadcastable(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(shape::CstrBroadcastableOp)]
+    fn skip_lossy_casts_cstr_broadcastable<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::CstrBroadcastableOp<'a>) -> bool {
         rw.skip_lossy_casts(op)
     }
 
-    #[rewrite("shape.cstr_broadcastable")]
-    fn cstr_broadcastable_eq_ops(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(shape::CstrBroadcastableOp)]
+    fn cstr_broadcastable_eq_ops<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::CstrBroadcastableOp<'a>) -> bool {
         let b = &*rw.body;
         if !b[op].operands().windows(2).all(|w| w[0] == w[1]) {
             return false;
         }
         let ty = b[b[op].results[0]].ty.clone();
-        rw.replace_with(op, OpData::build("shape.const_witness").with("passing", Attribute::Bool(true)), &[ty]);
+        rw.replace_by(op, shape::ConstWitnessOp::new(Attribute::Bool(true), ty));
         true
     }
 
-    #[rewrite("shape.cstr_broadcastable")]
-    fn remove_duplicate_cstr_broadcastable(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(shape::CstrBroadcastableOp)]
+    fn remove_duplicate_cstr_broadcastable<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::CstrBroadcastableOp<'a>) -> bool {
         rw.remove_duplicate_operands(op)
     }
 
-    #[rewrite("shape.cstr_broadcastable")]
-    fn remove_empty_shape_cstr_broadcastable(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(shape::CstrBroadcastableOp)]
+    fn remove_empty_shape_cstr_broadcastable<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::CstrBroadcastableOp<'a>) -> bool {
         rw.remove_empty_shape_operands(op)
     }
 
-    #[rewrite("shape.cstr_eq")]
-    fn cstr_eq_eq_ops(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(shape::CstrEqOp)]
+    fn cstr_eq_eq_ops<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::CstrEqOp<'a>) -> bool {
         let b = &*rw.body;
         if !b[op].operands().windows(2).all(|w| w[0] == w[1]) {
             return false;
         }
         let ty = b[b[op].results[0]].ty.clone();
-        rw.replace_with(op, OpData::build("shape.const_witness").with("passing", Attribute::Bool(true)), &[ty]);
+        rw.replace_by(op, shape::ConstWitnessOp::new(Attribute::Bool(true), ty));
         true
     }
 
-    #[rewrite("shape.index_to_size", benefit = 2)]
-    fn size_to_index_to_size(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(shape::IndexToSizeOp, benefit = 2)]
+    fn size_to_index_to_size<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::IndexToSizeOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(inner) = b.def_named(b[op].operands()[0], "shape.size_to_index") else { return false };
+        let Some(inner) = b.def_of::<shape::SizeToIndexOp>(b[op].operands()[0]) else { return false };
         let v = b[inner].operands()[0];
         rw.replace_op(op, &[v]);
         true
     }
 
-    #[rewrite("shape.is_broadcastable")]
-    fn remove_duplicate_is_broadcastable(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(shape::IsBroadcastableOp)]
+    fn remove_duplicate_is_broadcastable<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::IsBroadcastableOp<'a>) -> bool {
         rw.remove_duplicate_operands(op)
     }
 
-    #[rewrite("shape.rank")]
-    fn rank_shape_of(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(shape::RankOp)]
+    fn rank_shape_of<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::RankOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(s) = b.def_named(b[op].operands()[0], "shape.shape_of") else { return false };
+        let Some(s) = b.def_of::<shape::ShapeOfOp>(b[op].operands()[0]) else { return false };
         let arg = &b[b[s].operands()[0]].ty;
         let (Type::Shaped(st), Some(d)) = (arg, arg.dims()) else { return false };
         if st.kind != ShapedKind::Tensor {
@@ -437,25 +437,25 @@ impl ShapeCanon {
         true
     }
 
-    #[rewrite("tensor.cast")]
-    fn shape_of_cast_extent_tensor(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::CastOp)]
+    fn shape_of_cast_extent_tensor<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::CastOp<'a>) -> bool {
         let b = &*rw.body;
         let ty = b[b[op].results[0]].ty.clone();
         let Some(d) = ty.dims().filter(|d| d.len() == 1) else { return false };
-        let Some(s) = b.def_named(b[op].operands()[0], "shape.shape_of") else { return false };
+        let Some(s) = b.def_of::<shape::ShapeOfOp>(b[op].operands()[0]) else { return false };
         let arg = b[s].operands()[0];
         let (Type::Shaped(at), Some(ad)) = (&b[arg].ty, b[arg].ty.dims()) else { return false };
         if at.kind != ShapedKind::Tensor || (d[0] != Dim::DYNAMIC && d[0] != ad.len() as i64) {
             return false;
         }
-        rw.replace_gen::<shape::ShapeOfOp>(op, &[arg], &[ty]);
+        rw.replace_by(op, shape::ShapeOfOp::new(arg, rw.body[arg].ty.clone(), ty));
         true
     }
 
-    #[rewrite("shape.shape_of")]
-    fn shape_of_from_reshape(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(shape::ShapeOfOp)]
+    fn shape_of_from_reshape<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::ShapeOfOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(r) = b.def_named(b[op].operands()[0], "tensor.reshape") else { return false };
+        let Some(r) = b.def_of::<tensor::ReshapeOp>(b[op].operands()[0]) else { return false };
         let ty = b[b[op].results[0]].ty.clone();
         if !matches!(&ty, Type::Shaped(s) if s.kind == ShapedKind::Tensor) {
             return false;
@@ -474,21 +474,21 @@ impl ShapeCanon {
         true
     }
 
-    #[rewrite("tensor.extract", benefit = 2)]
-    fn extract_from_shape_of_extent_tensor(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::ExtractOp, benefit = 2)]
+    fn extract_from_shape_of_extent_tensor<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ExtractOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(s) = b.def_named(b[op].operands()[0], "shape.shape_of") else { return false };
+        let Some(s) = b.def_of::<shape::ShapeOfOp>(b[op].operands()[0]) else { return false };
         let Some(&i) = b[op].operands().get(1) else { return false };
         let arg = b[s].operands()[0];
         if !matches!(&b[arg].ty, Type::Shaped(sh) if sh.kind == mlirformat::ShapedKind::Tensor) {
             return false;
         }
-        rw.replace_gen::<tensor::DimOp>(op, &[arg, i], &[Type::Index]);
+        rw.replace_by(op, tensor::DimOp::new(arg, i, rw.body[arg].ty.clone(), Type::Index, Type::Index));
         true
     }
 
-    #[rewrite("shape.shape_of")]
-    fn shape_of_op_to_const_shape(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(shape::ShapeOfOp)]
+    fn shape_of_op_to_const_shape<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::ShapeOfOp<'a>) -> bool {
         let b = &*rw.body;
         let arg = &b[b[op].operands()[0]].ty;
         let Some(d) = arg.dims().filter(|d| !d.contains(&Dim::DYNAMIC)) else { return false };
@@ -503,10 +503,10 @@ impl ShapeCanon {
         true
     }
 
-    #[rewrite("shape.size_to_index", benefit = 2)]
-    fn index_to_size_to_index(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(shape::SizeToIndexOp, benefit = 2)]
+    fn index_to_size_to_index<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: shape::SizeToIndexOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(inner) = b.def_named(b[op].operands()[0], "shape.index_to_size") else { return false };
+        let Some(inner) = b.def_of::<shape::IndexToSizeOp>(b[op].operands()[0]) else { return false };
         let v = b[inner].operands()[0];
         rw.replace_op(op, &[v]);
         true
@@ -514,18 +514,18 @@ impl ShapeCanon {
 }
 
 impl ShapeCanon {
-    pub fn materialize<'a>(value: &Attribute<'a>, ty: &Type<'a>) -> Option<OpData<'a>> {
+    pub fn materialize<'a>(value: &Attribute<'a>, ty: &Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
         if value.is_poison() {
-            return Some(OpData::build("ub.poison").with("value", value.clone()));
+            return Some(alloc::boxed::Box::new(mlirformat::ub::PoisonOp::new(Some(value.clone()), ty.clone())));
         }
         if Shp::is(ty, "shape") || Shp::extent_tensor(ty) {
-            return Some(OpData::build("shape.const_shape").with("shape", value.clone()));
+            return Some(alloc::boxed::Box::new(mlirformat::shape::ConstShapeOp::new(value.clone(), ty.clone())));
         }
         if Shp::is(ty, "size") {
-            return Some(OpData::build("shape.const_size").with("value", value.clone()));
+            return Some(alloc::boxed::Box::new(mlirformat::shape::ConstSizeOp::new(value.clone(), ty.clone())));
         }
         if Shp::is(ty, "witness") {
-            return Some(OpData::build("shape.const_witness").with("passing", value.clone()));
+            return Some(alloc::boxed::Box::new(mlirformat::shape::ConstWitnessOp::new(value.clone(), ty.clone())));
         }
         crate::ArithCanon::materialize(value, ty)
     }
@@ -539,10 +539,10 @@ impl ShapeCanon {
         match &*b[op].name() {
             "shape.any" => c.last().cloned().flatten().map_or(Fold::Failed, attr),
             "shape.add" | "shape.mul" | "shape.div" => {
-                if b[op].name() == "shape.add" && b.constant_of(ops[1]).and_then(|a| Shp::int(&a)) == Some(0) {
+                if b[op].is::<shape::AddOp>() && b.constant_of(ops[1]).and_then(|a| Shp::int(&a)) == Some(0) {
                     return Folded::Value(ops[0]).into();
                 }
-                if b[op].name() == "shape.add"
+                if b[op].is::<shape::AddOp>()
                     && let Some(p) = c.iter().flatten().find(|a| a.is_poison())
                 {
                     return attr(p.clone());

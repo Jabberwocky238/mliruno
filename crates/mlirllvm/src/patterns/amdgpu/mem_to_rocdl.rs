@@ -44,7 +44,7 @@ impl AmdgpuMemToRocdl {
     }
 
     fn element_ptr(cr: &mut Cr<'_, '_, '_>, op: OpId, seg: &AmdgpuOperands<'_>, k: usize, g: usize, flags: i64, o: AmdgpuRocdlOptions) -> Option<ValueId> {
-        let mem = cr.rw.body[op].operands.get(k).copied()?;
+        let mem = cr.rw.body[op].operands().get(k).copied()?;
         let s = Self::memref(cr, mem)?;
         let desc = seg.one(g)?;
         let indices: Vec<ValueId> = seg.group(g + 1).collect();
@@ -58,7 +58,7 @@ impl AmdgpuMemToRocdl {
             return false;
         }
         let body = &cr.rw.body;
-        let (src, res_ty) = (body[op].operands[0], body[body[op].results[0]].ty.clone());
+        let (src, res_ty) = (body[op].operands()[0], body[body[op].results[0]].ty.clone());
         let Some(s) = Self::memref(cr, src) else { return false };
         if s.elem.bit_width().is_none_or(|w| w < 8) {
             return false;

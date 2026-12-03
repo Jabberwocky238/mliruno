@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 use mlirformat::{Attribute, Type};
 use crate::{OpData, OpId};
 use mlirformat::func;
+use mlirformat::{gpu, gpu_hand};
 
 #[crate::pass("convert-gpu-to-spirv", on = "builtin.module")]
 pub struct ConvertGpuToSpirv {
@@ -24,7 +25,7 @@ impl ConvertGpuToSpirv {
 
 impl crate::Run for ConvertGpuToSpirv {
     fn run<'a>(&self, body: &mut crate::Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), mlirformat::Error> {
-        let modules: Vec<OpId> = body.ops_in(op).into_iter().filter(|o| body[*o].name() == "gpu.module").collect();
+        let modules: Vec<OpId> = body.ops_in(op).into_iter().filter(|o| body[*o].is::<gpu::GPUModuleOp>()).collect();
         let mut clones = Vec::new();
         for gm in &modules {
             let kernel = Self::target_env(body, *gm).allows_cap("Kernel");
@@ -65,7 +66,7 @@ impl crate::Run for ConvertGpuToSpirv {
             if !Self::target_env(body, gm).allows_cap("Kernel") {
                 continue;
             }
-            let funcs: Vec<OpId> = body.ops_in(gm).into_iter().filter(|o| body[*o].name() == "gpu.func").collect();
+            let funcs: Vec<OpId> = body.ops_in(gm).into_iter().filter(|o| body[*o].is::<gpu_hand::Func>()).collect();
             for f in funcs {
                 let mut data = OpData::build("func.func");
                 for a in ["sym_name", "function_type"] {
@@ -77,7 +78,7 @@ impl crate::Run for ConvertGpuToSpirv {
                 let r = body.add_region(new);
                 let args: Vec<_> = fty.inputs.iter().map(|t| (t.clone(), body[f].loc())).collect();
                 let blk = body.add_block(r, &args);
-                let ret = body.gen_op::<func::Return>(&[], &[]);
+                let ret = body.emit(func::Return::new(alloc::vec![], alloc::vec![]));
                 body.insert(ret, blk, None);
                 body.insert_before(new, f);
                 body.erase(f);

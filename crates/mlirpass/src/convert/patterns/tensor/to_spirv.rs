@@ -1,4 +1,5 @@
 use alloc::vec::Vec;
+use mlirformat::tensor;
 
 use mlirformat::spirv_types::SpirvType;
 use mlirformat::Type;
@@ -15,8 +16,8 @@ pub struct TensorToSpirv;
 
 #[patterns(converter, options = i64)]
 impl TensorToSpirv {
-    #[convert("tensor.extract")]
-    fn extract(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], threshold: i64) -> bool {
+    #[convert(tensor::ExtractOp)]
+    fn extract<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], threshold: i64, _: tensor::ExtractOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let t = cr.rw.body[op].operands()[0];
         let Type::Shaped(s) = cr.rw.body[t].ty.clone() else { return false };
@@ -32,17 +33,17 @@ impl TensorToSpirv {
             strides[i] = strides[i + 1] * dims[i + 1];
         }
         let tensor = ops[0];
-        if cr.rw.body.def_op(tensor).is_none_or(|d| cr.rw.body[d].name() != "spirv.Constant") {
+        if cr.rw.body.def_op(tensor).is_none_or(|d| !cr.rw.body[d].is::<spirv::ConstantOp>()) {
             return false;
         }
         let arr = cr.rw.body[tensor].ty.clone();
         let Ok(SpirvType::Array { elem, .. }) = SpirvType::try_from(&arr) else { return false };
-        let var = cr.build(OpData::build("spirv.Variable").with("storage_class", Cr::spirv_enum("storage_class", "Function")), SpirvType::ptr(arr, "Function"));
-        cr.rw.gen_op::<spirv::StoreOp>(&[var, tensor], &[]);
+        let var = cr.emit(spirv::VariableOp::new(alloc::vec![], Cr::spirv_enum("storage_class", "Function"), alloc::vec![], SpirvType::ptr(arr, "Function")));
+        cr.rw.emit(spirv::StoreOp::new(var, tensor, None, None, cr.rw.body[var].ty.clone(), cr.rw.body[tensor].ty.clone()));
         let Some(ity) = cr.converted(&Type::Index) else { return false };
         let index = MemrefToSpirv::linearize(cr, &ops[1..], &strides, 0, &ity);
-        let ac = cr.gen1::<spirv::AccessChainOp>(&[var, index], SpirvType::ptr((*elem).clone(), "Function"));
-        cr.replace_gen::<spirv::LoadOp>(op, &[ac], &[(*elem).clone()]);
+        let ac = cr.emit(spirv::AccessChainOp::new(var, alloc::vec![index], cr.ty(var), alloc::vec![cr.ty(index)], SpirvType::ptr((*elem).clone(), "Function")));
+        cr.replace_by(op, spirv::LoadOp::new(ac, None, None, cr.ty(ac), (*elem).clone()));
         true
     }
 }

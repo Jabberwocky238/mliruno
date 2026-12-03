@@ -7,6 +7,8 @@ use mlirformat::{AffineExpr, AffineMap, Attribute, EffectKind, Type};
 use crate::AffineExpand;
 use crate::{Body, ConversionPattern, ConversionPatterns, ConversionRewriter, Mapping, OpData, OpId, ValueId};
 use mlirformat::{gpu, scf};
+use mlirformat::memref;
+use mlirformat::{affine_ops, arith};
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -56,7 +58,7 @@ impl Body<'_> {
         self[op].set("mapping", Attribute::Array(attrs));
         let body = self[self[op].regions()[0]].blocks[0];
         for o in self.block_ops(body) {
-            if self[o].name() == "scf.parallel" {
+            if self[o].is::<scf::ParallelOp>() {
                 self.map_parallel(o, (level + 1).min(2), innermost);
             }
         }
@@ -75,7 +77,7 @@ impl Body<'_> {
 
     fn may_alias(&self, a: ValueId, b: ValueId) -> bool {
         let base = |mut v: ValueId| {
-            while let Some(d) = self.def_op(v).filter(|d| matches!(&*self[*d].name(), "memref.subview" | "memref.cast" | "memref.view" | "memref.reinterpret_cast" | "memref.collapse_shape" | "memref.expand_shape")) {
+            while let Some(d) = self.def_op(v).filter(|d| (self[*d].is::<memref::SubViewOp>() || self[*d].is::<memref::CastOp>() || self[*d].is::<memref::ViewOp>() || self[*d].is::<memref::ReinterpretCastOp>() || self[*d].is::<memref::CollapseShapeOp>() || self[*d].is::<memref::ExpandShapeOp>())) {
                 v = self[d].operands()[0];
             }
             v
@@ -84,7 +86,7 @@ impl Body<'_> {
         if a == b {
             return true;
         }
-        let alloc = |v: ValueId| self.def_op(v).is_some_and(|d| matches!(&*self[d].name(), "memref.alloc" | "memref.alloca"));
+        let alloc = |v: ValueId| self.def_op(v).is_some_and(|d| (self[d].is::<memref::AllocOp>() || self[d].is::<memref::AllocaOp>()));
         let arg = |v: ValueId| self.def_op(v).is_none();
         !((alloc(a) && alloc(b)) || (alloc(a) && arg(b)) || (arg(a) && alloc(b)))
     }
@@ -182,7 +184,7 @@ impl ParallelToLaunch {
                 let lower_and_step = AffineMap { dims: 1, syms: 2, results: vec![AffineExpr::Dim(0).mul(AffineExpr::Sym(0)).add(AffineExpr::Sym(1))] };
                 let (Some(st), Some(lo)) = (Self::independent(cr, launch, map.get(step)), Self::independent(cr, launch, map.get(lb))) else { return false };
                 let m = dm.map.compose(&lower_and_step);
-                new_index = cr.build(OpData::build("affine.apply").operands(&[operand, st, lo]).with("map", Attribute::from(&m)), Type::Index);
+                new_index = cr.emit(affine_ops::Apply::new(alloc::vec![operand, st, lo], Attribute::from(&m), cr.ty(operand), Type::Index));
                 let b = &cr.rw.body;
                 if !Self::launch_independent(b, launch, lb) && b.int_value(lb).is_none() {
                     return false;
@@ -210,7 +212,7 @@ impl ParallelToLaunch {
                     cr.rw.ip = saved;
                     return false;
                 };
-                let bound = cr.build(OpData::build("affine.apply").operands(&[u, l, s]).with("map", Attribute::from(&bm)), Type::Index);
+                let bound = cr.emit(affine_ops::Apply::new(alloc::vec![u, l, s], Attribute::from(&bm), cr.ty(u), Type::Index));
                 if bounds.iter().any(|(p, _)| *p == dm.processor) {
                     cr.rw.ip = saved;
                     return false;
@@ -218,14 +220,14 @@ impl ParallelToLaunch {
                 bounds.push((dm.processor, bound));
                 cr.rw.ip = saved;
                 if !precise {
-                    let cmp = cr.build(OpData::build("arith.cmpi").operands(&[new_index, map.get(ub)]).with("predicate", Attribute::i64(2)), Type::I1);
+                    let cmp = { let v1 = map.get(ub); cr.emit(arith::CmpI::new(arith::CmpIPredicate::try_from((2) as i64).expect("case"), new_index, v1, cr.ty(new_index), Type::I1)) };
                     let mut data = OpData::build("scf.if").operands(&[cmp]);
                     data.loc = loc.clone();
                     let if_op = cr.rw.create_with(data, &[], |b, o| {
                         let then = b.add_region(o);
                         b.add_region(o);
                         let blk = b.add_block(then, &[]);
-                        let y = b.gen_op::<scf::YieldOp>(&[], &[]);
+                        let y = b.emit(scf::YieldOp::new(alloc::vec![], alloc::vec![]));
                         b.insert(y, blk, None);
                     });
                     let then = cr.rw.body[cr.rw.body[if_op].regions()[0]].blocks[0];
@@ -238,7 +240,7 @@ impl ParallelToLaunch {
                 let for_op = cr.rw.create_with(data, &[], |b, o| {
                     let r = b.add_region(o);
                     let blk = b.add_block(r, &[(Type::Index, loc.clone())]);
-                    let y = b.gen_op::<scf::YieldOp>(&[], &[]);
+                    let y = b.emit(scf::YieldOp::new(alloc::vec![], alloc::vec![]));
                     b.insert(y, blk, None);
                 });
                 let blk = cr.rw.body[cr.rw.body[for_op].regions()[0]].blocks[0];
@@ -256,7 +258,7 @@ impl ParallelToLaunch {
         }
         let ops = cr.rw.body.block_ops(entry);
         let (term, rest) = ops.split_last().expect("a terminator");
-        if cr.rw.body[*term].name() == "scf.reduce" && cr.rw.body[*term].operands().len() == 1 {
+        if cr.rw.body[*term].is::<scf::ReduceOp>() && cr.rw.body[*term].operands().len() == 1 {
             work.push(Work::Op(*term));
         }
         work.extend(rest.iter().rev().map(|o| Work::Op(*o)));
@@ -311,7 +313,7 @@ impl ParallelToLaunch {
                     side_effects = false;
                     written.clear();
                 }
-                Work::Op(op) if cr.rw.body[op].name() == "scf.parallel" => {
+                Work::Op(op) if cr.rw.body[op].is::<scf::ParallelOp>() => {
                     if side_effects && !Self::independent_of(&cr.rw.body, op, &written) {
                         return false;
                     }
@@ -319,8 +321,8 @@ impl ParallelToLaunch {
                         return false;
                     }
                 }
-                Work::Op(op) if cr.rw.body[op].name() == "scf.reduce" => {
-                    let Some(parent) = cr.rw.body.parent_op(op).filter(|p| cr.rw.body[*p].name() == "scf.parallel") else { return false };
+                Work::Op(op) if cr.rw.body[op].is::<scf::ReduceOp>() => {
+                    let Some(parent) = cr.rw.body.parent_op(op).filter(|p| cr.rw.body[*p].is::<scf::ParallelOp>()) else { return false };
                     let operand = cr.rw.body[op].operands()[0];
                     let Some(&value) = map.values.get(&operand) else { return false };
                     if !matches!(cr.rw.body[operand].ty, Type::Integer { signedness: mlirformat::Signedness::Signless, .. } | Type::Float(_)) {
@@ -346,7 +348,7 @@ impl ParallelToLaunch {
                     let v = cr.rw.body[ret].operands()[0];
                     let saved = cr.rw.ip;
                     cr.rw.set_end(first);
-                    let y = cr.rw.gen_op::<gpu::YieldOp>(&[v], &[]);
+                    let y = cr.rw.emit(gpu::YieldOp::new(alloc::vec![v], alloc::vec![cr.rw.body[v].ty.clone()]));
                     let l = cr.rw.body[ret].loc();
                     cr.rw.body[y].set_loc(l);
                     cr.rw.erase_op(ret);

@@ -3,6 +3,7 @@ name = "mlirllvm"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository = "https://github.com/Jabberwocky238/mliruno"
 description = "The llvm side of mlirpass: the LLVM type converter, convert-to-llvm and every lowering into the llvm dialect (and nvvm / rocdl / xevm)"
 
 [dependencies]

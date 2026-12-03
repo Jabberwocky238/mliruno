@@ -2,9 +2,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::patterns;
-use mlirformat::{ApFloat, ApInt, Attribute, Const, FloatKind, Scalar, ShapedKind, Type};
+use mlirformat::arith::{CmpFPredicate, CmpIPredicate, RoundingMode};
+use mlirformat::{ApFloat, ApInt, Attribute, Const, FloatKind, NamedAttr, Op, Scalar, ShapedKind, Type};
 
-use crate::{ConversionRewriter, OpData, OpId, ValueId};
+use crate::{ConversionRewriter, OpId, ValueId};
 use mlirbytecode::OpSpec;
 use crate::prelude::*;
 use mlirformat::{arith, spirv};
@@ -75,37 +76,49 @@ impl ArithToSpirv {
         cr.rw.body[v].ty.clone()
     }
 
-    fn unsigned_emulated<'a>(cr: &Cr<'_, 'a, '_>, op: OpId, spirv: &str, dst: &Type<'a>) -> bool {
+    fn unsigned_emulated<'a, T: Op<'a>>(cr: &Cr<'_, 'a, '_>, op: OpId, dst: &Type<'a>) -> bool {
         let r = cr.rw.body[op].results[0];
         let src = cr.rw.body[r].ty.clone();
-        OpSpec::of(spirv).is_some_and(|s| s.unsigned) && *src.element_type() != Type::Index && src != *dst
+        OpSpec::of(T::spec().name).is_some_and(|s| s.unsigned) && *src.element_type() != Type::Index && src != *dst
     }
 
-    pub(crate) fn elementwise<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], spirv: &str, o: ArithSpirvOptions) -> bool {
+    /// `op` as the elementwise spirv op `T` of the same operands
+    pub(crate) fn elementwise<'a, T: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
+        Self::decorated::<T>(cr, op, operands, false)
+    }
+
+    /// [`ArithToSpirv::elementwise`], `op`'s overflow flags as spirv's wrap decorations when the
+    /// options keep them
+    fn wrapping<'a, T: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: ArithSpirvOptions) -> bool {
+        Self::decorated::<T>(cr, op, operands, o.no_wrap)
+    }
+
+    fn decorated<'a, T: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], no_wrap: bool) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
-        let Some(dst) = Self::result_ty(cr, op) else { return false };
-        if Self::unsigned_emulated(cr, op, spirv, &dst) {
+        if ops.first().is_some_and(|v| Self::is_bool(&cr.rw.body[*v].ty)) {
             return false;
         }
-        let mut data = OpData::build(spirv).operands(&ops);
-        if o.no_wrap
-            && let Some(Attribute::Extended { ext, .. }) = cr.rw.body[op].get("overflowFlags")
-        {
-            let flags = ext.body.as_deref().unwrap_or("");
-            if flags.contains("nsw") {
-                data.set("no_signed_wrap", Attribute::Unit);
+        let Some(dst) = Self::result_ty(cr, op) else { return false };
+        if Self::unsigned_emulated::<T>(cr, op, &dst) {
+            return false;
+        }
+        let mut decorations = Vec::new();
+        if no_wrap {
+            if cr.rw.body.arith_overflow_has(op, "nsw") {
+                decorations.push(NamedAttr::of("no_signed_wrap", Attribute::Unit));
             }
-            if flags.contains("nuw") {
-                data.set("no_unsigned_wrap", Attribute::Unit);
+            if cr.rw.body.arith_overflow_has(op, "nuw") {
+                decorations.push(NamedAttr::of("no_unsigned_wrap", Attribute::Unit));
             }
         }
-        let v = cr.build(data, dst);
+        let n = cr.rw.gen_with::<T>(&ops, &[], &[dst], decorations);
+        let v = cr.rw.body[n].results[0];
         cr.replace_values(op, &[v]);
         true
     }
 
     fn fastmath_nnan(cr: &Cr<'_, '_, '_>, op: OpId) -> bool {
-        matches!(cr.rw.body[op].get("fastmath"), Some(Attribute::Extended { ext, .. }) if ext.body.as_deref().is_some_and(|b| b.contains("nnan") || b.contains("fast")))
+        cr.rw.body.arith_fastmath_has(op, "nnan")
     }
 
     fn fit_int(v: ApInt, width: u32) -> Option<ApInt> {
@@ -122,64 +135,104 @@ impl ArithToSpirv {
 }
 
 #[patterns(converter, options = ArithSpirvOptions)]
+#[map(arith::AddI => spirv::IAddOp, via = Self::wrapping)]
+#[map(arith::SubI => spirv::ISubOp, via = Self::wrapping)]
+#[map(arith::MulI => spirv::IMulOp, via = Self::wrapping)]
+#[map(arith::ShLI => spirv::ShiftLeftLogicalOp, via = Self::wrapping)]
+#[map(arith::DivUI => spirv::UDivOp, via = Self::elementwise)]
+#[map(arith::DivSI => spirv::SDivOp, via = Self::elementwise)]
+#[map(arith::RemUI => spirv::UModOp, via = Self::elementwise)]
+#[map(arith::ShRUI => spirv::ShiftRightLogicalOp, via = Self::elementwise)]
+#[map(arith::ShRSI => spirv::ShiftRightArithmeticOp, via = Self::elementwise)]
+#[map(arith::NegF => spirv::FNegateOp, via = Self::elementwise)]
+#[map(arith::AddF => spirv::FAddOp, via = Self::elementwise)]
+#[map(arith::SubF => spirv::FSubOp, via = Self::elementwise)]
+#[map(arith::MulF => spirv::FMulOp, via = Self::elementwise)]
+#[map(arith::DivF => spirv::FDivOp, via = Self::elementwise)]
+#[map(arith::RemF => spirv::FRemOp, via = Self::elementwise)]
+#[map(arith::AddI => spirv::LogicalNotEqualOp, via = Self::bool_op, benefit = 2)]
+#[map(arith::SubI => spirv::LogicalNotEqualOp, via = Self::bool_op, benefit = 2)]
+#[map(arith::MulI => spirv::LogicalAndOp, via = Self::bool_op, benefit = 2)]
+#[map(arith::DivUI => spirv::LogicalAndOp, via = Self::bool_op, benefit = 2)]
+#[map(arith::DivSI => spirv::LogicalAndOp, via = Self::bool_op, benefit = 2)]
+#[map(arith::MaxSI => spirv::LogicalAndOp, via = Self::bool_op, benefit = 2)]
+#[map(arith::MaxUI => spirv::LogicalOrOp, via = Self::bool_op, benefit = 2)]
+#[map(arith::MinSI => spirv::LogicalOrOp, via = Self::bool_op, benefit = 2)]
+#[map(arith::MinUI => spirv::LogicalAndOp, via = Self::bool_op, benefit = 2)]
+#[map(arith::MaxSI => spirv::GLSMaxOp, via = Self::elementwise)]
+#[map(arith::MaxUI => spirv::GLUMaxOp, via = Self::elementwise)]
+#[map(arith::MinSI => spirv::GLSMinOp, via = Self::elementwise)]
+#[map(arith::MinUI => spirv::GLUMinOp, via = Self::elementwise)]
+#[map(arith::MaxSI => spirv::CLSMaxOp, via = Self::elementwise)]
+#[map(arith::MaxUI => spirv::CLUMaxOp, via = Self::elementwise)]
+#[map(arith::MinSI => spirv::CLSMinOp, via = Self::elementwise)]
+#[map(arith::MinUI => spirv::CLUMinOp, via = Self::elementwise)]
+#[map(arith::ShLI => spirv::LogicalAndOp, via = Self::bool_and_not, benefit = 2)]
+#[map(arith::ShRUI => spirv::LogicalAndOp, via = Self::bool_and_not, benefit = 2)]
+#[map(arith::RemUI => spirv::LogicalAndOp, via = Self::bool_and_not, benefit = 2)]
+#[map(arith::RemSI => spirv::LogicalAndOp, via = Self::bool_and_not, benefit = 2)]
+#[map(arith::RemSI => spirv::GLSAbsOp, via = Self::remsi)]
+#[map(arith::RemSI => spirv::CLSAbsOp, via = Self::remsi)]
+#[map(arith::AndI => spirv::LogicalAndOp, via = Self::bitwise(true))]
+#[map(arith::OrI => spirv::LogicalOrOp, via = Self::bitwise(true))]
+#[map(arith::AndI => spirv::BitwiseAndOp, via = Self::bitwise(false))]
+#[map(arith::OrI => spirv::BitwiseOrOp, via = Self::bitwise(false))]
+#[map(arith::XOrI => spirv::LogicalNotEqualOp, via = Self::bitwise(true))]
+#[map(arith::XOrI => spirv::BitwiseXorOp, via = Self::bitwise(false))]
+#[map(arith::UIToFP => spirv::SelectOp, via = Self::from_i1)]
+#[map(arith::ExtUI => spirv::SelectOp, via = Self::from_i1)]
+#[map(arith::IndexCast => spirv::SelectOp, via = Self::from_i1)]
+#[map(arith::ExtUI => spirv::BitwiseAndOp, via = Self::ext_trunc)]
+#[map(arith::TruncI => spirv::BitwiseAndOp, via = Self::ext_trunc)]
+#[map(arith::ExtF => spirv::FConvertOp, via = Self::cast(None))]
+#[map(arith::TruncF => spirv::FConvertOp, via = Self::cast(None))]
+#[map(arith::UIToFP => spirv::ConvertUToFOp, via = Self::cast(Some(false)))]
+#[map(arith::SIToFP => spirv::ConvertSToFOp, via = Self::cast(Some(true)))]
+#[map(arith::FPToUI => spirv::ConvertFToUOp, via = Self::cast(None))]
+#[map(arith::FPToSI => spirv::ConvertFToSOp, via = Self::cast(None))]
+#[map(arith::IndexCast => spirv::SConvertOp, via = Self::cast(None))]
+#[map(arith::IndexCastUI => spirv::UConvertOp, via = Self::cast(None))]
+#[map(arith::Bitcast => spirv::BitcastOp, via = Self::cast(None))]
+#[map(arith::AddUIExtended => spirv::IAddCarryOp, via = Self::carry)]
+#[map(arith::SubUIExtended => spirv::ISubBorrowOp, via = Self::carry)]
+#[map(arith::MulSIExtended => spirv::SMulExtendedOp, via = Self::mul_extended)]
+#[map(arith::MulUIExtended => spirv::UMulExtendedOp, via = Self::mul_extended)]
+#[map(arith::MaximumF => spirv::GLFMaxOp, via = Self::min_max(true))]
+#[map(arith::MinimumF => spirv::GLFMinOp, via = Self::min_max(true))]
+#[map(arith::MaxNumF => spirv::GLNMaxOp, via = Self::min_max(false))]
+#[map(arith::MinNumF => spirv::GLNMinOp, via = Self::min_max(false))]
+#[map(arith::MaximumF => spirv::CLFMaxOp, via = Self::min_max(true))]
+#[map(arith::MinimumF => spirv::CLFMinOp, via = Self::min_max(true))]
+#[map(arith::MaxNumF => spirv::CLFMaxOp, via = Self::min_max(false))]
+#[map(arith::MinNumF => spirv::CLFMinOp, via = Self::min_max(false))]
 impl ArithToSpirv {
-    #[convert("arith.addi", "arith.subi", "arith.muli", "arith.shli", "arith.divui", "arith.divsi", "arith.remui", "arith.shrui", "arith.shrsi", "arith.negf", "arith.addf", "arith.subf", "arith.mulf", "arith.divf", "arith.remf")]
-    fn one_to_one_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: ArithSpirvOptions) -> bool {
-        if operands.first().and_then(|v| v.first()).is_some_and(|v| Self::is_bool(&cr.rw.body[*v].ty)) {
-            return false;
-        }
-        let (target, wrap) = match &*cr.rw.body[op].name() {
-            "arith.addi" => ("spirv.IAdd", true),
-            "arith.subi" => ("spirv.ISub", true),
-            "arith.muli" => ("spirv.IMul", true),
-            "arith.shli" => ("spirv.ShiftLeftLogical", true),
-            "arith.divui" => ("spirv.UDiv", false),
-            "arith.divsi" => ("spirv.SDiv", false),
-            "arith.remui" => ("spirv.UMod", false),
-            "arith.shrui" => ("spirv.ShiftRightLogical", false),
-            "arith.shrsi" => ("spirv.ShiftRightArithmetic", false),
-            "arith.negf" => ("spirv.FNegate", false),
-            "arith.addf" => ("spirv.FAdd", false),
-            "arith.subf" => ("spirv.FSub", false),
-            "arith.mulf" => ("spirv.FMul", false),
-            "arith.divf" => ("spirv.FDiv", false),
-            _ => ("spirv.FRem", false),
-        };
-        Self::elementwise(cr, op, operands, target, ArithSpirvOptions { no_wrap: o.no_wrap && wrap, ..o })
-    }
-
-    #[convert("arith.addi", "arith.subi", "arith.muli", "arith.divui", "arith.divsi", "arith.maxsi", "arith.maxui", "arith.minsi", "arith.minui", benefit = 2)]
-    fn bool_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
+    /// `op` on booleans as the logical op `T`
+    fn bool_op<'a, T: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         if !Self::is_bool(&cr.rw.body[ops[0]].ty) {
             return false;
         }
         let Some(dst) = Self::result_ty(cr, op) else { return false };
-        let target = match &*cr.rw.body[op].name() {
-            "arith.addi" | "arith.subi" => "spirv.LogicalNotEqual",
-            "arith.maxui" | "arith.minsi" => "spirv.LogicalOr",
-            _ => "spirv.LogicalAnd",
-        };
-        let v = cr.build(OpData::build(target).operands(&ops), dst);
+        let v = cr.gen1::<T>(&ops, dst);
         cr.replace_values(op, &[v]);
         true
     }
 
-    #[convert("arith.shli", "arith.shrui", "arith.remui", "arith.remsi", benefit = 2)]
-    fn bool_and_not<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
+    /// `op` on booleans as `l && !r`
+    fn bool_and_not<'a, T: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         if !Self::is_bool(&cr.rw.body[ops[0]].ty) {
             return false;
         }
         let Some(dst) = Self::result_ty(cr, op) else { return false };
-        let not = cr.gen1::<spirv::LogicalNotOp>(&[ops[1]], dst.clone());
-        let v = cr.gen1::<spirv::LogicalAndOp>(&[ops[0], not], dst);
+        let not = cr.emit(spirv::LogicalNotOp::new(ops[1], cr.ty(ops[1]), dst.clone()));
+        let v = cr.gen1::<T>(&[ops[0], not], dst);
         cr.replace_values(op, &[v]);
         true
     }
 
-    #[convert("arith.shrsi", benefit = 2)]
-    fn bool_shrsi<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
+    #[convert(arith::ShRSI, benefit = 2)]
+    fn bool_shrsi<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions, _: arith::ShRSI<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         if !Self::is_bool(&cr.rw.body[ops[0]].ty) {
             return false;
@@ -188,30 +241,8 @@ impl ArithToSpirv {
         true
     }
 
-    #[convert("arith.maxsi", "arith.maxui", "arith.minsi", "arith.minui")]
-    fn int_min_max_gl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: ArithSpirvOptions) -> bool {
-        let t = match &*cr.rw.body[op].name() {
-            "arith.maxsi" => "spirv.GL.SMax",
-            "arith.maxui" => "spirv.GL.UMax",
-            "arith.minsi" => "spirv.GL.SMin",
-            _ => "spirv.GL.UMin",
-        };
-        Self::elementwise(cr, op, operands, t, ArithSpirvOptions { no_wrap: false, ..o })
-    }
-
-    #[convert("arith.maxsi", "arith.maxui", "arith.minsi", "arith.minui")]
-    fn int_min_max_cl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: ArithSpirvOptions) -> bool {
-        let t = match &*cr.rw.body[op].name() {
-            "arith.maxsi" => "spirv.CL.s_max",
-            "arith.maxui" => "spirv.CL.u_max",
-            "arith.minsi" => "spirv.CL.s_min",
-            _ => "spirv.CL.u_min",
-        };
-        Self::elementwise(cr, op, operands, t, ArithSpirvOptions { no_wrap: false, ..o })
-    }
-
-    #[convert("arith.constant")]
-    fn constant_composite<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], o: ArithSpirvOptions) -> bool {
+    #[convert(arith::Constant)]
+    fn constant_composite<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], o: ArithSpirvOptions, k: arith::Constant<'a>) -> bool {
         let r = cr.rw.body[op].results[0];
         let src = cr.rw.body[r].ty.clone();
         let Type::Shaped(s) = &src else { return false };
@@ -219,7 +250,7 @@ impl ArithToSpirv {
             return false;
         }
         let Some(dst) = cr.converted(&src) else { return false };
-        let Some(value) = cr.rw.body[op].get("value") else { return false };
+        let value = k.value;
         let Some(c) = Const::try_from(&value).ok().or_else(|| cr.rw.body.resource_const(&value)) else { return false };
         let n = src.element_count().unwrap_or(0) as i64;
         let rank = s.shape.as_ref().map_or(0, Vec::len);
@@ -270,11 +301,11 @@ impl ArithToSpirv {
         true
     }
 
-    #[convert("arith.constant")]
-    fn constant_scalar<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], o: ArithSpirvOptions) -> bool {
+    #[convert(arith::Constant)]
+    fn constant_scalar<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], o: ArithSpirvOptions, k: arith::Constant<'a>) -> bool {
         let r = cr.rw.body[op].results[0];
         let mut src = cr.rw.body[r].ty.clone();
-        let Some(mut value) = cr.rw.body[op].get("value") else { return false };
+        let mut value = k.value;
         if let Type::Shaped(s) = &src {
             if src.element_count() != Some(1) {
                 return false;
@@ -313,17 +344,21 @@ impl ArithToSpirv {
         true
     }
 
-    fn remsi<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], abs: &str) -> bool {
+    /// `lhs % rhs` signed, through the absolute value op `T`
+    fn remsi<'a, T: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let (lhs, rhs) = (ops[0], ops[1]);
         let ty = cr.rw.body[lhs].ty.clone();
-        let la = cr.build(OpData::build(abs).operands(&[lhs]), ty.clone());
-        let ra = cr.build(OpData::build(abs).operands(&[rhs]), ty.clone());
-        let m = cr.gen1::<spirv::UModOp>(&[la, ra], ty.clone());
+        if Self::is_bool(&ty) {
+            return false;
+        }
+        let la = cr.gen1::<T>(&[lhs], ty.clone());
+        let ra = cr.gen1::<T>(&[rhs], ty.clone());
+        let m = cr.emit(spirv::UModOp::new(la, ra, ty.clone()));
         let bty = Self::bool_like(&ty);
-        let pos = cr.gen1::<spirv::IEqualOp>(&[lhs, la], bty);
-        let neg = cr.gen1::<spirv::SNegateOp>(&[m], ty.clone());
-        let v = cr.gen1::<spirv::SelectOp>(&[pos, m, neg], ty);
+        let pos = cr.emit(spirv::IEqualOp::new(lhs, la, cr.ty(lhs), bty));
+        let neg = cr.emit(spirv::SNegateOp::new(m, ty.clone()));
+        let v = cr.emit(spirv::SelectOp::new(pos, m, neg, cr.ty(pos), ty));
         cr.replace_values(op, &[v]);
         true
     }
@@ -335,78 +370,48 @@ impl ArithToSpirv {
         }
     }
 
-    #[convert("arith.remsi")]
-    fn remsi_gl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
-        Self::remsi(cr, op, operands, "spirv.GL.SAbs")
-    }
-
-    #[convert("arith.remsi")]
-    fn remsi_cl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
-        Self::remsi(cr, op, operands, "spirv.CL.s_abs")
-    }
-
-    #[convert("arith.andi", "arith.ori")]
-    fn bitwise<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
+    /// `and`, `or`, `xor` as the spirv op `T`, `logical` on booleans, bitwise otherwise
+    fn bitwise<'a, T: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions, logical: bool) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
+        if Self::is_bool(&cr.rw.body[ops[0]].ty) != logical {
+            return false;
+        }
         let Some(dst) = Self::result_ty(cr, op) else { return false };
-        let and = cr.rw.body[op].name() == "arith.andi";
-        let logical = Self::is_bool(&cr.rw.body[ops[0]].ty);
-        let target = match (and, logical) {
-            (true, true) => "spirv.LogicalAnd",
-            (true, false) => "spirv.BitwiseAnd",
-            (false, true) => "spirv.LogicalOr",
-            (false, false) => "spirv.BitwiseOr",
-        };
-        let v = cr.build(OpData::build(target).operands(&ops), dst);
+        let v = cr.gen1::<T>(&ops, dst);
         cr.replace_values(op, &[v]);
         true
     }
 
-    #[convert("arith.xori")]
-    fn xori<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
-        let Some(ops) = Cr::one_to_one(operands) else { return false };
-        let Some(dst) = Self::result_ty(cr, op) else { return false };
-        let target = if Self::is_bool(&cr.rw.body[ops[0]].ty) { "spirv.LogicalNotEqual" } else { "spirv.BitwiseXor" };
-        let v = cr.build(OpData::build(target).operands(&ops), dst);
-        cr.replace_values(op, &[v]);
-        true
-    }
-
-    fn select_one_zero<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, cond: ValueId, dst: Type<'a>) -> bool {
-        let zero = cr.spirv_int_like(&dst, 0);
-        let one = cr.spirv_int_like(&dst, 1);
-        let v = cr.gen1::<spirv::SelectOp>(&[cond, one, zero], dst);
-        cr.replace_values(op, &[v]);
-        true
-    }
-
-    #[convert("arith.uitofp", "arith.extui", "arith.index_cast")]
-    fn from_i1<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
+    /// A boolean extended or cast to an integer: a select of 1 and 0
+    fn from_i1<'a, T: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         if !Self::is_bool(&cr.rw.body[ops[0]].ty) {
             return false;
         }
         let Some(dst) = Self::result_ty(cr, op) else { return false };
-        Self::select_one_zero(cr, op, ops[0], dst)
+        let zero = cr.spirv_int_like(&dst, 0);
+        let one = cr.spirv_int_like(&dst, 1);
+        let v = cr.gen1::<T>(&[ops[0], one, zero], dst);
+        cr.replace_values(op, &[v]);
+        true
     }
 
-    #[convert("arith.index_cast")]
-    fn index_to_i1<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
+    #[convert(arith::IndexCast)]
+    fn index_to_i1<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions, c: arith::IndexCast<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
-        let r = cr.rw.body[op].results[0];
-        if !Self::is_bool(&cr.rw.body[r].ty) {
+        if !Self::is_bool(&c.out) {
             return false;
         }
         let Some(dst) = Self::result_ty(cr, op) else { return false };
         let in_t = cr.rw.body[ops[0]].ty.clone();
         let zero = cr.spirv_int_like(&in_t, 0);
-        let v = cr.gen1::<spirv::INotEqualOp>(&[zero, ops[0]], dst);
+        let v = cr.emit(spirv::INotEqualOp::new(zero, ops[0], cr.ty(zero), dst));
         cr.replace_values(op, &[v]);
         true
     }
 
-    #[convert("arith.extsi")]
-    fn extsi_i1<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
+    #[convert(arith::ExtSI)]
+    fn extsi_i1<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions, _: arith::ExtSI<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         if !Self::is_bool(&cr.rw.body[ops[0]].ty) {
             return false;
@@ -414,13 +419,13 @@ impl ArithToSpirv {
         let Some(dst) = Self::result_ty(cr, op) else { return false };
         let Some(ones) = Self::const_int(cr, &dst, u64::MAX) else { return false };
         let zero = cr.spirv_int_like(&dst, 0);
-        let v = cr.gen1::<spirv::SelectOp>(&[ops[0], ones, zero], dst);
+        let v = cr.emit(spirv::SelectOp::new(ops[0], ones, zero, cr.ty(ops[0]), dst));
         cr.replace_values(op, &[v]);
         true
     }
 
-    #[convert("arith.extsi")]
-    fn extsi<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
+    #[convert(arith::ExtSI)]
+    fn extsi<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions, e: arith::ExtSI<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let src = cr.rw.body[ops[0]].ty.clone();
         if Self::is_bool(&src) {
@@ -428,41 +433,43 @@ impl ArithToSpirv {
         }
         let Some(dst) = Self::result_ty(cr, op) else { return false };
         let v = if dst == src {
-            let src_bw = Self::src_ty(cr, op, 0).element_type().bit_width().unwrap_or(32);
-            let r = cr.rw.body[op].results[0];
-            let dst_bw = cr.rw.body[r].ty.element_type().bit_width().unwrap_or(32);
+            let src_bw = e.in_ty.element_type().bit_width().unwrap_or(32);
+            let dst_bw = e.out.element_type().bit_width().unwrap_or(32);
             let Some(shift) = Self::const_int(cr, &dst, u64::from(dst_bw - src_bw)) else { return false };
-            let l = cr.gen1::<spirv::ShiftLeftLogicalOp>(&[ops[0], shift], dst.clone());
-            cr.gen1::<spirv::ShiftRightArithmeticOp>(&[l, shift], dst)
+            let l = cr.emit(spirv::ShiftLeftLogicalOp::new(ops[0], shift, cr.ty(shift), dst.clone()));
+            cr.emit(spirv::ShiftRightArithmeticOp::new(l, shift, cr.ty(shift), dst))
         } else {
-            cr.gen1::<spirv::SConvertOp>(&ops, dst)
+            cr.emit(spirv::SConvertOp::new(ops[0], cr.ty(ops[0]), dst))
         };
         cr.replace_values(op, &[v]);
         true
     }
 
-    #[convert("arith.extui", "arith.trunci")]
-    fn ext_trunc<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
+    /// `extui` and `trunci`: a mask (`T`) when the converted types are the same, a conversion
+    /// otherwise
+    fn ext_trunc<'a, T: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let src = cr.rw.body[ops[0]].ty.clone();
         let Some(dst) = Self::result_ty(cr, op) else { return false };
-        let ext = cr.rw.body[op].name() == "arith.extui";
+        let ext = cr.rw.body[op].typed::<arith::ExtUI>().is_some();
         if (ext && Self::is_bool(&src)) || (!ext && Self::is_bool(&dst)) {
             return false;
         }
         let v = if dst == src {
             let bw = if ext { Self::src_ty(cr, op, 0) } else { cr.rw.body[cr.rw.body[op].results[0]].ty.clone() }.element_type().bit_width().unwrap_or(32);
             let Some(mask) = Self::const_int(cr, &dst, if bw >= 64 { u64::MAX } else { (1u64 << bw) - 1 }) else { return false };
-            cr.gen1::<spirv::BitwiseAndOp>(&[ops[0], mask], dst)
+            cr.gen1::<T>(&[ops[0], mask], dst)
+        } else if ext {
+            cr.emit(spirv::UConvertOp::new(ops[0], cr.ty(ops[0]), dst))
         } else {
-            cr.build(OpData::build(if ext { "spirv.UConvert" } else { "spirv.SConvert" }).operands(&ops), dst)
+            cr.emit(spirv::SConvertOp::new(ops[0], cr.ty(ops[0]), dst))
         };
         cr.replace_values(op, &[v]);
         true
     }
 
-    #[convert("arith.trunci")]
-    fn trunci_i1<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
+    #[convert(arith::TruncI)]
+    fn trunci_i1<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions, _: arith::TruncI<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(dst) = Self::result_ty(cr, op) else { return false };
         if !Self::is_bool(&dst) {
@@ -470,14 +477,19 @@ impl ArithToSpirv {
         }
         let src = cr.rw.body[ops[0]].ty.clone();
         let mask = cr.spirv_int_like(&src, 1);
-        let masked = cr.gen1::<spirv::BitwiseAndOp>(&[ops[0], mask], src);
-        let is_one = cr.gen1::<spirv::IEqualOp>(&[masked, mask], dst.clone());
-        Self::select_one_zero(cr, op, is_one, dst)
+        let masked = cr.emit(spirv::BitwiseAndOp::new(ops[0], mask, src));
+        let is_one = cr.emit(spirv::IEqualOp::new(masked, mask, cr.ty(masked), dst.clone()));
+        let zero = cr.spirv_int_like(&dst, 0);
+        let one = cr.spirv_int_like(&dst, 1);
+        let v = cr.emit(spirv::SelectOp::new(is_one, one, zero, cr.ty(is_one), dst));
+        cr.replace_values(op, &[v]);
+        true
     }
 
-    #[convert("arith.extf", "arith.truncf", "arith.uitofp", "arith.sitofp", "arith.fptoui", "arith.fptosi", "arith.index_cast", "arith.index_castui", "arith.bitcast")]
-    fn cast<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
-        let Some(ops) = Cr::one_to_one(operands) else { return false };
+    /// Casts as the spirv conversion `T`; `int_to_float` says whether one of a signed (`true`) or
+    /// unsigned integer
+    fn cast<'a, T: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions, int_to_float: Option<bool>) -> bool {
+        let Some(mut ops) = Cr::one_to_one(operands) else { return false };
         let src = cr.rw.body[ops[0]].ty.clone();
         let Some(dst) = Self::result_ty(cr, op) else { return false };
         if Self::is_bool(&src) || Self::is_bool(&dst) {
@@ -487,186 +499,160 @@ impl ArithToSpirv {
             cr.replace_values(op, &[ops[0]]);
             return true;
         }
-        let target = match &*cr.rw.body[op].name() {
-            "arith.extf" | "arith.truncf" => "spirv.FConvert",
-            "arith.uitofp" => "spirv.ConvertUToF",
-            "arith.sitofp" => "spirv.ConvertSToF",
-            "arith.fptoui" => "spirv.ConvertFToU",
-            "arith.fptosi" => "spirv.ConvertFToS",
-            "arith.index_cast" => "spirv.SConvert",
-            "arith.index_castui" => "spirv.UConvert",
-            _ => "spirv.Bitcast",
-        };
-        let mut ops = ops;
-        if matches!(target, "spirv.ConvertUToF" | "spirv.ConvertSToF") {
+        if let Some(signed) = int_to_float {
             let orig = cr.rw.body[cr.rw.body[op].operands()[0]].ty.element_type().bit_width().unwrap_or(0);
             let conv = src.element_type().bit_width().unwrap_or(0);
             if orig < conv {
-                ops[0] = if target == "spirv.ConvertSToF" {
+                ops[0] = if signed {
                     let amount = cr.spirv_int_like(&src, i64::from(conv - orig));
-                    let shl = cr.gen1::<spirv::ShiftLeftLogicalOp>(&[ops[0], amount], src.clone());
-                    cr.gen1::<spirv::ShiftRightArithmeticOp>(&[shl, amount], src.clone())
+                    let shl = cr.emit(spirv::ShiftLeftLogicalOp::new(ops[0], amount, cr.ty(amount), src.clone()));
+                    cr.emit(spirv::ShiftRightArithmeticOp::new(shl, amount, cr.ty(amount), src.clone()))
                 } else {
                     let mask = cr.spirv_int_like(&src, (1i64 << orig) - 1);
-                    cr.gen1::<spirv::BitwiseAndOp>(&[ops[0], mask], src.clone())
+                    cr.emit(spirv::BitwiseAndOp::new(ops[0], mask, src.clone()))
                 };
             }
         }
-        let mut data = OpData::build(target).operands(&ops);
-        if let Some(m) = cr.rw.body[op].get("roundingmode").and_then(|a| Const::try_from(&a).ok()).and_then(|c| c.as_int()) {
-            let mode = match m.signed() {
-                0 => "RTE",
-                1 => "RTN",
-                2 => "RTP",
-                3 => "RTZ",
-                _ => return false,
+        let mut decorations = Vec::new();
+        if let Some(m) = cr.rw.body.arith_rounding(op) {
+            let mode = match m {
+                RoundingMode::to_nearest_even => "RTE",
+                RoundingMode::downward => "RTN",
+                RoundingMode::upward => "RTP",
+                RoundingMode::toward_zero => "RTZ",
+                RoundingMode::to_nearest_away => return false,
             };
-            data.set("fp_rounding_mode", Cr::spirv_enum("fp_rounding_mode", mode));
+            decorations.push(NamedAttr::of("fp_rounding_mode", Cr::spirv_enum("fp_rounding_mode", mode)));
         }
-        let v = cr.build(data, dst);
+        let n = cr.rw.gen_with::<T>(&ops, &[], &[dst], decorations);
+        let v = cr.rw.body[n].results[0];
         cr.replace_values(op, &[v]);
         true
     }
 
-    fn predicate(cr: &Cr<'_, '_, '_>, op: OpId, names: &[&'static str]) -> Option<&'static str> {
-        let v = Const::try_from(&cr.rw.body[op].get("predicate")?).ok()?.as_int()?.signed();
-        names.get(v as usize).copied()
+    /// The comparison `T` of `ops`, replacing `op`
+    fn compare<'a, T: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, ops: &[ValueId], ty: Type<'a>) -> bool {
+        let v = cr.gen1::<T>(ops, ty);
+        cr.replace_values(op, &[v]);
+        true
     }
 
-    const CMPI: [&'static str; 10] = ["eq", "ne", "slt", "sle", "sgt", "sge", "ult", "ule", "ugt", "uge"];
-    const CMPF: [&'static str; 16] = ["false", "oeq", "ogt", "oge", "olt", "ole", "one", "ord", "ueq", "ugt", "uge", "ult", "ule", "une", "uno", "true"];
-
-    #[convert("arith.cmpi")]
-    fn cmpi_bool<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
+    #[convert(arith::CmpI)]
+    fn cmpi_bool<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions, c: arith::CmpI<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
-        let src = Self::src_ty(cr, op, 0);
-        if !Self::is_bool(&src) {
+        if !Self::is_bool(&c.ty) {
             return false;
         }
-        let Some(dst) = cr.converted(&src) else { return false };
-        let Some(p) = Self::predicate(cr, op, &Self::CMPI) else { return false };
-        let target = match p {
-            "eq" => "spirv.LogicalEqual",
-            "ne" => "spirv.LogicalNotEqual",
-            "uge" | "ugt" | "ule" | "ult" => {
+        let Some(dst) = cr.converted(&c.ty) else { return false };
+        let b = Self::bool_like(&dst);
+        match c.predicate {
+            CmpIPredicate::eq => Self::compare::<spirv::LogicalEqualOp>(cr, op, &ops, b),
+            CmpIPredicate::ne => Self::compare::<spirv::LogicalNotEqualOp>(cr, op, &ops, b),
+            CmpIPredicate::uge | CmpIPredicate::ugt | CmpIPredicate::ule | CmpIPredicate::ult => {
                 let ty = match &dst {
                     Type::Shaped(s) => Type::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { elem: Type::int(32).into(), ..*s.clone() })),
                     _ => Type::int(32),
                 };
-                let l = cr.gen1::<arith::ExtUI>(&[ops[0]], ty.clone());
-                let r = cr.gen1::<arith::ExtUI>(&[ops[1]], ty);
-                let pred = cr.rw.body[op].get("predicate").unwrap_or(Attribute::Unit);
-                let v = cr.build(OpData::build("arith.cmpi").operands(&[l, r]).with("predicate", pred), Self::bool_like(&dst));
+                let l = cr.emit(arith::ExtUI::new(ops[0], false, cr.ty(ops[0]), ty.clone()));
+                let r = cr.emit(arith::ExtUI::new(ops[1], false, cr.ty(ops[1]), ty.clone()));
+                let v = cr.emit(arith::CmpI::new(c.predicate, l, r, ty, b));
                 cr.replace_values(op, &[v]);
-                return true;
+                true
             }
-            _ => return false,
-        };
-        let v = cr.build(OpData::build(target).operands(&ops), Self::bool_like(&dst));
-        cr.replace_values(op, &[v]);
-        true
+            _ => false,
+        }
     }
 
-    #[convert("arith.cmpi")]
-    fn cmpi<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
+    #[convert(arith::CmpI)]
+    fn cmpi<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions, c: arith::CmpI<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
-        let src = Self::src_ty(cr, op, 0);
+        let src = c.ty.clone();
         if Self::is_bool(&src) {
             return false;
         }
         let Some(dst) = cr.converted(&src) else { return false };
-        let Some(p) = Self::predicate(cr, op, &Self::CMPI) else { return false };
-        let target = match p {
-            "eq" => "spirv.IEqual",
-            "ne" => "spirv.INotEqual",
-            "slt" => "spirv.SLessThan",
-            "sle" => "spirv.SLessThanEqual",
-            "sgt" => "spirv.SGreaterThan",
-            "sge" => "spirv.SGreaterThanEqual",
-            "ult" => "spirv.ULessThan",
-            "ule" => "spirv.ULessThanEqual",
-            "ugt" => "spirv.UGreaterThan",
-            _ => "spirv.UGreaterThanEqual",
-        };
         let same_bw = src.bit_width().zip(dst.bit_width()).is_some_and(|(a, b)| a == b) || (src.element_count().is_some() && src.element_type().bit_width() == dst.element_type().bit_width());
-        if OpSpec::of(target).is_some_and(|s| s.unsigned) && *src.element_type() != Type::Index && src != dst && !same_bw {
+        let unsigned = matches!(c.predicate, CmpIPredicate::ult | CmpIPredicate::ule | CmpIPredicate::ugt | CmpIPredicate::uge);
+        if unsigned && *src.element_type() != Type::Index && src != dst && !same_bw {
             return false;
         }
-        let v = cr.build(OpData::build(target).operands(&ops), Self::bool_like(&dst));
-        cr.replace_values(op, &[v]);
-        true
+        let b = Self::bool_like(&dst);
+        match c.predicate {
+            CmpIPredicate::eq => Self::compare::<spirv::IEqualOp>(cr, op, &ops, b),
+            CmpIPredicate::ne => Self::compare::<spirv::INotEqualOp>(cr, op, &ops, b),
+            CmpIPredicate::slt => Self::compare::<spirv::SLessThanOp>(cr, op, &ops, b),
+            CmpIPredicate::sle => Self::compare::<spirv::SLessThanEqualOp>(cr, op, &ops, b),
+            CmpIPredicate::sgt => Self::compare::<spirv::SGreaterThanOp>(cr, op, &ops, b),
+            CmpIPredicate::sge => Self::compare::<spirv::SGreaterThanEqualOp>(cr, op, &ops, b),
+            CmpIPredicate::ult => Self::compare::<spirv::ULessThanOp>(cr, op, &ops, b),
+            CmpIPredicate::ule => Self::compare::<spirv::ULessThanEqualOp>(cr, op, &ops, b),
+            CmpIPredicate::ugt => Self::compare::<spirv::UGreaterThanOp>(cr, op, &ops, b),
+            CmpIPredicate::uge => Self::compare::<spirv::UGreaterThanEqualOp>(cr, op, &ops, b),
+        }
     }
 
-    #[convert("arith.cmpf")]
-    fn cmpf_kernel<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
+    #[convert(arith::CmpF)]
+    fn cmpf_kernel<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions, c: arith::CmpF<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
-        let target = match Self::predicate(cr, op, &Self::CMPF) {
-            Some("ord") => "spirv.Ordered",
-            Some("uno") => "spirv.Unordered",
-            _ => return false,
-        };
         let ty = Self::bool_like(&cr.rw.body[ops[0]].ty);
-        let v = cr.build(OpData::build(target).operands(&ops), ty);
-        cr.replace_values(op, &[v]);
-        true
+        match c.predicate {
+            CmpFPredicate::ord => Self::compare::<spirv::OrderedOp>(cr, op, &ops, ty),
+            CmpFPredicate::uno => Self::compare::<spirv::UnorderedOp>(cr, op, &ops, ty),
+            _ => false,
+        }
     }
 
-    #[convert("arith.cmpf")]
-    fn cmpf_nan<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
+    #[convert(arith::CmpF)]
+    fn cmpf_nan<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions, c: arith::CmpF<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
-        let ord = match Self::predicate(cr, op, &Self::CMPF) {
-            Some("ord") => true,
-            Some("uno") => false,
+        let ord = match c.predicate {
+            CmpFPredicate::ord => true,
+            CmpFPredicate::uno => false,
             _ => return false,
         };
         let ty = Self::bool_like(&cr.rw.body[ops[0]].ty);
         let v = if Self::fastmath_nnan(cr, op) {
             cr.spirv_int_like(&ty, i64::from(ord))
         } else {
-            let l = cr.gen1::<spirv::IsNanOp>(&[ops[0]], ty.clone());
-            let rr = cr.gen1::<spirv::IsNanOp>(&[ops[1]], ty.clone());
-            let any = cr.gen1::<spirv::LogicalOrOp>(&[l, rr], ty.clone());
-            if ord { cr.gen1::<spirv::LogicalNotOp>(&[any], ty) } else { any }
+            let l = cr.emit(spirv::IsNanOp::new(ops[0], cr.ty(ops[0]), ty.clone()));
+            let rr = cr.emit(spirv::IsNanOp::new(ops[1], cr.ty(ops[1]), ty.clone()));
+            let any = cr.emit(spirv::LogicalOrOp::new(l, rr, cr.ty(l), ty.clone()));
+            if ord { cr.emit(spirv::LogicalNotOp::new(any, cr.ty(any), ty)) } else { any }
         };
         cr.replace_values(op, &[v]);
         true
     }
 
-    #[convert("arith.cmpf")]
-    fn cmpf<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
+    #[convert(arith::CmpF)]
+    fn cmpf<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions, c: arith::CmpF<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
-        let target = match Self::predicate(cr, op, &Self::CMPF) {
-            Some("oeq") => "spirv.FOrdEqual",
-            Some("ogt") => "spirv.FOrdGreaterThan",
-            Some("oge") => "spirv.FOrdGreaterThanEqual",
-            Some("olt") => "spirv.FOrdLessThan",
-            Some("ole") => "spirv.FOrdLessThanEqual",
-            Some("one") => "spirv.FOrdNotEqual",
-            Some("ueq") => "spirv.FUnordEqual",
-            Some("ugt") => "spirv.FUnordGreaterThan",
-            Some("uge") => "spirv.FUnordGreaterThanEqual",
-            Some("ult") => "spirv.FUnordLessThan",
-            Some("ule") => "spirv.FUnordLessThanEqual",
-            Some("une") => "spirv.FUnordNotEqual",
-            _ => return false,
-        };
         let ty = Self::bool_like(&cr.rw.body[ops[0]].ty);
-        let v = cr.build(OpData::build(target).operands(&ops), ty);
-        cr.replace_values(op, &[v]);
-        true
+        match c.predicate {
+            CmpFPredicate::oeq => Self::compare::<spirv::FOrdEqualOp>(cr, op, &ops, ty),
+            CmpFPredicate::ogt => Self::compare::<spirv::FOrdGreaterThanOp>(cr, op, &ops, ty),
+            CmpFPredicate::oge => Self::compare::<spirv::FOrdGreaterThanEqualOp>(cr, op, &ops, ty),
+            CmpFPredicate::olt => Self::compare::<spirv::FOrdLessThanOp>(cr, op, &ops, ty),
+            CmpFPredicate::ole => Self::compare::<spirv::FOrdLessThanEqualOp>(cr, op, &ops, ty),
+            CmpFPredicate::one => Self::compare::<spirv::FOrdNotEqualOp>(cr, op, &ops, ty),
+            CmpFPredicate::ueq => Self::compare::<spirv::FUnordEqualOp>(cr, op, &ops, ty),
+            CmpFPredicate::ugt => Self::compare::<spirv::FUnordGreaterThanOp>(cr, op, &ops, ty),
+            CmpFPredicate::uge => Self::compare::<spirv::FUnordGreaterThanEqualOp>(cr, op, &ops, ty),
+            CmpFPredicate::ult => Self::compare::<spirv::FUnordLessThanOp>(cr, op, &ops, ty),
+            CmpFPredicate::ule => Self::compare::<spirv::FUnordLessThanEqualOp>(cr, op, &ops, ty),
+            CmpFPredicate::une => Self::compare::<spirv::FUnordNotEqualOp>(cr, op, &ops, ty),
+            _ => false,
+        }
     }
 
-    #[convert("arith.addui_extended", "arith.subui_extended")]
-    fn addui_extended<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
+    /// `addui_extended`, `subui_extended` through the spirv op `T` of a pair result
+    fn carry<'a, T: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let ty = cr.rw.body[ops[0]].ty.clone();
-        let st = Self::pair_struct(&ty);
-        let target = if cr.rw.body[op].name() == "arith.addui_extended" { "spirv.IAddCarry" } else { "spirv.ISubBorrow" };
-        let res = cr.build(OpData::build(target).operands(&ops), st);
+        let res = cr.gen1::<T>(&ops, Self::pair_struct(&ty));
         let sum = Self::extract(cr, res, 0, ty.clone());
         let carry = Self::extract(cr, res, 1, ty.clone());
         let one = cr.spirv_int_like(&ty, 1);
-        let c = cr.gen1::<spirv::IEqualOp>(&[carry, one], Self::bool_like(&ty));
+        let c = cr.emit(spirv::IEqualOp::new(carry, one, cr.ty(carry), Self::bool_like(&ty)));
         cr.replace_values(op, &[sum, c]);
         true
     }
@@ -677,69 +663,45 @@ impl ArithToSpirv {
     }
 
     fn extract<'a>(cr: &mut Cr<'_, 'a, '_>, v: ValueId, i: i64, ty: Type<'a>) -> ValueId {
-        cr.build(OpData::build("spirv.CompositeExtract").operands(&[v]).with("indices", Attribute::int_array_of(32, &[i])), ty)
+        let vt = cr.ty(v);
+        cr.emit(spirv::CompositeExtractOp::new(v, Attribute::int_array_of(32, &[i]), vt, ty))
     }
 
-    #[convert("arith.mulsi_extended", "arith.mului_extended")]
-    fn mul_extended<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
+    /// `mulsi_extended`, `mului_extended` through the spirv op `T` of a pair result
+    fn mul_extended<'a, T: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let ty = cr.rw.body[ops[0]].ty.clone();
-        let target = if cr.rw.body[op].name() == "arith.mulsi_extended" { "spirv.SMulExtended" } else { "spirv.UMulExtended" };
-        let res = cr.build(OpData::build(target).operands(&ops), Self::pair_struct(&ty));
+        let res = cr.gen1::<T>(&ops, Self::pair_struct(&ty));
         let lo = Self::extract(cr, res, 0, ty.clone());
         let hi = Self::extract(cr, res, 1, ty);
         cr.replace_values(op, &[lo, hi]);
         true
     }
 
-    #[convert("arith.select")]
-    fn select<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
+    #[convert(arith::Select)]
+    fn select<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions, _: arith::Select<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let ty = cr.rw.body[ops[1]].ty.clone();
-        let v = cr.gen1::<spirv::SelectOp>(&ops, ty);
+        let v = cr.emit(spirv::SelectOp::new(ops[0], ops[1], ops[2], cr.ty(ops[0]), ty));
         cr.replace_values(op, &[v]);
         true
     }
 
-    fn min_max<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], target: &str, guard: bool, nan_first: bool) -> bool {
+    /// Float min and max as the spirv op `T`; with `guard`, NaN operands propagated
+    fn min_max<'a, T: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions, guard: bool) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(dst) = Self::result_ty(cr, op) else { return false };
-        let v = cr.build(OpData::build(target).operands(&ops), dst.clone());
+        let v = cr.gen1::<T>(&ops, dst.clone());
         if !guard || Self::fastmath_nnan(cr, op) {
             cr.replace_values(op, &[v]);
             return true;
         }
         let bty = Self::bool_like(&dst);
-        let ln = cr.gen1::<spirv::IsNanOp>(&[ops[0]], bty.clone());
-        let rn = cr.gen1::<spirv::IsNanOp>(&[ops[1]], bty);
-        let (a, b) = if nan_first { (ops[0], ops[1]) } else { (ops[1], ops[0]) };
-        let s1 = cr.gen1::<spirv::SelectOp>(&[ln, a, v], dst.clone());
-        let s2 = cr.gen1::<spirv::SelectOp>(&[rn, b, s1], dst);
+        let ln = cr.emit(spirv::IsNanOp::new(ops[0], cr.ty(ops[0]), bty.clone()));
+        let rn = cr.emit(spirv::IsNanOp::new(ops[1], cr.ty(ops[1]), bty));
+        let s1 = cr.emit(spirv::SelectOp::new(ln, ops[0], v, cr.ty(ln), dst.clone()));
+        let s2 = cr.emit(spirv::SelectOp::new(rn, ops[1], s1, cr.ty(rn), dst));
         cr.replace_values(op, &[s2]);
         true
-    }
-
-    #[convert("arith.maximumf", "arith.minimumf")]
-    fn minimum_maximum_gl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
-        let t = if cr.rw.body[op].name() == "arith.maximumf" { "spirv.GL.FMax" } else { "spirv.GL.FMin" };
-        Self::min_max(cr, op, operands, t, true, true)
-    }
-
-    #[convert("arith.maxnumf", "arith.minnumf")]
-    fn minnum_maxnum_gl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
-        let t = if cr.rw.body[op].name() == "arith.maxnumf" { "spirv.GL.NMax" } else { "spirv.GL.NMin" };
-        Self::min_max(cr, op, operands, t, false, false)
-    }
-
-    #[convert("arith.maximumf", "arith.minimumf")]
-    fn minimum_maximum_cl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
-        let t = if cr.rw.body[op].name() == "arith.maximumf" { "spirv.CL.fmax" } else { "spirv.CL.fmin" };
-        Self::min_max(cr, op, operands, t, true, true)
-    }
-
-    #[convert("arith.maxnumf", "arith.minnumf")]
-    fn minnum_maxnum_cl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
-        let t = if cr.rw.body[op].name() == "arith.maxnumf" { "spirv.CL.fmax" } else { "spirv.CL.fmin" };
-        Self::min_max(cr, op, operands, t, false, false)
     }
 }

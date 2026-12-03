@@ -5,6 +5,7 @@ use crate::patterns;
 use mlirformat::{scf, scf_hand, Attribute, Dim, NamedAttr, Type};
 
 use crate::{BlockId, ConversionRewriter, OpData, OpId, ValueId};
+use mlirformat::arith;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -37,8 +38,8 @@ impl ScfToCf {
         (block, cr.rw.split_block(block, op))
     }
 
-    #[convert("scf.for")]
-    fn for_op(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(scf_hand::For)]
+    fn for_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: scf_hand::For<'a>) -> bool {
         let (init, end) = Self::split(cr, op);
         let region = cr.rw.body[op].regions()[0];
         let cond = cr.rw.body[region].blocks[0];
@@ -63,7 +64,7 @@ impl ScfToCf {
         Self::br(cr, cond, &dest);
         cr.rw.set_end(cond);
         let pred = if cr.rw.body[op].get("unsignedCmp").is_some_and(|a| matches!(a, Attribute::Unit | Attribute::Bool(true))) { 6 } else { 2 };
-        let cmp = cr.build(OpData::build("arith.cmpi").operands(&[iv, ops[1]]).with("predicate", Attribute::i64(pred)), Type::int(1));
+        let cmp = cr.emit(arith::CmpI::new(arith::CmpIPredicate::try_from((pred) as i64).expect("case"), iv, ops[1], cr.ty(iv), Type::int(1)));
         Self::cond_br(cr, cmp, first, &[], end, &[]);
         let results = cr.rw.body[cond].args[1..].to_vec();
         cr.replace_values(op, &results);
@@ -78,8 +79,8 @@ impl ScfToCf {
         cr.erase(term);
     }
 
-    #[convert("scf.if")]
-    fn if_op(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(scf_hand::If)]
+    fn if_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: scf_hand::If<'a>) -> bool {
         let (cond_block, rest) = Self::split(cr, op);
         let types: Vec<Type> = cr.rw.body[op].results.iter().map(|r| cr.rw.body[*r].ty.clone()).collect();
         let parent = Self::region_of(cr, op);
@@ -113,15 +114,15 @@ impl ScfToCf {
         true
     }
 
-    #[convert("scf.execute_region")]
-    fn execute_region(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(scf_hand::ExecuteRegion)]
+    fn execute_region<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: scf_hand::ExecuteRegion<'a>) -> bool {
         let (cond_block, rest) = Self::split(cr, op);
         let region = cr.rw.body[op].regions()[0];
         cr.rw.set_end(cond_block);
         let entry = cr.rw.body[region].blocks[0];
         Self::br(cr, entry, &[]);
         for b in cr.rw.body[region].blocks.clone() {
-            if cr.rw.body.last_op(b).is_some_and(|t| cr.rw.body[t].name() == "scf.yield") {
+            if cr.rw.body.last_op(b).is_some_and(|t| cr.rw.body[t].is::<scf::YieldOp>()) {
                 Self::yield_to(cr, b, rest);
             }
         }
@@ -135,8 +136,8 @@ impl ScfToCf {
         true
     }
 
-    #[convert("scf.while")]
-    fn while_op(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(scf_hand::While)]
+    fn while_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: scf_hand::While<'a>) -> bool {
         let saved = cr.rw.ip;
         let (current, cont) = Self::split(cr, op);
         let [before_r, after_r] = [0, 1].map(|i| cr.rw.body[op].regions()[i]);
@@ -165,12 +166,12 @@ impl ScfToCf {
         true
     }
 
-    #[convert("scf.while", benefit = 2)]
-    fn do_while(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(scf_hand::While, benefit = 2)]
+    fn do_while<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: scf_hand::While<'a>) -> bool {
         let after_r = cr.rw.body[op].regions()[1];
         let after = cr.rw.body[after_r].blocks[0];
         let [y] = cr.rw.body.block_ops(after)[..] else { return false };
-        if cr.rw.body[y].name() != "scf.yield" || cr.rw.body[y].operands() != cr.rw.body[after].args {
+        if !cr.rw.body[y].is::<scf::YieldOp>() || cr.rw.body[y].operands() != cr.rw.body[after].args {
             return false;
         }
         let saved = cr.rw.ip;
@@ -241,7 +242,7 @@ impl ScfToCf {
             let r = b.add_region(o);
             let blk = b.add_block(r, &args);
             if inits.is_empty() {
-                let y = b.gen_op::<scf::YieldOp>(&[], &[]);
+                let y = b.emit(scf::YieldOp::new(alloc::vec![], alloc::vec![]));
                 b.insert(y, blk, None);
             }
         });

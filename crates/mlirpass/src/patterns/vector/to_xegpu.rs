@@ -6,12 +6,14 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::vector;
 
 use mlirformat::{Attribute, Dim, Shaped, ShapedKind, Type};
 
 use crate::{Chip, MemrefLayout, OpData, OpId, Rewriter, ValueId};
 use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::{memref, xegpu};
+use mlirformat::{arith, gpu};
 
 type Rw<'r, 'a> = Rewriter<'r, 'a>;
 
@@ -84,7 +86,7 @@ impl VectorToXegpu {
     fn block_io(rw: &Rw<'_, '_>, op: OpId) -> bool {
         let b = &*rw.body;
         let mut at = b.parent_op(op);
-        while let Some(o) = at.filter(|o| b[*o].name() != "gpu.module") {
+        while let Some(o) = at.filter(|o| !b[*o].is::<gpu::GPUModuleOp>()) {
             at = b.parent_op(o);
         }
         let Some(Attribute::Array(ts)) = at.and_then(|m| b[m].get("targets")) else { return false };
@@ -206,7 +208,7 @@ impl VectorToXegpu {
         if strides.is_empty() || offset.is_none() {
             let rank = s.shape.as_ref().map_or(0, Vec::len);
             let types: Vec<Type<'_>> = [shaped(ShapedKind::MemRef, &[], (*s.elem).clone()), Type::Index].into_iter().chain(core::iter::repeat_n(Type::Index, 2 * rank)).collect();
-            let o = rw.gen_op::<memref::ExtractStridedMetadataOp>(&[base], &types);
+            let o = rw.emit(memref::ExtractStridedMetadataOp::new(base, rw.body[base].ty.clone(), types[0].clone(), types[1].clone(), types[2].clone(), types[3].clone()));
             let r = rw.body[o].results.clone();
             if strides.is_empty() {
                 strides = r[2 + rank..].to_vec();
@@ -326,7 +328,7 @@ impl VectorToXegpu {
     }
 
     fn scattered(rw: &mut Rw<'_, '_>, op: OpId) -> bool {
-        let read = rw.body[op].name() == "vector.transfer_read";
+        let read = rw.body[op].is::<vector::TransferReadOp>();
         let (base, _, value, _) = rw.body.xfer_parts(op);
         let vt = rw.body.xfer_vector_type(op);
         let Some(shape) = vector_shape(&vt) else { return false };
@@ -339,7 +341,7 @@ impl VectorToXegpu {
             let r = rw.mk(OpData::build("xegpu.load").operands(&[flat, offsets, mask]), vt);
             rw.replace_op(op, &[r]);
         } else {
-            rw.gen_op::<xegpu::StoreScatterOp>(&[value, flat, offsets, mask], &[]);
+            rw.emit(xegpu::StoreScatterOp::new(value, flat, offsets, mask, None, None, None, None, None, None, rw.body[value].ty.clone(), rw.body[flat].ty.clone(), rw.body[offsets].ty.clone(), rw.body[mask].ty.clone()));
             rw.erase_op(op);
         }
         true
@@ -355,8 +357,8 @@ impl VectorToXegpu {
 
 #[crate::patterns]
 impl VectorToXegpu {
-    #[rewrite("vector.transfer_read")]
-    fn transfer_read_lowering(rw: &mut Rw<'_, '_>, op: OpId) -> bool {
+    #[rewrite(vector::TransferReadOp)]
+    fn transfer_read_lowering<'a>(rw: &mut Rw<'_, 'a>, op: OpId, _: vector::TransferReadOp<'a>) -> bool {
         if !Self::transfer_ok(rw, op) {
             return false;
         }
@@ -413,8 +415,8 @@ impl VectorToXegpu {
         true
     }
 
-    #[rewrite("vector.transfer_write")]
-    fn transfer_write_lowering(rw: &mut Rw<'_, '_>, op: OpId) -> bool {
+    #[rewrite(vector::TransferWriteOp)]
+    fn transfer_write_lowering<'a>(rw: &mut Rw<'_, 'a>, op: OpId, _: vector::TransferWriteOp<'a>) -> bool {
         if !Self::transfer_ok(rw, op) {
             return false;
         }
@@ -453,8 +455,8 @@ impl VectorToXegpu {
         true
     }
 
-    #[rewrite("vector.load")]
-    fn load_lowering(rw: &mut Rw<'_, '_>, op: OpId) -> bool {
+    #[rewrite(vector::LoadOp)]
+    fn load_lowering<'a>(rw: &mut Rw<'_, 'a>, op: OpId, _: vector::LoadOp<'a>) -> bool {
         let vt = rw.body[rw.body[op].results[0]].ty.clone();
         let Some(shape) = vector_shape(&vt) else { return false };
         let ops = rw.body[op].operands();
@@ -470,8 +472,8 @@ impl VectorToXegpu {
         true
     }
 
-    #[rewrite("vector.store")]
-    fn store_lowering(rw: &mut Rw<'_, '_>, op: OpId) -> bool {
+    #[rewrite(vector::StoreOp)]
+    fn store_lowering<'a>(rw: &mut Rw<'_, 'a>, op: OpId, _: vector::StoreOp<'a>) -> bool {
         let ops = rw.body[op].operands();
         let vt = rw.body[ops[0]].ty.clone();
         let Some(shape) = vector_shape(&vt) else { return false };
@@ -487,8 +489,8 @@ impl VectorToXegpu {
         true
     }
 
-    #[rewrite("vector.gather")]
-    fn gather_lowering(rw: &mut Rw<'_, '_>, op: OpId) -> bool {
+    #[rewrite(vector::GatherOp)]
+    fn gather_lowering<'a>(rw: &mut Rw<'_, 'a>, op: OpId, _: vector::GatherOp<'a>) -> bool {
         let ops = rw.body[op].operands();
         let n = ops.len();
         if n < 4 || memref_of(&rw.body[ops[0]].ty).is_none() {
@@ -506,8 +508,8 @@ impl VectorToXegpu {
         true
     }
 
-    #[rewrite("vector.scatter")]
-    fn scatter_lowering(rw: &mut Rw<'_, '_>, op: OpId) -> bool {
+    #[rewrite(vector::ScatterOp)]
+    fn scatter_lowering<'a>(rw: &mut Rw<'_, 'a>, op: OpId, _: vector::ScatterOp<'a>) -> bool {
         let ops = rw.body[op].operands();
         let n = ops.len();
         if n < 4 || memref_of(&rw.body[ops[0]].ty).is_none() {
@@ -518,13 +520,13 @@ impl VectorToXegpu {
         let Some((strides, offset)) = Self::memref_meta(rw, op, base) else { return false };
         let local = Self::gather_offsets(rw, offsets, indices, &strides, offset);
         let flat = Self::index_ptr(rw, base);
-        rw.gen_op::<xegpu::StoreScatterOp>(&[value, flat, local, mask], &[]);
+        rw.emit(xegpu::StoreScatterOp::new(value, flat, local, mask, None, None, None, None, None, None, rw.body[value].ty.clone(), rw.body[flat].ty.clone(), rw.body[local].ty.clone(), rw.body[mask].ty.clone()));
         rw.erase_op(op);
         true
     }
 
-    #[rewrite("vector.contract")]
-    fn contraction_lowering(rw: &mut Rw<'_, '_>, op: OpId) -> bool {
+    #[rewrite(vector::ContractionOp)]
+    fn contraction_lowering<'a>(rw: &mut Rw<'_, 'a>, op: OpId, _: vector::ContractionOp<'a>) -> bool {
         let b = &*rw.body;
         let kind = b[op].get("kind").map(|a| format!("{a}"));
         if kind.as_deref().is_some_and(|k| k != "#vector.kind<add>") {
@@ -549,7 +551,7 @@ impl VectorToXegpu {
 
 impl VectorToXegpu {
     fn zero_constant(rw: &Rw<'_, '_>, v: ValueId) -> bool {
-        let Some(d) = rw.body.def_named(v, "arith.constant") else { return false };
+        let Some(d) = rw.body.def_of::<arith::Constant>(v) else { return false };
         let Some(c) = rw.body[d].get("value").and_then(|a| mlirformat::Const::try_from(&a).ok()) else { return false };
         !c.elements
             && match c.values.first() {
@@ -574,8 +576,8 @@ pub struct PrepareVectorToMma;
 
 #[crate::patterns]
 impl PrepareVectorToMma {
-    #[rewrite("vector.contract")]
-    fn prepare_contract_to_gpu_mma(rw: &mut Rw<'_, '_>, op: OpId) -> bool {
+    #[rewrite(vector::ContractionOp)]
+    fn prepare_contract_to_gpu_mma<'a>(rw: &mut Rw<'_, 'a>, op: OpId, _: vector::ContractionOp<'a>) -> bool {
         let b = &*rw.body;
         let Some(Attribute::Array(iters)) = b[op].get("iterator_types") else { return false };
         let kinds: Vec<String> = iters.iter().map(|a| format!("{a}")).collect();
@@ -642,8 +644,8 @@ impl PrepareVectorToMma {
         true
     }
 
-    #[rewrite("vector.transpose")]
-    fn combine_transfer_read_op_transpose(rw: &mut Rw<'_, '_>, op: OpId) -> bool {
+    #[rewrite(vector::TransposeOp)]
+    fn combine_transfer_read_op_transpose<'a>(rw: &mut Rw<'_, 'a>, op: OpId, _: vector::TransposeOp<'a>) -> bool {
         let b = &*rw.body;
         let mut source = b[op].operands()[0];
         let res_ty = b[b[op].results[0]].ty.clone();
@@ -654,7 +656,7 @@ impl PrepareVectorToMma {
             let Type::Shaped(s) = &b[source].ty else { return false };
             read_ty = res_ty.with_element((*s.elem).clone());
         }
-        let Some(read) = b.def_named(source, "vector.transfer_read") else { return false };
+        let Some(read) = b.def_of::<vector::TransferReadOp>(source) else { return false };
         let Some(map) = b.affine_map(read, "permutation_map") else { return false };
         if map.results.is_empty() {
             return false;
@@ -684,7 +686,7 @@ impl PrepareVectorToMma {
     pub fn promote_allocas(body: &mut crate::Body<'_>, root: OpId) {
         let mut allocas = Vec::new();
         body.walk(root, &mut |o| allocas.push(o));
-        let allocas: Vec<OpId> = allocas.into_iter().filter(|o| body[*o].name() == "memref.alloca" && memref_of(&body[body[*o].results[0]].ty).is_some() && !VectorToXegpu::shared_memory(&body[body[*o].results[0]].ty)).collect();
+        let allocas: Vec<OpId> = allocas.into_iter().filter(|o| body[*o].is::<memref::AllocaOp>() && memref_of(&body[body[*o].results[0]].ty).is_some() && !VectorToXegpu::shared_memory(&body[body[*o].results[0]].ty)).collect();
         for a in allocas {
             let r = body[a].results[0];
             Self::to_slm(body, r);

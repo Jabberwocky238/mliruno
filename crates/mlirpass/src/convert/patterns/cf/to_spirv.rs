@@ -1,4 +1,5 @@
 use alloc::vec::Vec;
+use mlirformat::cf;
 
 use crate::patterns;
 
@@ -30,8 +31,8 @@ impl CfToSpirv {
         true
     }
 
-    #[convert("cf.br")]
-    fn br(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(cf::Br)]
+    fn br<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: cf::Br<'a>) -> bool {
         let Some(args) = ConversionRewriter::one_to_one(operands) else { return false };
         let dest = cr.rw.body[op].successors()[0];
         if !Self::legalize_args(cr, dest) {
@@ -41,8 +42,8 @@ impl CfToSpirv {
         true
     }
 
-    #[convert("cf.cond_br")]
-    fn cond_br(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(cf::CondBr)]
+    fn cond_br<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: cf::CondBr<'a>) -> bool {
         let Some(ops) = ConversionRewriter::one_to_one(operands) else { return false };
         let b = &*cr.rw.body;
         let (tr, fr) = (b.successor_operands(op, 0).expect("cond_br"), b.successor_operands(op, 1).expect("cond_br"));

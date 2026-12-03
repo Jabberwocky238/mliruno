@@ -110,7 +110,7 @@ impl AmdgpuCvtToRocdl {
     fn ext_packed_fp8(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: AmdgpuRocdlOptions) -> bool {
         let chipset = o.chipset;
         let body = &cr.rw.body;
-        let (src_ty, res_ty) = (body[body[op].operands[0]].ty.clone(), body[body[op].results[0]].ty.clone());
+        let (src_ty, res_ty) = (body[body[op].operands()[0]].ty.clone(), body[body[op].results[0]].ty.clone());
         let Some(kind) = Small::of_chipset(chipset, src_ty.element_type()) else { return false };
         let Some(f32t) = cr.converted(&res_ty) else { return false };
         let Some(index) = AmdgpuOperands::int(cr, op, "index") else { return false };
@@ -138,7 +138,7 @@ impl AmdgpuCvtToRocdl {
             return false;
         }
         let body = &cr.rw.body;
-        let (src_ty, res_ty) = (body[body[op].operands[0]].ty.clone(), body[body[op].results[0]].ty.clone());
+        let (src_ty, res_ty) = (body[body[op].operands()[0]].ty.clone(), body[body[op].results[0]].ty.clone());
         let (Some(kind), Some(dst)) = (Small::ocp(src_ty.element_type()), wide(res_ty.element_type())) else { return false };
         let Some(index) = AmdgpuOperands::int(cr, op, "index") else { return false };
         let packed = match kind {
@@ -166,7 +166,7 @@ impl AmdgpuCvtToRocdl {
             return false;
         }
         let body = &cr.rw.body;
-        let (src_ty, res_ty) = (body[body[op].operands[0]].ty.clone(), body[body[op].results[0]].ty.clone());
+        let (src_ty, res_ty) = (body[body[op].operands()[0]].ty.clone(), body[body[op].results[0]].ty.clone());
         let src_elem = src_ty.element_type().clone();
         let (Some(kind), Some(srcn)) = (Small::ocp(res_ty.element_type()), wide(&src_elem)) else { return false };
         let (Some(index), Some(res)) = (AmdgpuOperands::int(cr, op, "index"), cr.converted(&res_ty)) else { return false };

@@ -1990,6 +1990,8 @@ pub struct YieldOp<'a> {
     pub operands_ty: Vec<Type<'a>>,
 }
 
+pub use super::vector_ops::Shuffle;
+
 /// The `vector` dialect.
 #[mlir::dialect(
     "vector",

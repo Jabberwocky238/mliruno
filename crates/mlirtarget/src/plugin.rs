@@ -24,7 +24,8 @@ use alloc::vec::Vec;
 
 use mlirbytecode::Binaries;
 use mlirformat::{Error, MlirOpt};
-use mlirpass::{Body, Ctx, Exec, Interfaces, OpId, OptLevel, Passes};
+use mlirformat::OpId;
+use mlirpass::{Body, Ctx, Exec, Interfaces, OptLevel, Passes};
 
 /// What a plugin of this crate adds to: every crate's registry below, and the formats.
 pub struct Registry<'r, 'i> {

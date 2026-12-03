@@ -10,8 +10,8 @@ pub struct BufferizationToMemref;
 
 #[patterns]
 impl BufferizationToMemref {
-    #[convert("bufferization.clone")]
-    fn clone(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(bufferization::CloneOp)]
+    fn clone<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: bufferization::CloneOp<'a>) -> bool {
         let input = cr.rw.body[op].operands()[0];
         let ty = cr.rw.body[cr.rw.body[op].results[0]].ty.clone();
         let Type::Shaped(s) = &ty else { return false };

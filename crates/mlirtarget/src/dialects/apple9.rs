@@ -7,7 +7,7 @@ use alloc::format;
 use alloc::vec::Vec;
 
 use crate::dialects::isa::{RegType, ShaderStage};
-use mlirformat::{Attribute, Error, Region, Type, mlir};
+use mlirformat::{Attribute, Error, RegionId, Type, mlir};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Apple9Type<'e>(pub &'e str);
@@ -59,7 +59,7 @@ pub struct Apple9Kernel<'a> {
     pub gprs: Option<u32>,
     pub shared: Option<u32>,
     pub workgroup: Option<u32>,
-    pub body: Region<'a>,
+    pub body: RegionId,
 }
 
 #[mlir::dialect("apple9", ops = [Apple9Kernel])]

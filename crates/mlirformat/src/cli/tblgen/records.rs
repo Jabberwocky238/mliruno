@@ -129,11 +129,30 @@ struct Group {
     variadic: bool,
     result: bool,
     fixed: Option<String>,
+    /// an `Optional<..>` result, there or not
+    optional: bool,
     strip: Option<String>,
 }
 
 /// Ops whose assembly format the generated syntax does not reproduce yet: they are read and printed in
 /// the generic form (which `mlir-opt` reads too) until the syntax learns what their format needs.
+/// Formats that read and print as an op's C++ `parse` / `print` do, for ops of no assembly
+/// format of their own
+const CPP_FORMATS: &[(&str, &str)] = &[
+    (
+        "bufferization.alloc_tensor",
+        "`(` $dynamic_sizes `)` (`copy` `(` $copy^ `)`)? (`size_hint` `` `=` `` $size_hint^)? attr-dict `:` type($result)",
+    ),
+    (
+        "linalg.pack",
+        "$source (`padding_value` `(` $padding_value^ `:` type($padding_value) `)`)? (`outer_dims_perm` `=` $outer_dims_perm^)? `inner_dims_pos` `=` $inner_dims_pos `inner_tiles` `=` custom<DynamicIndexList>($inner_tiles, $static_inner_tiles) `into` $dest attr-dict `:` type($source) `->` type($dest)",
+    ),
+    (
+        "linalg.unpack",
+        "$source (`outer_dims_perm` `=` $outer_dims_perm^)? `inner_dims_pos` `=` $inner_dims_pos `inner_tiles` `=` custom<DynamicIndexList>($inner_tiles, $static_inner_tiles) `into` $dest attr-dict `:` type($source) `->` type($dest)",
+    ),
+];
+
 const GENERIC_ONLY: &[(&str, &str)] = &[
     ("acc.gpu_shared_memory", "custom form not matched yet"),
     ("acc.reduction.recipe", "`attr-dict-with-keyword` before the regions not matched yet"),
@@ -142,6 +161,7 @@ const GENERIC_ONLY: &[(&str, &str)] = &[
     ("acc.reduction_combine", "custom form not matched yet"),
     ("acc.reduction_init", "custom form not matched yet"),
     ("irdl.base", "custom form not matched yet"),
+    ("shard.sharding", "`split_axes` in the `[..]` syntax of its own attribute not matched yet"),
     ("irdl.operands", "named value lists not matched yet"),
     ("irdl.regions", "named value lists not matched yet"),
     ("irdl.results", "named value lists not matched yet"),
@@ -286,6 +306,16 @@ impl Records {
     }
 
     fn spell(&self, call: &str) -> Option<String> {
+        // types a dialect's C++ defines (no `TypeDef` to read the mnemonic of), as it prints them
+        const CPP_TYPES: [(&str, &str); 4] = [
+            ("mlir::gpu::AsyncTokenType", "!gpu.async.token"),
+            ("mlir::gpu::SparseDnTensorHandleType", "!gpu.sparse.dntensor_handle"),
+            ("mlir::gpu::SparseSpMatHandleType", "!gpu.sparse.spmat_handle"),
+            ("mlir::gpu::SparseSpGEMMOpHandleType", "!gpu.sparse.spgemmop_handle"),
+        ];
+        if let Some((_, text)) = call.strip_suffix("::get($_builder.getContext())").and_then(|c| CPP_TYPES.iter().find(|(cpp, _)| c.trim_start_matches("::") == *cpp)) {
+            return Some((*text).into());
+        }
         if let Some(cpp) = call.strip_suffix(">()").and_then(|c| c.rsplit_once("getType<")).map(|(_, t)| t) {
             let (dialect, mnemonic) = self.type_def_by_cpp(cpp)?;
             return Some(format!("!{dialect}.{mnemonic}"));
@@ -530,7 +560,10 @@ impl Records {
             .or_else(|| Self::dense_array(constraint))
             .or_else(|| chain.iter().find_map(|c| Self::dense_array(c).or_else(|| storage(c).and_then(|s| Self::dense_array(&s)))))
         {
-            return (format!("#[attr({name}, dense = {el:?})]"), ty.into());
+            // the default an empty array, the only one dense arrays have upstream
+            let empty = defaulted && self.text(constraint, "defaultValue").is_some_and(|v| v.trim() == "{}");
+            let default = if empty { ", default = \"{}\"" } else { "" };
+            return (format!("#[attr({name}, dense = {el:?}{default})]"), ty.into());
         }
         let default = filled.then(|| self.text(constraint, "defaultValue")).flatten();
         if let Some(int) = chain.iter().find_map(|c| Self::int_attr(c)) {
@@ -542,6 +575,10 @@ impl Records {
         }
         if chain.iter().any(|c| self.is_a(c, "BoolAttr")) && let Some(v) = default.filter(|v| matches!(*v, "true" | "false")) {
             return (format!("#[attr({name}, default = \"{v}\")]"), "Option<Attribute<'a>>".into());
+        }
+        if default.is_some_and(|v| v.trim() == "{}") && chain.iter().any(|c| self.is_a(c, "ArrayAttr") || self.is_a(c, "TypedArrayAttrBase")) {
+            // an array of nothing by default
+            return (format!("#[attr({name}, default = \"[]\")]"), "Option<Attribute<'a>>".into());
         }
         if self.is_a(base, "SymbolNameAttr") || self.is_a(constraint, "SymbolNameAttr") {
             return (format!("#[attr({name}, symbol)]"), ty.into());
@@ -593,7 +630,7 @@ impl Records {
             if self.is_a(constraint, "TypeConstraint") {
                 let variadic = self.is_a(constraint, "Variadic") || self.is_a(constraint, "Optional") || self.is_a(constraint, "VariadicOfVariadic");
                 let base = self.field(constraint, "baseType").and_then(Self::def_of).unwrap_or(constraint);
-                groups.push(Group { name: ods.into(), variadic, result: false, fixed: self.buildable(base), strip: self.type_def(constraint) });
+                groups.push(Group { name: ods.into(), variadic, result: false, fixed: self.buildable(base), strip: self.type_def(constraint), optional: false });
                 operand_names.push(ods);
             } else {
                 let (marker, ty) = self.property(constraint, ods, dialect);
@@ -611,7 +648,7 @@ impl Records {
             };
             let variadic = self.is_a(constraint, "Variadic") || self.is_a(constraint, "Optional");
             let base = self.field(constraint, "baseType").and_then(Self::def_of).unwrap_or(constraint);
-            groups.push(Group { name: ods.clone(), variadic, result: true, fixed: self.buildable(base), strip: self.type_def(constraint) });
+            groups.push(Group { name: ods.clone(), variadic, result: true, fixed: self.buildable(base), strip: self.type_def(constraint), optional: self.is_a(constraint, "Optional") });
             results.push(ods);
         }
         let mut parent: Vec<usize> = (0..groups.len()).collect();
@@ -707,7 +744,12 @@ impl Records {
         for (i, g) in groups.iter().enumerate().filter(|(_, g)| !g.result) {
             var_of.entry(classes[i]).or_insert_with(|| (Self::ident(&format!("{}_ty", g.name)), format!("{}_ty", g.name)));
         }
-        let class_variadic = |c: usize| groups.iter().enumerate().filter(|(i, _)| classes[*i] == c).all(|(_, g)| g.variadic && g.fixed.is_none());
+        // an optional result's type is a list, empty where the result is left out; operands that
+        // share a type have one, whatever their number
+        let class_variadic = |c: usize| {
+            let mut members = groups.iter().enumerate().filter(|(i, _)| classes[*i] == c).map(|(_, g)| g);
+            members.clone().any(|g| g.result && g.optional) || members.all(|g| g.variadic && g.fixed.is_none())
+        };
         let class_strip = |c: usize| {
             let mut members = groups.iter().enumerate().filter(|(i, _)| classes[*i] == c).map(|(_, g)| g.strip.as_deref());
             let first = members.next().flatten();
@@ -774,7 +816,7 @@ impl Records {
         let (format, generic_why) = match GENERIC_ONLY.iter().find(|(n, _)| *n == name) {
             Some((_, why)) => (None, Some((*why).to_string())),
             None if variadic.iter().filter(|v| **v).count() > 1 => (None, Some("several variadic results".into())),
-            None => self.format(op, &fields, &results, &variadic),
+            None => self.format(op, &name, &fields, &results, &variadic),
         };
         GenOp { rust, name, summary, description, format, generic_why, results: results.iter().map(|r| Self::ident(r)).collect(), fields }
     }
@@ -785,7 +827,10 @@ impl Records {
         let results: Vec<(String, bool)> = results.iter().cloned().zip(variadic.iter().copied()).collect();
         let spelled = |groups: &[(String, bool)], typed: bool| -> Option<String> {
             if groups.len() > 1 && groups.iter().any(|(_, v)| *v) {
-                return None;
+                // the types of all operands, one list however many each has (an optional result
+                // is no list of its struct's)
+                let of_operands = groups.first().is_some_and(|g| operands.first() == Some(g));
+                return (typed && of_operands).then(|| format!("type({})", groups.iter().map(|(n, _)| format!("${n}")).collect::<Vec<_>>().join(", ")));
             }
             let one = |(n, _): &(String, bool)| if typed { format!("qualified(type(${n}))") } else { format!("${n}") };
             Some(groups.iter().map(one).collect::<Vec<_>>().join(" `,` "))
@@ -803,7 +848,9 @@ impl Records {
                 .into_iter()
                 .find(|(w, _, _)| word_start && rest.starts_with(w) && !rest[w.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'));
             let in_fn = out.trim_end().ends_with("functional-type(") || (out.trim_end().ends_with(',') && out.contains("functional-type(") && !out.rsplit("functional-type(").next().is_some_and(|t| t.contains(')')));
-            let listed = |g: &[(String, bool)]| (g.iter().filter(|(_, v)| *v).count() <= 1 && !g.is_empty()).then(|| g.iter().map(|(n, _)| format!("${n}")).collect::<Vec<_>>().join(" "));
+            // the groups' types are told apart by how many operands each read already
+            // (none for no groups: an empty side of the function type)
+            let listed = |g: &[(String, bool)]| Some(g.iter().map(|(n, _)| format!("${n}")).collect::<Vec<_>>().join(" "));
             match directive {
                 Some((w, g, false)) if in_fn && let Some(s) = listed(g) => {
                     out.push_str(&s);
@@ -827,8 +874,9 @@ impl Records {
         out
     }
 
-    fn format(&self, op: &str, fields: &[GenField], results: &[String], variadic: &[bool]) -> (Option<String>, Option<String>) {
-        let Some(raw) = self.text(op, "assemblyFormat").filter(|f| !f.trim().is_empty()) else {
+    fn format(&self, op: &str, name: &str, fields: &[GenField], results: &[String], variadic: &[bool]) -> (Option<String>, Option<String>) {
+        let cpp = CPP_FORMATS.iter().find(|(n, _)| *n == name).map(|(_, f)| *f);
+        let Some(raw) = self.text(op, "assemblyFormat").filter(|f| !f.trim().is_empty()).or(cpp) else {
             let why = if self.field(op, "hasCustomAssemblyFormat").and_then(Json::as_i64) == Some(1) { "custom C++ syntax" } else { "no assembly format" };
             return (None, Some(why.into()));
         };
@@ -864,15 +912,20 @@ impl Records {
                     &rest[end..]
                 }
                 ' ' | '(' | ')' | '?' | '^' | ',' | '|' => &rest[1..],
+                // a C++ expression a directive takes
+                '"' => match rest[1..].find('"') {
+                    Some(end) => &rest[end + 2..],
+                    None => return (None, Some("an unclosed string".into())),
+                },
                 _ if rest.starts_with("custom<") => {
                     let after = &rest["custom<".len()..];
                     match after.split_once('>') {
-                        Some((name, tail)) if mlirformat::syntax::known(name) => tail,
+                        Some((name, tail)) if mlirformat::syntax::known(name) || mlirformat::syntax::native(name) => tail,
                         Some((name, _)) => return (None, Some(format!("directive `custom<{name}>`"))),
                         None => return (None, Some("`custom<` without its `>`".into())),
                     }
                 }
-                _ => match ["type(", "functional-type(", "qualified(", "attr-dict-with-keyword", "attr-dict", "oilist("].iter().find(|w| rest.starts_with(**w)) {
+                _ => match ["type(", "functional-type(", "qualified(", "attr-dict-with-keyword", "attr-dict", "prop-dict", "oilist("].iter().find(|w| rest.starts_with(**w)) {
                     Some(w) => &rest[w.len()..],
                     None => return (None, Some(format!("directive `{}`", rest.split([' ', '(']).next().unwrap_or(rest)))),
                 },
@@ -941,6 +994,16 @@ impl GenDialect {
                 }
             }
             let _ = writeln!(out, "}}\n");
+        }
+        // an op written by hand is the dialect's as much as the others: by this module's path too
+        let mut by_hand: Vec<&str> = self.ops.iter().filter_map(|o| hand.get(&o.name).map(String::as_str)).collect();
+        by_hand.sort_unstable();
+        by_hand.dedup();
+        for path in by_hand {
+            let _ = writeln!(out, "pub use {path};");
+        }
+        if !hand.is_empty() {
+            out.push('\n');
         }
         let mut args = format!("{:?}", self.name);
         // an op written by hand is the struct of its file, not one of these

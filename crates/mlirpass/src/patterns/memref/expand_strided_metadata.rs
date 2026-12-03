@@ -45,7 +45,7 @@ impl<'a> Rewriter<'_, 'a> {
         let base = Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(Vec::new()), elem: s.elem.clone(), extras: space }));
         let mut types = vec![base, Type::Index];
         types.extend(vec![Type::Index; 2 * rank]);
-        self.gen_op::<memref::ExtractStridedMetadataOp>(&[src], &types)
+        self.emit(memref::ExtractStridedMetadataOp::new(src, self.body[src].ty.clone(), types[0].clone(), types[1].clone(), types[2].clone(), types[3].clone()))
     }
 
     fn reinterpret_cast_data(&self, src: ValueId, offset: Ofr, sizes: &[Ofr], strides: &[Ofr]) -> OpData<'a> {
@@ -121,7 +121,7 @@ impl<'a> Rewriter<'_, 'a> {
 
     fn reshape_metadata(&mut self, r: OpId) -> Option<Metadata> {
         let b = &*self.body;
-        let expand = b[r].name() == "memref.expand_shape";
+        let expand = b[r].is::<memref::ExpandShapeOp>();
         let src = b[r].operands()[0];
         let st = memref(&b[src].ty)?.clone();
         let rt = memref(&b[b[r].results[0]].ty)?.clone();
@@ -289,8 +289,8 @@ pub struct Rules;
 
 #[crate::patterns]
 impl Rules {
-    #[rewrite("memref.subview")]
-    fn subview_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(memref::SubViewOp)]
+    fn subview_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: memref::SubViewOp<'a>) -> bool {
         rw.set_before(op);
         let Some(m) = rw.subview_metadata(op) else { return false };
         let ty = rw.body[rw.body[op].results[0]].ty.clone();
@@ -299,8 +299,8 @@ impl Rules {
         true
     }
 
-    #[rewrite("memref.expand_shape")]
-    fn expand_shape_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(memref::ExpandShapeOp)]
+    fn expand_shape_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: memref::ExpandShapeOp<'a>) -> bool {
         rw.set_before(op);
         let Some(m) = rw.reshape_metadata(op) else { return false };
         let ty = rw.body[rw.body[op].results[0]].ty.clone();
@@ -309,8 +309,8 @@ impl Rules {
         true
     }
 
-    #[rewrite("memref.collapse_shape")]
-    fn collapse_shape_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(memref::CollapseShapeOp)]
+    fn collapse_shape_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: memref::CollapseShapeOp<'a>) -> bool {
         rw.set_before(op);
         let Some(m) = rw.reshape_metadata(op) else { return false };
         let ty = rw.body[rw.body[op].results[0]].ty.clone();
@@ -319,36 +319,36 @@ impl Rules {
         true
     }
 
-    #[rewrite("memref.extract_strided_metadata")]
-    fn extract_strided_metadata_op_alloc_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool { alloc_folder(rw, op, "memref.alloc") }
+    #[rewrite(memref::ExtractStridedMetadataOp)]
+    fn extract_strided_metadata_op_alloc_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: memref::ExtractStridedMetadataOp<'a>) -> bool { alloc_folder(rw, op, "memref.alloc") }
 
-    #[rewrite("memref.extract_strided_metadata")]
-    fn extract_strided_metadata_op_alloca_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool { alloc_folder(rw, op, "memref.alloca") }
+    #[rewrite(memref::ExtractStridedMetadataOp)]
+    fn extract_strided_metadata_op_alloca_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: memref::ExtractStridedMetadataOp<'a>) -> bool { alloc_folder(rw, op, "memref.alloca") }
 
-    #[rewrite("memref.extract_strided_metadata")]
-    fn extract_strided_metadata_op_collapse_shape_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(memref::ExtractStridedMetadataOp)]
+    fn extract_strided_metadata_op_collapse_shape_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: memref::ExtractStridedMetadataOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(r) = b.def_named(b[op].operands()[0], "memref.collapse_shape") else { return false };
+        let Some(r) = b.def_of::<memref::CollapseShapeOp>(b[op].operands()[0]) else { return false };
         rw.set_before(op);
         let Some(m) = rw.reshape_metadata(r) else { return false };
         rw.replace_metadata(op, m);
         true
     }
 
-    #[rewrite("memref.extract_strided_metadata")]
-    fn extract_strided_metadata_op_expand_shape_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(memref::ExtractStridedMetadataOp)]
+    fn extract_strided_metadata_op_expand_shape_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: memref::ExtractStridedMetadataOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(r) = b.def_named(b[op].operands()[0], "memref.expand_shape") else { return false };
+        let Some(r) = b.def_of::<memref::ExpandShapeOp>(b[op].operands()[0]) else { return false };
         rw.set_before(op);
         let Some(m) = rw.reshape_metadata(r) else { return false };
         rw.replace_metadata(op, m);
         true
     }
 
-    #[rewrite("memref.extract_strided_metadata")]
-    fn extract_strided_metadata_op_get_global_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(memref::ExtractStridedMetadataOp)]
+    fn extract_strided_metadata_op_get_global_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: memref::ExtractStridedMetadataOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(g) = b.def_named(b[op].operands()[0], "memref.get_global") else { return false };
+        let Some(g) = b.def_of::<memref::GetGlobalOp>(b[op].operands()[0]) else { return false };
         let gv = b[g].results[0];
         let Some(mt) = memref(&b[gv].ty) else { return false };
         if mt.extras.iter().any(|x| x.is_layout()) {
@@ -378,22 +378,22 @@ impl Rules {
         true
     }
 
-    #[rewrite("memref.extract_strided_metadata")]
-    fn extract_strided_metadata_op_assume_alignment_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(memref::ExtractStridedMetadataOp)]
+    fn extract_strided_metadata_op_assume_alignment_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: memref::ExtractStridedMetadataOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(a) = b.def_named(b[op].operands()[0], "memref.assume_alignment") else { return false };
+        let Some(a) = b.def_of::<memref::AssumeAlignmentOp>(b[op].operands()[0]) else { return false };
         let src = b[a].operands()[0];
         let types = b.types(&b[op].results.clone());
-        rw.replace_gen::<memref::ExtractStridedMetadataOp>(op, &[src], &types);
+        rw.replace_by(op, memref::ExtractStridedMetadataOp::new(src, rw.body[src].ty.clone(), types[0].clone(), types[1].clone(), types[2].clone(), types[3].clone()));
         true
     }
 
-    #[rewrite("memref.extract_aligned_pointer_as_index")]
-    fn rewrite_extract_aligned_pointer_as_index_of_view_like_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(memref::ExtractAlignedPointerAsIndexOp)]
+    fn rewrite_extract_aligned_pointer_as_index_of_view_like_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: memref::ExtractAlignedPointerAsIndexOp<'a>) -> bool {
         let b = &*rw.body;
         let src = b[op].operands()[0];
         let Def::Result(v, _) = b[src].def else { return false };
-        if !matches!(&*b[v].name(), "memref.subview" | "memref.reinterpret_cast") {
+        if !(b[v].is::<memref::SubViewOp>() || b[v].is::<memref::ReinterpretCastOp>()) {
             return false;
         }
         let s = b[v].operands()[0];
@@ -401,10 +401,10 @@ impl Rules {
         true
     }
 
-    #[rewrite("memref.extract_strided_metadata")]
-    fn extract_strided_metadata_op_reinterpret_cast_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(memref::ExtractStridedMetadataOp)]
+    fn extract_strided_metadata_op_reinterpret_cast_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: memref::ExtractStridedMetadataOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(rc) = b.def_named(b[op].operands()[0], "memref.reinterpret_cast") else { return false };
+        let Some(rc) = b.def_of::<memref::ReinterpretCastOp>(b[op].operands()[0]) else { return false };
         let src = b[rc].operands()[0];
         if memref(&b[src].ty).is_none() {
             return false;
@@ -421,20 +421,20 @@ impl Rules {
         true
     }
 
-    #[rewrite("memref.extract_strided_metadata")]
-    fn extract_strided_metadata_op_subview_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(memref::ExtractStridedMetadataOp)]
+    fn extract_strided_metadata_op_subview_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: memref::ExtractStridedMetadataOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(sv) = b.def_named(b[op].operands()[0], "memref.subview") else { return false };
+        let Some(sv) = b.def_of::<memref::SubViewOp>(b[op].operands()[0]) else { return false };
         rw.set_before(op);
         let Some(m) = rw.subview_metadata(sv) else { return false };
         rw.replace_metadata(op, m);
         true
     }
 
-    #[rewrite("memref.extract_strided_metadata")]
-    fn extract_strided_metadata_op_memory_space_cast_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(memref::ExtractStridedMetadataOp)]
+    fn extract_strided_metadata_op_memory_space_cast_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: memref::ExtractStridedMetadataOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(c) = b.def_named(b[op].operands()[0], "memref.memory_space_cast") else { return false };
+        let Some(c) = b.def_of::<memref::MemorySpaceCastOp>(b[op].operands()[0]) else { return false };
         let src = b[c].operands()[0];
         let cast_ty = b[b[c].results[0]].ty.clone();
         let base_used = !b[b[op].results[0]].uses.is_empty();
@@ -445,7 +445,7 @@ impl Rules {
             let Type::Shaped(bt) = rw.body[results[0]].ty.clone() else { return false };
             let space: Vec<Attribute> = memref(&cast_ty).map_or(Vec::new(), |s| s.extras.iter().filter(|a| !a.is_layout()).cloned().collect());
             let nt = Type::Shaped(alloc::boxed::Box::new(Shaped { extras: space, ..*bt }));
-            let o = rw.gen_op::<memref::MemorySpaceCastOp>(&[results[0]], &[nt]);
+            let o = rw.emit(memref::MemorySpaceCastOp::new(results[0], rw.body[results[0]].ty.clone(), nt));
             results[0] = rw.body[o].results[0];
         } else {
             results[0] = rw.body[op].results[0];
@@ -454,10 +454,10 @@ impl Rules {
         true
     }
 
-    #[rewrite("memref.extract_strided_metadata")]
-    fn extract_strided_metadata_op_extract_strided_metadata_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(memref::ExtractStridedMetadataOp)]
+    fn extract_strided_metadata_op_extract_strided_metadata_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: memref::ExtractStridedMetadataOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(s) = b.def_named(b[op].operands()[0], "memref.extract_strided_metadata") else { return false };
+        let Some(s) = b.def_of::<memref::ExtractStridedMetadataOp>(b[op].operands()[0]) else { return false };
         let base = b[s].results[0];
         rw.set_before(op);
         let zero = rw.value_of(Ofr::C(0));

@@ -1614,7 +1614,7 @@ pub struct EliminateBarriersOp<'a> {
 pub struct MapForallToBlocks<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub grid_dims: Option<Attribute<'a>>,
     pub generate_gpu_launch: bool,
     pub target_ty: Type<'a>,
@@ -1713,7 +1713,7 @@ pub struct MapForallToBlocks<'a> {
 pub struct MapNestedForallToThreads<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}")]
     pub block_dims: Option<Attribute<'a>>,
     #[attr(default = "true")]
     pub sync_after_distribute: Option<Attribute<'a>>,
@@ -2170,7 +2170,7 @@ pub struct MatchStructuredNumInputsOp<'a> {
 /// one payload operation. It produces a definite failure when the handle is
 /// not associated with exactly one payload operation.
 ///
-/// Generic form only (directive `custom<SemiFunctionType>`).
+/// Generic form only (directive `regions`).
 #[mlir::op("transform.match.structured", results(outputs))]
 pub struct MatchStructuredOp<'a> {
     #[slot(current_ty)]
@@ -2198,9 +2198,7 @@ pub struct MatchStructuredOp<'a> {
 ///
 /// Succeeds if the operand is associated with exactly one structured payload
 /// operation. Produces a silenceable failure otherwise.
-///
-/// Generic form only (directive `custom<SemiFunctionType>`).
-#[mlir::op("transform.match.structured.rank", results(rank))]
+#[mlir::op("transform.match.structured.rank", format = "$operand_handle attr-dict `:` custom<SemiFunctionType>(type($operand_handle), type($rank), \"false\")", results(rank))]
 pub struct MatchStructuredRankOp<'a> {
     #[slot(operand_handle_ty)]
     pub operand_handle: ValueId,
@@ -2755,15 +2753,13 @@ pub struct FlattenElementwiseLinalgOp<'a> {
 /// These are only used to hint alignment or equality between the pack/unpack
 /// operations inner tile sizes, and the loop tile sizes. No other operation
 /// needs them.
-///
-/// Generic form only (directive `custom<InnerTileAlignmentArray>`).
-#[mlir::op("transform.structured.fuse_into_containing_op", results(fused_op, new_containing_op))]
+#[mlir::op("transform.structured.fuse_into_containing_op", format = "$producer_op `into` $containing_op (`inner_tile_alignments` `=` custom<InnerTileAlignmentArray>($inner_tile_alignments)^)? attr-dict `:` functional-type($producer_op $containing_op, $fused_op $new_containing_op)", results(fused_op, new_containing_op))]
 pub struct FuseIntoContainingOp<'a> {
     #[slot(producer_op_ty)]
     pub producer_op: ValueId,
     #[slot(containing_op_ty)]
     pub containing_op: ValueId,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub inner_tile_alignments: Option<Attribute<'a>>,
     pub producer_op_ty: Type<'a>,
     pub containing_op_ty: Type<'a>,
@@ -2792,9 +2788,7 @@ pub struct FuseIntoContainingOp<'a> {
 /// These are only used to hint alignment or equality between the pack/unpack
 /// operations inner tile sizes, and the loop tile sizes. No other operation
 /// needs them.
-///
-/// Generic form only (directive `custom<PackedOrDynamicIndexList>`).
-#[mlir::op("transform.structured.fuse", results(transformed, loops))]
+#[mlir::op("transform.structured.fuse", format = "$target oilist( `tile_sizes` custom<PackedOrDynamicIndexList>($packed_tile_sizes, $tile_sizes, $static_tile_sizes) | `interchange` custom<DynamicIndexList>($tile_interchange, $static_tile_interchange) ) (`inner_tile_alignments` `=` custom<InnerTileAlignmentArray>($inner_tile_alignments)^)? attr-dict `:` functional-type($target $tile_sizes $tile_interchange $packed_tile_sizes, $transformed $loops)", results(transformed, loops))]
 pub struct FuseOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -2804,11 +2798,11 @@ pub struct FuseOp<'a> {
     pub tile_interchange: Vec<ValueId>,
     #[slot(packed_tile_sizes_ty)]
     pub packed_tile_sizes: Vec<ValueId>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub static_tile_sizes: Option<Attribute<'a>>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub static_tile_interchange: Option<Attribute<'a>>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub inner_tile_alignments: Option<Attribute<'a>>,
     pub apply_cleanup: bool,
     pub use_forall: bool,
@@ -2832,9 +2826,7 @@ pub struct FuseOp<'a> {
 /// silenceable failure.  The return handle points to only the subset of
 /// successfully produced equivalent generic operations, which can be empty or
 /// contain the original ops if they were already in generic form.
-///
-/// Generic form only (directive `custom<SemiFunctionType>`).
-#[mlir::op("transform.structured.generalize", results(transformed))]
+#[mlir::op("transform.structured.generalize", format = "$target attr-dict `:` custom<SemiFunctionType>(type($target), type($transformed), \"false\")", results(transformed))]
 pub struct GeneralizeOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -2865,7 +2857,7 @@ pub struct HoistPadBuildPackingLoopNestOp<'a> {
     pub target: ValueId,
     #[slot(loop_ty, name = "loop")]
     pub loop_: ValueId,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}")]
     pub transpose: Option<Attribute<'a>>,
     pub target_ty: Type<'a>,
     pub loop_ty: Type<'a>,
@@ -2898,7 +2890,7 @@ pub struct HoistPadOp<'a> {
     pub target: ValueId,
     #[attr(int = "i64")]
     pub num_loops: Attribute<'a>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}")]
     pub transpose: Option<Attribute<'a>>,
     pub target_ty: Type<'a>,
     pub transformed: Type<'a>,
@@ -2979,13 +2971,11 @@ pub struct InsertSliceToCopyOp<'a> {
 /// If any interchange fails, the transform produces a definite failure.
 /// The return handle points to only the subset of successfully produced
 /// interchanged operations, which can be empty.
-///
-/// Generic form only (directive `custom<SemiFunctionType>`).
-#[mlir::op("transform.structured.interchange", results(transformed))]
+#[mlir::op("transform.structured.interchange", format = "$target (`iterator_interchange` `=` $iterator_interchange^)? attr-dict `:` custom<SemiFunctionType>(type($target), type($transformed), \"false\")", results(transformed))]
 pub struct InterchangeOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub iterator_interchange: Option<Attribute<'a>>,
     pub target_ty: Type<'a>,
     pub transformed: Type<'a>,
@@ -3278,11 +3268,11 @@ pub struct PackGreedilyOp<'a> {
     pub target: ValueId,
     #[slot(matmul_packed_sizes_ty)]
     pub matmul_packed_sizes: Vec<ValueId>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}")]
     pub static_matmul_packed_sizes: Option<Attribute<'a>>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}")]
     pub matmul_padded_sizes_next_multiple_of: Option<Attribute<'a>>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}")]
     pub matmul_inner_dims_order: Option<Attribute<'a>>,
     pub target_ty: Type<'a>,
     pub matmul_packed_sizes_ty: Vec<Type<'a>>,
@@ -3353,7 +3343,7 @@ pub struct PackOp<'a> {
     pub target: ValueId,
     #[slot(packed_sizes_ty)]
     pub packed_sizes: Vec<ValueId>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}")]
     pub static_packed_sizes: Option<Attribute<'a>>,
     pub target_ty: Type<'a>,
     pub packed_sizes_ty: Vec<Type<'a>>,
@@ -3401,9 +3391,9 @@ pub struct PackTransposeOp<'a> {
     pub target_pack_or_un_pack_op: ValueId,
     #[slot(target_linalg_op_ty)]
     pub target_linalg_op: ValueId,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub outer_perm: Option<Attribute<'a>>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub inner_perm: Option<Attribute<'a>>,
     pub target_pack_or_un_pack_op_ty: Type<'a>,
     pub target_linalg_op_ty: Type<'a>,
@@ -3436,19 +3426,21 @@ pub struct PackTransposeOp<'a> {
 /// silenceable failure.
 /// The return handle points to only the subset of successfully produced
 /// padded operations, which can be empty.
-///
-/// Generic form only (PadOp: format: unexpected `^)? (`use_prescribed_tensor_shapes` $use_prescribed_tensor_shapes^)? attr-dict `:` functional-type($target $pad_to_multiple_of, $padded $pad $copy)`).
-#[mlir::op("transform.structured.pad", results(padded, pad, copy))]
+#[mlir::op("transform.structured.pad", format = "$target (`pad_to_multiple_of` custom<DynamicIndexList>($pad_to_multiple_of, $static_pad_to_multiple_of)^)? (`use_prescribed_tensor_shapes` $use_prescribed_tensor_shapes^)? attr-dict `:` functional-type($target $pad_to_multiple_of, $padded $pad $copy)", results(padded, pad, copy))]
 pub struct PadOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
     #[slot(pad_to_multiple_of_ty)]
     pub pad_to_multiple_of: Vec<ValueId>,
+    #[attr(default = "[]")]
     pub padding_values: Option<Attribute<'a>>,
+    #[attr(default = "[]")]
     pub padding_dimensions: Option<Attribute<'a>>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub static_pad_to_multiple_of: Option<Attribute<'a>>,
+    #[attr(default = "[]")]
     pub nofold_flags: Option<Attribute<'a>>,
+    #[attr(default = "[]")]
     pub transpose_paddings: Option<Attribute<'a>>,
     pub copy_back_op: Option<Attribute<'a>>,
     pub use_prescribed_tensor_shapes: bool,
@@ -3492,16 +3484,15 @@ pub struct PadOp<'a> {
 /// transform succeeds. Otherwise the transform produces a silenceable failure.
 /// The return handle points to only the subset of successfully produced
 /// padded operations, which can be empty.
-///
-/// Generic form only (PadTilingInterfaceOp: format: unexpected `^)? (`pad_to_multiple_of` $pad_to_multiple_of^)? attr-dict `:` functional-type($target $padding_sizes, $padded $pad)`).
-#[mlir::op("transform.structured.pad_tiling_interface", results(padded, pad))]
+#[mlir::op("transform.structured.pad_tiling_interface", format = "$target `to` (`padding_sizes` custom<DynamicIndexList>($padding_sizes, $static_padding_sizes)^)? (`pad_to_multiple_of` $pad_to_multiple_of^)? attr-dict `:` functional-type($target $padding_sizes, $padded $pad)", results(padded, pad))]
 pub struct PadTilingInterfaceOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
     #[slot(padding_sizes_ty)]
     pub padding_sizes: Vec<ValueId>,
+    #[attr(default = "[]")]
     pub padding_values: Option<Attribute<'a>>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub static_padding_sizes: Option<Attribute<'a>>,
     pub pad_to_multiple_of: bool,
     pub target_ty: Type<'a>,
@@ -3526,13 +3517,13 @@ pub struct PadTilingInterfaceOp<'a> {
 ///
 /// When successful, the return handle points to the $target operation that
 /// was modified inplace.
-///
-/// Generic form only (directive `custom<SemiFunctionType>`).
-#[mlir::op("transform.structured.promote", results(transformed))]
+#[mlir::op("transform.structured.promote", format = "$target attr-dict `:` custom<SemiFunctionType>(type($target), type($transformed), \"false\")", results(transformed))]
 pub struct PromoteOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
+    #[attr(default = "[]")]
     pub operands_to_promote: Option<Attribute<'a>>,
+    #[attr(default = "[]")]
     pub use_full_tile_buffers: Option<Attribute<'a>>,
     pub use_full_tiles_by_default: bool,
     pub use_original_subview_size: bool,
@@ -3652,9 +3643,7 @@ pub struct RewriteInDestinationPassingStyleOp<'a> {
 /// dimensions after multiple transformations have been applied).
 /// Loops can always be recovered by navigating from the tiled operations if
 /// needed.
-///
-/// Generic form only (directive `custom<SemiFunctionType>`).
-#[mlir::op("transform.structured.scalarize", results(result))]
+#[mlir::op("transform.structured.scalarize", format = "$target attr-dict `:` custom<SemiFunctionType>(type($target), type($result), \"false\")", results(result))]
 pub struct ScalarizeOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -3675,9 +3664,7 @@ pub struct ScalarizeOp<'a> {
 /// handle points to only the subset of successfully produced equivalent specialized
 /// operations, which can be empty or contain the original ops if they were already
 /// in the target form.
-///
-/// Generic form only (directive `custom<SemiFunctionType>`).
-#[mlir::op("transform.structured.specialize", results(transformed))]
+#[mlir::op("transform.structured.specialize", format = "$target attr-dict `:` custom<SemiFunctionType>(type($target), type($transformed), \"false\")", results(transformed))]
 pub struct SpecializeOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -3969,7 +3956,9 @@ pub struct SplitReductionOp<'a> {
 pub struct TileReductionUsingForOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
+    #[attr(default = "[]")]
     pub reduction_dims: Option<Attribute<'a>>,
+    #[attr(default = "[]")]
     pub tile_sizes: Option<Attribute<'a>>,
     pub target_ty: Type<'a>,
     pub fill_op: Vec<Type<'a>>,
@@ -4048,10 +4037,11 @@ pub struct TileReductionUsingForOp<'a> {
 pub struct TileReductionUsingForallOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
+    #[attr(default = "[]")]
     pub reduction_dims: Option<Attribute<'a>>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}")]
     pub num_threads: Option<Attribute<'a>>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}")]
     pub tile_sizes: Option<Attribute<'a>>,
     pub mapping: Option<Attribute<'a>>,
     pub target_ty: Type<'a>,
@@ -4103,21 +4093,19 @@ pub struct TileReductionUsingForallOp<'a> {
 /// These are only used to hint alignment or equality between the pack/unpack
 /// operations inner tile sizes, and the loop tile sizes. No other operation
 /// needs them.
-///
-/// Generic form only (directive `custom<InnerTileAlignmentArray>`).
-#[mlir::op("transform.structured.tile_using_for", results(tiled_linalg_op, loops))]
+#[mlir::op("transform.structured.tile_using_for", format = "$target `tile_sizes` custom<DynamicIndexList>( $dynamic_sizes, $static_sizes, $scalable_sizes) (`interchange` `=` $interchange^)? (`inner_tile_alignments` `=` custom<InnerTileAlignmentArray>($inner_tile_alignments)^)? attr-dict `:` functional-type($target $dynamic_sizes, $tiled_linalg_op $loops)", results(tiled_linalg_op, loops))]
 pub struct TileUsingForOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
     #[slot(dynamic_sizes_ty)]
     pub dynamic_sizes: Vec<ValueId>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub static_sizes: Option<Attribute<'a>>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub interchange: Option<Attribute<'a>>,
-    #[attr(dense = "i1")]
+    #[attr(dense = "i1", default = "{}", optional)]
     pub scalable_sizes: Option<Attribute<'a>>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub inner_tile_alignments: Option<Attribute<'a>>,
     pub target_ty: Type<'a>,
     pub dynamic_sizes_ty: Vec<Type<'a>>,
@@ -4185,9 +4173,7 @@ pub struct TileUsingForOp<'a> {
 /// %3:2 = transform.structured.tile_using_forall %0 tile_sizes [0, %sz, 20]
 ///    : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
 /// ```
-///
-/// Generic form only (directive `custom<PackedOrDynamicIndexList>`).
-#[mlir::op("transform.structured.tile_using_forall", results(tiled_op, forall_op))]
+#[mlir::op("transform.structured.tile_using_forall", format = "$target oilist( `num_threads` custom<PackedOrDynamicIndexList>($packed_num_threads, $num_threads, $static_num_threads) | `tile_sizes` custom<PackedOrDynamicIndexList>($packed_tile_sizes, $tile_sizes, $static_tile_sizes)) (`(` `mapping` `=` $mapping^ `)`)? attr-dict `:` functional-type($target $num_threads $tile_sizes $packed_num_threads $packed_tile_sizes, $tiled_op $forall_op)", results(tiled_op, forall_op))]
 pub struct TileUsingForallOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -4199,9 +4185,9 @@ pub struct TileUsingForallOp<'a> {
     pub packed_num_threads: Vec<ValueId>,
     #[slot(packed_tile_sizes_ty)]
     pub packed_tile_sizes: Vec<ValueId>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub static_num_threads: Option<Attribute<'a>>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub static_tile_sizes: Option<Attribute<'a>>,
     pub mapping: Option<Attribute<'a>>,
     pub target_ty: Type<'a>,
@@ -4343,20 +4329,18 @@ pub struct VectorizeChildrenAndApplyPatternsOp<'a> {
 /// not a Linalg op or fails to vectorize. It produces a definite failure if
 /// the dynamic vector sizes (SSA values) do not satisfy the constraints
 /// mentioned above.
-///
-/// Generic form only (custom<DynamicIndexList> takes 2 argument(s)).
-#[mlir::op("transform.structured.vectorize")]
+#[mlir::op("transform.structured.vectorize", format = "$target oilist( `vector_sizes` custom<DynamicIndexList>( $vector_sizes, $static_vector_sizes, $scalable_sizes)) attr-dict `:` type($target)(`,`type($vector_sizes)^)?")]
 pub struct VectorizeOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
     #[slot(vector_sizes_ty)]
     pub vector_sizes: Vec<ValueId>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub static_vector_sizes: Option<Attribute<'a>>,
     pub vectorize_nd_extract: bool,
     pub assume_dynamic_dims_match_vec_sizes: bool,
     pub create_named_contraction: bool,
-    #[attr(dense = "i1")]
+    #[attr(dense = "i1", default = "{}", optional)]
     pub scalable_sizes: Option<Attribute<'a>>,
     pub target_ty: Type<'a>,
     pub vector_sizes_ty: Vec<Type<'a>>,
@@ -4528,9 +4512,7 @@ pub struct MemRefAllocaToGlobalOp<'a> {
 /// The transformation does not consume the target handle. It modifies the
 /// payload. Dead allocations, loads and stores are silently dropped from all
 /// mappings.
-///
-/// Generic form only (directive `results)`).
-#[mlir::op("transform.memref.erase_dead_alloc_and_stores")]
+#[mlir::op("transform.memref.erase_dead_alloc_and_stores", format = "$target attr-dict `:` functional-type($target, )")]
 pub struct MemRefEraseDeadAllocAndStoresOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -4707,9 +4689,7 @@ pub struct PipelineSharedMemoryCopiesOp<'a> {
 ///
 /// Rewrite a copy operation on memref to tma operations that transit through
 /// shared memory.
-///
-/// Generic form only (directive `results)`).
-#[mlir::op("transform.nvgpu.rewrite_copy_as_tma")]
+#[mlir::op("transform.nvgpu.rewrite_copy_as_tma", format = "$target attr-dict `:` functional-type($target, )")]
 pub struct RewriteCopyAsTmaOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -4722,9 +4702,7 @@ pub struct RewriteCopyAsTmaOp<'a> {
 /// Memory copies with the required access patterns are automatically inserted.
 /// Operations that do not have a 1-1 mapping to mma.sync operations are left
 /// unchanged.
-///
-/// Generic form only (directive `results)`).
-#[mlir::op("transform.nvgpu.rewrite_matmul_as_mma_sync")]
+#[mlir::op("transform.nvgpu.rewrite_matmul_as_mma_sync", format = "$target attr-dict `:` functional-type($target, )")]
 pub struct RewriteMatmulAsMmaSyncOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -5083,9 +5061,7 @@ pub struct ParallelForToNestedForOps<'a> {
 /// The transform only consumes its operand and does not produce any result.
 /// The transform definitely fails if `take_else_branch` is specified and the
 /// `else` region is empty.
-///
-/// Generic form only (directive `results)`).
-#[mlir::op("transform.scf.take_assumed_branch")]
+#[mlir::op("transform.scf.take_assumed_branch", format = "$target (`take_else_branch` $take_else_branch^)? attr-dict `:` functional-type($target, )")]
 pub struct TakeAssumedBranchOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -5095,9 +5071,7 @@ pub struct TakeAssumedBranchOp<'a> {
 
 ///
 /// Checks if the payload op has any sparse inputs and/or outputs.
-///
-/// Generic form only (directive `custom<SemiFunctionType>`).
-#[mlir::op("transform.sparse_tensor.match.sparse_inout", results(result))]
+#[mlir::op("transform.sparse_tensor.match.sparse_inout", format = "$target attr-dict `:` custom<SemiFunctionType>(type($target), type($result), \"false\")", results(result))]
 pub struct MatchSparseInOut<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -5746,9 +5720,7 @@ pub struct ApplyVectorContractToPackedTypeDotProductPatternsOp<'a> {
 /// of a value before its first use. The input and target layouts are defined
 /// by the `*sg_layout`, `*sg_data` and optional `*inst_data` and `*order`
 /// attributes. Returns a handle to the emitted `xegpu.convert_layout` op.
-///
-/// Generic form only (directive `operands,`).
-#[mlir::op("transform.xegpu.convert_layout", results(new_convert_op))]
+#[mlir::op("transform.xegpu.convert_layout", format = "$target `input_sg_layout` `=` custom<DynamicIndexList>($input_sg_layout, $static_input_sg_layout) `input_sg_data` `=` custom<DynamicIndexList>($input_sg_data, $static_input_sg_data) (`input_inst_data` `=` custom<DynamicIndexList>($input_inst_data, $static_input_inst_data)^)? (`input_order` `=` $input_order^)? `target_sg_layout` `=` custom<DynamicIndexList>($target_sg_layout, $static_target_sg_layout) `target_sg_data` `=` custom<DynamicIndexList>($target_sg_data, $static_target_sg_data) (`target_inst_data` `=` custom<DynamicIndexList>($target_inst_data, $static_target_inst_data)^)? (`target_order` `=` $target_order^)? attr-dict `:` functional-type($target $input_sg_layout $input_sg_data $input_inst_data $target_sg_layout $target_sg_data $target_inst_data, $newConvertOp)", results(new_convert_op))]
 pub struct ConvertLayoutOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -5764,21 +5736,21 @@ pub struct ConvertLayoutOp<'a> {
     pub target_sg_data: Vec<ValueId>,
     #[slot(target_inst_data_ty)]
     pub target_inst_data: Vec<ValueId>,
-    #[attr(dense = "i32")]
+    #[attr(dense = "i32", default = "{}", optional)]
     pub input_order: Option<Attribute<'a>>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub static_input_sg_layout: Option<Attribute<'a>>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub static_input_sg_data: Option<Attribute<'a>>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub static_input_inst_data: Option<Attribute<'a>>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub static_target_sg_layout: Option<Attribute<'a>>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub static_target_sg_data: Option<Attribute<'a>>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub static_target_inst_data: Option<Attribute<'a>>,
-    #[attr(dense = "i32")]
+    #[attr(dense = "i32", default = "{}", optional)]
     pub target_order: Option<Attribute<'a>>,
     pub target_ty: Type<'a>,
     pub input_sg_layout_ty: Vec<Type<'a>>,
@@ -5787,6 +5759,7 @@ pub struct ConvertLayoutOp<'a> {
     pub target_sg_layout_ty: Vec<Type<'a>>,
     pub target_sg_data_ty: Vec<Type<'a>>,
     pub target_inst_data_ty: Vec<Type<'a>>,
+    #[dtype(name = "newConvertOp")]
     pub new_convert_op: Type<'a>,
 }
 
@@ -5834,9 +5807,7 @@ pub struct InsertPrefetchOp<'a> {
 /// is provided, the `xegpu.layout` attribute is wrapped in an
 /// `xegpu.slice<..., dims=slice_dims>` attribute. Emits a silenceable failure
 /// if the target op does not support anchor layouts.
-///
-/// Generic form only (directive `operands))`).
-#[mlir::op("transform.xegpu.set_anchor_layout")]
+#[mlir::op("transform.xegpu.set_anchor_layout", format = "$target (`index` `=` $index^)? `sg_layout` `=` custom<DynamicIndexList>($sg_layout, $static_sg_layout) `sg_data` `=` custom<DynamicIndexList>($sg_data, $static_sg_data) (`inst_data` `=` custom<DynamicIndexList>($inst_data, $static_inst_data)^)? (`order` `=` $order^)? (`slice_dims` `=` $slice_dims^)? attr-dict `:` qualified(type($target, $sg_layout, $sg_data, $inst_data))")]
 pub struct SetAnchorLayoutOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -5848,15 +5819,15 @@ pub struct SetAnchorLayoutOp<'a> {
     pub inst_data: Vec<ValueId>,
     #[attr(int = "i64", default = "0", optional)]
     pub index: Option<Attribute<'a>>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub static_sg_layout: Option<Attribute<'a>>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub static_sg_data: Option<Attribute<'a>>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub static_inst_data: Option<Attribute<'a>>,
-    #[attr(dense = "i32")]
+    #[attr(dense = "i32", default = "{}", optional)]
     pub order: Option<Attribute<'a>>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub slice_dims: Option<Attribute<'a>>,
     pub target_ty: Type<'a>,
     pub sg_layout_ty: Vec<Type<'a>>,
@@ -5867,15 +5838,13 @@ pub struct SetAnchorLayoutOp<'a> {
 /// `transform.xegpu.set_gpu_launch_threads`: Set number of threads for a given gpu.launch operation
 ///
 /// Overrides the x,y,z threads operands of a given `gpu.launch` operation in-place.
-///
-/// Generic form only (directive `operands))`).
-#[mlir::op("transform.xegpu.set_gpu_launch_threads")]
+#[mlir::op("transform.xegpu.set_gpu_launch_threads", format = "$target `threads` `=` custom<DynamicIndexList>($threads, $static_threads) attr-dict `:` qualified(type($target, $threads))")]
 pub struct SetGPULaunchThreadsOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
     #[slot(threads_ty)]
     pub threads: Vec<ValueId>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub static_threads: Option<Attribute<'a>>,
     pub target_ty: Type<'a>,
     pub threads_ty: Vec<Type<'a>>,

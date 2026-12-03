@@ -14,6 +14,9 @@ extern crate std;
 // What the code here and the macros' `crate::` paths name: mlirpass's IR, rewriting and passes.
 #[allow(unused_imports)]
 use mlirpass::*;
+// The ids of the IR, mlirformat's.
+#[allow(unused_imports)]
+use mlirformat::{BlockId, OpId, RegionId, ValueId};
 
 pub mod codegen;
 mod passes;

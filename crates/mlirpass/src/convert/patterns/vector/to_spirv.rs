@@ -1,5 +1,6 @@
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::{vector, vector_hand};
 
 use crate::patterns;
 use mlirformat::spirv_types::SpirvType;
@@ -9,6 +10,7 @@ use crate::{SpirvTypes, TargetEnv};
 use crate::{ConversionRewriter, OpData, OpId, ValueId};
 use crate::prelude::*;
 use mlirformat::spirv;
+use mlirformat::arith;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -51,19 +53,19 @@ impl VectorToSpirv {
     }
 
     fn extract<'a>(cr: &mut Cr<'_, 'a, '_>, v: ValueId, i: i64, ty: Type<'a>) -> ValueId {
-        cr.build(OpData::build("spirv.CompositeExtract").operands(&[v]).with("indices", Self::i32_array(&[i])), ty)
+        cr.emit(spirv::CompositeExtractOp::new(v, Self::i32_array(&[i]), cr.ty(v), ty))
     }
 
     fn sanitize<'a>(cr: &mut Cr<'_, 'a, '_>, index: ValueId, size: i64) -> ValueId {
         let ty = cr.rw.body[index].ty.clone();
         if (size as u64).is_power_of_two() {
             let m = cr.spirv_const(ty.clone(), Attribute::integer(i128::from(size - 1), ty.clone()));
-            return cr.gen1::<spirv::BitwiseAndOp>(&[index, m], ty);
+            return cr.emit(spirv::BitwiseAndOp::new(index, m, ty));
         }
         let p = cr.spirv_const(ty.clone(), Attribute::integer(i128::from(POISON), ty.clone()));
-        let c = cr.gen1::<spirv::IEqualOp>(&[index, p], Type::I1);
+        let c = cr.emit(spirv::IEqualOp::new(index, p, cr.ty(index), Type::I1));
         let zero = cr.spirv_int_like(&ty, 0);
-        cr.gen1::<spirv::SelectOp>(&[c, zero, index], ty)
+        cr.emit(spirv::SelectOp::new(c, zero, index, cr.ty(c), ty))
     }
 
     fn element_count(cr: &Cr<'_, '_, '_>, v: ValueId) -> i64 {
@@ -131,7 +133,7 @@ impl VectorToSpirv {
         if vt.element_count() == Some(1) {
             return Some(ptr);
         }
-        Some(cr.gen1::<spirv::BitcastOp>(&[ptr], SpirvType::ptr(vt.clone(), &storage)))
+        Some(cr.emit(spirv::BitcastOp::new(ptr, cr.ty(ptr), SpirvType::ptr(vt.clone(), &storage))))
     }
 
     fn alignment<'a>(cr: &Cr<'_, 'a, '_>, op: OpId) -> Option<Vec<(&'static str, Attribute<'a>)>> {
@@ -142,8 +144,8 @@ impl VectorToSpirv {
 
 #[patterns(converter, options = VectorSpirvOptions)]
 impl VectorToSpirv {
-    #[convert("vector.bitcast")]
-    fn bitcast<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions) -> bool {
+    #[convert(vector::BitCastOp)]
+    fn bitcast<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions, _: vector::BitCastOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(dst) = Self::result_ty(cr, op, 0) else { return false };
         let src = cr.rw.body[ops[0]].ty.clone();
@@ -155,13 +157,13 @@ impl VectorToSpirv {
         if bits(&dst) != bits(&src) {
             return false;
         }
-        let v = cr.gen1::<spirv::BitcastOp>(&ops, dst);
+        let v = cr.emit(spirv::BitcastOp::new(ops[0], cr.ty(ops[0]), dst));
         cr.replace_values(op, &[v]);
         true
     }
 
-    #[convert("vector.broadcast")]
-    fn broadcast<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions) -> bool {
+    #[convert(vector::BroadcastOp)]
+    fn broadcast<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions, _: vector::BroadcastOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = Self::result_ty(cr, op, 0) else { return false };
         if Self::scalar(&ty) {
@@ -175,8 +177,8 @@ impl VectorToSpirv {
         true
     }
 
-    #[convert("vector.extract")]
-    fn extract_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions) -> bool {
+    #[convert(vector::ExtractOp)]
+    fn extract_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions, _: vector::ExtractOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = Self::result_ty(cr, op, 0) else { return false };
         if Self::scalar(&cr.rw.body[ops[0]].ty) {
@@ -194,15 +196,15 @@ impl VectorToSpirv {
             _ => {
                 let n = Self::element_count(cr, cr.rw.body[op].operands()[0]);
                 let i = Self::sanitize(cr, ops[1], n);
-                cr.gen1::<spirv::VectorExtractDynamicOp>(&[ops[0], i], ty)
+                cr.emit(spirv::VectorExtractDynamicOp::new(ops[0], i, cr.ty(ops[0]), cr.ty(i), ty))
             }
         };
         cr.replace_values(op, &[v]);
         true
     }
 
-    #[convert("vector.extract_strided_slice")]
-    fn extract_strided_slice<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions) -> bool {
+    #[convert(vector::ExtractStridedSliceOp)]
+    fn extract_strided_slice<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions, _: vector::ExtractStridedSliceOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = Self::result_ty(cr, op, 0) else { return false };
         let d = &cr.rw.body[op];
@@ -214,32 +216,32 @@ impl VectorToSpirv {
             Self::extract(cr, ops[0], offset, ty)
         } else {
             let idx: Vec<i64> = (offset..offset + size).collect();
-            cr.build(OpData::build("spirv.VectorShuffle").operands(&[ops[0], ops[0]]).with("components", Self::i32_array(&idx)), ty)
+            cr.emit(spirv::VectorShuffleOp::new(ops[0], ops[0], Self::i32_array(&idx), cr.ty(ops[0]), cr.ty(ops[0]), ty))
         };
         cr.replace_values(op, &[v]);
         true
     }
 
-    #[convert("vector.fma")]
-    fn fma_gl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions) -> bool {
+    #[convert(vector::FMAOp)]
+    fn fma_gl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions, _: vector::FMAOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = Self::result_ty(cr, op, 0) else { return false };
-        let v = cr.gen1::<spirv::GLFmaOp>(&ops, ty);
+        let v = cr.emit(spirv::GLFmaOp::new(ops[0], ops[1], ops[2], cr.ty(ops[0]), cr.ty(ops[1]), cr.ty(ops[2]), ty));
         cr.replace_values(op, &[v]);
         true
     }
 
-    #[convert("vector.fma")]
-    fn fma_cl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions) -> bool {
+    #[convert(vector::FMAOp)]
+    fn fma_cl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions, _: vector::FMAOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = Self::result_ty(cr, op, 0) else { return false };
-        let v = cr.gen1::<spirv::CLFmaOp>(&ops, ty);
+        let v = cr.emit(spirv::CLFmaOp::new(ops[0], ops[1], ops[2], ty));
         cr.replace_values(op, &[v]);
         true
     }
 
-    #[convert("vector.from_elements")]
-    fn from_elements<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions) -> bool {
+    #[convert(vector::FromElementsOp)]
+    fn from_elements<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions, _: vector::FromElementsOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = Self::result_ty(cr, op, 0) else { return false };
         let v = if Self::scalar(&ty) { ops[0] } else { cr.gen1::<spirv::CompositeConstructOp>(&ops, ty) };
@@ -247,8 +249,8 @@ impl VectorToSpirv {
         true
     }
 
-    #[convert("vector.to_elements")]
-    fn to_elements<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions) -> bool {
+    #[convert(vector::ToElementsOp)]
+    fn to_elements<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions, _: vector::ToElementsOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let results = cr.rw.body[op].results.clone();
         if Self::scalar(&cr.rw.body[ops[0]].ty) {
@@ -268,8 +270,8 @@ impl VectorToSpirv {
         true
     }
 
-    #[convert("vector.insert")]
-    fn insert<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions) -> bool {
+    #[convert(vector::InsertOp)]
+    fn insert<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions, _: vector::InsertOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let orig = cr.rw.body[op].operands();
         if matches!(cr.rw.body[orig[0]].ty, Type::Shaped(_)) {
@@ -290,20 +292,20 @@ impl VectorToSpirv {
                 if p == POISON {
                     return false;
                 }
-                cr.build(OpData::build("spirv.CompositeInsert").operands(&[ops[0], ops[1]]).with("indices", Self::i32_array(&[p])), ty)
+                cr.emit(spirv::CompositeInsertOp::new(ops[0], ops[1], Self::i32_array(&[p]), cr.ty(ops[0]), cr.ty(ops[1]), ty))
             }
             _ => {
                 let n = dest_t.element_count().unwrap_or(1) as i64;
                 let i = Self::sanitize(cr, ops[2], n);
-                cr.gen1::<spirv::VectorInsertDynamicOp>(&[orig[1], ops[0], i], dest_t.clone())
+                cr.emit(spirv::VectorInsertDynamicOp::new(orig[1], ops[0], i, cr.ty(ops[0]), cr.ty(i), dest_t.clone()))
             }
         };
         cr.replace_values(op, &[v]);
         true
     }
 
-    #[convert("vector.insert_strided_slice")]
-    fn insert_strided_slice<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions) -> bool {
+    #[convert(vector::InsertStridedSliceOp)]
+    fn insert_strided_slice<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions, _: vector::InsertStridedSliceOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let (src, dst) = (ops[0], ops[ops.len() - 1]);
         let d = &cr.rw.body[op];
@@ -313,7 +315,7 @@ impl VectorToSpirv {
         }
         let dty = cr.rw.body[dst].ty.clone();
         let v = if Self::scalar(&cr.rw.body[src].ty) {
-            cr.build(OpData::build("spirv.CompositeInsert").operands(&[src, dst]).with("indices", Self::i32_array(&[offset])), dty)
+            cr.emit(spirv::CompositeInsertOp::new(src, dst, Self::i32_array(&[offset]), cr.ty(src), cr.ty(dst), dty))
         } else {
             let total = dty.element_count().unwrap_or(0) as i64;
             let size = Self::element_count(cr, src);
@@ -321,26 +323,26 @@ impl VectorToSpirv {
             for (k, i) in idx[offset as usize..(offset + size) as usize].iter_mut().enumerate() {
                 *i = total + k as i64;
             }
-            cr.build(OpData::build("spirv.VectorShuffle").operands(&[dst, src]).with("components", Self::i32_array(&idx)), dty)
+            cr.emit(spirv::VectorShuffleOp::new(dst, src, Self::i32_array(&idx), cr.ty(dst), cr.ty(src), dty))
         };
         cr.replace_values(op, &[v]);
         true
     }
 
-    #[convert("vector.reduction")]
-    fn reduction_gl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions) -> bool {
+    #[convert(vector::ReductionOp)]
+    fn reduction_gl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions, _: vector::ReductionOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         Self::reduce(cr, op, &ops, &|cr, k, t, l, r| Self::combine(cr, k, t, l, r, true))
     }
 
-    #[convert("vector.reduction")]
-    fn reduction_cl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions) -> bool {
+    #[convert(vector::ReductionOp)]
+    fn reduction_cl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions, _: vector::ReductionOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         Self::reduce(cr, op, &ops, &|cr, k, t, l, r| Self::combine(cr, k, t, l, r, false))
     }
 
-    #[convert("vector.reduction")]
-    fn reduction_float_cl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions) -> bool {
+    #[convert(vector::ReductionOp)]
+    fn reduction_float_cl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions, _: vector::ReductionOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         Self::reduce(cr, op, &ops, &|cr, k, t, l, r| {
             let n = match k {
@@ -352,8 +354,8 @@ impl VectorToSpirv {
         })
     }
 
-    #[convert("vector.reduction")]
-    fn reduction_float_gl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions) -> bool {
+    #[convert(vector::ReductionOp)]
+    fn reduction_float_gl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions, _: vector::ReductionOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         Self::reduce(cr, op, &ops, &|cr, k, t, l, r| {
             let n = match k {
@@ -365,8 +367,8 @@ impl VectorToSpirv {
         })
     }
 
-    #[convert("vector.reduction", benefit = 2)]
-    fn reduction_dot<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions) -> bool {
+    #[convert(vector::ReductionOp, benefit = 2)]
+    fn reduction_dot<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions, _: vector::ReductionOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         if !matches!(cr.rw.body[op].get("kind"), Some(Attribute::Extended { ext, .. }) if ext.body.as_deref().unwrap_or("").trim_matches(['<', '>']) == "add") {
             return false;
@@ -377,13 +379,13 @@ impl VectorToSpirv {
         let Type::Shaped(vs) = &vt else {
             match acc {
                 Some(acc) => {
-                    cr.replace_gen::<spirv::FAddOp>(op, &[acc, vec], &[ty]);
+                    cr.replace_by(op, spirv::FAddOp::new(acc, vec, ty));
                 }
                 None => cr.replace_values(op, &[vec]),
             }
             return true;
         };
-        let (lhs, rhs) = match cr.rw.body.def_op(vec).filter(|d| cr.rw.body[*d].name() == "arith.mulf") {
+        let (lhs, rhs) = match cr.rw.body.def_op(vec).filter(|d| cr.rw.body[*d].is::<arith::MulF>()) {
             Some(mul) => (cr.rw.body[mul].operands()[0], cr.rw.body[mul].operands()[1]),
             None => {
                 let Type::Float(k) = *vs.elem else { return false };
@@ -391,16 +393,16 @@ impl VectorToSpirv {
                 (vec, cr.spirv_const(vt.clone(), one.into()))
             }
         };
-        let mut res = cr.gen1::<spirv::DotOp>(&[lhs, rhs], ty.clone());
+        let mut res = cr.emit(spirv::DotOp::new(lhs, rhs, cr.ty(lhs), ty.clone()));
         if let Some(acc) = acc {
-            res = cr.gen1::<spirv::FAddOp>(&[acc, res], ty);
+            res = cr.emit(spirv::FAddOp::new(acc, res, ty));
         }
         cr.replace_values(op, &[res]);
         true
     }
 
-    #[convert("vector.shape_cast")]
-    fn shape_cast<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions) -> bool {
+    #[convert(vector::ShapeCastOp)]
+    fn shape_cast<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions, _: vector::ShapeCastOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = Self::result_ty(cr, op, 0) else { return false };
         let r = cr.rw.body[op].results[0];
@@ -411,8 +413,8 @@ impl VectorToSpirv {
         false
     }
 
-    #[convert("vector.shuffle")]
-    fn shuffle<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions) -> bool {
+    #[convert(vector_hand::Shuffle)]
+    fn shuffle<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions, _: vector_hand::Shuffle<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = Self::result_ty(cr, op, 0) else { return false };
         let mask = Self::ints(cr.rw.body[op].get("mask").as_ref());
@@ -420,7 +422,7 @@ impl VectorToSpirv {
         let (n1, n2) = (Self::element_count(cr, orig[0]), Self::element_count(cr, orig[1]));
         let r = cr.rw.body[op].results[0];
         if n1 > 1 && n2 > 1 && cr.rw.body[r].ty.element_count().unwrap_or(1) > 1 {
-            let v = cr.build(OpData::build("spirv.VectorShuffle").operands(&[ops[0], ops[1]]).with("components", Self::i32_array(&mask)), ty);
+            let v = cr.emit(spirv::VectorShuffleOp::new(ops[0], ops[1], Self::i32_array(&mask), cr.ty(ops[0]), cr.ty(ops[1]), ty));
             cr.replace_values(op, &[v]);
             return true;
         }
@@ -435,8 +437,8 @@ impl VectorToSpirv {
         true
     }
 
-    #[convert("vector.interleave")]
-    fn interleave<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions) -> bool {
+    #[convert(vector::InterleaveOp)]
+    fn interleave<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions, _: vector::InterleaveOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = Self::result_ty(cr, op, 0) else { return false };
         let n = Self::element_count(cr, cr.rw.body[op].operands()[0]);
@@ -444,14 +446,14 @@ impl VectorToSpirv {
             cr.gen1::<spirv::CompositeConstructOp>(&ops, ty)
         } else {
             let idx: Vec<i64> = (0..2 * n).map(|i| (if i % 2 == 1 { n } else { 0 }) + i / 2).collect();
-            cr.build(OpData::build("spirv.VectorShuffle").operands(&ops).with("components", Self::i32_array(&idx)), ty)
+            cr.emit(spirv::VectorShuffleOp::new(ops[0], ops[1], Self::i32_array(&idx), cr.ty(ops[0]), cr.ty(ops[1]), ty))
         };
         cr.replace_values(op, &[v]);
         true
     }
 
-    #[convert("vector.deinterleave")]
-    fn deinterleave<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions) -> bool {
+    #[convert(vector::DeinterleaveOp)]
+    fn deinterleave<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions, _: vector::DeinterleaveOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = Self::result_ty(cr, op, 0) else { return false };
         let n = Self::element_count(cr, cr.rw.body[op].operands()[0]);
@@ -460,16 +462,16 @@ impl VectorToSpirv {
         } else {
             let even: Vec<i64> = (0..n / 2).map(|i| i * 2).collect();
             let odd: Vec<i64> = (0..n / 2).map(|i| i * 2 + 1).collect();
-            let a = cr.build(OpData::build("spirv.VectorShuffle").operands(&[ops[0], ops[0]]).with("components", Self::i32_array(&even)), ty.clone());
-            let b = cr.build(OpData::build("spirv.VectorShuffle").operands(&[ops[0], ops[0]]).with("components", Self::i32_array(&odd)), ty);
+            let a = cr.emit(spirv::VectorShuffleOp::new(ops[0], ops[0], Self::i32_array(&even), cr.ty(ops[0]), cr.ty(ops[0]), ty.clone()));
+            let b = cr.emit(spirv::VectorShuffleOp::new(ops[0], ops[0], Self::i32_array(&odd), cr.ty(ops[0]), cr.ty(ops[0]), ty));
             (a, b)
         };
         cr.replace_values(op, &[a, b]);
         true
     }
 
-    #[convert("vector.load")]
-    fn load<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorSpirvOptions) -> bool {
+    #[convert(vector::LoadOp)]
+    fn load<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorSpirvOptions, _: vector::LoadOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let mt = cr.rw.body[cr.rw.body[op].operands()[0]].ty.clone();
         let r = cr.rw.body[op].results[0];
@@ -484,8 +486,8 @@ impl VectorToSpirv {
         true
     }
 
-    #[convert("vector.store")]
-    fn store<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorSpirvOptions) -> bool {
+    #[convert(vector::StoreOp)]
+    fn store<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorSpirvOptions, _: vector::StoreOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let mt = cr.rw.body[cr.rw.body[op].operands()[1]].ty.clone();
         let Some(vt) = cr.converted(&cr.rw.body[cr.rw.body[op].operands()[0]].ty.clone()) else { return false };
@@ -498,8 +500,8 @@ impl VectorToSpirv {
         true
     }
 
-    #[convert("vector.step")]
-    fn step<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: VectorSpirvOptions) -> bool {
+    #[convert(vector::StepOp)]
+    fn step<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: VectorSpirvOptions, _: vector::StepOp<'a>) -> bool {
         let Some(ty) = Self::result_ty(cr, op, 0) else { return false };
         let r = cr.rw.body[op].results[0];
         let n = cr.rw.body[r].ty.element_count().unwrap_or(1) as i64;

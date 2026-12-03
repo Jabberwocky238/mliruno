@@ -1,4 +1,5 @@
 use crate::{OpData, OpId, Rewriter};
+use mlirformat::omp;
 
 pub struct OmpCanon;
 
@@ -9,7 +10,7 @@ impl OmpCanon {
         let b = &*rw.body;
         let Some(&block) = b[op].regions().first().and_then(|r| b[*r].blocks.first()) else { return false };
         let Some(first) = b.first_op(block) else { return false };
-        if b[first].name() != "omp.yield" {
+        if !b[first].is::<omp::YieldOp>() {
             return false;
         }
         let (Some(&yielded), Some(&arg)) = (b[first].operands().first(), b[block].args.first()) else { return false };

@@ -8,7 +8,8 @@ use mlirformat::spirv_types::{SpirvMember, SpirvType};
 use mlirformat::{ApFloat, Attribute, Const, Error, FloatKind, Scalar, ShapedKind, Signedness, Type};
 
 use mlirbytecode::EnumSpec;
-use mlirformat::{BlockId, Ir, OpId, ValueId};
+use mlirformat::numbering::{BlockId, OpId, ValueId};
+use mlirformat::{Index, Ir};
 use mlirformat::Operation;
 
 /// A `spirv.module` written as GLSL 4.50 source (Vulkan), as far as GLSL can say what it does
@@ -19,8 +20,8 @@ impl SpirvGlsl {
     /// The format's name: SPIR-V's IR as GLSL
     pub const NAME: &'static str = "spirv-glsl";
 
-    pub fn text(module: &Operation<'_>) -> Result<String, Error> {
-        let ir = Ir::new(module)?;
+    pub fn text<'a>(m: &Ir<'a>, module: &Operation<'a>) -> Result<String, Error> {
+        let ir = Index::new(m, module)?;
         Glsl::new(&ir).module()
     }
 }
@@ -48,7 +49,7 @@ struct Layout {
 }
 
 struct Glsl<'r, 'o, 'a> {
-    body: &'r Ir<'o, 'a>,
+    body: &'r Index<'o, 'a>,
     module: OpId,
     exts: BTreeSet<&'static str>,
     structs: Vec<(String, String, String)>,
@@ -61,7 +62,7 @@ struct Glsl<'r, 'o, 'a> {
 }
 
 impl<'r, 'o, 'a> Glsl<'r, 'o, 'a> {
-    fn new(body: &'r Ir<'o, 'a>) -> Self {
+    fn new(body: &'r Index<'o, 'a>) -> Self {
         let module = body.root;
         Self { body, module, exts: BTreeSet::new(), structs: Vec::new(), globals: String::new(), funcs: String::new(), vals: BTreeMap::new(), next: 0, frames: Vec::new(), path: Vec::new() }
     }
@@ -1174,8 +1175,8 @@ impl<'r, 'o, 'a> Glsl<'r, 'o, 'a> {
 
 impl SpirvGlsl {
     /// The shader stage of the module's entry point, as a GLSL file extension
-    pub fn stage(module: &Operation<'_>) -> Option<&'static str> {
-        let body = Ir::new(module).ok()?;
+    pub fn stage<'a>(m: &Ir<'a>, module: &Operation<'a>) -> Option<&'static str> {
+        let body = Index::new(m, module).ok()?;
         let ep = body.block_ops(body.top_block(body.root)).into_iter().find(|o| body[*o].name == "spirv.EntryPoint")?;
         let model = EnumSpec::attr_value(body[ep].get("execution_model")?)?;
         let case = |n: &str| EnumSpec::of("ExecutionModel").and_then(|e| e.value(n));

@@ -50,12 +50,12 @@ impl<'a> GpuIndexBuild<'a> for ConversionRewriter<'_, 'a, '_> {
         let (attr, prop) = kind.known()?;
         let f = self.parent_function(op)?;
         let b = &*self.rw.body;
-        let a = if b[f].name == "gpu.func" { b[f].get(prop) } else { b[f].get(attr) }?;
+        let a = if b[f].name() == "gpu.func" { b[f].get(prop) } else { b[f].get(attr) }?;
         a.dense_values()?.get(d as usize).copied()
     }
 
     fn gpu_index(&mut self, op: OpId, o: LlvmOptions, name: &str, kind: IndexKind, dim: bool) -> bool {
-        let Some(d) = self.rw.body[op].get("dimension").and_then(|a| Dimension::try_from(a).ok()) else { return false };
+        let Some(d) = self.rw.body[op].get("dimension").and_then(|a| Dimension::try_from(&a).ok()) else { return false };
         let axis = ["x", "y", "z"][d as usize];
         let known = self.known_bound(op, kind, d);
         let mut data = OpData::build(&format!("{name}.{axis}"));

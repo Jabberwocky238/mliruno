@@ -141,14 +141,14 @@ impl Abi {
         for (i, (t, abi)) in fty.inputs.iter().zip(abis).enumerate() {
             let g = Self::global(body, f, i, t, &abi.expect("checked")).ok_or_else(|| Error(String::from("failed to legalize operation 'spirv.func'")))?;
             let (Some(Attribute::Type(gt)), Some(name)) = (body[g].get("type"), body[g].get("sym_name").as_ref().and_then(super::lower::symbol_text)) else { unreachable!() };
-            let addr = body.create(OpData::build("spirv.mlir.addressof").with("variable", Attribute::SymbolRef(vec![name.into()])), core::slice::from_ref(&gt));
+            let addr = body.gen_attrs::<spirv::AddressOfOp>(&[], core::slice::from_ref(&gt), alloc::vec![mlirformat::NamedAttr::of("variable", Attribute::SymbolRef(vec![name.into()]))]);
             place(body, addr, at);
             let mut repl = body[addr].results[0];
             if Self::scalar_or_vector(t) {
-                let zero = body.create(OpData::build("spirv.Constant").with("value", Attribute::i32(0)), &[Type::int(32)]);
+                let zero = body.gen_attrs::<spirv::ConstantOp>(&[], &[Type::int(32)], alloc::vec![mlirformat::NamedAttr::of("value", Attribute::i32(0))]);
                 place(body, zero, at);
                 let Ok(SpirvType::Ptr { storage, .. }) = SpirvType::try_from(&gt) else { unreachable!() };
-                let ac = body.gen_op::<spirv::AccessChainOp>(&[repl, body[zero].results[0]], &[SpirvType::ptr(t.clone(), &storage)]);
+                let ac = { let v1 = body[zero].results[0]; body.emit(spirv::AccessChainOp::new(repl, alloc::vec![v1], body[repl].ty.clone(), alloc::vec![body[v1].ty.clone()], SpirvType::ptr(t.clone(), &storage))) };
                 place(body, ac, at);
                 let ld = body.gen_op::<spirv::LoadOp>(&[body[ac].results[0]], core::slice::from_ref(t));
                 place(body, ld, at);
@@ -208,7 +208,7 @@ impl Abi {
         }
         body[g].remove("arg_attrs");
         body[g].remove("res_attrs");
-        let ep = body.create(OpData::build("spirv.ARM.GraphEntryPoint").with("fn", Attribute::SymbolRef(vec![name.into()])).with("interface", Attribute::Array(vars)), &[]);
+        let ep = body.gen_attrs::<spirv::GraphEntryPointARMOp>(&[], &[], alloc::vec![mlirformat::NamedAttr::of("fn", Attribute::SymbolRef(vec![name.into()])), mlirformat::NamedAttr::of("interface", Attribute::Array(vars))]);
         body.insert_before(ep, g);
         Ok(())
     }
@@ -220,7 +220,7 @@ impl Abi {
         let block = body.top_block(module);
         let mut vars: Vec<String> = Vec::new();
         for o in body.ops_in(f) {
-            if body[o].name() != "spirv.mlir.addressof" {
+            if !body[o].is::<spirv::AddressOfOp>() {
                 continue;
             }
             let Some(v) = body[o].get("variable").as_ref().and_then(super::lower::symbol_text) else { continue };

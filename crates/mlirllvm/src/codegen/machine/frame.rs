@@ -86,11 +86,11 @@ pub fn is_call(body: &Body<'_>, op: OpId) -> bool {
 /// The `icmp`s of `f` that are the compare of the `llvm.cond_br` right after them and nothing
 /// else (`O2` fuses each into that branch).
 pub fn fused_compares(body: &Body<'_>, f: OpId) -> BTreeSet<OpId> {
-    let region = body[f].regions[0];
+    let region = body[f].regions()[0];
     let mut reads: BTreeMap<ValueId, usize> = BTreeMap::new();
     for &b in body[region].blocks.iter() {
         for op in body.block_ops(b) {
-            for &v in body[op].operands.iter() {
+            for &v in body[op].operands().iter() {
                 *reads.entry(v).or_default() += 1;
             }
         }
@@ -99,10 +99,10 @@ pub fn fused_compares(body: &Body<'_>, f: OpId) -> BTreeSet<OpId> {
     for &b in body[region].blocks.iter() {
         let ops = body.block_ops(b);
         if let [.., cmp, br] = ops[..]
-            && body[cmp].name == "llvm.icmp"
-            && body[br].name == "llvm.cond_br"
+            && body[cmp].name() == "llvm.icmp"
+            && body[br].name() == "llvm.cond_br"
             && let Some(&c) = body[cmp].results.first()
-            && body[br].operands.first() == Some(&c)
+            && body[br].operands().first() == Some(&c)
             && reads.get(&c) == Some(&1)
         {
             out.insert(cmp);
@@ -141,7 +141,7 @@ impl<R: Copy + PartialEq> Homes<R> {
             return Ok(Self::none());
         }
         let clobbered = if optimism.o2() { pools.clobbered } else { &[] };
-        let region = body[f].regions[0];
+        let region = body[f].regions()[0];
         let blocks: Vec<BlockId> = body[region].blocks.iter().copied().collect();
         let mut regs = BTreeMap::new();
         let mut active: Vec<(u32, ValueId, R)> = Vec::new();
@@ -253,7 +253,7 @@ impl Frame {
     /// then the slots and allocas, then `bottom` bytes at the stack pointer (outgoing arguments).
     /// `bias` is the frame pointer's distance past a 16-byte boundary, which an alloca's alignment counts from.
     pub fn of(body: &Body<'_>, f: OpId, top: i32, bottom: i32, bias: i32) -> Result<Frame, Error> {
-        let region = body[f].regions[0];
+        let region = body[f].regions()[0];
         let blocks: Vec<BlockId> = body[region].blocks.iter().copied().collect();
         let mut slots = BTreeMap::new();
         let mut next = -top;
@@ -265,8 +265,8 @@ impl Frame {
                 slots.insert(a, next);
             }
             for op in body.block_ops(block) {
-                if !body[op].regions.is_empty() {
-                    return Err(Error(format!("{} has regions", body[op].name)));
+                if !body[op].regions().is_empty() {
+                    return Err(Error(format!("{} has regions", body[op].name())));
                 }
                 for &r in body[op].results.iter() {
                     next -= SLOT;
@@ -308,11 +308,11 @@ pub struct Ops;
 
 impl Ops {
     pub fn operand(body: &Body<'_>, op: OpId, i: usize) -> Result<ValueId, Error> {
-        body[op].operands.get(i).copied().ok_or_else(|| Error(format!("{} needs operand {i}", body[op].name)))
+        body[op].operands().get(i).copied().ok_or_else(|| Error(format!("{} needs operand {i}", body[op].name())))
     }
 
     pub fn result(body: &Body<'_>, op: OpId) -> Result<ValueId, Error> {
-        body[op].results.first().copied().ok_or_else(|| Error(format!("{} has no result", body[op].name)))
+        body[op].results.first().copied().ok_or_else(|| Error(format!("{} has no result", body[op].name())))
     }
 
     /// The value type of `v`, a pointer or index a `ptr`; wider integers than `ptr` are not supported.
@@ -345,7 +345,7 @@ impl Ops {
     /// The constant `v` is, sign-extended, if an `llvm.mlir.constant` defines it as an integer.
     pub fn constant(body: &Body<'_>, v: ValueId) -> Option<i64> {
         let def = body.def_op(v)?;
-        if body[def].name != "llvm.mlir.constant" || !matches!(body[v].ty, Type::Integer { .. }) {
+        if body[def].name() != "llvm.mlir.constant" || !matches!(body[v].ty, Type::Integer { .. }) {
             return None;
         }
         let bits = Constant::bits(body, def, Mvt::I64).ok()?.cast_signed();
@@ -358,13 +358,10 @@ impl Ops {
 
     /// An `llvm.cond_br`'s condition and its two successors with their arguments.
     pub fn cond_br(body: &Body<'_>, op: OpId) -> Result<(ValueId, [(BlockId, Vec<ValueId>); 2]), Error> {
-        let succ: Vec<BlockId> = body[op].successors.iter().copied().collect();
+        let succ: Vec<BlockId> = body[op].successors().iter().copied().collect();
         let [t, f] = succ[..] else { return Err(Error("llvm.cond_br needs two successors".into())) };
-        let sizes: Vec<usize> = match body[op].get("operandSegmentSizes") {
-            Some(Attribute::DenseArray { values, .. }) => values.iter().map(|v| v.parse::<usize>().unwrap_or(0)).collect(),
-            _ => alloc::vec![1, 0, 0],
-        };
-        let ops: Vec<ValueId> = body[op].operands.iter().copied().collect();
+        let sizes: Vec<usize> = crate::targets::operand_segments(body, op).unwrap_or_else(|| alloc::vec![1, 0, 0]);
+        let ops: Vec<ValueId> = body[op].operands().iter().copied().collect();
         let (nt, nf) = (sizes.get(1).copied().unwrap_or(0), sizes.get(2).copied().unwrap_or(0));
         let c = *ops.first().ok_or_else(|| Error("llvm.cond_br without a condition".into()))?;
         Ok((c, [(t, ops[1..=nt].to_vec()), (f, ops[1 + nt..1 + nt + nf].to_vec())]))
@@ -403,15 +400,15 @@ impl Ops {
 
     /// Every `llvm.func` with a body below `op`.
     pub fn functions(body: &Body<'_>, op: OpId, out: &mut Vec<OpId>) {
-        if body[op].name == "llvm.func" {
-            if let Some(&region) = body[op].regions.first()
+        if body[op].name() == "llvm.func" {
+            if let Some(&region) = body[op].regions().first()
                 && !body[region].blocks.is_empty()
             {
                 out.push(op);
             }
             return;
         }
-        for &region in body[op].regions.iter() {
+        for &region in body[op].regions().iter() {
             for &block in body[region].blocks.iter() {
                 for child in body.block_ops(block) {
                     Self::functions(body, child, out);

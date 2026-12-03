@@ -211,7 +211,7 @@ impl<'a> Tf<'_, '_, 'a> {
             "negate" => self.negate(),
             "abs" => {
                 let input = self.operand(0);
-                if self.b.def_named(input, "tosa.abs").is_some() { self.input_if_same(input) } else { Fold::Failed }
+                if self.b.def_of::<tosa::AbsOp>(input).is_some() { self.input_if_same(input) } else { Fold::Failed }
             }
             "reciprocal" => self.reciprocal(),
             "argmax" => self.argmax(),
@@ -393,7 +393,7 @@ impl<'a> Tf<'_, '_, 'a> {
         if it == ty && id.iter().filter(|d| d.is_none()).count() < 2 {
             return Self::value(input);
         }
-        if let Some(inner) = self.b.def_named(input, "tosa.reshape") {
+        if let Some(inner) = self.b.def_of::<tosa::ReshapeOp>(input) {
             let src = self.b[inner].operands()[0];
             self.b.set_operand(self.op, 0, src);
             return Fold::InPlace;
@@ -522,7 +522,7 @@ impl<'a> Tf<'_, '_, 'a> {
     }
 
     fn negate(&self) -> Fold<'a> {
-        let Some(inner) = self.b.def_named(self.operand(0), "tosa.negate") else { return Fold::Failed };
+        let Some(inner) = self.b.def_of::<tosa::NegateOp>(self.operand(0)) else { return Fold::Failed };
         let zps_operands0 = self.b[self.op].operands();
         let zps_operands1 = self.b[inner].operands();
         let zps = zps_operands0[1..].iter().chain(&zps_operands1[1..]);
@@ -533,7 +533,7 @@ impl<'a> Tf<'_, '_, 'a> {
     }
 
     fn shape_values(&self, v: ValueId) -> Option<Const<'a>> {
-        let def = self.b.def_named(v, "tosa.const_shape")?;
+        let def = self.b.def_of::<tosa::ConstShapeOp>(v)?;
         Const::try_from(&self.b[def].get("values")?).ok().filter(|k| k.elements)
     }
 
@@ -622,7 +622,7 @@ impl<'a> Tf<'_, '_, 'a> {
 impl<'a> Tf<'_, '_, 'a> {
     fn fold_pad(rw: &mut crate::Rewriter<'_, 'a>, op: OpId, pool: bool) -> bool {
         let b = &*rw.body;
-        let Some(pad) = b.def_named(b[op].operands()[0], "tosa.pad") else { return false };
+        let Some(pad) = b.def_of::<tosa::PadOp>(b[op].operands()[0]) else { return false };
         let own: Vec<i64> = match b[op].get("pad") {
             Some(Attribute::DenseArray { values, .. }) => values.iter().filter_map(|v| v.parse().ok()).collect(),
             _ => return false,
@@ -684,8 +684,8 @@ pub struct TosaCanon;
 
 #[crate::patterns]
 impl TosaCanon {
-    #[rewrite("tosa.clamp")]
-    fn clamp_is_no_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tosa::ClampOp)]
+    fn clamp_is_no_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::ClampOp<'a>) -> bool {
         let b = &*rw.body;
         let input = b[op].operands()[0];
         let elem = b[input].ty.element_type().clone();
@@ -705,10 +705,10 @@ impl TosaCanon {
         true
     }
 
-    #[rewrite("tosa.clamp")]
-    fn clamp_clamp_optimization(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tosa::ClampOp)]
+    fn clamp_clamp_optimization<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::ClampOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(inner) = b.def_named(b[op].operands()[0], "tosa.clamp") else { return false };
+        let Some(inner) = b.def_of::<tosa::ClampOp>(b[op].operands()[0]) else { return false };
         let mode = |o: OpId| match b[o].get("nan_mode") {
             Some(Attribute::Extended { ext, .. }) => ext.body.as_deref().unwrap_or("<PROPAGATE>").contains("IGNORE"),
             _ => false,
@@ -750,8 +750,8 @@ impl TosaCanon {
         true
     }
 
-    #[rewrite("tosa.avg_pool2d")]
-    fn avg_pool2d_is_no_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tosa::AvgPool2dOp)]
+    fn avg_pool2d_is_no_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::AvgPool2dOp<'a>) -> bool {
         let b = &*rw.body;
         let input = b[op].operands()[0];
         if b[input].ty != b[b[op].results[0]].ty || !matches!(b[input].ty.element_type(), Type::Float(_)) {
@@ -764,18 +764,18 @@ impl TosaCanon {
         true
     }
 
-    #[rewrite("tosa.avg_pool2d_adaptive")]
-    fn avg_pool2d_adaptive_to_avg_pool2d(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tosa::AvgPool2dAdaptiveOp)]
+    fn avg_pool2d_adaptive_to_avg_pool2d<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::AvgPool2dAdaptiveOp<'a>) -> bool {
         Pool::from_adaptive(rw, op, "tosa.avg_pool2d", 3)
     }
 
-    #[rewrite("tosa.max_pool2d_adaptive")]
-    fn max_pool2d_adaptive_to_max_pool2d(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tosa::MaxPool2dAdaptiveOp)]
+    fn max_pool2d_adaptive_to_max_pool2d<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::MaxPool2dAdaptiveOp<'a>) -> bool {
         Pool::from_adaptive(rw, op, "tosa.max_pool2d", 1)
     }
 
-    #[rewrite("tosa.max_pool2d")]
-    fn max_pool2d_is_no_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tosa::MaxPool2dOp)]
+    fn max_pool2d_is_no_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::MaxPool2dOp<'a>) -> bool {
         let b = &*rw.body;
         let input = b[op].operands()[0];
         let propagate = !matches!(b[op].get("nan_mode"), Some(Attribute::Extended { ext, .. }) if ext.body.as_deref().is_some_and(|m| m.contains("IGNORE")));
@@ -792,25 +792,25 @@ impl TosaCanon {
         true
     }
 
-    #[rewrite("tosa.max_pool2d")]
-    fn fold_pad_to_max_pool2d(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tosa::MaxPool2dOp)]
+    fn fold_pad_to_max_pool2d<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::MaxPool2dOp<'a>) -> bool {
         Tf::fold_pad(rw, op, true)
     }
 
-    #[rewrite("tosa.conv2d")]
-    fn fold_pad_to_conv2d(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tosa::Conv2DOp)]
+    fn fold_pad_to_conv2d<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::Conv2DOp<'a>) -> bool {
         Tf::fold_pad(rw, op, false)
     }
 
-    #[rewrite("tosa.depthwise_conv2d")]
-    fn fold_pad_to_depthwise_conv2d(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tosa::DepthwiseConv2DOp)]
+    fn fold_pad_to_depthwise_conv2d<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::DepthwiseConv2DOp<'a>) -> bool {
         Tf::fold_pad(rw, op, false)
     }
 
-    #[rewrite("tosa.slice")]
-    fn concat_slice_optimization(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tosa::SliceOp)]
+    fn concat_slice_optimization<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::SliceOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(concat) = b.def_named(b[op].operands()[0], "tosa.concat") else { return false };
+        let Some(concat) = b.def_of::<tosa::ConcatOp>(b[op].operands()[0]) else { return false };
         if !Tf::is_static(&b[b[concat].results[0]].ty) {
             return false;
         }
@@ -836,14 +836,14 @@ impl TosaCanon {
         rw.set_before(op);
         let start = const_shape(rw, &starts);
         let size = const_shape(rw, &sizes);
-        rw.replace_gen::<tosa::SliceOp>(op, &[input, start, size], &[ty]);
+        rw.replace_by(op, tosa::SliceOp::new(input, start, size, rw.body[input].ty.clone(), rw.body[start].ty.clone(), rw.body[size].ty.clone(), ty));
         true
     }
 
-    #[rewrite("tosa.slice")]
-    fn pad_slice_optimization(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tosa::SliceOp)]
+    fn pad_slice_optimization<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::SliceOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(pad) = b.def_named(b[op].operands()[0], "tosa.pad") else { return false };
+        let Some(pad) = b.def_of::<tosa::PadOp>(b[op].operands()[0]) else { return false };
         if b[b[pad].results[0]].uses.len() != 1 {
             return false;
         }
@@ -881,15 +881,15 @@ impl TosaCanon {
         let (pad_const, size, ty) = (b[pad].operands()[2], b[op].operands()[2], b[b[op].results[0]].ty.clone());
         rw.set_before(op);
         let paddings = const_shape(rw, &new_paddings);
-        let new_pad = rw.gen_op::<tosa::PadOp>(&[input, paddings, pad_const], &[pad_ty]);
+        let new_pad = rw.emit(tosa::PadOp::new(input, paddings, pad_const, rw.body[input].ty.clone(), rw.body[paddings].ty.clone(), rw.body[pad_const].ty.clone(), pad_ty));
         let new_pad = rw.body[new_pad].results[0];
         let start = const_shape(rw, &new_starts);
-        rw.replace_gen::<tosa::SliceOp>(op, &[new_pad, start, size], &[ty]);
+        rw.replace_by(op, tosa::SliceOp::new(new_pad, start, size, rw.body[new_pad].ty.clone(), rw.body[start].ty.clone(), rw.body[size].ty.clone(), ty));
         true
     }
 
-    #[rewrite("tosa.slice")]
-    fn slice_dynamic_size_canonicalization(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tosa::SliceOp)]
+    fn slice_dynamic_size_canonicalization<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::SliceOp<'a>) -> bool {
         let b = &*rw.body;
         let (Some(mut sizes), Some(out)) = (Tf::ints_of(b, b[op].operands()[2]), dims_of(b, b[op].results[0])) else { return false };
         let mut replace = false;
@@ -904,18 +904,18 @@ impl TosaCanon {
         let (input, start, ty) = (b[op].operands()[0], b[op].operands()[1], b[b[op].results[0]].ty.clone());
         rw.set_before(op);
         let size = const_shape(rw, &sizes);
-        rw.replace_gen::<tosa::SliceOp>(op, &[input, start, size], &[ty]);
+        rw.replace_by(op, tosa::SliceOp::new(input, start, size, rw.body[input].ty.clone(), rw.body[start].ty.clone(), rw.body[size].ty.clone(), ty));
         true
     }
 
-    #[rewrite("tosa.concat")]
-    fn consecutive_concat_optimization(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tosa::ConcatOp)]
+    fn consecutive_concat_optimization<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::ConcatOp<'a>) -> bool {
         let b = &*rw.body;
         let axis = b[op].get("axis");
         let mut operands = Vec::new();
         let mut found = false;
         for v in b[op].operands().iter() {
-            match b.def_named(*v, "tosa.concat") {
+            match b.def_of::<tosa::ConcatOp>(*v) {
                 Some(p) if b[p].get("axis") == axis => {
                     found = true;
                     operands.extend(b[p].operands().iter().copied());
@@ -932,10 +932,10 @@ impl TosaCanon {
         true
     }
 
-    #[rewrite("tosa.cast")]
-    fn non_narrowing_casts_optimization(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tosa::CastOp)]
+    fn non_narrowing_casts_optimization<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::CastOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(inner) = b.def_named(b[op].operands()[0], "tosa.cast") else { return false };
+        let Some(inner) = b.def_of::<tosa::CastOp>(b[op].operands()[0]) else { return false };
         let src = b[inner].operands()[0];
         let (i, m, o) = (b[src].ty.element_type(), b[b[inner].results[0]].ty.element_type(), b[b[op].results[0]].ty.element_type());
         let Some([ik, mk, ok]) = [i, m, o].map(CastKind::of).into_iter().collect::<Option<Vec<_>>>().and_then(|v| <[CastKind; 3]>::try_from(v).ok()) else { return false };
@@ -943,14 +943,14 @@ impl TosaCanon {
             return false;
         }
         let ty = b[b[op].results[0]].ty.clone();
-        rw.replace_gen::<tosa::CastOp>(op, &[src], &[ty]);
+        rw.replace_by(op, tosa::CastOp::new(src, rw.body[src].ty.clone(), ty));
         true
     }
 
-    #[rewrite("tosa.cast")]
-    fn cancelling_block_scaled_casts_optimization(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tosa::CastOp)]
+    fn cancelling_block_scaled_casts_optimization<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::CastOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(inner) = b.def_named(b[op].operands()[0], "tosa.cast") else { return false };
+        let Some(inner) = b.def_of::<tosa::CastOp>(b[op].operands()[0]) else { return false };
         let src = b[inner].operands()[0];
         let block_scaled = matches!(b[src].ty.element_type(), Type::Extended(e) if e.name == "tosa.block_scaled");
         if !block_scaled || b[src].ty != b[b[op].results[0]].ty || *b[b[inner].results[0]].ty.element_type() != Type::Float(FloatKind::F32) {
@@ -960,10 +960,10 @@ impl TosaCanon {
         true
     }
 
-    #[rewrite("tosa.cast_to_block_scaled")]
-    fn cancelling_cast_to_from_block_scaled(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tosa::CastToBlockScaledOp)]
+    fn cancelling_cast_to_from_block_scaled<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::CastToBlockScaledOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(from) = b.def_named(b[op].operands()[0], "tosa.cast_from_block_scaled") else { return false };
+        let Some(from) = b.def_of::<tosa::CastFromBlockScaledOp>(b[op].operands()[0]) else { return false };
         let (data, scale) = (b[from].operands()[0], b[from].operands()[1]);
         let r = &b[op].results;
         if b[data].ty != b[r[0]].ty || b[scale].ty != b[r[1]].ty || b[from].get("block_size") != b[op].get("block_size") {
@@ -973,20 +973,20 @@ impl TosaCanon {
         true
     }
 
-    #[rewrite("tosa.row_gather")]
-    fn row_gather_to_gather(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tosa::RowGatherOp)]
+    fn row_gather_to_gather<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::RowGatherOp<'a>) -> bool {
         let b = &*rw.body;
         let one = b.constant_of(b[op].operands()[2]).and_then(|a| Const::try_from(&a).ok()).filter(|k| matches!(k.ty.element_type(), Type::Integer { .. }) && k.ty.element_count() == Some(1)).and_then(|k| k.at(0).int());
         if !one.is_some_and(|i| i.signed() as i32 == 1) {
             return false;
         }
         let (values, indices, ty) = (b[op].operands()[0], b[op].operands()[1], b[b[op].results[0]].ty.clone());
-        rw.replace_gen::<tosa::GatherOp>(op, &[values, indices], &[ty]);
+        rw.replace_by(op, tosa::GatherOp::new(values, indices, rw.body[values].ty.clone(), rw.body[indices].ty.clone(), ty));
         true
     }
 
-    #[rewrite("tosa.tile")]
-    fn remove_broadcast_tile_from_binary_elementwise(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tosa::TileOp)]
+    fn remove_broadcast_tile_from_binary_elementwise<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::TileOp<'a>) -> bool {
         let b = &*rw.body;
         let out = b[op].results[0];
         if b[out].uses.len() != 1 {
@@ -994,7 +994,7 @@ impl TosaCanon {
         }
         let Some(user) = b[out].uses.iter().next().map(|u| u.op) else { return false };
         let binary = b[user].operands().len() == 2 && b.has(user, mlirformat::Trait::TosaElementwiseOperator);
-        if !binary && b[user].name() != "tosa.mul" {
+        if !binary && !b[user].is::<tosa::MulOp>() {
             return false;
         }
         let input = b[op].operands()[0];
@@ -1019,32 +1019,32 @@ impl TosaCanon {
         true
     }
 
-    #[rewrite("tosa.concat")]
-    fn concat_optimization(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tosa::ConcatOp)]
+    fn concat_optimization<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::ConcatOp<'a>) -> bool {
         let b = &*rw.body;
         let &[input] = &b[op].operands()[..] else { return false };
         let ty = b[b[op].results[0]].ty.clone();
         if b[input].ty != ty {
-            rw.replace_gen::<tensor::CastOp>(op, &[input], &[ty]);
+            rw.replace_by(op, tensor::CastOp::new(input, rw.body[input].ty.clone(), ty));
         } else {
             rw.replace_op(op, &[input]);
         }
         true
     }
 
-    #[rewrite("tosa.select")]
-    fn select_of_logical_not(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tosa::SelectOp)]
+    fn select_of_logical_not<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::SelectOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(not) = b.def_named(b[op].operands()[0], "tosa.logical_not") else { return false };
+        let Some(not) = b.def_of::<tosa::LogicalNotOp>(b[op].operands()[0]) else { return false };
         let ops = alloc::vec![b[not].operands()[0], b[op].operands()[2], b[op].operands()[1]];
         rw.modify(op, |b| b.set_operands(op, ops));
         true
     }
 
-    #[rewrite("tosa.transpose")]
-    fn consolidate_transpose_optimization(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tosa::TransposeOp)]
+    fn consolidate_transpose_optimization<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::TransposeOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(inner) = b.def_named(b[op].operands()[0], "tosa.transpose") else { return false };
+        let Some(inner) = b.def_of::<tosa::TransposeOp>(b[op].operands()[0]) else { return false };
         let (outer, inner_p) = (perms(b, op), perms(b, inner));
         if outer.len() != inner_p.len() || outer.is_empty() {
             return false;
@@ -1058,11 +1058,11 @@ impl TosaCanon {
         true
     }
 
-    #[rewrite("tosa.transpose")]
-    fn transpose_is_reshape(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tosa::TransposeOp)]
+    fn transpose_is_reshape<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::TransposeOp<'a>) -> bool {
         let b = &*rw.body;
         let input = b[op].operands()[0];
-        if b.def_named(input, "tosa.transpose").is_some() || b[b[op].results[0]].uses.iter().any(|u| b[u.op].name() == "tosa.transpose") {
+        if b.def_of::<tosa::TransposeOp>(input).is_some() || b[b[op].results[0]].uses.iter().any(|u| b[u.op].is::<tosa::TransposeOp>()) {
             return false;
         }
         let Some(dims) = dims_of(b, input) else { return false };
@@ -1078,7 +1078,7 @@ impl TosaCanon {
         let ty = b[b[op].results[0]].ty.clone();
         rw.set_before(op);
         let s = const_shape(rw, &shape);
-        rw.replace_gen::<tosa::ReshapeOp>(op, &[input, s], &[ty]);
+        rw.replace_by(op, tosa::ReshapeOp::new(input, s, rw.body[input].ty.clone(), rw.body[s].ty.clone(), ty));
         true
     }
 }
@@ -1105,7 +1105,7 @@ impl Pool {
     fn from_adaptive(rw: &mut crate::Rewriter<'_, '_>, op: OpId, name: &str, at: usize) -> bool {
         let b = &*rw.body;
         let shape = |i: usize| {
-            let def = b.def_named(b[op].operands()[at + i], "tosa.const_shape")?;
+            let def = b.def_of::<tosa::ConstShapeOp>(b[op].operands()[at + i])?;
             Const::try_from(&b[def].get("values")?).ok()?.ints()
         };
         let (Some(kernel), Some(stride), Some(pad)) = (shape(0), shape(1), shape(2)) else { return false };
@@ -1229,7 +1229,7 @@ fn const_shape<'a>(rw: &mut crate::Rewriter<'_, 'a>, shape: &[i64]) -> ValueId {
     let n = shape.len() as i64;
     let tensor = Type::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { kind: mlirformat::ShapedKind::Tensor, shape: Some(alloc::vec![Dim::Static(n)]), elem: Type::Index.into(), extras: Vec::new() }));
     let ty = Type::Extended(alloc::boxed::Box::new(mlirformat::Extended { name: "tosa.shape".into(), body: Some(alloc::format!("<{n}>").into()), params: Vec::new() }));
-    let o = rw.create(OpData::build("tosa.const_shape").with("values", Const { ty: tensor, values, elements: true }.into()), &[ty]);
+    let o = rw.emit(tosa::ConstShapeOp::new(Const { ty: tensor, values, elements: true }.into(), ty));
     rw.body[o].results[0]
 }
 
@@ -1238,10 +1238,12 @@ impl TosaCanon {
         Tf { b, op, c }.fold()
     }
 
-    pub fn materialize<'a>(value: &Attribute<'a>, ty: &Type<'a>) -> Option<OpData<'a>> {
+    pub fn materialize<'a>(value: &Attribute<'a>, ty: &Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
         let k = Const::try_from(value).ok().filter(|k| k.elements)?;
-        let name = if matches!(ty, Type::Extended(e) if e.name == "tosa.shape") { "tosa.const_shape" } else { "tosa.const" };
-        Some(OpData::build(name).with("values", k.into()))
+        if matches!(ty, Type::Extended(e) if e.name == "tosa.shape") {
+            return Some(alloc::boxed::Box::new(mlirformat::tosa::ConstShapeOp::new(k.into(), ty.clone())));
+        }
+        Some(alloc::boxed::Box::new(mlirformat::tosa::ConstOp::new(k.into(), ty.clone())))
     }
 
     pub fn canonicalization(set: &mut crate::PatternSet) {

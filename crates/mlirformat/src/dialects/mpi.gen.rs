@@ -63,7 +63,7 @@ pub struct AllGatherOp<'a> {
     #[dtype(is = "!mpi.comm")]
     pub comm_ty: Type<'a>,
     #[dtype(is = "!mpi.retval")]
-    pub retval: Type<'a>,
+    pub retval: Vec<Type<'a>>,
 }
 
 /// `mpi.allreduce`: Equivalent to `MPI_Allreduce(sendbuf, recvbuf, op, comm)`
@@ -93,7 +93,7 @@ pub struct AllReduceOp<'a> {
     #[dtype(is = "!mpi.comm")]
     pub comm_ty: Type<'a>,
     #[dtype(is = "!mpi.retval")]
-    pub retval: Type<'a>,
+    pub retval: Vec<Type<'a>>,
 }
 
 /// `mpi.barrier`: Equivalent to `MPI_Barrier(comm)`
@@ -110,7 +110,7 @@ pub struct Barrier<'a> {
     #[dtype(is = "!mpi.comm")]
     pub comm_ty: Type<'a>,
     #[dtype(is = "!mpi.retval")]
-    pub retval: Type<'a>,
+    pub retval: Vec<Type<'a>>,
 }
 
 /// `mpi.comm_rank`: Get the current rank, equivalent to `MPI_Comm_rank(comm, &rank)`
@@ -126,7 +126,7 @@ pub struct CommRankOp<'a> {
     #[dtype(is = "!mpi.comm")]
     pub comm_ty: Type<'a>,
     #[dtype(is = "!mpi.retval")]
-    pub retval: Type<'a>,
+    pub retval: Vec<Type<'a>>,
     #[dtype(is = i32)]
     pub rank: Type<'a>,
 }
@@ -144,7 +144,7 @@ pub struct CommSizeOp<'a> {
     #[dtype(is = "!mpi.comm")]
     pub comm_ty: Type<'a>,
     #[dtype(is = "!mpi.retval")]
-    pub retval: Type<'a>,
+    pub retval: Vec<Type<'a>>,
     #[dtype(is = i32)]
     pub size: Type<'a>,
 }
@@ -175,7 +175,7 @@ pub struct CommSplitOp<'a> {
     #[dtype(is = i32)]
     pub key_ty: Type<'a>,
     #[dtype(is = "!mpi.retval")]
-    pub retval: Type<'a>,
+    pub retval: Vec<Type<'a>>,
     #[dtype(is = "!mpi.comm")]
     pub newcomm: Type<'a>,
 }
@@ -214,7 +214,7 @@ pub struct ErrorClassOp<'a> {
 #[mlir::op("mpi.finalize", format = "attr-dict (`:` type($retval)^)?", results(retval))]
 pub struct FinalizeOp<'a> {
     #[dtype(is = "!mpi.retval")]
-    pub retval: Type<'a>,
+    pub retval: Vec<Type<'a>>,
 }
 
 /// `mpi.irecv`: Equivalent to `MPI_Irecv(ptr, size, dtype, source, tag, comm, &req)`
@@ -246,7 +246,7 @@ pub struct IRecvOp<'a> {
     #[dtype(is = "!mpi.comm")]
     pub comm_ty: Type<'a>,
     #[dtype(is = "!mpi.retval")]
-    pub retval: Type<'a>,
+    pub retval: Vec<Type<'a>>,
     #[dtype(is = "!mpi.request")]
     pub req: Type<'a>,
 }
@@ -280,7 +280,7 @@ pub struct ISendOp<'a> {
     #[dtype(is = "!mpi.comm")]
     pub comm_ty: Type<'a>,
     #[dtype(is = "!mpi.retval")]
-    pub retval: Type<'a>,
+    pub retval: Vec<Type<'a>>,
     #[dtype(is = "!mpi.request")]
     pub req: Type<'a>,
 }
@@ -297,7 +297,7 @@ pub struct ISendOp<'a> {
 #[mlir::op("mpi.init", format = "attr-dict (`:` type($retval)^)?", results(retval))]
 pub struct InitOp<'a> {
     #[dtype(is = "!mpi.retval")]
-    pub retval: Type<'a>,
+    pub retval: Vec<Type<'a>>,
 }
 
 /// `mpi.recv`: Equivalent to `MPI_Recv(ptr, size, dtype, source, tag, comm, MPI_STATUS_IGNORE)`
@@ -330,7 +330,7 @@ pub struct RecvOp<'a> {
     #[dtype(is = "!mpi.comm")]
     pub comm_ty: Type<'a>,
     #[dtype(is = "!mpi.retval")]
-    pub retval: Type<'a>,
+    pub retval: Vec<Type<'a>>,
 }
 
 /// `mpi.reduce_scatter_block`: Equivalent to `MPI_Reduce_scatter_block(sendbuf, recvbuf, recvcount, dtype, op, comm)`
@@ -360,7 +360,7 @@ pub struct ReduceScatterBlockOp<'a> {
     #[dtype(is = "!mpi.comm")]
     pub comm_ty: Type<'a>,
     #[dtype(is = "!mpi.retval")]
-    pub retval: Type<'a>,
+    pub retval: Vec<Type<'a>>,
 }
 
 /// `mpi.retval_check`: Check an MPI return value against an error class
@@ -405,7 +405,7 @@ pub struct SendOp<'a> {
     #[dtype(is = "!mpi.comm")]
     pub comm_ty: Type<'a>,
     #[dtype(is = "!mpi.retval")]
-    pub retval: Type<'a>,
+    pub retval: Vec<Type<'a>>,
 }
 
 /// `mpi.wait`: Equivalent to `MPI_Wait(req, MPI_STATUS_IGNORE)`
@@ -426,7 +426,7 @@ pub struct Wait<'a> {
     #[dtype(is = "!mpi.request")]
     pub req_ty: Type<'a>,
     #[dtype(is = "!mpi.retval")]
-    pub retval: Type<'a>,
+    pub retval: Vec<Type<'a>>,
 }
 
 /// The `mpi` dialect.

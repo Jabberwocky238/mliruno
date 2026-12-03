@@ -3,6 +3,7 @@ use crate::patterns::slice::ofr_mixed;
 use crate::patterns::slice::ofr_split;
 use mlirformat::interfaces::types::Ofr;
 use alloc::vec::Vec;
+use mlirformat::tensor;
 
 use mlirformat::{scf, Attribute, Type};
 
@@ -26,7 +27,7 @@ impl Forall {
     }
 
     fn combining(b: &Body<'_>, arg: ValueId) -> Vec<OpId> {
-        b[arg].uses.iter().map(|u| u.op).filter(|o| b[*o].name() == "tensor.parallel_insert_slice").collect()
+        b[arg].uses.iter().map(|u| u.op).filter(|o| b[*o].is::<tensor::ParallelInsertSliceOp>()).collect()
     }
 
     fn data<'a>(bounds: &[Vec<Ofr>; 3], outputs: &[ValueId]) -> OpData<'a> {
@@ -63,25 +64,25 @@ pub struct ForallCanon;
 
 #[crate::patterns]
 impl ForallCanon {
-    #[rewrite("tensor.dim")]
-    fn dim_of_forall_op(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(tensor::DimOp)]
+    fn dim_of_forall_op<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: tensor::DimOp<'a>) -> bool {
         let b = &*rw.body;
         let src = b[op].operands()[0];
-        let Some(forall) = b.def_named(src, "scf.forall") else { return false };
+        let Some(forall) = b.def_of::<scf::ForallOp>(src) else { return false };
         let crate::Def::Result(_, i) = b[src].def else { return false };
         let out = b.forall(forall).outputs[i as usize];
         rw.modify(op, |body| body.set_operand(op, 0, out));
         true
     }
 
-    #[rewrite("scf.forall")]
-    fn fold_tensor_cast_of_output_into_forall_op(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(scf::ForallOp)]
+    fn fold_tensor_cast_of_output_into_forall_op<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: scf::ForallOp<'a>) -> bool {
         let b = &*rw.body;
         let f = b.forall(op);
         let mut outputs = f.outputs.clone();
         let mut casts: Vec<(usize, Type<'_>)> = Vec::new();
         for (i, o) in f.outputs.iter().enumerate() {
-            let Some(cast) = b.def_named(*o, "tensor.cast") else { continue };
+            let Some(cast) = b.def_of::<tensor::CastOp>(*o) else { continue };
             let (src, dst) = (b[cast].operands()[0], b[cast].results[0]);
             if !Body::preserves_static(&b[dst].ty, &b[src].ty) {
                 continue;
@@ -125,11 +126,11 @@ impl ForallCanon {
         let term = rw.body.last_op(nf.block).expect("a terminator");
         let inner = rw.body[rw.body[term].regions()[0]].blocks[0];
         for y in rw.body.block_ops(inner) {
-            if rw.body[y].name() != "tensor.parallel_insert_slice" {
+            if !rw.body[y].is::<tensor::ParallelInsertSliceOp>() {
                 continue;
             }
             let dest = rw.body[y].operands()[1];
-            if let Some(c) = rw.body.def_named(dest, "tensor.cast")
+            if let Some(c) = rw.body.def_of::<tensor::CastOp>(dest)
                 && iter_args.contains(&rw.body[c].operands()[0])
             {
                 let src = rw.body[c].operands()[0];
@@ -146,8 +147,8 @@ impl ForallCanon {
         true
     }
 
-    #[rewrite("scf.forall")]
-    fn forall_op_control_operands_folder(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(scf::ForallOp)]
+    fn forall_op_control_operands_folder<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: scf::ForallOp<'a>) -> bool {
         let b = &*rw.body;
         let mut f = b.forall(op);
         let folded = f.bounds.iter_mut().fold(false, |any, list| ofr_fold_list(b, list, false, false) | any);
@@ -166,8 +167,8 @@ impl ForallCanon {
         true
     }
 
-    #[rewrite("scf.forall")]
-    fn forall_op_iter_args_folder(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(scf::ForallOp)]
+    fn forall_op_iter_args_folder<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: scf::ForallOp<'a>) -> bool {
         let b = &*rw.body;
         let f = b.forall(op);
         let (_, iter_args) = f.args(b);
@@ -208,8 +209,8 @@ impl ForallCanon {
         true
     }
 
-    #[rewrite("scf.forall")]
-    fn forall_op_single_or_zero_iteration_dims_folder(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(scf::ForallOp)]
+    fn forall_op_single_or_zero_iteration_dims_folder<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: scf::ForallOp<'a>) -> bool {
         let b = &*rw.body;
         if matches!(b[op].get("mapping"), Some(Attribute::Array(m)) if !m.is_empty()) {
             return false;
@@ -265,8 +266,8 @@ impl ForallCanon {
         true
     }
 
-    #[rewrite("scf.forall")]
-    fn forall_op_replace_constant_induction_var(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(scf::ForallOp)]
+    fn forall_op_replace_constant_induction_var<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: scf::ForallOp<'a>) -> bool {
         let b = &*rw.body;
         let f = b.forall(op);
         let ivs = f.args(b).0.to_vec();
@@ -306,7 +307,7 @@ impl ForallCanon {
         let inner = rw.body[rw.body[term].regions()[0]].blocks[0];
         let mut results = Vec::new();
         for y in rw.body.block_ops(inner) {
-            if rw.body[y].name() != "tensor.parallel_insert_slice" {
+            if !rw.body[y].is::<tensor::ParallelInsertSliceOp>() {
                 continue;
             }
             let d = &rw.body[y];

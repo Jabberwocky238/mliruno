@@ -214,7 +214,7 @@ impl WmmaToNvvm {
     }
 
     fn ptr_and_stride(cr: &mut Cr<'_, '_, '_>, op: OpId, memref: usize, desc: ValueId, indices: &[ValueId], o: LlvmOptions) -> Option<(ValueId, ValueId)> {
-        let mt = cr.rw.body[cr.rw.body[op].operands[memref]].ty.clone();
+        let mt = cr.rw.body[cr.rw.body[op].operands()[memref]].ty.clone();
         let mlirformat::Type::Shaped(s) = &mt else { return None };
         let s = s.clone();
         let lead = cr.rw.body[op].get("leadDimension")?.clone();
@@ -253,7 +253,7 @@ impl WmmaToNvvm {
         if !Self::llvm_operands(cr, operands) {
             return false;
         }
-        let Some(src) = Self::matrix(cr, cr.rw.body[op].operands[0]) else { return false };
+        let Some(src) = Self::matrix(cr, cr.rw.body[op].operands()[0]) else { return false };
         let layout = MmaLayout::of(cr.rw.body[op].get("transpose").is_some());
         let Some(el) = src.mma_type() else { return false };
         let (m, n) = (src.rows, src.cols);
@@ -279,7 +279,7 @@ impl WmmaToNvvm {
         if !Self::llvm_operands(cr, operands) {
             return false;
         }
-        let ops = cr.rw.body[op].operands.clone();
+        let ops = cr.rw.body[op].operands().clone();
         let (Some(a), Some(b), Some(c)) = (Self::matrix(cr, ops[0]), Self::matrix(cr, ops[1]), Self::matrix(cr, ops[2])) else { return false };
         let (m, n, k) = (c.rows, c.cols, a.cols);
         let la = MmaLayout::of(cr.rw.body[op].get("a_transpose").is_some());
@@ -367,7 +367,7 @@ impl WmmaToNvvm {
         if !Self::llvm_operands(cr, operands) {
             return false;
         }
-        let Some(kind) = cr.rw.body[op].get("opType").and_then(|a| Elementwise::try_from(a).ok()) else { return false };
+        let Some(kind) = cr.rw.body[op].get("opType").and_then(|a| Elementwise::try_from(&a).ok()) else { return false };
         let Some(dest) = Self::matrix(cr, cr.rw.body[op].results[0]).and_then(|m| m.llvm()) else { return false };
         let ops: Vec<ValueId> = operands.iter().flatten().copied().collect();
         cr.rw.set_before(op);

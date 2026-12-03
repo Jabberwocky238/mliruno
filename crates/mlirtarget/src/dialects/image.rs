@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 
 use serde::{Deserialize, Serialize};
 
-use mlirformat::{Attribute, Error, NamedAttr, Region, Str, Type, mlir};
+use mlirformat::{Attribute, Error, NamedAttr, RegionId, Str, Type, mlir};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ImageDialect;
@@ -56,7 +56,7 @@ pub struct Memory<'a> {
     pub align: Option<u64>,
     pub size: Option<u64>,
     pub addr: Option<u64>,
-    pub body: Region<'a>,
+    pub body: RegionId,
 }
 
 #[mlir::op("image.stream", format = "$sym_name attr-dict-with-keyword $body")]
@@ -67,7 +67,7 @@ pub struct Stream<'a> {
     pub offset: Option<u64>,
     pub cdm: bool,
     pub vdm: bool,
-    pub body: Region<'a>,
+    pub body: RegionId,
 }
 
 #[mlir::op("image.data", format = "$sym_name attr-dict")]
@@ -98,14 +98,16 @@ impl<'a> Memory<'a> {
         Attribute::Str { lit: Str::Owned(name.into()), ty: None }
     }
 
-    pub fn named(name: impl Into<String>, mem: MemType) -> Self {
-        Memory::new(Self::name(name), Some(mem), None, None, None, Region { blocks: Vec::new() })
+    /// `body`: its region, empty
+    pub fn named(name: impl Into<String>, mem: MemType, body: RegionId) -> Self {
+        Memory::new(Self::name(name), Some(mem), None, None, None, body)
     }
 }
 
 impl<'a> Stream<'a> {
-    pub fn named(name: impl Into<String>) -> Self {
-        Stream::new(Memory::name(name), None, None, false, false, Region { blocks: Vec::new() })
+    /// `body`: its region, empty
+    pub fn named(name: impl Into<String>, body: RegionId) -> Self {
+        Stream::new(Memory::name(name), None, None, false, false, body)
     }
 }
 

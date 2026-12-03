@@ -7,6 +7,7 @@ use core::ops::{Index, IndexMut};
 
 use mlirformat::interfaces::op_asm_interface::OpAsmOpInterface;
 use mlirformat::{Attribute, BlockArg, BlockId, Error, Extended, FunctionType, Head, Id, IntoStatic, Item, MlirOpt, Module, Name, NameTable, NamedAttr, Op, OpId, Operation, Reborrow, RegionId, Source, Str, StrAt, Type, ValueId};
+use mlirformat::{llvm, memref};
 
 
 macro_rules! ids {
@@ -983,7 +984,7 @@ impl<'a> Body<'a> {
     fn merge_declared(&mut self, table: OpId, made: Vec<OpId>) {
         let block = self.top_block(table);
         for d in made {
-            let have = self.sym_name(d).and_then(|n| self.find_symbol(table, &n)).is_some_and(|e| self[e].name() == "llvm.func");
+            let have = self.sym_name(d).and_then(|n| self.find_symbol(table, &n)).is_some_and(|e| self[e].is::<llvm::LLVMFuncOp>());
             if have {
                 continue;
             }
@@ -1156,7 +1157,7 @@ impl Body<'_> {
         let mut folded = false;
         for i in 0..self[op].operands().len() {
             let v = self[op].operands()[i];
-            let Some(c) = self.def_named(v, "memref.cast") else { continue };
+            let Some(c) = self.def_of::<memref::CastOp>(v) else { continue };
             let src = self[c].operands()[0];
             if Some(v) != inner && self.is_ranked_memref(src) {
                 self.set_operand(op, i, src);
@@ -1263,6 +1264,11 @@ impl<'a> OpNode<'a> {
         self.op.name()
     }
 
+    /// How many operands each of its op struct's operand groups has (its segment sizes)
+    pub fn operand_segments(&self) -> Vec<usize> {
+        self.op.parts().operands.iter().map(|g| g.len()).collect()
+    }
+
     /// Its operands, in order
     pub fn operands(&self) -> Ids<ValueId> {
         self.op.parts().operands().collect()
@@ -1361,6 +1367,12 @@ impl<'a> OpNode<'a> {
             Attribute::Str { lit, .. } => Some(String::from(&*lit)),
             _ => None,
         }
+    }
+
+    /// Whether it is an op struct `T`
+    #[inline]
+    pub fn is<T: Op<'a>>(&self) -> bool {
+        self.typed::<T>().is_some()
     }
 
     /// The op struct `T` it is, if it is one

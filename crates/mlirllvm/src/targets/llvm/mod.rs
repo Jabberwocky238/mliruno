@@ -7,7 +7,7 @@ mod signature;
 pub use interfaces::{LlvmEnv, ToLlvmInterfaces};
 pub use libcall::{file_line_col, LibFns, LlvmLibcalls};
 pub use memref_desc::{MemrefDescAccess, MemrefDescBuild};
-pub use pattern::LlvmPatterns;
+pub use pattern::{map_to_llvm, LlvmPatterns, MapFlags};
 pub use signature::{LlvmSignature, LlvmSignatures};
 
 use alloc::format;
@@ -208,7 +208,7 @@ impl LlvmConverter {
         for o in body.ops_in(top) {
             let d = &body[o];
             d.results.iter().for_each(|r| visit(&body[*r].ty, &mut out));
-            for r in &d.regions {
+            for r in &d.regions() {
                 for blk in &body[*r].blocks {
                     body[*blk].args.iter().for_each(|a| visit(&body[*a].ty, &mut out));
                 }
@@ -507,7 +507,7 @@ impl<'a> LlvmTypes<'a> for crate::ConversionRewriter<'_, 'a, '_> {
 
     fn unsupported_fp_op(&self, op: OpId) -> bool {
         let b = &*self.rw.body;
-        b[op].operands.iter().chain(&b[op].results).any(|v| self.unsupported_float(&b[*v].ty))
+        b[op].operands().iter().chain(&b[op].results).any(|v| self.unsupported_float(&b[*v].ty))
     }
 
     fn fastmath_to_llvm(attrs: &mut Vec<NamedAttr<'a>>) {
@@ -549,18 +549,18 @@ impl<'a> LlvmValues<'a> for ConversionRewriter<'_, 'a, '_> {
     fn llvm_func(&mut self, module: OpId, name: &str, params: Vec<Type<'a>>, ret: Type<'a>, vararg: bool) -> Option<OpId> {
         let fty: Type<'a> = LlvmType::Func { ret: ret.into(), params, vararg }.into();
         if let Some(f) = self.rw.body.find_symbol(module, name) {
-            if self.rw.body[f].name != "llvm.func" {
+            if self.rw.body[f].name() != "llvm.func" {
                 return None;
             }
-            return (self.rw.body[f].get("function_type") == Some(&Attribute::Type(fty))).then_some(f);
+            return (self.rw.body[f].get("function_type") == Some(Attribute::Type(fty))).then_some(f);
         }
-        if self.rw.body.outside_symbol(module, name).is_some_and(|f| f.name != "llvm.func" || f.get("function_type") != Some(&Attribute::Type(fty.clone()))) {
+        if self.rw.body.outside_symbol(module, name).is_some_and(|f| f.name() != "llvm.func" || f.get("function_type") != Some(Attribute::Type(fty.clone()))) {
             return None;
         }
         let saved = self.rw.ip;
         let block = self.rw.body.top_block(module);
         self.rw.set_start(block);
-        let loc = self.rw.body[module].loc.clone();
+        let loc = self.rw.body[module].loc().clone();
         let data = OpData::build("llvm.func").with("function_type", Attribute::Type(fty)).with("sym_name", Attribute::str(name)).located(loc);
         let f = self.rw.create_with(data, &[], |b, f| {
             b.add_region(f);
@@ -596,7 +596,7 @@ impl<'a> LlvmValues<'a> for ConversionRewriter<'_, 'a, '_> {
         let saved = self.rw.ip;
         let block = self.rw.body.top_block(module);
         self.rw.set_start(block);
-        let loc = saved.and_then(|ip| ip.before).and_then(|o| self.rw.body[o].loc.clone());
+        let loc = saved.and_then(|ip| ip.before).and_then(|o| self.rw.body[o].loc().clone());
         let g = OpData::build("llvm.mlir.global").flag("constant").with("global_type", Attribute::Type(arr.clone())).with("linkage", Attribute::dialect("llvm.linkage", "<private>")).with("sym_name", Attribute::str(&name)).with("value", value.into()).located(loc);
         self.rw.create_with(g, &[], |b, g| {
             b.add_region(g);
@@ -607,5 +607,16 @@ impl<'a> LlvmValues<'a> for ConversionRewriter<'_, 'a, '_> {
         self.llvm_func(module, runtime, vec![LlvmType::ptr()], LlvmType::void(), false)?;
         self.llvm_call(runtime, &[gep], &[]);
         Some(())
+    }
+}
+
+/// The sizes in `op`'s `operandSegmentSizes`, `None` when it has none. A typed op keeps them in
+/// its operand groups: its generic form's properties carry them.
+pub(crate) fn operand_segments(body: &crate::Body<'_>, op: OpId) -> Option<Vec<usize>> {
+    let n = &body[op];
+    let a = n.get("operandSegmentSizes").or_else(|| n.properties().into_iter().find(|a| a.name == "operandSegmentSizes").and_then(|a| a.value))?;
+    match a {
+        Attribute::DenseArray { values, .. } => Some(values.iter().map(|v| v.parse().unwrap_or(0)).collect()),
+        _ => None,
     }
 }

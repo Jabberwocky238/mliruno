@@ -8,6 +8,7 @@ pub mod math;
 pub mod ub;
 
 pub mod affine_ops;
+pub mod async_ops;
 pub mod gpu_ops;
 pub mod llvm_ops;
 pub mod emitc_types;

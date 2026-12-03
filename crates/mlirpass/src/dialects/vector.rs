@@ -10,6 +10,7 @@ use mlirformat::vector::{TransferReadOp, TransferWriteOp, VectorScaleOp};
 use mlirformat::{EffectKind, ShapedKind, Type};
 
 use crate::{asm_result_names_only, Body, BodyCx, Dialect, DialectInliner, InlineAll, OpId, ValueId};
+use mlirformat::bufferization;
 
 pub struct VectorDialect;
 
@@ -83,6 +84,7 @@ impl<'a> ConditionallySpeculatable<'a, BodyCx> for TransferWriteOp<'a> {
 
 #[cfg(feature = "dialect.bufferization")]
 mod bufferizable {
+    use mlirformat::{bufferization, vector};
     use alloc::vec;
     use alloc::vec::Vec;
 
@@ -215,7 +217,7 @@ use mlirformat::interfaces::types::{Operand};
         fn resolve_conflicts(&self, rw: &mut Rewriter<'_, '_>, s: &AnalysisState<'_>, op: OpId) -> Result<(), Error> {
             s.resolve_tensor_conflicts(rw, op)?;
             let blk = rw.body[rw.body[op].regions()[0]].blocks[0];
-            if rw.body.block_ops(blk).iter().any(|o| rw.body[*o].name() == "bufferization.alloc_tensor") {
+            if rw.body.block_ops(blk).iter().any(|o| rw.body[*o].is::<bufferization::AllocTensorOp>()) {
                 return Err(Error(alloc::format!("'{}' op body must bufferize in-place", rw.body[op].name())));
             }
             Ok(())
@@ -260,7 +262,7 @@ use mlirformat::interfaces::types::{Operand};
         }
 
         fn bufferize(&self, rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, op: OpId) -> Result<(), Error> {
-            let Some(p) = rw.body.parent_op(op).filter(|p| rw.body[*p].name() == "vector.mask") else { return Err(Error("unsupported vector::YieldOp parent".into())) };
+            let Some(p) = rw.body.parent_op(op).filter(|p| rw.body[*p].is::<vector::MaskOp>()) else { return Err(Error("unsupported vector::YieldOp parent".into())) };
             if Mask::masked(rw.body, p).filter(|m| o.bufferizable(rw.body, *m).is_some()).is_none() {
                 return Ok(());
             }

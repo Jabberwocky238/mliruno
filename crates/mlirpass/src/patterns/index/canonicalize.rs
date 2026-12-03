@@ -2,6 +2,7 @@ use mlirformat::{Attribute, Const, Type};
 
 use crate::{Body, Fold, Folded, OpData, OpId};
 use mlirformat::ApInt;
+use mlirformat::index;
 
 const INDEX_BITS: u32 = 64;
 const NARROW_BITS: u32 = 32;
@@ -89,7 +90,7 @@ impl IndexCanon {
     }
 
     pub fn fold<'a>(b: &mut Body<'a>, op: OpId, c: &[Option<Attribute<'a>>]) -> Fold<'a> {
-        if b[op].name() == "index.constant" {
+        if b[op].is::<index::ConstantOp>() {
             return b[op].get("value").map_or(Fold::Failed, |v| Folded::Attr(v).into());
         }
         let Some(k) = Binary::of(&b[op].name()) else { return Fold::Failed };
@@ -113,8 +114,9 @@ impl IndexCanon {
         }
     }
 
-    pub fn materialize<'a>(value: &Attribute<'a>, ty: &Type<'a>) -> Option<OpData<'a>> {
+    pub fn materialize<'a>(value: &Attribute<'a>, ty: &Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
         let k = Const::try_from(value).ok().filter(|k| !k.elements && k.ty == Type::Index)?;
-        (*ty == Type::Index).then(|| OpData::build("index.constant").with("value", k.into()))
+        let v = i64::try_from(k.as_int()?.signed()).ok()?;
+        (*ty == Type::Index).then(|| alloc::boxed::Box::new(mlirformat::index::ConstantOp::new(v, Type::Index)) as alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>)
     }
 }

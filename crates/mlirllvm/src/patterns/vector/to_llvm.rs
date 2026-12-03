@@ -54,7 +54,7 @@ impl VectorToLlvm {
     }
 
     fn operand_type<'a>(cr: &Cr<'_, 'a, '_>, op: OpId, i: usize) -> Type<'a> {
-        cr.rw.body[cr.rw.body[op].operands[i]].ty.clone()
+        cr.rw.body[cr.rw.body[op].operands()[i]].ty.clone()
     }
 
     fn convert<'a>(cr: &Cr<'_, 'a, '_>, t: &Type<'a>) -> Option<Type<'a>> {
@@ -114,7 +114,7 @@ impl VectorToLlvm {
     }
 
     fn alignment<'a>(cr: &Cr<'_, 'a, '_>, o: VectorOptions<'_>, op: OpId, vector: &Type<'a>, memref: &Shaped<'a>) -> Option<i64> {
-        if let Some(a) = cr.rw.body[op].get("alignment").and_then(M::int).filter(|a| *a != 0) {
+        if let Some(a) = cr.rw.body[op].get("alignment").and_then(|a| M::int(&a)).filter(|a| *a != 0) {
             return Some(a);
         }
         if o.use_vector_alignment {
@@ -143,7 +143,7 @@ impl VectorToLlvm {
 
     #[convert("vector.load", "vector.maskedload", "vector.store", "vector.maskedstore")]
     fn load_store<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>) -> bool {
-        let name = String::from(&*cr.rw.body[op].name);
+        let name = String::from(&*cr.rw.body[op].name());
         let base_at = usize::from(name == "vector.store");
         let Some(m) = M::operand_memref(cr, op, base_at) else { return false };
         let vt = match &*name {
@@ -201,7 +201,7 @@ impl VectorToLlvm {
 
     #[convert("vector.gather", "vector.scatter")]
     fn gather_scatter<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>) -> bool {
-        let scatter = cr.rw.body[op].name == "vector.scatter";
+        let scatter = cr.rw.body[op].name() == "vector.scatter";
         let Some(m) = M::operand_memref(cr, op, 0) else { return false };
         if !Self::memref_supported(o.llvm, &m) {
             return false;
@@ -230,13 +230,13 @@ impl VectorToLlvm {
 
     #[convert("vector.expandload", "vector.compressstore")]
     fn expand_compress<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>) -> bool {
-        let compress = cr.rw.body[op].name == "vector.compressstore";
+        let compress = cr.rw.body[op].name() == "vector.compressstore";
         let Some(m) = M::operand_memref(cr, op, 0) else { return false };
         let rank = M::rank(&m);
         let indices: Vec<ValueId> = operands[1..1 + rank].iter().flatten().copied().collect();
         let Some(ptr) = M::strided_ptr(cr, o.llvm, &m, operands[0][0], &indices, 0) else { return false };
         let rest: Vec<ValueId> = operands[1 + rank..].iter().flatten().copied().collect();
-        let align = cr.rw.body[op].get("alignment").and_then(M::int).unwrap_or(1);
+        let align = cr.rw.body[op].get("alignment").and_then(|a| M::int(&a)).unwrap_or(1);
         let with_align = |d: OpData<'a>, at: usize| -> OpData<'a> {
             if align == 1 {
                 return d;
@@ -263,7 +263,7 @@ impl VectorToLlvm {
     }
 
     fn fmf<'a>(cr: &Cr<'_, 'a, '_>, op: OpId, reassoc: bool) -> Attribute<'a> {
-        let a = crate::llvm_fastmath(cr.rw.body[op].get("fastmath"));
+        let a = crate::llvm_fastmath(cr.rw.body[op].get("fastmath").as_ref());
         if !reassoc {
             return a;
         }
@@ -375,19 +375,19 @@ impl VectorToLlvm {
 
     #[convert("vector.mask")]
     fn masked_reduction<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: VectorOptions<'_>) -> bool {
-        let region = cr.rw.body[op].regions[0];
+        let region = cr.rw.body[op].regions()[0];
         let Some(&block) = cr.rw.body[region].blocks.first() else { return false };
         let Some(red) = cr.rw.body.first_op(block) else { return false };
-        if cr.rw.body[red].name != "vector.reduction" {
+        if cr.rw.body[red].name() != "vector.reduction" {
             return false;
         }
         let Some(kind) = Self::kind(cr, red) else { return false };
         let elt = Self::result_type(cr, red);
         let Some(lt) = Self::convert(cr, &elt) else { return false };
-        let v = cr.rw.body[red].operands[0];
-        let acc = cr.rw.body[red].operands.get(1).copied();
+        let v = cr.rw.body[red].operands()[0];
+        let acc = cr.rw.body[red].operands().get(1).copied();
         let mask = operands[0][0];
-        let fmf = crate::llvm_fastmath(cr.rw.body[red].get("fastmath"));
+        let fmf = crate::llvm_fastmath(cr.rw.body[red].get("fastmath").as_ref());
         let int = matches!(elt, Type::Index | Type::Integer { .. });
         let vp = |cr: &mut Cr<'_, 'a, '_>, name: &str, neutral: &str| -> ValueId {
             let a = match acc {
@@ -571,7 +571,7 @@ impl VectorToLlvm {
 
     #[convert("vector.scalable.insert")]
     fn scalable_insert<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorOptions<'_>) -> bool {
-        let Some(pos) = cr.rw.body[op].get("pos").and_then(M::int) else { return false };
+        let Some(pos) = cr.rw.body[op].get("pos").and_then(|a| M::int(&a)) else { return false };
         let ty = cr.rw.body[operands[1][0]].ty.clone();
         cr.replace_new(op, OpData::build("llvm.intr.vector.insert").operands(&[operands[1][0], operands[0][0]]).with("pos", Attribute::i64(pos)), &[ty]);
         true
@@ -579,7 +579,7 @@ impl VectorToLlvm {
 
     #[convert("vector.scalable.extract")]
     fn scalable_extract<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorOptions<'_>) -> bool {
-        let Some(pos) = cr.rw.body[op].get("pos").and_then(M::int) else { return false };
+        let Some(pos) = cr.rw.body[op].get("pos").and_then(|a| M::int(&a)) else { return false };
         let rt = Self::result_type(cr, op);
         let Some(lt) = Self::convert(cr, &rt) else { return false };
         cr.replace_new(op, OpData::build("llvm.intr.vector.extract").operands(&[operands[0][0]]).with("pos", Attribute::i64(pos)), &[lt]);
@@ -696,7 +696,7 @@ impl VectorToLlvm {
             Some(Attribute::Extended { ext, .. }) => String::from(ext.inner().unwrap_or("")),
             _ => String::from("newline"),
         };
-        if let Some(Attribute::Str { lit, .. }) = cr.rw.body[op].get("stringLiteral").cloned() {
+        if let Some(Attribute::Str { lit, .. }) = cr.rw.body[op].get("stringLiteral") {
             let bytes = crate::unescape(&lit);
             if cr.print_str_call(module, "vector_print_str", &bytes, "printString", o.counter).is_none() {
                 return false;

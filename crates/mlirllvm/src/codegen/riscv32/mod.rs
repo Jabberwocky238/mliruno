@@ -170,7 +170,7 @@ impl<'b, 'a> Lower<'b, 'a> {
         let name = Ops::name(body, f).map_err(|e| Error(format!("riscv32: {}", e.0)))?;
         let at = |e: Error| Error(format!("riscv32: @{name}: {}", e.0));
         // A multiplication or a division is a call too (a libcall).
-        let calls_at = |op: OpId| is_call(body, op) || libcall(&body[op].name, 32).is_some();
+        let calls_at = |op: OpId| is_call(body, op) || libcall(&body[op].name(), 32).is_some();
         let pools = Pools { kept: &POOL, clobbered: &CLOBBERED, calls_at: &calls_at };
         let fits = |v| Ops::mvt(body, v, PTR).is_ok_and(|t| !t.is_float()) && Self::remat_of(body, optimism, v).is_none();
         let homes = Homes::of(body, f, optimism, pools, fits).map_err(at)?;
@@ -178,17 +178,17 @@ impl<'b, 'a> Lower<'b, 'a> {
         let saved: Vec<(Reg, i32)> = homes.saved.iter().enumerate().map(|(k, &r)| (r, -SAVED - 4 * (k as i32 + 1))).collect();
         let top = SAVED + (4 * saved.len() as i32 + 7) / 8 * 8;
         let mut bottom = 0;
-        let region = body[f].regions[0];
+        let region = body[f].regions()[0];
         for &block in body[region].blocks.iter() {
             for op in body.block_ops(block) {
-                if body[op].name == "llvm.call" {
+                if body[op].name() == "llvm.call" {
                     let abi = ArgAbi::of(body, op, "legal.args").unwrap_or_default();
-                    bottom = bottom.max(stack_offsets(&abi, body[op].operands.len()).1);
+                    bottom = bottom.max(stack_offsets(&abi, body[op].operands().len()).1);
                 }
             }
         }
         let frame = Frame::of(body, f, top, bottom, 0).map_err(at)?;
-        let variadic = matches!(body[f].get("function_type"), Some(mlirformat::Attribute::Type(t)) if matches!(mlirformat::llvm_types::LlvmType::try_from(t), Ok(mlirformat::llvm_types::LlvmType::Func { vararg: true, .. })));
+        let variadic = matches!(body[f].get("function_type"), Some(mlirformat::Attribute::Type(t)) if matches!(mlirformat::llvm_types::LlvmType::try_from(&t), Ok(mlirformat::llvm_types::LlvmType::Func { vararg: true, .. })));
         let pad = if variadic { VA_PAD } else { 0 };
         let mut lower = Lower { body, asm: Asm::default(), frame, homes, saved, optimism, fused, blocks: BTreeMap::new(), next: None, fixups: Vec::new(), relocs: Vec::new(), variadic, pad, bottom: (bottom + 15) & !15, params: ArgAbi::of(body, f, "legal.params").unwrap_or_default() };
         lower.function().map_err(at)?;
@@ -198,7 +198,7 @@ impl<'b, 'a> Lower<'b, 'a> {
     /// The constant `v` is, if `O2` puts it where it is read instead of anywhere.
     fn remat_of(body: &Body<'_>, optimism: Optimism, v: ValueId) -> Option<i64> {
         let def = body.def_op(v)?;
-        (optimism.o2() && body[def].name == "llvm.mlir.constant").then(|| Ops::constant(body, v)).flatten()
+        (optimism.o2() && body[def].name() == "llvm.mlir.constant").then(|| Ops::constant(body, v)).flatten()
     }
 
     fn remat(&self, v: ValueId) -> Option<i64> {
@@ -409,7 +409,7 @@ impl<'b, 'a> Lower<'b, 'a> {
 
     fn op(&mut self, op: OpId) -> Result<(), Error> {
         let body = self.body;
-        let name: &str = &body[op].name;
+        let name: &str = &body[op].name();
         // A constant put where it is read, a compare lowered with its branch.
         if self.fused.contains(&op) || name == "llvm.mlir.constant" && body[op].results.first().is_some_and(|&r| self.remat(r).is_some()) {
             return Ok(());
@@ -527,10 +527,10 @@ impl<'b, 'a> Lower<'b, 'a> {
                 self.write(r, T[0])
             }
             "llvm.call" => {
-                let all: Vec<ValueId> = body[op].operands.iter().copied().collect();
+                let all: Vec<ValueId> = body[op].operands().iter().copied().collect();
                 let abi = ArgAbi::of(body, op, "legal.args").unwrap_or_default();
                 match Template::callee(body, op) {
-                    Some(callee) => self.call_at(None, callee, &all, false, &abi)?,
+                    Some(callee) => self.call_at(None, &callee, &all, false, &abi)?,
                     None => self.call_at(Some(all[0]), "", &all[1..], false, &abi)?,
                 }
                 // from `a0`, `a1`: the last first (neither is a home)
@@ -543,7 +543,7 @@ impl<'b, 'a> Lower<'b, 'a> {
             "llvm.mlir.addressof" => {
                 let r = Ops::result(body, op)?;
                 let sym = match body[op].get("global_name") {
-                    Some(a) => String::from(crate::Attrs::as_symbol(a)?),
+                    Some(a) => String::from(crate::Attrs::as_symbol(&a)?),
                     None => return Err(Error("llvm.mlir.addressof without a symbol".into())),
                 };
                 let at = self.inst(Opcode::LUI, &[A::R(T[0]), A::I(0)]);
@@ -581,7 +581,7 @@ impl<'b, 'a> Lower<'b, 'a> {
                 // local-exec: the variable at its offset from the thread pointer
                 let r = Ops::result(body, op)?;
                 let sym = match body[op].get("global_name") {
-                    Some(a) => String::from(crate::Attrs::as_symbol(a)?),
+                    Some(a) => String::from(crate::Attrs::as_symbol(&a)?),
                     None => return Err(Error("a thread-local address without a symbol".into())),
                 };
                 let at = self.inst(Opcode::LUI, &[A::R(T[0]), A::I(0)]);
@@ -592,8 +592,8 @@ impl<'b, 'a> Lower<'b, 'a> {
             }
             "llvm.inline_asm" => self.inline_asm(op),
             "llvm.br" => {
-                let to = *body[op].successors.first().ok_or_else(|| Error("llvm.br without a successor".into()))?;
-                let values: Vec<ValueId> = body[op].operands.iter().copied().collect();
+                let to = *body[op].successors().first().ok_or_else(|| Error("llvm.br without a successor".into()))?;
+                let values: Vec<ValueId> = body[op].operands().iter().copied().collect();
                 self.jump(&values, to, true)
             }
             "llvm.cond_br" => {
@@ -613,7 +613,7 @@ impl<'b, 'a> Lower<'b, 'a> {
                 self.jump(&tv, t, true)
             }
             "llvm.return" => {
-                for (k, v) in body[op].operands.iter().copied().enumerate().collect::<Vec<_>>() {
+                for (k, v) in body[op].operands().iter().copied().enumerate().collect::<Vec<_>>() {
                     let r = *ARGS.get(k).filter(|_| k < 2).ok_or_else(|| Error("more than two values returned".into()))?;
                     self.read(v, r, false)?;
                 }
@@ -641,7 +641,7 @@ impl<'b, 'a> Lower<'b, 'a> {
     /// computed in 32 bits (as LLVM promotes them): `false` if none does.
     fn fast(&mut self, op: OpId, node: Isd) -> Result<bool, Error> {
         let body = self.body;
-        let args: Vec<ValueId> = body[op].operands.iter().copied().collect();
+        let args: Vec<ValueId> = body[op].operands().iter().copied().collect();
         let (Some(&first), Some(&r)) = (args.first(), body[op].results.first()) else { return Ok(false) };
         if self.mvt(first)?.is_float() || self.mvt(r)?.is_float() || args.len() > 2 {
             return Ok(false);
@@ -738,7 +738,7 @@ impl<'b, 'a> Lower<'b, 'a> {
         let r = Ops::result(body, op)?;
         self.mvt(r)?;
         let callee = libcall(name, 32).expect("a libcall");
-        let args: Vec<ValueId> = body[op].operands.iter().copied().collect();
+        let args: Vec<ValueId> = body[op].operands().iter().copied().collect();
         self.call(callee, &args, matches!(name, "llvm.sdiv" | "llvm.srem"))?;
         self.write(r, ARGS[0])
     }
@@ -777,9 +777,9 @@ impl<'b, 'a> Lower<'b, 'a> {
     /// rest of an assembler is M6's).
     fn inline_asm(&mut self, op: OpId) -> Result<(), Error> {
         let body = self.body;
-        let text = String::from(body[op].get_str("asm_string").unwrap_or(""));
-        let constraints = String::from(body[op].get_str("constraints").unwrap_or(""));
-        let ins: Vec<ValueId> = body[op].operands.iter().copied().collect();
+        let text = body[op].get_str("asm_string").unwrap_or_default();
+        let constraints = body[op].get_str("constraints").unwrap_or_default();
+        let ins: Vec<ValueId> = body[op].operands().iter().copied().collect();
         let outs: Vec<ValueId> = body[op].results.iter().copied().collect();
         const NAMES: [&str; 3] = ["t0", "t1", "t2"];
         let (mut n, mut nout) = (0usize, 0usize);

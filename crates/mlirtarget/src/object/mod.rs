@@ -19,7 +19,8 @@ use alloc::vec::Vec;
 
 use mlirformat::Error;
 use mlirllvm::{DataKind, Layout, Legal, Linkage, MachineCode, ModuleData, Pairs, RelocKind, VaList};
-use mlirpass::{Body, Emit, OpId, OptLevel};
+use mlirformat::OpId;
+use mlirpass::{Body, Emit, OptLevel};
 
 /// The instruction set an object file is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,7 +129,7 @@ impl Target {
 pub fn compile<X: moremath::Executor + Sync>(body: &Body<'_>, root: OpId, target: Target, level: OptLevel, x: &X) -> Result<Module, Error> {
     let legal = target.legal();
     let spec = match body[root].get("llvm.data_layout") {
-        Some(mlirformat::Attribute::Str { lit, .. }) => String::from(&**lit),
+        Some(mlirformat::Attribute::Str { lit, .. }) => String::from(&*lit),
         _ => String::new(),
     };
     let layout = Layout::new(&spec, legal.ptr_bits);

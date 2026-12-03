@@ -10,6 +10,7 @@ use mlirformat::{Error, NamedAttr, Str, Type};
 use mlirformat::Op;
 
 use crate::{BlockId, Body, InsertPoint, Listener, OpData, OpId, RegionId, Rewriter, ValueId};
+use mlirformat::{builtin, scf_hand};
 
 const PURE: &str = "__pure_type_conversion__";
 
@@ -180,7 +181,7 @@ impl<'c> TypeConverter<'c> {
         let all = |vs: &[ValueId]| vs.iter().all(|v| self.is_legal(&b[*v].ty));
         match &*b[op].name() {
             "scf.for" | "scf.if" | "scf.index_switch" => all(&b[op].results),
-            "scf.yield" => !b.parent_op(op).is_some_and(|p| matches!(&*b[p].name(), "scf.for" | "scf.if" | "scf.while" | "scf.index_switch")) || all(&b[op].operands()),
+            "scf.yield" => !b.parent_op(op).is_some_and(|p| (b[p].is::<scf_hand::For>() || b[p].is::<scf_hand::If>() || b[p].is::<scf_hand::While>() || b[p].is::<scf_hand::IndexSwitch>())) || all(&b[op].operands()),
             "scf.while" | "scf.condition" => self.is_legal_op(b, op),
             _ => true,
         }
@@ -1043,7 +1044,8 @@ impl<'x, 'c, 'p> Converter<'x, 'c, 'p> {
                                 state.rollback(mark);
                                 return false;
                             };
-                            let c = body.create(OpData { loc: loc.clone(), ..data }, core::slice::from_ref(ty));
+                            let c = body.create_op(data);
+                            body[c].set_loc(loc.clone());
                             body.insert_before(c, op);
                             values.push(body[c].results[0]);
                             new_ops.push(c);
@@ -1283,7 +1285,7 @@ impl<'a> Body<'a> {
         let set: BTreeSet<OpId> = casts.iter().copied().collect();
         let input_cast = |b: &Body<'_>, c: OpId| -> Option<OpId> {
             let first = *b[c].operands().first()?;
-            let ic = b.def_op(first).filter(|o| b[*o].name() == "builtin.unrealized_conversion_cast")?;
+            let ic = b.def_op(first).filter(|o| b[*o].is::<builtin::UnrealizedConversionCast>())?;
             (b[ic].results == b[c].operands()).then_some(ic)
         };
         let mut work: Vec<OpId> = casts.to_vec();
@@ -1308,7 +1310,7 @@ impl<'a> Body<'a> {
             if live.contains(c) {
                 continue;
             }
-            let used_outside = self[*c].results.iter().any(|r| self[*r].uses.iter().any(|u| self[u.op].name() != "builtin.unrealized_conversion_cast" || !set.contains(&u.op)));
+            let used_outside = self[*c].results.iter().any(|r| self[*r].uses.iter().any(|u| !self[u.op].is::<builtin::UnrealizedConversionCast>() || !set.contains(&u.op)));
             if used_outside {
                 let mut stack = vec![*c];
                 while let Some(o) = stack.pop() {
@@ -1424,6 +1426,30 @@ impl<'a> ConversionRewriter<'_, 'a, '_> {
     /// The op struct `T` of `operands` and result types `types`, put at the insertion point
     pub fn gen_op<T: Op<'a>>(&mut self, operands: &[ValueId], types: &[Type<'a>]) -> OpId {
         self.rw.gen_op::<T>(operands, types)
+    }
+
+    /// [`ConversionRewriter::gen1`] with attributes `attrs`
+    pub fn gen1_attrs<T: Op<'a>>(&mut self, operands: &[ValueId], ty: Type<'a>, attrs: Vec<NamedAttr<'a>>) -> ValueId {
+        self.rw.gen1_attrs::<T>(operands, ty, attrs)
+    }
+
+    /// [`ConversionRewriter::gen_op`] with attributes `attrs`
+    pub fn gen_attrs<T: Op<'a>>(&mut self, operands: &[ValueId], types: &[Type<'a>], attrs: Vec<NamedAttr<'a>>) -> OpId {
+        self.rw.gen_attrs::<T>(operands, types, attrs)
+    }
+
+    /// [`ConversionRewriter::replace_gen`] with attributes `attrs`
+    pub fn replace_gen_attrs<T: Op<'a>>(&mut self, op: OpId, operands: &[ValueId], types: &[Type<'a>], attrs: Vec<NamedAttr<'a>>) -> OpId {
+        self.rw.set_before(op);
+        let n = self.rw.gen_attrs::<T>(operands, types, attrs);
+        let results = self.rw.body[n].results.clone();
+        self.replace_values(op, &results);
+        n
+    }
+
+    /// [`ConversionRewriter::gen_attrs`], or what it folds to
+    pub fn gen_or_fold_attrs<T: Op<'a>>(&mut self, operands: &[ValueId], types: &[Type<'a>], attrs: Vec<NamedAttr<'a>>) -> Vec<ValueId> {
+        self.rw.gen_or_fold_attrs::<T>(operands, types, attrs)
     }
 
     /// [`ConversionRewriter::gen_op`], or what it folds to

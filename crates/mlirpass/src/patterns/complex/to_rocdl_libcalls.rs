@@ -35,8 +35,8 @@ impl ComplexToRocdlLibCalls {
         Libm::call(cr, op, fns, Libm::float(&elem), false)
     }
 
-    #[convert("complex.pow")]
-    fn pow<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(complex::PowOp)]
+    fn pow<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: complex::PowOp<'a>) -> bool {
         let b = &*cr.rw.body;
         let (lhs, rhs) = (b[op].operands()[0], b[op].operands()[1]);
         let ty = b[b[op].results[0]].ty.clone();
@@ -55,8 +55,8 @@ impl ComplexToRocdlLibCalls {
         true
     }
 
-    #[convert("complex.powi")]
-    fn powi(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(complex::PowiOp)]
+    fn powi<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: complex::PowiOp<'a>) -> bool {
         let b = &*cr.rw.body;
         let (lhs, rhs) = (b[op].operands()[0], b[op].operands()[1]);
         let ty = b[b[op].results[0]].ty.clone();
@@ -70,12 +70,12 @@ impl ComplexToRocdlLibCalls {
         };
         let fm = b[op].get("fastmath");
         cr.rw.set_before(op);
-        let real = cr.gen1::<arith::SIToFP>(&[rhs], exp_ty.clone());
+        let real = cr.emit(arith::SIToFP::new(rhs, cr.ty(rhs), exp_ty.clone()));
         let zero = Scalar::Float(ApFloat::from_f64(k, 0.0).unwrap_or_else(|| ApFloat::from_f64(FloatKind::F32, 0.0).expect("f32")));
         let value: Attribute<'_> = if matches!(exp_ty, Type::Shaped(_)) { Const::splat(zero, exp_ty.clone()).into() } else { Const::scalar(zero, exp_ty.clone()).into() };
-        let imag = cr.build(OpData::build("arith.constant").with("value", value), exp_ty);
+        let imag = cr.emit(arith::Constant::new(value, exp_ty));
         let lhs_ty = cr.rw.body[lhs].ty.clone();
-        let exponent = cr.gen1::<complex::CreateOp>(&[real, imag], lhs_ty);
+        let exponent = cr.emit(complex::CreateOp::new(real, imag, cr.ty(real), lhs_ty));
         let mut d = OpData::build("complex.pow").operands(&[lhs, exponent]);
         if let Some(f) = fm {
             d.set("fastmath", f);

@@ -4722,7 +4722,7 @@ pub struct UscAnd<'a> {
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -4735,7 +4735,7 @@ pub struct UscAndn1<'a> {
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -4748,7 +4748,7 @@ pub struct UscAndn2<'a> {
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -4763,7 +4763,7 @@ pub struct UscAsr<'a> {
     pub s1: Option<AluOperand>,
     pub s2: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -4778,7 +4778,7 @@ pub struct UscAsrh<'a> {
     pub s1: Option<AluOperand>,
     pub s2: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -4795,7 +4795,7 @@ pub struct UscAtomic<'a> {
     pub s1: Option<MembaseOperand>,
     pub s2: Option<MemindexOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -4806,7 +4806,7 @@ pub struct UscAtomic<'a> {
 pub struct UscBallot<'a> {
     pub d0: Option<DaluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -4816,7 +4816,7 @@ pub struct UscBallot<'a> {
 #[mlirformat::mlir::op("agx.usc.barrier", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscBarrier<'a> {
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -4831,7 +4831,7 @@ pub struct UscBfeil<'a> {
     pub s1: Option<AluOperand>,
     pub s2: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -4846,7 +4846,7 @@ pub struct UscBfi<'a> {
     pub s1: Option<AluOperand>,
     pub s2: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -4858,7 +4858,7 @@ pub struct UscBitrev<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -4869,7 +4869,7 @@ pub struct UscBitrev<'a> {
 pub struct UscCall<'a> {
     pub offset: Option<i64>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -4880,7 +4880,7 @@ pub struct UscCall<'a> {
 pub struct UscCallReg<'a> {
     pub s0: Option<Exreg32Operand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -4897,7 +4897,7 @@ pub struct UscCeil<'a> {
     pub neg0: bool,
     pub abs0: bool,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -4907,7 +4907,7 @@ pub struct UscCeil<'a> {
 #[mlirformat::mlir::op("agx.usc.device_barrier_1", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscDeviceBarrier1<'a> {
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -4917,7 +4917,7 @@ pub struct UscDeviceBarrier1<'a> {
 #[mlirformat::mlir::op("agx.usc.device_barrier_2", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscDeviceBarrier2<'a> {
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -4934,7 +4934,7 @@ pub struct UscDfdx<'a> {
     pub neg0: bool,
     pub abs0: bool,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -4951,7 +4951,7 @@ pub struct UscDfdy<'a> {
     pub neg0: bool,
     pub abs0: bool,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -4962,7 +4962,7 @@ pub struct UscDfdy<'a> {
 pub struct UscDoorbell<'a> {
     pub imm: Option<i64>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -4981,7 +4981,7 @@ pub struct UscElseFcmp<'a> {
     pub neg1: bool,
     pub abs1: bool,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -4996,7 +4996,7 @@ pub struct UscElseIcmp<'a> {
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5013,7 +5013,7 @@ pub struct UscExp2<'a> {
     pub neg0: bool,
     pub abs0: bool,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5028,7 +5028,7 @@ pub struct UscExtr<'a> {
     pub s1: Option<AluOperand>,
     pub s2: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5041,7 +5041,7 @@ pub struct UscFToS16<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5054,7 +5054,7 @@ pub struct UscFToS32<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5067,7 +5067,7 @@ pub struct UscFToU16<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5080,7 +5080,7 @@ pub struct UscFToU32<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5100,7 +5100,7 @@ pub struct UscFadd<'a> {
     pub neg1: bool,
     pub abs1: bool,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5119,7 +5119,7 @@ pub struct UscFcmpBallot<'a> {
     pub neg1: bool,
     pub abs1: bool,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5141,7 +5141,7 @@ pub struct UscFcsel<'a> {
     pub s2: Option<CmpselOperand>,
     pub s3: Option<CmpselOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5164,7 +5164,7 @@ pub struct UscFfma<'a> {
     pub neg2: bool,
     pub abs2: bool,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5176,7 +5176,7 @@ pub struct UscFfs<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5193,7 +5193,7 @@ pub struct UscFloor<'a> {
     pub neg0: bool,
     pub abs0: bool,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5203,7 +5203,7 @@ pub struct UscFloor<'a> {
 #[mlirformat::mlir::op("agx.usc.flush_memory_to_texture", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscFlushMemoryToTexture<'a> {
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5223,7 +5223,7 @@ pub struct UscFmul<'a> {
     pub neg1: bool,
     pub abs1: bool,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5243,7 +5243,7 @@ pub struct UscHadd<'a> {
     pub neg1: bool,
     pub abs1: bool,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5266,7 +5266,7 @@ pub struct UscHfma<'a> {
     pub neg2: bool,
     pub abs2: bool,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5286,7 +5286,7 @@ pub struct UscHmul<'a> {
     pub neg1: bool,
     pub abs1: bool,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5301,7 +5301,7 @@ pub struct UscIadd<'a> {
     pub s0: Option<AddOperand>,
     pub s1: Option<AddOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5316,7 +5316,7 @@ pub struct UscIcmpBallot<'a> {
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5334,7 +5334,7 @@ pub struct UscIcsel<'a> {
     pub s2: Option<CmpselOperand>,
     pub s3: Option<CmpselOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5353,7 +5353,7 @@ pub struct UscIfFcmp<'a> {
     pub neg1: bool,
     pub abs1: bool,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5368,7 +5368,7 @@ pub struct UscIfIcmp<'a> {
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5384,7 +5384,7 @@ pub struct UscImadd<'a> {
     pub s1: Option<MulOperand>,
     pub s2: Option<AddOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5394,7 +5394,7 @@ pub struct UscImadd<'a> {
 #[mlirformat::mlir::op("agx.usc.image_barrier_1", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscImageBarrier1<'a> {
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5404,7 +5404,7 @@ pub struct UscImageBarrier1<'a> {
 #[mlirformat::mlir::op("agx.usc.image_barrier_2", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscImageBarrier2<'a> {
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5414,7 +5414,7 @@ pub struct UscImageBarrier2<'a> {
 #[mlirformat::mlir::op("agx.usc.image_barrier_3", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscImageBarrier3<'a> {
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5424,7 +5424,7 @@ pub struct UscImageBarrier3<'a> {
 #[mlirformat::mlir::op("agx.usc.image_barrier_4", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscImageBarrier4<'a> {
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5444,7 +5444,7 @@ pub struct UscImgw<'a> {
     pub s3: Option<CoordOperand>,
     pub s4: Option<UvsOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5465,7 +5465,7 @@ pub struct UscImgwblk<'a> {
     pub s3: Option<CoordOperand>,
     pub s4: Option<UvsOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5481,7 +5481,7 @@ pub struct UscImsub<'a> {
     pub s1: Option<MulOperand>,
     pub s2: Option<AddOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5495,7 +5495,7 @@ pub struct UscImul<'a> {
     pub s0: Option<MulOperand>,
     pub s1: Option<MulOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5508,7 +5508,7 @@ pub struct UscIntl<'a> {
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5523,7 +5523,7 @@ pub struct UscIsub<'a> {
     pub s0: Option<AddOperand>,
     pub s1: Option<AddOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5542,7 +5542,7 @@ pub struct UscIter<'a> {
     pub s0: Option<CfOperand>,
     pub s1: Option<ItersampleOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5562,7 +5562,7 @@ pub struct UscIterproj<'a> {
     pub s1: Option<CfperspectiveOperand>,
     pub s2: Option<ItersampleOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5573,7 +5573,7 @@ pub struct UscIterproj<'a> {
 pub struct UscJmpAny<'a> {
     pub offset: Option<i64>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5584,7 +5584,7 @@ pub struct UscJmpAny<'a> {
 pub struct UscJmpIfSkippingDoorbell<'a> {
     pub offset: Option<i64>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5595,7 +5595,7 @@ pub struct UscJmpIfSkippingDoorbell<'a> {
 pub struct UscJmpIncomplete<'a> {
     pub offset: Option<i64>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5606,7 +5606,7 @@ pub struct UscJmpIncomplete<'a> {
 pub struct UscJmpNone<'a> {
     pub offset: Option<i64>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5623,7 +5623,7 @@ pub struct UscLatomic<'a> {
     pub s1: Option<LocalmembaseOperand>,
     pub s2: Option<LocalmemindexOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5641,7 +5641,7 @@ pub struct UscLdTile<'a> {
     pub s0: Option<TilecoordOperand>,
     pub s1: Option<SamplesOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5656,7 +5656,7 @@ pub struct UscLdcf<'a> {
     pub s0: Option<CfOperand>,
     pub s1: Option<ItersampleOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5670,7 +5670,7 @@ pub struct UscLdimm16<'a> {
     pub imm: Option<i64>,
     pub d0: Option<DaluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5684,7 +5684,7 @@ pub struct UscLdimm32<'a> {
     pub imm: Option<i64>,
     pub d0: Option<DaluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5701,7 +5701,7 @@ pub struct UscLload<'a> {
     pub s0: Option<LocalmembaseOperand>,
     pub s1: Option<LocalmemindexOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5721,7 +5721,7 @@ pub struct UscLoad<'a> {
     pub s0: Option<MembaseOperand>,
     pub s1: Option<MemindexOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5738,7 +5738,7 @@ pub struct UscLog2<'a> {
     pub neg0: bool,
     pub abs0: bool,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5755,7 +5755,7 @@ pub struct UscLstore<'a> {
     pub s1: Option<LocalmembaseOperand>,
     pub s2: Option<LocalmemindexOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5768,7 +5768,7 @@ pub struct UscMap<'a> {
     pub v: Option<i64>,
     pub s0: Option<Exreg32Operand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5778,7 +5778,7 @@ pub struct UscMap<'a> {
 #[mlirformat::mlir::op("agx.usc.memory_barrier", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscMemoryBarrier<'a> {
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5788,7 +5788,7 @@ pub struct UscMemoryBarrier<'a> {
 #[mlirformat::mlir::op("agx.usc.memory_barrier_2", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscMemoryBarrier2<'a> {
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5798,7 +5798,7 @@ pub struct UscMemoryBarrier2<'a> {
 #[mlirformat::mlir::op("agx.usc.memory_barrier_3", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscMemoryBarrier3<'a> {
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5810,7 +5810,7 @@ pub struct UscMfsr<'a> {
     pub sr: Option<i64>,
     pub d0: Option<DaluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5822,7 +5822,7 @@ pub struct UscMov<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5834,7 +5834,7 @@ pub struct UscMovA<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5847,7 +5847,7 @@ pub struct UscNand<'a> {
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5857,7 +5857,7 @@ pub struct UscNand<'a> {
 #[mlirformat::mlir::op("agx.usc.no_var", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscNoVar<'a> {
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5870,7 +5870,7 @@ pub struct UscNor<'a> {
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5882,7 +5882,7 @@ pub struct UscNot<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5894,7 +5894,7 @@ pub struct UscNotA<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5907,7 +5907,7 @@ pub struct UscOne<'a> {
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5920,7 +5920,7 @@ pub struct UscOr<'a> {
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5933,7 +5933,7 @@ pub struct UscOrn1<'a> {
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5946,7 +5946,7 @@ pub struct UscOrn2<'a> {
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5958,7 +5958,7 @@ pub struct UscPixrel<'a> {
     pub i: Option<i64>,
     pub j: Option<i64>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5970,7 +5970,7 @@ pub struct UscPixwait<'a> {
     pub i: Option<i64>,
     pub j: Option<i64>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5982,7 +5982,7 @@ pub struct UscPopExec<'a> {
     pub cache: Option<i64>,
     pub nest: Option<i64>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -5994,7 +5994,7 @@ pub struct UscPopcnt<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6008,7 +6008,7 @@ pub struct UscQuad<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6025,7 +6025,7 @@ pub struct UscRcp<'a> {
     pub neg0: bool,
     pub abs0: bool,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6036,7 +6036,7 @@ pub struct UscRcp<'a> {
 pub struct UscRet<'a> {
     pub s0: Option<Exreg32Operand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6053,7 +6053,7 @@ pub struct UscRint<'a> {
     pub neg0: bool,
     pub abs0: bool,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6070,7 +6070,7 @@ pub struct UscRsqrt<'a> {
     pub neg0: bool,
     pub abs0: bool,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6087,7 +6087,7 @@ pub struct UscRsqrts<'a> {
     pub neg0: bool,
     pub abs0: bool,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6100,7 +6100,7 @@ pub struct UscS16ToF<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6113,7 +6113,7 @@ pub struct UscS32ToF<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6126,7 +6126,7 @@ pub struct UscS8ToF<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6138,7 +6138,7 @@ pub struct UscSampleMask<'a> {
     pub s0: Option<DiscardOperand>,
     pub s1: Option<DiscardOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6152,7 +6152,7 @@ pub struct UscSamplerStateStore<'a> {
     pub s0: Option<Ureg64Shift2Operand>,
     pub s1: Option<HeapOffsOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6165,7 +6165,7 @@ pub struct UscShl<'a> {
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6180,7 +6180,7 @@ pub struct UscShlhi<'a> {
     pub s1: Option<AluOperand>,
     pub s2: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6193,7 +6193,7 @@ pub struct UscShr<'a> {
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6208,7 +6208,7 @@ pub struct UscShrhi<'a> {
     pub s1: Option<AluOperand>,
     pub s2: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6224,7 +6224,7 @@ pub struct UscShuffle<'a> {
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6238,7 +6238,7 @@ pub struct UscSimd<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6255,7 +6255,7 @@ pub struct UscSinc<'a> {
     pub neg0: bool,
     pub abs0: bool,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6272,7 +6272,7 @@ pub struct UscSinr<'a> {
     pub neg0: bool,
     pub abs0: bool,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6302,7 +6302,7 @@ pub struct UscSmpf<'a> {
     pub s4: Option<LodOperand>,
     pub s5: Option<ZsOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6332,7 +6332,7 @@ pub struct UscSmpi<'a> {
     pub s4: Option<LodOperand>,
     pub s5: Option<ZsOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6351,7 +6351,7 @@ pub struct UscStTile<'a> {
     pub s1: Option<TilecoordOperand>,
     pub s2: Option<SamplesOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6364,7 +6364,7 @@ pub struct UscStVar<'a> {
     pub s0: Option<Exreg32Operand>,
     pub s1: Option<UvsOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6377,7 +6377,7 @@ pub struct UscStackAdjust<'a> {
     pub long: Option<i64>,
     pub s0: Option<MemindexOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6395,7 +6395,7 @@ pub struct UscStackLoad<'a> {
     pub d0: Option<MemoryOperand>,
     pub s0: Option<MemindexOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6413,7 +6413,7 @@ pub struct UscStackStore<'a> {
     pub s0: Option<MemoryOperand>,
     pub s1: Option<MemindexOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6423,7 +6423,7 @@ pub struct UscStackStore<'a> {
 #[mlirformat::mlir::op("agx.usc.stop", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscStop<'a> {
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6443,7 +6443,7 @@ pub struct UscStore<'a> {
     pub s1: Option<MembaseOperand>,
     pub s2: Option<MemindexOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6457,7 +6457,7 @@ pub struct UscTexStateStore<'a> {
     pub s0: Option<Ureg64Shift2Operand>,
     pub s1: Option<HeapOffsOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6467,7 +6467,7 @@ pub struct UscTexStateStore<'a> {
 #[mlirformat::mlir::op("agx.usc.trap", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscTrap<'a> {
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6484,7 +6484,7 @@ pub struct UscTrunc<'a> {
     pub neg0: bool,
     pub abs0: bool,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6497,7 +6497,7 @@ pub struct UscU16ToF<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6510,7 +6510,7 @@ pub struct UscU32ToF<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6523,7 +6523,7 @@ pub struct UscU8ToF<'a> {
     pub d0: Option<DaluOperand>,
     pub s0: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6537,7 +6537,7 @@ pub struct UscUniformStore<'a> {
     pub d0: Option<UniformDestOperand>,
     pub s0: Option<UniformSrcOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6555,7 +6555,7 @@ pub struct UscUniformStoreUnk<'a> {
     pub s0: Option<MemoryOperand>,
     pub s1: Option<MemindexOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6565,7 +6565,7 @@ pub struct UscUniformStoreUnk<'a> {
 #[mlirformat::mlir::op("agx.usc.unknown_barrier_1", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscUnknownBarrier1<'a> {
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6575,7 +6575,7 @@ pub struct UscUnknownBarrier1<'a> {
 #[mlirformat::mlir::op("agx.usc.unknown_barrier_2", format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
 pub struct UscUnknownBarrier2<'a> {
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6588,7 +6588,7 @@ pub struct UscUnmap<'a> {
     pub v: Option<i64>,
     pub s0: Option<Exreg32Operand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6599,7 +6599,7 @@ pub struct UscUnmap<'a> {
 pub struct UscUpdateExec<'a> {
     pub cache: Option<i64>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6610,7 +6610,7 @@ pub struct UscUpdateExec<'a> {
 pub struct UscWait<'a> {
     pub group: Option<i64>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6629,7 +6629,7 @@ pub struct UscWhileFcmp<'a> {
     pub neg1: bool,
     pub abs1: bool,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6644,7 +6644,7 @@ pub struct UscWhileIcmp<'a> {
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6657,7 +6657,7 @@ pub struct UscXnor<'a> {
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6670,7 +6670,7 @@ pub struct UscXor<'a> {
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6683,7 +6683,7 @@ pub struct UscZero<'a> {
     pub s0: Option<AluOperand>,
     pub s1: Option<AluOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,
@@ -6695,7 +6695,7 @@ pub struct UscZsEmit<'a> {
     pub s0: Option<DiscardOperand>,
     pub s1: Option<ZsOperand>,
     #[slot(types)]
-    pub operands: Vec<mlirformat::Value<'a>>,
+    pub operands: Vec<mlirformat::ValueId>,
     pub types: Vec<mlirformat::Type<'a>>,
     pub slots: Option<Vec<super::Slot>>,
     pub results: Vec<mlirformat::Type<'a>>,

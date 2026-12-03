@@ -1,10 +1,10 @@
 use alloc::vec::Vec;
 
-use mlirformat::{ApFloat, ApInt, Dim, Scalar, ShapedKind, Type};
+use mlirformat::{ApFloat, ApInt, Dim, Op, Scalar, ShapedKind, Type};
 
 use crate::patterns;
 
-use crate::{ArithSpirvOptions, ArithToSpirv, ConversionRewriter, OpData, OpId, ValueId};
+use crate::{ArithSpirvOptions, ArithToSpirv, ConversionRewriter, OpId, ValueId};
 use crate::prelude::*;
 use mlirformat::{math, spirv};
 
@@ -36,8 +36,8 @@ impl MathToSpirv {
         cr.converted(&cr.rw.body[r].ty.clone())
     }
 
-    fn op<'a>(cr: &mut Cr<'_, 'a, '_>, name: &str, ops: &[ValueId], ty: &Type<'a>) -> ValueId {
-        cr.build(OpData::build(name).operands(ops), ty.clone())
+    fn op<'a, T: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, ops: &[ValueId], ty: &Type<'a>) -> ValueId {
+        cr.gen1::<T>(ops, ty.clone())
     }
 
     fn float<'a>(cr: &mut Cr<'_, 'a, '_>, ty: &Type<'a>, f: impl Fn(mlirformat::FloatKind) -> ApFloat) -> ValueId {
@@ -48,42 +48,42 @@ impl MathToSpirv {
         cr.spirv_const(ty.clone(), attr)
     }
 
-    fn elementwise(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], spirv: &str) -> bool {
-        Self::checked(cr, op) && ArithToSpirv::elementwise(cr, op, operands, spirv, ArithSpirvOptions { no_wrap: false, emulate_floats: true })
+    fn elementwise<'a, T: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions) -> bool {
+        Self::checked(cr, op) && ArithToSpirv::elementwise::<T>(cr, op, operands, ArithSpirvOptions { no_wrap: false, emulate_floats: true })
     }
 
-    fn expm1(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], exp: &str) -> bool {
+    fn expm1<'a, E: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some([x]) = Cr::one_to_one(operands).map(|o| <[ValueId; 1]>::try_from(o).ok()).flatten() else { return false };
         if !Self::checked(cr, op) {
             return false;
         }
         let Some(ty) = Self::result_ty(cr, op) else { return false };
-        let e = Self::op(cr, exp, &[x], &ty);
+        let e = Self::op::<E>(cr, &[x], &ty);
         let one = cr.spirv_int_like(&ty, 1);
-        cr.replace_gen::<spirv::FSubOp>(op, &[e, one], &[ty]);
+        cr.replace_by(op, spirv::FSubOp::new(e, one, ty));
         true
     }
 
-    fn log1p(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], log: &str) -> bool {
+    fn log1p<'a, L: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some([x]) = Cr::one_to_one(operands).map(|o| <[ValueId; 1]>::try_from(o).ok()).flatten() else { return false };
         if !Self::checked(cr, op) {
             return false;
         }
         let Some(ty) = Self::result_ty(cr, op) else { return false };
         let one = cr.spirv_int_like(&ty, 1);
-        let sum = Self::op(cr, "spirv.FAdd", &[one, x], &ty);
-        cr.replace_new(op, OpData::build(log).operands(&[sum]), &[ty]);
+        let sum = Self::op::<spirv::FAddOp>(cr, &[one, x], &ty);
+        cr.replace_gen::<L>(op, &[sum], &[ty]);
         true
     }
 
-    fn sincos(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], sin: &str, cos: &str) -> bool {
+    fn sincos<'a, S: Op<'a>, C: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some([x]) = Cr::one_to_one(operands).map(|o| <[ValueId; 1]>::try_from(o).ok()).flatten() else { return false };
         if !Self::checked(cr, op) {
             return false;
         }
         let Some(ty) = cr.converted(&cr.rw.body[cr.rw.body[op].operands()[0]].ty.clone()) else { return false };
-        let s = Self::op(cr, sin, &[x], &ty);
-        let c = Self::op(cr, cos, &[x], &ty);
+        let s = Self::op::<S>(cr, &[x], &ty);
+        let c = Self::op::<C>(cr, &[x], &ty);
         cr.replace_values(op, &[s, c]);
         true
     }
@@ -91,7 +91,8 @@ impl MathToSpirv {
     fn odd_mask(cr: &Cr<'_, '_, '_>, v: ValueId) -> Option<Vec<bool>> {
         let b = &cr.rw.body;
         let d = b.def_op(v).filter(|d| b.has(*d, mlirformat::Trait::ConstantLike))?;
-        let c = mlirformat::Const::try_from(&b[d].get("value")?).ok()?;
+        let c = mlirformat::Const::try_from(&b.constant_of(v)?).ok()?;
+        let _ = d;
         c.values.iter().map(|x| match x {
             Scalar::Float(f) => {
                 let f = f.to_f64();
@@ -101,7 +102,7 @@ impl MathToSpirv {
         }).collect()
     }
 
-    fn log10(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], log: &str) -> bool {
+    fn log10<'a, L: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         const LOG10_RECIPROCAL: f64 = 0.4342944819032518276511289189166050822943970058036665661144537832;
         let Some([x]) = Cr::one_to_one(operands).map(|o| <[ValueId; 1]>::try_from(o).ok()).flatten() else { return false };
         if !Self::checked(cr, op) {
@@ -109,16 +110,81 @@ impl MathToSpirv {
         }
         let Some(ty) = Self::result_ty(cr, op) else { return false };
         let c = Self::float(cr, &ty, |k| ApFloat::from_f64(k, LOG10_RECIPROCAL).expect("a float"));
-        let l = Self::op(cr, log, &[x], &ty);
-        cr.replace_gen::<spirv::FMulOp>(op, &[l, c], &[ty]);
+        let l = Self::op::<L>(cr, &[x], &ty);
+        cr.replace_by(op, spirv::FMulOp::new(l, c, ty));
         true
     }
 }
 
 #[patterns(converter, options = MathSpirvOptions)]
+#[map(math::CtPopOp => spirv::BitCountOp, via = Self::elementwise)]
+#[map(math::IsInfOp => spirv::IsInfOp, via = Self::elementwise)]
+#[map(math::IsNaNOp => spirv::IsNanOp, via = Self::elementwise)]
+#[map(math::IsFiniteOp => spirv::IsFiniteOp, via = Self::elementwise)]
+#[map(math::IsNormalOp => spirv::IsNormalOp, via = Self::elementwise)]
+#[map(math::AbsF => spirv::GLFAbsOp, via = Self::elementwise)]
+#[map(math::AbsIOp => spirv::GLSAbsOp, via = Self::elementwise)]
+#[map(math::AtanOp => spirv::GLAtanOp, via = Self::elementwise)]
+#[map(math::Atan2Op => spirv::GLAtan2Op, via = Self::elementwise)]
+#[map(math::CeilOp => spirv::GLCeilOp, via = Self::elementwise)]
+#[map(math::ClampFOp => spirv::GLFClampOp, via = Self::elementwise)]
+#[map(math::CosOp => spirv::GLCosOp, via = Self::elementwise)]
+#[map(math::ExpOp => spirv::GLExpOp, via = Self::elementwise)]
+#[map(math::Exp2Op => spirv::GLExp2Op, via = Self::elementwise)]
+#[map(math::FloorOp => spirv::GLFloorOp, via = Self::elementwise)]
+#[map(math::FmaOp => spirv::GLFmaOp, via = Self::elementwise)]
+#[map(math::LogOp => spirv::GLLogOp, via = Self::elementwise)]
+#[map(math::Log2Op => spirv::GLLog2Op, via = Self::elementwise)]
+#[map(math::RoundEvenOp => spirv::GLRoundEvenOp, via = Self::elementwise)]
+#[map(math::RsqrtOp => spirv::GLInverseSqrtOp, via = Self::elementwise)]
+#[map(math::SinOp => spirv::GLSinOp, via = Self::elementwise)]
+#[map(math::SqrtOp => spirv::GLSqrtOp, via = Self::elementwise)]
+#[map(math::TanhOp => spirv::GLTanhOp, via = Self::elementwise)]
+#[map(math::TanOp => spirv::GLTanOp, via = Self::elementwise)]
+#[map(math::TruncOp => spirv::GLTruncOp, via = Self::elementwise)]
+#[map(math::AsinOp => spirv::GLAsinOp, via = Self::elementwise)]
+#[map(math::AcosOp => spirv::GLAcosOp, via = Self::elementwise)]
+#[map(math::SinhOp => spirv::GLSinhOp, via = Self::elementwise)]
+#[map(math::CoshOp => spirv::GLCoshOp, via = Self::elementwise)]
+#[map(math::AsinhOp => spirv::GLAsinhOp, via = Self::elementwise)]
+#[map(math::AcoshOp => spirv::GLAcoshOp, via = Self::elementwise)]
+#[map(math::AtanhOp => spirv::GLAtanhOp, via = Self::elementwise)]
+#[map(math::AbsF => spirv::CLFAbsOp, via = Self::elementwise)]
+#[map(math::AbsIOp => spirv::CLSAbsOp, via = Self::elementwise)]
+#[map(math::CountLeadingZerosOp => spirv::CLClzOp, via = Self::elementwise)]
+#[map(math::AtanOp => spirv::CLAtanOp, via = Self::elementwise)]
+#[map(math::Atan2Op => spirv::CLAtan2Op, via = Self::elementwise)]
+#[map(math::CbrtOp => spirv::CLCbrtOp, via = Self::elementwise)]
+#[map(math::CeilOp => spirv::CLCeilOp, via = Self::elementwise)]
+#[map(math::CosOp => spirv::CLCosOp, via = Self::elementwise)]
+#[map(math::ErfOp => spirv::CLErfOp, via = Self::elementwise)]
+#[map(math::ErfcOp => spirv::CLErfcOp, via = Self::elementwise)]
+#[map(math::ExpOp => spirv::CLExpOp, via = Self::elementwise)]
+#[map(math::Exp2Op => spirv::CLExp2Op, via = Self::elementwise)]
+#[map(math::FloorOp => spirv::CLFloorOp, via = Self::elementwise)]
+#[map(math::FmaOp => spirv::CLFmaOp, via = Self::elementwise)]
+#[map(math::LogOp => spirv::CLLogOp, via = Self::elementwise)]
+#[map(math::Log2Op => spirv::CLLog2Op, via = Self::elementwise)]
+#[map(math::Log10Op => spirv::CLLog10Op, via = Self::elementwise)]
+#[map(math::PowFOp => spirv::CLPowOp, via = Self::elementwise)]
+#[map(math::RoundEvenOp => spirv::CLRintOp, via = Self::elementwise)]
+#[map(math::RoundOp => spirv::CLRoundOp, via = Self::elementwise)]
+#[map(math::RsqrtOp => spirv::CLRsqrtOp, via = Self::elementwise)]
+#[map(math::SinOp => spirv::CLSinOp, via = Self::elementwise)]
+#[map(math::SqrtOp => spirv::CLSqrtOp, via = Self::elementwise)]
+#[map(math::TanhOp => spirv::CLTanhOp, via = Self::elementwise)]
+#[map(math::TanOp => spirv::CLTanOp, via = Self::elementwise)]
+#[map(math::TruncOp => spirv::CLTruncOp, via = Self::elementwise)]
+#[map(math::AsinOp => spirv::CLAsinOp, via = Self::elementwise)]
+#[map(math::AcosOp => spirv::CLAcosOp, via = Self::elementwise)]
+#[map(math::SinhOp => spirv::CLSinhOp, via = Self::elementwise)]
+#[map(math::CoshOp => spirv::CLCoshOp, via = Self::elementwise)]
+#[map(math::AsinhOp => spirv::CLAsinhOp, via = Self::elementwise)]
+#[map(math::AcoshOp => spirv::CLAcoshOp, via = Self::elementwise)]
+#[map(math::AtanhOp => spirv::CLAtanhOp, via = Self::elementwise)]
 impl MathToSpirv {
-    #[convert("math.copysign")]
-    fn copysign(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions) -> bool {
+    #[convert(math::CopySignOp)]
+    fn copysign<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions, _: math::CopySignOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         if !Self::checked(cr, op) {
             return false;
@@ -134,32 +200,20 @@ impl MathToSpirv {
         if let Type::Shaped(s) = &ty {
             let n = ty.element_count().unwrap_or(1);
             int = Type::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { elem: int.into(), ..*s.clone() }));
-            sign = Self::op(cr, "spirv.CompositeConstruct", &alloc::vec![sign; n], &int);
-            value = Self::op(cr, "spirv.CompositeConstruct", &alloc::vec![value; n], &int);
+            sign = Self::op::<spirv::CompositeConstructOp>(cr, &alloc::vec![sign; n], &int);
+            value = Self::op::<spirv::CompositeConstructOp>(cr, &alloc::vec![value; n], &int);
         }
-        let lhs = Self::op(cr, "spirv.Bitcast", &[ops[0]], &int);
-        let rhs = Self::op(cr, "spirv.Bitcast", &[ops[1]], &int);
-        let v = Self::op(cr, "spirv.BitwiseAnd", &[lhs, value], &int);
-        let s = Self::op(cr, "spirv.BitwiseAnd", &[rhs, sign], &int);
-        let res = Self::op(cr, "spirv.BitwiseOr", &[v, s], &int);
-        cr.replace_gen::<spirv::BitcastOp>(op, &[res], &[ty]);
+        let lhs = Self::op::<spirv::BitcastOp>(cr, &[ops[0]], &int);
+        let rhs = Self::op::<spirv::BitcastOp>(cr, &[ops[1]], &int);
+        let v = Self::op::<spirv::BitwiseAndOp>(cr, &[lhs, value], &int);
+        let s = Self::op::<spirv::BitwiseAndOp>(cr, &[rhs, sign], &int);
+        let res = Self::op::<spirv::BitwiseOrOp>(cr, &[v, s], &int);
+        cr.replace_by(op, spirv::BitcastOp::new(res, cr.ty(res), ty));
         true
     }
 
-    #[convert("math.ctpop", "math.isinf", "math.isnan", "math.isfinite", "math.isnormal")]
-    fn classify(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions) -> bool {
-        let spirv = match &*cr.rw.body[op].name() {
-            "math.ctpop" => "spirv.BitCount",
-            "math.isinf" => "spirv.IsInf",
-            "math.isnan" => "spirv.IsNan",
-            "math.isnormal" => "spirv.IsNormal",
-            _ => "spirv.IsFinite",
-        };
-        Self::elementwise(cr, op, operands, spirv)
-    }
-
-    #[convert("math.ctlz")]
-    fn ctlz(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: MathSpirvOptions) -> bool {
+    #[convert(math::CountLeadingZerosOp)]
+    fn ctlz<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MathSpirvOptions, _: math::CountLeadingZerosOp<'a>) -> bool {
         if !o.shader {
             return false;
         }
@@ -172,26 +226,26 @@ impl MathToSpirv {
             return false;
         }
         let (v1, v31, v32) = (cr.spirv_int_like(&ty, 1), cr.spirv_int_like(&ty, 31), cr.spirv_int_like(&ty, 32));
-        let msb = Self::op(cr, "spirv.GL.FindUMsb", &[x], &ty);
-        let sub_msb = Self::op(cr, "spirv.ISub", &[v31, msb], &ty);
-        let sub_input = Self::op(cr, "spirv.ISub", &[v32, x], &ty);
-        let cmp = Self::op(cr, "spirv.ULessThanEqual", &[x, v1], &ty.with_element(Type::I1));
-        cr.replace_gen::<spirv::SelectOp>(op, &[cmp, sub_input, sub_msb], &[ty]);
+        let msb = Self::op::<spirv::GLFindUMsbOp>(cr, &[x], &ty);
+        let sub_msb = Self::op::<spirv::ISubOp>(cr, &[v31, msb], &ty);
+        let sub_input = Self::op::<spirv::ISubOp>(cr, &[v32, x], &ty);
+        let cmp = Self::op::<spirv::ULessThanEqualOp>(cr, &[x, v1], &ty.with_element(Type::I1));
+        cr.replace_by(op, spirv::SelectOp::new(cmp, sub_input, sub_msb, cr.ty(cmp), ty));
         true
     }
 
-    #[convert("math.log1p")]
-    fn log1p_gl(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions) -> bool {
-        Self::log1p(cr, op, operands, "spirv.GL.Log")
+    #[convert(math::Log1pOp)]
+    fn log1p_gl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions, _: math::Log1pOp<'a>) -> bool {
+        Self::log1p::<spirv::GLLogOp>(cr, op, operands)
     }
 
-    #[convert("math.log10")]
-    fn log10_gl(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions) -> bool {
-        Self::log10(cr, op, operands, "spirv.GL.Log")
+    #[convert(math::Log10Op)]
+    fn log10_gl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions, _: math::Log10Op<'a>) -> bool {
+        Self::log10::<spirv::GLLogOp>(cr, op, operands)
     }
 
-    #[convert("math.cttz")]
-    fn cttz(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions) -> bool {
+    #[convert(math::CountTrailingZerosOp)]
+    fn cttz<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions, _: math::CountTrailingZerosOp<'a>) -> bool {
         let Some([x]) = Cr::one_to_one(operands).map(|o| <[ValueId; 1]>::try_from(o).ok()).flatten() else { return false };
         if !Self::checked(cr, op) {
             return false;
@@ -201,14 +255,14 @@ impl MathToSpirv {
             return false;
         }
         let (v0, v32) = (cr.spirv_int_like(&ty, 0), cr.spirv_int_like(&ty, 32));
-        let lsb = Self::op(cr, "spirv.GL.FindILsb", &[x], &ty);
-        let zero = Self::op(cr, "spirv.IEqual", &[x, v0], &ty.with_element(Type::I1));
-        cr.replace_gen::<spirv::SelectOp>(op, &[zero, v32, lsb], &[ty]);
+        let lsb = Self::op::<spirv::GLFindILsbOp>(cr, &[x], &ty);
+        let zero = Self::op::<spirv::IEqualOp>(cr, &[x, v0], &ty.with_element(Type::I1));
+        cr.replace_by(op, spirv::SelectOp::new(zero, v32, lsb, cr.ty(zero), ty));
         true
     }
 
-    #[convert("math.fpowi")]
-    fn fpowi_gl(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions) -> bool {
+    #[convert(math::FPowIOp)]
+    fn fpowi_gl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions, _: math::FPowIOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         if !Self::checked(cr, op) {
             return false;
@@ -216,33 +270,33 @@ impl MathToSpirv {
         let Some(ty) = Self::result_ty(cr, op) else { return false };
         let (base, power) = (ops[0], ops[1]);
         let bools = ty.with_element(Type::I1);
-        let exp = Self::op(cr, "spirv.ConvertSToF", &[power], &ty);
-        let abs = Self::op(cr, "spirv.GL.FAbs", &[base], &ty);
-        let pow = Self::op(cr, "spirv.GL.Pow", &[abs, exp], &ty);
+        let exp = Self::op::<spirv::ConvertSToFOp>(cr, &[power], &ty);
+        let abs = Self::op::<spirv::GLFAbsOp>(cr, &[base], &ty);
+        let pow = Self::op::<spirv::GLPowOp>(cr, &[abs, exp], &ty);
         let zero = cr.spirv_int_like(&ty, 0);
-        let less = Self::op(cr, "spirv.FOrdLessThan", &[base, zero], &bools);
+        let less = Self::op::<spirv::FOrdLessThanOp>(cr, &[base, zero], &bools);
         let pt = cr.rw.body[power].ty.clone();
         let one = cr.spirv_int_like(&pt, 1);
-        let low = Self::op(cr, "spirv.BitwiseAnd", &[power, one], &pt);
-        let odd = Self::op(cr, "spirv.IEqual", &[low, one], &bools);
-        let negate = Self::op(cr, "spirv.LogicalAnd", &[less, odd], &bools);
-        let neg = Self::op(cr, "spirv.FNegate", &[pow], &ty);
-        cr.replace_gen::<spirv::SelectOp>(op, &[negate, neg, pow], &[ty]);
+        let low = Self::op::<spirv::BitwiseAndOp>(cr, &[power, one], &pt);
+        let odd = Self::op::<spirv::IEqualOp>(cr, &[low, one], &bools);
+        let negate = Self::op::<spirv::LogicalAndOp>(cr, &[less, odd], &bools);
+        let neg = Self::op::<spirv::FNegateOp>(cr, &[pow], &ty);
+        cr.replace_by(op, spirv::SelectOp::new(negate, neg, pow, cr.ty(negate), ty));
         true
     }
 
-    #[convert("math.sincos")]
-    fn sincos_gl(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions) -> bool {
-        Self::sincos(cr, op, operands, "spirv.GL.Sin", "spirv.GL.Cos")
+    #[convert(math::SincosOp)]
+    fn sincos_gl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions, _: math::SincosOp<'a>) -> bool {
+        Self::sincos::<spirv::GLSinOp, spirv::GLCosOp>(cr, op, operands)
     }
 
-    #[convert("math.expm1")]
-    fn expm1_gl(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions) -> bool {
-        Self::expm1(cr, op, operands, "spirv.GL.Exp")
+    #[convert(math::ExpM1Op)]
+    fn expm1_gl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions, _: math::ExpM1Op<'a>) -> bool {
+        Self::expm1::<spirv::GLExpOp>(cr, op, operands)
     }
 
-    #[convert("math.powf")]
-    fn powf(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions) -> bool {
+    #[convert(math::PowFOp)]
+    fn powf<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions, _: math::PowFOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         if !Self::checked(cr, op) {
             return false;
@@ -251,34 +305,34 @@ impl MathToSpirv {
         let (lhs, rhs) = (ops[0], ops[1]);
         let ty = cr.rw.body[rhs].ty.clone();
         let Some(odd) = Self::odd_mask(cr, rhs) else {
-            let log = Self::op(cr, "spirv.GL.Log", &[lhs], &ty);
-            let mul = Self::op(cr, "spirv.FMul", &[rhs, log], &ty);
-            cr.replace_gen::<spirv::GLExpOp>(op, &[mul], &[ty]);
+            let log = Self::op::<spirv::GLLogOp>(cr, &[lhs], &ty);
+            let mul = Self::op::<spirv::FMulOp>(cr, &[rhs, log], &ty);
+            cr.replace_by(op, spirv::GLExpOp::new(mul, ty));
             return true;
         };
-        let abs = Self::op(cr, "spirv.GL.FAbs", &[lhs], &ty);
-        let pow = Self::op(cr, "spirv.GL.Pow", &[abs, rhs], &ty);
+        let abs = Self::op::<spirv::GLFAbsOp>(cr, &[lhs], &ty);
+        let pow = Self::op::<spirv::GLPowOp>(cr, &[abs, rhs], &ty);
         if !odd.contains(&true) {
             cr.replace_values(op, &[pow]);
             return true;
         }
         let bools = ty.with_element(Type::I1);
         let zero = cr.spirv_int_like(&ty, 0);
-        let less = Self::op(cr, "spirv.FOrdLessThan", &[lhs, zero], &bools);
-        let neg = Self::op(cr, "spirv.FNegate", &[pow], &ty);
+        let less = Self::op::<spirv::FOrdLessThanOp>(cr, &[lhs, zero], &bools);
+        let neg = Self::op::<spirv::FNegateOp>(cr, &[pow], &ty);
         let negate = if odd.iter().all(|o| *o == odd[0]) {
             less
         } else {
             let mask: mlirformat::Attribute<'_> = mlirformat::Const { ty: bools.clone(), values: odd.iter().map(|o| Scalar::Int(ApInt::new(1, i128::from(*o)))).collect(), elements: true }.into();
-            let mask = cr.build(OpData::build("spirv.Constant").with("value", mask), bools.clone());
-            Self::op(cr, "spirv.LogicalAnd", &[less, mask], &bools)
+            let mask = cr.spirv_const(bools.clone(), mask);
+            Self::op::<spirv::LogicalAndOp>(cr, &[less, mask], &bools)
         };
-        cr.replace_gen::<spirv::SelectOp>(op, &[negate, neg, pow], &[ty]);
+        cr.replace_by(op, spirv::SelectOp::new(negate, neg, pow, cr.ty(negate), ty));
         true
     }
 
-    #[convert("math.round")]
-    fn round_gl(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions) -> bool {
+    #[convert(math::RoundOp)]
+    fn round_gl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions, _: math::RoundOp<'a>) -> bool {
         if !Self::checked(cr, op) {
             return false;
         }
@@ -287,113 +341,40 @@ impl MathToSpirv {
         let zero = cr.spirv_int_like(&ty, 0);
         let one = cr.spirv_int_like(&ty, 1);
         let half = Self::float(cr, &ty, |k| ApFloat::from_f64(k, 0.5).expect("a float"));
-        let abs = Self::op(cr, "spirv.GL.FAbs", &[x], &ty);
-        let floor = Self::op(cr, "spirv.GL.Floor", &[abs], &ty);
-        let sub = Self::op(cr, "spirv.FSub", &[abs, floor], &ty);
-        let ge = Self::op(cr, "spirv.FOrdGreaterThanEqual", &[sub, half], &ty.with_element(Type::I1));
-        let sel = Self::op(cr, "spirv.Select", &[ge, one, zero], &ty);
-        let add = Self::op(cr, "spirv.FAdd", &[floor, sel], &ty);
-        cr.replace_gen::<math::CopySignOp>(op, &[add, x], &[ty]);
+        let abs = Self::op::<spirv::GLFAbsOp>(cr, &[x], &ty);
+        let floor = Self::op::<spirv::GLFloorOp>(cr, &[abs], &ty);
+        let sub = Self::op::<spirv::FSubOp>(cr, &[abs, floor], &ty);
+        let ge = Self::op::<spirv::FOrdGreaterThanEqualOp>(cr, &[sub, half], &ty.with_element(Type::I1));
+        let sel = Self::op::<spirv::SelectOp>(cr, &[ge, one, zero], &ty);
+        let add = Self::op::<spirv::FAddOp>(cr, &[floor, sel], &ty);
+        cr.replace_by(op, math::CopySignOp::new(add, x, None, ty));
         true
     }
 
-    #[convert("math.absf", "math.absi", "math.atan", "math.atan2", "math.ceil", "math.clampf", "math.cos", "math.exp", "math.exp2", "math.floor", "math.fma", "math.log", "math.log2", "math.roundeven", "math.rsqrt", "math.sin", "math.sqrt", "math.tanh", "math.tan", "math.trunc", "math.asin", "math.acos", "math.sinh", "math.cosh", "math.asinh", "math.acosh", "math.atanh")]
-    fn gl(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions) -> bool {
-        let spirv = match &*cr.rw.body[op].name() {
-            "math.absf" => "spirv.GL.FAbs",
-            "math.absi" => "spirv.GL.SAbs",
-            "math.atan" => "spirv.GL.Atan",
-            "math.atan2" => "spirv.GL.Atan2",
-            "math.ceil" => "spirv.GL.Ceil",
-            "math.clampf" => "spirv.GL.FClamp",
-            "math.cos" => "spirv.GL.Cos",
-            "math.exp" => "spirv.GL.Exp",
-            "math.exp2" => "spirv.GL.Exp2",
-            "math.floor" => "spirv.GL.Floor",
-            "math.fma" => "spirv.GL.Fma",
-            "math.log" => "spirv.GL.Log",
-            "math.log2" => "spirv.GL.Log2",
-            "math.roundeven" => "spirv.GL.RoundEven",
-            "math.rsqrt" => "spirv.GL.InverseSqrt",
-            "math.sin" => "spirv.GL.Sin",
-            "math.sqrt" => "spirv.GL.Sqrt",
-            "math.tanh" => "spirv.GL.Tanh",
-            "math.tan" => "spirv.GL.Tan",
-            "math.trunc" => "spirv.GL.Trunc",
-            "math.asin" => "spirv.GL.Asin",
-            "math.acos" => "spirv.GL.Acos",
-            "math.sinh" => "spirv.GL.Sinh",
-            "math.cosh" => "spirv.GL.Cosh",
-            "math.asinh" => "spirv.GL.Asinh",
-            "math.acosh" => "spirv.GL.Acosh",
-            _ => "spirv.GL.Atanh",
-        };
-        Self::elementwise(cr, op, operands, spirv)
+    #[convert(math::Log1pOp)]
+    fn log1p_cl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions, _: math::Log1pOp<'a>) -> bool {
+        Self::log1p::<spirv::CLLogOp>(cr, op, operands)
     }
 
-    #[convert("math.log1p")]
-    fn log1p_cl(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions) -> bool {
-        Self::log1p(cr, op, operands, "spirv.CL.log")
+    #[convert(math::ExpM1Op)]
+    fn expm1_cl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions, _: math::ExpM1Op<'a>) -> bool {
+        Self::expm1::<spirv::CLExpOp>(cr, op, operands)
     }
 
-    #[convert("math.expm1")]
-    fn expm1_cl(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions) -> bool {
-        Self::expm1(cr, op, operands, "spirv.CL.exp")
+    #[convert(math::SincosOp)]
+    fn sincos_cl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions, _: math::SincosOp<'a>) -> bool {
+        Self::sincos::<spirv::CLSinOp, spirv::CLCosOp>(cr, op, operands)
     }
 
-    #[convert("math.sincos")]
-    fn sincos_cl(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions) -> bool {
-        Self::sincos(cr, op, operands, "spirv.CL.sin", "spirv.CL.cos")
-    }
-
-    #[convert("math.fpowi")]
-    fn fpowi_cl(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions) -> bool {
+    #[convert(math::FPowIOp)]
+    fn fpowi_cl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions, _: math::FPowIOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         if !Self::checked(cr, op) {
             return false;
         }
         let Some(ty) = Self::result_ty(cr, op) else { return false };
-        cr.replace_gen::<spirv::CLPownOp>(op, &ops, &[ty]);
+        cr.replace_by(op, spirv::CLPownOp::new(ops[0], ops[1], cr.ty(ops[1]), ty));
         true
     }
 
-    #[convert("math.absf", "math.absi", "math.ctlz", "math.atan", "math.atan2", "math.cbrt", "math.ceil", "math.cos", "math.erf", "math.erfc", "math.exp", "math.exp2", "math.floor", "math.fma", "math.log", "math.log2", "math.log10", "math.powf", "math.roundeven", "math.round", "math.rsqrt", "math.sin", "math.sqrt", "math.tanh", "math.tan", "math.trunc", "math.asin", "math.acos", "math.sinh", "math.cosh", "math.asinh", "math.acosh", "math.atanh")]
-    fn cl(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions) -> bool {
-        let spirv = match &*cr.rw.body[op].name() {
-            "math.absf" => "spirv.CL.fabs",
-            "math.absi" => "spirv.CL.s_abs",
-            "math.ctlz" => "spirv.CL.clz",
-            "math.atan" => "spirv.CL.atan",
-            "math.atan2" => "spirv.CL.atan2",
-            "math.cbrt" => "spirv.CL.cbrt",
-            "math.ceil" => "spirv.CL.ceil",
-            "math.cos" => "spirv.CL.cos",
-            "math.erf" => "spirv.CL.erf",
-            "math.erfc" => "spirv.CL.erfc",
-            "math.exp" => "spirv.CL.exp",
-            "math.exp2" => "spirv.CL.exp2",
-            "math.floor" => "spirv.CL.floor",
-            "math.fma" => "spirv.CL.fma",
-            "math.log" => "spirv.CL.log",
-            "math.log2" => "spirv.CL.log2",
-            "math.log10" => "spirv.CL.log10",
-            "math.powf" => "spirv.CL.pow",
-            "math.roundeven" => "spirv.CL.rint",
-            "math.round" => "spirv.CL.round",
-            "math.rsqrt" => "spirv.CL.rsqrt",
-            "math.sin" => "spirv.CL.sin",
-            "math.sqrt" => "spirv.CL.sqrt",
-            "math.tanh" => "spirv.CL.tanh",
-            "math.tan" => "spirv.CL.tan",
-            "math.trunc" => "spirv.CL.trunc",
-            "math.asin" => "spirv.CL.asin",
-            "math.acos" => "spirv.CL.acos",
-            "math.sinh" => "spirv.CL.sinh",
-            "math.cosh" => "spirv.CL.cosh",
-            "math.asinh" => "spirv.CL.asinh",
-            "math.acosh" => "spirv.CL.acosh",
-            _ => "spirv.CL.atanh",
-        };
-        Self::elementwise(cr, op, operands, spirv)
-    }
 }

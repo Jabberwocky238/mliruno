@@ -4,6 +4,7 @@ use mlirformat::{Attribute, NamedAttr, Type};
 
 use crate::{Body, MemrefLayout, OpData, OpId, PatternSet, ValueId};
 use mlirformat::Trait;
+use mlirformat::builtin;
 
 impl<'a> OpData<'a> {
     pub fn operands(mut self, v: &[ValueId]) -> Self {
@@ -69,6 +70,11 @@ impl<'a> Body<'a> {
         Some((o, self[o].typed::<T>()?))
     }
 
+    /// The op defining `v`, if it is an op struct `T`
+    pub fn def_of<T: mlirformat::Op<'a>>(&self, v: ValueId) -> Option<OpId> {
+        self.def_op(v).filter(|o| self[*o].is::<T>())
+    }
+
     pub fn def_named(&self, v: ValueId, name: &str) -> Option<OpId> {
         self.def_op(v).filter(|o| self[*o].name() == name)
     }
@@ -122,7 +128,7 @@ pub fn fold<'a>(body: &mut Body<'a>, op: OpId, consts: &[Option<Attribute<'a>>])
 
 impl<'a> Body<'a> {
     fn fold_unrealized_cast(&self, op: OpId) -> Fold<'a> {
-        if self[op].name() != "builtin.unrealized_conversion_cast" {
+        if !self[op].is::<builtin::UnrealizedConversionCast>() {
             return Fold::Failed;
         }
         let (ins, outs) = (&self[op].operands(), &self[op].results);
@@ -130,7 +136,7 @@ impl<'a> Body<'a> {
         if self.types(ins) == self.types(outs) {
             return values(ins);
         }
-        let Some(inner) = ins.first().and_then(|v| self.def_op(*v)).filter(|d| self[*d].name() == "builtin.unrealized_conversion_cast") else { return Fold::Failed };
+        let Some(inner) = ins.first().and_then(|v| self.def_op(*v)).filter(|d| self[*d].is::<builtin::UnrealizedConversionCast>()) else { return Fold::Failed };
         if self[inner].results != *ins || self.types(&self[inner].operands()) != self.types(outs) {
             return Fold::Failed;
         }
@@ -139,12 +145,12 @@ impl<'a> Body<'a> {
 }
 
 #[allow(unused_variables)]
-pub fn materialize<'a>(ns: &str, value: &Attribute<'a>, ty: &Type<'a>) -> Option<OpData<'a>> {
+pub fn materialize<'a>(ns: &str, value: &Attribute<'a>, ty: &Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
     match ns {
         #[cfg(feature = "dialect.arith")]
         "arith" => crate::ArithCanon::materialize(value, ty),
         #[cfg(feature = "dialect.math")]
-        "math" if value.is_poison() => Some(OpData::build("ub.poison").with("value", value.clone())),
+        "math" if value.is_poison() => Some(alloc::boxed::Box::new(mlirformat::ub::PoisonOp::new(Some(value.clone()), ty.clone()))),
         #[cfg(feature = "dialect.math")]
         "math" => crate::ArithCanon::materialize(value, ty),
         #[cfg(feature = "dialect.affine")]
@@ -168,9 +174,9 @@ pub fn materialize<'a>(ns: &str, value: &Attribute<'a>, ty: &Type<'a>) -> Option
         #[cfg(feature = "dialect.complex")]
         "complex" => crate::ComplexCanon::materialize(value, ty),
         #[cfg(feature = "dialect.emitc")]
-        "emitc" => Some(OpData::build("emitc.constant").with("value", value.clone())),
+        "emitc" => Some(alloc::boxed::Box::new(mlirformat::emitc::ConstantOp::new(value.clone(), ty.clone()))),
         #[cfg(feature = "dialect.ub")]
-        "ub" => value.is_poison().then(|| OpData::build("ub.poison").with("value", value.clone())),
+        "ub" => value.is_poison().then(|| alloc::boxed::Box::new(mlirformat::ub::PoisonOp::new(Some(value.clone()), ty.clone())) as alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>),
         _ => None,
     }
 }
@@ -278,10 +284,10 @@ impl<'a> Body<'a> {
         s.kind == ShapedKind::Tensor && t.kind == s.kind && s.elem == t.elem && s.extras == t.extras && ss.len() == ts.len() && !ss.iter().zip(ts).any(|(a, b)| matches!(a, Dim::Static(_)) && !matches!(b, Dim::Static(_)))
     }
 
-    pub fn complex_constant(value: &Attribute<'a>, ty: &Type<'a>) -> Option<OpData<'a>> {
+    pub fn complex_constant(value: &Attribute<'a>, ty: &Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
         let (Attribute::Array(parts), Type::Complex(part)) = (value, ty) else { return None };
         let typed = |a: &Attribute<'a>| matches!(a, Attribute::Int { ty: Some(t), .. } | Attribute::Float { ty: Some(t), .. } if t == &**part);
-        (parts.len() == 2 && parts.iter().all(typed)).then(|| OpData::build("complex.constant").with("value", value.clone()))
+        (parts.len() == 2 && parts.iter().all(typed)).then(|| alloc::boxed::Box::new(mlirformat::complex::ConstantOp::new(value.clone(), ty.clone())) as alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>)
     }
 
     pub fn constant_of(&self, v: ValueId) -> Option<Attribute<'a>> {
@@ -393,7 +399,7 @@ impl<'a> Body<'a> {
         }
     }
 
-    pub fn materialize(&self, of: &str, value: &Attribute<'a>, ty: &Type<'a>) -> Option<OpData<'a>> {
+    pub fn materialize(&self, of: &str, value: &Attribute<'a>, ty: &Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
         materialize(of.split_once('.').map_or(of, |(ns, _)| ns), value, ty).or_else(|| self.ctx.interfaces.of(of).and_then(|i| i.materialize(value, ty)))
     }
 }

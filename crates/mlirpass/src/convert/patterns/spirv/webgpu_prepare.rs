@@ -31,7 +31,7 @@ impl<'a> WebgpuBuild<'a> for Rewriter<'_, 'a> {
     }
 
     fn spirv_constant(&mut self, ty: &Type<'a>, v: i128) -> ValueId {
-        let o = self.create(OpData::build("spirv.Constant").with("value", scalar_or_splat(ty, v)), core::slice::from_ref(ty));
+        let o = self.gen_attrs::<spirv::ConstantOp>(&[], core::slice::from_ref(ty), alloc::vec![mlirformat::NamedAttr::of("value", scalar_or_splat(ty, v))]);
         self.body[o].results[0]
     }
 
@@ -80,43 +80,43 @@ pub struct WebgpuPrepare;
 
 #[crate::patterns]
 impl WebgpuPrepare {
-    #[rewrite("spirv.SMulExtended")]
-    fn expand_s_mul_extended_pattern(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(spirv::SMulExtendedOp)]
+    fn expand_s_mul_extended_pattern<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: spirv::SMulExtendedOp<'a>) -> bool {
         let Some((l, r, ty)) = i32_operands(rw, op) else { return false };
         rw.set_before(op);
         rw.extended_mul(op, l, r, &ty, true);
         true
     }
 
-    #[rewrite("spirv.UMulExtended")]
-    fn expand_u_mul_extended_pattern(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(spirv::UMulExtendedOp)]
+    fn expand_u_mul_extended_pattern<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: spirv::UMulExtendedOp<'a>) -> bool {
         let Some((l, r, ty)) = i32_operands(rw, op) else { return false };
         rw.set_before(op);
         rw.extended_mul(op, l, r, &ty, false);
         true
     }
 
-    #[rewrite("spirv.IAddCarry")]
-    fn expand_add_carry_pattern(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(spirv::IAddCarryOp)]
+    fn expand_add_carry_pattern<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: spirv::IAddCarryOp<'a>) -> bool {
         expand_carry_borrow(rw, op, false)
     }
 
-    #[rewrite("spirv.ISubBorrow")]
-    fn expand_sub_borrow_pattern(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(spirv::ISubBorrowOp)]
+    fn expand_sub_borrow_pattern<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: spirv::ISubBorrowOp<'a>) -> bool {
         expand_carry_borrow(rw, op, true)
     }
 
-    #[rewrite("spirv.IsInf")]
-    fn expand_is_inf_pattern(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(spirv::IsInfOp)]
+    fn expand_is_inf_pattern<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: spirv::IsInfOp<'a>) -> bool {
         let ty = rw.body[rw.body[op].results[0]].ty.clone();
-        rw.replace_with(op, OpData::build("spirv.Constant").with("value", scalar_or_splat(&ty, 0)), &[ty]);
+        rw.replace_by(op, spirv::ConstantOp::new(scalar_or_splat(&ty, 0), ty));
         true
     }
 
-    #[rewrite("spirv.IsNan")]
-    fn expand_is_nan_pattern(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(spirv::IsNanOp)]
+    fn expand_is_nan_pattern<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: spirv::IsNanOp<'a>) -> bool {
         let ty = rw.body[rw.body[op].results[0]].ty.clone();
-        rw.replace_with(op, OpData::build("spirv.Constant").with("value", scalar_or_splat(&ty, 0)), &[ty]);
+        rw.replace_by(op, spirv::ConstantOp::new(scalar_or_splat(&ty, 0), ty));
         true
     }
 }

@@ -199,13 +199,13 @@ impl NvgpuToNvvm {
 
     pub(super) fn lower_truncf(cr: &mut Cr<'_, '_, '_>, op: OpId, input: ValueId, random: Option<ValueId>) -> bool {
         let b = &*cr.rw.body;
-        let (src_ty, dst_ty) = (b[b[op].operands[0]].ty.clone(), b[b[op].results[0]].ty.clone());
+        let (src_ty, dst_ty) = (b[b[op].operands()[0]].ty.clone(), b[b[op].results[0]].ty.clone());
         let one_d = |t: &Type<'_>| t.dims().is_some_and(|d| d.len() == 1) && matches!(t, Type::Shaped(s) if s.kind == mlirformat::ShapedKind::Vector);
         if !one_d(&src_ty) || !one_d(&dst_ty) {
             return false;
         }
         let modes: Vec<(&str, Attribute<'_>)> = ["rnd", "sat"].iter().filter_map(|n| b[op].get(n).map(|a| (*n, a.clone()))).collect();
-        let relu = b[op].get("relu").cloned().unwrap_or(Attribute::Bool(false));
+        let relu = b[op].get("relu").unwrap_or(Attribute::Bool(false));
         let n = src_ty.element_count().unwrap_or(0) as i64;
         let (mut src_elem, dst_elem) = (src_ty.element_type().owned(), dst_ty.element_type().owned());
         let (mut src_bw, dst_bw) = (bit_width(&src_ty), bit_width(&dst_ty));
@@ -275,12 +275,12 @@ impl NvgpuToNvvm {
 
     pub(super) fn lower_extf(cr: &mut Cr<'_, '_, '_>, op: OpId, input: ValueId) -> bool {
         let b = &*cr.rw.body;
-        let (src_ty, dst_ty) = (b[b[op].operands[0]].ty.clone(), b[b[op].results[0]].ty.clone());
+        let (src_ty, dst_ty) = (b[b[op].operands()[0]].ty.clone(), b[b[op].results[0]].ty.clone());
         let one_d = |t: &Type<'_>| t.dims().is_some_and(|d| d.len() == 1) && matches!(t, Type::Shaped(s) if s.kind == mlirformat::ShapedKind::Vector);
         if !one_d(&src_ty) || !one_d(&dst_ty) {
             return false;
         }
-        let relu = b[op].get("relu").cloned().unwrap_or(Attribute::Bool(false));
+        let relu = b[op].get("relu").unwrap_or(Attribute::Bool(false));
         let n = src_ty.element_count().unwrap_or(0) as i64;
         let (src_elem, dst_elem) = (src_ty.element_type().owned(), dst_ty.element_type().owned());
         let (src_bw, dst_bw) = (bit_width(&src_ty), bit_width(&dst_ty));
@@ -348,7 +348,7 @@ impl NvgpuToNvvm {
 
     pub(super) fn canonicalize_fp(rw: &mut Rewriter<'_, '_>, op: OpId, trunc: bool) -> bool {
         let b = &*rw.body;
-        let (in_ty, out_ty) = (b[b[op].operands[0]].ty.clone(), b[b[op].results[0]].ty.clone());
+        let (in_ty, out_ty) = (b[b[op].operands()[0]].ty.clone(), b[b[op].results[0]].ty.clone());
         let (src_elem, dst_elem) = (in_ty.element_type().owned(), out_ty.element_type().owned());
         let (src_bw, dst_bw) = (bit_width(&in_ty), bit_width(&out_ty));
         let (es, ed) = (effective(src_bw), effective(dst_bw));
@@ -365,7 +365,7 @@ impl NvgpuToNvvm {
         if is_vector && !multi && !pad {
             return false;
         }
-        let mut input = b[op].operands[0];
+        let mut input = b[op].operands()[0];
         rw.set_before(op);
         if !is_vector {
             input = make(rw, OpData::build("vector.broadcast").operands(&[input]), vec_of(1, src_elem.clone()));
@@ -382,10 +382,10 @@ impl NvgpuToNvvm {
         let b = &*rw.body;
         let cvt_ty = vec_of(if pad { padded } else { n }, dst_elem);
         let mut operands = vec![input];
-        operands.extend(b[op].operands.get(1).copied());
-        let mut data = OpData::build(&b[op].name).operands(&operands);
+        operands.extend(b[op].operands().get(1).copied());
+        let mut data = OpData::build(&b[op].name()).operands(&operands);
         for name in ["rnd", "sat", "relu"] {
-            if let Some(v) = b[op].get(name).cloned() {
+            if let Some(v) = b[op].get(name) {
                 data.set(name, v);
             }
         }

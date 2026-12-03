@@ -1,6 +1,7 @@
 use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::linalg_hand;
 
 use mlirformat::{arith, linalg, Attribute, Dim, NamedAttr, Shaped, ShapedKind, Str, Type};
 
@@ -389,7 +390,7 @@ impl<'a> Rewriter<'_, 'a> {
     fn tensor_dim(&mut self, v: ValueId, i: usize) -> ValueId {
         let k = self.emit(arith::Constant::new(Attribute::index(i as i64), Type::Index));
         let k = self.body[k].results[0];
-        let d = self.gen_op::<tensor::DimOp>(&[v, k], &[Type::Index]);
+        let d = self.emit(tensor::DimOp::new(v, k, self.body[v].ty.clone(), Type::Index, Type::Index));
         self.body[d].results[0]
     }
 
@@ -408,7 +409,7 @@ impl<'a> Rewriter<'_, 'a> {
         }
         let blk = b.top_block(op);
         let [y] = b.block_ops(blk)[..] else { return false };
-        if b[y].name() != "linalg.yield" {
+        if !b[y].is::<linalg_hand::Yield>() {
             return false;
         }
         let own_arg = |b: &Body<'_>, v: ValueId| match b[v].def {
@@ -437,7 +438,7 @@ impl<'a> Rewriter<'_, 'a> {
             out.push(if at == rt {
                 arg
             } else if Lg::sparse(&at) || Lg::sparse(&rt) {
-                let c = self.gen_op::<sparse_tensor::ConvertOp>(&[arg], &[rt]);
+                let c = self.emit(sparse_tensor::ConvertOp::new(arg, self.body[arg].ty.clone(), rt));
                 self.body[c].results[0]
             } else if Lg::cast_compatible(&at, &rt) {
                 self.tensor_cast(arg, rt)
@@ -485,7 +486,7 @@ impl<'a> Rewriter<'_, 'a> {
             return false;
         }
         let value: Attribute<'a> = Const::splat(k.values[0], ty.clone()).into();
-        self.replace_with(op, OpData::build("arith.constant").with("value", value), &[ty]);
+        self.replace_by(op, arith::Constant::new(value, ty));
         true
     }
 
@@ -521,7 +522,7 @@ impl<'a> Rewriter<'_, 'a> {
         let b = &*self.body;
         let p = Relayout::of(b, op);
         let dest_ty = b[p.dest].ty.clone();
-        if let Some(u) = b.def_named(p.source, "linalg.unpack") {
+        if let Some(u) = b.def_of::<linalg::UnPackOp>(p.source) {
             let q = Relayout::of(b, u);
             if b[q.source].ty == dest_ty && p.padding.is_none() && p.same_layout(&q) && p.same_tiles(b, &q) {
                 self.replace_op(op, &[q.source]);
@@ -556,7 +557,7 @@ impl<'a> Rewriter<'_, 'a> {
     fn unpack_canonicalize(&mut self, op: OpId) -> bool {
         let b = &*self.body;
         let u = Relayout::of(b, op);
-        if let Some(p) = b.def_named(u.source, "linalg.pack") {
+        if let Some(p) = b.def_of::<linalg::PackOp>(u.source) {
             let q = Relayout::of(b, p);
             if b[q.source].ty != b[u.dest].ty || q.padding.is_some() || !q.same_layout(&u) || !q.same_tiles(b, &u) {
                 return false;
@@ -573,7 +574,7 @@ impl<'a> Rewriter<'_, 'a> {
         }
         let Some(&r) = b[op].results.first() else { return false };
         if let Some(user) = b[r].uses.single()
-            && b[user.op].name() == "tensor.extract_slice"
+            && b[user.op].is::<tensor::ExtractSliceOp>()
             && u.can_fold_slice(b, user.op)
         {
             let lists = b.slice_lists(user.op);
@@ -595,7 +596,7 @@ impl<'a> Rewriter<'_, 'a> {
         let source = if Lg::dims(&src_ty).as_ref() != Some(&src) { self.tensor_cast(u.source, Lg::with_dims(&src_ty, &src)) } else { u.source };
         let dest = if Lg::dims(&dest_ty).as_ref() != Some(&dst) { self.tensor_cast(u.dest, Lg::with_dims(&dest_ty, &dst)) } else { u.dest };
         let new = Relayout { source, dest, attrs: Vec::new(), ..u }.create(self);
-        self.replace_gen::<tensor::CastOp>(op, &[new], &[old]);
+        self.replace_by(op, tensor::CastOp::new(new, self.body[new].ty.clone(), old));
         true
     }
 }
@@ -614,8 +615,8 @@ impl LinalgCanon {
         true
     }
 
-    #[rewrite("tensor.cast")]
-    fn fold_tensor_cast_consumer_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::CastOp)]
+    fn fold_tensor_cast_consumer_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::CastOp<'a>) -> bool {
         let b = &*rw.body;
         if !b.cast_into_producer(op) {
             return false;
@@ -642,13 +643,13 @@ impl LinalgCanon {
         true
     }
 
-    #[rewrite("linalg.pack")]
-    fn fold_tensor_cast_pack_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(linalg::PackOp)]
+    fn fold_tensor_cast_pack_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg::PackOp<'a>) -> bool {
         rw.relayout_cast(op)
     }
 
-    #[rewrite("linalg.unpack")]
-    fn fold_tensor_cast_un_pack_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(linalg::UnPackOp)]
+    fn fold_tensor_cast_un_pack_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg::UnPackOp<'a>) -> bool {
         rw.relayout_cast(op)
     }
 
@@ -731,16 +732,16 @@ impl LinalgCanon {
         true
     }
 
-    #[rewrite("linalg.broadcast")]
-    fn erase_identity_broadcast_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(linalg_hand::Broadcast)]
+    fn erase_identity_broadcast_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg_hand::Broadcast<'a>) -> bool {
         rw.erase_identity(op)
     }
 
-    #[rewrite("linalg.broadcast")]
-    fn fold_broadcasts(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(linalg_hand::Broadcast)]
+    fn fold_broadcasts<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg_hand::Broadcast<'a>) -> bool {
         let b = &*rw.body;
         let (input, init) = (b[op].operands()[0], b[op].operands()[1]);
-        let Some(d) = b.def_named(input, "linalg.broadcast") else { return false };
+        let Some(d) = b.def_of::<linalg_hand::Broadcast>(input) else { return false };
         let dims = b.dense_i64(op, "dimensions");
         let rank = Lg::dims(&b[init].ty).map_or(0, |d| d.len()) as i64;
         let map: Vec<i64> = (0..rank).filter(|x| !dims.contains(x)).collect();
@@ -754,13 +755,13 @@ impl LinalgCanon {
         true
     }
 
-    #[rewrite("linalg.broadcast")]
-    fn fold_broadcast_splat_constant(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(linalg_hand::Broadcast)]
+    fn fold_broadcast_splat_constant<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg_hand::Broadcast<'a>) -> bool {
         rw.splat_through(op, true)
     }
 
-    #[rewrite("linalg.transpose")]
-    fn fold_transpose_splat_constant(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(linalg_hand::Transpose)]
+    fn fold_transpose_splat_constant<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg_hand::Transpose<'a>) -> bool {
         rw.splat_through(op, false)
     }
 
@@ -781,8 +782,8 @@ impl LinalgCanon {
         true
     }
 
-    #[rewrite("tensor.concat")]
-    fn fold_concats_of_fill(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::ConcatOp)]
+    fn fold_concats_of_fill<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ConcatOp<'a>) -> bool {
         let b = &*rw.body;
         let ins = &b[op].operands();
         let Some(first) = ins.first().and_then(|v| b.def_named(*v, "linalg.fill")) else { return false };
@@ -795,7 +796,7 @@ impl LinalgCanon {
         let Some(dim) = b[op].get("dim") else { return false };
         let Some(ty) = Lg::int(Some(&dim)).and_then(|d| b.concat_type(&outs, d as usize)) else { return false };
         rw.set_before(op);
-        let c = rw.create(OpData::build("tensor.concat").operands(&outs).with("dim", dim), &[ty]);
+        let c = rw.gen_attrs::<tensor::ConcatOp>(&outs, &[ty], alloc::vec![mlirformat::NamedAttr::of("dim", dim)]);
         let c = rw.body[c].results[0];
         let f = rw.fill(value, c);
         rw.replace_op(op, &f);
@@ -817,8 +818,8 @@ impl LinalgCanon {
         true
     }
 
-    #[rewrite("tensor.extract")]
-    fn fold_fill_with_tensor_extract(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::ExtractOp)]
+    fn fold_fill_with_tensor_extract<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ExtractOp<'a>) -> bool {
         let b = &*rw.body;
         let Some(f) = b.def_named(b[op].operands()[0], "linalg.fill") else { return false };
         let v = b[f].operands()[0];
@@ -826,8 +827,8 @@ impl LinalgCanon {
         true
     }
 
-    #[rewrite("linalg.pack")]
-    fn fold_fill_with_pack(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(linalg::PackOp)]
+    fn fold_fill_with_pack<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg::PackOp<'a>) -> bool {
         let b = &*rw.body;
         let p = Relayout::of(b, op);
         let Some(f) = b.def_named(p.source, "linalg.fill") else { return false };
@@ -841,8 +842,8 @@ impl LinalgCanon {
         true
     }
 
-    #[rewrite("tensor.pad")]
-    fn fold_fill_with_pad(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::PadOp)]
+    fn fold_fill_with_pad<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::PadOp<'a>) -> bool {
         let b = &*rw.body;
         let src = b[op].operands()[0];
         let Some(f) = b.def_named(src, "linalg.fill") else { return false };
@@ -860,7 +861,7 @@ impl LinalgCanon {
             }
             let k = rw.emit(arith::Constant::new(Attribute::index(i as i64), Type::Index));
             let k = rw.body[k].results[0];
-            let dim = rw.gen_or_fold::<tensor::DimOp>(&[src, k], &[Type::Index])[0];
+            let dim = rw.emit_or_fold(tensor::DimOp::new(src, k, rw.body[src].ty.clone(), Type::Index, Type::Index))[0];
             sizes.push(rw.composed_folded_apply(sum.clone(), &[Ofr::V(dim), low[i], high[i]]));
         }
         let empty = rw.empty(&sizes, rt.element_type().clone());
@@ -872,20 +873,20 @@ impl LinalgCanon {
         true
     }
 
-    #[rewrite("tensor.collapse_shape")]
-    fn fold_fill_with_collapse(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::CollapseShapeOp)]
+    fn fold_fill_with_collapse<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::CollapseShapeOp<'a>) -> bool {
         rw.fill_reshape(op)
     }
 
-    #[rewrite("tensor.expand_shape")]
-    fn fold_fill_with_expand(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::ExpandShapeOp)]
+    fn fold_fill_with_expand<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ExpandShapeOp<'a>) -> bool {
         rw.fill_reshape(op)
     }
 
-    #[rewrite("tensor.insert_slice")]
-    fn fold_insert_pad_into_fill(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::InsertSliceOp)]
+    fn fold_insert_pad_into_fill<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::InsertSliceOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(pad) = b.def_named(b[op].operands()[0], "tensor.pad") else { return false };
+        let Some(pad) = b.def_of::<tensor::PadOp>(b[op].operands()[0]) else { return false };
         let rank = |v: ValueId| Lg::dims(&b[v].ty).map_or(0, |d| d.len());
         let flat = |o: OpId| ["static_offsets", "static_sizes", "static_strides"].map(|n| b.dense_i64(o, n));
         if rank(b[op].results[0]) != rank(b[op].operands()[0]) {
@@ -893,7 +894,7 @@ impl LinalgCanon {
         }
         let [io, is, it] = flat(op);
         let mut first = b[op].operands()[1];
-        while let Some(prev) = b.def_named(first, "tensor.insert_slice") {
+        while let Some(prev) = b.def_of::<tensor::InsertSliceOp>(first) {
             if rank(b[prev].results[0]) != rank(b[prev].operands()[0]) {
                 return false;
             }
@@ -932,8 +933,8 @@ impl LinalgCanon {
         true
     }
 
-    #[rewrite("linalg.transpose")]
-    fn fold_fill_with_transpose(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(linalg_hand::Transpose)]
+    fn fold_fill_with_transpose<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg_hand::Transpose<'a>) -> bool {
         let b = &*rw.body;
         let Some(f) = b.def_named(b[op].operands()[0], "linalg.fill") else { return false };
         let (value, init) = (b[f].operands()[0], b[op].operands()[1]);
@@ -943,20 +944,20 @@ impl LinalgCanon {
         true
     }
 
-    #[rewrite("linalg.generic")]
-    fn erase_identity_generic_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(linalg_hand::Generic)]
+    fn erase_identity_generic_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg_hand::Generic<'a>) -> bool {
         rw.erase_identity(op)
     }
 
-    #[rewrite("linalg.pack")]
-    fn canonicalize_pack_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(linalg::PackOp)]
+    fn canonicalize_pack_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg::PackOp<'a>) -> bool {
         rw.pack_canonicalize(op)
     }
 
-    #[rewrite("linalg.transpose")]
-    fn fold_transpose_with_transpose(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(linalg_hand::Transpose)]
+    fn fold_transpose_with_transpose<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg_hand::Transpose<'a>) -> bool {
         let b = &*rw.body;
-        let Some(d) = b.def_named(b[op].operands()[0], "linalg.transpose") else { return false };
+        let Some(d) = b.def_of::<linalg_hand::Transpose>(b[op].operands()[0]) else { return false };
         let folded = Lg::permute(&b.dense_i64(d, "permutation"), &b.dense_i64(op, "permutation"));
         let (input, init) = (b[d].operands()[0], b[op].operands()[1]);
         rw.set_before(op);
@@ -965,11 +966,11 @@ impl LinalgCanon {
         true
     }
 
-    #[rewrite("linalg.transpose")]
-    fn swap_transpose_with_broadcast(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(linalg_hand::Transpose)]
+    fn swap_transpose_with_broadcast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg_hand::Transpose<'a>) -> bool {
         let b = &*rw.body;
         let input = b[op].operands()[0];
-        let Some(bc) = b.def_named(input, "linalg.broadcast").filter(|_| b.uses_len(input) == 1) else { return false };
+        let Some(bc) = b.def_of::<linalg_hand::Broadcast>(input).filter(|_| b.uses_len(input) == 1) else { return false };
         let (dims, perm) = (b.dense_i64(bc, "dimensions"), b.dense_i64(op, "permutation"));
         let result_perm = Lg::drop_dims(&perm, &dims);
         let inv = Lg::invert(&perm);
@@ -988,8 +989,8 @@ impl LinalgCanon {
         true
     }
 
-    #[rewrite("linalg.unpack")]
-    fn canonicalize_un_pack_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(linalg::UnPackOp)]
+    fn canonicalize_un_pack_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg::UnPackOp<'a>) -> bool {
         rw.unpack_canonicalize(op)
     }
 }

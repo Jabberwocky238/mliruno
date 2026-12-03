@@ -1,5 +1,6 @@
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::func;
 
 use crate::patterns;
 use mlirformat::{Attribute, FunctionType, Type};
@@ -13,19 +14,19 @@ pub struct FuncToSpirv;
 
 #[patterns(converter)]
 impl FuncToSpirv {
-    #[convert("func.return")]
-    fn ret(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(func::Return)]
+    fn ret<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: func::Return<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         match ops[..] {
-            [] => cr.replace_gen::<spirv::ReturnOp>(op, &[], &[]),
-            [v] => cr.replace_gen::<spirv::ReturnValueOp>(op, &[v], &[]),
+            [] => cr.replace_by(op, spirv::ReturnOp::new()),
+            [v] => cr.replace_by(op, spirv::ReturnValueOp::new(v, cr.ty(v))),
             _ => return false,
         };
         true
     }
 
-    #[convert("func.call")]
-    fn call(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(func::Call)]
+    fn call<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: func::Call<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let results = cr.rw.body[op].results.clone();
         if results.len() > 1 {
@@ -44,8 +45,8 @@ impl FuncToSpirv {
         true
     }
 
-    #[convert("func.func")]
-    fn func(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(func::FuncOp)]
+    fn func<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: func::FuncOp<'a>) -> bool {
         let Some(Attribute::Type(Type::Function(fty))) = cr.rw.body[op].get("function_type") else { return false };
         if fty.results.len() > 1 {
             return false;

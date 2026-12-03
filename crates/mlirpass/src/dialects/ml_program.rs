@@ -4,6 +4,7 @@ use mlirformat::ml_program::{GlobalLoadConstOp, GlobalLoadOp};
 use mlirformat::Attribute;
 
 use crate::{asm_result_names_only, Body, BodyCx, Dialect, OpId, ValueId};
+use mlirformat::memref;
 
 pub struct MlProgramDialect;
 
@@ -50,6 +51,7 @@ impl<'a> OpAsmOpInterface<'a, BodyCx> for GlobalLoadConstOp<'a> {
 
 #[cfg(feature = "dialect.bufferization")]
 mod bufferizable {
+    use mlirformat::memref;
     use alloc::format;
     use alloc::vec::Vec;
 
@@ -86,7 +88,7 @@ use mlirformat::interfaces::types::{Operand};
             Some(Attribute::SymbolRef(path)) => path.last().cloned().unwrap_or_default(),
             _ => Default::default(),
         };
-        let g = rw.create(OpData::build("memref.get_global").with("name", Attribute::SymbolRef(alloc::vec![leaf])), &[ty]);
+        let g = rw.emit(memref::GetGlobalOp::new(Attribute::SymbolRef(alloc::vec![leaf]), ty));
         rw.body[g].results[0]
     }
 

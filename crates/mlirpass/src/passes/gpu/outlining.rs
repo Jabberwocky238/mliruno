@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use mlirformat::{gpu, Attribute, FunctionType, Type};
 
 use crate::{Body, Mapping, OpData, OpId, RegionId, ValueId};
+use mlirformat::{arith, memref};
 
 const ASYNC: (usize, usize) = (0, 1);
 const GRID: (usize, usize) = (1, 3);
@@ -57,7 +58,7 @@ impl<'a> Body<'a> {
     }
 
     fn index_computation(&self, op: OpId) -> bool {
-        self.constant_value(op).is_some() || matches!(&*self[op].name(), "memref.dim" | "arith.select" | "arith.cmpi")
+        self.constant_value(op).is_some() || (self[op].is::<memref::DimOp>() || self[op].is::<arith::Select>() || self[op].is::<arith::CmpI>())
     }
 
     fn beneficiary(&self, op: OpId, deps: &[ValueId], sunk: &mut Vec<OpId>, available: &mut Vec<ValueId>) -> bool {
@@ -170,7 +171,7 @@ impl<'a> Body<'a> {
         let cloned = self.clone_region_into(region, body, None, &mut map);
         for b in &cloned {
             let Some(t) = self.last_op(*b) else { continue };
-            if self[t].name() == "gpu.terminator" {
+            if self[t].is::<gpu::TerminatorOp>() {
                 let mut ret = OpData::build("gpu.return");
                 ret.loc = self[t].loc();
                 let r = self.create(ret, &[]);

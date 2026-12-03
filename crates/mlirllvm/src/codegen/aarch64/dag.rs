@@ -60,33 +60,33 @@ impl Lowering for AArch64 {
         match k {
             Kid::Root(op) => {
                 let d = &body[op];
-                match &*d.name {
-                    "llvm.store" if !s.is_slot(d.operands[1]) => Some(View { op: Sd::St, vt: None, kids: kids(&[Kid::V(d.operands[0]), Kid::V(d.operands[1])]) }),
-                    "llvm.cond_br" if d.operands.len() == 1 => {
-                        let (c, t) = (d.operands[0], d.successors[0]);
+                match &*d.name() {
+                    "llvm.store" if !s.is_slot(d.operands()[1]) => Some(View { op: Sd::St, vt: None, kids: kids(&[Kid::V(d.operands()[0]), Kid::V(d.operands()[1])]) }),
+                    "llvm.cond_br" if d.operands().len() == 1 => {
+                        let (c, t) = (d.operands()[0], d.successors()[0]);
                         let i = s.single_icmp(c, op)?;
-                        cmp_vt(body[i].operands[0])?;
+                        cmp_vt(body[i].operands()[0])?;
                         Some(View { op: Sd::AArch64brcond, vt: None, kids: kids(&[Kid::Bb(t), Kid::Cond(cc(i)? as u8), Kid::Cmp(i)]) })
                     }
                     _ => None,
                 }
             }
             Kid::Cmp(op) => {
-                let (a, b) = (body[op].operands[0], body[op].operands[1]);
+                let (a, b) = (body[op].operands()[0], body[op].operands()[1]);
                 Some(View { op: Sd::AArch64subFlag, vt: Some(cmp_vt(a)?), kids: kids(&[Kid::V(a), Kid::V(b)]) })
             }
             Kid::Test(v) => Some(View { op: Sd::AArch64subFlag, vt: Some(cmp_vt(v)?), kids: kids(&[Kid::V(v), Kid::Const(0)]) }),
             Kid::V(v) => {
                 let op = body.def_op(v)?;
                 let d = &body[op];
-                let a = |i: usize| Kid::V(d.operands[i]);
+                let a = |i: usize| Kid::V(d.operands()[i]);
                 let vt = Some(s.exact(v)?);
                 let bin = |sd: Sd| Some(View { op: sd, vt, kids: kids(&[a(0), a(1)]) });
                 let un = |sd: Sd| Some(View { op: sd, vt, kids: kids(&[a(0)]) });
                 let wide = vt.is_some_and(|t| matches!(t, Mvt::I32 | Mvt::I64 | Mvt::F32 | Mvt::F64));
-                match &*d.name {
+                match &*d.name() {
                     // Narrower integers are the 32-bit ones they are promoted to: not these nodes.
-                    _ if !wide && d.name != "llvm.load" && d.name != "llvm.trunc" => None,
+                    _ if !wide && d.name() != "llvm.load" && d.name() != "llvm.trunc" => None,
                     "llvm.add" => bin(Sd::Add),
                     "llvm.sub" => bin(Sd::Sub),
                     "llvm.mul" => bin(Sd::Mul),
@@ -96,27 +96,27 @@ impl Lowering for AArch64 {
                     "llvm.shl" => bin(Sd::Shl),
                     "llvm.lshr" => bin(Sd::Srl),
                     "llvm.ashr" => bin(Sd::Sra),
-                    "llvm.load" if !s.is_slot(d.operands[0]) && wide => un(Sd::Ld),
+                    "llvm.load" if !s.is_slot(d.operands()[0]) && wide => un(Sd::Ld),
                     "llvm.icmp" => {
-                        cmp_vt(d.operands[0])?;
+                        cmp_vt(d.operands()[0])?;
                         let c = cc(op)?.invert();
                         Some(View { op: Sd::AArch64csel, vt: Some(Mvt::I32), kids: kids(&[Kid::Const(0), Kid::Const(1), Kid::Cond(c as u8), Kid::Cmp(op)]) })
                     }
                     "llvm.select" => {
-                        let i = s.single_icmp(d.operands[0], op)?;
-                        cmp_vt(body[i].operands[0])?;
+                        let i = s.single_icmp(d.operands()[0], op)?;
+                        cmp_vt(body[i].operands()[0])?;
                         Some(View { op: Sd::AArch64csel, vt, kids: kids(&[a(1), a(2), Kid::Cond(cc(i)? as u8), Kid::Cmp(i)]) })
                     }
-                    "llvm.zext" => s.exact(d.operands[0]).filter(|t| matches!(t, Mvt::I32)).and_then(|_| un(Sd::Zext)),
-                    "llvm.sext" => s.exact(d.operands[0]).filter(|t| matches!(t, Mvt::I32)).and_then(|_| un(Sd::Sext)),
-                    "llvm.trunc" => (vt == Some(Mvt::I32) && s.exact(d.operands[0]) == Some(Mvt::I64)).then(|| un(Sd::Trunc)).flatten(),
+                    "llvm.zext" => s.exact(d.operands()[0]).filter(|t| matches!(t, Mvt::I32)).and_then(|_| un(Sd::Zext)),
+                    "llvm.sext" => s.exact(d.operands()[0]).filter(|t| matches!(t, Mvt::I32)).and_then(|_| un(Sd::Sext)),
+                    "llvm.trunc" => (vt == Some(Mvt::I32) && s.exact(d.operands()[0]) == Some(Mvt::I64)).then(|| un(Sd::Trunc)).flatten(),
                     "llvm.fadd" => bin(Sd::Fadd),
                     "llvm.fsub" => bin(Sd::Fsub),
                     "llvm.fmul" => bin(Sd::Fmul),
                     "llvm.fdiv" => bin(Sd::Fdiv),
                     "llvm.intr.sqrt" => un(Sd::Fsqrt),
-                    "llvm.sitofp" => s.exact(d.operands[0]).filter(|t| matches!(t, Mvt::I32 | Mvt::I64)).and_then(|_| un(Sd::SintToFp)),
-                    "llvm.uitofp" => s.exact(d.operands[0]).filter(|t| matches!(t, Mvt::I32 | Mvt::I64)).and_then(|_| un(Sd::UintToFp)),
+                    "llvm.sitofp" => s.exact(d.operands()[0]).filter(|t| matches!(t, Mvt::I32 | Mvt::I64)).and_then(|_| un(Sd::SintToFp)),
+                    "llvm.uitofp" => s.exact(d.operands()[0]).filter(|t| matches!(t, Mvt::I32 | Mvt::I64)).and_then(|_| un(Sd::UintToFp)),
                     "llvm.fptosi" => un(Sd::FpToSint),
                     "llvm.fptoui" => un(Sd::FpToUint),
                     "llvm.fpext" => un(Sd::Fpextend),
@@ -229,14 +229,14 @@ impl Lowering for AArch64 {
             }
             Complex::ArithShiftedReg32 | Complex::ArithShiftedReg64 | Complex::LogicalShiftedReg32 | Complex::LogicalShiftedReg64 => {
                 let Some(d) = s.body.def_op(v) else { return false };
-                let ty = match &*s.body[d].name {
+                let ty = match &*s.body[d].name() {
                     "llvm.shl" => LSL,
                     "llvm.lshr" => LSR,
                     "llvm.ashr" => ASR,
                     _ => return false,
                 };
                 let bits = s.exact(v).map_or(0, |t| i64::from(t.bits()));
-                let (x, amt) = (s.body[d].operands[0], s.body[d].operands[1]);
+                let (x, amt) = (s.body[d].operands()[0], s.body[d].operands()[1]);
                 match s.constant(amt) {
                     Some(c) if (0..bits).contains(&c) && s.foldable(d, root) => {
                         m.folded.push(d);
@@ -359,11 +359,11 @@ impl Lower<'_, '_> {
             let r = body[root].results[0];
             match out {
                 Out::R(reg) => self.write(r, reg)?,
-                o => return Err(Error(alloc::format!("{}: a result {o:?}", body[root].name))),
+                o => return Err(Error(alloc::format!("{}: a result {o:?}", body[root].name()))),
             }
         }
-        if body[root].name == "llvm.cond_br" {
-            let f = body[root].successors[1];
+        if body[root].name() == "llvm.cond_br" {
+            let f = body[root].successors()[1];
             self.jump_to(f);
         }
         Ok(())

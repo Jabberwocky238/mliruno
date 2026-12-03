@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use mlirformat::{Attribute, Error};
 
 use crate::{Body, OpId, Regex};
+use mlirformat::gpu;
 
 #[crate::pass("xevm-attach-target")]
 pub struct XevmAttachTarget {
@@ -54,7 +55,7 @@ impl crate::Run for XevmAttachTarget {
         let mut modules = Vec::new();
         for r in body[op].regions() {
             for b in body[r].blocks.clone() {
-                modules.extend(body.ops(b).filter(|o| body[*o].name() == "gpu.module"));
+                modules.extend(body.ops(b).filter(|o| body[*o].is::<gpu::GPUModuleOp>()));
             }
         }
         for m in modules {

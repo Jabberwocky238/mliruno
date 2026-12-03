@@ -46,7 +46,7 @@ pub struct AllGatherOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
     pub grid: Attribute<'a>,
-    #[attr(dense = "i16")]
+    #[attr(dense = "i16", default = "{}")]
     pub grid_axes: Option<Attribute<'a>>,
     #[attr(int = "index")]
     pub gather_axis: Attribute<'a>,
@@ -79,7 +79,7 @@ pub struct AllReduceOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
     pub grid: Attribute<'a>,
-    #[attr(dense = "i16")]
+    #[attr(dense = "i16", default = "{}")]
     pub grid_axes: Option<Attribute<'a>>,
     #[attr(dialect = "shard<partial", default = "sum")]
     pub reduction: Option<Attribute<'a>>,
@@ -134,7 +134,7 @@ pub struct AllSliceOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
     pub grid: Attribute<'a>,
-    #[attr(dense = "i16")]
+    #[attr(dense = "i16", default = "{}")]
     pub grid_axes: Option<Attribute<'a>>,
     #[attr(int = "index")]
     pub slice_axis: Attribute<'a>,
@@ -184,7 +184,7 @@ pub struct AllToAllOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
     pub grid: Attribute<'a>,
-    #[attr(dense = "i16")]
+    #[attr(dense = "i16", default = "{}")]
     pub grid_axes: Option<Attribute<'a>>,
     #[attr(int = "index")]
     pub split_axis: Attribute<'a>,
@@ -236,7 +236,7 @@ pub struct BroadcastOp<'a> {
     #[slot(root_dynamic_ty)]
     pub root_dynamic: Vec<ValueId>,
     pub grid: Attribute<'a>,
-    #[attr(dense = "i16")]
+    #[attr(dense = "i16", default = "{}")]
     pub grid_axes: Option<Attribute<'a>>,
     #[attr(dense = "i64")]
     pub root: Attribute<'a>,
@@ -294,7 +294,7 @@ pub struct GatherOp<'a> {
     #[slot(root_dynamic_ty)]
     pub root_dynamic: Vec<ValueId>,
     pub grid: Attribute<'a>,
-    #[attr(dense = "i16")]
+    #[attr(dense = "i16", default = "{}")]
     pub grid_axes: Option<Attribute<'a>>,
     #[attr(int = "index")]
     pub gather_axis: Attribute<'a>,
@@ -369,7 +369,7 @@ pub struct GridOp<'a> {
 #[mlir::op("shard.grid_shape", results(result))]
 pub struct GridShapeOp<'a> {
     pub grid: Attribute<'a>,
-    #[attr(dense = "i16")]
+    #[attr(dense = "i16", default = "{}")]
     pub axes: Option<Attribute<'a>>,
     #[dtype(is = index)]
     pub result: Type<'a>,
@@ -431,7 +431,7 @@ pub struct ProcessLinearIndexOp<'a> {
 #[mlir::op("shard.process_multi_index", results(result))]
 pub struct ProcessMultiIndexOp<'a> {
     pub grid: Attribute<'a>,
-    #[attr(dense = "i16")]
+    #[attr(dense = "i16", default = "{}")]
     pub axes: Option<Attribute<'a>>,
     #[dtype(is = index)]
     pub result: Type<'a>,
@@ -442,16 +442,14 @@ pub struct ProcessMultiIndexOp<'a> {
 /// Receive tensor from device `source`, which is defined by its in-group
 /// multi-index. The groups are defined by `grid_axes`.
 /// The content of input tensor is ignored.
-///
-/// Generic form only (Shard_RecvOp: format: unexpected `^)? attr-dict `:` functional-type($input $source_dynamic, $result)`).
-#[mlir::op("shard.recv", results(result))]
+#[mlir::op("shard.recv", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? (`source` `=` custom<DynamicIndexList>($source_dynamic, $source)^)? attr-dict `:` functional-type($input $source_dynamic, $result)", results(result))]
 pub struct RecvOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
     #[slot(source_dynamic_ty)]
     pub source_dynamic: Vec<ValueId>,
     pub grid: Attribute<'a>,
-    #[attr(dense = "i16")]
+    #[attr(dense = "i16", default = "{}")]
     pub grid_axes: Option<Attribute<'a>>,
     #[attr(dense = "i64")]
     pub source: Option<Attribute<'a>>,
@@ -491,7 +489,7 @@ pub struct ReduceOp<'a> {
     #[slot(root_dynamic_ty)]
     pub root_dynamic: Vec<ValueId>,
     pub grid: Attribute<'a>,
-    #[attr(dense = "i16")]
+    #[attr(dense = "i16", default = "{}")]
     pub grid_axes: Option<Attribute<'a>>,
     #[attr(dialect = "shard<partial", default = "sum")]
     pub reduction: Option<Attribute<'a>>,
@@ -553,7 +551,7 @@ pub struct ReduceScatterOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
     pub grid: Attribute<'a>,
-    #[attr(dense = "i16")]
+    #[attr(dense = "i16", default = "{}")]
     pub grid_axes: Option<Attribute<'a>>,
     #[attr(dialect = "shard<partial", default = "sum")]
     pub reduction: Option<Attribute<'a>>,
@@ -619,7 +617,7 @@ pub struct ScatterOp<'a> {
     #[slot(root_dynamic_ty)]
     pub root_dynamic: Vec<ValueId>,
     pub grid: Attribute<'a>,
-    #[attr(dense = "i16")]
+    #[attr(dense = "i16", default = "{}")]
     pub grid_axes: Option<Attribute<'a>>,
     #[attr(int = "index")]
     pub scatter_dim: Attribute<'a>,
@@ -644,7 +642,7 @@ pub struct SendOp<'a> {
     #[slot(destination_dynamic_ty)]
     pub destination_dynamic: Vec<ValueId>,
     pub grid: Attribute<'a>,
-    #[attr(dense = "i16")]
+    #[attr(dense = "i16", default = "{}")]
     pub grid_axes: Option<Attribute<'a>>,
     #[attr(dense = "i64")]
     pub destination: Attribute<'a>,
@@ -858,7 +856,7 @@ pub struct ShardShapeOp<'a> {
 /// %sharded2 = shard.shard %arg0 to %sharding4 : tensor<4x14xf32>
 /// ```
 ///
-/// Generic form only (Shard_ShardingOp: format: unexpected `^)? (`sharded_dims_offsets` `=` custom<DynamicIndexList>($dynamic_sharded_dims_offsets, $static_sharded_dims_offsets)^)? attr-dict `:` type($result)`).
+/// Generic form only (`split_axes` in the `[..]` syntax of its own attribute not matched yet).
 #[mlir::op("shard.sharding", results(result))]
 pub struct ShardingOp<'a> {
     #[slot(dynamic_sharded_dims_offsets_ty)]
@@ -867,9 +865,9 @@ pub struct ShardingOp<'a> {
     pub dynamic_halo_sizes: Vec<ValueId>,
     pub grid: Attribute<'a>,
     pub split_axes: Attribute<'a>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}")]
     pub static_sharded_dims_offsets: Option<Attribute<'a>>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}")]
     pub static_halo_sizes: Option<Attribute<'a>>,
     #[dtype(is = i64)]
     pub dynamic_sharded_dims_offsets_ty: Type<'a>,
@@ -920,7 +918,7 @@ pub struct ShiftOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
     pub grid: Attribute<'a>,
-    #[attr(dense = "i16")]
+    #[attr(dense = "i16", default = "{}")]
     pub grid_axes: Option<Attribute<'a>>,
     #[attr(int = "index")]
     pub shift_axis: Attribute<'a>,
@@ -947,9 +945,7 @@ pub struct ShiftOp<'a> {
 ///
 /// `split_axes` specifies for each tensor axis along which grid axes its halo
 /// data is updated.
-///
-/// Generic form only (Shard_UpdateHaloOp: format: unexpected `^)? attr-dict `:` type($result)`).
-#[mlir::op("shard.update_halo", results(result))]
+#[mlir::op("shard.update_halo", format = "$destination `on` $grid `split_axes` `=` $split_axes (`halo_sizes` `=` custom<DynamicIndexList>($halo_sizes, $static_halo_sizes)^)? attr-dict `:` type($result)", results(result))]
 pub struct UpdateHaloOp<'a> {
     #[slot(result)]
     pub destination: ValueId,
@@ -957,7 +953,7 @@ pub struct UpdateHaloOp<'a> {
     pub halo_sizes: Vec<ValueId>,
     pub grid: Attribute<'a>,
     pub split_axes: Attribute<'a>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}")]
     pub static_halo_sizes: Option<Attribute<'a>>,
     #[dtype(is = i64)]
     pub halo_sizes_ty: Type<'a>,

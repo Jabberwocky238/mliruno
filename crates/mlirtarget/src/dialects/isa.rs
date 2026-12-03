@@ -69,7 +69,7 @@ macro_rules! attr_ops {
             #[::mlirformat::mlir::op($op, format = "(`(` $operands^ `:` type($operands) `)`)? attr-dict (`->` type($results)^)?", results(results))]
             pub struct $ty<'a> {
                 #[slot(types)]
-                pub operands: Vec<::mlirformat::Value<'a>>,
+                pub operands: Vec<::mlirformat::ValueId>,
                 pub types: Vec<::mlirformat::Type<'a>>,
                 pub results: Vec<::mlirformat::Type<'a>>,
             }

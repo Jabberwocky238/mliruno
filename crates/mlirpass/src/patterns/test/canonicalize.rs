@@ -1,6 +1,7 @@
 use mlirformat::{arith, Attribute, Type};
 
 use crate::OpData;
+use mlirformat::func;
 
 const DIALECT_CANONICAL: i32 = 42;
 
@@ -11,7 +12,7 @@ impl TestCanon {
     #[rewrite("test.fold_to_call_op")]
     fn fold_to_call_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let Some(callee) = rw.body[op].get("callee") else { return false };
-        rw.replace_with(op, OpData::build("func.call").with("callee", callee), &[]);
+        rw.replace_by(op, func::Call::new(callee, alloc::vec![], None, None, false, alloc::vec![], alloc::vec![]));
         true
     }
 

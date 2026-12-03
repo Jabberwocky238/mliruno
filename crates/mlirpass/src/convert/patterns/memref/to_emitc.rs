@@ -1,5 +1,6 @@
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::memref;
 
 use crate::patterns;
 use mlirformat::{emitc, Attribute, Dim, ShapedKind, Type};
@@ -10,6 +11,7 @@ use crate::{Body, ConversionRewriter, OpData, OpId, ValueId};
 use mlirformat::interfaces::types::{Visibility};
 use mlirformat::Const;
 use crate::prelude::*;
+use mlirformat::builtin;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -51,7 +53,7 @@ impl MemrefToEmitc {
         if is_ptr(v) {
             return Some(v);
         }
-        let c = cr.rw.body.def_named(v, "builtin.unrealized_conversion_cast")?;
+        let c = cr.rw.body.def_of::<builtin::UnrealizedConversionCast>(v)?;
         match cr.rw.body[c].operands().as_slice() {
             [x] if is_ptr(*x) => Some(*x),
             _ => None,
@@ -102,8 +104,8 @@ impl MemrefToEmitc {
         Some(cr.emitc::<emitc::SubscriptOp>(&[ptr, linear], EmitcType::lvalue(&elem)))
     }
 
-    #[convert("memref.alloca")]
-    fn alloca(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(memref::AllocaOp)]
+    fn alloca<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: memref::AllocaOp<'a>) -> bool {
         let r = cr.rw.body[op].results[0];
         if !Self::static_shape(cr, r) || Self::alignment(cr, op).unwrap_or(1) > 1 {
             return false;
@@ -112,16 +114,16 @@ impl MemrefToEmitc {
         let init = Attribute::dialect("emitc.opaque", "<\"\">");
         if cr.ty(r).dims().is_some_and(|d| d.is_empty()) {
             let Some(elem) = Self::pointee(&ty) else { return false };
-            let var = cr.build(OpData::build("emitc.variable").with("value", init), EmitcType::lvalue(&elem));
-            cr.replace_gen::<emitc::AddressOfOp>(op, &[var], &[ty]);
+            let var = cr.emit(emitc::VariableOp::new(init, EmitcType::lvalue(&elem)));
+            cr.replace_by(op, emitc::AddressOfOp::new(var, cr.ty(var), ty));
             return true;
         }
-        cr.replace_new(op, OpData::build("emitc.variable").with("value", init), &[ty]);
+        cr.replace_by(op, emitc::VariableOp::new(init, ty));
         true
     }
 
-    #[convert("memref.alloc")]
-    fn alloc(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(memref::AllocOp)]
+    fn alloc<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: memref::AllocOp<'a>) -> bool {
         let Some(s) = Self::legal(cr, cr.rw.body[op].results[0]) else { return false };
         let Some(elem) = Self::elem(cr, &s) else { return false };
         let total = Self::total_size(cr, &elem, s.dims().unwrap_or_default().iter().product());
@@ -132,23 +134,23 @@ impl MemrefToEmitc {
             }
             None => ("malloc", vec![total]),
         };
-        let call = cr.build(OpData::build("emitc.call_opaque").operands(&args).with("callee", Attribute::str(callee)), EmitcType::void_ptr());
+        let call = cr.gen1_attrs::<emitc::CallOpaqueOp>(&args, EmitcType::void_ptr(), alloc::vec![mlirformat::NamedAttr::of("callee", Attribute::str(callee))]);
         let cast = cr.emitc::<emitc::CastOp>(&[call], EmitcType::ptr(&elem));
         cr.replace_values(op, &[cast]);
         true
     }
 
-    #[convert("memref.dealloc")]
-    fn dealloc(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(memref::DeallocOp)]
+    fn dealloc<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: memref::DeallocOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ptr) = Self::pointer(cr, ops[0]) else { return false };
         let arg = cr.emitc::<emitc::CastOp>(&[ptr], EmitcType::void_ptr());
-        cr.replace_new(op, OpData::build("emitc.call_opaque").operands(&[arg]).with("callee", Attribute::str("free")), &[]);
+        cr.replace_by(op, emitc::CallOpaqueOp::new(alloc::vec![arg], Attribute::str("free"), None, None, alloc::vec![cr.ty(arg)], alloc::vec![]));
         true
     }
 
-    #[convert("memref.copy")]
-    fn copy(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(memref::CopyOp)]
+    fn copy<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: memref::CopyOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let (src, dst) = (cr.rw.body[op].operands()[0], cr.rw.body[op].operands()[1]);
         let (Some(s), Some(_)) = (Self::legal(cr, src), Self::legal(cr, dst)) else { return false };
@@ -159,19 +161,19 @@ impl MemrefToEmitc {
             let from = cr.emitc::<emitc::SubscriptOp>(&[sp, zero], EmitcType::lvalue(&elem));
             let value = cr.emitc::<emitc::LoadOp>(&[from], elem.clone());
             let to = cr.emitc::<emitc::SubscriptOp>(&[dp, zero], EmitcType::lvalue(&elem));
-            cr.replace_gen::<emitc::AssignOp>(op, &[to, value], &[]);
+            cr.replace_by(op, emitc::AssignOp::new(to, value, cr.ty(to), cr.ty(value)));
             return true;
         }
         let Some(src_ptr) = Self::first_element(cr, ops[0]) else { return false };
         let Some(dst_ptr) = Self::first_element(cr, ops[1]) else { return false };
         let size = Self::total_size(cr, &elem, s.dims().unwrap_or_default().iter().product());
-        cr.rw.create(OpData::build("emitc.call_opaque").operands(&[dst_ptr, src_ptr, size]).with("callee", Attribute::str("memcpy")), &[]);
+        cr.rw.emit_or_fold(emitc::CallOpaqueOp::new(alloc::vec![dst_ptr, src_ptr, size], Attribute::str("memcpy"), None, None, alloc::vec![cr.rw.body[dst_ptr].ty.clone(), cr.rw.body[src_ptr].ty.clone(), cr.rw.body[size].ty.clone()], alloc::vec![]));
         cr.erase(op);
         true
     }
 
-    #[convert("memref.global")]
-    fn global(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(memref::GlobalOp)]
+    fn global<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: memref::GlobalOp<'a>) -> bool {
         let Some(Attribute::Type(ty)) = cr.rw.body[op].get("type") else { return false };
         let Type::Shaped(s) = &ty else { return false };
         if s.shape.is_none() || s.dims().unwrap_or_default().contains(&Dim::DYNAMIC) || Self::alignment(cr, op).unwrap_or(1) > 1 {
@@ -203,8 +205,8 @@ impl MemrefToEmitc {
         true
     }
 
-    #[convert("memref.get_global")]
-    fn get_global(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(memref::GetGlobalOp)]
+    fn get_global<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: memref::GetGlobalOp<'a>) -> bool {
         let ty = cr.ty(cr.rw.body[op].results[0]);
         let Some(res) = cr.type_converter().and_then(|tc| tc.convert(&ty)) else { return false };
         let name = cr.rw.body[op].get("name").unwrap_or(Attribute::Unit);
@@ -212,29 +214,29 @@ impl MemrefToEmitc {
         if matches!(&ty, Type::Shaped(s) if s.kind == ShapedKind::MemRef && s.shape.as_ref().is_some_and(Vec::is_empty)) {
             let Some(elem) = Self::pointee(&res) else { return false };
             let lv = cr.build(data, EmitcType::lvalue(&elem));
-            cr.replace_gen::<emitc::AddressOfOp>(op, &[lv], &[res]);
+            cr.replace_by(op, emitc::AddressOfOp::new(lv, cr.ty(lv), res));
         } else {
             cr.replace_new(op, data, &[res]);
         }
         true
     }
 
-    #[convert("memref.load")]
-    fn load(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(memref::LoadOp)]
+    fn load<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: memref::LoadOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = cr.converted_result(op) else { return false };
         let memref = cr.rw.body[op].operands()[0];
         let Some(sub) = Self::element(cr, memref, ops[0], &ops[1..]) else { return false };
-        cr.replace_gen::<emitc::LoadOp>(op, &[sub], &[ty]);
+        cr.replace_by(op, emitc::LoadOp::new(sub, cr.ty(sub), ty));
         true
     }
 
-    #[convert("memref.store")]
-    fn store(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(memref::StoreOp)]
+    fn store<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: memref::StoreOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let memref = cr.rw.body[op].operands()[1];
         let Some(sub) = Self::element(cr, memref, ops[1], &ops[2..]) else { return false };
-        cr.replace_gen::<emitc::AssignOp>(op, &[sub, ops[0]], &[]);
+        cr.replace_by(op, emitc::AssignOp::new(sub, ops[0], cr.ty(sub), cr.ty(ops[0])));
         true
     }
 
@@ -242,13 +244,13 @@ impl MemrefToEmitc {
         let ops = body.ops_in(module);
         let mut have: Vec<alloc::string::String> = ops
             .iter()
-            .filter(|o| body[**o].name() == "emitc.include" && body[**o].get("is_standard_include").is_some())
+            .filter(|o| body[**o].is::<emitc::IncludeOp>() && body[**o].get("is_standard_include").is_some())
             .filter_map(|o| body[*o].get_str("include").map(alloc::string::String::from))
             .collect();
         let block = body.top_block(module);
         let first = body.first_op(block);
         for o in ops {
-            if body[o].name() != "emitc.call_opaque" {
+            if !body[o].is::<emitc::CallOpaqueOp>() {
                 continue;
             }
             let header = match body[o].get_str("callee").as_deref() {

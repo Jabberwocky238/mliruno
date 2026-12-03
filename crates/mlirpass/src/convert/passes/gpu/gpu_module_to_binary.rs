@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use mlirformat::{Attribute, Error, Extended};
 
 use crate::{Body, OpData, OpId, Quiet, Rewriter, Run, escape};
+use mlirformat::{gpu, spirv};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum CompilationFormat {
@@ -42,7 +43,7 @@ pub struct GpuModuleToBinary {
 impl Run for GpuModuleToBinary {
     fn run<'a>(&self, body: &mut Body<'a>, op: OpId, exec: &crate::Exec<'_>) -> Result<(), Error> {
         let top = body.top_block(op);
-        let modules: Vec<OpId> = body.ops(top).filter(|m| body[*m].name() == "gpu.module").collect();
+        let modules: Vec<OpId> = body.ops(top).filter(|m| body[*m].is::<gpu::GPUModuleOp>()).collect();
         for m in modules {
             let name = body[m].get("sym_name").ok_or_else(|| Error("gpu.module without a name".to_owned()))?;
             let targets = match body[m].get("targets") {
@@ -72,7 +73,7 @@ impl GpuModuleToBinary {
         let inner: Vec<OpId> = body.ops(body.top_block(m)).collect();
         #[cfg(feature = "target.spirv")]
         if matches!(t, Attribute::Extended { ext, .. } if ext.name == "spirv.target_env") {
-            let spirv = inner.iter().copied().find(|o| body[*o].name() == "spirv.module").ok_or_else(|| Error("gpu.module without a spirv.module".to_owned()))?;
+            let spirv = inner.iter().copied().find(|o| body[*o].is::<spirv::ModuleOp>()).ok_or_else(|| Error("gpu.module without a spirv.module".to_owned()))?;
             let words = crate::Emit::emit(&crate::SpirvBinary::default(), body, spirv, exec)?;
             let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
             return Ok(Self::make(t, None, self.format, &bytes));

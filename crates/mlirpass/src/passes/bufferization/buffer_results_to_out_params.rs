@@ -127,7 +127,7 @@ impl BufferResultsToOutParams {
     }
 
     fn update_returns(&self, b: &mut Body<'_>, f: OpId, out: &[ValueId]) -> Vec<Vec<ValueId>> {
-        let rets: Vec<OpId> = b.ops_in(f).into_iter().filter(|o| b[*o].name() == "func.return").collect();
+        let rets: Vec<OpId> = b.ops_in(f).into_iter().filter(|o| b[*o].is::<func::Return>()).collect();
         let mut first = None;
         for r in rets {
             let ops = b[r].operands();
@@ -137,7 +137,7 @@ impl BufferResultsToOutParams {
                 let s = Memref::shaped(&b[*orig].ty).expect("a memref").clone();
                 let st = Memref::static_shape(&s);
                 let hoist = (self.hoist_static && st) || (self.hoist_dynamic && !st);
-                let alloc = b.def_op(*orig).filter(|d| matches!(&*b[*d].name(), "memref.alloc" | "memref.alloca" | "memref.realloc"));
+                let alloc = b.def_op(*orig).filter(|d| (b[*d].is::<memref::AllocOp>() || b[*d].is::<memref::AllocaOp>() || b[*d].is::<memref::ReallocOp>()));
                 match alloc {
                     Some(d) if hoist => {
                         let ds = if !st { Self::dynamic_size(b, *orig, f) } else { Vec::new() };
@@ -148,7 +148,7 @@ impl BufferResultsToOutParams {
                         b.erase(d);
                     }
                     _ => {
-                        let c = b.gen_op::<memref::CopyOp>(&[*orig, *arg], &[]);
+                        let c = b.emit(memref::CopyOp::new(*orig, *arg, b[*orig].ty.clone(), b[*arg].ty.clone()));
                         b.insert_before(c, r);
                     }
                 }
@@ -164,7 +164,7 @@ impl BufferResultsToOutParams {
     fn update_calls(&self, b: &mut Body<'_>, module: OpId, sizes: &BTreeMap<OpId, Vec<Vec<ValueId>>>) -> Result<(), Error> {
         let mut calls = Vec::new();
         b.walk_post(module, &mut |o| {
-            if b[o].name() == "func.call" {
+            if b[o].is::<func::Call>() {
                 calls.push(o);
             }
         });
@@ -173,7 +173,7 @@ impl BufferResultsToOutParams {
                 Some(Attribute::SymbolRef(p)) if p.len() == 1 => alloc::string::String::from(p[0].trim_matches('"')),
                 _ => continue,
             };
-            let Some(callee) = b.lookup(module, &name).filter(|c| b[*c].name() == "func.func") else {
+            let Some(callee) = b.lookup(module, &name).filter(|c| b[*c].is::<func::FuncOp>()) else {
                 return Err(Error(format!("cannot find callee '@{name}' in symbol table")));
             };
             if self.skip(b, callee) {
@@ -204,7 +204,7 @@ impl BufferResultsToOutParams {
                 b.insert_before(a, call);
                 let mut p = b[a].results[0];
                 if !s.identity_layout() {
-                    let c = b.gen_op::<memref::CastOp>(&[p], &[b[m].ty.clone()]);
+                    let c = b.emit(memref::CastOp::new(p, b[p].ty.clone(), b[m].ty.clone()));
                     b.insert_before(c, call);
                     p = b[c].results[0];
                 }
@@ -215,7 +215,7 @@ impl BufferResultsToOutParams {
             ops.extend(params);
             let callee_attr = b[call].get("callee").expect("callee");
             let types: Vec<Type> = keep.iter().map(|v| b[*v].ty.clone()).collect();
-            let n = b.create(OpData::build("func.call").operands(&ops).with("callee", callee_attr), &types);
+            let n = b.gen_attrs::<func::Call>(&ops, &types, alloc::vec![mlirformat::NamedAttr::of("callee", callee_attr)]);
             b.insert_before(n, call);
             for (o, r) in keep.iter().zip(b[n].results.clone()) {
                 b.replace_all_uses(*o, r);
@@ -231,7 +231,7 @@ impl Run for BufferResultsToOutParams {
         let mut sizes = BTreeMap::new();
         let top = body[body[op].regions()[0]].blocks[0];
         for f in body.block_ops(top) {
-            if body[f].name() != "func.func" || self.skip(body, f) {
+            if !body[f].is::<func::FuncOp>() || self.skip(body, f) {
                 continue;
             }
             let out = self.update_func(body, f)?;

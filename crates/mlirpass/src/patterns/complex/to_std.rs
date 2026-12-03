@@ -1,6 +1,7 @@
 use crate::{ops, patterns};
 use mlirformat::arith::CmpFPredicate as P;
 use mlirformat::{Attribute, FloatKind, Type};
+use mlirformat::complex;
 
 use crate::FromOp;
 use crate::{ConversionRewriter, Fmf, OpData, OpId, ValueId};
@@ -422,19 +423,19 @@ impl ComplexToStd {
         Cx::new(cr, ty)
     }
 
-    #[convert("complex.abs")]
+    #[convert(complex::AbsOp)]
     fn abs(b: &mut Cx<'_, '_, '_, '_>, x: ValueId, fmf: Fmf) -> ValueId {
         let (re, im) = (b.re(x), b.im(x));
         b.abs(re, im, fmf, AbsFn::Abs)
     }
 
-    #[convert("complex.angle")]
+    #[convert(complex::AngleOp)]
     fn angle(b: &mut Cx<'_, '_, '_, '_>, x: ValueId, fmf: Fmf) -> ValueId {
         let (re, im) = (b.re(x), b.im(x));
         b.f("math.atan2", &[im, re], fmf)
     }
 
-    #[convert("complex.atan2")]
+    #[convert(complex::Atan2Op)]
     fn atan2(b: &mut Cx<'_, '_, '_, '_>, lhs: ValueId, rhs: ValueId, fmf: Fmf) -> ValueId {
         let r2 = b.c("complex.mul", &[rhs, rhs], fmf);
         let l2 = b.c("complex.mul", &[lhs, lhs], fmf);
@@ -490,12 +491,12 @@ impl ComplexToStd {
         b.create(re, ni)
     }
 
-    #[convert("complex.cos")]
+    #[convert(complex::CosOp)]
     fn cos(b: &mut Cx<'_, '_, '_, '_>, x: ValueId, fmf: Fmf) -> ValueId {
         b.trig(x, fmf, true)
     }
 
-    #[convert("complex.sin")]
+    #[convert(complex::SinOp)]
     fn sin(b: &mut Cx<'_, '_, '_, '_>, x: ValueId, fmf: Fmf) -> ValueId {
         b.trig(x, fmf, false)
     }
@@ -554,7 +555,7 @@ impl ComplexToStd {
         b.create(r, i)
     }
 
-    #[convert("complex.log")]
+    #[convert(complex::LogOp)]
     fn log(b: &mut Cx<'_, '_, '_, '_>, x: ValueId, fmf: Fmf) -> ValueId {
         let et = b.et.clone();
         let abs = b.mk(OpData::build("complex.abs").operands(&[x]).with("fastmath", fmf.attr()), et);
@@ -666,17 +667,17 @@ impl ComplexToStd {
         b.create(r, i)
     }
 
-    #[convert("complex.tan")]
+    #[convert(complex::TanOp)]
     fn tan(b: &mut Cx<'_, '_, '_, '_>, x: ValueId, fmf: Fmf) -> ValueId {
         b.tan_tanh(x, fmf, true)
     }
 
-    #[convert("complex.tanh")]
+    #[convert(complex::TanhOp)]
     fn tanh(b: &mut Cx<'_, '_, '_, '_>, x: ValueId, fmf: Fmf) -> ValueId {
         b.tan_tanh(x, fmf, false)
     }
 
-    #[convert("complex.powi")]
+    #[convert(complex::PowiOp)]
     fn powi(b: &mut Cx<'_, '_, '_, '_>, x: ValueId, e: ValueId, fmf: Fmf) -> ValueId {
         let et = b.et.clone();
         let fe = b.mk(OpData::build("arith.sitofp").operands(&[e]), et);
@@ -685,7 +686,7 @@ impl ComplexToStd {
         b.c("complex.pow", &[x, ce], fmf)
     }
 
-    #[convert("complex.pow")]
+    #[convert(complex::PowOp)]
     fn pow(b: &mut Cx<'_, '_, '_, '_>, x: ValueId, y: ValueId, fmf: Fmf) -> ValueId {
         let (c, d) = (b.re(y), b.im(y));
         b.pow(x, c, d, fmf)
@@ -726,14 +727,14 @@ impl ComplexToStd {
         b.create(r, i)
     }
 
-    #[convert("complex.div", when = improved)]
+    #[convert(complex::DivOp, when = improved)]
     fn div_improved(b: &mut Cx<'_, '_, '_, '_>, l: ValueId, r: ValueId, fmf: Fmf) -> ValueId {
         let (lr, li, rr, ri) = (b.re(l), b.im(l), b.re(r), b.im(r));
         let (re, im) = b.div_range_reduction(lr, li, rr, ri, fmf);
         b.create(re, im)
     }
 
-    #[convert("complex.div", when = !improved)]
+    #[convert(complex::DivOp, when = !improved)]
     fn div_basic(b: &mut Cx<'_, '_, '_, '_>, l: ValueId, r: ValueId, fmf: Fmf) -> ValueId {
         let (lr, li, rr, ri) = (b.re(l), b.im(l), b.re(r), b.im(r));
         let (re, im) = b.div_algebraic(lr, li, rr, ri, fmf);

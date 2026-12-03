@@ -11,7 +11,9 @@ use crate::dialects::agx::{AGX, AgxKernel, Usc, UscKind};
 use crate::dialects::isa::{IsaInt, ShaderStage};
 use mlirformat::{Attribute, Error, NamedAttr, Op, Operation};
 
-use mlirbytecode::{Ir, OpId, Pool, Write};
+use mlirbytecode::{Pool, Write};
+use mlirformat::numbering::OpId;
+use mlirformat::{Index, Ir};
 use crate::binary::image::{ImageTarget, Pack};
 
 /// The USC encoder: an instruction's fields and operands placed by its table
@@ -112,9 +114,9 @@ pub struct AgxCode {
 
 impl AgxCode {
     /// An `agx.kernel`'s code
-    pub fn of(kernel: &Operation<'_>) -> Result<AgxCode, Error> {
+    pub fn of<'a>(m: &Ir<'a>, kernel: &Operation<'a>) -> Result<AgxCode, Error> {
         let head = AgxKernel::try_from(kernel)?;
-        let ir = Ir::new(kernel)?;
+        let ir = Index::new(m, kernel)?;
         let mut bytes = Vec::new();
         for op in ir.block_ops(ir.top_block(ir.root)) {
             bytes.extend(AgxIsa::encode(ir[op].name, &ir[op].all_attrs())?);
@@ -137,19 +139,23 @@ impl AgxWriter {
     pub const NAME: &'static str = "agx";
 
     /// Every `agx.kernel` in `op` (`op` itself if it is one)
-    pub fn kernels(op: &Operation<'_>) -> Result<Vec<AgxCode>, Error> {
+    pub fn kernels<'a>(m: &Ir<'a>, op: &Operation<'a>) -> Result<Vec<AgxCode>, Error> {
         let mut out = Vec::new();
-        Self::collect(op, &mut out)?;
+        Self::collect(m, op, &mut out)?;
         Ok(out)
     }
 
-    fn collect(op: &Operation<'_>, out: &mut Vec<AgxCode>) -> Result<(), Error> {
-        if op.name == AgxKernel::NAME {
-            out.push(AgxCode::of(op)?);
+    fn collect<'a>(m: &Ir<'a>, op: &Operation<'a>, out: &mut Vec<AgxCode>) -> Result<(), Error> {
+        if op.name == <AgxKernel<'static> as Op<'static>>::spec().name {
+            out.push(AgxCode::of(m, op)?);
             return Ok(());
         }
-        for o in op.regions.iter().flat_map(|r| &r.blocks).flat_map(|b| &b.ops) {
-            Self::collect(o, out)?;
+        for &r in &op.regions {
+            for &b in m.blocks(r) {
+                for o in &m.node(b).ops {
+                    Self::collect(m, o, out)?;
+                }
+            }
         }
         Ok(())
     }
@@ -160,8 +166,8 @@ impl Write for AgxWriter {
         AgxWriter::NAME
     }
 
-    fn write(&self, op: &Operation<'_>, _pool: &dyn Pool) -> Result<Vec<u8>, Error> {
-        Ok(AgxWriter::kernels(op)?.into_iter().flat_map(|k| k.bytes).collect())
+    fn write(&self, m: &Ir<'_>, op: &Operation<'_>, _pool: &dyn Pool) -> Result<Vec<u8>, Error> {
+        Ok(AgxWriter::kernels(m, op)?.into_iter().flat_map(|k| k.bytes).collect())
     }
 }
 
@@ -173,7 +179,7 @@ impl ImageTarget for AgxImage {
     const BASE: u64 = 1 << 32;
     const PAGE: u64 = 0x4000;
 
-    fn stream(&self, ir: &Ir<'_, '_>, stream: OpId) -> Result<Vec<u8>, Error> {
+    fn stream(&self, _m: &Ir<'_>, ir: &Index<'_, '_>, stream: OpId) -> Result<Vec<u8>, Error> {
         let mut bytes = Vec::new();
         for op in ir.block_ops(ir.top_block(stream)) {
             bytes.extend(AgxRecord::bytes(ir[op].name, &ir[op].all_attrs())?);
@@ -181,9 +187,9 @@ impl ImageTarget for AgxImage {
         Ok(bytes)
     }
 
-    fn item(&self, ir: &Ir<'_, '_>, op: OpId) -> Result<Vec<u8>, Error> {
+    fn item(&self, m: &Ir<'_>, ir: &Index<'_, '_>, op: OpId) -> Result<Vec<u8>, Error> {
         match ir[op].name {
-            n if n == AgxKernel::NAME => Ok(AgxCode::of(ir[op].op)?.bytes),
+            n if n == <AgxKernel<'static> as Op<'static>>::spec().name => Ok(AgxCode::of(m, ir[op].op)?.bytes),
             n => AgxRecord::bytes(n, &ir[op].all_attrs()),
         }
     }

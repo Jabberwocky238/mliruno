@@ -5,6 +5,7 @@ use mlirformat::{Attribute, Const, Scalar, Type};
 
 use super::VulkanLayout;
 use crate::{Body, OpId};
+use mlirformat::spirv;
 
 impl VulkanLayout {
     pub(crate) fn is_legal(t: &Type<'_>) -> bool {
@@ -51,7 +52,7 @@ pub(crate) fn insertion_chain(body: &Body<'_>, mut op: OpId) -> Option<Vec<OpId>
         if index == 0 {
             return Some(chain);
         }
-        op = body.def_op(body[op].operands()[1]).filter(|d| body[*d].name() == "spirv.CompositeInsert")?;
+        op = body.def_op(body[op].operands()[1]).filter(|d| body[*d].is::<spirv::CompositeInsertOp>())?;
         index -= 1;
         if insert_index(body, op)? != index {
             return None;

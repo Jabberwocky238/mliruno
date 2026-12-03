@@ -3,12 +3,13 @@ use alloc::vec::Vec;
 use mlirformat::Error;
 
 use crate::{pass, transform_cfg_to_scf, Body, ControlFlowToScf, OpId};
+use mlirformat::func;
 
 #[pass("lift-cf-to-scf")]
 pub fn lift_cf_to_scf<'a>(body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
     let mut funcs = Vec::new();
     body.walk_post(op, &mut |o| {
-        if body[o].name() == "func.func" && body[o].regions().first().is_some_and(|r| !body[*r].blocks.is_empty()) {
+        if body[o].is::<func::FuncOp>() && body[o].regions().first().is_some_and(|r| !body[*r].blocks.is_empty()) {
             funcs.push(o);
         }
     });

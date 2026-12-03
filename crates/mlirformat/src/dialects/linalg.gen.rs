@@ -156,9 +156,7 @@ pub struct IndexOp<'a> {
 /// //                             \
 /// //            expect tensor<2x8xf32> because CeilDiv(9, 8) = 2
 /// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("linalg.pack", results(result))]
+#[mlir::op("linalg.pack", format = "$source (`padding_value` `(` $padding_value^ `:` type($padding_value) `)`)? (`outer_dims_perm` `=` $outer_dims_perm^)? `inner_dims_pos` `=` $inner_dims_pos `inner_tiles` `=` custom<DynamicIndexList>($inner_tiles, $static_inner_tiles) `into` $dest attr-dict `:` type($source) `->` type($dest)", results(result))]
 pub struct PackOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -168,7 +166,7 @@ pub struct PackOp<'a> {
     pub padding_value: Vec<ValueId>,
     #[slot(inner_tiles_ty)]
     pub inner_tiles: Vec<ValueId>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub outer_dims_perm: Option<Attribute<'a>>,
     #[attr(dense = "i64")]
     pub inner_dims_pos: Attribute<'a>,
@@ -178,7 +176,7 @@ pub struct PackOp<'a> {
     pub padding_value_ty: Vec<Type<'a>>,
     #[dtype(is = index)]
     pub inner_tiles_ty: Type<'a>,
-    pub result: Type<'a>,
+    pub result: Vec<Type<'a>>,
 }
 
 /// `linalg.softmax`: Softmax operator
@@ -271,9 +269,7 @@ pub struct SoftmaxOp<'a> {
 /// //                       \  /   \ /
 /// //          Outer Dims: 9x3x8   Inner Dims: 4x2
 /// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("linalg.unpack", results(result))]
+#[mlir::op("linalg.unpack", format = "$source (`outer_dims_perm` `=` $outer_dims_perm^)? `inner_dims_pos` `=` $inner_dims_pos `inner_tiles` `=` custom<DynamicIndexList>($inner_tiles, $static_inner_tiles) `into` $dest attr-dict `:` type($source) `->` type($dest)", results(result))]
 pub struct UnPackOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -281,7 +277,7 @@ pub struct UnPackOp<'a> {
     pub dest: ValueId,
     #[slot(inner_tiles_ty)]
     pub inner_tiles: Vec<ValueId>,
-    #[attr(dense = "i64")]
+    #[attr(dense = "i64", default = "{}", optional)]
     pub outer_dims_perm: Option<Attribute<'a>>,
     #[attr(dense = "i64")]
     pub inner_dims_pos: Attribute<'a>,
@@ -290,7 +286,7 @@ pub struct UnPackOp<'a> {
     pub source_ty: Type<'a>,
     #[dtype(is = index)]
     pub inner_tiles_ty: Type<'a>,
-    pub result: Type<'a>,
+    pub result: Vec<Type<'a>>,
 }
 
 /// `linalg.winograd_filter_transform`: Winograd filter transform operator
@@ -382,6 +378,99 @@ pub struct WinogradOutputTransformOp<'a> {
     pub output_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+pub use super::linalg_ops::Abs;
+pub use super::linalg_ops::Add;
+pub use super::linalg_ops::BatchMatmul;
+pub use super::linalg_ops::BatchMatvec;
+pub use super::linalg_ops::BatchMmt4d;
+pub use super::linalg_ops::BatchReduceMatmul;
+pub use super::linalg_ops::BatchVecmat;
+pub use super::linalg_ops::Broadcast;
+pub use super::linalg_ops::Ceil;
+pub use super::linalg_ops::Contract;
+pub use super::linalg_ops::Conv1d;
+pub use super::linalg_ops::Conv1dNcwFcw;
+pub use super::linalg_ops::Conv1dNwcWcf;
+pub use super::linalg_ops::Conv2d;
+pub use super::linalg_ops::Conv2dNchwFchw;
+pub use super::linalg_ops::Conv2dNchwFchwQ;
+pub use super::linalg_ops::Conv2dNgchwFgchw;
+pub use super::linalg_ops::Conv2dNgchwGfchw;
+pub use super::linalg_ops::Conv2dNgchwGfchwQ;
+pub use super::linalg_ops::Conv2dNhwcFhwc;
+pub use super::linalg_ops::Conv2dNhwcFhwcQ;
+pub use super::linalg_ops::Conv2dNhwcHwcf;
+pub use super::linalg_ops::Conv2dNhwcHwcfQ;
+pub use super::linalg_ops::Conv2dNhwgcGfhwc;
+pub use super::linalg_ops::Conv2dNhwgcGfhwcQ;
+pub use super::linalg_ops::Conv3d;
+pub use super::linalg_ops::Conv3dNcdhwFcdhw;
+pub use super::linalg_ops::Conv3dNdhwcDhwcf;
+pub use super::linalg_ops::Conv3dNdhwcDhwcfQ;
+pub use super::linalg_ops::Copy;
+pub use super::linalg_ops::DepthwiseConv1dNcwCw;
+pub use super::linalg_ops::DepthwiseConv1dNwcWc;
+pub use super::linalg_ops::DepthwiseConv1dNwcWcm;
+pub use super::linalg_ops::DepthwiseConv2dNchwChw;
+pub use super::linalg_ops::DepthwiseConv2dNhwcHwc;
+pub use super::linalg_ops::DepthwiseConv2dNhwcHwcQ;
+pub use super::linalg_ops::DepthwiseConv2dNhwcHwcm;
+pub use super::linalg_ops::DepthwiseConv2dNhwcHwcmQ;
+pub use super::linalg_ops::DepthwiseConv3dNcdhwCdhw;
+pub use super::linalg_ops::DepthwiseConv3dNdhwcDhwc;
+pub use super::linalg_ops::DepthwiseConv3dNdhwcDhwcm;
+pub use super::linalg_ops::Div;
+pub use super::linalg_ops::DivUnsigned;
+pub use super::linalg_ops::Dot;
+pub use super::linalg_ops::Elementwise;
+pub use super::linalg_ops::Erf;
+pub use super::linalg_ops::Exp;
+pub use super::linalg_ops::Fill;
+pub use super::linalg_ops::FillRng2d;
+pub use super::linalg_ops::Floor;
+pub use super::linalg_ops::Generic;
+pub use super::linalg_ops::Log;
+pub use super::linalg_ops::Map;
+pub use super::linalg_ops::Matmul;
+pub use super::linalg_ops::Matvec;
+pub use super::linalg_ops::Max;
+pub use super::linalg_ops::Min;
+pub use super::linalg_ops::Mmt4d;
+pub use super::linalg_ops::Mul;
+pub use super::linalg_ops::Negf;
+pub use super::linalg_ops::PoolingNchwMax;
+pub use super::linalg_ops::PoolingNchwSum;
+pub use super::linalg_ops::PoolingNcwMax;
+pub use super::linalg_ops::PoolingNcwSum;
+pub use super::linalg_ops::PoolingNdhwcMax;
+pub use super::linalg_ops::PoolingNdhwcMin;
+pub use super::linalg_ops::PoolingNdhwcSum;
+pub use super::linalg_ops::PoolingNhwcMax;
+pub use super::linalg_ops::PoolingNhwcMaxUnsigned;
+pub use super::linalg_ops::PoolingNhwcMin;
+pub use super::linalg_ops::PoolingNhwcMinUnsigned;
+pub use super::linalg_ops::PoolingNhwcSum;
+pub use super::linalg_ops::PoolingNwcMax;
+pub use super::linalg_ops::PoolingNwcMaxUnsigned;
+pub use super::linalg_ops::PoolingNwcMin;
+pub use super::linalg_ops::PoolingNwcMinUnsigned;
+pub use super::linalg_ops::PoolingNwcSum;
+pub use super::linalg_ops::Powf;
+pub use super::linalg_ops::QuantizedBatchMatmul;
+pub use super::linalg_ops::QuantizedMatmul;
+pub use super::linalg_ops::Reciprocal;
+pub use super::linalg_ops::Reduce;
+pub use super::linalg_ops::Round;
+pub use super::linalg_ops::Rsqrt;
+pub use super::linalg_ops::Select;
+pub use super::linalg_ops::Sqrt;
+pub use super::linalg_ops::Square;
+pub use super::linalg_ops::Sub;
+pub use super::linalg_ops::Tanh;
+pub use super::linalg_ops::Transpose;
+pub use super::linalg_ops::Vecmat;
+pub use super::linalg_ops::Yield;
 
 /// The `linalg` dialect.
 #[mlir::dialect(

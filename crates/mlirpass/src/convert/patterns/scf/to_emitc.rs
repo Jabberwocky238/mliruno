@@ -1,5 +1,6 @@
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::scf_hand;
 
 use crate::patterns;
 use mlirformat::{emitc, Attribute, Type};
@@ -39,7 +40,7 @@ impl ScfToEmitc {
 
     fn assign(cr: &mut Cr<'_, '_, '_>, values: &[ValueId], vars: &Vars<'_>) {
         for (v, (var, _)) in values.iter().zip(vars) {
-            cr.rw.gen_op::<emitc::AssignOp>(&[*var, *v], &[]);
+            cr.rw.emit(emitc::AssignOp::new(*var, *v, cr.rw.body[*var].ty.clone(), cr.rw.body[*v].ty.clone()));
         }
     }
 
@@ -57,7 +58,7 @@ impl ScfToEmitc {
         let operands = cr.rw.body[yield_op].operands();
         let Some(values) = Self::remapped(cr, &operands) else { return false };
         Self::assign(cr, &values, vars);
-        cr.rw.gen_op::<emitc::YieldOp>(&[], &[]);
+        cr.rw.emit(emitc::YieldOp::new(alloc::vec![], alloc::vec![]));
         cr.erase(yield_op);
         cr.rw.ip = saved;
         true
@@ -74,8 +75,8 @@ impl ScfToEmitc {
         Self::lower_yield(cr, vars, t)
     }
 
-    #[convert("scf.for")]
-    fn for_op(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(scf_hand::For)]
+    fn for_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: scf_hand::For<'a>) -> bool {
         if cr.rw.body[op].get("unsignedCmp").is_some() {
             return false;
         }
@@ -109,8 +110,8 @@ impl ScfToEmitc {
         true
     }
 
-    #[convert("scf.if")]
-    fn if_op(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(scf_hand::If)]
+    fn if_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: scf_hand::If<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(vars) = Self::result_vars(cr, op) else { return false };
         let new = cr.rw.create_with(OpData::build("emitc.if").operands(&ops[..1]), &[], |b, f| {
@@ -130,8 +131,8 @@ impl ScfToEmitc {
         true
     }
 
-    #[convert("scf.index_switch")]
-    fn switch(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    #[convert(scf_hand::IndexSwitch)]
+    fn switch<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: scf_hand::IndexSwitch<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(vars) = Self::result_vars(cr, op) else { return false };
         let cases = cr.rw.body[op].get("cases").unwrap_or(Attribute::Unit);
@@ -153,8 +154,8 @@ impl ScfToEmitc {
         true
     }
 
-    #[convert("scf.while")]
-    fn while_op(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(scf_hand::While)]
+    fn while_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: scf_hand::While<'a>) -> bool {
         let Some(results) = Self::result_vars(cr, op) else { return false };
         let saved = cr.rw.ip;
         cr.rw.set_before(op);
@@ -162,7 +163,7 @@ impl ScfToEmitc {
         for init in cr.rw.body[op].operands() {
             let Some(ty) = cr.type_converter().and_then(|tc| tc.convert(&cr.ty(init))) else { return false };
             let var = Self::variable(cr, &ty);
-            cr.rw.gen_op::<emitc::AssignOp>(&[var, init], &[]);
+            cr.rw.emit(emitc::AssignOp::new(var, init, cr.rw.body[var].ty.clone(), cr.rw.body[init].ty.clone()));
             loop_vars.push((var, ty));
         }
         cr.rw.ip = saved;
@@ -199,7 +200,7 @@ impl ScfToEmitc {
         let Some(args) = Self::remapped(cr, &operands[1..]) else { return false };
         Self::assign(cr, &args, results);
         let Some(condition) = cr.remapped(operands[0]) else { return false };
-        cr.rw.gen_op::<emitc::AssignOp>(&[cond_var, condition], &[]);
+        cr.rw.emit(emitc::AssignOp::new(cond_var, condition, cr.rw.body[cond_var].ty.clone(), cr.rw.body[condition].ty.clone()));
         let after_block = cr.rw.body[after].blocks[0];
         if cr.rw.body.len_ops(after_block) > 1 {
             let if_op = cr.rw.create_with(OpData::build("emitc.if").operands(&[condition]), &[], |b, f| {
@@ -228,10 +229,10 @@ impl ScfToEmitc {
         cr.rw.set_start(expr_block);
         let arg = cr.rw.body[expr_block].args[0];
         let v = cr.emitc::<emitc::LoadOp>(&[arg], i1);
-        cr.rw.gen_op::<emitc::YieldOp>(&[v], &[]);
+        cr.rw.emit(emitc::YieldOp::new(alloc::vec![v], alloc::vec![cr.rw.body[v].ty.clone()]));
         cr.rw.set_end(cond_block);
         let e = cr.rw.body[expr].results[0];
-        cr.rw.gen_op::<emitc::YieldOp>(&[e], &[]);
+        cr.rw.emit(emitc::YieldOp::new(alloc::vec![e], alloc::vec![cr.rw.body[e].ty.clone()]));
         true
     }
 }

@@ -23,7 +23,7 @@ struct SpirvFn<'s, 'a> {
 impl<'a> SpirvFn<'_, 'a> {
     fn call(&self, cr: &mut Cr<'_, 'a, '_>, op: OpId, args: &[ValueId]) -> Option<OpId> {
         let module = cr.module_of(op)?;
-        let f = match cr.rw.body.lookup(module, self.name).filter(|f| cr.rw.body[*f].name == "llvm.func") {
+        let f = match cr.rw.body.lookup(module, self.name).filter(|f| cr.rw.body[*f].name() == "llvm.func") {
             Some(f) => f,
             None => {
                 let fty: Type<'a> = LlvmType::Func { ret: self.ret.clone().into(), params: self.params.clone(), vararg: false }.into();
@@ -37,7 +37,7 @@ impl<'a> SpirvFn<'_, 'a> {
                 if self.convergent {
                     data.set("convergent", Attribute::Unit);
                 }
-                data.loc = cr.rw.body[module].loc.clone();
+                data.loc = cr.rw.body[module].loc().clone();
                 let f = cr.rw.create_with(data, &[], |b, f| {
                     b.add_region(f);
                 });
@@ -46,7 +46,7 @@ impl<'a> SpirvFn<'_, 'a> {
             }
         };
         let ret = match cr.rw.body[f].get("function_type") {
-            Some(Attribute::Type(t)) => match LlvmType::try_from(t) {
+            Some(Attribute::Type(t)) => match LlvmType::try_from(&t) {
                 Ok(LlvmType::Func { ret, .. }) if !matches!(LlvmType::try_from(&*ret), Ok(LlvmType::Void)) => vec![*ret],
                 _ => Vec::new(),
             },
@@ -102,7 +102,7 @@ impl GpuToLlvmSpv {
     }
 
     fn launch(cr: &mut Cr<'_, '_, '_>, op: OpId, o: LlvmOptions, name: &str) -> bool {
-        let Some(dim) = cr.rw.body[op].get("dimension").and_then(|a| Dimension::try_from(a).ok()) else { return false };
+        let Some(dim) = cr.rw.body[op].get("dimension").and_then(|a| Dimension::try_from(&a).ok()) else { return false };
         let i32t = Type::int(32);
         let f = SpirvFn { name, params: vec![i32t.clone()], ret: o.index(), mem_none: true, convergent: false };
         cr.rw.set_before(op);
@@ -154,7 +154,7 @@ impl GpuToLlvmSpv {
     fn subgroup_size(cr: &Cr<'_, '_, '_>, op: OpId) -> Option<i128> {
         let b = &*cr.rw.body;
         let mut at = b.parent_op(op);
-        while let Some(o) = at.filter(|o| b[*o].name != "llvm.func") {
+        while let Some(o) = at.filter(|o| b[*o].name() != "llvm.func") {
             at = b.parent_op(o);
         }
         match b[at?].get("intel_reqd_sub_group_size")? {
@@ -165,11 +165,11 @@ impl GpuToLlvmSpv {
 
     #[convert("gpu.shuffle")]
     fn shuffle<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions) -> bool {
-        let width = cr.rw.body[op].operands[2];
+        let width = cr.rw.body[op].operands()[2];
         if Self::subgroup_size(cr, op).is_some_and(|n| cr.rw.body.int_constant(width) != Some(n)) {
             return false;
         }
-        let Some(mode) = cr.rw.body[op].get("mode").and_then(|a| ShuffleMode::try_from(a).ok()) else { return false };
+        let Some(mode) = cr.rw.body[op].get("mode").and_then(|a| ShuffleMode::try_from(&a).ok()) else { return false };
         let (value, offset) = (operands[0][0], operands[1][0]);
         let result_ty = cr.rw.body[cr.rw.body[op].results[0]].ty.clone();
         let cast = |cr: &mut Cr<'_, 'a, '_>, v: ValueId, to: Type<'a>, name: &str| cr.build(OpData::build(name).operands(&[v]), to);

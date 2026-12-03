@@ -321,7 +321,7 @@ impl Body<'_> {
             if !self.effect_on(u.op, EffectKind::Free, v) {
                 continue;
             }
-            if self[u.op].name() == "memref.realloc" || found.is_some_and(|f| f != u.op) {
+            if self[u.op].is::<memref::ReallocOp>() || found.is_some_and(|f| f != u.op) {
                 return None;
             }
             found = Some(u.op);
@@ -341,15 +341,15 @@ impl BufferizationCanon {
     }
 
     pub fn fold<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
-        if b[op].name() == "bufferization.clone" {
+        if b[op].is::<bufferization::CloneOp>() {
             return if b.fold_memref_cast(op, None) { Fold::InPlace } else { Fold::Failed };
         }
         match &*b[op].name() {
             "bufferization.to_tensor" => match b[b[op].operands()[0]].def {
-                Def::Result(m, _) if b[m].name() == "bufferization.to_buffer" && b[m].parent.is_some() && b[m].parent == b[op].parent && { let ops = &b.block_ops(b[m].parent.expect("placed")); ops.iter().position(|o| *o == m).map(|i| i + 1) == ops.iter().position(|o| *o == op) } => Folded::Value(b[m].operands()[0]).into(),
+                Def::Result(m, _) if b[m].is::<bufferization::ToBufferOp>() && b[m].parent.is_some() && b[m].parent == b[op].parent && { let ops = &b.block_ops(b[m].parent.expect("placed")); ops.iter().position(|o| *o == m).map(|i| i + 1) == ops.iter().position(|o| *o == op) } => Folded::Value(b[m].operands()[0]).into(),
                 _ => Fold::Failed,
             },
-            "bufferization.to_buffer" => match b.def_named(b[op].operands()[0], "bufferization.to_tensor") {
+            "bufferization.to_buffer" => match b.def_of::<bufferization::ToTensorOp>(b[op].operands()[0]) {
                 Some(t) if b[b[t].operands()[0]].ty == b[b[op].results[0]].ty => Folded::Value(b[t].operands()[0]).into(),
                 _ => Fold::Failed,
             },

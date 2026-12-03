@@ -3,6 +3,7 @@ use alloc::format;
 use alloc::vec::Vec;
 use mlirformat::{Attribute, Error};
 use crate::{Body, OpId};
+use mlirformat::gpu;
 
 #[crate::pass("spirv-attach-target")]
 pub struct SpirvAttachTarget {
@@ -51,7 +52,7 @@ impl crate::Run for SpirvAttachTarget {
         let matcher = Regex(self.module.as_bytes());
         let mut modules = Vec::new();
         body.walk(op, &mut |o| {
-            if body[o].name() == "gpu.module" {
+            if body[o].is::<gpu::GPUModuleOp>() {
                 modules.push(o);
             }
         });

@@ -86,7 +86,7 @@ mod bufferizable {
         }
 
         pub(crate) fn mem_cpy(&mut self, from: ValueId, to: ValueId) {
-            self.gen_op::<memref::CopyOp>(&[from, to], &[]);
+            self.emit(memref::CopyOp::new(from, to, self[from].ty.clone(), self[to].ty.clone()));
         }
     }
 
@@ -227,7 +227,7 @@ mod bufferizable {
         fn bufferize(&self, rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, op: OpId) -> Result<(), Error> {
             let t = rw.body[op].operands()[0];
             let buffer = buffer_of(rw, o, t)?;
-            rw.gen_op::<memref::DeallocOp>(&[buffer], &[]);
+            rw.emit(memref::DeallocOp::new(buffer, rw.body[buffer].ty.clone()));
             rw.erase_op(op);
             Ok(())
         }

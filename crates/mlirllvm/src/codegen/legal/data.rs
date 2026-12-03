@@ -80,14 +80,14 @@ impl ModuleData {
     /// The data of the module `root`, laid out as `layout` says.
     pub fn of(body: &Body<'_>, root: OpId, layout: &Layout) -> Result<ModuleData, Error> {
         let mut out = ModuleData::default();
-        let top = body[root].regions.first().map(|&r| body[r].blocks.iter().copied().collect::<Vec<_>>()).unwrap_or_default();
+        let top = body[root].regions().first().map(|&r| body[r].blocks.iter().copied().collect::<Vec<_>>()).unwrap_or_default();
         let mut ctors: Vec<(i64, String)> = Vec::new();
         let mut dtors: Vec<(i64, String)> = Vec::new();
         for b in top {
             for op in body.block_ops(b) {
-                match &*body[op].name {
+                match &*body[op].name() {
                     "llvm.mlir.global" => {
-                        let name = body[op].get_str("sym_name").unwrap_or("").to_string();
+                        let name = body[op].get_str("sym_name").unwrap_or_default();
                         if body[op].has_flag("thread_local_") {
                             out.thread_locals.push(name.clone());
                         }
@@ -95,9 +95,9 @@ impl ModuleData {
                             out.data.push(d);
                         }
                     }
-                    "llvm.func" if body[op].regions.first().is_some_and(|&r| !body[r].blocks.is_empty()) => {
-                        let name = body[op].get_str("sym_name").unwrap_or("").to_string();
-                        out.functions.insert(name, linkage(body[op].get("linkage")));
+                    "llvm.func" if body[op].regions().first().is_some_and(|&r| !body[r].blocks.is_empty()) => {
+                        let name = body[op].get_str("sym_name").unwrap_or_default();
+                        out.functions.insert(name, linkage(body[op].get("linkage").as_ref()));
                     }
                     n @ ("llvm.mlir.global_ctors" | "llvm.mlir.global_dtors") => {
                         let fs: Vec<String> = match body[op].get(if n == "llvm.mlir.global_ctors" { "ctors" } else { "dtors" }) {
@@ -107,7 +107,7 @@ impl ModuleData {
                             }).collect(),
                             _ => Vec::new(),
                         };
-                        let ps: Vec<i64> = body[op].get("priorities").map(|a| numbers(a).iter().filter_map(|s| parse_int(s)).map(|v| v as i64).collect()).unwrap_or_default();
+                        let ps: Vec<i64> = body[op].get("priorities").as_ref().map(|a| numbers(a).iter().filter_map(|s| parse_int(s)).map(|v| v as i64).collect()).unwrap_or_default();
                         let list = if n == "llvm.mlir.global_ctors" { &mut ctors } else { &mut dtors };
                         for (i, f) in fs.into_iter().enumerate() {
                             list.push((ps.get(i).copied().unwrap_or(65535), f));
@@ -136,33 +136,33 @@ fn linkage(a: Option<&Attribute<'_>>) -> Linkage {
 
 /// A global's data; `None` for a declaration.
 fn global(body: &Body<'_>, op: OpId, layout: &Layout) -> Result<Option<MachineData>, Error> {
-    let name = body[op].get_str("sym_name").unwrap_or("").to_string();
+    let name = body[op].get_str("sym_name").unwrap_or_default();
     let ty = match body[op].get("global_type") {
         Some(Attribute::Type(t)) => t.owned(),
         _ => return Err(Error("no global_type".into())),
     };
     let size = layout.size(&ty)?;
-    let region = body[op].regions.first().copied().filter(|&r| !body[r].blocks.is_empty());
+    let region = body[op].regions().first().copied().filter(|&r| !body[r].blocks.is_empty());
     let img = match (body[op].get("value"), region) {
-        (Some(v), _) => attr_img(v, &ty, layout)?,
+        (Some(v), _) => attr_img(&v, &ty, layout)?,
         (None, Some(r)) => {
             let block = body[r].blocks[0];
             let mut vals: BTreeMap<ValueId, (Img, Type<'static>)> = BTreeMap::new();
             let mut result = None;
             for o in body.block_ops(block) {
-                if body[o].name == "llvm.return" {
-                    result = body[o].operands.first().and_then(|v| vals.get(v)).map(|(i, _)| i.clone());
+                if body[o].name() == "llvm.return" {
+                    result = body[o].operands().first().and_then(|v| vals.get(v)).map(|(i, _)| i.clone());
                     break;
                 }
-                let r = *body[o].results.first().ok_or_else(|| Error(format!("{} defines nothing", body[o].name)))?;
+                let r = *body[o].results.first().ok_or_else(|| Error(format!("{} defines nothing", body[o].name())))?;
                 let t = body[r].ty.owned();
-                let img = eval(body, o, &t, &vals, layout).map_err(|e| Error(format!("{}: {}", body[o].name, e.0)))?;
+                let img = eval(body, o, &t, &vals, layout).map_err(|e| Error(format!("{}: {}", body[o].name(), e.0)))?;
                 vals.insert(r, (img, t));
             }
             result.ok_or_else(|| Error("an initializer that returns nothing".into()))?
         }
         (None, None) => {
-            if linkage(body[op].get("linkage")) == Linkage::Weak && body[op].get("linkage").and_then(|a| a.inner()) == Some("common") {
+            if linkage(body[op].get("linkage").as_ref()) == Linkage::Weak && body[op].get("linkage").is_some_and(|a| a.inner() == Some("common")) {
                 Img { bytes: vec![0; size as usize], relocs: Vec::new() }
             } else {
                 return Ok(None);
@@ -171,7 +171,7 @@ fn global(body: &Body<'_>, op: OpId, layout: &Layout) -> Result<Option<MachineDa
     };
     let mut bytes = img.bytes;
     bytes.resize(size as usize, 0);
-    let given = body[op].get("alignment").and_then(|a| numbers(a).first().and_then(|s| parse_int(s))).unwrap_or(0) as u64;
+    let given = body[op].get("alignment").as_ref().and_then(|a| numbers(a).first().and_then(|s| parse_int(s))).unwrap_or(0) as u64;
     let align = given.max(layout.align(&ty)?).max(1);
     let zero = img.relocs.is_empty() && bytes.iter().all(|&b| b == 0);
     let tls = body[op].has_flag("thread_local_");
@@ -186,7 +186,7 @@ fn global(body: &Body<'_>, op: OpId, layout: &Layout) -> Result<Option<MachineDa
     if matches!(kind, DataKind::Bss | DataKind::ThreadBss) {
         bytes.clear();
     }
-    Ok(Some(MachineData { name, bytes, size, align, kind, linkage: linkage(body[op].get("linkage")), relocs: img.relocs }))
+    Ok(Some(MachineData { name, bytes, size, align, kind, linkage: linkage(body[op].get("linkage").as_ref()), relocs: img.relocs }))
 }
 
 /// The bytes of a scalar of `t` with `bits`.
@@ -314,10 +314,10 @@ fn int_of(img: &Img) -> Result<i128, Error> {
 
 /// The value one op of an initializer defines.
 fn eval(body: &Body<'_>, op: OpId, t: &Type<'static>, vals: &BTreeMap<ValueId, (Img, Type<'static>)>, layout: &Layout) -> Result<Img, Error> {
-    let arg = |i: usize| -> Result<&(Img, Type<'static>), Error> { body[op].operands.get(i).and_then(|v| vals.get(v)).ok_or_else(|| Error(format!("operand {i}"))) };
+    let arg = |i: usize| -> Result<&(Img, Type<'static>), Error> { body[op].operands().get(i).and_then(|v| vals.get(v)).ok_or_else(|| Error(format!("operand {i}"))) };
     let size = layout.size(t)? as usize;
-    Ok(match &*body[op].name {
-        "llvm.mlir.constant" => attr_img(body[op].get("value").ok_or_else(|| Error("no value".into()))?, t, layout)?,
+    Ok(match &*body[op].name() {
+        "llvm.mlir.constant" => attr_img(&body[op].get("value").ok_or_else(|| Error("no value".into()))?, t, layout)?,
         "llvm.mlir.zero" | "llvm.mlir.undef" | "llvm.mlir.poison" => Img { bytes: vec![0; size], relocs: Vec::new() },
         "llvm.mlir.addressof" => {
             let sym = match body[op].get("global_name") {
@@ -329,7 +329,7 @@ fn eval(body: &Body<'_>, op: OpId, t: &Type<'static>, vals: &BTreeMap<ValueId, (
         "llvm.bitcast" | "llvm.addrspacecast" | "llvm.inttoptr" | "llvm.ptrtoint" | "llvm.zext" | "llvm.sext" | "llvm.trunc" => {
             let (a, at) = arg(0)?;
             let mut img = a.clone();
-            if img.relocs.is_empty() && body[op].name == "llvm.sext" {
+            if img.relocs.is_empty() && body[op].name() == "llvm.sext" {
                 let v = int_of(&img)?;
                 img.bytes = scalar_bytes(v as u128, t, layout)?;
             }
@@ -343,7 +343,7 @@ fn eval(body: &Body<'_>, op: OpId, t: &Type<'static>, vals: &BTreeMap<ValueId, (
                 Some(Attribute::Type(t)) => t.owned(),
                 _ => return Err(Error("no element type".into())),
             };
-            let raw: Vec<i64> = body[op].get("rawConstantIndices").map(|a| numbers(a).iter().filter_map(|s| parse_int(s)).map(|v| v as i64).collect()).unwrap_or_default();
+            let raw: Vec<i64> = body[op].get("rawConstantIndices").as_ref().map(|a| numbers(a).iter().filter_map(|s| parse_int(s)).map(|v| v as i64).collect()).unwrap_or_default();
             let mut dynamic = 1usize;
             let mut off: i64 = 0;
             let mut cur = elem.clone();
@@ -384,7 +384,7 @@ fn eval(body: &Body<'_>, op: OpId, t: &Type<'static>, vals: &BTreeMap<ValueId, (
         "llvm.insertvalue" => {
             let (agg, at) = arg(0)?;
             let (x, _) = arg(1)?;
-            let path: Vec<i64> = body[op].get("position").map(|a| numbers(a).iter().filter_map(|s| parse_int(s)).map(|v| v as i64).collect()).unwrap_or_default();
+            let path: Vec<i64> = body[op].get("position").as_ref().map(|a| numbers(a).iter().filter_map(|s| parse_int(s)).map(|v| v as i64).collect()).unwrap_or_default();
             let mut off = 0u64;
             let mut cur = at.clone();
             for &i in &path {

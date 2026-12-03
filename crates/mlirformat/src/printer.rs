@@ -1430,8 +1430,8 @@ impl Operation<'_> {
 }
 
 pub struct Spacer {
-    space: bool,
-    punct: bool,
+    pub(crate) space: bool,
+    pub(crate) punct: bool,
 }
 
 impl Default for Spacer {
@@ -1477,6 +1477,26 @@ impl Spacer {
     pub fn dict(&mut self) {
         self.punct = false;
     }
+
+    /// The spacing after `elems` printed, with nothing printed
+    pub fn skip(&mut self, elems: &[Elem<'_>]) {
+        for e in elems {
+            match e {
+                Elem::Lit(l) => match l.as_bytes().first() {
+                    None => (self.space, self.punct) = (false, true),
+                    Some(_) if *l == " " => (self.space, self.punct) = (false, true),
+                    Some(&c) => {
+                        self.space = l.len() != 1 || !b"<({[".contains(&c);
+                        self.punct = c != b'_' && !c.is_ascii_alphabetic();
+                    }
+                },
+                Elem::Group { elems, .. } | Elem::Custom { parts: elems, .. } | Elem::OiList(elems) => self.skip(elems),
+                Elem::Native { .. } => (self.space, self.punct) = (true, false),
+                Elem::AttrDict(_) => self.dict(),
+                _ => (self.space, self.punct) = (true, false),
+            }
+        }
+    }
 }
 
 impl Format<'_> {
@@ -1497,7 +1517,8 @@ impl Format<'_> {
 
     fn present(&self, f: &Field, v: &View<'_, '_>, p: &Printer<'_, '_>) -> Result<bool, Error> {
         Ok(match f.role {
-            Role::Prop { .. } => v.prop(f)?.is_some(),
+            // a property of its default value is as good as none (MLIR's non-default check)
+            Role::Prop { .. } => v.prop(f)?.is_some_and(|a| f.default_attr().is_none_or(|d| *a != d)),
             Role::Region if f.variadic => return Err(format!("`{}`: a region list as an anchor", f.name).into()),
             Role::Region => v.regions(f)?.iter().any(|r| !p.region_empty(*r)),
             Role::Operand { .. } => !v.values(f)?.is_empty(),
@@ -1508,23 +1529,72 @@ impl Format<'_> {
         })
     }
 
+    /// The types of `names` one after another: for an operand group whose operands share one
+    /// type, that type once for each operand (none for none)
+    fn listed_types<'a>(&self, names: &[&str], v: &View<'_, 'a>) -> Result<Vec<Type<'a>>, Error> {
+        let mut out = Vec::new();
+        for n in names {
+            let f = self.type_var(n)?;
+            match self.schema.field(n) {
+                Some(o) if matches!(o.role, Role::Operand { .. }) && !f.variadic => {
+                    let k = v.values(o)?.len();
+                    out.extend(v.types(f)?.iter().take(1).cycle().take(k).cloned());
+                }
+                _ => out.extend(Self::shown_types(f, v)?.iter().cloned()),
+            }
+        }
+        Ok(out)
+    }
+
     #[inline]
     fn shown_types<'v, 'a>(f: &Field, v: &'v View<'_, 'a>) -> Result<&'v [Type<'a>], Error> {
         let ts = v.types(f)?;
         Ok(if f.variadic { ts } else { ts.get(..1).ok_or_else(|| Error(format!("no type for `{}`", f.name)))? })
     }
 
-    fn write(&self, elems: &[Elem<'_>], v: &View<'_, '_>, s: &mut Spacer, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    pub(crate) fn write(&self, elems: &[Elem<'_>], v: &View<'_, '_>, s: &mut Spacer, p: &mut Printer<'_, '_>) -> Result<(), Error> {
         let io = |_| Error("write failed".into());
         for e in elems {
             match e {
                 Elem::Lit(l) => s.lit(p, l).map_err(io)?,
                 Elem::Group { anchor, elems } => {
-                    if self.present(self.field(anchor)?, v, p)? {
+                    // a directive as the anchor is there where any of its arguments is
+                    let mut names = alloc::vec![*anchor];
+                    if let Some(args) = elems.iter().find_map(|e| match e {
+                        Elem::Native { args, .. } | Elem::Custom { parts: args, .. } if Elem::all_names(args).contains(anchor) => Some(args),
+                        _ => None,
+                    }) {
+                        names = Elem::all_names(args);
+                    }
+                    let mut here = false;
+                    for n in names {
+                        here |= self.present(self.field(n)?, v, p)?;
+                    }
+                    if here {
                         self.write(elems, v, s, p)?;
+                    } else {
+                        // the spacing goes on as if the group were there, as MLIR's printer
+                        // has it from the format alone
+                        s.skip(elems);
                     }
                 }
-                Elem::OiList(clauses) => self.write(clauses, v, s, p)?,
+                Elem::OiList(clauses) => {
+                    // a clause is there where any of its variables is
+                    for c in clauses {
+                        let Elem::Group { elems, .. } = c else { return Err(Error("oilist: a clause is a group".into())) };
+                        let mut names = Vec::new();
+                        Elem::names(elems, &mut names);
+                        let mut here = false;
+                        for n in names {
+                            here |= self.present(self.field(n)?, v, p)?;
+                        }
+                        if here {
+                            self.write(elems, v, s, p)?;
+                        } else {
+                            s.skip(elems);
+                        }
+                    }
+                }
                 Elem::Var(n) | Elem::QVar(n) => {
                     let qualified = matches!(e, Elem::QVar(_));
                     let f = self.field(n)?;
@@ -1588,6 +1658,12 @@ impl Format<'_> {
                         }
                     }
                 }
+                Elem::Native { name, args } => {
+                    let d = crate::directives::find(name).ok_or_else(|| Error(format!("`custom<{name}>`: no such directive")))?;
+                    // spaced as any other element
+                    s.elem(p).map_err(io)?;
+                    (d.print)(self, args, v, p)?;
+                }
                 Elem::Custom { parts, .. } => {
                     s.elem(p).map_err(io)?;
                     self.write(parts, v, &mut Spacer::default(), p)?;
@@ -1630,28 +1706,46 @@ impl Format<'_> {
                         _ => write!(p, "{}", Sep(ts, ", ")).map_err(io)?,
                     }
                 }
+                Elem::TypeList(names) => {
+                    s.elem(p).map_err(io)?;
+                    write!(p, "{}", Sep(&self.listed_types(names, v)?, ", ")).map_err(io)?;
+                }
                 Elem::FnType(a, b) => {
                     s.elem(p).map_err(io)?;
-                    let side = |names: &[&str]| -> Result<Vec<Type<'_>>, Error> {
-                        let mut out = Vec::new();
-                        for n in names {
-                            let f = self.type_var(n)?;
-                            let ts = Self::shown_types(f, v)?;
-                            let k = self.shared_count(n, f, |g| v.values(g).map_or(1, <[_]>::len));
-                            out.extend(if k > 1 { ts.iter().cycle().take(k).cloned().collect() } else { ts.to_vec() });
-                        }
-                        Ok(out)
-                    };
-                    write!(p, "{}", Signature(&side(a)?, &side(b)?)).map_err(io)?;
+                    write!(p, "{}", Signature(&self.listed_types(a, v)?, &self.listed_types(b, v)?)).map_err(io)?;
                 }
-                Elem::AttrDict(keyword) => {
+                Elem::PropDict => {
+                    // a space before it, empty or not, as MLIR prints it
+                    p.write_char(' ').map_err(io)?;
                     let spelled = self.spelled();
                     let mut shown: Vec<(&str, Cow<'_, Attribute<'_>>)> = Vec::new();
                     for f in self.schema.of_role(|r| matches!(r, Role::Prop { .. })).filter(|f| !spelled.contains(&f.name)) {
                         shown.extend(v.prop(f)?.map(|a| (f.name, a)));
                     }
+                    shown.sort_by(|a, b| a.0.cmp(b.0));
+                    if !shown.is_empty() {
+                        p.write_str("<{").map_err(io)?;
+                        for (i, (name, a)) in shown.iter().enumerate() {
+                            write!(p, "{}{name}", if i > 0 { ", " } else { "" }).map_err(io)?;
+                            if **a != Attribute::Unit {
+                                write!(p, " = {a}").map_err(io)?;
+                            }
+                        }
+                        p.write_str("}>").map_err(io)?;
+                    }
+                    (s.space, s.punct) = (true, false);
+                }
+                Elem::AttrDict(keyword) => {
+                    let spelled = self.spelled();
+                    let mut shown: Vec<(&str, Cow<'_, Attribute<'_>>)> = Vec::new();
+                    // with a `prop-dict`, the properties are there, not here
+                    for f in self.schema.of_role(|r| matches!(r, Role::Prop { .. })).filter(|f| !spelled.contains(&f.name) && !self.prop_dict()) {
+                        shown.extend(v.prop(f)?.map(|a| (f.name, a)));
+                    }
                     let mut attrs: Vec<(&str, Option<&Attribute<'_>>)> = shown.iter().map(|(n, a)| (*n, Some(&**a).filter(|a| **a != Attribute::Unit))).collect();
-                    attrs.extend(v.attrs().iter().map(|a| (&*a.name, a.value.as_ref())));
+                    // segment sizes among the discardable attributes say nothing the operands
+                    // don't: MLIR's printers leave them out
+                    attrs.extend(v.attrs().iter().filter(|a| !matches!(&*a.name, "operandSegmentSizes" | "resultSegmentSizes")).map(|a| (&*a.name, a.value.as_ref())));
                     attrs.sort_by(|a, b| a.0.cmp(b.0));
                     if !attrs.is_empty() {
                         write!(p, " {}{{", if *keyword { "attributes " } else { "" }).map_err(io)?;

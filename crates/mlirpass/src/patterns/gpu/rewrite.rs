@@ -1,5 +1,6 @@
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::{gpu, gpu_hand};
 
 use mlirformat::{Attribute, Dim, Shaped, ShapedKind, Type};
 
@@ -138,7 +139,7 @@ impl<'k> AllReduce<'k> {
                         break;
                     }
                     let Some(term) = rw.body.last_op(*b) else { continue };
-                    if rw.body[term].name() != "gpu.yield" {
+                    if !rw.body[term].is::<gpu::YieldOp>() {
                         continue;
                     }
                     let v = rw.body[term].operands()[0];
@@ -264,7 +265,7 @@ impl<'k> AllReduce<'k> {
         Self::predicated(rw, first, &mut |rw| {
             let sid = Self::div_subgroup(rw, invocation);
             let idx = mk(rw, OpData::build("arith.index_cast").operands(&[sid]), Type::Index);
-            rw.gen_op::<memref::StoreOp>(&[reduced, buffer, idx], &[]);
+            rw.emit(memref::StoreOp::new(reduced, buffer, alloc::vec![idx], None, None, rw.body[reduced].ty.clone(), rw.body[buffer].ty.clone(), Type::Index));
         });
         Self::barrier(rw, buffer);
         let biased = bin(rw, "arith.addi", wg_size, mask);
@@ -275,7 +276,7 @@ impl<'k> AllReduce<'k> {
             let idx = mk(rw, OpData::build("arith.index_cast").operands(&[invocation]), Type::Index);
             let v = mk(rw, OpData::build("memref.load").operands(&[buffer, idx]), vt.clone());
             let r = self.subgroup_reduce(rw, n_sub, v);
-            rw.gen_op::<memref::StoreOp>(&[r, buffer, zero], &[]);
+            rw.emit(memref::StoreOp::new(r, buffer, alloc::vec![zero], None, None, rw.body[r].ty.clone(), rw.body[buffer].ty.clone(), Type::Index));
         });
         Self::barrier(rw, buffer);
         let r = mk(rw, OpData::build("memref.load").operands(&[buffer, zero]), self.value_ty.clone());
@@ -287,11 +288,11 @@ pub struct GpuRewrite;
 
 #[crate::patterns]
 impl GpuRewrite {
-    #[rewrite("gpu.func")]
-    fn gpu_all_reduce_rewrite(rw: &mut Rw<'_, '_>, func: OpId) -> bool {
+    #[rewrite(gpu_hand::Func)]
+    fn gpu_all_reduce_rewrite<'a>(rw: &mut Rw<'_, 'a>, func: OpId, _: gpu_hand::Func<'a>) -> bool {
         let mut reduces = Vec::new();
         for o in rw.body.ops_in(func) {
-            if rw.body[o].name() != "gpu.all_reduce" {
+            if !rw.body[o].is::<gpu::AllReduceOp>() {
                 continue;
             }
             if rw.body[o].get("uniform").is_none() {
@@ -319,8 +320,8 @@ impl GpuRewrite {
         true
     }
 
-    #[rewrite("gpu.global_id")]
-    fn gpu_global_id_rewriter(rw: &mut Rw<'_, '_>, op: OpId) -> bool {
+    #[rewrite(gpu::GlobalIdOp)]
+    fn gpu_global_id_rewriter<'a>(rw: &mut Rw<'_, 'a>, op: OpId, _: gpu::GlobalIdOp<'a>) -> bool {
         let Some(d) = rw.body[op].get("dimension") else { return false };
         if Dimension::try_from(&d).is_err() {
             return false;
@@ -330,12 +331,12 @@ impl GpuRewrite {
         let dim = mk(rw, OpData::build("gpu.block_dim").with("dimension", d.clone()), Type::Index);
         let tmp = bin(rw, "arith.muli", id, dim);
         let tid = mk(rw, OpData::build("gpu.thread_id").with("dimension", d), Type::Index);
-        rw.replace_gen::<arith::AddI>(op, &[tid, tmp], &[Type::Index]);
+        rw.replace_by(op, arith::AddI::new(tid, tmp, None, Type::Index));
         true
     }
 
-    #[rewrite("gpu.shuffle")]
-    fn gpu_shuffle_rewriter<'a>(rw: &mut Rw<'_, 'a>, op: OpId) -> bool {
+    #[rewrite(gpu::ShuffleOp)]
+    fn gpu_shuffle_rewriter<'a>(rw: &mut Rw<'_, 'a>, op: OpId, _: gpu::ShuffleOp<'a>) -> bool {
         let ops = rw.body[op].operands();
         let vt = rw.body[ops[0]].ty.clone();
         if !matches!(vt, Type::Integer { .. } | Type::Float(_)) || vt.bit_width() != Some(64) {
@@ -399,8 +400,8 @@ fn promoted<'a>(rw: &mut Rw<'_, 'a>, op: OpId, data: OpData<'a>) {
 
 #[crate::patterns]
 impl GpuPromoteShuffleToSwizzle {
-    #[rewrite("gpu.shuffle")]
-    fn promote_shuffle_to_swizzle_pattern(rw: &mut Rw<'_, '_>, op: OpId) -> bool {
+    #[rewrite(gpu::ShuffleOp)]
+    fn promote_shuffle_to_swizzle_pattern<'a>(rw: &mut Rw<'_, 'a>, op: OpId, _: gpu::ShuffleOp<'a>) -> bool {
         let Some(offset) = xor64_offset(rw, op).filter(|o| (0..32).contains(o)) else { return false };
         let v = rw.body[op].operands()[0];
         let i32a = |n: i64| Attribute::i32(n);
@@ -411,8 +412,8 @@ impl GpuPromoteShuffleToSwizzle {
 
 #[crate::patterns]
 impl GpuPromoteShuffleToPermlane {
-    #[rewrite("gpu.shuffle", benefit = 2)]
-    fn promote_shuffle_to_permlane_pattern(rw: &mut Rw<'_, '_>, op: OpId) -> bool {
+    #[rewrite(gpu::ShuffleOp, benefit = 2)]
+    fn promote_shuffle_to_permlane_pattern<'a>(rw: &mut Rw<'_, 'a>, op: OpId, _: gpu::ShuffleOp<'a>) -> bool {
         let Some(offset) = xor64_offset(rw, op).filter(|o| matches!(o, 16 | 32)) else { return false };
         let v = rw.body[op].operands()[0];
         promoted(rw, op, OpData::build("amdgpu.permlane_swap").operands(&[v]).with("row_length", Attribute::i32(offset)));

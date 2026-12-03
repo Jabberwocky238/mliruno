@@ -52,10 +52,10 @@ impl Lowering for X86 {
         match k {
             Kid::Root(op) => {
                 let d = &body[op];
-                match &*d.name {
-                    "llvm.store" if !s.is_slot(d.operands[1]) => Some(View { op: Sd::St, vt: None, kids: kids(&[Kid::V(d.operands[0]), Kid::V(d.operands[1])]) }),
-                    "llvm.cond_br" if d.operands.len() == 1 => {
-                        let (c, t) = (d.operands[0], d.successors[0]);
+                match &*d.name() {
+                    "llvm.store" if !s.is_slot(d.operands()[1]) => Some(View { op: Sd::St, vt: None, kids: kids(&[Kid::V(d.operands()[0]), Kid::V(d.operands()[1])]) }),
+                    "llvm.cond_br" if d.operands().len() == 1 => {
+                        let (c, t) = (d.operands()[0], d.successors()[0]);
                         match s.single_icmp(c, op) {
                             Some(i) => Some(View { op: Sd::X86brcond, vt: None, kids: kids(&[Kid::Bb(t), Kid::Cond(cc(i)?), Kid::Cmp(i)]) }),
                             None => Some(View { op: Sd::X86brcond, vt: None, kids: kids(&[Kid::Bb(t), Kid::Cond(Cc::Ne as u8), Kid::Test(c)]) }),
@@ -64,17 +64,17 @@ impl Lowering for X86 {
                     _ => None,
                 }
             }
-            Kid::Cmp(op) => Some(View { op: Sd::X86cmp, vt: Some(Mvt::I32), kids: kids(&[Kid::V(body[op].operands[0]), Kid::V(body[op].operands[1])]) }),
+            Kid::Cmp(op) => Some(View { op: Sd::X86cmp, vt: Some(Mvt::I32), kids: kids(&[Kid::V(body[op].operands()[0]), Kid::V(body[op].operands()[1])]) }),
             Kid::Test(v) => Some(View { op: Sd::X86cmp, vt: Some(Mvt::I32), kids: kids(&[Kid::V(v), Kid::Const(0)]) }),
             Kid::V(v) => {
                 let op = body.def_op(v)?;
                 let d = &body[op];
-                let a = |i: usize| Kid::V(d.operands[i]);
+                let a = |i: usize| Kid::V(d.operands()[i]);
                 let vt = Some(s.exact(v)?);
                 let bin = |sd: Sd| Some(View { op: sd, vt, kids: kids(&[a(0), a(1)]) });
                 let un = |sd: Sd| Some(View { op: sd, vt, kids: kids(&[a(0)]) });
-                let shift = |sd: Sd| Some(View { op: sd, vt, kids: kids(&[a(0), Kid::Amt(d.operands[1])]) });
-                match &*d.name {
+                let shift = |sd: Sd| Some(View { op: sd, vt, kids: kids(&[a(0), Kid::Amt(d.operands()[1])]) });
+                match &*d.name() {
                     "llvm.add" => bin(Sd::Add),
                     "llvm.sub" => bin(Sd::Sub),
                     "llvm.mul" => bin(Sd::Mul),
@@ -84,25 +84,25 @@ impl Lowering for X86 {
                     "llvm.shl" => shift(Sd::Shl),
                     "llvm.lshr" => shift(Sd::Srl),
                     "llvm.ashr" => shift(Sd::Sra),
-                    "llvm.load" if !s.is_slot(d.operands[0]) => un(Sd::Ld),
+                    "llvm.load" if !s.is_slot(d.operands()[0]) => un(Sd::Ld),
                     "llvm.icmp" => Some(View { op: Sd::X86setcc, vt: Some(Mvt::I8), kids: kids(&[Kid::Cond(cc(op)?), Kid::Cmp(op)]) }),
                     "llvm.select" => {
-                        let c = d.operands[0];
+                        let c = d.operands()[0];
                         let (t, f) = (a(1), a(2));
                         match s.single_icmp(c, op) {
                             Some(i) => Some(View { op: Sd::X86cmov, vt, kids: kids(&[f, t, Kid::Cond(cc(i)?), Kid::Cmp(i)]) }),
                             None => Some(View { op: Sd::X86cmov, vt, kids: kids(&[f, t, Kid::Cond(Cc::Ne as u8), Kid::Test(c)]) }),
                         }
                     }
-                    "llvm.zext" => s.exact(d.operands[0]).and_then(|_| un(Sd::Zext)),
-                    "llvm.sext" => s.exact(d.operands[0]).and_then(|_| un(Sd::Sext)),
-                    "llvm.trunc" => s.exact(d.operands[0]).and_then(|_| un(Sd::Trunc)),
+                    "llvm.zext" => s.exact(d.operands()[0]).and_then(|_| un(Sd::Zext)),
+                    "llvm.sext" => s.exact(d.operands()[0]).and_then(|_| un(Sd::Sext)),
+                    "llvm.trunc" => s.exact(d.operands()[0]).and_then(|_| un(Sd::Trunc)),
                     "llvm.fadd" => bin(Sd::Fadd),
                     "llvm.fsub" => bin(Sd::Fsub),
                     "llvm.fmul" => bin(Sd::Fmul),
                     "llvm.fdiv" => bin(Sd::Fdiv),
                     "llvm.intr.sqrt" => un(Sd::Fsqrt),
-                    "llvm.sitofp" => s.exact(d.operands[0]).and_then(|_| un(Sd::SintToFp)),
+                    "llvm.sitofp" => s.exact(d.operands()[0]).and_then(|_| un(Sd::SintToFp)),
                     "llvm.fptosi" => un(Sd::FpToSint),
                     "llvm.fpext" => un(Sd::Fpextend),
                     "llvm.fptrunc" => un(Sd::Fpround),
@@ -191,11 +191,11 @@ impl Lower<'_, '_> {
             let r = body[root].results[0];
             match out {
                 Out::R(reg) => self.write(r, reg)?,
-                o => return Err(Error(alloc::format!("{}: a result {o:?}", body[root].name))),
+                o => return Err(Error(alloc::format!("{}: a result {o:?}", body[root].name()))),
             }
         }
-        if body[root].name == "llvm.cond_br" {
-            let f = body[root].successors[1];
+        if body[root].name() == "llvm.cond_br" {
+            let f = body[root].successors()[1];
             self.jump_to(f);
         }
         Ok(())

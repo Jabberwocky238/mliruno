@@ -7,6 +7,7 @@ use mlirformat::interfaces::types::Ofr;
 use crate::{ConversionRewriter, OpData, OpId, ValueId};
 use mlirformat::AffineMap;
 use mlirformat::{linalg_hand, tensor};
+use mlirformat::linalg;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -101,7 +102,7 @@ impl<'a> Cr<'_, 'a, '_> {
             return Ofr::C(d);
         }
         let k = self.cidx(i as i64);
-        let r = self.rw.gen_or_fold::<tensor::DimOp>(&[v, k], &[Type::Index])[0];
+        let r = self.rw.emit_or_fold(tensor::DimOp::new(v, k, self.rw.body[v].ty.clone(), Type::Index, Type::Index))[0];
         self.rw.body.ofr_int(Ofr::V(r)).map_or(Ofr::V(r), Ofr::C)
     }
 
@@ -251,17 +252,17 @@ impl<'a> Cr<'_, 'a, '_> {
             let r = b.add_region(p);
             let args: Vec<_> = (0..rank).map(|_| (Type::Index, None)).collect();
             let blk = b.add_block(r, &args);
-            let y = b.gen_op::<tensor::YieldOp>(&[value], &[]);
+            let y = b.emit(tensor::YieldOp::new(value, b[value].ty.clone()));
             b.insert(y, blk, None);
         });
         self.rw.body[op].results[0]
     }
 
     pub fn collapse(&mut self, v: ValueId, r: &[Vec<i64>], ty: Type<'a>) -> ValueId {
-        self.build(OpData::build("tensor.collapse_shape").operands(&[v]).with("reassociation", crate::Reshape::attr(&r.to_vec())), ty)
+        self.gen1_attrs::<tensor::CollapseShapeOp>(&[v], ty, alloc::vec![mlirformat::NamedAttr::of("reassociation", crate::Reshape::attr(&r.to_vec()))])
     }
 
     pub fn index(&mut self, d: i64) -> ValueId {
-        self.build(OpData::build("linalg.index").with("dim", Attribute::i64(d)), Type::Index)
+        self.gen1_attrs::<linalg::IndexOp>(&[], Type::Index, alloc::vec![mlirformat::NamedAttr::of("dim", Attribute::i64(d))])
     }
 }

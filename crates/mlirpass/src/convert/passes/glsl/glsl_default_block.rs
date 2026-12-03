@@ -9,6 +9,7 @@ use mlirformat::{Attribute, Dim, Error, Op, Type};
 
 use crate::{A, Body, Heads, OpData, OpId, Quiet, Rewriter, Run, Symbol, pass};
 use mlirformat::glsl::{GlslGlobal, GlslLoad, GlslShader, Storage};
+use mlirformat::arith;
 
 #[pass("glsl-default-block", on = "builtin.module")]
 pub struct GlslDefaultBlock {
@@ -224,7 +225,7 @@ impl GlslDefaultBlock {
             }
             let Some(k) = all.iter().position(|f| f.1 == var) else { continue };
             rw.set_before(load);
-            let at = rw.create(OpData::build("arith.constant").with("value", word(u32::try_from(k).unwrap_or(u32::MAX))), &[Type::int(32)]);
+            let at = rw.emit(arith::Constant::new(word(u32::try_from(k).unwrap_or(u32::MAX)), Type::int(32)));
             let mut operands = vec![rw.body[at].results[0]];
             operands.extend(rw.body[load].operands().iter().copied());
             let result = rw.body[load].results[0];

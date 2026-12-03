@@ -1,6 +1,7 @@
 use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::{gpu, gpu_hand};
 
 use crate::patterns;
 use mlirformat::{Attribute, FunctionType, NamedAttr, Type};
@@ -9,6 +10,7 @@ use crate::spirv_symbol_text as symbol_text;
 use crate::{ConversionRewriter, OpData, OpId, SignatureConversion, ValueId};
 use crate::prelude::*;
 use mlirformat::{arith, spirv};
+use mlirformat::func;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -64,9 +66,9 @@ impl GpuToSpirv {
         };
         let ty = if o.shader { Type::int(32) } else { o.index() };
         let Some(vector) = cr.builtin_value(op, builtin, ty.clone()) else { return false };
-        let mut v = cr.build(OpData::build("spirv.CompositeExtract").operands(&[vector]).with("indices", Attribute::int_array_of(32, &[d])), ty.clone());
+        let mut v = cr.emit(spirv::CompositeExtractOp::new(vector, Attribute::int_array_of(32, &[d]), cr.ty(vector), ty.clone()));
         if o.shader && ty != o.index() {
-            v = cr.gen1::<spirv::UConvertOp>(&[v], o.index());
+            v = cr.emit(spirv::UConvertOp::new(v, cr.ty(v), o.index()));
         }
         cr.replace_values(op, &[v]);
         true
@@ -76,7 +78,7 @@ impl GpuToSpirv {
         let b = &cr.rw.body;
         let mut at = b.parent_op(op);
         while let Some(f) = at {
-            if matches!(&*b[f].name(), "gpu.func" | "spirv.func" | "func.func") {
+            if (b[f].is::<gpu_hand::Func>() || b[f].is::<spirv::FuncOp>() || b[f].is::<func::FuncOp>()) {
                 let Some(Attribute::Extended { ext, .. }) = b[f].get("spirv.entry_point_abi") else { return None };
                 let body = ext.body.as_deref()?;
                 let list = body.split("workgroup_size").nth(1)?.split('[').nth(1)?.split(']').next()?;
@@ -97,7 +99,7 @@ impl GpuToSpirv {
         };
         let Some(mut v) = cr.builtin_value(op, builtin, Type::int(32)) else { return false };
         if o.index() != Type::int(32) {
-            v = cr.gen1::<spirv::UConvertOp>(&[v], o.index());
+            v = cr.emit(spirv::UConvertOp::new(v, cr.ty(v), o.index()));
         }
         cr.replace_values(op, &[v]);
         true
@@ -110,15 +112,15 @@ impl GpuToSpirv {
     }
 
     fn cmpi<'a>(cr: &mut Cr<'_, 'a, '_>, p: i128, l: ValueId, r: ValueId) -> ValueId {
-        cr.build(OpData::build("arith.cmpi").operands(&[l, r]).with("predicate", Attribute::integer(p, Type::int(64))), Type::I1)
+        cr.emit(arith::CmpI::new(arith::CmpIPredicate::try_from((p) as i64).expect("case"), l, r, cr.ty(l), Type::I1))
     }
 
     fn lane_id<'a>(cr: &mut Cr<'_, 'a, '_>, width: i128) -> ValueId {
-        cr.build(OpData::build("gpu.lane_id").with("upper_bound", Attribute::integer(width, Type::Index)), Type::Index)
+        cr.emit(gpu::LaneIdOp::new(Some(Attribute::integer(width, Type::Index)), Type::Index))
     }
 
-    #[convert("gpu.shuffle")]
-    fn shuffle<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: GpuSpirvOptions) -> bool {
+    #[convert(gpu::ShuffleOp)]
+    fn shuffle<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: GpuSpirvOptions, _: gpu::ShuffleOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let width_v = cr.rw.body[op].operands()[2];
         let Some(width) = cr.rw.body.int_constant(width_v).filter(|w| *w == i128::from(o.subgroup_size)) else { return false };
@@ -136,13 +138,13 @@ impl GpuToSpirv {
         let valid = match &*mode {
             "down" => {
                 let lane = Self::lane_id(cr, width);
-                let sum = cr.gen1::<arith::AddI>(&[lane, offset], Type::Index);
+                let sum = cr.emit(arith::AddI::new(lane, offset, None, Type::Index));
                 Self::cmpi(cr, 6, sum, ops[2])
             }
             "up" => {
                 let lane = Self::lane_id(cr, width);
-                let diff = cr.gen1::<arith::SubI>(&[lane, offset], Type::Index);
-                let zero = cr.build(OpData::build("arith.constant").with("value", Attribute::i32(0)), Type::int(32));
+                let diff = cr.emit(arith::SubI::new(lane, offset, None, Type::Index));
+                let zero = cr.emit(arith::Constant::new(Attribute::i32(0), Type::int(32)));
                 Self::cmpi(cr, 5, diff, zero)
             }
             _ => cr.spirv_int_like(&Type::I1, 1),
@@ -151,8 +153,8 @@ impl GpuToSpirv {
         true
     }
 
-    #[convert("gpu.rotate")]
-    fn rotate<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: GpuSpirvOptions) -> bool {
+    #[convert(gpu::RotateOp)]
+    fn rotate<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: GpuSpirvOptions, _: gpu::RotateOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let attr = |n: &str| cr.rw.body[op].get(n);
         let (Some(offset), Some(width_a)) = (attr("offset"), attr("width")) else { return false };
@@ -161,10 +163,10 @@ impl GpuToSpirv {
             return false;
         }
         let i32t = Type::int(32);
-        let off = cr.build(OpData::build("arith.constant").with("value", offset), i32t.clone());
-        let wv = cr.build(OpData::build("arith.constant").with("value", width_a), i32t);
+        let off = cr.emit(arith::Constant::new(offset, i32t.clone()));
+        let wv = cr.emit(arith::Constant::new(width_a, i32t));
         let ty = cr.rw.body[ops[0]].ty.clone();
-        let r = cr.build(OpData::build("spirv.GroupNonUniformRotateKHR").operands(&[ops[0], off, wv]).with("execution_scope", Cr::spirv_enum("scope", "Subgroup")), ty);
+        let r = cr.emit(spirv::GroupNonUniformRotateKHROp::new(ops[0], off, alloc::vec![wv], Cr::spirv_enum("scope", "Subgroup"), cr.ty(off), alloc::vec![cr.ty(wv)], ty));
         let valid = if width == i128::from(o.subgroup_size) {
             cr.spirv_int_like(&Type::I1, 1)
         } else {
@@ -207,8 +209,8 @@ impl GpuToSpirv {
         Some(cr.build(OpData::build(&format!("spirv.GroupNonUniform{nu}")).operands(&operands).with("execution_scope", scope).with("group_operation", group), ty))
     }
 
-    #[convert("gpu.all_reduce")]
-    fn all_reduce<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: GpuSpirvOptions) -> bool {
+    #[convert(gpu::AllReduceOp)]
+    fn all_reduce<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: GpuSpirvOptions, _: gpu::AllReduceOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(kind) = Self::gpu_case(cr, op, "op") else { return false };
         let uniform = cr.rw.body[op].get("uniform").is_some();
@@ -217,8 +219,8 @@ impl GpuToSpirv {
         true
     }
 
-    #[convert("gpu.subgroup_reduce")]
-    fn subgroup_reduce<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: GpuSpirvOptions) -> bool {
+    #[convert(gpu::SubgroupReduceOp)]
+    fn subgroup_reduce<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: GpuSpirvOptions, _: gpu::SubgroupReduceOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let int = |n: &str| cr.rw.body[op].get(n).and_then(|a| mlirformat::Const::try_from(&a).ok()).and_then(|c| c.as_int()).map(|i| i.signed());
         if int("cluster_stride").is_some_and(|s| s > 1) || !crate::TargetEnv::is_scalar(&cr.rw.body[ops[0]].ty) {
@@ -238,12 +240,12 @@ impl GpuToSpirv {
         (0..).map(|i| format!("{prefix}{i}")).find(|n| !taken(n)).expect("a free name")
     }
 
-    #[convert("gpu.printf")]
-    fn printf<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: GpuSpirvOptions) -> bool {
+    #[convert(gpu::PrintfOp)]
+    fn printf<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: GpuSpirvOptions, _: gpu::PrintfOp<'a>) -> bool {
         let Some(args) = Cr::one_to_one(operands) else { return false };
         let b = &cr.rw.body;
         let mut at = b.parent_op(op);
-        while let Some(o) = at.filter(|o| b[*o].name() != "spirv.module") {
+        while let Some(o) = at.filter(|o| !b[*o].is::<spirv::ModuleOp>()) {
             at = b.parent_op(o);
         }
         let Some(module) = at else { return false };
@@ -258,19 +260,19 @@ impl GpuToSpirv {
         let mut parts = Vec::new();
         for c in bytes {
             let name = Self::var_name(cr, table, &format!("{var}_sc"));
-            cr.rw.create(OpData::build("spirv.SpecConstant").with("sym_name", Attribute::str(&name)).with("default_value", Attribute::integer(i128::from(c as i8), i8t.clone())), &[]);
+            cr.rw.emit_or_fold(spirv::SpecConstantOp::new(Attribute::str(&name), Attribute::integer(i128::from(c as i8), i8t.clone())));
             parts.push(Attribute::SymbolRef(vec![name.into()]));
         }
         let arr = mlirformat::spirv_types::SpirvType::array(parts.len() as u32, i8t.clone(), 0);
         let scc = format!("{var}_scc");
-        cr.rw.create(OpData::build("spirv.SpecConstantComposite").with("type", Attribute::Type(arr.clone())).with("sym_name", Attribute::str(&scc)).with("constituents", Attribute::Array(parts)), &[]);
+        cr.rw.emit_or_fold(spirv::SpecConstantCompositeOp::new(Attribute::Type(arr.clone()), Attribute::str(&scc), Attribute::Array(parts)));
         let ptr = mlirformat::spirv_types::SpirvType::ptr(arr, "UniformConstant");
         let mut g = OpData::build("spirv.GlobalVariable").with("type", Attribute::Type(ptr.clone())).with("sym_name", Attribute::str(&var)).with("initializer", Attribute::SymbolRef(vec![scc.into()]));
         g.attributes.push(NamedAttr { name: "Constant".into(), value: None });
         cr.rw.create(g, &[]);
         cr.rw.ip = saved;
-        let addr = cr.build(OpData::build("spirv.mlir.addressof").with("variable", Attribute::SymbolRef(vec![var.into()])), ptr);
-        let fmt = cr.gen1::<spirv::BitcastOp>(&[addr], mlirformat::spirv_types::SpirvType::ptr(i8t, "UniformConstant"));
+        let addr = cr.emit(spirv::AddressOfOp::new(Attribute::SymbolRef(vec![var.into()]), ptr));
+        let fmt = cr.emit(spirv::BitcastOp::new(addr, cr.ty(addr), mlirformat::spirv_types::SpirvType::ptr(i8t, "UniformConstant")));
         let mut ops = vec![fmt];
         ops.extend(args);
         cr.gen1::<spirv::CLPrintfOp>(&ops, Type::int(32));
@@ -278,8 +280,8 @@ impl GpuToSpirv {
         true
     }
 
-    #[convert("gpu.barrier")]
-    fn barrier<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: GpuSpirvOptions) -> bool {
+    #[convert(gpu::BarrierOp)]
+    fn barrier<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: GpuSpirvOptions, _: gpu::BarrierOp<'a>) -> bool {
         let scope = match cr.rw.body[op].get("scope") {
             Some(Attribute::Extended { ext, .. }) if ext.body.as_deref().is_some_and(|b| b.contains("cluster")) => return false,
             Some(Attribute::Extended { ext, .. }) if ext.body.as_deref().is_some_and(|b| b.contains("subgroup")) => "Subgroup",
@@ -300,15 +302,15 @@ impl GpuToSpirv {
         true
     }
 
-    #[convert("gpu.initialize_named_barrier")]
-    fn initialize_named_barrier<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: GpuSpirvOptions) -> bool {
+    #[convert(gpu::InitializeNamedBarrierOp)]
+    fn initialize_named_barrier<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: GpuSpirvOptions, _: gpu::InitializeNamedBarrierOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
-        cr.replace_gen::<spirv::NamedBarrierInitializeOp>(op, &ops, &[mlirformat::spirv_types::SpirvType::NamedBarrier.into()]);
+        cr.replace_by(op, spirv::NamedBarrierInitializeOp::new(ops[0], Type::int(32), mlirformat::spirv_types::SpirvType::NamedBarrier.into()));
         true
     }
 
-    #[convert("gpu.subgroup_broadcast")]
-    fn subgroup_broadcast<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: GpuSpirvOptions) -> bool {
+    #[convert(gpu::SubgroupBroadcastOp)]
+    fn subgroup_broadcast<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: GpuSpirvOptions, _: gpu::SubgroupBroadcastOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(kind) = Self::gpu_case(cr, op, "broadcast_type") else { return false };
         let ty = cr.rw.body[ops[0]].ty.clone();
@@ -322,16 +324,16 @@ impl GpuToSpirv {
         true
     }
 
-    #[convert("gpu.ballot")]
-    fn ballot<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: GpuSpirvOptions) -> bool {
+    #[convert(gpu::BallotOp)]
+    fn ballot<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: GpuSpirvOptions, _: gpu::BallotOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let width = match cr.rw.body[cr.rw.body[op].results[0]].ty {
             Type::Integer { width: w @ (32 | 64), .. } => w,
             _ => return false,
         };
         let words = Type::vector(&[4], &[false], Type::int(32));
-        let ballot = cr.build(OpData::build("spirv.GroupNonUniformBallot").operands(&ops).with("execution_scope", Cr::spirv_enum("scope", "Subgroup")), words);
-        let word = |cr: &mut Cr<'_, 'a, '_>, i: i128| cr.build(OpData::build("spirv.CompositeExtract").operands(&[ballot]).with("indices", Attribute::Array(vec![Attribute::integer(i, Type::int(32))])), Type::int(32));
+        let ballot = cr.emit(spirv::GroupNonUniformBallotOp::new(ops[0], Cr::spirv_enum("scope", "Subgroup"), Type::I1, words));
+        let word = |cr: &mut Cr<'_, 'a, '_>, i: i128| cr.emit(spirv::CompositeExtractOp::new(ballot, Attribute::Array(vec![Attribute::integer(i, Type::int(32))]), cr.ty(ballot), Type::int(32)));
         let low = word(cr, 0);
         if width == 32 {
             cr.replace_values(op, &[low]);
@@ -339,26 +341,26 @@ impl GpuToSpirv {
         }
         let high = word(cr, 1);
         let i64t = Type::int(64);
-        let low = cr.gen1::<spirv::UConvertOp>(&[low], i64t.clone());
-        let high = cr.gen1::<spirv::UConvertOp>(&[high], i64t.clone());
-        let shift = cr.build(OpData::build("spirv.Constant").with("value", Attribute::integer(32, i64t.clone())), i64t.clone());
-        let high = cr.gen1::<spirv::ShiftLeftLogicalOp>(&[high, shift], i64t.clone());
-        let r = cr.gen1::<spirv::BitwiseOrOp>(&[low, high], i64t);
+        let low = cr.emit(spirv::UConvertOp::new(low, cr.ty(low), i64t.clone()));
+        let high = cr.emit(spirv::UConvertOp::new(high, cr.ty(high), i64t.clone()));
+        let shift = cr.emit(spirv::ConstantOp::new(Attribute::integer(32, i64t.clone()), i64t.clone()));
+        let high = cr.emit(spirv::ShiftLeftLogicalOp::new(high, shift, cr.ty(shift), i64t.clone()));
+        let r = cr.emit(spirv::BitwiseOrOp::new(low, high, i64t));
         cr.replace_values(op, &[r]);
         true
     }
 
-    #[convert("gpu.return")]
-    fn ret<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: GpuSpirvOptions) -> bool {
+    #[convert(gpu::ReturnOp)]
+    fn ret<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: GpuSpirvOptions, _: gpu::ReturnOp<'a>) -> bool {
         if !operands.is_empty() {
             return false;
         }
-        cr.replace_gen::<spirv::ReturnOp>(op, &[], &[]);
+        cr.replace_by(op, spirv::ReturnOp::new());
         true
     }
 
-    #[convert("gpu.module")]
-    fn module<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], o: GpuSpirvOptions) -> bool {
+    #[convert(gpu::GPUModuleOp)]
+    fn module<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], o: GpuSpirvOptions, _: gpu::GPUModuleOp<'a>) -> bool {
         let memory = if o.kernel {
             "OpenCL"
         } else if o.shader {
@@ -417,8 +419,8 @@ impl GpuToSpirv {
         d.iter().find(|a| a.name == name).and_then(|a| a.value.clone())
     }
 
-    #[convert("gpu.func")]
-    fn func<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], o: GpuSpirvOptions) -> bool {
+    #[convert(gpu_hand::Func)]
+    fn func<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], o: GpuSpirvOptions, _: gpu_hand::Func<'a>) -> bool {
         if !cr.rw.body[op].gpu_kernel() {
             return false;
         }

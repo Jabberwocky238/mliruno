@@ -22,7 +22,7 @@ impl Run for ConvertXevmToLlvm {
         let mut set = PatternSet::default();
         XevmVectorExtract::patterns(&mut set);
         let config = GreedyConfig { fold: false, ..GreedyConfig::default() };
-        for r in body[op].regions.clone() {
+        for r in body[op].regions().clone() {
             body.apply_greedily(r, &set, &config);
         }
         Ok(())

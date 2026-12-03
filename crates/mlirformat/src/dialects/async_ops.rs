@@ -1,0 +1,103 @@
+//! The async ops of custom forms MLIR's C++ reads and prints: `async.execute`
+
+use crate::common::{Extended, Op, Parse, Print, Type};
+use crate::mlir;
+use crate::parser::{Parser, R};
+use crate::printer::{Printer, Sep};
+use crate::{RegionId, ValueId};
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+use core::fmt::{self, Write};
+
+#[mlir::op("async.execute", custom, results(token, body_results))]
+pub struct ExecuteOp<'a> {
+    #[slot(dependencies_ty)]
+    pub dependencies: Vec<ValueId>,
+    #[slot(body_operands_ty, name = "bodyOperands")]
+    pub body_operands: Vec<ValueId>,
+    #[region(name = "bodyRegion")]
+    pub body_region: RegionId,
+    #[dtype(is = "!async.token")]
+    pub dependencies_ty: Type<'a>,
+    pub body_operands_ty: Vec<Type<'a>>,
+    #[dtype(is = "!async.token")]
+    pub token: Type<'a>,
+    pub body_results: Vec<Type<'a>>,
+}
+
+impl<'a> ExecuteOp<'a> {
+    fn token() -> Type<'a> {
+        Type::Extended(Box::new(Extended { name: "async.token".into(), body: None, params: Vec::new() }))
+    }
+
+    /// What a value of `!async.value<T>` is when it is there: `T`
+    fn unwrapped(t: &Type<'_>) -> Option<Type<'static>> {
+        match t {
+            Type::Extended(e) if e.name == "async.value" => crate::Parser::read(e.inner()?, |p| p.ty()).ok().map(|t| t.owned()),
+            _ => None,
+        }
+    }
+}
+
+impl Print for ExecuteOp<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let args = p.entry_args(self.body_region).unwrap_or_default();
+        if args.len() != self.body_operands.len() || self.body_operands_ty.len() != self.body_operands.len() {
+            return self.print_generic(p);
+        }
+        p.op_name(Self::spec().name)?;
+        let v = p.ids();
+        if !self.dependencies.is_empty() {
+            write!(p, " [{}]", v.vs(&self.dependencies, ", "))?;
+        }
+        if !self.body_operands.is_empty() {
+            p.write_str(" (")?;
+            for (i, ((o, a), t)) in self.body_operands.iter().zip(&args).zip(&self.body_operands_ty).enumerate() {
+                write!(p, "{}{} as {}: {t}", if i > 0 { ", " } else { "" }, v.v(*o), v.v(a.value))?;
+            }
+            p.write_char(')')?;
+        }
+        match self.body_results.as_slice() {
+            [] => {}
+            [t] if !matches!(t, Type::Function(_)) => write!(p, " -> {t}")?,
+            ts => write!(p, " -> ({})", Sep(ts, ", "))?,
+        }
+        p.attr_dict("attributes ", &self.attrs, &[])?;
+        p.write_char(' ')?;
+        p.region(self.body_region, false)?;
+        p.loc(&self.loc)
+    }
+}
+
+impl Parse for ExecuteOp<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let dependencies = if p.eat("[") { p.list("]", Parser::value)? } else { Vec::new() };
+        let (mut body_operands, mut body_operands_ty, mut args) = (Vec::new(), Vec::new(), Vec::new());
+        if p.eat("(") {
+            for (o, n, t) in p.list(")", |p| {
+                let o = p.value()?;
+                p.expect_lit("as")?;
+                let n = p.sigil('%')?;
+                p.expect(":")?;
+                Ok((o, n, p.ty()?))
+            })? {
+                let Some(inner) = ExecuteOp::unwrapped(&t) else { return p.err("expected `!async.value<..>`") };
+                body_operands.push(o);
+                args.push(p.new_arg(n, inner, None));
+                body_operands_ty.push(t);
+            }
+        }
+        let body_results = if !p.eat("->") {
+            Vec::new()
+        } else if p.eat("(") {
+            p.list(")", Parser::ty)?
+        } else {
+            alloc::vec![p.ty()?]
+        };
+        let attrs = if p.eat_kw("attributes") { p.dict()? } else { Vec::new() };
+        let body_region = p.region()?;
+        p.set_entry(body_region, args);
+        let op = ExecuteOp { dependencies_ty: ExecuteOp::token(), dependencies, body_operands, body_operands_ty, body_region, token: ExecuteOp::token(), body_results, attrs, loc: p.opt_loc()? };
+        Self::owned(op, p)
+    }
+}

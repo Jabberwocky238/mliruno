@@ -127,7 +127,7 @@ impl PtrToLlvm {
 
     #[convert("ptr.get_metadata")]
     fn get_metadata(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: LlvmOptions) -> bool {
-        let src = cr.rw.body[cr.rw.body[op].operands[0]].ty.clone();
+        let src = cr.rw.body[cr.rw.body[op].operands()[0]].ty.clone();
         let Some(m) = Self::memref(&src).cloned() else { return false };
         let Some(md_ty) = Self::metadata_type(o, &m) else { return false };
         let Some((strides, offset)) = m.strides_and_offset() else { return false };
@@ -177,7 +177,7 @@ impl PtrToLlvm {
 
     #[convert("ptr.to_ptr")]
     fn to_ptr(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions) -> bool {
-        let src = cr.rw.body[cr.rw.body[op].operands[0]].ty.clone();
+        let src = cr.rw.body[cr.rw.body[op].operands()[0]].ty.clone();
         if Self::memref(&src).is_none() {
             return false;
         }
@@ -189,7 +189,7 @@ impl PtrToLlvm {
 
     #[convert("ptr.type_offset")]
     fn type_offset(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], _: LlvmOptions) -> bool {
-        let Some(Attribute::Type(t)) = cr.rw.body[op].get("elementType").cloned() else { return false };
+        let Some(Attribute::Type(t)) = cr.rw.body[op].get("elementType") else { return false };
         let Some(elem) = cr.converted(&t) else { return false };
         let rt = cr.rw.body[cr.rw.body[op].results[0]].ty.clone();
         let Some(rt) = cr.converted(&rt) else { return false };
@@ -205,7 +205,7 @@ impl PtrToLlvm {
     fn constant(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], _: LlvmOptions) -> bool {
         let rt = cr.rw.body[cr.rw.body[op].results[0]].ty.clone();
         let Some(rt) = cr.converted(&rt) else { return false };
-        let Some(Attribute::Extended { ext, .. }) = cr.rw.body[op].get("value").cloned() else { return false };
+        let Some(Attribute::Extended { ext, .. }) = cr.rw.body[op].get("value") else { return false };
         cr.rw.set_before(op);
         let r = match &*ext.name {
             "ptr.null" => cr.build(OpData::build("llvm.mlir.zero"), rt),

@@ -191,7 +191,7 @@ impl CacheControl {
 
     fn of(cr: &Cr<'_, '_, '_>, op: OpId, store: bool) -> Option<Self> {
         let a = cr.rw.body[op].get("cache_control")?;
-        if store { StoreCacheControl::try_from(a).ok().map(CacheControl::Store) } else { LoadCacheControl::try_from(a).ok().map(CacheControl::Load) }
+        if store { StoreCacheControl::try_from(&a).ok().map(CacheControl::Store) } else { LoadCacheControl::try_from(&a).ok().map(CacheControl::Load) }
     }
 }
 
@@ -485,7 +485,7 @@ impl XevmToLlvm {
         target.dialect(
             "llvm",
             crate::Action::Dynamic(alloc::boxed::Box::new(|b: &crate::Body<'_>, o: OpId| {
-                if b[o].name == "llvm.alloca" {
+                if b[o].name() == "llvm.alloca" {
                     return Some(!matches!(LlvmType::try_from(&b[b[o].results[0]].ty), Ok(LlvmType::Ptr(SHARED_SPACE))));
                 }
                 Some(b[o].get("cache_control").is_none())
@@ -506,10 +506,10 @@ impl XevmToLlvm {
         bytes.push(0);
         let lit = crate::escape(&bytes);
         let as1: Type<'a> = LlvmType::Ptr(GLOBAL_SPACE).into();
-        let block = *cr.rw.body[*cr.rw.body[module].regions.first()?].blocks.first()?;
+        let block = *cr.rw.body[*cr.rw.body[module].regions().first()?].blocks.first()?;
         let b = &*cr.rw.body;
         let existing = b.block_ops(block).into_iter().find(|g| {
-            b[*g].name == "llvm.mlir.global"
+            b[*g].name() == "llvm.mlir.global"
                 && matches!(b[*g].get("section"), Some(Attribute::Str { lit, .. }) if lit == "llvm.metadata")
                 && matches!(b[*g].get("value"), Some(Attribute::Str { lit: l, .. }) if *l == lit)
         });
@@ -550,7 +550,7 @@ impl XevmToLlvm {
         let Some((elem, n)) = vector(&ty) else { return v };
         let bits = |t: &Type<'_>| t.bit_width().unwrap_or(32);
         let new = vector_of(n * i64::from(bits(&elem)) / i64::from(bits(&packed)), packed);
-        if new == ty { v } else { cr.emit(&BitcastOp::new(v.into(), ty, new)) }
+        if new == ty { v } else { cr.emit(BitcastOp::new(v.into(), ty, new)) }
     }
 
     fn symbol<'a>(name: &str) -> Attribute<'a> {
@@ -579,10 +579,10 @@ impl XevmToLlvm {
 
     #[convert("xevm.blockload2d", "xevm.blockstore2d", "xevm.blockprefetch2d")]
     fn block2d(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], o: XevmOptions<'_>) -> bool {
-        let operands = cr.rw.body[op].operands.to_vec();
-        let name = cr.rw.body[op].name.clone();
+        let operands = cr.rw.body[op].operands().to_vec();
+        let name = alloc::string::String::from(cr.rw.body[op].name());
         let (load, store) = (name == "xevm.blockload2d", name == "xevm.blockstore2d");
-        let attr = |cr: &Cr<'_, '_, '_>, n: &str| cr.rw.body[op].get(n).and_then(int);
+        let attr = |cr: &Cr<'_, '_, '_>, n: &str| cr.rw.body[op].get(n).and_then(|a| int(&a));
         let (Some(bits), Some(tw), Some(th)) = (attr(cr, "elem_size_in_bits"), attr(cr, "tile_width"), attr(cr, "tile_height")) else { return false };
         let v_blocks = if store { 1 } else { attr(cr, "v_blocks").unwrap_or(1) };
         let (transpose, pack) = (attr(cr, "transpose").unwrap_or(0) != 0, attr(cr, "pack_register").unwrap_or(0) != 0);
@@ -590,11 +590,11 @@ impl XevmToLlvm {
         let vec_ty = if load { Some(cr.rw.body[cr.rw.body[op].results[0]].ty.clone()) } else if store { Some(cr.rw.body[operands[6]].ty.clone()) } else { None };
         let i32t = Type::int(32);
         let v2 = vector_of(2, i32t.clone());
-        let undef = cr.emit(&UndefOp::new(v2.clone()));
+        let undef = cr.emit(UndefOp::new(v2.clone()));
         let zero = Self::constant(cr, 0, i32t.clone());
         let one = Self::constant(cr, 1, i32t.clone());
-        let c0 = cr.emit(&InsertElementOp::new(undef.into(), operands[4].into(), zero.into(), i32t.clone(), i32t.clone(), v2.clone()));
-        let coord = cr.emit(&InsertElementOp::new(c0.into(), operands[5].into(), one.into(), i32t.clone(), i32t.clone(), v2.clone()));
+        let c0 = cr.emit(InsertElementOp::new(undef.into(), operands[4].into(), zero.into(), i32t.clone(), i32t.clone(), v2.clone()));
+        let coord = cr.emit(InsertElementOp::new(c0.into(), operands[5].into(), one.into(), i32t.clone(), i32t.clone(), v2.clone()));
         let Some(ptr) = Self::annotate(cr, op, operands[0], cc, o) else { return false };
         let mut args = vec![ptr, operands[1], operands[2], operands[3], coord];
         let (mut fname, mut width_id) = (String::from("intel_sub_group_2d_block_"), String::new());
@@ -610,7 +610,7 @@ impl XevmToLlvm {
             Some((elem, n)) => {
                 let (elem, n) = if bits == 8 && tw == 32 { (Type::int(16), n / 2) } else { (elem, n) };
                 let count = Self::constant(cr, n, i32t.clone());
-                let ptr = cr.emit(&AllocaOp::new(count.into(), None, Attribute::Type(elem.clone()), false, i32t.clone(), LlvmType::ptr()));
+                let ptr = cr.emit(AllocaOp::new(count.into(), None, Attribute::Type(elem.clone()), false, i32t.clone(), LlvmType::ptr()));
                 args.push(ptr);
                 if load {
                     fname.push_str("read");
@@ -636,7 +636,7 @@ impl XevmToLlvm {
                         _ => "h",
                     });
                     let vt = vec_ty.clone().unwrap_or(Type::NoneType);
-                    cr.rw.emit(&StoreOp::new(operands[6].into(), ptr.into(), None, false, false, false, None, None, None, None, None, None, vt, LlvmType::ptr()));
+                    cr.rw.emit(StoreOp::new(operands[6].into(), ptr.into(), None, false, false, false, None, None, None, None, None, None, vt, LlvmType::ptr()));
                     param_attrs = &[(0, "llvm.nonnull"), (0, "llvm.writeonly"), (5, "llvm.nonnull"), (5, "llvm.readonly")];
                 }
             }
@@ -651,7 +651,7 @@ impl XevmToLlvm {
         }
         match (dst, vec_ty) {
             (Some(ptr), Some(vt)) => {
-                let v = cr.emit(&LoadOp::new(ptr.into(), None, false, false, false, false, None, None, None, None, None, None, None, LlvmType::ptr(), vt));
+                let v = cr.emit(LoadOp::new(ptr.into(), None, false, false, false, false, None, None, None, None, None, None, None, LlvmType::ptr(), vt));
                 cr.replace(op, vec![vec![v]]);
             }
             _ => cr.erase(op),
@@ -661,8 +661,8 @@ impl XevmToLlvm {
 
     #[convert("xevm.blockload", "xevm.blockstore")]
     fn block1d(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], o: XevmOptions<'_>) -> bool {
-        let store = cr.rw.body[op].name == "xevm.blockstore";
-        let operands = cr.rw.body[op].operands.to_vec();
+        let store = cr.rw.body[op].name() == "xevm.blockstore";
+        let operands = cr.rw.body[op].operands().to_vec();
         let ptr_ty = cr.rw.body[operands[0]].ty.clone();
         let Ok(LlvmType::Ptr(space)) = LlvmType::try_from(&ptr_ty) else { return false };
         let val_ty = if store { cr.rw.body[operands[1]].ty.clone() } else { cr.rw.body[cr.rw.body[op].results[0]].ty.clone() };
@@ -689,16 +689,16 @@ impl XevmToLlvm {
     }
 
     #[convert("xevm.mma")]
-    fn mma(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], _: XevmOptions<'_>) -> bool {
-        let operands = cr.rw.body[op].operands.to_vec();
+    fn mma<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: XevmOptions<'_>) -> bool {
+        let operands = cr.rw.body[op].operands().to_vec();
         let [a, b, c] = operands[..] else { return false };
-        let Some([d_ty, a_ty, b_ty, c_ty]) = cr.rw.body[op].get("types").and_then(ElemType::mma) else { return false };
+        let Some([d_ty, a_ty, b_ty, c_ty]) = cr.rw.body[op].get("types").and_then(|a| ElemType::mma(&a)) else { return false };
         if c_ty != d_ty || !matches!(c_ty, ElemType::S32 | ElemType::F32 | ElemType::F16 | ElemType::Bf16) || matches!(a_ty, ElemType::S32 | ElemType::F32) || matches!(b_ty, ElemType::S32 | ElemType::F32) {
             return false;
         }
         let Some(per_dword) = a_ty.per_dword() else { return false };
         let packed = |t: ElemType, bits: u32| if t == ElemType::Tf32 { Type::Float(FloatKind::F32) } else { Type::int(bits) };
-        let cast = |cr: &mut Cr<'_, '_, '_>, v: ValueId, to: Type<'_>| -> ValueId {
+        let cast = |cr: &mut Cr<'_, 'a, '_>, v: ValueId, to: Type<'a>| -> ValueId {
             let ty = cr.rw.body[v].ty.clone();
             let Some((elem, n)) = vector(&ty) else { return v };
             let bits = |t: &Type<'_>| match t {
@@ -708,14 +708,14 @@ impl XevmToLlvm {
                 _ => 32,
             };
             let new = vector_of(n * i64::from(bits(&elem)) / i64::from(bits(&to)), to);
-            if new == ty { v } else { cr.emit(&BitcastOp::new(v.into(), ty, new)) }
+            if new == ty { v } else { cr.emit(BitcastOp::new(v.into(), ty, new)) }
         };
         let a = cast(cr, a, packed(a_ty, 16));
         let b = cast(cr, b, packed(b_ty, 32));
         let c_orig = cr.rw.body[c].ty.clone();
         let Some((c_elem, c_n)) = vector(&c_orig) else { return false };
         let c_new = if c_elem == Type::Float(FloatKind::BF16) { vector_of(c_n, Type::int(16)) } else { c_orig.clone() };
-        let c = if c_new != c_orig { cr.emit(&BitcastOp::new(c.into(), c_orig.clone(), c_new.clone())) } else { c };
+        let c = if c_new != c_orig { cr.emit(BitcastOp::new(c.into(), c_orig.clone(), c_new.clone())) } else { c };
         let fname = format!("intel_sub_group_{}_{}_matrix_mad_k{}", a_ty.name(), b_ty.name(), 8 * per_dword);
         let params: Vec<Type<'_>> = [a, b, c].iter().map(|v| cr.rw.body[*v].ty.clone()).collect();
         let name = mangle(&fname, &params, &[]);
@@ -723,7 +723,7 @@ impl XevmToLlvm {
         let Some(call) = f.call(cr, op, &[a, b, c]) else { return false };
         let mut r = cr.rw.body[call].results[0];
         if c_new != c_orig {
-            r = cr.emit(&BitcastOp::new(r.into(), c_new, c_orig));
+            r = cr.emit(BitcastOp::new(r.into(), c_new, c_orig));
         }
         cr.replace(op, vec![vec![r]]);
         true
@@ -731,7 +731,7 @@ impl XevmToLlvm {
 
     #[convert("xevm.prefetch")]
     fn prefetch(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], o: XevmOptions<'_>) -> bool {
-        let ptr = cr.rw.body[op].operands[0];
+        let ptr = cr.rw.body[op].operands()[0];
         let one = Self::constant(cr, 1, Type::int(64));
         let Some(ptr) = Self::annotate(cr, op, ptr, CacheControl::of(cr, op, false), o) else { return false };
         let params = vec![cr.rw.body[ptr].ty.clone(), Type::int(64)];
@@ -745,8 +745,8 @@ impl XevmToLlvm {
 
     #[convert("xevm.memfence")]
     fn memfence(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], _: XevmOptions<'_>) -> bool {
-        let space = cr.rw.body[op].get("addrspace").map_or(Some(AddrSpace::Generic), |a| case_of(a, &AddrSpace::NAMES));
-        let scope = cr.rw.body[op].get("scope").and_then(|a| case_of(a, &MemScope::NAMES));
+        let space = cr.rw.body[op].get("addrspace").map_or(Some(AddrSpace::Generic), |a| case_of(&a, &AddrSpace::NAMES));
+        let scope = cr.rw.body[op].get("scope").as_ref().and_then(|a| case_of(a, &MemScope::NAMES));
         let (Some(flags), Some(scope)) = (space.and_then(AddrSpace::fence_flags), scope.and_then(MemScope::opencl)) else { return false };
         let i32t = Type::int(32);
         let acq_rel = Self::constant(cr, 4, i32t.clone());
@@ -764,7 +764,7 @@ impl XevmToLlvm {
 
     #[convert("xevm.local_id.x", "xevm.local_id.y", "xevm.local_id.z", "xevm.local_size.x", "xevm.local_size.y", "xevm.local_size.z", "xevm.group_id.x", "xevm.group_id.y", "xevm.group_id.z", "xevm.group_count.x", "xevm.group_count.y", "xevm.group_count.z")]
     fn launch(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], _: XevmOptions<'_>) -> bool {
-        let name = cr.rw.body[op].name.clone();
+        let name = alloc::string::String::from(cr.rw.body[op].name());
         let Some((base, dim)) = name.strip_prefix("xevm.").and_then(|n| n.rsplit_once('.')) else { return false };
         let base = match base {
             "local_id" => "get_local_id",
@@ -791,7 +791,7 @@ impl XevmToLlvm {
 
     #[convert("xevm.lane_id", "xevm.subgroup_id", "xevm.subgroup_size")]
     fn subgroup(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], _: XevmOptions<'_>) -> bool {
-        let base = match &*cr.rw.body[op].name {
+        let base = match &*cr.rw.body[op].name() {
             "xevm.lane_id" => "get_sub_group_local_id",
             "xevm.subgroup_id" => "get_sub_group_id",
             _ => "get_sub_group_size",
@@ -811,9 +811,9 @@ impl XevmToLlvm {
         if cr.rw.body[op].get("cache_control").is_none() {
             return false;
         }
-        let store = cr.rw.body[op].name == "llvm.store";
+        let store = cr.rw.body[op].name() == "llvm.store";
         let at = usize::from(store);
-        let ptr = cr.rw.body[op].operands[at];
+        let ptr = cr.rw.body[op].operands()[at];
         let Some(annotated) = Self::annotate(cr, op, ptr, CacheControl::of(cr, op, store), o) else { return false };
         cr.modify(op, |b| {
             b.set_operand(op, at, annotated);
@@ -825,8 +825,8 @@ impl XevmToLlvm {
     #[convert("xevm.truncf")]
     fn truncf(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], _: XevmOptions<'_>) -> bool {
         let b = &cr.rw.body;
-        let (Some(src_t), Some(dst_t)) = (b[op].get("src_etype").and_then(ElemType::of_etype), b[op].get("dst_etype").and_then(ElemType::of_etype)) else { return false };
-        let mut src = b[op].operands[0];
+        let (Some(src_t), Some(dst_t)) = (b[op].get("src_etype").and_then(|a| ElemType::of_etype(&a)), b[op].get("dst_etype").and_then(|a| ElemType::of_etype(&a))) else { return false };
+        let mut src = b[op].operands()[0];
         let dst_ty = b[b[op].results[0]].ty.clone();
         let Some((_, n)) = vector(&b[src].ty) else { return false };
         if n != SIXTEEN || vector(&dst_ty).is_none() {
@@ -881,8 +881,8 @@ impl XevmToLlvm {
         const LUT_E2M1_TO_F16: i64 = 7;
         const LUT_E2M1_TO_BF16: i64 = 5;
         let b = &cr.rw.body;
-        let (Some(src_t), Some(dst_t)) = (b[op].get("src_etype").and_then(ElemType::of_etype), b[op].get("dst_etype").and_then(ElemType::of_etype)) else { return false };
-        let src = b[op].operands[0];
+        let (Some(src_t), Some(dst_t)) = (b[op].get("src_etype").and_then(|a| ElemType::of_etype(&a)), b[op].get("dst_etype").and_then(|a| ElemType::of_etype(&a))) else { return false };
+        let src = b[op].operands()[0];
         let dst_ty = b[b[op].results[0]].ty.clone();
         let (Some((_, n)), Some((_, dn))) = (vector(&b[src].ty), vector(&dst_ty)) else { return false };
         let i32t = Type::int(32);
@@ -917,9 +917,9 @@ impl XevmToLlvm {
 
     #[convert("xevm.mma_mx")]
     fn mma_mx(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], _: XevmOptions<'_>) -> bool {
-        let operands = cr.rw.body[op].operands.to_vec();
+        let operands = cr.rw.body[op].operands().to_vec();
         let [a, b, scale_a, scale_b, c] = operands[..] else { return false };
-        let Some([d_ty, a_ty, b_ty, c_ty]) = cr.rw.body[op].get("types").and_then(ElemType::mma) else { return false };
+        let Some([d_ty, a_ty, b_ty, c_ty]) = cr.rw.body[op].get("types").and_then(|a| ElemType::mma(&a)) else { return false };
         if c_ty != d_ty {
             return false;
         }
@@ -928,7 +928,7 @@ impl XevmToLlvm {
         let c_orig = cr.rw.body[c].ty.clone();
         let Some((c_elem, c_n)) = vector(&c_orig) else { return false };
         let c_new = if c_elem == Type::Float(FloatKind::BF16) { vector_of(c_n, Type::int(16)) } else { c_orig.clone() };
-        let c = if c_new != c_orig { cr.emit(&BitcastOp::new(c.into(), c_orig.clone(), c_new.clone())) } else { c };
+        let c = if c_new != c_orig { cr.emit(BitcastOp::new(c.into(), c_orig.clone(), c_new.clone())) } else { c };
         let name = format!("__builtin_IB_sub_group16_bdpas_{}_{}_{}_{}_8_8", d_ty.builtin(), c_ty.builtin(), a_ty.builtin(), b_ty.builtin());
         let args = [c, a, b, scale_a, scale_b];
         let params: Vec<Type<'_>> = args.iter().map(|v| cr.rw.body[*v].ty.clone()).collect();
@@ -936,7 +936,7 @@ impl XevmToLlvm {
         let Some(call) = f.call(cr, op, &args) else { return false };
         let mut r = cr.rw.body[call].results[0];
         if c_new != c_orig {
-            r = cr.emit(&BitcastOp::new(r.into(), c_new, c_orig));
+            r = cr.emit(BitcastOp::new(r.into(), c_new, c_orig));
         }
         cr.replace(op, vec![vec![r]]);
         true
@@ -949,12 +949,12 @@ impl XevmToLlvm {
         if !matches!(LlvmType::try_from(&rt), Ok(LlvmType::Ptr(SHARED_SPACE))) {
             return false;
         }
-        let Some(module) = cr.module_of(op).filter(|m| matches!(&*cr.rw.body[*m].name, "builtin.module" | "gpu.module")) else { return false };
-        let Some(count) = cr.rw.body.int_constant(cr.rw.body[op].operands[0]) else { return false };
-        let Some(Attribute::Type(elem)) = cr.rw.body[op].get("elem_type").cloned() else { return false };
-        let align = cr.rw.body[op].get("alignment").and_then(int).unwrap_or(0);
+        let Some(module) = cr.module_of(op).filter(|m| matches!(&*cr.rw.body[*m].name(), "builtin.module" | "gpu.module")) else { return false };
+        let Some(count) = cr.rw.body.int_constant(cr.rw.body[op].operands()[0]) else { return false };
+        let Some(Attribute::Type(elem)) = cr.rw.body[op].get("elem_type") else { return false };
+        let align = cr.rw.body[op].get("alignment").and_then(|a| int(&a)).unwrap_or(0);
         let name = format!("__global_alloca_{}", o.allocas.fetch_add(1, Ordering::Relaxed));
-        let Some(&block) = cr.rw.body[cr.rw.body[module].regions[0]].blocks.first() else { return false };
+        let Some(&block) = cr.rw.body[cr.rw.body[module].regions()[0]].blocks.first() else { return false };
         let saved = cr.rw.ip;
         cr.rw.set_start(block);
         let mut global = crate::OpData::build("llvm.mlir.global")
@@ -978,7 +978,7 @@ pub struct XevmVectorExtract;
 
 impl XevmVectorExtract {
     fn contiguous(b: &crate::Body<'_>, op: OpId) -> bool {
-        let (v1, v2) = (b[op].operands[0], b[op].operands[1]);
+        let (v1, v2) = (b[op].operands()[0], b[op].operands()[1]);
         let mask = b.dense_i64(op, "mask");
         let Some((_, size)) = vector(&b[v1].ty) else { return false };
         v1 == v2 && !mask.is_empty() && mask.len() as i64 <= size && mask.iter().enumerate().all(|(i, m)| *m == mask[0] + i as i64 && *m < size)
@@ -1002,10 +1002,10 @@ impl XevmVectorExtract {
         }
         let mut mask = b.dense_i64(op, "mask");
         let ty = b[b[op].results[0]].ty.clone();
-        let src = b[op].operands[0];
+        let src = b[op].operands()[0];
         let Some(def) = b.def_op(src) else { return false };
-        let name = b[def].name.clone();
-        let input = b[def].operands.first().copied();
+        let name = alloc::string::String::from(b[def].name());
+        let input = b[def].operands().first().copied();
         rw.set_before(op);
         let new = match &*name {
             "llvm.fpext" | "llvm.fptrunc" => {
@@ -1037,7 +1037,7 @@ impl XevmVectorExtract {
                 }
                 let inner = rw.body.dense_i64(def, "mask");
                 let combined: Vec<i64> = mask.iter().map(|i| inner[*i as usize]).collect();
-                let v = rw.body[def].operands[0];
+                let v = rw.body[def].operands()[0];
                 Self::shuffle(rw, v, &combined, ty)
             }
             "llvm.load" => {

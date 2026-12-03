@@ -65,7 +65,7 @@ impl GpuToRocdl {
     #[convert("gpu.barrier")]
     fn barrier(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: GpuRocdlOptions) -> bool {
         let b = &*cr.rw.body;
-        let scope = b[op].get("scope").and_then(|a| BarrierScope::try_from(a).ok()).unwrap_or(BarrierScope::Workgroup);
+        let scope = b[op].get("scope").and_then(|a| BarrierScope::try_from(&a).ok()).unwrap_or(BarrierScope::Workgroup);
         let spaces: Option<Vec<AddressSpace>> = match b[op].get("address_spaces") {
             Some(Attribute::Array(xs)) => xs.iter().map(|x| AddressSpace::try_from(x).ok()).collect(),
             _ => None,
@@ -111,7 +111,7 @@ impl GpuToRocdl {
             return false;
         }
         let b = &*cr.rw.body;
-        let Some(count) = b.int_constant(b[op].operands[0]) else { return false };
+        let Some(count) = b.int_constant(b[op].operands()[0]) else { return false };
         let mut func = b.parent_op(op);
         while let Some(f) = func.filter(|f| !b.has(*f, mlirformat::Trait::FunctionOpInterface)) {
             func = b.parent_op(f);
@@ -120,7 +120,7 @@ impl GpuToRocdl {
         let name = b.unique_symbol(table, NAMED_BARRIER_GLOBAL, None);
         let target = Type::Extended(alloc::boxed::Box::new(mlirformat::Extended { name: "llvm.target".into(), body: Some(alloc::format!("<\"{NAMED_BARRIER_TYPE}\", 0>").into()), params: Vec::new() }));
         let lds = Type::from(LlvmType::Ptr(LDS_ADDRESS_SPACE));
-        let loc = b[op].loc.clone();
+        let loc = b[op].loc().clone();
         let saved = cr.rw.ip;
         let block = cr.rw.body.top_block(table);
         cr.rw.set_end(block);
@@ -133,7 +133,7 @@ impl GpuToRocdl {
             let r = b.add_region(g);
             b.add_block(r, &[]);
         });
-        let init = cr.rw.body[cr.rw.body[global].regions[0]].blocks[0];
+        let init = cr.rw.body[cr.rw.body[global].regions()[0]].blocks[0];
         cr.rw.set_start(init);
         let poison = cr.rw.create(OpData::build("llvm.mlir.poison").located(loc.clone()), &[target]);
         let pv = cr.rw.body[poison].results[0];
@@ -245,7 +245,7 @@ impl GpuToRocdl {
     fn subgroup_broadcast(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: GpuRocdlOptions) -> bool {
         let src = operands[0][0];
         let lane = operands.get(1).and_then(|l| l.first()).copied();
-        let specific = cr.rw.body[op].get("broadcast_type").and_then(|a| BroadcastType::try_from(a).ok()) == Some(BroadcastType::SpecificLane);
+        let specific = cr.rw.body[op].get("broadcast_type").and_then(|a| BroadcastType::try_from(&a).ok()) == Some(BroadcastType::SpecificLane);
         cr.rw.set_before(op);
         let read = |cr: &mut Cr<'_, '_, '_>, v: ValueId| {
             let t = cr.rw.body[v].ty.clone();
@@ -268,7 +268,7 @@ impl GpuToRocdl {
 
     #[convert("gpu.shuffle")]
     fn shuffle(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: GpuRocdlOptions) -> bool {
-        let Some(mode) = cr.rw.body[op].get("mode").and_then(|a| ShuffleMode::try_from(a).ok()) else { return false };
+        let Some(mode) = cr.rw.body[op].get("mode").and_then(|a| ShuffleMode::try_from(&a).ok()) else { return false };
         let (value, offset, width) = (operands[0][0], operands[1][0], operands[2][0]);
         let i32t = Type::int(32);
         cr.rw.set_before(op);
@@ -331,9 +331,9 @@ impl GpuToRocdl {
         let name = if kind == IndexKind::Block { "__ockl_get_local_size" } else { "__ockl_get_num_groups" };
         if let Some(module) = cr.module_of(op) {
             if cr.rw.body.lookup(module, name).is_none() {
-                let loc = cr.rw.body[op].loc.clone();
+                let loc = cr.rw.body[op].loc().clone();
                 if let Some(f) = cr.llvm_func(module, name, vec![Type::int(32)], i64t.clone(), false) {
-                    cr.rw.body[f].loc = loc;
+                    cr.rw.body[f].set_loc(loc);
                 }
             }
         }
@@ -352,7 +352,7 @@ impl GpuToRocdl {
     }
 
     fn dim_call(cr: &mut Cr<'_, '_, '_>, op: OpId, o: GpuRocdlOptions, kind: IndexKind) -> bool {
-        let Some(d) = cr.rw.body[op].get("dimension").and_then(|a| Dimension::try_from(a).ok()) else { return false };
+        let Some(d) = cr.rw.body[op].get("dimension").and_then(|a| Dimension::try_from(&a).ok()) else { return false };
         let bound = match cr.rw.body[op].get("upper_bound") {
             Some(Attribute::Int { lit, .. }) => lit.parse().ok(),
             _ => None,

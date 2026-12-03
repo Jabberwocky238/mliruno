@@ -86,7 +86,7 @@ use mlirformat::interfaces::types::{Operand};
                 let nr = rw.body[n].results[k];
                 if is_tensor(&rw.body[*r].ty) {
                     let ty = rw.body[*r].ty.clone();
-                    let t = rw.gen_op::<bufferization::ToTensorOp>(&[nr], &[ty]);
+                    let t = rw.emit(bufferization::ToTensorOp::new(nr, false, false, rw.body[nr].ty.clone(), ty));
                     results.push(rw.body[t].results[0]);
                 } else {
                     results.push(nr);

@@ -124,7 +124,7 @@ impl GpuToNvvm {
 
     #[convert("gpu.shuffle", benefit = 10)]
     fn shuffle(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions) -> bool {
-        let Some(mode) = cr.rw.body[op].get("mode").and_then(|a| ShuffleMode::try_from(a).ok()) else { return false };
+        let Some(mode) = cr.rw.body[op].get("mode").and_then(|a| ShuffleMode::try_from(&a).ok()) else { return false };
         let (value, offset, width) = (operands[0][0], operands[1][0], operands[2][0]);
         let vty = cr.rw.body[value].ty.clone();
         cr.rw.set_before(op);
@@ -178,7 +178,7 @@ impl GpuToNvvm {
         };
         let ptr: Type<'a> = LlvmType::ptr();
         let saved = cr.rw.ip;
-        let entry = cr.rw.body[cr.rw.body[scope].regions[0]].blocks[0];
+        let entry = cr.rw.body[cr.rw.body[scope].regions()[0]].blocks[0];
         cr.rw.set_start(entry);
         let one = cr.llvm_constant(Attribute::i32(1), Type::int(32));
         let alloca = |cr: &mut Cr<'_, 'a, '_>| cr.build(OpData::build("llvm.alloca").operands(&[one]).with("elem_type", Attribute::Type(cty.clone())), LlvmType::ptr());
@@ -208,13 +208,13 @@ impl GpuToNvvm {
         }
         let Some(table) = func.and_then(|f| b.parent_op(f)).filter(|t| b.is_symbol_table(*t)) else { return false };
         let top = b.top_block(table);
-        let taken = b.ops(top).filter(|o| b[*o].name == "llvm.mlir.global" && b.sym_name(*o).is_some_and(|n| n.starts_with(NAMED_BARRIER_ID))).count() as i64;
+        let taken = b.ops(top).filter(|o| b[*o].name() == "llvm.mlir.global" && b.sym_name(*o).is_some_and(|n| n.starts_with(NAMED_BARRIER_ID))).count() as i64;
         let id = FIRST_NAMED_BARRIER + taken;
         if id > LAST_NAMED_BARRIER {
             return false;
         }
         let name = b.unique_symbol(table, NAMED_BARRIER_ID, None);
-        let loc = b[op].loc.clone();
+        let loc = b[op].loc().clone();
         let saved = cr.rw.ip;
         cr.rw.set_end(top);
         let data = OpData::build("llvm.mlir.global").located(loc)
@@ -249,7 +249,7 @@ impl GpuToNvvm {
             cr.replace_new(op, OpData::build("nvvm.barrier").operands(&[id, threads]).with("aligned", Attribute::Bool(true)).segments(&[1, 1]), &[]);
             return true;
         }
-        match cr.rw.body[op].get("scope").and_then(|a| BarrierScope::try_from(a).ok()).unwrap_or(BarrierScope::Workgroup) {
+        match cr.rw.body[op].get("scope").and_then(|a| BarrierScope::try_from(&a).ok()).unwrap_or(BarrierScope::Workgroup) {
             BarrierScope::Workgroup => {
                 cr.replace_new(op, OpData::build("nvvm.barrier").with("aligned", Attribute::Bool(true)).segments(&[0, 0]), &[]);
                 true
@@ -290,7 +290,7 @@ impl GpuToNvvm {
 
     #[convert("arith.remf", "arith.maxnumf", "arith.minnumf", "math.absi", "math.absf", "math.acos", "math.acosh", "math.asin", "math.asinh", "math.atan", "math.atan2", "math.atanh", "math.cbrt", "math.ceil", "math.copysign", "math.cos", "math.cosh", "math.erf", "math.erfc", "math.exp", "math.exp2", "math.expm1", "math.floor", "math.fma", "math.isfinite", "math.isinf", "math.isnan", "math.log", "math.log10", "math.log1p", "math.log2", "math.powf", "math.fpowi", "math.round", "math.roundeven", "math.rsqrt", "math.sin", "math.sinh", "math.sqrt", "math.tan", "math.tanh", benefit = 10)]
     fn libdevice(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions) -> bool {
-        let name = cr.rw.body[op].name.clone();
+        let name = alloc::string::String::from(cr.rw.body[op].name());
         let Some((_, fns)) = LIBDEVICE.iter().find(|(n, _)| **n == *name) else { return false };
         let ops: Vec<ValueId> = operands.iter().flatten().copied().collect();
         cr.lib_call(op, &ops, fns)
@@ -307,11 +307,11 @@ impl GpuReduxToNvvm {
         if b[op].get("cluster_size").is_some() || b[op].get("uniform").is_none() {
             return false;
         }
-        let value = b[op].operands[0];
+        let value = b[op].operands()[0];
         if !matches!(b[value].ty, Type::Integer { width: 32, .. }) {
             return false;
         }
-        let kind = match b[op].get("op").and_then(|a| AllReduceOp::try_from(a).ok()) {
+        let kind = match b[op].get("op").and_then(|a| AllReduceOp::try_from(&a).ok()) {
             Some(AllReduceOp::Add) => "add",
             Some(AllReduceOp::MinSi | AllReduceOp::MinNumF) => "min",
             Some(AllReduceOp::MaxSi | AllReduceOp::MaxNumF) => "max",
@@ -363,13 +363,13 @@ impl AssertToNvvm {
     fn assert<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let b = &*cr.rw.body;
         let mut module = b.parent_op(op);
-        while let Some(m) = module.filter(|m| b[*m].name != "gpu.module") {
+        while let Some(m) = module.filter(|m| b[*m].name() != "gpu.module") {
             module = b.parent_op(m);
         }
         let Some(module) = module else { return false };
         let Some(Attribute::Str { lit, .. }) = b[op].get("msg") else { return false };
-        let msg = crate::unescape(lit);
-        let loc = b[op].loc.clone();
+        let msg = crate::unescape(&lit);
+        let loc = b[op].loc().clone();
         let ptr: Type<'a> = LlvmType::ptr();
         let (i32t, i64t) = (Type::int(32), Type::int(64));
         let params = vec![ptr.clone(), ptr.clone(), i32t.clone(), ptr.clone(), i64t.clone()];
@@ -377,7 +377,7 @@ impl AssertToNvvm {
             Some(f) => f,
             None => match cr.llvm_func(module, "__assertfail", params, LlvmType::void(), false) {
                 Some(f) => {
-                    cr.rw.body[f].loc = loc.clone();
+                    cr.rw.body[f].set_loc(loc.clone());
                     f
                 }
                 None => return false,

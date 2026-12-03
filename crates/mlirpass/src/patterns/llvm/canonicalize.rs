@@ -1,6 +1,6 @@
 use alloc::vec::Vec;
 
-use mlirformat::{Attribute, Type};
+use mlirformat::{llvm, Attribute, Type};
 
 use crate::{Body, Fold, Folded, OpData, OpId};
 use mlirformat::{Const, Scalar};
@@ -16,7 +16,7 @@ fn set_positions(b: &mut Body<'_>, op: OpId, p: &[i64]) {
 
 fn extract_value<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
     let container = b[op].operands()[0];
-    if let Some(prev) = b.def_named(container, "llvm.extractvalue") {
+    if let Some(prev) = b.def_of::<llvm::ExtractValueOp>(container) {
         let mut p = positions(b, prev);
         p.extend(positions(b, op));
         let c = b[prev].operands()[0];
@@ -35,7 +35,7 @@ fn extract_value<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
     }
     let mut cur = container;
     let mut extract = positions(b, op);
-    while let Some(ins) = b.def_named(cur, "llvm.insertvalue") {
+    while let Some(ins) = b.def_of::<llvm::InsertValueOp>(cur) {
         let ip = positions(b, ins);
         if extract == ip {
             return Folded::Value(b[ins].operands()[1]).into();
@@ -86,10 +86,10 @@ fn icmp<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
     if l == r {
         return Folded::Attr(boolean(pred == 0)).into();
     }
-    if b.def_named(l, "llvm.alloca").is_some() && b.def_named(r, "llvm.mlir.zero").is_some() {
+    if b.def_of::<llvm::AllocaOp>(l).is_some() && b.def_of::<llvm::ZeroOp>(r).is_some() {
         return Folded::Attr(boolean(pred == 1)).into();
     }
-    if b.def_named(l, "llvm.mlir.zero").is_some() && b.def_named(r, "llvm.alloca").is_some() {
+    if b.def_of::<llvm::ZeroOp>(l).is_some() && b.def_of::<llvm::AllocaOp>(r).is_some() {
         b.set_operand(op, 0, r);
         b.set_operand(op, 1, l);
         return Fold::InPlace;
@@ -164,16 +164,16 @@ pub struct LlvmCanon;
 const METADATA_ATTRS: [&str; 4] = ["llvm.md_string", "llvm.md_constant", "llvm.md_func", "llvm.md_node"];
 
 impl LlvmCanon {
-    pub fn materialize<'a>(value: &Attribute<'a>, ty: &Type<'a>) -> Option<OpData<'a>> {
+    pub fn materialize<'a>(value: &Attribute<'a>, ty: &Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
         match value {
-            Attribute::SymbolRef(_) if matches!(LlvmType::try_from(ty), Ok(LlvmType::Ptr(_))) => Some(OpData::build("llvm.mlir.addressof").with("global_name", value.clone())),
-            Attribute::Extended { ext, .. } if ext.name == "llvm.undef" => Some(OpData::build("llvm.mlir.undef")),
-            Attribute::Extended { ext, .. } if ext.name == "llvm.poison" => Some(OpData::build("llvm.mlir.poison")),
-            Attribute::Extended { ext, .. } if ext.name == "llvm.zero" => Some(OpData::build("llvm.mlir.zero")),
+            Attribute::SymbolRef(_) if matches!(LlvmType::try_from(ty), Ok(LlvmType::Ptr(_))) => Some(alloc::boxed::Box::new(llvm::AddressOfOp::new(value.clone(), ty.clone()))),
+            Attribute::Extended { ext, .. } if ext.name == "llvm.undef" => Some(alloc::boxed::Box::new(llvm::UndefOp::new(ty.clone()))),
+            Attribute::Extended { ext, .. } if ext.name == "llvm.poison" => Some(alloc::boxed::Box::new(llvm::PoisonOp::new(ty.clone()))),
+            Attribute::Extended { ext, .. } if ext.name == "llvm.zero" => Some(alloc::boxed::Box::new(llvm::ZeroOp::new(ty.clone()))),
             Attribute::Extended { ext, .. } if METADATA_ATTRS.contains(&&*ext.name) && matches!(LlvmType::try_from(ty), Ok(LlvmType::Metadata)) => {
-                Some(OpData::build("llvm.mlir.metadata_as_value").with("metadata", value.clone()))
+                Some(alloc::boxed::Box::new(llvm::MetadataAsValueOp::new(value.clone(), ty.clone())))
             }
-            Attribute::Int { .. } | Attribute::Float { .. } | Attribute::Bool(_) | Attribute::Builtin { .. } => Some(OpData::build("llvm.mlir.constant").with("value", value.clone())),
+            Attribute::Int { .. } | Attribute::Float { .. } | Attribute::Bool(_) | Attribute::Builtin { .. } => Some(alloc::boxed::Box::new(llvm::ConstantOp::new(value.clone(), ty.clone()))),
             _ => None,
         }
     }

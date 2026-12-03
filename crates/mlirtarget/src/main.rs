@@ -99,9 +99,9 @@ fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     // MLIR bytecode (`.mlirbc`) comes in as the module it holds, as `mlir-opt` reads it;
     // LLVM IR (`.ll`) and bitcode (`.bc`) come in as the llvm dialect, as `mlir-translate --import-llvm`
     let src = if let Some(r) = mlirbc {
-        let op = r.read(&bytes, &x)?;
+        let module = r.read(&bytes, &x)?;
         // generic, every location kept: nothing the bytecode held is lost on the way to the passes
-        mlirformat::MlirOpt::default().show(&mlirformat::Module { items: vec![mlirformat::Item::Op(op)] }).to_string()
+        mlirformat::MlirOpt::default().show(&module).to_string()
     } else if mlirbytecode::Read::recognizes(&mlirbytecode::LlvmBitcodeFormat::default(), &bytes) {
         mlirbytecode::LlvmBitcodeFormat::to_mlir(&bytes)?
     } else {
@@ -125,8 +125,9 @@ fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         }
         // the module after its passes as LLVM IR or bitcode, as `mlir-translate --mlir-to-llvmir`
         Some(kind @ ("llvm" | "bc")) => {
-            let op = host.opt.parse_op(&out)?;
-            let bytes = if kind == "llvm" { mlirbytecode::LlvmIrFormat::source(&op)?.into_bytes() } else { mlirbytecode::LlvmBitcodeFormat::bitcode(&op)? };
+            let mlirformat::Module { items, ir } = host.opt.parse(&out)?;
+            let op = items.into_iter().find_map(|i| if let mlirformat::Item::Op(o) = i { Some(o) } else { None }).ok_or("no op to write")?;
+            let bytes = if kind == "llvm" { mlirbytecode::LlvmIrFormat::source(&ir, &op)?.into_bytes() } else { mlirbytecode::LlvmBitcodeFormat::bitcode(&ir, &op)? };
             match inv.output.as_deref() {
                 None | Some("-") => std::io::Write::write_all(&mut std::io::stdout(), &bytes)?,
                 Some(path) => std::fs::write(path, bytes)?,
@@ -136,10 +137,10 @@ fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         // the module after its passes as MLIR bytecode, as `mlir-opt --emit-bytecode`
         Some("mlirbc") => {
             // a module, not `parse_op`: the printed text may open with attribute aliases (`#map = ...`)
-            let module = host.opt.parse(&out)?;
-            let op = module.items.into_iter().find_map(|i| if let mlirformat::Item::Op(o) = i { Some(o) } else { None }).ok_or("no op to write")?;
+            let mlirformat::Module { items, ir } = host.opt.parse(&out)?;
+            let op = items.into_iter().find_map(|i| if let mlirformat::Item::Op(o) = i { Some(o) } else { None }).ok_or("no op to write")?;
             let writer = host.binaries.writer(mlirbytecode::BytecodeFormat::NAME).ok_or("no MLIR bytecode writer")?;
-            let bytes = writer.write(&op, &x)?;
+            let bytes = writer.write(&ir, &op, &x)?;
             match inv.output.as_deref() {
                 None | Some("-") => std::io::Write::write_all(&mut std::io::stdout(), &bytes)?,
                 Some(path) => std::fs::write(path, bytes)?,

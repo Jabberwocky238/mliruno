@@ -181,7 +181,7 @@ impl NvgpuToNvvm {
     }
 
     fn groups<'v>(cr: &Cr<'_, '_, '_>, op: OpId, operands: &'v [Vec<ValueId>]) -> Vec<&'v [Vec<ValueId>]> {
-        let sizes = cr.rw.body.segments(op, "operandSegmentSizes").unwrap_or_else(|| vec![1; operands.len()]);
+        let sizes = crate::targets::operand_segments(cr.rw.body, op).unwrap_or_else(|| vec![1; operands.len()]);
         let mut rest = operands;
         sizes.into_iter().map(|n| {
             let (g, r) = rest.split_at(n.min(rest.len()));
@@ -296,7 +296,7 @@ impl NvgpuToNvvm {
         let ld_ty = if regs > 1 { LlvmType::literal(vec![Type::int(32); regs as usize]) } else { Type::int(32) };
         let Some(tiles) = Self::int(cr, op, "numTiles") else { return false };
         let transpose = Self::unit(cr, op, "transpose");
-        let src = cr.rw.body[op].operands[0];
+        let src = cr.rw.body[op].operands()[0];
         let indices: Vec<ValueId> = Self::firsts(&operands[1..]);
         cr.rw.set_before(op);
         let Some(ptr) = Self::element_ptr(cr, o, src, operands[0][0], &indices) else { return false };
@@ -322,7 +322,7 @@ impl NvgpuToNvvm {
     }
 
     fn mma_types(cr: &Cr<'_, '_, '_>, op: OpId, b_from_a: bool) -> Option<(MmaType, MmaType, MmaType, bool)> {
-        let ops = &cr.rw.body[op].operands;
+        let ops = &cr.rw.body[op].operands();
         let (a, b, c) = (Self::ty(cr, ops[0]), Self::ty(cr, ops[if b_from_a { 0 } else { 1 }]), Self::ty(cr, ops[2]));
         if matches!(a.element_type(), Type::Float(FloatKind::F32)) && !Self::unit(cr, op, "tf32Enabled") {
             return None;
@@ -427,7 +427,7 @@ impl NvgpuToNvvm {
     #[convert("nvgpu.device_async_copy")]
     fn async_copy(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: LlvmOptions) -> bool {
         let g = Self::groups(cr, op, operands);
-        let orig = cr.rw.body[op].operands.clone();
+        let orig = cr.rw.body[op].operands().clone();
         let src_at = g[0].len() + g[1].len();
         let (Some(dst_s), Some(src_s)) = (Self::memref(cr, orig[0]), Self::memref(cr, orig[src_at])) else { return false };
         if o.address_space(&dst_s).is_none() || o.address_space(&src_s).is_none() {
@@ -486,10 +486,10 @@ impl NvgpuToNvvm {
         let mut module = None;
         let mut gpu = None;
         while let Some(p) = body.parent_op(m) {
-            if gpu.is_none() && body[p].name == "gpu.module" {
+            if gpu.is_none() && body[p].name() == "gpu.module" {
                 gpu = Some(p);
             }
-            if module.is_none() && body[p].name == "builtin.module" {
+            if module.is_none() && body[p].name() == "builtin.module" {
                 module = Some(p);
             }
             m = p;
@@ -509,9 +509,9 @@ impl NvgpuToNvvm {
             .with("sym_visibility", Attribute::str("private"))
             .with("type", Attribute::Type(ty.clone()))
             .with("alignment", Attribute::i64(8));
-        let loc = cr.rw.body[func].loc.clone();
+        let loc = cr.rw.body[func].loc().clone();
         let g = cr.rw.create(data, &[]);
-        cr.rw.body[g].loc = loc;
+        cr.rw.body[g].set_loc(loc);
         cr.rw.ip = saved;
         cr.replace_new(op, OpData::build("memref.get_global").with("name", Attribute::SymbolRef(vec![name.into()])), &[ty]);
         true
@@ -519,7 +519,7 @@ impl NvgpuToNvvm {
 
     #[convert("nvgpu.mbarrier.get")]
     fn mbarrier_get(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: LlvmOptions) -> bool {
-        let group = cr.rw.body[op].operands[0];
+        let group = cr.rw.body[op].operands()[0];
         let res = Self::ty(cr, cr.rw.body[op].results[0]);
         cr.rw.set_before(op);
         let Some(p) = Self::mbarrier_ptr(cr, o, group, operands[0][0], operands[1][0]) else { return false };
@@ -530,7 +530,7 @@ impl NvgpuToNvvm {
 
     #[convert("nvgpu.mbarrier.init")]
     fn mbarrier_init(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: LlvmOptions) -> bool {
-        let group = cr.rw.body[op].operands[0];
+        let group = cr.rw.body[op].operands()[0];
         cr.rw.set_before(op);
         let Some(p) = Self::mbarrier_ptr(cr, o, group, operands[0][0], operands[2][0]) else { return false };
         let count = Self::trunc32(cr, operands[1][0]);
@@ -542,7 +542,7 @@ impl NvgpuToNvvm {
 
     #[convert("nvgpu.mbarrier.arrive")]
     fn mbarrier_arrive(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: LlvmOptions) -> bool {
-        let group = cr.rw.body[op].operands[0];
+        let group = cr.rw.body[op].operands()[0];
         cr.rw.set_before(op);
         let Some(p) = Self::mbarrier_ptr(cr, o, group, operands[0][0], operands[1][0]) else { return false };
         let data = OpData::build("nvvm.mbarrier.arrive").operands(&[p]).with("scope", Self::mem_scope("cta")).with("relaxed", Attribute::Bool(false));
@@ -552,7 +552,7 @@ impl NvgpuToNvvm {
 
     #[convert("nvgpu.mbarrier.arrive.nocomplete")]
     fn mbarrier_arrive_nocomplete(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: LlvmOptions) -> bool {
-        let group = cr.rw.body[op].operands[0];
+        let group = cr.rw.body[op].operands()[0];
         cr.rw.set_before(op);
         let Some(p) = Self::mbarrier_ptr(cr, o, group, operands[0][0], operands[1][0]) else { return false };
         let count = Self::trunc32(cr, operands[2][0]);
@@ -562,7 +562,7 @@ impl NvgpuToNvvm {
 
     #[convert("nvgpu.mbarrier.test.wait")]
     fn mbarrier_test_wait(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: LlvmOptions) -> bool {
-        let group = cr.rw.body[op].operands[0];
+        let group = cr.rw.body[op].operands()[0];
         cr.rw.set_before(op);
         let Some(p) = Self::mbarrier_ptr(cr, o, group, operands[0][0], operands[2][0]) else { return false };
         let data = OpData::build("nvvm.mbarrier.test.wait").operands(&[p, operands[1][0]]).with("scope", Self::mem_scope("cta")).with("relaxed", Attribute::Bool(false));
@@ -572,7 +572,7 @@ impl NvgpuToNvvm {
 
     #[convert("nvgpu.mbarrier.arrive.expect_tx")]
     fn mbarrier_arrive_expect_tx(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: LlvmOptions) -> bool {
-        let group = cr.rw.body[op].operands[0];
+        let group = cr.rw.body[op].operands()[0];
         cr.rw.set_before(op);
         let Some(p) = Self::mbarrier_ptr(cr, o, group, operands[0][0], operands[2][0]) else { return false };
         let tx = Self::trunc32(cr, operands[1][0]);
@@ -588,7 +588,7 @@ impl NvgpuToNvvm {
 
     #[convert("nvgpu.mbarrier.try_wait.parity")]
     fn mbarrier_try_wait_parity(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: LlvmOptions) -> bool {
-        let group = cr.rw.body[op].operands[0];
+        let group = cr.rw.body[op].operands()[0];
         cr.rw.set_before(op);
         let Some(p) = Self::mbarrier_ptr(cr, o, group, operands[0][0], operands[3][0]) else { return false };
         let ticks = Self::trunc32(cr, operands[2][0]);
@@ -600,7 +600,7 @@ impl NvgpuToNvvm {
     #[convert("nvgpu.tma.async.load")]
     fn tma_load(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: LlvmOptions) -> bool {
         let g = Self::groups(cr, op, operands);
-        let orig = cr.rw.body[op].operands.clone();
+        let orig = cr.rw.body[op].operands().clone();
         let (dst, bars, desc, coords, id) = (g[0][0][0], g[1][0][0], g[2][0][0], Self::firsts(g[3]), g[4][0][0]);
         let (mask, pred) = (Self::firsts(g[5]), Self::firsts(g[6]));
         cr.rw.set_before(op);
@@ -625,7 +625,7 @@ impl NvgpuToNvvm {
     #[convert("nvgpu.tma.async.store")]
     fn tma_store(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: LlvmOptions) -> bool {
         let g = Self::groups(cr, op, operands);
-        let orig = cr.rw.body[op].operands.clone();
+        let orig = cr.rw.body[op].operands().clone();
         let (src, desc, coords, pred) = (g[0][0][0], g[1][0][0], Self::firsts(g[2]), Self::firsts(g[3]));
         cr.rw.set_before(op);
         let Some(src) = Self::element_ptr(cr, o, orig[0], src, &[]) else { return false };
@@ -643,7 +643,7 @@ impl NvgpuToNvvm {
 
     #[convert("nvgpu.tma.create.descriptor")]
     fn tma_create_descriptor(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions) -> bool {
-        let (tensor, res) = (cr.rw.body[op].operands[0], cr.rw.body[op].results[0]);
+        let (tensor, res) = (cr.rw.body[op].operands()[0], cr.rw.body[op].results[0]);
         let Some(data_type) = tensor_map_data_type(Self::ty(cr, tensor).element_type()) else { return false };
         let Some(NvgpuType::TensorMap { swizzle, l2promo, oob, interleave, .. }) = Self::nv(cr, res) else { return false };
         let ptr: Type<'_> = LlvmType::ptr();
@@ -687,7 +687,7 @@ impl NvgpuToNvvm {
     fn enclosing_module(cr: &Cr<'_, '_, '_>, mut op: OpId) -> Option<OpId> {
         let body = &cr.rw.body;
         loop {
-            if body[op].name == "builtin.module" {
+            if body[op].name() == "builtin.module" {
                 return Some(op);
             }
             op = body.parent_op(op)?;
@@ -716,7 +716,7 @@ impl NvgpuToNvvm {
 
     #[convert("nvgpu.warpgroup.generate.descriptor")]
     fn warpgroup_descriptor(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: LlvmOptions) -> bool {
-        let (tensor, map) = (cr.rw.body[op].operands[0], cr.rw.body[op].operands[1]);
+        let (tensor, map) = (cr.rw.body[op].operands()[0], cr.rw.body[op].operands()[1]);
         let Some(NvgpuType::TensorMap { swizzle, tensor: mt, .. }) = Self::nv(cr, map) else { return false };
         let (layout, sw): (i64, i64) = match swizzle {
             Swizzle::B128 => (128, 1),
@@ -761,7 +761,7 @@ impl NvgpuToNvvm {
 
     #[convert("nvgpu.warpgroup.mma")]
     fn warpgroup_mma(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions) -> bool {
-        let orig = cr.rw.body[op].operands.clone();
+        let orig = cr.rw.body[op].operands().clone();
         let (Some(ta), Some(tb)) = (Self::wg_tensor(cr, orig[0]), Self::wg_tensor(cr, orig[1])) else { return false };
         let Some(NvgpuType::WarpgroupAccumulator { fragmented }) = Self::nv(cr, orig[2]) else { return false };
         let (Some(da), Some(db)) = (ta.dims(), tb.dims()) else { return false };
@@ -880,7 +880,7 @@ impl NvgpuToNvvm {
     #[convert("nvgpu.warpgroup.mma.store")]
     fn warpgroup_store(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions) -> bool {
         let d = operands[0][0];
-        let memref = cr.rw.body[op].operands[1];
+        let memref = cr.rw.body[op].operands()[1];
         let Ok(LlvmType::Struct { body: Some(blocks), .. }) = LlvmType::try_from(&Self::ty(cr, d)) else { return false };
         let sizes: Vec<usize> = blocks.iter().map(|b| match LlvmType::try_from(b) {
             Ok(LlvmType::Struct { body: Some(m), .. }) => m.len(),
@@ -967,7 +967,7 @@ impl NvgpuToNvvm {
     #[convert("nvgpu.rcp")]
     fn rcp(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: LlvmOptions) -> bool {
         let src = operands[0][0];
-        let in_ty = Self::ty(cr, cr.rw.body[op].operands[0]);
+        let in_ty = Self::ty(cr, cr.rw.body[op].operands()[0]);
         cr.rw.set_before(op);
         if in_ty.dims().is_some_and(|d| d.len() == 1) {
             let r = Self::rcp_1d(cr, in_ty, src);

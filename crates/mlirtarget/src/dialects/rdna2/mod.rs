@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 
 use crate::dialects::image::Layouts;
 use crate::dialects::isa::{OpRows, RegType, ShaderStage};
-use mlirformat::{Attribute, Error, Region, Type, mlir};
+use mlirformat::{Attribute, Error, RegionId, Type, mlir};
 
 pub use isa::{Ds as Rdna2Ds, Family as Rdna2Family, Fields as Rdna2Fields, Flag as Rdna2Flag, Flat as Rdna2Flat, Format as Rdna2Format, Int as Rdna2Int, Key as Rdna2Key, Operand as Rdna2Operand, Reg as Rdna2Reg, Salu as Rdna2Salu, Slot as Rdna2Slot, Smem as Rdna2Smem, Valu as Rdna2Valu};
 pub use opcodes::{HASHES as RDNA2_HASHES, Opcode as Rdna2Opcode};
@@ -93,7 +93,7 @@ pub struct Rdna2Kernel<'a> {
     pub vgprs: Option<u32>,
     pub pad: Option<u64>,
     pub align: Option<u64>,
-    pub body: Region<'a>,
+    pub body: RegionId,
 }
 
 #[mlir::dialect("rdna2", ops = [Rdna2Input, Rdna2Kernel])]
@@ -105,7 +105,7 @@ macro_rules! sets {
             #[doc = concat!("`", $op, "`")]
             #[mlir::op($op, format = "attr-dict-with-keyword $body")]
             pub struct $ty<'a> {
-                pub body: Region<'a>,
+                pub body: RegionId,
             }
         )*
 

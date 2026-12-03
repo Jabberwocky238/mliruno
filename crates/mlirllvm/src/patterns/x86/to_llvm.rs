@@ -33,7 +33,7 @@ impl X86ToLlvm {
 
     fn intrinsic(cr: &Cr<'_, '_, '_>, op: OpId) -> Option<String> {
         let b = &cr.rw.body;
-        let operand = |i: usize| b[b[op].operands[i]].ty.clone();
+        let operand = |i: usize| b[b[op].operands()[i]].ty.clone();
         let result = || b[b[op].results[0]].ty.clone();
         let suffix = |t: &Type<'_>| Some(format!(".{}", Self::bits(t)?));
         let pspd = |t: &Type<'_>| if *t.element_type() == Type::Float(mlirformat::FloatKind::F32) { "ps" } else { "pd" };
@@ -42,7 +42,7 @@ impl X86ToLlvm {
             Type::Float(mlirformat::FloatKind::F16) => String::from(f),
             _ => String::new(),
         };
-        Some(match &*b[op].name {
+        Some(match &*b[op].name() {
             "x86.avx512.mask.compress" => String::from("llvm.x86.avx512.mask.compress"),
             "x86.avx512.mask.rndscale" => format!("llvm.x86.avx512.mask.rndscale.{}{}", pspd(&operand(0)), suffix(&operand(0))?),
             "x86.avx512.mask.scalef" => format!("llvm.x86.avx512.mask.scalef.{}{}", pspd(&operand(0)), suffix(&operand(0))?),
@@ -114,10 +114,10 @@ impl X86ToLlvm {
 
     fn transfer(cr: &mut Cr<'_, '_, '_>, op: OpId, ops: &[ValueId], opts: LlvmOptions) -> Option<Vec<ValueId>> {
         let b = &cr.rw.body;
-        let segs = b.segments(op, "operandSegmentSizes")?;
-        let store = b[op].name == "x86.amx.tile_store";
-        let mem = b[b[op].operands[0]].ty.clone();
-        let tile = if store { b[b[op].operands[1 + segs[1]]].ty.clone() } else { b[b[op].results[0]].ty.clone() };
+        let segs = crate::targets::operand_segments(b, op)?;
+        let store = b[op].name() == "x86.amx.tile_store";
+        let mem = b[b[op].operands()[0]].ty.clone();
+        let tile = if store { b[b[op].operands()[1 + segs[1]]].ty.clone() } else { b[b[op].results[0]].ty.clone() };
         let Type::Shaped(s) = mem else { return None };
         let indices = ops[1..1 + segs[1]].to_vec();
         let stride = ops.get(1 + segs[1] + usize::from(store)).copied().filter(|_| segs.last().is_some_and(|n| *n == 1));
@@ -134,14 +134,14 @@ impl X86ToLlvm {
     }
 
     fn operands(cr: &mut Cr<'_, '_, '_>, op: OpId, ops: Vec<ValueId>, opts: LlvmOptions) -> Option<Vec<ValueId>> {
-        let name = cr.rw.body[op].name.clone();
+        let name = alloc::string::String::from(cr.rw.body[op].name());
         Some(match &*name {
             "x86.avx512.mask.compress" => {
                 let ty = Self::ty(cr, ops[1]);
                 let src = match ops.get(2) {
                     Some(s) => *s,
                     None => {
-                        let value = cr.rw.body[op].get("constant_src").cloned().unwrap_or_else(|| {
+                        let value = cr.rw.body[op].get("constant_src").unwrap_or_else(|| {
                             let zero = match ty.element_type() {
                                 Type::Float(k) => Scalar::Float(mlirformat::ApFloat::from_f64(*k, 0.0).expect("a float")),
                                 e => Scalar::Int(mlirformat::ApInt::zero(e.bit_width().unwrap_or(32))),
@@ -158,7 +158,7 @@ impl X86ToLlvm {
                 vec![ops[0], ops[1], scale]
             }
             "x86.avx.bcst_to_f32.packed" | "x86.avx.cvt.packed.even.indexed_to_f32" | "x86.avx.cvt.packed.odd.indexed_to_f32" => {
-                let Type::Shaped(s) = cr.rw.body[cr.rw.body[op].operands[0]].ty.clone() else { return None };
+                let Type::Shaped(s) = cr.rw.body[cr.rw.body[op].operands()[0]].ty.clone() else { return None };
                 vec![MemrefToLlvm::buffer_ptr(cr, opts, &s, ops[0])?]
             }
             "x86.amx.tile_zero" => {
@@ -167,7 +167,7 @@ impl X86ToLlvm {
             }
             "x86.amx.tile_load" | "x86.amx.tile_store" => Self::transfer(cr, op, &ops, opts)?,
             "x86.amx.tile_mulf" | "x86.amx.tile_muli" => {
-                let (lt, rt) = (cr.rw.body[cr.rw.body[op].operands[0]].ty.clone(), cr.rw.body[cr.rw.body[op].operands[1]].ty.clone());
+                let (lt, rt) = (cr.rw.body[cr.rw.body[op].operands()[0]].ty.clone(), cr.rw.body[cr.rw.body[op].operands()[1]].ty.clone());
                 let a = Self::tile_sizes(cr, &lt)?;
                 let b = Self::tile_sizes(cr, &rt)?;
                 vec![a[0], b[1], a[1], ops[2], ops[0], ops[1]]

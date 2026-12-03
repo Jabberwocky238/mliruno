@@ -6,7 +6,7 @@ use alloc::string::ToString;
 use alloc::vec::Vec;
 use core::fmt;
 
-use mlirformat::{Attribute, Error, Type, Value, mlir};
+use mlirformat::{Attribute, Error, Type, ValueId, mlir};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::{HASHES, Opcode};
@@ -286,7 +286,7 @@ pub struct Salu<'a> {
     pub src1: Option<Operand>,
     pub simm16: Option<i64>,
     #[slot(types)]
-    pub operands: Vec<Value<'a>>,
+    pub operands: Vec<ValueId>,
     pub types: Vec<Type<'a>>,
     pub slots: Option<Vec<Slot>>,
     pub results: Vec<Type<'a>>,
@@ -304,7 +304,7 @@ pub struct Valu<'a> {
     pub clamp: bool,
     pub omod: Option<u32>,
     #[slot(types)]
-    pub operands: Vec<Value<'a>>,
+    pub operands: Vec<ValueId>,
     pub types: Vec<Type<'a>>,
     pub slots: Option<Vec<Slot>>,
     pub results: Vec<Type<'a>>,
@@ -321,7 +321,7 @@ pub struct Smem<'a> {
     pub glc: bool,
     pub dlc: bool,
     #[slot(types)]
-    pub operands: Vec<Value<'a>>,
+    pub operands: Vec<ValueId>,
     pub types: Vec<Type<'a>>,
     pub slots: Option<Vec<Slot>>,
     pub results: Vec<Type<'a>>,
@@ -339,7 +339,7 @@ pub struct Flat<'a> {
     pub slc: bool,
     pub dlc: bool,
     #[slot(types)]
-    pub operands: Vec<Value<'a>>,
+    pub operands: Vec<ValueId>,
     pub types: Vec<Type<'a>>,
     pub slots: Option<Vec<Slot>>,
     pub results: Vec<Type<'a>>,
@@ -356,7 +356,7 @@ pub struct Ds<'a> {
     pub offset1: Option<i64>,
     pub gds: bool,
     #[slot(types)]
-    pub operands: Vec<Value<'a>>,
+    pub operands: Vec<ValueId>,
     pub types: Vec<Type<'a>>,
     pub slots: Option<Vec<Slot>>,
     pub results: Vec<Type<'a>>,
@@ -508,7 +508,7 @@ pub enum Family {
 impl Family {
     pub fn of(name: &str) -> Option<Family> {
         use mlirformat::Op;
-        [(Salu::NAME, Family::Salu), (Valu::NAME, Family::Valu), (Smem::NAME, Family::Smem), (Flat::NAME, Family::Flat), (Ds::NAME, Family::Ds)].into_iter().find(|(n, _)| *n == name).map(|(_, f)| f)
+        [(<Salu<'static> as Op<'static>>::spec().name, Family::Salu), (<Valu<'static> as Op<'static>>::spec().name, Family::Valu), (<Smem<'static> as Op<'static>>::spec().name, Family::Smem), (<Flat<'static> as Op<'static>>::spec().name, Family::Flat), (<Ds<'static> as Op<'static>>::spec().name, Family::Ds)].into_iter().find(|(n, _)| *n == name).map(|(_, f)| f)
     }
 
     const fn holds(format: Format) -> Option<Family> {

@@ -38,17 +38,19 @@ impl OpenClGlobal {
             for v in body[o].results.clone() {
                 body[v].ty = Self::map_type(&body[v].ty);
             }
-            for r in body[o].regions.clone() {
+            for r in body[o].regions().clone() {
                 for b in body[r].blocks.clone() {
                     for a in body[b].args.clone() {
                         body[a].ty = Self::map_type(&body[a].ty);
                     }
                 }
             }
-            let props: Vec<NamedAttr<'_>> = body[o].properties.iter().map(Self::map_named).collect();
-            body[o].properties = props;
-            let attrs: Vec<NamedAttr<'_>> = body[o].attributes.iter().map(Self::map_named).collect();
-            body[o].attributes = attrs;
+            let props: Vec<NamedAttr<'_>> = body[o].properties().iter().map(Self::map_named).collect();
+            for a in props {
+                body[o].set(&a.name, a.value.unwrap_or(Attribute::Unit));
+            }
+            let attrs: Vec<NamedAttr<'_>> = body[o].attributes().iter().map(Self::map_named).collect();
+            body[o].set_attributes(attrs);
         }
     }
 }

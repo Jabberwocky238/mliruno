@@ -58,7 +58,7 @@ impl MathToRocdl {
 
     #[convert("math.acos", "math.acosh", "math.asin", "math.asinh", "math.atan", "math.atanh", "math.atan2", "math.cbrt", "math.ceil", "math.cos", "math.cosh", "math.sinh", "math.exp", "math.exp2", "math.expm1", "math.floor", "math.log", "math.log10", "math.log1p", "math.log2", "math.powf", "math.rsqrt", "math.sin", "math.tanh", "math.tan", "math.erf", "math.erfc", "math.fpowi", "arith.remf")]
     fn ocml(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathRocdlOptions) -> bool {
-        let name = cr.rw.body[op].name.clone();
+        let name = alloc::string::String::from(cr.rw.body[op].name());
         let Some((_, fns)) = OCML.iter().find(|(n, _)| **n == *name) else { return false };
         let ops: Vec<ValueId> = operands.iter().flatten().copied().collect();
         cr.lib_call(op, &ops, fns)
@@ -79,7 +79,7 @@ impl MathToRocdl {
             cr.rw.set_before(op);
             return cr.unroll_vectors(op, &ops, |cr, t, pieces| cr.build(OpData::build("rocdl.fmed3").operands(pieces), t));
         }
-        let orig = cr.rw.body[op].operands.clone();
+        let orig = cr.rw.body[op].operands().clone();
         cr.replace_new(op, OpData::build("rocdl.fmed3").operands(&orig), &[ty]);
         true
     }

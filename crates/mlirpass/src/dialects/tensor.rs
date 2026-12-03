@@ -12,6 +12,7 @@ use mlirformat::{AffineExpr, AffineMap, Attribute, Dim, Type};
 use mlirformat::interfaces::destination_style_op_interface::DestinationStyleOpInterface;
 
 use super::{dim_speculatability, dps_one, reify_one};
+use mlirformat::{affine_ops, linalg};
 
 dps_one! {
     InsertOp<'a> => 1,
@@ -173,6 +174,7 @@ fn collapse<'a>(o: &CollapseShapeOp<'a>, rw: &mut Rewriter<'_, 'a>, result: &[i6
 
 #[cfg(feature = "dialect.bufferization")]
 mod bufferizable {
+    use mlirformat::{affine_ops, linalg};
     use mlirformat::{bufferization, linalg_hand, memref, tensor};
     use crate::patterns::slice::ofr_dropped;
     use crate::patterns::slice::ofr_subview_type;
@@ -274,7 +276,7 @@ use mlirformat::interfaces::types::{Operand};
             if rw.body[buffer].ty == ty {
                 replace_with_buffers(rw, op, &[buffer]);
             } else {
-                replace_gen::<memref::CastOp>(rw, op, &[buffer], ty);
+                { let v = rw.put(memref::CastOp::new(buffer, rw.body[buffer].ty.clone(), ty)); replace_with_buffers(rw, op, &[v]) };
             }
             Ok(())
         }
@@ -317,7 +319,7 @@ use mlirformat::interfaces::types::{Operand};
                 };
                 let space = space_of(&rw.body[buffer].ty);
                 let ty = BufferizationOptions::memref(&rt, layout, space);
-                replace_new(rw, op, OpData::build("memref.collapse_shape").operands(&[buffer]).with("reassociation", reassociation), ty);
+                replace_gen_attrs::<memref::CollapseShapeOp>(rw, op, &[buffer], ty, alloc::vec![mlirformat::NamedAttr::of("reassociation", reassociation)]);
                 return Ok(());
             }
             if !bt.guaranteed_collapsible(&groups) {
@@ -325,12 +327,12 @@ use mlirformat::interfaces::types::{Operand};
                 let alloc = state.allocate_tensor_for(rw, src, true)?;
                 let Type::Shaped(st) = rw.body[src].ty.clone() else { return Err(Error("expected a tensor".into())) };
                 let mty = BufferizationOptions::identity(&st, space_of(&rw.body[buffer].ty));
-                let t = rw.gen_op::<bufferization::ToBufferOp>(&[alloc], &[mty]);
+                let t = rw.emit(bufferization::ToBufferOp::new(alloc, false, rw.body[alloc].ty.clone(), mty));
                 buffer = rw.body[t].results[0];
             }
             let Type::Shaped(bt) = rw.body[buffer].ty.clone() else { return Err(Error("expected a memref".into())) };
             let ty = bt.collapsed(&groups).ok_or_else(|| Error("cannot collapse".into()))?;
-            replace_new(rw, op, OpData::build("memref.collapse_shape").operands(&[buffer]).with("reassociation", reassociation), ty);
+            replace_gen_attrs::<memref::CollapseShapeOp>(rw, op, &[buffer], ty, alloc::vec![mlirformat::NamedAttr::of("reassociation", reassociation)]);
             Ok(())
         }
     }
@@ -382,7 +384,7 @@ use mlirformat::interfaces::types::{Operand};
         fn bufferize(&self, rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, op: OpId) -> Result<(), Error> {
             let src = rw.body[op].operands()[0];
             let buffer = buffer_of(rw, o, src)?;
-            let name = if rw.body[op].name() == "tensor.dim" { "memref.dim" } else { "memref.rank" };
+            let name = if rw.body[op].is::<tensor::DimOp>() { "memref.dim" } else { "memref.rank" };
             let mut operands = vec![buffer];
             operands.extend(rw.body[op].operands()[1..].iter().copied());
             replace_new(rw, op, OpData::build(name).operands(&operands), Type::Index);
@@ -460,7 +462,7 @@ use mlirformat::interfaces::types::{Operand};
             let mut operands = vec![buffer];
             operands.extend(rw.body[op].operands()[1..].iter().copied());
             let ty = rw.body[rw.body[op].results[0]].ty.clone();
-            let l = rw.create(OpData::build("memref.load").operands(&operands).with("nontemporal", mlirformat::Attribute::Bool(false)), &[ty]);
+            let l = rw.gen_attrs::<memref::LoadOp>(&operands, &[ty], alloc::vec![mlirformat::NamedAttr::of("nontemporal", mlirformat::Attribute::Bool(false))]);
             let v = rw.body[l].results[0];
             replace_with_buffers(rw, op, &[v]);
             Ok(())
@@ -477,12 +479,12 @@ use mlirformat::interfaces::types::{Operand};
             let shape = rw.body[r].ty.dims().unwrap_or_default();
             let t = AnalysisState::new(o).allocate_tensor_for(rw, r, false)?;
             let ty = buffer_type(o, rw.body, t)?;
-            let m = rw.gen_op::<bufferization::ToBufferOp>(&[t], &[ty]);
+            let m = rw.emit(bufferization::ToBufferOp::new(t, false, rw.body[t].ty.clone(), ty));
             let buffer = rw.body[m].results[0];
             let elements = rw.body[op].operands().to_vec();
             if !elements.is_empty() {
                 if shape.is_empty() {
-                    rw.gen_op::<memref::StoreOp>(&[elements[0], buffer], &[]);
+                    rw.emit(memref::StoreOp::new(elements[0], buffer, alloc::vec![], None, None, rw.body[elements[0]].ty.clone(), rw.body[buffer].ty.clone(), Type::Index));
                 } else {
                     let max = *shape.iter().max().expect("a shape");
                     let constants: Vec<ValueId> = (0..max).map(|i| rw.value_of(Ofr::C(i))).collect();
@@ -499,7 +501,7 @@ use mlirformat::interfaces::types::{Operand};
     fn store(rw: &mut Rewriter<'_, '_>, value: ValueId, buffer: ValueId, indices: &[ValueId]) {
         let mut operands = vec![value, buffer];
         operands.extend(indices);
-        rw.create(OpData::build("memref.store").operands(&operands).with("nontemporal", mlirformat::Attribute::Bool(false)), &[]);
+        rw.gen_attrs::<memref::StoreOp>(&operands, &[], alloc::vec![mlirformat::NamedAttr::of("nontemporal", mlirformat::Attribute::Bool(false))]);
     }
 
     fn stores(rw: &mut Rewriter<'_, '_>, dim: usize, buffer: ValueId, shape: &[i64], constants: &[ValueId], it: &mut impl Iterator<Item = ValueId>, indices: &mut Vec<ValueId>) {
@@ -597,7 +599,7 @@ use mlirformat::interfaces::types::{Operand};
             self.set_start(blk);
             let indices: Vec<ValueId> = (0..rank)
                 .map(|d| {
-                    let i = self.create(OpData::build("linalg.index").with("dim", mlirformat::Attribute::i64(d as i64)), &[Type::Index]);
+                    let i = self.gen_attrs::<linalg::IndexOp>(&[], &[Type::Index], alloc::vec![mlirformat::NamedAttr::of("dim", mlirformat::Attribute::i64(d as i64))]);
                     self.body[i].results[0]
                 })
                 .collect();
@@ -605,7 +607,7 @@ use mlirformat::interfaces::types::{Operand};
             self.merge_blocks(from, blk, &indices);
             let y = self.body.last_op(blk).expect("a terminator");
             let v = self.body[y].operands()[0];
-            self.replace_gen::<linalg_hand::Yield>(y, &[v], &[]);
+            self.replace_by(y, linalg_hand::Yield::new(alloc::vec![v], alloc::vec![self[v].ty.clone()]));
             self.body[m].results[0]
         }
     }
@@ -643,7 +645,7 @@ use mlirformat::interfaces::types::{Operand};
             let (m, blk) = rw.map_into(t);
             rw.set_start(blk);
             let v = rw.body[op].operands()[0];
-            rw.gen_op::<linalg_hand::Yield>(&[v], &[]);
+            rw.emit(linalg_hand::Yield::new(alloc::vec![v], alloc::vec![rw.body[v].ty.clone()]));
             rw.ip = saved;
             let r = rw.body[m].results[0];
             rw.replace_op(op, &[r]);
@@ -665,7 +667,7 @@ use mlirformat::interfaces::types::{Operand};
             no_memory_space(o, rw.body, op)?;
             let Type::Shaped(rt) = rw.body[rw.body[op].results[0]].ty.clone() else { return Err(Error("expected a tensor".into())) };
             let mty = BufferizationOptions::memref(&rt, None, None);
-            let m = rw.gen_op::<bufferization::ToBufferOp>(&[t], &[mty.clone()]);
+            let m = rw.emit(bufferization::ToBufferOp::new(t, false, rw.body[t].ty.clone(), mty.clone()));
             let dst = rw.body[m].results[0];
             let dim = match rw.body[op].get("dim") {
                 Some(mlirformat::Attribute::Int { lit, .. }) => lit.trim().parse::<usize>().unwrap_or(0),
@@ -726,10 +728,10 @@ use mlirformat::interfaces::types::{Operand};
                     continue;
                 }
                 let k = rw.value_of(Ofr::C(i as i64));
-                let dim = rw.gen_op::<tensor::DimOp>(&[src, k], &[Type::Index]);
+                let dim = rw.emit(tensor::DimOp::new(src, k, rw.body[src].ty.clone(), Type::Index, Type::Index));
                 let sd = rw.body[dim].results[0];
                 let (l, h) = (rw.value_of(low[i]), rw.value_of(high[i]));
-                rw.create(OpData::build("affine.apply").operands(&[sd, l, h]).with("map", mlirformat::Attribute::from(&sum)), &[Type::Index]);
+                rw.emit_or_fold(affine_ops::Apply::new(alloc::vec![sd, l, h], mlirformat::Attribute::from(&sum), rw.body[sd].ty.clone(), Type::Index));
             }
             let t = AnalysisState::new(o).allocate_tensor_for(rw, r, false)?;
             let filled = rw.lower_generate_like(t, rw.body[op].regions()[0]);
@@ -779,10 +781,10 @@ use mlirformat::interfaces::types::{Operand};
                 let t = AnalysisState::new(o).allocate_tensor_for(rw, source, true)?;
                 let space = m.extras.iter().find(|a| !a.is_layout()).cloned();
                 let mty = BufferizationOptions::memref(&m, None, space);
-                let c = rw.gen_op::<bufferization::ToBufferOp>(&[t], &[mty]);
+                let c = rw.emit(bufferization::ToBufferOp::new(t, false, rw.body[t].ty.clone(), mty));
                 src = rw.body[c].results[0];
             }
-            let n = rw.gen_op::<memref::ReshapeOp>(&[src, sh], &[ty]);
+            let n = rw.emit(memref::ReshapeOp::new(src, sh, rw.body[src].ty.clone(), rw.body[sh].ty.clone(), ty));
             let v = rw.body[n].results[0];
             replace_with_buffers(rw, op, &[v]);
             Ok(())

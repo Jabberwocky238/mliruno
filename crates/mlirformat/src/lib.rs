@@ -42,6 +42,7 @@ pub mod affine_expr;
 pub mod interfaces;
 mod common;
 mod dialects;
+mod directives;
 mod printer;
 mod ids;
 pub mod numbering;

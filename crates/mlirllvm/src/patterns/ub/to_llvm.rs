@@ -11,7 +11,7 @@ pub struct UbToLlvm;
 impl UbToLlvm {
     #[convert("ub.poison")]
     fn poison(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        if !cr.rw.body[op].get("value").is_some_and(Attribute::is_poison) {
+        if !cr.rw.body[op].get("value").is_some_and(|a| Attribute::is_poison(&a)) {
             return false;
         }
         let Some(tc) = cr.type_converter() else { return false };

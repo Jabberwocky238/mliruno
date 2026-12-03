@@ -729,6 +729,8 @@ impl Field {
             Role::Prop { int: Some("i1"), default: Some(v), dialect: None, .. } => return Some(Attribute::Bool(!matches!(v, "0" | "false"))),
             Role::Prop { int: Some(t), default: Some(v), dialect: None, .. } => return Some(Attribute::Int { lit: Str::Borrowed(v), ty: Type::try_from(t).ok() }),
             Role::Prop { int: None, default: Some(v @ ("true" | "false")), dialect: None, .. } => return Some(Attribute::Bool(v == "true")),
+            Role::Prop { int: None, dense: None, dialect: None, default: Some("[]"), .. } => return Some(Attribute::Array(Vec::new())),
+            Role::Prop { dense: Some(el), default: Some("{}"), .. } => return Some(Attribute::DenseArray { ty: Type::try_from(el).ok()?, values: alloc::boxed::Box::new([]) }),
             _ => {}
         }
         let Role::Prop { dialect: Some(d), default: Some(body), .. } = self.role else { return None };
@@ -807,10 +809,17 @@ pub enum Elem<'f> {
     QVar(&'f str),
     TypeOf(&'f str, bool),
     FnType(Vec<&'f str>, Vec<&'f str>),
+    /// `type($a, $b)`: the types of several operand or result groups as one list (what
+    /// `type(operands)` is when a group of them is variadic)
+    TypeList(Vec<&'f str>),
     AttrDict(bool),
+    /// `prop-dict`: the properties the format spells nowhere else, as `<{...}>`
+    PropDict,
     Group { anchor: &'f str, elems: Vec<Elem<'f>> },
     Zip { integers: &'f str, values: &'f str },
     Custom { name: &'f str, parts: Vec<Elem<'f>> },
+    /// `custom<Name>(args)` read and printed by Rust code of its own (`crate::directives`)
+    Native { name: &'f str, args: Vec<Elem<'f>> },
     OiList(Vec<Elem<'f>>),
 }
 
@@ -866,6 +875,13 @@ impl<'f> Format<'f> {
         after.find(|e| !maybe_empty(e)) == Some(&Elem::Lit(":"))
     }
 
+    /// Whether the properties are a `prop-dict` of their own, apart from the `attr-dict`
+    pub fn prop_dict(&self) -> bool {
+        let mut flat = Vec::new();
+        Elem::flatten(&self.elems, &mut flat);
+        flat.contains(&&Elem::PropDict)
+    }
+
     pub fn keyword_dict(&self) -> bool {
         let mut flat = Vec::new();
         Elem::flatten(&self.elems, &mut flat);
@@ -902,7 +918,8 @@ impl<'f> Elem<'f> {
             if let Some(after) = rest.strip_prefix("custom<") {
                 let (elem, tail) = Self::custom(after, op)?;
                 out.push(elem);
-                rest = tail;
+                // the anchor of a group the directive begins
+                rest = tail.strip_prefix('^').unwrap_or(tail);
                 continue;
             }
             if let Some(after) = rest.strip_prefix("oilist(") {
@@ -928,6 +945,7 @@ impl<'f> Elem<'f> {
                 }
                 _ if rest.starts_with("attr-dict-with-keyword") => (Self::AttrDict(true), &rest["attr-dict-with-keyword".len()..]),
                 _ if rest.starts_with("attr-dict") => (Self::AttrDict(false), &rest["attr-dict".len()..]),
+                _ if rest.starts_with("prop-dict") => (Self::PropDict, &rest["prop-dict".len()..]),
                 _ if rest.starts_with("qualified(") => {
                     let (mut inner, tail) = Self::list(&rest["qualified(".len()..], op)?;
                     let (Some(elem), true) = (inner.pop(), inner.is_empty()) else { return Err(bad("`qualified(...)` takes one element".into())) };
@@ -939,13 +957,24 @@ impl<'f> Elem<'f> {
                     (elem, close(tail, ')')?)
                 }
                 _ if rest.starts_with("type(") => {
-                    let (name, tail) = var(&rest["type(".len()..])?;
+                    let (name, mut tail) = var(&rest["type(".len()..])?;
+                    let mut names = alloc::vec![name];
+                    while let Some(more) = tail.trim_start().strip_prefix(',') {
+                        let (n, t) = var(more)?;
+                        names.push(n);
+                        tail = t;
+                    }
                     let tail = close(tail, ')')?;
-                    (Self::TypeOf(name, false), tail.strip_prefix('^').unwrap_or(tail))
+                    let elem = if names.len() == 1 { Self::TypeOf(name, false) } else { Self::TypeList(names) };
+                    (elem, tail.strip_prefix('^').unwrap_or(tail))
                 }
                 _ if rest.starts_with("functional-type(") => {
                     let side = |mut s: &'f str, end: char| -> Result<(Vec<&'f str>, &'f str), Error> {
                         let mut names = Vec::new();
+                        // no operands or no results: an empty side
+                        if s.trim_start().starts_with(end) {
+                            return Ok((names, s.trim_start()));
+                        }
                         loop {
                             let (n, tail) = var(s)?;
                             names.push(n);
@@ -1006,21 +1035,28 @@ impl<'f> Elem<'f> {
     fn flatten<'x>(elems: &'x [Self], out: &mut Vec<&'x Self>) {
         for e in elems {
             match e {
-                Self::Group { elems, .. } | Self::Custom { parts: elems, .. } | Self::OiList(elems) => Self::flatten(elems, out),
+                Self::Group { elems, .. } | Self::Custom { parts: elems, .. } | Self::Native { args: elems, .. } | Self::OiList(elems) => Self::flatten(elems, out),
                 e => out.push(e),
             }
         }
     }
 
-    fn names(elems: &[Self], out: &mut Vec<&'f str>) {
+    pub(crate) fn names(elems: &[Self], out: &mut Vec<&'f str>) {
         for e in elems {
             match e {
                 Self::Var(n) | Self::QVar(n) => out.push(n),
                 Self::Zip { integers, values } => out.extend([integers, values]),
-                Self::Group { elems, .. } | Self::Custom { parts: elems, .. } | Self::OiList(elems) => Self::names(elems, out),
+                Self::Group { elems, .. } | Self::Custom { parts: elems, .. } | Self::Native { args: elems, .. } | Self::OiList(elems) => Self::names(elems, out),
                 _ => {}
             }
         }
+    }
+
+    /// The variables `elems` name, those of nested elements too
+    pub fn all_names(elems: &[Self]) -> Vec<&'f str> {
+        let mut out = Vec::new();
+        Self::names(elems, &mut out);
+        out
     }
 
     #[inline]
@@ -1036,14 +1072,23 @@ impl<'f> Elem<'f> {
         let end = Self::close(tail).ok_or_else(|| bad(format!("`custom<{name}>(` without `)`")))?;
         let mut args = Vec::new();
         for piece in Self::pieces(&tail[..end]) {
+            // a C++ expression (`"{}"`, a delimiter) the directive takes as it is
+            if let Some(text) = piece.trim().strip_prefix('"').and_then(|t| t.strip_suffix('"')) {
+                args.push(Self::Lit(text));
+                continue;
+            }
             let (mut elems, rest) = Self::list(piece, op)?;
             match (elems.pop(), elems.is_empty() && rest.trim().is_empty()) {
                 (Some(e), true) => args.push(e),
                 _ => return Err(bad(format!("`custom<{name}>`: `{piece}` is not one element"))),
             }
         }
+        let rest = &tail[end + 1..];
+        if crate::directives::find(name).is_some() {
+            return Ok((Self::Native { name, args }, rest));
+        }
         let parts = crate::syntax::expand(name, &args).ok_or_else(|| bad(format!("`custom<{name}>`: no such directive")))??;
-        Ok((Self::Custom { name, parts }, &tail[end + 1..]))
+        Ok((Self::Custom { name, parts }, rest))
     }
 
     fn close(s: &str) -> Option<usize> {

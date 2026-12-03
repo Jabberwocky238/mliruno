@@ -12,7 +12,9 @@ use crate::dialects::isa::{IsaInt, ShaderStage};
 use crate::dialects::rdna2::{Pm4Nop, Pm4Space, RDNA2, Rdna2Fields as Fields, Rdna2Flag as Flag, Rdna2Format as Format, Rdna2Int as Int, Rdna2Kernel, Rdna2Operand as Operand, Rdna2Reg as Reg};
 use mlirformat::{Attribute, Error, NamedAttr, Op, Operation};
 
-use mlirbytecode::{Ir, OpId, Pool, Write};
+use mlirbytecode::{Pool, Write};
+use mlirformat::numbering::OpId;
+use mlirformat::{Index, Ir};
 use crate::binary::image::{ImageTarget, Pack};
 
 /// The GFX10 encoder
@@ -117,12 +119,12 @@ impl Rdna2Pm4 {
         (3 << 30) | ((count & 0x3fff) << 16) | ((opcode & 0xff) << 8) | (u32::from(compute) << 1) | u32::from(predicate)
     }
 
-    fn addr(ir: &Ir<'_, '_>, op: OpId) -> Result<u32, Error> {
+    fn addr(ir: &Index<'_, '_>, op: OpId) -> Result<u32, Error> {
         RDNA2.get(ir[op].name).map(|i| i.num).ok_or_else(|| Error(format!("{}: no such register", ir[op].name)))
     }
 
     /// Packet op `op`: a `SET_*_REG` packet with its registers, or a packet with its body
-    pub fn pack(ir: &Ir<'_, '_>, op: OpId) -> Result<Vec<u32>, Error> {
+    pub fn pack(ir: &Index<'_, '_>, op: OpId) -> Result<Vec<u32>, Error> {
         let name = ir[op].name;
         if let Some(space) = Pm4Space::named(name) {
             let regs = ir.block_ops(ir.top_block(op));
@@ -154,7 +156,7 @@ impl Rdna2Pm4 {
             }
         }
         let head = match words.len() {
-            0 if name == Pm4Nop::NAME => return Ok(vec![Rdna2Pm4::NOP_PAD]),
+            0 if name == <Pm4Nop<'static> as Op<'static>>::spec().name => return Ok(vec![Rdna2Pm4::NOP_PAD]),
             0 => return Err(Error(format!("{name}: a packet has a body"))),
             n => Rdna2Pm4::header(Pm4Space::opcode(name)?, n as u32 - 1, flag("predicate"), flag("compute")),
         };
@@ -176,9 +178,9 @@ pub struct Rdna2Code {
 
 impl Rdna2Code {
     /// An `rdna2.kernel`'s code
-    pub fn of(kernel: &Operation<'_>) -> Result<Rdna2Code, Error> {
+    pub fn of<'a>(m: &Ir<'a>, kernel: &Operation<'a>) -> Result<Rdna2Code, Error> {
         let head = Rdna2Kernel::try_from(kernel)?;
-        let ir = Ir::new(kernel)?;
+        let ir = Index::new(m, kernel)?;
         let mut bytes = Vec::new();
         for op in ir.block_ops(ir.top_block(ir.root)) {
             let dw = Rdna2Isa::encode(ir[op].name, &ir[op].all_attrs(), ir[op].op.ty.results.len())?;
@@ -211,19 +213,23 @@ impl Rdna2Writer {
     pub const NAME: &'static str = "rdna2";
 
     /// Every `rdna2.kernel` in `op` (`op` itself if it is one)
-    pub fn kernels(op: &Operation<'_>) -> Result<Vec<Rdna2Code>, Error> {
+    pub fn kernels<'a>(m: &Ir<'a>, op: &Operation<'a>) -> Result<Vec<Rdna2Code>, Error> {
         let mut out = Vec::new();
-        Self::collect(op, &mut out)?;
+        Self::collect(m, op, &mut out)?;
         Ok(out)
     }
 
-    fn collect(op: &Operation<'_>, out: &mut Vec<Rdna2Code>) -> Result<(), Error> {
-        if op.name == Rdna2Kernel::NAME {
-            out.push(Rdna2Code::of(op)?);
+    fn collect<'a>(m: &Ir<'a>, op: &Operation<'a>, out: &mut Vec<Rdna2Code>) -> Result<(), Error> {
+        if op.name == <Rdna2Kernel<'static> as Op<'static>>::spec().name {
+            out.push(Rdna2Code::of(m, op)?);
             return Ok(());
         }
-        for o in op.regions.iter().flat_map(|r| &r.blocks).flat_map(|b| &b.ops) {
-            Self::collect(o, out)?;
+        for &r in &op.regions {
+            for &b in m.blocks(r) {
+                for o in &m.node(b).ops {
+                    Self::collect(m, o, out)?;
+                }
+            }
         }
         Ok(())
     }
@@ -234,8 +240,8 @@ impl Write for Rdna2Writer {
         Rdna2Writer::NAME
     }
 
-    fn write(&self, op: &Operation<'_>, _pool: &dyn Pool) -> Result<Vec<u8>, Error> {
-        Ok(Rdna2Writer::kernels(op)?.into_iter().flat_map(|k| k.bytes).collect())
+    fn write(&self, m: &Ir<'_>, op: &Operation<'_>, _pool: &dyn Pool) -> Result<Vec<u8>, Error> {
+        Ok(Rdna2Writer::kernels(m, op)?.into_iter().flat_map(|k| k.bytes).collect())
     }
 }
 
@@ -247,7 +253,7 @@ impl ImageTarget for Rdna2Image {
     const BASE: u64 = 0x100_0000;
     const PAGE: u64 = 0x1_0000;
 
-    fn stream(&self, ir: &Ir<'_, '_>, stream: OpId) -> Result<Vec<u8>, Error> {
+    fn stream(&self, _m: &Ir<'_>, ir: &Index<'_, '_>, stream: OpId) -> Result<Vec<u8>, Error> {
         let mut dw = Vec::new();
         for op in ir.block_ops(ir.top_block(stream)) {
             dw.extend(Rdna2Pm4::pack(ir, op)?);
@@ -255,11 +261,11 @@ impl ImageTarget for Rdna2Image {
         Ok(dw.iter().flat_map(|d| d.to_le_bytes()).collect())
     }
 
-    fn item(&self, ir: &Ir<'_, '_>, op: OpId) -> Result<Vec<u8>, Error> {
-        if ir[op].name != Rdna2Kernel::NAME {
+    fn item(&self, m: &Ir<'_>, ir: &Index<'_, '_>, op: OpId) -> Result<Vec<u8>, Error> {
+        if ir[op].name != <Rdna2Kernel<'static> as Op<'static>>::spec().name {
             return Err(Error(format!("{} cannot be placed in memory", ir[op].name)));
         }
-        let code = Rdna2Code::of(ir[op].op)?;
+        let code = Rdna2Code::of(m, ir[op].op)?;
         let mut bytes = code.bytes;
         bytes.resize(bytes.len() + code.pad as usize, 0);
         Ok(bytes)

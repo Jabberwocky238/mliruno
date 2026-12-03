@@ -95,7 +95,7 @@ pub struct MathToXevm;
 impl MathToXevm {
     #[convert("math.exp", "math.cos", "math.exp2", "math.log", "math.log2", "math.log10", "math.powf", "math.rsqrt", "math.sin", "math.sqrt", "math.tan", "arith.divf")]
     fn native(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: MathXevmOptions) -> bool {
-        let Ok(f) = Native::try_from(&*cr.rw.body[op].name) else { return false };
+        let Ok(f) = Native::try_from(&*cr.rw.body[op].name()) else { return false };
         if f == Native::Divide && !o.convert_arith {
             return false;
         }
@@ -113,7 +113,7 @@ impl MathToXevm {
         if cr.llvm_func(module, &name, types, ty.clone(), false).is_none() {
             return false;
         }
-        let fmf = llvm_fastmath(cr.rw.body[op].get("fastmath"));
+        let fmf = llvm_fastmath(cr.rw.body[op].get("fastmath").as_ref());
         cr.rw.set_before(op);
         let call = cr.llvm_call(&name, &args, &[ty]);
         cr.modify(call, |b| b[call].set("fastmathFlags", fmf));

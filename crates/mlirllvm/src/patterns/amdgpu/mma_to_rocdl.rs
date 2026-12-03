@@ -285,7 +285,7 @@ impl AmdgpuMmaToRocdl {
     }
 
     fn mfma_intrinsic(cr: &Cr<'_, '_, '_>, op: OpId, chipset: AmdChipset, [m, n, k, b]: [u32; 4]) -> Option<&'static str> {
-        let ops = &cr.rw.body[op].operands;
+        let ops = &cr.rw.body[op].operands();
         let (a, bt, d) = (Self::ty(cr, ops[0]), Self::ty(cr, ops[1]), Self::ty(cr, ops[2]));
         let (a, d) = (Self::chip_el(chipset, &a)?, Self::chip_el(chipset, &d)?);
         let small = matches!(a, El::Fp8 | El::Bf8);
@@ -329,7 +329,7 @@ impl AmdgpuMmaToRocdl {
     }
 
     fn scaled_intrinsic(cr: &Cr<'_, '_, '_>, op: OpId, chipset: AmdChipset, [m, n, k, b]: [u32; 4]) -> Option<(&'static str, &'static str, &'static str)> {
-        let ops = &cr.rw.body[op].operands;
+        let ops = &cr.rw.body[op].operands();
         if chipset < GFX950 || !matches!(Self::ty(cr, ops[2]).element_type(), Type::Float(FloatKind::F32)) {
             return None;
         }
@@ -456,7 +456,7 @@ impl AmdgpuMmaToRocdl {
         }
         let d_ty = Self::ty(cr, cr.rw.body[op].results[0]);
         let Some(out) = cr.converted(&d_ty) else { return false };
-        let ops = cr.rw.body[op].operands.clone();
+        let ops = cr.rw.body[op].operands().clone();
         let els: Option<Vec<El>> = ops[..3].iter().map(|v| Self::chip_el(chipset, &Self::ty(cr, *v))).collect();
         let Some(&[a, b, d]) = els.as_deref() else { return false };
         let [m, n, k, _] = Self::shape(cr, op);
@@ -500,7 +500,7 @@ impl AmdgpuMmaToRocdl {
         if !rdna3 && !rdna4 {
             return false;
         }
-        let ops = cr.rw.body[op].operands.clone();
+        let ops = cr.rw.body[op].operands().clone();
         let d_ty = Self::ty(cr, cr.rw.body[op].results[0]);
         let Some(out) = cr.converted(&d_ty) else { return false };
         let ocp = |e: &Type<'_>| match e {
@@ -546,7 +546,7 @@ impl AmdgpuMmaToRocdl {
     }
 
     fn dot_intrinsic(cr: &Cr<'_, '_, '_>, op: OpId, chipset: AmdChipset) -> Option<(&'static str, bool, bool)> {
-        let ops = &cr.rw.body[op].operands;
+        let ops = &cr.rw.body[op].operands();
         let (at, bt, dest) = (Self::ty(cr, ops[0]), Self::ty(cr, ops[1]), Self::ty(cr, ops[2]));
         let (a, b) = (at.element_type(), bt.element_type());
         let (ua, ub) = (Self::unit(cr, op, "unsignedA"), Self::unit(cr, op, "unsignedB"));
@@ -612,7 +612,7 @@ impl AmdgpuMmaToRocdl {
     }
 
     fn sparse_wmma_intrinsic(cr: &Cr<'_, '_, '_>, op: OpId, chipset: AmdChipset) -> Option<SparseWmma> {
-        let ops = &cr.rw.body[op].operands;
+        let ops = &cr.rw.body[op].operands();
         let [a, b, d] = [ops[0], ops[1], ops[2]].map(|v| Self::ty(cr, v).element_type().clone());
         let [m, n, k, _] = Self::shape(cr, op);
         if (m, n) != (16, 16) {

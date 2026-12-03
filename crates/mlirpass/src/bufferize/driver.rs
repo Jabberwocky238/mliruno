@@ -6,6 +6,7 @@ use mlirformat::{Error, Type};
 use super::{is_tensor, AnalysisState, BufferizationOptions};
 use crate::{BlockId, Body, Def, Listener, OpData, OpId, Rewriter, ValueId};
 use mlirformat::{bufferization, memref};
+use mlirformat::func;
 
 pub(crate) fn buffer_type_in<'a>(o: &BufferizationOptions, b: &Body<'a>, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'a>, Error> {
     stack.push(v);
@@ -31,7 +32,7 @@ pub fn buffer_type<'a>(o: &BufferizationOptions, b: &Body<'a>, v: ValueId) -> Re
 
 pub fn buffer_of(rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, v: ValueId) -> Result<ValueId, Error> {
     if let Def::Result(d, _) = rw.body[v].def
-        && rw.body[d].name() == "bufferization.to_tensor"
+        && rw.body[d].is::<bufferization::ToTensorOp>()
     {
         return Ok(rw.body[d].operands()[0]);
     }
@@ -41,7 +42,7 @@ pub fn buffer_of(rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, v: ValueId
         Def::Result(d, _) => rw.set_after(d),
     }
     let ty = buffer_type(o, rw.body, v)?;
-    let t = rw.gen_op::<bufferization::ToBufferOp>(&[v], &[ty]);
+    let t = rw.emit(bufferization::ToBufferOp::new(v, false, rw.body[v].ty.clone(), ty));
     rw.ip = saved;
     Ok(rw.body[t].results[0])
 }
@@ -54,7 +55,7 @@ pub fn replace_with_buffers(rw: &mut Rewriter<'_, '_>, op: OpId, values: &[Value
         if is_tensor(&rw.body[*r].ty) {
             rw.set_after(op);
             let ty = rw.body[*r].ty.clone();
-            let t = rw.gen_op::<bufferization::ToTensorOp>(&[*v], &[ty]);
+            let t = rw.emit(bufferization::ToTensorOp::new(*v, false, false, rw.body[*v].ty.clone(), ty));
             with.push(rw.body[t].results[0]);
         } else {
             with.push(*v);
@@ -79,7 +80,7 @@ pub fn bufferize_block_signature(rw: &mut Rewriter<'_, '_>, o: &BufferizationOpt
         let tensor = core::mem::replace(&mut rw.body[*a].ty, ty.clone());
         rw.set_start(block);
         if !uses.is_empty() {
-            let t = rw.gen_op::<bufferization::ToTensorOp>(&[*a], &[tensor]);
+            let t = rw.emit(bufferization::ToTensorOp::new(*a, false, false, rw.body[*a].ty.clone(), tensor));
             let tv = rw.body[t].results[0];
             for (user, k) in uses {
                 rw.body.set_operand(user, k, tv);
@@ -99,10 +100,10 @@ pub fn bufferize_block_signature(rw: &mut Rewriter<'_, '_>, o: &BufferizationOpt
                 Def::Arg(blk, _) => rw.set_start(blk),
                 Def::Result(d, _) => rw.set_after(d),
             }
-            let mut m = rw.gen_op::<bufferization::ToBufferOp>(&[v], &[bty.clone()]);
+            let mut m = rw.emit(bufferization::ToBufferOp::new(v, false, rw.body[v].ty.clone(), bty.clone()));
             if bty != *ty {
                 let mv = rw.body[m].results[0];
-                m = rw.gen_op::<memref::CastOp>(&[mv], &[ty.clone()]);
+                m = rw.emit(memref::CastOp::new(mv, rw.body[mv].ty.clone(), ty.clone()));
             }
             let nv = rw.body[m].results[0];
             rw.body.set_operand(br, k, nv);
@@ -129,7 +130,7 @@ pub fn cast_or_realloc<'a>(rw: &mut Rewriter<'_, 'a>, o: &BufferizationOptions, 
         }
     };
     if crate::memref_cast_compatible(&rw.body[value].ty, &dest) && guaranteed {
-        let c = rw.gen_op::<memref::CastOp>(&[value], &[dest]);
+        let c = rw.emit(memref::CastOp::new(value, rw.body[value].ty.clone(), dest));
         return Some(rw.body[c].results[0]);
     }
     let shape = dest.dims().unwrap_or_default();
@@ -137,12 +138,12 @@ pub fn cast_or_realloc<'a>(rw: &mut Rewriter<'_, 'a>, o: &BufferizationOptions, 
     for (i, s) in shape.iter().enumerate() {
         if *s == mlirformat::Dim::DYNAMIC {
             let k = rw.value_of(mlirformat::interfaces::types::Ofr::C(i as i64));
-            let dim = rw.gen_op::<memref::DimOp>(&[value, k], &[Type::Index]);
+            let dim = rw.emit(memref::DimOp::new(value, k, rw.body[value].ty.clone(), Type::Index, Type::Index));
             dynamic.push(rw.body[dim].results[0]);
         }
     }
     let copy = o.create_alloc(rw, &dest, &dynamic);
-    rw.gen_op::<memref::CopyOp>(&[value, copy], &[]);
+    rw.emit(memref::CopyOp::new(value, copy, rw.body[value].ty.clone(), rw.body[copy].ty.clone()));
     Some(copy)
 }
 
@@ -158,7 +159,7 @@ impl BufferizationOptions {
 }
 
 pub(crate) fn fold_to_buffer_to_tensor(rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, op: OpId) -> bool {
-    let Some(tt) = rw.body.def_named(rw.body[op].operands()[0], "bufferization.to_tensor") else { return false };
+    let Some(tt) = rw.body.def_of::<bufferization::ToTensorOp>(rw.body[op].operands()[0]) else { return false };
     let src = rw.body[tt].operands()[0];
     let dest = rw.body[rw.body[op].results[0]].ty.clone();
     if rw.body[src].ty == dest {
@@ -178,7 +179,7 @@ pub(crate) fn fold_to_buffer_to_tensor(rw: &mut Rewriter<'_, '_>, o: &Bufferizat
         return false;
     }
     rw.set_before(op);
-    rw.replace_gen::<memref::CastOp>(op, &[src], &[dest]);
+    rw.replace_by(op, memref::CastOp::new(src, rw.body[src].ty.clone(), dest));
     true
 }
 
@@ -236,7 +237,7 @@ pub(crate) fn bufferize_op(body: &mut Body<'_>, o: &BufferizationOptions, root: 
     }
     let mut listener = Tracker { options: o, erased: Vec::new(), to_buffers: Vec::new(), worklist: Vec::new() };
     body.walk(root, &mut |op| {
-        if body[op].name() == "bufferization.to_buffer" {
+        if body[op].is::<bufferization::ToBufferOp>() {
             listener.to_buffers.push(op);
         }
     });
@@ -278,7 +279,7 @@ pub(crate) fn bufferize_op(body: &mut Body<'_>, o: &BufferizationOptions, root: 
         let mut to_tensors = Vec::new();
         rw.body.walk_post(root, &mut |op| to_tensors.push(op));
         for op in to_tensors {
-            if rw.body[op].parent.is_some() && rw.body[op].name() == "bufferization.to_tensor" && rw.body[rw.body[op].results[0]].uses.is_empty() {
+            if rw.body[op].parent.is_some() && rw.body[op].is::<bufferization::ToTensorOp>() && rw.body[rw.body[op].results[0]].uses.is_empty() {
                 rw.erase_op(op);
             }
         }
@@ -297,7 +298,7 @@ pub(crate) fn bufferize_op(body: &mut Body<'_>, o: &BufferizationOptions, root: 
         if body[op].results.iter().all(|r| body[*r].uses.is_empty()) && body.is_memory_effect_free(op) {
             continue;
         }
-        if matches!(&*body[op].name(), "bufferization.to_tensor" | "bufferization.to_buffer") {
+        if (body[op].is::<bufferization::ToTensorOp>() || body[op].is::<bufferization::ToBufferOp>()) {
             continue;
         }
         return Err(Error(format!("'{}' op op was not bufferized", body[op].name())));
@@ -350,7 +351,7 @@ fn fold_memref_casts(body: &mut Body<'_>, f: OpId) {
     let Some(&first) = returns.first() else { return };
     let unranked = |t: &Type<'_>| matches!(t, Type::Shaped(s) if s.kind == mlirformat::ShapedKind::MemRef && s.shape.is_none());
     let unpack = |b: &Body<'_>, v: ValueId| match b[v].def {
-        Def::Result(c, _) if b[c].name() == "memref.cast" && !(unranked(&b[b[c].operands()[0]].ty) && !unranked(&b[v].ty)) => b[c].operands()[0],
+        Def::Result(c, _) if b[c].is::<memref::CastOp>() && !(unranked(&b[b[c].operands()[0]].ty) && !unranked(&b[v].ty)) => b[c].operands()[0],
         _ => v,
     };
     let n = body[first].operands().len();
@@ -400,12 +401,12 @@ pub fn one_shot_module_bufferize<X: moremath::Executor + Sync>(body: &mut Body<'
     }
     let tops: Vec<OpId> = body[module].regions().iter().flat_map(|r| body[*r].blocks.iter()).flat_map(|blk| body.ops(*blk)).collect();
     for op in tops {
-        if body[op].parent.is_none() || body[op].name() == "func.func" || body.is_symbol_table(op) {
+        if body[op].parent.is_none() || body[op].is::<func::FuncOp>() || body.is_symbol_table(op) {
             continue;
         }
         bufferize_op(body, o, op)?;
     }
-    let funcs: Vec<OpId> = body[module].regions().iter().flat_map(|r| body[*r].blocks.iter()).flat_map(|blk| body.ops(*blk)).filter(|x| body[*x].name() == "func.func").collect();
+    let funcs: Vec<OpId> = body[module].regions().iter().flat_map(|r| body[*r].blocks.iter()).flat_map(|blk| body.ops(*blk)).filter(|x| body[*x].is::<func::FuncOp>()).collect();
     for f in funcs {
         super::analysis::remove_func_arg_attr(body, f, "bufferization.buffer_layout");
         super::analysis::remove_func_arg_attr(body, f, "bufferization.writable");

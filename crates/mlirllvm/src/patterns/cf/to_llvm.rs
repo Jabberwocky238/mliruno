@@ -35,7 +35,7 @@ impl CfToLlvm {
     fn br(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let flat = Self::flatten(operands);
         let types = cr.rw.body.types(&flat);
-        let dest = cr.rw.body[op].successors[0];
+        let dest = cr.rw.body[op].successors()[0];
         let Some(dest) = Self::converted_block(cr, dest, &types) else { return false };
         let attrs = cr.all_attrs(op);
         let mut data = OpData::build("llvm.br").operands(&flat).successors(&[dest]);
@@ -52,12 +52,12 @@ impl CfToLlvm {
         let (tr, fr) = (b.successor_operands(op, 0).expect("cond_br"), b.successor_operands(op, 1).expect("cond_br"));
         let (t, f) = (Self::flatten(&operands[tr]), Self::flatten(&operands[fr]));
         let [cond] = operands[0][..] else { return false };
-        let weights = b[op].get("branch_weights").cloned();
+        let weights = b[op].get("branch_weights");
         let discardable = b.discardable(op);
         let (tt, ft) = (cr.rw.body.types(&t), cr.rw.body.types(&f));
-        let td = cr.rw.body[op].successors[0];
+        let td = cr.rw.body[op].successors()[0];
         let Some(td) = Self::converted_block(cr, td, &tt) else { return false };
-        let fd = cr.rw.body[op].successors[1];
+        let fd = cr.rw.body[op].successors()[1];
         let Some(fd) = Self::converted_block(cr, fd, &ft) else { return false };
         let mut data = OpData::build("llvm.cond_br").operands(&[&[cond][..], &t, &f].concat()).successors(&[td, fd]).segments(&[1, t.len(), f.len()]).attrs(discardable);
         if let Some(w) = weights {
@@ -71,13 +71,13 @@ impl CfToLlvm {
     fn switch(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some(ops) = ConversionRewriter::one_to_one(operands) else { return false };
         let b = &*cr.rw.body;
-        let n = b[op].successors.len();
+        let n = b[op].successors().len();
         let ranges: Vec<_> = (0..n).map(|i| b.successor_operands(op, i).expect("switch")).collect();
         let groups: Vec<Vec<ValueId>> = ranges.iter().map(|r| ops[r.clone()].to_vec()).collect();
-        let case_values = b[op].get("case_values").cloned();
+        let case_values = b[op].get("case_values");
         let mut dests = Vec::new();
         for (i, g) in groups.iter().enumerate() {
-            let s = cr.rw.body[op].successors[i];
+            let s = cr.rw.body[op].successors()[i];
             let types = cr.rw.body.types(g);
             let Some(d) = Self::converted_block(cr, s, &types) else { return false };
             dests.push(d);
@@ -101,9 +101,9 @@ impl CfToLlvm {
     pub fn assert(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], counter: &AtomicU32) -> bool {
         let [arg] = operands[0][..] else { return false };
         let Some(module) = cr.module_of(op) else { return false };
-        let loc = cr.rw.body[op].loc.clone();
+        let loc = cr.rw.body[op].loc().clone();
         let msg = match cr.rw.body[op].get("msg") {
-            Some(Attribute::Str { lit, .. }) => unescape(lit),
+            Some(Attribute::Str { lit, .. }) => unescape(&lit),
             _ => Vec::new(),
         };
         let block = cr.rw.body[op].parent.expect("placed");

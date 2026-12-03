@@ -55,9 +55,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 /// As with other affine operations, lowerings of delinearize_index may assume
 /// that the underlying computations do not overflow the index type in a signed sense
 /// - that is, the product of all basis elements is positive as an `index` as well.
-///
-/// Generic form only (directive `"{}",`).
-#[mlir::op("affine.delinearize_index", results(multi_index))]
+#[mlir::op("affine.delinearize_index", format = "$linear_index `into` custom<DynamicIndexList>($dynamic_basis, $static_basis, \"{}\", \"::mlir::AsmParser::Delimiter::Paren\") attr-dict `:` type($multi_index)", results(multi_index))]
 pub struct AffineDelinearizeIndexOp<'a> {
     #[slot(linear_index_ty)]
     pub linear_index: ValueId,
@@ -200,9 +198,7 @@ pub struct AffineDmaWaitOp<'a> {
 /// #map = affine_map<()[s0, s1, s2] -> (s0 * 15 + s1 * 5 + s2)>
 /// %linear_index = affine.apply #map()[%index_0, %index_1, %index_2]
 /// ```
-///
-/// Generic form only (directive `"{}",`).
-#[mlir::op("affine.linearize_index", results(linear_index))]
+#[mlir::op("affine.linearize_index", format = "(`disjoint` $disjoint^)? ` ` `[` $multi_index `]` `by` custom<DynamicIndexList>($dynamic_basis, $static_basis, \"{}\", \"::mlir::AsmParser::Delimiter::Paren\") attr-dict `:` type($linear_index)", results(linear_index))]
 pub struct AffineLinearizeIndexOp<'a> {
     #[slot(linear_index)]
     pub multi_index: Vec<ValueId>,
@@ -377,6 +373,15 @@ pub struct AffineYieldOp<'a> {
     pub operands: Vec<ValueId>,
     pub operands_ty: Vec<Type<'a>>,
 }
+
+pub use super::affine_ops::Apply;
+pub use super::affine_ops::For;
+pub use super::affine_ops::If;
+pub use super::affine_ops::Load;
+pub use super::affine_ops::Max;
+pub use super::affine_ops::Min;
+pub use super::affine_ops::Parallel;
+pub use super::affine_ops::Store;
 
 /// The `affine` dialect.
 #[mlir::dialect(

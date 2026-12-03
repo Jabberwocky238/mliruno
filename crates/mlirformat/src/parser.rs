@@ -391,7 +391,7 @@ impl<'a, 'd> Parser<'a, 'd> {
         self.since(start)
     }
 
-    fn nonempty(&mut self, what: &str, f: impl Fn(u8) -> bool) -> R<&'a str> {
+    pub(crate) fn nonempty(&mut self, what: &str, f: impl Fn(u8) -> bool) -> R<&'a str> {
         match self.take_while(f) {
             "" => self.err(format!("expected {what}")),
             s => Ok(s),
@@ -1951,7 +1951,7 @@ impl<'a> Operation<'a> {
     }
 }
 
-enum Got<'a> {
+pub(crate) enum Got<'a> {
     Attr(Attribute<'a>),
     Attrs(Vec<NamedAttr<'a>>),
     Other(Content),
@@ -1987,7 +1987,7 @@ impl TryFrom<Got<'_>> for Content {
 }
 
 #[derive(Default)]
-struct Slots<'a> {
+pub(crate) struct Slots<'a> {
     fields: Vec<(&'static str, Got<'a>)>,
     values: Vec<(&'static str, Vec<ValueId>)>,
     types: Vec<(&'static str, Vec<Type<'a>>)>,
@@ -1995,37 +1995,37 @@ struct Slots<'a> {
 
 impl<'a> Slots<'a> {
     #[inline]
-    fn set(&mut self, f: &Field, v: impl Into<Got<'a>>) {
+    pub(crate) fn set(&mut self, f: &Field, v: impl Into<Got<'a>>) {
         self.fields.push((f.name, v.into()));
     }
 
     #[inline]
-    fn bind(&mut self, name: &'static str, ts: Vec<Type<'a>>) {
+    pub(crate) fn bind(&mut self, name: &'static str, ts: Vec<Type<'a>>) {
         self.types.push((name, ts));
     }
 
     #[inline]
-    fn bound(&self, name: &str) -> Option<&[Type<'a>]> {
+    pub(crate) fn bound(&self, name: &str) -> Option<&[Type<'a>]> {
         self.types.iter().rev().find(|(n, _)| *n == name).map(|(_, t)| &**t)
     }
 
     #[inline]
-    fn set_values(&mut self, f: &Field, vs: Vec<ValueId>) {
+    pub(crate) fn set_values(&mut self, f: &Field, vs: Vec<ValueId>) {
         self.values.push((f.name, vs));
     }
 
     #[inline]
-    fn values(&self, name: &str) -> Option<&[ValueId]> {
+    pub(crate) fn values(&self, name: &str) -> Option<&[ValueId]> {
         self.values.iter().find(|(k, _)| *k == name).map(|(_, v)| v.as_slice())
     }
 
     #[inline]
-    fn get(&self, f: &Field) -> Option<&Got<'a>> {
+    pub(crate) fn get(&self, f: &Field) -> Option<&Got<'a>> {
         self.fields.iter().find(|(k, _)| *k == f.name).map(|(_, v)| v)
     }
 
     #[inline]
-    fn get_mut(&mut self, f: &Field) -> Option<&mut Got<'a>> {
+    pub(crate) fn get_mut(&mut self, f: &Field) -> Option<&mut Got<'a>> {
         self.fields.iter_mut().find(|(k, _)| *k == f.name).map(|(_, v)| v)
     }
 }
@@ -2052,7 +2052,7 @@ impl Format<'_> {
         self.to_operation(r, loc, results).or_else(|e| p.err(e.0))
     }
 
-    fn read<'a>(&self, elems: &[Elem<'_>], after: Option<&Elem<'_>>, r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    pub(crate) fn read<'a>(&self, elems: &[Elem<'_>], after: Option<&Elem<'_>>, r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
         let outer = elems;
         let field = |p: &Parser<'a, '_>, n: &str| self.field(n).copied().or_else(|e| p.err(e.0));
         let ty_var = |p: &Parser<'a, '_>, n: &str| self.type_var(n).copied().or_else(|e| p.err(e.0));
@@ -2208,6 +2208,10 @@ impl Format<'_> {
                     r.set(&f, c);
                 }
                 Elem::Custom { parts, .. } => self.read(parts, outer.get(i + 1).or(after), r, p)?,
+                Elem::Native { name, args } => match crate::directives::find(name) {
+                    Some(d) => (d.parse)(self, args, r, p)?,
+                    None => return p.err(format!("`custom<{name}>`: no such directive")),
+                },
                 Elem::Zip { integers, values } => {
                     let (ints, vals) = (field(p, integers)?, field(p, values)?);
                     let (mut statics, mut ops, mut types) = (Vec::new(), Vec::new(), Vec::new());
@@ -2249,10 +2253,45 @@ impl Format<'_> {
                     }
                     r.bind(var.name, ts);
                 }
+                Elem::TypeList(names) => {
+                    // as many as the operands read already, if they all are; else a list
+                    let known: Option<usize> = names.iter().map(|n| r.values(n).map(<[_]>::len)).sum();
+                    let mut ts = Vec::new();
+                    match known {
+                        Some(k) => {
+                            for i in 0..k {
+                                if i > 0 {
+                                    p.expect(",")?;
+                                }
+                                ts.push(p.ty()?);
+                            }
+                        }
+                        None => {
+                            ts.push(p.ty()?);
+                            while p.eat(",") {
+                                ts.push(p.ty()?);
+                            }
+                        }
+                    }
+                    let names: Vec<&str> = names.to_vec();
+                    self.bind_side(&names, ts, r, p)?;
+                }
                 Elem::FnType(a, b) => {
                     let ty = p.fn_ty()?;
                     self.bind_side(a, ty.inputs, r, p)?;
                     self.bind_side(b, ty.results, r, p)?;
+                }
+                Elem::PropDict => {
+                    if p.eat("<") {
+                        let spelled = self.spelled();
+                        for a in p.dict()? {
+                            match self.schema.field(&a.name).filter(|f| matches!(f.role, Role::Prop { .. }) && !spelled.contains(&f.name)) {
+                                Some(&f) => r.set(&f, a.value.unwrap_or(Attribute::Unit)),
+                                None => return p.err(format!("`{}` is not a property of this op", a.name)),
+                            }
+                        }
+                        p.expect(">")?;
+                    }
                 }
                 Elem::AttrDict(keyword) => {
                     let spelled = self.spelled();
@@ -2282,15 +2321,23 @@ impl Format<'_> {
     fn bind_side<'a>(&self, names: &[&str], ts: Vec<Type<'a>>, r: &mut Slots<'a>, p: &Parser<'a, '_>) -> R<()> {
         let vars = names.iter().map(|n| self.type_var(n).copied().or_else(|e| p.err(e.0))).collect::<R<Vec<Field>>>()?;
         let open = |(n, v): (&&str, &Field)| v.variadic || self.schema.field(n).is_some_and(|f| f.variadic && matches!(f.role, Role::Operand { .. }));
-        let opens = names.iter().zip(&vars).filter(|x| open(*x)).count();
-        if opens > 1 || (opens == 0 && ts.len() != names.len()) || ts.len() + opens < names.len() {
+        // how many types each name takes: one, or as many as its operands read already, or (one
+        // name at most) the rest
+        let counts: Vec<Option<usize>> = names.iter().zip(&vars).map(|x| if open(x) { r.values(x.0).map(<[_]>::len) } else { Some(1) }).collect();
+        let fixed: usize = counts.iter().flatten().sum();
+        let unknown = counts.iter().filter(|c| c.is_none()).count();
+        if unknown > 1 || ts.len() < fixed || (unknown == 0 && ts.len() != fixed) {
             return p.err(format!("expected {} types in the function type", names.len()));
         }
         let mut ts = ts.into_iter();
-        let rest = ts.len() + opens - names.len();
-        for (n, v) in names.iter().zip(&vars) {
-            let take = if open((n, v)) { rest } else { 1 };
+        let rest = ts.len() - fixed;
+        for ((n, v), c) in names.iter().zip(&vars).zip(&counts) {
+            let take = c.unwrap_or(rest);
             let mine: Vec<Type<'a>> = ts.by_ref().take(take).collect();
+            if !v.variadic && mine.is_empty() {
+                // one type for no operands: what its constraint says, not the text
+                continue;
+            }
             let mine = if !v.variadic && mine.len() > 1 {
                 if mine.iter().any(|t| *t != mine[0]) {
                     return p.err(format!("`${n}`: the types differ"));
@@ -2321,7 +2368,8 @@ impl Format<'_> {
     }
 
     fn absent<'a>(&self, anchor: &str, elems: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
-        let vars = elems.iter().filter_map(|e| if let Elem::Var(n) | Elem::QVar(n) = e { Some(*n) } else { None });
+        // the variables of the group, those of its directives (`custom<..>`, `zip`) too
+        let vars = Elem::all_names(elems);
         for name in core::iter::once(anchor).chain(vars) {
             if let Ok(f) = self.field(name)
                 && let Role::Operand { ty } = f.role
@@ -2336,6 +2384,13 @@ impl Format<'_> {
                 {
                     r.bind(t.name, Vec::new());
                 }
+            } else if let Ok(f) = self.field(name)
+                && matches!(f.role, Role::Type { result: Some(_), .. })
+                && f.variadic
+                && r.bound(f.name).is_none()
+            {
+                // a result left out: none of its types, whatever its constraint would make them
+                r.bind(f.name, Vec::new());
             } else if name == anchor
                 && let Ok(f) = self.field(anchor)
                 && f.role == Role::Region
@@ -2371,6 +2426,8 @@ impl Format<'_> {
                 Role::Prop { dialect: Some(d), .. } if d.contains('<') => p.at(b'#') || p.ident().is_ok_and(|w| !self.literal(w)),
                 Role::Prop { dialect: Some(_), .. } => p.at(b'<') || p.at(b'#'),
                 Role::Prop { int: None, .. } if p.at(b'[') => true,
+                // a string: an attribute, nothing else
+                Role::Prop { int: None, .. } if p.at(b'"') => true,
                 Role::Prop { .. } => p.ident().is_ok_and(|w| !self.literal(w) && !(w == "attributes" && self.keyword_dict())),
                 _ => false,
             },

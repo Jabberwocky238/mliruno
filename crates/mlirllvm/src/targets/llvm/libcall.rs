@@ -75,7 +75,7 @@ impl<'a> LlvmLibcalls<'a> for Cr<'_, 'a, '_> {
         let mut at = b.parent_op(op);
         while let Some(o) = at {
             if b.is_symbol_table(o) {
-                return b.lookup(o, name).filter(|f| b[*f].name == "llvm.func");
+                return b.lookup(o, name).filter(|f| b[*f].name() == "llvm.func");
             }
             at = b.parent_op(o);
         }
@@ -89,7 +89,7 @@ impl<'a> LlvmLibcalls<'a> for Cr<'_, 'a, '_> {
         let parent = self.parent_function(op)?;
         let saved = self.rw.ip;
         self.rw.set_before(parent);
-        let loc = self.rw.body[op].loc.as_deref().and_then(crate::file_line_col).map(Into::into);
+        let loc = self.rw.body[op].loc().as_deref().and_then(crate::file_line_col).map(Into::into);
         let mut data = OpData::build("llvm.func").with("sym_name", Attribute::str(name)).with("function_type", Attribute::Type(ty)).with("linkage", Attribute::dialect("llvm.linkage", "<external>"));
         data.loc = Some(loc.unwrap_or_else(|| "unknown".into()));
         self.rw.create_with(data, &[], |b, f| {
@@ -104,7 +104,7 @@ impl<'a> LlvmLibcalls<'a> for Cr<'_, 'a, '_> {
         let n: i64 = s.dims().unwrap_or_default().iter().product();
         let elem = (*s.elem).clone();
         let idx = self.type_converter().and_then(|tc| tc.convert(&Type::Index)).unwrap_or(Type::int(64));
-        let name = self.rw.body[op].name.clone();
+        let name = alloc::string::String::from(self.rw.body[op].name());
         let attrs = self.all_attrs(op);
         let mut r = self.poison(vty.clone());
         for i in 0..n {

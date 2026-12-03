@@ -1,4 +1,5 @@
 use mlirformat::{scf, tensor};
+use mlirformat::memref;
 
 use crate::{Def, OpId, Rewriter};
 
@@ -6,13 +7,13 @@ pub struct ResolveDims;
 
 #[crate::patterns]
 impl ResolveDims {
-    #[rewrite("memref.dim")]
-    fn dim_of_reify_memref(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(memref::DimOp)]
+    fn dim_of_reify_memref<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: memref::DimOp<'a>) -> bool {
         Self::reified(rw, op)
     }
 
-    #[rewrite("tensor.dim")]
-    fn dim_of_reify_tensor(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(tensor::DimOp)]
+    fn dim_of_reify_tensor<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: tensor::DimOp<'a>) -> bool {
         Self::reified(rw, op)
     }
 

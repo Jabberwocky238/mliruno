@@ -83,21 +83,21 @@ impl GpuToLlvm {
         let align = i64::from(bits / zero.elem.bit_width().unwrap_or(8).max(1));
         let b = &*cr.rw.body;
         let mut module = b.parent_op(op);
-        while let Some(m) = module.filter(|m| b[*m].name != "gpu.module") {
+        while let Some(m) = module.filter(|m| b[*m].name() != "gpu.module") {
             module = b.parent_op(m);
         }
         let Some(module) = module else { return false };
         let top = b.top_block(module);
         let array = LlvmType::array(0, elem.clone());
-        let globals: Vec<OpId> = b.ops(top).filter(|g| b[*g].name == "llvm.mlir.global").collect();
+        let globals: Vec<OpId> = b.ops(top).filter(|g| b[*g].name() == "llvm.mlir.global").collect();
         let int = |a: Option<&Attribute<'_>>| a.and_then(MemrefToLlvm::int).unwrap_or(0);
-        let existing = globals.iter().copied().find(|g| b[*g].get("global_type") == Some(&Attribute::Type(array.clone())) && int(b[*g].get("addr_space")) == i64::from(space) && int(b[*g].get("alignment")) == align);
+        let existing = globals.iter().copied().find(|g| b[*g].get("global_type") == Some(Attribute::Type(array.clone())) && int(b[*g].get("addr_space").as_ref()) == i64::from(space) && int(b[*g].get("alignment").as_ref()) == align);
         let name = match existing {
-            Some(g) => String::from(b.sym_name(g).unwrap_or("")),
+            Some(g) => b.sym_name(g).unwrap_or_default(),
             None => {
-                let taken: Vec<&str> = globals.iter().filter_map(|g| b.sym_name(*g)).collect();
-                let name = (0..).map(|i| format!("__dynamic_shmem__{i}")).find(|n| !taken.contains(&n.as_str())).expect("a free name");
-                let loc = b[op].loc.clone();
+                let taken: Vec<String> = globals.iter().filter_map(|g| b.sym_name(*g)).collect();
+                let name = (0..).map(|i| format!("__dynamic_shmem__{i}")).find(|n| !taken.contains(n)).expect("a free name");
+                let loc = b[op].loc().clone();
                 let saved = cr.rw.ip;
                 cr.rw.set_start(top);
                 let mut data = OpData::build("llvm.mlir.global").located(loc)
@@ -145,10 +145,10 @@ impl GpuToLlvm {
     #[convert("gpu.func")]
     fn func<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], o: GpuLlvmOptions) -> bool {
         let b = &*cr.rw.body;
-        let Some(Attribute::Type(Type::Function(fty))) = b[op].get("function_type").cloned() else { return false };
-        let Some(&entry) = b[b[op].regions[0]].blocks.first() else { return false };
+        let Some(Attribute::Type(Type::Function(fty))) = b[op].get("function_type") else { return false };
+        let Some(&entry) = b[b[op].regions()[0]].blocks.first() else { return false };
         let n_in = fty.inputs.len();
-        let n_wg = Self::count(b[op].get("workgroup_attributions"));
+        let n_wg = Self::count(b[op].get("workgroup_attributions").as_ref());
         let block_types = b.types(&b[entry].args);
         let wg: Option<Vec<Attribution<'a>>> = block_types[n_in..n_in + n_wg].iter().map(|t| Attribution::of(cr, t)).collect();
         let private: Option<Vec<Attribution<'a>>> = block_types[n_in + n_wg..].iter().map(|t| Attribution::of(cr, t)).collect();
@@ -159,18 +159,18 @@ impl GpuToLlvm {
         let Some(mut sig) = cr.llvm_signature_of(o.llvm, &inputs, block_types.len() + n_ptr, &fty.results, false, o.llvm.bare_ptr) else { return false };
 
         let b = &*cr.rw.body;
-        let name = String::from(b.sym_name(op).unwrap_or(""));
-        let loc = b[op].loc.clone();
+        let name = b.sym_name(op).unwrap_or_default();
+        let loc = b[op].loc().clone();
         let kernel = b[op].gpu_kernel();
-        let mut arg_attrs: Vec<Vec<NamedAttr<'a>>> = (0..n_in).map(|i| Self::dict(b[op].get("arg_attrs"), i)).collect();
+        let mut arg_attrs: Vec<Vec<NamedAttr<'a>>> = (0..n_in).map(|i| Self::dict(b[op].get("arg_attrs").as_ref(), i)).collect();
         for a in &wg[..n_ptr] {
             let attribution = Attribute::dialect_with("llvm.mlir.workgroup_attribution", format_args!("{} : i64, {}", a.elems, a.elem));
             arg_attrs.push(vec![NamedAttr { name: "llvm.noalias".into(), value: None }, NamedAttr { name: "llvm.workgroup_attribution".into(), value: Some(attribution) }]);
         }
-        let private_align: Vec<Option<Attribute<'a>>> = (0..private.len()).map(|i| Self::dict(b[op].get("private_attrib_attrs"), i).into_iter().find(|a| a.name == "llvm.align").and_then(|a| a.value)).collect();
-        let wg_align: Vec<Option<Attribute<'a>>> = (0..n_wg).map(|i| Self::dict(b[op].get("workgroup_attrib_attrs"), i).into_iter().find(|a| a.name == "llvm.align").and_then(|a| a.value)).collect();
+        let private_align: Vec<Option<Attribute<'a>>> = (0..private.len()).map(|i| Self::dict(b[op].get("private_attrib_attrs").as_ref(), i).into_iter().find(|a| a.name == "llvm.align").and_then(|a| a.value)).collect();
+        let wg_align: Vec<Option<Attribute<'a>>> = (0..n_wg).map(|i| Self::dict(b[op].get("workgroup_attrib_attrs").as_ref(), i).into_iter().find(|a| a.name == "llvm.align").and_then(|a| a.value)).collect();
         let mut data = OpData::build("llvm.func").with("sym_name", Attribute::str(&name)).with("function_type", Attribute::Type(sig.llvm.clone())).with("linkage", Attribute::dialect("llvm.linkage", "<external>")).with("CConv", (if kernel { o.kernel_cconv } else { o.func_cconv }).into());
-        let known = |n: &str| b[op].get(n).cloned();
+        let known = |n: &str| b[op].get(n);
         let (block, grid, cluster) = (known("known_block_size"), known("known_grid_size"), known("known_cluster_size"));
         let llvm_func = cr.rw.body.ctx.opt.op_info("llvm.func").map_or(&[][..], |i| i.inherent);
         for a in cr.rw.body.discardable(op) {
@@ -248,7 +248,7 @@ impl GpuToLlvm {
             sig.conversion.remap_values(n_proper + n_wg + i, vec![d]);
         }
 
-        let (from, into) = (cr.rw.body[op].regions[0], cr.rw.body[new].regions[0]);
+        let (from, into) = (cr.rw.body[op].regions()[0], cr.rw.body[new].regions()[0]);
         cr.inline_region(from, into, None);
         let Some(conv) = cr.current else { return false };
         if cr.convert_region_types(into, conv, Some(&sig.conversion)).is_none() {
@@ -315,10 +315,10 @@ impl GpuToLlvm {
         let b = &*cr.rw.body;
         let found = b.ops(block).find(|g| {
             let g = &b[*g];
-            g.name == "llvm.mlir.global" && g.get("global_type") == Some(&Attribute::Type(ty.clone())) && g.get("constant").is_some() && g.get("value") == Some(&value) && g.get("alignment").is_none_or(|a| a == &Attribute::i64(0)) && g.get("addr_space").map_or(space == 0, |a| a == &space_attr)
+            g.name() == "llvm.mlir.global" && g.get("global_type") == Some(Attribute::Type(ty.clone())) && g.get("constant").is_some() && g.get("value").as_ref() == Some(&value) && g.get("alignment").is_none_or(|a| a == Attribute::i64(0)) && g.get("addr_space").map_or(space == 0, |a| a == space_attr)
         });
         if let Some(g) = found {
-            return (String::from(b.sym_name(g).unwrap_or("")), ty);
+            return (b.sym_name(g).unwrap_or_default(), ty);
         }
         let name = (0..).map(|i| format!("{prefix}{i}")).find(|n| cr.rw.body.lookup(module, n).is_none()).unwrap_or_default();
         let saved = cr.rw.ip;
@@ -341,10 +341,10 @@ impl GpuToLlvm {
         };
         let Some(module) = cr.module_of(op) else { return false };
         let Some(Attribute::Str { lit, .. }) = cr.rw.body[op].get("format") else { return false };
-        let bytes = crate::unescape(lit);
+        let bytes = crate::unescape(&lit);
         let ptr: Type<'a> = LlvmType::Ptr(p.space).into();
         let fty: Type<'a> = LlvmType::Func { ret: Type::int(32).into(), params: vec![ptr.clone()], vararg: true }.into();
-        let f = match cr.rw.body.lookup(module, p.name).filter(|f| cr.rw.body[*f].name == "llvm.func") {
+        let f = match cr.rw.body.lookup(module, p.name).filter(|f| cr.rw.body[*f].name() == "llvm.func") {
             Some(f) => f,
             None => match cr.llvm_func(module, p.name, vec![ptr.clone()], Type::int(32), true) {
                 Some(f) => f,
@@ -356,7 +356,7 @@ impl GpuToLlvm {
             _ => fty,
         };
         cr.modify(f, |b| b[f].set("CConv", p.cconv.into()));
-        let loc = cr.rw.body[op].loc.clone();
+        let loc = cr.rw.body[op].loc().clone();
         let (global, arr) = Self::string_constant(cr, module, "printfFormat_", &bytes, p.space, loc);
         cr.rw.set_before(op);
         let addr = cr.build(OpData::build("llvm.mlir.addressof").with("global_name", Attribute::SymbolRef(vec![mlirformat::Str::Owned(global)])), ptr.clone());
@@ -379,17 +379,17 @@ impl GpuToLlvm {
     fn hip_printf<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some(module) = cr.module_of(op) else { return false };
         let Some(Attribute::Str { lit, .. }) = cr.rw.body[op].get("format") else { return false };
-        let bytes = crate::unescape(lit);
+        let bytes = crate::unescape(&lit);
         let args: Vec<ValueId> = operands.iter().flatten().copied().collect();
         let (i32t, i64t, ptr) = (Type::int(32), Type::int(64), LlvmType::ptr());
-        let loc = cr.rw.body[op].loc.clone();
+        let loc = cr.rw.body[op].loc().clone();
         let define = |cr: &mut Cr<'_, 'a, '_>, name: &str, params: Vec<Type<'a>>| -> bool {
             if cr.rw.body.lookup(module, name).is_some() {
                 return true;
             }
             match cr.llvm_func(module, name, params, Type::int(64), false) {
                 Some(f) => {
-                    cr.rw.body[f].loc = loc.clone();
+                    cr.rw.body[f].set_loc(loc.clone());
                     true
                 }
                 None => false,
@@ -455,12 +455,12 @@ impl GpuToLlvm {
     fn vprintf<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some(module) = cr.module_of(op) else { return false };
         let Some(Attribute::Str { lit, .. }) = cr.rw.body[op].get("format") else { return false };
-        let bytes = crate::unescape(lit);
+        let bytes = crate::unescape(&lit);
         let ptr: Type<'a> = LlvmType::ptr();
-        let gloc: Option<mlirformat::Str<'a>> = Some(cr.rw.body[op].loc.as_deref().and_then(crate::file_line_col).unwrap_or_else(|| String::from("unknown")).into());
+        let gloc: Option<mlirformat::Str<'a>> = Some(cr.rw.body[op].loc().as_deref().and_then(crate::file_line_col).unwrap_or_else(|| String::from("unknown")).into());
         if cr.rw.body.lookup(module, "vprintf").is_none() {
             let Some(f) = cr.llvm_func(module, "vprintf", vec![ptr.clone(), ptr.clone()], Type::int(32), false) else { return false };
-            cr.rw.body[f].loc = gloc.clone();
+            cr.rw.body[f].set_loc(gloc.clone());
         }
         let (global, arr) = Self::string_constant(cr, module, "printfFormat_", &bytes, 0, gloc);
         cr.rw.set_before(op);

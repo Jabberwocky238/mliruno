@@ -1,5 +1,6 @@
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::tosa;
 
 use crate::patterns;
 use mlirformat::{arith, Attribute, Dim, Shaped, ShapedKind, Signedness, Type};
@@ -49,7 +50,7 @@ impl TosaToTensor {
 
     pub fn const_shape(cr: &Cr<'_, '_, '_>, v: ValueId) -> Option<Vec<i64>> {
         let b = &*cr.rw.body;
-        let d = b.def_named(v, "tosa.const_shape")?;
+        let d = b.def_of::<tosa::ConstShapeOp>(v)?;
         let c = Const::try_from(&b[d].get("values")?).ok()?;
         let n = c.ty.element_count()?;
         (0..n).map(|i| c.at(i).int().map(|x| x.signed() as i64)).collect()
@@ -232,8 +233,8 @@ impl TosaToTensor {
         if fold { Self::fold1(cr, data, ty) } else { cr.build(data, ty) }
     }
 
-    #[convert("tosa.reshape")]
-    fn reshape(cr: &mut Cr<'_, '_, '_>, op: OpId, o: &[Vec<ValueId>]) -> bool {
+    #[convert(tosa::ReshapeOp)]
+    fn reshape<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: tosa::ReshapeOp<'a>) -> bool {
         let r = cr.rw.body[op].results[0];
         let Some(rt) = cr.type_converter().and_then(|tc| tc.convert(&cr.rw.body[r].ty)) else { return false };
         let input = o[0][0];
@@ -256,8 +257,8 @@ impl TosaToTensor {
         true
     }
 
-    #[convert("tosa.slice")]
-    fn slice(cr: &mut Cr<'_, '_, '_>, op: OpId, o: &[Vec<ValueId>]) -> bool {
+    #[convert(tosa::SliceOp)]
+    fn slice<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: tosa::SliceOp<'a>) -> bool {
         let input = o[0][0];
         let b = &*cr.rw.body;
         let rt = b[b[op].results[0]].ty.clone();
@@ -273,9 +274,9 @@ impl TosaToTensor {
                 continue;
             }
             let k = Self::cidx(cr, i as i64);
-            let d = cr.gen1::<tensor::DimOp>(&[input, k], Type::Index);
+            let d = cr.emit(tensor::DimOp::new(input, k, cr.ty(input), Type::Index, Type::Index));
             let off = Self::cidx(cr, starts[i]);
-            dynamic.push(cr.gen1::<arith::SubI>(&[d, off], Type::Index));
+            dynamic.push(cr.emit(arith::SubI::new(d, off, None, Type::Index)));
         }
         let mut ops = vec![input];
         ops.extend(&dynamic);
@@ -292,8 +293,8 @@ impl TosaToTensor {
         true
     }
 
-    #[convert("tosa.pad")]
-    fn pad(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(tosa::PadOp)]
+    fn pad<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: tosa::PadOp<'a>) -> bool {
         let b = &*cr.rw.body;
         let (input, padding, pad_const) = (b[op].operands()[0], b[op].operands()[1], b[op].operands()[2]);
         let rt = b[b[op].results[0]].ty.clone();
@@ -316,7 +317,7 @@ impl TosaToTensor {
             let r = b.add_region(p);
             let args: Vec<_> = (0..rank).map(|_| (Type::Index, None)).collect();
             let blk = b.add_block(r, &args);
-            let y = b.gen_op::<tensor::YieldOp>(&[pc], &[]);
+            let y = b.emit(tensor::YieldOp::new(pc, b[pc].ty.clone()));
             b.insert(y, blk, None);
         });
         let v = cr.rw.body[new].results[0];
@@ -324,8 +325,8 @@ impl TosaToTensor {
         true
     }
 
-    #[convert("tosa.concat")]
-    fn concat(cr: &mut Cr<'_, '_, '_>, op: OpId, o: &[Vec<ValueId>]) -> bool {
+    #[convert(tosa::ConcatOp)]
+    fn concat<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: tosa::ConcatOp<'a>) -> bool {
         let b = &*cr.rw.body;
         let rt = b[b[op].results[0]].ty.clone();
         let Some(rdims) = rt.dims() else { return false };

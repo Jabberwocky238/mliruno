@@ -238,7 +238,7 @@ impl Promotable for LlvmSlots {
 
     fn handle_block_argument<'a>(&self, rw: &mut Rewriter<'_, 'a>, alloc: OpId, _slot: &MemorySlot<'a>, arg: ValueId) {
         let r = rw.body[alloc].results[0];
-        let declares: Vec<OpId> = rw.body[r].uses.iter().rev().map(|u| u.op).filter(|o| rw.body[*o].name() == "llvm.intr.dbg.declare").collect();
+        let declares: Vec<OpId> = rw.body[r].uses.iter().rev().map(|u| u.op).filter(|o| rw.body[*o].is::<llvm::DbgDeclareOp>()).collect();
         for d in declares {
             rw.dbg_value(d, arg);
         }
@@ -349,7 +349,7 @@ impl Promotable for LlvmSlots {
     }
 
     fn requires_replaced_values(&self, b: &Body<'_>, op: OpId) -> bool {
-        b[op].name() == "llvm.intr.dbg.declare"
+        b[op].is::<llvm::DbgDeclareOp>()
     }
 
     fn visit_replaced_values<'a>(&self, rw: &mut Rewriter<'_, 'a>, op: OpId, replaced: &[(OpId, ValueId)]) {

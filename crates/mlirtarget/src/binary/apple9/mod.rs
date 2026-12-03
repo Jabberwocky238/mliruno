@@ -12,7 +12,9 @@ use crate::dialects::apple9::{APPLE9_GPRS, Apple9Kernel, Apple9Op};
 use crate::dialects::isa::ShaderStage;
 use mlirformat::{Attribute, Error, NamedAttr, Op, Operation};
 
-use mlirbytecode::{Ir, OpId, Pool, Write};
+use mlirbytecode::{Pool, Write};
+use mlirformat::numbering::OpId;
+use mlirformat::{Index, Ir};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Apple9Code {
@@ -27,9 +29,9 @@ pub struct Apple9Code {
 
 impl Apple9Code {
     /// An `apple9.kernel`'s code
-    pub fn of(kernel: &Operation<'_>) -> Result<Apple9Code, Error> {
+    pub fn of<'a>(m: &Ir<'a>, kernel: &Operation<'a>) -> Result<Apple9Code, Error> {
         let head = Apple9Kernel::try_from(kernel)?;
-        let body = Ir::new(kernel)?;
+        let body = Index::new(m, kernel)?;
         let k = body.root;
         let ops: Vec<OpId> = body.block_ops(body.top_block(k));
         let int = |op: OpId, n: &str| body[op].get(n).map(Fields::as_int).transpose().map(Option::unwrap_or_default);
@@ -82,21 +84,21 @@ impl Apple9Writer {
     pub const NAME: &'static str = "apple9";
 
     /// Every `apple9.kernel` in `op` (`op` itself if it is one)
-    pub fn kernels(op: &Operation<'_>) -> Result<Vec<Apple9Code>, Error> {
+    pub fn kernels<'a>(m: &Ir<'a>, op: &Operation<'a>) -> Result<Vec<Apple9Code>, Error> {
         let mut out = Vec::new();
-        Self::collect(op, &mut out)?;
+        Self::collect(m, op, &mut out)?;
         Ok(out)
     }
 
-    fn collect(op: &Operation<'_>, out: &mut Vec<Apple9Code>) -> Result<(), Error> {
-        if op.name == Apple9Kernel::NAME {
-            out.push(Apple9Code::of(op)?);
+    fn collect<'a>(m: &Ir<'a>, op: &Operation<'a>, out: &mut Vec<Apple9Code>) -> Result<(), Error> {
+        if op.name == <Apple9Kernel<'static> as Op<'static>>::spec().name {
+            out.push(Apple9Code::of(m, op)?);
             return Ok(());
         }
-        for r in &op.regions {
-            for b in &r.blocks {
-                for o in &b.ops {
-                    Self::collect(o, out)?;
+        for &r in &op.regions {
+            for &b in m.blocks(r) {
+                for o in &m.node(b).ops {
+                    Self::collect(m, o, out)?;
                 }
             }
         }
@@ -109,8 +111,8 @@ impl Write for Apple9Writer {
         Apple9Writer::NAME
     }
 
-    fn write(&self, op: &Operation<'_>, _pool: &dyn Pool) -> Result<Vec<u8>, Error> {
-        Ok(Apple9Writer::kernels(op)?.into_iter().flat_map(|k| k.bytes).collect())
+    fn write(&self, m: &Ir<'_>, op: &Operation<'_>, _pool: &dyn Pool) -> Result<Vec<u8>, Error> {
+        Ok(Apple9Writer::kernels(m, op)?.into_iter().flat_map(|k| k.bytes).collect())
     }
 }
 

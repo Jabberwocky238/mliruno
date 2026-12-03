@@ -116,7 +116,7 @@ impl AmdgpuBufferToRocdl {
     #[convert("amdgpu.fat_raw_buffer_cast")]
     fn fat_raw_buffer_cast(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: AmdgpuRocdlOptions) -> bool {
         let body = &cr.rw.body;
-        let (src, res) = (body[op].operands[0], body[body[op].results[0]].ty.clone());
+        let (src, res) = (body[op].operands()[0], body[body[op].results[0]].ty.clone());
         let Some(s) = Self::memref(cr, src) else { return false };
         let (Some(bytes), Some((strides, _))) = (Self::byte_width(&s.elem), s.strides_and_offset()) else { return false };
         let Some(res_ty) = cr.converted(&res) else { return false };
@@ -206,17 +206,17 @@ impl AmdgpuBufferToRocdl {
         if o.chipset.major < 9 {
             return false;
         }
-        let name = cr.rw.body[op].name.clone();
+        let name = alloc::string::String::from(cr.rw.body[op].name());
         let Some(&(_, intrinsic)) = RAW_BUFFER_OPS.iter().find(|(n, _)| *n == &*name) else { return false };
         let seg = AmdgpuOperands::new(cr, op, operands);
         let data = seg.groups.len().saturating_sub(3);
         let (store, cmp) = (seg.one(0).filter(|_| data >= 1), seg.one(1).filter(|_| data >= 2));
         let (Some(desc), indices, sgpr) = (seg.one(data), seg.group(data + 1).collect::<Vec<_>>(), seg.one(data + 2)) else { return false };
         let body = &cr.rw.body;
-        let mem = body[op].operands[data];
+        let mem = body[op].operands()[data];
         let wanted = match data {
             0 => body[body[op].results[0]].ty.clone(),
-            _ => body[body[op].operands[0]].ty.clone(),
+            _ => body[body[op].operands()[0]].ty.clone(),
         };
         let Some(s) = Self::memref(cr, mem) else { return false };
         let (Some(bytes), Some((strides, _))) = (Self::byte_width(&s.elem), s.strides_and_offset()) else { return false };

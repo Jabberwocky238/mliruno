@@ -254,3 +254,53 @@ impl<'a> LlvmPatterns<'a> for ConversionRewriter<'_, 'a, '_> {
         r
     }
 }
+
+/// What a `#[map(From => "llvm.op", via = map_to_llvm(..))]` does on its way: the checks and
+/// attribute rewrites a one-to-one lowering into llvm needs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct MapFlags(u8);
+
+impl MapFlags {
+    pub const NONE: MapFlags = MapFlags(0);
+    /// `fastmath` becomes llvm's `fastmathFlags`
+    pub const FASTMATH: MapFlags = MapFlags(1);
+    /// `overflowFlags` becomes llvm's
+    pub const OVERFLOW: MapFlags = MapFlags(2);
+    /// Declines when an operand or result is a float llvm doesn't take
+    pub const FP: MapFlags = MapFlags(4);
+    /// Scalars only: no unrolling of vector operands
+    pub const SCALAR: MapFlags = MapFlags(8);
+    /// Declines when the op carries a `roundingmode`
+    pub const UNCONSTRAINED: MapFlags = MapFlags(16);
+
+    fn has(self, f: MapFlags) -> bool {
+        self.0 & f.0 != 0
+    }
+}
+
+impl core::ops::BitOr for MapFlags {
+    type Output = MapFlags;
+
+    fn bitor(self, r: MapFlags) -> MapFlags {
+        MapFlags(self.0 | r.0)
+    }
+}
+
+/// `op` as the llvm op `target`, one to one (unrolled over vectors unless [`MapFlags::SCALAR`])
+pub fn map_to_llvm(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], target: &str, flags: MapFlags) -> bool {
+    if flags.has(MapFlags::UNCONSTRAINED) && cr.rw.body[op].get("roundingmode").is_some() {
+        return false;
+    }
+    if flags.has(MapFlags::FP) && cr.unsupported_fp_op(op) {
+        return false;
+    }
+    let Some(ops) = ConversionRewriter::one_to_one(operands) else { return false };
+    let mut attrs = cr.all_attrs(op);
+    if flags.has(MapFlags::FASTMATH) {
+        ConversionRewriter::fastmath_to_llvm(&mut attrs);
+    }
+    if flags.has(MapFlags::OVERFLOW) {
+        ConversionRewriter::overflow_to_llvm(&mut attrs);
+    }
+    if flags.has(MapFlags::SCALAR) { cr.one_to_one_rewrite(op, target, &ops, &attrs) } else { cr.vector_one_to_one(op, target, &ops, &attrs) }
+}

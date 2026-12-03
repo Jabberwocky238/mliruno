@@ -1,6 +1,7 @@
 use alloc::vec::Vec;
 use mlirformat::Error;
 use crate::{Action, Body, ConversionConfig, ConversionPatterns, ConversionTarget, Converter, Mode, OpId, ScfToGpu};
+use mlirformat::scf;
 
 #[crate::pass("convert-parallel-loops-to-gpu")]
 pub fn convert_parallel_loops_to_gpu<'a>(body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
@@ -12,7 +13,7 @@ pub fn convert_parallel_loops_to_gpu<'a>(body: &mut Body<'a>, op: OpId) -> Resul
     Converter::new(&target, &patterns, ConversionConfig::default()).apply(body, &[op], Mode::Partial)?;
     let mut loops = Vec::new();
     body.walk(op, &mut |o| {
-        if body[o].name() == "scf.parallel" {
+        if body[o].is::<scf::ParallelOp>() {
             loops.push(o);
         }
     });

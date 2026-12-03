@@ -262,7 +262,7 @@ impl<'a> Rewriter<'_, 'a> {
     }
 
     fn index_mul(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        let o = self.create(OpData::build("arith.muli").operands(&[a, b]).with("overflowFlags", Attribute::dialect("arith.overflow", "<nsw>")), &[Type::Index]);
+        let o = self.gen_attrs::<arith::MulI>(&[a, b], &[Type::Index], alloc::vec![mlirformat::NamedAttr::of("overflowFlags", Attribute::dialect("arith.overflow", "<nsw>"))]);
         self.body[o].results[0]
     }
 }

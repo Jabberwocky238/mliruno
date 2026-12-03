@@ -1,6 +1,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use crate::{map_to_llvm, MapFlags};
 use crate::patterns;
 use mlirformat::{Attribute, NamedAttr, Type};
 
@@ -13,33 +14,33 @@ use crate::prelude::*;
 pub struct MathToLlvm;
 
 #[patterns(converter, approximate_log1p: bool)]
-#[map("math.ctpop" => "llvm.intr.ctpop", fp)]
-#[map("math.absf" => "llvm.intr.fabs", fastmath, fp)]
-#[map("math.ceil" => "llvm.intr.ceil", fastmath, fp)]
-#[map("math.copysign" => "llvm.intr.copysign", fastmath, fp)]
-#[map("math.cos" => "llvm.intr.cos", fastmath, fp)]
-#[map("math.cosh" => "llvm.intr.cosh", fastmath, fp)]
-#[map("math.acos" => "llvm.intr.acos", fastmath, fp)]
-#[map("math.exp2" => "llvm.intr.exp2", fastmath, fp)]
-#[map("math.exp" => "llvm.intr.exp", fastmath, fp)]
-#[map("math.fpowi" => "llvm.intr.powi", fastmath, fp)]
-#[map("math.floor" => "llvm.intr.floor", fastmath, fp)]
-#[map("math.fma" => "llvm.intr.fma", fastmath, fp, unconstrained)]
-#[map("math.log10" => "llvm.intr.log10", fastmath, fp)]
-#[map("math.log2" => "llvm.intr.log2", fastmath, fp)]
-#[map("math.log" => "llvm.intr.log", fastmath, fp)]
-#[map("math.powf" => "llvm.intr.pow", fastmath, fp)]
-#[map("math.roundeven" => "llvm.intr.roundeven", fastmath, fp)]
-#[map("math.round" => "llvm.intr.round", fastmath, fp)]
-#[map("math.sin" => "llvm.intr.sin", fastmath, fp)]
-#[map("math.sinh" => "llvm.intr.sinh", fastmath, fp)]
-#[map("math.asin" => "llvm.intr.asin", fastmath, fp)]
-#[map("math.sqrt" => "llvm.intr.sqrt", fastmath, fp)]
-#[map("math.trunc" => "llvm.intr.trunc", fastmath, fp)]
-#[map("math.tan" => "llvm.intr.tan", fastmath, fp)]
-#[map("math.tanh" => "llvm.intr.tanh", fastmath, fp)]
-#[map("math.atan" => "llvm.intr.atan", fastmath, fp)]
-#[map("math.atan2" => "llvm.intr.atan2", fastmath, fp)]
+#[map(mlirformat::math::CtPopOp => "llvm.intr.ctpop", via = map_to_llvm(MapFlags::FP))]
+#[map(mlirformat::math::AbsF => "llvm.intr.fabs", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::CeilOp => "llvm.intr.ceil", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::CopySignOp => "llvm.intr.copysign", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::CosOp => "llvm.intr.cos", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::CoshOp => "llvm.intr.cosh", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::AcosOp => "llvm.intr.acos", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::Exp2Op => "llvm.intr.exp2", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::ExpOp => "llvm.intr.exp", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::FPowIOp => "llvm.intr.powi", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::FloorOp => "llvm.intr.floor", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::FmaOp => "llvm.intr.fma", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP | MapFlags::UNCONSTRAINED))]
+#[map(mlirformat::math::Log10Op => "llvm.intr.log10", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::Log2Op => "llvm.intr.log2", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::LogOp => "llvm.intr.log", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::PowFOp => "llvm.intr.pow", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::RoundEvenOp => "llvm.intr.roundeven", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::RoundOp => "llvm.intr.round", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::SinOp => "llvm.intr.sin", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::SinhOp => "llvm.intr.sinh", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::AsinOp => "llvm.intr.asin", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::SqrtOp => "llvm.intr.sqrt", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::TruncOp => "llvm.intr.trunc", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::TanOp => "llvm.intr.tan", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::TanhOp => "llvm.intr.tanh", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::AtanOp => "llvm.intr.atan", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::math::Atan2Op => "llvm.intr.atan2", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
 impl MathToLlvm {
     fn fmf_attrs(cr: &ConversionRewriter<'_, '_, '_>, op: OpId) -> Vec<NamedAttr<'static>> {
         let mut attrs: Vec<NamedAttr<'static>> = cr.all_attrs(op).iter().map(|a| NamedAttr { name: mlirformat::Str::Owned(alloc::string::String::from(&*a.name)), value: a.value.as_ref().map(Attribute::owned) }).collect();
@@ -59,7 +60,7 @@ impl MathToLlvm {
 
     fn unsupported(cr: &ConversionRewriter<'_, '_, '_>, op: OpId) -> bool {
         let b = &*cr.rw.body;
-        let types: Vec<Type> = b[op].operands.iter().chain(&b[op].results).map(|v| b[*v].ty.clone()).collect();
+        let types: Vec<Type> = b[op].operands().iter().chain(&b[op].results).map(|v| b[*v].ty.clone()).collect();
         types.iter().any(|t| cr.unsupported_float(t))
     }
 

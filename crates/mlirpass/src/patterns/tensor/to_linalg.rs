@@ -1,4 +1,5 @@
 use alloc::vec::Vec;
+use mlirformat::tensor;
 
 use mlirformat::{Attribute, Dim, Type};
 use crate::patterns;
@@ -13,8 +14,8 @@ pub struct TensorToLinalg;
 
 #[patterns]
 impl TensorToLinalg {
-    #[convert("tensor.pad")]
-    fn pad(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(tensor::PadOp)]
+    fn pad<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: tensor::PadOp<'a>) -> bool {
         let Some(pad_value) = Self::constant_padding(cr, op) else { return false };
         let src = cr.rw.body[op].operands()[0];
         let (low, high) = (Self::mixed(cr.rw.body, op, "static_low", 1), Self::mixed(cr.rw.body, op, "static_high", 2));
@@ -25,8 +26,8 @@ impl TensorToLinalg {
             let size = cr.mixed_size(src, d);
             let size = Self::idx(cr, size);
             let (l, h) = (Self::idx(cr, low[d]), Self::idx(cr, high[d]));
-            let plus_low = cr.rw.gen_or_fold::<arith::AddI>(&[size, l], &[Type::Index])[0];
-            dynamic.push(cr.rw.gen_or_fold::<arith::AddI>(&[plus_low, h], &[Type::Index])[0]);
+            let plus_low = cr.rw.emit_or_fold(arith::AddI::new(size, l, None, Type::Index))[0];
+            dynamic.push(cr.rw.emit_or_fold(arith::AddI::new(plus_low, h, None, Type::Index))[0]);
         }
         let Type::Shaped(s) = &rt else { return false };
         let empty = cr.empty(&dims, (*s.elem).clone(), &dynamic);
@@ -58,10 +59,7 @@ impl TensorToLinalg {
 
     fn mixed(b: &Body<'_>, op: OpId, name: &str, segment: usize) -> Vec<Ofr> {
         let Some(Attribute::DenseArray { values, .. }) = b[op].get(name) else { return Vec::new() };
-        let sizes: Vec<usize> = match b[op].get("operandSegmentSizes") {
-            Some(Attribute::DenseArray { values, .. }) => values.iter().filter_map(|v| v.parse().ok()).collect(),
-            _ => return Vec::new(),
-        };
+        let sizes = b[op].operand_segments();
         let start: usize = sizes.iter().take(segment).sum();
         let dynamic_operands = b[op].operands();
         let mut dynamic = dynamic_operands[start..].iter();

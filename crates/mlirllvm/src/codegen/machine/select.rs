@@ -151,7 +151,7 @@ impl<'b, 'a, T: Lowering> Selector<'b, 'a, T> {
                     continue;
                 }
                 let d = &body[op];
-                let kid = match &*d.name {
+                let kid = match &*d.name() {
                     "llvm.store" | "llvm.cond_br" => Kid::Root(op),
                     _ if d.results.len() == 1 => Kid::V(d.results[0]),
                     _ => continue,
@@ -191,7 +191,7 @@ impl<'b, 'a, T: Lowering> Selector<'b, 'a, T> {
     /// The constant `v` is, sign-extended from its type.
     pub fn constant(&self, v: ValueId) -> Option<i64> {
         let d = self.body.def_op(v)?;
-        if self.body[d].name != "llvm.mlir.constant" {
+        if self.body[d].name() != "llvm.mlir.constant" {
             return None;
         }
         let t = self.mvt(v)?;
@@ -211,7 +211,7 @@ impl<'b, 'a, T: Lowering> Selector<'b, 'a, T> {
     /// The `icmp` a condition is, when it is used only here and computed in this block.
     pub fn single_icmp(&self, c: ValueId, user: OpId) -> Option<OpId> {
         let d = self.body.def_op(c)?;
-        (self.body[d].name == "llvm.icmp" && self.foldable(d, user)).then_some(d)
+        (self.body[d].name() == "llvm.icmp" && self.foldable(d, user)).then_some(d)
     }
 
     /// `op` can become part of `root`'s instructions: used once, there, in the same block
@@ -225,10 +225,10 @@ impl<'b, 'a, T: Lowering> Selector<'b, 'a, T> {
         if b != rb || i >= ri {
             return false;
         }
-        if d.name != "llvm.load" {
+        if d.name() != "llvm.load" {
             return true;
         }
-        self.body.block_ops(b).into_iter().skip(i + 1).take(ri - i - 1).all(|o| !matches!(&*self.body[o].name, "llvm.store" | "llvm.call"))
+        self.body.block_ops(b).into_iter().skip(i + 1).take(ri - i - 1).all(|o| !matches!(&*self.body[o].name(), "llvm.store" | "llvm.call"))
     }
 
     pub fn single_use(&self, def: Option<OpId>, root: OpId) -> bool {
@@ -381,11 +381,11 @@ impl<'b, 'a, T: Lowering> Selector<'b, 'a, T> {
         }
         let plain = Addr { base: Base::Val(p), index: None, disp: 0 };
         let Some(g) = self.body.def_op(p) else { return plain };
-        if self.body[g].name != "llvm.getelementptr" || !self.foldable(g, root) {
+        if self.body[g].name() != "llvm.getelementptr" || !self.foldable(g, root) {
             return plain;
         }
         let size = match self.body[g].get("elem_type") {
-            Some(mlirformat::Attribute::Type(t)) => match Mvt::try_from(t) {
+            Some(mlirformat::Attribute::Type(t)) => match Mvt::try_from(&t) {
                 Ok(m) => i64::from(m.bits().div_ceil(8)),
                 Err(_) => return plain,
             },
@@ -395,11 +395,11 @@ impl<'b, 'a, T: Lowering> Selector<'b, 'a, T> {
             Some(mlirformat::Attribute::DenseArray { values, .. }) => values.iter().filter_map(|v| v.parse::<i64>().ok()).collect(),
             _ => return plain,
         };
-        let base = self.body[g].operands[0];
+        let base = self.body[g].operands()[0];
         const DYNAMIC: i64 = i32::MIN as i64;
         let out = match raw[..] {
             [DYNAMIC] => {
-                let i = self.body[g].operands[1];
+                let i = self.body[g].operands()[1];
                 if self.exact(i) != Some(Mvt::I64) || !matches!(size, 1 | 2 | 4 | 8) {
                     return plain;
                 }

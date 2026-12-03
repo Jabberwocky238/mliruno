@@ -8,6 +8,7 @@ use mlirformat::{Attribute, Error, Type};
 
 use crate::{BlockId, Body, DialectInliner, InsertPoint, Mapping, OpId, PassManager, RegionId, ValueId};
 use mlirformat::Trait;
+use mlirformat::builtin;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Edge {
@@ -495,7 +496,7 @@ fn callable_results<'a>(body: &Body<'a>, callable: OpId) -> Option<Vec<Type<'a>>
 
 fn legal_ops(body: &Body<'_>, src: RegionId) -> bool {
     body[src].blocks.iter().flat_map(|b| body.ops(*b)).all(|op| {
-        if body[op].name() == "builtin.unrealized_conversion_cast" {
+        if body[op].is::<builtin::UnrealizedConversionCast>() {
             return true;
         }
         let Some(i) = body.inliner_of(op) else { return false };

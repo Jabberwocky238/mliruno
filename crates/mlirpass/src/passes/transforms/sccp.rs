@@ -25,12 +25,12 @@ impl Rewrite<'_, '_, '_> {
             Some(k) => k.3,
             None => {
                 let Some(data) = body.materialize(&dialect, &attr, &ty) else { return false };
-                let made = Cv::dialect(&data.name);
+                let made = Cv::dialect(&mlirformat::Str::from(alloc::string::String::from(data.name())));
                 let existing = (made != dialect).then(|| table.iter().find(|k| k.0 == made && k.1 == attr && k.2 == ty).map(|k| k.3)).flatten();
                 let r = match existing {
                     Some(r) => r,
                     None => {
-                        let op = body.create(data, core::slice::from_ref(&ty));
+                        let op = body.create_op(data);
                         let entry = body[region].blocks[0];
                         body.insert(op, entry, Some(0));
                         let r = body[op].results[0];

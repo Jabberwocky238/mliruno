@@ -1,5 +1,6 @@
 use alloc::string::String;
 use alloc::vec::Vec;
+use mlirformat::gpu;
 
 use mlirformat::spirv_types::SpirvType;
 use mlirformat::{Attribute, Const, Signedness, Type};
@@ -10,6 +11,7 @@ use crate::{MemrefSpirvOptions, MemrefToSpirv};
 use crate::{ConversionRewriter, OpData, OpId, TypeConverter, ValueId};
 use crate::prelude::*;
 use mlirformat::spirv;
+use mlirformat::arith;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -40,7 +42,7 @@ impl WmmaToSpirv {
     fn const_indices<'a>(cr: &Cr<'_, 'a, '_>, idx: &[ValueId]) -> Option<Attribute<'a>> {
         let b = &cr.rw.body;
         let vals = idx.iter().map(|v| {
-            let d = b.def_op(*v).filter(|d| b[*d].name() == "arith.constant" && b[*v].ty == Type::Index)?;
+            let d = b.def_op(*v).filter(|d| b[*d].is::<arith::Constant>() && b[*v].ty == Type::Index)?;
             let i = Const::try_from(&b[d].get("value")?).ok()?.as_int()?.signed();
             Some(Attribute::i32((i as i32).into()))
         });
@@ -77,18 +79,18 @@ impl WmmaToSpirv {
 
 #[patterns(converter, options = MemrefSpirvOptions)]
 impl WmmaToSpirv {
-    #[convert("gpu.subgroup_mma_load_matrix")]
-    fn load(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefSpirvOptions) -> bool {
+    #[convert(gpu::SubgroupMmaLoadMatrixOp)]
+    fn load<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefSpirvOptions, _: gpu::SubgroupMmaLoadMatrixOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ptr) = Self::ptr(cr, op, &ops, 0, o) else { return false };
         let Some(ty) = Self::result_ty(cr, op) else { return false };
         let Some((stride, layout)) = Self::stride_layout(cr, op) else { return false };
-        cr.replace_new(op, OpData::build("spirv.KHR.CooperativeMatrixLoad").operands(&[ptr, stride]).with("matrix_layout", layout), &[ty]);
+        cr.replace_by(op, spirv::KHRCooperativeMatrixLoadOp::new(ptr, stride, layout, None, None, cr.ty(ptr), cr.ty(stride), ty));
         true
     }
 
-    #[convert("gpu.subgroup_mma_compute")]
-    fn compute(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MemrefSpirvOptions) -> bool {
+    #[convert(gpu::SubgroupMmaComputeOp)]
+    fn compute<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MemrefSpirvOptions, _: gpu::SubgroupMmaComputeOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let ty = cr.rw.body[ops[2]].ty.clone();
         let Some(res) = Self::result_ty(cr, op) else { return false };
@@ -103,45 +105,45 @@ impl WmmaToSpirv {
         true
     }
 
-    #[convert("gpu.subgroup_mma_store_matrix")]
-    fn store(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefSpirvOptions) -> bool {
+    #[convert(gpu::SubgroupMmaStoreMatrixOp)]
+    fn store<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], o: MemrefSpirvOptions, _: gpu::SubgroupMmaStoreMatrixOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ptr) = Self::ptr(cr, op, &ops, 1, o) else { return false };
         let Some((stride, layout)) = Self::stride_layout(cr, op) else { return false };
-        cr.replace_new(op, OpData::build("spirv.KHR.CooperativeMatrixStore").operands(&[ptr, ops[0], stride]).with("matrix_layout", layout), &[]);
+        cr.replace_by(op, spirv::KHRCooperativeMatrixStoreOp::new(ptr, ops[0], stride, layout, None, None, cr.ty(ptr), cr.ty(ops[0]), cr.ty(stride)));
         true
     }
 
-    #[convert("gpu.subgroup_mma_constant_matrix")]
-    fn constant(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MemrefSpirvOptions) -> bool {
+    #[convert(gpu::SubgroupMmaConstantMatrixOp)]
+    fn constant<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MemrefSpirvOptions, _: gpu::SubgroupMmaConstantMatrixOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = Self::result_ty(cr, op) else { return false };
         cr.replace_gen::<spirv::CompositeConstructOp>(op, &ops, &[ty]);
         true
     }
 
-    #[convert("gpu.subgroup_mma_extract_thread_local")]
-    fn extract(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MemrefSpirvOptions) -> bool {
+    #[convert(gpu::SubgroupMmaExtractThreadLocalOp)]
+    fn extract<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MemrefSpirvOptions, _: gpu::SubgroupMmaExtractThreadLocalOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Ok(SpirvType::CoopMatrix { elem, .. }) = SpirvType::try_from(&cr.rw.body[ops[0]].ty) else { return false };
         let idx = cr.rw.body[op].operands()[1..].to_vec();
         let Some(indices) = Self::const_indices(cr, &idx) else { return false };
-        cr.replace_new(op, OpData::build("spirv.CompositeExtract").operands(&ops[..1]).with("indices", indices), &[(*elem).owned()]);
+        cr.replace_gen_attrs::<spirv::CompositeExtractOp>(op, &ops[..1], &[(*elem).owned()], alloc::vec![mlirformat::NamedAttr::of("indices", indices)]);
         true
     }
 
-    #[convert("gpu.subgroup_mma_insert_thread_local")]
-    fn insert(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MemrefSpirvOptions) -> bool {
+    #[convert(gpu::SubgroupMmaInsertThreadLocalOp)]
+    fn insert<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MemrefSpirvOptions, _: gpu::SubgroupMmaInsertThreadLocalOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let ty = cr.rw.body[ops[1]].ty.clone();
         let idx = cr.rw.body[op].operands()[2..].to_vec();
         let Some(indices) = Self::const_indices(cr, &idx) else { return false };
-        cr.replace_new(op, OpData::build("spirv.CompositeInsert").operands(&ops[..2]).with("indices", indices), &[ty]);
+        cr.replace_gen_attrs::<spirv::CompositeInsertOp>(op, &ops[..2], &[ty], alloc::vec![mlirformat::NamedAttr::of("indices", indices)]);
         true
     }
 
-    #[convert("gpu.subgroup_mma_elementwise")]
-    fn elementwise(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MemrefSpirvOptions) -> bool {
+    #[convert(gpu::SubgroupMmaElementwiseOp)]
+    fn elementwise<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MemrefSpirvOptions, _: gpu::SubgroupMmaElementwiseOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         if !Self::same_coop(cr, &ops) {
             return false;
@@ -167,8 +169,8 @@ impl WmmaToSpirv {
         true
     }
 
-    #[convert("gpu.subgroup_mma_elementwise", benefit = 2)]
-    fn scalar_mul(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MemrefSpirvOptions) -> bool {
+    #[convert(gpu::SubgroupMmaElementwiseOp, benefit = 2)]
+    fn scalar_mul<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MemrefSpirvOptions, _: gpu::SubgroupMmaElementwiseOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         if ops.len() != 2 || !Self::same_coop(cr, &ops) {
             return false;
@@ -177,7 +179,7 @@ impl WmmaToSpirv {
         if !matches!(b[op].get("opType"), Some(Attribute::Extended { ext, .. }) if ext.body.as_deref().unwrap_or("").contains("mulf")) {
             return false;
         }
-        let is_const = |v: ValueId| b.def_op(v).is_some_and(|d| b[d].name() == "gpu.subgroup_mma_constant_matrix");
+        let is_const = |v: ValueId| b.def_op(v).is_some_and(|d| b[d].is::<gpu::SubgroupMmaConstantMatrixOp>());
         let (splat, matrix) = if is_const(b[op].operands()[0]) {
             (ops[0], ops[1])
         } else if is_const(b[op].operands()[1]) {
@@ -185,10 +187,10 @@ impl WmmaToSpirv {
         } else {
             return false;
         };
-        let Some(cc) = b.def_op(splat).filter(|d| b[*d].name() == "spirv.CompositeConstruct") else { return false };
+        let Some(cc) = b.def_op(splat).filter(|d| b[*d].is::<spirv::CompositeConstructOp>()) else { return false };
         let [scalar] = b[cc].operands()[..] else { return false };
         let Some(ty) = Self::result_ty(cr, op) else { return false };
-        cr.replace_gen::<spirv::MatrixTimesScalarOp>(op, &[matrix, scalar], &[ty]);
+        cr.replace_by(op, spirv::MatrixTimesScalarOp::new(matrix, scalar, cr.ty(scalar), ty));
         true
     }
 }

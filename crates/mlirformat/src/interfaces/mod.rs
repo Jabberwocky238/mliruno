@@ -65,6 +65,12 @@ pub mod tiling_interface;
 pub mod vector_interfaces;
 #[path = "view_like_interface.gen.rs"]
 pub mod view_like_interface;
+#[path = "arith_ops_interfaces.gen.rs"]
+pub mod arith_ops_interfaces;
+#[path = "maskable_op_interface.gen.rs"]
+pub mod maskable_op_interface;
+#[path = "masking_op_interface.gen.rs"]
+pub mod masking_op_interface;
 
 /// What every op interface is: an op struct's
 pub trait OpInterface<'a>: Op<'a> {}

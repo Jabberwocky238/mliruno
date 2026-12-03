@@ -9,6 +9,7 @@ use mlirformat::{Attribute, Error};
 use super::{is_tensor_type as is_tensor, OneShot, BufferizationOptions, BufferRelation, AnalysisState, TraversalConfig};
 use crate::{Body, Def, OpId, RegionId, ValueId};
 use mlirformat::interfaces::types::{Operand};
+use mlirformat::{bufferization, bufferization_hand, func, tensor};
 
 struct Mt19937 {
     state: [u32; 624],
@@ -190,7 +191,7 @@ impl BufferizationOptions {
 }
 
 fn subset_insertion(b: &Body<'_>, op: OpId) -> Option<(usize, usize)> {
-    matches!(&*b[op].name(), "tensor.insert_slice" | "tensor.parallel_insert_slice" | "bufferization.materialize_in_destination").then_some((0, 1))
+    (b[op].is::<tensor::InsertSliceOp>() || b[op].is::<tensor::ParallelInsertSliceOp>() || b[op].is::<bufferization_hand::MaterializeInDestination>()).then_some((0, 1))
 }
 
 impl<'o> AnalysisState<'o> {
@@ -292,10 +293,10 @@ impl<'o> AnalysisState<'o> {
     fn equivalent_subset(&self, b: &Body<'_>, insert: OpId, candidate: ValueId) -> bool {
         let Def::Result(ext, _) = b[candidate].def else { return false };
         let dest = b[insert].operands()[1];
-        if b[insert].name() == "bufferization.materialize_in_destination" {
+        if b[insert].is::<bufferization_hand::MaterializeInDestination>() {
             return self.equivalent(candidate, dest);
         }
-        if b[ext].name() != "tensor.extract_slice" || !self.equivalent(b[ext].operands()[0], dest) {
+        if !b[ext].is::<tensor::ExtractSliceOp>() || !self.equivalent(b[ext].operands()[0], dest) {
             return false;
         }
         let same = |x: &[mlirformat::interfaces::types::Ofr], y: &[mlirformat::interfaces::types::Ofr]| x.len() == y.len() && x.iter().zip(y).all(|(p, q)| p == q || (b.ofr_int(*p).is_some() && b.ofr_int(*p) == b.ofr_int(*q)));
@@ -599,7 +600,7 @@ impl<'o> AnalysisState<'o> {
             if o.bufferizable(b, op).is_none() {
                 continue;
             }
-            if b[op].name() == "bufferization.to_tensor" && b[op].get("restrict").is_none() && !b[b[op].results[0]].uses.is_empty() {
+            if b[op].is::<bufferization::ToTensorOp>() && b[op].get("restrict").is_none() && !b[b[op].results[0]].uses.is_empty() {
                 return Err(Error(format!("'{}' op to_tensor ops without `restrict` are not supported by One-Shot Analysis", b[op].name())));
             }
             for i in 0..b[op].operands().len() {
@@ -864,7 +865,7 @@ pub(crate) fn func_signature<'a>(b: &Body<'a>, f: OpId) -> (Vec<mlirformat::Type
 
 pub(crate) fn return_ops(b: &Body<'_>, f: OpId) -> Vec<OpId> {
     let Some(r) = b[f].regions().first().copied() else { return Vec::new() };
-    b[r].blocks.iter().filter_map(|blk| b.last_op(*blk)).filter(|t| b[*t].name() == "func.return").collect()
+    b[r].blocks.iter().filter_map(|blk| b.last_op(*blk)).filter(|t| b[*t].is::<func::Return>()).collect()
 }
 
 pub(crate) fn func_arg_attr<'a>(b: &Body<'a>, f: OpId, i: usize, name: &str) -> Option<Attribute<'a>> {
@@ -916,11 +917,11 @@ pub(crate) fn callee(b: &Body<'_>, call: OpId) -> Option<OpId> {
     while !b.is_symbol_table(table) {
         table = b.parent_op(table)?;
     }
-    b.lookup_path(table, &path)?.last().copied().filter(|f| b[*f].name() == "func.func")
+    b.lookup_path(table, &path)?.last().copied().filter(|f| b[*f].is::<func::FuncOp>())
 }
 
 pub(crate) fn funcs_by_calls(b: &Body<'_>, module: OpId) -> (Vec<OpId>, Vec<OpId>) {
-    let funcs: Vec<OpId> = b[module].regions().iter().flat_map(|r| b[*r].blocks.iter()).flat_map(|blk| b.ops(*blk)).filter(|o| b[*o].name() == "func.func").collect();
+    let funcs: Vec<OpId> = b[module].regions().iter().flat_map(|r| b[*r].blocks.iter()).flat_map(|blk| b.ops(*blk)).filter(|o| b[*o].is::<func::FuncOp>()).collect();
     let tensor_signature = |f: OpId| {
         let (i, r) = func_signature(b, f);
         i.iter().chain(&r).any(is_tensor)
@@ -931,7 +932,7 @@ pub(crate) fn funcs_by_calls(b: &Body<'_>, module: OpId) -> (Vec<OpId>, Vec<OpId
         count.insert(f, 0);
         let mut calls = Vec::new();
         b.walk(f, &mut |o| {
-            if b[o].name() == "func.call" {
+            if b[o].is::<func::Call>() {
                 calls.push(o);
             }
         });

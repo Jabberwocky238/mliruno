@@ -53,7 +53,7 @@ impl ConvertVectorToLlvm {
 impl Run for ConvertVectorToLlvm {
     fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &mlirpass::Exec<'_>) -> Result<(), Error> {
         let pre = crate::vector_pre_patterns(self.force32);
-        for r in body[op].regions.clone() {
+        for r in body[op].regions().clone() {
             body.apply_greedily(r, &pre, &crate::GreedyConfig::default());
         }
         let opts = LlvmOptions::default();

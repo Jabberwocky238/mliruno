@@ -4,12 +4,14 @@ use mlirformat::interfaces::types::Ofr;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::linalg_hand;
 
 use mlirformat::{arith, memref, tensor, AffineExpr, AffineMap, Attribute, Dim, Shaped, ShapedKind, Type};
 
 use crate::{Reshape};
 use crate::{ops, Body, Def, Mapping, MemrefLayout, OpData, OpId, PatternSet, Rewriter, ValueId};
 use mlirformat::Trait;
+use mlirformat::linalg;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Strategy {
@@ -21,39 +23,39 @@ pub struct Rules;
 
 #[crate::patterns]
 impl Rules {
-    #[rewrite("linalg.generic")]
-    fn drop_unit_dims(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool { Unit::generic(rw, op, Strategy::ReassociativeReshape) }
+    #[rewrite(linalg_hand::Generic)]
+    fn drop_unit_dims<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg_hand::Generic<'a>) -> bool { Unit::generic(rw, op, Strategy::ReassociativeReshape) }
 
-    #[rewrite("linalg.generic")]
-    fn drop_unit_dims_with_slices(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool { Unit::generic(rw, op, Strategy::ExtractInsertSlice) }
+    #[rewrite(linalg_hand::Generic)]
+    fn drop_unit_dims_with_slices<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg_hand::Generic<'a>) -> bool { Unit::generic(rw, op, Strategy::ExtractInsertSlice) }
 
-    #[rewrite("tensor.pad")]
-    fn drop_pad_unit_dims(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool { Unit::pad(rw, op, Strategy::ReassociativeReshape) }
+    #[rewrite(tensor::PadOp)]
+    fn drop_pad_unit_dims<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::PadOp<'a>) -> bool { Unit::pad(rw, op, Strategy::ReassociativeReshape) }
 
-    #[rewrite("tensor.pad")]
-    fn drop_pad_unit_dims_with_slices(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool { Unit::pad(rw, op, Strategy::ExtractInsertSlice) }
+    #[rewrite(tensor::PadOp)]
+    fn drop_pad_unit_dims_with_slices<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::PadOp<'a>) -> bool { Unit::pad(rw, op, Strategy::ExtractInsertSlice) }
 
-    #[rewrite("linalg.generic")]
-    fn move_init_operands_to_input(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool { Unit::move_init_to_input(rw, op) }
+    #[rewrite(linalg_hand::Generic)]
+    fn move_init_operands_to_input<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg_hand::Generic<'a>) -> bool { Unit::move_init_to_input(rw, op) }
 
-    #[rewrite("tensor.extract_slice")]
-    fn rank_reduced_extract_slice_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool { Unit::rank_reduced_extract(rw, op) }
+    #[rewrite(tensor::ExtractSliceOp)]
+    fn rank_reduced_extract_slice_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ExtractSliceOp<'a>) -> bool { Unit::rank_reduced_extract(rw, op) }
 
-    #[rewrite("tensor.insert_slice")]
-    fn rank_reduced_insert_slice_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool { Unit::rank_reduced_insert(rw, op, false) }
+    #[rewrite(tensor::InsertSliceOp)]
+    fn rank_reduced_insert_slice_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::InsertSliceOp<'a>) -> bool { Unit::rank_reduced_insert(rw, op, false) }
 
-    #[rewrite("tensor.parallel_insert_slice")]
-    fn rank_reduced_parallel_insert_slice_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool { Unit::rank_reduced_insert(rw, op, true) }
+    #[rewrite(tensor::ParallelInsertSliceOp)]
+    fn rank_reduced_parallel_insert_slice_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ParallelInsertSliceOp<'a>) -> bool { Unit::rank_reduced_insert(rw, op, true) }
 
-    #[rewrite("tensor.expand_shape")]
-    fn fold_empty_tensor_with_expand_shape_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool { Unit::empty_of_reshape(rw, op) }
+    #[rewrite(tensor::ExpandShapeOp)]
+    fn fold_empty_tensor_with_expand_shape_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ExpandShapeOp<'a>) -> bool { Unit::empty_of_reshape(rw, op) }
 
-    #[rewrite("tensor.collapse_shape")]
-    fn fold_empty_tensor_with_collapse_shape_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool { Unit::empty_of_reshape(rw, op) }
+    #[rewrite(tensor::CollapseShapeOp)]
+    fn fold_empty_tensor_with_collapse_shape_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::CollapseShapeOp<'a>) -> bool { Unit::empty_of_reshape(rw, op) }
 
-    #[rewrite("tensor.extract_slice")]
-    fn fold_empty_tensor_with_extract_slice_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
-        if rw.body.def_named(rw.body[op].operands()[0], "tensor.empty").is_none() {
+    #[rewrite(tensor::ExtractSliceOp)]
+    fn fold_empty_tensor_with_extract_slice_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ExtractSliceOp<'a>) -> bool {
+        if rw.body.def_of::<tensor::EmptyOp>(rw.body[op].operands()[0]).is_none() {
             return false;
         }
         let sizes: Vec<ValueId> = rw.body.slice_lists(op)[1].iter().filter_map(Unit::value).collect();
@@ -81,7 +83,7 @@ impl Ix<'_, '_, '_> {
     }
 
     fn div(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.rw.gen_or_fold::<arith::DivSI>(&[a, b], &[Type::Index])[0]
+        self.rw.emit_or_fold(arith::DivSI::new(a, b, false, Type::Index))[0]
     }
 }
 
@@ -372,7 +374,7 @@ impl Unit {
     fn replace_index_ops(rw: &mut Rewriter<'_, '_>, g: OpId, unit: &BTreeSet<usize>) {
         let blk = rw.body[rw.body[g].regions()[0]].blocks[0];
         for o in rw.body.block_ops(blk) {
-            if rw.body[o].name() != "linalg.index" {
+            if !rw.body[o].is::<linalg::IndexOp>() {
                 continue;
             }
             let dim = rw.body[o].get("dim").and_then(|a| a.int().ok()).unwrap_or(0) as usize;
@@ -385,7 +387,7 @@ impl Unit {
                 if dropped == 0 {
                     continue;
                 }
-                rw.create(OpData::build("linalg.index").with("dim", Attribute::i64((dim - dropped) as i64)), &[Type::Index])
+                rw.emit(linalg::IndexOp::new(Attribute::i64((dim - dropped) as i64), Type::Index))
             };
             let v = rw.body[n].results[0];
             rw.replace_op(o, &[v]);
@@ -461,7 +463,7 @@ impl Unit {
         let np = rw.create_with(d, &[Type::tensor(&nr, elem.clone())], |b, o| {
             let r = b.add_region(o);
             let blk = b.add_block(r, &vec![(Type::Index, None); rank]);
-            let y = b.gen_op::<tensor::YieldOp>(&[value], &[]);
+            let y = b.emit(tensor::YieldOp::new(value, b[value].ty.clone()));
             b.insert(y, blk, None);
         });
         let npv = rw.body[np].results[0];
@@ -629,7 +631,7 @@ impl Unit {
     }
 
     fn empty_of_reshape(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-        if rw.body.def_named(rw.body[op].operands()[0], "tensor.empty").is_none() {
+        if rw.body.def_of::<tensor::EmptyOp>(rw.body[op].operands()[0]).is_none() {
             return false;
         }
         rw.set_before(op);
@@ -639,7 +641,7 @@ impl Unit {
         let dynamic: Vec<ValueId> = sizes.iter().filter_map(Self::value).collect();
         let ty = Type::tensor(&Self::statics(sizes), rt.element_type().clone());
         let e = Self::empty(rw, &dynamic, ty.clone());
-        let r = if ty == rt { e } else { let c = rw.gen_op::<tensor::CastOp>(&[e], &[rt]); rw.body[c].results[0] };
+        let r = if ty == rt { e } else { let c = rw.emit(tensor::CastOp::new(e, rw.body[e].ty.clone(), rt)); rw.body[c].results[0] };
         rw.replace_op(op, &[r]);
         true
     }

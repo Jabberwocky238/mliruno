@@ -21,7 +21,7 @@ pub struct ConvertToLlvm {
 impl ConvertToLlvm {
     fn nvvm_target(body: &Body<'_>, op: OpId) -> bool {
         let mut at = Some(op);
-        while let Some(o) = at.filter(|o| body[*o].name != "gpu.module") {
+        while let Some(o) = at.filter(|o| body[*o].name() != "gpu.module") {
             at = body.parent_op(o);
         }
         let Some(m) = at else { return false };

@@ -5,6 +5,7 @@ use mlirformat::{ApFloat, Attribute, Const, FloatKind, Scalar, ShapedKind, Type}
 
 use crate::{AmdChipset, OpData, OpId, Pattern, PatternSet, Rewriter, ValueId};
 use mlirformat::vector;
+use mlirformat::arith;
 
 type Rw<'r, 'a> = Rewriter<'r, 'a>;
 
@@ -273,7 +274,7 @@ impl ArithToAmdgpuPattern {
             Some((s, _)) => vty(&s, &Type::int(1)),
             None => Type::int(1),
         };
-        let cmp = |rw: &mut Rw<'_, 'a>, pred: i64, a: ValueId, b: ValueId| rw.create_or_fold(OpData::build("arith.cmpf").operands(&[a, b]).with("predicate", Attribute::i64(pred)), &[i1.clone()])[0];
+        let cmp = |rw: &mut Rw<'_, 'a>, pred: i64, a: ValueId, b: ValueId| rw.emit_or_fold(arith::CmpF::new(arith::CmpFPredicate::try_from((pred) as i64).expect("case"), a, b, None, rw.body[a].ty.clone(), i1.clone()))[0];
         let is_inf = cmp(rw, 1, source, inf);
         let is_neg_inf = cmp(rw, 1, source, neg_inf);
         let is_nan = cmp(rw, 14, source, source);
@@ -388,7 +389,7 @@ impl ArithToAmdgpuPattern {
         };
         let Some((out_shape, _)) = vshape(&out_ty) else { return false };
         let n: i64 = out_shape.iter().product();
-        let zero = rw.create_or_fold(OpData::build("arith.constant").with("value", zero_attr(&out_elem)), &[out_elem.clone()])[0];
+        let zero = rw.emit_or_fold(arith::Constant::new(zero_attr(&out_elem), out_elem.clone()))[0];
         let mut result = rw.splat(zero, out_ty.clone());
         let mut in_rank = in_shape.len();
         if in_rank > 1 {

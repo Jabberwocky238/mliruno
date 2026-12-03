@@ -1,0 +1,1054 @@
+//! The `custom<Name>(..)` directives of ODS formats that MLIR's C++ reads and prints by code of
+//! its own (`parseName` / `printName`), here in Rust: what each reads into the op's fields and
+//! prints of them. A format naming one is an op's custom form like any other.
+
+use crate::common::{Attribute, Elem, Error, Field, Format, Role, Type};
+use crate::parser::{Parser, Slots, View, R};
+use crate::printer::Printer;
+use alloc::format;
+use alloc::string::ToString;
+use alloc::vec::Vec;
+use core::fmt::Write;
+
+/// A directive: how it reads its arguments' fields from the text, and prints them
+pub(crate) struct Directive {
+    pub name: &'static str,
+    pub parse: for<'a> fn(&Format<'_>, &[Elem<'_>], &mut Slots<'a>, &mut Parser<'a, '_>) -> R<()>,
+    pub print: fn(&Format<'_>, &[Elem<'_>], &View<'_, '_>, &mut Printer<'_, '_>) -> Result<(), Error>,
+}
+
+const DIRECTIVES: &[Directive] = &[
+    Directive { name: "AsyncDependencies", parse: async_parse, print: async_print },
+    Directive { name: "Var", parse: var_parse, print: var_print },
+    Directive { name: "AccVar", parse: acc_var_parse, print: acc_var_print },
+    Directive { name: "VarPtrType", parse: var_ptr_type_parse, print: var_ptr_type_print },
+    Directive { name: "RecipeSym", parse: recipe_parse, print: recipe_print },
+    Directive { name: "DeviceTypeOperandsWithKeywordOnly", parse: keyword_only_parse, print: keyword_only_print },
+    Directive { name: "OperandWithKeywordOnly", parse: operand_keyword_parse, print: operand_keyword_print },
+    Directive { name: "OperandsWithKeywordOnly", parse: operands_keyword_parse, print: operands_keyword_print },
+    Directive { name: "NumGangs", parse: segments_parse, print: segments_print },
+    Directive { name: "DeviceTypeOperandsWithSegment", parse: segments_parse, print: segments_print },
+    Directive { name: "WaitClause", parse: wait_parse, print: wait_print },
+    Directive { name: "DeviceTypeOperands", parse: device_operands_parse, print: device_operands_print },
+    Directive { name: "CombinedConstructsLoop", parse: combined_parse, print: combined_print },
+    Directive { name: "GangClause", parse: gang_parse, print: gang_print },
+    Directive { name: "LoopControl", parse: loop_control_parse, print: loop_control_print },
+    Directive { name: "PackedOrDynamicIndexList", parse: packed_parse, print: packed_print },
+    Directive { name: "InnerTileAlignmentArray", parse: alignments_parse, print: alignments_print },
+    Directive { name: "DynamicIndexList", parse: index_list_parse, print: index_list_print },
+    Directive { name: "AwaitResultType", parse: await_parse, print: await_print },
+    Directive { name: "GlobalMemrefOpTypeAndInitialValue", parse: global_parse, print: global_print },
+    Directive { name: "SemiFunctionType", parse: semi_parse, print: semi_print },
+];
+
+pub(crate) fn find(name: &str) -> Option<&'static Directive> {
+    DIRECTIVES.iter().find(|d| d.name == name)
+}
+
+/// The name an argument names: `$x`, `type($x)`, `qualified(..)`
+fn named<'f>(e: &Elem<'f>) -> Result<&'f str, Error> {
+    match e {
+        Elem::Var(n) | Elem::QVar(n) | Elem::TypeOf(n, _) => Ok(n),
+        e => Err(Error(format!("a directive's argument `{e:?}` names no field"))),
+    }
+}
+
+fn io(_: core::fmt::Error) -> Error {
+    Error("write failed".into())
+}
+
+/// The `N` arguments of `custom<name>`, each the field it names
+fn fields<'f, const N: usize>(f: &'f Format<'_>, name: &str, args: &[Elem<'_>]) -> Result<[&'f Field; N], Error> {
+    let args: &[Elem<'_>; N] = args.try_into().map_err(|_| Error(format!("custom<{name}> takes {N} argument(s)")))?;
+    let mut out = [None; N];
+    for (o, a) in out.iter_mut().zip(args) {
+        *o = Some(match a {
+            Elem::TypeOf(n, _) => f.type_var(n)?,
+            a => f.field(named(a)?)?,
+        });
+    }
+    Ok(out.map(|o| o.unwrap_or_else(|| unreachable!())))
+}
+
+/// The error of a parser at where it is
+fn at<T>(p: &Parser<'_, '_>, r: Result<T, Error>) -> R<T> {
+    r.or_else(|e| p.err(e.0))
+}
+
+/// The type of the values of operand field `f` (the first of them)
+fn operand_ty<'v, 'a>(f: &Format<'_>, field: &Field, v: &'v View<'_, 'a>) -> Result<Option<&'v Type<'a>>, Error> {
+    let Role::Operand { ty } = field.role else { return Err(Error(format!("`{}` is no operand", field.name))) };
+    Ok(v.types(f.type_var(ty)?)?.first())
+}
+
+/// What an OpenACC pointer-like type points to: `None` for a type no pointer, the type itself
+/// for an opaque pointer
+fn pointee<'t, 'a>(t: &'t Type<'a>) -> Option<&'t Type<'a>> {
+    match t {
+        Type::Shaped(s) if s.kind == crate::common::ShapedKind::MemRef => Some(&s.elem),
+        Type::Extended(e) if e.name == "llvm.ptr" => Some(t),
+        Type::Extended(e) if e.name == "acc.private" => match e.params.first() {
+            Some(Attribute::Type(t)) => Some(t),
+            _ => Some(t),
+        },
+        _ => None,
+    }
+}
+
+/// The type `text` reads as
+fn ty<'a>(text: &str) -> Result<Type<'a>, Error> {
+    Parser::read(text, |q| q.ty()).map(|t| t.owned()).map_err(|e| Error(e.msg))
+}
+
+/// Sets the operands of `f` and, where their type is one of its own, the types
+fn operands<'a>(f: &Format<'_>, field: &Field, vs: Vec<crate::ValueId>, t: Type<'a>, r: &mut Slots<'a>) {
+    let n = vs.len();
+    r.set_values(field, vs);
+    if let Role::Operand { ty } = field.role
+        && let Ok(tf) = f.field(ty)
+        && tf.variadic
+    {
+        r.bind(tf.name, alloc::vec![t; n]);
+    }
+}
+
+/// `async [%a, %b]` (`GPUDialect.cpp`): `async` where the op has its async token, the token
+/// dependencies in square brackets where it has some
+fn async_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [tok, deps] = args else { return p.err("custom<AsyncDependencies> takes 2 arguments") };
+    let token = ty("!gpu.async.token").or_else(|e| p.err(e.0))?;
+    let tok = f.type_var(named(tok).or_else(|e| p.err(e.0))?).copied().or_else(|e| p.err(e.0))?;
+    // without `async` no token: none bound, where a token's type is the field's own the result
+    // count says it is not there
+    if p.eat_kw("async") {
+        r.bind(tok.name, alloc::vec![token.clone()]);
+    } else if tok.variadic {
+        r.bind(tok.name, Vec::new());
+    }
+    let deps = f.field(named(deps).or_else(|e| p.err(e.0))?).copied().or_else(|e| p.err(e.0))?;
+    let vs = if p.eat("[") { p.list("]", Parser::value)? } else { Vec::new() };
+    operands(f, &deps, vs, token, r);
+    Ok(())
+}
+
+fn async_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [tok, deps] = args else { return Err(Error("custom<AsyncDependencies> takes 2 arguments".into())) };
+    let has_token = !v.types(f.type_var(named(tok)?)?)?.is_empty();
+    let deps = v.values(f.field(named(deps)?)?)?;
+    if has_token {
+        p.write_str("async").map_err(io)?;
+    }
+    if !deps.is_empty() {
+        if has_token {
+            p.write_char(' ').map_err(io)?;
+        }
+        p.write_char('[').map_err(io)?;
+        p.values(deps, ", ").map_err(io)?;
+        p.write_char(']').map_err(io)?;
+    }
+    Ok(())
+}
+
+/// `var(%v` or `varPtr(%v` (`OpenACC.cpp`): `varPtr` for a pointer-like value; the `:` and the
+/// type with the closing parenthesis are `custom<VarPtrType>`'s
+fn var_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [var] = at(p, fields::<1>(f, "Var", args))?;
+    if !p.eat_kw("varPtr") {
+        p.expect_lit("var")?;
+    }
+    p.expect("(")?;
+    let v = p.value()?;
+    r.set_values(var, alloc::vec![v]);
+    Ok(())
+}
+
+fn var_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [var] = fields::<1>(f, "Var", args)?;
+    let ptr = operand_ty(f, var, v)?.is_some_and(|t| pointee(t).is_some());
+    p.write_str(if ptr { "varPtr(" } else { "var(" }).map_err(io)?;
+    let &[x] = v.values(var)? else { return Err(Error("custom<Var>: one value".into())) };
+    p.value(x).map_err(io)
+}
+
+/// `accVar(%v : t)` or `accPtr(%v : t)`
+fn acc_var_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [var, ty] = at(p, fields::<2>(f, "AccVar", args))?;
+    if !p.eat_kw("accPtr") {
+        p.expect_lit("accVar")?;
+    }
+    p.expect("(")?;
+    let v = p.value()?;
+    p.expect(":")?;
+    let t = p.ty()?;
+    p.expect(")")?;
+    r.set_values(var, alloc::vec![v]);
+    r.bind(ty.name, alloc::vec![t]);
+    Ok(())
+}
+
+fn acc_var_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [var, ty] = fields::<2>(f, "AccVar", args)?;
+    let &[x] = v.values(var)? else { return Err(Error("custom<AccVar>: one value".into())) };
+    let [t] = v.types(ty)? else { return Err(Error("custom<AccVar>: one type".into())) };
+    p.write_str(if pointee(t).is_some() { "accPtr(" } else { "accVar(" }).map_err(io)?;
+    p.value(x).map_err(io)?;
+    write!(p, " : {t})").map_err(io)
+}
+
+/// `t)` and ` varType(t2)` where the variable's type is not what `t` points to
+fn var_ptr_type_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [ty, var_type] = at(p, fields::<2>(f, "VarPtrType", args))?;
+    let t = p.ty()?;
+    p.expect(")")?;
+    let of = if p.eat_kw("varType") {
+        p.expect("(")?;
+        let t = p.ty()?;
+        p.expect(")")?;
+        t
+    } else {
+        pointee(&t).unwrap_or(&t).clone()
+    };
+    r.bind(ty.name, alloc::vec![t]);
+    r.set(var_type, Attribute::Type(of));
+    Ok(())
+}
+
+fn var_ptr_type_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [ty, var_type] = fields::<2>(f, "VarPtrType", args)?;
+    let [t] = v.types(ty)? else { return Err(Error("custom<VarPtrType>: one type".into())) };
+    write!(p, "{t})").map_err(io)?;
+    match v.prop(var_type)?.as_deref() {
+        Some(Attribute::Type(of)) if of == pointee(t).unwrap_or(t) => Ok(()),
+        Some(Attribute::Type(of)) => write!(p, " varType({of})").map_err(io),
+        _ => Err(Error("custom<VarPtrType>: `varType` is a type".into())),
+    }
+}
+
+/// A symbol reference as it is
+fn recipe_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [recipe] = at(p, fields::<1>(f, "RecipeSym", args))?;
+    let a = p.attr()?;
+    r.set(recipe, a);
+    Ok(())
+}
+
+fn recipe_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [recipe] = fields::<1>(f, "RecipeSym", args)?;
+    let a = v.prop(recipe)?.ok_or_else(|| Error("custom<RecipeSym>: no recipe".into()))?;
+    write!(p, "{a}").map_err(io)
+}
+
+/// The `#acc.device_type<none>` of a clause without one
+fn device_none<'a>() -> crate::common::Attribute<'a> {
+    Attribute::dialect_with("acc.device_type", "none")
+}
+
+fn is_none_device(a: &crate::common::Attribute<'_>) -> bool {
+    a == &device_none()
+}
+
+/// Nothing (the keyword alone, for no device type), or `([#dt, ..], %v : t [#dt], ..)`: the
+/// device types of the keyword alone in square brackets, then the operands each with its device
+/// type where it is not `none`
+fn keyword_only_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [ops, tys, devs, only] = at(p, fields::<4>(f, "DeviceTypeOperandsWithKeywordOnly", args))?;
+    if !p.eat("(") {
+        r.set(only, Attribute::Array(alloc::vec![device_none()]));
+        r.set_values(ops, Vec::new());
+        r.bind(tys.name, Vec::new());
+        return Ok(());
+    }
+    if p.eat("[") {
+        let kw = p.list("]", Parser::attr)?;
+        r.set(only, Attribute::Array(kw));
+        if !p.eat(",") {
+            p.expect(")")?;
+            r.set_values(ops, Vec::new());
+            r.bind(tys.name, Vec::new());
+            return Ok(());
+        }
+    }
+    let mut vs = Vec::new();
+    let mut ts = Vec::new();
+    let items = p.list(")", |p| {
+        let v = p.value()?;
+        p.expect(":")?;
+        let t = p.ty()?;
+        let d = if p.eat("[") {
+            let d = p.attr()?;
+            p.expect("]")?;
+            d
+        } else {
+            device_none()
+        };
+        Ok((v, t, d))
+    })?;
+    let mut ds = Vec::new();
+    for (v, t, d) in items {
+        vs.push(v);
+        ts.push(t);
+        ds.push(d);
+    }
+    r.set_values(ops, vs);
+    r.bind(tys.name, ts);
+    r.set(devs, Attribute::Array(ds));
+    Ok(())
+}
+
+fn keyword_only_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [ops, tys, devs, only] = fields::<4>(f, "DeviceTypeOperandsWithKeywordOnly", args)?;
+    let vs = v.values(ops)?;
+    let ts = v.types(tys)?;
+    let array = |a: Option<alloc::borrow::Cow<'_, crate::common::Attribute<'_>>>| -> Vec<crate::common::Attribute<'static>> {
+        match a.as_deref() {
+            Some(Attribute::Array(xs)) => xs.iter().map(|x| crate::printer::IntoStatic::into_static(x.clone())).collect(),
+            _ => Vec::new(),
+        }
+    };
+    let (kw, ds) = (array(v.prop(only)?), array(v.prop(devs)?));
+    if vs.is_empty() && kw.len() == 1 && is_none_device(&kw[0]) {
+        return Ok(());
+    }
+    p.write_char('(').map_err(io)?;
+    if !kw.is_empty() {
+        write!(p, "[{}]", crate::printer::Sep(&kw, ", ")).map_err(io)?;
+        if !ds.is_empty() {
+            p.write_str(", ").map_err(io)?;
+        }
+    }
+    if !ds.is_empty() {
+        for (i, (x, d)) in vs.iter().zip(&ds).enumerate() {
+            if i > 0 {
+                p.write_str(", ").map_err(io)?;
+            }
+            p.value(*x).map_err(io)?;
+            write!(p, " : {}", ts.get(i).ok_or_else(|| Error("custom<DeviceTypeOperandsWithKeywordOnly>: a type for each operand".into()))?).map_err(io)?;
+            if !is_none_device(d) {
+                write!(p, " [{d}]").map_err(io)?;
+            }
+        }
+    }
+    p.write_char(')').map_err(io)
+}
+
+/// Nothing (the unit set) or `(%v : t)`
+fn operand_keyword_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [op, ty, unit] = at(p, fields::<3>(f, "OperandWithKeywordOnly", args))?;
+    if !p.eat("(") {
+        r.set(unit, Attribute::Unit);
+        r.set_values(op, Vec::new());
+        r.bind(ty.name, Vec::new());
+        return Ok(());
+    }
+    let v = p.value()?;
+    p.expect(":")?;
+    let t = p.ty()?;
+    p.expect(")")?;
+    r.set_values(op, alloc::vec![v]);
+    r.bind(ty.name, alloc::vec![t]);
+    Ok(())
+}
+
+fn operand_keyword_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [op, ty, unit] = fields::<3>(f, "OperandWithKeywordOnly", args)?;
+    if v.prop(unit)?.is_some() {
+        return Ok(());
+    }
+    let (&[x], [t]) = (v.values(op)?, v.types(ty)?) else { return Err(Error("custom<OperandWithKeywordOnly>: one operand".into())) };
+    p.write_char('(').map_err(io)?;
+    p.value(x).map_err(io)?;
+    write!(p, " : {t})").map_err(io)
+}
+
+/// The elements of an array property, `[]` where it is not set
+fn array_prop<'a>(v: &View<'_, 'a>, f: &Field) -> Result<Vec<Attribute<'a>>, Error> {
+    Ok(match v.prop(f)?.as_deref() {
+        Some(Attribute::Array(xs)) => xs.clone(),
+        _ => Vec::new(),
+    })
+}
+
+/// The integers of a dense array property
+fn ints_prop(v: &View<'_, '_>, f: &Field) -> Result<Vec<usize>, Error> {
+    match v.prop(f)?.as_deref() {
+        Some(Attribute::DenseArray { values, .. }) => values.iter().map(|x| x.parse().map_err(|_| Error(format!("`{}`: not a count", f.name)))).collect(),
+        _ => Ok(Vec::new()),
+    }
+}
+
+fn i32s<'a>(ns: &[usize]) -> Attribute<'a> {
+    Attribute::DenseArray { ty: Type::int(32), values: ns.iter().map(|n| crate::Str::Owned(format!("{n}"))).collect() }
+}
+
+/// ` [#dt]` after an operand or group, nothing for `none`
+fn device_suffix<'a>(p: &mut Parser<'a, '_>) -> R<Attribute<'a>> {
+    if p.eat("[") {
+        let d = p.attr()?;
+        p.expect("]")?;
+        Ok(d)
+    } else {
+        Ok(device_none())
+    }
+}
+
+fn write_device(p: &mut Printer<'_, '_>, d: &Attribute<'_>) -> Result<(), Error> {
+    if !is_none_device(d) {
+        write!(p, " [{d}]").map_err(io)?;
+    }
+    Ok(())
+}
+
+/// `%v : t` one after another, comma separated, into `vs` and `ts`
+fn typed_operands<'a>(p: &mut Parser<'a, '_>, vs: &mut Vec<crate::ValueId>, ts: &mut Vec<Type<'a>>) -> R<()> {
+    loop {
+        vs.push(p.value()?);
+        p.expect(":")?;
+        ts.push(p.ty()?);
+        if !p.eat(",") {
+            return Ok(());
+        }
+    }
+}
+
+fn write_typed(p: &mut Printer<'_, '_>, vs: &[crate::ValueId], ts: &[Type<'_>]) -> Result<(), Error> {
+    for (i, x) in vs.iter().enumerate() {
+        if i > 0 {
+            p.write_str(", ").map_err(io)?;
+        }
+        p.value(*x).map_err(io)?;
+        write!(p, " : {}", ts.get(i).ok_or_else(|| Error("a type for each operand".into()))?).map_err(io)?;
+    }
+    Ok(())
+}
+
+/// The groups `{%v : t, ..} [#dt], ..` (with `devnum: ` first in a group where `devnum` says):
+/// the operands, their types, the device types, the counts of the groups and the devnum flags
+#[allow(clippy::type_complexity)]
+fn groups<'a>(p: &mut Parser<'a, '_>, devnum: bool) -> R<(Vec<crate::ValueId>, Vec<Type<'a>>, Vec<Attribute<'a>>, Vec<usize>, Vec<Attribute<'a>>)> {
+    let (mut vs, mut ts, mut ds, mut segs, mut nums) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    loop {
+        p.expect("{")?;
+        let before = vs.len();
+        if devnum {
+            let has = p.eat_kw("devnum");
+            if has {
+                p.expect(":")?;
+            }
+            nums.push(Attribute::Bool(has));
+        }
+        typed_operands(p, &mut vs, &mut ts)?;
+        segs.push(vs.len() - before);
+        p.expect("}")?;
+        ds.push(device_suffix(p)?);
+        if !p.eat(",") {
+            return Ok((vs, ts, ds, segs, nums));
+        }
+    }
+}
+
+fn write_groups(p: &mut Printer<'_, '_>, vs: &[crate::ValueId], ts: &[Type<'_>], ds: &[Attribute<'_>], segs: &[usize], nums: Option<&[Attribute<'_>]>) -> Result<(), Error> {
+    let mut at = 0;
+    for (i, d) in ds.iter().enumerate() {
+        if i > 0 {
+            p.write_str(", ").map_err(io)?;
+        }
+        p.write_char('{').map_err(io)?;
+        if nums.and_then(|n| n.get(i)) == Some(&Attribute::Bool(true)) {
+            p.write_str("devnum: ").map_err(io)?;
+        }
+        let n = *segs.get(i).ok_or_else(|| Error("a count for each device type".into()))?;
+        let end = (at + n).min(vs.len());
+        write_typed(p, &vs[at..end], ts.get(at..end).unwrap_or(&[]))?;
+        at = end;
+        p.write_char('}').map_err(io)?;
+        write_device(p, d)?;
+    }
+    Ok(())
+}
+
+/// `{%v : t, ..} [#dt], ..` (`NumGangs`, `DeviceTypeOperandsWithSegment`)
+fn segments_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [ops, tys, devs, segs] = at(p, fields::<4>(f, "NumGangs", args))?;
+    let (vs, ts, ds, ns, _) = groups(p, false)?;
+    r.set_values(ops, vs);
+    r.bind(tys.name, ts);
+    r.set(devs, Attribute::Array(ds));
+    r.set(segs, i32s(&ns));
+    Ok(())
+}
+
+fn segments_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [ops, tys, devs, segs] = fields::<4>(f, "NumGangs", args)?;
+    write_groups(p, v.values(ops)?, v.types(tys)?, &array_prop(v, devs)?, &ints_prop(v, segs)?, None)
+}
+
+/// Nothing (the keyword alone), or `([#dt, ..], {devnum: %v : t, ..} [#dt], ..)`
+fn wait_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [ops, tys, devs, segs, nums, only] = at(p, fields::<6>(f, "WaitClause", args))?;
+    if !p.eat("(") {
+        r.set(only, Attribute::Array(alloc::vec![device_none()]));
+        r.set_values(ops, Vec::new());
+        r.bind(tys.name, Vec::new());
+        return Ok(());
+    }
+    // the device types of the keyword alone are set, none or some, where there are parentheses
+    let kw = if p.eat("[") {
+        let kw = p.list("]", Parser::attr)?;
+        p.expect(",")?;
+        kw
+    } else {
+        Vec::new()
+    };
+    r.set(only, Attribute::Array(kw));
+    let (vs, ts, ds, ns, dn) = groups(p, true)?;
+    p.expect(")")?;
+    r.set_values(ops, vs);
+    r.bind(tys.name, ts);
+    r.set(devs, Attribute::Array(ds));
+    r.set(segs, i32s(&ns));
+    r.set(nums, Attribute::Array(dn));
+    Ok(())
+}
+
+fn wait_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [ops, tys, devs, segs, nums, only] = fields::<6>(f, "WaitClause", args)?;
+    let (vs, kw, ds) = (v.values(ops)?, array_prop(v, only)?, array_prop(v, devs)?);
+    if vs.is_empty() && kw.len() == 1 && is_none_device(&kw[0]) {
+        return Ok(());
+    }
+    p.write_char('(').map_err(io)?;
+    if !kw.is_empty() {
+        write!(p, "[{}]", crate::printer::Sep(&kw, ", ")).map_err(io)?;
+        if !ds.is_empty() {
+            p.write_str(", ").map_err(io)?;
+        }
+    }
+    write_groups(p, vs, v.types(tys)?, &ds, &ints_prop(v, segs)?, Some(&array_prop(v, nums)?))?;
+    p.write_char(')').map_err(io)
+}
+
+/// `%v : t [#dt], ..`
+fn device_operands_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [ops, tys, devs] = at(p, fields::<3>(f, "DeviceTypeOperands", args))?;
+    let (mut vs, mut ts, mut ds) = (Vec::new(), Vec::new(), Vec::new());
+    loop {
+        vs.push(p.value()?);
+        p.expect(":")?;
+        ts.push(p.ty()?);
+        ds.push(device_suffix(p)?);
+        if !p.eat(",") {
+            break;
+        }
+    }
+    r.set_values(ops, vs);
+    r.bind(tys.name, ts);
+    r.set(devs, Attribute::Array(ds));
+    Ok(())
+}
+
+fn device_operands_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [ops, tys, devs] = fields::<3>(f, "DeviceTypeOperands", args)?;
+    let (vs, ts, ds) = (v.values(ops)?, v.types(tys)?, array_prop(v, devs)?);
+    for (i, (x, d)) in vs.iter().zip(&ds).enumerate() {
+        if i > 0 {
+            p.write_str(", ").map_err(io)?;
+        }
+        p.value(*x).map_err(io)?;
+        write!(p, " : {}", ts.get(i).ok_or_else(|| Error("a type for each operand".into()))?).map_err(io)?;
+        write_device(p, d)?;
+    }
+    Ok(())
+}
+
+/// Nothing (the unit set) or `(%a, %b : t1, t2)`
+fn operands_keyword_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [ops, tys, unit] = at(p, fields::<3>(f, "OperandsWithKeywordOnly", args))?;
+    if !p.eat("(") {
+        r.set(unit, Attribute::Unit);
+        r.set_values(ops, Vec::new());
+        r.bind(tys.name, Vec::new());
+        return Ok(());
+    }
+    let mut vs = alloc::vec![p.value()?];
+    while p.eat(",") {
+        vs.push(p.value()?);
+    }
+    p.expect(":")?;
+    let mut ts = alloc::vec![p.ty()?];
+    while p.eat(",") {
+        ts.push(p.ty()?);
+    }
+    p.expect(")")?;
+    r.set_values(ops, vs);
+    r.bind(tys.name, ts);
+    Ok(())
+}
+
+fn operands_keyword_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [ops, tys, unit] = fields::<3>(f, "OperandsWithKeywordOnly", args)?;
+    if v.prop(unit)?.is_some() {
+        return Ok(());
+    }
+    p.write_char('(').map_err(io)?;
+    p.values(v.values(ops)?, ", ").map_err(io)?;
+    write!(p, " : {})", crate::printer::Sep(v.types(tys)?, ", ")).map_err(io)
+}
+
+/// `kernels`, `parallel` or `serial`: the combined construct
+const COMBINED: [(&str, &str); 3] = [("kernels", "kernels_loop"), ("parallel", "parallel_loop"), ("serial", "serial_loop")];
+
+fn combined_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [attr] = at(p, fields::<1>(f, "CombinedConstructsLoop", args))?;
+    let Some((_, case)) = COMBINED.iter().find(|(kw, _)| p.eat_kw(kw)) else { return p.err("expected compute construct name") };
+    r.set(attr, Attribute::dialect_with("acc.combined_constructs", case));
+    Ok(())
+}
+
+fn combined_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [attr] = fields::<1>(f, "CombinedConstructsLoop", args)?;
+    if let Some(a) = v.prop(attr)?
+        && let Some((kw, _)) = COMBINED.iter().find(|(_, case)| a.case_of("acc.combined_constructs") == Some(*case))
+    {
+        p.write_str(kw).map_err(io)?;
+    }
+    Ok(())
+}
+
+/// The gang argument kinds: the keyword and the case of `#acc.gang_arg_type`
+const GANG_ARGS: [(&str, &str); 3] = [("num", "Num"), ("dim", "Dim"), ("static", "Static")];
+
+/// Nothing (the keyword alone), or `([#dt, ..], {num=%v : t, dim=..} [#dt], ..)`
+fn gang_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [ops, tys, kinds, devs, segs, only] = at(p, fields::<6>(f, "GangClause", args))?;
+    if !p.eat("(") {
+        r.set(only, Attribute::Array(alloc::vec![device_none()]));
+        r.set_values(ops, Vec::new());
+        r.bind(tys.name, Vec::new());
+        return Ok(());
+    }
+    let mut kw = Vec::new();
+    let mut groups = true;
+    if p.eat("[") {
+        kw = p.list("]", Parser::attr)?;
+        groups = p.eat(",");
+    }
+    let (mut vs, mut ts, mut ks, mut ds, mut ns) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    while groups {
+        p.expect("{")?;
+        let before = vs.len();
+        loop {
+            let Some((_, case)) = GANG_ARGS.iter().find(|(k, _)| p.eat_kw(k)) else { return p.err("expect at least one of num, dim or static values") };
+            p.expect("=")?;
+            vs.push(p.value()?);
+            p.expect(":")?;
+            ts.push(p.ty()?);
+            ks.push(Attribute::dialect_with("acc.gang_arg_type", case));
+            if !p.eat(",") {
+                break;
+            }
+        }
+        p.expect("}")?;
+        ds.push(device_suffix(p)?);
+        ns.push(vs.len() - before);
+        groups = p.eat(",");
+    }
+    p.expect(")")?;
+    r.set_values(ops, vs);
+    r.bind(tys.name, ts);
+    r.set(kinds, Attribute::Array(ks));
+    r.set(devs, Attribute::Array(ds));
+    r.set(segs, i32s(&ns));
+    r.set(only, Attribute::Array(kw));
+    Ok(())
+}
+
+fn gang_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [ops, tys, kinds, devs, segs, only] = fields::<6>(f, "GangClause", args)?;
+    let (vs, ts, kw, ds, ks, ns) = (v.values(ops)?, v.types(tys)?, array_prop(v, only)?, array_prop(v, devs)?, array_prop(v, kinds)?, ints_prop(v, segs)?);
+    if vs.is_empty() && kw.len() == 1 && is_none_device(&kw[0]) {
+        return Ok(());
+    }
+    p.write_char('(').map_err(io)?;
+    if !kw.is_empty() {
+        write!(p, "[{}]", crate::printer::Sep(&kw, ", ")).map_err(io)?;
+        if !ds.is_empty() {
+            p.write_str(", ").map_err(io)?;
+        }
+    }
+    let mut at = 0;
+    for (i, d) in ds.iter().enumerate() {
+        if i > 0 {
+            p.write_str(", ").map_err(io)?;
+        }
+        p.write_char('{').map_err(io)?;
+        for j in 0..*ns.get(i).ok_or_else(|| Error("a count for each device type".into()))? {
+            if j > 0 {
+                p.write_str(", ").map_err(io)?;
+            }
+            let k = ks.get(at).and_then(|k| GANG_ARGS.iter().find(|(_, c)| k.case_of("acc.gang_arg_type") == Some(*c))).ok_or_else(|| Error("a gang argument kind for each operand".into()))?;
+            write!(p, "{}=", k.0).map_err(io)?;
+            let (x, t) = vs.get(at).zip(ts.get(at)).ok_or_else(|| Error("as many gang operands as counted".into()))?;
+            p.value(*x).map_err(io)?;
+            write!(p, " : {t}").map_err(io)?;
+            at += 1;
+        }
+        p.write_char('}').map_err(io)?;
+        write_device(p, d)?;
+    }
+    p.write_char(')').map_err(io)
+}
+
+/// `%a, %b : t1, t2` in parentheses, `n` of them
+fn paren_operands<'a>(p: &mut Parser<'a, '_>, n: usize) -> R<(Vec<crate::ValueId>, Vec<Type<'a>>)> {
+    p.expect("(")?;
+    let mut vs = Vec::new();
+    for i in 0..n {
+        if i > 0 {
+            p.expect(",")?;
+        }
+        vs.push(p.value()?);
+    }
+    p.expect(":")?;
+    let mut ts = alloc::vec![p.ty()?];
+    while p.eat(",") {
+        ts.push(p.ty()?);
+    }
+    p.expect(")")?;
+    Ok((vs, ts))
+}
+
+/// `control(%i : t, ..) = (%lb : t, ..) to (%ub : t, ..)  step (%s : t, ..) ` before the region,
+/// whose entry block they are the arguments of; the region alone without them
+fn loop_control_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [region, lb, lb_ty, ub, ub_ty, step, step_ty] = at(p, fields::<7>(f, "LoopControl", args))?;
+    let mut ivs = Vec::new();
+    let mut bounds: [(Vec<crate::ValueId>, Vec<Type<'a>>); 3] = Default::default();
+    if p.eat_kw("control") {
+        p.expect("(")?;
+        loop {
+            let name = p.sigil('%')?;
+            p.expect(":")?;
+            ivs.push((name, p.ty()?));
+            if !p.eat(",") {
+                break;
+            }
+        }
+        p.expect(")")?;
+        p.expect("=")?;
+        bounds[0] = paren_operands(p, ivs.len())?;
+        p.expect_lit("to")?;
+        bounds[1] = paren_operands(p, ivs.len())?;
+        p.expect_lit("step")?;
+        bounds[2] = paren_operands(p, ivs.len())?;
+    }
+    let body = p.region()?;
+    if !ivs.is_empty() {
+        let args = ivs.into_iter().map(|(n, t)| p.new_arg(n, t, None)).collect();
+        p.set_entry_args(body, args);
+    }
+    r.set(region, at(p, crate::common::Content::of(&body))?);
+    for ((ops, tys), (vs, ts)) in [(lb, lb_ty), (ub, ub_ty), (step, step_ty)].into_iter().zip(bounds) {
+        r.set_values(ops, vs);
+        r.bind(tys.name, ts);
+    }
+    Ok(())
+}
+
+fn loop_control_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [region, lb, lb_ty, ub, ub_ty, step, step_ty] = fields::<7>(f, "LoopControl", args)?;
+    let &[body] = v.regions(region)? else { return Err(Error("custom<LoopControl>: one region".into())) };
+    let ivs = p.entry_args(body).unwrap_or_default();
+    if !ivs.is_empty() {
+        p.write_str("control(").map_err(io)?;
+        for (i, a) in ivs.iter().enumerate() {
+            if i > 0 {
+                p.write_str(", ").map_err(io)?;
+            }
+            p.value(a.value).map_err(io)?;
+            write!(p, " : {}", a.ty).map_err(io)?;
+        }
+        p.write_str(") = ").map_err(io)?;
+        for (k, (ops, tys)) in [(lb, lb_ty), (ub, ub_ty), (step, step_ty)].into_iter().enumerate() {
+            p.write_str(["", " to ", "  step "][k]).map_err(io)?;
+            p.write_char('(').map_err(io)?;
+            p.values(v.values(ops)?, ", ").map_err(io)?;
+            write!(p, " : {})", crate::printer::Sep(v.types(tys)?, ", ")).map_err(io)?;
+        }
+        p.write_char(' ').map_err(io)?;
+    }
+    p.region(body, false).map_err(io)
+}
+
+/// `[1, %v, ..]` as `custom<DynamicIndexList>` reads and prints it, of `values` and `integers`
+fn index_list<'f>(values: &'f str, integers: &'f str) -> [Elem<'f>; 3] {
+    [Elem::Lit("["), Elem::Zip { integers, values }, Elem::Lit("]")]
+}
+
+/// The parts of a `custom<DynamicIndexList>`: the values, the integers (the dynamic ones
+/// `ShapedType::kDynamic`), the scalable flags if any, and the delimiters
+struct IndexList<'f> {
+    values: &'f Field,
+    integers: &'f Field,
+    scalable: Option<&'f Field>,
+    types: Option<&'f Field>,
+    delims: (&'static str, &'static str),
+}
+
+impl<'f> IndexList<'f> {
+    fn of(f: &'f Format<'_>, args: &[Elem<'_>]) -> Result<Self, Error> {
+        let bad = || Error(format!("custom<DynamicIndexList>: arguments `{args:?}` not known"));
+        let field = |e: &Elem<'_>| f.field(named(e)?);
+        let (values, integers) = match args {
+            [v, i, ..] => (field(v)?, field(i)?),
+            _ => return Err(bad()),
+        };
+        let mut list = IndexList { values, integers, scalable: None, types: None, delims: ("[", "]") };
+        for a in &args[2..] {
+            match a {
+                Elem::Lit("{}") => {}
+                Elem::Lit(d) if d.ends_with("Delimiter::Paren") => list.delims = ("(", ")"),
+                Elem::Lit(d) if d.ends_with("Delimiter::Square") => {}
+                Elem::Lit(d) if d.ends_with("Delimiter::LessGreater") => list.delims = ("<", ">"),
+                Elem::Lit(d) if d.ends_with("Delimiter::Braces") => list.delims = ("{", "}"),
+                Elem::TypeOf(n, _) => list.types = Some(f.type_var(n)?),
+                Elem::Var(_) => list.scalable = Some(field(a)?),
+                _ => return Err(bad()),
+            }
+        }
+        Ok(list)
+    }
+}
+
+/// `[1, %v, [4], %w : i32]`: integers, values (with their types where the directive has them)
+/// and scalable sizes in square brackets
+fn index_list_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let l = at(p, IndexList::of(f, args))?;
+    let (open, close) = l.delims;
+    p.expect(open)?;
+    let (mut vs, mut ts, mut ints, mut scal) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    if !p.eat(close) {
+        loop {
+            let s = p.eat("[");
+            if p.at(b'%') {
+                vs.push(p.value()?);
+                ints.push(crate::Str::Borrowed(crate::parser::SENTINEL));
+                ts.push(if p.eat(":") { p.ty()? } else { Type::Index });
+            } else {
+                let lit = p.nonempty("a list item", |c| c.is_ascii_digit() || c == b'-')?;
+                ints.push(crate::Str::Owned(lit.into()));
+            }
+            if s {
+                p.expect("]")?;
+            }
+            scal.push(crate::Str::Borrowed(if s { "true" } else { "false" }));
+            if !p.eat(",") {
+                break;
+            }
+        }
+        p.expect(close)?;
+    }
+    r.set(l.integers, Attribute::DenseArray { ty: Type::int(64), values: ints.into() });
+    if let Some(sc) = l.scalable {
+        r.set(sc, Attribute::DenseArray { ty: Type::int(1), values: scal.into() });
+    }
+    let n = vs.len();
+    r.set_values(l.values, vs);
+    if let Role::Operand { ty } = l.values.role
+        && let Ok(t) = f.field(ty)
+        && t.variadic
+    {
+        r.bind(t.name, ts);
+    } else if let Some(t) = l.types {
+        r.bind(t.name, ts.into_iter().take(n.max(1)).collect());
+    }
+    Ok(())
+}
+
+fn index_list_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let l = IndexList::of(f, args)?;
+    let ints: Vec<alloc::string::String> = match v.prop(l.integers)?.as_deref() {
+        Some(Attribute::DenseArray { values, .. }) => values.iter().map(|x| x.to_string()).collect(),
+        Some(Attribute::Array(a)) => a.iter().map(|x| crate::printer::Untyped(x).to_string()).collect(),
+        None => Vec::new(),
+        _ => return Err(Error(format!("`{}`: an integer array", l.integers.name))),
+    };
+    let scal: Vec<bool> = match l.scalable.map(|s| v.prop(s)).transpose()?.flatten().as_deref() {
+        Some(Attribute::DenseArray { values, .. }) => values.iter().map(|x| &**x == "true" || &**x == "1").collect(),
+        _ => Vec::new(),
+    };
+    let ts = match l.types {
+        Some(t) => v.types(t)?.to_vec(),
+        None => Vec::new(),
+    };
+    let mut ops = v.values(l.values)?.iter().enumerate();
+    p.write_str(l.delims.0).map_err(io)?;
+    for (k, item) in ints.iter().enumerate() {
+        if k > 0 {
+            p.write_str(", ").map_err(io)?;
+        }
+        let s = scal.get(k).copied().unwrap_or(false);
+        if s {
+            p.write_char('[').map_err(io)?;
+        }
+        if item == crate::parser::SENTINEL {
+            let (i, d) = ops.next().ok_or_else(|| Error(format!("`{}`: too few values for `{}`", l.values.name, l.integers.name)))?;
+            p.value(*d).map_err(io)?;
+            if let Some(t) = ts.get(i).or(ts.first()) {
+                write!(p, " : {t}").map_err(io)?;
+            }
+        } else {
+            p.write_str(item).map_err(io)?;
+        }
+        if s {
+            p.write_char(']').map_err(io)?;
+        }
+    }
+    p.write_str(l.delims.1).map_err(io)
+}
+
+/// `*(%packed)`, the sizes in one value, or a list as `custom<DynamicIndexList>`'s
+fn packed_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [packed, values, integers] = at(p, fields::<3>(f, "PackedOrDynamicIndexList", args))?;
+    if p.eat("*") {
+        p.expect("(")?;
+        let v = p.value()?;
+        p.expect(")")?;
+        r.set_values(packed, alloc::vec![v]);
+        r.set_values(values, Vec::new());
+        r.set(integers, i64s(&[]));
+        return Ok(());
+    }
+    r.set_values(packed, Vec::new());
+    f.read(&index_list(values.name, integers.name), None, r, p)
+}
+
+fn packed_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [packed, values, integers] = fields::<3>(f, "PackedOrDynamicIndexList", args)?;
+    if let &[x] = v.values(packed)? {
+        p.write_str("*(").map_err(io)?;
+        p.value(x).map_err(io)?;
+        return p.write_char(')').map_err(io);
+    }
+    let mut s = crate::printer::Spacer { space: false, punct: true };
+    f.write(&index_list(values.name, integers.name), v, &mut s, p)
+}
+
+fn i64s<'a>(ns: &[i64]) -> Attribute<'a> {
+    Attribute::DenseArray { ty: Type::int(64), values: ns.iter().map(|n| crate::Str::Owned(format!("{n}"))).collect() }
+}
+
+/// The `InnerTileAlignment` cases by their value (`TilingInterface.h`)
+const ALIGNMENTS: [&str; 3] = ["Unknown", "Multiple", "Equal"];
+
+/// `[Multiple, Equal, ..]`: the alignments by their names, a dense `i64` array of their values
+fn alignments_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [field] = at(p, fields::<1>(f, "InnerTileAlignmentArray", args))?;
+    p.expect("[")?;
+    let ns = p.list("]", |p| {
+        let w = p.ident()?;
+        match ALIGNMENTS.iter().position(|a| *a == w) {
+            Some(i) => Ok(i as i64),
+            None => p.err(format!("expected one of 'Unknown', 'Multiple' or 'Equal', but got '{w}'")),
+        }
+    })?;
+    r.set(field, i64s(&ns));
+    Ok(())
+}
+
+fn alignments_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [field] = fields::<1>(f, "InnerTileAlignmentArray", args)?;
+    let names = ints_prop(v, field)?.into_iter().map(|i| ALIGNMENTS.get(i).copied().ok_or_else(|| Error(format!("no InnerTileAlignment {i}")))).collect::<Result<Vec<_>, _>>()?;
+    write!(p, "[{}]", names.join(", ")).map_err(io)
+}
+
+/// The operand's type, `!async.value<T>` (the result `T`) or `!async.token` (no result)
+fn await_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [operand, result] = at(p, fields::<2>(f, "AwaitResultType", args))?;
+    let t = p.ty()?;
+    let inner = match &t {
+        Type::Extended(e) if e.name == "async.value" => Some(at(p, e.inner().ok_or_else(|| Error("`!async.value` without its type".into())).and_then(ty))?),
+        _ => None,
+    };
+    r.bind(operand.name, alloc::vec![t]);
+    r.bind(result.name, inner.into_iter().collect());
+    Ok(())
+}
+
+fn await_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [operand, _] = fields::<2>(f, "AwaitResultType", args)?;
+    let [t] = v.types(operand)? else { return Err(Error("custom<AwaitResultType>: one operand type".into())) };
+    write!(p, "{t}").map_err(io)
+}
+
+/// The tensor type of a memref's shape and element type: what an initial value is of
+fn tensor_of<'a>(t: &Type<'a>) -> Option<Type<'a>> {
+    match t {
+        Type::Shaped(s) if s.kind == crate::common::ShapedKind::MemRef => {
+            Some(Type::Shaped(alloc::boxed::Box::new(crate::common::Shaped { kind: crate::common::ShapedKind::Tensor, shape: s.shape.clone(), elem: s.elem.clone(), extras: Vec::new() })))
+        }
+        _ => None,
+    }
+}
+
+/// `memref<..>`, then ` = dense<..>` (of the tensor type of the memref's, left out) or
+/// ` = uninitialized` where the global is not external
+fn global_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [ty_attr, initial] = at(p, fields::<2>(f, "GlobalMemrefOpTypeAndInitialValue", args))?;
+    let t = p.ty()?;
+    if p.eat("=") {
+        if p.eat_kw("uninitialized") {
+            r.set(initial, Attribute::Unit);
+        } else {
+            let a = match p.attr()? {
+                Attribute::Builtin { name, body, ty: None } => Attribute::Builtin { name, body, ty: tensor_of(&t) },
+                Attribute::Extended { ext, ty: None } => Attribute::Extended { ext, ty: tensor_of(&t) },
+                a => a,
+            };
+            r.set(initial, a);
+        }
+    }
+    r.set(ty_attr, Attribute::Type(t));
+    Ok(())
+}
+
+fn global_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [ty_attr, initial] = fields::<2>(f, "GlobalMemrefOpTypeAndInitialValue", args)?;
+    match v.prop(ty_attr)?.as_deref() {
+        Some(Attribute::Type(t)) => write!(p, "{t}").map_err(io)?,
+        _ => return Err(Error("custom<GlobalMemrefOpTypeAndInitialValue>: a type".into())),
+    }
+    match v.prop(initial)?.as_deref() {
+        None => Ok(()),
+        Some(Attribute::Unit) => p.write_str(" = uninitialized").map_err(io),
+        Some(a) => write!(p, " = {}", crate::printer::Untyped(a)).map_err(io),
+    }
+}
+
+/// `t`, or `(t) -> r` / `(t) -> (r1, r2)` where there are result types
+fn semi_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let (Some(arg), Some(res)) = (args.first(), args.get(1)) else { return p.err("custom<SemiFunctionType> takes 2 arguments") };
+    let (arg, res) = (at(p, named(arg).and_then(|n| f.type_var(n)))?, at(p, named(res).and_then(|n| f.type_var(n)))?);
+    if !p.eat("(") {
+        r.bind(arg.name, alloc::vec![p.ty()?]);
+        r.bind(res.name, Vec::new());
+        return Ok(());
+    }
+    r.bind(arg.name, alloc::vec![p.ty()?]);
+    p.expect(")")?;
+    p.expect("->")?;
+    let rs = if p.eat("(") { p.list(")", Parser::ty)? } else { alloc::vec![p.ty()?] };
+    r.bind(res.name, rs);
+    Ok(())
+}
+
+fn semi_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let (Some(arg), Some(res)) = (args.first(), args.get(1)) else { return Err(Error("custom<SemiFunctionType> takes 2 arguments".into())) };
+    let (arg, res) = (f.type_var(named(arg)?)?, f.type_var(named(res)?)?);
+    let [a] = v.types(arg)? else { return Err(Error("custom<SemiFunctionType>: one argument type".into())) };
+    match v.types(res)? {
+        [] => write!(p, "{a}"),
+        [r] => write!(p, "({a}) -> {r}"),
+        rs => write!(p, "({a}) -> ({})", crate::printer::Sep(rs, ", ")),
+    }
+    .map_err(io)
+}

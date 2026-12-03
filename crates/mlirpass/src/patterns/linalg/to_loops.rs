@@ -7,6 +7,8 @@ use mlirformat::interfaces::types::Ofr;
 use crate::{Body, Def, GreedyConfig, Mapping, OpData, OpId, Pattern, Rewriter, ValueId};
 use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::{affine, memref, scf};
+use mlirformat::linalg;
+use mlirformat::{affine_ops, arith};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LinalgLoops {
@@ -83,7 +85,7 @@ impl Pattern for FoldAffineOp {
         let ([e], inputs) = (&map.results[..], map.dims + map.syms) else { return false };
         match (e, inputs) {
             (&AffineExpr::Const(c), 0) => {
-                rw.replace_with(op, OpData::build("arith.constant").with("value", Attribute::index(c)), &[Type::Index]);
+                rw.replace_by(op, arith::Constant::new(Attribute::index(c), Type::Index));
                 true
             }
             (AffineExpr::Dim(_) | AffineExpr::Sym(_), 1) => {
@@ -138,11 +140,11 @@ impl<'a> Rewriter<'_, 'a> {
 
     fn dim(&mut self, v: ValueId, i: usize) -> ValueId {
         let c = self.index(i64::try_from(i).unwrap_or_default());
-        self.gen_or_fold::<memref::DimOp>(&[v, c], &[Type::Index])[0]
+        self.emit_or_fold(memref::DimOp::new(v, c, self.body[v].ty.clone(), Type::Index, Type::Index))[0]
     }
 
     fn index(&mut self, v: i64) -> ValueId {
-        let c = self.create(OpData::build("arith.constant").with("value", Attribute::index(v)), &[Type::Index]);
+        let c = self.emit(arith::Constant::new(Attribute::index(v), Type::Index));
         self.body[c].results[0]
     }
 
@@ -157,7 +159,7 @@ impl<'a> Rewriter<'_, 'a> {
         let mut ivs = Vec::new();
         for &[lb, ub, step] in bounds {
             let f = self.with_body(OpData::build("scf.for").operands(&[lb, ub, step]), &[], &[vec![Type::Index]], &mut |rw, _, a| {
-                rw.gen_op::<scf::YieldOp>(&[], &[]);
+                rw.emit(scf::YieldOp::new(alloc::vec![], alloc::vec![]));
                 ivs.push(a[0]);
             });
             let blk = self.body.top_block(f);
@@ -176,7 +178,7 @@ impl<'a> Rewriter<'_, 'a> {
                 _ => OpData::build("affine.for").operands(&[lb, ub]).segments(&[1, 1, 0]).with("lowerBoundMap", Attribute::from(&AffineMap::identity(1))).with("upperBoundMap", Attribute::from(&AffineMap::identity(1))),
             };
             let f = self.with_body(data.with("step", Attribute::index(step)), &[], &[vec![Type::Index]], &mut |rw, _, a| {
-                rw.gen_op::<affine::AffineYieldOp>(&[], &[]);
+                rw.emit(affine::AffineYieldOp::new(alloc::vec![], alloc::vec![]));
                 ivs.push(a[0]);
             });
             let blk = self.body.top_block(f);
@@ -199,7 +201,7 @@ impl<'a> Rewriter<'_, 'a> {
             operands.extend(bounds[..n].iter().map(|b| b[k]));
         }
         let p = self.with_body(OpData::build("scf.parallel").operands(&operands).segments(&[n, n, n, 0]), &[], &[vec![Type::Index; n]], &mut |rw, _, a| {
-            rw.gen_op::<scf::ReduceOp>(&[], &[]);
+            rw.emit(scf::ReduceOp::new(alloc::vec![], alloc::vec::Vec::new(), alloc::vec![]));
             ivs.extend_from_slice(a);
         });
         let blk = self.body.top_block(p);
@@ -214,7 +216,7 @@ impl<'a> Rewriter<'_, 'a> {
                 let mut m = AffineMap { dims: map.dims, syms: map.syms, results: vec![e.clone()] };
                 let mut ops: crate::Ids<ValueId> = vals.into();
                 self.body.canonicalize_map_or_set(&mut m, &mut ops);
-                let a = self.create(OpData::build("affine.apply").operands(&ops).with("map", Attribute::from(&m)), &[Type::Index]);
+                let a = self.gen_attrs::<affine_ops::Apply>(&ops, &[Type::Index], alloc::vec![mlirformat::NamedAttr::of("map", Attribute::from(&m))]);
                 self.body[a].results[0]
             })
             .collect()
@@ -269,7 +271,7 @@ impl<'a> Rewriter<'_, 'a> {
         let Some(&last) = ivs.last() else { return };
         let Def::Arg(block, _) = self.body[last].def else { return };
         for o in self.body.block_ops(block) {
-            if self.body[o].name() == "linalg.index"
+            if self.body[o].is::<linalg::IndexOp>()
                 && let Some(d) = self.body[o].get("dim").and_then(|d| d.int().ok()).and_then(|d| usize::try_from(d).ok())
             {
                 self.replace_op(o, &[ivs[d]]);

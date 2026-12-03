@@ -25,7 +25,7 @@ impl Interval {
 
     /// A call: an `llvm.call` but a stencil's pseudo-calls (holes, slots, jumps).
     pub fn clobbers(body: &Body<'_>, op: OpId) -> bool {
-        body[op].name == "llvm.call" && !body[op].get("callee").and_then(|a| Attrs::as_symbol(a).ok()).is_some_and(|c| Self::PSEUDO.iter().any(|p| c.starts_with(p)))
+        body[op].name() == "llvm.call" && !body[op].get("callee").as_ref().and_then(|a| Attrs::as_symbol(a).ok()).is_some_and(|c| Self::PSEUDO.iter().any(|p| c.starts_with(p)))
     }
 
     /// Live intervals of the function's values over its ops in block order. `folded` maps an op
@@ -75,7 +75,7 @@ impl Interval {
                 if calls_at(op) {
                     calls.push(pos);
                 }
-                succs[bi] = body[op].successors.iter().filter_map(|s| block_at.get(s).copied()).collect();
+                succs[bi] = body[op].successors().iter().filter_map(|s| block_at.get(s).copied()).collect();
             }
             end[bi] = pos;
             pos += 1;
@@ -89,7 +89,7 @@ impl Interval {
             for op in body.block_ops(b) {
                 at += 1;
                 let read = folded.get(&op).and_then(|r| op_pos.get(r)).copied().unwrap_or(at);
-                for &v in body[op].operands.iter() {
+                for &v in body[op].operands().iter() {
                     let k = *index.get(&v).ok_or_else(|| Error("a value defined outside the function".into()))?;
                     used[k as usize] = used[k as usize].max(read);
                     let local = seen[k as usize] == u32::try_from(bi).unwrap_or(u32::MAX) && def[k as usize] < at;
@@ -175,22 +175,22 @@ impl Template {
     pub const SLOT: &str = "slot.";
     pub const JUMP: &str = "jump.";
 
-    pub fn callee<'s>(body: &'s Body<'_>, op: OpId) -> Option<&'s str> {
-        (body[op].name == "llvm.call").then(|| body[op].get("callee").and_then(|a| Attrs::as_symbol(a).ok())).flatten()
+    pub fn callee(body: &Body<'_>, op: OpId) -> Option<String> {
+        (body[op].name() == "llvm.call").then(|| body[op].get("callee").as_ref().and_then(|a| Attrs::as_symbol(a).ok().map(String::from))).flatten()
     }
 
     pub fn slots(body: &Body<'_>, f: OpId) -> Option<BTreeMap<ValueId, String>> {
         if !body[f].has_flag(Self::ATTR) {
             return None;
         }
-        let region = body[f].regions[0];
+        let region = body[f].regions()[0];
         let frame = body[region].blocks.first().and_then(|b| body[*b].args.get(1).copied());
         let mut slots: BTreeMap<ValueId, String> = BTreeMap::new();
         for &b in body[region].blocks.iter() {
             for op in body.block_ops(b) {
                 let virt = match Self::callee(body, op) {
                     Some(c) if c.starts_with(Self::SLOT) => Some(String::from(c)),
-                    _ => match (&*body[op].name, body[op].operands.first(), body[op].operands.get(1)) {
+                    _ => match (&*body[op].name(), body[op].operands().first(), body[op].operands().get(1)) {
                         ("llvm.add", Some(&a), Some(o)) if Some(a) == frame => slots.get(o).cloned(),
                         ("llvm.add", Some(o), Some(&a)) if Some(a) == frame => slots.get(o).cloned(),
                         ("llvm.inttoptr", Some(a), _) => slots.get(a).cloned(),
@@ -207,10 +207,10 @@ impl Template {
 
     pub fn stencils(body: &Body<'_>, root: OpId) -> Vec<(String, OpId)> {
         let mut out = Vec::new();
-        for &region in body[root].regions.iter() {
+        for &region in body[root].regions().iter() {
             for &block in body[region].blocks.iter() {
                 for f in body.block_ops(block) {
-                    if body[f].name == "llvm.func" && body[f].has_flag(Self::ATTR)
+                    if body[f].name() == "llvm.func" && body[f].has_flag(Self::ATTR)
                         && let Some(name) = body[f].get_str("sym_name")
                     {
                         out.push((String::from(name), f));
@@ -251,8 +251,8 @@ pub struct Pred;
 
 impl Pred {
     pub fn of<P: TryFrom<i64, Error = i64>>(body: &Body<'_>, op: OpId) -> Result<P, Error> {
-        let a = body[op].get("predicate").ok_or_else(|| Error(format!("{} without a predicate", body[op].name)))?;
-        P::try_from(Attrs::as_int(a)?).map_err(|v| Error(format!("predicate {v} out of range")))
+        let a = body[op].get("predicate").ok_or_else(|| Error(format!("{} without a predicate", body[op].name())))?;
+        P::try_from(Attrs::as_int(&a)?).map_err(|v| Error(format!("predicate {v} out of range")))
     }
 }
 
@@ -263,7 +263,7 @@ impl Constant {
     /// The value's bits as a `t` (an integer masked to its width, a float's IEEE bits).
     pub fn bits(body: &Body<'_>, op: OpId, t: crate::codegen::Mvt) -> Result<u64, Error> {
         let value = body[op].get("value").ok_or_else(|| Error("llvm.mlir.constant without a value".into()))?;
-        let bits: u64 = match (value, t) {
+        let bits: u64 = match (&value, t) {
             (Attribute::Bool(b), _) => u64::from(*b),
             (Attribute::Float { lit, .. }, crate::codegen::Mvt::F32) => match lit.strip_prefix("0x").or_else(|| lit.strip_prefix("0X")) {
                 Some(h) => u64::from_str_radix(h, 16).map_err(|_| Error(format!("bad float {lit}")))?,
@@ -275,7 +275,7 @@ impl Constant {
             },
             (Attribute::Int { lit, .. }, _) => match lit.strip_prefix("0x") {
                 Some(h) => u64::from_str_radix(h, 16).map_err(|_| Error(format!("bad integer {lit}")))?,
-                None => Attrs::as_int(value)?.cast_unsigned(),
+                None => Attrs::as_int(&value)?.cast_unsigned(),
             },
             (a, _) => return Err(Error(format!("constant {a} is not supported"))),
         };
@@ -295,7 +295,7 @@ impl Allocas {
         let mut out = Vec::new();
         for &b in blocks {
             for op in body.block_ops(b) {
-                if body[op].name != "llvm.alloca" {
+                if body[op].name() != "llvm.alloca" {
                     continue;
                 }
                 let elem = match body[op].get("elem_type") {
@@ -303,17 +303,17 @@ impl Allocas {
                     _ => return Err(Error("llvm.alloca without an element type".into())),
                 };
                 let Some(count) = body[op]
-                    .operands
+                    .operands()
                     .first()
                     .and_then(|&n| body.def_op(n))
-                    .filter(|&d| body[d].name == "llvm.mlir.constant")
+                    .filter(|&d| body[d].name() == "llvm.mlir.constant")
                     .map(|d| Constant::bits(body, d, crate::codegen::Mvt::I64))
                     .transpose()?
                 else {
                     continue;
                 };
                 let dl = crate::DataLayout::closest(body, op);
-                let align = body[op].get("alignment").and_then(|a| Attrs::as_int(a).ok()).map_or(dl.abi_align(&elem), |a| a.cast_unsigned()).max(1);
+                let align = body[op].get("alignment").as_ref().and_then(|a| Attrs::as_int(a).ok()).map_or(dl.abi_align(&elem), |a| a.cast_unsigned()).max(1);
                 out.push((body[op].results[0], dl.size(&elem) * count, align));
             }
         }

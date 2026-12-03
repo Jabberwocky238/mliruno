@@ -1,5 +1,6 @@
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::tosa;
 
 use mlirformat::{Attribute, Dim, Shaped, Type, arith, scf, tensor};
 use crate::patterns;
@@ -11,8 +12,8 @@ pub struct TosaToScf;
 
 #[patterns]
 impl TosaToScf {
-    #[convert("tosa.cond_if")]
-    fn cond_if(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(tosa::IfOp)]
+    fn cond_if<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: tosa::IfOp<'a>) -> bool {
         let (cond, inputs) = cr.rw.body[op].operands().split_first().map(|(c, i)| (*c, i.to_vec())).expect("tosa.cond_if has a condition");
         let c = Self::extract(&mut cr.rw, cond, &[]);
         let types = cr.rw.body.types(&cr.rw.body[op].results.clone());
@@ -34,8 +35,8 @@ impl TosaToScf {
         true
     }
 
-    #[convert("tosa.while_loop")]
-    fn while_loop(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(tosa::WhileOp)]
+    fn while_loop<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: tosa::WhileOp<'a>) -> bool {
         let inits = cr.rw.body[op].operands();
         let types = cr.rw.body.types(&cr.rw.body[op].results.clone());
         let new = cr.rw.body.gen_op::<scf_hand::While>(&inits, &types);
@@ -51,8 +52,8 @@ impl TosaToScf {
         true
     }
 
-    #[convert("tosa.scatter")]
-    fn scatter(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(tosa::ScatterOp)]
+    fn scatter<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: tosa::ScatterOp<'a>) -> bool {
         let &[values_in, indices, input] = &cr.rw.body[op].operands()[..] else { return false };
         if [values_in, indices, input].iter().any(|v| cr.rw.body[*v].ty.shape().is_none()) {
             return false;
@@ -97,7 +98,7 @@ impl TosaToScf {
 
     fn tensor_dim<'a, L: Listener<'a> + ?Sized>(rw: &mut Rewriter<'_, 'a, L>, t: ValueId, d: i64) -> ValueId {
         let k = Self::cidx(rw, d);
-        rw.gen_or_fold::<tensor::DimOp>(&[t, k], &[Type::Index])[0]
+        rw.emit_or_fold(tensor::DimOp::new(t, k, rw.body[t].ty.clone(), Type::Index, Type::Index))[0]
     }
 
     fn extract<'a, L: Listener<'a> + ?Sized>(rw: &mut Rewriter<'_, 'a, L>, t: ValueId, indices: &[ValueId]) -> ValueId {

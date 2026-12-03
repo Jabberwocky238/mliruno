@@ -113,7 +113,8 @@ pub trait Dialect: Sync {
         crate::Fold::Failed
     }
 
-    fn materialize<'a>(&self, _: &Attribute<'a>, _: &Type<'a>) -> Option<crate::OpData<'a>> {
+    /// The constant op of `value` and type `ty` this dialect makes
+    fn materialize<'a>(&self, _: &Attribute<'a>, _: &Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
         None
     }
 

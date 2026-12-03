@@ -1,4 +1,5 @@
 use alloc::vec;
+use mlirformat::arith;
 
 use mlirformat::{ApFloat, Attribute, Type};
 
@@ -113,7 +114,7 @@ impl ComplexCanon {
     }
 
     fn constant_value<'a>(b: &Body<'a>, v: ValueId) -> Option<Attribute<'a>> {
-        b.def_named(v, "complex.constant").and_then(|c| b[c].get("value"))
+        b.def_of::<complex::ConstantOp>(v).and_then(|c| b[c].get("value"))
     }
 
     pub fn fold<'a>(b: &mut Body<'a>, op: OpId, c: &[Option<Attribute<'a>>]) -> Fold<'a> {
@@ -139,12 +140,12 @@ impl ComplexCanon {
             }
             Op::Add => {
                 let (l, r) = (d.operands()[0], d.operands()[1]);
-                if let Some(s) = b.def_named(l, "complex.sub")
+                if let Some(s) = b.def_of::<complex::SubOp>(l)
                     && r == b[s].operands()[1]
                 {
                     return value(b[s].operands()[0]);
                 }
-                if let Some(s) = b.def_named(r, "complex.sub")
+                if let Some(s) = b.def_of::<complex::SubOp>(r)
                     && l == b[s].operands()[1]
                 {
                     return value(b[s].operands()[0]);
@@ -156,7 +157,7 @@ impl ComplexCanon {
             }
             Op::Sub => {
                 let (l, r) = (d.operands()[0], d.operands()[1]);
-                if let Some(a) = b.def_named(l, "complex.add")
+                if let Some(a) = b.def_of::<complex::AddOp>(l)
                     && r == b[a].operands()[1]
                 {
                     return value(b[a].operands()[0]);
@@ -199,23 +200,23 @@ impl ComplexCanon {
         }
     }
 
-    pub fn materialize<'a>(value: &Attribute<'a>, ty: &Type<'a>) -> Option<OpData<'a>> {
+    pub fn materialize<'a>(value: &Attribute<'a>, ty: &Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
         Body::complex_constant(value, ty).or_else(|| crate::ArithCanon::materialize(value, ty))
     }
 }
 
 #[crate::patterns]
 impl ComplexCanon {
-    #[rewrite("complex.bitcast")]
-    fn merge_complex_bitcast(rw: &mut crate::Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(complex::BitcastOp)]
+    fn merge_complex_bitcast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: OpId, _: complex::BitcastOp<'a>) -> bool {
         let b = &*rw.body;
         let ty = b[b[op].results[0]].ty.clone();
         let src = b[op].operands()[0];
-        let (name, from) = if let Some(d) = b.def_named(src, "complex.bitcast") {
+        let (name, from) = if let Some(d) = b.def_of::<complex::BitcastOp>(src) {
             let from = b[d].operands()[0];
             let complex = matches!(ty, Type::Complex(_)) || matches!(b[from].ty, Type::Complex(_));
             (if complex { "complex.bitcast" } else { "arith.bitcast" }, from)
-        } else if let Some(d) = b.def_named(src, "arith.bitcast") {
+        } else if let Some(d) = b.def_of::<arith::Bitcast>(src) {
             ("complex.bitcast", b[d].operands()[0])
         } else {
             return false;
@@ -224,12 +225,12 @@ impl ComplexCanon {
         true
     }
 
-    #[rewrite("arith.bitcast")]
-    fn merge_arith_bitcast(rw: &mut crate::Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(arith::Bitcast)]
+    fn merge_arith_bitcast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: OpId, _: arith::Bitcast<'a>) -> bool {
         let b = &*rw.body;
-        let Some(d) = b.def_named(b[op].operands()[0], "complex.bitcast") else { return false };
+        let Some(d) = b.def_of::<complex::BitcastOp>(b[op].operands()[0]) else { return false };
         let (from, ty) = (b[d].operands()[0], b[b[op].results[0]].ty.clone());
-        rw.replace_gen::<complex::BitcastOp>(op, &[from], &[ty]);
+        rw.replace_by(op, complex::BitcastOp::new(from, rw.body[from].ty.clone(), ty));
         true
     }
 
@@ -247,10 +248,10 @@ impl ComplexCanon {
 impl ComplexCanon {
     fn component_neg(rw: &mut crate::Rewriter<'_, '_>, op: OpId, part: usize) -> bool {
         let b = &*rw.body;
-        let Some(neg) = b.def_named(b[op].operands()[0], "complex.neg") else { return false };
-        let Some(create) = b.def_named(b[neg].operands()[0], "complex.create") else { return false };
+        let Some(neg) = b.def_of::<complex::NegOp>(b[op].operands()[0]) else { return false };
+        let Some(create) = b.def_of::<complex::CreateOp>(b[neg].operands()[0]) else { return false };
         let (v, ty) = (b[create].operands()[part], b[b[op].results[0]].ty.clone());
-        rw.replace_with(op, OpData::build("arith.negf").operands(&[v]).with("fastmath", Fmf::NONE.attr()), &[ty]);
+        rw.replace_by(op, arith::NegF::new(v, Some(Fmf::NONE.attr()), ty));
         true
     }
 

@@ -2,6 +2,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use mlirformat::Error;
 use crate::{Body, OpId};
+use mlirformat::scf;
 
 #[crate::pass("gpu-map-parallel-loops")]
 pub struct GpuMapParallelLoops {
@@ -21,7 +22,7 @@ impl crate::Run for GpuMapParallelLoops {
             for b in body[r].blocks.clone() {
                 for o in body.block_ops(b) {
                     body.walk_post(o, &mut |x| {
-                        if body[x].name() == "scf.parallel" {
+                        if body[x].is::<scf::ParallelOp>() {
                             loops.push(x);
                         }
                     });

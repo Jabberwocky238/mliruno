@@ -123,7 +123,7 @@ fn c_order(o: i64) -> i64 {
 
 impl<'x, 'a> Tr<'x, 'a> {
     pub fn run(body: &'x mut Body<'a>, f: OpId, legal: &'x Legal, layout: &'x Layout, tls: &'x alloc::collections::BTreeSet<String>) -> Result<(), Error> {
-        let region = body[f].regions[0];
+        let region = body[f].regions()[0];
         let old: Vec<BlockId> = body[region].blocks.iter().copied().collect();
         let order = rpo(body, old[0]);
         let mut tr = Tr { body, legal, layout, map: BTreeMap::new(), blocks: BTreeMap::new(), region, cur: old[0], loc: None, tls, ret: abi::Ret::default() };
@@ -170,7 +170,7 @@ impl<'x, 'a> Tr<'x, 'a> {
             let leaves = tr.entry(p)?;
             tr.map.insert(a, leaves);
         }
-        if let Some(Attribute::Type(ft)) = tr.body[f].get("function_type").cloned()
+        if let Some(Attribute::Type(ft)) = tr.body[f].get("function_type")
             && let Ok(LlvmType::Func { ret, .. }) = LlvmType::try_from(&ft)
         {
             let ret: T = (*ret).clone();
@@ -191,8 +191,8 @@ impl<'x, 'a> Tr<'x, 'a> {
         for &b in &order {
             tr.cur = tr.blocks[&b];
             for op in tr.body.block_ops(b) {
-                tr.loc = tr.body[op].loc.clone();
-                let name = tr.body[op].name.to_string();
+                tr.loc = tr.body[op].loc().clone();
+                let name = tr.body[op].name().to_string();
                 tr.op(op).map_err(|e| Error(format!("{name}: {}", e.0)))?;
             }
         }
@@ -211,7 +211,7 @@ impl<'x, 'a> Tr<'x, 'a> {
         }
         let keep: Vec<BlockId> = body[region].blocks.iter().copied().filter(|b| !old.contains(b)).collect();
         body[region].blocks = keep.into();
-        if let Some(Attribute::Type(ft)) = body[f].get("function_type").cloned()
+        if let Some(Attribute::Type(ft)) = body[f].get("function_type")
             && let Ok(LlvmType::Func { vararg, .. }) = LlvmType::try_from(&ft)
         {
             let ret = match rets.len() {
@@ -467,8 +467,8 @@ impl<'x, 'a> Tr<'x, 'a> {
     // ---- the ops ----
 
     fn op(&mut self, op: OpId) -> Result<(), Error> {
-        let name = self.body[op].name.to_string();
-        let ins: Vec<V> = self.body[op].operands.iter().copied().collect();
+        let name = self.body[op].name().to_string();
+        let ins: Vec<V> = self.body[op].operands().iter().copied().collect();
         let outs: Vec<V> = self.body[op].results.iter().copied().collect();
         match name.as_str() {
             "llvm.mlir.constant" => self.constant(op),
@@ -560,7 +560,7 @@ impl<'x, 'a> Tr<'x, 'a> {
                 Ok(())
             }
             "llvm.br" => {
-                let to = self.target(self.body[op].successors[0])?;
+                let to = self.target(self.body[op].successors()[0])?;
                 let mut vals = Vec::new();
                 for &v in &ins {
                     vals.extend(self.get(v)?);
@@ -657,8 +657,8 @@ impl<'x, 'a> Tr<'x, 'a> {
                 self.set(outs[0], r);
                 Ok(())
             }
-            "llvm.mlir.addressof" if self.body[op].get("global_name").and_then(|a| crate::Attrs::as_symbol(a).ok()).is_some_and(|g| self.tls.contains(g)) => {
-                let g = self.body[op].get("global_name").cloned().expect("a global");
+            "llvm.mlir.addressof" if self.body[op].get("global_name").as_ref().and_then(|a| crate::Attrs::as_symbol(a).ok()).is_some_and(|g| self.tls.contains(g)) => {
+                let g = self.body[op].get("global_name").expect("a global");
                 let p = self.v("llvm.intr.threadlocal.address", &[], ptr(), vec![("global_name", g)]);
                 self.set(outs[0], vec![p]);
                 Ok(())
@@ -673,7 +673,7 @@ impl<'x, 'a> Tr<'x, 'a> {
 
     /// The op as it is, on its operands' scalars: each operand and result one scalar.
     fn keep(&mut self, op: OpId) -> Result<(), Error> {
-        let ins: Vec<V> = self.body[op].operands.iter().copied().collect();
+        let ins: Vec<V> = self.body[op].operands().iter().copied().collect();
         let outs: Vec<V> = self.body[op].results.iter().copied().collect();
         let mut vals = Vec::new();
         for &v in &ins {
@@ -692,12 +692,11 @@ impl<'x, 'a> Tr<'x, 'a> {
             }
             tys.push(t);
         }
-        if !self.body[op].successors.is_empty() || !self.body[op].regions.is_empty() {
+        if !self.body[op].successors().is_empty() || !self.body[op].regions().is_empty() {
             return Err(Error("successors or regions are not supported".into()));
         }
-        let mut d = self.body[op].clone();
+        let mut d = op_data(self.body, op);
         d.operands = vals.into();
-        d.results = Default::default();
         let tys: Vec<Type<'a>> = tys;
         let n = self.body.create(d, &tys);
         self.body.insert(n, self.cur, None);
@@ -714,23 +713,23 @@ impl<'x, 'a> Tr<'x, 'a> {
 
     fn pred(&self, op: OpId) -> Result<i64, Error> {
         let a = self.body[op].get("predicate").ok_or_else(|| Error("no predicate".into()))?;
-        numbers(a).first().and_then(|s| parse_int(s)).map(|v| v as i64).ok_or_else(|| Error(format!("bad predicate {a}")))
+        numbers(&a).first().and_then(|s| parse_int(s)).map(|v| v as i64).ok_or_else(|| Error(format!("bad predicate {a}")))
     }
 
     fn positions(&self, op: OpId, attr: &str) -> Result<Vec<i64>, Error> {
         let a = self.body[op].get(attr).ok_or_else(|| Error(format!("no {attr}")))?;
-        numbers(a).iter().map(|s| parse_int(s).map(|v| v as i64).ok_or_else(|| Error(format!("bad {attr} {s}")))).collect()
+        numbers(&a).iter().map(|s| parse_int(s).map(|v| v as i64).ok_or_else(|| Error(format!("bad {attr} {s}")))).collect()
     }
 
     /// The value of the constant integer an op of the old function defines.
     fn const_of(&self, v: V) -> Option<i128> {
         let d = self.body.def_op(v)?;
-        if self.body[d].name != "llvm.mlir.constant" {
+        if self.body[d].name() != "llvm.mlir.constant" {
             return None;
         }
         match self.body[d].get("value")? {
-            Attribute::Bool(b) => Some(i128::from(*b)),
-            Attribute::Int { lit, .. } => parse_int(lit),
+            Attribute::Bool(b) => Some(i128::from(b)),
+            Attribute::Int { lit, .. } => parse_int(&lit),
             _ => None,
         }
     }
@@ -761,7 +760,7 @@ impl<'x, 'a> Tr<'x, 'a> {
     fn constant(&mut self, op: OpId) -> Result<(), Error> {
         let r = self.body[op].results[0];
         let t = self.ty(r);
-        let value = self.body[op].get("value").cloned().ok_or_else(|| Error("no value".into()))?;
+        let value = self.body[op].get("value").ok_or_else(|| Error("no value".into()))?;
         let leaves = self.leaves(&t)?;
         if leaves.len() == 1 && leaves[0].0 == t {
             return self.keep(op);
@@ -771,7 +770,7 @@ impl<'x, 'a> Tr<'x, 'a> {
             Attribute::Bool(b) => vec![String::from(if *b { "1" } else { "0" })],
             Attribute::Int { lit, .. } | Attribute::Float { lit, .. } => vec![String::from(&**lit)],
             Attribute::Str { lit, .. } => {
-                let bytes = unescape(lit);
+                let bytes = unescape(&lit);
                 bytes.iter().map(|b| format!("{b}")).collect()
             }
             a => numbers(a),
@@ -1112,8 +1111,8 @@ impl<'x, 'a> Tr<'x, 'a> {
     fn load(&mut self, op: OpId) -> Result<(), Error> {
         let r = self.body[op].results[0];
         let t = self.ty(r);
-        let p = self.get(self.body[op].operands[0])?[0];
-        let ordering = self.body[op].get("ordering").and_then(|a| numbers(a).first().and_then(|s| parse_int(s))).unwrap_or(0) as i64;
+        let p = self.get(self.body[op].operands()[0])?[0];
+        let ordering = self.body[op].get("ordering").as_ref().and_then(|a| numbers(a).first().and_then(|s| parse_int(s))).unwrap_or(0) as i64;
         if ordering > 1 {
             let n = self.layout.size(&t)?;
             let o = self.cint(int(32), i128::from(c_order(ordering)));
@@ -1134,11 +1133,11 @@ impl<'x, 'a> Tr<'x, 'a> {
     }
 
     fn store(&mut self, op: OpId) -> Result<(), Error> {
-        let (x, q) = (self.body[op].operands[0], self.body[op].operands[1]);
+        let (x, q) = (self.body[op].operands()[0], self.body[op].operands()[1]);
         let t = self.ty(x);
         let vals = self.get(x)?;
         let p = self.get(q)?[0];
-        let ordering = self.body[op].get("ordering").and_then(|a| numbers(a).first().and_then(|s| parse_int(s))).unwrap_or(0) as i64;
+        let ordering = self.body[op].get("ordering").as_ref().and_then(|a| numbers(a).first().and_then(|s| parse_int(s))).unwrap_or(0) as i64;
         if ordering > 1 {
             let n = self.layout.size(&t)?;
             let it = int((n * 8) as u32);
@@ -1166,7 +1165,7 @@ impl<'x, 'a> Tr<'x, 'a> {
 
     fn gep(&mut self, op: OpId) -> Result<(), Error> {
         let r = self.body[op].results[0];
-        let ins: Vec<V> = self.body[op].operands.iter().copied().collect();
+        let ins: Vec<V> = self.body[op].operands().iter().copied().collect();
         let base = self.get(ins[0])?;
         if base.len() != 1 {
             return Err(Error("a getelementptr over a vector of pointers".into()));
@@ -1248,13 +1247,13 @@ impl<'x, 'a> Tr<'x, 'a> {
 
     fn alloca(&mut self, op: OpId) -> Result<(), Error> {
         let r = self.body[op].results[0];
-        let n = self.body[op].operands[0];
+        let n = self.body[op].operands()[0];
         let elem = match self.body[op].get("elem_type") {
             Some(Attribute::Type(t)) => t.owned(),
             _ => return Err(Error("no element type".into())),
         };
         let size = self.layout.size(&elem)?;
-        let given = self.body[op].get("alignment").and_then(|a| numbers(a).first().and_then(|s| parse_int(s))).unwrap_or(0) as u64;
+        let given = self.body[op].get("alignment").as_ref().and_then(|a| numbers(a).first().and_then(|s| parse_int(s))).unwrap_or(0) as u64;
         let align = given.max(self.layout.align(&elem)?);
         let p = match self.const_of(n) {
             Some(c) => self.slot(c as u64 * size, align),
@@ -1297,11 +1296,11 @@ impl<'x, 'a> Tr<'x, 'a> {
     }
 
     fn call_op(&mut self, op: OpId) -> Result<(), Error> {
-        let ins: Vec<V> = self.body[op].operands.iter().copied().collect();
+        let ins: Vec<V> = self.body[op].operands().iter().copied().collect();
         let outs: Vec<V> = self.body[op].results.iter().copied().collect();
         // the fixed operands (the callee's address first when indirect); the rest are variadic
         let nfixed = match self.body[op].get("var_callee_type") {
-            Some(Attribute::Type(ft)) => match LlvmType::try_from(ft) {
+            Some(Attribute::Type(ft)) => match LlvmType::try_from(&ft) {
                 Ok(LlvmType::Func { params, .. }) => params.len() + usize::from(self.body[op].get("callee").is_none()),
                 _ => ins.len(),
             },
@@ -1347,16 +1346,15 @@ impl<'x, 'a> Tr<'x, 'a> {
             let t = self.ty(r);
             rets.extend(self.packed_types(&t)?);
         }
-        let mut d = self.body[op].clone();
+        let mut d = op_data(self.body, op);
         d.operands = args.clone().into();
-        d.results = Default::default();
         d.set("operandSegmentSizes", dense(&[args.len() as i64, 0]));
         d.set("op_bundle_sizes", dense(&[]));
         d.remove("arg_attrs");
         d.remove("res_attrs");
         d.set("legal.args", Attribute::dense_i64(&abis.iter().map(|a| a.encode()).collect::<Vec<_>>()));
-        if let Some(Attribute::Type(ft)) = d.get("var_callee_type").cloned()
-            && let Ok(LlvmType::Func { params, .. }) = LlvmType::try_from(&ft)
+        if let Some(Attribute::Type(ft)) = d.get("var_callee_type")
+            && let Ok(LlvmType::Func { params, .. }) = LlvmType::try_from(ft)
         {
             let fixed = if params.is_empty() && indirect == 0 { 0 } else { fixed_leaves };
             d.set("legal.fixed", int_attr(fixed as i64, 32));
@@ -1377,12 +1375,12 @@ impl<'x, 'a> Tr<'x, 'a> {
     }
 
     fn segments(&self, op: OpId) -> Vec<usize> {
-        self.body[op].get("operandSegmentSizes").map(|a| numbers(a).iter().filter_map(|s| s.parse().ok()).collect()).unwrap_or_default()
+        crate::targets::operand_segments(self.body, op).unwrap_or_default()
     }
 
     fn cond_br(&mut self, op: OpId) -> Result<(), Error> {
-        let ins: Vec<V> = self.body[op].operands.iter().copied().collect();
-        let succ: Vec<BlockId> = self.body[op].successors.iter().copied().collect();
+        let ins: Vec<V> = self.body[op].operands().iter().copied().collect();
+        let succ: Vec<BlockId> = self.body[op].successors().iter().copied().collect();
         let seg = self.segments(op);
         let (nt, nf) = (seg.get(1).copied().unwrap_or(0), seg.get(2).copied().unwrap_or(0));
         let c = self.get(ins[0])?[0];
@@ -1405,19 +1403,19 @@ impl<'x, 'a> Tr<'x, 'a> {
 
     /// Compares and branches, one case after another.
     fn switch(&mut self, op: OpId) -> Result<(), Error> {
-        let ins: Vec<V> = self.body[op].operands.iter().copied().collect();
-        let succ: Vec<BlockId> = self.body[op].successors.iter().copied().collect();
+        let ins: Vec<V> = self.body[op].operands().iter().copied().collect();
+        let succ: Vec<BlockId> = self.body[op].successors().iter().copied().collect();
         let seg = self.segments(op);
         let nd = seg.get(1).copied().unwrap_or(0);
         let x = ins[0];
         let t = self.ty(x);
         let xv = self.get(x)?;
         let values: Vec<i128> = match self.body[op].get("case_values") {
-            Some(a) => numbers(a).iter().map(|s| parse_int(s).ok_or_else(|| Error(format!("bad case {s}")))).collect::<Result<_, _>>()?,
+            Some(a) => numbers(&a).iter().map(|s| parse_int(s).ok_or_else(|| Error(format!("bad case {s}")))).collect::<Result<_, _>>()?,
             None => Vec::new(),
         };
         let counts: Vec<usize> = match self.body[op].get("case_operand_segments") {
-            Some(a) => numbers(a).iter().filter_map(|s| s.parse().ok()).collect(),
+            Some(a) => numbers(&a).iter().filter_map(|s| s.parse().ok()).collect(),
             None => vec![0; values.len()],
         };
         let mut def_args = Vec::new();
@@ -1450,15 +1448,15 @@ impl<'x, 'a> Tr<'x, 'a> {
     // ---- atomics and va_arg ----
 
     fn ordering(&self, op: OpId, attr: &str) -> i64 {
-        self.body[op].get(attr).and_then(|a| numbers(a).first().and_then(|s| parse_int(s))).unwrap_or(7) as i64
+        self.body[op].get(attr).as_ref().and_then(|a| numbers(a).first().and_then(|s| parse_int(s))).unwrap_or(7) as i64
     }
 
     fn atomicrmw(&mut self, op: OpId) -> Result<(), Error> {
-        let (p, x) = (self.body[op].operands[0], self.body[op].operands[1]);
+        let (p, x) = (self.body[op].operands()[0], self.body[op].operands()[1]);
         let r = self.body[op].results[0];
         let t = self.ty(x);
         let n = self.layout.size(&t)?;
-        let bin = self.body[op].get("bin_op").and_then(|a| numbers(a).first().and_then(|s| parse_int(s))).unwrap_or(-1);
+        let bin = self.body[op].get("bin_op").as_ref().and_then(|a| numbers(a).first().and_then(|s| parse_int(s))).unwrap_or(-1);
         let f = match bin {
             0 => "exchange",
             1 => "fetch_add",
@@ -1483,7 +1481,7 @@ impl<'x, 'a> Tr<'x, 'a> {
     }
 
     fn cmpxchg(&mut self, op: OpId) -> Result<(), Error> {
-        let ins: Vec<V> = self.body[op].operands.iter().copied().collect();
+        let ins: Vec<V> = self.body[op].operands().iter().copied().collect();
         let r = self.body[op].results[0];
         let t = self.ty(ins[1]);
         let n = self.layout.size(&t)?;
@@ -1512,7 +1510,7 @@ impl<'x, 'a> Tr<'x, 'a> {
         };
         let r = self.body[op].results[0];
         let t = self.ty(r);
-        let ap = self.get(self.body[op].operands[0])?[0];
+        let ap = self.get(self.body[op].operands()[0])?[0];
         let mut p = self.v("llvm.load", &[ap], ptr(), vec![("ordering", int_attr(0, 64))]);
         let align = self.layout.align(&t)?.min(max_align);
         if align > slot {
@@ -1536,7 +1534,7 @@ impl<'x, 'a> Tr<'x, 'a> {
 
     fn intrinsic(&mut self, op: OpId) -> Result<(), Error> {
         let name = self.body[op].get_str("intrin").map(String::from).ok_or_else(|| Error("no intrinsic name".into()))?;
-        let ins: Vec<V> = self.body[op].operands.iter().copied().collect();
+        let ins: Vec<V> = self.body[op].operands().iter().copied().collect();
         let outs: Vec<V> = self.body[op].results.iter().copied().collect();
         let base = name.strip_prefix("llvm.").unwrap_or(&name);
         let head = base.split('.').next().unwrap_or("");
@@ -1965,7 +1963,7 @@ fn rpo(body: &Body<'_>, entry: BlockId) -> Vec<BlockId> {
     let mut stack: Vec<(BlockId, usize)> = vec![(entry, 0)];
     seen.insert(entry);
     while let Some(&mut (b, ref mut i)) = stack.last_mut() {
-        let succ: Vec<BlockId> = body.last_op(b).map(|t| body[t].successors.iter().copied().collect()).unwrap_or_default();
+        let succ: Vec<BlockId> = body.last_op(b).map(|t| body[t].successors().iter().copied().collect()).unwrap_or_default();
         if *i < succ.len() {
             let s = succ[*i];
             *i += 1;
@@ -1979,4 +1977,18 @@ fn rpo(body: &Body<'_>, entry: BlockId) -> Vec<BlockId> {
     }
     post.reverse();
     post
+}
+
+/// `op` as data to build a new op from: its name, operands, successors, regions, attributes and
+/// location
+fn op_data<'a>(body: &crate::Body<'a>, op: OpId) -> crate::OpData<'a> {
+    let n = &body[op];
+    let mut d = crate::OpData::named(alloc::string::String::from(n.name()));
+    d.operands = n.operands();
+    d.successors = n.successors();
+    d.regions = n.regions();
+    d.properties = n.properties();
+    d.attributes = n.attributes();
+    d.loc = n.loc();
+    d
 }

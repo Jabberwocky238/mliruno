@@ -214,12 +214,12 @@ struct Lower<'b, 'a> {
 pub fn code(body: &Body<'_>, func: OpId, optimism: Optimism) -> Result<MachineCode, Error> {
     let name = Ops::name(body, func).map_err(|e| Error(format!("{}: {}", isa::NAME, e.0)))?;
     let at = |e: Error| Error(format!("{}: @{name}: {}", isa::NAME, e.0));
-    let region = body[func].regions[0];
+    let region = body[func].regions()[0];
     let mut bottom = 0;
     for &block in body[region].blocks.iter() {
         for op in body.block_ops(block) {
-            if body[op].name == "llvm.call" {
-                let types = body[op].operands.iter().map(|&v| Ops::mvt(body, v, isa::PTR)).collect::<Result<Vec<_>, _>>().map_err(at)?;
+            if body[op].name() == "llvm.call" {
+                let types = body[op].operands().iter().map(|&v| Ops::mvt(body, v, isa::PTR)).collect::<Result<Vec<_>, _>>().map_err(at)?;
                 bottom = bottom.max(outgoing(&types));
             }
         }
@@ -239,7 +239,7 @@ pub fn code(body: &Body<'_>, func: OpId, optimism: Optimism) -> Result<MachineCo
     let fsaved: Vec<(u32, i32)> = fhomes.saved.iter().enumerate().map(|(k, &r)| (r, -SAVED - words - 8 * (k as i32 + 1))).collect();
     let top = SAVED + words + 8 * fsaved.len() as i32;
     let frame = Frame::of(body, func, top, bottom, 0).map_err(at)?;
-    let variadic = matches!(body[func].get("function_type"), Some(mlirformat::Attribute::Type(t)) if matches!(mlirformat::llvm_types::LlvmType::try_from(t), Ok(mlirformat::llvm_types::LlvmType::Func { vararg: true, .. })));
+    let variadic = matches!(body[func].get("function_type"), Some(mlirformat::Attribute::Type(t)) if matches!(mlirformat::llvm_types::LlvmType::try_from(&t), Ok(mlirformat::llvm_types::LlvmType::Func { vararg: true, .. })));
     let pad = if variadic && isa::N64 { VA_PAD } else { 0 };
     let mut lower = Lower { body, asm: Asm::default(), frame, homes, fhomes, saved, fsaved, optimism, fused, blocks: BTreeMap::new(), next: None, fixups: Vec::new(), relocs: Vec::new(), variadic, pad, bottom: (bottom + 15) & !15 };
     lower.function().map_err(at)?;
@@ -249,7 +249,7 @@ pub fn code(body: &Body<'_>, func: OpId, optimism: Optimism) -> Result<MachineCo
 /// The integer constant `v` is, if `O2` puts it where it is read instead of anywhere.
 fn remat_of(body: &Body<'_>, optimism: Optimism, v: ValueId) -> Option<i64> {
     let def = body.def_op(v)?;
-    (optimism.o2() && body[def].name == "llvm.mlir.constant").then(|| Ops::constant(body, v)).flatten()
+    (optimism.o2() && body[def].name() == "llvm.mlir.constant").then(|| Ops::constant(body, v)).flatten()
 }
 
 impl<'b, 'a> Lower<'b, 'a> {
@@ -660,7 +660,7 @@ impl<'b, 'a> Lower<'b, 'a> {
 
     fn op(&mut self, op: OpId) -> Result<(), Error> {
         let body = self.body;
-        let name: &str = &body[op].name;
+        let name: &str = &body[op].name();
         // A constant put where it is read, a compare lowered with its branch.
         if self.fused.contains(&op) || name == "llvm.mlir.constant" && body[op].results.first().is_some_and(|&r| self.remat(r).is_some()) {
             return Ok(());
@@ -861,7 +861,7 @@ impl<'b, 'a> Lower<'b, 'a> {
             "llvm.mlir.addressof" => {
                 let r = Ops::result(body, op)?;
                 let sym = match body[op].get("global_name") {
-                    Some(a) => String::from(crate::Attrs::as_symbol(a)?),
+                    Some(a) => String::from(crate::Attrs::as_symbol(&a)?),
                     None => return Err(Error("llvm.mlir.addressof without a symbol".into())),
                 };
                 let at = self.asm.here();
@@ -906,7 +906,7 @@ impl<'b, 'a> Lower<'b, 'a> {
                 // local-exec: `rdhwr $29` is the thread pointer, the variable at its offset from it
                 let r = Ops::result(body, op)?;
                 let sym = match body[op].get("global_name") {
-                    Some(a) => String::from(crate::Attrs::as_symbol(a)?),
+                    Some(a) => String::from(crate::Attrs::as_symbol(&a)?),
                     None => return Err(Error("a thread-local address without a symbol".into())),
                 };
                 self.asm.word(0x7c00_e83b | T[1] << 16); // rdhwr $t1, $29
@@ -927,8 +927,8 @@ impl<'b, 'a> Lower<'b, 'a> {
             }
             "llvm.inline_asm" => self.inline_asm(op),
             "llvm.br" => {
-                let to = *body[op].successors.first().ok_or_else(|| Error("llvm.br without a successor".into()))?;
-                let values: Vec<ValueId> = body[op].operands.iter().copied().collect();
+                let to = *body[op].successors().first().ok_or_else(|| Error("llvm.br without a successor".into()))?;
+                let values: Vec<ValueId> = body[op].operands().iter().copied().collect();
                 self.jump(&values, to, true)
             }
             "llvm.cond_br" => {
@@ -957,7 +957,7 @@ impl<'b, 'a> Lower<'b, 'a> {
             "llvm.return" => {
                 // integers in `$v0`, `$v1`; floats in `$f0`, `$f2`
                 let (mut ints, mut floats) = (0u32, 0u32);
-                for v in body[op].operands.iter().copied().collect::<Vec<_>>() {
+                for v in body[op].operands().iter().copied().collect::<Vec<_>>() {
                     if self.mvt(v)?.is_float() {
                         self.fread(v, 2 * floats)?;
                         floats += 1;
@@ -994,7 +994,7 @@ impl<'b, 'a> Lower<'b, 'a> {
     /// computed in 32 bits (as LLVM promotes them): `false` if none does.
     fn fast(&mut self, op: OpId, node: Isd) -> Result<bool, Error> {
         let body = self.body;
-        let args: Vec<ValueId> = body[op].operands.iter().copied().collect();
+        let args: Vec<ValueId> = body[op].operands().iter().copied().collect();
         let (Some(&first), Some(&r)) = (args.first(), body[op].results.first()) else { return Ok(false) };
         if args.len() > 2 {
             return Ok(false);
@@ -1225,11 +1225,11 @@ impl<'b, 'a> Lower<'b, 'a> {
     fn call(&mut self, op: OpId) -> Result<(), Error> {
         let body = self.body;
         let callee = Template::callee(body, op).map(String::from);
-        let all: Vec<ValueId> = body[op].operands.iter().copied().collect();
+        let all: Vec<ValueId> = body[op].operands().iter().copied().collect();
         let (target, args) = if callee.is_some() { (None, all) } else { (Some(all[0]), all[1..].to_vec()) };
         let types = args.iter().map(|&v| self.mvt(v)).collect::<Result<Vec<_>, _>>()?;
         let fixed = match body[op].get("legal.fixed") {
-            Some(a) => usize::try_from(crate::Attrs::as_int(a)?).unwrap_or(0) - usize::from(target.is_some()),
+            Some(a) => usize::try_from(crate::Attrs::as_int(&a)?).unwrap_or(0) - usize::from(target.is_some()),
             None => args.len(),
         };
         // The stack arguments first: they go through `$t0`.., which on n64 are `$a4`..`$a6`.
@@ -1387,9 +1387,9 @@ impl<'b, 'a> Lower<'b, 'a> {
     /// (the rest of an assembler is M6's).
     fn inline_asm(&mut self, op: OpId) -> Result<(), Error> {
         let body = self.body;
-        let text = String::from(body[op].get_str("asm_string").unwrap_or(""));
-        let constraints = String::from(body[op].get_str("constraints").unwrap_or(""));
-        let ins: Vec<ValueId> = body[op].operands.iter().copied().collect();
+        let text = body[op].get_str("asm_string").unwrap_or_default();
+        let constraints = body[op].get_str("constraints").unwrap_or_default();
+        let ins: Vec<ValueId> = body[op].operands().iter().copied().collect();
         let outs: Vec<ValueId> = body[op].results.iter().copied().collect();
         let (mut n, mut nout) = (0usize, 0usize);
         for c in constraints.split(',').map(str::trim) {

@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 
 use crate::dialects::image::Layouts;
 use crate::dialects::isa::{OpRows, RegType, ShaderStage};
-use mlirformat::{Attribute, Error, Region, Type, mlir};
+use mlirformat::{Attribute, Error, RegionId, Type, mlir};
 
 /// The command-buffer structs' layouts
 pub const AGX: Layouts<'_> = Layouts(AGX_ITEMS);
@@ -76,7 +76,7 @@ pub struct AgxKernel<'a> {
     pub params: Option<u32>,
     pub gprs: Option<u32>,
     pub align: Option<u64>,
-    pub body: Region<'a>,
+    pub body: RegionId,
 }
 
 #[mlir::dialect("agx", ops = [UscInput, AgxKernel])]

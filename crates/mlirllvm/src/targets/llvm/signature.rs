@@ -132,7 +132,7 @@ impl<'a> LlvmSignatures<'a> for ConversionRewriter<'_, 'a, '_> {
     }
 
     fn llvm_return(&mut self, op: OpId, operands: &[Vec<ValueId>], opts: LlvmOptions, bare: bool) -> bool {
-        let originals = self.rw.body[op].operands.clone();
+        let originals = self.rw.body[op].operands().clone();
         let mut updated = Vec::new();
         for (o, adapted) in originals.iter().zip(operands) {
             let ty = self.rw.body[*o].ty.clone();

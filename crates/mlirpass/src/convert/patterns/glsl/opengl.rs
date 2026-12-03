@@ -7,6 +7,7 @@ use mlirformat::{ApFloat, Attribute, Const, FloatKind, Scalar, Type};
 use crate::{ArithToSpirv, ConversionRewriter, GlslToSpirv, OpData, ValueId};
 use mlirformat::glsl::Builtin;
 use crate::prelude::*;
+use mlirformat::spirv;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -152,7 +153,7 @@ impl<'a> Ops<'_, '_, 'a, '_> {
 
     fn extract(&mut self, m: ValueId, at: &[u32], ty: &Type<'a>) -> ValueId {
         let indices = Attribute::Array(at.iter().map(|&i| Attribute::of_int(i128::from(i), Type::int(Ops::WORD))).collect());
-        self.cr.build(OpData::build("spirv.CompositeExtract").operands(&[m]).with("indices", indices), ty.clone())
+        self.cr.emit(spirv::CompositeExtractOp::new(m, indices, self.cr.ty(m), ty.clone()))
     }
 
     fn elt(&mut self, m: ValueId, (c, r): Elt) -> ValueId {

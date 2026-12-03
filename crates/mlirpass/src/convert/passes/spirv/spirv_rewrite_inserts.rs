@@ -2,12 +2,13 @@ use crate::{insertion_chain};
 use alloc::vec::Vec;
 use mlirformat::Error;
 use crate::{Body, OpData, OpId, ValueId};
+use mlirformat::spirv;
 
 #[crate::pass("spirv-rewrite-inserts", on = "spirv.module")]
 pub fn spirv_rewrite_inserts<'a>(body: &mut Body<'a>, module: OpId) -> Result<(), Error> {
     let mut chains = Vec::new();
     body.walk_post(module, &mut |o| {
-        if body[o].name() == "spirv.CompositeInsert"
+        if body[o].is::<spirv::CompositeInsertOp>()
             && let Some(c) = insertion_chain(body, o)
         {
             chains.push(c);

@@ -1,5 +1,6 @@
 use alloc::string::String;
 use alloc::vec::Vec;
+use mlirformat::func;
 
 use crate::patterns;
 use mlirformat::emitc_types::EmitcType;
@@ -15,8 +16,8 @@ pub struct FuncToEmitc;
 
 #[patterns(converter, options = bool)]
 impl FuncToEmitc {
-    #[convert("func.call")]
-    fn call(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], cpp: bool) -> bool {
+    #[convert(func::Call)]
+    fn call<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], cpp: bool, _: func::Call<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let results = cr.rw.body[op].results.clone();
         if results.len() > 1 && cpp {
@@ -34,12 +35,12 @@ impl FuncToEmitc {
         let Some(st) = Self::multi_return_type(cr, op, &types) else { return false };
         cr.rw.set_before(op);
         let callee = cr.rw.body[op].get("callee").unwrap_or(Attribute::Unit);
-        let call = cr.rw.create(OpData::build("emitc.call").operands(&ops).with("callee", callee), &[st]);
+        let call = cr.rw.gen_attrs::<emitc::CallOp>(&ops, &[st], alloc::vec![mlirformat::NamedAttr::of("callee", callee)]);
         let packed = cr.rw.body[call].results[0];
         let mut values = Vec::new();
         for (i, (r, t)) in results.iter().zip(&types).enumerate() {
             if !cr.rw.body[*r].uses.is_empty() {
-                let m = cr.rw.create(OpData::build("emitc.member").operands(&[packed]).with("member", Attribute::str(&Self::field(i))), &[t.clone()]);
+                let m = cr.rw.emit(emitc::MemberOp::new(packed, Attribute::str(&Self::field(i)), cr.rw.body[packed].ty.clone(), t.clone()));
                 values.push(alloc::vec![cr.rw.body[m].results[0]]);
             } else {
                 values.push(Vec::new());
@@ -49,8 +50,8 @@ impl FuncToEmitc {
         true
     }
 
-    #[convert("func.func")]
-    fn func(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], cpp: bool) -> bool {
+    #[convert(func::FuncOp)]
+    fn func<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], cpp: bool, _: func::FuncOp<'a>) -> bool {
         let Some(Attribute::Type(Type::Function(fty))) = cr.rw.body[op].get("function_type") else { return false };
         if fty.results.len() > 1 && cpp {
             return false;
@@ -98,8 +99,8 @@ impl FuncToEmitc {
         true
     }
 
-    #[convert("func.return")]
-    fn ret(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], cpp: bool) -> bool {
+    #[convert(func::Return)]
+    fn ret<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], cpp: bool, _: func::Return<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         if ops.len() > 1 && cpp {
             return false;
@@ -114,16 +115,16 @@ impl FuncToEmitc {
         }
         let Some(st) = Self::multi_return_type(cr, op, &types) else { return false };
         cr.rw.set_before(op);
-        let var = cr.rw.create(OpData::build("emitc.variable").with("value", Attribute::dialect("emitc.opaque", "<\"\">")), &[EmitcType::lvalue(&st)]);
+        let var = cr.rw.emit(emitc::VariableOp::new(Attribute::dialect("emitc.opaque", "<\"\">"), EmitcType::lvalue(&st)));
         let lv = cr.rw.body[var].results[0];
         for (i, (v, t)) in ops.iter().zip(&types).enumerate() {
-            let m = cr.rw.create(OpData::build("emitc.member").operands(&[lv]).with("member", Attribute::str(&Self::field(i))), &[EmitcType::lvalue(t)]);
+            let m = cr.rw.emit(emitc::MemberOp::new(lv, Attribute::str(&Self::field(i)), cr.rw.body[lv].ty.clone(), EmitcType::lvalue(t)));
             let field = cr.rw.body[m].results[0];
-            cr.rw.gen_op::<emitc::AssignOp>(&[field, *v], &[]);
+            cr.rw.emit(emitc::AssignOp::new(field, *v, cr.rw.body[field].ty.clone(), cr.rw.body[*v].ty.clone()));
         }
-        let load = cr.rw.gen_op::<emitc::LoadOp>(&[lv], &[st]);
+        let load = cr.rw.emit(emitc::LoadOp::new(lv, cr.rw.body[lv].ty.clone(), st));
         let packed = cr.rw.body[load].results[0];
-        cr.replace_gen::<emitc::ReturnOp>(op, &[packed], &[]);
+        cr.replace_by(op, emitc::ReturnOp::new(alloc::vec![packed], alloc::vec![cr.ty(packed)]));
         true
     }
 }
@@ -159,14 +160,14 @@ impl FuncToEmitc {
         };
         match body.find_symbol(table, &name) {
             Some(class) => {
-                if body[class].name() != "emitc.class" || !matches!(body[class].get("class_type"), Some(Attribute::Int { lit, .. }) if lit == "1") {
+                if !body[class].is::<emitc::ClassOp>() || !matches!(body[class].get("class_type"), Some(Attribute::Int { lit, .. }) if lit == "1") {
                     return None;
                 }
                 let fields: Vec<OpId> = body.ops_in(class).into_iter().filter(|f| body.parent_op(*f) == Some(class)).collect();
-                if fields.iter().any(|f| body[*f].name() == "emitc.func") {
+                if fields.iter().any(|f| body[*f].is::<emitc::FuncOp>()) {
                     return None;
                 }
-                let fields: Vec<OpId> = fields.into_iter().filter(|f| body[*f].name() == "emitc.field").collect();
+                let fields: Vec<OpId> = fields.into_iter().filter(|f| body[*f].is::<emitc::FieldOp>()).collect();
                 let same = fields.len() == types.len()
                     && fields.iter().zip(types).enumerate().all(|(i, (f, t))| body[*f].get_str("sym_name") == Some(Self::field(i)) && body[*f].get("type") == Some(Attribute::Type(t.clone())));
                 if !same {
@@ -183,7 +184,7 @@ impl FuncToEmitc {
                 let block = cr.rw.body[cr.rw.body[class].regions()[0]].blocks[0];
                 cr.rw.set_start(block);
                 for (i, t) in types.iter().enumerate() {
-                    cr.rw.create(OpData::build("emitc.field").with("sym_name", Attribute::str(&Self::field(i))).with("type", Attribute::Type(t.clone())), &[]);
+                    cr.rw.emit_or_fold(emitc::FieldOp::new(Attribute::str(&Self::field(i)), Attribute::Type(t.clone()), None));
                 }
                 cr.rw.ip = saved;
             }

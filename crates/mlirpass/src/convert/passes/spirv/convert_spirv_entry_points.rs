@@ -10,6 +10,7 @@ use mlirformat::{Attribute, Error, Extended, FunctionType, NamedAttr, Type};
 
 use crate::{Attrs, Body, ConversionConfig, ConversionPatterns, ConversionTarget, Converter, Mapping, Mode, OpData, OpId, Quiet, Rewriter, SpirvToArith, ValueId, pass};
 use mlirformat::{func, spirv};
+use mlirformat::gpu;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Class {
@@ -71,7 +72,7 @@ impl<'a> Entry<'_, '_, 'a> {
         let mut used: Vec<(String, Var<'a>)> = Vec::new();
         let mut named: BTreeMap<ValueId, String> = BTreeMap::new();
         for &op in &all {
-            if self.rw.body[op].name() == "spirv.mlir.addressof" {
+            if self.rw.body[op].is::<spirv::AddressOfOp>() {
                 let a = self.rw.body[op].all_attrs();
                 let n = Attrs(&a).symbol("variable")?.to_owned();
                 let (n, v) = var(&n)?;
@@ -122,7 +123,7 @@ impl<'a> Entry<'_, '_, 'a> {
                 Some(at) => self.rw.set_before(at),
                 None => self.rw.set_end(block),
             }
-            let p = self.rw.create(OpData::build("spirv.Variable").with("storage_class", Attribute::dialect("spirv.storage_class", "<Function>")), &[SpirvType::ptr(v.ty.clone(), "Function")]);
+            let p = self.rw.emit(spirv::VariableOp::new(alloc::vec![], Attribute::dialect("spirv.storage_class", "<Function>"), alloc::vec![], SpirvType::ptr(v.ty.clone(), "Function")));
             locals.insert(n.clone(), self.rw.body[p].results[0]);
         }
         let mut ptrs: BTreeMap<ValueId, String> = BTreeMap::new();
@@ -161,7 +162,7 @@ impl<'a> Entry<'_, '_, 'a> {
                     for (n, v) in &outputs {
                         values.push(match (locals.get(n), stored.get(n)) {
                             (Some(&p), _) => {
-                                let l = self.rw.gen_op::<spirv::LoadOp>(&[p], &[v.ty.clone()]);
+                                let l = self.rw.emit(spirv::LoadOp::new(p, None, None, self.rw.body[p].ty.clone(), v.ty.clone()));
                                 self.rw.body[l].results[0]
                             }
                             (None, Some(&s)) => s,
@@ -214,7 +215,7 @@ impl Calls {
             _ => return Err(Error(format!("{} without a callee", Calls::CALL))),
         };
         let top = rw.body.top_block(module);
-        let callee = rw.body.ops(top).find(|f| rw.body[*f].name() == "spirv.func" && rw.body[*f].get_str("sym_name").as_ref() == Some(&name)).ok_or_else(|| Error(format!("no spirv.func @{name}")))?;
+        let callee = rw.body.ops(top).find(|f| rw.body[*f].is::<spirv::FuncOp>() && rw.body[*f].get_str("sym_name").as_ref() == Some(&name)).ok_or_else(|| Error(format!("no spirv.func @{name}")))?;
         let from = rw.body[callee].regions().first().copied().ok_or_else(|| Error(format!("@{name}: no body")))?;
         let entry = *rw.body[from].blocks.first().ok_or_else(|| Error(format!("@{name}: no block")))?;
         let block = rw.body[call].parent.ok_or_else(|| Error("a detached call".into()))?;
@@ -251,7 +252,7 @@ impl Calls {
 pub fn convert_spirv_entry_points<'a>(body: &mut Body<'a>, op: OpId, exec: &crate::Exec<'_>) -> Result<(), Error> {
     let mut modules = Vec::new();
     body.walk(op, &mut |m| {
-        if body[m].name() == "spirv.module" && body.parent_op(m).is_some_and(|p| body[p].name() == "gpu.module") {
+        if body[m].is::<spirv::ModuleOp>() && body.parent_op(m).is_some_and(|p| body[p].is::<gpu::GPUModuleOp>()) {
             modules.push(m);
         }
     });
@@ -263,14 +264,14 @@ pub fn convert_spirv_entry_points<'a>(body: &mut Body<'a>, op: OpId, exec: &crat
         Calls::inline(&mut rw, m)?;
         let inner = rw.body.top_block(m);
         let ops = rw.body.block_ops(inner);
-        let vars: BTreeMap<String, Var<'a>> = ops.iter().filter(|g| rw.body[**g].name() == "spirv.GlobalVariable").map(|g| Var::of(rw.body, *g)).collect::<Result<_, _>>()?;
-        let entries: Vec<OpId> = ops.iter().copied().filter(|e| rw.body[*e].name() == "spirv.EntryPoint").collect();
+        let vars: BTreeMap<String, Var<'a>> = ops.iter().filter(|g| rw.body[**g].is::<spirv::GlobalVariableOp>()).map(|g| Var::of(rw.body, *g)).collect::<Result<_, _>>()?;
+        let entries: Vec<OpId> = ops.iter().copied().filter(|e| rw.body[*e].is::<spirv::EntryPointOp>()).collect();
         for e in entries {
             let a = rw.body[e].all_attrs();
             let a = Attrs(&a);
             let model = a.get("execution_model").cloned().ok_or_else(|| Error("entry point without an execution model".into()))?;
             let name = a.symbol("fn")?;
-            let f = ops.iter().copied().find(|f| rw.body[*f].name() == "spirv.func" && rw.body[*f].get_str("sym_name").as_deref() == Some(name));
+            let f = ops.iter().copied().find(|f| rw.body[*f].is::<spirv::FuncOp>() && rw.body[*f].get_str("sym_name").as_deref() == Some(name));
             let f = f.ok_or_else(|| Error(format!("entry point: no spirv.func @{name}")))?;
             let interface: Vec<String> = a.array("interface")?.iter().map(|i| Attrs::as_symbol(i).map(str::to_owned)).collect::<Result<_, _>>()?;
             funcs.push(Entry { rw: &mut rw, vars: &vars }.func(f, model, &interface, m)?);

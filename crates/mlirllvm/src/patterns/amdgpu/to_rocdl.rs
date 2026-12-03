@@ -58,7 +58,7 @@ impl AmdgpuToRocdl {
 
     #[convert("amdgpu.sched_barrier")]
     fn sched_barrier(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], _: AmdgpuRocdlOptions) -> bool {
-        let Some(mask) = cr.rw.body[op].get("opts").cloned() else { return false };
+        let Some(mask) = cr.rw.body[op].get("opts") else { return false };
         cr.replace_new(op, OpData::build("rocdl.sched.barrier").with("mask", mask), &[]);
         true
     }
@@ -167,7 +167,7 @@ impl AmdgpuToRocdl {
     #[convert("amdgpu.dpp")]
     fn dpp(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: AmdgpuRocdlOptions) -> bool {
         let (old, src) = (operands[0][0], operands[1][0]);
-        let src_ty = cr.rw.body[cr.rw.body[op].operands[1]].ty.clone();
+        let src_ty = cr.rw.body[cr.rw.body[op].operands()[1]].ty.clone();
         let Some(w) = src_ty.bit_width() else { return false };
         let float = matches!(src_ty, Type::Float(_));
         let wide = match (w < 32, float) {

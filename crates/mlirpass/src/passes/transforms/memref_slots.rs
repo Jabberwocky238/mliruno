@@ -7,6 +7,7 @@ use super::memslot::{Destructurable, Promotable, Slots};
 use mlirformat::interfaces::types::{Deletion, DestructurableMemorySlot, MemorySlot};
 use crate::{Body, OpData, OpId, Rewriter, Use, ValueId};
 use mlirformat::Const;
+use mlirformat::memref;
 
 struct Access<'o> {
     memref: ValueId,
@@ -77,7 +78,7 @@ impl Promotable for MemrefSlots {
     }
 
     fn promotable_slots<'a>(&self, b: &Body<'a>, op: OpId) -> Option<Vec<MemorySlot<'a>>> {
-        (b[op].name() == "memref.alloca").then_some(())?;
+        (b[op].is::<memref::AllocaOp>()).then_some(())?;
         let ptr = b[op].results[0];
         let one = Self::static_memref(&b[ptr].ty).filter(|(dims, _)| dims.iter().product::<i64>() == 1);
         Some(one.map(|(_, elem)| MemorySlot { ptr, elem }).into_iter().collect())
@@ -119,7 +120,7 @@ impl Promotable for MemrefSlots {
     }
 
     fn remove_blocking_uses<'a>(&self, rw: &mut Rewriter<'_, 'a>, op: OpId, _: Option<&MemorySlot<'a>>, _: &[Use], reaching: Option<ValueId>) -> Deletion {
-        if rw.body[op].name() == "memref.load" {
+        if rw.body[op].is::<memref::LoadOp>() {
             let r = rw.body[op].results[0];
             rw.replace_all_uses(r, reaching.expect("a load has a reaching definition"));
         }
@@ -155,7 +156,7 @@ impl Destructurable for MemrefSlots {
     }
 
     fn destructurable_slots<'a>(&self, cx: Slots<'_>, b: &Body<'a>, op: OpId) -> Option<Vec<DestructurableMemorySlot<'a>>> {
-        (b[op].name() == "memref.alloca").then_some(())?;
+        (b[op].is::<memref::AllocaOp>()).then_some(())?;
         let ptr = b[op].results[0];
         let ty = &b[ptr].ty;
         Some(cx.subelements(ty).map(|subelements| DestructurableMemorySlot { slot: MemorySlot { ptr, elem: ty.clone() }, subelements }).into_iter().collect())
@@ -186,7 +187,7 @@ impl Destructurable for MemrefSlots {
     fn rewire<'a>(&self, _: Slots<'_>, rw: &mut Rewriter<'_, 'a>, op: OpId, _: &DestructurableMemorySlot<'a>, subslots: &[(Attribute<'a>, MemorySlot<'a>)]) -> Deletion {
         let index = rw.body.memref_index(op).expect("canRewire checked the index");
         let ptr = subslots.iter().find(|(i, _)| *i == index).expect("a used index").1.ptr;
-        let keep = usize::from(rw.body[op].name() == "memref.store");
+        let keep = usize::from(rw.body[op].is::<memref::StoreOp>());
         let operands: crate::Ids<_> = rw.body[op].operands()[..keep].iter().copied().chain([ptr]).collect();
         rw.modify(op, |b| b.set_operands(op, operands));
         Deletion::Keep

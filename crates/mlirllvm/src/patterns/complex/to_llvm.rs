@@ -53,7 +53,7 @@ impl ComplexToLlvm {
     #[convert("complex.abs")]
     fn abs(cr: &mut Cr<'_, '_, '_>, op: OpId, o: &[Vec<ValueId>]) -> bool {
         let fmf = Fmf::of(cr, op);
-        let ct = cr.rw.body[cr.rw.body[op].operands[0]].ty.clone();
+        let ct = cr.rw.body[cr.rw.body[op].operands()[0]].ty.clone();
         let mut b = Cx::new(cr, ct);
         b.flavor = Some(LLVM);
         let re = b.field(o[0][0], 0);
@@ -71,7 +71,7 @@ impl ComplexToLlvm {
         let ct = cr.rw.body[cr.rw.body[op].results[0]].ty.clone();
         let Some(st) = cr.type_converter().and_then(|tc| tc.convert(&ct)) else { return false };
         let mut data = OpData::build("llvm.mlir.constant");
-        if let Some(v) = cr.rw.body[op].get("value").cloned() {
+        if let Some(v) = cr.rw.body[op].get("value") {
             data.set("value", v);
         }
         cr.replace_new(op, data, &[st]);
@@ -88,8 +88,8 @@ impl ComplexToLlvm {
 
     #[convert("complex.im", "complex.re")]
     fn part(cr: &mut Cr<'_, '_, '_>, op: OpId, o: &[Vec<ValueId>]) -> bool {
-        let ct = cr.rw.body[cr.rw.body[op].operands[0]].ty.clone();
-        let i = i64::from(cr.rw.body[op].name == "complex.im");
+        let ct = cr.rw.body[cr.rw.body[op].operands()[0]].ty.clone();
+        let i = i64::from(cr.rw.body[op].name() == "complex.im");
         let mut b = Cx::new(cr, ct);
         let v = b.field(o[0][0], i);
         cr.replace_values(op, &[v]);
@@ -99,7 +99,7 @@ impl ComplexToLlvm {
     #[convert("complex.add", "complex.mul", "complex.sub")]
     fn arith(cr: &mut Cr<'_, '_, '_>, op: OpId, o: &[Vec<ValueId>]) -> bool {
         let fmf = Fmf::of(cr, op);
-        let name = cr.rw.body[op].name.clone();
+        let name = alloc::string::String::from(cr.rw.body[op].name());
         let Some((mut b, st)) = Self::begin(cr, op) else { return false };
         let (lr, li, rr, ri) = Self::unpack(&mut b, o);
         let poison = b.mk(OpData::build("llvm.mlir.poison"), st.clone());

@@ -107,7 +107,7 @@ pub trait SpirvBuild<'a> {
 
 impl<'a> SpirvBuild<'a> for ConversionRewriter<'_, 'a, '_> {
     fn spirv_const(&mut self, ty: Type<'a>, value: Attribute<'a>) -> ValueId {
-        self.build(OpData::build("spirv.Constant").with("value", value), ty)
+        self.emit(spirv::ConstantOp::new(value, ty))
     }
 
     fn symbol_table_block(&self, op: OpId) -> Option<crate::BlockId> {
@@ -140,19 +140,19 @@ impl<'a> SpirvBuild<'a> for ConversionRewriter<'_, 'a, '_> {
                 let saved = self.rw.ip;
                 self.rw.set_start(block);
                 let name = format!("__builtin__{builtin}__");
-                let v = self.rw.create(OpData::build("spirv.GlobalVariable").with("built_in", Attribute::str(builtin)).with("sym_name", Attribute::str(&name)).with("type", Attribute::Type(ptr)), &[]);
+                let v = self.rw.emit(spirv::GlobalVariableOp::new(Attribute::Type(ptr), Attribute::str(&name), None, None, None, None, Some(Attribute::str(builtin)), None));
                 self.rw.ip = saved;
                 v
             }
         };
         let Some(Attribute::Type(ptr)) = self.rw.body[var].get("type") else { return None };
         let Some(Attribute::Str { lit, .. }) = self.rw.body[var].get("sym_name") else { return None };
-        let addr = self.build(OpData::build("spirv.mlir.addressof").with("variable", Attribute::SymbolRef(alloc::vec![lit])), ptr.clone());
+        let addr = self.emit(spirv::AddressOfOp::new(Attribute::SymbolRef(alloc::vec![lit]), ptr.clone()));
         let loaded = match SpirvType::try_from(&ptr) {
             Ok(SpirvType::Ptr { pointee, .. }) => (*pointee).clone(),
             _ => return None,
         };
-        Some(self.gen1::<spirv::LoadOp>(&[addr], loaded))
+        Some(self.emit(spirv::LoadOp::new(addr, None, None, self.ty(addr), loaded)))
     }
 
     fn spirv_enum(mnemonic: &str, case: &str) -> Attribute<'a> {

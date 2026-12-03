@@ -42,11 +42,11 @@ fn smax(w: u32) -> i128 {
 }
 
 fn cmpf(cr: &mut Cr<'_, '_, '_>, pred: i64, a: ValueId, b: ValueId) -> ValueId {
-    cr.build(OpData::build("arith.cmpf").operands(&[a, b]).with("predicate", Attribute::i64(pred)), Type::int(1))
+    cr.emit(arith::CmpF::new(arith::CmpFPredicate::try_from((pred) as i64).expect("case"), a, b, None, cr.ty(a), Type::int(1)))
 }
 
 fn cmpi(cr: &mut Cr<'_, '_, '_>, pred: i64, a: ValueId, b: ValueId) -> ValueId {
-    cr.build(OpData::build("arith.cmpi").operands(&[a, b]).with("predicate", Attribute::i64(pred)), Type::int(1))
+    cr.emit(arith::CmpI::new(arith::CmpIPredicate::try_from((pred) as i64).expect("case"), a, b, cr.ty(a), Type::int(1)))
 }
 
 const UNO: i64 = 14;
@@ -177,7 +177,7 @@ impl TosaToLinalg {
                     }
                     let s = sconst.unwrap_or(args[2]);
                     let r = Attribute::dialect("tosa.rounding_mode", "<SINGLE_ROUND>");
-                    return Some(cr.build(OpData::build("tosa.apply_scale").operands(&[a, bb, s]).with("rounding_mode", r), i32t));
+                    return Some(cr.gen1_attrs::<tosa::ApplyScaleOp>(&[a, bb, s], i32t, alloc::vec![mlirformat::NamedAttr::of("rounding_mode", r)]));
                 }
                 let cw = width(&rt);
                 if width(&Self::ty(cr, a)) < cw {
@@ -489,10 +489,10 @@ impl TosaToLinalg {
         let out_ty = Self::ty(cr, out);
         let g = cr.generic(core::slice::from_ref(&out_ty), &[operand], &[out], &maps, &vec![true; rank], &mut |_, a| vec![a[0]]);
         let gr = cr.rw.body[g].results[0];
-        let cast = cr.rw.gen_or_fold::<tensor::CastOp>(&[gr], core::slice::from_ref(&ot))[0];
-        cr.rw.gen_op::<scf::YieldOp>(&[cast], &[]);
+        let cast = cr.rw.emit_or_fold(tensor::CastOp::new(gr, cr.rw.body[gr].ty.clone(), ot.clone()))[0];
+        cr.rw.emit(scf::YieldOp::new(alloc::vec![cast], alloc::vec![cr.rw.body[cast].ty.clone()]));
         cr.rw.set_end(other);
-        cr.rw.gen_op::<scf::YieldOp>(&[operand], &[]);
+        cr.rw.emit(scf::YieldOp::new(alloc::vec![operand], alloc::vec![cr.rw.body[operand].ty.clone()]));
         cr.rw.ip = saved;
         cr.rw.body[op].results[0]
     }
@@ -561,7 +561,7 @@ impl TosaToLinalg {
             return false;
         }
         let gr = cr.rw.body[g].results[0];
-        let cast = cr.rw.gen_or_fold::<tensor::CastOp>(&[gr], core::slice::from_ref(&rt))[0];
+        let cast = cr.rw.emit_or_fold(tensor::CastOp::new(gr, cr.rw.body[gr].ty.clone(), rt.clone()))[0];
         cr.replace_values(op, &[cast]);
         true
     }
@@ -775,8 +775,8 @@ impl TosaToLinalg {
         let rdims: Vec<i64> = rt.dims().unwrap_or_default().iter().map(|d| if *d == Dim::DYNAMIC { -1 } else { *d }).collect();
         let values = rdims.iter().map(|x| Scalar::Int(mlirformat::ApInt::new(64, i128::from(*x)))).collect();
         let attr = Const { ty: Type::tensor(&[rdims.len() as i64], Type::Index), values, elements: true };
-        let sv = cr.build(OpData::build("tosa.const_shape").with("values", attr.into()), Self::shape_type(rdims.len()));
-        cr.replace_gen::<tosa::ReshapeOp>(op, &[gr, sv], &[rt]);
+        let sv = cr.emit(tosa::ConstShapeOp::new(attr.into(), Self::shape_type(rdims.len())));
+        cr.replace_by(op, tosa::ReshapeOp::new(gr, sv, cr.ty(gr), cr.ty(sv), rt));
         true
     }
 
@@ -831,8 +831,8 @@ impl TosaToLinalg {
         true
     }
 
-    #[convert("tosa.gather")]
-    fn gather(cr: &mut Cr<'_, '_, '_>, op: OpId, o: &[Vec<ValueId>]) -> bool {
+    #[convert(tosa::GatherOp)]
+    fn gather<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: tosa::GatherOp<'a>) -> bool {
         let (values, indices) = (o[0][0], o[1][0]);
         let rt = Self::ty(cr, cr.rw.body[op].results[0]);
         if Self::ty(cr, cr.rw.body[op].operands()[0]).shape().is_none() || rt.shape().is_none() {
@@ -1046,7 +1046,7 @@ impl TosaToLinalg {
                 v = cr.op1(if in_unsigned { "arith.extui" } else { "arith.extsi" }, &[v], i32t.clone());
             }
             v = cr.bin("arith.subi", v, izv);
-            v = cr.build(OpData::build("tosa.apply_scale").operands(&[v, m, s]).with("rounding_mode", rmode.clone()), i32t.clone());
+            v = cr.gen1_attrs::<tosa::ApplyScaleOp>(&[v, m, s], i32t.clone(), alloc::vec![mlirformat::NamedAttr::of("rounding_mode", rmode.clone())]);
             v = cr.bin("arith.addi", v, ozv);
             let (lo, hi) = if out_unsigned { (0, (1i128 << ow) - 1) } else { (smin(ow), smax(ow)) };
             let (lo, hi) = (i128::from(lo as i32), i128::from(hi as i32));
@@ -1087,7 +1087,7 @@ impl TosaToLinalg {
         if !b[op].operands().iter().all(ranked) || !b[op].results.iter().all(ranked) {
             return false;
         }
-        let real = b[op].name() == "tosa.rfft2d";
+        let real = b[op].is::<tosa::RFFT2dOp>();
         let inverse = b[op].has_flag("inverse");
         let inputs = b[op].operands();
         let results: Vec<Type> = b[op].results.iter().map(|r| b[*r].ty.clone()).collect();
@@ -1104,8 +1104,8 @@ impl TosaToLinalg {
                 Ofr::V(v) => v,
                 Ofr::C(c) => cr.cidx(c),
             };
-            let d = cr.rw.gen_or_fold::<arith::DivUI>(&[v, two], &[Type::Index])[0];
-            let p = cr.rw.create_or_fold(OpData::build("arith.addi").operands(&[d, one]).with("overflowFlags", Attribute::dialect("arith.overflow", "<none>")), &[Type::Index])[0];
+            let d = cr.rw.emit_or_fold(arith::DivUI::new(v, two, false, Type::Index))[0];
+            let p = cr.rw.gen_or_fold_attrs::<arith::AddI>(&[d, one], &[Type::Index], alloc::vec![mlirformat::NamedAttr::of("overflowFlags", Attribute::dialect("arith.overflow", "<none>"))])[0];
             dims[2] = cr.rw.body.ofr_int(Ofr::V(p)).map_or(Ofr::V(p), Ofr::C);
         }
         let shape: Vec<i64> = dims.iter().map(|s| if let Ofr::C(c) = s { *c } else { Dim::DYNAMIC }).collect();
@@ -1117,7 +1117,7 @@ impl TosaToLinalg {
         maps.extend([outm.clone(), outm]);
         let fold_dim = |cr: &mut Cr<'_, '_, '_>, i: i64| {
             let k = cr.cidx(i);
-            cr.rw.gen_or_fold::<tensor::DimOp>(&[input, k], &[Type::Index])[0]
+            cr.rw.emit_or_fold(tensor::DimOp::new(input, k, cr.rw.body[input].ty.clone(), Type::Index, Type::Index))[0]
         };
         let dim_h = fold_dim(cr, 1);
         let dim_w = fold_dim(cr, 2);
@@ -1174,8 +1174,8 @@ impl TosaToLinalg {
         }
     }
 
-    #[convert("tosa.resize", benefit = 200, untyped)]
-    fn resize_unary(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(tosa::ResizeOp, benefit = 200, untyped)]
+    fn resize_unary<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: tosa::ResizeOp<'a>) -> bool {
         let input = cr.rw.body[op].operands()[0];
         let (it, rt) = (Self::ty(cr, input), Self::ty(cr, cr.rw.body[op].results[0]));
         let (id, rd) = (it.dims().unwrap_or_default(), rt.dims().unwrap_or_default());
@@ -1215,8 +1215,8 @@ impl TosaToLinalg {
         true
     }
 
-    #[convert("tosa.resize", benefit = 300, untyped)]
-    fn resize_broadcast(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(tosa::ResizeOp, benefit = 300, untyped)]
+    fn resize_broadcast<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: tosa::ResizeOp<'a>) -> bool {
         let input = cr.rw.body[op].operands()[0];
         let (it, rt) = (Self::ty(cr, input), Self::ty(cr, cr.rw.body[op].results[0]));
         if it.shape().is_none() || rt.shape().is_none() {
@@ -1263,8 +1263,8 @@ impl TosaToLinalg {
         true
     }
 
-    #[convert("tosa.resize", benefit = 100, untyped)]
-    fn resize<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(tosa::ResizeOp, benefit = 100, untyped)]
+    fn resize<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: tosa::ResizeOp<'a>) -> bool {
         let ops = cr.rw.body[op].operands();
         let input = ops[0];
         let (it, rt) = (Self::ty(cr, input), Self::ty(cr, cr.rw.body[op].results[0]));

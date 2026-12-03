@@ -1,6 +1,7 @@
 use alloc::format;
 use alloc::vec::Vec;
 
+use crate::{map_to_llvm, MapFlags};
 use crate::{ops, patterns};
 use mlirformat::{Attribute, Type};
 
@@ -61,27 +62,27 @@ impl Ll<'_, '_, '_, '_> {
 pub struct IndexToLlvm;
 
 #[patterns(converter, builder = Self::ll)]
-#[map("index.add" => "llvm.add", scalar)]
-#[map("index.sub" => "llvm.sub", scalar)]
-#[map("index.mul" => "llvm.mul", scalar)]
-#[map("index.divs" => "llvm.sdiv", scalar)]
-#[map("index.divu" => "llvm.udiv", scalar)]
-#[map("index.rems" => "llvm.srem", scalar)]
-#[map("index.remu" => "llvm.urem", scalar)]
-#[map("index.maxs" => "llvm.intr.smax", scalar)]
-#[map("index.maxu" => "llvm.intr.umax", scalar)]
-#[map("index.mins" => "llvm.intr.smin", scalar)]
-#[map("index.minu" => "llvm.intr.umin", scalar)]
-#[map("index.shl" => "llvm.shl", scalar)]
-#[map("index.shrs" => "llvm.ashr", scalar)]
-#[map("index.shru" => "llvm.lshr", scalar)]
-#[map("index.and" => "llvm.and", scalar)]
-#[map("index.or" => "llvm.or", scalar)]
-#[map("index.xor" => "llvm.xor", scalar)]
-#[map("index.bool.constant" => "llvm.mlir.constant", scalar)]
+#[map(mlirformat::index::AddOp => "llvm.add", via = map_to_llvm(MapFlags::SCALAR))]
+#[map(mlirformat::index::SubOp => "llvm.sub", via = map_to_llvm(MapFlags::SCALAR))]
+#[map(mlirformat::index::MulOp => "llvm.mul", via = map_to_llvm(MapFlags::SCALAR))]
+#[map(mlirformat::index::DivSOp => "llvm.sdiv", via = map_to_llvm(MapFlags::SCALAR))]
+#[map(mlirformat::index::DivUOp => "llvm.udiv", via = map_to_llvm(MapFlags::SCALAR))]
+#[map(mlirformat::index::RemSOp => "llvm.srem", via = map_to_llvm(MapFlags::SCALAR))]
+#[map(mlirformat::index::RemUOp => "llvm.urem", via = map_to_llvm(MapFlags::SCALAR))]
+#[map(mlirformat::index::MaxSOp => "llvm.intr.smax", via = map_to_llvm(MapFlags::SCALAR))]
+#[map(mlirformat::index::MaxUOp => "llvm.intr.umax", via = map_to_llvm(MapFlags::SCALAR))]
+#[map(mlirformat::index::MinSOp => "llvm.intr.smin", via = map_to_llvm(MapFlags::SCALAR))]
+#[map(mlirformat::index::MinUOp => "llvm.intr.umin", via = map_to_llvm(MapFlags::SCALAR))]
+#[map(mlirformat::index::ShlOp => "llvm.shl", via = map_to_llvm(MapFlags::SCALAR))]
+#[map(mlirformat::index::ShrSOp => "llvm.ashr", via = map_to_llvm(MapFlags::SCALAR))]
+#[map(mlirformat::index::ShrUOp => "llvm.lshr", via = map_to_llvm(MapFlags::SCALAR))]
+#[map(mlirformat::index::AndOp => "llvm.and", via = map_to_llvm(MapFlags::SCALAR))]
+#[map(mlirformat::index::OrOp => "llvm.or", via = map_to_llvm(MapFlags::SCALAR))]
+#[map(mlirformat::index::XOrOp => "llvm.xor", via = map_to_llvm(MapFlags::SCALAR))]
+#[map(mlirformat::index::BoolConstantOp => "llvm.mlir.constant", via = map_to_llvm(MapFlags::SCALAR))]
 impl IndexToLlvm {
     fn ll<'c, 'r, 'a, 'p>(cr: &'c mut ConversionRewriter<'r, 'a, 'p>, op: OpId) -> Ll<'c, 'r, 'a, 'p> {
-        let t = cr.rw.body[op].operands.first().map_or(Type::Index, |v| cr.rw.body[*v].ty.clone());
+        let t = cr.rw.body[op].operands().first().map_or(Type::Index, |v| cr.rw.body[*v].ty.clone());
         let ty = cr.type_converter().and_then(|tc| tc.convert(&t)).unwrap_or(t);
         Ll { cr, ty }
     }
@@ -175,7 +176,7 @@ impl IndexToLlvm {
         let Some(tc) = cr.type_converter() else { return false };
         let Some(ty) = tc.convert(&Type::Index) else { return false };
         let w = ty.bit_width().unwrap_or(64);
-        let Some(v) = cr.rw.body[op].get("value").and_then(|a| mlirformat::Const::try_from(a).ok()).and_then(|c| c.as_int()) else { return false };
+        let Some(v) = cr.rw.body[op].get("value").and_then(|a| mlirformat::Const::try_from(&a).ok()).and_then(|c| c.as_int()) else { return false };
         let value: Attribute = mlirformat::Const::int(v.trunc(w), ty.clone()).into();
         cr.replace_new(op, OpData::build("llvm.mlir.constant").with("value", value), &[ty]);
         true

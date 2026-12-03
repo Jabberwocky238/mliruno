@@ -35,10 +35,12 @@ impl<'a> Tree<'a> {
     pub fn of(op: &Operation<'a>, ir: &Ir<'a>) -> Self {
         let names = &ir.names;
         let regions = op.regions.iter().map(|r| {
-            ir.blocks(*r).iter().map(|b| {
+            ir.blocks(*r).iter().enumerate().map(|(i, b)| {
                 let node = ir.node(*b);
                 Block {
-                    label: names.is_labeled(*b).then(|| names.label_of(*b).to_string()),
+                    // an entry block's label is a name nothing can branch to, as MLIR's printer
+                    // leaves out where it leaves out the block's arguments
+                    label: (i > 0 && names.is_labeled(*b)).then(|| names.label_of(*b).to_string()),
                     args: node.args.iter().map(|a| (names.print(a.value), a.ty.clone(), a.loc.clone())).collect(),
                     ops: node.ops.iter().map(|o| Tree::of(o, ir)).collect(),
                 }
@@ -304,6 +306,8 @@ pub struct Elided;
 
 impl Elided {
     pub fn normalize(op: &mut Tree<'_>, aliases: &[(String, String)]) {
+        // discardable segment sizes, which printers leave out
+        op.attributes.retain(|a| !matches!(&*a.name, "operandSegmentSizes" | "resultSegmentSizes"));
         if let Some(Attribute::Dict(props)) = &mut op.properties {
             props.retain(|a| !(matches!(&*a.name, "arg_attrs" | "res_attrs") && matches!(&a.value, Some(Attribute::Array(xs)) if xs.is_empty())));
         }

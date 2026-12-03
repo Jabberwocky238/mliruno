@@ -43,7 +43,7 @@ impl ConvertAffineForToGpu {
                 return Err(Error(String::from("'affine.for' op expected perfectly nested loops in the body")));
             }
             let nested = body.first_op(blk).expect("an op in the block");
-            if body[nested].name() != "affine.for" {
+            if !body[nested].is::<affine_ops::For>() {
                 return Err(Error(format!("'{}' op expected a nested loop", body[nested].name())));
             }
             f = nested;
@@ -132,7 +132,7 @@ impl ConvertAffineForToGpu {
 impl crate::Run for ConvertAffineForToGpu {
     fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
         let Some(&region) = body[op].regions().first() else { return Ok(()) };
-        let loops: Vec<OpId> = body[region].blocks.iter().flat_map(|b| body.block_ops(*b)).filter(|o| body[*o].name() == "affine.for").collect();
+        let loops: Vec<OpId> = body[region].blocks.iter().flat_map(|b| body.block_ops(*b)).filter(|o| body[*o].is::<affine_ops::For>()).collect();
         for f in loops {
             self.mappable(body, f)?;
             let mut quiet = crate::Quiet;

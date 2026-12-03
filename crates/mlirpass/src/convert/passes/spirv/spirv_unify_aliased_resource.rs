@@ -29,7 +29,7 @@ impl AliasAnalysis {
     fn collect(body: &Body<'_>, module: OpId) -> BTreeMap<Descriptor, Vec<OpId>> {
         let mut out: BTreeMap<Descriptor, Vec<OpId>> = BTreeMap::new();
         body.walk(module, &mut |o| {
-            if body[o].name() == "spirv.GlobalVariable"
+            if body[o].is::<spirv::GlobalVariableOp>()
                 && body[o].get("aliased").is_some()
                 && let (Some(set), Some(binding)) = (Self::int(body, o, "descriptor_set"), Self::int(body, o, "binding"))
             {
@@ -157,20 +157,20 @@ impl Unify<'_> {
         let Some(dst) = self.an.canonical_of(&var) else { return false };
         let b = &cr.rw.body;
         let mut module = b.parent_op(op);
-        while let Some(o) = module.filter(|o| b[*o].name() != "spirv.module") {
+        while let Some(o) = module.filter(|o| !b[*o].is::<spirv::ModuleOp>()) {
             module = b.parent_op(o);
         }
         let Some(m) = module else { return false };
         let global = b.ops(b.top_block(m)).find(|g| b[*g].get("sym_name").as_ref().and_then(symbol_text).as_deref() == Some(dst));
         let Some(Attribute::Type(ty)) = global.and_then(|g| b[g].get("type")) else { return false };
-        cr.replace_new(op, OpData::build("spirv.mlir.addressof").with("variable", Attribute::SymbolRef(alloc::vec![String::from(dst).into()])), &[ty]);
+        cr.replace_by(op, spirv::AddressOfOp::new(Attribute::SymbolRef(alloc::vec![String::from(dst).into()]), ty));
         true
     }
 
     fn access_chain(&self, cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let b = &cr.rw.body;
-        let Some(addr) = b.def_op(b[op].operands()[0]).filter(|d| b[*d].name() == "spirv.mlir.addressof") else { return false };
+        let Some(addr) = b.def_op(b[op].operands()[0]).filter(|d| b[*d].is::<spirv::AddressOfOp>()) else { return false };
         let Some(src) = AliasAnalysis::var_of(b, addr) else { return false };
         let Some(dst) = self.an.canonical_of(&src) else { return false };
         let (Some(st), Some(dt)) = (self.an.elem.get(&src).cloned(), self.an.elem.get(dst).cloned()) else { return false };
@@ -183,13 +183,13 @@ impl Unify<'_> {
             let ity = cr.rw.body[old].ty.clone();
             if AliasAnalysis::is_scalar(&st) && AliasAnalysis::is_vector(&dt) {
                 let ratio = cr.spirv_const(ity.clone(), Attribute::integer(i128::from(db / sb), ity.clone()));
-                let div = cr.gen1::<spirv::SDivOp>(&[old, ratio], ity.clone());
-                let rem = cr.gen1::<spirv::SModOp>(&[old, ratio], ity);
+                let div = cr.emit(spirv::SDivOp::new(old, ratio, ity.clone()));
+                let rem = cr.emit(spirv::SModOp::new(old, ratio, ity));
                 *indices.last_mut().expect("an index") = div;
                 indices.push(rem);
             } else if AliasAnalysis::is_vector(&st) == AliasAnalysis::is_vector(&dt) {
                 let ratio = cr.spirv_const(ity.clone(), Attribute::integer(i128::from(sb / db), ity.clone()));
-                let mul = cr.gen1::<spirv::IMulOp>(&[old, ratio], ity);
+                let mul = cr.emit(spirv::IMulOp::new(old, ratio, ity));
                 *indices.last_mut().expect("an index") = mul;
             } else {
                 return false;
@@ -210,14 +210,14 @@ impl Unify<'_> {
             _ => None,
         };
         let (Some(st), Some(dt)) = (pointee(&cr.rw.body[cr.rw.body[op].operands()[0]].ty), pointee(&cr.rw.body[ops[0]].ty)) else { return false };
-        let first = cr.gen1::<spirv::LoadOp>(&[ops[0]], dt.clone());
+        let first = cr.emit(spirv::LoadOp::new(ops[0], None, None, cr.ty(ops[0]), dt.clone()));
         if st == dt {
             cr.replace_values(op, &[first]);
             return true;
         }
         let (ss, ds) = (AliasAnalysis::is_scalar(&st), AliasAnalysis::is_scalar(&dt));
         if ss && ds && st.bit_width() == dt.bit_width() {
-            let v = cr.gen1::<spirv::BitcastOp>(&[first], st);
+            let v = cr.emit(spirv::BitcastOp::new(first, cr.ty(first), st));
             cr.replace_values(op, &[v]);
             return true;
         }
@@ -230,20 +230,20 @@ impl Unify<'_> {
         if ratio > 4 {
             return false;
         }
-        let Some(ac) = cr.rw.body.def_op(ops[0]).filter(|d| cr.rw.body[*d].name() == "spirv.AccessChain") else { return false };
+        let Some(ac) = cr.rw.body.def_op(ops[0]).filter(|d| cr.rw.body[*d].is::<spirv::AccessChainOp>()) else { return false };
         let one = cr.spirv_const(Type::int(32), Attribute::i32(1));
         let base = cr.rw.body[ac].operands()[0];
         let mut indices = cr.rw.body[ac].operands()[1..].to_vec();
         let mut parts = alloc::vec![first];
         for _ in 1..ratio {
             let last = *indices.last().expect("an index");
-            *indices.last_mut().expect("an index") = cr.gen1::<spirv::IAddOp>(&[last, one], Type::int(32));
+            *indices.last_mut().expect("an index") = cr.emit(spirv::IAddOp::new(last, one, Type::int(32)));
             let base_ty = cr.rw.body[base].ty.clone();
             let Some(pt) = chain_type(&cr.rw.body, &base_ty, &indices) else { return false };
             let mut all = alloc::vec![base];
             all.extend(indices.iter().copied());
             let chain = cr.gen1::<spirv::AccessChainOp>(&all, pt);
-            parts.push(cr.gen1::<spirv::LoadOp>(&[chain], dt.clone()));
+            parts.push(cr.emit(spirv::LoadOp::new(chain, None, None, cr.ty(chain), dt.clone())));
         }
         let vector_ty = if sv { st.clone() } else { Type::vector(&[ratio], &[], dt.clone()) };
         if sv && dv && st.element_type() != dt.element_type() {
@@ -251,12 +251,12 @@ impl Unify<'_> {
             let count = db / i64::from(se.bit_width().unwrap_or(8) / 8);
             let cast = if count > 1 { Type::vector(&[count], &[], se) } else { se };
             for p in &mut parts {
-                *p = cr.gen1::<spirv::BitcastOp>(&[*p], cast.clone());
+                *p = cr.emit(spirv::BitcastOp::new(*p, cr.ty(*p), cast.clone()));
             }
         }
         let mut v = cr.gen1::<spirv::CompositeConstructOp>(&parts, vector_ty);
         if !sv {
-            v = cr.gen1::<spirv::BitcastOp>(&[v], st);
+            v = cr.emit(spirv::BitcastOp::new(v, cr.ty(v), st));
         }
         cr.replace_values(op, &[v]);
         true
@@ -274,7 +274,7 @@ impl Unify<'_> {
         }
         let mut value = ops[1];
         if st != dt {
-            value = cr.gen1::<spirv::BitcastOp>(&[value], dt);
+            value = cr.emit(spirv::BitcastOp::new(value, cr.ty(value), dt));
         }
         let attrs = cr.rw.body[op].all_attrs();
         let mut data = OpData::build("spirv.Store").operands(&[ops[0], value]);

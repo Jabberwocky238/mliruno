@@ -6,7 +6,8 @@ use alloc::vec::Vec;
 use crate::patterns;
 use mlirformat::{Attribute, NamedAttr, Shaped, ShapedKind, Type};
 
-use crate::{ConversionRewriter, LlvmConverter, LlvmOptions, OpData, OpId, ValueId, Visibility};
+use crate::{ConversionRewriter, LlvmConverter, LlvmOptions, OpData, OpId, ValueId};
+use mlirformat::interfaces::types::Visibility;
 use mlirformat::llvm_types::LlvmType;
 use crate::prelude::*;
 
@@ -59,7 +60,7 @@ impl FuncToLlvm {
             None => String::from("external"),
         };
         let readnone = b[op].get("llvm.readnone").is_some();
-        let name = String::from(b.sym_name(op).unwrap_or(""));
+        let name = b.sym_name(op).unwrap_or_default();
         let visibility = b.visibility(op);
         let llvm_func = b.ctx.opt.op_info("llvm.func").map_or(&[][..], |i| i.inherent);
         let attrs: Vec<NamedAttr<'_>> = b
@@ -71,9 +72,9 @@ impl FuncToLlvm {
                 None => a,
             })
             .collect();
-        let loc = cr.rw.body[op].loc.clone();
-        let arg_attrs = cr.rw.body[op].get("arg_attrs").cloned();
-        let res_attrs = cr.rw.body[op].get("res_attrs").cloned();
+        let loc = cr.rw.body[op].loc().clone();
+        let arg_attrs = cr.rw.body[op].get("arg_attrs");
+        let res_attrs = cr.rw.body[op].get("res_attrs");
         let mut data = Self::llvm_func_data(&name, sig.llvm.clone(), &linkage, attrs, loc.clone());
         if visibility != Visibility::Public {
             data.set("sym_visibility", Attribute::str(if visibility == Visibility::Private { "private" } else { "nested" }));
@@ -101,7 +102,7 @@ impl FuncToLlvm {
         let new = cr.rw.create_with(data, &[], |b, f| {
             b.add_region(f);
         });
-        let (from, into) = (cr.rw.body[op].regions[0], cr.rw.body[new].regions[0]);
+        let (from, into) = (cr.rw.body[op].regions()[0], cr.rw.body[new].regions()[0]);
         cr.inline_region(from, into, None);
         if let Some(&entry) = cr.rw.body[into].blocks.first() {
             let current = cr.current;
@@ -156,7 +157,7 @@ impl FuncToLlvm {
         let attrs = Self::func_attrs(cr, orig);
         let mut data = Self::llvm_func_data(&format!("_mlir_ciface_{name}"), ty, "external", attrs, loc);
         let o = &cr.rw.body[orig];
-        let (args, res) = (o.get("arg_attrs").cloned(), o.get("res_attrs").cloned());
+        let (args, res) = (o.get("arg_attrs"), o.get("res_attrs"));
         match (structured, args) {
             (false, args) => {
                 if let Some(r) = res {
@@ -182,8 +183,8 @@ impl FuncToLlvm {
 
     fn entry_block<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, f: OpId, ty: &Type<'a>) -> crate::BlockId {
         let Ok(LlvmType::Func { params, .. }) = LlvmType::try_from(ty) else { unreachable!("llvm.func type") };
-        let r = cr.rw.body[f].regions[0];
-        let loc = cr.rw.body[f].loc.clone();
+        let r = cr.rw.body[f].regions()[0];
+        let loc = cr.rw.body[f].loc().clone();
         let args: Vec<_> = params.into_iter().map(|t| (t, loc.clone())).collect();
         cr.rw.body.add_block(r, &args)
     }
@@ -224,7 +225,7 @@ impl FuncToLlvm {
             }
             args.push(arg);
         }
-        let results: Vec<Type<'a>> = match LlvmType::try_from(&cr.rw.body[f].get("function_type").cloned().map_or(LlvmType::void(), |a| if let Attribute::Type(t) = a { t } else { LlvmType::void() })) {
+        let results: Vec<Type<'a>> = match LlvmType::try_from(&cr.rw.body[f].get("function_type").map_or(LlvmType::void(), |a| if let Attribute::Type(t) = a { t } else { LlvmType::void() })) {
             Ok(LlvmType::Func { ret, .. }) if !matches!(*ret, Type::Extended(ref e) if e.name == "llvm.void") => vec![*ret],
             _ => Vec::new(),
         };
@@ -292,7 +293,7 @@ impl FuncToLlvm {
     fn constant(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
         let Some(tc) = cr.type_converter() else { return false };
         let Some(ty) = tc.convert(&cr.rw.body[cr.rw.body[op].results[0]].ty.clone()).filter(LlvmType::compatible) else { return false };
-        let Some(value) = cr.rw.body[op].get("value").cloned() else { return false };
+        let Some(value) = cr.rw.body[op].get("value") else { return false };
         let mut data = OpData::build("llvm.mlir.addressof").with("global_name", value);
         for a in cr.all_attrs(op).into_iter().filter(|a| a.name != "value") {
             data.set(&a.name, a.value.unwrap_or(Attribute::Unit));
@@ -302,7 +303,7 @@ impl FuncToLlvm {
     }
 
     fn promote(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], bare: bool) -> Option<Vec<ValueId>> {
-        let originals = cr.rw.body[op].operands.clone();
+        let originals = cr.rw.body[op].operands().clone();
         let mut out = Vec::new();
         for (o, adapted) in originals.into_iter().zip(operands) {
             let ty = cr.rw.body[o].ty.clone();
@@ -395,7 +396,7 @@ impl FuncToLlvm {
     fn ret<'a>(cr: &mut ConversionRewriter<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], opts: LlvmOptions) -> bool {
         let func = {
             let mut at = cr.rw.body.parent_op(op);
-            while let Some(o) = at.filter(|o| cr.rw.body[*o].name != "llvm.func") {
+            while let Some(o) = at.filter(|o| cr.rw.body[*o].name() != "llvm.func") {
                 at = cr.rw.body.parent_op(o);
             }
             at

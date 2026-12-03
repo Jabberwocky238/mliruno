@@ -8,6 +8,7 @@ use crate::patterns::{Named, i64_elements};
 use mlirformat::interfaces::types::Ofr;
 use crate::{ConversionRewriter, Mapping, OpData, OpId, ValueId};
 use mlirformat::{AffineExpr, AffineMap, ApFloat, Const, Scalar};
+use mlirformat::arith;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -185,13 +186,13 @@ impl TosaToLinalgNamed {
         true
     }
 
-    #[convert("tosa.conv2d", when = !hwcf, untyped)]
-    fn conv2d_fhwc(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(tosa::Conv2DOp, when = !hwcf, untyped)]
+    fn conv2d_fhwc<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: tosa::Conv2DOp<'a>) -> bool {
         Self::conv(cr, op, ("linalg.conv_2d_nhwc_fhwc", "linalg.conv_2d_nhwc_fhwc_q"))
     }
 
-    #[convert("tosa.conv2d", when = hwcf, untyped)]
-    fn conv2d_hwcf(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(tosa::Conv2DOp, when = hwcf, untyped)]
+    fn conv2d_hwcf<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: tosa::Conv2DOp<'a>) -> bool {
         Self::conv(cr, op, ("linalg.conv_2d_nhwc_hwcf", "linalg.conv_2d_nhwc_hwcf_q"))
     }
 
@@ -346,8 +347,8 @@ impl TosaToLinalgNamed {
         Self::yaml_named(cr, name, kind, inputs, &[init], rt, props, stride, &[1, 1])
     }
 
-    #[convert("tosa.max_pool2d")]
-    fn max_pool(cr: &mut Cr<'_, '_, '_>, op: OpId, o: &[Vec<ValueId>]) -> bool {
+    #[convert(tosa::MaxPool2dOp)]
+    fn max_pool<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: tosa::MaxPool2dOp<'a>) -> bool {
         let input = o[0][0];
         let it = Self::ty(cr, input);
         let ot = Self::ty(cr, cr.rw.body[op].results[0]);
@@ -413,7 +414,7 @@ impl TosaToLinalgNamed {
                 m.map(*x, *y);
             }
             let c = cr.rw.clone(max_op, &mut m);
-            let nan = cr.build(OpData::build("arith.cmpf").operands(&[a[0], a[0]]).with("predicate", Attribute::i64(14)), Type::int(1));
+            let nan = cr.emit(arith::CmpF::new(arith::CmpFPredicate::try_from((14) as i64).expect("case"), a[0], a[0], None, cr.ty(a[0]), Type::int(1)));
             let r = cr.rw.body[c].results[0];
             let last = *a.last().expect("an output");
             vec![cr.op1("arith.select", &[nan, last, r], Self::ty(cr, r))]

@@ -19,7 +19,7 @@ impl Run for ConvertCfToLlvm {
         CfToLlvm::populate(&mut patterns, i);
         patterns.add_with(i, AssertLowering(&self.counter));
         let mut target = llvm_target();
-        target.unknown(Action::Dynamic(alloc::boxed::Box::new(|b: &Body<'_>, o: OpId| Some(!b[o].name.starts_with("cf.")))));
+        target.unknown(Action::Dynamic(alloc::boxed::Box::new(|b: &Body<'_>, o: OpId| Some(!b[o].name().starts_with("cf.")))));
         Converter::new(&target, &patterns, ConversionConfig::default()).apply(body, &[op], Mode::Partial)
     }
 }

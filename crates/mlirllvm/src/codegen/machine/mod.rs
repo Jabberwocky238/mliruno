@@ -155,7 +155,7 @@ impl Isd {
     /// The node an llvm dialect op is, as `SelectionDAGBuilder` builds it, for the ops a fast
     /// selector's patterns take as they are.
     pub fn of(body: &Body<'_>, op: OpId) -> Option<Isd> {
-        Some(match &*body[op].name {
+        Some(match &*body[op].name() {
             "llvm.add" => Isd::Add,
             "llvm.sub" => Isd::Sub,
             "llvm.mul" => Isd::Mul,

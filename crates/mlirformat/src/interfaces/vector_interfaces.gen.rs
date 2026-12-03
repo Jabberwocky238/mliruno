@@ -111,7 +111,7 @@ pub trait VectorTransferOpInterface<'a, C: Context>: OpInterface<'a> {
     /// Return the mask operand if the op has a mask. Otherwise, return an
     /// empty value.
     ///
-    fn get_mask(&self, cx: &C::Ir<'a>, op: OpId) -> ValueId;
+    fn get_mask(&self, cx: &C::Ir<'a>, op: OpId) -> Option<ValueId>;
 
     /// Returns whether replacing the base operand with a shaped value of
     /// `newBaseType` and updating the permutation map according to

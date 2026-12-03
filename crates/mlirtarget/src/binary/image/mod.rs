@@ -11,7 +11,8 @@ use alloc::vec::Vec;
 use crate::dialects::image::{Data, Field, Item, Layouts, MemType, Memory, Placed, Stream, Ty, Words};
 use mlirformat::{Attribute, Const, Error, NamedAttr, Op, Operation};
 
-use mlirbytecode::{Ir, OpId};
+use mlirformat::numbering::OpId;
+use mlirformat::{Index, Ir};
 
 /// What a GPU gives an image: where its memories start and how they are paged, and the bytes of
 /// its command streams and of its records
@@ -19,24 +20,24 @@ pub trait ImageTarget {
     const BASE: u64;
     const PAGE: u64;
 
-    fn stream(&self, ir: &Ir<'_, '_>, stream: OpId) -> Result<Vec<u8>, Error>;
-    fn item(&self, ir: &Ir<'_, '_>, op: OpId) -> Result<Vec<u8>, Error>;
+    fn stream(&self, m: &Ir<'_>, ir: &Index<'_, '_>, stream: OpId) -> Result<Vec<u8>, Error>;
+    fn item(&self, m: &Ir<'_>, ir: &Index<'_, '_>, op: OpId) -> Result<Vec<u8>, Error>;
 
     /// An item's bytes: data and words as they are, the rest the GPU's
-    fn contents(&self, ir: &Ir<'_, '_>, op: OpId) -> Result<Vec<u8>, Error> {
+    fn contents(&self, m: &Ir<'_>, ir: &Index<'_, '_>, op: OpId) -> Result<Vec<u8>, Error> {
         let name = ir[op].name;
-        if name == Stream::NAME {
-            self.stream(ir, op)
-        } else if name == Data::NAME {
+        if name == <Stream<'static> as Op<'static>>::spec().name {
+            self.stream(m, ir, op)
+        } else if name == <Data<'static> as Op<'static>>::spec().name {
             let d = Data::try_from(ir[op].op)?;
             let mut bytes = d.bytes.as_ref().map(Image::dense).transpose()?.unwrap_or_default();
             bytes.resize(bytes.len().max(d.size.unwrap_or(0) as usize), 0);
             Ok(bytes)
-        } else if name == Words::NAME {
+        } else if name == <Words<'static> as Op<'static>>::spec().name {
             let w = Words::try_from(ir[op].op)?;
             w.values.iter().map(|v| v.int().map(|v| (v as u32).to_le_bytes())).collect::<Result<Vec<_>, _>>().map(|w| w.concat())
         } else {
-            self.item(ir, op)
+            self.item(m, ir, op)
         }
     }
 }
@@ -96,12 +97,12 @@ pub struct ImageWriter<'t, T: ImageTarget>(pub &'t T);
 
 impl<T: ImageTarget> ImageWriter<'_, T> {
     /// The image whose memories `op` (the container of `image.memory` ops) holds
-    pub fn image(&self, op: &Operation<'_>) -> Result<Image, Error> {
-        let ir = Ir::new(op)?;
+    pub fn image<'a>(&self, src: &Ir<'a>, op: &Operation<'a>) -> Result<Image, Error> {
+        let ir = Index::new(src, op)?;
         let top = ir.top_block(ir.root);
         let mut segments = Vec::new();
         let mut stream: Option<(u64, u64)> = None;
-        for m in ir.block_ops(top).into_iter().filter(|m| ir[*m].name == Memory::NAME) {
+        for m in ir.block_ops(top).into_iter().filter(|m| ir[*m].name == <Memory<'static> as Op<'static>>::spec().name) {
             let head = Memory::try_from(ir[m].op)?;
             let name = Image::symbol(&head.sym_name)?;
             let addr = head.addr.ok_or_else(|| Error(format!("memory @{name} without an address: run the layout")))?;
@@ -110,9 +111,9 @@ impl<T: ImageTarget> ImageWriter<'_, T> {
             let mut bytes = vec![0u8; size as usize];
             for item in ir.block_ops(ir.top_block(m)) {
                 let offset = ir[item].get(Placed::OFFSET).map(Attribute::int).transpose()?.unwrap_or(0) as usize;
-                let b = self.0.contents(&ir, item)?;
+                let b = self.0.contents(src, &ir, item)?;
                 bytes[offset..offset + b.len()].copy_from_slice(&b);
-                if ir[item].name == Stream::NAME && stream.is_none() {
+                if ir[item].name == <Stream<'static> as Op<'static>>::spec().name && stream.is_none() {
                     let at = addr + offset as u64;
                     stream = Some((at, at + b.len() as u64));
                 }

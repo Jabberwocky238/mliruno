@@ -1,4 +1,5 @@
 use alloc::vec::Vec;
+use mlirformat::sparse_tensor;
 
 use mlirformat::Attribute;
 
@@ -8,8 +9,8 @@ pub struct SparseTensorCanon;
 
 #[crate::patterns]
 impl SparseTensorCanon {
-    #[rewrite("sparse_tensor.iterate")]
-    fn remove_unused_lvl_crds(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(sparse_tensor::IterateOp)]
+    fn remove_unused_lvl_crds<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: sparse_tensor::IterateOp<'a>) -> bool {
         const LEVELS: u32 = 64;
         let b = &*rw.body;
         let Some(Attribute::Int { lit, .. }) = b[op].get("crdUsedLvls") else { return false };

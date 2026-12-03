@@ -3,6 +3,7 @@ name = "mlirtarget"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository = "https://github.com/Jabberwocky238/mliruno"
 description = "What mlirpass compiles to: EmitC, SPIR-V binaries, GLSL source and CPU machine code, and the lowerings into them"
 
 [dependencies]

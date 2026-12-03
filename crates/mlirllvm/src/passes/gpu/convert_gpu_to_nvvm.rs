@@ -58,14 +58,14 @@ pub struct ConvertGpuToNvvm {
 impl crate::Run for ConvertGpuToNvvm {
     fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &mlirpass::Exec<'_>) -> Result<(), Error> {
         let blk = body.top_block(op);
-        let funcs: Vec<OpId> = body.ops(blk).filter(|f| body[*f].name == "func.func").collect();
+        let funcs: Vec<OpId> = body.ops(blk).filter(|f| body[*f].name() == "func.func").collect();
         for f in funcs {
             body[f].set("llvm.emit_c_interface", Attribute::Unit);
         }
         let mut set = crate::PatternSet::default();
         crate::GpuRewrite::patterns(&mut set);
         let config = crate::GreedyConfig { region_simplify: crate::RegionSimplify::Aggressive, ..crate::GreedyConfig::default() };
-        for r in body[op].regions.clone() {
+        for r in body[op].regions().clone() {
             body.apply_greedily(r, &set, &config);
         }
         let mut llvm = LlvmOptions { bare_ptr: self.bare_ptr, gpu_spaces: Some(NVVM_SPACES), ..LlvmOptions::derived() }.at(body, op);

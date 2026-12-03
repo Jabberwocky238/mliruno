@@ -98,7 +98,7 @@ impl<'r, 'a, L: Listener<'a> + ?Sized> Rewriter<'r, 'a, L> {
         let saved = self.ip;
         self.set_end(blk);
         then(self);
-        self.gen_op::<scf::YieldOp>(&[], &[]);
+        self.emit(scf::YieldOp::new(alloc::vec![], alloc::vec![]));
         self.ip = saved;
         self.insert(op)
     }
@@ -167,6 +167,32 @@ impl<'r, 'a, L: Listener<'a> + ?Sized> Rewriter<'r, 'a, L> {
     pub fn gen1<T: Op<'a>>(&mut self, operands: &[ValueId], ty: Type<'a>) -> ValueId {
         let o = self.gen_op::<T>(operands, &[ty]);
         self.body[o].results[0]
+    }
+
+    /// [`Rewriter::gen_op`] with attributes `attrs` (ODS's generic builder's attribute list)
+    pub fn gen_attrs<T: Op<'a>>(&mut self, operands: &[ValueId], types: &[Type<'a>], attrs: Vec<mlirformat::NamedAttr<'a>>) -> OpId {
+        self.gen_with::<T>(operands, &[], types, attrs)
+    }
+
+    /// The first result of [`Rewriter::gen_attrs`] of one result type `ty`
+    pub fn gen1_attrs<T: Op<'a>>(&mut self, operands: &[ValueId], ty: Type<'a>, attrs: Vec<mlirformat::NamedAttr<'a>>) -> ValueId {
+        let o = self.gen_attrs::<T>(operands, &[ty], attrs);
+        self.body[o].results[0]
+    }
+
+    /// [`Rewriter::gen_attrs`], or what it folds to
+    pub fn gen_or_fold_attrs<T: Op<'a>>(&mut self, operands: &[ValueId], types: &[Type<'a>], attrs: Vec<mlirformat::NamedAttr<'a>>) -> Vec<ValueId> {
+        let op = self.body.generic_box::<T>(operands, &[], types.to_vec(), attrs);
+        self.emit_boxed_or_fold(op)
+    }
+
+    /// [`Rewriter::gen_attrs`] before `op`, `op` replaced by its results
+    pub fn replace_gen_attrs<T: Op<'a>>(&mut self, op: OpId, operands: &[ValueId], types: &[Type<'a>], attrs: Vec<mlirformat::NamedAttr<'a>>) -> OpId {
+        self.set_before(op);
+        let new = self.gen_attrs::<T>(operands, types, attrs);
+        let results = self.body[new].results.clone();
+        self.replace_op(op, &results);
+        new
     }
 
     /// [`Rewriter::gen_op`], or what it folds to
@@ -240,7 +266,8 @@ impl<'r, 'a, L: Listener<'a> + ?Sized> Rewriter<'r, 'a, L> {
                         match self.body.materialize(&name, &a, &ty) {
                             Some(d) => {
                                 let loc = self.body[op].loc();
-                                let c = self.body.create(OpData { loc, ..d }, &[ty]);
+                                let c = self.body.create_op(d);
+                                self.body[c].set_loc(loc);
                                 out.push(self.body[c].results[0]);
                                 constants.push(c);
                             }
@@ -396,7 +423,7 @@ impl<'r, 'a, L: Listener<'a> + ?Sized> Rewriter<'r, 'a, L> {
 
     pub fn inline_body_before(&mut self, b: BlockId, before: OpId) {
         let parent = self.body[before].parent.expect("placed");
-        let ends: Vec<OpId> = self.body.ops(b).filter(|o| matches!(&*self.body[*o].name(), "scf.yield" | "scf.condition")).collect();
+        let ends: Vec<OpId> = self.body.ops(b).filter(|o| (self.body[*o].is::<scf::YieldOp>() || self.body[*o].is::<scf::ConditionOp>())).collect();
         self.inline_block_before(b, parent, Some(before), &[]);
         for e in ends {
             self.erase_op(e);
@@ -589,6 +616,18 @@ pub trait Build<'a>: Sized {
     {
         let op = self.body_mut().generic_box::<T>(operands, &[], types.to_vec(), Vec::new());
         self.make_op(op)
+    }
+
+    /// [`Build::gen_op`] with attributes `attrs`
+    fn gen_attrs<T: Op<'a>>(&mut self, operands: &[ValueId], types: &[Type<'a>], attrs: Vec<mlirformat::NamedAttr<'a>>) -> OpId {
+        let op = self.body_mut().generic_box::<T>(operands, &[], types.to_vec(), attrs);
+        self.make_op(op)
+    }
+
+    /// The first result of [`Build::gen_attrs`] of one result type `ty`
+    fn gen1_attrs<T: Op<'a>>(&mut self, operands: &[ValueId], ty: Type<'a>, attrs: Vec<mlirformat::NamedAttr<'a>>) -> ValueId {
+        let o = self.gen_attrs::<T>(operands, &[ty], attrs);
+        self.body()[o].results[0]
     }
 
     /// The first result of [`Build::gen_op`] of one result type `ty`
@@ -1046,7 +1085,8 @@ impl<'a> Body<'a> {
                 Folded::Value(v) => values.push(v),
                 Folded::Attr(a) => match rw.body.materialize(&name, &a, ty) {
                     Some(data) => {
-                        let c = rw.create(crate::OpData { loc: loc.clone(), ..data }, core::slice::from_ref(ty));
+                        let c = rw.emit_box(data);
+                        rw.body[c].set_loc(loc.clone());
                         made.push(c);
                         values.push(rw.body[c].results[0]);
                     }

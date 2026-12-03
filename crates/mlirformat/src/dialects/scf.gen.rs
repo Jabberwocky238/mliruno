@@ -382,6 +382,12 @@ pub struct YieldOp<'a> {
     pub results_ty: Vec<Type<'a>>,
 }
 
+pub use super::scf_ops::ExecuteRegion;
+pub use super::scf_ops::For;
+pub use super::scf_ops::If;
+pub use super::scf_ops::IndexSwitch;
+pub use super::scf_ops::While;
+
 /// The `scf` dialect.
 #[mlir::dialect(
     "scf",

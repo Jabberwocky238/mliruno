@@ -6,7 +6,8 @@ use mlirformat::{ApFloat, ApInt, Attribute, Const, Dim, FloatKind, Scalar, Shape
 
 use crate::{CachePolicy, Chip, FenceScope, MemDesc, TensorDesc, XegpuMemorySpace as MemorySpace};
 use crate::patterns;
-use crate::{ConversionRewriter, GpuAddressSpace, LlvmConverter, LlvmOptions, LoadCacheControl, MemrefLayout, MemrefOfr as Ofr, OpData, OpId, Rewriter, StoreCacheControl, TypeConverter, ValueId};
+use mlirformat::interfaces::types::Ofr;
+use crate::{ConversionRewriter, GpuAddressSpace, LlvmConverter, LlvmOptions, LoadCacheControl, MemrefLayout, OpData, OpId, Rewriter, StoreCacheControl, TypeConverter, ValueId};
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -156,13 +157,13 @@ pub struct XegpuToXevm;
 
 impl XegpuToXevm {
     pub fn is_xevm_extf(b: &crate::Body<'_>, op: OpId) -> bool {
-        let (src, dst) = (&b[b[op].operands[0]].ty, &b[b[op].results[0]].ty);
+        let (src, dst) = (&b[b[op].operands()[0]].ty, &b[b[op].results[0]].ty);
         let (Some((ss, se)), Some((ds, de))) = (vector_of(src), vector_of(dst)) else { return false };
         ss.len() == 1 && ds.len() == 1 && ds[0] == MX_CONVERT_ELEMS && matches!(de, Type::Float(FloatKind::F16 | FloatKind::BF16)) && mx_name(se).is_some()
     }
 
     pub fn is_xevm_truncf(b: &crate::Body<'_>, op: OpId) -> bool {
-        let (src, dst) = (&b[b[op].operands[0]].ty, &b[b[op].results[0]].ty);
+        let (src, dst) = (&b[b[op].operands()[0]].ty, &b[b[op].results[0]].ty);
         let (Some((ss, se)), Some((ds, de))) = (vector_of(src), vector_of(dst)) else { return false };
         ss.len() == 1 && ds.len() == 1 && ss[0] == MX_CONVERT_ELEMS && matches!(se, Type::Float(FloatKind::F16 | FloatKind::BF16)) && mx_name(de).is_some()
     }
@@ -310,7 +311,7 @@ impl XegpuToXevm {
     }
 
     fn hint(cr: &Cr<'_, '_, '_>, op: OpId, name: &str) -> Option<CachePolicy> {
-        cr.rw.body[op].get(name).and_then(|a| CachePolicy::try_from(a).ok())
+        cr.rw.body[op].get(name).and_then(|a| CachePolicy::try_from(&a).ok())
     }
 
     fn ptr<'a>(space: u32) -> Type<'a> {
@@ -320,8 +321,8 @@ impl XegpuToXevm {
     #[convert("xegpu.create_nd_tdesc")]
     fn create_nd_tdesc<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let b = &*cr.rw.body;
-        let ops = b[op].operands.clone();
-        let seg = b.dense_i64(op, "operandSegmentSizes");
+        let ops = b[op].operands().clone();
+        let seg: Vec<i64> = crate::targets::operand_segments(b, op).unwrap_or_default().iter().map(|&n| n as i64).collect();
         let seg: Vec<usize> = if seg.len() == 3 { seg.iter().map(|&n| n as usize).collect() } else { vec![1, 0, 0] };
         let shape_ops = &ops[1..1 + seg[1]];
         let stride_ops = &ops[1 + seg[1]..];
@@ -373,10 +374,10 @@ impl XegpuToXevm {
 
     #[convert("xegpu.load_nd", "xegpu.store_nd", "xegpu.prefetch_nd")]
     fn nd<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        let name = cr.rw.body[op].name.clone();
+        let name = alloc::string::String::from(cr.rw.body[op].name());
         let (store, prefetch) = (name == "xegpu.store_nd", name == "xegpu.prefetch_nd");
         let td_at = usize::from(store);
-        let ops = cr.rw.body[op].operands.clone();
+        let ops = cr.rw.body[op].operands().clone();
         let Ok(td) = TensorDesc::try_from(&cr.rw.body[ops[td_at]].ty) else { return false };
         let offsets = Self::offsets(cr, op, &ops[td_at + 1..]);
         let rank = td.shape.len();
@@ -537,8 +538,8 @@ impl XegpuToXevm {
 
     #[convert("xegpu.load", "xegpu.store")]
     fn gather_scatter<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        let store = cr.rw.body[op].name == "xegpu.store";
-        let ops = cr.rw.body[op].operands.clone();
+        let store = cr.rw.body[op].name() == "xegpu.store";
+        let ops = cr.rw.body[op].operands().clone();
         let (src_at, n) = (usize::from(store), ops.len());
         if n != src_at + 3 {
             return false;
@@ -646,7 +647,7 @@ impl XegpuToXevm {
     fn chip(cr: &Cr<'_, '_, '_>, op: OpId) -> Option<Chip> {
         let b = &*cr.rw.body;
         let mut at = b.parent_op(op);
-        while let Some(o) = at.filter(|o| b[*o].name != "gpu.module") {
+        while let Some(o) = at.filter(|o| b[*o].name() != "gpu.module") {
             at = b.parent_op(o);
         }
         let Attribute::Array(ts) = b[at?].get("targets")? else { return None };
@@ -655,8 +656,8 @@ impl XegpuToXevm {
 
     #[convert("xegpu.load_matrix", "xegpu.store_matrix")]
     fn matrix<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        let load = cr.rw.body[op].name == "xegpu.load_matrix";
-        let ops = cr.rw.body[op].operands.clone();
+        let load = cr.rw.body[op].name() == "xegpu.load_matrix";
+        let ops = cr.rw.body[op].operands().clone();
         let md_at = usize::from(!load);
         let offsets = Self::offsets(cr, op, &ops[md_at + 1..]);
         if offsets.is_empty() {
@@ -720,7 +721,7 @@ impl XegpuToXevm {
 
     #[convert("xegpu.prefetch")]
     fn prefetch<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        let ops = cr.rw.body[op].operands.clone();
+        let ops = cr.rw.body[op].operands().clone();
         let src_ty = cr.rw.body[ops[0]].ty.clone();
         let td = TensorDesc::try_from(&src_ty).ok();
         let mut base = operands[0][0];
@@ -763,8 +764,8 @@ impl XegpuToXevm {
     #[convert("xegpu.fence")]
     fn fence(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
         let b = &*cr.rw.body;
-        let Some(scope) = b[op].get("fence_scope").and_then(|a| FenceScope::try_from(a).ok()) else { return false };
-        let Some(kind) = b[op].get("memory_kind").and_then(MemorySpace::kind) else { return false };
+        let Some(scope) = b[op].get("fence_scope").and_then(|a| FenceScope::try_from(&a).ok()) else { return false };
+        let Some(kind) = b[op].get("memory_kind").and_then(|a| MemorySpace::kind(&a)) else { return false };
         let scope = match scope {
             FenceScope::Workgroup => "<workgroup>",
             FenceScope::Gpu => "<device>",
@@ -798,7 +799,7 @@ impl XegpuToXevm {
             return false;
         }
         let b = &*cr.rw.body;
-        let (src_t, dst_t) = (b[b[op].operands[0]].ty.clone(), b[b[op].results[0]].ty.clone());
+        let (src_t, dst_t) = (b[b[op].operands()[0]].ty.clone(), b[b[op].results[0]].ty.clone());
         let (Some((_, se)), Some((_, de))) = (vector_of(&src_t), vector_of(&dst_t)) else { return false };
         let Some(narrow) = mx_name(se) else { return false };
         let wide = if *de == Type::Float(FloatKind::F16) { "f16" } else { "bf16" };
@@ -822,7 +823,7 @@ impl XegpuToXevm {
             return false;
         }
         let b = &*cr.rw.body;
-        let (src_t, dst_t) = (b[b[op].operands[0]].ty.clone(), b[b[op].results[0]].ty.clone());
+        let (src_t, dst_t) = (b[b[op].operands()[0]].ty.clone(), b[b[op].results[0]].ty.clone());
         let (Some((_, se)), Some((ds, de))) = (vector_of(&src_t), vector_of(&dst_t)) else { return false };
         let Some(narrow) = mx_name(de) else { return false };
         let wide = if *se == Type::Float(FloatKind::F16) { "f16" } else { "bf16" };
@@ -843,8 +844,8 @@ impl XegpuToXevm {
             return false;
         }
         let b = &*cr.rw.body;
-        let has_acc = b.segments(op, "operandSegmentSizes").is_some_and(|s| s.get(DPAS_MX_ACC) == Some(&1));
-        let ops = b[op].operands.clone();
+        let has_acc = crate::targets::operand_segments(b, op).is_some_and(|s| s.get(DPAS_MX_ACC) == Some(&1));
+        let ops = b[op].operands().clone();
         let (Some((_, ae)), Some((_, be))) = (vector_of(&b[ops[0]].ty), vector_of(&b[ops[1]].ty)) else { return false };
         let (Some(pa), Some(pb)) = (Self::precision(ae), Self::precision(be)) else { return false };
         let Some(res) = cr.converted(&cr.rw.body[cr.rw.body[op].results[0]].ty.clone()) else { return false };
@@ -884,7 +885,7 @@ impl XegpuToXevm {
     #[convert("xegpu.dpas")]
     fn dpas<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
         let b = &*cr.rw.body;
-        let ops = b[op].operands.clone();
+        let ops = b[op].operands().clone();
         let res = b[b[op].results[0]].ty.clone();
         let (Some((_, ae)), Some((_, be)), Some((_, re))) = (vector_of(&b[ops[0]].ty), vector_of(&b[ops[1]].ty), vector_of(&res)) else { return false };
         let (Some(pa), Some(pb), Some(pd)) = (Self::precision(ae), Self::precision(be), Self::precision(re)) else { return false };

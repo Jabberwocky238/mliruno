@@ -1,4 +1,5 @@
 use alloc::vec::Vec;
+use mlirformat::ub;
 
 use crate::patterns;
 
@@ -11,17 +12,17 @@ pub struct UbToSpirv;
 
 #[patterns(converter)]
 impl UbToSpirv {
-    #[convert("ub.poison")]
-    fn poison<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(ub::PoisonOp)]
+    fn poison<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: ub::PoisonOp<'a>) -> bool {
         let r = cr.rw.body[op].results[0];
         let Some(ty) = cr.converted(&cr.rw.body[r].ty.clone()) else { return false };
-        cr.replace_gen::<spirv::UndefOp>(op, &[], &[ty]);
+        cr.replace_by(op, spirv::UndefOp::new(ty));
         true
     }
 
     #[convert("ub.unreachable")]
     fn unreachable<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        cr.replace_gen::<spirv::UnreachableOp>(op, &[], &[]);
+        cr.replace_by(op, spirv::UnreachableOp::new());
         true
     }
 }

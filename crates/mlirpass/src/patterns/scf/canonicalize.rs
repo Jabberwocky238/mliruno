@@ -2,6 +2,7 @@ use mlirformat::interfaces::types::Ofr;
 use alloc::collections::BTreeSet;
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::scf_hand;
 
 use mlirformat::{arith, Attribute, Type};
 
@@ -9,6 +10,7 @@ use crate::{Body, BlockId, Fold, Mapping, OpData, OpId, RegionId, Rewriter, Valu
 use mlirformat::interfaces::types::{Point, Succ};
 use mlirformat::{ApInt, Const};
 use mlirformat::scf;
+use mlirformat::tensor;
 
 impl<'a> Body<'a> {
     pub fn region_terminator(&self, op: OpId, r: usize) -> Option<OpId> {
@@ -48,14 +50,14 @@ pub struct ScfCanon;
 
 #[crate::patterns]
 impl ScfCanon {
-    #[rewrite("scf.execute_region")]
-    fn multi_block_execute_inliner(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(scf_hand::ExecuteRegion)]
+    fn multi_block_execute_inliner<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf_hand::ExecuteRegion<'a>) -> bool {
         let b = &*rw.body;
         if b[op].get("no_inline").is_some() {
             return false;
         }
         let Some(parent) = b.parent_op(op) else { return false };
-        if !(b.has(parent, mlirformat::Trait::FunctionOpInterface) || b[parent].name() == "scf.execute_region") {
+        if !(b.has(parent, mlirformat::Trait::FunctionOpInterface) || b[parent].is::<scf_hand::ExecuteRegion>()) {
             return false;
         }
         let prev = b[op].parent.expect("placed");
@@ -66,7 +68,7 @@ impl ScfCanon {
         rw.create(OpData::build("cf.br").successors(&[entry]), &[]);
         for blk in rw.body[region].blocks.clone() {
             let Some(t) = rw.body.last_op(blk) else { continue };
-            if rw.body[t].name() == "scf.yield" {
+            if rw.body[t].is::<scf::YieldOp>() {
                 rw.set_before(t);
                 let vals = rw.body[t].operands();
                 rw.create(OpData::build("cf.br").operands(&vals).successors(&[post]), &[]);
@@ -83,14 +85,14 @@ impl ScfCanon {
         true
     }
 
-    #[rewrite("scf.for")]
-    fn for_op_tensor_cast_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(scf_hand::For)]
+    fn for_op_tensor_cast_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf_hand::For<'a>) -> bool {
         const CONTROL: usize = 3;
         let b = &*rw.body;
         let inits_operands = b[op].operands();
         let inits = inits_operands.get(CONTROL..).unwrap_or_default();
         let found = b[op].results.iter().zip(inits).enumerate().find_map(|(k, (r, init))| {
-            let cast = b.def_named(*init, "tensor.cast")?;
+            let cast = b.def_of::<tensor::CastOp>(*init)?;
             let (src, dst) = (b[cast].operands()[0], b[cast].results[0]);
             (b[src].ty != b[dst].ty && Body::preserves_static(&b[dst].ty, &b[src].ty) && b[*r].uses.len() == 1).then_some((k, src))
         });
@@ -123,8 +125,8 @@ impl ScfCanon {
         true
     }
 
-    #[rewrite("scf.if")]
-    fn convert_trivial_if_to_select(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(scf_hand::If)]
+    fn convert_trivial_if_to_select<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf_hand::If<'a>) -> bool {
         let b = &*rw.body;
         if b[op].results.is_empty() {
             return false;
@@ -160,7 +162,7 @@ impl ScfCanon {
                 results.push(t);
             } else {
                 let tyv = rw.body[t].ty.clone();
-                let s = rw.gen_op::<arith::Select>(&[cond, t, e], &[tyv]);
+                let s = rw.emit(arith::Select::new(cond, t, e, rw.body[cond].ty.clone(), tyv));
                 results.push(rw.body[s].results[0]);
             }
         }
@@ -174,8 +176,8 @@ impl ScfCanon {
         true
     }
 
-    #[rewrite("scf.if")]
-    fn condition_propagation(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(scf_hand::If)]
+    fn condition_propagation<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf_hand::If<'a>) -> bool {
         let b = &*rw.body;
         let cond = b[op].operands()[0];
         if b.constant_of(cond).is_some() {
@@ -211,8 +213,8 @@ impl ScfCanon {
         changed
     }
 
-    #[rewrite("scf.if")]
-    fn replace_if_yield_with_condition_or_value(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(scf_hand::If)]
+    fn replace_if_yield_with_condition_or_value<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf_hand::If<'a>) -> bool {
         let b = &*rw.body;
         if b[op].results.is_empty() {
             return false;
@@ -234,9 +236,9 @@ impl ScfCanon {
             if !tv && fv && !rw.body[r].uses.is_empty() {
                 let ns = alloc::string::String::from(rw.body[rw.body.def_op(t).expect("constant")].name());
                 let Some(one) = rw.body.materialize(&ns, &Attribute::Bool(true), &Type::I1) else { continue };
-                let c = rw.create(one, &[Type::I1]);
+                let c = rw.emit_box(one);
                 let c = rw.body[c].results[0];
-                let x = rw.gen_op::<arith::XOrI>(&[cond, c], &[Type::I1]);
+                let x = rw.emit(arith::XOrI::new(cond, c, Type::I1));
                 let x = rw.body[x].results[0];
                 rw.body.replace_all_uses(r, x);
                 changed = true;
@@ -249,13 +251,13 @@ impl ScfCanon {
         changed
     }
 
-    #[rewrite("scf.if")]
-    fn combine_ifs(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(scf_hand::If)]
+    fn combine_ifs<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf_hand::If<'a>) -> bool {
         combine_ifs(rw, op)
     }
 
-    #[rewrite("scf.if")]
-    fn remove_empty_else_branch(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(scf_hand::If)]
+    fn remove_empty_else_branch<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf_hand::If<'a>) -> bool {
         let b = &*rw.body;
         if !b[op].results.is_empty() {
             return false;
@@ -274,13 +276,13 @@ impl ScfCanon {
         true
     }
 
-    #[rewrite("scf.if")]
-    fn combine_nested_ifs(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(scf_hand::If)]
+    fn combine_nested_ifs<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf_hand::If<'a>) -> bool {
         combine_nested_ifs(rw, op)
     }
 
-    #[rewrite("scf.while")]
-    fn while_condition_truth(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(scf_hand::While)]
+    fn while_condition_truth<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf_hand::While<'a>) -> bool {
         let b = &*rw.body;
         let Some(term) = b.region_terminator(op, 0) else { return false };
         let cond = b[term].operands()[0];
@@ -308,11 +310,11 @@ impl ScfCanon {
         replaced
     }
 
-    #[rewrite("scf.while")]
-    fn while_cmp_cond(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(scf_hand::While)]
+    fn while_cmp_cond<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf_hand::While<'a>) -> bool {
         let b = &*rw.body;
         let Some(term) = b.region_terminator(op, 0) else { return false };
-        let Some(cmp) = b.def_named(b[term].operands()[0], "arith.cmpi") else { return false };
+        let Some(cmp) = b.def_of::<arith::CmpI>(b[term].operands()[0]) else { return false };
         let after = b.entry(op, 1).expect("after");
         let pairs: Vec<_> = b[term].operands()[1..].iter().zip(&b[after].args).map(|(a, x)| (*a, *x)).collect();
         let pred = b[cmp].get("predicate");
@@ -324,7 +326,7 @@ impl ScfCanon {
                 }
                 for u in rw.body[arg].uses.clone().into_iter().rev() {
                     let cmp2 = u.op;
-                    if rw.body[cmp2].name() != "arith.cmpi" || rw.body[cmp2].parent.is_none() {
+                    if !rw.body[cmp2].is::<arith::CmpI>() || rw.body[cmp2].parent.is_none() {
                         continue;
                     }
                     if rw.body[cmp2].operands()[1 - idx] != rw.body[cmp].operands()[1 - idx] {
@@ -346,23 +348,23 @@ impl ScfCanon {
         changed
     }
 
-    #[rewrite("scf.while")]
-    fn while_op_align_before_args(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(scf_hand::While)]
+    fn while_op_align_before_args<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf_hand::While<'a>) -> bool {
         align_before_args(rw, op)
     }
 
-    #[rewrite("scf.while")]
-    fn while_move_if_down(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(scf_hand::While)]
+    fn while_move_if_down<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf_hand::While<'a>) -> bool {
         while_move_if_down(rw, op)
     }
 
-    #[rewrite("scf.parallel")]
-    fn parallel_op_single_or_zero_iteration_dims_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(scf::ParallelOp)]
+    fn parallel_op_single_or_zero_iteration_dims_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf::ParallelOp<'a>) -> bool {
         parallel_single_or_zero(rw, op)
     }
 
-    #[rewrite("scf.parallel")]
-    fn merge_nested_parallel_loops(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(scf::ParallelOp)]
+    fn merge_nested_parallel_loops<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: scf::ParallelOp<'a>) -> bool {
         merge_nested_parallel(rw, op)
     }
 }
@@ -392,7 +394,7 @@ fn invert(p: i64) -> i64 {
 fn combine_ifs(rw: &mut Rewriter<'_, '_>, next: OpId) -> bool {
     let b = &*rw.body;
     let Some(prev) = b.prev_op(next) else { return false };
-    if b[prev].name() != "scf.if" {
+    if !b[prev].is::<scf_hand::If>() {
         return false;
     }
     let (nc, pc) = (b[next].operands()[0], b[prev].operands()[0]);
@@ -404,7 +406,7 @@ fn combine_ifs(rw: &mut Rewriter<'_, '_>, next: OpId) -> bool {
             next_else = b.entry(next, 1);
         }
     }
-    let is_not_of = |x: ValueId, of: ValueId| b.def_named(x, "arith.xori").is_some_and(|n| b[n].operands()[0] == of && b.const_int(b[n].operands()[1]).is_some_and(ApInt::is_one));
+    let is_not_of = |x: ValueId, of: ValueId| b.def_of::<arith::XOrI>(x).is_some_and(|n| b[n].operands()[0] == of && b.const_int(b[n].operands()[1]).is_some_and(ApInt::is_one));
     if is_not_of(nc, pc) || is_not_of(pc, nc) {
         next_else = b.entry(next, 0);
         if has_else(next) {
@@ -488,7 +490,7 @@ fn combine_nested_ifs(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         return false;
     }
     let nested = b.first_op(then_blk).expect("an op in the block");
-    if b[nested].name() != "scf.if" {
+    if !b[nested].is::<scf_hand::If>() {
         return false;
     }
     let nested_else = b.entry(nested, 1);
@@ -535,7 +537,7 @@ fn combine_nested_ifs(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     rw.set_before(new);
     for i in upgrade {
         let ty = rw.body[then_yield[i]].ty.clone();
-        let s = rw.gen_op::<arith::Select>(&[c1, then_yield[i], else_yield[i]], &[ty]);
+        let s = rw.emit(arith::Select::new(c1, then_yield[i], else_yield[i], rw.body[c1].ty.clone(), ty));
         results[i] = rw.body[s].results[0];
     }
     rw.merge_blocks(nested_then, new_then, &[]);
@@ -612,7 +614,7 @@ fn while_move_if_down(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     let b = &*rw.body;
     let cond_op = b.region_terminator(op, 0).expect("condition");
     let Some(if_op) = b.prev_op(cond_op) else { return false };
-    if b[if_op].name() != "scf.if" || b[if_op].operands()[0] != b[cond_op].operands()[0] {
+    if !b[if_op].is::<scf_hand::If>() || b[if_op].operands()[0] != b[cond_op].operands()[0] {
         return false;
     }
     if b.entry(if_op, 1).is_some_and(|e| b.len_ops(e) != 1) {
@@ -680,10 +682,10 @@ fn while_move_if_down(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
 
 fn parallel_single_or_zero(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     let b = &*rw.body;
-    let segs = match b[op].get("operandSegmentSizes") {
-        Some(Attribute::DenseArray { values, .. }) => values.iter().filter_map(|v| v.parse::<usize>().ok()).collect::<Vec<_>>(),
-        _ => return false,
-    };
+    let segs = b[op].operand_segments();
+    if segs.is_empty() {
+        return false;
+    }
     let n = segs[0];
     let ops = b[op].operands();
     let (lbs, ubs, steps, inits) = (&ops[..n], &ops[n..2 * n], &ops[2 * n..3 * n], &ops[3 * n..]);
@@ -758,13 +760,10 @@ fn merge_nested_parallel(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         return false;
     }
     let inner = b.first_op(outer).expect("an op in the block");
-    if b[inner].name() != "scf.parallel" {
+    if !b[inner].is::<scf::ParallelOp>() {
         return false;
     }
-    let seg = |o: OpId| match b[o].get("operandSegmentSizes") {
-        Some(Attribute::DenseArray { values, .. }) => values.iter().filter_map(|v| v.parse::<usize>().ok()).collect::<Vec<_>>(),
-        _ => Vec::new(),
-    };
+    let seg = |o: OpId| b[o].operand_segments();
     let (so, si) = (seg(op), seg(inner));
     if so.len() != 4 || si.len() != 4 || so[3] != 0 || si[3] != 0 {
         return false;
@@ -801,7 +800,7 @@ fn merge_nested_parallel(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     for o in inner_ops {
         rw.clone(o, &mut map);
     }
-    rw.gen_op::<scf::ReduceOp>(&[], &[]);
+    rw.emit(scf::ReduceOp::new(alloc::vec![], alloc::vec::Vec::new(), alloc::vec![]));
     rw.replace_op(op, &[]);
     true
 }
@@ -998,7 +997,7 @@ impl InlineRegionBranch {
     }
 
     fn non_input(b: &Body<'_>, op: OpId) -> Option<ValueId> {
-        (b[op].name() == "scf.for").then(|| b[op].operands()[0])
+        (b[op].is::<scf_hand::For>()).then(|| b[op].operands()[0])
     }
 }
 
@@ -1013,7 +1012,7 @@ impl crate::Pattern for InlineRegionBranch {
 
     fn rewrite(&self, rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         let b = &*rw.body;
-        if b[op].name() == "scf.execute_region" && b[op].get("no_inline").is_some() {
+        if b[op].is::<scf_hand::ExecuteRegion>() && b[op].get("no_inline").is_some() {
             return false;
         }
         if !b.has(op, mlirformat::Trait::HasRecursiveMemoryEffects) {
@@ -1058,14 +1057,14 @@ impl crate::Pattern for InlineRegionBranch {
 
 impl ScfCanon {
     pub fn fold<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
-        if b[op].name() != "scf.if" {
+        if !b[op].is::<scf_hand::If>() {
             return Fold::Failed;
         }
         let (then_r, else_r) = (b[op].regions()[0], b[op].regions()[1]);
         if b[else_r].blocks.is_empty() {
             return Fold::Failed;
         }
-        let Some(xor) = b.def_named(b[op].operands()[0], "arith.xori") else { return Fold::Failed };
+        let Some(xor) = b.def_of::<arith::XOrI>(b[op].operands()[0]) else { return Fold::Failed };
         if !b.constant_of(b[xor].operands()[1]).and_then(|a| Const::try_from(&a).ok()).and_then(|c| c.as_int()).is_some_and(ApInt::is_one) {
             return Fold::Failed;
         }

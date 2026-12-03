@@ -2,11 +2,13 @@ use crate::patterns::slice::ofr_mixed;
 use mlirformat::interfaces::types::Ofr;
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::memref;
 
 use mlirformat::{nvgpu, vector, AffineExpr, AffineMap, Attribute, Dim, Type};
 
 use crate::rewrite::Build;
 use crate::{MemrefLayout, OpData, OpId, Rewriter, ValueId};
+use mlirformat::affine;
 
 pub struct FoldAlias;
 
@@ -52,9 +54,9 @@ impl FoldAlias {
         Self::transfer(rw, op)
     }
 
-    #[rewrite("memref.subview")]
-    fn subview_of_subview(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-        let Some(inner) = rw.body.def_named(rw.body[op].operands()[0], "memref.subview") else { return false };
+    #[rewrite(memref::SubViewOp)]
+    fn subview_of_subview<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: memref::SubViewOp<'a>) -> bool {
+        let Some(inner) = rw.body.def_of::<memref::SubViewOp>(rw.body[op].operands()[0]) else { return false };
         let [offsets, sizes, strides] = rw.body.slice_lists(op);
         let [p_offsets, p_sizes, p_strides] = rw.body.slice_lists(inner);
         let dropped = Self::dropped(rw, inner);
@@ -217,7 +219,7 @@ impl FoldAlias {
                 continue;
             }
             let Some(t) = lower(&rw.body[v].ty, vs, n) else { continue };
-            let c = rw.gen1::<vector::ShapeCastOp>(&[v], t);
+            let c = rw.put(vector::ShapeCastOp::new(v, rw.body[v].ty.clone(), t));
             cast.push((v, c));
             operands[i] = c;
         }
@@ -226,7 +228,7 @@ impl FoldAlias {
                 let Some(low) = lower(&rw.body[r].ty, vs, n) else { return };
                 let new = rw.remake(op, &operands, &[low]);
                 let nr = rw.body[new].results[0];
-                let back = rw.gen1::<vector::ShapeCastOp>(&[nr], vt.clone());
+                let back = rw.put(vector::ShapeCastOp::new(nr, rw.body[nr].ty.clone(), vt.clone()));
                 rw.replace_op(op, &[back]);
             }
             None => rw.modify(op, |b| b.set_operands(op, operands)),
@@ -235,7 +237,7 @@ impl FoldAlias {
 
     fn mem_copy(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         let b = &*rw.body;
-        if !matches!(&*b[op].name(), "memref.dma_start" | "nvgpu.device_async_copy") {
+        if !(b[op].is::<memref::DmaStartOp>() || b[op].is::<nvgpu::DeviceAsyncCopyOp>()) {
             return false;
         }
         let ops = b[op].operands().to_vec();
@@ -286,10 +288,10 @@ impl FoldAlias {
 
     fn transfer(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         let b = &*rw.body;
-        if !matches!(&*b[op].name(), "vector.transfer_read" | "vector.transfer_write") {
+        if !(b[op].is::<vector::TransferReadOp>() || b[op].is::<vector::TransferWriteOp>()) {
             return false;
         }
-        let read = b[op].name() == "vector.transfer_read";
+        let read = b[op].is::<vector::TransferReadOp>();
         let at = usize::from(!read);
         let base = b[op].operands()[at];
         let Some(alias) = b.def_op(base) else { return false };
@@ -461,7 +463,7 @@ impl FoldAlias {
             let mut operands = vec![*index];
             operands.extend(basis.iter().filter_map(|o| if let Ofr::V(v) = o { Some(*v) } else { None }));
             let statics: Vec<i64> = basis.iter().map(|o| if let Ofr::C(c) = o { *c } else { Dim::DYNAMIC }).collect();
-            let d = rw.create(OpData::build("affine.delinearize_index").operands(&operands).with("static_basis", Attribute::dense_i64(&statics)), &vec![Type::Index; g.len()]);
+            let d = rw.gen_attrs::<affine::AffineDelinearizeIndexOp>(&operands, &vec![Type::Index; g.len()], alloc::vec![mlirformat::NamedAttr::of("static_basis", Attribute::dense_i64(&statics))]);
             sources.extend(rw.body[d].results.iter().copied());
         }
         if groups.is_empty() {

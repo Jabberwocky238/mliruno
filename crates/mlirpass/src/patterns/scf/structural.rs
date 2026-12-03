@@ -1,4 +1,5 @@
 use alloc::vec::Vec;
+use mlirformat::scf_hand;
 
 use mlirformat::{Attribute, Type};
 
@@ -12,39 +13,39 @@ pub struct ScfStructural;
 
 #[patterns(converter)]
 impl ScfStructural {
-    #[convert("scf.for")]
-    fn for_op(cr: &mut Cr<'_, '_, '_>, op: OpId, o: &[Vec<ValueId>]) -> bool {
+    #[convert(scf_hand::For)]
+    fn for_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: scf_hand::For<'a>) -> bool {
         let ([lb], [ub], [step]) = (o[0].as_slice(), o[1].as_slice(), o[2].as_slice()) else { return false };
         let mut operands = Vec::from([*lb, *ub, *step]);
         operands.extend(o[3..].concat());
         Self::structural(cr, op, operands, true)
     }
 
-    #[convert("scf.if")]
-    fn if_op(cr: &mut Cr<'_, '_, '_>, op: OpId, o: &[Vec<ValueId>]) -> bool {
+    #[convert(scf_hand::If)]
+    fn if_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: scf_hand::If<'a>) -> bool {
         let [c] = o[0].as_slice() else { return false };
         Self::structural(cr, op, Vec::from([*c]), false)
     }
 
-    #[convert("scf.while")]
-    fn while_op(cr: &mut Cr<'_, '_, '_>, op: OpId, o: &[Vec<ValueId>]) -> bool {
+    #[convert(scf_hand::While)]
+    fn while_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: scf_hand::While<'a>) -> bool {
         Self::structural(cr, op, o.concat(), true)
     }
 
-    #[convert("scf.index_switch")]
-    fn index_switch(cr: &mut Cr<'_, '_, '_>, op: OpId, _o: &[Vec<ValueId>]) -> bool {
+    #[convert(scf_hand::IndexSwitch)]
+    fn index_switch<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _o: &[Vec<ValueId>], _: scf_hand::IndexSwitch<'a>) -> bool {
         let arg = cr.rw.body[op].operands()[0];
         Self::structural(cr, op, Vec::from([arg]), false)
     }
 
-    #[convert("scf.yield")]
-    fn yield_op(cr: &mut Cr<'_, '_, '_>, op: OpId, o: &[Vec<ValueId>]) -> bool {
+    #[convert(scf::YieldOp)]
+    fn yield_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: scf::YieldOp<'a>) -> bool {
         cr.replace_gen::<scf::YieldOp>(op, &o.concat(), &[]);
         true
     }
 
-    #[convert("scf.condition")]
-    fn condition(cr: &mut Cr<'_, '_, '_>, op: OpId, o: &[Vec<ValueId>]) -> bool {
+    #[convert(scf::ConditionOp)]
+    fn condition<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: scf::ConditionOp<'a>) -> bool {
         let flat = o.concat();
         cr.modify(op, |b| b.set_operands(op, flat));
         true

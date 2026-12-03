@@ -62,9 +62,7 @@ pub struct AllReduceOp<'a> {
 /// ```mlir
 /// %memref, %token = gpu.alloc async [%dep] host_shared (%width) : memref<64x?xf32, 1>
 /// ```
-///
-/// Generic form only (directive `custom<AsyncDependencies>`).
-#[mlir::op("gpu.alloc", results(memref, async_token))]
+#[mlir::op("gpu.alloc", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) (` ` `host_shared` $hostShared^)? ` ` `(` $dynamicSizes `)` (`` `[` $symbolOperands^ `]`)? attr-dict `:` type($memref)", results(memref, async_token))]
 pub struct AllocOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -74,12 +72,14 @@ pub struct AllocOp<'a> {
     pub symbol_operands: Vec<ValueId>,
     #[attr(name = "hostShared")]
     pub host_shared: bool,
-    pub async_dependencies_ty: Vec<Type<'a>>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
     #[dtype(is = index)]
     pub dynamic_sizes_ty: Type<'a>,
     #[dtype(is = index)]
     pub symbol_operands_ty: Type<'a>,
     pub memref: Type<'a>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
 
@@ -395,9 +395,7 @@ pub struct ClusterIdOp<'a> {
 /// ```mlir
 /// %spmat, %token = gpu.create_2to4_spmat async [%dep] {PRUNE_AND_CHECK} %rows, %cols, %mem: memref<?xf64>
 /// ```
-///
-/// Generic form only (directive `custom<AsyncDependencies>`).
-#[mlir::op("gpu.create_2to4_spmat", results(sp_mat, async_token))]
+#[mlir::op("gpu.create_2to4_spmat", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) `{` $pruneFlag `}` $rows `,` $cols `,` $memref attr-dict `:` type($memref)", results(sp_mat, async_token))]
 pub struct Create2To4SpMatOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -409,13 +407,16 @@ pub struct Create2To4SpMatOp<'a> {
     pub memref: ValueId,
     #[attr(name = "pruneFlag", dialect = "gpu<prune_2to4_spmat_flag", default = "PRUNE_AND_CHECK")]
     pub prune_flag: Option<Attribute<'a>>,
-    pub async_dependencies_ty: Vec<Type<'a>>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
     #[dtype(is = index)]
     pub rows_ty: Type<'a>,
     #[dtype(is = index)]
     pub cols_ty: Type<'a>,
     pub memref_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub sp_mat: Type<'a>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
 
@@ -443,9 +444,7 @@ pub struct Create2To4SpMatOp<'a> {
 ///    %brows, %bcols, %bnnz, %rBlockSize, %cBlockSize,
 ///    %bRowPos, %bColIdxs, %values : memref<?xindex>, memref<?xindex>, memref<?xf64>
 /// ```
-///
-/// Generic form only (directive `custom<AsyncDependencies>`).
-#[mlir::op("gpu.create_bsr", results(spmat, async_token))]
+#[mlir::op("gpu.create_bsr", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $brows `,` $bcols `,` $bnnz `,` $rBlockSize `,` $cBlockSize `,` $bRowPos `,` $bColIdxs `,` $values attr-dict `:` type($bRowPos) `,` type($bColIdxs) `,` type($values)", results(spmat, async_token))]
 pub struct CreateBsrOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -465,7 +464,8 @@ pub struct CreateBsrOp<'a> {
     pub b_col_idxs: ValueId,
     #[slot(values_ty)]
     pub values: ValueId,
-    pub async_dependencies_ty: Vec<Type<'a>>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
     #[dtype(is = index)]
     pub brows_ty: Type<'a>,
     #[dtype(is = index)]
@@ -479,7 +479,9 @@ pub struct CreateBsrOp<'a> {
     pub b_row_pos_ty: Type<'a>,
     pub b_col_idxs_ty: Type<'a>,
     pub values_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub spmat: Type<'a>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
 
@@ -503,9 +505,7 @@ pub struct CreateBsrOp<'a> {
 /// %spmat, %token = gpu.create_coo_aos async [%dep] %rows, %cols, %nnz, %idxs,
 ///     %values : memref<?xindex>, memref<?xf64>
 /// ```
-///
-/// Generic form only (directive `custom<AsyncDependencies>`).
-#[mlir::op("gpu.create_coo_aos", results(spmat, async_token))]
+#[mlir::op("gpu.create_coo_aos", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $rows `,` $cols `,` $nnz `,` $idxs `,` $values attr-dict `:` type($idxs) `,` type($values)", results(spmat, async_token))]
 pub struct CreateCooAoSOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -519,7 +519,8 @@ pub struct CreateCooAoSOp<'a> {
     pub idxs: ValueId,
     #[slot(values_ty)]
     pub values: ValueId,
-    pub async_dependencies_ty: Vec<Type<'a>>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
     #[dtype(is = index)]
     pub rows_ty: Type<'a>,
     #[dtype(is = index)]
@@ -528,7 +529,9 @@ pub struct CreateCooAoSOp<'a> {
     pub nnz_ty: Type<'a>,
     pub idxs_ty: Type<'a>,
     pub values_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub spmat: Type<'a>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
 
@@ -550,9 +553,7 @@ pub struct CreateCooAoSOp<'a> {
 /// %spmat, %token = gpu.create_coo async [%dep] %rows, %cols, %nnz, %rowIdx,
 ///     %colIdx, %values : memref<?xindex>, memref<?xindex>, memref<?xf64>
 /// ```
-///
-/// Generic form only (directive `custom<AsyncDependencies>`).
-#[mlir::op("gpu.create_coo", results(spmat, async_token))]
+#[mlir::op("gpu.create_coo", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $rows `,` $cols `,` $nnz `,` $rowIdxs `,` $colIdxs `,` $values attr-dict `:` type($rowIdxs) `,` type($colIdxs) `,` type($values)", results(spmat, async_token))]
 pub struct CreateCooOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -568,7 +569,8 @@ pub struct CreateCooOp<'a> {
     pub col_idxs: ValueId,
     #[slot(values_ty)]
     pub values: ValueId,
-    pub async_dependencies_ty: Vec<Type<'a>>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
     #[dtype(is = index)]
     pub rows_ty: Type<'a>,
     #[dtype(is = index)]
@@ -578,7 +580,9 @@ pub struct CreateCooOp<'a> {
     pub row_idxs_ty: Type<'a>,
     pub col_idxs_ty: Type<'a>,
     pub values_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub spmat: Type<'a>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
 
@@ -603,9 +607,7 @@ pub struct CreateCooOp<'a> {
 /// %spmat, %token = gpu.create_csc async [%dep] %rows, %cols, %nnz, %colPos,
 ///     %rowIdx, %values : memref<?xindex>, memref<?xindex>, memref<?xf64>
 /// ```
-///
-/// Generic form only (directive `custom<AsyncDependencies>`).
-#[mlir::op("gpu.create_csc", results(spmat, async_token))]
+#[mlir::op("gpu.create_csc", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $rows `,` $cols `,` $nnz `,` $colPos `,` $rowIdxs `,` $values attr-dict `:` type($colPos) `,` type($rowIdxs) `,` type($values)", results(spmat, async_token))]
 pub struct CreateCscOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -621,7 +623,8 @@ pub struct CreateCscOp<'a> {
     pub row_idxs: ValueId,
     #[slot(values_ty)]
     pub values: ValueId,
-    pub async_dependencies_ty: Vec<Type<'a>>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
     #[dtype(is = index)]
     pub rows_ty: Type<'a>,
     #[dtype(is = index)]
@@ -631,7 +634,9 @@ pub struct CreateCscOp<'a> {
     pub col_pos_ty: Type<'a>,
     pub row_idxs_ty: Type<'a>,
     pub values_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub spmat: Type<'a>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
 
@@ -656,9 +661,7 @@ pub struct CreateCscOp<'a> {
 /// %spmat, %token = gpu.create_csr async [%dep] %rows, %cols, %nnz, %rowPos,
 ///     %colIdx, %values : memref<?xindex>, memref<?xindex>, memref<?xf64>
 /// ```
-///
-/// Generic form only (directive `custom<AsyncDependencies>`).
-#[mlir::op("gpu.create_csr", results(spmat, async_token))]
+#[mlir::op("gpu.create_csr", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $rows `,` $cols `,` $nnz `,` $rowPos `,` $colIdxs `,` $values attr-dict `:` type($rowPos) `,` type($colIdxs) `,` type($values)", results(spmat, async_token))]
 pub struct CreateCsrOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -674,7 +677,8 @@ pub struct CreateCsrOp<'a> {
     pub col_idxs: ValueId,
     #[slot(values_ty)]
     pub values: ValueId,
-    pub async_dependencies_ty: Vec<Type<'a>>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
     #[dtype(is = index)]
     pub rows_ty: Type<'a>,
     #[dtype(is = index)]
@@ -684,7 +688,9 @@ pub struct CreateCsrOp<'a> {
     pub row_pos_ty: Type<'a>,
     pub col_idxs_ty: Type<'a>,
     pub values_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub spmat: Type<'a>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
 
@@ -704,9 +710,7 @@ pub struct CreateCsrOp<'a> {
 /// ```mlir
 /// %dmat, %token = gpu.create_dn_tensor async [%dep] %mem, %dims : index, index into memref<?xf64>
 /// ```
-///
-/// Generic form only (directive `custom<AsyncDependencies>`).
-#[mlir::op("gpu.create_dn_tensor", results(dn_tensor, async_token))]
+#[mlir::op("gpu.create_dn_tensor", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $memref `,` $dims attr-dict `:` type($dims) `into` type($memref)", results(dn_tensor, async_token))]
 pub struct CreateDnTensorOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -714,11 +718,14 @@ pub struct CreateDnTensorOp<'a> {
     pub memref: ValueId,
     #[slot(dims_ty)]
     pub dims: Vec<ValueId>,
-    pub async_dependencies_ty: Vec<Type<'a>>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
     pub memref_ty: Type<'a>,
     #[dtype(is = index)]
     pub dims_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.dntensor_handle")]
     pub dn_tensor: Type<'a>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
 
@@ -740,16 +747,16 @@ pub struct CreateDnTensorOp<'a> {
 /// ```mlir
 /// %token = gpu.dealloc async [%dep] %memref : memref<8x64xf32, 1>
 /// ```
-///
-/// Generic form only (directive `custom<AsyncDependencies>`).
-#[mlir::op("gpu.dealloc", results(async_token))]
+#[mlir::op("gpu.dealloc", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $memref attr-dict `:` type($memref)", results(async_token))]
 pub struct DeallocOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
     #[slot(memref_ty)]
     pub memref: ValueId,
-    pub async_dependencies_ty: Vec<Type<'a>>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
     pub memref_ty: Type<'a>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
 
@@ -768,16 +775,17 @@ pub struct DeallocOp<'a> {
 /// ```mlir
 /// %token = gpu.destroy_dn_tensor async [%dep] %dnTensor
 /// ```
-///
-/// Generic form only (directive `custom<AsyncDependencies>`).
-#[mlir::op("gpu.destroy_dn_tensor", results(async_token))]
+#[mlir::op("gpu.destroy_dn_tensor", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $dnTensor attr-dict", results(async_token))]
 pub struct DestroyDnTensorOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
     #[slot(dn_tensor_ty, name = "dnTensor")]
     pub dn_tensor: ValueId,
-    pub async_dependencies_ty: Vec<Type<'a>>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.dntensor_handle")]
     pub dn_tensor_ty: Type<'a>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
 
@@ -796,16 +804,17 @@ pub struct DestroyDnTensorOp<'a> {
 /// ```mlir
 /// %token = gpu.destroy_sp_mat async [%dep] %spmat
 /// ```
-///
-/// Generic form only (directive `custom<AsyncDependencies>`).
-#[mlir::op("gpu.destroy_sp_mat", results(async_token))]
+#[mlir::op("gpu.destroy_sp_mat", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $spmat attr-dict", results(async_token))]
 pub struct DestroySpMatOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
     #[slot(spmat_ty)]
     pub spmat: ValueId,
-    pub async_dependencies_ty: Vec<Type<'a>>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub spmat_ty: Type<'a>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
 
@@ -1005,178 +1014,6 @@ pub struct LaneIdOp<'a> {
     pub result: Type<'a>,
 }
 
-/// `gpu.launch`: GPU kernel launch operation
-///
-/// Launch a kernel on the specified grid of thread blocks. The body of the
-/// kernel is defined by the single region that this operation contains. The
-/// operation takes an optional list of async dependencies followed by six
-/// operands and an optional operand.
-///
-/// The `async` keyword indicates the kernel should be launched asynchronously;
-/// the operation returns a new !gpu.async.token when the keyword is specified.
-/// The kernel launched does not start executing until the ops producing its
-/// async dependencies (optional operands) have completed.
-///
-/// The first three operands (following any async dependencies) are grid sizes
-/// along the x,y,z dimensions and the following three are block sizes along the
-/// x,y,z dimensions. When a lower-dimensional kernel is required, unused sizes
-/// must be explicitly set to `1`.  The last operand is optional and corresponds
-/// to the amount of dynamic shared memory a kernel's workgroup should be
-/// allocated; when this operand is not present, a zero size is assumed.
-///
-/// The body region has at least _twelve_ arguments, or _eighteen_ if cluster
-/// dimensions are present, grouped as follows:
-///
-/// -   three optional arguments that contain cluster identifiers along x,y,z
-///     dimensions;
-/// -   three arguments that contain block identifiers along x,y,z dimensions;
-/// -   three arguments that contain thread identifiers along x,y,z dimensions;
-/// -   operands of the `gpu.launch` operation as is (i.e. the operands for
-///     grid and block sizes).
-/// -   a variadic number of Workgroup memory attributions.
-/// -   a variadic number of Private memory attributions.
-///
-/// The `function` and `module` attributes are optional and specifies
-/// the kernel name and a module in which the kernel should be outlined.
-///
-/// Syntax:
-///
-/// ```text
-/// operation ::= `gpu.launch` (`async` (`[` ssa-id-list `]`)? )?
-///                          ( `clusters` `(` ssa-id-list `)` `in` ssa-reassignment )?
-///                          `blocks` `(` ssa-id-list `)` `in` ssa-reassignment
-///                          `threads` `(` ssa-id-list `)` `in` ssa-reassignment
-///                          (dynamic_shared_memory_size ssa-use)?
-///                          (`module(` symbol-ref-id `)`)?
-///                          (`function(` symbol-ref-id `)`)?
-///                          memory-attribution
-///                          region attr-dict?
-/// ssa-reassignment ::= `(` ssa-id `=` ssa-use (`,` ssa-id `=` ssa-use)* `)`
-/// memory-attribution ::= (`workgroup` `(` ssa-id-and-type-list `)`)?
-///                        (`private` `(` ssa-id-and-type-list `)`)?
-/// ```
-///
-/// Example:
-///
-/// ```mlir
-/// gpu.launch blocks(%bx, %by, %bz) in (%sz_bx = %0, %sz_by = %1, %sz_bz = %2)
-///            threads(%tx, %ty, %tz) in (%sz_tx = %3, %sz_ty = %4, %sz_tz = %5) {
-///   // Block and thread identifiers, as well as block/grid sizes are
-///   // immediately usable inside body region.
-///   "some_op"(%bx, %tx) : (index, index) -> ()
-///   // Assuming %val1 is defined outside the gpu.launch region.
-///   %42 = load %val1[%bx] : memref<?xf32, 1>
-/// }
-///
-/// // Generic syntax explains how the pretty syntax maps to the IR structure.
-/// "gpu.launch"(%cst, %cst, %c1,  // Grid sizes.
-///              %cst, %c1, %c1)   // Block sizes.
-///
-///     {/*attributes*/}
-///     // All sizes and identifiers have "index" size.
-///     : (index, index, index, index, index, index) -> () {
-/// // The operation passes block and thread identifiers, followed by grid and
-/// // block sizes.
-/// ^bb0(%bx : index, %by : index, %bz : index,
-///      %tx : index, %ty : index, %tz : index,
-///      %num_bx : index, %num_by : index, %num_bz : index,
-///      %num_tx : index, %num_ty : index, %num_tz : index)
-///   "some_op"(%bx, %tx) : (index, index) -> ()
-///   %3 = "memref.load"(%val1, %bx) : (memref<?xf32, 1>, index) -> f32
-/// }
-///
-/// // Launch with memory attributions.
-/// gpu.launch blocks(%bx, %by, %bz) in (%sz_bx = %0, %sz_by = %1, %sz_bz = %2)
-///            threads(%tx, %ty, %tz) in (%sz_tx = %3, %sz_ty = %4, %sz_tz = %5)
-///            workgroup(%workgroup: memref<32xf32, 3>)
-///            private(%private: memref<1xf32, 5>) {
-///   // Block and thread identifiers, as well as block/grid sizes are
-///   // immediately usable inside body region.
-///   "some_op"(%bx, %tx) : (index, index) -> ()
-///   // Assuming %val1 is defined outside the gpu.launch region.
-///   %42 = load %workgroup[%bx] : memref<32xf32, 3>
-/// }
-///
-/// // Launch with clusters.
-/// gpu.launch clusters(%cx, %cy, %cz) in (%sz_cx = %0, %sz_cy = %1, %sz_cz = %2)
-///            blocks(%bx, %by, %bz) in (%sz_bx = %3, %sz_by = %4, %sz_bz = %5)
-///            threads(%tx, %ty, %tz) in (%sz_tx = %6, %sz_ty = %7, %sz_tz = %8)
-/// {
-///   // Cluster, block and thread identifiers, as well as cluster/block/grid
-///   // sizes are immediately usable inside body region.
-///   "some_op"(%cx, %bx, %tx) : (index, index, index) -> ()
-/// }
-///
-/// // Launch with module and function attributes.
-/// gpu.launch blocks(%bx, %by, %bz) in (%sz_bx = %0, %sz_by = %1, %sz_bz = %2)
-///            threads(%tx, %ty, %tz) in (%sz_tx = %3, %sz_ty = %4, %sz_tz = %5)
-///            module(@kernel_module) function(@kernel_func) {
-///   "some_op"(%bx, %tx) : (index, index) -> ()
-///   %42 = load %val1[%bx] : memref<?xf32, 1>
-/// }
-/// ```
-///
-/// Rationale: using operation/block arguments gives analyses a clear way of
-/// understanding that a value has additional semantics (e.g., we will need to
-/// know what value corresponds to threadIdx.x for coalescing). We can recover
-/// these properties by analyzing the operations producing values, but it is
-/// easier just to have that information by construction.
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("gpu.launch", results(async_token))]
-pub struct LaunchOp<'a> {
-    #[slot(async_dependencies_ty, name = "asyncDependencies")]
-    pub async_dependencies: Vec<ValueId>,
-    #[slot(grid_size_x_ty, name = "gridSizeX")]
-    pub grid_size_x: ValueId,
-    #[slot(grid_size_y_ty, name = "gridSizeY")]
-    pub grid_size_y: ValueId,
-    #[slot(grid_size_z_ty, name = "gridSizeZ")]
-    pub grid_size_z: ValueId,
-    #[slot(block_size_x_ty, name = "blockSizeX")]
-    pub block_size_x: ValueId,
-    #[slot(block_size_y_ty, name = "blockSizeY")]
-    pub block_size_y: ValueId,
-    #[slot(block_size_z_ty, name = "blockSizeZ")]
-    pub block_size_z: ValueId,
-    #[slot(cluster_size_x_ty, name = "clusterSizeX")]
-    pub cluster_size_x: Vec<ValueId>,
-    #[slot(cluster_size_y_ty, name = "clusterSizeY")]
-    pub cluster_size_y: Vec<ValueId>,
-    #[slot(cluster_size_z_ty, name = "clusterSizeZ")]
-    pub cluster_size_z: Vec<ValueId>,
-    #[slot(dynamic_shared_memory_size_ty, name = "dynamicSharedMemorySize")]
-    pub dynamic_shared_memory_size: Vec<ValueId>,
-    pub cooperative: bool,
-    pub module: Option<Attribute<'a>>,
-    pub function: Option<Attribute<'a>>,
-    #[attr(int = "i64")]
-    pub workgroup_attributions: Option<Attribute<'a>>,
-    pub body: RegionId,
-    pub async_dependencies_ty: Vec<Type<'a>>,
-    #[dtype(is = index)]
-    pub grid_size_x_ty: Type<'a>,
-    #[dtype(is = index)]
-    pub grid_size_y_ty: Type<'a>,
-    #[dtype(is = index)]
-    pub grid_size_z_ty: Type<'a>,
-    #[dtype(is = index)]
-    pub block_size_x_ty: Type<'a>,
-    #[dtype(is = index)]
-    pub block_size_y_ty: Type<'a>,
-    #[dtype(is = index)]
-    pub block_size_z_ty: Type<'a>,
-    #[dtype(is = index)]
-    pub cluster_size_x_ty: Type<'a>,
-    #[dtype(is = index)]
-    pub cluster_size_y_ty: Type<'a>,
-    #[dtype(is = index)]
-    pub cluster_size_z_ty: Type<'a>,
-    #[dtype(is = i32)]
-    pub dynamic_shared_memory_size_ty: Type<'a>,
-    pub async_token: Vec<Type<'a>>,
-}
-
 /// `gpu.memcpy`: GPU memcpy operation
 ///
 /// The `gpu.memcpy` operation copies the content of one memref to another.
@@ -1193,9 +1030,7 @@ pub struct LaunchOp<'a> {
 /// ```mlir
 /// %token = gpu.memcpy async [%dep] %dst, %src : memref<?xf32, 1>, memref<?xf32>
 /// ```
-///
-/// Generic form only (directive `custom<AsyncDependencies>`).
-#[mlir::op("gpu.memcpy", results(async_token))]
+#[mlir::op("gpu.memcpy", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $dst`,` $src `:` type($dst)`,` type($src) attr-dict", results(async_token))]
 pub struct MemcpyOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -1203,9 +1038,11 @@ pub struct MemcpyOp<'a> {
     pub dst: ValueId,
     #[slot(src_ty)]
     pub src: ValueId,
-    pub async_dependencies_ty: Vec<Type<'a>>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
     pub dst_ty: Type<'a>,
     pub src_ty: Type<'a>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
 
@@ -1225,9 +1062,7 @@ pub struct MemcpyOp<'a> {
 /// ```mlir
 /// %token = gpu.memset async [%dep] %dst, %value : memref<?xf32, 1>, f32
 /// ```
-///
-/// Generic form only (directive `custom<AsyncDependencies>`).
-#[mlir::op("gpu.memset", results(async_token))]
+#[mlir::op("gpu.memset", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $dst`,` $value `:` type($dst)`,` type($value) attr-dict", results(async_token))]
 pub struct MemsetOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -1235,9 +1070,11 @@ pub struct MemsetOp<'a> {
     pub dst: ValueId,
     #[slot(value_ty)]
     pub value: ValueId,
-    pub async_dependencies_ty: Vec<Type<'a>>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
     pub dst_ty: Type<'a>,
     pub value_ty: Type<'a>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
 
@@ -1349,9 +1186,7 @@ pub struct RotateOp<'a> {
 /// The matrix arguments can also be associated with one of the following
 /// operators: NON_TRANSPOSE, TRANSPOSE, CONJUGATE_TRANSPOSE. The default value
 /// is NON_TRANSPOSE.
-///
-/// Generic form only (directive `custom<AsyncDependencies>`).
-#[mlir::op("gpu.sddmm_buffer_size", results(buffer_sz, async_token))]
+#[mlir::op("gpu.sddmm_buffer_size", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $dnmatA (`{` $modeA^ `}`)? `,` $dnmatB (`{` $modeB^ `}`)? `,` $spmatC attr-dict `into` $computeType", results(buffer_sz, async_token))]
 pub struct SDDMMBufferSizeOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -1367,12 +1202,17 @@ pub struct SDDMMBufferSizeOp<'a> {
     pub mode_b: Option<Attribute<'a>>,
     #[attr(name = "computeType")]
     pub compute_type: Attribute<'a>,
-    pub async_dependencies_ty: Vec<Type<'a>>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.dntensor_handle")]
     pub dnmat_a_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.dntensor_handle")]
     pub dnmat_b_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub spmat_c_ty: Type<'a>,
     #[dtype(is = index)]
     pub buffer_sz: Type<'a>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
 
@@ -1396,9 +1236,7 @@ pub struct SDDMMBufferSizeOp<'a> {
 /// The matrix arguments can also be associated with one of the following
 /// operators: NON_TRANSPOSE, TRANSPOSE, CONJUGATE_TRANSPOSE. The default value
 /// is NON_TRANSPOSE.
-///
-/// Generic form only (directive `custom<AsyncDependencies>`).
-#[mlir::op("gpu.sddmm", results(async_token))]
+#[mlir::op("gpu.sddmm", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $dnmatA (`{` $modeA^ `}`)? `,` $dnmatB (`{` $modeB^ `}`)? `,` $spmatC `,` $buffer attr-dict `:` type($buffer) `into` $computeType", results(async_token))]
 pub struct SDDMMOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -1416,11 +1254,16 @@ pub struct SDDMMOp<'a> {
     pub mode_b: Option<Attribute<'a>>,
     #[attr(name = "computeType")]
     pub compute_type: Attribute<'a>,
-    pub async_dependencies_ty: Vec<Type<'a>>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.dntensor_handle")]
     pub dnmat_a_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.dntensor_handle")]
     pub dnmat_b_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub spmat_c_ty: Type<'a>,
     pub buffer_ty: Type<'a>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
 
@@ -1440,9 +1283,7 @@ pub struct SDDMMOp<'a> {
 /// %token = gpu.set_csr_pointers async [%dep] %positions, %coordinates, %values
 ///       : memref<?xf32>, memref<?xindex>, memref<?xindex>
 /// ```
-///
-/// Generic form only (directive `custom<AsyncDependencies>`).
-#[mlir::op("gpu.set_csr_pointers", results(async_token))]
+#[mlir::op("gpu.set_csr_pointers", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $spmat `,` $positions `,` $coordinates `,` $values attr-dict `:` type($positions) `,` type($coordinates) `,` type($values)", results(async_token))]
 pub struct SetCsrPointersOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -1454,11 +1295,14 @@ pub struct SetCsrPointersOp<'a> {
     pub coordinates: ValueId,
     #[slot(values_ty)]
     pub values: ValueId,
-    pub async_dependencies_ty: Vec<Type<'a>>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub spmat_ty: Type<'a>,
     pub positions_ty: Type<'a>,
     pub coordinates_ty: Type<'a>,
     pub values_ty: Type<'a>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
 
@@ -1563,9 +1407,7 @@ pub struct ShuffleOp<'a> {
 /// The matrix arguments can also be associated with one of the following
 /// operators: NON_TRANSPOSE, TRANSPOSE, CONJUGATE_TRANSPOSE. The default value
 /// is NON_TRANSPOSE.
-///
-/// Generic form only (directive `custom<AsyncDependencies>`).
-#[mlir::op("gpu.spgemm_copy", results(async_token))]
+#[mlir::op("gpu.spgemm_copy", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $spmatA (`{` $modeA^ `}`)? `,` $spmatB (`{` $modeB^ `}`)? `,` $spmatC `,` $desc attr-dict `:` $computeType", results(async_token))]
 pub struct SpGEMMCopyOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -1583,11 +1425,17 @@ pub struct SpGEMMCopyOp<'a> {
     pub mode_b: Option<Attribute<'a>>,
     #[attr(name = "computeType")]
     pub compute_type: Attribute<'a>,
-    pub async_dependencies_ty: Vec<Type<'a>>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.spgemmop_handle")]
     pub desc_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub spmat_a_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub spmat_b_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub spmat_c_ty: Type<'a>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
 
@@ -1607,14 +1455,15 @@ pub struct SpGEMMCopyOp<'a> {
 /// ```mlir
 /// %desc, %token = gpu.spgemm_create_descr async [%dep]
 /// ```
-///
-/// Generic form only (directive `custom<AsyncDependencies>`).
-#[mlir::op("gpu.spgemm_create_descr", results(desc, async_token))]
+#[mlir::op("gpu.spgemm_create_descr", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) attr-dict", results(desc, async_token))]
 pub struct SpGEMMCreateDescrOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
-    pub async_dependencies_ty: Vec<Type<'a>>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.spgemmop_handle")]
     pub desc: Type<'a>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
 
@@ -1631,16 +1480,17 @@ pub struct SpGEMMCreateDescrOp<'a> {
 /// ```mlir
 /// %token = gpu.spgemm_destroy_descr async [%dep] %desc
 /// ```
-///
-/// Generic form only (directive `custom<AsyncDependencies>`).
-#[mlir::op("gpu.spgemm_destroy_descr", results(async_token))]
+#[mlir::op("gpu.spgemm_destroy_descr", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $desc attr-dict", results(async_token))]
 pub struct SpGEMMDestroyDescrOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
     #[slot(desc_ty)]
     pub desc: ValueId,
-    pub async_dependencies_ty: Vec<Type<'a>>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.spgemmop_handle")]
     pub desc_ty: Type<'a>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
 
@@ -1671,9 +1521,7 @@ pub struct SpGEMMDestroyDescrOp<'a> {
 /// The matrix arguments can also be associated with one of the following
 /// operators: NON_TRANSPOSE, TRANSPOSE, CONJUGATE_TRANSPOSE. The default value
 /// is NON_TRANSPOSE.
-///
-/// Generic form only (directive `custom<AsyncDependencies>`).
-#[mlir::op("gpu.spgemm_work_estimation_or_compute", results(buffer_sz_new, async_token))]
+#[mlir::op("gpu.spgemm_work_estimation_or_compute", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) `{` $kind `}` $spmatA (`{` $modeA^ `}`)? `,` $spmatB (`{` $modeB^ `}`)? `,` $spmatC `,` $desc `,` $bufferSz `,` $buffer attr-dict `:` $computeType `into` type($buffer)", results(buffer_sz_new, async_token))]
 pub struct SpGEMMWorkEstimationOrComputeOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -1697,16 +1545,22 @@ pub struct SpGEMMWorkEstimationOrComputeOp<'a> {
     pub compute_type: Attribute<'a>,
     #[attr(dialect = "gpu<spgemm_work_estimation_or_compute_kind")]
     pub kind: Attribute<'a>,
-    pub async_dependencies_ty: Vec<Type<'a>>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.spgemmop_handle")]
     pub desc_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub spmat_a_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub spmat_b_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub spmat_c_ty: Type<'a>,
     #[dtype(is = index)]
     pub buffer_sz_ty: Type<'a>,
     pub buffer_ty: Type<'a>,
     #[dtype(is = index)]
     pub buffer_sz_new: Type<'a>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
 
@@ -1748,12 +1602,17 @@ pub struct SpMMBufferSizeOp<'a> {
     pub mode_b: Option<Attribute<'a>>,
     #[attr(name = "computeType")]
     pub compute_type: Attribute<'a>,
-    pub async_dependencies_ty: Vec<Type<'a>>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub spmat_a_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.dntensor_handle")]
     pub dnmat_b_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.dntensor_handle")]
     pub dnmat_c_ty: Type<'a>,
     #[dtype(is = index)]
     pub buffer_szs: Type<'a>,
+    #[dtype(is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
 
@@ -1777,9 +1636,7 @@ pub struct SpMMBufferSizeOp<'a> {
 /// ```mlir
 /// %token = gpu.spmm async [%dep] %spmatA{TRANSPOSE}, %dnmatB{TRANSPOSE}, %dnmatC, %buffers : type($buffers) into f32
 /// ```
-///
-/// Generic form only (directive `custom<AsyncDependencies>`).
-#[mlir::op("gpu.spmm", results(async_token))]
+#[mlir::op("gpu.spmm", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $spmatA (`{` $modeA^ `}`)? `,` $dnmatB (`{` $modeB^ `}`)? `,` $dnmatC `,` $buffers attr-dict `:` type($buffers) `into` $computeType", results(async_token))]
 pub struct SpMMOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -1797,11 +1654,16 @@ pub struct SpMMOp<'a> {
     pub mode_b: Option<Attribute<'a>>,
     #[attr(name = "computeType")]
     pub compute_type: Attribute<'a>,
-    pub async_dependencies_ty: Vec<Type<'a>>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub spmat_a_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.dntensor_handle")]
     pub dnmat_b_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.dntensor_handle")]
     pub dnmat_c_ty: Type<'a>,
     pub buffers_ty: Vec<Type<'a>>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
 
@@ -1825,9 +1687,7 @@ pub struct SpMMOp<'a> {
 /// ```mlir
 /// %buffersz, %token = gpu.spmv_buffer_size async [%dep] %spmatA{TRANSPOSE}, %dnX, %dnY into f32
 /// ```
-///
-/// Generic form only (directive `custom<AsyncDependencies>`).
-#[mlir::op("gpu.spmv_buffer_size", results(buffer_sz, async_token))]
+#[mlir::op("gpu.spmv_buffer_size", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $spmatA (`{` $modeA^ `}`)? `,` $dnX `,` $dnY attr-dict `into` $computeType", results(buffer_sz, async_token))]
 pub struct SpMVBufferSizeOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -1841,12 +1701,17 @@ pub struct SpMVBufferSizeOp<'a> {
     pub mode_a: Option<Attribute<'a>>,
     #[attr(name = "computeType")]
     pub compute_type: Attribute<'a>,
-    pub async_dependencies_ty: Vec<Type<'a>>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub spmat_a_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.dntensor_handle")]
     pub dn_x_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.dntensor_handle")]
     pub dn_y_ty: Type<'a>,
     #[dtype(is = index)]
     pub buffer_sz: Type<'a>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
 
@@ -1870,9 +1735,7 @@ pub struct SpMVBufferSizeOp<'a> {
 /// ```mlir
 /// %token = gpu.spmv async [%dep] %spmatA{TRANSPOSE}, %dnX, %dnY : memref<?xf64> into bf16
 /// ```
-///
-/// Generic form only (directive `custom<AsyncDependencies>`).
-#[mlir::op("gpu.spmv", results(async_token))]
+#[mlir::op("gpu.spmv", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $spmatA (`{` $modeA^ `}`)? `,` $dnX `,` $dnY `,` $buffer attr-dict `:` type($buffer) `into` $computeType", results(async_token))]
 pub struct SpMVOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -1888,11 +1751,16 @@ pub struct SpMVOp<'a> {
     pub mode_a: Option<Attribute<'a>>,
     #[attr(name = "computeType")]
     pub compute_type: Attribute<'a>,
-    pub async_dependencies_ty: Vec<Type<'a>>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub spmat_a_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.dntensor_handle")]
     pub dn_x_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.dntensor_handle")]
     pub dn_y_ty: Type<'a>,
     pub buffer_ty: Type<'a>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
 
@@ -1910,15 +1778,15 @@ pub struct SpMVOp<'a> {
 /// ```mlir
 /// %rows, %cols, %nnz, %token = gpu.spmat_get_size async [%dep] %spmatC
 /// ```
-///
-/// Generic form only (directive `custom<AsyncDependencies>`).
-#[mlir::op("gpu.spmat_get_size", results(rows, cols, nnz, async_token))]
+#[mlir::op("gpu.spmat_get_size", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $spmat attr-dict", results(rows, cols, nnz, async_token))]
 pub struct SpMatGetSizeOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
     #[slot(spmat_ty)]
     pub spmat: ValueId,
-    pub async_dependencies_ty: Vec<Type<'a>>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
+    #[dtype(is = "!gpu.sparse.spmat_handle")]
     pub spmat_ty: Type<'a>,
     #[dtype(is = index)]
     pub rows: Type<'a>,
@@ -1926,6 +1794,7 @@ pub struct SpMatGetSizeOp<'a> {
     pub cols: Type<'a>,
     #[dtype(is = index)]
     pub nnz: Type<'a>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
 
@@ -2378,13 +2247,13 @@ pub struct ThreadIdOp<'a> {
 /// // The gpu.wait op blocks until gpu.foo and gpu.bar have completed.
 /// gpu.wait [%t0, %t1]
 /// ```
-///
-/// Generic form only (directive `custom<AsyncDependencies>`).
-#[mlir::op("gpu.wait", results(async_token))]
+#[mlir::op("gpu.wait", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) attr-dict", results(async_token))]
 pub struct WaitOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
-    pub async_dependencies_ty: Vec<Type<'a>>,
+    #[dtype(is = "!gpu.async.token")]
+    pub async_dependencies_ty: Type<'a>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
 
@@ -2523,10 +2392,14 @@ pub struct YieldOp<'a> {
     pub values_ty: Vec<Type<'a>>,
 }
 
+pub use super::gpu_ops::Func;
+pub use super::gpu_ops::LaunchFunc;
+pub use super::gpu_ops::LaunchOp;
+
 /// The `gpu` dialect.
 #[mlir::dialect(
     "gpu",
-    ops = [AllReduceOp, AllocOp, BallotOp, BarrierOp, BinaryOp, BlockDimOp, BlockIdOp, ClusterBlockIdOp, ClusterDimBlocksOp, ClusterDimOp, ClusterIdOp, Create2To4SpMatOp, CreateBsrOp, CreateCooAoSOp, CreateCooOp, CreateCscOp, CreateCsrOp, CreateDnTensorOp, DeallocOp, DestroyDnTensorOp, DestroySpMatOp, DynamicSharedMemoryOp, super::gpu_ops::Func, GPUModuleOp, GlobalIdOp, GridDimOp, HostRegisterOp, HostUnregisterOp, InitializeNamedBarrierOp, LaneIdOp, super::gpu_ops::LaunchFunc, LaunchOp, MemcpyOp, MemsetOp, NumSubgroupsOp, PrintfOp, ReturnOp, RotateOp, SDDMMBufferSizeOp, SDDMMOp, SetCsrPointersOp, SetDefaultDeviceOp, ShuffleOp, SpGEMMCopyOp, SpGEMMCreateDescrOp, SpGEMMDestroyDescrOp, SpGEMMWorkEstimationOrComputeOp, SpMMBufferSizeOp, SpMMOp, SpMVBufferSizeOp, SpMVOp, SpMatGetSizeOp, SubgroupBroadcastOp, SubgroupIdOp, SubgroupMmaComputeOp, SubgroupMmaConstantMatrixOp, SubgroupMmaElementwiseOp, SubgroupMmaExtractThreadLocalOp, SubgroupMmaInsertThreadLocalOp, SubgroupMmaLoadMatrixOp, SubgroupMmaStoreMatrixOp, SubgroupReduceOp, SubgroupSizeOp, TerminatorOp, ThreadIdOp, WaitOp, WarpExecuteOnLane0Op, YieldOp],
+    ops = [AllReduceOp, AllocOp, BallotOp, BarrierOp, BinaryOp, BlockDimOp, BlockIdOp, ClusterBlockIdOp, ClusterDimBlocksOp, ClusterDimOp, ClusterIdOp, Create2To4SpMatOp, CreateBsrOp, CreateCooAoSOp, CreateCooOp, CreateCscOp, CreateCsrOp, CreateDnTensorOp, DeallocOp, DestroyDnTensorOp, DestroySpMatOp, DynamicSharedMemoryOp, super::gpu_ops::Func, GPUModuleOp, GlobalIdOp, GridDimOp, HostRegisterOp, HostUnregisterOp, InitializeNamedBarrierOp, LaneIdOp, super::gpu_ops::LaunchFunc, super::gpu_ops::LaunchOp, MemcpyOp, MemsetOp, NumSubgroupsOp, PrintfOp, ReturnOp, RotateOp, SDDMMBufferSizeOp, SDDMMOp, SetCsrPointersOp, SetDefaultDeviceOp, ShuffleOp, SpGEMMCopyOp, SpGEMMCreateDescrOp, SpGEMMDestroyDescrOp, SpGEMMWorkEstimationOrComputeOp, SpMMBufferSizeOp, SpMMOp, SpMVBufferSizeOp, SpMVOp, SpMatGetSizeOp, SubgroupBroadcastOp, SubgroupIdOp, SubgroupMmaComputeOp, SubgroupMmaConstantMatrixOp, SubgroupMmaElementwiseOp, SubgroupMmaExtractThreadLocalOp, SubgroupMmaInsertThreadLocalOp, SubgroupMmaLoadMatrixOp, SubgroupMmaStoreMatrixOp, SubgroupReduceOp, SubgroupSizeOp, TerminatorOp, ThreadIdOp, WaitOp, WarpExecuteOnLane0Op, YieldOp],
     dependents = ["arith"]
 )]
 pub struct GpuDialect;

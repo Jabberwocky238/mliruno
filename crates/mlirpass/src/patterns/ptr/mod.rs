@@ -1,6 +1,7 @@
 use mlirformat::{Attribute, Const, Type};
 
 use crate::{Body, Fold, Folded, OpId, ValueId};
+use mlirformat::ptr;
 
 #[derive(Clone, Copy)]
 enum Op {
@@ -29,7 +30,7 @@ impl PtrCanon {
         let mut like = None;
         let mut from = Some(op);
         while let Some(f) = from {
-            let Some(to) = b.def_named(b[f].operands()[0], "ptr.to_ptr") else { return like };
+            let Some(to) = b.def_of::<ptr::ToPtrOp>(b[f].operands()[0]) else { return like };
             let src = b[to].operands()[0];
             let ty = &b[b[f].results[0]].ty;
             if &b[src].ty != ty {
@@ -38,11 +39,11 @@ impl PtrCanon {
             if !Self::has_metadata(ty) {
                 like = Some(src);
             } else if let Some(md) = b[f].operands().get(1)
-                && b.def_named(*md, "ptr.get_metadata").is_some_and(|m| b[m].operands()[0] == src)
+                && b.def_of::<ptr::GetMetadataOp>(*md).is_some_and(|m| b[m].operands()[0] == src)
             {
                 like = Some(src);
             }
-            from = like.and_then(|v| b.def_named(v, "ptr.from_ptr"));
+            from = like.and_then(|v| b.def_of::<ptr::FromPtrOp>(v));
         }
         like
     }
@@ -51,10 +52,10 @@ impl PtrCanon {
         let mut ptr = None;
         let mut to = Some(op);
         while let Some(t) = to {
-            let Some(from) = b.def_named(b[t].operands()[0], "ptr.from_ptr") else { return ptr };
+            let Some(from) = b.def_of::<ptr::FromPtrOp>(b[t].operands()[0]) else { return ptr };
             let p = b[from].operands()[0];
             ptr = Some(p);
-            to = b.def_named(p, "ptr.to_ptr");
+            to = b.def_of::<ptr::ToPtrOp>(p);
         }
         ptr
     }

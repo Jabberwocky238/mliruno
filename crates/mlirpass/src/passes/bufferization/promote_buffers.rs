@@ -6,6 +6,7 @@ use mlirformat::{Error, FloatKind, ShapedKind, Type};
 
 use crate::{Body, OpId, Run, RegionId, ValueId};
 use mlirformat::{EffectKind, Trait};
+use mlirformat::{memref, scf_hand};
 
 #[pass("promote-buffers-to-stack", on = "func.func")]
 pub struct PromoteBuffersToStack {
@@ -76,7 +77,7 @@ impl ViewFlow {
 
 impl Body<'_> {
     fn is_loop(&self, op: OpId) -> bool {
-        self.has(op, Trait::LoopLikeOpInterface) || self[op].name() == "scf.while"
+        self.has(op, Trait::LoopLikeOpInterface) || self[op].is::<scf_hand::While>()
     }
 
     fn has_allocation_scope(&self, alloc: ValueId, aliases: &BTreeSet<ValueId>) -> bool {
@@ -123,12 +124,12 @@ impl Body<'_> {
     }
 
     fn is_small_alloc(&self, v: ValueId, max_bytes: u64, max_rank: usize) -> bool {
-        let Some(def) = self.def_named(v, "memref.alloc") else { return false };
+        let Some(def) = self.def_of::<memref::AllocOp>(v) else { return false };
         let Type::Shaped(s) = &self[v].ty else { return false };
         let Some(dims) = &s.shape else { return false };
         match self[v].ty.element_count() {
             Some(n) => Self::element_bits(&s.elem, u64::from(crate::DataLayout::index_bitwidth(self, def))).is_some_and(|bits| n as u64 * bits <= max_bytes * 8),
-            None => dims.len() <= max_rank && self[def].operands().iter().all(|o| self.def_named(*o, "memref.rank").is_some()),
+            None => dims.len() <= max_rank && self[def].operands().iter().all(|o| self.def_of::<memref::RankOp>(*o).is_some()),
         }
     }
 }

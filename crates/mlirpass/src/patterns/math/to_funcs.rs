@@ -2,12 +2,14 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::math;
 
 use mlirformat::{arith, Attribute, FunctionType, Type};
 use crate::{blocks, patterns};
 
 use crate::{BlockId, Body, ConversionRewriter, OpData, OpId, RegionId, ValueId};
 use mlirformat::{ApFloat, Const, Scalar};
+use mlirformat::{func, vector};
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -338,7 +340,7 @@ impl MathToFuncs {
     fn call(cr: &mut Cr<'_, '_, '_>, op: OpId, name: &str) -> bool {
         let Some((_, results)) = Self::callee(cr, op, name) else { return false };
         let ops = cr.rw.body[op].operands();
-        cr.replace_new(op, OpData::build("func.call").operands(&ops).with("callee", Attribute::SymbolRef(vec![String::from(name).into()])), &results);
+        cr.replace_gen_attrs::<func::Call>(op, &ops, &results, alloc::vec![mlirformat::NamedAttr::of("callee", Attribute::SymbolRef(vec![String::from(name).into()]))]);
         true
     }
 
@@ -377,18 +379,18 @@ impl MathToFuncs {
                 .iter()
                 .map(|v| {
                     let ty = Self::elem(&cr.rw.body[*v].ty);
-                    cr.build(OpData::build("vector.extract").operands(&[*v]).with("static_position", Attribute::dense_i64(&pos)), ty)
+                    cr.emit(vector::ExtractOp::new(*v, alloc::vec![], Attribute::dense_i64(&pos), cr.ty(*v), Type::Index, ty))
                 })
                 .collect();
             let s = cr.build(OpData::build(&name).operands(&ops), et.clone());
-            result = cr.build(OpData::build("vector.insert").operands(&[s, result]).with("static_position", Attribute::dense_i64(&pos)), vt.clone());
+            result = cr.emit(vector::InsertOp::new(s, result, alloc::vec![], Attribute::dense_i64(&pos), cr.ty(s), Type::Index, vt.clone()));
         }
         cr.replace_values(op, &[result]);
         true
     }
 
-    #[convert("math.ipowi")]
-    fn ipowi_call(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(math::IPowIOp)]
+    fn ipowi_call<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: math::IPowIOp<'a>) -> bool {
         let t = cr.rw.body[cr.rw.body[op].operands()[0]].ty.clone();
         if !matches!(t, Type::Integer { .. }) {
             return false;
@@ -396,8 +398,8 @@ impl MathToFuncs {
         Self::call(cr, op, &format!("__mlir_math_ipowi_{t}"))
     }
 
-    #[convert("math.fpowi")]
-    fn fpowi_call(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(math::FPowIOp)]
+    fn fpowi_call<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: math::FPowIOp<'a>) -> bool {
         if Self::is_vector(cr, op) {
             return false;
         }
@@ -406,8 +408,8 @@ impl MathToFuncs {
         Self::call(cr, op, &format!("__mlir_math_fpowi_{bt}_{pt}"))
     }
 
-    #[convert("math.ctlz", when = convert_ctlz)]
-    fn ctlz_call(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(math::CountLeadingZerosOp, when = convert_ctlz)]
+    fn ctlz_call<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: math::CountLeadingZerosOp<'a>) -> bool {
         if Self::is_vector(cr, op) {
             return false;
         }

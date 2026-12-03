@@ -1,5 +1,6 @@
 use mlirformat::interfaces::types::Ofr;
 use mlirformat::tensor;
+use mlirformat::{bufferization, func};
 mod analysis;
 
 #[cfg(feature = "dialect.func")]
@@ -145,7 +146,7 @@ impl BufferizationOptions {
         }
         if !self.deny_funcs.is_empty() {
             let mut f = Some(op);
-            while let Some(x) = f.filter(|x| b[*x].name() != "func.func") {
+            while let Some(x) = f.filter(|x| !b[*x].is::<func::FuncOp>()) {
                 f = b.parent_op(x);
             }
             if f.and_then(|f| b.sym_name(f)).is_some_and(|n| self.deny_funcs.iter().any(|d| *d == n)) {
@@ -557,7 +558,7 @@ impl<'o> AnalysisState<'o> {
     pub fn in_place(&self, b: &Body<'_>, u: Operand) -> bool {
         match &self.one_shot {
             Some(o) => o.inplace.contains(&u),
-            None => b[u.0].name() == "bufferization.to_buffer" || !self.writes(b, u),
+            None => b[u.0].is::<bufferization::ToBufferOp>() || !self.writes(b, u),
         }
     }
 
@@ -723,7 +724,7 @@ impl<'o> AnalysisState<'o> {
             let t = self.allocate_tensor_for(rw, v, copy)?;
             let alloc = rw.body.owner_of(t);
             for (user, k) in rw.body.uses_of(v) {
-                if user == alloc || rw.body[user].name() == "tensor.dim" {
+                if user == alloc || rw.body[user].is::<tensor::DimOp>() {
                     continue;
                 }
                 rw.modify(user, |b| b.set_operand(user, k, t));
@@ -753,7 +754,7 @@ impl<'o> AnalysisState<'o> {
                 for (d, s) in shape.iter().enumerate() {
                     if *s == mlirformat::Dim::DYNAMIC {
                         let k = rw.value_of(Ofr::C(d as i64));
-                        let dim = rw.gen_op::<tensor::DimOp>(&[v, k], &[Type::Index]);
+                        let dim = rw.emit(tensor::DimOp::new(v, k, rw.body[v].ty.clone(), Type::Index, Type::Index));
                         dynamic.push(rw.body[dim].results[0]);
                     }
                 }

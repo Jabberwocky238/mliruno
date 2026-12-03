@@ -50,7 +50,7 @@ pub struct ConvertGpuToRocdl {
 
 impl ConvertGpuToRocdl {
     fn bare_ptr_ok(body: &Body<'_>, op: OpId) -> bool {
-        body.ops_in(op).into_iter().filter(|f| body[*f].name == "gpu.func").all(|f| match body[f].get("function_type") {
+        body.ops_in(op).into_iter().filter(|f| body[*f].name() == "gpu.func").all(|f| match body[f].get("function_type") {
             Some(Attribute::Type(Type::Function(fty))) => fty.inputs.iter().all(|t| match t {
                 Type::Shaped(s) if s.kind == mlirformat::ShapedKind::MemRef => s.shape.as_ref().is_some_and(|sh| sh.iter().all(|d| matches!(d, mlirformat::Dim::Static(_)))) && s.extras.iter().all(|a| !a.is_layout()),
                 _ => true,
@@ -66,7 +66,7 @@ impl crate::Run for ConvertGpuToRocdl {
             body[op].set("llvm.data_layout", Attribute::str(AMDGCN_DATA_LAYOUT));
         }
         let blk = body.top_block(op);
-        let funcs: Vec<OpId> = body.ops(blk).filter(|f| body[*f].name == "func.func").collect();
+        let funcs: Vec<OpId> = body.ops(blk).filter(|f| body[*f].name() == "func.func").collect();
         for f in funcs {
             body[f].set("llvm.emit_c_interface", Attribute::Unit);
         }
@@ -85,7 +85,7 @@ impl crate::Run for ConvertGpuToRocdl {
             crate::GpuPromoteShuffleToPermlane::patterns(&mut set);
         }
         let config = crate::GreedyConfig { region_simplify: crate::RegionSimplify::Aggressive, ..crate::GreedyConfig::default() };
-        for r in body[op].regions.clone() {
+        for r in body[op].regions().clone() {
             body.apply_greedily(r, &set, &config);
         }
         let mut tc = LlvmConverter::build(llvm);
@@ -131,14 +131,14 @@ impl crate::Run for ConvertGpuToRocdl {
         for o in ILLEGAL_LLVM {
             target.illegal_op(o);
         }
-        let f32_operand = |b: &Body<'_>, o: OpId| Some(b[o].operands.iter().any(|v| b[*v].ty == Type::Float(FloatKind::F32)));
+        let f32_operand = |b: &Body<'_>, o: OpId| Some(b[o].operands().iter().any(|v| b[*v].ty == Type::Float(FloatKind::F32)));
         target.op("llvm.intr.exp", crate::Action::Dynamic(alloc::boxed::Box::new(f32_operand)));
         target.op("llvm.intr.log", crate::Action::Dynamic(alloc::boxed::Box::new(f32_operand)));
         target.op("gpu.yield", crate::Action::Legal).op("gpu.module", crate::Action::Legal);
         Converter::new(&target, &patterns, ConversionConfig::default()).apply(body, &[op], Mode::Partial)?;
-        let funcs: Vec<OpId> = body.ops_in(op).into_iter().filter(|f| body[*f].name == "llvm.func").collect();
+        let funcs: Vec<OpId> = body.ops_in(op).into_iter().filter(|f| body[*f].name() == "llvm.func").collect();
         for f in funcs {
-            let Some(sizes) = body[f].get("rocdl.reqd_work_group_size").and_then(Attribute::dense_values) else { continue };
+            let Some(sizes) = body[f].get("rocdl.reqd_work_group_size").and_then(|a| Attribute::dense_values(&a)) else { continue };
             let flat: i64 = sizes.iter().product();
             body[f].set("rocdl.flat_work_group_size", Attribute::str(&format!("{flat},{flat}")));
         }

@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 use super::memslot::{Promotable};
 use mlirformat::interfaces::types::{MemorySlot};
 use crate::{BlockId, Body, OpData, OpId, RegionId, Rewriter, ValueId};
+use mlirformat::scf;
 
 pub struct ScfSlots;
 
@@ -99,7 +100,7 @@ impl Promotable for ScfSlots {
         match k {
             RegionOp::ExecuteRegion => {
                 for block in rw.body[regions[0]].blocks.clone() {
-                    if rw.body.last_op(block).is_some_and(|t| rw.body[t].name() == "scf.yield") {
+                    if rw.body.last_op(block).is_some_and(|t| rw.body[t].is::<scf::YieldOp>()) {
                         Self::update_terminator(rw.body, block, reaching, at_end);
                     }
                 }

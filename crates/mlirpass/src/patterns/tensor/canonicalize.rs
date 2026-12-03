@@ -12,6 +12,7 @@ use crate::{ComposeCollapseOfExpand, ComposeExpandOfCollapse, ComposeReassociati
 use mlirformat::interfaces::types::Ofr;
 use crate::{Body, Fold, Folded, Mapping, OpData, OpId, Rewriter, ValueId};
 use mlirformat::{AffineExpr, AffineMap, Const, Trait};
+use mlirformat::{linalg, scf};
 
 struct Tn;
 
@@ -182,7 +183,7 @@ impl<'a> Body<'a> {
     }
 
     pub fn foldable_cast(&self, v: ValueId) -> Option<OpId> {
-        self.def_named(v, "tensor.cast").filter(|c| self.cast_into_consumer(*c))
+        self.def_of::<tensor::CastOp>(v).filter(|c| self.cast_into_consumer(*c))
     }
 
     fn static_dims(&self, ty: &Type<'a>, dynamic: &[ValueId]) -> (Type<'a>, Vec<ValueId>) {
@@ -218,7 +219,7 @@ impl<'a> Body<'a> {
         let region = self[pad].regions()[0];
         let block = *self[region].blocks.first()?;
         let y = self.last_op(block)?;
-        if self[y].name() != "tensor.yield" {
+        if !self[y].is::<tensor::YieldOp>() {
             return None;
         }
         let v = self[y].operands()[0];
@@ -249,7 +250,7 @@ impl<'a> Rewriter<'_, 'a> {
     }
 
     fn replace_with_cast(&mut self, op: OpId, v: ValueId, ty: Type<'a>) {
-        self.replace_gen::<tensor::CastOp>(op, &[v], &[ty]);
+        self.replace_by(op, tensor::CastOp::new(v, self.body[v].ty.clone(), ty));
     }
 
     fn pad_data(&self, pad: OpId, src: ValueId, low: &[Ofr], high: &[Ofr]) -> OpData<'a> {
@@ -275,7 +276,7 @@ impl<'a> Rewriter<'_, 'a> {
     }
 
     fn before_parallel_parent(&mut self, op: OpId) {
-        if let Some(p) = self.body.parent_op(op).filter(|p| self.body[*p].name() == "scf.forall.in_parallel") {
+        if let Some(p) = self.body.parent_op(op).filter(|p| self.body[*p].is::<scf::InParallelOp>()) {
             self.set_before(p);
         } else {
             self.set_before(op);
@@ -366,7 +367,7 @@ fn insert_slice_cast(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     if !ofr_in_bounds(&b[dst].ty.dims().unwrap_or_default(), &o, &s, &t) {
         return false;
     }
-    let parallel = b[op].name() == "tensor.parallel_insert_slice";
+    let parallel = b[op].is::<tensor::ParallelInsertSliceOp>();
     let name = alloc::string::String::from(b[op].name());
     let old_dst_ty = b[dst0].ty.clone();
     let new_dst_ty = b[dst].ty.clone();
@@ -422,19 +423,19 @@ pub struct TensorCanon;
 
 #[crate::patterns]
 impl TensorCanon {
-    #[rewrite("tensor.bitcast")]
-    fn chained_tensor_bitcast(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::BitcastOp)]
+    fn chained_tensor_bitcast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::BitcastOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(inner) = b.def_named(b[op].operands()[0], "tensor.bitcast") else { return false };
+        let Some(inner) = b.def_of::<tensor::BitcastOp>(b[op].operands()[0]) else { return false };
         let (src, ty) = (b[inner].operands()[0], b[b[op].results[0]].ty.clone());
-        rw.replace_gen::<tensor::BitcastOp>(op, &[src], &[ty]);
+        rw.replace_by(op, tensor::BitcastOp::new(src, rw.body[src].ty.clone(), ty));
         true
     }
 
-    #[rewrite("tensor.cast")]
-    fn chained_tensor_cast(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::CastOp)]
+    fn chained_tensor_cast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::CastOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(inner) = b.def_named(b[op].operands()[0], "tensor.cast") else { return false };
+        let Some(inner) = b.def_of::<tensor::CastOp>(b[op].operands()[0]) else { return false };
         let src = b[inner].operands()[0];
         let (s, m, r) = (b[src].ty.clone(), b[b[inner].results[0]].ty.clone(), b[b[op].results[0]].ty.clone());
         let Some(first) = Tn::join(&s, &m).and_then(|j| Tn::join(&j, &r)) else { return false };
@@ -445,12 +446,12 @@ impl TensorCanon {
         true
     }
 
-    #[rewrite("tensor.cast")]
-    fn tensor_cast_extract_slice(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::CastOp)]
+    fn tensor_cast_extract_slice<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::CastOp<'a>) -> bool {
         let b = &*rw.body;
         let rt = b[b[op].results[0]].ty.clone();
         let Some(rdims) = Tn::ranked(&rt).and_then(|_| rt.dims()) else { return false };
-        let Some(ext) = b.def_named(b[op].operands()[0], "tensor.extract_slice") else { return false };
+        let Some(ext) = b.def_of::<tensor::ExtractSliceOp>(b[op].operands()[0]) else { return false };
         if !b.cast_into_producer(op) || Some(&rdims) == (b[b[op].operands()[0]].ty).dims().as_ref() {
             return false;
         }
@@ -472,23 +473,23 @@ impl TensorCanon {
         true
     }
 
-    #[rewrite("tensor.collapse_shape")]
-    fn collapse_with_constant(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::CollapseShapeOp)]
+    fn collapse_with_constant<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::CollapseShapeOp<'a>) -> bool {
         reshape_with_constant(rw, op)
     }
 
-    #[rewrite("tensor.collapse_shape")]
-    fn collapse_with_splat(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::CollapseShapeOp)]
+    fn collapse_with_splat<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::CollapseShapeOp<'a>) -> bool {
         reshape_with_splat(rw, op)
     }
 
-    #[rewrite("tensor.collapse_shape")]
-    fn collapse_with_from_elements(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::CollapseShapeOp)]
+    fn collapse_with_from_elements<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::CollapseShapeOp<'a>) -> bool {
         reshape_with_from_elements(rw, op)
     }
 
-    #[rewrite("tensor.collapse_shape")]
-    fn fold_collapse_of_cast_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::CollapseShapeOp)]
+    fn fold_collapse_of_cast_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::CollapseShapeOp<'a>) -> bool {
         let b = &*rw.body;
         let Some(cast) = b.foldable_cast(b[op].operands()[0]) else { return false };
         let src = b[cast].operands()[0];
@@ -506,8 +507,8 @@ impl TensorCanon {
         true
     }
 
-    #[rewrite("tensor.concat")]
-    fn single_input_concat_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::ConcatOp)]
+    fn single_input_concat_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ConcatOp<'a>) -> bool {
         let b = &*rw.body;
         let [v] = b[op].operands()[..] else { return false };
         let rt = b[b[op].results[0]].ty.clone();
@@ -515,8 +516,8 @@ impl TensorCanon {
         true
     }
 
-    #[rewrite("tensor.concat")]
-    fn infer_concat_operand_types(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::ConcatOp)]
+    fn infer_concat_operand_types<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ConcatOp<'a>) -> bool {
         let b = &*rw.body;
         let dim = concat_dim(b, op);
         let Some(inferred) = b.concat_type(&b[op].operands(), dim) else { return false };
@@ -541,8 +542,8 @@ impl TensorCanon {
         true
     }
 
-    #[rewrite("tensor.concat")]
-    fn infer_concat_result_type(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::ConcatOp)]
+    fn infer_concat_result_type<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ConcatOp<'a>) -> bool {
         let b = &*rw.body;
         let dim = concat_dim(b, op);
         let Some(inferred) = b.concat_type(&b[op].operands(), dim) else { return false };
@@ -557,17 +558,17 @@ impl TensorCanon {
         true
     }
 
-    #[rewrite("tensor.dim")]
-    fn dim_of_cast_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::DimOp)]
+    fn dim_of_cast_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::DimOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(cast) = b.def_named(b[op].operands()[0], "tensor.cast") else { return false };
+        let Some(cast) = b.def_of::<tensor::CastOp>(b[op].operands()[0]) else { return false };
         let (src, i) = (b[cast].operands()[0], b[op].operands()[1]);
-        rw.replace_gen::<tensor::DimOp>(op, &[src, i], &[Type::Index]);
+        rw.replace_by(op, tensor::DimOp::new(src, i, rw.body[src].ty.clone(), Type::Index, Type::Index));
         true
     }
 
-    #[rewrite("tensor.dim")]
-    fn dim_of_dest_style_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::DimOp)]
+    fn dim_of_dest_style_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::DimOp<'a>) -> bool {
         let b = &*rw.body;
         let src = b[op].operands()[0];
         let (Some(d), crate::Def::Result(_, k)) = (b.def_op(src), b[src].def) else { return false };
@@ -577,10 +578,10 @@ impl TensorCanon {
         true
     }
 
-    #[rewrite("tensor.dim")]
-    fn dim_of_reshape_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::DimOp)]
+    fn dim_of_reshape_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::DimOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(r) = b.def_named(b[op].operands()[0], "tensor.reshape") else { return false };
+        let Some(r) = b.def_of::<tensor::ReshapeOp>(b[op].operands()[0]) else { return false };
         let (shape, i) = (b[r].operands()[1], b[op].operands()[1]);
         let elem = b[shape].ty.element_type().clone();
         rw.set_after(op);
@@ -592,13 +593,13 @@ impl TensorCanon {
         true
     }
 
-    #[rewrite("tensor.cast")]
-    fn fold_empty_tensor_with_cast_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::CastOp)]
+    fn fold_empty_tensor_with_cast_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::CastOp<'a>) -> bool {
         let b = &*rw.body;
         if !b.cast_into_producer(op) {
             return false;
         }
-        let Some(e) = b.def_named(b[op].operands()[0], "tensor.empty") else { return false };
+        let Some(e) = b.def_of::<tensor::EmptyOp>(b[op].operands()[0]) else { return false };
         let rt = b[b[op].results[0]].ty.clone();
         let (Some(rs), Some(ed)) = (rt.dims(), (b[b[e].results[0]].ty).dims()) else { return false };
         let dynamic_operands = b[e].operands();
@@ -627,11 +628,11 @@ impl TensorCanon {
         true
     }
 
-    #[rewrite("tensor.dim")]
-    fn fold_empty_tensor_with_dim_op(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::DimOp)]
+    fn fold_empty_tensor_with_dim_op<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::DimOp<'a>) -> bool {
         let b = &*rw.body;
         let Some(i) = b.const_index(b[op].operands()[1]) else { return false };
-        let Some(e) = b.def_named(b[op].operands()[0], "tensor.empty") else { return false };
+        let Some(e) = b.def_of::<tensor::EmptyOp>(b[op].operands()[0]) else { return false };
         let dims = (b[b[e].results[0]].ty).dims().unwrap_or_default();
         if i < 0 || i as usize >= dims.len() || dims[i as usize] != Dim::DYNAMIC {
             return false;
@@ -642,8 +643,8 @@ impl TensorCanon {
         true
     }
 
-    #[rewrite("tensor.empty")]
-    fn replace_empty_tensor_static_shape_dims(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::EmptyOp)]
+    fn replace_empty_tensor_static_shape_dims<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::EmptyOp<'a>) -> bool {
         let b = &*rw.body;
         let ty = b[b[op].results[0]].ty.clone();
         let (new_ty, kept) = b.static_dims(&ty, &b[op].operands());
@@ -656,8 +657,8 @@ impl TensorCanon {
         true
     }
 
-    #[rewrite("tensor.expand_shape")]
-    fn convert_to_static_expand_shape(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::ExpandShapeOp)]
+    fn convert_to_static_expand_shape<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ExpandShapeOp<'a>) -> bool {
         let b = &*rw.body;
         let Some(cast) = b.foldable_cast(b[op].operands()[0]) else { return false };
         let cast_src = (b[b[cast].operands()[0]].ty).dims().unwrap_or_default();
@@ -709,25 +710,25 @@ impl TensorCanon {
         true
     }
 
-    #[rewrite("tensor.expand_shape")]
-    fn expand_with_constant(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::ExpandShapeOp)]
+    fn expand_with_constant<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ExpandShapeOp<'a>) -> bool {
         reshape_with_constant(rw, op)
     }
 
-    #[rewrite("tensor.expand_shape")]
-    fn expand_with_splat(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::ExpandShapeOp)]
+    fn expand_with_splat<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ExpandShapeOp<'a>) -> bool {
         reshape_with_splat(rw, op)
     }
 
-    #[rewrite("tensor.expand_shape")]
-    fn expand_with_from_elements(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::ExpandShapeOp)]
+    fn expand_with_from_elements<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ExpandShapeOp<'a>) -> bool {
         reshape_with_from_elements(rw, op)
     }
 
-    #[rewrite("tensor.extract")]
-    fn extract_from_tensor_cast(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::ExtractOp)]
+    fn extract_from_tensor_cast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ExtractOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(cast) = b.def_named(b[op].operands()[0], "tensor.cast") else { return false };
+        let Some(cast) = b.def_of::<tensor::CastOp>(b[op].operands()[0]) else { return false };
         let src = b[cast].operands()[0];
         if Tn::ranked(&b[src].ty).is_none() {
             return false;
@@ -739,13 +740,13 @@ impl TensorCanon {
         true
     }
 
-    #[rewrite("tensor.extract_slice")]
-    fn extract_slice_constant_arguments(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::ExtractSliceOp)]
+    fn extract_slice_constant_arguments<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ExtractSliceOp<'a>) -> bool {
         constant_slice_arguments(rw, op, false)
     }
 
-    #[rewrite("tensor.extract_slice")]
-    fn extract_slice_op_cast_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::ExtractSliceOp)]
+    fn extract_slice_op_cast_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ExtractSliceOp<'a>) -> bool {
         let b = &*rw.body;
         if b[op].operands().iter().any(|v| b.is_const_index(*v)) {
             return false;
@@ -761,10 +762,10 @@ impl TensorCanon {
         true
     }
 
-    #[rewrite("tensor.extract")]
-    fn extract_element_from_index_cast(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::ExtractOp)]
+    fn extract_element_from_index_cast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ExtractOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(ic) = b.def_named(b[op].operands()[0], "arith.index_cast") else { return false };
+        let Some(ic) = b.def_of::<arith::IndexCast>(b[op].operands()[0]) else { return false };
         let input = b[ic].operands()[0];
         let elem = b[input].ty.element_type().clone();
         let mut ops = vec![input];
@@ -772,14 +773,14 @@ impl TensorCanon {
         let ty = b[b[op].results[0]].ty.clone();
         rw.set_before(op);
         let e = rw.single(OpData::build("tensor.extract").operands(&ops), elem);
-        rw.replace_gen::<arith::IndexCast>(op, &[e], &[ty]);
+        rw.replace_by(op, arith::IndexCast::new(e, rw.body[e].ty.clone(), ty));
         true
     }
 
-    #[rewrite("tensor.extract")]
-    fn extract_from_tensor_generate(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::ExtractOp)]
+    fn extract_from_tensor_generate<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ExtractOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(g) = b.def_named(b[op].operands()[0], "tensor.generate") else { return false };
+        let Some(g) = b.def_of::<tensor::GenerateOp>(b[op].operands()[0]) else { return false };
         if !b.would_be_trivially_dead(g) {
             return false;
         }
@@ -800,8 +801,8 @@ impl TensorCanon {
         true
     }
 
-    #[rewrite("tensor.generate")]
-    fn static_tensor_generate(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::GenerateOp)]
+    fn static_tensor_generate<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::GenerateOp<'a>) -> bool {
         let b = &*rw.body;
         let ty = b[b[op].results[0]].ty.clone();
         let (new_ty, kept) = b.static_dims(&ty, &b[op].operands());
@@ -819,23 +820,23 @@ impl TensorCanon {
         true
     }
 
-    #[rewrite("tensor.insert_slice")]
-    fn insert_slice_constant_arguments(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::InsertSliceOp)]
+    fn insert_slice_constant_arguments<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::InsertSliceOp<'a>) -> bool {
         constant_slice_arguments(rw, op, true)
     }
 
-    #[rewrite("tensor.insert_slice")]
-    fn insert_slice_op_cast_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::InsertSliceOp)]
+    fn insert_slice_op_cast_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::InsertSliceOp<'a>) -> bool {
         insert_slice_cast(rw, op)
     }
 
-    #[rewrite("tensor.insert_slice")]
-    fn insert_slice_op_source_cast_inserter(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::InsertSliceOp)]
+    fn insert_slice_op_source_cast_inserter<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::InsertSliceOp<'a>) -> bool {
         insert_slice_source_cast(rw, op)
     }
 
-    #[rewrite("tensor.pad")]
-    fn fold_static_zero_padding(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::PadOp)]
+    fn fold_static_zero_padding<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::PadOp<'a>) -> bool {
         let b = &*rw.body;
         let [l, h] = b.pad_lists(op);
         if !l.iter().chain(&h).all(|x| b.ofr_int(*x) == Some(0)) || b[op].get("nofold").is_some() {
@@ -846,8 +847,8 @@ impl TensorCanon {
         true
     }
 
-    #[rewrite("tensor.pad")]
-    fn fold_source_tensor_cast(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::PadOp)]
+    fn fold_source_tensor_cast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::PadOp<'a>) -> bool {
         let b = &*rw.body;
         let src = b[op].operands()[0];
         let Some(cast) = b.foldable_cast(src) else { return false };
@@ -868,13 +869,13 @@ impl TensorCanon {
         true
     }
 
-    #[rewrite("tensor.pad")]
-    fn fold_target_tensor_cast(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::PadOp)]
+    fn fold_target_tensor_cast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::PadOp<'a>) -> bool {
         let b = &*rw.body;
         let r = b[op].results[0];
         let Some(u) = b[r].uses.single() else { return false };
         let cast = u.op;
-        if b[cast].name() != "tensor.cast" {
+        if !b[cast].is::<tensor::CastOp>() {
             return false;
         }
         let ct = b[b[cast].results[0]].ty.clone();
@@ -891,12 +892,12 @@ impl TensorCanon {
         true
     }
 
-    #[rewrite("tensor.pad")]
-    fn fold_orthogonal_paddings(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::PadOp)]
+    fn fold_orthogonal_paddings<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::PadOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(inner) = b.def_named(b[op].operands()[0], "tensor.extract_slice") else { return false };
-        let Some(outer_pad) = b.def_named(b[inner].operands()[0], "tensor.pad").filter(|p| b[*p].get("nofold").is_none()) else { return false };
-        let Some(outer) = b.def_named(b[outer_pad].operands()[0], "tensor.extract_slice") else { return false };
+        let Some(inner) = b.def_of::<tensor::ExtractSliceOp>(b[op].operands()[0]) else { return false };
+        let Some(outer_pad) = b.def_of::<tensor::PadOp>(b[inner].operands()[0]).filter(|p| b[*p].get("nofold").is_none()) else { return false };
+        let Some(outer) = b.def_of::<tensor::ExtractSliceOp>(b[outer_pad].operands()[0]) else { return false };
         let rank = (b[b[op].operands()[0]].ty).dims().map_or(0, |d| d.len());
         if (b[b[outer].operands()[0]].ty).dims().map_or(0, |d| d.len()) != rank {
             return false;
@@ -1011,13 +1012,13 @@ impl TensorCanon {
         true
     }
 
-    #[rewrite("tensor.pad")]
-    fn fold_consecutive_constant_padding(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::PadOp)]
+    fn fold_consecutive_constant_padding<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::PadOp<'a>) -> bool {
         let b = &*rw.body;
         if b[op].get("nofold").is_some() {
             return false;
         }
-        let Some(p) = b.def_named(b[op].operands()[0], "tensor.pad").filter(|p| b[*p].get("nofold").is_none()) else { return false };
+        let Some(p) = b.def_of::<tensor::PadOp>(b[op].operands()[0]).filter(|p| b[*p].get("nofold").is_none()) else { return false };
         let (Some(cv), Some(pv)) = (b.constant_padding(op), b.constant_padding(p)) else { return false };
         if cv != pv {
             return false;
@@ -1036,18 +1037,18 @@ impl TensorCanon {
         true
     }
 
-    #[rewrite("tensor.parallel_insert_slice")]
-    fn parallel_insert_slice_constant_arguments(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::ParallelInsertSliceOp)]
+    fn parallel_insert_slice_constant_arguments<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ParallelInsertSliceOp<'a>) -> bool {
         constant_slice_arguments(rw, op, true)
     }
 
-    #[rewrite("tensor.parallel_insert_slice")]
-    fn parallel_insert_slice_op_cast_folder(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::ParallelInsertSliceOp)]
+    fn parallel_insert_slice_op_cast_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ParallelInsertSliceOp<'a>) -> bool {
         insert_slice_cast(rw, op)
     }
 
-    #[rewrite("tensor.parallel_insert_slice")]
-    fn parallel_insert_slice_op_source_cast_inserter(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::ParallelInsertSliceOp)]
+    fn parallel_insert_slice_op_source_cast_inserter<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ParallelInsertSliceOp<'a>) -> bool {
         insert_slice_source_cast(rw, op)
     }
 }
@@ -1066,7 +1067,7 @@ impl crate::Pattern for FoldTensorCastProducerOp {
     fn rewrite(&self, rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         let b = &*rw.body;
         let Some(inits) = b.dps_inits(op) else { return false };
-        if b[op].name() == "tensor.insert_slice" || b.has(op, Trait::LoopLikeOpInterface) || matches!(&*b[op].name(), "linalg.pack" | "linalg.unpack") {
+        if b[op].is::<tensor::InsertSliceOp>() || b.has(op, Trait::LoopLikeOpInterface) || (b[op].is::<linalg::PackOp>() || b[op].is::<linalg::UnPackOp>()) {
             return false;
         }
         let foldable = |v: &ValueId| !matches!(b[*v].def, crate::Def::Arg(..)) && b.foldable_cast(*v).is_some();
@@ -1155,18 +1156,18 @@ fn reshape_with_constant(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
 
 fn reshape_with_splat(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     let b = &*rw.body;
-    let Some(s) = b.def_named(b[op].operands()[0], "tensor.splat") else { return false };
+    let Some(s) = b.def_of::<tensor::SplatOp>(b[op].operands()[0]) else { return false };
     if !Tn::static_shape(&b[b[s].results[0]].ty) {
         return false;
     }
     let (input, ty) = (b[s].operands()[0], b[b[op].results[0]].ty.clone());
-    rw.replace_gen::<tensor::SplatOp>(op, &[input], &[ty]);
+    rw.replace_by(op, tensor::SplatOp::new(input, alloc::vec![], rw.body[input].ty.clone(), Type::Index, ty));
     true
 }
 
 fn reshape_with_from_elements(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     let b = &*rw.body;
-    let Some(fe) = b.def_named(b[op].operands()[0], "tensor.from_elements") else { return false };
+    let Some(fe) = b.def_of::<tensor::FromElementsOp>(b[op].operands()[0]) else { return false };
     let ty = b[b[op].results[0]].ty.clone();
     if !Tn::static_shape(&ty) {
         return false;
@@ -1193,11 +1194,11 @@ impl TensorCanon {
                 if dims[i as usize] != Dim::DYNAMIC {
                     return Folded::Attr(Attribute::index(dims[i as usize])).into();
                 }
-                if let Some(g) = b.def_named(ops[0], "tensor.generate") {
+                if let Some(g) = b.def_of::<tensor::GenerateOp>(ops[0]) {
                     let k = dims[..i as usize].iter().filter(|d| **d == Dim::DYNAMIC).count();
                     return Folded::Value(b[g].operands()[k]).into();
                 }
-                if let Some(s) = b.def_named(ops[0], "tensor.extract_slice") {
+                if let Some(s) = b.def_of::<tensor::ExtractSliceOp>(ops[0]) {
                     let src_rank = (b[b[s].operands()[0]].ty).dims().map_or(0, |d| d.len());
                     if src_rank == dims.len()
                         && let Ofr::V(v) = b.slice_lists(s)[1][i as usize]
@@ -1224,7 +1225,7 @@ impl TensorCanon {
                     let Some(i) = a.as_ref().and_then(|a| Const::try_from(a).ok()).filter(|c| !c.elements).and_then(|c| c.as_int()) else { return Fold::Failed };
                     idx.push(i.signed() as i64);
                 }
-                if let Some(fe) = b.def_named(ops[0], "tensor.from_elements") {
+                if let Some(fe) = b.def_of::<tensor::FromElementsOp>(ops[0]) {
                     let dims = (b[b[fe].results[0]].ty).dims().unwrap_or_default();
                     let (mut flat, mut stride) = (0i64, 1i64);
                     for i in (0..dims.len()).rev() {
@@ -1243,7 +1244,7 @@ impl TensorCanon {
                         return Folded::Attr(Const::scalar(k.at(flat as usize), k.ty.element_type().clone()).into()).into();
                     }
                 }
-                if let Some(ins) = b.def_named(ops[0], "tensor.insert") {
+                if let Some(ins) = b.def_of::<tensor::InsertOp>(ops[0]) {
                     let same = |x: ValueId, y: ValueId| x == y || b.constant_of(x).is_some_and(|a| Some(a) == b.constant_of(y));
                     let ii = &b[ins].operands()[2..];
                     if b[b[ins].operands()[0]].ty == rt && ii.len() == ops.len() - 1 && ii.iter().zip(&ops[1..]).all(|(x, y)| same(*x, *y)) {
@@ -1272,7 +1273,7 @@ impl TensorCanon {
                 if let Some(a) = reshape_constant(c[0].as_ref(), &rt) {
                     return Folded::Attr(a).into();
                 }
-                if let Some(p) = b.def_named(ops[0], "tensor.reshape") {
+                if let Some(p) = b.def_of::<tensor::ReshapeOp>(ops[0]) {
                     let s = b[p].operands()[0];
                     b.set_operand(op, 0, s);
                     return Fold::InPlace;
@@ -1285,7 +1286,7 @@ impl TensorCanon {
                 if dims.len() <= 1 {
                     return Folded::Value(src).into();
                 }
-                if let Some(fe) = b.def_named(ops[1], "tensor.from_elements") {
+                if let Some(fe) = b.def_of::<tensor::FromElementsOp>(ops[1]) {
                     let els = &b[fe].operands();
                     let mut noop = dims.len() == els.len();
                     for (id, e) in els.iter().enumerate() {
@@ -1296,7 +1297,7 @@ impl TensorCanon {
                             noop &= k == dims[id];
                             continue;
                         }
-                        if let Some(d) = b.def_named(*e, "tensor.dim") {
+                        if let Some(d) = b.def_of::<tensor::DimOp>(*e) {
                             noop &= b[d].operands()[0] == src && b.const_index(b[d].operands()[1]) == Some(id as i64);
                             continue;
                         }
@@ -1318,7 +1319,7 @@ impl TensorCanon {
                 if b[src].ty == rt && b.identity_slice(op, &rt.dims().unwrap_or_default()) {
                     return Folded::Value(src).into();
                 }
-                if let Some(ins) = b.def_named(src, "tensor.insert_slice")
+                if let Some(ins) = b.def_of::<tensor::InsertSliceOp>(src)
                     && b[b[ins].operands()[0]].ty == rt
                     && b.slice_lists(ins) == b.slice_lists(op)
                 {
@@ -1331,7 +1332,7 @@ impl TensorCanon {
                 if Tn::static_shape(&b[src].ty) && Tn::static_shape(&rt) && b[src].ty == rt && b.identity_slice(op, &rt.dims().unwrap_or_default()) {
                     return Folded::Value(src).into();
                 }
-                if let Some(prev) = b.def_named(dst, "tensor.insert_slice")
+                if let Some(prev) = b.def_of::<tensor::InsertSliceOp>(dst)
                     && b[b[prev].operands()[0]].ty == b[src].ty
                     && b.slice_lists(prev) == b.slice_lists(op)
                 {
@@ -1339,7 +1340,7 @@ impl TensorCanon {
                     b.set_operand(op, 1, d);
                     return Fold::InPlace;
                 }
-                if let Some(ext) = b.def_named(src, "tensor.extract_slice")
+                if let Some(ext) = b.def_of::<tensor::ExtractSliceOp>(src)
                     && b[ext].operands()[0] == dst
                     && b.slice_lists(ext) == b.slice_lists(op)
                 {

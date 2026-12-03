@@ -1,6 +1,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use crate::{map_to_llvm, MapFlags};
 use crate::{ops, patterns};
 use mlirformat::arith::CmpIPredicate;
 use mlirformat::{arith, Attribute, NamedAttr, Type};
@@ -25,7 +26,7 @@ impl Ar<'_, '_, '_, '_> {
             Type::Shaped(_) => Const::splat(Scalar::Int(ApInt::new(w, v)), ty.clone()).into(),
             _ => Const::int(ApInt::new(w, v), e).into(),
         };
-        self.cr.emit(&arith::Constant::new(value, ty))
+        self.cr.emit(arith::Constant::new(value, ty))
     }
 
     fn cmp(&mut self, pred: i64, l: ValueId, r: ValueId) -> ValueId {
@@ -71,42 +72,42 @@ impl Ar<'_, '_, '_, '_> {
 pub struct ArithToLlvm;
 
 #[patterns(converter, builder = Self::ar)]
-#[map("arith.truncf" => "llvm.fptrunc", fp, unconstrained)]
-#[map("arith.addf" => "llvm.fadd", fastmath, fp, unconstrained)]
-#[map("arith.addi" => "llvm.add", overflow)]
-#[map("arith.andi" => "llvm.and")]
-#[map("arith.bitcast" => "llvm.bitcast")]
-#[map("arith.divf" => "llvm.fdiv", fastmath, fp, unconstrained)]
-#[map("arith.divsi" => "llvm.sdiv")]
-#[map("arith.divui" => "llvm.udiv")]
-#[map("arith.extf" => "llvm.fpext", fp)]
-#[map("arith.extsi" => "llvm.sext")]
-#[map("arith.fptosi" => "llvm.fptosi", fp)]
-#[map("arith.fptoui" => "llvm.fptoui", fp)]
-#[map("arith.maximumf" => "llvm.intr.maximum", fastmath, fp)]
-#[map("arith.maxnumf" => "llvm.intr.maxnum", fastmath, fp)]
-#[map("arith.maxsi" => "llvm.intr.smax")]
-#[map("arith.maxui" => "llvm.intr.umax")]
-#[map("arith.minimumf" => "llvm.intr.minimum", fastmath, fp)]
-#[map("arith.minnumf" => "llvm.intr.minnum", fastmath, fp)]
-#[map("arith.minsi" => "llvm.intr.smin")]
-#[map("arith.minui" => "llvm.intr.umin")]
-#[map("arith.mulf" => "llvm.fmul", fastmath, fp, unconstrained)]
-#[map("arith.muli" => "llvm.mul", overflow)]
-#[map("arith.negf" => "llvm.fneg", fastmath, fp)]
-#[map("arith.ori" => "llvm.or")]
-#[map("arith.remf" => "llvm.frem", fastmath, fp)]
-#[map("arith.remsi" => "llvm.srem")]
-#[map("arith.remui" => "llvm.urem")]
-#[map("arith.select" => "llvm.select")]
-#[map("arith.shli" => "llvm.shl", overflow)]
-#[map("arith.shrsi" => "llvm.ashr")]
-#[map("arith.shrui" => "llvm.lshr")]
-#[map("arith.sitofp" => "llvm.sitofp")]
-#[map("arith.subf" => "llvm.fsub", fastmath, fp, unconstrained)]
-#[map("arith.subi" => "llvm.sub", overflow)]
-#[map("arith.trunci" => "llvm.trunc", overflow)]
-#[map("arith.xori" => "llvm.xor")]
+#[map(mlirformat::arith::TruncF => "llvm.fptrunc", via = map_to_llvm(MapFlags::FP | MapFlags::UNCONSTRAINED))]
+#[map(mlirformat::arith::AddF => "llvm.fadd", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP | MapFlags::UNCONSTRAINED))]
+#[map(mlirformat::arith::AddI => "llvm.add", via = map_to_llvm(MapFlags::OVERFLOW))]
+#[map(mlirformat::arith::AndI => "llvm.and", via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::Bitcast => "llvm.bitcast", via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::DivF => "llvm.fdiv", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP | MapFlags::UNCONSTRAINED))]
+#[map(mlirformat::arith::DivSI => "llvm.sdiv", via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::DivUI => "llvm.udiv", via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::ExtF => "llvm.fpext", via = map_to_llvm(MapFlags::FP))]
+#[map(mlirformat::arith::ExtSI => "llvm.sext", via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::FPToSI => "llvm.fptosi", via = map_to_llvm(MapFlags::FP))]
+#[map(mlirformat::arith::FPToUI => "llvm.fptoui", via = map_to_llvm(MapFlags::FP))]
+#[map(mlirformat::arith::MaximumF => "llvm.intr.maximum", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::arith::MaxNumF => "llvm.intr.maxnum", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::arith::MaxSI => "llvm.intr.smax", via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::MaxUI => "llvm.intr.umax", via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::MinimumF => "llvm.intr.minimum", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::arith::MinNumF => "llvm.intr.minnum", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::arith::MinSI => "llvm.intr.smin", via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::MinUI => "llvm.intr.umin", via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::MulF => "llvm.fmul", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP | MapFlags::UNCONSTRAINED))]
+#[map(mlirformat::arith::MulI => "llvm.mul", via = map_to_llvm(MapFlags::OVERFLOW))]
+#[map(mlirformat::arith::NegF => "llvm.fneg", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::arith::OrI => "llvm.or", via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::RemF => "llvm.frem", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP))]
+#[map(mlirformat::arith::RemSI => "llvm.srem", via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::RemUI => "llvm.urem", via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::Select => "llvm.select", via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::ShLI => "llvm.shl", via = map_to_llvm(MapFlags::OVERFLOW))]
+#[map(mlirformat::arith::ShRSI => "llvm.ashr", via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::ShRUI => "llvm.lshr", via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::SIToFP => "llvm.sitofp", via = map_to_llvm(MapFlags::NONE))]
+#[map(mlirformat::arith::SubF => "llvm.fsub", via = map_to_llvm(MapFlags::FASTMATH | MapFlags::FP | MapFlags::UNCONSTRAINED))]
+#[map(mlirformat::arith::SubI => "llvm.sub", via = map_to_llvm(MapFlags::OVERFLOW))]
+#[map(mlirformat::arith::TruncI => "llvm.trunc", via = map_to_llvm(MapFlags::OVERFLOW))]
+#[map(mlirformat::arith::XOrI => "llvm.xor", via = map_to_llvm(MapFlags::NONE))]
 impl ArithToLlvm {
     #[convert("arith.bitcast", benefit = 10)]
     fn identity_bitcast(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
@@ -150,7 +151,7 @@ impl ArithToLlvm {
         let Some(tc) = cr.type_converter() else { return false };
         let b = &*cr.rw.body;
         let res_ty = b[b[op].results[0]].ty.clone();
-        let in_ty = b[b[op].operands[0]].ty.clone();
+        let in_ty = b[b[op].operands()[0]].ty.clone();
         if matches!(&in_ty, Type::Shaped(s) if s.kind == mlirformat::ShapedKind::MemRef) {
             cr.replace_values(op, &[src]);
             return true;
@@ -278,14 +279,14 @@ impl ArithToLlvm {
 
     fn cmp(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], float: bool) -> bool {
         let Some(ops) = ConversionRewriter::one_to_one(operands) else { return false };
-        if float && cr.unsupported_float(&cr.rw.body[cr.rw.body[op].operands[0]].ty.clone()) {
+        if float && cr.unsupported_float(&cr.rw.body[cr.rw.body[op].operands()[0]].ty.clone()) {
             return false;
         }
         let Some(tc) = cr.type_converter() else { return false };
         let b = &*cr.rw.body;
         let res_ty = b[b[op].results[0]].ty.clone();
-        let pred = b[op].get("predicate").cloned().unwrap_or(Attribute::i64(0));
-        let fmf = float.then(|| llvm_fastmath(b[op].get("fastmath")));
+        let pred = b[op].get("predicate").unwrap_or(Attribute::i64(0));
+        let fmf = float.then(|| llvm_fastmath(b[op].get("fastmath").as_ref()));
         let name = if float { "llvm.fcmp" } else { "llvm.icmp" };
         let data = |operands: &[ValueId]| {
             let mut d = OpData::build(name).operands(operands).with("predicate", pred.clone());
@@ -316,7 +317,7 @@ impl ArithToLlvm {
     }
 
     fn ar<'c, 'r, 'a, 'p>(cr: &'c mut ConversionRewriter<'r, 'a, 'p>, op: OpId) -> Ar<'c, 'r, 'a, 'p> {
-        let ty = cr.rw.body[cr.rw.body[op].operands[0]].ty.clone();
+        let ty = cr.rw.body[cr.rw.body[op].operands()[0]].ty.clone();
         Ar { cr, ty }
     }
 
@@ -380,7 +381,7 @@ impl ArithToLlvm {
     }
 
     pub(crate) fn constrained(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], intr: &str) -> bool {
-        let Some(mode) = cr.rw.body[op].get("roundingmode").cloned() else { return false };
+        let Some(mode) = cr.rw.body[op].get("roundingmode") else { return false };
         if cr.unsupported_fp_op(op) {
             return false;
         }

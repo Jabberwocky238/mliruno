@@ -338,11 +338,11 @@ pub struct NvvmToLlvm;
 #[patterns]
 impl NvvmToLlvm {
     fn segments(cr: &Cr<'_, '_, '_>, op: OpId) -> Vec<usize> {
-        cr.rw.body.dense_i64(op, "operandSegmentSizes").iter().map(|&n| n as usize).collect()
+        crate::targets::operand_segments(cr.rw.body, op).unwrap_or_default()
     }
 
     fn predicate(cr: &Cr<'_, '_, '_>, op: OpId, kind: PtxOp) -> Option<ValueId> {
-        let ops = &cr.rw.body[op].operands;
+        let ops = &cr.rw.body[op].operands();
         let last = || ops.last().copied();
         match kind {
             PtxOp::InlinePtx | PtxOp::TmaLoad | PtxOp::TmaStore => (Self::segments(cr, op).last() == Some(&1)).then(last).flatten(),
@@ -358,12 +358,12 @@ impl NvvmToLlvm {
 
     fn ptx(cr: &Cr<'_, '_, '_>, op: OpId, kind: PtxOp) -> Option<String> {
         let b = &*cr.rw.body;
-        let ops = &b[op].operands;
+        let ops = &b[op].operands();
         let space = |shared: bool, s: &'static str| if shared { s } else { "" };
         Some(match kind {
             PtxOp::InlinePtx => {
                 let Attribute::Str { lit, .. } = b[op].get("ptxCode")? else { return None };
-                String::from_utf8_lossy(&crate::unescape(lit)).into_owned()
+                String::from_utf8_lossy(&crate::unescape(&lit)).into_owned()
             }
             PtxOp::MbarrierInit => format!("mbarrier.init{}.b64 [%0], %1;", space(Self::shared(cr, ops[0]), ".shared")),
             PtxOp::MbarrierArriveExpectTx => format!("mbarrier.arrive.expect_tx{}.b64 _, [%0], %1;", space(Self::shared(cr, ops[0]), ".shared")),
@@ -412,15 +412,15 @@ impl NvvmToLlvm {
     }
 
     fn wgmma_type(cr: &Cr<'_, '_, '_>, op: OpId, name: &str) -> Option<WgmmaType> {
-        nv_case(cr.rw.body[op].get(name), "nvvm.wgmma_type", &WgmmaType::NAMES)
+        nv_case(cr.rw.body[op].get(name).as_ref(), "nvvm.wgmma_type", &WgmmaType::NAMES)
     }
 
     fn wgmma_ptx(cr: &Cr<'_, '_, '_>, op: OpId) -> Option<String> {
-        let [m, n, k] = shape(cr.rw.body[op].get("shape"))?;
+        let [m, n, k] = shape(cr.rw.body[op].get("shape").as_ref())?;
         let (a, bt, d) = (Self::wgmma_type(cr, op, "typeA")?, Self::wgmma_type(cr, op, "typeB")?, Self::wgmma_type(cr, op, "typeD")?);
         let f16 = matches!(a, WgmmaType::F16 | WgmmaType::Bf16);
         let regs = if d == WgmmaType::F16 { n / 4 } else { n / 2 };
-        let satfinite = nv_case(cr.rw.body[op].get("satfinite"), "nvvm.mma_int_overflow", &[("satfinite", true), ("wrapped", false)]).unwrap_or(false);
+        let satfinite = nv_case(cr.rw.body[op].get("satfinite").as_ref(), "nvvm.mma_int_overflow", &[("satfinite", true), ("wrapped", false)]).unwrap_or(false);
         let mut s = format!("{{\n.reg .pred p;\nsetp.ne.b32 p, ${}, 0;\nwgmma.mma_async.sync.aligned.m{m}n{n}k{k}.{}.{}.{}", regs * 2 + 2, d.name(), a.name(), bt.name());
         if satfinite {
             s += ".satfinite";
@@ -446,7 +446,7 @@ impl NvvmToLlvm {
 
     fn asm_values(cr: &mut Cr<'_, '_, '_>, op: OpId, kind: PtxOp) -> Option<(Vec<(ValueId, Mod)>, bool)> {
         let b = &*cr.rw.body;
-        let ops = b[op].operands.clone();
+        let ops = b[op].operands().clone();
         let results = b[op].results.clone();
         let mut out: Vec<(ValueId, Mod)> = Vec::new();
         match kind {
@@ -463,7 +463,7 @@ impl NvvmToLlvm {
             }
             PtxOp::Wgmma => {
                 let (a, d) = (Self::wgmma_type(cr, op, "typeA")?, Self::wgmma_type(cr, op, "typeD")?);
-                let get = |n: &str| cr.rw.body[op].get(n).cloned();
+                let get = |n: &str| cr.rw.body[op].get(n);
                 let (scale_d, scale_a, scale_b, layout_a, layout_b) = (get("scaleD"), get("scaleA"), get("scaleB"), get("layoutA"), get("layoutB"));
                 out.push((results[0], Mod::Write));
                 out.push((ops[0], Mod::ReadWrite));
@@ -508,7 +508,7 @@ impl NvvmToLlvm {
 
     #[convert("nvvm.inline_ptx", "nvvm.mbarrier.init", "nvvm.mbarrier.arrive.expect_tx", "nvvm.mbarrier.try_wait.parity", "nvvm.barrier.arrive", "nvvm.cp.async.bulk.tensor.shared.cluster.global", "nvvm.cp.async.bulk.tensor.global.shared.cta", "nvvm.prefetch", "nvvm.wgmma.mma_async", benefit = 2)]
     fn ptx_lowering(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        let Ok(kind) = PtxOp::try_from(&*cr.rw.body[op].name) else { return false };
+        let Ok(kind) = PtxOp::try_from(&*cr.rw.body[op].name()) else { return false };
         let pred = Self::predicate(cr, op, kind);
         let intrinsic = match kind {
             PtxOp::MbarrierInit | PtxOp::MbarrierArriveExpectTx | PtxOp::TmaLoad | PtxOp::TmaStore => pred.is_none(),

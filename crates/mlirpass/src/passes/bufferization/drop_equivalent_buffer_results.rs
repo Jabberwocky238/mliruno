@@ -7,6 +7,7 @@ use crate::pass;
 use crate::{Body, OpData, OpId, Run, ValueId};
 use mlirformat::interfaces::types::{Visibility};
 use mlirformat::memref;
+use mlirformat::func;
 
 #[pass("drop-equivalent-buffer-results", on = "builtin.module")]
 pub struct DropEquivalentBufferResults {
@@ -20,7 +21,7 @@ impl DropEquivalentBufferResults {
     }
 
     fn is_argument(b: &Body<'_>, mut v: ValueId, arg: ValueId) -> bool {
-        while let Some(c) = b.def_named(v, "memref.cast") {
+        while let Some(c) = b.def_of::<memref::CastOp>(v) {
             v = b[c].operands()[0];
         }
         v == arg
@@ -32,7 +33,7 @@ impl DropEquivalentBufferResults {
 
     fn drop_results(b: &mut Body<'_>, f: OpId) -> BTreeMap<usize, usize> {
         let region = b[f].regions()[0];
-        let returns: Vec<OpId> = b[region].blocks.iter().filter_map(|k| b.last_op(*k)).filter(|t| b[*t].name() == "func.return").collect();
+        let returns: Vec<OpId> = b[region].blocks.iter().filter_map(|k| b.last_op(*k)).filter(|t| b[*t].is::<func::Return>()).collect();
         let mut to_arg = BTreeMap::new();
         if returns.is_empty() {
             return to_arg;
@@ -62,14 +63,14 @@ impl Run for DropEquivalentBufferResults {
         let mut calls: BTreeMap<OpId, Vec<OpId>> = BTreeMap::new();
         let mut all = Vec::new();
         body.walk_post(op, &mut |o| {
-            if body[o].name() == "func.call" {
+            if body[o].is::<func::Call>() {
                 all.push(o);
             }
         });
         for call in all {
             let Some(Attribute::SymbolRef(p)) = body[call].get("callee") else { continue };
             let [name] = &p[..] else { continue };
-            let Some(callee) = body.lookup(op, name.trim_matches('"')).filter(|c| body[*c].name() == "func.func") else { continue };
+            let Some(callee) = body.lookup(op, name.trim_matches('"')).filter(|c| body[*c].is::<func::FuncOp>()) else { continue };
             if (body.visibility(callee) == Visibility::Public && !self.modify_public) || body[body[callee].regions()[0]].blocks.is_empty() {
                 continue;
             }
@@ -77,7 +78,7 @@ impl Run for DropEquivalentBufferResults {
         }
         let top = body[body[op].regions()[0]].blocks[0];
         for f in body.block_ops(top) {
-            if body[f].name() != "func.func" || self.skip(body, f) {
+            if !body[f].is::<func::FuncOp>() || self.skip(body, f) {
                 continue;
             }
             let to_arg = Self::drop_results(body, f);
@@ -98,7 +99,7 @@ impl Run for DropEquivalentBufferResults {
                     let mut v = body[call].operands()[*a];
                     let want = body[results[*i]].ty.clone();
                     if body[v].ty != want {
-                        let c = body.gen_op::<memref::CastOp>(&[v], &[want]);
+                        let c = body.emit(memref::CastOp::new(v, body[v].ty.clone(), want));
                         body.insert_before(c, call);
                         v = body[c].results[0];
                     }

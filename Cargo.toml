@@ -2,13 +2,29 @@
 # the acceptance scripts (scripts/accept) run, not a cargo test.
 [package]
 name = "mliruno"
-version = "0.0.1"
+version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 description = "MLIR in Rust: text and bytecode formats, passes, LLVM lowering and code generation"
 repository = "https://github.com/Jabberwocky238/mliruno"
 include = ["src/**", "Cargo.toml"]
 autotests = false
+
+# The crates a program needs, under one name: `mliruno::format`, `mliruno::pass`, `mliruno::llvm`.
+[dependencies]
+mlirformat.workspace = true
+mlirpass.workspace = true
+mlirllvm.workspace = true
+
+[features]
+default = ["std"]
+std = ["mlirformat/std", "mlirpass/std", "mlirllvm/std"]
+# The dialects and targets, as mlirllvm's (which forwards to mlirpass)
+all-dialects = ["mlirllvm/all-dialects"]
+all-targets = ["mlirllvm/all-targets"]
+"dialect.llvm" = ["mlirllvm/dialect.llvm"]
+"target.x86_64" = ["mlirllvm/target.x86_64"]
+"target.aarch64" = ["mlirllvm/target.aarch64"]
 
 [[test]]
 name = "bytecode"
@@ -51,9 +67,9 @@ license = "MIT"
 # Numbers beyond the standard library and the executors the IR's passes run on.
 moremath = { path = "crates/moremath", version = "0.2.3", default-features = false }
 moremath-macros = { path = "crates/moremath/macros", version = "=0.2.3" }
-mlirformat = { path = "crates/mlirformat", version = "0.10.0", default-features = false }
+mlirformat = { path = "crates/mlirformat", version = "0.11.1", default-features = false }
 mlirformat-macros = { path = "crates/mlirformat/macros", version = "=0.10.0" }
-mlirbytecode = { path = "crates/mlirbytecode", version = "0.7.0" }
-mlirpass = { path = "crates/mlirpass", version = "0.15.0", default-features = false }
-mlirpass-macros = { path = "crates/mlirpass/macros", version = "0.5.0" }
-mlirllvm = { path = "crates/mlirllvm", default-features = false }
+mlirbytecode = { path = "crates/mlirbytecode", version = "0.1.0" }
+mlirpass = { path = "crates/mlirpass", version = "0.16.0", default-features = false }
+mlirpass-macros = { path = "crates/mlirpass/macros", version = "0.6.0" }
+mlirllvm = { path = "crates/mlirllvm", version = "0.1.0", default-features = false }
