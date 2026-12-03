@@ -344,7 +344,7 @@ impl Elided {
         {
             props.retain(|a| !(a.name == "unnamed_addr" && a.value.as_ref().is_some_and(|v| v.int().ok() == Some(0))));
         }
-        if matches!(&*op.name, "vector.mask" | "emitc.expression") {
+        if matches!(&*op.name, "vector.mask" | "emitc.expression" | "spirv.SpecConstantOperation") {
             Self::rename(op);
         }
         if op.name.starts_with("linalg.") {

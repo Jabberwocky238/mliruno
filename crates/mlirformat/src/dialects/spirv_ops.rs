@@ -17,7 +17,41 @@ pub fn templates() -> Vec<Template> {
         by_hand(spirv::ISubBorrowOp::template(), parse_extended::<1>, print_extended),
         by_hand(spirv::SMulExtendedOp::template(), parse_extended::<2>, print_extended),
         by_hand(spirv::UMulExtendedOp::template(), parse_extended::<3>, print_extended),
+        by_hand(spirv::SpecConstantOperationOp::template(), parse_spec_operation, print_spec_operation),
     ]
+}
+
+/// `wraps "spirv.IAdd"(%a, %b) : (i32, i32) -> i32`: the op of the region, which yields its result
+fn parse_spec_operation<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    p.expect_lit("wraps")?;
+    let inner = p.nested_generic()?;
+    let results = inner.ty.results.clone();
+    let yielded = Operation {
+        name: Str::Borrowed("spirv.mlir.yield"),
+        operands: inner.results.clone(),
+        ty: crate::common::FunctionType { inputs: results.clone(), results: Vec::new() },
+        ..Operation::default()
+    };
+    let region = p.empty_region();
+    p.block_of(region, alloc::vec![inner, yielded]);
+    let ty = crate::common::FunctionType { inputs: Vec::new(), results };
+    Ok(Operation { name: Str::Borrowed("spirv.SpecConstantOperation"), regions: alloc::vec![region], ty, ..Operation::default() })
+}
+
+fn print_spec_operation(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    let &[r] = &op.regions[..] else { return None };
+    let &[b] = &p.blocks_of(r)[..] else { return None };
+    let ops = p.ops_of(b);
+    let [inner, yielded] = &ops[..] else { return None };
+    let plain = op.attributes.is_empty() && op.properties.is_none() && inner.regions.is_empty() && inner.successors.is_empty();
+    if !plain || &*yielded.name != "spirv.mlir.yield" || yielded.operands != inner.results {
+        return None;
+    }
+    Some((|| {
+        p.op_name(&op.name)?;
+        p.write_str(" wraps ")?;
+        p.generic(inner)
+    })())
 }
 
 /// `spirv.module [@name] Logical GLSL450 [requires #spirv.vce<..>] [attributes {..}] { .. }`

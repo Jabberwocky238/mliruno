@@ -1100,6 +1100,27 @@ impl<'a, 'd> Parser<'a, 'd> {
         Ok(self.ir.value_ref(self.seg, name, index))
     }
 
+    /// An op in the generic form inside the text of another (`spirv.SpecConstantOperation wraps
+    /// "spirv.IAdd"(..) : ..`), its results values of names of their own
+    pub fn nested_generic(&mut self) -> R<Operation<'a>> {
+        let mut op = self.generic()?;
+        op.results = (0..op.ty.results.len())
+            .map(|_| {
+                // a name no text has: the printer writes it where the op is generic
+                let v = self.ir.value(self.seg);
+                let head = self.ir.names.head(self.seg, Str::Owned(format!("__w{}", v.raw() as u32)));
+                self.ir.names.name(v, Some(Name { head, index: None }));
+                v
+            })
+            .collect();
+        Ok(op)
+    }
+
+    /// Region `r` gets a block of `ops`, of no arguments
+    pub fn block_of(&mut self, r: RegionId, ops: Vec<Operation<'a>>) {
+        self.ir.block(r, BlockNode { args: Vec::new(), ops });
+    }
+
     /// A use of the value spelled `text` (`%x` or `%x#1`), read out of text an op parses itself
     pub fn value_named(&mut self, text: &str) -> Option<ValueId> {
         let bare = text.strip_prefix('%')?;
