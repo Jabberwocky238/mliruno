@@ -1,10 +1,11 @@
 use alloc::format;
 use alloc::vec::Vec;
 
-use mlirformat::{Attribute, Error, Str, Type};
+use mlirformat::{Attribute, Error, Op, Str, Type};
 
 use crate::cfg_to_scf::{At, CfgToScfInterface};
 use crate::{BlockId, Body, OpData, OpId, RegionId, ValueId};
+use mlirformat::{arith, func, scf, scf_hand};
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ControlFlowToScf;
@@ -13,6 +14,13 @@ impl ControlFlowToScf {
     fn make<'a>(body: &mut Body<'a>, at: At, mut data: OpData<'a>, loc: Option<Str<'a>>, types: &[Type<'a>]) -> OpId {
         data.loc = loc;
         let op = body.create(data, types);
+        at.place(body, op)
+    }
+
+    /// The op struct `T` of `operands` and result types `types`, at `loc`, placed `at`
+    fn put<'a, T: Op<'a>>(body: &mut Body<'a>, at: At, operands: &[ValueId], loc: Option<Str<'a>>, types: &[Type<'a>]) -> OpId {
+        let op = body.gen_op::<T>(operands, types);
+        body[op].set_loc(loc);
         at.place(body, op)
     }
 
@@ -38,7 +46,7 @@ impl<'a> CfgToScfInterface<'a> for ControlFlowToScf {
         match &*body[cond].name() {
             "cf.cond_br" => {
                 let c = body[cond].operands()[0];
-                let op = Self::make(body, at, OpData::build("scf.if").operands(&[c]), loc, result_types);
+                let op = Self::put::<scf_hand::If>(body, at, &[c], loc, result_types);
                 for blocks in regions {
                     Self::take_blocks(body, op, blocks);
                 }
@@ -46,7 +54,7 @@ impl<'a> CfgToScfInterface<'a> for ControlFlowToScf {
             }
             "cf.switch" => {
                 let flag = body[cond].operands()[0];
-                let cast = Self::make(body, at, OpData::build("arith.index_castui").operands(&[flag]), loc.clone(), &[Type::Index]);
+                let cast = Self::put::<arith::IndexCastUI>(body, at, &[flag], loc.clone(), &[Type::Index]);
                 let cv = body[cast].results[0];
                 let cases: Vec<i64> = match body[cond].get("case_values") {
                     Some(a) => mlirformat::Const::try_from(&a).map(|c| c.values.iter().filter_map(|v| v.int()).map(|i| i.unsigned() as i64).collect()).unwrap_or_default(),
@@ -67,26 +75,26 @@ impl<'a> CfgToScfInterface<'a> for ControlFlowToScf {
     }
 
     fn branch_region_terminator(&mut self, body: &mut Body<'a>, at: At, loc: Option<Str<'a>>, _op: OpId, _replaced: Option<OpId>, results: &[ValueId]) -> Result<(), Error> {
-        Self::make(body, at, OpData::build("scf.yield").operands(results), loc, &[]);
+        Self::put::<scf::YieldOp>(body, at, results, loc, &[]);
         Ok(())
     }
 
     fn do_while_loop(&mut self, body: &mut Body<'a>, at: At, replaced: OpId, init: &[ValueId], condition: ValueId, next: &[ValueId], loop_body: Vec<BlockId>) -> Result<OpId, Error> {
         let loc = body[replaced].loc();
         let types = body.types(init);
-        let op = Self::make(body, at, OpData::build("scf.while").operands(init), loc.clone(), &types);
+        let op = Self::put::<scf_hand::While>(body, at, init, loc.clone(), &types);
         let before = Self::take_blocks(body, op, loop_body);
         let last = *body[before].blocks.last().expect("the latch");
-        let trunc = Self::make(body, At::end(last), OpData::build("arith.trunci").operands(&[condition]), loc.clone(), &[Type::int(1)]);
+        let trunc = Self::put::<arith::TruncI>(body, At::end(last), &[condition], loc.clone(), &[Type::int(1)]);
         let tv = body[trunc].results[0];
         let mut operands = Vec::from([tv]);
         operands.extend_from_slice(next);
-        Self::make(body, At::end(last), OpData::build("scf.condition").operands(&operands), loc.clone(), &[]);
+        Self::put::<scf::ConditionOp>(body, At::end(last), &operands, loc.clone(), &[]);
         let after = body.add_region(op);
         let args: Vec<_> = types.iter().map(|t| (t.clone(), loc.clone())).collect();
         let ab = body.add_block(after, &args);
         let aargs = body[ab].args.to_vec();
-        Self::make(body, At::end(ab), OpData::build("scf.yield").operands(&aargs), loc, &[]);
+        Self::put::<scf::YieldOp>(body, At::end(ab), &aargs, loc, &[]);
         Ok(op)
     }
 
@@ -134,6 +142,6 @@ impl<'a> CfgToScfInterface<'a> for ControlFlowToScf {
             let here = At { block: at.block, before: at.before };
             self.undef_value(body, here, loc.clone(), t)
         }).collect();
-        Ok(Self::make(body, at, OpData::build("func.return").operands(&values), loc, &[]))
+        Ok(Self::put::<func::Return>(body, at, &values, loc, &[]))
     }
 }

@@ -1,55 +1,52 @@
 use alloc::vec::Vec;
 
-use mlirformat::{Dim, Shaped, Type};
+use mlirformat::{arith, bufferization, memref, tensor, Dim, Shaped, Type};
 
-use crate::{Body, Def, Fold, Folded, OpData, OpId, Rewriter, ValueId};
-use mlirformat::{EffectKind, Trait};
+use mlirformat::interfaces::view_like_interface::ViewLikeOpInterface;
+
+use crate::{Body, Def, Fold, Folded, OpId, Rewriter, ValueId};
+use mlirformat::EffectKind;
 
 pub struct BufferizationCanon;
 
 #[crate::patterns]
 impl BufferizationCanon {
-    #[rewrite("tensor.dim")]
-    fn fold_dim_of_alloc_tensor_op(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(tensor::DimOp)]
+    fn fold_dim_of_alloc_tensor_op<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, dim: tensor::DimOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(a) = b.def_named(b[op].operands()[0], "bufferization.alloc_tensor") else { return false };
-        let Some(i) = b.const_index(b[op].operands()[1]) else { return false };
-        let dims = b[b[a].results[0]].ty.dims().unwrap_or_default();
+        let Some((_, a)) = b.def_as::<bufferization::AllocTensorOp>(dim.source) else { return false };
+        let Some(i) = b.const_index(dim.index) else { return false };
+        let dims = a.result.dims().unwrap_or_default();
         let Some(d) = usize::try_from(i).ok().filter(|i| *i < dims.len()) else { return false };
         if dims[d] != Dim::DYNAMIC {
             return false;
         }
+        let (copy, sizes) = (a.copy.first().copied(), a.dynamic_sizes.clone());
         rw.set_before(op);
-        let segs = rw.body.segments(a, "operandSegmentSizes").unwrap_or_default();
-        let v = if segs.get(1).copied() == Some(1) {
-            let copy = rw.body[a].operands()[segs[0]];
-            rw.fold_dim(copy, d)
-        } else {
-            let k = dims[..d].iter().filter(|x| **x == Dim::DYNAMIC).count();
-            rw.body[a].operands()[k]
+        let v = match copy {
+            Some(copy) => rw.fold_dim(copy, d),
+            None => sizes[dims[..d].iter().filter(|x| **x == Dim::DYNAMIC).count()],
         };
         rw.replace_op(op, &[v]);
         true
     }
 
-    #[rewrite("bufferization.alloc_tensor")]
-    fn replace_static_shape_dims(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(bufferization::AllocTensorOp)]
+    fn replace_static_shape_dims<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, a: bufferization::AllocTensorOp<'a>) -> bool {
         let b = &*rw.body;
-        let segs = b.segments(op, "operandSegmentSizes").unwrap_or_default();
-        if segs.get(1).copied() == Some(1) {
+        if !a.copy.is_empty() {
             return false;
         }
-        let ty = b[b[op].results[0]].ty.clone();
+        let ty = a.result.clone();
         let Type::Shaped(t) = &ty else { return false };
         let mut shape = t.dims().unwrap_or_default();
         let mut dynamic: Vec<ValueId> = Vec::new();
-        let mut at = 0;
+        let mut sizes = a.dynamic_sizes.iter();
         for d in shape.iter_mut() {
             if *d != Dim::DYNAMIC {
                 continue;
             }
-            let v = b[op].operands()[at];
-            at += 1;
+            let Some(&v) = sizes.next() else { return false };
             match b.const_index(v).or_else(|| b.int_constant(v).map(|c| c as i64)) {
                 Some(c) if c >= 0 => *d = c,
                 _ => dynamic.push(v),
@@ -60,73 +57,75 @@ impl BufferizationCanon {
             return false;
         }
         rw.set_before(op);
-        let n = rw.create(OpData::build("bufferization.alloc_tensor").operands(&dynamic).segments(&[dynamic.len(), 0, 0]), &[new_ty]);
+        let new = bufferization::AllocTensorOp { dynamic_sizes: dynamic, size_hint: a.size_hint.clone(), result: new_ty.clone(), ..a };
+        let n = rw.emit(new);
         let nv = rw.body[n].results[0];
-        rw.replace_with(op, OpData::build("tensor.cast").operands(&[nv]), &[ty]);
+        let c = rw.emit(tensor::CastOp::new(nv, new_ty, ty));
+        let cv = rw.body[c].results[0];
+        rw.replace_op(op, &[cv]);
         true
     }
 
-    #[rewrite("tensor.dim")]
-    fn dim_of_to_tensor_folder(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-        let b = &*rw.body;
-        let Some(t) = b.def_named(b[op].operands()[0], "bufferization.to_tensor") else { return false };
-        let (buffer, index) = (b[t].operands()[0], b[op].operands()[1]);
+    #[rewrite(tensor::DimOp)]
+    fn dim_of_to_tensor_folder<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, dim: tensor::DimOp<'a>) -> bool {
+        let Some((_, t)) = rw.body.def_as::<bufferization::ToTensorOp>(dim.source) else { return false };
+        let (buffer, buffer_ty) = (t.buffer, t.buffer_ty.clone());
         rw.set_before(op);
-        rw.replace_with(op, OpData::build("memref.dim").operands(&[buffer, index]), &[Type::Index]);
+        let d = rw.emit(memref::DimOp::new(buffer, dim.index, buffer_ty, Type::Index, Type::Index));
+        let v = rw.body[d].results[0];
+        rw.replace_op(op, &[v]);
         true
     }
 
-    #[rewrite("memref.dim")]
-    fn dim_of_cast_op(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-        let b = &*rw.body;
-        let Some(t) = b.def_named(b[op].operands()[0], "bufferization.to_buffer") else { return false };
-        let (tensor, index) = (b[t].operands()[0], b[op].operands()[1]);
+    #[rewrite(memref::DimOp)]
+    fn dim_of_cast_op<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, dim: memref::DimOp<'a>) -> bool {
+        let Some((_, t)) = rw.body.def_as::<bufferization::ToBufferOp>(dim.source) else { return false };
+        let (tensor_v, tensor_ty) = (t.tensor, t.tensor_ty.clone());
         rw.set_before(op);
-        rw.replace_with(op, OpData::build("tensor.dim").operands(&[tensor, index]), &[Type::Index]);
+        let d = rw.emit(tensor::DimOp::new(tensor_v, dim.index, tensor_ty, Type::Index, Type::Index));
+        let v = rw.body[d].results[0];
+        rw.replace_op(op, &[v]);
         true
     }
 
-    #[rewrite("memref.load")]
-    fn load_of_to_buffer(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-        let b = &*rw.body;
-        let Some(t) = b.def_named(b[op].operands()[0], "bufferization.to_buffer") else { return false };
-        if b[t].get("read_only").is_none() {
+    #[rewrite(memref::LoadOp)]
+    fn load_of_to_buffer<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, load: memref::LoadOp<'a>) -> bool {
+        let Some((_, t)) = rw.body.def_as::<bufferization::ToBufferOp>(load.memref) else { return false };
+        if !t.read_only {
             return false;
         }
-        let mut operands = alloc::vec![b[t].operands()[0]];
-        operands.extend(b[op].operands()[1..].iter().copied());
-        let ty = b[b[op].results[0]].ty.clone();
+        let (tensor_v, tensor_ty) = (t.tensor, t.tensor_ty.clone());
         rw.set_before(op);
-        rw.replace_with(op, OpData::build("tensor.extract").operands(&operands), &[ty]);
+        let e = rw.emit(tensor::ExtractOp::new(tensor_v, load.indices, tensor_ty, Type::Index, load.result));
+        let v = rw.body[e].results[0];
+        rw.replace_op(op, &[v]);
         true
     }
 
-    #[rewrite("bufferization.to_buffer")]
-    fn to_buffer_of_cast(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(bufferization::ToBufferOp)]
+    fn to_buffer_of_cast<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, to: bufferization::ToBufferOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(c) = b.def_named(b[op].operands()[0], "tensor.cast") else { return false };
-        let src = b[c].operands()[0];
-        let Type::Shaped(st) = &b[src].ty else { return false };
+        let Some((_, c)) = b.def_as::<tensor::CastOp>(to.tensor) else { return false };
+        let (src, src_ty) = (c.source, c.source_ty.clone());
+        let Type::Shaped(st) = &src_ty else { return false };
         if st.shape.is_none() {
             return false;
         }
-        let out = b[b[op].results[0]].ty.clone();
+        let out = to.buffer.clone();
         let Type::Shaped(m) = &out else { return false };
         let ty = Type::Shaped(alloc::boxed::Box::new(Shaped { shape: st.shape.clone(), elem: st.elem.clone(), ..*m.clone() }));
-        let mut data = OpData::build("bufferization.to_buffer").operands(&[src]);
-        if b[op].get("read_only").is_some() {
-            data = data.flag("read_only");
-        }
         rw.set_before(op);
-        let n = rw.create(data, &[ty]);
+        let n = rw.emit(bufferization::ToBufferOp::new(src, to.read_only, src_ty.clone(), ty.clone()));
         let nv = rw.body[n].results[0];
-        rw.replace_with(op, OpData::build("memref.cast").operands(&[nv]), &[out]);
+        let c = rw.emit(memref::CastOp::new(nv, ty, out));
+        let cv = rw.body[c].results[0];
+        rw.replace_op(op, &[cv]);
         true
     }
 
-    #[rewrite("bufferization.to_buffer")]
-    fn to_buffer_to_tensor_folding(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-        if rw.body.def_named(rw.body[op].operands()[0], "bufferization.to_tensor").is_none() {
+    #[rewrite(bufferization::ToBufferOp)]
+    fn to_buffer_to_tensor_folding<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, to: bufferization::ToBufferOp<'a>) -> bool {
+        if rw.body.def_as::<bufferization::ToTensorOp>(to.tensor).is_none() {
             return false;
         }
         let o = crate::BufferizationOptions { buffer_alignment: 0, ..crate::BufferizationOptions::default() };
@@ -134,25 +133,24 @@ impl BufferizationCanon {
         crate::fold_to_buffer_to_tensor(rw, &o, op)
     }
 
-    #[rewrite("bufferization.clone")]
-    fn simplify_clones(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(bufferization::CloneOp)]
+    fn simplify_clones<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, clone: bufferization::CloneOp<'a>) -> bool {
         let b = &*rw.body;
         let out = b[op].results[0];
         if b[out].uses.is_empty() {
             rw.erase_op(op);
             return true;
         }
-        let source = b[op].operands()[0];
-        let (sty, cty) = (b[source].ty.clone(), b[out].ty.clone());
+        let source = clone.input;
+        let (sty, cty) = (clone.input_ty.clone(), clone.output.clone());
         if sty != cty && !crate::memref_cast_compatible(&sty, &cty) {
             return false;
         }
         let mut canonical = source;
         while let Def::Result(d, 0) = b[canonical].def
-            && b.has(d, Trait::ViewLikeOpInterface)
-            && let Some(src) = b[d].operands().first()
+            && let Some(view) = b.iface::<dyn ViewLikeOpInterface<'static, crate::BodyCx>>(d)
         {
-            canonical = *src;
+            canonical = view.get_view_source(b, d);
         }
         let (Some(clone_dealloc), Some(source_dealloc)) = (b.find_dealloc(out), b.find_dealloc(canonical)) else { return false };
         if let (Some(c), Some(s)) = (clone_dealloc, source_dealloc)
@@ -172,7 +170,7 @@ impl BufferizationCanon {
         let v = if sty == cty {
             source
         } else {
-            let c = rw.create(OpData::build("memref.cast").operands(&[source]), &[cty]);
+            let c = rw.emit(memref::CastOp::new(source, sty, cty));
             rw.body[c].results[0]
         };
         rw.replace_op(op, &[v]);
@@ -180,15 +178,15 @@ impl BufferizationCanon {
         true
     }
 
-    #[rewrite("bufferization.dealloc")]
-    fn dealloc_remove_duplicate_dealloc_memrefs(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-        let d = Dealloc::of(rw.body, op);
+    #[rewrite(bufferization::DeallocOp)]
+    fn dealloc_remove_duplicate_dealloc_memrefs<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, d: bufferization::DeallocOp<'a>) -> bool {
         let (mut memrefs, mut conditions): (Vec<ValueId>, Vec<ValueId>) = (Vec::new(), Vec::new());
         rw.set_before(op);
         for (m, c) in d.memrefs.iter().zip(&d.conditions) {
             match memrefs.iter().position(|x| x == m) {
                 Some(k) if conditions[k] != *c => {
-                    let o = rw.create(OpData::build("arith.ori").operands(&[conditions[k], *c]), &[rw.body[*c].ty.clone()]);
+                    let ty = rw.body[*c].ty.clone();
+                    let o = rw.emit(arith::OrI::new(conditions[k], *c, ty));
                     conditions[k] = rw.body[o].results[0];
                 }
                 Some(_) => {}
@@ -201,9 +199,8 @@ impl BufferizationCanon {
         Dealloc::update(rw, op, memrefs, conditions)
     }
 
-    #[rewrite("bufferization.dealloc")]
-    fn dealloc_remove_duplicate_retained_memrefs(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-        let d = Dealloc::of(rw.body, op);
+    #[rewrite(bufferization::DeallocOp)]
+    fn dealloc_remove_duplicate_retained_memrefs<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, d: bufferization::DeallocOp<'a>) -> bool {
         let mut retained: Vec<ValueId> = Vec::new();
         let mut index = Vec::new();
         for r in &d.retained {
@@ -218,45 +215,43 @@ impl BufferizationCanon {
         if retained.len() == d.retained.len() {
             return false;
         }
-        let new = Dealloc { retained, ..d };
-        let types = alloc::vec![Type::Integer { signedness: mlirformat::Signedness::Signless, width: 1 }; new.retained.len()];
+        let retained_ty = retained.iter().map(|v| rw.body[*v].ty.clone()).collect();
+        let new = bufferization::DeallocOp { retained, retained_ty, ..d };
         rw.set_before(op);
-        let n = rw.create(OpData::build("bufferization.dealloc").operands(&new.operands()).segments(&[new.memrefs.len(), new.conditions.len(), new.retained.len()]), &types);
+        let n = rw.emit(new);
         let results: Vec<ValueId> = index.iter().map(|k| rw.body[n].results[*k]).collect();
         rw.replace_op(op, &results);
         true
     }
 
-    #[rewrite("bufferization.dealloc")]
-    fn erase_empty_dealloc(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-        if !Dealloc::of(rw.body, op).memrefs.is_empty() {
+    #[rewrite(bufferization::DeallocOp)]
+    fn erase_empty_dealloc<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, d: bufferization::DeallocOp<'a>) -> bool {
+        if !d.memrefs.is_empty() {
             return false;
         }
         let n = rw.body[op].results.len();
         rw.set_before(op);
-        let f = rw.create(OpData::build("arith.constant").with("value", mlirformat::Attribute::Bool(false)), &[Type::Integer { signedness: mlirformat::Signedness::Signless, width: 1 }]);
+        let f = rw.emit(arith::Constant::new(mlirformat::Attribute::Bool(false), Type::int(1)));
         let v = rw.body[f].results[0];
         rw.replace_op(op, &alloc::vec![v; n]);
         true
     }
 
-    #[rewrite("bufferization.dealloc")]
-    fn erase_always_false_dealloc(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-        let d = Dealloc::of(rw.body, op);
+    #[rewrite(bufferization::DeallocOp)]
+    fn erase_always_false_dealloc<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, d: bufferization::DeallocOp<'a>) -> bool {
         let (memrefs, conditions): (Vec<ValueId>, Vec<ValueId>) = d.memrefs.iter().zip(&d.conditions).filter(|(_, c)| rw.body.int_constant(**c) != Some(0)).map(|(m, c)| (*m, *c)).unzip();
         Dealloc::update(rw, op, memrefs, conditions)
     }
 
-    #[rewrite("bufferization.dealloc")]
-    fn skip_extract_metadata_of_alloc(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(bufferization::DeallocOp)]
+    fn skip_extract_metadata_of_alloc<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, d: bufferization::DeallocOp<'a>) -> bool {
         let b = &*rw.body;
-        let d = Dealloc::of(b, op);
         let memrefs = d
             .memrefs
             .iter()
-            .map(|m| match b.def_named(*m, "memref.extract_strided_metadata") {
-                Some(e) => {
-                    let a = b[e].operands()[0];
+            .map(|m| match b.def_as::<memref::ExtractStridedMetadataOp>(*m) {
+                Some((_, e)) => {
+                    let a = e.source;
                     match b[a].def {
                         Def::Result(alloc, _) if b.effect_on(alloc, EffectKind::Allocate, a) => a,
                         _ => *m,
@@ -268,10 +263,9 @@ impl BufferizationCanon {
         Dealloc::update(rw, op, memrefs, d.conditions)
     }
 
-    #[rewrite("bufferization.dealloc")]
-    fn remove_alloc_dealloc_pair_when_no_other_users(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(bufferization::DeallocOp)]
+    fn remove_alloc_dealloc_pair_when_no_other_users<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, d: bufferization::DeallocOp<'a>) -> bool {
         let b = &*rw.body;
-        let d = Dealloc::of(b, op);
         let (mut memrefs, mut conditions, mut erase) = (Vec::new(), Vec::new(), Vec::new());
         for (m, c) in d.memrefs.iter().zip(&d.conditions) {
             if let Def::Result(alloc, _) = b[*m].def
@@ -295,36 +289,20 @@ impl BufferizationCanon {
     }
 }
 
-struct Dealloc {
-    memrefs: Vec<ValueId>,
-    conditions: Vec<ValueId>,
-    retained: Vec<ValueId>,
-}
+/// Changes to a `bufferization.dealloc`
+struct Dealloc;
 
 impl Dealloc {
-    fn of(b: &Body<'_>, op: OpId) -> Self {
-        let segs = b.segments(op, "operandSegmentSizes").unwrap_or_default();
-        let ops = &b[op].operands();
-        let (m, c) = (segs.first().copied().unwrap_or(0), segs.get(1).copied().unwrap_or(0));
-        Self { memrefs: ops[..m].to_vec(), conditions: ops[m..m + c].to_vec(), retained: ops[m + c..].to_vec() }
-    }
-
-    fn operands(&self) -> Vec<ValueId> {
-        self.memrefs.iter().chain(&self.conditions).chain(&self.retained).copied().collect()
-    }
-
+    /// Gives dealloc `op` the memrefs `memrefs` with conditions `conditions`; `false` if it has them
     fn update(rw: &mut Rewriter<'_, '_>, op: OpId, memrefs: Vec<ValueId>, conditions: Vec<ValueId>) -> bool {
-        let old = Self::of(rw.body, op);
+        let Some(old) = rw.body[op].typed::<bufferization::DeallocOp>() else { return false };
         if old.memrefs == memrefs && old.conditions == conditions {
             return false;
         }
-        let new = Self { memrefs, conditions, retained: old.retained };
-        let segs = [new.memrefs.len(), new.conditions.len(), new.retained.len()];
-        rw.modify(op, |b| {
-            b.set_operands(op, new.operands());
-            b.set_segments(op, "operandSegmentSizes", &segs);
-        });
-        true
+        let memrefs_ty: Vec<_> = memrefs.iter().map(|v| rw.body[*v].ty.clone()).collect();
+        rw.update::<bufferization::DeallocOp>(op, |d| {
+            (d.memrefs, d.memrefs_ty, d.conditions) = (memrefs, memrefs_ty, conditions);
+        })
     }
 }
 

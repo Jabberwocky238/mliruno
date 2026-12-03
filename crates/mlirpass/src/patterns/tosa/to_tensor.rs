@@ -7,6 +7,7 @@ use mlirformat::{arith, Attribute, Dim, Shaped, ShapedKind, Signedness, Type};
 use mlirformat::interfaces::types::Ofr;
 use crate::{ConversionRewriter, OpData, OpId, Rewriter, TypeConverter, ValueId};
 use mlirformat::Const;
+use mlirformat::{builtin, tensor};
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -29,7 +30,7 @@ impl TosaToTensor {
         });
         fn cast<'a>(rw: &mut Rewriter<'_, 'a>, ty: &Type<'a>, inputs: &[ValueId]) -> Option<ValueId> {
             let [_] = inputs else { return None };
-            let c = rw.create(OpData::named("builtin.unrealized_conversion_cast").operands(inputs), core::slice::from_ref(ty));
+            let c = rw.gen_op::<builtin::UnrealizedConversionCast>(inputs, core::slice::from_ref(ty));
             Some(rw.body[c].results[0])
         }
         tc.source(|rw, ty, inputs| cast(rw, ty, inputs));
@@ -272,9 +273,9 @@ impl TosaToTensor {
                 continue;
             }
             let k = Self::cidx(cr, i as i64);
-            let d = cr.build(OpData::build("tensor.dim").operands(&[input, k]), Type::Index);
+            let d = cr.gen1::<tensor::DimOp>(&[input, k], Type::Index);
             let off = Self::cidx(cr, starts[i]);
-            dynamic.push(cr.build(OpData::build("arith.subi").operands(&[d, off]), Type::Index));
+            dynamic.push(cr.gen1::<arith::SubI>(&[d, off], Type::Index));
         }
         let mut ops = vec![input];
         ops.extend(&dynamic);
@@ -315,7 +316,7 @@ impl TosaToTensor {
             let r = b.add_region(p);
             let args: Vec<_> = (0..rank).map(|_| (Type::Index, None)).collect();
             let blk = b.add_block(r, &args);
-            let y = b.create(OpData::build("tensor.yield").operands(&[pc]), &[]);
+            let y = b.gen_op::<tensor::YieldOp>(&[pc], &[]);
             b.insert(y, blk, None);
         });
         let v = cr.rw.body[new].results[0];
@@ -357,7 +358,7 @@ impl TosaToTensor {
             Type::Shaped(s) => *s.clone(),
             _ => return false,
         } }));
-        let mut result = cr.build(OpData::build("tensor.empty").operands(&dyn_dims), empty_ty);
+        let mut result = cr.gen1::<tensor::EmptyOp>(&dyn_dims, empty_ty);
         for (a, off) in args.iter().zip(axis_offsets) {
             let sz = Self::mixed_sizes(cr, *a);
             offsets[axis] = off;

@@ -7,6 +7,7 @@ use mlirformat::{ApFloat, ApInt, Attribute, Const, FloatKind, Scalar, ShapedKind
 use crate::{ConversionRewriter, OpData, OpId, ValueId};
 use mlirbytecode::OpSpec;
 use crate::prelude::*;
+use mlirformat::{arith, spirv};
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -171,8 +172,8 @@ impl ArithToSpirv {
             return false;
         }
         let Some(dst) = Self::result_ty(cr, op) else { return false };
-        let not = cr.build(OpData::build("spirv.LogicalNot").operands(&[ops[1]]), dst.clone());
-        let v = cr.build(OpData::build("spirv.LogicalAnd").operands(&[ops[0], not]), dst);
+        let not = cr.gen1::<spirv::LogicalNotOp>(&[ops[1]], dst.clone());
+        let v = cr.gen1::<spirv::LogicalAndOp>(&[ops[0], not], dst);
         cr.replace_values(op, &[v]);
         true
     }
@@ -318,11 +319,11 @@ impl ArithToSpirv {
         let ty = cr.rw.body[lhs].ty.clone();
         let la = cr.build(OpData::build(abs).operands(&[lhs]), ty.clone());
         let ra = cr.build(OpData::build(abs).operands(&[rhs]), ty.clone());
-        let m = cr.build(OpData::build("spirv.UMod").operands(&[la, ra]), ty.clone());
+        let m = cr.gen1::<spirv::UModOp>(&[la, ra], ty.clone());
         let bty = Self::bool_like(&ty);
-        let pos = cr.build(OpData::build("spirv.IEqual").operands(&[lhs, la]), bty);
-        let neg = cr.build(OpData::build("spirv.SNegate").operands(&[m]), ty.clone());
-        let v = cr.build(OpData::build("spirv.Select").operands(&[pos, m, neg]), ty);
+        let pos = cr.gen1::<spirv::IEqualOp>(&[lhs, la], bty);
+        let neg = cr.gen1::<spirv::SNegateOp>(&[m], ty.clone());
+        let v = cr.gen1::<spirv::SelectOp>(&[pos, m, neg], ty);
         cr.replace_values(op, &[v]);
         true
     }
@@ -374,7 +375,7 @@ impl ArithToSpirv {
     fn select_one_zero<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, cond: ValueId, dst: Type<'a>) -> bool {
         let zero = cr.spirv_int_like(&dst, 0);
         let one = cr.spirv_int_like(&dst, 1);
-        let v = cr.build(OpData::build("spirv.Select").operands(&[cond, one, zero]), dst);
+        let v = cr.gen1::<spirv::SelectOp>(&[cond, one, zero], dst);
         cr.replace_values(op, &[v]);
         true
     }
@@ -399,7 +400,7 @@ impl ArithToSpirv {
         let Some(dst) = Self::result_ty(cr, op) else { return false };
         let in_t = cr.rw.body[ops[0]].ty.clone();
         let zero = cr.spirv_int_like(&in_t, 0);
-        let v = cr.build(OpData::build("spirv.INotEqual").operands(&[zero, ops[0]]), dst);
+        let v = cr.gen1::<spirv::INotEqualOp>(&[zero, ops[0]], dst);
         cr.replace_values(op, &[v]);
         true
     }
@@ -413,7 +414,7 @@ impl ArithToSpirv {
         let Some(dst) = Self::result_ty(cr, op) else { return false };
         let Some(ones) = Self::const_int(cr, &dst, u64::MAX) else { return false };
         let zero = cr.spirv_int_like(&dst, 0);
-        let v = cr.build(OpData::build("spirv.Select").operands(&[ops[0], ones, zero]), dst);
+        let v = cr.gen1::<spirv::SelectOp>(&[ops[0], ones, zero], dst);
         cr.replace_values(op, &[v]);
         true
     }
@@ -431,10 +432,10 @@ impl ArithToSpirv {
             let r = cr.rw.body[op].results[0];
             let dst_bw = cr.rw.body[r].ty.element_type().bit_width().unwrap_or(32);
             let Some(shift) = Self::const_int(cr, &dst, u64::from(dst_bw - src_bw)) else { return false };
-            let l = cr.build(OpData::build("spirv.ShiftLeftLogical").operands(&[ops[0], shift]), dst.clone());
-            cr.build(OpData::build("spirv.ShiftRightArithmetic").operands(&[l, shift]), dst)
+            let l = cr.gen1::<spirv::ShiftLeftLogicalOp>(&[ops[0], shift], dst.clone());
+            cr.gen1::<spirv::ShiftRightArithmeticOp>(&[l, shift], dst)
         } else {
-            cr.build(OpData::build("spirv.SConvert").operands(&ops), dst)
+            cr.gen1::<spirv::SConvertOp>(&ops, dst)
         };
         cr.replace_values(op, &[v]);
         true
@@ -452,7 +453,7 @@ impl ArithToSpirv {
         let v = if dst == src {
             let bw = if ext { Self::src_ty(cr, op, 0) } else { cr.rw.body[cr.rw.body[op].results[0]].ty.clone() }.element_type().bit_width().unwrap_or(32);
             let Some(mask) = Self::const_int(cr, &dst, if bw >= 64 { u64::MAX } else { (1u64 << bw) - 1 }) else { return false };
-            cr.build(OpData::build("spirv.BitwiseAnd").operands(&[ops[0], mask]), dst)
+            cr.gen1::<spirv::BitwiseAndOp>(&[ops[0], mask], dst)
         } else {
             cr.build(OpData::build(if ext { "spirv.UConvert" } else { "spirv.SConvert" }).operands(&ops), dst)
         };
@@ -469,8 +470,8 @@ impl ArithToSpirv {
         }
         let src = cr.rw.body[ops[0]].ty.clone();
         let mask = cr.spirv_int_like(&src, 1);
-        let masked = cr.build(OpData::build("spirv.BitwiseAnd").operands(&[ops[0], mask]), src);
-        let is_one = cr.build(OpData::build("spirv.IEqual").operands(&[masked, mask]), dst.clone());
+        let masked = cr.gen1::<spirv::BitwiseAndOp>(&[ops[0], mask], src);
+        let is_one = cr.gen1::<spirv::IEqualOp>(&[masked, mask], dst.clone());
         Self::select_one_zero(cr, op, is_one, dst)
     }
 
@@ -503,11 +504,11 @@ impl ArithToSpirv {
             if orig < conv {
                 ops[0] = if target == "spirv.ConvertSToF" {
                     let amount = cr.spirv_int_like(&src, i64::from(conv - orig));
-                    let shl = cr.build(OpData::build("spirv.ShiftLeftLogical").operands(&[ops[0], amount]), src.clone());
-                    cr.build(OpData::build("spirv.ShiftRightArithmetic").operands(&[shl, amount]), src.clone())
+                    let shl = cr.gen1::<spirv::ShiftLeftLogicalOp>(&[ops[0], amount], src.clone());
+                    cr.gen1::<spirv::ShiftRightArithmeticOp>(&[shl, amount], src.clone())
                 } else {
                     let mask = cr.spirv_int_like(&src, (1i64 << orig) - 1);
-                    cr.build(OpData::build("spirv.BitwiseAnd").operands(&[ops[0], mask]), src.clone())
+                    cr.gen1::<spirv::BitwiseAndOp>(&[ops[0], mask], src.clone())
                 };
             }
         }
@@ -552,8 +553,8 @@ impl ArithToSpirv {
                     Type::Shaped(s) => Type::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { elem: Type::int(32).into(), ..*s.clone() })),
                     _ => Type::int(32),
                 };
-                let l = cr.build(OpData::build("arith.extui").operands(&[ops[0]]), ty.clone());
-                let r = cr.build(OpData::build("arith.extui").operands(&[ops[1]]), ty);
+                let l = cr.gen1::<arith::ExtUI>(&[ops[0]], ty.clone());
+                let r = cr.gen1::<arith::ExtUI>(&[ops[1]], ty);
                 let pred = cr.rw.body[op].get("predicate").unwrap_or(Attribute::Unit);
                 let v = cr.build(OpData::build("arith.cmpi").operands(&[l, r]).with("predicate", pred), Self::bool_like(&dst));
                 cr.replace_values(op, &[v]);
@@ -622,10 +623,10 @@ impl ArithToSpirv {
         let v = if Self::fastmath_nnan(cr, op) {
             cr.spirv_int_like(&ty, i64::from(ord))
         } else {
-            let l = cr.build(OpData::build("spirv.IsNan").operands(&[ops[0]]), ty.clone());
-            let rr = cr.build(OpData::build("spirv.IsNan").operands(&[ops[1]]), ty.clone());
-            let any = cr.build(OpData::build("spirv.LogicalOr").operands(&[l, rr]), ty.clone());
-            if ord { cr.build(OpData::build("spirv.LogicalNot").operands(&[any]), ty) } else { any }
+            let l = cr.gen1::<spirv::IsNanOp>(&[ops[0]], ty.clone());
+            let rr = cr.gen1::<spirv::IsNanOp>(&[ops[1]], ty.clone());
+            let any = cr.gen1::<spirv::LogicalOrOp>(&[l, rr], ty.clone());
+            if ord { cr.gen1::<spirv::LogicalNotOp>(&[any], ty) } else { any }
         };
         cr.replace_values(op, &[v]);
         true
@@ -665,7 +666,7 @@ impl ArithToSpirv {
         let sum = Self::extract(cr, res, 0, ty.clone());
         let carry = Self::extract(cr, res, 1, ty.clone());
         let one = cr.spirv_int_like(&ty, 1);
-        let c = cr.build(OpData::build("spirv.IEqual").operands(&[carry, one]), Self::bool_like(&ty));
+        let c = cr.gen1::<spirv::IEqualOp>(&[carry, one], Self::bool_like(&ty));
         cr.replace_values(op, &[sum, c]);
         true
     }
@@ -695,7 +696,7 @@ impl ArithToSpirv {
     fn select<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: ArithSpirvOptions) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let ty = cr.rw.body[ops[1]].ty.clone();
-        let v = cr.build(OpData::build("spirv.Select").operands(&ops), ty);
+        let v = cr.gen1::<spirv::SelectOp>(&ops, ty);
         cr.replace_values(op, &[v]);
         true
     }
@@ -709,11 +710,11 @@ impl ArithToSpirv {
             return true;
         }
         let bty = Self::bool_like(&dst);
-        let ln = cr.build(OpData::build("spirv.IsNan").operands(&[ops[0]]), bty.clone());
-        let rn = cr.build(OpData::build("spirv.IsNan").operands(&[ops[1]]), bty);
+        let ln = cr.gen1::<spirv::IsNanOp>(&[ops[0]], bty.clone());
+        let rn = cr.gen1::<spirv::IsNanOp>(&[ops[1]], bty);
         let (a, b) = if nan_first { (ops[0], ops[1]) } else { (ops[1], ops[0]) };
-        let s1 = cr.build(OpData::build("spirv.Select").operands(&[ln, a, v]), dst.clone());
-        let s2 = cr.build(OpData::build("spirv.Select").operands(&[rn, b, s1]), dst);
+        let s1 = cr.gen1::<spirv::SelectOp>(&[ln, a, v], dst.clone());
+        let s2 = cr.gen1::<spirv::SelectOp>(&[rn, b, s1], dst);
         cr.replace_values(op, &[s2]);
         true
     }

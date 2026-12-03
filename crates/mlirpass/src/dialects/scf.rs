@@ -1,17 +1,32 @@
-use mlirformat::interfaces::types::Ofr;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use mlirformat::interfaces::control_flow_interfaces::{RegionBranchOpInterface, RegionBranchTerminatorOpInterface};
+use mlirformat::interfaces::side_effect_interfaces::ConditionallySpeculatable;
+use mlirformat::interfaces::types::{Ofr, Operand, Point, Speculatability, Succ};
+use mlirformat::interfaces::Implementations;
+use mlirformat::scf::{ConditionOp, YieldOp};
+use mlirformat::scf_hand::{ExecuteRegion, For, If, IndexSwitch, While};
 use mlirformat::Attribute;
 
-use crate::{Body, DialectInliner, OpId, OpInterfaces, ValueId};
-use mlirformat::interfaces::types::{Operand, Point, Succ};
+use crate::control_flow::{forward_all_terminator, region_branch_defaults};
+use crate::{Body, BodyCx, Dialect, DialectInliner, OpId, ValueId};
 
 pub struct ScfDialect;
 
-impl OpInterfaces for ScfDialect {
+impl Dialect for ScfDialect {
     fn namespace(&self) -> &str {
         "scf"
+    }
+
+    fn implement(&self, i: &mut Implementations) {
+        mlirformat::implement!(i, BodyCx, For: RegionBranchOpInterface, ConditionallySpeculatable);
+        mlirformat::implement!(i, BodyCx, If: RegionBranchOpInterface);
+        mlirformat::implement!(i, BodyCx, While: RegionBranchOpInterface);
+        mlirformat::implement!(i, BodyCx, ExecuteRegion: RegionBranchOpInterface);
+        mlirformat::implement!(i, BodyCx, IndexSwitch: RegionBranchOpInterface);
+        mlirformat::implement!(i, BodyCx, YieldOp: RegionBranchTerminatorOpInterface);
+        mlirformat::implement!(i, BodyCx, ConditionOp: RegionBranchTerminatorOpInterface);
     }
 
     #[cfg(feature = "dialect.bufferization")]
@@ -22,101 +37,170 @@ impl OpInterfaces for ScfDialect {
     fn inliner(&self) -> Option<&dyn DialectInliner> {
         Some(self)
     }
+}
 
-    fn speculatability(&self, b: &Body<'_>, op: OpId) -> Option<bool> {
-        match &*b[op].name() {
-            "scf.for" => (b.int_constant(b[op].operands()[2]) == Some(1)).then_some(true),
-            _ => None,
-        }
-    }
+/// How many times `scf.for` `f` runs its body, when its bounds and step are constants
+fn static_trip_count(b: &Body<'_>, f: &For<'_>) -> Option<mlirformat::ApInt> {
+    b.const_trip_count(Ofr::V(f.lower_bound), Ofr::V(f.upper_bound), Ofr::V(f.step), !f.unsigned_cmp)
+}
 
-    fn is_region_branch(&self, b: &Body<'_>, op: OpId) -> bool {
-        matches!(&*b[op].name(), "scf.for" | "scf.if" | "scf.while" | "scf.execute_region" | "scf.index_switch")
-    }
-
-    fn region_successors(&self, b: &Body<'_>, op: OpId, point: Point) -> Vec<(Succ, Vec<ValueId>)> {
-        let results = b[op].results.clone();
-        match &*b[op].name() {
-            "scf.for" => {
-                let body = (Succ::Region(0), b.region_args(op, 0, 1));
-                let parent = (Succ::Parent, results.to_vec());
-                match (Self::static_trip_count(b, op), point) {
-                    (Some(n), Point::Parent) if n.is_zero() => vec![parent],
-                    (Some(_), Point::Parent) => vec![body],
-                    (Some(n), Point::Terminator(_)) if n == mlirformat::ApInt::new(n.width, 1) => vec![parent],
-                    _ => vec![body, parent],
-                }
-            }
-            "scf.if" => match point {
-                Point::Parent => {
-                    let else_empty = b[b[op].regions()[1]].blocks.is_empty();
-                    vec![(Succ::Region(0), Vec::new()), if else_empty { (Succ::Parent, results.to_vec()) } else { (Succ::Region(1), Vec::new()) }]
-                }
-                Point::Terminator(_) => vec![(Succ::Parent, results.to_vec())],
-            },
-            "scf.while" => match point {
-                Point::Parent => vec![(Succ::Region(0), b.region_args(op, 0, 0))],
-                Point::Terminator(t) if b[t].name() == "scf.condition" => vec![(Succ::Region(1), b.region_args(op, 1, 0)), (Succ::Parent, results.to_vec())],
-                Point::Terminator(_) => vec![(Succ::Region(0), b.region_args(op, 0, 0))],
-            },
-            "scf.execute_region" | "scf.index_switch" => match point {
-                Point::Parent => (0..b[op].regions().len()).map(|r| (Succ::Region(r), Vec::new())).collect(),
-                Point::Terminator(_) => vec![(Succ::Parent, results.to_vec())],
-            },
-            _ => Vec::new(),
-        }
-    }
-
-    fn entry_operands(&self, b: &Body<'_>, op: OpId) -> Vec<Operand> {
-        let from = match &*b[op].name() {
-            "scf.for" => 3,
-            "scf.while" => 0,
-            _ => return Vec::new(),
-        };
-        (from..b[op].operands().len()).map(|i| (op, i)).collect()
-    }
-
-    fn entry_successors<'a>(&self, b: &Body<'a>, op: OpId, c: &[Option<Attribute<'a>>], all: Vec<(Succ, Vec<ValueId>)>) -> Vec<(Succ, Vec<ValueId>)> {
-        match &*b[op].name() {
-            "scf.if" => match Body::selector_of(&c[0]) {
-                Some(1) => vec![all[0].clone()],
-                Some(_) => vec![all[1].clone()],
-                None => all,
-            },
-            "scf.index_switch" => {
-                let Some(v) = Body::selector_of(&c[0]) else { return all };
-                let cases = b.segments(op, "cases").unwrap_or_default();
-                let i = cases.iter().position(|x| *x as i128 == v).map_or(0, |i| i + 1);
-                vec![(Succ::Region(i), Vec::new())]
-            }
-            _ => all,
-        }
-    }
-
-    fn is_region_terminator(&self, b: &Body<'_>, t: OpId) -> bool {
-        matches!(&*b[t].name(), "scf.yield" | "scf.condition")
-    }
-
-    fn terminator_skip(&self, b: &Body<'_>, t: OpId) -> usize {
-        usize::from(b[t].name() == "scf.condition")
-    }
-
-    fn terminator_successors<'a>(&self, b: &Body<'a>, t: OpId, c: &[Option<Attribute<'a>>], all: Vec<(Succ, Vec<ValueId>)>) -> Vec<(Succ, Vec<ValueId>)> {
-        if b[t].name() != "scf.condition" {
-            return all;
-        }
-        match Body::selector_of(&c[0]) {
-            Some(1) => all.into_iter().filter(|s| s.0 != Succ::Parent).collect(),
-            Some(_) => all.into_iter().filter(|s| s.0 == Succ::Parent).collect(),
-            None => all,
-        }
+/// The values that take what is passed `successor`: the args of a region's entry (less `skip`
+/// of region 0's), or `op`'s results
+fn inputs(b: &Body<'_>, op: OpId, successor: Succ, skip: usize) -> Vec<ValueId> {
+    match successor {
+        Succ::Region(r) => b.region_args(op, r, if r == 0 { skip } else { 0 }),
+        Succ::Parent => b[op].results.to_vec(),
     }
 }
 
-impl ScfDialect {
-    fn static_trip_count(b: &Body<'_>, op: OpId) -> Option<mlirformat::ApInt> {
-        let [lb, ub, step] = [0, 1, 2].map(|i| Ofr::V(b[op].operands()[i]));
-        b.const_trip_count(lb, ub, step, b[op].get("unsignedCmp").is_none())
+impl<'a> ConditionallySpeculatable<'a, BodyCx> for For<'a> {
+    fn get_speculatability(&self, b: &Body<'a>, _: OpId) -> Speculatability {
+        if b.int_constant(self.step) == Some(1) { Speculatability::RecursivelySpeculatable } else { Speculatability::NotSpeculatable }
+    }
+}
+
+impl<'a> RegionBranchOpInterface<'a, BodyCx> for For<'a> {
+    fn get_entry_successor_operands(&self, _: &Body<'a>, _: OpId, _: Succ) -> Vec<ValueId> {
+        self.init_args.clone()
+    }
+
+    fn get_successor_regions(&self, b: &Body<'a>, _: OpId, point: Point) -> Vec<Succ> {
+        match (static_trip_count(b, self), point) {
+            (Some(n), Point::Parent) if n.is_zero() => vec![Succ::Parent],
+            (Some(_), Point::Parent) => vec![Succ::Region(0)],
+            (Some(n), Point::Terminator(_)) if n == mlirformat::ApInt::new(n.width, 1) => vec![Succ::Parent],
+            _ => vec![Succ::Region(0), Succ::Parent],
+        }
+    }
+
+    fn get_successor_inputs(&self, b: &Body<'a>, op: OpId, successor: Succ) -> Vec<ValueId> {
+        inputs(b, op, successor, 1)
+    }
+
+    region_branch_defaults!();
+}
+
+impl<'a> RegionBranchOpInterface<'a, BodyCx> for If<'a> {
+    fn get_entry_successor_operands(&self, _: &Body<'a>, _: OpId, _: Succ) -> Vec<ValueId> {
+        Vec::new()
+    }
+
+    fn get_successor_regions(&self, b: &Body<'a>, _: OpId, point: Point) -> Vec<Succ> {
+        match point {
+            Point::Parent => vec![Succ::Region(0), if b[self.else_region].blocks.is_empty() { Succ::Parent } else { Succ::Region(1) }],
+            Point::Terminator(_) => vec![Succ::Parent],
+        }
+    }
+
+    fn get_entry_successor_regions(&self, b: &Body<'a>, op: OpId, operands: &[Option<Attribute<'a>>]) -> Vec<Succ> {
+        let all = self.get_successor_regions(b, op, Point::Parent);
+        match Body::selector_of(&operands[0]) {
+            Some(1) => vec![all[0]],
+            Some(_) => vec![all[1]],
+            None => all,
+        }
+    }
+
+    fn get_successor_inputs(&self, b: &Body<'a>, op: OpId, successor: Succ) -> Vec<ValueId> {
+        match successor {
+            Succ::Region(_) => Vec::new(),
+            Succ::Parent => b[op].results.to_vec(),
+        }
+    }
+
+    region_branch_defaults!(but_entry);
+}
+
+impl<'a> RegionBranchOpInterface<'a, BodyCx> for While<'a> {
+    fn get_entry_successor_operands(&self, _: &Body<'a>, _: OpId, _: Succ) -> Vec<ValueId> {
+        self.inits.clone()
+    }
+
+    fn get_successor_regions(&self, b: &Body<'a>, _: OpId, point: Point) -> Vec<Succ> {
+        match point {
+            Point::Terminator(t) if b[t].typed::<ConditionOp>().is_some() => vec![Succ::Region(1), Succ::Parent],
+            _ => vec![Succ::Region(0)],
+        }
+    }
+
+    fn get_successor_inputs(&self, b: &Body<'a>, op: OpId, successor: Succ) -> Vec<ValueId> {
+        inputs(b, op, successor, 0)
+    }
+
+    region_branch_defaults!();
+}
+
+/// Implements `RegionBranchOpInterface` for ops that run one of their regions and leave; their
+/// `entry_for` picks the regions entered given the operands' constant values
+macro_rules! run_once {
+    ($($op:ident),+) => {$(
+        impl<'a> RegionBranchOpInterface<'a, BodyCx> for $op<'a> {
+            fn get_entry_successor_operands(&self, _: &Body<'a>, _: OpId, _: Succ) -> Vec<ValueId> {
+                Vec::new()
+            }
+
+            fn get_successor_regions(&self, b: &Body<'a>, op: OpId, point: Point) -> Vec<Succ> {
+                match point {
+                    Point::Parent => (0..b[op].regions().len()).map(Succ::Region).collect(),
+                    Point::Terminator(_) => vec![Succ::Parent],
+                }
+            }
+
+            fn get_entry_successor_regions(&self, b: &Body<'a>, op: OpId, operands: &[Option<Attribute<'a>>]) -> Vec<Succ> {
+                self.entry_for(b, op, operands)
+            }
+
+            fn get_successor_inputs(&self, b: &Body<'a>, op: OpId, successor: Succ) -> Vec<ValueId> {
+                match successor {
+                    Succ::Region(_) => Vec::new(),
+                    Succ::Parent => b[op].results.to_vec(),
+                }
+            }
+
+            region_branch_defaults!(but_entry);
+        }
+    )+};
+}
+
+run_once!(ExecuteRegion, IndexSwitch);
+
+/// The regions a `run_once!` op enters, given its operands' constant values
+trait EntryFor<'a> {
+    fn entry_for(&self, b: &Body<'a>, op: OpId, operands: &[Option<Attribute<'a>>]) -> Vec<Succ>;
+}
+
+impl<'a> EntryFor<'a> for ExecuteRegion<'a> {
+    /// `scf.execute_region` always enters its region
+    fn entry_for(&self, b: &Body<'a>, op: OpId, _: &[Option<Attribute<'a>>]) -> Vec<Succ> {
+        self.get_successor_regions(b, op, Point::Parent)
+    }
+}
+
+impl<'a> EntryFor<'a> for IndexSwitch<'a> {
+    /// The case region the selector's constant value picks: the default region (0) when no case
+    /// matches
+    fn entry_for(&self, b: &Body<'a>, op: OpId, operands: &[Option<Attribute<'a>>]) -> Vec<Succ> {
+        let Some(v) = Body::selector_of(&operands[0]) else { return self.get_successor_regions(b, op, Point::Parent) };
+        let cases: Vec<i64> = self.cases.dense_values().unwrap_or_default();
+        vec![Succ::Region(cases.iter().position(|x| i128::from(*x) == v).map_or(0, |i| i + 1))]
+    }
+}
+
+forward_all_terminator!(YieldOp);
+
+impl<'a> RegionBranchTerminatorOpInterface<'a, BodyCx> for ConditionOp<'a> {
+    fn get_mutable_successor_operands(&self, b: &Body<'a>, op: OpId, _: Succ) -> Vec<Operand> {
+        (1..b[op].operands().len()).map(|i| (op, i)).collect()
+    }
+
+    fn get_successor_regions(&self, b: &Body<'a>, op: OpId, operands: &[Option<Attribute<'a>>]) -> Vec<Succ> {
+        let Some(parent) = b.parent_op(op) else { return Vec::new() };
+        let all = b.region_successors(parent, Point::Terminator(op)).into_iter().map(|(s, _)| s);
+        match Body::selector_of(&operands[0]) {
+            Some(1) => all.filter(|s| *s != Succ::Parent).collect(),
+            Some(_) => all.filter(|s| *s == Succ::Parent).collect(),
+            None => all.collect(),
+        }
     }
 }
 
@@ -193,10 +277,9 @@ impl DialectInliner for ScfDialect {
     }
 
     fn replace_with_terminator(&self, b: &mut Body<'_>, op: OpId, results: &[ValueId]) {
-        if b[op].name() != "scf.yield" {
-            return;
-        }
-        for (r, v) in results.iter().zip(b[op].operands()) {
+        let Some(y) = b[op].typed::<YieldOp>() else { return };
+        let values = y.results.clone();
+        for (r, v) in results.iter().zip(values) {
             b.replace_all_uses(*r, v);
         }
     }
@@ -204,6 +287,7 @@ impl DialectInliner for ScfDialect {
 
 #[cfg(feature = "dialect.bufferization")]
 mod bufferizable {
+    use mlirformat::{bufferization, memref};
     use alloc::format;
     use alloc::vec;
     use alloc::vec::Vec;
@@ -212,7 +296,10 @@ mod bufferizable {
 
     use super::ScfDialect;
     use crate::{buffer_of, buffer_type, is_tensor, replace_with_buffers, AliasingOperand, AliasingValue, AnalysisState, Body, BufferRelation, Bufferizable, BufferizationOptions, Def, OpData, OpId, RegionId, Rewriter, ValueId};
-use mlirformat::interfaces::types::{Operand};
+    use mlirformat::interfaces::types::{Ofr, Operand};
+    use mlirformat::scf::ForallOp;
+
+    use crate::patterns::slice::ofr_mixed;
 
     struct For;
     struct If;
@@ -253,7 +340,7 @@ use mlirformat::interfaces::types::{Operand};
         if rw.body[buffer].ty == *ty {
             return buffer;
         }
-        let c = rw.create(OpData::build("memref.cast").operands(&[buffer]), core::slice::from_ref(ty));
+        let c = rw.gen_op::<memref::CastOp>(&[buffer], core::slice::from_ref(ty));
         rw.body[c].results[0]
     }
 
@@ -311,7 +398,7 @@ use mlirformat::interfaces::types::{Operand};
                     return *n;
                 }
                 let ty = rw.body[*o].ty.clone();
-                let t = rw.create(OpData::build("bufferization.to_tensor").operands(&[*n]), &[ty]);
+                let t = rw.gen_op::<bufferization::ToTensorOp>(&[*n], &[ty]);
                 rw.body[t].results[0]
             })
             .collect()
@@ -421,7 +508,7 @@ use mlirformat::interfaces::types::{Operand};
             for (k, a) in new_args[1..].iter().enumerate() {
                 if tensors[k] {
                     let ty = rw.body[old_args[k + 1]].ty.clone();
-                    let t = rw.create(OpData::build("bufferization.to_tensor").operands(&[*a]), &[ty]);
+                    let t = rw.gen_op::<bufferization::ToTensorOp>(&[*a], &[ty]);
                     repl.push(rw.body[t].results[0]);
                 } else {
                     repl.push(*a);
@@ -696,27 +783,31 @@ use mlirformat::interfaces::types::{Operand};
     }
 
     impl Forall {
-        fn outputs_at(b: &Body<'_>, op: OpId) -> usize {
-            let segs = b.segments(op, "operandSegmentSizes").unwrap_or_default();
-            segs.iter().take(3).sum()
+        fn of<'b, 'a>(b: &'b Body<'a>, op: OpId) -> &'b ForallOp<'a> {
+            b[op].typed::<ForallOp>().expect("an scf.forall")
         }
 
+        /// The operand index of the first shared output
+        fn outputs_at(b: &Body<'_>, op: OpId) -> usize {
+            let f = Self::of(b, op);
+            f.dynamic_lower_bound.len() + f.dynamic_upper_bound.len() + f.dynamic_step.len()
+        }
+
+        /// How many induction variables it has
         fn rank(b: &Body<'_>, op: OpId) -> usize {
-            b[body_of(b, op, 0)].args.len() - (b[op].operands().len() - Self::outputs_at(b, op))
+            crate::view_like::statics(&Self::of(b, op).static_lower_bound).len()
         }
 
         fn repetitive(b: &Body<'_>, op: OpId) -> bool {
-            let segs = b.segments(op, "operandSegmentSizes").unwrap_or_default();
-            let mut at = 0;
-            let mut lists = Vec::new();
-            for (k, name) in ["staticLowerBound", "staticUpperBound", "staticStep"].iter().enumerate() {
-                let statics = b.dense_i64(op, name);
-                let dynamic = &b[op].operands()[at..at + segs.get(k).copied().unwrap_or(0)];
-                at += dynamic.len();
-                let mut d = dynamic.iter();
-                lists.push(statics.iter().map(|s| if *s == i64::MIN { d.next().and_then(|v| b.const_index(*v)) } else { Some(*s) }).collect::<Vec<_>>());
-            }
-            lists[0].iter().zip(&lists[1]).zip(&lists[2]).any(|((lb, ub), step)| match (lb, ub, step) {
+            let f = Self::of(b, op);
+            let list = |statics: &mlirformat::Attribute<'_>, dynamic: &[ValueId]| -> Vec<Option<i64>> {
+                ofr_mixed(&crate::view_like::statics(statics), dynamic).into_iter().map(|o| match o {
+                    Ofr::C(c) => Some(c),
+                    Ofr::V(v) => b.const_index(v),
+                }).collect()
+            };
+            let (lbs, ubs, steps) = (list(&f.static_lower_bound, &f.dynamic_lower_bound), list(&f.static_upper_bound, &f.dynamic_upper_bound), list(&f.static_step, &f.dynamic_step));
+            lbs.iter().zip(&ubs).zip(&steps).any(|((lb, ub), step)| match (lb, ub, step) {
                 (Some(lb), Some(ub), Some(step)) => lb + step < *ub,
                 _ => true,
             })
@@ -765,7 +856,7 @@ use mlirformat::interfaces::types::{Operand};
             rw.set_start(old_body);
             for (a, buf) in old_args[rank..].iter().zip(&buffers) {
                 let ty = rw.body[*a].ty.clone();
-                let t = rw.create(OpData::build("bufferization.to_tensor").operands(&[*buf]), &[ty]);
+                let t = rw.gen_op::<bufferization::ToTensorOp>(&[*buf], &[ty]);
                 let tv = rw.body[t].results[0];
                 for (user, k) in rw.body.uses_of(*a) {
                     if user != rw.body.owner_of(tv) {
@@ -774,10 +865,8 @@ use mlirformat::interfaces::types::{Operand};
                 }
             }
             let ins = rw.body[op].operands();
-            let mut segs = rw.body.segments(op, "operandSegmentSizes").unwrap_or_default();
-            if let Some(last) = segs.get_mut(3) {
-                *last = 0;
-            }
+            let f = Self::of(rw.body, op);
+            let segs = [f.dynamic_lower_bound.len(), f.dynamic_upper_bound.len(), f.dynamic_step.len(), 0];
             let ivs: Vec<_> = old_args[..rank].iter().map(|a| (rw.body[*a].ty.clone(), rw.body[*a].loc.clone())).collect();
             rw.set_before(op);
             let n = rw.remake_cut(op, &ins[..at], &[], Some(&segs));

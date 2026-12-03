@@ -6,6 +6,7 @@ use crate::pass;
 
 use crate::{Body, OpData, OpId, Run, ValueId};
 use mlirformat::interfaces::types::{Visibility};
+use mlirformat::memref;
 
 #[pass("drop-equivalent-buffer-results", on = "builtin.module")]
 pub struct DropEquivalentBufferResults {
@@ -97,7 +98,7 @@ impl Run for DropEquivalentBufferResults {
                     let mut v = body[call].operands()[*a];
                     let want = body[results[*i]].ty.clone();
                     if body[v].ty != want {
-                        let c = body.create(OpData::build("memref.cast").operands(&[v]), &[want]);
+                        let c = body.gen_op::<memref::CastOp>(&[v], &[want]);
                         body.insert_before(c, call);
                         v = body[c].results[0];
                     }

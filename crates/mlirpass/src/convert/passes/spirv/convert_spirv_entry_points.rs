@@ -9,6 +9,7 @@ use mlirformat::spirv_types::SpirvType;
 use mlirformat::{Attribute, Error, Extended, FunctionType, NamedAttr, Type};
 
 use crate::{Attrs, Body, ConversionConfig, ConversionPatterns, ConversionTarget, Converter, Mapping, Mode, OpData, OpId, Quiet, Rewriter, SpirvToArith, ValueId, pass};
+use mlirformat::{func, spirv};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Class {
@@ -160,14 +161,14 @@ impl<'a> Entry<'_, '_, 'a> {
                     for (n, v) in &outputs {
                         values.push(match (locals.get(n), stored.get(n)) {
                             (Some(&p), _) => {
-                                let l = self.rw.create(OpData::build("spirv.Load").operands(&[p]), &[v.ty.clone()]);
+                                let l = self.rw.gen_op::<spirv::LoadOp>(&[p], &[v.ty.clone()]);
                                 self.rw.body[l].results[0]
                             }
                             (None, Some(&s)) => s,
                             (None, None) => return Err(Error(format!("output @{n} never stored"))),
                         });
                     }
-                    self.rw.create(OpData::build("func.return").operands(&values), &[]);
+                    self.rw.gen_op::<func::Return>(&values, &[]);
                     self.rw.erase_op(op);
                 }
                 _ => {}
@@ -280,7 +281,7 @@ pub fn convert_spirv_entry_points<'a>(body: &mut Body<'a>, op: OpId, exec: &crat
     SpirvToArith::populate(&mut patterns);
     let mut target = ConversionTarget::default();
     target.legal_dialect("arith").legal_dialect("math").legal_dialect("vector").legal_dialect("func").legal_dialect("spirv").legal_dialect("cf");
-    for o in SpirvToArith::ROOTS {
+    for o in SpirvToArith::roots() {
         target.illegal_op(o);
     }
     Converter::new(&target, &patterns, ConversionConfig::default()).apply(body, &funcs, Mode::Partial)

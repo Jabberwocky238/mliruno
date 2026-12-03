@@ -6,6 +6,7 @@ use mlirformat::{AffineExpr, AffineMap, Attribute, EffectKind, Type};
 
 use crate::AffineExpand;
 use crate::{Body, ConversionPattern, ConversionPatterns, ConversionRewriter, Mapping, OpData, OpId, ValueId};
+use mlirformat::{gpu, scf};
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -44,7 +45,7 @@ impl Body<'_> {
         if self[op].get("mapping").is_some() || (level == 0 && self.parent_of_named(op, "scf.parallel")) {
             return;
         }
-        let n = self.segments(op, "operandSegmentSizes").map_or(0, |s| s[0]);
+        let n = self[op].typed::<mlirformat::scf::ParallelOp>().map_or(0, |p| p.lower_bound.len());
         let mapped = n.min(3);
         let attrs = (0..n)
             .map(|i| {
@@ -166,14 +167,14 @@ impl ParallelToLaunch {
             return false;
         }
         let loc = cr.rw.body[par].loc();
-        let segs = cr.rw.body.segments(par, "operandSegmentSizes").unwrap_or_default();
-        let ops = cr.rw.body[par].operands();
-        let n = segs[0];
+        let Some(p) = cr.rw.body[par].typed::<mlirformat::scf::ParallelOp>() else { return false };
+        let (lbs, ubs, steps) = (p.lower_bound.clone(), p.upper_bound.clone(), p.step.clone());
+        let n = lbs.len();
         let entry = cr.rw.body[cr.rw.body[par].regions()[0]].blocks[0];
         let ivs = cr.rw.body[entry].args.clone();
         let launch_args = cr.rw.body[cr.rw.body[cr.rw.body[launch].regions()[0]].blocks[0]].args.clone();
         for (i, attr) in mapping.iter().enumerate().take(n) {
-            let (iv, lb, ub, step) = (ivs[i], ops[i], ops[n + i], ops[2 * n + i]);
+            let (iv, lb, ub, step) = (ivs[i], lbs[i], ubs[i], steps[i]);
             let Ok(dm) = DimMapping::try_from(attr) else { return false };
             let new_index;
             if dm.processor < 6 {
@@ -224,7 +225,7 @@ impl ParallelToLaunch {
                         let then = b.add_region(o);
                         b.add_region(o);
                         let blk = b.add_block(then, &[]);
-                        let y = b.create(OpData::build("scf.yield"), &[]);
+                        let y = b.gen_op::<scf::YieldOp>(&[], &[]);
                         b.insert(y, blk, None);
                     });
                     let then = cr.rw.body[cr.rw.body[if_op].regions()[0]].blocks[0];
@@ -237,7 +238,7 @@ impl ParallelToLaunch {
                 let for_op = cr.rw.create_with(data, &[], |b, o| {
                     let r = b.add_region(o);
                     let blk = b.add_block(r, &[(Type::Index, loc.clone())]);
-                    let y = b.create(OpData::build("scf.yield"), &[]);
+                    let y = b.gen_op::<scf::YieldOp>(&[], &[]);
                     b.insert(y, blk, None);
                 });
                 let blk = cr.rw.body[cr.rw.body[for_op].regions()[0]].blocks[0];
@@ -345,7 +346,7 @@ impl ParallelToLaunch {
                     let v = cr.rw.body[ret].operands()[0];
                     let saved = cr.rw.ip;
                     cr.rw.set_end(first);
-                    let y = cr.rw.create(OpData::build("gpu.yield").operands(&[v]), &[]);
+                    let y = cr.rw.gen_op::<gpu::YieldOp>(&[v], &[]);
                     let l = cr.rw.body[ret].loc();
                     cr.rw.body[y].set_loc(l);
                     cr.rw.erase_op(ret);

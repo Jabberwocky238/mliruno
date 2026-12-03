@@ -1,6 +1,6 @@
 [package]
 name = "mlirpass"
-version = "0.15.0"
+version = "0.16.0"
 edition = "2024"
 description = "MLIR passes in Rust: mutable IR, pattern rewriting, dialect conversion and the upstream lowerings, on top of mlirformat"
 license = "MIT"

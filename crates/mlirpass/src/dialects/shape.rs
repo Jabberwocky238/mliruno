@@ -51,6 +51,7 @@ impl<'a> OpAsmOpInterface<'a, BodyCx> for ConstSizeOp<'a> {
 
 #[cfg(feature = "dialect.bufferization")]
 mod bufferizable {
+    use mlirformat::bufferization;
     use alloc::vec;
     use alloc::vec::Vec;
 
@@ -85,7 +86,7 @@ use mlirformat::interfaces::types::{Operand};
                 let nr = rw.body[n].results[k];
                 if is_tensor(&rw.body[*r].ty) {
                     let ty = rw.body[*r].ty.clone();
-                    let t = rw.create(OpData::build("bufferization.to_tensor").operands(&[nr]), &[ty]);
+                    let t = rw.gen_op::<bufferization::ToTensorOp>(&[nr], &[ty]);
                     results.push(rw.body[t].results[0]);
                 } else {
                     results.push(nr);

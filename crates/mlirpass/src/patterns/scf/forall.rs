@@ -1,7 +1,10 @@
+use crate::patterns::slice::ofr_fold_list;
+use crate::patterns::slice::ofr_mixed;
+use crate::patterns::slice::ofr_split;
 use mlirformat::interfaces::types::Ofr;
 use alloc::vec::Vec;
 
-use mlirformat::{Attribute, Type};
+use mlirformat::{scf, Attribute, Type};
 
 use crate::{Body, BlockId, Mapping, OpData, OpId, Rewriter, ValueId};
 
@@ -43,17 +46,16 @@ impl Forall {
 }
 
 impl Body<'_> {
+    /// `scf.forall` `op`'s mixed bounds, shared outputs and body block
     fn forall(&self, op: OpId) -> Forall {
-        let segs = self.segments(op, "operandSegmentSizes").unwrap_or_default();
-        let mut at = 0;
-        let bounds = core::array::from_fn(|k| {
-            let n = segs.get(k).copied().unwrap_or(0);
-            let list = ofr_mixed(&self.dense_i64(op, BOUND_ATTRS[k]), &self[op].operands()[at..at + n]);
-            at += n;
-            list
-        });
-        let outputs = self[op].operands()[at..].to_vec();
-        Forall { bounds, outputs, block: self[self[op].regions()[0]].blocks[0] }
+        use crate::view_like::statics;
+        let f = self[op].typed::<scf::ForallOp>().expect("an scf.forall");
+        let bounds = [
+            ofr_mixed(&statics(&f.static_lower_bound), &f.dynamic_lower_bound),
+            ofr_mixed(&statics(&f.static_upper_bound), &f.dynamic_upper_bound),
+            ofr_mixed(&statics(&f.static_step), &f.dynamic_step),
+        ];
+        Forall { bounds, outputs: f.outputs.clone(), block: self[f.region].blocks[0] }
     }
 }
 

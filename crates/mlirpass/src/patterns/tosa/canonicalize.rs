@@ -5,6 +5,7 @@ use mlirformat::{Attribute, Dim, FloatKind, Signedness, Type, UniformQuantized};
 use crate::patterns::Broadcast;
 use crate::{Body, Fold, Folded, OpData, OpId, ValueId};
 use mlirformat::{ApFloat, ApInt, Const, Scalar};
+use mlirformat::{tensor, tosa};
 
 const INFERABLE_DIM: i64 = -1;
 
@@ -835,7 +836,7 @@ impl TosaCanon {
         rw.set_before(op);
         let start = const_shape(rw, &starts);
         let size = const_shape(rw, &sizes);
-        rw.replace_with(op, OpData::build("tosa.slice").operands(&[input, start, size]), &[ty]);
+        rw.replace_gen::<tosa::SliceOp>(op, &[input, start, size], &[ty]);
         true
     }
 
@@ -880,10 +881,10 @@ impl TosaCanon {
         let (pad_const, size, ty) = (b[pad].operands()[2], b[op].operands()[2], b[b[op].results[0]].ty.clone());
         rw.set_before(op);
         let paddings = const_shape(rw, &new_paddings);
-        let new_pad = rw.create(OpData::build("tosa.pad").operands(&[input, paddings, pad_const]), &[pad_ty]);
+        let new_pad = rw.gen_op::<tosa::PadOp>(&[input, paddings, pad_const], &[pad_ty]);
         let new_pad = rw.body[new_pad].results[0];
         let start = const_shape(rw, &new_starts);
-        rw.replace_with(op, OpData::build("tosa.slice").operands(&[new_pad, start, size]), &[ty]);
+        rw.replace_gen::<tosa::SliceOp>(op, &[new_pad, start, size], &[ty]);
         true
     }
 
@@ -903,7 +904,7 @@ impl TosaCanon {
         let (input, start, ty) = (b[op].operands()[0], b[op].operands()[1], b[b[op].results[0]].ty.clone());
         rw.set_before(op);
         let size = const_shape(rw, &sizes);
-        rw.replace_with(op, OpData::build("tosa.slice").operands(&[input, start, size]), &[ty]);
+        rw.replace_gen::<tosa::SliceOp>(op, &[input, start, size], &[ty]);
         true
     }
 
@@ -942,7 +943,7 @@ impl TosaCanon {
             return false;
         }
         let ty = b[b[op].results[0]].ty.clone();
-        rw.replace_with(op, OpData::build("tosa.cast").operands(&[src]), &[ty]);
+        rw.replace_gen::<tosa::CastOp>(op, &[src], &[ty]);
         true
     }
 
@@ -980,7 +981,7 @@ impl TosaCanon {
             return false;
         }
         let (values, indices, ty) = (b[op].operands()[0], b[op].operands()[1], b[b[op].results[0]].ty.clone());
-        rw.replace_with(op, OpData::build("tosa.gather").operands(&[values, indices]), &[ty]);
+        rw.replace_gen::<tosa::GatherOp>(op, &[values, indices], &[ty]);
         true
     }
 
@@ -1024,7 +1025,7 @@ impl TosaCanon {
         let &[input] = &b[op].operands()[..] else { return false };
         let ty = b[b[op].results[0]].ty.clone();
         if b[input].ty != ty {
-            rw.replace_with(op, OpData::build("tensor.cast").operands(&[input]), &[ty]);
+            rw.replace_gen::<tensor::CastOp>(op, &[input], &[ty]);
         } else {
             rw.replace_op(op, &[input]);
         }
@@ -1077,7 +1078,7 @@ impl TosaCanon {
         let ty = b[b[op].results[0]].ty.clone();
         rw.set_before(op);
         let s = const_shape(rw, &shape);
-        rw.replace_with(op, OpData::build("tosa.reshape").operands(&[input, s]), &[ty]);
+        rw.replace_gen::<tosa::ReshapeOp>(op, &[input, s], &[ty]);
         true
     }
 }

@@ -5,9 +5,12 @@ use alloc::vec::Vec;
 use mlirformat::{arith, linalg, Attribute, Dim, NamedAttr, Shaped, ShapedKind, Str, Type};
 
 use mlirformat::interfaces::types::Ofr;
+use mlirformat::linalg::{PackOp, UnPackOp};
+use crate::patterns::slice::ofr_mixed;
 use crate::patterns::RegionLocs;
 use crate::{Body, OpDsl, Def, Fold, Folded, Mapping, OpData, OpId, Rewriter, ValueId};
 use mlirformat::{AffineExpr, AffineMap, Const, Trait};
+use mlirformat::{sparse_tensor, tensor};
 
 struct Lg;
 
@@ -210,13 +213,18 @@ struct Relayout<'a> {
 }
 
 impl<'a> Relayout<'a> {
+    /// The relayout `op` is: a `linalg.pack` or `linalg.unpack`
     fn of(b: &Body<'a>, op: OpId) -> Self {
-        let ops = &b[op].operands();
-        let pack = b[op].name() == "linalg.pack";
-        let padding = pack.then(|| b.segments(op, "operandSegmentSizes")).flatten().and_then(|s| (s.get(2) == Some(&1)).then(|| ops[2]));
-        let mut dynamic = ops[2 + usize::from(padding.is_some())..].iter();
-        let tiles = b.dense_i64(op, "static_inner_tiles").into_iter().map(|t| if t == Dim::DYNAMIC { Ofr::V(*dynamic.next().expect("a dynamic tile")) } else { Ofr::C(t) }).collect();
-        Self { pack, source: ops[0], dest: ops[1], padding, tiles, inner: b.dense_i64(op, "inner_dims_pos"), outer: b.dense_i64(op, "outer_dims_perm"), attrs: b[op].attributes().clone() }
+        use crate::view_like::statics;
+        let attrs = b[op].attributes().clone();
+        let outer = |o: &Option<Attribute<'_>>| o.as_ref().map(statics).unwrap_or_default();
+        if let Some(p) = b[op].typed::<PackOp>() {
+            let tiles = ofr_mixed(&statics(&p.static_inner_tiles), &p.inner_tiles);
+            return Self { pack: true, source: p.source, dest: p.dest, padding: p.padding_value.first().copied(), tiles, inner: statics(&p.inner_dims_pos), outer: outer(&p.outer_dims_perm), attrs };
+        }
+        let u = b[op].typed::<UnPackOp>().expect("a linalg.pack or linalg.unpack");
+        let tiles = ofr_mixed(&statics(&u.static_inner_tiles), &u.inner_tiles);
+        Self { pack: false, source: u.source, dest: u.dest, padding: None, tiles, inner: statics(&u.inner_dims_pos), outer: outer(&u.outer_dims_perm), attrs }
     }
 
     fn create(&self, rw: &mut Rewriter<'_, 'a>) -> ValueId {
@@ -237,11 +245,11 @@ impl<'a> Relayout<'a> {
         let op = if self.pack {
             let pad: Vec<ValueId> = self.padding.into_iter().collect();
             let pad_ty = self.padding.iter().map(|v| b[*v].ty.clone()).collect();
-            let mut p = linalg::PackOp::new(self.source, self.dest, pad, dy, outer, Attribute::dense_i64(&self.inner), Attribute::dense_i64(&st), src_ty, pad_ty, Type::Index, ty);
+            let mut p = linalg::PackOp::new(self.source, self.dest, pad, dy, outer, Attribute::dense_i64(&self.inner), Attribute::dense_i64(&st), src_ty, pad_ty, Type::Index, vec![ty]);
             p.attrs = self.attrs.clone();
             rw.emit(p)
         } else {
-            let mut u = linalg::UnPackOp::new(self.source, self.dest, dy, outer, Attribute::dense_i64(&self.inner), Attribute::dense_i64(&st), src_ty, Type::Index, ty);
+            let mut u = linalg::UnPackOp::new(self.source, self.dest, dy, outer, Attribute::dense_i64(&self.inner), Attribute::dense_i64(&st), src_ty, Type::Index, vec![ty]);
             u.attrs = self.attrs.clone();
             rw.emit(u)
         };
@@ -381,14 +389,14 @@ impl<'a> Rewriter<'_, 'a> {
     fn tensor_dim(&mut self, v: ValueId, i: usize) -> ValueId {
         let k = self.emit(arith::Constant::new(Attribute::index(i as i64), Type::Index));
         let k = self.body[k].results[0];
-        let d = self.create(OpData::build("tensor.dim").operands(&[v, k]), &[Type::Index]);
+        let d = self.gen_op::<tensor::DimOp>(&[v, k], &[Type::Index]);
         self.body[d].results[0]
     }
 
     fn empty(&mut self, sizes: &[Ofr], elem: Type<'a>) -> ValueId {
         let dims: Vec<i64> = sizes.iter().map(|s| if let Ofr::C(c) = s { *c } else { Dim::DYNAMIC }).collect();
         let dynamic: Vec<ValueId> = sizes.iter().filter_map(|s| if let Ofr::V(v) = s { Some(*v) } else { None }).collect();
-        let e = self.create(OpData::build("tensor.empty").operands(&dynamic), &[Lg::tensor(&dims, elem)]);
+        let e = self.gen_op::<tensor::EmptyOp>(&dynamic, &[Lg::tensor(&dims, elem)]);
         self.body[e].results[0]
     }
 
@@ -429,7 +437,7 @@ impl<'a> Rewriter<'_, 'a> {
             out.push(if at == rt {
                 arg
             } else if Lg::sparse(&at) || Lg::sparse(&rt) {
-                let c = self.create(OpData::build("sparse_tensor.convert").operands(&[arg]), &[rt]);
+                let c = self.gen_op::<sparse_tensor::ConvertOp>(&[arg], &[rt]);
                 self.body[c].results[0]
             } else if Lg::cast_compatible(&at, &rt) {
                 self.tensor_cast(arg, rt)
@@ -521,13 +529,7 @@ impl<'a> Rewriter<'_, 'a> {
             }
         }
         if p.padding.is_some() && p.padding_not_needed(b) {
-            let mut ops = b[op].operands();
-            ops.remove(2);
-            self.modify(op, |b| {
-                b.set_operands(op, ops);
-                b.set_segments(op, "operandSegmentSizes", &[1, 1, 0, p.tiles.iter().filter(|t| matches!(t, Ofr::V(_))).count()]);
-            });
-            return true;
+            return self.update::<PackOp>(op, |p| p.padding_value.clear());
         }
         let Some((src, dst)) = p.infer_static(b) else { return false };
         let src_ty = b[p.source].ty.clone();
@@ -593,7 +595,7 @@ impl<'a> Rewriter<'_, 'a> {
         let source = if Lg::dims(&src_ty).as_ref() != Some(&src) { self.tensor_cast(u.source, Lg::with_dims(&src_ty, &src)) } else { u.source };
         let dest = if Lg::dims(&dest_ty).as_ref() != Some(&dst) { self.tensor_cast(u.dest, Lg::with_dims(&dest_ty, &dst)) } else { u.dest };
         let new = Relayout { source, dest, attrs: Vec::new(), ..u }.create(self);
-        self.replace_with(op, OpData::build("tensor.cast").operands(&[new]), &[old]);
+        self.replace_gen::<tensor::CastOp>(op, &[new], &[old]);
         true
     }
 }
@@ -858,7 +860,7 @@ impl LinalgCanon {
             }
             let k = rw.emit(arith::Constant::new(Attribute::index(i as i64), Type::Index));
             let k = rw.body[k].results[0];
-            let dim = rw.create_or_fold(OpData::build("tensor.dim").operands(&[src, k]), &[Type::Index])[0];
+            let dim = rw.gen_or_fold::<tensor::DimOp>(&[src, k], &[Type::Index])[0];
             sizes.push(rw.composed_folded_apply(sum.clone(), &[Ofr::V(dim), low[i], high[i]]));
         }
         let empty = rw.empty(&sizes, rt.element_type().clone());

@@ -6,6 +6,7 @@ use mlirformat::{arith, Attribute, Dim, Type};
 use mlirformat::interfaces::types::Ofr;
 use crate::{ConversionRewriter, OpData, OpId, ValueId};
 use mlirformat::AffineMap;
+use mlirformat::{linalg_hand, tensor};
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -100,7 +101,7 @@ impl<'a> Cr<'_, 'a, '_> {
             return Ofr::C(d);
         }
         let k = self.cidx(i as i64);
-        let r = self.rw.create_or_fold(OpData::build("tensor.dim").operands(&[v, k]), &[Type::Index])[0];
+        let r = self.rw.gen_or_fold::<tensor::DimOp>(&[v, k], &[Type::Index])[0];
         self.rw.body.ofr_int(Ofr::V(r)).map_or(Ofr::V(r), Ofr::C)
     }
 
@@ -138,7 +139,7 @@ impl<'a> Cr<'_, 'a, '_> {
         self.rw.set_end(block);
         let a = self.rw.body[block].args.clone();
         let y = body(self, &a);
-        self.rw.create(OpData::build("linalg.yield").operands(&y), &[]);
+        self.rw.gen_op::<linalg_hand::Yield>(&y, &[]);
         self.rw.ip = saved;
         self.rw.loc = saved_loc;
         op
@@ -250,7 +251,7 @@ impl<'a> Cr<'_, 'a, '_> {
             let r = b.add_region(p);
             let args: Vec<_> = (0..rank).map(|_| (Type::Index, None)).collect();
             let blk = b.add_block(r, &args);
-            let y = b.create(OpData::build("tensor.yield").operands(&[value]), &[]);
+            let y = b.gen_op::<tensor::YieldOp>(&[value], &[]);
             b.insert(y, blk, None);
         });
         self.rw.body[op].results[0]

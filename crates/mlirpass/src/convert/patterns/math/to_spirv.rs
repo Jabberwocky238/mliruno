@@ -6,6 +6,7 @@ use crate::patterns;
 
 use crate::{ArithSpirvOptions, ArithToSpirv, ConversionRewriter, OpData, OpId, ValueId};
 use crate::prelude::*;
+use mlirformat::{math, spirv};
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -59,7 +60,7 @@ impl MathToSpirv {
         let Some(ty) = Self::result_ty(cr, op) else { return false };
         let e = Self::op(cr, exp, &[x], &ty);
         let one = cr.spirv_int_like(&ty, 1);
-        cr.replace_new(op, OpData::build("spirv.FSub").operands(&[e, one]), &[ty]);
+        cr.replace_gen::<spirv::FSubOp>(op, &[e, one], &[ty]);
         true
     }
 
@@ -109,7 +110,7 @@ impl MathToSpirv {
         let Some(ty) = Self::result_ty(cr, op) else { return false };
         let c = Self::float(cr, &ty, |k| ApFloat::from_f64(k, LOG10_RECIPROCAL).expect("a float"));
         let l = Self::op(cr, log, &[x], &ty);
-        cr.replace_new(op, OpData::build("spirv.FMul").operands(&[l, c]), &[ty]);
+        cr.replace_gen::<spirv::FMulOp>(op, &[l, c], &[ty]);
         true
     }
 }
@@ -141,7 +142,7 @@ impl MathToSpirv {
         let v = Self::op(cr, "spirv.BitwiseAnd", &[lhs, value], &int);
         let s = Self::op(cr, "spirv.BitwiseAnd", &[rhs, sign], &int);
         let res = Self::op(cr, "spirv.BitwiseOr", &[v, s], &int);
-        cr.replace_new(op, OpData::build("spirv.Bitcast").operands(&[res]), &[ty]);
+        cr.replace_gen::<spirv::BitcastOp>(op, &[res], &[ty]);
         true
     }
 
@@ -175,7 +176,7 @@ impl MathToSpirv {
         let sub_msb = Self::op(cr, "spirv.ISub", &[v31, msb], &ty);
         let sub_input = Self::op(cr, "spirv.ISub", &[v32, x], &ty);
         let cmp = Self::op(cr, "spirv.ULessThanEqual", &[x, v1], &ty.with_element(Type::I1));
-        cr.replace_new(op, OpData::build("spirv.Select").operands(&[cmp, sub_input, sub_msb]), &[ty]);
+        cr.replace_gen::<spirv::SelectOp>(op, &[cmp, sub_input, sub_msb], &[ty]);
         true
     }
 
@@ -202,7 +203,7 @@ impl MathToSpirv {
         let (v0, v32) = (cr.spirv_int_like(&ty, 0), cr.spirv_int_like(&ty, 32));
         let lsb = Self::op(cr, "spirv.GL.FindILsb", &[x], &ty);
         let zero = Self::op(cr, "spirv.IEqual", &[x, v0], &ty.with_element(Type::I1));
-        cr.replace_new(op, OpData::build("spirv.Select").operands(&[zero, v32, lsb]), &[ty]);
+        cr.replace_gen::<spirv::SelectOp>(op, &[zero, v32, lsb], &[ty]);
         true
     }
 
@@ -226,7 +227,7 @@ impl MathToSpirv {
         let odd = Self::op(cr, "spirv.IEqual", &[low, one], &bools);
         let negate = Self::op(cr, "spirv.LogicalAnd", &[less, odd], &bools);
         let neg = Self::op(cr, "spirv.FNegate", &[pow], &ty);
-        cr.replace_new(op, OpData::build("spirv.Select").operands(&[negate, neg, pow]), &[ty]);
+        cr.replace_gen::<spirv::SelectOp>(op, &[negate, neg, pow], &[ty]);
         true
     }
 
@@ -252,7 +253,7 @@ impl MathToSpirv {
         let Some(odd) = Self::odd_mask(cr, rhs) else {
             let log = Self::op(cr, "spirv.GL.Log", &[lhs], &ty);
             let mul = Self::op(cr, "spirv.FMul", &[rhs, log], &ty);
-            cr.replace_new(op, OpData::build("spirv.GL.Exp").operands(&[mul]), &[ty]);
+            cr.replace_gen::<spirv::GLExpOp>(op, &[mul], &[ty]);
             return true;
         };
         let abs = Self::op(cr, "spirv.GL.FAbs", &[lhs], &ty);
@@ -272,7 +273,7 @@ impl MathToSpirv {
             let mask = cr.build(OpData::build("spirv.Constant").with("value", mask), bools.clone());
             Self::op(cr, "spirv.LogicalAnd", &[less, mask], &bools)
         };
-        cr.replace_new(op, OpData::build("spirv.Select").operands(&[negate, neg, pow]), &[ty]);
+        cr.replace_gen::<spirv::SelectOp>(op, &[negate, neg, pow], &[ty]);
         true
     }
 
@@ -292,7 +293,7 @@ impl MathToSpirv {
         let ge = Self::op(cr, "spirv.FOrdGreaterThanEqual", &[sub, half], &ty.with_element(Type::I1));
         let sel = Self::op(cr, "spirv.Select", &[ge, one, zero], &ty);
         let add = Self::op(cr, "spirv.FAdd", &[floor, sel], &ty);
-        cr.replace_new(op, OpData::build("math.copysign").operands(&[add, x]), &[ty]);
+        cr.replace_gen::<math::CopySignOp>(op, &[add, x], &[ty]);
         true
     }
 
@@ -352,7 +353,7 @@ impl MathToSpirv {
             return false;
         }
         let Some(ty) = Self::result_ty(cr, op) else { return false };
-        cr.replace_new(op, OpData::build("spirv.CL.pown").operands(&ops), &[ty]);
+        cr.replace_gen::<spirv::CLPownOp>(op, &ops, &[ty]);
         true
     }
 

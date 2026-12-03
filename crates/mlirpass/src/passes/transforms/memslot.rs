@@ -1,3 +1,6 @@
+use mlirformat::interfaces::types::Deletion;
+use mlirformat::interfaces::types::DestructurableMemorySlot;
+use mlirformat::interfaces::types::MemorySlot;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 

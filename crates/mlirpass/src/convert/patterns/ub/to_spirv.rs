@@ -2,7 +2,8 @@ use alloc::vec::Vec;
 
 use crate::patterns;
 
-use crate::{ConversionRewriter, OpData, OpId, ValueId};
+use crate::{ConversionRewriter, OpId, ValueId};
+use mlirformat::spirv;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -14,13 +15,13 @@ impl UbToSpirv {
     fn poison<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
         let r = cr.rw.body[op].results[0];
         let Some(ty) = cr.converted(&cr.rw.body[r].ty.clone()) else { return false };
-        cr.replace_new(op, OpData::build("spirv.Undef"), &[ty]);
+        cr.replace_gen::<spirv::UndefOp>(op, &[], &[ty]);
         true
     }
 
     #[convert("ub.unreachable")]
     fn unreachable<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        cr.replace_new(op, OpData::build("spirv.Unreachable"), &[]);
+        cr.replace_gen::<spirv::UnreachableOp>(op, &[], &[]);
         true
     }
 }

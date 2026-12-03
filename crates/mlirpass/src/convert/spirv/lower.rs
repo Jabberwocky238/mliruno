@@ -6,6 +6,7 @@ use mlirformat::spirv_types::SpirvType;
 use mlirformat::{Attribute, NamedAttr, Shaped, ShapedKind, Type};
 
 use crate::{Body, ConversionRewriter, OpData, OpId, ValueId};
+use mlirformat::spirv;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClientApi {
@@ -151,7 +152,7 @@ impl<'a> SpirvBuild<'a> for ConversionRewriter<'_, 'a, '_> {
             Ok(SpirvType::Ptr { pointee, .. }) => (*pointee).clone(),
             _ => return None,
         };
-        Some(self.build(OpData::build("spirv.Load").operands(&[addr]), loaded))
+        Some(self.gen1::<spirv::LoadOp>(&[addr], loaded))
     }
 
     fn spirv_enum(mnemonic: &str, case: &str) -> Attribute<'a> {

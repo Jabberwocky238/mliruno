@@ -2,7 +2,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::patterns;
-use mlirformat::{Attribute, Dim, NamedAttr, Type};
+use mlirformat::{scf, scf_hand, Attribute, Dim, NamedAttr, Type};
 
 use crate::{BlockId, ConversionRewriter, OpData, OpId, ValueId};
 
@@ -193,8 +193,8 @@ impl ScfToCf {
         true
     }
 
-    #[convert("scf.index_switch")]
-    fn index_switch(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(scf_hand::IndexSwitch)]
+    fn index_switch<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], switch: scf_hand::IndexSwitch<'a>) -> bool {
         let (cond_block, cont) = Self::split(cr, op);
         let results: Vec<ValueId> = cr.rw.body[op].results.clone().iter().map(|r| {
             let ty = cr.rw.body[*r].ty.clone();
@@ -212,7 +212,7 @@ impl ScfToCf {
             block
         };
         let regions = cr.rw.body[op].regions();
-        let cases = cr.rw.body.segments(op, "cases").unwrap_or_default();
+        let cases = crate::view_like::statics(&switch.cases);
         let succs: Vec<BlockId> = regions[1..].iter().map(|r| convert(cr, *r)).collect();
         let default = convert(cr, regions[0]);
         cr.rw.set_end(cond_block);
@@ -223,7 +223,7 @@ impl ScfToCf {
         let mut data = OpData::build("cf.switch").operands(&[v]).successors(&all).segments(&[1, 0, 0]).with("case_operand_segments", Attribute::DenseArray { ty: Type::int(32), values: vec!["0".into(); succs.len()].into() });
         if !cases.is_empty() {
             let ty = Type::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { kind: mlirformat::ShapedKind::Vector, shape: Some(vec![mlirformat::Dim::Static(cases.len() as i64)]), elem: Type::int(64).into(), extras: Vec::new() }));
-            let values = cases.iter().map(|c| mlirformat::Scalar::Int(mlirformat::ApInt::new(64, i128::from(*c as i64)))).collect();
+            let values = cases.iter().map(|c| mlirformat::Scalar::Int(mlirformat::ApInt::new(64, i128::from(*c)))).collect();
             data.set("case_values", mlirformat::Const { ty, values, elements: true }.into());
         }
         cr.rw.create(data, &[]);
@@ -241,28 +241,25 @@ impl ScfToCf {
             let r = b.add_region(o);
             let blk = b.add_block(r, &args);
             if inits.is_empty() {
-                let y = b.create(OpData::build("scf.yield"), &[]);
+                let y = b.gen_op::<scf::YieldOp>(&[], &[]);
                 b.insert(y, blk, None);
             }
         });
         f
     }
 
-    #[convert("scf.parallel")]
-    fn parallel(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(scf::ParallelOp)]
+    fn parallel<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], par: scf::ParallelOp<'a>) -> bool {
         let body = cr.rw.body.top_block(op);
         let Some(reduce) = cr.terminator(body) else { return false };
-        if cr.rw.body[reduce].name() != "scf.reduce" {
+        if cr.rw.body[reduce].typed::<scf::ReduceOp>().is_none() {
             return false;
         }
-        let seg = cr.rw.body.segments(op, "operandSegmentSizes").unwrap_or_default();
-        let ops = cr.rw.body[op].operands();
-        let n = seg[0];
-        let mut iter_args: Vec<ValueId> = ops[3 * n..].to_vec();
+        let mut iter_args: Vec<ValueId> = par.init_vals.clone();
         let mut ivs = Vec::new();
         let mut results = iter_args.clone();
-        for d in 0..n {
-            let f = Self::bare_for(cr, ops[d], ops[n + d], ops[2 * n + d], &iter_args);
+        for d in 0..par.lower_bound.len() {
+            let f = Self::bare_for(cr, par.lower_bound[d], par.upper_bound[d], par.step[d], &iter_args);
             let fb = cr.rw.body.top_block(f);
             ivs.push(cr.rw.body[fb].args[0]);
             iter_args = cr.rw.body[fb].args[1..].to_vec();
@@ -272,7 +269,7 @@ impl ScfToCf {
             } else if !fr.is_empty() {
                 let blk = cr.rw.ip.expect("inside a loop").block;
                 cr.rw.set_end(blk);
-                cr.rw.create(OpData::build("scf.yield").operands(&fr), &[]);
+                cr.rw.gen_op::<scf::YieldOp>(&fr, &[]);
             }
             cr.rw.set_start(fb);
         }
@@ -294,27 +291,24 @@ impl ScfToCf {
         }
         if !yields.is_empty() {
             cr.rw.set_end(new_body);
-            cr.rw.create(OpData::build("scf.yield").operands(&yields), &[]);
+            cr.rw.gen_op::<scf::YieldOp>(&yields, &[]);
         }
         cr.replace_values(op, &results);
         true
     }
 
-    #[convert("scf.forall")]
-    fn forall(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        let seg = cr.rw.body.segments(op, "operandSegmentSizes").unwrap_or_default();
-        if seg.get(3).copied().unwrap_or(0) != 0 {
+    #[convert(scf::ForallOp)]
+    fn forall<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], fa: scf::ForallOp<'a>) -> bool {
+        if !fa.outputs.is_empty() {
             return false;
         }
-        let ops = cr.rw.body[op].operands();
-        let mut dynamic = ops.into_iter();
-        let mut mixed = |cr: &mut Cr<'_, '_, '_>, name: &str| -> Vec<ValueId> {
-            let st = cr.rw.body.dense_i64(op, name);
-            st.iter().map(|c| if *c == Dim::DYNAMIC { dynamic.next().expect("a dynamic bound") } else { cr.cidx(*c) }).collect()
+        let mixed = |cr: &mut Cr<'_, '_, '_>, st: &Attribute<'_>, dy: &[ValueId]| -> Vec<ValueId> {
+            let mut dynamic = dy.iter();
+            crate::view_like::statics(st).iter().map(|c| if *c == Dim::DYNAMIC { *dynamic.next().expect("a dynamic bound") } else { cr.cidx(*c) }).collect()
         };
-        let lbs = mixed(cr, "staticLowerBound");
-        let ubs = mixed(cr, "staticUpperBound");
-        let steps = mixed(cr, "staticStep");
+        let lbs = mixed(cr, &fa.static_lower_bound, &fa.dynamic_lower_bound);
+        let ubs = mixed(cr, &fa.static_upper_bound, &fa.dynamic_upper_bound);
+        let steps = mixed(cr, &fa.static_step, &fa.dynamic_step);
         let mut operands = lbs.clone();
         operands.extend(&ubs);
         operands.extend(&steps);

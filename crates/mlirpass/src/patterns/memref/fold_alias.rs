@@ -1,8 +1,9 @@
+use crate::patterns::slice::ofr_mixed;
 use mlirformat::interfaces::types::Ofr;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlirformat::{AffineExpr, AffineMap, Attribute, Dim, Type};
+use mlirformat::{nvgpu, vector, AffineExpr, AffineMap, Attribute, Dim, Type};
 
 use crate::rewrite::Build;
 use crate::{MemrefLayout, OpData, OpId, Rewriter, ValueId};
@@ -216,7 +217,7 @@ impl FoldAlias {
                 continue;
             }
             let Some(t) = lower(&rw.body[v].ty, vs, n) else { continue };
-            let c = rw.make1(OpData::build("vector.shape_cast").operands(&[v]), t);
+            let c = rw.gen1::<vector::ShapeCastOp>(&[v], t);
             cast.push((v, c));
             operands[i] = c;
         }
@@ -225,7 +226,7 @@ impl FoldAlias {
                 let Some(low) = lower(&rw.body[r].ty, vs, n) else { return };
                 let new = rw.remake(op, &operands, &[low]);
                 let nr = rw.body[new].results[0];
-                let back = rw.make1(OpData::build("vector.shape_cast").operands(&[nr]), vt.clone());
+                let back = rw.gen1::<vector::ShapeCastOp>(&[nr], vt.clone());
                 rw.replace_op(op, &[back]);
             }
             None => rw.modify(op, |b| b.set_operands(op, operands)),
@@ -266,16 +267,13 @@ impl FoldAlias {
         operands.push(second.0);
         operands.extend(second.1);
         operands.extend(&ops[2 + first.2 + second.2..]);
-        let segs = rw.body.segments(op, "operandSegmentSizes");
-        let (n1, n2) = (first.1.len(), second.1.len());
-        rw.modify(op, |b| {
-            b.set_operands(op, operands);
-            if let Some(mut s) = segs {
-                s[1] = n1;
-                s[3] = n2;
-                b.set_segments(op, "operandSegmentSizes", &s);
-            }
-        });
+        let (src_ty, dst_ty) = (rw.body[nsrc].ty.clone(), rw.body[ndst].ty.clone());
+        if !rw.update::<nvgpu::DeviceAsyncCopyOp>(op, |c| {
+            (c.src, c.src_indices, c.src_ty) = (nsrc, nsrc_idx.clone(), src_ty);
+            (c.dst, c.dst_indices, c.dst_ty) = (ndst, ndst_idx.clone(), dst_ty);
+        }) {
+            rw.modify(op, |b| b.set_operands(op, operands));
+        }
         true
     }
 
@@ -301,8 +299,11 @@ impl FoldAlias {
         let vrank = vt.shape().map_or(0, |d| d.len());
         let rank = b[base].ty.dims().map_or(0, |d| d.len());
         let src_rank = Self::src_rank(rw, alias);
-        let segs = b.segments(op, "operandSegmentSizes").unwrap_or_default();
-        let masked = segs.last().is_some_and(|m| *m > 0);
+        let masked = match (b[op].typed::<vector::TransferReadOp>(), b[op].typed::<vector::TransferWriteOp>()) {
+            (Some(r), _) => !r.mask.is_empty(),
+            (_, Some(w)) => !w.mask.is_empty(),
+            _ => return false,
+        };
         if Self::out_of_bounds(rw, op) {
             return false;
         }
@@ -341,20 +342,17 @@ impl FoldAlias {
         rw.set_before(op);
         let resolved = Self::resolve_through(rw, alias, how, &indices, !masked);
         let src = rw.body[alias].operands()[0];
-        let mut operands = rw.body[op].operands()[..at].to_vec();
-        operands.push(src);
-        operands.extend(&resolved);
-        operands.extend(&rw.body[op].operands()[at + 1 + rank..]);
-        let n = resolved.len();
-        rw.modify(op, |b| {
-            b.set_operands(op, operands);
-            b[op].set("permutation_map", Attribute::from(&new_perm));
-            if let Some(mut s) = b.segments(op, "operandSegmentSizes") {
-                s[at + 1] = n;
-                b.set_segments(op, "operandSegmentSizes", &s);
-            }
-        });
-        true
+        let src_ty = rw.body[src].ty.clone();
+        let perm = Attribute::from(&new_perm);
+        if read {
+            rw.update::<vector::TransferReadOp>(op, |r| {
+                (r.base, r.base_ty, r.indices, r.permutation_map) = (src, src_ty, resolved, perm);
+            })
+        } else {
+            rw.update::<vector::TransferWriteOp>(op, |w| {
+                (w.base, w.base_ty, w.indices, w.permutation_map) = (src, src_ty, resolved, perm);
+            })
+        }
     }
 
     fn dropped(rw: &Rewriter<'_, '_>, subview: OpId) -> Vec<bool> {

@@ -2,7 +2,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::patterns;
-use mlirformat::{Attribute, Type};
+use mlirformat::{emitc, Attribute, Type};
 use mlirformat::emitc_types::EmitcType;
 
 use crate::{ConversionRewriter, OpData, OpId, RegionId, ValueId};
@@ -39,12 +39,12 @@ impl ScfToEmitc {
 
     fn assign(cr: &mut Cr<'_, '_, '_>, values: &[ValueId], vars: &Vars<'_>) {
         for (v, (var, _)) in values.iter().zip(vars) {
-            cr.rw.create(OpData::build("emitc.assign").operands(&[*var, *v]), &[]);
+            cr.rw.gen_op::<emitc::AssignOp>(&[*var, *v], &[]);
         }
     }
 
     fn load<'a>(cr: &mut Cr<'_, 'a, '_>, vars: &Vars<'a>) -> Vec<ValueId> {
-        vars.iter().map(|(var, ty)| cr.emitc("emitc.load", &[*var], ty.clone())).collect()
+        vars.iter().map(|(var, ty)| cr.emitc::<emitc::LoadOp>(&[*var], ty.clone())).collect()
     }
 
     fn remapped(cr: &mut Cr<'_, '_, '_>, values: &[ValueId]) -> Option<Vec<ValueId>> {
@@ -57,7 +57,7 @@ impl ScfToEmitc {
         let operands = cr.rw.body[yield_op].operands();
         let Some(values) = Self::remapped(cr, &operands) else { return false };
         Self::assign(cr, &values, vars);
-        cr.rw.create(OpData::build("emitc.yield"), &[]);
+        cr.rw.gen_op::<emitc::YieldOp>(&[], &[]);
         cr.erase(yield_op);
         cr.rw.ip = saved;
         true
@@ -162,7 +162,7 @@ impl ScfToEmitc {
         for init in cr.rw.body[op].operands() {
             let Some(ty) = cr.type_converter().and_then(|tc| tc.convert(&cr.ty(init))) else { return false };
             let var = Self::variable(cr, &ty);
-            cr.rw.create(OpData::build("emitc.assign").operands(&[var, init]), &[]);
+            cr.rw.gen_op::<emitc::AssignOp>(&[var, init], &[]);
             loop_vars.push((var, ty));
         }
         cr.rw.ip = saved;
@@ -199,7 +199,7 @@ impl ScfToEmitc {
         let Some(args) = Self::remapped(cr, &operands[1..]) else { return false };
         Self::assign(cr, &args, results);
         let Some(condition) = cr.remapped(operands[0]) else { return false };
-        cr.rw.create(OpData::build("emitc.assign").operands(&[cond_var, condition]), &[]);
+        cr.rw.gen_op::<emitc::AssignOp>(&[cond_var, condition], &[]);
         let after_block = cr.rw.body[after].blocks[0];
         if cr.rw.body.len_ops(after_block) > 1 {
             let if_op = cr.rw.create_with(OpData::build("emitc.if").operands(&[condition]), &[], |b, f| {
@@ -227,11 +227,11 @@ impl ScfToEmitc {
         let expr_block = cr.rw.body.top_block(expr);
         cr.rw.set_start(expr_block);
         let arg = cr.rw.body[expr_block].args[0];
-        let v = cr.emitc("emitc.load", &[arg], i1);
-        cr.rw.create(OpData::build("emitc.yield").operands(&[v]), &[]);
+        let v = cr.emitc::<emitc::LoadOp>(&[arg], i1);
+        cr.rw.gen_op::<emitc::YieldOp>(&[v], &[]);
         cr.rw.set_end(cond_block);
         let e = cr.rw.body[expr].results[0];
-        cr.rw.create(OpData::build("emitc.yield").operands(&[e]), &[]);
+        cr.rw.gen_op::<emitc::YieldOp>(&[e], &[]);
         true
     }
 }

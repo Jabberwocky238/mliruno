@@ -3,6 +3,7 @@ use alloc::format;
 use alloc::vec::Vec;
 use mlirformat::{Attribute, Type};
 use crate::{OpData, OpId};
+use mlirformat::func;
 
 #[crate::pass("convert-gpu-to-spirv", on = "builtin.module")]
 pub struct ConvertGpuToSpirv {
@@ -76,7 +77,7 @@ impl crate::Run for ConvertGpuToSpirv {
                 let r = body.add_region(new);
                 let args: Vec<_> = fty.inputs.iter().map(|t| (t.clone(), body[f].loc())).collect();
                 let blk = body.add_block(r, &args);
-                let ret = body.create(OpData::build("func.return"), &[]);
+                let ret = body.gen_op::<func::Return>(&[], &[]);
                 body.insert(ret, blk, None);
                 body.insert_before(new, f);
                 body.erase(f);

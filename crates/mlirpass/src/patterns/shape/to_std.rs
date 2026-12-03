@@ -5,6 +5,7 @@ use crate::patterns;
 use mlirformat::{Attribute, Dim, Type, arith};
 
 use crate::{ConversionRewriter, OpData, OpId, ValueId};
+use mlirformat::{shape, tensor};
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -87,11 +88,11 @@ impl ShapeToStd {
     }
 
     fn extract(cr: &mut Cr<'_, '_, '_>, t: ValueId, i: ValueId) -> ValueId {
-        Self::make1(cr, OpData::build("tensor.extract").operands(&[t, i]), Type::Index)
+        cr.gen1::<tensor::ExtractOp>(&[t, i], Type::Index)
     }
 
     fn dim(cr: &mut Cr<'_, '_, '_>, t: ValueId, i: ValueId) -> ValueId {
-        Self::make1(cr, OpData::build("tensor.dim").operands(&[t, i]), Type::Index)
+        cr.gen1::<tensor::DimOp>(&[t, i], Type::Index)
     }
 
     fn extent_tensor<'a>() -> Type<'a> {
@@ -118,7 +119,7 @@ impl ShapeToStd {
                 let ld = Self::bin(cr, "arith.subi", d, *diff);
                 let e = Self::extract(cr, *s, ld);
                 let is_one = Self::cmpi(cr, 0, e, one);
-                Some(Self::make1(cr, OpData::build("arith.select").operands(&[is_one, prev, e]), Type::Index))
+                Some(cr.gen1::<arith::Select>(&[is_one, prev, e], Type::Index))
             });
             dim = cr.rw.body[op].results[0];
         }
@@ -157,7 +158,7 @@ impl ShapeToStd {
         });
         let mut r = cr.rw.body[g].results[0];
         if rt != Self::extent_tensor() {
-            r = Self::make1(cr, OpData::build("tensor.cast").operands(&[r]), rt);
+            r = cr.gen1::<tensor::CastOp>(&[r], rt);
         }
         cr.replace_values(op, &[r]);
         true
@@ -173,8 +174,8 @@ impl ShapeToStd {
         let n = c.ty.element_count().unwrap_or(0);
         let ext: Vec<ValueId> = (0..n).map(|i| Self::cidx(cr, c.at(i).int().map_or(0, |x| x.unsigned() as i64))).collect();
         let t = Type::tensor(&[n as i64], Type::Index);
-        let fe = Self::make1(cr, OpData::build("tensor.from_elements").operands(&ext), t.clone());
-        cr.replace_new(op, OpData::build("tensor.cast").operands(&[fe]), &[t]);
+        let fe = cr.gen1::<tensor::FromElementsOp>(&ext, t.clone());
+        cr.replace_gen::<tensor::CastOp>(op, &[fe], &[t]);
         true
     }
 
@@ -227,8 +228,8 @@ impl ShapeToStd {
             Type::Shaped(_) => Self::extent_tensor(),
             _ => Type::Extended(alloc::boxed::Box::new(mlirformat::Extended { name: "shape.shape".into(), body: None, params: Vec::new() })),
         };
-        let s = Self::make1(cr, OpData::build("shape.shape_of").operands(&[v]), st);
-        cr.replace_new(op, OpData::build("shape.get_extent").operands(&[s, i]), &[rt]);
+        let s = cr.gen1::<shape::ShapeOfOp>(&[v], st);
+        cr.replace_gen::<shape::GetExtentOp>(op, &[s, i], &[rt]);
         true
     }
 
@@ -241,11 +242,11 @@ impl ShapeToStd {
         if let Some(s) = b.def_named(b[op].operands()[0], "shape.shape_of") {
             let arg = b[s].operands()[0];
             if matches!(b[arg].ty, Type::Shaped(_)) {
-                cr.replace_new(op, OpData::build("tensor.dim").operands(&[arg, o[1][0]]), &[Type::Index]);
+                cr.replace_gen::<tensor::DimOp>(op, &[arg, o[1][0]], &[Type::Index]);
                 return true;
             }
         }
-        cr.replace_new(op, OpData::build("tensor.extract").operands(&[o[0][0], o[1][0]]), &[Type::Index]);
+        cr.replace_gen::<tensor::ExtractOp>(op, &[o[0][0], o[1][0]], &[Type::Index]);
         true
     }
 
@@ -255,7 +256,7 @@ impl ShapeToStd {
             return false;
         }
         let z = Self::cidx(cr, 0);
-        cr.replace_new(op, OpData::build("tensor.dim").operands(&[o[0][0], z]), &[Type::Index]);
+        cr.replace_gen::<tensor::DimOp>(op, &[o[0][0], z], &[Type::Index]);
         true
     }
 
@@ -355,11 +356,11 @@ impl ShapeToStd {
                     }
                 })
                 .collect();
-            let fe = Self::make1(cr, OpData::build("tensor.from_elements").operands(&ext), Type::tensor(&[dims.len() as i64], Type::Index));
-            cr.replace_new(op, OpData::build("tensor.cast").operands(&[fe]), &[rt]);
+            let fe = cr.gen1::<tensor::FromElementsOp>(&ext, Type::tensor(&[dims.len() as i64], Type::Index));
+            cr.replace_gen::<tensor::CastOp>(op, &[fe], &[rt]);
             return true;
         }
-        let rank = Self::make1(cr, OpData::build("tensor.rank").operands(&[t]), Type::Index);
+        let rank = cr.gen1::<tensor::RankOp>(&[t], Type::Index);
         let g = Self::with_body(cr, OpData::build("tensor.generate").operands(&[rank]), &[Self::extent_tensor()], &[vec![Type::Index]], &mut |cr, _, a| {
             let d = Self::dim(cr, t, a[0]);
             Self::yield_(cr, "tensor.yield", &[d]);
@@ -381,7 +382,7 @@ impl ShapeToStd {
         let rank = Self::dim(cr, operand, zero);
         let add = Self::bin(cr, "arith.addi", index, rank);
         let neg = Self::cmpi(cr, 2, index, zero);
-        let idx = Self::make1(cr, OpData::build("arith.select").operands(&[neg, add, index]), Type::Index);
+        let idx = cr.gen1::<arith::Select>(&[neg, add, index], Type::Index);
         let one = Self::cidx(cr, 1);
         let slice = |cr: &mut Cr<'_, '_, '_>, off: ValueId, size: ValueId| {
             let data = OpData::build("tensor.extract_slice")
@@ -406,7 +407,7 @@ impl ShapeToStd {
             return false;
         }
         let rt = Self::result_ty(cr, op);
-        cr.replace_new(op, OpData::build("tensor.cast").operands(&[o[0][0]]), &[rt]);
+        cr.replace_gen::<tensor::CastOp>(op, &[o[0][0]], &[rt]);
         true
     }
 

@@ -9,6 +9,7 @@ use crate::patterns;
 use crate::{MemrefSpirvOptions, MemrefToSpirv};
 use crate::{ConversionRewriter, OpData, OpId, TypeConverter, ValueId};
 use crate::prelude::*;
+use mlirformat::spirv;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -115,7 +116,7 @@ impl WmmaToSpirv {
     fn constant(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], _: MemrefSpirvOptions) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = Self::result_ty(cr, op) else { return false };
-        cr.replace_new(op, OpData::build("spirv.CompositeConstruct").operands(&ops), &[ty]);
+        cr.replace_gen::<spirv::CompositeConstructOp>(op, &ops, &[ty]);
         true
     }
 
@@ -187,7 +188,7 @@ impl WmmaToSpirv {
         let Some(cc) = b.def_op(splat).filter(|d| b[*d].name() == "spirv.CompositeConstruct") else { return false };
         let [scalar] = b[cc].operands()[..] else { return false };
         let Some(ty) = Self::result_ty(cr, op) else { return false };
-        cr.replace_new(op, OpData::build("spirv.MatrixTimesScalar").operands(&[matrix, scalar]), &[ty]);
+        cr.replace_gen::<spirv::MatrixTimesScalarOp>(op, &[matrix, scalar], &[ty]);
         true
     }
 }

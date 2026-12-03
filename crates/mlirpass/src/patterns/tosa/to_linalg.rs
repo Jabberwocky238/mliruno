@@ -10,6 +10,7 @@ use crate::TosaToTensor;
 use mlirformat::interfaces::types::Ofr;
 use crate::{Body, ConversionRewriter, OpData, OpId, ValueId};
 use mlirformat::{AffineExpr, AffineMap, ApFloat, Const, Scalar};
+use mlirformat::{arith, scf, tensor, tosa};
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -488,10 +489,10 @@ impl TosaToLinalg {
         let out_ty = Self::ty(cr, out);
         let g = cr.generic(core::slice::from_ref(&out_ty), &[operand], &[out], &maps, &vec![true; rank], &mut |_, a| vec![a[0]]);
         let gr = cr.rw.body[g].results[0];
-        let cast = cr.rw.create_or_fold(OpData::build("tensor.cast").operands(&[gr]), core::slice::from_ref(&ot))[0];
-        cr.rw.create(OpData::build("scf.yield").operands(&[cast]), &[]);
+        let cast = cr.rw.gen_or_fold::<tensor::CastOp>(&[gr], core::slice::from_ref(&ot))[0];
+        cr.rw.gen_op::<scf::YieldOp>(&[cast], &[]);
         cr.rw.set_end(other);
-        cr.rw.create(OpData::build("scf.yield").operands(&[operand]), &[]);
+        cr.rw.gen_op::<scf::YieldOp>(&[operand], &[]);
         cr.rw.ip = saved;
         cr.rw.body[op].results[0]
     }
@@ -560,7 +561,7 @@ impl TosaToLinalg {
             return false;
         }
         let gr = cr.rw.body[g].results[0];
-        let cast = cr.rw.create_or_fold(OpData::build("tensor.cast").operands(&[gr]), core::slice::from_ref(&rt))[0];
+        let cast = cr.rw.gen_or_fold::<tensor::CastOp>(&[gr], core::slice::from_ref(&rt))[0];
         cr.replace_values(op, &[cast]);
         true
     }
@@ -775,7 +776,7 @@ impl TosaToLinalg {
         let values = rdims.iter().map(|x| Scalar::Int(mlirformat::ApInt::new(64, i128::from(*x)))).collect();
         let attr = Const { ty: Type::tensor(&[rdims.len() as i64], Type::Index), values, elements: true };
         let sv = cr.build(OpData::build("tosa.const_shape").with("values", attr.into()), Self::shape_type(rdims.len()));
-        cr.replace_new(op, OpData::build("tosa.reshape").operands(&[gr, sv]), &[rt]);
+        cr.replace_gen::<tosa::ReshapeOp>(op, &[gr, sv], &[rt]);
         true
     }
 
@@ -1103,7 +1104,7 @@ impl TosaToLinalg {
                 Ofr::V(v) => v,
                 Ofr::C(c) => cr.cidx(c),
             };
-            let d = cr.rw.create_or_fold(OpData::build("arith.divui").operands(&[v, two]), &[Type::Index])[0];
+            let d = cr.rw.gen_or_fold::<arith::DivUI>(&[v, two], &[Type::Index])[0];
             let p = cr.rw.create_or_fold(OpData::build("arith.addi").operands(&[d, one]).with("overflowFlags", Attribute::dialect("arith.overflow", "<none>")), &[Type::Index])[0];
             dims[2] = cr.rw.body.ofr_int(Ofr::V(p)).map_or(Ofr::V(p), Ofr::C);
         }
@@ -1116,7 +1117,7 @@ impl TosaToLinalg {
         maps.extend([outm.clone(), outm]);
         let fold_dim = |cr: &mut Cr<'_, '_, '_>, i: i64| {
             let k = cr.cidx(i);
-            cr.rw.create_or_fold(OpData::build("tensor.dim").operands(&[input, k]), &[Type::Index])[0]
+            cr.rw.gen_or_fold::<tensor::DimOp>(&[input, k], &[Type::Index])[0]
         };
         let dim_h = fold_dim(cr, 1);
         let dim_w = fold_dim(cr, 2);

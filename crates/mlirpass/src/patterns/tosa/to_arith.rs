@@ -158,7 +158,7 @@ impl TosaToArith {
         let thirty = s.cst(&i32t, 30);
         let thirty_two = s.cst(&i32t, 32);
         let vt = s.ty(value);
-        let ext = s.cr.rw.create(OpData::build("arith.mulsi_extended").operands(&[value, mult]), &[vt.clone(), vt]);
+        let ext = s.cr.rw.gen_op::<arith::MulSIExtended>(&[value, mult], &[vt.clone(), vt]);
         let (mut low, mut high) = (s.cr.rw.body[ext].results[0], s.cr.rw.body[ext].results[1]);
         let over = s.cmp(CmpIPredicate::sge as i64, shift32, thirty_two);
         let round_high = s.cmp(CmpIPredicate::sgt as i64, shift32, thirty_two);

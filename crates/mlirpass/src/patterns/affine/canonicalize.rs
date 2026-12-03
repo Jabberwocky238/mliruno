@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use mlirformat::{arith, Attribute, Type};
 
 use crate::{Body, Def, Fold, Folded, OpData, OpId, RegionId, ValueId};
-use mlirformat::{AffineExpr, AffineMap, IntegerSet, Trait};
+use mlirformat::{affine, affine_ops, memref, AffineExpr, AffineMap, IntegerSet, Trait};
 
 pub trait MapOrSet: Clone {
     fn dims(&self) -> u32;
@@ -205,14 +205,14 @@ impl<'a> Body<'a> {
             return true;
         }
         let pos = shape[..index as usize].iter().filter(|d| !matches!(d, mlirformat::Dim::Static(_))).count();
-        let sizes = match &*self[op].name() {
-            "memref.alloc" => self[op].operands(),
-            "memref.view" => self[op].operands()[2..].to_vec().into(),
-            _ => {
-                let segs = self.segments(op, "operandSegmentSizes").unwrap_or_default();
-                let start: usize = segs.iter().take(2).sum();
-                self[op].operands()[start..start + segs.get(2).copied().unwrap_or(0)].to_vec().into()
-            }
+        let sizes: &[ValueId] = if let Some(a) = self[op].typed::<memref::AllocOp>() {
+            &a.dynamic_sizes
+        } else if let Some(v) = self[op].typed::<memref::ViewOp>() {
+            &v.sizes
+        } else if let Some(s) = self[op].typed::<memref::SubViewOp>() {
+            &s.sizes
+        } else {
+            return false;
         };
         sizes.get(pos).is_some_and(|s| self.is_valid_symbol_in(*s, region))
     }
@@ -737,26 +737,22 @@ fn fold_min_max<'a>(b: &mut Body<'a>, op: OpId) -> Fold<'a> {
 }
 
 impl<'a> Body<'a> {
+    /// The lower bound operands, upper bound operands and inits of `affine.for` `f`
     fn for_operands(&self, f: OpId) -> (crate::Ids<ValueId>, crate::Ids<ValueId>, crate::Ids<ValueId>) {
-        let s = self.segments(f, "operandSegmentSizes").unwrap_or_default();
-        let o = &self[f].operands();
-        (o[..s[0]].to_vec().into(), o[s[0]..s[0] + s[1]].to_vec().into(), o[s[0] + s[1]..].to_vec().into())
+        let f = self[f].typed::<affine_ops::For>().expect("an affine.for");
+        (f.lower_bound_operands.iter().copied().collect(), f.upper_bound_operands.iter().copied().collect(), f.inits.iter().copied().collect())
     }
 
+    /// Gives `affine.for` `f` the lower (or upper) bound `map` of operands `ops`
     fn set_for_bound(&mut self, f: OpId, lower: bool, ops: Vec<ValueId>, map: &AffineMap) {
-        let (mut lb, mut ub, inits) = self.for_operands(f);
-        if lower {
-            lb = ops.into();
-        } else {
-            ub = ops.into();
-        }
-        let segs = [lb.len(), ub.len(), inits.len()];
-        let mut all = lb;
-        all.extend(ub);
-        all.extend(inits);
-        self.set_operands(f, all);
-        self[f].set("operandSegmentSizes", Attribute::dense_i32(&segs));
-        self[f].set(if lower { "lowerBoundMap" } else { "upperBoundMap" }, Attribute::from(map));
+        let map = Attribute::from(map);
+        self.update::<affine_ops::For>(f, |f| {
+            if lower {
+                (f.lower_bound_operands, f.lower_bound_map) = (ops, map);
+            } else {
+                (f.upper_bound_operands, f.upper_bound_map) = (ops, map);
+            }
+        });
     }
 
     fn for_constant_bounds(&self, f: OpId) -> Option<(i64, i64)> {
@@ -1009,16 +1005,14 @@ enum Ofr {
 
 impl<'a> Body<'a> {
     fn dynamic_basis(&self, op: OpId) -> Vec<ValueId> {
-        if self[op].name() == "affine.delinearize_index" {
-            return self[op].operands()[1..].to_vec();
+        if let Some(d) = self[op].typed::<affine::AffineDelinearizeIndexOp>() {
+            return d.dynamic_basis.clone();
         }
-        let segs = self.segments(op, "operandSegmentSizes").unwrap_or_default();
-        self[op].operands()[segs[0]..].to_vec()
+        self[op].typed::<affine::AffineLinearizeIndexOp>().map(|l| l.dynamic_basis.clone()).unwrap_or_default()
     }
 
     fn multi_index(&self, op: OpId) -> Vec<ValueId> {
-        let segs = self.segments(op, "operandSegmentSizes").unwrap_or_default();
-        self[op].operands()[..segs[0]].to_vec()
+        self[op].typed::<affine::AffineLinearizeIndexOp>().map(|l| l.multi_index.clone()).unwrap_or_default()
     }
 
     fn mixed_basis(&self, op: OpId) -> Vec<Ofr> {

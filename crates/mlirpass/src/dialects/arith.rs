@@ -1,7 +1,6 @@
 use alloc::borrow::Cow;
 use alloc::format;
 use alloc::string::String;
-use alloc::vec::Vec;
 
 use mlirformat::arith::{CeilDivSI, CeilDivUI, Constant, DivSI, DivUI, MulI, RemSI, RemUI};
 use mlirformat::interfaces::op_asm_interface::OpAsmOpInterface;
@@ -133,6 +132,7 @@ fn vscale_name(b: &Body<'_>, m: &MulI<'_>) -> Option<Cow<'static, str>> {
 
 #[cfg(feature = "dialect.bufferization")]
 mod bufferizable {
+    use mlirformat::{arith, memref};
     use alloc::format;
     use alloc::string::String;
     use alloc::vec;
@@ -255,7 +255,7 @@ use mlirformat::interfaces::types::{Operand};
             let elem = rw.body[rw.body[op].results[0]].ty.element_type().clone();
             let Type::Shaped(m) = rw.body[source].ty.clone() else { return Err(Error("expected a memref".into())) };
             let ty = Type::Shaped(alloc::boxed::Box::new(Shaped { elem: elem.into(), ..*m }));
-            let c = rw.create(OpData::build("arith.index_cast").operands(&[source]), &[ty]);
+            let c = rw.gen_op::<arith::IndexCast>(&[source], &[ty]);
             let v = rw.body[c].results[0];
             replace_with_buffers(rw, op, &[v]);
             Ok(())
@@ -302,13 +302,13 @@ use mlirformat::interfaces::types::{Operand};
                 let target = buffer_type(o, rw.body, rw.body[op].results[0])?;
                 for x in [&mut t, &mut f] {
                     if rw.body[*x].ty != target {
-                        let c = rw.create(OpData::build("memref.cast").operands(&[*x]), &[target.clone()]);
+                        let c = rw.gen_op::<memref::CastOp>(&[*x], &[target.clone()]);
                         *x = rw.body[c].results[0];
                     }
                 }
             }
             let ty = rw.body[t].ty.clone();
-            let s = rw.create(OpData::build("arith.select").operands(&[cond, t, f]), &[ty]);
+            let s = rw.gen_op::<arith::Select>(&[cond, t, f], &[ty]);
             let v = rw.body[s].results[0];
             replace_with_buffers(rw, op, &[v]);
             Ok(())

@@ -1,84 +1,67 @@
 use proc_macro2::TokenStream as Tokens;
 use quote::{format_ident, quote};
 use syn::parse::{Parse, ParseStream};
-use syn::{Expr, Ident, LitInt, LitStr, Token};
+use syn::{Expr, Ident, LitInt, LitStr, Path, Token};
 
-use super::{Populate, PatternsArgs};
+use super::{PatternsArgs, Populate, Root};
 
+/// What a map lowers to: an op struct, or a name (a library function's, not an op's)
+enum Target {
+    Op(Path),
+    Name(LitStr),
+}
+
+/// `#[map(From => To, via = f)]`: the ops of struct `From` lowered by `f::<To>(cr, op, operands,
+/// ..)`, or `f(cr, op, operands, "name", ..)` for a name
 pub struct MapArgs {
-    from: LitStr,
-    to: LitStr,
-    flags: Vec<Ident>,
+    from: Path,
+    to: Target,
+    untyped: bool,
     benefit: Option<LitInt>,
     when: Option<Expr>,
-    via: Option<Expr>,
+    via: Expr,
 }
 
 impl Parse for MapArgs {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let from: LitStr = input.parse()?;
+        let from: Path = input.parse()?;
         input.parse::<Token![=>]>()?;
-        let to: LitStr = input.parse()?;
-        let mut args = MapArgs { from, to, flags: Vec::new(), benefit: None, when: None, via: None };
+        let to = if input.peek(LitStr) { Target::Name(input.parse()?) } else { Target::Op(input.parse()?) };
+        let (mut untyped, mut benefit, mut when, mut via) = (false, None, None, None);
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let k: Ident = input.parse()?;
             if input.parse::<Option<Token![=]>>()?.is_none() {
                 match k.to_string().as_str() {
-                    "fastmath" | "overflow" | "fp" | "scalar" | "unconstrained" | "untyped" => args.flags.push(k),
+                    "untyped" => untyped = true,
                     o => return Err(syn::Error::new(k.span(), format!("unknown #[map] flag `{o}`"))),
                 }
                 continue;
             }
             match k.to_string().as_str() {
-                "benefit" => args.benefit = Some(input.parse()?),
-                "when" => args.when = Some(input.parse()?),
-                "via" => args.via = Some(input.parse()?),
+                "benefit" => benefit = Some(input.parse()?),
+                "when" => when = Some(input.parse()?),
+                "via" => via = Some(input.parse()?),
                 o => return Err(syn::Error::new(k.span(), format!("unknown #[map] argument `{o}`"))),
             }
         }
-        Ok(args)
+        let Some(via) = via else { return Err(input.error("a #[map] needs `via = ..`")) };
+        Ok(MapArgs { from, to, untyped, benefit, when, via })
     }
 }
 
 impl MapArgs {
-    fn has(&self, f: &str) -> bool {
-        self.flags.iter().any(|x| x == f)
-    }
-
     fn body(&self, opts: bool) -> Tokens {
-        let to = &self.to;
         let o = opts.then(|| quote!(opts,));
-        if let Some(via) = &self.via {
-            return match via {
-                Expr::Call(c) => {
-                    let (f, a) = (&c.func, c.args.iter());
-                    quote!(#f(cr, op, operands, #to, #o #(#a),*))
-                }
-                e => quote!(#e(cr, op, operands, #to, #o)),
-            };
-        }
-        let unconstrained = self.has("unconstrained").then(|| quote! {
-            if cr.rw.body[op].get("roundingmode").is_some() {
-                return false;
+        let (f, extra): (Tokens, Vec<&Expr>) = match &self.via {
+            Expr::Call(c) => {
+                let f = &c.func;
+                (quote!(#f), c.args.iter().collect())
             }
-        });
-        let fp = self.has("fp").then(|| quote! {
-            if cr.unsupported_fp_op(op) {
-                return false;
-            }
-        });
-        let fastmath = self.has("fastmath").then(|| quote!(crate::ConversionRewriter::fastmath_to_llvm(&mut attrs);));
-        let overflow = self.has("overflow").then(|| quote!(crate::ConversionRewriter::overflow_to_llvm(&mut attrs);));
-        let rewrite = if self.has("scalar") { quote!(cr.one_to_one_rewrite(op, #to, &ops, &attrs)) } else { quote!(cr.vector_one_to_one(op, #to, &ops, &attrs)) };
-        quote! {
-            #unconstrained
-            #fp
-            let Some(ops) = crate::ConversionRewriter::one_to_one(operands) else { return false };
-            #[allow(unused_mut)]
-            let mut attrs = cr.all_attrs(op);
-            #fastmath
-            #overflow
-            #rewrite
+            e => (quote!(#e), Vec::new()),
+        };
+        match &self.to {
+            Target::Op(to) => quote!(#f::<#to<'_>>(cr, op, operands, #o #(#extra),*)),
+            Target::Name(to) => quote!(#f(cr, op, operands, #to, #o #(#extra),*)),
         }
     }
 
@@ -87,16 +70,23 @@ impl MapArgs {
         let opts = args.options.is_some();
         let body = self.body(opts);
         let opt_param = args.options.as_ref().map(|t| quote!(opts: #t,));
-        let doc = format!("`{}` ⇒ `{}`.", self.from.value(), self.to.value());
+        let from = &self.from;
+        let to = match &self.to {
+            Target::Op(p) => quote!(#p).to_string().replace(' ', ""),
+            Target::Name(n) => n.value(),
+        };
+        let doc = format!("`{}` ⇒ `{}`.", quote!(#from).to_string().replace(' ', ""), to);
         out.items.push(syn::parse_quote! {
             #[doc = #doc]
             fn #f(cr: &mut crate::ConversionRewriter<'_, '_, '_>, op: crate::OpId, operands: &[alloc::vec::Vec<crate::ValueId>], #opt_param) -> bool {
-                let _ = operands;
+                if cr.rw.body[op].typed::<#from>().is_none() {
+                    return false;
+                }
                 #body
             }
         });
         let benefit = self.benefit.as_ref().map_or_else(|| quote!(1), |b| quote!(#b));
         let when = self.when.as_ref().map_or_else(|| quote!(true), |w| quote!(#w));
-        out.add(&self.from, benefit, when, &f, opts, args.converter && !self.has("untyped"));
+        out.add(&Root::Op(self.from.clone()), benefit, when, &f, opts, args.converter && !self.untyped);
     }
 }

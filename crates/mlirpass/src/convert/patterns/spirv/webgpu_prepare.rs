@@ -1,6 +1,7 @@
 use mlirformat::{Attribute, Const, Scalar, Type};
 
 use crate::{OpData, OpId, Rewriter, ValueId};
+use mlirformat::spirv;
 
 fn scalar_or_splat<'a>(ty: &Type<'a>, v: i128) -> Attribute<'a> {
     let w = ty.element_type().bit_width().unwrap_or(32);
@@ -56,11 +57,11 @@ impl<'a> WebgpuBuild<'a> for Rewriter<'_, 'a> {
                     continue;
                 }
                 let mul = self.spirv("spirv.IMul", &[*l, *r], ty);
-                let cur = self.create_or_fold(OpData::build("spirv.IAdd").operands(&[res[i + j], mul]), core::slice::from_ref(ty))[0];
+                let cur = self.gen_or_fold::<spirv::IAddOp>(&[res[i + j], mul], core::slice::from_ref(ty))[0];
                 res[i + j] = low(self, cur);
                 if i + j + 1 != 4 {
                     let h = high(self, cur);
-                    res[i + j + 1] = self.create_or_fold(OpData::build("spirv.IAdd").operands(&[res[i + j + 1], h]), core::slice::from_ref(ty))[0];
+                    res[i + j + 1] = self.gen_or_fold::<spirv::IAddOp>(&[res[i + j + 1], h], core::slice::from_ref(ty))[0];
                 }
             }
         }

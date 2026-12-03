@@ -32,7 +32,7 @@ impl Run for ConvertMathToEmitc {
         MathToEmitc::populate(&mut patterns, self.target == LanguageTarget::Cpp11);
         let mut target = ConversionTarget::default();
         target.legal_op("emitc.call_opaque");
-        for r in MathToEmitc::ROOTS {
+        for r in MathToEmitc::roots() {
             target.illegal_op(r);
         }
         Converter::new(&target, &patterns, ConversionConfig::default()).apply(body, &[op], Mode::Partial)

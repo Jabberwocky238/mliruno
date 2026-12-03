@@ -8,6 +8,7 @@ use mlirformat::{Attribute, FunctionType, NamedAttr, Type};
 use crate::spirv_symbol_text as symbol_text;
 use crate::{ConversionRewriter, OpData, OpId, SignatureConversion, ValueId};
 use crate::prelude::*;
+use mlirformat::{arith, spirv};
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -65,7 +66,7 @@ impl GpuToSpirv {
         let Some(vector) = cr.builtin_value(op, builtin, ty.clone()) else { return false };
         let mut v = cr.build(OpData::build("spirv.CompositeExtract").operands(&[vector]).with("indices", Attribute::int_array_of(32, &[d])), ty.clone());
         if o.shader && ty != o.index() {
-            v = cr.build(OpData::build("spirv.UConvert").operands(&[v]), o.index());
+            v = cr.gen1::<spirv::UConvertOp>(&[v], o.index());
         }
         cr.replace_values(op, &[v]);
         true
@@ -96,7 +97,7 @@ impl GpuToSpirv {
         };
         let Some(mut v) = cr.builtin_value(op, builtin, Type::int(32)) else { return false };
         if o.index() != Type::int(32) {
-            v = cr.build(OpData::build("spirv.UConvert").operands(&[v]), o.index());
+            v = cr.gen1::<spirv::UConvertOp>(&[v], o.index());
         }
         cr.replace_values(op, &[v]);
         true
@@ -135,12 +136,12 @@ impl GpuToSpirv {
         let valid = match &*mode {
             "down" => {
                 let lane = Self::lane_id(cr, width);
-                let sum = cr.build(OpData::build("arith.addi").operands(&[lane, offset]), Type::Index);
+                let sum = cr.gen1::<arith::AddI>(&[lane, offset], Type::Index);
                 Self::cmpi(cr, 6, sum, ops[2])
             }
             "up" => {
                 let lane = Self::lane_id(cr, width);
-                let diff = cr.build(OpData::build("arith.subi").operands(&[lane, offset]), Type::Index);
+                let diff = cr.gen1::<arith::SubI>(&[lane, offset], Type::Index);
                 let zero = cr.build(OpData::build("arith.constant").with("value", Attribute::i32(0)), Type::int(32));
                 Self::cmpi(cr, 5, diff, zero)
             }
@@ -269,10 +270,10 @@ impl GpuToSpirv {
         cr.rw.create(g, &[]);
         cr.rw.ip = saved;
         let addr = cr.build(OpData::build("spirv.mlir.addressof").with("variable", Attribute::SymbolRef(vec![var.into()])), ptr);
-        let fmt = cr.build(OpData::build("spirv.Bitcast").operands(&[addr]), mlirformat::spirv_types::SpirvType::ptr(i8t, "UniformConstant"));
+        let fmt = cr.gen1::<spirv::BitcastOp>(&[addr], mlirformat::spirv_types::SpirvType::ptr(i8t, "UniformConstant"));
         let mut ops = vec![fmt];
         ops.extend(args);
-        cr.build(OpData::build("spirv.CL.printf").operands(&ops), Type::int(32));
+        cr.gen1::<spirv::CLPrintfOp>(&ops, Type::int(32));
         cr.erase(op);
         true
     }
@@ -302,7 +303,7 @@ impl GpuToSpirv {
     #[convert("gpu.initialize_named_barrier")]
     fn initialize_named_barrier<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: GpuSpirvOptions) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
-        cr.replace_new(op, OpData::build("spirv.NamedBarrierInitialize").operands(&ops), &[mlirformat::spirv_types::SpirvType::NamedBarrier.into()]);
+        cr.replace_gen::<spirv::NamedBarrierInitializeOp>(op, &ops, &[mlirformat::spirv_types::SpirvType::NamedBarrier.into()]);
         true
     }
 
@@ -338,11 +339,11 @@ impl GpuToSpirv {
         }
         let high = word(cr, 1);
         let i64t = Type::int(64);
-        let low = cr.build(OpData::build("spirv.UConvert").operands(&[low]), i64t.clone());
-        let high = cr.build(OpData::build("spirv.UConvert").operands(&[high]), i64t.clone());
+        let low = cr.gen1::<spirv::UConvertOp>(&[low], i64t.clone());
+        let high = cr.gen1::<spirv::UConvertOp>(&[high], i64t.clone());
         let shift = cr.build(OpData::build("spirv.Constant").with("value", Attribute::integer(32, i64t.clone())), i64t.clone());
-        let high = cr.build(OpData::build("spirv.ShiftLeftLogical").operands(&[high, shift]), i64t.clone());
-        let r = cr.build(OpData::build("spirv.BitwiseOr").operands(&[low, high]), i64t);
+        let high = cr.gen1::<spirv::ShiftLeftLogicalOp>(&[high, shift], i64t.clone());
+        let r = cr.gen1::<spirv::BitwiseOrOp>(&[low, high], i64t);
         cr.replace_values(op, &[r]);
         true
     }
@@ -352,7 +353,7 @@ impl GpuToSpirv {
         if !operands.is_empty() {
             return false;
         }
-        cr.replace_new(op, OpData::build("spirv.Return"), &[]);
+        cr.replace_gen::<spirv::ReturnOp>(op, &[], &[]);
         true
     }
 

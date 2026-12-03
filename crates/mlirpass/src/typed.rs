@@ -211,32 +211,11 @@ impl<'r, 'a> Attrs<'r, 'a> {
 pub trait Heads<'a> {
     /// A copy of the op struct `O` that `op` is
     fn head<O: Op<'a> + Clone>(&self, op: OpId) -> Result<O, Error>;
-    /// Changes the op struct `O` that `op` is
-    fn update<O: Op<'a>>(&mut self, op: OpId, f: impl FnOnce(&mut O)) -> Result<(), Error>;
-}
-
-pub trait Updates<'a> {
-    fn update<O: Op<'a>>(&mut self, op: OpId, f: impl FnOnce(&mut O)) -> Result<(), Error>;
-}
-
-impl<'a> Updates<'a> for Rewriter<'_, 'a> {
-    fn update<O: Op<'a>>(&mut self, op: OpId, f: impl FnOnce(&mut O)) -> Result<(), Error> {
-        let mut done = Ok(());
-        self.modify(op, |b| done = b.update(op, f));
-        done
-    }
 }
 
 impl<'a> Heads<'a> for Body<'a> {
     fn head<O: Op<'a> + Clone>(&self, op: OpId) -> Result<O, Error> {
         self[op].typed::<O>().cloned().ok_or_else(|| Error(format!("`{}` is not the op asked for", self[op].name())))
-    }
-
-    fn update<O: Op<'a>>(&mut self, op: OpId, f: impl FnOnce(&mut O)) -> Result<(), Error> {
-        let name = String::from(self[op].name());
-        let typed = self[op].typed_mut::<O>().ok_or_else(|| Error(format!("`{name}` is not the op asked for")))?;
-        f(typed);
-        Ok(())
     }
 }
 

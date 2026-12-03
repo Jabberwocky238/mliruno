@@ -4,8 +4,8 @@ use alloc::vec::Vec;
 
 use mlirformat::{Attribute, Str, Trait};
 
-use crate::interface_types::{SymbolUse, Visibility};
-use crate::{Body, OpId, RegionId};
+use mlirformat::interfaces::types::{SymbolUse, Visibility};
+use crate::{Body, OpId};
 
 impl<'a> Body<'a> {
     pub fn sym_name(&self, op: OpId) -> Option<alloc::string::String> {

@@ -17,7 +17,7 @@ fn trip(ctx: Ctx<'_>, src: &str) -> Result<(String, bool), String> {
 
 #[test]
 fn roundtrip() {
-    let (opt, interfaces) = (MlirOpt::new(), Interfaces::new());
+    let (opt, interfaces) = (MlirOpt::upstream(), Interfaces::upstream());
     let ctx = Ctx::new(&opt, &interfaces);
     let (mut chunks, mut failed) = (0usize, Vec::new());
     for run in Fixtures::runs() {

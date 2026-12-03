@@ -5,6 +5,7 @@ use mlirformat::{Error, Type};
 
 use super::{is_tensor, AnalysisState, BufferizationOptions};
 use crate::{BlockId, Body, Def, Listener, OpData, OpId, Rewriter, ValueId};
+use mlirformat::{bufferization, memref};
 
 pub(crate) fn buffer_type_in<'a>(o: &BufferizationOptions, b: &Body<'a>, v: ValueId, stack: &mut Vec<ValueId>) -> Result<Type<'a>, Error> {
     stack.push(v);
@@ -40,7 +41,7 @@ pub fn buffer_of(rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, v: ValueId
         Def::Result(d, _) => rw.set_after(d),
     }
     let ty = buffer_type(o, rw.body, v)?;
-    let t = rw.create(OpData::build("bufferization.to_buffer").operands(&[v]), &[ty]);
+    let t = rw.gen_op::<bufferization::ToBufferOp>(&[v], &[ty]);
     rw.ip = saved;
     Ok(rw.body[t].results[0])
 }
@@ -53,7 +54,7 @@ pub fn replace_with_buffers(rw: &mut Rewriter<'_, '_>, op: OpId, values: &[Value
         if is_tensor(&rw.body[*r].ty) {
             rw.set_after(op);
             let ty = rw.body[*r].ty.clone();
-            let t = rw.create(OpData::build("bufferization.to_tensor").operands(&[*v]), &[ty]);
+            let t = rw.gen_op::<bufferization::ToTensorOp>(&[*v], &[ty]);
             with.push(rw.body[t].results[0]);
         } else {
             with.push(*v);
@@ -78,7 +79,7 @@ pub fn bufferize_block_signature(rw: &mut Rewriter<'_, '_>, o: &BufferizationOpt
         let tensor = core::mem::replace(&mut rw.body[*a].ty, ty.clone());
         rw.set_start(block);
         if !uses.is_empty() {
-            let t = rw.create(OpData::build("bufferization.to_tensor").operands(&[*a]), &[tensor]);
+            let t = rw.gen_op::<bufferization::ToTensorOp>(&[*a], &[tensor]);
             let tv = rw.body[t].results[0];
             for (user, k) in uses {
                 rw.body.set_operand(user, k, tv);
@@ -98,10 +99,10 @@ pub fn bufferize_block_signature(rw: &mut Rewriter<'_, '_>, o: &BufferizationOpt
                 Def::Arg(blk, _) => rw.set_start(blk),
                 Def::Result(d, _) => rw.set_after(d),
             }
-            let mut m = rw.create(OpData::build("bufferization.to_buffer").operands(&[v]), &[bty.clone()]);
+            let mut m = rw.gen_op::<bufferization::ToBufferOp>(&[v], &[bty.clone()]);
             if bty != *ty {
                 let mv = rw.body[m].results[0];
-                m = rw.create(OpData::build("memref.cast").operands(&[mv]), &[ty.clone()]);
+                m = rw.gen_op::<memref::CastOp>(&[mv], &[ty.clone()]);
             }
             let nv = rw.body[m].results[0];
             rw.body.set_operand(br, k, nv);
@@ -128,7 +129,7 @@ pub fn cast_or_realloc<'a>(rw: &mut Rewriter<'_, 'a>, o: &BufferizationOptions, 
         }
     };
     if crate::memref_cast_compatible(&rw.body[value].ty, &dest) && guaranteed {
-        let c = rw.create(OpData::build("memref.cast").operands(&[value]), &[dest]);
+        let c = rw.gen_op::<memref::CastOp>(&[value], &[dest]);
         return Some(rw.body[c].results[0]);
     }
     let shape = dest.dims().unwrap_or_default();
@@ -136,12 +137,12 @@ pub fn cast_or_realloc<'a>(rw: &mut Rewriter<'_, 'a>, o: &BufferizationOptions, 
     for (i, s) in shape.iter().enumerate() {
         if *s == mlirformat::Dim::DYNAMIC {
             let k = rw.value_of(mlirformat::interfaces::types::Ofr::C(i as i64));
-            let dim = rw.create(OpData::build("memref.dim").operands(&[value, k]), &[Type::Index]);
+            let dim = rw.gen_op::<memref::DimOp>(&[value, k], &[Type::Index]);
             dynamic.push(rw.body[dim].results[0]);
         }
     }
     let copy = o.create_alloc(rw, &dest, &dynamic);
-    rw.create(OpData::build("memref.copy").operands(&[value, copy]), &[]);
+    rw.gen_op::<memref::CopyOp>(&[value, copy], &[]);
     Some(copy)
 }
 
@@ -177,7 +178,7 @@ pub(crate) fn fold_to_buffer_to_tensor(rw: &mut Rewriter<'_, '_>, o: &Bufferizat
         return false;
     }
     rw.set_before(op);
-    rw.replace_with(op, OpData::build("memref.cast").operands(&[src]), &[dest]);
+    rw.replace_gen::<memref::CastOp>(op, &[src], &[dest]);
     true
 }
 

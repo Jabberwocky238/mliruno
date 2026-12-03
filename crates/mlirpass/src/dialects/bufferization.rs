@@ -1,13 +1,17 @@
-use mlirformat::interfaces::types::Ofr;
 use alloc::vec::Vec;
 
-use mlirformat::bufferization_ops::MaterializeInDestination;
+use mlirformat::bufferization_hand::MaterializeInDestination;
 use mlirformat::interfaces::side_effect_interfaces::MemoryEffectOpInterface;
 use mlirformat::interfaces::types::EffectInstance;
 use mlirformat::interfaces::Implementations;
 use mlirformat::{EffectKind, ShapedKind, Type};
 
 use crate::{Body, BodyCx, Dialect, OpId};
+use mlirformat::interfaces::destination_style_op_interface::DestinationStyleOpInterface;
+
+super::dps_one! {
+    MaterializeInDestination<'a> => 1,
+}
 
 pub struct BufferizationDialect;
 
@@ -17,7 +21,7 @@ impl Dialect for BufferizationDialect {
     }
 
     fn implement(&self, i: &mut Implementations) {
-        mlirformat::implement!(i, BodyCx, MaterializeInDestination: MemoryEffectOpInterface);
+        mlirformat::implement!(i, BodyCx, MaterializeInDestination: MemoryEffectOpInterface, DestinationStyleOpInterface);
     }
 
     #[cfg(feature = "dialect.bufferization")]
@@ -46,13 +50,15 @@ impl<'a> MemoryEffectOpInterface<'a, BodyCx> for MaterializeInDestination<'a> {
 
 #[cfg(feature = "dialect.bufferization")]
 mod bufferizable {
+    use mlirformat::memref;
     use alloc::vec::Vec;
 
     use mlirformat::{Error, Type};
 
     use super::BufferizationDialect;
-    use crate::{buffer_of, buffer_type, replace_with_buffers, AliasingValue, AnalysisState, Body, Bufferizable, BufferizationOptions, OpData, OpId, Rewriter, ValueId};
-use mlirformat::interfaces::types::{Operand};
+    use crate::{buffer_of, buffer_type, replace_with_buffers, AliasingValue, AnalysisState, Body, Bufferizable, BufferizationOptions, OpId, Rewriter, ValueId};
+    use mlirformat::bufferization::AllocTensorOp;
+    use mlirformat::interfaces::types::Operand;
 
     struct AllocTensor;
     struct ToTensor;
@@ -76,20 +82,11 @@ use mlirformat::interfaces::types::{Operand};
     impl Rewriter<'_, '_> {
         pub(crate) fn dynamic_dims(&mut self, v: ValueId) -> Vec<ValueId> {
             let dims = self.body[v].ty.dims().unwrap_or_default();
-            let name = if self.body.is_memref(v) { "memref.dim" } else { "tensor.dim" };
-            let mut out = Vec::new();
-            for (i, d) in dims.iter().enumerate() {
-                if *d == mlirformat::Dim::DYNAMIC {
-                    let k = self.value_of(Ofr::C(i as i64));
-                    let o = self.create(OpData::build(name).operands(&[v, k]), &[Type::Index]);
-                    out.push(self.body[o].results[0]);
-                }
-            }
-            out
+            dims.iter().enumerate().filter(|(_, d)| **d == mlirformat::Dim::DYNAMIC).map(|(i, _)| self.emit_dim(v, i)).collect()
         }
 
         pub(crate) fn mem_cpy(&mut self, from: ValueId, to: ValueId) {
-            self.create(OpData::build("memref.copy").operands(&[from, to]), &[]);
+            self.gen_op::<memref::CopyOp>(&[from, to], &[]);
         }
     }
 
@@ -117,8 +114,7 @@ use mlirformat::interfaces::types::{Operand};
                 None => None,
             };
             let ty = buffer_type(o, rw.body, r)?;
-            let n = rw.body.segments(op, "operandSegmentSizes").map_or(0, |s| s[0]);
-            let mut dynamic = rw.body[op].operands()[..n].to_vec();
+            let mut dynamic = rw.body[op].typed::<AllocTensorOp>().map(|a| a.dynamic_sizes.clone()).unwrap_or_default();
             if let Some(c) = copy {
                 dynamic = rw.dynamic_dims(c);
             }
@@ -152,8 +148,7 @@ use mlirformat::interfaces::types::{Operand};
 
     impl AllocTensor {
         fn copy(b: &Body<'_>, op: OpId) -> Option<ValueId> {
-            let segs = b.segments(op, "operandSegmentSizes")?;
-            (segs.get(1).copied() == Some(1)).then(|| b[op].operands()[segs[0]])
+            b[op].typed::<AllocTensorOp>()?.copy.first().copied()
         }
     }
 
@@ -232,7 +227,7 @@ use mlirformat::interfaces::types::{Operand};
         fn bufferize(&self, rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, op: OpId) -> Result<(), Error> {
             let t = rw.body[op].operands()[0];
             let buffer = buffer_of(rw, o, t)?;
-            rw.create(OpData::build("memref.dealloc").operands(&[buffer]), &[]);
+            rw.gen_op::<memref::DeallocOp>(&[buffer], &[]);
             rw.erase_op(op);
             Ok(())
         }

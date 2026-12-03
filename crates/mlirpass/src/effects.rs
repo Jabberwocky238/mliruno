@@ -31,7 +31,7 @@ impl Body<'_> {
                     .flat_map(|e| {
                         let values: Vec<Option<ValueId>> = match e.on {
                             EffectOn::Op => vec![None],
-                            EffectOn::Operand(i) => self.operand_group(op, i as usize).iter().map(|v| Some(*v)).collect(),
+                            EffectOn::Operand(i) => self[op].op.parts().operands.get(i as usize).map_or_else(Vec::new, |g| g.iter().map(|v| Some(*v)).collect()),
                             EffectOn::Result(i) => vec![self[op].results.get(i as usize).copied()],
                         };
                         values.into_iter().map(|value| EffectInstance { kind: e.kind, value, resource: e.resource.into() })

@@ -102,6 +102,19 @@ pub(crate) fn dim_speculatability(b: &crate::Body<'_>, index: crate::ValueId, so
     }
 }
 
+/// Implements `DestinationStyleOpInterface` for op structs with one init, operand `$at`
+macro_rules! dps_one {
+    ($($op:ty => $at:literal),+ $(,)?) => {$(
+        impl<'a> mlirformat::interfaces::destination_style_op_interface::DestinationStyleOpInterface<'a, crate::BodyCx> for $op {
+            fn get_dps_inits_mutable(&self, _: &crate::Body<'a>, op: crate::OpId) -> alloc::vec::Vec<mlirformat::interfaces::types::Operand> {
+                alloc::vec![(op, $at)]
+            }
+        }
+    )+};
+}
+
+pub(crate) use dps_one;
+
 /// Implements `ReifyRankedShapedTypeOpInterface` for single-result op structs, `$sizes` giving
 /// the result's sizes from the op, the rewriter and the result's static shape
 macro_rules! reify_one {

@@ -1,7 +1,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlirformat::{arith, Attribute, Dim, ShapedKind, Type};
+use mlirformat::{arith, vector, Attribute, Dim, ShapedKind, Type};
 
 use crate::{Body, Build, MemrefLayout, OpData, OpId, PatternSet, Rewriter, ValueId};
 use mlirformat::{ApInt, Const, Scalar};
@@ -42,7 +42,7 @@ pub trait VectorBuild<'a>: Build<'a> {
     }
 
     fn broadcast(&mut self, ty: Type<'a>, v: ValueId) -> ValueId {
-        self.make1(OpData::build("vector.broadcast").operands(&[v]), ty)
+        self.gen1::<vector::BroadcastOp>(&[v], ty)
     }
 
     fn poison(&mut self, ty: Type<'a>) -> ValueId {
@@ -54,22 +54,24 @@ pub trait VectorBuild<'a>: Build<'a> {
     }
 }
 
-impl<'a, B: Build<'a> + ?Sized> VectorBuild<'a> for B {}
+impl<'a, B: Build<'a>> VectorBuild<'a> for B {}
 
 impl<'a> Body<'a> {
-    pub fn xfer_segments(&self, op: OpId) -> Vec<usize> {
-        self.segments(op, "operandSegmentSizes").unwrap_or_default()
+    /// A transfer's base, indices, padding (a read) or stored vector (a write), and mask
+    pub fn xfer_parts(&self, op: OpId) -> (ValueId, Vec<ValueId>, ValueId, Option<ValueId>) {
+        if let Some(r) = self[op].typed::<vector::TransferReadOp>() {
+            return (r.base, r.indices.clone(), r.padding, r.mask.first().copied());
+        }
+        let w = self[op].typed::<vector::TransferWriteOp>().expect("a vector transfer");
+        (w.base, w.indices.clone(), w.value_to_store, w.mask.first().copied())
     }
 
-    pub fn xfer_parts(&self, op: OpId) -> (ValueId, Vec<ValueId>, ValueId, Option<ValueId>) {
-        let s = self.xfer_segments(op);
-        let o = &self[op].operands();
-        if self[op].name() == "vector.transfer_read" {
-            let idx = o[1..1 + s[1]].to_vec();
-            (o[0], idx, o[1 + s[1]], (s[3] == 1).then(|| *o.last().expect("mask")))
-        } else {
-            let idx = o[2..2 + s[2]].to_vec();
-            (o[1], idx, o[0], (s[3] == 1).then(|| *o.last().expect("mask")))
+    /// Gives transfer `op` the mask `mask`, or none
+    pub fn set_xfer_mask(&mut self, op: OpId, mask: Option<ValueId>) {
+        let mask_ty: Vec<_> = mask.iter().map(|m| self[*m].ty.clone()).collect();
+        let mask: Vec<ValueId> = mask.into_iter().collect();
+        if !self.update::<vector::TransferReadOp>(op, |r| (r.mask, r.mask_ty) = (mask.clone(), mask_ty.clone())) {
+            self.update::<vector::TransferWriteOp>(op, |w| (w.mask, w.mask_ty) = (mask, mask_ty));
         }
     }
 
@@ -99,7 +101,7 @@ impl<'a> Body<'a> {
     }
 }
 
-pub fn transfer_read_to_load<'a, B: Build<'a> + ?Sized>(rw: &mut B, op: OpId, max_rank: Option<usize>) -> bool {
+pub fn transfer_read_to_load<'a, B: Build<'a>>(rw: &mut B, op: OpId, max_rank: Option<usize>) -> bool {
     let b = rw.body();
     let vt = b.xfer_vector_type(op);
     let Some((shape, scal)) = vshape(&vt) else { return false };
@@ -152,11 +154,11 @@ pub fn transfer_read_to_load<'a, B: Build<'a> + ?Sized>(rw: &mut B, op: OpId, ma
         ops.extend(&indices);
         ops.push(m);
         ops.push(fill);
-        rw.make1(OpData::build("vector.maskedload").operands(&ops), ut)
+        rw.gen1::<vector::MaskedLoadOp>(&ops, ut)
     } else {
         let mut ops = vec![base];
         ops.extend(&indices);
-        rw.make1(OpData::build("vector.load").operands(&ops), ut)
+        rw.gen1::<vector::LoadOp>(&ops, ut)
     };
     if !bcast.is_empty() {
         res = rw.broadcast(vt, res);
@@ -165,7 +167,7 @@ pub fn transfer_read_to_load<'a, B: Build<'a> + ?Sized>(rw: &mut B, op: OpId, ma
     true
 }
 
-pub fn transfer_write_to_store<'a, B: Build<'a> + ?Sized>(rw: &mut B, op: OpId, max_rank: Option<usize>) -> bool {
+pub fn transfer_write_to_store<'a, B: Build<'a>>(rw: &mut B, op: OpId, max_rank: Option<usize>) -> bool {
     let b = rw.body();
     let vt = b.xfer_vector_type(op);
     let Some((shape, _)) = vshape(&vt) else { return false };
@@ -207,11 +209,11 @@ pub fn transfer_write_to_store<'a, B: Build<'a> + ?Sized>(rw: &mut B, op: OpId, 
         ops.extend(&indices);
         ops.push(m);
         ops.push(value);
-        rw.make(OpData::build("vector.maskedstore").operands(&ops), &[]);
+        rw.gen_op::<vector::MaskedStoreOp>(&ops, &[]);
     } else {
         let mut ops = vec![value, base];
         ops.extend(&indices);
-        rw.make(OpData::build("vector.store").operands(&ops), &[]);
+        rw.gen_op::<vector::StoreOp>(&ops, &[]);
     }
     rw.remove(op);
     true
@@ -228,7 +230,7 @@ fn vector_comparison<'a>(rw: &mut Rewriter<'_, 'a>, dim: i64, bound: ValueId, of
     if let Some(o) = off {
         let o = cast_index_like(rw, &it, o);
         let ov = rw.broadcast(vt.clone(), o);
-        indices = rw.make1(OpData::build("arith.addi").operands(&[ov, indices]), vt.clone());
+        indices = rw.gen1::<arith::AddI>(&[ov, indices], vt.clone());
     }
     let bound = if force32 { min_i32_max(rw, bound) } else { bound };
     let bnd = cast_index_like(rw, &it, bound);
@@ -240,7 +242,7 @@ fn vector_comparison<'a>(rw: &mut Rewriter<'_, 'a>, dim: i64, bound: ValueId, of
 fn min_i32_max<'a>(rw: &mut Rewriter<'_, 'a>, v: ValueId) -> ValueId {
     let ty = rw.body[v].ty.clone();
     let max = rw.constant(Attribute::index((i32::MAX).into()), Type::Index);
-    rw.make1(OpData::build("arith.minsi").operands(&[v, max]), ty)
+    rw.gen1::<arith::MinSI>(&[v, max], ty)
 }
 
 fn cast_index_like<'a>(rw: &mut Rewriter<'_, 'a>, ty: &Type<'a>, v: ValueId) -> ValueId {
@@ -249,7 +251,7 @@ fn cast_index_like<'a>(rw: &mut Rewriter<'_, 'a>, ty: &Type<'a>, v: ValueId) -> 
         return v;
     }
     if matches!(vt, Type::Index) != matches!(ty, Type::Index) {
-        return rw.make1(OpData::build("arith.index_cast").operands(&[v]), ty.clone());
+        return rw.gen1::<arith::IndexCast>(&[v], ty.clone());
     }
     let (a, b) = (ty.bit_width().unwrap_or(64), vt.bit_width().unwrap_or(64));
     rw.make1(OpData::build(if a > b { "arith.extsi" } else { "arith.trunci" }).operands(&[v]), ty.clone())
@@ -306,7 +308,7 @@ fn contract_arith<'a>(rw: &mut Rewriter<'_, 'a>, x: ValueId, y: ValueId, acc: Op
         if matches!(kind, "minnumf" | "maxnumf" | "minimumf" | "maximumf") {
             return None;
         }
-        rw.make1(OpData::build("arith.muli").operands(&[x, y]), ty)
+        rw.gen1::<arith::MulI>(&[x, y], ty)
     } else {
         if matches!(kind, "and" | "minui" | "minsi" | "maxui" | "maxsi" | "or" | "xor") {
             return None;
@@ -315,13 +317,13 @@ fn contract_arith<'a>(rw: &mut Rewriter<'_, 'a>, x: ValueId, y: ValueId, acc: Op
             && vshape(&rw.body[a].ty).is_some()
             && kind == "add"
         {
-            let mut f = rw.make1(OpData::build("vector.fma").operands(&[x, y, a]), ty.clone());
+            let mut f = rw.gen1::<vector::FMAOp>(&[x, y, a], ty.clone());
             if let Some(m) = mask {
-                f = rw.make1(OpData::build("arith.select").operands(&[m, f, a]), ty);
+                f = rw.gen1::<arith::Select>(&[m, f, a], ty);
             }
             return Some(f);
         }
-        rw.make1(OpData::build("arith.mulf").operands(&[x, y]), ty)
+        rw.gen1::<arith::MulF>(&[x, y], ty)
     };
     let Some(a) = acc else { return Some(mul) };
     Some(rw.arith_reduction(kind, mul, a, None, mask))
@@ -345,7 +347,7 @@ impl Rules {
         rw.set_before(op);
         if ss.iter().product::<i64>() == 1 && !ssc.iter().any(|s| *s) {
             let e = rw.vextract_(src, &vec![0; sr]);
-            rw.replace_with(op, OpData::build("vector.broadcast").operands(&[e]), &[dt]);
+            rw.replace_gen::<vector::BroadcastOp>(op, &[e], &[dt]);
             return true;
         }
         let low = Type::vector(&ds[1..], &dsc[1..], elem(&dt).clone());
@@ -396,7 +398,7 @@ impl Rules {
         let mut r = rw.poison(rt);
         for pos in positions {
             let e = rw.vextract_(src, &pos);
-            let c = rw.make1(OpData::build("vector.bitcast").operands(&[e]), bt.clone());
+            let c = rw.gen1::<vector::BitCastOp>(&[e], bt.clone());
             r = rw.vinsert(c, r, &pos);
         }
         rw.replace_op(op, &[r]);
@@ -416,7 +418,7 @@ impl Rules {
         let mut res = rw.constant(zeros(&rt), rt);
         for pos in positions {
             let (a, c) = (rw.vextract_(l, &pos), rw.vextract_(r0, &pos));
-            let i = rw.make1(OpData::build("vector.interleave").operands(&[a, c]), it.clone());
+            let i = rw.gen1::<vector::InterleaveOp>(&[a, c], it.clone());
             res = rw.vinsert(i, res, &pos);
         }
         rw.replace_op(op, &[res]);
@@ -437,7 +439,7 @@ impl Rules {
         let (mut even, mut odd) = (empty, empty);
         for pos in positions {
             let x = rw.vextract_(src, &pos);
-            let d = rw.make(OpData::build("vector.deinterleave").operands(&[x]), &[dt.clone(), dt.clone()]);
+            let d = rw.gen_op::<vector::DeinterleaveOp>(&[x], &[dt.clone(), dt.clone()]);
             let (e, o) = (rw.body[d].results[0], rw.body[d].results[1]);
             even = rw.vinsert(e, even, &pos);
             odd = rw.vinsert(o, odd, &pos);
@@ -486,7 +488,7 @@ impl Rules {
         unroll_op(rw, op, |rw, sub, i| {
             let n: i64 = vshape(&sub).map_or(1, |s| s.0.iter().product());
             let slice = &all[(i * n) as usize..((i + 1) * n) as usize];
-            rw.make1(OpData::build("vector.from_elements").operands(slice), sub)
+            rw.gen1::<vector::FromElementsOp>(slice, sub)
         })
     }
 
@@ -504,7 +506,7 @@ impl Rules {
         let subs: Vec<ValueId> = (0..shape[0]).map(|i| rw.vextract_(src, &[i])).collect();
         for v in subs {
             let n: i64 = vshape(&rw.body[v].ty).map_or(1, |s| s.0.iter().product());
-            let t = rw.make(OpData::build("vector.to_elements").operands(&[v]), &vec![et.clone(); n as usize]);
+            let t = rw.gen_op::<vector::ToElementsOp>(&[v], &vec![et.clone(); n as usize]);
             results.extend(rw.body[t].results.clone());
         }
         rw.replace_op(op, &results);
@@ -547,13 +549,13 @@ impl Rules {
         let ops = b[op].operands();
         let low = Type::vector(&shape[1..], &scal[1..], Type::int(1));
         rw.set_before(op);
-        let t = rw.make1(OpData::build("vector.create_mask").operands(&ops[1..]), low.clone());
+        let t = rw.gen1::<vector::CreateMaskOp>(&ops[1..], low.clone());
         let f = rw.constant(zeros(&low), low.clone());
         let mut r = rw.constant(zeros(&dt), dt.clone());
         for d in 0..shape[0] {
             let bnd = rw.constant(Attribute::index(d), Type::Index);
             let c = rw.make1(OpData::build("arith.cmpi").operands(&[bnd, ops[0]]).with("predicate", Attribute::i64(2)), Type::int(1));
-            let s = rw.make1(OpData::build("arith.select").operands(&[c, t, f]), low.clone());
+            let s = rw.gen1::<arith::Select>(&[c, t, f], low.clone());
             r = rw.vinsert(s, r, &[d]);
         }
         rw.replace_op(op, &[r]);
@@ -615,7 +617,7 @@ impl Rules {
         for i in 0..shape[0] {
             let (el, er, ea) = (rw.vextract_(l, &[i]), rw.vextract_(r, &[i]), rw.vextract_(a, &[i]));
             let t = rw.body[el].ty.clone();
-            let f = rw.make1(OpData::build("vector.fma").operands(&[el, er, ea]), t);
+            let f = rw.gen1::<vector::FMAOp>(&[el, er, ea], t);
             desc = rw.vinsert(f, desc, &[i]);
         }
         rw.replace_op(op, &[desc]);
@@ -902,7 +904,7 @@ impl Rules {
         }
         let cond = b[op].operands()[0];
         let bt = Type::vector(&[1], &[false], Type::int(1));
-        rw.replace_with(op, OpData::build("vector.broadcast").operands(&[cond]), &[bt]);
+        rw.replace_gen::<vector::BroadcastOp>(op, &[cond], &[bt]);
         true
     }
 }
@@ -957,24 +959,15 @@ impl crate::Pattern for MaterializeTransferMask {
         let idx = rw.constant(Attribute::index(last as i64), Type::Index);
         let tensor = matches!(&rw.body[base].ty, Type::Shaped(s) if s.kind == ShapedKind::Tensor);
         let dim = rw.create_or_fold(OpData::build(if tensor { "tensor.dim" } else { "memref.dim" }).operands(&[base, idx]), &[Type::Index])[0];
-        let bound = rw.make1(OpData::build("arith.subi").operands(&[dim, off]), Type::Index);
+        let bound = rw.gen1::<arith::SubI>(&[dim, off], Type::Index);
         let mt = Type::vector(&shape, &scal, Type::int(1));
-        let mut m = rw.make1(OpData::build("vector.create_mask").operands(&[bound]), mt.clone());
+        let mut m = rw.gen1::<vector::CreateMaskOp>(&[bound], mt.clone());
         if let Some(old) = mask {
-            m = rw.make1(OpData::build("arith.andi").operands(&[m, old]), mt);
+            m = rw.gen1::<arith::AndI>(&[m, old], mt);
         }
         let _ = self.1;
         rw.modify(op, |b| {
-            let mut ops = b[op].operands();
-            let mut segs = b.segments(op, "operandSegmentSizes").unwrap_or_default();
-            if segs[3] == 1 {
-                *ops.last_mut().expect("mask") = m;
-            } else {
-                ops.push(m);
-                segs[3] = 1;
-            }
-            b.set_operands(op, ops);
-            b[op].set("operandSegmentSizes", Attribute::dense_i32(&segs));
+            b.set_xfer_mask(op, Some(m));
             b[op].set("in_bounds", Attribute::Array(vec![Attribute::Bool(true)]));
         });
         true

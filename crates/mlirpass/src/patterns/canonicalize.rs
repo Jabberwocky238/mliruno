@@ -63,6 +63,12 @@ pub fn memref_cast_compatible(a: &Type<'_>, b: &Type<'_>) -> bool {
 }
 
 impl<'a> Body<'a> {
+    /// The op defining `v`, if it is a `T`, and it as one
+    pub fn def_as<T: mlirformat::Op<'a>>(&self, v: ValueId) -> Option<(OpId, &T)> {
+        let o = self.def_op(v)?;
+        Some((o, self[o].typed::<T>()?))
+    }
+
     pub fn def_named(&self, v: ValueId, name: &str) -> Option<OpId> {
         self.def_op(v).filter(|o| self[*o].name() == name)
     }
@@ -259,8 +265,8 @@ impl<'a> Body<'a> {
         if !self.has(op, Trait::ConstantLike) {
             return None;
         }
-        match self.interfaces(op) {
-            Some(i) => i.constant_value(self, op),
+        match self.dialect(op) {
+            Some(d) => d.constant_value(self, op),
             None => self[op].get("value"),
         }
     }

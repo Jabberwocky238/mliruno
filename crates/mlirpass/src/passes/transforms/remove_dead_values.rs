@@ -357,18 +357,17 @@ impl<'a> Body<'a> {
         }
     }
 
+    /// Drops the operands of `op` `dead` flags, each operand group of its struct shrinking by
+    /// those it loses
     fn erase_flagged_operands(&mut self, op: OpId, dead: &[bool]) {
-        if let Some(seg) = self.segments(op, "operandSegmentSizes") {
-            let mut start = 0;
-            let new: Vec<usize> = seg.iter().map(|n| {
-                let gone = dead.iter().skip(start).take(*n).filter(|d| **d).count();
-                start += n;
-                n - gone
-            }).collect();
-            self.set_segments(op, "operandSegmentSizes", &new);
-        }
-        let kept: crate::Ids<_> = self[op].operands().iter().zip(dead).filter(|(_, d)| !**d).map(|(v, _)| *v).collect();
-        self.set_operands(op, kept);
+        let mut start = 0;
+        let sizes: Vec<usize> = self[op].op.parts().operands.iter().map(|g| {
+            let gone = dead.iter().skip(start).take(g.len()).filter(|d| **d).count();
+            start += g.len();
+            g.len() - gone
+        }).collect();
+        let kept: Vec<_> = self[op].operands().iter().zip(dead).filter(|(_, d)| !**d).map(|(v, _)| *v).collect();
+        self.set_operand_groups(op, &kept, &sizes);
     }
 }
 

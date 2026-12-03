@@ -1,3 +1,4 @@
+use crate::patterns::slice::ofr_mixed;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -6,6 +7,7 @@ use mlirformat::{Attribute, Dim, Shaped, ShapedKind, Type, arith};
 use mlirformat::interfaces::types::Ofr;
 use crate::{Body, Def, MemrefLayout, OpData, OpId, PatternSet, Rewriter, ValueId};
 use mlirformat::{AffineExpr, AffineMap};
+use mlirformat::memref;
 
 fn memref<'t, 'a>(t: &'t Type<'a>) -> Option<&'t Shaped<'a>> {
     match t {
@@ -43,7 +45,7 @@ impl<'a> Rewriter<'_, 'a> {
         let base = Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(Vec::new()), elem: s.elem.clone(), extras: space }));
         let mut types = vec![base, Type::Index];
         types.extend(vec![Type::Index; 2 * rank]);
-        self.create(OpData::build("memref.extract_strided_metadata").operands(&[src]), &types)
+        self.gen_op::<memref::ExtractStridedMetadataOp>(&[src], &types)
     }
 
     fn reinterpret_cast_data(&self, src: ValueId, offset: Ofr, sizes: &[Ofr], strides: &[Ofr]) -> OpData<'a> {
@@ -382,7 +384,7 @@ impl Rules {
         let Some(a) = b.def_named(b[op].operands()[0], "memref.assume_alignment") else { return false };
         let src = b[a].operands()[0];
         let types = b.types(&b[op].results.clone());
-        rw.replace_with(op, OpData::build("memref.extract_strided_metadata").operands(&[src]), &types);
+        rw.replace_gen::<memref::ExtractStridedMetadataOp>(op, &[src], &types);
         true
     }
 
@@ -443,7 +445,7 @@ impl Rules {
             let Type::Shaped(bt) = rw.body[results[0]].ty.clone() else { return false };
             let space: Vec<Attribute> = memref(&cast_ty).map_or(Vec::new(), |s| s.extras.iter().filter(|a| !a.is_layout()).cloned().collect());
             let nt = Type::Shaped(alloc::boxed::Box::new(Shaped { extras: space, ..*bt }));
-            let o = rw.create(OpData::build("memref.memory_space_cast").operands(&[results[0]]), &[nt]);
+            let o = rw.gen_op::<memref::MemorySpaceCastOp>(&[results[0]], &[nt]);
             results[0] = rw.body[o].results[0];
         } else {
             results[0] = rw.body[op].results[0];

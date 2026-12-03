@@ -9,6 +9,7 @@ use mlirformat::{Attribute, Error, FunctionType, ShapedKind, Type};
 use super::TargetEnv;
 use mlirbytecode::EnumSpec;
 use crate::{Body, OpData, OpId};
+use mlirformat::spirv;
 
 pub struct VulkanLayout;
 
@@ -147,14 +148,14 @@ impl Abi {
                 let zero = body.create(OpData::build("spirv.Constant").with("value", Attribute::i32(0)), &[Type::int(32)]);
                 place(body, zero, at);
                 let Ok(SpirvType::Ptr { storage, .. }) = SpirvType::try_from(&gt) else { unreachable!() };
-                let ac = body.create(OpData::build("spirv.AccessChain").operands(&[repl, body[zero].results[0]]), &[SpirvType::ptr(t.clone(), &storage)]);
+                let ac = body.gen_op::<spirv::AccessChainOp>(&[repl, body[zero].results[0]], &[SpirvType::ptr(t.clone(), &storage)]);
                 place(body, ac, at);
-                let ld = body.create(OpData::build("spirv.Load").operands(&[body[ac].results[0]]), core::slice::from_ref(t));
+                let ld = body.gen_op::<spirv::LoadOp>(&[body[ac].results[0]], core::slice::from_ref(t));
                 place(body, ld, at);
                 repl = body[ld].results[0];
             }
             if body[repl].ty != *t && !body[args[i]].uses.is_empty() {
-                let bc = body.create(OpData::build("spirv.Bitcast").operands(&[repl]), core::slice::from_ref(t));
+                let bc = body.gen_op::<spirv::BitcastOp>(&[repl], core::slice::from_ref(t));
                 let def = body.def_op(repl).expect("defined");
                 let next = body.next_op(def);
                 place(body, bc, next);

@@ -7,6 +7,7 @@ use crate::patterns;
 
 use crate::{ConversionRewriter, MemrefToSpirv, OpData, OpId, TargetEnv, ValueId};
 use crate::prelude::*;
+use mlirformat::spirv;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -37,11 +38,11 @@ impl TensorToSpirv {
         let arr = cr.rw.body[tensor].ty.clone();
         let Ok(SpirvType::Array { elem, .. }) = SpirvType::try_from(&arr) else { return false };
         let var = cr.build(OpData::build("spirv.Variable").with("storage_class", Cr::spirv_enum("storage_class", "Function")), SpirvType::ptr(arr, "Function"));
-        cr.rw.create(OpData::build("spirv.Store").operands(&[var, tensor]), &[]);
+        cr.rw.gen_op::<spirv::StoreOp>(&[var, tensor], &[]);
         let Some(ity) = cr.converted(&Type::Index) else { return false };
         let index = MemrefToSpirv::linearize(cr, &ops[1..], &strides, 0, &ity);
-        let ac = cr.build(OpData::build("spirv.AccessChain").operands(&[var, index]), SpirvType::ptr((*elem).clone(), "Function"));
-        cr.replace_new(op, OpData::build("spirv.Load").operands(&[ac]), &[(*elem).clone()]);
+        let ac = cr.gen1::<spirv::AccessChainOp>(&[var, index], SpirvType::ptr((*elem).clone(), "Function"));
+        cr.replace_gen::<spirv::LoadOp>(op, &[ac], &[(*elem).clone()]);
         true
     }
 }

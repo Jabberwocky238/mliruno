@@ -1415,6 +1415,31 @@ impl<'a> ConversionRewriter<'_, 'a, '_> {
         self.type_converter()?.convert(t)
     }
 
+    /// The first result of the op struct `T` of `operands` and result type `ty`, put at the
+    /// insertion point
+    pub fn gen1<T: Op<'a>>(&mut self, operands: &[ValueId], ty: Type<'a>) -> ValueId {
+        self.rw.gen1::<T>(operands, ty)
+    }
+
+    /// The op struct `T` of `operands` and result types `types`, put at the insertion point
+    pub fn gen_op<T: Op<'a>>(&mut self, operands: &[ValueId], types: &[Type<'a>]) -> OpId {
+        self.rw.gen_op::<T>(operands, types)
+    }
+
+    /// [`ConversionRewriter::gen_op`], or what it folds to
+    pub fn gen_or_fold<T: Op<'a>>(&mut self, operands: &[ValueId], types: &[Type<'a>]) -> Vec<ValueId> {
+        self.rw.gen_or_fold::<T>(operands, types)
+    }
+
+    /// [`ConversionRewriter::gen_op`] before `op`, `op`'s values replaced by its results
+    pub fn replace_gen<T: Op<'a>>(&mut self, op: OpId, operands: &[ValueId], types: &[Type<'a>]) -> OpId {
+        self.rw.set_before(op);
+        let n = self.rw.gen_op::<T>(operands, types);
+        let results = self.rw.body[n].results.clone();
+        self.replace_values(op, &results);
+        n
+    }
+
     pub fn build(&mut self, data: OpData<'a>, ty: Type<'a>) -> ValueId {
         let o = self.rw.create(data, &[ty]);
         self.rw.body[o].results[0]

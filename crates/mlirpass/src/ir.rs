@@ -5,6 +5,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::ops::{Index, IndexMut};
 
+use mlirformat::interfaces::op_asm_interface::OpAsmOpInterface;
 use mlirformat::{Attribute, BlockArg, BlockId, Error, Extended, FunctionType, Head, Id, IntoStatic, Item, MlirOpt, Module, Name, NameTable, NamedAttr, Op, OpId, Operation, Reborrow, RegionId, Source, Str, StrAt, Type, ValueId};
 
 
@@ -1457,6 +1458,52 @@ impl<'a> Body<'a> {
         }
     }
 
+    /// The op struct `T` of `operands`, result types `results` and attributes `attrs`, as ODS's
+    /// generic builder (`build(builder, state, resultTypes, operands, attributes)`) makes one;
+    /// `None` if `T` takes no such op
+    pub fn generic<T: Op<'a> + Clone>(&self, operands: &[ValueId], results: Vec<Type<'a>>, attrs: Vec<NamedAttr<'a>>) -> Option<T> {
+        let op = T::build(self.generic_state::<T>(operands, &[], results, attrs, Vec::new())).ok()?;
+        mlirformat::downcast_ref::<T>(&*op).cloned()
+    }
+
+    fn generic_state<T: Op<'a>>(&self, operands: &[ValueId], successors: &[BlockId], results: Vec<Type<'a>>, attributes: Vec<NamedAttr<'a>>, regions: Vec<RegionId>) -> Operation<'a> {
+        Operation {
+            results: Vec::new(),
+            name: Str::Borrowed(T::spec().name),
+            operands: operands.to_vec(),
+            successors: successors.to_vec(),
+            properties: None,
+            regions,
+            attributes,
+            ty: FunctionType { inputs: self.types(operands), results },
+            loc: None,
+        }
+    }
+
+    /// Puts in the body (in no block yet) the op struct `T` of `operands` and result types
+    /// `types`, as ODS's generic builder makes it (new, empty regions)
+    pub fn gen_op<T: Op<'a>>(&mut self, operands: &[ValueId], types: &[Type<'a>]) -> OpId {
+        let op = self.generic_box::<T>(operands, &[], types.to_vec(), Vec::new());
+        self.create_op(op)
+    }
+
+    /// [`Body::generic`] as a box, with `successors`, and as many new, empty regions as `T` has;
+    /// panics if `T` takes no such op
+    pub fn generic_box<T: Op<'a>>(&mut self, operands: &[ValueId], successors: &[BlockId], results: Vec<Type<'a>>, attrs: Vec<NamedAttr<'a>>) -> alloc::boxed::Box<dyn Op<'a> + 'a> {
+        let mut want = Vec::new();
+        loop {
+            match T::build(self.generic_state::<T>(operands, successors, results.clone(), attrs.clone(), want.clone())) {
+                Ok(mut op) => {
+                    let made: Vec<RegionId> = want.iter().map(|_| self.new_region()).collect();
+                    op.parts_mut().regions().zip(made).for_each(|(r, m)| *r = m);
+                    return op;
+                }
+                Err(_) if want.len() < 4 => want.push(RegionId::at(u32::MAX - 1, want.len() as u32)),
+                Err((e, _)) => panic!("`{}`: no op of {} operands, {} results: {e}", T::spec().name, operands.len(), results.len()),
+            }
+        }
+    }
+
     /// Puts `op` in the body (in no block yet): its results made, its operands used, its
     /// regions its own
     pub fn create_op(&mut self, op: alloc::boxed::Box<dyn Op<'a> + 'a>) -> OpId {
@@ -1869,6 +1916,36 @@ impl<'a> Body<'a> {
         self.link(op.seg(), v.seg());
         *self[op].op.parts_mut().operands().nth(index).expect("an operand of the op") = v;
         self.add_use(v, Use { op, index: index as u32 });
+    }
+
+    /// Changes op `op` as its struct `T`, keeping the use lists right for any operand `f` sets;
+    /// `false`, changing nothing, if `op` is no `T`
+    pub fn update<T: Op<'a>>(&mut self, op: OpId, f: impl FnOnce(&mut T)) -> bool {
+        if self[op].typed::<T>().is_none() {
+            return false;
+        }
+        self.drop_uses(op);
+        self[op].slots.0.clear();
+        if let Some(t) = self[op].typed_mut::<T>() {
+            f(t);
+        }
+        for (index, v) in self[op].operands().into_iter().enumerate() {
+            self.link(op.seg(), v.seg());
+            self.add_use(v, Use { op, index: index as u32 });
+        }
+        true
+    }
+
+    /// Sets every operand of `op`, its struct's operand groups taking `sizes` of them
+    pub fn set_operand_groups(&mut self, op: OpId, operands: &[ValueId], sizes: &[usize]) {
+        self.drop_uses(op);
+        self[op].slots.0.clear();
+        let new = self.regrouped(op, operands, Some(sizes)).unwrap_or_else(|g| panic!("`{}`: not of operand groups {sizes:?}", g.name));
+        self[op].op = new;
+        for (index, v) in operands.iter().enumerate() {
+            self.link(op.seg(), v.seg());
+            self.add_use(*v, Use { op, index: index as u32 });
+        }
     }
 
     /// Sets every operand of `op`; of another count, the op struct is made again with them
@@ -2715,7 +2792,14 @@ impl<'n, 'b, 'a> Namer<'n, 'b, 'a> {
         let mut heads: Vec<Option<Head>> = alloc::vec![None; results.len()];
         let mut groups = alloc::vec![0u32];
         if !self.generic {
-            let names = body.interfaces(op).map_or_else(|| body.ods_result_names(op), |i| i.asm_result_names(body, op));
+            let names: Vec<(ValueId, String)> = match body.iface::<dyn OpAsmOpInterface<'static, crate::BodyCx>>(op) {
+                Some(i) => {
+                    let mut names = Vec::new();
+                    i.get_asm_result_names(body, op, &mut |v, n| names.push((v, String::from(n))));
+                    names
+                }
+                None => body.ods_result_names(op).into_iter().map(|(v, n)| (v, String::from(&*n))).collect(),
+            };
             for (v, name) in names {
                 let Some(k) = results.iter().position(|r| *r == v) else { continue };
                 heads[k] = Some(self.set(&name, op.seg()));
@@ -2752,9 +2836,11 @@ impl<'n, 'b, 'a> Namer<'n, 'b, 'a> {
 
     fn region(&mut self, r: RegionId) {
         let body = self.body;
-        if !self.generic && let Some(i) = body.interfaces(body[r].parent) {
-            let parent = body[r].parent;
-            for (v, name) in i.asm_block_arg_names(body, parent, r) {
+        let parent = body[r].parent;
+        if !self.generic && let Some(i) = body.iface::<dyn OpAsmOpInterface<'static, crate::BodyCx>>(parent) {
+            let mut names = Vec::new();
+            i.get_asm_block_argument_names(body, parent, r, &mut |v, n| names.push((v, String::from(n))));
+            for (v, name) in names {
                 let head = self.set(&name, v.seg());
                 self.n.name(v, Some(Name { head, index: None }));
             }
@@ -3000,7 +3086,7 @@ impl<'a> Body<'a> {
         let ex = Export::new(self, &names);
         let mut m = self.module(ex.op(self.root), mlirformat::Ir::default());
         m.items.retain(|i| matches!(i, Item::Op(_)) || keep(i));
-        let bare = MlirOpt::new();
+        let bare = MlirOpt::upstream();
         let text = if generic { &bare } else { opt }.print_in(&m, &ex, x).expect("printing into a string");
         if !aliased {
             return text;

@@ -3,6 +3,7 @@ use alloc::vec;
 use mlirformat::{ApFloat, Attribute, Type};
 
 use crate::{Body, Fmf, Fold, Folded, OpData, OpId, ValueId};
+use mlirformat::complex;
 
 #[derive(Clone, Copy)]
 enum Op {
@@ -228,7 +229,7 @@ impl ComplexCanon {
         let b = &*rw.body;
         let Some(d) = b.def_named(b[op].operands()[0], "complex.bitcast") else { return false };
         let (from, ty) = (b[d].operands()[0], b[b[op].results[0]].ty.clone());
-        rw.replace_with(op, OpData::build("complex.bitcast").operands(&[from]), &[ty]);
+        rw.replace_gen::<complex::BitcastOp>(op, &[from], &[ty]);
         true
     }
 

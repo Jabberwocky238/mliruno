@@ -23,6 +23,7 @@ impl Dialect for MemrefDialect {
     }
 
     fn implement(&self, i: &mut Implementations) {
+        crate::view_like::implement_memref(i);
         mlirformat::implement!(i, BodyCx, AllocOp: OpAsmOpInterface);
         mlirformat::implement!(i, BodyCx, AllocaOp: OpAsmOpInterface);
         mlirformat::implement!(i, BodyCx, AssumeAlignmentOp: OpAsmOpInterface, ReifyRankedShapedTypeOpInterface);

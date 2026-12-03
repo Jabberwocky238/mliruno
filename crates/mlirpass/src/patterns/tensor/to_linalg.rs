@@ -7,6 +7,7 @@ use crate::patterns::Named;
 use mlirformat::interfaces::types::Ofr;
 use crate::{Body, ConversionRewriter as Cr, OpData, OpId, ValueId};
 use mlirformat::Trait;
+use mlirformat::arith;
 
 pub struct TensorToLinalg;
 
@@ -24,8 +25,8 @@ impl TensorToLinalg {
             let size = cr.mixed_size(src, d);
             let size = Self::idx(cr, size);
             let (l, h) = (Self::idx(cr, low[d]), Self::idx(cr, high[d]));
-            let plus_low = cr.rw.create_or_fold(OpData::build("arith.addi").operands(&[size, l]), &[Type::Index])[0];
-            dynamic.push(cr.rw.create_or_fold(OpData::build("arith.addi").operands(&[plus_low, h]), &[Type::Index])[0]);
+            let plus_low = cr.rw.gen_or_fold::<arith::AddI>(&[size, l], &[Type::Index])[0];
+            dynamic.push(cr.rw.gen_or_fold::<arith::AddI>(&[plus_low, h], &[Type::Index])[0]);
         }
         let Type::Shaped(s) = &rt else { return false };
         let empty = cr.empty(&dims, (*s.elem).clone(), &dynamic);

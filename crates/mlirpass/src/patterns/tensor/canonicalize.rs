@@ -1,7 +1,12 @@
+use mlirformat::interfaces::destination_style_op_interface::DestinationStyleOpInterface;
+use crate::patterns::slice::ofr_fold_list;
+use crate::patterns::slice::ofr_in_bounds;
+use crate::patterns::slice::ofr_split;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlirformat::{arith, Attribute, Dim, Shaped, ShapedKind, Type};
+use mlirformat::{arith, tensor, Attribute, Dim, Shaped, ShapedKind, Type};
+use crate::patterns::slice::ofr_mixed;
 
 use crate::{ComposeCollapseOfExpand, ComposeExpandOfCollapse, ComposeReassociative, Reassoc, Reshape};
 use mlirformat::interfaces::types::Ofr;
@@ -152,22 +157,15 @@ impl<'a> Body<'a> {
         matches!(self.constant_of(v), Some(Attribute::Int { ty: Some(Type::Index), .. }))
     }
 
+    /// The mixed low and high padding of `tensor.pad` `op`, constant operands folded in
     pub fn pad_lists(&self, op: OpId) -> [Vec<Ofr>; 2] {
-        let segs = self.segments(op, "operandSegmentSizes").unwrap_or_default();
-        let mut at = 1;
-        let mut out: [Vec<Ofr>; 2] = Default::default();
-        for (k, name) in ["static_low", "static_high"].iter().enumerate() {
-            let n = segs.get(k + 1).copied().unwrap_or(0);
-            let d_operands = self[op].operands();
-            let mut d = d_operands[at..at + n].iter();
-            out[k] = self
-                .dense_i64(op, name)
-                .into_iter()
-                .map(|s| if s == Dim::DYNAMIC { let v = *d.next().expect("dynamic"); self.const_index(v).map_or(Ofr::V(v), Ofr::C) } else { Ofr::C(s) })
-                .collect();
-            at += n;
-        }
-        out
+        let Some(p) = self[op].typed::<tensor::PadOp>() else { return Default::default() };
+        let fold = |o: Ofr| match o {
+            Ofr::V(v) => self.const_index(v).map_or(Ofr::V(v), Ofr::C),
+            c => c,
+        };
+        let list = |st: &Attribute<'_>, dy: &[ValueId]| ofr_mixed(&crate::view_like::statics(st), dy).into_iter().map(fold).collect();
+        [list(&p.static_low, &p.low), list(&p.static_high, &p.high)]
     }
 
     fn identity_slice(&self, op: OpId, shape: &[i64]) -> bool {
@@ -205,23 +203,15 @@ impl<'a> Body<'a> {
         (Tn::with_dims(s, &dims), kept)
     }
 
+    /// The operand indices of `op`'s inits, through `DestinationStyleOpInterface`: a contiguous
+    /// run; `None` if `op` is not destination style
     pub fn dps_inits(&self, op: OpId) -> Option<core::ops::Range<usize>> {
-        let n = self[op].operands().len();
-        match &*self[op].name() {
-            "tensor.insert_slice" | "tensor.insert" | "bufferization.materialize_in_destination" | "linalg.pack" | "linalg.unpack" => Some(1..2),
-            _ if !self.has(op, Trait::DestinationStyleOpInterface) => None,
-            "test.destination_style_op" => {
-                let s = self.segments(op, "operandSegmentSizes")?;
-                Some(s[0]..s[0] + s[1])
-            }
-            _ => match self.segments(op, "operandSegmentSizes") {
-                Some(s) => {
-                    let last = *s.last()?;
-                    Some(n - last..n)
-                }
-                None => Some(n - 1..n),
-            },
-        }
+        let i = self.iface::<dyn DestinationStyleOpInterface<'static, crate::BodyCx>>(op)?;
+        let at: Vec<usize> = i.get_dps_inits_mutable(self, op).into_iter().map(|(_, k)| k).collect();
+        Some(match (at.first(), at.last()) {
+            (Some(s), Some(e)) => *s..*e + 1,
+            _ => 0..0,
+        })
     }
 
     pub fn constant_padding(&self, pad: OpId) -> Option<ValueId> {
@@ -259,7 +249,7 @@ impl<'a> Rewriter<'_, 'a> {
     }
 
     fn replace_with_cast(&mut self, op: OpId, v: ValueId, ty: Type<'a>) {
-        self.replace_with(op, OpData::build("tensor.cast").operands(&[v]), &[ty]);
+        self.replace_gen::<tensor::CastOp>(op, &[v], &[ty]);
     }
 
     fn pad_data(&self, pad: OpId, src: ValueId, low: &[Ofr], high: &[Ofr]) -> OpData<'a> {
@@ -437,7 +427,7 @@ impl TensorCanon {
         let b = &*rw.body;
         let Some(inner) = b.def_named(b[op].operands()[0], "tensor.bitcast") else { return false };
         let (src, ty) = (b[inner].operands()[0], b[b[op].results[0]].ty.clone());
-        rw.replace_with(op, OpData::build("tensor.bitcast").operands(&[src]), &[ty]);
+        rw.replace_gen::<tensor::BitcastOp>(op, &[src], &[ty]);
         true
     }
 
@@ -572,7 +562,7 @@ impl TensorCanon {
         let b = &*rw.body;
         let Some(cast) = b.def_named(b[op].operands()[0], "tensor.cast") else { return false };
         let (src, i) = (b[cast].operands()[0], b[op].operands()[1]);
-        rw.replace_with(op, OpData::build("tensor.dim").operands(&[src, i]), &[Type::Index]);
+        rw.replace_gen::<tensor::DimOp>(op, &[src, i], &[Type::Index]);
         true
     }
 
@@ -633,7 +623,7 @@ impl TensorCanon {
         }
         let encoding = Tn::ranked(&rt).map(|s| s.extras.clone()).unwrap_or_default();
         let ty = Tn::tensor(&dims, rt.element_type().clone(), encoding);
-        rw.replace_with(op, OpData::build("tensor.empty").operands(&kept), &[ty]);
+        rw.replace_gen::<tensor::EmptyOp>(op, &kept, &[ty]);
         true
     }
 
@@ -745,7 +735,7 @@ impl TensorCanon {
         let mut ops = vec![src];
         ops.extend(&b[op].operands()[1..]);
         let ty = b[b[op].results[0]].ty.clone();
-        rw.replace_with(op, OpData::build("tensor.extract").operands(&ops), &[ty]);
+        rw.replace_gen::<tensor::ExtractOp>(op, &ops, &[ty]);
         true
     }
 
@@ -782,7 +772,7 @@ impl TensorCanon {
         let ty = b[b[op].results[0]].ty.clone();
         rw.set_before(op);
         let e = rw.single(OpData::build("tensor.extract").operands(&ops), elem);
-        rw.replace_with(op, OpData::build("arith.index_cast").operands(&[e]), &[ty]);
+        rw.replace_gen::<arith::IndexCast>(op, &[e], &[ty]);
         true
     }
 
@@ -967,17 +957,14 @@ impl TensorCanon {
         true
     }
 
-    #[rewrite("tensor.pad")]
-    fn fold_static_padding(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(tensor::PadOp)]
+    fn fold_static_padding<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, pad: tensor::PadOp<'a>) -> bool {
         let b = &*rw.body;
-        let input = b[op].operands()[0];
-        let (Some(st), Some(idims)) = (Tn::ranked(&b[input].ty).cloned(), b[input].ty.dims()) else { return false };
-        let rt = b[b[op].results[0]].ty.clone();
+        let input = pad.source;
+        let (Some(st), Some(idims)) = (Tn::ranked(&pad.source_ty).cloned(), pad.source_ty.dims()) else { return false };
+        let rt = pad.result.clone();
         let Some(odims) = Tn::ranked(&rt).and_then(|_| rt.dims()) else { return false };
-        let segs = b.segments(op, "operandSegmentSizes").unwrap_or_default();
-        let (nl, nh) = (segs.get(1).copied().unwrap_or(0), segs.get(2).copied().unwrap_or(0));
-        let lows = b[op].operands()[1..1 + nl].to_vec();
-        let highs = b[op].operands()[1 + nl..1 + nl + nh].to_vec();
+        let (lows, highs) = (pad.low.clone(), pad.high.clone());
         let consts = |vs: &[ValueId]| -> (Vec<i64>, Vec<ValueId>) {
             let mut c = Vec::new();
             let mut keep = Vec::new();
@@ -993,7 +980,7 @@ impl TensorCanon {
             (c, keep)
         };
         let ((cl, new_lows), (ch, new_highs)) = (consts(&lows), consts(&highs));
-        let (mut low, mut high) = (b.dense_i64(op, "static_low"), b.dense_i64(op, "static_high"));
+        let (mut low, mut high) = (crate::view_like::statics(&pad.static_low), crate::view_like::statics(&pad.static_high));
         if idims.len() != odims.len() || idims.len() != low.len() || idims.len() != high.len() {
             return false;
         }
@@ -1173,7 +1160,7 @@ fn reshape_with_splat(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         return false;
     }
     let (input, ty) = (b[s].operands()[0], b[b[op].results[0]].ty.clone());
-    rw.replace_with(op, OpData::build("tensor.splat").operands(&[input]), &[ty]);
+    rw.replace_gen::<tensor::SplatOp>(op, &[input], &[ty]);
     true
 }
 
@@ -1185,7 +1172,7 @@ fn reshape_with_from_elements(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         return false;
     }
     let els = b[fe].operands();
-    rw.replace_with(op, OpData::build("tensor.from_elements").operands(&els), &[ty]);
+    rw.replace_gen::<tensor::FromElementsOp>(op, &els, &[ty]);
     true
 }
 

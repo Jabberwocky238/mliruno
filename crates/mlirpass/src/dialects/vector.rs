@@ -88,6 +88,7 @@ mod bufferizable {
 
     use mlirformat::{Dim, Error, Type};
 
+    use mlirformat::vector::TransferWriteOp;
     use super::VectorDialect;
     use crate::{buffer_of, is_tensor, replace_with_buffers, AliasingOperand, AliasingValue, AnalysisState, Body, BufferRelation, Bufferizable, BufferizationOptions, Def, OpData, OpId, Rewriter, ValueId};
 use mlirformat::interfaces::types::{Operand};
@@ -137,17 +138,12 @@ use mlirformat::interfaces::types::{Operand};
 
     impl Bufferizable for TransferWrite {
         fn reads(&self, _: &AnalysisState<'_>, b: &Body<'_>, (op, _): Operand) -> bool {
-            let base = b[op].operands()[1];
-            let shape = b[base].ty.dims().unwrap_or_default();
-            if shape.contains(&Dim::DYNAMIC) || b[base].ty.dims().is_none() {
+            let Some(w) = b[op].typed::<TransferWriteOp>() else { return true };
+            let shape = w.base_ty.dims().unwrap_or_default();
+            if shape.contains(&Dim::DYNAMIC) || w.base_ty.dims().is_none() {
                 return true;
             }
-            let segs = b.segments(op, "operandSegmentSizes").unwrap_or_default();
-            let n = segs.get(2).copied().unwrap_or(0);
-            if b[op].operands()[2..2 + n].iter().any(|v| b.const_index(*v) != Some(0)) {
-                return true;
-            }
-            if segs.get(3).copied().unwrap_or(0) > 0 {
+            if w.indices.iter().any(|v| b.const_index(*v) != Some(0)) || !w.mask.is_empty() {
                 return true;
             }
             let vshape = b[b[op].operands()[0]].ty.dims().unwrap_or_default();

@@ -950,24 +950,37 @@ impl Body<'_> {
 
     #[cfg(feature = "dialect.affine")]
     fn verify_affine(&self, op: OpId) -> Result<(), Error> {
+        use mlirformat::affine::{AffineVectorLoadOp, AffineVectorStoreOp};
+        use mlirformat::affine_ops::{Apply, For, If, Load, Store};
+        use mlirformat::{AffineMap, Attribute, IntegerSet};
+        let dims = |map: &Attribute<'_>| AffineMap::try_from(map).map_or(0, |m| m.dims as usize);
         let d = &self[op];
-        let dims = |name: &str| self.affine_map(op, name).map_or(0, |m| m.dims as usize);
-        match &*d.name() {
-            "affine.load" | "affine.vector_load" => self.verify_identifiers(op, &d.operands()[1..], dims("map")),
-            "affine.store" | "affine.vector_store" => self.verify_identifiers(op, &d.operands()[2..], dims("map")),
-            "affine.if" => self.verify_identifiers(op, &d.operands(), self.integer_set(op, "condition").map_or(0, |s| s.dims as usize)),
-            "affine.for" => {
-                let Some(sizes) = self.segments(op, "operandSegmentSizes") else { return Ok(()) };
-                let (lb, ub) = (&d.operands()[..sizes[0]], &d.operands()[sizes[0]..sizes[0] + sizes[1]]);
-                self.verify_identifiers(op, lb, dims("lowerBoundMap"))?;
-                self.verify_identifiers(op, ub, dims("upperBoundMap"))
-            }
-            "affine.apply" => {
-                let scope = self.affine_scope(op);
-                let misplaced = d.operands().iter().skip(dims("map")).any(|v| self.is_valid_dim_in(*v, scope) && !self.is_valid_symbol_in(*v, scope));
-                if misplaced { Err(Error(String::from("'affine.apply' op dimensional operand cannot be used as a symbol"))) } else { Ok(()) }
-            }
-            _ => Ok(()),
+        if let Some(l) = d.typed::<Load>() {
+            return self.verify_identifiers(op, &l.indices, dims(&l.map));
         }
+        if let Some(l) = d.typed::<AffineVectorLoadOp>() {
+            return self.verify_identifiers(op, &l.indices, dims(&l.map));
+        }
+        if let Some(s) = d.typed::<Store>() {
+            return self.verify_identifiers(op, &s.indices, dims(&s.map));
+        }
+        if let Some(s) = d.typed::<AffineVectorStoreOp>() {
+            return self.verify_identifiers(op, &s.indices, dims(&s.map));
+        }
+        if let Some(i) = d.typed::<If>() {
+            return self.verify_identifiers(op, &i.args, IntegerSet::try_from(&i.condition).map_or(0, |s| s.dims as usize));
+        }
+        if let Some(f) = d.typed::<For>() {
+            self.verify_identifiers(op, &f.lower_bound_operands, dims(&f.lower_bound_map))?;
+            return self.verify_identifiers(op, &f.upper_bound_operands, dims(&f.upper_bound_map));
+        }
+        if let Some(a) = d.typed::<Apply>() {
+            let scope = self.affine_scope(op);
+            let misplaced = a.map_operands.iter().skip(dims(&a.map)).any(|v| self.is_valid_dim_in(*v, scope) && !self.is_valid_symbol_in(*v, scope));
+            if misplaced {
+                return Err(Error(String::from("'affine.apply' op dimensional operand cannot be used as a symbol")));
+            }
+        }
+        Ok(())
     }
 }

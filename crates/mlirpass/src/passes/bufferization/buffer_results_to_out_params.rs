@@ -8,6 +8,7 @@ use crate::pass;
 
 use crate::{Body, Def, MemrefLayout, OpData, OpId, Run, ValueId};
 use mlirformat::interfaces::types::{Visibility};
+use mlirformat::{func, memref};
 
 #[pass("buffer-results-to-out-params", on = "builtin.module")]
 pub struct BufferResultsToOutParams {
@@ -147,12 +148,12 @@ impl BufferResultsToOutParams {
                         b.erase(d);
                     }
                     _ => {
-                        let c = b.create(OpData::build("memref.copy").operands(&[*orig, *arg]), &[]);
+                        let c = b.gen_op::<memref::CopyOp>(&[*orig, *arg], &[]);
                         b.insert_before(c, r);
                     }
                 }
             }
-            let n = b.create(OpData::build("func.return").operands(&keep), &[]);
+            let n = b.gen_op::<func::Return>(&keep, &[]);
             b.insert_before(n, r);
             b.erase(r);
             first.get_or_insert(sizes);
@@ -203,7 +204,7 @@ impl BufferResultsToOutParams {
                 b.insert_before(a, call);
                 let mut p = b[a].results[0];
                 if !s.identity_layout() {
-                    let c = b.create(OpData::build("memref.cast").operands(&[p]), &[b[m].ty.clone()]);
+                    let c = b.gen_op::<memref::CastOp>(&[p], &[b[m].ty.clone()]);
                     b.insert_before(c, call);
                     p = b[c].results[0];
                 }

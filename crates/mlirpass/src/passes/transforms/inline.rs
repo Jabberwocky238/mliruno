@@ -4,7 +4,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlirformat::{Attribute, Error, Str, Type};
+use mlirformat::{Attribute, Error, Type};
 
 use crate::{BlockId, Body, DialectInliner, InsertPoint, Mapping, OpId, PassManager, RegionId, ValueId};
 use mlirformat::Trait;

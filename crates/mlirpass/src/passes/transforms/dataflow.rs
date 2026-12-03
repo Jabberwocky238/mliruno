@@ -1,3 +1,4 @@
+use mlirformat::interfaces::control_flow_interfaces::BranchOpInterface;
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::string::String;
 use alloc::vec;
@@ -454,7 +455,7 @@ impl<'b, 'a> Solver<'b, 'a> {
 
     fn successor_for(&self, op: OpId, c: &[Option<Attribute<'a>>]) -> Option<BlockId> {
         let b = &*self.body;
-        b.interfaces(op)?.successor_for(b, op, c)
+        b.iface::<dyn BranchOpInterface<'static, crate::BodyCx>>(op)?.get_successor_for_operands(b, op, c)
     }
 
     fn is_region_or_callable_return(&self, op: OpId) -> bool {
@@ -544,11 +545,21 @@ impl<'b, 'a> Solver<'b, 'a> {
 
     fn region_successors(&mut self, point: Pt, branch: OpId, lattices: &[ValueId]) {
         let ps = self.preds.get(&point).cloned().unwrap_or_default();
+        let succ = match point {
+            Pt::After(_) => Succ::Parent,
+            Pt::Block(blk) => {
+                let region = self.body[blk].parent;
+                match self.body[branch].regions().iter().position(|r| Some(*r) == region) {
+                    Some(k) => Succ::Region(k),
+                    None => return self.unknown(lattices),
+                }
+            }
+        };
         for pred in &ps.known {
             let operands: Vec<ValueId> = if *pred == branch {
-                self.body.forwarded(branch, Point::Parent).iter().map(|(o, i)| self.body[*o].operands()[*i]).collect()
-            } else if self.body.has(*pred, Trait::RegionBranchTerminatorOpInterface) {
-                self.body.forwarded(branch, Point::Terminator(*pred)).iter().map(|(o, i)| self.body[*o].operands()[*i]).collect()
+                self.body.forwarded(branch, Point::Parent, succ).iter().map(|(o, i)| self.body[*o].operands()[*i]).collect()
+            } else if self.body.is_region_terminator(*pred) {
+                self.body.forwarded(branch, Point::Terminator(*pred), succ).iter().map(|(o, i)| self.body[*o].operands()[*i]).collect()
             } else {
                 return self.unknown(lattices);
             };
@@ -1212,15 +1223,16 @@ impl Solver<'_, '_> {
     }
 
     fn operand_inputs_at(&self, op: OpId, p: Point) -> Vec<(usize, Vec<ValueId>)> {
-        let ops = self.body.forwarded(op, p);
-        let mut out: Vec<(usize, Vec<ValueId>)> = ops.iter().map(|(_, i)| (*i, Vec::new())).collect();
-        for (_, inputs) in self.body.region_successors(op, p) {
-            for (k, input) in inputs.into_iter().enumerate() {
-                if let Some(e) = out.get_mut(k) {
-                    e.1.push(input);
+        let mut out: Vec<(usize, Vec<ValueId>)> = Vec::new();
+        for (s, inputs) in self.body.region_successors(op, p) {
+            for ((_, i), input) in self.body.forwarded(op, p, s).into_iter().zip(inputs) {
+                match out.iter_mut().find(|(at, _)| *at == i) {
+                    Some(e) => e.1.push(input),
+                    None => out.push((i, vec![input])),
                 }
             }
         }
+        out.sort_by_key(|(i, _)| *i);
         out
     }
 

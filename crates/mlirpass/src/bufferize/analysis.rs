@@ -450,7 +450,7 @@ impl<'o> AnalysisState<'o> {
         let mut traversed: Vec<OpId> = Vec::new();
         let mut terms = Vec::new();
         b.walk_post(root, &mut |op| {
-            if b.interfaces(op).is_some_and(|i| i.is_region_terminator(b, op)) {
+            if b.is_region_terminator(op) {
                 terms.push(op);
             }
         });

@@ -1,10 +1,10 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlirformat::{Attribute, Dim, Shaped, ShapedKind, Type, arith, memref};
+use mlirformat::{Attribute, Dim, Shaped, ShapedKind, Type, arith, bufferization, memref};
 use crate::patterns;
 
-use crate::{Body, ConversionRewriter as Cr, Listener, OpData, OpId, Rewriter, ValueId};
+use crate::{ConversionRewriter as Cr, Listener, OpData, OpId, Rewriter, ValueId};
 
 pub struct BufferizationToMemref;
 
@@ -38,11 +38,10 @@ impl BufferizationToMemref {
         true
     }
 
-    #[convert("bufferization.dealloc")]
-    fn dealloc(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        let b = &*cr.rw.body;
-        let (&[m], &[cond], 0) = (&Self::segment(b, op, 0)[..], &Self::segment(b, op, 1)[..], Self::segment(b, op, 2).len()) else { return false };
-        let ty = b[m].ty.clone();
+    #[convert(bufferization::DeallocOp)]
+    fn dealloc<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], d: bufferization::DeallocOp<'a>) -> bool {
+        let (&[m], &[cond], true) = (&d.memrefs[..], &d.conditions[..], d.retained.is_empty()) else { return false };
+        let ty = cr.rw.body[m].ty.clone();
         cr.rw.build_if_then(cond, &mut |rw| {
             rw.emit(memref::DeallocOp::new(m.into(), ty.clone()));
         });
@@ -63,10 +62,6 @@ impl BufferizationToMemref {
 
     fn cidx<'a, L: Listener<'a> + ?Sized>(rw: &mut Rewriter<'_, 'a, L>, v: i64) -> ValueId {
         Self::result(rw, arith::Constant::new(Attribute::index(v), Type::Index))
-    }
-
-    fn segment(b: &Body<'_>, op: OpId, k: usize) -> crate::Ids<ValueId> {
-        b.operand_group(op, k)
     }
 
     fn unranked<'a, L: Listener<'a> + ?Sized>(rw: &mut Rewriter<'_, 'a, L>, input: ValueId, s: &Shaped<'a>) -> ValueId {

@@ -2,10 +2,12 @@ use quote::{format_ident, quote};
 use syn::parse::{Parse, ParseStream};
 use syn::{Expr, Ident, ImplItemFn, LitInt, LitStr, Token, Type};
 
-use super::{PatternsArgs, Populate};
+use super::{PatternsArgs, Populate, Root};
+
+const KEYWORDS: [&str; 5] = ["benefit", "when", "name", "untyped", "plain"];
 
 pub struct RuleArgs {
-    roots: Vec<LitStr>,
+    roots: Vec<Root>,
     benefit: Option<LitInt>,
     when: Option<Expr>,
     untyped: bool,
@@ -19,10 +21,15 @@ impl Parse for RuleArgs {
         let mut args = RuleArgs { roots: Vec::new(), benefit: None, when: None, untyped: false, plain: false, name: None, convert: false };
         while !input.is_empty() {
             if input.peek(LitStr) {
-                args.roots.push(input.parse()?);
+                args.roots.push(Root::Name(input.parse()?));
             } else if input.peek(Token![_]) {
-                let u: Token![_] = input.parse()?;
-                args.roots.push(LitStr::new("_", u.span));
+                input.parse::<Token![_]>()?;
+                args.roots.push(Root::Any);
+            } else if input.peek(Token![dyn]) {
+                input.parse::<Token![dyn]>()?;
+                args.roots.push(Root::Iface(input.parse()?));
+            } else if input.peek(Ident) && (input.peek2(Token![::]) || !input.fork().parse::<Ident>().is_ok_and(|k| KEYWORDS.contains(&k.to_string().as_str()))) {
+                args.roots.push(Root::Op(input.parse()?));
             } else {
                 let k: Ident = input.parse()?;
                 match k.to_string().as_str() {
@@ -60,10 +67,22 @@ impl RuleArgs {
             return Err(syn::Error::new_spanned(&m.sig, "a #[rewrite] has one root (`_`: any op)"));
         };
         let f = &m.sig.ident;
+        let body = quote!(rw.body);
+        let guard = root.guard(&body).map(|g| quote!(if !#g { return false; }));
+        let call = match root {
+            Root::Op(p) => quote! {
+                let Some(o) = rw.body[op].typed::<#p>().cloned() else { return false };
+                <#self_ty>::#f(rw, op, o)
+            },
+            _ => quote!(<#self_ty>::#f(rw, op)),
+        };
         let name = self.name.as_ref().map_or_else(|| Self::camel(&f.to_string()), LitStr::value);
         let s = Ident::new(&name, f.span());
         let docs: Vec<&syn::Attribute> = m.attrs.iter().filter(|a| a.path().is_ident("doc")).collect();
-        let root_v = if root.value() == "_" { quote!(None) } else { quote!(Some(#root)) };
+        let root_v = match root.name() {
+            Some(n) => quote!(Some(#n)),
+            None => quote!(None),
+        };
         let benefit = self.benefit.as_ref().map_or_else(|| quote!(1), |b| quote!(#b));
         out.beside.push(quote! {
             #(#docs)*
@@ -83,12 +102,13 @@ impl RuleArgs {
                 }
 
                 fn rewrite(&self, rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
-                    <#self_ty>::#f(rw, op)
+                    #guard
+                    #call
                 }
             }
         });
         let when = self.when.as_ref().map_or_else(|| quote!(true), |w| quote!(#w));
-        out.add_plain(Some(root), &s, when);
+        out.add_plain(root, &s, when);
         Ok(())
     }
 
@@ -143,6 +163,30 @@ impl RuleArgs {
                         Some(crate::Replacement::replace(__r, cr, op))
                     };
                     run(cr).unwrap_or(false)
+                }
+            });
+            w
+        } else if self.roots.iter().any(|r| matches!(r, Root::Op(_) | Root::Iface(_))) {
+            let [root] = self.roots.as_slice() else {
+                return Err(syn::Error::new_spanned(&m.sig, "a #[convert] on an op struct or interface has one root"));
+            };
+            let name = &m.sig.ident;
+            let w = format_ident!("__root_{}", name);
+            let body = quote!(cr.rw.body);
+            let guard = root.guard(&body).map(|g| quote!(if !#g { return false; }));
+            let optv = (args.options.is_some() && !self.plain).then(|| quote!(opts,));
+            let call = match root {
+                Root::Op(p) => quote! {
+                    let Some(o) = cr.rw.body[op].typed::<#p>().cloned() else { return false };
+                    Self::#name(cr, op, operands, #optv o)
+                },
+                _ => quote!(Self::#name(cr, op, operands, #optv)),
+            };
+            let opt_ty = args.options.as_ref().filter(|_| !self.plain).map(|t| quote!(opts: #t,));
+            out.items.push(syn::parse_quote! {
+                fn #w(cr: &mut crate::ConversionRewriter<'_, '_, '_>, op: crate::OpId, operands: &[alloc::vec::Vec<crate::ValueId>], #opt_ty) -> bool {
+                    #guard
+                    #call
                 }
             });
             w

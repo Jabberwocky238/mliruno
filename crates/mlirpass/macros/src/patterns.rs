@@ -44,17 +44,56 @@ impl Parse for PatternsArgs {
     }
 }
 
+/// What a rule matches: an op by name (`"arith.addi"`), an op struct (`arith::AddI`), the op
+/// structs implementing an interface (`dyn BranchOpInterface`), or any op (`_`)
+#[derive(Clone)]
+pub enum Root {
+    Name(LitStr),
+    Op(syn::Path),
+    Iface(syn::Path),
+    Any,
+}
+
+impl Root {
+    /// The op name to index the rule by, `None` for any op
+    pub fn name(&self) -> Option<Tokens> {
+        match self {
+            Root::Name(n) if n.value() == "_" => None,
+            Root::Name(n) => Some(quote!(#n)),
+            Root::Op(p) => Some(quote!(<#p<'static> as ::mlirformat::Op<'static>>::spec().name)),
+            Root::Iface(_) | Root::Any => None,
+        }
+    }
+
+    /// The test, on `body` and `op`, a matched op passes beyond its name
+    pub fn guard(&self, body: &Tokens) -> Option<Tokens> {
+        match self {
+            Root::Iface(p) => Some(quote!(#body.implements::<dyn #p<'static, crate::BodyCx>>(op))),
+            _ => None,
+        }
+    }
+
+    fn key(&self) -> String {
+        match self {
+            Root::Name(n) => n.value(),
+            Root::Op(p) | Root::Iface(p) => quote!(#p).to_string(),
+            Root::Any => String::from("_"),
+        }
+    }
+}
+
 pub struct Populate {
     items: Vec<ImplItem>,
     beside: Vec<Tokens>,
-    roots: Vec<LitStr>,
+    roots: Vec<Root>,
     adds: Vec<Tokens>,
     plain: Vec<Tokens>,
 }
 
 impl Populate {
-    fn add(&mut self, root: &LitStr, benefit: Tokens, when: Tokens, f: &Ident, opts: bool, typed: bool) {
+    fn add(&mut self, root: &Root, benefit: Tokens, when: Tokens, f: &Ident, opts: bool, typed: bool) {
         self.root(root);
+        let root = root.name().unwrap_or_else(|| quote!(::mlirpass::Lowering::ANY));
         let make = if opts {
             quote!(::mlirpass::OptLowering { root: #root, benefit: #benefit, opts, f: Self::#f })
         } else {
@@ -69,16 +108,14 @@ impl Populate {
         });
     }
 
-    fn add_plain(&mut self, root: Option<&LitStr>, s: &Ident, when: Tokens) {
-        if let Some(r) = root {
-            self.root(r);
-        }
+    fn add_plain(&mut self, root: &Root, s: &Ident, when: Tokens) {
+        self.root(root);
         self.plain.push(quote!(if #when { set.add(#s); }));
         self.adds.push(quote!(if #when { patterns.add(::mlirpass::Plain(#s)); }));
     }
 
-    fn root(&mut self, root: &LitStr) {
-        if root.value() != "_" && !self.roots.iter().any(|r| r.value() == root.value()) {
+    fn root(&mut self, root: &Root) {
+        if root.name().is_some() && !self.roots.iter().any(|r| r.key() == root.key()) {
             self.roots.push(root.clone());
         }
     }
@@ -113,8 +150,12 @@ impl PatternsArgs {
         }
         let Populate { items, beside, roots, adds, plain } = out;
         imp.items.extend(items);
+        let roots: Vec<Tokens> = roots.iter().filter_map(Root::name).collect();
         imp.items.push(syn::parse_quote! {
-            pub const ROOTS: &'static [&'static str] = &[#(#roots),*];
+            /// The names of the ops the rules match
+            pub fn roots() -> alloc::vec::Vec<&'static str> {
+                alloc::vec![#(#roots),*]
+            }
         });
         let tc = args.converter.then(|| quote!(tc: usize,));
         let opts = args.options.as_ref().map(|t| quote!(opts: #t,));

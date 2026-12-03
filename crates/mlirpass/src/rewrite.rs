@@ -8,6 +8,7 @@ use mlirformat::Op;
 
 use crate::{Mapping, Body, BlockId, OpData, OpId, RegionId, ValueId, Fold, Folded};
 use mlirformat::Trait;
+use mlirformat::{scf, scf_hand};
 
 pub trait Listener<'a> {
     fn inserted(&mut self, _body: &Body<'a>, _op: OpId) {}
@@ -85,19 +86,19 @@ impl<'r, 'a, L: Listener<'a> + ?Sized> Rewriter<'r, 'a, L> {
         args.extend(types.clone());
         self.with_body(OpData::build("scf.for").operands(&ops), &types, &[args], &mut |rw, _, a| {
             let y = body(rw, a[0], &a[1..]);
-            rw.create(OpData::build("scf.yield").operands(&y), &[]);
+            rw.gen_op::<scf::YieldOp>(&y, &[]);
         })
     }
 
     pub fn build_if_then(&mut self, cond: ValueId, then: &mut dyn FnMut(&mut Self)) -> OpId {
-        let op = self.body.create(OpData::build("scf.if").operands(&[cond]), &[]);
+        let op = self.body.gen_op::<scf_hand::If>(&[cond], &[]);
         let r = self.body.add_region(op);
         self.body.add_region(op);
         let blk = self.body.add_block(r, &[]);
         let saved = self.ip;
         self.set_end(blk);
         then(self);
-        self.create(OpData::build("scf.yield"), &[]);
+        self.gen_op::<scf::YieldOp>(&[], &[]);
         self.ip = saved;
         self.insert(op)
     }
@@ -105,7 +106,7 @@ impl<'r, 'a, L: Listener<'a> + ?Sized> Rewriter<'r, 'a, L> {
     pub fn build_if(&mut self, cond: ValueId, types: &[Type<'a>], then: &mut dyn FnMut(&mut Self) -> Option<ValueId>, other: &mut dyn FnMut(&mut Self) -> Option<ValueId>) -> OpId {
         self.with_body(OpData::build("scf.if").operands(&[cond]), types, &[Vec::new(), Vec::new()], &mut |rw, k, _| {
             let v = if k == 0 { then(rw) } else { other(rw) };
-            rw.create(OpData::build("scf.yield").operands(&v.into_iter().collect::<Vec<_>>()), &[]);
+            rw.gen_op::<scf::YieldOp>(&v.into_iter().collect::<Vec<_>>(), &[]);
         })
     }
 
@@ -150,10 +151,42 @@ impl<'r, 'a, L: Listener<'a> + ?Sized> Rewriter<'r, 'a, L> {
         }
     }
 
+    /// Puts at the insertion point the op struct `T` of `operands` and result types `types`, as
+    /// ODS's generic builder makes it (new, empty regions)
+    pub fn gen_op<T: Op<'a>>(&mut self, operands: &[ValueId], types: &[Type<'a>]) -> OpId {
+        self.gen_with::<T>(operands, &[], types, Vec::new())
+    }
+
+    /// [`Rewriter::gen_op`] with successors and attributes
+    pub fn gen_with<T: Op<'a>>(&mut self, operands: &[ValueId], successors: &[BlockId], types: &[Type<'a>], attrs: Vec<mlirformat::NamedAttr<'a>>) -> OpId {
+        let op = self.body.generic_box::<T>(operands, successors, types.to_vec(), attrs);
+        self.emit_box(op)
+    }
+
+    /// The first result of [`Rewriter::gen_op`] of one result type `ty`
+    pub fn gen1<T: Op<'a>>(&mut self, operands: &[ValueId], ty: Type<'a>) -> ValueId {
+        let o = self.gen_op::<T>(operands, &[ty]);
+        self.body[o].results[0]
+    }
+
+    /// [`Rewriter::gen_op`], or what it folds to
+    pub fn gen_or_fold<T: Op<'a>>(&mut self, operands: &[ValueId], types: &[Type<'a>]) -> Vec<ValueId> {
+        let op = self.body.generic_box::<T>(operands, &[], types.to_vec(), Vec::new());
+        self.emit_boxed_or_fold(op)
+    }
+
+    /// [`Rewriter::gen_op`] before `op`, `op` replaced by its results
+    pub fn replace_gen<T: Op<'a>>(&mut self, op: OpId, operands: &[ValueId], types: &[Type<'a>]) -> OpId {
+        self.set_before(op);
+        let new = self.gen_op::<T>(operands, types);
+        let results = self.body[new].results.clone();
+        self.replace_op(op, &results);
+        new
+    }
+
     /// Puts the op struct `op` at the insertion point
     pub fn emit<O: Op<'a>>(&mut self, op: O) -> OpId {
-        let id = self.place_new(alloc::boxed::Box::new(op));
-        self.insert(id)
+        self.emit_box(alloc::boxed::Box::new(op))
     }
 
     /// Puts `op` at the insertion point
@@ -171,9 +204,15 @@ impl<'r, 'a, L: Listener<'a> + ?Sized> Rewriter<'r, 'a, L> {
 
     /// Puts the op struct `op` at the insertion point, or what it folds to
     pub fn emit_or_fold<O: Op<'a>>(&mut self, op: O) -> Vec<ValueId> {
-        let id = self.place_new(alloc::boxed::Box::new(op));
+        self.emit_boxed_or_fold(alloc::boxed::Box::new(op))
+    }
+
+    /// [`emit_or_fold`](Self::emit_or_fold) of an op struct chosen at run time
+    pub fn emit_boxed_or_fold(&mut self, op: alloc::boxed::Box<dyn Op<'a> + 'a>) -> Vec<ValueId> {
+        let id = self.place_new(op);
         self.fold_in(id)
     }
+
 
     pub fn create_or_fold(&mut self, data: OpData<'a>, types: &[Type<'a>]) -> Vec<ValueId> {
         let op = self.create_here(data, types);
@@ -240,6 +279,15 @@ impl<'r, 'a, L: Listener<'a> + ?Sized> Rewriter<'r, 'a, L> {
         let op = self.create_here(data, types);
         regions(self.body, op);
         self.insert(op)
+    }
+
+    /// Changes op `op` as its struct `T` (see [`Body::update`]), telling the listener
+    pub fn update<T: mlirformat::Op<'a>>(&mut self, op: OpId, f: impl FnOnce(&mut T)) -> bool {
+        let changed = self.body.update(op, f);
+        if changed {
+            self.listener.modified(self.body, op);
+        }
+        changed
     }
 
     pub fn modify(&mut self, op: OpId, f: impl FnOnce(&mut Body<'a>)) {
@@ -518,7 +566,7 @@ impl Body<'_> {
     }
 }
 
-pub trait Build<'a> {
+pub trait Build<'a>: Sized {
     fn body(&self) -> &Body<'a>;
     fn make(&mut self, data: OpData<'a>, types: &[Type<'a>]) -> OpId;
     fn replace(&mut self, op: OpId, values: &[ValueId]);
@@ -533,10 +581,25 @@ pub trait Build<'a> {
     /// Puts the op struct `op` at the insertion point
     fn make_op(&mut self, op: Box<dyn Op<'a> + 'a>) -> OpId;
 
+    fn body_mut(&mut self) -> &mut Body<'a>;
+
+    /// Puts at the insertion point the op struct `T` of `operands` and result types `types`, as
+    /// ODS's generic builder makes it
+    fn gen_op<T: Op<'a>>(&mut self, operands: &[ValueId], types: &[Type<'a>]) -> OpId
+    {
+        let op = self.body_mut().generic_box::<T>(operands, &[], types.to_vec(), Vec::new());
+        self.make_op(op)
+    }
+
+    /// The first result of [`Build::gen_op`] of one result type `ty`
+    fn gen1<T: Op<'a>>(&mut self, operands: &[ValueId], ty: Type<'a>) -> ValueId
+    {
+        let o = self.gen_op::<T>(operands, &[ty]);
+        self.body()[o].results[0]
+    }
+
     /// Puts the op struct `op` at the insertion point; its first result
     fn put<O: Op<'a>>(&mut self, op: O) -> ValueId
-    where
-        Self: Sized,
     {
         let o = self.make_op(Box::new(op));
         self.body()[o].results[0]
@@ -545,6 +608,9 @@ pub trait Build<'a> {
 
 impl<'a> Build<'a> for Rewriter<'_, 'a> {
     fn body(&self) -> &Body<'a> {
+        self.body
+    }
+    fn body_mut(&mut self) -> &mut Body<'a> {
         self.body
     }
     fn make(&mut self, data: OpData<'a>, types: &[Type<'a>]) -> OpId {
@@ -566,6 +632,9 @@ impl<'a> Build<'a> for Rewriter<'_, 'a> {
 
 impl<'a> Build<'a> for crate::ConversionRewriter<'_, 'a, '_> {
     fn body(&self) -> &Body<'a> {
+        self.rw.body
+    }
+    fn body_mut(&mut self) -> &mut Body<'a> {
         self.rw.body
     }
     fn make(&mut self, data: OpData<'a>, types: &[Type<'a>]) -> OpId {

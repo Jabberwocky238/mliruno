@@ -8,6 +8,7 @@ use crate::patterns::{VectorBuild, elem, vshape};
 use mlirformat::interfaces::types::Ofr;
 use crate::{Body, MemrefLayout, OpData, OpId, Pattern, PatternSet, Rewriter, ValueId};
 use mlirformat::{AffineExpr, AffineMap, Trait};
+use mlirformat::{arith, scf, scf_hand, vector};
 
 const LABEL: &str = "__vector_to_scf_lowering__";
 
@@ -241,10 +242,10 @@ impl<'a> Rw<'_, 'a> {
     }
 
     fn bare_for(&mut self, lb: ValueId, ub: ValueId, step: ValueId) -> OpId {
-        let op = self.body.create(OpData::build("scf.for").operands(&[lb, ub, step]), &[]);
+        let op = self.body.gen_op::<scf_hand::For>(&[lb, ub, step], &[]);
         let r = self.body.add_region(op);
         let blk = self.body.add_block(r, &[(Type::Index, None)]);
-        let y = self.body.create(OpData::build("scf.yield"), &[]);
+        let y = self.body.gen_op::<scf::YieldOp>(&[], &[]);
         self.body.insert(y, blk, None);
         self.insert(op)
     }
@@ -273,7 +274,7 @@ impl<'a> Rw<'_, 'a> {
         if let Some(m) = x.mask.filter(|_| x.mask_rank(self.body) == 1 && !x.broadcast0()) {
             let mc = self.extract_dyn(m, iv);
             cond = Some(match cond {
-                Some(c) => self.make1(OpData::build("arith.andi").operands(&[c, mc]), Type::int(1)),
+                Some(c) => self.gen1::<arith::AndI>(&[c, mc], Type::int(1)),
                 None => mc,
             });
         }
@@ -392,14 +393,14 @@ fn transfer_op_conversion<'a>(rw: &mut Rw<'_, 'a>, op: OpId, o: VectorToScfOptio
     let mask_buffer = x.mask.and_then(|m| b.def_named(m, "memref.load")).map(|l| b[l].operands()[0]);
     let mask_rank = x.mask_rank(b);
     rw.set_before(op);
-    let casted = rw.make1(OpData::build("vector.type_cast").operands(&[buffer]), casted_ty.clone());
+    let casted = rw.gen1::<vector::TypeCastOp>(&[buffer], casted_ty.clone());
     let mut casted_mask = None;
     if let Some(mb) = mask_buffer {
         casted_mask = Some(if x.broadcast0() || mask_rank == 1 {
             mb
         } else {
             let Some(t) = unpack_one_dim(&rw.body[mb].ty) else { return false };
-            rw.make1(OpData::build("vector.type_cast").operands(&[mb]), t)
+            rw.gen1::<vector::TypeCastOp>(&[mb], t)
         });
     }
     let n = casted_ty.shape().and_then(|d| d.last()).map_or(0, |d| if let Dim::Static(n) = d { *n } else { 0 });
@@ -447,18 +448,7 @@ fn transfer_op_conversion<'a>(rw: &mut Rw<'_, 'a>, op: OpId, o: VectorToScfOptio
                 }
                 let m = rw.mload(cm, &li);
                 rw.ip = saved;
-                let k = rw.body[new].operands().len() - usize::from(x2.mask.is_some());
-                let _ = k;
-                let mut ops = rw.body[new].operands();
-                ops.push(m);
-                rw.modify(new, |b| {
-                    b.set_operands(new, ops);
-                    let mut segs = b.segments(new, "operandSegmentSizes").unwrap_or_default();
-                    if let Some(l) = segs.last_mut() {
-                        *l = 1;
-                    }
-                    b[new].set("operandSegmentSizes", Attribute::dense_i32(&segs));
-                });
+                rw.modify(new, |b| b.set_xfer_mask(new, Some(m)));
             }
             (!state.is_empty()).then(|| rw.body[new].results[0])
         };
@@ -505,16 +495,7 @@ fn maybe_assign_mask(rw: &mut Rw<'_, '_>, x: &Xfer<'_>, new: OpId, i: i64) {
     } else {
         return;
     };
-    let mut ops = rw.body[new].operands();
-    ops.push(mask);
-    rw.modify(new, |b| {
-        b.set_operands(new, ops);
-        let mut segs = b.segments(new, "operandSegmentSizes").unwrap_or_default();
-        if let Some(l) = segs.last_mut() {
-            *l = 1;
-        }
-        b[new].set("operandSegmentSizes", Attribute::dense_i32(&segs));
-    });
+    rw.modify(new, |b| b.set_xfer_mask(new, Some(mask)));
 }
 
 patterns! {
@@ -866,18 +847,18 @@ fn decompose_print(rw: &mut Rw<'_, '_>, op: OpId) -> bool {
         let legal = if legal == width.max(8) - 1 { legal * 2 } else { legal };
         let with = |w: u32, sg: mlirformat::Signedness| Type::vector(&shape0, &scal, Type::Integer { signedness: sg, width: w });
         let (ss, st, tt) = (with(width, mlirformat::Signedness::Signless), with(legal, mlirformat::Signedness::Signless), with(legal, signedness));
-        value = rw.make1(OpData::build("vector.bitcast").operands(&[value]), ss);
+        value = rw.gen1::<vector::BitCastOp>(&[value], ss);
         if rw.body[value].ty != st {
             let ext = if width == 1 || signedness == mlirformat::Signedness::Unsigned { "arith.extui" } else { "arith.extsi" };
             value = rw.make1(OpData::build(ext).operands(&[value]), st);
         }
-        value = rw.make1(OpData::build("vector.bitcast").operands(&[value]), tt.clone());
+        value = rw.gen1::<vector::BitCastOp>(&[value], tt.clone());
         vt = tt;
     }
     let shape = if shape0.is_empty() { vec![1] } else { shape0.clone() };
     if shape0.len() != 1 {
         let flat = Type::vector(&[shape.iter().product()], &[], elem(&vt).clone());
-        value = rw.make1(OpData::build("vector.shape_cast").operands(&[value]), flat);
+        value = rw.gen1::<vector::ShapeCastOp>(&[value], flat);
     }
     let mut first_close = None;
     let mut ivs = Vec::new();
@@ -886,10 +867,10 @@ fn decompose_print(rw: &mut Rw<'_, '_>, op: OpId) -> bool {
         let mut ub = rw.cidx(*n);
         let step = rw.cidx(1);
         if scal.get(d) == Some(&true) {
-            let vs = rw.make1(OpData::build("vector.vscale"), Type::Index);
-            ub = rw.make1(OpData::build("arith.muli").operands(&[ub, vs]), Type::Index);
+            let vs = rw.gen1::<vector::VectorScaleOp>(&[], Type::Index);
+            ub = rw.gen1::<arith::MulI>(&[ub, vs], Type::Index);
         }
-        let last = rw.make1(OpData::build("arith.subi").operands(&[ub, step]), Type::Index);
+        let last = rw.gen1::<arith::SubI>(&[ub, step], Type::Index);
         rw.print(None, "open");
         let lp = rw.bare_for(lb, ub, step);
         let close = rw.print(None, "close");
@@ -910,9 +891,9 @@ fn decompose_print(rw: &mut Rw<'_, '_>, op: OpId) -> bool {
     let mut stride = 1i64;
     for d in (0..shape.len()).rev() {
         let s = rw.cidx(stride);
-        let idx = rw.make1(OpData::build("arith.muli").operands(&[s, ivs[d]]), Type::Index);
+        let idx = rw.gen1::<arith::MulI>(&[s, ivs[d]], Type::Index);
         flat = Some(match flat {
-            Some(f) => rw.make1(OpData::build("arith.addi").operands(&[f, idx]), Type::Index),
+            Some(f) => rw.gen1::<arith::AddI>(&[f, idx], Type::Index),
             None => idx,
         });
         stride *= shape[d];
@@ -958,13 +939,13 @@ fn scalable_transpose_write(rw: &mut Rw<'_, '_>, op: OpId, o: VectorToScfOptions
         let v = match vscale {
             Some(v) => v,
             None => {
-                let v = rw.make1(OpData::build("vector.vscale"), Type::Index);
+                let v = rw.gen1::<vector::VectorScaleOp>(&[], Type::Index);
                 vscale = Some(v);
                 v
             }
         };
         let c = rw.cidx(n);
-        rw.make1(OpData::build("arith.muli").operands(&[v, c]), Type::Index)
+        rw.gen1::<arith::MulI>(&[v, c], Type::Index)
     };
     let mask_dims: Vec<Ofr> = mask_dims.into_iter().map(|d| if let Ofr::C(c) = d && c < 0 { Ofr::V(vs_mul(rw, -c - 1)) } else { d }).collect();
     let slices: Vec<ValueId> = (0..shape[1]).map(|i| rw.vextract_(src, &[i])).collect();
@@ -982,7 +963,7 @@ fn scalable_transpose_write(rw: &mut Rw<'_, '_>, op: OpId, o: VectorToScfOptions
             Ofr::V(v) => *v,
             Ofr::C(c) => rw.cidx(*c),
         }).collect();
-        slice_mask = Some(rw.make1(OpData::build("vector.create_mask").operands(&vals), Type::vector(&shape[1..], &sc[1..], Type::int(1))));
+        slice_mask = Some(rw.gen1::<vector::CreateMaskOp>(&vals, Type::vector(&shape[1..], &sc[1..], Type::int(1))));
     }
     let inits: Vec<ValueId> = if x.tensor { vec![x.base] } else { Vec::new() };
     let in_bounds_rest = x.in_bounds.get(1..).unwrap_or(&[]).to_vec();
@@ -991,7 +972,7 @@ fn scalable_transpose_write(rw: &mut Rw<'_, '_>, op: OpId, o: VectorToScfOptions
     let f = rw.build_for(lb, ub, step, &inits, &mut |rw, iv, args| {
         let xi = rw.xfer_indices(&x, iv);
         let els: Vec<ValueId> = slices.iter().map(|s| rw.extract_dyn(*s, iv)).collect();
-        let sv = rw.make1(OpData::build("vector.from_elements").operands(&els), slice_ty.clone());
+        let sv = rw.gen1::<vector::FromElementsOp>(&els, slice_ty.clone());
         let dest = args.first().copied().unwrap_or(x.base);
         let ty = x.tensor.then(|| rw.body[dest].ty.clone());
         let w = rw.xfer_write(ty, sv, dest, &xi, &map, slice_mask, &in_bounds_rest);
@@ -1025,8 +1006,8 @@ fn transfer_1d(rw: &mut Rw<'_, '_>, op: OpId) -> bool {
     let lb = rw.cidx(0);
     let mut ub = rw.cidx(shape[0]);
     if sc[0] {
-        let vs = rw.make1(OpData::build("vector.vscale"), Type::Index);
-        ub = rw.make1(OpData::build("arith.muli").operands(&[ub, vs]), Type::Index);
+        let vs = rw.gen1::<vector::VectorScaleOp>(&[], Type::Index);
+        ub = rw.gen1::<arith::MulI>(&[ub, vs], Type::Index);
     }
     let step = rw.cidx(1);
     let inits: Vec<ValueId> = if x.read { vec![rw.broadcast(x.vt.clone(), x.value)] } else { Vec::new() };

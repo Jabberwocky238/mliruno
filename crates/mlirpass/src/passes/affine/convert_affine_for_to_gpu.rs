@@ -2,7 +2,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use mlirformat::{Attribute, Error, Type};
+use mlirformat::{affine_ops, AffineMap, Attribute, Error, Type};
 use crate::AffineExpand;
 use crate::{Body, BlockId, InsertPoint, OpData, OpId, Rewriter, ValueId};
 
@@ -29,8 +29,8 @@ impl ConvertAffineForToGpu {
         let mut f = root;
         let n = (self.blocks + self.threads) as usize;
         for i in 0..n {
-            let segs = body.segments(f, "operandSegmentSizes").unwrap_or_default();
-            let bounds = &body[f].operands()[..segs[0] + segs[1]];
+            let Some(lf) = body[f].typed::<affine_ops::For>() else { return Err(Error(String::from("expected an 'affine.for'"))) };
+            let bounds = [&lf.lower_bound_operands[..], &lf.upper_bound_operands].concat();
             let above = bounds.iter().all(|v| body.value_block(*v).and_then(|b| body[b].parent).is_none_or(|r| !Self::within(body, r, limit)));
             if !above {
                 return Err(Error(String::from("'affine.for' op loops with bounds depending on other mapped loops are not supported")));
@@ -70,13 +70,12 @@ impl ConvertAffineForToGpu {
         let (mut dims, mut lbs, mut ivs, mut steps) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let mut cur = root;
         for i in 0..n {
-            let segs = rw.body.segments(cur, "operandSegmentSizes").unwrap_or_default();
-            let ops = rw.body[cur].operands();
-            if ops.len() > segs[0] + segs[1] {
+            let lf = rw.body[cur].typed::<affine_ops::For>()?.clone();
+            if !lf.inits.is_empty() {
                 return None;
             }
-            let (lbo, ubo) = (&ops[..segs[0]], &ops[segs[0]..segs[0] + segs[1]]);
-            let (lbm, ubm) = (rw.body.affine_map(cur, "lowerBoundMap")?, rw.body.affine_map(cur, "upperBoundMap")?);
+            let (lbo, ubo) = (&lf.lower_bound_operands[..], &lf.upper_bound_operands[..]);
+            let (lbm, ubm) = (AffineMap::try_from(&lf.lower_bound_map).ok()?, AffineMap::try_from(&lf.upper_bound_map).ok()?);
             let lb = rw.min_max(&lbm, lbo, true)?;
             let ub = rw.min_max(&ubm, ubo, false)?;
             let mut range = rw.arith2("arith.subi", ub, lb);

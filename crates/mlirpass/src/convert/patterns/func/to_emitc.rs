@@ -7,6 +7,7 @@ use mlirformat::{Attribute, Extended, FunctionType, Type};
 
 use crate::{ConversionRewriter, OpData, OpId, SignatureConversion, ValueId};
 use mlirformat::interfaces::types::{Visibility};
+use mlirformat::emitc;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -108,7 +109,7 @@ impl FuncToEmitc {
             return false;
         }
         if ops.len() <= 1 {
-            cr.replace_new(op, OpData::build("emitc.return").operands(&ops), &[]);
+            cr.replace_gen::<emitc::ReturnOp>(op, &ops, &[]);
             return true;
         }
         let Some(st) = Self::multi_return_type(cr, op, &types) else { return false };
@@ -118,11 +119,11 @@ impl FuncToEmitc {
         for (i, (v, t)) in ops.iter().zip(&types).enumerate() {
             let m = cr.rw.create(OpData::build("emitc.member").operands(&[lv]).with("member", Attribute::str(&Self::field(i))), &[EmitcType::lvalue(t)]);
             let field = cr.rw.body[m].results[0];
-            cr.rw.create(OpData::build("emitc.assign").operands(&[field, *v]), &[]);
+            cr.rw.gen_op::<emitc::AssignOp>(&[field, *v], &[]);
         }
-        let load = cr.rw.create(OpData::build("emitc.load").operands(&[lv]), &[st]);
+        let load = cr.rw.gen_op::<emitc::LoadOp>(&[lv], &[st]);
         let packed = cr.rw.body[load].results[0];
-        cr.replace_new(op, OpData::build("emitc.return").operands(&[packed]), &[]);
+        cr.replace_gen::<emitc::ReturnOp>(op, &[packed], &[]);
         true
     }
 }

@@ -5,6 +5,7 @@ use mlirformat::{Attribute, Dim, Shaped, ShapedKind, Type};
 
 use super::attrs::{AllReduceOp, Dimension};
 use crate::{BlockId, Mapping, OpData, OpId, RegionId, Rewriter, ValueId};
+use mlirformat::{arith, memref};
 
 type Rw<'r, 'a> = Rewriter<'r, 'a>;
 
@@ -263,7 +264,7 @@ impl<'k> AllReduce<'k> {
         Self::predicated(rw, first, &mut |rw| {
             let sid = Self::div_subgroup(rw, invocation);
             let idx = mk(rw, OpData::build("arith.index_cast").operands(&[sid]), Type::Index);
-            rw.create(OpData::build("memref.store").operands(&[reduced, buffer, idx]), &[]);
+            rw.gen_op::<memref::StoreOp>(&[reduced, buffer, idx], &[]);
         });
         Self::barrier(rw, buffer);
         let biased = bin(rw, "arith.addi", wg_size, mask);
@@ -274,7 +275,7 @@ impl<'k> AllReduce<'k> {
             let idx = mk(rw, OpData::build("arith.index_cast").operands(&[invocation]), Type::Index);
             let v = mk(rw, OpData::build("memref.load").operands(&[buffer, idx]), vt.clone());
             let r = self.subgroup_reduce(rw, n_sub, v);
-            rw.create(OpData::build("memref.store").operands(&[r, buffer, zero]), &[]);
+            rw.gen_op::<memref::StoreOp>(&[r, buffer, zero], &[]);
         });
         Self::barrier(rw, buffer);
         let r = mk(rw, OpData::build("memref.load").operands(&[buffer, zero]), self.value_ty.clone());
@@ -329,7 +330,7 @@ impl GpuRewrite {
         let dim = mk(rw, OpData::build("gpu.block_dim").with("dimension", d.clone()), Type::Index);
         let tmp = bin(rw, "arith.muli", id, dim);
         let tid = mk(rw, OpData::build("gpu.thread_id").with("dimension", d), Type::Index);
-        rw.replace_with(op, OpData::build("arith.addi").operands(&[tid, tmp]), &[Type::Index]);
+        rw.replace_gen::<arith::AddI>(op, &[tid, tmp], &[Type::Index]);
         true
     }
 

@@ -5,6 +5,7 @@ use crate::patterns;
 use mlirformat::{Attribute, FunctionType, Type};
 
 use crate::{ConversionRewriter, OpData, OpId, SignatureConversion, ValueId};
+use mlirformat::spirv;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -16,8 +17,8 @@ impl FuncToSpirv {
     fn ret(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         match ops[..] {
-            [] => cr.replace_new(op, OpData::build("spirv.Return"), &[]),
-            [v] => cr.replace_new(op, OpData::build("spirv.ReturnValue").operands(&[v]), &[]),
+            [] => cr.replace_gen::<spirv::ReturnOp>(op, &[], &[]),
+            [v] => cr.replace_gen::<spirv::ReturnValueOp>(op, &[v], &[]),
             _ => return false,
         };
         true

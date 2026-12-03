@@ -8,6 +8,7 @@ use mlirformat::{ApFloat, Attribute, Const, Scalar, Type};
 use crate::{SpirvTypes, TargetEnv};
 use crate::{ConversionRewriter, OpData, OpId, ValueId};
 use crate::prelude::*;
+use mlirformat::spirv;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -57,12 +58,12 @@ impl VectorToSpirv {
         let ty = cr.rw.body[index].ty.clone();
         if (size as u64).is_power_of_two() {
             let m = cr.spirv_const(ty.clone(), Attribute::integer(i128::from(size - 1), ty.clone()));
-            return cr.build(OpData::build("spirv.BitwiseAnd").operands(&[index, m]), ty);
+            return cr.gen1::<spirv::BitwiseAndOp>(&[index, m], ty);
         }
         let p = cr.spirv_const(ty.clone(), Attribute::integer(i128::from(POISON), ty.clone()));
-        let c = cr.build(OpData::build("spirv.IEqual").operands(&[index, p]), Type::I1);
+        let c = cr.gen1::<spirv::IEqualOp>(&[index, p], Type::I1);
         let zero = cr.spirv_int_like(&ty, 0);
-        cr.build(OpData::build("spirv.Select").operands(&[c, zero, index]), ty)
+        cr.gen1::<spirv::SelectOp>(&[c, zero, index], ty)
     }
 
     fn element_count(cr: &Cr<'_, '_, '_>, v: ValueId) -> i64 {
@@ -130,7 +131,7 @@ impl VectorToSpirv {
         if vt.element_count() == Some(1) {
             return Some(ptr);
         }
-        Some(cr.build(OpData::build("spirv.Bitcast").operands(&[ptr]), SpirvType::ptr(vt.clone(), &storage)))
+        Some(cr.gen1::<spirv::BitcastOp>(&[ptr], SpirvType::ptr(vt.clone(), &storage)))
     }
 
     fn alignment<'a>(cr: &Cr<'_, 'a, '_>, op: OpId) -> Option<Vec<(&'static str, Attribute<'a>)>> {
@@ -154,7 +155,7 @@ impl VectorToSpirv {
         if bits(&dst) != bits(&src) {
             return false;
         }
-        let v = cr.build(OpData::build("spirv.Bitcast").operands(&ops), dst);
+        let v = cr.gen1::<spirv::BitcastOp>(&ops, dst);
         cr.replace_values(op, &[v]);
         true
     }
@@ -169,7 +170,7 @@ impl VectorToSpirv {
         }
         let r = cr.rw.body[op].results[0];
         let n = cr.rw.body[r].ty.element_count().unwrap_or(1);
-        let v = cr.build(OpData::build("spirv.CompositeConstruct").operands(&vec![ops[0]; n as usize]), ty);
+        let v = cr.gen1::<spirv::CompositeConstructOp>(&vec![ops[0]; n as usize], ty);
         cr.replace_values(op, &[v]);
         true
     }
@@ -193,7 +194,7 @@ impl VectorToSpirv {
             _ => {
                 let n = Self::element_count(cr, cr.rw.body[op].operands()[0]);
                 let i = Self::sanitize(cr, ops[1], n);
-                cr.build(OpData::build("spirv.VectorExtractDynamic").operands(&[ops[0], i]), ty)
+                cr.gen1::<spirv::VectorExtractDynamicOp>(&[ops[0], i], ty)
             }
         };
         cr.replace_values(op, &[v]);
@@ -223,7 +224,7 @@ impl VectorToSpirv {
     fn fma_gl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = Self::result_ty(cr, op, 0) else { return false };
-        let v = cr.build(OpData::build("spirv.GL.Fma").operands(&ops), ty);
+        let v = cr.gen1::<spirv::GLFmaOp>(&ops, ty);
         cr.replace_values(op, &[v]);
         true
     }
@@ -232,7 +233,7 @@ impl VectorToSpirv {
     fn fma_cl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = Self::result_ty(cr, op, 0) else { return false };
-        let v = cr.build(OpData::build("spirv.CL.fma").operands(&ops), ty);
+        let v = cr.gen1::<spirv::CLFmaOp>(&ops, ty);
         cr.replace_values(op, &[v]);
         true
     }
@@ -241,7 +242,7 @@ impl VectorToSpirv {
     fn from_elements<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: VectorSpirvOptions) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = Self::result_ty(cr, op, 0) else { return false };
-        let v = if Self::scalar(&ty) { ops[0] } else { cr.build(OpData::build("spirv.CompositeConstruct").operands(&ops), ty) };
+        let v = if Self::scalar(&ty) { ops[0] } else { cr.gen1::<spirv::CompositeConstructOp>(&ops, ty) };
         cr.replace_values(op, &[v]);
         true
     }
@@ -294,7 +295,7 @@ impl VectorToSpirv {
             _ => {
                 let n = dest_t.element_count().unwrap_or(1) as i64;
                 let i = Self::sanitize(cr, ops[2], n);
-                cr.build(OpData::build("spirv.VectorInsertDynamic").operands(&[orig[1], ops[0], i]), dest_t.clone())
+                cr.gen1::<spirv::VectorInsertDynamicOp>(&[orig[1], ops[0], i], dest_t.clone())
             }
         };
         cr.replace_values(op, &[v]);
@@ -376,7 +377,7 @@ impl VectorToSpirv {
         let Type::Shaped(vs) = &vt else {
             match acc {
                 Some(acc) => {
-                    cr.replace_new(op, OpData::build("spirv.FAdd").operands(&[acc, vec]), &[ty]);
+                    cr.replace_gen::<spirv::FAddOp>(op, &[acc, vec], &[ty]);
                 }
                 None => cr.replace_values(op, &[vec]),
             }
@@ -390,9 +391,9 @@ impl VectorToSpirv {
                 (vec, cr.spirv_const(vt.clone(), one.into()))
             }
         };
-        let mut res = cr.build(OpData::build("spirv.Dot").operands(&[lhs, rhs]), ty.clone());
+        let mut res = cr.gen1::<spirv::DotOp>(&[lhs, rhs], ty.clone());
         if let Some(acc) = acc {
-            res = cr.build(OpData::build("spirv.FAdd").operands(&[acc, res]), ty);
+            res = cr.gen1::<spirv::FAddOp>(&[acc, res], ty);
         }
         cr.replace_values(op, &[res]);
         true
@@ -429,7 +430,7 @@ impl VectorToSpirv {
             let vt = cr.rw.body[vec].ty.clone();
             parts.push(if Self::scalar(&vt) { vec } else { Self::extract(cr, vec, i, vt.element_type().clone()) });
         }
-        let v = if parts.len() == 1 { parts[0] } else { cr.build(OpData::build("spirv.CompositeConstruct").operands(&parts), ty) };
+        let v = if parts.len() == 1 { parts[0] } else { cr.gen1::<spirv::CompositeConstructOp>(&parts, ty) };
         cr.replace_values(op, &[v]);
         true
     }
@@ -440,7 +441,7 @@ impl VectorToSpirv {
         let Some(ty) = Self::result_ty(cr, op, 0) else { return false };
         let n = Self::element_count(cr, cr.rw.body[op].operands()[0]);
         let v = if n == 1 {
-            cr.build(OpData::build("spirv.CompositeConstruct").operands(&ops), ty)
+            cr.gen1::<spirv::CompositeConstructOp>(&ops, ty)
         } else {
             let idx: Vec<i64> = (0..2 * n).map(|i| (if i % 2 == 1 { n } else { 0 }) + i / 2).collect();
             cr.build(OpData::build("spirv.VectorShuffle").operands(&ops).with("components", Self::i32_array(&idx)), ty)
@@ -509,7 +510,7 @@ impl VectorToSpirv {
             return true;
         }
         let parts: Vec<ValueId> = (0..n).map(|i| cr.spirv_const(it.clone(), Attribute::integer(i128::from(i), it.clone()))).collect();
-        let v = cr.build(OpData::build("spirv.CompositeConstruct").operands(&parts), ty);
+        let v = cr.gen1::<spirv::CompositeConstructOp>(&parts, ty);
         cr.replace_values(op, &[v]);
         true
     }

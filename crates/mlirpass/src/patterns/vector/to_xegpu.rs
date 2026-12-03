@@ -1,3 +1,6 @@
+use crate::patterns::slice::ofr_dropped;
+use crate::patterns::slice::ofr_split;
+use crate::patterns::slice::ofr_subview_type;
 use mlirformat::interfaces::types::Ofr;
 use alloc::format;
 use alloc::string::String;
@@ -8,6 +11,7 @@ use mlirformat::{Attribute, Dim, Shaped, ShapedKind, Type};
 
 use crate::{Chip, MemrefLayout, OpData, OpId, Rewriter, ValueId};
 use mlirformat::{AffineExpr, AffineMap};
+use mlirformat::{memref, xegpu};
 
 type Rw<'r, 'a> = Rewriter<'r, 'a>;
 
@@ -68,7 +72,7 @@ impl<'a> Xg<'a> for Rw<'_, 'a> {
         let rank = s.shape.as_ref().map_or(0, Vec::len);
         let base = Type::Shaped(alloc::boxed::Box::new(Shaped { shape: Some(Vec::new()), extras: s.memory_space().cloned().into_iter().collect(), ..s.clone() }));
         let types: Vec<Type<'a>> = [base, Type::Index].into_iter().chain(core::iter::repeat_n(Type::Index, 2 * rank)).collect();
-        let o = self.create(OpData::build("memref.extract_strided_metadata").operands(&[m]), &types);
+        let o = self.gen_op::<memref::ExtractStridedMetadataOp>(&[m], &types);
         let r = self.body[o].results.clone();
         Some((r[0], r[1], r[2..2 + rank].to_vec(), r[2 + rank..].to_vec()))
     }
@@ -202,7 +206,7 @@ impl VectorToXegpu {
         if strides.is_empty() || offset.is_none() {
             let rank = s.shape.as_ref().map_or(0, Vec::len);
             let types: Vec<Type<'_>> = [shaped(ShapedKind::MemRef, &[], (*s.elem).clone()), Type::Index].into_iter().chain(core::iter::repeat_n(Type::Index, 2 * rank)).collect();
-            let o = rw.create(OpData::build("memref.extract_strided_metadata").operands(&[base]), &types);
+            let o = rw.gen_op::<memref::ExtractStridedMetadataOp>(&[base], &types);
             let r = rw.body[o].results.clone();
             if strides.is_empty() {
                 strides = r[2 + rank..].to_vec();
@@ -335,7 +339,7 @@ impl VectorToXegpu {
             let r = rw.mk(OpData::build("xegpu.load").operands(&[flat, offsets, mask]), vt);
             rw.replace_op(op, &[r]);
         } else {
-            rw.create(OpData::build("xegpu.store").operands(&[value, flat, offsets, mask]), &[]);
+            rw.gen_op::<xegpu::StoreScatterOp>(&[value, flat, offsets, mask], &[]);
             rw.erase_op(op);
         }
         true
@@ -514,7 +518,7 @@ impl VectorToXegpu {
         let Some((strides, offset)) = Self::memref_meta(rw, op, base) else { return false };
         let local = Self::gather_offsets(rw, offsets, indices, &strides, offset);
         let flat = Self::index_ptr(rw, base);
-        rw.create(OpData::build("xegpu.store").operands(&[value, flat, local, mask]), &[]);
+        rw.gen_op::<xegpu::StoreScatterOp>(&[value, flat, local, mask], &[]);
         rw.erase_op(op);
         true
     }

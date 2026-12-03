@@ -1,3 +1,4 @@
+use mlirformat::interfaces::types::Ofr;
 use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;

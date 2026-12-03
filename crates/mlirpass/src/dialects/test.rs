@@ -1,82 +1,11 @@
-use alloc::vec;
 use alloc::vec::Vec;
-use core::ops::Range;
 
-use mlirformat::Attribute;
 
-use crate::{BlockId, Body, BranchLayout, DialectInliner, InsertPoint, OpData, OpId, OpInterfaces, ValueId};
-use mlirformat::interfaces::types::{EffectInstance, Resource, Operand, Point, Succ};
-use mlirformat::EffectKind;
+use crate::{BlockId, Body, Dialect, DialectInliner, InsertPoint, OpData, OpId, ValueId};
 
 pub struct TestDialect;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum EffectKey {
-    Effect,
-    Resource(Resource),
-    OnResult,
-    OnReference,
-}
-
-impl EffectKey {
-    const TABLE: &[(&str, EffectKey)] = &[
-        ("effect", EffectKey::Effect),
-        ("test_resource", EffectKey::Resource(Resource::Test)),
-        ("test_nonaddressable_resource", EffectKey::Resource(Resource::TestNonAddressable)),
-        ("test_nonaddressable_resource_a", EffectKey::Resource(Resource::TestNonAddressableA)),
-        ("test_nonaddressable_resource_b", EffectKey::Resource(Resource::TestNonAddressableB)),
-        ("on_result", EffectKey::OnResult),
-        ("on_reference", EffectKey::OnReference),
-    ];
-    const KINDS: &[(&str, EffectKind)] = &[
-        ("allocate", EffectKind::Allocate),
-        ("free", EffectKind::Free),
-        ("read", EffectKind::Read),
-        ("write", EffectKind::Write),
-    ];
-}
-
-#[derive(Default)]
-struct SideEffectEntry {
-    kind: Option<EffectKind>,
-    resource: Option<Resource>,
-    on_result: bool,
-}
-
-impl From<&Attribute<'_>> for SideEffectEntry {
-    fn from(a: &Attribute<'_>) -> Self {
-        let mut out = SideEffectEntry::default();
-        let Attribute::Dict(d) = a else { return out };
-        for na in d {
-            let Some((_, key)) = EffectKey::TABLE.iter().find(|(n, _)| *n == &*na.name) else { continue };
-            match key {
-                EffectKey::Effect => {
-                    if let Some(Attribute::Str { lit, .. }) = &na.value {
-                        out.kind = EffectKey::KINDS.iter().find(|(n, _)| *n == &**lit).map(|(_, k)| *k);
-                    }
-                }
-                EffectKey::Resource(r) => {
-                    let rank = |r: Resource| EffectKey::TABLE.iter().position(|(_, k)| *k == EffectKey::Resource(r));
-                    if out.resource.is_none_or(|o| rank(*r) < rank(o)) {
-                        out.resource = Some(*r);
-                    }
-                }
-                EffectKey::OnResult => out.on_result = true,
-                EffectKey::OnReference => {}
-            }
-        }
-        out
-    }
-}
-
-impl SideEffectEntry {
-    fn instance(&self, b: &Body<'_>, op: OpId) -> Option<EffectInstance> {
-        let value = if self.on_result { b[op].results.first().copied() } else { None };
-        Some(EffectInstance { kind: self.kind?, value, resource: self.resource.unwrap_or(Resource::Default) })
-    }
-}
-
-impl OpInterfaces for TestDialect {
+impl Dialect for TestDialect {
     fn namespace(&self) -> &str {
         "test"
     }
@@ -85,85 +14,9 @@ impl OpInterfaces for TestDialect {
         Some(self)
     }
 
-    fn fold<'a>(&self, b: &mut Body<'a>, op: OpId, _: &[Option<Attribute<'a>>]) -> crate::Fold<'a> {
-        match &*b[op].name() {
-            "test.op_with_region_fold" | "test.op_with_variadic_results_and_folder" => crate::Fold::Results(b[op].operands().iter().map(|v| crate::Folded::Value(*v)).collect()),
-            _ => crate::Fold::Failed,
-        }
-    }
-
-    fn effects(&self, b: &Body<'_>, op: OpId) -> Option<Vec<EffectInstance>> {
-        if !matches!(&*b[op].name(), "test.side_effect_op" | "test.side_effect_with_region_op") {
-            return None;
-        }
-        let Some(Attribute::Array(entries)) = b[op].get("effects") else { return Some(Vec::new()) };
-        Some(entries.iter().filter_map(|e| SideEffectEntry::from(e).instance(b, op)).collect())
-    }
-
-    fn speculatability(&self, b: &Body<'_>, op: OpId) -> Option<bool> {
-        match &*b[op].name() {
-            "test.conditionally_speculatable_op" => b.def_named(b[op].operands()[0], "arith.constant").map(|_| false),
-            _ => None,
-        }
-    }
-
     #[cfg(feature = "dialect.bufferization")]
     fn bufferizable(&self, name: &str) -> Option<&dyn crate::Bufferizable> {
         Self::bufferizable_op(name)
-    }
-
-    fn branch_layout(&self, b: &Body<'_>, op: OpId) -> Option<BranchLayout> {
-        const PRODUCING_GROUPS: [usize; 2] = [1, 0];
-        const INTERNAL_GROUPS: [usize; 2] = [0, 1];
-        match &*b[op].name() {
-            "test.br" => Some(BranchLayout::All),
-            "test.producing_br" => Some(BranchLayout::Groups { groups: &PRODUCING_GROUPS }),
-            "test.internal_br" => Some(BranchLayout::Groups { groups: &INTERNAL_GROUPS }),
-            _ => None,
-        }
-    }
-
-    fn produced_successor_operands(&self, b: &Body<'_>, op: OpId, i: usize) -> Option<(usize, Range<usize>)> {
-        if b[op].name() != "test.internal_br" {
-            return None;
-        }
-        let seg = b.segments(op, "operandSegmentSizes").unwrap_or_default();
-        let start: usize = seg.iter().take(i).sum();
-        Some((i, start..start + seg.get(i).copied().unwrap_or(0)))
-    }
-
-    fn is_region_branch(&self, b: &Body<'_>, op: OpId) -> bool {
-        b[op].name() == "test.region_if"
-    }
-
-    fn region_successors(&self, b: &Body<'_>, op: OpId, point: Point) -> Vec<(Succ, Vec<ValueId>)> {
-        if b[op].name() != "test.region_if" {
-            return Vec::new();
-        }
-        match point {
-            Point::Parent => vec![(Succ::Region(0), b.region_args(op, 0, 0)), (Succ::Region(1), b.region_args(op, 1, 0))],
-            Point::Terminator(t) if b[t].parent.and_then(|blk| b[blk].parent) == Some(b[op].regions()[2]) => vec![(Succ::Parent, b[op].results.clone().to_vec())],
-            Point::Terminator(_) => vec![(Succ::Region(2), b.region_args(op, 2, 0))],
-        }
-    }
-
-    fn entry_operands(&self, b: &Body<'_>, op: OpId) -> Vec<Operand> {
-        if b[op].name() != "test.region_if" {
-            return Vec::new();
-        }
-        (0..b[op].operands().len()).map(|i| (op, i)).collect()
-    }
-
-    fn is_region_terminator(&self, b: &Body<'_>, t: OpId) -> bool {
-        b[t].name() == "test.region_if_yield"
-    }
-
-    fn call_args(&self, b: &Body<'_>, call: OpId) -> Option<Range<usize>> {
-        if b[call].name() != "test.call_with_segments" {
-            return None;
-        }
-        let seg = b.segments(call, "operandSegmentSizes").unwrap_or_default();
-        Some(seg[0]..seg[0] + seg[1])
     }
 }
 

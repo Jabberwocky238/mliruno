@@ -3,7 +3,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlirformat::{Attribute, FunctionType, Type};
+use mlirformat::{gpu, Attribute, FunctionType, Type};
 
 use crate::{Body, Mapping, OpData, OpId, RegionId, ValueId};
 
@@ -43,11 +43,17 @@ impl<'a> Body<'a> {
         out
     }
 
-    fn launch_group(&self, launch: OpId, (first, n): (usize, usize)) -> Vec<ValueId> {
-        let sizes = self.segments(launch, "operandSegmentSizes").unwrap_or_default();
-        let start: usize = sizes[..first].iter().sum();
-        let len: usize = sizes[first..first + n].iter().sum();
-        self[launch].operands()[start..start + len].to_vec()
+    /// The operands of `gpu.launch` `launch` in a group: its async dependencies, grid, block or
+    /// cluster sizes, or dynamic shared memory size
+    fn launch_group(&self, launch: OpId, (first, _): (usize, usize)) -> Vec<ValueId> {
+        let l = self[launch].typed::<mlirformat::gpu_hand::LaunchOp>().expect("a gpu.launch");
+        match first {
+            0 => l.async_dependencies.clone(),
+            1 => vec![l.grid_size_x, l.grid_size_y, l.grid_size_z],
+            4 => vec![l.block_size_x, l.block_size_y, l.block_size_z],
+            7 => [&l.cluster_size_x[..], &l.cluster_size_y, &l.cluster_size_z].concat(),
+            _ => l.dynamic_shared_memory_size.clone(),
+        }
     }
 
     fn index_computation(&self, op: OpId) -> bool {

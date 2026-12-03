@@ -7,6 +7,7 @@ use crate::patterns;
 use crate::{ArithSpirvOptions, ArithToSpirv, ConversionRewriter, OpData, OpId, ValueId};
 use mlirformat::Const;
 use crate::prelude::*;
+use mlirformat::spirv;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -102,7 +103,7 @@ impl IndexToSpirv {
         let same = Self::op(cr, "spirv.LogicalEqual", &[n_pos, m_pos], &Type::I1);
         let nz = Self::op(cr, "spirv.INotEqual", &[n, zero], &Type::I1);
         let cmp = Self::op(cr, "spirv.LogicalAnd", &[same, nz], &Type::I1);
-        cr.replace_new(op, OpData::build("spirv.Select").operands(&[cmp, pos, neg]), &[t]);
+        cr.replace_gen::<spirv::SelectOp>(op, &[cmp, pos, neg], &[t]);
         true
     }
 
@@ -114,7 +115,7 @@ impl IndexToSpirv {
         let q = Self::op(cr, "spirv.UDiv", &[minus_one, m], &t);
         let plus_one = Self::op(cr, "spirv.IAdd", &[q, one], &t);
         let cmp = Self::op(cr, "spirv.IEqual", &[n, zero], &Type::I1);
-        cr.replace_new(op, OpData::build("spirv.Select").operands(&[cmp, zero, plus_one]), &[t]);
+        cr.replace_gen::<spirv::SelectOp>(op, &[cmp, zero, plus_one], &[t]);
         true
     }
 
@@ -132,7 +133,7 @@ impl IndexToSpirv {
         let diff = Self::op(cr, "spirv.LogicalNotEqual", &[n_neg, m_neg], &Type::I1);
         let nz = Self::op(cr, "spirv.INotEqual", &[n, zero], &Type::I1);
         let cmp = Self::op(cr, "spirv.LogicalAnd", &[diff, nz], &Type::I1);
-        cr.replace_new(op, OpData::build("spirv.Select").operands(&[cmp, pos, neg]), &[t]);
+        cr.replace_gen::<spirv::SelectOp>(op, &[cmp, pos, neg], &[t]);
         true
     }
 

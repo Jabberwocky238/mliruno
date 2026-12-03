@@ -1,4 +1,5 @@
 use mlirformat::interfaces::types::Ofr;
+use mlirformat::tensor;
 mod analysis;
 
 #[cfg(feature = "dialect.func")]
@@ -752,7 +753,7 @@ impl<'o> AnalysisState<'o> {
                 for (d, s) in shape.iter().enumerate() {
                     if *s == mlirformat::Dim::DYNAMIC {
                         let k = rw.value_of(Ofr::C(d as i64));
-                        let dim = rw.create(OpData::build("tensor.dim").operands(&[v, k]), &[Type::Index]);
+                        let dim = rw.gen_op::<tensor::DimOp>(&[v, k], &[Type::Index]);
                         dynamic.push(rw.body[dim].results[0]);
                     }
                 }

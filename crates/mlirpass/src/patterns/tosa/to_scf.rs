@@ -4,7 +4,8 @@ use alloc::vec::Vec;
 use mlirformat::{Attribute, Dim, Shaped, Type, arith, scf, tensor};
 use crate::patterns;
 
-use crate::{ConversionRewriter as Cr, Listener, OpData, OpId, RegionId, Rewriter, ValueId};
+use crate::{ConversionRewriter as Cr, Listener, OpId, RegionId, Rewriter, ValueId};
+use mlirformat::scf_hand;
 
 pub struct TosaToScf;
 
@@ -15,7 +16,7 @@ impl TosaToScf {
         let (cond, inputs) = cr.rw.body[op].operands().split_first().map(|(c, i)| (*c, i.to_vec())).expect("tosa.cond_if has a condition");
         let c = Self::extract(&mut cr.rw, cond, &[]);
         let types = cr.rw.body.types(&cr.rw.body[op].results.clone());
-        let new = cr.rw.body.create(OpData::build("scf.if").operands(&[c]), &types);
+        let new = cr.rw.body.gen_op::<scf_hand::If>(&[c], &types);
         let regions = cr.rw.body[op].regions();
         for src in regions {
             let dst = cr.rw.body.add_region(new);
@@ -37,7 +38,7 @@ impl TosaToScf {
     fn while_loop(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
         let inits = cr.rw.body[op].operands();
         let types = cr.rw.body.types(&cr.rw.body[op].results.clone());
-        let new = cr.rw.body.create(OpData::build("scf.while").operands(&inits), &types);
+        let new = cr.rw.body.gen_op::<scf_hand::While>(&inits, &types);
         let regions = cr.rw.body[op].regions();
         for (k, src) in regions.into_iter().enumerate() {
             let dst = cr.rw.body.add_region(new);
@@ -96,7 +97,7 @@ impl TosaToScf {
 
     fn tensor_dim<'a, L: Listener<'a> + ?Sized>(rw: &mut Rewriter<'_, 'a, L>, t: ValueId, d: i64) -> ValueId {
         let k = Self::cidx(rw, d);
-        rw.create_or_fold(OpData::build("tensor.dim").operands(&[t, k]), &[Type::Index])[0]
+        rw.gen_or_fold::<tensor::DimOp>(&[t, k], &[Type::Index])[0]
     }
 
     fn extract<'a, L: Listener<'a> + ?Sized>(rw: &mut Rewriter<'_, 'a, L>, t: ValueId, indices: &[ValueId]) -> ValueId {

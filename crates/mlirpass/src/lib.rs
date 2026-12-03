@@ -34,6 +34,7 @@ mod region;
 mod rewrite;
 mod symbols;
 mod typed;
+mod view_like;
 
 #[cfg(feature = "dialect.bufferization")]
 pub use bufferize::*;

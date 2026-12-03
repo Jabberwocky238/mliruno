@@ -1,28 +1,28 @@
 use alloc::format;
 use alloc::vec::Vec;
 
-use mlirformat::{Attribute, FloatKind, Type};
+use mlirformat::{emitc, math, Attribute, FloatKind, Type};
 
 use crate::patterns;
 
-use crate::{ConversionRewriter, OpData, OpId, ValueId};
+use crate::{ConversionRewriter, OpId, ValueId};
 
 pub struct MathToEmitc;
 
 #[patterns(options = bool)]
-#[map("math.floor" => "floor", via = Self::call_opaque)]
-#[map("math.round" => "round", via = Self::call_opaque)]
-#[map("math.roundeven" => "roundeven", via = Self::call_opaque)]
-#[map("math.exp" => "exp", via = Self::call_opaque)]
-#[map("math.cos" => "cos", via = Self::call_opaque)]
-#[map("math.sin" => "sin", via = Self::call_opaque)]
-#[map("math.acos" => "acos", via = Self::call_opaque)]
-#[map("math.asin" => "asin", via = Self::call_opaque)]
-#[map("math.atan2" => "atan2", via = Self::call_opaque)]
-#[map("math.ceil" => "ceil", via = Self::call_opaque)]
-#[map("math.absf" => "fabs", via = Self::call_opaque)]
-#[map("math.powf" => "pow", via = Self::call_opaque)]
-#[map("math.sqrt" => "sqrt", via = Self::call_opaque)]
+#[map(math::FloorOp => "floor", via = Self::call_opaque)]
+#[map(math::RoundOp => "round", via = Self::call_opaque)]
+#[map(math::RoundEvenOp => "roundeven", via = Self::call_opaque)]
+#[map(math::ExpOp => "exp", via = Self::call_opaque)]
+#[map(math::CosOp => "cos", via = Self::call_opaque)]
+#[map(math::SinOp => "sin", via = Self::call_opaque)]
+#[map(math::AcosOp => "acos", via = Self::call_opaque)]
+#[map(math::AsinOp => "asin", via = Self::call_opaque)]
+#[map(math::Atan2Op => "atan2", via = Self::call_opaque)]
+#[map(math::CeilOp => "ceil", via = Self::call_opaque)]
+#[map(math::AbsF => "fabs", via = Self::call_opaque)]
+#[map(math::PowFOp => "pow", via = Self::call_opaque)]
+#[map(math::SqrtOp => "sqrt", via = Self::call_opaque)]
 impl MathToEmitc {
     fn call_opaque(cr: &mut ConversionRewriter<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], callee: &str, cpp11: bool) -> bool {
         let b = &*cr.rw.body;
@@ -37,7 +37,8 @@ impl MathToEmitc {
         };
         let ops = b[op].operands();
         let types = b.types(&b[op].results.clone());
-        cr.replace_new(op, OpData::build("emitc.call_opaque").operands(&ops).with("callee", Attribute::str(&callee)), &types);
+        let arg_tys = b.types(&ops);
+        cr.replace_by(op, emitc::CallOpaqueOp::new(ops.to_vec(), Attribute::str(&callee), None, None, arg_tys, types));
         true
     }
 }

@@ -8,6 +8,7 @@ use mlirformat::{arith, Attribute, Type};
 use crate::{Body, BlockId, Fold, Mapping, OpData, OpId, RegionId, Rewriter, ValueId};
 use mlirformat::interfaces::types::{Point, Succ};
 use mlirformat::{ApInt, Const};
+use mlirformat::scf;
 
 impl<'a> Body<'a> {
     pub fn region_terminator(&self, op: OpId, r: usize) -> Option<OpId> {
@@ -35,7 +36,7 @@ impl<'a> Body<'a> {
 impl<'a> Rewriter<'_, 'a> {
     fn yield_at_end(&mut self, block: BlockId, values: &[ValueId]) -> OpId {
         self.set_end(block);
-        self.create(OpData::build("scf.yield").operands(values), &[])
+        self.gen_op::<scf::YieldOp>(values, &[])
     }
 
     fn take_body(&mut self, into: RegionId, from: RegionId) {
@@ -159,16 +160,16 @@ impl ScfCanon {
                 results.push(t);
             } else {
                 let tyv = rw.body[t].ty.clone();
-                let s = rw.create(OpData::build("arith.select").operands(&[cond, t, e]), &[tyv]);
+                let s = rw.gen_op::<arith::Select>(&[cond, t, e], &[tyv]);
                 results.push(rw.body[s].results[0]);
             }
         }
         let (tblk, eblk) = (rw.body.entry(new, 0).expect("then"), rw.body.entry(new, 1).expect("else"));
         let (old_ty, old_ey) = (rw.body.last_op(tblk).expect("yield"), rw.body.last_op(eblk).expect("yield"));
         rw.set_end(tblk);
-        rw.replace_with(old_ty, OpData::build("scf.yield").operands(&ty_vals), &[]);
+        rw.replace_gen::<scf::YieldOp>(old_ty, &ty_vals, &[]);
         rw.set_end(eblk);
-        rw.replace_with(old_ey, OpData::build("scf.yield").operands(&fy_vals), &[]);
+        rw.replace_gen::<scf::YieldOp>(old_ey, &fy_vals, &[]);
         rw.replace_op(op, &results);
         true
     }
@@ -235,7 +236,7 @@ impl ScfCanon {
                 let Some(one) = rw.body.materialize(&ns, &Attribute::Bool(true), &Type::I1) else { continue };
                 let c = rw.create(one, &[Type::I1]);
                 let c = rw.body[c].results[0];
-                let x = rw.create(OpData::build("arith.xori").operands(&[cond, c]), &[Type::I1]);
+                let x = rw.gen_op::<arith::XOrI>(&[cond, c], &[Type::I1]);
                 let x = rw.body[x].results[0];
                 rw.body.replace_all_uses(r, x);
                 changed = true;
@@ -534,13 +535,13 @@ fn combine_nested_ifs(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     rw.set_before(new);
     for i in upgrade {
         let ty = rw.body[then_yield[i]].ty.clone();
-        let s = rw.create(OpData::build("arith.select").operands(&[c1, then_yield[i], else_yield[i]]), &[ty]);
+        let s = rw.gen_op::<arith::Select>(&[c1, then_yield[i], else_yield[i]], &[ty]);
         results[i] = rw.body[s].results[0];
     }
     rw.merge_blocks(nested_then, new_then, &[]);
     let old_yield = rw.body.last_op(new_then).expect("yield");
     rw.set_end(new_then);
-    rw.replace_with(old_yield, OpData::build("scf.yield").operands(&then_yield), &[]);
+    rw.replace_gen::<scf::YieldOp>(old_yield, &then_yield, &[]);
     if !else_yield.is_empty() {
         let ne = rw.body[new].regions()[1];
         let blk = rw.create_block(ne, &[]);
@@ -572,7 +573,7 @@ fn align_before_args(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     rw.set_before(term);
     let mut ops = vec![cond];
     ops.extend(&before_args);
-    rw.replace_with(term, OpData::build("scf.condition").operands(&ops), &[]);
+    rw.replace_gen::<scf::ConditionOp>(term, &ops, &[]);
     let b = &*rw.body;
     let after = b.entry(op, 1).expect("after");
     let mut types = vec![Type::Index; before_args.len()];
@@ -800,7 +801,7 @@ fn merge_nested_parallel(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     for o in inner_ops {
         rw.clone(o, &mut map);
     }
-    rw.create(OpData::build("scf.reduce"), &[]);
+    rw.gen_op::<scf::ReduceOp>(&[], &[]);
     rw.replace_op(op, &[]);
     true
 }
@@ -988,7 +989,7 @@ impl InlineRegionBranch {
                 return None;
             }
             let t = b.last_op(block)?;
-            if !b.interfaces(t).is_some_and(|x| x.is_region_terminator(b, t)) {
+            if !b.is_region_terminator(t) {
                 return None;
             }
             out.push((s, inputs, Some(t)));
@@ -1030,9 +1031,10 @@ impl crate::Pattern for InlineRegionBranch {
                 }
             }
         }
-        let mut operands: Vec<ValueId> = b.forwarded(op, Point::Parent).into_iter().map(|(o, i)| b[o].operands()[i]).collect();
+        let mut from = Point::Parent;
         for (s, inputs, t) in path {
             let b = &*rw.body;
+            let operands: Vec<ValueId> = b.forwarded(op, from, s).into_iter().map(|(o, i)| b[o].operands()[i]).collect();
             let Succ::Region(i) = s else {
                 rw.replace_op(op, &operands);
                 return true;
@@ -1047,8 +1049,7 @@ impl crate::Pattern for InlineRegionBranch {
             let t = t.expect("a region's terminator");
             let parent = b[op].parent.expect("placed");
             rw.inline_block_before(block, parent, Some(op), &repl);
-            let b = &*rw.body;
-            operands = b.forwarded(op, Point::Terminator(t)).into_iter().map(|(o, i)| b[o].operands()[i]).collect();
+            from = Point::Terminator(t);
             rw.erase_op(t);
         }
         unreachable!("a path ends at the parent")

@@ -13,6 +13,7 @@ use crate::patterns;
 use crate::{Attrs, Body, ConversionRewriter, Heads, OpData, OpId, Quiet, Rewriter, Symbol, ValueId};
 use mlirformat::glsl::{Builtin, BuiltinVar, GlslCall, GlslConstruct, GlslDeriv, Derivative, GlslGlobal, GlslStage, Interpolation, GlslLoad, Lod, GlslShader, Storage, GlslStore, GlslTexelFetch, GlslTexture};
 use crate::prelude::*;
+use mlirformat::spirv;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -266,7 +267,7 @@ impl GlslToSpirv {
 
     fn image_of<'a>(cr: &mut Cr<'_, 'a, '_>, sampled: ValueId) -> Option<ValueId> {
         let Ok(SpirvType::SampledImage(image)) = SpirvType::try_from(&Self::ty_of(cr, sampled)) else { return None };
-        Some(cr.build(OpData::build("spirv.Image").operands(&[sampled]), *image))
+        Some(cr.gen1::<spirv::ImageOp>(&[sampled], *image))
     }
 
     fn image_operands<'a>(o: &str) -> Attribute<'a> {
@@ -438,7 +439,7 @@ impl GlslToSpirv {
         let elem = indices.iter().try_fold(pointee, |t, &i| Self::element(&cr.rw.body, &t, i))?;
         let mut operands = vec![base];
         operands.extend_from_slice(indices);
-        Some((cr.build(OpData::build("spirv.AccessChain").operands(&operands), Self::ptr(elem.clone(), &class)), elem))
+        Some((cr.gen1::<spirv::AccessChainOp>(&operands, Self::ptr(elem.clone(), &class)), elem))
     }
 
     const UNIFORM: &str = "Uniform";
@@ -460,8 +461,8 @@ impl GlslToSpirv {
         let Some(parts) = parts else {
             let mut operands = vec![base];
             operands.extend_from_slice(at);
-            let ptr = cr.build(OpData::build("spirv.AccessChain").operands(&operands), Self::ptr(ty.clone(), class));
-            return cr.build(OpData::build("spirv.Load").operands(&[ptr]), ty.clone());
+            let ptr = cr.gen1::<spirv::AccessChainOp>(&operands, Self::ptr(ty.clone(), class));
+            return cr.gen1::<spirv::LoadOp>(&[ptr], ty.clone());
         };
         let mut pieces = Vec::new();
         for (k, t) in parts.iter().enumerate() {
@@ -470,7 +471,7 @@ impl GlslToSpirv {
             pieces.push(Self::gather(cr, (base, class), at, t));
             at.pop();
         }
-        cr.build(OpData::build("spirv.CompositeConstruct").operands(&pieces), ty.clone())
+        cr.gen1::<spirv::CompositeConstructOp>(&pieces, ty.clone())
     }
 
     fn extract<'a>(cr: &mut Cr<'_, 'a, '_>, v: ValueId, i: usize, ty: &Type<'a>) -> ValueId {
@@ -487,12 +488,12 @@ impl GlslToSpirv {
     fn sum_columns<'a>(cr: &mut Cr<'_, 'a, '_>, m: ValueId, (cols, column): &(usize, Type<'a>), scale: ValueId) -> ValueId {
         let scalar = Self::scalar(column);
         let mut terms = (0..*cols).map(|i| (i, Self::extract(cr, m, i, column), Self::extract(cr, scale, i, &scalar))).collect::<Vec<_>>().into_iter();
-        let term = |cr: &mut Cr<'_, 'a, '_>, (_, c, k): (usize, ValueId, ValueId)| cr.build(OpData::build("spirv.VectorTimesScalar").operands(&[c, k]), column.clone());
+        let term = |cr: &mut Cr<'_, 'a, '_>, (_, c, k): (usize, ValueId, ValueId)| cr.gen1::<spirv::VectorTimesScalarOp>(&[c, k], column.clone());
         let Some(first) = terms.next() else { return m };
         let first = term(cr, first);
         terms.fold(first, |acc, t| {
             let p = term(cr, t);
-            cr.build(OpData::build("spirv.FAdd").operands(&[acc, p]), column.clone())
+            cr.gen1::<spirv::FAddOp>(&[acc, p], column.clone())
         })
     }
 
@@ -512,7 +513,7 @@ impl GlslToSpirv {
                         Self::sum_columns(cr, a, &shape, bj)
                     })
                     .collect();
-                Some(cr.build(OpData::build("spirv.CompositeConstruct").operands(&out), ty.clone()))
+                Some(cr.gen1::<spirv::CompositeConstructOp>(&out, ty.clone()))
             }
             Builtin::VectorTimesMatrix => {
                 let (cols, column) = Self::columns(&Self::ty_of(cr, b))?;
@@ -520,10 +521,10 @@ impl GlslToSpirv {
                 let out: Vec<ValueId> = (0..cols)
                     .map(|i| {
                         let c = Self::extract(cr, b, i, &column);
-                        cr.build(OpData::build("spirv.Dot").operands(&[a, c]), scalar.clone())
+                        cr.gen1::<spirv::DotOp>(&[a, c], scalar.clone())
                     })
                     .collect();
-                Some(cr.build(OpData::build("spirv.CompositeConstruct").operands(&out), ty.clone()))
+                Some(cr.gen1::<spirv::CompositeConstructOp>(&out, ty.clone()))
             }
             _ => None,
         }
@@ -544,9 +545,9 @@ impl GlslToSpirv {
         if bool_of(to) && !bool_of(&from) {
             let zero = crate::ArithToSpirv::splat(&from, |_| mlirformat::Scalar::Int(mlirformat::ApInt::from_bits(32, 0)));
             let zero = cr.spirv_const(from.clone(), zero);
-            return cr.build(OpData::build("spirv.INotEqual").operands(&[v, zero]), to.clone());
+            return cr.gen1::<spirv::INotEqualOp>(&[v, zero], to.clone());
         }
-        let Some(parts) = parts else { return cr.build(OpData::build("spirv.Bitcast").operands(&[v]), to.clone()) };
+        let Some(parts) = parts else { return cr.gen1::<spirv::BitcastOp>(&[v], to.clone()) };
         let src: Vec<Type<'a>> = match SpirvType::try_from(&from) {
             Ok(SpirvType::Struct { members: Some(m), .. }) => m.into_iter().map(|x| x.ty).collect(),
             Ok(SpirvType::Array { elem, .. }) => (0..parts.len()).map(|_| (*elem).clone()).collect(),
@@ -562,7 +563,7 @@ impl GlslToSpirv {
                 Self::cast(cr, x, t)
             })
             .collect();
-        cr.build(OpData::build("spirv.CompositeConstruct").operands(&pieces), to.clone())
+        cr.gen1::<spirv::CompositeConstructOp>(&pieces, to.clone())
     }
 
     fn lanes(t: &Type<'_>) -> Option<usize> {
@@ -589,7 +590,7 @@ impl GlslToSpirv {
 
     fn splat<'a>(cr: &mut Cr<'_, 'a, '_>, v: ValueId, to: &Type<'a>) -> ValueId {
         match Self::lanes(to) {
-            Some(n) if n > 1 && Self::lanes(&Self::ty_of(cr, v)) == Some(1) => cr.build(OpData::build("spirv.CompositeConstruct").operands(&vec![v; n]), to.clone()),
+            Some(n) if n > 1 && Self::lanes(&Self::ty_of(cr, v)) == Some(1) => cr.gen1::<spirv::CompositeConstructOp>(&vec![v; n], to.clone()),
             _ => v,
         }
     }
@@ -611,7 +612,7 @@ impl GlslToSpirv {
             Self::gather(cr, (base, &class), &mut indices.clone(), &elem)
         } else {
             let Some((ptr, declared)) = Self::pointer(cr, op, &l.var, &indices) else { return false };
-            cr.build(OpData::build("spirv.Load").operands(&[ptr]), declared)
+            cr.gen1::<spirv::LoadOp>(&[ptr], declared)
         };
         let v = Self::cast(cr, loaded, &ty);
         cr.replace_values(op, &[v]);
@@ -625,7 +626,7 @@ impl GlslToSpirv {
         let Some((&value, indices)) = ops.split_first() else { return false };
         let Some((ptr, declared)) = Self::pointer(cr, op, &s.var, indices) else { return false };
         let value = Self::cast(cr, value, &declared);
-        cr.replace_new(op, OpData::build("spirv.Store").operands(&[ptr, value]), &[]);
+        cr.replace_gen::<spirv::StoreOp>(op, &[ptr, value], &[]);
         true
     }
 
@@ -641,7 +642,7 @@ impl GlslToSpirv {
             if parts.len() != cols || parts.iter().any(|&p| Self::ty_of(cr, p) != column) {
                 return false;
             }
-            cr.replace_new(op, OpData::build("spirv.CompositeConstruct").operands(&parts), &[ty]);
+            cr.replace_gen::<spirv::CompositeConstructOp>(op, &parts, &[ty]);
             return true;
         }
         let Some(n) = Self::lanes(&ty) else { return false };
@@ -765,8 +766,8 @@ impl GlslToSpirv {
             return false;
         }
         let lanes = Type::Shaped(Box::new(mlirformat::Shaped { elem: Type::I1.into(), ..*s.clone() }));
-        let c = cr.build(OpData::build("spirv.CompositeConstruct").operands(&vec![ops[0]; n]), lanes);
-        let v = cr.build(OpData::build("spirv.Select").operands(&[c, ops[1], ops[2]]), ty);
+        let c = cr.gen1::<spirv::CompositeConstructOp>(&vec![ops[0]; n], lanes);
+        let v = cr.gen1::<spirv::SelectOp>(&[c, ops[1], ops[2]], ty);
         cr.replace_values(op, &[v]);
         true
     }

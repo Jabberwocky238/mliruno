@@ -1,6 +1,12 @@
+use crate::patterns::slice::ofr_constify;
+use crate::patterns::slice::ofr_dropped;
+use crate::patterns::slice::ofr_statics;
+use crate::patterns::slice::ofr_subview_type;
+use crate::patterns::slice::ofr_fold_list;
+use crate::patterns::slice::ofr_in_bounds;
 use alloc::vec::Vec;
 
-use mlirformat::{arith, Attribute, Dim, ShapedKind, StridedLayout, Type};
+use mlirformat::{arith, memref, Attribute, Dim, ShapedKind, StridedLayout, Type};
 
 use mlirformat::interfaces::types::Ofr;
 use crate::{Body, Def, Fold, Folded, MemrefLayout, OpData, OpId, ValueId};
@@ -11,18 +17,7 @@ impl<'a> Body<'a> {
     }
 
     pub fn mixed_osz(&self, op: OpId) -> [Vec<Ofr>; 3] {
-        let segs = self.segments(op, "operandSegmentSizes").unwrap_or_default();
-        let mut at = segs.first().copied().unwrap_or(1);
-        let names = ["static_offsets", "static_sizes", "static_strides"];
-        let mut out: [Vec<Ofr>; 3] = Default::default();
-        for (k, name) in names.iter().enumerate() {
-            let n = segs.get(k + 1).copied().unwrap_or(0);
-            let d_operands = self[op].operands();
-            let mut d = d_operands[at..at + n].iter();
-            out[k] = self.dense_i64(op, name).into_iter().map(|s| if s == Dim::DYNAMIC { Ofr::V(*d.next().expect("dynamic")) } else { Ofr::C(s) }).collect();
-            at += n;
-        }
-        out
+        self.slice_lists(op)
     }
 
     pub fn subview_dropped_dims(&self, op: OpId) -> Vec<bool> {
@@ -314,9 +309,9 @@ impl MemrefCanon {
         let mut ops = b[op].operands()[..2].to_vec();
         ops.extend(dynamic);
         rw.set_before(op);
-        let new = rw.create(OpData::build("memref.view").operands(&ops), &[ty]);
+        let new = rw.gen_op::<memref::ViewOp>(&ops, &[ty]);
         let new = rw.body[new].results[0];
-        rw.replace_with(op, OpData::build("memref.cast").operands(&[new]), &[rt]);
+        rw.replace_gen::<memref::CastOp>(op, &[new], &[rt]);
         true
     }
 
@@ -327,7 +322,7 @@ impl MemrefCanon {
         let mut ops = b[op].operands();
         ops[0] = b[c].operands()[0];
         let rt = b[b[op].results[0]].ty.clone();
-        rw.replace_with(op, OpData::build("memref.view").operands(&ops), &[rt]);
+        rw.replace_gen::<memref::ViewOp>(op, &ops, &[rt]);
         true
     }
 
@@ -351,7 +346,7 @@ impl MemrefCanon {
         rw.set_before(op);
         let new = rw.create(OpData::sliced("memref.subview", &[src], &lists), &[ty]);
         let new = rw.body[new].results[0];
-        rw.replace_with(op, OpData::build("memref.cast").operands(&[new]), &[rt]);
+        rw.replace_gen::<memref::CastOp>(op, &[new], &[rt]);
         true
     }
 
@@ -372,7 +367,7 @@ impl MemrefCanon {
         if st == rt {
             rw.replace_op(op, &[src]);
         } else {
-            rw.replace_with(op, OpData::build("memref.cast").operands(&[src]), &[rt]);
+            rw.replace_gen::<memref::CastOp>(op, &[src], &[rt]);
         }
         true
     }
@@ -399,18 +394,18 @@ impl MemrefCanon {
         rw.set_before(op);
         let new = rw.create(data, &[ty]);
         let new = rw.body[new].results[0];
-        rw.replace_with(op, OpData::build("memref.cast").operands(&[new]), &[rt]);
+        rw.replace_gen::<memref::CastOp>(op, &[new], &[rt]);
         true
     }
 
-    #[rewrite("memref.alloc")]
-    fn simplify_alloc_const(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool { simplify_alloc_const(rw, op) }
+    #[rewrite(memref::AllocOp)]
+    fn simplify_alloc_const<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, a: memref::AllocOp<'a>) -> bool { simplify_alloc_const(rw, op, a) }
 
     #[rewrite("memref.alloc")]
     fn simplify_dead_alloc(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool { simplify_dead_alloc(rw, op) }
 
-    #[rewrite("memref.alloca")]
-    fn simplify_alloca_const(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool { simplify_alloc_const(rw, op) }
+    #[rewrite(memref::AllocaOp)]
+    fn simplify_alloca_const<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, a: memref::AllocaOp<'a>) -> bool { simplify_alloc_const(rw, op, a) }
 
     #[rewrite("memref.alloca")]
     fn simplify_dead_alloca(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool { simplify_dead_alloc(rw, op) }
@@ -471,10 +466,10 @@ impl MemrefCanon {
         let elem = b[shape].ty.element_type().clone();
         let ty = b[b[op].results[0]].ty.clone();
         rw.set_after(reshape);
-        let load = rw.create(OpData::build("memref.load").operands(&[shape, idx]), &[elem.clone()]);
+        let load = rw.gen_op::<memref::LoadOp>(&[shape, idx], &[elem.clone()]);
         let mut v = rw.body[load].results[0];
         if elem != ty {
-            let c = rw.create(OpData::build("arith.index_cast").operands(&[v]), &[ty]);
+            let c = rw.gen_op::<arith::IndexCast>(&[v], &[ty]);
             v = rw.body[c].results[0];
         }
         rw.replace_op(op, &[v]);
@@ -511,7 +506,7 @@ impl MemrefCanon {
             rw.set_before(op);
             let new = rw.create(data, &[ty]);
             let new = rw.body[new].results[0];
-            rw.replace_with(op, OpData::build("memref.cast").operands(&[new]), &[rt]);
+            rw.replace_gen::<memref::CastOp>(op, &[new], &[rt]);
         }
         true
     }
@@ -554,7 +549,7 @@ impl MemrefCanon {
             rw.set_before(op);
             let new = rw.create(data, &[ty]);
             let new = rw.body[new].results[0];
-            rw.replace_with(op, OpData::build("memref.cast").operands(&[new]), &[rt]);
+            rw.replace_gen::<memref::CastOp>(op, &[new], &[rt]);
         }
         true
     }
@@ -582,7 +577,7 @@ impl MemrefCanon {
         if b[src].ty == rt {
             rw.replace_op(op, &[src]);
         } else {
-            rw.replace_with(op, OpData::build("memref.cast").operands(&[src]), &[rt]);
+            rw.replace_gen::<memref::CastOp>(op, &[src], &[rt]);
         }
         true
     }
@@ -607,21 +602,42 @@ impl MemrefCanon {
         rw.set_before(op);
         let new = rw.create(OpData::sliced("memref.reinterpret_cast", &[src], &lists), &[ty]);
         let new = rw.body[new].results[0];
-        rw.replace_with(op, OpData::build("memref.cast").operands(&[new]), &[rt]);
+        rw.replace_gen::<memref::CastOp>(op, &[new], &[rt]);
         true
     }
 }
 
-fn simplify_alloc_const(rw: &mut crate::Rewriter<'_, '_>, op: OpId) -> bool {
+/// `memref.alloc` and `memref.alloca`: dynamic sizes and the memref type they make
+trait Alloc<'a>: mlirformat::Op<'a> + Clone {
+    fn sizes(&mut self) -> &mut Vec<ValueId>;
+    fn memref(&mut self) -> &mut Type<'a>;
+}
+
+macro_rules! alloc_ops {
+    ($($op:ident),*) => {$(
+        impl<'a> Alloc<'a> for memref::$op<'a> {
+            fn sizes(&mut self) -> &mut Vec<ValueId> {
+                &mut self.dynamic_sizes
+            }
+
+            fn memref(&mut self) -> &mut Type<'a> {
+                &mut self.memref
+            }
+        }
+    )*};
+}
+
+alloc_ops!(AllocOp, AllocaOp);
+
+/// Folds the constant dynamic sizes of an alloc into its type, casting back to the old type
+fn simplify_alloc_const<'a, A: Alloc<'a>>(rw: &mut crate::Rewriter<'_, 'a>, op: OpId, mut a: A) -> bool {
     let b = &*rw.body;
-    let segs = b.segments(op, "operandSegmentSizes").unwrap_or_default();
-    let n = segs.first().copied().unwrap_or(0);
-    let sizes = &b[op].operands()[..n];
+    let sizes = a.sizes().clone();
     let constant = |v: &ValueId| b.ofr_int(Ofr::V(*v)).filter(|c| *c >= 0);
     if !sizes.iter().any(|v| constant(v).is_some()) {
         return false;
     }
-    let rt = b[b[op].results[0]].ty.clone();
+    let rt = a.memref().clone();
     let Type::Shaped(s) = &rt else { return false };
     let mut dynamic = Vec::new();
     let mut next = sizes.iter();
@@ -639,16 +655,14 @@ fn simplify_alloc_const(rw: &mut crate::Rewriter<'_, '_>, op: OpId) -> bool {
         d => d.clone(),
     }).collect());
     let ty = Type::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { shape, ..*s.clone() }));
-    let mut ops = dynamic.clone();
-    ops.extend(&b[op].operands()[n..]);
-    let mut data = OpData::build(&b[op].name()).operands(&ops).segments(&[dynamic.len(), b[op].operands().len() - n]);
-    if let Some(a) = b[op].get("alignment") {
-        data.set("alignment", a.clone());
-    }
+    *a.sizes() = dynamic;
+    *a.memref() = ty.clone();
     rw.set_before(op);
-    let new = rw.create(data, &[ty]);
+    let new = rw.emit(a);
     let new = rw.body[new].results[0];
-    rw.replace_with(op, OpData::build("memref.cast").operands(&[new]), &[rt]);
+    let c = rw.emit(memref::CastOp::new(new, ty, rt));
+    let c = rw.body[c].results[0];
+    rw.replace_op(op, &[c]);
     true
 }
 
@@ -675,22 +689,7 @@ fn simplify_dead_alloc(rw: &mut crate::Rewriter<'_, '_>, op: OpId) -> bool {
     true
 }
 
-pub(crate) fn ofr_constify(b: &Body<'_>, list: &mut [Ofr], statics: &[i64]) {
-    for (o, s) in list.iter_mut().zip(statics) {
-        if *s != Dim::DYNAMIC {
-            *o = Ofr::C(*s);
-        } else if let Some(c) = b.ofr_int(*o) {
-            *o = Ofr::C(c);
-        }
-    }
-}
 
-pub(crate) fn ofr_statics(t: &Type<'_>) -> Option<(Vec<i64>, Vec<i64>, i64)> {
-    let Type::Shaped(s) = t else { return None };
-    let sizes = s.shape.as_ref()?.iter().map(|d| if let Dim::Static(n) = d { *n } else { Dim::DYNAMIC }).collect();
-    let (strides, offset) = s.strides_and_offset()?;
-    Some((sizes, strides, offset))
-}
 
 fn fold_load_of_global<'a>(b: &Body<'a>, op: OpId) -> Fold<'a> {
     match b.constant_global(b[op].operands()[0]) {
@@ -737,44 +736,7 @@ fn reinterpret_lists(b: &Body<'_>, op: OpId) -> Option<[Vec<Ofr>; 3]> {
     Some([o, s, t])
 }
 
-pub(crate) fn ofr_dropped(sizes: &[Ofr], reduced: &[i64]) -> Vec<bool> {
-    let mut j = 0;
-    sizes.iter().map(|s| {
-        let n = if let Ofr::C(c) = s { *c } else { Dim::DYNAMIC };
-        if reduced.get(j) == Some(&n) {
-            j += 1;
-            false
-        } else {
-            n == 1
-        }
-    }).collect()
-}
 
-pub(crate) fn ofr_subview_type<'a>(src: &mlirformat::Shaped<'a>, offsets: &[Ofr], sizes: &[Ofr], strides: &[Ofr], dropped: &[bool]) -> Option<Type<'a>> {
-    let (src_strides, src_offset) = src.strides_and_offset()?;
-    let c = |o: &Ofr| if let Ofr::C(c) = o { *c } else { Dim::DYNAMIC };
-    if offsets.iter().chain(sizes).any(|o| matches!(o, Ofr::C(n) if *n < 0)) || strides.iter().any(|o| matches!(o, Ofr::C(0))) {
-        return None;
-    }
-    let mul = |a: i64, b: i64| if a == 0 || b == 0 { 0 } else if a == Dim::DYNAMIC || b == Dim::DYNAMIC { Dim::DYNAMIC } else { a * b };
-    let mut offset = src_offset;
-    for (o, s) in offsets.iter().map(c).zip(&src_strides) {
-        let term = mul(o, *s);
-        offset = if offset == Dim::DYNAMIC || term == Dim::DYNAMIC { Dim::DYNAMIC } else { offset + term };
-    }
-    let mut shape = Vec::new();
-    let mut out_strides = Vec::new();
-    for (i, (z, (t, s))) in sizes.iter().map(c).zip(strides.iter().map(c).zip(&src_strides)).enumerate() {
-        if dropped.get(i) == Some(&true) {
-            continue;
-        }
-        shape.push(if z == Dim::DYNAMIC { Dim::Dynamic } else { Dim::Static(z) });
-        out_strides.push(mul(t, *s));
-    }
-    let mut extras = alloc::vec![StridedLayout { strides: out_strides, offset }.into()];
-    extras.extend(src.extras.iter().filter(|a| !a.is_layout()).cloned());
-    Some(Type::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { kind: ShapedKind::MemRef, shape: Some(shape), elem: src.elem.clone(), extras })))
-}
 
 impl MemrefCanon {
     pub fn materialize<'a>(value: &Attribute<'a>, ty: &Type<'a>) -> Option<OpData<'a>> {

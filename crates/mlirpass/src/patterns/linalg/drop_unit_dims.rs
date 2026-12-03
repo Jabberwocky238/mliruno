@@ -1,3 +1,5 @@
+use crate::patterns::slice::ofr_dropped;
+use crate::patterns::slice::ofr_subview_type;
 use mlirformat::interfaces::types::Ofr;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
@@ -79,7 +81,7 @@ impl Ix<'_, '_, '_> {
     }
 
     fn div(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.rw.create_or_fold(OpData::build("arith.divsi").operands(&[a, b]), &[Type::Index])[0]
+        self.rw.gen_or_fold::<arith::DivSI>(&[a, b], &[Type::Index])[0]
     }
 }
 
@@ -144,7 +146,7 @@ impl Unit {
     }
 
     fn ninputs(b: &Body<'_>, op: OpId) -> usize {
-        b.segments(op, "operandSegmentSizes").map_or(b[op].operands().len().saturating_sub(1), |s| s[0])
+        b.dps_inits(op).map_or(b[op].operands().len().saturating_sub(1), |r| r.start)
     }
 
     fn inverse(maps: &[AffineMap]) -> Option<Vec<usize>> {
@@ -459,7 +461,7 @@ impl Unit {
         let np = rw.create_with(d, &[Type::tensor(&nr, elem.clone())], |b, o| {
             let r = b.add_region(o);
             let blk = b.add_block(r, &vec![(Type::Index, None); rank]);
-            let y = b.create(OpData::build("tensor.yield").operands(&[value]), &[]);
+            let y = b.gen_op::<tensor::YieldOp>(&[value], &[]);
             b.insert(y, blk, None);
         });
         let npv = rw.body[np].results[0];
@@ -637,7 +639,7 @@ impl Unit {
         let dynamic: Vec<ValueId> = sizes.iter().filter_map(Self::value).collect();
         let ty = Type::tensor(&Self::statics(sizes), rt.element_type().clone());
         let e = Self::empty(rw, &dynamic, ty.clone());
-        let r = if ty == rt { e } else { let c = rw.create(OpData::build("tensor.cast").operands(&[e]), &[rt]); rw.body[c].results[0] };
+        let r = if ty == rt { e } else { let c = rw.gen_op::<tensor::CastOp>(&[e], &[rt]); rw.body[c].results[0] };
         rw.replace_op(op, &[r]);
         true
     }

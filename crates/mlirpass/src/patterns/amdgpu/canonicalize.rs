@@ -1,29 +1,42 @@
 use alloc::vec::Vec;
 
-use mlirformat::{Attribute, Const, Dim, Type};
+use mlirformat::{amdgpu, arith, memref, vector, Attribute, Const, Dim, Type};
 
-use crate::{Body, MemrefLayout, OpData, OpId, ValueId};
+use crate::{Body, MemrefLayout, OpId, ValueId};
 use mlirformat::{ApFloat, ApInt, Scalar};
 
-const RAW_BUFFER_OPS: [(&str, usize); 7] = [
-    ("amdgpu.raw_buffer_load", 0),
-    ("amdgpu.raw_buffer_store", 1),
-    ("amdgpu.raw_buffer_atomic_fadd", 1),
-    ("amdgpu.raw_buffer_atomic_fmax", 1),
-    ("amdgpu.raw_buffer_atomic_smax", 1),
-    ("amdgpu.raw_buffer_atomic_umin", 1),
-    ("amdgpu.raw_buffer_atomic_cmpswap", 2),
-];
+/// The addressing of a raw buffer op: its buffer, indices, sgpr offset and bounds settings
+struct RawBuffer<'r, 'a> {
+    memref: ValueId,
+    indices: &'r [ValueId],
+    sgpr_offset: &'r [ValueId],
+    bounds_check: &'r Option<Attribute<'a>>,
+    index_offset: &'r Option<Attribute<'a>>,
+}
 
-const WAIT_COUNTERS: [&str; 5] = ["load", "store", "ds", "exp", "tensor"];
+/// The addressing of `op` if it is a raw buffer op
+fn raw_buffer<'r, 'a>(b: &'r Body<'a>, op: OpId) -> Option<RawBuffer<'r, 'a>> {
+    macro_rules! of {
+        ($($ty:ident),*) => {$(
+            if let Some(o) = b[op].typed::<amdgpu::$ty>() {
+                return Some(RawBuffer { memref: o.memref, indices: &o.indices, sgpr_offset: &o.sgpr_offset, bounds_check: &o.bounds_check, index_offset: &o.index_offset });
+            }
+        )*};
+    }
+    of!(RawBufferLoadOp, RawBufferStoreOp, RawBufferAtomicFaddOp, RawBufferAtomicFmaxOp, RawBufferAtomicSmaxOp, RawBufferAtomicUminOp, RawBufferAtomicCmpswapOp);
+    None
+}
 
 const PACKED_SCALES: i64 = 4;
 
-impl Body<'_> {
-    fn amdgpu_group(&self, op: OpId, g: usize) -> crate::Ids<ValueId> {
-        self.operand_group(op, g)
+fn attr_int(a: &Option<Attribute<'_>>) -> Option<i64> {
+    match a.as_ref()? {
+        Attribute::Int { lit, .. } => lit.parse().ok(),
+        _ => None,
     }
+}
 
+impl Body<'_> {
     fn const_u32(&self, v: ValueId) -> Option<i64> {
         if self[v].ty != Type::int(32) {
             return None;
@@ -31,28 +44,22 @@ impl Body<'_> {
         Some(self.const_int(v)?.unsigned() as i64)
     }
 
-    fn raw_buffer_out_of_bounds(&self, op: OpId, memref_group: usize) -> bool {
-        if matches!(self[op].get("boundsCheck"), Some(Attribute::Bool(false))) {
+    fn raw_buffer_out_of_bounds(&self, r: &RawBuffer<'_, '_>) -> bool {
+        if matches!(r.bounds_check, Some(Attribute::Bool(false))) {
             return false;
         }
-        let Some(&mem) = self.amdgpu_group(op, memref_group).first() else { return false };
-        let Type::Shaped(s) = &self[mem].ty else { return false };
+        let Type::Shaped(s) = &self[r.memref].ty else { return false };
         let Some(shape) = s.shape.as_ref().filter(|d| d.iter().all(|d| matches!(d, Dim::Static(_)))) else { return false };
         let Some((strides, offset)) = s.strides_and_offset() else { return false };
-        let index_offset = match self[op].get("indexOffset") {
-            Some(Attribute::Int { lit, .. }) => lit.parse().unwrap_or(0),
-            _ => 0,
-        };
-        let mut result = offset + index_offset;
-        if let Some(&sgpr) = self.amdgpu_group(op, memref_group + 2).first() {
+        let mut result = offset + attr_int(r.index_offset).unwrap_or(0);
+        if let Some(&sgpr) = r.sgpr_offset.first() {
             let Some(v) = self.const_u32(sgpr) else { return false };
             result += v;
         }
-        let indices = self.amdgpu_group(op, memref_group + 1);
-        if strides.len() != indices.len() {
+        if strides.len() != r.indices.len() {
             return false;
         }
-        for (stride, idx) in strides.iter().zip(&indices) {
+        for (stride, idx) in strides.iter().zip(r.indices) {
             let Some(v) = self.const_u32(*idx) else { return false };
             result += stride * v;
         }
@@ -62,64 +69,56 @@ impl Body<'_> {
         let elements: i64 = shape.iter().map(|d| if let Dim::Static(n) = d { *n } else { 0 }).product();
         result >= elements
     }
-
-    fn amdgpu_int(&self, op: OpId, name: &str) -> Option<i64> {
-        match self[op].get(name)? {
-            Attribute::Int { lit, .. } => lit.parse().ok(),
-            _ => None,
-        }
-    }
 }
 
 pub struct AmdgpuCanon;
 
 #[crate::patterns]
 impl AmdgpuCanon {
-    #[rewrite("_")]
+    #[rewrite(_)]
     fn remove_statically_oob_buffer_ops(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
         let b = &*rw.body;
-        let Some(&(_, g)) = RAW_BUFFER_OPS.iter().find(|(n, _)| *n == b[op].name()) else { return false };
-        if !b.raw_buffer_out_of_bounds(op, g) {
+        let Some(r) = raw_buffer(b, op) else { return false };
+        if !b.raw_buffer_out_of_bounds(&r) {
             return false;
         }
         match b[op].results.first() {
-            Some(r) if b[op].name() != "amdgpu.raw_buffer_store" => {
+            Some(r) => {
                 let ty = b[*r].ty.clone();
                 let Some(zero) = Self::zero(&ty) else { return false };
-                rw.replace_with(op, OpData::build("arith.constant").with("value", zero), &[ty]);
+                rw.set_before(op);
+                let c = rw.emit(arith::Constant::new(zero, ty));
+                let v = rw.body[c].results[0];
+                rw.replace_op(op, &[v]);
             }
-            _ => rw.erase_op(op),
+            None => rw.erase_op(op),
         }
         true
     }
 
-    #[rewrite("amdgpu.lds_barrier")]
-    fn erase_redundant_lds_barrier(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
-        if !rw.body.next_op(op).is_some_and(|n| rw.body[n].name() == "amdgpu.lds_barrier") {
+    #[rewrite(amdgpu::LDSBarrierOp)]
+    fn erase_redundant_lds_barrier<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: amdgpu::LDSBarrierOp<'a>) -> bool {
+        if !rw.body.next_op(op).is_some_and(|n| rw.body[n].typed::<amdgpu::LDSBarrierOp>().is_some()) {
             return false;
         }
         rw.erase_op(op);
         true
     }
 
-    #[rewrite("amdgpu.memory_counter_wait")]
-    fn fuse_memory_counter_wait(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(amdgpu::MemoryCounterWaitOp)]
+    fn fuse_memory_counter_wait<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, w: amdgpu::MemoryCounterWaitOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(next) = b.next_op(op).filter(|n| b[*n].name() == "amdgpu.memory_counter_wait") else { return false };
-        let merged: Vec<(&str, Option<i64>)> = WAIT_COUNTERS
-            .iter()
-            .map(|c| {
-                let v = match (b.amdgpu_int(op, c), b.amdgpu_int(next, c)) {
-                    (Some(l), Some(r)) => Some(l.min(r)),
-                    (l, r) => l.or(r),
-                };
-                (*c, v)
-            })
-            .collect();
-        rw.modify(op, |b| {
-            for (c, v) in merged {
+        let Some(next) = b.next_op(op) else { return false };
+        let Some(n) = b[next].typed::<amdgpu::MemoryCounterWaitOp>() else { return false };
+        let min = |l: &Option<Attribute<'_>>, r: &Option<Attribute<'_>>| match (attr_int(l), attr_int(r)) {
+            (Some(l), Some(r)) => Some(l.min(r)),
+            (l, r) => l.or(r),
+        };
+        let merged = [min(&w.load, &n.load), min(&w.store, &n.store), min(&w.ds, &n.ds), min(&w.exp, &n.exp), min(&w.tensor, &n.tensor)];
+        rw.update::<amdgpu::MemoryCounterWaitOp>(op, |w| {
+            for (field, v) in [&mut w.load, &mut w.store, &mut w.ds, &mut w.exp, &mut w.tensor].into_iter().zip(merged) {
                 if let Some(v) = v {
-                    b[op].set(c, Attribute::i32(v));
+                    *field = Some(Attribute::i32(v));
                 }
             }
         });
@@ -127,71 +126,63 @@ impl AmdgpuCanon {
         true
     }
 
-    #[rewrite("amdgpu.gather_to_lds")]
-    fn fold_gather_to_lds_of_cast(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(amdgpu::GatherToLDSOp)]
+    fn fold_gather_to_lds_of_cast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, g: amdgpu::GatherToLDSOp<'a>) -> bool {
         let b = &*rw.body;
-        let sizes = b.segments(op, "operandSegmentSizes").unwrap_or_default();
-        let (src_at, dst_at) = (0, sizes.iter().take(2).sum::<usize>());
-        let mut ops = b[op].operands().to_vec();
-        let mut changed = false;
-        for at in [src_at, dst_at] {
-            if let Some(cast) = b.def_named(ops[at], "memref.cast") {
-                let src = b[cast].operands()[0];
-                if crate::patterns::memref_cast_foldable(&b[src].ty, &b[ops[at]].ty) {
-                    ops[at] = src;
-                    changed = true;
-                }
-            }
-        }
-        if !changed {
+        let uncast = |v: ValueId| {
+            let (_, cast) = b.def_as::<memref::CastOp>(v)?;
+            crate::patterns::memref_cast_foldable(&b[cast.source].ty, &b[v].ty).then_some((cast.source, b[cast.source].ty.clone()))
+        };
+        let (src, dst) = (uncast(g.src), uncast(g.dst));
+        if src.is_none() && dst.is_none() {
             return false;
         }
-        rw.modify(op, |b| b.set_operands(op, ops));
+        rw.update::<amdgpu::GatherToLDSOp>(op, |g| {
+            if let Some((v, t)) = src {
+                (g.src, g.src_ty) = (v, t);
+            }
+            if let Some((v, t)) = dst {
+                (g.dst, g.dst_ty) = (v, t);
+            }
+        });
         true
     }
 
-    #[rewrite("amdgpu.global_load_async_to_lds")]
-    fn fold_global_load_async_to_lds_constant_mask(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(amdgpu::GlobalLoadAsyncToLDSOp)]
+    fn fold_global_load_async_to_lds_constant_mask<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, l: amdgpu::GlobalLoadAsyncToLDSOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(&mask) = b.amdgpu_group(op, 4).first() else { return false };
+        let Some(&mask) = l.mask.first() else { return false };
         let Some(m) = b.constant_of(mask).and_then(|a| Const::try_from(&a).ok()).and_then(|k| k.as_int()) else { return false };
         if m.is_zero() {
             rw.erase_op(op);
             return true;
         }
-        let mut ops = b[op].operands().to_vec();
-        ops.retain(|v| *v != mask);
-        let mut sizes = b.segments(op, "operandSegmentSizes").unwrap_or_default();
-        if let Some(last) = sizes.last_mut() {
-            *last = 0;
-        }
-        rw.modify(op, |b| {
-            b.set_operands(op, ops);
-            b.set_segments(op, "operandSegmentSizes", &sizes);
+        rw.update::<amdgpu::GlobalLoadAsyncToLDSOp>(op, |l| {
+                l.mask.clear();
         });
         true
     }
 
-    #[rewrite("amdgpu.scaled_mfma")]
-    fn pack_scales(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(amdgpu::ScaledMFMAOp)]
+    fn pack_scales<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, mfma: amdgpu::ScaledMFMAOp<'a>) -> bool {
         let mut picks = Vec::new();
-        for at in [3usize, 4] {
+        for (a, scales) in [(true, mfma.scales_a), (false, mfma.scales_b)] {
             let b = &*rw.body;
-            let Some(insert) = b.def_named(b[op].operands()[at], "vector.insert") else { return false };
-            let stored = b[insert].operands()[0];
+            let Some((_, insert)) = b.def_as::<vector::InsertOp>(scales) else { return false };
+            let stored = insert.value_to_store;
             if matches!(&b[stored].ty, Type::Shaped(_)) {
                 return false;
             }
-            let Some(extract) = b.def_named(stored, "vector.extract") else { return false };
-            let src = b[extract].operands()[0];
+            let Some((_, extract)) = b.def_as::<vector::ExtractOp>(stored) else { return false };
+            let src = extract.source;
             let Type::Shaped(s) = &b[src].ty else { return false };
             let Some(shape) = s.shape.as_ref().and_then(|d| d.iter().map(|d| if let Dim::Static(n) = d { Some(*n) } else { None }).collect::<Option<Vec<i64>>>()) else { return false };
             let n: i64 = shape.iter().product();
             if n < PACKED_SCALES {
                 return false;
             }
-            let pos: Vec<i64> = match b[extract].get("static_position") {
-                Some(Attribute::DenseArray { values, .. }) => values.iter().filter_map(|v| v.parse().ok()).collect(),
+            let pos: Vec<i64> = match &extract.static_position {
+                Attribute::DenseArray { values, .. } => values.iter().filter_map(|v| v.parse().ok()).collect(),
                 _ => return false,
             };
             let idx = pos.iter().zip(&shape).fold(0i64, |acc, (p, d)| acc * d + p);
@@ -200,27 +191,33 @@ impl AmdgpuCanon {
                 opsel = PACKED_SCALES - (n - idx);
                 offset = n - PACKED_SCALES;
             }
-            picks.push((at, src, s.elem.as_ref().clone(), n, offset, opsel));
+            picks.push((a, src, s.elem.as_ref().clone(), n, offset, opsel));
         }
         rw.set_before(op);
         let mut news = Vec::new();
-        for (at, src, elem, n, offset, opsel) in picks {
+        for (a, src, elem, n, offset, opsel) in picks {
             let flat = Type::vector(&[n], &[false], elem.clone());
-            let cast = rw.create(OpData::build("vector.shape_cast").operands(&[src]), &[flat]);
+            let src_ty = rw.body[src].ty.clone();
+            let cast = rw.emit(vector::ShapeCastOp::new(src, src_ty, flat.clone()));
             let flat_v = rw.body[cast].results[0];
             let slice_ty = Type::vector(&[PACKED_SCALES], &[false], elem);
-            let data = OpData::build("vector.extract_strided_slice")
-                .operands(&[flat_v])
-                .with("offsets", Attribute::int_array(&[offset]))
-                .with("sizes", Attribute::int_array(&[PACKED_SCALES]))
-                .with("strides", Attribute::int_array(&[1]));
-            let slice = rw.create(data, &[slice_ty]);
-            news.push((at, rw.body[slice].results[0], opsel));
+            let slice = rw.emit(vector::ExtractStridedSliceOp::new(
+                flat_v,
+                Attribute::int_array(&[offset]),
+                Attribute::int_array(&[PACKED_SCALES]),
+                Attribute::int_array(&[1]),
+                flat,
+                slice_ty.clone(),
+            ));
+            news.push((a, rw.body[slice].results[0], slice_ty, opsel));
         }
-        rw.modify(op, |b| {
-            for (at, v, opsel) in news {
-                b.set_operand(op, at, v);
-                b[op].set(if at == 3 { "scalesIdxA" } else { "scalesIdxB" }, Attribute::i32(opsel));
+        rw.update::<amdgpu::ScaledMFMAOp>(op, |m| {
+            for (a, v, ty, opsel) in news {
+                if a {
+                    (m.scales_a, m.scales_a_ty, m.scales_idx_a) = (v, ty, Attribute::i32(opsel));
+                } else {
+                    (m.scales_b, m.scales_b_ty, m.scales_idx_b) = (v, ty, Attribute::i32(opsel));
+                }
             }
         });
         true

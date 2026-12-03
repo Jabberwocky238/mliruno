@@ -6,6 +6,7 @@ use mlirformat::{Attribute, Dim, Type};
 use mlirformat::interfaces::types::Ofr;
 use crate::{Body, Def, GreedyConfig, Mapping, OpData, OpId, Pattern, Rewriter, ValueId};
 use mlirformat::{AffineExpr, AffineMap};
+use mlirformat::{affine, memref, scf};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LinalgLoops {
@@ -137,7 +138,7 @@ impl<'a> Rewriter<'_, 'a> {
 
     fn dim(&mut self, v: ValueId, i: usize) -> ValueId {
         let c = self.index(i64::try_from(i).unwrap_or_default());
-        self.create_or_fold(OpData::build("memref.dim").operands(&[v, c]), &[Type::Index])[0]
+        self.gen_or_fold::<memref::DimOp>(&[v, c], &[Type::Index])[0]
     }
 
     fn index(&mut self, v: i64) -> ValueId {
@@ -156,7 +157,7 @@ impl<'a> Rewriter<'_, 'a> {
         let mut ivs = Vec::new();
         for &[lb, ub, step] in bounds {
             let f = self.with_body(OpData::build("scf.for").operands(&[lb, ub, step]), &[], &[vec![Type::Index]], &mut |rw, _, a| {
-                rw.create(OpData::build("scf.yield"), &[]);
+                rw.gen_op::<scf::YieldOp>(&[], &[]);
                 ivs.push(a[0]);
             });
             let blk = self.body.top_block(f);
@@ -175,7 +176,7 @@ impl<'a> Rewriter<'_, 'a> {
                 _ => OpData::build("affine.for").operands(&[lb, ub]).segments(&[1, 1, 0]).with("lowerBoundMap", Attribute::from(&AffineMap::identity(1))).with("upperBoundMap", Attribute::from(&AffineMap::identity(1))),
             };
             let f = self.with_body(data.with("step", Attribute::index(step)), &[], &[vec![Type::Index]], &mut |rw, _, a| {
-                rw.create(OpData::build("affine.yield"), &[]);
+                rw.gen_op::<affine::AffineYieldOp>(&[], &[]);
                 ivs.push(a[0]);
             });
             let blk = self.body.top_block(f);
@@ -198,7 +199,7 @@ impl<'a> Rewriter<'_, 'a> {
             operands.extend(bounds[..n].iter().map(|b| b[k]));
         }
         let p = self.with_body(OpData::build("scf.parallel").operands(&operands).segments(&[n, n, n, 0]), &[], &[vec![Type::Index; n]], &mut |rw, _, a| {
-            rw.create(OpData::build("scf.reduce"), &[]);
+            rw.gen_op::<scf::ReduceOp>(&[], &[]);
             ivs.extend_from_slice(a);
         });
         let blk = self.body.top_block(p);

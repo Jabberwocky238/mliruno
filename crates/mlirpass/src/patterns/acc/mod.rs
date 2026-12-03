@@ -1,38 +1,50 @@
-use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::{OpData, OpId, Rewriter};
+use mlirformat::acc::{AtomicUpdateOp, AtomicWriteOp, EnterDataOp, ExitDataOp, HostDataOp, KernelEnvironmentOp, UpdateOp, WaitOp, YieldOp};
+use mlirformat::{Op, Type};
 
-const IF_COND: usize = 0;
+use crate::{OpId, Rewriter, ValueId};
 
-const KE_WAIT_DEVNUM: usize = 2;
-const KE_WAITS: usize = 3;
+/// An acc op run only if its optional `if` condition holds
+trait IfCond<'a>: Op<'a> {
+    fn cond(&self) -> &Vec<ValueId>;
+    fn cond_mut(&mut self) -> &mut Vec<ValueId>;
+}
+
+macro_rules! if_cond {
+    ($($op:ident),*) => {$(
+        impl<'a> IfCond<'a> for $op<'a> {
+            fn cond(&self) -> &Vec<ValueId> {
+                &self.if_cond
+            }
+
+            fn cond_mut(&mut self) -> &mut Vec<ValueId> {
+                &mut self.if_cond
+            }
+        }
+    )*};
+}
+
+if_cond!(EnterDataOp, ExitDataOp, UpdateOp, HostDataOp);
 
 pub struct AccCanon;
 
 impl AccCanon {
-    fn constant_if(rw: &Rewriter<'_, '_>, op: OpId) -> Option<bool> {
+    /// The value of `op`'s `if` condition, if it has one that is a constant
+    fn constant_if<'a, T: IfCond<'a>>(rw: &Rewriter<'_, 'a>, op: OpId) -> Option<bool> {
         let b = &*rw.body;
-        let segs = b.segments(op, "operandSegmentSizes")?;
-        if segs.get(IF_COND) != Some(&1) {
-            return None;
-        }
-        b.int_constant(b[op].operands()[0]).map(|v| v != 0)
+        let &[c] = b[op].typed::<T>()?.cond().as_slice() else { return None };
+        b.int_constant(c).map(|v| v != 0)
     }
 
-    fn drop_if(rw: &mut Rewriter<'_, '_>, op: OpId) {
-        rw.modify(op, |body| {
-            let mut segs = body.segments(op, "operandSegmentSizes").unwrap_or_default();
-            segs[IF_COND] = 0;
-            body.erase_operands(op, &[0]);
-            body.set_segments(op, "operandSegmentSizes", &segs);
-        });
+    fn drop_if<'a, T: IfCond<'a>>(rw: &mut Rewriter<'_, 'a>, op: OpId) {
+        rw.update::<T>(op, |o| o.cond_mut().clear());
     }
 
-    fn constant_if_condition(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-        let Some(c) = Self::constant_if(rw, op) else { return false };
+    fn constant_if_condition<'a, T: IfCond<'a>>(rw: &mut Rewriter<'_, 'a>, op: OpId) -> bool {
+        let Some(c) = Self::constant_if::<T>(rw, op) else { return false };
         if c {
-            Self::drop_if(rw, op);
+            Self::drop_if::<T>(rw, op);
         } else {
             rw.erase_op(op);
         }
@@ -42,29 +54,29 @@ impl AccCanon {
 
 #[crate::patterns]
 impl AccCanon {
-    #[rewrite("acc.enter_data", name = "RemoveConstantIfConditionEnterData")]
-    fn remove_constant_if_enter_data(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-        Self::constant_if_condition(rw, op)
+    #[rewrite(EnterDataOp, name = "RemoveConstantIfConditionEnterData")]
+    fn remove_constant_if_enter_data<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: EnterDataOp<'a>) -> bool {
+        Self::constant_if_condition::<EnterDataOp>(rw, op)
     }
 
-    #[rewrite("acc.exit_data", name = "RemoveConstantIfConditionExitData")]
-    fn remove_constant_if_exit_data(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-        Self::constant_if_condition(rw, op)
+    #[rewrite(ExitDataOp, name = "RemoveConstantIfConditionExitData")]
+    fn remove_constant_if_exit_data<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: ExitDataOp<'a>) -> bool {
+        Self::constant_if_condition::<ExitDataOp>(rw, op)
     }
 
-    #[rewrite("acc.update", name = "RemoveConstantIfConditionUpdate")]
-    fn remove_constant_if_update(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-        Self::constant_if_condition(rw, op)
+    #[rewrite(UpdateOp, name = "RemoveConstantIfConditionUpdate")]
+    fn remove_constant_if_update<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: UpdateOp<'a>) -> bool {
+        Self::constant_if_condition::<UpdateOp>(rw, op)
     }
 
-    #[rewrite("acc.host_data", name = "RemoveConstantIfConditionWithRegionHostData")]
-    fn remove_constant_if_host_data(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-        let Some(c) = Self::constant_if(rw, op) else { return false };
+    #[rewrite(HostDataOp, name = "RemoveConstantIfConditionWithRegionHostData")]
+    fn remove_constant_if_host_data<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, h: HostDataOp<'a>) -> bool {
+        let Some(c) = Self::constant_if::<HostDataOp>(rw, op) else { return false };
         if c {
-            Self::drop_if(rw, op);
+            Self::drop_if::<HostDataOp>(rw, op);
             return true;
         }
-        let block = rw.body[rw.body[op].regions()[0]].blocks[0];
+        let block = rw.body[h.region].blocks[0];
         let term = rw.body.last_op(block).expect("a terminator");
         let parent = rw.body[op].parent.expect("placed");
         rw.inline_block_before(block, parent, Some(op), &[]);
@@ -74,41 +86,40 @@ impl AccCanon {
         true
     }
 
-    #[rewrite("acc.atomic.update", name = "AccAtomicUpdate")]
-    fn atomic_update(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(AtomicUpdateOp, name = "AccAtomicUpdate")]
+    fn atomic_update<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, u: AtomicUpdateOp<'a>) -> bool {
         let b = &*rw.body;
-        let Some(&block) = b[op].regions().first().and_then(|r| b[*r].blocks.first()) else { return false };
+        let Some(&block) = b[u.region].blocks.first() else { return false };
         let Some(first) = b.first_op(block) else { return false };
-        if b[first].name() != "acc.yield" {
-            return false;
-        }
-        let (Some(&yielded), Some(&arg)) = (b[first].operands().first(), b[block].args.first()) else { return false };
+        let Some(y) = b[first].typed::<YieldOp>() else { return false };
+        let (Some(&yielded), Some(&arg)) = (y.operands.first(), b[block].args.first()) else { return false };
         if yielded == arg {
             rw.erase_op(op);
             return true;
         }
-        let mut operands = vec![b[op].operands()[0], yielded];
-        operands.extend(b[op].operands().get(1).copied());
-        rw.replace_with(op, OpData::build("acc.atomic.write").operands(&operands), &[]);
+        let (x_ty, expr_ty) = (u.x_ty.clone(), b[yielded].ty.clone());
+        rw.set_before(op);
+        rw.emit(AtomicWriteOp::new(u.x, yielded, u.if_cond.clone(), x_ty, expr_ty, Type::int(1)));
+        rw.erase_op(op);
         true
     }
 
-    #[rewrite("acc.kernel_environment")]
-    fn remove_empty_kernel_environment(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(KernelEnvironmentOp)]
+    fn remove_empty_kernel_environment<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, k: KernelEnvironmentOp<'a>) -> bool {
         let b = &*rw.body;
-        let block = b[b[op].regions()[0]].blocks[0];
+        let block = b[k.region].blocks[0];
         if b.first_op(block).is_some() {
             return false;
         }
-        let waits = b.operand_group(op, KE_WAITS).to_vec();
-        let devnum = b.operand_group(op, KE_WAIT_DEVNUM).to_vec();
-        if waits.is_empty() && b[op].get("waitOnly").is_none() {
+        if k.wait_operands.is_empty() && !k.wait_only {
             rw.erase_op(op);
             return true;
         }
-        let mut operands: Vec<_> = waits.clone();
-        operands.extend(&devnum);
-        rw.replace_with(op, OpData::build("acc.wait").operands(&operands).segments(&[waits.len(), 0, devnum.len(), 0]), &[]);
+        let ty = |vs: &[ValueId]| vs.iter().map(|v| b[*v].ty.clone()).collect::<Vec<_>>();
+        let wait = WaitOp::new(k.wait_operands.clone(), Vec::new(), k.wait_devnum.clone(), Vec::new(), false, ty(&k.wait_operands), Vec::new(), ty(&k.wait_devnum), Type::int(1));
+        rw.set_before(op);
+        rw.emit(wait);
+        rw.erase_op(op);
         true
     }
 }

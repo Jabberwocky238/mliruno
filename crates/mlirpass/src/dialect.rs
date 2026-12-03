@@ -88,6 +88,17 @@ impl<'a> Body<'a> {
     }
 }
 
+impl<'a> crate::Rewriter<'_, 'a> {
+    /// Runs `f` on `op` as the interface `I` with the rewriter, for an interface method that
+    /// builds: `op`'s struct is copied, so `f` may change the body
+    pub fn with_iface<I: Interface + ?Sized, R>(&mut self, op: OpId, f: impl FnOnce(&I::Dyn<'a>, &mut Self) -> R) -> Option<R> {
+        let interfaces = self.body.ctx.interfaces;
+        let o = self.body[op].op.clone_box();
+        let i = interfaces.implementations.cast::<I>(&*o)?;
+        Some(f(i, self))
+    }
+}
+
 pub trait Dialect: Sync {
     fn namespace(&self) -> &str;
 

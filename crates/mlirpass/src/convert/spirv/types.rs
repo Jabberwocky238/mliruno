@@ -6,6 +6,7 @@ use mlirformat::{Attribute, Dim, FloatKind, Shaped, ShapedKind, Signedness, Type
 
 use super::TargetEnv;
 use crate::{MemrefLayout, OpData, Rewriter, TypeConverter, ValueId};
+use mlirformat::builtin;
 
 #[derive(Debug, Clone, Copy)]
 pub struct SpirvOptions {
@@ -299,12 +300,12 @@ impl<'t> SpirvTypes<'t> {
         tc.conversion(move |t| Some(self.convert(t).map(|t| vec![t])));
         tc.source(move |rw, ty, inputs| {
             self.cast_to_source(rw, ty, inputs).or_else(|| {
-                let o = rw.create(OpData::build("builtin.unrealized_conversion_cast").operands(inputs), core::slice::from_ref(ty));
+                let o = rw.gen_op::<builtin::UnrealizedConversionCast>(inputs, core::slice::from_ref(ty));
                 Some(rw.body[o].results[0])
             })
         });
         tc.target(|rw, types, inputs, _| {
-            let o = rw.create(OpData::build("builtin.unrealized_conversion_cast").operands(inputs), types);
+            let o = rw.gen_op::<builtin::UnrealizedConversionCast>(inputs, types);
             Some(rw.body[o].results.clone().to_vec())
         });
         tc

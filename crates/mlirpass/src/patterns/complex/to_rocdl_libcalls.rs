@@ -4,6 +4,7 @@ use mlirformat::{ApFloat, Attribute, Const, FloatKind, Scalar, Type};
 
 use crate::patterns;
 use crate::{ConversionRewriter, Libm, OpData, OpId, ValueId};
+use mlirformat::{arith, complex};
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -69,12 +70,12 @@ impl ComplexToRocdlLibCalls {
         };
         let fm = b[op].get("fastmath");
         cr.rw.set_before(op);
-        let real = cr.build(OpData::build("arith.sitofp").operands(&[rhs]), exp_ty.clone());
+        let real = cr.gen1::<arith::SIToFP>(&[rhs], exp_ty.clone());
         let zero = Scalar::Float(ApFloat::from_f64(k, 0.0).unwrap_or_else(|| ApFloat::from_f64(FloatKind::F32, 0.0).expect("f32")));
         let value: Attribute<'_> = if matches!(exp_ty, Type::Shaped(_)) { Const::splat(zero, exp_ty.clone()).into() } else { Const::scalar(zero, exp_ty.clone()).into() };
         let imag = cr.build(OpData::build("arith.constant").with("value", value), exp_ty);
         let lhs_ty = cr.rw.body[lhs].ty.clone();
-        let exponent = cr.build(OpData::build("complex.create").operands(&[real, imag]), lhs_ty);
+        let exponent = cr.gen1::<complex::CreateOp>(&[real, imag], lhs_ty);
         let mut d = OpData::build("complex.pow").operands(&[lhs, exponent]);
         if let Some(f) = fm {
             d.set("fastmath", f);

@@ -4,6 +4,7 @@ use mlirformat::{Attribute, Type};
 
 use crate::patterns;
 use crate::{ConversionRewriter, ConversionTarget, OpData, OpId, TypeConverter, ValueId};
+use mlirformat::scf;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -38,7 +39,7 @@ impl ScfStructural {
 
     #[convert("scf.yield")]
     fn yield_op(cr: &mut Cr<'_, '_, '_>, op: OpId, o: &[Vec<ValueId>]) -> bool {
-        cr.replace_new(op, OpData::build("scf.yield").operands(&o.concat()), &[]);
+        cr.replace_gen::<scf::YieldOp>(op, &o.concat(), &[]);
         true
     }
 

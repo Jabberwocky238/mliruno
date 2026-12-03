@@ -1,10 +1,20 @@
+use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
+use core::ops::Range;
 
-use mlirformat::{AffineExpr, AffineMap, Dim};
+use mlirformat::interfaces::destination_style_op_interface::DestinationStyleOpInterface;
+use mlirformat::interfaces::infer_type_op_interface::ReifyRankedShapedTypeOpInterface;
+use mlirformat::interfaces::op_asm_interface::OpAsmOpInterface;
+use mlirformat::interfaces::side_effect_interfaces::{ConditionallySpeculatable, MemoryEffectOpInterface};
+use mlirformat::interfaces::types::{EffectInstance, Ofr, Operand, Speculatability};
+use mlirformat::interfaces::Implementations;
+use mlirformat::linalg::{PackOp, SoftmaxOp, UnPackOp, WinogradFilterTransformOp, WinogradInputTransformOp, WinogradOutputTransformOp};
+use mlirformat::linalg_hand::*;
+use mlirformat::{AffineExpr, AffineMap, Attribute, Dim, EffectKind, Error, ShapedKind, Type};
 
-use crate::{Body, OpId, OpInterfaces};
-use mlirformat::interfaces::types::{EffectInstance};
-use mlirformat::EffectKind;
+use crate::asm_names::fixed_result_name;
+use crate::{BlockId, Body, BodyCx, Dialect, OpId, RegionId, Rewriter, ValueId};
 
 #[path = "linalg_named.gen.rs"]
 mod named;
@@ -48,164 +58,317 @@ impl OpDsl<'_> {
 
 pub struct LinalgDialect;
 
-impl LinalgDialect {
-    fn pack_speculatability(b: &Body<'_>, op: OpId) -> Option<bool> {
-        let pack = b[op].name() == "linalg.pack";
-        let segs = b.segments(op, "operandSegmentSizes");
-        if pack && segs.as_ref().is_some_and(|s| s.get(2) == Some(&1)) {
-            return Some(false);
-        }
-        let tiles = b.dense_i64(op, "static_inner_tiles");
-        let first_dynamic = if pack { segs.as_ref().map_or(2, |s| s[..3].iter().sum()) } else { 2 };
-        let dynamic_operands = b[op].operands();
-        let mut dynamic = dynamic_operands[first_dynamic..].iter();
-        let packed = &b[b[op].operands()[usize::from(pack)]].ty;
-        let shape = packed.shape()?;
-        let dims = &shape[shape.len() - tiles.len()..];
-        for (d, t) in dims.iter().zip(&tiles) {
-            let constant = *t != i64::MIN || dynamic.next().is_some_and(|v| b.int_constant(*v).is_some());
-            if !constant || !matches!(d, Dim::Static(_)) {
-                return None;
-            }
-        }
-        Some(false)
-    }
+
+/// The operands a destination-style linalg op writes: the range of its operand indices
+trait Inits {
+    fn inits(&self) -> Range<usize>;
 }
 
-impl OpInterfaces for LinalgDialect {
+/// Implements `DestinationStyleOpInterface`, `MemoryEffectOpInterface`,
+/// `ConditionallySpeculatable` and `ReifyRankedShapedTypeOpInterface` for linalg structured op
+/// structs; `@register` registers them
+macro_rules! structured {
+    (@register $i:ident: STRUCTURED) => {
+        structured!(@register $i: Abs, Add, BatchMatmul, BatchMatvec, BatchMmt4d, BatchReduceMatmul, BatchVecmat, Ceil, Contract, Conv1dNcwFcw, Conv1dNwcWcf, Conv1d, Conv2dNchwFchw, Conv2dNchwFchwQ, Conv2dNgchwFgchw, Conv2dNgchwGfchw, Conv2dNgchwGfchwQ, Conv2dNhwcFhwc, Conv2dNhwcFhwcQ, Conv2dNhwcHwcf, Conv2dNhwcHwcfQ, Conv2dNhwgcGfhwc, Conv2dNhwgcGfhwcQ, Conv2d, Conv3dNcdhwFcdhw, Conv3dNdhwcDhwcf, Conv3dNdhwcDhwcfQ, Conv3d, Copy, DepthwiseConv1dNcwCw, DepthwiseConv1dNwcWc, DepthwiseConv1dNwcWcm, DepthwiseConv2dNchwChw, DepthwiseConv2dNhwcHwc, DepthwiseConv2dNhwcHwcQ, DepthwiseConv2dNhwcHwcm, DepthwiseConv2dNhwcHwcmQ, DepthwiseConv3dNcdhwCdhw, DepthwiseConv3dNdhwcDhwc, DepthwiseConv3dNdhwcDhwcm, Div, DivUnsigned, Dot, Elementwise, Erf, Exp, Fill, FillRng2d, Floor, Generic, Log, Matmul, Matvec, Max, Min, Mmt4d, Mul, Negf, PoolingNchwMax, PoolingNchwSum, PoolingNcwMax, PoolingNcwSum, PoolingNdhwcMax, PoolingNdhwcMin, PoolingNdhwcSum, PoolingNhwcMax, PoolingNhwcMaxUnsigned, PoolingNhwcMin, PoolingNhwcMinUnsigned, PoolingNhwcSum, PoolingNwcMax, PoolingNwcMaxUnsigned, PoolingNwcMin, PoolingNwcMinUnsigned, PoolingNwcSum, Powf, QuantizedBatchMatmul, QuantizedMatmul, Reciprocal, Round, Rsqrt, Select, Sqrt, Square, Sub, Tanh, Vecmat);
+    };
+    (@register $i:ident: $($op:ident),+ $(,)?) => {$(
+        mlirformat::implement!($i, BodyCx, $op: DestinationStyleOpInterface, MemoryEffectOpInterface, ConditionallySpeculatable, ReifyRankedShapedTypeOpInterface);
+    )+};
+    (@inputs_outputs $($op:ident),+ $(,)?) => {$(
+        impl Inits for $op<'_> {
+            fn inits(&self) -> Range<usize> {
+                self.inputs.len()..self.inputs.len() + self.outputs.len()
+            }
+        }
+
+        structured!($op);
+    )+};
+    (@second $($op:ident),+ $(,)?) => {$(
+        impl Inits for $op<'_> {
+            fn inits(&self) -> Range<usize> {
+                1..2
+            }
+        }
+    )+};
+    ($($op:ident),+ $(,)?) => {$(
+        dps!($op);
+
+        impl<'a> ConditionallySpeculatable<'a, BodyCx> for $op<'a> {
+            fn get_speculatability(&self, b: &Body<'a>, op: OpId) -> Speculatability {
+                if b[op].operands().iter().any(|v| is_memref(&b[*v].ty)) { Speculatability::NotSpeculatable } else { Speculatability::RecursivelySpeculatable }
+            }
+        }
+
+        impl<'a> ReifyRankedShapedTypeOpInterface<'a, BodyCx> for $op<'a> {
+            fn reify_result_shapes(&self, rw: &mut Rewriter<'_, 'a>, op: OpId) -> Result<Vec<Vec<Ofr>>, Error> {
+                reify_structured(rw, op, self.inits()).ok_or_else(|| Error::from(concat!(stringify!($op), ": cannot reify the result shapes")))
+            }
+
+            reify_parts!($op);
+        }
+    )+};
+}
+
+/// `DestinationStyleOpInterface` and `MemoryEffectOpInterface` for a struct with `Inits`
+macro_rules! dps {
+    ($op:ident) => {
+        impl<'a> DestinationStyleOpInterface<'a, BodyCx> for $op<'a> {
+            fn get_dps_inits_mutable(&self, _: &Body<'a>, op: OpId) -> Vec<Operand> {
+                self.inits().map(|i| (op, i)).collect()
+            }
+        }
+
+        impl<'a> MemoryEffectOpInterface<'a, BodyCx> for $op<'a> {
+            fn get_effects(&self, b: &Body<'a>, op: OpId) -> Vec<EffectInstance> {
+                dps_effects(b, op, self.inits())
+            }
+        }
+    };
+}
+
+/// `reify_shape_of_result` and `reify_dim_of_result` from `reify_result_shapes`
+macro_rules! reify_parts {
+    ($op:ident) => {
+        fn reify_shape_of_result(&self, rw: &mut Rewriter<'_, 'a>, op: OpId, result_index: i32) -> Result<Vec<Ofr>, Error> {
+            let mut all = self.reify_result_shapes(rw, op)?;
+            usize::try_from(result_index).ok().filter(|i| *i < all.len()).map(|i| all.swap_remove(i)).ok_or_else(|| Error::from(concat!(stringify!($op), ": no such result")))
+        }
+
+        fn reify_dim_of_result(&self, rw: &mut Rewriter<'_, 'a>, op: OpId, result_index: i32, dim: i32) -> Result<Ofr, Error> {
+            let shape = self.reify_shape_of_result(rw, op, result_index)?;
+            usize::try_from(dim).ok().and_then(|d| shape.get(d).copied()).ok_or_else(|| Error::from(concat!(stringify!($op), ": no such dim")))
+        }
+    };
+}
+
+impl Dialect for LinalgDialect {
     fn namespace(&self) -> &str {
         "linalg"
     }
 
-    fn asm_result_names(&self, b: &crate::Body<'_>, op: crate::OpId) -> alloc::vec::Vec<(crate::ValueId, alloc::borrow::Cow<'static, str>)> {
-        let name = match &*b[op].name() {
-            "linalg.map" => "mapped",
-            "linalg.reduce" => "reduced",
-            "linalg.transpose" => "transposed",
-            "linalg.broadcast" => "broadcasted",
-            "linalg.pack" => "pack",
-            "linalg.unpack" => "unpack",
-            _ => return alloc::vec::Vec::new(),
-        };
-        b.result_named(op, name)
-    }
-
-    fn asm_block_arg_names(&self, b: &crate::Body<'_>, op: crate::OpId, r: crate::RegionId) -> alloc::vec::Vec<(crate::ValueId, alloc::borrow::Cow<'static, str>)> {
-        let n = b[op].operands().len();
-        let (inputs, inits, out) = match &*b[op].name() {
-            "linalg.generic" => (b.operand_group(op, 0).len(), b.operand_group(op, 1).len(), "out"),
-            "linalg.map" => (n.saturating_sub(1), 1, "init"),
-            "linalg.reduce" => (n / 2, n / 2, "init"),
-            _ => return alloc::vec::Vec::new(),
-        };
-        let Some(entry) = b[r].blocks.first() else { return alloc::vec::Vec::new() };
-        let args = &b[*entry].args;
-        let ins = args.iter().take(inputs).map(|a| (*a, "in".into()));
-        let outs = args.iter().skip(args.len().saturating_sub(inits)).map(|a| (*a, out.into()));
-        ins.chain(outs).collect()
+    fn implement(&self, i: &mut Implementations) {
+        structured!(@register i: STRUCTURED);
+        structured!(@register i: Map, Reduce, Broadcast, Transpose, WinogradFilterTransformOp, WinogradInputTransformOp, WinogradOutputTransformOp);
+        mlirformat::implement!(i, BodyCx, SoftmaxOp: DestinationStyleOpInterface, MemoryEffectOpInterface, ConditionallySpeculatable, ReifyRankedShapedTypeOpInterface);
+        mlirformat::implement!(i, BodyCx, PackOp: OpAsmOpInterface, DestinationStyleOpInterface, MemoryEffectOpInterface, ConditionallySpeculatable);
+        mlirformat::implement!(i, BodyCx, UnPackOp: OpAsmOpInterface, DestinationStyleOpInterface, MemoryEffectOpInterface, ConditionallySpeculatable);
+        mlirformat::implement!(i, BodyCx, Map: OpAsmOpInterface);
+        mlirformat::implement!(i, BodyCx, Reduce: OpAsmOpInterface);
+        mlirformat::implement!(i, BodyCx, Transpose: OpAsmOpInterface);
+        mlirformat::implement!(i, BodyCx, Broadcast: OpAsmOpInterface);
+        mlirformat::implement!(i, BodyCx, Generic: OpAsmOpInterface);
     }
 
     #[cfg(feature = "dialect.bufferization")]
     fn bufferizable(&self, name: &str) -> Option<&dyn crate::Bufferizable> {
         Self::bufferizable_op(name)
     }
+}
 
-    fn reify<'a>(&self, rw: &mut crate::Rewriter<'_, 'a>, op: OpId) -> Option<Vec<Vec<mlirformat::interfaces::types::Ofr>>> {
-        match &*rw.body[op].name() {
-            "linalg.softmax" => Self::reify_softmax(rw, op),
-            "linalg.pack" | "linalg.unpack" => None,
-            _ => Self::reify_structured(rw, op),
-        }
-    }
+structured!(@inputs_outputs Abs, Add, BatchMatmul, BatchMatvec, BatchMmt4d, BatchReduceMatmul, BatchVecmat, Ceil, Contract, Conv1dNcwFcw, Conv1dNwcWcf, Conv1d, Conv2dNchwFchw, Conv2dNchwFchwQ, Conv2dNgchwFgchw, Conv2dNgchwGfchw, Conv2dNgchwGfchwQ, Conv2dNhwcFhwc, Conv2dNhwcFhwcQ, Conv2dNhwcHwcf, Conv2dNhwcHwcfQ, Conv2dNhwgcGfhwc, Conv2dNhwgcGfhwcQ, Conv2d, Conv3dNcdhwFcdhw, Conv3dNdhwcDhwcf, Conv3dNdhwcDhwcfQ, Conv3d, Copy, DepthwiseConv1dNcwCw, DepthwiseConv1dNwcWc, DepthwiseConv1dNwcWcm, DepthwiseConv2dNchwChw, DepthwiseConv2dNhwcHwc, DepthwiseConv2dNhwcHwcQ, DepthwiseConv2dNhwcHwcm, DepthwiseConv2dNhwcHwcmQ, DepthwiseConv3dNcdhwCdhw, DepthwiseConv3dNdhwcDhwc, DepthwiseConv3dNdhwcDhwcm, Div, DivUnsigned, Dot, Elementwise, Erf, Exp, Fill, FillRng2d, Floor, Generic, Log, Matmul, Matvec, Max, Min, Mmt4d, Mul, Negf, PoolingNchwMax, PoolingNchwSum, PoolingNcwMax, PoolingNcwSum, PoolingNdhwcMax, PoolingNdhwcMin, PoolingNdhwcSum, PoolingNhwcMax, PoolingNhwcMaxUnsigned, PoolingNhwcMin, PoolingNhwcMinUnsigned, PoolingNhwcSum, PoolingNwcMax, PoolingNwcMaxUnsigned, PoolingNwcMin, PoolingNwcMinUnsigned, PoolingNwcSum, Powf, QuantizedBatchMatmul, QuantizedMatmul, Reciprocal, Round, Rsqrt, Select, Sqrt, Square, Sub, Tanh, Vecmat);
 
-    fn effects(&self, b: &Body<'_>, op: OpId) -> Option<Vec<EffectInstance>> {
-        use EffectKind::{Read, Write};
-        let n = b[op].operands().len();
-        let inits = b.dps_inits(op).unwrap_or(n..n);
-        let (ins, outs) = (&b[op].operands()[..inits.start], &b[op].operands()[inits]);
-        let entry = b[op].regions().first().and_then(|r| b[*r].blocks.first()).map(|blk| &b[*blk].args);
-        let mut out: Vec<_> = ins.iter().filter(|v| b.is_memref(**v)).map(|v| EffectInstance::on(Read, Some(*v))).collect();
-        for (j, v) in outs.iter().enumerate().filter(|(_, v)| b.is_memref(**v)) {
-            let used = entry.and_then(|args| args.get(ins.len() + j)).is_some_and(|a| !b[*a].uses.is_empty());
-            if used {
-                out.push(EffectInstance::on(Read, Some(*v)));
-            }
-            out.push(EffectInstance::on(Write, Some(*v)));
-        }
-        Some(out)
-    }
-
-    fn speculatability(&self, b: &Body<'_>, op: OpId) -> Option<bool> {
-        match &*b[op].name() {
-            "linalg.pack" | "linalg.unpack" => Self::pack_speculatability(b, op),
-            _ => b[op].operands().iter().all(|v| !b.is_memref(*v)).then_some(true),
-        }
+impl Inits for Map<'_> {
+    fn inits(&self) -> Range<usize> {
+        self.inputs.len()..self.inputs.len() + 1
     }
 }
 
-impl LinalgDialect {
-    fn reify_softmax(rw: &mut crate::Rewriter<'_, '_>, op: OpId) -> Option<Vec<Vec<mlirformat::interfaces::types::Ofr>>> {
-        use mlirformat::interfaces::types::Ofr;
-        let (input, output) = (rw.body[op].operands()[0], *rw.body[op].operands().get(1)?);
-        let (ins, outs) = (rw.body[input].ty.dims()?, rw.body[output].ty.dims()?);
-        let sizes = (0..outs.len())
-            .map(|d| {
-                if outs[d] != Dim::DYNAMIC {
-                    Ofr::C(ins[d])
-                } else {
-                    Ofr::V(rw.fold_dim(input, d))
-                }
-            })
-            .collect();
-        Some(alloc::vec![sizes])
+impl Inits for Reduce<'_> {
+    fn inits(&self) -> Range<usize> {
+        let n = self.operands.len();
+        n / 2..n
+    }
+}
+
+structured!(@second Broadcast, Transpose, WinogradFilterTransformOp, WinogradInputTransformOp, WinogradOutputTransformOp, SoftmaxOp, PackOp, UnPackOp);
+structured!(Map, Reduce, Broadcast, Transpose, WinogradFilterTransformOp, WinogradInputTransformOp, WinogradOutputTransformOp);
+dps!(SoftmaxOp);
+dps!(PackOp);
+dps!(UnPackOp);
+
+fixed_result_name! {
+    Transpose => "transposed", Broadcast => "broadcasted", PackOp => "pack", UnPackOp => "unpack",
+}
+
+impl<'a> OpAsmOpInterface<'a, BodyCx> for Generic<'a> {
+    fn get_asm_result_names(&self, _: &Body<'a>, _: OpId, _: &mut dyn FnMut(ValueId, &str)) {}
+
+    fn get_asm_block_argument_names(&self, b: &Body<'a>, _: OpId, region: RegionId, set_name_fn: &mut dyn FnMut(ValueId, &str)) {
+        block_arg_names(b, region, self.inputs.len(), self.outputs.len(), "out", set_name_fn);
     }
 
-    fn reify_structured(rw: &mut crate::Rewriter<'_, '_>, op: OpId) -> Option<Vec<Vec<mlirformat::interfaces::types::Ofr>>> {
-        use mlirformat::interfaces::types::Ofr;
-        let maps = rw.body.indexing_maps(op)?;
-        let inits = rw.body.dps_inits(op)?;
-        let operands = rw.body[op].operands().to_vec();
-        let ranks: Vec<usize> = operands.iter().map(|v| rw.body[*v].ty.dims().map_or(0, |d| d.len())).collect();
-        let loops = maps.first()?.dims;
-        let all: Vec<AffineExpr> = maps.iter().flat_map(|m| m.results.iter().cloned()).collect();
-        let flat = all.len() as u32;
-        let mut inv: Vec<Option<AffineExpr>> = alloc::vec![None; loops as usize];
-        for (i, e) in all.iter().enumerate() {
-            if let AffineExpr::Dim(d) = e
-                && inv[*d as usize].is_none()
-            {
-                inv[*d as usize] = Some(AffineExpr::Dim(i as u32));
-            }
-        }
-        let shapes_to_loops = AffineMap { dims: flat, syms: 0, results: inv.into_iter().collect::<Option<Vec<_>>>()? };
-        let first: usize = ranks[..inits.start].iter().sum();
-        let last = first + ranks[inits.clone()].iter().sum::<usize>();
-        let results = AffineMap { dims: loops, syms: 0, results: all[first..last].to_vec() }.compose(&shapes_to_loops);
-        let on_inits = |e: &AffineExpr| {
-            let mut hit = false;
-            e.walk(&mut |x| hit |= matches!(x, AffineExpr::Dim(d) if (first..last).contains(&(*d as usize))));
-            hit
-        };
-        let dims: Vec<Ofr> = operands.iter().zip(&ranks).flat_map(|(v, r)| (0..*r).map(move |i| (*v, i))).collect::<Vec<_>>().into_iter().map(|(v, i)| rw.mixed_size(v, i)).collect();
-        let values: Vec<Ofr> = results.results.iter().map(|e| rw.composed_folded_apply(AffineMap { dims: flat, syms: 0, results: alloc::vec![e.clone()] }, &dims)).collect();
-        let mut pos = 0;
-        let mut out = Vec::new();
-        for init in operands[inits].iter().copied() {
-            let shape = rw.body[init].ty.dims().unwrap_or_default();
-            let mut sizes = Vec::new();
-            for (d, s) in shape.iter().enumerate() {
-                sizes.push(if *s != Dim::DYNAMIC {
-                    Ofr::C(*s)
-                } else {
-                    let size = if on_inits(&results.results[pos]) { Ofr::V(rw.fold_dim(init, d)) } else { values[pos] };
-                    Ofr::V(rw.value_of(size))
-                });
-                pos += 1;
-            }
-            out.push(sizes);
-        }
-        Some(out)
+    fn get_asm_block_names(&self, _: &Body<'a>, _: OpId, _: &mut dyn FnMut(BlockId, &str)) {}
+
+    fn get_default_dialect(&self, _: &Body<'a>, _: OpId) -> String {
+        String::new()
     }
+}
+
+impl<'a> OpAsmOpInterface<'a, BodyCx> for Map<'a> {
+    fn get_asm_result_names(&self, b: &Body<'a>, op: OpId, set_name_fn: &mut dyn FnMut(ValueId, &str)) {
+        if let Some(r) = b[op].results.first() {
+            set_name_fn(*r, "mapped");
+        }
+    }
+
+    fn get_asm_block_argument_names(&self, b: &Body<'a>, _: OpId, region: RegionId, set_name_fn: &mut dyn FnMut(ValueId, &str)) {
+        block_arg_names(b, region, self.inputs.len(), 1, "init", set_name_fn);
+    }
+
+    fn get_asm_block_names(&self, _: &Body<'a>, _: OpId, _: &mut dyn FnMut(BlockId, &str)) {}
+
+    fn get_default_dialect(&self, _: &Body<'a>, _: OpId) -> String {
+        String::new()
+    }
+}
+
+impl<'a> OpAsmOpInterface<'a, BodyCx> for Reduce<'a> {
+    fn get_asm_result_names(&self, b: &Body<'a>, op: OpId, set_name_fn: &mut dyn FnMut(ValueId, &str)) {
+        if let Some(r) = b[op].results.first() {
+            set_name_fn(*r, "reduced");
+        }
+    }
+
+    fn get_asm_block_argument_names(&self, b: &Body<'a>, _: OpId, region: RegionId, set_name_fn: &mut dyn FnMut(ValueId, &str)) {
+        let n = self.operands.len();
+        block_arg_names(b, region, n / 2, n / 2, "init", set_name_fn);
+    }
+
+    fn get_asm_block_names(&self, _: &Body<'a>, _: OpId, _: &mut dyn FnMut(BlockId, &str)) {}
+
+    fn get_default_dialect(&self, _: &Body<'a>, _: OpId) -> String {
+        String::new()
+    }
+}
+
+/// Names the entry args of `region`: the first `inputs` `in`, the last `inits` `out`
+fn block_arg_names(b: &Body<'_>, region: RegionId, inputs: usize, inits: usize, out: &str, set_name_fn: &mut dyn FnMut(ValueId, &str)) {
+    let Some(entry) = b[region].blocks.first() else { return };
+    let args = &b[*entry].args;
+    for a in args.iter().take(inputs) {
+        set_name_fn(*a, "in");
+    }
+    for a in args.iter().skip(args.len().saturating_sub(inits)) {
+        set_name_fn(*a, out);
+    }
+}
+
+/// Whether `t` is a memref
+fn is_memref(t: &Type<'_>) -> bool {
+    t.shaped().is_some_and(|s| s.kind == ShapedKind::MemRef)
+}
+
+/// A destination-style op reads its memref inputs, writes its memref inits and reads those whose
+/// entry block arg it uses
+fn dps_effects(b: &Body<'_>, op: OpId, inits: Range<usize>) -> Vec<EffectInstance> {
+    use EffectKind::{Read, Write};
+    let operands = b[op].operands();
+    let (ins, outs) = (&operands[..inits.start], &operands[inits]);
+    let entry = b[op].regions().first().and_then(|r| b[*r].blocks.first()).map(|blk| &b[*blk].args);
+    let mut out: Vec<_> = ins.iter().filter(|v| is_memref(&b[**v].ty)).map(|v| EffectInstance::on(Read, Some(*v))).collect();
+    for (j, v) in outs.iter().enumerate().filter(|(_, v)| is_memref(&b[**v].ty)) {
+        let used = entry.and_then(|args| args.get(ins.len() + j)).is_some_and(|a| !b[*a].uses.is_empty());
+        if used {
+            out.push(EffectInstance::on(Read, Some(*v)));
+        }
+        out.push(EffectInstance::on(Write, Some(*v)));
+    }
+    out
+}
+
+impl<'a> ConditionallySpeculatable<'a, BodyCx> for SoftmaxOp<'a> {
+    fn get_speculatability(&self, _: &Body<'a>, _: OpId) -> Speculatability {
+        if is_memref(&self.input_ty) || is_memref(&self.output_ty) { Speculatability::NotSpeculatable } else { Speculatability::RecursivelySpeculatable }
+    }
+}
+
+impl<'a> ReifyRankedShapedTypeOpInterface<'a, BodyCx> for SoftmaxOp<'a> {
+    fn reify_result_shapes(&self, rw: &mut Rewriter<'_, 'a>, _: OpId) -> Result<Vec<Vec<Ofr>>, Error> {
+        let unranked = || Error::from("linalg.softmax: the input and output are not ranked");
+        let (ins, outs) = (self.input_ty.dims().ok_or_else(unranked)?, self.output_ty.dims().ok_or_else(unranked)?);
+        let sizes = (0..outs.len()).map(|d| if outs[d] != Dim::DYNAMIC { Ofr::C(ins[d]) } else { Ofr::V(rw.fold_dim(self.input, d)) }).collect();
+        Ok(vec![sizes])
+    }
+
+    reify_parts!(SoftmaxOp);
+}
+
+impl<'a> ConditionallySpeculatable<'a, BodyCx> for PackOp<'a> {
+    fn get_speculatability(&self, b: &Body<'a>, _: OpId) -> Speculatability {
+        if !self.padding_value.is_empty() {
+            return Speculatability::Speculatable;
+        }
+        tiled_speculatability(b, &self.static_inner_tiles, &self.inner_tiles, &b[self.dest].ty)
+    }
+}
+
+impl<'a> ConditionallySpeculatable<'a, BodyCx> for UnPackOp<'a> {
+    fn get_speculatability(&self, b: &Body<'a>, _: OpId) -> Speculatability {
+        tiled_speculatability(b, &self.static_inner_tiles, &self.inner_tiles, &self.source_ty)
+    }
+}
+
+/// A pack or unpack is speculatable when each inner tile size is a constant and the packed
+/// type's matching dim is static
+fn tiled_speculatability(b: &Body<'_>, static_tiles: &Attribute<'_>, dynamic: &[ValueId], packed: &Type<'_>) -> Speculatability {
+    let tiles: Vec<i64> = static_tiles.dense_values().unwrap_or_default();
+    let Some(shape) = packed.shape() else { return Speculatability::NotSpeculatable };
+    let dims = &shape[shape.len() - tiles.len()..];
+    let mut dynamic = dynamic.iter();
+    for (d, t) in dims.iter().zip(&tiles) {
+        let constant = *t != i64::MIN || dynamic.next().is_some_and(|v| b.int_constant(*v).is_some());
+        if !constant || !matches!(d, Dim::Static(_)) {
+            return Speculatability::NotSpeculatable;
+        }
+    }
+    Speculatability::Speculatable
+}
+
+/// The shapes of a structured op's results: each init's static sizes, its dynamic ones from the
+/// loop bounds the indexing maps give
+fn reify_structured(rw: &mut Rewriter<'_, '_>, op: OpId, inits: Range<usize>) -> Option<Vec<Vec<Ofr>>> {
+    let maps = rw.body.indexing_maps(op)?;
+    let operands = rw.body[op].operands().to_vec();
+    let ranks: Vec<usize> = operands.iter().map(|v| rw.body[*v].ty.dims().map_or(0, |d| d.len())).collect();
+    let loops = maps.first()?.dims;
+    let all: Vec<AffineExpr> = maps.iter().flat_map(|m| m.results.iter().cloned()).collect();
+    let flat = all.len() as u32;
+    let mut inv: Vec<Option<AffineExpr>> = vec![None; loops as usize];
+    for (i, e) in all.iter().enumerate() {
+        if let AffineExpr::Dim(d) = e
+            && inv[*d as usize].is_none()
+        {
+            inv[*d as usize] = Some(AffineExpr::Dim(i as u32));
+        }
+    }
+    let shapes_to_loops = AffineMap { dims: flat, syms: 0, results: inv.into_iter().collect::<Option<Vec<_>>>()? };
+    let first: usize = ranks[..inits.start].iter().sum();
+    let last = first + ranks[inits.clone()].iter().sum::<usize>();
+    let results = AffineMap { dims: loops, syms: 0, results: all[first..last].to_vec() }.compose(&shapes_to_loops);
+    let on_inits = |e: &AffineExpr| {
+        let mut hit = false;
+        e.walk(&mut |x| hit |= matches!(x, AffineExpr::Dim(d) if (first..last).contains(&(*d as usize))));
+        hit
+    };
+    let dims: Vec<Ofr> = operands.iter().zip(&ranks).flat_map(|(v, r)| (0..*r).map(move |i| (*v, i))).collect::<Vec<_>>().into_iter().map(|(v, i)| rw.mixed_size(v, i)).collect();
+    let values: Vec<Ofr> = results.results.iter().map(|e| rw.composed_folded_apply(AffineMap { dims: flat, syms: 0, results: vec![e.clone()] }, &dims)).collect();
+    let mut pos = 0;
+    let mut out = Vec::new();
+    for init in operands[inits].iter().copied() {
+        let shape = rw.body[init].ty.dims().unwrap_or_default();
+        let mut sizes = Vec::new();
+        for (d, s) in shape.iter().enumerate() {
+            sizes.push(if *s != Dim::DYNAMIC {
+                Ofr::C(*s)
+            } else {
+                let size = if on_inits(&results.results[pos]) { Ofr::V(rw.fold_dim(init, d)) } else { values[pos] };
+                Ofr::V(rw.value_of(size))
+            });
+            pos += 1;
+        }
+        out.push(sizes);
+    }
+    Some(out)
 }
 
 #[cfg(feature = "dialect.bufferization")]

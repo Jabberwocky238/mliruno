@@ -2,7 +2,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use mlirformat::{arith, Attribute, FloatKind, Type};
+use mlirformat::{arith, Attribute, FloatKind, Op, Type};
 
 use crate::{Body, Fold, Folded, OpData, OpId, Rewriter, ValueId};
 use mlirformat::{ApFloat, ApInt, Const, Scalar};
@@ -1079,6 +1079,13 @@ impl<'a> Rewriter<'_, 'a> {
         self.body[c].results[0]
     }
 
+    /// `op` replaced by the op struct `T` of `operands` and `op`'s result types
+    fn replace_typed<T: Op<'a>>(&mut self, op: OpId, operands: &[ValueId]) -> bool {
+        let types = self.body.types(&self.body[op].results.clone());
+        self.replace_gen::<T>(op, operands, &types);
+        true
+    }
+
     fn replace_new(&mut self, op: OpId, data: OpData<'a>) -> bool {
         let types = self.body.types(&self.body[op].results.clone());
         self.replace_with(op, data, &types);
@@ -1089,6 +1096,12 @@ impl<'a> Rewriter<'_, 'a> {
         self.set_before(op);
         let n = self.create(data, &[ty]);
         self.body[n].results[0]
+    }
+
+    /// The result of the op struct `T` of `operands` and result type `ty`, put before `op`
+    fn put<T: Op<'a>>(&mut self, op: OpId, operands: &[ValueId], ty: Type<'a>) -> ValueId {
+        self.set_before(op);
+        self.gen1::<T>(operands, ty)
     }
 }
 
@@ -1377,7 +1390,7 @@ impl ArithCanon {
         let mut locs = vec![op];
         locs.extend(rw.body.def_op(c));
         rw.fuse_locs(&locs);
-        rw.replace_new(op, OpData::build("arith.subi").operands(&[x, y]))
+        rw.replace_typed::<arith::SubI>(op, &[x, y])
     }
 
     #[rewrite("arith.addi", benefit = 2)]
@@ -1392,7 +1405,7 @@ impl ArithCanon {
         let mut locs = vec![op];
         locs.extend(rw.body.def_op(c));
         rw.fuse_locs(&locs);
-        rw.replace_new(op, OpData::build("arith.subi").operands(&[y, x]))
+        rw.replace_typed::<arith::SubI>(op, &[y, x])
     }
 
     #[rewrite("arith.subi", benefit = 2, name = "SubISubILHSRHSLHS")]
@@ -1441,7 +1454,7 @@ impl ArithCanon {
         rw.set_before(op);
         let z = rw.constant(zero, ty.clone());
         let cmp = rw.make(op, OpData::build("arith.cmpi").operands(&[x, z]).with("predicate", Attribute::i64(SLT)), i1);
-        let ext = rw.make(op, OpData::build("arith.extsi").operands(&[cmp]), ty);
+        let ext = rw.put::<arith::ExtSI>(op, &[cmp], ty);
         rw.replace_op(op, &[x, ext]);
         true
     }
@@ -1494,7 +1507,7 @@ impl ArithCanon {
         let mut locs = vec![op];
         locs.extend(rw.body.def_op(ones));
         rw.fuse_locs(&locs);
-        rw.replace_new(op, OpData::build("arith.select").operands(&[p, f, t]))
+        rw.replace_typed::<arith::Select>(op, &[p, f, t])
     }
 
     #[rewrite("arith.select", benefit = 2)]
@@ -1507,7 +1520,7 @@ impl ArithCanon {
         }
         let c = b[inner].operands()[2];
         rw.fuse_locs(&[op, inner]);
-        rw.replace_new(op, OpData::build("arith.select").operands(&[p, a, c]))
+        rw.replace_typed::<arith::Select>(op, &[p, a, c])
     }
 
     #[rewrite("arith.select", benefit = 2)]
@@ -1520,7 +1533,7 @@ impl ArithCanon {
         }
         let a = b[inner].operands()[1];
         rw.fuse_locs(&[op, inner]);
-        rw.replace_new(op, OpData::build("arith.select").operands(&[p, a, c]))
+        rw.replace_typed::<arith::Select>(op, &[p, a, c])
     }
 
     #[rewrite("arith.select")]
@@ -1533,7 +1546,7 @@ impl ArithCanon {
         }
         rw.set_before(op);
         let one = rw.constant(Attribute::Bool(true), Type::I1);
-        rw.replace_new(op, OpData::build("arith.xori").operands(&[p, one]))
+        rw.replace_typed::<arith::XOrI>(op, &[p, one])
     }
 
     #[rewrite("arith.select", benefit = 2, name = "SelectCmpIToMinMax")]
@@ -1576,14 +1589,14 @@ impl ArithCanon {
         let (c, t, f) = (b[op].operands()[0], b[op].operands()[1], b[op].operands()[2]);
         let is = |v: ValueId, one: bool| b.splat_int(v).is_some_and(|x| if one { x.is_one() } else { x.is_zero() });
         if is(t, true) && is(f, false) {
-            return rw.replace_new(op, OpData::build("arith.extui").operands(&[c]));
+            return rw.replace_typed::<arith::ExtUI>(op, &[c]);
         }
         if is(t, false) && is(f, true) {
             let cty = b[c].ty.clone();
             rw.set_before(op);
             let one = rw.constant(Const::int(ApInt::new(1, 1), cty.clone()).into(), cty.clone());
-            let x = rw.make(op, OpData::build("arith.xori").operands(&[c, one]), cty);
-            return rw.replace_new(op, OpData::build("arith.extui").operands(&[x]));
+            let x = rw.put::<arith::XOrI>(op, &[c, one], cty);
+            return rw.replace_typed::<arith::ExtUI>(op, &[x]);
         }
         false
     }

@@ -1,3 +1,5 @@
+use mlirformat::{scf, tensor};
+
 use crate::{Def, OpId, Rewriter};
 
 pub struct ResolveDims;
@@ -14,21 +16,15 @@ impl ResolveDims {
         Self::reified(rw, op)
     }
 
-    #[rewrite("tensor.dim")]
-    fn iter_args_to_init_args(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(tensor::DimOp)]
+    fn iter_args_to_init_args<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, dim: tensor::DimOp<'a>) -> bool {
         let b = &*rw.body;
-        let Def::Arg(block, i) = b[b[op].operands()[0]].def else { return false };
+        let Def::Arg(block, i) = b[dim.source].def else { return false };
         let Some(region) = b[block].parent else { return false };
-        let forall = b[region].parent;
-        if b[forall].name() != "scf.forall" {
-            return false;
-        }
-        let seg = b.segments(forall, "operandSegmentSizes").unwrap_or_default();
-        let ivs = b.dense_i64(forall, "staticLowerBound").len();
-        let Some(k) = (i as usize).checked_sub(ivs) else { return false };
-        let init = b[forall].operands()[seg.iter().take(3).sum::<usize>() + k];
-        rw.modify(op, |b| b.set_operand(op, 0, init));
-        true
+        let Some(forall) = b[b[region].parent].typed::<scf::ForallOp>() else { return false };
+        let ivs = crate::view_like::statics(&forall.static_lower_bound).len();
+        let Some(&init) = (i as usize).checked_sub(ivs).and_then(|k| forall.outputs.get(k)) else { return false };
+        rw.update::<tensor::DimOp>(op, |d| d.source = init)
     }
 }
 

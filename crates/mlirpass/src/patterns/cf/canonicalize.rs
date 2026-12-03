@@ -193,7 +193,7 @@ impl CfCanon {
                 continue;
             }
             let ty = rw.body[x].ty.clone();
-            let s = rw.create(OpData::build("arith.select").operands(&[cond, x, y]), &[ty]);
+            let s = rw.gen_op::<arith::Select>(&[cond, x, y], &[ty]);
             merged.push(rw.body[s].results[0]);
         }
         rw.br(op, dest, &merged)

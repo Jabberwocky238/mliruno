@@ -1,9 +1,12 @@
 use alloc::vec;
+use alloc::vec::Vec;
 
-use mlirformat::{Attribute, Shaped, ShapedKind, Signedness, Type};
+use mlirformat::emitc::{self, CmpPredicate};
+use mlirformat::{Attribute, Op, Shaped, ShapedKind, Signedness, Type};
 use mlirformat::emitc_types::EmitcType;
 
-use crate::{ConversionRewriter, MemrefLayout, OpData, Rewriter, TypeConverter, ValueId};
+use crate::{ConversionRewriter, MemrefLayout, Rewriter, TypeConverter, ValueId};
+use mlirformat::builtin;
 
 pub struct Emitc;
 
@@ -68,7 +71,7 @@ impl Emitc {
 
     fn cast<'a>(rw: &mut Rewriter<'_, 'a>, ty: &Type<'a>, inputs: &[ValueId]) -> Option<ValueId> {
         let [_] = inputs else { return None };
-        let c = rw.create(OpData::named("builtin.unrealized_conversion_cast").operands(inputs), core::slice::from_ref(ty));
+        let c = rw.gen_op::<builtin::UnrealizedConversionCast>(inputs, core::slice::from_ref(ty));
         Some(rw.body[c].results[0])
     }
 
@@ -107,26 +110,32 @@ impl Emitc {
 
 /// emitc ops built with a conversion rewriter.
 pub trait EmitcBuild<'a> {
-    fn emitc(&mut self, name: &str, operands: &[ValueId], ty: Type<'a>) -> ValueId;
+    /// The result of a `T` of `operands` and result type `ty`
+    fn emitc<T: Op<'a> + Clone>(&mut self, operands: &[ValueId], ty: Type<'a>) -> ValueId;
     fn emitc_constant(&mut self, value: Attribute<'a>, ty: Type<'a>) -> ValueId;
-    fn emitc_cmp(&mut self, pred: i64, l: ValueId, r: ValueId) -> ValueId;
+    fn emitc_cmp(&mut self, pred: CmpPredicate, l: ValueId, r: ValueId) -> ValueId;
     fn emitc_cast(&mut self, v: ValueId, ty: Type<'a>) -> ValueId;
 }
 
 impl<'a> EmitcBuild<'a> for ConversionRewriter<'_, 'a, '_> {
-    fn emitc(&mut self, name: &str, operands: &[ValueId], ty: Type<'a>) -> ValueId {
-        self.build(OpData::build(name).operands(operands), ty)
+    fn emitc<T: Op<'a> + Clone>(&mut self, operands: &[ValueId], ty: Type<'a>) -> ValueId {
+        let Some(op) = self.rw.body.generic::<T>(operands, vec![ty], Vec::new()) else {
+            panic!("`{}` takes no {} operands", T::spec().name, operands.len())
+        };
+        self.emit(op)
     }
 
     fn emitc_constant(&mut self, value: Attribute<'a>, ty: Type<'a>) -> ValueId {
-        self.build(OpData::build("emitc.constant").with("value", value), ty)
+        self.emit(emitc::ConstantOp::new(value, ty))
     }
 
-    fn emitc_cmp(&mut self, pred: i64, l: ValueId, r: ValueId) -> ValueId {
-        self.build(OpData::build("emitc.cmp").operands(&[l, r]).with("predicate", Attribute::i64(pred)), Type::int(1))
+    fn emitc_cmp(&mut self, pred: CmpPredicate, l: ValueId, r: ValueId) -> ValueId {
+        let (lt, rt) = (self.ty(l), self.ty(r));
+        self.emit(emitc::CmpOp::new(l, r, pred, lt, rt, Type::int(1)))
     }
 
     fn emitc_cast(&mut self, v: ValueId, ty: Type<'a>) -> ValueId {
-        self.rw.create_or_fold(OpData::build("emitc.cast").operands(&[v]), &[ty])[0]
+        let from = self.ty(v);
+        self.rw.emit_or_fold(emitc::CastOp::new(v, false, from, ty))[0]
     }
 }

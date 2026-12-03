@@ -4,6 +4,7 @@ use mlirformat::spirv_types::SpirvType;
 use mlirformat::{ApInt, Attribute, Const, Scalar, Type};
 
 use crate::{Body, Fold, Folded, OpData, OpId, Rewriter, ValueId};
+use mlirformat::spirv;
 
 pub struct Folder<'x, 'a> {
     pub b: &'x mut Body<'a>,
@@ -311,7 +312,7 @@ fn fold_binary<'a>(a: &Const<'a>, b: &Const<'a>, ty: &Type<'a>, f: impl Fn(ApInt
 
 fn construct<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, parts: &[ValueId]) {
     let ty = rw.body[rw.body[op].results[0]].ty.clone();
-    rw.replace_with(op, OpData::build("spirv.CompositeConstruct").operands(parts), &[ty]);
+    rw.replace_gen::<spirv::CompositeConstructOp>(op, parts, &[ty]);
 }
 
 fn constant_pair<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, first: Attribute<'a>, second: Attribute<'a>) {
@@ -417,7 +418,7 @@ impl SpirvCanon {
         let mut ops = rw.body[parent].operands();
         ops.extend_from_slice(&rw.body[op].operands()[1..]);
         let ty = rw.body[rw.body[op].results[0]].ty.clone();
-        rw.replace_with(op, OpData::build("spirv.AccessChain").operands(&ops), &[ty]);
+        rw.replace_gen::<spirv::AccessChainOp>(op, &ops, &[ty]);
         true
     }
 
@@ -470,7 +471,7 @@ impl SpirvCanon {
         }
         let ops = [b[prev].operands()[0], b[op].operands()[1]];
         let ty = b[b[op].results[0]].ty.clone();
-        rw.replace_with(op, OpData::build("spirv.UMod").operands(&ops), &[ty]);
+        rw.replace_gen::<spirv::UModOp>(op, &ops, &[ty]);
         true
     }
 
@@ -527,7 +528,7 @@ impl SpirvCanon {
         let attrs = b[ts].all_attrs();
         let cond = b[br].operands()[0];
         rw.set_before(op);
-        let sel = rw.create(OpData::build("spirv.Select").operands(&[cond, tv, fv]), core::slice::from_ref(&ty));
+        let sel = rw.gen_op::<spirv::SelectOp>(&[cond, tv, fv], core::slice::from_ref(&ty));
         let sel = rw.body[sel].results[0];
         let mut store = OpData::build("spirv.Store").operands(&[ptr, sel]);
         for a in attrs {

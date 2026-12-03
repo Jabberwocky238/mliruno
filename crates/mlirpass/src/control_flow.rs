@@ -109,7 +109,7 @@ impl<'a> Body<'a> {
         if let Some((split, k)) = &s.split
             && let Some(mut parts) = self[op].get(split).as_ref().and_then(mlirformat::Attribute::dense_values)
         {
-            parts[*k] = parts[*k].saturating_add_signed(by as i64);
+            parts[*k] = (parts[*k] + by as i64).max(0);
             self[op].set(split, mlirformat::Attribute::dense_i32(&parts.iter().map(|p| *p as usize).collect::<Vec<_>>()));
         }
         let mut sizes: Vec<usize> = self[op].op.parts().operands.iter().map(|g| g.len()).collect();
@@ -135,11 +135,16 @@ pub fn predecessors_of<'a, T: RegionBranchOpInterface<'a, BodyCx> + ?Sized>(t: &
 
 /// The ODS default bodies of `RegionBranchOpInterface`'s methods besides
 /// `get_entry_successor_operands`, `get_successor_regions` and `get_successor_inputs`
+/// (`but_entry`: and besides `get_entry_successor_regions`)
 macro_rules! region_branch_defaults {
     () => {
         fn get_entry_successor_regions(&self, b: &$crate::Body<'a>, op: $crate::OpId, _: &[Option<mlirformat::Attribute<'a>>]) -> alloc::vec::Vec<mlirformat::interfaces::types::Succ> {
             self.get_successor_regions(b, op, mlirformat::interfaces::types::Point::Parent)
         }
+
+        $crate::control_flow::region_branch_defaults!(but_entry);
+    };
+    (but_entry) => {
 
         fn get_successor_regions_with_region(&self, b: &$crate::Body<'a>, op: $crate::OpId, region: mlirformat::RegionId) -> alloc::vec::Vec<mlirformat::interfaces::types::Succ> {
             let mut out = alloc::vec::Vec::new();

@@ -6,6 +6,7 @@ use crate::patterns;
 
 use crate::{ConversionRewriter, OpData, OpId, ValueId};
 use mlirformat::Const;
+use mlirformat::spirv;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -32,7 +33,7 @@ impl ComplexToSpirv {
     }
 
     fn construct<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, ty: Type<'a>, re: ValueId, im: ValueId) -> bool {
-        cr.replace_new(op, OpData::build("spirv.CompositeConstruct").operands(&[re, im]), &[ty]);
+        cr.replace_gen::<spirv::CompositeConstructOp>(op, &[re, im], &[ty]);
         true
     }
 
@@ -74,7 +75,7 @@ impl ComplexToSpirv {
     fn create(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = Self::result_ty(cr, op) else { return false };
-        cr.replace_new(op, OpData::build("spirv.CompositeConstruct").operands(&ops), &[ty]);
+        cr.replace_gen::<spirv::CompositeConstructOp>(op, &ops, &[ty]);
         true
     }
 
@@ -152,8 +153,8 @@ impl ComplexToSpirv {
         let Some(ty) = Self::result_ty(cr, op) else { return false };
         let p = Self::parts(cr, &ops);
         let et = cr.rw.body[p[0]].ty.clone();
-        let re = if cr.rw.body[op].name() == "complex.neg" { cr.build(OpData::build("spirv.FNegate").operands(&[p[0]]), et.clone()) } else { p[0] };
-        let im = cr.build(OpData::build("spirv.FNegate").operands(&[p[1]]), et);
+        let re = if cr.rw.body[op].name() == "complex.neg" { cr.gen1::<spirv::FNegateOp>(&[p[0]], et.clone()) } else { p[0] };
+        let im = cr.gen1::<spirv::FNegateOp>(&[p[1]], et);
         Self::construct(cr, op, ty, re, im)
     }
 

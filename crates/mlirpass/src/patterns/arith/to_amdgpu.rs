@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 use mlirformat::{ApFloat, Attribute, Const, FloatKind, Scalar, ShapedKind, Type};
 
 use crate::{AmdChipset, OpData, OpId, Pattern, PatternSet, Rewriter, ValueId};
+use mlirformat::vector;
 
 type Rw<'r, 'a> = Rewriter<'r, 'a>;
 
@@ -96,7 +97,7 @@ impl<'a> Build<'a> for Rw<'_, 'a> {
     }
 
     fn splat(&mut self, v: ValueId, ty: Type<'a>) -> ValueId {
-        self.create_or_fold(OpData::build("vector.broadcast").operands(&[v]), &[ty])[0]
+        self.gen_or_fold::<vector::BroadcastOp>(&[v], &[ty])[0]
     }
 
     fn cast_f32_to(&mut self, des: Type<'a>, v: ValueId) -> ValueId {

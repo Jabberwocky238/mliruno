@@ -183,12 +183,13 @@ impl DialectInliner for FuncDialect {
 
 #[cfg(feature = "dialect.bufferization")]
 mod bufferizable {
+    use mlirformat::bufferization;
     use alloc::vec::Vec;
 
     use mlirformat::{Attribute, Error, FunctionType, Type};
 
     use super::FuncDialect;
-    use crate::{buffer_of, buffer_type, bufferize_block_signature, callee, cast_or_realloc, func_arg_attr, func_signature, is_tensor, replace_with_buffers, return_ops, AliasingValue, AnalysisState, Body, BufferRelation, Bufferizable, BufferizationOptions, Def, LayoutMapOption, OpData, OpId, Rewriter, ValueId};
+    use crate::{buffer_of, buffer_type, bufferize_block_signature, callee, cast_or_realloc, func_arg_attr, func_signature, is_tensor, replace_with_buffers, return_ops, AliasingValue, AnalysisState, Body, BufferRelation, Bufferizable, BufferizationOptions, Def, LayoutMapOption, OpId, Rewriter, ValueId};
 use mlirformat::interfaces::types::{Operand};
 
     struct Func;
@@ -284,7 +285,7 @@ use mlirformat::interfaces::types::{Operand};
                         new.push(*v);
                         continue;
                     }
-                    let m = rw.create(OpData::build("bufferization.to_buffer").operands(&[*v]), core::slice::from_ref(t));
+                    let m = rw.gen_op::<bufferization::ToBufferOp>(&[*v], core::slice::from_ref(t));
                     new.push(rw.body[m].results[0]);
                 }
                 rw.modify(r, |b| b.set_operands(r, new));
