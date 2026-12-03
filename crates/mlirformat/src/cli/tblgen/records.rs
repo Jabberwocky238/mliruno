@@ -980,6 +980,16 @@ impl Records {
         let of_marker = |m: &str| fields.iter().filter(|f| f.marker.starts_with(m)).filter_map(name_of).map(|n| format!("${n}")).collect::<Vec<_>>().join(" `,` ");
         let (successors, regions) = (of_marker("#[successor("), of_marker("#[region("));
         let spelled = |groups: &[(String, bool)], typed: bool| -> Option<String> {
+            // the values of groups the last of which alone is variadic: it after a comma where
+            // it has any
+            if !typed
+                && let Some(((last, true), fixed)) = groups.split_last()
+                && !fixed.is_empty()
+                && fixed.iter().all(|(_, v)| !*v)
+            {
+                let fixed = fixed.iter().map(|(n, _)| format!("${n}")).collect::<Vec<_>>().join(" `,` ");
+                return Some(format!("{fixed} (`,` ${last}^)?"));
+            }
             if groups.len() > 1 && groups.iter().any(|(_, v)| *v) {
                 // the types of all operands, one list however many each has (an optional result
                 // is no list of its struct's)

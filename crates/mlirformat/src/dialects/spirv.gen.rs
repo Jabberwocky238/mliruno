@@ -2587,9 +2587,7 @@ pub struct EXTConstantCompositeReplicateOp<'a> {
 /// spirv.EmitMeshTasksEXT %x, %y, %z : i32, i32, i32
 /// spirv.EmitMeshTasksEXT %x, %x, %z, %payload : i32, i32, i32, !spirv.ptr<i32, TaskPayloadWorkgroupEXT>
 /// ```
-///
-/// Generic form only (directive `operands`).
-#[mlir::op("spirv.EXT.EmitMeshTasks")]
+#[mlir::op("spirv.EXT.EmitMeshTasks", format = "$group_count_x `,` $group_count_y `,` $group_count_z (`,` $payload^)? attr-dict `:` type($group_count_x, $group_count_y, $group_count_z, $payload)")]
 pub struct EXTEmitMeshTasksOp<'a> {
     #[slot(group_count_x_ty)]
     pub group_count_x: ValueId,

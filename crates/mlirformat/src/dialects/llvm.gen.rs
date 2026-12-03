@@ -2315,9 +2315,7 @@ pub struct LroundOp<'a> {
     pub res: Type<'a>,
 }
 
-///
-/// Generic form only (directive `operands`).
-#[mlir::op("llvm.intr.masked.load", results(res))]
+#[mlir::op("llvm.intr.masked.load", format = "$data `,` $mask (`,` $pass_thru^)? attr-dict `:` functional-type($data $mask $pass_thru, $res)", results(res))]
 pub struct MaskedLoadOp<'a> {
     #[slot(data_ty)]
     pub data: ValueId,
@@ -4606,9 +4604,7 @@ pub struct masked_expandload<'a> {
     pub res: Type<'a>,
 }
 
-///
-/// Generic form only (directive `operands`).
-#[mlir::op("llvm.intr.masked.gather", results(res))]
+#[mlir::op("llvm.intr.masked.gather", format = "$ptrs `,` $mask (`,` $pass_thru^)? attr-dict `:` functional-type($ptrs $mask $pass_thru, $res)", results(res))]
 pub struct masked_gather<'a> {
     #[slot(ptrs_ty)]
     pub ptrs: ValueId,
