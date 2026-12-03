@@ -252,76 +252,6 @@ pub struct CacheOp<'a> {
     pub acc_var: Type<'a>,
 }
 
-/// `acc.compute_region`: Compute region for GPU execution
-///
-/// The `acc.compute_region` operation wraps a region of code that will be
-/// compiled and executed on a GPU. It is typically produced by lowering
-/// OpenACC compute constructs (`acc.parallel`, `acc.kernels`, `acc.serial`)
-/// but can also be targeted directly by other frontends or lowered from
-/// other constructs that benefit from the automatic parallelization and data
-/// mapping facilities that the `acc` dialect provides. It serves as the
-/// bridge between the high-level representation and the `gpu.launch`
-/// operation.
-///
-/// The operation is `IsolatedFromAbove`: all values used inside the
-/// region must be explicitly captured. Values are captured in two ways:
-///
-/// - Launch arguments (`launch`): Results of `acc.par_width`
-///   operations that define the parallel launch configuration. These
-///   become `index`-typed block arguments representing the parallel
-///   width for each dimension.
-///
-/// - Input arguments (`ins`): Arbitrary values captured from outside
-///   the region (data pointers, scalars, etc.). These become block
-///   arguments with their original types.
-///
-/// The `origin` attribute records which construct produced this compute
-/// region (e.g., `"acc.parallel"`, `"acc.kernels"`). This is intended to
-/// be solely informational.
-///
-/// Canonicalization may simplify `ins` captures: duplicate `ins` operands
-/// (same SSA value threaded more than once) are merged by reusing the first
-/// block argument, and unused `ins` operands (block arguments with no uses)
-/// are removed. `launch` operands are never merged or dropped.
-///
-/// Example:
-///
-/// ```mlir
-/// %w0 = acc.par_width %c128 {par_dim = #acc.par_dim<thread_x>}
-/// %w1 = acc.par_width %c8 {par_dim = #acc.par_dim<block_x>}
-/// acc.compute_region launch(%arg0 = %w0, %arg1 = %w1)
-///     ins(%arg2 = %data) : (memref<1024xf32>) {
-///   %c0 = arith.constant 0 : index
-///   %c1 = arith.constant 1 : index
-///   %c1024 = arith.constant 1024 : index
-///   scf.parallel (%iv) = (%c0) to (%c1024) step (%c1) {
-///     %v = memref.load %arg2[%iv] : memref<1024xf32>
-///     scf.reduce
-///   } {acc.par_dims = #acc<par_dims[thread_x]>}
-///   acc.yield
-/// } {origin = "acc.parallel"}
-/// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("acc.compute_region", results(results))]
-pub struct ComputeRegionOp<'a> {
-    #[slot(launch_args_ty, name = "launchArgs")]
-    pub launch_args: Vec<ValueId>,
-    #[slot(input_args_ty, name = "inputArgs")]
-    pub input_args: Vec<ValueId>,
-    #[slot(stream_ty)]
-    pub stream: Vec<ValueId>,
-    pub origin: Attribute<'a>,
-    pub kernel_func_name: Option<Attribute<'a>>,
-    pub kernel_module_name: Option<Attribute<'a>>,
-    pub region: RegionId,
-    #[dtype(is = index)]
-    pub launch_args_ty: Type<'a>,
-    pub input_args_ty: Vec<Type<'a>>,
-    pub stream_ty: Vec<Type<'a>>,
-    pub results: Vec<Type<'a>>,
-}
-
 /// `acc.copyin`: Represents copyin semantics for acc data clauses like acc copyin and acc copy.
 ///
 /// Description of arguments:
@@ -3129,10 +3059,12 @@ pub struct YieldOp<'a> {
     pub operands_ty: Vec<Type<'a>>,
 }
 
+pub use super::acc_ops::ComputeRegionOp;
+
 /// The `acc` dialect.
 #[mlir::dialect(
     "acc",
-    ops = [AtomicCaptureOp, AtomicReadOp, AtomicUpdateOp, AtomicWriteOp, AttachOp, CacheOp, ComputeRegionOp, CopyinOp, CopyoutOp, CreateOp, DataBoundsOp, DataOp, DeclareDeviceResidentOp, DeclareEnterOp, DeclareExitOp, DeclareLinkOp, DeclareOp, DeleteOp, DetachOp, DevicePtrOp, EnterDataOp, ExitDataOp, FirstprivateMapInitialOp, FirstprivateOp, FirstprivateRecipeOp, GPUSharedMemoryOp, GetDevicePtrOp, GetExtentOp, GetLowerboundOp, GetStrideOp, GetUpperboundOp, GlobalConstructorOp, GlobalDestructorOp, HostDataOp, InitOp, KernelEnvironmentOp, KernelsOp, LoopOp, NoCreateOp, OnDeviceOp, ParWidthOp, ParallelOp, PredicateRegionOp, PresentOp, PrivateLocalOp, PrivateOp, PrivateRecipeOp, PrivatizeOp, ReductionAccumulateArrayOp, ReductionAccumulateOp, ReductionCombineOp, ReductionCombineRegionOp, ReductionInitOp, ReductionOp, ReductionRecipeOp, RoutineOp, SerialOp, SetOp, ShutdownOp, TerminatorOp, UnwrapPrivateOp, UpdateDeviceOp, UpdateHostOp, UpdateOp, UseDeviceOp, WaitOp, YieldOp],
+    ops = [AtomicCaptureOp, AtomicReadOp, AtomicUpdateOp, AtomicWriteOp, AttachOp, CacheOp, super::acc_ops::ComputeRegionOp, CopyinOp, CopyoutOp, CreateOp, DataBoundsOp, DataOp, DeclareDeviceResidentOp, DeclareEnterOp, DeclareExitOp, DeclareLinkOp, DeclareOp, DeleteOp, DetachOp, DevicePtrOp, EnterDataOp, ExitDataOp, FirstprivateMapInitialOp, FirstprivateOp, FirstprivateRecipeOp, GPUSharedMemoryOp, GetDevicePtrOp, GetExtentOp, GetLowerboundOp, GetStrideOp, GetUpperboundOp, GlobalConstructorOp, GlobalDestructorOp, HostDataOp, InitOp, KernelEnvironmentOp, KernelsOp, LoopOp, NoCreateOp, OnDeviceOp, ParWidthOp, ParallelOp, PredicateRegionOp, PresentOp, PrivateLocalOp, PrivateOp, PrivateRecipeOp, PrivatizeOp, ReductionAccumulateArrayOp, ReductionAccumulateOp, ReductionCombineOp, ReductionCombineRegionOp, ReductionInitOp, ReductionOp, ReductionRecipeOp, RoutineOp, SerialOp, SetOp, ShutdownOp, TerminatorOp, UnwrapPrivateOp, UpdateDeviceOp, UpdateHostOp, UpdateOp, UseDeviceOp, WaitOp, YieldOp],
     dependents = ["memref", "llvm", "gpu"]
 )]
 pub struct AccDialect;
