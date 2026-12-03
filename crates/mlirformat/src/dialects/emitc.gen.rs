@@ -507,30 +507,6 @@ pub struct DeclareFuncOp<'a> {
     pub sym_name: Attribute<'a>,
 }
 
-/// `emitc.dereference`: Dereference operation
-///
-/// This operation models the C * (dereference) operator, which must be of
-/// !emitc.ptr<> type, returning an !emitc.lvalue<> the value pointed to by the
-/// pointer.
-///
-/// Example:
-///
-/// ```mlir
-/// // Custom form of the dereference operator.
-/// %0 = emitc.dereference %arg0 : (!emitc.ptr<i32>) -> !emitc.lvalue<i32>
-/// ```
-///
-/// Generic form only (result type `result` inferred in C++).
-#[mlir::op("emitc.dereference", results(result))]
-pub struct DereferenceOp<'a> {
-    #[slot(pointer_ty)]
-    pub pointer: ValueId,
-    #[dtype(strip = "emitc.ptr")]
-    pub pointer_ty: Type<'a>,
-    #[dtype(strip = "emitc.lvalue")]
-    pub result: Type<'a>,
-}
-
 /// `emitc.div`: Division operation
 ///
 /// With the `emitc.div` operation the arithmetic operator / (division) can
@@ -695,50 +671,6 @@ pub struct FileOp<'a> {
     pub id: Attribute<'a>,
     #[region(name = "bodyRegion")]
     pub body_region: RegionId,
-}
-
-/// `emitc.for`: For operation
-///
-/// The `emitc.for` operation represents a C loop of the following form:
-///
-/// ```c++
-/// for (T i = lb; i < ub; i += step) { /* ... */ } // where T is typeof(lb)
-/// ```
-///
-/// The operation takes 3 SSA values as operands that represent the lower bound,
-/// upper bound and step respectively, and defines an SSA value for its
-/// induction variable. It has one region capturing the loop body. The induction
-/// variable is represented as an argument of this region. This SSA value is a
-/// signless integer, or an index. The step is a value of same type.
-///
-/// This operation has no result. The body region must contain exactly one block
-/// that terminates with `emitc.yield`. Calling ForOp::build will create such a
-/// region and insert the terminator implicitly if none is defined, so will the
-/// parsing even in cases when it is absent from the custom format. For example:
-///
-/// ```mlir
-/// // Index case.
-/// emitc.for %iv = %lb to %ub step %step {
-///   ... // body
-/// }
-/// ...
-/// // Integer case.
-/// emitc.for %iv_32 = %lb_32 to %ub_32 step %step_32 : i32 {
-///   ... // body
-/// }
-/// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("emitc.for")]
-pub struct ForOp<'a> {
-    #[slot(lower_bound_ty, name = "lowerBound")]
-    pub lower_bound: ValueId,
-    #[slot(lower_bound_ty, name = "upperBound")]
-    pub upper_bound: ValueId,
-    #[slot(lower_bound_ty)]
-    pub step: ValueId,
-    pub region: RegionId,
-    pub lower_bound_ty: Type<'a>,
 }
 
 /// `emitc.func`: An operation with a name containing a single `SSACFG` region
@@ -1260,9 +1192,7 @@ pub struct SubscriptOp<'a> {
 /// }
 /// }
 /// ```
-///
-/// Generic form only (directive `custom<SwitchCases>`).
-#[mlir::op("emitc.switch")]
+#[mlir::op("emitc.switch", format = "$arg `:` type($arg) attr-dict custom<SwitchCases>($cases, $caseRegions) `\\n` `` `default` $defaultRegion")]
 pub struct SwitchOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -1432,14 +1362,16 @@ pub struct YieldOp<'a> {
 }
 
 pub use super::emitc_ops::AddressOfOp;
+pub use super::emitc_ops::DereferenceOp;
 pub use super::emitc_ops::ExpressionOp;
+pub use super::emitc_ops::ForOp;
 pub use super::emitc_ops::IfOp;
 pub use super::emitc_ops::IncludeOp;
 
 /// The `emitc` dialect.
 #[mlir::dialect(
     "emitc",
-    ops = [AddOp, super::emitc_ops::AddressOfOp, AssignOp, BitwiseAndOp, BitwiseLeftShiftOp, BitwiseNotOp, BitwiseOrOp, BitwiseRightShiftOp, BitwiseXorOp, CallOp, CallOpaqueOp, CastOp, ClassOp, CmpOp, ConditionalOp, ConstantOp, DeclareFuncOp, DereferenceOp, DivOp, DoOp, super::emitc_ops::ExpressionOp, FieldOp, FileOp, ForOp, FuncOp, GetFieldOp, GetGlobalOp, GlobalOp, super::emitc_ops::IfOp, super::emitc_ops::IncludeOp, LiteralOp, LoadOp, LogicalAndOp, LogicalNotOp, LogicalOrOp, MemberCallOpaqueOp, MemberOfPtrOp, MemberOp, MulOp, RemOp, ReturnOp, SubOp, SubscriptOp, SwitchOp, UnaryMinusOp, UnaryPlusOp, VariableOp, VerbatimOp, YieldOp],
+    ops = [AddOp, super::emitc_ops::AddressOfOp, AssignOp, BitwiseAndOp, BitwiseLeftShiftOp, BitwiseNotOp, BitwiseOrOp, BitwiseRightShiftOp, BitwiseXorOp, CallOp, CallOpaqueOp, CastOp, ClassOp, CmpOp, ConditionalOp, ConstantOp, DeclareFuncOp, super::emitc_ops::DereferenceOp, DivOp, DoOp, super::emitc_ops::ExpressionOp, FieldOp, FileOp, super::emitc_ops::ForOp, FuncOp, GetFieldOp, GetGlobalOp, GlobalOp, super::emitc_ops::IfOp, super::emitc_ops::IncludeOp, LiteralOp, LoadOp, LogicalAndOp, LogicalNotOp, LogicalOrOp, MemberCallOpaqueOp, MemberOfPtrOp, MemberOp, MulOp, RemOp, ReturnOp, SubOp, SubscriptOp, SwitchOp, UnaryMinusOp, UnaryPlusOp, VariableOp, VerbatimOp, YieldOp],
     materializer
 )]
 pub struct EmitcDialect;

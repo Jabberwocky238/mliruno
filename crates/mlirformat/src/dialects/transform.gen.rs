@@ -440,9 +440,7 @@ pub struct CollectMatchingOp<'a> {
 /// the resulting handle is associated with an empty payload. The operation
 /// produces a definite failure if any of the applied matchers or actions
 /// produced a definite failure.
-///
-/// Generic form only (directive `custom<ForeachMatchSymbols>`).
-#[mlir::op("transform.foreach_match", results(updated, forwarded_outputs))]
+#[mlir::op("transform.foreach_match", format = "oilist( `restrict_root` $restrict_root | `flatten_results` $flatten_results ) `in` $root (`,` $forwarded_inputs^)? custom<ForeachMatchSymbols>($matchers, $actions) attr-dict `:` functional-type($root $forwarded_inputs, $updated $forwarded_outputs)", results(updated, forwarded_outputs))]
 pub struct ForeachMatchOp<'a> {
     #[slot(root_ty)]
     pub root: ValueId,

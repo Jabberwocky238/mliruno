@@ -89,6 +89,8 @@ const DIRECTIVES: &[(&str, Directive)] = &[
     ("ContinuousTileSizeTypes", Directive { parse: one_to_all_parse, print: one_to_all_print, ahead: never_ahead }),
     ("OpBundles", Directive { parse: bundles_parse, print: bundles_print, ahead: bundles_ahead }),
     ("ImageOperands", Directive { parse: image_operands_parse, print: image_operands_print, ahead: never_ahead }),
+    ("SwitchCases", Directive { parse: case_regions_parse, print: case_regions_print, ahead: never_ahead }),
+    ("ForeachMatchSymbols", Directive { parse: foreach_match_parse, print: foreach_match_print, ahead: never_ahead }),
     ("TransformMatchDims", Directive { parse: match_dims_parse, print: match_dims_print, ahead: never_ahead }),
 ];
 
@@ -2728,4 +2730,82 @@ fn image_operands_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: 
         Some(Attribute::Extended { ext, .. }) if let Some(case) = ext.inner() => write!(p, "[\"{case}\"]").map_err(io),
         Some(a) => Err(Error(format!("`{a}` is no image operands"))),
     }
+}
+
+/// `custom<ForeachMatchSymbols>($matchers, $actions)` (TransformOps.cpp): `@matcher -> @action`
+/// pairs, `,` between, each on a line of its own indented twice
+fn foreach_match_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [matchers, actions] = at(p, fields::<2>(f, "ForeachMatchSymbols", args))?;
+    let (mut ms, mut as_) = (Vec::new(), Vec::new());
+    loop {
+        ms.push(Attribute::SymbolRef(alloc::vec![p.symbol()?.into()]));
+        p.expect("->")?;
+        as_.push(Attribute::SymbolRef(alloc::vec![p.symbol()?.into()]));
+        if !p.eat(",") {
+            break;
+        }
+    }
+    r.set(matchers, Attribute::Array(ms));
+    r.set(actions, Attribute::Array(as_));
+    Ok(())
+}
+
+fn foreach_match_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [matchers, actions] = fields::<2>(f, "ForeachMatchSymbols", args)?;
+    let (ms, as_) = (v.prop(matchers)?, v.prop(actions)?);
+    let (Some(Attribute::Array(ms)), Some(Attribute::Array(as_))) = (ms.as_deref(), as_.as_deref()) else {
+        return Err(Error("custom<ForeachMatchSymbols>: two arrays".into()));
+    };
+    if ms.len() != as_.len() {
+        return Err(Error("custom<ForeachMatchSymbols>: as many actions as matchers".into()));
+    }
+    p.nested(|p| {
+        p.nested(|p| {
+            for (i, (m, a)) in ms.iter().zip(as_).enumerate() {
+                p.nl()?;
+                write!(p, "{m} -> {a}")?;
+                if i + 1 < ms.len() {
+                    p.write_str(", ")?;
+                }
+            }
+            Ok(())
+        })
+    })
+    .map_err(io)
+}
+
+/// `custom<SwitchCases>($cases, $caseRegions)` (SCF.cpp, EmitC.cpp): `case 2 { .. }`, each on a
+/// line of its own
+fn case_regions_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [cases, regions] = at(p, fields::<2>(f, "SwitchCases", args))?;
+    let (mut values, mut rs) = (Vec::new(), Vec::new());
+    while p.eat_kw("case") {
+        let n: i128 = {
+            let neg = p.eat("-");
+            let n: i128 = p.number()?;
+            if neg { -n } else { n }
+        };
+        values.push(Str::Owned(format!("{n}")));
+        rs.push(p.region()?);
+    }
+    r.set(cases, Attribute::DenseArray { ty: Type::int(64), values: values.into() });
+    at(p, r.set_regions(regions, &rs))
+}
+
+fn case_regions_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [cases, regions] = fields::<2>(f, "SwitchCases", args)?;
+    let values = match v.prop(cases)?.as_deref() {
+        Some(Attribute::DenseArray { values, .. }) => values.to_vec(),
+        _ => Vec::new(),
+    };
+    let rs = v.regions(regions)?;
+    if values.len() != rs.len() {
+        return Err(Error("custom<SwitchCases>: a value for each case region".into()));
+    }
+    for (n, r) in values.iter().zip(rs) {
+        p.nl().map_err(io)?;
+        write!(p, "case {n} ").map_err(io)?;
+        p.region(*r, false).map_err(io)?;
+    }
+    Ok(())
 }
