@@ -1,4 +1,4 @@
-//! More llvm ops of a custom form of MLIR's C++ (`LLVMDialect.cpp`): `llvm.mlir.global`,
+//! More llvm ops of a custom form of MLIR's C++ (`LLVMDialect.cpp`): `llvm.mlir.global`, `llvm.mlir.alias`,
 //! `llvm.shufflevector` (its result type from the mask) and the debug intrinsics
 
 use super::hand::{by_hand, has_prop, named, prop, split, str_of, visible};
@@ -20,6 +20,7 @@ const UNNAMED_ADDRS: [&str; 3] = ["", "local_unnamed_addr", "unnamed_addr"];
 pub fn templates() -> Vec<Template> {
     vec![
         by_hand(llvm::GlobalOp::template(), parse_global, print_global),
+        by_hand(llvm::AliasOp::template(), parse_alias, print_alias),
         by_hand(llvm::ShuffleVectorOp::template(), parse_shuffle, print_shuffle),
         by_hand(llvm::DbgValueOp::template(), parse_dbg::<0>, print_dbg::<0>),
         by_hand(llvm::DbgDeclareOp::template(), parse_dbg::<1>, print_dbg::<1>),
@@ -52,8 +53,10 @@ fn int(a: Option<&Attribute<'_>>) -> i64 {
 
 /// `llvm.mlir.global linkage? visibility? thread_local? unnamed_addr? constant? @x(value?)
 /// (comdat(@c))? attr-dict (: type region?)?`
-fn parse_global<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
-    let mut props = Vec::new();
+/// What `llvm.mlir.global` and `llvm.mlir.alias` write before their symbol
+/// (`parseCommonGlobalAndAlias`): linkage, visibility, `thread_local`, unnamed address, and
+/// `constant` where `constant` may come; their properties
+fn parse_common<'a>(p: &mut Parser<'a, '_>, props: &mut Vec<crate::common::NamedAttr<'a>>, constant: bool) -> R<()> {
     let mut linkage = "external";
     let (mut vis, mut unnamed) = (0i64, 0i64);
     loop {
@@ -73,13 +76,79 @@ fn parse_global<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
         } else if let Some(i) = UNNAMED_ADDRS.iter().position(|v| *v == word).filter(|&i| i > 0) {
             p.ident()?;
             unnamed = i as i64;
-        } else if word == "constant" {
+        } else if word == "constant" && constant {
             p.ident()?;
             props.push(named("constant", Attribute::Unit));
         } else {
             return p.err(alloc::format!("unexpected `{word}`"));
         }
     }
+    props.push(named("linkage", Attribute::dialect_with("llvm.linkage", linkage)));
+    props.push(named("visibility_", Attribute::i64(vis)));
+    props.push(named("unnamed_addr", Attribute::i64(unnamed)));
+    Ok(())
+}
+
+/// What [`parse_common`] reads, `None` where the op's properties are not of it
+fn print_common(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    let linkage = prop(op, "linkage")?.case_of("llvm.linkage")?;
+    let vis = VISIBILITIES.get(usize::try_from(int(prop(op, "visibility_"))).ok()?)?;
+    let unnamed = UNNAMED_ADDRS.get(usize::try_from(int(prop(op, "unnamed_addr"))).ok()?)?;
+    Some((|| {
+        p.op_name(&op.name)?;
+        write!(p, " {linkage} ")?;
+        if !vis.is_empty() {
+            write!(p, "{vis} ")?;
+        }
+        if unit(op, "thread_local_") {
+            p.write_str("thread_local ")?;
+        }
+        if !unnamed.is_empty() {
+            write!(p, "{unnamed} ")?;
+        }
+        Ok(())
+    })())
+}
+
+/// `llvm.mlir.alias linkage? visibility? thread_local? unnamed_addr? @x attr-dict : type region`
+fn parse_alias<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    let mut props = Vec::new();
+    parse_common(p, &mut props, false)?;
+    let sym = p.sym_name()?;
+    let dict = p.opt_dict()?;
+    p.expect(":")?;
+    let ty = p.ty()?;
+    let region = p.region()?;
+    props.push(named("sym_name", Attribute::Str { lit: Str::Owned(sym), ty: None }));
+    props.push(named("alias_type", Attribute::Type(ty)));
+    let (properties, attributes) = split(p, "llvm.mlir.alias", props, dict);
+    let loc = p.opt_loc()?;
+    Ok(Operation { name: "llvm.mlir.alias".into(), properties, attributes, regions: vec![region], loc, ..Operation::default() })
+}
+
+fn print_alias(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    let sym = str_of(prop(op, "sym_name")?)?;
+    let Attribute::Type(ty) = prop(op, "alias_type")? else { return None };
+    let [region] = op.regions.as_slice() else { return None };
+    if !op.operands.is_empty() || !op.ty.results.is_empty() {
+        return None;
+    }
+    let attrs = visible(op, &["sym_name", "alias_type", "linkage", "unnamed_addr", "thread_local_", "visibility_"]);
+    if let Err(e) = print_common(op, p)? {
+        return Some(Err(e));
+    }
+    Some((|| {
+        p.sym_name(sym)?;
+        p.attr_dict("", &attrs, &[])?;
+        write!(p, " : {ty} ")?;
+        p.region(*region, false)?;
+        p.loc(&op.loc)
+    })())
+}
+
+fn parse_global<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    let mut props = Vec::new();
+    parse_common(p, &mut props, true)?;
     let sym = p.sym_name()?;
     p.expect("(")?;
     let value = if p.eat(")") {
@@ -108,9 +177,6 @@ fn parse_global<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     } else {
         return p.err("type can only be omitted for string globals");
     };
-    props.push(named("linkage", Attribute::dialect_with("llvm.linkage", linkage)));
-    props.push(named("visibility_", Attribute::i64(vis)));
-    props.push(named("unnamed_addr", Attribute::i64(unnamed)));
     props.push(named("sym_name", Attribute::Str { lit: Str::Owned(sym), ty: None }));
     props.push(named("global_type", Attribute::Type(ty)));
     if let Some(v) = value {
@@ -122,9 +188,6 @@ fn parse_global<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
 }
 
 fn print_global(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
-    let linkage = prop(op, "linkage")?.case_of("llvm.linkage")?;
-    let vis = VISIBILITIES.get(usize::try_from(int(prop(op, "visibility_"))).ok()?)?;
-    let unnamed = UNNAMED_ADDRS.get(usize::try_from(int(prop(op, "unnamed_addr"))).ok()?)?;
     let sym = str_of(prop(op, "sym_name")?)?;
     let Attribute::Type(ty) = prop(op, "global_type")? else { return None };
     let value = prop(op, "value");
@@ -137,18 +200,10 @@ fn print_global(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Resu
     if string && !p.region_empty(*region) {
         return None;
     }
+    if let Err(e) = print_common(op, p)? {
+        return Some(Err(e));
+    }
     Some((|| {
-        p.op_name(&op.name)?;
-        write!(p, " {linkage} ")?;
-        if !vis.is_empty() {
-            write!(p, "{vis} ")?;
-        }
-        if unit(op, "thread_local_") {
-            p.write_str("thread_local ")?;
-        }
-        if !unnamed.is_empty() {
-            write!(p, "{unnamed} ")?;
-        }
         if unit(op, "constant") {
             p.write_str("constant ")?;
         }
