@@ -5,7 +5,7 @@
 use crate::common::{Attribute, Elem, Error, Extended, Field, Format, NamedAttr, Role, Str, Type};
 use crate::ValueId;
 use crate::parser::{Parser, Slots, View, R};
-use crate::printer::Printer;
+use crate::printer::{Printer, Sep};
 use alloc::format;
 use alloc::string::ToString;
 use alloc::vec::Vec;
@@ -79,6 +79,7 @@ const DIRECTIVES: &[(&str, Directive)] = &[
     ("TypedInitialValue", Directive { parse: initial_value_parse, print: initial_value_print, ahead: never_ahead }),
     ("TokenOrdering", Directive { parse: token_ordering_parse, print: token_ordering_print, ahead: never_ahead }),
     ("OffloadingHandler", Directive { parse: offloading_parse, print: offloading_print, ahead: never_ahead }),
+    ("TransformMatchDims", Directive { parse: match_dims_parse, print: match_dims_print, ahead: never_ahead }),
 ];
 
 /// MLIR's own directive `name`
@@ -2096,4 +2097,57 @@ fn offloading_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut
         Some(a) if *a != select_object() => write!(p, "<{a}>").map_err(io),
         _ => Ok(()),
     }
+}
+
+/// `custom<TransformMatchDims>($raw, $is_inverted, $is_all)` (MatchInterfaces.cpp): `all`,
+/// `except(1, 2)` or `1, 2`
+fn match_dims_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [raw, inverted, all] = at(p, fields::<3>(f, "TransformMatchDims", args))?;
+    let dense = |values: Vec<Str<'a>>| Attribute::DenseArray { ty: Type::int(64), values: values.into() };
+    if p.eat_kw("all") {
+        r.set(raw, dense(Vec::new()));
+        r.set(all, Attribute::Unit);
+        return Ok(());
+    }
+    let except = p.eat_kw("except");
+    if except {
+        p.expect("(")?;
+        r.set(inverted, Attribute::Unit);
+    }
+    let mut values = Vec::new();
+    loop {
+        p.ws();
+        let neg = p.eat("-");
+        let n: i64 = p.number()?;
+        values.push(Str::Owned(format!("{}", if neg { -n } else { n })));
+        if !p.eat(",") {
+            break;
+        }
+    }
+    if except {
+        p.expect(")")?;
+    }
+    r.set(raw, dense(values));
+    Ok(())
+}
+
+fn match_dims_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [raw, inverted, all] = fields::<3>(f, "TransformMatchDims", args)?;
+    let set = |x: Option<_>| matches!(x.as_deref(), Some(Attribute::Unit));
+    if set(v.prop(all)?) {
+        return p.write_str("all").map_err(io);
+    }
+    let inverted = set(v.prop(inverted)?);
+    if inverted {
+        p.write_str("except(").map_err(io)?;
+    }
+    match v.prop(raw)?.as_deref() {
+        Some(Attribute::DenseArray { values, .. }) => write!(p, "{}", Sep(values, ", ")).map_err(io)?,
+        None => {}
+        Some(a) => return Err(Error(format!("`{a}` is no dimension list"))),
+    }
+    if inverted {
+        p.write_char(')').map_err(io)?;
+    }
+    Ok(())
 }

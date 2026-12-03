@@ -238,18 +238,33 @@ fn parse_shuffle<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     let dict = p.opt_dict()?;
     p.expect(":")?;
     let t = p.ty()?;
-    let Type::Shaped(s) = &t else { return p.err("expected an LLVM compatible vector type") };
-    if s.kind != ShapedKind::Vector {
-        return p.err("expected an LLVM compatible vector type");
-    }
-    let scalable = s.shape.as_ref().is_some_and(|d| d.iter().any(|d| matches!(d, Dim::Scalable(_))));
     let n = mask.len() as i64;
-    let mut r = (**s).clone();
-    r.shape = Some(vec![if scalable { Dim::Scalable(n) } else { Dim::Static(n) }]);
-    let result = Type::Shaped(Box::new(r));
+    let result = match &t {
+        Type::Shaped(s) if s.kind == ShapedKind::Vector => {
+            let scalable = s.shape.as_ref().is_some_and(|d| d.iter().any(|d| matches!(d, Dim::Scalable(_))));
+            let mut r = (**s).clone();
+            r.shape = Some(vec![if scalable { Dim::Scalable(n) } else { Dim::Static(n) }]);
+            Type::Shaped(Box::new(r))
+        }
+        Type::Extended(e) if e.name == "llvm.vec" && let Some(r) = llvm_vec_of(e.body.as_deref().unwrap_or(""), n) => r,
+        _ => return p.err("expected an LLVM compatible vector type"),
+    };
     let (properties, attributes) = split(p, "llvm.shufflevector", vec![named("mask", Attribute::dense_i32(&mask))], dict);
     let loc = p.opt_loc()?;
     Ok(Operation { name: "llvm.shufflevector".into(), operands: vec![a, b], properties, attributes, ty: FunctionType { inputs: vec![t.clone(), t], results: vec![result] }, loc, ..Operation::default() })
+}
+
+/// `!llvm.vec<n x T>` (`!llvm.vec<? x n x T>` scalable) of the elements of `!llvm.vec<body>`
+fn llvm_vec_of(body: &str, n: i64) -> Option<Type<'static>> {
+    let body = body.trim();
+    let body = body.strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(body);
+    let (scalable, rest) = match body.strip_prefix('?') {
+        Some(r) => (true, r.trim_start().strip_prefix('x')?.trim_start()),
+        None => (false, body),
+    };
+    let (_, elem) = rest.split_once('x')?;
+    let text = alloc::format!("!llvm.vec<{}{n} x {}>", if scalable { "? x " } else { "" }, elem.trim());
+    Parser::read(&text, |q| q.ty()).ok().map(|t| t.owned())
 }
 
 fn print_shuffle(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {

@@ -549,9 +549,7 @@ pub struct GetDefiningOp<'a> {
 /// This transform produces a silenceable failure if any of the operand indices
 /// exceeds the number of operands in the target. It reads the target handle and
 /// produces the result handle.
-///
-/// Generic form only (directive `custom<TransformMatchDims>`).
-#[mlir::op("transform.get_operand", results(result))]
+#[mlir::op("transform.get_operand", format = "$target `[`custom<TransformMatchDims>($raw_position_list, $is_inverted, $is_all)`]` attr-dict `:` functional-type($target, $result)", results(result))]
 pub struct GetOperandOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -642,9 +640,7 @@ pub struct GetProducerOfOperand<'a> {
 /// This transform produces a silenceable failure if any of the result indices
 /// exceeds the number of results returned by the target. It reads the target
 /// handle and produces the result handle.
-///
-/// Generic form only (directive `custom<TransformMatchDims>`).
-#[mlir::op("transform.get_result", results(result))]
+#[mlir::op("transform.get_result", format = "$target `[`custom<TransformMatchDims>($raw_position_list, $is_inverted, $is_all)`]` attr-dict `:` functional-type($target, $result)", results(result))]
 pub struct GetResultOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -1889,9 +1885,7 @@ pub struct MatchStructuredClassifyConvolutionDimsOp<'a> {
 /// Succeeds if the specified dimensions satisfy the specified criteria,
 /// produces a silenceable failure otherwise. Produces a definite failure if
 /// the operand is not associated with a single payload op.
-///
-/// Generic form only (directive `custom<TransformMatchDims>`).
-#[mlir::op("transform.match.structured.dim", results(result))]
+#[mlir::op("transform.match.structured.dim", format = "$operand_handle `[`custom<TransformMatchDims>($raw_dim_list, $is_inverted, $is_all)`]` attr-dict `:` custom<SemiFunctionType>(type($operand_handle), type($result))", results(result))]
 pub struct MatchStructuredDimOp<'a> {
     #[slot(operand_handle_ty)]
     pub operand_handle: ValueId,
@@ -1985,9 +1979,7 @@ pub struct MatchStructuredElementalBitwidthOp<'a> {
 /// failure otherwise. Additionally, when the result is an operation handle,
 /// produces a silenceable failure if the init(outs) specification defines
 /// more than one init(outs) or if the operand is not an operation result.
-///
-/// Generic form only (directive `custom<TransformMatchDims>`).
-#[mlir::op("transform.match.structured.init", results(result))]
+#[mlir::op("transform.match.structured.init", format = "$operand_handle `[`custom<TransformMatchDims>($raw_position_list, $is_inverted, $is_all)`]` attr-dict `:` custom<SemiFunctionType>(type($operand_handle), type($result))", results(result))]
 pub struct MatchStructuredInitOp<'a> {
     #[slot(operand_handle_ty)]
     pub operand_handle: ValueId,
@@ -2061,9 +2053,7 @@ pub struct MatchStructuredInitOp<'a> {
 /// otherwise. Additionally, when the result is an operation handle, produces a
 /// silenceable failure if the input specification defines more than one input
 /// or if the operand is not an operation result.
-///
-/// Generic form only (directive `custom<TransformMatchDims>`).
-#[mlir::op("transform.match.structured.input", results(result))]
+#[mlir::op("transform.match.structured.input", format = "$operand_handle `[`custom<TransformMatchDims>($raw_position_list, $is_inverted, $is_all)`]` attr-dict `:` custom<SemiFunctionType>(type($operand_handle), type($result))", results(result))]
 pub struct MatchStructuredInputOp<'a> {
     #[slot(operand_handle_ty)]
     pub operand_handle: ValueId,

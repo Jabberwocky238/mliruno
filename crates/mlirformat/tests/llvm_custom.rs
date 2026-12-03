@@ -37,3 +37,9 @@ fn extractvalue_is_the_field_and_insertvalue_takes_it() {
     assert_eq!(result_of(&ops, "llvm.extractvalue"), ["i32", "f32"]);
     assert_eq!(result_of(&ops, "llvm.insertvalue"), ["!llvm.struct<(i32, array<2 x f32>)>"]);
 }
+
+#[test]
+fn shufflevector_takes_a_vector_of_pointers() {
+    let ops = read("llvm.func @f(%arg0: !llvm.vec<2 x ptr>, %arg1: !llvm.vec<? x 2 x ptr>, %arg2: vector<4xf32>) {\n  %0 = llvm.shufflevector %arg0, %arg0 [1, 2] : !llvm.vec<2 x ptr>\n  %1 = llvm.shufflevector %arg1, %arg1 [0, 0, 0] : !llvm.vec<? x 2 x ptr>\n  %2 = llvm.shufflevector %arg2, %arg2 [0, 1] : vector<4xf32>\n  llvm.return\n}");
+    assert_eq!(result_of(&ops, "llvm.shufflevector"), ["!llvm.vec<2 x ptr>", "!llvm.vec<? x 3 x ptr>", "vector<2xf32>"]);
+}
