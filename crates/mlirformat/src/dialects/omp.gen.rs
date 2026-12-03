@@ -306,102 +306,6 @@ pub struct CancellationPointOp<'a> {
     pub cancel_directive: Attribute<'a>,
 }
 
-/// `omp.canonical_loop`: OpenMP Canonical Loop Operation
-///
-/// All loops that conform to OpenMP's definition of a canonical loop can be
-/// simplified to a CanonicalLoopOp. In particular, there are no loop-carried
-/// variables and the number of iterations it will execute is known before the
-/// operation. This allows e.g. to determine the number of threads and chunks
-/// the iterations space is split into before executing any iteration. More
-/// restrictions may apply in cases such as (collapsed) loop nests, doacross
-/// loops, etc.
-///
-/// In contrast to other loop operations such as `scf.for`, the number of
-/// iterations is determined by only a single variable, the trip-count. The
-/// induction variable value is the logical iteration number of that iteration,
-/// which OpenMP defines to be between 0 and the trip-count (exclusive).
-/// Loop representation having lower-bound, upper-bound, and step-size operands,
-/// require passes to do more work than necessary, including handling special
-/// cases such as upper-bound smaller than lower-bound, upper-bound equal to
-/// the integer type's maximal value, negative step size, etc. This complexity
-/// is better only handled once by the front-end and can apply its semantics
-/// for such cases while still being able to represent any kind of loop, which
-/// kind of the point of a mid-end intermediate representation. User-defined
-/// types such as random-access iterators in C++ could not directly be
-/// represented anyway.
-///
-/// The induction variable is always of the same type as the tripcount argument.
-/// Since it can never be negative, tripcount is always interpreted as an
-/// unsigned integer. It is the caller's responsibility to ensure the tripcount
-/// is not negative when its interpretation is signed, i.e.
-/// `%tripcount = max(0,%tripcount)`.
-///
-/// An optional argument to a omp.canonical_loop that can be passed in
-/// is a CanonicalLoopInfo value that can be used to refer to the canonical
-/// loop to apply transformations -- such as tiling, unrolling, or
-/// work-sharing -- to the loop, similar to the transform dialect but
-/// with OpenMP-specific semantics. Because it is optional, it has to be the
-/// last of the operands, but appears first in the pretty format printing.
-///
-/// The pretty assembly format is inspired by python syntax, where `range(n)`
-/// returns an iterator that runs from $0$ to $n-1$. The pretty assembly syntax
-/// is one of:
-///
-///  omp.canonical_loop(%cli) %iv : !type in range(%tripcount)
-///  omp.canonical_loop       %iv : !type in range(%tripcount)
-///
-/// A CanonicalLoopOp is lowered to LLVM-IR using
-/// `OpenMPIRBuilder::createCanonicalLoop`.
-///
-/// #### Examples
-///
-/// Translation from lower-bound, upper-bound, step-size to trip-count.
-/// ```c
-/// for (int i = 3; i < 42; i+=2) {
-///   B[i] = A[i];
-/// }
-/// ```
-///
-/// ```mlir
-/// %lb = arith.constant 3 : i32
-/// %ub = arith.constant 42 : i32
-/// %step = arith.constant 2 : i32
-/// %range = arith.sub %ub, %lb : i32
-/// %tripcount = arith.div %range, %step : i32
-/// omp.canonical_loop %iv : i32 in range(%tripcount) {
-///   %offset = arith.mul %iv, %step : i32
-///   %i = arith.add %offset, %lb : i32
-///   %a = load %arrA[%i] : memref<?xf32>
-///   store %a, %arrB[%i] : memref<?xf32>
-/// }
-/// ```
-///
-/// Nested canonical loop with transformation of the inner loop.
-/// ```mlir
-/// %outer = omp.new_cli : !omp.cli
-/// %inner = omp.new_cli : !omp.cli
-/// omp.canonical_loop(%outer) %iv1 : i32 in range(%tc1) {
-///   omp.canonical_loop(%inner) %iv2 : i32 in range(%tc2) {
-///     %a = load %arrA[%iv1, %iv2] : memref<?x?xf32>
-///     store %a, %arrB[%iv1, %iv2] : memref<?x?xf32>
-///   }
-/// }
-/// omp.unroll_full(%inner)
-/// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("omp.canonical_loop")]
-pub struct CanonicalLoopOp<'a> {
-    #[slot(trip_count_ty, name = "tripCount")]
-    pub trip_count: ValueId,
-    #[slot(cli_ty)]
-    pub cli: Vec<ValueId>,
-    pub region: RegionId,
-    pub trip_count_ty: Type<'a>,
-    #[dtype(is = "!omp.cli")]
-    pub cli_ty: Type<'a>,
-}
-
 /// `omp.critical.declare`: declares a named critical section.
 ///
 /// Declares a named critical section.
@@ -741,9 +645,7 @@ pub struct FreeSharedMemOp<'a> {
 /// by a loop fusion. The `first` attribute is the first loop of the sequence
 /// that will be affected and the `count` attribute is the number of loops that
 /// are affected by the loop fusion.
-///
-/// Generic form only (directive `custom<LoopTransformClis>`).
-#[mlir::op("omp.fuse")]
+#[mlir::op("omp.fuse", format = "custom<LoopTransformClis>($generatees, $applyees) oilist( `looprange` `(` `first` `=` $first `,` `count` `=` $count `)` ) attr-dict")]
 pub struct FuseOp<'a> {
     #[slot(generatees_ty)]
     pub generatees: Vec<ValueId>,
@@ -2724,9 +2626,7 @@ pub struct ThreadprivateOp<'a> {
 /// values that are not at least 2 make sense. It is not specified what happens
 /// when smaller values are used, but should still result in a loop nest that
 /// executes each logical iteration once.
-///
-/// Generic form only (directive `custom<LoopTransformClis>`).
-#[mlir::op("omp.tile")]
+#[mlir::op("omp.tile", format = "custom<LoopTransformClis>($generatees, $applyees) oilist( `sizes` `(` $sizes `:` type($sizes) `)` ) attr-dict")]
 pub struct TileOp<'a> {
     #[slot(generatees_ty)]
     pub generatees: Vec<ValueId>,
@@ -2739,35 +2639,6 @@ pub struct TileOp<'a> {
     #[dtype(is = "!omp.cli")]
     pub applyees_ty: Type<'a>,
     pub sizes_ty: Vec<Type<'a>>,
-}
-
-/// `omp.unroll_heuristic`: OpenMP heuristic unroll operation
-///
-/// Represents a `#pragma omp unroll` construct introduced in OpenMP 5.1.
-///
-/// The operation has one applyee and no generatees. The applyee is unrolled
-/// according to implementation-defined heuristics. Implementations may choose
-/// to not unroll the loop, partially unroll by a chosen factor, or fully
-/// unroll it. Even if the implementation chooses to partially unroll the
-/// applyee, the resulting unrolled loop is not accessible as a generatee. Use
-/// omp.unroll_partial if a generatee is required.
-///
-/// The lowering is implemented using `OpenMPIRBuilder::unrollLoopHeuristic`,
-/// which just attaches `llvm.loop.unroll.enable` metadata to the loop so the
-/// unrolling is carried-out by LLVM's LoopUnroll pass. That is, unrolling only
-/// actually performed in optimized builds.
-///
-/// Assembly formats:
-///   omp.unroll_heuristic(%cli)
-///   omp.unroll_heuristic(%cli) -> ()
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("omp.unroll_heuristic")]
-pub struct UnrollHeuristicOp<'a> {
-    #[slot(applyee_ty)]
-    pub applyee: ValueId,
-    #[dtype(is = "!omp.cli")]
-    pub applyee_ty: Type<'a>,
 }
 
 /// `omp.unroll_partial`: OpenMP partial unroll operation
@@ -2972,10 +2843,13 @@ pub struct YieldOp<'a> {
     pub results_ty: Vec<Type<'a>>,
 }
 
+pub use super::omp_ops::CanonicalLoopOp;
+pub use super::omp_ops::UnrollHeuristicOp;
+
 /// The `omp` dialect.
 #[mlir::dialect(
     "omp",
-    ops = [AffinityEntryOp, AllocSharedMemOp, AllocateDirOp, AllocateFreeOp, AtomicCaptureOp, AtomicCompareOp, AtomicReadOp, AtomicUpdateOp, AtomicWriteOp, BarrierOp, CancelOp, CancellationPointOp, CanonicalLoopOp, CriticalDeclareOp, CriticalOp, DeclareMapperInfoOp, DeclareMapperOp, DeclareReductionOp, DeclareSimdOp, DistributeOp, FlushOp, FreeSharedMemOp, FuseOp, GroupprivateOp, IteratorOp, LoopNestOp, LoopOp, MapBoundsOp, MapInfoOp, MaskedOp, MasterOp, NewCliOp, OrderedOp, OrderedRegionOp, ParallelOp, PrivateClauseOp, ScanOp, ScopeOp, SectionOp, SectionsOp, SimdOp, SingleOp, TargetAllocMemOp, TargetDataOp, TargetEnterDataOp, TargetExitDataOp, TargetFreeMemOp, TargetOp, TargetUpdateOp, TaskOp, TaskgroupOp, TaskloopContextOp, TaskloopWrapperOp, TaskwaitOp, TaskyieldOp, TeamsOp, TerminatorOp, ThreadprivateOp, TileOp, UnrollHeuristicOp, UnrollPartialOp, WorkdistributeOp, WorkshareLoopWrapperOp, WorkshareOp, WsloopOp, YieldOp],
+    ops = [AffinityEntryOp, AllocSharedMemOp, AllocateDirOp, AllocateFreeOp, AtomicCaptureOp, AtomicCompareOp, AtomicReadOp, AtomicUpdateOp, AtomicWriteOp, BarrierOp, CancelOp, CancellationPointOp, super::omp_ops::CanonicalLoopOp, CriticalDeclareOp, CriticalOp, DeclareMapperInfoOp, DeclareMapperOp, DeclareReductionOp, DeclareSimdOp, DistributeOp, FlushOp, FreeSharedMemOp, FuseOp, GroupprivateOp, IteratorOp, LoopNestOp, LoopOp, MapBoundsOp, MapInfoOp, MaskedOp, MasterOp, NewCliOp, OrderedOp, OrderedRegionOp, ParallelOp, PrivateClauseOp, ScanOp, ScopeOp, SectionOp, SectionsOp, SimdOp, SingleOp, TargetAllocMemOp, TargetDataOp, TargetEnterDataOp, TargetExitDataOp, TargetFreeMemOp, TargetOp, TargetUpdateOp, TaskOp, TaskgroupOp, TaskloopContextOp, TaskloopWrapperOp, TaskwaitOp, TaskyieldOp, TeamsOp, TerminatorOp, ThreadprivateOp, TileOp, super::omp_ops::UnrollHeuristicOp, UnrollPartialOp, WorkdistributeOp, WorkshareLoopWrapperOp, WorkshareOp, WsloopOp, YieldOp],
     dependents = ["llvm"]
 )]
 pub struct OmpDialect;

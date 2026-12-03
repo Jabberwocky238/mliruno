@@ -74,6 +74,7 @@ const DIRECTIVES: &[(&str, Directive)] = &[
     ("NamedValueListWithVariadicity", Directive { parse: irdl_values_parse, print: irdl_values_print, ahead: never_ahead }),
     ("SequenceOpOperands", Directive { parse: sequence_parse, print: sequence_print, ahead: never_ahead }),
     ("ApplyRegisteredPassOptions", Directive { parse: pass_options_parse, print: pass_options_print, ahead: never_ahead }),
+    ("LoopTransformClis", Directive { parse: clis_parse, print: clis_print, ahead: never_ahead }),
 ];
 
 /// MLIR's own directive `name`
@@ -1943,4 +1944,34 @@ fn pass_options_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
         }
     }
     p.write_char('}').map_err(io)
+}
+
+/// `custom<LoopTransformClis>($generatees, $applyees)` (OpenMPDialect.cpp): `(%g, ..) <- (%a, ..)`,
+/// the generatees and their parentheses left out where there are none
+fn clis_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [generatees, applyees] = at(p, fields::<2>(f, "LoopTransformClis", args))?;
+    let gs = if p.eat("(") { p.list(")", Parser::value)? } else { Vec::new() };
+    p.expect("<")?;
+    p.expect("-")?;
+    p.expect("(")?;
+    let applied = p.list(")", Parser::value)?;
+    r.set_values(generatees, gs);
+    r.set_values(applyees, applied);
+    Ok(())
+}
+
+fn clis_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [generatees, applyees] = fields::<2>(f, "LoopTransformClis", args)?;
+    let (gs, applied) = (v.values(generatees)?, v.values(applyees)?);
+    if !gs.is_empty() {
+        p.write_char('(').map_err(io)?;
+        p.values(gs, ", ").map_err(io)?;
+        p.write_char(')').map_err(io)?;
+    }
+    if !applied.is_empty() {
+        p.write_str(" <- (").map_err(io)?;
+        p.values(applied, ", ").map_err(io)?;
+        p.write_char(')').map_err(io)?;
+    }
+    Ok(())
 }
