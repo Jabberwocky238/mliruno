@@ -714,9 +714,7 @@ pub struct LDSBarrierOp<'a> {
 ///     { abid = 1 : i32, cbsz = 1 : i32, blocks = 2 : i32 }
 ///     blgp = bcast_second_32 : f32, f32, vector<32xf32>
 /// ```
-///
-/// Generic form only (directive `custom<MNKDimensionList>`).
-#[mlir::op("amdgpu.mfma", results(dest_d))]
+#[mlir::op("amdgpu.mfma", format = "custom<MNKDimensionList>($m, $n, $k) $sourceA `*` $sourceB `+` $destC attr-dict `blgp` `=` $blgp `:` type($sourceA) `,` type($sourceB) `,` type($destC)", results(dest_d))]
 pub struct MFMAOp<'a> {
     #[slot(source_a_ty, name = "sourceA")]
     pub source_a: ValueId,
@@ -1659,9 +1657,7 @@ pub struct ScaledExtPackedOp<'a> {
 ///   %0 = amdgpu.scaled_mfma 32x32x64 (%arg0[0] * %arg1) * (%arg0[1] * %arg1) + %arg2
 ///     : vector<4xf8E8M0FNU>, vector<32xf6E2M3FN>, f8E8M0FNU, vector<32xf6E2M3FN>, vector<16xf32>
 /// ```
-///
-/// Generic form only (directive `custom<MNKDimensionList>`).
-#[mlir::op("amdgpu.scaled_mfma", results(dest_d))]
+#[mlir::op("amdgpu.scaled_mfma", format = "custom<MNKDimensionList>($m, $n, $k) ` ` `(` $scalesA `[` $scalesIdxA `]` `*` $sourceA `)` `*` `(` $scalesB `[` $scalesIdxB `]` `*` $sourceB `)` `+` $destC attr-dict `:` type($scalesA) `,` type($sourceA) `,` type($scalesB) `,` type($sourceB) `,` type($destC)", results(dest_d))]
 pub struct ScaledMFMAOp<'a> {
     #[slot(source_a_ty, name = "sourceA")]
     pub source_a: ValueId,
@@ -1737,9 +1733,7 @@ pub struct ScaledMFMAOp<'a> {
 ///     : vector<8xf8E4M3FN>, vector<128xf4E2M1FN>,
 ///     vector<8xf8E4M3FN>, vector<64xf4E2M1FN>, vector<16xf32>
 /// ```
-///
-/// Generic form only (directive `custom<MNKDimensionList>`).
-#[mlir::op("amdgpu.scaled_wmma", results(dest_d))]
+#[mlir::op("amdgpu.scaled_wmma", format = "custom<MNKDimensionList>($m, $n, $k) ` ` `(` $scaleA `*` $sourceA `)` `*` `(` $scaleB `*` $sourceB `)` `+` $destC attr-dict `:` type($scaleA) `,` type($sourceA) `,` type($scaleB) `,` type($sourceB) `,` type($destC)", results(dest_d))]
 pub struct ScaledWMMAOp<'a> {
     #[slot(source_a_ty, name = "sourceA")]
     pub source_a: ValueId,
@@ -1828,9 +1822,7 @@ pub struct SchedBarrierOp<'a> {
 ///   %3 = amdgpu.sparse_mfma 16x16x128 %matA * %matB + %matC sparse(%idx : i32)
 ///     : vector<16xf8E4M3FN>, vector<32xf8E4M3FN>, vector<4xf32>
 /// ```
-///
-/// Generic form only (directive `custom<MNKDimensionList>`).
-#[mlir::op("amdgpu.sparse_mfma", results(dest_d))]
+#[mlir::op("amdgpu.sparse_mfma", format = "custom<MNKDimensionList>($m, $n, $k) $sourceA `*` $sourceB `+` $destC `sparse` `(` $sparseIdx `:` type($sparseIdx) `)` attr-dict `:` type($sourceA) `,` type($sourceB) `,` type($destC)", results(dest_d))]
 pub struct SparseMFMAOp<'a> {
     #[slot(source_a_ty, name = "sourceA")]
     pub source_a: ValueId,
@@ -1893,9 +1885,7 @@ pub struct SparseMFMAOp<'a> {
 ///     { unsignedA = 0 : i1, unsignedB = 1 : i1, clamp = 0 : i1 }
 ///     : vector<8xf8E4M3FNUZ>, vector<16xf8E4M3FNUZ>, vector<4xf32>
 /// ```
-///
-/// Generic form only (directive `custom<MNKDimensionList>`).
-#[mlir::op("amdgpu.sparse_wmma", results(dest_d))]
+#[mlir::op("amdgpu.sparse_wmma", format = "custom<MNKDimensionList>($m, $n, $k) $sourceA `*` $sourceB `+` $destC `sparse` `(` $sparseIdx `:` type($sparseIdx) `)` attr-dict `:` type($sourceA) `,` type($sourceB) `,` type($destC)", results(dest_d))]
 pub struct SparseWMMAOp<'a> {
     #[slot(source_a_ty, name = "sourceA")]
     pub source_a: ValueId,
@@ -2051,9 +2041,7 @@ pub struct TransposeLoadOp<'a> {
 ///
 ///   %3 = amdgpu.wmma 16x16x4 %matJ * %matK + %matL : vector<2xf32>, vector<2xf32>, vector<8xf32>
 /// ```
-///
-/// Generic form only (directive `custom<MNKDimensionList>`).
-#[mlir::op("amdgpu.wmma", results(dest_d))]
+#[mlir::op("amdgpu.wmma", format = "custom<MNKDimensionList>($m, $n, $k) $sourceA `*` $sourceB `+` $destC attr-dict `:` type($sourceA) `,` type($sourceB) `,` type($destC)", results(dest_d))]
 pub struct WMMAOp<'a> {
     #[slot(source_a_ty, name = "sourceA")]
     pub source_a: ValueId,

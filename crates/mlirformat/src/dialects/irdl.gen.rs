@@ -116,9 +116,7 @@ pub struct AnyOp<'a> {
 /// The above program defines an `enum_attr` attribute inside the `testd`
 /// dialect. The attribute has one `StringAttr` parameter that should be
 /// either a `"foo"` or a `"bar"`.
-///
-/// Generic form only (directive `custom<SingleBlockRegion>`).
-#[mlir::op("irdl.attribute")]
+#[mlir::op("irdl.attribute", format = "$sym_name attr-dict-with-keyword custom<SingleBlockRegion>($body)")]
 pub struct AttributeOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -246,9 +244,7 @@ pub struct CPredOp<'a> {
 /// ```
 ///
 /// The above program defines a `cmath` dialect.
-///
-/// Generic form only (directive `custom<SingleBlockRegion>`).
-#[mlir::op("irdl.dialect")]
+#[mlir::op("irdl.dialect", format = "$sym_name attr-dict-with-keyword custom<SingleBlockRegion>($body)")]
 pub struct DialectOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -357,9 +353,7 @@ pub struct OperandsOp<'a> {
 /// The above program defines an operation `norm` inside the dialect `cmath`.
 /// The operation expects a single operand of base type `cmath.complex`, and
 /// returns a single result of the element type of the operand.
-///
-/// Generic form only (directive `custom<SingleBlockRegion>`).
-#[mlir::op("irdl.operation")]
+#[mlir::op("irdl.operation", format = "$sym_name attr-dict-with-keyword custom<SingleBlockRegion>($body)")]
 pub struct OperationOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -594,9 +588,7 @@ pub struct ResultsOp<'a> {
 ///
 /// The above program defines a type `complex` inside the dialect `cmath`. The
 /// type has a single parameter that should be either `i32` or `i64`.
-///
-/// Generic form only (directive `custom<SingleBlockRegion>`).
-#[mlir::op("irdl.type")]
+#[mlir::op("irdl.type", format = "$sym_name attr-dict-with-keyword custom<SingleBlockRegion>($body)")]
 pub struct TypeOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

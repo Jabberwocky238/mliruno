@@ -31,9 +31,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 ///   : tensor<4x8xf32, #COO>, !sparse_tensor.iterator<#COO, lvls = 0>
 ///  ->!sparse_tensor.iter_space<#COO, lvls = 1>
 /// ```
-///
-/// Generic form only (directive `custom<LevelRange>`).
-#[mlir::op("sparse_tensor.extract_iteration_space", results(extracted_space))]
+#[mlir::op("sparse_tensor.extract_iteration_space", format = "$tensor (`at` $parentIter^)? `lvls` `=` custom<LevelRange>($loLvl, $hiLvl) attr-dict `:` type($tensor) (`,` type($parentIter)^)? `->` qualified(type($extractedSpace))", results(extracted_space))]
 pub struct ExtractIterSpaceOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,
@@ -44,9 +42,8 @@ pub struct ExtractIterSpaceOp<'a> {
     #[attr(name = "hiLvl")]
     pub hi_lvl: Attribute<'a>,
     pub tensor_ty: Type<'a>,
-    #[dtype(strip = "sparse_tensor.iterator")]
     pub parent_iter_ty: Vec<Type<'a>>,
-    #[dtype(strip = "sparse_tensor.iter_space")]
+    #[dtype(name = "extractedSpace", strip = "sparse_tensor.iter_space")]
     pub extracted_space: Type<'a>,
 }
 
@@ -397,7 +394,6 @@ pub struct CoIterateOp<'a> {
     pub cases: Attribute<'a>,
     #[region(name = "caseRegions")]
     pub case_regions: Vec<RegionId>,
-    #[dtype(strip = "sparse_tensor.iter_space")]
     pub iter_spaces_ty: Vec<Type<'a>>,
     pub init_args_ty: Vec<Type<'a>>,
     pub results: Vec<Type<'a>>,
@@ -1280,7 +1276,6 @@ pub struct SortOp<'a> {
 pub struct StorageSpecifierInitOp<'a> {
     #[slot(source_ty)]
     pub source: Vec<ValueId>,
-    #[dtype(strip = "sparse_tensor.storage_specifier")]
     pub source_ty: Vec<Type<'a>>,
     #[dtype(strip = "sparse_tensor.storage_specifier")]
     pub result: Type<'a>,

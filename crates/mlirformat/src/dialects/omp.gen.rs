@@ -453,7 +453,6 @@ pub struct DeclareMapperInfoOp<'a> {
     #[slot(map_iterated_ty)]
     pub map_iterated: Vec<ValueId>,
     pub map_vars_ty: Vec<Type<'a>>,
-    #[dtype(strip = "omp.iterated")]
     pub map_iterated_ty: Vec<Type<'a>>,
 }
 
@@ -1778,7 +1777,6 @@ pub struct TargetDataOp<'a> {
     #[dtype(is = i1)]
     pub if_expr_ty: Type<'a>,
     pub map_vars_ty: Vec<Type<'a>>,
-    #[dtype(strip = "omp.iterated")]
     pub map_iterated_ty: Vec<Type<'a>>,
     pub use_device_addr_vars_ty: Vec<Type<'a>>,
     pub use_device_ptr_vars_ty: Vec<Type<'a>>,
@@ -1835,13 +1833,11 @@ pub struct TargetEnterDataOp<'a> {
     pub depend_iterated_kinds: Option<Attribute<'a>>,
     pub nowait: bool,
     pub depend_vars_ty: Vec<Type<'a>>,
-    #[dtype(strip = "omp.iterated")]
     pub depend_iterated_ty: Vec<Type<'a>>,
     pub device_ty: Vec<Type<'a>>,
     #[dtype(is = i1)]
     pub if_expr_ty: Type<'a>,
     pub map_vars_ty: Vec<Type<'a>>,
-    #[dtype(strip = "omp.iterated")]
     pub map_iterated_ty: Vec<Type<'a>>,
 }
 
@@ -1896,13 +1892,11 @@ pub struct TargetExitDataOp<'a> {
     pub depend_iterated_kinds: Option<Attribute<'a>>,
     pub nowait: bool,
     pub depend_vars_ty: Vec<Type<'a>>,
-    #[dtype(strip = "omp.iterated")]
     pub depend_iterated_ty: Vec<Type<'a>>,
     pub device_ty: Vec<Type<'a>>,
     #[dtype(is = i1)]
     pub if_expr_ty: Type<'a>,
     pub map_vars_ty: Vec<Type<'a>>,
-    #[dtype(strip = "omp.iterated")]
     pub map_iterated_ty: Vec<Type<'a>>,
 }
 
@@ -2072,7 +2066,6 @@ pub struct TargetOp<'a> {
     pub allocate_vars_ty: Vec<Type<'a>>,
     pub allocator_vars_ty: Vec<Type<'a>>,
     pub depend_vars_ty: Vec<Type<'a>>,
-    #[dtype(strip = "omp.iterated")]
     pub depend_iterated_ty: Vec<Type<'a>>,
     pub device_ty: Vec<Type<'a>>,
     pub dyn_groupprivate_size_ty: Vec<Type<'a>>,
@@ -2083,7 +2076,6 @@ pub struct TargetOp<'a> {
     pub in_reduction_vars_ty: Vec<Type<'a>>,
     pub is_device_ptr_vars_ty: Vec<Type<'a>>,
     pub map_vars_ty: Vec<Type<'a>>,
-    #[dtype(strip = "omp.iterated")]
     pub map_iterated_ty: Vec<Type<'a>>,
     pub private_vars_ty: Vec<Type<'a>>,
     pub thread_limit_vars_ty: Vec<Type<'a>>,
@@ -2148,13 +2140,11 @@ pub struct TargetUpdateOp<'a> {
     pub depend_iterated_kinds: Option<Attribute<'a>>,
     pub nowait: bool,
     pub depend_vars_ty: Vec<Type<'a>>,
-    #[dtype(strip = "omp.iterated")]
     pub depend_iterated_ty: Vec<Type<'a>>,
     pub device_ty: Vec<Type<'a>>,
     #[dtype(is = i1)]
     pub if_expr_ty: Type<'a>,
     pub map_vars_ty: Vec<Type<'a>>,
-    #[dtype(strip = "omp.iterated")]
     pub map_iterated_ty: Vec<Type<'a>>,
 }
 
@@ -2258,14 +2248,11 @@ pub struct TaskOp<'a> {
     pub private_needs_barrier: bool,
     pub untied: bool,
     pub region: RegionId,
-    #[dtype(strip = "omp.iterated")]
     pub iterated_ty: Vec<Type<'a>>,
-    #[dtype(strip = "omp.affinity_entry_ty")]
     pub affinity_vars_ty: Vec<Type<'a>>,
     pub allocate_vars_ty: Vec<Type<'a>>,
     pub allocator_vars_ty: Vec<Type<'a>>,
     pub depend_vars_ty: Vec<Type<'a>>,
-    #[dtype(strip = "omp.iterated")]
     pub depend_iterated_ty: Vec<Type<'a>>,
     #[dtype(is = i1)]
     pub final_ty: Type<'a>,
@@ -2557,7 +2544,6 @@ pub struct TaskwaitOp<'a> {
     pub depend_iterated_kinds: Option<Attribute<'a>>,
     pub nowait: bool,
     pub depend_vars_ty: Vec<Type<'a>>,
-    #[dtype(strip = "omp.iterated")]
     pub depend_iterated_ty: Vec<Type<'a>>,
 }
 

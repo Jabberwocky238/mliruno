@@ -671,7 +671,9 @@ impl Records {
                 let variadic = self.is_a(constraint, "Variadic") || self.is_a(constraint, "Optional") || self.is_a(constraint, "VariadicOfVariadic");
                 let base = self.field(constraint, "baseType").and_then(Self::def_of).unwrap_or(constraint);
                 let nested = if self.is_a(constraint, "VariadicOfVariadic") { self.text(constraint, "segmentAttrName").map(String::from) } else { None };
-                groups.push(Group { name: ods.into(), variadic, result: false, fixed: self.buildable(base), strip: self.type_def(constraint), optional: false, nested });
+                // (a variable-length group's types print as `getTypes()`: each whole, not stripped)
+                let strip = if variadic { None } else { self.type_def(constraint) };
+                groups.push(Group { name: ods.into(), variadic, result: false, fixed: self.buildable(base), strip, optional: false, nested });
                 operand_names.push(ods);
             } else {
                 let (marker, ty) = self.property(constraint, ods, dialect);
@@ -689,7 +691,8 @@ impl Records {
             };
             let variadic = self.is_a(constraint, "Variadic") || self.is_a(constraint, "Optional");
             let base = self.field(constraint, "baseType").and_then(Self::def_of).unwrap_or(constraint);
-            groups.push(Group { name: ods.clone(), variadic, result: true, fixed: self.buildable(base), strip: self.type_def(constraint), optional: self.is_a(constraint, "Optional"), nested: None });
+            let strip = if variadic { None } else { self.type_def(constraint) };
+            groups.push(Group { name: ods.clone(), variadic, result: true, fixed: self.buildable(base), strip, optional: self.is_a(constraint, "Optional"), nested: None });
             results.push(ods);
         }
         let mut parent: Vec<usize> = (0..groups.len()).collect();

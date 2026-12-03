@@ -168,7 +168,7 @@ pub struct OperandOp<'a> {
 pub struct OperandsOp<'a> {
     #[slot(value_type_ty, name = "valueType")]
     pub value_type: Vec<ValueId>,
-    #[dtype(is = "!pdl.range<type>", strip = "pdl.range")]
+    #[dtype(is = "!pdl.range<type>")]
     pub value_type_ty: Type<'a>,
     #[dtype(is = "!pdl.range<value>", strip = "pdl.range")]
     pub value: Type<'a>,

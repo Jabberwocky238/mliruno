@@ -1856,9 +1856,7 @@ pub struct IFuncOp<'a> {
 /// ^tail(%r1 : i32, %r2 : i32):
 ///   ...
 /// ```
-///
-/// Generic form only (directive `custom<IndirectBrOpSucessors>`).
-#[mlir::op("llvm.indirectbr")]
+#[mlir::op("llvm.indirectbr", format = "$addr `:` type($addr) `,` custom<IndirectBrOpSucessors>(ref(type($addr)), $successors, $succOperands, type($succOperands)) attr-dict")]
 pub struct IndirectBrOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

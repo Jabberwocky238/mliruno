@@ -81,7 +81,6 @@ pub struct FromPtrOp<'a> {
     pub metadata: Vec<ValueId>,
     #[dtype(strip = "ptr.ptr")]
     pub ptr_ty: Type<'a>,
-    #[dtype(strip = "ptr.ptr_metadata")]
     pub metadata_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
 }

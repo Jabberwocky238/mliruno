@@ -63,6 +63,10 @@ const DIRECTIVES: &[(&str, Directive)] = &[
     ("CreateOperationOpResults", Directive { parse: create_results_parse, print: create_results_print, ahead: never_ahead }),
     ("RangeType", Directive { parse: range_type_parse, print: range_type_print, ahead: never_ahead }),
     ("DimensionList", Directive { parse: dimension_list_parse, print: dimension_list_print, ahead: never_ahead }),
+    ("MNKDimensionList", Directive { parse: mnk_parse, print: mnk_print, ahead: never_ahead }),
+    ("LevelRange", Directive { parse: level_range_parse, print: level_range_print, ahead: never_ahead }),
+    ("SingleBlockRegion", Directive { parse: single_block_parse, print: single_block_print, ahead: never_ahead }),
+    ("IndirectBrOpSucessors", Directive { parse: indirect_br_parse, print: indirect_br_print, ahead: never_ahead }),
 ];
 
 /// MLIR's own directive `name`
@@ -1511,4 +1515,163 @@ fn dimension_list_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: 
         }
     }
     Ok(())
+}
+
+/// `custom<MNKDimensionList>($m, $n, $k)` (AMDGPUOps.cpp): `16x16x32`, each an `i32`
+fn mnk_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let fs = at(p, fields::<3>(f, "MNKDimensionList", args))?;
+    let mut dims: Vec<i64> = Vec::new();
+    loop {
+        p.ws();
+        dims.push(p.number()?);
+        if !p.eat("x") {
+            break;
+        }
+    }
+    if dims.len() != 3 {
+        return p.err("expected 3 dimensions in MNK dimension list");
+    }
+    for (field, d) in fs.iter().zip(dims) {
+        r.set(field, Attribute::of_int(d.into(), Type::int(32)));
+    }
+    Ok(())
+}
+
+fn mnk_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let fs = fields::<3>(f, "MNKDimensionList", args)?;
+    for (i, field) in fs.iter().enumerate() {
+        if i > 0 {
+            p.write_char('x').map_err(io)?;
+        }
+        let n = v.prop(field)?.ok_or_else(|| Error(format!("`{}` is missing", field.name)))?.int()?;
+        write!(p, "{n}").map_err(io)?;
+    }
+    Ok(())
+}
+
+/// `custom<LevelRange>($lo, $hi)` (SparseTensorDialect.cpp): `lo to hi`, or `lo` alone where `hi`
+/// is `lo + 1`; each an `index`
+fn level_range_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [lo_f, hi_f] = at(p, fields::<2>(f, "LevelRange", args))?;
+    p.ws();
+    let lo: u64 = p.number()?;
+    let hi: u64 = if p.eat_kw("to") {
+        p.ws();
+        p.number()?
+    } else {
+        lo + 1
+    };
+    if hi <= lo {
+        return p.err("expect larger level upper bound than lower bound");
+    }
+    r.set(lo_f, Attribute::of_int(lo.into(), Type::Index));
+    r.set(hi_f, Attribute::of_int(hi.into(), Type::Index));
+    Ok(())
+}
+
+fn level_range_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [lo_f, hi_f] = fields::<2>(f, "LevelRange", args)?;
+    let int = |field: &Field| -> Result<i128, Error> { v.prop(field)?.ok_or_else(|| Error(format!("`{}` is missing", field.name)))?.int() };
+    let (lo, hi) = (int(lo_f)?, int(hi_f)?);
+    if lo + 1 == hi { write!(p, "{lo}") } else { write!(p, "{lo} to {hi}") }.map_err(io)
+}
+
+/// `custom<SingleBlockRegion>($body)` (IRDL.cpp): the region, left out where its one block is
+/// empty
+fn single_block_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [field] = at(p, fields::<1>(f, "SingleBlockRegion", args))?;
+    p.ws();
+    let region = if p.at(b'{') {
+        p.region()?
+    } else {
+        let region = p.empty_region();
+        p.ir_mut().0.block(region, crate::BlockNode { args: Vec::new(), ops: Vec::new() });
+        region
+    };
+    r.set(field, at(p, crate::common::Content::of(&region))?);
+    Ok(())
+}
+
+fn single_block_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [field] = fields::<1>(f, "SingleBlockRegion", args)?;
+    let &[body] = v.regions(field)? else { return Err(Error("custom<SingleBlockRegion>: one region".into())) };
+    match p.blocks_of(body).first() {
+        Some(&b) if p.len_of(b) == 0 => Ok(()),
+        _ => p.region(body, false).map_err(io),
+    }
+}
+
+/// The field of the sizes of a `VariadicOfVariadic` operand's groups
+fn group_sizes<'f>(f: &'f Format<'_>, ops: &Field) -> Result<&'f Field, Error> {
+    match ops.role {
+        Role::Operand { groups: Some(sizes), .. } => f.field(sizes),
+        _ => Err(Error(format!("`{}` is no operand of groups", ops.name))),
+    }
+}
+
+/// `custom<IndirectBrOpSucessors>(ref(type($addr)), $successors, $succOperands,
+/// type($succOperands))` (LLVMDialect.cpp): `[^bb1(%a : i32), ^bb2]`, a successor a line
+fn indirect_br_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [_, succs, ops, tys] = at(p, fields::<4>(f, "IndirectBrOpSucessors", args))?;
+    let sizes = at(p, group_sizes(f, ops))?;
+    let (mut blocks, mut vs, mut ts, mut counts) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    p.expect("[")?;
+    if !p.eat("]") {
+        loop {
+            blocks.push(p.successor()?);
+            let mut n = 0;
+            if p.eat("(") {
+                let group = p.values()?;
+                p.expect(":")?;
+                let types = p.types()?;
+                if types.len() != group.len() {
+                    return p.err(format!("{} operands present, but expected {}", group.len(), types.len()));
+                }
+                n = group.len();
+                vs.extend(group);
+                ts.extend(types);
+                p.expect(")")?;
+            }
+            counts.push(crate::common::Str::Owned(n.to_string()));
+            if !p.eat(",") {
+                break;
+            }
+        }
+        p.expect("]")?;
+    }
+    at(p, r.set_successors(succs, &blocks))?;
+    r.set_values(ops, vs);
+    r.bind(tys.name, ts);
+    r.set(sizes, Attribute::DenseArray { ty: Type::int(32), values: counts.into() });
+    Ok(())
+}
+
+fn indirect_br_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [_, succs, ops, tys] = fields::<4>(f, "IndirectBrOpSucessors", args)?;
+    let sizes: Vec<usize> = match v.prop(group_sizes(f, ops)?)?.as_deref() {
+        Some(Attribute::DenseArray { values, .. }) => values.iter().map(|n| n.parse().map_err(|_| Error(format!("`{n}` is no size")))).collect::<Result<_, _>>()?,
+        _ => Vec::new(),
+    };
+    let (blocks, vs, ts) = (v.successors(succs)?, v.values(ops)?, v.types(tys)?);
+    p.write_char('[').map_err(io)?;
+    let mut at = 0;
+    for (i, &b) in blocks.iter().enumerate() {
+        if i > 0 {
+            p.write_char(',').map_err(io)?;
+        }
+        p.nl().map_err(io)?;
+        p.successor(b).map_err(io)?;
+        let n = sizes.get(i).copied().unwrap_or(0);
+        if n > 0 {
+            let (group, types) = (vs.get(at..at + n).unwrap_or_default(), ts.get(at..at + n).unwrap_or_default());
+            p.write_char('(').map_err(io)?;
+            p.values(group, ", ").map_err(io)?;
+            write!(p, " : {})", crate::printer::Sep(types, ", ")).map_err(io)?;
+        }
+        at += n;
+    }
+    if !blocks.is_empty() {
+        p.nl().map_err(io)?;
+    }
+    p.write_char(']').map_err(io)
 }

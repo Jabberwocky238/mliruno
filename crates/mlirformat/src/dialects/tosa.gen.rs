@@ -391,7 +391,6 @@ pub struct ConcatOp<'a> {
 pub struct ConcatShapeOp<'a> {
     #[slot(input_ty)]
     pub input: Vec<ValueId>,
-    #[dtype(strip = "tosa.shape")]
     pub input_ty: Vec<Type<'a>>,
     #[dtype(strip = "tosa.shape")]
     pub output: Type<'a>,
