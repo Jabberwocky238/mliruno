@@ -781,26 +781,6 @@ pub struct LocalGetOp<'a> {
     pub result: Type<'a>,
 }
 
-/// `wasmssa.local`: Declaration of local variable
-///
-/// Declares a local variable
-///
-/// Example:
-///
-/// ```mlir
-/// // Declares `%a`, a float32 local
-/// %a = wasmssa.local of type f32
-/// ```
-///
-/// Generic form only (result type `result` inferred in C++).
-#[mlir::op("wasmssa.local", results(result))]
-pub struct LocalOp<'a> {
-    #[attr(name = "type")]
-    pub type_: Attribute<'a>,
-    #[dtype(strip = "wasmssa.local")]
-    pub result: Type<'a>,
-}
-
 /// `wasmssa.local_set`: Set local to given value
 ///
 /// Sets the value of a local variable.
@@ -1379,9 +1359,11 @@ pub struct XOrOp<'a> {
     pub result: Type<'a>,
 }
 
+pub use super::wasmssa_ops::LocalOp;
+
 /// The `wasmssa` dialect.
 #[mlir::dialect(
     "wasmssa",
-    ops = [AbsOp, AddOp, AndOp, BlockOp, BlockReturnOp, BranchIfOp, CeilOp, ClzOp, ConstOp, ConvertSOp, ConvertUOp, CopySignOp, CtzOp, DemoteOp, DivOp, DivSIOp, DivUIOp, EqOp, EqzOp, ExtendLowBitsSOp, ExtendSI32Op, ExtendUI32Op, FloorOp, FuncCallOp, FuncImportOp, FuncOp, GeOp, GeSIOp, GeUIOp, GlobalGetOp, GlobalImportOp, GlobalOp, GtOp, GtSIOp, GtUIOp, IfOp, LeOp, LeSIOp, LeUIOp, LocalGetOp, LocalOp, LocalSetOp, LocalTeeOp, LoopOp, LtOp, LtSIOp, LtUIOp, MaxOp, MemImportOp, MemOp, MinOp, MulOp, NeOp, NearestOp, NegOp, OrOp, PopCntOp, PromoteOp, ReinterpretOp, RemSIOp, RemUIOp, ReturnOp, RotlOp, RotrOp, ShLOp, ShRSOp, ShRUOp, SqrtOp, SubOp, TableImportOp, TableOp, TruncOp, TruncSIOp, TruncUIOp, WrapOp, XOrOp]
+    ops = [AbsOp, AddOp, AndOp, BlockOp, BlockReturnOp, BranchIfOp, CeilOp, ClzOp, ConstOp, ConvertSOp, ConvertUOp, CopySignOp, CtzOp, DemoteOp, DivOp, DivSIOp, DivUIOp, EqOp, EqzOp, ExtendLowBitsSOp, ExtendSI32Op, ExtendUI32Op, FloorOp, FuncCallOp, FuncImportOp, FuncOp, GeOp, GeSIOp, GeUIOp, GlobalGetOp, GlobalImportOp, GlobalOp, GtOp, GtSIOp, GtUIOp, IfOp, LeOp, LeSIOp, LeUIOp, LocalGetOp, super::wasmssa_ops::LocalOp, LocalSetOp, LocalTeeOp, LoopOp, LtOp, LtSIOp, LtUIOp, MaxOp, MemImportOp, MemOp, MinOp, MulOp, NeOp, NearestOp, NegOp, OrOp, PopCntOp, PromoteOp, ReinterpretOp, RemSIOp, RemUIOp, ReturnOp, RotlOp, RotrOp, ShLOp, ShRSOp, ShRUOp, SqrtOp, SubOp, TableImportOp, TableOp, TruncOp, TruncSIOp, TruncUIOp, WrapOp, XOrOp]
 )]
 pub struct WasmssaDialect;

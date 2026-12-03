@@ -971,34 +971,6 @@ pub struct IfOp<'a> {
     pub condition_ty: Type<'a>,
 }
 
-/// `emitc.include`: Include operation
-///
-/// The `emitc.include` operation allows to define a source file inclusion via the
-/// `#include` directive.
-///
-/// Example:
-///
-/// ```mlir
-/// // Custom form defining the inclusion of `<myheader>`.
-/// emitc.include <"myheader.h">
-///
-/// // Generic form of the same operation.
-/// "emitc.include" (){include = "myheader.h", is_standard_include} : () -> ()
-///
-/// // Custom form defining the inclusion of `"myheader"`.
-/// emitc.include "myheader.h"
-///
-/// // Generic form of the same operation.
-/// "emitc.include" (){include = "myheader.h"} : () -> ()
-/// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("emitc.include")]
-pub struct IncludeOp<'a> {
-    pub include: Attribute<'a>,
-    pub is_standard_include: bool,
-}
-
 /// `emitc.literal`: Literal operation
 ///
 /// The `emitc.literal` operation produces an SSA value equal to some constant
@@ -1561,10 +1533,12 @@ pub struct YieldOp<'a> {
     pub result_ty: Vec<Type<'a>>,
 }
 
+pub use super::emitc_ops::IncludeOp;
+
 /// The `emitc` dialect.
 #[mlir::dialect(
     "emitc",
-    ops = [AddOp, AddressOfOp, AssignOp, BitwiseAndOp, BitwiseLeftShiftOp, BitwiseNotOp, BitwiseOrOp, BitwiseRightShiftOp, BitwiseXorOp, CallOp, CallOpaqueOp, CastOp, ClassOp, CmpOp, ConditionalOp, ConstantOp, DeclareFuncOp, DereferenceOp, DivOp, DoOp, ExpressionOp, FieldOp, FileOp, ForOp, FuncOp, GetFieldOp, GetGlobalOp, GlobalOp, IfOp, IncludeOp, LiteralOp, LoadOp, LogicalAndOp, LogicalNotOp, LogicalOrOp, MemberCallOpaqueOp, MemberOfPtrOp, MemberOp, MulOp, RemOp, ReturnOp, SubOp, SubscriptOp, SwitchOp, UnaryMinusOp, UnaryPlusOp, VariableOp, VerbatimOp, YieldOp],
+    ops = [AddOp, AddressOfOp, AssignOp, BitwiseAndOp, BitwiseLeftShiftOp, BitwiseNotOp, BitwiseOrOp, BitwiseRightShiftOp, BitwiseXorOp, CallOp, CallOpaqueOp, CastOp, ClassOp, CmpOp, ConditionalOp, ConstantOp, DeclareFuncOp, DereferenceOp, DivOp, DoOp, ExpressionOp, FieldOp, FileOp, ForOp, FuncOp, GetFieldOp, GetGlobalOp, GlobalOp, IfOp, super::emitc_ops::IncludeOp, LiteralOp, LoadOp, LogicalAndOp, LogicalNotOp, LogicalOrOp, MemberCallOpaqueOp, MemberOfPtrOp, MemberOp, MulOp, RemOp, ReturnOp, SubOp, SubscriptOp, SwitchOp, UnaryMinusOp, UnaryPlusOp, VariableOp, VerbatimOp, YieldOp],
     materializer
 )]
 pub struct EmitcDialect;
