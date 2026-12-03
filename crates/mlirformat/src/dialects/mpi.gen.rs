@@ -407,9 +407,7 @@ pub struct SendOp<'a> {
 ///
 /// This operation can optionally return an `!mpi.retval` value that can be used
 /// to check for errors.
-///
-/// Generic form only (MPI_Wait: format: unexpected `^)?`).
-#[mlir::op("mpi.wait", results(retval))]
+#[mlir::op("mpi.wait", format = "`(` $req `)` attr-dict `:` type($req) (`->` type($retval)^)?", results(retval))]
 pub struct Wait<'a> {
     #[slot(req_ty)]
     pub req: ValueId,

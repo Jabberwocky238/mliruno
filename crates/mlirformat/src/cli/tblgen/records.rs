@@ -901,7 +901,9 @@ impl Records {
                     let listed = self.text(op, "assemblyFormat").is_some_and(|f| f.contains(&format!("type(${})", g.name)));
                     // in the generic form alone, the text lists the result types
                     let unformatted = self.text(op, "assemblyFormat").is_none_or(str::is_empty) && self.field(op, "hasCustomAssemblyFormat").and_then(Json::as_i64) != Some(1);
-                    (format!("#[dtype(name = {:?}{infer})]", g.name), if class_variadic(c) || (g.variadic && (several || listed || unformatted)) { "Vec<Type<'a>>" } else { "Type<'a>" })
+                    // (a variadic result of a type of its own, `Variadic<I1>`: one type a result)
+                    let fixed = g.variadic && class_fixed(c).is_some();
+                    (format!("#[dtype(name = {:?}{infer})]", g.name), if class_variadic(c) || (g.variadic && (several || listed || unformatted || fixed)) { "Vec<Type<'a>>" } else { "Type<'a>" })
                 } else {
                     if mixed(c) {
                         (format!("#[dtype(name = {:?})]", g.name), "Vec<Type<'a>>")
@@ -1028,7 +1030,8 @@ impl Records {
             }
             None => String::from(raw),
         };
-        let format = Self::spell_groups(&raw.split_whitespace().collect::<Vec<_>>().join(" "), fields, results, variadic);
+        // (`type($x) ^`: the anchor after a space is the same anchor)
+        let format = Self::spell_groups(&raw.split_whitespace().collect::<Vec<_>>().join(" ").replace(" ^", "^"), fields, results, variadic);
         let mut rest = format.as_str();
         let known: BTreeSet<String> = fields.iter().filter_map(|f| f.marker.split("name = \"").nth(1).and_then(|n| n.split('"').next()).map(String::from)).collect();
         while let Some(c) = rest.chars().next() {

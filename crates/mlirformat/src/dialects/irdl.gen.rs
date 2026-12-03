@@ -312,9 +312,7 @@ pub struct IsOp<'a> {
 /// When more than one operand is marked as optional or variadic, the operation
 /// will expect a 'operandSegmentSizes' attribute that defines the number of
 /// operands in each segment.
-///
-/// Generic form only (directive `custom<NamedValueListWithVariadicity>`).
-#[mlir::op("irdl.operands")]
+#[mlir::op("irdl.operands", format = "`` custom<NamedValueListWithVariadicity>($args, $names, $variadicity) attr-dict")]
 pub struct OperandsOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,
@@ -380,9 +378,7 @@ pub struct OperationOp<'a> {
 ///
 /// The above program defines a type `complex` inside the dialect `cmath`. The
 /// type has a single parameter `elem` that should be either `i32` or `i64`.
-///
-/// Generic form only (directive `custom<NamedValueList>`).
-#[mlir::op("irdl.parameters")]
+#[mlir::op("irdl.parameters", format = "`` custom<NamedValueList>($args, $names) attr-dict")]
 pub struct ParametersOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,
@@ -505,9 +501,7 @@ pub struct RegionOp<'a> {
 /// In the snippet above the operation is constrained to have two regions.
 /// The first region (`foo`) should contain three blocks.
 /// The second region (`bar`) should have one region with one argument.
-///
-/// Generic form only (directive `custom<NamedValueList>`).
-#[mlir::op("irdl.regions")]
+#[mlir::op("irdl.regions", format = "`` custom<NamedValueList>($args, $names) attr-dict")]
 pub struct RegionsOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,
@@ -553,9 +547,7 @@ pub struct RegionsOp<'a> {
 /// When more than one result is marked as optional or variadic, the operation
 /// will expect a 'resultSegmentSizes' attribute that defines the number of
 /// results in each segment.
-///
-/// Generic form only (directive `custom<NamedValueListWithVariadicity>`).
-#[mlir::op("irdl.results")]
+#[mlir::op("irdl.results", format = "`` custom<NamedValueListWithVariadicity>($args, $names, $variadicity) attr-dict")]
 pub struct ResultsOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,

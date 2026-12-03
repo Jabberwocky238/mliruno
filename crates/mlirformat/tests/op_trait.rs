@@ -92,3 +92,16 @@ fn inherent_attributes_in_the_dictionary_are_properties() {
         }
     }
 }
+
+#[test]
+fn a_variadic_result_of_a_fixed_type_takes_any_number() {
+    let opt = MlirOpt::upstream();
+    for text in [
+        "%r = \"bufferization.dealloc\"(%m, %c) <{operandSegmentSizes = array<i32: 1, 1, 0>}> : (memref<2xi32>, i1) -> i1",
+        "%r:3 = \"bufferization.dealloc\"(%m, %c, %a, %b, %d) <{operandSegmentSizes = array<i32: 1, 1, 3>}> : (memref<2xi32>, i1, memref<2xi32>, memref<2xi32>, memref<2xi32>) -> (i1, i1, i1)",
+    ] {
+        let m = opt.parse_op(text).unwrap();
+        let x = built(&opt, m.first_op().unwrap());
+        assert_eq!(x.name(), "bufferization.dealloc");
+    }
+}

@@ -158,7 +158,7 @@ pub struct DeallocOp<'a> {
     pub conditions_ty: Type<'a>,
     pub retained_ty: Vec<Type<'a>>,
     #[dtype(is = i1)]
-    pub updated_conditions: Type<'a>,
+    pub updated_conditions: Vec<Type<'a>>,
 }
 
 /// `bufferization.dealloc_tensor`: release underlying storage format of given tensor

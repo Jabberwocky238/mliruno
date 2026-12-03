@@ -2806,7 +2806,7 @@ impl Format<'_> {
                     }
                     vec![t]
                 }
-                (None, Role::Type { infer: Some(Infer::Is(ty)), .. }) => vec![Type::try_from(ty).map_err(|e| Error(e.msg))?],
+                (None, Role::Type { infer: Some(Infer::Is(ty)), .. }) => vec![Type::try_from(ty).map_err(|e| Error(e.msg))?; if f.variadic { self.arity(f, &r, results) } else { 1 }],
                 (None, Role::Type { infer: Some(Infer::Same(var)), .. }) => r.bound(var).ok_or_else(undetermined)?.to_vec(),
                 (None, Role::Type { infer: Some(Infer::TypeOf(attr)), .. }) => {
                     match self.schema.field(attr).and_then(|af| r.get_mut(af)) {

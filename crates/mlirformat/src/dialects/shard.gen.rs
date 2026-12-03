@@ -758,7 +758,7 @@ pub struct ShardShapeOp<'a> {
     #[dtype(is = index)]
     pub device_dynamic_ty: Type<'a>,
     #[dtype(is = index)]
-    pub result: Type<'a>,
+    pub result: Vec<Type<'a>>,
 }
 
 /// `shard.sharding`: Define a sharding of a tensor.

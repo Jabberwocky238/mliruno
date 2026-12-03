@@ -69,6 +69,8 @@ const DIRECTIVES: &[(&str, Directive)] = &[
     ("IndirectBrOpSucessors", Directive { parse: indirect_br_parse, print: indirect_br_print, ahead: never_ahead }),
     ("GrainsizeClause", Directive { parse: granularity_parse, print: granularity_print, ahead: never_ahead }),
     ("NumTasksClause", Directive { parse: granularity_parse, print: granularity_print, ahead: never_ahead }),
+    ("NamedValueList", Directive { parse: irdl_values_parse, print: irdl_values_print, ahead: never_ahead }),
+    ("NamedValueListWithVariadicity", Directive { parse: irdl_values_parse, print: irdl_values_print, ahead: never_ahead }),
 ];
 
 /// MLIR's own directive `name`
@@ -1711,4 +1713,87 @@ fn granularity_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mu
         write!(p, ": {t}").map_err(io)?;
     }
     Ok(())
+}
+
+/// `custom<NamedValueList>($args, $names)`, `custom<NamedValueListWithVariadicity>($args, $names,
+/// $variadicity)` (IRDL.cpp): `(lhs: %a, rhs: variadic %b)`, a variadicity before a value
+/// (`single` left out) where the op has them
+fn irdl_values_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let (values, names, variadicity) = match args.len() {
+        2 => {
+            let [v, n] = at(p, fields::<2>(f, "NamedValueList", args))?;
+            (v, n, None)
+        }
+        _ => {
+            let [v, n, k] = at(p, fields::<3>(f, "NamedValueListWithVariadicity", args))?;
+            (v, n, Some(k))
+        }
+    };
+    let (mut vs, mut ns, mut ks) = (Vec::new(), Vec::new(), Vec::new());
+    p.expect("(")?;
+    if !p.eat(")") {
+        loop {
+            ns.push(Attribute::str(p.ident()?));
+            p.expect(":")?;
+            p.ws();
+            if variadicity.is_some() {
+                ks.push(if p.at(b'%') { "single" } else { p.ident()? });
+            }
+            vs.push(p.value()?);
+            if !p.eat(",") {
+                break;
+            }
+        }
+        p.expect(")")?;
+    }
+    r.set_values(values, vs);
+    r.set(names, Attribute::Array(ns));
+    if let Some(k) = variadicity {
+        let body = Some(crate::common::Str::Owned(format!("<variadicity_array[{}]>", ks.join(", "))));
+        r.set(k, Attribute::Extended { ext: alloc::boxed::Box::new(crate::common::Extended { name: crate::common::Str::Borrowed("irdl"), body, params: Vec::new() }), ty: None });
+    }
+    Ok(())
+}
+
+fn irdl_values_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let (values, names, variadicity) = match args.len() {
+        2 => {
+            let [v, n] = fields::<2>(f, "NamedValueList", args)?;
+            (v, n, None)
+        }
+        _ => {
+            let [v, n, k] = fields::<3>(f, "NamedValueListWithVariadicity", args)?;
+            (v, n, Some(k))
+        }
+    };
+    let ns: Vec<alloc::string::String> = match v.prop(names)?.as_deref() {
+        Some(Attribute::Array(xs)) => xs
+            .iter()
+            .map(|x| match x {
+                Attribute::Str { lit, ty: None } => Ok(lit.to_string()),
+                x => Err(Error(format!("`{x}` is no name"))),
+            })
+            .collect::<Result<_, _>>()?,
+        _ => Vec::new(),
+    };
+    let ks: Vec<alloc::string::String> = match variadicity.map(|k| v.prop(k)).transpose()?.flatten().as_deref() {
+        Some(Attribute::Extended { ext, .. }) => {
+            let list = ext.body.as_deref().and_then(|b| b.strip_prefix("<variadicity_array[")?.strip_suffix("]>")).ok_or_else(|| Error(format!("`{ext:?}` is no variadicity array")))?;
+            list.split(',').map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect()
+        }
+        _ => Vec::new(),
+    };
+    let vs = v.values(values)?;
+    p.write_char('(').map_err(io)?;
+    for (i, x) in vs.iter().enumerate() {
+        if i > 0 {
+            p.write_str(", ").map_err(io)?;
+        }
+        write!(p, "{}: ", ns.get(i).map_or("", |n| n.as_str())).map_err(io)?;
+        if let Some(k) = ks.get(i).filter(|k| *k != "single") {
+            write!(p, "{k} ").map_err(io)?;
+        }
+        p.value(*x).map_err(io)?;
+    }
+    p.write_char(')').map_err(io)
 }
