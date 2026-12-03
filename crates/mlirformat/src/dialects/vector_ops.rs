@@ -308,9 +308,9 @@ pub mod by_hand {
         }
         dict.extend(p.opt_dict()?);
         p.expect(":")?;
-        let lhs = p.ty()?;
-        p.expect(",")?;
-        let rhs = p.ty()?;
+        // (MLIR reads a list of types and takes the first two)
+        let mut types = p.types()?.into_iter();
+        let (Some(lhs), Some(rhs)) = (types.next(), types.next()) else { return p.err("expected `,`") };
         p.expect_lit("into")?;
         let result = p.ty()?;
         let (properties, attributes) = split(p, "vector.contract", Vec::new(), dict);

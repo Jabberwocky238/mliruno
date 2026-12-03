@@ -70,15 +70,16 @@ fn print_module(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Resu
 
 /// `spirv.func @f(%a: t) -> t "None" [attributes {..}] { .. }`
 fn parse_func<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
-    hand::parse_func(p, "spirv.func", None, &[], &mut |p| {
+    let mut control = |p: &mut Parser<'a, '_>| {
         let control = p.string()?;
         Ok(alloc::vec![named("function_control", Attribute::dialect_with("spirv.function_control", control))])
-    })
+    };
+    hand::parse_func_as(p, "spirv.func", None, &[], &mut control, false)
 }
 
 fn print_func(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
     let control = prop(op, "function_control")?.case_of("spirv.function_control")?;
-    hand::print_func(op, p, None, &[], &["function_control"], &|p| write!(p, " \"{control}\""))
+    hand::print_func_as(op, p, None, &[], &["function_control"], &|p| write!(p, " \"{control}\""), false)
 }
 
 /// The type of an attribute where it has one (`1 : i32`, `true`, `dense<..> : vector<..>`)

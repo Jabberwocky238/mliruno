@@ -127,7 +127,13 @@ pub type FuncExtra<'a, 'p> = &'p mut dyn FnMut(&mut Parser<'a, '_>) -> R<Vec<Nam
 /// MLIR's function interface, as the op `name`; `words` are the unit properties written
 /// before the symbol, and `extra` reads what comes between the signature and the body
 pub fn parse_func<'a>(p: &mut Parser<'a, '_>, name: &str, ns: Option<&'static str>, words: &[&str], extra: FuncExtra<'a, '_>) -> R<Operation<'a>> {
-    let visibility = ["private", "public", "nested"].into_iter().find(|v| p.eat_kw(v));
+    parse_func_as(p, name, ns, words, extra, true)
+}
+
+/// [`parse_func`]; without `keyword` the visibility is no word before the symbol but an attribute
+/// like any (as `spirv.func` reads it)
+pub fn parse_func_as<'a>(p: &mut Parser<'a, '_>, name: &str, ns: Option<&'static str>, words: &[&str], extra: FuncExtra<'a, '_>, keyword: bool) -> R<Operation<'a>> {
+    let visibility = if keyword { ["private", "public", "nested"].into_iter().find(|v| p.eat_kw(v)) } else { None };
     let units: Vec<NamedAttr<'a>> = words.iter().filter(|w| p.eat_kw(w)).map(|w| NamedAttr { name: Str::Owned((*w).into()), value: None }).collect();
     let sym_name = p.sym_name()?;
     p.expect("(")?;
@@ -156,7 +162,7 @@ pub fn parse_func<'a>(p: &mut Parser<'a, '_>, name: &str, ns: Option<&'static st
     let mut props = extra(p)?;
     props.extend(units);
     let dict = if p.eat_kw("attributes") { p.dict()? } else { Vec::new() };
-    if let Some(a) = dict.iter().find(|a| ["sym_name", "sym_visibility", "function_type"].contains(&&*a.name)) {
+    if let Some(a) = dict.iter().find(|a| keyword && ["sym_name", "sym_visibility", "function_type"].contains(&&*a.name)) {
         return p.err(alloc::format!("'{}' is an inferred attribute and should not be specified in the explicit attribute dictionary", a.name));
     }
     if entries.iter().any(|(a, ..)| a.is_some()) && entries.iter().any(|(a, ..)| a.is_none()) {
@@ -204,6 +210,11 @@ pub fn str_of<'o>(a: &'o Attribute<'_>) -> Option<&'o str> {
 /// A function-like op as [`parse_func`] reads it; `extra` writes what comes between the
 /// signature and `attributes`, and `elide` names what it wrote
 pub fn print_func(op: &Operation<'_>, p: &mut Printer<'_, '_>, ns: Option<&'static str>, words: &[&str], elide: &[&str], extra: &dyn Fn(&mut Printer<'_, '_>) -> fmt::Result) -> Option<fmt::Result> {
+    print_func_as(op, p, ns, words, elide, extra, true)
+}
+
+/// [`print_func`]; without `keyword` the visibility is written among the attributes
+pub fn print_func_as(op: &Operation<'_>, p: &mut Printer<'_, '_>, ns: Option<&'static str>, words: &[&str], elide: &[&str], extra: &dyn Fn(&mut Printer<'_, '_>) -> fmt::Result, keyword: bool) -> Option<fmt::Result> {
     let [body] = op.regions.as_slice() else { return None };
     if !op.operands.is_empty() || !op.ty.results.is_empty() || !op.successors.is_empty() {
         return None;
@@ -212,14 +223,14 @@ pub fn print_func(op: &Operation<'_>, p: &mut Printer<'_, '_>, ns: Option<&'stat
     let sym_name = str_of(prop(op, "sym_name")?)?;
     // a property of most, a discardable attribute of the ops that have no such property
     let visibility = match prop(op, "sym_visibility").or_else(|| op.attributes.iter().find(|a| a.name == "sym_visibility").and_then(|a| a.value.as_ref())) {
-        Some(v) => Some(str_of(v)?),
-        None => None,
+        Some(v) if keyword => Some(str_of(v)?),
+        _ => None,
     };
     let args = p.entry_args(*body).unwrap_or_default();
     if !args.is_empty() && args.len() != ty.inputs.len() {
         return None;
     }
-    let mut hidden: Vec<&str> = FUNC_PROPS.to_vec();
+    let mut hidden: Vec<&str> = FUNC_PROPS.iter().copied().filter(|n| keyword || *n != "sym_visibility").collect();
     hidden.extend(elide);
     hidden.extend(words);
     let units: Vec<&str> = words.iter().copied().filter(|w| has_prop(op, w) && prop(op, w).is_none()).collect();

@@ -463,7 +463,8 @@ impl<'a, 'd> Parser<'a, 'd> {
     #[inline]
     pub fn at(&mut self, c: u8) -> bool {
         self.ws();
-        self.peek() == Some(c)
+        // (`{-#` begins a file's metadata, no region or dictionary)
+        self.peek() == Some(c) && !(c == b'{' && self.rest().starts_with("{-#"))
     }
 
     fn take_while(&mut self, f: impl Fn(u8) -> bool) -> &'a str {
@@ -2249,6 +2250,8 @@ impl Format<'_> {
                 Elem::Either { anchor, then, other } => {
                     if self.group_ahead(then, p).or_else(|e| p.err(e.0))? {
                         self.read(then, outer.get(i + 1).or(after), r, p)?;
+                        // the operands of the other side: none
+                        self.absent("", other, r, p)?;
                         // the regions of the other side: empty
                         for n in Elem::all_names(other) {
                             if let Ok(f) = self.field(n)
@@ -2704,8 +2707,10 @@ impl Format<'_> {
                 Role::Prop { dialect: Some(d), .. } if d.contains('<') => p.at(b'#') || p.ident().is_ok_and(|w| !self.literal(w)),
                 Role::Prop { dialect: Some(_), .. } => p.at(b'<') || p.at(b'#') || p.at(b'['),
                 Role::Prop { int: None, .. } if p.at(b'[') => true,
-                // a string: an attribute, nothing else
-                Role::Prop { int: None, .. } if p.at(b'"') => true,
+                // a string or a dialect attribute: an attribute, nothing else
+                Role::Prop { int: None, .. } if p.at(b'"') || p.at(b'#') => true,
+                // a symbol reference, but for a visibility (a string before the symbol it is of)
+                Role::Prop { int: None, .. } if p.at(b'@') => *n != "sym_visibility",
                 // an integer property: its number
                 Role::Prop { int: Some(_), .. } if { p.ws(); p.peek().is_some_and(|c| c.is_ascii_digit() || c == b'-') } => true,
                 // a bare word, not the name of the op on the next line (`pdl.rewrite`)
