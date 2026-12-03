@@ -208,9 +208,7 @@ pub struct BarrierOp<'a> {
 ///   // Selects the object with the `#rocdl.target` target attribute.
 ///   gpu.binary @myobject <#gpu.select_object<#rocdl.target>> [#gpu.object<...>, #gpu.object<#rocdl.target, ...>]
 /// ```
-///
-/// Generic form only (directive `custom<OffloadingHandler>`).
-#[mlir::op("gpu.binary")]
+#[mlir::op("gpu.binary", format = "$sym_name custom<OffloadingHandler>($offloadingHandler) attr-dict $objects")]
 pub struct BinaryOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

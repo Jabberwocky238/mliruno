@@ -78,6 +78,7 @@ const DIRECTIVES: &[(&str, Directive)] = &[
     ("SymbolVisibility", Directive { parse: visibility_parse, print: visibility_print, ahead: never_ahead }),
     ("TypedInitialValue", Directive { parse: initial_value_parse, print: initial_value_print, ahead: never_ahead }),
     ("TokenOrdering", Directive { parse: token_ordering_parse, print: token_ordering_print, ahead: never_ahead }),
+    ("OffloadingHandler", Directive { parse: offloading_parse, print: offloading_print, ahead: never_ahead }),
 ];
 
 /// MLIR's own directive `name`
@@ -2067,4 +2068,32 @@ fn token_ordering_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: 
         write!(p, " -> {t}").map_err(io)?;
     }
     p.write_char(')').map_err(io)
+}
+
+/// `#gpu.select_object`, the offloading handler of a `gpu.binary` that writes none
+fn select_object() -> Attribute<'static> {
+    Attribute::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::Borrowed("gpu.select_object"), body: None, params: Vec::new() }), ty: None }
+}
+
+/// `custom<OffloadingHandler>($offloadingHandler)` (GPUDialect.cpp): `<#handler>`, nothing for
+/// `#gpu.select_object`
+fn offloading_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [handler] = at(p, fields::<1>(f, "OffloadingHandler", args))?;
+    let a = if p.eat("<") {
+        let a = p.attr()?;
+        p.expect(">")?;
+        a
+    } else {
+        select_object()
+    };
+    r.set(handler, a);
+    Ok(())
+}
+
+fn offloading_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [handler] = fields::<1>(f, "OffloadingHandler", args)?;
+    match v.prop(handler)?.as_deref() {
+        Some(a) if *a != select_object() => write!(p, "<{a}>").map_err(io),
+        _ => Ok(()),
+    }
 }
