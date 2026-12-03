@@ -25,6 +25,8 @@ pub struct MlirOpt {
     infos: crate::OpInfos,
     /// The `custom<..>` directives plugins brought, by name
     directives: BTreeMap<String, crate::directives::Directive>,
+    /// The rules plugins brought for their dialects
+    rules: Vec<Arc<dyn crate::verifier::DialectRules>>,
 }
 
 impl MlirOpt {
@@ -60,7 +62,7 @@ impl MlirOpt {
 
     #[inline]
     pub const fn new() -> Self {
-        Self { dialects: BTreeMap::new(), ops: BTreeMap::new(), formats: BTreeMap::new(), infos: crate::OpInfos::new(), directives: BTreeMap::new() }
+        Self { dialects: BTreeMap::new(), ops: BTreeMap::new(), formats: BTreeMap::new(), infos: crate::OpInfos::new(), directives: BTreeMap::new(), rules: Vec::new() }
     }
 
     pub fn upstream() -> Self {
@@ -125,6 +127,17 @@ impl MlirOpt {
     pub fn directive(&mut self, name: &str, d: crate::directives::Directive) -> &mut Self {
         self.directives.insert(String::from(name), d);
         self
+    }
+
+    /// Registers the rules a dialect's types, attributes and ops are verified by
+    pub fn rules(&mut self, r: impl crate::verifier::DialectRules + 'static) -> &mut Self {
+        self.rules.push(Arc::new(r));
+        self
+    }
+
+    /// The rules a plugin registered for dialect `ns`
+    pub fn dialect_rules(&self, ns: &str) -> Option<&dyn crate::verifier::DialectRules> {
+        self.rules.iter().rev().find(|r| r.namespace() == ns).map(|r| &**r)
     }
 
     /// Directive `custom<name>`: MLIR's own, or one a plugin registered

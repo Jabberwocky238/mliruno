@@ -213,7 +213,7 @@ impl XeGpu {
 
 impl DialectRules for XeGpu {
     #[inline]
-    fn namespace(&self) -> &'static str {
+    fn namespace(&self) -> &str {
         "xegpu"
     }
 

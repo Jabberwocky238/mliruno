@@ -77,3 +77,18 @@ fn an_op_of_no_dialect_reads_as_an_error() {
     let e = opt.parse_op("%r = \"my.thing\"(%a) : (i32) -> i32").unwrap_err();
     assert_eq!(e.msg, "unregistered op `my.thing`");
 }
+
+#[test]
+fn inherent_attributes_in_the_dictionary_are_properties() {
+    let opt = MlirOpt::upstream();
+    for text in ["%r = llvm.icmp \"slt\" %a, %b : i32", "%r = llvm.mlir.constant(3 : i32) : i32", "%r = arith.cmpi slt, %a, %b {tag} : i32"] {
+        let m = opt.parse_op(text).unwrap();
+        let mut op = m.first_op().unwrap().clone();
+        let Some(Attribute::Dict(ps)) = op.properties.take() else { panic!("`{text}` has no properties") };
+        op.attributes.extend(ps.iter().cloned());
+        let x = built(&opt, &op);
+        for p in ps.iter() {
+            assert_eq!(x.attr(&p.name).as_ref(), p.value.as_ref(), "`{}` of `{text}`", p.name);
+        }
+    }
+}

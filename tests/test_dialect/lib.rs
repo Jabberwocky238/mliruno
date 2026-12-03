@@ -10,6 +10,8 @@ use mlirformat::{never_ahead, Attribute, Directive, Str, Type, Elem, Error, Form
 pub mod test;
 #[path = "test_ops.rs"]
 pub mod test_ops;
+#[path = "rules.rs"]
+pub mod rules;
 
 /// The `test` dialect for an [`MlirOpt`]
 pub struct TestPlugin;
@@ -27,6 +29,14 @@ impl Plugin for TestPlugin {
         opt.directive("SumProperty", Directive { parse: sum_parse, print: sum_print, ahead: never_ahead });
         opt.directive("DummyRegionRef", Directive { parse: nothing_parse, print: nothing_print, ahead: never_ahead });
         opt.load(test::TestDialect);
+        for info in rules::infos::OP_INFOS {
+            opt.infos_mut().insert(*info);
+        }
+        // what `mlir-opt` registers with the test dialect: its dynamic dialect and IRDL's C++ one
+        for ns in ["test_dyn", "test_irdl_to_cpp"] {
+            opt.infos_mut().dialect(ns);
+        }
+        opt.rules(rules::Test);
         for t in test_ops::templates() {
             opt.inject(t);
         }

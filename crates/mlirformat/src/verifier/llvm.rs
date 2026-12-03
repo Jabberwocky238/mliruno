@@ -22,7 +22,7 @@ pub(super) struct Llvm;
 
 impl DialectRules for Llvm {
     #[inline]
-    fn namespace(&self) -> &'static str {
+    fn namespace(&self) -> &str {
         "llvm"
     }
 

@@ -18,7 +18,7 @@ impl ArmSve {
 
 impl DialectRules for ArmSve {
     #[inline]
-    fn namespace(&self) -> &'static str {
+    fn namespace(&self) -> &str {
         "arm_sve"
     }
 

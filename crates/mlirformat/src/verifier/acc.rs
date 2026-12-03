@@ -19,7 +19,7 @@ pub(super) struct Acc;
 
 impl DialectRules for Acc {
     #[inline]
-    fn namespace(&self) -> &'static str {
+    fn namespace(&self) -> &str {
         "acc"
     }
 

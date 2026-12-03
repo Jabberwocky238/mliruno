@@ -360,7 +360,7 @@ impl Spirv {
 
 impl DialectRules for Spirv {
     #[inline]
-    fn namespace(&self) -> &'static str {
+    fn namespace(&self) -> &str {
         "spirv"
     }
 

@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use super::{DialectRules, Invalid, Verifier};
 use crate::affine_expr::{Map, Set};
-use crate::{AffineMap, Attribute, IntegerSet, Parser, ShapedKind, Type};
+use crate::{AffineMap, Attribute, IntegerSet, MlirOpt, Parser, ShapedKind, Type};
 
 pub(super) struct Builtin;
 
@@ -119,7 +119,7 @@ impl Keyword {
         matches!(elem, Some(Type::Integer { .. } | Type::Float(_) | Type::Index | Type::Complex(_)))
     }
 
-    fn dense_typed(inner: &str) -> Option<bool> {
+    fn dense_typed(inner: &str, rules: &MlirOpt) -> Option<bool> {
         let opt = crate::MlirOpt::new();
         let mut p = Parser::new(inner, &opt);
         p.ws();
@@ -148,7 +148,7 @@ impl Keyword {
             if p.rest().is_empty() { Ok(elems) } else { p.err("expected '>' to close dense attribute") }
         })();
         let Ok(elems) = ok else { return Some(false) };
-        elems.iter().map(|a| Self::converts(&s.elem, a)).collect::<Option<Vec<bool>>>().map(|ok| ok.into_iter().all(|x| x))
+        elems.iter().map(|a| Self::converts(&s.elem, a, rules)).collect::<Option<Vec<bool>>>().map(|ok| ok.into_iter().all(|x| x))
     }
 
     fn dense_elements<'a>(p: &mut Parser<'a, '_>, dims: &[i64], out: &mut Vec<Attribute<'a>>) -> crate::R<()> {
@@ -174,20 +174,21 @@ impl Keyword {
         Ok(())
     }
 
-    fn converts(elem: &Type<'_>, a: &Attribute<'_>) -> Option<bool> {
+    fn converts(elem: &Type<'_>, a: &Attribute<'_>, rules: &MlirOpt) -> Option<bool> {
         Some(match elem {
             Type::Integer { .. } | Type::Index => matches!(a, Attribute::Int { ty: Some(t), .. } if t == elem),
             Type::Float(_) => matches!(a, Attribute::Float { ty: Some(t), .. } if t == elem),
             Type::Complex(e) => match a {
-                Attribute::Array(xs) if xs.len() == 2 => xs.iter().all(|x| Self::converts(e, x) == Some(true)),
+                Attribute::Array(xs) if xs.len() == 2 => xs.iter().all(|x| Self::converts(e, x, rules) == Some(true)),
                 _ => false,
             },
-            Type::Extended(e) if e.name == "test.dense_element" => matches!(a, Attribute::Int { ty: Some(t), .. } if t.bit_width() == Some(32)),
-            t => return super::tosa::Tosa::dense_element(t, a),
+            // a dialect's own element type: its rules tell
+            t @ Type::Extended(e) => return super::rules(rules, &e.name).and_then(|d| d.dense_element(t, a)),
+            _ => return None,
         })
     }
 
-    fn verify(self, body: &str, ty: Option<&Type<'_>>) -> Result<(), Invalid> {
+    fn verify(self, body: &str, ty: Option<&Type<'_>>, rules: &MlirOpt) -> Result<(), Invalid> {
         let inner = body.trim().strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(body);
         match self {
             Keyword::AffineMap => Map::try_from(inner).ok().filter(|m| m.check().is_ok() && AffineMap::try_from(m).is_ok()).map(drop).ok_or_else(|| Invalid::AffineMap(body.into())),
@@ -195,7 +196,7 @@ impl Keyword {
             Keyword::Dense => match inner.trim().strip_prefix('"').and_then(|h| h.strip_suffix('"')) {
                 Some(hex) if ty.map(Type::element_type).is_some_and(|t| matches!(t, Type::Integer { .. } | Type::Float(_) | Type::Index | Type::Complex(_))) && !Self::dense_hex(hex, ty) => Err(Invalid::DenseHex(body.into())),
                 Some(_) => Ok(()),
-                None if Self::dense_typed(inner) == Some(false) => Err(Invalid::DenseLiteral(body.into())),
+                None if Self::dense_typed(inner, rules) == Some(false) => Err(Invalid::DenseLiteral(body.into())),
                 None if !inner.trim().is_empty() && Self::numeric(ty) && !Self::dense_literal(inner, ty) => Err(Invalid::DenseLiteral(body.into())),
                 None => Ok(()),
             },
@@ -262,7 +263,7 @@ impl Builtin {
 
 impl DialectRules for Builtin {
     #[inline]
-    fn namespace(&self) -> &'static str {
+    fn namespace(&self) -> &str {
         "builtin"
     }
 
@@ -273,9 +274,9 @@ impl DialectRules for Builtin {
         }
     }
 
-    fn attr(&self, _v: &Verifier<'_>, a: &Attribute<'_>) -> Result<(), Invalid> {
+    fn attr(&self, v: &Verifier<'_>, a: &Attribute<'_>) -> Result<(), Invalid> {
         match a {
-            Attribute::Builtin { name, body, ty } => Keyword::try_from(&**name).map_or(Ok(()), |k| k.verify(body, ty.as_ref())),
+            Attribute::Builtin { name, body, ty } => Keyword::try_from(&**name).map_or(Ok(()), |k| k.verify(body, ty.as_ref(), v.opt)),
             Attribute::Int { lit, ty: Some(t @ Type::Float(_)) } if !Self::float_bits(lit, t.bit_width().unwrap_or(128)) => Err(Invalid::FloatLiteral(a.to_string())),
             Attribute::Float { ty: Some(t), .. } if !matches!(t, Type::Float(_)) && !matches!(t, Type::Extended(e) if !e.name.contains('.')) => Err(Invalid::FloatType(a.to_string())),
             Attribute::Int { lit, ty: Some(Type::Integer { signedness, width }) } if !Self::fits(lit, *signedness, *width) => Err(Invalid::IntRange(a.to_string())),

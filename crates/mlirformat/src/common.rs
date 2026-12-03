@@ -310,6 +310,16 @@ pub struct OpSpec {
     pub fields: &'static [Field],
     pub format: &'static str,
     pub custom: bool,
+    pub segments: Segments,
+}
+
+/// Which sizes of its variadic groups an op carries as properties: `operandSegmentSizes`
+/// (`AttrSizedOperandSegments`), `resultSegmentSizes` (`AttrSizedResultSegments`). Several
+/// variadic groups without them are the same size each (`SameVariadic*Size`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Segments {
+    pub operands: bool,
+    pub results: bool,
 }
 
 /// An op: a struct of `#[mlir::op]`. It is object safe: `Box<dyn Op<'a>>` holds any, and
@@ -326,16 +336,6 @@ pub struct OpSpec {
 /// both; `#[mlir::op]` writes the impl so.
 pub unsafe trait Op<'a>: Print + Send + Sync + 'a {
     fn spec() -> &'static OpSpec
-    pub segments: Segments,
-}
-
-/// Which sizes of its variadic groups an op carries as properties: `operandSegmentSizes`
-/// (`AttrSizedOperandSegments`), `resultSegmentSizes` (`AttrSizedResultSegments`). Several
-/// variadic groups without them are the same size each (`SameVariadic*Size`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Segments {
-    pub operands: bool,
-    pub results: bool,
     where
         Self: Sized;
 
@@ -593,6 +593,9 @@ pub struct Template {
     pub schema: fn() -> Schema,
     /// The op struct of an op of the name, or the op back
     pub build: for<'b> fn(Operation<'b>) -> Result<Box<dyn Op<'b> + 'b>, (Error, Operation<'b>)>,
+    /// The names the op gives its results (MLIR's `OpAsmOpInterface::getAsmResultNames`): each
+    /// result read under a number (`%0`) takes its name, where it has one
+    pub result_names: fn(&Operation<'_>) -> Vec<Option<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -609,9 +612,6 @@ pub trait Dialect: Send + Sync {
     fn traits(&self) -> DialectTraits {
         DialectTraits::default()
     }
-    /// The names the op gives its results (MLIR's `OpAsmOpInterface::getAsmResultNames`): each
-    /// result read under a number (`%0`) takes its name, where it has one
-    pub result_names: fn(&Operation<'_>) -> Vec<Option<String>>,
 
     fn ops(&self) -> Vec<Template>;
 
@@ -673,6 +673,10 @@ pub enum Infer {
     ElemOf(&'static str),
     /// The domain of an `!smt.array<[domain -> range]>`
     DomainOf(&'static str),
+    /// `!pdl.range<T>` of a `!pdl.T`
+    PdlRangeOf(&'static str),
+    /// The `!pdl.value` (or range of) a `!pdl.type` (or range of) is the type of
+    PdlValueOf(&'static str),
     Width(&'static str),
     Svbool(&'static str),
     OuterTile(&'static str),
@@ -692,10 +696,6 @@ pub enum Role {
     Successor,
     Attrs,
     Loc,
-    /// `!pdl.range<T>` of a `!pdl.T`
-    PdlRangeOf(&'static str),
-    /// The `!pdl.value` (or range of) a `!pdl.type` (or range of) is the type of
-    PdlValueOf(&'static str),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -710,6 +710,7 @@ pub struct Field {
 pub struct Schema {
     pub name: &'static str,
     pub fields: &'static [Field],
+    pub segments: Segments,
 }
 
 #[derive(Clone, Copy)]
@@ -726,7 +727,6 @@ impl FieldType {
 
     #[inline]
     fn through<T: Serialize + DeserializeOwned>(c: Content) -> Result<Content, Error> {
-    pub segments: Segments,
         Content::of(&c.to::<T>()?)
     }
 }
@@ -788,6 +788,7 @@ impl Field {
 
     pub fn default_attr(&self) -> Option<Attribute<'static>> {
         match self.role {
+            Role::Prop { prop: Some(spec), default: Some(v), .. } => return crate::props::default(spec, v),
             Role::Prop { int: Some("i1"), default: Some(v), dialect: None, .. } => return Some(Attribute::Bool(!matches!(v, "0" | "false"))),
             Role::Prop { int: Some(t), default: Some(v), dialect: None, .. } => return Some(Attribute::Int { lit: Str::Borrowed(v), ty: Type::try_from(t).ok() }),
             Role::Prop { int: None, default: Some(v @ ("true" | "false")), dialect: None, .. } => return Some(Attribute::Bool(v == "true")),
@@ -804,7 +805,6 @@ impl Field {
     }
 }
 
-            Role::Prop { prop: Some(spec), default: Some(v), .. } => return crate::props::default(spec, v),
 pub struct BitEnum {
     pub mnemonic: &'static str,
     pub sep: &'static str,
@@ -912,6 +912,16 @@ impl<'f> Format<'f> {
         self.schema.field(name).ok_or_else(|| format!("{}: format names no field `{name}`", self.schema.name).into())
     }
 
+    /// The field a directive's argument names: `$x` (`ref($x)` too) the field, `type($x)` its
+    /// type variable
+    pub fn arg_field(&self, arg: &Elem<'_>) -> Result<&Field, Error> {
+        match arg {
+            Elem::TypeOf(n, _) => self.type_var(n),
+            Elem::Var(n) | Elem::QVar(n) => self.field(n),
+            e => Err(Error(alloc::format!("a directive's argument `{e:?}` names no field"))),
+        }
+    }
+
     pub fn type_var(&self, name: &str) -> Result<&Field, Error> {
         let f = self.field(name)?;
         match f.role {
@@ -925,16 +935,6 @@ impl<'f> Format<'f> {
         match self.schema.field(name) {
             Some(f) if f.variadic && !var.variadic && matches!(f.role, Role::Operand { .. }) => len(f).max(1),
             _ => 1,
-        }
-    }
-
-    /// The field a directive's argument names: `$x` (`ref($x)` too) the field, `type($x)` its
-    /// type variable
-    pub fn arg_field(&self, arg: &Elem<'_>) -> Result<&Field, Error> {
-        match arg {
-            Elem::TypeOf(n, _) => self.type_var(n),
-            Elem::Var(n) | Elem::QVar(n) => self.field(n),
-            e => Err(Error(alloc::format!("a directive's argument `{e:?}` names no field"))),
         }
     }
 
@@ -1027,6 +1027,12 @@ impl<'f> Elem<'f> {
                 _ if rest.starts_with("attr-dict-with-keyword") => (Self::AttrDict(true), &rest["attr-dict-with-keyword".len()..]),
                 _ if rest.starts_with("attr-dict") => (Self::AttrDict(false), &rest["attr-dict".len()..]),
                 _ if rest.starts_with("prop-dict") => (Self::PropDict, &rest["prop-dict".len()..]),
+                // `ref(..)`: what an earlier element read, the element itself to a directive
+                _ if rest.starts_with("ref(") => {
+                    let (mut inner, tail) = Self::list(&rest["ref(".len()..], op)?;
+                    let (Some(elem), true) = (inner.pop(), inner.is_empty()) else { return Err(bad("`ref(...)` takes one element".into())) };
+                    (elem, close(tail, ')')?)
+                }
                 _ if rest.starts_with("qualified(") => {
                     let (mut inner, tail) = Self::list(&rest["qualified(".len()..], op)?;
                     let (Some(elem), true) = (inner.pop(), inner.is_empty()) else { return Err(bad("`qualified(...)` takes one element".into())) };
@@ -1043,12 +1049,6 @@ impl<'f> Elem<'f> {
                     while let Some(more) = tail.trim_start().strip_prefix(',') {
                         let (n, t) = var(more)?;
                         names.push(n);
-                // `ref(..)`: what an earlier element read, the element itself to a directive
-                _ if rest.starts_with("ref(") => {
-                    let (mut inner, tail) = Self::list(&rest["ref(".len()..], op)?;
-                    let (Some(elem), true) = (inner.pop(), inner.is_empty()) else { return Err(bad("`ref(...)` takes one element".into())) };
-                    (elem, close(tail, ')')?)
-                }
                         tail = t;
                     }
                     let tail = close(tail, ')')?;

@@ -9,7 +9,7 @@ mod builtin;
 
 mod llvm;
 
-mod ods;
+pub mod ods;
 
 mod ptr;
 
@@ -19,7 +19,6 @@ mod rocdl;
 
 mod spirv;
 
-mod test;
 
 mod tosa;
 
@@ -221,7 +220,7 @@ impl<'x> Verifier<'x> {
                 }
             }
             let word = &text[i + 1..i + 1 + name];
-            if matches!(sigil, b'!' | b'#') && (word.contains('.') || (sigil == b'#' && text[i + 1 + name..].starts_with('<') && DIALECTS.iter().any(|d| d.namespace() == word))) {
+            if matches!(sigil, b'!' | b'#') && (word.contains('.') || (sigil == b'#' && text[i + 1 + name..].starts_with('<') && of_dialect(self.opt, word).is_some())) {
                 let rest = &text[i..];
                 let opt = self.opt;
                 let read = crate::Parser::new(rest, opt);
@@ -242,13 +241,13 @@ impl<'x> Verifier<'x> {
         let r = if ty {
             let t = p.ty().ok()?;
             match &t {
-                Type::Extended(e) => rules(&e.name).map_or(Ok(()), |d| d.ty(&v, &t)),
+                Type::Extended(e) => rules(opt, &e.name).map_or(Ok(()), |d| d.ty(&v, &t)),
                 _ => Ok(()),
             }
         } else {
             let a = p.attr().ok()?;
             match &a {
-                Attribute::Extended { ext, .. } => owner(ext).map_or(Ok(()), |d| d.attr(&v, &a)).and_then(|()| match &ext.body {
+                Attribute::Extended { ext, .. } => owner(opt, ext).map_or(Ok(()), |d| d.attr(&v, &a)).and_then(|()| match &ext.body {
                     Some(b) => Verifier::new(opt).raw_text(b.get(1..).unwrap_or("")),
                     None => Ok(()),
                 }),
@@ -346,12 +345,19 @@ impl<'x> Verify<'x> for Operation<'x> {
         for (i, u) in self.operands.iter().enumerate() {
             v.use_value(*u, typed.then(|| &self.ty.inputs[i]))?;
         }
-        rules(&self.name).map_or(Ok(()), |d| d.op(v, self))?;
+        let dialect = rules(v.opt, &self.name);
+        dialect.map_or(Ok(()), |d| d.op(v, self))?;
         let props = match &self.properties {
             Some(Attribute::Dict(xs)) => xs.as_slice(),
             _ => &[],
         };
-        for (name, c) in ods::C::of_op(&self.name) {
+        let mut constraints: &[(&str, ods::C<'_>)] = ods::C::of_op(&self.name);
+        if constraints.is_empty()
+            && let Some(d) = dialect
+        {
+            constraints = d.attr_constraints(&self.name);
+        }
+        for (name, c) in constraints {
             // a unit property unset is `false` in the dictionary of properties
             let unset = |a: &NamedAttr<'_>| matches!((c, &a.value), (ods::C::Unit, Some(Attribute::Bool(false))));
             if let Some(a) = props.iter().find(|a| a.name == *name).filter(|a| !unset(a)).or_else(|| self.attributes.iter().find(|a| a.name == *name))
@@ -360,7 +366,10 @@ impl<'x> Verify<'x> for Operation<'x> {
                 return Err(Invalid::AttrConstraint { op: self.name.to_string(), attr: (*name).into() });
             }
         }
-        let (ins, outs) = ods::K::of_op(&self.name);
+        let (ins, outs) = match ods::K::of_op(&self.name) {
+            (None, None) => dialect.map_or((None, None), |d| d.value_kinds(&self.name)),
+            ks => ks,
+        };
         for (what, ks, tys) in [("operand", ins, &self.ty.inputs), ("result", outs, &self.ty.results)] {
             if let Some(ks) = ks.filter(|ks| ks.len() == tys.len())
                 && let Some((index, t)) = tys.iter().enumerate().find(|(i, t)| !ks[*i].admits(t))
@@ -431,7 +440,7 @@ impl<'x> Verify<'x> for FunctionType<'x> {
 impl<'x> Verify<'x> for Type<'x> {
     fn verify(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
         match self {
-            Type::Extended(e) => rules(&e.name).map_or(Ok(()), |d| d.ty(v, self))?,
+            Type::Extended(e) => rules(v.opt, &e.name).map_or(Ok(()), |d| d.ty(v, self))?,
             _ => builtin::Builtin.ty(v, self)?,
         }
         match self {
@@ -462,7 +471,7 @@ impl<'x> Verify<'x> for Extended<'x> {
 impl<'x> Verify<'x> for Attribute<'x> {
     fn verify(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
         match self {
-            Attribute::Extended { ext, .. } => owner(ext).map_or(Ok(()), |d| d.attr(v, self))?,
+            Attribute::Extended { ext, .. } => owner(v.opt, ext).map_or(Ok(()), |d| d.attr(v, self))?,
             _ => builtin::Builtin.attr(v, self)?,
         }
         match self {
@@ -483,8 +492,10 @@ impl<'x> Verify<'x> for Attribute<'x> {
     }
 }
 
-trait DialectRules: Sync {
-    fn namespace(&self) -> &'static str;
+/// What a dialect's types, attributes and ops are checked by besides their ODS constraints:
+/// MLIR's own dialects' here, a plugin's registered with [`MlirOpt::rules`]
+pub trait DialectRules: Send + Sync {
+    fn namespace(&self) -> &str;
 
     #[inline]
     fn ty(&self, _v: &Verifier<'_>, _t: &Type<'_>) -> Result<(), Invalid> {
@@ -501,23 +512,48 @@ trait DialectRules: Sync {
         Ok(())
     }
 
+    /// Whether `a` is an element of a `dense<..>` of element type `elem`, a type of this dialect
+    /// (`None`: not told)
+    #[inline]
+    fn dense_element(&self, _elem: &Type<'_>, _a: &Attribute<'_>) -> Option<bool> {
+        None
+    }
+
+    /// The ODS constraints of op `name`'s inherent attributes, for an op ODS of MLIR's own does
+    /// not have (a plugin's)
+    #[inline]
+    fn attr_constraints(&self, _name: &str) -> &[(&str, ods::C<'_>)] {
+        &[]
+    }
+
+    /// The kinds of op `name`'s operands and results (`None`: not checked), for an op ODS of
+    /// MLIR's own does not have (a plugin's)
+    #[inline]
+    fn value_kinds(&self, _name: &str) -> (Option<&[ods::K]>, Option<&[ods::K]>) {
+        (None, None)
+    }
 }
 
-const DIALECTS: &[&dyn DialectRules] = &[&acc::Acc, &arm_sve::ArmSve, &builtin::Builtin, &llvm::Llvm, &ptr::Ptr, &quant::Quant, &rocdl::Rocdl, &spirv::Spirv, &test::Test, &tosa::Tosa, &xegpu::XeGpu];
+const DIALECTS: &[&dyn DialectRules] = &[&acc::Acc, &arm_sve::ArmSve, &builtin::Builtin, &llvm::Llvm, &ptr::Ptr, &quant::Quant, &rocdl::Rocdl, &spirv::Spirv, &tosa::Tosa, &xegpu::XeGpu];
+
+/// The rules of dialect `ns`: MLIR's own, or a plugin's
+fn of_dialect<'o>(opt: &'o MlirOpt, ns: &str) -> Option<&'o dyn DialectRules> {
+    DIALECTS.iter().copied().find(|d| d.namespace() == ns).or_else(|| opt.dialect_rules(ns))
+}
 
 #[inline]
-fn rules(name: &str) -> Option<&'static dyn DialectRules> {
-    let ns = name.split_once('.')?.0;
-    DIALECTS.iter().copied().find(|d| d.namespace() == ns)
+fn rules<'o>(opt: &'o MlirOpt, name: &str) -> Option<&'o dyn DialectRules> {
+    of_dialect(opt, name.split_once('.')?.0)
 }
 
-fn owner(ext: &Extended<'_>) -> Option<&'static dyn DialectRules> {
-    rules(&ext.name).or_else(|| ext.body.as_ref().and_then(|_| DIALECTS.iter().copied().find(|d| d.namespace() == ext.name)))
+fn owner<'o>(opt: &'o MlirOpt, ext: &Extended<'_>) -> Option<&'o dyn DialectRules> {
+    rules(opt, &ext.name).or_else(|| ext.body.as_ref().and_then(|_| of_dialect(opt, &ext.name)))
 }
 
 impl Extended<'_> {
+    /// The name without the dialect's namespace (`complex` of `!test.complex`)
     #[inline]
-    fn mnemonic(&self) -> &str {
+    pub fn mnemonic(&self) -> &str {
         self.name.split_once('.').map_or(&*self.name, |(_, m)| m)
     }
 }

@@ -1,38 +1,48 @@
+//! The ODS constraints checked of an op: its inherent attributes' ([`C`]) and its operands' and
+//! results' kinds ([`K`]). Upstream ops' come from ODS (`ods.gen.rs`); a plugin's dialect gives
+//! its own ops' through [`DialectRules`](super::DialectRules).
+
 use crate::{Attribute, Signedness, Type};
 
 #[path = "ods.gen.rs"]
 mod table;
 
-#[derive(Clone, Copy)]
-pub(super) enum Sign {
+/// The signedness an integer constraint takes
+#[derive(Debug, Clone, Copy)]
+pub enum Sign {
     Signless,
     Signed,
     Unsigned,
     Any,
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum Elem {
+/// The element type of an array or elements constraint
+#[derive(Debug, Clone, Copy)]
+pub enum Elem {
     Int(u32),
     AnyInt(u32),
     Float(u32),
     Index,
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum Order {
+/// The order of a dense array's values
+#[derive(Debug, Clone, Copy)]
+pub enum Order {
     Increasing,
     NonDecreasing,
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum TypeOf {
+/// What a type attribute must hold
+#[derive(Debug, Clone, Copy)]
+pub enum TypeOf {
     LlvmFunction,
     Function,
 }
 
-pub(super) enum C {
-    Int { width: u32, sign: Sign, min: Option<i64>, cases: Option<&'static [i64]> },
+/// The ODS constraint of an attribute
+#[derive(Debug, Clone, Copy)]
+pub enum C<'s> {
+    Int { width: u32, sign: Sign, min: Option<i64>, cases: Option<&'s [i64]> },
     AnyInt,
     Index,
     Float(u32),
@@ -44,19 +54,20 @@ pub(super) enum C {
     FlatSymbolRef,
     SymbolRef,
     DenseArray { elem: Elem, order: Option<Order>, min: Option<i64> },
-    Elements { elem: Elem, shape: Option<&'static [i64]> },
-    AnyOf(&'static [C]),
-    Dialect(&'static str),
-    DialectCases(&'static str, Pick),
+    Elements { elem: Elem, shape: Option<&'s [i64]> },
+    AnyOf(&'s [C<'s>]),
+    Dialect(&'s str),
+    DialectCases(&'s str, Pick<'s>),
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum Pick {
-    OneOf(&'static [&'static str]),
-    NoneOf(&'static [&'static str]),
+/// The cases of a dialect enum attribute that are admitted
+#[derive(Debug, Clone, Copy)]
+pub enum Pick<'s> {
+    OneOf(&'s [&'s str]),
+    NoneOf(&'s [&'s str]),
 }
 
-impl Pick {
+impl Pick<'_> {
     fn admits(self, case: &str) -> bool {
         match self {
             Pick::OneOf(cs) => cs.contains(&case),
@@ -65,8 +76,9 @@ impl Pick {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum K {
+/// The kind of type an operand or result must be
+#[derive(Debug, Clone, Copy)]
+pub enum K {
     Any,
     Integer,
     Index,
@@ -79,7 +91,7 @@ pub(super) enum K {
 }
 
 impl K {
-    pub(super) fn admits(self, t: &Type<'_>) -> bool {
+    pub fn admits(self, t: &Type<'_>) -> bool {
         let shaped = |k: crate::ShapedKind| matches!(t, Type::Shaped(s) if s.kind == k);
         match (self, t) {
             (K::Any, _) => true,
@@ -127,8 +139,8 @@ impl Sign {
     }
 }
 
-impl C {
-    pub(super) fn admits(&self, a: Option<&Attribute<'_>>) -> bool {
+impl C<'_> {
+    pub fn admits(&self, a: Option<&Attribute<'_>>) -> bool {
         let a = match a {
             None | Some(Attribute::Unit) => return matches!(self, C::Unit | C::AnyOf(_)) && self.admits_unit(),
             Some(a) => a,
@@ -184,12 +196,12 @@ impl C {
     fn admits_unit(&self) -> bool {
         match self {
             C::Unit => true,
-            C::AnyOf(cs) => cs.iter().any(C::admits_unit),
+            C::AnyOf(cs) => cs.iter().any(|c| c.admits_unit()),
             _ => false,
         }
     }
 
-    pub(super) fn of_op(name: &str) -> &'static [(&'static str, C)] {
+    pub(super) fn of_op(name: &str) -> &'static [(&'static str, C<'static>)] {
         table::OPS.binary_search_by(|(n, _)| (*n).cmp(name)).map_or(&[], |i| table::OPS[i].1)
     }
 }

@@ -23,7 +23,7 @@ pub(super) struct Rocdl;
 
 impl DialectRules for Rocdl {
     #[inline]
-    fn namespace(&self) -> &'static str {
+    fn namespace(&self) -> &str {
         "rocdl"
     }
 

@@ -1,8 +1,34 @@
-use alloc::string::{String, ToString};
-use alloc::vec::Vec;
+//! What the test dialect's types, attributes and ops are checked by besides their ODS
+//! constraints (TestTypes.cpp, TestAttributes.cpp): a plugin's [`DialectRules`]
 
-use super::{DialectRules, Invalid, Verifier};
-use crate::{Attribute, MlirOpt, Parser, R, Signedness, Type};
+use mlirformat::ods::{C, K};
+use mlirformat::{Attribute, DialectRules, Invalid, MlirOpt, Parser, Signedness, Type, Verifier, R};
+
+#[path = "infos.gen.rs"]
+pub mod infos;
+
+/// Enums of keywords: each read from its keyword and printed as it
+macro_rules! keywords {
+    ($(enum $name:ident { $($var:ident = $s:literal),* $(,)? })*) => {$(
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        enum $name { $($var),* }
+
+        impl ::core::fmt::Display for $name {
+            #[inline]
+            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                f.write_str(match self { $(Self::$var => $s),* })
+            }
+        }
+
+        impl TryFrom<&str> for $name {
+            type Error = ();
+            #[inline]
+            fn try_from(s: &str) -> Result<Self, ()> {
+                match s { $($s => Ok(Self::$var),)* _ => Err(()) }
+            }
+        }
+    )*};
+}
 
 keywords! {
     enum AttrKind {
@@ -80,7 +106,7 @@ impl TestText<'_, '_> {
             let Ok(name) = self.p.ident() else { return self.p.err("expected valid keyword") };
             let param = match StructParam::try_from(name) {
                 Ok(k) if !seen.contains(&k) => k,
-                _ => return self.p.err(alloc::format!("duplicate or unknown struct parameter name: {name}")),
+                _ => return self.p.err(format!("duplicate or unknown struct parameter name: {name}")),
             };
             self.p.expect("=").or_else(|_| self.p.err("expected '='"))?;
             match param {
@@ -98,7 +124,7 @@ impl TestText<'_, '_> {
             }
         }
         if let Some(missing) = [StructParam::TypeStr, StructParam::Value].into_iter().find(|k| !seen.contains(k)) {
-            return self.p.err(alloc::format!("struct is missing required parameter: {missing}"));
+            return self.p.err(format!("struct is missing required parameter: {missing}"));
         }
         self.close()
     }
@@ -126,7 +152,7 @@ impl TestText<'_, '_> {
             None if !lit.contains(['.', 'e', 'E']) => return self.p.err("unexpected decimal integer literal for a floating point value"),
             None => {}
         }
-        self.p.skip(len);
+        self.p.seek(self.p.pos() + len);
         self.close()
     }
 
@@ -135,7 +161,7 @@ impl TestText<'_, '_> {
         loop {
             let w = self.p.ident()?;
             if BitCase::try_from(w).is_err() {
-                return self.p.err(alloc::format!("expected one of [read, write, execute] for a test bit enum, got: {w}"));
+                return self.p.err(format!("expected one of [read, write, execute] for a test bit enum, got: {w}"));
             }
             if !self.p.eat(",") {
                 break;
@@ -155,9 +181,9 @@ impl TestText<'_, '_> {
             if digits == 0 {
                 return self.p.err("expected an integer");
             }
-            self.p.skip(digits);
+            self.p.seek(self.p.pos() + digits);
             if self.p.rest().starts_with('x') {
-                self.p.skip(1);
+                self.p.seek(self.p.pos() + 1);
                 continue;
             }
             break;
@@ -199,13 +225,14 @@ fn param_count(body: Option<&str>) -> usize {
         .count()
 }
 
-pub(super) struct Test;
+/// The test dialect's rules
+pub struct Test;
 
 impl Test {
     fn dynamic(body: Option<&str>, want: usize, what: &str) -> Result<(), String> {
         match param_count(body) {
             n if n == want => Ok(()),
-            n => Err(alloc::format!("expected {want} {what} arguments, but had {n}")),
+            n => Err(format!("expected {want} {what} arguments, but had {n}")),
         }
     }
 
@@ -260,7 +287,7 @@ impl Test {
 
 impl DialectRules for Test {
     #[inline]
-    fn namespace(&self) -> &'static str {
+    fn namespace(&self) -> &str {
         "test"
     }
 
@@ -294,5 +321,22 @@ impl DialectRules for Test {
             Err(()) => Ok(()),
         };
         r.map_err(|why| Invalid::DialectAttr { attr: a.to_string(), why })
+    }
+
+    /// `!test.dense_element` holds 32-bit integers (`TestDenseElementType`'s
+    /// `DenseElementTypeInterface`)
+    fn dense_element(&self, elem: &Type<'_>, a: &Attribute<'_>) -> Option<bool> {
+        match elem {
+            Type::Extended(e) if e.name == "test.dense_element" => Some(matches!(a, Attribute::Int { ty: Some(t), .. } if t.bit_width() == Some(32))),
+            _ => None,
+        }
+    }
+
+    fn attr_constraints(&self, name: &str) -> &[(&str, C<'_>)] {
+        infos::OPS.binary_search_by(|(n, _)| (*n).cmp(name)).map_or(&[], |i| infos::OPS[i].1)
+    }
+
+    fn value_kinds(&self, name: &str) -> (Option<&[K]>, Option<&[K]>) {
+        infos::KINDS.binary_search_by(|(n, _, _)| (*n).cmp(name)).map_or((None, None), |i| (infos::KINDS[i].1, infos::KINDS[i].2))
     }
 }

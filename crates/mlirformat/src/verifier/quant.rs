@@ -377,7 +377,7 @@ impl Quant {
 
 impl DialectRules for Quant {
     #[inline]
-    fn namespace(&self) -> &'static str {
+    fn namespace(&self) -> &str {
         "quant"
     }
 

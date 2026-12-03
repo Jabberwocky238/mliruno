@@ -25,7 +25,7 @@ impl Ptr {
 
 impl DialectRules for Ptr {
     #[inline]
-    fn namespace(&self) -> &'static str {
+    fn namespace(&self) -> &str {
         "ptr"
     }
 

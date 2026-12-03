@@ -63,8 +63,13 @@ impl Tosa {
 
 impl DialectRules for Tosa {
     #[inline]
-    fn namespace(&self) -> &'static str {
+    fn namespace(&self) -> &str {
         "tosa"
+    }
+
+    #[inline]
+    fn dense_element(&self, elem: &Type<'_>, a: &Attribute<'_>) -> Option<bool> {
+        Self::dense_element(elem, a)
     }
 
     fn ty(&self, _v: &Verifier<'_>, t: &Type<'_>) -> Result<(), Invalid> {

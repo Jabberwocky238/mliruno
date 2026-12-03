@@ -169,7 +169,7 @@ dependencies = [
 
 [[package]]
 name = "mlirformat"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "clap",
  "mlirformat-macros",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "mlirformat-macros"
-version = "0.11.0"
+version = "0.13.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -250,6 +250,7 @@ dependencies = [
  "mlirformat",
  "mlirllvm",
  "mlirpass",
+ "mliruno-test-dialect",
  "moremath",
 ]
 

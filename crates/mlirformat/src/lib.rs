@@ -74,7 +74,7 @@ pub use parser::{Slots, View};
 
 pub use traits::{Effect, EffectKind, EffectOn, Effects, OpInfo, OpInfos, Trait};
 pub use values::*;
-pub use verifier::{Invalid, Verifier, Verify};
+pub use verifier::{ods, DialectRules, Invalid, Verifier, Verify};
 
 #[doc(hidden)]
 pub use {alloc::boxed::Box as __Box, alloc::vec as __vec, alloc::vec::Vec as __Vec, serde as __serde};

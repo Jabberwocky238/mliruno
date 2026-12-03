@@ -1913,7 +1913,38 @@ impl<'a> Operation<'a> {
     #[inline]
     pub fn to_op<'o, O: Op<'o>>(&self) -> Result<O, Error> {
         let schema = Schema::of::<O>();
-        O::from_content(self.view(&schema)?.content(schema.name)?)
+        let inherent = |name: &str| {
+            name == SEGMENTS || name == RESULT_SEGMENTS || schema.fields.iter().any(|f| f.name == name && matches!(f.role, Role::Prop { .. }))
+        };
+        if !self.attributes.iter().any(|a| inherent(&a.name)) {
+            return O::from_content(self.view(&schema)?.content(schema.name)?);
+        }
+        // inherent attributes in the attribute dictionary are the op's properties (as MLIR takes them)
+        let mut props: Vec<NamedAttr<'a>> = match &self.properties {
+            None => Vec::new(),
+            Some(Attribute::Dict(ps)) => ps.to_vec(),
+            Some(other) => return Err(format!("properties must be a dictionary, found `{other}`").into()),
+        };
+        let mut attributes = Vec::new();
+        for a in &self.attributes {
+            match inherent(&a.name) {
+                true if props.iter().any(|p| p.name == a.name) => return Err(format!("`{}` is both a property and an attribute", a.name).into()),
+                true => props.push(a.clone()),
+                false => attributes.push(a.clone()),
+            }
+        }
+        let op = Operation {
+            results: self.results.clone(),
+            name: self.name.clone(),
+            operands: self.operands.clone(),
+            successors: self.successors.clone(),
+            properties: Some(Attribute::Dict(props.into())),
+            regions: self.regions.clone(),
+            attributes,
+            ty: self.ty.clone(),
+            loc: self.loc.clone(),
+        };
+        O::from_content(op.view(&schema)?.content(schema.name)?)
     }
 
     pub(crate) fn view<'o>(&'o self, schema: &Schema) -> Result<View<'o, 'a>, Error> {
