@@ -685,6 +685,9 @@ pub enum Infer {
     OuterTile(&'static str),
     Pair(&'static str),
     Field(&'static str),
+    /// The type of the other where it is a tensor, none else (a destination-style op's result,
+    /// there only on tensors)
+    IfTensor(&'static str),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

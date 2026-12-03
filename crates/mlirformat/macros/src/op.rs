@@ -118,7 +118,7 @@ impl Marked {
                             rule = Some((key, None));
                         }
                         ("dtype", "by") => by = Some(m.value()?.parse::<Ident>()?),
-                        ("dtype", "i1" | "of" | "eq" | "el" | "domain" | "width" | "svbool" | "outer" | "pair" | "field" | "range" | "pdl_value" | "spread") => {
+                        ("dtype", "i1" | "of" | "eq" | "el" | "domain" | "width" | "svbool" | "outer" | "pair" | "field" | "range" | "pdl_value" | "spread" | "tensor") => {
                             let arg = if m.input.peek(Token![=]) { Some(m.value()?.parse::<Ident>()?) } else { None };
                             rule = Some((key, arg));
                         }
@@ -207,7 +207,7 @@ impl OpArgs {
                         }
                         Some((r, x)) => {
                             let v = var(x)?;
-                            let rule = Ident::new(match r { "i1" => "I1Like", "of" => "TypeOf", "eq" => "Same", "el" => "ElemOf", "domain" => "DomainOf", "range" => "PdlRangeOf", "pdl_value" => "PdlValueOf", "svbool" => "Svbool", "outer" => "OuterTile", "pair" => "Pair", "field" => "Field", _ => "Width" }, m.ident.span());
+                            let rule = Ident::new(match r { "i1" => "I1Like", "of" => "TypeOf", "eq" => "Same", "el" => "ElemOf", "domain" => "DomainOf", "range" => "PdlRangeOf", "pdl_value" => "PdlValueOf", "svbool" => "Svbool", "outer" => "OuterTile", "pair" => "Pair", "field" => "Field", "tensor" => "IfTensor", _ => "Width" }, m.ident.span());
                             quote!(::core::option::Option::Some(::mlirformat::Infer::#rule(#v)))
                         }
                     };

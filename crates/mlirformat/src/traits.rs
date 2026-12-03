@@ -56,6 +56,20 @@ impl OpInfo {
     pub fn has(&self, t: Trait) -> bool {
         self.traits.contains(&t)
     }
+
+    /// The terminator MLIR leaves out of the op's region where it is of
+    /// `SingleBlockImplicitTerminator`: the `yield` of its dialect (`acc.atomic.capture`'s
+    /// `acc.terminator`, as ODS names them)
+    pub fn implicit_terminator(&self) -> Option<alloc::string::String> {
+        if !self.has(Trait::SingleBlockImplicitTerminator) {
+            return None;
+        }
+        if self.name == "acc.atomic.capture" {
+            return Some(alloc::string::String::from("acc.terminator"));
+        }
+        let (ns, _) = self.name.split_once('.')?;
+        Some(alloc::format!("{ns}.yield"))
+    }
 }
 
 #[derive(Debug, Clone, Default)]

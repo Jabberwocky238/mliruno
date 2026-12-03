@@ -188,6 +188,9 @@ const CPP_INFER: &[(&str, &str, &str)] = &[
     ("Ptr_PtrAddOp", "result", "spread = base, by = offset"),
     // each result the type of its operand
     ("DistinctObjectsOp", "results", "eq = operands"),
+    // destination-style: a result, of the destination's type, on tensors only
+    ("Linalg_PackOp", "result", "tensor = dest"),
+    ("Linalg_UnPackOp", "result", "tensor = dest"),
 ];
 
 const GENERIC_ONLY: &[(&str, &str)] = &[];
@@ -781,6 +784,9 @@ impl Records {
                     let transformer = self.text(t, "transformer").unwrap_or("");
                     let plain = transformer.trim().strip_prefix("::llvm::cast<Type>(").and_then(|r| r.strip_suffix(')')).unwrap_or(transformer).trim();
                     match () {
+                        // an optional result matching a single operand (`OptionalTypesMatchWith`): only
+                        // when it is there, so the operand's type is its own
+                        _ if plain == "$_self" && [lhs, rhs].iter().any(|&i| groups[i].result && groups[i].variadic) && [lhs, rhs].iter().any(|&i| !groups[i].variadic) => Vec::new(),
                         _ if plain == "$_self" => vec![lhs, rhs],
                         _ if transformer.contains("getI1SameShape") || plain.split_whitespace().collect::<String>() == "VectorType::get({::llvm::cast<VectorType>($_self).getShape()[0]},IntegerType::get($_self.getContext(),1))" => {
                             infer.insert(rhs, format!("i1 = {}", groups[lhs].name));

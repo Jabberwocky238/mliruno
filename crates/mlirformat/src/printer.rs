@@ -454,6 +454,13 @@ impl<'p, 'd> Printer<'p, 'd> {
         done
     }
 
+    /// [`Self::region`] with its entry arguments, the terminator of its one block left out where
+    /// nothing is to it (as MLIR prints the region of an op of `SingleBlockImplicitTerminator`)
+    pub fn region_implicit(&mut self, r: RegionId, terminator: &str) -> fmt::Result {
+        let one = self.source.is_some_and(|src| src.blocks(r).len() == 1);
+        if one { self.region_body_with_args(r, terminator) } else { self.region(r, true) }
+    }
+
     /// Whether `r` has no blocks
     pub fn region_empty(&self, r: RegionId) -> bool {
         self.source.is_none_or(|src| src.blocks(r).is_empty())
@@ -1788,7 +1795,11 @@ impl Format<'_> {
                         }
                         Role::Region => {
                             let r = v.regions(f)?.first().ok_or_else(|| Error(format!("no region `{}`", f.name)))?;
-                            p.region(*r, true).map_err(io)?
+                            match p.opt.op_info(self.schema.name).and_then(|i| i.implicit_terminator()) {
+                                Some(t) => p.region_implicit(*r, &t),
+                                None => p.region(*r, true),
+                            }
+                            .map_err(io)?
                         }
                     }
                 }

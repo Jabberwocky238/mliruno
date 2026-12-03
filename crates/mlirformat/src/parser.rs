@@ -277,6 +277,12 @@ impl<'a, 'd> Parser<'a, 'd> {
         }
     }
 
+    /// Whether the last block of `r` ends in an op of `IsTerminator`
+    pub fn ends_in_terminator(&self, r: RegionId) -> bool {
+        let last = self.ir.blocks(r).last().and_then(|&b| self.ir.node(b).ops.last());
+        last.is_some_and(|op| self.opt.op_info(&op.name).is_some_and(|i| i.has(crate::traits::Trait::IsTerminator)))
+    }
+
     /// Gives `r` an empty block labeled `label` when it has none (as MLIR does for an op whose
     /// region always has one)
     pub fn ensure_block(&mut self, r: RegionId, label: &'static str) {
@@ -2469,6 +2475,12 @@ impl Format<'_> {
                         }
                         Role::Region => {
                             let region = p.region()?;
+                            // the terminator MLIR's printer leaves out where nothing is to it
+                            if let Some(t) = p.opt.op_info(self.schema.name).and_then(|i| i.implicit_terminator())
+                                && !p.ends_in_terminator(region)
+                            {
+                                p.close_region(region, &t);
+                            }
                             Content::of(&region).or_else(|e| p.err(e.0))?.into()
                         }
                         Role::Attrs | Role::Loc => continue,
@@ -2845,6 +2857,11 @@ impl Format<'_> {
                 }
                 (None, Role::Type { infer: Some(Infer::Is(ty)), .. }) => vec![Type::try_from(ty).map_err(|e| Error(e.msg))?; if f.variadic { self.arity(f, &r, results) } else { 1 }],
                 (None, Role::Type { infer: Some(Infer::Same(var)), .. }) => r.bound(var).ok_or_else(undetermined)?.to_vec(),
+                (None, Role::Type { infer: Some(Infer::IfTensor(var)), .. }) => {
+                    let t = r.bound(var).and_then(|t| t.first()).ok_or_else(undetermined)?;
+                    let tensor = matches!(t, Type::Shaped(sh) if sh.kind == crate::common::ShapedKind::Tensor);
+                    if tensor { vec![t.clone()] } else { Vec::new() }
+                }
                 (None, Role::Type { infer: Some(Infer::TypeOf(attr)), .. }) => {
                     match self.schema.field(attr).and_then(|af| r.get_mut(af)) {
                         Some(Got::Attr(Attribute::Int { ty: t @ None, .. })) => *t = Some(Type::Integer { signedness: Signedness::Signless, width: 64 }),

@@ -160,7 +160,7 @@ pub struct IndexOp<'a> {
 pub struct PackOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
-    #[slot(result)]
+    #[slot(dest_ty)]
     pub dest: ValueId,
     #[slot(padding_value_ty)]
     pub padding_value: Vec<ValueId>,
@@ -173,9 +173,11 @@ pub struct PackOp<'a> {
     #[attr(dense = "i64")]
     pub static_inner_tiles: Attribute<'a>,
     pub source_ty: Type<'a>,
+    pub dest_ty: Type<'a>,
     pub padding_value_ty: Vec<Type<'a>>,
     #[dtype(is = index)]
     pub inner_tiles_ty: Type<'a>,
+    #[dtype(tensor = dest_ty)]
     pub result: Vec<Type<'a>>,
 }
 
@@ -273,7 +275,7 @@ pub struct SoftmaxOp<'a> {
 pub struct UnPackOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
-    #[slot(result)]
+    #[slot(dest_ty)]
     pub dest: ValueId,
     #[slot(inner_tiles_ty)]
     pub inner_tiles: Vec<ValueId>,
@@ -284,8 +286,10 @@ pub struct UnPackOp<'a> {
     #[attr(dense = "i64")]
     pub static_inner_tiles: Attribute<'a>,
     pub source_ty: Type<'a>,
+    pub dest_ty: Type<'a>,
     #[dtype(is = index)]
     pub inner_tiles_ty: Type<'a>,
+    #[dtype(tensor = dest_ty)]
     pub result: Vec<Type<'a>>,
 }
 
