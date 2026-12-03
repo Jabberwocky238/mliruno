@@ -2726,6 +2726,16 @@ impl Format<'_> {
                 r.set(f, d);
             }
         }
+        // an operand of groups left out: no groups
+        for o in self.schema.fields {
+            if let Role::Operand { groups: Some(g), .. } = o.role
+                && r.values(o.name).is_none_or(<[_]>::is_empty)
+                && let Some(gf) = self.schema.field(g)
+                && r.get(gf).is_none()
+            {
+                r.set(gf, Attribute::DenseArray { ty: Type::int(32), values: Box::new([]) });
+            }
+        }
         for f in self.schema.of_role(|r| matches!(r, Role::Type { .. })) {
             let undetermined = || Error(format!("type variable `{}` is not determined", f.name));
             let ts: Vec<Type<'a>> = match (r.bound(f.name), f.role) {

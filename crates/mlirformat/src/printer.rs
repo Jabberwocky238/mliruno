@@ -1857,7 +1857,13 @@ impl Format<'_> {
                     (s.space, s.punct) = (true, false);
                 }
                 Elem::AttrDict(keyword) => {
-                    let spelled = self.spelled();
+                    let mut spelled = self.spelled();
+                    // the group sizes of a spelled operand say nothing its groups don't
+                    let sizes: Vec<&str> = self.schema.fields.iter().filter_map(|f| match f.role {
+                        Role::Operand { groups: Some(g), .. } if spelled.contains(&f.name) => Some(g),
+                        _ => None,
+                    }).collect();
+                    spelled.extend(sizes);
                     let mut shown: Vec<(&str, Cow<'_, Attribute<'_>>)> = Vec::new();
                     // with a `prop-dict`, the properties are there, not here
                     for f in self.schema.of_role(|r| matches!(r, Role::Prop { .. })).filter(|f| !spelled.contains(&f.name) && !self.prop_dict()) {

@@ -439,9 +439,7 @@ pub struct ArithmeticFenceOp<'a> {
     pub res: Type<'a>,
 }
 
-///
-/// Generic form only (directive `custom<OpBundles>`).
-#[mlir::op("llvm.intr.assume")]
+#[mlir::op("llvm.intr.assume", format = "$cond ( custom<OpBundles>($op_bundle_operands, type($op_bundle_operands), $op_bundle_tags)^)? `:` type($cond) attr-dict")]
 pub struct AssumeOp<'a> {
     #[slot(cond_ty)]
     pub cond: ValueId,

@@ -86,6 +86,7 @@ const DIRECTIVES: &[(&str, Directive)] = &[
     ("SwitchOpCases", Directive { parse: switch_cases_parse, print: switch_cases_print, ahead: never_ahead }),
     ("MultitileSizesTypes", Directive { parse: one_to_all_parse, print: one_to_all_print, ahead: never_ahead }),
     ("ContinuousTileSizeTypes", Directive { parse: one_to_all_parse, print: one_to_all_print, ahead: never_ahead }),
+    ("OpBundles", Directive { parse: bundles_parse, print: bundles_print, ahead: bundles_ahead }),
     ("TransformMatchDims", Directive { parse: match_dims_parse, print: match_dims_print, ahead: never_ahead }),
 ];
 
@@ -2608,4 +2609,93 @@ fn one_to_all_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut
         _ => write!(p, "({a}) -> {res}"),
     }
     .map_err(io)
+}
+
+/// `custom<OpBundles>($operands, type($operands), $tags)` (LLVMDialect.cpp): `["tag"(%a : t),
+/// "other"()]`, nothing for no bundles
+fn bundles_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [ops, tys, tags_f] = at(p, fields::<3>(f, "OpBundles", args))?;
+    let sizes_f = at(p, group_sizes(f, ops))?;
+    if !p.eat("[") {
+        r.set(sizes_f, Attribute::DenseArray { ty: Type::int(32), values: alloc::boxed::Box::new([]) });
+        return Ok(());
+    }
+    let (mut vs, mut ts, mut sizes, mut tags) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    // `[]`: no tags, as MLIR's parser has it
+    if p.eat("]") {
+        r.set(sizes_f, Attribute::DenseArray { ty: Type::int(32), values: alloc::boxed::Box::new([]) });
+        return Ok(());
+    }
+    {
+        loop {
+            p.ws();
+            if !p.at(b'"') {
+                return p.err("expect operand bundle tag");
+            }
+            let tag = p.string()?;
+            p.expect("(")?;
+            let (group, types) = if p.eat(")") {
+                (Vec::new(), Vec::new())
+            } else {
+                let group = p.values()?;
+                p.expect(":")?;
+                let types = p.types()?;
+                p.expect(")")?;
+                (group, types)
+            };
+            if group.len() != types.len() {
+                return p.err("operand bundle: as many types as operands");
+            }
+            sizes.push(Str::Owned(group.len().to_string()));
+            tags.push(Attribute::Str { lit: tag.into(), ty: None });
+            vs.extend(group);
+            ts.extend(types);
+            if !p.eat(",") {
+                break;
+            }
+        }
+        p.expect("]")?;
+    }
+    r.set_values(ops, vs);
+    r.bind(tys.name, ts);
+    r.set(sizes_f, Attribute::DenseArray { ty: Type::int(32), values: sizes.into() });
+    r.set(tags_f, Attribute::Array(tags));
+    Ok(())
+}
+
+fn bundles_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [ops, tys, tags_f] = fields::<3>(f, "OpBundles", args)?;
+    let sizes: Vec<usize> = match v.prop(group_sizes(f, ops)?)?.as_deref() {
+        Some(Attribute::DenseArray { values, .. }) => values.iter().map(|n| n.parse().map_err(|_| Error(format!("`{n}` is no size")))).collect::<Result<_, _>>()?,
+        _ => Vec::new(),
+    };
+    if sizes.is_empty() {
+        return Ok(());
+    }
+    let tags = match v.prop(tags_f)?.as_deref() {
+        Some(Attribute::Array(ts)) => ts.clone(),
+        _ => return Err(Error("custom<OpBundles>: the tags missing".into())),
+    };
+    if tags.len() != sizes.len() {
+        return Err(Error("custom<OpBundles>: as many tags as bundles".into()));
+    }
+    let (vs, ts) = (v.values(ops)?, v.types(tys)?);
+    p.write_char('[').map_err(io)?;
+    let mut at = 0;
+    for (i, (tag, n)) in tags.iter().zip(&sizes).enumerate() {
+        let Attribute::Str { lit, .. } = tag else { return Err(Error(format!("`{tag}` is no bundle tag"))) };
+        write!(p, "{}\"{lit}\"(", if i > 0 { ", " } else { "" }).map_err(io)?;
+        if *n > 0 {
+            let (group, types) = (vs.get(at..at + n).unwrap_or_default(), ts.get(at..at + n).unwrap_or_default());
+            p.values(group, ", ").map_err(io)?;
+            write!(p, " : {}", Sep(types, ", ")).map_err(io)?;
+        }
+        p.write_char(')').map_err(io)?;
+        at += n;
+    }
+    p.write_char(']').map_err(io)
+}
+
+fn bundles_ahead(_: &Format<'_>, _: &[Elem<'_>], p: &mut Parser<'_, '_>) -> bool {
+    p.at(b'[')
 }
