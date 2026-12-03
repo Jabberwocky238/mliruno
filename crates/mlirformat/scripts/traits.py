@@ -62,6 +62,7 @@ TDS = [
     "include/mlir/Dialect/Tosa/IR/TosaOps.td",
     "include/mlir/Dialect/Tosa/IR/TosaShapeOps.td",
     "include/mlir/Dialect/Tosa/IR/TosaUtilOps.td",
+    "include/mlir/Dialect/Transform/IR/TransformOps.td",
     "include/mlir/Dialect/UB/IR/UBOps.td",
     "include/mlir/Dialect/Vector/IR/VectorOps.td",
     "include/mlir/Dialect/WasmSSA/IR/WasmSSAOps.td",
@@ -185,6 +186,11 @@ class Records:
             return None if not parts or None in parts else "C::AnyOf(&[" + ", ".join(parts) + "])"
         # A dialect's `EnumAttr` (`#spirv.memory_access<..>`): that attribute, not an integer.
         if "EnumAttr" in sup and rec.get("attrName"):
+            # of a plain enum (not of bits), one of its cases
+            enum = self.d.get((rec.get("enum") or {}).get("def", ""), {})
+            cases = [self.d[c["def"]].get("str") for c in enum.get("enumerants") or []]
+            if "BitEnumAttr" not in enum.get("!superclasses", []) and "IntEnumAttr" in enum.get("!superclasses", []) and cases and all(cases):
+                return f'C::DialectCases("{rec["attrName"]}", Pick::OneOf(&[' + ", ".join(f'"{c}"' for c in cases) + "]))"
             return f'C::Dialect("{rec["attrName"]}")'
         # An `I32EnumAttr` / `I64EnumAttr`: an integer of one of its case values.
         if "IntEnumAttr" in sup and "BitEnumAttr" not in sup:

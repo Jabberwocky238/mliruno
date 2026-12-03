@@ -603,7 +603,7 @@ pub const OPS: &[(&str, &[(&str, C)])] = &[
     ("test.op_with_bit_enum", &[("value", C::Dialect("test.bit_enum"))]),
     ("test.op_with_bit_enum_vbar", &[("value", C::Dialect("test.bit_enum_vbar"))]),
     ("test.op_with_effects_a", &[("first", C::FlatSymbolRef), ("second", C::SymbolRef), ("optional_symbol", C::SymbolRef)]),
-    ("test.op_with_enum", &[("value", C::Dialect("test.enum"))]),
+    ("test.op_with_enum", &[("value", C::DialectCases("test.enum", Pick::OneOf(&["first", "second", "third"])))]),
     ("test.op_with_property_predicates", &[("scalar", C::AnyInt), ("defaulted", C::AnyInt), ("more_constrained", C::AnyInt), ("array", C::DenseArray { elem: Elem::Int(64), order: None, min: None }), ("non_empty_unconstrained", C::DenseArray { elem: Elem::Int(64), order: None, min: None }), ("non_empty_constrained", C::DenseArray { elem: Elem::Int(64), order: None, min: None }), ("unconstrained", C::AnyInt)]),
     ("test.optional_custom_attr", &[("attr", C::Int { width: 1, sign: Sign::Signless, min: None, cases: None })]),
     ("test.overridden_symbol_visibility", &[("sym_name", C::Str)]),

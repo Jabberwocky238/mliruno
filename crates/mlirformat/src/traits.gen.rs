@@ -22,6 +22,7 @@ traits! {
     ArmSMETileOpInterface,
     AsyncOpInterface,
     AtMostOneChildOf,
+    AtMostOneOpMatcherOpTrait,
     AtomicCaptureOpInterface,
     AtomicCompareOpInterface,
     AtomicReadOpInterface,
@@ -45,6 +46,7 @@ traits! {
     ConstantExpressionInitializerOpTrait,
     ConstantLike,
     ContractionOpInterface,
+    ConversionPatternDescriptorOpInterface,
     ConvolutionOpInterface,
     DataLayoutOpInterface,
     DereferenceableOpInterface,
@@ -61,6 +63,7 @@ traits! {
     FetchOpInterface,
     FillOpInterface,
     FunctionOpInterface,
+    FunctionalStyleTransformOpTrait,
     HasAncestor,
     HasDefaultDLTIDataLayout,
     HasOnlyGraphRegion,
@@ -96,14 +99,17 @@ traits! {
     MapClauseOwningOpInterface,
     MaskableOpInterface,
     MaskingOpInterface,
+    MatchOpInterface,
     MemRefsNormalizable,
     MemoryEffectOpInterface,
     MemorySpaceCastConsumerOpInterface,
     MemorySpaceCastOpInterface,
     NVVMRequiresSM,
+    NavigationTransformOpTrait,
     NoRegionArguments,
     NoTerminator,
     NonNegFlagInterface,
+    NormalFormCheckedOpInterface,
     OffloadRegionOpInterface,
     OffsetSizeAndStrideOpInterface,
     OneToOneIntrinsicOpInterface,
@@ -111,6 +117,9 @@ traits! {
     OutlineRematerializationOpInterface,
     OutlineableOpenMPOpInterface,
     ParallelCombiningOpInterface,
+    ParamProducerTransformOpTrait,
+    PatternDescriptorOpInterface,
+    PossibleTopLevelTransformOpTrait,
     PromotableAliaserInterface,
     PromotableAllocationOpInterface,
     PromotableMemOpInterface,
@@ -128,6 +137,7 @@ traits! {
     RegionKindInterface,
     ReifyRankedShapedTypeOpInterface,
     RelayoutOpInterface,
+    ReportTrackingListenerFailuresOpTrait,
     ResultsAreFloatLike,
     ResultsBroadcastableShape,
     ReturnLike,
@@ -147,6 +157,7 @@ traits! {
     SignedOp,
     SingleBlock,
     SingleBlockImplicitTerminator,
+    SingleOpMatcherOpTrait,
     StageWithSortSparseOp,
     SubsetInsertionOpInterface,
     SubsetOpInterface,
@@ -164,6 +175,8 @@ traits! {
     TosaResolvableShapeOperands,
     TosaShapeOperator,
     TosaShapeOperatorWithSameRanks,
+    TransformEachOpTrait,
+    TransformOpInterface,
     UnsignedOp,
     UsableInSpecConstantOp,
     ValueBoundsOpInterface,
@@ -2629,6 +2642,43 @@ impl OpInfos {
         self.insert(OpInfo { name: "tosa.variable_write", traits: &[Trait::QueryExtensionInterface, Trait::QueryProfileInterface, Trait::TosaOp, Trait::TosaResolvableShapeOperands], effects: Effects::Unknown, inherent: &["name"] });
         self.insert(OpInfo { name: "tosa.while_loop", traits: &[Trait::HasRecursiveMemoryEffects, Trait::InferShapedTypeOpAdaptor, Trait::InferShapedTypeOpInterface, Trait::LoopLikeOpInterface, Trait::QueryExtensionInterface, Trait::QueryProfileInterface, Trait::SingleBlock, Trait::SingleBlockImplicitTerminator, Trait::TosaOp, Trait::TosaResolvableShapeOperands], effects: Effects::Unknown, inherent: &[] });
         self.insert(OpInfo { name: "tosa.yield", traits: &[Trait::AlwaysSpeculatableImplTrait, Trait::ConditionallySpeculatable, Trait::IsTerminator, Trait::MemoryEffectOpInterface, Trait::QueryExtensionInterface, Trait::QueryProfileInterface, Trait::TosaOp, Trait::TosaResolvableShapeOperands], effects: Effects::Known(&[]), inherent: &[] });
+        self.insert(OpInfo { name: "transform.alternatives", traits: &[Trait::IsIsolatedFromAbove, Trait::MemoryEffectOpInterface, Trait::PossibleTopLevelTransformOpTrait, Trait::RegionBranchOpInterface, Trait::SingleBlock, Trait::SingleBlockImplicitTerminator, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &[] });
+        self.insert(OpInfo { name: "transform.annotate", traits: &[Trait::MemoryEffectOpInterface, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &["name"] });
+        self.insert(OpInfo { name: "transform.apply_conversion_patterns", traits: &[Trait::HasOnlyGraphRegion, Trait::MemoryEffectOpInterface, Trait::NoTerminator, Trait::RegionKindInterface, Trait::ReportTrackingListenerFailuresOpTrait, Trait::SingleBlock, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &["legal_ops", "illegal_ops", "legal_dialects", "illegal_dialects", "partial_conversion", "preserve_handles"] });
+        self.insert(OpInfo { name: "transform.apply_conversion_patterns.dialect_to_llvm", traits: &[Trait::ConversionPatternDescriptorOpInterface], effects: Effects::Unknown, inherent: &["dialect_name"] });
+        self.insert(OpInfo { name: "transform.apply_cse", traits: &[Trait::MemoryEffectOpInterface, Trait::ReportTrackingListenerFailuresOpTrait, Trait::TransformEachOpTrait, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &[] });
+        self.insert(OpInfo { name: "transform.apply_dce", traits: &[Trait::MemoryEffectOpInterface, Trait::ReportTrackingListenerFailuresOpTrait, Trait::TransformEachOpTrait, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &[] });
+        self.insert(OpInfo { name: "transform.apply_licm", traits: &[Trait::MemoryEffectOpInterface, Trait::ReportTrackingListenerFailuresOpTrait, Trait::TransformEachOpTrait, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &[] });
+        self.insert(OpInfo { name: "transform.apply_patterns", traits: &[Trait::HasOnlyGraphRegion, Trait::MemoryEffectOpInterface, Trait::NoTerminator, Trait::RegionKindInterface, Trait::ReportTrackingListenerFailuresOpTrait, Trait::SingleBlock, Trait::TransformEachOpTrait, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &["apply_cse", "max_iterations", "max_num_rewrites"] });
+        self.insert(OpInfo { name: "transform.apply_patterns.canonicalization", traits: &[Trait::PatternDescriptorOpInterface], effects: Effects::Unknown, inherent: &[] });
+        self.insert(OpInfo { name: "transform.apply_registered_pass", traits: &[Trait::MemoryEffectOpInterface, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &["pass_name", "options"] });
+        self.insert(OpInfo { name: "transform.cast", traits: &[Trait::CastOpInterface, Trait::MemoryEffectOpInterface, Trait::TransformEachOpTrait, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &[] });
+        self.insert(OpInfo { name: "transform.collect_matching", traits: &[Trait::MemoryEffectOpInterface, Trait::SymbolUserOpInterface, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &["matcher"] });
+        self.insert(OpInfo { name: "transform.foreach", traits: &[Trait::MemoryEffectOpInterface, Trait::RegionBranchOpInterface, Trait::SingleBlock, Trait::SingleBlockImplicitTerminator, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &["with_zip_shortest"] });
+        self.insert(OpInfo { name: "transform.foreach_match", traits: &[Trait::MemoryEffectOpInterface, Trait::OpAsmOpInterface, Trait::SymbolUserOpInterface, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &["restrict_root", "flatten_results", "matchers", "actions"] });
+        self.insert(OpInfo { name: "transform.get_consumers_of_result", traits: &[Trait::MemoryEffectOpInterface, Trait::NavigationTransformOpTrait, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &["result_number"] });
+        self.insert(OpInfo { name: "transform.get_defining_op", traits: &[Trait::MatchOpInterface, Trait::MemoryEffectOpInterface, Trait::NavigationTransformOpTrait, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &[] });
+        self.insert(OpInfo { name: "transform.get_operand", traits: &[Trait::MatchOpInterface, Trait::MemoryEffectOpInterface, Trait::NavigationTransformOpTrait, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &["raw_position_list", "is_inverted", "is_all"] });
+        self.insert(OpInfo { name: "transform.get_parent_op", traits: &[Trait::MatchOpInterface, Trait::MemoryEffectOpInterface, Trait::NavigationTransformOpTrait, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &["isolated_from_above", "allow_empty_results", "op_name", "deduplicate", "nth_parent"] });
+        self.insert(OpInfo { name: "transform.get_producer_of_operand", traits: &[Trait::MatchOpInterface, Trait::MemoryEffectOpInterface, Trait::NavigationTransformOpTrait, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &["operand_number"] });
+        self.insert(OpInfo { name: "transform.get_result", traits: &[Trait::MemoryEffectOpInterface, Trait::NavigationTransformOpTrait, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &["raw_position_list", "is_inverted", "is_all"] });
+        self.insert(OpInfo { name: "transform.get_type", traits: &[Trait::MatchOpInterface, Trait::MemoryEffectOpInterface, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &["elemental"] });
+        self.insert(OpInfo { name: "transform.include", traits: &[Trait::ArgAndResultAttrsOpInterface, Trait::CallOpInterface, Trait::MatchOpInterface, Trait::MemoryEffectOpInterface, Trait::SymbolUserOpInterface, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &["target", "failure_propagation_mode", "arg_attrs", "res_attrs"] });
+        self.insert(OpInfo { name: "transform.match.operation_empty", traits: &[Trait::AtMostOneOpMatcherOpTrait, Trait::MatchOpInterface, Trait::MemoryEffectOpInterface, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &[] });
+        self.insert(OpInfo { name: "transform.match.operation_name", traits: &[Trait::MatchOpInterface, Trait::MemoryEffectOpInterface, Trait::SingleOpMatcherOpTrait, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &["op_names"] });
+        self.insert(OpInfo { name: "transform.match.param.cmpi", traits: &[Trait::MatchOpInterface, Trait::MemoryEffectOpInterface, Trait::SameTypeOperands, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &["predicate"] });
+        self.insert(OpInfo { name: "transform.merge_handles", traits: &[Trait::MatchOpInterface, Trait::MemoryEffectOpInterface, Trait::SameOperandsAndResultType, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &["deduplicate"] });
+        self.insert(OpInfo { name: "transform.named_sequence", traits: &[Trait::ArgAndResultAttrsOpInterface, Trait::CallableOpInterface, Trait::FunctionOpInterface, Trait::IsIsolatedFromAbove, Trait::MemoryEffectOpInterface, Trait::SymbolOpInterface, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &["sym_name", "function_type", "sym_visibility", "arg_attrs", "res_attrs"] });
+        self.insert(OpInfo { name: "transform.num_associations", traits: &[Trait::MatchOpInterface, Trait::MemoryEffectOpInterface, Trait::ParamProducerTransformOpTrait, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &[] });
+        self.insert(OpInfo { name: "transform.param.constant", traits: &[Trait::MatchOpInterface, Trait::MemoryEffectOpInterface, Trait::ParamProducerTransformOpTrait, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &["value"] });
+        self.insert(OpInfo { name: "transform.payload", traits: &[Trait::NoRegionArguments, Trait::NoTerminator, Trait::NormalFormCheckedOpInterface], effects: Effects::Unknown, inherent: &["normal_forms"] });
+        self.insert(OpInfo { name: "transform.print", traits: &[Trait::MatchOpInterface, Trait::MemoryEffectOpInterface, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &["name", "assume_verified", "use_local_scope", "skip_regions"] });
+        self.insert(OpInfo { name: "transform.replicate", traits: &[Trait::MemoryEffectOpInterface, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &[] });
+        self.insert(OpInfo { name: "transform.select", traits: &[Trait::MemoryEffectOpInterface, Trait::NavigationTransformOpTrait, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &["op_name"] });
+        self.insert(OpInfo { name: "transform.sequence", traits: &[Trait::AttrSizedOperandSegments, Trait::MatchOpInterface, Trait::MemoryEffectOpInterface, Trait::OpAsmOpInterface, Trait::PossibleTopLevelTransformOpTrait, Trait::RegionBranchOpInterface, Trait::SingleBlock, Trait::SingleBlockImplicitTerminator, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &["failure_propagation_mode"] });
+        self.insert(OpInfo { name: "transform.split_handle", traits: &[Trait::FunctionalStyleTransformOpTrait, Trait::MemoryEffectOpInterface, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &["pass_through_empty_handle", "fail_on_payload_too_small", "overflow_result"] });
+        self.insert(OpInfo { name: "transform.verify", traits: &[Trait::MemoryEffectOpInterface, Trait::ReportTrackingListenerFailuresOpTrait, Trait::TransformEachOpTrait, Trait::TransformOpInterface], effects: Effects::Custom, inherent: &[] });
+        self.insert(OpInfo { name: "transform.yield", traits: &[Trait::IsTerminator, Trait::MemoryEffectOpInterface], effects: Effects::Custom, inherent: &[] });
         self.insert(OpInfo { name: "ub.poison", traits: &[Trait::AlwaysSpeculatableImplTrait, Trait::ConditionallySpeculatable, Trait::ConstantLike, Trait::MemoryEffectOpInterface], effects: Effects::Known(&[]), inherent: &["value"] });
         self.insert(OpInfo { name: "ub.unreachable", traits: &[Trait::IsTerminator], effects: Effects::Unknown, inherent: &[] });
         self.insert(OpInfo { name: "vcix.v.iv", traits: &[], effects: Effects::Unknown, inherent: &["opcode", "imm"] });
