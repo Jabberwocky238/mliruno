@@ -137,25 +137,6 @@ pub struct ConcatOp<'a> {
     pub result: Type<'a>,
 }
 
-/// `shape.const_shape`: Creates a constant shape or extent tensor
-///
-/// Creates a constant shape or extent tensor. The individual extents are given
-/// as the `shape` attribute. The number of these values equals the shape's
-/// rank.
-///
-/// ```mlir
-/// %0 = shape.const_shape [] : !shape.shape
-/// %1 = shape.const_shape [1, 2, 3] : !shape.shape
-/// %2 = shape.const_shape [4, 5, 6] : tensor<3xindex>
-/// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("shape.const_shape", results(result))]
-pub struct ConstShapeOp<'a> {
-    pub shape: Attribute<'a>,
-    pub result: Type<'a>,
-}
-
 /// `shape.const_size`: Creates a constant of type `shape.size`
 ///
 /// Creates a `shape.size` type representing the constant size given by `value`.
@@ -820,11 +801,12 @@ pub struct YieldOp<'a> {
 }
 
 pub use super::shape_ops::AssumingOp;
+pub use super::shape_ops::ConstShapeOp;
 
 /// The `shape` dialect.
 #[mlir::dialect(
     "shape",
-    ops = [AddOp, AnyOp, AssumingAllOp, super::shape_ops::AssumingOp, AssumingYieldOp, BroadcastOp, ConcatOp, ConstShapeOp, ConstSizeOp, ConstWitnessOp, CstrBroadcastableOp, CstrEqOp, CstrRequireOp, DebugPrintOp, DimOp, DivOp, FromExtentTensorOp, FromExtentsOp, FuncOp, FunctionLibraryOp, GetExtentOp, IndexToSizeOp, IsBroadcastableOp, MaxOp, MeetOp, MinOp, MulOp, NumElementsOp, RankOp, ReduceOp, ReturnOp, ShapeEqOp, ShapeOfOp, SizeToIndexOp, SplitAtOp, ToExtentTensorOp, ValueAsShapeOp, ValueOfOp, WithOp, YieldOp],
+    ops = [AddOp, AnyOp, AssumingAllOp, super::shape_ops::AssumingOp, AssumingYieldOp, BroadcastOp, ConcatOp, super::shape_ops::ConstShapeOp, ConstSizeOp, ConstWitnessOp, CstrBroadcastableOp, CstrEqOp, CstrRequireOp, DebugPrintOp, DimOp, DivOp, FromExtentTensorOp, FromExtentsOp, FuncOp, FunctionLibraryOp, GetExtentOp, IndexToSizeOp, IsBroadcastableOp, MaxOp, MeetOp, MinOp, MulOp, NumElementsOp, RankOp, ReduceOp, ReturnOp, ShapeEqOp, ShapeOfOp, SizeToIndexOp, SplitAtOp, ToExtentTensorOp, ValueAsShapeOp, ValueOfOp, WithOp, YieldOp],
     dependents = ["arith", "tensor"],
     materializer
 )]

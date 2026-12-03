@@ -1,6 +1,6 @@
 //! The shape ops of a custom form of MLIR's C++
 
-use crate::common::{Op, Parse, Print, Type};
+use crate::common::{Attribute, Op, Parse, Print, Str, Type};
 use crate::mlir;
 use crate::parser::{Parser, R};
 use crate::printer::{Printer, Sep};
@@ -46,6 +46,69 @@ impl Parse for AssumingOp<'_> {
         p.close_region(do_region, "shape.assuming_yield");
         let witness_ty = Type::try_from("!shape.witness").or_else(|e| p.err(e.msg))?;
         let op = AssumingOp { witness, do_region, witness_ty, results, attrs: p.opt_dict()?, loc: p.opt_loc()? };
+        Self::owned(op, p)
+    }
+}
+
+/// `shape.const_shape [1, 2] : tensor<2xindex>` (Shape.cpp): the extents of the `dense<..>` index
+/// tensor the op holds
+#[mlir::op("shape.const_shape", custom, results(result))]
+pub struct ConstShapeOp<'a> {
+    pub shape: Attribute<'a>,
+    pub result: Type<'a>,
+}
+
+impl ConstShapeOp<'_> {
+    /// The extents of `dense<[1, 2]> : tensor<2xindex>`, of a splat `dense<1> : tensor<2xindex>`
+    fn extents(&self) -> Option<Vec<i128>> {
+        let Attribute::Builtin { name, body, ty: Some(Type::Shaped(s)) } = &self.shape else { return None };
+        if name != "dense" {
+            return None;
+        }
+        let Some([crate::common::Dim::Static(n)]) = s.shape.as_deref() else { return None };
+        let n = usize::try_from(*n).ok()?;
+        let inner = body.strip_prefix('<')?.strip_suffix('>')?.trim();
+        if inner.is_empty() {
+            return (n == 0).then(Vec::new);
+        }
+        match inner.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            Some(list) if list.trim().is_empty() => (n == 0).then(Vec::new),
+            Some(list) => list.split(',').map(|x| x.trim().parse().ok()).collect::<Option<Vec<i128>>>().filter(|v| v.len() == n),
+            None => Some(alloc::vec![inner.parse().ok()?; n]),
+        }
+    }
+}
+
+impl Print for ConstShapeOp<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let Some(extents) = self.extents() else { return self.print_generic(p) };
+        p.op_name(Self::spec().name)?;
+        p.write_char(' ')?;
+        p.attr_dict("", &self.attrs, &["shape"])?;
+        write!(p, "[{}] : {}", Sep(&extents, ", "), self.result)
+    }
+}
+
+impl Parse for ConstShapeOp<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let attrs = p.opt_dict()?;
+        p.expect("[")?;
+        let extents = p.list("]", |p| {
+            let neg = p.eat("-");
+            let n: i128 = p.number()?;
+            Ok(if neg { -n } else { n })
+        })?;
+        p.expect(":")?;
+        let result = p.ty()?;
+        let n = i64::try_from(extents.len()).unwrap_or(i64::MAX);
+        let ty = Type::Shaped(alloc::boxed::Box::new(crate::common::Shaped { kind: crate::common::ShapedKind::Tensor, shape: Some(alloc::vec![crate::common::Dim::Static(n)]), elem: alloc::boxed::Box::new(Type::Index), extras: Vec::new() }));
+        let body = match extents.as_slice() {
+            [] => alloc::string::String::from("<>"),
+            [first, rest @ ..] if rest.iter().all(|v| v == first) => alloc::format!("<{first}>"),
+            _ => alloc::format!("<[{}]>", Sep(&extents, ", ")),
+        };
+        let shape = Attribute::Builtin { name: Str::Borrowed("dense"), body: Str::Owned(body), ty: Some(ty) };
+        let op = ConstShapeOp { shape, result, attrs, loc: p.opt_loc()? };
         Self::owned(op, p)
     }
 }
