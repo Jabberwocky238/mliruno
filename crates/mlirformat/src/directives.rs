@@ -75,6 +75,9 @@ const DIRECTIVES: &[(&str, Directive)] = &[
     ("SequenceOpOperands", Directive { parse: sequence_parse, print: sequence_print, ahead: never_ahead }),
     ("ApplyRegisteredPassOptions", Directive { parse: pass_options_parse, print: pass_options_print, ahead: never_ahead }),
     ("LoopTransformClis", Directive { parse: clis_parse, print: clis_print, ahead: never_ahead }),
+    ("SymbolVisibility", Directive { parse: visibility_parse, print: visibility_print, ahead: never_ahead }),
+    ("TypedInitialValue", Directive { parse: initial_value_parse, print: initial_value_print, ahead: never_ahead }),
+    ("TokenOrdering", Directive { parse: token_ordering_parse, print: token_ordering_print, ahead: never_ahead }),
 ];
 
 /// MLIR's own directive `name`
@@ -1974,4 +1977,94 @@ fn clis_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Print
         p.write_char(')').map_err(io)?;
     }
     Ok(())
+}
+
+/// `custom<SymbolVisibility>($sym_visibility)` (MLProgramOps.cpp): `public`, `private` or
+/// `nested`, `public` for none
+fn visibility_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [vis] = at(p, fields::<1>(f, "SymbolVisibility", args))?;
+    let word = p.ident()?;
+    if !matches!(word, "public" | "private" | "nested") {
+        return p.err("expected 'public', 'private', or 'nested'");
+    }
+    r.set(vis, Attribute::Str { lit: Str::Borrowed(word), ty: None });
+    Ok(())
+}
+
+fn visibility_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [vis] = fields::<1>(f, "SymbolVisibility", args)?;
+    match v.prop(vis)?.as_deref() {
+        Some(Attribute::Str { lit, .. }) => p.write_str(lit).map_err(io),
+        None => p.write_str("public").map_err(io),
+        Some(a) => Err(Error(format!("`{a}` is no visibility"))),
+    }
+}
+
+/// `custom<TypedInitialValue>($type, $value)` (MLProgramOps.cpp): `(value) : type`, `: type`
+/// for no value
+fn initial_value_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [ty, value] = at(p, fields::<2>(f, "TypedInitialValue", args))?;
+    if p.eat("(") {
+        let a = p.attr()?;
+        p.expect(")")?;
+        r.set(value, a);
+    }
+    p.expect(":")?;
+    let t = p.ty()?;
+    r.set(ty, Attribute::Type(t));
+    Ok(())
+}
+
+fn initial_value_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [ty, value] = fields::<2>(f, "TypedInitialValue", args)?;
+    if let Some(a) = v.prop(value)? {
+        write!(p, "({a})").map_err(io)?;
+    }
+    match v.prop(ty)?.as_deref() {
+        Some(Attribute::Type(t)) => write!(p, " : {t}").map_err(io),
+        Some(a) => write!(p, " : {a}").map_err(io),
+        None => Err(Error("custom<TypedInitialValue>: no type".into())),
+    }
+}
+
+/// `custom<TokenOrdering>($consumeTokens, type($produceToken))` (MLProgramOps.cpp):
+/// ` ordering(%a, %b -> !ml_program.token)`, `ordering(() -> t)`; nothing for no tokens
+fn token_ordering_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [consume, produce] = at(p, fields::<2>(f, "TokenOrdering", args))?;
+    if !p.eat_kw("ordering") {
+        r.set_values(consume, Vec::new());
+        r.bind(produce.name, Vec::new());
+        return Ok(());
+    }
+    p.expect("(")?;
+    let tokens = if p.eat("(") {
+        p.expect(")")?;
+        Vec::new()
+    } else {
+        p.values()?
+    };
+    p.expect("->")?;
+    let t = p.ty()?;
+    p.expect(")")?;
+    r.set_values(consume, tokens);
+    r.bind(produce.name, alloc::vec![t]);
+    Ok(())
+}
+
+fn token_ordering_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [consume, produce] = fields::<2>(f, "TokenOrdering", args)?;
+    let (tokens, ts) = (v.values(consume)?, v.types(produce)?);
+    if tokens.is_empty() && ts.is_empty() {
+        return Ok(());
+    }
+    p.write_str(" ordering(").map_err(io)?;
+    if tokens.is_empty() {
+        p.write_str("()").map_err(io)?;
+    } else {
+        p.values(tokens, ", ").map_err(io)?;
+    }
+    if let Some(t) = ts.first() {
+        write!(p, " -> {t}").map_err(io)?;
+    }
+    p.write_char(')').map_err(io)
 }

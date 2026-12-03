@@ -70,9 +70,7 @@ pub struct GlobalLoadConstOp<'a> {
 /// %0, %cstr = ml_program.global_load_graph @foobar
 ///   ordering (%token -> !ml_program.token) : tensor<?xi32>
 /// ```
-///
-/// Generic form only (directive `custom<TokenOrdering>`).
-#[mlir::op("ml_program.global_load_graph", results(result, produce_token))]
+#[mlir::op("ml_program.global_load_graph", format = "$global `` custom<TokenOrdering>($consumeTokens, type($produceToken)) `:` type($result) attr-dict", results(result, produce_token))]
 pub struct GlobalLoadGraphOp<'a> {
     #[slot(consume_tokens_ty, name = "consumeTokens")]
     pub consume_tokens: Vec<ValueId>,
@@ -80,7 +78,7 @@ pub struct GlobalLoadGraphOp<'a> {
     #[dtype(is = "!ml_program.token")]
     pub consume_tokens_ty: Type<'a>,
     pub result: Type<'a>,
-    #[dtype(is = "!ml_program.token")]
+    #[dtype(name = "produceToken", is = "!ml_program.token")]
     pub produce_token: Type<'a>,
 }
 
@@ -136,9 +134,7 @@ pub struct GlobalLoadOp<'a> {
 /// // Mutable global with an undefined initial value.
 /// ml_program.global mutable @foobar : tensor<?xi32>
 /// ```
-///
-/// Generic form only (directive `custom<SymbolVisibility>`).
-#[mlir::op("ml_program.global")]
+#[mlir::op("ml_program.global", format = "custom<SymbolVisibility>($sym_visibility) (`mutable` $is_mutable^)? $sym_name `` custom<TypedInitialValue>($type, $value) attr-dict")]
 pub struct GlobalOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -167,9 +163,7 @@ pub struct GlobalOp<'a> {
 /// %token = ml_program.global_store @foobar = %0 : tensor<?xi32>
 ///   ordering (%in_token -> !ml_program.token) : tensor<?xi32>
 /// ```
-///
-/// Generic form only (directive `custom<TokenOrdering>`).
-#[mlir::op("ml_program.global_store_graph", results(produce_token))]
+#[mlir::op("ml_program.global_store_graph", format = "$global `=` $value `` custom<TokenOrdering>($consumeTokens, type($produceToken)) `:` type($value) attr-dict", results(produce_token))]
 pub struct GlobalStoreGraphOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -179,7 +173,7 @@ pub struct GlobalStoreGraphOp<'a> {
     pub value_ty: Type<'a>,
     #[dtype(is = "!ml_program.token")]
     pub consume_tokens_ty: Type<'a>,
-    #[dtype(is = "!ml_program.token")]
+    #[dtype(name = "produceToken", is = "!ml_program.token")]
     pub produce_token: Type<'a>,
 }
 
