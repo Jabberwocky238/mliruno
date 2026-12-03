@@ -1905,7 +1905,15 @@ fn pass_options_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, 
     p.expect("{")?;
     let mut kvs = p.list("}", |p| {
         p.ws();
-        let key: Str<'a> = if p.at(b'"') { p.string()?.into() } else { Str::Borrowed(p.ident()?) };
+        // a key as a dictionary holds it: quoted unless a bare identifier
+        let key: Str<'a> = if p.at(b'"') {
+            let quoted = p.skip_string()?;
+            let inner = &quoted[1..quoted.len() - 1];
+            let bare = inner.bytes().next().is_some_and(|c| c.is_ascii_alphabetic() || c == b'_') && inner.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b'.'));
+            Str::Borrowed(if bare { inner } else { quoted })
+        } else {
+            Str::Borrowed(p.ident()?)
+        };
         p.expect("=")?;
         let value = pass_option(p, &mut vs)?;
         Ok(NamedAttr { name: key, value: Some(value) })
@@ -1949,7 +1957,11 @@ fn pass_options_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
         if i > 0 {
             p.write_str(", ").map_err(io)?;
         }
-        write!(p, "\"{}\" = ", kv.name).map_err(io)?;
+        if kv.name.starts_with('"') {
+            write!(p, "{} = ", kv.name).map_err(io)?;
+        } else {
+            write!(p, "\"{}\" = ", kv.name).map_err(io)?;
+        }
         match &kv.value {
             Some(a) => value(a, vs, p)?,
             None => p.write_str("unit").map_err(io)?,

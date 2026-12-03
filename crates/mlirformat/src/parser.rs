@@ -492,7 +492,7 @@ impl<'a, 'd> Parser<'a, 'd> {
         self.nonempty("name", is_suffix)
     }
 
-    fn skip_string(&mut self) -> R<&'a str> {
+    pub fn skip_string(&mut self) -> R<&'a str> {
         let start = self.pos;
         self.pos += 1;
         loop {
@@ -2698,7 +2698,8 @@ impl Format<'_> {
                 Role::Prop { int: None, .. } if p.at(b'"') => true,
                 // an integer property: its number
                 Role::Prop { int: Some(_), .. } if { p.ws(); p.peek().is_some_and(|c| c.is_ascii_digit() || c == b'-') } => true,
-                Role::Prop { .. } => p.ident().is_ok_and(|w| !self.literal(w) && !(w == "attributes" && self.keyword_dict())),
+                // a bare word, not the name of the op on the next line (`pdl.rewrite`)
+                Role::Prop { .. } => p.ident().is_ok_and(|w| !w.contains('.') && !self.literal(w) && !(w == "attributes" && self.keyword_dict())),
                 _ => false,
             },
             _ => false,
