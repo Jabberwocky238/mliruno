@@ -1,6 +1,6 @@
 use crate::common::{Attribute, FunctionType, NamedAttr, Operation, ShapedKind, Str, Template, Type};
 use crate::printer::Printer;
-use crate::llvm::{AllocaOp, CallOp, FCmpOp, GEPOp, ICmpOp, LLVMFuncOp};
+use crate::llvm::{AllocaOp, CallIntrinsicOp, CallOp, FCmpOp, GEPOp, ICmpOp, InvokeOp, LLVMFuncOp, LandingpadOp};
 use crate::llvm_types::LlvmType;
 use crate::parser::{Parser, R};
 use alloc::boxed::Box;
@@ -31,11 +31,14 @@ const GEP_NUSW: i64 = 2;
 const GEP_NUW: i64 = 4;
 
 impl LlvmHand {
-    pub fn templates() -> [Template; 6] {
+    pub fn templates() -> [Template; 9] {
         let hand = |generated: Template, parse: for<'a> fn(&mut Parser<'a, '_>) -> R<Operation<'a>>, print: fn(&Operation<'_>, &mut Printer<'_, '_>) -> Option<fmt::Result>| Template { custom: true, parse, print, format: || None, ..generated };
         [
             hand(LLVMFuncOp::template(), Self::parse_func, Self::print_func),
             hand(CallOp::template(), Self::parse_call, Self::print_call),
+            hand(CallIntrinsicOp::template(), Self::parse_call_intrinsic, Self::print_call_intrinsic),
+            hand(InvokeOp::template(), Self::parse_invoke, Self::print_invoke),
+            hand(LandingpadOp::template(), Self::parse_landingpad, Self::print_landingpad),
             hand(ICmpOp::template(), Self::parse_icmp, Self::print_icmp),
             hand(FCmpOp::template(), Self::parse_fcmp, Self::print_fcmp),
             hand(GEPOp::template(), Self::parse_gep, Self::print_gep),
@@ -307,18 +310,7 @@ impl LlvmHand {
     }
 
     fn print_call(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
-        let sizes = Self::prop(op, "operandSegmentSizes")?.dense_values()?;
-        let [callee_n, bundle_n] = sizes[..] else { return None };
-        let (callee_n, bundle_n) = (usize::try_from(callee_n).ok()?, usize::try_from(bundle_n).ok()?);
-        let bundle_sizes = Self::prop(op, "op_bundle_sizes")?.dense_values()?;
-        let tags: Vec<&str> = match Self::prop(op, "op_bundle_tags") {
-            Some(Attribute::Array(ts)) => ts.iter().map(|t| if let Attribute::Str { lit, .. } = t { Some(&**lit) } else { None }).collect::<Option<_>>()?,
-            None => Vec::new(),
-            Some(_) => return None,
-        };
-        if tags.len() != bundle_sizes.len() || bundle_sizes.iter().sum::<i64>() != i64::try_from(bundle_n).ok()? || op.operands.len() != callee_n + bundle_n || op.ty.inputs.len() != callee_n + bundle_n {
-            return None;
-        }
+        let (callee_n, bundle_sizes, tags) = Self::bundles(op)?;
         let callee_operands = op.operands.get(..callee_n)?;
         let callee = Self::prop(op, "callee");
         let (indirect, args) = match callee {
@@ -358,36 +350,14 @@ impl LlvmHand {
             if let Some(Attribute::Type(t)) = Self::prop(op, "var_callee_type") {
                 write!(p, " vararg({t})")?;
             }
-            if !tags.is_empty() {
-                p.write_str(" [")?;
-                let mut at = 0;
-                for (i, (tag, &n)) in tags.iter().zip(&bundle_sizes).enumerate() {
-                    let n = usize::try_from(n).unwrap_or(0);
-                    write!(p, "{}\"{tag}\"(", if i > 0 { ", " } else { "" })?;
-                    if n > 0 {
-                        write!(p, "{}", ids.vs(&bundle_values[at..at + n], ", "))?;
-                        p.write_str(" : ")?;
-                        for (j, t) in bundle_types[at..at + n].iter().enumerate() {
-                            write!(p, "{}{t}", if j > 0 { ", " } else { "" })?;
-                        }
-                    }
-                    p.write_char(')')?;
-                    at += n;
-                }
-                p.write_char(']')?;
-            }
+            Self::print_bundles(p, &tags, &bundle_sizes, bundle_values, bundle_types)?;
             p.attr_dict("", &attrs, &[])?;
             p.write_str(" : ")?;
             if indirect.is_some() {
                 write!(p, "{}, ", op.ty.inputs[0])?;
             }
             Self::types_with_attrs(p, arg_types, Self::prop(op, "arg_attrs"))?;
-            p.write_str(" -> ")?;
-            let res_attrs = Self::prop(op, "res_attrs");
-            match op.ty.results.as_slice() {
-                [t] if res_attrs.and_then(|a| a.dict_at(0)).is_none() && !matches!(t, Type::Function(_)) => write!(p, "{t}")?,
-                ts => Self::types_with_attrs(p, ts, res_attrs)?,
-            }
+            Self::print_results(p, op)?;
             p.loc(&op.loc)
         })())
     }
@@ -415,39 +385,7 @@ impl LlvmHand {
         } else {
             None
         };
-        let (mut bundle_values, mut bundle_types, mut bundle_sizes, mut tags) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        let bundled = p.eat("[");
-        if bundled {
-            let bundles = p.list("]", |p| {
-                let tag = p.string()?;
-                p.expect("(")?;
-                let (values, types) = if p.eat(")") {
-                    (Vec::new(), Vec::new())
-                } else {
-                    let mut values = vec![p.value()?];
-                    while p.eat(",") {
-                        values.push(p.value()?);
-                    }
-                    p.expect(":")?;
-                    let mut types = vec![p.ty()?];
-                    while p.eat(",") {
-                        types.push(p.ty()?);
-                    }
-                    p.expect(")")?;
-                    (values, types)
-                };
-                if values.len() != types.len() {
-                    return p.err("operand bundle: as many types as operands");
-                }
-                Ok((tag, values, types))
-            })?;
-            for (tag, values, types) in bundles {
-                bundle_sizes.push(i64::try_from(values.len()).unwrap_or(0));
-                tags.push(Attribute::Str { lit: tag.into(), ty: None });
-                bundle_values.extend(values);
-                bundle_types.extend(types);
-            }
-        }
+        let (bundle_values, bundle_types, bundle_sizes, tags) = Self::parse_bundles(p)?;
         let dict = p.opt_dict()?;
         p.expect(":")?;
         let mut inputs = Vec::new();
@@ -457,14 +395,13 @@ impl LlvmHand {
         }
         let (arg_types, arg_dicts) = Self::parse_types_with_attrs(p)?;
         inputs.extend(arg_types);
-        p.expect("->")?;
-        let (results, res_dicts) = if p.peek_ws() == Some(b'(') { Self::parse_types_with_attrs(p)? } else { (vec![p.ty()?], vec![Vec::new()]) };
+        let (results, res_dicts) = Self::parse_results(p)?;
         let n = i64::try_from(operands.len()).unwrap_or(0);
         let bundle_n = i64::try_from(bundle_values.len()).unwrap_or(0);
         operands.extend(bundle_values);
         inputs.extend(bundle_types);
         let mut props = vec![Self::named("op_bundle_sizes", Attribute::dense_i32(&bundle_sizes)), Self::named("operandSegmentSizes", Attribute::dense_i32(&[n, bundle_n]))];
-        if bundled && !tags.is_empty() {
+        if !tags.is_empty() {
             props.push(Self::named("op_bundle_tags", Attribute::Array(tags)));
         }
         if let Some(c) = callee {
@@ -487,6 +424,361 @@ impl LlvmHand {
         let (properties, attributes) = Self::split(p, "llvm.call", props, dict);
         let loc = p.opt_loc()?;
         Ok(Operation { name: "llvm.call".into(), operands, properties, attributes, ty: FunctionType { inputs, results }, loc, ..Operation::default() })
+    }
+
+    /// The operands an `llvm.call`-like op calls with (before its bundles), the operands of each
+    /// bundle and the bundles' tags, where those agree
+    fn bundles<'o>(op: &'o Operation<'_>) -> Option<(usize, Vec<i64>, Vec<&'o str>)> {
+        let sizes = Self::prop(op, "operandSegmentSizes")?.dense_values()?;
+        let [callee_n, bundle_n] = sizes[..] else { return None };
+        let (callee_n, bundle_n) = (usize::try_from(callee_n).ok()?, usize::try_from(bundle_n).ok()?);
+        let bundle_sizes = Self::prop(op, "op_bundle_sizes")?.dense_values()?;
+        let tags: Vec<&str> = match Self::prop(op, "op_bundle_tags") {
+            Some(Attribute::Array(ts)) => ts.iter().map(|t| if let Attribute::Str { lit, .. } = t { Some(&**lit) } else { None }).collect::<Option<_>>()?,
+            None => Vec::new(),
+            Some(_) => return None,
+        };
+        if tags.len() != bundle_sizes.len() || bundle_sizes.iter().sum::<i64>() != i64::try_from(bundle_n).ok()? || op.operands.len() != callee_n + bundle_n || op.ty.inputs.len() != callee_n + bundle_n {
+            return None;
+        }
+        Some((callee_n, bundle_sizes, tags))
+    }
+
+    /// ` ["tag"(%a, %b : t, u), "other"()]` (LLVMDialect.cpp `printOpBundles`): nothing for no
+    /// bundles
+    fn print_bundles(p: &mut Printer<'_, '_>, tags: &[&str], sizes: &[i64], values: &[crate::ValueId], types: &[Type<'_>]) -> fmt::Result {
+        if tags.is_empty() {
+            return Ok(());
+        }
+        let ids = p.ids();
+        p.write_str(" [")?;
+        let mut at = 0;
+        for (i, (tag, &n)) in tags.iter().zip(sizes).enumerate() {
+            let n = usize::try_from(n).unwrap_or(0);
+            write!(p, "{}\"{tag}\"(", if i > 0 { ", " } else { "" })?;
+            if n > 0 {
+                write!(p, "{}", ids.vs(&values[at..at + n], ", "))?;
+                p.write_str(" : ")?;
+                for (j, t) in types[at..at + n].iter().enumerate() {
+                    write!(p, "{}{t}", if j > 0 { ", " } else { "" })?;
+                }
+            }
+            p.write_char(')')?;
+            at += n;
+        }
+        p.write_char(']')
+    }
+
+    /// The bundles [`Self::print_bundles`] writes: their operands, types, sizes and tags
+    #[allow(clippy::type_complexity)]
+    fn parse_bundles<'a>(p: &mut Parser<'a, '_>) -> R<(Vec<crate::ValueId>, Vec<Type<'a>>, Vec<i64>, Vec<Attribute<'a>>)> {
+        let (mut bundle_values, mut bundle_types, mut bundle_sizes, mut tags) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        if !p.eat("[") {
+            return Ok((bundle_values, bundle_types, bundle_sizes, tags));
+        }
+        let bundles = p.list("]", |p| {
+            let tag = p.string()?;
+            p.expect("(")?;
+            let (values, types) = if p.eat(")") {
+                (Vec::new(), Vec::new())
+            } else {
+                let mut values = vec![p.value()?];
+                while p.eat(",") {
+                    values.push(p.value()?);
+                }
+                p.expect(":")?;
+                let mut types = vec![p.ty()?];
+                while p.eat(",") {
+                    types.push(p.ty()?);
+                }
+                p.expect(")")?;
+                (values, types)
+            };
+            if values.len() != types.len() {
+                return p.err("operand bundle: as many types as operands");
+            }
+            Ok((tag, values, types))
+        })?;
+        for (tag, values, types) in bundles {
+            bundle_sizes.push(i64::try_from(values.len()).unwrap_or(0));
+            tags.push(Attribute::Str { lit: tag.into(), ty: None });
+            bundle_values.extend(values);
+            bundle_types.extend(types);
+        }
+        Ok((bundle_values, bundle_types, bundle_sizes, tags))
+    }
+
+    /// ` -> t`, ` -> (t {attrs})`, ` -> ()` (`printFunctionSignature`): an op's results
+    fn print_results(p: &mut Printer<'_, '_>, op: &Operation<'_>) -> fmt::Result {
+        p.write_str(" -> ")?;
+        let res_attrs = Self::prop(op, "res_attrs");
+        match op.ty.results.as_slice() {
+            [t] if res_attrs.and_then(|a| a.dict_at(0)).is_none() && !matches!(t, Type::Function(_)) => write!(p, "{t}"),
+            ts => Self::types_with_attrs(p, ts, res_attrs),
+        }
+    }
+
+    /// The results [`Self::print_results`] writes, each with its attributes
+    fn parse_results<'a>(p: &mut Parser<'a, '_>) -> R<(Vec<Type<'a>>, Vec<Vec<NamedAttr<'a>>>)> {
+        p.expect("->")?;
+        if p.peek_ws() == Some(b'(') { Self::parse_types_with_attrs(p) } else { Ok((vec![p.ty()?], vec![Vec::new()])) }
+    }
+
+    /// `llvm.call_intrinsic "llvm.round"(%x) [bundles] {attrs} : (f32) -> f32` (LLVMDialect.cpp)
+    fn print_call_intrinsic(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+        let (n, bundle_sizes, tags) = Self::bundles(op)?;
+        let Some(Attribute::Str { lit, .. }) = Self::prop(op, "intrin") else { return None };
+        let mut elide = vec!["operandSegmentSizes", "op_bundle_sizes", "intrin", "op_bundle_tags", "arg_attrs", "res_attrs"];
+        if Self::fastmath_elided(op) {
+            elide.push("fastmathFlags");
+        }
+        let attrs = Self::visible(op, &elide);
+        let ids = p.ids();
+        Some((|| {
+            p.op_name(&op.name)?;
+            write!(p, " \"{lit}\"({})", ids.vs(&op.operands[..n], ", "))?;
+            Self::print_bundles(p, &tags, &bundle_sizes, &op.operands[n..], &op.ty.inputs[n..])?;
+            p.attr_dict("", &attrs, &[])?;
+            p.write_str(" : ")?;
+            Self::types_with_attrs(p, &op.ty.inputs[..n], Self::prop(op, "arg_attrs"))?;
+            Self::print_results(p, op)?;
+            p.loc(&op.loc)
+        })())
+    }
+
+    fn parse_call_intrinsic<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+        let intrin = p.string()?;
+        p.expect("(")?;
+        let mut operands = p.list(")", Parser::value)?;
+        let (bundle_values, bundle_types, bundle_sizes, tags) = Self::parse_bundles(p)?;
+        let dict = p.opt_dict()?;
+        p.expect(":")?;
+        let (mut inputs, arg_dicts) = Self::parse_types_with_attrs(p)?;
+        let (results, res_dicts) = Self::parse_results(p)?;
+        if inputs.len() != operands.len() {
+            return p.err("`llvm.call_intrinsic`: a type for each operand");
+        }
+        let n = i64::try_from(operands.len()).unwrap_or(0);
+        let bundle_n = i64::try_from(bundle_values.len()).unwrap_or(0);
+        operands.extend(bundle_values);
+        inputs.extend(bundle_types);
+        let mut props = vec![
+            Self::named("intrin", Attribute::Str { lit: intrin.into(), ty: None }),
+            Self::named("op_bundle_sizes", Attribute::dense_i32(&bundle_sizes)),
+            Self::named("operandSegmentSizes", Attribute::dense_i32(&[n, bundle_n])),
+        ];
+        if !tags.is_empty() {
+            props.push(Self::named("op_bundle_tags", Attribute::Array(tags)));
+        }
+        if !dict.iter().any(|a| a.name == "fastmathFlags") {
+            props.push(Self::named("fastmathFlags", Attribute::dialect_with("llvm.fastmath", "none")));
+        }
+        if let Some(a) = Attribute::dicts(arg_dicts) {
+            props.push(Self::named("arg_attrs", a));
+        }
+        if let Some(a) = Attribute::dicts(res_dicts) {
+            props.push(Self::named("res_attrs", a));
+        }
+        let (properties, attributes) = Self::split(p, "llvm.call_intrinsic", props, dict);
+        let loc = p.opt_loc()?;
+        Ok(Operation { name: "llvm.call_intrinsic".into(), operands, properties, attributes, ty: FunctionType { inputs, results }, loc, ..Operation::default() })
+    }
+
+    /// `^bb(%a, %b : t, u)`: a successor and the operands it is given
+    fn print_dest(p: &mut Printer<'_, '_>, b: crate::BlockId, vs: &[crate::ValueId], ts: &[Type<'_>]) -> fmt::Result {
+        p.successor(b)?;
+        if vs.is_empty() {
+            return Ok(());
+        }
+        let ids = p.ids();
+        write!(p, "({} : {})", ids.vs(vs, ", "), crate::printer::Sep(ts, ", "))
+    }
+
+    /// What [`Self::print_dest`] writes
+    #[allow(clippy::type_complexity)]
+    fn parse_dest<'a>(p: &mut Parser<'a, '_>) -> R<(crate::BlockId, Vec<crate::ValueId>, Vec<Type<'a>>)> {
+        let b = p.successor()?;
+        if !p.eat("(") {
+            return Ok((b, Vec::new(), Vec::new()));
+        }
+        let vs = p.values()?;
+        p.expect(":")?;
+        let ts = p.types()?;
+        p.expect(")")?;
+        if vs.len() != ts.len() {
+            return p.err("a type for each operand of a successor");
+        }
+        Ok((b, vs, ts))
+    }
+
+    /// `llvm.invoke cc @f(%a) to ^ok(..) unwind ^err(..) vararg(t) [bundles] {attrs} : (ta) -> r`
+    /// (LLVMDialect.cpp), `%fp, (ta) -> r` after `:` for an indirect one
+    fn print_invoke(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+        let sizes = Self::prop(op, "operandSegmentSizes")?.dense_values()?;
+        let [callee_n, normal_n, unwind_n, bundle_n] = sizes[..] else { return None };
+        let [callee_n, normal_n, unwind_n, bundle_n] = [callee_n, normal_n, unwind_n, bundle_n].map(|n| usize::try_from(n).unwrap_or(usize::MAX));
+        let total = callee_n.checked_add(normal_n)?.checked_add(unwind_n)?.checked_add(bundle_n)?;
+        let bundle_sizes = Self::prop(op, "op_bundle_sizes")?.dense_values()?;
+        let tags: Vec<&str> = match Self::prop(op, "op_bundle_tags") {
+            Some(Attribute::Array(ts)) => ts.iter().map(|t| if let Attribute::Str { lit, .. } = t { Some(&**lit) } else { None }).collect::<Option<_>>()?,
+            None => Vec::new(),
+            Some(_) => return None,
+        };
+        let [normal, unwind] = op.successors[..] else { return None };
+        if op.operands.len() != total || op.ty.inputs.len() != total || tags.len() != bundle_sizes.len() || bundle_sizes.iter().sum::<i64>() != i64::try_from(bundle_n).ok()? {
+            return None;
+        }
+        let callee = Self::prop(op, "callee");
+        let skip = usize::from(callee.is_none());
+        if callee_n < skip {
+            return None;
+        }
+        let (vs, ts) = (&op.operands, &op.ty.inputs);
+        let (n0, n1, n2) = (callee_n, callee_n + normal_n, callee_n + normal_n + unwind_n);
+        let cconv = Self::prop(op, "CConv").and_then(|a| a.case_of("llvm.cconv")).filter(|c| *c != "ccc");
+        let attrs = Self::visible(op, &["callee", "operandSegmentSizes", "CConv", "var_callee_type", "op_bundle_sizes", "op_bundle_tags", "arg_attrs", "res_attrs"]);
+        let ids = p.ids();
+        Some((|| {
+            p.op_name(&op.name)?;
+            p.write_char(' ')?;
+            if let Some(c) = cconv {
+                write!(p, "{c} ")?;
+            }
+            match callee {
+                Some(c) => write!(p, "{c}")?,
+                None => write!(p, "{}", ids.v(vs[0]))?,
+            }
+            write!(p, "({}) to ", ids.vs(&vs[skip..n0], ", "))?;
+            Self::print_dest(p, normal, &vs[n0..n1], &ts[n0..n1])?;
+            p.write_str(" unwind ")?;
+            Self::print_dest(p, unwind, &vs[n1..n2], &ts[n1..n2])?;
+            if let Some(Attribute::Type(t)) = Self::prop(op, "var_callee_type") {
+                write!(p, " vararg({t})")?;
+            }
+            Self::print_bundles(p, &tags, &bundle_sizes, &vs[n2..], &ts[n2..])?;
+            p.attr_dict("", &attrs, &[])?;
+            p.write_str(" : ")?;
+            if skip == 1 {
+                write!(p, "{}, ", ts[0])?;
+            }
+            Self::types_with_attrs(p, &ts[skip..n0], Self::prop(op, "arg_attrs"))?;
+            Self::print_results(p, op)?;
+            p.loc(&op.loc)
+        })())
+    }
+
+    fn parse_invoke<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+        let mut cconv = None;
+        if p.peek_ws().is_some_and(|c| c.is_ascii_alphabetic() || c == b'_') {
+            cconv = Some(p.ident()?);
+        }
+        let mut operands = Vec::new();
+        let callee = if p.peek_ws() == Some(b'@') {
+            Some(p.symbol()?)
+        } else {
+            operands.push(p.value()?);
+            None
+        };
+        p.expect("(")?;
+        operands.extend(p.list(")", Parser::value)?);
+        p.expect_lit("to")?;
+        let (normal, normal_vs, normal_ts) = Self::parse_dest(p)?;
+        p.expect_lit("unwind")?;
+        let (unwind, unwind_vs, unwind_ts) = Self::parse_dest(p)?;
+        let var_callee_type = if p.eat_kw("vararg") {
+            p.expect("(")?;
+            let t = p.ty()?;
+            p.expect(")")?;
+            Some(t)
+        } else {
+            None
+        };
+        let (bundle_values, bundle_types, bundle_sizes, tags) = Self::parse_bundles(p)?;
+        let dict = p.opt_dict()?;
+        p.expect(":")?;
+        let mut inputs = Vec::new();
+        if callee.is_none() {
+            inputs.push(p.ty()?);
+            p.expect(",")?;
+        }
+        let (arg_types, arg_dicts) = Self::parse_types_with_attrs(p)?;
+        inputs.extend(arg_types);
+        let (results, res_dicts) = Self::parse_results(p)?;
+        if inputs.len() != operands.len() {
+            return p.err("`llvm.invoke`: a type for each operand");
+        }
+        let count = |n: usize| i64::try_from(n).unwrap_or(0);
+        let sizes = [count(operands.len()), count(normal_vs.len()), count(unwind_vs.len()), count(bundle_values.len())];
+        operands.extend(normal_vs);
+        operands.extend(unwind_vs);
+        operands.extend(bundle_values);
+        inputs.extend(normal_ts);
+        inputs.extend(unwind_ts);
+        inputs.extend(bundle_types);
+        let mut props = vec![Self::named("op_bundle_sizes", Attribute::dense_i32(&bundle_sizes)), Self::named("operandSegmentSizes", Attribute::dense_i32(&sizes))];
+        if !tags.is_empty() {
+            props.push(Self::named("op_bundle_tags", Attribute::Array(tags)));
+        }
+        if let Some(c) = callee {
+            props.push(Self::named("callee", Attribute::SymbolRef(vec![c.into()])));
+        }
+        props.push(Self::named("CConv", Attribute::dialect_with("llvm.cconv", cconv.unwrap_or("ccc"))));
+        if let Some(t) = var_callee_type {
+            props.push(Self::named("var_callee_type", Attribute::Type(t)));
+        }
+        if let Some(a) = Attribute::dicts(arg_dicts) {
+            props.push(Self::named("arg_attrs", a));
+        }
+        if let Some(a) = Attribute::dicts(res_dicts) {
+            props.push(Self::named("res_attrs", a));
+        }
+        let (properties, attributes) = Self::split(p, "llvm.invoke", props, dict);
+        let loc = p.opt_loc()?;
+        Ok(Operation { name: "llvm.invoke".into(), operands, successors: vec![normal, unwind], properties, attributes, ty: FunctionType { inputs, results }, loc, ..Operation::default() })
+    }
+
+    /// `llvm.landingpad cleanup (catch %a : t) (filter %b : !llvm.array<..>) : r` (LLVMDialect.cpp):
+    /// a clause of an array a filter, else a catch
+    fn print_landingpad(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+        let [result] = op.ty.results.as_slice() else { return None };
+        if op.operands.len() != op.ty.inputs.len() {
+            return None;
+        }
+        let cleanup = Self::prop_present(op, "cleanup");
+        let attrs = Self::visible(op, &["cleanup"]);
+        let ids = p.ids();
+        Some((|| {
+            p.op_name(&op.name)?;
+            p.write_str(if cleanup { " cleanup " } else { " " })?;
+            for (v, t) in op.operands.iter().zip(&op.ty.inputs) {
+                let kind = if alloc::format!("{t}").starts_with("!llvm.array<") { "filter" } else { "catch" };
+                write!(p, "({kind} {} : {t}) ", ids.v(*v))?;
+            }
+            p.attr_dict("", &attrs, &[])?;
+            write!(p, ": {result}")?;
+            p.loc(&op.loc)
+        })())
+    }
+
+    fn parse_landingpad<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+        let cleanup = p.eat_kw("cleanup");
+        let (mut operands, mut inputs) = (Vec::new(), Vec::new());
+        while p.eat("(") {
+            if !p.eat_kw("filter") {
+                p.expect_lit("catch")?;
+            }
+            operands.push(p.value()?);
+            p.expect(":")?;
+            inputs.push(p.ty()?);
+            p.expect(")")?;
+        }
+        let dict = p.opt_dict()?;
+        p.expect(":")?;
+        let result = p.ty()?;
+        let props = if cleanup { vec![NamedAttr { name: Str::Borrowed("cleanup"), value: None }] } else { Vec::new() };
+        let (properties, attributes) = Self::split(p, "llvm.landingpad", props, dict);
+        let loc = p.opt_loc()?;
+        Ok(Operation { name: "llvm.landingpad".into(), operands, properties, attributes, ty: FunctionType { inputs, results: vec![result] }, loc, ..Operation::default() })
     }
 
     fn compatible(t: &Type<'_>) -> bool {
