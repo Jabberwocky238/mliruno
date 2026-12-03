@@ -59,14 +59,13 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 pub struct AllocTensorOp<'a> {
     #[slot(dynamic_sizes_ty)]
     pub dynamic_sizes: Vec<ValueId>,
-    #[slot(copy_ty)]
+    #[slot(result)]
     pub copy: Vec<ValueId>,
     #[slot(size_hint_ty)]
     pub size_hint: Vec<ValueId>,
     pub memory_space: Option<Attribute<'a>>,
     #[dtype(is = index)]
     pub dynamic_sizes_ty: Type<'a>,
-    pub copy_ty: Vec<Type<'a>>,
     #[dtype(is = index)]
     pub size_hint_ty: Type<'a>,
     pub result: Type<'a>,

@@ -159,6 +159,10 @@ const CPP_FORMATS: &[(&str, &str)] = &[
     ),
 ];
 
+/// Operands and results of one type that an op's C++ parser reads the type of once (as
+/// `resolveOperand(copy, resultType)`): the def and the names
+const CPP_SAME: &[(&str, &[&str])] = &[("Bufferization_AllocTensorOp", &["copy", "result"])];
+
 /// Result types an op's C++ infers (`inferReturnTypes`): the def, the result, and the rule
 const CPP_INFER: &[(&str, &str, &str)] = &[
     ("WasmSSA_LocalGetOp", "result", "el = localVar"),
@@ -809,6 +813,14 @@ impl Records {
                 && let (Some(x), Some(_)) = (index(x), index(container))
             {
                 infer.insert(x, format!("field = {container}"));
+            }
+        }
+        for &(def, names) in CPP_SAME {
+            if op == def {
+                let members: Vec<usize> = names.iter().filter_map(|n| index(n)).collect();
+                for w in members.windows(2) {
+                    unite(&mut parent, w[0], w[1]);
+                }
             }
         }
         let classes: Vec<usize> = (0..groups.len()).map(|i| find(&mut parent, i)).collect();
