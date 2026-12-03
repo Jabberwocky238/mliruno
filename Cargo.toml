@@ -2,10 +2,12 @@
 # the acceptance scripts (scripts/accept) run, not a cargo test.
 [package]
 name = "mliruno"
-version.workspace = true
+version = "0.0.1"
 edition.workspace = true
 license.workspace = true
-publish = false
+description = "MLIR in Rust: text and bytecode formats, passes, LLVM lowering and code generation"
+repository = "https://github.com/Jabberwocky238/mliruno"
+include = ["src/**", "Cargo.toml"]
 autotests = false
 
 [[test]]
@@ -14,7 +16,7 @@ path = "tests/bytecode/main.rs"
 
 [dev-dependencies]
 mlirformat = { workspace = true, features = ["std"] }
-mlirbytecode.workspace = true
+mlirbytecode = { path = "crates/mlirbytecode" }
 moremath = { workspace = true, features = ["std"] }
 
 [workspace]
