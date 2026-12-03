@@ -41,7 +41,7 @@ impl SpirvBinary {
 impl Emit for SpirvBinary {
     type Output = Vec<u32>;
 
-    fn emit(&self, body: &Body<'_>, op: OpId) -> Result<Vec<u32>, Error> {
+    fn emit<X: moremath::Executor + Sync>(&self, body: &Body<'_>, op: OpId, _: &X) -> Result<Vec<u32>, Error> {
         SpirvWriter { symbol_names: self.symbol_names }.words(&body.operation(op))
     }
 }

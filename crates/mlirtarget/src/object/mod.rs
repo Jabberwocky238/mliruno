@@ -89,8 +89,8 @@ impl Target {
 }
 
 /// The machine code of every function in `root`, for `target` at `level`: calls PC-relative where
-/// the target has them (`CodeModel::Small`).
-pub fn compile(body: &Body<'_>, root: OpId, target: Target, level: OptLevel) -> Result<Vec<MachineCode>, Error> {
+/// the target has them (`CodeModel::Small`); the functions are compiled on `x`.
+pub fn compile<X: moremath::Executor + Sync>(body: &Body<'_>, root: OpId, target: Target, level: OptLevel, x: &X) -> Result<Vec<MachineCode>, Error> {
     #[allow(unused_variables)]
     let optimism = match level {
         OptLevel::O0 => mlirllvm::Optimism::O0,
@@ -101,17 +101,17 @@ pub fn compile(body: &Body<'_>, root: OpId, target: Target, level: OptLevel) -> 
     let code_model = mlirllvm::CodeModel::Small;
     match target.arch {
         #[cfg(feature = "target.x86_64")]
-        Arch::X86_64 => mlirllvm::X86_64Emit { level, code_model }.emit(body, root),
+        Arch::X86_64 => mlirllvm::X86_64Emit { level, code_model }.emit(body, root, x),
         #[cfg(feature = "target.aarch64")]
-        Arch::AArch64 => mlirllvm::AArch64Emit { level, code_model }.emit(body, root),
+        Arch::AArch64 => mlirllvm::AArch64Emit { level, code_model }.emit(body, root, x),
         #[cfg(feature = "target.x86")]
-        Arch::X86 => mlirllvm::X86Emit { optimism }.emit(body, root),
+        Arch::X86 => mlirllvm::X86Emit { optimism }.emit(body, root, x),
         #[cfg(feature = "target.mips32")]
-        Arch::Mips32 => mlirllvm::Mips32Emit { optimism }.emit(body, root),
+        Arch::Mips32 => mlirllvm::Mips32Emit { optimism }.emit(body, root, x),
         #[cfg(feature = "target.mips64")]
-        Arch::Mips64 => mlirllvm::Mips64Emit { optimism }.emit(body, root),
+        Arch::Mips64 => mlirllvm::Mips64Emit { optimism }.emit(body, root, x),
         #[cfg(feature = "target.riscv32")]
-        Arch::Riscv32 => mlirllvm::Riscv32Emit { optimism }.emit(body, root),
+        Arch::Riscv32 => mlirllvm::Riscv32Emit { optimism }.emit(body, root, x),
         #[allow(unreachable_patterns)]
         arch => Err(Error(format!("the {arch:?} backend is not built in (its `target.*` feature)"))),
     }

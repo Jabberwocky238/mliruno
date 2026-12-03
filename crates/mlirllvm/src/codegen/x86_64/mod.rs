@@ -19,7 +19,7 @@ use alloc::vec::Vec;
 use mlirformat::Error;
 use mlirformat::llvm::{FCmpPredicate, ICmpPredicate};
 
-use super::machine::{Allocas, Callee, Constant, Interval, Pred, Template};
+use super::machine::{Allocas, Callee, Constant, Interval, Ops, Pred, Template};
 use crate::codegen::{CodeModel, Fast, FastEmit, Isd, Kinds, MachineCode, MachineReloc, Mvt, RelocKind};
 use crate::{Body, BlockId, Emit, Hole, HoleKind, OpId, OptLevel, Stencil, StencilEmit, ValueId};
 use encode::{Asm, Cc, Mem, X};
@@ -37,33 +37,12 @@ pub struct X86_64Emit {
 impl Emit for X86_64Emit {
     type Output = Vec<MachineCode>;
 
-    fn emit(&self, body: &Body<'_>, op: OpId) -> Result<Vec<MachineCode>, Error> {
-        let mut out = Vec::new();
-        self.collect(body, op, &mut out)?;
-        Ok(out)
+    fn emit<X: moremath::Executor + Sync>(&self, body: &Body<'_>, op: OpId, x: &X) -> Result<Vec<MachineCode>, Error> {
+        Ops::codes(body, op, x, &|f| code(body, f, self.level, self.code_model))
     }
 }
 
 impl X86_64Emit {
-    fn collect(&self, body: &Body<'_>, op: OpId, out: &mut Vec<MachineCode>) -> Result<(), Error> {
-        if body[op].name == "llvm.func" {
-            if let Some(&region) = body[op].regions.first()
-                && !body[region].blocks.is_empty()
-            {
-                out.push(code(body, op, self.level, self.code_model)?);
-            }
-            return Ok(());
-        }
-        for &region in body[op].regions.iter() {
-            for &block in body[region].blocks.iter() {
-                for child in body.block_ops(block) {
-                    self.collect(body, child, out)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// Every instruction the selector emits, each encoded once with sample operands: the LLVM
     /// instruction a disassembler should read back (a codegen-only one's twin) and the bytes.
     pub fn encodings() -> Vec<(String, Vec<u8>)> {

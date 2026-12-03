@@ -15,10 +15,11 @@ pub trait Target {
     fn pipeline(&self) -> &'static str;
 }
 
+/// How a backend emits an op: work that can go in parallel (a module's functions) runs on `x`.
 pub trait Emit {
     type Output;
 
-    fn emit(&self, body: &Body<'_>, op: OpId) -> Result<Self::Output, Error>;
+    fn emit<X: moremath::Executor + Sync>(&self, body: &Body<'_>, op: OpId, x: &X) -> Result<Self::Output, Error>;
 }
 
 pub fn escape(bytes: &[u8]) -> alloc::string::String {

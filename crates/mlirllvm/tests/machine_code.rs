@@ -140,9 +140,9 @@ fn compiled(level: mlirpass::OptLevel) -> Vec<(String, Mapped)> {
     level.pipeline().unwrap().run(&mut body, root).unwrap_or_else(|e| panic!("{level:?}: {}", e.0));
     let symbols = [("twice", twice as *const () as usize), ("hypot", hypot as *const () as usize)];
     #[cfg(target_arch = "x86_64")]
-    let codes = mlirllvm::X86_64Emit { level, code_model: mlirllvm::CodeModel::Large }.emit(&body, body.root).unwrap_or_else(|e| panic!("{level:?}: {}", e.0));
+    let codes = mlirllvm::X86_64Emit { level, code_model: mlirllvm::CodeModel::Large }.emit(&body, body.root, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{level:?}: {}", e.0));
     #[cfg(all(target_arch = "aarch64", feature = "target.aarch64"))]
-    let codes = mlirllvm::AArch64Emit { level, code_model: mlirllvm::CodeModel::Large }.emit(&body, body.root).unwrap_or_else(|e| panic!("{level:?}: {}", e.0));
+    let codes = mlirllvm::AArch64Emit { level, code_model: mlirllvm::CodeModel::Large }.emit(&body, body.root, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{level:?}: {}", e.0));
     codes
         .into_iter()
         .map(|c| (c.name.clone(), Mapped::new(&c.bytes, &c.relocs, &symbols)))
@@ -298,7 +298,7 @@ use mlirllvm::{HoleKind, Stencil, Stencils};
         "stur xzr, [x29, #-216]\n",
         "ldur x0, [x29, #-208]\nldur x9, [x29, #-216]\nadd x0, x9, x0, lsl #1\nldp x19, x20, [sp]\nldp x21, x22, [sp, #16]\nldr x23, [sp, #32]\nmov sp, x29\nldp x29, x30, [sp], #16\nret\n",
     );
-    let stencils = Stencils::compile(Ctx::new(&opt, &interfaces), STENCIL, &pipeline, &emit).unwrap();
+    let stencils = Stencils::compile(Ctx::new(&opt, &interfaces), STENCIL, &pipeline, &emit, &moremath::ThreadSingle).unwrap();
     let s: &Stencil = stencils.get("scale").unwrap();
     let mut code = assemble(triple, pre)?;
     let start = s.stamp(&mut code);
@@ -346,13 +346,13 @@ fn cross() {
     type Compile = fn(&Body<'_>, Optimism) -> Result<Vec<mlirllvm::MachineCode>, mlirformat::Error>;
     let targets: &[(&str, &str, Compile, &[&str])] = &[
         #[cfg(feature = "target.x86")]
-        ("x86", "i686", |b, optimism| mlirllvm::X86Emit { optimism }.emit(b, b.root), &["run32", "run32f"]),
+        ("x86", "i686", |b, optimism| mlirllvm::X86Emit { optimism }.emit(b, b.root, &moremath::ThreadSingle), &["run32", "run32f"]),
         #[cfg(feature = "target.mips32")]
-        ("mips32", "mipsel -mcpu=mips32r2", |b, optimism| mlirllvm::Mips32Emit { optimism }.emit(b, b.root), &["run32", "run32f"]),
+        ("mips32", "mipsel -mcpu=mips32r2", |b, optimism| mlirllvm::Mips32Emit { optimism }.emit(b, b.root, &moremath::ThreadSingle), &["run32", "run32f"]),
         #[cfg(feature = "target.mips64")]
-        ("mips64", "mips64el -mcpu=mips64r2", |b, optimism| mlirllvm::Mips64Emit { optimism }.emit(b, b.root), &["run", "run32", "run32f"]),
+        ("mips64", "mips64el -mcpu=mips64r2", |b, optimism| mlirllvm::Mips64Emit { optimism }.emit(b, b.root, &moremath::ThreadSingle), &["run", "run32", "run32f"]),
         #[cfg(feature = "target.riscv32")]
-        ("riscv32", "riscv32", |b, optimism| mlirllvm::Riscv32Emit { optimism }.emit(b, b.root), &["run32"]),
+        ("riscv32", "riscv32", |b, optimism| mlirllvm::Riscv32Emit { optimism }.emit(b, b.root, &moremath::ThreadSingle), &["run32"]),
     ];
     let modules = [("run", include_str!("machine_code/run.mlir")), ("run32", include_str!("machine_code/run32.mlir")), ("run32f", include_str!("machine_code/run32f.mlir"))];
     for (module, src) in modules {

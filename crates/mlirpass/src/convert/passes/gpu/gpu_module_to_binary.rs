@@ -73,7 +73,7 @@ impl GpuModuleToBinary {
         #[cfg(feature = "target.spirv")]
         if matches!(t, Attribute::Extended { ext, .. } if ext.name == "spirv.target_env") {
             let spirv = inner.iter().copied().find(|o| body[*o].name == "spirv.module").ok_or_else(|| Error("gpu.module without a spirv.module".to_owned()))?;
-            let words = crate::Emit::emit(&crate::SpirvBinary::default(), body, spirv)?;
+            let words = crate::Emit::emit(&crate::SpirvBinary::default(), body, spirv, &moremath::ThreadSingle)?;
             let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
             return Ok(Self::make(t, None, self.format, &bytes));
         }

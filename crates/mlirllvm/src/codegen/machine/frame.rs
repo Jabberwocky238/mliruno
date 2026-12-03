@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 use mlirformat::llvm_types::LlvmType;
 use mlirformat::{Attribute, Error, FloatKind, Type};
 
-use super::{Allocas, Constant, Interval, Mvt, Template};
+use super::{Allocas, Constant, Interval, MachineCode, Mvt, Template};
 use mlirpass::OptLevel;
 use crate::{BlockId, Body, OpId, ValueId};
 
@@ -419,5 +419,14 @@ impl Ops {
                 }
             }
         }
+    }
+
+    /// The machine code of every function in `op` (`functions`), each by `code`, on `x`: in the
+    /// order the functions come.
+    pub fn codes<X: moremath::Executor + Sync>(body: &Body<'_>, op: OpId, x: &X, code: &(dyn Fn(OpId) -> Result<MachineCode, Error> + Sync)) -> Result<Vec<MachineCode>, Error> {
+        let mut fs = Vec::new();
+        Self::functions(body, op, &mut fs);
+        let tasks: Vec<_> = fs.into_iter().map(|f| move || code(f)).collect();
+        moremath::Executor::execute(x, tasks).into_iter().collect()
     }
 }

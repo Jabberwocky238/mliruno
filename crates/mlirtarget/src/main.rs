@@ -79,10 +79,11 @@ fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         Some("obj") => {
             let triple = llc.triple.as_deref().ok_or("--emit=obj needs --target=<triple>")?;
             let target = mlirtarget::object::Target::parse(triple)?;
-            let mut body = mlirpass::Body::parse(Ctx::new(&opt, &interfaces), &out)?;
+            let x = inv.executor();
+            let mut body = mlirpass::Body::parse_in(Ctx::new(&opt, &interfaces), &out, &x)?;
             let root = body.root;
-            llc.level.pipeline()?.run(&mut body, root)?;
-            let code = mlirtarget::object::compile(&body, root, target, llc.level)?;
+            llc.level.pipeline()?.run_on(&mut body, root, &x)?;
+            let code = mlirtarget::object::compile(&body, root, target, llc.level, &x)?;
             let bytes = mlirtarget::object::write(target, &code)?;
             match inv.output.as_deref() {
                 None | Some("-") => std::io::Write::write_all(&mut std::io::stdout(), &bytes)?,

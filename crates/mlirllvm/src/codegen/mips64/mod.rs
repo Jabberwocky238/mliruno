@@ -26,10 +26,8 @@ pub struct Mips64Emit {
 impl Emit for Mips64Emit {
     type Output = Vec<MachineCode>;
 
-    fn emit(&self, body: &Body<'_>, op: OpId) -> Result<Vec<MachineCode>, Error> {
-        let mut fs = Vec::new();
-        Ops::functions(body, op, &mut fs);
-        fs.into_iter().map(|f| lower::code(body, f, self.optimism)).collect()
+    fn emit<X: moremath::Executor + Sync>(&self, body: &Body<'_>, op: OpId, x: &X) -> Result<Vec<MachineCode>, Error> {
+        Ops::codes(body, op, x, &|f| lower::code(body, f, self.optimism))
     }
 }
 

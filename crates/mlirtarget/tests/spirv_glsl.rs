@@ -36,7 +36,7 @@ fn spirv_to_glsl_compiles() {
         let text = fs::read_to_string(Fixtures::dir().join(format!("{stem}.in.mlir"))).unwrap();
         let body = Body::parse(ctx, &text).unwrap();
         let module = body.ops_in(body.root).into_iter().find(|o| body[*o].name == "spirv.module").unwrap();
-        let mut glsl = match SpirvGlsl.emit(&body, module) {
+        let mut glsl = match SpirvGlsl.emit(&body, module, &moremath::ThreadSingle) {
             Ok(g) => g,
             Err(e) if e.0.starts_with("GLSL cannot express") => {
                 *unsupported.entry(e.0).or_default() += 1;

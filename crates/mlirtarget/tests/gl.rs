@@ -69,8 +69,8 @@ impl Lowered {
         let link = pipeline(&block.map_or_else(|| String::from("glsl-link"), |b| format!("glsl-link, glsl-default-block{{binding={b}}}")))?;
         let spirv = pipeline("convert-glsl-to-spirv{client=opengl}")?;
         let mut body = Body::new(Ctx::new(&opt, &interfaces));
-        GlslReader::read(&mut body, vert, GlslStage::Vertex).map_err(|e| format!("vertex {e}"))?;
-        GlslReader::read(&mut body, frag, GlslStage::Fragment).map_err(|e| format!("fragment {e}"))?;
+        GlslReader::read(&mut body, vert, GlslStage::Vertex, &moremath::ThreadSingle).map_err(|e| format!("vertex {e}"))?;
+        GlslReader::read(&mut body, frag, GlslStage::Fragment, &moremath::ThreadSingle).map_err(|e| format!("fragment {e}"))?;
         let root = body.root;
         link.run(&mut body, root).map_err(|e| e.to_string())?;
         let offsets = Lowered::offsets(&body)?;
@@ -82,7 +82,7 @@ impl Lowered {
         let mut stages = Vec::new();
         let mut unread: Vec<String> = Vec::new();
         for m in modules {
-            let words = SpirvBinary::default().emit(&body, m).map_err(|e| format!("{e}\n{shown}"))?;
+            let words = SpirvBinary::default().emit(&body, m, &moremath::ThreadSingle).map_err(|e| format!("{e}\n{shown}"))?;
             let bytes = SpirvBinary::bytes(&words);
             if let Err(e) = SpirvBinary::default().read(Ctx::new(&opt, &interfaces), &bytes) {
                 unread.push(e.0);

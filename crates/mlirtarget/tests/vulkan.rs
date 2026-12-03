@@ -353,10 +353,10 @@ fn vulkan_integration() {
                 host.run(main, &mut |module, kernel, grid, bufs| {
                     let m = module_of(module).ok_or_else(|| format!("no spirv.module for @{module}"))?;
                     if !glsl {
-                        let words = SpirvBinary::default().emit(&body, m).map_err(|e| e.0)?;
+                        let words = SpirvBinary::default().emit(&body, m, &moremath::ThreadSingle).map_err(|e| e.0)?;
                         return device(&vkrun, &dir, &SpirvBinary::bytes(&words), kernel, grid, bufs);
                     }
-                    let src = SpirvGlsl.emit(&body, m).map_err(|e| e.0)?;
+                    let src = SpirvGlsl.emit(&body, m, &moremath::ThreadSingle).map_err(|e| e.0)?;
                     let comp = dir.join("kernel.comp");
                     fs::write(&comp, &src).map_err(|e| e.to_string())?;
                     let spv = dir.join("glsl.spv");
@@ -451,7 +451,7 @@ fn cooperative_matrix_on_device() {
     inv.pipeline.run_on(&mut body, root, &moremath::ThreadMulti::default()).unwrap();
     let top = body.top_block(root);
     let module = body.ops(top).find(|o| body[*o].name == "spirv.module").expect("a spirv.module");
-    let words = SpirvBinary::default().emit(&body, module).unwrap();
+    let words = SpirvBinary::default().emit(&body, module, &moremath::ThreadSingle).unwrap();
 
     let (a, b, c): (Vec<f32>, Vec<f32>, Vec<f32>) = (
         (0..m * k).map(|x| ((x * 7) % 9 - 4) as f32).collect(),

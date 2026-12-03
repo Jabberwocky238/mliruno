@@ -19,9 +19,9 @@ use crate::{Body, Emit, OpId, Shift};
 pub struct GlslReader;
 
 impl GlslReader {
-    pub fn read(body: &mut Body<'_>, src: &str, stage: GlslStage) -> Result<OpId, Error> {
+    pub fn read<X: moremath::Executor + Sync>(body: &mut Body<'_>, src: &str, stage: GlslStage, x: &X) -> Result<OpId, Error> {
         let op = GlslFormat::read_in(src, stage, body.ctx.opt)?;
-        let sub = Body::import(body.ctx, Module { items: vec![Item::Op(op)] })?;
+        let sub = Body::import_in(body.ctx, Module { items: vec![Item::Op(op)] }, x)?;
         let shader = sub.first_op(sub.top_block(sub.root)).ok_or_else(|| Error::from("glsl: no shader was read"))?;
         let moved = shader.shift(&body.absorb(sub));
         body.detach(moved);
@@ -34,7 +34,7 @@ impl GlslReader {
 impl Emit for SpirvGlsl {
     type Output = String;
 
-    fn emit(&self, body: &Body<'_>, op: OpId) -> Result<String, Error> {
+    fn emit<X: moremath::Executor + Sync>(&self, body: &Body<'_>, op: OpId, _: &X) -> Result<String, Error> {
         SpirvGlsl::text(&body.operation(op))
     }
 }
