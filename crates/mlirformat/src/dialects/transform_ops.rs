@@ -18,6 +18,7 @@ pub fn templates() -> Vec<Template> {
         hand::func::<r#async::FuncOp<'static>>(r#async::FuncOp::template()),
         hand::func::<emitc::FuncOp<'static>>(emitc::FuncOp::template()),
         hand::func::<ml_program::FuncOp<'static>>(ml_program::FuncOp::template()),
+        hand::func::<ml_program::SubgraphOp<'static>>(ml_program::SubgraphOp::template()),
         hand::func::<pdl_interp::FuncOp<'static>>(pdl_interp::FuncOp::template()),
         hand::by_hand(pdl_interp::ForEachOp::template(), parse_foreach, print_foreach),
     ]
