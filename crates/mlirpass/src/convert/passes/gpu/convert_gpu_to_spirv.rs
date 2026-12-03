@@ -22,7 +22,7 @@ impl ConvertGpuToSpirv {
 }
 
 impl crate::Run for ConvertGpuToSpirv {
-    fn run<'a>(&self, body: &mut crate::Body<'a>, op: OpId) -> Result<(), mlirformat::Error> {
+    fn run<'a>(&self, body: &mut crate::Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), mlirformat::Error> {
         let modules: Vec<OpId> = body.ops_in(op).into_iter().filter(|o| body[*o].name == "gpu.module").collect();
         let mut clones = Vec::new();
         for gm in &modules {

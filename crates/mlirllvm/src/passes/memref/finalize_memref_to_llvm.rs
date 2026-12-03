@@ -15,7 +15,7 @@ pub struct FinalizeMemrefToLlvm {
 }
 
 impl Run for FinalizeMemrefToLlvm {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &mlirpass::Exec<'_>) -> Result<(), Error> {
         let options = MemrefOptions { llvm: LlvmOptions::bitwidth(self.index_bitwidth).at(body, op), aligned_alloc: self.aligned_alloc, generic: self.generic };
         let tc = LlvmConverter::build(options.llvm);
         let mut patterns = ConversionPatterns::default();

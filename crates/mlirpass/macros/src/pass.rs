@@ -154,13 +154,16 @@ impl PassArgs {
         let generics = &sig.generics;
         let d = self.decl(&ty);
         let doc = format!("`{}`.", self.name.value());
-        let local = self.local.then(|| {
-            quote! {
-                fn run_in<'a>(&self, body: &mut crate::Body<'a>, op: crate::OpId, exec: &crate::Exec<'_>) -> Result<(), mlirformat::Error> {
-                    body.run_local(op, exec, &|b, o| crate::Run::run(self, b, o))
-                }
-            }
-        });
+        // A pass fn takes (body, op), or (body, op, exec) when it hands the executor on.
+        let call = match (self.local, inputs.len() == 3) {
+            (true, true) => quote!(body.run_local(op, exec, &|b, o| pass(b, o, exec))),
+            (true, false) => quote!(body.run_local(op, exec, &|b, o| pass(b, o))),
+            (false, true) => quote!(pass(body, op, exec)),
+            (false, false) => quote!({
+                let _ = exec;
+                pass(body, op)
+            }),
+        };
         quote! {
             #[doc = #doc]
             #vis struct #ty;
@@ -173,9 +176,11 @@ impl PassArgs {
                 }
             }
             impl crate::Run for #ty {
-                #(#attrs)*
-                fn run #generics (&self, #inputs) #output #block
-                #local
+                fn run<'a>(&self, body: &mut crate::Body<'a>, op: crate::OpId, exec: &crate::Exec<'_>) -> Result<(), mlirformat::Error> {
+                    #(#attrs)*
+                    fn pass #generics (#inputs) #output #block
+                    #call
+                }
             }
         }
     }

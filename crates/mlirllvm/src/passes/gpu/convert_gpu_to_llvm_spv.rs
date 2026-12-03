@@ -62,7 +62,7 @@ pub struct ConvertGpuToLlvmSpv {
 }
 
 impl crate::Run for ConvertGpuToLlvmSpv {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), mlirformat::Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &mlirpass::Exec<'_>) -> Result<(), mlirformat::Error> {
         let llvm = LlvmOptions { index_bitwidth: if self.index64 { 64 } else { 32 }, gpu_spaces: Some(GpuSpaces::OPENCL), ..LlvmOptions::default() };
         OpenClGlobal::apply(body, op);
         let tc = LlvmConverter::build(llvm);

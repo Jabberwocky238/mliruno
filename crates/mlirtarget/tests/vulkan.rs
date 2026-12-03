@@ -339,11 +339,11 @@ fn vulkan_integration() {
             if check.lines().next().is_some_and(|l| l.trim() != "PIPELINE:") {
                 return Err(format!("runner pipeline option `{}`", check.lines().next().unwrap_or("")));
             }
-            let mut body = Body::parse(ctx, &text).map_err(|e| e.0)?;
+            let mut body = Body::parse(ctx, &text, &moremath::ThreadSingle).map_err(|e| e.0)?;
             let pipeline = "--pass-pipeline=builtin.module(convert-gpu-to-spirv,spirv.module(spirv-lower-abi-attrs,spirv-update-vce))";
             let inv = Invocation::parse(&passes, &[pipeline]).map_err(|e| e.0)?;
             let root = body.root;
-            inv.pipeline.run_on(&mut body, root, &moremath::ThreadMulti::default()).map_err(|e| e.0)?;
+            inv.pipeline.run(&mut body, root, &moremath::ThreadMulti::default()).map_err(|e| e.0)?;
             let top = body.top_block(root);
             let module_of = |name: &str| body.ops(top).find(|o| body[*o].name == "spirv.module" && body[*o].get("sym_name").is_some_and(|a| matches!(a, Attribute::Str { lit, .. } if **lit == *format!("__spv__{name}"))));
             let main = body.ops(top).find(|o| body[*o].name == "func.func" && matches!(body[*o].get("sym_name"), Some(Attribute::Str { lit, .. }) if &**lit == "main")).ok_or("no @main")?;
@@ -445,10 +445,10 @@ fn cooperative_matrix_on_device() {
     );
     let (opt, interfaces, passes) = (mlirformat::MlirOpt::upstream(), Interfaces::upstream(), mlirtarget::passes());
     let ctx = Ctx::new(&opt, &interfaces);
-    let mut body = Body::parse(ctx, &text).unwrap();
+    let mut body = Body::parse(ctx, &text, &moremath::ThreadSingle).unwrap();
     let inv = Invocation::parse(&passes, &["--pass-pipeline=builtin.module(convert-gpu-to-spirv,spirv.module(spirv-lower-abi-attrs,spirv-update-vce))"]).unwrap();
     let root = body.root;
-    inv.pipeline.run_on(&mut body, root, &moremath::ThreadMulti::default()).unwrap();
+    inv.pipeline.run(&mut body, root, &moremath::ThreadMulti::default()).unwrap();
     let top = body.top_block(root);
     let module = body.ops(top).find(|o| body[*o].name == "spirv.module").expect("a spirv.module");
     let words = SpirvBinary::default().emit(&body, module, &moremath::ThreadSingle).unwrap();

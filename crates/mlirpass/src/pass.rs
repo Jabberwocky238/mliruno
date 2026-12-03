@@ -14,11 +14,8 @@ pub trait PassDecl {
 }
 
 pub trait Run {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error>;
-
-    fn run_in<'a>(&self, body: &mut Body<'a>, op: OpId, _exec: &crate::Exec<'_>) -> Result<(), Error> {
-        self.run(body, op)
-    }
+    /// Runs the pass on `op`; work that can go in parallel runs on `exec`.
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, exec: &crate::Exec<'_>) -> Result<(), Error>;
 
     fn options(&self) -> String {
         String::new()
@@ -30,12 +27,8 @@ impl<T: PassDecl + Run + Send + Sync> Pass for T {
         T::NAME
     }
 
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
-        Run::run(self, body, op)
-    }
-
-    fn run_in<'a>(&self, body: &mut Body<'a>, op: OpId, exec: &crate::Exec<'_>) -> Result<(), Error> {
-        Run::run_in(self, body, op, exec)
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, exec: &crate::Exec<'_>) -> Result<(), Error> {
+        Run::run(self, body, op, exec)
     }
 
     fn options(&self) -> String {
@@ -83,11 +76,7 @@ option_from_str!(String, u32, u64, i64, usize);
 pub trait Pass: Send + Sync {
     fn name(&self) -> &str;
 
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error>;
-
-    fn run_in<'a>(&self, body: &mut Body<'a>, op: OpId, _exec: &crate::Exec<'_>) -> Result<(), Error> {
-        self.run(body, op)
-    }
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, exec: &crate::Exec<'_>) -> Result<(), Error>;
 
     fn options(&self) -> String {
         String::new()
@@ -198,8 +187,6 @@ pub struct PassManager {
     pub anchor: Option<String>,
     entries: Vec<Entry>,
     pub verify_each: bool,
-    #[cfg(feature = "std")]
-    pool: std::sync::OnceLock<moremath::ThreadMulti>,
 }
 
 impl PassManager {
@@ -208,8 +195,6 @@ impl PassManager {
             anchor: (anchor != "any").then(|| anchor.into()),
             entries: Vec::new(),
             verify_each: true,
-            #[cfg(feature = "std")]
-            pool: std::sync::OnceLock::new(),
         }
     }
 
@@ -270,18 +255,12 @@ impl PassManager {
         self.add(info, &Options::try_from(options)?)
     }
 
-    pub fn run(&self, body: &mut Body<'_>, op: OpId) -> Result<(), Error> {
-        #[cfg(feature = "std")]
-        return self.run_on(body, op, self.pool.get_or_init(moremath::ThreadMulti::default));
-        #[cfg(not(feature = "std"))]
-        self.run_on(body, op, &moremath::ThreadSingle)
-    }
-
-    pub fn run_on<X: moremath::Executor + Sync>(&self, body: &mut Body<'_>, op: OpId, exec: &X) -> Result<(), Error> {
+    /// Runs the pipeline on `op`; its passes, and nested pipelines on isolated ops, run on `exec`.
+    pub fn run<X: moremath::Executor + Sync>(&self, body: &mut Body<'_>, op: OpId, exec: &X) -> Result<(), Error> {
         self.run_exec(body, op, &crate::Exec::from(exec))
     }
 
-    fn run_exec(&self, body: &mut Body<'_>, op: OpId, exec: &crate::Exec<'_>) -> Result<(), Error> {
+    pub(crate) fn run_exec(&self, body: &mut Body<'_>, op: OpId, exec: &crate::Exec<'_>) -> Result<(), Error> {
         if let Some(anchor) = &self.anchor
             && body[op].name != **anchor
         {
@@ -293,7 +272,7 @@ impl PassManager {
                     if body.is_symbol_table(op) {
                         body.index_symbols(op);
                     }
-                    p.run_in(body, op, exec)?;
+                    p.run(body, op, exec)?;
                     if self.verify_each {
                         body.verify_in(op, exec)?;
                     }
@@ -537,8 +516,9 @@ impl PassRegistry for Passes {
 
 pub type Task<'s> = Box<dyn FnOnce() + Send + 's>;
 
+/// Any `moremath::Executor`, seen through one type; `capped` says fewer threads than it has.
 #[derive(Clone, Copy)]
-pub struct Exec<'x>(&'x dyn Fork);
+pub struct Exec<'x>(&'x dyn Fork, usize);
 
 trait Fork: Sync {
     fn threads(&self) -> usize;
@@ -561,14 +541,22 @@ impl<X: moremath::Executor + Sync> Fork for X {
 impl<'x, X: moremath::Executor + Sync> From<&'x X> for Exec<'x> {
     #[inline]
     fn from(x: &'x X) -> Self {
-        Exec(x)
+        Exec(x, usize::MAX)
+    }
+}
+
+impl Exec<'_> {
+    /// The same executor, saying it has at most `n` threads: what asks it how many there are
+    /// splits its work for `n` (one: does it in order) though the tasks still run on it.
+    pub fn capped(self, n: usize) -> Self {
+        Exec(self.0, self.1.min(n))
     }
 }
 
 impl moremath::Executor for Exec<'_> {
     #[inline]
     fn threads(&self) -> usize {
-        self.0.threads()
+        self.0.threads().min(self.1)
     }
 
     fn execute<'x, 't, E: moremath::Execute<'t>>(&'x self, tasks: Vec<E>) -> Vec<E::Output> {
@@ -677,17 +665,13 @@ pub struct Invocation {
     pub input: Option<String>,
     pub output: Option<String>,
     pub threading: bool,
-    #[cfg(feature = "std")]
-    pub workers: std::sync::OnceLock<moremath::ThreadMulti>,
-    #[cfg(feature = "std")]
-    pub one: moremath::ThreadMulti,
 }
 
 const IGNORED: &[&str] = &["allow-unregistered-dialect", "mlir-print-value-users", "mlir-print-elementsattrs-with-hex-if-larger", "mlir-elide-elementsattrs-if-larger", "mlir-print-unique-ssa-ids", "mlir-very-unsafe-disable-verifier-on-parsing", "mlir-print-assume-verified", "mlir-print-skip-regions"];
 
 impl Invocation {
     pub fn parse<S: AsRef<str>>(reg: &dyn crate::PassRegistry, args: &[S]) -> Result<Self, Error> {
-        let mut inv = Invocation { pipeline: PassManager::on("builtin.module"), split: None, generic: false, debuginfo: false, local_scope: false, verify_diagnostics: false, input: None, output: None, threading: true, #[cfg(feature = "std")] workers: std::sync::OnceLock::new(), #[cfg(feature = "std")] one: moremath::ThreadMulti::from(core::num::NonZeroUsize::MIN) };
+        let mut inv = Invocation { pipeline: PassManager::on("builtin.module"), split: None, generic: false, debuginfo: false, local_scope: false, verify_diagnostics: false, input: None, output: None, threading: true };
         let mut verify_each = true;
         let mut it = args.iter().map(AsRef::as_ref);
         while let Some(arg) = it.next() {
@@ -744,11 +728,11 @@ impl Invocation {
         })
     }
 
-    pub fn run_chunk(&self, ctx: Ctx<'_>, chunk: &str) -> Result<String, Error> {
-        let mut body = self.read(ctx, chunk)?;
+    pub fn run_chunk(&self, ctx: Ctx<'_>, chunk: &str, x: &crate::Exec<'_>) -> Result<String, Error> {
+        let mut body = self.read(ctx, chunk, x)?;
         let root = body.root;
-        match self.pipeline.run_on(&mut body, root, &self.executor()) {
-            Ok(()) => Ok(self.print(&mut body)),
+        match self.pipeline.run_exec(&mut body, root, x) {
+            Ok(()) => Ok(self.print(&mut body, x)),
             Err(_) if self.verify_diagnostics && chunk.contains("expected-error") => Ok(String::new()),
             Err(e) => {
                 let mut text: String = body.take_diagnostics().iter().map(|d| format!("{d}\n")).collect();
@@ -758,50 +742,41 @@ impl Invocation {
         }
     }
 
-    pub fn read<'a>(&self, ctx: Ctx<'a>, chunk: &'a str) -> Result<Body<'a>, Error> {
-        #[cfg(feature = "std")]
-        if self.threading && chunk.len() >= mlirformat::MlirOpt::PARALLEL_BYTES {
-            return Body::parse_in(ctx, chunk, self.threads());
-        }
-        Body::parse(ctx, chunk)
+    /// Below `MlirOpt::PARALLEL_BYTES` a chunk is read on one thread.
+    pub fn read<'a>(&self, ctx: Ctx<'a>, chunk: &'a str, x: &crate::Exec<'_>) -> Result<Body<'a>, Error> {
+        Body::parse(ctx, chunk, &x.capped(if chunk.len() >= mlirformat::MlirOpt::PARALLEL_BYTES { usize::MAX } else { 1 }))
     }
 
-    pub fn executor(&self) -> crate::Exec<'_> {
-        #[cfg(feature = "std")]
-        return crate::Exec::from(if self.threading { self.threads() } else { &self.one });
-        #[cfg(not(feature = "std"))]
-        crate::Exec::from(&moremath::ThreadSingle)
+    /// `x` as this invocation uses it: one thread under `--mlir-disable-threading`.
+    pub fn executor<'x>(&self, x: &'x (impl moremath::Executor + Sync)) -> crate::Exec<'x> {
+        crate::Exec::from(x).capped(if self.threading { usize::MAX } else { 1 })
     }
 
-    #[cfg(feature = "std")]
-    fn threads(&self) -> &moremath::ThreadMulti {
-        self.workers.get_or_init(moremath::ThreadMulti::default)
-    }
-
-    pub fn print(&self, body: &mut Body<'_>) -> String {
-        let mut text = self.print_op(body);
+    pub fn print(&self, body: &mut Body<'_>, x: &crate::Exec<'_>) -> String {
+        let x = x.capped(if body.ops_count() >= Self::PARALLEL_OPS { usize::MAX } else { 1 });
+        let mut text = self.print_op(body, &x);
         if !self.local_scope {
             text.push('\n');
         }
         text
     }
 
-    fn print_op(&self, body: &mut Body<'_>) -> String {
+    fn print_op(&self, body: &mut Body<'_>, x: &crate::Exec<'_>) -> String {
         if !self.debuginfo {
-            match self.workers(body) {
-                #[cfg(feature = "std")]
-                Some(x) => body.clear_locs_in(x),
-                _ => body.set_locs(body.root, None),
+            if moremath::Executor::threads(x) > 1 {
+                body.clear_locs_in(x);
+            } else {
+                body.set_locs(body.root, None);
             }
         }
         let loc = |i: &Item<'_>| matches!(i, Item::AttrAlias { value: mlirformat::Attribute::Builtin { name, .. }, .. } if name == "loc");
         let kept = |i: &Item<'_>| self.debuginfo || !loc(i);
         let alias = |i: &Item<'_>| matches!(i, Item::AttrAlias { .. } | Item::TypeAlias { .. });
-        let show = |keep: &dyn Fn(&Item<'_>) -> bool| self.show(body, self.local_scope, |i| kept(i) && keep(i));
+        let show = |keep: &dyn Fn(&Item<'_>) -> bool| self.show(body, self.local_scope, |i| kept(i) && keep(i), x);
         if !body.items.iter().any(|i| kept(i) && alias(i)) {
             return show(&|_| true);
         }
-        let text = self.show(body, true, |i| kept(i) && !alias(i));
+        let text = self.show(body, true, |i| kept(i) && !alias(i), x);
         let named = |sigil: char, name: &str| {
             let pat = format!("{sigil}{name}");
             text.match_indices(&pat).any(|(i, _)| !text[i + pat.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || "_$.-".contains(c)))
@@ -813,30 +788,19 @@ impl Invocation {
         })
     }
 
-    fn show(&self, body: &Body<'_>, local_scope: bool, keep: impl Fn(&Item<'_>) -> bool) -> String {
+    fn show(&self, body: &Body<'_>, local_scope: bool, keep: impl Fn(&Item<'_>) -> bool, x: &crate::Exec<'_>) -> String {
         let opt = body.ctx.opt;
-        #[cfg(feature = "std")]
-        if let Some(x) = self.workers(body) {
-            return if local_scope { body.show_local_scope_in(opt, self.generic, keep, x) } else { body.show_in(opt, self.generic, keep, x) };
-        }
-        if local_scope { body.show_local_scope(opt, self.generic, keep) } else { body.show(opt, self.generic, keep) }
+        if local_scope { body.show_local_scope(opt, self.generic, keep, x) } else { body.show(opt, self.generic, keep, x) }
     }
 
-    #[cfg(feature = "std")]
-    fn workers(&self, body: &Body<'_>) -> Option<&moremath::ThreadMulti> {
-        (self.threading && body.ops_count() >= Self::PARALLEL_OPS).then(|| self.threads())
-    }
-
-    #[cfg(not(feature = "std"))]
-    fn workers(&self, _: &Body<'_>) -> Option<&moremath::ThreadSingle> {
-        None
-    }
-
-    #[cfg(feature = "std")]
+    /// Below this many ops a module is printed on one thread.
     const PARALLEL_OPS: usize = 1 << 14;
 
-    pub fn run(&self, ctx: Ctx<'_>, src: &str) -> Result<String, Error> {
-        let outs = self.chunks(src).into_iter().map(|c| self.run_chunk(ctx, c)).collect::<Result<Vec<_>, _>>()?;
+    /// Parses `src`, runs the pipeline and prints the result, each `--split-input-file` chunk in
+    /// turn, on `x` (`executor`).
+    pub fn run<X: moremath::Executor + Sync>(&self, ctx: Ctx<'_>, src: &str, x: &X) -> Result<String, Error> {
+        let x = self.executor(x);
+        let outs = self.chunks(src).into_iter().map(|c| self.run_chunk(ctx, c, &x)).collect::<Result<Vec<_>, _>>()?;
         Ok(outs.join(&format!("{SPLIT_MARKER}\n")))
     }
 }

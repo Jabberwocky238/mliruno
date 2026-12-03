@@ -78,9 +78,9 @@ pub struct Stencils {
 
 impl Stencils {
     pub fn compile<X: moremath::Executor + Sync>(ctx: Ctx<'_>, templates: &str, pipeline: &PassManager, emit: &dyn StencilEmit, x: &X) -> Result<Self, Error> {
-        let mut body = Body::parse_in(ctx, templates, x)?;
+        let mut body = Body::parse(ctx, templates, x)?;
         let root = body.root;
-        pipeline.run_on(&mut body, root, x)?;
+        pipeline.run(&mut body, root, x)?;
         let all = emit.stencils(&body, root)?;
         let by_name = all.iter().enumerate().map(|(i, s)| (s.name.clone(), i)).collect();
         Ok(Self { all, by_name })

@@ -14,7 +14,7 @@ pub struct ConvertMathToRocdl {
 }
 
 impl crate::Run for ConvertMathToRocdl {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &mlirpass::Exec<'_>) -> Result<(), Error> {
         let chipset = match &*self.chipset {
             "" => None,
             c => Some(AmdChipset::try_from(c).map_err(|_| Error(format!("invalid chipset name: {c}")))?),

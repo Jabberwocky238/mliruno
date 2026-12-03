@@ -10,7 +10,7 @@ pub struct SetLlvmModuleDataLayout {
 }
 
 impl Run for SetLlvmModuleDataLayout {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &mlirpass::Exec<'_>) -> Result<(), Error> {
         body[op].set("llvm.data_layout", Attribute::str(&self.layout));
         Ok(())
     }

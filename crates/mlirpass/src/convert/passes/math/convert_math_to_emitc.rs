@@ -27,7 +27,7 @@ impl core::str::FromStr for LanguageTarget {
 }
 
 impl Run for ConvertMathToEmitc {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
         let mut patterns = ConversionPatterns::default();
         MathToEmitc::populate(&mut patterns, self.target == LanguageTarget::Cpp11);
         let mut target = ConversionTarget::default();

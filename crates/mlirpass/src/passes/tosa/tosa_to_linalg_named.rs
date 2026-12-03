@@ -10,7 +10,7 @@ pub struct TosaToLinalgNamedPass {
 }
 
 impl Run for TosaToLinalgNamedPass {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
         let tc = TosaToTensor::converter();
         let mut patterns = ConversionPatterns::default();
         let i = patterns.converter(&tc);

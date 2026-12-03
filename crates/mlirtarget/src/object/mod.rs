@@ -2,10 +2,12 @@
 //! every CPU target, Mach-O for arm64 / x86-64, COFF for x86-64 / arm64. One way: a linker reads
 //! them, nothing here reads them back.
 //!
-//! A module's functions go into one text section, each 16-byte aligned and global; the symbols
-//! their relocations name and nothing defines are undefined. Each `RelocKind` becomes the
-//! format's relocation(s) for it (`MipsHiLo` the `HI16` / `LO16` pair, and so on), the bytes it
-//! covers cleared, so that a format whose addends are in place (REL, Mach-O, COFF) reads zero.
+//! The module is legalized for the target first (`mlirllvm::legalize`). Its functions go into
+//! one text section, each 16-byte aligned; its globals into data, read-only, zero-fill and
+//! thread-local sections, its constructors into an init array; the symbols the relocations name
+//! and nothing defines are undefined. Each `RelocKind` becomes the format's relocation(s) for it
+//! (`MipsHiLo` the `HI16` / `LO16` pair, and so on), the bytes it covers cleared, so that a
+//! format whose addends are in place (REL, Mach-O, COFF) reads its addend.
 
 mod coff;
 mod elf;
@@ -16,7 +18,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use mlirformat::Error;
-use mlirllvm::{MachineCode, RelocKind};
+use mlirllvm::{DataKind, Layout, Legal, Linkage, MachineCode, ModuleData, RelocKind, VaList};
 use mlirpass::{Body, Emit, OpId, OptLevel};
 
 /// The instruction set an object file is for.
@@ -88,9 +90,44 @@ impl Target {
     }
 }
 
-/// The machine code of every function in `root`, for `target` at `level`: calls PC-relative where
-/// the target has them (`CodeModel::Small`); the functions are compiled on `x`.
-pub fn compile<X: moremath::Executor + Sync>(body: &Body<'_>, root: OpId, target: Target, level: OptLevel, x: &X) -> Result<Vec<MachineCode>, Error> {
+/// A compiled module: its functions' machine code and its data.
+pub struct Module {
+    pub code: Vec<MachineCode>,
+    pub data: ModuleData,
+}
+
+impl Target {
+    /// What the target's backend takes (`mlirllvm::legalize`).
+    pub fn legal(self) -> Legal {
+        let (ptr_bits, reg_bits) = match self.arch {
+            Arch::X86_64 | Arch::AArch64 | Arch::Mips64 => (64, 64),
+            Arch::X86 | Arch::Mips32 | Arch::Riscv32 => (32, 32),
+        };
+        let va_list = match (self.arch, self.format) {
+            (Arch::X86_64, Format::Elf | Format::MachO) => VaList::Struct { size: 24 },
+            (Arch::AArch64, Format::Elf) => VaList::Struct { size: 32 },
+            (Arch::X86_64 | Arch::AArch64 | Arch::Mips64, _) => VaList::Pointer { slot: 8, max_align: if self.arch == Arch::Mips64 { 16 } else { 8 } },
+            (Arch::X86, _) => VaList::Pointer { slot: 4, max_align: 4 },
+            (Arch::Mips32 | Arch::Riscv32, _) => VaList::Pointer { slot: 4, max_align: 8 },
+        };
+        Legal { ptr_bits, reg_bits, soft_float: self.arch == Arch::Riscv32, va_list }
+    }
+}
+
+/// The machine code of every function in `root` and the module's data, for `target` at `level`:
+/// the module legalized for the target first (`mlirllvm::legalize`, on a copy), calls
+/// PC-relative where the target has them (`CodeModel::Small`); the functions are compiled on `x`.
+pub fn compile<X: moremath::Executor + Sync>(body: &Body<'_>, root: OpId, target: Target, level: OptLevel, x: &X) -> Result<Module, Error> {
+    let legal = target.legal();
+    let spec = match body[root].get("llvm.data_layout") {
+        Some(mlirformat::Attribute::Str { lit, .. }) => String::from(&**lit),
+        _ => String::new(),
+    };
+    let layout = Layout::new(&spec, legal.ptr_bits);
+    let data = ModuleData::of(body, root, &layout)?;
+    let mut body = body.clone();
+    mlirllvm::legalize(&mut body, root, &legal)?;
+    let body = &body;
     #[allow(unused_variables)]
     let optimism = match level {
         OptLevel::O0 => mlirllvm::Optimism::O0,
@@ -99,7 +136,7 @@ pub fn compile<X: moremath::Executor + Sync>(body: &Body<'_>, root: OpId, target
         _ => mlirllvm::Optimism::O3,
     };
     let code_model = mlirllvm::CodeModel::Small;
-    match target.arch {
+    let code = match target.arch {
         #[cfg(feature = "target.x86_64")]
         Arch::X86_64 => mlirllvm::X86_64Emit { level, code_model }.emit(body, root, x),
         #[cfg(feature = "target.aarch64")]
@@ -114,74 +151,172 @@ pub fn compile<X: moremath::Executor + Sync>(body: &Body<'_>, root: OpId, target
         Arch::Riscv32 => mlirllvm::Riscv32Emit { optimism }.emit(body, root, x),
         #[allow(unreachable_patterns)]
         arch => Err(Error(format!("the {arch:?} backend is not built in (its `target.*` feature)"))),
-    }
+    }?;
+    Ok(Module { code, data })
 }
 
-/// An object file of `functions` for `target`.
-pub fn write(target: Target, functions: &[MachineCode]) -> Result<Vec<u8>, Error> {
-    let text = Text::of(target, functions)?;
+/// An object file of `module` for `target`.
+pub fn write(target: Target, module: &Module) -> Result<Vec<u8>, Error> {
+    let obj = Obj::of(target, module)?;
     match target.format {
-        Format::Elf => elf::write(target, &text),
-        Format::MachO => macho::write(target, &text),
-        Format::Coff => coff::write(target, &text),
+        Format::Elf => elf::write(target, &obj),
+        Format::MachO => macho::write(target, &obj),
+        Format::Coff => coff::write(target, &obj),
     }
 }
 
-/// The text section the writers lay out: the functions' bytes, their symbols, the relocations.
-struct Text {
+/// What a section holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Kind {
+    Text,
+    Data,
+    ReadOnly,
+    Bss,
+    ThreadData,
+    ThreadBss,
+    InitArray,
+    FiniArray,
+}
+
+impl Kind {
+    fn zerofill(self) -> bool {
+        matches!(self, Kind::Bss | Kind::ThreadBss)
+    }
+}
+
+/// A section the writers lay out: its bytes (none for zero-fill, whose size is `size`), its
+/// alignment and relocations.
+struct Section {
+    kind: Kind,
     bytes: Vec<u8>,
-    /// Defined symbols first (in order of address), then undefined ones (by name).
-    symbols: Vec<Symbol>,
+    size: u64,
+    align: u64,
     relocs: Vec<Reloc>,
+}
+
+/// The sections, symbols and relocations of an object file, in no format's terms.
+struct Obj {
+    /// `.text` first, then the others that have anything, in `Kind`'s order.
+    sections: Vec<Section>,
+    /// Defined symbols in the order they are placed, then undefined ones (by name).
+    symbols: Vec<Symbol>,
 }
 
 struct Symbol {
     name: String,
-    /// Offset and size in the section; `None`: undefined.
-    defined: Option<(u64, u64)>,
+    /// Section, offset and size; `None`: undefined.
+    defined: Option<(usize, u64, u64)>,
+    linkage: Linkage,
+    func: bool,
+    tls: bool,
 }
 
 struct Reloc {
     offset: u64,
     symbol: usize,
     kind: RelocKind,
+    addend: i64,
 }
 
 /// Each function's alignment in the section.
 const ALIGN: usize = 16;
 
-impl Text {
-    fn of(target: Target, functions: &[MachineCode]) -> Result<Text, Error> {
-        let mut bytes = Vec::new();
+impl Obj {
+    fn of(target: Target, m: &Module) -> Result<Obj, Error> {
+        let word = target.word();
+        let mut sections: Vec<Section> = Vec::new();
         let mut symbols: Vec<Symbol> = Vec::new();
-        let mut placed = Vec::new();
-        for f in functions {
+        let mut text = Section { kind: Kind::Text, bytes: Vec::new(), size: 0, align: ALIGN as u64, relocs: Vec::new() };
+        // (section kind, offset, relocation) until the symbols are known
+        let mut pending: Vec<(Kind, u64, String, RelocKind, i64)> = Vec::new();
+        for f in &m.code {
             if symbols.iter().any(|s| s.name == f.name) {
                 return Err(Error(format!("@{} is defined twice", f.name)));
             }
-            pad(target, &mut bytes);
-            let at = bytes.len();
-            bytes.extend_from_slice(&f.bytes);
-            symbols.push(Symbol { name: f.name.clone(), defined: Some((at as u64, f.bytes.len() as u64)) });
-            placed.push(at);
-        }
-        let mut undefined: Vec<String> = functions.iter().flat_map(|f| f.relocs.iter().map(|r| r.symbol.clone())).filter(|n| !symbols.iter().any(|s| &s.name == n)).collect();
-        undefined.sort();
-        undefined.dedup();
-        symbols.extend(undefined.into_iter().map(|name| Symbol { name, defined: None }));
-        let mut relocs = Vec::new();
-        for (f, &at) in functions.iter().zip(&placed) {
+            pad(target, &mut text.bytes);
+            let at = text.bytes.len();
+            text.bytes.extend_from_slice(&f.bytes);
+            let linkage = m.data.functions.get(&f.name).copied().unwrap_or(Linkage::Global);
+            symbols.push(Symbol { name: f.name.clone(), defined: Some((0, at as u64, f.bytes.len() as u64)), linkage, func: true, tls: false });
             for r in &f.relocs {
-                let symbol = symbols.iter().position(|s| s.name == r.symbol).expect("every symbol listed");
-                let offset = at + r.offset;
-                clear(&mut bytes, offset, r.kind);
-                relocs.push(Reloc { offset: offset as u64, symbol, kind: r.kind });
+                pending.push((Kind::Text, (at + r.offset) as u64, r.symbol.clone(), r.kind, 0));
             }
         }
-        if target.word() == 4 && bytes.len() > u32::MAX as usize {
-            return Err(Error("a text section past 4 GiB".to_string()));
+        text.size = text.bytes.len() as u64;
+        sections.push(text);
+        let abs = if word == 8 { RelocKind::Abs64 } else { RelocKind::Abs32 };
+        let kinds = [Kind::Data, Kind::ReadOnly, Kind::Bss, Kind::ThreadData, Kind::ThreadBss];
+        for kind in kinds {
+            let mut sec = Section { kind, bytes: Vec::new(), size: 0, align: 1, relocs: Vec::new() };
+            for d in &m.data.data {
+                let k = match d.kind {
+                    DataKind::Data => Kind::Data,
+                    DataKind::ReadOnly => Kind::ReadOnly,
+                    DataKind::Bss => Kind::Bss,
+                    DataKind::ThreadData => Kind::ThreadData,
+                    DataKind::ThreadBss => Kind::ThreadBss,
+                };
+                if k != kind {
+                    continue;
+                }
+                if symbols.iter().any(|s| s.name == d.name) {
+                    return Err(Error(format!("@{} is defined twice", d.name)));
+                }
+                sec.align = sec.align.max(d.align);
+                let at = sec.size.next_multiple_of(d.align.max(1));
+                sec.size = at + d.size;
+                if !kind.zerofill() {
+                    sec.bytes.resize(at as usize, 0);
+                    sec.bytes.extend_from_slice(&d.bytes);
+                    sec.bytes.resize(sec.size as usize, 0);
+                }
+                for r in &d.relocs {
+                    pending.push((kind, at + r.offset, r.symbol.clone(), abs, r.addend));
+                }
+                symbols.push(Symbol { name: d.name.clone(), defined: Some((usize::MAX, at, d.size)), linkage: d.linkage, func: false, tls: matches!(kind, Kind::ThreadData | Kind::ThreadBss) });
+            }
+            if sec.size > 0 {
+                let index = sections.len();
+                for s in symbols.iter_mut() {
+                    if let Some((i @ usize::MAX, _, _)) = &mut s.defined {
+                        *i = index;
+                    }
+                }
+                sections.push(sec);
+            }
         }
-        Ok(Text { bytes, symbols, relocs })
+        for (kind, list) in [(Kind::InitArray, &m.data.ctors), (Kind::FiniArray, &m.data.dtors)] {
+            if list.is_empty() {
+                continue;
+            }
+            let mut sec = Section { kind, bytes: alloc::vec![0; word * list.len()], size: (word * list.len()) as u64, align: word as u64, relocs: Vec::new() };
+            sec.size = sec.bytes.len() as u64;
+            for (i, f) in list.iter().enumerate() {
+                pending.push((kind, (i * word) as u64, f.clone(), abs, 0));
+            }
+            sections.push(sec);
+        }
+        let mut undefined: Vec<String> = pending.iter().map(|p| p.2.clone()).filter(|n| !symbols.iter().any(|s| &s.name == n)).collect();
+        undefined.sort();
+        undefined.dedup();
+        symbols.extend(undefined.into_iter().map(|name| {
+            let tls = m.data.thread_locals.contains(&name);
+            Symbol { name, defined: None, linkage: Linkage::Global, func: false, tls }
+        }));
+        for (kind, offset, name, rk, addend) in pending {
+            let symbol = symbols.iter().position(|s| s.name == name).expect("every symbol listed");
+            let sec = sections.iter_mut().find(|s| s.kind == kind).expect("the section");
+            clear(&mut sec.bytes, offset as usize, rk);
+            sec.relocs.push(Reloc { offset, symbol, kind: rk, addend });
+        }
+        if word == 4 && sections.iter().any(|s| s.size > u64::from(u32::MAX)) {
+            return Err(Error("a section past 4 GiB".to_string()));
+        }
+        Ok(Obj { sections, symbols })
+    }
+
+    fn defined(&self, symbol: usize) -> bool {
+        self.symbols[symbol].defined.is_some()
     }
 }
 
@@ -219,10 +354,16 @@ fn clear(bytes: &mut [u8], at: usize, kind: RelocKind) {
                 mask(bytes, at + i, 0xffff_0000);
             }
         }
-        RelocKind::RiscvCall => {
+        RelocKind::RiscvCall | RelocKind::RiscvHiLo => {
             mask(bytes, at, 0x0000_0fff);
             mask(bytes, at + 4, 0x000f_ffff);
         }
+        // `adrp`'s immediate, the `ldr` / `add` offset
+        RelocKind::AdrpLdr => {
+            mask(bytes, at, 0x9f00_001f);
+            mask(bytes, at + 4, 0xffc0_03ff);
+        }
+        RelocKind::GotPcRel => bytes[at..at + 4].fill(0),
     }
 }
 

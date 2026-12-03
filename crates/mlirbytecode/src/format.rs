@@ -3,10 +3,10 @@ use alloc::format;
 use alloc::vec::Vec;
 
 use mlirformat::{Error, Operation};
-use moremath::{Executor, ThreadSingle};
+use moremath::Executor;
 
-/// The thread pool a format runs its work on: any moremath `Executor` (`ThreadSingle`,
-/// `ThreadMulti`), the same pools mlirformat's `parse_in` / `print_in` take, seen through an
+/// The thread pool a format runs its work on: any moremath `Executor`, the same pools
+/// mlirformat's `parse_in` / `print_in` take, seen through an
 /// interface a `dyn Format` can take
 pub trait Pool: Sync {
     /// How many tasks it may run at once
@@ -98,23 +98,13 @@ impl Binaries {
         (self.readers.iter().map(|f| f.name()).collect(), self.writers.iter().map(|f| f.name()).collect())
     }
 
-    /// `op` in format `name`, on this thread
-    pub fn write(&self, name: &str, op: &Operation<'_>) -> Result<Vec<u8>, Error> {
-        self.write_in(name, op, &ThreadSingle)
-    }
-
     /// `op` in format `name`, on the threads of `x`
-    pub fn write_in<X: Executor + Sync>(&self, name: &str, op: &Operation<'_>, x: &X) -> Result<Vec<u8>, Error> {
+    pub fn write<X: Executor + Sync>(&self, name: &str, op: &Operation<'_>, x: &X) -> Result<Vec<u8>, Error> {
         self.writer(name).ok_or_else(|| Error(format!("no writer for format {name}")))?.write(op, x)
     }
 
-    /// Reads `bytes` with the first reader that recognizes them, on this thread
-    pub fn read(&self, bytes: &[u8]) -> Result<Operation<'static>, Error> {
-        self.read_in(bytes, &ThreadSingle)
-    }
-
     /// Reads `bytes` with the first reader that recognizes them, on the threads of `x`
-    pub fn read_in<X: Executor + Sync>(&self, bytes: &[u8], x: &X) -> Result<Operation<'static>, Error> {
+    pub fn read<X: Executor + Sync>(&self, bytes: &[u8], x: &X) -> Result<Operation<'static>, Error> {
         self.readers.iter().find(|f| f.recognizes(bytes)).ok_or_else(|| Error(format!("no reader recognizes these {} bytes", bytes.len())))?.read(bytes, x)
     }
 }

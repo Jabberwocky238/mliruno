@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 mlirpass = { path = ".." }
 mlirformat = { path = "../../mlirformat" }
+moremath = { path = "../../moremath", features = ["std"] }
 
 [profile.release]
 debug = "line-tables-only"

@@ -39,6 +39,15 @@ pub enum RelocKind {
     MipsAbs64,
     /// `auipc` / `jalr` (`R_RISCV_CALL_PLT`): the distance from the `auipc`.
     RiscvCall,
+    /// A symbol's address into a register: AArch64 `adrp x, sym` / `ldr x, [x, sym]` through
+    /// the GOT (`R_AARCH64_ADR_GOT_PAGE`, `ARM64_RELOC_GOT_LOAD_PAGE21`), the `ldr` an `add` of
+    /// the page offset where the symbol is defined in the same object (`ADR_PREL_PG_HI21`).
+    AdrpLdr,
+    /// x86-64 `mov r64, [rip + sym@GOTPCREL]`'s four bytes (`R_X86_64_REX_GOTPCRELX`,
+    /// `X86_64_RELOC_GOT_LOAD`), a `lea` of the symbol where it is defined in the same object.
+    GotPcRel,
+    /// RISC-V `lui` / `addi` (`R_RISCV_HI20`, `R_RISCV_LO12_I`): the absolute address's halves.
+    RiscvHiLo,
 }
 
 /// How far from its callers a callee may be (LLVM's `CodeModel`).
@@ -90,6 +99,31 @@ impl MachineReloc {
                     let w = word(code, at + i);
                     put(code, at + i, (w & 0xffff_0000) | half(address, shift));
                 }
+            }
+            RelocKind::AdrpLdr => {
+                // `adrp` of the page, the `ldr` made the `add` of the offset in it.
+                let page = |a: u64| a & !0xfff;
+                let pages = (page(address).wrapping_sub(page(base + at as u64)) as i64) >> 12;
+                let adrp = word(code, at);
+                let (lo, hi) = ((pages as u32) & 3, ((pages >> 2) as u32) & 0x7_ffff);
+                put(code, at, (adrp & 0x9f00_001f) | lo << 29 | hi << 5);
+                let ldr = word(code, at + 4);
+                let regs = ldr & 0x3ff;
+                put(code, at + 4, 0x9100_0000 | ((address as u32) & 0xfff) << 10 | regs);
+            }
+            RelocKind::GotPcRel => {
+                // `mov r, [rip + d]` made `lea r, [rip + d]`.
+                code[at - 2] = 0x8d;
+                let rel = address.wrapping_sub(base + at as u64 + 4) as u32;
+                put(code, at, rel);
+            }
+            RelocKind::RiscvHiLo => {
+                let hi = (address.wrapping_add(0x800) >> 12) as u32 & 0xfffff;
+                let lo = (address as u32) & 0xfff;
+                let lui = word(code, at);
+                put(code, at, (lui & 0xfff) | hi << 12);
+                let addi = word(code, at + 4);
+                put(code, at + 4, (addi & 0x000f_ffff) | lo << 20);
             }
             RelocKind::RiscvCall => {
                 let rel = address.wrapping_sub(base + at as u64);

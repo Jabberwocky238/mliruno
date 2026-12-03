@@ -16,9 +16,9 @@ fn asm_names() {
             if m.items.is_empty() || opt.show(&m).to_string().trim() != chunk.trim() {
                 continue;
             }
-            let Ok(body) = Body::import(ctx, m) else { continue };
+            let Ok(body) = Body::import(ctx, m, &moremath::ThreadSingle) else { continue };
             chunks += 1;
-            let named = body.show(&opt, false, |i| !matches!(i, Item::AttrAlias { .. } | Item::TypeAlias { .. }));
+            let named = body.show(&opt, false, |i| !matches!(i, Item::AttrAlias { .. } | Item::TypeAlias { .. }), &moremath::ThreadSingle);
             if Fixtures::anon(named.trim()) != Fixtures::anon(chunk.trim()) {
                 other += 1;
                 if std::env::var_os("SHOW").is_some() {

@@ -16,7 +16,7 @@ pub struct ConvertArithToAmdgpu {
 }
 
 impl crate::Run for ConvertArithToAmdgpu {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
         let chipset = AmdChipset::try_from(&*self.chipset).map_err(|_| Error(format!("Invalid chipset name: {}", self.chipset)))?;
         let mut set = PatternSet::default();
         ArithToAmdgpu::for_chipset(&mut set, chipset, self.saturate, self.packed_f16_rtz);

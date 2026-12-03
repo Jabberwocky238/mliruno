@@ -15,7 +15,7 @@ pub struct ConvertVectorToScf {
 }
 
 impl Run for ConvertVectorToScf {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
         let o = VectorToScfOptions { unroll: self.unroll, target_rank: self.target_rank, lower_tensors: self.lower_tensors, lower_scalable: self.lower_scalable };
         let mut first = PatternSet::default();
         o.prepare_patterns(&mut first);

@@ -9,7 +9,7 @@ pub struct LinalgFoldUnitExtentDims {
 }
 
 impl Run for LinalgFoldUnitExtentDims {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
         let s = if self.rank_reducing_slices { Strategy::ExtractInsertSlice } else { Strategy::ReassociativeReshape };
         body.walk_and_apply(op, &s.patterns());
         let set = s.canonicalizations();

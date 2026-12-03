@@ -42,6 +42,7 @@ fn first_diff(a: &str, b: &str) -> String {
 fn passes() {
     let (opt, interfaces) = (MlirOpt::upstream(), Interfaces::upstream());
     let ctx = Ctx::new(&opt, &interfaces);
+    let pool = moremath::ThreadMulti::default();
     let passes = mlirtarget::passes();
     let filter = std::env::var("FILTER").ok();
     let show = std::env::var_os("SHOW").is_some();
@@ -70,9 +71,10 @@ fn passes() {
         let ins = inv.chunks(&input);
         let outs = if discard { vec![""; ins.len()] } else { inv.chunks(&expected) };
         assert_eq!(ins.len(), outs.len(), "{}: chunk counts differ", run.stem);
+        let x = inv.executor(&pool);
         for (i, (chunk, want)) in ins.into_iter().zip(outs).enumerate() {
-            let want = if want.trim().is_empty() { String::new() } else { inv.print(&mut Body::parse(ctx, want).unwrap()) };
-            let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| inv.run_chunk(ctx, chunk)));
+            let want = if want.trim().is_empty() { String::new() } else { inv.print(&mut Body::parse(ctx, want, &moremath::ThreadSingle).unwrap(), &x) };
+            let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| inv.run_chunk(ctx, chunk, &x)));
             let Ok(ran) = ran else {
                 t.error += 1;
                 eprintln!("  panic {} #{i}", run.stem);

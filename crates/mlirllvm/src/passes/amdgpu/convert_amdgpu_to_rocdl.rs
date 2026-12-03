@@ -14,7 +14,7 @@ pub struct ConvertAmdgpuToRocdl {
 }
 
 impl crate::Run for ConvertAmdgpuToRocdl {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &mlirpass::Exec<'_>) -> Result<(), Error> {
         let chipset = AmdChipset::try_from(&*self.chipset).map_err(|_| Error(format!("Invalid chipset name: {}", self.chipset)))?;
         let llvm = LlvmOptions { gpu_spaces: Some(ROCDL_SPACES), amdgpu_spaces: true, ..LlvmOptions::default() };
         let tc = LlvmConverter::build(llvm);

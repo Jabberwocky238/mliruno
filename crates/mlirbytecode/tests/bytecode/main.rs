@@ -23,7 +23,7 @@ fn writes_as_mlir_opt() {
         let text = fs::read_to_string(dir().join(format!("{stem}.in.mlir"))).unwrap();
         let got = opt.parse(&text).map_err(|e| e.to_string()).and_then(|m| {
             let op = m.items.into_iter().find_map(|i| if let Item::Op(o) = i { Some(o) } else { None }).ok_or("no op")?;
-            binaries.write("mlirbc", &op).map_err(|e| e.0)
+            binaries.write("mlirbc", &op, &moremath::ThreadSingle).map_err(|e| e.0)
         });
         match got {
             Ok(got) if got == want => exact += 1,
@@ -64,10 +64,10 @@ fn reads_as_mlir_opt() {
         let bytes = fs::read(dir().join(format!("{stem}.mlirbc"))).unwrap();
         let text = fs::read_to_string(dir().join(format!("{stem}.in.mlir"))).unwrap();
         let want = plain.show(&opt.parse(&text).unwrap()).to_string();
-        let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| binaries.read(&bytes))).map_err(|_| String::from("panicked")).and_then(|r| r.map_err(|e| e.0));
+        let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| binaries.read(&bytes, &moremath::ThreadSingle))).map_err(|_| String::from("panicked")).and_then(|r| r.map_err(|e| e.0));
         match got {
             Ok(op) => {
-                if binaries.write("mlirbc", &op).is_ok_and(|b| b == bytes) {
+                if binaries.write("mlirbc", &op, &moremath::ThreadSingle).is_ok_and(|b| b == bytes) {
                     round += 1;
                 }
                 let got = plain.show(&mlirformat::Module { items: vec![Item::Op(op)] }).to_string();

@@ -8,10 +8,10 @@ fn glsl_prints_and_reads_back() {
     opt.load(GlslDialect);
     let interfaces = Interfaces::upstream();
     let src = include_str!("glsl/roundtrip.mlir");
-    let body = Body::parse(Ctx::new(&opt, &interfaces), src).unwrap_or_else(|e| panic!("{e}"));
-    let printed = body.show(&opt, false, |_| true);
-    let again = Body::parse(Ctx::new(&opt, &interfaces), &printed).unwrap_or_else(|e| panic!("{e}\n{printed}"));
-    assert_eq!(again.show(&opt, false, |_| true), printed);
+    let body = Body::parse(Ctx::new(&opt, &interfaces), src, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}"));
+    let printed = body.show(&opt, false, |_| true, &moremath::ThreadSingle);
+    let again = Body::parse(Ctx::new(&opt, &interfaces), &printed, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{e}\n{printed}"));
+    assert_eq!(again.show(&opt, false, |_| true, &moremath::ThreadSingle), printed);
     if std::env::var_os("SHOW").is_some() {
         println!("{printed}");
     }

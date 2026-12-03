@@ -135,9 +135,9 @@ fn compiled(level: mlirpass::OptLevel) -> Vec<(String, Mapped)> {
     use mlirpass::{Body, Ctx, Emit, Interfaces};
     let opt = mlirformat::MlirOpt::upstream();
     let interfaces = Interfaces::upstream();
-    let mut body = Body::parse(Ctx::new(&opt, &interfaces), include_str!("machine_code/run.mlir")).unwrap();
+    let mut body = Body::parse(Ctx::new(&opt, &interfaces), include_str!("machine_code/run.mlir"), &moremath::ThreadSingle).unwrap();
     let root = body.root;
-    level.pipeline().unwrap().run(&mut body, root).unwrap_or_else(|e| panic!("{level:?}: {}", e.0));
+    level.pipeline().unwrap().run(&mut body, root, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{level:?}: {}", e.0));
     let symbols = [("twice", twice as *const () as usize), ("hypot", hypot as *const () as usize)];
     #[cfg(target_arch = "x86_64")]
     let codes = mlirllvm::X86_64Emit { level, code_model: mlirllvm::CodeModel::Large }.emit(&body, body.root, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{level:?}: {}", e.0));
@@ -356,9 +356,9 @@ fn cross() {
     ];
     let modules = [("run", include_str!("machine_code/run.mlir")), ("run32", include_str!("machine_code/run32.mlir")), ("run32f", include_str!("machine_code/run32f.mlir"))];
     for (module, src) in modules {
-        let mut body = Body::parse(Ctx::new(&opt, &interfaces), src).unwrap();
+        let mut body = Body::parse(Ctx::new(&opt, &interfaces), src, &moremath::ThreadSingle).unwrap();
         let root = body.root;
-        OptLevel::O0.pipeline().unwrap().run(&mut body, root).unwrap();
+        OptLevel::O0.pipeline().unwrap().run(&mut body, root, &moremath::ThreadSingle).unwrap();
         for (&(name, triple, compile, takes), optimism) in targets.iter().flat_map(|t| [(t, Optimism::O0), (t, Optimism::O1), (t, Optimism::O2), (t, Optimism::O3)]) {
             let got = compile(&body, optimism);
             if !takes.contains(&module) {

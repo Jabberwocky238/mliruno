@@ -40,7 +40,7 @@ pub struct GpuModuleToBinary {
 }
 
 impl Run for GpuModuleToBinary {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, exec: &crate::Exec<'_>) -> Result<(), Error> {
         let top = body.top_block(op);
         let modules: Vec<OpId> = body.ops(top).filter(|m| body[*m].name == "gpu.module").collect();
         for m in modules {
@@ -51,7 +51,7 @@ impl Run for GpuModuleToBinary {
             };
             let mut objects = Vec::new();
             for t in &targets {
-                objects.push(self.object(body, m, t)?);
+                objects.push(self.object(body, m, t, exec)?);
             }
             let mut quiet = Quiet;
             let mut rw = Rewriter::new(body, &mut quiet);
@@ -68,16 +68,16 @@ impl Run for GpuModuleToBinary {
 }
 
 impl GpuModuleToBinary {
-    fn object<'a>(&self, body: &Body<'a>, m: OpId, t: &Attribute<'a>) -> Result<Attribute<'a>, Error> {
+    fn object<'a>(&self, body: &Body<'a>, m: OpId, t: &Attribute<'a>, exec: &crate::Exec<'_>) -> Result<Attribute<'a>, Error> {
         let inner: Vec<OpId> = body.ops(body.top_block(m)).collect();
         #[cfg(feature = "target.spirv")]
         if matches!(t, Attribute::Extended { ext, .. } if ext.name == "spirv.target_env") {
             let spirv = inner.iter().copied().find(|o| body[*o].name == "spirv.module").ok_or_else(|| Error("gpu.module without a spirv.module".to_owned()))?;
-            let words = crate::Emit::emit(&crate::SpirvBinary::default(), body, spirv, &moremath::ThreadSingle)?;
+            let words = crate::Emit::emit(&crate::SpirvBinary::default(), body, spirv, exec)?;
             let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
             return Ok(Self::make(t, None, self.format, &bytes));
         }
-        let _ = inner;
+        let _ = (inner, exec);
         Err(Error(format!("gpu-module-to-binary: {t} needs LLVM")))
     }
 

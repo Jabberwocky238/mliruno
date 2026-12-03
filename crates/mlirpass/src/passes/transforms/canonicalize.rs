@@ -36,7 +36,7 @@ impl Canonicalize {
 }
 
 impl Run for Canonicalize {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
         let mut patterns = crate::canonicalization_patterns();
         for i in body.ctx.interfaces.iter() {
             i.canonicalization_patterns(&mut patterns);

@@ -16,7 +16,7 @@ pub struct ConvertToEmitc {
 }
 
 impl Run for ConvertToEmitc {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
         let dialects: Vec<&str> = if self.filter.is_empty() { self.interfaces.dialects() } else { self.filter.iter().map(String::as_str).collect() };
         if let Some(d) = dialects.iter().find(|d| !self.interfaces.knows(d)) {
             return Err(Error(format!("dialect does not implement ConvertToEmitCPatternInterface: {d}")));

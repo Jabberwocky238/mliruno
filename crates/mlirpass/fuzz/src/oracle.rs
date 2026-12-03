@@ -71,11 +71,13 @@ pub struct Mlirpass {
     pub opt: MlirOpt,
     pub interfaces: Interfaces<'static>,
     pub passes: Passes,
+    /// The threads everything runs on (`Invocation::executor` makes it one under `threading = false`).
+    pub pool: moremath::ThreadMulti,
 }
 
 impl Default for Mlirpass {
     fn default() -> Self {
-        Self { opt: MlirOpt::upstream(), interfaces: Interfaces::upstream(), passes: Passes::upstream() }
+        Self { opt: MlirOpt::upstream(), interfaces: Interfaces::upstream(), passes: Passes::upstream(), pool: moremath::ThreadMulti::default() }
     }
 }
 
@@ -92,7 +94,7 @@ impl Mlirpass {
     }
 
     pub fn run(&self, inv: &Invocation, src: &str) -> Result<String, (bool, String)> {
-        match catch_unwind(AssertUnwindSafe(|| inv.run_chunk(self.ctx(), src))) {
+        match catch_unwind(AssertUnwindSafe(|| inv.run_chunk(self.ctx(), src, &inv.executor(&self.pool)))) {
             Ok(Ok(out)) => Ok(out),
             Ok(Err(e)) => Err((false, e.0)),
             Err(p) => Err((true, p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| (*s).into())).unwrap_or_else(|| "panic".into()))),
@@ -100,7 +102,7 @@ impl Mlirpass {
     }
 
     pub fn normalize(&self, inv: &Invocation, text: &str) -> Result<String, String> {
-        catch_unwind(AssertUnwindSafe(|| Body::parse(self.ctx(), text).map(|mut b| inv.print(&mut b)).map_err(|e| e.0))).unwrap_or_else(|_| Err("panic reading mlir-opt's output".into()))
+        catch_unwind(AssertUnwindSafe(|| Body::parse(self.ctx(), text, &moremath::ThreadSingle).map(|mut b| inv.print(&mut b, &inv.executor(&self.pool))).map_err(|e| e.0))).unwrap_or_else(|_| Err("panic reading mlir-opt's output".into()))
     }
 
     pub fn judge(&self, tool: &MlirOptTool, src: &str, pipeline: &str) -> Outcome {

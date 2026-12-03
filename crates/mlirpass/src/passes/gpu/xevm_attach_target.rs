@@ -48,7 +48,7 @@ impl XevmAttachTarget {
 }
 
 impl crate::Run for XevmAttachTarget {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
         let target = self.target();
         let matcher = Regex(self.module.as_bytes());
         let mut modules = Vec::new();

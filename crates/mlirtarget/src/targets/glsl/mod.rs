@@ -21,7 +21,7 @@ pub struct GlslReader;
 impl GlslReader {
     pub fn read<X: moremath::Executor + Sync>(body: &mut Body<'_>, src: &str, stage: GlslStage, x: &X) -> Result<OpId, Error> {
         let op = GlslFormat::read_in(src, stage, body.ctx.opt)?;
-        let sub = Body::import_in(body.ctx, Module { items: vec![Item::Op(op)] }, x)?;
+        let sub = Body::import(body.ctx, Module { items: vec![Item::Op(op)] }, x)?;
         let shader = sub.first_op(sub.top_block(sub.root)).ok_or_else(|| Error::from("glsl: no shader was read"))?;
         let moved = shader.shift(&body.absorb(sub));
         body.detach(moved);

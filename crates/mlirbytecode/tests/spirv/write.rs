@@ -28,7 +28,7 @@ fn writes_as_mlir_translate() {
         let got = opt.parse(&text).map_err(|e| e.to_string()).and_then(|m| {
             let ops: Vec<Operation<'_>> = m.items.into_iter().filter_map(|i| if let Item::Op(o) = i { Some(o) } else { None }).collect();
             let module = find(&ops).ok_or("no spirv.module")?;
-            binaries.write("spirv", module).map_err(|e| e.0)
+            binaries.write("spirv", module, &moremath::ThreadSingle).map_err(|e| e.0)
         });
         match got {
             Ok(got) if got == want => exact += 1,

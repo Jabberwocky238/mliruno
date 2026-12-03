@@ -93,9 +93,9 @@ pub struct Optimize {
 }
 
 impl Run for Optimize {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, exec: &crate::Exec<'_>) -> Result<(), Error> {
         let mut pm = self.level.pipeline()?;
         pm.set_verify_each(false);
-        pm.run(body, op)
+        pm.run_exec(body, op, exec)
     }
 }

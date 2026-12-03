@@ -51,14 +51,15 @@ impl<'a> Bench<'a> {
 
     fn once(pass: &Mlirpass, inv: &mlirpass::Invocation, src: &str) -> Result<(Phases, String), String> {
         let t = Instant::now();
-        let mut body = inv.read(pass.ctx(), src).map_err(|e| e.0)?;
+        let x = inv.executor(&pass.pool);
+        let mut body = inv.read(pass.ctx(), src, &x).map_err(|e| e.0)?;
         let parse = t.elapsed();
         let t = Instant::now();
         let root = body.root;
-        inv.pipeline.run_on(&mut body, root, &inv.executor()).map_err(|e| e.0)?;
+        inv.pipeline.run(&mut body, root, &x).map_err(|e| e.0)?;
         let run = t.elapsed();
         let t = Instant::now();
-        let out = inv.print(&mut body);
+        let out = inv.print(&mut body, &x);
         Ok((Phases { parse, run, print: t.elapsed() }, out))
     }
 

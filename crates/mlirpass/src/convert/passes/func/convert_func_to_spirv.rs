@@ -9,7 +9,7 @@ pub struct ConvertFuncToSpirv {
 }
 
 impl crate::Run for ConvertFuncToSpirv {
-    fn run<'a>(&self, body: &mut crate::Body<'a>, op: crate::OpId) -> Result<(), mlirformat::Error> {
+    fn run<'a>(&self, body: &mut crate::Body<'a>, op: crate::OpId, _: &crate::Exec<'_>) -> Result<(), mlirformat::Error> {
         let env = TargetEnv::lookup(body, op);
         let types = SpirvTypes { env: &env, opts: SpirvOptions { emulate_lt32: self.emulate_lt32, emulate_unsupported_floats: self.emulate_floats, ..SpirvOptions::default() } };
         let tc = types.converter();

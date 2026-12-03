@@ -34,7 +34,7 @@ fn spirv_to_glsl_compiles() {
     let (mut ok, mut failed, mut unsupported) = (0, Vec::new(), BTreeMap::<String, usize>::new());
     for stem in stems.iter().filter(|s| filter.as_deref().is_none_or(|f| s.contains(f))) {
         let text = fs::read_to_string(Fixtures::dir().join(format!("{stem}.in.mlir"))).unwrap();
-        let body = Body::parse(ctx, &text).unwrap();
+        let body = Body::parse(ctx, &text, &moremath::ThreadSingle).unwrap();
         let module = body.ops_in(body.root).into_iter().find(|o| body[*o].name == "spirv.module").unwrap();
         let mut glsl = match SpirvGlsl.emit(&body, module, &moremath::ThreadSingle) {
             Ok(g) => g,

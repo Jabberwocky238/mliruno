@@ -7,7 +7,7 @@ pub struct MapMemrefSpirvStorageClass {
 }
 
 impl crate::Run for MapMemrefSpirvStorageClass {
-    fn run<'a>(&self, body: &mut crate::Body<'a>, op: crate::OpId) -> Result<(), mlirformat::Error> {
+    fn run<'a>(&self, body: &mut crate::Body<'a>, op: crate::OpId, _: &crate::Exec<'_>) -> Result<(), mlirformat::Error> {
         let mut api = match &*self.client_api {
             "vulkan" => ClientApi::Vulkan,
             "opencl" => ClientApi::OpenCl,

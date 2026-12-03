@@ -134,7 +134,7 @@ impl Body<'_> {
 }
 
 impl Run for PromoteBuffersToStack {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
         let flow = ViewFlow::new(body, op);
         let mut allocs = Vec::new();
         for o in body.ops_in(op) {

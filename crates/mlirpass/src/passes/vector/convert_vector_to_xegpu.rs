@@ -4,7 +4,7 @@ use crate::{pass, Body, GreedyConfig, OpId, PrepareVectorToMma, VectorToXegpu};
 pub struct ConvertVectorToXegpu;
 
 impl crate::Run for ConvertVectorToXegpu {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), mlirformat::Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), mlirformat::Error> {
         PrepareVectorToMma::promote_allocas(body, op);
         let mut set = crate::PatternSet::default();
         VectorToXegpu::patterns(&mut set);

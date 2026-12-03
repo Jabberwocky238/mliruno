@@ -32,9 +32,9 @@ impl SpirvBinary {
     }
 
     /// The `spirv.module` SPIR-V `bytes` hold, as a body of its own
-    pub fn read<'a>(&self, ctx: Ctx<'a>, bytes: &[u8]) -> Result<Body<'a>, Error> {
+    pub fn read<'a, X: moremath::Executor + Sync>(&self, ctx: Ctx<'a>, bytes: &[u8], x: &X) -> Result<Body<'a>, Error> {
         let op = SpirvReader { structurize: self.structurize }.read_in(bytes, ctx.opt)?;
-        Body::import(ctx, Module { items: vec![Item::Op(op)] })
+        Body::import(ctx, Module { items: vec![Item::Op(op)] }, x)
     }
 }
 

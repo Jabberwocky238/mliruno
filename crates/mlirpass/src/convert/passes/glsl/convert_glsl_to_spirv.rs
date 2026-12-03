@@ -18,7 +18,7 @@ impl ConvertGlslToSpirv {
 }
 
 impl Run for ConvertGlslToSpirv {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, exec: &crate::Exec<'_>) -> Result<(), Error> {
         let modules = GlslToSpirv::modules(body, op, self.client)?;
         let env = TargetEnv::parse(ConvertGlslToSpirv::TARGET_ENV).ok_or_else(|| Error(alloc::string::String::from("convert-glsl-to-spirv: a bad target env")))?;
         let types = SpirvTypes { env: &env, opts: SpirvOptions::default() };
@@ -36,7 +36,7 @@ impl Run for ConvertGlslToSpirv {
         GlslToSpirv::seal_kills(body, &modules);
         for m in modules {
             body[m].set(ConvertGlslToSpirv::ENV_ATTR, Attribute::dialect(ConvertGlslToSpirv::ENV_ATTR, ConvertGlslToSpirv::ENV_BODY));
-            SpirvUpdateVce.run(body, m)?;
+            crate::Run::run(&SpirvUpdateVce, body, m, exec)?;
         }
         Ok(())
     }

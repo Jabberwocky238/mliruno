@@ -13,7 +13,7 @@ pub struct ConvertFuncToLlvm {
 }
 
 impl Run for ConvertFuncToLlvm {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &mlirpass::Exec<'_>) -> Result<(), Error> {
         let options = LlvmOptions { index_bitwidth: self.index_bitwidth, bare_ptr: self.bare_ptr, ..LlvmOptions::default() }.at(body, op);
         let registry = LlvmConverter::identified_in(body, op);
         let mut tc = LlvmConverter::build(options);

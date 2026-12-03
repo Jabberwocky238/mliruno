@@ -10,7 +10,7 @@ pub struct GpuMapParallelLoops {
 }
 
 impl crate::Run for GpuMapParallelLoops {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
         let innermost = match &*self.policy.trim().to_lowercase() {
             "innermost-first" => true,
             "outermost-first" => false,

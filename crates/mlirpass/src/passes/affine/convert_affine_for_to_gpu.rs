@@ -131,7 +131,7 @@ impl ConvertAffineForToGpu {
 }
 
 impl crate::Run for ConvertAffineForToGpu {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
         let Some(&region) = body[op].regions.first() else { return Ok(()) };
         let loops: Vec<OpId> = body[region].blocks.iter().flat_map(|b| body.block_ops(*b)).filter(|o| body[*o].name == "affine.for").collect();
         for f in loops {

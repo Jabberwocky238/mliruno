@@ -13,7 +13,7 @@ pub struct ConvertXevmToLlvm {
 }
 
 impl Run for ConvertXevmToLlvm {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &mlirpass::Exec<'_>) -> Result<(), Error> {
         let mut patterns = ConversionPatterns::default();
         XevmToLlvm::populate(&mut patterns, XevmOptions { names: &self.names, allocas: &self.allocas });
         let mut target = ConversionTarget::default();

@@ -72,10 +72,10 @@ impl Lowered {
         GlslReader::read(&mut body, vert, GlslStage::Vertex, &moremath::ThreadSingle).map_err(|e| format!("vertex {e}"))?;
         GlslReader::read(&mut body, frag, GlslStage::Fragment, &moremath::ThreadSingle).map_err(|e| format!("fragment {e}"))?;
         let root = body.root;
-        link.run(&mut body, root).map_err(|e| e.to_string())?;
+        link.run(&mut body, root, &moremath::ThreadSingle).map_err(|e| e.to_string())?;
         let offsets = Lowered::offsets(&body)?;
-        spirv.run(&mut body, root).map_err(|e| e.to_string())?;
-        let shown = body.show(&opt, false, |_| true);
+        spirv.run(&mut body, root, &moremath::ThreadSingle).map_err(|e| e.to_string())?;
+        let shown = body.show(&opt, false, |_| true, &moremath::ThreadSingle);
         let mut modules = Vec::new();
         body.walk(root, &mut |o| modules.push(o));
         modules.retain(|&o| &*body[o].name == "spirv.module");
@@ -84,9 +84,9 @@ impl Lowered {
         for m in modules {
             let words = SpirvBinary::default().emit(&body, m, &moremath::ThreadSingle).map_err(|e| format!("{e}\n{shown}"))?;
             let bytes = SpirvBinary::bytes(&words);
-            if let Err(e) = SpirvBinary::default().read(Ctx::new(&opt, &interfaces), &bytes) {
+            if let Err(e) = SpirvBinary::default().read(Ctx::new(&opt, &interfaces), &bytes, &moremath::ThreadSingle) {
                 unread.push(e.0);
-                SpirvBinary { structurize: false, ..SpirvBinary::default() }.read(Ctx::new(&opt, &interfaces), &bytes).map_err(|e| format!("reading the SPIR-V back unstructured: {e}"))?;
+                SpirvBinary { structurize: false, ..SpirvBinary::default() }.read(Ctx::new(&opt, &interfaces), &bytes, &moremath::ThreadSingle).map_err(|e| format!("reading the SPIR-V back unstructured: {e}"))?;
             }
             stages.push(bytes);
         }

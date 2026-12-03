@@ -7,7 +7,7 @@ pub struct ConvertMathToXevm {
 }
 
 impl crate::Run for ConvertMathToXevm {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), mlirformat::Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &mlirpass::Exec<'_>) -> Result<(), mlirformat::Error> {
         let mut patterns = ConversionPatterns::default();
         MathToXevm::populate(&mut patterns, MathXevmOptions { convert_arith: self.convert_arith });
         let mut target = ConversionTarget::default();

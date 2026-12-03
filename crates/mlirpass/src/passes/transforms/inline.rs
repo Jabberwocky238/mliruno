@@ -749,7 +749,7 @@ pub struct Inline {
 }
 
 impl crate::Run for Inline {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, exec: &crate::Exec<'_>) -> Result<(), Error> {
         if !body.is_symbol_table(op) {
             return Err(Error(format!("'{}' op  was scheduled to run under the inliner, but does not define a symbol table", body[op].name)));
         }
@@ -780,10 +780,10 @@ impl crate::Run for Inline {
                 for &(_, callable) in &visited {
                     let name = String::from(&*body[callable].name);
                     if let Some(pm) = op_pipelines.iter().find(|p| p.anchor.as_deref() == Some(&*name)) {
-                        pm.run(body, callable)?;
+                        pm.run_exec(body, callable, exec)?;
                     } else if !default_text.is_empty() {
                         let pm = PassManager::parse(&reg, &format!("{name}({default_text})"))?;
-                        pm.run(body, callable)?;
+                        pm.run_exec(body, callable, exec)?;
                     }
                 }
                 for (n, _) in visited {

@@ -526,14 +526,7 @@ pub struct RemoveDeadValues {
 }
 
 impl Run for RemoveDeadValues {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
-        #[cfg(feature = "std")]
-        return self.run_in(body, op, &crate::Exec::from(&moremath::ThreadMulti::default()));
-        #[cfg(not(feature = "std"))]
-        self.run_in(body, op, &crate::Exec::from(&moremath::ThreadSingle))
-    }
-
-    fn run_in<'a>(&self, body: &mut Body<'a>, op: OpId, exec: &crate::Exec<'_>) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, exec: &crate::Exec<'_>) -> Result<(), Error> {
         let alive = Solver::liveness_in(body, op, exec);
         let cl = Rdv::cleanup_in(body, op, &alive, exec);
         cl.apply_in(body, op, exec);

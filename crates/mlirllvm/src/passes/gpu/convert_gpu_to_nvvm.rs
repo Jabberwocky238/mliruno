@@ -56,7 +56,7 @@ pub struct ConvertGpuToNvvm {
 }
 
 impl crate::Run for ConvertGpuToNvvm {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &mlirpass::Exec<'_>) -> Result<(), Error> {
         let blk = body.top_block(op);
         let funcs: Vec<OpId> = body.ops(blk).filter(|f| body[*f].name == "func.func").collect();
         for f in funcs {

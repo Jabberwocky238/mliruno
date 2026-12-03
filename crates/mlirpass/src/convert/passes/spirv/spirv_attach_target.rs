@@ -25,7 +25,7 @@ pub struct SpirvAttachTarget {
 }
 
 impl crate::Run for SpirvAttachTarget {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
         let known = |class: &str, name: &str| mlirbytecode::EnumSpec::of(class).is_some_and(|e| e.value(name).is_some());
         let fail = || Error(alloc::string::String::from("spirv-attach-target: invalid option"));
         for (class, v) in [("Version", &self.ver), ("ClientAPI", &self.client_api), ("Vendor", &self.vendor), ("DeviceType", &self.device_type)] {

@@ -53,7 +53,7 @@ impl ConvertMathToFuncs {
 }
 
 impl Run for ConvertMathToFuncs {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
         self.generate(body, op);
         let mut patterns = ConversionPatterns::default();
         MathToFuncs::populate(&mut patterns, self.convert_ctlz);

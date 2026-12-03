@@ -247,7 +247,7 @@ impl Calls {
 }
 
 #[pass("convert-spirv-entry-points", on = "builtin.module")]
-pub fn convert_spirv_entry_points<'a>(body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+pub fn convert_spirv_entry_points<'a>(body: &mut Body<'a>, op: OpId, exec: &crate::Exec<'_>) -> Result<(), Error> {
     let mut modules = Vec::new();
     body.walk(op, &mut |m| {
         if body[m].name == "spirv.module" && body.parent_op(m).is_some_and(|p| body[p].name == "gpu.module") {
@@ -258,7 +258,7 @@ pub fn convert_spirv_entry_points<'a>(body: &mut Body<'a>, op: OpId) -> Result<(
     let mut quiet = Quiet;
     let mut rw = Rewriter::new(body, &mut quiet);
     for m in modules {
-        crate::ConvertSpirvCfToCf.run(rw.body, m)?;
+        crate::Run::run(&crate::ConvertSpirvCfToCf, rw.body, m, exec)?;
         Calls::inline(&mut rw, m)?;
         let inner = rw.body.top_block(m);
         let ops = rw.body.block_ops(inner);

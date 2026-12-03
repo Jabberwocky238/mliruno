@@ -9,7 +9,7 @@ pub struct ConvertMemrefToSpirv {
 }
 
 impl crate::Run for ConvertMemrefToSpirv {
-    fn run<'a>(&self, body: &mut crate::Body<'a>, op: crate::OpId) -> Result<(), mlirformat::Error> {
+    fn run<'a>(&self, body: &mut crate::Body<'a>, op: crate::OpId, _: &crate::Exec<'_>) -> Result<(), mlirformat::Error> {
         let env = TargetEnv::lookup(body, op);
         let types = SpirvTypes { env: &env, opts: SpirvOptions { bool_bits: self.bool_bits, index64: self.index64, ..SpirvOptions::default() } };
         let tc = types.converter();

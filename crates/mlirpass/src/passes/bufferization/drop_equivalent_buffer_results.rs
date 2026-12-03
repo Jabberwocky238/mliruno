@@ -56,7 +56,7 @@ impl DropEquivalentBufferResults {
 }
 
 impl Run for DropEquivalentBufferResults {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
         let mut calls: BTreeMap<OpId, Vec<OpId>> = BTreeMap::new();
         let mut all = Vec::new();
         body.walk_post(op, &mut |o| {

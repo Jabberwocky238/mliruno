@@ -29,7 +29,7 @@ impl core::str::FromStr for ComplexRange {
 }
 
 impl Run for ConvertComplexToStandard {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
         let mut patterns = ConversionPatterns::default();
         ComplexToStd::populate(&mut patterns, self.range == ComplexRange::Improved);
         let mut target = ConversionTarget::default();

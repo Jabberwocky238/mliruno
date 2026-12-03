@@ -61,7 +61,7 @@ impl ConvertGpuToRocdl {
 }
 
 impl crate::Run for ConvertGpuToRocdl {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &mlirpass::Exec<'_>) -> Result<(), Error> {
         if body[op].get("llvm.data_layout").is_none() {
             body[op].set("llvm.data_layout", Attribute::str(AMDGCN_DATA_LAYOUT));
         }

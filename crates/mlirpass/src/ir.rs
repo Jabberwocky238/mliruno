@@ -2345,14 +2345,7 @@ impl<'i, 'a, X: moremath::Executor + Sync> Import<'i, 'a, X> {
 }
 
 impl<'a> Body<'a> {
-    pub fn import(ctx: crate::Ctx<'a>, m: Module<'a>) -> Result<Self, Error> {
-        #[cfg(feature = "std")]
-        return Body::import_in(ctx, m, &moremath::ThreadMulti::from(core::num::NonZeroUsize::MIN));
-        #[cfg(not(feature = "std"))]
-        Body::import_in(ctx, m, &moremath::ThreadSingle)
-    }
-
-    pub fn import_in<X: moremath::Executor + Sync>(ctx: crate::Ctx<'a>, m: Module<'a>, x: &X) -> Result<Self, Error> {
+    pub fn import<X: moremath::Executor + Sync>(ctx: crate::Ctx<'a>, m: Module<'a>, x: &X) -> Result<Self, Error> {
         let mut aliases = Aliases::default();
         let mut items = Vec::new();
         let mut ops = Vec::new();
@@ -2647,10 +2640,8 @@ impl Names {
         namer.op(root);
         let bbs = namer.drain(stack);
         let max = namer.max.max(namer.next.value);
-        #[cfg(feature = "std")]
-        n.spell(max, bbs, &moremath::ThreadMulti::from(core::num::NonZeroUsize::MIN));
-        #[cfg(not(feature = "std"))]
-        n.spell(max, bbs, &moremath::ThreadSingle);
+        n.nums = (0..max as usize).map(|i| format!("{i}")).collect();
+        n.bbs = (0..bbs).map(|i| format!("bb{i}")).collect();
         n
     }
 
@@ -2893,25 +2884,11 @@ impl<'a> Body<'a> {
         Names::of(self, self.root, false)
     }
 
-    pub fn show(&self, opt: &MlirOpt, generic: bool, keep: impl Fn(&Item<'_>) -> bool) -> String {
-        #[cfg(feature = "std")]
-        return self.render(opt, generic, true, keep, &moremath::ThreadMulti::from(core::num::NonZeroUsize::MIN));
-        #[cfg(not(feature = "std"))]
-        self.render(opt, generic, true, keep, &moremath::ThreadSingle)
-    }
-
-    pub fn show_in<X: moremath::Executor + Sync>(&self, opt: &MlirOpt, generic: bool, keep: impl Fn(&Item<'_>) -> bool, x: &X) -> String {
+    pub fn show<X: moremath::Executor + Sync>(&self, opt: &MlirOpt, generic: bool, keep: impl Fn(&Item<'_>) -> bool, x: &X) -> String {
         self.render(opt, generic, true, keep, x)
     }
 
-    pub fn show_local_scope(&self, opt: &MlirOpt, generic: bool, keep: impl Fn(&Item<'_>) -> bool) -> String {
-        #[cfg(feature = "std")]
-        return self.render(opt, generic, false, keep, &moremath::ThreadMulti::from(core::num::NonZeroUsize::MIN));
-        #[cfg(not(feature = "std"))]
-        self.render(opt, generic, false, keep, &moremath::ThreadSingle)
-    }
-
-    pub fn show_local_scope_in<X: moremath::Executor + Sync>(&self, opt: &MlirOpt, generic: bool, keep: impl Fn(&Item<'_>) -> bool, x: &X) -> String {
+    pub fn show_local_scope<X: moremath::Executor + Sync>(&self, opt: &MlirOpt, generic: bool, keep: impl Fn(&Item<'_>) -> bool, x: &X) -> String {
         self.render(opt, generic, false, keep, x)
     }
 
@@ -2986,19 +2963,14 @@ impl<'a> Body<'a> {
         Export::new(self, &names, true).op(id).into_static()
     }
 
-    pub fn parse(ctx: crate::Ctx<'a>, src: &'a str) -> Result<Self, Error> {
-        let m = ctx.opt.parse(src).map_err(|e| Error(format!("{e}")))?;
-        Body::import(ctx, m)
-    }
-
-    pub fn parse_file(ctx: crate::Ctx<'a>, src: &'a str, name: &str) -> Result<Self, Error> {
-        let m = ctx.opt.parse_file(src, name).map_err(|e| Error(format!("{e}")))?;
-        Body::import(ctx, m)
-    }
-
-    pub fn parse_in<X: moremath::Executor + Sync>(ctx: crate::Ctx<'a>, src: &'a str, x: &X) -> Result<Self, Error> {
+    pub fn parse<X: moremath::Executor + Sync>(ctx: crate::Ctx<'a>, src: &'a str, x: &X) -> Result<Self, Error> {
         let m = ctx.opt.parse_in(src, x).map_err(|e| Error(format!("{e}")))?;
-        Body::import_in(ctx, m, x)
+        Body::import(ctx, m, x)
+    }
+
+    pub fn parse_file<X: moremath::Executor + Sync>(ctx: crate::Ctx<'a>, src: &'a str, name: &str, x: &X) -> Result<Self, Error> {
+        let m = ctx.opt.parse_file_in(src, name, x).map_err(|e| Error(format!("{e}")))?;
+        Body::import(ctx, m, x)
     }
 }
 

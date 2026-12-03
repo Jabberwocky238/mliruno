@@ -60,8 +60,9 @@ impl ConvertToLlvm {
     fn configure<'p>(_: bool, _: &mut ConversionPatterns<'p>, _: usize, _: LlvmOptions, _: &mut ConversionTarget<'_>) {}
 }
 
-impl Run for ConvertToLlvm {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+impl ConvertToLlvm {
+    /// The conversion of one op, isolated from the others (`Body::run_local`).
+    fn convert<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
         let nvvm = self.dynamic && Self::nvvm_target(body, op);
         let llvm = LlvmOptions { gpu_spaces: Self::gpu_spaces(nvvm), ptr_spaces: cfg!(feature = "dialect.ptr"), ..LlvmOptions::derived() }.at(body, op);
         let registry = LlvmConverter::identified_in(body, op);
@@ -86,7 +87,10 @@ impl Run for ConvertToLlvm {
         Converter::new(&target, &patterns, ConversionConfig { rollback: self.rollback, ..ConversionConfig::default() }).apply(body, &[op], Mode::Partial)
     }
 
-    fn run_in<'a>(&self, body: &mut Body<'a>, op: OpId, exec: &crate::Exec<'_>) -> Result<(), Error> {
-        body.run_local(op, exec, &|b, o| Run::run(self, b, o))
+}
+
+impl Run for ConvertToLlvm {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, exec: &mlirpass::Exec<'_>) -> Result<(), Error> {
+        body.run_local(op, exec, &|b, o| self.convert(b, o))
     }
 }

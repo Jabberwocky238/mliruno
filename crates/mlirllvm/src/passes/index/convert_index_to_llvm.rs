@@ -10,7 +10,7 @@ pub struct ConvertIndexToLlvm {
 }
 
 impl Run for ConvertIndexToLlvm {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &mlirpass::Exec<'_>) -> Result<(), Error> {
         let tc = LlvmConverter::build(LlvmOptions::bitwidth(self.index_bitwidth).at(body, op));
         let mut patterns = ConversionPatterns::default();
         let i = patterns.converter(&tc);

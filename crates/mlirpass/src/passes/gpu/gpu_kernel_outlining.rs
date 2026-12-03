@@ -43,7 +43,7 @@ impl GpuKernelOutlining {
 }
 
 impl crate::Run for GpuKernelOutlining {
-    fn run<'a>(&self, body: &mut Body<'a>, module: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, module: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
         let layout = if self.data_layout.is_empty() {
             None
         } else {

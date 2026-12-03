@@ -89,7 +89,7 @@ impl ConvertSpirvCfToCf {
 }
 
 impl crate::Run for ConvertSpirvCfToCf {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
         let mut quiet = Quiet;
         let mut rw = Rewriter::new(body, &mut quiet);
         while let Some(&s) = Self::ops(rw.body, op, Spirv::Structured).first() {

@@ -9,7 +9,7 @@ pub struct ResolveShapedTypeResultDims {
 }
 
 impl Run for ResolveShapedTypeResultDims {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
         let mut set = PatternSet::default();
         ResolveDims::patterns(&mut set);
         ResolveRankedShapedTypeResultDims::resolve(body, op, &set, self.error_on_limit)

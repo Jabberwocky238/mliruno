@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 use mlirformat::Error;
 use mlirllvm::RelocKind;
 
-use super::{Arch, Put, Strings, Target, Text};
+use super::{Arch, Obj, Put, Strings, Target};
 
 const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
 const IMAGE_FILE_MACHINE_ARM64: u16 = 0xaa64;
@@ -18,7 +18,11 @@ const IMAGE_SYM_CLASS_EXTERNAL: u8 = 2;
 const IMAGE_SYM_CLASS_STATIC: u8 = 3;
 const IMAGE_SYM_DTYPE_FUNCTION: u16 = 0x20;
 
-pub(super) fn write(target: Target, text: &Text) -> Result<Vec<u8>, Error> {
+pub(super) fn write(target: Target, obj: &Obj) -> Result<Vec<u8>, Error> {
+    if obj.sections.len() > 1 {
+        return Err(Error("no data sections in COFF yet".into()));
+    }
+    let text = &obj.sections[0];
     let machine = match target.arch {
         Arch::X86_64 => IMAGE_FILE_MACHINE_AMD64,
         Arch::AArch64 => IMAGE_FILE_MACHINE_ARM64,
@@ -67,10 +71,10 @@ pub(super) fn write(target: Target, text: &Text) -> Result<Vec<u8>, Error> {
     symtab.u16(0);
     symtab.u8(0);
     symtab.extend_from_slice(&[0; 3]);
-    for s in &text.symbols {
+    for s in &obj.symbols {
         name8(&mut symtab, &mut strings, &s.name);
         match s.defined {
-            Some((at, _)) => {
+            Some((_, at, _)) => {
                 symtab.u32(at as u32);
                 symtab.u16(1);
             }
@@ -90,7 +94,7 @@ pub(super) fn write(target: Target, text: &Text) -> Result<Vec<u8>, Error> {
     let text_at = header.next_multiple_of(16);
     let reloc_at = text_at + text.bytes.len();
     let sym_at = reloc_at + relocs.len();
-    let nsyms = first + text.symbols.len() as u32;
+    let nsyms = first + obj.symbols.len() as u32;
 
     let mut out = Vec::new();
     out.u16(machine);

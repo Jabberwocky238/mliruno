@@ -73,16 +73,18 @@ fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         let text = String::from_utf8(bytes).map_err(|_| "the input is not text, LLVM IR or bitcode")?;
         if mlirbytecode::Read::recognizes(&mlirbytecode::LlvmIrFormat::default(), text.as_bytes()) { mlirbytecode::LlvmIrFormat::to_mlir(&text)? } else { text }
     };
-    let out = inv.run(Ctx::new(&opt, &interfaces), &src)?;
+    // The one thread pool everything below runs on (one thread under `--mlir-disable-threading`).
+    let pool = moremath::ThreadMulti::default();
+    let x = inv.executor(&pool);
+    let out = inv.run(Ctx::new(&opt, &interfaces), &src, &x)?;
     match llc.emit.as_deref() {
         None => {}
         Some("obj") => {
             let triple = llc.triple.as_deref().ok_or("--emit=obj needs --target=<triple>")?;
             let target = mlirtarget::object::Target::parse(triple)?;
-            let x = inv.executor();
-            let mut body = mlirpass::Body::parse_in(Ctx::new(&opt, &interfaces), &out, &x)?;
+            let mut body = mlirpass::Body::parse(Ctx::new(&opt, &interfaces), &out, &x)?;
             let root = body.root;
-            llc.level.pipeline()?.run_on(&mut body, root, &x)?;
+            llc.level.pipeline()?.run(&mut body, root, &x)?;
             let code = mlirtarget::object::compile(&body, root, target, llc.level, &x)?;
             let bytes = mlirtarget::object::write(target, &code)?;
             match inv.output.as_deref() {

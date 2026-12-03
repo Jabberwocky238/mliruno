@@ -10,7 +10,7 @@ pub struct ConvertFuncToEmitc {
 }
 
 impl Run for ConvertFuncToEmitc {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
         let tc = Emitc::type_converter(false);
         let mut patterns = ConversionPatterns::default();
         let i = patterns.converter(&tc);

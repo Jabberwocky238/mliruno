@@ -102,14 +102,7 @@ impl Rewrite<'_, '_, '_> {
 pub struct Sccp;
 
 impl Run for Sccp {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
-        #[cfg(feature = "std")]
-        return self.run_in(body, op, &crate::Exec::from(&moremath::ThreadMulti::default()));
-        #[cfg(not(feature = "std"))]
-        self.run_in(body, op, &crate::Exec::from(&moremath::ThreadSingle))
-    }
-
-    fn run_in<'a>(&self, body: &mut Body<'a>, op: OpId, exec: &crate::Exec<'_>) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, exec: &crate::Exec<'_>) -> Result<(), Error> {
         let lat = Solver::solve_in(body, op, exec);
         let lat = &lat;
         let mut done = body.for_each_child(op, exec, &|b: &mut Body<'a>, c| Rewrite { body: b, lat, folder: BTreeMap::new() }.run_op(c));

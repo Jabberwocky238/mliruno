@@ -287,7 +287,7 @@ impl Constant {
 }
 
 /// The function's `llvm.alloca`s of a constant count: each one's result, size and alignment, for
-/// the frame to hold.
+/// the frame to hold (one of a count that varies takes the stack as it runs).
 pub struct Allocas;
 
 impl Allocas {
@@ -302,14 +302,16 @@ impl Allocas {
                     Some(Attribute::Type(t)) => t.clone(),
                     _ => return Err(Error("llvm.alloca without an element type".into())),
                 };
-                let count = body[op]
+                let Some(count) = body[op]
                     .operands
                     .first()
                     .and_then(|&n| body.def_op(n))
                     .filter(|&d| body[d].name == "llvm.mlir.constant")
                     .map(|d| Constant::bits(body, d, crate::codegen::Mvt::I64))
                     .transpose()?
-                    .ok_or_else(|| Error("llvm.alloca of a count not constant".into()))?;
+                else {
+                    continue;
+                };
                 let dl = crate::DataLayout::closest(body, op);
                 let align = body[op].get("alignment").and_then(|a| Attrs::as_int(a).ok()).map_or(dl.abi_align(&elem), |a| a.cast_unsigned()).max(1);
                 out.push((body[op].results[0], dl.size(&elem) * count, align));

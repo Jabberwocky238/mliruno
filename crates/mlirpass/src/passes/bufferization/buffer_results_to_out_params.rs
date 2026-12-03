@@ -225,7 +225,7 @@ impl BufferResultsToOutParams {
 }
 
 impl Run for BufferResultsToOutParams {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
         let mut sizes = BTreeMap::new();
         let top = body[body[op].regions[0]].blocks[0];
         for f in body.block_ops(top) {

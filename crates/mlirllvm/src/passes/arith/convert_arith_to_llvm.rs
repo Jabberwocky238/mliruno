@@ -11,7 +11,7 @@ pub struct ConvertArithToLlvm {
 }
 
 impl Run for ConvertArithToLlvm {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &mlirpass::Exec<'_>) -> Result<(), Error> {
         let tc = LlvmConverter::build(LlvmOptions::bitwidth(self.index_bitwidth).at(body, op));
         let mut patterns = ConversionPatterns::default();
         let i = patterns.converter(&tc);

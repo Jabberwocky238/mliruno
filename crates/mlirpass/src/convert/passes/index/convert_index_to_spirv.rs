@@ -7,7 +7,7 @@ pub struct ConvertIndexToSpirv {
 }
 
 impl crate::Run for ConvertIndexToSpirv {
-    fn run<'a>(&self, body: &mut crate::Body<'a>, op: crate::OpId) -> Result<(), mlirformat::Error> {
+    fn run<'a>(&self, body: &mut crate::Body<'a>, op: crate::OpId, _: &crate::Exec<'_>) -> Result<(), mlirformat::Error> {
         let env = TargetEnv::lookup(body, op);
         let types = SpirvTypes { env: &env, opts: SpirvOptions { index64: self.index64, ..SpirvOptions::default() } };
         let tc = types.converter();

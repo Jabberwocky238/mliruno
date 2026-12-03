@@ -242,7 +242,7 @@ impl GlslDefaultBlock {
 }
 
 impl Run for GlslDefaultBlock {
-    fn run<'a>(&self, body: &mut Body<'a>, op: OpId) -> Result<(), Error> {
+    fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
         let mut shaders = Vec::new();
         body.walk(op, &mut |o| shaders.push(o));
         shaders.retain(|&o| *body[o].name == *GlslShader::NAME);
