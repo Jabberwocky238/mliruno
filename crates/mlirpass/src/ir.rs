@@ -347,6 +347,21 @@ pub struct Journal<'a> {
     outer_mark: u32,
 }
 
+impl Journal<'_> {
+    /// The journal of a body lent out: it goes on from this one's clock and epochs, since the
+    /// lent seg keeps the `born` marks and saved epochs this one wrote (a fresh journal, counting
+    /// from 0 again, would take ops for new or already saved and leave them out of a rollback).
+    fn lent(&self) -> Self {
+        Self { clock: self.clock, next_epoch: self.next_epoch, ..Self::default() }
+    }
+
+    /// Takes on the counters of a lent journal coming back, for the marks it left in its seg.
+    fn returned(&mut self, lent: &Self) {
+        self.clock = self.clock.max(lent.clock);
+        self.next_epoch = self.next_epoch.max(lent.next_epoch);
+    }
+}
+
 impl PartialEq for Journal<'_> {
     fn eq(&self, _: &Self) -> bool {
         true
@@ -950,7 +965,7 @@ impl<'a> Body<'a> {
         let (s, parent) = (op.seg(), Lent(self.links(op)));
         let seg = self.take_seg(s);
         self.seg_mut(s).away = Some(parent.0);
-        let mut sub = Body { ctx: self.ctx, segs: alloc::vec![Seg::default(), seg], seg0: s - 1, home: s - 1, root: OpId::at(s - 1, 0), items: Vec::new(), journal: Journal::default(), outside: None, diagnostics: Vec::new(), symbols: SymbolIndex::default() };
+        let mut sub = Body { ctx: self.ctx, segs: alloc::vec![Seg::default(), seg], seg0: s - 1, home: s - 1, root: OpId::at(s - 1, 0), items: Vec::new(), journal: self.journal.lent(), outside: None, diagnostics: Vec::new(), symbols: SymbolIndex::default() };
         let root = sub.create(OpData::named("builtin.module"), &[]);
         sub.root = root;
         for n in attrs {
@@ -969,6 +984,7 @@ impl<'a> Body<'a> {
         let seg = sub.segs.pop().expect("the lent seg");
         self.put_seg(op.seg(), seg);
         self.diagnostics.append(&mut sub.diagnostics);
+        self.journal.returned(&sub.journal);
         self.raw_links(op, at.0);
         if let Some(b) = at.0.parent {
             self[b].ordered.set(0);

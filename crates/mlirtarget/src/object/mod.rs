@@ -18,7 +18,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use mlirformat::Error;
-use mlirllvm::{DataKind, Layout, Legal, Linkage, MachineCode, ModuleData, RelocKind, VaList};
+use mlirllvm::{DataKind, Layout, Legal, Linkage, MachineCode, ModuleData, Pairs, RelocKind, VaList};
 use mlirpass::{Body, Emit, OpId, OptLevel};
 
 /// The instruction set an object file is for.
@@ -110,7 +110,14 @@ impl Target {
             (Arch::X86, _) => VaList::Pointer { slot: 4, max_align: 4 },
             (Arch::Mips32 | Arch::Riscv32, _) => VaList::Pointer { slot: 4, max_align: 8 },
         };
-        Legal { ptr_bits, reg_bits, soft_float: self.arch == Arch::Riscv32, va_list }
+        // o32 and n64 put a two-register scalar on an even register (and an aligned slot); RV32's
+        // psABI does for a variadic one
+        let pairs = match self.arch {
+            Arch::Mips32 | Arch::Mips64 => Pairs::All,
+            Arch::Riscv32 => Pairs::Variadic,
+            _ => Pairs::None,
+        };
+        Legal { ptr_bits, reg_bits, soft_float: self.arch == Arch::Riscv32, va_list, pairs }
     }
 }
 
@@ -174,6 +181,8 @@ enum Kind {
     Bss,
     ThreadData,
     ThreadBss,
+    /// Mach-O's TLV descriptors (`__thread_vars`): `_tlv_bootstrap`, 0, the initial value.
+    ThreadVars,
     InitArray,
     FiniArray,
 }
@@ -203,7 +212,10 @@ struct Obj {
 }
 
 struct Symbol {
+    /// The name as the object file has it, past the `\\01` of an asm label (`verbatim`).
     name: String,
+    /// No C prefix (`_` on Mach-O): the name was given in full (`@"\\01_fputs"`).
+    verbatim: bool,
     /// Section, offset and size; `None`: undefined.
     defined: Option<(usize, u64, u64)>,
     linkage: Linkage,
@@ -230,14 +242,15 @@ impl Obj {
         // (section kind, offset, relocation) until the symbols are known
         let mut pending: Vec<(Kind, u64, String, RelocKind, i64)> = Vec::new();
         for f in &m.code {
-            if symbols.iter().any(|s| s.name == f.name) {
+            if symbols.iter().any(|s| s.name == label(&f.name).0) {
                 return Err(Error(format!("@{} is defined twice", f.name)));
             }
             pad(target, &mut text.bytes);
             let at = text.bytes.len();
             text.bytes.extend_from_slice(&f.bytes);
             let linkage = m.data.functions.get(&f.name).copied().unwrap_or(Linkage::Global);
-            symbols.push(Symbol { name: f.name.clone(), defined: Some((0, at as u64, f.bytes.len() as u64)), linkage, func: true, tls: false });
+            let (name, verbatim) = label(&f.name);
+            symbols.push(Symbol { name, verbatim, defined: Some((0, at as u64, f.bytes.len() as u64)), linkage, func: true, tls: false });
             for r in &f.relocs {
                 pending.push((Kind::Text, (at + r.offset) as u64, r.symbol.clone(), r.kind, 0));
             }
@@ -259,7 +272,7 @@ impl Obj {
                 if k != kind {
                     continue;
                 }
-                if symbols.iter().any(|s| s.name == d.name) {
+                if symbols.iter().any(|s| s.name == label(&d.name).0) {
                     return Err(Error(format!("@{} is defined twice", d.name)));
                 }
                 sec.align = sec.align.max(d.align);
@@ -273,7 +286,7 @@ impl Obj {
                 for r in &d.relocs {
                     pending.push((kind, at + r.offset, r.symbol.clone(), abs, r.addend));
                 }
-                symbols.push(Symbol { name: d.name.clone(), defined: Some((usize::MAX, at, d.size)), linkage: d.linkage, func: false, tls: matches!(kind, Kind::ThreadData | Kind::ThreadBss) });
+                symbols.push(Symbol { name: label(&d.name).0, verbatim: label(&d.name).1, defined: Some((usize::MAX, at, d.size)), linkage: d.linkage, func: false, tls: matches!(kind, Kind::ThreadData | Kind::ThreadBss) });
             }
             if sec.size > 0 {
                 let index = sections.len();
@@ -284,6 +297,25 @@ impl Obj {
                 }
                 sections.push(sec);
             }
+        }
+        if target.format == Format::MachO && symbols.iter().any(|s| s.tls && s.defined.is_some()) {
+            // Mach-O: each `thread_local` is a descriptor; its bytes are `<name>$tlv$init`.
+            let index = sections.len();
+            let mut sec = Section { kind: Kind::ThreadVars, bytes: Vec::new(), size: 0, align: 8, relocs: Vec::new() };
+            let mut vars = Vec::new();
+            for s in symbols.iter_mut().filter(|s| s.tls && s.defined.is_some()) {
+                let init = format!("{}$tlv$init", s.name);
+                let name = core::mem::replace(&mut s.name, init);
+                let at = sec.bytes.len() as u64;
+                sec.bytes.extend_from_slice(&[0; 24]);
+                pending.push((Kind::ThreadVars, at, String::from("_tlv_bootstrap"), RelocKind::Abs64, 0));
+                pending.push((Kind::ThreadVars, at + 16, s.name.clone(), RelocKind::Abs64, 0));
+                vars.push(Symbol { name, verbatim: s.verbatim, defined: Some((index, at, 24)), linkage: s.linkage, func: false, tls: false });
+                s.linkage = Linkage::Local;
+            }
+            sec.size = sec.bytes.len() as u64;
+            symbols.extend(vars);
+            sections.push(sec);
         }
         for (kind, list) in [(Kind::InitArray, &m.data.ctors), (Kind::FiniArray, &m.data.dtors)] {
             if list.is_empty() {
@@ -296,17 +328,25 @@ impl Obj {
             }
             sections.push(sec);
         }
-        let mut undefined: Vec<String> = pending.iter().map(|p| p.2.clone()).filter(|n| !symbols.iter().any(|s| &s.name == n)).collect();
+        for p in pending.iter_mut() {
+            let (n, v) = label(&p.2);
+            if v {
+                p.2 = alloc::format!("\u{1}{n}");
+            }
+        }
+        let mut undefined: Vec<String> = pending.iter().map(|p| p.2.clone()).filter(|n| !symbols.iter().any(|s| s.name == label(n).0)).collect();
         undefined.sort();
         undefined.dedup();
         symbols.extend(undefined.into_iter().map(|name| {
             let tls = m.data.thread_locals.contains(&name);
-            Symbol { name, defined: None, linkage: Linkage::Global, func: false, tls }
+            let (name, verbatim) = label(&name);
+            Symbol { name, verbatim, defined: None, linkage: Linkage::Global, func: false, tls }
         }));
         for (kind, offset, name, rk, addend) in pending {
+            let name = label(&name).0;
             let symbol = symbols.iter().position(|s| s.name == name).expect("every symbol listed");
             let sec = sections.iter_mut().find(|s| s.kind == kind).expect("the section");
-            clear(&mut sec.bytes, offset as usize, rk);
+            clear(target, &mut sec.bytes, offset as usize, rk);
             sec.relocs.push(Reloc { offset, symbol, kind: rk, addend });
         }
         if word == 4 && sections.iter().any(|s| s.size > u64::from(u32::MAX)) {
@@ -317,6 +357,15 @@ impl Obj {
 
     fn defined(&self, symbol: usize) -> bool {
         self.symbols[symbol].defined.is_some()
+    }
+}
+
+/// A symbol's name in the object file, and whether it is an asm label given in full (LLVM's
+/// `\\01` prefix: no C prefix added).
+fn label(name: &str) -> (String, bool) {
+    match name.strip_prefix('\u{1}').or_else(|| name.strip_prefix("\\01")) {
+        Some(rest) => (String::from(rest), true),
+        None => (String::from(name), false),
     }
 }
 
@@ -335,23 +384,32 @@ fn pad(target: Target, bytes: &mut Vec<u8>) {
 }
 
 /// Clears the bits a relocation of `kind` at `at` writes, leaving the rest of the instructions.
-fn clear(bytes: &mut [u8], at: usize, kind: RelocKind) {
+fn clear(target: Target, bytes: &mut [u8], at: usize, kind: RelocKind) {
     let mask = |bytes: &mut [u8], i: usize, keep: u32| {
         let w = u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]) & keep;
+        bytes[i..i + 4].copy_from_slice(&w.to_le_bytes());
+    };
+    let or = |bytes: &mut [u8], i: usize, bits: u32| {
+        let w = u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]) | bits;
         bytes[i..i + 4].copy_from_slice(&w.to_le_bytes());
     };
     match kind {
         RelocKind::Abs64 => bytes[at..at + 8].fill(0),
         RelocKind::Abs32 | RelocKind::Rel32 => bytes[at..at + 4].fill(0),
         RelocKind::Branch26 => mask(bytes, at, 0xfc00_0000),
+        // `HI16` / `HIGHER` / `HIGHEST` count on the parts below each being added sign-extended
+        // (`addiu`, `daddiu`), as a linker computes them: the `ori` of `li` becomes that.
         RelocKind::MipsHiLo => {
-            for i in [0, 4] {
-                mask(bytes, at + i, 0xffff_0000);
-            }
+            mask(bytes, at, 0xffff_0000);
+            mask(bytes, at + 4, 0x03ff_0000);
+            let add = if target.arch == Arch::Mips64 { 0x19 } else { 0x09 };
+            or(bytes, at + 4, add << 26);
         }
         RelocKind::MipsAbs64 => {
-            for i in [0, 4, 12, 20] {
-                mask(bytes, at + i, 0xffff_0000);
+            mask(bytes, at, 0xffff_0000);
+            for i in [4, 12, 20] {
+                mask(bytes, at + i, 0x03ff_0000);
+                or(bytes, at + i, 0x19 << 26);
             }
         }
         RelocKind::RiscvCall | RelocKind::RiscvHiLo => {
@@ -364,6 +422,25 @@ fn clear(bytes: &mut [u8], at: usize, kind: RelocKind) {
             mask(bytes, at + 4, 0xffc0_03ff);
         }
         RelocKind::GotPcRel => bytes[at..at + 4].fill(0),
+        RelocKind::Tls => match (target.arch, target.format) {
+            (Arch::AArch64, Format::MachO) => {
+                mask(bytes, at, 0x9f00_001f);
+                mask(bytes, at + 4, 0xffc0_03ff);
+            }
+            (Arch::AArch64, _) => {
+                mask(bytes, at, 0xffc0_03ff);
+                mask(bytes, at + 4, 0xffc0_03ff);
+            }
+            (Arch::Mips32 | Arch::Mips64, _) => {
+                mask(bytes, at, 0xffff_0000);
+                mask(bytes, at + 4, 0xffff_0000);
+            }
+            (Arch::Riscv32, _) => {
+                mask(bytes, at, 0x0000_0fff);
+                mask(bytes, at + 4, 0x000f_ffff);
+            }
+            _ => bytes[at..at + 4].fill(0),
+        },
     }
 }
 

@@ -412,6 +412,8 @@ impl Lower<'_, '_> {
                 (XForm::LogicalImm64XFORM, Out::I(c)) => Out::I(Logical::encode(c.cast_unsigned(), 64).map_or(0, u64::cast_signed)),
                 (XForm::Fpimm32XForm, Out::I(c)) => Out::I(FpImm::f32(c.cast_unsigned()).unwrap_or(0)),
                 (XForm::Fpimm64XForm, Out::I(c)) => Out::I(FpImm::f64(c.cast_unsigned()).unwrap_or(0)),
+                // `AArch64CC::getInvertedCondCode`: the low bit flipped
+                (XForm::InvCondXFORM, Out::I(c)) => Out::I(c ^ 1),
                 (x, o) => return Err(Error(alloc::format!("{x:?} of {o:?}"))),
             },
             DagDst::Extract(inner, _) | DagDst::SubregToReg(inner, _) | DagDst::Copy(inner) => self.dst_operand(inner, m, temps, ftemps, class)?,

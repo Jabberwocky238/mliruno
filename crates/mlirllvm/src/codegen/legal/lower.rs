@@ -38,6 +38,8 @@ pub struct Tr<'x, 'a> {
     region: RegionId,
     cur: BlockId,
     loc: Option<Str<'a>>,
+    /// The module's `thread_local` globals.
+    tls: &'x alloc::collections::BTreeSet<String>,
 }
 
 fn int(w: u32) -> T {
@@ -115,18 +117,25 @@ fn c_order(o: i64) -> i64 {
 }
 
 impl<'x, 'a> Tr<'x, 'a> {
-    pub fn run(body: &'x mut Body<'a>, f: OpId, legal: &'x Legal, layout: &'x Layout) -> Result<(), Error> {
+    pub fn run(body: &'x mut Body<'a>, f: OpId, legal: &'x Legal, layout: &'x Layout, tls: &'x alloc::collections::BTreeSet<String>) -> Result<(), Error> {
         let region = body[f].regions[0];
         let old: Vec<BlockId> = body[region].blocks.iter().copied().collect();
         let order = rpo(body, old[0]);
-        let mut tr = Tr { body, legal, layout, map: BTreeMap::new(), blocks: BTreeMap::new(), region, cur: old[0], loc: None };
+        let mut tr = Tr { body, legal, layout, map: BTreeMap::new(), blocks: BTreeMap::new(), region, cur: old[0], loc: None, tls };
         for &b in &order {
             let nb = tr.body.add_block(region, &[]);
             tr.blocks.insert(b, nb);
+            let mut words = 0;
             for a in tr.body[b].args.iter().copied().collect::<Vec<_>>() {
                 let t = tr.body[a].ty.owned();
+                // the parameters as the arguments are passed (`call_op`): a pair on an even word
+                if b == old[0] && legal.pairs == super::Pairs::All && tr.pair(&t)? && words % 2 == 1 {
+                    tr.body.add_arg(nb, int(legal.reg_bits));
+                    words += 1;
+                }
                 let mut leaves = Vec::new();
                 for (lt, _) in tr.leaves(&t)? {
+                    words += tr.words(&lt);
                     leaves.push(tr.body.add_arg(nb, lt));
                 }
                 tr.map.insert(a, leaves);
@@ -410,7 +419,8 @@ impl<'x, 'a> Tr<'x, 'a> {
         let outs: Vec<V> = self.body[op].results.iter().copied().collect();
         match name.as_str() {
             "llvm.mlir.constant" => self.constant(op),
-            "llvm.mlir.zero" | "llvm.mlir.undef" | "llvm.mlir.poison" => {
+            // `ub.poison` is what `remove-dead-values` leaves for a value no one reads
+            "llvm.mlir.zero" | "llvm.mlir.undef" | "llvm.mlir.poison" | "ub.poison" => {
                 let t = self.ty(outs[0]);
                 let z = self.zeros(&t)?;
                 self.set(outs[0], z);
@@ -582,6 +592,12 @@ impl<'x, 'a> Tr<'x, 'a> {
                     }
                 }
                 self.set(outs[0], r);
+                Ok(())
+            }
+            "llvm.mlir.addressof" if self.body[op].get("global_name").and_then(|a| crate::Attrs::as_symbol(a).ok()).is_some_and(|g| self.tls.contains(g)) => {
+                let g = self.body[op].get("global_name").cloned().expect("a global");
+                let p = self.v("llvm.intr.threadlocal.address", &[], ptr(), vec![("global_name", g)]);
+                self.set(outs[0], vec![p]);
                 Ok(())
             }
             "llvm.atomicrmw" => self.atomicrmw(op),
@@ -1199,12 +1215,59 @@ impl<'x, 'a> Tr<'x, 'a> {
 
     // ---- calls and branches ----
 
+    /// Whether a value of `t` is a scalar of two registers (`Legal::pairs`).
+    fn pair(&self, t: &Type<'_>) -> Result<bool, Error> {
+        let r = self.legal.reg_bits;
+        Ok(match self.layout.shape(t)? {
+            Shape::Int(w) => w > r && w <= 2 * r,
+            Shape::Float(FloatKind::F64) => self.legal.soft_float && r == 32,
+            _ => false,
+        })
+    }
+
+    /// The argument words a leaf takes (a `double` of a 32-bit target two).
+    fn words(&self, t: &Type<'_>) -> u32 {
+        match t {
+            Type::Float(FloatKind::F64) => 64u32.div_ceil(self.legal.reg_bits),
+            _ => 1,
+        }
+    }
+
     fn call_op(&mut self, op: OpId) -> Result<(), Error> {
         let ins: Vec<V> = self.body[op].operands.iter().copied().collect();
         let outs: Vec<V> = self.body[op].results.iter().copied().collect();
+        // the fixed operands (the callee's address first when indirect); the rest are variadic
+        let nfixed = match self.body[op].get("var_callee_type") {
+            Some(Attribute::Type(ft)) => match LlvmType::try_from(ft) {
+                Ok(LlvmType::Func { params, .. }) => params.len() + usize::from(self.body[op].get("callee").is_none()),
+                _ => ins.len(),
+            },
+            _ => ins.len(),
+        };
+        let indirect = usize::from(self.body[op].get("callee").is_none());
         let mut args = Vec::new();
-        for &v in &ins {
-            args.extend(self.get(v)?);
+        let (mut words, mut fixed_leaves) = (0, 0);
+        for (i, &v) in ins.iter().enumerate() {
+            let t = self.ty(v);
+            let pad = match self.legal.pairs {
+                super::Pairs::All => i >= indirect,
+                super::Pairs::Variadic => i >= nfixed,
+                super::Pairs::None => false,
+            };
+            if pad && self.pair(&t)? && words % 2 == 1 {
+                let z = self.cint(int(self.legal.reg_bits), 0);
+                args.push(z);
+                words += 1;
+            }
+            for l in self.get(v)? {
+                if i >= indirect {
+                    words += self.words(&self.ty(l));
+                }
+                args.push(l);
+            }
+            if i + 1 == nfixed {
+                fixed_leaves = args.len();
+            }
         }
         let mut rets: Vec<T> = Vec::new();
         for &r in &outs {
@@ -1221,13 +1284,7 @@ impl<'x, 'a> Tr<'x, 'a> {
         if let Some(Attribute::Type(ft)) = d.get("var_callee_type").cloned()
             && let Ok(LlvmType::Func { params, .. }) = LlvmType::try_from(&ft)
         {
-            let mut fixed = 0;
-            for p in &params {
-                fixed += self.count(p)?;
-            }
-            if d.get("callee").is_none() {
-                fixed += 1;
-            }
+            let fixed = if params.is_empty() && indirect == 0 { 0 } else { fixed_leaves };
             d.set("legal.fixed", int_attr(fixed as i64, 32));
         }
         let rets: Vec<Type<'a>> = rets;
@@ -1455,7 +1512,7 @@ impl<'x, 'a> Tr<'x, 'a> {
                 self.emit("llvm.intr.stackrestore", &[args[0][0]], &[], vec![], &[]);
                 None
             }
-            "threadlocal" => Some(vec![self.v("llvm.intr.threadlocal.address", &[args[0][0]], ptr(), vec![])]),
+            "threadlocal" => Some(args[0].clone()),
             "trap" | "debugtrap" | "ubsantrap" => {
                 self.call("abort", &[], &[]);
                 None
@@ -1562,9 +1619,10 @@ impl<'x, 'a> Tr<'x, 'a> {
             return Ok(out);
         }
         let w = self.width(t)?;
+        // libgcc of a 64-bit target has only the `di2` ones: a narrower operand widened to them
         let (ew, suffix) = match w {
-            ..=32 => (32, "si2"),
-            33..=64 => (64, "di2"),
+            ..=32 if self.legal.reg_bits == 32 => (32, "si2"),
+            ..=64 => (64, "di2"),
             _ => return Err(Error(format!("{f} of i{w}"))),
         };
         let mut x = self.resize(w, ew, false, a);

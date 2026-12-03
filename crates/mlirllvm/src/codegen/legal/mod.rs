@@ -17,7 +17,8 @@
 //! `icmp` / `fcmp` / `select`, the casts between scalars, `load` / `store` of a scalar, the byte
 //! `getelementptr`, `alloca` of bytes (a count that may vary), direct and indirect calls,
 //! `br` / `cond_br` / `return` / `unreachable`, `fence`, `inline_asm`, `llvm.intr.vastart`,
-//! `llvm.intr.stacksave` / `stackrestore`, `llvm.intr.threadlocal.address`.
+//! `llvm.intr.stacksave` / `stackrestore`, and `llvm.intr.threadlocal.address`: the address of a
+//! `thread_local` global (its `global_name`) in the running thread, what `addressof` of one is.
 
 mod data;
 mod layout;
@@ -43,6 +44,18 @@ pub struct Legal {
     /// No FPU: floats are their bits and their arithmetic libcalls (`__adddf3`).
     pub soft_float: bool,
     pub va_list: VaList,
+    /// Which arguments of two registers' bits (an `i64` of a 32-bit target, a soft-float
+    /// `double`) start on an even register / an 8-byte stack slot: a padding word goes before one
+    /// that would not (o32 every argument, RV32 the variadic ones).
+    pub pairs: Pairs,
+}
+
+/// See `Legal::pairs`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pairs {
+    None,
+    Variadic,
+    All,
 }
 
 /// How a target's `va_list` reaches the variadic arguments.
@@ -65,9 +78,19 @@ pub fn legalize(body: &mut Body<'_>, root: OpId, legal: &Legal) -> Result<(), Er
     let layout = Layout::new(&spec, legal.ptr_bits);
     let mut fs = Vec::new();
     functions(body, root, &mut fs);
+    let mut tls = alloc::collections::BTreeSet::new();
+    if let Some(&r) = body[root].regions.first() {
+        for &b in body[r].blocks.iter() {
+            for op in body.block_ops(b) {
+                if body[op].name == "llvm.mlir.global" && body[op].has_flag("thread_local_") {
+                    tls.insert(String::from(body[op].get_str("sym_name").unwrap_or("")));
+                }
+            }
+        }
+    }
     for f in fs {
         let name = body[f].get_str("sym_name").map(String::from).unwrap_or_default();
-        lower::Tr::run(body, f, legal, &layout).map_err(|e| Error(format!("@{name}: {}", e.0)))?;
+        lower::Tr::run(body, f, legal, &layout, &tls).map_err(|e| Error(format!("@{name}: {}", e.0)))?;
     }
     Ok(())
 }

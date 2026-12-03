@@ -19,10 +19,11 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use mlirformat::Error;
+use mlirformat::llvm_types::LlvmType;
+use mlirformat::{Attribute, Error};
 use mlirformat::llvm::{FCmpPredicate, ICmpPredicate};
 
-use super::machine::{Constant, Frame, Homes, Index, MachineCode, MachineReloc, Ops, Optimism, Pools, Pred, RelocKind, SLOT, Step, fused_compares, is_call};
+use super::machine::{Constant, Frame, Homes, Index, MachineCode, MachineReloc, Ops, Optimism, Pools, Pred, RelocKind, SLOT, Step, Template, fused_compares, is_call};
 use crate::codegen::{Fast, FastEmit, Isd, Kinds, Mvt, OperandKind};
 use crate::{BlockId, Body, Emit, OpId, ValueId};
 use encode::{Asm, Cc, Mem, X};
@@ -140,6 +141,11 @@ struct Lower<'b, 'a> {
     next: Option<BlockId>,
     fixups: Vec<(usize, BlockId)>,
     relocs: Vec<MachineReloc>,
+    /// Whether the function is variadic; its parameters' stack bytes.
+    variadic: bool,
+    stack_in: i32,
+    /// The outgoing argument area at the stack pointer (a multiple of 16): a dynamic `alloca` is past it.
+    bottom: i32,
 }
 
 /// An argument's bytes on the stack: four, or eight for a double.
@@ -181,7 +187,8 @@ impl<'b, 'a> Lower<'b, 'a> {
         let saved: Vec<(Reg, i32)> = homes.saved.iter().enumerate().map(|(k, &r)| (r, -4 * (k as i32 + 1))).collect();
         let top = (4 * saved.len() as i32 + 7) / 8 * 8;
         let frame = Frame::of(body, f, top, bottom, 8).map_err(at)?;
-        let mut lower = Lower { body, asm: Asm::default(), frame, homes, saved, optimism, fused, blocks: BTreeMap::new(), next: None, fixups: Vec::new(), relocs: Vec::new() };
+        let variadic = matches!(body[f].get("function_type"), Some(Attribute::Type(t)) if matches!(LlvmType::try_from(t), Ok(LlvmType::Func { vararg: true, .. })));
+        let mut lower = Lower { body, asm: Asm::default(), frame, homes, saved, optimism, fused, blocks: BTreeMap::new(), next: None, fixups: Vec::new(), relocs: Vec::new(), variadic, stack_in: 0, bottom: (bottom + 15) & !15 };
         lower.function().map_err(at)?;
         Ok(MachineCode { name, bytes: lower.asm.bytes, relocs: lower.relocs })
     }
@@ -436,6 +443,7 @@ impl<'b, 'a> Lower<'b, 'a> {
             self.reload(p)?;
             at += stack_bytes(t);
         }
+        self.stack_in = at - 8;
         for (i, &block) in blocks.iter().enumerate() {
             self.next = blocks.get(i + 1).copied();
             self.blocks.insert(block, self.asm.here());
@@ -556,7 +564,23 @@ impl<'b, 'a> Lower<'b, 'a> {
                 let (r, a) = (Ops::result(body, op)?, Ops::operand(body, op, 0)?);
                 let signed = name == "llvm.sitofp";
                 if !signed && self.bits(a)? >= 32 {
-                    return Err(Error(format!("uitofp from i{} is not supported", self.bits(a)?)));
+                    // exactly in a double: half of it (and its low bit) doubled; a float rounded once from it
+                    let src = self.read(a, Reg::EAX, Class::GR32, false)?;
+                    if src != Reg::EAX {
+                        self.inst(Opcode::MOV32rr, &[X::R(Reg::EAX), X::R(src)]);
+                    }
+                    let (x, y) = (Class::FR64.of(FTEMPS[0]), Class::FR64.of(FTEMPS[1]));
+                    self.inst(Opcode::MOV32rr, &[X::R(Reg::ECX), X::R(Reg::EAX)]);
+                    self.inst(Opcode::SHR32ri, &[X::R(Reg::ECX), X::R(Reg::ECX), X::I(1)]);
+                    self.inst(Opcode::CVTSI2SDrr, &[X::R(x), X::R(Reg::ECX)]);
+                    self.inst(Opcode::ADDSDrr, &[X::R(x), X::R(x), X::R(x)]);
+                    self.inst(Opcode::AND32ri, &[X::R(Reg::EAX), X::R(Reg::EAX), X::I(1)]);
+                    self.inst(Opcode::CVTSI2SDrr, &[X::R(y), X::R(Reg::EAX)]);
+                    self.inst(Opcode::ADDSDrr, &[X::R(x), X::R(x), X::R(y)]);
+                    if self.mvt(r)? == Mvt::F32 {
+                        self.inst(Opcode::CVTSD2SSrr, &[X::R(Class::FR32.of(FTEMPS[0])), X::R(x)]);
+                    }
+                    return self.write(r, FTEMPS[0]);
                 }
                 let src = self.read(a, Reg::EAX, Class::GR32, signed)?;
                 let (cvt, class) = if self.mvt(r)? == Mvt::F64 { (Opcode::CVTSI2SDrr, Class::FR64) } else { (Opcode::CVTSI2SSrr, Class::FR32) };
@@ -565,10 +589,32 @@ impl<'b, 'a> Lower<'b, 'a> {
             }
             "llvm.fptosi" | "llvm.fptoui" => {
                 let (r, a) = (Ops::result(body, op)?, Ops::operand(body, op, 0)?);
-                if name == "llvm.fptoui" && self.bits(r)? >= 32 {
-                    return Err(Error(format!("fptoui to i{} is not supported", self.bits(r)?)));
-                }
                 let from = self.mvt(a)?;
+                if name == "llvm.fptoui" && self.bits(r)? >= 32 {
+                    // 2^31 and up: converted less 2^31, the top bit set again (in a double)
+                    let (x, c) = (Class::FR64.of(FTEMPS[0]), Class::FR64.of(FTEMPS[1]));
+                    let v = self.read(a, FTEMPS[2], Self::fclass(from), false)?;
+                    if from == Mvt::F32 {
+                        self.inst(Opcode::CVTSS2SDrr, &[X::R(x), X::R(v)]);
+                    } else {
+                        self.inst(Opcode::MOVAPSrr, &[X::R(x), X::R(v)]);
+                    }
+                    self.inst(Opcode::MOV32ri, &[X::R(Reg::EAX), X::I(1 << 30)]);
+                    self.inst(Opcode::CVTSI2SDrr, &[X::R(c), X::R(Reg::EAX)]);
+                    self.inst(Opcode::ADDSDrr, &[X::R(c), X::R(c), X::R(c)]);
+                    self.inst(Opcode::UCOMISDrr, &[X::R(x), X::R(c)]);
+                    let big = self.inst(Opcode::JCC_1, &[X::Rel, X::C(Cc::Ae)]).imm.expect("a jump");
+                    self.inst(Opcode::CVTTSD2SIrr, &[X::R(Reg::EAX), X::R(x)]);
+                    let done = self.inst(Opcode::JMP_1, &[X::Rel]).imm.expect("a jump");
+                    let here = self.asm.here();
+                    self.asm.patch(big, 1, here);
+                    self.inst(Opcode::SUBSDrr, &[X::R(x), X::R(x), X::R(c)]);
+                    self.inst(Opcode::CVTTSD2SIrr, &[X::R(Reg::EAX), X::R(x)]);
+                    self.inst(Opcode::XOR32ri, &[X::R(Reg::EAX), X::R(Reg::EAX), X::I(SIGN32)]);
+                    let here = self.asm.here();
+                    self.asm.patch(done, 1, here);
+                    return self.write(r, Reg::EAX);
+                }
                 let x = self.read(a, FTEMPS[1], if from == Mvt::F64 { Class::FR64 } else { Class::FR32 }, false)?;
                 let cvt = if from == Mvt::F64 { Opcode::CVTTSD2SIrr } else { Opcode::CVTTSS2SIrr };
                 self.inst(cvt, &[X::R(Reg::EAX), X::R(x)]);
@@ -624,11 +670,74 @@ impl<'b, 'a> Lower<'b, 'a> {
             }
             "llvm.alloca" => {
                 let r = Ops::result(body, op)?;
-                let at = *self.frame.allocas.get(&r).ok_or_else(|| Error("an llvm.alloca without a frame area".into()))?;
+                let Some(&at) = self.frame.allocas.get(&r) else {
+                    // the stack lowered by the bytes rounded up to 16, the area past the outgoing arguments
+                    let n = self.read(Ops::operand(body, op, 0)?, Reg::EAX, Class::GR32, false)?;
+                    self.inst(Opcode::ADD32ri, &[X::R(n), X::R(n), X::I(15)]);
+                    self.inst(Opcode::AND32ri, &[X::R(n), X::R(n), X::I(-16)]);
+                    self.inst(Opcode::SUB32rr, &[X::R(Reg::ESP), X::R(Reg::ESP), X::R(n)]);
+                    self.inst(Opcode::LEA32r, &[X::R(Reg::EAX), X::M(Mem::at(Reg::ESP, self.bottom))]);
+                    return self.write(r, Reg::EAX);
+                };
                 self.inst(Opcode::LEA32r, &[X::R(Reg::EAX), X::M(Mem::at(FRAME, at))]);
                 self.write(r, Reg::EAX)
             }
             "llvm.call" => self.call(op),
+            "llvm.mlir.addressof" => {
+                let r = Ops::result(body, op)?;
+                let sym = match body[op].get("global_name") {
+                    Some(a) => String::from(crate::Attrs::as_symbol(a)?),
+                    None => return Err(Error("llvm.mlir.addressof without a symbol".into())),
+                };
+                let imm = self.inst(Opcode::MOV32ri, &[X::R(Reg::EAX), X::I(0)]).imm.expect("an immediate");
+                self.relocs.push(MachineReloc { offset: imm, symbol: sym, kind: RelocKind::Abs32 });
+                self.write(r, Reg::EAX)
+            }
+            "llvm.intr.stacksave" => {
+                let r = Ops::result(body, op)?;
+                self.inst(Opcode::MOV32rr, &[X::R(Reg::EAX), X::R(Reg::ESP)]);
+                self.write(r, Reg::EAX)
+            }
+            "llvm.intr.stackrestore" => {
+                let p = self.src(Ops::operand(body, op, 0)?, Reg::EAX, Class::GR32, false)?;
+                self.inst(Opcode::MOV32rr, &[X::R(Reg::ESP), X::R(p)]);
+                Ok(())
+            }
+            "llvm.fence" => {
+                self.asm.bytes.extend_from_slice(&[0x0f, 0xae, 0xf0]); // mfence
+                Ok(())
+            }
+            "llvm.intr.vastart" => {
+                if !self.variadic {
+                    return Err(Error("va_start in a function that is not variadic".into()));
+                }
+                let ap = self.src(Ops::operand(body, op, 0)?, Reg::ECX, Class::GR32, false)?;
+                self.inst(Opcode::LEA32r, &[X::R(Reg::EAX), X::M(Mem::at(FRAME, 8 + self.stack_in))]);
+                self.inst(Opcode::MOV32mr, &[X::M(Mem::at(ap, 0)), X::R(Reg::EAX)]);
+                Ok(())
+            }
+            "llvm.intr.threadlocal.address" => {
+                // local-exec: `gs:0` is the thread pointer, the variable at its offset from it
+                let r = Ops::result(body, op)?;
+                let sym = match body[op].get("global_name") {
+                    Some(a) => String::from(crate::Attrs::as_symbol(a)?),
+                    None => return Err(Error("a thread-local address without a symbol".into())),
+                };
+                self.asm.bytes.extend_from_slice(&[0x65, 0xa1, 0, 0, 0, 0]); // mov eax, gs:0
+                self.asm.bytes.extend_from_slice(&[0x8d, 0x80]); // lea eax, [eax + sym@ntpoff]
+                let at = self.asm.here();
+                self.asm.bytes.extend_from_slice(&[0; 4]);
+                self.relocs.push(MachineReloc { offset: at, symbol: sym, kind: RelocKind::Tls });
+                self.write(r, Reg::EAX)
+            }
+            "llvm.fpext" | "llvm.fptrunc" => {
+                let (r, a) = (Ops::result(body, op)?, Ops::operand(body, op, 0)?);
+                let ext = name == "llvm.fpext";
+                let x = self.read(a, FTEMPS[1], if ext { Class::FR32 } else { Class::FR64 }, false)?;
+                self.inst(if ext { Opcode::CVTSS2SDrr } else { Opcode::CVTSD2SSrr }, &[X::R(FTEMPS[0]), X::R(x)]);
+                self.write(r, FTEMPS[0])
+            }
+            "llvm.inline_asm" => self.inline_asm(op),
             "llvm.br" => {
                 let to = *body[op].successors.first().ok_or_else(|| Error("llvm.br without a successor".into()))?;
                 let values: Vec<ValueId> = body[op].operands.iter().copied().collect();
@@ -667,8 +776,18 @@ impl<'b, 'a> Lower<'b, 'a> {
                             self.inst(Opcode::LD_F64m, &[m]);
                         }
                         _ => {
-                            self.read(v, Reg::EAX, Class::GR32, false)?;
+                            let x = self.read(v, Reg::EAX, Class::GR32, false)?;
+                            if x != Reg::EAX {
+                                self.inst(Opcode::MOV32rr, &[X::R(Reg::EAX), X::R(x)]);
+                            }
                         }
+                    }
+                }
+                // the high half of a split `i64` in `edx`
+                if let Some(&v) = body[op].operands.get(1) {
+                    let x = self.read(v, Reg::EDX, Class::GR32, false)?;
+                    if x != Reg::EDX {
+                        self.inst(Opcode::MOV32rr, &[X::R(Reg::EDX), X::R(x)]);
                     }
                 }
                 for (r, at) in self.saved.clone() {
@@ -898,10 +1017,11 @@ impl<'b, 'a> Lower<'b, 'a> {
     /// absolute address in `eax` (`R_386_32`), a float result from `st(0)`.
     fn call(&mut self, op: OpId) -> Result<(), Error> {
         let body = self.body;
-        let callee = Ops::callee(body, op)?;
+        let callee = Template::callee(body, op).map(String::from);
         let mut at = 0;
-        let args: Vec<ValueId> = body[op].operands.iter().copied().collect();
-        for v in args {
+        let all: Vec<ValueId> = body[op].operands.iter().copied().collect();
+        let (target, args) = if callee.is_some() { (None, &all[..]) } else { (Some(all[0]), &all[1..]) };
+        for &v in args {
             let t = self.mvt(v)?;
             if t.is_float() {
                 self.flush(v)?;
@@ -912,9 +1032,24 @@ impl<'b, 'a> Lower<'b, 'a> {
             }
             at += stack_bytes(t);
         }
-        let imm = self.inst(Opcode::MOV32ri, &[X::R(Reg::EAX), X::I(0)]).imm.expect("an immediate");
-        self.relocs.push(MachineReloc { offset: imm, symbol: callee, kind: RelocKind::Abs32 });
+        match (callee, target) {
+            (Some(callee), _) => {
+                let imm = self.inst(Opcode::MOV32ri, &[X::R(Reg::EAX), X::I(0)]).imm.expect("an immediate");
+                self.relocs.push(MachineReloc { offset: imm, symbol: callee, kind: RelocKind::Abs32 });
+            }
+            (None, Some(t)) => {
+                let x = self.read(t, Reg::EAX, Class::GR32, false)?;
+                if x != Reg::EAX {
+                    self.inst(Opcode::MOV32rr, &[X::R(Reg::EAX), X::R(x)]);
+                }
+            }
+            (None, None) => return Err(Error("a call without a callee".into())),
+        }
         self.inst(Opcode::CALL32r, &[X::R(Reg::EAX)]);
+        if let Some(&r) = body[op].results.get(1) {
+            // the high half of a split `i64` from `edx`, before `eax` is written
+            self.write(r, Reg::EDX)?;
+        }
         if let Some(&r) = body[op].results.first() {
             match self.mvt(r)? {
                 Mvt::F32 => {
@@ -978,6 +1113,85 @@ impl<'b, 'a> Lower<'b, 'a> {
         }
         let fix = self.inst(Opcode::JMP_4, &[X::Rel]).imm.expect("a jump");
         self.fixups.push((fix, to));
+        Ok(())
+    }
+
+    /// `asm` with register operands (`=r` / `r`): each in `eax`, `ecx`, `edx` in turn, `$N` named
+    /// by it, the AT&T text assembled as `lea (b,i), d`, `mov` and the two-operand `add`, `sub`,
+    /// `and`, `or`, `xor`, `imul` (the rest of an assembler is M6's).
+    fn inline_asm(&mut self, op: OpId) -> Result<(), Error> {
+        let body = self.body;
+        let text = String::from(body[op].get_str("asm_string").unwrap_or(""));
+        let constraints = String::from(body[op].get_str("constraints").unwrap_or(""));
+        let ins: Vec<ValueId> = body[op].operands.iter().copied().collect();
+        let outs: Vec<ValueId> = body[op].results.iter().copied().collect();
+        const REGS: [Reg; 3] = [Reg::EAX, Reg::ECX, Reg::EDX];
+        const NAMES: [&str; 3] = ["eax", "ecx", "edx"];
+        let (mut n, mut nout) = (0usize, 0usize);
+        for c in constraints.split(',').map(str::trim) {
+            if c.starts_with('~') {
+                continue;
+            }
+            if c.trim_start_matches(['=', '&', '+']) != "r" {
+                return Err(Error(format!("the asm constraint {c:?} is not supported")));
+            }
+            nout += usize::from(c.starts_with('='));
+            n += 1;
+        }
+        if n > REGS.len() || nout != outs.len() || n - nout != ins.len() {
+            return Err(Error("an asm whose constraints do not match its operands".into()));
+        }
+        for (i, &v) in ins.iter().enumerate() {
+            let r = REGS[nout + i];
+            let x = self.read(v, r, Class::GR32, false)?;
+            if x != r {
+                self.inst(Opcode::MOV32rr, &[X::R(r), X::R(x)]);
+            }
+        }
+        let mut text = text.replace("\\0A", "\n").replace("\\09", " ");
+        for i in (0..n).rev() {
+            text = text.replace(&format!("${{{i}}}"), &format!("%{}", NAMES[i])).replace(&format!("${i}"), &format!("%{}", NAMES[i]));
+        }
+        let reg = |s: &str| -> Result<Reg, Error> {
+            let name = s.trim().strip_prefix('%').ok_or_else(|| Error(format!("the asm operand {s:?} is not a register")))?;
+            NAMES.iter().position(|&x| x == name).map(|i| REGS[i]).ok_or_else(|| Error(format!("the asm register {s} is not supported")))
+        };
+        for line in text.split(['\n', ';']).map(str::trim).filter(|l| !l.is_empty()) {
+            let (mnemonic, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+            let mnemonic = mnemonic.trim_end_matches('l');
+            let rest = rest.trim();
+            if mnemonic == "lea" {
+                let (mem, d) = rest.rsplit_once(',').ok_or_else(|| Error(format!("the asm {line:?}")))?;
+                let inner = mem.trim().strip_prefix('(').and_then(|m| m.strip_suffix(')')).ok_or_else(|| Error(format!("the asm {line:?}")))?;
+                let parts: Vec<&str> = inner.split(',').collect();
+                let base = reg(parts[0])?;
+                let index = match parts.get(1) {
+                    Some(i) => Some((reg(i)?, parts.get(2).and_then(|s| s.trim().parse().ok()).unwrap_or(1u8))),
+                    None => None,
+                };
+                self.inst(Opcode::LEA32r, &[X::R(reg(d)?), X::M(Mem { base, index, disp: 0, wide: false })]);
+                continue;
+            }
+            let [s, d] = rest.split(',').collect::<Vec<_>>()[..] else { return Err(Error(format!("the asm instruction {line:?} is not supported"))) };
+            let (s, d) = (reg(s)?, reg(d)?);
+            let o = match mnemonic {
+                "mov" => {
+                    self.inst(Opcode::MOV32rr, &[X::R(d), X::R(s)]);
+                    continue;
+                }
+                "add" => Opcode::ADD32rr,
+                "sub" => Opcode::SUB32rr,
+                "and" => Opcode::AND32rr,
+                "or" => Opcode::OR32rr,
+                "xor" => Opcode::XOR32rr,
+                "imul" => Opcode::IMUL32rr,
+                _ => return Err(Error(format!("the asm instruction {line:?} is not supported"))),
+            };
+            self.inst(o, &[X::R(d), X::R(d), X::R(s)]);
+        }
+        for (i, &r) in outs.iter().enumerate() {
+            self.write(r, REGS[i])?;
+        }
         Ok(())
     }
 }

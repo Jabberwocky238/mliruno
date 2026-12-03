@@ -124,6 +124,20 @@ pub(super) fn write(target: Target, obj: &Obj) -> Result<Vec<u8>, Error> {
                     list.push(one(311, 0)); // R_AARCH64_ADR_GOT_PAGE
                     list.push(Rel { offset: at + 4, ..one(312, 0) }); // R_AARCH64_LD64_GOT_LO12_NC
                 }
+                (Arch::AArch64, RelocKind::Tls) => {
+                    list.push(one(549, 0)); // R_AARCH64_TLSLE_ADD_TPREL_HI12
+                    list.push(Rel { offset: at + 4, ..one(551, 0) }); // R_AARCH64_TLSLE_ADD_TPREL_LO12_NC
+                }
+                (Arch::X86_64, RelocKind::Tls) => list.push(one(23, 0)), // R_X86_64_TPOFF32
+                (Arch::X86, RelocKind::Tls) => list.push(one(17, 0)),    // R_386_TLS_LE
+                (Arch::Mips32 | Arch::Mips64, RelocKind::Tls) => {
+                    list.push(one(49, 0)); // R_MIPS_TLS_TPREL_HI16
+                    list.push(Rel { offset: at + 4, ..one(50, 0) }); // R_MIPS_TLS_TPREL_LO16
+                }
+                (Arch::Riscv32, RelocKind::Tls) => {
+                    list.push(one(29, 0)); // R_RISCV_TPREL_HI20
+                    list.push(Rel { offset: at + 4, ..one(31, 0) }); // R_RISCV_TPREL_LO12_I
+                }
                 (Arch::X86, RelocKind::Abs32) => {
                     inplace(code, 4, r.addend);
                     list.push(one(1, 0)); // R_386_32
@@ -281,6 +295,7 @@ pub(super) fn write(target: Target, obj: &Obj) -> Result<Vec<u8>, Error> {
             Kind::Bss => (".bss", SHT_NOBITS, SHF_ALLOC | SHF_WRITE),
             Kind::ThreadData => (".tdata", SHT_PROGBITS, SHF_ALLOC | SHF_WRITE | SHF_TLS),
             Kind::ThreadBss => (".tbss", SHT_NOBITS, SHF_ALLOC | SHF_WRITE | SHF_TLS),
+            Kind::ThreadVars => return Err(Error("Mach-O's thread_vars in ELF".into())),
             Kind::InitArray => (".init_array", SHT_INIT_ARRAY, SHF_ALLOC | SHF_WRITE),
             Kind::FiniArray => (".fini_array", SHT_FINI_ARRAY, SHF_ALLOC | SHF_WRITE),
         };

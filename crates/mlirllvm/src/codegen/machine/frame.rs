@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 use mlirformat::llvm_types::LlvmType;
 use mlirformat::{Attribute, Error, FloatKind, Type};
 
-use super::{Allocas, Constant, Interval, MachineCode, Mvt, Template};
+use super::{Allocas, Constant, Interval, MachineCode, Mvt};
 use mlirpass::OptLevel;
 use crate::{BlockId, Body, OpId, ValueId};
 
@@ -279,7 +279,9 @@ impl Frame {
         let mut allocas = BTreeMap::new();
         for (v, size, align) in Allocas::of(body, &blocks)? {
             let size = i32::try_from(size).map_err(|_| Error("an llvm.alloca larger than a frame".into()))?;
-            let align = i32::try_from(align).unwrap_or(16).min(16);
+            // 8 at least for 8 bytes and more: clang moves a struct coerced to registers (`{i64, i64}`
+            // of an align-4 struct) with doubleword loads that MIPS64 traps on misaligned.
+            let align = i32::try_from(align).unwrap_or(16).min(16).max(if size >= 8 { 8 } else { 1 });
             next = ((next - size + bias) & !(align - 1)) - bias;
             allocas.insert(v, next);
         }
@@ -390,11 +392,6 @@ impl Ops {
         let base = Self::operand(body, op, 0)?;
         const DYNAMIC: i64 = i32::MIN as i64;
         Ok((base, if index == DYNAMIC { Index::Scaled(Self::operand(body, op, 1)?, size.trailing_zeros()) } else { Index::Bytes(index * i64::from(size)) }))
-    }
-
-    /// A direct call's callee.
-    pub fn callee(body: &Body<'_>, op: OpId) -> Result<String, Error> {
-        Ok(Template::callee(body, op).ok_or_else(|| Error("an indirect call is not supported".into()))?.into())
     }
 
     /// The function's name.

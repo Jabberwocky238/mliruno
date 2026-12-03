@@ -61,6 +61,11 @@ impl Encoder {
 }
 
 impl Asm {
+    /// A word given as it is (an instruction the tables do not have: `fence`).
+    pub fn word(&mut self, w: u32) {
+        self.bytes.extend_from_slice(&w.to_le_bytes());
+    }
+
     pub fn here(&self) -> usize {
         self.bytes.len()
     }

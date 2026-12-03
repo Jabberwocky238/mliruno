@@ -85,6 +85,11 @@ impl Asm {
         self.bytes[at..at + 4].copy_from_slice(&op.word(ops).to_le_bytes());
     }
 
+    /// A word given as it is (an instruction the tables do not have: `sync`, `rdhwr`).
+    pub fn word(&mut self, w: u32) {
+        self.bytes.extend_from_slice(&w.to_le_bytes());
+    }
+
     /// `nop` (`sll $zero, $zero, 0`), the delay slot after a branch or jump.
     pub fn nop(&mut self) {
         self.bytes.extend_from_slice(&0u32.to_le_bytes());

@@ -645,6 +645,8 @@ impl Destructurable for LlvmSlots {
         Some(match Access::of(b, op)? {
             Access::Alloca => return None,
             Access::Load => ops[0] != slot.ptr || dl.size(&b[b[op].results[0]].ty) <= dl.size(&slot.elem),
+            // the pointer stored (not stored to) escapes: what reads it back may access more
+            Access::Store if ops[0] == slot.ptr => false,
             Access::Store => ops[1] != slot.ptr || dl.size(&b[ops[0]].ty) <= dl.size(&slot.elem),
             Access::Gep if ops[0] != slot.ptr => true,
             Access::Gep => {

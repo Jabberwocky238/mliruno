@@ -21,7 +21,7 @@ use alloc::vec::Vec;
 use mlirformat::Error;
 use mlirformat::llvm::ICmpPredicate;
 
-use super::machine::{Frame, Homes, Index, MachineCode, MachineReloc, Ops, Optimism, Pools, Pred, RelocKind, SLOT, Step, fused_compares, is_call};
+use super::machine::{Frame, Homes, Index, MachineCode, MachineReloc, Ops, Optimism, Pools, Pred, RelocKind, SLOT, Step, Template, fused_compares, is_call};
 use crate::codegen::{Fast, FastEmit, Isd, Kinds, Mvt, OperandKind};
 use crate::{BlockId, Body, Emit, OpId, ValueId};
 use encode::{A, Asm};
@@ -128,7 +128,18 @@ struct Lower<'b, 'a> {
     /// A jump's instruction, its operands, the one that is the distance, and its target.
     fixups: Vec<(usize, Opcode, Vec<A>, usize, BlockId)>,
     relocs: Vec<MachineReloc>,
+    variadic: bool,
+    /// A variadic function's register save area (`a0`..`a7`, below the caller's stack
+    /// arguments), which its prologue lowers the stack by first; or 0.
+    pad: i32,
+    /// The outgoing argument area at the stack pointer, rounded up to 16: a dynamic `alloca` is past it.
+    bottom: i32,
 }
+
+/// The thread pointer.
+const TP: Reg = Reg::X4;
+/// A variadic function's register save area: eight words.
+const VA_PAD: i32 = 32;
 
 impl<'b, 'a> Lower<'b, 'a> {
     fn code(body: &'b Body<'a>, f: OpId, optimism: Optimism) -> Result<MachineCode, Error> {
@@ -142,8 +153,19 @@ impl<'b, 'a> Lower<'b, 'a> {
         let fused = if optimism.o2() { fused_compares(body, f) } else { BTreeSet::new() };
         let saved: Vec<(Reg, i32)> = homes.saved.iter().enumerate().map(|(k, &r)| (r, -SAVED - 4 * (k as i32 + 1))).collect();
         let top = SAVED + (4 * saved.len() as i32 + 7) / 8 * 8;
-        let frame = Frame::of(body, f, top, 0, 0).map_err(at)?;
-        let mut lower = Lower { body, asm: Asm::default(), frame, homes, saved, optimism, fused, blocks: BTreeMap::new(), next: None, fixups: Vec::new(), relocs: Vec::new() };
+        let mut bottom = 0;
+        let region = body[f].regions[0];
+        for &block in body[region].blocks.iter() {
+            for op in body.block_ops(block) {
+                if body[op].name == "llvm.call" {
+                    bottom = bottom.max(4 * (body[op].operands.len() as i32 - ARGS.len() as i32));
+                }
+            }
+        }
+        let frame = Frame::of(body, f, top, bottom, 0).map_err(at)?;
+        let variadic = matches!(body[f].get("function_type"), Some(mlirformat::Attribute::Type(t)) if matches!(mlirformat::llvm_types::LlvmType::try_from(t), Ok(mlirformat::llvm_types::LlvmType::Func { vararg: true, .. })));
+        let pad = if variadic { VA_PAD } else { 0 };
+        let mut lower = Lower { body, asm: Asm::default(), frame, homes, saved, optimism, fused, blocks: BTreeMap::new(), next: None, fixups: Vec::new(), relocs: Vec::new(), variadic, pad, bottom: (bottom + 15) & !15 };
         lower.function().map_err(at)?;
         Ok(MachineCode { name, bytes: lower.asm.bytes, relocs: lower.relocs })
     }
@@ -314,6 +336,12 @@ impl<'b, 'a> Lower<'b, 'a> {
 
     fn function(&mut self) -> Result<(), Error> {
         let body = self.body;
+        if self.pad != 0 {
+            self.inst(Opcode::ADDI, &[A::R(SP), A::R(SP), A::I(-i64::from(self.pad))]);
+            for (k, &r) in ARGS.iter().enumerate() {
+                self.inst(Opcode::SW, &[A::R(r), A::R(SP), A::I(4 * k as i64)]);
+            }
+        }
         self.inst(Opcode::ADDI, &[A::R(SP), A::R(SP), A::I(-i64::from(SAVED))]);
         self.inst(Opcode::SW, &[A::R(RA), A::R(SP), A::I(12)]);
         self.inst(Opcode::SW, &[A::R(FP), A::R(SP), A::I(8)]);
@@ -324,11 +352,16 @@ impl<'b, 'a> Lower<'b, 'a> {
         }
         let blocks = self.frame.blocks.clone();
         let params: Vec<ValueId> = body[blocks[0]].args.iter().copied().collect();
-        if params.len() > ARGS.len() {
-            return Err(Error(format!("more than {} parameters", ARGS.len())));
-        }
-        for (&p, &r) in params.iter().zip(&ARGS) {
-            self.write(p, r)?;
+        for (i, &p) in params.iter().enumerate() {
+            match ARGS.get(i) {
+                Some(&r) => self.write(p, r)?,
+                None => {
+                    // past the register save area, if any: the caller's stack arguments
+                    let (b, o) = self.near(FP, self.pad + 4 * (i - ARGS.len()) as i32);
+                    self.inst(Opcode::LW, &[A::R(T[0]), A::R(b), A::I(o)]);
+                    self.write(p, T[0])?;
+                }
+            }
         }
         for (i, &block) in blocks.iter().enumerate() {
             self.next = blocks.get(i + 1).copied();
@@ -450,7 +483,15 @@ impl<'b, 'a> Lower<'b, 'a> {
             }
             "llvm.alloca" => {
                 let r = Ops::result(body, op)?;
-                let at = *self.frame.allocas.get(&r).ok_or_else(|| Error("an llvm.alloca without a frame area".into()))?;
+                let Some(&at) = self.frame.allocas.get(&r) else {
+                    // the stack lowered by the bytes rounded up to 16, the area past the outgoing arguments
+                    self.read(Ops::operand(body, op, 0)?, T[1], false)?;
+                    self.inst(Opcode::ADDI, &[A::R(T[1]), A::R(T[1]), A::I(15)]);
+                    self.inst(Opcode::ANDI, &[A::R(T[1]), A::R(T[1]), A::I(-16)]);
+                    self.inst(Opcode::SUB, &[A::R(SP), A::R(SP), A::R(T[1])]);
+                    self.inst(Opcode::ADDI, &[A::R(T[0]), A::R(SP), A::I(self.bottom.into())]);
+                    return self.write(r, T[0]);
+                };
                 if Simm::fits(at.into()) {
                     self.inst(Opcode::ADDI, &[A::R(T[0]), A::R(FP), A::I(at.into())]);
                 } else {
@@ -460,14 +501,69 @@ impl<'b, 'a> Lower<'b, 'a> {
                 self.write(r, T[0])
             }
             "llvm.call" => {
-                let callee = Ops::callee(body, op)?;
-                let args: Vec<ValueId> = body[op].operands.iter().copied().collect();
-                self.call(&callee, &args, false)?;
-                if let Some(&r) = body[op].results.first() {
-                    self.write(r, ARGS[0])?;
+                let all: Vec<ValueId> = body[op].operands.iter().copied().collect();
+                match Template::callee(body, op) {
+                    Some(callee) => self.call(callee, &all, false)?,
+                    None => self.call_at(Some(all[0]), "", &all[1..], false)?,
+                }
+                // from `a0`, `a1`: the last first (neither is a home)
+                let results: Vec<ValueId> = body[op].results.iter().copied().collect();
+                for (k, &r) in results.iter().enumerate().rev() {
+                    self.write(r, ARGS[k])?;
                 }
                 Ok(())
             }
+            "llvm.mlir.addressof" => {
+                let r = Ops::result(body, op)?;
+                let sym = match body[op].get("global_name") {
+                    Some(a) => String::from(crate::Attrs::as_symbol(a)?),
+                    None => return Err(Error("llvm.mlir.addressof without a symbol".into())),
+                };
+                let at = self.inst(Opcode::LUI, &[A::R(T[0]), A::I(0)]);
+                self.inst(Opcode::ADDI, &[A::R(T[0]), A::R(T[0]), A::I(0)]);
+                self.relocs.push(MachineReloc { offset: at, symbol: sym, kind: RelocKind::RiscvHiLo });
+                self.write(r, T[0])
+            }
+            "llvm.intr.stacksave" => {
+                let r = Ops::result(body, op)?;
+                self.inst(Opcode::ADDI, &[A::R(T[0]), A::R(SP), A::I(0)]);
+                self.write(r, T[0])
+            }
+            "llvm.intr.stackrestore" => {
+                let p = self.src(Ops::operand(body, op, 0)?, T[0], false)?;
+                self.inst(Opcode::ADDI, &[A::R(SP), A::R(p), A::I(0)]);
+                Ok(())
+            }
+            "llvm.fence" => {
+                self.asm.word(0x0ff0_000f); // fence iorw, iorw
+                Ok(())
+            }
+            "llvm.intr.vastart" => {
+                if !self.variadic {
+                    return Err(Error("va_start in a function that is not variadic".into()));
+                }
+                let blocks = self.frame.blocks.clone();
+                let n = body[blocks[0]].args.len() as i32;
+                let ap = self.src(Ops::operand(body, op, 0)?, T[1], false)?;
+                let (b, o) = self.near(FP, 4 * n);
+                self.inst(Opcode::ADDI, &[A::R(T[0]), A::R(b), A::I(o)]);
+                self.inst(Opcode::SW, &[A::R(T[0]), A::R(ap), A::I(0)]);
+                Ok(())
+            }
+            "llvm.intr.threadlocal.address" => {
+                // local-exec: the variable at its offset from the thread pointer
+                let r = Ops::result(body, op)?;
+                let sym = match body[op].get("global_name") {
+                    Some(a) => String::from(crate::Attrs::as_symbol(a)?),
+                    None => return Err(Error("a thread-local address without a symbol".into())),
+                };
+                let at = self.inst(Opcode::LUI, &[A::R(T[0]), A::I(0)]);
+                self.inst(Opcode::ADDI, &[A::R(T[0]), A::R(T[0]), A::I(0)]);
+                self.relocs.push(MachineReloc { offset: at, symbol: sym, kind: RelocKind::Tls });
+                self.inst(Opcode::ADD, &[A::R(T[0]), A::R(T[0]), A::R(TP)]);
+                self.write(r, T[0])
+            }
+            "llvm.inline_asm" => self.inline_asm(op),
             "llvm.br" => {
                 let to = *body[op].successors.first().ok_or_else(|| Error("llvm.br without a successor".into()))?;
                 let values: Vec<ValueId> = body[op].operands.iter().copied().collect();
@@ -490,8 +586,9 @@ impl<'b, 'a> Lower<'b, 'a> {
                 self.jump(&tv, t, true)
             }
             "llvm.return" => {
-                if let Some(&v) = body[op].operands.first() {
-                    self.read(v, ARGS[0], false)?;
+                for (k, v) in body[op].operands.iter().copied().enumerate().collect::<Vec<_>>() {
+                    let r = *ARGS.get(k).filter(|_| k < 2).ok_or_else(|| Error("more than two values returned".into()))?;
+                    self.read(v, r, false)?;
                 }
                 for (r, at) in self.saved.clone() {
                     self.inst(Opcode::LW, &[A::R(r), A::R(FP), A::I(at.into())]);
@@ -499,6 +596,9 @@ impl<'b, 'a> Lower<'b, 'a> {
                 self.inst(Opcode::ADDI, &[A::R(SP), A::R(FP), A::I(0)]);
                 self.inst(Opcode::LW, &[A::R(RA), A::R(SP), A::I(-4)]);
                 self.inst(Opcode::LW, &[A::R(FP), A::R(SP), A::I(-8)]);
+                if self.pad != 0 {
+                    self.inst(Opcode::ADDI, &[A::R(SP), A::R(SP), A::I(self.pad.into())]);
+                }
                 self.inst(Opcode::JALR, &[A::R(ZERO), A::R(RA), A::I(0)]);
                 Ok(())
             }
@@ -618,15 +718,87 @@ impl<'b, 'a> Lower<'b, 'a> {
 
     /// `call callee` (`auipc` / `jalr`, `R_RISCV_CALL_PLT`) with `args` in `a0`..`a7`.
     fn call(&mut self, callee: &str, args: &[ValueId], signed: bool) -> Result<(), Error> {
-        if args.len() > ARGS.len() {
-            return Err(Error(format!("a call with more than {} arguments", ARGS.len())));
+        self.call_at(None, callee, args, signed)
+    }
+
+    /// `call_at`: the arguments past `a7` in words at the stack pointer; through `target`'s
+    /// address (`jalr`) if given.
+    fn call_at(&mut self, target: Option<ValueId>, callee: &str, args: &[ValueId], signed: bool) -> Result<(), Error> {
+        for (k, &v) in args.iter().enumerate().skip(ARGS.len()) {
+            let x = self.src(v, T[0], signed)?;
+            self.inst(Opcode::SW, &[A::R(x), A::R(SP), A::I(4 * (k - ARGS.len()) as i64)]);
         }
         for (&v, &r) in args.iter().zip(&ARGS) {
             self.read(v, r, signed)?;
         }
+        if let Some(t) = target {
+            self.read(t, T[0], false)?;
+            self.inst(Opcode::JALR, &[A::R(RA), A::R(T[0]), A::I(0)]);
+            return Ok(());
+        }
         let at = self.inst(Opcode::AUIPC, &[A::R(RA), A::I(0)]);
         self.inst(Opcode::JALR, &[A::R(RA), A::R(RA), A::I(0)]);
         self.relocs.push(MachineReloc { offset: at, symbol: callee.to_string(), kind: RelocKind::RiscvCall });
+        Ok(())
+    }
+
+    /// `asm` with register operands (`=r` / `r`): each in `t0`.. in turn, `$N` / `%N` named by it,
+    /// the text assembled as the three-register `add`, `sub`, `and`, `or`, `xor` and `mv` (the
+    /// rest of an assembler is M6's).
+    fn inline_asm(&mut self, op: OpId) -> Result<(), Error> {
+        let body = self.body;
+        let text = String::from(body[op].get_str("asm_string").unwrap_or(""));
+        let constraints = String::from(body[op].get_str("constraints").unwrap_or(""));
+        let ins: Vec<ValueId> = body[op].operands.iter().copied().collect();
+        let outs: Vec<ValueId> = body[op].results.iter().copied().collect();
+        const NAMES: [&str; 3] = ["t0", "t1", "t2"];
+        let (mut n, mut nout) = (0usize, 0usize);
+        for c in constraints.split(',').map(str::trim) {
+            if c.starts_with('~') {
+                continue;
+            }
+            if c.trim_start_matches(['=', '&', '+']) != "r" {
+                return Err(Error(format!("the asm constraint {c:?} is not supported")));
+            }
+            nout += usize::from(c.starts_with('='));
+            n += 1;
+        }
+        if n > T.len() || nout != outs.len() || n - nout != ins.len() {
+            return Err(Error("an asm whose constraints do not match its operands".into()));
+        }
+        for (i, &v) in ins.iter().enumerate() {
+            self.read(v, T[nout + i], false)?;
+        }
+        let mut text = text.replace("\\0A", "\n").replace("\\09", " ");
+        for i in (0..n).rev() {
+            text = text.replace(&format!("${{{i}}}"), NAMES[i]).replace(&format!("${i}"), NAMES[i]);
+        }
+        let reg = |s: &str| -> Result<Reg, Error> { NAMES.iter().position(|&x| x == s.trim()).map(|i| T[i]).ok_or_else(|| Error(format!("the asm operand {s:?} is not a register"))) };
+        for line in text.split(['\n', ';']).map(str::trim).filter(|l| !l.is_empty()) {
+            let (mnemonic, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+            let operands: Vec<&str> = rest.split(',').map(str::trim).collect();
+            match (mnemonic, operands.as_slice()) {
+                ("mv", [d, s]) => {
+                    let (d, s) = (reg(d)?, reg(s)?);
+                    self.inst(Opcode::ADDI, &[A::R(d), A::R(s), A::I(0)]);
+                }
+                (m, [d, a, b]) => {
+                    let o = match m {
+                        "add" => Opcode::ADD,
+                        "sub" => Opcode::SUB,
+                        "and" => Opcode::AND,
+                        "or" => Opcode::OR,
+                        "xor" => Opcode::XOR,
+                        _ => return Err(Error(format!("the asm instruction {line:?} is not supported"))),
+                    };
+                    self.inst(o, &[A::R(reg(d)?), A::R(reg(a)?), A::R(reg(b)?)]);
+                }
+                _ => return Err(Error(format!("the asm instruction {line:?} is not supported"))),
+            }
+        }
+        for (i, &r) in outs.iter().enumerate() {
+            self.write(r, T[i])?;
+        }
         Ok(())
     }
 

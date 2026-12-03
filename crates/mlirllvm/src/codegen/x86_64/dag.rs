@@ -146,7 +146,7 @@ impl Lowering for X86 {
     }
 
     /// `selectAddr` / `selectLEAAddr` (an address worth an `lea`: more than a base) /
-    /// `selectRelocImm` (a constant).
+    /// `selectRelocImm` (a symbol: never here).
     fn complex(s: &Selector<'_, '_, X86>, pat: Complex, names: &[u8], k: Kid, root: OpId, m: &mut Match) -> bool {
         let (Kid::V(p), [name]) = (k, names) else { return false };
         match pat {
@@ -159,13 +159,9 @@ impl Lowering for X86 {
                 true
             }
             Complex::Lea64Iaddr => false,
-            Complex::RelocImm => match s.constant(p) {
-                Some(c) => {
-                    m.set(*name, Cap::Imm(c));
-                    true
-                }
-                None => false,
-            },
+            // a symbol's address (`X86ISD::Wrapper`), which this selection has no node for: an
+            // integer constant is the typed `imm` patterns', a float one never an immediate
+            Complex::RelocImm => false,
         }
     }
 }

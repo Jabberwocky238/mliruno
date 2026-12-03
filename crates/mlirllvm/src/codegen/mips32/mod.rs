@@ -102,6 +102,16 @@ mod isa {
     pub const CVT_D: Opcode = Opcode::CVT_D32_W;
     pub const TRUNC_S: Opcode = Opcode::TRUNC_W_S;
     pub const TRUNC_D: Opcode = Opcode::TRUNC_W_D32;
+    /// `or`, `subu` (`dsubu`); a float to a double and back; add and subtract of each format.
+    pub const AND: Opcode = Opcode::AND;
+    pub const OR: Opcode = Opcode::OR;
+    pub const SUBU: Opcode = Opcode::SUBu;
+    pub const CVT_DS: Opcode = Opcode::CVT_D32_S;
+    pub const CVT_SD: Opcode = Opcode::CVT_S_D32;
+    pub const FADD_S: Opcode = Opcode::FADD_S;
+    pub const FADD_D: Opcode = Opcode::FADD_D32;
+    pub const FSUB_S: Opcode = Opcode::FSUB_S;
+    pub const FSUB_D: Opcode = Opcode::FSUB_D32;
     pub const BEQ: Opcode = Opcode::BEQ;
     pub const BNE: Opcode = Opcode::BNE;
     pub const JR: Opcode = Opcode::JR;

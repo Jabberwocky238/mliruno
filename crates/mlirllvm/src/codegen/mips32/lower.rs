@@ -25,7 +25,7 @@ use mlirformat::llvm::{FCmpPredicate, ICmpPredicate};
 use super::encode::{A, Asm};
 use super::isa;
 use super::isel::{Class, FAST, ImmPred, Opcode, Reg};
-use crate::codegen::machine::{Constant, Frame, Homes, Index, MachineCode, MachineReloc, Ops, Optimism, Pools, Pred, RelocKind, SLOT, Step, fused_compares, is_call};
+use crate::codegen::machine::{Constant, Frame, Homes, Index, MachineCode, MachineReloc, Ops, Optimism, Pools, Pred, RelocKind, SLOT, Step, Template, fused_compares, is_call};
 use crate::codegen::{Fast, FastEmit, Isd, Kinds, Mvt, OperandKind};
 use crate::{BlockId, Body, OpId, ValueId};
 
@@ -111,14 +111,16 @@ enum Loc {
 }
 
 /// `CC_MipsO32` / `CC_MipsN` for plain arguments of these types.
-fn assign(types: &[Mvt]) -> Vec<Loc> {
+///
+/// A variadic argument (past the first `fixed`) of n64 is in an integer register even if a float.
+fn assign(types: &[Mvt], fixed: usize) -> Vec<Loc> {
     if isa::N64 {
         return types
             .iter()
             .enumerate()
             .map(|(i, t)| match (i, t.is_float()) {
-                (0..8, false) => Loc::Gpr(4 + i as u32),
-                (0..8, true) => Loc::Fpr(12 + i as u32),
+                (0..8, true) if i < fixed => Loc::Fpr(12 + i as u32),
+                (0..8, _) => Loc::Gpr(4 + i as u32),
                 _ => Loc::Stack(8 * (i as i32 - 8)),
             })
             .collect();
@@ -149,12 +151,32 @@ fn assign(types: &[Mvt]) -> Vec<Loc> {
         .collect()
 }
 
+/// The bytes the arguments of `types` take from the first one's (registers' homes counted): where
+/// a variadic function's other arguments start.
+fn named_bytes(types: &[Mvt]) -> i32 {
+    if isa::N64 {
+        return 8 * types.len() as i32;
+    }
+    let mut word = 0;
+    for &t in types {
+        if t == Mvt::F64 {
+            word = (word + 1) & !1;
+        }
+        word += if t == Mvt::F64 { 2 } else { 1 };
+    }
+    4 * word
+}
+
+/// n64's register save area of a variadic function, which no caller reserves: `$a0`..`$a7`
+/// below the caller's arguments on the stack.
+const VA_PAD: i32 = 64;
+
 /// The bytes the convention reserves at the stack pointer for a call's arguments.
 fn outgoing(types: &[Mvt]) -> i32 {
     if isa::N64 {
         return 8 * (types.len() as i32 - 8).max(0);
     }
-    let locs = assign(types);
+    let locs = assign(types, types.len());
     let words = locs.iter().zip(types).map(|(l, t)| match l {
         Loc::Stack(o) => o / 4 + if *t == Mvt::F64 { 2 } else { 1 },
         _ => 0,
@@ -182,6 +204,11 @@ struct Lower<'b, 'a> {
     /// A branch, its operands, the one that is the distance, and its target.
     fixups: Vec<(usize, Opcode, Vec<A>, usize, BlockId)>,
     relocs: Vec<MachineReloc>,
+    variadic: bool,
+    /// What a variadic n64 function's prologue lowers the stack by first (`VA_PAD`), or 0.
+    pad: i32,
+    /// The outgoing argument area at the stack pointer, rounded up to 16: a dynamic `alloca` is past it.
+    bottom: i32,
 }
 
 pub fn code(body: &Body<'_>, func: OpId, optimism: Optimism) -> Result<MachineCode, Error> {
@@ -212,7 +239,9 @@ pub fn code(body: &Body<'_>, func: OpId, optimism: Optimism) -> Result<MachineCo
     let fsaved: Vec<(u32, i32)> = fhomes.saved.iter().enumerate().map(|(k, &r)| (r, -SAVED - words - 8 * (k as i32 + 1))).collect();
     let top = SAVED + words + 8 * fsaved.len() as i32;
     let frame = Frame::of(body, func, top, bottom, 0).map_err(at)?;
-    let mut lower = Lower { body, asm: Asm::default(), frame, homes, fhomes, saved, fsaved, optimism, fused, blocks: BTreeMap::new(), next: None, fixups: Vec::new(), relocs: Vec::new() };
+    let variadic = matches!(body[func].get("function_type"), Some(mlirformat::Attribute::Type(t)) if matches!(mlirformat::llvm_types::LlvmType::try_from(t), Ok(mlirformat::llvm_types::LlvmType::Func { vararg: true, .. })));
+    let pad = if variadic && isa::N64 { VA_PAD } else { 0 };
+    let mut lower = Lower { body, asm: Asm::default(), frame, homes, fhomes, saved, fsaved, optimism, fused, blocks: BTreeMap::new(), next: None, fixups: Vec::new(), relocs: Vec::new(), variadic, pad, bottom: (bottom + 15) & !15 };
     lower.function().map_err(at)?;
     Ok(MachineCode { name, bytes: lower.asm.bytes, relocs: lower.relocs })
 }
@@ -551,6 +580,17 @@ impl<'b, 'a> Lower<'b, 'a> {
     fn function(&mut self) -> Result<(), Error> {
         let body = self.body;
         let w = isa::WORD;
+        if self.pad != 0 {
+            self.inst(isa::ADDIU, &[A::R(g(SP)), A::R(g(SP)), A::I(-i64::from(self.pad))]);
+            for k in 0..8u32 {
+                self.inst(isa::SD, &[A::R(g(4 + k)), A::M(g(SP), i64::from(8 * k))]);
+            }
+        } else if self.variadic {
+            // o32: the caller reserved the homes of `$a0`..`$a3` at its stack pointer
+            for k in 0..4u32 {
+                self.inst(isa::SW, &[A::R(g(4 + k)), A::M(g(SP), i64::from(4 * k))]);
+            }
+        }
         self.inst(isa::ADDIU, &[A::R(g(SP)), A::R(g(SP)), A::I(-i64::from(SAVED))]);
         self.inst(isa::SD, &[A::R(g(RA)), A::M(g(SP), i64::from(SAVED - w))]);
         self.inst(isa::SD, &[A::R(g(FP)), A::M(g(SP), i64::from(SAVED - 2 * w))]);
@@ -565,7 +605,8 @@ impl<'b, 'a> Lower<'b, 'a> {
         let blocks = self.frame.blocks.clone();
         let params: Vec<ValueId> = body[blocks[0]].args.iter().copied().collect();
         let types = params.iter().map(|&v| self.mvt(v)).collect::<Result<Vec<_>, _>>()?;
-        for ((&p, &t), loc) in params.iter().zip(&types).zip(assign(&types)) {
+        let pad = self.pad;
+        for ((&p, &t), loc) in params.iter().zip(&types).zip(assign(&types, types.len())) {
             match loc {
                 Loc::Gpr(r) => {
                     self.write(p, r)?;
@@ -585,7 +626,7 @@ impl<'b, 'a> Lower<'b, 'a> {
                     let slot = self.frame.slot(p)?;
                     let bytes = if t == Mvt::F64 { 8 } else { isa::WORD as u32 };
                     // Below the caller's frame pointer: an `i32` in the low word of its n64 slot.
-                    self.copy(|s, k| s.near(FP, slot + k), |s, k| s.near(FP, o + k), bytes.min(SLOT as u32));
+                    self.copy(|s, k| s.near(FP, slot + k), |s, k| s.near(FP, pad + o + k), bytes.min(SLOT as u32));
                     self.reload(p)?;
                 }
             }
@@ -796,7 +837,17 @@ impl<'b, 'a> Lower<'b, 'a> {
             }
             "llvm.alloca" => {
                 let r = Ops::result(body, op)?;
-                let at = *self.frame.allocas.get(&r).ok_or_else(|| Error("an llvm.alloca without a frame area".into()))?;
+                let Some(&at) = self.frame.allocas.get(&r) else {
+                    // the stack lowered by the bytes rounded up to 16, the area past the outgoing arguments
+                    self.read(Ops::operand(body, op, 0)?, T[1], false)?;
+                    let t1 = A::R(g(T[1]));
+                    self.inst(isa::ADDIU, &[t1, t1, A::I(15)]);
+                    self.li(T[2], -16);
+                    self.inst(isa::AND, &[t1, t1, A::R(g(T[2]))]);
+                    self.inst(isa::SUBU, &[A::R(g(SP)), A::R(g(SP)), t1]);
+                    self.inst(isa::ADDIU, &[A::R(g(T[0])), A::R(g(SP)), A::I(self.bottom.into())]);
+                    return self.write(r, T[0]);
+                };
                 let t0 = A::R(g(T[0]));
                 if simm(at.into()) {
                     self.inst(isa::ADDIU, &[t0, A::R(g(FP)), A::I(at.into())]);
@@ -807,6 +858,74 @@ impl<'b, 'a> Lower<'b, 'a> {
                 self.write(r, T[0])
             }
             "llvm.call" => self.call(op),
+            "llvm.mlir.addressof" => {
+                let r = Ops::result(body, op)?;
+                let sym = match body[op].get("global_name") {
+                    Some(a) => String::from(crate::Attrs::as_symbol(a)?),
+                    None => return Err(Error("llvm.mlir.addressof without a symbol".into())),
+                };
+                let at = self.asm.here();
+                if isa::WORD == 4 {
+                    self.li(T[0], 0x1234_5678);
+                    self.relocs.push(MachineReloc { offset: at, symbol: sym, kind: RelocKind::MipsHiLo });
+                } else {
+                    self.li(T[0], 0x1234_5678_9abc_def0);
+                    self.relocs.push(MachineReloc { offset: at, symbol: sym, kind: RelocKind::MipsAbs64 });
+                }
+                self.write(r, T[0])
+            }
+            "llvm.intr.stacksave" => {
+                let r = Ops::result(body, op)?;
+                self.inst(isa::ADDU, &[A::R(g(T[0])), A::R(g(SP)), A::R(g(ZERO))]);
+                self.write(r, T[0])
+            }
+            "llvm.intr.stackrestore" => {
+                let p = self.src(Ops::operand(body, op, 0)?, T[0], false)?;
+                self.inst(isa::ADDU, &[A::R(g(SP)), A::R(g(p)), A::R(g(ZERO))]);
+                Ok(())
+            }
+            "llvm.fence" => {
+                self.asm.word(0x0000_000f); // sync
+                Ok(())
+            }
+            "llvm.intr.vastart" => {
+                if !self.variadic {
+                    return Err(Error("va_start in a function that is not variadic".into()));
+                }
+                let blocks = self.frame.blocks.clone();
+                let types = body[blocks[0]].args.iter().map(|&v| self.mvt(v)).collect::<Result<Vec<_>, _>>()?;
+                let ap = self.src(Ops::operand(body, op, 0)?, T[1], false)?;
+                let off = named_bytes(&types);
+                let m = self.near(FP, off);
+                let A::M(base, d) = m else { unreachable!("a memory operand") };
+                self.inst(isa::ADDIU, &[A::R(g(T[0])), A::R(base), A::I(d)]);
+                self.inst(isa::SD, &[A::R(g(T[0])), A::M(g(ap), 0)]);
+                Ok(())
+            }
+            "llvm.intr.threadlocal.address" => {
+                // local-exec: `rdhwr $29` is the thread pointer, the variable at its offset from it
+                let r = Ops::result(body, op)?;
+                let sym = match body[op].get("global_name") {
+                    Some(a) => String::from(crate::Attrs::as_symbol(a)?),
+                    None => return Err(Error("a thread-local address without a symbol".into())),
+                };
+                self.asm.word(0x7c00_e83b | T[1] << 16); // rdhwr $t1, $29
+                let at = self.asm.here();
+                self.inst(isa::LUI, &[A::R(g(T[0])), A::I(0)]);
+                self.inst(isa::ADDIU, &[A::R(g(T[0])), A::R(g(T[0])), A::I(0)]);
+                self.relocs.push(MachineReloc { offset: at, symbol: sym, kind: RelocKind::Tls });
+                self.inst(isa::ADDU, &[A::R(g(T[0])), A::R(g(T[0])), A::R(g(T[1]))]);
+                self.write(r, T[0])
+            }
+            "llvm.fpext" | "llvm.fptrunc" => {
+                let (r, a) = (Ops::result(body, op)?, Ops::operand(body, op, 0)?);
+                let ext = name == "llvm.fpext";
+                let (from, to) = if ext { (Mvt::F32, Mvt::F64) } else { (Mvt::F64, Mvt::F32) };
+                let x = self.fsrc(a, FT[1])?;
+                self.inst(if ext { isa::CVT_DS } else { isa::CVT_SD }, &[A::R(freg(to, FT[0])), A::R(freg(from, x))]);
+                self.fwrite(r, FT[0])
+            }
+            "llvm.inline_asm" => self.inline_asm(op),
             "llvm.br" => {
                 let to = *body[op].successors.first().ok_or_else(|| Error("llvm.br without a successor".into()))?;
                 let values: Vec<ValueId> = body[op].operands.iter().copied().collect();
@@ -836,11 +955,15 @@ impl<'b, 'a> Lower<'b, 'a> {
                 self.jump(&tv, t, true)
             }
             "llvm.return" => {
-                if let Some(&v) = body[op].operands.first() {
+                // integers in `$v0`, `$v1`; floats in `$f0`, `$f2`
+                let (mut ints, mut floats) = (0u32, 0u32);
+                for v in body[op].operands.iter().copied().collect::<Vec<_>>() {
                     if self.mvt(v)?.is_float() {
-                        self.fread(v, 0)?;
+                        self.fread(v, 2 * floats)?;
+                        floats += 1;
                     } else {
-                        self.read(v, V0, self.canonical(v)?)?;
+                        self.read(v, V0 + ints, self.canonical(v)?)?;
+                        ints += 1;
                     }
                 }
                 let w = i64::from(isa::WORD);
@@ -853,6 +976,9 @@ impl<'b, 'a> Lower<'b, 'a> {
                 self.inst(isa::ADDU, &[A::R(g(SP)), A::R(g(FP)), A::R(g(ZERO))]);
                 self.inst(isa::LD, &[A::R(g(RA)), A::M(g(SP), -w)]);
                 self.inst(isa::LD, &[A::R(g(FP)), A::M(g(SP), -2 * w)]);
+                if self.pad != 0 {
+                    self.inst(isa::ADDIU, &[A::R(g(SP)), A::R(g(SP)), A::I(self.pad.into())]);
+                }
                 self.branch(isa::JR, &[A::R(g(RA))]);
                 Ok(())
             }
@@ -1033,10 +1159,26 @@ impl<'b, 'a> Lower<'b, 'a> {
         let body = self.body;
         let (r, a) = (Ops::result(body, op)?, Ops::operand(body, op, 0)?);
         let to = self.mvt(r)?;
-        if !signed && self.bits(a)? >= 8 * isa::WORD as u32 {
-            return Err(Error(format!("uitofp from i{} is not supported", self.bits(a)?)));
-        }
         self.read(a, T[0], signed)?;
+        if !signed && self.bits(a)? >= 8 * isa::WORD as u32 {
+            // the top bit set: half of it (the low bit kept, for the rounding), doubled
+            let (src, dst) = (freg(if isa::WORD == 8 { Mvt::F64 } else { Mvt::F32 }, FT[0]), freg(to, FT[0]));
+            let cvt = if to == Mvt::F64 { isa::CVT_D } else { isa::CVT_S };
+            let (t0, t1, t2) = (A::R(g(T[0])), A::R(g(T[1])), A::R(g(T[2])));
+            self.inst(isa::MTC1, &[A::R(src), t0]);
+            self.inst(cvt, &[A::R(dst), A::R(src)]);
+            self.inst(isa::SLT, &[t2, t0, A::R(g(ZERO))]);
+            let at = self.branch(isa::BEQ, &[t2, A::R(g(ZERO)), A::I(0)]);
+            self.inst(isa::ADDU, &[t1, t0, A::R(g(ZERO))]);
+            self.shift(1, T[1], 1);
+            self.inst(isa::ANDI, &[t2, t0, A::I(1)]);
+            self.inst(isa::OR, &[t1, t1, t2]);
+            self.inst(isa::MTC1, &[A::R(src), t1]);
+            self.inst(cvt, &[A::R(dst), A::R(src)]);
+            self.inst(if to == Mvt::F64 { isa::FADD_D } else { isa::FADD_S }, &[A::R(dst), A::R(dst), A::R(dst)]);
+            self.patch_branch(at, isa::BEQ, &[t2, A::R(g(ZERO)), A::I(0)], 2)?;
+            return self.fwrite(r, FT[0]);
+        }
         let (src, dst) = (freg(if isa::WORD == 8 { Mvt::F64 } else { Mvt::F32 }, FT[0]), freg(to, FT[0]));
         self.inst(isa::MTC1, &[A::R(src), A::R(g(T[0]))]);
         self.inst(if to == Mvt::F64 { isa::CVT_D } else { isa::CVT_S }, &[A::R(dst), A::R(src)]);
@@ -1048,11 +1190,31 @@ impl<'b, 'a> Lower<'b, 'a> {
         let body = self.body;
         let (r, a) = (Ops::result(body, op)?, Ops::operand(body, op, 0)?);
         let from = self.mvt(a)?;
-        if !signed && self.bits(r)? >= 8 * isa::WORD as u32 {
-            return Err(Error(format!("fptoui to i{} is not supported", self.bits(r)?)));
-        }
         let x = self.fsrc(a, FT[1])?;
         let int = freg(if isa::WORD == 8 { Mvt::F64 } else { Mvt::F32 }, FT[0]);
+        if !signed && self.bits(r)? >= 8 * isa::WORD as u32 {
+            // 2^(n-1) and up: converted less 2^(n-1), the top bit set again
+            let n = 8 * isa::WORD as u32;
+            let (fx, c) = (freg(from, x), freg(from, FT[2]));
+            let trunc = if from == Mvt::F64 { isa::TRUNC_D } else { isa::TRUNC_S };
+            self.li(T[0], 1i64 << (n - 2));
+            self.inst(isa::MTC1, &[A::R(int), A::R(g(T[0]))]);
+            self.inst(if from == Mvt::F64 { isa::CVT_D } else { isa::CVT_S }, &[A::R(c), A::R(int)]);
+            self.inst(if from == Mvt::F64 { isa::FADD_D } else { isa::FADD_S }, &[A::R(c), A::R(c), A::R(c)]);
+            self.inst(trunc, &[A::R(int), A::R(fx)]);
+            self.inst(isa::MFC1, &[A::R(g(T[0])), A::R(int)]);
+            let fcc = A::R(Reg::of(isa::FCC, 0));
+            self.inst(if from == Mvt::F64 { isa::C_D[6] } else { isa::C_S[6] }, &[fcc, A::R(c), A::R(fx)]);
+            let d = freg(from, FT[0]);
+            self.inst(if from == Mvt::F64 { isa::FSUB_D } else { isa::FSUB_S }, &[A::R(d), A::R(fx), A::R(c)]);
+            self.inst(trunc, &[A::R(int), A::R(d)]);
+            self.inst(isa::MFC1, &[A::R(g(T[1])), A::R(int)]);
+            self.li(T[2], i64::MIN >> (64 - n));
+            self.inst(isa::XOR, &[A::R(g(T[1])), A::R(g(T[1])), A::R(g(T[2]))]);
+            let t0 = A::R(g(T[0]));
+            self.inst(isa::MOVT, &[t0, A::R(g(T[1])), fcc, t0]);
+            return self.write(r, T[0]);
+        }
         self.inst(if from == Mvt::F64 { isa::TRUNC_D } else { isa::TRUNC_S }, &[A::R(int), A::R(freg(from, x))]);
         self.inst(isa::MFC1, &[A::R(g(T[0])), A::R(int)]);
         self.write(r, T[0])
@@ -1062,12 +1224,29 @@ impl<'b, 'a> Lower<'b, 'a> {
     /// 64-bit address), the arguments where `CC_MipsO32` / `CC_MipsN` puts them.
     fn call(&mut self, op: OpId) -> Result<(), Error> {
         let body = self.body;
-        let callee = Ops::callee(body, op)?;
-        let args: Vec<ValueId> = body[op].operands.iter().copied().collect();
+        let callee = Template::callee(body, op).map(String::from);
+        let all: Vec<ValueId> = body[op].operands.iter().copied().collect();
+        let (target, args) = if callee.is_some() { (None, all) } else { (Some(all[0]), all[1..].to_vec()) };
         let types = args.iter().map(|&v| self.mvt(v)).collect::<Result<Vec<_>, _>>()?;
-        for ((&v, &t), loc) in args.iter().zip(&types).zip(assign(&types)) {
+        let fixed = match body[op].get("legal.fixed") {
+            Some(a) => usize::try_from(crate::Attrs::as_int(a)?).unwrap_or(0) - usize::from(target.is_some()),
+            None => args.len(),
+        };
+        // The stack arguments first: they go through `$t0`.., which on n64 are `$a4`..`$a6`.
+        let mut locs: Vec<(ValueId, Mvt, Loc)> = args.iter().zip(&types).zip(assign(&types, fixed)).map(|((&v, &t), l)| (v, t, l)).collect();
+        locs.sort_by_key(|&(.., l)| !matches!(l, Loc::Stack(_)));
+        for (v, t, loc) in locs {
             match loc {
-                Loc::Gpr(r) => self.read(v, r, self.canonical(v)?)?,
+                Loc::Gpr(r) => {
+                    if t.is_float() {
+                        // a float's bits (in its slot)
+                        self.flush(v)?;
+                        let m = self.slot(v, 0)?;
+                        self.inst(if t == Mvt::F64 { isa::LD } else { isa::LW }, &[A::R(g(r)), m]);
+                    } else {
+                        self.read(v, r, self.canonical(v)?)?
+                    }
+                }
                 Loc::Pair(r) => {
                     self.flush(v)?;
                     for k in 0..2 {
@@ -1090,19 +1269,37 @@ impl<'b, 'a> Lower<'b, 'a> {
             }
         }
         let at = self.asm.here();
-        if isa::WORD == 4 {
-            self.li(T9, 0x1234_5678);
-            self.relocs.push(MachineReloc { offset: at, symbol: callee, kind: RelocKind::MipsHiLo });
-        } else {
-            self.li(T9, 0x1234_5678_9abc_def0);
-            self.relocs.push(MachineReloc { offset: at, symbol: callee, kind: RelocKind::MipsAbs64 });
+        match (callee, target) {
+            (Some(callee), _) if isa::WORD == 4 => {
+                self.li(T9, 0x1234_5678);
+                self.relocs.push(MachineReloc { offset: at, symbol: callee, kind: RelocKind::MipsHiLo });
+            }
+            (Some(callee), _) => {
+                self.li(T9, 0x1234_5678_9abc_def0);
+                self.relocs.push(MachineReloc { offset: at, symbol: callee, kind: RelocKind::MipsAbs64 });
+            }
+            (None, Some(t)) => self.read(t, T9, false)?,
+            (None, None) => return Err(Error("a call without a callee".into())),
         }
         self.branch(isa::JALR, &[A::R(g(RA)), A::R(g(T9))]);
-        if let Some(&r) = body[op].results.first() {
+        // integers from `$v0`, `$v1`, floats from `$f0`, `$f2`: the last first (`$v1` may be a home)
+        let results: Vec<ValueId> = body[op].results.iter().copied().collect();
+        let mut places = Vec::new();
+        let (mut ints, mut floats) = (0u32, 0u32);
+        for &r in &results {
             if self.mvt(r)?.is_float() {
-                self.fwrite(r, 0)?;
+                places.push((r, true, 2 * floats));
+                floats += 1;
             } else {
-                self.write(r, V0)?;
+                places.push((r, false, V0 + ints));
+                ints += 1;
+            }
+        }
+        for (r, float, reg) in places.into_iter().rev() {
+            if float {
+                self.fwrite(r, reg)?;
+            } else {
+                self.write(r, reg)?;
             }
         }
         Ok(())
@@ -1161,6 +1358,86 @@ impl<'b, 'a> Lower<'b, 'a> {
         let ops = alloc::vec![A::R(g(ZERO)), A::R(g(ZERO)), A::I(0)];
         let at = self.branch(isa::BEQ, &ops);
         self.fixups.push((at, isa::BEQ, ops, 2, to));
+        Ok(())
+    }
+
+    /// The branch at `at` (`op` with `ops`, its distance the `i`th) to here.
+    fn patch_branch(&mut self, at: usize, op: Opcode, ops: &[A], i: usize) -> Result<(), Error> {
+        let rel = (self.asm.here() - at) as i64;
+        if rel >= 1 << 17 {
+            return Err(Error("a branch past 128 kilobytes".into()));
+        }
+        let mut ops = ops.to_vec();
+        ops[i] = A::I(rel);
+        let desc = op.desc();
+        let ops: Vec<A> = ops
+            .iter()
+            .zip(desc.operands)
+            .map(|(&a, o)| match (a, o.class) {
+                (A::R(r), Some(c)) => A::R(Reg::of(c, r.code())),
+                (a, _) => a,
+            })
+            .collect();
+        self.asm.put(at, op, &ops);
+        Ok(())
+    }
+
+    /// `asm` with register operands (`=r` / `r`): each in `$t0`.. in turn, `$N` / `%N` named by
+    /// it, the text assembled as the three-register `addu`, `subu`, `and`, `or`, `xor` and `move`
+    /// (the rest of an assembler is M6's).
+    fn inline_asm(&mut self, op: OpId) -> Result<(), Error> {
+        let body = self.body;
+        let text = String::from(body[op].get_str("asm_string").unwrap_or(""));
+        let constraints = String::from(body[op].get_str("constraints").unwrap_or(""));
+        let ins: Vec<ValueId> = body[op].operands.iter().copied().collect();
+        let outs: Vec<ValueId> = body[op].results.iter().copied().collect();
+        let (mut n, mut nout) = (0usize, 0usize);
+        for c in constraints.split(',').map(str::trim) {
+            if c.starts_with('~') {
+                continue;
+            }
+            if c.trim_start_matches(['=', '&', '+']) != "r" {
+                return Err(Error(format!("the asm constraint {c:?} is not supported")));
+            }
+            nout += usize::from(c.starts_with('='));
+            n += 1;
+        }
+        if n > T.len() || nout != outs.len() || n - nout != ins.len() {
+            return Err(Error("an asm whose constraints do not match its operands".into()));
+        }
+        for (i, &v) in ins.iter().enumerate() {
+            self.read(v, T[nout + i], self.canonical(v)?)?;
+        }
+        let mut text = text.replace("\\0A", "\n").replace("\\09", " ");
+        for i in (0..n).rev() {
+            text = text.replace(&format!("${{{i}}}"), &format!("$r{}", T[i])).replace(&format!("${i}"), &format!("$r{}", T[i]));
+        }
+        let reg = |s: &str| -> Result<u32, Error> { s.trim().strip_prefix("$r").and_then(|n| n.parse().ok()).ok_or_else(|| Error(format!("the asm operand {s:?} is not a register"))) };
+        for line in text.split(['\n', ';']).map(str::trim).filter(|l| !l.is_empty()) {
+            let (mnemonic, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+            let operands: Vec<&str> = rest.split(',').map(str::trim).collect();
+            match (mnemonic, operands.as_slice()) {
+                ("move", [d, s]) => {
+                    let (d, s) = (reg(d)?, reg(s)?);
+                    self.inst(isa::ADDU, &[A::R(g(d)), A::R(g(s)), A::R(g(ZERO))]);
+                }
+                (m, [d, a, b]) => {
+                    let o = match m {
+                        "addu" | "daddu" => isa::ADDU,
+                        "subu" | "dsubu" => isa::SUBU,
+                        "and" => isa::AND,
+                        "or" => isa::OR,
+                        "xor" => isa::XOR,
+                        _ => return Err(Error(format!("the asm instruction {line:?} is not supported"))),
+                    };
+                    self.inst(o, &[A::R(g(reg(d)?)), A::R(g(reg(a)?)), A::R(g(reg(b)?))]);
+                }
+                _ => return Err(Error(format!("the asm instruction {line:?} is not supported"))),
+            }
+        }
+        for (i, &r) in outs.iter().enumerate() {
+            self.write(r, T[i])?;
+        }
         Ok(())
     }
 }

@@ -32,6 +32,7 @@ const S_MOD_INIT_FUNC_POINTERS: u32 = 0x9;
 const S_MOD_TERM_FUNC_POINTERS: u32 = 0xa;
 const S_THREAD_LOCAL_REGULAR: u32 = 0x11;
 const S_THREAD_LOCAL_ZEROFILL: u32 = 0x12;
+const S_THREAD_LOCAL_VARIABLES: u32 = 0x13;
 const S_ATTR_PURE_INSTRUCTIONS: u32 = 0x8000_0000;
 const S_ATTR_SOME_INSTRUCTIONS: u32 = 0x400;
 const N_EXT: u8 = 0x1;
@@ -101,6 +102,11 @@ pub(super) fn write(target: Target, obj: &Obj) -> Result<Vec<u8>, Error> {
                     put(r.offset + 4, 0, 2, 6); // ARM64_RELOC_GOT_LOAD_PAGEOFF12
                     put(r.offset, 1, 2, 5); // ARM64_RELOC_GOT_LOAD_PAGE21
                 }
+                (Arch::AArch64, RelocKind::Tls) => {
+                    put(r.offset + 4, 0, 2, 9); // ARM64_RELOC_TLVP_LOAD_PAGEOFF12
+                    put(r.offset, 1, 2, 8); // ARM64_RELOC_TLVP_LOAD_PAGE21
+                }
+                (Arch::X86_64, RelocKind::Tls) => put(r.offset, 1, 2, 9), // X86_64_RELOC_TLV
                 (Arch::X86_64, RelocKind::Rel32) => put(r.offset, 1, 2, 2), // X86_64_RELOC_BRANCH
                 (Arch::X86_64, RelocKind::GotPcRel) if defined => {
                     code[r.offset as usize - 2] = 0x8d; // `mov` made `lea`
@@ -117,7 +123,7 @@ pub(super) fn write(target: Target, obj: &Obj) -> Result<Vec<u8>, Error> {
     let mut symtab = Vec::new();
     for &i in &order {
         let s = &obj.symbols[i];
-        let mut name = String::from("_");
+        let mut name = String::from(if s.verbatim { "" } else { "_" });
         name.push_str(&s.name);
         symtab.u32(strings.add(&name));
         match s.defined {
@@ -196,6 +202,7 @@ pub(super) fn write(target: Target, obj: &Obj) -> Result<Vec<u8>, Error> {
             Kind::Bss => ("__bss", "__DATA", S_ZEROFILL),
             Kind::ThreadData => ("__thread_data", "__DATA", S_THREAD_LOCAL_REGULAR),
             Kind::ThreadBss => ("__thread_bss", "__DATA", S_THREAD_LOCAL_ZEROFILL),
+            Kind::ThreadVars => ("__thread_vars", "__DATA", S_THREAD_LOCAL_VARIABLES),
             Kind::InitArray => ("__mod_init_func", "__DATA", S_MOD_INIT_FUNC_POINTERS),
             Kind::FiniArray => ("__mod_term_func", "__DATA", S_MOD_TERM_FUNC_POINTERS),
         };

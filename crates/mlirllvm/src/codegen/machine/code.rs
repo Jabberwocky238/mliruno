@@ -48,6 +48,13 @@ pub enum RelocKind {
     GotPcRel,
     /// RISC-V `lui` / `addi` (`R_RISCV_HI20`, `R_RISCV_LO12_I`): the absolute address's halves.
     RiscvHiLo,
+    /// A `thread_local`'s address in the running thread, as the object format has it: AArch64
+    /// Mach-O `adrp` / `ldr` of its TLV descriptor (`ARM64_RELOC_TLVP_LOAD_PAGE21` / `PAGEOFF12`),
+    /// AArch64 ELF the two `add`s of its offset from the thread pointer (`TLSLE_ADD_TPREL_HI12` /
+    /// `LO12_NC`); x86-64 Mach-O a `mov`'s RIP-relative four bytes (`X86_64_RELOC_TLV`), ELF the
+    /// four bytes of its offset (`R_X86_64_TPOFF32`); i386 / MIPS / RISC-V the offset's
+    /// (`R_386_TLS_LE`, `R_MIPS_TLS_TPREL_HI16` / `LO16`, `R_RISCV_TPREL_HI20` / `LO12_I`).
+    Tls,
 }
 
 /// How far from its callers a callee may be (LLVM's `CodeModel`).
@@ -125,6 +132,7 @@ impl MachineReloc {
                 let addi = word(code, at + 4);
                 put(code, at + 4, (addi & 0x000f_ffff) | lo << 20);
             }
+            RelocKind::Tls => {}
             RelocKind::RiscvCall => {
                 let rel = address.wrapping_sub(base + at as u64);
                 let hi = (rel.wrapping_add(0x800) >> 12) as u32 & 0xfffff;
