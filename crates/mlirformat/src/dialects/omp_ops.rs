@@ -1019,6 +1019,14 @@ fn parse_construct<'a, O: Op<'static>>(p: &mut Parser<'a, '_>) -> R<Operation<'a
                 a.parse(p, &mut r)?;
             }
         }
+        // a target's private variables each with its map, `-1` for none (as its C++ reads them)
+        if d.shape == Shape::Target
+            && !r.props.iter().any(|a| a.name == "private_maps")
+            && let Some(Some(Attribute::Array(syms))) = r.props.iter().find(|a| a.name == "private_syms").map(|a| a.value.as_ref())
+        {
+            let maps = alloc::vec!["-1"; syms.len()].join(", ");
+            r.prop("private_maps", attr_of(&format!("array<i64: {maps}>")));
+        }
         let body = p.region()?;
         if d.shape == Shape::Capture {
             p.close_region(body, "omp.terminator");

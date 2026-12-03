@@ -118,12 +118,17 @@ pub mod by_hand {
         Some(vector_of(used.iter().map(|(_, j)| shape[*j].clone()).collect(), Type::I1))
     }
 
+    /// The ranks of a transfer's minor identity: of the source, and of the vector but for the
+    /// dims of the source's elements where they are vectors (`getTransferMinorIdentityMap`)
+    fn transfer_ranks(source: &Type<'_>, vector: &Type<'_>) -> Option<(usize, usize)> {
+        let (n, k) = (rank(source)?, rank(vector)?);
+        let inner = source.shaped().filter(|s| matches!(*s.elem, Type::Shaped(ref e) if e.kind == crate::common::ShapedKind::Vector)).and_then(|s| rank(&s.elem)).unwrap_or(0);
+        Some((n, k.checked_sub(inner)?))
+    }
+
     /// The permutation map and `in_bounds` a transfer leaves out of its text
     fn transfer_props<'a>(p: &Parser<'a, '_>, dict: &mut Vec<NamedAttr<'a>>, source: &Type<'a>, vector: &Type<'a>) -> R<String> {
-        let (n, k) = match (rank(source), rank(vector)) {
-            (Some(n), Some(k)) => (n, k),
-            _ => return p.err("a shaped source and a vector"),
-        };
+        let Some((n, k)) = transfer_ranks(source, vector) else { return p.err("a shaped source and a vector") };
         let body = match dict.iter().find(|a| a.name == "permutation_map").and_then(|a| a.value.as_ref()) {
             Some(a) => match map_text(p, a) {
                 Some(b) => b,
@@ -145,7 +150,7 @@ pub mod by_hand {
     /// The attributes a transfer prints: the map but the minor identity, `in_bounds` but all
     /// false
     fn transfer_shown<'a>(p: &Printer<'_, '_>, op: &Operation<'a>, source: &Type<'_>, vector: &Type<'_>) -> Option<Vec<NamedAttr<'a>>> {
-        let (n, k) = (rank(source)?, rank(vector)?);
+        let (n, k) = transfer_ranks(source, vector)?;
         let map = map_shown(p, prop(op, "permutation_map")?)?;
         let identity = Map::try_from(map.as_str()).ok()? == Map::try_from(minor_identity(n, k).as_str()).ok()?;
         let all_false = matches!(prop(op, "in_bounds")?, Attribute::Array(xs) if xs.iter().all(|x| *x == Attribute::Bool(false)));

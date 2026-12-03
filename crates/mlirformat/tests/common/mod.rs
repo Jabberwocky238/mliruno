@@ -286,7 +286,11 @@ impl Fixtures {
         }
         let mut plain = Tree::of(op, ir);
         Elided::optional_defaults(opt, &mut plain);
-        match opt.parse_op_in(aliases, &text).map(|m| Tree::of(m.first_op().expect("an op"), &m.ir)) {
+        let reread = opt.parse_op_in(aliases, &text).map(|m| Tree::of(m.first_op().expect("an op"), &m.ir)).map(|mut back| {
+            Elided::optional_defaults(opt, &mut back);
+            back
+        });
+        match reread {
             Ok(back) if back == plain || Elided::same(&plain, &back, aliases) => {}
             Ok(back) => return Verdict::Broken(format!("往返不一致 [{}]: {text}", Self::first_diff(&plain, &back))),
             Err(e) => return Verdict::Broken(format!("{e}: {text}")),
@@ -310,7 +314,7 @@ impl Fixtures {
         let (full, short) = (&*op.name, op.name.split_once('.').map_or(&*op.name, |(_, n)| n));
         let long = if body.starts_with(full) { body.to_string() } else { body.replacen(short, full, 1) };
         let brief = long.replacen(full, short, 1);
-        if custom.contains(&Self::anon(&long)) || custom.contains(&Self::anon(&brief)) { Verdict::Matched } else { Verdict::Mismatch(text) }
+        if custom.contains(&Self::anon(&long)) || custom.contains(&Self::anon(&brief)) { Verdict::Matched } else { Verdict::Mismatch(text.clone()) }
     }
 }
 
@@ -332,6 +336,13 @@ impl Elided {
                 props.push(mlirformat::NamedAttr { name: "kernel".into(), value: None });
                 props.sort_by(|a, b| a.name.cmp(&b.name));
             }
+        }
+        // `unnamed_addr` of none, which the C++ of their custom form sets where the generic form
+        // has it not
+        if matches!(&*op.name, "llvm.func" | "llvm.mlir.global")
+            && let Some(Attribute::Dict(props)) = &mut op.properties
+        {
+            props.retain(|a| !(a.name == "unnamed_addr" && a.value.as_ref().is_some_and(|v| v.int().ok() == Some(0))));
         }
         if matches!(&*op.name, "vector.mask" | "emitc.expression") {
             Self::rename(op);
