@@ -2427,7 +2427,7 @@ pub struct TaskgroupOp<'a> {
 /// participants of the reduction defined by the `task_reduction` clause that
 /// was applied to the implicit taskgroup construct.
 ///
-/// Generic form only (directive `custom<GrainsizeClause>`).
+/// Generic form only (directive `custom<InReductionPrivateReductionRegion>`).
 #[mlir::op("omp.taskloop.context")]
 pub struct TaskloopContextOp<'a> {
     #[slot(allocate_vars_ty)]

@@ -67,6 +67,8 @@ const DIRECTIVES: &[(&str, Directive)] = &[
     ("LevelRange", Directive { parse: level_range_parse, print: level_range_print, ahead: never_ahead }),
     ("SingleBlockRegion", Directive { parse: single_block_parse, print: single_block_print, ahead: never_ahead }),
     ("IndirectBrOpSucessors", Directive { parse: indirect_br_parse, print: indirect_br_print, ahead: never_ahead }),
+    ("GrainsizeClause", Directive { parse: granularity_parse, print: granularity_print, ahead: never_ahead }),
+    ("NumTasksClause", Directive { parse: granularity_parse, print: granularity_print, ahead: never_ahead }),
 ];
 
 /// MLIR's own directive `name`
@@ -1674,4 +1676,39 @@ fn indirect_br_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mu
         p.nl().map_err(io)?;
     }
     p.write_char(']').map_err(io)
+}
+
+/// `custom<GrainsizeClause>($mod, $x, type($x))`, `custom<NumTasksClause>(..)` (OpenMPDialect.cpp):
+/// `strict, %x: i64`, the modifier a case of its enum attribute (`#omp<grainsizetype strict>`)
+fn granularity_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [modifier, value, ty] = at(p, fields::<3>(f, "GrainsizeClause", args))?;
+    p.ws();
+    if !p.at(b'%') {
+        let Some((ns, enum_name)) = modifier.keyword_dialect() else { return p.err(format!("`{}` is no enum attribute", modifier.name)) };
+        let case = p.ident()?;
+        let body = Some(crate::common::Str::Owned(format!("<{enum_name} {case}>")));
+        r.set(modifier, Attribute::Extended { ext: alloc::boxed::Box::new(crate::common::Extended { name: crate::common::Str::Borrowed(ns), body, params: Vec::new() }), ty: None });
+        p.expect(",")?;
+    }
+    let v = p.value()?;
+    p.expect(":")?;
+    let t = p.ty()?;
+    r.set_values(value, alloc::vec![v]);
+    r.bind(ty.name, alloc::vec![t]);
+    Ok(())
+}
+
+fn granularity_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [modifier, value, ty] = fields::<3>(f, "GrainsizeClause", args)?;
+    if let Some(a) = v.prop(modifier)?
+        && let Attribute::Extended { ext, .. } = &*a
+    {
+        let case = ext.body.as_deref().and_then(|b| b.strip_prefix('<')?.strip_suffix('>')?.split_whitespace().nth(1));
+        write!(p, "{}, ", case.ok_or_else(|| Error(format!("`{a}` is no case of an enum")))?).map_err(io)?;
+    }
+    if let (Some(x), Some(t)) = (v.values(value)?.first(), v.types(ty)?.first()) {
+        p.value(*x).map_err(io)?;
+        write!(p, ": {t}").map_err(io)?;
+    }
+    Ok(())
 }

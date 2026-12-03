@@ -42,6 +42,8 @@ pub fn templates() -> Vec<Template> {
         LoopNestOp => parse_loop_nest, print_loop_nest;
         PrivateClauseOp => parse_private, print_private;
         MapInfoOp => parse_map_info, print_map_info;
+        TaskloopContextOp => parse_construct, print_construct;
+        TargetDataOp => parse_construct, print_construct;
     }
 }
 
@@ -57,6 +59,7 @@ enum Cl {
     Device,
     DistSchedule,
     Final,
+    Grainsize,
     Hint,
     If,
     IsDevicePtr,
@@ -64,8 +67,10 @@ enum Cl {
     MapEntries,
     MemoryOrder,
     Mergeable,
+    Nogroup,
     Nontemporal,
     Nowait,
+    NumTasks,
     NumTeams,
     NumThreads,
     Order,
@@ -89,6 +94,8 @@ enum Rg {
     Private,
     Reduction,
     TaskReduction,
+    UseDeviceAddr,
+    UseDevicePtr,
 }
 
 /// Where the operands of the op come in its text, around its clauses
@@ -139,6 +146,8 @@ fn desc(name: &str) -> Option<Desc> {
         "omp.atomic.update" | "omp.atomic.compare" => (Shape::Update, &[Hint, MemoryOrder], &[]),
         "omp.atomic.capture" => (Shape::Capture, &[Hint, MemoryOrder], &[]),
         "omp.critical.declare" => (Shape::Critical, &[Hint], &[]),
+        "omp.taskloop.context" => (Shape::Region, &[Allocate, Final, Grainsize, If, Mergeable, Nogroup, NumTasks, Priority, Untied], &[InReduction, Private, Reduction]),
+        "omp.target_data" => (Shape::Region, &[Device, If, MapEntries], &[UseDeviceAddr, UseDevicePtr]),
         _ => return None,
     };
     Some(Desc { shape, clauses, args })
@@ -218,6 +227,11 @@ fn each<'a>(p: &mut Parser<'a, '_>, mut f: impl FnMut(&mut Parser<'a, '_>) -> R<
 }
 
 impl Cl {
+    /// The segment of `grainsize`, `num_tasks` and the enum of its modifier
+    fn granularity(self) -> (&'static str, &'static str) {
+        if self == Cl::Grainsize { ("grainsize", "grainsizetype") } else { ("num_tasks", "numtaskstype") }
+    }
+
     fn keyword(self) -> &'static str {
         match self {
             Cl::Affinity => "affinity",
@@ -229,6 +243,7 @@ impl Cl {
             Cl::Device => "device",
             Cl::DistSchedule => "dist_schedule_static",
             Cl::Final => "final",
+            Cl::Grainsize => "grainsize",
             Cl::Hint => "hint",
             Cl::If => "if",
             Cl::IsDevicePtr => "is_device_ptr",
@@ -236,8 +251,10 @@ impl Cl {
             Cl::MapEntries => "map_entries",
             Cl::MemoryOrder => "memory_order",
             Cl::Mergeable => "mergeable",
+            Cl::Nogroup => "nogroup",
             Cl::Nontemporal => "nontemporal",
             Cl::Nowait => "nowait",
+            Cl::NumTasks => "num_tasks",
             Cl::NumTeams => "num_teams",
             Cl::NumThreads => "num_threads",
             Cl::Order => "order",
@@ -262,7 +279,10 @@ impl Cl {
             Cl::Hint => &["hint"],
             Cl::Linear => &["linear_modifiers"],
             Cl::MemoryOrder => &["memory_order"],
+            Cl::Grainsize => &["grainsize_mod"],
             Cl::Mergeable => &["mergeable"],
+            Cl::Nogroup => &["nogroup"],
+            Cl::NumTasks => &["num_tasks_mod"],
             Cl::Nowait => &["nowait"],
             Cl::Order => &["order", "order_mod"],
             Cl::Ordered => &["ordered"],
@@ -278,7 +298,7 @@ impl Cl {
     /// Reads the clause after its keyword; `dist_schedule_static` also reads
     /// `dist_schedule_chunk_size(..)`
     fn parse<'a>(self, p: &mut Parser<'a, '_>, r: &mut Read<'a>) -> R<()> {
-        let unit = matches!(self, Cl::Mergeable | Cl::Nowait | Cl::Untied | Cl::DistSchedule);
+        let unit = matches!(self, Cl::Mergeable | Cl::Nogroup | Cl::Nowait | Cl::Untied | Cl::DistSchedule);
         if !unit {
             p.expect("(")?;
         }
@@ -425,7 +445,19 @@ impl Cl {
                 r.prop("memory_order", omp_enum("memoryorderkind", case, false));
                 p.expect(")")?;
             }
-            Cl::Mergeable | Cl::Nowait | Cl::Untied => r.unit(self.keyword()),
+            Cl::Mergeable | Cl::Nogroup | Cl::Nowait | Cl::Untied => r.unit(self.keyword()),
+            // `[strict,] %v: t`
+            Cl::Grainsize | Cl::NumTasks => {
+                let (seg, kind) = self.granularity();
+                if !p.at(b'%') {
+                    let m = p.ident()?;
+                    r.prop(&format!("{seg}_mod"), omp_enum(kind, m, false));
+                    p.expect(",")?;
+                }
+                let (v, t) = typed(p)?;
+                r.push(seg, v, t);
+                p.expect(")")?;
+            }
             Cl::NumTeams => {
                 if p.at(b'%') {
                     let (v, t) = typed(p)?;
@@ -601,7 +633,16 @@ impl Cl {
                     .join(", ")
             }
             Cl::MemoryOrder => String::from(case_of(v.prop("memory_order")?, "memoryorderkind")?),
-            Cl::Mergeable | Cl::Nowait | Cl::Untied => return v.unit(self.keyword()).then(|| String::from(self.keyword())),
+            Cl::Mergeable | Cl::Nogroup | Cl::Nowait | Cl::Untied => return v.unit(self.keyword()).then(|| String::from(self.keyword())),
+            Cl::Grainsize | Cl::NumTasks => {
+                let (seg, kind) = self.granularity();
+                let (vs, ts) = v.seg(seg);
+                let x = format!("{}: {}", t(*vs.first()?), ts[0]);
+                match v.prop(&format!("{seg}_mod")) {
+                    Some(m) => format!("{}, {x}", case_of(m, kind)?),
+                    None => x,
+                }
+            }
             Cl::NumTeams => {
                 let (lo, lts) = v.seg("num_teams_lower");
                 let (up, uts) = v.seg("num_teams_upper_vars");
@@ -650,6 +691,8 @@ impl Rg {
             Rg::Private => "private",
             Rg::Reduction => "reduction",
             Rg::TaskReduction => "task_reduction",
+            Rg::UseDeviceAddr => "use_device_addr",
+            Rg::UseDevicePtr => "use_device_ptr",
         }
     }
 
@@ -662,6 +705,8 @@ impl Rg {
             Rg::Private => "private_vars",
             Rg::Reduction => "reduction_vars",
             Rg::TaskReduction => "task_reduction_vars",
+            Rg::UseDeviceAddr => "use_device_addr_vars",
+            Rg::UseDevicePtr => "use_device_ptr_vars",
         }
     }
 
