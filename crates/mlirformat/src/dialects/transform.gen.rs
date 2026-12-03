@@ -314,15 +314,14 @@ pub struct ApplyPatternsOp<'a> {
 /// that they operate on, so the target op is guaranteed to still exist. The
 /// target handle is invalidated because a pass may arbitrarily modify the body
 /// of targeted ops.
-///
-/// Generic form only (directive `custom<ApplyRegisteredPassOptions>`).
-#[mlir::op("transform.apply_registered_pass", results(result))]
+#[mlir::op("transform.apply_registered_pass", format = "$pass_name (`with` `options` `=` custom<ApplyRegisteredPassOptions>($options, $dynamic_options)^)? `to` $target attr-dict `:` functional-type($target $dynamic_options, $result)", results(result))]
 pub struct ApplyRegisteredPassOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
     #[slot(dynamic_options_ty)]
     pub dynamic_options: Vec<ValueId>,
     pub pass_name: Attribute<'a>,
+    #[attr(default = "{}")]
     pub options: Option<Attribute<'a>>,
     pub target_ty: Type<'a>,
     pub dynamic_options_ty: Vec<Type<'a>>,
@@ -974,9 +973,7 @@ pub struct SelectOp<'a> {
 /// The body of the sequence terminates with an implicit or explicit
 /// `transform.yield` op. The operands of the terminator are returned as the
 /// results of the sequence op.
-///
-/// Generic form only (directive `custom<SequenceOpOperands>`).
-#[mlir::op("transform.sequence", results(results))]
+#[mlir::op("transform.sequence", format = "custom<SequenceOpOperands>($root, type($root), $extra_bindings, type($extra_bindings)) (`->` type($results)^)? `failures` `(` $failure_propagation_mode `)` attr-dict-with-keyword $body", results(results))]
 pub struct SequenceOp<'a> {
     #[slot(root_ty)]
     pub root: Vec<ValueId>,

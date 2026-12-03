@@ -2,7 +2,8 @@
 //! its own (`parseName` / `printName`), here in Rust: what each reads into the op's fields and
 //! prints of them. A format naming one is an op's custom form like any other.
 
-use crate::common::{Attribute, Elem, Error, Field, Format, Role, Type};
+use crate::common::{Attribute, Elem, Error, Extended, Field, Format, NamedAttr, Role, Str, Type};
+use crate::ValueId;
 use crate::parser::{Parser, Slots, View, R};
 use crate::printer::Printer;
 use alloc::format;
@@ -71,6 +72,8 @@ const DIRECTIVES: &[(&str, Directive)] = &[
     ("NumTasksClause", Directive { parse: granularity_parse, print: granularity_print, ahead: never_ahead }),
     ("NamedValueList", Directive { parse: irdl_values_parse, print: irdl_values_print, ahead: never_ahead }),
     ("NamedValueListWithVariadicity", Directive { parse: irdl_values_parse, print: irdl_values_print, ahead: never_ahead }),
+    ("SequenceOpOperands", Directive { parse: sequence_parse, print: sequence_print, ahead: never_ahead }),
+    ("ApplyRegisteredPassOptions", Directive { parse: pass_options_parse, print: pass_options_print, ahead: never_ahead }),
 ];
 
 /// MLIR's own directive `name`
@@ -1796,4 +1799,148 @@ fn irdl_values_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mu
         p.value(*x).map_err(io)?;
     }
     p.write_char(')').map_err(io)
+}
+
+/// `custom<SequenceOpOperands>($root, type($root), $extra_bindings, type($extra_bindings))`
+/// (TransformOps.cpp): nothing, `%root : t`, or `%root, %a, %b : (t, ta, tb)` (the parentheses
+/// optional when read)
+fn sequence_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [root, root_ty, extras, extras_ty] = at(p, fields::<4>(f, "SequenceOpOperands", args))?;
+    p.ws();
+    if !p.at(b'%') {
+        r.set_values(root, Vec::new());
+        r.bind(root_ty.name, Vec::new());
+        r.set_values(extras, Vec::new());
+        r.bind(extras_ty.name, Vec::new());
+        return Ok(());
+    }
+    let first = p.value()?;
+    let more = if p.eat(",") { p.values()? } else { Vec::new() };
+    p.expect(":")?;
+    let paren = p.eat("(");
+    let t = p.ty()?;
+    let ts = if more.is_empty() {
+        Vec::new()
+    } else {
+        p.expect(",")?;
+        p.types()?
+    };
+    if ts.len() != more.len() {
+        return p.err("expected types to be provided for all operands");
+    }
+    if paren {
+        p.expect(")")?;
+    }
+    r.set_values(root, alloc::vec![first]);
+    r.bind(root_ty.name, alloc::vec![t]);
+    r.set_values(extras, more);
+    r.bind(extras_ty.name, ts);
+    Ok(())
+}
+
+fn sequence_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [root, root_ty, extras, extras_ty] = fields::<4>(f, "SequenceOpOperands", args)?;
+    let Some(&first) = v.values(root)?.first() else { return Ok(()) };
+    let more = v.values(extras)?;
+    p.value(first).map_err(io)?;
+    if !more.is_empty() {
+        p.write_str(", ").map_err(io)?;
+        p.values(more, ", ").map_err(io)?;
+    }
+    let t = v.types(root_ty)?.first().ok_or_else(|| Error("custom<SequenceOpOperands>: no root type".into()))?;
+    if more.is_empty() {
+        write!(p, " : {t}").map_err(io)
+    } else {
+        write!(p, " : ({t}, {})", crate::printer::Sep(v.types(extras_ty)?, ", ")).map_err(io)
+    }
+}
+
+/// `#transform.param_operand<index = i : i64>`: the `i`th of the dynamic options in an option's
+/// place
+fn param_operand(i: usize) -> Attribute<'static> {
+    let body = Some(Str::Owned(format!("<index = {i} : i64>")));
+    Attribute::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::Borrowed("transform.param_operand"), body, params: Vec::new() }), ty: None }
+}
+
+/// Which dynamic option `a` stands for, a `#transform.param_operand<..>`
+fn param_index(a: &Attribute<'_>) -> Option<usize> {
+    let Attribute::Extended { ext, .. } = a else { return None };
+    if ext.name != "transform.param_operand" {
+        return None;
+    }
+    ext.body.as_deref()?.strip_prefix("<index = ")?.strip_suffix(" : i64>")?.parse().ok()
+}
+
+/// An option's value: an attribute, a dynamic option `%p`, or a list `[..]` of them
+fn pass_option<'a>(p: &mut Parser<'a, '_>, dynamic: &mut Vec<ValueId>) -> R<Attribute<'a>> {
+    p.ws();
+    if p.eat("[") {
+        return Ok(Attribute::Array(p.list("]", |p| pass_option(p, dynamic))?));
+    }
+    if p.at(b'%') {
+        dynamic.push(p.value()?);
+        return Ok(param_operand(dynamic.len() - 1));
+    }
+    p.attr()
+}
+
+/// `custom<ApplyRegisteredPassOptions>($options, $dynamic_options)` (TransformOps.cpp):
+/// `{key = value, "key" = %param, ..}`
+fn pass_options_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [options, dynamic] = at(p, fields::<2>(f, "ApplyRegisteredPassOptions", args))?;
+    let mut vs = Vec::new();
+    p.expect("{")?;
+    let mut kvs = p.list("}", |p| {
+        p.ws();
+        let key: Str<'a> = if p.at(b'"') { p.string()?.into() } else { Str::Borrowed(p.ident()?) };
+        p.expect("=")?;
+        let value = pass_option(p, &mut vs)?;
+        Ok(NamedAttr { name: key, value: Some(value) })
+    })?;
+    kvs.sort_by(|a, b| a.name.cmp(&b.name));
+    if kvs.windows(2).any(|w| w[0].name == w[1].name) {
+        return p.err("duplicate keys found in options dictionary");
+    }
+    r.set(options, Attribute::Dict(kvs));
+    r.set_values(dynamic, vs);
+    Ok(())
+}
+
+fn pass_options_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [options, dynamic] = fields::<2>(f, "ApplyRegisteredPassOptions", args)?;
+    let opts = v.prop(options)?;
+    let Some(Attribute::Dict(kvs)) = opts.as_deref() else { return Ok(()) };
+    if kvs.is_empty() {
+        return Ok(());
+    }
+    let vs = v.values(dynamic)?;
+    fn value(a: &Attribute<'_>, vs: &[ValueId], p: &mut Printer<'_, '_>) -> Result<(), Error> {
+        if let Some(i) = param_index(a) {
+            let x = vs.get(i).ok_or_else(|| Error(format!("no dynamic option {i}")))?;
+            return p.value(*x).map_err(io);
+        }
+        if let Attribute::Array(xs) = a {
+            p.write_char('[').map_err(io)?;
+            for (i, x) in xs.iter().enumerate() {
+                if i > 0 {
+                    p.write_str(", ").map_err(io)?;
+                }
+                value(x, vs, p)?;
+            }
+            return p.write_char(']').map_err(io);
+        }
+        write!(p, "{a}").map_err(io)
+    }
+    p.write_char('{').map_err(io)?;
+    for (i, kv) in kvs.iter().enumerate() {
+        if i > 0 {
+            p.write_str(", ").map_err(io)?;
+        }
+        write!(p, "\"{}\" = ", kv.name).map_err(io)?;
+        match &kv.value {
+            Some(a) => value(a, vs, p)?,
+            None => p.write_str("unit").map_err(io)?,
+        }
+    }
+    p.write_char('}').map_err(io)
 }

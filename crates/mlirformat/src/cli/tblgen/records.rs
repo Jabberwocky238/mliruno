@@ -555,6 +555,10 @@ impl Records {
             // a string by default (`DefaultValuedAttr<StrAttr, "\"memref.alloc\"">`)
             return (format!("#[attr({name}, default = {v:?})]"), "Option<Attribute<'a>>".into());
         }
+        if default.is_some_and(|v| v.trim() == "{}") && chain.iter().any(|c| *c == "DictionaryAttr" || self.is_a(c, "DictionaryAttr")) {
+            // a dictionary of nothing by default
+            return (format!("#[attr({name}, default = \"{{}}\")]"), "Option<Attribute<'a>>".into());
+        }
         if default.is_some_and(|v| v.trim() == "{}") && chain.iter().any(|c| self.is_a(c, "ArrayAttr") || self.is_a(c, "TypedArrayAttrBase")) {
             // an array of nothing by default
             return (format!("#[attr({name}, default = \"[]\")]"), "Option<Attribute<'a>>".into());
