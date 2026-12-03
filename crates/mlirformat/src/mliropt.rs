@@ -111,30 +111,8 @@ impl MlirOpt {
             .load(transform::TransformDialect)
             .load(vcix::VcixDialect)
             .load(wasmssa::WasmssaDialect);
-        opt.inject(affine_ops::Apply::template())
-            .inject(affine_ops::Min::template())
-            .inject(affine_ops::Max::template())
-            .inject(affine_ops::Load::template())
-            .inject(affine_ops::Store::template())
-            .inject(affine_ops::For::template())
-            .inject(affine_ops::If::template())
-            .inject(affine_ops::Parallel::template())
-            .inject(scf_hand::For::template())
-            .inject(scf_hand::If::template())
-            .inject(scf_hand::While::template())
-            .inject(vector_hand::Shuffle::template())
-            .inject(scf_hand::IndexSwitch::template())
-            .inject(scf_hand::ExecuteRegion::template())
-            .inject(bufferization_hand::MaterializeInDestination::template())
-            .inject(gpu_hand::Func::template())
-            .inject(gpu_hand::LaunchFunc::template())
-            .inject(linalg_hand::Generic::template())
-            .inject(linalg_hand::Yield::template());
         for t in llvm_hand::LlvmHand::templates().into_iter().chain(tosa_hand::templates()).chain(affine_ops::by_hand::templates()).chain(transform_hand::templates()).chain(spirv_hand::templates()).chain(wasmssa_hand::templates()).chain(vector_hand::by_hand::templates()).chain(scf_hand::by_hand::templates()).chain(omp_hand::templates())
             .chain(crate::dialects::llvm_more_ops::templates()) {
-            opt.inject(t);
-        }
-        for t in linalg_hand::named_templates().into_iter().chain(linalg_hand::contraction_templates()).chain(linalg_hand::dst_templates()) {
             opt.inject(t);
         }
         opt

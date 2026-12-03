@@ -15,8 +15,11 @@ cargo build -q --release --bin mlirformat
 MLIRFORMAT=$(cargo metadata -q --no-deps --format-version 1 | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')/release/mlirformat
 D=td/mlir/Dialect
 while read -r ns files; do
+    # The ops of src/dialects/<ns>_ops.rs are written by hand: those are not generated.
+    HAND=
+    [ -f "src/dialects/${ns}_ops.rs" ] && HAND="--hand src/dialects/${ns}_ops.rs"
     # shellcheck disable=SC2086
-    "$MLIRFORMAT" tblgen --dialect "$ns" -I td -o "$OUT" $files
+    "$MLIRFORMAT" tblgen --dialect "$ns" -I td -o "$OUT" $HAND $files
 done <<EOF
 affine $D/Affine/IR/AffineOps.td
 amdgpu $D/AMDGPU/IR/AMDGPU.td
