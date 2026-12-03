@@ -1964,9 +1964,7 @@ pub struct TransposeOp<'a> {
 ///
 /// Defines a new TOSA variable. This is a persistent mutable value across multiple
 /// TOSA graph invocations. Modifications are expressed using read/write semantics.
-///
-/// Generic form only (directive `custom<VariableOpTypeOrInitialValue>`).
-#[mlir::op("tosa.variable")]
+#[mlir::op("tosa.variable", format = "$sym_name attr-dict custom<VariableOpTypeOrInitialValue>($var_shape, $type, $initial_value)")]
 pub struct VariableOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

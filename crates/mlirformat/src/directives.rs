@@ -2,7 +2,7 @@
 //! its own (`parseName` / `printName`), here in Rust: what each reads into the op's fields and
 //! prints of them. A format naming one is an op's custom form like any other.
 
-use crate::common::{Attribute, Elem, Error, Extended, Field, Format, NamedAttr, Role, Str, Type};
+use crate::common::{Attribute, Dim, Elem, Error, Extended, Field, Format, NamedAttr, Role, Str, Type};
 use crate::ValueId;
 use crate::parser::{Parser, Slots, View, R};
 use crate::printer::{Printer, Sep};
@@ -79,6 +79,7 @@ const DIRECTIVES: &[(&str, Directive)] = &[
     ("TypedInitialValue", Directive { parse: initial_value_parse, print: initial_value_print, ahead: never_ahead }),
     ("TokenOrdering", Directive { parse: token_ordering_parse, print: token_ordering_print, ahead: never_ahead }),
     ("OffloadingHandler", Directive { parse: offloading_parse, print: offloading_print, ahead: never_ahead }),
+    ("VariableOpTypeOrInitialValue", Directive { parse: tosa_variable_parse, print: tosa_variable_print, ahead: never_ahead }),
     ("TransformMatchDims", Directive { parse: match_dims_parse, print: match_dims_print, ahead: never_ahead }),
 ];
 
@@ -2148,6 +2149,77 @@ fn match_dims_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut
     }
     if inverted {
         p.write_char(')').map_err(io)?;
+    }
+    Ok(())
+}
+
+/// `custom<VariableOpTypeOrInitialValue>($var_shape, $type, $initial_value)` (TosaOps.cpp):
+/// `= value` typed, else `: tensor<..>`; held as the shape (`?` as `-1`) in an index tensor and
+/// the element type
+fn tosa_variable_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [shape_f, ty_f, init_f] = at(p, fields::<3>(f, "VariableOpTypeOrInitialValue", args))?;
+    let t = if p.eat("=") {
+        let a = p.attr()?;
+        let t = match &a {
+            Attribute::Builtin { ty: Some(t), .. } | Attribute::Int { ty: Some(t), .. } | Attribute::Float { ty: Some(t), .. } | Attribute::Extended { ty: Some(t), .. } => t.clone(),
+            _ => return p.err("expected Typed attr"),
+        };
+        r.set(init_f, a);
+        t
+    } else {
+        p.expect(":")?;
+        p.ty()?
+    };
+    let Some(Some(dims)) = t.shaped().map(|s| s.shape.as_ref()) else { return p.err("expected ranked type") };
+    let dims: Vec<i64> = dims.iter().map(|d| match d {
+        Dim::Static(n) | Dim::Scalable(n) => *n,
+        Dim::Dynamic => -1,
+    }).collect();
+    let n = dims.len();
+    let body = match dims.as_slice() {
+        [] => alloc::string::String::new(),
+        [d, rest @ ..] if rest.iter().all(|x| x == d) => format!("{d}"),
+        ds => format!("[{}]", Sep(ds, ", ")),
+    };
+    let text = format!("dense<{body}> : tensor<{n}xindex>");
+    let shape = match Parser::read(&text, |q| q.attr()) {
+        Ok(a) => a.owned(),
+        Err(e) => return p.err(format!("{e:?}")),
+    };
+    r.set(shape_f, shape);
+    let elem = t.shaped().map(|s| (*s.elem).clone()).unwrap_or_default();
+    r.set(ty_f, Attribute::Type(elem));
+    Ok(())
+}
+
+fn tosa_variable_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [shape_f, ty_f, init_f] = fields::<3>(f, "VariableOpTypeOrInitialValue", args)?;
+    let init = v.prop(init_f)?;
+    let typed = matches!(init.as_deref(), Some(Attribute::Builtin { ty: Some(_), .. } | Attribute::Int { ty: Some(_), .. } | Attribute::Float { ty: Some(_), .. } | Attribute::Extended { ty: Some(_), .. }));
+    let mut space = false;
+    if !typed {
+        let bad = || Error("`var_shape` is no index tensor".into());
+        let Some(Attribute::Builtin { body, ty: Some(t), .. }) = v.prop(shape_f)?.as_deref().cloned() else { return Err(bad()) };
+        let n = match t.shape() {
+            Some([Dim::Static(n)]) => usize::try_from(*n).map_err(|_| bad())?,
+            _ => return Err(bad()),
+        };
+        let inner: alloc::string::String = body.chars().filter(|c| !matches!(c, '<' | '>' | '[' | ']')).collect();
+        let mut dims: Vec<&str> = inner.split(',').map(str::trim).filter(|d| !d.is_empty()).collect();
+        if dims.len() == 1 && n > 1 {
+            dims = alloc::vec![dims[0]; n];
+        }
+        let Some(Attribute::Type(elem)) = v.prop(ty_f)?.as_deref().cloned() else { return Err(Error("`type` is missing".into())) };
+        p.write_str(": tensor<").map_err(io)?;
+        for d in &dims {
+            let d = if *d == "-1" { "?" } else { d };
+            write!(p, "{d}x").map_err(io)?;
+        }
+        write!(p, "{elem}>").map_err(io)?;
+        space = true;
+    }
+    if let Some(a) = init {
+        write!(p, "{}= {a}", if space { " " } else { "" }).map_err(io)?;
     }
     Ok(())
 }
