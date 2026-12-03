@@ -914,38 +914,6 @@ pub struct GlobalOp<'a> {
     pub const_specifier: bool,
 }
 
-/// `emitc.if`: If-then-else operation
-///
-/// The `emitc.if` operation represents an if-then-else construct for
-/// conditionally executing two regions of code. The operand to an if operation
-/// is a boolean value. For example:
-///
-/// ```mlir
-/// emitc.if %b  {
-///   ...
-/// } else {
-///   ...
-/// }
-/// ```
-///
-/// The "then" region has exactly 1 block. The "else" region may have 0 or 1
-/// blocks. The blocks are always terminated with `emitc.yield`, which can be
-/// left out to be inserted implicitly. This operation doesn't produce any
-/// results.
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("emitc.if")]
-pub struct IfOp<'a> {
-    #[slot(condition_ty)]
-    pub condition: ValueId,
-    #[region(name = "thenRegion")]
-    pub then_region: RegionId,
-    #[region(name = "elseRegion")]
-    pub else_region: RegionId,
-    #[dtype(is = i1)]
-    pub condition_ty: Type<'a>,
-}
-
 /// `emitc.literal`: Literal operation
 ///
 /// The `emitc.literal` operation produces an SSA value equal to some constant
@@ -1509,12 +1477,13 @@ pub struct YieldOp<'a> {
 }
 
 pub use super::emitc_ops::AddressOfOp;
+pub use super::emitc_ops::IfOp;
 pub use super::emitc_ops::IncludeOp;
 
 /// The `emitc` dialect.
 #[mlir::dialect(
     "emitc",
-    ops = [AddOp, super::emitc_ops::AddressOfOp, AssignOp, BitwiseAndOp, BitwiseLeftShiftOp, BitwiseNotOp, BitwiseOrOp, BitwiseRightShiftOp, BitwiseXorOp, CallOp, CallOpaqueOp, CastOp, ClassOp, CmpOp, ConditionalOp, ConstantOp, DeclareFuncOp, DereferenceOp, DivOp, DoOp, ExpressionOp, FieldOp, FileOp, ForOp, FuncOp, GetFieldOp, GetGlobalOp, GlobalOp, IfOp, super::emitc_ops::IncludeOp, LiteralOp, LoadOp, LogicalAndOp, LogicalNotOp, LogicalOrOp, MemberCallOpaqueOp, MemberOfPtrOp, MemberOp, MulOp, RemOp, ReturnOp, SubOp, SubscriptOp, SwitchOp, UnaryMinusOp, UnaryPlusOp, VariableOp, VerbatimOp, YieldOp],
+    ops = [AddOp, super::emitc_ops::AddressOfOp, AssignOp, BitwiseAndOp, BitwiseLeftShiftOp, BitwiseNotOp, BitwiseOrOp, BitwiseRightShiftOp, BitwiseXorOp, CallOp, CallOpaqueOp, CastOp, ClassOp, CmpOp, ConditionalOp, ConstantOp, DeclareFuncOp, DereferenceOp, DivOp, DoOp, ExpressionOp, FieldOp, FileOp, ForOp, FuncOp, GetFieldOp, GetGlobalOp, GlobalOp, super::emitc_ops::IfOp, super::emitc_ops::IncludeOp, LiteralOp, LoadOp, LogicalAndOp, LogicalNotOp, LogicalOrOp, MemberCallOpaqueOp, MemberOfPtrOp, MemberOp, MulOp, RemOp, ReturnOp, SubOp, SubscriptOp, SwitchOp, UnaryMinusOp, UnaryPlusOp, VariableOp, VerbatimOp, YieldOp],
     materializer
 )]
 pub struct EmitcDialect;
