@@ -2410,6 +2410,8 @@ impl Format<'_> {
                             };
                             Got::Attr(Attribute::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::Borrowed(name), body: Some(Str::Owned(body)), params: Vec::new() }), ty: None })
                         }
+                        // a case of an enum quoted (`"vector-transfer"`)
+                        Role::Prop { .. } if matches!(f.ty, FieldType::Typed(_)) && { p.ws(); p.at(b'"') } => Got::Other(Content::Str(p.string()?.into())),
                         Role::Prop { .. } => {
                             let save = p.pos();
                             match p.ident() {

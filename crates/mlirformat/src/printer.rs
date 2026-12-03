@@ -1716,6 +1716,8 @@ impl Format<'_> {
                         Role::Prop { dialect, int, .. } => {
                             let (shown, shape) = v.shown(f)?;
                             match (shape, shown.as_deref()) {
+                                // a case no bare keyword: quoted (`printKeywordOrString`)
+                                (Shape::Case(case), _) if !case.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') || !case.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '.')) => write!(p, "\"{case}\"").map_err(io)?,
                                 (Shape::Case(case), _) => p.write_str(case).map_err(io)?,
                                 (Shape::Number, Some(a)) => write!(p, "{}", Untyped(a)).map_err(io)?,
                                 (_, Some(a @ Attribute::Extended { .. })) if qualified => write!(p, "{a}").map_err(io)?,
