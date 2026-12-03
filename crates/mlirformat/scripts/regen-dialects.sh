@@ -70,7 +70,7 @@ for f in $D/Transform/IR/TransformOps.td $D/*/TransformOps/*Ops.td $D/Transform/
     i=$((i + 1))
     part=$PARTS/$(printf %02d $i)-$(basename "$f" .td)
     mkdir -p "$part"
-    "$MLIRFORMAT" tblgen --dialect transform -I td -o "$part" "$f"
+    "$MLIRFORMAT" tblgen --dialect transform -I td -o "$part" --hand src/dialects/transform_ops.rs "$f"
 done
 python3 scripts/merge_dialect.py --dialect transform -o "$OUT/transform.gen.rs" --prefix TuneExtensionOps=Tune "$PARTS"/*/transform.gen.rs
 rm -rf "$PARTS"
