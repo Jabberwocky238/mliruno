@@ -82,6 +82,7 @@ const DIRECTIVES: &[(&str, Directive)] = &[
     ("VariableOpTypeOrInitialValue", Directive { parse: tosa_variable_parse, print: tosa_variable_print, ahead: never_ahead }),
     ("IteratorHeader", Directive { parse: iterator_header_parse, print: iterator_header_print, ahead: never_ahead }),
     ("EmitCGlobalOpTypeAndInitialValue", Directive { parse: emitc_global_parse, print: emitc_global_print, ahead: never_ahead }),
+    ("DependVarList", Directive { parse: depend_parse, print: depend_print, ahead: never_ahead }),
     ("TransformMatchDims", Directive { parse: match_dims_parse, print: match_dims_print, ahead: never_ahead }),
 ];
 
@@ -2335,4 +2336,64 @@ fn emitc_global_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
         None => Ok(()),
         Some(a) => write!(p, " = {}", crate::printer::Untyped(a)).map_err(io),
     }
+}
+
+/// `custom<DependVarList>(vars, types, kinds, iterated, types, kinds)` (OpenMPDialect.cpp):
+/// `kind -> %v : t, ..`, a `!omp.iterated` one among the iterated
+fn depend_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [vars, tys, kinds, it_vars, it_tys, it_kinds] = at(p, fields::<6>(f, "DependVarList", args))?;
+    let mut out: [(Vec<ValueId>, Vec<Type<'a>>, Vec<Attribute<'a>>); 2] = Default::default();
+    loop {
+        let kw = p.ident()?;
+        p.expect("->")?;
+        let v = p.value()?;
+        p.expect(":")?;
+        let t = p.ty()?;
+        let kind = match Parser::read(&format!("#omp<clause_task_depend({kw})>"), |q| q.attr()) {
+            Ok(a) => a.owned(),
+            Err(e) => return p.err(format!("{e:?}")),
+        };
+        let o = &mut out[usize::from(matches!(&t, Type::Extended(e) if e.name == "omp.iterated"))];
+        o.0.push(v);
+        o.1.push(t);
+        o.2.push(kind);
+        if !p.eat(",") {
+            break;
+        }
+    }
+    let [(vs, ts, ks), (ivs, its, iks)] = out;
+    r.set_values(vars, vs);
+    r.bind(tys.name, ts);
+    r.set(kinds, Attribute::Array(ks));
+    r.set_values(it_vars, ivs);
+    r.bind(it_tys.name, its);
+    r.set(it_kinds, Attribute::Array(iks));
+    Ok(())
+}
+
+fn depend_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [vars, tys, kinds, it_vars, it_tys, it_kinds] = fields::<6>(f, "DependVarList", args)?;
+    let mut first = true;
+    for (vars, tys, kinds) in [(vars, tys, kinds), (it_vars, it_tys, it_kinds)] {
+        let (vs, ts) = (v.values(vars)?, v.types(tys)?);
+        let ks = match v.prop(kinds)?.as_deref() {
+            Some(Attribute::Array(ks)) => ks.clone(),
+            _ => Vec::new(),
+        };
+        if ks.len() != vs.len() {
+            return Err(Error("custom<DependVarList>: as many kinds as variables".into()));
+        }
+        for ((x, t), k) in vs.iter().zip(ts).zip(&ks) {
+            let k = alloc::format!("{k}");
+            let kw = k.split_once('(').and_then(|(_, r)| r.split_once(')')).map(|(w, _)| w).ok_or_else(|| Error(format!("`{k}` is no depend kind")))?;
+            if !first {
+                p.write_str(", ").map_err(io)?;
+            }
+            first = false;
+            write!(p, "{kw} -> ").map_err(io)?;
+            p.value(*x).map_err(io)?;
+            write!(p, " : {t}").map_err(io)?;
+        }
+    }
+    Ok(())
 }

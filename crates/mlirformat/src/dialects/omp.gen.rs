@@ -1717,9 +1717,7 @@ pub struct TargetDataOp<'a> {
 /// The optional `nowait` attribute, when present, eliminates the implicit
 /// barrier at the end of the construct, so the parent operation can make
 /// progress even if the child operation has not completed yet.
-///
-/// Generic form only (directive `custom<DependVarList>`).
-#[mlir::op("omp.target_enter_data")]
+#[mlir::op("omp.target_enter_data", format = "oilist( `depend` `(` custom<DependVarList>($depend_vars, type($depend_vars), $depend_kinds, $depend_iterated, type($depend_iterated), $depend_iterated_kinds) `)` | `device` `(` $device `:` type($device) `)` | `if` `(` $if_expr `)` | `map_entries` `(` $map_vars `:` type($map_vars) `)` | `map_iterated` `(` $map_iterated `:` type($map_iterated) `)` | `nowait` $nowait ) attr-dict")]
 pub struct TargetEnterDataOp<'a> {
     #[slot(depend_vars_ty)]
     pub depend_vars: Vec<ValueId>,
@@ -1776,9 +1774,7 @@ pub struct TargetEnterDataOp<'a> {
 /// The optional `nowait` attribute, when present, eliminates the implicit
 /// barrier at the end of the construct, so the parent operation can make
 /// progress even if the child operation has not completed yet.
-///
-/// Generic form only (directive `custom<DependVarList>`).
-#[mlir::op("omp.target_exit_data")]
+#[mlir::op("omp.target_exit_data", format = "oilist( `depend` `(` custom<DependVarList>($depend_vars, type($depend_vars), $depend_kinds, $depend_iterated, type($depend_iterated), $depend_iterated_kinds) `)` | `device` `(` $device `:` type($device) `)` | `if` `(` $if_expr `)` | `map_entries` `(` $map_vars `:` type($map_vars) `)` | `map_iterated` `(` $map_iterated `:` type($map_iterated) `)` | `nowait` $nowait ) attr-dict")]
 pub struct TargetExitDataOp<'a> {
     #[slot(depend_vars_ty)]
     pub depend_vars: Vec<ValueId>,
@@ -1920,7 +1916,7 @@ pub struct TargetFreeMemOp<'a> {
 /// - Format: `thread_limit(%value : type)`
 /// - Example: `thread_limit(%n : i32)`
 ///
-/// Generic form only (directive `custom<DependVarList>`).
+/// Generic form only (directive `custom<DynGroupprivateClause>`).
 #[mlir::op("omp.target")]
 pub struct TargetOp<'a> {
     #[slot(allocate_vars_ty)]
@@ -2027,9 +2023,7 @@ pub struct TargetOp<'a> {
 /// The optional `nowait` attribute, when present, eliminates the implicit
 /// barrier at the end of the construct, so the parent operation can make
 /// progress even if the child operation has not completed yet.
-///
-/// Generic form only (directive `custom<DependVarList>`).
-#[mlir::op("omp.target_update")]
+#[mlir::op("omp.target_update", format = "oilist( `depend` `(` custom<DependVarList>($depend_vars, type($depend_vars), $depend_kinds, $depend_iterated, type($depend_iterated), $depend_iterated_kinds) `)` | `device` `(` $device `:` type($device) `)` | `if` `(` $if_expr `)` | `map_entries` `(` $map_vars `:` type($map_vars) `)` | `map_iterated` `(` $map_iterated `:` type($map_iterated) `)` | `nowait` $nowait ) attr-dict")]
 pub struct TargetUpdateOp<'a> {
     #[slot(depend_vars_ty)]
     pub depend_vars: Vec<ValueId>,
@@ -2440,9 +2434,7 @@ pub struct TaskloopWrapperOp<'a> {
 /// The optional `nowait` attribute, when present, eliminates the implicit
 /// barrier at the end of the construct, so the parent operation can make
 /// progress even if the child operation has not completed yet.
-///
-/// Generic form only (directive `custom<DependVarList>`).
-#[mlir::op("omp.taskwait")]
+#[mlir::op("omp.taskwait", format = "oilist( `depend` `(` custom<DependVarList>($depend_vars, type($depend_vars), $depend_kinds, $depend_iterated, type($depend_iterated), $depend_iterated_kinds) `)` | `nowait` $nowait ) attr-dict")]
 pub struct TaskwaitOp<'a> {
     #[slot(depend_vars_ty)]
     pub depend_vars: Vec<ValueId>,
