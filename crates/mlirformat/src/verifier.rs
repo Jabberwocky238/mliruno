@@ -564,3 +564,9 @@ impl MlirOpt {
         m.verify(&mut Verifier::new(self))
     }
 }
+
+/// Whether attribute `a` meets the ODS constraint of attribute `name` of op `op` (true where MLIR's
+/// ODS has none), for a parser deciding whether an optional attribute is there
+pub(crate) fn admits_attr(op: &str, name: &str, a: &Attribute<'_>) -> bool {
+    ods::C::of_op(op).iter().find(|(n, _)| *n == name).is_none_or(|(_, c)| c.admits(Some(a)))
+}

@@ -149,7 +149,7 @@ impl Print for ExpressionOp<'_> {
         let ty = crate::common::FunctionType { inputs: self.defs_ty.clone(), results: alloc::vec![self.result.clone()] };
         write!(p, " : {ty} ")?;
         let distinct = self.defs.iter().enumerate().all(|(i, v)| !self.defs[..i].contains(v));
-        if distinct { p.region_shadowing(self.region, &self.defs) } else { p.region(self.region, true) }
+        if distinct { p.region_shadowing(self.region, &self.defs, None) } else { p.region(self.region, true) }
     }
 }
 

@@ -437,15 +437,19 @@ impl<'p, 'd> Printer<'p, 'd> {
         done
     }
 
-    /// [`Self::region`] without its entry label, the entry arguments written as `operands` (MLIR's
-    /// `shadowRegionArgs`)
-    pub fn region_shadowing(&mut self, r: RegionId, operands: &[ValueId]) -> fmt::Result {
-        let Some(src) = self.source else { return self.region(r, false) };
+    /// [`Self::region`] without its entry label, the first entry arguments written as `operands`
+    /// (MLIR's `shadowRegionArgs`); the `terminator` left out where it is one with nothing to it
+    pub fn region_shadowing(&mut self, r: RegionId, operands: &[ValueId], terminator: Option<&str>) -> fmt::Result {
         let at = self.shadow.len();
-        if let Some(&b) = src.blocks(r).first() {
+        if let Some(src) = self.source
+            && let Some(&b) = src.blocks(r).first()
+        {
             self.shadow.extend(src.args(b).iter().map(|a| a.value).zip(operands.iter().copied()));
         }
-        let done = self.region(r, false);
+        let done = match terminator {
+            Some(t) => self.region_body(r, t),
+            None => self.region(r, false),
+        };
         self.shadow.truncate(at);
         done
     }

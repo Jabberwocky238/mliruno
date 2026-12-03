@@ -89,6 +89,7 @@ const DIRECTIVES: &[(&str, Directive)] = &[
     ("ContinuousTileSizeTypes", Directive { parse: one_to_all_parse, print: one_to_all_print, ahead: never_ahead }),
     ("OpBundles", Directive { parse: bundles_parse, print: bundles_print, ahead: bundles_ahead }),
     ("ImageOperands", Directive { parse: image_operands_parse, print: image_operands_print, ahead: never_ahead }),
+    ("AttributesOp", Directive { parse: irdl_attributes_parse, print: irdl_attributes_print, ahead: never_ahead }),
     ("HeapAllocClause", Directive { parse: heap_alloc_parse, print: heap_alloc_print, ahead: never_ahead }),
     ("AlternativesOpSelectedRegion", Directive { parse: selected_region_parse, print: selected_region_print, ahead: selected_region_ahead }),
     ("SwitchCases", Directive { parse: case_regions_parse, print: case_regions_print, ahead: never_ahead }),
@@ -2890,4 +2891,50 @@ fn heap_alloc_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut
         p.value(*d).map_err(io)?;
     }
     Ok(())
+}
+
+/// `custom<AttributesOp>($attributeValues, $attributeValueNames)` (IRDL.cpp): `{"a" = %v, ..}`,
+/// nothing where there are none
+fn irdl_attributes_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [values, names] = at(p, fields::<2>(f, "AttributesOp", args))?;
+    let (mut vs, mut ns) = (Vec::new(), Vec::new());
+    if p.at(b'{') {
+        p.expect("{")?;
+        loop {
+            ns.push(p.attr()?);
+            p.expect("=")?;
+            vs.push(p.value()?);
+            if !p.eat(",") {
+                break;
+            }
+        }
+        p.expect("}")?;
+    }
+    r.set_values(values, vs);
+    r.set(names, Attribute::Array(ns));
+    Ok(())
+}
+
+fn irdl_attributes_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [values, names] = fields::<2>(f, "AttributesOp", args)?;
+    let ns = match v.prop(names)?.as_deref() {
+        Some(Attribute::Array(xs)) => xs.to_vec(),
+        _ => Vec::new(),
+    };
+    if ns.is_empty() {
+        return Ok(());
+    }
+    let vs = v.values(values)?;
+    if vs.len() != ns.len() {
+        return Err(Error("custom<AttributesOp>: a value for each name".into()));
+    }
+    p.write_char('{').map_err(io)?;
+    for (i, (n, x)) in ns.iter().zip(vs).enumerate() {
+        if i > 0 {
+            p.write_str(", ").map_err(io)?;
+        }
+        write!(p, "{n} = ").map_err(io)?;
+        p.value(*x).map_err(io)?;
+    }
+    p.write_char('}').map_err(io)
 }
