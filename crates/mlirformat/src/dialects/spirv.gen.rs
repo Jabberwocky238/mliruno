@@ -1894,7 +1894,7 @@ pub struct CLPownOp<'a> {
 /// ```mlir
 /// %0 = spirv.CL.printf %fmt %1, %2  : !spirv.ptr<i8, UniformConstant>, i32, i32 -> i32
 /// ```
-#[mlir::op("spirv.CL.printf", format = "$format ( $arguments^ )? attr-dict `:` type($format) ( `,` type($arguments)^ )? `->` type($result)", results(result))]
+#[mlir::op("spirv.CL.printf", format = "$format ( $arguments^)? attr-dict `:` type($format) ( `,` type($arguments)^)? `->` type($result)", results(result))]
 pub struct CLPrintfOp<'a> {
     #[slot(format_ty)]
     pub format: ValueId,
@@ -8033,7 +8033,7 @@ pub struct KHRCooperativeMatrixLengthOp<'a> {
 ///      : !spirv.ptr<f32, StorageBuffer>, i64
 ///          -> !spirv.KHR.coopmatrix<8x8xf32, Subgroup, MatrixAcc>
 /// ```
-#[mlir::op("spirv.KHR.CooperativeMatrixLoad", format = "$pointer `,` $stride `,` $matrix_layout ( `,` $memory_operand^ )? ( `,` $alignment^ )? attr-dict `:` qualified(type($pointer)) `,` qualified(type($stride)) `->` type($result)", results(result))]
+#[mlir::op("spirv.KHR.CooperativeMatrixLoad", format = "$pointer `,` $stride `,` $matrix_layout ( `,` $memory_operand^)? ( `,` $alignment^)? attr-dict `:` qualified(type($pointer)) `,` qualified(type($stride)) `->` type($result)", results(result))]
 pub struct KHRCooperativeMatrixLoadOp<'a> {
     #[slot(pointer_ty)]
     pub pointer: ValueId,
@@ -8125,7 +8125,7 @@ pub struct KHRCooperativeMatrixLoadOp<'a> {
 ///   !spirv.coopmatrix<16x4xi32, Subgroup, MatrixB> ->
 ///     !spirv.coopmatrix<8x4xi32, Subgroup, MatrixAcc>
 /// ```
-#[mlir::op("spirv.KHR.CooperativeMatrixMulAdd", format = "$a `,` $b `,` $c ( `,` $matrix_operands^ )? attr-dict `:` type($a) `,` type($b) `->` type($c)", results(result))]
+#[mlir::op("spirv.KHR.CooperativeMatrixMulAdd", format = "$a `,` $b `,` $c ( `,` $matrix_operands^)? attr-dict `:` type($a) `,` type($b) `->` type($c)", results(result))]
 pub struct KHRCooperativeMatrixMulAddOp<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -8183,7 +8183,7 @@ pub struct KHRCooperativeMatrixMulAddOp<'a> {
 ///   spirv.KHR.CooperativeMatrixStore %ptr, %obj, %stride, <ColumnMajor>, <Volatile> :
 ///     !spirv.ptr<f32, StorageBuffer>, !spirv.coopmatrix<8x8xf32, Subgroup, MatrixAcc>, i64
 /// ```
-#[mlir::op("spirv.KHR.CooperativeMatrixStore", format = "$pointer `,` $object `,` $stride `,` $matrix_layout ( `,` $memory_operand^ )? ( `,` $alignment^ )? attr-dict `:` qualified(type($pointer)) `,` qualified(type($object)) `,` qualified(type($stride))")]
+#[mlir::op("spirv.KHR.CooperativeMatrixStore", format = "$pointer `,` $object `,` $stride `,` $matrix_layout ( `,` $memory_operand^)? ( `,` $alignment^)? attr-dict `:` qualified(type($pointer)) `,` qualified(type($object)) `,` qualified(type($stride))")]
 pub struct KHRCooperativeMatrixStoreOp<'a> {
     #[slot(pointer_ty)]
     pub pointer: ValueId,
@@ -8961,7 +8961,7 @@ pub struct SDivOp<'a> {
 /// %r = spirv.SDotAccSat %a, %b, %acc, <PackedVectorFormat4x8Bit> : i32 -> i64
 /// %r = spirv.SDotAccSat %a, %b, %acc : vector<4xi8> -> i32
 /// ```
-#[mlir::op("spirv.SDotAccSat", format = "$vector1 `,` $vector2 `,` $accumulator ( `,` $format^ )? attr-dict `:` type($vector1) `->` type($result)", results(result))]
+#[mlir::op("spirv.SDotAccSat", format = "$vector1 `,` $vector2 `,` $accumulator ( `,` $format^)? attr-dict `:` type($vector1) `->` type($result)", results(result))]
 pub struct SDotAccSatOp<'a> {
     #[slot(vector1_ty)]
     pub vector1: ValueId,
@@ -9007,7 +9007,7 @@ pub struct SDotAccSatOp<'a> {
 /// %r = spirv.SDot %a, %b, <PackedVectorFormat4x8Bit> : i32 -> i64
 /// %r = spirv.SDot %a, %b : vector<4xi8> -> i32
 /// ```
-#[mlir::op("spirv.SDot", format = "$vector1 `,` $vector2 ( `,` $format^ )? attr-dict `:` type($vector1) `->` type($result)", results(result))]
+#[mlir::op("spirv.SDot", format = "$vector1 `,` $vector2 ( `,` $format^)? attr-dict `:` type($vector1) `->` type($result)", results(result))]
 pub struct SDotOp<'a> {
     #[slot(vector1_ty)]
     pub vector1: ValueId,
@@ -9287,7 +9287,7 @@ pub struct SRemOp<'a> {
 /// %r = spirv.SUDotAccSat %a, %b, %acc, <PackedVectorFormat4x8Bit> : i32 -> i64
 /// %r = spirv.SUDotAccSat %a, %b, %acc : vector<4xi8> -> i32
 /// ```
-#[mlir::op("spirv.SUDotAccSat", format = "$vector1 `,` $vector2 `,` $accumulator ( `,` $format^ )? attr-dict `:` type($vector1) `->` type($result)", results(result))]
+#[mlir::op("spirv.SUDotAccSat", format = "$vector1 `,` $vector2 `,` $accumulator ( `,` $format^)? attr-dict `:` type($vector1) `->` type($result)", results(result))]
 pub struct SUDotAccSatOp<'a> {
     #[slot(vector1_ty)]
     pub vector1: ValueId,
@@ -9335,7 +9335,7 @@ pub struct SUDotAccSatOp<'a> {
 /// %r = spirv.SUDot %a, %b, <PackedVectorFormat4x8Bit> : i32 -> i64
 /// %r = spirv.SUDot %a, %b : vector<4xi8> -> i32
 /// ```
-#[mlir::op("spirv.SUDot", format = "$vector1 `,` $vector2 ( `,` $format^ )? attr-dict `:` type($vector1) `->` type($result)", results(result))]
+#[mlir::op("spirv.SUDot", format = "$vector1 `,` $vector2 ( `,` $format^)? attr-dict `:` type($vector1) `->` type($result)", results(result))]
 pub struct SUDotOp<'a> {
     #[slot(vector1_ty)]
     pub vector1: ValueId,
@@ -11670,7 +11670,7 @@ pub struct UDivOp<'a> {
 /// %r = spirv.UDotAccSat %a, %b, %acc, <PackedVectorFormat4x8Bit> : i32 -> i64
 /// %r = spirv.UDotAccSat %a, %b, %acc : vector<4xi8> -> i32
 /// ```
-#[mlir::op("spirv.UDotAccSat", format = "$vector1 `,` $vector2 `,` $accumulator ( `,` $format^ )? attr-dict `:` type($vector1) `->` type($result)", results(result))]
+#[mlir::op("spirv.UDotAccSat", format = "$vector1 `,` $vector2 `,` $accumulator ( `,` $format^)? attr-dict `:` type($vector1) `->` type($result)", results(result))]
 pub struct UDotAccSatOp<'a> {
     #[slot(vector1_ty)]
     pub vector1: ValueId,
@@ -11718,7 +11718,7 @@ pub struct UDotAccSatOp<'a> {
 /// %r = spirv.UDot %a, %b, <PackedVectorFormat4x8Bit> : i32 -> i64
 /// %r = spirv.UDot %a, %b : vector<4xi8> -> i32
 /// ```
-#[mlir::op("spirv.UDot", format = "$vector1 `,` $vector2 ( `,` $format^ )? attr-dict `:` type($vector1) `->` type($result)", results(result))]
+#[mlir::op("spirv.UDot", format = "$vector1 `,` $vector2 ( `,` $format^)? attr-dict `:` type($vector1) `->` type($result)", results(result))]
 pub struct UDotOp<'a> {
     #[slot(vector1_ty)]
     pub vector1: ValueId,

@@ -1031,7 +1031,7 @@ impl Records {
             None => String::from(raw),
         };
         // (`type($x) ^`: the anchor after a space is the same anchor)
-        let format = Self::spell_groups(&raw.split_whitespace().collect::<Vec<_>>().join(" ").replace(" ^", "^"), fields, results, variadic);
+        let format = Self::spell_groups(&raw.split_whitespace().collect::<Vec<_>>().join(" ").replace(" ^", "^").replace("^ )", "^)"), fields, results, variadic);
         let mut rest = format.as_str();
         let known: BTreeSet<String> = fields.iter().filter_map(|f| f.marker.split("name = \"").nth(1).and_then(|n| n.split('"').next()).map(String::from)).collect();
         while let Some(c) = rest.chars().next() {

@@ -528,7 +528,7 @@ pub struct RcpOp<'a> {
 /// tile shape. The descriptor is created by `nvgpu.tma.create.descriptor`
 ///
 /// The Op uses `$barrier` mbarrier based completion mechanism.
-#[mlir::op("nvgpu.tma.async.load", format = "$tensorMapDescriptor `[` $coordinates `]` `,` $barriers `[` $mbarId `]` `to` $dst (`multicast_mask` `=` $multicastMask^ )? (`,` `predicate` `=` $predicate^)? attr-dict `:` type($tensorMapDescriptor) `,` type($barriers) `->` type($dst)")]
+#[mlir::op("nvgpu.tma.async.load", format = "$tensorMapDescriptor `[` $coordinates `]` `,` $barriers `[` $mbarId `]` `to` $dst (`multicast_mask` `=` $multicastMask^)? (`,` `predicate` `=` $predicate^)? attr-dict `:` type($tensorMapDescriptor) `,` type($barriers) `->` type($dst)")]
 pub struct TmaAsyncLoadOp<'a> {
     #[slot(dst_ty)]
     pub dst: ValueId,

@@ -353,48 +353,6 @@ pub struct AllocaOp<'a> {
     pub memref: Type<'a>,
 }
 
-/// `memref.alloca_scope`: explicitly delimited scope for stack allocation
-///
-/// The `memref.alloca_scope` operation represents an explicitly-delimited
-/// scope for the alloca allocations. Any `memref.alloca` operations that are
-/// used within this scope are going to be cleaned up automatically once
-/// the control-flow exits the nested region. For example:
-///
-/// ```mlir
-/// memref.alloca_scope {
-///   %myalloca = memref.alloca(): memref<4x3xf32>
-///   ...
-/// }
-/// ```
-///
-/// Here, `%myalloca` memref is valid within the explicitly delimited scope
-/// and is automatically deallocated at the end of the given region. Conceptually,
-/// `memref.alloca_scope` is a passthrough operation with
-/// `AutomaticAllocationScope` that spans the body of the region within the operation.
-///
-/// `memref.alloca_scope` may also return results that are defined in the nested
-/// region. To return a value, one should use `memref.alloca_scope.return`
-/// operation:
-///
-/// ```mlir
-/// %result = memref.alloca_scope -> f32 {
-///   %value = arith.constant 1.0 : f32
-///   ...
-///   memref.alloca_scope.return %value : f32
-/// }
-/// ```
-///
-/// If `memref.alloca_scope` returns no value, the `memref.alloca_scope.return ` can
-/// be left out, and will be inserted implicitly.
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("memref.alloca_scope", results(results))]
-pub struct AllocaScopeOp<'a> {
-    #[region(name = "bodyRegion")]
-    pub body_region: RegionId,
-    pub results: Vec<Type<'a>>,
-}
-
 /// `memref.alloca_scope.return`: terminator for alloca_scope operation
 ///
 /// `memref.alloca_scope.return` operation returns zero or more SSA values
@@ -1268,28 +1226,6 @@ pub struct StoreOp<'a> {
     pub indices_ty: Type<'a>,
 }
 
-/// `memref.transpose`: `transpose` produces a new strided memref (metadata-only)
-///
-/// The `transpose` op produces a strided memref whose sizes and strides
-/// are a permutation of the original `in` memref. This is purely a metadata
-/// transformation.
-///
-/// Example:
-///
-/// ```mlir
-/// %1 = memref.transpose %0 (i, j) -> (j, i) : memref<?x?xf32> to memref<?x?xf32, affine_map<(d0, d1)[s0] -> (d1 * s0 + d0)>>
-/// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("memref.transpose", results(result))]
-pub struct TransposeOp<'a> {
-    #[slot(in_ty, name = "in")]
-    pub in_: ValueId,
-    pub permutation: Attribute<'a>,
-    pub in_ty: Type<'a>,
-    pub result: Type<'a>,
-}
-
 /// `memref.view`: memref view operation
 ///
 /// The "view" operation extracts an N-D contiguous memref with empty layout map
@@ -1511,10 +1447,13 @@ pub struct SubViewOp<'a> {
     pub result: Type<'a>,
 }
 
+pub use super::memref_ops::AllocaScopeOp;
+pub use super::memref_ops::TransposeOp;
+
 /// The `memref` dialect.
 #[mlir::dialect(
     "memref",
-    ops = [AssumeAlignmentOp, AtomicRMWOp, AtomicYieldOp, CopyOp, DistinctObjectsOp, GenericAtomicRMWOp, LoadOp, AllocOp, AllocaOp, AllocaScopeOp, AllocaScopeReturnOp, CastOp, CollapseShapeOp, DeallocOp, DimOp, DmaStartOp, DmaWaitOp, ExpandShapeOp, ExtractAlignedPointerAsIndexOp, ExtractStridedMetadataOp, GetGlobalOp, GlobalOp, MemorySpaceCastOp, PrefetchOp, RankOp, ReallocOp, ReinterpretCastOp, ReshapeOp, StoreOp, TransposeOp, ViewOp, SubViewOp],
+    ops = [AssumeAlignmentOp, AtomicRMWOp, AtomicYieldOp, CopyOp, DistinctObjectsOp, GenericAtomicRMWOp, LoadOp, AllocOp, AllocaOp, super::memref_ops::AllocaScopeOp, AllocaScopeReturnOp, CastOp, CollapseShapeOp, DeallocOp, DimOp, DmaStartOp, DmaWaitOp, ExpandShapeOp, ExtractAlignedPointerAsIndexOp, ExtractStridedMetadataOp, GetGlobalOp, GlobalOp, MemorySpaceCastOp, PrefetchOp, RankOp, ReallocOp, ReinterpretCastOp, ReshapeOp, StoreOp, super::memref_ops::TransposeOp, ViewOp, SubViewOp],
     dependents = ["arith", "ub"],
     materializer
 )]

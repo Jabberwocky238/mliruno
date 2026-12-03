@@ -2334,9 +2334,7 @@ pub struct PrivateRecipeOp<'a> {
 ///
 /// The optional `acc.par_dims` attribute records which GPU parallel dimensions
 /// participate in the privatization.
-///
-/// Generic form only (OpenACC_PrivatizeOp: format: unexpected `^ `]`)? attr-dict `:` functional-type($dynamicSizes, $result)`).
-#[mlir::op("acc.privatize", results(result))]
+#[mlir::op("acc.privatize", format = "(`(` $dynamicSizes^ `)`)? (`[` qualified($par_dims)^ `]`)? attr-dict `:` functional-type($dynamicSizes, $result)", results(result))]
 pub struct PrivatizeOp<'a> {
     #[slot(dynamic_sizes_ty, name = "dynamicSizes")]
     pub dynamic_sizes: Vec<ValueId>,

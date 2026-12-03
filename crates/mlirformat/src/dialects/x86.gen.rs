@@ -334,7 +334,7 @@ pub struct RsqrtOp<'a> {
 ///   // Tile load from a 1-D memref with explicit stride.
 ///   %0 = x86.amx.tile_load %arg0[%c0], %stride : memref<?xi8> into !x86.amx.tile<16x64xi8>
 /// ```
-#[mlir::op("x86.amx.tile_load", format = "$base `[` $indices `]` (`,` $stride^ )? attr-dict`:` type($base) `into` qualified(type($res))", results(res))]
+#[mlir::op("x86.amx.tile_load", format = "$base `[` $indices `]` (`,` $stride^)? attr-dict`:` type($base) `into` qualified(type($res))", results(res))]
 pub struct TileLoadOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,
@@ -453,7 +453,7 @@ pub struct TileMulIOp<'a> {
 ///   // Tile store to a 1-D memref with explicit stride.
 ///   x86.amx.tile_store %arg1[%c0], %0, %stride : memref<?xi8>, !x86.amx.tile<16x64xi8>
 /// ```
-#[mlir::op("x86.amx.tile_store", format = "$base `[` $indices `]` `,` $val (`,` $stride^ )?attr-dict `:` type($base) `,` qualified(type($val))")]
+#[mlir::op("x86.amx.tile_store", format = "$base `[` $indices `]` `,` $val (`,` $stride^)?attr-dict `:` type($base) `,` qualified(type($val))")]
 pub struct TileStoreOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,

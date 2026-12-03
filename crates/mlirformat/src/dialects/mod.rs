@@ -11,6 +11,8 @@ pub mod affine_ops;
 pub mod async_ops;
 pub mod gpu_ops;
 pub mod shape_ops;
+pub mod smt_ops;
+pub mod memref_ops;
 pub mod llvm_ops;
 pub mod emitc_types;
 pub mod linalg_ops;

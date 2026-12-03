@@ -1237,7 +1237,7 @@ pub struct CpAsyncBulkCommitGroupOp<'a> {
 /// eviction policy that may be used during the memory access.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk)
-#[mlir::op("nvvm.cp.async.bulk.shared.cluster.global", format = "$dstMem `,` $srcMem `,` $mbar `,` $size (`multicast_mask` `=` $multicastMask^ )? (`l2_cache_hint` `=` $l2CacheHint^ )? attr-dict `:` type($dstMem) `,` type($srcMem)")]
+#[mlir::op("nvvm.cp.async.bulk.shared.cluster.global", format = "$dstMem `,` $srcMem `,` $mbar `,` $size (`multicast_mask` `=` $multicastMask^)? (`l2_cache_hint` `=` $l2CacheHint^)? attr-dict `:` type($dstMem) `,` type($srcMem)")]
 pub struct CpAsyncBulkGlobalToSharedClusterOp<'a> {
     #[slot(dst_mem_ty, name = "dstMem")]
     pub dst_mem: ValueId,
@@ -1281,7 +1281,7 @@ pub struct CpAsyncBulkGlobalToSharedClusterOp<'a> {
 /// ```
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk-prefetch)
-#[mlir::op("nvvm.cp.async.bulk.prefetch", format = "$srcMem `,` $size (`l2_cache_hint` `=` $l2CacheHint^ )? attr-dict `:` type($srcMem)")]
+#[mlir::op("nvvm.cp.async.bulk.prefetch", format = "$srcMem `,` $size (`l2_cache_hint` `=` $l2CacheHint^)? attr-dict `:` type($srcMem)")]
 pub struct CpAsyncBulkPrefetchOp<'a> {
     #[slot(src_mem_ty, name = "srcMem")]
     pub src_mem: ValueId,
@@ -1328,7 +1328,7 @@ pub struct CpAsyncBulkPrefetchOp<'a> {
 /// ```
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk)
-#[mlir::op("nvvm.cp.async.bulk.global.shared.cta", format = "$dstMem `,` $srcMem `,` $size (`l2_cache_hint` `=` $l2CacheHint^ )? (`byte_mask` `=` $byteMask^ )? attr-dict `:` type($dstMem) `,` type($srcMem)")]
+#[mlir::op("nvvm.cp.async.bulk.global.shared.cta", format = "$dstMem `,` $srcMem `,` $size (`l2_cache_hint` `=` $l2CacheHint^)? (`byte_mask` `=` $byteMask^)? attr-dict `:` type($dstMem) `,` type($srcMem)")]
 pub struct CpAsyncBulkSharedCTAToGlobalOp<'a> {
     #[slot(dst_mem_ty, name = "dstMem")]
     pub dst_mem: ValueId,
@@ -1397,7 +1397,7 @@ pub struct CpAsyncBulkSharedCTAToSharedClusterOp<'a> {
 /// when `isCTAOnly` is true.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk-tensor)
-#[mlir::op("nvvm.cp.async.bulk.tensor.shared.cluster.global", format = "$dstMem `,` $tmaDescriptor `,` $mbar `,` `box` `[`$coordinates `]` (`im2col` `[` $im2colOffsets^ `]` )? (`multicast_mask` `=` $multicastMask^ )? (`l2_cache_hint` `=` $l2CacheHint^ )? (`predicate` `=` $predicate^)? attr-dict `:` type($dstMem) `,` type($tmaDescriptor)")]
+#[mlir::op("nvvm.cp.async.bulk.tensor.shared.cluster.global", format = "$dstMem `,` $tmaDescriptor `,` $mbar `,` `box` `[`$coordinates `]` (`im2col` `[` $im2colOffsets^ `]` )? (`multicast_mask` `=` $multicastMask^)? (`l2_cache_hint` `=` $l2CacheHint^)? (`predicate` `=` $predicate^)? attr-dict `:` type($dstMem) `,` type($tmaDescriptor)")]
 pub struct CpAsyncBulkTensorGlobalToSharedClusterOp<'a> {
     #[slot(dst_mem_ty, name = "dstMem")]
     pub dst_mem: ValueId,
@@ -1447,7 +1447,7 @@ pub struct CpAsyncBulkTensorGlobalToSharedClusterOp<'a> {
 /// eviction policy that may be used during the memory access.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk-prefetch-tensor)
-#[mlir::op("nvvm.cp.async.bulk.tensor.prefetch", format = "$tmaDescriptor `,` `box` `[`$coordinates `]` (`im2col` `[` $im2colOffsets^ `]` )? (`l2_cache_hint` `=` $l2CacheHint^ )? attr-dict `:` type($tmaDescriptor)")]
+#[mlir::op("nvvm.cp.async.bulk.tensor.prefetch", format = "$tmaDescriptor `,` `box` `[`$coordinates `]` (`im2col` `[` $im2colOffsets^ `]` )? (`l2_cache_hint` `=` $l2CacheHint^)? attr-dict `:` type($tmaDescriptor)")]
 pub struct CpAsyncBulkTensorPrefetchOp<'a> {
     #[slot(tma_descriptor_ty, name = "tmaDescriptor")]
     pub tma_descriptor: ValueId,
@@ -1482,7 +1482,7 @@ pub struct CpAsyncBulkTensorPrefetchOp<'a> {
 /// eviction policy that may be used during the memory access.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-reduce-async-bulk-tensor)
-#[mlir::op("nvvm.cp.async.bulk.tensor.reduce", format = "$tmaDescriptor `,` $srcMem `,` `box` `[`$coordinates `]` (`l2_cache_hint` `=` $l2CacheHint^ )? attr-dict `:` type($tmaDescriptor) `,` type($srcMem)")]
+#[mlir::op("nvvm.cp.async.bulk.tensor.reduce", format = "$tmaDescriptor `,` $srcMem `,` `box` `[`$coordinates `]` (`l2_cache_hint` `=` $l2CacheHint^)? attr-dict `:` type($tmaDescriptor) `,` type($srcMem)")]
 pub struct CpAsyncBulkTensorReduceOp<'a> {
     #[slot(tma_descriptor_ty, name = "tmaDescriptor")]
     pub tma_descriptor: ValueId,
@@ -1515,7 +1515,7 @@ pub struct CpAsyncBulkTensorReduceOp<'a> {
 /// eviction policy that may be used during the memory access.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#data-movement-and-conversion-instructions-cp-async-bulk-tensor)
-#[mlir::op("nvvm.cp.async.bulk.tensor.global.shared.cta", format = "$tmaDescriptor `,` $srcMem `,` `box` `[`$coordinates `]` (`l2_cache_hint` `=` $l2CacheHint^ )? (`,` `predicate` `=` $predicate^)? attr-dict `:` type($tmaDescriptor) `,` type($srcMem)")]
+#[mlir::op("nvvm.cp.async.bulk.tensor.global.shared.cta", format = "$tmaDescriptor `,` $srcMem `,` `box` `[`$coordinates `]` (`l2_cache_hint` `=` $l2CacheHint^)? (`,` `predicate` `=` $predicate^)? attr-dict `:` type($tmaDescriptor) `,` type($srcMem)")]
 pub struct CpAsyncBulkTensorSharedCTAToGlobalOp<'a> {
     #[slot(tma_descriptor_ty, name = "tmaDescriptor")]
     pub tma_descriptor: ValueId,
@@ -2201,7 +2201,7 @@ pub struct GriddepcontrolOp<'a> {
 ///   "@$2 mbarrier.init.b64 [$0], $1;", "l,r,b" %arg0, %arg2, %arg3
 ///   : (!llvm.ptr, i32, i1) -> ()
 /// ```
-#[mlir::op("nvvm.inline_ptx", format = "$ptxCode ( `ro` `(` $readOnlyArgs^ `:` type($readOnlyArgs) `)` )? ( `rw` `(` $readWriteArgs^ `:` type($readWriteArgs) `)` )? (`,` `predicate` `=` $predicate^)? attr-dict ( `->` type($writeOnlyArgs)^ )?", results(write_only_args))]
+#[mlir::op("nvvm.inline_ptx", format = "$ptxCode ( `ro` `(` $readOnlyArgs^ `:` type($readOnlyArgs) `)` )? ( `rw` `(` $readWriteArgs^ `:` type($readWriteArgs) `)` )? (`,` `predicate` `=` $predicate^)? attr-dict ( `->` type($writeOnlyArgs)^)?", results(write_only_args))]
 pub struct InlinePtxOp<'a> {
     #[slot(read_only_args_ty, name = "readOnlyArgs")]
     pub read_only_args: Vec<ValueId>,

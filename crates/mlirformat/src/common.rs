@@ -1044,7 +1044,8 @@ impl<'f> Elem<'f> {
                         Self::Var(n) => Self::QVar(n),
                         e => e,
                     };
-                    (elem, close(tail, ')')?)
+                    let tail = close(tail, ')')?;
+                    (elem, tail.strip_prefix('^').unwrap_or(tail))
                 }
                 _ if rest.starts_with("type(") => {
                     let (name, mut tail) = var(&rest["type(".len()..])?;
@@ -1113,7 +1114,8 @@ impl<'f> Elem<'f> {
                 ')' => depth -= 1,
                 '^' if depth == 0 => {
                     let pre = &group[..i];
-                    let pre = pre.strip_suffix(')').unwrap_or(pre);
+                    // `type($x)^`, `qualified(type($x))^`: `x`
+                    let pre = pre.trim_end_matches(')');
                     return pre.rfind('$').map(|s| &pre[s + 1..]);
                 }
                 _ => {}

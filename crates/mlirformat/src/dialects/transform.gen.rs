@@ -1403,7 +1403,7 @@ pub struct ApplyFuncToLLVMConversionPatternsOp<'a> {
 /// target function, or if it fails to materialize the conversion casts of
 /// either the inputs to the function argument types, or the call results to
 /// the output types.
-#[mlir::op("transform.func.cast_and_call", format = "($function_name^)? ($function^)? ( `(` $inputs^ `)` )? ( `->` $outputs^ )? (`after` $insert_after^):(`before`)? $insertion_point ($conversions^)? attr-dict `:` functional-type($insertion_point $inputs $outputs $function, $result)", results(result))]
+#[mlir::op("transform.func.cast_and_call", format = "($function_name^)? ($function^)? ( `(` $inputs^ `)` )? ( `->` $outputs^)? (`after` $insert_after^):(`before`)? $insertion_point ($conversions^)? attr-dict `:` functional-type($insertion_point $inputs $outputs $function, $result)", results(result))]
 pub struct CastAndCallOp<'a> {
     #[slot(insertion_point_ty)]
     pub insertion_point: ValueId,
@@ -3372,7 +3372,7 @@ pub struct PackOp<'a> {
 /// the transformed `linalg.pack` and one to the transformed `linalg.unpack`.
 /// The last handle for `linalg.unpack` is empty if `target_pack_or_unpack_op`
 /// was not itself a `linalg.unpack`.
-#[mlir::op("transform.structured.pack_transpose", format = "$target_pack_or_un_pack_op `with_compute_op` `(` $target_linalg_op `)` (`outer_perm` `=` $outer_perm^ )? (`inner_perm` `=` $inner_perm^ )? attr-dict `:` functional-type($target_pack_or_un_pack_op $target_linalg_op, $packed_op $pack_op $un_pack_op)", results(packed_op, pack_op, un_pack_op))]
+#[mlir::op("transform.structured.pack_transpose", format = "$target_pack_or_un_pack_op `with_compute_op` `(` $target_linalg_op `)` (`outer_perm` `=` $outer_perm^)? (`inner_perm` `=` $inner_perm^)? attr-dict `:` functional-type($target_pack_or_un_pack_op $target_linalg_op, $packed_op $pack_op $un_pack_op)", results(packed_op, pack_op, un_pack_op))]
 pub struct PackTransposeOp<'a> {
     #[slot(target_pack_or_un_pack_op_ty)]
     pub target_pack_or_un_pack_op: ValueId,

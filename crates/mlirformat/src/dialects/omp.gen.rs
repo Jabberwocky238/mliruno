@@ -514,7 +514,7 @@ pub struct DeclareMapperOp<'a> {
 /// * `$byref_element_type`: For by-ref reductions, we want to keep track of the
 ///   boxed/allocated type.  For example, for a `real, allocatable` variable,
 ///   `real` should be stored in this attribute.
-#[mlir::op("omp.declare_reduction", format = "$sym_name `:` $type attr-dict-with-keyword ( `alloc` $allocRegion^ )? `init` $initializerRegion `combiner` $reductionRegion ( `atomic` $atomicReductionRegion^ )? ( `cleanup` $cleanupRegion^ )? ( `data_ptr_ptr` $dataPtrPtrRegion^ )?")]
+#[mlir::op("omp.declare_reduction", format = "$sym_name `:` $type attr-dict-with-keyword ( `alloc` $allocRegion^)? `init` $initializerRegion `combiner` $reductionRegion ( `atomic` $atomicReductionRegion^)? ( `cleanup` $cleanupRegion^)? ( `data_ptr_ptr` $dataPtrPtrRegion^)?")]
 pub struct DeclareReductionOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

@@ -979,7 +979,7 @@ pub struct PrintOp<'a> {
 /// %buf, %newSize = sparse_tensor.push_back inbounds %curSize, %buffer, %val, %n
 ///    : xindex, memref<?xf64>, f64
 /// ```
-#[mlir::op("sparse_tensor.push_back", format = "(`inbounds` $inbounds^)? $curSize `,` $inBuffer `,` $value (`,` $n^ )? attr-dict `:` type($curSize) `,` type($inBuffer) `,` type($value) (`,` type($n)^ )?", results(out_buffer, new_size))]
+#[mlir::op("sparse_tensor.push_back", format = "(`inbounds` $inbounds^)? $curSize `,` $inBuffer `,` $value (`,` $n^)? attr-dict `:` type($curSize) `,` type($inBuffer) `,` type($value) (`,` type($n)^)?", results(out_buffer, new_size))]
 pub struct PushBackOp<'a> {
     #[slot(cur_size_ty, name = "curSize")]
     pub cur_size: ValueId,
@@ -1270,9 +1270,7 @@ pub struct SortOp<'a> {
 ///      : !sparse_tensor.storage_specifier<#CSR> to
 ///        !sparse_tensor.storage_specifier<#CSR_SLICE>
 /// ```
-///
-/// Generic form only (SparseTensor_StorageSpecifierInitOp: format: unexpected `^ `to`)? qualified(type($result))`).
-#[mlir::op("sparse_tensor.storage_specifier.init", results(result))]
+#[mlir::op("sparse_tensor.storage_specifier.init", format = "attr-dict (`with` $source^)? `:` (`from` qualified(type($source))^ `to`)? qualified(type($result))", results(result))]
 pub struct StorageSpecifierInitOp<'a> {
     #[slot(source_ty)]
     pub source: Vec<ValueId>,

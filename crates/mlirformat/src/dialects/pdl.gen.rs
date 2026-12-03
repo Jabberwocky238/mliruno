@@ -17,7 +17,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 /// // Apply constraint `with_result` to `root`. This constraint returns an attribute.
 /// %attr = pdl.apply_native_constraint "with_result"(%root : !pdl.operation) : !pdl.attribute
 /// ```
-#[mlir::op("pdl.apply_native_constraint", format = "$name `(` $args `:` type($args) `)` (`:` type($results)^ )? attr-dict", results(results))]
+#[mlir::op("pdl.apply_native_constraint", format = "$name `(` $args `:` type($args) `)` (`:` type($results)^)? attr-dict", results(results))]
 pub struct ApplyNativeConstraintOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,

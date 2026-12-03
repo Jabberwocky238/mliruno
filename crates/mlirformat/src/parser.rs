@@ -2245,8 +2245,8 @@ impl Format<'_> {
                                 && f.role == Role::Region
                                 && r.get(f).is_none()
                             {
-                                let empty = p.ir.region(p.seg);
-                                r.set(f, Content::of(&empty).or_else(|e| p.err(e.0))?);
+                                let c = if f.variadic { Content::of(&Vec::<RegionId>::new()) } else { Content::of(&p.ir.region(p.seg)) };
+                                r.set(f, c.or_else(|e| p.err(e.0))?);
                             }
                         }
                     } else {
@@ -2649,8 +2649,9 @@ impl Format<'_> {
                 && f.role == Role::Region
                 && r.get(f).is_none()
             {
-                let empty = p.ir.region(p.seg);
-                r.set(f, Content::of(&empty).or_else(|e| p.err(e.0))?);
+                // a variadic region absent: none of it; a single one: empty
+                let c = if f.variadic { Content::of(&Vec::<RegionId>::new()) } else { Content::of(&p.ir.region(p.seg)) };
+                r.set(f, c.or_else(|e| p.err(e.0))?);
             }
         }
         for e in elems {

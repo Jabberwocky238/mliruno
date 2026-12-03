@@ -518,9 +518,7 @@ pub struct BoolConstantOp<'a> {
 ///   smt.yield %c-1_i32 : i32
 /// } -> i32
 /// ```
-///
-/// Generic form only (CheckOp: format: unexpected `^ )?`).
-#[mlir::op("smt.check", results(results))]
+#[mlir::op("smt.check", format = "attr-dict `sat` $satRegion `unknown` $unknownRegion `unsat` $unsatRegion (`->` qualified(type($results))^)?", results(results))]
 pub struct CheckOp<'a> {
     #[region(name = "satRegion")]
     pub sat_region: RegionId,
@@ -597,66 +595,6 @@ pub struct ConcatOp<'a> {
 pub struct DeclareFunOp<'a> {
     #[attr(name = "namePrefix")]
     pub name_prefix: Option<Attribute<'a>>,
-    pub result: Type<'a>,
-}
-
-/// `smt.distinct`: returns true iff all operands are not identical to any other
-///
-/// This operation compares the operands and returns true iff all operands are
-/// not identical to any of the other operands. The semantics are equivalent to
-/// the `distinct` operator defined in the SMT-LIB Standard 2.7 in the
-/// [Core theory](https://smtlib.cs.uiowa.edu/Theories/Core.smt2).
-///
-/// Any SMT sort/type is allowed for the operands and it supports a variadic
-/// number of operands, but requires at least two. This is because the
-/// `distinct` operator is annotated with `:pairwise` which means that
-/// `distinct a b c d` is equivalent to
-/// ```text
-/// and (distinct a b) (distinct a c) (distinct a d)
-///     (distinct b c) (distinct b d)
-///     (distinct c d)
-/// ```
-/// where `and` is annotated `:left-assoc`, i.e., it can be further rewritten to
-/// ```text
-/// (and (and (and (and (and (distinct a b)
-///                          (distinct a c))
-///                     (distinct a d))
-///                (distinct b c))
-///           (distinct b d))
-///      (distinct c d)
-/// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("smt.distinct", results(result))]
-pub struct DistinctOp<'a> {
-    #[slot(inputs_ty)]
-    pub inputs: Vec<ValueId>,
-    pub inputs_ty: Vec<Type<'a>>,
-    #[dtype(is = "!smt.bool")]
-    pub result: Type<'a>,
-}
-
-/// `smt.eq`: returns true iff all operands are identical
-///
-/// This operation compares the operands and returns true iff all operands are
-/// identical. The semantics are equivalent to the `=` operator defined in the
-/// SMT-LIB Standard 2.7 in the
-/// [Core theory](https://smtlib.cs.uiowa.edu/Theories/Core.smt2).
-///
-/// Any SMT sort/type is allowed for the operands and it supports a variadic
-/// number of operands, but requires at least two. This is because the `=`
-/// operator is annotated with `:chainable` which means that `= a b c d` is
-/// equivalent to `and (= a b) (= b c) (= c d)` where `and` is annotated
-/// `:left-assoc`, i.e., it can be further rewritten to
-/// `and (and (= a b) (= b c)) (= c d)`.
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("smt.eq", results(result))]
-pub struct EqOp<'a> {
-    #[slot(inputs_ty)]
-    pub inputs: Vec<ValueId>,
-    pub inputs_ty: Vec<Type<'a>>,
-    #[dtype(is = "!smt.bool")]
     pub result: Type<'a>,
 }
 
@@ -1155,10 +1093,13 @@ pub struct YieldOp<'a> {
     pub values_ty: Vec<Type<'a>>,
 }
 
+pub use super::smt_ops::DistinctOp;
+pub use super::smt_ops::EqOp;
+
 /// The `smt` dialect.
 #[mlir::dialect(
     "smt",
-    ops = [AndOp, ApplyFuncOp, ArrayBroadcastOp, ArraySelectOp, ArrayStoreOp, AssertOp, BV2IntOp, BVAShrOp, BVAddOp, BVAndOp, BVCmpOp, BVConstantOp, BVLShrOp, BVMulOp, BVNegOp, BVNotOp, BVOrOp, BVSDivOp, BVSModOp, BVSRemOp, BVShlOp, BVUDivOp, BVURemOp, BVXOrOp, BoolConstantOp, CheckOp, ConcatOp, DeclareFunOp, DistinctOp, EqOp, ExistsOp, ExtractOp, ForallOp, ImpliesOp, Int2BVOp, IntAbsOp, IntAddOp, IntCmpOp, IntConstantOp, IntDivOp, IntModOp, IntMulOp, IntSubOp, IteOp, NotOp, OrOp, PopOp, PushOp, RepeatOp, ResetOp, SetLogicOp, SolverOp, XOrOp, YieldOp],
+    ops = [AndOp, ApplyFuncOp, ArrayBroadcastOp, ArraySelectOp, ArrayStoreOp, AssertOp, BV2IntOp, BVAShrOp, BVAddOp, BVAndOp, BVCmpOp, BVConstantOp, BVLShrOp, BVMulOp, BVNegOp, BVNotOp, BVOrOp, BVSDivOp, BVSModOp, BVSRemOp, BVShlOp, BVUDivOp, BVURemOp, BVXOrOp, BoolConstantOp, CheckOp, ConcatOp, DeclareFunOp, super::smt_ops::DistinctOp, super::smt_ops::EqOp, ExistsOp, ExtractOp, ForallOp, ImpliesOp, Int2BVOp, IntAbsOp, IntAddOp, IntCmpOp, IntConstantOp, IntDivOp, IntModOp, IntMulOp, IntSubOp, IteOp, NotOp, OrOp, PopOp, PushOp, RepeatOp, ResetOp, SetLogicOp, SolverOp, XOrOp, YieldOp],
     materializer
 )]
 pub struct SmtDialect;

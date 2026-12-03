@@ -105,3 +105,16 @@ fn a_variadic_result_of_a_fixed_type_takes_any_number() {
         assert_eq!(x.name(), "bufferization.dealloc");
     }
 }
+
+#[test]
+fn an_absent_optional_variadic_region_is_none() {
+    let opt = MlirOpt::upstream();
+    for text in [
+        "%r = smt.forall [\"a\"] {\n^bb0(%x: !smt.int):\n  %e = smt.eq %x, %x : !smt.int\n  smt.yield %e : !smt.bool\n}",
+        "%r = smt.forall {\n^bb0(%x: !smt.int):\n  %e = smt.eq %x, %x : !smt.int\n  smt.yield %e : !smt.bool\n} patterns {\n^bb0(%x: !smt.int):\n  smt.yield %x : !smt.int\n}",
+    ] {
+        let m = opt.parse(text).unwrap_or_else(|e| panic!("`{text}`: {e}"));
+        let shown = opt.show(&m).to_string();
+        assert!(shown.contains("smt.forall"), "{shown}");
+    }
+}

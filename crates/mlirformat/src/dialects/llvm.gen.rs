@@ -1163,9 +1163,7 @@ pub struct DSOLocalEquivalentOp<'a> {
 }
 
 /// `llvm.intr.dbg.declare`: Describes how the address relates to a source language variable.
-///
-/// Generic form only (LLVM_DbgDeclareOp: format: unexpected `^)? `=` $addr `:` qualified(type($addr)) attr-dict`).
-#[mlir::op("llvm.intr.dbg.declare")]
+#[mlir::op("llvm.intr.dbg.declare", format = "qualified($varInfo) (qualified($locationExpr)^)? `=` $addr `:` qualified(type($addr)) attr-dict")]
 pub struct DbgDeclareOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,
@@ -1184,9 +1182,7 @@ pub struct DbgLabelOp<'a> {
 }
 
 /// `llvm.intr.dbg.value`: Describes how the value relates to a source language variable.
-///
-/// Generic form only (LLVM_DbgValueOp: format: unexpected `^)? `=` $value `:` qualified(type($value)) attr-dict`).
-#[mlir::op("llvm.intr.dbg.value")]
+#[mlir::op("llvm.intr.dbg.value", format = "qualified($varInfo) (qualified($locationExpr)^)? `=` $value `:` qualified(type($value)) attr-dict")]
 pub struct DbgValueOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
