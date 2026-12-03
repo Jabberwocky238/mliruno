@@ -152,44 +152,6 @@ pub struct DistinctObjectsOp<'a> {
     pub results: Vec<Type<'a>>,
 }
 
-/// `memref.generic_atomic_rmw`: atomic read-modify-write operation with a region
-///
-/// The `memref.generic_atomic_rmw` operation provides a way to perform a
-/// read-modify-write sequence that is free from data races. The memref operand
-/// represents the buffer that the read and write will be performed against, as
-/// accessed by the specified indices. The arity of the indices is the rank of
-/// the memref. The result represents the latest value that was stored. The
-/// region contains the code for the modification itself. The entry block has
-/// a single argument that represents the value stored in `memref[indices]`
-/// before the write is performed. No side-effecting ops are allowed in the
-/// body of `GenericAtomicRMWOp`.
-///
-/// Example:
-///
-/// ```mlir
-/// %x = memref.generic_atomic_rmw %I[%i] : memref<10xf32> {
-///   ^bb0(%current_value : f32):
-///     %c1 = arith.constant 1.0 : f32
-///     %inc = arith.addf %c1, %current_value : f32
-///     memref.atomic_yield %inc : f32
-/// }
-/// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("memref.generic_atomic_rmw", results(result))]
-pub struct GenericAtomicRMWOp<'a> {
-    #[slot(memref_ty)]
-    pub memref: ValueId,
-    #[slot(indices_ty)]
-    pub indices: Vec<ValueId>,
-    pub atomic_body: RegionId,
-    pub memref_ty: Type<'a>,
-    #[dtype(is = index)]
-    pub indices_ty: Type<'a>,
-    #[dtype(el = memref_ty)]
-    pub result: Type<'a>,
-}
-
 /// `memref.load`: load operation
 ///
 /// The `load` op reads an element from a memref at the specified indices.
@@ -1350,13 +1312,14 @@ pub struct SubViewOp<'a> {
 
 pub use super::memref_ops::AllocaScopeOp;
 pub use super::memref_ops::DmaStartOp;
+pub use super::memref_ops::GenericAtomicRMWOp;
 pub use super::memref_ops::PrefetchOp;
 pub use super::memref_ops::TransposeOp;
 
 /// The `memref` dialect.
 #[mlir::dialect(
     "memref",
-    ops = [AssumeAlignmentOp, AtomicRMWOp, AtomicYieldOp, CopyOp, DistinctObjectsOp, GenericAtomicRMWOp, LoadOp, AllocOp, AllocaOp, super::memref_ops::AllocaScopeOp, AllocaScopeReturnOp, CastOp, CollapseShapeOp, DeallocOp, DimOp, super::memref_ops::DmaStartOp, DmaWaitOp, ExpandShapeOp, ExtractAlignedPointerAsIndexOp, ExtractStridedMetadataOp, GetGlobalOp, GlobalOp, MemorySpaceCastOp, super::memref_ops::PrefetchOp, RankOp, ReallocOp, ReinterpretCastOp, ReshapeOp, StoreOp, super::memref_ops::TransposeOp, ViewOp, SubViewOp],
+    ops = [AssumeAlignmentOp, AtomicRMWOp, AtomicYieldOp, CopyOp, DistinctObjectsOp, super::memref_ops::GenericAtomicRMWOp, LoadOp, AllocOp, AllocaOp, super::memref_ops::AllocaScopeOp, AllocaScopeReturnOp, CastOp, CollapseShapeOp, DeallocOp, DimOp, super::memref_ops::DmaStartOp, DmaWaitOp, ExpandShapeOp, ExtractAlignedPointerAsIndexOp, ExtractStridedMetadataOp, GetGlobalOp, GlobalOp, MemorySpaceCastOp, super::memref_ops::PrefetchOp, RankOp, ReallocOp, ReinterpretCastOp, ReshapeOp, StoreOp, super::memref_ops::TransposeOp, ViewOp, SubViewOp],
     dependents = ["arith", "ub"],
     materializer
 )]
