@@ -100,3 +100,118 @@ impl crate::common::Parse for LocalOp<'_> {
         Self::owned(op, p)
     }
 }
+
+/// The text of a string attribute
+fn str_of<'s>(a: &'s Attribute<'_>) -> Option<&'s str> {
+    match a {
+        Attribute::Str { lit, ty: None } => Some(lit),
+        _ => None,
+    }
+}
+
+/// `wasmssa.import_global "name" from "module" as @g mutable : i32` (WasmSSAOps.cpp): no
+/// attribute dictionary (an op with more is generic)
+#[mlir::op("wasmssa.import_global", custom)]
+pub struct GlobalImportOp<'a> {
+    #[attr(symbol)]
+    pub sym_name: Attribute<'a>,
+    #[attr(name = "moduleName")]
+    pub module_name: Attribute<'a>,
+    #[attr(name = "importName")]
+    pub import_name: Attribute<'a>,
+    #[attr(name = "type")]
+    pub type_: Attribute<'a>,
+    #[attr(name = "isMutable")]
+    pub is_mutable: bool,
+}
+
+impl crate::common::Print for GlobalImportOp<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        use crate::common::Op;
+        use core::fmt::Write;
+        let (Some(name), Some(module), Some(sym), Attribute::Type(t), true) = (str_of(&self.import_name), str_of(&self.module_name), str_of(&self.sym_name), &self.type_, self.attrs.is_empty()) else {
+            return self.print_generic(p);
+        };
+        p.op_name(Self::spec().name)?;
+        write!(p, " \"{name}\" from \"{module}\" as @{sym}")?;
+        if self.is_mutable {
+            p.write_str(" mutable")?;
+        }
+        write!(p, " : {t}")
+    }
+}
+
+impl crate::common::Parse for GlobalImportOp<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        use crate::common::Op;
+        let import_name = Attribute::Str { lit: p.string()?.into(), ty: None };
+        p.expect_lit("from")?;
+        let module_name = Attribute::Str { lit: p.string()?.into(), ty: None };
+        p.expect_lit("as")?;
+        let sym_name = Attribute::Str { lit: p.sym_name()?.into(), ty: None };
+        // a keyword or string other than `mutable` (a visibility, `nested`) MLIR reads and drops
+        p.ws();
+        let is_mutable = match p.peek() {
+            Some(b'"') => p.string().map(|s| s == "mutable")?,
+            Some(c) if c.is_ascii_alphabetic() || c == b'_' => p.ident()? == "mutable",
+            _ => false,
+        };
+        p.expect(":")?;
+        let type_ = Attribute::Type(p.ty()?);
+        let op = GlobalImportOp { sym_name, module_name, import_name, type_, is_mutable, attrs: Vec::new(), loc: p.opt_loc()? };
+        Self::owned(op, p)
+    }
+}
+
+/// `wasmssa.global exported @g i32 mutable : { .. }` (WasmSSAOps.cpp): the region with its
+/// terminator, left out when empty; no attribute dictionary (an op with more is generic)
+#[mlir::op("wasmssa.global", custom)]
+pub struct GlobalOp<'a> {
+    #[attr(symbol)]
+    pub sym_name: Attribute<'a>,
+    #[attr(name = "type")]
+    pub type_: Attribute<'a>,
+    #[attr(name = "isMutable")]
+    pub is_mutable: bool,
+    pub exported: bool,
+    pub initializer: crate::RegionId,
+}
+
+impl crate::common::Print for GlobalOp<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        use crate::common::Op;
+        use core::fmt::Write;
+        let (Some(sym), Attribute::Type(t), true) = (str_of(&self.sym_name), &self.type_, self.attrs.is_empty()) else {
+            return self.print_generic(p);
+        };
+        p.op_name(Self::spec().name)?;
+        if self.exported {
+            p.write_str(" exported")?;
+        }
+        write!(p, " @{sym} {t}")?;
+        if self.is_mutable {
+            p.write_str(" mutable")?;
+        }
+        p.write_str(" :")?;
+        if !p.region_empty(self.initializer) {
+            p.write_char(' ')?;
+            p.region(self.initializer, false)?;
+        }
+        Ok(())
+    }
+}
+
+impl crate::common::Parse for GlobalOp<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        use crate::common::Op;
+        let exported = p.eat_kw("exported");
+        let sym_name = Attribute::Str { lit: p.sym_name()?.into(), ty: None };
+        let type_ = Attribute::Type(p.ty()?);
+        let is_mutable = p.eat_kw("mutable");
+        p.expect(":")?;
+        p.ws();
+        let initializer = if p.at(b'{') { p.region()? } else { p.empty_region() };
+        let op = GlobalOp { sym_name, type_, is_mutable, exported, initializer, attrs: Vec::new(), loc: p.opt_loc()? };
+        Self::owned(op, p)
+    }
+}

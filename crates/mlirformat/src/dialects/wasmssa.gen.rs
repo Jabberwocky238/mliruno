@@ -553,71 +553,6 @@ pub struct GlobalGetOp<'a> {
     pub global_val: Type<'a>,
 }
 
-/// `wasmssa.import_global`: Importing a global variable
-///
-/// Imports a global from another module
-///
-/// Example:
-///
-/// ```mlir
-/// // Imports the "glob" i32 global from the module my_module as "global_0"
-/// wasmssa.import_global "glob" from "my_module" as @global_0 nested : i32
-/// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("wasmssa.import_global")]
-pub struct GlobalImportOp<'a> {
-    #[attr(symbol)]
-    pub sym_name: Attribute<'a>,
-    #[attr(name = "moduleName")]
-    pub module_name: Attribute<'a>,
-    #[attr(name = "importName")]
-    pub import_name: Attribute<'a>,
-    #[attr(name = "type")]
-    pub type_: Attribute<'a>,
-    #[attr(name = "isMutable")]
-    pub is_mutable: bool,
-}
-
-/// `wasmssa.global`: WebAssembly global value
-///
-/// WebAssembly global variable.
-/// Body contains the initialization instructions for the variable value.
-/// The body must contain only instructions considered `const` in a webassembly context,
-/// such as `wasmssa.const` or `global.get`.
-///
-/// By default, `wasmssa.global` have nested visibility. Global exported by the module
-/// are marked with the exported attribute. This gives them public visibility.
-///
-/// Example:
-///
-/// ```mlir
-/// // Define module_global_var, an internal mutable i32 global variable equal to 10.
-/// wasmssa.global @module_global_var i32 mutable : {
-///       %[[VAL_0:.*]] = wasmssa.const 10 : i32
-///       wasmssa.return %[[VAL_0]] : i32
-/// }
-///
-/// // Define global_var, an exported constant i32 global variable equal to 42.
-/// wasmssa.global @global_var i32 : {
-///       %[[VAL_0:.*]] = wasmssa.const 42 : i32
-///       wasmssa.return %[[VAL_0]] : i32
-/// }
-/// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("wasmssa.global")]
-pub struct GlobalOp<'a> {
-    #[attr(symbol)]
-    pub sym_name: Attribute<'a>,
-    #[attr(name = "type")]
-    pub type_: Attribute<'a>,
-    #[attr(name = "isMutable")]
-    pub is_mutable: bool,
-    pub exported: bool,
-    pub initializer: RegionId,
-}
-
 /// `wasmssa.gt`: Check if a float value is greater than another
 ///
 /// Example:
@@ -1359,11 +1294,13 @@ pub struct XOrOp<'a> {
     pub result: Type<'a>,
 }
 
+pub use super::wasmssa_ops::GlobalImportOp;
+pub use super::wasmssa_ops::GlobalOp;
 pub use super::wasmssa_ops::LocalOp;
 
 /// The `wasmssa` dialect.
 #[mlir::dialect(
     "wasmssa",
-    ops = [AbsOp, AddOp, AndOp, BlockOp, BlockReturnOp, BranchIfOp, CeilOp, ClzOp, ConstOp, ConvertSOp, ConvertUOp, CopySignOp, CtzOp, DemoteOp, DivOp, DivSIOp, DivUIOp, EqOp, EqzOp, ExtendLowBitsSOp, ExtendSI32Op, ExtendUI32Op, FloorOp, FuncCallOp, FuncImportOp, FuncOp, GeOp, GeSIOp, GeUIOp, GlobalGetOp, GlobalImportOp, GlobalOp, GtOp, GtSIOp, GtUIOp, IfOp, LeOp, LeSIOp, LeUIOp, LocalGetOp, super::wasmssa_ops::LocalOp, LocalSetOp, LocalTeeOp, LoopOp, LtOp, LtSIOp, LtUIOp, MaxOp, MemImportOp, MemOp, MinOp, MulOp, NeOp, NearestOp, NegOp, OrOp, PopCntOp, PromoteOp, ReinterpretOp, RemSIOp, RemUIOp, ReturnOp, RotlOp, RotrOp, ShLOp, ShRSOp, ShRUOp, SqrtOp, SubOp, TableImportOp, TableOp, TruncOp, TruncSIOp, TruncUIOp, WrapOp, XOrOp]
+    ops = [AbsOp, AddOp, AndOp, BlockOp, BlockReturnOp, BranchIfOp, CeilOp, ClzOp, ConstOp, ConvertSOp, ConvertUOp, CopySignOp, CtzOp, DemoteOp, DivOp, DivSIOp, DivUIOp, EqOp, EqzOp, ExtendLowBitsSOp, ExtendSI32Op, ExtendUI32Op, FloorOp, FuncCallOp, FuncImportOp, FuncOp, GeOp, GeSIOp, GeUIOp, GlobalGetOp, super::wasmssa_ops::GlobalImportOp, super::wasmssa_ops::GlobalOp, GtOp, GtSIOp, GtUIOp, IfOp, LeOp, LeSIOp, LeUIOp, LocalGetOp, super::wasmssa_ops::LocalOp, LocalSetOp, LocalTeeOp, LoopOp, LtOp, LtSIOp, LtUIOp, MaxOp, MemImportOp, MemOp, MinOp, MulOp, NeOp, NearestOp, NegOp, OrOp, PopCntOp, PromoteOp, ReinterpretOp, RemSIOp, RemUIOp, ReturnOp, RotlOp, RotrOp, ShLOp, ShRSOp, ShRUOp, SqrtOp, SubOp, TableImportOp, TableOp, TruncOp, TruncSIOp, TruncUIOp, WrapOp, XOrOp]
 )]
 pub struct WasmssaDialect;

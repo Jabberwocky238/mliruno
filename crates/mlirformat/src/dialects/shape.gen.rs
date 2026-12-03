@@ -557,52 +557,6 @@ pub struct RankOp<'a> {
     pub rank: Type<'a>,
 }
 
-/// `shape.reduce`: Returns an expression reduced over a shape or extent tensor
-///
-/// An operation that takes as input a shape or extent tensor, and a number of
-/// initial values. This operation has a region that is applied repeatedly for
-/// every extent of the input. Starting with the initial values, the individual
-/// extents are then aggregated as defined by the associated region.
-///
-/// Conceptually this op performs the following reduction:
-///
-/// ```text
-/// res[] = init;
-/// for (int i = 0, i < shape.rank(); i++) {
-///   res = reduce(i, shape[i], res[0], ..., res[n]);
-/// }
-/// ```
-///
-/// Where `reduce` represents the region attached and the result of the reduce
-/// op is the last computed output of the reduce region. As an example, the
-/// number of elements can be computed as follows:
-///
-/// ```mlir
-/// func.func @reduce(%shape : !shape.shape, %init : !shape.size) ->
-///     !shape.size {
-///   %num_elements = shape.reduce(%shape, %init) -> !shape.size  {
-///     ^bb0(%index: index, %dim: !shape.size, %acc: !shape.size):
-///       %updated_acc = "shape.mul"(%acc, %dim) :
-///         (!shape.size, !shape.size) -> !shape.size
-///       shape.yield %updated_acc : !shape.size
-///   }
-///   return %num_elements : !shape.size
-/// }
-/// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("shape.reduce", results(result))]
-pub struct ReduceOp<'a> {
-    #[slot(shape_ty)]
-    pub shape: ValueId,
-    #[slot(init_vals_ty, name = "initVals")]
-    pub init_vals: Vec<ValueId>,
-    pub region: RegionId,
-    pub shape_ty: Type<'a>,
-    pub init_vals_ty: Vec<Type<'a>>,
-    pub result: Vec<Type<'a>>,
-}
-
 /// `shape.return`: Shape function return operation
 ///
 /// The `shape.return` operation represents a return operation within a
@@ -802,11 +756,12 @@ pub struct YieldOp<'a> {
 
 pub use super::shape_ops::AssumingOp;
 pub use super::shape_ops::ConstShapeOp;
+pub use super::shape_ops::ReduceOp;
 
 /// The `shape` dialect.
 #[mlir::dialect(
     "shape",
-    ops = [AddOp, AnyOp, AssumingAllOp, super::shape_ops::AssumingOp, AssumingYieldOp, BroadcastOp, ConcatOp, super::shape_ops::ConstShapeOp, ConstSizeOp, ConstWitnessOp, CstrBroadcastableOp, CstrEqOp, CstrRequireOp, DebugPrintOp, DimOp, DivOp, FromExtentTensorOp, FromExtentsOp, FuncOp, FunctionLibraryOp, GetExtentOp, IndexToSizeOp, IsBroadcastableOp, MaxOp, MeetOp, MinOp, MulOp, NumElementsOp, RankOp, ReduceOp, ReturnOp, ShapeEqOp, ShapeOfOp, SizeToIndexOp, SplitAtOp, ToExtentTensorOp, ValueAsShapeOp, ValueOfOp, WithOp, YieldOp],
+    ops = [AddOp, AnyOp, AssumingAllOp, super::shape_ops::AssumingOp, AssumingYieldOp, BroadcastOp, ConcatOp, super::shape_ops::ConstShapeOp, ConstSizeOp, ConstWitnessOp, CstrBroadcastableOp, CstrEqOp, CstrRequireOp, DebugPrintOp, DimOp, DivOp, FromExtentTensorOp, FromExtentsOp, FuncOp, FunctionLibraryOp, GetExtentOp, IndexToSizeOp, IsBroadcastableOp, MaxOp, MeetOp, MinOp, MulOp, NumElementsOp, RankOp, super::shape_ops::ReduceOp, ReturnOp, ShapeEqOp, ShapeOfOp, SizeToIndexOp, SplitAtOp, ToExtentTensorOp, ValueAsShapeOp, ValueOfOp, WithOp, YieldOp],
     dependents = ["arith", "tensor"],
     materializer
 )]
