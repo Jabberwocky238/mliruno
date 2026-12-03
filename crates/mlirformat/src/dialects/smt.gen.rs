@@ -930,38 +930,6 @@ pub struct PushOp<'a> {
     pub count: Attribute<'a>,
 }
 
-/// `smt.bv.repeat`: repeated bit-vector concatenation of one value
-///
-/// This operation is a shorthand for repeated concatenation of the same
-/// bit-vector value, i.e.,
-/// ```mlir
-/// smt.bv.repeat 5 times %a : !smt.bv<4>
-/// // is the same as
-/// %0 = smt.bv.repeat 4 times %a : !smt.bv<4>
-/// smt.bv.concat %a, %0 : !smt.bv<4>, !smt.bv<16>
-/// // or also
-/// %0 = smt.bv.repeat 4 times %a : !smt.bv<4>
-/// smt.bv.concat %0, %a : !smt.bv<16>, !smt.bv<4>
-/// ```
-///
-/// The semantics are equivalent to the `repeat` operator defined in the SMT-LIB
-/// 2.7 standard. More precisely in the
-/// [theory of FixedSizeBitVectors](https://smtlib.cs.uiowa.edu/Theories/FixedSizeBitVectors.smt2)
-/// and the [QF_BV logic](https://smtlib.cs.uiowa.edu/Logics/QF_BV.smt2)
-/// describing closed quantifier-free formulas over the theory of fixed-size
-/// bit-vectors.
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("smt.bv.repeat", results(result))]
-pub struct RepeatOp<'a> {
-    #[slot(input_ty)]
-    pub input: ValueId,
-    #[dtype(strip = "smt.bv")]
-    pub input_ty: Type<'a>,
-    #[dtype(strip = "smt.bv")]
-    pub result: Type<'a>,
-}
-
 /// `smt.reset`: reset the solver
 #[mlir::op("smt.reset", format = "attr-dict")]
 pub struct ResetOp<'a> {
@@ -1051,11 +1019,12 @@ pub use super::smt_ops::ConcatOp;
 pub use super::smt_ops::DistinctOp;
 pub use super::smt_ops::EqOp;
 pub use super::smt_ops::IntConstantOp;
+pub use super::smt_ops::RepeatOp;
 
 /// The `smt` dialect.
 #[mlir::dialect(
     "smt",
-    ops = [AndOp, ApplyFuncOp, ArrayBroadcastOp, ArraySelectOp, ArrayStoreOp, AssertOp, BV2IntOp, BVAShrOp, BVAddOp, BVAndOp, BVCmpOp, BVConstantOp, BVLShrOp, BVMulOp, BVNegOp, BVNotOp, BVOrOp, BVSDivOp, BVSModOp, BVSRemOp, BVShlOp, BVUDivOp, BVURemOp, BVXOrOp, BoolConstantOp, CheckOp, super::smt_ops::ConcatOp, DeclareFunOp, super::smt_ops::DistinctOp, super::smt_ops::EqOp, ExistsOp, ExtractOp, ForallOp, ImpliesOp, Int2BVOp, IntAbsOp, IntAddOp, IntCmpOp, super::smt_ops::IntConstantOp, IntDivOp, IntModOp, IntMulOp, IntSubOp, IteOp, NotOp, OrOp, PopOp, PushOp, RepeatOp, ResetOp, SetLogicOp, SolverOp, XOrOp, YieldOp],
+    ops = [AndOp, ApplyFuncOp, ArrayBroadcastOp, ArraySelectOp, ArrayStoreOp, AssertOp, BV2IntOp, BVAShrOp, BVAddOp, BVAndOp, BVCmpOp, BVConstantOp, BVLShrOp, BVMulOp, BVNegOp, BVNotOp, BVOrOp, BVSDivOp, BVSModOp, BVSRemOp, BVShlOp, BVUDivOp, BVURemOp, BVXOrOp, BoolConstantOp, CheckOp, super::smt_ops::ConcatOp, DeclareFunOp, super::smt_ops::DistinctOp, super::smt_ops::EqOp, ExistsOp, ExtractOp, ForallOp, ImpliesOp, Int2BVOp, IntAbsOp, IntAddOp, IntCmpOp, super::smt_ops::IntConstantOp, IntDivOp, IntModOp, IntMulOp, IntSubOp, IteOp, NotOp, OrOp, PopOp, PushOp, super::smt_ops::RepeatOp, ResetOp, SetLogicOp, SolverOp, XOrOp, YieldOp],
     materializer
 )]
 pub struct SmtDialect;
