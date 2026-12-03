@@ -2631,36 +2631,6 @@ pub struct TileOp<'a> {
     pub sizes_ty: Vec<Type<'a>>,
 }
 
-/// `omp.unroll_partial`: OpenMP partial unroll operation
-///
-/// Represents a `#pragma omp unroll partial` construct introduced in OpenMP
-/// 5.1.
-///
-/// The operation has one applyee and no generatees. The applyee is partially
-/// unrolled by the factor given in the `unroll_factor` attribute, which must be
-/// a positive constant. That is, the operation replaces `unroll_factor`
-/// consecutive logical iterations of the applyee by a single iteration that
-/// executes the original body `unroll_factor` times.
-///
-/// The resulting unrolled loop is currently not accessible as a generatee, so
-/// no further loop-associated transformations can be chained onto it.
-///
-/// The lowering is implemented using `OpenMPIRBuilder::unrollLoopPartial`.
-///
-/// Assembly formats:
-///   omp.unroll_partial(%cli) {unroll_factor = 4 : i64}
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("omp.unroll_partial")]
-pub struct UnrollPartialOp<'a> {
-    #[slot(applyee_ty)]
-    pub applyee: ValueId,
-    #[attr(int = "i64")]
-    pub unroll_factor: Attribute<'a>,
-    #[dtype(is = "!omp.cli")]
-    pub applyee_ty: Type<'a>,
-}
-
 /// `omp.workdistribute`: workdistribute directive
 ///
 /// workdistribute divides execution of the enclosed structured block into
@@ -2835,11 +2805,12 @@ pub struct YieldOp<'a> {
 
 pub use super::omp_ops::CanonicalLoopOp;
 pub use super::omp_ops::UnrollHeuristicOp;
+pub use super::omp_ops::UnrollPartialOp;
 
 /// The `omp` dialect.
 #[mlir::dialect(
     "omp",
-    ops = [AffinityEntryOp, AllocSharedMemOp, AllocateDirOp, AllocateFreeOp, AtomicCaptureOp, AtomicCompareOp, AtomicReadOp, AtomicUpdateOp, AtomicWriteOp, BarrierOp, CancelOp, CancellationPointOp, super::omp_ops::CanonicalLoopOp, CriticalDeclareOp, CriticalOp, DeclareMapperInfoOp, DeclareMapperOp, DeclareReductionOp, DeclareSimdOp, DistributeOp, FlushOp, FreeSharedMemOp, FuseOp, GroupprivateOp, IteratorOp, LoopNestOp, LoopOp, MapBoundsOp, MapInfoOp, MaskedOp, MasterOp, NewCliOp, OrderedOp, OrderedRegionOp, ParallelOp, PrivateClauseOp, ScanOp, ScopeOp, SectionOp, SectionsOp, SimdOp, SingleOp, TargetAllocMemOp, TargetDataOp, TargetEnterDataOp, TargetExitDataOp, TargetFreeMemOp, TargetOp, TargetUpdateOp, TaskOp, TaskgroupOp, TaskloopContextOp, TaskloopWrapperOp, TaskwaitOp, TaskyieldOp, TeamsOp, TerminatorOp, ThreadprivateOp, TileOp, super::omp_ops::UnrollHeuristicOp, UnrollPartialOp, WorkdistributeOp, WorkshareLoopWrapperOp, WorkshareOp, WsloopOp, YieldOp],
+    ops = [AffinityEntryOp, AllocSharedMemOp, AllocateDirOp, AllocateFreeOp, AtomicCaptureOp, AtomicCompareOp, AtomicReadOp, AtomicUpdateOp, AtomicWriteOp, BarrierOp, CancelOp, CancellationPointOp, super::omp_ops::CanonicalLoopOp, CriticalDeclareOp, CriticalOp, DeclareMapperInfoOp, DeclareMapperOp, DeclareReductionOp, DeclareSimdOp, DistributeOp, FlushOp, FreeSharedMemOp, FuseOp, GroupprivateOp, IteratorOp, LoopNestOp, LoopOp, MapBoundsOp, MapInfoOp, MaskedOp, MasterOp, NewCliOp, OrderedOp, OrderedRegionOp, ParallelOp, PrivateClauseOp, ScanOp, ScopeOp, SectionOp, SectionsOp, SimdOp, SingleOp, TargetAllocMemOp, TargetDataOp, TargetEnterDataOp, TargetExitDataOp, TargetFreeMemOp, TargetOp, TargetUpdateOp, TaskOp, TaskgroupOp, TaskloopContextOp, TaskloopWrapperOp, TaskwaitOp, TaskyieldOp, TeamsOp, TerminatorOp, ThreadprivateOp, TileOp, super::omp_ops::UnrollHeuristicOp, super::omp_ops::UnrollPartialOp, WorkdistributeOp, WorkshareLoopWrapperOp, WorkshareOp, WsloopOp, YieldOp],
     dependents = ["llvm"]
 )]
 pub struct OmpDialect;
