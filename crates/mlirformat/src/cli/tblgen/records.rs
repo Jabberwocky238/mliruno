@@ -186,6 +186,8 @@ const CPP_INFER: &[(&str, &str, &str)] = &[
     ("LLVM_MetadataAsValueOp", "res", "is = !llvm.metadata"),
     // a pointer and offsets: as many pointers as offsets
     ("Ptr_PtrAddOp", "result", "spread = base, by = offset"),
+    // each result the type of its operand
+    ("DistinctObjectsOp", "results", "eq = operands"),
 ];
 
 const GENERIC_ONLY: &[(&str, &str)] = &[];

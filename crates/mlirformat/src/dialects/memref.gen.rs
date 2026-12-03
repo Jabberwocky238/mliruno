@@ -143,13 +143,12 @@ pub struct CopyOp<'a> {
 /// ```mlir
 /// %1, %2 = memref.distinct_objects %a, %b : memref<?xf32>, memref<?xf32>
 /// ```
-///
-/// Generic form only (result type `results` inferred in C++).
-#[mlir::op("memref.distinct_objects", results(results))]
+#[mlir::op("memref.distinct_objects", format = "$operands attr-dict `:` type($operands)", results(results))]
 pub struct DistinctObjectsOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
     pub operands_ty: Vec<Type<'a>>,
+    #[dtype(eq = operands_ty)]
     pub results: Vec<Type<'a>>,
 }
 

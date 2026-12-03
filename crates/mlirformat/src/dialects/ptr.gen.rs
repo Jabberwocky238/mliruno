@@ -53,38 +53,6 @@ pub struct ConstantOp<'a> {
     pub result: Type<'a>,
 }
 
-/// `ptr.from_ptr`: Casts a `!ptr.ptr` value to a ptr-like value.
-///
-/// The `from_ptr` operation casts a `ptr` value to a ptr-like object. It's
-/// important to note that:
-/// - The ptr-like object cannot be a `!ptr.ptr`.
-/// - The memory-space of both the `ptr` and ptr-like object must match.
-/// - The cast is Pure (no UB and side-effect free).
-///
-/// The optional `metadata` operand exists to provide any ptr-like metadata
-/// that might be required to perform the cast.
-///
-/// Example:
-///
-/// ```mlir
-/// %typed_ptr = ptr.from_ptr %ptr : !ptr.ptr<#ptr.generic_space> -> !my.ptr<f32, #ptr.generic_space>
-/// %memref = ptr.from_ptr %ptr metadata %md : !ptr.ptr<#ptr.generic_space> -> memref<f32, #ptr.generic_space>
-///
-/// // Cast the `%ptr` to a memref without utilizing metadata.
-/// %memref = ptr.from_ptr %ptr : !ptr.ptr<#ptr.generic_space> -> memref<f32, #ptr.generic_space>
-/// ```
-#[mlir::op("ptr.from_ptr", format = "$ptr (`metadata` $metadata^)? attr-dict `:` type($ptr) `->` type($result)", results(result))]
-pub struct FromPtrOp<'a> {
-    #[slot(ptr_ty)]
-    pub ptr: ValueId,
-    #[slot(metadata_ty)]
-    pub metadata: Vec<ValueId>,
-    #[dtype(strip = "ptr.ptr")]
-    pub ptr_ty: Type<'a>,
-    pub metadata_ty: Vec<Type<'a>>,
-    pub result: Type<'a>,
-}
-
 /// `ptr.gather`: Gather operation
 ///
 /// The `gather` operation performs conditional loads from multiple memory
@@ -118,27 +86,6 @@ pub struct GatherOp<'a> {
     pub ptrs_ty: Type<'a>,
     #[dtype(i1 = result)]
     pub mask_ty: Type<'a>,
-    pub result: Type<'a>,
-}
-
-/// `ptr.get_metadata`: SSA value representing pointer metadata.
-///
-/// The `get_metadata` operation produces an opaque value that encodes the
-/// metadata of the ptr-like type.
-///
-/// Example:
-///
-/// ```mlir
-/// %metadata = ptr.get_metadata %memref : memref<?x?xf32>
-/// ```
-///
-/// Generic form only (result type `result` inferred in C++).
-#[mlir::op("ptr.get_metadata", results(result))]
-pub struct GetMetadataOp<'a> {
-    #[slot(ptr_ty)]
-    pub ptr: ValueId,
-    pub ptr_ty: Type<'a>,
-    #[dtype(strip = "ptr.ptr_metadata")]
     pub result: Type<'a>,
 }
 
@@ -469,9 +416,12 @@ pub struct TypeOffsetOp<'a> {
     pub result: Type<'a>,
 }
 
+pub use super::ptr_ops::FromPtrOp;
+pub use super::ptr_ops::GetMetadataOp;
+
 /// The `ptr` dialect.
 #[mlir::dialect(
     "ptr",
-    ops = [ConstantOp, FromPtrOp, GatherOp, GetMetadataOp, LoadOp, MaskedLoadOp, MaskedStoreOp, PtrAddOp, PtrDiffOp, ScatterOp, StoreOp, ToPtrOp, TypeOffsetOp]
+    ops = [ConstantOp, super::ptr_ops::FromPtrOp, GatherOp, super::ptr_ops::GetMetadataOp, LoadOp, MaskedLoadOp, MaskedStoreOp, PtrAddOp, PtrDiffOp, ScatterOp, StoreOp, ToPtrOp, TypeOffsetOp]
 )]
 pub struct PtrDialect;
