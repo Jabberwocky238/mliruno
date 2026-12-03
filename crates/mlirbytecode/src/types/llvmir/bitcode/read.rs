@@ -742,7 +742,7 @@ impl R {
                         args.push(vt!());
                     }
                     if rec.code == 13 {
-                        Kind::Invoke { ret: *ret, fty: Some(fty), callee: callee.v, args, normal, unwind }
+                        Kind::Invoke { ret: *ret, fty: Some(fty), callee: callee.v, args, normal, unwind, attrs: Default::default() }
                     } else {
                         let tail = if cc & (1 << 14) != 0 {
                             Some("musttail".into())
@@ -753,7 +753,7 @@ impl R {
                         } else {
                             None
                         };
-                        Kind::Call { ret: *ret, fty: Some(fty), callee: callee.v, args, tail }
+                        Kind::Call { ret: *ret, fty: Some(fty), callee: callee.v, args, tail, attrs: Default::default() }
                     }
                 }
                 47 => {

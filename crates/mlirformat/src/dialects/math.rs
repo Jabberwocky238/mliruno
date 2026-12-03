@@ -1,11 +1,11 @@
-use crate::{Attribute, Type, Value, mlir};
+use crate::{Attribute, Type, ValueId, mlir};
 
 macro_rules! unary_f {
     ($($ty:ident = $name:literal),* $(,)?) => {$(
         #[mlir::op($name, format = "$operand (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result))]
         pub struct $ty<'a> {
             #[slot(result)]
-            pub operand: Value<'a>,
+            pub operand: ValueId,
             #[attr(dialect = "arith.fastmath", default = "<none>")]
             pub fastmath: Option<Attribute<'a>>,
             pub result: Type<'a>,
@@ -18,9 +18,9 @@ macro_rules! binary_f {
         #[mlir::op($name, format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result))]
         pub struct $ty<'a> {
             #[slot(result)]
-            pub lhs: Value<'a>,
+            pub lhs: ValueId,
             #[slot(result)]
-            pub rhs: Value<'a>,
+            pub rhs: ValueId,
             #[attr(dialect = "arith.fastmath", default = "<none>")]
             pub fastmath: Option<Attribute<'a>>,
             pub result: Type<'a>,
@@ -33,7 +33,7 @@ macro_rules! unary_i {
         #[mlir::op($name, format = "$operand attr-dict `:` type($result)", results(result))]
         pub struct $ty<'a> {
             #[slot(result)]
-            pub operand: Value<'a>,
+            pub operand: ValueId,
             pub result: Type<'a>,
         }
     )*};
@@ -44,7 +44,7 @@ macro_rules! classify {
         #[mlir::op($name, format = "$operand (`fastmath` `` $fastmath^)? attr-dict `:` type($operand)", results(result))]
         pub struct $ty<'a> {
             #[slot(ty)]
-            pub operand: Value<'a>,
+            pub operand: ValueId,
             #[attr(dialect = "arith.fastmath", default = "<none>")]
             pub fastmath: Option<Attribute<'a>>,
             pub ty: Type<'a>,
@@ -72,18 +72,18 @@ classify! { IsFiniteOp = "math.isfinite", IsInfOp = "math.isinf", IsNaNOp = "mat
 #[mlir::op("math.ipowi", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct IPowIOp<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("math.fpowi", format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($lhs) `,` type($rhs)", results(result))]
 pub struct FPowIOp<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[attr(dialect = "arith.fastmath", default = "<none>")]
     pub fastmath: Option<Attribute<'a>>,
     pub result: Type<'a>,
@@ -93,11 +93,11 @@ pub struct FPowIOp<'a> {
 #[mlir::op("math.fma", format = "$a `,` $b `,` $c ($roundingmode^)? (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result))]
 pub struct FmaOp<'a> {
     #[slot(result)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(result)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     #[slot(result)]
-    pub c: Value<'a>,
+    pub c: ValueId,
     #[attr(dialect = "arith.fastmath", default = "<none>")]
     pub fastmath: Option<Attribute<'a>>,
     #[attr(int = "i32")]
@@ -108,7 +108,7 @@ pub struct FmaOp<'a> {
 #[mlir::op("math.sincos", format = "$operand (`fastmath` `` $fastmath^)? attr-dict `:` type($operand)", results(sin, cos))]
 pub struct SincosOp<'a> {
     #[slot(sin)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     #[attr(dialect = "arith.fastmath", default = "<none>")]
     pub fastmath: Option<Attribute<'a>>,
     pub sin: Type<'a>,
@@ -119,11 +119,11 @@ pub struct SincosOp<'a> {
 #[mlir::op("math.clampf", format = "$operand `to` ` ` `[` $min `,` $max `]` (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result))]
 pub struct ClampFOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     #[slot(result)]
-    pub min: Value<'a>,
+    pub min: ValueId,
     #[slot(result)]
-    pub max: Value<'a>,
+    pub max: ValueId,
     #[attr(dialect = "arith.fastmath", default = "<none>")]
     pub fastmath: Option<Attribute<'a>>,
     pub result: Type<'a>,

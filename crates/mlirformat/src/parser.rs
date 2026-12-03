@@ -12,10 +12,17 @@ use serde::{Deserialize, Serialize};
 use serde::de::{self, DeserializeOwned, DeserializeSeed, EnumAccess, IntoDeserializer, MapAccess, SeqAccess, VariantAccess, Visitor};
 
 use crate::common::*;
-use crate::generator::IntoStatic;
+use crate::printer::IntoStatic;
 use crate::mliropt::MlirOpt;
+use crate::{BlockId, BlockNode, Ir, Name, RegionId, ValueId};
 
 pub type R<T> = Result<T, ParseError>;
+
+/// A name results are read with: `%x` or `%x:2`
+struct ResultDef<'a> {
+    name: Str<'a>,
+    count: Option<u32>,
+}
 
 pub struct Parser<'a, 'd> {
     src: &'a str,
@@ -26,18 +33,22 @@ pub struct Parser<'a, 'd> {
     aliases: Vec<(String, String)>,
     type_aliases: Vec<(&'a str, Type<'a>)>,
     results: usize,
-    lent: Vec<Region<'a>>,
-    lending: bool,
     fork: Option<&'d dyn for<'x> Fork<'x>>,
     file: Option<&'d str>,
+    /// What the ops read so far point at, and the names read
+    pub(crate) ir: Ir<'a>,
+    /// The segment this parser makes its ids in
+    seg: u32,
+    /// The segments handed out to the runs read apart
+    segs: Option<&'d core::sync::atomic::AtomicU32>,
 }
 
-pub(crate) type Chunk<'a, 't> = Box<dyn FnOnce() -> R<Vec<Operation<'a>>> + Send + 't>;
+pub(crate) type Chunk<'a, 't> = Box<dyn FnOnce() -> R<(Vec<Operation<'a>>, Ir<'a>)> + Send + 't>;
 
 pub(crate) trait Fork<'a>: Sync {
     fn threads(&self) -> usize;
 
-    fn fork<'t>(&self, chunks: Vec<Chunk<'a, 't>>) -> Vec<R<Vec<Operation<'a>>>>
+    fn fork<'t>(&self, chunks: Vec<Chunk<'a, 't>>) -> Vec<R<(Vec<Operation<'a>>, Ir<'a>)>>
     where
         'a: 't;
 }
@@ -49,7 +60,7 @@ impl<'a, X: moremath::Executor + Sync> Fork<'a> for X {
     }
 
     #[inline]
-    fn fork<'t>(&self, chunks: Vec<Chunk<'a, 't>>) -> Vec<R<Vec<Operation<'a>>>>
+    fn fork<'t>(&self, chunks: Vec<Chunk<'a, 't>>) -> Vec<R<(Vec<Operation<'a>>, Ir<'a>)>>
     where
         'a: 't,
     {
@@ -80,7 +91,7 @@ macro_rules! entry {
     )*};
 }
 
-entry!(Module => module, Operation => op, Type => ty, Attribute => attr, Region => region);
+entry!(Module => module, Type => ty, Attribute => attr);
 
 const fn is_id(c: u8) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b'.')
@@ -112,38 +123,89 @@ impl<'a, 'd> Parser<'a, 'd> {
 
     #[inline]
     pub fn new(src: &'a str, opt: &'d MlirOpt) -> Self {
-        Self { src, pos: 0, opt, default_ns: None, bare: false, aliases: Vec::new(), type_aliases: Vec::new(), results: 0, lent: Vec::new(), lending: false, fork: None, file: None }
+        Self { src, pos: 0, opt, default_ns: None, bare: false, aliases: Vec::new(), type_aliases: Vec::new(), results: 0, fork: None, file: None, ir: Ir::default(), seg: 0, segs: None }
     }
 
-    pub fn lend(&mut self, r: Region<'a>) -> Region<'static> {
-        if !self.lending {
-            return r.into_static();
-        }
-        self.lent.push(r);
-        Region { blocks: alloc::vec![Block { label: Some(Str::Owned(alloc::format!("{LENT}{}", self.lent.len() - 1))), args: Vec::new(), ops: Vec::new() }] }
+    /// The IR the ops read so far point at
+    #[inline]
+    pub fn ir(&self) -> &Ir<'a> {
+        &self.ir
     }
 
-    fn lent_index(r: &Region<'_>) -> Option<usize> {
-        match r.blocks.as_slice() {
-            [Block { label: Some(l), args, ops }] if args.is_empty() && ops.is_empty() => l.strip_prefix(LENT)?.parse().ok(),
-            _ => None,
-        }
+    /// The IR being read and the segment this parser makes ids in, for an op that builds part
+    /// of its IR itself (a region its custom form leaves out)
+    pub fn ir_mut(&mut self) -> (&mut Ir<'a>, u32) {
+        (&mut self.ir, self.seg)
     }
 
-    pub(crate) fn lending<T>(&mut self, read: impl FnOnce(&mut Self) -> R<T>, into: impl FnOnce(T) -> Result<Operation<'a>, Error>) -> R<Operation<'a>> {
-        let (from, was) = (self.lent.len(), core::mem::replace(&mut self.lending, true));
-        let read = read(self);
-        self.lending = was;
-        let r = read.and_then(|t| into(t).or_else(|e| self.err(e.0))).map(|mut op| {
-            for region in &mut op.regions {
-                if let Some(i) = Self::lent_index(region).filter(|i| *i >= from) {
-                    *region = core::mem::replace(&mut self.lent[i], Region { blocks: Vec::new() });
-                }
+    /// A region without blocks
+    pub fn empty_region(&mut self) -> RegionId {
+        self.ir.region(self.seg)
+    }
+
+    /// A new value, named `name` as a block argument is
+    pub fn new_arg(&mut self, name: impl Into<Str<'a>>, ty: Type<'a>, loc: Option<Str<'a>>) -> BlockArg<'a> {
+        let value = self.ir.value(self.seg);
+        let head = self.ir.names.head(self.seg, name);
+        self.ir.names.name(value, Some(Name { head, index: None }));
+        BlockArg { value, ty, loc }
+    }
+
+    /// The entry block of `r` gets `args`, labeled `^bb0` when it has any and unlabeled when not
+    /// (as `func.func @f(%a: i32) {` reads); nothing when `r` has no block
+    pub fn set_entry(&mut self, r: RegionId, args: Vec<BlockArg<'a>>) {
+        if let Some(&b) = self.ir.blocks(r).first() {
+            if args.is_empty() {
+                self.ir.names.unlabel(b);
+            } else {
+                let head = self.ir.names.head(self.seg, "bb0");
+                self.ir.names.label_as(b, head);
             }
-            op
-        });
-        self.lent.truncate(from);
-        r
+            self.ir.node_mut(b).args = args;
+        }
+    }
+
+    /// The arguments of `r`'s entry block become `args` (written before the region, as
+    /// `scf.for %iv = ...` writes its induction variable); nothing when `r` has no block
+    pub fn set_entry_args(&mut self, r: RegionId, args: Vec<BlockArg<'a>>) {
+        if let Some(&b) = self.ir.blocks(r).first() {
+            if !self.ir.names.is_labeled(b) {
+                let head = self.ir.names.head(self.seg, "bb0");
+                self.ir.names.label_as(b, head);
+            }
+            self.ir.node_mut(b).args = args;
+        }
+    }
+
+    /// Gives `r` a block when it has none and ends its last block with `terminator` when it does
+    /// not (an op whose terminator its custom form leaves out)
+    pub fn close_region(&mut self, r: RegionId, terminator: &str) {
+        if self.ir.blocks(r).is_empty() {
+            self.ir.block(r, BlockNode::default());
+        }
+        let last = *self.ir.blocks(r).last().expect("a block");
+        let ops = &mut self.ir.node_mut(last).ops;
+        if !ops.last().is_some_and(|op| op.name == terminator) {
+            ops.reserve_exact(1);
+            ops.push(Operation { name: Str::Owned(String::from(terminator)), ..Operation::default() });
+        }
+    }
+
+    /// Gives `r` an empty block labeled `label` when it has none (as MLIR does for an op whose
+    /// region always has one)
+    pub fn ensure_block(&mut self, r: RegionId, label: &'static str) {
+        if self.ir.blocks(r).is_empty() {
+            let b = self.ir.block(r, BlockNode::default());
+            let head = self.ir.names.head(self.seg, label);
+            self.ir.names.label_as(b, head);
+        }
+    }
+
+    /// Looks up the names `ops` (read at the top) and the regions in them use, and hands over the
+    /// IR they point at
+    pub(crate) fn finish(&mut self, ops: &mut [Operation<'a>]) -> Ir<'a> {
+        self.ir.resolve(ops);
+        core::mem::take(&mut self.ir)
     }
 
     #[inline]
@@ -188,8 +250,9 @@ impl<'a, 'd> Parser<'a, 'd> {
     }
 
     #[inline]
-    pub(crate) fn with_fork(mut self, fork: &'d dyn for<'x> Fork<'x>) -> Self {
+    pub(crate) fn with_fork(mut self, fork: &'d dyn for<'x> Fork<'x>, segs: &'d core::sync::atomic::AtomicU32) -> Self {
         self.fork = (fork.threads() > 1).then_some(fork);
+        self.segs = Some(segs);
         self
     }
 
@@ -482,7 +545,7 @@ impl<'a, 'd> Parser<'a, 'd> {
         Ok(None)
     }
 
-    pub fn region_in(&mut self, ns: Option<&'static str>) -> R<Region<'a>> {
+    pub fn region_in(&mut self, ns: Option<&'static str>) -> R<RegionId> {
         let saved = core::mem::replace(&mut self.default_ns, ns);
         let r = self.region_body();
         self.default_ns = saved;
@@ -778,7 +841,21 @@ impl<'a, 'd> Parser<'a, 'd> {
         loop {
             self.ws();
             let item = match self.peek() {
-                None => return Ok(Module { items }),
+                None => {
+                    let mut ops: Vec<Operation<'a>> = Vec::new();
+                    let mut at = Vec::new();
+                    for (k, i) in items.iter_mut().enumerate() {
+                        if let Item::Op(op) = i {
+                            ops.push(core::mem::take(op));
+                            at.push(k);
+                        }
+                    }
+                    let ir = self.finish(&mut ops);
+                    for (k, op) in at.into_iter().zip(ops) {
+                        items[k] = Item::Op(op);
+                    }
+                    return Ok(Module { items, ir });
+                }
                 Some(b'#') => {
                     let name: Str<'a> = self.sigil('#')?.into();
                     self.expect("=")?;
@@ -808,6 +885,14 @@ impl<'a, 'd> Parser<'a, 'd> {
         }
     }
 
+    /// One op and what it points at: a module of it alone
+    pub fn lone_op(&mut self) -> R<Module<'a>> {
+        let op = self.op()?;
+        let mut ops = alloc::vec![op];
+        let ir = self.finish(&mut ops);
+        Ok(Module { items: ops.into_iter().map(Item::Op).collect(), ir })
+    }
+
     pub fn op(&mut self) -> R<Operation<'a>> {
         let start = self.pos;
         let mut results = smallvec::SmallVec::<[ResultDef<'a>; 2]>::new();
@@ -827,9 +912,16 @@ impl<'a, 'd> Parser<'a, 'd> {
             }
             self.expect("=")?;
         }
-        self.results = results.iter().map(|r| r.count.unwrap_or(1)).sum::<u32>().try_into().unwrap_or(0);
-        let op = if self.at(b'"') { self.generic()? } else { self.custom()? };
-        let mut op = Operation { results: Self::exact(results), ..op };
+        let named: u32 = results.iter().map(|r| r.count.unwrap_or(1)).sum();
+        self.results = named.try_into().unwrap_or(0);
+        let mut op = if self.at(b'"') { self.generic()? } else { self.custom()? };
+        let typed = op.ty.results.len();
+        if named != 0 && op.raw.is_none() && named as usize != typed {
+            self.ir.problems.push(Error(format!("`{}`: {} result names for {typed} result types", op.name, results.len())));
+        }
+        let n = if named != 0 { named as usize } else { typed };
+        op.results = (0..n).map(|_| self.ir.value(self.seg)).collect();
+        self.name_results(&op.results, &results);
         if op.loc.is_none() {
             op.loc = self.file_loc(start);
         }
@@ -837,7 +929,25 @@ impl<'a, 'd> Parser<'a, 'd> {
         Ok(op)
     }
 
-    pub fn value(&mut self) -> R<Value<'a>> {
+    /// Names `ids` as `%a, %b:2 = ...` reads: in packs, each value with its place in its pack
+    fn name_results(&mut self, ids: &[ValueId], defs: &[ResultDef<'a>]) {
+        let (mut at, mut starts) = (0usize, Vec::with_capacity(defs.len()));
+        for d in defs {
+            let head = self.ir.names.head(self.seg, d.name.clone());
+            let k = d.count.unwrap_or(1) as usize;
+            starts.push(at as u32);
+            for (i, v) in ids.iter().skip(at).take(k).enumerate() {
+                self.ir.names.name(*v, Some(Name { head, index: d.count.map(|_| i as u32) }));
+            }
+            at += k;
+        }
+        if starts.len() > 1 && let Some(first) = ids.first() {
+            self.ir.names.packs(*first, starts);
+        }
+    }
+
+    /// A use of a value, `%x` or `%x#1`
+    pub fn value(&mut self) -> R<ValueId> {
         let name = self.sigil('%')?.into();
         let index = if self.peek() == Some(b'#') {
             self.pos += 1;
@@ -845,14 +955,30 @@ impl<'a, 'd> Parser<'a, 'd> {
         } else {
             None
         };
-        Ok(Value { name, index })
+        Ok(self.ir.value_ref(self.seg, name, index))
+    }
+
+    /// A use of the value spelled `text` (`%x` or `%x#1`), read out of text an op parses itself
+    pub fn value_named(&mut self, text: &str) -> Option<ValueId> {
+        let bare = text.strip_prefix('%')?;
+        let (name, index) = match bare.split_once('#') {
+            Some((name, k)) => (name, Some(k.parse().ok()?)),
+            None => (bare, None),
+        };
+        Some(self.ir.value_ref(self.seg, Str::Owned(String::from(name)), index))
+    }
+
+    /// A use of a block, `^bb1`
+    pub fn successor(&mut self) -> R<BlockId> {
+        let name = self.sigil('^')?.into();
+        Ok(self.ir.block_ref(self.seg, name))
     }
 
     fn generic(&mut self) -> R<Operation<'a>> {
         let name = self.string()?.into();
         self.expect("(")?;
         let operands = self.list(")", Self::value)?;
-        let successors = self.opt_list("[", "]", |p| p.sigil('^').map(Str::Borrowed))?;
+        let successors = self.opt_list("[", "]", Self::successor)?;
         let properties = if self.eat("<") {
             let a = self.attr()?;
             self.expect(">")?;
@@ -974,7 +1100,7 @@ impl<'a, 'd> Parser<'a, 'd> {
     }
 
     fn results_ahead(&self, pos: usize) -> bool {
-        let mut p = Parser { src: self.src, pos, opt: self.opt, default_ns: None, bare: false, aliases: Vec::new(), type_aliases: Vec::new(), results: 0, lent: Vec::new(), lending: false, fork: None, file: None };
+        let mut p = Parser { src: self.src, pos, opt: self.opt, default_ns: None, bare: false, aliases: Vec::new(), type_aliases: Vec::new(), results: 0, fork: None, file: None, ir: Ir::default(), seg: 0, segs: None };
         loop {
             if p.sigil('%').is_err() {
                 return false;
@@ -1003,7 +1129,7 @@ impl<'a, 'd> Parser<'a, 'd> {
         if !(tail.is_empty() || tail.starts_with("//")) || line_end == rest.len() {
             return false;
         }
-        let mut probe = Parser { src: self.src, pos: self.pos + 1 + line_end, opt: self.opt, default_ns: None, bare: false, aliases: Vec::new(), type_aliases: Vec::new(), results: 0, lent: Vec::new(), lending: false, fork: None, file: None };
+        let mut probe = Parser { src: self.src, pos: self.pos + 1 + line_end, opt: self.opt, default_ns: None, bare: false, aliases: Vec::new(), type_aliases: Vec::new(), results: 0, fork: None, file: None, ir: Ir::default(), seg: 0, segs: None };
         probe.ws();
         match probe.peek() {
             Some(b'%' | b'^' | b'}') => true,
@@ -1013,38 +1139,41 @@ impl<'a, 'd> Parser<'a, 'd> {
     }
 
     #[inline]
-    pub fn region(&mut self) -> R<Region<'a>> {
+    pub fn region(&mut self) -> R<RegionId> {
         self.region_in(None)
     }
 
-    fn region_body(&mut self) -> R<Region<'a>> {
+    fn region_body(&mut self) -> R<RegionId> {
         self.expect("{")?;
-        let mut blocks = Vec::new();
+        let r = self.ir.region(self.seg);
         while !self.eat("}") {
             if self.peek().is_none() {
                 return self.err("unterminated region");
             }
-            blocks.push(self.block()?);
+            self.block(r)?;
         }
-        blocks.shrink_to_fit();
-        Ok(Region { blocks })
+        Ok(r)
     }
 
+    /// A block's argument, `%x: i32 loc(...)`: a new value named as it is written
     #[inline]
     pub fn block_arg(&mut self) -> R<BlockArg<'a>> {
         let start = self.here();
-        let name = self.sigil('%')?.into();
+        let name: Str<'a> = self.sigil('%')?.into();
         self.expect(":")?;
         let ty = self.ty()?;
         let loc = self.opt_loc()?;
         let loc = self.loc_or_file(loc, start);
-        Ok(BlockArg { name, ty, loc })
+        let value = self.ir.value(self.seg);
+        let head = self.ir.names.head(self.seg, name);
+        self.ir.names.name(value, Some(Name { head, index: None }));
+        Ok(BlockArg { value, ty, loc })
     }
 
-    fn block(&mut self) -> R<Block<'a>> {
+    fn block(&mut self, r: RegionId) -> R<BlockId> {
         let (mut label, mut args) = (None, Vec::new());
         if self.at(b'^') {
-            label = Some(self.sigil('^')?.into());
+            label = Some(self.sigil('^')?);
             args = self.opt_list("(", ")", Self::block_arg)?;
             self.expect(":")?;
         }
@@ -1054,7 +1183,7 @@ impl<'a, 'd> Parser<'a, 'd> {
             self.ws();
             if matches!(self.peek(), None | Some(b'}' | b'^')) {
                 ops.shrink_to_fit();
-                break Ok(Block { label, args, ops });
+                break Ok(());
             }
             match self.op() {
                 Ok(op) => ops.push(op),
@@ -1062,7 +1191,13 @@ impl<'a, 'd> Parser<'a, 'd> {
             }
         };
         self.fork = fork;
-        read
+        read?;
+        let b = self.ir.block(r, BlockNode { args, ops });
+        if let Some(label) = label {
+            let head = self.ir.names.head(self.seg, label);
+            self.ir.names.label_as(b, head);
+        }
+        Ok(b)
     }
 
     fn forked(&mut self, fork: &'d dyn for<'x> Fork<'x>) -> Option<Vec<Operation<'a>>> {
@@ -1088,26 +1223,31 @@ impl<'a, 'd> Parser<'a, 'd> {
                 from = e;
             }
         }
+        let segs = self.segs?;
         let (src, opt, ns, aliases, types, file) = (self.src, self.opt, self.default_ns, &self.aliases, &self.type_aliases, self.file);
         let chunks: Vec<Chunk<'a, '_>> = runs
             .into_iter()
             .map(|(from, to, alone)| {
                 Box::new(move || {
-                    let mut p = Parser { pos: from, default_ns: ns, aliases: aliases.clone(), type_aliases: types.clone(), fork: alone.then_some(fork), file, ..Parser::new(src, opt) };
+                    let seg = segs.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+                    let mut p = Parser { pos: from, default_ns: ns, aliases: aliases.clone(), type_aliases: types.clone(), fork: alone.then_some(fork), file, seg, segs: Some(segs), ..Parser::new(src, opt) };
                     let mut ops = Vec::new();
                     loop {
                         p.ws();
                         if p.pos >= to {
-                            return if p.pos == to { Ok(ops) } else { p.err("an op runs past its run") };
+                            return if p.pos == to { Ok((ops, p.ir)) } else { p.err("an op runs past its run") };
                         }
                         ops.push(p.op()?);
                     }
                 }) as Chunk<'a, '_>
             })
             .collect();
-        let runs: Vec<Vec<Operation<'a>>> = fork.fork(chunks).into_iter().collect::<R<_>>().ok()?;
-        let mut ops = Vec::with_capacity(runs.iter().map(Vec::len).sum());
-        runs.into_iter().for_each(|r| ops.extend(r));
+        let runs: Vec<(Vec<Operation<'a>>, Ir<'a>)> = fork.fork(chunks).into_iter().collect::<R<_>>().ok()?;
+        let mut ops = Vec::with_capacity(runs.iter().map(|r| r.0.len()).sum());
+        for (r, mut ir) in runs {
+            ops.extend(r);
+            self.ir.absorb(&mut ir);
+        }
         self.pos = end;
         Some(ops)
     }
@@ -1235,13 +1375,6 @@ impl Content {
         T::deserialize(self)
     }
 
-    pub fn into_region(self) -> Result<Region<'static>, Error> {
-        match self {
-            Content::Region(r) => Ok(*r),
-            c => c.to(),
-        }
-    }
-
     #[inline]
     pub fn convert<T: Serialize + ?Sized, U: DeserializeOwned>(value: &T) -> Result<U, Error> {
         Content::of(value)?.to()
@@ -1294,7 +1427,6 @@ impl<'de> de::Deserializer<'de> for Content {
             Self::Map(xs) => v.visit_map(Pairs(xs.into_iter(), None)),
             Self::Struct(_, xs) => v.visit_map(Pairs(xs.into_iter(), None)),
             Self::Variant(..) => v.visit_enum(self),
-            Self::Region(r) => Self::of(&*r)?.deserialize_any(v),
             Self::Attr(a) => match a {
                 Attribute::Unit => v.visit_bool(true),
                 Attribute::Bool(b) => v.visit_bool(b),
@@ -1390,7 +1522,6 @@ impl<'de> de::Deserializer<'de> for Content {
             Self::Struct(_, xs) => v.visit_map(Pairs(xs.into_iter(), None)),
             Self::Map(xs) => v.visit_map(Pairs(xs.into_iter(), None)),
             Self::Attr(a) => Self::of(&a)?.deserialize_struct(name, fields, v),
-            Self::Region(r) => Self::of(&*r)?.deserialize_struct(name, fields, v),
             other => Err(de::Error::invalid_type(other.unexpected(), &v)),
         }
     }
@@ -1411,7 +1542,7 @@ impl Content {
             Self::Unit | Self::UnitStruct(_) => U::Unit,
             Self::Newtype(..) => U::NewtypeStruct,
             Self::Seq(_) => U::Seq,
-            Self::Map(_) | Self::Struct(..) | Self::Region(_) => U::Map,
+            Self::Map(_) | Self::Struct(..) => U::Map,
             Self::Variant(..) => U::Enum,
             Self::Attr(_) => U::Other("an attribute"),
         }
@@ -1638,19 +1769,6 @@ impl Fields {
     }
 
     #[inline]
-    pub fn region(&mut self, key: &str) -> Result<Region<'static>, Error> {
-        self.pop(key).ok_or_else(|| Error(format!("missing field `{key}`")))?.into_region()
-    }
-
-    pub fn regions(&mut self, key: &str) -> Result<Vec<Region<'static>>, Error> {
-        match self.pop(key) {
-            Some(Content::Seq(xs)) => xs.into_iter().map(Content::into_region).collect(),
-            Some(c) => c.to(),
-            None => Err(format!("missing field `{key}`").into()),
-        }
-    }
-
-    #[inline]
     pub fn or_default<T: DeserializeOwned + Default>(&mut self, key: &str) -> Result<T, Error> {
         self.pop(key).map_or_else(|| Ok(T::default()), Content::to)
     }
@@ -1673,11 +1791,11 @@ pub(crate) enum Bound<'a> {
 
 #[derive(Debug)]
 pub(crate) enum Slot<'o, 'a> {
-    Values(&'o [Value<'a>]),
+    Values(&'o [ValueId]),
     Types(Cow<'o, [Type<'a>]>),
     Prop(Cow<'o, Attribute<'a>>),
-    Regions(&'o [Region<'a>]),
-    Successors(&'o [Str<'a>]),
+    Regions(&'o [RegionId]),
+    Successors(&'o [BlockId]),
     Attrs(&'o [NamedAttr<'a>]),
     Loc(Option<&'o Str<'a>>),
 }
@@ -1699,7 +1817,7 @@ impl<'o, 'a> View<'o, 'a> {
         self.slots.iter().find(|(g, _)| g.name == f.name).map(|(_, s)| s)
     }
 
-    pub(crate) fn values(&self, f: &Field) -> Result<&'o [Value<'a>], Error> {
+    pub(crate) fn values(&self, f: &Field) -> Result<&'o [ValueId], Error> {
         match self.slot(f) {
             Some(Slot::Values(vs)) => Ok(vs),
             _ => Err(format!("`{}` is not an operand group", f.name).into()),
@@ -1713,14 +1831,14 @@ impl<'o, 'a> View<'o, 'a> {
         }
     }
 
-    pub(crate) fn regions(&self, f: &Field) -> Result<&'o [Region<'a>], Error> {
+    pub(crate) fn regions(&self, f: &Field) -> Result<&'o [RegionId], Error> {
         match self.slot(f) {
             Some(Slot::Regions(rs)) => Ok(rs),
             _ => Err(format!("`{}` is not a region", f.name).into()),
         }
     }
 
-    pub(crate) fn successors(&self, f: &Field) -> Result<&'o [Str<'a>], Error> {
+    pub(crate) fn successors(&self, f: &Field) -> Result<&'o [BlockId], Error> {
         match self.slot(f) {
             Some(Slot::Successors(ss)) => Ok(ss),
             _ => Err(format!("`{}` is not a successor", f.name).into()),
@@ -1772,8 +1890,8 @@ impl<'o, 'a> View<'o, 'a> {
                 Slot::Types(ts) if f.variadic => Content::of(&**ts)?,
                 Slot::Types(ts) => Content::of(&ts[0])?,
                 Slot::Prop(a) => Content::Attr((**a).clone().into_static()),
-                Slot::Regions(rs) if f.variadic => Content::regions(rs.to_vec()),
-                Slot::Regions(rs) => Content::region(rs[0].clone()),
+                Slot::Regions(rs) if f.variadic => Content::of(rs)?,
+                Slot::Regions(rs) => Content::of(&rs[0])?,
                 Slot::Successors(ss) if f.variadic => Content::of(ss)?,
                 Slot::Successors(ss) => Content::of(&ss[0])?,
                 Slot::Attrs(a) => Content::of(a)?,
@@ -1933,7 +2051,6 @@ impl<'a> Operation<'a> {
 
 enum Got<'a> {
     Attr(Attribute<'a>),
-    Str(Str<'a>),
     Attrs(Vec<NamedAttr<'a>>),
     Other(Content),
 }
@@ -1961,7 +2078,6 @@ impl TryFrom<Got<'_>> for Content {
     fn try_from(g: Got<'_>) -> Result<Content, Error> {
         Ok(match g {
             Got::Attr(a) => Content::Attr(a.into_static()),
-            Got::Str(s) => Content::Str(s.into_owned()),
             Got::Attrs(v) => Content::of(&v)?,
             Got::Other(c) => c,
         })
@@ -1971,7 +2087,7 @@ impl TryFrom<Got<'_>> for Content {
 #[derive(Default)]
 struct Slots<'a> {
     fields: Vec<(&'static str, Got<'a>)>,
-    values: Vec<(&'static str, Vec<Value<'a>>)>,
+    values: Vec<(&'static str, Vec<ValueId>)>,
     types: Vec<(&'static str, Vec<Type<'a>>)>,
 }
 
@@ -1992,12 +2108,12 @@ impl<'a> Slots<'a> {
     }
 
     #[inline]
-    fn set_values(&mut self, f: &Field, vs: Vec<Value<'a>>) {
+    fn set_values(&mut self, f: &Field, vs: Vec<ValueId>) {
         self.values.push((f.name, vs));
     }
 
     #[inline]
-    fn values(&self, name: &str) -> Option<&[Value<'a>]> {
+    fn values(&self, name: &str) -> Option<&[ValueId]> {
         self.values.iter().find(|(k, _)| *k == name).map(|(_, v)| v.as_slice())
     }
 
@@ -2014,7 +2130,6 @@ impl<'a> Slots<'a> {
 
 pub(crate) const SENTINEL: &str = "-9223372036854775808";
 
-const LENT: &str = "\0lent";
 
 const ATTR_WORDS: &[&str] = &["true", "false", "unit", "dense", "dense_resource", "array", "affine_map", "affine_set", "sparse", "strided", "distinct", "opaque", "loc"];
 
@@ -2168,21 +2283,23 @@ impl Format<'_> {
                                 }
                             }
                         }
-                        Role::Successor => Got::Str(Str::Borrowed(p.sigil('^')?)),
+                        Role::Successor => {
+                            let b = p.successor()?;
+                            Content::of(&b).or_else(|e| p.err(e.0))?.into()
+                        }
                         Role::Region if f.variadic => {
                             let mut rs = Vec::new();
                             while { p.ws(); p.at(b'{') } {
-                                let region = p.region()?;
-                            rs.push(p.lend(region));
+                                rs.push(p.region()?);
                                 if !p.eat(",") {
                                     break;
                                 }
                             }
-                            Content::regions(rs).into()
+                            Content::of(&rs).or_else(|e| p.err(e.0))?.into()
                         }
                         Role::Region => {
                             let region = p.region()?;
-                            Content::region(p.lend(region)).into()
+                            Content::of(&region).or_else(|e| p.err(e.0))?.into()
                         }
                         Role::Attrs | Role::Loc => continue,
                     };
@@ -2322,7 +2439,8 @@ impl Format<'_> {
                 && f.role == Role::Region
                 && r.get(f).is_none()
             {
-                r.set(f, Content::region(Region { blocks: Vec::new() }));
+                let empty = p.ir.region(p.seg);
+                r.set(f, Content::of(&empty).or_else(|e| p.err(e.0))?);
             }
         }
         for e in elems {
@@ -2502,12 +2620,13 @@ impl Format<'_> {
         let missing = |name: &str| Error(format!("missing field `{name}`"));
         let mut take = |name: &str| r.fields.iter().position(|(k, _)| *k == name).map(|i| r.fields.swap_remove(i).1);
         let ty_of = |name: &str| types.iter().find(|(n, _)| *n == name).map(|(_, ts)| ts.as_slice()).ok_or_else(|| Error(format!("no type variable `{name}`")));
-        let mut regions = Vec::new();
+        let mut regions: Vec<RegionId> = Vec::new();
         for f in self.schema.of_role(|r| *r == Role::Region) {
-            match Content::try_from(take(f.name).ok_or_else(|| missing(f.name))?)? {
-                Content::Seq(xs) if f.variadic => regions.extend(xs.into_iter().map(Content::into_region).collect::<Result<Vec<_>, _>>()?),
-                c if f.variadic => regions.extend(c.to::<Vec<Region<'static>>>()?),
-                c => regions.push(c.into_region()?),
+            let c = Content::try_from(take(f.name).ok_or_else(|| missing(f.name))?)?;
+            if f.variadic {
+                regions.extend(c.to::<Vec<RegionId>>()?);
+            } else {
+                regions.push(c.to()?);
             }
         }
         let (mut operands, mut inputs, mut sizes) = (Vec::new(), Vec::new(), Vec::new());
@@ -2556,9 +2675,8 @@ impl Format<'_> {
         let mut successors = Vec::new();
         for f in self.schema.of_role(|r| *r == Role::Successor) {
             match take(f.name).ok_or_else(|| missing(f.name))? {
-                Got::Str(s) if !f.variadic => successors.push(s),
-                g if f.variadic => successors.extend(Content::try_from(g)?.to::<Vec<Str<'static>>>()?),
-                g => successors.push(Content::try_from(g)?.to::<Str<'static>>()?),
+                g if f.variadic => successors.extend(Content::try_from(g)?.to::<Vec<BlockId>>()?),
+                g => successors.push(Content::try_from(g)?.to::<BlockId>()?),
             }
         }
         let attributes = match self.schema.of_role(|r| *r == Role::Attrs).next().and_then(|f| take(f.name)) {

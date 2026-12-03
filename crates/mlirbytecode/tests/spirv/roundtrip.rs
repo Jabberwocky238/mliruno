@@ -20,7 +20,7 @@ fn read_then_write_as_mlir_translate() {
     for stem in &stems {
         let bytes = fs::read(dir().join(format!("{stem}.spv"))).unwrap();
         let want = fs::read(dir().join(format!("{stem}.rt.spv"))).ok();
-        match binaries.read(&bytes, &moremath::ThreadSingle).and_then(|op| binaries.write("spirv", &op, &moremath::ThreadSingle)) {
+        match binaries.read(&bytes, &moremath::ThreadSingle).and_then(|m| binaries.write("spirv", &m.ir, m.first_op().expect("an op"), &moremath::ThreadSingle)) {
             Ok(again) if want.as_ref().is_none_or(|w| *w == again) => {}
             Ok(again) => {
                 if std::env::var_os("SHOW").is_some() {

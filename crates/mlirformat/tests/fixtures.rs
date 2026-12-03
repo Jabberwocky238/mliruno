@@ -49,34 +49,25 @@ fn each_chunk_at(dir: &str, check: impl Fn(&Path, usize, &str) -> Result<(), Str
 fn roundtrip(src: &str, opt: &MlirOpt) -> Result<(), String> {
     let m = opt.parse(src).map_err(|e| e.to_string())?;
     let text = opt.show(&m).to_string();
-    let mut again = opt.parse(&text).map_err(|e| format!("reparse: {e}\n{text}"))?;
-    let mut first = m.clone();
-    for m in [&mut first, &mut again] {
-        common::Elided::module(m);
-        for i in &mut m.items {
-            if let Item::Op(op) = i {
-                common::Elided::optional_defaults(opt, op);
-            }
-        }
-    }
-    (again == first).then_some(()).ok_or_else(|| format!("print/parse mismatch:\n{text}"))?;
-    let json = serde_json::to_string(&m).unwrap();
-    let mut de = serde_json::Deserializer::from_str(&json);
-    de.disable_recursion_limit();
-    let back: Module<'_> = serde::Deserialize::deserialize(&mut de).map_err(|e| e.to_string())?;
-    (back == m).then_some(()).ok_or_else(|| "json mismatch".into())
+    let again = opt.parse(&text).map_err(|e| format!("reparse: {e}\n{text}"))?;
+    let trees = |m: &Module<'_>| {
+        let mut ts = common::Elided::module(m);
+        ts.iter_mut().for_each(|t| common::Elided::optional_defaults(opt, t));
+        format!("{ts:?}")
+    };
+    (trees(&again) == trees(&m)).then_some(()).ok_or_else(|| format!("print/parse mismatch:\n{text}"))
 }
 
-fn raw_ops(ops: &[Operation<'_>]) -> usize {
-    ops.iter().map(|op| if op.raw.is_some() { 1 } else { op.regions.iter().flat_map(|r| &r.blocks).map(|b| raw_ops(&b.ops)).sum() }).sum()
+fn raw_ops<'a>(ir: &Ir<'a>, ops: &[Operation<'a>]) -> usize {
+    ops.iter().map(|op| if op.raw.is_some() { 1 } else { op.regions.iter().flat_map(|r| ir.blocks(*r)).map(|b| raw_ops(ir, &ir.node(*b).ops)).sum() }).sum()
 }
 
 #[test]
 fn generic_form_is_fully_structured() {
     each_chunk("generic", |src| {
         let m = Module::try_from(src).map_err(|e| e.to_string())?;
-        let ops: Vec<_> = m.items.into_iter().filter_map(|i| if let Item::Op(op) = i { Some(op) } else { None }).collect();
-        match raw_ops(&ops) {
+        let ops: Vec<_> = m.ops().cloned().collect();
+        match raw_ops(&m.ir, &ops) {
             0 => roundtrip(src, &MlirOpt::new()),
             n => Err(format!("{n} ops left unstructured")),
         }

@@ -2,139 +2,268 @@
 
 [中文](README.zh-CN.md)
 
-MLIR text ⇄ IR ⇄ typed Rust ops.
+MLIR text ⇄ IR ⇄ typed Rust ops, built to read and write large modules in parallel.
 
 MLIR behavior follows **MLIR 23.1.5** (llvm-project `llvmorg-23.1.5`): the textual format, the
 dialects and their assembly formats are checked against `mlir-opt` 23.1.5.
 
-## Install
-
 ```sh
-cargo add mlirformat        # the library
-cargo install mlirformat    # the `mlirformat` command line
+cargo add mlirformat        # the library (no_std + alloc with --no-default-features)
+cargo install mlirformat    # the `mlirformat` command line (tblgen)
 ```
 
-## Features
+## Architecture
 
-| feature | default | what it is |
+mlirformat is built on five parts. Each one has a single job:
+
+| part | job | where |
 |---|---|---|
-| `std` | yes | the standard library (without it the library is `no_std` and needs `alloc`), moremath's threads for `parse_in` / `print_in` |
-| `tblgen` | yes | the `mlirformat` command line, which generates dialects from ODS `.td` files (TableGen built in, no LLVM needed); pulls in `clap` and `serde_json`; jemalloc as the command line's global allocator (not on MSVC; the library leaves the allocator to the program); turns on `std` |
-| `gen-tests` | no | test only: the dialects `mlirformat tblgen` generated, one test crate each (`tests/generated/`) |
-| `less` | no | test only: the fixture tests read every 10th file of `tests/fixtures` and the workspace's `tests/corpus`, the same 10 % on every run (also when neither `less` nor `more` is on) |
-| `more` | no | test only: the fixture tests read every file of `tests/fixtures` and the workspace's `tests/corpus` (before a minor or major release) |
+| **NameTable** | holds the heavy content: the strings | `src/names.rs`, `src/text.rs` |
+| **Ir** | holds the structure as lightweight indices, `XxxId` | `src/ids.rs`, `src/ir.rs` |
+| **`print` / `parse`** | the core of an **op**: each op knows its own syntax | `Print` / `Parse` in `src/common.rs` |
+| **Printer / Parser** | the core of **serialization**: they walk a whole module | `src/printer.rs`, `src/parser.rs` |
+| **`execute`** | native parallelism: an IR is built in segments, and segments run on an executor | `moremath::Executor` |
 
-For the library alone: `cargo add mlirformat --no-default-features`.
+```text
+ text ──► Parser ──(Parse::parse, per op)──► Module ──(Print::print, per op)──► Printer ──► text
+                                               │
+                 ┌─────────────────────────────┼──────────────────────────────┐
+                 │ Operation   results / operands: ValueId                    │
+                 │             successors: BlockId    regions: RegionId       │
+                 │ Ir          RegionId → [BlockId]   BlockId → { args, ops } │
+                 │ NameTable   ValueId → "%arg0" / "%3"   BlockId → "^bb1"    │
+                 └────────────────────────────────────────────────────────────┘
+              each segment is built apart and runs on moremath::Executor::execute
+```
 
-## Usage
+### NameTable: the strings
+
+The text of a name is the heavy part of an IR. It is kept in exactly one place, the
+`NameTable<'a, V, B>` (`V` = `ValueId`, `B` = `BlockId`). Neither an `Operation` nor the `Ir`
+stores a name.
+
+- **Reading** (name → id): it follows MLIR's scoping rules. Each region opens a scope (`push` /
+  `pop`). A use may come before its definition within the region (across the blocks of a CFG),
+  so a scope is `seal`ed once all its names are defined. Lookups (`value`, `block`) come after
+  the seal. A redefinition, or an inner name that shadows a visible outer one, is an error. A
+  pack `%x:2` defines two values, used as `%x#0` and `%x#1` (`packs` / `packs_of`).
+- **Writing** (id → name): a value either has a number (`Head::Num`, spelled once for the whole
+  table by `spell`) or keeps the string it was read with (`Head::Str`, stored by the segment of
+  its id). `spelling` / `write` / `label_of` give the final text: `%3`, `%arg0#1`, `^bb2`.
+- **Strings** are `Str<'a>`: one pointer plus a length whose top bit says whether the string is
+  owned. By default a `Str` borrows the source text, so reading copies no names.
+
+### Ir: the ids
+
+`OpId`, `ValueId`, `BlockId` and `RegionId` are each a `NonZeroU64`: the high 32 bits are the
+**segment** and the low 32 bits are the **index** within it (`Id::seg`, `Id::index`,
+`XxxId::at(seg, index)`). An id is 8 bytes, `Copy`, and `Option<XxxId>` is still 8 bytes.
+
+- An `Operation` holds only ids for its SSA structure: `results` / `operands` are `ValueId`,
+  `successors` are `BlockId`, `regions` are `RegionId`. Its attributes, types and location are
+  stored inline.
+- An `Ir` holds what the ids point at. `IdVec<RegionId, Vec<BlockId>>` holds each region's
+  blocks, and `IdVec<BlockId, BlockNode>` holds each block's arguments and ops. `names` is the
+  `NameTable`, and `problems` lists name errors in the order MLIR would report them.
+- `IdVec<K, T>` stores one row per segment. Segments built apart are merged with `take_seg` /
+  `absorb`: whole rows move and no id changes.
+- A `Module` is `{ items, ir }`: the top-level items, plus the one `Ir` their ops point into.
+- The printer reads an IR through the `Source` trait (`names`, `blocks`, `args`, `len`, `ops`).
+  `Ir` implements it, and an IR from another crate (mlirpass's body) can implement it too and
+  reuse the same printer.
+
+While parsing, a use is often read before the name's definition. It becomes a placeholder id
+(the top bit of the index set: `value_ref` / `block_ref`), and `Ir::resolve` replaces it by scope
+at the end. If no scope defines the name, the error goes into `problems` and the name still gets
+a value of its own, so the text can be written back exactly as it was read.
+
+`mlirformat::index::Index::new(&ir, &op)` is a separate, read-only numbering of one op and
+everything inside it. Its ids are dense (`0..count`, kept apart from the `Ir`'s ids), for writers
+that encode by position: bytecode value numbers, one SPIR-V id per value.
+
+### `print` / `parse`: the core of an op
+
+Every op is a Rust struct that implements `Print` and `Parse`. Together these two traits are the
+whole syntax of the op:
 
 ```rust
-use mlirformat::{MlirOpt, Operation, Type, Value, mlir};
+pub trait Print { fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result; }
+pub trait Parse: Sized { fn parse(p: &mut Parser<'_, '_>) -> R<Self>; }
+pub trait Op: Print + Parse + Serialize + DeserializeOwned { const NAME: &str; const FORMAT: &str; … }
+```
 
-// An op: a struct with `#[mlir::op]`.
+- `#[mlir::op(..., format = "...")]` generates both from the ODS assembly format.
+- `#[mlir::op(..., custom)]` means `Print` / `Parse` are written by hand.
+- An op without `format` has no custom form and is always printed in the generic form.
+
+From the ODS format:
+
+```rust
+use mlirformat::{MlirOpt, Type, ValueId, mlir};
+
 #[mlir::op("demo.max", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct Max<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
-// A dialect: a struct listing its ops with `#[mlir::dialect]` (and its traits, if any:
-// `dependents = [..]`, `materializer`, `canonicalizer`).
 #[mlir::dialect("demo", ops = [Max])]
 pub struct DemoDialect;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // custom form ⇄ struct ⇄ generic op
-    let op = Max::try_from("demo.max %a, %b : i32")?;
-    assert_eq!(Max::new(op.lhs.clone(), op.rhs.clone(), op.result.clone()), op); // `new`: the declared fields, in order
-    let generic = Operation::try_from(&op)?;
-    assert_eq!(generic.to_string(), r#""demo.max"(%a, %b) : (i32, i32) -> i32"#);
-    assert_eq!(Max::try_from(&generic)?, op);
+let mut opt = MlirOpt::upstream();
+opt.load(DemoDialect);
+let module = opt.parse(r#"%0 = "demo.max"(%a, %b) : (i32, i32) -> i32"#)?;
+assert_eq!(opt.show(&module).to_string(), "%0 = demo.max %a, %b : i32\n");
+```
 
-    // whole files: load the dialect
-    let mut opt = MlirOpt::upstream();
-    opt.load(DemoDialect);
-    let module = opt.parse(r#"%0 = "demo.max"(%a, %b) : (i32, i32) -> i32"#)?;
-    assert_eq!(opt.show(&module).to_string(), "%0 = demo.max %a, %b : i32\n");
-    Ok(())
+By hand (`func.call_indirect`): the op deals only in ids. The `Parser` turns names into ids and
+the `Printer` turns ids back into names:
+
+```rust
+impl Print for CallIndirect<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::NAME)?;
+        p.write_char(' ')?;
+        p.value(self.callee)?;                      // ValueId → "%f"
+        p.write_char('(')?;
+        p.values(&self.callee_operands, ", ")?;
+        p.write_char(')')?;
+        p.attr_dict("", &self.attrs, &[])?;
+        write!(p, " : {}", self.callee_ty)?;
+        p.loc(&self.loc)
+    }
+}
+
+impl Parse for CallIndirect<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let callee = p.value()?;                    // "%f" → ValueId
+        p.expect("(")?;
+        let callee_operands = p.list(")", Parser::value)?;
+        let attrs = p.opt_dict()?;
+        p.expect(":")?;
+        let ty = p.fn_ty()?;
+        /* … build the struct … */
+    }
 }
 ```
 
-### Field markers
+`Op::template()` wraps an op's `parse` / `print` in a `Template`: function pointers that work on
+the untyped `Operation`. `MlirOpt` stores one template per op name, so the serializer never needs
+to know an op's Rust type. Typed and untyped ops convert with `Operation::to_op::<O>()` and
+`Operation::of_op(&op)`. The ids pass through unchanged.
 
-A field's MLIR role is its Rust type: a `Type` is a type variable, a `Region` a region, anything
-else but a `Value` a property (`bool`: a unit attribute). A marker is written for an operand
-(`#[slot(T)]`), a successor, a role the type does not say (`#[attr]` on a `Type`: a type
-attribute), or to carry the options below. A `Vec` field is variadic; the MLIR name is the field
-name unless `name = "..."` (`overflow_flags` spelled `overflowFlags`).
+#### Field markers
+
+The Rust type of a field gives its MLIR role. A `ValueId` field is an operand, `RegionId` is a
+region, `BlockId` is a successor, `Type` is a type variable, and any other type is a property
+(`bool` is a unit attribute). A `Vec` field is variadic. The MLIR name is the field name unless
+`name = "..."` is given.
 
 | marker | the field is |
 |---|---|
-| `#[slot(T)]` | an operand, typed by type variable `T` |
-| `#[dtype]`, `#[dtype(i1)]`, `#[dtype(i1 = x)]`, `#[dtype(of = attr)]`, `#[dtype(eq = x)]`, `#[dtype(is = index)]`, `#[dtype(el = x)]`, `#[dtype(width = x)]` | a type variable (results by `results(...)`), and how the custom form infers it when unspelled |
-| `#[attr]`, `#[attr(int = "i32")]`, `#[attr(dialect = "arith.overflow", default = "<none>")]`, `dense = "i64"`, `symbol`, `bits = ...` | a property: `bool` is a unit attribute, an enum a case typed `int` |
-| `#[region]`, `#[successor]` | a region, a successor |
+| `#[slot(T)]` | an operand (`ValueId`), typed by the type variable `T` |
+| `#[dtype]`, `#[dtype(i1)]`, `#[dtype(i1 = x)]`, `#[dtype(of = attr)]`, `#[dtype(eq = x)]`, `#[dtype(is = index)]`, `#[dtype(el = x)]`, `#[dtype(width = x)]` | a type variable (results are listed in `results(...)`), and how the custom form infers it when it is not written |
+| `#[attr]`, `#[attr(int = "i32")]`, `#[attr(dialect = "arith.overflow", default = "<none>")]`, `dense = "i64"`, `symbol`, `bits = ...` | a property. A property with a `default` is an `Option`: parsing fills in the default and printing leaves it out |
+| `#[region]`, `#[successor]` | a region (`RegionId`), a successor (`BlockId`) |
 
-A property with a declared `default` is an `Option`: `None` leaves it absent, and whoever builds
-the op fills the default (`#arith.overflow<none>`, `0 : i32`) — the same op as one built by name.
-Parsing fills the default and printing drops it, so a round trip keeps it as written.
+The macro adds `attrs` (discardable attributes) and `loc` fields. `#[derive(mlir::Cases)]` on
+an integer enum gives `TryFrom<i64>` by case value.
 
-Op options: `format = "..."` (the ODS assembly format), `results(a, b)`, `custom` (`Print` /
-`Parse` written by hand); without `format` the op has no custom form and always prints generic.
-`attrs` (discardable attributes) and `loc` fields are added.
+### Printer / Parser: the core of serialization
 
-`#[derive(mlir::Cases)]` on an integer enum gives `TryFrom<i64>` by case value (the variant's
-position; the hidden `__N` variants filling gaps take none) — `CmpIPredicate::try_from(2)` is
-`slt`. Every enum `mlirformat tblgen` generates derives it.
+`Parser<'a, 'd>` and `Printer<'p, 'd>` handle module-level work and give ops their primitives.
+Op-level syntax belongs to each op's `parse` / `print`.
+
+- **Parser** reads aliases (`#a = …`, `!t = …`), `{-# … #-}` metadata, the generic form
+  `"x.y"(…) : (…) -> …`, regions, blocks, block arguments and locations, and builds the `Ir` as
+  it reads. For a custom form it looks up the template by op name (also trying the default
+  dialect and `builtin` as prefixes) and calls its `parse`. If no template accepts the text, it
+  keeps the op as `raw` pieces (`Piece::Text` / `Piece::Region`), which still print back exactly.
+  Primitives for an op's `parse`: `value` / `successor` / `region` / `block_arg` (text → id),
+  `ty`, `attr`, `fn_ty`, `list`, `opt_dict`, `eat`, `expect`, …
+- **Printer** writes items, op results (with their packs, `%a, %b:2 = `) and the generic form.
+  For each op it calls the template's `print`; if that fails, it rolls back and prints the
+  generic form instead (`attempt`: print to a buffer first). It reads names and blocks from a
+  `Source` (`with_source`; `module` uses the module's own `ir`). Primitives for an op's `print`:
+  `value` / `values` / `successor` / `block_arg` / `region` (id → text), `ids()` (names inside
+  `write!`), `op_name`, `attr_dict`, `nl`, `nested`, `loc`, …
+
+```rust
+let opt = MlirOpt::upstream();
+let module = opt.parse(src)?;                     // text → Module { items, ir }
+let module = opt.parse_file(src, "a.mlir")?;      // and gives ops loc("a.mlir":line:col)
+let text   = opt.show(&module).to_string();       // Module → text
+let text   = opt.show_from(&op, &ir).to_string(); // one op, reading the given Source
+```
+
+### `execute`: native parallelism
+
+Parallelism is part of the data model, not a layer added on top. Each run of work gets its own
+**segment**, so it creates ids without locks. Merging segments only moves rows and never
+renumbers. Every parallel path goes through `moremath::Executor::execute` (`ThreadMulti` with
+`std`; with a single-thread executor the same code runs serially).
+
+- **Reading**: when a block holds at least `MlirOpt::PARALLEL_BYTES` of ops, `parse_in` cuts it
+  at op starts into runs (about `threads × 4`). Each run takes a new segment from an `AtomicU32`
+  (segment 0 belongs to the top-level parser) and gets its own `Parser` and `Ir`. An op bigger
+  than a run splits again inside its own regions. When the runs return, `Ir::absorb` merges
+  their segments in order, and `Ir::resolve` then resolves the names.
+- **Naming**: `NameTable::spell` turns the numbers `0..max` into strings in parallel, on the
+  same executor.
+- **Writing**: `print_in` prints the ops of a module's body in runs, each into its own `String`,
+  and joins them in order.
+
+The output is byte for byte what the single-threaded `parse` / `show` produce.
+
+```rust
+let exec = moremath::ThreadMulti::default();
+let module = opt.parse_in(src, &exec)?;
+let text   = opt.print_in(&module, &module.ir, &exec)?;
+```
+
+## MlirOpt: the context
+
+`MlirOpt` is the registry that `Parser` and `Printer` consult:
+
+- `load(dialect)` / `unregister(ns)`: register or remove a dialect's op templates and op infos.
+- `inject(template)` / `eject(name)`: replace or remove the syntax of a single op. This is how
+  hand-written forms override generated ones, so the `*.gen.rs` files stay exactly as
+  `mlirformat tblgen` wrote them.
+- `format(name)`: the parsed ODS format of an op, built once.
+- `op_info(name)` / `knows_dialect(ns)`: ODS traits, interfaces, memory effects and inherent
+  attributes, read from the context, never from a global table (`src/traits.gen.rs`, generated
+  by `scripts/traits.py`).
+- `plugin(&dyn Plugin)`: a `Plugin` from an outside crate adds its dialects. Each higher crate's
+  registry (mlirbytecode → mlirpass → mlirllvm → mlirtarget) holds this one.
 
 ## Dialects
 
-Built in and registered by `MlirOpt::upstream()`: `affine`, `arith`, `async`, `bufferization`,
-`builtin`, `cf`, `complex`, `emitc`, `func`, `gpu`, `index`, `linalg`, `llvm`, `math`, `memref`,
-`pdl`, `scf`, `shape`, `tensor`, `tosa`, `ub`, `vector`; the CPUs' `x86` (AVX-512, AVX10 and AMX, one dialect since MLIR 23), `arm_neon`,
-`arm_sve` and `arm_sme`; the GPU vendors' `nvgpu`, `nvvm`, `amdgpu`, `rocdl`, `xegpu` and `xevm`;
-`spirv`; and the rest of MLIR 23.1.5's: `acc`, `irdl`, `ml_program`, `mpi`, `omp`, `pdl_interp`, `ptr`,
-`quant`, `shard`, `smt`, `sparse_tensor`, `transform` (its own ops, its extensions' and every dialect's
-`TransformOps`, merged by `scripts/merge_dialect.py`), `vcix` and `wasmssa`. `dlti` defines no op, only
-attributes. `arith`, `builtin`, `cf`, `complex`,
-`func`, `index`, `math` and `ub` are written by hand; the rest are generated from ODS by
-`mlirformat tblgen`; `llvm_types::LlvmType`, `emitc_types::EmitcType` and
-`spirv_types::SpirvType` read and build those dialects' types. An op whose syntax ODS leaves to C++ gets a hand-written form, injected by name
-over the generated one so the generated files stay as `mlirformat tblgen` wrote them:
-`affine_ops` (`affine.for` / `if` / `parallel` / `apply` / `min` / `max` / `load` / `store`),
-`scf_hand` (`scf.for` / `if` / `while`), `vector_hand` (`vector.shuffle`: its result type is the mask's length over the first operand's trailing shape, which the format engine cannot infer), `gpu_hand` (`gpu.func`, `gpu.launch_func`), `llvm_hand` (`llvm.func`,
-`llvm.call`, `llvm.icmp` / `fcmp`, `llvm.getelementptr`: read and written on the generic `Operation`, the typed ops stay
-the generated ones), `linalg_hand`
-(`linalg.generic` / `yield`, the named ops: the OpDSL ones generated from
-`LinalgNamedStructuredOps.yaml` by `scripts/linalg_named.py`, `matmul` / `batch_matmul` /
-`batch_reduce_matmul` / `contract`, `transpose` / `broadcast` / `map` / `reduce` / `elementwise`;
-`mlir-opt` does not print a named op's region, so reading one rebuilds it as the op's region
-builder does, with the ODS defaults of the ops it makes). An op
-whose ODS syntax the format engine cannot express stays on the generic form, which is still valid
-MLIR (and so does an op on the generator's `GENERIC_ONLY` list, whose generated form `mlir-opt`'s output
-does not match yet) — `tests/dialects.rs` checks every custom form against `mlir-opt` 23.1.5 and counts the rest.
+`MlirOpt::upstream()` registers every dialect of MLIR 23.1.5: `affine`, `arith`, `async`,
+`bufferization`, `builtin`, `cf`, `complex`, `emitc`, `func`, `gpu`, `index`, `linalg`, `llvm`,
+`math`, `memref`, `pdl`, `scf`, `shape`, `tensor`, `tosa`, `ub`, `vector`, `x86`, `arm_neon`,
+`arm_sve`, `arm_sme`, `nvgpu`, `nvvm`, `amdgpu`, `rocdl`, `xegpu`, `xevm`, `spirv`, `acc`, `irdl`,
+`ml_program`, `mpi`, `omp`, `pdl_interp`, `ptr`, `quant`, `shard`, `smt`, `sparse_tensor`,
+`transform`, `vcix`, `wasmssa`.
 
-Not in `MlirOpt::upstream()` (load it with `opt.load(nir::NirDialect)`): `nir`, Mesa's NIR ALU opcodes, one op
-each (`nir.fadd %a, %b : (f32, f32) -> f32`, every type written, `exact` its NIR flag), generated by
-`scripts/nir_opcodes.py` from Mesa 25.2.8's `src/compiler/nir/nir_opcodes.py`; `NirDialect::OPCODES` keeps each
-opcode's sources, sizes, types and algebraic properties. It is what a GPU backend lowers SPIR-V to when it must
-compute as Mesa's drivers do.
+- **Hand-written**: `arith`, `builtin`, `cf`, `complex`, `func`, `index`, `math`, `ub`.
+- **Generated** (`*.gen.rs`, by `mlirformat tblgen`): all the others.
+- **Hand-written overrides**, for syntax that ODS leaves to C++: `affine_ops`, `scf_hand`,
+  `vector_hand`, `gpu_hand`, `llvm_hand`, `linalg_hand`, `bufferization_hand`.
+- **Type readers**: `llvm_types`, `emitc_types`, `spirv_types`.
 
-Not in `MlirOpt::upstream()` either (load it with `opt.load(glsl::GlslDialect)`): `glsl`, GLSL (ES 1.00 /
-3.00) as MLIR — `glsl.shader` and its globals (`in` / `out` / `uniform`, locations, interpolation,
-built-in variables), `glsl.load` / `glsl.store`, constructors, built-in functions, derivatives, texture
-sampling, `discard`; the rest of a shader is `func` / `arith` / `math` / `vector` / `scf`, aggregates and
-samplers `!spirv.*` types. GLSL source itself is read and written by
-[mlirpass](https://github.com/Jabberwocky238/mlirpass) (`target.glsl`).
+An op whose syntax the format engine cannot express stays in the generic form, which is still
+valid MLIR. `tests/dialects.rs` checks every custom form against `mlir-opt` 23.1.5.
+
+Two dialects are not in `upstream()` and must be loaded by hand: `opt.load(nir::NirDialect)`
+(Mesa NIR's ALU opcodes) and `opt.load(glsl::GlslDialect)` (GLSL ES 1.00 / 3.00 as MLIR).
 
 ### Custom directives
 
-ODS keeps a `custom<X>(...)` directive's syntax out of the `.td` and leaves it to a hand-written
-`parseX` / `printX` pair in C++, so the `.td` alone never says what the syntax is. `src/syntax.rs`
-declares those directives instead, once each and in one direction only:
+Upstream leaves the syntax of an ODS `custom<X>(...)` directive to C++. `src/syntax.rs`
+declares it instead, once per directive:
 
 ```rust
 syntax! {
@@ -143,126 +272,56 @@ syntax! {
 }
 ```
 
-Names are shared across dialects, so one rule covers every op that calls it. The name never
-reaches run time: `mlirformat tblgen` asks whether a directive is declared before it keeps a
-format, and the format tokenizer expands the call site into plain elements.
-
-### Op traits
-
-What ODS says about each op — its native traits and interfaces (`Trait::Pure`,
-`Trait::RegionBranchOpInterface`, …), its memory effects, its inherent attributes — is asked
-of the context, never a global table: `opt.op_info("memref.load")`, `opt.knows_dialect("tosa")`.
-`MlirOpt::upstream()` knows every upstream op (not only the dialects above) and the dialects
-`mlir-opt` registers; a loaded dialect brings its own rows. The context keeps them in an `OpInfos`,
-filled by `OpInfos::upstream()` or `insert` / `dialect`. The upstream rows (`src/traits.gen.rs`) are generated
-from llvm-project's ODS by `scripts/traits.py`:
-
-```sh
-python3 scripts/traits.py --llvm $LLVM --mlirformat target/release/mlirformat -I $LLVM_BUILD/tools/mlir/include
-```
-
-The same run writes `src/verifier/ods.gen.rs`: each op's inherent attributes with their ODS
-constraints, which `MlirOpt::verify` checks as `verifyInherentAttrs` does, and the kind of each
-operand and result type (the C++ class its constraint is of: `IntegerType`, `VectorType`, …).
-`scripts/spirv_enums.py` writes `src/verifier/spirv.gen.rs`, the cases of every SPIR-V enum
-attribute (`SPIRVBase.td`).
-
 ## Value layer
 
-Attributes and types keep their text (`Attribute::Builtin { name, body }`, a dialect type's
-body in `Extended`), so the text round trip stays exact. `src/values/` says what that text means
-as values, in both directions, for whoever computes with the IR (folds, rewrites, lowerings):
+Attributes and types keep their source text (`Attribute::Builtin { name, body }`, a dialect
+type's `Extended`), so round trips are exact. `src/values/` interprets that text as values for
+code that computes on the IR:
 
 | what | as | MLIR |
 |---|---|---|
-| numbers | `ApInt`, `ApFloat` (and MLIR's float printing) | `APInt`, `APFloat` |
-| constants | `Const` ⇄ `Attribute` (`TryFrom` / `From`), elements as `Scalar` | `IntegerAttr`, `FloatAttr`, `BoolAttr`, `DenseElementsAttr` |
-| memref layouts | `StridedLayout` ⇄ `Attribute`; `Shaped::layout` / `strided` / `memory_space` | `StridedLayoutAttr` |
-| affine maps and sets | `AffineMap`, `IntegerSet`, `AffineExpr` ⇄ `Attribute` | `AffineMap`, `IntegerSet`, `AffineExpr` |
-| quantized types | `UniformQuantized` ⇄ `Type`, `storage_type` | `quant::UniformQuantizedType` |
-| locations | `Loc` (a `loc(...)`'s text), `Loc::fuse` | `FusedLoc::get`, `Builder::getFusedLoc` |
+| numbers | `ApInt`, `ApFloat` | `APInt`, `APFloat` |
+| constants | `Const` ⇄ `Attribute` | `IntegerAttr`, `FloatAttr`, `DenseElementsAttr` |
+| memref layouts | `StridedLayout` ⇄ `Attribute` | `StridedLayoutAttr` |
+| affine maps and sets | `AffineMap`, `IntegerSet`, `AffineExpr` | same names |
+| quantized types | `UniformQuantized` ⇄ `Type` | `quant::UniformQuantizedType` |
+| locations | `Loc`, `Loc::fuse` | `FusedLoc` |
 
-Builtin types and attributes are read and built through methods named as MLIR names them:
-`Type::element_type`, `element_count`, `shape`, `dims`, `with_element`, `bit_width`,
-`Type::tensor(dims, elem)`, `Type::vector(shape, scalable, elem)`; `Attribute::integer`,
-`index`, `i32`, `i64`, `dense_array` (`dense_i64`, `dense_i32`), `dense_values`, `int_array`, `int_array_of`, `int_values`, `dicts` / `dict_at` (per-argument dictionaries), `dialect_with` / `inner` / `case_of` (a dialect attribute's `<...>` body), `is_poison`, `is_layout`. A `?` dim is
-`Dim::DYNAMIC` (`ShapedType::kDynamic`), and `Dim` ⇄ `i64` through `From`.
-
-Affine text has one parser, `affine_expr`, which keeps an expression as written (`Map`, `Set`)
-so that the `affine` ops' custom forms print back exactly. `AffineMap` / `IntegerSet` are the
-canonical form built from it through MLIR's simplifying constructors (`AffineMap::try_from(&map)`,
-`AffineMap::parse(text)`): that is the form to fold, compose and simplify, and it prints what
-`mlir-opt` prints for a map it built.
-
-### Borrowed and owned IR
-
-`Module`, `Operation` and the rest borrow their text (`Cow<'a, str>`) from the source they were
-read from. `IntoStatic::into_static` makes a value own all of it (by move: owned text moves, only
-borrowed text is copied). `Reborrow::reborrow` goes the other way: a view of a value that borrows
-all its text from it, copying only the lists that hold it, so that an IR keeping its own text can
-hand it to the printer without a deep copy.
-
-## Source locations
-
-`MlirOpt::parse_file(src, name)` (and `parse_file_in`) reads text as the file `name`: an op or block
-argument written without `loc(...)` is at `loc("name":line:col)` of where it starts, as `mlir-opt`
-locates it; `parse` leaves it without one.
-
-## Threads
-
-`MlirOpt::parse_in(src, &exec)` and `MlirOpt::print_in(&module, &source, &exec)` take an
-executor (`ThreadMulti`, re-exported from [moremath](https://crates.io/crates/moremath); feature
-`std`). Reading, a block of at least `MlirOpt::PARALLEL_BYTES` is cut at its ops into runs read
-in parallel, an op as big as a run splitting again; printing, the ops of a module's body are
-printed in runs into strings of their own, joined in order. Either gives exactly what `parse` /
-`show_from` give. A [`Source`] names its regions by `u64` ids.
+`IntoStatic::into_static` makes a value own all of its text, and `Reborrow::reborrow` returns a
+view that borrows it again. Ids are `Copy` and stay the same either way.
 
 ## Command line
 
-`mlirformat tblgen` turns an ODS `.td` file into `<dialect>.gen.rs`: one `#[mlir::op]` struct per
-op and a `#[mlir::dialect]` struct listing them, with the dialect's traits from its `Dialect` record.
-Each struct's doc comment is the op's ODS `summary` and `description` (Markdown kept; a code block
-without a language or an indented one becomes `text`, so none is a doctest), so `cargo doc` on a
-crate holding generated dialects documents every op as its `.td` does. TableGen itself is built in: a port of LLVM 23.1.5's front end (its `let append` / `let prepend` included; `!sort` and `!switch`, which no MLIR `.td` uses, are not)
-resolves the records in process (no LLVM build needed; only the `.td` sources, e.g. `mlir/include`).
-`--dump-json` prints those records exactly as `llvm-tblgen --dump-json` does (checked byte for byte on
-every MLIR dialect `.td` that `llvm-tblgen` accepts on its own). Several `.td` files are generated in parallel. The generated files also compile in
-`no_std` crates; `--params <namespace>=<path>` attaches a dialect's type / attribute parameter hook.
+`mlirformat tblgen` turns ODS `.td` files into `<dialect>.gen.rs`: one `#[mlir::op]` struct per
+op and one `#[mlir::dialect]` struct. TableGen is built in (a port of LLVM 23.1.5's front end, so
+no LLVM build is needed). `--dump-json` matches `llvm-tblgen --dump-json` byte for byte.
 
 ```sh
-mlirformat tblgen $LLVM/mlir/include/mlir/Dialect/Arith/IR/ArithOps.td \
-    -I $LLVM/mlir/include -o src/dialects
-```
-
-`td/` is llvm-project 23.1.5's `mlir/include`, cut down to what the built-in dialects include:
-the upstream `.td` files, unchanged, at their own paths; `-I td` is the root their
-`include "mlir/..."` lines read from. A dialect whose ops upstream splits over several files is one
-`--dialect <namespace>` run over those files (`linalg`: `LinalgOps.td`, `LinalgStructuredOps.td`,
-`LinalgRelayoutOps.td`). An `include` the upstream `.td` declares relative to itself
-(`ArmSMEOps.td`'s `include "ArmSME.td"`) is found beside its includer, as each upstream build passes
-its own directory as `-I`:
-
-```sh
-D=td/mlir/Dialect/Linalg/IR
-mlirformat tblgen --dialect linalg $D/LinalgOps.td $D/LinalgStructuredOps.td $D/LinalgRelayoutOps.td \
+mlirformat tblgen --dialect linalg td/mlir/Dialect/Linalg/IR/{LinalgOps,LinalgStructuredOps,LinalgRelayoutOps}.td \
     -I td -o src/dialects
 ```
 
-`scripts/regen-dialects.sh` regenerates every one of them. Three files are what a 23.1.5 build
-generates rather than keeps in the source tree, and `td/` holds them too, at the same paths:
-`LinalgNamedStructuredOps.yamlgen.td` (from the OpDSL YAML), and `OpenMP/OmpCommon.td` /
-`OpenACC/AccCommon.td` (`--gen-directive-decl` of llvm's `OMP.td` / `ACC.td`, which
-`scripts/directive_common.py` reproduces).
+`td/` holds llvm-project 23.1.5's `mlir/include`, reduced to the files the built-in dialects
+need. `scripts/regen-dialects.sh` regenerates every dialect.
 
-MLIR bytecode (`.mlirbc`) is read and written by the `mlirbytecode` crate (`BytecodeFormat`); the
-`mlirpass` command line (crate `mlirtarget`) reads it and writes it with `--emit-bytecode`.
+MLIR bytecode (`.mlirbc`) is not handled here. It lives in the `mlirbytecode` crate, and the
+`mlirpass` command line (crate `mlirtarget`) reads and writes it.
+
+## Features
+
+| feature | default | what it is |
+|---|---|---|
+| `std` | yes | the standard library and moremath's threads. Without it the library is `no_std` + `alloc` |
+| `tblgen` | yes | the `mlirformat` command line (clap, serde_json, jemalloc except on MSVC). Turns on `std` |
+| `gen-tests` | no | test only: the dialects `tblgen` generated (`tests/generated/`) |
+| `less` / `more` | no | test only: fixture tests read 10 % (the default) / all of `tests/fixtures` and the workspace's `tests/corpus` |
 
 ## Performance
 
-Measured with 0.6.2 against `mlir-opt` 22.1.8 (`BENCHMARK.md`), 16 CPUs, both threaded, jemalloc (the command
-line's global allocator): `parse_in` reads a 54 MB generic module in 182 ms and a 32 MB
-custom one in 214 ms; as whole processes, generic in ⇒ generic out is 5.8× faster than `mlir-opt`,
-custom in ⇒ custom out 1.6×. Peak memory is 2.6–3.2× `mlir-opt`'s.
+Measured with 0.6.2 against `mlir-opt` 22.1.8 (`BENCHMARK.md`), on 16 CPUs with both threaded
+and jemalloc: `parse_in` reads a 54 MB generic module in 182 ms and a 32 MB custom one in 214 ms.
+As whole processes, generic → generic is 5.8× faster than `mlir-opt` and custom → custom 1.6×.
+These numbers predate the id-based IR.
 
 ## License
 

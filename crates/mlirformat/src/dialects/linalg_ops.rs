@@ -1,5 +1,6 @@
-use crate::common::{Attribute, Extended, NamedAttr, Op, Operation, Parse, Print, Region, Str, Type, Value};
-use crate::generator::{Printer, Sep};
+use crate::common::{Attribute, Extended, NamedAttr, Op, Operation, Parse, Print, Str, Type};
+use crate::{RegionId, ValueId};
+use crate::printer::{Printer, Sep};
 use crate::mlir;
 use crate::parser::{Parser, R};
 use alloc::string::String;
@@ -9,14 +10,14 @@ use core::fmt::{self, Write};
 #[mlir::op("linalg.generic", custom, results(result_tensors))]
 pub struct Generic<'a> {
     #[slot(inputs_ty)]
-    pub inputs: Vec<Value<'a>>,
+    pub inputs: Vec<ValueId>,
     #[slot(outputs_ty)]
-    pub outputs: Vec<Value<'a>>,
+    pub outputs: Vec<ValueId>,
     pub indexing_maps: Attribute<'a>,
     pub iterator_types: Attribute<'a>,
     pub doc: Option<Attribute<'a>>,
     pub library_call: Option<Attribute<'a>>,
-    pub region: Region<'a>,
+    pub region: RegionId,
     pub inputs_ty: Vec<Type<'a>>,
     pub outputs_ty: Vec<Type<'a>>,
     pub result_tensors: Vec<Type<'a>>,
@@ -44,7 +45,7 @@ impl<'a> Generic<'a> {
         types.collect::<Option<_>>().map(Attribute::Array)
     }
 
-    fn operands(p: &mut Parser<'a, '_>) -> R<(Vec<Value<'a>>, Vec<Type<'a>>)> {
+    fn operands(p: &mut Parser<'a, '_>) -> R<(Vec<ValueId>, Vec<Type<'a>>)> {
         p.expect("(")?;
         let mut values = alloc::vec![p.value()?];
         while p.eat(",") {
@@ -74,15 +75,15 @@ impl Print for Generic<'_> {
         }
         p.write_char('}')?;
         if !self.inputs.is_empty() {
-            write!(p, " ins({} : {})", Sep(&self.inputs, ", "), Sep(&self.inputs_ty, ", "))?;
+            operands(p, "ins", &self.inputs, &self.inputs_ty)?;
         }
         if !self.outputs.is_empty() {
-            write!(p, " outs({} : {})", Sep(&self.outputs, ", "), Sep(&self.outputs_ty, ", "))?;
+            operands(p, "outs", &self.outputs, &self.outputs_ty)?;
         }
         p.attr_dict("attrs =  ", &self.attrs, &[])?;
-        if !self.region.blocks.is_empty() {
+        if !p.region_empty(self.region) {
             p.write_char(' ')?;
-            p.region(&self.region, true)?;
+            p.region(self.region, true)?;
         }
         match &self.result_tensors[..] {
             [] => {}
@@ -117,7 +118,6 @@ impl Parse for Generic<'_> {
         }
         let region = p.region()?;
         let result_tensors = if p.eat("->") { p.results_ty()? } else { Vec::new() };
-        let region = p.lend(region);
         let op = Generic { inputs, outputs, indexing_maps, iterator_types, doc, library_call, region, inputs_ty, outputs_ty, result_tensors, attrs, loc: p.opt_loc()? };
         Self::owned(op, p)
     }
@@ -126,7 +126,7 @@ impl Parse for Generic<'_> {
 #[mlir::op("linalg.yield", custom)]
 pub struct Yield<'a> {
     #[slot(values_ty)]
-    pub values: Vec<Value<'a>>,
+    pub values: Vec<ValueId>,
     pub values_ty: Vec<Type<'a>>,
 }
 
@@ -134,7 +134,8 @@ impl Print for Yield<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         p.op_name(Self::NAME)?;
         if !self.values.is_empty() {
-            write!(p, " {}", Sep(&self.values, ", "))?;
+            let ids = p.ids();
+            write!(p, " {}", ids.vs(&self.values, ", "))?;
         }
         p.attr_dict("", &self.attrs, &[])?;
         if !self.values.is_empty() {
@@ -188,10 +189,12 @@ pub enum Ty<'s> {
     Named(&'s str),
 }
 
-type Typed<'a> = (Value<'a>, Type<'a>);
+type Typed<'a> = (ValueId, Type<'a>);
 
 struct RegionBuilder<'o, 'a> {
     opt: &'o crate::MlirOpt,
+    ir: &'o mut crate::Ir<'a>,
+    seg: u32,
     attrs: &'o [NamedAttr<'a>],
     fns: &'o [(&'o str, &'o str)],
     args: Vec<Typed<'a>>,
@@ -199,13 +202,23 @@ struct RegionBuilder<'o, 'a> {
 }
 
 impl<'o, 'a> RegionBuilder<'o, 'a> {
-    fn new(opt: &'o crate::MlirOpt, attrs: &'o [NamedAttr<'a>], fns: &'o [(&'o str, &'o str)], operands: &[Type<'a>]) -> Self {
+    fn new(p: &'o mut Parser<'a, '_>, attrs: &'o [NamedAttr<'a>], fns: &'o [(&'o str, &'o str)], operands: &[Type<'a>]) -> Self {
+        let opt = p.opt();
+        let (ir, seg) = p.ir_mut();
         let elem = |t: &Type<'a>| match t {
             Type::Shaped(s) if matches!(s.kind, crate::common::ShapedKind::MemRef | crate::common::ShapedKind::Tensor) => (*s.elem).clone(),
             t => t.clone(),
         };
-        let args = operands.iter().enumerate().map(|(i, t)| (Value { name: Str::Owned(alloc::format!("__a{i}")), index: None }, elem(t))).collect();
-        RegionBuilder { opt, attrs, fns, args, ops: Vec::new() }
+        let args = operands.iter().enumerate().map(|(i, t)| (Self::named(ir, seg, alloc::format!("__a{i}")), elem(t))).collect();
+        RegionBuilder { opt, ir, seg, attrs, fns, args, ops: Vec::new() }
+    }
+
+    /// A new value named `name`
+    fn named(ir: &mut crate::Ir<'a>, seg: u32, name: String) -> ValueId {
+        let v = ir.value(seg);
+        let head = ir.names.head(seg, name);
+        ir.names.name(v, Some(crate::Name { head, index: None }));
+        v
     }
 
     fn emit(&mut self, name: &str, operands: &[&Typed<'a>], result: Option<Type<'a>>, given: Vec<NamedAttr<'a>>) -> Typed<'a> {
@@ -215,11 +228,11 @@ impl<'o, 'a> RegionBuilder<'o, 'a> {
         all.extend(props);
         all.sort_by(|x, y| x.name.cmp(&y.name));
         attributes.sort_by(|x, y| x.name.cmp(&y.name));
-        let v = Value { name: Str::Owned(alloc::format!("__v{}", self.ops.len())), index: None };
+        let v = Self::named(self.ir, self.seg, alloc::format!("__v{}", self.ops.len()));
         self.ops.push(Operation {
-            results: result.iter().map(|_| crate::common::ResultDef { name: v.name.clone(), count: None }).collect(),
+            results: result.iter().map(|_| v).collect(),
             name: Str::Owned(String::from(name)),
-            operands: operands.iter().map(|o| o.0.clone()).collect(),
+            operands: operands.iter().map(|o| o.0).collect(),
             properties: (!all.is_empty()).then_some(Attribute::Dict(all)),
             attributes,
             ty: crate::common::FunctionType { inputs: operands.iter().map(|o| o.1.clone()).collect(), results: result.iter().cloned().collect() },
@@ -419,28 +432,27 @@ impl<'o, 'a> RegionBuilder<'o, 'a> {
         })
     }
 
-    fn region(mut self, yields: &[Scalar<'_>]) -> Option<Region<'a>> {
+    fn region(mut self, yields: &[Scalar<'_>]) -> Option<RegionId> {
         let mut values = Vec::new();
         for y in yields {
             values.push(self.eval(y)?);
         }
         self.emit("linalg.yield", &values.iter().collect::<Vec<_>>(), None, Vec::new());
-        let args = self.args.into_iter().map(|(v, ty)| crate::common::BlockArg { name: v.name, ty, loc: None }).collect();
-        Some(Region { blocks: alloc::vec![crate::common::Block { label: Some(Str::Borrowed("bb0")), args, ops: self.ops }] })
+        Some(self.finish())
     }
 }
 
 pub struct Named<'a> {
-    pub inputs: Vec<Value<'a>>,
+    pub inputs: Vec<ValueId>,
     pub inputs_ty: Vec<Type<'a>>,
-    pub outputs: Vec<Value<'a>>,
+    pub outputs: Vec<ValueId>,
     pub outputs_ty: Vec<Type<'a>>,
     pub attrs: Vec<NamedAttr<'a>>,
     pub results: Vec<Type<'a>>,
 }
 
 impl<'a> Named<'a> {
-    pub fn print(p: &mut Printer<'_, '_>, props: &[(&str, Option<&Attribute<'_>>)], attrs: &[NamedAttr<'_>], inputs: (&[Value<'_>], &[Type<'_>]), outputs: (&[Value<'_>], &[Type<'_>]), results: &[Type<'_>], elide: &[&str]) -> fmt::Result {
+    pub fn print(p: &mut Printer<'_, '_>, props: &[(&str, Option<&Attribute<'_>>)], attrs: &[NamedAttr<'_>], inputs: (&[ValueId], &[Type<'_>]), outputs: (&[ValueId], &[Type<'_>]), results: &[Type<'_>], elide: &[&str]) -> fmt::Result {
         let mut all: Vec<NamedAttr<'_>> = props.iter().filter_map(|(n, v)| v.map(|v| NamedAttr { name: Str::Borrowed(n), value: Some(v.clone()) })).collect();
         all.extend(attrs.iter().cloned());
         all.sort_by(|x, y| x.name.cmp(&y.name));
@@ -448,10 +460,10 @@ impl<'a> Named<'a> {
         skip.extend_from_slice(elide);
         p.attr_dict("", &all, &skip)?;
         if !inputs.0.is_empty() {
-            write!(p, " ins({} : {})", Sep(inputs.0, ", "), Sep(inputs.1, ", "))?;
+            operands(p, "ins", inputs.0, inputs.1)?;
         }
         if !outputs.0.is_empty() {
-            write!(p, " outs({} : {})", Sep(outputs.0, ", "), Sep(outputs.1, ", "))?;
+            operands(p, "outs", outputs.0, outputs.1)?;
         }
         match results {
             [] => Ok(()),
@@ -476,9 +488,9 @@ impl<'a> Named<'a> {
     }
 
     #[inline]
-    pub fn region(&self, opt: &crate::MlirOpt, props: &[NamedAttr<'a>], fns: &[(&str, &str)], yields: &[Scalar<'_>]) -> Option<Region<'a>> {
+    pub fn region(&self, p: &mut Parser<'a, '_>, props: &[NamedAttr<'a>], fns: &[(&str, &str)], yields: &[Scalar<'_>]) -> Option<RegionId> {
         let types: Vec<Type<'a>> = self.inputs_ty.iter().chain(&self.outputs_ty).cloned().collect();
-        RegionBuilder::new(opt, props, fns, &types).region(yields)
+        RegionBuilder::new(p, props, fns, &types).region(yields)
     }
 }
 
@@ -493,12 +505,12 @@ macro_rules! named_ops {
         #[mlir::op($name, custom, results(result_tensors))]
         pub struct $ty<'a> {
             #[slot(inputs_ty)]
-            pub inputs: Vec<Value<'a>>,
+            pub inputs: Vec<ValueId>,
             #[slot(outputs_ty)]
-            pub outputs: Vec<Value<'a>>,
+            pub outputs: Vec<ValueId>,
             $(#[attr(name = $aname)]
             pub $attr: Option<Attribute<'a>>,)*
-            pub region: Region<'a>,
+            pub region: RegionId,
             pub inputs_ty: Vec<Type<'a>>,
             pub outputs_ty: Vec<Type<'a>>,
             pub result_tensors: Vec<Type<'a>>,
@@ -519,7 +531,7 @@ macro_rules! named_ops {
                 let mut n = Named::parse(p)?;
                 let all = n.attrs.clone();
                 $(let $attr = n.take($aname);)*
-                let Some(region) = n.region(p.opt(), &all, &[$(($fname, $fdefault)),*], &[$($yield),*]) else {
+                let Some(region) = n.region(p, &all, &[$(($fname, $fdefault)),*], &[$($yield),*]) else {
                     return p.err(concat!($name, ": the region builder cannot build a body for these types"));
                 };
                 let op = $ty { inputs: n.inputs, outputs: n.outputs, $($attr,)* region, inputs_ty: n.inputs_ty, outputs_ty: n.outputs_ty, result_tensors: n.results, attrs: n.attrs, loc: p.opt_loc()? };
@@ -576,12 +588,12 @@ macro_rules! contraction_ops {
         #[mlir::op($name, custom, results(result_tensors))]
         pub struct $ty<'a> {
             #[slot(inputs_ty)]
-            pub inputs: Vec<Value<'a>>,
+            pub inputs: Vec<ValueId>,
             #[slot(outputs_ty)]
-            pub outputs: Vec<Value<'a>>,
+            pub outputs: Vec<ValueId>,
             pub indexing_maps: Option<Attribute<'a>>,
             pub cast: Option<Attribute<'a>>,
-            pub region: Region<'a>,
+            pub region: RegionId,
             pub inputs_ty: Vec<Type<'a>>,
             pub outputs_ty: Vec<Type<'a>>,
             pub result_tensors: Vec<Type<'a>>,
@@ -614,7 +626,7 @@ macro_rules! contraction_ops {
                 let mut n = Named::parse(p)?;
                 let all = n.attrs.clone();
                 let cast = n.take("cast");
-                let Some(region) = n.region(p.opt(), &all, &[("cast", "cast_signed")], &Contraction::body($cast)) else {
+                let Some(region) = n.region(p, &all, &[("cast", "cast_signed")], &Contraction::body($cast)) else {
                     return p.err(concat!($name, ": the region builder cannot build a body for these types"));
                 };
                 let op = $ty { inputs: n.inputs, outputs: n.outputs, indexing_maps: Some(indexing_maps), cast, region, inputs_ty: n.inputs_ty, outputs_ty: n.outputs_ty, result_tensors: n.results, attrs: n.attrs, loc: p.opt_loc()? };
@@ -633,13 +645,13 @@ contraction_ops! {
 
 impl<'o, 'a> RegionBuilder<'o, 'a> {
     #[inline]
-    fn identity(mut self) -> Region<'a> {
+    fn identity(mut self) -> RegionId {
         let first = self.args.first().cloned();
         self.emit("linalg.yield", &first.iter().collect::<Vec<_>>(), None, Vec::new());
         self.finish()
     }
 
-    fn payload(mut self, name: &str, attrs: Vec<NamedAttr<'a>>, init_first: bool, map_init: bool) -> Region<'a> {
+    fn payload(mut self, name: &str, attrs: Vec<NamedAttr<'a>>, init_first: bool, map_init: bool) -> RegionId {
         let n = self.args.len();
         let operands: Vec<Typed<'a>> = if init_first {
             let mut ops: Vec<Typed<'a>> = if map_init { self.args.last().cloned().into_iter().collect() } else { Vec::new() };
@@ -655,10 +667,21 @@ impl<'o, 'a> RegionBuilder<'o, 'a> {
     }
 
     #[inline]
-    fn finish(self) -> Region<'a> {
-        let args = self.args.into_iter().map(|(v, ty)| crate::common::BlockArg { name: v.name, ty, loc: None }).collect();
-        Region { blocks: alloc::vec![crate::common::Block { label: Some(Str::Borrowed("bb0")), args, ops: self.ops }] }
+    fn finish(self) -> RegionId {
+        let args = self.args.into_iter().map(|(value, ty)| crate::common::BlockArg { value, ty, loc: None }).collect();
+        let r = self.ir.region(self.seg);
+        let b = self.ir.block(r, crate::BlockNode { args, ops: self.ops });
+        let head = self.ir.names.head(self.seg, "bb0");
+        self.ir.names.label_as(b, head);
+        r
     }
+}
+
+/// Writes ` ins(%a, %b : t, u)`
+fn operands(p: &mut Printer<'_, '_>, kw: &str, vs: &[ValueId], tys: &[Type<'_>]) -> fmt::Result {
+    write!(p, " {kw}(")?;
+    p.values(vs, ", ")?;
+    write!(p, " : {})", Sep(tys, ", "))
 }
 
 struct Dst;
@@ -690,15 +713,15 @@ impl Dst {
         outs.iter().filter(|t| matches!(t, Type::Shaped(s) if s.kind == crate::common::ShapedKind::Tensor)).cloned().collect()
     }
 
-    fn short<'r, 'a>(r: &'r Region<'a>, init_first: bool, map_init: bool) -> Option<&'r Operation<'a>> {
+    fn short<'d>(p: &Printer<'_, 'd>, r: RegionId, init_first: bool, map_init: bool) -> Option<Operation<'d>> {
         if init_first && !map_init {
             return None;
         }
-        let [b] = &r.blocks[..] else { return None };
-        let [payload, y] = &b.ops[..] else { return None };
-        let names: Vec<&str> = b.args.iter().map(|a| &*a.name).collect();
-        let ops: Vec<&str> = payload.operands.iter().filter(|v| v.index.is_none()).map(|v| &*v.name).collect();
-        if ops.is_empty() || ops.len() != payload.operands.len() || ops.len() + usize::from(!map_init) != names.len() {
+        let [b] = p.blocks_of(r)[..] else { return None };
+        let [payload, y] = <[Operation<'d>; 2]>::try_from(p.ops_of(b)).ok()?;
+        let names: Vec<ValueId> = p.args_of(b).iter().map(|a| a.value).collect();
+        let ops = &payload.operands;
+        if ops.is_empty() || ops.len() + usize::from(!map_init) != names.len() {
             return None;
         }
         let fits = if init_first {
@@ -706,7 +729,7 @@ impl Dst {
         } else {
             ops.iter().zip(&names[..names.len() - usize::from(!map_init)]).all(|(o, a)| o == a)
         };
-        let yields = y.name == "linalg.yield" && y.operands.len() == 1 && payload.results.len() == 1 && y.operands[0].name == payload.results[0].name;
+        let yields = y.name == "linalg.yield" && y.operands.len() == 1 && payload.results.len() == 1 && y.operands[0] == payload.results[0];
         (fits && yields).then_some(payload)
     }
 
@@ -733,31 +756,34 @@ impl Dst {
         Ok(Some((name, attrs)))
     }
 
-    fn print_long(p: &mut Printer<'_, '_>, r: &Region<'_>) -> fmt::Result {
-        let Some(b) = r.blocks.first() else { return Ok(()) };
+    fn print_long(p: &mut Printer<'_, '_>, r: RegionId) -> fmt::Result {
+        let Some(&b) = p.blocks_of(r).first() else { return Ok(()) };
+        let args = p.args_of(b);
         p.nested(|p| {
             p.nl()?;
             p.write_char('(')?;
-            for (i, a) in b.args.iter().enumerate() {
-                write!(p, "{}%{}: {}", if i > 0 { ", " } else { "" }, a.name, a.ty)?;
+            for (i, a) in args.iter().enumerate() {
+                if i > 0 {
+                    p.write_str(", ")?;
+                }
+                p.value(a.value)?;
+                write!(p, ": {}", a.ty)?;
             }
             p.write_str(") ")?;
             p.region(r, false)
         })
     }
 
-    fn parse_long<'a>(p: &mut Parser<'a, '_>) -> R<Region<'a>> {
+    fn parse_long<'a>(p: &mut Parser<'a, '_>) -> R<RegionId> {
         p.expect("(")?;
         let args = p.list(")", |p| {
-            let name = Str::Borrowed(p.sigil('%')?);
+            let name = p.sigil('%')?;
             p.expect(":")?;
-            Ok(crate::common::BlockArg { name, ty: p.ty()?, loc: None })
+            let ty = p.ty()?;
+            Ok(p.new_arg(name, ty, None))
         })?;
-        let mut region = p.region()?;
-        if let Some(b) = region.blocks.first_mut() {
-            b.label.get_or_insert(Str::Borrowed("bb0"));
-            b.args = args;
-        }
+        let region = p.region()?;
+        p.set_entry_args(region, args);
         Ok(region)
     }
 }
@@ -768,12 +794,12 @@ macro_rules! identity_ops {
         #[mlir::op($name, custom, results(result))]
         pub struct $ty<'a> {
             #[slot(input_ty)]
-            pub input: Value<'a>,
+            pub input: ValueId,
             #[slot(init_ty)]
-            pub init: Value<'a>,
+            pub init: ValueId,
             #[attr(name = $aname)]
             pub $attr: Attribute<'a>,
-            pub region: Region<'a>,
+            pub region: RegionId,
             pub input_ty: Type<'a>,
             pub init_ty: Type<'a>,
             pub result: Vec<Type<'a>>,
@@ -782,7 +808,8 @@ macro_rules! identity_ops {
         impl Print for $ty<'_> {
             fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
                 p.op_name(Self::NAME)?;
-                write!(p, " ins({} : {}) outs({} : {})", self.input, self.input_ty, self.init, self.init_ty)?;
+                operands(p, "ins", &[self.input], core::slice::from_ref(&self.input_ty))?;
+                operands(p, "outs", &[self.init], core::slice::from_ref(&self.init_ty))?;
                 Dst::print_dense(p, $aname, &self.$attr)?;
                 p.attr_dict("", &self.attrs, &[])?;
                 p.loc(&self.loc)
@@ -799,7 +826,7 @@ macro_rules! identity_ops {
                 };
                 let $attr = Dst::parse_dense(p, $aname)?;
                 let attrs = p.opt_dict()?;
-                let region = RegionBuilder::new(p.opt(), &[], &[], &[input_ty.clone(), init_ty.clone()]).identity();
+                let region = RegionBuilder::new(p, &[], &[], &[input_ty.clone(), init_ty.clone()]).identity();
                 let op = $ty { input: input.clone(), init: init.clone(), $attr, region, input_ty: input_ty.clone(), init_ty: init_ty.clone(), result: Dst::results(&outs_ty), attrs, loc: p.opt_loc()? };
                 Self::owned(op, p)
             }
@@ -815,10 +842,10 @@ identity_ops! {
 #[mlir::op("linalg.map", custom, results(result))]
 pub struct Map<'a> {
     #[slot(inputs_ty)]
-    pub inputs: Vec<Value<'a>>,
+    pub inputs: Vec<ValueId>,
     #[slot(init_ty)]
-    pub init: Value<'a>,
-    pub mapper: Region<'a>,
+    pub init: ValueId,
+    pub mapper: RegionId,
     pub inputs_ty: Vec<Type<'a>>,
     pub init_ty: Type<'a>,
     pub result: Vec<Type<'a>>,
@@ -827,17 +854,17 @@ pub struct Map<'a> {
 impl Print for Map<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         p.op_name(Self::NAME)?;
-        let short = Dst::short(&self.mapper, false, false);
-        if let Some(payload) = short {
+        let short = Dst::short(p, self.mapper, false, false);
+        if let Some(payload) = &short {
             Dst::print_short(p, payload)?;
         }
         if !self.inputs.is_empty() {
-            write!(p, " ins({} : {})", Sep(&self.inputs, ", "), Sep(&self.inputs_ty, ", "))?;
+            operands(p, "ins", &self.inputs, &self.inputs_ty)?;
         }
-        write!(p, " outs({} : {})", self.init, self.init_ty)?;
+        operands(p, "outs", &[self.init], core::slice::from_ref(&self.init_ty))?;
         p.attr_dict("", &self.attrs, &[])?;
         if short.is_none() {
-            Dst::print_long(p, &self.mapper)?;
+            Dst::print_long(p, self.mapper)?;
         }
         p.loc(&self.loc)
     }
@@ -853,7 +880,7 @@ impl Parse for Map<'_> {
         let mapper = match short {
             Some((name, given)) => {
                 let types: Vec<Type<'_>> = inputs_ty.iter().chain([init_ty]).cloned().collect();
-                RegionBuilder::new(p.opt(), &[], &[], &types).payload(&name, given, false, false)
+                RegionBuilder::new(p, &[], &[], &types).payload(&name, given, false, false)
             }
             None => Dst::parse_long(p)?,
         };
@@ -865,9 +892,9 @@ impl Parse for Map<'_> {
 #[mlir::op("linalg.reduce", custom, results(result))]
 pub struct Reduce<'a> {
     #[slot(operands_ty)]
-    pub operands: Vec<Value<'a>>,
+    pub operands: Vec<ValueId>,
     pub dimensions: Attribute<'a>,
-    pub combiner: Region<'a>,
+    pub combiner: RegionId,
     pub operands_ty: Vec<Type<'a>>,
     pub result: Vec<Type<'a>>,
 }
@@ -876,17 +903,18 @@ impl Print for Reduce<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let half = self.operands.len() / 2;
         p.op_name(Self::NAME)?;
-        let short = Dst::short(&self.combiner, true, true);
-        if let Some(payload) = short {
+        let short = Dst::short(p, self.combiner, true, true);
+        if let Some(payload) = &short {
             Dst::print_short(p, payload)?;
         }
         let (ins, outs) = self.operands.split_at(half);
         let (ins_ty, outs_ty) = self.operands_ty.split_at(half);
-        write!(p, " ins({} : {}) outs({} : {})", Sep(ins, ", "), Sep(ins_ty, ", "), Sep(outs, ", "), Sep(outs_ty, ", "))?;
+        operands(p, "ins", ins, ins_ty)?;
+        operands(p, "outs", outs, outs_ty)?;
         Dst::print_dense(p, "dimensions", &self.dimensions)?;
         p.attr_dict("", &self.attrs, &[])?;
         if short.is_none() {
-            Dst::print_long(p, &self.combiner)?;
+            Dst::print_long(p, self.combiner)?;
         }
         p.loc(&self.loc)
     }
@@ -904,7 +932,7 @@ impl Parse for Reduce<'_> {
         operands.extend(inits);
         operands_ty.extend(inits_ty);
         let combiner = match short {
-            Some((name, given)) => RegionBuilder::new(p.opt(), &[], &[], &operands_ty).payload(&name, given, true, true),
+            Some((name, given)) => RegionBuilder::new(p, &[], &[], &operands_ty).payload(&name, given, true, true),
             None => Dst::parse_long(p)?,
         };
         let op = Reduce { operands, dimensions, combiner, operands_ty, result, attrs, loc: p.opt_loc()? };
@@ -915,12 +943,12 @@ impl Parse for Reduce<'_> {
 #[mlir::op("linalg.elementwise", custom, results(result_tensors))]
 pub struct Elementwise<'a> {
     #[slot(inputs_ty)]
-    pub inputs: Vec<Value<'a>>,
+    pub inputs: Vec<ValueId>,
     #[slot(outputs_ty)]
-    pub outputs: Vec<Value<'a>>,
+    pub outputs: Vec<ValueId>,
     pub kind: Attribute<'a>,
     pub indexing_maps: Option<Attribute<'a>>,
-    pub region: Region<'a>,
+    pub region: RegionId,
     pub inputs_ty: Vec<Type<'a>>,
     pub outputs_ty: Vec<Type<'a>>,
     pub result_tensors: Vec<Type<'a>>,
@@ -990,7 +1018,7 @@ impl Parse for Elementwise<'_> {
             2 => Scalar::Binary(&k, &a0, &a1),
             _ => Scalar::Ternary(&k, &a0, &a1, &a2),
         };
-        let Some(region) = n.region(p.opt(), &[], &[], core::slice::from_ref(&body)) else {
+        let Some(region) = n.region(p, &[], &[], core::slice::from_ref(&body)) else {
             return p.err("linalg.elementwise: the region builder cannot build a body for these types");
         };
         let op = Elementwise { inputs: n.inputs, outputs: n.outputs, kind, indexing_maps: Some(indexing_maps), region, inputs_ty: n.inputs_ty, outputs_ty: n.outputs_ty, result_tensors: n.results, attrs: n.attrs, loc: p.opt_loc()? };

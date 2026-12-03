@@ -1,6 +1,6 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 
-use mlirformat::{mlir, Attribute, Region, Str, Type, Value, __Vec as Vec};
+use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec as Vec};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlirformat::__serde::Serialize, mlirformat::__serde::Deserialize, mlir::Cases)]
 #[serde(crate = "mlirformat::__serde")]
@@ -42,7 +42,7 @@ pub enum AtomicRMWKind {
 #[mlir::op("memref.assume_alignment", format = "$memref `,` $alignment attr-dict `:` type($memref)", results(result))]
 pub struct AssumeAlignmentOp<'a> {
     #[slot(result)]
-    pub memref: Value<'a>,
+    pub memref: ValueId,
     #[attr(int = "i32")]
     pub alignment: Attribute<'a>,
     pub result: Type<'a>,
@@ -51,11 +51,11 @@ pub struct AssumeAlignmentOp<'a> {
 #[mlir::op("memref.atomic_rmw", format = "$kind $value `,` $memref `[` $indices `]` attr-dict `:` `(` type($value) `,` type($memref) `)` `->` type($result)", results(result))]
 pub struct AtomicRMWOp<'a> {
     #[slot(result)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(memref_ty)]
-    pub memref: Value<'a>,
+    pub memref: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     #[attr(int = "i64")]
     pub kind: AtomicRMWKind,
     pub memref_ty: Type<'a>,
@@ -68,16 +68,16 @@ pub struct AtomicRMWOp<'a> {
 #[mlir::op("memref.atomic_yield", format = "$result attr-dict `:` type($result)")]
 pub struct AtomicYieldOp<'a> {
     #[slot(result_ty)]
-    pub result: Value<'a>,
+    pub result: ValueId,
     pub result_ty: Type<'a>,
 }
 
 #[mlir::op("memref.copy", format = "$source `,` $target attr-dict `:` type($source) `to` type($target)")]
 pub struct CopyOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     #[slot(target_ty)]
-    pub target: Value<'a>,
+    pub target: ValueId,
     pub source_ty: Type<'a>,
     pub target_ty: Type<'a>,
 }
@@ -85,7 +85,7 @@ pub struct CopyOp<'a> {
 #[mlir::op("memref.distinct_objects", results(results))]
 pub struct DistinctObjectsOp<'a> {
     #[slot(operands_ty)]
-    pub operands: Vec<Value<'a>>,
+    pub operands: Vec<ValueId>,
     pub operands_ty: Vec<Type<'a>>,
     pub results: Vec<Type<'a>>,
 }
@@ -93,10 +93,10 @@ pub struct DistinctObjectsOp<'a> {
 #[mlir::op("memref.generic_atomic_rmw", results(result))]
 pub struct GenericAtomicRMWOp<'a> {
     #[slot(memref_ty)]
-    pub memref: Value<'a>,
+    pub memref: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
-    pub atomic_body: Region<'a>,
+    pub indices: Vec<ValueId>,
+    pub atomic_body: RegionId,
     pub memref_ty: Type<'a>,
     #[dtype(is = index)]
     pub indices_ty: Type<'a>,
@@ -107,9 +107,9 @@ pub struct GenericAtomicRMWOp<'a> {
 #[mlir::op("memref.load", format = "$memref `[` $indices `]` attr-dict `:` type($memref)", results(result))]
 pub struct LoadOp<'a> {
     #[slot(memref_ty)]
-    pub memref: Value<'a>,
+    pub memref: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     #[attr(default = "false", optional)]
     pub nontemporal: Option<Attribute<'a>>,
     #[attr(int = "i64")]
@@ -126,9 +126,9 @@ pub struct LoadOp<'a> {
 #[mlir::op("memref.alloc", format = "`(`$dynamicSizes`)` (`` `[` $symbolOperands^ `]`)? attr-dict `:` type($memref)", results(memref))]
 pub struct AllocOp<'a> {
     #[slot(dynamic_sizes_ty, name = "dynamicSizes")]
-    pub dynamic_sizes: Vec<Value<'a>>,
+    pub dynamic_sizes: Vec<ValueId>,
     #[slot(symbol_operands_ty, name = "symbolOperands")]
-    pub symbol_operands: Vec<Value<'a>>,
+    pub symbol_operands: Vec<ValueId>,
     #[attr(int = "i64")]
     pub alignment: Option<Attribute<'a>>,
     #[dtype(is = index)]
@@ -141,9 +141,9 @@ pub struct AllocOp<'a> {
 #[mlir::op("memref.alloca", format = "`(`$dynamicSizes`)` (`` `[` $symbolOperands^ `]`)? attr-dict `:` type($memref)", results(memref))]
 pub struct AllocaOp<'a> {
     #[slot(dynamic_sizes_ty, name = "dynamicSizes")]
-    pub dynamic_sizes: Vec<Value<'a>>,
+    pub dynamic_sizes: Vec<ValueId>,
     #[slot(symbol_operands_ty, name = "symbolOperands")]
-    pub symbol_operands: Vec<Value<'a>>,
+    pub symbol_operands: Vec<ValueId>,
     #[attr(int = "i64")]
     pub alignment: Option<Attribute<'a>>,
     #[dtype(is = index)]
@@ -156,21 +156,21 @@ pub struct AllocaOp<'a> {
 #[mlir::op("memref.alloca_scope", results(results))]
 pub struct AllocaScopeOp<'a> {
     #[region(name = "bodyRegion")]
-    pub body_region: Region<'a>,
+    pub body_region: RegionId,
     pub results: Vec<Type<'a>>,
 }
 
 #[mlir::op("memref.alloca_scope.return", format = "attr-dict ($results^ `:` type($results))?")]
 pub struct AllocaScopeReturnOp<'a> {
     #[slot(results_ty)]
-    pub results: Vec<Value<'a>>,
+    pub results: Vec<ValueId>,
     pub results_ty: Vec<Type<'a>>,
 }
 
 #[mlir::op("memref.cast", format = "$source attr-dict `:` type($source) `to` type($dest)", results(dest))]
 pub struct CastOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     pub source_ty: Type<'a>,
     pub dest: Type<'a>,
 }
@@ -178,7 +178,7 @@ pub struct CastOp<'a> {
 #[mlir::op("memref.collapse_shape", format = "$src $reassociation attr-dict `:` type($src) `into` type($result)", results(result))]
 pub struct CollapseShapeOp<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     pub reassociation: Attribute<'a>,
     pub src_ty: Type<'a>,
     pub result: Type<'a>,
@@ -187,16 +187,16 @@ pub struct CollapseShapeOp<'a> {
 #[mlir::op("memref.dealloc", format = "$memref attr-dict `:` type($memref)")]
 pub struct DeallocOp<'a> {
     #[slot(memref_ty)]
-    pub memref: Value<'a>,
+    pub memref: ValueId,
     pub memref_ty: Type<'a>,
 }
 
 #[mlir::op("memref.dim", format = "attr-dict $source `,` $index `:` type($source)", results(result))]
 pub struct DimOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     #[slot(index_ty)]
-    pub index: Value<'a>,
+    pub index: ValueId,
     pub source_ty: Type<'a>,
     #[dtype(is = index)]
     pub index_ty: Type<'a>,
@@ -207,18 +207,18 @@ pub struct DimOp<'a> {
 #[mlir::op("memref.dma_start")]
 pub struct DmaStartOp<'a> {
     #[slot(operands_ty)]
-    pub operands: Vec<Value<'a>>,
+    pub operands: Vec<ValueId>,
     pub operands_ty: Vec<Type<'a>>,
 }
 
 #[mlir::op("memref.dma_wait", format = "$tagMemRef `[` $tagIndices `]` `,` $numElements attr-dict `:` type($tagMemRef)")]
 pub struct DmaWaitOp<'a> {
     #[slot(tag_mem_ref_ty, name = "tagMemRef")]
-    pub tag_mem_ref: Value<'a>,
+    pub tag_mem_ref: ValueId,
     #[slot(tag_indices_ty, name = "tagIndices")]
-    pub tag_indices: Vec<Value<'a>>,
+    pub tag_indices: Vec<ValueId>,
     #[slot(num_elements_ty, name = "numElements")]
-    pub num_elements: Value<'a>,
+    pub num_elements: ValueId,
     pub tag_mem_ref_ty: Type<'a>,
     #[dtype(is = index)]
     pub tag_indices_ty: Type<'a>,
@@ -229,9 +229,9 @@ pub struct DmaWaitOp<'a> {
 #[mlir::op("memref.expand_shape", format = "$src $reassociation `output_shape` custom<DynamicIndexList>($output_shape, $static_output_shape) attr-dict `:` type($src) `into` type($result)", results(result))]
 pub struct ExpandShapeOp<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(output_shape_ty)]
-    pub output_shape: Vec<Value<'a>>,
+    pub output_shape: Vec<ValueId>,
     pub reassociation: Attribute<'a>,
     #[attr(dense = "i64")]
     pub static_output_shape: Attribute<'a>,
@@ -244,7 +244,7 @@ pub struct ExpandShapeOp<'a> {
 #[mlir::op("memref.extract_aligned_pointer_as_index", format = "$source `:` type($source) `->` qualified(type($aligned_pointer)) attr-dict", results(aligned_pointer))]
 pub struct ExtractAlignedPointerAsIndexOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     pub source_ty: Type<'a>,
     #[dtype(is = index)]
     pub aligned_pointer: Type<'a>,
@@ -253,7 +253,7 @@ pub struct ExtractAlignedPointerAsIndexOp<'a> {
 #[mlir::op("memref.extract_strided_metadata", results(base_buffer, offset, sizes, strides))]
 pub struct ExtractStridedMetadataOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     pub source_ty: Type<'a>,
     pub base_buffer: Type<'a>,
     #[dtype(is = index)]
@@ -286,7 +286,7 @@ pub struct GlobalOp<'a> {
 #[mlir::op("memref.memory_space_cast", format = "$source attr-dict `:` type($source) `to` type($dest)", results(dest))]
 pub struct MemorySpaceCastOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     pub source_ty: Type<'a>,
     pub dest: Type<'a>,
 }
@@ -294,9 +294,9 @@ pub struct MemorySpaceCastOp<'a> {
 #[mlir::op("memref.prefetch")]
 pub struct PrefetchOp<'a> {
     #[slot(memref_ty)]
-    pub memref: Value<'a>,
+    pub memref: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     #[attr(name = "isWrite")]
     pub is_write: Attribute<'a>,
     #[attr(name = "localityHint", int = "i32")]
@@ -311,7 +311,7 @@ pub struct PrefetchOp<'a> {
 #[mlir::op("memref.rank", format = "$memref attr-dict `:` type($memref)", results(result))]
 pub struct RankOp<'a> {
     #[slot(memref_ty)]
-    pub memref: Value<'a>,
+    pub memref: ValueId,
     pub memref_ty: Type<'a>,
     #[dtype(is = index)]
     pub result: Type<'a>,
@@ -320,9 +320,9 @@ pub struct RankOp<'a> {
 #[mlir::op("memref.realloc", format = "$source (`(` $dynamicResultSize^ `)`)? attr-dict `:` type($source) `to` qualified(type($result))", results(result))]
 pub struct ReallocOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     #[slot(dynamic_result_size_ty, name = "dynamicResultSize")]
-    pub dynamic_result_size: Vec<Value<'a>>,
+    pub dynamic_result_size: Vec<ValueId>,
     #[attr(int = "i64")]
     pub alignment: Option<Attribute<'a>>,
     pub source_ty: Type<'a>,
@@ -334,13 +334,13 @@ pub struct ReallocOp<'a> {
 #[mlir::op("memref.reinterpret_cast", format = "$source `to` `offset` `` `:` custom<DynamicIndexList>($offsets, $static_offsets) `` `,` `sizes` `` `:` custom<DynamicIndexList>($sizes, $static_sizes) `` `,` `strides` `` `:` custom<DynamicIndexList>($strides, $static_strides) attr-dict `:` type($source) `to` type($result)", results(result))]
 pub struct ReinterpretCastOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     #[slot(offsets_ty)]
-    pub offsets: Vec<Value<'a>>,
+    pub offsets: Vec<ValueId>,
     #[slot(sizes_ty)]
-    pub sizes: Vec<Value<'a>>,
+    pub sizes: Vec<ValueId>,
     #[slot(strides_ty)]
-    pub strides: Vec<Value<'a>>,
+    pub strides: Vec<ValueId>,
     #[attr(dense = "i64")]
     pub static_offsets: Attribute<'a>,
     #[attr(dense = "i64")]
@@ -360,9 +360,9 @@ pub struct ReinterpretCastOp<'a> {
 #[mlir::op("memref.reshape", format = "$source `(` $shape `)` attr-dict `:` functional-type($source $shape, $result)", results(result))]
 pub struct ReshapeOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     #[slot(shape_ty)]
-    pub shape: Value<'a>,
+    pub shape: ValueId,
     pub source_ty: Type<'a>,
     pub shape_ty: Type<'a>,
     pub result: Type<'a>,
@@ -371,11 +371,11 @@ pub struct ReshapeOp<'a> {
 #[mlir::op("memref.store", format = "$value `,` $memref `[` $indices `]` attr-dict `:` type($memref)")]
 pub struct StoreOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(memref_ty)]
-    pub memref: Value<'a>,
+    pub memref: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     #[attr(default = "false", optional)]
     pub nontemporal: Option<Attribute<'a>>,
     #[attr(int = "i64")]
@@ -390,7 +390,7 @@ pub struct StoreOp<'a> {
 #[mlir::op("memref.transpose", results(result))]
 pub struct TransposeOp<'a> {
     #[slot(in_ty, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     pub permutation: Attribute<'a>,
     pub in_ty: Type<'a>,
     pub result: Type<'a>,
@@ -399,11 +399,11 @@ pub struct TransposeOp<'a> {
 #[mlir::op("memref.view", format = "$source `[` $byte_shift `]` `` `[` $sizes `]` attr-dict `:` type($source) `to` qualified(type($result))", results(result))]
 pub struct ViewOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     #[slot(byte_shift_ty)]
-    pub byte_shift: Value<'a>,
+    pub byte_shift: ValueId,
     #[slot(sizes_ty)]
-    pub sizes: Vec<Value<'a>>,
+    pub sizes: Vec<ValueId>,
     pub source_ty: Type<'a>,
     #[dtype(is = index)]
     pub byte_shift_ty: Type<'a>,
@@ -415,13 +415,13 @@ pub struct ViewOp<'a> {
 #[mlir::op("memref.subview", format = "$source `` custom<DynamicIndexList>($offsets, $static_offsets) custom<DynamicIndexList>($sizes, $static_sizes) custom<DynamicIndexList>($strides, $static_strides) attr-dict `:` type($source) `to` type($result)", results(result))]
 pub struct SubViewOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     #[slot(offsets_ty)]
-    pub offsets: Vec<Value<'a>>,
+    pub offsets: Vec<ValueId>,
     #[slot(sizes_ty)]
-    pub sizes: Vec<Value<'a>>,
+    pub sizes: Vec<ValueId>,
     #[slot(strides_ty)]
-    pub strides: Vec<Value<'a>>,
+    pub strides: Vec<ValueId>,
     #[attr(dense = "i64")]
     pub static_offsets: Attribute<'a>,
     #[attr(dense = "i64")]

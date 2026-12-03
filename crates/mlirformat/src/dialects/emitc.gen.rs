@@ -1,6 +1,6 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 
-use mlirformat::{mlir, Attribute, Region, Str, Type, Value, __Vec as Vec};
+use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec as Vec};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlirformat::__serde::Serialize, mlirformat::__serde::Deserialize, mlir::Cases)]
 #[serde(crate = "mlirformat::__serde")]
@@ -35,9 +35,9 @@ pub enum CmpPredicate {
 #[mlir::op("emitc.add", format = "$lhs `,` $rhs attr-dict `:` functional-type($lhs $rhs, $result)", results(result))]
 pub struct AddOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub result: Type<'a>,
@@ -46,7 +46,7 @@ pub struct AddOp<'a> {
 #[mlir::op("emitc.address_of", results(result))]
 pub struct AddressOfOp<'a> {
     #[slot(reference_ty)]
-    pub reference: Value<'a>,
+    pub reference: ValueId,
     #[dtype(strip = "emitc.lvalue")]
     pub reference_ty: Type<'a>,
     #[dtype(strip = "emitc.ptr")]
@@ -56,9 +56,9 @@ pub struct AddressOfOp<'a> {
 #[mlir::op("emitc.assign", format = "$value `:` type($value) `to` $var `:` type($var) attr-dict")]
 pub struct AssignOp<'a> {
     #[slot(var_ty)]
-    pub var: Value<'a>,
+    pub var: ValueId,
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[dtype(strip = "emitc.lvalue")]
     pub var_ty: Type<'a>,
     pub value_ty: Type<'a>,
@@ -67,9 +67,9 @@ pub struct AssignOp<'a> {
 #[mlir::op("emitc.bitwise_and", format = "$lhs `,` $rhs attr-dict `:` functional-type($lhs $rhs, $result)", results(result))]
 pub struct BitwiseAndOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub result: Type<'a>,
@@ -78,9 +78,9 @@ pub struct BitwiseAndOp<'a> {
 #[mlir::op("emitc.bitwise_left_shift", format = "$lhs `,` $rhs attr-dict `:` functional-type($lhs $rhs, $result)", results(result))]
 pub struct BitwiseLeftShiftOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub result: Type<'a>,
@@ -89,7 +89,7 @@ pub struct BitwiseLeftShiftOp<'a> {
 #[mlir::op("emitc.bitwise_not", format = "$operand attr-dict `:` functional-type($operand, $result)", results(result))]
 pub struct BitwiseNotOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -97,9 +97,9 @@ pub struct BitwiseNotOp<'a> {
 #[mlir::op("emitc.bitwise_or", format = "$lhs `,` $rhs attr-dict `:` functional-type($lhs $rhs, $result)", results(result))]
 pub struct BitwiseOrOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub result: Type<'a>,
@@ -108,9 +108,9 @@ pub struct BitwiseOrOp<'a> {
 #[mlir::op("emitc.bitwise_right_shift", format = "$lhs `,` $rhs attr-dict `:` functional-type($lhs $rhs, $result)", results(result))]
 pub struct BitwiseRightShiftOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub result: Type<'a>,
@@ -119,9 +119,9 @@ pub struct BitwiseRightShiftOp<'a> {
 #[mlir::op("emitc.bitwise_xor", format = "$lhs `,` $rhs attr-dict `:` functional-type($lhs $rhs, $result)", results(result))]
 pub struct BitwiseXorOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub result: Type<'a>,
@@ -130,7 +130,7 @@ pub struct BitwiseXorOp<'a> {
 #[mlir::op("emitc.call", format = "$callee `(` $operands `)` attr-dict `:` functional-type($operands, $result)", results(result))]
 pub struct CallOp<'a> {
     #[slot(operands_ty)]
-    pub operands: Vec<Value<'a>>,
+    pub operands: Vec<ValueId>,
     pub callee: Attribute<'a>,
     pub arg_attrs: Option<Attribute<'a>>,
     pub res_attrs: Option<Attribute<'a>>,
@@ -141,7 +141,7 @@ pub struct CallOp<'a> {
 #[mlir::op("emitc.call_opaque", results(result))]
 pub struct CallOpaqueOp<'a> {
     #[slot(arg_operands_ty)]
-    pub arg_operands: Vec<Value<'a>>,
+    pub arg_operands: Vec<ValueId>,
     pub callee: Attribute<'a>,
     pub args: Option<Attribute<'a>>,
     pub template_args: Option<Attribute<'a>>,
@@ -152,7 +152,7 @@ pub struct CallOpaqueOp<'a> {
 #[mlir::op("emitc.cast", format = "$source attr-dict `:` type($source) `to` type($dest)", results(dest))]
 pub struct CastOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     pub pure: bool,
     pub source_ty: Type<'a>,
     pub dest: Type<'a>,
@@ -165,15 +165,15 @@ pub struct ClassOp<'a> {
     pub final_specifier: bool,
     #[attr(int = "i32", default = "0")]
     pub class_type: Option<ClassType>,
-    pub body: Region<'a>,
+    pub body: RegionId,
 }
 
 #[mlir::op("emitc.cmp", format = "$predicate `,` $lhs `,` $rhs attr-dict `:` functional-type($lhs $rhs, $result)", results(result))]
 pub struct CmpOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[attr(int = "i64")]
     pub predicate: CmpPredicate,
     pub lhs_ty: Type<'a>,
@@ -184,11 +184,11 @@ pub struct CmpOp<'a> {
 #[mlir::op("emitc.conditional", format = "$condition `,` $true_value `,` $false_value attr-dict `:` type($result)", results(result))]
 pub struct ConditionalOp<'a> {
     #[slot(condition_ty)]
-    pub condition: Value<'a>,
+    pub condition: ValueId,
     #[slot(result)]
-    pub true_value: Value<'a>,
+    pub true_value: ValueId,
     #[slot(result)]
-    pub false_value: Value<'a>,
+    pub false_value: ValueId,
     #[dtype(is = i1)]
     pub condition_ty: Type<'a>,
     pub result: Type<'a>,
@@ -208,7 +208,7 @@ pub struct DeclareFuncOp<'a> {
 #[mlir::op("emitc.dereference", results(result))]
 pub struct DereferenceOp<'a> {
     #[slot(pointer_ty)]
-    pub pointer: Value<'a>,
+    pub pointer: ValueId,
     #[dtype(strip = "emitc.ptr")]
     pub pointer_ty: Type<'a>,
     #[dtype(strip = "emitc.lvalue")]
@@ -218,9 +218,9 @@ pub struct DereferenceOp<'a> {
 #[mlir::op("emitc.div", format = "$operand0 `,` $operand1 attr-dict `:` functional-type($operand0 $operand1, $result)", results(result))]
 pub struct DivOp<'a> {
     #[slot(operand0_ty)]
-    pub operand0: Value<'a>,
+    pub operand0: ValueId,
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     pub operand0_ty: Type<'a>,
     pub operand1_ty: Type<'a>,
     pub result: Type<'a>,
@@ -229,17 +229,17 @@ pub struct DivOp<'a> {
 #[mlir::op("emitc.do")]
 pub struct DoOp<'a> {
     #[region(name = "bodyRegion")]
-    pub body_region: Region<'a>,
+    pub body_region: RegionId,
     #[region(name = "conditionRegion")]
-    pub condition_region: Region<'a>,
+    pub condition_region: RegionId,
 }
 
 #[mlir::op("emitc.expression", results(result))]
 pub struct ExpressionOp<'a> {
     #[slot(defs_ty)]
-    pub defs: Vec<Value<'a>>,
+    pub defs: Vec<ValueId>,
     pub do_not_inline: bool,
-    pub region: Region<'a>,
+    pub region: RegionId,
     pub defs_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
 }
@@ -257,18 +257,18 @@ pub struct FieldOp<'a> {
 pub struct FileOp<'a> {
     pub id: Attribute<'a>,
     #[region(name = "bodyRegion")]
-    pub body_region: Region<'a>,
+    pub body_region: RegionId,
 }
 
 #[mlir::op("emitc.for")]
 pub struct ForOp<'a> {
     #[slot(lower_bound_ty, name = "lowerBound")]
-    pub lower_bound: Value<'a>,
+    pub lower_bound: ValueId,
     #[slot(lower_bound_ty, name = "upperBound")]
-    pub upper_bound: Value<'a>,
+    pub upper_bound: ValueId,
     #[slot(lower_bound_ty)]
-    pub step: Value<'a>,
-    pub region: Region<'a>,
+    pub step: ValueId,
+    pub region: RegionId,
     pub lower_bound_ty: Type<'a>,
 }
 
@@ -280,7 +280,7 @@ pub struct FuncOp<'a> {
     pub specifiers: Option<Attribute<'a>>,
     pub arg_attrs: Option<Attribute<'a>>,
     pub res_attrs: Option<Attribute<'a>>,
-    pub body: Region<'a>,
+    pub body: RegionId,
 }
 
 #[mlir::op("emitc.get_field", format = "$field_name `:` type($result) attr-dict", results(result))]
@@ -310,11 +310,11 @@ pub struct GlobalOp<'a> {
 #[mlir::op("emitc.if")]
 pub struct IfOp<'a> {
     #[slot(condition_ty)]
-    pub condition: Value<'a>,
+    pub condition: ValueId,
     #[region(name = "thenRegion")]
-    pub then_region: Region<'a>,
+    pub then_region: RegionId,
     #[region(name = "elseRegion")]
-    pub else_region: Region<'a>,
+    pub else_region: RegionId,
     #[dtype(is = i1)]
     pub condition_ty: Type<'a>,
 }
@@ -334,7 +334,7 @@ pub struct LiteralOp<'a> {
 #[mlir::op("emitc.load", format = "$operand attr-dict `:` type($operand)", results(result))]
 pub struct LoadOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     #[dtype(strip = "emitc.lvalue")]
     pub operand_ty: Type<'a>,
     #[dtype(el = operand_ty)]
@@ -344,9 +344,9 @@ pub struct LoadOp<'a> {
 #[mlir::op("emitc.logical_and", format = "$lhs `,` $rhs attr-dict `:` qualified(type($lhs)) `,` qualified(type($rhs))", results(result))]
 pub struct LogicalAndOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     #[dtype(is = i1)]
@@ -356,7 +356,7 @@ pub struct LogicalAndOp<'a> {
 #[mlir::op("emitc.logical_not", format = "$operand attr-dict `:` qualified(type($operand))", results(result))]
 pub struct LogicalNotOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub operand_ty: Type<'a>,
     #[dtype(is = i1)]
     pub result: Type<'a>,
@@ -365,9 +365,9 @@ pub struct LogicalNotOp<'a> {
 #[mlir::op("emitc.logical_or", format = "$lhs `,` $rhs attr-dict `:` qualified(type($lhs)) `,` qualified(type($rhs))", results(result))]
 pub struct LogicalOrOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     #[dtype(is = i1)]
@@ -377,9 +377,9 @@ pub struct LogicalOrOp<'a> {
 #[mlir::op("emitc.member_call_opaque", results(result))]
 pub struct MemberCallOpaqueOp<'a> {
     #[slot(receiver_ty)]
-    pub receiver: Value<'a>,
+    pub receiver: ValueId,
     #[slot(arg_operands_ty)]
-    pub arg_operands: Vec<Value<'a>>,
+    pub arg_operands: Vec<ValueId>,
     pub callee: Attribute<'a>,
     pub args: Option<Attribute<'a>>,
     pub template_args: Option<Attribute<'a>>,
@@ -391,7 +391,7 @@ pub struct MemberCallOpaqueOp<'a> {
 #[mlir::op("emitc.member_of_ptr", results(result))]
 pub struct MemberOfPtrOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub member: Attribute<'a>,
     #[dtype(strip = "emitc.lvalue")]
     pub operand_ty: Type<'a>,
@@ -401,7 +401,7 @@ pub struct MemberOfPtrOp<'a> {
 #[mlir::op("emitc.member", results(result))]
 pub struct MemberOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub member: Attribute<'a>,
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
@@ -410,9 +410,9 @@ pub struct MemberOp<'a> {
 #[mlir::op("emitc.mul", format = "$operand0 `,` $operand1 attr-dict `:` functional-type($operand0 $operand1, $result)", results(result))]
 pub struct MulOp<'a> {
     #[slot(operand0_ty)]
-    pub operand0: Value<'a>,
+    pub operand0: ValueId,
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     pub operand0_ty: Type<'a>,
     pub operand1_ty: Type<'a>,
     pub result: Type<'a>,
@@ -421,9 +421,9 @@ pub struct MulOp<'a> {
 #[mlir::op("emitc.rem", format = "$operand0 `,` $operand1 attr-dict `:` functional-type($operand0 $operand1, $result)", results(result))]
 pub struct RemOp<'a> {
     #[slot(operand0_ty)]
-    pub operand0: Value<'a>,
+    pub operand0: ValueId,
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     pub operand0_ty: Type<'a>,
     pub operand1_ty: Type<'a>,
     pub result: Type<'a>,
@@ -432,16 +432,16 @@ pub struct RemOp<'a> {
 #[mlir::op("emitc.return", format = "attr-dict ($operand^ `:` type($operand))?")]
 pub struct ReturnOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Vec<Value<'a>>,
+    pub operand: Vec<ValueId>,
     pub operand_ty: Vec<Type<'a>>,
 }
 
 #[mlir::op("emitc.sub", format = "$lhs `,` $rhs attr-dict `:` functional-type($lhs $rhs, $result)", results(result))]
 pub struct SubOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub result: Type<'a>,
@@ -450,9 +450,9 @@ pub struct SubOp<'a> {
 #[mlir::op("emitc.subscript", format = "$value `[` $indices `]` attr-dict `:` functional-type($value $indices, $result)", results(result))]
 pub struct SubscriptOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     pub value_ty: Type<'a>,
     pub indices_ty: Vec<Type<'a>>,
     #[dtype(strip = "emitc.lvalue")]
@@ -462,20 +462,20 @@ pub struct SubscriptOp<'a> {
 #[mlir::op("emitc.switch")]
 pub struct SwitchOp<'a> {
     #[slot(arg_ty)]
-    pub arg: Value<'a>,
+    pub arg: ValueId,
     #[attr(dense = "i64")]
     pub cases: Attribute<'a>,
     #[region(name = "defaultRegion")]
-    pub default_region: Region<'a>,
+    pub default_region: RegionId,
     #[region(name = "caseRegions")]
-    pub case_regions: Vec<Region<'a>>,
+    pub case_regions: Vec<RegionId>,
     pub arg_ty: Type<'a>,
 }
 
 #[mlir::op("emitc.unary_minus", format = "$operand attr-dict `:` functional-type($operand, $result)", results(result))]
 pub struct UnaryMinusOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -483,7 +483,7 @@ pub struct UnaryMinusOp<'a> {
 #[mlir::op("emitc.unary_plus", format = "$operand attr-dict `:` functional-type($operand, $result)", results(result))]
 pub struct UnaryPlusOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -497,7 +497,7 @@ pub struct VariableOp<'a> {
 #[mlir::op("emitc.verbatim", format = "$value (`args` $fmtArgs^ `:` type($fmtArgs))? attr-dict")]
 pub struct VerbatimOp<'a> {
     #[slot(fmt_args_ty, name = "fmtArgs")]
-    pub fmt_args: Vec<Value<'a>>,
+    pub fmt_args: Vec<ValueId>,
     pub value: Attribute<'a>,
     pub fmt_args_ty: Vec<Type<'a>>,
 }
@@ -505,7 +505,7 @@ pub struct VerbatimOp<'a> {
 #[mlir::op("emitc.yield", format = "attr-dict ($result^ `:` type($result))?")]
 pub struct YieldOp<'a> {
     #[slot(result_ty)]
-    pub result: Vec<Value<'a>>,
+    pub result: Vec<ValueId>,
     pub result_ty: Vec<Type<'a>>,
 }
 

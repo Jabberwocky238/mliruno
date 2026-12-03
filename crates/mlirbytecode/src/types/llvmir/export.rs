@@ -13,7 +13,8 @@ use core::fmt::Write as _;
 use mlirformat::{Attribute, Error, Operation};
 
 use super::quote_name;
-use crate::{BlockId, Ir, OpId, ValueId};
+use mlirformat::Index;
+use mlirformat::index::{BlockId, OpId, ValueId};
 
 fn err<T>(msg: impl Into<String>) -> Result<T, Error> {
     Err(Error(format!("llvm ir export: {}", msg.into())))
@@ -356,7 +357,7 @@ enum C {
 }
 
 struct Ex<'o, 'a> {
-    ir: Ir<'o, 'a>,
+    ir: Index<'o, 'a>,
     named: BTreeMap<String, Option<T>>,
     tys: BTreeMap<String, T>,
     /// each value's defining op and result number; block arguments are absent
@@ -368,8 +369,8 @@ struct Ex<'o, 'a> {
     defined: BTreeSet<String>,
 }
 
-pub fn export(op: &Operation<'_>) -> Result<String, Error> {
-    let ir = Ir::new(op)?;
+pub fn export(from: &mlirformat::Ir<'_>, op: &Operation<'_>) -> Result<String, Error> {
+    let ir = Index::new(from, op)?;
     let mut ex = Ex { ir, named: BTreeMap::new(), tys: BTreeMap::new(), def: BTreeMap::new(), folded: BTreeMap::new(), intrinsics: BTreeMap::new(), defined: BTreeSet::new() };
     let (n, ..) = ex.ir.counts();
     for i in 0..n {
@@ -1289,10 +1290,26 @@ impl Ex<'_, '_> {
                     Some(c) => (format!("@{}", quote_name(c)), &operands[..nargs]),
                     None => (self.val(operands[0], names)?, &operands[1..nargs]),
                 };
+                let (arg_attrs, res_attrs) = match (self.ir[o].get("arg_attrs"), self.ir[o].get("res_attrs")) {
+                    (a, r) => (
+                        match a {
+                            Some(Attribute::Array(v)) => v.clone(),
+                            _ => Vec::new(),
+                        },
+                        match r {
+                            Some(Attribute::Array(v)) => v.first().cloned(),
+                            _ => None,
+                        },
+                    ),
+                };
                 let mut args = Vec::new();
-                for &v in args_v {
-                    args.push(self.opnd(v, names)?);
+                for (k, &v) in args_v.iter().enumerate() {
+                    let t = self.vty(v)?;
+                    let pa = self.param_attrs(arg_attrs.get(k))?;
+                    let x = self.val(v, names)?;
+                    args.push(format!("{}{pa} {x}", self.ts(&t)));
                 }
+                let ra = self.param_attrs(res_attrs.as_ref())?;
                 let fty = match self.ir[o].get("var_callee_type").cloned() {
                     Some(a) => {
                         let t = self.attr_ty(&a)?;
@@ -1308,9 +1325,9 @@ impl Ex<'_, '_> {
                     None => rts.clone(),
                 };
                 if op == "invoke" {
-                    Ok(format!("{res}invoke {fty} {target}({}) to {} unwind {}", args.join(", "), self.succ(o, 0, label, splits), self.succ(o, 1, label, splits)))
+                    Ok(format!("{res}invoke{ra} {fty} {target}({}) to {} unwind {}", args.join(", "), self.succ(o, 0, label, splits), self.succ(o, 1, label, splits)))
                 } else {
-                    Ok(format!("{res}{tail}call {fmf}{fty} {target}({})", args.join(", ")))
+                    Ok(format!("{res}{tail}call {fmf}{}{fty} {target}({})", ra.trim_start().to_string() + if ra.is_empty() { "" } else { " " }, args.join(", ")))
                 }
             }
         }

@@ -4,7 +4,7 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlirformat::{AffineBin, AffineExpr, AffineMap, ApFloat, ApInt, Attribute, Block, BlockArg, Const, Dim, Error, FloatKind, FunctionType, IntegerSet, IntoStatic, NamedAttr, Operation, Region, ResultDef, Scalar, Shaped, ShapedKind, Signedness, Type, Value, WideFloat};
+use mlirformat::{AffineBin, AffineExpr, AffineMap, ApFloat, ApInt, Attribute, BlockArg, BlockId, BlockNode, Const, Dim, Error, FloatKind, FunctionType, IntegerSet, IntoStatic, Ir, Item, Module, Name, NamedAttr, Operation, Scalar, Shaped, ShapedKind, Signedness, Type, ValueId, WideFloat};
 
 use super::emit::{Cursor, Section};
 use super::entity::{FLOAT_BITS, FLOAT_CODES};
@@ -69,6 +69,9 @@ pub struct Reader<'b> {
     uses: Vec<Option<usize>>,
     /// Each value's name, once given
     value_names: Vec<(String, Option<u32>)>,
+    /// The IR the ops read go to, and the id each value got there
+    out: Ir<'static>,
+    ids: Vec<Option<ValueId>>,
 }
 
 impl<'b> Reader<'b> {
@@ -109,6 +112,8 @@ impl<'b> Reader<'b> {
             value_types: Vec::new(),
             uses: Vec::new(),
             value_names: Vec::new(),
+            out: Ir::default(),
+            ids: Vec::new(),
         };
         r.read_strings(get(Section::String))?;
         r.read_dialects(get(Section::Dialect))?;
@@ -992,15 +997,35 @@ impl Scope {
 }
 
 impl Reader<'_> {
-    /// The root op
-    pub fn read(mut self) -> Result<Operation<'static>, Error> {
+    /// The root op, a module of it alone
+    pub fn read(mut self) -> Result<Module<'static>, Error> {
         let mut c = Cursor::new(self.ir);
         c.var_flag().ok_or_else(|| bad("IR section"))?;
         let mut scope = Scope::default();
         let mut next = scope.reserve(0);
         let root = self.read_op(&mut c, &mut scope, &mut next)?;
         self.name_all(&root);
-        self.convert(root)
+        let op = self.convert(root, &[])?;
+        Ok(Module { items: vec![Item::Op(op)], ir: self.out })
+    }
+
+    /// The id value `key` gets in the IR read
+    fn id(&mut self, key: usize) -> ValueId {
+        if self.ids.len() <= key {
+            self.ids.resize(key + 1, None);
+        }
+        if let Some(v) = self.ids[key] {
+            return v;
+        }
+        let v = self.out.value(0);
+        self.ids[key] = Some(v);
+        v
+    }
+
+    /// Names `v` as `%name`, or `%name#index` in its pack
+    fn name_as(&mut self, v: ValueId, name: &str, index: Option<u32>) {
+        let head = self.out.names.head(0, String::from(name));
+        self.out.names.name(v, Some(Name { head, index }));
     }
 
     fn new_value(&mut self, ty: usize) -> usize {
@@ -1153,14 +1178,18 @@ impl Reader<'_> {
         }
     }
 
-    fn convert(&mut self, op: ROp) -> Result<Operation<'static>, Error> {
+    /// `op` as an mlirformat op in the IR read; `here` are the blocks of its region (its successors')
+    fn convert(&mut self, op: ROp, here: &[BlockId]) -> Result<Operation<'static>, Error> {
         let (name, registered) = self.names.get(op.name).cloned().ok_or_else(|| bad("op name"))?;
         let mut results = Vec::new();
         let mut result_types = Vec::new();
         if let Some(first) = op.results.first() {
-            let count = (op.results.len() > 1).then_some(op.results.len() as u32);
-            results.push(ResultDef { name: self.value_names[*first].0.clone().into(), count });
-            for r in &op.results {
+            let pack = self.value_names[*first].0.clone();
+            let many = op.results.len() > 1;
+            for (i, r) in op.results.iter().enumerate() {
+                let v = self.id(*r);
+                self.name_as(v, &pack, many.then_some(i as u32));
+                results.push(v);
                 result_types.push(self.ty(self.value_types[*r] as u64)?);
             }
         }
@@ -1168,8 +1197,7 @@ impl Reader<'_> {
         let mut inputs = Vec::new();
         for cell in &op.operands {
             let key = self.uses[*cell].ok_or_else(|| bad("use of a value never defined"))?;
-            let (n, i) = self.value_names[key].clone();
-            operands.push(Value { name: n.into(), index: i });
+            operands.push(self.id(key));
             inputs.push(self.ty(self.value_types[key] as u64)?);
         }
         let properties = match op.props {
@@ -1184,10 +1212,11 @@ impl Reader<'_> {
             None => Vec::new(),
         };
         let loc = Self::loc_text(&self.attr(op.loc as u64)?);
-        let successors = op.successors.iter().map(|s| format!("bb{s}").into()).collect();
+        let successors = op.successors.iter().map(|s| here.get(*s as usize).copied().ok_or_else(|| bad("successor"))).collect::<Result<Vec<_>, _>>()?;
         let mut regions = Vec::new();
         for r in op.regions {
-            let mut blocks = Vec::new();
+            let region = self.out.region(0);
+            let blocks: Vec<BlockId> = r.blocks.iter().map(|_| self.out.block(region, BlockNode::default())).collect();
             for (k, b) in r.blocks.into_iter().enumerate() {
                 let mut args = Vec::new();
                 for (key, l) in &b.args {
@@ -1195,13 +1224,19 @@ impl Reader<'_> {
                         Some(l) => Self::loc_text(&self.attr(*l as u64)?),
                         None => String::from(Self::UNKNOWN),
                     };
-                    args.push(BlockArg { name: self.value_names[*key].0.clone().into(), ty: self.ty(self.value_types[*key] as u64)?, loc: Some(loc.into()) });
+                    let value = self.id(*key);
+                    let n = self.value_names[*key].0.clone();
+                    self.name_as(value, &n, None);
+                    args.push(BlockArg { value, ty: self.ty(self.value_types[*key] as u64)?, loc: Some(loc.into()) });
                 }
-                let label = if k == 0 && args.is_empty() && !b.ops.is_empty() { None } else { Some(format!("bb{k}").into()) };
-                let ops = b.ops.into_iter().map(|o| self.convert(o)).collect::<Result<Vec<_>, _>>()?;
-                blocks.push(Block { label, args, ops });
+                if !(k == 0 && args.is_empty() && !b.ops.is_empty()) {
+                    let head = self.out.names.head(0, format!("bb{k}"));
+                    self.out.names.label_as(blocks[k], head);
+                }
+                let ops = b.ops.into_iter().map(|o| self.convert(o, &blocks)).collect::<Result<Vec<_>, _>>()?;
+                *self.out.node_mut(blocks[k]) = BlockNode { args, ops };
             }
-            regions.push(Region { blocks });
+            regions.push(region);
         }
         Ok(Operation { results, name: name.into(), operands, successors, properties, regions, attributes, ty: FunctionType { inputs, results: result_types }, loc: Some(loc.into()), raw: None })
     }

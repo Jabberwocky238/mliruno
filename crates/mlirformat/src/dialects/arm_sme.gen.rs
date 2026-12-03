@@ -1,20 +1,20 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 
-use mlirformat::{mlir, Attribute, Region, Str, Type, Value, __Vec as Vec};
+use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec as Vec};
 
 #[mlir::op("arm_sme.copy_tile", format = "$tile attr-dict `:` type($result)", results(result))]
 pub struct CopyTileOp<'a> {
     #[slot(result)]
-    pub tile: Value<'a>,
+    pub tile: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("arm_sme.extract_tile_slice", format = "$tile `[` $tile_slice_index `]` (`layout` `` $layout^)? attr-dict `:` type($result) `from` type($tile)", results(result))]
 pub struct ExtractTileSliceOp<'a> {
     #[slot(tile_ty)]
-    pub tile: Value<'a>,
+    pub tile: ValueId,
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[attr(dialect = "arm_sme.layout", default = "<horizontal>")]
     pub layout: Option<Attribute<'a>>,
     pub tile_ty: Type<'a>,
@@ -26,15 +26,15 @@ pub struct ExtractTileSliceOp<'a> {
 #[mlir::op("arm_sme.fmopa_2way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
 pub struct FMopa2WayOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(lhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(lhs_mask_ty, name = "lhsMask")]
-    pub lhs_mask: Vec<Value<'a>>,
+    pub lhs_mask: Vec<ValueId>,
     #[slot(rhs_mask_ty, name = "rhsMask")]
-    pub rhs_mask: Vec<Value<'a>>,
+    pub rhs_mask: Vec<ValueId>,
     #[slot(result)]
-    pub acc: Vec<Value<'a>>,
+    pub acc: Vec<ValueId>,
     pub lhs_ty: Type<'a>,
     #[dtype(i1 = lhs_ty)]
     pub lhs_mask_ty: Vec<Type<'a>>,
@@ -46,15 +46,15 @@ pub struct FMopa2WayOp<'a> {
 #[mlir::op("arm_sme.fmops_2way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
 pub struct FMops2WayOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(lhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(lhs_mask_ty, name = "lhsMask")]
-    pub lhs_mask: Vec<Value<'a>>,
+    pub lhs_mask: Vec<ValueId>,
     #[slot(rhs_mask_ty, name = "rhsMask")]
-    pub rhs_mask: Vec<Value<'a>>,
+    pub rhs_mask: Vec<ValueId>,
     #[slot(result)]
-    pub acc: Vec<Value<'a>>,
+    pub acc: Vec<ValueId>,
     pub lhs_ty: Type<'a>,
     #[dtype(i1 = lhs_ty)]
     pub lhs_mask_ty: Vec<Type<'a>>,
@@ -71,11 +71,11 @@ pub struct GetTileOp<'a> {
 #[mlir::op("arm_sme.insert_tile_slice", format = "$vector `,` $tile `[` $tile_slice_index `]` (`layout` `` $layout^)? attr-dict `:` type($vector) `into` type($result)", results(result))]
 pub struct InsertTileSliceOp<'a> {
     #[slot(vector_ty)]
-    pub vector: Value<'a>,
+    pub vector: ValueId,
     #[slot(result)]
-    pub tile: Value<'a>,
+    pub tile: ValueId,
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[attr(dialect = "arm_sme.layout", default = "<horizontal>")]
     pub layout: Option<Attribute<'a>>,
     pub vector_ty: Type<'a>,
@@ -92,11 +92,11 @@ pub struct aarch64_sme_cntsd<'a> {
 #[mlir::op("arm_sme.intr.ld1b.horiz")]
 pub struct aarch64_sme_ld1b_horiz<'a> {
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[slot(load_address_ty)]
-    pub load_address: Value<'a>,
+    pub load_address: ValueId,
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub predicate_ty: Type<'a>,
@@ -108,11 +108,11 @@ pub struct aarch64_sme_ld1b_horiz<'a> {
 #[mlir::op("arm_sme.intr.ld1b.vert")]
 pub struct aarch64_sme_ld1b_vert<'a> {
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[slot(load_address_ty)]
-    pub load_address: Value<'a>,
+    pub load_address: ValueId,
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub predicate_ty: Type<'a>,
@@ -124,11 +124,11 @@ pub struct aarch64_sme_ld1b_vert<'a> {
 #[mlir::op("arm_sme.intr.ld1d.horiz")]
 pub struct aarch64_sme_ld1d_horiz<'a> {
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[slot(load_address_ty)]
-    pub load_address: Value<'a>,
+    pub load_address: ValueId,
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub predicate_ty: Type<'a>,
@@ -140,11 +140,11 @@ pub struct aarch64_sme_ld1d_horiz<'a> {
 #[mlir::op("arm_sme.intr.ld1d.vert")]
 pub struct aarch64_sme_ld1d_vert<'a> {
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[slot(load_address_ty)]
-    pub load_address: Value<'a>,
+    pub load_address: ValueId,
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub predicate_ty: Type<'a>,
@@ -156,11 +156,11 @@ pub struct aarch64_sme_ld1d_vert<'a> {
 #[mlir::op("arm_sme.intr.ld1h.horiz")]
 pub struct aarch64_sme_ld1h_horiz<'a> {
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[slot(load_address_ty)]
-    pub load_address: Value<'a>,
+    pub load_address: ValueId,
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub predicate_ty: Type<'a>,
@@ -172,11 +172,11 @@ pub struct aarch64_sme_ld1h_horiz<'a> {
 #[mlir::op("arm_sme.intr.ld1h.vert")]
 pub struct aarch64_sme_ld1h_vert<'a> {
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[slot(load_address_ty)]
-    pub load_address: Value<'a>,
+    pub load_address: ValueId,
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub predicate_ty: Type<'a>,
@@ -188,11 +188,11 @@ pub struct aarch64_sme_ld1h_vert<'a> {
 #[mlir::op("arm_sme.intr.ld1q.horiz")]
 pub struct aarch64_sme_ld1q_horiz<'a> {
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[slot(load_address_ty)]
-    pub load_address: Value<'a>,
+    pub load_address: ValueId,
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub predicate_ty: Type<'a>,
@@ -204,11 +204,11 @@ pub struct aarch64_sme_ld1q_horiz<'a> {
 #[mlir::op("arm_sme.intr.ld1q.vert")]
 pub struct aarch64_sme_ld1q_vert<'a> {
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[slot(load_address_ty)]
-    pub load_address: Value<'a>,
+    pub load_address: ValueId,
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub predicate_ty: Type<'a>,
@@ -220,11 +220,11 @@ pub struct aarch64_sme_ld1q_vert<'a> {
 #[mlir::op("arm_sme.intr.ld1w.horiz")]
 pub struct aarch64_sme_ld1w_horiz<'a> {
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[slot(load_address_ty)]
-    pub load_address: Value<'a>,
+    pub load_address: ValueId,
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub predicate_ty: Type<'a>,
@@ -236,11 +236,11 @@ pub struct aarch64_sme_ld1w_horiz<'a> {
 #[mlir::op("arm_sme.intr.ld1w.vert")]
 pub struct aarch64_sme_ld1w_vert<'a> {
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[slot(load_address_ty)]
-    pub load_address: Value<'a>,
+    pub load_address: ValueId,
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub predicate_ty: Type<'a>,
@@ -252,13 +252,13 @@ pub struct aarch64_sme_ld1w_vert<'a> {
 #[mlir::op("arm_sme.intr.mopa")]
 pub struct aarch64_sme_mopa<'a> {
     #[slot(lhs_predicate_ty)]
-    pub lhs_predicate: Value<'a>,
+    pub lhs_predicate: ValueId,
     #[slot(rhs_predicate_ty)]
-    pub rhs_predicate: Value<'a>,
+    pub rhs_predicate: ValueId,
     #[slot(lhs_vector_ty)]
-    pub lhs_vector: Value<'a>,
+    pub lhs_vector: ValueId,
     #[slot(rhs_vector_ty)]
-    pub rhs_vector: Value<'a>,
+    pub rhs_vector: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub lhs_predicate_ty: Type<'a>,
@@ -270,13 +270,13 @@ pub struct aarch64_sme_mopa<'a> {
 #[mlir::op("arm_sme.intr.mopa.wide")]
 pub struct aarch64_sme_mopa_wide<'a> {
     #[slot(lhs_predicate_ty)]
-    pub lhs_predicate: Value<'a>,
+    pub lhs_predicate: ValueId,
     #[slot(rhs_predicate_ty)]
-    pub rhs_predicate: Value<'a>,
+    pub rhs_predicate: ValueId,
     #[slot(lhs_vector_ty)]
-    pub lhs_vector: Value<'a>,
+    pub lhs_vector: ValueId,
     #[slot(rhs_vector_ty)]
-    pub rhs_vector: Value<'a>,
+    pub rhs_vector: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub lhs_predicate_ty: Type<'a>,
@@ -288,13 +288,13 @@ pub struct aarch64_sme_mopa_wide<'a> {
 #[mlir::op("arm_sme.intr.mops")]
 pub struct aarch64_sme_mops<'a> {
     #[slot(lhs_predicate_ty)]
-    pub lhs_predicate: Value<'a>,
+    pub lhs_predicate: ValueId,
     #[slot(rhs_predicate_ty)]
-    pub rhs_predicate: Value<'a>,
+    pub rhs_predicate: ValueId,
     #[slot(lhs_vector_ty)]
-    pub lhs_vector: Value<'a>,
+    pub lhs_vector: ValueId,
     #[slot(rhs_vector_ty)]
-    pub rhs_vector: Value<'a>,
+    pub rhs_vector: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub lhs_predicate_ty: Type<'a>,
@@ -306,13 +306,13 @@ pub struct aarch64_sme_mops<'a> {
 #[mlir::op("arm_sme.intr.mops.wide")]
 pub struct aarch64_sme_mops_wide<'a> {
     #[slot(lhs_predicate_ty)]
-    pub lhs_predicate: Value<'a>,
+    pub lhs_predicate: ValueId,
     #[slot(rhs_predicate_ty)]
-    pub rhs_predicate: Value<'a>,
+    pub rhs_predicate: ValueId,
     #[slot(lhs_vector_ty)]
-    pub lhs_vector: Value<'a>,
+    pub lhs_vector: ValueId,
     #[slot(rhs_vector_ty)]
-    pub rhs_vector: Value<'a>,
+    pub rhs_vector: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub lhs_predicate_ty: Type<'a>,
@@ -324,11 +324,11 @@ pub struct aarch64_sme_mops_wide<'a> {
 #[mlir::op("arm_sme.intr.read.horiz", results(res))]
 pub struct aarch64_sme_read_horiz<'a> {
     #[slot(vector_ty)]
-    pub vector: Value<'a>,
+    pub vector: ValueId,
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub vector_ty: Type<'a>,
@@ -341,11 +341,11 @@ pub struct aarch64_sme_read_horiz<'a> {
 #[mlir::op("arm_sme.intr.read.vert", results(res))]
 pub struct aarch64_sme_read_vert<'a> {
     #[slot(vector_ty)]
-    pub vector: Value<'a>,
+    pub vector: ValueId,
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub vector_ty: Type<'a>,
@@ -358,13 +358,13 @@ pub struct aarch64_sme_read_vert<'a> {
 #[mlir::op("arm_sme.intr.smopa.wide")]
 pub struct aarch64_sme_smopa_wide<'a> {
     #[slot(lhs_predicate_ty)]
-    pub lhs_predicate: Value<'a>,
+    pub lhs_predicate: ValueId,
     #[slot(rhs_predicate_ty)]
-    pub rhs_predicate: Value<'a>,
+    pub rhs_predicate: ValueId,
     #[slot(lhs_vector_ty)]
-    pub lhs_vector: Value<'a>,
+    pub lhs_vector: ValueId,
     #[slot(rhs_vector_ty)]
-    pub rhs_vector: Value<'a>,
+    pub rhs_vector: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub lhs_predicate_ty: Type<'a>,
@@ -376,13 +376,13 @@ pub struct aarch64_sme_smopa_wide<'a> {
 #[mlir::op("arm_sme.intr.smopa.za32")]
 pub struct aarch64_sme_smopa_za32<'a> {
     #[slot(lhs_predicate_ty)]
-    pub lhs_predicate: Value<'a>,
+    pub lhs_predicate: ValueId,
     #[slot(rhs_predicate_ty)]
-    pub rhs_predicate: Value<'a>,
+    pub rhs_predicate: ValueId,
     #[slot(lhs_vector_ty)]
-    pub lhs_vector: Value<'a>,
+    pub lhs_vector: ValueId,
     #[slot(rhs_vector_ty)]
-    pub rhs_vector: Value<'a>,
+    pub rhs_vector: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub lhs_predicate_ty: Type<'a>,
@@ -394,13 +394,13 @@ pub struct aarch64_sme_smopa_za32<'a> {
 #[mlir::op("arm_sme.intr.smops.wide")]
 pub struct aarch64_sme_smops_wide<'a> {
     #[slot(lhs_predicate_ty)]
-    pub lhs_predicate: Value<'a>,
+    pub lhs_predicate: ValueId,
     #[slot(rhs_predicate_ty)]
-    pub rhs_predicate: Value<'a>,
+    pub rhs_predicate: ValueId,
     #[slot(lhs_vector_ty)]
-    pub lhs_vector: Value<'a>,
+    pub lhs_vector: ValueId,
     #[slot(rhs_vector_ty)]
-    pub rhs_vector: Value<'a>,
+    pub rhs_vector: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub lhs_predicate_ty: Type<'a>,
@@ -412,13 +412,13 @@ pub struct aarch64_sme_smops_wide<'a> {
 #[mlir::op("arm_sme.intr.smops.za32")]
 pub struct aarch64_sme_smops_za32<'a> {
     #[slot(lhs_predicate_ty)]
-    pub lhs_predicate: Value<'a>,
+    pub lhs_predicate: ValueId,
     #[slot(rhs_predicate_ty)]
-    pub rhs_predicate: Value<'a>,
+    pub rhs_predicate: ValueId,
     #[slot(lhs_vector_ty)]
-    pub lhs_vector: Value<'a>,
+    pub lhs_vector: ValueId,
     #[slot(rhs_vector_ty)]
-    pub rhs_vector: Value<'a>,
+    pub rhs_vector: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub lhs_predicate_ty: Type<'a>,
@@ -430,11 +430,11 @@ pub struct aarch64_sme_smops_za32<'a> {
 #[mlir::op("arm_sme.intr.st1b.horiz")]
 pub struct aarch64_sme_st1b_horiz<'a> {
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[slot(store_address_ty)]
-    pub store_address: Value<'a>,
+    pub store_address: ValueId,
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub predicate_ty: Type<'a>,
@@ -446,11 +446,11 @@ pub struct aarch64_sme_st1b_horiz<'a> {
 #[mlir::op("arm_sme.intr.st1b.vert")]
 pub struct aarch64_sme_st1b_vert<'a> {
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[slot(store_address_ty)]
-    pub store_address: Value<'a>,
+    pub store_address: ValueId,
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub predicate_ty: Type<'a>,
@@ -462,11 +462,11 @@ pub struct aarch64_sme_st1b_vert<'a> {
 #[mlir::op("arm_sme.intr.st1d.horiz")]
 pub struct aarch64_sme_st1d_horiz<'a> {
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[slot(store_address_ty)]
-    pub store_address: Value<'a>,
+    pub store_address: ValueId,
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub predicate_ty: Type<'a>,
@@ -478,11 +478,11 @@ pub struct aarch64_sme_st1d_horiz<'a> {
 #[mlir::op("arm_sme.intr.st1d.vert")]
 pub struct aarch64_sme_st1d_vert<'a> {
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[slot(store_address_ty)]
-    pub store_address: Value<'a>,
+    pub store_address: ValueId,
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub predicate_ty: Type<'a>,
@@ -494,11 +494,11 @@ pub struct aarch64_sme_st1d_vert<'a> {
 #[mlir::op("arm_sme.intr.st1h.horiz")]
 pub struct aarch64_sme_st1h_horiz<'a> {
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[slot(store_address_ty)]
-    pub store_address: Value<'a>,
+    pub store_address: ValueId,
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub predicate_ty: Type<'a>,
@@ -510,11 +510,11 @@ pub struct aarch64_sme_st1h_horiz<'a> {
 #[mlir::op("arm_sme.intr.st1h.vert")]
 pub struct aarch64_sme_st1h_vert<'a> {
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[slot(store_address_ty)]
-    pub store_address: Value<'a>,
+    pub store_address: ValueId,
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub predicate_ty: Type<'a>,
@@ -526,11 +526,11 @@ pub struct aarch64_sme_st1h_vert<'a> {
 #[mlir::op("arm_sme.intr.st1q.horiz")]
 pub struct aarch64_sme_st1q_horiz<'a> {
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[slot(store_address_ty)]
-    pub store_address: Value<'a>,
+    pub store_address: ValueId,
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub predicate_ty: Type<'a>,
@@ -542,11 +542,11 @@ pub struct aarch64_sme_st1q_horiz<'a> {
 #[mlir::op("arm_sme.intr.st1q.vert")]
 pub struct aarch64_sme_st1q_vert<'a> {
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[slot(store_address_ty)]
-    pub store_address: Value<'a>,
+    pub store_address: ValueId,
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub predicate_ty: Type<'a>,
@@ -558,11 +558,11 @@ pub struct aarch64_sme_st1q_vert<'a> {
 #[mlir::op("arm_sme.intr.st1w.horiz")]
 pub struct aarch64_sme_st1w_horiz<'a> {
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[slot(store_address_ty)]
-    pub store_address: Value<'a>,
+    pub store_address: ValueId,
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub predicate_ty: Type<'a>,
@@ -574,11 +574,11 @@ pub struct aarch64_sme_st1w_horiz<'a> {
 #[mlir::op("arm_sme.intr.st1w.vert")]
 pub struct aarch64_sme_st1w_vert<'a> {
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[slot(store_address_ty)]
-    pub store_address: Value<'a>,
+    pub store_address: ValueId,
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub predicate_ty: Type<'a>,
@@ -590,11 +590,11 @@ pub struct aarch64_sme_st1w_vert<'a> {
 #[mlir::op("arm_sme.intr.str")]
 pub struct aarch64_sme_str<'a> {
     #[slot(index_ty)]
-    pub index: Value<'a>,
+    pub index: ValueId,
     #[slot(store_address_ty)]
-    pub store_address: Value<'a>,
+    pub store_address: ValueId,
     #[slot(offset_ty)]
-    pub offset: Value<'a>,
+    pub offset: ValueId,
     #[dtype(is = i32)]
     pub index_ty: Type<'a>,
     pub store_address_ty: Type<'a>,
@@ -605,13 +605,13 @@ pub struct aarch64_sme_str<'a> {
 #[mlir::op("arm_sme.intr.sumopa.wide")]
 pub struct aarch64_sme_sumopa_wide<'a> {
     #[slot(lhs_predicate_ty)]
-    pub lhs_predicate: Value<'a>,
+    pub lhs_predicate: ValueId,
     #[slot(rhs_predicate_ty)]
-    pub rhs_predicate: Value<'a>,
+    pub rhs_predicate: ValueId,
     #[slot(lhs_vector_ty)]
-    pub lhs_vector: Value<'a>,
+    pub lhs_vector: ValueId,
     #[slot(rhs_vector_ty)]
-    pub rhs_vector: Value<'a>,
+    pub rhs_vector: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub lhs_predicate_ty: Type<'a>,
@@ -623,13 +623,13 @@ pub struct aarch64_sme_sumopa_wide<'a> {
 #[mlir::op("arm_sme.intr.sumops.wide")]
 pub struct aarch64_sme_sumops_wide<'a> {
     #[slot(lhs_predicate_ty)]
-    pub lhs_predicate: Value<'a>,
+    pub lhs_predicate: ValueId,
     #[slot(rhs_predicate_ty)]
-    pub rhs_predicate: Value<'a>,
+    pub rhs_predicate: ValueId,
     #[slot(lhs_vector_ty)]
-    pub lhs_vector: Value<'a>,
+    pub lhs_vector: ValueId,
     #[slot(rhs_vector_ty)]
-    pub rhs_vector: Value<'a>,
+    pub rhs_vector: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub lhs_predicate_ty: Type<'a>,
@@ -641,13 +641,13 @@ pub struct aarch64_sme_sumops_wide<'a> {
 #[mlir::op("arm_sme.intr.umopa.wide")]
 pub struct aarch64_sme_umopa_wide<'a> {
     #[slot(lhs_predicate_ty)]
-    pub lhs_predicate: Value<'a>,
+    pub lhs_predicate: ValueId,
     #[slot(rhs_predicate_ty)]
-    pub rhs_predicate: Value<'a>,
+    pub rhs_predicate: ValueId,
     #[slot(lhs_vector_ty)]
-    pub lhs_vector: Value<'a>,
+    pub lhs_vector: ValueId,
     #[slot(rhs_vector_ty)]
-    pub rhs_vector: Value<'a>,
+    pub rhs_vector: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub lhs_predicate_ty: Type<'a>,
@@ -659,13 +659,13 @@ pub struct aarch64_sme_umopa_wide<'a> {
 #[mlir::op("arm_sme.intr.umopa.za32")]
 pub struct aarch64_sme_umopa_za32<'a> {
     #[slot(lhs_predicate_ty)]
-    pub lhs_predicate: Value<'a>,
+    pub lhs_predicate: ValueId,
     #[slot(rhs_predicate_ty)]
-    pub rhs_predicate: Value<'a>,
+    pub rhs_predicate: ValueId,
     #[slot(lhs_vector_ty)]
-    pub lhs_vector: Value<'a>,
+    pub lhs_vector: ValueId,
     #[slot(rhs_vector_ty)]
-    pub rhs_vector: Value<'a>,
+    pub rhs_vector: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub lhs_predicate_ty: Type<'a>,
@@ -677,13 +677,13 @@ pub struct aarch64_sme_umopa_za32<'a> {
 #[mlir::op("arm_sme.intr.umops.wide")]
 pub struct aarch64_sme_umops_wide<'a> {
     #[slot(lhs_predicate_ty)]
-    pub lhs_predicate: Value<'a>,
+    pub lhs_predicate: ValueId,
     #[slot(rhs_predicate_ty)]
-    pub rhs_predicate: Value<'a>,
+    pub rhs_predicate: ValueId,
     #[slot(lhs_vector_ty)]
-    pub lhs_vector: Value<'a>,
+    pub lhs_vector: ValueId,
     #[slot(rhs_vector_ty)]
-    pub rhs_vector: Value<'a>,
+    pub rhs_vector: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub lhs_predicate_ty: Type<'a>,
@@ -695,13 +695,13 @@ pub struct aarch64_sme_umops_wide<'a> {
 #[mlir::op("arm_sme.intr.umops.za32")]
 pub struct aarch64_sme_umops_za32<'a> {
     #[slot(lhs_predicate_ty)]
-    pub lhs_predicate: Value<'a>,
+    pub lhs_predicate: ValueId,
     #[slot(rhs_predicate_ty)]
-    pub rhs_predicate: Value<'a>,
+    pub rhs_predicate: ValueId,
     #[slot(lhs_vector_ty)]
-    pub lhs_vector: Value<'a>,
+    pub lhs_vector: ValueId,
     #[slot(rhs_vector_ty)]
-    pub rhs_vector: Value<'a>,
+    pub rhs_vector: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub lhs_predicate_ty: Type<'a>,
@@ -713,13 +713,13 @@ pub struct aarch64_sme_umops_za32<'a> {
 #[mlir::op("arm_sme.intr.usmopa.wide")]
 pub struct aarch64_sme_usmopa_wide<'a> {
     #[slot(lhs_predicate_ty)]
-    pub lhs_predicate: Value<'a>,
+    pub lhs_predicate: ValueId,
     #[slot(rhs_predicate_ty)]
-    pub rhs_predicate: Value<'a>,
+    pub rhs_predicate: ValueId,
     #[slot(lhs_vector_ty)]
-    pub lhs_vector: Value<'a>,
+    pub lhs_vector: ValueId,
     #[slot(rhs_vector_ty)]
-    pub rhs_vector: Value<'a>,
+    pub rhs_vector: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub lhs_predicate_ty: Type<'a>,
@@ -731,13 +731,13 @@ pub struct aarch64_sme_usmopa_wide<'a> {
 #[mlir::op("arm_sme.intr.usmops.wide")]
 pub struct aarch64_sme_usmops_wide<'a> {
     #[slot(lhs_predicate_ty)]
-    pub lhs_predicate: Value<'a>,
+    pub lhs_predicate: ValueId,
     #[slot(rhs_predicate_ty)]
-    pub rhs_predicate: Value<'a>,
+    pub rhs_predicate: ValueId,
     #[slot(lhs_vector_ty)]
-    pub lhs_vector: Value<'a>,
+    pub lhs_vector: ValueId,
     #[slot(rhs_vector_ty)]
-    pub rhs_vector: Value<'a>,
+    pub rhs_vector: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     pub lhs_predicate_ty: Type<'a>,
@@ -749,11 +749,11 @@ pub struct aarch64_sme_usmops_wide<'a> {
 #[mlir::op("arm_sme.intr.write.horiz")]
 pub struct aarch64_sme_write_horiz<'a> {
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[slot(vector_ty)]
-    pub vector: Value<'a>,
+    pub vector: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     #[dtype(is = i32)]
@@ -765,11 +765,11 @@ pub struct aarch64_sme_write_horiz<'a> {
 #[mlir::op("arm_sme.intr.write.vert")]
 pub struct aarch64_sme_write_vert<'a> {
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[slot(vector_ty)]
-    pub vector: Value<'a>,
+    pub vector: ValueId,
     #[attr(int = "i32")]
     pub tile_id: Attribute<'a>,
     #[dtype(is = i32)]
@@ -787,15 +787,15 @@ pub struct aarch64_sme_zero<'a> {
 #[mlir::op("arm_sme.load_tile_slice", format = "$base `[` $indices `]` `,` $mask `,` $tile `,` $tile_slice_index (`layout` `` $layout^)? attr-dict `:` type($base) `,` type($mask) `,` type($result)", results(result))]
 pub struct LoadTileSliceOp<'a> {
     #[slot(base_ty)]
-    pub base: Value<'a>,
+    pub base: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(result)]
-    pub tile: Value<'a>,
+    pub tile: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[attr(dialect = "arm_sme.layout", default = "<horizontal>")]
     pub layout: Option<Attribute<'a>>,
     pub base_ty: Type<'a>,
@@ -810,15 +810,15 @@ pub struct LoadTileSliceOp<'a> {
 #[mlir::op("arm_sme.outerproduct", format = "$lhs `,` $rhs oilist( `kind` `` $kind | `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs)", results(result))]
 pub struct OuterProductOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(lhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(lhs_mask_ty, name = "lhsMask")]
-    pub lhs_mask: Vec<Value<'a>>,
+    pub lhs_mask: Vec<ValueId>,
     #[slot(rhs_mask_ty, name = "rhsMask")]
-    pub rhs_mask: Vec<Value<'a>>,
+    pub rhs_mask: Vec<ValueId>,
     #[slot(acc_ty)]
-    pub acc: Vec<Value<'a>>,
+    pub acc: Vec<ValueId>,
     #[attr(dialect = "arm_sme.kind", default = "<add>")]
     pub kind: Option<Attribute<'a>>,
     pub lhs_ty: Type<'a>,
@@ -835,15 +835,15 @@ pub struct OuterProductOp<'a> {
 #[mlir::op("arm_sme.smopa_2way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
 pub struct SMopa2WayOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(lhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(lhs_mask_ty, name = "lhsMask")]
-    pub lhs_mask: Vec<Value<'a>>,
+    pub lhs_mask: Vec<ValueId>,
     #[slot(rhs_mask_ty, name = "rhsMask")]
-    pub rhs_mask: Vec<Value<'a>>,
+    pub rhs_mask: Vec<ValueId>,
     #[slot(result)]
-    pub acc: Vec<Value<'a>>,
+    pub acc: Vec<ValueId>,
     pub lhs_ty: Type<'a>,
     #[dtype(i1 = lhs_ty)]
     pub lhs_mask_ty: Vec<Type<'a>>,
@@ -855,15 +855,15 @@ pub struct SMopa2WayOp<'a> {
 #[mlir::op("arm_sme.smopa_4way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
 pub struct SMopa4WayOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(lhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(lhs_mask_ty, name = "lhsMask")]
-    pub lhs_mask: Vec<Value<'a>>,
+    pub lhs_mask: Vec<ValueId>,
     #[slot(rhs_mask_ty, name = "rhsMask")]
-    pub rhs_mask: Vec<Value<'a>>,
+    pub rhs_mask: Vec<ValueId>,
     #[slot(result)]
-    pub acc: Vec<Value<'a>>,
+    pub acc: Vec<ValueId>,
     pub lhs_ty: Type<'a>,
     #[dtype(i1 = lhs_ty)]
     pub lhs_mask_ty: Vec<Type<'a>>,
@@ -875,15 +875,15 @@ pub struct SMopa4WayOp<'a> {
 #[mlir::op("arm_sme.smops_2way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
 pub struct SMops2WayOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(lhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(lhs_mask_ty, name = "lhsMask")]
-    pub lhs_mask: Vec<Value<'a>>,
+    pub lhs_mask: Vec<ValueId>,
     #[slot(rhs_mask_ty, name = "rhsMask")]
-    pub rhs_mask: Vec<Value<'a>>,
+    pub rhs_mask: Vec<ValueId>,
     #[slot(result)]
-    pub acc: Vec<Value<'a>>,
+    pub acc: Vec<ValueId>,
     pub lhs_ty: Type<'a>,
     #[dtype(i1 = lhs_ty)]
     pub lhs_mask_ty: Vec<Type<'a>>,
@@ -895,15 +895,15 @@ pub struct SMops2WayOp<'a> {
 #[mlir::op("arm_sme.smops_4way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
 pub struct SMops4WayOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(lhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(lhs_mask_ty, name = "lhsMask")]
-    pub lhs_mask: Vec<Value<'a>>,
+    pub lhs_mask: Vec<ValueId>,
     #[slot(rhs_mask_ty, name = "rhsMask")]
-    pub rhs_mask: Vec<Value<'a>>,
+    pub rhs_mask: Vec<ValueId>,
     #[slot(result)]
-    pub acc: Vec<Value<'a>>,
+    pub acc: Vec<ValueId>,
     pub lhs_ty: Type<'a>,
     #[dtype(i1 = lhs_ty)]
     pub lhs_mask_ty: Vec<Type<'a>>,
@@ -915,15 +915,15 @@ pub struct SMops4WayOp<'a> {
 #[mlir::op("arm_sme.store_tile_slice", format = "$tile `,` $tile_slice_index `,` $mask `,` $base `[` $indices `]` (`layout` `` $layout^)? attr-dict `:` type($base) `,` type($mask) `,` type($tile)")]
 pub struct StoreTileSliceOp<'a> {
     #[slot(tile_ty)]
-    pub tile: Value<'a>,
+    pub tile: ValueId,
     #[slot(tile_slice_index_ty)]
-    pub tile_slice_index: Value<'a>,
+    pub tile_slice_index: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(base_ty)]
-    pub base: Value<'a>,
+    pub base: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     #[attr(dialect = "arm_sme.layout", default = "<horizontal>")]
     pub layout: Option<Attribute<'a>>,
     pub tile_ty: Type<'a>,
@@ -946,15 +946,15 @@ pub struct StreamingVLOp<'a> {
 #[mlir::op("arm_sme.sumopa_4way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
 pub struct SuMopa4WayOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(lhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(lhs_mask_ty, name = "lhsMask")]
-    pub lhs_mask: Vec<Value<'a>>,
+    pub lhs_mask: Vec<ValueId>,
     #[slot(rhs_mask_ty, name = "rhsMask")]
-    pub rhs_mask: Vec<Value<'a>>,
+    pub rhs_mask: Vec<ValueId>,
     #[slot(result)]
-    pub acc: Vec<Value<'a>>,
+    pub acc: Vec<ValueId>,
     pub lhs_ty: Type<'a>,
     #[dtype(i1 = lhs_ty)]
     pub lhs_mask_ty: Vec<Type<'a>>,
@@ -966,15 +966,15 @@ pub struct SuMopa4WayOp<'a> {
 #[mlir::op("arm_sme.sumops_4way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
 pub struct SuMops4WayOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(lhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(lhs_mask_ty, name = "lhsMask")]
-    pub lhs_mask: Vec<Value<'a>>,
+    pub lhs_mask: Vec<ValueId>,
     #[slot(rhs_mask_ty, name = "rhsMask")]
-    pub rhs_mask: Vec<Value<'a>>,
+    pub rhs_mask: Vec<ValueId>,
     #[slot(result)]
-    pub acc: Vec<Value<'a>>,
+    pub acc: Vec<ValueId>,
     pub lhs_ty: Type<'a>,
     #[dtype(i1 = lhs_ty)]
     pub lhs_mask_ty: Vec<Type<'a>>,
@@ -986,13 +986,13 @@ pub struct SuMops4WayOp<'a> {
 #[mlir::op("arm_sme.tile_load", format = "$base `[` $indices `]` (`,` $padding `,` $mask^)? (`layout` `` $layout^)?attr-dict `:` type($base) `,` type($result)", results(result))]
 pub struct TileLoadOp<'a> {
     #[slot(base_ty)]
-    pub base: Value<'a>,
+    pub base: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     #[slot(padding_ty)]
-    pub padding: Vec<Value<'a>>,
+    pub padding: Vec<ValueId>,
     #[slot(mask_ty)]
-    pub mask: Vec<Value<'a>>,
+    pub mask: Vec<ValueId>,
     #[attr(dialect = "arm_sme.layout", default = "<horizontal>")]
     pub layout: Option<Attribute<'a>>,
     pub base_ty: Type<'a>,
@@ -1008,13 +1008,13 @@ pub struct TileLoadOp<'a> {
 #[mlir::op("arm_sme.tile_store", format = "$valueToStore `,` $base `[` $indices `]` (`,` $mask^)? (`layout` `` $layout^)?attr-dict `:` type($base) `,` type($valueToStore)")]
 pub struct TileStoreOp<'a> {
     #[slot(value_to_store_ty, name = "valueToStore")]
-    pub value_to_store: Value<'a>,
+    pub value_to_store: ValueId,
     #[slot(base_ty)]
-    pub base: Value<'a>,
+    pub base: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     #[slot(mask_ty)]
-    pub mask: Vec<Value<'a>>,
+    pub mask: Vec<ValueId>,
     #[attr(dialect = "arm_sme.layout", default = "<horizontal>")]
     pub layout: Option<Attribute<'a>>,
     pub value_to_store_ty: Type<'a>,
@@ -1028,15 +1028,15 @@ pub struct TileStoreOp<'a> {
 #[mlir::op("arm_sme.umopa_2way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
 pub struct UMopa2WayOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(lhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(lhs_mask_ty, name = "lhsMask")]
-    pub lhs_mask: Vec<Value<'a>>,
+    pub lhs_mask: Vec<ValueId>,
     #[slot(rhs_mask_ty, name = "rhsMask")]
-    pub rhs_mask: Vec<Value<'a>>,
+    pub rhs_mask: Vec<ValueId>,
     #[slot(result)]
-    pub acc: Vec<Value<'a>>,
+    pub acc: Vec<ValueId>,
     pub lhs_ty: Type<'a>,
     #[dtype(i1 = lhs_ty)]
     pub lhs_mask_ty: Vec<Type<'a>>,
@@ -1048,15 +1048,15 @@ pub struct UMopa2WayOp<'a> {
 #[mlir::op("arm_sme.umopa_4way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
 pub struct UMopa4WayOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(lhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(lhs_mask_ty, name = "lhsMask")]
-    pub lhs_mask: Vec<Value<'a>>,
+    pub lhs_mask: Vec<ValueId>,
     #[slot(rhs_mask_ty, name = "rhsMask")]
-    pub rhs_mask: Vec<Value<'a>>,
+    pub rhs_mask: Vec<ValueId>,
     #[slot(result)]
-    pub acc: Vec<Value<'a>>,
+    pub acc: Vec<ValueId>,
     pub lhs_ty: Type<'a>,
     #[dtype(i1 = lhs_ty)]
     pub lhs_mask_ty: Vec<Type<'a>>,
@@ -1068,15 +1068,15 @@ pub struct UMopa4WayOp<'a> {
 #[mlir::op("arm_sme.umops_2way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
 pub struct UMops2WayOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(lhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(lhs_mask_ty, name = "lhsMask")]
-    pub lhs_mask: Vec<Value<'a>>,
+    pub lhs_mask: Vec<ValueId>,
     #[slot(rhs_mask_ty, name = "rhsMask")]
-    pub rhs_mask: Vec<Value<'a>>,
+    pub rhs_mask: Vec<ValueId>,
     #[slot(result)]
-    pub acc: Vec<Value<'a>>,
+    pub acc: Vec<ValueId>,
     pub lhs_ty: Type<'a>,
     #[dtype(i1 = lhs_ty)]
     pub lhs_mask_ty: Vec<Type<'a>>,
@@ -1088,15 +1088,15 @@ pub struct UMops2WayOp<'a> {
 #[mlir::op("arm_sme.umops_4way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
 pub struct UMops4WayOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(lhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(lhs_mask_ty, name = "lhsMask")]
-    pub lhs_mask: Vec<Value<'a>>,
+    pub lhs_mask: Vec<ValueId>,
     #[slot(rhs_mask_ty, name = "rhsMask")]
-    pub rhs_mask: Vec<Value<'a>>,
+    pub rhs_mask: Vec<ValueId>,
     #[slot(result)]
-    pub acc: Vec<Value<'a>>,
+    pub acc: Vec<ValueId>,
     pub lhs_ty: Type<'a>,
     #[dtype(i1 = lhs_ty)]
     pub lhs_mask_ty: Vec<Type<'a>>,
@@ -1108,15 +1108,15 @@ pub struct UMops4WayOp<'a> {
 #[mlir::op("arm_sme.usmopa_4way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
 pub struct UsMopa4WayOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(lhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(lhs_mask_ty, name = "lhsMask")]
-    pub lhs_mask: Vec<Value<'a>>,
+    pub lhs_mask: Vec<ValueId>,
     #[slot(rhs_mask_ty, name = "rhsMask")]
-    pub rhs_mask: Vec<Value<'a>>,
+    pub rhs_mask: Vec<ValueId>,
     #[slot(result)]
-    pub acc: Vec<Value<'a>>,
+    pub acc: Vec<ValueId>,
     pub lhs_ty: Type<'a>,
     #[dtype(i1 = lhs_ty)]
     pub lhs_mask_ty: Vec<Type<'a>>,
@@ -1128,15 +1128,15 @@ pub struct UsMopa4WayOp<'a> {
 #[mlir::op("arm_sme.usmops_4way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
 pub struct UsMops4WayOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(lhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(lhs_mask_ty, name = "lhsMask")]
-    pub lhs_mask: Vec<Value<'a>>,
+    pub lhs_mask: Vec<ValueId>,
     #[slot(rhs_mask_ty, name = "rhsMask")]
-    pub rhs_mask: Vec<Value<'a>>,
+    pub rhs_mask: Vec<ValueId>,
     #[slot(result)]
-    pub acc: Vec<Value<'a>>,
+    pub acc: Vec<ValueId>,
     pub lhs_ty: Type<'a>,
     #[dtype(i1 = lhs_ty)]
     pub lhs_mask_ty: Vec<Type<'a>>,

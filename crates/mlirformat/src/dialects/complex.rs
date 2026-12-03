@@ -1,11 +1,11 @@
-use crate::{Attribute, Type, Value, mlir};
+use crate::{Attribute, Type, ValueId, mlir};
 
 macro_rules! unary {
     ($($ty:ident = $name:literal),* $(,)?) => {$(
         #[mlir::op($name, format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(ty))]
         pub struct $ty<'a> {
             #[slot(ty)]
-            pub complex: Value<'a>,
+            pub complex: ValueId,
             #[attr(dialect = "arith.fastmath", default = "<none>")]
             pub fastmath: Option<Attribute<'a>>,
             pub ty: Type<'a>,
@@ -18,7 +18,7 @@ macro_rules! part {
         #[mlir::op($name, format = "$complex (`fastmath` `` $fastmath^)? attr-dict `:` type($complex)", results(result))]
         pub struct $ty<'a> {
             #[slot(ty)]
-            pub complex: Value<'a>,
+            pub complex: ValueId,
             #[attr(dialect = "arith.fastmath", default = "<none>")]
             pub fastmath: Option<Attribute<'a>>,
             pub ty: Type<'a>,
@@ -33,9 +33,9 @@ macro_rules! binary {
         #[mlir::op($name, format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result))]
         pub struct $ty<'a> {
             #[slot(result)]
-            pub lhs: Value<'a>,
+            pub lhs: ValueId,
             #[slot(result)]
-            pub rhs: Value<'a>,
+            pub rhs: ValueId,
             #[attr(dialect = "arith.fastmath", default = "<none>")]
             pub fastmath: Option<Attribute<'a>>,
             pub result: Type<'a>,
@@ -48,9 +48,9 @@ macro_rules! compare {
         #[mlir::op($name, format = "$lhs `,` $rhs attr-dict `:` type($lhs)", results(result))]
         pub struct $ty<'a> {
             #[slot(ty)]
-            pub lhs: Value<'a>,
+            pub lhs: ValueId,
             #[slot(ty)]
-            pub rhs: Value<'a>,
+            pub rhs: ValueId,
             pub ty: Type<'a>,
             #[dtype(is = i1)]
             pub result: Type<'a>,
@@ -82,9 +82,9 @@ pub struct ConstantOp<'a> {
 #[mlir::op("complex.create", format = "$real `,` $imaginary attr-dict `:` type($complex)", results(complex))]
 pub struct CreateOp<'a> {
     #[slot(elem)]
-    pub real: Value<'a>,
+    pub real: ValueId,
     #[slot(elem)]
-    pub imaginary: Value<'a>,
+    pub imaginary: ValueId,
     #[dtype(el = complex)]
     pub elem: Type<'a>,
     pub complex: Type<'a>,
@@ -93,7 +93,7 @@ pub struct CreateOp<'a> {
 #[mlir::op("complex.bitcast", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result))]
 pub struct BitcastOp<'a> {
     #[slot(in_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub in_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -101,9 +101,9 @@ pub struct BitcastOp<'a> {
 #[mlir::op("complex.powi", format = "$lhs `,` $rhs (`fastmath` `` $fastmath^)? attr-dict `:` type($result) `,` type($rhs)", results(result))]
 pub struct PowiOp<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[attr(dialect = "arith.fastmath")]
     pub fastmath: Option<Attribute<'a>>,
     pub result: Type<'a>,

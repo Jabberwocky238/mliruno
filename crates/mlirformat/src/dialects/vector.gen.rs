@@ -1,6 +1,6 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 
-use mlirformat::{mlir, Attribute, Region, Str, Type, Value, __Vec as Vec};
+use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec as Vec};
 
 #[mlir::op("vector.vscale", format = "attr-dict", results(res))]
 pub struct VectorScaleOp<'a> {
@@ -11,7 +11,7 @@ pub struct VectorScaleOp<'a> {
 #[mlir::op("vector.bitcast", format = "$source attr-dict `:` type($source) `to` type($result)", results(result))]
 pub struct BitCastOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     pub source_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -19,7 +19,7 @@ pub struct BitCastOp<'a> {
 #[mlir::op("vector.broadcast", format = "$source attr-dict `:` type($source) `to` type($vector)", results(vector))]
 pub struct BroadcastOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     pub source_ty: Type<'a>,
     pub vector: Type<'a>,
 }
@@ -27,13 +27,13 @@ pub struct BroadcastOp<'a> {
 #[mlir::op("vector.compressstore", format = "$base `[` $indices `]` `,` $mask `,` $valueToStore attr-dict `:` type($base) `,` type($mask) `,` type($valueToStore)")]
 pub struct CompressStoreOp<'a> {
     #[slot(base_ty)]
-    pub base: Value<'a>,
+    pub base: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(value_to_store_ty, name = "valueToStore")]
-    pub value_to_store: Value<'a>,
+    pub value_to_store: ValueId,
     #[attr(int = "i64")]
     pub alignment: Option<Attribute<'a>>,
     pub base_ty: Type<'a>,
@@ -53,11 +53,11 @@ pub struct ConstantMaskOp<'a> {
 #[mlir::op("vector.contract", results(result))]
 pub struct ContractionOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(acc_ty)]
-    pub acc: Value<'a>,
+    pub acc: ValueId,
     pub indexing_maps: Attribute<'a>,
     pub iterator_types: Attribute<'a>,
     #[attr(dialect = "vector.kind", default = "<add>")]
@@ -73,7 +73,7 @@ pub struct ContractionOp<'a> {
 #[mlir::op("vector.create_mask", format = "$mask_dim_sizes attr-dict `:` qualified(type($result))", results(result))]
 pub struct CreateMaskOp<'a> {
     #[slot(mask_dim_sizes_ty)]
-    pub mask_dim_sizes: Vec<Value<'a>>,
+    pub mask_dim_sizes: Vec<ValueId>,
     #[dtype(is = index)]
     pub mask_dim_sizes_ty: Type<'a>,
     pub result: Type<'a>,
@@ -82,7 +82,7 @@ pub struct CreateMaskOp<'a> {
 #[mlir::op("vector.deinterleave", format = "$source attr-dict `:` type($source) `->` type($res1)", results(res1, res2))]
 pub struct DeinterleaveOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     pub source_ty: Type<'a>,
     pub res1: Type<'a>,
     #[dtype(eq = res1)]
@@ -92,13 +92,13 @@ pub struct DeinterleaveOp<'a> {
 #[mlir::op("vector.expandload", format = "$base `[` $indices `]` `,` $mask `,` $pass_thru attr-dict `:` type($base) `,` type($mask) `,` type($pass_thru) `into` type($result)", results(result))]
 pub struct ExpandLoadOp<'a> {
     #[slot(base_ty)]
-    pub base: Value<'a>,
+    pub base: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(pass_thru_ty)]
-    pub pass_thru: Value<'a>,
+    pub pass_thru: ValueId,
     #[attr(int = "i64")]
     pub alignment: Option<Attribute<'a>>,
     pub base_ty: Type<'a>,
@@ -112,9 +112,9 @@ pub struct ExpandLoadOp<'a> {
 #[mlir::op("vector.extract", format = "$source `` custom<DynamicIndexList>($dynamic_position, $static_position) attr-dict `:` type($result) `from` type($source)", results(result))]
 pub struct ExtractOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     #[slot(dynamic_position_ty)]
-    pub dynamic_position: Vec<Value<'a>>,
+    pub dynamic_position: Vec<ValueId>,
     #[attr(dense = "i64")]
     pub static_position: Attribute<'a>,
     pub source_ty: Type<'a>,
@@ -126,7 +126,7 @@ pub struct ExtractOp<'a> {
 #[mlir::op("vector.extract_strided_slice", format = "$source attr-dict `:` type($source) `to` qualified(type($result))", results(result))]
 pub struct ExtractStridedSliceOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     pub offsets: Attribute<'a>,
     pub sizes: Attribute<'a>,
     pub strides: Attribute<'a>,
@@ -137,18 +137,18 @@ pub struct ExtractStridedSliceOp<'a> {
 #[mlir::op("vector.fma", format = "$lhs `,` $rhs `,` $acc attr-dict `:` type($lhs)", results(result))]
 pub struct FMAOp<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(result)]
-    pub acc: Value<'a>,
+    pub acc: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("vector.from_elements", format = "$elements attr-dict `:` type($dest)", results(dest))]
 pub struct FromElementsOp<'a> {
     #[slot(elements_ty)]
-    pub elements: Vec<Value<'a>>,
+    pub elements: Vec<ValueId>,
     #[dtype(el = dest)]
     pub elements_ty: Vec<Type<'a>>,
     pub dest: Type<'a>,
@@ -157,15 +157,15 @@ pub struct FromElementsOp<'a> {
 #[mlir::op("vector.gather", format = "$base `[` $offsets `]` `[` $indices `]` `,` $mask `,` $pass_thru attr-dict `:` type($base) `,` type($indices) `,` type($mask) `,` type($pass_thru) `into` type($result)", results(result))]
 pub struct GatherOp<'a> {
     #[slot(base_ty)]
-    pub base: Value<'a>,
+    pub base: ValueId,
     #[slot(offsets_ty)]
-    pub offsets: Vec<Value<'a>>,
+    pub offsets: Vec<ValueId>,
     #[slot(indices_ty)]
-    pub indices: Value<'a>,
+    pub indices: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(pass_thru_ty)]
-    pub pass_thru: Value<'a>,
+    pub pass_thru: ValueId,
     #[attr(int = "i64")]
     pub alignment: Option<Attribute<'a>>,
     pub base_ty: Type<'a>,
@@ -180,11 +180,11 @@ pub struct GatherOp<'a> {
 #[mlir::op("vector.insert", format = "$valueToStore `,` $dest custom<DynamicIndexList>($dynamic_position, $static_position) attr-dict `:` type($valueToStore) `into` type($dest)", results(result))]
 pub struct InsertOp<'a> {
     #[slot(value_to_store_ty, name = "valueToStore")]
-    pub value_to_store: Value<'a>,
+    pub value_to_store: ValueId,
     #[slot(result)]
-    pub dest: Value<'a>,
+    pub dest: ValueId,
     #[slot(dynamic_position_ty)]
-    pub dynamic_position: Vec<Value<'a>>,
+    pub dynamic_position: Vec<ValueId>,
     #[attr(dense = "i64")]
     pub static_position: Attribute<'a>,
     pub value_to_store_ty: Type<'a>,
@@ -196,9 +196,9 @@ pub struct InsertOp<'a> {
 #[mlir::op("vector.insert_strided_slice", format = "$valueToStore `,` $dest attr-dict `:` type($valueToStore) `into` type($dest)", results(result))]
 pub struct InsertStridedSliceOp<'a> {
     #[slot(value_to_store_ty, name = "valueToStore")]
-    pub value_to_store: Value<'a>,
+    pub value_to_store: ValueId,
     #[slot(result)]
-    pub dest: Value<'a>,
+    pub dest: ValueId,
     pub offsets: Attribute<'a>,
     pub strides: Attribute<'a>,
     pub value_to_store_ty: Type<'a>,
@@ -208,9 +208,9 @@ pub struct InsertStridedSliceOp<'a> {
 #[mlir::op("vector.interleave", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `->` type($result)", results(result))]
 pub struct InterleaveOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(lhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub lhs_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -218,9 +218,9 @@ pub struct InterleaveOp<'a> {
 #[mlir::op("vector.load", format = "$base `[` $indices `]` attr-dict `:` type($base) `,` type($result)", results(result))]
 pub struct LoadOp<'a> {
     #[slot(base_ty)]
-    pub base: Value<'a>,
+    pub base: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     #[attr(default = "false", optional)]
     pub nontemporal: Option<Attribute<'a>>,
     #[attr(int = "i64")]
@@ -234,11 +234,11 @@ pub struct LoadOp<'a> {
 #[mlir::op("vector.mask", results(results))]
 pub struct MaskOp<'a> {
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(passthru_ty)]
-    pub passthru: Vec<Value<'a>>,
+    pub passthru: Vec<ValueId>,
     #[region(name = "maskRegion")]
-    pub mask_region: Region<'a>,
+    pub mask_region: RegionId,
     pub mask_ty: Type<'a>,
     pub passthru_ty: Vec<Type<'a>>,
     pub results: Vec<Type<'a>>,
@@ -247,13 +247,13 @@ pub struct MaskOp<'a> {
 #[mlir::op("vector.maskedload", format = "$base `[` $indices `]` `,` $mask `,` $pass_thru attr-dict `:` type($base) `,` type($mask) `,` type($pass_thru) `into` type($result)", results(result))]
 pub struct MaskedLoadOp<'a> {
     #[slot(base_ty)]
-    pub base: Value<'a>,
+    pub base: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(pass_thru_ty)]
-    pub pass_thru: Value<'a>,
+    pub pass_thru: ValueId,
     #[attr(int = "i64")]
     pub alignment: Option<Attribute<'a>>,
     pub base_ty: Type<'a>,
@@ -267,13 +267,13 @@ pub struct MaskedLoadOp<'a> {
 #[mlir::op("vector.maskedstore", format = "$base `[` $indices `]` `,` $mask `,` $valueToStore attr-dict `:` type($base) `,` type($mask) `,` type($valueToStore)")]
 pub struct MaskedStoreOp<'a> {
     #[slot(base_ty)]
-    pub base: Value<'a>,
+    pub base: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(value_to_store_ty, name = "valueToStore")]
-    pub value_to_store: Value<'a>,
+    pub value_to_store: ValueId,
     #[attr(int = "i64")]
     pub alignment: Option<Attribute<'a>>,
     pub base_ty: Type<'a>,
@@ -286,9 +286,9 @@ pub struct MaskedStoreOp<'a> {
 #[mlir::op("vector.multi_reduction", format = "$kind `,` $source `,` $acc attr-dict $reduction_dims `:` type($source) `to` type($dest)", results(dest))]
 pub struct MultiDimReductionOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     #[slot(dest)]
-    pub acc: Value<'a>,
+    pub acc: ValueId,
     #[attr(dialect = "vector.kind")]
     pub kind: Attribute<'a>,
     #[attr(dense = "i64")]
@@ -300,11 +300,11 @@ pub struct MultiDimReductionOp<'a> {
 #[mlir::op("vector.outerproduct", results(result))]
 pub struct OuterProductOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(acc_ty)]
-    pub acc: Vec<Value<'a>>,
+    pub acc: Vec<ValueId>,
     #[attr(dialect = "vector.kind", default = "<add>")]
     pub kind: Option<Attribute<'a>>,
     pub lhs_ty: Type<'a>,
@@ -316,7 +316,7 @@ pub struct OuterProductOp<'a> {
 #[mlir::op("vector.print", format = "($source^ `:` type($source))? oilist( `str` $stringLiteral | `punctuation` $punctuation) attr-dict")]
 pub struct PrintOp<'a> {
     #[slot(source_ty)]
-    pub source: Vec<Value<'a>>,
+    pub source: Vec<ValueId>,
     #[attr(dialect = "vector.punctuation", default = "<newline>")]
     pub punctuation: Option<Attribute<'a>>,
     #[attr(name = "stringLiteral")]
@@ -327,9 +327,9 @@ pub struct PrintOp<'a> {
 #[mlir::op("vector.reduction", format = "$kind `,` $vector (`,` $acc^)? (`fastmath` `` $fastmath^)? attr-dict `:` type($vector) `into` type($dest)", results(dest))]
 pub struct ReductionOp<'a> {
     #[slot(vector_ty)]
-    pub vector: Value<'a>,
+    pub vector: ValueId,
     #[slot(dest)]
-    pub acc: Vec<Value<'a>>,
+    pub acc: Vec<ValueId>,
     #[attr(dialect = "vector.kind")]
     pub kind: Attribute<'a>,
     #[attr(dialect = "arith.fastmath", default = "<none>")]
@@ -341,7 +341,7 @@ pub struct ReductionOp<'a> {
 #[mlir::op("vector.scalable.extract", format = "$source `[` $pos `]` attr-dict `:` type($result) `from` type($source)", results(result))]
 pub struct ScalableExtractOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     #[attr(int = "i64")]
     pub pos: Attribute<'a>,
     pub source_ty: Type<'a>,
@@ -351,9 +351,9 @@ pub struct ScalableExtractOp<'a> {
 #[mlir::op("vector.scalable.insert", format = "$valueToStore `,` $dest `[` $pos `]` attr-dict `:` type($valueToStore) `into` type($dest)", results(result))]
 pub struct ScalableInsertOp<'a> {
     #[slot(value_to_store_ty, name = "valueToStore")]
-    pub value_to_store: Value<'a>,
+    pub value_to_store: ValueId,
     #[slot(result)]
-    pub dest: Value<'a>,
+    pub dest: ValueId,
     #[attr(int = "i64")]
     pub pos: Attribute<'a>,
     pub value_to_store_ty: Type<'a>,
@@ -363,9 +363,9 @@ pub struct ScalableInsertOp<'a> {
 #[mlir::op("vector.scan", format = "$kind `,` $source `,` $initial_value attr-dict `:` type($source) `,` type($initial_value)", results(dest, accumulated_value))]
 pub struct ScanOp<'a> {
     #[slot(dest)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     #[slot(accumulated_value)]
-    pub initial_value: Value<'a>,
+    pub initial_value: ValueId,
     #[attr(dialect = "vector.kind")]
     pub kind: Attribute<'a>,
     #[attr(int = "i64")]
@@ -378,15 +378,15 @@ pub struct ScanOp<'a> {
 #[mlir::op("vector.scatter", format = "$base `[` $offsets `]` `[` $indices `]` `,` $mask `,` $valueToStore attr-dict `:` type($base) `,` type($indices) `,` type($mask) `,` type($valueToStore) (`->` type($result)^)?", results(result))]
 pub struct ScatterOp<'a> {
     #[slot(base_ty)]
-    pub base: Value<'a>,
+    pub base: ValueId,
     #[slot(offsets_ty)]
-    pub offsets: Vec<Value<'a>>,
+    pub offsets: Vec<ValueId>,
     #[slot(indices_ty)]
-    pub indices: Value<'a>,
+    pub indices: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(value_to_store_ty, name = "valueToStore")]
-    pub value_to_store: Value<'a>,
+    pub value_to_store: ValueId,
     #[attr(int = "i64")]
     pub alignment: Option<Attribute<'a>>,
     pub base_ty: Type<'a>,
@@ -401,7 +401,7 @@ pub struct ScatterOp<'a> {
 #[mlir::op("vector.shape_cast", format = "$source attr-dict `:` type($source) `to` type($result)", results(result))]
 pub struct ShapeCastOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     pub source_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -409,9 +409,9 @@ pub struct ShapeCastOp<'a> {
 #[mlir::op("vector.shuffle", results(vector))]
 pub struct ShuffleOp<'a> {
     #[slot(v1_ty)]
-    pub v1: Value<'a>,
+    pub v1: ValueId,
     #[slot(v2_ty)]
-    pub v2: Value<'a>,
+    pub v2: ValueId,
     #[attr(dense = "i64")]
     pub mask: Attribute<'a>,
     pub v1_ty: Type<'a>,
@@ -427,11 +427,11 @@ pub struct StepOp<'a> {
 #[mlir::op("vector.store", format = "$valueToStore `,` $base `[` $indices `]` attr-dict `:` type($base) `,` type($valueToStore)")]
 pub struct StoreOp<'a> {
     #[slot(value_to_store_ty, name = "valueToStore")]
-    pub value_to_store: Value<'a>,
+    pub value_to_store: ValueId,
     #[slot(base_ty)]
-    pub base: Value<'a>,
+    pub base: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     #[attr(default = "false", optional)]
     pub nontemporal: Option<Attribute<'a>>,
     #[attr(int = "i64")]
@@ -445,7 +445,7 @@ pub struct StoreOp<'a> {
 #[mlir::op("vector.to_elements", format = "$source attr-dict `:` type($source)", results(elements))]
 pub struct ToElementsOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     pub source_ty: Type<'a>,
     #[dtype(el = source_ty)]
     pub elements: Vec<Type<'a>>,
@@ -454,13 +454,13 @@ pub struct ToElementsOp<'a> {
 #[mlir::op("vector.transfer_read", results(vector))]
 pub struct TransferReadOp<'a> {
     #[slot(base_ty)]
-    pub base: Value<'a>,
+    pub base: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     #[slot(padding_ty)]
-    pub padding: Value<'a>,
+    pub padding: ValueId,
     #[slot(mask_ty)]
-    pub mask: Vec<Value<'a>>,
+    pub mask: Vec<ValueId>,
     pub permutation_map: Attribute<'a>,
     pub in_bounds: Attribute<'a>,
     pub base_ty: Type<'a>,
@@ -474,13 +474,13 @@ pub struct TransferReadOp<'a> {
 #[mlir::op("vector.transfer_write", results(result))]
 pub struct TransferWriteOp<'a> {
     #[slot(value_to_store_ty, name = "valueToStore")]
-    pub value_to_store: Value<'a>,
+    pub value_to_store: ValueId,
     #[slot(base_ty)]
-    pub base: Value<'a>,
+    pub base: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     #[slot(mask_ty)]
-    pub mask: Vec<Value<'a>>,
+    pub mask: Vec<ValueId>,
     pub permutation_map: Attribute<'a>,
     pub in_bounds: Attribute<'a>,
     pub value_to_store_ty: Type<'a>,
@@ -494,7 +494,7 @@ pub struct TransferWriteOp<'a> {
 #[mlir::op("vector.transpose", format = "$vector `,` $permutation attr-dict `:` type($vector) `to` type($result)", results(result))]
 pub struct TransposeOp<'a> {
     #[slot(vector_ty)]
-    pub vector: Value<'a>,
+    pub vector: ValueId,
     #[attr(dense = "i64")]
     pub permutation: Attribute<'a>,
     pub vector_ty: Type<'a>,
@@ -504,7 +504,7 @@ pub struct TransposeOp<'a> {
 #[mlir::op("vector.type_cast", format = "$memref attr-dict `:` type($memref) `to` type($result)", results(result))]
 pub struct TypeCastOp<'a> {
     #[slot(memref_ty)]
-    pub memref: Value<'a>,
+    pub memref: ValueId,
     pub memref_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -512,7 +512,7 @@ pub struct TypeCastOp<'a> {
 #[mlir::op("vector.yield", format = "attr-dict ($operands^ `:` type($operands))?")]
 pub struct YieldOp<'a> {
     #[slot(operands_ty)]
-    pub operands: Vec<Value<'a>>,
+    pub operands: Vec<ValueId>,
     pub operands_ty: Vec<Type<'a>>,
 }
 

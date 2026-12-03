@@ -3,16 +3,16 @@ use core::fmt::{self, Write};
 
 use alloc::format;
 
-use crate::{Attribute, Extended, Op, Parse, Print, Parser, Printer, R, Type, Value, mlir};
+use crate::{Attribute, Extended, Op, Parse, Print, Parser, Printer, R, Type, ValueId, mlir};
 
 macro_rules! binops {
     ($($ty:ident = $name:literal),* $(,)?) => {$(
         #[mlir::op($name, format = "$lhs `,` $rhs attr-dict", results(ty))]
         pub struct $ty<'a> {
             #[slot(ty)]
-            pub lhs: Value<'a>,
+            pub lhs: ValueId,
             #[slot(ty)]
-            pub rhs: Value<'a>,
+            pub rhs: ValueId,
             #[dtype(is = index)]
             pub ty: Type<'a>,
         }
@@ -24,7 +24,7 @@ macro_rules! casts {
         #[mlir::op($name, format = "$input attr-dict `:` type($input) `to` type($output)", results(output))]
         pub struct $ty<'a> {
             #[slot(in_ty)]
-            pub input: Value<'a>,
+            pub input: ValueId,
             pub in_ty: Type<'a>,
             pub output: Type<'a>,
         }
@@ -66,9 +66,9 @@ pub struct SizeOfOp<'a> {
 pub struct CmpOp<'a> {
     pub pred: Attribute<'a>,
     #[slot(ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -89,7 +89,8 @@ impl Print for CmpOp<'_> {
             return Err(fmt::Error);
         }
         p.op_name(Self::NAME)?;
-        write!(p, " {}({}, {})", self.predicate().ok_or(fmt::Error)?, self.lhs, self.rhs)?;
+        let ids = p.ids();
+        write!(p, " {}({}, {})", self.predicate().ok_or(fmt::Error)?, ids.v(self.lhs), ids.v(self.rhs))?;
         p.attr_dict("", &self.attrs, &[])?;
         p.loc(&self.loc)
     }

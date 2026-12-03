@@ -1,272 +1,342 @@
+//! What an op's ids point at: the blocks of each region, the arguments and ops of each block, and
+//! the names its values and blocks are written with
+//!
+//! The parser builds an [`Ir`] as it reads (a segment for each run it reads apart) and the printer
+//! reads one through [`Source`], which an IR elsewhere (mlirpass's body) gives as well.
+
+use alloc::borrow::Cow;
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
-use alloc::format;
-use alloc::string::String;
 use alloc::vec::Vec;
-use core::ops::{Index, Range};
+use core::ops::Range;
 
-use crate::{Attribute, Error, NamedAttr, Operation, Type};
+use crate::{BlockArg, BlockId, Error, Head, Id, IdVec, Name, NameTable, Operation, Piece, RegionId, Str, ValueId};
 
-/// An op of an `Ir`, by its place in the walk
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct OpId(pub u32);
+/// The index bit of an id that stands for a name not yet looked up (a use read before the names
+/// of its scopes are all known)
+const REF: u32 = 1 << 31;
 
-/// An SSA value of an `Ir`: an op's result or a block's argument
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ValueId(pub u32);
+/// Where a name read but not yet looked up is kept: its segment, its place there
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RefAt(u32, u32);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct BlockId(pub u32);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RegionId(pub u32);
-
-pub struct OpNode<'o, 'a> {
-    pub op: &'o Operation<'a>,
-    pub name: &'o str,
-    pub operands: Vec<ValueId>,
-    pub results: Vec<ValueId>,
-    pub successors: Vec<BlockId>,
-    pub regions: Vec<RegionId>,
-    pub parent: Option<BlockId>,
-    attrs: Vec<NamedAttr<'a>>,
-}
-
-impl<'a> OpNode<'_, 'a> {
-    /// A property or attribute
-    pub fn get(&self, name: &str) -> Option<&Attribute<'a>> {
-        self.attrs.iter().find(|a| a.name == name).map(|a| a.value.as_ref().unwrap_or(&Attribute::Unit))
+impl Id for RefAt {
+    fn seg(self) -> u32 {
+        self.0
     }
 
-    /// Properties and attributes together, by name
-    pub fn all_attrs(&self) -> Vec<NamedAttr<'a>> {
-        self.attrs.clone()
+    fn index(self) -> u32 {
+        self.1
     }
 }
 
-pub struct ValueNode<'a> {
-    pub ty: Type<'a>,
+/// A block: its arguments and its ops
+#[derive(Debug, Clone, Default)]
+pub struct BlockNode<'a> {
+    pub args: Vec<BlockArg<'a>>,
+    pub ops: Vec<Operation<'a>>,
 }
 
-pub struct BlockNode {
-    pub args: Vec<ValueId>,
-    pub ops: Vec<OpId>,
-    pub parent: Option<RegionId>,
+/// The blocks and regions ops point at by id, and the names of their values and blocks
+#[derive(Debug, Clone)]
+pub struct Ir<'a> {
+    regions: IdVec<RegionId, Vec<BlockId>>,
+    blocks: IdVec<BlockId, BlockNode<'a>>,
+    /// How many values each segment has made
+    values: Vec<u32>,
+    pub names: NameTable<'a, ValueId, BlockId>,
+    /// What the names in it got wrong, in the order MLIR finds it: a value or block used but not
+    /// defined, a name defined twice, result names that do not match the result types
+    pub problems: Vec<Error>,
+    value_refs: IdVec<RefAt, (Str<'a>, Option<u32>)>,
+    block_refs: IdVec<RefAt, Str<'a>>,
 }
 
-pub struct RegionNode {
-    pub blocks: Vec<BlockId>,
-    pub parent: OpId,
-}
-
-/// A read-only index over an mlirformat op tree: every op, value, block and region numbered, the
-/// operands and successors resolved by name (MLIR's scoping: a region sees the values of the
-/// regions around it, a block label is its region's).
-pub struct Ir<'o, 'a> {
-    ops: Vec<OpNode<'o, 'a>>,
-    values: Vec<ValueNode<'a>>,
-    blocks: Vec<BlockNode>,
-    regions: Vec<RegionNode>,
-    pub root: OpId,
-}
-
-#[derive(Default)]
-struct Scope {
-    values: BTreeMap<String, ValueId>,
-    blocks: BTreeMap<String, BlockId>,
-}
-
-impl<'o, 'a> Ir<'o, 'a> {
-    const SEGMENTS: &'static str = "operandSegmentSizes";
-    /// A switch's case operands, case by case, after its default's (`spirv.Switch`, `cf.switch`)
-    const CASE_SEGMENTS: &'static str = "case_operand_segments";
-
-    pub fn new(root: &'o Operation<'a>) -> Result<Self, Error> {
-        let mut ir = Ir { ops: Vec::new(), values: Vec::new(), blocks: Vec::new(), regions: Vec::new(), root: OpId(0) };
-        let mut scopes = alloc::vec![Scope::default()];
-        ir.root = ir.declare(root, None, &mut scopes)?;
-        ir.resolve(ir.root, &mut scopes)?;
-        Ok(ir)
-    }
-
-    fn value(&mut self, ty: Type<'a>) -> ValueId {
-        self.values.push(ValueNode { ty });
-        ValueId(self.values.len() as u32 - 1)
-    }
-
-    fn result_names(op: &Operation<'_>) -> Vec<String> {
-        let mut names = Vec::new();
-        for r in &op.results {
-            match r.count {
-                Some(n) => names.extend((0..n).map(|i| format!("{}#{i}", r.name))),
-                None => names.push(String::from(&*r.name)),
-            }
-        }
-        names
-    }
-
-    fn operand_name(v: &crate::Value<'_>) -> String {
-        match v.index {
-            Some(i) => format!("{}#{i}", v.name),
-            None => String::from(&*v.name),
+impl Default for Ir<'_> {
+    fn default() -> Self {
+        Self {
+            regions: IdVec::new(Vec::new()),
+            blocks: IdVec::new(BlockNode { args: Vec::new(), ops: Vec::new() }),
+            values: Vec::new(),
+            names: NameTable::default(),
+            problems: Vec::new(),
+            value_refs: IdVec::new((Str::Borrowed(""), None)),
+            block_refs: IdVec::new(Str::Borrowed("")),
         }
     }
+}
 
-    /// Numbers `op` and its results in the innermost scope; its regions come later (`resolve`)
-    fn declare(&mut self, op: &'o Operation<'a>, parent: Option<BlockId>, scopes: &mut [Scope]) -> Result<OpId, Error> {
-        let names = Self::result_names(op);
-        if names.len() != op.ty.results.len() {
-            return Err(Error(format!("{}: {} results, {} result types", op.name, names.len(), op.ty.results.len())));
+impl<'a> Ir<'a> {
+    /// A new value of segment `seg`
+    pub fn value(&mut self, seg: u32) -> ValueId {
+        let s = seg as usize;
+        if self.values.len() <= s {
+            self.values.resize(s + 1, 0);
         }
-        let mut results = Vec::new();
-        for (n, t) in names.into_iter().zip(&op.ty.results) {
-            let v = self.value(t.clone());
-            scopes.last_mut().expect("a scope").values.insert(Self::bare(&n), v);
-            results.push(v);
-        }
-        let mut attrs: Vec<NamedAttr<'a>> = match &op.properties {
-            Some(Attribute::Dict(p)) => p.clone(),
-            _ => Vec::new(),
-        };
-        attrs.extend(op.attributes.iter().cloned());
-        attrs.sort_by(|a, b| a.name.cmp(&b.name));
-        self.ops.push(OpNode { op, name: &op.name, operands: Vec::new(), results, successors: Vec::new(), regions: Vec::new(), parent, attrs });
-        Ok(OpId(self.ops.len() as u32 - 1))
+        self.values[s] += 1;
+        ValueId::at(seg, self.values[s] - 1)
     }
 
-    /// Declares each region's blocks and ops (so a use may come before its definition, as across
-    /// the blocks of a CFG), then resolves the ops' operands and successors, region by region
-    fn resolve(&mut self, id: OpId, scopes: &mut Vec<Scope>) -> Result<(), Error> {
-        let op = self.ops[id.0 as usize].op;
-        for r in &op.regions {
-            scopes.push(Scope::default());
-            self.regions.push(RegionNode { blocks: Vec::new(), parent: id });
-            let region = RegionId(self.regions.len() as u32 - 1);
-            self.ops[id.0 as usize].regions.push(region);
-            let mut placed = Vec::new();
-            for (k, b) in r.blocks.iter().enumerate() {
-                let mut args = Vec::new();
-                for a in &b.args {
-                    let v = self.value(a.ty.clone());
-                    scopes.last_mut().expect("a scope").values.insert(Self::bare(&a.name), v);
-                    args.push(v);
+    /// A new region of segment `seg`, without blocks
+    pub fn region(&mut self, seg: u32) -> RegionId {
+        RegionId::at(seg, self.regions.push(seg, Vec::new()))
+    }
+
+    /// Adds block `b` at the end of region `r` (a block of `r`'s segment)
+    pub fn block(&mut self, r: RegionId, b: BlockNode<'a>) -> BlockId {
+        let id = BlockId::at(r.seg(), self.blocks.push(r.seg(), b));
+        self.regions.get_mut(r).push(id);
+        id
+    }
+
+    /// The blocks of `r`, in order
+    #[inline]
+    pub fn blocks(&self, r: RegionId) -> &[BlockId] {
+        self.regions.get(r)
+    }
+
+    #[inline]
+    pub fn node(&self, b: BlockId) -> &BlockNode<'a> {
+        self.blocks.get(b)
+    }
+
+    #[inline]
+    pub fn node_mut(&mut self, b: BlockId) -> &mut BlockNode<'a> {
+        self.blocks.get_mut(b)
+    }
+
+    /// Takes over what `apart` made in segment `seg`: its regions, blocks, values and names
+    pub fn take_seg(&mut self, seg: u32, apart: &mut Self) {
+        self.regions.put_row(seg, apart.regions.take_row(seg));
+        self.blocks.put_row(seg, apart.blocks.take_row(seg));
+        let s = seg as usize;
+        if self.values.len() <= s {
+            self.values.resize(s + 1, 0);
+        }
+        self.values[s] = apart.values.get(s).copied().unwrap_or(0);
+        self.names.take_seg(seg, &mut apart.names);
+    }
+
+    /// Takes over every segment `apart` made
+    pub fn absorb(&mut self, apart: &mut Self) {
+        self.regions.absorb(&mut apart.regions);
+        self.blocks.absorb(&mut apart.blocks);
+        if self.values.len() < apart.values.len() {
+            self.values.resize(apart.values.len(), 0);
+        }
+        for (mine, theirs) in self.values.iter_mut().zip(&apart.values) {
+            *mine = (*mine).max(*theirs);
+        }
+        self.names.absorb(&mut apart.names);
+        self.problems.append(&mut apart.problems);
+        self.value_refs.absorb(&mut apart.value_refs);
+        self.block_refs.absorb(&mut apart.block_refs);
+    }
+
+    /// A use of the value `%name#index`, read in segment `seg`, to look up once the names are known
+    pub(crate) fn value_ref(&mut self, seg: u32, name: Str<'a>, index: Option<u32>) -> ValueId {
+        ValueId::at(seg, REF | self.value_refs.push(seg, (name, index)))
+    }
+
+    /// A use of the block `^name`, read in segment `seg`, to look up once the labels are known
+    pub(crate) fn block_ref(&mut self, seg: u32, name: Str<'a>) -> BlockId {
+        BlockId::at(seg, REF | self.block_refs.push(seg, name))
+    }
+
+    /// A block in no region: one a successor names that no region has
+    pub fn lost_block(&mut self, seg: u32) -> BlockId {
+        BlockId::at(seg, self.blocks.push(seg, BlockNode::default()))
+    }
+
+    /// Looks up the names `ops` and the regions in them use (the ops at the top of a module, read
+    /// in segment `seg`), as MLIR scopes them: a region's names are all defined before a use in
+    /// it is looked up, from the region out. A name no scope has is a problem and a value (or
+    /// block) of its own, written as it was read.
+    pub(crate) fn resolve(&mut self, ops: &mut [Operation<'a>]) {
+        let mut free = BTreeMap::new();
+        let cuts = self.define(ops);
+        if let Err(e) = self.names.seal() {
+            self.problems.push(e);
+        }
+        for (op, cut) in ops.iter_mut().zip(cuts) {
+            self.resolve_op(op, cut, &mut free);
+        }
+    }
+
+    /// Defines the names of `ops`' results; for each op, how many values its scope had before
+    fn define(&mut self, ops: &[Operation<'a>]) -> Vec<u32> {
+        let mut cuts = Vec::with_capacity(ops.len());
+        for op in ops {
+            cuts.push(self.names.mark());
+            let Some(&first) = op.results.first() else { continue };
+            let starts = self.names.packs_of(first).to_vec();
+            for (k, s) in starts.iter().enumerate() {
+                let end = starts.get(k + 1).map_or(op.results.len(), |e| *e as usize);
+                if let Some((name, _)) = self.names.read_name(op.results[*s as usize]) {
+                    self.names.define(name, &op.results[*s as usize..end]);
                 }
-                self.blocks.push(BlockNode { args, ops: Vec::new(), parent: Some(region) });
-                let block = BlockId(self.blocks.len() as u32 - 1);
-                let label = b.label.as_deref().map_or_else(|| format!("^{k}"), String::from);
-                scopes.last_mut().expect("a scope").blocks.insert(Self::bare(&label), block);
-                self.regions[region.0 as usize].blocks.push(block);
-                for o in &b.ops {
-                    let at = self.declare(o, Some(block), scopes)?;
-                    self.blocks[block.0 as usize].ops.push(at);
-                    placed.push(at);
+            }
+        }
+        cuts
+    }
+
+    fn resolve_op(&mut self, op: &mut Operation<'a>, cut: u32, free: &mut BTreeMap<(Str<'a>, Option<u32>), ValueId>) {
+        for v in &mut op.operands {
+            *v = self.resolved(*v, free);
+        }
+        for b in &mut op.successors {
+            *b = self.resolved_block(*b);
+        }
+        let mut regions = op.regions.clone();
+        regions.extend(op.raw.iter().flatten().filter_map(|p| if let Piece::Region(r) = p { Some(*r) } else { None }));
+        for r in regions {
+            self.resolve_region(r, cut, free);
+        }
+    }
+
+    fn resolve_region(&mut self, r: RegionId, cut: u32, free: &mut BTreeMap<(Str<'a>, Option<u32>), ValueId>) {
+        self.names.push(cut);
+        let blocks = self.blocks(r).to_vec();
+        let mut cuts = Vec::with_capacity(blocks.len());
+        for b in &blocks {
+            if let Some(label) = self.names.read_label(*b) {
+                self.names.label(label, *b);
+            }
+            for k in 0..self.node(*b).args.len() {
+                let v = self.node(*b).args[k].value;
+                if let Some((name, _)) = self.names.read_name(v) {
+                    self.names.define(name, &[v]);
                 }
             }
-            for at in placed {
-                let o = self.ops[at.0 as usize].op;
-                let operands = o.operands.iter().map(|v| Self::lookup(scopes, &Self::operand_name(v), |s| &s.values).ok_or_else(|| Error(format!("{}: no value %{}", o.name, Self::operand_name(v))))).collect::<Result<Vec<_>, _>>()?;
-                let successors = o.successors.iter().map(|s| Self::lookup(scopes, s, |sc| &sc.blocks).ok_or_else(|| Error(format!("{}: no block {s}", o.name)))).collect::<Result<Vec<_>, _>>()?;
-                self.ops[at.0 as usize].operands = operands;
-                self.ops[at.0 as usize].successors = successors;
-                self.resolve(at, scopes)?;
+            let ops = core::mem::take(&mut self.node_mut(*b).ops);
+            cuts.push(self.define(&ops));
+            self.node_mut(*b).ops = ops;
+        }
+        if let Err(e) = self.names.seal() {
+            self.problems.push(e);
+        }
+        for (b, cs) in blocks.into_iter().zip(cuts) {
+            let mut ops = core::mem::take(&mut self.node_mut(b).ops);
+            for (op, c) in ops.iter_mut().zip(cs) {
+                self.resolve_op(op, c, free);
             }
-            scopes.pop();
+            self.node_mut(b).ops = ops;
         }
-        Ok(())
+        self.names.pop();
     }
 
-    fn bare(name: &str) -> String {
-        String::from(name.trim_start_matches(['%', '^']))
-    }
-
-    fn lookup<T: Copy>(scopes: &[Scope], name: &str, of: impl Fn(&Scope) -> &BTreeMap<String, T>) -> Option<T> {
-        let bare = Self::bare(name);
-        scopes.iter().rev().find_map(|s| of(s).get(&bare).copied())
-    }
-
-    /// How many ops, values, blocks and regions there are; each id is below its count
-    pub fn counts(&self) -> (usize, usize, usize, usize) {
-        (self.ops.len(), self.values.len(), self.blocks.len(), self.regions.len())
-    }
-
-    pub fn block_ops(&self, b: BlockId) -> Vec<OpId> {
-        self[b].ops.clone()
-    }
-
-    pub fn first_op(&self, b: BlockId) -> Option<OpId> {
-        self[b].ops.first().copied()
-    }
-
-    pub fn last_op(&self, b: BlockId) -> Option<OpId> {
-        self[b].ops.last().copied()
-    }
-
-    /// The first block of `op`'s first region
-    pub fn top_block(&self, op: OpId) -> BlockId {
-        self[self[op].regions[0]].blocks[0]
-    }
-
-    pub fn segments(&self, op: OpId, name: &str) -> Option<Vec<usize>> {
-        match self[op].get(name)? {
-            Attribute::DenseArray { values, .. } => Some(values.iter().map(|v| v.parse().unwrap_or(0)).collect()),
-            _ => None,
+    fn resolved(&mut self, v: ValueId, free: &mut BTreeMap<(Str<'a>, Option<u32>), ValueId>) -> ValueId {
+        if v.index() & REF == 0 {
+            return v;
         }
-    }
-
-    /// The operands `op` forwards to its `i`th successor: all of them; with operand segments, the
-    /// `i`th group after the groups that go to no successor; for a switch, the default's group
-    /// first and then the cases' group cut by `case_operand_segments`
-    pub fn successor_operands(&self, op: OpId, i: usize) -> Option<Range<usize>> {
-        let n = self[op].successors.len();
-        if let (Some(sizes), Some(cases)) = (self.segments(op, Self::SEGMENTS), self.segments(op, Self::CASE_SEGMENTS)) {
-            let [lead @ .., default, all] = &sizes[..] else { return None };
-            let (default, all) = (*default, *all);
-            let start: usize = lead.iter().sum();
-            if i == 0 {
-                return Some(start..start + default);
+        let (name, index) = self.value_refs.get(RefAt(v.seg(), v.index() & !REF)).clone();
+        match self.names.value(&name, index) {
+            Ok(found) => found,
+            Err(e) => {
+                self.problems.push(e);
+                if let Some(v) = free.get(&(name.clone(), index)) {
+                    return *v;
+                }
+                let new = self.value(v.seg());
+                let head = self.names.head(v.seg(), name.clone());
+                self.names.name(new, Some(Name { head, index }));
+                free.insert((name, index), new);
+                new
             }
-            let first = start + default + cases[..i - 1].iter().sum::<usize>();
-            let len = *cases.get(i - 1)?;
-            return (cases.iter().sum::<usize>() == all).then_some(first..first + len);
         }
-        match self.segments(op, Self::SEGMENTS) {
-            None => (n == 1 && i == 0).then(|| 0..self[op].operands.len()),
-            Some(sizes) => {
-                let g = sizes.len().checked_sub(n)? + i;
-                let start: usize = sizes[..g].iter().sum();
-                Some(start..start + *sizes.get(g)?)
+    }
+
+    fn resolved_block(&mut self, b: BlockId) -> BlockId {
+        if b.index() & REF == 0 {
+            return b;
+        }
+        let name = self.block_refs.get(RefAt(b.seg(), b.index() & !REF)).clone();
+        match self.names.block(&name) {
+            Ok(found) => found,
+            Err(e) => {
+                self.problems.push(e);
+                let lost = self.lost_block(b.seg());
+                let head: Head = self.names.head(b.seg(), name);
+                self.names.label_as(lost, head);
+                lost
+            }
+        }
+    }
+
+    /// The ops of `r` and of the regions in them, outermost first, each with its block
+    pub fn walk(&self, r: RegionId, f: &mut dyn FnMut(BlockId, &Operation<'a>)) {
+        for b in self.blocks(r) {
+            for op in &self.node(*b).ops {
+                f(*b, op);
+                for inner in &op.regions {
+                    self.walk(*inner, f);
+                }
             }
         }
     }
 }
 
-impl<'o, 'a> Index<OpId> for Ir<'o, 'a> {
-    type Output = OpNode<'o, 'a>;
+/// An IR the printer reads: the blocks of a region, the arguments and ops of a block, the names
+pub trait Source {
+    fn names(&self) -> &NameTable<'_, ValueId, BlockId>;
 
-    fn index(&self, i: OpId) -> &OpNode<'o, 'a> {
-        &self.ops[i.0 as usize]
+    fn blocks(&self, r: RegionId) -> Cow<'_, [BlockId]>;
+
+    fn args(&self, b: BlockId) -> Cow<'_, [BlockArg<'_>]>;
+
+    /// How many ops `b` has
+    fn len(&self, b: BlockId) -> usize;
+
+    /// The ops of `b` at `range`
+    fn ops<'s>(&'s self, b: BlockId, range: Range<usize>) -> Box<dyn Iterator<Item = Cow<'s, Operation<'s>>> + 's>;
+}
+
+impl Source for Ir<'_> {
+    #[inline]
+    fn names(&self) -> &NameTable<'_, ValueId, BlockId> {
+        &self.names
+    }
+
+    #[inline]
+    fn blocks(&self, r: RegionId) -> Cow<'_, [BlockId]> {
+        Cow::Borrowed(Ir::blocks(self, r))
+    }
+
+    #[inline]
+    fn args(&self, b: BlockId) -> Cow<'_, [BlockArg<'_>]> {
+        Cow::Borrowed(&self.node(b).args)
+    }
+
+    #[inline]
+    fn len(&self, b: BlockId) -> usize {
+        self.node(b).ops.len()
+    }
+
+    fn ops<'s>(&'s self, b: BlockId, range: Range<usize>) -> Box<dyn Iterator<Item = Cow<'s, Operation<'s>>> + 's> {
+        Box::new(self.node(b).ops[range].iter().map(Cow::Borrowed))
     }
 }
 
-impl<'a> Index<ValueId> for Ir<'_, 'a> {
-    type Output = ValueNode<'a>;
+impl crate::IntoStatic for BlockNode<'_> {
+    type Static = BlockNode<'static>;
 
-    fn index(&self, i: ValueId) -> &ValueNode<'a> {
-        &self.values[i.0 as usize]
+    fn into_static(self) -> BlockNode<'static> {
+        BlockNode { args: self.args.into_iter().map(|a| a.into_static()).collect(), ops: self.ops.into_iter().map(|o| o.into_static()).collect() }
     }
 }
 
-impl Index<BlockId> for Ir<'_, '_> {
-    type Output = BlockNode;
+impl crate::IntoStatic for Ir<'_> {
+    type Static = Ir<'static>;
 
-    fn index(&self, i: BlockId) -> &BlockNode {
-        &self.blocks[i.0 as usize]
-    }
-}
-
-impl Index<RegionId> for Ir<'_, '_> {
-    type Output = RegionNode;
-
-    fn index(&self, i: RegionId) -> &RegionNode {
-        &self.regions[i.0 as usize]
+    fn into_static(self) -> Ir<'static> {
+        Ir {
+            regions: self.regions,
+            blocks: self.blocks.map(BlockNode::into_static),
+            values: self.values,
+            names: self.names.into_static(),
+            problems: self.problems,
+            value_refs: self.value_refs.map(|(n, k)| (n.into_static(), k)),
+            block_refs: self.block_refs.map(crate::IntoStatic::into_static),
+        }
     }
 }

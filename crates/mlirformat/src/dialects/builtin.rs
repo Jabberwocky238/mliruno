@@ -2,13 +2,13 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
 
-use crate::{Attribute, Block, NamedAttr, Op, Parse, Print, Parser, Printer, R, Region, Type, Value, mlir};
+use crate::{Attribute, NamedAttr, Op, Parse, Print, Parser, Printer, R, RegionId, Type, ValueId, mlir};
 
 #[mlir::op("builtin.module", custom)]
 pub struct ModuleOp<'a> {
     pub sym_name: Option<String>,
     pub sym_visibility: Option<String>,
-    pub body: Region<'a>,
+    pub body: RegionId,
 }
 
 impl Print for ModuleOp<'_> {
@@ -25,7 +25,7 @@ impl Print for ModuleOp<'_> {
         }
         p.attr_dict("attributes ", &attrs, &[])?;
         p.write_char(' ')?;
-        p.region_in(Some("builtin"), &self.body, false)?;
+        p.region_in(Some("builtin"), self.body, false)?;
         p.loc(&self.loc)
     }
 }
@@ -38,12 +38,9 @@ impl Parse for ModuleOp<'_> {
             Some(Attribute::Str { lit, .. }) => Some(String::from(&*lit)),
             _ => None,
         });
-        let mut body = p.region_in(Some("builtin"))?;
-        if body.blocks.is_empty() {
-            body.blocks.push(Block { label: Some("bb0".into()), args: Vec::new(), ops: Vec::new() });
-        }
+        let body = p.region_in(Some("builtin"))?;
+        p.ensure_block(body, "bb0");
         let loc = p.opt_loc()?;
-        let body = p.lend(body);
         Self::owned(ModuleOp { sym_name, sym_visibility, body, attrs, loc }, p)
     }
 }
@@ -55,7 +52,7 @@ impl Parse for ModuleOp<'_> {
 )]
 pub struct UnrealizedConversionCast<'a> {
     #[slot(input_types)]
-    pub inputs: Vec<Value<'a>>,
+    pub inputs: Vec<ValueId>,
     pub input_types: Vec<Type<'a>>,
     pub outputs: Vec<Type<'a>>,
 }

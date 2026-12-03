@@ -6,7 +6,7 @@
 
 use alloc::vec::Vec;
 
-use crate::{Attribute, Region, Type, Value, mlir};
+use crate::{Attribute, RegionId, Type, ValueId, mlir};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -228,7 +228,7 @@ pub struct GlslShader<'a> {
     pub stage: GlslStage,
     pub version: u32,
     pub es: bool,
-    pub body: Region<'a>,
+    pub body: RegionId,
 }
 
 #[mlir::op("glsl.global", format = "$storage $sym_name `:` $ty attr-dict")]
@@ -251,7 +251,7 @@ pub struct GlslGlobal<'a> {
 pub struct GlslLoad<'a> {
     pub var: Attribute<'a>,
     #[slot(index_types)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     pub index_types: Vec<Type<'a>>,
     pub result: Type<'a>,
 }
@@ -259,10 +259,10 @@ pub struct GlslLoad<'a> {
 #[mlir::op("glsl.store", format = "$value `,` $var (`[` $indices^ `:` type($indices) `]`)? attr-dict `:` type($value)")]
 pub struct GlslStore<'a> {
     #[slot(ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     pub var: Attribute<'a>,
     #[slot(index_types)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     pub index_types: Vec<Type<'a>>,
     pub ty: Type<'a>,
 }
@@ -270,7 +270,7 @@ pub struct GlslStore<'a> {
 #[mlir::op("glsl.construct", format = "`(` $parts `:` type($parts) `)` attr-dict `->` type($result)", results(result))]
 pub struct GlslConstruct<'a> {
     #[slot(part_types)]
-    pub parts: Vec<Value<'a>>,
+    pub parts: Vec<ValueId>,
     pub part_types: Vec<Type<'a>>,
     pub result: Type<'a>,
 }
@@ -279,7 +279,7 @@ pub struct GlslConstruct<'a> {
 pub struct GlslCall<'a> {
     pub func: Builtin,
     #[slot(arg_types)]
-    pub args: Vec<Value<'a>>,
+    pub args: Vec<ValueId>,
     pub arg_types: Vec<Type<'a>>,
     pub result: Type<'a>,
 }
@@ -288,7 +288,7 @@ pub struct GlslCall<'a> {
 pub struct GlslDeriv<'a> {
     pub kind: Derivative,
     #[slot(result)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     pub result: Type<'a>,
 }
 
@@ -303,11 +303,11 @@ pub struct GlslTexture<'a> {
     pub proj: bool,
     pub dref: bool,
     #[slot(sampler_ty)]
-    pub sampler: Value<'a>,
+    pub sampler: ValueId,
     #[slot(coord_ty)]
-    pub coord: Value<'a>,
+    pub coord: ValueId,
     #[slot(extra_types)]
-    pub extras: Vec<Value<'a>>,
+    pub extras: Vec<ValueId>,
     pub sampler_ty: Type<'a>,
     pub coord_ty: Type<'a>,
     pub extra_types: Vec<Type<'a>>,
@@ -322,13 +322,13 @@ pub struct GlslTexture<'a> {
 pub struct GlslTexelFetch<'a> {
     pub offset: bool,
     #[slot(sampler_ty)]
-    pub sampler: Value<'a>,
+    pub sampler: ValueId,
     #[slot(coord_ty)]
-    pub coord: Value<'a>,
+    pub coord: ValueId,
     #[slot(level_ty)]
-    pub level: Value<'a>,
+    pub level: ValueId,
     #[slot(extra_types)]
-    pub extras: Vec<Value<'a>>,
+    pub extras: Vec<ValueId>,
     pub sampler_ty: Type<'a>,
     pub coord_ty: Type<'a>,
     pub level_ty: Type<'a>,
@@ -339,9 +339,9 @@ pub struct GlslTexelFetch<'a> {
 #[mlir::op("glsl.texture_size", format = "$sampler `,` $level attr-dict `:` type($sampler) `,` type($level) `->` type($result)", results(result))]
 pub struct GlslTextureSize<'a> {
     #[slot(sampler_ty)]
-    pub sampler: Value<'a>,
+    pub sampler: ValueId,
     #[slot(level_ty)]
-    pub level: Value<'a>,
+    pub level: ValueId,
     pub sampler_ty: Type<'a>,
     pub level_ty: Type<'a>,
     pub result: Type<'a>,

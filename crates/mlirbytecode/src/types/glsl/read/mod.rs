@@ -422,7 +422,7 @@ impl GlslReader {
         let items = Parser::new(&lexed.tokens).items()?;
         let mut rw = Rw::new(Tree::new(), opt);
         let Version { number, es } = lexed.version;
-        let shader = OpData::head(&GlslShader::new(stage, number, es, mlirformat::Region { blocks: Vec::new() }))?;
+        let shader = OpData::head(&GlslShader::new(stage, number, es, mlirformat::RegionId::at(0, 0)))?;
         let op = rw.create_with(shader, &[], |b, op| {
             let r = b.add_region(op);
             b.add_block(r, &[]);

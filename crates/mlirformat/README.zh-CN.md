@@ -2,137 +2,249 @@
 
 [English](README.md)
 
-MLIR 文本 ⇄ IR ⇄ 类型化的 Rust op。
+MLIR 文本 ⇄ IR ⇄ 类型化的 Rust op，专为并行读写大模块而设计。
 
 MLIR 行为对齐 **MLIR 23.1.5**（llvm-project `llvmorg-23.1.5`）：文本格式、各方言及其汇编格式都对照
 `mlir-opt` 23.1.5 核对。
 
-## 安装
-
 ```sh
-cargo add mlirformat        # 库
-cargo install mlirformat    # `mlirformat` 命令行
+cargo add mlirformat        # 库（--no-default-features 时为 no_std + alloc）
+cargo install mlirformat    # `mlirformat` 命令行（tblgen）
 ```
 
-## Features
+## 架构
 
-| feature | 缺省 | 是什么 |
+mlirformat 由五个部分组成，每部分只负责一件事：
+
+| 部分 | 职责 | 位置 |
 |---|---|---|
-| `std` | 是 | 标准库（不开时库是 `no_std`，需要 `alloc`）；`parse_in` / `print_in` 用 moremath 的线程 |
-| `tblgen` | 是 | `mlirformat` 命令行：从 ODS `.td` 生成方言（内置 TableGen，不需要 LLVM）；引入 `clap` 和 `serde_json`；命令行以 jemalloc 作全局分配器（MSVC 除外；库本身不设分配器，留给链接它的程序）；会开 `std` |
-| `gen-tests` | 否 | 仅测试：`mlirformat tblgen` 生成的方言，每个一个测试 crate（`tests/generated/`） |
-| `less` | 否 | 仅测试：fixture 测试读 `tests/fixtures` 和 workspace 的 `tests/corpus` 每 10 个文件中的一个，每次都是同样的 10 %（`less`、`more` 都不开时也是这样） |
-| `more` | 否 | 仅测试：fixture 测试读 `tests/fixtures` 和 workspace 的 `tests/corpus` 的全部文件（发次版本或主版本前用） |
+| **NameTable** | 承载重内容：字符串 | `src/names.rs`、`src/text.rs` |
+| **Ir** | 用轻量索引 `XxxId` 承载结构 | `src/ids.rs`、`src/ir.rs` |
+| **`print` / `parse`** | **op** 的核心：每个 op 掌管自己的语法 | `src/common.rs` 的 `Print` / `Parse` |
+| **Printer / Parser** | **序列化**的核心：遍历整个模块 | `src/printer.rs`、`src/parser.rs` |
+| **`execute`** | 原生并行：IR 按段构建，各段交给执行器运行 | `moremath::Executor` |
 
-只要库：`cargo add mlirformat --no-default-features`。
+```text
+ text ──► Parser ──(Parse::parse, per op)──► Module ──(Print::print, per op)──► Printer ──► text
+                                               │
+                 ┌─────────────────────────────┼──────────────────────────────┐
+                 │ Operation   results / operands: ValueId                    │
+                 │             successors: BlockId    regions: RegionId       │
+                 │ Ir          RegionId → [BlockId]   BlockId → { args, ops } │
+                 │ NameTable   ValueId → "%arg0" / "%3"   BlockId → "^bb1"    │
+                 └────────────────────────────────────────────────────────────┘
+              each segment is built apart and runs on moremath::Executor::execute
+```
 
-## 用法
+### NameTable：字符串
+
+名字的文本是 IR 里最重的部分，只存放在 `NameTable<'a, V, B>`（`V` = `ValueId`，`B` = `BlockId`）
+这一个地方。`Operation` 和 `Ir` 都不存名字。
+
+- **读入**（名字 → id）：遵循 MLIR 的作用域规则。每个 region 开一层作用域（`push` / `pop`）。在
+  region 内，使用可以出现在定义之前（CFG 跨块），所以一层作用域要等其中的名字全部定义后才 `seal`，
+  `value` / `block` 查找都在 seal 之后进行。重定义、或内层名字遮蔽外层可见的名字，都会报错。
+  `%x:2` 定义一包两个值，用 `%x#0`、`%x#1` 引用（`packs` / `packs_of`）。
+- **写出**（id → 名字）：一个值要么用编号（`Head::Num`，由 `spell` 为整张表统一拼成字符串），要么
+  保留读入时的字符串（`Head::Str`，按其 id 的段存放）。`spelling` / `write` / `label_of` 给出最终
+  文本：`%3`、`%arg0#1`、`^bb2`。
+- **字符串**类型是 `Str<'a>`：一个指针加一个长度，长度的最高位表示是否拥有所有权。默认借用源文本，
+  所以读入时不会复制名字。
+
+### Ir：id
+
+`OpId`、`ValueId`、`BlockId`、`RegionId` 都是一个 `NonZeroU64`：高 32 位是**段**（segment），
+低 32 位是段内**下标**（`Id::seg`、`Id::index`、`XxxId::at(seg, index)`）。一个 id 占 8 字节，
+可 `Copy`，`Option<XxxId>` 仍是 8 字节。
+
+- `Operation` 的 SSA 结构只存 id：`results` / `operands` 是 `ValueId`，`successors` 是 `BlockId`，
+  `regions` 是 `RegionId`。属性、类型、位置则直接存值。
+- `Ir` 存放 id 指向的内容：`IdVec<RegionId, Vec<BlockId>>` 存每个 region 的块，
+  `IdVec<BlockId, BlockNode>` 存每个块的参数和 op；`names` 是 `NameTable`，`problems` 按 MLIR
+  报错的顺序列出名字错误。
+- `IdVec<K, T>` 每段存一行。分开构建的段用 `take_seg` / `absorb` 合并：整行搬过来，id 不变。
+- `Module` 是 `{ items, ir }`：顶层 item，加上它们的 op 所指向的那一个 `Ir`。
+- 打印器通过 `Source` trait（`names`、`blocks`、`args`、`len`、`ops`）读取 IR。`Ir` 实现了它，
+  其他 crate 的 IR（例如 mlirpass 的 body）也可以实现它，从而复用同一个打印器。
+
+解析时，常常先读到某个名字的使用，后读到它的定义。此时这个使用先成为一个占位 id（下标最高位置 1：
+`value_ref` / `block_ref`），最后由 `Ir::resolve` 按作用域替换。如果没有任何作用域定义这个名字，
+错误记入 `problems`，同时仍给它分配一个独立的值，保证文本能原样写回。
+
+`mlirformat::index::Index::new(&ir, &op)` 是另一套只读编号，覆盖一个 op 及其内部的全部内容。它的
+id 是稠密的（`0..count`，与 `Ir` 的 id 互不相干），供按位置编码的写出器使用：字节码的值编号、
+SPIR-V 每个值一个 id。
+
+### `print` / `parse`：op 的核心
+
+每个 op 都是一个实现了 `Print` 和 `Parse` 的 Rust 结构体，这两个 trait 合起来就是这个 op 的全部语法：
 
 ```rust
-use mlirformat::{MlirOpt, Operation, Type, Value, mlir};
+pub trait Print { fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result; }
+pub trait Parse: Sized { fn parse(p: &mut Parser<'_, '_>) -> R<Self>; }
+pub trait Op: Print + Parse + Serialize + DeserializeOwned { const NAME: &str; const FORMAT: &str; … }
+```
 
-// 一个 op：带 `#[mlir::op]` 的结构体。
+- `#[mlir::op(..., format = "...")]` 从 ODS 汇编格式生成这两者。
+- `#[mlir::op(..., custom)]` 表示 `Print` / `Parse` 手写。
+- 没有 `format` 的 op 没有自定义形式，始终打印成通用形式。
+
+用 ODS 格式生成：
+
+```rust
+use mlirformat::{MlirOpt, Type, ValueId, mlir};
+
 #[mlir::op("demo.max", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct Max<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
-// 一个方言：用 `#[mlir::dialect]` 列出它的 op（以及它的 trait，如有：
-// `dependents = [..]`、`materializer`、`canonicalizer`）。
 #[mlir::dialect("demo", ops = [Max])]
 pub struct DemoDialect;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // 自定义形式 ⇄ 结构体 ⇄ 通用 op
-    let op = Max::try_from("demo.max %a, %b : i32")?;
-    assert_eq!(Max::new(op.lhs.clone(), op.rhs.clone(), op.result.clone()), op); // `new`：声明的字段，按顺序
-    let generic = Operation::try_from(&op)?;
-    assert_eq!(generic.to_string(), r#""demo.max"(%a, %b) : (i32, i32) -> i32"#);
-    assert_eq!(Max::try_from(&generic)?, op);
+let mut opt = MlirOpt::upstream();
+opt.load(DemoDialect);
+let module = opt.parse(r#"%0 = "demo.max"(%a, %b) : (i32, i32) -> i32"#)?;
+assert_eq!(opt.show(&module).to_string(), "%0 = demo.max %a, %b : i32\n");
+```
 
-    // 整个文件：先装载方言
-    let mut opt = MlirOpt::upstream();
-    opt.load(DemoDialect);
-    let module = opt.parse(r#"%0 = "demo.max"(%a, %b) : (i32, i32) -> i32"#)?;
-    assert_eq!(opt.show(&module).to_string(), "%0 = demo.max %a, %b : i32\n");
-    Ok(())
+手写（`func.call_indirect`）：op 只和 id 打交道。由 `Parser` 把名字转成 id，再由 `Printer` 把 id
+转回名字：
+
+```rust
+impl Print for CallIndirect<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op_name(Self::NAME)?;
+        p.write_char(' ')?;
+        p.value(self.callee)?;                      // ValueId → "%f"
+        p.write_char('(')?;
+        p.values(&self.callee_operands, ", ")?;
+        p.write_char(')')?;
+        p.attr_dict("", &self.attrs, &[])?;
+        write!(p, " : {}", self.callee_ty)?;
+        p.loc(&self.loc)
+    }
+}
+
+impl Parse for CallIndirect<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let callee = p.value()?;                    // "%f" → ValueId
+        p.expect("(")?;
+        let callee_operands = p.list(")", Parser::value)?;
+        let attrs = p.opt_dict()?;
+        p.expect(":")?;
+        let ty = p.fn_ty()?;
+        /* … 组装结构体 … */
+    }
 }
 ```
 
-### 字段标记
+`Op::template()` 把 op 的 `parse` / `print` 包装成 `Template`：一组作用于无类型 `Operation` 的函数
+指针。`MlirOpt` 为每个 op 名存一个 template，因此序列化器不需要知道 op 的 Rust 类型。类型化 op 与
+无类型 op 之间用 `Operation::to_op::<O>()` 和 `Operation::of_op(&op)` 互转，id 原样传递。
 
-字段在 MLIR 里扮演什么角色由它的 Rust 类型决定：`Type` 是类型变量，`Region` 是区域，除 `Value` 以外的
-其他类型是属性（`bool` 是 unit 属性）。以下情况才写标记：操作数（`#[slot(T)]`）、后继、类型说明不了的
-角色（`Type` 上的 `#[attr]`：类型属性），或要带下面这些选项。`Vec` 字段是可变长的；MLIR 里的名字就是
-字段名，除非写了 `name = "..."`（`overflow_flags` 拼作 `overflowFlags`）。
+#### 字段标记
+
+字段的 Rust 类型决定它在 MLIR 中的角色：`ValueId` 是操作数，`RegionId` 是 region，`BlockId` 是
+后继块，`Type` 是类型变量，其余类型都是 property（`bool` 表示 unit 属性）。`Vec` 字段是变长的。
+MLIR 名字默认就是字段名，可用 `name = "..."` 另行指定。
 
 | 标记 | 字段是 |
 |---|---|
-| `#[slot(T)]` | 操作数，类型是类型变量 `T` |
-| `#[dtype]`、`#[dtype(i1)]`、`#[dtype(i1 = x)]`、`#[dtype(of = attr)]`、`#[dtype(eq = x)]`、`#[dtype(is = index)]`、`#[dtype(el = x)]`、`#[dtype(width = x)]` | 类型变量（结果用 `results(...)`），以及自定义形式里没写出时怎么推出它 |
-| `#[attr]`、`#[attr(int = "i32")]`、`#[attr(dialect = "arith.overflow", default = "<none>")]`、`dense = "i64"`、`symbol`、`bits = ...` | 属性：`bool` 是 unit 属性，枚举是按 `int` 定类型的取值 |
-| `#[region]`、`#[successor]` | 区域、后继 |
+| `#[slot(T)]` | 操作数（`ValueId`），类型由类型变量 `T` 决定 |
+| `#[dtype]`、`#[dtype(i1)]`、`#[dtype(i1 = x)]`、`#[dtype(of = attr)]`、`#[dtype(eq = x)]`、`#[dtype(is = index)]`、`#[dtype(el = x)]`、`#[dtype(width = x)]` | 类型变量（结果在 `results(...)` 中列出），以及自定义形式中没写出该类型时如何推断 |
+| `#[attr]`、`#[attr(int = "i32")]`、`#[attr(dialect = "arith.overflow", default = "<none>")]`、`dense = "i64"`、`symbol`、`bits = ...` | property。带 `default` 的 property 是 `Option`：解析时填入默认值，打印时省略 |
+| `#[region]`、`#[successor]` | region（`RegionId`）、后继块（`BlockId`） |
 
-声明了 `default` 的属性是 `Option`：`None` 表示不出现，由建 op 的一方填上缺省值（`#arith.overflow<none>`、
-`0 : i32`），和按名字建出来的 op 一样。解析时填上缺省值、打印时省掉，所以往返后保持原样。
+宏会自动添加 `attrs`（可丢弃属性）和 `loc` 字段。整数枚举上的 `#[derive(mlir::Cases)]` 按 case
+值生成 `TryFrom<i64>`。
 
-op 选项：`format = "..."`（ODS 汇编格式）、`results(a, b)`、`custom`（手写 `Print` / `Parse`）；
-不写 `format` 的 op 没有自定义形式，总是打印成通用形式。另外会加上 `attrs`（可丢弃属性）和 `loc` 字段。
+### Printer / Parser：序列化的核心
 
-整数枚举上的 `#[derive(mlir::Cases)]` 按取值给出 `TryFrom<i64>`（取值是变体的位置；填空位的隐藏变体
-`__N` 不占取值）—— `CmpIPredicate::try_from(2)` 是 `slt`。`mlirformat tblgen` 生成的枚举都派生它。
+`Parser<'a, 'd>` 和 `Printer<'p, 'd>` 负责模块级的工作，并为 op 提供原语；op 级的语法归各个 op 的
+`parse` / `print`。
+
+- **Parser** 读取别名（`#a = …`、`!t = …`）、`{-# … #-}` 元数据、通用形式
+  `"x.y"(…) : (…) -> …`、region、块、块参数和位置，边读边构建 `Ir`。遇到自定义形式时，按 op 名
+  （也会尝试加上默认方言和 `builtin` 前缀）查找 template 并调用其 `parse`。如果没有 template 能接受
+  这段文本，就把 op 存成 `raw` 片段（`Piece::Text` / `Piece::Region`），仍能原样写回。
+  供 op 的 `parse` 使用的原语：`value` / `successor` / `region` / `block_arg`（文本 → id），以及
+  `ty`、`attr`、`fn_ty`、`list`、`opt_dict`、`eat`、`expect` 等。
+- **Printer** 写出 item、op 结果（连同成组写法 `%a, %b:2 = `）和通用形式。对每个 op 调用其
+  template 的 `print`；若失败则回滚，改为打印通用形式（`attempt`：先打印到缓冲区）。名字和块从
+  `Source` 读取（`with_source`；`module` 直接用模块自己的 `ir`）。供 op 的 `print` 使用的原语：
+  `value` / `values` / `successor` / `block_arg` / `region`（id → 文本），`ids()`（在 `write!` 里
+  写名字），以及 `op_name`、`attr_dict`、`nl`、`nested`、`loc` 等。
+
+```rust
+let opt = MlirOpt::upstream();
+let module = opt.parse(src)?;                     // 文本 → Module { items, ir }
+let module = opt.parse_file(src, "a.mlir")?;      // 同上，并给 op 加 loc("a.mlir":行:列)
+let text   = opt.show(&module).to_string();       // Module → 文本
+let text   = opt.show_from(&op, &ir).to_string(); // 单个 op，从给定的 Source 读取
+```
+
+### `execute`：原生并行
+
+并行是数据模型的一部分，而不是额外加的一层。每一段工作拿到自己的**段**，因此创建 id 时不需要加锁；
+合并段只是搬行，不会重新编号。所有并行路径都通过 `moremath::Executor::execute`（`std` 下为
+`ThreadMulti`；换成单线程执行器，同一套代码就串行运行）。
+
+- **读入**：当一个块的 op 总量不少于 `MlirOpt::PARALLEL_BYTES` 时，`parse_in` 在 op 起始处把它切成
+  若干段（约 `线程数 × 4`）。每段从一个 `AtomicU32` 领取新段号（0 号段属于顶层 parser），拥有自己的
+  `Parser` 和 `Ir`。比一段还大的 op 会在自己的 region 内再切分。各段返回后，用 `Ir::absorb` 按顺序
+  合并，再由 `Ir::resolve` 解析名字。
+- **命名**：`NameTable::spell` 在同一个执行器上并行地把编号 `0..max` 拼成字符串。
+- **写出**：`print_in` 把模块 body 的 op 分段打印，每段写入自己的 `String`，再按顺序拼接。
+
+输出与单线程的 `parse` / `show` 逐字节一致。
+
+```rust
+let exec = moremath::ThreadMulti::default();
+let module = opt.parse_in(src, &exec)?;
+let text   = opt.print_in(&module, &module.ir, &exec)?;
+```
+
+## MlirOpt：上下文
+
+`MlirOpt` 是 `Parser` 和 `Printer` 查询的注册表：
+
+- `load(dialect)` / `unregister(ns)`：注册或移除一个方言的 op template 和 op info。
+- `inject(template)` / `eject(name)`：替换或移除单个 op 的语法。手写形式就是这样覆盖生成形式的，
+  因此 `*.gen.rs` 能保持 `mlirformat tblgen` 生成时的原样。
+- `format(name)`：op 解析后的 ODS 格式，只构建一次。
+- `op_info(name)` / `knows_dialect(ns)`：ODS 的 trait、interface、内存效应和固有属性。它们从上下文
+  读取，而不是查全局表（`src/traits.gen.rs`，由 `scripts/traits.py` 生成）。
+- `plugin(&dyn Plugin)`：外部 crate 通过 `Plugin` 加入自己的方言。每个上层 crate（mlirbytecode →
+  mlirpass → mlirllvm → mlirtarget）的注册表都持有这一层的注册表。
 
 ## 方言
 
-内置并由 `MlirOpt::upstream()` 注册：`affine`、`arith`、`async`、`bufferization`、`builtin`、`cf`、
-`complex`、`emitc`、`func`、`gpu`、`index`、`linalg`、`llvm`、`math`、`memref`、`pdl`、`scf`、`shape`、
-`tensor`、`tosa`、`ub`、`vector`；CPU 的 `x86`（AVX-512、AVX10 和 AMX，MLIR 23 起合成一个方言）、
-`arm_neon`、`arm_sve`、`arm_sme`；GPU 厂商的 `nvgpu`、`nvvm`、`amdgpu`、`rocdl`、`xegpu`、`xevm`；`spirv`；以及 MLIR 23.1.5 其余的方言：`acc`、`irdl`、`ml_program`、`mpi`、`omp`、`pdl_interp`、`ptr`、`quant`、
-`shard`、`smt`、`sparse_tensor`、`transform`（它自己的 op、各扩展的 op 和每个方言的 `TransformOps`，由
-`scripts/merge_dialect.py` 合并）、`vcix`、`wasmssa`。`dlti` 没有 op，只有属性。
+`MlirOpt::upstream()` 注册 MLIR 23.1.5 的全部方言：`affine`、`arith`、`async`、`bufferization`、
+`builtin`、`cf`、`complex`、`emitc`、`func`、`gpu`、`index`、`linalg`、`llvm`、`math`、`memref`、
+`pdl`、`scf`、`shape`、`tensor`、`tosa`、`ub`、`vector`、`x86`、`arm_neon`、`arm_sve`、`arm_sme`、
+`nvgpu`、`nvvm`、`amdgpu`、`rocdl`、`xegpu`、`xevm`、`spirv`、`acc`、`irdl`、`ml_program`、`mpi`、
+`omp`、`pdl_interp`、`ptr`、`quant`、`shard`、`smt`、`sparse_tensor`、`transform`、`vcix`、`wasmssa`。
 
-`arith`、`builtin`、`cf`、`complex`、`func`、`index`、`math`、`ub` 是手写的，其余由 `mlirformat tblgen`
-从 ODS 生成；`llvm_types::LlvmType`、`emitc_types::EmitcType`、`spirv_types::SpirvType` 负责读写这几个
-方言的类型。
+- **手写**：`arith`、`builtin`、`cf`、`complex`、`func`、`index`、`math`、`ub`。
+- **生成**（`*.gen.rs`，由 `mlirformat tblgen` 生成）：其余方言。
+- **手写覆盖**，用于 ODS 交给 C++ 实现的语法：`affine_ops`、`scf_hand`、`vector_hand`、`gpu_hand`、
+  `llvm_hand`、`linalg_hand`、`bufferization_hand`。
+- **类型读取器**：`llvm_types`、`emitc_types`、`spirv_types`。
 
-ODS 把语法交给 C++ 的 op 有手写形式，按名字注入、覆盖生成的那份，这样生成的文件保持
-`mlirformat tblgen` 写出的原样：
-- `affine_ops`：`affine.for` / `if` / `parallel` / `apply` / `min` / `max` / `load` / `store`。
-- `scf_hand`：`scf.for` / `if` / `while`。
-- `vector_hand`：`vector.shuffle`。它的结果类型是掩码长度接上第一个操作数的尾部形状，格式引擎推不出来。
-- `gpu_hand`：`gpu.func`、`gpu.launch_func`。
-- `llvm_hand`：`llvm.func`、`llvm.call`、`llvm.icmp` / `fcmp`、`llvm.getelementptr`。在通用
-  `Operation` 上读写，类型化 op 仍用生成的那些。
-- `linalg_hand`：`linalg.generic` / `yield` 和各具名 op。
-  - OpDSL 那些由 `scripts/linalg_named.py` 从 `LinalgNamedStructuredOps.yaml` 生成；另有
-    `matmul` / `batch_matmul` / `batch_reduce_matmul` / `contract`、`transpose` / `broadcast` / `map` /
-    `reduce` / `elementwise`。
-  - `mlir-opt` 不打印具名 op 的区域，所以读入时按该 op 的区域构造器重建，用到的 op 带上它们的 ODS 缺省值。
+格式引擎表达不了的 op 保留通用形式，那仍然是合法的 MLIR。`tests/dialects.rs` 把每个自定义形式与
+`mlir-opt` 23.1.5 逐一核对。
 
-ODS 语法超出格式引擎表达能力的 op 留在通用形式，它仍是合法的 MLIR；生成器 `GENERIC_ONLY` 清单里的 op 也一样，它们生成的形式还对不上 `mlir-opt` 的输出。`tests/dialects.rs` 把每个自定义
-形式和 `mlir-opt` 23.1.5 对照，其余的计数。
-
-不在 `MlirOpt::upstream()` 里（用 `opt.load(nir::NirDialect)` 装载）：`nir`，Mesa 的 NIR ALU 操作码。
-- 每个操作码一个 op，比如 `nir.fadd %a, %b : (f32, f32) -> f32`：类型全写出，`exact` 是 NIR 的标志。
-- 由 `scripts/nir_opcodes.py` 从 Mesa 25.2.8 的 `src/compiler/nir/nir_opcodes.py` 生成。
-- `NirDialect::OPCODES` 保存每个操作码的源、尺寸、类型和代数性质。
-- GPU 后端需要和 Mesa 驱动算出同样结果时，就把 SPIR-V 降到它。
-
-同样不在 `MlirOpt::upstream()` 里（用 `opt.load(glsl::GlslDialect)` 装载）：`glsl`，即用 MLIR 表示的
-GLSL（ES 1.00 / 3.00）。
-- 包括 `glsl.shader` 及其全局变量（`in` / `out` / `uniform`、location、插值、内置变量）、
-  `glsl.load` / `glsl.store`、构造函数、内置函数、导数、纹理采样、`discard`。
-- 着色器的其余部分用 `func` / `arith` / `math` / `vector` / `scf`；聚合类型和采样器用 `!spirv.*` 类型。
-- GLSL 源码本身的读写在 [mlirpass](https://github.com/Jabberwocky238/mlirpass)（`target.glsl`）。
+有两个方言不在 `upstream()` 中，需要手动加载：`opt.load(nir::NirDialect)`（Mesa NIR 的 ALU 操作码）
+和 `opt.load(glsl::GlslDialect)`（以 MLIR 表示的 GLSL ES 1.00 / 3.00）。
 
 ### 自定义指令
 
-ODS 把 `custom<X>(...)` 指令的语法留在 `.td` 之外，交给 C++ 里手写的 `parseX` / `printX`，所以光看 `.td`
-不知道语法是什么。`src/syntax.rs` 改为在这里声明这些指令，每个一次、只写一个方向：
+上游把 ODS `custom<X>(...)` 指令的语法留给 C++ 实现；`src/syntax.rs` 改为在这里为每个指令声明一次：
 
 ```rust
 syntax! {
@@ -141,128 +253,54 @@ syntax! {
 }
 ```
 
-名字跨方言共用，一条规则覆盖所有调用它的 op。名字不会留到运行时：`mlirformat tblgen` 先查指令是否已声明
-才保留一个格式，格式分词器再把调用处展开成普通元素。
-
-### op 的 trait
-
-ODS 对每个 op 说的东西都向上下文查，⛔ 全局表，例如 `opt.op_info("memref.load")`、
-`opt.knows_dialect("tosa")`。这些东西包括：
-- 原生 trait 和接口（`Trait::Pure`、`Trait::RegionBranchOpInterface`……）；
-- 内存效应；
-- 固有属性。
-
-`MlirOpt::upstream()` 认识所有上游 op（不只上面这些方言）以及 `mlir-opt` 注册的方言；装载的方言带上它
-自己的条目。上下文把它们存在 `OpInfos` 里，由 `OpInfos::upstream()` 或 `insert` / `dialect` 填充。上游
-条目（`src/traits.gen.rs`）由 `scripts/traits.py` 从 llvm-project 的 ODS 生成：
-
-```sh
-python3 scripts/traits.py --llvm $LLVM --mlirformat target/release/mlirformat -I $LLVM_BUILD/tools/mlir/include
-```
-
-同一次运行还写出 `src/verifier/ods.gen.rs`，内容有两部分：
-- 每个 op 的固有属性及其 ODS 约束。`MlirOpt::verify` 照 `verifyInherentAttrs` 检查它们。
-- 每个操作数和结果的类型类别，即约束所属的 C++ 类：`IntegerType`、`VectorType`……
-
-`scripts/spirv_enums.py` 写出 `src/verifier/spirv.gen.rs`，即每个 SPIR-V 枚举属性（`SPIRVBase.td`）的取值。
-
 ## 值层
 
-属性和类型保留原文（`Attribute::Builtin { name, body }`，方言类型的主体在 `Extended` 里），所以文本往返
-精确。`src/values/` 给出这些文本作为值的含义，双向都有，供拿 IR 做计算的一方（折叠、改写、下降）使用：
+属性和类型保留源文本（`Attribute::Builtin { name, body }`、方言类型的 `Extended`），所以往返是精确的。
+`src/values/` 为需要在 IR 上做计算的代码，把这些文本解释成值：
 
-| 什么 | 表示为 | MLIR 里 |
+| 什么 | 表示为 | MLIR |
 |---|---|---|
-| 数 | `ApInt`、`ApFloat`（以及 MLIR 的浮点打印） | `APInt`、`APFloat` |
-| 常量 | `Const` ⇄ `Attribute`（`TryFrom` / `From`），元素是 `Scalar` | `IntegerAttr`、`FloatAttr`、`BoolAttr`、`DenseElementsAttr` |
-| memref 布局 | `StridedLayout` ⇄ `Attribute`；`Shaped::layout` / `strided` / `memory_space` | `StridedLayoutAttr` |
-| 仿射映射和集合 | `AffineMap`、`IntegerSet`、`AffineExpr` ⇄ `Attribute` | `AffineMap`、`IntegerSet`、`AffineExpr` |
-| 量化类型 | `UniformQuantized` ⇄ `Type`、`storage_type` | `quant::UniformQuantizedType` |
-| 位置 | `Loc`（一个 `loc(...)` 的文本）、`Loc::fuse` | `FusedLoc::get`、`Builder::getFusedLoc` |
+| 数 | `ApInt`、`ApFloat` | `APInt`、`APFloat` |
+| 常量 | `Const` ⇄ `Attribute` | `IntegerAttr`、`FloatAttr`、`DenseElementsAttr` |
+| memref 布局 | `StridedLayout` ⇄ `Attribute` | `StridedLayoutAttr` |
+| 仿射映射与集合 | `AffineMap`、`IntegerSet`、`AffineExpr` | 同名 |
+| 量化类型 | `UniformQuantized` ⇄ `Type` | `quant::UniformQuantizedType` |
+| 位置 | `Loc`、`Loc::fuse` | `FusedLoc` |
 
-内置类型和属性通过和 MLIR 同名的方法读取和构造。
-- `Type`：`element_type`、`element_count`、`shape`、`dims`、`with_element`、`bit_width`；构造用
-  `Type::tensor(dims, elem)`、`Type::vector(shape, scalable, elem)`。
-- `Attribute`：
-  - 构造：`integer`、`index`、`i32`、`i64`、`dense_array`（`dense_i64`、`dense_i32`）。
-  - 读取：`dense_values`、`int_array`、`int_array_of`、`int_values`。
-  - 按参数取的字典：`dicts` / `dict_at`。
-  - 方言属性 `<...>` 的主体：`dialect_with` / `inner` / `case_of`。
-  - 判断：`is_poison`、`is_layout`。
-- 维度：`?` 维是 `Dim::DYNAMIC`（`ShapedType::kDynamic`）；`Dim` ⇄ `i64` 走 `From`。
-
-仿射文本只有一个解析器 `affine_expr`，它按原样保存表达式（`Map`、`Set`），所以 `affine` op 的自定义形式能
-精确打印回去。`AffineMap` / `IntegerSet` 是经 MLIR 的化简构造函数得到的规范形式（`AffineMap::try_from(&map)`、
-`AffineMap::parse(text)`）：要折叠、组合、化简就用它，它打印出的是 `mlir-opt` 对自己构造的映射打印的样子。
-
-### 借用和拥有的 IR
-
-`Module`、`Operation` 等从读入的源文本借用文本（`Cow<'a, str>`）。`IntoStatic::into_static` 让一个值
-拥有全部文本（按移动：拥有的文本直接移动，只复制借用的文本）。`Reborrow::reborrow` 方向相反：得到一个
-从原值借用全部文本的视图，只复制装文本的列表。这样自己保存文本的 IR 可以不深拷贝就交给打印器。
-
-## 源码位置
-
-`MlirOpt::parse_file(src, name)`（以及 `parse_file_in`）把文本当作文件 `name` 来读：没写 `loc(...)` 的 op
-或块参数位于它起始处的 `loc("name":line:col)`，和 `mlir-opt` 的定位一样；`parse` 则不带位置。
-
-## 线程
-
-`MlirOpt::parse_in(src, &exec)` 和 `MlirOpt::print_in(&module, &source, &exec)` 接收一个执行器
-（`ThreadMulti`，从 [moremath](https://crates.io/crates/moremath) 重导出；feature `std`）。
-- 读入：至少 `MlirOpt::PARALLEL_BYTES` 大的块按 op 切成若干段并行读；和一段一样大的 op 会再切。
-- 打印：模块主体的 op 分段打印到各自的字符串里，再按顺序拼接。
-
-两者的结果都和 `parse` / `show_from` 完全相同。[`Source`] 用 `u64` id 命名它的区域。
+`IntoStatic::into_static` 让值拥有自己的全部文本，`Reborrow::reborrow` 返回重新借用这些文本的视图。
+id 是 `Copy` 的，两种情况下都保持不变。
 
 ## 命令行
 
-`mlirformat tblgen` 把 ODS `.td` 文件转成 `<dialect>.gen.rs`。
-- 每个 op 一个 `#[mlir::op]` 结构体，外加一个列出它们的 `#[mlir::dialect]` 结构体；方言的 trait 取自
-  它的 `Dialect` 记录。
-- 每个结构体的文档注释是 op 的 ODS `summary` 和 `description`，Markdown 保留；不带语言的代码块或缩进
-  代码块改成 `text`，所以都不是 doctest。这样对装着生成方言的 crate 跑 `cargo doc`，每个 op 的文档和它的
-  `.td` 一致。
-- TableGen 内置：移植了 LLVM 23.1.5 的前端，含 `let append` / `let prepend`；没有任何 MLIR `.td` 用到的
-  `!sort` 和 `!switch` 没移植。记录在进程内解析，不需要 LLVM 构建，只要 `.td` 源文件，比如 `mlir/include`。
-- `--dump-json` 打印出的记录和 `llvm-tblgen --dump-json` 完全相同：对 `llvm-tblgen` 能单独接受的每个
-  MLIR 方言 `.td` 逐字节核对过。
-- 多个 `.td` 并行生成；生成的文件也能在 `no_std` crate 里编译。
-- `--params <namespace>=<path>` 挂上方言的类型 / 属性参数钩子。
+`mlirformat tblgen` 把 ODS `.td` 文件转成 `<dialect>.gen.rs`：每个 op 生成一个 `#[mlir::op]` 结构体，
+再加一个 `#[mlir::dialect]` 结构体。TableGen 是内置的（移植自 LLVM 23.1.5 前端，不需要编译 LLVM）；
+`--dump-json` 的输出与 `llvm-tblgen --dump-json` 逐字节一致。
 
 ```sh
-mlirformat tblgen $LLVM/mlir/include/mlir/Dialect/Arith/IR/ArithOps.td \
-    -I $LLVM/mlir/include -o src/dialects
-```
-
-`td/` 是 llvm-project 23.1.5 的 `mlir/include`，裁剪到内置方言会 include 的部分。
-- 上游 `.td` 原样放在原路径；`-I td` 是它们 `include "mlir/..."` 读取的根。
-- 上游把 op 分在几个文件里的方言，用一次 `--dialect <namespace>` 跑这几个文件（`linalg`：`LinalgOps.td`、
-  `LinalgStructuredOps.td`、`LinalgRelayoutOps.td`）。
-- 上游 `.td` 相对自己声明的 `include`（`ArmSMEOps.td` 的 `include "ArmSME.td"`）在 include 它的文件旁边
-  找。这和上游每次构建都把自己的目录作为 `-I` 传入一致。
-
-```sh
-D=td/mlir/Dialect/Linalg/IR
-mlirformat tblgen --dialect linalg $D/LinalgOps.td $D/LinalgStructuredOps.td $D/LinalgRelayoutOps.td \
+mlirformat tblgen --dialect linalg td/mlir/Dialect/Linalg/IR/{LinalgOps,LinalgStructuredOps,LinalgRelayoutOps}.td \
     -I td -o src/dialects
 ```
 
-`scripts/regen-dialects.sh` 重新生成全部方言。有三个文件在 23.1.5 构建时才生成、不在源码树里，`td/` 也把
-它们放在同样路径：
-- `LinalgNamedStructuredOps.yamlgen.td`，来自 OpDSL YAML；
-- `OpenMP/OmpCommon.td` / `OpenACC/AccCommon.td`，是 llvm 的 `OMP.td` / `ACC.td` 经
-  `--gen-directive-decl` 生成的，由 `scripts/directive_common.py` 复现。
+`td/` 存放 llvm-project 23.1.5 的 `mlir/include`，只保留内置方言需要的文件。
+`scripts/regen-dialects.sh` 重新生成全部方言。
 
-MLIR 字节码（`.mlirbc`）的读写在 `mlirbytecode` crate（`BytecodeFormat`）；`mlirpass` 命令行（`mlirtarget` crate）能读入它，并用 `--emit-bytecode` 写出。
+MLIR 字节码（`.mlirbc`）不在本 crate 处理：它在 `mlirbytecode` crate 中，由 `mlirpass` 命令行
+（crate `mlirtarget`）读写。
+
+## Features
+
+| feature | 缺省 | 是什么 |
+|---|---|---|
+| `std` | 是 | 标准库和 moremath 的线程。不开时库是 `no_std` + `alloc` |
+| `tblgen` | 是 | `mlirformat` 命令行（clap、serde_json、jemalloc，MSVC 除外）。会开启 `std` |
+| `gen-tests` | 否 | 仅测试：`tblgen` 生成的方言（`tests/generated/`） |
+| `less` / `more` | 否 | 仅测试：fixture 测试读取 `tests/fixtures` 和 workspace 的 `tests/corpus` 的 10 %（默认）/ 全部 |
 
 ## 性能
 
-用 0.6.2 对比 `mlir-opt` 22.1.8 测得（见 `BENCHMARK.md`）。条件：16 个 CPU，两边都开多线程，jemalloc（命令行的
-全局分配器）。
-- `parse_in` 读一个 54 MB 的通用形式模块要 182 ms，读一个 32 MB 的自定义形式模块要 214 ms。
-- 按完整进程比：通用进、通用出比 `mlir-opt` 快 5.8 倍；自定义进、自定义出快 1.6 倍。
-- 峰值内存是 `mlir-opt` 的 2.6–3.2 倍。
+用 0.6.2 对比 `mlir-opt` 22.1.8 测得（`BENCHMARK.md`），16 核，双方都开多线程并使用 jemalloc：
+`parse_in` 读取 54 MB 的通用形式模块用时 182 ms，读取 32 MB 的自定义形式模块用时 214 ms。按整个进程
+计算，通用 → 通用比 `mlir-opt` 快 5.8×，自定义 → 自定义快 1.6×。这些数据测于基于 id 的 IR 之前。
 
 ## 许可
 

@@ -40,9 +40,12 @@ macro_rules! keywords {
 pub mod affine_expr;
 mod common;
 mod dialects;
-mod generator;
+mod printer;
+mod ids;
+pub mod index;
 mod ir;
 mod mliropt;
+mod names;
 mod parser;
 mod plugin;
 mod text;
@@ -56,8 +59,11 @@ mod values;
 mod verifier;
 
 pub use mlirformat_macros as mlir;
-pub use ir::{BlockId, BlockNode, Ir, OpId, OpNode, RegionId, RegionNode, ValueId, ValueNode};
+pub use ids::{BlockId, OpId, RegionId, ValueId};
+pub use index::Index;
+pub use ir::{BlockNode, Ir, Source};
 pub use mliropt::*;
+pub use names::{Head, Id, IdVec, Name, NameTable, StrAt};
 pub use plugin::Plugin;
 
 pub use traits::{Effect, EffectKind, EffectOn, Effects, OpInfo, OpInfos, Trait};

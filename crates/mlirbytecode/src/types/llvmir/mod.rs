@@ -37,15 +37,15 @@ impl LlvmIrFormat {
     }
 
     /// LLVM IR as a `builtin.module` of llvm-dialect ops.
-    pub fn read_source(&self, src: &str) -> Result<Operation<'static>, Error> {
+    pub fn read_source(&self, src: &str) -> Result<mlirformat::Module<'static>, Error> {
         let text = Self::to_mlir(src)?;
         let op = self.opt.parse_op(&text).map_err(|e| Error(alloc::format!("llvm ir: the imported module does not parse: {e}")))?;
         Ok(mlirformat::IntoStatic::into_static(op))
     }
 
     /// A `builtin.module` of llvm-dialect ops as LLVM IR.
-    pub fn source(op: &Operation<'_>) -> Result<String, Error> {
-        export::export(op)
+    pub fn source(ir: &mlirformat::Ir<'_>, op: &Operation<'_>) -> Result<String, Error> {
+        export::export(ir, op)
     }
 }
 
@@ -72,7 +72,7 @@ impl Read for LlvmIrFormat {
         })
     }
 
-    fn read(&self, bytes: &[u8], _pool: &dyn Pool) -> Result<Operation<'static>, Error> {
+    fn read(&self, bytes: &[u8], _pool: &dyn Pool) -> Result<mlirformat::Module<'static>, Error> {
         let src = core::str::from_utf8(bytes).map_err(|_| Error(String::from("llvm ir: the source is not UTF-8")))?;
         self.read_source(src)
     }
@@ -83,8 +83,8 @@ impl Write for LlvmIrFormat {
         "llvm-ir"
     }
 
-    fn write(&self, op: &Operation<'_>, _pool: &dyn Pool) -> Result<Vec<u8>, Error> {
-        Ok(Self::source(op)?.into_bytes())
+    fn write(&self, ir: &mlirformat::Ir<'_>, op: &Operation<'_>, _pool: &dyn Pool) -> Result<Vec<u8>, Error> {
+        Ok(Self::source(ir, op)?.into_bytes())
     }
 }
 
@@ -107,8 +107,8 @@ impl LlvmBitcodeFormat {
     }
 
     /// An llvm-dialect `builtin.module` as bitcode.
-    pub fn bitcode(op: &Operation<'_>) -> Result<Vec<u8>, Error> {
-        let text = export::export(op)?;
+    pub fn bitcode(ir: &mlirformat::Ir<'_>, op: &Operation<'_>) -> Result<Vec<u8>, Error> {
+        let text = export::export(ir, op)?;
         let module = parse::Parser::new(lex::lex(&text)?).module()?;
         bitcode::write(&module)
     }
@@ -129,14 +129,14 @@ impl Read for LlvmBitcodeFormat {
         bitcode::payload(bytes).is_some()
     }
 
-    fn read(&self, bytes: &[u8], _pool: &dyn Pool) -> Result<Operation<'static>, Error> {
+    fn read(&self, bytes: &[u8], _pool: &dyn Pool) -> Result<mlirformat::Module<'static>, Error> {
         self.read_bitcode(bytes)
     }
 }
 
 impl LlvmBitcodeFormat {
     /// Bitcode as a `builtin.module` of llvm-dialect ops.
-    pub fn read_bitcode(&self, bytes: &[u8]) -> Result<Operation<'static>, Error> {
+    pub fn read_bitcode(&self, bytes: &[u8]) -> Result<mlirformat::Module<'static>, Error> {
         let text = Self::to_mlir(bytes)?;
         let op = self.opt.parse_op(&text).map_err(|e| Error(alloc::format!("llvm bitcode: the imported module does not parse: {e}")))?;
         Ok(mlirformat::IntoStatic::into_static(op))
@@ -148,8 +148,8 @@ impl Write for LlvmBitcodeFormat {
         "llvm-bc"
     }
 
-    fn write(&self, op: &Operation<'_>, _pool: &dyn Pool) -> Result<Vec<u8>, Error> {
-        Self::bitcode(op)
+    fn write(&self, ir: &mlirformat::Ir<'_>, op: &Operation<'_>, _pool: &dyn Pool) -> Result<Vec<u8>, Error> {
+        Self::bitcode(ir, op)
     }
 }
 

@@ -45,15 +45,16 @@ fn percent(part: usize, whole: usize) -> f64 {
 #[test]
 fn op_coverage() {
     let opt = MlirOpt::upstream();
-    let seen = Fixtures::map(|_, op, _, _, _, _| {
+    let seen = Fixtures::map(|_, at, _, _, _, _| {
+        let op = at.op;
         let seen = match opt.template(&op.name) {
             None => Seen::Missing,
             Some(template) => {
                 let mut text = String::new();
-                match (template.print)(op, &mut Printer::new(&mut text, &opt)) {
+                match (template.print)(op, &mut Printer::new(&mut text, &opt).with_source(at.ir)) {
                     Some(Ok(())) => Seen::Converted,
                     _ if !template.custom => Seen::Generic,
-                    _ => Seen::Declined(op.to_string()),
+                    _ => Seen::Declined(opt.show_in(&[], at.ir, op).to_string()),
                 }
             }
         };

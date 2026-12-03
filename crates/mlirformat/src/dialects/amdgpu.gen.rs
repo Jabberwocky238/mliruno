@@ -1,13 +1,13 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 
-use mlirformat::{mlir, Attribute, Region, Str, Type, Value, __Vec as Vec};
+use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec as Vec};
 
 #[mlir::op("amdgpu.dpp", format = "$old $src $kind (`(` $permArgument^ `)`)? attr-dict `:` type($result)", results(result))]
 pub struct DPPOp<'a> {
     #[slot(result)]
-    pub old: Value<'a>,
+    pub old: ValueId,
     #[slot(result)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[attr(dialect = "amdgpu<dpp_perm")]
     pub kind: Attribute<'a>,
     #[attr(name = "permArgument")]
@@ -24,11 +24,11 @@ pub struct DPPOp<'a> {
 #[mlir::op("amdgpu.dot", format = "$sourceA `*` $sourceB `+` $destC attr-dict `:` type($sourceA) `,` type($sourceB) `,` type($destC)", results(dest_d))]
 pub struct DotOp<'a> {
     #[slot(source_a_ty, name = "sourceA")]
-    pub source_a: Value<'a>,
+    pub source_a: ValueId,
     #[slot(source_b_ty, name = "sourceB")]
-    pub source_b: Value<'a>,
+    pub source_b: ValueId,
     #[slot(dest_d, name = "destC")]
-    pub dest_c: Value<'a>,
+    pub dest_c: ValueId,
     #[attr(name = "unsignedA")]
     pub unsigned_a: bool,
     #[attr(name = "unsignedB")]
@@ -42,9 +42,9 @@ pub struct DotOp<'a> {
 #[mlir::op("amdgpu.ds_async_barrier_arrive", format = "$base `[` $indices `]` attr-dict `:` type($base)")]
 pub struct DsAsyncBarrierArriveOp<'a> {
     #[slot(base_ty)]
-    pub base: Value<'a>,
+    pub base: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     pub base_ty: Type<'a>,
     #[dtype(is = index)]
     pub indices_ty: Type<'a>,
@@ -53,11 +53,11 @@ pub struct DsAsyncBarrierArriveOp<'a> {
 #[mlir::op("amdgpu.ds_barrier_arrive", format = "$base `[` $indices `]` `,` $count attr-dict `:` type($base) `,` type($count) `->` type($out)", results(out))]
 pub struct DsBarrierArriveOp<'a> {
     #[slot(base_ty)]
-    pub base: Value<'a>,
+    pub base: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     #[slot(count_ty)]
-    pub count: Value<'a>,
+    pub count: ValueId,
     pub base_ty: Type<'a>,
     #[dtype(is = index)]
     pub indices_ty: Type<'a>,
@@ -70,11 +70,11 @@ pub struct DsBarrierArriveOp<'a> {
 #[mlir::op("amdgpu.ds_barrier_init", format = "$base `[` $indices `]` `,` $participants attr-dict `:` type($base) `,` type($participants)")]
 pub struct DsBarrierInitOp<'a> {
     #[slot(base_ty)]
-    pub base: Value<'a>,
+    pub base: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     #[slot(participants_ty)]
-    pub participants: Value<'a>,
+    pub participants: ValueId,
     pub base_ty: Type<'a>,
     #[dtype(is = index)]
     pub indices_ty: Type<'a>,
@@ -85,9 +85,9 @@ pub struct DsBarrierInitOp<'a> {
 #[mlir::op("amdgpu.ds_barrier_poll_state", format = "$base `[` $indices `]` attr-dict `:` type($base) `->` type($out)", results(out))]
 pub struct DsBarrierPollStateOp<'a> {
     #[slot(base_ty)]
-    pub base: Value<'a>,
+    pub base: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     pub base_ty: Type<'a>,
     #[dtype(is = index)]
     pub indices_ty: Type<'a>,
@@ -98,7 +98,7 @@ pub struct DsBarrierPollStateOp<'a> {
 #[mlir::op("amdgpu.ds_barrier_state_init_count", format = "$state attr-dict `:` type($state) `->` type($res)", results(res))]
 pub struct DsBarrierStateInitCountOp<'a> {
     #[slot(state_ty)]
-    pub state: Value<'a>,
+    pub state: ValueId,
     #[dtype(is = "!amdgpu.ds_barrier_state")]
     pub state_ty: Type<'a>,
     #[dtype(is = i32)]
@@ -108,7 +108,7 @@ pub struct DsBarrierStateInitCountOp<'a> {
 #[mlir::op("amdgpu.ds_barrier_state_pending_count", format = "$state attr-dict `:` type($state) `->` type($res)", results(res))]
 pub struct DsBarrierStatePendingCountOp<'a> {
     #[slot(state_ty)]
-    pub state: Value<'a>,
+    pub state: ValueId,
     #[dtype(is = "!amdgpu.ds_barrier_state")]
     pub state_ty: Type<'a>,
     #[dtype(is = i32)]
@@ -118,7 +118,7 @@ pub struct DsBarrierStatePendingCountOp<'a> {
 #[mlir::op("amdgpu.ds_barrier_state_phase", format = "$state attr-dict `:` type($state) `->` type($res)", results(res))]
 pub struct DsBarrierStatePhaseOp<'a> {
     #[slot(state_ty)]
-    pub state: Value<'a>,
+    pub state: ValueId,
     #[dtype(is = "!amdgpu.ds_barrier_state")]
     pub state_ty: Type<'a>,
     #[dtype(is = i32)]
@@ -128,7 +128,7 @@ pub struct DsBarrierStatePhaseOp<'a> {
 #[mlir::op("amdgpu.ds_barrier_state_phase_parity", format = "$state attr-dict `:` type($state) `->` type($res)", results(res))]
 pub struct DsBarrierStatePhaseParity<'a> {
     #[slot(state_ty)]
-    pub state: Value<'a>,
+    pub state: ValueId,
     #[dtype(is = "!amdgpu.ds_barrier_state")]
     pub state_ty: Type<'a>,
     #[dtype(is = i1)]
@@ -138,7 +138,7 @@ pub struct DsBarrierStatePhaseParity<'a> {
 #[mlir::op("amdgpu.ext_packed_fp8", format = "attr-dict $source `[` $index `]` `:` type($source) `to` type($res)", results(res))]
 pub struct ExtPackedFp8Op<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     #[attr(int = "i32")]
     pub index: Attribute<'a>,
     pub source_ty: Type<'a>,
@@ -148,11 +148,11 @@ pub struct ExtPackedFp8Op<'a> {
 #[mlir::op("amdgpu.fat_raw_buffer_cast", results(result))]
 pub struct FatRawBufferCastOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     #[slot(valid_bytes_ty, name = "validBytes")]
-    pub valid_bytes: Vec<Value<'a>>,
+    pub valid_bytes: Vec<ValueId>,
     #[slot(cache_swizzle_stride_ty, name = "cacheSwizzleStride")]
-    pub cache_swizzle_stride: Vec<Value<'a>>,
+    pub cache_swizzle_stride: Vec<ValueId>,
     #[attr(name = "boundsCheck", default = "true")]
     pub bounds_check: Option<Attribute<'a>>,
     #[attr(name = "resetOffset")]
@@ -168,13 +168,13 @@ pub struct FatRawBufferCastOp<'a> {
 #[mlir::op("amdgpu.gather_to_lds", format = "(`async` $async^)? $src `[` $srcIndices `]` `,` $dst `[` $dstIndices `]` attr-dict `:` $transferType `,` type($src) `,` type($dst)")]
 pub struct GatherToLDSOp<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(src_indices_ty, name = "srcIndices")]
-    pub src_indices: Vec<Value<'a>>,
+    pub src_indices: Vec<ValueId>,
     #[slot(dst_ty)]
-    pub dst: Value<'a>,
+    pub dst: ValueId,
     #[slot(dst_indices_ty, name = "dstIndices")]
-    pub dst_indices: Vec<Value<'a>>,
+    pub dst_indices: Vec<ValueId>,
     #[attr(name = "transferType")]
     pub transfer_type: Attribute<'a>,
     #[attr(name = "async")]
@@ -190,15 +190,15 @@ pub struct GatherToLDSOp<'a> {
 #[mlir::op("amdgpu.global_load_async_to_lds", format = "$src `[` $srcIndices `]` `,` $dst `[` $dstIndices `]` (`,` $mask^)? attr-dict `:` $transferType `,` type($src) `,` type($dst)")]
 pub struct GlobalLoadAsyncToLDSOp<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(src_indices_ty, name = "srcIndices")]
-    pub src_indices: Vec<Value<'a>>,
+    pub src_indices: Vec<ValueId>,
     #[slot(dst_ty)]
-    pub dst: Value<'a>,
+    pub dst: ValueId,
     #[slot(dst_indices_ty, name = "dstIndices")]
-    pub dst_indices: Vec<Value<'a>>,
+    pub dst_indices: Vec<ValueId>,
     #[slot(mask_ty)]
-    pub mask: Vec<Value<'a>>,
+    pub mask: Vec<ValueId>,
     #[attr(name = "transferType")]
     pub transfer_type: Attribute<'a>,
     pub src_ty: Type<'a>,
@@ -214,9 +214,9 @@ pub struct GlobalLoadAsyncToLDSOp<'a> {
 #[mlir::op("amdgpu.global_prefetch", format = "$src `[` $indices `]` $temporalHint $cacheScope (`speculative` $speculative^)? attr-dict `:` qualified(type($src))")]
 pub struct GlobalPrefetchOp<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     #[attr(name = "temporalHint", dialect = "amdgpu<load_temporal_hint")]
     pub temporal_hint: Attribute<'a>,
     #[attr(name = "cacheScope", dialect = "amdgpu<cache_scope")]
@@ -230,9 +230,9 @@ pub struct GlobalPrefetchOp<'a> {
 #[mlir::op("amdgpu.global_transpose_load", format = "$src `[` $srcIndices `]` attr-dict `:` type($src) `->` type($result)", results(result))]
 pub struct GlobalTransposeLoadOp<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(src_indices_ty, name = "srcIndices")]
-    pub src_indices: Vec<Value<'a>>,
+    pub src_indices: Vec<ValueId>,
     pub src_ty: Type<'a>,
     #[dtype(is = index)]
     pub src_indices_ty: Type<'a>,
@@ -246,11 +246,11 @@ pub struct LDSBarrierOp<'a> {
 #[mlir::op("amdgpu.mfma", results(dest_d))]
 pub struct MFMAOp<'a> {
     #[slot(source_a_ty, name = "sourceA")]
-    pub source_a: Value<'a>,
+    pub source_a: ValueId,
     #[slot(source_b_ty, name = "sourceB")]
-    pub source_b: Value<'a>,
+    pub source_b: ValueId,
     #[slot(dest_d, name = "destC")]
-    pub dest_c: Value<'a>,
+    pub dest_c: ValueId,
     #[attr(int = "i32")]
     pub m: Attribute<'a>,
     #[attr(int = "i32")]
@@ -281,13 +281,13 @@ pub struct MFMAOp<'a> {
 #[mlir::op("amdgpu.make_dma_base", format = "$global `[` $global_indices `]` `,` $lds `[` $lds_indices `]` attr-dict `:` type($global) `,` type($lds) `->` qualified(type($base))", results(base))]
 pub struct MakeDmaBaseOp<'a> {
     #[slot(global_ty)]
-    pub global: Value<'a>,
+    pub global: ValueId,
     #[slot(global_indices_ty)]
-    pub global_indices: Vec<Value<'a>>,
+    pub global_indices: Vec<ValueId>,
     #[slot(lds_ty)]
-    pub lds: Value<'a>,
+    pub lds: ValueId,
     #[slot(lds_indices_ty)]
-    pub lds_indices: Vec<Value<'a>>,
+    pub lds_indices: Vec<ValueId>,
     pub global_ty: Type<'a>,
     #[dtype(is = index)]
     pub global_indices_ty: Type<'a>,
@@ -301,31 +301,31 @@ pub struct MakeDmaBaseOp<'a> {
 #[mlir::op("amdgpu.make_dma_descriptor", format = "$base `globalSize` custom<DynamicIndexList>($global_dynamic_sizes, $global_static_sizes) `globalStride` custom<DynamicIndexList>($global_dynamic_strides, $global_static_strides) `sharedSize` custom<DynamicIndexList>($shared_dynamic_sizes, $shared_static_sizes) ( `padShared` `(` $pad_amount^ `every` $pad_interval `)` )? ( `workgroupMask` $workgroup_mask^ ( `earlyTimeout` $early_timeout^)?)? ( `atomicBarrier` `(` $atomic_barrier_address^ `[` $atomic_barrier_indices `]` `:` type($atomic_barrier_address) `)`)? ( `iterate` $global_increment^ `,` $lds_increment `,` $iteration_count )? attr-dict `:` qualified(type($base)) `->` qualified(type($desc))", results(desc))]
 pub struct MakeDmaDescriptorOp<'a> {
     #[slot(base_ty)]
-    pub base: Value<'a>,
+    pub base: ValueId,
     #[slot(global_dynamic_sizes_ty)]
-    pub global_dynamic_sizes: Vec<Value<'a>>,
+    pub global_dynamic_sizes: Vec<ValueId>,
     #[slot(global_dynamic_strides_ty)]
-    pub global_dynamic_strides: Vec<Value<'a>>,
+    pub global_dynamic_strides: Vec<ValueId>,
     #[slot(shared_dynamic_sizes_ty)]
-    pub shared_dynamic_sizes: Vec<Value<'a>>,
+    pub shared_dynamic_sizes: Vec<ValueId>,
     #[slot(workgroup_mask_ty)]
-    pub workgroup_mask: Vec<Value<'a>>,
+    pub workgroup_mask: Vec<ValueId>,
     #[slot(early_timeout_ty)]
-    pub early_timeout: Vec<Value<'a>>,
+    pub early_timeout: Vec<ValueId>,
     #[slot(pad_amount_ty)]
-    pub pad_amount: Vec<Value<'a>>,
+    pub pad_amount: Vec<ValueId>,
     #[slot(pad_interval_ty)]
-    pub pad_interval: Vec<Value<'a>>,
+    pub pad_interval: Vec<ValueId>,
     #[slot(atomic_barrier_address_ty)]
-    pub atomic_barrier_address: Vec<Value<'a>>,
+    pub atomic_barrier_address: Vec<ValueId>,
     #[slot(atomic_barrier_indices_ty)]
-    pub atomic_barrier_indices: Vec<Value<'a>>,
+    pub atomic_barrier_indices: Vec<ValueId>,
     #[slot(global_increment_ty)]
-    pub global_increment: Vec<Value<'a>>,
+    pub global_increment: Vec<ValueId>,
     #[slot(lds_increment_ty)]
-    pub lds_increment: Vec<Value<'a>>,
+    pub lds_increment: Vec<ValueId>,
     #[slot(iteration_count_ty)]
-    pub iteration_count: Vec<Value<'a>>,
+    pub iteration_count: Vec<ValueId>,
     #[attr(dense = "i64")]
     pub global_static_sizes: Attribute<'a>,
     #[attr(dense = "i64")]
@@ -364,13 +364,13 @@ pub struct MakeDmaDescriptorOp<'a> {
 #[mlir::op("amdgpu.make_gather_dma_base", format = "$global `[` $global_indices `]` `,` $lds `[` $lds_indices `]` attr-dict `:` type($global) `,` type($lds) `->` qualified(type($base))", results(base))]
 pub struct MakeGatherDmaBaseOp<'a> {
     #[slot(global_ty)]
-    pub global: Value<'a>,
+    pub global: ValueId,
     #[slot(global_indices_ty)]
-    pub global_indices: Vec<Value<'a>>,
+    pub global_indices: Vec<ValueId>,
     #[slot(lds_ty)]
-    pub lds: Value<'a>,
+    pub lds: ValueId,
     #[slot(lds_indices_ty)]
-    pub lds_indices: Vec<Value<'a>>,
+    pub lds_indices: Vec<ValueId>,
     pub global_ty: Type<'a>,
     #[dtype(is = index)]
     pub global_indices_ty: Type<'a>,
@@ -384,33 +384,33 @@ pub struct MakeGatherDmaBaseOp<'a> {
 #[mlir::op("amdgpu.make_gather_dma_descriptor", format = "$base `[` $indices `]` `globalSize` custom<DynamicIndexList>($global_dynamic_sizes, $global_static_sizes) `globalStride` custom<DynamicIndexList>($global_dynamic_strides, $global_static_strides) `sharedSize` custom<DynamicIndexList>($shared_dynamic_sizes, $shared_static_sizes) ( `padShared` `(` $pad_amount^ `every` $pad_interval `)` )? ( `workgroupMask` $workgroup_mask^ ( `earlyTimeout` $early_timeout^)?)? ( `atomicBarrier` `(` $atomic_barrier_address^ `[` $atomic_barrier_indices `]` `:` type($atomic_barrier_address) `)`)? ( `iterate` $global_increment^ `,` $lds_increment `,` $iteration_count )? attr-dict `:` qualified(type($base)) `,` type($indices) `->` qualified(type($desc))", results(desc))]
 pub struct MakeGatherDmaDescriptorOp<'a> {
     #[slot(base_ty)]
-    pub base: Value<'a>,
+    pub base: ValueId,
     #[slot(indices_ty)]
-    pub indices: Value<'a>,
+    pub indices: ValueId,
     #[slot(global_dynamic_sizes_ty)]
-    pub global_dynamic_sizes: Vec<Value<'a>>,
+    pub global_dynamic_sizes: Vec<ValueId>,
     #[slot(global_dynamic_strides_ty)]
-    pub global_dynamic_strides: Vec<Value<'a>>,
+    pub global_dynamic_strides: Vec<ValueId>,
     #[slot(shared_dynamic_sizes_ty)]
-    pub shared_dynamic_sizes: Vec<Value<'a>>,
+    pub shared_dynamic_sizes: Vec<ValueId>,
     #[slot(workgroup_mask_ty)]
-    pub workgroup_mask: Vec<Value<'a>>,
+    pub workgroup_mask: Vec<ValueId>,
     #[slot(early_timeout_ty)]
-    pub early_timeout: Vec<Value<'a>>,
+    pub early_timeout: Vec<ValueId>,
     #[slot(pad_amount_ty)]
-    pub pad_amount: Vec<Value<'a>>,
+    pub pad_amount: Vec<ValueId>,
     #[slot(pad_interval_ty)]
-    pub pad_interval: Vec<Value<'a>>,
+    pub pad_interval: Vec<ValueId>,
     #[slot(atomic_barrier_address_ty)]
-    pub atomic_barrier_address: Vec<Value<'a>>,
+    pub atomic_barrier_address: Vec<ValueId>,
     #[slot(atomic_barrier_indices_ty)]
-    pub atomic_barrier_indices: Vec<Value<'a>>,
+    pub atomic_barrier_indices: Vec<ValueId>,
     #[slot(global_increment_ty)]
-    pub global_increment: Vec<Value<'a>>,
+    pub global_increment: Vec<ValueId>,
     #[slot(lds_increment_ty)]
-    pub lds_increment: Vec<Value<'a>>,
+    pub lds_increment: Vec<ValueId>,
     #[slot(iteration_count_ty)]
-    pub iteration_count: Vec<Value<'a>>,
+    pub iteration_count: Vec<ValueId>,
     #[attr(dense = "i64")]
     pub global_static_sizes: Attribute<'a>,
     #[attr(dense = "i64")]
@@ -464,11 +464,11 @@ pub struct MemoryCounterWaitOp<'a> {
 #[mlir::op("amdgpu.packed_scaled_trunc", results(res))]
 pub struct PackedScaledTruncOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     #[slot(scale_ty)]
-    pub scale: Value<'a>,
+    pub scale: ValueId,
     #[slot(existing_ty)]
-    pub existing: Vec<Value<'a>>,
+    pub existing: Vec<ValueId>,
     #[attr(int = "i32")]
     pub index: Attribute<'a>,
     pub source_ty: Type<'a>,
@@ -481,11 +481,11 @@ pub struct PackedScaledTruncOp<'a> {
 #[mlir::op("amdgpu.packed_stoch_round_fp8", results(res))]
 pub struct PackedStochRoundFp8Op<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     #[slot(stochiastic_param_ty, name = "stochiasticParam")]
-    pub stochiastic_param: Value<'a>,
+    pub stochiastic_param: ValueId,
     #[slot(existing_ty)]
-    pub existing: Vec<Value<'a>>,
+    pub existing: Vec<ValueId>,
     #[attr(name = "storeIndex", int = "i32")]
     pub store_index: Attribute<'a>,
     #[dtype(is = f32)]
@@ -499,11 +499,11 @@ pub struct PackedStochRoundFp8Op<'a> {
 #[mlir::op("amdgpu.packed_trunc_2xfp8", results(res))]
 pub struct PackedTrunc2xFp8Op<'a> {
     #[slot(source_a_ty, name = "sourceA")]
-    pub source_a: Value<'a>,
+    pub source_a: ValueId,
     #[slot(source_b_ty, name = "sourceB")]
-    pub source_b: Vec<Value<'a>>,
+    pub source_b: Vec<ValueId>,
     #[slot(existing_ty)]
-    pub existing: Vec<Value<'a>>,
+    pub existing: Vec<ValueId>,
     #[attr(name = "wordIndex", int = "i32")]
     pub word_index: Attribute<'a>,
     #[dtype(is = f32)]
@@ -517,7 +517,7 @@ pub struct PackedTrunc2xFp8Op<'a> {
 #[mlir::op("amdgpu.permlane_swap", format = "$src $row_length attr-dict `:` type($result)", results(result))]
 pub struct PermlaneSwapOp<'a> {
     #[slot(result)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[attr(int = "i32")]
     pub row_length: Attribute<'a>,
     #[attr(default = "false")]
@@ -530,9 +530,9 @@ pub struct PermlaneSwapOp<'a> {
 #[mlir::op("amdgpu.permlane_var", format = "$src `,` $selector attr-dict `:` type($result)", results(result))]
 pub struct PermlaneVarOp<'a> {
     #[slot(result)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(selector_ty)]
-    pub selector: Value<'a>,
+    pub selector: ValueId,
     #[attr(default = "false")]
     pub cross: Option<Attribute<'a>>,
     #[attr(default = "false")]
@@ -547,15 +547,15 @@ pub struct PermlaneVarOp<'a> {
 #[mlir::op("amdgpu.raw_buffer_atomic_cmpswap", format = "attr-dict $src `,` $cmp `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) `,` type($indices)", results(value))]
 pub struct RawBufferAtomicCmpswapOp<'a> {
     #[slot(value)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(value)]
-    pub cmp: Value<'a>,
+    pub cmp: ValueId,
     #[slot(memref_ty)]
-    pub memref: Value<'a>,
+    pub memref: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     #[slot(sgpr_offset_ty, name = "sgprOffset")]
-    pub sgpr_offset: Vec<Value<'a>>,
+    pub sgpr_offset: Vec<ValueId>,
     #[attr(name = "boundsCheck", default = "true")]
     pub bounds_check: Option<Attribute<'a>>,
     #[attr(name = "indexOffset", int = "i32")]
@@ -571,13 +571,13 @@ pub struct RawBufferAtomicCmpswapOp<'a> {
 #[mlir::op("amdgpu.raw_buffer_atomic_fadd", format = "attr-dict $value `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) `,` type($indices)", results(old_value))]
 pub struct RawBufferAtomicFaddOp<'a> {
     #[slot(old_value)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(memref_ty)]
-    pub memref: Value<'a>,
+    pub memref: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     #[slot(sgpr_offset_ty, name = "sgprOffset")]
-    pub sgpr_offset: Vec<Value<'a>>,
+    pub sgpr_offset: Vec<ValueId>,
     #[attr(name = "boundsCheck", default = "true")]
     pub bounds_check: Option<Attribute<'a>>,
     #[attr(name = "indexOffset", int = "i32")]
@@ -593,13 +593,13 @@ pub struct RawBufferAtomicFaddOp<'a> {
 #[mlir::op("amdgpu.raw_buffer_atomic_fmax", format = "attr-dict $value `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) `,` type($indices)", results(old_value))]
 pub struct RawBufferAtomicFmaxOp<'a> {
     #[slot(old_value)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(memref_ty)]
-    pub memref: Value<'a>,
+    pub memref: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     #[slot(sgpr_offset_ty, name = "sgprOffset")]
-    pub sgpr_offset: Vec<Value<'a>>,
+    pub sgpr_offset: Vec<ValueId>,
     #[attr(name = "boundsCheck", default = "true")]
     pub bounds_check: Option<Attribute<'a>>,
     #[attr(name = "indexOffset", int = "i32")]
@@ -615,13 +615,13 @@ pub struct RawBufferAtomicFmaxOp<'a> {
 #[mlir::op("amdgpu.raw_buffer_atomic_smax", format = "attr-dict $value `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) `,` type($indices)", results(old_value))]
 pub struct RawBufferAtomicSmaxOp<'a> {
     #[slot(old_value)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(memref_ty)]
-    pub memref: Value<'a>,
+    pub memref: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     #[slot(sgpr_offset_ty, name = "sgprOffset")]
-    pub sgpr_offset: Vec<Value<'a>>,
+    pub sgpr_offset: Vec<ValueId>,
     #[attr(name = "boundsCheck", default = "true")]
     pub bounds_check: Option<Attribute<'a>>,
     #[attr(name = "indexOffset", int = "i32")]
@@ -638,13 +638,13 @@ pub struct RawBufferAtomicSmaxOp<'a> {
 #[mlir::op("amdgpu.raw_buffer_atomic_umin", format = "attr-dict $value `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) `,` type($indices)", results(old_value))]
 pub struct RawBufferAtomicUminOp<'a> {
     #[slot(old_value)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(memref_ty)]
-    pub memref: Value<'a>,
+    pub memref: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     #[slot(sgpr_offset_ty, name = "sgprOffset")]
-    pub sgpr_offset: Vec<Value<'a>>,
+    pub sgpr_offset: Vec<ValueId>,
     #[attr(name = "boundsCheck", default = "true")]
     pub bounds_check: Option<Attribute<'a>>,
     #[attr(name = "indexOffset", int = "i32")]
@@ -661,11 +661,11 @@ pub struct RawBufferAtomicUminOp<'a> {
 #[mlir::op("amdgpu.raw_buffer_load", format = "attr-dict $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($memref) (`,` type($indices)^)? `->` type($value)", results(value))]
 pub struct RawBufferLoadOp<'a> {
     #[slot(memref_ty)]
-    pub memref: Value<'a>,
+    pub memref: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     #[slot(sgpr_offset_ty, name = "sgprOffset")]
-    pub sgpr_offset: Vec<Value<'a>>,
+    pub sgpr_offset: Vec<ValueId>,
     #[attr(name = "boundsCheck", default = "true")]
     pub bounds_check: Option<Attribute<'a>>,
     #[attr(name = "indexOffset", int = "i32")]
@@ -681,13 +681,13 @@ pub struct RawBufferLoadOp<'a> {
 #[mlir::op("amdgpu.raw_buffer_store", format = "attr-dict $value `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) (`,` type($indices)^)?")]
 pub struct RawBufferStoreOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(memref_ty)]
-    pub memref: Value<'a>,
+    pub memref: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     #[slot(sgpr_offset_ty, name = "sgprOffset")]
-    pub sgpr_offset: Vec<Value<'a>>,
+    pub sgpr_offset: Vec<ValueId>,
     #[attr(name = "boundsCheck", default = "true")]
     pub bounds_check: Option<Attribute<'a>>,
     #[attr(name = "indexOffset", int = "i32")]
@@ -703,9 +703,9 @@ pub struct RawBufferStoreOp<'a> {
 #[mlir::op("amdgpu.scaled_ext_packed_matrix", format = "attr-dict $source `scale` `(` $scale `)` `blockSize` `(` $blockSize `)` `firstScaleLane` `(` $firstScaleLane`)` `firstScaleByte` `(` $firstScaleByte `)` `:` type($source) `,` type($scale) `->` type($res)", results(res))]
 pub struct ScaledExtPackedMatrixOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     #[slot(scale_ty)]
-    pub scale: Value<'a>,
+    pub scale: ValueId,
     #[attr(name = "blockSize", int = "i32")]
     pub block_size: Attribute<'a>,
     #[attr(name = "firstScaleLane", int = "i32")]
@@ -720,9 +720,9 @@ pub struct ScaledExtPackedMatrixOp<'a> {
 #[mlir::op("amdgpu.scaled_ext_packed", format = "attr-dict $source `[` $index `]` `,` $scale `:` type($source) `to` type($res)", results(res))]
 pub struct ScaledExtPackedOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     #[slot(scale_ty)]
-    pub scale: Value<'a>,
+    pub scale: ValueId,
     #[attr(int = "i32")]
     pub index: Attribute<'a>,
     pub source_ty: Type<'a>,
@@ -734,15 +734,15 @@ pub struct ScaledExtPackedOp<'a> {
 #[mlir::op("amdgpu.scaled_mfma", results(dest_d))]
 pub struct ScaledMFMAOp<'a> {
     #[slot(source_a_ty, name = "sourceA")]
-    pub source_a: Value<'a>,
+    pub source_a: ValueId,
     #[slot(source_b_ty, name = "sourceB")]
-    pub source_b: Value<'a>,
+    pub source_b: ValueId,
     #[slot(dest_d, name = "destC")]
-    pub dest_c: Value<'a>,
+    pub dest_c: ValueId,
     #[slot(scales_a_ty, name = "scalesA")]
-    pub scales_a: Value<'a>,
+    pub scales_a: ValueId,
     #[slot(scales_b_ty, name = "scalesB")]
-    pub scales_b: Value<'a>,
+    pub scales_b: ValueId,
     #[attr(int = "i32")]
     pub m: Attribute<'a>,
     #[attr(int = "i32")]
@@ -763,15 +763,15 @@ pub struct ScaledMFMAOp<'a> {
 #[mlir::op("amdgpu.scaled_wmma", results(dest_d))]
 pub struct ScaledWMMAOp<'a> {
     #[slot(source_a_ty, name = "sourceA")]
-    pub source_a: Value<'a>,
+    pub source_a: ValueId,
     #[slot(source_b_ty, name = "sourceB")]
-    pub source_b: Value<'a>,
+    pub source_b: ValueId,
     #[slot(dest_d, name = "destC")]
-    pub dest_c: Value<'a>,
+    pub dest_c: ValueId,
     #[slot(scale_a_ty, name = "scaleA")]
-    pub scale_a: Value<'a>,
+    pub scale_a: ValueId,
     #[slot(scale_b_ty, name = "scaleB")]
-    pub scale_b: Value<'a>,
+    pub scale_b: ValueId,
     #[attr(int = "i32")]
     pub m: Attribute<'a>,
     #[attr(int = "i32")]
@@ -798,13 +798,13 @@ pub struct SchedBarrierOp<'a> {
 #[mlir::op("amdgpu.sparse_mfma", results(dest_d))]
 pub struct SparseMFMAOp<'a> {
     #[slot(source_a_ty, name = "sourceA")]
-    pub source_a: Value<'a>,
+    pub source_a: ValueId,
     #[slot(source_b_ty, name = "sourceB")]
-    pub source_b: Value<'a>,
+    pub source_b: ValueId,
     #[slot(dest_d, name = "destC")]
-    pub dest_c: Value<'a>,
+    pub dest_c: ValueId,
     #[slot(sparse_idx_ty, name = "sparseIdx")]
-    pub sparse_idx: Value<'a>,
+    pub sparse_idx: ValueId,
     #[attr(int = "i32")]
     pub m: Attribute<'a>,
     #[attr(int = "i32")]
@@ -824,13 +824,13 @@ pub struct SparseMFMAOp<'a> {
 #[mlir::op("amdgpu.sparse_wmma", results(dest_d))]
 pub struct SparseWMMAOp<'a> {
     #[slot(source_a_ty, name = "sourceA")]
-    pub source_a: Value<'a>,
+    pub source_a: ValueId,
     #[slot(source_b_ty, name = "sourceB")]
-    pub source_b: Value<'a>,
+    pub source_b: ValueId,
     #[slot(dest_d, name = "destC")]
-    pub dest_c: Value<'a>,
+    pub dest_c: ValueId,
     #[slot(sparse_idx_ty, name = "sparseIdx")]
-    pub sparse_idx: Value<'a>,
+    pub sparse_idx: ValueId,
     #[attr(int = "i32")]
     pub m: Attribute<'a>,
     #[attr(int = "i32")]
@@ -856,7 +856,7 @@ pub struct SparseWMMAOp<'a> {
 #[mlir::op("amdgpu.swizzle_bitmode", format = "$src $and_mask $or_mask $xor_mask attr-dict `:` type($result)", results(result))]
 pub struct SwizzleBitModeOp<'a> {
     #[slot(result)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[attr(int = "i32")]
     pub and_mask: Attribute<'a>,
     #[attr(int = "i32")]
@@ -869,7 +869,7 @@ pub struct SwizzleBitModeOp<'a> {
 #[mlir::op("amdgpu.tensor_load_to_lds", format = "$desc attr-dict `:` qualified(type($desc))")]
 pub struct TensorLoadToLDSOp<'a> {
     #[slot(desc_ty)]
-    pub desc: Value<'a>,
+    pub desc: ValueId,
     #[dtype(is = "!amdgpu.tdm_descriptor")]
     pub desc_ty: Type<'a>,
 }
@@ -877,7 +877,7 @@ pub struct TensorLoadToLDSOp<'a> {
 #[mlir::op("amdgpu.tensor_store_from_lds", format = "$desc attr-dict `:` qualified(type($desc))")]
 pub struct TensorStoreFromLDSOp<'a> {
     #[slot(desc_ty)]
-    pub desc: Value<'a>,
+    pub desc: ValueId,
     #[dtype(is = "!amdgpu.tdm_descriptor")]
     pub desc_ty: Type<'a>,
 }
@@ -885,9 +885,9 @@ pub struct TensorStoreFromLDSOp<'a> {
 #[mlir::op("amdgpu.transpose_load", format = "$src `[` $srcIndices `]` attr-dict `:` type($src) `->` type($result)", results(result))]
 pub struct TransposeLoadOp<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(src_indices_ty, name = "srcIndices")]
-    pub src_indices: Vec<Value<'a>>,
+    pub src_indices: Vec<ValueId>,
     pub src_ty: Type<'a>,
     #[dtype(is = index)]
     pub src_indices_ty: Type<'a>,
@@ -897,11 +897,11 @@ pub struct TransposeLoadOp<'a> {
 #[mlir::op("amdgpu.wmma", results(dest_d))]
 pub struct WMMAOp<'a> {
     #[slot(source_a_ty, name = "sourceA")]
-    pub source_a: Value<'a>,
+    pub source_a: ValueId,
     #[slot(source_b_ty, name = "sourceB")]
-    pub source_b: Value<'a>,
+    pub source_b: ValueId,
     #[slot(dest_d, name = "destC")]
-    pub dest_c: Value<'a>,
+    pub dest_c: ValueId,
     #[attr(int = "i32")]
     pub m: Attribute<'a>,
     #[attr(int = "i32")]

@@ -575,7 +575,7 @@ impl Cx<'_> {
                 };
                 format!("{}llvm.getelementptr {}{b}[{list}] : ({}) -> {rt}, {}", res(names), if *inbounds { "inbounds " } else { "" }, all.join(", "), self.ty(elem)?)
             }
-            Kind::Call { ret, fty, callee, args, .. } => {
+            Kind::Call { ret, fty, callee, args, attrs, .. } => {
                 if let Val::Global(g) = callee
                     && (g.starts_with("llvm.dbg.") || args.iter().any(|a| matches!(a.v, Val::Metadata)))
                 {
@@ -591,6 +591,13 @@ impl Cx<'_> {
                     tys.push(self.ty(&a.ty)?);
                 }
                 let r = self.ret_ty(ret)?;
+                // the attributes of the arguments and the result, as `(i16 {llvm.signext}) -> (i8 {llvm.zeroext})`
+                let mut atys = tys.clone();
+                for (t, a) in atys.iter_mut().zip(&attrs.args) {
+                    t.push_str(&self.param_attrs(a)?);
+                }
+                let ra = self.param_attrs(&attrs.ret)?;
+                let ar = if ra.is_empty() || *ret == Ty::Void { r.clone() } else { format!("({r}{ra})") };
                 match callee {
                     Val::Global(g) if g.starts_with("llvm.") => format!(
                         "{}\"llvm.call_intrinsic\"({}) <{{intrin = {}, op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: {}, 0>}}> : ({}) -> {r}",
@@ -617,16 +624,16 @@ impl Cx<'_> {
                             _ => String::new(),
                         };
                         match callee {
-                            Val::Global(g) => format!("{}llvm.call {}({}){vararg} : ({}) -> {r}", res(names), mlir_symbol(g), vals.join(", "), tys.join(", ")),
+                            Val::Global(g) => format!("{}llvm.call {}({}){vararg} : ({}) -> {ar}", res(names), mlir_symbol(g), vals.join(", "), atys.join(", ")),
                             _ => {
                                 let f = self.val(&TVal { ty: Ty::Ptr(0), v: callee.clone() }, names, pre)?;
-                                format!("{}llvm.call {f}({}){vararg} : !llvm.ptr, ({}) -> {r}", res(names), vals.join(", "), tys.join(", "))
+                                format!("{}llvm.call {f}({}){vararg} : !llvm.ptr, ({}) -> {ar}", res(names), vals.join(", "), atys.join(", "))
                             }
                         }
                     }
                 }
             }
-            Kind::Invoke { ret, fty, callee, args, normal, unwind } => {
+            Kind::Invoke { ret, fty, callee, args, normal, unwind, attrs } => {
                 let mut vals = Vec::new();
                 let mut tys = Vec::new();
                 let mut props = Vec::new();
@@ -653,6 +660,14 @@ impl Cx<'_> {
                 props.push(format!("operandSegmentSizes = array<i32: {nargs}, {}, {}, 0>", dn.1.len(), du.1.len()));
                 if let Some(t @ Ty::Func { vararg: true, .. }) = fty {
                     props.push(format!("var_callee_type = {}", self.ty(t)?));
+                }
+                let dicts = |s: String| if s.is_empty() { "{}".to_string() } else { s.trim_start().to_string() };
+                if attrs.args.iter().any(|a| *a != ParamAttrs::default()) {
+                    let ds: Vec<String> = attrs.args.iter().map(|a| self.param_attrs(a).map(dicts)).collect::<Result<_, _>>()?;
+                    props.push(format!("arg_attrs = [{}]", ds.join(", ")));
+                }
+                if attrs.ret != ParamAttrs::default() && *ret != Ty::Void {
+                    props.push(format!("res_attrs = [{}]", dicts(self.param_attrs(&attrs.ret)?)));
                 }
                 format!("{}\"llvm.invoke\"({})[{}, {}] <{{{}}}> : ({}) -> {}", res(names), vals.join(", "), dn.0, du.0, props.join(", "), tys.join(", "), self.ret_ty(ret)?)
             }

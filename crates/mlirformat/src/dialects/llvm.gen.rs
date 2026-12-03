@@ -1,6 +1,6 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 
-use mlirformat::{mlir, Attribute, Region, Str, Type, Value, __Vec as Vec};
+use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec as Vec};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlirformat::__serde::Serialize, mlirformat::__serde::Deserialize, mlir::Cases)]
 #[serde(crate = "mlirformat::__serde")]
@@ -220,7 +220,7 @@ pub enum Visibility {
 #[mlir::op("llvm.intr.acos", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct ACosOp<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -229,9 +229,9 @@ pub struct ACosOp<'a> {
 #[mlir::op("llvm.ashr", format = "(`exact` $isExact^)? $lhs `,` $rhs attr-dict `:` type($res)", results(res))]
 pub struct AShrOp<'a> {
     #[slot(res)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(res)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[attr(name = "isExact")]
     pub is_exact: bool,
     pub res: Type<'a>,
@@ -240,7 +240,7 @@ pub struct AShrOp<'a> {
 #[mlir::op("llvm.intr.asin", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct ASinOp<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -249,9 +249,9 @@ pub struct ASinOp<'a> {
 #[mlir::op("llvm.intr.atan2", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
 pub struct ATan2Op<'a> {
     #[slot(res)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(res)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -260,7 +260,7 @@ pub struct ATan2Op<'a> {
 #[mlir::op("llvm.intr.atan", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct ATanOp<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -269,7 +269,7 @@ pub struct ATanOp<'a> {
 #[mlir::op("llvm.intr.abs", results(res))]
 pub struct AbsOp<'a> {
     #[slot(in_ty, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(int = "i1")]
     pub is_int_min_poison: Attribute<'a>,
     pub in_ty: Type<'a>,
@@ -279,9 +279,9 @@ pub struct AbsOp<'a> {
 #[mlir::op("llvm.add", format = "$lhs `,` $rhs ($overflowFlags^)? attr-dict `:` type($res)", results(res))]
 pub struct AddOp<'a> {
     #[slot(res)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(res)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[attr(name = "overflowFlags", int = "i32", default = "0", bits = "overflow/, /none=0;nsw=1;nuw=2")]
     pub overflow_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -290,7 +290,7 @@ pub struct AddOp<'a> {
 #[mlir::op("llvm.addrspacecast", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res))]
 pub struct AddrSpaceCastOp<'a> {
     #[slot(arg_ty)]
-    pub arg: Value<'a>,
+    pub arg: ValueId,
     pub arg_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -313,13 +313,13 @@ pub struct AliasOp<'a> {
     pub unnamed_addr: Option<UnnamedAddr>,
     #[attr(int = "i64", default = "0")]
     pub visibility_: Option<Visibility>,
-    pub initializer: Region<'a>,
+    pub initializer: RegionId,
 }
 
 #[mlir::op("llvm.alloca", results(res))]
 pub struct AllocaOp<'a> {
     #[slot(array_size_ty, name = "arraySize")]
-    pub array_size: Value<'a>,
+    pub array_size: ValueId,
     #[attr(int = "i64")]
     pub alignment: Option<Attribute<'a>>,
     pub elem_type: Attribute<'a>,
@@ -331,22 +331,22 @@ pub struct AllocaOp<'a> {
 #[mlir::op("llvm.and", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res))]
 pub struct AndOp<'a> {
     #[slot(res)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(res)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub res: Type<'a>,
 }
 
 #[mlir::op("llvm.intr.annotation", results(res))]
 pub struct Annotation<'a> {
     #[slot(res)]
-    pub integer: Value<'a>,
+    pub integer: ValueId,
     #[slot(annotation_ty)]
-    pub annotation: Value<'a>,
+    pub annotation: ValueId,
     #[slot(annotation_ty, name = "fileName")]
-    pub file_name: Value<'a>,
+    pub file_name: ValueId,
     #[slot(line_ty)]
-    pub line: Value<'a>,
+    pub line: ValueId,
     pub annotation_ty: Type<'a>,
     #[dtype(is = i32)]
     pub line_ty: Type<'a>,
@@ -356,16 +356,16 @@ pub struct Annotation<'a> {
 #[mlir::op("llvm.intr.arithmetic.fence", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct ArithmeticFenceOp<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     pub res: Type<'a>,
 }
 
 #[mlir::op("llvm.intr.assume")]
 pub struct AssumeOp<'a> {
     #[slot(cond_ty)]
-    pub cond: Value<'a>,
+    pub cond: ValueId,
     #[slot(op_bundle_operands_ty)]
-    pub op_bundle_operands: Vec<Value<'a>>,
+    pub op_bundle_operands: Vec<ValueId>,
     #[attr(dense = "i32")]
     pub op_bundle_sizes: Attribute<'a>,
     pub op_bundle_tags: Option<Attribute<'a>>,
@@ -377,11 +377,11 @@ pub struct AssumeOp<'a> {
 #[mlir::op("llvm.cmpxchg", format = "(`weak` $weak^)? (`volatile` $volatile_^)? $ptr `,` $cmp `,` $val (`syncscope` `(` $syncscope^ `)`)? $success_ordering $failure_ordering attr-dict `:` qualified(type($ptr)) `,` type($val)", results(res))]
 pub struct AtomicCmpXchgOp<'a> {
     #[slot(ptr_ty)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     #[slot(cmp_ty)]
-    pub cmp: Value<'a>,
+    pub cmp: ValueId,
     #[slot(cmp_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[attr(int = "i64")]
     pub success_ordering: AtomicOrdering,
     #[attr(int = "i64")]
@@ -404,9 +404,9 @@ pub struct AtomicCmpXchgOp<'a> {
 #[mlir::op("llvm.atomicrmw", format = "(`volatile` $volatile_^)? $bin_op $ptr `,` $val (`syncscope` `(` $syncscope^ `)`)? $ordering attr-dict `:` qualified(type($ptr)) `,` type($val)", results(res))]
 pub struct AtomicRMWOp<'a> {
     #[slot(ptr_ty)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     #[slot(res)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[attr(int = "i64")]
     pub bin_op: AtomicBinOp,
     #[attr(int = "i64")]
@@ -426,14 +426,14 @@ pub struct AtomicRMWOp<'a> {
 #[mlir::op("llvm.intr.bitreverse", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct BitReverseOp<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     pub res: Type<'a>,
 }
 
 #[mlir::op("llvm.bitcast", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res))]
 pub struct BitcastOp<'a> {
     #[slot(arg_ty)]
-    pub arg: Value<'a>,
+    pub arg: ValueId,
     pub arg_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -454,27 +454,27 @@ pub struct BlockTagOp<'a> {
 #[mlir::op("llvm.br", format = "$dest (`(` $destOperands^ `:` type($destOperands) `)`)? attr-dict")]
 pub struct BrOp<'a> {
     #[slot(dest_operands_ty, name = "destOperands")]
-    pub dest_operands: Vec<Value<'a>>,
+    pub dest_operands: Vec<ValueId>,
     #[attr(dialect = "llvm.loop_annotation")]
     pub loop_annotation: Option<Attribute<'a>>,
     #[successor]
-    pub dest: Str<'a>,
+    pub dest: BlockId,
     pub dest_operands_ty: Vec<Type<'a>>,
 }
 
 #[mlir::op("llvm.intr.bswap", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct ByteSwapOp<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     pub res: Type<'a>,
 }
 
 #[mlir::op("llvm.call_intrinsic", results(results))]
 pub struct CallIntrinsicOp<'a> {
     #[slot(args_ty)]
-    pub args: Vec<Value<'a>>,
+    pub args: Vec<ValueId>,
     #[slot(op_bundle_operands_ty)]
-    pub op_bundle_operands: Vec<Value<'a>>,
+    pub op_bundle_operands: Vec<ValueId>,
     pub intrin: Attribute<'a>,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
@@ -491,9 +491,9 @@ pub struct CallIntrinsicOp<'a> {
 #[mlir::op("llvm.call", results(result))]
 pub struct CallOp<'a> {
     #[slot(callee_operands_ty)]
-    pub callee_operands: Vec<Value<'a>>,
+    pub callee_operands: Vec<ValueId>,
     #[slot(op_bundle_operands_ty)]
-    pub op_bundle_operands: Vec<Value<'a>>,
+    pub op_bundle_operands: Vec<ValueId>,
     pub var_callee_type: Option<Attribute<'a>>,
     pub callee: Option<Attribute<'a>>,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
@@ -547,7 +547,7 @@ pub struct CallOp<'a> {
 pub struct ComdatOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
-    pub body: Region<'a>,
+    pub body: RegionId,
 }
 
 #[mlir::op("llvm.comdat_selector", format = "$sym_name $comdat attr-dict")]
@@ -561,19 +561,19 @@ pub struct ComdatSelectorOp<'a> {
 #[mlir::op("llvm.cond_br", format = "$condition ( `weights` `(` $branch_weights^ `)` )? `,` $trueDest (`(` $trueDestOperands^ `:` type($trueDestOperands) `)`)? `,` $falseDest (`(` $falseDestOperands^ `:` type($falseDestOperands) `)`)? attr-dict")]
 pub struct CondBrOp<'a> {
     #[slot(condition_ty)]
-    pub condition: Value<'a>,
+    pub condition: ValueId,
     #[slot(true_dest_operands_ty, name = "trueDestOperands")]
-    pub true_dest_operands: Vec<Value<'a>>,
+    pub true_dest_operands: Vec<ValueId>,
     #[slot(false_dest_operands_ty, name = "falseDestOperands")]
-    pub false_dest_operands: Vec<Value<'a>>,
+    pub false_dest_operands: Vec<ValueId>,
     #[attr(dense = "i32")]
     pub branch_weights: Option<Attribute<'a>>,
     #[attr(dialect = "llvm.loop_annotation")]
     pub loop_annotation: Option<Attribute<'a>>,
     #[successor(name = "trueDest")]
-    pub true_dest: Str<'a>,
+    pub true_dest: BlockId,
     #[successor(name = "falseDest")]
-    pub false_dest: Str<'a>,
+    pub false_dest: BlockId,
     #[dtype(is = i1)]
     pub condition_ty: Type<'a>,
     pub true_dest_operands_ty: Vec<Type<'a>>,
@@ -589,9 +589,9 @@ pub struct ConstantOp<'a> {
 #[mlir::op("llvm.intr.experimental.constrained.fadd", format = "$arg_0 `,` $arg_1 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0)", results(res))]
 pub struct ConstrainedFAddIntr<'a> {
     #[slot(res)]
-    pub arg_0: Value<'a>,
+    pub arg_0: ValueId,
     #[slot(res)]
-    pub arg_1: Value<'a>,
+    pub arg_1: ValueId,
     #[attr(int = "i64")]
     pub roundingmode: RoundingMode,
     #[attr(name = "fpExceptionBehavior", int = "i64")]
@@ -602,9 +602,9 @@ pub struct ConstrainedFAddIntr<'a> {
 #[mlir::op("llvm.intr.experimental.constrained.fdiv", format = "$arg_0 `,` $arg_1 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0)", results(res))]
 pub struct ConstrainedFDivIntr<'a> {
     #[slot(res)]
-    pub arg_0: Value<'a>,
+    pub arg_0: ValueId,
     #[slot(res)]
-    pub arg_1: Value<'a>,
+    pub arg_1: ValueId,
     #[attr(int = "i64")]
     pub roundingmode: RoundingMode,
     #[attr(name = "fpExceptionBehavior", int = "i64")]
@@ -615,11 +615,11 @@ pub struct ConstrainedFDivIntr<'a> {
 #[mlir::op("llvm.intr.experimental.constrained.fma", format = "$arg_0 `,` $arg_1 `,` $arg_2 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0)", results(res))]
 pub struct ConstrainedFMAIntr<'a> {
     #[slot(res)]
-    pub arg_0: Value<'a>,
+    pub arg_0: ValueId,
     #[slot(res)]
-    pub arg_1: Value<'a>,
+    pub arg_1: ValueId,
     #[slot(res)]
-    pub arg_2: Value<'a>,
+    pub arg_2: ValueId,
     #[attr(int = "i64")]
     pub roundingmode: RoundingMode,
     #[attr(name = "fpExceptionBehavior", int = "i64")]
@@ -630,11 +630,11 @@ pub struct ConstrainedFMAIntr<'a> {
 #[mlir::op("llvm.intr.experimental.constrained.fmuladd", format = "$arg_0 `,` $arg_1 `,` $arg_2 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0)", results(res))]
 pub struct ConstrainedFMulAddIntr<'a> {
     #[slot(res)]
-    pub arg_0: Value<'a>,
+    pub arg_0: ValueId,
     #[slot(res)]
-    pub arg_1: Value<'a>,
+    pub arg_1: ValueId,
     #[slot(res)]
-    pub arg_2: Value<'a>,
+    pub arg_2: ValueId,
     #[attr(int = "i64")]
     pub roundingmode: RoundingMode,
     #[attr(name = "fpExceptionBehavior", int = "i64")]
@@ -645,9 +645,9 @@ pub struct ConstrainedFMulAddIntr<'a> {
 #[mlir::op("llvm.intr.experimental.constrained.fmul", format = "$arg_0 `,` $arg_1 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0)", results(res))]
 pub struct ConstrainedFMulIntr<'a> {
     #[slot(res)]
-    pub arg_0: Value<'a>,
+    pub arg_0: ValueId,
     #[slot(res)]
-    pub arg_1: Value<'a>,
+    pub arg_1: ValueId,
     #[attr(int = "i64")]
     pub roundingmode: RoundingMode,
     #[attr(name = "fpExceptionBehavior", int = "i64")]
@@ -658,7 +658,7 @@ pub struct ConstrainedFMulIntr<'a> {
 #[mlir::op("llvm.intr.experimental.constrained.fpext", format = "$arg_0 $fpExceptionBehavior attr-dict `:` type($arg_0) `to` qualified(type($res))", results(res))]
 pub struct ConstrainedFPExtIntr<'a> {
     #[slot(arg_0_ty)]
-    pub arg_0: Value<'a>,
+    pub arg_0: ValueId,
     #[attr(name = "fpExceptionBehavior", int = "i64")]
     pub fp_exception_behavior: FPExceptionBehavior,
     pub arg_0_ty: Type<'a>,
@@ -668,7 +668,7 @@ pub struct ConstrainedFPExtIntr<'a> {
 #[mlir::op("llvm.intr.experimental.constrained.fptrunc", format = "$arg_0 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0) `to` qualified(type($res))", results(res))]
 pub struct ConstrainedFPTruncIntr<'a> {
     #[slot(arg_0_ty)]
-    pub arg_0: Value<'a>,
+    pub arg_0: ValueId,
     #[attr(int = "i64")]
     pub roundingmode: RoundingMode,
     #[attr(name = "fpExceptionBehavior", int = "i64")]
@@ -680,9 +680,9 @@ pub struct ConstrainedFPTruncIntr<'a> {
 #[mlir::op("llvm.intr.experimental.constrained.frem", format = "$arg_0 `,` $arg_1 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0)", results(res))]
 pub struct ConstrainedFRemIntr<'a> {
     #[slot(res)]
-    pub arg_0: Value<'a>,
+    pub arg_0: ValueId,
     #[slot(res)]
-    pub arg_1: Value<'a>,
+    pub arg_1: ValueId,
     #[attr(int = "i64")]
     pub roundingmode: RoundingMode,
     #[attr(name = "fpExceptionBehavior", int = "i64")]
@@ -693,9 +693,9 @@ pub struct ConstrainedFRemIntr<'a> {
 #[mlir::op("llvm.intr.experimental.constrained.fsub", format = "$arg_0 `,` $arg_1 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0)", results(res))]
 pub struct ConstrainedFSubIntr<'a> {
     #[slot(res)]
-    pub arg_0: Value<'a>,
+    pub arg_0: ValueId,
     #[slot(res)]
-    pub arg_1: Value<'a>,
+    pub arg_1: ValueId,
     #[attr(int = "i64")]
     pub roundingmode: RoundingMode,
     #[attr(name = "fpExceptionBehavior", int = "i64")]
@@ -706,7 +706,7 @@ pub struct ConstrainedFSubIntr<'a> {
 #[mlir::op("llvm.intr.experimental.constrained.sitofp", format = "$arg_0 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0) `to` qualified(type($res))", results(res))]
 pub struct ConstrainedSIToFP<'a> {
     #[slot(arg_0_ty)]
-    pub arg_0: Value<'a>,
+    pub arg_0: ValueId,
     #[attr(int = "i64")]
     pub roundingmode: RoundingMode,
     #[attr(name = "fpExceptionBehavior", int = "i64")]
@@ -718,7 +718,7 @@ pub struct ConstrainedSIToFP<'a> {
 #[mlir::op("llvm.intr.experimental.constrained.uitofp", format = "$arg_0 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0) `to` qualified(type($res))", results(res))]
 pub struct ConstrainedUIToFP<'a> {
     #[slot(arg_0_ty)]
-    pub arg_0: Value<'a>,
+    pub arg_0: ValueId,
     #[attr(int = "i64")]
     pub roundingmode: RoundingMode,
     #[attr(name = "fpExceptionBehavior", int = "i64")]
@@ -730,9 +730,9 @@ pub struct ConstrainedUIToFP<'a> {
 #[mlir::op("llvm.intr.copysign", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
 pub struct CopySignOp<'a> {
     #[slot(res)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(res)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -746,9 +746,9 @@ pub struct CoroAlignOp<'a> {
 #[mlir::op("llvm.intr.coro.begin", format = "$token `,` $mem attr-dict `:` functional-type($token $mem, $res)", results(res))]
 pub struct CoroBeginOp<'a> {
     #[slot(token_ty)]
-    pub token: Value<'a>,
+    pub token: ValueId,
     #[slot(mem_ty)]
-    pub mem: Value<'a>,
+    pub mem: ValueId,
     #[dtype(is = token)]
     pub token_ty: Type<'a>,
     pub mem_ty: Type<'a>,
@@ -758,11 +758,11 @@ pub struct CoroBeginOp<'a> {
 #[mlir::op("llvm.intr.coro.end", format = "$handle `,` $unwind `,` $retvals attr-dict `:` functional-type($handle $unwind $retvals, $res)", results(res))]
 pub struct CoroEndOp<'a> {
     #[slot(handle_ty)]
-    pub handle: Value<'a>,
+    pub handle: ValueId,
     #[slot(unwind_ty)]
-    pub unwind: Value<'a>,
+    pub unwind: ValueId,
     #[slot(retvals_ty)]
-    pub retvals: Value<'a>,
+    pub retvals: ValueId,
     pub handle_ty: Type<'a>,
     #[dtype(is = i1)]
     pub unwind_ty: Type<'a>,
@@ -774,9 +774,9 @@ pub struct CoroEndOp<'a> {
 #[mlir::op("llvm.intr.coro.free", format = "$id `,` $handle attr-dict `:` functional-type($id $handle, $res)", results(res))]
 pub struct CoroFreeOp<'a> {
     #[slot(id_ty)]
-    pub id: Value<'a>,
+    pub id: ValueId,
     #[slot(handle_ty)]
-    pub handle: Value<'a>,
+    pub handle: ValueId,
     #[dtype(is = token)]
     pub id_ty: Type<'a>,
     pub handle_ty: Type<'a>,
@@ -786,13 +786,13 @@ pub struct CoroFreeOp<'a> {
 #[mlir::op("llvm.intr.coro.id", format = "$align `,` $promise `,` $coroaddr `,` $fnaddrs attr-dict `:` functional-type($align $promise $coroaddr $fnaddrs, $res)", results(res))]
 pub struct CoroIdOp<'a> {
     #[slot(align_ty)]
-    pub align: Value<'a>,
+    pub align: ValueId,
     #[slot(promise_ty)]
-    pub promise: Value<'a>,
+    pub promise: ValueId,
     #[slot(coroaddr_ty)]
-    pub coroaddr: Value<'a>,
+    pub coroaddr: ValueId,
     #[slot(fnaddrs_ty)]
-    pub fnaddrs: Value<'a>,
+    pub fnaddrs: ValueId,
     #[dtype(is = i32)]
     pub align_ty: Type<'a>,
     pub promise_ty: Type<'a>,
@@ -804,11 +804,11 @@ pub struct CoroIdOp<'a> {
 #[mlir::op("llvm.intr.coro.promise", format = "$handle `,` $align `,` $from attr-dict `:` functional-type($handle $align $from, $res)", results(res))]
 pub struct CoroPromiseOp<'a> {
     #[slot(handle_ty)]
-    pub handle: Value<'a>,
+    pub handle: ValueId,
     #[slot(align_ty)]
-    pub align: Value<'a>,
+    pub align: ValueId,
     #[slot(from_ty)]
-    pub from: Value<'a>,
+    pub from: ValueId,
     pub handle_ty: Type<'a>,
     #[dtype(is = i32)]
     pub align_ty: Type<'a>,
@@ -820,14 +820,14 @@ pub struct CoroPromiseOp<'a> {
 #[mlir::op("llvm.intr.coro.resume", format = "$handle attr-dict `:` qualified(type($handle))")]
 pub struct CoroResumeOp<'a> {
     #[slot(handle_ty)]
-    pub handle: Value<'a>,
+    pub handle: ValueId,
     pub handle_ty: Type<'a>,
 }
 
 #[mlir::op("llvm.intr.coro.save", format = "$handle attr-dict `:` functional-type($handle, $res)", results(res))]
 pub struct CoroSaveOp<'a> {
     #[slot(handle_ty)]
-    pub handle: Value<'a>,
+    pub handle: ValueId,
     pub handle_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -840,9 +840,9 @@ pub struct CoroSizeOp<'a> {
 #[mlir::op("llvm.intr.coro.suspend", format = "$save `,` $final attr-dict `:` type($res)", results(res))]
 pub struct CoroSuspendOp<'a> {
     #[slot(save_ty)]
-    pub save: Value<'a>,
+    pub save: ValueId,
     #[slot(final_ty, name = "final")]
-    pub final_: Value<'a>,
+    pub final_: ValueId,
     #[dtype(is = token)]
     pub save_ty: Type<'a>,
     #[dtype(is = i1)]
@@ -853,7 +853,7 @@ pub struct CoroSuspendOp<'a> {
 #[mlir::op("llvm.intr.cos", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct CosOp<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -862,7 +862,7 @@ pub struct CosOp<'a> {
 #[mlir::op("llvm.intr.cosh", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct CoshOp<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -871,7 +871,7 @@ pub struct CoshOp<'a> {
 #[mlir::op("llvm.intr.ctlz", results(res))]
 pub struct CountLeadingZerosOp<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(int = "i1")]
     pub is_zero_poison: Attribute<'a>,
     pub res: Type<'a>,
@@ -880,7 +880,7 @@ pub struct CountLeadingZerosOp<'a> {
 #[mlir::op("llvm.intr.cttz", results(res))]
 pub struct CountTrailingZerosOp<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(int = "i1")]
     pub is_zero_poison: Attribute<'a>,
     pub res: Type<'a>,
@@ -889,7 +889,7 @@ pub struct CountTrailingZerosOp<'a> {
 #[mlir::op("llvm.intr.ctpop", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct CtPopOp<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     pub res: Type<'a>,
 }
 
@@ -902,7 +902,7 @@ pub struct DSOLocalEquivalentOp<'a> {
 #[mlir::op("llvm.intr.dbg.declare")]
 pub struct DbgDeclareOp<'a> {
     #[slot(addr_ty)]
-    pub addr: Value<'a>,
+    pub addr: ValueId,
     #[attr(name = "varInfo", dialect = "llvm.di_local_variable")]
     pub var_info: Attribute<'a>,
     #[attr(name = "locationExpr", dialect = "llvm.di_expression")]
@@ -919,7 +919,7 @@ pub struct DbgLabelOp<'a> {
 #[mlir::op("llvm.intr.dbg.value")]
 pub struct DbgValueOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[attr(name = "varInfo", dialect = "llvm.di_local_variable")]
     pub var_info: Attribute<'a>,
     #[attr(name = "locationExpr", dialect = "llvm.di_expression")]
@@ -934,7 +934,7 @@ pub struct DebugTrap<'a> {
 #[mlir::op("llvm.intr.eh.typeid.for", format = "$type_info attr-dict `:` functional-type($type_info, $res)", results(res))]
 pub struct EhTypeidForOp<'a> {
     #[slot(type_info_ty)]
-    pub type_info: Value<'a>,
+    pub type_info: ValueId,
     pub type_info_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -942,7 +942,7 @@ pub struct EhTypeidForOp<'a> {
 #[mlir::op("llvm.intr.exp10", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct Exp10Op<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -951,7 +951,7 @@ pub struct Exp10Op<'a> {
 #[mlir::op("llvm.intr.exp2", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct Exp2Op<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -960,7 +960,7 @@ pub struct Exp2Op<'a> {
 #[mlir::op("llvm.intr.exp", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct ExpOp<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -969,18 +969,18 @@ pub struct ExpOp<'a> {
 #[mlir::op("llvm.intr.expect", format = "$val `,` $expected attr-dict `:` type($val)", results(res))]
 pub struct ExpectOp<'a> {
     #[slot(res)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[slot(res)]
-    pub expected: Value<'a>,
+    pub expected: ValueId,
     pub res: Type<'a>,
 }
 
 #[mlir::op("llvm.intr.expect.with.probability", format = "$val `,` $expected `,` $prob attr-dict `:` type($val)", results(res))]
 pub struct ExpectWithProbabilityOp<'a> {
     #[slot(res)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[slot(res)]
-    pub expected: Value<'a>,
+    pub expected: ValueId,
     #[attr(int = "f64")]
     pub prob: Attribute<'a>,
     pub res: Type<'a>,
@@ -989,9 +989,9 @@ pub struct ExpectWithProbabilityOp<'a> {
 #[mlir::op("llvm.extractelement", format = "$vector `[` $position `:` type($position) `]` attr-dict `:` type($vector)", results(res))]
 pub struct ExtractElementOp<'a> {
     #[slot(vector_ty)]
-    pub vector: Value<'a>,
+    pub vector: ValueId,
     #[slot(position_ty)]
-    pub position: Value<'a>,
+    pub position: ValueId,
     pub vector_ty: Type<'a>,
     pub position_ty: Type<'a>,
     #[dtype(el = vector_ty)]
@@ -1001,7 +1001,7 @@ pub struct ExtractElementOp<'a> {
 #[mlir::op("llvm.extractvalue", format = "$container `` $position attr-dict `:` type($container)", results(res))]
 pub struct ExtractValueOp<'a> {
     #[slot(container_ty)]
-    pub container: Value<'a>,
+    pub container: ValueId,
     #[attr(dense = "i64")]
     pub position: Attribute<'a>,
     pub container_ty: Type<'a>,
@@ -1012,7 +1012,7 @@ pub struct ExtractValueOp<'a> {
 #[mlir::op("llvm.intr.fabs", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct FAbsOp<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -1021,9 +1021,9 @@ pub struct FAbsOp<'a> {
 #[mlir::op("llvm.fadd", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res))]
 pub struct FAddOp<'a> {
     #[slot(res)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(res)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -1032,7 +1032,7 @@ pub struct FAddOp<'a> {
 #[mlir::op("llvm.intr.ceil", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct FCeilOp<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -1041,9 +1041,9 @@ pub struct FCeilOp<'a> {
 #[mlir::op("llvm.fcmp", results(res))]
 pub struct FCmpOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(lhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[attr(int = "i64")]
     pub predicate: FCmpPredicate,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
@@ -1056,9 +1056,9 @@ pub struct FCmpOp<'a> {
 #[mlir::op("llvm.fdiv", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res))]
 pub struct FDivOp<'a> {
     #[slot(res)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(res)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -1067,7 +1067,7 @@ pub struct FDivOp<'a> {
 #[mlir::op("llvm.intr.floor", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct FFloorOp<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -1076,11 +1076,11 @@ pub struct FFloorOp<'a> {
 #[mlir::op("llvm.intr.fma", format = "`(` $a `,` $b `,` $c `)` attr-dict `:` functional-type($a $b $c, $res)", results(res))]
 pub struct FMAOp<'a> {
     #[slot(res)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(res)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     #[slot(res)]
-    pub c: Value<'a>,
+    pub c: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -1089,11 +1089,11 @@ pub struct FMAOp<'a> {
 #[mlir::op("llvm.intr.fmuladd", format = "`(` $a `,` $b `,` $c `)` attr-dict `:` functional-type($a $b $c, $res)", results(res))]
 pub struct FMulAddOp<'a> {
     #[slot(res)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(res)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     #[slot(res)]
-    pub c: Value<'a>,
+    pub c: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -1102,9 +1102,9 @@ pub struct FMulAddOp<'a> {
 #[mlir::op("llvm.fmul", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res))]
 pub struct FMulOp<'a> {
     #[slot(res)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(res)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -1113,7 +1113,7 @@ pub struct FMulOp<'a> {
 #[mlir::op("llvm.fneg", format = "$operand attr-dict `:` type($res)", results(res))]
 pub struct FNegOp<'a> {
     #[slot(res)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -1122,7 +1122,7 @@ pub struct FNegOp<'a> {
 #[mlir::op("llvm.fpext", format = "$arg (`fastmath` `` $fastmathFlags^)? attr-dict `:` type($arg) `to` type($res)", results(res))]
 pub struct FPExtOp<'a> {
     #[slot(arg_ty)]
-    pub arg: Value<'a>,
+    pub arg: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub arg_ty: Type<'a>,
@@ -1132,7 +1132,7 @@ pub struct FPExtOp<'a> {
 #[mlir::op("llvm.fptosi", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res))]
 pub struct FPToSIOp<'a> {
     #[slot(arg_ty)]
-    pub arg: Value<'a>,
+    pub arg: ValueId,
     pub arg_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -1140,7 +1140,7 @@ pub struct FPToSIOp<'a> {
 #[mlir::op("llvm.fptoui", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res))]
 pub struct FPToUIOp<'a> {
     #[slot(arg_ty)]
-    pub arg: Value<'a>,
+    pub arg: ValueId,
     pub arg_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -1148,7 +1148,7 @@ pub struct FPToUIOp<'a> {
 #[mlir::op("llvm.fptrunc", format = "$arg (`fastmath` `` $fastmathFlags^)? attr-dict `:` type($arg) `to` type($res)", results(res))]
 pub struct FPTruncOp<'a> {
     #[slot(arg_ty)]
-    pub arg: Value<'a>,
+    pub arg: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub arg_ty: Type<'a>,
@@ -1158,9 +1158,9 @@ pub struct FPTruncOp<'a> {
 #[mlir::op("llvm.frem", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res))]
 pub struct FRemOp<'a> {
     #[slot(res)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(res)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -1169,9 +1169,9 @@ pub struct FRemOp<'a> {
 #[mlir::op("llvm.fsub", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res))]
 pub struct FSubOp<'a> {
     #[slot(res)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(res)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -1180,7 +1180,7 @@ pub struct FSubOp<'a> {
 #[mlir::op("llvm.intr.trunc", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct FTruncOp<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -1189,7 +1189,7 @@ pub struct FTruncOp<'a> {
 #[mlir::op("llvm.intr.fake.use", format = "$args attr-dict `:` type($args)")]
 pub struct FakeUseOp<'a> {
     #[slot(args_ty)]
-    pub args: Vec<Value<'a>>,
+    pub args: Vec<ValueId>,
     pub args_ty: Vec<Type<'a>>,
 }
 
@@ -1203,7 +1203,7 @@ pub struct FenceOp<'a> {
 #[mlir::op("llvm.intr.frexp", format = "`(` $val `)` attr-dict `:` functional-type($val, $res)", results(res))]
 pub struct FractionExpOp<'a> {
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub val_ty: Type<'a>,
@@ -1213,38 +1213,38 @@ pub struct FractionExpOp<'a> {
 #[mlir::op("llvm.freeze", format = "$val attr-dict `:` type($val)", results(res))]
 pub struct FreezeOp<'a> {
     #[slot(res)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     pub res: Type<'a>,
 }
 
 #[mlir::op("llvm.intr.fshl", format = "`(` $a `,` $b `,` $c `)` attr-dict `:` functional-type($a $b $c, $res)", results(res))]
 pub struct FshlOp<'a> {
     #[slot(res)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(res)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     #[slot(res)]
-    pub c: Value<'a>,
+    pub c: ValueId,
     pub res: Type<'a>,
 }
 
 #[mlir::op("llvm.intr.fshr", format = "`(` $a `,` $b `,` $c `)` attr-dict `:` functional-type($a $b $c, $res)", results(res))]
 pub struct FshrOp<'a> {
     #[slot(res)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(res)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     #[slot(res)]
-    pub c: Value<'a>,
+    pub c: ValueId,
     pub res: Type<'a>,
 }
 
 #[mlir::op("llvm.getelementptr", results(res))]
 pub struct GEPOp<'a> {
     #[slot(base_ty)]
-    pub base: Value<'a>,
+    pub base: ValueId,
     #[slot(dynamic_indices_ty, name = "dynamicIndices")]
-    pub dynamic_indices: Vec<Value<'a>>,
+    pub dynamic_indices: Vec<ValueId>,
     #[attr(name = "rawConstantIndices", dense = "i32")]
     pub raw_constant_indices: Attribute<'a>,
     pub elem_type: Attribute<'a>,
@@ -1258,9 +1258,9 @@ pub struct GEPOp<'a> {
 #[mlir::op("llvm.intr.get.active.lane.mask", format = "$base `,` $n attr-dict `:` type($base) `,` type($n) `to` type($res)", results(res))]
 pub struct GetActiveLaneMaskOp<'a> {
     #[slot(base_ty)]
-    pub base: Value<'a>,
+    pub base: ValueId,
     #[slot(n_ty)]
-    pub n: Value<'a>,
+    pub n: ValueId,
     pub base_ty: Type<'a>,
     pub n_ty: Type<'a>,
     pub res: Type<'a>,
@@ -1303,15 +1303,15 @@ pub struct GlobalOp<'a> {
     #[attr(int = "i64", default = "0")]
     pub visibility_: Option<Visibility>,
     pub target_specific_attrs: Option<Attribute<'a>>,
-    pub initializer: Region<'a>,
+    pub initializer: RegionId,
 }
 
 #[mlir::op("llvm.icmp", results(res))]
 pub struct ICmpOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(lhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[attr(int = "i64")]
     pub predicate: ICmpPredicate,
     pub lhs_ty: Type<'a>,
@@ -1340,13 +1340,13 @@ pub struct IFuncOp<'a> {
 #[mlir::op("llvm.indirectbr")]
 pub struct IndirectBrOp<'a> {
     #[slot(addr_ty)]
-    pub addr: Value<'a>,
+    pub addr: ValueId,
     #[slot(succ_operands_ty, name = "succOperands")]
-    pub succ_operands: Vec<Value<'a>>,
+    pub succ_operands: Vec<ValueId>,
     #[attr(dense = "i32")]
     pub indbr_operand_segments: Attribute<'a>,
     #[successor]
-    pub successors: Vec<Str<'a>>,
+    pub successors: Vec<BlockId>,
     pub addr_ty: Type<'a>,
     pub succ_operands_ty: Vec<Type<'a>>,
 }
@@ -1354,7 +1354,7 @@ pub struct IndirectBrOp<'a> {
 #[mlir::op("llvm.inline_asm", format = "(`has_side_effects` $has_side_effects^)? (`is_align_stack` $is_align_stack^)? (`tail_call_kind` `=` $tail_call_kind^)? (`asm_dialect` `=` $asm_dialect^)? (`operand_attrs` `=` $operand_attrs^)? attr-dict $asm_string `,` $constraints $operands `:` functional-type($operands, $res)", results(res))]
 pub struct InlineAsmOp<'a> {
     #[slot(operands_ty)]
-    pub operands: Vec<Value<'a>>,
+    pub operands: Vec<ValueId>,
     pub asm_string: Attribute<'a>,
     pub constraints: Attribute<'a>,
     pub has_side_effects: bool,
@@ -1371,11 +1371,11 @@ pub struct InlineAsmOp<'a> {
 #[mlir::op("llvm.insertelement", format = "$value `,` $vector `[` $position `:` type($position) `]` attr-dict `:` type($vector)", results(res))]
 pub struct InsertElementOp<'a> {
     #[slot(res)]
-    pub vector: Value<'a>,
+    pub vector: ValueId,
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(position_ty)]
-    pub position: Value<'a>,
+    pub position: ValueId,
     #[dtype(el = res)]
     pub value_ty: Type<'a>,
     pub position_ty: Type<'a>,
@@ -1385,9 +1385,9 @@ pub struct InsertElementOp<'a> {
 #[mlir::op("llvm.insertvalue", format = "$value `,` $container `` $position attr-dict `:` type($container)", results(res))]
 pub struct InsertValueOp<'a> {
     #[slot(res)]
-    pub container: Value<'a>,
+    pub container: ValueId,
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[attr(dense = "i64")]
     pub position: Attribute<'a>,
     #[dtype(field = res)]
@@ -1398,7 +1398,7 @@ pub struct InsertValueOp<'a> {
 #[mlir::op("llvm.inttoptr", format = "$arg (`dereferenceable` `` $dereferenceable^)? attr-dict `:` type($arg) `to` type($res)", results(res))]
 pub struct IntToPtrOp<'a> {
     #[slot(arg_ty)]
-    pub arg: Value<'a>,
+    pub arg: ValueId,
     #[attr(dialect = "llvm.dereferenceable")]
     pub dereferenceable: Option<Attribute<'a>>,
     pub arg_ty: Type<'a>,
@@ -1408,9 +1408,9 @@ pub struct IntToPtrOp<'a> {
 #[mlir::op("llvm.intr.invariant.end", format = "$start `,` $size `,` $ptr attr-dict `:` qualified(type($ptr))")]
 pub struct InvariantEndOp<'a> {
     #[slot(start_ty)]
-    pub start: Value<'a>,
+    pub start: ValueId,
     #[slot(ptr_ty)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     #[attr(int = "i64")]
     pub size: Attribute<'a>,
     #[dtype(is = "!llvm.ptr")]
@@ -1421,7 +1421,7 @@ pub struct InvariantEndOp<'a> {
 #[mlir::op("llvm.intr.invariant.start", format = "$size `,` $ptr attr-dict `:` qualified(type($ptr))", results(res))]
 pub struct InvariantStartOp<'a> {
     #[slot(ptr_ty)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     #[attr(int = "i64")]
     pub size: Attribute<'a>,
     pub ptr_ty: Type<'a>,
@@ -1432,13 +1432,13 @@ pub struct InvariantStartOp<'a> {
 #[mlir::op("llvm.invoke", results(result))]
 pub struct InvokeOp<'a> {
     #[slot(callee_operands_ty)]
-    pub callee_operands: Vec<Value<'a>>,
+    pub callee_operands: Vec<ValueId>,
     #[slot(normal_dest_operands_ty, name = "normalDestOperands")]
-    pub normal_dest_operands: Vec<Value<'a>>,
+    pub normal_dest_operands: Vec<ValueId>,
     #[slot(unwind_dest_operands_ty, name = "unwindDestOperands")]
-    pub unwind_dest_operands: Vec<Value<'a>>,
+    pub unwind_dest_operands: Vec<ValueId>,
     #[slot(op_bundle_operands_ty)]
-    pub op_bundle_operands: Vec<Value<'a>>,
+    pub op_bundle_operands: Vec<ValueId>,
     pub var_callee_type: Option<Attribute<'a>>,
     pub callee: Option<Attribute<'a>>,
     pub arg_attrs: Option<Attribute<'a>>,
@@ -1451,9 +1451,9 @@ pub struct InvokeOp<'a> {
     pub op_bundle_sizes: Attribute<'a>,
     pub op_bundle_tags: Option<Attribute<'a>>,
     #[successor(name = "normalDest")]
-    pub normal_dest: Str<'a>,
+    pub normal_dest: BlockId,
     #[successor(name = "unwindDest")]
-    pub unwind_dest: Str<'a>,
+    pub unwind_dest: BlockId,
     pub callee_operands_ty: Vec<Type<'a>>,
     pub normal_dest_operands_ty: Vec<Type<'a>>,
     pub unwind_dest_operands_ty: Vec<Type<'a>>,
@@ -1464,7 +1464,7 @@ pub struct InvokeOp<'a> {
 #[mlir::op("llvm.intr.is.constant", results(res))]
 pub struct IsConstantOp<'a> {
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     pub val_ty: Type<'a>,
     #[dtype(is = i1)]
     pub res: Type<'a>,
@@ -1473,7 +1473,7 @@ pub struct IsConstantOp<'a> {
 #[mlir::op("llvm.intr.is.fpclass", results(res))]
 pub struct IsFPClass<'a> {
     #[slot(in_ty, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(int = "i32")]
     pub bit: Attribute<'a>,
     pub in_ty: Type<'a>,
@@ -1566,15 +1566,15 @@ pub struct LLVMFuncOp<'a> {
     #[attr(dialect = "llvm.uwtableKind")]
     pub uwtable_kind: Option<Attribute<'a>>,
     pub use_sample_profile: Option<Attribute<'a>>,
-    pub body: Region<'a>,
+    pub body: RegionId,
 }
 
 #[mlir::op("llvm.lshr", format = "(`exact` $isExact^)? $lhs `,` $rhs attr-dict `:` type($res)", results(res))]
 pub struct LShrOp<'a> {
     #[slot(res)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(res)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[attr(name = "isExact")]
     pub is_exact: bool,
     pub res: Type<'a>,
@@ -1583,7 +1583,7 @@ pub struct LShrOp<'a> {
 #[mlir::op("llvm.landingpad", results(res))]
 pub struct LandingpadOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Vec<Value<'a>>,
+    pub operand: Vec<ValueId>,
     pub cleanup: bool,
     pub operand_ty: Vec<Type<'a>>,
     pub res: Type<'a>,
@@ -1592,21 +1592,21 @@ pub struct LandingpadOp<'a> {
 #[mlir::op("llvm.intr.launder.invariant.group", format = "$ptr attr-dict `:` qualified(type($ptr))", results(res))]
 pub struct LaunderInvariantGroupOp<'a> {
     #[slot(res)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     pub res: Type<'a>,
 }
 
 #[mlir::op("llvm.intr.lifetime.end", format = "$ptr attr-dict `:` qualified(type($ptr))")]
 pub struct LifetimeEndOp<'a> {
     #[slot(ptr_ty)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     pub ptr_ty: Type<'a>,
 }
 
 #[mlir::op("llvm.intr.lifetime.start", format = "$ptr attr-dict `:` qualified(type($ptr))")]
 pub struct LifetimeStartOp<'a> {
     #[slot(ptr_ty)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     pub ptr_ty: Type<'a>,
 }
 
@@ -1618,7 +1618,7 @@ pub struct LinkerOptionsOp<'a> {
 #[mlir::op("llvm.intr.llrint", format = "`(` $val `)` attr-dict `:` functional-type($val, $res)", results(res))]
 pub struct LlrintOp<'a> {
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     pub val_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -1626,7 +1626,7 @@ pub struct LlrintOp<'a> {
 #[mlir::op("llvm.intr.llround", format = "`(` $val `)` attr-dict `:` functional-type($val, $res)", results(res))]
 pub struct LlroundOp<'a> {
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     pub val_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -1634,9 +1634,9 @@ pub struct LlroundOp<'a> {
 #[mlir::op("llvm.intr.ldexp", format = "`(` $val `,` $power `)` attr-dict `:` functional-type($val $power, $res)", results(res))]
 pub struct LoadExpOp<'a> {
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[slot(power_ty)]
-    pub power: Value<'a>,
+    pub power: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub val_ty: Type<'a>,
@@ -1647,7 +1647,7 @@ pub struct LoadExpOp<'a> {
 #[mlir::op("llvm.load", format = "(`volatile` $volatile_^)? $addr (`atomic` (`syncscope` `(` $syncscope^ `)`)? $ordering^)? (`invariant` $invariant^)? (`invariant_group` $invariantGroup^)? (`dereferenceable` `` $dereferenceable^)? attr-dict `:` qualified(type($addr)) `->` type($res)", results(res))]
 pub struct LoadOp<'a> {
     #[slot(addr_ty)]
-    pub addr: Value<'a>,
+    pub addr: ValueId,
     #[attr(int = "i64")]
     pub alignment: Option<Attribute<'a>>,
     pub volatile_: bool,
@@ -1671,7 +1671,7 @@ pub struct LoadOp<'a> {
 #[mlir::op("llvm.intr.log10", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct Log10Op<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -1680,7 +1680,7 @@ pub struct Log10Op<'a> {
 #[mlir::op("llvm.intr.log2", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct Log2Op<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -1689,7 +1689,7 @@ pub struct Log2Op<'a> {
 #[mlir::op("llvm.intr.log", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct LogOp<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -1698,7 +1698,7 @@ pub struct LogOp<'a> {
 #[mlir::op("llvm.intr.lrint", format = "`(` $val `)` attr-dict `:` functional-type($val, $res)", results(res))]
 pub struct LrintOp<'a> {
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     pub val_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -1706,7 +1706,7 @@ pub struct LrintOp<'a> {
 #[mlir::op("llvm.intr.lround", format = "`(` $val `)` attr-dict `:` functional-type($val, $res)", results(res))]
 pub struct LroundOp<'a> {
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     pub val_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -1714,11 +1714,11 @@ pub struct LroundOp<'a> {
 #[mlir::op("llvm.intr.masked.load", results(res))]
 pub struct MaskedLoadOp<'a> {
     #[slot(data_ty)]
-    pub data: Value<'a>,
+    pub data: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(pass_thru_ty)]
-    pub pass_thru: Vec<Value<'a>>,
+    pub pass_thru: Vec<ValueId>,
     #[attr(int = "i32")]
     pub alignment: Attribute<'a>,
     pub nontemporal: bool,
@@ -1731,11 +1731,11 @@ pub struct MaskedLoadOp<'a> {
 #[mlir::op("llvm.intr.masked.store", format = "$value `,` $data `,` $mask attr-dict `:` type($value) `,` type($mask) `into` qualified(type($data))")]
 pub struct MaskedStoreOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(data_ty)]
-    pub data: Value<'a>,
+    pub data: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[attr(int = "i32")]
     pub alignment: Attribute<'a>,
     pub nontemporal: bool,
@@ -1747,9 +1747,9 @@ pub struct MaskedStoreOp<'a> {
 #[mlir::op("llvm.intr.matrix.column.major.load", format = "$data `,` `<` `stride` `=` $stride `>` attr-dict`:` type($res) `from` qualified(type($data)) `stride` type($stride)", results(res))]
 pub struct MatrixColumnMajorLoadOp<'a> {
     #[slot(data_ty)]
-    pub data: Value<'a>,
+    pub data: ValueId,
     #[slot(stride_ty)]
-    pub stride: Value<'a>,
+    pub stride: ValueId,
     #[attr(name = "isVolatile", int = "i1")]
     pub is_volatile: Attribute<'a>,
     #[attr(int = "i32")]
@@ -1764,11 +1764,11 @@ pub struct MatrixColumnMajorLoadOp<'a> {
 #[mlir::op("llvm.intr.matrix.column.major.store", format = "$matrix `,` $data `,` `<` `stride` `=` $stride `>` attr-dict`:` type($matrix) `to` qualified(type($data)) `stride` type($stride)")]
 pub struct MatrixColumnMajorStoreOp<'a> {
     #[slot(matrix_ty)]
-    pub matrix: Value<'a>,
+    pub matrix: ValueId,
     #[slot(data_ty)]
-    pub data: Value<'a>,
+    pub data: ValueId,
     #[slot(stride_ty)]
-    pub stride: Value<'a>,
+    pub stride: ValueId,
     #[attr(name = "isVolatile", int = "i1")]
     pub is_volatile: Attribute<'a>,
     #[attr(int = "i32")]
@@ -1783,9 +1783,9 @@ pub struct MatrixColumnMajorStoreOp<'a> {
 #[mlir::op("llvm.intr.matrix.multiply", format = "$lhs `,` $rhs attr-dict `:` `(` type($lhs) `,` type($rhs) `)` `->` type($res)", results(res))]
 pub struct MatrixMultiplyOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[attr(int = "i32")]
     pub lhs_rows: Attribute<'a>,
     #[attr(int = "i32")]
@@ -1800,7 +1800,7 @@ pub struct MatrixMultiplyOp<'a> {
 #[mlir::op("llvm.intr.matrix.transpose", format = "$matrix attr-dict `:` type($matrix) `into` type($res)", results(res))]
 pub struct MatrixTransposeOp<'a> {
     #[slot(matrix_ty)]
-    pub matrix: Value<'a>,
+    pub matrix: ValueId,
     #[attr(int = "i32")]
     pub rows: Attribute<'a>,
     #[attr(int = "i32")]
@@ -1812,9 +1812,9 @@ pub struct MatrixTransposeOp<'a> {
 #[mlir::op("llvm.intr.maxnum", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
 pub struct MaxNumOp<'a> {
     #[slot(res)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(res)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -1823,9 +1823,9 @@ pub struct MaxNumOp<'a> {
 #[mlir::op("llvm.intr.maximum", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
 pub struct MaximumOp<'a> {
     #[slot(res)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(res)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -1834,9 +1834,9 @@ pub struct MaximumOp<'a> {
 #[mlir::op("llvm.intr.memcpy.inline")]
 pub struct MemcpyInlineOp<'a> {
     #[slot(dst_ty)]
-    pub dst: Value<'a>,
+    pub dst: ValueId,
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     pub len: Attribute<'a>,
     #[attr(name = "isVolatile", int = "i1")]
     pub is_volatile: Attribute<'a>,
@@ -1853,11 +1853,11 @@ pub struct MemcpyInlineOp<'a> {
 #[mlir::op("llvm.intr.memcpy")]
 pub struct MemcpyOp<'a> {
     #[slot(dst_ty)]
-    pub dst: Value<'a>,
+    pub dst: ValueId,
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(len_ty)]
-    pub len: Value<'a>,
+    pub len: ValueId,
     #[attr(name = "isVolatile", int = "i1")]
     pub is_volatile: Attribute<'a>,
     pub access_groups: Option<Attribute<'a>>,
@@ -1874,11 +1874,11 @@ pub struct MemcpyOp<'a> {
 #[mlir::op("llvm.intr.memmove")]
 pub struct MemmoveOp<'a> {
     #[slot(dst_ty)]
-    pub dst: Value<'a>,
+    pub dst: ValueId,
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(len_ty)]
-    pub len: Value<'a>,
+    pub len: ValueId,
     #[attr(name = "isVolatile", int = "i1")]
     pub is_volatile: Attribute<'a>,
     pub access_groups: Option<Attribute<'a>>,
@@ -1895,9 +1895,9 @@ pub struct MemmoveOp<'a> {
 #[mlir::op("llvm.intr.memset.inline")]
 pub struct MemsetInlineOp<'a> {
     #[slot(dst_ty)]
-    pub dst: Value<'a>,
+    pub dst: ValueId,
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     pub len: Attribute<'a>,
     #[attr(name = "isVolatile", int = "i1")]
     pub is_volatile: Attribute<'a>,
@@ -1915,11 +1915,11 @@ pub struct MemsetInlineOp<'a> {
 #[mlir::op("llvm.intr.memset")]
 pub struct MemsetOp<'a> {
     #[slot(dst_ty)]
-    pub dst: Value<'a>,
+    pub dst: ValueId,
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[slot(len_ty)]
-    pub len: Value<'a>,
+    pub len: ValueId,
     #[attr(name = "isVolatile", int = "i1")]
     pub is_volatile: Attribute<'a>,
     pub access_groups: Option<Attribute<'a>>,
@@ -1943,9 +1943,9 @@ pub struct MetadataAsValueOp<'a> {
 #[mlir::op("llvm.intr.minnum", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
 pub struct MinNumOp<'a> {
     #[slot(res)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(res)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -1954,9 +1954,9 @@ pub struct MinNumOp<'a> {
 #[mlir::op("llvm.intr.minimum", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
 pub struct MinimumOp<'a> {
     #[slot(res)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(res)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -1970,9 +1970,9 @@ pub struct ModuleFlagsOp<'a> {
 #[mlir::op("llvm.mul", format = "$lhs `,` $rhs ($overflowFlags^)? attr-dict `:` type($res)", results(res))]
 pub struct MulOp<'a> {
     #[slot(res)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(res)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[attr(name = "overflowFlags", int = "i32", default = "0", bits = "overflow/, /none=0;nsw=1;nuw=2")]
     pub overflow_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -1987,7 +1987,7 @@ pub struct NamedMetadataOp<'a> {
 #[mlir::op("llvm.intr.nearbyint", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct NearbyintOp<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -2008,9 +2008,9 @@ pub struct NoneTokenOp<'a> {
 #[mlir::op("llvm.or", format = "(`disjoint` $isDisjoint^)? $lhs `,` $rhs attr-dict `:` type($res)", results(res))]
 pub struct OrOp<'a> {
     #[slot(res)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(res)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[attr(name = "isDisjoint")]
     pub is_disjoint: bool,
     pub res: Type<'a>,
@@ -2024,9 +2024,9 @@ pub struct PoisonOp<'a> {
 #[mlir::op("llvm.intr.powi", format = "`(` $val `,` $power `)` attr-dict `:` functional-type($val $power, $res)", results(res))]
 pub struct PowIOp<'a> {
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[slot(power_ty)]
-    pub power: Value<'a>,
+    pub power: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub val_ty: Type<'a>,
@@ -2037,9 +2037,9 @@ pub struct PowIOp<'a> {
 #[mlir::op("llvm.intr.pow", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
 pub struct PowOp<'a> {
     #[slot(res)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(res)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -2048,7 +2048,7 @@ pub struct PowOp<'a> {
 #[mlir::op("llvm.intr.prefetch")]
 pub struct Prefetch<'a> {
     #[slot(addr_ty)]
-    pub addr: Value<'a>,
+    pub addr: ValueId,
     #[attr(int = "i32")]
     pub rw: Attribute<'a>,
     #[attr(int = "i32")]
@@ -2061,15 +2061,15 @@ pub struct Prefetch<'a> {
 #[mlir::op("llvm.intr.ptr.annotation", results(res))]
 pub struct PtrAnnotation<'a> {
     #[slot(res)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     #[slot(annotation_ty)]
-    pub annotation: Value<'a>,
+    pub annotation: ValueId,
     #[slot(annotation_ty, name = "fileName")]
-    pub file_name: Value<'a>,
+    pub file_name: ValueId,
     #[slot(line_ty)]
-    pub line: Value<'a>,
+    pub line: ValueId,
     #[slot(annotation_ty)]
-    pub attr: Value<'a>,
+    pub attr: ValueId,
     pub annotation_ty: Type<'a>,
     #[dtype(is = i32)]
     pub line_ty: Type<'a>,
@@ -2079,9 +2079,9 @@ pub struct PtrAnnotation<'a> {
 #[mlir::op("llvm.intr.ptrmask", format = "$ptr `,` $mask attr-dict `:` functional-type($ptr $mask, $res)", results(res))]
 pub struct PtrMaskOp<'a> {
     #[slot(res)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     pub mask_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -2089,7 +2089,7 @@ pub struct PtrMaskOp<'a> {
 #[mlir::op("llvm.ptrtoaddr", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res))]
 pub struct PtrToAddrOp<'a> {
     #[slot(arg_ty)]
-    pub arg: Value<'a>,
+    pub arg: ValueId,
     pub arg_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -2097,7 +2097,7 @@ pub struct PtrToAddrOp<'a> {
 #[mlir::op("llvm.ptrtoint", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res))]
 pub struct PtrToIntOp<'a> {
     #[slot(arg_ty)]
-    pub arg: Value<'a>,
+    pub arg: ValueId,
     pub arg_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -2105,21 +2105,21 @@ pub struct PtrToIntOp<'a> {
 #[mlir::op("llvm.resume", format = "$value attr-dict `:` type($value)")]
 pub struct ResumeOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     pub value_ty: Type<'a>,
 }
 
 #[mlir::op("llvm.return", format = "attr-dict ($arg^ `:` type($arg))?")]
 pub struct ReturnOp<'a> {
     #[slot(arg_ty)]
-    pub arg: Vec<Value<'a>>,
+    pub arg: Vec<ValueId>,
     pub arg_ty: Vec<Type<'a>>,
 }
 
 #[mlir::op("llvm.intr.rint", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct RintOp<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -2128,7 +2128,7 @@ pub struct RintOp<'a> {
 #[mlir::op("llvm.intr.roundeven", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct RoundEvenOp<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -2137,7 +2137,7 @@ pub struct RoundEvenOp<'a> {
 #[mlir::op("llvm.intr.round", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct RoundOp<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -2146,18 +2146,18 @@ pub struct RoundOp<'a> {
 #[mlir::op("llvm.intr.sadd.sat", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
 pub struct SAddSat<'a> {
     #[slot(res)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(res)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     pub res: Type<'a>,
 }
 
 #[mlir::op("llvm.intr.sadd.with.overflow", results(res))]
 pub struct SAddWithOverflowOp<'a> {
     #[slot(operand0_ty)]
-    pub operand0: Value<'a>,
+    pub operand0: ValueId,
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     pub operand0_ty: Type<'a>,
     pub operand1_ty: Type<'a>,
     pub res: Type<'a>,
@@ -2166,9 +2166,9 @@ pub struct SAddWithOverflowOp<'a> {
 #[mlir::op("llvm.intr.scmp", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
 pub struct SCmpOp<'a> {
     #[slot(a_ty)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(a_ty)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     pub a_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -2176,9 +2176,9 @@ pub struct SCmpOp<'a> {
 #[mlir::op("llvm.sdiv", format = "(`exact` $isExact^)? $lhs `,` $rhs attr-dict `:` type($res)", results(res))]
 pub struct SDivOp<'a> {
     #[slot(res)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(res)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[attr(name = "isExact")]
     pub is_exact: bool,
     pub res: Type<'a>,
@@ -2187,7 +2187,7 @@ pub struct SDivOp<'a> {
 #[mlir::op("llvm.sext", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res))]
 pub struct SExtOp<'a> {
     #[slot(arg_ty)]
-    pub arg: Value<'a>,
+    pub arg: ValueId,
     pub arg_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -2195,7 +2195,7 @@ pub struct SExtOp<'a> {
 #[mlir::op("llvm.sitofp", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res))]
 pub struct SIToFPOp<'a> {
     #[slot(arg_ty)]
-    pub arg: Value<'a>,
+    pub arg: ValueId,
     pub arg_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -2203,27 +2203,27 @@ pub struct SIToFPOp<'a> {
 #[mlir::op("llvm.intr.smax", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
 pub struct SMaxOp<'a> {
     #[slot(res)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(res)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     pub res: Type<'a>,
 }
 
 #[mlir::op("llvm.intr.smin", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
 pub struct SMinOp<'a> {
     #[slot(res)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(res)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     pub res: Type<'a>,
 }
 
 #[mlir::op("llvm.intr.smul.with.overflow", results(res))]
 pub struct SMulWithOverflowOp<'a> {
     #[slot(operand0_ty)]
-    pub operand0: Value<'a>,
+    pub operand0: ValueId,
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     pub operand0_ty: Type<'a>,
     pub operand1_ty: Type<'a>,
     pub res: Type<'a>,
@@ -2232,43 +2232,43 @@ pub struct SMulWithOverflowOp<'a> {
 #[mlir::op("llvm.srem", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res))]
 pub struct SRemOp<'a> {
     #[slot(res)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(res)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub res: Type<'a>,
 }
 
 #[mlir::op("llvm.intr.ssa.copy", format = "$operand attr-dict `:` type($operand)", results(res))]
 pub struct SSACopyOp<'a> {
     #[slot(res)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub res: Type<'a>,
 }
 
 #[mlir::op("llvm.intr.sshl.sat", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
 pub struct SSHLSat<'a> {
     #[slot(res)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(res)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     pub res: Type<'a>,
 }
 
 #[mlir::op("llvm.intr.ssub.sat", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
 pub struct SSubSat<'a> {
     #[slot(res)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(res)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     pub res: Type<'a>,
 }
 
 #[mlir::op("llvm.intr.ssub.with.overflow", results(res))]
 pub struct SSubWithOverflowOp<'a> {
     #[slot(operand0_ty)]
-    pub operand0: Value<'a>,
+    pub operand0: ValueId,
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     pub operand0_ty: Type<'a>,
     pub operand1_ty: Type<'a>,
     pub res: Type<'a>,
@@ -2277,11 +2277,11 @@ pub struct SSubWithOverflowOp<'a> {
 #[mlir::op("llvm.select", format = "$condition `,` $trueValue `,` $falseValue attr-dict `:` type($condition) `,` type($res)", results(res))]
 pub struct SelectOp<'a> {
     #[slot(condition_ty)]
-    pub condition: Value<'a>,
+    pub condition: ValueId,
     #[slot(res, name = "trueValue")]
-    pub true_value: Value<'a>,
+    pub true_value: ValueId,
     #[slot(res, name = "falseValue")]
-    pub false_value: Value<'a>,
+    pub false_value: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub condition_ty: Type<'a>,
@@ -2291,9 +2291,9 @@ pub struct SelectOp<'a> {
 #[mlir::op("llvm.shl", format = "$lhs `,` $rhs ($overflowFlags^)? attr-dict `:` type($res)", results(res))]
 pub struct ShlOp<'a> {
     #[slot(res)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(res)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[attr(name = "overflowFlags", int = "i32", default = "0", bits = "overflow/, /none=0;nsw=1;nuw=2")]
     pub overflow_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -2302,9 +2302,9 @@ pub struct ShlOp<'a> {
 #[mlir::op("llvm.shufflevector", results(res))]
 pub struct ShuffleVectorOp<'a> {
     #[slot(v1_ty)]
-    pub v1: Value<'a>,
+    pub v1: ValueId,
     #[slot(v1_ty)]
-    pub v2: Value<'a>,
+    pub v2: ValueId,
     #[attr(dense = "i32")]
     pub mask: Attribute<'a>,
     pub v1_ty: Type<'a>,
@@ -2314,7 +2314,7 @@ pub struct ShuffleVectorOp<'a> {
 #[mlir::op("llvm.intr.sin", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct SinOp<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -2323,7 +2323,7 @@ pub struct SinOp<'a> {
 #[mlir::op("llvm.intr.sincos", format = "`(` $val `)` attr-dict `:` functional-type($val, $res)", results(res))]
 pub struct SincosOp<'a> {
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub val_ty: Type<'a>,
@@ -2333,7 +2333,7 @@ pub struct SincosOp<'a> {
 #[mlir::op("llvm.intr.sinh", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct SinhOp<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -2342,7 +2342,7 @@ pub struct SinhOp<'a> {
 #[mlir::op("llvm.intr.sqrt", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct SqrtOp<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -2351,7 +2351,7 @@ pub struct SqrtOp<'a> {
 #[mlir::op("llvm.intr.stackrestore", format = "$ptr attr-dict `:` qualified(type($ptr))")]
 pub struct StackRestoreOp<'a> {
     #[slot(ptr_ty)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     pub ptr_ty: Type<'a>,
 }
 
@@ -2368,9 +2368,9 @@ pub struct StepVectorOp<'a> {
 #[mlir::op("llvm.store", format = "(`volatile` $volatile_^)? $value `,` $addr (`atomic` (`syncscope` `(` $syncscope^ `)`)? $ordering^)? (`invariant_group` $invariantGroup^)? attr-dict `:` type($value) `,` qualified(type($addr))")]
 pub struct StoreOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(addr_ty)]
-    pub addr: Value<'a>,
+    pub addr: ValueId,
     #[attr(int = "i64")]
     pub alignment: Option<Attribute<'a>>,
     pub volatile_: bool,
@@ -2391,16 +2391,16 @@ pub struct StoreOp<'a> {
 #[mlir::op("llvm.intr.strip.invariant.group", format = "$ptr attr-dict `:` qualified(type($ptr))", results(res))]
 pub struct StripInvariantGroupOp<'a> {
     #[slot(res)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     pub res: Type<'a>,
 }
 
 #[mlir::op("llvm.sub", format = "$lhs `,` $rhs ($overflowFlags^)? attr-dict `:` type($res)", results(res))]
 pub struct SubOp<'a> {
     #[slot(res)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(res)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[attr(name = "overflowFlags", int = "i32", default = "0", bits = "overflow/, /none=0;nsw=1;nuw=2")]
     pub overflow_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -2409,20 +2409,20 @@ pub struct SubOp<'a> {
 #[mlir::op("llvm.switch")]
 pub struct SwitchOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(default_operands_ty, name = "defaultOperands")]
-    pub default_operands: Vec<Value<'a>>,
+    pub default_operands: Vec<ValueId>,
     #[slot(case_operands_ty, name = "caseOperands")]
-    pub case_operands: Vec<Value<'a>>,
+    pub case_operands: Vec<ValueId>,
     pub case_values: Option<Attribute<'a>>,
     #[attr(dense = "i32")]
     pub case_operand_segments: Attribute<'a>,
     #[attr(dense = "i32")]
     pub branch_weights: Option<Attribute<'a>>,
     #[successor(name = "defaultDestination")]
-    pub default_destination: Str<'a>,
+    pub default_destination: BlockId,
     #[successor(name = "caseDestinations")]
-    pub case_destinations: Vec<Str<'a>>,
+    pub case_destinations: Vec<BlockId>,
     pub value_ty: Type<'a>,
     pub default_operands_ty: Vec<Type<'a>>,
     pub case_operands_ty: Vec<Type<'a>>,
@@ -2431,7 +2431,7 @@ pub struct SwitchOp<'a> {
 #[mlir::op("llvm.intr.tan", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct TanOp<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -2440,7 +2440,7 @@ pub struct TanOp<'a> {
 #[mlir::op("llvm.intr.tanh", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct TanhOp<'a> {
     #[slot(res, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -2449,7 +2449,7 @@ pub struct TanhOp<'a> {
 #[mlir::op("llvm.intr.threadlocal.address", results(res))]
 pub struct ThreadlocalAddressOp<'a> {
     #[slot(global_ty)]
-    pub global: Value<'a>,
+    pub global: ValueId,
     pub global_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -2461,7 +2461,7 @@ pub struct Trap<'a> {
 #[mlir::op("llvm.trunc", format = "$arg ($overflowFlags^)? attr-dict `:` type($arg) `to` type($res)", results(res))]
 pub struct TruncOp<'a> {
     #[slot(arg_ty)]
-    pub arg: Value<'a>,
+    pub arg: ValueId,
     #[attr(name = "overflowFlags", int = "i32", default = "0", bits = "overflow/, /none=0;nsw=1;nuw=2")]
     pub overflow_flags: Option<Attribute<'a>>,
     pub arg_ty: Type<'a>,
@@ -2471,18 +2471,18 @@ pub struct TruncOp<'a> {
 #[mlir::op("llvm.intr.uadd.sat", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
 pub struct UAddSat<'a> {
     #[slot(res)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(res)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     pub res: Type<'a>,
 }
 
 #[mlir::op("llvm.intr.uadd.with.overflow", results(res))]
 pub struct UAddWithOverflowOp<'a> {
     #[slot(operand0_ty)]
-    pub operand0: Value<'a>,
+    pub operand0: ValueId,
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     pub operand0_ty: Type<'a>,
     pub operand1_ty: Type<'a>,
     pub res: Type<'a>,
@@ -2497,9 +2497,9 @@ pub struct UBSanTrap<'a> {
 #[mlir::op("llvm.intr.ucmp", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
 pub struct UCmpOp<'a> {
     #[slot(a_ty)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(a_ty)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     pub a_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -2507,9 +2507,9 @@ pub struct UCmpOp<'a> {
 #[mlir::op("llvm.udiv", format = "(`exact` $isExact^)? $lhs `,` $rhs attr-dict `:` type($res)", results(res))]
 pub struct UDivOp<'a> {
     #[slot(res)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(res)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[attr(name = "isExact")]
     pub is_exact: bool,
     pub res: Type<'a>,
@@ -2518,7 +2518,7 @@ pub struct UDivOp<'a> {
 #[mlir::op("llvm.uitofp", format = "(`nneg` $nonNeg^)? $arg attr-dict `:` type($arg) `to` type($res)", results(res))]
 pub struct UIToFPOp<'a> {
     #[slot(arg_ty)]
-    pub arg: Value<'a>,
+    pub arg: ValueId,
     #[attr(name = "nonNeg")]
     pub non_neg: bool,
     pub arg_ty: Type<'a>,
@@ -2528,27 +2528,27 @@ pub struct UIToFPOp<'a> {
 #[mlir::op("llvm.intr.umax", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
 pub struct UMaxOp<'a> {
     #[slot(res)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(res)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     pub res: Type<'a>,
 }
 
 #[mlir::op("llvm.intr.umin", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
 pub struct UMinOp<'a> {
     #[slot(res)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(res)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     pub res: Type<'a>,
 }
 
 #[mlir::op("llvm.intr.umul.with.overflow", results(res))]
 pub struct UMulWithOverflowOp<'a> {
     #[slot(operand0_ty)]
-    pub operand0: Value<'a>,
+    pub operand0: ValueId,
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     pub operand0_ty: Type<'a>,
     pub operand1_ty: Type<'a>,
     pub res: Type<'a>,
@@ -2557,36 +2557,36 @@ pub struct UMulWithOverflowOp<'a> {
 #[mlir::op("llvm.urem", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res))]
 pub struct URemOp<'a> {
     #[slot(res)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(res)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub res: Type<'a>,
 }
 
 #[mlir::op("llvm.intr.ushl.sat", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
 pub struct USHLSat<'a> {
     #[slot(res)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(res)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     pub res: Type<'a>,
 }
 
 #[mlir::op("llvm.intr.usub.sat", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
 pub struct USubSat<'a> {
     #[slot(res)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(res)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     pub res: Type<'a>,
 }
 
 #[mlir::op("llvm.intr.usub.with.overflow", results(res))]
 pub struct USubWithOverflowOp<'a> {
     #[slot(operand0_ty)]
-    pub operand0: Value<'a>,
+    pub operand0: ValueId,
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     pub operand0_ty: Type<'a>,
     pub operand1_ty: Type<'a>,
     pub res: Type<'a>,
@@ -2604,13 +2604,13 @@ pub struct UnreachableOp<'a> {
 #[mlir::op("llvm.intr.vp.ashr", results(res))]
 pub struct VPAShrOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -2622,13 +2622,13 @@ pub struct VPAShrOp<'a> {
 #[mlir::op("llvm.intr.vp.add", results(res))]
 pub struct VPAddOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -2640,13 +2640,13 @@ pub struct VPAddOp<'a> {
 #[mlir::op("llvm.intr.vp.and", results(res))]
 pub struct VPAndOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -2658,13 +2658,13 @@ pub struct VPAndOp<'a> {
 #[mlir::op("llvm.intr.vp.fadd", results(res))]
 pub struct VPFAddOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -2676,13 +2676,13 @@ pub struct VPFAddOp<'a> {
 #[mlir::op("llvm.intr.vp.fdiv", results(res))]
 pub struct VPFDivOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -2694,15 +2694,15 @@ pub struct VPFDivOp<'a> {
 #[mlir::op("llvm.intr.vp.fmuladd", results(res))]
 pub struct VPFMulAddOp<'a> {
     #[slot(op1_ty)]
-    pub op1: Value<'a>,
+    pub op1: ValueId,
     #[slot(op2_ty)]
-    pub op2: Value<'a>,
+    pub op2: ValueId,
     #[slot(op3_ty)]
-    pub op3: Value<'a>,
+    pub op3: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub op1_ty: Type<'a>,
     pub op2_ty: Type<'a>,
     pub op3_ty: Type<'a>,
@@ -2715,13 +2715,13 @@ pub struct VPFMulAddOp<'a> {
 #[mlir::op("llvm.intr.vp.fmul", results(res))]
 pub struct VPFMulOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -2733,11 +2733,11 @@ pub struct VPFMulOp<'a> {
 #[mlir::op("llvm.intr.vp.fneg", results(res))]
 pub struct VPFNegOp<'a> {
     #[slot(op_ty)]
-    pub op: Value<'a>,
+    pub op: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub op_ty: Type<'a>,
     pub mask_ty: Type<'a>,
     #[dtype(is = i32)]
@@ -2748,11 +2748,11 @@ pub struct VPFNegOp<'a> {
 #[mlir::op("llvm.intr.vp.fpext", results(res))]
 pub struct VPFPExtOp<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub src_ty: Type<'a>,
     pub mask_ty: Type<'a>,
     #[dtype(is = i32)]
@@ -2763,11 +2763,11 @@ pub struct VPFPExtOp<'a> {
 #[mlir::op("llvm.intr.vp.fptosi", results(res))]
 pub struct VPFPToSIOp<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub src_ty: Type<'a>,
     pub mask_ty: Type<'a>,
     #[dtype(is = i32)]
@@ -2778,11 +2778,11 @@ pub struct VPFPToSIOp<'a> {
 #[mlir::op("llvm.intr.vp.fptoui", results(res))]
 pub struct VPFPToUIOp<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub src_ty: Type<'a>,
     pub mask_ty: Type<'a>,
     #[dtype(is = i32)]
@@ -2793,11 +2793,11 @@ pub struct VPFPToUIOp<'a> {
 #[mlir::op("llvm.intr.vp.fptrunc", results(res))]
 pub struct VPFPTruncOp<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub src_ty: Type<'a>,
     pub mask_ty: Type<'a>,
     #[dtype(is = i32)]
@@ -2808,13 +2808,13 @@ pub struct VPFPTruncOp<'a> {
 #[mlir::op("llvm.intr.vp.frem", results(res))]
 pub struct VPFRemOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -2826,13 +2826,13 @@ pub struct VPFRemOp<'a> {
 #[mlir::op("llvm.intr.vp.fsub", results(res))]
 pub struct VPFSubOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -2844,15 +2844,15 @@ pub struct VPFSubOp<'a> {
 #[mlir::op("llvm.intr.vp.fma", results(res))]
 pub struct VPFmaOp<'a> {
     #[slot(op1_ty)]
-    pub op1: Value<'a>,
+    pub op1: ValueId,
     #[slot(op2_ty)]
-    pub op2: Value<'a>,
+    pub op2: ValueId,
     #[slot(op3_ty)]
-    pub op3: Value<'a>,
+    pub op3: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub op1_ty: Type<'a>,
     pub op2_ty: Type<'a>,
     pub op3_ty: Type<'a>,
@@ -2865,11 +2865,11 @@ pub struct VPFmaOp<'a> {
 #[mlir::op("llvm.intr.vp.inttoptr", results(res))]
 pub struct VPIntToPtrOp<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub src_ty: Type<'a>,
     pub mask_ty: Type<'a>,
     #[dtype(is = i32)]
@@ -2880,13 +2880,13 @@ pub struct VPIntToPtrOp<'a> {
 #[mlir::op("llvm.intr.vp.lshr", results(res))]
 pub struct VPLShrOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -2898,11 +2898,11 @@ pub struct VPLShrOp<'a> {
 #[mlir::op("llvm.intr.vp.load", results(res))]
 pub struct VPLoadOp<'a> {
     #[slot(ptr_ty)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub ptr_ty: Type<'a>,
     pub mask_ty: Type<'a>,
     #[dtype(is = i32)]
@@ -2913,13 +2913,13 @@ pub struct VPLoadOp<'a> {
 #[mlir::op("llvm.intr.vp.merge", results(res))]
 pub struct VPMergeMinOp<'a> {
     #[slot(cond_ty)]
-    pub cond: Value<'a>,
+    pub cond: ValueId,
     #[slot(true_val_ty)]
-    pub true_val: Value<'a>,
+    pub true_val: ValueId,
     #[slot(false_val_ty)]
-    pub false_val: Value<'a>,
+    pub false_val: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub cond_ty: Type<'a>,
     pub true_val_ty: Type<'a>,
     pub false_val_ty: Type<'a>,
@@ -2931,13 +2931,13 @@ pub struct VPMergeMinOp<'a> {
 #[mlir::op("llvm.intr.vp.mul", results(res))]
 pub struct VPMulOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -2949,13 +2949,13 @@ pub struct VPMulOp<'a> {
 #[mlir::op("llvm.intr.vp.or", results(res))]
 pub struct VPOrOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -2967,11 +2967,11 @@ pub struct VPOrOp<'a> {
 #[mlir::op("llvm.intr.vp.ptrtoint", results(res))]
 pub struct VPPtrToIntOp<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub src_ty: Type<'a>,
     pub mask_ty: Type<'a>,
     #[dtype(is = i32)]
@@ -2982,13 +2982,13 @@ pub struct VPPtrToIntOp<'a> {
 #[mlir::op("llvm.intr.vp.reduce.add", results(res))]
 pub struct VPReduceAddOp<'a> {
     #[slot(satrt_value_ty)]
-    pub satrt_value: Value<'a>,
+    pub satrt_value: ValueId,
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub satrt_value_ty: Type<'a>,
     pub val_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -3000,13 +3000,13 @@ pub struct VPReduceAddOp<'a> {
 #[mlir::op("llvm.intr.vp.reduce.and", results(res))]
 pub struct VPReduceAndOp<'a> {
     #[slot(satrt_value_ty)]
-    pub satrt_value: Value<'a>,
+    pub satrt_value: ValueId,
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub satrt_value_ty: Type<'a>,
     pub val_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -3018,13 +3018,13 @@ pub struct VPReduceAndOp<'a> {
 #[mlir::op("llvm.intr.vp.reduce.fadd", results(res))]
 pub struct VPReduceFAddOp<'a> {
     #[slot(satrt_value_ty)]
-    pub satrt_value: Value<'a>,
+    pub satrt_value: ValueId,
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub satrt_value_ty: Type<'a>,
     pub val_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -3036,13 +3036,13 @@ pub struct VPReduceFAddOp<'a> {
 #[mlir::op("llvm.intr.vp.reduce.fmax", results(res))]
 pub struct VPReduceFMaxOp<'a> {
     #[slot(satrt_value_ty)]
-    pub satrt_value: Value<'a>,
+    pub satrt_value: ValueId,
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub satrt_value_ty: Type<'a>,
     pub val_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -3054,13 +3054,13 @@ pub struct VPReduceFMaxOp<'a> {
 #[mlir::op("llvm.intr.vp.reduce.fmin", results(res))]
 pub struct VPReduceFMinOp<'a> {
     #[slot(satrt_value_ty)]
-    pub satrt_value: Value<'a>,
+    pub satrt_value: ValueId,
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub satrt_value_ty: Type<'a>,
     pub val_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -3072,13 +3072,13 @@ pub struct VPReduceFMinOp<'a> {
 #[mlir::op("llvm.intr.vp.reduce.fmul", results(res))]
 pub struct VPReduceFMulOp<'a> {
     #[slot(satrt_value_ty)]
-    pub satrt_value: Value<'a>,
+    pub satrt_value: ValueId,
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub satrt_value_ty: Type<'a>,
     pub val_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -3090,13 +3090,13 @@ pub struct VPReduceFMulOp<'a> {
 #[mlir::op("llvm.intr.vp.reduce.mul", results(res))]
 pub struct VPReduceMulOp<'a> {
     #[slot(satrt_value_ty)]
-    pub satrt_value: Value<'a>,
+    pub satrt_value: ValueId,
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub satrt_value_ty: Type<'a>,
     pub val_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -3108,13 +3108,13 @@ pub struct VPReduceMulOp<'a> {
 #[mlir::op("llvm.intr.vp.reduce.or", results(res))]
 pub struct VPReduceOrOp<'a> {
     #[slot(satrt_value_ty)]
-    pub satrt_value: Value<'a>,
+    pub satrt_value: ValueId,
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub satrt_value_ty: Type<'a>,
     pub val_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -3126,13 +3126,13 @@ pub struct VPReduceOrOp<'a> {
 #[mlir::op("llvm.intr.vp.reduce.smax", results(res))]
 pub struct VPReduceSMaxOp<'a> {
     #[slot(satrt_value_ty)]
-    pub satrt_value: Value<'a>,
+    pub satrt_value: ValueId,
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub satrt_value_ty: Type<'a>,
     pub val_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -3144,13 +3144,13 @@ pub struct VPReduceSMaxOp<'a> {
 #[mlir::op("llvm.intr.vp.reduce.smin", results(res))]
 pub struct VPReduceSMinOp<'a> {
     #[slot(satrt_value_ty)]
-    pub satrt_value: Value<'a>,
+    pub satrt_value: ValueId,
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub satrt_value_ty: Type<'a>,
     pub val_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -3162,13 +3162,13 @@ pub struct VPReduceSMinOp<'a> {
 #[mlir::op("llvm.intr.vp.reduce.umax", results(res))]
 pub struct VPReduceUMaxOp<'a> {
     #[slot(satrt_value_ty)]
-    pub satrt_value: Value<'a>,
+    pub satrt_value: ValueId,
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub satrt_value_ty: Type<'a>,
     pub val_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -3180,13 +3180,13 @@ pub struct VPReduceUMaxOp<'a> {
 #[mlir::op("llvm.intr.vp.reduce.umin", results(res))]
 pub struct VPReduceUMinOp<'a> {
     #[slot(satrt_value_ty)]
-    pub satrt_value: Value<'a>,
+    pub satrt_value: ValueId,
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub satrt_value_ty: Type<'a>,
     pub val_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -3198,13 +3198,13 @@ pub struct VPReduceUMinOp<'a> {
 #[mlir::op("llvm.intr.vp.reduce.xor", results(res))]
 pub struct VPReduceXorOp<'a> {
     #[slot(satrt_value_ty)]
-    pub satrt_value: Value<'a>,
+    pub satrt_value: ValueId,
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub satrt_value_ty: Type<'a>,
     pub val_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -3216,13 +3216,13 @@ pub struct VPReduceXorOp<'a> {
 #[mlir::op("llvm.intr.vp.sdiv", results(res))]
 pub struct VPSDivOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -3234,11 +3234,11 @@ pub struct VPSDivOp<'a> {
 #[mlir::op("llvm.intr.vp.sext", results(res))]
 pub struct VPSExtOp<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub src_ty: Type<'a>,
     pub mask_ty: Type<'a>,
     #[dtype(is = i32)]
@@ -3249,11 +3249,11 @@ pub struct VPSExtOp<'a> {
 #[mlir::op("llvm.intr.vp.sitofp", results(res))]
 pub struct VPSIToFPOp<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub src_ty: Type<'a>,
     pub mask_ty: Type<'a>,
     #[dtype(is = i32)]
@@ -3264,13 +3264,13 @@ pub struct VPSIToFPOp<'a> {
 #[mlir::op("llvm.intr.vp.smax", results(res))]
 pub struct VPSMaxOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -3282,13 +3282,13 @@ pub struct VPSMaxOp<'a> {
 #[mlir::op("llvm.intr.vp.smin", results(res))]
 pub struct VPSMinOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -3300,13 +3300,13 @@ pub struct VPSMinOp<'a> {
 #[mlir::op("llvm.intr.vp.srem", results(res))]
 pub struct VPSRemOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -3318,13 +3318,13 @@ pub struct VPSRemOp<'a> {
 #[mlir::op("llvm.intr.vp.select", results(res))]
 pub struct VPSelectMinOp<'a> {
     #[slot(cond_ty)]
-    pub cond: Value<'a>,
+    pub cond: ValueId,
     #[slot(true_val_ty)]
-    pub true_val: Value<'a>,
+    pub true_val: ValueId,
     #[slot(false_val_ty)]
-    pub false_val: Value<'a>,
+    pub false_val: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub cond_ty: Type<'a>,
     pub true_val_ty: Type<'a>,
     pub false_val_ty: Type<'a>,
@@ -3336,13 +3336,13 @@ pub struct VPSelectMinOp<'a> {
 #[mlir::op("llvm.intr.vp.shl", results(res))]
 pub struct VPShlOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -3354,13 +3354,13 @@ pub struct VPShlOp<'a> {
 #[mlir::op("llvm.intr.vp.store")]
 pub struct VPStoreOp<'a> {
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[slot(ptr_ty)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub val_ty: Type<'a>,
     pub ptr_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -3371,13 +3371,13 @@ pub struct VPStoreOp<'a> {
 #[mlir::op("llvm.intr.experimental.vp.strided.load", results(res))]
 pub struct VPStridedLoadOp<'a> {
     #[slot(ptr_ty)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     #[slot(stride_ty)]
-    pub stride: Value<'a>,
+    pub stride: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub ptr_ty: Type<'a>,
     pub stride_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -3389,15 +3389,15 @@ pub struct VPStridedLoadOp<'a> {
 #[mlir::op("llvm.intr.experimental.vp.strided.store")]
 pub struct VPStridedStoreOp<'a> {
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[slot(ptr_ty)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     #[slot(stride_ty)]
-    pub stride: Value<'a>,
+    pub stride: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub val_ty: Type<'a>,
     pub ptr_ty: Type<'a>,
     pub stride_ty: Type<'a>,
@@ -3409,13 +3409,13 @@ pub struct VPStridedStoreOp<'a> {
 #[mlir::op("llvm.intr.vp.sub", results(res))]
 pub struct VPSubOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -3427,11 +3427,11 @@ pub struct VPSubOp<'a> {
 #[mlir::op("llvm.intr.vp.trunc", results(res))]
 pub struct VPTruncOp<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub src_ty: Type<'a>,
     pub mask_ty: Type<'a>,
     #[dtype(is = i32)]
@@ -3442,13 +3442,13 @@ pub struct VPTruncOp<'a> {
 #[mlir::op("llvm.intr.vp.udiv", results(res))]
 pub struct VPUDivOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -3460,11 +3460,11 @@ pub struct VPUDivOp<'a> {
 #[mlir::op("llvm.intr.vp.uitofp", results(res))]
 pub struct VPUIToFPOp<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub src_ty: Type<'a>,
     pub mask_ty: Type<'a>,
     #[dtype(is = i32)]
@@ -3475,13 +3475,13 @@ pub struct VPUIToFPOp<'a> {
 #[mlir::op("llvm.intr.vp.umax", results(res))]
 pub struct VPUMaxOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -3493,13 +3493,13 @@ pub struct VPUMaxOp<'a> {
 #[mlir::op("llvm.intr.vp.umin", results(res))]
 pub struct VPUMinOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -3511,13 +3511,13 @@ pub struct VPUMinOp<'a> {
 #[mlir::op("llvm.intr.vp.urem", results(res))]
 pub struct VPURemOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -3529,13 +3529,13 @@ pub struct VPURemOp<'a> {
 #[mlir::op("llvm.intr.vp.xor", results(res))]
 pub struct VPXorOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -3547,11 +3547,11 @@ pub struct VPXorOp<'a> {
 #[mlir::op("llvm.intr.vp.zext", results(res))]
 pub struct VPZExtOp<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(evl_ty)]
-    pub evl: Value<'a>,
+    pub evl: ValueId,
     pub src_ty: Type<'a>,
     pub mask_ty: Type<'a>,
     #[dtype(is = i32)]
@@ -3562,7 +3562,7 @@ pub struct VPZExtOp<'a> {
 #[mlir::op("llvm.va_arg", format = "$arg attr-dict `:` functional-type($arg, $res)", results(res))]
 pub struct VaArgOp<'a> {
     #[slot(arg_ty)]
-    pub arg: Value<'a>,
+    pub arg: ValueId,
     pub arg_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -3570,9 +3570,9 @@ pub struct VaArgOp<'a> {
 #[mlir::op("llvm.intr.vacopy", format = "$src_list `to` $dest_list attr-dict `:` qualified(type($dest_list)) `,` qualified(type($src_list))")]
 pub struct VaCopyOp<'a> {
     #[slot(dest_list_ty)]
-    pub dest_list: Value<'a>,
+    pub dest_list: ValueId,
     #[slot(src_list_ty)]
-    pub src_list: Value<'a>,
+    pub src_list: ValueId,
     pub dest_list_ty: Type<'a>,
     pub src_list_ty: Type<'a>,
 }
@@ -3580,29 +3580,29 @@ pub struct VaCopyOp<'a> {
 #[mlir::op("llvm.intr.vaend", format = "$arg_list attr-dict `:` qualified(type($arg_list))")]
 pub struct VaEndOp<'a> {
     #[slot(arg_list_ty)]
-    pub arg_list: Value<'a>,
+    pub arg_list: ValueId,
     pub arg_list_ty: Type<'a>,
 }
 
 #[mlir::op("llvm.intr.vastart", format = "$arg_list attr-dict `:` qualified(type($arg_list))")]
 pub struct VaStartOp<'a> {
     #[slot(arg_list_ty)]
-    pub arg_list: Value<'a>,
+    pub arg_list: ValueId,
     pub arg_list_ty: Type<'a>,
 }
 
 #[mlir::op("llvm.intr.var.annotation")]
 pub struct VarAnnotation<'a> {
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[slot(annotation_ty)]
-    pub annotation: Value<'a>,
+    pub annotation: ValueId,
     #[slot(annotation_ty, name = "fileName")]
-    pub file_name: Value<'a>,
+    pub file_name: ValueId,
     #[slot(line_ty)]
-    pub line: Value<'a>,
+    pub line: ValueId,
     #[slot(annotation_ty)]
-    pub attr: Value<'a>,
+    pub attr: ValueId,
     pub val_ty: Type<'a>,
     pub annotation_ty: Type<'a>,
     #[dtype(is = i32)]
@@ -3612,16 +3612,16 @@ pub struct VarAnnotation<'a> {
 #[mlir::op("llvm.xor", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res))]
 pub struct XOrOp<'a> {
     #[slot(res)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(res)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub res: Type<'a>,
 }
 
 #[mlir::op("llvm.zext", format = "(`nneg` $nonNeg^)? $arg attr-dict `:` type($arg) `to` type($res)", results(res))]
 pub struct ZExtOp<'a> {
     #[slot(arg_ty)]
-    pub arg: Value<'a>,
+    pub arg: ValueId,
     #[attr(name = "nonNeg")]
     pub non_neg: bool,
     pub arg_ty: Type<'a>,
@@ -3636,11 +3636,11 @@ pub struct ZeroOp<'a> {
 #[mlir::op("llvm.intr.masked.compressstore")]
 pub struct masked_compressstore<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(ptr_ty)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     pub arg_attrs: Option<Attribute<'a>>,
     pub res_attrs: Option<Attribute<'a>>,
     pub value_ty: Type<'a>,
@@ -3651,11 +3651,11 @@ pub struct masked_compressstore<'a> {
 #[mlir::op("llvm.intr.masked.expandload", results(res))]
 pub struct masked_expandload<'a> {
     #[slot(ptr_ty)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(passthru_ty)]
-    pub passthru: Value<'a>,
+    pub passthru: ValueId,
     pub arg_attrs: Option<Attribute<'a>>,
     pub res_attrs: Option<Attribute<'a>>,
     pub ptr_ty: Type<'a>,
@@ -3667,11 +3667,11 @@ pub struct masked_expandload<'a> {
 #[mlir::op("llvm.intr.masked.gather", results(res))]
 pub struct masked_gather<'a> {
     #[slot(ptrs_ty)]
-    pub ptrs: Value<'a>,
+    pub ptrs: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(pass_thru_ty)]
-    pub pass_thru: Vec<Value<'a>>,
+    pub pass_thru: Vec<ValueId>,
     #[attr(int = "i32")]
     pub alignment: Attribute<'a>,
     pub ptrs_ty: Type<'a>,
@@ -3683,11 +3683,11 @@ pub struct masked_gather<'a> {
 #[mlir::op("llvm.intr.masked.scatter", format = "$value `,` $ptrs `,` $mask attr-dict `:` type($value) `,` type($mask) `into` type($ptrs)")]
 pub struct masked_scatter<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(ptrs_ty)]
-    pub ptrs: Value<'a>,
+    pub ptrs: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[attr(int = "i32")]
     pub alignment: Attribute<'a>,
     pub value_ty: Type<'a>,
@@ -3698,7 +3698,7 @@ pub struct masked_scatter<'a> {
 #[mlir::op("llvm.intr.vector.deinterleave2", results(res))]
 pub struct vector_deinterleave2<'a> {
     #[slot(vec_ty)]
-    pub vec: Value<'a>,
+    pub vec: ValueId,
     pub vec_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -3706,7 +3706,7 @@ pub struct vector_deinterleave2<'a> {
 #[mlir::op("llvm.intr.vector.extract", format = "$srcvec `[` $pos `]` attr-dict `:` type($res) `from` type($srcvec)", results(res))]
 pub struct vector_extract<'a> {
     #[slot(srcvec_ty)]
-    pub srcvec: Value<'a>,
+    pub srcvec: ValueId,
     #[attr(int = "i64")]
     pub pos: Attribute<'a>,
     pub srcvec_ty: Type<'a>,
@@ -3716,9 +3716,9 @@ pub struct vector_extract<'a> {
 #[mlir::op("llvm.intr.vector.insert", format = "$srcvec `,` $dstvec `[` $pos `]` attr-dict `:` type($srcvec) `into` type($res)", results(res))]
 pub struct vector_insert<'a> {
     #[slot(res)]
-    pub dstvec: Value<'a>,
+    pub dstvec: ValueId,
     #[slot(srcvec_ty)]
-    pub srcvec: Value<'a>,
+    pub srcvec: ValueId,
     #[attr(int = "i64")]
     pub pos: Attribute<'a>,
     pub srcvec_ty: Type<'a>,
@@ -3728,9 +3728,9 @@ pub struct vector_insert<'a> {
 #[mlir::op("llvm.intr.vector.interleave2", results(res))]
 pub struct vector_interleave2<'a> {
     #[slot(vec1_ty)]
-    pub vec1: Value<'a>,
+    pub vec1: ValueId,
     #[slot(vec1_ty)]
-    pub vec2: Value<'a>,
+    pub vec2: ValueId,
     pub vec1_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -3738,7 +3738,7 @@ pub struct vector_interleave2<'a> {
 #[mlir::op("llvm.intr.vector.reduce.add", results(res))]
 pub struct vector_reduce_add<'a> {
     #[slot(in_ty, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     pub in_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -3746,7 +3746,7 @@ pub struct vector_reduce_add<'a> {
 #[mlir::op("llvm.intr.vector.reduce.and", results(res))]
 pub struct vector_reduce_and<'a> {
     #[slot(in_ty, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     pub in_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -3754,9 +3754,9 @@ pub struct vector_reduce_and<'a> {
 #[mlir::op("llvm.intr.vector.reduce.fadd", results(res))]
 pub struct vector_reduce_fadd<'a> {
     #[slot(start_value_ty)]
-    pub start_value: Value<'a>,
+    pub start_value: ValueId,
     #[slot(input_ty)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub start_value_ty: Type<'a>,
@@ -3767,7 +3767,7 @@ pub struct vector_reduce_fadd<'a> {
 #[mlir::op("llvm.intr.vector.reduce.fmax", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct vector_reduce_fmax<'a> {
     #[slot(in_ty, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub in_ty: Type<'a>,
@@ -3777,7 +3777,7 @@ pub struct vector_reduce_fmax<'a> {
 #[mlir::op("llvm.intr.vector.reduce.fmaximum", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct vector_reduce_fmaximum<'a> {
     #[slot(in_ty, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub in_ty: Type<'a>,
@@ -3787,7 +3787,7 @@ pub struct vector_reduce_fmaximum<'a> {
 #[mlir::op("llvm.intr.vector.reduce.fmin", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct vector_reduce_fmin<'a> {
     #[slot(in_ty, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub in_ty: Type<'a>,
@@ -3797,7 +3797,7 @@ pub struct vector_reduce_fmin<'a> {
 #[mlir::op("llvm.intr.vector.reduce.fminimum", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
 pub struct vector_reduce_fminimum<'a> {
     #[slot(in_ty, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub in_ty: Type<'a>,
@@ -3807,9 +3807,9 @@ pub struct vector_reduce_fminimum<'a> {
 #[mlir::op("llvm.intr.vector.reduce.fmul", results(res))]
 pub struct vector_reduce_fmul<'a> {
     #[slot(start_value_ty)]
-    pub start_value: Value<'a>,
+    pub start_value: ValueId,
     #[slot(input_ty)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
     pub fastmath_flags: Option<Attribute<'a>>,
     pub start_value_ty: Type<'a>,
@@ -3820,7 +3820,7 @@ pub struct vector_reduce_fmul<'a> {
 #[mlir::op("llvm.intr.vector.reduce.mul", results(res))]
 pub struct vector_reduce_mul<'a> {
     #[slot(in_ty, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     pub in_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -3828,7 +3828,7 @@ pub struct vector_reduce_mul<'a> {
 #[mlir::op("llvm.intr.vector.reduce.or", results(res))]
 pub struct vector_reduce_or<'a> {
     #[slot(in_ty, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     pub in_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -3836,7 +3836,7 @@ pub struct vector_reduce_or<'a> {
 #[mlir::op("llvm.intr.vector.reduce.smax", results(res))]
 pub struct vector_reduce_smax<'a> {
     #[slot(in_ty, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     pub in_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -3844,7 +3844,7 @@ pub struct vector_reduce_smax<'a> {
 #[mlir::op("llvm.intr.vector.reduce.smin", results(res))]
 pub struct vector_reduce_smin<'a> {
     #[slot(in_ty, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     pub in_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -3852,7 +3852,7 @@ pub struct vector_reduce_smin<'a> {
 #[mlir::op("llvm.intr.vector.reduce.umax", results(res))]
 pub struct vector_reduce_umax<'a> {
     #[slot(in_ty, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     pub in_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -3860,7 +3860,7 @@ pub struct vector_reduce_umax<'a> {
 #[mlir::op("llvm.intr.vector.reduce.umin", results(res))]
 pub struct vector_reduce_umin<'a> {
     #[slot(in_ty, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     pub in_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -3868,7 +3868,7 @@ pub struct vector_reduce_umin<'a> {
 #[mlir::op("llvm.intr.vector.reduce.xor", results(res))]
 pub struct vector_reduce_xor<'a> {
     #[slot(in_ty, name = "in")]
-    pub in_: Value<'a>,
+    pub in_: ValueId,
     pub in_ty: Type<'a>,
     pub res: Type<'a>,
 }

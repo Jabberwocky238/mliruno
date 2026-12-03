@@ -1,6 +1,6 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 
-use mlirformat::{mlir, Attribute, Region, Str, Type, Value, __Vec as Vec};
+use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec as Vec};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlirformat::__serde::Serialize, mlirformat::__serde::Deserialize, mlir::Cases)]
 #[serde(crate = "mlirformat::__serde")]
@@ -48,11 +48,11 @@ pub struct AllocNbarrierOp<'a> {
 #[mlir::op("xegpu.atomic_rmw", format = "$kind $tensorDesc `,` $mask `,` $value attr-dict `:` qualified(type($tensorDesc)) `,` type($mask) `,` type($value) `->` type($result)", results(result))]
 pub struct AtomicRMWOp<'a> {
     #[slot(tensor_desc_ty, name = "tensorDesc")]
-    pub tensor_desc: Value<'a>,
+    pub tensor_desc: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[attr(int = "i64")]
     pub kind: AtomicRMWKind,
     pub layout: Option<Attribute<'a>>,
@@ -66,7 +66,7 @@ pub struct AtomicRMWOp<'a> {
 #[mlir::op("xegpu.convert_layout", results(result))]
 pub struct ConvertLayoutOp<'a> {
     #[slot(result)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     pub input_layout: Attribute<'a>,
     pub target_layout: Attribute<'a>,
     pub result: Type<'a>,
@@ -75,7 +75,7 @@ pub struct ConvertLayoutOp<'a> {
 #[mlir::op("xegpu.create_mem_desc", results(mem_desc))]
 pub struct CreateMemDescOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     pub source_ty: Type<'a>,
     #[dtype(strip = "xegpu.mem_desc")]
     pub mem_desc: Type<'a>,
@@ -84,11 +84,11 @@ pub struct CreateMemDescOp<'a> {
 #[mlir::op("xegpu.create_nd_tdesc", results(tensor_desc))]
 pub struct CreateNdDescOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     #[slot(shape_ty)]
-    pub shape: Vec<Value<'a>>,
+    pub shape: Vec<ValueId>,
     #[slot(strides_ty)]
-    pub strides: Vec<Value<'a>>,
+    pub strides: Vec<ValueId>,
     #[attr(dense = "i64")]
     pub const_shape: Option<Attribute<'a>>,
     #[attr(dense = "i64")]
@@ -105,15 +105,15 @@ pub struct CreateNdDescOp<'a> {
 #[mlir::op("xegpu.dpas_mx", results(result))]
 pub struct DpasMxOp<'a> {
     #[slot(a_ty)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(b_ty)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     #[slot(acc_ty)]
-    pub acc: Vec<Value<'a>>,
+    pub acc: Vec<ValueId>,
     #[slot(scale_a_ty)]
-    pub scale_a: Vec<Value<'a>>,
+    pub scale_a: Vec<ValueId>,
     #[slot(scale_b_ty)]
-    pub scale_b: Vec<Value<'a>>,
+    pub scale_b: Vec<ValueId>,
     pub layout_a: Option<Attribute<'a>>,
     pub layout_b: Option<Attribute<'a>>,
     pub layout_cd: Option<Attribute<'a>>,
@@ -130,11 +130,11 @@ pub struct DpasMxOp<'a> {
 #[mlir::op("xegpu.dpas", format = "$lhs `,` $rhs (`,` $acc^)? attr-dict `:` type($lhs)`,` type($rhs) (`,` type($acc)^)? `->` type($result)", results(result))]
 pub struct DpasOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[slot(acc_ty)]
-    pub acc: Vec<Value<'a>>,
+    pub acc: Vec<ValueId>,
     pub layout_a: Option<Attribute<'a>>,
     pub layout_b: Option<Attribute<'a>>,
     pub layout_cd: Option<Attribute<'a>>,
@@ -155,9 +155,9 @@ pub struct FenceOp<'a> {
 #[mlir::op("xegpu.init_nbarrier", format = "$nbarrier_id `,` $participant_thread_num attr-dict `:` type($nbarrier_id) `,` type($participant_thread_num) `->` qualified(type($result))", results(result))]
 pub struct InitNbarrierOp<'a> {
     #[slot(nbarrier_id_ty)]
-    pub nbarrier_id: Value<'a>,
+    pub nbarrier_id: ValueId,
     #[slot(participant_thread_num_ty)]
-    pub participant_thread_num: Value<'a>,
+    pub participant_thread_num: ValueId,
     #[dtype(is = i8)]
     pub nbarrier_id_ty: Type<'a>,
     #[dtype(is = i8)]
@@ -169,11 +169,11 @@ pub struct InitNbarrierOp<'a> {
 #[mlir::op("xegpu.load", results(value))]
 pub struct LoadGatherOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     #[slot(offsets_ty)]
-    pub offsets: Value<'a>,
+    pub offsets: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[attr(int = "i64")]
     pub chunk_size: Option<Attribute<'a>>,
     #[attr(dialect = "xegpu.cache_hint")]
@@ -194,9 +194,9 @@ pub struct LoadGatherOp<'a> {
 #[mlir::op("xegpu.load_matrix", results(res))]
 pub struct LoadMatrixOp<'a> {
     #[slot(mem_desc_ty)]
-    pub mem_desc: Value<'a>,
+    pub mem_desc: ValueId,
     #[slot(offsets_ty)]
-    pub offsets: Vec<Value<'a>>,
+    pub offsets: Vec<ValueId>,
     #[attr(dense = "i64")]
     pub const_offsets: Attribute<'a>,
     pub subgroup_block_io: bool,
@@ -211,9 +211,9 @@ pub struct LoadMatrixOp<'a> {
 #[mlir::op("xegpu.load_nd", results(value))]
 pub struct LoadNdOp<'a> {
     #[slot(tensor_desc_ty, name = "TensorDesc")]
-    pub tensor_desc: Value<'a>,
+    pub tensor_desc: ValueId,
     #[slot(offsets_ty)]
-    pub offsets: Vec<Value<'a>>,
+    pub offsets: Vec<ValueId>,
     #[attr(dense = "i64")]
     pub const_offsets: Attribute<'a>,
     pub packed: bool,
@@ -236,7 +236,7 @@ pub struct LoadNdOp<'a> {
 #[mlir::op("xegpu.nbarrier_arrive", format = "$nbarrier attr-dict `:` qualified(type($nbarrier))")]
 pub struct NbarrierArriveOp<'a> {
     #[slot(nbarrier_ty)]
-    pub nbarrier: Value<'a>,
+    pub nbarrier: ValueId,
     #[dtype(is = "!xegpu.nbarrier")]
     pub nbarrier_ty: Type<'a>,
 }
@@ -244,7 +244,7 @@ pub struct NbarrierArriveOp<'a> {
 #[mlir::op("xegpu.nbarrier_wait", format = "$nbarrier attr-dict `:` qualified(type($nbarrier))")]
 pub struct NbarrierWaitOp<'a> {
     #[slot(nbarrier_ty)]
-    pub nbarrier: Value<'a>,
+    pub nbarrier: ValueId,
     #[dtype(is = "!xegpu.nbarrier")]
     pub nbarrier_ty: Type<'a>,
 }
@@ -252,9 +252,9 @@ pub struct NbarrierWaitOp<'a> {
 #[mlir::op("xegpu.prefetch_nd")]
 pub struct PrefetchNdOp<'a> {
     #[slot(tensor_desc_ty, name = "TensorDesc")]
-    pub tensor_desc: Value<'a>,
+    pub tensor_desc: ValueId,
     #[slot(offsets_ty)]
-    pub offsets: Vec<Value<'a>>,
+    pub offsets: Vec<ValueId>,
     #[attr(dense = "i64")]
     pub const_offsets: Attribute<'a>,
     #[attr(dialect = "xegpu.cache_hint")]
@@ -273,9 +273,9 @@ pub struct PrefetchNdOp<'a> {
 #[mlir::op("xegpu.prefetch")]
 pub struct PrefetchOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     #[slot(offsets_ty)]
-    pub offsets: Value<'a>,
+    pub offsets: ValueId,
     #[attr(dialect = "xegpu.cache_hint")]
     pub l1_hint: Option<Attribute<'a>>,
     #[attr(dialect = "xegpu.cache_hint")]
@@ -292,11 +292,11 @@ pub struct PrefetchOp<'a> {
 #[mlir::op("xegpu.store_matrix")]
 pub struct StoreMatrixOp<'a> {
     #[slot(data_ty)]
-    pub data: Value<'a>,
+    pub data: ValueId,
     #[slot(mem_desc_ty)]
-    pub mem_desc: Value<'a>,
+    pub mem_desc: ValueId,
     #[slot(offsets_ty)]
-    pub offsets: Vec<Value<'a>>,
+    pub offsets: Vec<ValueId>,
     #[attr(dense = "i64")]
     pub const_offsets: Attribute<'a>,
     pub subgroup_block_io: bool,
@@ -311,11 +311,11 @@ pub struct StoreMatrixOp<'a> {
 #[mlir::op("xegpu.store_nd")]
 pub struct StoreNdOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(tensor_desc_ty, name = "TensorDesc")]
-    pub tensor_desc: Value<'a>,
+    pub tensor_desc: ValueId,
     #[slot(offsets_ty)]
-    pub offsets: Vec<Value<'a>>,
+    pub offsets: Vec<ValueId>,
     #[attr(dense = "i64")]
     pub const_offsets: Attribute<'a>,
     #[attr(dialect = "xegpu.cache_hint")]
@@ -335,13 +335,13 @@ pub struct StoreNdOp<'a> {
 #[mlir::op("xegpu.store")]
 pub struct StoreScatterOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(dest_ty)]
-    pub dest: Value<'a>,
+    pub dest: ValueId,
     #[slot(offsets_ty)]
-    pub offsets: Value<'a>,
+    pub offsets: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[attr(int = "i64")]
     pub chunk_size: Option<Attribute<'a>>,
     #[attr(dialect = "xegpu.cache_hint")]
@@ -362,7 +362,7 @@ pub struct StoreScatterOp<'a> {
 #[mlir::op("xegpu.truncf", format = "$source attr-dict `:` qualified(type($source)) `->` qualified(type($result))", results(result))]
 pub struct TruncfOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     pub source_ty: Type<'a>,
     pub result: Type<'a>,
 }

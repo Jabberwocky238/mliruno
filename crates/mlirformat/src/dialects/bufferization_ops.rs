@@ -1,5 +1,6 @@
-use crate::common::{Op, Parse, Print, Type, Value};
-use crate::generator::{Printer, Sep};
+use crate::common::{Op, Parse, Print, Type};
+use crate::{ValueId};
+use crate::printer::{Printer, Sep};
 use crate::mlir;
 use crate::parser::{Parser, R};
 use alloc::vec::Vec;
@@ -8,9 +9,9 @@ use core::fmt::{self, Write};
 #[mlir::op("bufferization.materialize_in_destination", custom, results(result))]
 pub struct MaterializeInDestination<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     #[slot(dest_ty)]
-    pub dest: Value<'a>,
+    pub dest: ValueId,
     pub restrict: bool,
     pub writable: bool,
     pub source_ty: Type<'a>,
@@ -21,14 +22,15 @@ pub struct MaterializeInDestination<'a> {
 impl Print for MaterializeInDestination<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         p.op_name(Self::NAME)?;
-        write!(p, " {} in", self.source)?;
+        let ids = p.ids();
+        write!(p, " {} in", ids.v(self.source))?;
         if self.restrict {
             p.write_str(" restrict")?;
         }
         if self.writable {
             p.write_str(" writable")?;
         }
-        write!(p, " {}", self.dest)?;
+        write!(p, " {}", ids.v(self.dest))?;
         p.attr_dict("", &self.attrs, &[])?;
         write!(p, " : ({}, {}) -> ", self.source_ty, self.dest_ty)?;
         match self.result.as_slice() {

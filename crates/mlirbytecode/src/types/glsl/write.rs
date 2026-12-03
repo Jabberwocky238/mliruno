@@ -10,7 +10,8 @@ use mlirformat::glsl::{Builtin, Derivative, GlslCall, GlslDeriv, GlslGlobal, Gls
 use mlirformat::spirv_types::{SpirvMember, SpirvType};
 use mlirformat::{Attribute, Const, Error, FloatKind, Operation, Scalar, Signedness, Type};
 
-use crate::ir::{BlockId, Ir, OpId, RegionId, ValueId};
+use mlirformat::Index;
+use mlirformat::index::{BlockId, OpId, RegionId, ValueId};
 
 fn err<T>(msg: impl Into<String>) -> Result<T, Error> {
     Err(Error(format!("glsl: {}", msg.into())))
@@ -55,7 +56,7 @@ struct SamplerShape {
 
 /// Writes a `glsl.shader` op as GLSL source
 pub struct Writer<'o, 'a> {
-    ir: Ir<'o, 'a>,
+    ir: Index<'o, 'a>,
     stage: GlslStage,
     version: u32,
     es: bool,
@@ -77,12 +78,12 @@ pub struct Writer<'o, 'a> {
 }
 
 impl<'o, 'a> Writer<'o, 'a> {
-    pub fn new(shader: &'o Operation<'a>) -> Result<Self, Error> {
+    pub fn new(from: &'o mlirformat::Ir<'a>, shader: &'o Operation<'a>) -> Result<Self, Error> {
         if shader.name != "glsl.shader" {
             return err(format!("writing GLSL takes a glsl.shader op, not {}", shader.name));
         }
         let head = GlslShader::try_from(shader)?;
-        let ir = Ir::new(shader)?;
+        let ir = Index::new(from, shader)?;
         let mut def = BTreeMap::new();
         let (ops, ..) = ir.counts();
         for o in 0..ops {

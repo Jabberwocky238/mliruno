@@ -27,7 +27,7 @@ mod xegpu;
 
 use alloc::borrow::Cow;
 
-use crate::{Attribute, Block, BlockArg, Extended, FunctionType, Item, MlirOpt, Module, NamedAttr, Operation, Region, Shaped, Type};
+use crate::{Attribute, BlockArg, BlockId, Extended, FunctionType, Ir, Item, MlirOpt, Module, NamedAttr, Operation, RegionId, Shaped, Type, ValueId};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Invalid {
@@ -92,6 +92,8 @@ impl From<Invalid> for crate::Error {
 
 pub struct Verifier<'x> {
     pub opt: &'x MlirOpt,
+    /// The IR the ops verified point at: their regions, the names of their values
+    ir: Option<&'x Ir<'x>>,
     attr_aliases: Vec<(&'x str, &'x Attribute<'x>)>,
     type_aliases: Vec<&'x str>,
     loc_aliases: Vec<&'x str>,
@@ -104,7 +106,7 @@ pub struct Verifier<'x> {
 impl<'x> Verifier<'x> {
     #[inline]
     pub fn new(opt: &'x MlirOpt) -> Self {
-        Self { opt, attr_aliases: Vec::new(), type_aliases: Vec::new(), loc_aliases: Vec::new(), scopes: alloc::vec![Vec::new()], floor: 0, forward: alloc::vec![Vec::new()], opaque: 0 }
+        Self { opt, ir: None, attr_aliases: Vec::new(), type_aliases: Vec::new(), loc_aliases: Vec::new(), scopes: alloc::vec![Vec::new()], floor: 0, forward: alloc::vec![Vec::new()], opaque: 0 }
     }
 
     #[inline]
@@ -135,28 +137,39 @@ impl<'x> Verifier<'x> {
         Ok(())
     }
 
-    fn use_value(&mut self, value: &'x crate::Value<'x>, ty: Option<&'x Type<'x>>) -> Result<(), Invalid> {
+    /// The name `v` is written with and its index in its pack
+    fn spelled(&self, v: ValueId) -> Option<(&'x str, Option<u32>)> {
+        self.ir?.names.spelling(v)
+    }
+
+    /// The blocks of `r`
+    fn blocks(&self, r: RegionId) -> &'x [BlockId] {
+        self.ir.map_or(&[], |ir| ir.blocks(r))
+    }
+
+    fn use_value(&mut self, value: ValueId, ty: Option<&'x Type<'x>>) -> Result<(), Invalid> {
         if self.opaque > 0 {
             return Ok(());
         }
-        let k = value.index.unwrap_or(0);
-        if let Some(tys) = self.visible(&value.name) {
+        let Some((name, index)) = self.spelled(value) else { return Ok(()) };
+        let k = index.unwrap_or(0);
+        if let Some(tys) = self.visible(name) {
             return match (tys.get(k as usize).and_then(Option::as_deref), ty) {
-                (Some(d), Some(t)) if !Self::same(d, t) => Err(Invalid::ValueType(value.name.to_string(), t.to_string())),
+                (Some(d), Some(t)) if !Self::same(d, t) => Err(Invalid::ValueType(name.into(), t.to_string())),
                 _ => Ok(()),
             };
         }
         let Some(f) = self.forward.last_mut() else { return Ok(()) };
-        let used = match f.iter_mut().find(|(n, _)| *n == &*value.name) {
+        let used = match f.iter_mut().find(|(n, _)| *n == name) {
             Some((_, used)) => used,
             None => {
-                f.push((&value.name, Vec::new()));
+                f.push((name, Vec::new()));
                 &mut f.last_mut().expect("just pushed").1
             }
         };
         if let Some(t) = ty {
             match used.iter().find(|(i, _)| *i == k) {
-                Some((_, u)) if !Self::same(u, t) => return Err(Invalid::ValueType(value.name.to_string(), t.to_string())),
+                Some((_, u)) if !Self::same(u, t) => return Err(Invalid::ValueType(name.into(), t.to_string())),
                 Some(_) => {}
                 None => used.push((k, t)),
             }
@@ -171,7 +184,7 @@ impl<'x> Verifier<'x> {
         }
     }
 
-    fn regions(&mut self, regions: impl Iterator<Item = &'x Region<'x>>, isolated: bool, opaque: bool) -> Result<(), Invalid> {
+    fn regions(&mut self, regions: impl Iterator<Item = RegionId>, isolated: bool, opaque: bool) -> Result<(), Invalid> {
         let floor = self.floor;
         if isolated {
             self.floor = self.scopes.len();
@@ -180,7 +193,7 @@ impl<'x> Verifier<'x> {
         self.opaque += usize::from(opaque);
         let mut r = regions.into_iter().try_for_each(|region| {
             self.scopes.push(Vec::new());
-            let r = region.blocks.verify(self);
+            let r = self.blocks(region).iter().try_for_each(|b| self.block(*b));
             self.scopes.pop();
             r
         });
@@ -283,6 +296,7 @@ verify_each! {
 
 impl<'x> Verify<'x> for Module<'x> {
     fn verify(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
+        v.ir = Some(&self.ir);
         self.items.verify(v)?;
         v.close()?;
         for name in core::mem::take(&mut v.loc_aliases) {
@@ -325,12 +339,15 @@ impl<'x> Verify<'x> for Operation<'x> {
             return Err(Invalid::CustomForm(self.name.to_string()));
         }
         v.loc(&self.loc)?;
-        if let Some(u) = self.operands.iter().find(|u| self.regions.iter().filter_map(|r| r.blocks.first()).any(|b| b.args.iter().any(|a| a.name == u.name))) {
-            return Err(Invalid::RegionArgInUse(u.name.to_string()));
+        if let Some(ir) = v.ir {
+            let entry_names = || self.regions.iter().filter_map(|r| ir.blocks(*r).first()).flat_map(|b| &ir.node(*b).args).filter_map(|a| v.spelled(a.value)).map(|(n, _)| n);
+            if let Some((name, _)) = self.operands.iter().filter_map(|u| v.spelled(*u)).find(|(n, _)| entry_names().any(|a| a == *n)) {
+                return Err(Invalid::RegionArgInUse(name.into()));
+            }
         }
         let typed = self.ty.inputs.len() == self.operands.len();
         for (i, u) in self.operands.iter().enumerate() {
-            v.use_value(u, typed.then(|| &self.ty.inputs[i]))?;
+            v.use_value(*u, typed.then(|| &self.ty.inputs[i]))?;
         }
         rules(&self.name).map_or(Ok(()), |d| d.op(v, self))?;
         let props = match &self.properties {
@@ -359,11 +376,11 @@ impl<'x> Verify<'x> for Operation<'x> {
             v.raw_text(t)?;
         }
         let isolated = v.opt.op_info(&self.name).is_some_and(|i| i.has(crate::Trait::IsIsolatedFromAbove));
-        let raw = self.raw.iter().flatten().filter_map(|p| if let crate::Piece::Region(r) = p { Some(r) } else { None });
+        let raw = self.raw.iter().flatten().filter_map(|p| if let crate::Piece::Region(r) = p { Some(*r) } else { None });
         let names = self.raw.iter().flatten().any(|p| matches!(p, crate::Piece::Text(t) if t.contains('%')));
-        v.regions(self.regions.iter(), isolated, false)?;
+        v.regions(self.regions.iter().copied(), isolated, false)?;
         v.regions(raw, isolated, names)?;
-        let counts: usize = self.results.iter().map(|d| d.count.unwrap_or(1) as usize).sum();
+        let counts = self.results.len();
         let raw_tys = self.raw.as_ref().and_then(|_| rules(&self.name)?.raw_results(v, self)).filter(|ts| ts.len() == counts);
         let given: Vec<Cow<'x, Type<'x>>> = match raw_tys {
             Some(ts) => ts.into_iter().map(Cow::Owned).collect(),
@@ -371,23 +388,31 @@ impl<'x> Verify<'x> for Operation<'x> {
         };
         let typed = counts == given.len();
         let mut tys = given.into_iter().map(Some).chain(core::iter::repeat(None)).map(|t| t.filter(|_| typed));
-        self.results.iter().try_for_each(|d| v.define(&d.name, tys.by_ref().take(d.count.unwrap_or(1) as usize).collect()))
+        let Some(ir) = v.ir else { return Ok(()) };
+        let Some(&first) = self.results.first() else { return Ok(()) };
+        let starts = ir.names.packs_of(first);
+        for (k, s) in starts.iter().enumerate() {
+            let end = starts.get(k + 1).map_or(counts, |e| *e as usize);
+            let pack: Vec<_> = tys.by_ref().take(end - *s as usize).collect();
+            if let Some((name, _)) = v.spelled(self.results[*s as usize]) {
+                v.define(name, pack)?;
+            }
+        }
+        Ok(())
     }
 }
 
-impl<'x> Verify<'x> for Region<'x> {
-    #[inline]
-    fn verify(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
-        self.blocks.verify(v)
-    }
-}
-
-impl<'x> Verify<'x> for Block<'x> {
-    #[inline]
-    fn verify(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
-        self.args.verify(v)?;
-        self.args.iter().try_for_each(|a| v.define(&a.name, alloc::vec![Some(Cow::Borrowed(&a.ty))]))?;
-        self.ops.verify(v)
+impl<'x> Verifier<'x> {
+    fn block(&mut self, b: BlockId) -> Result<(), Invalid> {
+        let Some(ir) = self.ir else { return Ok(()) };
+        let node = ir.node(b);
+        node.args.verify(self)?;
+        for a in &node.args {
+            if let Some((name, _)) = self.spelled(a.value) {
+                self.define(name, alloc::vec![Some(Cow::Borrowed(&a.ty))])?;
+            }
+        }
+        node.ops.verify(self)
     }
 }
 

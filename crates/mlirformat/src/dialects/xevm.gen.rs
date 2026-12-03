@@ -1,21 +1,21 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 
-use mlirformat::{mlir, Attribute, Region, Str, Type, Value, __Vec as Vec};
+use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec as Vec};
 
 #[mlir::op("xevm.blockload2d", results(res))]
 pub struct BlockLoad2dOp<'a> {
     #[slot(ptr_ty)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     #[slot(base_width_ty)]
-    pub base_width: Value<'a>,
+    pub base_width: ValueId,
     #[slot(base_height_ty)]
-    pub base_height: Value<'a>,
+    pub base_height: ValueId,
     #[slot(base_pitch_ty)]
-    pub base_pitch: Value<'a>,
+    pub base_pitch: ValueId,
     #[slot(x_ty)]
-    pub x: Value<'a>,
+    pub x: ValueId,
     #[slot(y_ty)]
-    pub y: Value<'a>,
+    pub y: ValueId,
     #[attr(int = "i32")]
     pub elem_size_in_bits: Attribute<'a>,
     #[attr(int = "i32")]
@@ -48,7 +48,7 @@ pub struct BlockLoad2dOp<'a> {
 #[mlir::op("xevm.blockload", results(res))]
 pub struct BlockLoadOp<'a> {
     #[slot(ptr_ty)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     #[attr(dialect = "xevm.load_cache_control")]
     pub cache_control: Option<Attribute<'a>>,
     #[dtype(strip = "llvm.ptr")]
@@ -59,17 +59,17 @@ pub struct BlockLoadOp<'a> {
 #[mlir::op("xevm.blockprefetch2d")]
 pub struct BlockPrefetch2dOp<'a> {
     #[slot(ptr_ty)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     #[slot(base_width_ty)]
-    pub base_width: Value<'a>,
+    pub base_width: ValueId,
     #[slot(base_height_ty)]
-    pub base_height: Value<'a>,
+    pub base_height: ValueId,
     #[slot(base_pitch_ty)]
-    pub base_pitch: Value<'a>,
+    pub base_pitch: ValueId,
     #[slot(x_ty)]
-    pub x: Value<'a>,
+    pub x: ValueId,
     #[slot(y_ty)]
-    pub y: Value<'a>,
+    pub y: ValueId,
     #[attr(int = "i32")]
     pub elem_size_in_bits: Attribute<'a>,
     #[attr(int = "i32")]
@@ -97,19 +97,19 @@ pub struct BlockPrefetch2dOp<'a> {
 #[mlir::op("xevm.blockstore2d")]
 pub struct BlockStore2dOp<'a> {
     #[slot(ptr_ty)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     #[slot(base_width_ty)]
-    pub base_width: Value<'a>,
+    pub base_width: ValueId,
     #[slot(base_height_ty)]
-    pub base_height: Value<'a>,
+    pub base_height: ValueId,
     #[slot(base_pitch_ty)]
-    pub base_pitch: Value<'a>,
+    pub base_pitch: ValueId,
     #[slot(x_ty)]
-    pub x: Value<'a>,
+    pub x: ValueId,
     #[slot(y_ty)]
-    pub y: Value<'a>,
+    pub y: ValueId,
     #[slot(stored_val_ty)]
-    pub stored_val: Value<'a>,
+    pub stored_val: ValueId,
     #[attr(int = "i32")]
     pub elem_size_in_bits: Attribute<'a>,
     #[attr(int = "i32")]
@@ -136,9 +136,9 @@ pub struct BlockStore2dOp<'a> {
 #[mlir::op("xevm.blockstore")]
 pub struct BlockStoreOp<'a> {
     #[slot(ptr_ty)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[attr(dialect = "xevm.store_cache_control")]
     pub cache_control: Option<Attribute<'a>>,
     #[dtype(strip = "llvm.ptr")]
@@ -149,7 +149,7 @@ pub struct BlockStoreOp<'a> {
 #[mlir::op("xevm.extf", format = "$src ` ` `{` $src_etype `,` $dst_etype `}` attr-dict `:` functional-type($src, $dst)", results(dst))]
 pub struct ExtfOp<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[attr(dialect = "xevm<ext_src_etype")]
     pub src_etype: Attribute<'a>,
     #[attr(dialect = "xevm<ext_dst_etype")]
@@ -189,15 +189,15 @@ pub struct LaneIdOp<'a> {
 #[mlir::op("xevm.mma_mx", format = "$a `,` $b `,` $scale_a `,` $scale_b (`,` $c^)? ` ` `{` `shape` `=` $shape `,` `types` `=` $types `}` attr-dict `:` functional-type($a $b $scale_a $scale_b $c, $d)", results(d))]
 pub struct MMAMxOp<'a> {
     #[slot(a_ty)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(b_ty)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     #[slot(scale_a_ty)]
-    pub scale_a: Value<'a>,
+    pub scale_a: ValueId,
     #[slot(scale_b_ty)]
-    pub scale_b: Value<'a>,
+    pub scale_b: ValueId,
     #[slot(c_ty)]
-    pub c: Vec<Value<'a>>,
+    pub c: Vec<ValueId>,
     #[attr(dialect = "xevm.mma_shape")]
     pub shape: Attribute<'a>,
     #[attr(dialect = "xevm.mma_types")]
@@ -213,11 +213,11 @@ pub struct MMAMxOp<'a> {
 #[mlir::op("xevm.mma", format = "$a `,` $b (`,` $c^)? ` ` `{` `shape` `=` $shape `,` `types` `=` $types `}` attr-dict `:` functional-type($a $b $c, $d)", results(d))]
 pub struct MMAOp<'a> {
     #[slot(a_ty)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(b_ty)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     #[slot(c_ty)]
-    pub c: Vec<Value<'a>>,
+    pub c: Vec<ValueId>,
     #[attr(dialect = "xevm.mma_shape")]
     pub shape: Attribute<'a>,
     #[attr(dialect = "xevm.mma_types")]
@@ -239,7 +239,7 @@ pub struct MemfenceOp<'a> {
 #[mlir::op("xevm.prefetch")]
 pub struct PrefetchOp<'a> {
     #[slot(ptr_ty)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     #[attr(dialect = "xevm.load_cache_control")]
     pub cache_control: Option<Attribute<'a>>,
     pub ptr_ty: Type<'a>,
@@ -262,7 +262,7 @@ pub struct SubgroupSizeOp<'a> {
 #[mlir::op("xevm.truncf", format = "$src ` ` `{` $src_etype `,` $dst_etype `}` attr-dict `:` functional-type($src, $dst)", results(dst))]
 pub struct TruncfOp<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[attr(dialect = "xevm<src_etype")]
     pub src_etype: Attribute<'a>,
     #[attr(dialect = "xevm<dst_etype")]

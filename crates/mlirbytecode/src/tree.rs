@@ -3,7 +3,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlirformat::{Attribute, Block, BlockArg, FunctionType, MlirOpt, NamedAttr, OpInfo, OpInfos, Operation, Region, ResultDef, Str, Type, Value};
+use mlirformat::{Attribute, BlockArg, BlockId, BlockNode, FunctionType, Ir, Item, MlirOpt, Module, Name, NamedAttr, OpInfo, OpInfos, Operation, RegionId, Str, Type, ValueId};
 
 /// Where a tree's ops find their ODS rows (which attributes are inherent): `OpInfos`, or an `MlirOpt` with
 /// the dialects it loaded
@@ -372,8 +372,12 @@ impl Tree {
         }
     }
 
-    fn name(v: V) -> String {
-        format!("{}", v.0)
+    /// `o` as a module of it alone: an mlirformat op and its IR; ODS's inherent attributes (`infos`)
+    /// are its properties
+    pub fn module(&self, o: O, infos: &(impl Infos + ?Sized)) -> Module<'static> {
+        let mut out = Out { ir: Ir::default(), ids: BTreeMap::new() };
+        let op = self.operation(o, infos, &mut out, &[]);
+        Module { items: alloc::vec![Item::Op(op)], ir: out.ir }
     }
 
     /// `^bbN`, N the block's place in its region (as MLIR numbers them)
@@ -382,21 +386,25 @@ impl Tree {
         format!("bb{at}")
     }
 
-    /// `o` as an mlirformat op; ODS's inherent attributes (`infos`) are its properties
-    pub fn operation(&self, o: O, infos: &(impl Infos + ?Sized)) -> Operation<'static> {
+    /// `o` as an mlirformat op in `out`; `here` are the blocks of its region, its successors'
+    fn operation(&self, o: O, infos: &(impl Infos + ?Sized), out: &mut Out, here: &[(B, BlockId)]) -> Operation<'static> {
         let n = self.node(o);
         let inherent = |name: &str| name == Tree::SEGMENTS || infos.op_info(&n.name).is_some_and(|i| i.inherent.contains(&name));
         let mut attrs = n.attrs.clone();
         attrs.sort_by(|a, b| a.0.cmp(&b.0));
         let named = |(k, v): (String, Attribute<'static>)| NamedAttr { name: Str::Owned(k), value: (!matches!(v, Attribute::Unit)).then_some(v) };
         let (props, rest): (Vec<_>, Vec<_>) = attrs.into_iter().partition(|(k, _)| inherent(k));
+        let results = n.results.iter().map(|v| out.id(*v)).collect();
+        let operands = n.operands.iter().map(|v| out.id(*v)).collect();
+        let successors = n.succ.iter().map(|b| here.iter().find(|(x, _)| x == b).map_or_else(|| out.ir.lost_block(0), |(_, id)| *id)).collect();
+        let regions = n.regions.iter().map(|r| self.region_op(*r, infos, out)).collect();
         Operation {
-            results: n.results.iter().map(|v| ResultDef { name: Str::Owned(Tree::name(*v)), count: None }).collect(),
+            results,
             name: Str::Owned(n.name.clone()),
-            operands: n.operands.iter().map(|v| Value { name: Str::Owned(Tree::name(*v)), index: None }).collect(),
-            successors: n.succ.iter().map(|b| Str::Owned(self.label(*b))).collect(),
+            operands,
+            successors,
             properties: (!props.is_empty()).then(|| Attribute::Dict(props.into_iter().map(named).collect())),
-            regions: n.regions.iter().map(|r| self.region_op(*r, infos)).collect(),
+            regions,
             attributes: rest.into_iter().map(named).collect(),
             ty: FunctionType { inputs: n.operands.iter().map(|v| self.ty(*v).clone()).collect(), results: n.results.iter().map(|v| self.ty(*v).clone()).collect() },
             loc: None,
@@ -404,23 +412,42 @@ impl Tree {
         }
     }
 
-    fn region_op(&self, r: R, infos: &(impl Infos + ?Sized)) -> Region<'static> {
-        Region {
-            blocks: self
-                .reg(r)
-                .blocks
-                .iter()
-                .enumerate()
-                .map(|(i, b)| Block {
-                    label: (i > 0 || !self.blk(*b).args.is_empty() || self.blk(*b).ops.is_empty()).then(|| Str::Owned(self.label(*b))),
-                    args: self.blk(*b).args.iter().map(|a| BlockArg { name: Str::Owned(Tree::name(*a)), ty: self.ty(*a).clone(), loc: None }).collect(),
-                    ops: self.blk(*b).ops.iter().map(|x| self.operation(*x, infos)).collect(),
-                })
-                .collect(),
+    fn region_op(&self, r: R, infos: &(impl Infos + ?Sized), out: &mut Out) -> RegionId {
+        let region = out.ir.region(0);
+        let blocks: Vec<(B, BlockId)> = self.reg(r).blocks.iter().map(|b| (*b, out.ir.block(region, BlockNode::default()))).collect();
+        for (i, (b, id)) in blocks.iter().enumerate() {
+            let blk = self.blk(*b);
+            if i > 0 || !blk.args.is_empty() || blk.ops.is_empty() {
+                let head = out.ir.names.head(0, self.label(*b));
+                out.ir.names.label_as(*id, head);
+            }
+            let args = blk.args.iter().map(|a| BlockArg { value: out.id(*a), ty: self.ty(*a).clone(), loc: None }).collect();
+            let ops = blk.ops.iter().map(|x| self.operation(*x, infos, out, &blocks)).collect();
+            *out.ir.node_mut(*id) = BlockNode { args, ops };
         }
+        region
     }
 }
 
+/// The IR a tree is written into, and the id each of its values got there
+struct Out {
+    ir: Ir<'static>,
+    ids: BTreeMap<V, ValueId>,
+}
+
+impl Out {
+    /// The id of `v`, named `%N` as its number in the tree
+    fn id(&mut self, v: V) -> ValueId {
+        if let Some(id) = self.ids.get(&v) {
+            return *id;
+        }
+        let id = self.ir.value(0);
+        let head = self.ir.names.head(0, format!("{}", v.0));
+        self.ir.names.name(id, Some(Name { head, index: None }));
+        self.ids.insert(v, id);
+        id
+    }
+}
 
 impl Default for Tree {
     fn default() -> Self {

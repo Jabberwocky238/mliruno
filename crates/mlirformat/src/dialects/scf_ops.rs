@@ -1,36 +1,44 @@
-use crate::common::{Block, BlockArg, FunctionType, Op, Operation, Parse, Print, Region, Str, Type, Value};
-use crate::generator::{Printer, Sep, Signature};
+use crate::common::{FunctionType, Op, Parse, Print, Type};
+use crate::{RegionId, ValueId};
+use crate::printer::{Printer, Sep, Signature};
 use crate::mlir;
 use crate::parser::{Parser, R};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
 
-fn close_region(r: &mut Region<'_>, terminator: &str) {
-    if r.blocks.is_empty() {
-        r.blocks.push(Block { label: None, args: Vec::new(), ops: Vec::new() });
+/// Whether `r` has at most `max` blocks, none with arguments
+fn plain(p: &Printer<'_, '_>, r: RegionId, max: usize) -> bool {
+    let blocks = p.blocks_of(r);
+    blocks.len() <= max && blocks.iter().all(|b| p.args_of(*b).is_empty())
+}
+
+/// Writes `%arg = %init` pairs
+fn bind(p: &mut Printer<'_, '_>, args: &[crate::BlockArg<'_>], inits: &[ValueId]) -> fmt::Result {
+    for (i, (a, v)) in args.iter().zip(inits).enumerate() {
+        if i > 0 {
+            p.write_str(", ")?;
+        }
+        p.value(a.value)?;
+        p.write_str(" = ")?;
+        p.value(*v)?;
     }
-    if let Some(b) = r.blocks.last_mut()
-        && !b.ops.last().is_some_and(|op| op.name == terminator)
-    {
-        b.ops.reserve_exact(1);
-        b.ops.push(Operation { name: Str::Owned(String::from(terminator)), ..Operation::default() });
-    }
+    Ok(())
 }
 
 #[mlir::op("scf.for", custom, results(results))]
 pub struct For<'a> {
     #[slot(lower_bound_ty, name = "lowerBound")]
-    pub lower_bound: Value<'a>,
+    pub lower_bound: ValueId,
     #[slot(lower_bound_ty, name = "upperBound")]
-    pub upper_bound: Value<'a>,
+    pub upper_bound: ValueId,
     #[slot(lower_bound_ty)]
-    pub step: Value<'a>,
+    pub step: ValueId,
     #[slot(results, name = "initArgs")]
-    pub init_args: Vec<Value<'a>>,
+    pub init_args: Vec<ValueId>,
     #[attr(name = "unsignedCmp")]
     pub unsigned_cmp: bool,
-    pub region: Region<'a>,
+    pub region: RegionId,
     #[dtype(name = "lowerBound_ty")]
     pub lower_bound_ty: Type<'a>,
     pub results: Vec<Type<'a>>,
@@ -38,28 +46,30 @@ pub struct For<'a> {
 
 impl Print for For<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
-        let entry = self.region.blocks.first();
-        let shaped = entry.filter(|b| b.args.len() == 1 + self.init_args.len() && self.results.len() == self.init_args.len());
-        let Some(entry) = shaped else {
+        let args = p.blocks_of(self.region).first().map(|b| p.args_of(*b));
+        let Some(args) = args.filter(|a| a.len() == 1 + self.init_args.len() && self.results.len() == self.init_args.len()) else {
             return self.print_generic(p);
         };
         p.op_name(Self::NAME)?;
         if self.unsigned_cmp {
             p.write_str(" unsigned")?;
         }
-        write!(p, " %{} = {} to {} step {}", entry.args[0].name, self.lower_bound, self.upper_bound, self.step)?;
+        p.write_char(' ')?;
+        bind(p, &args[..1], &[self.lower_bound])?;
+        p.write_str(" to ")?;
+        p.value(self.upper_bound)?;
+        p.write_str(" step ")?;
+        p.value(self.step)?;
         if !self.init_args.is_empty() {
             p.write_str(" iter_args(")?;
-            for (i, (a, v)) in entry.args[1..].iter().zip(&self.init_args).enumerate() {
-                write!(p, "{}%{} = {v}", if i > 0 { ", " } else { "" }, a.name)?;
-            }
+            bind(p, &args[1..], &self.init_args)?;
             write!(p, ") -> ({})", Sep(&self.results, ", "))?;
         }
         p.write_char(' ')?;
         if self.lower_bound_ty != Type::Index {
             write!(p, " : {} ", self.lower_bound_ty)?;
         }
-        p.region_body(&self.region, "scf.yield")?;
+        p.region_body(self.region, "scf.yield")?;
         p.attr_dict("", &self.attrs, &[])
     }
 }
@@ -92,18 +102,14 @@ impl Parse for For<'_> {
             true => p.ty()?,
             false => Type::Index,
         };
-        let mut region = p.region()?;
+        let region = p.region()?;
         let attrs = p.opt_dict()?;
-        close_region(&mut region, "scf.yield");
-        if let Some(b) = region.blocks.first_mut() {
-            b.label.get_or_insert(Str::Borrowed("bb0"));
-            let mut args = alloc::vec![BlockArg { name: Str::Owned(iv), ty: lower_bound_ty.clone(), loc: None }];
-            for (name, ty) in names.iter().zip(&results) {
-                args.push(BlockArg { name: Str::Owned(name.clone()), ty: ty.clone(), loc: None });
-            }
-            b.args = args;
+        p.close_region(region, "scf.yield");
+        let mut args = alloc::vec![p.new_arg(iv, lower_bound_ty.clone(), None)];
+        for (name, ty) in names.into_iter().zip(&results) {
+            args.push(p.new_arg(name, ty.clone(), None));
         }
-        let region = p.lend(region);
+        p.set_entry_args(region, args);
         let op = For { lower_bound, upper_bound, step, init_args, unsigned_cmp, region, lower_bound_ty, results, attrs, loc: p.opt_loc()? };
         Self::owned(op, p)
     }
@@ -112,11 +118,11 @@ impl Parse for For<'_> {
 #[mlir::op("scf.if", custom, results(results))]
 pub struct If<'a> {
     #[slot(condition_ty)]
-    pub condition: Value<'a>,
+    pub condition: ValueId,
     #[region(name = "thenRegion")]
-    pub then_region: Region<'a>,
+    pub then_region: RegionId,
     #[region(name = "elseRegion")]
-    pub else_region: Region<'a>,
+    pub else_region: RegionId,
     #[dtype(is = i1)]
     pub condition_ty: Type<'a>,
     pub results: Vec<Type<'a>>,
@@ -124,20 +130,20 @@ pub struct If<'a> {
 
 impl Print for If<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
-        let plain = |r: &Region<'_>| r.blocks.len() <= 1 && r.blocks.iter().all(|b| b.args.is_empty());
-        if !plain(&self.then_region) || self.then_region.blocks.is_empty() || !plain(&self.else_region) {
+        if !plain(p, self.then_region, 1) || p.region_empty(self.then_region) || !plain(p, self.else_region, 1) {
             return self.print_generic(p);
         }
         p.op_name(Self::NAME)?;
-        write!(p, " {}", self.condition)?;
+        p.write_char(' ')?;
+        p.value(self.condition)?;
         if !self.results.is_empty() {
             write!(p, " -> ({})", Sep(&self.results, ", "))?;
         }
         p.write_char(' ')?;
-        p.region_body(&self.then_region, "scf.yield")?;
-        if !self.else_region.blocks.is_empty() {
+        p.region_body(self.then_region, "scf.yield")?;
+        if !p.region_empty(self.else_region) {
             p.write_str(" else ")?;
-            p.region_body(&self.else_region, "scf.yield")?;
+            p.region_body(self.else_region, "scf.yield")?;
         }
         p.attr_dict("", &self.attrs, &[])
     }
@@ -150,17 +156,16 @@ impl Parse for If<'_> {
             true => p.results_ty()?,
             false => Vec::new(),
         };
-        let mut then_region = p.region()?;
-        close_region(&mut then_region, "scf.yield");
+        let then_region = p.region()?;
+        p.close_region(then_region, "scf.yield");
         let else_region = match p.eat_kw("else") {
             true => {
-                let mut r = p.region()?;
-                close_region(&mut r, "scf.yield");
+                let r = p.region()?;
+                p.close_region(r, "scf.yield");
                 r
             }
-            false => Region { blocks: Vec::new() },
+            false => p.empty_region(),
         };
-        let (then_region, else_region) = (p.lend(then_region), p.lend(else_region));
         let op = If { condition, then_region, else_region, condition_ty: Type::I1, results, attrs: p.opt_dict()?, loc: p.opt_loc()? };
         Self::owned(op, p)
     }
@@ -169,31 +174,30 @@ impl Parse for If<'_> {
 #[mlir::op("scf.while", custom, results(results))]
 pub struct While<'a> {
     #[slot(inits_ty)]
-    pub inits: Vec<Value<'a>>,
-    pub before: Region<'a>,
-    pub after: Region<'a>,
+    pub inits: Vec<ValueId>,
+    pub before: RegionId,
+    pub after: RegionId,
     pub inits_ty: Vec<Type<'a>>,
     pub results: Vec<Type<'a>>,
 }
 
 impl Print for While<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
-        let Some(entry) = self.before.blocks.first().filter(|b| b.args.len() == self.inits.len()) else {
+        let args = p.blocks_of(self.before).first().map(|b| p.args_of(*b));
+        let Some(args) = args.filter(|a| a.len() == self.inits.len()) else {
             return self.print_generic(p);
         };
         p.op_name(Self::NAME)?;
         if !self.inits.is_empty() {
             p.write_str(" (")?;
-            for (i, (a, v)) in entry.args.iter().zip(&self.inits).enumerate() {
-                write!(p, "{}%{} = {v}", if i > 0 { ", " } else { "" }, a.name)?;
-            }
+            bind(p, &args, &self.inits)?;
             p.write_char(')')?;
         }
         write!(p, " : {} ", Signature(&self.inits_ty, &self.results))?;
-        p.region(&self.before, false)?;
+        p.region(self.before, false)?;
         p.write_str(" do ")?;
-        let after_args = self.after.blocks.first().is_some_and(|b| !b.args.is_empty());
-        p.region(&self.after, after_args)?;
+        let after_args = p.blocks_of(self.after).first().is_some_and(|b| !p.args_of(*b).is_empty());
+        p.region(self.after, after_args)?;
         p.attr_dict("attributes ", &self.attrs, &[])
     }
 }
@@ -214,17 +218,14 @@ impl Parse for While<'_> {
         if inits_ty.len() != inits.len() {
             return p.err(alloc::format!("expected as many input types as operands (expected {} got {})", inits.len(), inits_ty.len()));
         }
-        let mut before = p.region()?;
-        if let Some(b) = before.blocks.first_mut()
-            && !names.is_empty()
-        {
-            b.label.get_or_insert(Str::Borrowed("bb0"));
-            b.args = names.into_iter().zip(&inits_ty).map(|(name, ty)| BlockArg { name: Str::Owned(name), ty: ty.clone(), loc: None }).collect();
+        let before = p.region()?;
+        if !names.is_empty() {
+            let args = names.into_iter().zip(&inits_ty).map(|(name, ty)| p.new_arg(name, ty.clone(), None)).collect();
+            p.set_entry_args(before, args);
         }
         p.expect_lit("do")?;
         let after = p.region()?;
         let attrs = if p.eat_kw("attributes") { p.dict()? } else { Vec::new() };
-        let (before, after) = (p.lend(before), p.lend(after));
         let op = While { inits, before, after, inits_ty, results, attrs, loc: p.opt_loc()? };
         Self::owned(op, p)
     }
@@ -233,13 +234,13 @@ impl Parse for While<'_> {
 #[mlir::op("scf.index_switch", custom, results(results))]
 pub struct IndexSwitch<'a> {
     #[slot(arg_ty)]
-    pub arg: Value<'a>,
+    pub arg: ValueId,
     #[attr(dense = "i64")]
     pub cases: crate::common::Attribute<'a>,
     #[region(name = "defaultRegion")]
-    pub default_region: Region<'a>,
+    pub default_region: RegionId,
     #[region(name = "caseRegions")]
-    pub case_regions: Vec<Region<'a>>,
+    pub case_regions: Vec<RegionId>,
     #[dtype(is = index)]
     pub arg_ty: Type<'a>,
     pub results: Vec<Type<'a>>,
@@ -248,12 +249,13 @@ pub struct IndexSwitch<'a> {
 impl Print for IndexSwitch<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let values = self.cases.dense_values().unwrap_or_default();
-        let plain = |r: &Region<'_>| r.blocks.len() == 1 && r.blocks[0].args.is_empty();
-        if values.len() != self.case_regions.len() || !self.case_regions.iter().all(plain) || !plain(&self.default_region) {
+        let one = |r: RegionId| plain(p, r, 1) && !p.region_empty(r);
+        if values.len() != self.case_regions.len() || !self.case_regions.iter().all(|r| one(*r)) || !one(self.default_region) {
             return self.print_generic(p);
         }
         p.op_name(Self::NAME)?;
-        write!(p, " {}", self.arg)?;
+        p.write_char(' ')?;
+        p.value(self.arg)?;
         p.attr_dict("", &self.attrs, &[])?;
         if !self.results.is_empty() {
             write!(p, " -> {}", Sep(&self.results, ", "))?;
@@ -262,11 +264,11 @@ impl Print for IndexSwitch<'_> {
         for (v, r) in values.iter().zip(&self.case_regions) {
             p.nl()?;
             write!(p, "case {v} ")?;
-            p.region(r, false)?;
+            p.region(*r, false)?;
         }
         p.nl()?;
         p.write_str("default ")?;
-        p.region_body(&self.default_region, "scf.yield")
+        p.region_body(self.default_region, "scf.yield")
     }
 }
 
@@ -289,14 +291,13 @@ impl Parse for IndexSwitch<'_> {
             let negative = p.eat("-");
             let v: i64 = p.number()?;
             values.push(if negative { -v } else { v });
-            let mut r = p.region()?;
-            close_region(&mut r, "scf.yield");
-            case_regions.push(p.lend(r));
+            let r = p.region()?;
+            p.close_region(r, "scf.yield");
+            case_regions.push(r);
         }
         p.expect_lit("default")?;
-        let mut default_region = p.region()?;
-        close_region(&mut default_region, "scf.yield");
-        let default_region = p.lend(default_region);
+        let default_region = p.region()?;
+        p.close_region(default_region, "scf.yield");
         let op = IndexSwitch { arg, cases: crate::common::Attribute::dense_i64(&values), default_region, case_regions, arg_ty: Type::Index, results, attrs, loc: p.opt_loc()? };
         Self::owned(op, p)
     }
@@ -305,7 +306,7 @@ impl Parse for IndexSwitch<'_> {
 #[mlir::op("scf.execute_region", custom, results(result))]
 pub struct ExecuteRegion<'a> {
     pub no_inline: bool,
-    pub region: Region<'a>,
+    pub region: RegionId,
     pub result: Vec<Type<'a>>,
 }
 
@@ -321,7 +322,7 @@ impl Print for ExecuteRegion<'_> {
         if self.no_inline {
             p.write_str("no_inline ")?;
         }
-        p.region(&self.region, false)?;
+        p.region(self.region, false)?;
         p.attr_dict("", &self.attrs, &[])
     }
 }
@@ -334,7 +335,6 @@ impl Parse for ExecuteRegion<'_> {
         };
         let no_inline = p.eat_kw("no_inline");
         let region = p.region()?;
-        let region = p.lend(region);
         let op = ExecuteRegion { no_inline, region, result, attrs: p.opt_dict()?, loc: p.opt_loc()? };
         Self::owned(op, p)
     }

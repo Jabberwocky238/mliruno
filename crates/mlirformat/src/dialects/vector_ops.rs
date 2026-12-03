@@ -1,5 +1,6 @@
-use crate::common::{Attribute, Dim, Op, Parse, Print, ShapedKind, Str, Type, Value};
-use crate::generator::{Printer, Sep};
+use crate::common::{Attribute, Dim, Op, Parse, Print, ShapedKind, Str, Type};
+use crate::{ValueId};
+use crate::printer::{Printer, Sep};
 use crate::mlir;
 use crate::parser::{Parser, R};
 use alloc::boxed::Box;
@@ -10,9 +11,9 @@ use core::fmt::{self, Write};
 #[mlir::op("vector.shuffle", custom, results(vector))]
 pub struct Shuffle<'a> {
     #[slot(v1_ty)]
-    pub v1: Value<'a>,
+    pub v1: ValueId,
     #[slot(v2_ty)]
-    pub v2: Value<'a>,
+    pub v2: ValueId,
     #[attr(dense = "i64")]
     pub mask: Attribute<'a>,
     pub v1_ty: Type<'a>,
@@ -41,7 +42,8 @@ impl Print for Shuffle<'_> {
             return self.print_generic(p);
         }
         p.op_name(Self::NAME)?;
-        write!(p, " {}, {} [{}]", self.v1, self.v2, Sep(values, ", "))?;
+        let ids = p.ids();
+        write!(p, " {}, {} [{}]", ids.v(self.v1), ids.v(self.v2), Sep(values, ", "))?;
         p.attr_dict("", &self.attrs, &[])?;
         write!(p, " : {}, {}", self.v1_ty, self.v2_ty)
     }

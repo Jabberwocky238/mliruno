@@ -83,6 +83,13 @@ pub struct ParamAttrs {
     pub align: Option<u64>,
 }
 
+/// The attributes at a call site: of each argument, and of the result.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CallAttrs {
+    pub args: Vec<ParamAttrs>,
+    pub ret: ParamAttrs,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Param {
     pub ty: Ty,
@@ -114,8 +121,8 @@ pub enum Kind {
     Load { ty: Ty, ptr: TVal, align: Option<u64>, volatile: bool, atomic: Option<String> },
     Store { v: TVal, ptr: TVal, align: Option<u64>, volatile: bool, atomic: Option<String> },
     Gep { inbounds: bool, elem: Ty, base: TVal, idx: Vec<TVal> },
-    Call { ret: Ty, fty: Option<Ty>, callee: Val, args: Vec<TVal>, tail: Option<String> },
-    Invoke { ret: Ty, fty: Option<Ty>, callee: Val, args: Vec<TVal>, normal: String, unwind: String },
+    Call { ret: Ty, fty: Option<Ty>, callee: Val, args: Vec<TVal>, tail: Option<String>, attrs: CallAttrs },
+    Invoke { ret: Ty, fty: Option<Ty>, callee: Val, args: Vec<TVal>, normal: String, unwind: String, attrs: CallAttrs },
     LandingPad { ty: Ty, cleanup: bool, clauses: Vec<(bool, TVal)> },
     Phi { ty: Ty, incoming: Vec<(Val, String)> },
     ExtractValue(TVal, Vec<u32>),
@@ -925,7 +932,7 @@ impl Parser {
         }
     }
 
-    fn call_parts(&mut self) -> Result<(Ty, Option<Ty>, Val, Vec<TVal>), Error> {
+    fn call_parts(&mut self) -> Result<(Ty, Option<Ty>, Val, Vec<TVal>, CallAttrs), Error> {
         self.skip_fast_math();
         loop {
             match self.peek().clone() {
@@ -939,7 +946,7 @@ impl Parser {
                 _ => break,
             }
         }
-        self.param_attrs()?;
+        let ret_attrs = self.param_attrs()?;
         let t = self.ty()?;
         let (ret, fty) = match &t {
             Ty::Func { ret, .. } => ((**ret).clone(), Some(t.clone())),
@@ -948,8 +955,12 @@ impl Parser {
         let callee = self.value(&Ty::Ptr(0))?;
         self.expect('(')?;
         let mut args = Vec::new();
+        let mut attrs = CallAttrs { args: Vec::new(), ret: ret_attrs };
         while !self.eat(')') {
-            args.push(self.tval()?);
+            let ty = self.ty()?;
+            attrs.args.push(self.param_attrs()?);
+            let v = self.value(&ty)?;
+            args.push(TVal { ty, v });
             self.eat(',');
         }
         // function attributes (`#0`, `nounwind`, `"key"="value"`, `memory(none)`) and operand bundles
@@ -973,7 +984,7 @@ impl Parser {
                 _ => break,
             }
         }
-        Ok((ret, fty, callee, args))
+        Ok((ret, fty, callee, args, attrs))
     }
 
     fn inst(&mut self) -> Result<Inst, Error> {
@@ -1112,11 +1123,11 @@ impl Parser {
                 Kind::Gep { inbounds, elem, base, idx }
             }
             "call" => {
-                let (ret, fty, callee, args) = self.call_parts()?;
-                Kind::Call { ret, fty, callee, args, tail }
+                let (ret, fty, callee, args, attrs) = self.call_parts()?;
+                Kind::Call { ret, fty, callee, args, tail, attrs }
             }
             "invoke" => {
-                let (ret, fty, callee, args) = self.call_parts()?;
+                let (ret, fty, callee, args, attrs) = self.call_parts()?;
                 if !self.eat_word("to") {
                     return err("expected `to` in invoke");
                 }
@@ -1125,7 +1136,7 @@ impl Parser {
                     return err("expected `unwind` in invoke");
                 }
                 let unwind = self.label_ref()?;
-                Kind::Invoke { ret, fty, callee, args, normal, unwind }
+                Kind::Invoke { ret, fty, callee, args, normal, unwind, attrs }
             }
             "landingpad" => {
                 let ty = self.ty()?;

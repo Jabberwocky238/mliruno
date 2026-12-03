@@ -1,5 +1,5 @@
-use crate::common::{Attribute, BlockArg, FunctionType, NamedAttr, Operation, Region, ShapedKind, Str, Template, Type};
-use crate::generator::Printer;
+use crate::common::{Attribute, FunctionType, NamedAttr, Operation, ShapedKind, Str, Template, Type};
+use crate::printer::Printer;
 use crate::llvm::{AllocaOp, CallOp, FCmpOp, GEPOp, ICmpOp, LLVMFuncOp};
 use crate::llvm_types::LlvmType;
 use crate::parser::{Parser, R};
@@ -120,9 +120,10 @@ impl LlvmHand {
             elide.push("fastmathFlags");
         }
         let attrs = Self::visible(op, &elide);
+        let ids = p.ids();
         Some((|| {
             p.op_name(&op.name)?;
-            write!(p, " \"{pred}\" {a}, {b}")?;
+            write!(p, " \"{pred}\" {}, {}", ids.v(*a), ids.v(*b))?;
             p.attr_dict("", &attrs, &[])?;
             write!(p, " : {t}")?;
             p.loc(&op.loc)
@@ -182,20 +183,21 @@ impl LlvmHand {
             return None;
         }
         let attrs = Self::visible(op, &["elem_type", "noWrapFlags", "rawConstantIndices"]);
+        let ids = p.ids();
         Some((|| {
             p.op_name(&op.name)?;
             p.write_char(' ')?;
             if !flags.is_empty() {
                 write!(p, "{flags} ")?;
             }
-            write!(p, "{base}[")?;
+            write!(p, "{}[", ids.v(*base))?;
             let mut next = dynamic.iter();
             for (i, &k) in raw.iter().enumerate() {
                 p.write_str(if i > 0 { ", " } else { "" })?;
                 match (k, next.clone().next()) {
                     (DYNAMIC_INDEX, Some(v)) => {
                         next.next();
-                        write!(p, "{v}")?;
+                        write!(p, "{}", ids.v(*v))?;
                     }
                     _ => write!(p, "{k}")?,
                 }
@@ -266,12 +268,13 @@ impl LlvmHand {
             elide.push("alignment");
         }
         let attrs = Self::visible(op, &elide);
+        let ids = p.ids();
         Some((|| {
             p.op_name(&op.name)?;
             if inalloca {
                 p.write_str(" inalloca")?;
             }
-            write!(p, " {n} x {elem}")?;
+            write!(p, " {} x {elem}", ids.v(*n))?;
             p.attr_dict("", &attrs, &[])?;
             write!(p, " : ({t}) -> {r}")?;
             p.loc(&op.loc)
@@ -335,6 +338,7 @@ impl LlvmHand {
             elide.push("fastmathFlags");
         }
         let attrs = Self::visible(op, &elide);
+        let ids = p.ids();
         Some((|| {
             p.op_name(&op.name)?;
             p.write_char(' ')?;
@@ -346,13 +350,11 @@ impl LlvmHand {
             }
             match (callee, indirect) {
                 (Some(c), _) => write!(p, "{c}")?,
-                (None, Some(f)) => write!(p, "{f}")?,
+                (None, Some(f)) => write!(p, "{}", ids.v(*f))?,
                 (None, None) => {}
             }
             p.write_char('(')?;
-            for (i, a) in args.iter().enumerate() {
-                write!(p, "{}{a}", if i > 0 { ", " } else { "" })?;
-            }
+            write!(p, "{}", ids.vs(args, ", "))?;
             p.write_char(')')?;
             if let Some(Attribute::Type(t)) = Self::prop(op, "var_callee_type") {
                 write!(p, " vararg({t})")?;
@@ -364,9 +366,7 @@ impl LlvmHand {
                     let n = usize::try_from(n).unwrap_or(0);
                     write!(p, "{}\"{tag}\"(", if i > 0 { ", " } else { "" })?;
                     if n > 0 {
-                        for (j, v) in bundle_values[at..at + n].iter().enumerate() {
-                            write!(p, "{}{v}", if j > 0 { ", " } else { "" })?;
-                        }
+                        write!(p, "{}", ids.vs(&bundle_values[at..at + n], ", "))?;
                         p.write_str(" : ")?;
                         for (j, t) in bundle_types[at..at + n].iter().enumerate() {
                             write!(p, "{}{t}", if j > 0 { ", " } else { "" })?;
@@ -510,7 +510,7 @@ impl LlvmHand {
         let visibility = VISIBILITIES.get(usize::try_from(Self::int(Self::prop(op, "visibility_")).unwrap_or(0)).ok()?)?;
         let unnamed = UNNAMED_ADDRS.get(usize::try_from(Self::int(Self::prop(op, "unnamed_addr")).unwrap_or(0)).ok()?)?;
         let cconv = Self::prop(op, "CConv").and_then(|a| a.case_of("llvm.cconv")).filter(|c| *c != "ccc");
-        let body = op.regions.first().filter(|r| !r.blocks.is_empty());
+        let body = op.regions.first().copied().filter(|r| !p.region_empty(*r));
         let args = body.and_then(|r| p.entry_args(r)).unwrap_or_default();
         if body.is_some() && args.len() != params.len() {
             return None;
@@ -529,7 +529,10 @@ impl LlvmHand {
             for (i, t) in params.iter().enumerate() {
                 p.write_str(if i > 0 { ", " } else { "" })?;
                 match args.get(i) {
-                    Some(a) => write!(p, "%{}: {t}", a.name)?,
+                    Some(a) => {
+                        p.value(a.value)?;
+                        write!(p, ": {t}")?
+                    }
                     None => write!(p, "{t}")?,
                 }
                 if let Some(d) = arg_attrs.and_then(|a| a.dict_at(i)) {
@@ -599,7 +602,7 @@ impl LlvmHand {
             let dict = p.opt_dict()?;
             let loc = if named { p.opt_loc()? } else { None };
             let loc = if named { p.loc_or_file(loc, start) } else { None };
-            Ok(Some((name.map(|n| BlockArg { name: n.into(), ty: ty.clone(), loc }), ty, dict)))
+            Ok(Some((name.map(|n| (n, loc)), ty, dict)))
         })?;
         let (results, res_dicts) = if !p.eat("->") {
             (Vec::new(), Vec::new())
@@ -617,7 +620,7 @@ impl LlvmHand {
             None
         };
         let dict = if p.eat_kw("attributes") { p.dict()? } else { Vec::new() };
-        let mut body = if p.peek_ws() == Some(b'{') { Some(p.region()?) } else { None };
+        let body = if p.peek_ws() == Some(b'{') { Some(p.region()?) } else { None };
         if entries.iter().rev().skip(1).any(Option::is_none) {
             return p.err("variadic arguments must be in the end of the argument list");
         }
@@ -626,13 +629,14 @@ impl LlvmHand {
         }
         let (mut args, mut params, mut arg_dicts) = (Vec::new(), Vec::new(), Vec::new());
         for (arg, ty, d) in entries.into_iter().flatten() {
-            args.extend(arg);
+            if let Some((name, loc)) = arg {
+                args.push(p.new_arg(name, ty.clone(), loc));
+            }
             params.push(ty);
             arg_dicts.push(d);
         }
-        if let Some(b) = body.as_mut().and_then(|r| r.blocks.first_mut()) {
-            b.label = (!args.is_empty()).then(|| "bb0".into());
-            b.args = args;
+        if let Some(r) = body {
+            p.set_entry(r, args);
         }
         let ret = match results.as_slice() {
             [] => LlvmType::Void.into(),
@@ -658,7 +662,7 @@ impl LlvmHand {
             props.push(Self::named("res_attrs", a));
         }
         let (properties, attributes) = Self::split(p, "llvm.func", props, dict);
-        let regions = vec![body.unwrap_or(Region { blocks: Vec::new() })];
+        let regions = vec![body.unwrap_or_else(|| p.empty_region())];
         let loc = p.opt_loc()?;
         Ok(Operation { name: "llvm.func".into(), properties, attributes, regions, loc, ..Operation::default() })
     }

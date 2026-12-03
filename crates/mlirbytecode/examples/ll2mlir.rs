@@ -13,7 +13,7 @@ fn main() {
             eprintln!("error: {}", e.0);
             std::process::exit(1)
         });
-        match mlirbytecode::LlvmIrFormat::source(&op) {
+        match mlirbytecode::LlvmIrFormat::source(&op.ir, op.first_op().expect("an op")) {
             Ok(t) => print!("{t}"),
             Err(e) => {
                 eprintln!("error: {}", e.0);
@@ -29,7 +29,7 @@ fn main() {
             eprintln!("error: {}", e.0);
             std::process::exit(1)
         });
-        match mlirbytecode::LlvmBitcodeFormat::bitcode(&op) {
+        match mlirbytecode::LlvmBitcodeFormat::bitcode(&op.ir, op.first_op().expect("an op")) {
             Ok(b) => std::fs::write(out, b).unwrap(),
             Err(e) => {
                 eprintln!("error: {}", e.0);
@@ -43,7 +43,7 @@ fn main() {
             eprintln!("error: {}", e.0);
             std::process::exit(1)
         });
-        match mlirbytecode::LlvmIrFormat::source(&op) {
+        match mlirbytecode::LlvmIrFormat::source(&op.ir, op.first_op().expect("an op")) {
             Ok(t) => print!("{t}"),
             Err(e) => {
                 eprintln!("error: {}", e.0);
@@ -54,10 +54,10 @@ fn main() {
     }
     if args.iter().any(|a| a == "--dump") {
         let op = mlirbytecode::LlvmIrFormat::default().read_source(&src).unwrap_or_else(|e| panic!("{}", e.0));
-        let ir = mlirbytecode::Ir::new(&op).unwrap();
+        let ir = mlirformat::Index::new(&op.ir, op.first_op().expect("an op")).unwrap();
         let (n, ..) = ir.counts();
         for i in 0..n {
-            let o = &ir[mlirbytecode::OpId(i as u32)];
+            let o = &ir[mlirformat::index::OpId(i as u32)];
             println!("{} {:?}", o.name, o.all_attrs().iter().map(|a| format!("{} = {:?}", a.name, a.value)).collect::<Vec<_>>());
             for r in &o.results {
                 println!("    -> {:?} / {}", ir[*r].ty, ir[*r].ty);

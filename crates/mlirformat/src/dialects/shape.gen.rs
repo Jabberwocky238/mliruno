@@ -1,13 +1,13 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 
-use mlirformat::{mlir, Attribute, Region, Str, Type, Value, __Vec as Vec};
+use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec as Vec};
 
 #[mlir::op("shape.add", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs) `->` type($result)", results(result))]
 pub struct AddOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub result: Type<'a>,
@@ -16,7 +16,7 @@ pub struct AddOp<'a> {
 #[mlir::op("shape.any", format = "$inputs attr-dict `:` type($inputs) `->` type($result)", results(result))]
 pub struct AnyOp<'a> {
     #[slot(inputs_ty)]
-    pub inputs: Vec<Value<'a>>,
+    pub inputs: Vec<ValueId>,
     pub inputs_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
 }
@@ -24,7 +24,7 @@ pub struct AnyOp<'a> {
 #[mlir::op("shape.assuming_all", format = "$inputs attr-dict", results(result))]
 pub struct AssumingAllOp<'a> {
     #[slot(inputs_ty)]
-    pub inputs: Vec<Value<'a>>,
+    pub inputs: Vec<ValueId>,
     #[dtype(is = "!shape.witness")]
     pub inputs_ty: Type<'a>,
     #[dtype(is = "!shape.witness")]
@@ -34,9 +34,9 @@ pub struct AssumingAllOp<'a> {
 #[mlir::op("shape.assuming", results(results))]
 pub struct AssumingOp<'a> {
     #[slot(witness_ty)]
-    pub witness: Value<'a>,
+    pub witness: ValueId,
     #[region(name = "doRegion")]
-    pub do_region: Region<'a>,
+    pub do_region: RegionId,
     #[dtype(is = "!shape.witness")]
     pub witness_ty: Type<'a>,
     pub results: Vec<Type<'a>>,
@@ -45,14 +45,14 @@ pub struct AssumingOp<'a> {
 #[mlir::op("shape.assuming_yield", format = "attr-dict ($operands^ `:` type($operands))?")]
 pub struct AssumingYieldOp<'a> {
     #[slot(operands_ty)]
-    pub operands: Vec<Value<'a>>,
+    pub operands: Vec<ValueId>,
     pub operands_ty: Vec<Type<'a>>,
 }
 
 #[mlir::op("shape.broadcast", format = "$shapes attr-dict `:` type($shapes) `->` type($result)", results(result))]
 pub struct BroadcastOp<'a> {
     #[slot(shapes_ty)]
-    pub shapes: Vec<Value<'a>>,
+    pub shapes: Vec<ValueId>,
     pub error: Option<Attribute<'a>>,
     pub shapes_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
@@ -61,9 +61,9 @@ pub struct BroadcastOp<'a> {
 #[mlir::op("shape.concat", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs) `->` type($result)", results(result))]
 pub struct ConcatOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub result: Type<'a>,
@@ -93,7 +93,7 @@ pub struct ConstWitnessOp<'a> {
 #[mlir::op("shape.cstr_broadcastable", format = "$shapes attr-dict `:` type($shapes)", results(result))]
 pub struct CstrBroadcastableOp<'a> {
     #[slot(shapes_ty)]
-    pub shapes: Vec<Value<'a>>,
+    pub shapes: Vec<ValueId>,
     pub shapes_ty: Vec<Type<'a>>,
     #[dtype(is = "!shape.witness")]
     pub result: Type<'a>,
@@ -102,7 +102,7 @@ pub struct CstrBroadcastableOp<'a> {
 #[mlir::op("shape.cstr_eq", format = "$shapes attr-dict `:` type($shapes)", results(result))]
 pub struct CstrEqOp<'a> {
     #[slot(shapes_ty)]
-    pub shapes: Vec<Value<'a>>,
+    pub shapes: Vec<ValueId>,
     pub shapes_ty: Vec<Type<'a>>,
     #[dtype(is = "!shape.witness")]
     pub result: Type<'a>,
@@ -111,7 +111,7 @@ pub struct CstrEqOp<'a> {
 #[mlir::op("shape.cstr_require", format = "$pred `,` $msg attr-dict", results(result))]
 pub struct CstrRequireOp<'a> {
     #[slot(pred_ty)]
-    pub pred: Value<'a>,
+    pub pred: ValueId,
     pub msg: Attribute<'a>,
     #[dtype(is = i1)]
     pub pred_ty: Type<'a>,
@@ -122,7 +122,7 @@ pub struct CstrRequireOp<'a> {
 #[mlir::op("shape.debug_print", results(output))]
 pub struct DebugPrintOp<'a> {
     #[slot(input_ty)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     pub input_ty: Type<'a>,
     pub output: Type<'a>,
 }
@@ -130,9 +130,9 @@ pub struct DebugPrintOp<'a> {
 #[mlir::op("shape.dim", format = "$value `,` $index attr-dict `:` type($value) `,`type($index) `->` type($extent)", results(extent))]
 pub struct DimOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(index_ty)]
-    pub index: Value<'a>,
+    pub index: ValueId,
     pub value_ty: Type<'a>,
     pub index_ty: Type<'a>,
     pub extent: Type<'a>,
@@ -141,9 +141,9 @@ pub struct DimOp<'a> {
 #[mlir::op("shape.div", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs) `->` type($result)", results(result))]
 pub struct DivOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub result: Type<'a>,
@@ -152,7 +152,7 @@ pub struct DivOp<'a> {
 #[mlir::op("shape.from_extent_tensor", format = "$input attr-dict `:` type($input)", results(result))]
 pub struct FromExtentTensorOp<'a> {
     #[slot(input_ty)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     pub input_ty: Type<'a>,
     #[dtype(is = "!shape.shape")]
     pub result: Type<'a>,
@@ -161,7 +161,7 @@ pub struct FromExtentTensorOp<'a> {
 #[mlir::op("shape.from_extents", format = "$extents attr-dict `:` type($extents)", results(shape))]
 pub struct FromExtentsOp<'a> {
     #[slot(extents_ty)]
-    pub extents: Vec<Value<'a>>,
+    pub extents: Vec<ValueId>,
     pub extents_ty: Vec<Type<'a>>,
     #[dtype(is = "!shape.shape")]
     pub shape: Type<'a>,
@@ -175,7 +175,7 @@ pub struct FuncOp<'a> {
     pub arg_attrs: Option<Attribute<'a>>,
     pub res_attrs: Option<Attribute<'a>>,
     pub sym_visibility: Option<Attribute<'a>>,
-    pub body: Region<'a>,
+    pub body: RegionId,
 }
 
 #[mlir::op("shape.function_library")]
@@ -184,15 +184,15 @@ pub struct FunctionLibraryOp<'a> {
     pub sym_name: Attribute<'a>,
     pub sym_visibility: Option<Attribute<'a>>,
     pub mapping: Attribute<'a>,
-    pub body: Region<'a>,
+    pub body: RegionId,
 }
 
 #[mlir::op("shape.get_extent", format = "$shape `,` $dim attr-dict `:` type($shape) `,` type($dim) `->` type($extent)", results(extent))]
 pub struct GetExtentOp<'a> {
     #[slot(shape_ty)]
-    pub shape: Value<'a>,
+    pub shape: ValueId,
     #[slot(dim_ty)]
-    pub dim: Value<'a>,
+    pub dim: ValueId,
     pub shape_ty: Type<'a>,
     pub dim_ty: Type<'a>,
     pub extent: Type<'a>,
@@ -201,7 +201,7 @@ pub struct GetExtentOp<'a> {
 #[mlir::op("shape.index_to_size", format = "$arg attr-dict", results(result))]
 pub struct IndexToSizeOp<'a> {
     #[slot(arg_ty)]
-    pub arg: Value<'a>,
+    pub arg: ValueId,
     #[dtype(is = index)]
     pub arg_ty: Type<'a>,
     #[dtype(is = "!shape.size")]
@@ -211,7 +211,7 @@ pub struct IndexToSizeOp<'a> {
 #[mlir::op("shape.is_broadcastable", format = "$shapes attr-dict `:` type($shapes)", results(result))]
 pub struct IsBroadcastableOp<'a> {
     #[slot(shapes_ty)]
-    pub shapes: Vec<Value<'a>>,
+    pub shapes: Vec<ValueId>,
     pub shapes_ty: Vec<Type<'a>>,
     #[dtype(is = i1)]
     pub result: Type<'a>,
@@ -220,9 +220,9 @@ pub struct IsBroadcastableOp<'a> {
 #[mlir::op("shape.max", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs) `->` type($result)", results(result))]
 pub struct MaxOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub result: Type<'a>,
@@ -231,9 +231,9 @@ pub struct MaxOp<'a> {
 #[mlir::op("shape.meet", format = "$arg0 `,` $arg1 (`,` `error` `=` $error^)? attr-dict `:` type($arg0) `,` type($arg1) `->` type($result)", results(result))]
 pub struct MeetOp<'a> {
     #[slot(arg0_ty)]
-    pub arg0: Value<'a>,
+    pub arg0: ValueId,
     #[slot(arg1_ty)]
-    pub arg1: Value<'a>,
+    pub arg1: ValueId,
     pub error: Option<Attribute<'a>>,
     pub arg0_ty: Type<'a>,
     pub arg1_ty: Type<'a>,
@@ -243,9 +243,9 @@ pub struct MeetOp<'a> {
 #[mlir::op("shape.min", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs) `->` type($result)", results(result))]
 pub struct MinOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub result: Type<'a>,
@@ -254,9 +254,9 @@ pub struct MinOp<'a> {
 #[mlir::op("shape.mul", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs) `->` type($result)", results(result))]
 pub struct MulOp<'a> {
     #[slot(lhs_ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(rhs_ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub lhs_ty: Type<'a>,
     pub rhs_ty: Type<'a>,
     pub result: Type<'a>,
@@ -265,7 +265,7 @@ pub struct MulOp<'a> {
 #[mlir::op("shape.num_elements", format = "$shape attr-dict `:` type($shape) `->` type($result)", results(result))]
 pub struct NumElementsOp<'a> {
     #[slot(shape_ty)]
-    pub shape: Value<'a>,
+    pub shape: ValueId,
     pub shape_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -273,7 +273,7 @@ pub struct NumElementsOp<'a> {
 #[mlir::op("shape.rank", format = "$shape attr-dict `:` type($shape) `->` type($rank)", results(rank))]
 pub struct RankOp<'a> {
     #[slot(shape_ty)]
-    pub shape: Value<'a>,
+    pub shape: ValueId,
     pub shape_ty: Type<'a>,
     pub rank: Type<'a>,
 }
@@ -281,10 +281,10 @@ pub struct RankOp<'a> {
 #[mlir::op("shape.reduce", results(result))]
 pub struct ReduceOp<'a> {
     #[slot(shape_ty)]
-    pub shape: Value<'a>,
+    pub shape: ValueId,
     #[slot(init_vals_ty, name = "initVals")]
-    pub init_vals: Vec<Value<'a>>,
-    pub region: Region<'a>,
+    pub init_vals: Vec<ValueId>,
+    pub region: RegionId,
     pub shape_ty: Type<'a>,
     pub init_vals_ty: Vec<Type<'a>>,
     pub result: Vec<Type<'a>>,
@@ -293,14 +293,14 @@ pub struct ReduceOp<'a> {
 #[mlir::op("shape.return", format = "attr-dict ($operands^ `:` type($operands))?")]
 pub struct ReturnOp<'a> {
     #[slot(operands_ty)]
-    pub operands: Vec<Value<'a>>,
+    pub operands: Vec<ValueId>,
     pub operands_ty: Vec<Type<'a>>,
 }
 
 #[mlir::op("shape.shape_eq", format = "$shapes attr-dict `:` type($shapes)", results(result))]
 pub struct ShapeEqOp<'a> {
     #[slot(shapes_ty)]
-    pub shapes: Vec<Value<'a>>,
+    pub shapes: Vec<ValueId>,
     pub shapes_ty: Vec<Type<'a>>,
     #[dtype(is = i1)]
     pub result: Type<'a>,
@@ -309,7 +309,7 @@ pub struct ShapeEqOp<'a> {
 #[mlir::op("shape.shape_of", format = "$arg attr-dict `:` type($arg) `->` type($result)", results(result))]
 pub struct ShapeOfOp<'a> {
     #[slot(arg_ty)]
-    pub arg: Value<'a>,
+    pub arg: ValueId,
     pub arg_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -317,7 +317,7 @@ pub struct ShapeOfOp<'a> {
 #[mlir::op("shape.size_to_index", format = "$arg attr-dict `:` type($arg)", results(result))]
 pub struct SizeToIndexOp<'a> {
     #[slot(arg_ty)]
-    pub arg: Value<'a>,
+    pub arg: ValueId,
     pub arg_ty: Type<'a>,
     #[dtype(is = index)]
     pub result: Type<'a>,
@@ -326,9 +326,9 @@ pub struct SizeToIndexOp<'a> {
 #[mlir::op("shape.split_at", results(head, tail))]
 pub struct SplitAtOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     #[slot(index_ty)]
-    pub index: Value<'a>,
+    pub index: ValueId,
     pub operand_ty: Type<'a>,
     pub index_ty: Type<'a>,
     pub head: Type<'a>,
@@ -338,7 +338,7 @@ pub struct SplitAtOp<'a> {
 #[mlir::op("shape.to_extent_tensor", format = "$input attr-dict `:` type($input) `->` type($result)", results(result))]
 pub struct ToExtentTensorOp<'a> {
     #[slot(input_ty)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     pub input_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -346,7 +346,7 @@ pub struct ToExtentTensorOp<'a> {
 #[mlir::op("shape.value_as_shape", format = "$arg attr-dict `:` type($arg) `->` type($result)", results(result))]
 pub struct ValueAsShapeOp<'a> {
     #[slot(arg_ty)]
-    pub arg: Value<'a>,
+    pub arg: ValueId,
     pub arg_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -354,7 +354,7 @@ pub struct ValueAsShapeOp<'a> {
 #[mlir::op("shape.value_of", format = "$arg attr-dict `:` type($result)", results(result))]
 pub struct ValueOfOp<'a> {
     #[slot(arg_ty)]
-    pub arg: Value<'a>,
+    pub arg: ValueId,
     #[dtype(is = "!shape.value_shape")]
     pub arg_ty: Type<'a>,
     pub result: Type<'a>,
@@ -363,9 +363,9 @@ pub struct ValueOfOp<'a> {
 #[mlir::op("shape.with_shape", format = "$operand `,` $shape attr-dict `:` type($operand) `,` type($shape)", results(result))]
 pub struct WithOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     #[slot(shape_ty)]
-    pub shape: Value<'a>,
+    pub shape: ValueId,
     pub operand_ty: Type<'a>,
     pub shape_ty: Type<'a>,
     #[dtype(is = "!shape.value_shape")]
@@ -375,7 +375,7 @@ pub struct WithOp<'a> {
 #[mlir::op("shape.yield", format = "attr-dict ($operands^ `:` type($operands))?")]
 pub struct YieldOp<'a> {
     #[slot(operands_ty)]
-    pub operands: Vec<Value<'a>>,
+    pub operands: Vec<ValueId>,
     pub operands_ty: Vec<Type<'a>>,
 }
 

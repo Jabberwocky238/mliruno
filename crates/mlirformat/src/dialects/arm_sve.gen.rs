@@ -1,15 +1,15 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 
-use mlirformat::{mlir, Attribute, Region, Str, Type, Value, __Vec as Vec};
+use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec as Vec};
 
 #[mlir::op("arm_sve.intr.bfmmla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($res)", results(res))]
 pub struct BfmmlaOp<'a> {
     #[slot(res)]
-    pub acc: Value<'a>,
+    pub acc: ValueId,
     #[slot(src1_ty)]
-    pub src1: Value<'a>,
+    pub src1: ValueId,
     #[slot(src1_ty)]
-    pub src2: Value<'a>,
+    pub src2: ValueId,
     pub src1_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -17,7 +17,7 @@ pub struct BfmmlaOp<'a> {
 #[mlir::op("arm_sve.intr.convert.from.svbool", results(res))]
 pub struct ConvertFromSvboolIntrOp<'a> {
     #[slot(svbool_ty)]
-    pub svbool: Value<'a>,
+    pub svbool: ValueId,
     pub svbool_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -25,7 +25,7 @@ pub struct ConvertFromSvboolIntrOp<'a> {
 #[mlir::op("arm_sve.convert_from_svbool", format = "$source attr-dict `:` type($result)", results(result))]
 pub struct ConvertFromSvboolOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     #[dtype(svbool = result)]
     pub source_ty: Type<'a>,
     pub result: Type<'a>,
@@ -34,7 +34,7 @@ pub struct ConvertFromSvboolOp<'a> {
 #[mlir::op("arm_sve.intr.convert.to.svbool", results(res))]
 pub struct ConvertToSvboolIntrOp<'a> {
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     pub mask_ty: Type<'a>,
     pub res: Type<'a>,
 }
@@ -42,7 +42,7 @@ pub struct ConvertToSvboolIntrOp<'a> {
 #[mlir::op("arm_sve.convert_to_svbool", format = "$source attr-dict `:` type($source)", results(result))]
 pub struct ConvertToSvboolOp<'a> {
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     pub source_ty: Type<'a>,
     #[dtype(svbool = source_ty)]
     pub result: Type<'a>,
@@ -51,7 +51,7 @@ pub struct ConvertToSvboolOp<'a> {
 #[mlir::op("arm_sve.intr.dupq_lane", results(res))]
 pub struct DupQLaneIntrOp<'a> {
     #[slot(v_ty)]
-    pub v: Value<'a>,
+    pub v: ValueId,
     #[attr(int = "i64")]
     pub lane: Attribute<'a>,
     pub v_ty: Type<'a>,
@@ -61,7 +61,7 @@ pub struct DupQLaneIntrOp<'a> {
 #[mlir::op("arm_sve.dupq_lane", format = "$src `[` $lane `]` attr-dict `:` type($dst)", results(dst))]
 pub struct DupQLaneOp<'a> {
     #[slot(dst)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[attr(int = "i64")]
     pub lane: Attribute<'a>,
     pub dst: Type<'a>,
@@ -70,11 +70,11 @@ pub struct DupQLaneOp<'a> {
 #[mlir::op("arm_sve.intr.psel", results(res))]
 pub struct PselIntrOp<'a> {
     #[slot(p1_ty)]
-    pub p1: Value<'a>,
+    pub p1: ValueId,
     #[slot(p2_ty)]
-    pub p2: Value<'a>,
+    pub p2: ValueId,
     #[slot(index_ty)]
-    pub index: Value<'a>,
+    pub index: ValueId,
     pub p1_ty: Type<'a>,
     pub p2_ty: Type<'a>,
     #[dtype(is = i32)]
@@ -85,11 +85,11 @@ pub struct PselIntrOp<'a> {
 #[mlir::op("arm_sve.psel", format = "$p1 `,` $p2 `[` $index `]` attr-dict `:` type($p1) `,` type($p2)", results(result))]
 pub struct PselOp<'a> {
     #[slot(result)]
-    pub p1: Value<'a>,
+    pub p1: ValueId,
     #[slot(p2_ty)]
-    pub p2: Value<'a>,
+    pub p2: ValueId,
     #[slot(index_ty)]
-    pub index: Value<'a>,
+    pub index: ValueId,
     pub p2_ty: Type<'a>,
     #[dtype(is = index)]
     pub index_ty: Type<'a>,
@@ -99,11 +99,11 @@ pub struct PselOp<'a> {
 #[mlir::op("arm_sve.intr.fadd", results(res))]
 pub struct ScalableMaskedAddFIntrOp<'a> {
     #[slot(operand0_ty)]
-    pub operand0: Value<'a>,
+    pub operand0: ValueId,
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand2_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand0_ty: Type<'a>,
     pub operand1_ty: Type<'a>,
     pub operand2_ty: Type<'a>,
@@ -113,11 +113,11 @@ pub struct ScalableMaskedAddFIntrOp<'a> {
 #[mlir::op("arm_sve.masked.addf", format = "$mask `,` $src1 `,` $src2 attr-dict `:` type($mask) `,` type($res)", results(res))]
 pub struct ScalableMaskedAddFOp<'a> {
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(res)]
-    pub src1: Value<'a>,
+    pub src1: ValueId,
     #[slot(res)]
-    pub src2: Value<'a>,
+    pub src2: ValueId,
     #[dtype(i1 = res)]
     pub mask_ty: Type<'a>,
     pub res: Type<'a>,
@@ -126,11 +126,11 @@ pub struct ScalableMaskedAddFOp<'a> {
 #[mlir::op("arm_sve.intr.add", results(res))]
 pub struct ScalableMaskedAddIIntrOp<'a> {
     #[slot(operand0_ty)]
-    pub operand0: Value<'a>,
+    pub operand0: ValueId,
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand2_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand0_ty: Type<'a>,
     pub operand1_ty: Type<'a>,
     pub operand2_ty: Type<'a>,
@@ -140,11 +140,11 @@ pub struct ScalableMaskedAddIIntrOp<'a> {
 #[mlir::op("arm_sve.masked.addi", format = "$mask `,` $src1 `,` $src2 attr-dict `:` type($mask) `,` type($res)", results(res))]
 pub struct ScalableMaskedAddIOp<'a> {
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(res)]
-    pub src1: Value<'a>,
+    pub src1: ValueId,
     #[slot(res)]
-    pub src2: Value<'a>,
+    pub src2: ValueId,
     #[dtype(i1 = res)]
     pub mask_ty: Type<'a>,
     pub res: Type<'a>,
@@ -153,11 +153,11 @@ pub struct ScalableMaskedAddIOp<'a> {
 #[mlir::op("arm_sve.intr.fdiv", results(res))]
 pub struct ScalableMaskedDivFIntrOp<'a> {
     #[slot(operand0_ty)]
-    pub operand0: Value<'a>,
+    pub operand0: ValueId,
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand2_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand0_ty: Type<'a>,
     pub operand1_ty: Type<'a>,
     pub operand2_ty: Type<'a>,
@@ -167,11 +167,11 @@ pub struct ScalableMaskedDivFIntrOp<'a> {
 #[mlir::op("arm_sve.masked.divf", format = "$mask `,` $src1 `,` $src2 attr-dict `:` type($mask) `,` type($res)", results(res))]
 pub struct ScalableMaskedDivFOp<'a> {
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(res)]
-    pub src1: Value<'a>,
+    pub src1: ValueId,
     #[slot(res)]
-    pub src2: Value<'a>,
+    pub src2: ValueId,
     #[dtype(i1 = res)]
     pub mask_ty: Type<'a>,
     pub res: Type<'a>,
@@ -180,11 +180,11 @@ pub struct ScalableMaskedDivFOp<'a> {
 #[mlir::op("arm_sve.intr.fmul", results(res))]
 pub struct ScalableMaskedMulFIntrOp<'a> {
     #[slot(operand0_ty)]
-    pub operand0: Value<'a>,
+    pub operand0: ValueId,
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand2_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand0_ty: Type<'a>,
     pub operand1_ty: Type<'a>,
     pub operand2_ty: Type<'a>,
@@ -194,11 +194,11 @@ pub struct ScalableMaskedMulFIntrOp<'a> {
 #[mlir::op("arm_sve.masked.mulf", format = "$mask `,` $src1 `,` $src2 attr-dict `:` type($mask) `,` type($res)", results(res))]
 pub struct ScalableMaskedMulFOp<'a> {
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(res)]
-    pub src1: Value<'a>,
+    pub src1: ValueId,
     #[slot(res)]
-    pub src2: Value<'a>,
+    pub src2: ValueId,
     #[dtype(i1 = res)]
     pub mask_ty: Type<'a>,
     pub res: Type<'a>,
@@ -207,11 +207,11 @@ pub struct ScalableMaskedMulFOp<'a> {
 #[mlir::op("arm_sve.intr.mul", results(res))]
 pub struct ScalableMaskedMulIIntrOp<'a> {
     #[slot(operand0_ty)]
-    pub operand0: Value<'a>,
+    pub operand0: ValueId,
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand2_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand0_ty: Type<'a>,
     pub operand1_ty: Type<'a>,
     pub operand2_ty: Type<'a>,
@@ -221,11 +221,11 @@ pub struct ScalableMaskedMulIIntrOp<'a> {
 #[mlir::op("arm_sve.masked.muli", format = "$mask `,` $src1 `,` $src2 attr-dict `:` type($mask) `,` type($res)", results(res))]
 pub struct ScalableMaskedMulIOp<'a> {
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(res)]
-    pub src1: Value<'a>,
+    pub src1: ValueId,
     #[slot(res)]
-    pub src2: Value<'a>,
+    pub src2: ValueId,
     #[dtype(i1 = res)]
     pub mask_ty: Type<'a>,
     pub res: Type<'a>,
@@ -234,11 +234,11 @@ pub struct ScalableMaskedMulIOp<'a> {
 #[mlir::op("arm_sve.intr.sdiv", results(res))]
 pub struct ScalableMaskedSDivIIntrOp<'a> {
     #[slot(operand0_ty)]
-    pub operand0: Value<'a>,
+    pub operand0: ValueId,
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand2_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand0_ty: Type<'a>,
     pub operand1_ty: Type<'a>,
     pub operand2_ty: Type<'a>,
@@ -248,11 +248,11 @@ pub struct ScalableMaskedSDivIIntrOp<'a> {
 #[mlir::op("arm_sve.masked.divi_signed", format = "$mask `,` $src1 `,` $src2 attr-dict `:` type($mask) `,` type($res)", results(res))]
 pub struct ScalableMaskedSDivIOp<'a> {
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(res)]
-    pub src1: Value<'a>,
+    pub src1: ValueId,
     #[slot(res)]
-    pub src2: Value<'a>,
+    pub src2: ValueId,
     #[dtype(i1 = res)]
     pub mask_ty: Type<'a>,
     pub res: Type<'a>,
@@ -261,11 +261,11 @@ pub struct ScalableMaskedSDivIOp<'a> {
 #[mlir::op("arm_sve.intr.fsub", results(res))]
 pub struct ScalableMaskedSubFIntrOp<'a> {
     #[slot(operand0_ty)]
-    pub operand0: Value<'a>,
+    pub operand0: ValueId,
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand2_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand0_ty: Type<'a>,
     pub operand1_ty: Type<'a>,
     pub operand2_ty: Type<'a>,
@@ -275,11 +275,11 @@ pub struct ScalableMaskedSubFIntrOp<'a> {
 #[mlir::op("arm_sve.masked.subf", format = "$mask `,` $src1 `,` $src2 attr-dict `:` type($mask) `,` type($res)", results(res))]
 pub struct ScalableMaskedSubFOp<'a> {
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(res)]
-    pub src1: Value<'a>,
+    pub src1: ValueId,
     #[slot(res)]
-    pub src2: Value<'a>,
+    pub src2: ValueId,
     #[dtype(i1 = res)]
     pub mask_ty: Type<'a>,
     pub res: Type<'a>,
@@ -288,11 +288,11 @@ pub struct ScalableMaskedSubFOp<'a> {
 #[mlir::op("arm_sve.intr.sub", results(res))]
 pub struct ScalableMaskedSubIIntrOp<'a> {
     #[slot(operand0_ty)]
-    pub operand0: Value<'a>,
+    pub operand0: ValueId,
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand2_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand0_ty: Type<'a>,
     pub operand1_ty: Type<'a>,
     pub operand2_ty: Type<'a>,
@@ -302,11 +302,11 @@ pub struct ScalableMaskedSubIIntrOp<'a> {
 #[mlir::op("arm_sve.masked.subi", format = "$mask `,` $src1 `,` $src2 attr-dict `:` type($mask) `,` type($res)", results(res))]
 pub struct ScalableMaskedSubIOp<'a> {
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(res)]
-    pub src1: Value<'a>,
+    pub src1: ValueId,
     #[slot(res)]
-    pub src2: Value<'a>,
+    pub src2: ValueId,
     #[dtype(i1 = res)]
     pub mask_ty: Type<'a>,
     pub res: Type<'a>,
@@ -315,11 +315,11 @@ pub struct ScalableMaskedSubIOp<'a> {
 #[mlir::op("arm_sve.intr.udiv", results(res))]
 pub struct ScalableMaskedUDivIIntrOp<'a> {
     #[slot(operand0_ty)]
-    pub operand0: Value<'a>,
+    pub operand0: ValueId,
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand2_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand0_ty: Type<'a>,
     pub operand1_ty: Type<'a>,
     pub operand2_ty: Type<'a>,
@@ -329,11 +329,11 @@ pub struct ScalableMaskedUDivIIntrOp<'a> {
 #[mlir::op("arm_sve.masked.divi_unsigned", format = "$mask `,` $src1 `,` $src2 attr-dict `:` type($mask) `,` type($res)", results(res))]
 pub struct ScalableMaskedUDivIOp<'a> {
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(res)]
-    pub src1: Value<'a>,
+    pub src1: ValueId,
     #[slot(res)]
-    pub src2: Value<'a>,
+    pub src2: ValueId,
     #[dtype(i1 = res)]
     pub mask_ty: Type<'a>,
     pub res: Type<'a>,
@@ -342,11 +342,11 @@ pub struct ScalableMaskedUDivIOp<'a> {
 #[mlir::op("arm_sve.intr.sdot", results(res))]
 pub struct SdotIntrOp<'a> {
     #[slot(operand0_ty)]
-    pub operand0: Value<'a>,
+    pub operand0: ValueId,
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand2_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand0_ty: Type<'a>,
     pub operand1_ty: Type<'a>,
     pub operand2_ty: Type<'a>,
@@ -356,11 +356,11 @@ pub struct SdotIntrOp<'a> {
 #[mlir::op("arm_sve.sdot", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($dst)", results(dst))]
 pub struct SdotOp<'a> {
     #[slot(dst)]
-    pub acc: Value<'a>,
+    pub acc: ValueId,
     #[slot(src1_ty)]
-    pub src1: Value<'a>,
+    pub src1: ValueId,
     #[slot(src1_ty)]
-    pub src2: Value<'a>,
+    pub src2: ValueId,
     pub src1_ty: Type<'a>,
     pub dst: Type<'a>,
 }
@@ -368,11 +368,11 @@ pub struct SdotOp<'a> {
 #[mlir::op("arm_sve.intr.smmla", results(res))]
 pub struct SmmlaIntrOp<'a> {
     #[slot(operand0_ty)]
-    pub operand0: Value<'a>,
+    pub operand0: ValueId,
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand2_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand0_ty: Type<'a>,
     pub operand1_ty: Type<'a>,
     pub operand2_ty: Type<'a>,
@@ -382,11 +382,11 @@ pub struct SmmlaIntrOp<'a> {
 #[mlir::op("arm_sve.smmla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($dst)", results(dst))]
 pub struct SmmlaOp<'a> {
     #[slot(dst)]
-    pub acc: Value<'a>,
+    pub acc: ValueId,
     #[slot(src1_ty)]
-    pub src1: Value<'a>,
+    pub src1: ValueId,
     #[slot(src1_ty)]
-    pub src2: Value<'a>,
+    pub src2: ValueId,
     pub src1_ty: Type<'a>,
     pub dst: Type<'a>,
 }
@@ -394,11 +394,11 @@ pub struct SmmlaOp<'a> {
 #[mlir::op("arm_sve.intr.udot", results(res))]
 pub struct UdotIntrOp<'a> {
     #[slot(operand0_ty)]
-    pub operand0: Value<'a>,
+    pub operand0: ValueId,
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand2_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand0_ty: Type<'a>,
     pub operand1_ty: Type<'a>,
     pub operand2_ty: Type<'a>,
@@ -408,11 +408,11 @@ pub struct UdotIntrOp<'a> {
 #[mlir::op("arm_sve.udot", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($dst)", results(dst))]
 pub struct UdotOp<'a> {
     #[slot(dst)]
-    pub acc: Value<'a>,
+    pub acc: ValueId,
     #[slot(src1_ty)]
-    pub src1: Value<'a>,
+    pub src1: ValueId,
     #[slot(src1_ty)]
-    pub src2: Value<'a>,
+    pub src2: ValueId,
     pub src1_ty: Type<'a>,
     pub dst: Type<'a>,
 }
@@ -420,11 +420,11 @@ pub struct UdotOp<'a> {
 #[mlir::op("arm_sve.intr.ummla", results(res))]
 pub struct UmmlaIntrOp<'a> {
     #[slot(operand0_ty)]
-    pub operand0: Value<'a>,
+    pub operand0: ValueId,
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand2_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand0_ty: Type<'a>,
     pub operand1_ty: Type<'a>,
     pub operand2_ty: Type<'a>,
@@ -434,11 +434,11 @@ pub struct UmmlaIntrOp<'a> {
 #[mlir::op("arm_sve.ummla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($dst)", results(dst))]
 pub struct UmmlaOp<'a> {
     #[slot(dst)]
-    pub acc: Value<'a>,
+    pub acc: ValueId,
     #[slot(src1_ty)]
-    pub src1: Value<'a>,
+    pub src1: ValueId,
     #[slot(src1_ty)]
-    pub src2: Value<'a>,
+    pub src2: ValueId,
     pub src1_ty: Type<'a>,
     pub dst: Type<'a>,
 }
@@ -446,11 +446,11 @@ pub struct UmmlaOp<'a> {
 #[mlir::op("arm_sve.intr.usmmla", results(res))]
 pub struct UsmmlaIntrOp<'a> {
     #[slot(operand0_ty)]
-    pub operand0: Value<'a>,
+    pub operand0: ValueId,
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand2_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand0_ty: Type<'a>,
     pub operand1_ty: Type<'a>,
     pub operand2_ty: Type<'a>,
@@ -460,11 +460,11 @@ pub struct UsmmlaIntrOp<'a> {
 #[mlir::op("arm_sve.usmmla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($dst)", results(dst))]
 pub struct UsmmlaOp<'a> {
     #[slot(dst)]
-    pub acc: Value<'a>,
+    pub acc: ValueId,
     #[slot(src1_ty)]
-    pub src1: Value<'a>,
+    pub src1: ValueId,
     #[slot(src1_ty)]
-    pub src2: Value<'a>,
+    pub src2: ValueId,
     pub src1_ty: Type<'a>,
     pub dst: Type<'a>,
 }
@@ -472,9 +472,9 @@ pub struct UsmmlaOp<'a> {
 #[mlir::op("arm_sve.intr.whilelt", results(res))]
 pub struct WhileLTIntrOp<'a> {
     #[slot(base_ty)]
-    pub base: Value<'a>,
+    pub base: ValueId,
     #[slot(n_ty)]
-    pub n: Value<'a>,
+    pub n: ValueId,
     #[dtype(is = i64)]
     pub base_ty: Type<'a>,
     #[dtype(is = i64)]
@@ -485,9 +485,9 @@ pub struct WhileLTIntrOp<'a> {
 #[mlir::op("arm_sve.intr.zip.x2", results(res))]
 pub struct ZipX2IntrOp<'a> {
     #[slot(v1_ty)]
-    pub v1: Value<'a>,
+    pub v1: ValueId,
     #[slot(v2_ty)]
-    pub v2: Value<'a>,
+    pub v2: ValueId,
     pub v1_ty: Type<'a>,
     pub v2_ty: Type<'a>,
     pub res: Type<'a>,
@@ -496,9 +496,9 @@ pub struct ZipX2IntrOp<'a> {
 #[mlir::op("arm_sve.zip.x2", format = "$sourceV1 `,` $sourceV2 attr-dict `:` type($sourceV1)", results(result_v1, result_v2))]
 pub struct ZipX2Op<'a> {
     #[slot(result_v1, name = "sourceV1")]
-    pub source_v1: Value<'a>,
+    pub source_v1: ValueId,
     #[slot(result_v1, name = "sourceV2")]
-    pub source_v2: Value<'a>,
+    pub source_v2: ValueId,
     pub result_v1: Type<'a>,
     #[dtype(eq = result_v1)]
     pub result_v2: Type<'a>,
@@ -507,13 +507,13 @@ pub struct ZipX2Op<'a> {
 #[mlir::op("arm_sve.intr.zip.x4", results(res))]
 pub struct ZipX4IntrOp<'a> {
     #[slot(v1_ty)]
-    pub v1: Value<'a>,
+    pub v1: ValueId,
     #[slot(v2_ty)]
-    pub v2: Value<'a>,
+    pub v2: ValueId,
     #[slot(v3_ty)]
-    pub v3: Value<'a>,
+    pub v3: ValueId,
     #[slot(v4_ty)]
-    pub v4: Value<'a>,
+    pub v4: ValueId,
     pub v1_ty: Type<'a>,
     pub v2_ty: Type<'a>,
     pub v3_ty: Type<'a>,
@@ -524,13 +524,13 @@ pub struct ZipX4IntrOp<'a> {
 #[mlir::op("arm_sve.zip.x4", format = "$sourceV1 `,` $sourceV2 `,` $sourceV3 `,` $sourceV4 attr-dict `:` type($sourceV1)", results(result_v1, result_v2, result_v3, result_v4))]
 pub struct ZipX4Op<'a> {
     #[slot(result_v1, name = "sourceV1")]
-    pub source_v1: Value<'a>,
+    pub source_v1: ValueId,
     #[slot(result_v1, name = "sourceV2")]
-    pub source_v2: Value<'a>,
+    pub source_v2: ValueId,
     #[slot(result_v1, name = "sourceV3")]
-    pub source_v3: Value<'a>,
+    pub source_v3: ValueId,
     #[slot(result_v1, name = "sourceV4")]
-    pub source_v4: Value<'a>,
+    pub source_v4: ValueId,
     pub result_v1: Type<'a>,
     #[dtype(eq = result_v1)]
     pub result_v2: Type<'a>,

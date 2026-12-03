@@ -1,11 +1,11 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 
-use mlirformat::{mlir, Attribute, Region, Str, Type, Value, __Vec as Vec};
+use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec as Vec};
 
 #[mlir::op("pdl.apply_native_constraint", format = "$name `(` $args `:` type($args) `)` (`:` type($results)^ )? attr-dict", results(results))]
 pub struct ApplyNativeConstraintOp<'a> {
     #[slot(args_ty)]
-    pub args: Vec<Value<'a>>,
+    pub args: Vec<ValueId>,
     pub name: Attribute<'a>,
     #[attr(name = "isNegated", default = "false")]
     pub is_negated: Option<Attribute<'a>>,
@@ -16,7 +16,7 @@ pub struct ApplyNativeConstraintOp<'a> {
 #[mlir::op("pdl.apply_native_rewrite", format = "$name (`(` $args^ `:` type($args) `)`)? (`:` type($results)^)? attr-dict", results(results))]
 pub struct ApplyNativeRewriteOp<'a> {
     #[slot(args_ty)]
-    pub args: Vec<Value<'a>>,
+    pub args: Vec<ValueId>,
     pub name: Attribute<'a>,
     pub args_ty: Vec<Type<'a>>,
     pub results: Vec<Type<'a>>,
@@ -25,7 +25,7 @@ pub struct ApplyNativeRewriteOp<'a> {
 #[mlir::op("pdl.attribute", format = "(`:` $valueType^)? (`=` $value^)? attr-dict-with-keyword", results(attr))]
 pub struct AttributeOp<'a> {
     #[slot(value_type_ty, name = "valueType")]
-    pub value_type: Vec<Value<'a>>,
+    pub value_type: Vec<ValueId>,
     pub value: Option<Attribute<'a>>,
     #[dtype(is = "!pdl.type")]
     pub value_type_ty: Type<'a>,
@@ -36,7 +36,7 @@ pub struct AttributeOp<'a> {
 #[mlir::op("pdl.erase", format = "$opValue attr-dict")]
 pub struct EraseOp<'a> {
     #[slot(op_value_ty, name = "opValue")]
-    pub op_value: Value<'a>,
+    pub op_value: ValueId,
     #[dtype(is = "!pdl.operation")]
     pub op_value_ty: Type<'a>,
 }
@@ -44,7 +44,7 @@ pub struct EraseOp<'a> {
 #[mlir::op("pdl.operand", format = "(`:` $valueType^)? attr-dict", results(value))]
 pub struct OperandOp<'a> {
     #[slot(value_type_ty, name = "valueType")]
-    pub value_type: Vec<Value<'a>>,
+    pub value_type: Vec<ValueId>,
     #[dtype(is = "!pdl.type")]
     pub value_type_ty: Type<'a>,
     #[dtype(is = "!pdl.value")]
@@ -54,7 +54,7 @@ pub struct OperandOp<'a> {
 #[mlir::op("pdl.operands", format = "(`:` $valueType^)? attr-dict", results(value))]
 pub struct OperandsOp<'a> {
     #[slot(value_type_ty, name = "valueType")]
-    pub value_type: Vec<Value<'a>>,
+    pub value_type: Vec<ValueId>,
     #[dtype(is = "!pdl.range<type>", strip = "pdl.range")]
     pub value_type_ty: Type<'a>,
     #[dtype(is = "!pdl.range<value>", strip = "pdl.range")]
@@ -64,11 +64,11 @@ pub struct OperandsOp<'a> {
 #[mlir::op("pdl.operation", results(op))]
 pub struct OperationOp<'a> {
     #[slot(operand_values_ty, name = "operandValues")]
-    pub operand_values: Vec<Value<'a>>,
+    pub operand_values: Vec<ValueId>,
     #[slot(attribute_values_ty, name = "attributeValues")]
-    pub attribute_values: Vec<Value<'a>>,
+    pub attribute_values: Vec<ValueId>,
     #[slot(type_values_ty, name = "typeValues")]
-    pub type_values: Vec<Value<'a>>,
+    pub type_values: Vec<ValueId>,
     #[attr(name = "opName")]
     pub op_name: Option<Attribute<'a>>,
     #[attr(name = "attributeValueNames")]
@@ -88,13 +88,13 @@ pub struct PatternOp<'a> {
     #[attr(symbol)]
     pub sym_name: Option<Attribute<'a>>,
     #[region(name = "bodyRegion")]
-    pub body_region: Region<'a>,
+    pub body_region: RegionId,
 }
 
 #[mlir::op("pdl.range", results(result))]
 pub struct RangeOp<'a> {
     #[slot(arguments_ty)]
-    pub arguments: Vec<Value<'a>>,
+    pub arguments: Vec<ValueId>,
     pub arguments_ty: Vec<Type<'a>>,
     #[dtype(strip = "pdl.range")]
     pub result: Type<'a>,
@@ -103,11 +103,11 @@ pub struct RangeOp<'a> {
 #[mlir::op("pdl.replace", format = "$opValue `with` (`(` $replValues^ `:` type($replValues) `)`)? ($replOperation^)? attr-dict")]
 pub struct ReplaceOp<'a> {
     #[slot(op_value_ty, name = "opValue")]
-    pub op_value: Value<'a>,
+    pub op_value: ValueId,
     #[slot(repl_operation_ty, name = "replOperation")]
-    pub repl_operation: Vec<Value<'a>>,
+    pub repl_operation: Vec<ValueId>,
     #[slot(repl_values_ty, name = "replValues")]
-    pub repl_values: Vec<Value<'a>>,
+    pub repl_values: Vec<ValueId>,
     #[dtype(is = "!pdl.operation")]
     pub op_value_ty: Type<'a>,
     #[dtype(is = "!pdl.operation")]
@@ -118,7 +118,7 @@ pub struct ReplaceOp<'a> {
 #[mlir::op("pdl.result", format = "$index `of` $parent attr-dict", results(val))]
 pub struct ResultOp<'a> {
     #[slot(parent_ty)]
-    pub parent: Value<'a>,
+    pub parent: ValueId,
     #[attr(int = "i32")]
     pub index: Attribute<'a>,
     #[dtype(is = "!pdl.operation")]
@@ -130,7 +130,7 @@ pub struct ResultOp<'a> {
 #[mlir::op("pdl.results", results(val))]
 pub struct ResultsOp<'a> {
     #[slot(parent_ty)]
-    pub parent: Value<'a>,
+    pub parent: ValueId,
     #[attr(int = "i32")]
     pub index: Option<Attribute<'a>>,
     #[dtype(is = "!pdl.operation")]
@@ -141,12 +141,12 @@ pub struct ResultsOp<'a> {
 #[mlir::op("pdl.rewrite", format = "($root^)? (`with` $name^ (`(` $externalArgs^ `:` type($externalArgs) `)`)?)? ($bodyRegion^)? attr-dict-with-keyword")]
 pub struct RewriteOp<'a> {
     #[slot(root_ty)]
-    pub root: Vec<Value<'a>>,
+    pub root: Vec<ValueId>,
     #[slot(external_args_ty, name = "externalArgs")]
-    pub external_args: Vec<Value<'a>>,
+    pub external_args: Vec<ValueId>,
     pub name: Option<Attribute<'a>>,
     #[region(name = "bodyRegion")]
-    pub body_region: Region<'a>,
+    pub body_region: RegionId,
     #[dtype(is = "!pdl.operation")]
     pub root_ty: Type<'a>,
     pub external_args_ty: Vec<Type<'a>>,

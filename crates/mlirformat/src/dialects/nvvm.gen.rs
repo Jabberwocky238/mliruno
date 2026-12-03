@@ -1,13 +1,13 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 
-use mlirformat::{mlir, Attribute, Region, Str, Type, Value, __Vec as Vec};
+use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec as Vec};
 
 #[mlir::op("nvvm.addf", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res))]
 pub struct AddFOp<'a> {
     #[slot(res)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(res)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[attr(dialect = "nvvm.fp_rnd_mode", default = "<none>")]
     pub rnd: Option<Attribute<'a>>,
     #[attr(dialect = "nvvm.sat_mode", default = "<none>")]
@@ -26,9 +26,9 @@ pub struct AggrSmemSize<'a> {
 #[mlir::op("nvvm.barrier.arrive", format = "(`id` `=` $barrierId^)? `number_of_threads` `=` $numberOfThreads attr-dict")]
 pub struct BarrierArriveOp<'a> {
     #[slot(barrier_id_ty, name = "barrierId")]
-    pub barrier_id: Vec<Value<'a>>,
+    pub barrier_id: Vec<ValueId>,
     #[slot(number_of_threads_ty, name = "numberOfThreads")]
-    pub number_of_threads: Value<'a>,
+    pub number_of_threads: ValueId,
     #[attr(default = "true")]
     pub aligned: Option<Attribute<'a>>,
     #[dtype(is = i32)]
@@ -40,9 +40,9 @@ pub struct BarrierArriveOp<'a> {
 #[mlir::op("nvvm.barrier", format = "(`id` `=` $barrierId^)? (`number_of_threads` `=` $numberOfThreads^)? attr-dict")]
 pub struct BarrierOp<'a> {
     #[slot(barrier_id_ty, name = "barrierId")]
-    pub barrier_id: Vec<Value<'a>>,
+    pub barrier_id: Vec<ValueId>,
     #[slot(number_of_threads_ty, name = "numberOfThreads")]
-    pub number_of_threads: Vec<Value<'a>>,
+    pub number_of_threads: Vec<ValueId>,
     #[attr(default = "true")]
     pub aligned: Option<Attribute<'a>>,
     #[dtype(is = i32)]
@@ -54,9 +54,9 @@ pub struct BarrierOp<'a> {
 #[mlir::op("nvvm.barrier.reduction", format = "qualified($reductionOp) $reductionPredicate (`id` `=` $barrierId^)? `->` type($res) attr-dict", results(res))]
 pub struct BarrierReductionOp<'a> {
     #[slot(barrier_id_ty, name = "barrierId")]
-    pub barrier_id: Vec<Value<'a>>,
+    pub barrier_id: Vec<ValueId>,
     #[slot(reduction_predicate_ty, name = "reductionPredicate")]
-    pub reduction_predicate: Value<'a>,
+    pub reduction_predicate: ValueId,
     #[attr(name = "reductionOp", dialect = "nvvm.reduction")]
     pub reduction_op: Attribute<'a>,
     #[attr(default = "true")]
@@ -148,9 +148,9 @@ pub struct Breakpoint<'a> {
 #[mlir::op("nvvm.st.bulk", format = "$addr `,` `size` `=` $size (`,` `init` `=` $initVal^)? attr-dict `:` type($addr)")]
 pub struct BulkStoreOp<'a> {
     #[slot(addr_ty)]
-    pub addr: Value<'a>,
+    pub addr: ValueId,
     #[slot(size_ty)]
-    pub size: Value<'a>,
+    pub size: ValueId,
     #[attr(name = "initVal", int = "i64", default = "0")]
     pub init_val: Option<Attribute<'a>>,
     pub addr_ty: Type<'a>,
@@ -271,7 +271,7 @@ pub struct ClusterIdZOp<'a> {
 #[mlir::op("nvvm.clusterlaunchcontrol.query.cancel", format = "`query` `=` $query_type `,` $try_cancel_response attr-dict `:` type($res)", results(res))]
 pub struct ClusterLaunchControlQueryCancelOp<'a> {
     #[slot(try_cancel_response_ty)]
-    pub try_cancel_response: Value<'a>,
+    pub try_cancel_response: ValueId,
     #[attr(dialect = "nvvm<cluster_launch_control_query_type")]
     pub query_type: Attribute<'a>,
     #[dtype(is = i128)]
@@ -282,9 +282,9 @@ pub struct ClusterLaunchControlQueryCancelOp<'a> {
 #[mlir::op("nvvm.clusterlaunchcontrol.try.cancel", format = "(`multicast` $multicast^ `,`)? $smemAddress `,` $mbarrier attr-dict")]
 pub struct ClusterLaunchControlTryCancelOp<'a> {
     #[slot(smem_address_ty, name = "smemAddress")]
-    pub smem_address: Value<'a>,
+    pub smem_address: ValueId,
     #[slot(mbarrier_ty)]
-    pub mbarrier: Value<'a>,
+    pub mbarrier: ValueId,
     pub multicast: bool,
     #[dtype(is = "!llvm.ptr<3>", strip = "llvm.ptr")]
     pub smem_address_ty: Type<'a>,
@@ -300,7 +300,7 @@ pub struct ClusterWaitOp<'a> {
 #[mlir::op("nvvm.convert.bf16x2.to.f4x2", format = "$src attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst))]
 pub struct ConvertBF16x2ToF4x2Op<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[attr(default = "false")]
     pub relu: Option<Attribute<'a>>,
     #[attr(name = "dstTy")]
@@ -313,7 +313,7 @@ pub struct ConvertBF16x2ToF4x2Op<'a> {
 #[mlir::op("nvvm.convert.bf16x2.to.f6x2", format = "$src attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst))]
 pub struct ConvertBF16x2ToF6x2Op<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[attr(default = "false")]
     pub relu: Option<Attribute<'a>>,
     #[attr(name = "dstTy")]
@@ -325,7 +325,7 @@ pub struct ConvertBF16x2ToF6x2Op<'a> {
 #[mlir::op("nvvm.convert.bf16x2.to.f8x2", format = "$src attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst))]
 pub struct ConvertBF16x2ToF8x2Op<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[attr(dialect = "nvvm.fp_rnd_mode", default = "<none>")]
     pub rnd: Option<Attribute<'a>>,
     #[attr(dialect = "nvvm.sat_mode", default = "<none>")]
@@ -341,9 +341,9 @@ pub struct ConvertBF16x2ToF8x2Op<'a> {
 #[mlir::op("nvvm.convert.bf16x2.to.s2f6x2", format = "$src (`,` $scaleFactor^)? attr-dict `:` type($src) `->` type($dst)", results(dst))]
 pub struct ConvertBF16x2ToS2F6x2Op<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(scale_factor_ty, name = "scaleFactor")]
-    pub scale_factor: Vec<Value<'a>>,
+    pub scale_factor: Vec<ValueId>,
     #[attr(default = "false")]
     pub relu: Option<Attribute<'a>>,
     pub src_ty: Type<'a>,
@@ -355,7 +355,7 @@ pub struct ConvertBF16x2ToS2F6x2Op<'a> {
 #[mlir::op("nvvm.convert.f16x2.to.f4x2", format = "$src attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst))]
 pub struct ConvertF16x2ToF4x2Op<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[attr(default = "false")]
     pub relu: Option<Attribute<'a>>,
     #[attr(name = "dstTy")]
@@ -368,7 +368,7 @@ pub struct ConvertF16x2ToF4x2Op<'a> {
 #[mlir::op("nvvm.convert.f16x2.to.f6x2", format = "$src attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst))]
 pub struct ConvertF16x2ToF6x2Op<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[attr(default = "false")]
     pub relu: Option<Attribute<'a>>,
     #[attr(name = "dstTy")]
@@ -380,7 +380,7 @@ pub struct ConvertF16x2ToF6x2Op<'a> {
 #[mlir::op("nvvm.convert.f16x2.to.f8x2", format = "$a attr-dict `:` type($a) `->` type($dst) `(` $dstTy `)`", results(dst))]
 pub struct ConvertF16x2ToF8x2Op<'a> {
     #[slot(a_ty)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[attr(default = "false")]
     pub relu: Option<Attribute<'a>>,
     #[attr(name = "dstTy")]
@@ -392,11 +392,11 @@ pub struct ConvertF16x2ToF8x2Op<'a> {
 #[mlir::op("nvvm.convert.f32x2.to.bf16x2", format = "$src_hi `,` $src_lo (`,` $random_bits^)? attr-dict `:` type($dst)", results(dst))]
 pub struct ConvertF32x2ToBF16x2Op<'a> {
     #[slot(src_hi_ty)]
-    pub src_hi: Value<'a>,
+    pub src_hi: ValueId,
     #[slot(src_lo_ty)]
-    pub src_lo: Value<'a>,
+    pub src_lo: ValueId,
     #[slot(random_bits_ty)]
-    pub random_bits: Vec<Value<'a>>,
+    pub random_bits: Vec<ValueId>,
     #[attr(dialect = "nvvm.fp_rnd_mode", default = "<none>")]
     pub rnd: Option<Attribute<'a>>,
     #[attr(dialect = "nvvm.sat_mode", default = "<none>")]
@@ -415,11 +415,11 @@ pub struct ConvertF32x2ToBF16x2Op<'a> {
 #[mlir::op("nvvm.convert.f32x2.to.f16x2", format = "$src_hi `,` $src_lo (`,` $random_bits^)? attr-dict `:` type($dst)", results(dst))]
 pub struct ConvertF32x2ToF16x2Op<'a> {
     #[slot(src_hi_ty)]
-    pub src_hi: Value<'a>,
+    pub src_hi: ValueId,
     #[slot(src_lo_ty)]
-    pub src_lo: Value<'a>,
+    pub src_lo: ValueId,
     #[slot(random_bits_ty)]
-    pub random_bits: Vec<Value<'a>>,
+    pub random_bits: Vec<ValueId>,
     #[attr(dialect = "nvvm.fp_rnd_mode", default = "<none>")]
     pub rnd: Option<Attribute<'a>>,
     #[attr(dialect = "nvvm.sat_mode", default = "<none>")]
@@ -438,9 +438,9 @@ pub struct ConvertF32x2ToF16x2Op<'a> {
 #[mlir::op("nvvm.convert.f32x2.to.f4x2", format = "$a `,` $b attr-dict `:` type($dst) `(` $dstTy `)`", results(dst))]
 pub struct ConvertF32x2ToF4x2Op<'a> {
     #[slot(a_ty)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(b_ty)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     #[attr(default = "false")]
     pub relu: Option<Attribute<'a>>,
     #[attr(name = "dstTy")]
@@ -456,9 +456,9 @@ pub struct ConvertF32x2ToF4x2Op<'a> {
 #[mlir::op("nvvm.convert.f32x2.to.f6x2", format = "$a `,` $b attr-dict `:` type($dst) `(` $dstTy `)`", results(dst))]
 pub struct ConvertF32x2ToF6x2Op<'a> {
     #[slot(a_ty)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(b_ty)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     #[attr(default = "false")]
     pub relu: Option<Attribute<'a>>,
     #[attr(name = "dstTy")]
@@ -473,9 +473,9 @@ pub struct ConvertF32x2ToF6x2Op<'a> {
 #[mlir::op("nvvm.convert.f32x2.to.f8x2", format = "$a `,` $b attr-dict `:` type($dst) `(` $dstTy `)`", results(dst))]
 pub struct ConvertF32x2ToF8x2Op<'a> {
     #[slot(a_ty)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(b_ty)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     #[attr(dialect = "nvvm.fp_rnd_mode", default = "<none>")]
     pub rnd: Option<Attribute<'a>>,
     #[attr(dialect = "nvvm.sat_mode", default = "<none>")]
@@ -494,11 +494,11 @@ pub struct ConvertF32x2ToF8x2Op<'a> {
 #[mlir::op("nvvm.convert.f32x2.to.s2f6x2", format = "$a `,` $b (`,` $scaleFactor^)? attr-dict `:` type($dst)", results(dst))]
 pub struct ConvertF32x2ToS2F6x2Op<'a> {
     #[slot(a_ty)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(b_ty)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     #[slot(scale_factor_ty, name = "scaleFactor")]
-    pub scale_factor: Vec<Value<'a>>,
+    pub scale_factor: Vec<ValueId>,
     #[attr(default = "false")]
     pub relu: Option<Attribute<'a>>,
     #[dtype(is = f32)]
@@ -513,9 +513,9 @@ pub struct ConvertF32x2ToS2F6x2Op<'a> {
 #[mlir::op("nvvm.convert.f32x4.to.f4x4", format = "$src `,` $rbits attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst))]
 pub struct ConvertF32x4ToF4x4Op<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(rbits_ty)]
-    pub rbits: Value<'a>,
+    pub rbits: ValueId,
     #[attr(default = "false")]
     pub relu: Option<Attribute<'a>>,
     #[attr(name = "dstTy")]
@@ -530,9 +530,9 @@ pub struct ConvertF32x4ToF4x4Op<'a> {
 #[mlir::op("nvvm.convert.f32x4.to.f6x4", format = "$src `,` $rbits attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst))]
 pub struct ConvertF32x4ToF6x4Op<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(rbits_ty)]
-    pub rbits: Value<'a>,
+    pub rbits: ValueId,
     #[attr(default = "false")]
     pub relu: Option<Attribute<'a>>,
     #[attr(name = "dstTy")]
@@ -546,9 +546,9 @@ pub struct ConvertF32x4ToF6x4Op<'a> {
 #[mlir::op("nvvm.convert.f32x4.to.f8x4", format = "$src `,` $rbits attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst))]
 pub struct ConvertF32x4ToF8x4Op<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(rbits_ty)]
-    pub rbits: Value<'a>,
+    pub rbits: ValueId,
     #[attr(default = "false")]
     pub relu: Option<Attribute<'a>>,
     #[attr(name = "dstTy")]
@@ -562,9 +562,9 @@ pub struct ConvertF32x4ToF8x4Op<'a> {
 #[mlir::op("nvvm.convert.f4x2.to.bf16x2", format = "$src (`,` $scaleFactor^)? attr-dict `:` type($src) `(` $srcType `)` `->` type($dst)", results(dst))]
 pub struct ConvertF4x2ToBF16x2Op<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(scale_factor_ty, name = "scaleFactor")]
-    pub scale_factor: Vec<Value<'a>>,
+    pub scale_factor: Vec<ValueId>,
     #[attr(name = "srcType")]
     pub src_type: Attribute<'a>,
     #[attr(dialect = "nvvm.sat_mode", default = "<none>")]
@@ -581,7 +581,7 @@ pub struct ConvertF4x2ToBF16x2Op<'a> {
 #[mlir::op("nvvm.convert.f4x2.to.f16x2", format = "$src attr-dict `:` type($src) `(` $srcType `)` `->` type($dst)", results(dst))]
 pub struct ConvertF4x2ToF16x2Op<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[attr(name = "srcType")]
     pub src_type: Attribute<'a>,
     #[attr(default = "false")]
@@ -594,9 +594,9 @@ pub struct ConvertF4x2ToF16x2Op<'a> {
 #[mlir::op("nvvm.convert.f6x2.to.bf16x2", format = "$src (`,` $scaleFactor^)? attr-dict `:` type($src) `(` $srcType `)` `->` type($dst)", results(dst))]
 pub struct ConvertF6x2ToBF16x2Op<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(scale_factor_ty, name = "scaleFactor")]
-    pub scale_factor: Vec<Value<'a>>,
+    pub scale_factor: Vec<ValueId>,
     #[attr(name = "srcType")]
     pub src_type: Attribute<'a>,
     #[attr(dialect = "nvvm.sat_mode", default = "<none>")]
@@ -612,7 +612,7 @@ pub struct ConvertF6x2ToBF16x2Op<'a> {
 #[mlir::op("nvvm.convert.f6x2.to.f16x2", format = "$src attr-dict `:` type($src) `(` $srcType `)` `->` type($dst)", results(dst))]
 pub struct ConvertF6x2ToF16x2Op<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[attr(name = "srcType")]
     pub src_type: Attribute<'a>,
     #[attr(default = "false")]
@@ -624,9 +624,9 @@ pub struct ConvertF6x2ToF16x2Op<'a> {
 #[mlir::op("nvvm.convert.f8x2.to.bf16x2", format = "$src (`,` $scaleFactor^)? attr-dict `:` type($src) `(` $srcType `)` `->` type($dst)", results(dst))]
 pub struct ConvertF8x2ToBF16x2Op<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(scale_factor_ty, name = "scaleFactor")]
-    pub scale_factor: Vec<Value<'a>>,
+    pub scale_factor: Vec<ValueId>,
     #[attr(name = "srcType")]
     pub src_type: Attribute<'a>,
     #[attr(dialect = "nvvm.sat_mode", default = "<none>")]
@@ -642,7 +642,7 @@ pub struct ConvertF8x2ToBF16x2Op<'a> {
 #[mlir::op("nvvm.convert.f8x2.to.f16x2", format = "$src attr-dict `:` type($src) `(` $srcType `)` `->` type($dst)", results(dst))]
 pub struct ConvertF8x2ToF16x2Op<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[attr(name = "srcType")]
     pub src_type: Attribute<'a>,
     #[attr(default = "false")]
@@ -654,7 +654,7 @@ pub struct ConvertF8x2ToF16x2Op<'a> {
 #[mlir::op("nvvm.convert.float.to.tf32", format = "$src attr-dict", results(res))]
 pub struct ConvertFloatToTF32Op<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[attr(dialect = "nvvm.fp_rnd_mode", default = "<none>")]
     pub rnd: Option<Attribute<'a>>,
     #[attr(dialect = "nvvm.sat_mode", default = "<none>")]
@@ -670,9 +670,9 @@ pub struct ConvertFloatToTF32Op<'a> {
 #[mlir::op("nvvm.convert.s2f6x2.to.bf16x2", format = "$src (`,` $scaleFactor^)? attr-dict `:` type($src) `->` type($dst)", results(dst))]
 pub struct ConvertS2F6x2ToBF16x2Op<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(scale_factor_ty, name = "scaleFactor")]
-    pub scale_factor: Vec<Value<'a>>,
+    pub scale_factor: Vec<ValueId>,
     #[attr(dialect = "nvvm.sat_mode", default = "<none>")]
     pub sat: Option<Attribute<'a>>,
     #[attr(default = "false")]
@@ -686,7 +686,7 @@ pub struct ConvertS2F6x2ToBF16x2Op<'a> {
 #[mlir::op("nvvm.cos", format = "$src attr-dict `:` type($src)", results(res))]
 pub struct CosOp<'a> {
     #[slot(res)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[attr(default = "false")]
     pub ftz: Option<Attribute<'a>>,
     #[dtype(is = f32)]
@@ -700,17 +700,17 @@ pub struct CpAsyncBulkCommitGroupOp<'a> {
 #[mlir::op("nvvm.cp.async.bulk.shared.cluster.global", format = "$dstMem `,` $srcMem `,` $mbar `,` $size (`multicast_mask` `=` $multicastMask^ )? (`l2_cache_hint` `=` $l2CacheHint^ )? attr-dict `:` type($dstMem) `,` type($srcMem)")]
 pub struct CpAsyncBulkGlobalToSharedClusterOp<'a> {
     #[slot(dst_mem_ty, name = "dstMem")]
-    pub dst_mem: Value<'a>,
+    pub dst_mem: ValueId,
     #[slot(src_mem_ty, name = "srcMem")]
-    pub src_mem: Value<'a>,
+    pub src_mem: ValueId,
     #[slot(mbar_ty)]
-    pub mbar: Value<'a>,
+    pub mbar: ValueId,
     #[slot(size_ty)]
-    pub size: Value<'a>,
+    pub size: ValueId,
     #[slot(multicast_mask_ty, name = "multicastMask")]
-    pub multicast_mask: Vec<Value<'a>>,
+    pub multicast_mask: Vec<ValueId>,
     #[slot(l2_cache_hint_ty, name = "l2CacheHint")]
-    pub l2_cache_hint: Vec<Value<'a>>,
+    pub l2_cache_hint: Vec<ValueId>,
     pub dst_mem_ty: Type<'a>,
     #[dtype(is = "!llvm.ptr<1>", strip = "llvm.ptr")]
     pub src_mem_ty: Type<'a>,
@@ -727,11 +727,11 @@ pub struct CpAsyncBulkGlobalToSharedClusterOp<'a> {
 #[mlir::op("nvvm.cp.async.bulk.prefetch", format = "$srcMem `,` $size (`l2_cache_hint` `=` $l2CacheHint^ )? attr-dict `:` type($srcMem)")]
 pub struct CpAsyncBulkPrefetchOp<'a> {
     #[slot(src_mem_ty, name = "srcMem")]
-    pub src_mem: Value<'a>,
+    pub src_mem: ValueId,
     #[slot(size_ty)]
-    pub size: Value<'a>,
+    pub size: ValueId,
     #[slot(l2_cache_hint_ty, name = "l2CacheHint")]
-    pub l2_cache_hint: Vec<Value<'a>>,
+    pub l2_cache_hint: Vec<ValueId>,
     #[dtype(is = "!llvm.ptr<1>", strip = "llvm.ptr")]
     pub src_mem_ty: Type<'a>,
     #[dtype(is = i32)]
@@ -743,15 +743,15 @@ pub struct CpAsyncBulkPrefetchOp<'a> {
 #[mlir::op("nvvm.cp.async.bulk.global.shared.cta", format = "$dstMem `,` $srcMem `,` $size (`l2_cache_hint` `=` $l2CacheHint^ )? (`byte_mask` `=` $byteMask^ )? attr-dict `:` type($dstMem) `,` type($srcMem)")]
 pub struct CpAsyncBulkSharedCTAToGlobalOp<'a> {
     #[slot(dst_mem_ty, name = "dstMem")]
-    pub dst_mem: Value<'a>,
+    pub dst_mem: ValueId,
     #[slot(src_mem_ty, name = "srcMem")]
-    pub src_mem: Value<'a>,
+    pub src_mem: ValueId,
     #[slot(size_ty)]
-    pub size: Value<'a>,
+    pub size: ValueId,
     #[slot(l2_cache_hint_ty, name = "l2CacheHint")]
-    pub l2_cache_hint: Vec<Value<'a>>,
+    pub l2_cache_hint: Vec<ValueId>,
     #[slot(byte_mask_ty, name = "byteMask")]
-    pub byte_mask: Vec<Value<'a>>,
+    pub byte_mask: Vec<ValueId>,
     #[dtype(is = "!llvm.ptr<1>", strip = "llvm.ptr")]
     pub dst_mem_ty: Type<'a>,
     #[dtype(is = "!llvm.ptr<3>", strip = "llvm.ptr")]
@@ -767,13 +767,13 @@ pub struct CpAsyncBulkSharedCTAToGlobalOp<'a> {
 #[mlir::op("nvvm.cp.async.bulk.shared.cluster.shared.cta", format = "$dstMem `,` $srcMem `,` $mbar `,` $size attr-dict `:` type($dstMem) `,` type($srcMem)")]
 pub struct CpAsyncBulkSharedCTAToSharedClusterOp<'a> {
     #[slot(dst_mem_ty, name = "dstMem")]
-    pub dst_mem: Value<'a>,
+    pub dst_mem: ValueId,
     #[slot(src_mem_ty, name = "srcMem")]
-    pub src_mem: Value<'a>,
+    pub src_mem: ValueId,
     #[slot(mbar_ty)]
-    pub mbar: Value<'a>,
+    pub mbar: ValueId,
     #[slot(size_ty)]
-    pub size: Value<'a>,
+    pub size: ValueId,
     #[dtype(is = "!llvm.ptr<7>", strip = "llvm.ptr")]
     pub dst_mem_ty: Type<'a>,
     #[dtype(is = "!llvm.ptr<3>", strip = "llvm.ptr")]
@@ -787,21 +787,21 @@ pub struct CpAsyncBulkSharedCTAToSharedClusterOp<'a> {
 #[mlir::op("nvvm.cp.async.bulk.tensor.shared.cluster.global", format = "$dstMem `,` $tmaDescriptor `,` $mbar `,` `box` `[`$coordinates `]` (`im2col` `[` $im2colOffsets^ `]` )? (`multicast_mask` `=` $multicastMask^ )? (`l2_cache_hint` `=` $l2CacheHint^ )? (`predicate` `=` $predicate^)? attr-dict `:` type($dstMem) `,` type($tmaDescriptor)")]
 pub struct CpAsyncBulkTensorGlobalToSharedClusterOp<'a> {
     #[slot(dst_mem_ty, name = "dstMem")]
-    pub dst_mem: Value<'a>,
+    pub dst_mem: ValueId,
     #[slot(tma_descriptor_ty, name = "tmaDescriptor")]
-    pub tma_descriptor: Value<'a>,
+    pub tma_descriptor: ValueId,
     #[slot(coordinates_ty)]
-    pub coordinates: Vec<Value<'a>>,
+    pub coordinates: Vec<ValueId>,
     #[slot(mbar_ty)]
-    pub mbar: Value<'a>,
+    pub mbar: ValueId,
     #[slot(im2col_offsets_ty, name = "im2colOffsets")]
-    pub im2col_offsets: Vec<Value<'a>>,
+    pub im2col_offsets: Vec<ValueId>,
     #[slot(multicast_mask_ty, name = "multicastMask")]
-    pub multicast_mask: Vec<Value<'a>>,
+    pub multicast_mask: Vec<ValueId>,
     #[slot(l2_cache_hint_ty, name = "l2CacheHint")]
-    pub l2_cache_hint: Vec<Value<'a>>,
+    pub l2_cache_hint: Vec<ValueId>,
     #[slot(predicate_ty)]
-    pub predicate: Vec<Value<'a>>,
+    pub predicate: Vec<ValueId>,
     #[attr(dialect = "nvvm.tma_load_mode", default = "<tile>")]
     pub mode: Option<Attribute<'a>>,
     #[attr(name = "isCTAOnly", default = "false")]
@@ -828,13 +828,13 @@ pub struct CpAsyncBulkTensorGlobalToSharedClusterOp<'a> {
 #[mlir::op("nvvm.cp.async.bulk.tensor.prefetch", format = "$tmaDescriptor `,` `box` `[`$coordinates `]` (`im2col` `[` $im2colOffsets^ `]` )? (`l2_cache_hint` `=` $l2CacheHint^ )? attr-dict `:` type($tmaDescriptor)")]
 pub struct CpAsyncBulkTensorPrefetchOp<'a> {
     #[slot(tma_descriptor_ty, name = "tmaDescriptor")]
-    pub tma_descriptor: Value<'a>,
+    pub tma_descriptor: ValueId,
     #[slot(coordinates_ty)]
-    pub coordinates: Vec<Value<'a>>,
+    pub coordinates: Vec<ValueId>,
     #[slot(im2col_offsets_ty, name = "im2colOffsets")]
-    pub im2col_offsets: Vec<Value<'a>>,
+    pub im2col_offsets: Vec<ValueId>,
     #[slot(l2_cache_hint_ty, name = "l2CacheHint")]
-    pub l2_cache_hint: Vec<Value<'a>>,
+    pub l2_cache_hint: Vec<ValueId>,
     #[attr(dialect = "nvvm.tma_load_mode", default = "<tile>")]
     pub mode: Option<Attribute<'a>>,
     #[dtype(is = "!llvm.ptr", strip = "llvm.ptr")]
@@ -850,13 +850,13 @@ pub struct CpAsyncBulkTensorPrefetchOp<'a> {
 #[mlir::op("nvvm.cp.async.bulk.tensor.reduce", format = "$tmaDescriptor `,` $srcMem `,` `box` `[`$coordinates `]` (`l2_cache_hint` `=` $l2CacheHint^ )? attr-dict `:` type($tmaDescriptor) `,` type($srcMem)")]
 pub struct CpAsyncBulkTensorReduceOp<'a> {
     #[slot(tma_descriptor_ty, name = "tmaDescriptor")]
-    pub tma_descriptor: Value<'a>,
+    pub tma_descriptor: ValueId,
     #[slot(src_mem_ty, name = "srcMem")]
-    pub src_mem: Value<'a>,
+    pub src_mem: ValueId,
     #[slot(coordinates_ty)]
-    pub coordinates: Vec<Value<'a>>,
+    pub coordinates: Vec<ValueId>,
     #[slot(l2_cache_hint_ty, name = "l2CacheHint")]
-    pub l2_cache_hint: Vec<Value<'a>>,
+    pub l2_cache_hint: Vec<ValueId>,
     #[attr(name = "redKind", dialect = "nvvm.tma_redux_kind")]
     pub red_kind: Attribute<'a>,
     #[attr(dialect = "nvvm.tma_store_mode", default = "<tile>")]
@@ -874,15 +874,15 @@ pub struct CpAsyncBulkTensorReduceOp<'a> {
 #[mlir::op("nvvm.cp.async.bulk.tensor.global.shared.cta", format = "$tmaDescriptor `,` $srcMem `,` `box` `[`$coordinates `]` (`l2_cache_hint` `=` $l2CacheHint^ )? (`,` `predicate` `=` $predicate^)? attr-dict `:` type($tmaDescriptor) `,` type($srcMem)")]
 pub struct CpAsyncBulkTensorSharedCTAToGlobalOp<'a> {
     #[slot(tma_descriptor_ty, name = "tmaDescriptor")]
-    pub tma_descriptor: Value<'a>,
+    pub tma_descriptor: ValueId,
     #[slot(src_mem_ty, name = "srcMem")]
-    pub src_mem: Value<'a>,
+    pub src_mem: ValueId,
     #[slot(coordinates_ty)]
-    pub coordinates: Vec<Value<'a>>,
+    pub coordinates: Vec<ValueId>,
     #[slot(l2_cache_hint_ty, name = "l2CacheHint")]
-    pub l2_cache_hint: Vec<Value<'a>>,
+    pub l2_cache_hint: Vec<ValueId>,
     #[slot(predicate_ty)]
-    pub predicate: Vec<Value<'a>>,
+    pub predicate: Vec<ValueId>,
     #[attr(dialect = "nvvm.tma_store_mode", default = "<tile>")]
     pub mode: Option<Attribute<'a>>,
     #[dtype(is = "!llvm.ptr", strip = "llvm.ptr")]
@@ -911,7 +911,7 @@ pub struct CpAsyncCommitGroupOp<'a> {
 #[mlir::op("nvvm.cp.async.mbarrier.arrive", format = "$addr attr-dict `:` qualified(type($addr))")]
 pub struct CpAsyncMBarrierArriveOp<'a> {
     #[slot(addr_ty)]
-    pub addr: Value<'a>,
+    pub addr: ValueId,
     #[attr(int = "i1", default = "0")]
     pub noinc: Option<Attribute<'a>>,
     pub addr_ty: Type<'a>,
@@ -920,11 +920,11 @@ pub struct CpAsyncMBarrierArriveOp<'a> {
 #[mlir::op("nvvm.cp.async.shared.global")]
 pub struct CpAsyncOp<'a> {
     #[slot(dst_ty)]
-    pub dst: Value<'a>,
+    pub dst: ValueId,
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[slot(cp_size_ty, name = "cpSize")]
-    pub cp_size: Vec<Value<'a>>,
+    pub cp_size: Vec<ValueId>,
     #[attr(int = "i32")]
     pub size: Attribute<'a>,
     #[attr(dialect = "nvvm<load_cache_modifier")]
@@ -946,9 +946,9 @@ pub struct CpAsyncWaitGroupOp<'a> {
 #[mlir::op("nvvm.divf", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res))]
 pub struct DivFOp<'a> {
     #[slot(res)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(res)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[attr(dialect = "nvvm.fp_rnd_mode", default = "<none>")]
     pub rnd: Option<Attribute<'a>>,
     #[attr(default = "false")]
@@ -963,11 +963,11 @@ pub struct DivFOp<'a> {
 #[mlir::op("nvvm.dot.accumulate.2way", format = "$a $a_type `,` $b $b_type `,` $c attr-dict `:` type($a) `,` type($b)", results(res))]
 pub struct DotAccumulate2WayOp<'a> {
     #[slot(a_ty)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(b_ty)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     #[slot(c_ty)]
-    pub c: Value<'a>,
+    pub c: ValueId,
     #[attr(dialect = "nvvm.dot_accumulate_type")]
     pub a_type: Attribute<'a>,
     #[attr(dialect = "nvvm.dot_accumulate_type")]
@@ -984,11 +984,11 @@ pub struct DotAccumulate2WayOp<'a> {
 #[mlir::op("nvvm.dot.accumulate.4way", format = "$a $a_type `,` $b $b_type `,` $c attr-dict `:` type($a) `,` type($b)", results(res))]
 pub struct DotAccumulate4WayOp<'a> {
     #[slot(a_ty)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(b_ty)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     #[slot(c_ty)]
-    pub c: Value<'a>,
+    pub c: ValueId,
     #[attr(dialect = "nvvm.dot_accumulate_type")]
     pub a_type: Attribute<'a>,
     #[attr(dialect = "nvvm.dot_accumulate_type")]
@@ -1010,7 +1010,7 @@ pub struct DynamicSmemSize<'a> {
 #[mlir::op("nvvm.elect.sync", format = "($membermask^)? attr-dict `->` qualified(type($pred))", results(pred))]
 pub struct ElectSyncOp<'a> {
     #[slot(membermask_ty)]
-    pub membermask: Vec<Value<'a>>,
+    pub membermask: Vec<ValueId>,
     #[dtype(is = i32)]
     pub membermask_ty: Type<'a>,
     #[dtype(is = i1)]
@@ -1212,7 +1212,7 @@ pub struct EnvReg9Op<'a> {
 #[mlir::op("nvvm.ex2", format = "$src attr-dict `:` type($src)", results(res))]
 pub struct Ex2Op<'a> {
     #[slot(res)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[attr(default = "false")]
     pub ftz: Option<Attribute<'a>>,
     #[dtype(is = f32)]
@@ -1230,9 +1230,9 @@ pub struct FenceMbarrierInitOp<'a> {
 #[mlir::op("nvvm.fence.proxy.acquire", format = "$scope $addr `,` $size (`from_proxy` `=` $fromProxy^)? (`to_proxy` `=` $toProxy^)? attr-dict")]
 pub struct FenceProxyAcquireOp<'a> {
     #[slot(addr_ty)]
-    pub addr: Value<'a>,
+    pub addr: ValueId,
     #[slot(size_ty)]
-    pub size: Value<'a>,
+    pub size: ValueId,
     #[attr(dialect = "nvvm.mem_scope")]
     pub scope: Attribute<'a>,
     #[attr(name = "fromProxy", dialect = "nvvm.proxy_kind", default = "<generic>")]
@@ -1286,11 +1286,11 @@ pub struct FenceSyncRestrictOp<'a> {
 #[mlir::op("nvvm.fma", format = "$a `,` $b `,` $c attr-dict `:` type($a)", results(res))]
 pub struct FmaOp<'a> {
     #[slot(res)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(res)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     #[slot(res)]
-    pub c: Value<'a>,
+    pub c: ValueId,
     #[attr(dialect = "nvvm.fp_rnd_mode")]
     pub rnd: Attribute<'a>,
     #[attr(dialect = "nvvm.sat_mode", default = "<none>")]
@@ -1357,11 +1357,11 @@ pub struct GriddepcontrolOp<'a> {
 #[mlir::op("nvvm.inline_ptx", format = "$ptxCode ( `ro` `(` $readOnlyArgs^ `:` type($readOnlyArgs) `)` )? ( `rw` `(` $readWriteArgs^ `:` type($readWriteArgs) `)` )? (`,` `predicate` `=` $predicate^)? attr-dict ( `->` type($writeOnlyArgs)^ )?", results(write_only_args))]
 pub struct InlinePtxOp<'a> {
     #[slot(read_only_args_ty, name = "readOnlyArgs")]
-    pub read_only_args: Vec<Value<'a>>,
+    pub read_only_args: Vec<ValueId>,
     #[slot(read_write_args_ty, name = "readWriteArgs")]
-    pub read_write_args: Vec<Value<'a>>,
+    pub read_write_args: Vec<ValueId>,
     #[slot(predicate_ty)]
-    pub predicate: Vec<Value<'a>>,
+    pub predicate: Vec<ValueId>,
     #[attr(name = "ptxCode")]
     pub ptx_code: Attribute<'a>,
     pub read_only_args_ty: Vec<Type<'a>>,
@@ -1413,7 +1413,7 @@ pub struct LaneMaskLtOp<'a> {
 #[mlir::op("nvvm.ldmatrix", format = "$ptr attr-dict `:` functional-type($ptr, $res)", results(res))]
 pub struct LdMatrixOp<'a> {
     #[slot(ptr_ty)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     #[attr(int = "i32")]
     pub num: Attribute<'a>,
     #[attr(dialect = "nvvm.mma_layout")]
@@ -1430,7 +1430,7 @@ pub struct LdMatrixOp<'a> {
 #[mlir::op("nvvm.log2", format = "$src attr-dict `:` type($src)", results(res))]
 pub struct Log2Op<'a> {
     #[slot(res)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[attr(default = "false")]
     pub ftz: Option<Attribute<'a>>,
     #[dtype(is = f32)]
@@ -1440,9 +1440,9 @@ pub struct Log2Op<'a> {
 #[mlir::op("nvvm.mbarrier.arrive_drop.expect_tx", format = "$addr `,` $txcount attr-dict `:` qualified(type($addr)) `,` qualified(type($txcount)) (`->` type($res)^)?", results(res))]
 pub struct MBarrierArriveDropExpectTxOp<'a> {
     #[slot(addr_ty)]
-    pub addr: Value<'a>,
+    pub addr: ValueId,
     #[slot(txcount_ty)]
-    pub txcount: Value<'a>,
+    pub txcount: ValueId,
     #[attr(dialect = "nvvm.mem_scope", default = "<cta>")]
     pub scope: Option<Attribute<'a>>,
     #[attr(default = "false")]
@@ -1457,9 +1457,9 @@ pub struct MBarrierArriveDropExpectTxOp<'a> {
 #[mlir::op("nvvm.mbarrier.arrive_drop.nocomplete", format = "$addr `,` $count attr-dict `:` qualified(type($addr)) `,` qualified(type($count)) `->` type($res)", results(res))]
 pub struct MBarrierArriveDropNocompleteOp<'a> {
     #[slot(addr_ty)]
-    pub addr: Value<'a>,
+    pub addr: ValueId,
     #[slot(count_ty)]
-    pub count: Value<'a>,
+    pub count: ValueId,
     pub addr_ty: Type<'a>,
     #[dtype(is = i32)]
     pub count_ty: Type<'a>,
@@ -1470,9 +1470,9 @@ pub struct MBarrierArriveDropNocompleteOp<'a> {
 #[mlir::op("nvvm.mbarrier.arrive_drop", format = "$addr (`,` $count^)? attr-dict `:` type($addr) (`->` type($res)^)?", results(res))]
 pub struct MBarrierArriveDropOp<'a> {
     #[slot(addr_ty)]
-    pub addr: Value<'a>,
+    pub addr: ValueId,
     #[slot(count_ty)]
-    pub count: Vec<Value<'a>>,
+    pub count: Vec<ValueId>,
     #[attr(dialect = "nvvm.mem_scope", default = "<cta>")]
     pub scope: Option<Attribute<'a>>,
     #[attr(default = "false")]
@@ -1487,11 +1487,11 @@ pub struct MBarrierArriveDropOp<'a> {
 #[mlir::op("nvvm.mbarrier.arrive.expect_tx", results(res))]
 pub struct MBarrierArriveExpectTxOp<'a> {
     #[slot(addr_ty)]
-    pub addr: Value<'a>,
+    pub addr: ValueId,
     #[slot(txcount_ty)]
-    pub txcount: Value<'a>,
+    pub txcount: ValueId,
     #[slot(predicate_ty)]
-    pub predicate: Vec<Value<'a>>,
+    pub predicate: Vec<ValueId>,
     #[attr(dialect = "nvvm.mem_scope", default = "<cta>")]
     pub scope: Option<Attribute<'a>>,
     #[attr(default = "false")]
@@ -1508,9 +1508,9 @@ pub struct MBarrierArriveExpectTxOp<'a> {
 #[mlir::op("nvvm.mbarrier.arrive.nocomplete", format = "$addr `,` $count attr-dict `:` qualified(type($addr)) `,` qualified(type($count)) `->` type($res)", results(res))]
 pub struct MBarrierArriveNocompleteOp<'a> {
     #[slot(addr_ty)]
-    pub addr: Value<'a>,
+    pub addr: ValueId,
     #[slot(count_ty)]
-    pub count: Value<'a>,
+    pub count: ValueId,
     pub addr_ty: Type<'a>,
     #[dtype(is = i32)]
     pub count_ty: Type<'a>,
@@ -1521,9 +1521,9 @@ pub struct MBarrierArriveNocompleteOp<'a> {
 #[mlir::op("nvvm.mbarrier.arrive", format = "$addr (`,` $count^)? attr-dict `:` type($addr) (`->` type($res)^)?", results(res))]
 pub struct MBarrierArriveOp<'a> {
     #[slot(addr_ty)]
-    pub addr: Value<'a>,
+    pub addr: ValueId,
     #[slot(count_ty)]
-    pub count: Vec<Value<'a>>,
+    pub count: Vec<ValueId>,
     #[attr(dialect = "nvvm.mem_scope", default = "<cta>")]
     pub scope: Option<Attribute<'a>>,
     #[attr(default = "false")]
@@ -1538,9 +1538,9 @@ pub struct MBarrierArriveOp<'a> {
 #[mlir::op("nvvm.mbarrier.complete_tx", format = "$addr `,` $txcount attr-dict `:` qualified(type($addr)) `,` qualified(type($txcount))")]
 pub struct MBarrierCompleteTxOp<'a> {
     #[slot(addr_ty)]
-    pub addr: Value<'a>,
+    pub addr: ValueId,
     #[slot(txcount_ty)]
-    pub txcount: Value<'a>,
+    pub txcount: ValueId,
     #[attr(dialect = "nvvm.mem_scope", default = "<cta>")]
     pub scope: Option<Attribute<'a>>,
     pub addr_ty: Type<'a>,
@@ -1551,9 +1551,9 @@ pub struct MBarrierCompleteTxOp<'a> {
 #[mlir::op("nvvm.mbarrier.expect_tx", format = "$addr `,` $txcount attr-dict `:` qualified(type($addr)) `,` qualified(type($txcount))")]
 pub struct MBarrierExpectTxOp<'a> {
     #[slot(addr_ty)]
-    pub addr: Value<'a>,
+    pub addr: ValueId,
     #[slot(txcount_ty)]
-    pub txcount: Value<'a>,
+    pub txcount: ValueId,
     #[attr(dialect = "nvvm.mem_scope", default = "<cta>")]
     pub scope: Option<Attribute<'a>>,
     pub addr_ty: Type<'a>,
@@ -1564,11 +1564,11 @@ pub struct MBarrierExpectTxOp<'a> {
 #[mlir::op("nvvm.mbarrier.init")]
 pub struct MBarrierInitOp<'a> {
     #[slot(addr_ty)]
-    pub addr: Value<'a>,
+    pub addr: ValueId,
     #[slot(count_ty)]
-    pub count: Value<'a>,
+    pub count: ValueId,
     #[slot(predicate_ty)]
-    pub predicate: Vec<Value<'a>>,
+    pub predicate: Vec<ValueId>,
     pub addr_ty: Type<'a>,
     #[dtype(is = i32)]
     pub count_ty: Type<'a>,
@@ -1579,16 +1579,16 @@ pub struct MBarrierInitOp<'a> {
 #[mlir::op("nvvm.mbarrier.inval", format = "$addr attr-dict `:` qualified(type($addr))")]
 pub struct MBarrierInvalOp<'a> {
     #[slot(addr_ty)]
-    pub addr: Value<'a>,
+    pub addr: ValueId,
     pub addr_ty: Type<'a>,
 }
 
 #[mlir::op("nvvm.mbarrier.test.wait", format = "$addr `,` $stateOrPhase attr-dict `:` qualified(type($addr)) `,` qualified(type($stateOrPhase)) `->` type($res)", results(res))]
 pub struct MBarrierTestWaitOp<'a> {
     #[slot(addr_ty)]
-    pub addr: Value<'a>,
+    pub addr: ValueId,
     #[slot(state_or_phase_ty, name = "stateOrPhase")]
-    pub state_or_phase: Value<'a>,
+    pub state_or_phase: ValueId,
     #[attr(dialect = "nvvm.mem_scope", default = "<cta>")]
     pub scope: Option<Attribute<'a>>,
     #[attr(default = "false")]
@@ -1602,11 +1602,11 @@ pub struct MBarrierTestWaitOp<'a> {
 #[mlir::op("nvvm.mbarrier.try_wait", results(res))]
 pub struct MBarrierTryWaitOp<'a> {
     #[slot(addr_ty)]
-    pub addr: Value<'a>,
+    pub addr: ValueId,
     #[slot(state_or_phase_ty, name = "stateOrPhase")]
-    pub state_or_phase: Value<'a>,
+    pub state_or_phase: ValueId,
     #[slot(ticks_ty)]
-    pub ticks: Vec<Value<'a>>,
+    pub ticks: Vec<ValueId>,
     #[attr(dialect = "nvvm.mem_scope", default = "<cta>")]
     pub scope: Option<Attribute<'a>>,
     #[attr(default = "false")]
@@ -1622,11 +1622,11 @@ pub struct MBarrierTryWaitOp<'a> {
 #[mlir::op("nvvm.mbarrier.try_wait.parity", format = "$addr `,` $phase `,` $ticks attr-dict `:` qualified(type($addr)) `,` qualified(type($phase)) `,` qualified(type($ticks))")]
 pub struct MBarrierTryWaitParityOp<'a> {
     #[slot(addr_ty)]
-    pub addr: Value<'a>,
+    pub addr: ValueId,
     #[slot(phase_ty)]
-    pub phase: Value<'a>,
+    pub phase: ValueId,
     #[slot(ticks_ty)]
-    pub ticks: Value<'a>,
+    pub ticks: ValueId,
     pub addr_ty: Type<'a>,
     #[dtype(is = i32)]
     pub phase_ty: Type<'a>,
@@ -1637,9 +1637,9 @@ pub struct MBarrierTryWaitParityOp<'a> {
 #[mlir::op("nvvm.mapa", format = "$a`,` $b attr-dict `:` type($a) `->` type($res)", results(res))]
 pub struct MapaOp<'a> {
     #[slot(a_ty)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(b_ty)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     pub a_ty: Type<'a>,
     #[dtype(is = i32)]
     pub b_ty: Type<'a>,
@@ -1649,9 +1649,9 @@ pub struct MapaOp<'a> {
 #[mlir::op("nvvm.match.sync", format = "$kind $thread_mask `,` $val attr-dict `:` type($val) `->` type($res)", results(res))]
 pub struct MatchSyncOp<'a> {
     #[slot(thread_mask_ty)]
-    pub thread_mask: Value<'a>,
+    pub thread_mask: ValueId,
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[attr(dialect = "nvvm<match_sync_kind")]
     pub kind: Attribute<'a>,
     #[dtype(is = i32)]
@@ -1669,23 +1669,23 @@ pub struct MembarOp<'a> {
 #[mlir::op("nvvm.mma.block_scale", results(res))]
 pub struct MmaBlockScaleOp<'a> {
     #[slot(operand_a_ty, name = "operandA")]
-    pub operand_a: Vec<Value<'a>>,
+    pub operand_a: Vec<ValueId>,
     #[slot(operand_b_ty, name = "operandB")]
-    pub operand_b: Vec<Value<'a>>,
+    pub operand_b: Vec<ValueId>,
     #[slot(operand_c_ty, name = "operandC")]
-    pub operand_c: Vec<Value<'a>>,
+    pub operand_c: Vec<ValueId>,
     #[slot(scale_a_data_ty, name = "scaleAData")]
-    pub scale_a_data: Value<'a>,
+    pub scale_a_data: ValueId,
     #[slot(byte_id_a_ty, name = "byteIdA")]
-    pub byte_id_a: Value<'a>,
+    pub byte_id_a: ValueId,
     #[slot(thread_id_a_ty, name = "threadIdA")]
-    pub thread_id_a: Value<'a>,
+    pub thread_id_a: ValueId,
     #[slot(scale_b_data_ty, name = "scaleBData")]
-    pub scale_b_data: Value<'a>,
+    pub scale_b_data: ValueId,
     #[slot(byte_id_b_ty, name = "byteIdB")]
-    pub byte_id_b: Value<'a>,
+    pub byte_id_b: ValueId,
     #[slot(thread_id_b_ty, name = "threadIdB")]
-    pub thread_id_b: Value<'a>,
+    pub thread_id_b: ValueId,
     #[attr(dialect = "nvvm.shape")]
     pub shape: Attribute<'a>,
     #[attr(name = "multiplicandAPtxType", dialect = "nvvm.mma_type")]
@@ -1719,11 +1719,11 @@ pub struct MmaBlockScaleOp<'a> {
 #[mlir::op("nvvm.mma.sync", results(res))]
 pub struct MmaOp<'a> {
     #[slot(operand_a_ty, name = "operandA")]
-    pub operand_a: Vec<Value<'a>>,
+    pub operand_a: Vec<ValueId>,
     #[slot(operand_b_ty, name = "operandB")]
-    pub operand_b: Vec<Value<'a>>,
+    pub operand_b: Vec<ValueId>,
     #[slot(operand_c_ty, name = "operandC")]
-    pub operand_c: Vec<Value<'a>>,
+    pub operand_c: Vec<ValueId>,
     #[attr(dialect = "nvvm.shape")]
     pub shape: Attribute<'a>,
     #[attr(name = "b1Op", dialect = "nvvm.mma_b1op")]
@@ -1747,27 +1747,27 @@ pub struct MmaOp<'a> {
 #[mlir::op("nvvm.mma.sp.block_scale", results(res))]
 pub struct MmaSpBlockScaleOp<'a> {
     #[slot(operand_a_ty, name = "operandA")]
-    pub operand_a: Vec<Value<'a>>,
+    pub operand_a: Vec<ValueId>,
     #[slot(operand_b_ty, name = "operandB")]
-    pub operand_b: Vec<Value<'a>>,
+    pub operand_b: Vec<ValueId>,
     #[slot(operand_c_ty, name = "operandC")]
-    pub operand_c: Vec<Value<'a>>,
+    pub operand_c: Vec<ValueId>,
     #[slot(sparse_metadata_ty, name = "sparseMetadata")]
-    pub sparse_metadata: Value<'a>,
+    pub sparse_metadata: ValueId,
     #[slot(sparsity_selector_ty, name = "sparsitySelector")]
-    pub sparsity_selector: Value<'a>,
+    pub sparsity_selector: ValueId,
     #[slot(scale_a_data_ty, name = "scaleAData")]
-    pub scale_a_data: Value<'a>,
+    pub scale_a_data: ValueId,
     #[slot(byte_id_a_ty, name = "byteIdA")]
-    pub byte_id_a: Value<'a>,
+    pub byte_id_a: ValueId,
     #[slot(thread_id_a_ty, name = "threadIdA")]
-    pub thread_id_a: Value<'a>,
+    pub thread_id_a: ValueId,
     #[slot(scale_b_data_ty, name = "scaleBData")]
-    pub scale_b_data: Value<'a>,
+    pub scale_b_data: ValueId,
     #[slot(byte_id_b_ty, name = "byteIdB")]
-    pub byte_id_b: Value<'a>,
+    pub byte_id_b: ValueId,
     #[slot(thread_id_b_ty, name = "threadIdB")]
-    pub thread_id_b: Value<'a>,
+    pub thread_id_b: ValueId,
     #[attr(dialect = "nvvm.shape")]
     pub shape: Attribute<'a>,
     #[attr(name = "multiplicandAPtxType", dialect = "nvvm.mma_type")]
@@ -1807,15 +1807,15 @@ pub struct MmaSpBlockScaleOp<'a> {
 #[mlir::op("nvvm.mma.sp.sync", results(res))]
 pub struct MmaSpOp<'a> {
     #[slot(operand_a_ty, name = "operandA")]
-    pub operand_a: Vec<Value<'a>>,
+    pub operand_a: Vec<ValueId>,
     #[slot(operand_b_ty, name = "operandB")]
-    pub operand_b: Vec<Value<'a>>,
+    pub operand_b: Vec<ValueId>,
     #[slot(operand_c_ty, name = "operandC")]
-    pub operand_c: Vec<Value<'a>>,
+    pub operand_c: Vec<ValueId>,
     #[slot(sparse_metadata_ty, name = "sparseMetadata")]
-    pub sparse_metadata: Value<'a>,
+    pub sparse_metadata: ValueId,
     #[slot(sparsity_selector_ty, name = "sparsitySelector")]
-    pub sparsity_selector: Value<'a>,
+    pub sparsity_selector: ValueId,
     #[attr(dialect = "nvvm.shape")]
     pub shape: Attribute<'a>,
     #[attr(name = "intOverflowBehavior", dialect = "nvvm.mma_int_overflow")]
@@ -1841,7 +1841,7 @@ pub struct MmaSpOp<'a> {
 #[mlir::op("nvvm.movmatrix", format = "$src attr-dict `:` type($src)", results(dst))]
 pub struct MovMatrixOp<'a> {
     #[slot(src_ty)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[attr(dialect = "nvvm.ld_st_matrix_shape")]
     pub shape: Attribute<'a>,
     #[attr(dialect = "nvvm.mma_layout", default = "<col>")]
@@ -1857,7 +1857,7 @@ pub struct MovMatrixOp<'a> {
 #[mlir::op("nvvm.nanosleep", format = "attr-dict $duration")]
 pub struct NanosleepOp<'a> {
     #[slot(duration_ty)]
-    pub duration: Value<'a>,
+    pub duration: ValueId,
     #[dtype(is = i32)]
     pub duration_ty: Type<'a>,
 }
@@ -1873,11 +1873,11 @@ pub struct PMEventOp<'a> {
 #[mlir::op("nvvm.prmt", format = "$mode $selector `,` $lo (`,` $hi^)? attr-dict `:` type($res)", results(res))]
 pub struct PermuteOp<'a> {
     #[slot(lo_ty)]
-    pub lo: Value<'a>,
+    pub lo: ValueId,
     #[slot(hi_ty)]
-    pub hi: Vec<Value<'a>>,
+    pub hi: Vec<ValueId>,
     #[slot(selector_ty)]
-    pub selector: Value<'a>,
+    pub selector: ValueId,
     #[attr(dialect = "nvvm.permute_mode")]
     pub mode: Attribute<'a>,
     #[dtype(is = i32)]
@@ -1893,9 +1893,9 @@ pub struct PermuteOp<'a> {
 #[mlir::op("nvvm.prefetch")]
 pub struct PrefetchOp<'a> {
     #[slot(addr_ty)]
-    pub addr: Value<'a>,
+    pub addr: ValueId,
     #[slot(predicate_ty)]
-    pub predicate: Vec<Value<'a>>,
+    pub predicate: Vec<ValueId>,
     #[attr(name = "cacheLevel", dialect = "nvvm<prefetch_cache_level")]
     pub cache_level: Option<Attribute<'a>>,
     #[attr(name = "evictPriority", dialect = "nvvm<cache_eviction_priority")]
@@ -1911,7 +1911,7 @@ pub struct PrefetchOp<'a> {
 #[mlir::op("nvvm.rcp.approx.ftz.f", format = "$arg attr-dict `:` type($res)", results(res))]
 pub struct RcpApproxFtzF32Op<'a> {
     #[slot(arg_ty)]
-    pub arg: Value<'a>,
+    pub arg: ValueId,
     #[dtype(is = f32)]
     pub arg_ty: Type<'a>,
     #[dtype(is = f32)]
@@ -1921,9 +1921,9 @@ pub struct RcpApproxFtzF32Op<'a> {
 #[mlir::op("nvvm.redux.sync", format = "$kind $val `,` $mask_and_clamp attr-dict `:` type($val) `->` type($res)", results(res))]
 pub struct ReduxOp<'a> {
     #[slot(res)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[slot(mask_and_clamp_ty)]
-    pub mask_and_clamp: Value<'a>,
+    pub mask_and_clamp: ValueId,
     #[attr(dialect = "nvvm<reduction_kind")]
     pub kind: Attribute<'a>,
     #[attr(default = "false")]
@@ -1938,7 +1938,7 @@ pub struct ReduxOp<'a> {
 #[mlir::op("nvvm.rsqrt", format = "$src attr-dict `:` type($src)", results(res))]
 pub struct RsqrtOp<'a> {
     #[slot(res)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[attr(default = "false")]
     pub ftz: Option<Attribute<'a>>,
     pub res: Type<'a>,
@@ -1955,13 +1955,13 @@ pub struct SetMaxRegisterOp<'a> {
 #[mlir::op("nvvm.shfl.sync", format = "$kind $thread_mask `,` $val `,` $offset `,` $mask_and_clamp attr-dict `:` type($val) `->` type($res)", results(res))]
 pub struct ShflOp<'a> {
     #[slot(thread_mask_ty)]
-    pub thread_mask: Value<'a>,
+    pub thread_mask: ValueId,
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[slot(offset_ty)]
-    pub offset: Value<'a>,
+    pub offset: ValueId,
     #[slot(mask_and_clamp_ty)]
-    pub mask_and_clamp: Value<'a>,
+    pub mask_and_clamp: ValueId,
     #[attr(dialect = "nvvm<shfl_kind")]
     pub kind: Attribute<'a>,
     pub return_value_and_is_valid: bool,
@@ -1978,7 +1978,7 @@ pub struct ShflOp<'a> {
 #[mlir::op("nvvm.sin", format = "$src attr-dict `:` type($src)", results(res))]
 pub struct SinOp<'a> {
     #[slot(res)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[attr(default = "false")]
     pub ftz: Option<Attribute<'a>>,
     #[dtype(is = f32)]
@@ -2004,7 +2004,7 @@ pub struct SmIdOp<'a> {
 #[mlir::op("nvvm.sqrt.approx", format = "$src attr-dict `:` type($src)", results(res))]
 pub struct SqrtApproxOp<'a> {
     #[slot(res)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[attr(default = "false")]
     pub ftz: Option<Attribute<'a>>,
     #[dtype(is = f32)]
@@ -2014,7 +2014,7 @@ pub struct SqrtApproxOp<'a> {
 #[mlir::op("nvvm.sqrt", format = "$src attr-dict `:` type($src)", results(res))]
 pub struct SqrtOp<'a> {
     #[slot(res)]
-    pub src: Value<'a>,
+    pub src: ValueId,
     #[attr(dialect = "nvvm.fp_rnd_mode")]
     pub rnd: Attribute<'a>,
     #[attr(default = "false")]
@@ -2025,9 +2025,9 @@ pub struct SqrtOp<'a> {
 #[mlir::op("nvvm.stmatrix")]
 pub struct StMatrixOp<'a> {
     #[slot(ptr_ty)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     #[slot(sources_ty)]
-    pub sources: Vec<Value<'a>>,
+    pub sources: Vec<ValueId>,
     #[attr(dialect = "nvvm.mma_layout")]
     pub layout: Attribute<'a>,
     #[attr(dialect = "nvvm.ld_st_matrix_shape")]
@@ -2043,9 +2043,9 @@ pub struct StMatrixOp<'a> {
 #[mlir::op("nvvm.subf", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res))]
 pub struct SubFOp<'a> {
     #[slot(res)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(res)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[attr(dialect = "nvvm.fp_rnd_mode", default = "<none>")]
     pub rnd: Option<Attribute<'a>>,
     #[attr(dialect = "nvvm.sat_mode", default = "<none>")]
@@ -2058,7 +2058,7 @@ pub struct SubFOp<'a> {
 #[mlir::op("nvvm.bar.warp.sync", format = "$mask attr-dict `:` type($mask)")]
 pub struct SyncWarpOp<'a> {
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[dtype(is = i32)]
     pub mask_ty: Type<'a>,
 }
@@ -2066,9 +2066,9 @@ pub struct SyncWarpOp<'a> {
 #[mlir::op("nvvm.tcgen05.alloc", format = "$addr `,` $nCols attr-dict `:` qualified(type($addr)) `,` qualified(type($nCols))")]
 pub struct Tcgen05AllocOp<'a> {
     #[slot(addr_ty)]
-    pub addr: Value<'a>,
+    pub addr: ValueId,
     #[slot(n_cols_ty, name = "nCols")]
-    pub n_cols: Value<'a>,
+    pub n_cols: ValueId,
     #[attr(dialect = "nvvm.cta_group", default = "<cta_1>")]
     pub group: Option<Attribute<'a>>,
     pub addr_ty: Type<'a>,
@@ -2079,9 +2079,9 @@ pub struct Tcgen05AllocOp<'a> {
 #[mlir::op("nvvm.tcgen05.commit")]
 pub struct Tcgen05CommitOp<'a> {
     #[slot(addr_ty)]
-    pub addr: Value<'a>,
+    pub addr: ValueId,
     #[slot(multicast_mask_ty, name = "multicastMask")]
-    pub multicast_mask: Vec<Value<'a>>,
+    pub multicast_mask: Vec<ValueId>,
     #[attr(dialect = "nvvm.cta_group", default = "<cta_1>")]
     pub group: Option<Attribute<'a>>,
     pub addr_ty: Type<'a>,
@@ -2092,9 +2092,9 @@ pub struct Tcgen05CommitOp<'a> {
 #[mlir::op("nvvm.tcgen05.cp", format = "$taddr`,` $smem_desc attr-dict")]
 pub struct Tcgen05CpOp<'a> {
     #[slot(taddr_ty)]
-    pub taddr: Value<'a>,
+    pub taddr: ValueId,
     #[slot(smem_desc_ty)]
-    pub smem_desc: Value<'a>,
+    pub smem_desc: ValueId,
     #[attr(dialect = "nvvm.tcgen05_cp_shape")]
     pub shape: Attribute<'a>,
     #[attr(dialect = "nvvm.cta_group", default = "<cta_1>")]
@@ -2112,9 +2112,9 @@ pub struct Tcgen05CpOp<'a> {
 #[mlir::op("nvvm.tcgen05.dealloc", format = "$taddr `,` $nCols attr-dict `:` qualified(type($taddr)) `,` qualified(type($nCols))")]
 pub struct Tcgen05DeallocOp<'a> {
     #[slot(taddr_ty)]
-    pub taddr: Value<'a>,
+    pub taddr: ValueId,
     #[slot(n_cols_ty, name = "nCols")]
-    pub n_cols: Value<'a>,
+    pub n_cols: ValueId,
     #[attr(dialect = "nvvm.cta_group", default = "<cta_1>")]
     pub group: Option<Attribute<'a>>,
     #[dtype(is = "!llvm.ptr<6>", strip = "llvm.ptr")]
@@ -2132,9 +2132,9 @@ pub struct Tcgen05FenceOp<'a> {
 #[mlir::op("nvvm.tcgen05.ld", format = "$tmemAddr (`,` $offset^)? (`pack` $pack^)? attr-dict `:` type($res)", results(res))]
 pub struct Tcgen05LdOp<'a> {
     #[slot(tmem_addr_ty, name = "tmemAddr")]
-    pub tmem_addr: Value<'a>,
+    pub tmem_addr: ValueId,
     #[slot(offset_ty)]
-    pub offset: Vec<Value<'a>>,
+    pub offset: Vec<ValueId>,
     pub pack: bool,
     #[attr(dialect = "nvvm.tcgen05_ldst_shape")]
     pub shape: Attribute<'a>,
@@ -2148,9 +2148,9 @@ pub struct Tcgen05LdOp<'a> {
 #[mlir::op("nvvm.tcgen05.ld.red", format = "$op $addr (`,` $offset^)? attr-dict `:` type($data) `,` type($redVal)", results(data, red_val))]
 pub struct Tcgen05LdRedOp<'a> {
     #[slot(addr_ty)]
-    pub addr: Value<'a>,
+    pub addr: ValueId,
     #[slot(offset_ty)]
-    pub offset: Vec<Value<'a>>,
+    pub offset: Vec<ValueId>,
     #[attr(dialect = "nvvm.tcgen05_ldst_shape")]
     pub shape: Attribute<'a>,
     #[attr(dialect = "nvvm<reduction_kind")]
@@ -2169,19 +2169,19 @@ pub struct Tcgen05LdRedOp<'a> {
 #[mlir::op("nvvm.tcgen05.mma.block_scale", format = "$matrixD `,` $matrixA `,` $matrixB `,` $idesc `,` $enableInputD `,` $scaleA `,` $scaleB attr-dict `:` `(` qualified(type($matrixD)) `,` qualified(type($matrixA)) `,` qualified(type($matrixB)) `,` qualified(type($idesc)) `,` qualified(type($enableInputD)) `,` qualified(type($scaleA)) `,` qualified(type($scaleB)) `)`")]
 pub struct Tcgen05MMABlockScaleOp<'a> {
     #[slot(matrix_d_ty, name = "matrixD")]
-    pub matrix_d: Value<'a>,
+    pub matrix_d: ValueId,
     #[slot(matrix_a_ty, name = "matrixA")]
-    pub matrix_a: Value<'a>,
+    pub matrix_a: ValueId,
     #[slot(matrix_b_ty, name = "matrixB")]
-    pub matrix_b: Value<'a>,
+    pub matrix_b: ValueId,
     #[slot(idesc_ty)]
-    pub idesc: Value<'a>,
+    pub idesc: ValueId,
     #[slot(enable_input_d_ty, name = "enableInputD")]
-    pub enable_input_d: Value<'a>,
+    pub enable_input_d: ValueId,
     #[slot(scale_a_ty, name = "scaleA")]
-    pub scale_a: Value<'a>,
+    pub scale_a: ValueId,
     #[slot(scale_b_ty, name = "scaleB")]
-    pub scale_b: Value<'a>,
+    pub scale_b: ValueId,
     #[attr(dialect = "nvvm.tcgen05_mma_kind")]
     pub kind: Attribute<'a>,
     #[attr(name = "ctaGroup", dialect = "nvvm.cta_group")]
@@ -2208,19 +2208,19 @@ pub struct Tcgen05MMABlockScaleOp<'a> {
 #[mlir::op("nvvm.tcgen05.mma")]
 pub struct Tcgen05MMAOp<'a> {
     #[slot(matrix_d_ty, name = "matrixD")]
-    pub matrix_d: Value<'a>,
+    pub matrix_d: ValueId,
     #[slot(matrix_a_ty, name = "matrixA")]
-    pub matrix_a: Value<'a>,
+    pub matrix_a: ValueId,
     #[slot(matrix_b_ty, name = "matrixB")]
-    pub matrix_b: Value<'a>,
+    pub matrix_b: ValueId,
     #[slot(idesc_ty)]
-    pub idesc: Value<'a>,
+    pub idesc: ValueId,
     #[slot(enable_input_d_ty, name = "enableInputD")]
-    pub enable_input_d: Value<'a>,
+    pub enable_input_d: ValueId,
     #[slot(scale_input_d_ty, name = "scaleInputD")]
-    pub scale_input_d: Vec<Value<'a>>,
+    pub scale_input_d: Vec<ValueId>,
     #[slot(disable_output_lane_ty, name = "disableOutputLane")]
-    pub disable_output_lane: Vec<Value<'a>>,
+    pub disable_output_lane: Vec<ValueId>,
     #[attr(dialect = "nvvm.tcgen05_mma_kind")]
     pub kind: Attribute<'a>,
     #[attr(name = "ctaGroup", dialect = "nvvm.cta_group")]
@@ -2246,21 +2246,21 @@ pub struct Tcgen05MMAOp<'a> {
 #[mlir::op("nvvm.tcgen05.mma.sp.block_scale", format = "$matrixD `,` $matrixA `,` $matrixB `,` $idesc `,` $enableInputD `,` $sparseMetadata `,` $scaleA `,` $scaleB attr-dict `:` `(` qualified(type($matrixD)) `,` qualified(type($matrixA)) `,` qualified(type($matrixB)) `,` qualified(type($idesc)) `,` qualified(type($enableInputD)) `,` qualified(type($sparseMetadata)) `,` qualified(type($scaleA)) `,` qualified(type($scaleB)) `)`")]
 pub struct Tcgen05MMASparseBlockScaleOp<'a> {
     #[slot(matrix_d_ty, name = "matrixD")]
-    pub matrix_d: Value<'a>,
+    pub matrix_d: ValueId,
     #[slot(matrix_a_ty, name = "matrixA")]
-    pub matrix_a: Value<'a>,
+    pub matrix_a: ValueId,
     #[slot(matrix_b_ty, name = "matrixB")]
-    pub matrix_b: Value<'a>,
+    pub matrix_b: ValueId,
     #[slot(idesc_ty)]
-    pub idesc: Value<'a>,
+    pub idesc: ValueId,
     #[slot(enable_input_d_ty, name = "enableInputD")]
-    pub enable_input_d: Value<'a>,
+    pub enable_input_d: ValueId,
     #[slot(sparse_metadata_ty, name = "sparseMetadata")]
-    pub sparse_metadata: Value<'a>,
+    pub sparse_metadata: ValueId,
     #[slot(scale_a_ty, name = "scaleA")]
-    pub scale_a: Value<'a>,
+    pub scale_a: ValueId,
     #[slot(scale_b_ty, name = "scaleB")]
-    pub scale_b: Value<'a>,
+    pub scale_b: ValueId,
     #[attr(dialect = "nvvm.tcgen05_mma_kind")]
     pub kind: Attribute<'a>,
     #[attr(name = "ctaGroup", dialect = "nvvm.cta_group")]
@@ -2289,21 +2289,21 @@ pub struct Tcgen05MMASparseBlockScaleOp<'a> {
 #[mlir::op("nvvm.tcgen05.mma.sp")]
 pub struct Tcgen05MMASparseOp<'a> {
     #[slot(matrix_d_ty, name = "matrixD")]
-    pub matrix_d: Value<'a>,
+    pub matrix_d: ValueId,
     #[slot(matrix_a_ty, name = "matrixA")]
-    pub matrix_a: Value<'a>,
+    pub matrix_a: ValueId,
     #[slot(matrix_b_ty, name = "matrixB")]
-    pub matrix_b: Value<'a>,
+    pub matrix_b: ValueId,
     #[slot(idesc_ty)]
-    pub idesc: Value<'a>,
+    pub idesc: ValueId,
     #[slot(enable_input_d_ty, name = "enableInputD")]
-    pub enable_input_d: Value<'a>,
+    pub enable_input_d: ValueId,
     #[slot(sparse_metadata_ty, name = "sparseMetadata")]
-    pub sparse_metadata: Value<'a>,
+    pub sparse_metadata: ValueId,
     #[slot(scale_input_d_ty, name = "scaleInputD")]
-    pub scale_input_d: Vec<Value<'a>>,
+    pub scale_input_d: Vec<ValueId>,
     #[slot(disable_output_lane_ty, name = "disableOutputLane")]
-    pub disable_output_lane: Vec<Value<'a>>,
+    pub disable_output_lane: Vec<ValueId>,
     #[attr(dialect = "nvvm.tcgen05_mma_kind")]
     pub kind: Attribute<'a>,
     #[attr(name = "ctaGroup", dialect = "nvvm.cta_group")]
@@ -2331,17 +2331,17 @@ pub struct Tcgen05MMASparseOp<'a> {
 #[mlir::op("nvvm.tcgen05.mma.ws")]
 pub struct Tcgen05MMAWsOp<'a> {
     #[slot(matrix_d_ty, name = "matrixD")]
-    pub matrix_d: Value<'a>,
+    pub matrix_d: ValueId,
     #[slot(matrix_a_ty, name = "matrixA")]
-    pub matrix_a: Value<'a>,
+    pub matrix_a: ValueId,
     #[slot(matrix_b_ty, name = "matrixB")]
-    pub matrix_b: Value<'a>,
+    pub matrix_b: ValueId,
     #[slot(idesc_ty)]
-    pub idesc: Value<'a>,
+    pub idesc: ValueId,
     #[slot(enable_input_d_ty, name = "enableInputD")]
-    pub enable_input_d: Value<'a>,
+    pub enable_input_d: ValueId,
     #[slot(zero_col_mask_ty, name = "zeroColMask")]
-    pub zero_col_mask: Vec<Value<'a>>,
+    pub zero_col_mask: Vec<ValueId>,
     #[attr(dialect = "nvvm.tcgen05_mma_kind")]
     pub kind: Attribute<'a>,
     #[attr(name = "collectorBBuffer", dialect = "nvvm.tcgen05_mma_collectorb", default = "<b0>")]
@@ -2364,19 +2364,19 @@ pub struct Tcgen05MMAWsOp<'a> {
 #[mlir::op("nvvm.tcgen05.mma.ws.sp")]
 pub struct Tcgen05MMAWsSparseOp<'a> {
     #[slot(matrix_d_ty, name = "matrixD")]
-    pub matrix_d: Value<'a>,
+    pub matrix_d: ValueId,
     #[slot(matrix_a_ty, name = "matrixA")]
-    pub matrix_a: Value<'a>,
+    pub matrix_a: ValueId,
     #[slot(matrix_b_ty, name = "matrixB")]
-    pub matrix_b: Value<'a>,
+    pub matrix_b: ValueId,
     #[slot(idesc_ty)]
-    pub idesc: Value<'a>,
+    pub idesc: ValueId,
     #[slot(enable_input_d_ty, name = "enableInputD")]
-    pub enable_input_d: Value<'a>,
+    pub enable_input_d: ValueId,
     #[slot(sparse_metadata_ty, name = "sparseMetadata")]
-    pub sparse_metadata: Value<'a>,
+    pub sparse_metadata: ValueId,
     #[slot(zero_col_mask_ty, name = "zeroColMask")]
-    pub zero_col_mask: Vec<Value<'a>>,
+    pub zero_col_mask: Vec<ValueId>,
     #[attr(dialect = "nvvm.tcgen05_mma_kind")]
     pub kind: Attribute<'a>,
     #[attr(name = "collectorBBuffer", dialect = "nvvm.tcgen05_mma_collectorb", default = "<b0>")]
@@ -2401,17 +2401,17 @@ pub struct Tcgen05MMAWsSparseOp<'a> {
 #[mlir::op("nvvm.tcgen05.mma_smem_desc", format = "`(` $startAddr `,` $leadingDimOffset `,` $strideDimOffset `,` $baseOffset `,` $leadingDimMode `,` $swizzleMode `)` attr-dict `:` `(` qualified(type($startAddr)) `,` qualified(type($leadingDimOffset)) `,` qualified(type($strideDimOffset)) `,` qualified(type($baseOffset)) `,` qualified(type($leadingDimMode)) `,` qualified(type($swizzleMode)) `)` `->` type($res)", results(res))]
 pub struct Tcgen05MmaSmemDescOp<'a> {
     #[slot(start_addr_ty, name = "startAddr")]
-    pub start_addr: Value<'a>,
+    pub start_addr: ValueId,
     #[slot(leading_dim_offset_ty, name = "leadingDimOffset")]
-    pub leading_dim_offset: Value<'a>,
+    pub leading_dim_offset: ValueId,
     #[slot(stride_dim_offset_ty, name = "strideDimOffset")]
-    pub stride_dim_offset: Value<'a>,
+    pub stride_dim_offset: ValueId,
     #[slot(base_offset_ty, name = "baseOffset")]
-    pub base_offset: Value<'a>,
+    pub base_offset: ValueId,
     #[slot(leading_dim_mode_ty, name = "leadingDimMode")]
-    pub leading_dim_mode: Value<'a>,
+    pub leading_dim_mode: ValueId,
     #[slot(swizzle_mode_ty, name = "swizzleMode")]
-    pub swizzle_mode: Value<'a>,
+    pub swizzle_mode: ValueId,
     #[dtype(is = i32)]
     pub start_addr_ty: Type<'a>,
     #[dtype(is = i32)]
@@ -2437,7 +2437,7 @@ pub struct Tcgen05RelinquishAllocPermitOp<'a> {
 #[mlir::op("nvvm.tcgen05.shift", format = "$taddr attr-dict `:` qualified(type($taddr))")]
 pub struct Tcgen05ShiftOp<'a> {
     #[slot(taddr_ty)]
-    pub taddr: Value<'a>,
+    pub taddr: ValueId,
     #[attr(dialect = "nvvm.cta_group", default = "<cta_1>")]
     pub group: Option<Attribute<'a>>,
     #[dtype(is = "!llvm.ptr<6>", strip = "llvm.ptr")]
@@ -2447,11 +2447,11 @@ pub struct Tcgen05ShiftOp<'a> {
 #[mlir::op("nvvm.tcgen05.st", format = "$tmemAddr `,` $val (`,` $offset^)? (`unpack` $unpack^)? attr-dict `:` type($val)")]
 pub struct Tcgen05StOp<'a> {
     #[slot(tmem_addr_ty, name = "tmemAddr")]
-    pub tmem_addr: Value<'a>,
+    pub tmem_addr: ValueId,
     #[slot(val_ty)]
-    pub val: Value<'a>,
+    pub val: ValueId,
     #[slot(offset_ty)]
-    pub offset: Vec<Value<'a>>,
+    pub offset: Vec<ValueId>,
     pub unpack: bool,
     #[attr(dialect = "nvvm.tcgen05_ldst_shape")]
     pub shape: Attribute<'a>,
@@ -2471,9 +2471,9 @@ pub struct Tcgen05WaitOp<'a> {
 #[mlir::op("nvvm.tensormap.replace")]
 pub struct TensormapReplaceOp<'a> {
     #[slot(addr_ty)]
-    pub addr: Value<'a>,
+    pub addr: ValueId,
     #[slot(new_value_ty)]
-    pub new_value: Vec<Value<'a>>,
+    pub new_value: Vec<ValueId>,
     #[attr(dialect = "nvvm<tensormap_field")]
     pub field: Attribute<'a>,
     #[attr(int = "i32")]
@@ -2516,9 +2516,9 @@ pub struct TotalSmemSize<'a> {
 #[mlir::op("nvvm.vote.sync", format = "$kind $mask `,` $pred attr-dict `->` type($res)", results(res))]
 pub struct VoteSyncOp<'a> {
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(pred_ty)]
-    pub pred: Value<'a>,
+    pub pred: ValueId,
     #[attr(dialect = "nvvm<vote_sync_kind")]
     pub kind: Attribute<'a>,
     #[dtype(is = i32)]
@@ -2531,9 +2531,9 @@ pub struct VoteSyncOp<'a> {
 #[mlir::op("nvvm.wmma.load", format = "$ptr `,` $stride attr-dict `:` functional-type($ptr, $res)", results(res))]
 pub struct WMMALoadOp<'a> {
     #[slot(ptr_ty)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     #[slot(stride_ty)]
-    pub stride: Value<'a>,
+    pub stride: ValueId,
     #[attr(int = "i32")]
     pub m: Attribute<'a>,
     #[attr(int = "i32")]
@@ -2556,7 +2556,7 @@ pub struct WMMALoadOp<'a> {
 #[mlir::op("nvvm.wmma.mma", format = "$args attr-dict `:` functional-type($args, $res)", results(res))]
 pub struct WMMAMmaOp<'a> {
     #[slot(args_ty)]
-    pub args: Vec<Value<'a>>,
+    pub args: Vec<ValueId>,
     #[attr(int = "i32")]
     pub m: Attribute<'a>,
     #[attr(int = "i32")]
@@ -2578,11 +2578,11 @@ pub struct WMMAMmaOp<'a> {
 #[mlir::op("nvvm.wmma.store", format = "$ptr `,` $stride `,` $args attr-dict `:` qualified(type($ptr)) `,` type($args)")]
 pub struct WMMAStoreOp<'a> {
     #[slot(ptr_ty)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     #[slot(args_ty)]
-    pub args: Vec<Value<'a>>,
+    pub args: Vec<ValueId>,
     #[slot(stride_ty)]
-    pub stride: Value<'a>,
+    pub stride: ValueId,
     #[attr(int = "i32")]
     pub m: Attribute<'a>,
     #[attr(int = "i32")]
@@ -2635,11 +2635,11 @@ pub struct WgmmaGroupSyncAlignedOp<'a> {
 #[mlir::op("nvvm.wgmma.mma_async", format = "$descriptorA `,` $descriptorB `,` $inouts `,` $shape `,` `D` `[` $typeD `,` $scaleD (`,` $satfinite^)? `]` `,` `A` `[` $typeA `,` $scaleA `,` $layoutA `]` `,` `B` `[` $typeB `,` $scaleB `,` $layoutB `]` attr-dict `:` type($inouts) `->` type($results)", results(results))]
 pub struct WgmmaMmaAsyncOp<'a> {
     #[slot(inouts_ty)]
-    pub inouts: Value<'a>,
+    pub inouts: ValueId,
     #[slot(descriptor_a_ty, name = "descriptorA")]
-    pub descriptor_a: Value<'a>,
+    pub descriptor_a: ValueId,
     #[slot(descriptor_b_ty, name = "descriptorB")]
-    pub descriptor_b: Value<'a>,
+    pub descriptor_b: ValueId,
     #[attr(dialect = "nvvm.shape")]
     pub shape: Attribute<'a>,
     #[attr(name = "typeA", dialect = "nvvm.wgmma_type")]

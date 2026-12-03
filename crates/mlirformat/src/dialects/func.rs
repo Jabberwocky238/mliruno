@@ -4,12 +4,12 @@ use alloc::format;
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
 
-use crate::{Attribute, BlockArg, FunctionType, NamedAttr, Op, Parse, Print, Parser, Printer, R, Reborrow, Region, Str, Type, Value, mlir};
+use crate::{Attribute, FunctionType, NamedAttr, Op, Parse, Print, Parser, Printer, R, Reborrow, RegionId, Str, Type, ValueId, mlir};
 
 #[mlir::op("func.return", format = "attr-dict ($operands^ `:` type($operands))?")]
 pub struct Return<'a> {
     #[slot(types)]
-    pub operands: Vec<Value<'a>>,
+    pub operands: Vec<ValueId>,
     pub types: Vec<Type<'a>>,
 }
 
@@ -17,7 +17,7 @@ pub struct Return<'a> {
 pub struct Call<'a> {
     pub callee: Attribute<'a>,
     #[slot(arg_types)]
-    pub operands: Vec<Value<'a>>,
+    pub operands: Vec<ValueId>,
     pub arg_attrs: Option<Attribute<'a>>,
     pub res_attrs: Option<Attribute<'a>>,
     pub no_inline: bool,
@@ -35,7 +35,7 @@ pub struct FuncOp<'a> {
     pub res_attrs: Option<Attribute<'a>>,
     #[attr]
     pub no_inline: bool,
-    pub body: Region<'a>,
+    pub body: RegionId,
 }
 
 impl Print for FuncOp<'_> {
@@ -47,8 +47,8 @@ impl Print for FuncOp<'_> {
         }
         p.write_char(' ')?;
         p.sym_name(&self.sym_name)?;
-        let args = self.body.blocks.first().map_or(&[][..], |b| b.args.as_slice());
-        p.func_signature(ty, args, self.arg_attrs.as_ref(), self.res_attrs.as_ref())?;
+        let args = p.entry_args(self.body).unwrap_or_default();
+        p.func_signature(ty, &args, self.arg_attrs.as_ref(), self.res_attrs.as_ref())?;
         if self.no_inline {
             let mut attrs = self.attrs.reborrow();
             attrs.push(NamedAttr { name: Str::Borrowed("no_inline"), value: None });
@@ -57,9 +57,9 @@ impl Print for FuncOp<'_> {
         } else {
             p.attr_dict("attributes ", &self.attrs, &[])?;
         }
-        if !self.body.blocks.is_empty() {
+        if !p.region_empty(self.body) {
             p.write_char(' ')?;
-            p.region_in(Some("func"), &self.body, false)?;
+            p.region_in(Some("func"), self.body, false)?;
         }
         p.loc(&self.loc)
     }
@@ -73,7 +73,7 @@ impl Parse for FuncOp<'_> {
         let entries = p.list(")", |p| {
             let start = p.here();
             let named = if p.at(b'%') {
-                let name = p.sigil('%')?.into();
+                let name = p.sigil('%')?;
                 p.expect(":")?;
                 Some(name)
             } else {
@@ -83,7 +83,7 @@ impl Parse for FuncOp<'_> {
             let attrs = p.opt_dict()?;
             let loc = p.opt_loc()?;
             let loc = p.loc_or_file(loc, start);
-            Ok((named.map(|name| BlockArg { name, ty: ty.clone(), loc }), ty, attrs))
+            Ok((named.map(|name| (name, loc)), ty, attrs))
         })?;
         let results = if !p.eat("->") {
             Vec::new()
@@ -100,19 +100,18 @@ impl Parse for FuncOp<'_> {
         if entries.iter().any(|(a, ..)| a.is_some()) && entries.iter().any(|(a, ..)| a.is_none()) {
             return p.err("func.func: arguments are either all named or all unnamed");
         }
-        let mut body = if p.at(b'{') { p.region_in(Some("func"))? } else { Region { blocks: Vec::new() } };
+        let body = if p.at(b'{') { p.region_in(Some("func"))? } else { p.empty_region() };
         let mut args = Vec::new();
         let (mut inputs, mut arg_dicts) = (Vec::new(), Vec::new());
         for (arg, ty, d) in entries {
-            args.extend(arg);
+            if let Some((name, loc)) = arg {
+                args.push(p.new_arg(name, ty.clone(), loc));
+            }
             inputs.push(ty);
             arg_dicts.push(d);
         }
-        if let Some(b) = body.blocks.first_mut()
-            && (!args.is_empty() || inputs.is_empty())
-        {
-            b.label = (!args.is_empty()).then(|| "bb0".into());
-            b.args = args;
+        if !args.is_empty() || inputs.is_empty() {
+            p.set_entry(body, args);
         }
         let (results, res_dicts): (Vec<_>, Vec<_>) = results.into_iter().unzip();
         let op = FuncOp {
@@ -122,7 +121,7 @@ impl Parse for FuncOp<'_> {
             arg_attrs: Attribute::dicts(arg_dicts),
             res_attrs: Attribute::dicts(res_dicts),
             no_inline,
-            body: p.lend(body),
+            body,
             attrs,
             loc: p.opt_loc()?,
         };
@@ -139,9 +138,9 @@ pub struct Constant<'a> {
 #[mlir::op("func.call_indirect", custom, results(results))]
 pub struct CallIndirect<'a> {
     #[slot(callee_ty)]
-    pub callee: Value<'a>,
+    pub callee: ValueId,
     #[slot(arg_types, name = "calleeOperands")]
-    pub callee_operands: Vec<Value<'a>>,
+    pub callee_operands: Vec<ValueId>,
     pub callee_ty: Type<'a>,
     pub arg_types: Vec<Type<'a>>,
     pub results: Vec<Type<'a>>,
@@ -150,10 +149,10 @@ pub struct CallIndirect<'a> {
 impl Print for CallIndirect<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         p.op_name(Self::NAME)?;
-        write!(p, " {}(", self.callee)?;
-        for (i, v) in self.callee_operands.iter().enumerate() {
-            write!(p, "{}{v}", if i > 0 { ", " } else { "" })?;
-        }
+        p.write_char(' ')?;
+        p.value(self.callee)?;
+        p.write_char('(')?;
+        p.values(&self.callee_operands, ", ")?;
         p.write_char(')')?;
         p.attr_dict("", &self.attrs, &[])?;
         write!(p, " : {}", self.callee_ty)?;

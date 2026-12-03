@@ -6,7 +6,8 @@ use core::fmt;
 
 pub use crate::common::*;
 pub use crate::dialects::{affine, affine_ops, arith, bufferization, bufferization_ops as bufferization_hand, scf_ops as scf_hand, vector_ops as vector_hand, gpu_ops as gpu_hand, llvm_ops as llvm_hand, linalg_ops as linalg_hand, builtin, cf, complex, emitc, emitc_types, func, gpu, index, linalg, llvm, llvm_types, math, memref, pdl, r#async, scf, shape, spirv, spirv_types, tensor, tosa, ub, vector, x86, amdgpu, arm_neon, arm_sme, arm_sve, glsl, nir, nvgpu, nvvm, rocdl, xegpu, xevm, acc, irdl, ml_program, mpi, omp, pdl_interp, ptr, quant, shard, smt, sparse_tensor, transform, vcix, wasmssa};
-pub use crate::generator::{Emit, IntoStatic, Printer, Reborrow, Sep, Shown, ShownFrom, ShownIn, Source, Signature, Spacer, Untyped};
+pub use crate::printer::{Emit, IdText, Ids, IntoStatic, Printer, Reborrow, Sep, Shown, ShownFrom, ShownIn, Signature, Spacer, Untyped};
+use crate::Source;
 pub use crate::parser::{Fields, Parser, R, Read};
 
 #[derive(Clone)]
@@ -209,29 +210,31 @@ impl MlirOpt {
 
     #[inline]
     pub fn parse_file_in<'a, X: moremath::Executor + Sync>(&self, src: &'a str, name: &str, x: &X) -> R<Module<'a>> {
-        Parser::new(src, self).with_file(name).with_fork(x).all(Parser::module)
+        let segs = core::sync::atomic::AtomicU32::new(1);
+        Parser::new(src, self).with_file(name).with_fork(x, &segs).all(Parser::module)
     }
 
     pub const PARALLEL_BYTES: usize = 1 << 16;
 
     #[inline]
     pub fn parse_in<'a, X: moremath::Executor + Sync>(&self, src: &'a str, x: &X) -> R<Module<'a>> {
-        Parser::new(src, self).with_fork(x).all(Parser::module)
+        let segs = core::sync::atomic::AtomicU32::new(1);
+        Parser::new(src, self).with_fork(x, &segs).all(Parser::module)
     }
 
     #[inline]
-    pub fn parse_op<'a>(&self, src: &'a str) -> R<Operation<'a>> {
-        Parser::new(src, self).all(Parser::op)
+    pub fn parse_op<'a>(&self, src: &'a str) -> R<Module<'a>> {
+        Parser::new(src, self).all(Parser::lone_op)
     }
 
     #[inline]
-    pub fn parse_op_in<'a>(&self, aliases: &[(String, String)], src: &'a str) -> R<Operation<'a>> {
-        Parser::new(src, self).with_aliases(aliases).all(Parser::op)
+    pub fn parse_op_in<'a>(&self, aliases: &[(String, String)], src: &'a str) -> R<Module<'a>> {
+        Parser::new(src, self).with_aliases(aliases).all(Parser::lone_op)
     }
 
     #[inline]
-    pub fn show_in<'x, T: Emit + ?Sized>(&'x self, aliases: &'x [(String, String)], x: &'x T) -> ShownIn<'x, T> {
-        ShownIn(self, aliases, x)
+    pub fn show_in<'x, T: Emit + ?Sized>(&'x self, aliases: &'x [(String, String)], source: &'x dyn Source, x: &'x T) -> ShownIn<'x, T> {
+        ShownIn(self, aliases, source, x)
     }
 
     #[inline]
@@ -270,25 +273,21 @@ impl Template {
     fn parse_as<'a, O: Op>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
         if O::CUSTOM && !O::FORMAT.is_empty() {
             let opt = p.opt();
-            return p.lending(
-                |p| match opt.format(O::NAME) {
-                    Some(f) => f.parse_op(p),
-                    None => Format::of::<O>().or_else(|e| p.err(e.0))?.parse_op(p),
-                },
-                Ok,
-            );
+            return match opt.format(O::NAME) {
+                Some(f) => f.parse_op(p),
+                None => Format::of::<O>().or_else(|e| p.err(e.0))?.parse_op(p),
+            };
         }
-        p.lending(O::parse, |op| Operation::of_owned_op(op).map(|o| -> Operation<'a> { o }))
+        let op = O::parse(p)?;
+        Operation::of_owned_op(op).or_else(|e| p.err(e.0))
     }
 
     fn print_as<O: Op>(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
         O::CUSTOM.then_some(())?;
         match O::FORMAT {
             "" => {
-                let expanded = p.expanded(op);
-                let op = expanded.as_ref().unwrap_or(op);
-                let typed = op.hollow().to_op::<O>().ok()?;
-                p.attempt(&op.regions, |q| Some(typed.print(q)))
+                let typed = op.to_op::<O>().ok()?;
+                p.attempt(|q| Some(typed.print(q)))
             }
             _ => {
                 let opt = p.opt();
@@ -300,7 +299,7 @@ impl Template {
                         &built
                     }
                 };
-                p.attempt(&[], |q| Some(format.print_op(op, q).map_err(|_| fmt::Error)))
+                p.attempt(|q| Some(format.print_op(op, q).map_err(|_| fmt::Error)))
             }
         }
     }

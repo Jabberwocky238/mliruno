@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use mlirbytecode::{Read, SpirvReader};
-use mlirformat::{Item, MlirOpt, Module};
+use mlirformat::MlirOpt;
 
 use crate::common::Canon;
 
@@ -25,7 +25,7 @@ fn reads_as_mlir_translate(dir: &Path, reader: SpirvReader) {
         assert!(SpirvReader::default().recognizes(&bytes));
         let text = fs::read_to_string(dir.join(format!("{stem}.read.mlir"))).unwrap();
         let want = Canon::of(&opt.parse(&text).unwrap(), SPIRV_FUNC);
-        let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| reader.read(&bytes))).map_err(|_| String::from("panicked")).and_then(|r| r.map_err(|e| e.0)).map(|op| Canon::of(&Module { items: vec![Item::Op(op)] }, SPIRV_FUNC));
+        let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| reader.read(&bytes))).map_err(|_| String::from("panicked")).and_then(|r| r.map_err(|e| e.0)).map(|m| Canon::of(&m, SPIRV_FUNC));
         match got {
             Ok(got) if got == want => exact += 1,
             Ok(got) => {

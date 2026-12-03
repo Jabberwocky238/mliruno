@@ -5,9 +5,75 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use mlirformat::{Attribute, Item, MlirOpt, Module, Operation, Role};
+use mlirformat::{Attribute, FunctionType, Ir, MlirOpt, Module, NamedAttr, Operation, Role, Str, Type};
 
 pub struct Fixtures;
+
+/// An op as a tree, its values and blocks by the names they are written with: what two parses
+/// of the same text agree on
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tree<'a> {
+    pub results: Vec<String>,
+    pub name: Str<'a>,
+    pub operands: Vec<String>,
+    pub successors: Vec<String>,
+    pub properties: Option<Attribute<'a>>,
+    pub regions: Vec<Vec<Block<'a>>>,
+    pub attributes: Vec<NamedAttr<'a>>,
+    pub ty: FunctionType<'a>,
+    pub loc: Option<Str<'a>>,
+    pub raw: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Block<'a> {
+    pub label: Option<String>,
+    pub args: Vec<(String, Type<'a>, Option<Str<'a>>)>,
+    pub ops: Vec<Tree<'a>>,
+}
+
+impl<'a> Tree<'a> {
+    pub fn of(op: &Operation<'a>, ir: &Ir<'a>) -> Self {
+        let names = &ir.names;
+        let regions = op.regions.iter().map(|r| {
+            ir.blocks(*r).iter().map(|b| {
+                let node = ir.node(*b);
+                Block {
+                    label: names.is_labeled(*b).then(|| names.label_of(*b).to_string()),
+                    args: node.args.iter().map(|a| (names.print(a.value), a.ty.clone(), a.loc.clone())).collect(),
+                    ops: node.ops.iter().map(|o| Tree::of(o, ir)).collect(),
+                }
+            }).collect()
+        }).collect();
+        Tree {
+            results: op.results.iter().map(|v| names.print(*v)).collect(),
+            name: op.name.clone(),
+            operands: op.operands.iter().map(|v| names.print(*v)).collect(),
+            successors: op.successors.iter().map(|b| names.label_of(*b).to_string()).collect(),
+            properties: op.properties.clone(),
+            regions,
+            attributes: op.attributes.clone(),
+            ty: op.ty.clone(),
+            loc: op.loc.clone(),
+            raw: op.raw.is_some(),
+        }
+    }
+
+    fn blocks(&self) -> impl Iterator<Item = &Block<'a>> {
+        self.regions.iter().flatten()
+    }
+
+    fn blocks_mut(&mut self) -> impl Iterator<Item = &mut Block<'a>> {
+        self.regions.iter_mut().flatten()
+    }
+}
+
+/// An op of a parsed chunk, with the IR it points into
+#[derive(Clone, Copy)]
+pub struct At<'x, 'a> {
+    pub op: &'x Operation<'a>,
+    pub ir: &'x Ir<'a>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
@@ -57,16 +123,16 @@ impl Fixtures {
         out
     }
 
-    fn walk<'x, 'a>(ops: &'x [Operation<'a>], parent: Option<&'x Operation<'a>>, visible: bool, f: &mut impl FnMut(&'x Operation<'a>, Option<&'x Operation<'a>>, bool)) {
+    fn walk<'x, 'a>(ir: &'x Ir<'a>, ops: &'x [Operation<'a>], parent: Option<&'x Operation<'a>>, visible: bool, f: &mut impl FnMut(At<'x, 'a>, Option<&'x Operation<'a>>, bool)) {
         for op in ops {
-            f(op, parent, visible);
+            f(At { op, ir }, parent, visible);
             let inner = visible && !op.name.starts_with("linalg.");
-            op.regions.iter().flat_map(|r| &r.blocks).for_each(|b| Self::walk(&b.ops, Some(op), inner, f));
+            op.regions.iter().flat_map(|r| ir.blocks(*r)).for_each(|b| Self::walk(ir, &ir.node(*b).ops, Some(op), inner, f));
         }
     }
 
-    fn first_diff(a: &Operation<'_>, b: &Operation<'_>) -> String {
-        if b.raw.is_some() && a.raw.is_none() {
+    fn first_diff(a: &Tree<'_>, b: &Tree<'_>) -> String {
+        if b.raw && !a.raw {
             return format!("{} 的自定义形式解析不回去（退回原文）", a.name);
         }
         let (x, y) = (format!("{a:#?}"), format!("{b:#?}"));
@@ -89,8 +155,8 @@ impl Fixtures {
         op.operands.is_empty() && op.results.is_empty() && op.attributes.is_empty() && op.regions.is_empty()
     }
 
-    fn generic_only(opt: &MlirOpt, op: &Operation<'_>) -> bool {
-        let text = opt.show(op).to_string();
+    fn generic_only(opt: &MlirOpt, ir: &Ir<'_>, op: &Operation<'_>) -> bool {
+        let text = opt.show_in(&[], ir, op).to_string();
         let body = if op.results.is_empty() { text.as_str() } else { text.split_once(" = ").map_or(text.as_str(), |(_, b)| b) };
         body.starts_with('"')
     }
@@ -108,7 +174,7 @@ impl Fixtures {
         Self::sample(&Self::at("generic"))
     }
 
-    pub fn map<T: Send>(f: impl Fn(&Path, &Operation<'_>, Option<&Operation<'_>>, bool, &str, &[(String, String)]) -> Option<T> + Sync) -> Vec<T> {
+    pub fn map<T: Send>(f: impl Fn(&Path, At<'_, '_>, Option<&Operation<'_>>, bool, &str, &[(String, String)]) -> Option<T> + Sync) -> Vec<T> {
         let files = Self::files();
         let next = AtomicUsize::new(0);
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
@@ -126,8 +192,8 @@ impl Fixtures {
                             for chunk in src.split("// -----") {
                                 let m = Module::try_from(chunk.trim_start_matches('-')).unwrap();
                                 let aliases = m.aliases();
-                                let ops: Vec<_> = m.items.into_iter().filter_map(|i| if let Item::Op(op) = i { Some(op) } else { None }).collect();
-                                Self::walk(&ops, None, true, &mut |op, parent, visible| out.extend(f(path, op, parent, visible, &custom, &aliases)));
+                                let ops: Vec<_> = m.ops().cloned().collect();
+                                Self::walk(&m.ir, &ops, None, true, &mut |at, parent, visible| out.extend(f(path, at, parent, visible, &custom, &aliases)));
                             }
                             done.push((i, out));
                         }
@@ -141,21 +207,21 @@ impl Fixtures {
         per_file.into_iter().flat_map(|(_, out)| out).collect()
     }
 
-    pub fn each(mut f: impl FnMut(&Path, &Operation<'_>, bool, &str)) {
+    pub fn each(mut f: impl FnMut(&Path, At<'_, '_>, bool, &str)) {
         for path in Self::files() {
             let src = fs::read_to_string(&path).unwrap();
             let custom = Self::anon(&fs::read_to_string(Self::dir().join("custom").join(path.file_name().unwrap())).unwrap());
             for chunk in src.split("// -----") {
                 let m = Module::try_from(chunk.trim_start_matches('-')).unwrap();
-                let ops: Vec<_> = m.items.into_iter().filter_map(|i| if let Item::Op(op) = i { Some(op) } else { None }).collect();
-                Self::walk(&ops, None, true, &mut |op, _, visible| f(&path, op, visible, &custom));
+                let ops: Vec<_> = m.ops().cloned().collect();
+                Self::walk(&m.ir, &ops, None, true, &mut |at, _, visible| f(&path, at, visible, &custom));
             }
         }
     }
 
     pub fn check_dialect(opt: &MlirOpt, ns: &str) {
-        let verdicts = Self::map(|path, op, parent, visible, custom, aliases| {
-            (op.name.split_once('.').map(|(n, _)| n) == Some(ns)).then(|| (path.file_name().unwrap().to_string_lossy().into_owned(), Self::judge(opt, op, parent, visible, custom, aliases)))
+        let verdicts = Self::map(|path, at, parent, visible, custom, aliases| {
+            (at.op.name.split_once('.').map(|(n, _)| n) == Some(ns)).then(|| (path.file_name().unwrap().to_string_lossy().into_owned(), Self::judge(opt, at, parent, visible, custom, aliases)))
         });
         let mut tally: BTreeMap<&str, usize> = BTreeMap::new();
         let mut failures = Vec::new();
@@ -180,18 +246,19 @@ impl Fixtures {
         assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
     }
 
-    pub fn judge(opt: &MlirOpt, op: &Operation<'_>, parent: Option<&Operation<'_>>, visible: bool, custom: &str, aliases: &[(String, String)]) -> Verdict {
+    pub fn judge(opt: &MlirOpt, at: At<'_, '_>, parent: Option<&Operation<'_>>, visible: bool, custom: &str, aliases: &[(String, String)]) -> Verdict {
+        let (op, ir) = (at.op, at.ir);
         if opt.template(&op.name).is_none() {
             return Verdict::Unknown;
         }
-        let text = opt.show_in(aliases, op).to_string();
+        let text = opt.show_in(aliases, ir, op).to_string();
         let body = if op.results.is_empty() { text.as_str() } else { text.split_once(" = ").map_or(text.as_str(), |(_, b)| b) };
         if body.starts_with('"') {
             return Verdict::Generic;
         }
-        let mut plain = op.clone();
+        let mut plain = Tree::of(op, ir);
         Elided::optional_defaults(opt, &mut plain);
-        match opt.parse_op_in(aliases, &text) {
+        match opt.parse_op_in(aliases, &text).map(|m| Tree::of(m.first_op().expect("an op"), &m.ir)) {
             Ok(back) if back == plain || Elided::same(&plain, &back, aliases) => {}
             Ok(back) => return Verdict::Broken(format!("往返不一致 [{}]: {text}", Self::first_diff(&plain, &back))),
             Err(e) => return Verdict::Broken(format!("{e}: {text}")),
@@ -199,14 +266,14 @@ impl Fixtures {
         if !visible || text.contains('\n') {
             return Verdict::Reparsed;
         }
-        if Self::bare(op) && parent.is_some_and(|par| !opt.show_in(aliases, par).to_string().contains(&*op.name)) {
+        if Self::bare(op) && parent.is_some_and(|par| !opt.show_in(aliases, ir, par).to_string().contains(&*op.name)) {
             return Verdict::Reparsed;
         }
-        let last = |par: &Operation<'_>| par.regions.iter().flat_map(|r| &r.blocks).any(|b| b.ops.last().is_some_and(|l| core::ptr::eq(l, op)));
+        let last = |par: &Operation<'_>| par.regions.iter().flat_map(|r| ir.blocks(*r)).any(|b| ir.node(*b).ops.last().is_some_and(|l| core::ptr::eq(l, op)));
         if !op.attributes.is_empty() && Self::bare(&Operation { attributes: Vec::new(), ..op.clone() }) && parent.is_some_and(last) {
             return Verdict::Reparsed;
         }
-        if parent.is_some_and(|par| Self::generic_only(opt, par) && par.regions.iter().flat_map(|r| &r.blocks).any(|b| b.ops.last().is_some_and(|l| core::ptr::eq(l, op)))) {
+        if parent.is_some_and(|par| Self::generic_only(opt, ir, par) && last(par)) {
             return Verdict::Reparsed;
         }
         if parent.is_some_and(|par| par.name == "spirv.SpecConstantOperation") {
@@ -222,7 +289,7 @@ impl Fixtures {
 pub struct Elided;
 
 impl Elided {
-    pub fn normalize(op: &mut Operation<'_>, aliases: &[(String, String)]) {
+    pub fn normalize(op: &mut Tree<'_>, aliases: &[(String, String)]) {
         if let Some(Attribute::Dict(props)) = &mut op.properties {
             props.retain(|a| !(matches!(&*a.name, "arg_attrs" | "res_attrs") && matches!(&a.value, Some(Attribute::Array(xs)) if xs.is_empty())));
         }
@@ -241,16 +308,14 @@ impl Elided {
             Self::expand(op, aliases);
             op.attributes.retain(|a| a.name != "linalg.memoized_indexing_maps");
         }
-        for r in &mut op.regions {
-            for b in &mut r.blocks {
-                for o in &mut b.ops {
-                    Self::normalize(o, aliases);
-                }
+        for b in op.blocks_mut() {
+            for o in &mut b.ops {
+                Self::normalize(o, aliases);
             }
         }
     }
 
-    pub fn optional_defaults(opt: &MlirOpt, op: &mut Operation<'_>) {
+    pub fn optional_defaults(opt: &MlirOpt, op: &mut Tree<'_>) {
         if let Some(f) = opt.template(&op.name).and_then(|t| (t.format)())
             && let Some(Attribute::Dict(props)) = &mut op.properties
         {
@@ -259,71 +324,73 @@ impl Elided {
                 op.properties = None;
             }
         }
-        for r in &mut op.regions {
-            for b in &mut r.blocks {
-                for o in &mut b.ops {
-                    Self::optional_defaults(opt, o);
-                }
+        for b in op.blocks_mut() {
+            for o in &mut b.ops {
+                Self::optional_defaults(opt, o);
             }
         }
     }
 
-    pub fn module(m: &mut Module<'_>) {
+    /// The trees of `m`'s top ops, normalized
+    pub fn module<'a>(m: &Module<'a>) -> Vec<Tree<'a>> {
         let aliases = m.aliases();
-        for i in &mut m.items {
-            if let Item::Op(op) = i {
-                Self::normalize(op, &aliases);
-            }
-        }
+        m.ops().map(|op| {
+            let mut t = Tree::of(op, &m.ir);
+            Self::normalize(&mut t, &aliases);
+            t
+        }).collect()
     }
 
-    fn rename(op: &mut Operation<'_>) {
+    /// `%x#1` without its index
+    fn base(v: &str) -> &str {
+        v.split_once('#').map_or(v, |(n, _)| n)
+    }
+
+    fn rename(op: &mut Tree<'_>) {
         let mut names: BTreeMap<String, String> = BTreeMap::new();
-        for r in &op.regions {
-            for b in &r.blocks {
-                for (i, a) in b.args.iter().enumerate() {
-                    names.insert(a.name.to_string(), format!("__a{i}"));
-                }
-                for (k, o) in b.ops.iter().enumerate() {
-                    for res in &o.results {
-                        names.insert(res.name.to_string(), format!("__v{k}"));
-                    }
+        for b in op.blocks() {
+            for (i, a) in b.args.iter().enumerate() {
+                names.insert(Self::base(&a.0).to_string(), format!("%__a{i}"));
+            }
+            for (k, o) in b.ops.iter().enumerate() {
+                for res in &o.results {
+                    names.insert(Self::base(res).to_string(), format!("%__v{k}"));
                 }
             }
         }
-        for r in &mut op.regions {
-            for b in &mut r.blocks {
-                for a in &mut b.args {
-                    a.name = names[&*a.name].clone().into();
-                    a.loc = None;
-                }
-                for o in &mut b.ops {
-                    Self::rename_uses(o, &names);
-                    for res in &mut o.results {
-                        res.name = names[&*res.name].clone().into();
-                    }
+        let renamed = |v: &str| {
+            let (base, index) = v.split_once('#').map_or((v, None), |(n, k)| (n, Some(k)));
+            names.get(base).map(|n| index.map_or_else(|| n.clone(), |k| format!("{n}#{k}")))
+        };
+        for b in op.blocks_mut() {
+            for a in &mut b.args {
+                a.0 = renamed(&a.0).unwrap_or_else(|| a.0.clone());
+                a.2 = None;
+            }
+            for o in &mut b.ops {
+                Self::rename_uses(o, &renamed);
+                for res in &mut o.results {
+                    *res = renamed(res).unwrap_or_else(|| res.clone());
                 }
             }
         }
     }
 
-    fn rename_uses(op: &mut Operation<'_>, names: &BTreeMap<String, String>) {
+    fn rename_uses(op: &mut Tree<'_>, renamed: &dyn Fn(&str) -> Option<String>) {
         for v in &mut op.operands {
-            if let Some(n) = names.get(&*v.name) {
-                v.name = n.clone().into();
+            if let Some(n) = renamed(v) {
+                *v = n;
             }
         }
         op.loc = None;
-        for r in &mut op.regions {
-            for b in &mut r.blocks {
-                for o in &mut b.ops {
-                    Self::rename_uses(o, names);
-                }
+        for b in op.blocks_mut() {
+            for o in &mut b.ops {
+                Self::rename_uses(o, renamed);
             }
         }
     }
 
-    fn expand(op: &mut Operation<'_>, aliases: &[(String, String)]) {
+    fn expand(op: &mut Tree<'_>, aliases: &[(String, String)]) {
         let Some(mlirformat::Attribute::Dict(props)) = &mut op.properties else { return };
         for p in props.iter_mut().filter(|p| p.name == "indexing_maps") {
             let Some(mlirformat::Attribute::Array(maps)) = &mut p.value else { continue };
@@ -339,7 +406,7 @@ impl Elided {
         }
     }
 
-    pub fn same(a: &Operation<'_>, b: &Operation<'_>, aliases: &[(String, String)]) -> bool {
+    pub fn same(a: &Tree<'_>, b: &Tree<'_>, aliases: &[(String, String)]) -> bool {
         let (mut a, mut b) = (a.clone(), b.clone());
         Self::normalize(&mut a, aliases);
         Self::normalize(&mut b, aliases);

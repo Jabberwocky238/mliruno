@@ -1,11 +1,11 @@
-use mlirformat::{Item, MlirOpt, Operation};
+use mlirformat::{Ir, MlirOpt, Operation};
 
-fn walk<'a>(ops: &'a [Operation<'a>], out: &mut Vec<(String, Vec<String>)>) {
+fn walk<'a>(ir: &Ir<'a>, ops: &[Operation<'a>], out: &mut Vec<(String, Vec<String>)>) {
     for op in ops {
         assert!(op.raw.is_none(), "`{}` stayed raw text", op.name);
         out.push((op.name.to_string(), op.ty.results.iter().map(|t| t.to_string()).collect()));
-        for b in op.regions.iter().flat_map(|r| &r.blocks) {
-            walk(&b.ops, out);
+        for b in op.regions.iter().flat_map(|r| ir.blocks(*r)) {
+            walk(ir, &ir.node(*b).ops, out);
         }
     }
 }
@@ -16,10 +16,8 @@ fn read(src: &str) -> Vec<(String, Vec<String>)> {
     let printed = opt.show(&m).to_string();
     assert_eq!(printed.trim(), src.trim(), "printed back");
     let mut out = Vec::new();
-    for item in &m.items {
-        if let Item::Op(op) = item {
-            walk(core::slice::from_ref(op), &mut out);
-        }
+    for op in m.ops() {
+        walk(&m.ir, core::slice::from_ref(op), &mut out);
     }
     out
 }

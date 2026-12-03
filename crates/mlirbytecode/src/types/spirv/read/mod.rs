@@ -8,7 +8,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlirformat::spirv_types::{SpirvDecoration, SpirvMember, SpirvType};
-use mlirformat::{ApFloat, ApInt, Attribute, Const, Error, FloatKind, FunctionType, OpInfos, Operation, Scalar, Signedness, Type};
+use mlirformat::{ApFloat, ApInt, Attribute, Const, Error, FloatKind, FunctionType, OpInfos, Scalar, Signedness, Type};
 
 use super::{Arg, AttrKind, EnumSpec, Group, OpSpec};
 use crate::tree::{At, B, O, Tree, V};
@@ -33,7 +33,7 @@ impl crate::Read for SpirvReader {
         bytes.get(..Reader::WORD).is_some_and(|m| u32::from_le_bytes([m[0], m[1], m[2], m[3]]) == SpirvReader::MAGIC)
     }
 
-    fn read(&self, bytes: &[u8], _pool: &dyn crate::Pool) -> Result<Operation<'static>, Error> {
+    fn read(&self, bytes: &[u8], _pool: &dyn crate::Pool) -> Result<mlirformat::Module<'static>, Error> {
         SpirvReader::read(self, bytes)
     }
 }
@@ -50,13 +50,13 @@ impl SpirvReader {
     /// The first word of a SPIR-V module
     pub const MAGIC: u32 = 0x0723_0203;
 
-    pub fn read(&self, bytes: &[u8]) -> Result<Operation<'static>, Error> {
+    pub fn read(&self, bytes: &[u8]) -> Result<mlirformat::Module<'static>, Error> {
         self.read_in(bytes, &OpInfos::upstream())
     }
 
     /// `bytes` read with a context's op infos (which attributes are inherent: an `MlirOpt`'s, its loaded
     /// dialects' included), so that none is built for each module
-    pub fn read_in(&self, bytes: &[u8], infos: &(impl crate::Infos + ?Sized)) -> Result<Operation<'static>, Error> {
+    pub fn read_in(&self, bytes: &[u8], infos: &(impl crate::Infos + ?Sized)) -> Result<mlirformat::Module<'static>, Error> {
         if !bytes.len().is_multiple_of(Reader::WORD) {
             return Err(Error(format!("{} bytes are not whole SPIR-V words", bytes.len())));
         }
@@ -65,7 +65,7 @@ impl SpirvReader {
         r.structurize = self.structurize;
         r.read()?;
         r.expand_all();
-        Ok(r.tree.operation(r.module, infos))
+        Ok(r.tree.module(r.module, infos))
     }
 }
 

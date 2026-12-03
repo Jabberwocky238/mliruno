@@ -9,7 +9,8 @@ use mlirformat::{Attribute, Const, Error, NamedAttr, OpInfos, Operation, Scalar,
 use super::emit::{Emitter, Section};
 use super::entity::{Enc, Entities, Kind, Piece};
 use super::{MAGIC, Mask, Prop, PropKind, VERSION};
-use crate::ir::{BlockId, Ir, OpId, RegionId, ValueId};
+use mlirformat::Index;
+use mlirformat::index::{BlockId, OpId, RegionId, ValueId};
 
 /// Where an op's properties come from
 enum Props<'o, 'a> {
@@ -65,7 +66,7 @@ struct Open {
 /// Numbers everything a module refers to the way `IRNumberingState` does, then writes it the way
 /// `BytecodeWriter` does
 pub struct Writer<'o, 'a> {
-    ir: Ir<'o, 'a>,
+    ir: Index<'o, 'a>,
     ents: Entities,
     // Per op
     pre: Vec<u64>,
@@ -116,8 +117,8 @@ impl<'o, 'a> Writer<'o, 'a> {
     const SPARSE_LAST: usize = 256;
     const UNKNOWN: &'static str = "unknown";
 
-    pub fn new(root: &'o Operation<'a>, infos: &OpInfos) -> Result<Self, Error> {
-        let ir = Ir::new(root)?;
+    pub fn new(from: &'o mlirformat::Ir<'a>, root: &'o Operation<'a>, infos: &OpInfos) -> Result<Self, Error> {
+        let ir = Index::new(from, root)?;
         let (ops, values, blocks, regions) = ir.counts();
         let mut w = Writer {
             ir,
@@ -207,10 +208,10 @@ impl<'o, 'a> Writer<'o, 'a> {
         for r in regions {
             for (k, b) in self.ir[r].blocks.clone().into_iter().enumerate() {
                 self.block_index[b.0 as usize] = k as u64;
-                for (a, v) in self.ir[b].args.clone().into_iter().enumerate() {
+                for v in self.ir[b].args.clone() {
                     self.value_region[v.0 as usize] = Some(r);
                     self.ty[v.0 as usize] = self.ents.ty(&self.ir[v].ty)?;
-                    let loc = o.regions[self.region_position(op, r)].blocks[k].args[a].loc.as_deref().unwrap_or(Self::UNKNOWN);
+                    let loc = self.ir[v].loc.as_deref().unwrap_or(Self::UNKNOWN);
                     self.arg_loc[v.0 as usize] = self.ents.loc(Self::loc_body(loc))?;
                 }
                 for c in self.ir[b].ops.clone() {
@@ -229,10 +230,6 @@ impl<'o, 'a> Writer<'o, 'a> {
     pub fn registered(name: &str) -> Option<Option<&'static [Prop]>> {
         let table = super::props::PROPS;
         table.binary_search_by(|(n, _)| (*n).cmp(name)).ok().map(|k| table[k].1)
-    }
-
-    fn region_position(&self, op: OpId, r: RegionId) -> usize {
-        self.ir[op].regions.iter().position(|x| *x == r).expect("a region of the op")
     }
 
     /// `loc(...)` or what is inside it

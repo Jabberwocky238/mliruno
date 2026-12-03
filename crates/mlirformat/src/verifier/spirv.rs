@@ -404,7 +404,11 @@ impl<'a> OpText<'a, '_, '_, '_> {
         if !self.p.rest().starts_with('%') {
             return self.p.err("expected SSA operand");
         }
-        self.p.value().map(|v| v.name.to_string())
+        let name = self.p.sigil('%')?.to_string();
+        if self.p.eat("#") {
+            self.p.number::<u32>()?;
+        }
+        Ok(name)
     }
 
     fn colon_type(&mut self) -> R<Type<'a>> {

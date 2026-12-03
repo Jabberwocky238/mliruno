@@ -7,7 +7,8 @@ use core::fmt;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::generator::Printer;
+use crate::printer::Printer;
+use crate::{BlockId, RegionId, ValueId};
 use crate::parser::{Fields, Parser, R};
 
 pub use crate::text::Str;
@@ -25,11 +26,15 @@ keywords! {
     }
 }
 
-ast! {
-    pub struct Module<'a> {
-        pub items: Vec<Item<'a>>,
-    }
+/// A file of MLIR: its items, and the IR their ops' blocks and regions are in
+#[derive(Debug, Clone, Default)]
+pub struct Module<'a> {
+    pub items: Vec<Item<'a>>,
+    /// The blocks and regions of the items' ops, and the names of their values and blocks
+    pub ir: crate::Ir<'a>,
+}
 
+ast! {
     pub enum Item<'a> {
         AttrAlias { name: Str<'a>, value: Attribute<'a> },
         TypeAlias { name: Str<'a>, ty: Type<'a> },
@@ -37,47 +42,29 @@ ast! {
         Op(Operation<'a>),
     }
 
+    /// An op: its values, blocks and regions are ids of the [`Ir`](crate::Ir) that holds it
     #[derive(Default)]
     pub struct Operation<'a> {
-        pub results: Vec<ResultDef<'a>>,
+        pub results: Vec<ValueId>,
         pub name: Str<'a>,
-        pub operands: Vec<Value<'a>>,
-        pub successors: Vec<Str<'a>>,
+        pub operands: Vec<ValueId>,
+        pub successors: Vec<BlockId>,
         pub properties: Option<Attribute<'a>>,
-        pub regions: Vec<Region<'a>>,
+        pub regions: Vec<RegionId>,
         pub attributes: Vec<NamedAttr<'a>>,
         pub ty: FunctionType<'a>,
         pub loc: Option<Str<'a>>,
         pub raw: Option<Vec<Piece<'a>>>,
     }
 
-    pub struct ResultDef<'a> {
-        pub name: Str<'a>,
-        pub count: Option<u32>,
-    }
-
+    /// A piece of an op in a custom form no format reads: text as it is, or a region
     pub enum Piece<'a> {
         Text(Str<'a>),
-        Region(Region<'a>),
-    }
-
-    pub struct Value<'a> {
-        pub name: Str<'a>,
-        pub index: Option<u32>,
-    }
-
-    pub struct Region<'a> {
-        pub blocks: Vec<Block<'a>>,
-    }
-
-    pub struct Block<'a> {
-        pub label: Option<Str<'a>>,
-        pub args: Vec<BlockArg<'a>>,
-        pub ops: Vec<Operation<'a>>,
+        Region(RegionId),
     }
 
     pub struct BlockArg<'a> {
-        pub name: Str<'a>,
+        pub value: ValueId,
         pub ty: Type<'a>,
         pub loc: Option<Str<'a>>,
     }
@@ -405,7 +392,6 @@ pub enum Content {
     Struct(&'static str, Vec<(&'static str, Content)>),
     Variant(&'static str, u32, &'static str, Box<Payload>),
     Attr(Attribute<'static>),
-    Region(Box<Region<'static>>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -575,7 +561,25 @@ impl BitEnum {
     }
 }
 
-impl Module<'_> {
+impl crate::IntoStatic for Module<'_> {
+    type Static = Module<'static>;
+
+    fn into_static(self) -> Module<'static> {
+        Module { items: self.items.into_iter().map(|i| crate::IntoStatic::into_static(i)).collect(), ir: crate::IntoStatic::into_static(self.ir) }
+    }
+}
+
+impl<'a> Module<'a> {
+    /// The ops at its top, in order
+    pub fn ops(&self) -> impl Iterator<Item = &Operation<'a>> {
+        self.items.iter().filter_map(|i| if let Item::Op(op) = i { Some(op) } else { None })
+    }
+
+    /// Its first op at the top
+    pub fn first_op(&self) -> Option<&Operation<'a>> {
+        self.ops().next()
+    }
+
     pub fn aliases(&self) -> Vec<(String, String)> {
         self.items
             .iter()

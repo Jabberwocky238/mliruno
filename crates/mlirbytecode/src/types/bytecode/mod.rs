@@ -9,7 +9,7 @@ mod write;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlirformat::{Error, OpInfos, Operation};
+use mlirformat::{Error, Ir, Module, OpInfos, Operation};
 
 use crate::{Pool, Read, Write};
 
@@ -92,7 +92,7 @@ impl Read for BytecodeFormat {
         bytes.starts_with(MAGIC)
     }
 
-    fn read(&self, bytes: &[u8], _pool: &dyn Pool) -> Result<Operation<'static>, Error> {
+    fn read(&self, bytes: &[u8], _pool: &dyn Pool) -> Result<Module<'static>, Error> {
         read::Reader::new(bytes)?.read()
     }
 }
@@ -102,7 +102,7 @@ impl Write for BytecodeFormat {
         Self::NAME
     }
 
-    fn write(&self, op: &Operation<'_>, _pool: &dyn Pool) -> Result<Vec<u8>, Error> {
-        write::Writer::new(op, &self.infos)?.write(&self.producer)
+    fn write(&self, ir: &Ir<'_>, op: &Operation<'_>, _pool: &dyn Pool) -> Result<Vec<u8>, Error> {
+        write::Writer::new(ir, op, &self.infos)?.write(&self.producer)
     }
 }

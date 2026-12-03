@@ -135,8 +135,8 @@ impl Marked {
             Some(k) => k,
             None => match last_segment(wrapped(&f.ty, "Vec").unwrap_or(&f.ty)).as_deref() {
                 Some("Type") => Kind::DType(None, None),
-                Some("Region") => Kind::Region,
-                Some("Value") => return Err(Error::new_spanned(&ident, "an operand needs #[slot(T)]: its type variable")),
+                Some("RegionId") => Kind::Region,
+                Some("ValueId") => return Err(Error::new_spanned(&ident, "an operand needs #[slot(T)]: its type variable")),
                 _ => Kind::Prop { int: None, dialect: None, default: None, dense: None, symbol: false, bits: None, optional: false },
             },
         };
@@ -200,8 +200,6 @@ impl OpArgs {
             fields.push(quote!(::mlirformat::Field { name: #key, variadic: #variadic, role: ::mlirformat::Role::#role, ty: #ty }));
             let id = &m.ident;
             let (take, put) = match (&m.kind, m.variadic) {
-                (Kind::Region, false) => (quote!(#id: f.region(#key)?), quote!((#key, ::mlirformat::Content::region(self.#id)))),
-                (Kind::Region, true) => (quote!(#id: f.regions(#key)?), quote!((#key, ::mlirformat::Content::regions(self.#id)))),
                 _ if m.unit => (quote!(#id: f.or_default(#key)?), quote!((#key, ::mlirformat::Content::of(&self.#id)?))),
                 _ => (quote!(#id: f.take(#key)?), quote!((#key, ::mlirformat::Content::of(&self.#id)?))),
             };

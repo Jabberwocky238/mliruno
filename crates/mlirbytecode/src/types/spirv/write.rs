@@ -13,7 +13,9 @@ use mlirformat::{Attribute, Const, Error, FloatKind, NamedAttr, Scalar, ShapedKi
 
 use super::{Arg, AttrKind, Code, EnumSpec, Group, OpSpec};
 use super::SpirvReader;
-use crate::{BlockId, Ir, OpId, Pool, ValueId, Write};
+use crate::{Pool, Write};
+use mlirformat::Index;
+use mlirformat::index::{BlockId, OpId, ValueId};
 use mlirformat::Operation;
 
 /// How a `spirv.module` is written: `mlir-translate --serialize-spirv`'s options
@@ -38,8 +40,8 @@ impl SpirvWriter {
     }
 
     /// `module`, a `spirv.module`, as SPIR-V words
-    pub fn words(&self, module: &Operation<'_>) -> Result<Vec<u32>, Error> {
-        let ir = Ir::new(module)?;
+    pub fn words(&self, from: &mlirformat::Ir<'_>, module: &Operation<'_>) -> Result<Vec<u32>, Error> {
+        let ir = Index::new(from, module)?;
         let mut s = Serializer::new(&ir, ir.root, *self);
         s.serialize()?;
         Ok(s.collect())
@@ -51,8 +53,8 @@ impl Write for SpirvWriter {
         SpirvReader::NAME
     }
 
-    fn write(&self, op: &Operation<'_>, _pool: &dyn Pool) -> Result<Vec<u8>, Error> {
-        Ok(SpirvWriter::bytes(&self.words(op)?))
+    fn write(&self, ir: &mlirformat::Ir<'_>, op: &Operation<'_>, _pool: &dyn Pool) -> Result<Vec<u8>, Error> {
+        Ok(SpirvWriter::bytes(&self.words(ir, op)?))
     }
 }
 
@@ -80,7 +82,7 @@ fn err<T>(msg: impl Into<String>) -> Result<T, Error> {
 }
 
 struct Serializer<'b, 'a> {
-    body: &'b Ir<'b, 'a>,
+    body: &'b Index<'b, 'a>,
     module: OpId,
     opts: SpirvWriter,
     next_id: u32,
@@ -115,7 +117,7 @@ struct Serializer<'b, 'a> {
 }
 
 impl<'b, 'a> Serializer<'b, 'a> {
-    fn new(body: &'b Ir<'b, 'a>, module: OpId, opts: SpirvWriter) -> Self {
+    fn new(body: &'b Index<'b, 'a>, module: OpId, opts: SpirvWriter) -> Self {
         Self {
             body,
             module,
@@ -244,7 +246,7 @@ impl<'b, 'a> Serializer<'b, 'a> {
         Ok(())
     }
 
-    fn declarations_first(body: &Ir<'_, '_>, ops: &[OpId]) -> Vec<OpId> {
+    fn declarations_first(body: &Index<'_, '_>, ops: &[OpId]) -> Vec<OpId> {
         let decl = |o: &OpId| body[*o].name == "spirv.func" && body[body[*o].regions[0]].blocks.is_empty();
         let Some((first, rest)) = ops.split_first() else { return Vec::new() };
         let mut out: Vec<OpId> = rest.iter().copied().filter(decl).collect();

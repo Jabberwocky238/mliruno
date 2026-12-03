@@ -600,7 +600,7 @@ impl W<'_> {
                         }
                         43
                     }
-                    Kind::Call { ret, fty, callee, args, tail } => {
+                    Kind::Call { ret, fty, callee, args, tail, .. } => {
                         let t = call_ty(ret, fty, args);
                         let nfixed = if let Ty::Func { params, .. } = &t { params.len() } else { 0 };
                         let tbits = match tail.as_deref() {
@@ -622,7 +622,7 @@ impl W<'_> {
                         }
                         34
                     }
-                    Kind::Invoke { ret, fty, callee, args, normal, unwind } => {
+                    Kind::Invoke { ret, fty, callee, args, normal, unwind, .. } => {
                         let t = call_ty(ret, fty, args);
                         let nfixed = if let Ty::Func { params, .. } = &t { params.len() } else { 0 };
                         ops.extend([0, 1 << 13, bb(normal)?, bb(unwind)?]);

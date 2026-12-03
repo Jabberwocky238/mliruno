@@ -63,21 +63,21 @@ impl Default for GlslFormat {
 
 impl GlslFormat {
     /// GLSL source as a `glsl.shader` op
-    pub fn read_source(&self, src: &str) -> Result<Operation<'static>, Error> {
+    pub fn read_source(&self, src: &str) -> Result<mlirformat::Module<'static>, Error> {
         let (tree, op) = GlslReader::read(src, self.stage_of(src), &self.opt)?;
-        Ok(tree.operation(op, &self.infos))
+        Ok(tree.module(op, &self.infos))
     }
 
     /// GLSL source of `stage` as a `glsl.shader` op, with `opt`'s dialects (`glsl` loaded), so that no
     /// context is built for each shader
-    pub fn read_in(src: &str, stage: GlslStage, opt: &MlirOpt) -> Result<Operation<'static>, Error> {
+    pub fn read_in(src: &str, stage: GlslStage, opt: &MlirOpt) -> Result<mlirformat::Module<'static>, Error> {
         let (tree, op) = GlslReader::read(src, stage, opt)?;
-        Ok(tree.operation(op, opt))
+        Ok(tree.module(op, opt))
     }
 
     /// A `glsl.shader` op as GLSL source
-    pub fn source(op: &Operation<'_>) -> Result<String, Error> {
-        write::Writer::new(op)?.write()
+    pub fn source(ir: &mlirformat::Ir<'_>, op: &Operation<'_>) -> Result<String, Error> {
+        write::Writer::new(ir, op)?.write()
     }
 }
 
@@ -90,7 +90,7 @@ impl Read for GlslFormat {
         core::str::from_utf8(bytes).is_ok_and(|s| Self::head(s).starts_with(Self::VERSION))
     }
 
-    fn read(&self, bytes: &[u8], _pool: &dyn Pool) -> Result<Operation<'static>, Error> {
+    fn read(&self, bytes: &[u8], _pool: &dyn Pool) -> Result<mlirformat::Module<'static>, Error> {
         let src = core::str::from_utf8(bytes).map_err(|_| Error(String::from("glsl: the source is not UTF-8")))?;
         self.read_source(src)
     }
@@ -102,7 +102,7 @@ impl Write for GlslFormat {
     }
 
     /// A `glsl.shader` op as GLSL source
-    fn write(&self, op: &Operation<'_>, _pool: &dyn Pool) -> Result<Vec<u8>, Error> {
-        Ok(Self::source(op)?.into_bytes())
+    fn write(&self, ir: &mlirformat::Ir<'_>, op: &Operation<'_>, _pool: &dyn Pool) -> Result<Vec<u8>, Error> {
+        Ok(Self::source(ir, op)?.into_bytes())
     }
 }

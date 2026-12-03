@@ -2,16 +2,16 @@ use core::fmt::{self, Write};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Attribute, Op, Parse, Print, Parser, Printer, R, Type, Value, mlir};
+use crate::{Attribute, Op, Parse, Print, Parser, Printer, R, Type, ValueId, mlir};
 
 macro_rules! binops {
     ($($ty:ident = $name:literal),* $(,)?) => {$(
         #[mlir::op($name, format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
         pub struct $ty<'a> {
             #[slot(result)]
-            pub lhs: Value<'a>,
+            pub lhs: ValueId,
             #[slot(result)]
-            pub rhs: Value<'a>,
+            pub rhs: ValueId,
             pub result: Type<'a>,
         }
     )*};
@@ -22,9 +22,9 @@ macro_rules! flagged {
         #[mlir::op($name, format = $format, results(result))]
         pub struct $ty<'a> {
             #[slot(result)]
-            pub lhs: Value<'a>,
+            pub lhs: ValueId,
             #[slot(result)]
-            pub rhs: Value<'a>,
+            pub rhs: ValueId,
             #[attr(name = $key, dialect = $attr, default = "<none>")]
             pub $field: Option<Attribute<'a>>,
             pub result: Type<'a>,
@@ -37,9 +37,9 @@ macro_rules! exact {
         #[mlir::op($name, format = "$lhs `,` $rhs (`exact` $isExact^)? attr-dict `:` type($result)", results(result))]
         pub struct $ty<'a> {
             #[slot(result)]
-            pub lhs: Value<'a>,
+            pub lhs: ValueId,
             #[slot(result)]
-            pub rhs: Value<'a>,
+            pub rhs: ValueId,
             #[attr(name = "isExact")]
             pub is_exact: bool,
             pub result: Type<'a>,
@@ -52,7 +52,7 @@ macro_rules! casts {
         #[mlir::op($name, format = "$in attr-dict `:` type($in) `to` type($out)", results(out))]
         pub struct $ty<'a> {
             #[slot(in_ty, name = "in")]
-            pub input: Value<'a>,
+            pub input: ValueId,
             pub in_ty: Type<'a>,
             pub out: Type<'a>,
         }
@@ -64,9 +64,9 @@ macro_rules! rounded {
         #[mlir::op($name, format = "$lhs `,` $rhs ($roundingmode^)? (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result))]
         pub struct $ty<'a> {
             #[slot(result)]
-            pub lhs: Value<'a>,
+            pub lhs: ValueId,
             #[slot(result)]
-            pub rhs: Value<'a>,
+            pub rhs: ValueId,
             #[attr(dialect = "arith.fastmath", default = "<none>")]
             pub fastmath: Option<Attribute<'a>>,
             #[attr(int = "i32")]
@@ -81,7 +81,7 @@ macro_rules! nneg_casts {
         #[mlir::op($name, format = "$in (`nneg` $nonNeg^)? attr-dict `:` type($in) `to` type($out)", results(out))]
         pub struct $ty<'a> {
             #[slot(in_ty, name = "in")]
-            pub input: Value<'a>,
+            pub input: ValueId,
             #[attr(name = "nonNeg")]
             pub non_neg: bool,
             pub in_ty: Type<'a>,
@@ -148,7 +148,7 @@ pub enum RoundingMode {
 #[mlir::op("arith.extf", format = "$in (`fastmath` `` $fastmath^)? attr-dict `:` type($in) `to` type($out)", results(out))]
 pub struct ExtF<'a> {
     #[slot(in_ty, name = "in")]
-    pub input: Value<'a>,
+    pub input: ValueId,
     #[attr(dialect = "arith.fastmath")]
     pub fastmath: Option<Attribute<'a>>,
     pub in_ty: Type<'a>,
@@ -162,7 +162,7 @@ pub struct ExtF<'a> {
 )]
 pub struct TruncF<'a> {
     #[slot(in_ty, name = "in")]
-    pub input: Value<'a>,
+    pub input: ValueId,
     #[attr(int = "i32")]
     pub roundingmode: Option<RoundingMode>,
     #[attr(dialect = "arith.fastmath")]
@@ -174,11 +174,11 @@ pub struct TruncF<'a> {
 #[mlir::op("arith.select", custom, results(result))]
 pub struct Select<'a> {
     #[slot(condition_ty)]
-    pub condition: Value<'a>,
+    pub condition: ValueId,
     #[slot(result, name = "trueValue")]
-    pub true_value: Value<'a>,
+    pub true_value: ValueId,
     #[slot(result, name = "falseValue")]
-    pub false_value: Value<'a>,
+    pub false_value: ValueId,
     pub condition_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -186,7 +186,8 @@ pub struct Select<'a> {
 impl Print for Select<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         p.op_name(Self::NAME)?;
-        write!(p, " {}, {}, {}", self.condition, self.true_value, self.false_value)?;
+        let ids = p.ids();
+        write!(p, " {}, {}, {}", ids.v(self.condition), ids.v(self.true_value), ids.v(self.false_value))?;
         p.attr_dict("", &self.attrs, &[])?;
         match self.condition_ty {
             Type::I1 => write!(p, " : {}", self.result)?,
@@ -217,7 +218,7 @@ macro_rules! float_unary {
         #[mlir::op($name, format = "$operand (`fastmath` `` $fastmath^)? attr-dict `:` type($result)", results(result))]
         pub struct $ty<'a> {
             #[slot(result)]
-            pub operand: Value<'a>,
+            pub operand: ValueId,
             #[attr(dialect = "arith.fastmath", default = "<none>")]
             pub fastmath: Option<Attribute<'a>>,
             pub result: Type<'a>,
@@ -231,9 +232,9 @@ float_unary! { NegF = "arith.negf", FlushDenormals = "arith.flush_denormals" }
 pub struct CmpI<'a> {
     pub predicate: CmpIPredicate,
     #[slot(ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub ty: Type<'a>,
     #[dtype(i1 = ty)]
     pub result: Type<'a>,
@@ -243,9 +244,9 @@ pub struct CmpI<'a> {
 pub struct CmpF<'a> {
     pub predicate: CmpFPredicate,
     #[slot(ty)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(ty)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     #[attr(dialect = "arith.fastmath", default = "<none>")]
     pub fastmath: Option<Attribute<'a>>,
     pub ty: Type<'a>,
@@ -263,7 +264,7 @@ pub struct Constant<'a> {
 #[mlir::op("arith.trunci", format = "$in (`overflow` `` $overflowFlags^)? attr-dict `:` type($in) `to` type($out)", results(out))]
 pub struct TruncI<'a> {
     #[slot(in_ty, name = "in")]
-    pub input: Value<'a>,
+    pub input: ValueId,
     #[attr(dialect = "arith.overflow", default = "<none>", name = "overflowFlags")]
     pub overflow_flags: Option<Attribute<'a>>,
     pub in_ty: Type<'a>,
@@ -275,9 +276,9 @@ macro_rules! extended_mul {
         #[mlir::op($name, format = "$lhs `,` $rhs attr-dict `:` type($lhs)", results(low, high))]
         pub struct $ty<'a> {
             #[slot(low)]
-            pub lhs: Value<'a>,
+            pub lhs: ValueId,
             #[slot(low)]
-            pub rhs: Value<'a>,
+            pub rhs: ValueId,
             pub low: Type<'a>,
             #[dtype(eq = low)]
             pub high: Type<'a>,
@@ -290,9 +291,9 @@ extended_mul! { MulSIExtended = "arith.mulsi_extended", MulUIExtended = "arith.m
 #[mlir::op("arith.addui_extended", format = "$lhs `,` $rhs attr-dict `:` type($sum) `,` type($overflow)", results(sum, overflow))]
 pub struct AddUIExtended<'a> {
     #[slot(sum)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(sum)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub sum: Type<'a>,
     pub overflow: Type<'a>,
 }
@@ -300,9 +301,9 @@ pub struct AddUIExtended<'a> {
 #[mlir::op("arith.subui_extended", format = "$lhs `,` $rhs attr-dict `:` type($diff) `,` type($borrow)", results(diff, borrow))]
 pub struct SubUIExtended<'a> {
     #[slot(diff)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(diff)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub diff: Type<'a>,
     pub borrow: Type<'a>,
 }
@@ -314,7 +315,7 @@ pub struct SubUIExtended<'a> {
 )]
 pub struct ConvertF<'a> {
     #[slot(in_ty, name = "in")]
-    pub input: Value<'a>,
+    pub input: ValueId,
     #[attr(int = "i32")]
     pub roundingmode: Option<RoundingMode>,
     #[attr(dialect = "arith.fastmath")]
@@ -330,9 +331,9 @@ pub struct ConvertF<'a> {
 )]
 pub struct ScalingExtF<'a> {
     #[slot(in_ty, name = "in")]
-    pub input: Value<'a>,
+    pub input: ValueId,
     #[slot(scale_ty)]
-    pub scale: Value<'a>,
+    pub scale: ValueId,
     #[attr(dialect = "arith.fastmath")]
     pub fastmath: Option<Attribute<'a>>,
     pub in_ty: Type<'a>,
@@ -347,9 +348,9 @@ pub struct ScalingExtF<'a> {
 )]
 pub struct ScalingTruncF<'a> {
     #[slot(in_ty, name = "in")]
-    pub input: Value<'a>,
+    pub input: ValueId,
     #[slot(scale_ty)]
-    pub scale: Value<'a>,
+    pub scale: ValueId,
     #[attr(int = "i32")]
     pub roundingmode: Option<RoundingMode>,
     #[attr(dialect = "arith.fastmath")]

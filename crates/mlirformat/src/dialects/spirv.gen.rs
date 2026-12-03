@@ -1,13 +1,13 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 
-use mlirformat::{mlir, Attribute, Region, Str, Type, Value, __Vec as Vec};
+use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec as Vec};
 
 #[mlir::op("spirv.AccessChain", format = "$base_ptr `[` $indices `]` attr-dict `:` type($base_ptr) `,` type($indices) `->` qualified(type($component_ptr))", results(component_ptr))]
 pub struct AccessChainOp<'a> {
     #[slot(base_ptr_ty)]
-    pub base_ptr: Value<'a>,
+    pub base_ptr: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     pub base_ptr_ty: Type<'a>,
     pub indices_ty: Vec<Type<'a>>,
     pub component_ptr: Type<'a>,
@@ -22,7 +22,7 @@ pub struct AddressOfOp<'a> {
 #[mlir::op("spirv.All", format = "$vector attr-dict `:` type($vector)", results(result))]
 pub struct AllOp<'a> {
     #[slot(vector_ty)]
-    pub vector: Value<'a>,
+    pub vector: ValueId,
     pub vector_ty: Type<'a>,
     #[dtype(is = i1)]
     pub result: Type<'a>,
@@ -31,7 +31,7 @@ pub struct AllOp<'a> {
 #[mlir::op("spirv.Any", format = "$vector attr-dict `:` type($vector)", results(result))]
 pub struct AnyOp<'a> {
     #[slot(vector_ty)]
-    pub vector: Value<'a>,
+    pub vector: ValueId,
     pub vector_ty: Type<'a>,
     #[dtype(is = i1)]
     pub result: Type<'a>,
@@ -40,9 +40,9 @@ pub struct AnyOp<'a> {
 #[mlir::op("spirv.AtomicAnd", format = "$memory_scope $semantics $pointer `,` $value attr-dict `:` type($pointer)", results(result))]
 pub struct AtomicAndOp<'a> {
     #[slot(pointer_ty)]
-    pub pointer: Value<'a>,
+    pub pointer: ValueId,
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub memory_scope: Attribute<'a>,
     #[attr(dialect = "spirv.memory_semantics")]
@@ -57,11 +57,11 @@ pub struct AtomicAndOp<'a> {
 #[mlir::op("spirv.AtomicCompareExchange", format = "$memory_scope $equal_semantics $unequal_semantics $pointer `,` $value `,` $comparator attr-dict `:` type($pointer)", results(result))]
 pub struct AtomicCompareExchangeOp<'a> {
     #[slot(pointer_ty)]
-    pub pointer: Value<'a>,
+    pub pointer: ValueId,
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(comparator_ty)]
-    pub comparator: Value<'a>,
+    pub comparator: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub memory_scope: Attribute<'a>,
     #[attr(dialect = "spirv.memory_semantics")]
@@ -80,11 +80,11 @@ pub struct AtomicCompareExchangeOp<'a> {
 #[mlir::op("spirv.AtomicCompareExchangeWeak", format = "$memory_scope $equal_semantics $unequal_semantics $pointer `,` $value `,` $comparator attr-dict `:` type($pointer)", results(result))]
 pub struct AtomicCompareExchangeWeakOp<'a> {
     #[slot(pointer_ty)]
-    pub pointer: Value<'a>,
+    pub pointer: ValueId,
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(comparator_ty)]
-    pub comparator: Value<'a>,
+    pub comparator: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub memory_scope: Attribute<'a>,
     #[attr(dialect = "spirv.memory_semantics")]
@@ -103,9 +103,9 @@ pub struct AtomicCompareExchangeWeakOp<'a> {
 #[mlir::op("spirv.AtomicExchange", format = "$memory_scope $semantics $pointer `,` $value attr-dict `:` type($pointer)", results(result))]
 pub struct AtomicExchangeOp<'a> {
     #[slot(pointer_ty)]
-    pub pointer: Value<'a>,
+    pub pointer: ValueId,
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub memory_scope: Attribute<'a>,
     #[attr(dialect = "spirv.memory_semantics")]
@@ -120,9 +120,9 @@ pub struct AtomicExchangeOp<'a> {
 #[mlir::op("spirv.AtomicIAdd", format = "$memory_scope $semantics $pointer `,` $value attr-dict `:` type($pointer)", results(result))]
 pub struct AtomicIAddOp<'a> {
     #[slot(pointer_ty)]
-    pub pointer: Value<'a>,
+    pub pointer: ValueId,
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub memory_scope: Attribute<'a>,
     #[attr(dialect = "spirv.memory_semantics")]
@@ -137,7 +137,7 @@ pub struct AtomicIAddOp<'a> {
 #[mlir::op("spirv.AtomicIDecrement", format = "$memory_scope $semantics $pointer attr-dict `:` type($pointer)", results(result))]
 pub struct AtomicIDecrementOp<'a> {
     #[slot(pointer_ty)]
-    pub pointer: Value<'a>,
+    pub pointer: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub memory_scope: Attribute<'a>,
     #[attr(dialect = "spirv.memory_semantics")]
@@ -150,7 +150,7 @@ pub struct AtomicIDecrementOp<'a> {
 #[mlir::op("spirv.AtomicIIncrement", format = "$memory_scope $semantics $pointer attr-dict `:` type($pointer)", results(result))]
 pub struct AtomicIIncrementOp<'a> {
     #[slot(pointer_ty)]
-    pub pointer: Value<'a>,
+    pub pointer: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub memory_scope: Attribute<'a>,
     #[attr(dialect = "spirv.memory_semantics")]
@@ -163,9 +163,9 @@ pub struct AtomicIIncrementOp<'a> {
 #[mlir::op("spirv.AtomicISub", format = "$memory_scope $semantics $pointer `,` $value attr-dict `:` type($pointer)", results(result))]
 pub struct AtomicISubOp<'a> {
     #[slot(pointer_ty)]
-    pub pointer: Value<'a>,
+    pub pointer: ValueId,
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub memory_scope: Attribute<'a>,
     #[attr(dialect = "spirv.memory_semantics")]
@@ -180,7 +180,7 @@ pub struct AtomicISubOp<'a> {
 #[mlir::op("spirv.AtomicLoad", format = "$memory_scope $semantics $pointer attr-dict `:` type($pointer)", results(result))]
 pub struct AtomicLoadOp<'a> {
     #[slot(pointer_ty)]
-    pub pointer: Value<'a>,
+    pub pointer: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub memory_scope: Attribute<'a>,
     #[attr(dialect = "spirv.memory_semantics")]
@@ -193,9 +193,9 @@ pub struct AtomicLoadOp<'a> {
 #[mlir::op("spirv.AtomicOr", format = "$memory_scope $semantics $pointer `,` $value attr-dict `:` type($pointer)", results(result))]
 pub struct AtomicOrOp<'a> {
     #[slot(pointer_ty)]
-    pub pointer: Value<'a>,
+    pub pointer: ValueId,
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub memory_scope: Attribute<'a>,
     #[attr(dialect = "spirv.memory_semantics")]
@@ -210,9 +210,9 @@ pub struct AtomicOrOp<'a> {
 #[mlir::op("spirv.AtomicSMax", format = "$memory_scope $semantics $pointer `,` $value attr-dict `:` type($pointer)", results(result))]
 pub struct AtomicSMaxOp<'a> {
     #[slot(pointer_ty)]
-    pub pointer: Value<'a>,
+    pub pointer: ValueId,
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub memory_scope: Attribute<'a>,
     #[attr(dialect = "spirv.memory_semantics")]
@@ -227,9 +227,9 @@ pub struct AtomicSMaxOp<'a> {
 #[mlir::op("spirv.AtomicSMin", format = "$memory_scope $semantics $pointer `,` $value attr-dict `:` type($pointer)", results(result))]
 pub struct AtomicSMinOp<'a> {
     #[slot(pointer_ty)]
-    pub pointer: Value<'a>,
+    pub pointer: ValueId,
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub memory_scope: Attribute<'a>,
     #[attr(dialect = "spirv.memory_semantics")]
@@ -244,9 +244,9 @@ pub struct AtomicSMinOp<'a> {
 #[mlir::op("spirv.AtomicStore", format = "$memory_scope $semantics $pointer `,` $value attr-dict `:` type($pointer)")]
 pub struct AtomicStoreOp<'a> {
     #[slot(pointer_ty)]
-    pub pointer: Value<'a>,
+    pub pointer: ValueId,
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub memory_scope: Attribute<'a>,
     #[attr(dialect = "spirv.memory_semantics")]
@@ -259,9 +259,9 @@ pub struct AtomicStoreOp<'a> {
 #[mlir::op("spirv.AtomicUMax", format = "$memory_scope $semantics $pointer `,` $value attr-dict `:` type($pointer)", results(result))]
 pub struct AtomicUMaxOp<'a> {
     #[slot(pointer_ty)]
-    pub pointer: Value<'a>,
+    pub pointer: ValueId,
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub memory_scope: Attribute<'a>,
     #[attr(dialect = "spirv.memory_semantics")]
@@ -276,9 +276,9 @@ pub struct AtomicUMaxOp<'a> {
 #[mlir::op("spirv.AtomicUMin", format = "$memory_scope $semantics $pointer `,` $value attr-dict `:` type($pointer)", results(result))]
 pub struct AtomicUMinOp<'a> {
     #[slot(pointer_ty)]
-    pub pointer: Value<'a>,
+    pub pointer: ValueId,
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub memory_scope: Attribute<'a>,
     #[attr(dialect = "spirv.memory_semantics")]
@@ -293,9 +293,9 @@ pub struct AtomicUMinOp<'a> {
 #[mlir::op("spirv.AtomicXor", format = "$memory_scope $semantics $pointer `,` $value attr-dict `:` type($pointer)", results(result))]
 pub struct AtomicXorOp<'a> {
     #[slot(pointer_ty)]
-    pub pointer: Value<'a>,
+    pub pointer: ValueId,
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub memory_scope: Attribute<'a>,
     #[attr(dialect = "spirv.memory_semantics")]
@@ -310,20 +310,20 @@ pub struct AtomicXorOp<'a> {
 #[mlir::op("spirv.BitCount", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct BitCountOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.BitFieldInsert", format = "$base `,` $insert `,` $offset `,` $count attr-dict `:` type($base) `,` type($offset) `,` type($count)", results(result))]
 pub struct BitFieldInsertOp<'a> {
     #[slot(result)]
-    pub base: Value<'a>,
+    pub base: ValueId,
     #[slot(result)]
-    pub insert: Value<'a>,
+    pub insert: ValueId,
     #[slot(offset_ty)]
-    pub offset: Value<'a>,
+    pub offset: ValueId,
     #[slot(count_ty)]
-    pub count: Value<'a>,
+    pub count: ValueId,
     pub offset_ty: Type<'a>,
     pub count_ty: Type<'a>,
     pub result: Type<'a>,
@@ -332,11 +332,11 @@ pub struct BitFieldInsertOp<'a> {
 #[mlir::op("spirv.BitFieldSExtract", format = "$base `,` $offset `,` $count attr-dict `:` type($base) `,` type($offset) `,` type($count)", results(result))]
 pub struct BitFieldSExtractOp<'a> {
     #[slot(result)]
-    pub base: Value<'a>,
+    pub base: ValueId,
     #[slot(offset_ty)]
-    pub offset: Value<'a>,
+    pub offset: ValueId,
     #[slot(count_ty)]
-    pub count: Value<'a>,
+    pub count: ValueId,
     pub offset_ty: Type<'a>,
     pub count_ty: Type<'a>,
     pub result: Type<'a>,
@@ -345,11 +345,11 @@ pub struct BitFieldSExtractOp<'a> {
 #[mlir::op("spirv.BitFieldUExtract", format = "$base `,` $offset `,` $count attr-dict `:` type($base) `,` type($offset) `,` type($count)", results(result))]
 pub struct BitFieldUExtractOp<'a> {
     #[slot(result)]
-    pub base: Value<'a>,
+    pub base: ValueId,
     #[slot(offset_ty)]
-    pub offset: Value<'a>,
+    pub offset: ValueId,
     #[slot(count_ty)]
-    pub count: Value<'a>,
+    pub count: ValueId,
     pub offset_ty: Type<'a>,
     pub count_ty: Type<'a>,
     pub result: Type<'a>,
@@ -358,14 +358,14 @@ pub struct BitFieldUExtractOp<'a> {
 #[mlir::op("spirv.BitReverse", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct BitReverseOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.Bitcast", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result))]
 pub struct BitcastOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -373,43 +373,43 @@ pub struct BitcastOp<'a> {
 #[mlir::op("spirv.BitwiseAnd", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
 pub struct BitwiseAndOp<'a> {
     #[slot(result)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(result)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.BitwiseOr", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
 pub struct BitwiseOrOp<'a> {
     #[slot(result)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(result)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.BitwiseXor", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
 pub struct BitwiseXorOp<'a> {
     #[slot(result)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(result)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.BranchConditional")]
 pub struct BranchConditionalOp<'a> {
     #[slot(condition_ty)]
-    pub condition: Value<'a>,
+    pub condition: ValueId,
     #[slot(true_target_operands_ty, name = "trueTargetOperands")]
-    pub true_target_operands: Vec<Value<'a>>,
+    pub true_target_operands: Vec<ValueId>,
     #[slot(false_target_operands_ty, name = "falseTargetOperands")]
-    pub false_target_operands: Vec<Value<'a>>,
+    pub false_target_operands: Vec<ValueId>,
     pub branch_weights: Option<Attribute<'a>>,
     #[successor(name = "trueTarget")]
-    pub true_target: Str<'a>,
+    pub true_target: BlockId,
     #[successor(name = "falseTarget")]
-    pub false_target: Str<'a>,
+    pub false_target: BlockId,
     #[dtype(is = i1)]
     pub condition_ty: Type<'a>,
     pub true_target_operands_ty: Vec<Type<'a>>,
@@ -419,225 +419,225 @@ pub struct BranchConditionalOp<'a> {
 #[mlir::op("spirv.Branch", format = "$target (`(` $targetOperands^ `:` type($targetOperands) `)`)? attr-dict")]
 pub struct BranchOp<'a> {
     #[slot(target_operands_ty, name = "targetOperands")]
-    pub target_operands: Vec<Value<'a>>,
+    pub target_operands: Vec<ValueId>,
     #[successor]
-    pub target: Str<'a>,
+    pub target: BlockId,
     pub target_operands_ty: Vec<Type<'a>>,
 }
 
 #[mlir::op("spirv.CL.acos", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLAcosOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.acosh", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLAcoshOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.asin", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLAsinOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.asinh", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLAsinhOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.atan2", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct CLAtan2Op<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.atan", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLAtanOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.atanh", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLAtanhOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.cbrt", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLCbrtOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.ceil", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLCeilOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.clz", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLClzOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.copysign", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct CLCopysignOp<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.cos", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLCosOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.cosh", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLCoshOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.erf", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLErfOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.erfc", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLErfcOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.exp10", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLExp10Op<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.exp2", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLExp2Op<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.exp", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLExpOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.expm1", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLExpm1Op<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.fabs", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLFAbsOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.fmax", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct CLFMaxOp<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.fmin", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct CLFMinOp<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.fdim", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct CLFdimOp<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.floor", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLFloorOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.fma", format = "$x `,` $y `,` $z attr-dict `:` type($result)", results(result))]
 pub struct CLFmaOp<'a> {
     #[slot(result)]
-    pub x: Value<'a>,
+    pub x: ValueId,
     #[slot(result)]
-    pub y: Value<'a>,
+    pub y: ValueId,
     #[slot(result)]
-    pub z: Value<'a>,
+    pub z: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.fmod", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct CLFmodOp<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.hypot", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct CLHypotOp<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.ldexp", format = "attr-dict $x `,` $exp `:` type($x) `,` type($exp) `->` type($y)", results(y))]
 pub struct CLLdexpOp<'a> {
     #[slot(y)]
-    pub x: Value<'a>,
+    pub x: ValueId,
     #[slot(exp_ty)]
-    pub exp: Value<'a>,
+    pub exp: ValueId,
     pub exp_ty: Type<'a>,
     pub y: Type<'a>,
 }
@@ -645,57 +645,57 @@ pub struct CLLdexpOp<'a> {
 #[mlir::op("spirv.CL.log10", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLLog10Op<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.log1p", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLLog1pOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.log2", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLLog2Op<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.log", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLLogOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.mix", format = "$x `,` $y `,` $z attr-dict `:` type($result)", results(result))]
 pub struct CLMixOp<'a> {
     #[slot(result)]
-    pub x: Value<'a>,
+    pub x: ValueId,
     #[slot(result)]
-    pub y: Value<'a>,
+    pub y: ValueId,
     #[slot(result)]
-    pub z: Value<'a>,
+    pub z: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.pow", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct CLPowOp<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.pown", format = "attr-dict $x `,` $y `:` type($x) `,` type($y) `->` type($result)", results(result))]
 pub struct CLPownOp<'a> {
     #[slot(result)]
-    pub x: Value<'a>,
+    pub x: ValueId,
     #[slot(y_ty)]
-    pub y: Value<'a>,
+    pub y: ValueId,
     pub y_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -703,9 +703,9 @@ pub struct CLPownOp<'a> {
 #[mlir::op("spirv.CL.printf", format = "$format ( $arguments^ )? attr-dict `:` type($format) ( `,` type($arguments)^ )? `->` type($result)", results(result))]
 pub struct CLPrintfOp<'a> {
     #[slot(format_ty)]
-    pub format: Value<'a>,
+    pub format: ValueId,
     #[slot(arguments_ty)]
-    pub arguments: Vec<Value<'a>>,
+    pub arguments: Vec<ValueId>,
     pub format_ty: Type<'a>,
     pub arguments_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
@@ -714,16 +714,16 @@ pub struct CLPrintfOp<'a> {
 #[mlir::op("spirv.CL.rint", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLRintOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.rootn", format = "attr-dict $x `,` $n `:` type($x) `,` type($n) `->` type($result)", results(result))]
 pub struct CLRootnOp<'a> {
     #[slot(result)]
-    pub x: Value<'a>,
+    pub x: ValueId,
     #[slot(n_ty)]
-    pub n: Value<'a>,
+    pub n: ValueId,
     pub n_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -731,106 +731,106 @@ pub struct CLRootnOp<'a> {
 #[mlir::op("spirv.CL.round", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLRoundOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.rsqrt", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLRsqrtOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.s_abs", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLSAbsOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.s_max", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct CLSMaxOp<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.s_min", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct CLSMinOp<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.sin", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLSinOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.sinh", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLSinhOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.sqrt", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLSqrtOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.tan", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLTanOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.tanh", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLTanhOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.trunc", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct CLTruncOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.u_max", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct CLUMaxOp<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CL.u_min", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct CLUMinOp<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.CompositeConstruct", format = "$constituents attr-dict `:` `(` qualified(type($constituents)) `)` `->` type($result)", results(result))]
 pub struct CompositeConstructOp<'a> {
     #[slot(constituents_ty)]
-    pub constituents: Vec<Value<'a>>,
+    pub constituents: Vec<ValueId>,
     pub constituents_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
 }
@@ -838,7 +838,7 @@ pub struct CompositeConstructOp<'a> {
 #[mlir::op("spirv.CompositeExtract", results(component))]
 pub struct CompositeExtractOp<'a> {
     #[slot(composite_ty)]
-    pub composite: Value<'a>,
+    pub composite: ValueId,
     pub indices: Attribute<'a>,
     pub composite_ty: Type<'a>,
     pub component: Type<'a>,
@@ -847,9 +847,9 @@ pub struct CompositeExtractOp<'a> {
 #[mlir::op("spirv.CompositeInsert", results(result))]
 pub struct CompositeInsertOp<'a> {
     #[slot(object_ty)]
-    pub object: Value<'a>,
+    pub object: ValueId,
     #[slot(composite_ty)]
-    pub composite: Value<'a>,
+    pub composite: ValueId,
     pub indices: Attribute<'a>,
     pub object_ty: Type<'a>,
     pub composite_ty: Type<'a>,
@@ -875,7 +875,7 @@ pub struct ControlBarrierOp<'a> {
 #[mlir::op("spirv.ConvertFToS", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result))]
 pub struct ConvertFToSOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -883,7 +883,7 @@ pub struct ConvertFToSOp<'a> {
 #[mlir::op("spirv.ConvertFToU", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result))]
 pub struct ConvertFToUOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -891,7 +891,7 @@ pub struct ConvertFToUOp<'a> {
 #[mlir::op("spirv.ConvertPtrToU", format = "$pointer attr-dict `:` type($pointer) `to` type($result)", results(result))]
 pub struct ConvertPtrToUOp<'a> {
     #[slot(pointer_ty)]
-    pub pointer: Value<'a>,
+    pub pointer: ValueId,
     pub pointer_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -899,7 +899,7 @@ pub struct ConvertPtrToUOp<'a> {
 #[mlir::op("spirv.ConvertSToF", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result))]
 pub struct ConvertSToFOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -907,7 +907,7 @@ pub struct ConvertSToFOp<'a> {
 #[mlir::op("spirv.ConvertUToF", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result))]
 pub struct ConvertUToFOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -915,7 +915,7 @@ pub struct ConvertUToFOp<'a> {
 #[mlir::op("spirv.ConvertUToPtr", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result))]
 pub struct ConvertUToPtrOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -923,9 +923,9 @@ pub struct ConvertUToPtrOp<'a> {
 #[mlir::op("spirv.CopyMemory")]
 pub struct CopyMemoryOp<'a> {
     #[slot(target_ty)]
-    pub target: Value<'a>,
+    pub target: ValueId,
     #[slot(source_ty)]
-    pub source: Value<'a>,
+    pub source: ValueId,
     #[attr(dialect = "spirv.memory_access")]
     pub memory_access: Option<Attribute<'a>>,
     #[attr(int = "i32")]
@@ -941,9 +941,9 @@ pub struct CopyMemoryOp<'a> {
 #[mlir::op("spirv.Dot", format = "$vector1 `,` $vector2 attr-dict `:` type($vector1) `->` type($result)", results(result))]
 pub struct DotOp<'a> {
     #[slot(vector1_ty)]
-    pub vector1: Value<'a>,
+    pub vector1: ValueId,
     #[slot(vector1_ty)]
-    pub vector2: Value<'a>,
+    pub vector2: ValueId,
     pub vector1_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -951,9 +951,9 @@ pub struct DotOp<'a> {
 #[mlir::op("spirv.EXT.AtomicFAdd", format = "$memory_scope $semantics $pointer `,` $value attr-dict `:` type($pointer)", results(result))]
 pub struct EXTAtomicFAddOp<'a> {
     #[slot(pointer_ty)]
-    pub pointer: Value<'a>,
+    pub pointer: ValueId,
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub memory_scope: Attribute<'a>,
     #[attr(dialect = "spirv.memory_semantics")]
@@ -974,13 +974,13 @@ pub struct EXTConstantCompositeReplicateOp<'a> {
 #[mlir::op("spirv.EXT.EmitMeshTasks")]
 pub struct EXTEmitMeshTasksOp<'a> {
     #[slot(group_count_x_ty)]
-    pub group_count_x: Value<'a>,
+    pub group_count_x: ValueId,
     #[slot(group_count_y_ty)]
-    pub group_count_y: Value<'a>,
+    pub group_count_y: ValueId,
     #[slot(group_count_z_ty)]
-    pub group_count_z: Value<'a>,
+    pub group_count_z: ValueId,
     #[slot(payload_ty)]
-    pub payload: Vec<Value<'a>>,
+    pub payload: Vec<ValueId>,
     pub group_count_x_ty: Type<'a>,
     pub group_count_y_ty: Type<'a>,
     pub group_count_z_ty: Type<'a>,
@@ -990,9 +990,9 @@ pub struct EXTEmitMeshTasksOp<'a> {
 #[mlir::op("spirv.EXT.SetMeshOutputs", format = "$vertex_count `,` $primitive_count attr-dict `:` qualified(type($vertex_count)) `,` qualified(type($primitive_count))")]
 pub struct EXTSetMeshOutputsOp<'a> {
     #[slot(vertex_count_ty)]
-    pub vertex_count: Value<'a>,
+    pub vertex_count: ValueId,
     #[slot(primitive_count_ty)]
-    pub primitive_count: Value<'a>,
+    pub primitive_count: ValueId,
     pub vertex_count_ty: Type<'a>,
     pub primitive_count_ty: Type<'a>,
 }
@@ -1043,7 +1043,7 @@ pub struct ExecutionModeOp<'a> {
 #[mlir::op("spirv.ExperimentalML.Call", format = "`opcode` `=` $opcode `,` $parameters attr-dict `:` functional-type($parameters, $output)", results(output))]
 pub struct ExperimentalMLCallOp<'a> {
     #[slot(parameters_ty)]
-    pub parameters: Vec<Value<'a>>,
+    pub parameters: Vec<ValueId>,
     #[attr(int = "i32")]
     pub opcode: Attribute<'a>,
     pub parameters_ty: Vec<Type<'a>>,
@@ -1053,16 +1053,16 @@ pub struct ExperimentalMLCallOp<'a> {
 #[mlir::op("spirv.FAdd", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
 pub struct FAddOp<'a> {
     #[slot(result)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(result)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.FConvert", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result))]
 pub struct FConvertOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -1070,43 +1070,43 @@ pub struct FConvertOp<'a> {
 #[mlir::op("spirv.FDiv", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
 pub struct FDivOp<'a> {
     #[slot(result)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(result)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.FMod", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
 pub struct FModOp<'a> {
     #[slot(result)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(result)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.FMul", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
 pub struct FMulOp<'a> {
     #[slot(result)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(result)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.FNegate", format = "$operand attr-dict `:` type($result)", results(result))]
 pub struct FNegateOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.FOrdEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct FOrdEqualOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -1115,9 +1115,9 @@ pub struct FOrdEqualOp<'a> {
 #[mlir::op("spirv.FOrdGreaterThanEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct FOrdGreaterThanEqualOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -1126,9 +1126,9 @@ pub struct FOrdGreaterThanEqualOp<'a> {
 #[mlir::op("spirv.FOrdGreaterThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct FOrdGreaterThanOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -1137,9 +1137,9 @@ pub struct FOrdGreaterThanOp<'a> {
 #[mlir::op("spirv.FOrdLessThanEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct FOrdLessThanEqualOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -1148,9 +1148,9 @@ pub struct FOrdLessThanEqualOp<'a> {
 #[mlir::op("spirv.FOrdLessThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct FOrdLessThanOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -1159,9 +1159,9 @@ pub struct FOrdLessThanOp<'a> {
 #[mlir::op("spirv.FOrdNotEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct FOrdNotEqualOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -1170,27 +1170,27 @@ pub struct FOrdNotEqualOp<'a> {
 #[mlir::op("spirv.FRem", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
 pub struct FRemOp<'a> {
     #[slot(result)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(result)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.FSub", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
 pub struct FSubOp<'a> {
     #[slot(result)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(result)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.FUnordEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct FUnordEqualOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -1199,9 +1199,9 @@ pub struct FUnordEqualOp<'a> {
 #[mlir::op("spirv.FUnordGreaterThanEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct FUnordGreaterThanEqualOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -1210,9 +1210,9 @@ pub struct FUnordGreaterThanEqualOp<'a> {
 #[mlir::op("spirv.FUnordGreaterThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct FUnordGreaterThanOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -1221,9 +1221,9 @@ pub struct FUnordGreaterThanOp<'a> {
 #[mlir::op("spirv.FUnordLessThanEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct FUnordLessThanEqualOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -1232,9 +1232,9 @@ pub struct FUnordLessThanEqualOp<'a> {
 #[mlir::op("spirv.FUnordLessThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct FUnordLessThanOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -1243,9 +1243,9 @@ pub struct FUnordLessThanOp<'a> {
 #[mlir::op("spirv.FUnordNotEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct FUnordNotEqualOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -1261,13 +1261,13 @@ pub struct FuncOp<'a> {
     pub function_control: Attribute<'a>,
     #[attr(dialect = "spirv.linkage_attributes")]
     pub linkage_attributes: Option<Attribute<'a>>,
-    pub body: Region<'a>,
+    pub body: RegionId,
 }
 
 #[mlir::op("spirv.FunctionCall", format = "$callee `(` $arguments `)` attr-dict `:` functional-type($arguments, $return_value)", results(return_value))]
 pub struct FunctionCallOp<'a> {
     #[slot(arguments_ty)]
-    pub arguments: Vec<Value<'a>>,
+    pub arguments: Vec<ValueId>,
     pub callee: Attribute<'a>,
     pub arg_attrs: Option<Attribute<'a>>,
     pub res_attrs: Option<Attribute<'a>>,
@@ -1278,97 +1278,97 @@ pub struct FunctionCallOp<'a> {
 #[mlir::op("spirv.GL.Acos", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLAcosOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.Acosh", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLAcoshOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.Asin", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLAsinOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.Asinh", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLAsinhOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.Atan2", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct GLAtan2Op<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.Atan", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLAtanOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.Atanh", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLAtanhOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.Ceil", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLCeilOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.Cos", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLCosOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.Cosh", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLCoshOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.Cross", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct GLCrossOp<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.Degrees", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLDegreesOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.Distance", format = "$p0 `,` $p1 attr-dict `:` type($p0) `,` type($p1) `->` type($result)", results(result))]
 pub struct GLDistanceOp<'a> {
     #[slot(p0_ty)]
-    pub p0: Value<'a>,
+    pub p0: ValueId,
     #[slot(p0_ty)]
-    pub p1: Value<'a>,
+    pub p1: ValueId,
     pub p0_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -1376,32 +1376,32 @@ pub struct GLDistanceOp<'a> {
 #[mlir::op("spirv.GL.Exp2", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLExp2Op<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.Exp", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLExpOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.FAbs", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLFAbsOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.FClamp", results(result))]
 pub struct GLFClampOp<'a> {
     #[slot(x_ty)]
-    pub x: Value<'a>,
+    pub x: ValueId,
     #[slot(y_ty)]
-    pub y: Value<'a>,
+    pub y: ValueId,
     #[slot(z_ty)]
-    pub z: Value<'a>,
+    pub z: ValueId,
     pub x_ty: Type<'a>,
     pub y_ty: Type<'a>,
     pub z_ty: Type<'a>,
@@ -1411,75 +1411,75 @@ pub struct GLFClampOp<'a> {
 #[mlir::op("spirv.GL.FMax", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct GLFMaxOp<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.FMin", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct GLFMinOp<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.FMix", format = "attr-dict $x `:` type($x) `,` $y `:` type($y) `,` $a `:` type($a) `->` type($result)", results(result))]
 pub struct GLFMixOp<'a> {
     #[slot(result)]
-    pub x: Value<'a>,
+    pub x: ValueId,
     #[slot(result)]
-    pub y: Value<'a>,
+    pub y: ValueId,
     #[slot(result)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.FSign", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLFSignOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.FindILsb", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLFindILsbOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.FindSMsb", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLFindSMsbOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.FindUMsb", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLFindUMsbOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.Floor", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLFloorOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.Fma", results(result))]
 pub struct GLFmaOp<'a> {
     #[slot(x_ty)]
-    pub x: Value<'a>,
+    pub x: ValueId,
     #[slot(y_ty)]
-    pub y: Value<'a>,
+    pub y: ValueId,
     #[slot(z_ty)]
-    pub z: Value<'a>,
+    pub z: ValueId,
     pub x_ty: Type<'a>,
     pub y_ty: Type<'a>,
     pub z_ty: Type<'a>,
@@ -1489,14 +1489,14 @@ pub struct GLFmaOp<'a> {
 #[mlir::op("spirv.GL.Fract", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLFractOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.FrexpStruct", format = "attr-dict $operand `:` type($operand) `->` type($result)", results(result))]
 pub struct GLFrexpStructOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -1504,16 +1504,16 @@ pub struct GLFrexpStructOp<'a> {
 #[mlir::op("spirv.GL.InverseSqrt", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLInverseSqrtOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.Ldexp", format = "attr-dict $x `:` type($x) `,` $exp `:` type($exp) `->` type($y)", results(y))]
 pub struct GLLdexpOp<'a> {
     #[slot(y)]
-    pub x: Value<'a>,
+    pub x: ValueId,
     #[slot(exp_ty)]
-    pub exp: Value<'a>,
+    pub exp: ValueId,
     pub exp_ty: Type<'a>,
     pub y: Type<'a>,
 }
@@ -1521,7 +1521,7 @@ pub struct GLLdexpOp<'a> {
 #[mlir::op("spirv.GL.Length", format = "$operand attr-dict `:` type($operand) `->` type($result)", results(result))]
 pub struct GLLengthOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -1529,25 +1529,25 @@ pub struct GLLengthOp<'a> {
 #[mlir::op("spirv.GL.Log2", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLLog2Op<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.Log", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLLogOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.NClamp", results(result))]
 pub struct GLNClampOp<'a> {
     #[slot(x_ty)]
-    pub x: Value<'a>,
+    pub x: ValueId,
     #[slot(y_ty)]
-    pub y: Value<'a>,
+    pub y: ValueId,
     #[slot(z_ty)]
-    pub z: Value<'a>,
+    pub z: ValueId,
     pub x_ty: Type<'a>,
     pub y_ty: Type<'a>,
     pub z_ty: Type<'a>,
@@ -1557,32 +1557,32 @@ pub struct GLNClampOp<'a> {
 #[mlir::op("spirv.GL.NMax", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct GLNMaxOp<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.NMin", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct GLNMinOp<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.Normalize", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLNormalizeOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.PackHalf2x16", format = "attr-dict $operand `:` type($operand) `->` type($result)", results(result))]
 pub struct GLPackHalf2x16Op<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub operand_ty: Type<'a>,
     #[dtype(is = i32)]
     pub result: Type<'a>,
@@ -1591,7 +1591,7 @@ pub struct GLPackHalf2x16Op<'a> {
 #[mlir::op("spirv.GL.PackSnorm4x8", format = "attr-dict $operand `:` type($operand) `->` type($result)", results(result))]
 pub struct GLPackSnorm4x8Op<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub operand_ty: Type<'a>,
     #[dtype(is = i32)]
     pub result: Type<'a>,
@@ -1600,57 +1600,57 @@ pub struct GLPackSnorm4x8Op<'a> {
 #[mlir::op("spirv.GL.Pow", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct GLPowOp<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.Radians", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLRadiansOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.Reflect", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct GLReflectOp<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.RoundEven", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLRoundEvenOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.Round", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLRoundOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.SAbs", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLSAbsOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.SClamp", results(result))]
 pub struct GLSClampOp<'a> {
     #[slot(x_ty)]
-    pub x: Value<'a>,
+    pub x: ValueId,
     #[slot(y_ty)]
-    pub y: Value<'a>,
+    pub y: ValueId,
     #[slot(z_ty)]
-    pub z: Value<'a>,
+    pub z: ValueId,
     pub x_ty: Type<'a>,
     pub y_ty: Type<'a>,
     pub z_ty: Type<'a>,
@@ -1660,50 +1660,50 @@ pub struct GLSClampOp<'a> {
 #[mlir::op("spirv.GL.SMax", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct GLSMaxOp<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.SMin", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct GLSMinOp<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.SSign", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLSSignOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.Sin", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLSinOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.Sinh", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLSinhOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.SmoothStep", results(result))]
 pub struct GLSmoothStepOp<'a> {
     #[slot(x_ty)]
-    pub x: Value<'a>,
+    pub x: ValueId,
     #[slot(y_ty)]
-    pub y: Value<'a>,
+    pub y: ValueId,
     #[slot(z_ty)]
-    pub z: Value<'a>,
+    pub z: ValueId,
     pub x_ty: Type<'a>,
     pub y_ty: Type<'a>,
     pub z_ty: Type<'a>,
@@ -1713,48 +1713,48 @@ pub struct GLSmoothStepOp<'a> {
 #[mlir::op("spirv.GL.Sqrt", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLSqrtOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.Step", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct GLStepOp<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.Tan", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLTanOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.Tanh", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLTanhOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.Trunc", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct GLTruncOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.UClamp", results(result))]
 pub struct GLUClampOp<'a> {
     #[slot(x_ty)]
-    pub x: Value<'a>,
+    pub x: ValueId,
     #[slot(y_ty)]
-    pub y: Value<'a>,
+    pub y: ValueId,
     #[slot(z_ty)]
-    pub z: Value<'a>,
+    pub z: ValueId,
     pub x_ty: Type<'a>,
     pub y_ty: Type<'a>,
     pub z_ty: Type<'a>,
@@ -1764,25 +1764,25 @@ pub struct GLUClampOp<'a> {
 #[mlir::op("spirv.GL.UMax", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct GLUMaxOp<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.UMin", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
 pub struct GLUMinOp<'a> {
     #[slot(result)]
-    pub lhs: Value<'a>,
+    pub lhs: ValueId,
     #[slot(result)]
-    pub rhs: Value<'a>,
+    pub rhs: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.GL.UnpackHalf2x16", format = "attr-dict $operand `:` type($operand) `->` type($result)", results(result))]
 pub struct GLUnpackHalf2x16Op<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     #[dtype(is = i32)]
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
@@ -1791,7 +1791,7 @@ pub struct GLUnpackHalf2x16Op<'a> {
 #[mlir::op("spirv.GL.UnpackSnorm4x8", format = "attr-dict $operand `:` type($operand) `->` type($result)", results(result))]
 pub struct GLUnpackSnorm4x8Op<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     #[dtype(is = i32)]
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
@@ -1800,7 +1800,7 @@ pub struct GLUnpackSnorm4x8Op<'a> {
 #[mlir::op("spirv.GenericCastToPtrExplicit", format = "$pointer attr-dict `:` type($pointer) `to` type($result)", results(result))]
 pub struct GenericCastToPtrExplicitOp<'a> {
     #[slot(pointer_ty)]
-    pub pointer: Value<'a>,
+    pub pointer: ValueId,
     pub pointer_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -1808,7 +1808,7 @@ pub struct GenericCastToPtrExplicitOp<'a> {
 #[mlir::op("spirv.GenericCastToPtr", format = "$pointer attr-dict `:` type($pointer) `to` type($result)", results(result))]
 pub struct GenericCastToPtrOp<'a> {
     #[slot(pointer_ty)]
-    pub pointer: Value<'a>,
+    pub pointer: ValueId,
     pub pointer_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -1837,7 +1837,7 @@ pub struct GraphARMOp<'a> {
     pub res_attrs: Option<Attribute<'a>>,
     pub entry_point: Option<Attribute<'a>>,
     pub sym_name: Attribute<'a>,
-    pub body: Region<'a>,
+    pub body: RegionId,
 }
 
 #[mlir::op("spirv.ARM.GraphConstant", format = "attr-dict `:` type($output)", results(output))]
@@ -1857,16 +1857,16 @@ pub struct GraphEntryPointARMOp<'a> {
 #[mlir::op("spirv.ARM.GraphOutputs", format = "$value attr-dict `:` type($value)")]
 pub struct GraphOutputsARMOp<'a> {
     #[slot(value_ty)]
-    pub value: Vec<Value<'a>>,
+    pub value: Vec<ValueId>,
     pub value_ty: Vec<Type<'a>>,
 }
 
 #[mlir::op("spirv.GroupBroadcast", format = "$execution_scope $value `,` $localid attr-dict `:` type($value) `,` type($localid)", results(result))]
 pub struct GroupBroadcastOp<'a> {
     #[slot(result)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(localid_ty)]
-    pub localid: Value<'a>,
+    pub localid: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     pub localid_ty: Type<'a>,
@@ -1876,7 +1876,7 @@ pub struct GroupBroadcastOp<'a> {
 #[mlir::op("spirv.GroupFAdd", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result))]
 pub struct GroupFAddOp<'a> {
     #[slot(result)]
-    pub x: Value<'a>,
+    pub x: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.group_operation")]
@@ -1887,7 +1887,7 @@ pub struct GroupFAddOp<'a> {
 #[mlir::op("spirv.GroupFMax", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result))]
 pub struct GroupFMaxOp<'a> {
     #[slot(result)]
-    pub x: Value<'a>,
+    pub x: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.group_operation")]
@@ -1898,7 +1898,7 @@ pub struct GroupFMaxOp<'a> {
 #[mlir::op("spirv.GroupFMin", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result))]
 pub struct GroupFMinOp<'a> {
     #[slot(result)]
-    pub x: Value<'a>,
+    pub x: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.group_operation")]
@@ -1909,7 +1909,7 @@ pub struct GroupFMinOp<'a> {
 #[mlir::op("spirv.KHR.GroupFMul", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result))]
 pub struct GroupFMulKHROp<'a> {
     #[slot(result)]
-    pub x: Value<'a>,
+    pub x: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.group_operation")]
@@ -1920,7 +1920,7 @@ pub struct GroupFMulKHROp<'a> {
 #[mlir::op("spirv.GroupIAdd", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result))]
 pub struct GroupIAddOp<'a> {
     #[slot(result)]
-    pub x: Value<'a>,
+    pub x: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.group_operation")]
@@ -1931,7 +1931,7 @@ pub struct GroupIAddOp<'a> {
 #[mlir::op("spirv.KHR.GroupIMul", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result))]
 pub struct GroupIMulKHROp<'a> {
     #[slot(result)]
-    pub x: Value<'a>,
+    pub x: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.group_operation")]
@@ -1942,7 +1942,7 @@ pub struct GroupIMulKHROp<'a> {
 #[mlir::op("spirv.GroupNonUniformAllEqual", format = "$execution_scope $value attr-dict `:` type($value) `,` type($result)", results(result))]
 pub struct GroupNonUniformAllEqualOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     pub value_ty: Type<'a>,
@@ -1953,7 +1953,7 @@ pub struct GroupNonUniformAllEqualOp<'a> {
 #[mlir::op("spirv.GroupNonUniformAll", format = "$execution_scope $predicate attr-dict `:` type($result)", results(result))]
 pub struct GroupNonUniformAllOp<'a> {
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[dtype(is = i1)]
@@ -1965,7 +1965,7 @@ pub struct GroupNonUniformAllOp<'a> {
 #[mlir::op("spirv.GroupNonUniformAny", format = "$execution_scope $predicate attr-dict `:` type($result)", results(result))]
 pub struct GroupNonUniformAnyOp<'a> {
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[dtype(is = i1)]
@@ -1977,7 +1977,7 @@ pub struct GroupNonUniformAnyOp<'a> {
 #[mlir::op("spirv.GroupNonUniformBallotBitCount", format = "$execution_scope $group_operation $value attr-dict `:` type($value) `->` type($result)", results(result))]
 pub struct GroupNonUniformBallotBitCountOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.group_operation")]
@@ -1989,7 +1989,7 @@ pub struct GroupNonUniformBallotBitCountOp<'a> {
 #[mlir::op("spirv.GroupNonUniformBallotFindLSB", format = "$execution_scope $value attr-dict `:` type($value) `,` type($result)", results(result))]
 pub struct GroupNonUniformBallotFindLSBOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     pub value_ty: Type<'a>,
@@ -1999,7 +1999,7 @@ pub struct GroupNonUniformBallotFindLSBOp<'a> {
 #[mlir::op("spirv.GroupNonUniformBallotFindMSB", format = "$execution_scope $value attr-dict `:` type($value) `,` type($result)", results(result))]
 pub struct GroupNonUniformBallotFindMSBOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     pub value_ty: Type<'a>,
@@ -2009,7 +2009,7 @@ pub struct GroupNonUniformBallotFindMSBOp<'a> {
 #[mlir::op("spirv.GroupNonUniformBallot", format = "$execution_scope $predicate attr-dict `:` type($result)", results(result))]
 pub struct GroupNonUniformBallotOp<'a> {
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[dtype(is = i1)]
@@ -2020,9 +2020,9 @@ pub struct GroupNonUniformBallotOp<'a> {
 #[mlir::op("spirv.GroupNonUniformBitwiseAnd", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result))]
 pub struct GroupNonUniformBitwiseAndOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(cluster_size_ty)]
-    pub cluster_size: Vec<Value<'a>>,
+    pub cluster_size: Vec<ValueId>,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.group_operation")]
@@ -2035,9 +2035,9 @@ pub struct GroupNonUniformBitwiseAndOp<'a> {
 #[mlir::op("spirv.GroupNonUniformBitwiseOr", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result))]
 pub struct GroupNonUniformBitwiseOrOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(cluster_size_ty)]
-    pub cluster_size: Vec<Value<'a>>,
+    pub cluster_size: Vec<ValueId>,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.group_operation")]
@@ -2050,9 +2050,9 @@ pub struct GroupNonUniformBitwiseOrOp<'a> {
 #[mlir::op("spirv.GroupNonUniformBitwiseXor", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result))]
 pub struct GroupNonUniformBitwiseXorOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(cluster_size_ty)]
-    pub cluster_size: Vec<Value<'a>>,
+    pub cluster_size: Vec<ValueId>,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.group_operation")]
@@ -2065,7 +2065,7 @@ pub struct GroupNonUniformBitwiseXorOp<'a> {
 #[mlir::op("spirv.GroupNonUniformBroadcastFirst", format = "$execution_scope $value attr-dict `:` type($value)", results(result))]
 pub struct GroupNonUniformBroadcastFirstOp<'a> {
     #[slot(result)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     pub result: Type<'a>,
@@ -2074,9 +2074,9 @@ pub struct GroupNonUniformBroadcastFirstOp<'a> {
 #[mlir::op("spirv.GroupNonUniformBroadcast", format = "$execution_scope $value `,` $id attr-dict `:` type($value) `,` type($id)", results(result))]
 pub struct GroupNonUniformBroadcastOp<'a> {
     #[slot(result)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(id_ty)]
-    pub id: Value<'a>,
+    pub id: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     pub id_ty: Type<'a>,
@@ -2094,9 +2094,9 @@ pub struct GroupNonUniformElectOp<'a> {
 #[mlir::op("spirv.GroupNonUniformFAdd", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result))]
 pub struct GroupNonUniformFAddOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(cluster_size_ty)]
-    pub cluster_size: Vec<Value<'a>>,
+    pub cluster_size: Vec<ValueId>,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.group_operation")]
@@ -2109,9 +2109,9 @@ pub struct GroupNonUniformFAddOp<'a> {
 #[mlir::op("spirv.GroupNonUniformFMax", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result))]
 pub struct GroupNonUniformFMaxOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(cluster_size_ty)]
-    pub cluster_size: Vec<Value<'a>>,
+    pub cluster_size: Vec<ValueId>,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.group_operation")]
@@ -2124,9 +2124,9 @@ pub struct GroupNonUniformFMaxOp<'a> {
 #[mlir::op("spirv.GroupNonUniformFMin", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result))]
 pub struct GroupNonUniformFMinOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(cluster_size_ty)]
-    pub cluster_size: Vec<Value<'a>>,
+    pub cluster_size: Vec<ValueId>,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.group_operation")]
@@ -2139,9 +2139,9 @@ pub struct GroupNonUniformFMinOp<'a> {
 #[mlir::op("spirv.GroupNonUniformFMul", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result))]
 pub struct GroupNonUniformFMulOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(cluster_size_ty)]
-    pub cluster_size: Vec<Value<'a>>,
+    pub cluster_size: Vec<ValueId>,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.group_operation")]
@@ -2154,9 +2154,9 @@ pub struct GroupNonUniformFMulOp<'a> {
 #[mlir::op("spirv.GroupNonUniformIAdd", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result))]
 pub struct GroupNonUniformIAddOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(cluster_size_ty)]
-    pub cluster_size: Vec<Value<'a>>,
+    pub cluster_size: Vec<ValueId>,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.group_operation")]
@@ -2169,9 +2169,9 @@ pub struct GroupNonUniformIAddOp<'a> {
 #[mlir::op("spirv.GroupNonUniformIMul", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result))]
 pub struct GroupNonUniformIMulOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(cluster_size_ty)]
-    pub cluster_size: Vec<Value<'a>>,
+    pub cluster_size: Vec<ValueId>,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.group_operation")]
@@ -2184,9 +2184,9 @@ pub struct GroupNonUniformIMulOp<'a> {
 #[mlir::op("spirv.GroupNonUniformLogicalAnd", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result))]
 pub struct GroupNonUniformLogicalAndOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(cluster_size_ty)]
-    pub cluster_size: Vec<Value<'a>>,
+    pub cluster_size: Vec<ValueId>,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.group_operation")]
@@ -2199,9 +2199,9 @@ pub struct GroupNonUniformLogicalAndOp<'a> {
 #[mlir::op("spirv.GroupNonUniformLogicalOr", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result))]
 pub struct GroupNonUniformLogicalOrOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(cluster_size_ty)]
-    pub cluster_size: Vec<Value<'a>>,
+    pub cluster_size: Vec<ValueId>,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.group_operation")]
@@ -2214,9 +2214,9 @@ pub struct GroupNonUniformLogicalOrOp<'a> {
 #[mlir::op("spirv.GroupNonUniformLogicalXor", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result))]
 pub struct GroupNonUniformLogicalXorOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(cluster_size_ty)]
-    pub cluster_size: Vec<Value<'a>>,
+    pub cluster_size: Vec<ValueId>,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.group_operation")]
@@ -2229,7 +2229,7 @@ pub struct GroupNonUniformLogicalXorOp<'a> {
 #[mlir::op("spirv.GroupNonUniformQuadSwap", format = "$execution_scope $direction $value attr-dict `:` type($value)", results(result))]
 pub struct GroupNonUniformQuadSwapOp<'a> {
     #[slot(result)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.quad_swap_direction")]
@@ -2240,11 +2240,11 @@ pub struct GroupNonUniformQuadSwapOp<'a> {
 #[mlir::op("spirv.GroupNonUniformRotateKHR", format = "$execution_scope $value `,` $delta (`,` `cluster_size` `(` $cluster_size^ `)`)? attr-dict `:` type($value) `,` type($delta) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result))]
 pub struct GroupNonUniformRotateKHROp<'a> {
     #[slot(result)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(delta_ty)]
-    pub delta: Value<'a>,
+    pub delta: ValueId,
     #[slot(cluster_size_ty)]
-    pub cluster_size: Vec<Value<'a>>,
+    pub cluster_size: Vec<ValueId>,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     pub delta_ty: Type<'a>,
@@ -2255,9 +2255,9 @@ pub struct GroupNonUniformRotateKHROp<'a> {
 #[mlir::op("spirv.GroupNonUniformSMax", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result))]
 pub struct GroupNonUniformSMaxOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(cluster_size_ty)]
-    pub cluster_size: Vec<Value<'a>>,
+    pub cluster_size: Vec<ValueId>,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.group_operation")]
@@ -2270,9 +2270,9 @@ pub struct GroupNonUniformSMaxOp<'a> {
 #[mlir::op("spirv.GroupNonUniformSMin", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result))]
 pub struct GroupNonUniformSMinOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(cluster_size_ty)]
-    pub cluster_size: Vec<Value<'a>>,
+    pub cluster_size: Vec<ValueId>,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.group_operation")]
@@ -2285,9 +2285,9 @@ pub struct GroupNonUniformSMinOp<'a> {
 #[mlir::op("spirv.GroupNonUniformShuffleDown", format = "$execution_scope $value `,` $delta attr-dict `:` type($value) `,` type($delta)", results(result))]
 pub struct GroupNonUniformShuffleDownOp<'a> {
     #[slot(result)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(delta_ty)]
-    pub delta: Value<'a>,
+    pub delta: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     pub delta_ty: Type<'a>,
@@ -2297,9 +2297,9 @@ pub struct GroupNonUniformShuffleDownOp<'a> {
 #[mlir::op("spirv.GroupNonUniformShuffle", format = "$execution_scope $value `,` $id attr-dict `:` type($value) `,` type($id)", results(result))]
 pub struct GroupNonUniformShuffleOp<'a> {
     #[slot(result)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(id_ty)]
-    pub id: Value<'a>,
+    pub id: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     pub id_ty: Type<'a>,
@@ -2309,9 +2309,9 @@ pub struct GroupNonUniformShuffleOp<'a> {
 #[mlir::op("spirv.GroupNonUniformShuffleUp", format = "$execution_scope $value `,` $delta attr-dict `:` type($value) `,` type($delta)", results(result))]
 pub struct GroupNonUniformShuffleUpOp<'a> {
     #[slot(result)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(delta_ty)]
-    pub delta: Value<'a>,
+    pub delta: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     pub delta_ty: Type<'a>,
@@ -2321,9 +2321,9 @@ pub struct GroupNonUniformShuffleUpOp<'a> {
 #[mlir::op("spirv.GroupNonUniformShuffleXor", format = "$execution_scope $value `,` $mask attr-dict `:` type($value) `,` type($mask)", results(result))]
 pub struct GroupNonUniformShuffleXorOp<'a> {
     #[slot(result)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     pub mask_ty: Type<'a>,
@@ -2333,9 +2333,9 @@ pub struct GroupNonUniformShuffleXorOp<'a> {
 #[mlir::op("spirv.GroupNonUniformUMax", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result))]
 pub struct GroupNonUniformUMaxOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(cluster_size_ty)]
-    pub cluster_size: Vec<Value<'a>>,
+    pub cluster_size: Vec<ValueId>,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.group_operation")]
@@ -2348,9 +2348,9 @@ pub struct GroupNonUniformUMaxOp<'a> {
 #[mlir::op("spirv.GroupNonUniformUMin", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result))]
 pub struct GroupNonUniformUMinOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(cluster_size_ty)]
-    pub cluster_size: Vec<Value<'a>>,
+    pub cluster_size: Vec<ValueId>,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.group_operation")]
@@ -2363,7 +2363,7 @@ pub struct GroupNonUniformUMinOp<'a> {
 #[mlir::op("spirv.GroupSMax", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result))]
 pub struct GroupSMaxOp<'a> {
     #[slot(result)]
-    pub x: Value<'a>,
+    pub x: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.group_operation")]
@@ -2374,7 +2374,7 @@ pub struct GroupSMaxOp<'a> {
 #[mlir::op("spirv.GroupSMin", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result))]
 pub struct GroupSMinOp<'a> {
     #[slot(result)]
-    pub x: Value<'a>,
+    pub x: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.group_operation")]
@@ -2385,7 +2385,7 @@ pub struct GroupSMinOp<'a> {
 #[mlir::op("spirv.GroupUMax", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result))]
 pub struct GroupUMaxOp<'a> {
     #[slot(result)]
-    pub x: Value<'a>,
+    pub x: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.group_operation")]
@@ -2396,7 +2396,7 @@ pub struct GroupUMaxOp<'a> {
 #[mlir::op("spirv.GroupUMin", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result))]
 pub struct GroupUMinOp<'a> {
     #[slot(result)]
-    pub x: Value<'a>,
+    pub x: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub execution_scope: Attribute<'a>,
     #[attr(dialect = "spirv.group_operation")]
@@ -2407,9 +2407,9 @@ pub struct GroupUMinOp<'a> {
 #[mlir::op("spirv.IAddCarry", results(result))]
 pub struct IAddCarryOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand2_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     pub operand2_ty: Type<'a>,
     pub result: Type<'a>,
@@ -2418,18 +2418,18 @@ pub struct IAddCarryOp<'a> {
 #[mlir::op("spirv.IAdd", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
 pub struct IAddOp<'a> {
     #[slot(result)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(result)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.IEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct IEqualOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -2438,9 +2438,9 @@ pub struct IEqualOp<'a> {
 #[mlir::op("spirv.IMul", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
 pub struct IMulOp<'a> {
     #[slot(result)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(result)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub result: Type<'a>,
 }
 
@@ -2467,7 +2467,7 @@ pub struct INTELControlBarrierWaitOp<'a> {
 #[mlir::op("spirv.INTEL.ConvertBF16ToF", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result))]
 pub struct INTELConvertBF16ToFOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -2475,7 +2475,7 @@ pub struct INTELConvertBF16ToFOp<'a> {
 #[mlir::op("spirv.INTEL.ConvertFToBF16", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result))]
 pub struct INTELConvertFToBF16Op<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -2483,13 +2483,13 @@ pub struct INTELConvertFToBF16Op<'a> {
 #[mlir::op("spirv.INTEL.MaskedGather", format = "$ptr_vector `,` $alignment `,` $mask `,` $fill_empty attr-dict `:` type($ptr_vector) `,` type($alignment) `,` type($mask) `,` type($fill_empty) `->` type($result)", results(result))]
 pub struct INTELMaskedGatherOp<'a> {
     #[slot(ptr_vector_ty)]
-    pub ptr_vector: Value<'a>,
+    pub ptr_vector: ValueId,
     #[slot(alignment_ty)]
-    pub alignment: Value<'a>,
+    pub alignment: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(result)]
-    pub fill_empty: Value<'a>,
+    pub fill_empty: ValueId,
     pub ptr_vector_ty: Type<'a>,
     #[dtype(is = i32)]
     pub alignment_ty: Type<'a>,
@@ -2501,13 +2501,13 @@ pub struct INTELMaskedGatherOp<'a> {
 #[mlir::op("spirv.INTEL.MaskedScatter", format = "$ptr_vector `,` $alignment `,` $mask `,` $input_vector attr-dict `:` type($ptr_vector) `,` type($alignment) `,` type($mask) `,` type($input_vector)")]
 pub struct INTELMaskedScatterOp<'a> {
     #[slot(ptr_vector_ty)]
-    pub ptr_vector: Value<'a>,
+    pub ptr_vector: ValueId,
     #[slot(alignment_ty)]
-    pub alignment: Value<'a>,
+    pub alignment: ValueId,
     #[slot(mask_ty)]
-    pub mask: Value<'a>,
+    pub mask: ValueId,
     #[slot(input_vector_ty)]
-    pub input_vector: Value<'a>,
+    pub input_vector: ValueId,
     pub ptr_vector_ty: Type<'a>,
     #[dtype(is = i32)]
     pub alignment_ty: Type<'a>,
@@ -2519,7 +2519,7 @@ pub struct INTELMaskedScatterOp<'a> {
 #[mlir::op("spirv.INTEL.RoundFToTF32", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result))]
 pub struct INTELRoundFToTF32Op<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -2527,7 +2527,7 @@ pub struct INTELRoundFToTF32Op<'a> {
 #[mlir::op("spirv.INTEL.SubgroupBlockRead", format = "$ptr attr-dict `:` type($ptr) `->` type($value)", results(value))]
 pub struct INTELSubgroupBlockReadOp<'a> {
     #[slot(ptr_ty)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     pub ptr_ty: Type<'a>,
     pub value: Type<'a>,
 }
@@ -2535,9 +2535,9 @@ pub struct INTELSubgroupBlockReadOp<'a> {
 #[mlir::op("spirv.INTEL.SubgroupBlockWrite")]
 pub struct INTELSubgroupBlockWriteOp<'a> {
     #[slot(ptr_ty)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     pub ptr_ty: Type<'a>,
     pub value_ty: Type<'a>,
 }
@@ -2545,9 +2545,9 @@ pub struct INTELSubgroupBlockWriteOp<'a> {
 #[mlir::op("spirv.INotEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct INotEqualOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -2556,9 +2556,9 @@ pub struct INotEqualOp<'a> {
 #[mlir::op("spirv.ISubBorrow", results(result))]
 pub struct ISubBorrowOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand2_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     pub operand2_ty: Type<'a>,
     pub result: Type<'a>,
@@ -2567,22 +2567,22 @@ pub struct ISubBorrowOp<'a> {
 #[mlir::op("spirv.ISub", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
 pub struct ISubOp<'a> {
     #[slot(result)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(result)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.ImageDrefGather", results(result))]
 pub struct ImageDrefGatherOp<'a> {
     #[slot(sampled_image_ty)]
-    pub sampled_image: Value<'a>,
+    pub sampled_image: ValueId,
     #[slot(coordinate_ty)]
-    pub coordinate: Value<'a>,
+    pub coordinate: ValueId,
     #[slot(dref_ty)]
-    pub dref: Value<'a>,
+    pub dref: ValueId,
     #[slot(operand_arguments_ty)]
-    pub operand_arguments: Vec<Value<'a>>,
+    pub operand_arguments: Vec<ValueId>,
     #[attr(dialect = "spirv.image_operands")]
     pub image_operands: Option<Attribute<'a>>,
     pub sampled_image_ty: Type<'a>,
@@ -2596,11 +2596,11 @@ pub struct ImageDrefGatherOp<'a> {
 #[mlir::op("spirv.ImageFetch", results(result))]
 pub struct ImageFetchOp<'a> {
     #[slot(image_ty)]
-    pub image: Value<'a>,
+    pub image: ValueId,
     #[slot(coordinate_ty)]
-    pub coordinate: Value<'a>,
+    pub coordinate: ValueId,
     #[slot(operand_arguments_ty)]
-    pub operand_arguments: Vec<Value<'a>>,
+    pub operand_arguments: Vec<ValueId>,
     #[attr(dialect = "spirv.image_operands")]
     pub image_operands: Option<Attribute<'a>>,
     pub image_ty: Type<'a>,
@@ -2612,7 +2612,7 @@ pub struct ImageFetchOp<'a> {
 #[mlir::op("spirv.Image", format = "$sampled_image attr-dict `:` type($sampled_image)", results(result))]
 pub struct ImageOp<'a> {
     #[slot(sampled_image_ty)]
-    pub sampled_image: Value<'a>,
+    pub sampled_image: ValueId,
     pub sampled_image_ty: Type<'a>,
     #[dtype(el = sampled_image_ty)]
     pub result: Type<'a>,
@@ -2621,7 +2621,7 @@ pub struct ImageOp<'a> {
 #[mlir::op("spirv.ImageQuerySize", format = "$image attr-dict `:` type($image) `->` type($result)", results(result))]
 pub struct ImageQuerySizeOp<'a> {
     #[slot(image_ty)]
-    pub image: Value<'a>,
+    pub image: ValueId,
     pub image_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -2629,11 +2629,11 @@ pub struct ImageQuerySizeOp<'a> {
 #[mlir::op("spirv.ImageRead", results(result))]
 pub struct ImageReadOp<'a> {
     #[slot(image_ty)]
-    pub image: Value<'a>,
+    pub image: ValueId,
     #[slot(coordinate_ty)]
-    pub coordinate: Value<'a>,
+    pub coordinate: ValueId,
     #[slot(operand_arguments_ty)]
-    pub operand_arguments: Vec<Value<'a>>,
+    pub operand_arguments: Vec<ValueId>,
     #[attr(dialect = "spirv.image_operands")]
     pub image_operands: Option<Attribute<'a>>,
     pub image_ty: Type<'a>,
@@ -2645,11 +2645,11 @@ pub struct ImageReadOp<'a> {
 #[mlir::op("spirv.ImageSampleExplicitLod", results(result))]
 pub struct ImageSampleExplicitLodOp<'a> {
     #[slot(sampled_image_ty)]
-    pub sampled_image: Value<'a>,
+    pub sampled_image: ValueId,
     #[slot(coordinate_ty)]
-    pub coordinate: Value<'a>,
+    pub coordinate: ValueId,
     #[slot(operand_arguments_ty)]
-    pub operand_arguments: Vec<Value<'a>>,
+    pub operand_arguments: Vec<ValueId>,
     #[attr(dialect = "spirv.image_operands")]
     pub image_operands: Attribute<'a>,
     pub sampled_image_ty: Type<'a>,
@@ -2661,11 +2661,11 @@ pub struct ImageSampleExplicitLodOp<'a> {
 #[mlir::op("spirv.ImageSampleImplicitLod", results(result))]
 pub struct ImageSampleImplicitLodOp<'a> {
     #[slot(sampled_image_ty)]
-    pub sampled_image: Value<'a>,
+    pub sampled_image: ValueId,
     #[slot(coordinate_ty)]
-    pub coordinate: Value<'a>,
+    pub coordinate: ValueId,
     #[slot(operand_arguments_ty)]
-    pub operand_arguments: Vec<Value<'a>>,
+    pub operand_arguments: Vec<ValueId>,
     #[attr(dialect = "spirv.image_operands")]
     pub image_operands: Option<Attribute<'a>>,
     pub sampled_image_ty: Type<'a>,
@@ -2677,13 +2677,13 @@ pub struct ImageSampleImplicitLodOp<'a> {
 #[mlir::op("spirv.ImageSampleProjDrefImplicitLod", results(result))]
 pub struct ImageSampleProjDrefImplicitLodOp<'a> {
     #[slot(sampled_image_ty)]
-    pub sampled_image: Value<'a>,
+    pub sampled_image: ValueId,
     #[slot(coordinate_ty)]
-    pub coordinate: Value<'a>,
+    pub coordinate: ValueId,
     #[slot(dref_ty)]
-    pub dref: Value<'a>,
+    pub dref: ValueId,
     #[slot(operand_arguments_ty)]
-    pub operand_arguments: Vec<Value<'a>>,
+    pub operand_arguments: Vec<ValueId>,
     #[attr(dialect = "spirv.image_operands")]
     pub image_operands: Option<Attribute<'a>>,
     pub sampled_image_ty: Type<'a>,
@@ -2698,13 +2698,13 @@ pub struct ImageSampleProjDrefImplicitLodOp<'a> {
 #[mlir::op("spirv.ImageWrite")]
 pub struct ImageWriteOp<'a> {
     #[slot(image_ty)]
-    pub image: Value<'a>,
+    pub image: ValueId,
     #[slot(coordinate_ty)]
-    pub coordinate: Value<'a>,
+    pub coordinate: ValueId,
     #[slot(texel_ty)]
-    pub texel: Value<'a>,
+    pub texel: ValueId,
     #[slot(operand_arguments_ty)]
-    pub operand_arguments: Vec<Value<'a>>,
+    pub operand_arguments: Vec<ValueId>,
     #[attr(dialect = "spirv.image_operands")]
     pub image_operands: Option<Attribute<'a>>,
     pub image_ty: Type<'a>,
@@ -2716,11 +2716,11 @@ pub struct ImageWriteOp<'a> {
 #[mlir::op("spirv.InBoundsPtrAccessChain", format = "$base_ptr `[` $element ($indices^)? `]` attr-dict `:` type($base_ptr) `,` type($element) (`,` type($indices)^)? `->` type($result)", results(result))]
 pub struct InBoundsPtrAccessChainOp<'a> {
     #[slot(base_ptr_ty)]
-    pub base_ptr: Value<'a>,
+    pub base_ptr: ValueId,
     #[slot(element_ty)]
-    pub element: Value<'a>,
+    pub element: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     pub base_ptr_ty: Type<'a>,
     pub element_ty: Type<'a>,
     pub indices_ty: Vec<Type<'a>>,
@@ -2730,7 +2730,7 @@ pub struct InBoundsPtrAccessChainOp<'a> {
 #[mlir::op("spirv.IsFinite", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct IsFiniteOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub operand_ty: Type<'a>,
     #[dtype(i1 = operand_ty)]
     pub result: Type<'a>,
@@ -2739,7 +2739,7 @@ pub struct IsFiniteOp<'a> {
 #[mlir::op("spirv.IsInf", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct IsInfOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub operand_ty: Type<'a>,
     #[dtype(i1 = operand_ty)]
     pub result: Type<'a>,
@@ -2748,7 +2748,7 @@ pub struct IsInfOp<'a> {
 #[mlir::op("spirv.IsNan", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct IsNanOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub operand_ty: Type<'a>,
     #[dtype(i1 = operand_ty)]
     pub result: Type<'a>,
@@ -2757,7 +2757,7 @@ pub struct IsNanOp<'a> {
 #[mlir::op("spirv.IsNormal", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct IsNormalOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub operand_ty: Type<'a>,
     #[dtype(i1 = operand_ty)]
     pub result: Type<'a>,
@@ -2766,7 +2766,7 @@ pub struct IsNormalOp<'a> {
 #[mlir::op("spirv.KHR.AssumeTrue", format = "$condition attr-dict")]
 pub struct KHRAssumeTrueOp<'a> {
     #[slot(condition_ty)]
-    pub condition: Value<'a>,
+    pub condition: ValueId,
     #[dtype(is = i1)]
     pub condition_ty: Type<'a>,
 }
@@ -2781,9 +2781,9 @@ pub struct KHRCooperativeMatrixLengthOp<'a> {
 #[mlir::op("spirv.KHR.CooperativeMatrixLoad", format = "$pointer `,` $stride `,` $matrix_layout ( `,` $memory_operand^ )? ( `,` $alignment^ )? attr-dict `:` qualified(type($pointer)) `,` qualified(type($stride)) `->` type($result)", results(result))]
 pub struct KHRCooperativeMatrixLoadOp<'a> {
     #[slot(pointer_ty)]
-    pub pointer: Value<'a>,
+    pub pointer: ValueId,
     #[slot(stride_ty)]
-    pub stride: Value<'a>,
+    pub stride: ValueId,
     #[attr(dialect = "spirv.coop_matrix_layout_khr")]
     pub matrix_layout: Attribute<'a>,
     #[attr(dialect = "spirv.memory_access")]
@@ -2798,11 +2798,11 @@ pub struct KHRCooperativeMatrixLoadOp<'a> {
 #[mlir::op("spirv.KHR.CooperativeMatrixMulAdd", format = "$a `,` $b `,` $c ( `,` $matrix_operands^ )? attr-dict `:` type($a) `,` type($b) `->` type($c)", results(result))]
 pub struct KHRCooperativeMatrixMulAddOp<'a> {
     #[slot(a_ty)]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(b_ty)]
-    pub b: Value<'a>,
+    pub b: ValueId,
     #[slot(result)]
-    pub c: Value<'a>,
+    pub c: ValueId,
     #[attr(dialect = "spirv.cooperative_matrix_operands_khr")]
     pub matrix_operands: Option<Attribute<'a>>,
     pub a_ty: Type<'a>,
@@ -2813,11 +2813,11 @@ pub struct KHRCooperativeMatrixMulAddOp<'a> {
 #[mlir::op("spirv.KHR.CooperativeMatrixStore", format = "$pointer `,` $object `,` $stride `,` $matrix_layout ( `,` $memory_operand^ )? ( `,` $alignment^ )? attr-dict `:` qualified(type($pointer)) `,` qualified(type($object)) `,` qualified(type($stride))")]
 pub struct KHRCooperativeMatrixStoreOp<'a> {
     #[slot(pointer_ty)]
-    pub pointer: Value<'a>,
+    pub pointer: ValueId,
     #[slot(object_ty)]
-    pub object: Value<'a>,
+    pub object: ValueId,
     #[slot(stride_ty)]
-    pub stride: Value<'a>,
+    pub stride: ValueId,
     #[attr(dialect = "spirv.coop_matrix_layout_khr")]
     pub matrix_layout: Attribute<'a>,
     #[attr(dialect = "spirv.memory_access")]
@@ -2832,16 +2832,16 @@ pub struct KHRCooperativeMatrixStoreOp<'a> {
 #[mlir::op("spirv.KHR.Expect", format = "$value `,` $expectedValue attr-dict `:` type($result)", results(result))]
 pub struct KHRExpectOp<'a> {
     #[slot(result)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[slot(result, name = "expectedValue")]
-    pub expected_value: Value<'a>,
+    pub expected_value: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.KHR.SubgroupBallot", format = "$predicate attr-dict `:` type($result)", results(result))]
 pub struct KHRSubgroupBallotOp<'a> {
     #[slot(predicate_ty)]
-    pub predicate: Value<'a>,
+    pub predicate: ValueId,
     #[dtype(is = i1)]
     pub predicate_ty: Type<'a>,
     pub result: Type<'a>,
@@ -2854,7 +2854,7 @@ pub struct KillOp<'a> {
 #[mlir::op("spirv.Load", results(value))]
 pub struct LoadOp<'a> {
     #[slot(ptr_ty)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     #[attr(dialect = "spirv.memory_access")]
     pub memory_access: Option<Attribute<'a>>,
     #[attr(int = "i32")]
@@ -2866,9 +2866,9 @@ pub struct LoadOp<'a> {
 #[mlir::op("spirv.LogicalAnd", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct LogicalAndOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -2877,9 +2877,9 @@ pub struct LogicalAndOp<'a> {
 #[mlir::op("spirv.LogicalEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct LogicalEqualOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -2888,9 +2888,9 @@ pub struct LogicalEqualOp<'a> {
 #[mlir::op("spirv.LogicalNotEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct LogicalNotEqualOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -2899,7 +2899,7 @@ pub struct LogicalNotEqualOp<'a> {
 #[mlir::op("spirv.LogicalNot", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct LogicalNotOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub operand_ty: Type<'a>,
     #[dtype(i1 = operand_ty)]
     pub result: Type<'a>,
@@ -2908,9 +2908,9 @@ pub struct LogicalNotOp<'a> {
 #[mlir::op("spirv.LogicalOr", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct LogicalOrOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -2920,16 +2920,16 @@ pub struct LogicalOrOp<'a> {
 pub struct LoopOp<'a> {
     #[attr(dialect = "spirv.loop_control")]
     pub loop_control: Attribute<'a>,
-    pub body: Region<'a>,
+    pub body: RegionId,
     pub results: Vec<Type<'a>>,
 }
 
 #[mlir::op("spirv.MatrixTimesMatrix", format = "$leftmatrix `,` $rightmatrix attr-dict `:` type($leftmatrix) `,` type($rightmatrix) `->` type($result)", results(result))]
 pub struct MatrixTimesMatrixOp<'a> {
     #[slot(leftmatrix_ty)]
-    pub leftmatrix: Value<'a>,
+    pub leftmatrix: ValueId,
     #[slot(rightmatrix_ty)]
-    pub rightmatrix: Value<'a>,
+    pub rightmatrix: ValueId,
     pub leftmatrix_ty: Type<'a>,
     pub rightmatrix_ty: Type<'a>,
     pub result: Type<'a>,
@@ -2938,9 +2938,9 @@ pub struct MatrixTimesMatrixOp<'a> {
 #[mlir::op("spirv.MatrixTimesScalar", format = "$matrix `,` $scalar attr-dict `:` type($matrix) `,` type($scalar)", results(result))]
 pub struct MatrixTimesScalarOp<'a> {
     #[slot(result)]
-    pub matrix: Value<'a>,
+    pub matrix: ValueId,
     #[slot(scalar_ty)]
-    pub scalar: Value<'a>,
+    pub scalar: ValueId,
     pub scalar_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -2948,9 +2948,9 @@ pub struct MatrixTimesScalarOp<'a> {
 #[mlir::op("spirv.MatrixTimesVector", format = "$matrix `,` $vector attr-dict `:` type($matrix) `,` type($vector) `->` type($result)", results(result))]
 pub struct MatrixTimesVectorOp<'a> {
     #[slot(matrix_ty)]
-    pub matrix: Value<'a>,
+    pub matrix: ValueId,
     #[slot(vector_ty)]
-    pub vector: Value<'a>,
+    pub vector: ValueId,
     pub matrix_ty: Type<'a>,
     pub vector_ty: Type<'a>,
     pub result: Type<'a>,
@@ -2967,7 +2967,7 @@ pub struct MemoryBarrierOp<'a> {
 #[mlir::op("spirv.MemoryNamedBarrier", format = "$named_barrier `,` $memory_scope `,` $memory_semantics attr-dict `:` type($named_barrier)")]
 pub struct MemoryNamedBarrierOp<'a> {
     #[slot(named_barrier_ty)]
-    pub named_barrier: Value<'a>,
+    pub named_barrier: ValueId,
     #[attr(dialect = "spirv.scope")]
     pub memory_scope: Attribute<'a>,
     #[attr(dialect = "spirv.memory_semantics")]
@@ -2978,7 +2978,7 @@ pub struct MemoryNamedBarrierOp<'a> {
 #[mlir::op("spirv.mlir.merge", format = "attr-dict ($operands^ `:` type($operands))?")]
 pub struct MergeOp<'a> {
     #[slot(operands_ty)]
-    pub operands: Vec<Value<'a>>,
+    pub operands: Vec<ValueId>,
     pub operands_ty: Vec<Type<'a>>,
 }
 
@@ -2990,13 +2990,13 @@ pub struct ModuleOp<'a> {
     pub memory_model: Attribute<'a>,
     pub vce_triple: Option<Attribute<'a>>,
     pub sym_name: Option<Attribute<'a>>,
-    pub region: Region<'a>,
+    pub region: RegionId,
 }
 
 #[mlir::op("spirv.NamedBarrierInitialize", format = "$subgroup_count attr-dict `:` type($subgroup_count) `->` type($result)", results(result))]
 pub struct NamedBarrierInitializeOp<'a> {
     #[slot(subgroup_count_ty)]
-    pub subgroup_count: Value<'a>,
+    pub subgroup_count: ValueId,
     #[dtype(is = i32)]
     pub subgroup_count_ty: Type<'a>,
     pub result: Type<'a>,
@@ -3005,16 +3005,16 @@ pub struct NamedBarrierInitializeOp<'a> {
 #[mlir::op("spirv.Not", format = "$operand `:` type($operand) attr-dict", results(result))]
 pub struct NotOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.Ordered", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct OrderedOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -3023,9 +3023,9 @@ pub struct OrderedOp<'a> {
 #[mlir::op("spirv.OuterProduct", format = "$vector1 `,` $vector2 attr-dict `:` type($vector1) `,` type($vector2) `->` type($result)", results(result))]
 pub struct OuterProductOp<'a> {
     #[slot(vector1_ty)]
-    pub vector1: Value<'a>,
+    pub vector1: ValueId,
     #[slot(vector2_ty)]
-    pub vector2: Value<'a>,
+    pub vector2: ValueId,
     pub vector1_ty: Type<'a>,
     pub vector2_ty: Type<'a>,
     pub result: Type<'a>,
@@ -3034,11 +3034,11 @@ pub struct OuterProductOp<'a> {
 #[mlir::op("spirv.PtrAccessChain", format = "$base_ptr `[` $element ($indices^)? `]` attr-dict `:` type($base_ptr) `,` type($element) (`,` type($indices)^)? `->` type($result)", results(result))]
 pub struct PtrAccessChainOp<'a> {
     #[slot(base_ptr_ty)]
-    pub base_ptr: Value<'a>,
+    pub base_ptr: ValueId,
     #[slot(element_ty)]
-    pub element: Value<'a>,
+    pub element: ValueId,
     #[slot(indices_ty)]
-    pub indices: Vec<Value<'a>>,
+    pub indices: Vec<ValueId>,
     pub base_ptr_ty: Type<'a>,
     pub element_ty: Type<'a>,
     pub indices_ty: Vec<Type<'a>>,
@@ -3048,7 +3048,7 @@ pub struct PtrAccessChainOp<'a> {
 #[mlir::op("spirv.PtrCastToGeneric", format = "$pointer attr-dict `:` type($pointer) `to` type($result)", results(result))]
 pub struct PtrCastToGenericOp<'a> {
     #[slot(pointer_ty)]
-    pub pointer: Value<'a>,
+    pub pointer: ValueId,
     pub pointer_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -3066,14 +3066,14 @@ pub struct ReturnOp<'a> {
 #[mlir::op("spirv.ReturnValue", format = "$value attr-dict `:` type($value)")]
 pub struct ReturnValueOp<'a> {
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     pub value_ty: Type<'a>,
 }
 
 #[mlir::op("spirv.SConvert", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result))]
 pub struct SConvertOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -3081,20 +3081,20 @@ pub struct SConvertOp<'a> {
 #[mlir::op("spirv.SDiv", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
 pub struct SDivOp<'a> {
     #[slot(result)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(result)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.SDotAccSat", format = "$vector1 `,` $vector2 `,` $accumulator ( `,` $format^ )? attr-dict `:` type($vector1) `->` type($result)", results(result))]
 pub struct SDotAccSatOp<'a> {
     #[slot(vector1_ty)]
-    pub vector1: Value<'a>,
+    pub vector1: ValueId,
     #[slot(vector1_ty)]
-    pub vector2: Value<'a>,
+    pub vector2: ValueId,
     #[slot(result)]
-    pub accumulator: Value<'a>,
+    pub accumulator: ValueId,
     #[attr(dialect = "spirv.packed_vector_format")]
     pub format: Option<Attribute<'a>>,
     pub vector1_ty: Type<'a>,
@@ -3104,9 +3104,9 @@ pub struct SDotAccSatOp<'a> {
 #[mlir::op("spirv.SDot", format = "$vector1 `,` $vector2 ( `,` $format^ )? attr-dict `:` type($vector1) `->` type($result)", results(result))]
 pub struct SDotOp<'a> {
     #[slot(vector1_ty)]
-    pub vector1: Value<'a>,
+    pub vector1: ValueId,
     #[slot(vector1_ty)]
-    pub vector2: Value<'a>,
+    pub vector2: ValueId,
     #[attr(dialect = "spirv.packed_vector_format")]
     pub format: Option<Attribute<'a>>,
     pub vector1_ty: Type<'a>,
@@ -3116,9 +3116,9 @@ pub struct SDotOp<'a> {
 #[mlir::op("spirv.SGreaterThanEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct SGreaterThanEqualOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -3127,9 +3127,9 @@ pub struct SGreaterThanEqualOp<'a> {
 #[mlir::op("spirv.SGreaterThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct SGreaterThanOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -3138,9 +3138,9 @@ pub struct SGreaterThanOp<'a> {
 #[mlir::op("spirv.SLessThanEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct SLessThanEqualOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -3149,9 +3149,9 @@ pub struct SLessThanEqualOp<'a> {
 #[mlir::op("spirv.SLessThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct SLessThanOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -3160,18 +3160,18 @@ pub struct SLessThanOp<'a> {
 #[mlir::op("spirv.SMod", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
 pub struct SModOp<'a> {
     #[slot(result)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(result)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.SMulExtended", results(result))]
 pub struct SMulExtendedOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand2_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     pub operand2_ty: Type<'a>,
     pub result: Type<'a>,
@@ -3180,27 +3180,27 @@ pub struct SMulExtendedOp<'a> {
 #[mlir::op("spirv.SNegate", format = "$operand attr-dict `:` type($result)", results(result))]
 pub struct SNegateOp<'a> {
     #[slot(result)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.SRem", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
 pub struct SRemOp<'a> {
     #[slot(result)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(result)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.SUDotAccSat", format = "$vector1 `,` $vector2 `,` $accumulator ( `,` $format^ )? attr-dict `:` type($vector1) `->` type($result)", results(result))]
 pub struct SUDotAccSatOp<'a> {
     #[slot(vector1_ty)]
-    pub vector1: Value<'a>,
+    pub vector1: ValueId,
     #[slot(vector1_ty)]
-    pub vector2: Value<'a>,
+    pub vector2: ValueId,
     #[slot(result)]
-    pub accumulator: Value<'a>,
+    pub accumulator: ValueId,
     #[attr(dialect = "spirv.packed_vector_format")]
     pub format: Option<Attribute<'a>>,
     pub vector1_ty: Type<'a>,
@@ -3210,9 +3210,9 @@ pub struct SUDotAccSatOp<'a> {
 #[mlir::op("spirv.SUDot", format = "$vector1 `,` $vector2 ( `,` $format^ )? attr-dict `:` type($vector1) `->` type($result)", results(result))]
 pub struct SUDotOp<'a> {
     #[slot(vector1_ty)]
-    pub vector1: Value<'a>,
+    pub vector1: ValueId,
     #[slot(vector1_ty)]
-    pub vector2: Value<'a>,
+    pub vector2: ValueId,
     #[attr(dialect = "spirv.packed_vector_format")]
     pub format: Option<Attribute<'a>>,
     pub vector1_ty: Type<'a>,
@@ -3222,9 +3222,9 @@ pub struct SUDotOp<'a> {
 #[mlir::op("spirv.SampledImage", format = "$image `,` $sampler attr-dict `:` type($image) `,` type($sampler) `->` type($result)", results(result))]
 pub struct SampledImageOp<'a> {
     #[slot(image_ty)]
-    pub image: Value<'a>,
+    pub image: ValueId,
     #[slot(sampler_ty)]
-    pub sampler: Value<'a>,
+    pub sampler: ValueId,
     #[dtype(el = result)]
     pub image_ty: Type<'a>,
     pub sampler_ty: Type<'a>,
@@ -3234,11 +3234,11 @@ pub struct SampledImageOp<'a> {
 #[mlir::op("spirv.Select", format = "$condition `,` $true_value `,` $false_value attr-dict `:` type($condition) `,` type($result)", results(result))]
 pub struct SelectOp<'a> {
     #[slot(condition_ty)]
-    pub condition: Value<'a>,
+    pub condition: ValueId,
     #[slot(result)]
-    pub true_value: Value<'a>,
+    pub true_value: ValueId,
     #[slot(result)]
-    pub false_value: Value<'a>,
+    pub false_value: ValueId,
     pub condition_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -3247,16 +3247,16 @@ pub struct SelectOp<'a> {
 pub struct SelectionOp<'a> {
     #[attr(dialect = "spirv.selection_control")]
     pub selection_control: Attribute<'a>,
-    pub body: Region<'a>,
+    pub body: RegionId,
     pub results: Vec<Type<'a>>,
 }
 
 #[mlir::op("spirv.ShiftLeftLogical", format = "$operand1 `,` $operand2 attr-dict `:` type($operand1) `,` type($operand2)", results(result))]
 pub struct ShiftLeftLogicalOp<'a> {
     #[slot(result)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand2_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand2_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -3264,9 +3264,9 @@ pub struct ShiftLeftLogicalOp<'a> {
 #[mlir::op("spirv.ShiftRightArithmetic", format = "$operand1 `,` $operand2 attr-dict `:` type($operand1) `,` type($operand2)", results(result))]
 pub struct ShiftRightArithmeticOp<'a> {
     #[slot(result)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand2_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand2_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -3274,9 +3274,9 @@ pub struct ShiftRightArithmeticOp<'a> {
 #[mlir::op("spirv.ShiftRightLogical", format = "$operand1 `,` $operand2 attr-dict `:` type($operand1) `,` type($operand2)", results(result))]
 pub struct ShiftRightLogicalOp<'a> {
     #[slot(result)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand2_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand2_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -3297,16 +3297,16 @@ pub struct SpecConstantOp<'a> {
 
 #[mlir::op("spirv.SpecConstantOperation", results(result))]
 pub struct SpecConstantOperationOp<'a> {
-    pub body: Region<'a>,
+    pub body: RegionId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.Store")]
 pub struct StoreOp<'a> {
     #[slot(ptr_ty)]
-    pub ptr: Value<'a>,
+    pub ptr: ValueId,
     #[slot(value_ty)]
-    pub value: Value<'a>,
+    pub value: ValueId,
     #[attr(dialect = "spirv.memory_access")]
     pub memory_access: Option<Attribute<'a>>,
     #[attr(int = "i32")]
@@ -3318,18 +3318,18 @@ pub struct StoreOp<'a> {
 #[mlir::op("spirv.Switch")]
 pub struct SwitchOp<'a> {
     #[slot(selector_ty)]
-    pub selector: Value<'a>,
+    pub selector: ValueId,
     #[slot(default_operands_ty, name = "defaultOperands")]
-    pub default_operands: Vec<Value<'a>>,
+    pub default_operands: Vec<ValueId>,
     #[slot(target_operands_ty, name = "targetOperands")]
-    pub target_operands: Vec<Value<'a>>,
+    pub target_operands: Vec<ValueId>,
     pub literals: Option<Attribute<'a>>,
     #[attr(dense = "i32")]
     pub case_operand_segments: Attribute<'a>,
     #[successor(name = "defaultTarget")]
-    pub default_target: Str<'a>,
+    pub default_target: BlockId,
     #[successor]
-    pub targets: Vec<Str<'a>>,
+    pub targets: Vec<BlockId>,
     pub selector_ty: Type<'a>,
     pub default_operands_ty: Vec<Type<'a>>,
     pub target_operands_ty: Vec<Type<'a>>,
@@ -3338,16 +3338,16 @@ pub struct SwitchOp<'a> {
 #[mlir::op("spirv.Tosa.Abs", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
 pub struct TosaAbsOp<'a> {
     #[slot(output)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     pub output: Type<'a>,
 }
 
 #[mlir::op("spirv.Tosa.Add", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
 pub struct TosaAddOp<'a> {
     #[slot(input1_ty)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     #[slot(input2_ty)]
-    pub input2: Value<'a>,
+    pub input2: ValueId,
     pub input1_ty: Type<'a>,
     pub input2_ty: Type<'a>,
     pub output: Type<'a>,
@@ -3356,7 +3356,7 @@ pub struct TosaAddOp<'a> {
 #[mlir::op("spirv.Tosa.ArgMax", format = "`axis` `=` $axis `,` `nan_mode` `=` $nan_mode `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output))]
 pub struct TosaArgMaxOp<'a> {
     #[slot(input_ty)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     #[attr(int = "i32")]
     pub axis: Attribute<'a>,
     #[attr(dialect = "spirv.tosa_ext_nan_propagation_mode_type")]
@@ -3368,9 +3368,9 @@ pub struct TosaArgMaxOp<'a> {
 #[mlir::op("spirv.Tosa.ArithmeticRightShift", format = "`round` `=` $round `,` $input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
 pub struct TosaArithmeticRightShiftOp<'a> {
     #[slot(input1_ty)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     #[slot(input2_ty)]
-    pub input2: Value<'a>,
+    pub input2: ValueId,
     pub round: Attribute<'a>,
     pub input1_ty: Type<'a>,
     pub input2_ty: Type<'a>,
@@ -3380,11 +3380,11 @@ pub struct TosaArithmeticRightShiftOp<'a> {
 #[mlir::op("spirv.Tosa.AvgPool2D", results(output))]
 pub struct TosaAvgPool2DOp<'a> {
     #[slot(input_ty)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     #[slot(input_zp_ty)]
-    pub input_zp: Value<'a>,
+    pub input_zp: ValueId,
     #[slot(output_zp_ty)]
-    pub output_zp: Value<'a>,
+    pub output_zp: ValueId,
     pub kernel: Attribute<'a>,
     pub stride: Attribute<'a>,
     pub pad: Attribute<'a>,
@@ -3399,9 +3399,9 @@ pub struct TosaAvgPool2DOp<'a> {
 #[mlir::op("spirv.Tosa.BitwiseAnd", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
 pub struct TosaBitwiseAndOp<'a> {
     #[slot(input1_ty)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     #[slot(input2_ty)]
-    pub input2: Value<'a>,
+    pub input2: ValueId,
     pub input1_ty: Type<'a>,
     pub input2_ty: Type<'a>,
     pub output: Type<'a>,
@@ -3410,16 +3410,16 @@ pub struct TosaBitwiseAndOp<'a> {
 #[mlir::op("spirv.Tosa.BitwiseNot", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
 pub struct TosaBitwiseNotOp<'a> {
     #[slot(output)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     pub output: Type<'a>,
 }
 
 #[mlir::op("spirv.Tosa.BitwiseOr", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
 pub struct TosaBitwiseOrOp<'a> {
     #[slot(input1_ty)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     #[slot(input2_ty)]
-    pub input2: Value<'a>,
+    pub input2: ValueId,
     pub input1_ty: Type<'a>,
     pub input2_ty: Type<'a>,
     pub output: Type<'a>,
@@ -3428,9 +3428,9 @@ pub struct TosaBitwiseOrOp<'a> {
 #[mlir::op("spirv.Tosa.BitwiseXor", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
 pub struct TosaBitwiseXorOp<'a> {
     #[slot(input1_ty)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     #[slot(input2_ty)]
-    pub input2: Value<'a>,
+    pub input2: ValueId,
     pub input1_ty: Type<'a>,
     pub input2_ty: Type<'a>,
     pub output: Type<'a>,
@@ -3439,7 +3439,7 @@ pub struct TosaBitwiseXorOp<'a> {
 #[mlir::op("spirv.Tosa.Cast", format = "$input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output))]
 pub struct TosaCastOp<'a> {
     #[slot(input_ty)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     pub input_ty: Type<'a>,
     pub output: Type<'a>,
 }
@@ -3447,14 +3447,14 @@ pub struct TosaCastOp<'a> {
 #[mlir::op("spirv.Tosa.Ceil", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
 pub struct TosaCeilOp<'a> {
     #[slot(output)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     pub output: Type<'a>,
 }
 
 #[mlir::op("spirv.Tosa.Clamp", format = "`min_val` `=` $min_val `,` `max_val` `=` $max_val `,` `nan_mode` `=` $nan_mode `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output))]
 pub struct TosaClampOp<'a> {
     #[slot(output)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     pub min_val: Attribute<'a>,
     pub max_val: Attribute<'a>,
     #[attr(dialect = "spirv.tosa_ext_nan_propagation_mode_type")]
@@ -3465,14 +3465,14 @@ pub struct TosaClampOp<'a> {
 #[mlir::op("spirv.Tosa.Clz", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
 pub struct TosaClzOp<'a> {
     #[slot(output)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     pub output: Type<'a>,
 }
 
 #[mlir::op("spirv.Tosa.Concat", format = "`axis` `=` $axis `,` $input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
 pub struct TosaConcatOp<'a> {
     #[slot(input1_ty)]
-    pub input1: Vec<Value<'a>>,
+    pub input1: Vec<ValueId>,
     #[attr(int = "i32")]
     pub axis: Attribute<'a>,
     pub input1_ty: Vec<Type<'a>>,
@@ -3482,15 +3482,15 @@ pub struct TosaConcatOp<'a> {
 #[mlir::op("spirv.Tosa.Conv2D", results(output))]
 pub struct TosaConv2DOp<'a> {
     #[slot(input_ty)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     #[slot(weight_ty)]
-    pub weight: Value<'a>,
+    pub weight: ValueId,
     #[slot(bias_ty)]
-    pub bias: Value<'a>,
+    pub bias: ValueId,
     #[slot(input_zp_ty)]
-    pub input_zp: Value<'a>,
+    pub input_zp: ValueId,
     #[slot(weight_zp_ty)]
-    pub weight_zp: Value<'a>,
+    pub weight_zp: ValueId,
     pub pad: Attribute<'a>,
     pub stride: Attribute<'a>,
     pub dilation: Attribute<'a>,
@@ -3508,15 +3508,15 @@ pub struct TosaConv2DOp<'a> {
 #[mlir::op("spirv.Tosa.Conv3D", results(output))]
 pub struct TosaConv3DOp<'a> {
     #[slot(input_ty)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     #[slot(weight_ty)]
-    pub weight: Value<'a>,
+    pub weight: ValueId,
     #[slot(bias_ty)]
-    pub bias: Value<'a>,
+    pub bias: ValueId,
     #[slot(input_zp_ty)]
-    pub input_zp: Value<'a>,
+    pub input_zp: ValueId,
     #[slot(weight_zp_ty)]
-    pub weight_zp: Value<'a>,
+    pub weight_zp: ValueId,
     pub pad: Attribute<'a>,
     pub stride: Attribute<'a>,
     pub dilation: Attribute<'a>,
@@ -3534,22 +3534,22 @@ pub struct TosaConv3DOp<'a> {
 #[mlir::op("spirv.Tosa.Cos", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
 pub struct TosaCosOp<'a> {
     #[slot(output)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     pub output: Type<'a>,
 }
 
 #[mlir::op("spirv.Tosa.DepthwiseConv2D", results(output))]
 pub struct TosaDepthwiseConv2DOp<'a> {
     #[slot(input_ty)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     #[slot(weight_ty)]
-    pub weight: Value<'a>,
+    pub weight: ValueId,
     #[slot(bias_ty)]
-    pub bias: Value<'a>,
+    pub bias: ValueId,
     #[slot(input_zp_ty)]
-    pub input_zp: Value<'a>,
+    pub input_zp: ValueId,
     #[slot(weight_zp_ty)]
-    pub weight_zp: Value<'a>,
+    pub weight_zp: ValueId,
     pub pad: Attribute<'a>,
     pub stride: Attribute<'a>,
     pub dilation: Attribute<'a>,
@@ -3567,9 +3567,9 @@ pub struct TosaDepthwiseConv2DOp<'a> {
 #[mlir::op("spirv.Tosa.Equal", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
 pub struct TosaEqualOp<'a> {
     #[slot(input1_ty)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     #[slot(input2_ty)]
-    pub input2: Value<'a>,
+    pub input2: ValueId,
     pub input1_ty: Type<'a>,
     pub input2_ty: Type<'a>,
     pub output: Type<'a>,
@@ -3578,23 +3578,23 @@ pub struct TosaEqualOp<'a> {
 #[mlir::op("spirv.Tosa.Erf", format = "$input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output))]
 pub struct TosaErfOp<'a> {
     #[slot(output)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     pub output: Type<'a>,
 }
 
 #[mlir::op("spirv.Tosa.Exp", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
 pub struct TosaExpOp<'a> {
     #[slot(output)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     pub output: Type<'a>,
 }
 
 #[mlir::op("spirv.Tosa.FFT2D", format = "`inverse` `=` $inverse `,` `local_bound` `=` $local_bound `,` $input_real `,` $input_imag attr-dict `:` qualified(type($input_real)) `,` qualified(type($input_imag)) `->` qualified(type($output))", results(output))]
 pub struct TosaFFT2DOp<'a> {
     #[slot(input_real_ty)]
-    pub input_real: Value<'a>,
+    pub input_real: ValueId,
     #[slot(input_imag_ty)]
-    pub input_imag: Value<'a>,
+    pub input_imag: ValueId,
     pub inverse: Attribute<'a>,
     pub local_bound: Attribute<'a>,
     pub input_real_ty: Type<'a>,
@@ -3605,16 +3605,16 @@ pub struct TosaFFT2DOp<'a> {
 #[mlir::op("spirv.Tosa.Floor", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
 pub struct TosaFloorOp<'a> {
     #[slot(output)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     pub output: Type<'a>,
 }
 
 #[mlir::op("spirv.Tosa.Gather", format = "$values `,` $indices attr-dict `:` qualified(type($values)) `,` qualified(type($indices)) `->` qualified(type($output))", results(output))]
 pub struct TosaGatherOp<'a> {
     #[slot(values_ty)]
-    pub values: Value<'a>,
+    pub values: ValueId,
     #[slot(indices_ty)]
-    pub indices: Value<'a>,
+    pub indices: ValueId,
     pub values_ty: Type<'a>,
     pub indices_ty: Type<'a>,
     pub output: Type<'a>,
@@ -3623,9 +3623,9 @@ pub struct TosaGatherOp<'a> {
 #[mlir::op("spirv.Tosa.GreaterEqual", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
 pub struct TosaGreaterEqualOp<'a> {
     #[slot(input1_ty)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     #[slot(input2_ty)]
-    pub input2: Value<'a>,
+    pub input2: ValueId,
     pub input1_ty: Type<'a>,
     pub input2_ty: Type<'a>,
     pub output: Type<'a>,
@@ -3634,9 +3634,9 @@ pub struct TosaGreaterEqualOp<'a> {
 #[mlir::op("spirv.Tosa.Greater", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
 pub struct TosaGreaterOp<'a> {
     #[slot(input1_ty)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     #[slot(input2_ty)]
-    pub input2: Value<'a>,
+    pub input2: ValueId,
     pub input1_ty: Type<'a>,
     pub input2_ty: Type<'a>,
     pub output: Type<'a>,
@@ -3645,9 +3645,9 @@ pub struct TosaGreaterOp<'a> {
 #[mlir::op("spirv.Tosa.IntDiv", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
 pub struct TosaIntDivOp<'a> {
     #[slot(input1_ty)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     #[slot(input2_ty)]
-    pub input2: Value<'a>,
+    pub input2: ValueId,
     pub input1_ty: Type<'a>,
     pub input2_ty: Type<'a>,
     pub output: Type<'a>,
@@ -3656,16 +3656,16 @@ pub struct TosaIntDivOp<'a> {
 #[mlir::op("spirv.Tosa.Log", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
 pub struct TosaLogOp<'a> {
     #[slot(output)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     pub output: Type<'a>,
 }
 
 #[mlir::op("spirv.Tosa.LogicalAnd", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
 pub struct TosaLogicalAndOp<'a> {
     #[slot(input1_ty)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     #[slot(input2_ty)]
-    pub input2: Value<'a>,
+    pub input2: ValueId,
     pub input1_ty: Type<'a>,
     pub input2_ty: Type<'a>,
     pub output: Type<'a>,
@@ -3674,9 +3674,9 @@ pub struct TosaLogicalAndOp<'a> {
 #[mlir::op("spirv.Tosa.LogicalLeftShift", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
 pub struct TosaLogicalLeftShiftOp<'a> {
     #[slot(input1_ty)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     #[slot(input2_ty)]
-    pub input2: Value<'a>,
+    pub input2: ValueId,
     pub input1_ty: Type<'a>,
     pub input2_ty: Type<'a>,
     pub output: Type<'a>,
@@ -3685,16 +3685,16 @@ pub struct TosaLogicalLeftShiftOp<'a> {
 #[mlir::op("spirv.Tosa.LogicalNot", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
 pub struct TosaLogicalNotOp<'a> {
     #[slot(output)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     pub output: Type<'a>,
 }
 
 #[mlir::op("spirv.Tosa.LogicalOr", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
 pub struct TosaLogicalOrOp<'a> {
     #[slot(input1_ty)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     #[slot(input2_ty)]
-    pub input2: Value<'a>,
+    pub input2: ValueId,
     pub input1_ty: Type<'a>,
     pub input2_ty: Type<'a>,
     pub output: Type<'a>,
@@ -3703,9 +3703,9 @@ pub struct TosaLogicalOrOp<'a> {
 #[mlir::op("spirv.Tosa.LogicalRightShift", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
 pub struct TosaLogicalRightShiftOp<'a> {
     #[slot(input1_ty)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     #[slot(input2_ty)]
-    pub input2: Value<'a>,
+    pub input2: ValueId,
     pub input1_ty: Type<'a>,
     pub input2_ty: Type<'a>,
     pub output: Type<'a>,
@@ -3714,9 +3714,9 @@ pub struct TosaLogicalRightShiftOp<'a> {
 #[mlir::op("spirv.Tosa.LogicalXor", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
 pub struct TosaLogicalXorOp<'a> {
     #[slot(input1_ty)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     #[slot(input2_ty)]
-    pub input2: Value<'a>,
+    pub input2: ValueId,
     pub input1_ty: Type<'a>,
     pub input2_ty: Type<'a>,
     pub output: Type<'a>,
@@ -3725,13 +3725,13 @@ pub struct TosaLogicalXorOp<'a> {
 #[mlir::op("spirv.Tosa.MatMul", format = "$A `,` $B `,` $A_zp `,` $B_zp attr-dict `:` qualified(type($A)) `,` qualified(type($B)) `,` qualified(type($A_zp)) `,` qualified(type($B_zp)) `->` qualified(type($output))", results(output))]
 pub struct TosaMatMulOp<'a> {
     #[slot(a_ty, name = "A")]
-    pub a: Value<'a>,
+    pub a: ValueId,
     #[slot(b_ty, name = "B")]
-    pub b: Value<'a>,
+    pub b: ValueId,
     #[slot(a_zp_ty, name = "A_zp")]
-    pub a_zp: Value<'a>,
+    pub a_zp: ValueId,
     #[slot(b_zp_ty, name = "B_zp")]
-    pub b_zp: Value<'a>,
+    pub b_zp: ValueId,
     pub a_ty: Type<'a>,
     pub b_ty: Type<'a>,
     pub a_zp_ty: Type<'a>,
@@ -3742,7 +3742,7 @@ pub struct TosaMatMulOp<'a> {
 #[mlir::op("spirv.Tosa.MaxPool2D", results(output))]
 pub struct TosaMaxPool2DOp<'a> {
     #[slot(input_ty)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     pub kernel: Attribute<'a>,
     pub stride: Attribute<'a>,
     pub pad: Attribute<'a>,
@@ -3755,9 +3755,9 @@ pub struct TosaMaxPool2DOp<'a> {
 #[mlir::op("spirv.Tosa.Maximum", format = "`nan_mode` `=` $nan_mode `,` $input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
 pub struct TosaMaximumOp<'a> {
     #[slot(input1_ty)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     #[slot(input2_ty)]
-    pub input2: Value<'a>,
+    pub input2: ValueId,
     #[attr(dialect = "spirv.tosa_ext_nan_propagation_mode_type")]
     pub nan_mode: Attribute<'a>,
     pub input1_ty: Type<'a>,
@@ -3768,9 +3768,9 @@ pub struct TosaMaximumOp<'a> {
 #[mlir::op("spirv.Tosa.Minimum", format = "`nan_mode` `=` $nan_mode `,` $input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
 pub struct TosaMinimumOp<'a> {
     #[slot(input1_ty)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     #[slot(input2_ty)]
-    pub input2: Value<'a>,
+    pub input2: ValueId,
     #[attr(dialect = "spirv.tosa_ext_nan_propagation_mode_type")]
     pub nan_mode: Attribute<'a>,
     pub input1_ty: Type<'a>,
@@ -3781,11 +3781,11 @@ pub struct TosaMinimumOp<'a> {
 #[mlir::op("spirv.Tosa.Mul", format = "$input1 `,` $input2 `,` $shift attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `,` qualified(type($shift)) `->` qualified(type($output))", results(output))]
 pub struct TosaMulOp<'a> {
     #[slot(input1_ty)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     #[slot(input2_ty)]
-    pub input2: Value<'a>,
+    pub input2: ValueId,
     #[slot(shift_ty)]
-    pub shift: Value<'a>,
+    pub shift: ValueId,
     pub input1_ty: Type<'a>,
     pub input2_ty: Type<'a>,
     pub shift_ty: Type<'a>,
@@ -3795,11 +3795,11 @@ pub struct TosaMulOp<'a> {
 #[mlir::op("spirv.Tosa.Negate", format = "$input1 `,` $input1_zp `,` $output_zp attr-dict `:` qualified(type($input1)) `,` qualified(type($input1_zp)) `,` qualified(type($output_zp)) `->` qualified(type($output))", results(output))]
 pub struct TosaNegateOp<'a> {
     #[slot(output)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     #[slot(input1_zp_ty)]
-    pub input1_zp: Value<'a>,
+    pub input1_zp: ValueId,
     #[slot(output_zp_ty)]
-    pub output_zp: Value<'a>,
+    pub output_zp: ValueId,
     pub input1_zp_ty: Type<'a>,
     pub output_zp_ty: Type<'a>,
     pub output: Type<'a>,
@@ -3808,11 +3808,11 @@ pub struct TosaNegateOp<'a> {
 #[mlir::op("spirv.Tosa.Pad", format = "$input1 `,` $padding `,` $pad_const attr-dict `:` qualified(type($input1)) `,` qualified(type($padding)) `,` qualified(type($pad_const)) `->` qualified(type($output))", results(output))]
 pub struct TosaPadOp<'a> {
     #[slot(input1_ty)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     #[slot(padding_ty)]
-    pub padding: Value<'a>,
+    pub padding: ValueId,
     #[slot(pad_const_ty)]
-    pub pad_const: Value<'a>,
+    pub pad_const: ValueId,
     pub input1_ty: Type<'a>,
     pub padding_ty: Type<'a>,
     pub pad_const_ty: Type<'a>,
@@ -3822,9 +3822,9 @@ pub struct TosaPadOp<'a> {
 #[mlir::op("spirv.Tosa.Pow", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
 pub struct TosaPowOp<'a> {
     #[slot(input1_ty)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     #[slot(input2_ty)]
-    pub input2: Value<'a>,
+    pub input2: ValueId,
     pub input1_ty: Type<'a>,
     pub input2_ty: Type<'a>,
     pub output: Type<'a>,
@@ -3833,7 +3833,7 @@ pub struct TosaPowOp<'a> {
 #[mlir::op("spirv.Tosa.RFFT2D", format = "`local_bound` `=` $local_bound `,` $input_real attr-dict `:` qualified(type($input_real)) `->` qualified(type($output))", results(output))]
 pub struct TosaRFFT2DOp<'a> {
     #[slot(input_real_ty)]
-    pub input_real: Value<'a>,
+    pub input_real: ValueId,
     pub local_bound: Attribute<'a>,
     pub input_real_ty: Type<'a>,
     pub output: Type<'a>,
@@ -3842,14 +3842,14 @@ pub struct TosaRFFT2DOp<'a> {
 #[mlir::op("spirv.Tosa.Reciprocal", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
 pub struct TosaReciprocalOp<'a> {
     #[slot(output)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     pub output: Type<'a>,
 }
 
 #[mlir::op("spirv.Tosa.ReduceAll", format = "`axis` `=` $axis `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output))]
 pub struct TosaReduceAllOp<'a> {
     #[slot(input_ty)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     #[attr(int = "i32")]
     pub axis: Attribute<'a>,
     pub input_ty: Type<'a>,
@@ -3859,7 +3859,7 @@ pub struct TosaReduceAllOp<'a> {
 #[mlir::op("spirv.Tosa.ReduceAny", format = "`axis` `=` $axis `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output))]
 pub struct TosaReduceAnyOp<'a> {
     #[slot(input_ty)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     #[attr(int = "i32")]
     pub axis: Attribute<'a>,
     pub input_ty: Type<'a>,
@@ -3869,7 +3869,7 @@ pub struct TosaReduceAnyOp<'a> {
 #[mlir::op("spirv.Tosa.ReduceMax", format = "`axis` `=` $axis `,` `nan_mode` `=` $nan_mode `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output))]
 pub struct TosaReduceMaxOp<'a> {
     #[slot(input_ty)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     #[attr(int = "i32")]
     pub axis: Attribute<'a>,
     #[attr(dialect = "spirv.tosa_ext_nan_propagation_mode_type")]
@@ -3881,7 +3881,7 @@ pub struct TosaReduceMaxOp<'a> {
 #[mlir::op("spirv.Tosa.ReduceMin", format = "`axis` `=` $axis `,` `nan_mode` `=` $nan_mode `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output))]
 pub struct TosaReduceMinOp<'a> {
     #[slot(input_ty)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     #[attr(int = "i32")]
     pub axis: Attribute<'a>,
     #[attr(dialect = "spirv.tosa_ext_nan_propagation_mode_type")]
@@ -3893,7 +3893,7 @@ pub struct TosaReduceMinOp<'a> {
 #[mlir::op("spirv.Tosa.ReduceProduct", format = "`axis` `=` $axis `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output))]
 pub struct TosaReduceProductOp<'a> {
     #[slot(input_ty)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     #[attr(int = "i32")]
     pub axis: Attribute<'a>,
     pub input_ty: Type<'a>,
@@ -3903,7 +3903,7 @@ pub struct TosaReduceProductOp<'a> {
 #[mlir::op("spirv.Tosa.ReduceSum", format = "`axis` `=` $axis `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output))]
 pub struct TosaReduceSumOp<'a> {
     #[slot(input_ty)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     #[attr(int = "i32")]
     pub axis: Attribute<'a>,
     pub input_ty: Type<'a>,
@@ -3913,15 +3913,15 @@ pub struct TosaReduceSumOp<'a> {
 #[mlir::op("spirv.Tosa.Rescale", format = "`scale32` `=` $scale32 `,` `rounding_mode` `=` $rounding_mode `,` `per_channel` `=` $per_channel `,` `input_unsigned` `=` $input_unsigned `,` `output_unsigned` `=` $output_unsigned `,` $input `,` $multiplier `,` $shift `,` $input_zp `,` $output_zp attr-dict `:` qualified(type($input)) `,` qualified(type($multiplier)) `,` qualified(type($shift)) `,` qualified(type($input_zp)) `,` qualified(type($output_zp)) `->` qualified(type($output))", results(output))]
 pub struct TosaRescaleOp<'a> {
     #[slot(input_ty)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     #[slot(multiplier_ty)]
-    pub multiplier: Value<'a>,
+    pub multiplier: ValueId,
     #[slot(shift_ty)]
-    pub shift: Value<'a>,
+    pub shift: ValueId,
     #[slot(input_zp_ty)]
-    pub input_zp: Value<'a>,
+    pub input_zp: ValueId,
     #[slot(output_zp_ty)]
-    pub output_zp: Value<'a>,
+    pub output_zp: ValueId,
     pub scale32: Attribute<'a>,
     #[attr(dialect = "spirv.tosa_ext_rounding_mode_type")]
     pub rounding_mode: Attribute<'a>,
@@ -3939,9 +3939,9 @@ pub struct TosaRescaleOp<'a> {
 #[mlir::op("spirv.Tosa.Reshape", format = "$input1 `,` $shape attr-dict `:` qualified(type($input1)) `,` qualified(type($shape)) `->` qualified(type($output))", results(output))]
 pub struct TosaReshapeOp<'a> {
     #[slot(input1_ty)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     #[slot(shape_ty)]
-    pub shape: Value<'a>,
+    pub shape: ValueId,
     pub input1_ty: Type<'a>,
     pub shape_ty: Type<'a>,
     pub output: Type<'a>,
@@ -3950,13 +3950,13 @@ pub struct TosaReshapeOp<'a> {
 #[mlir::op("spirv.Tosa.Resize", format = "`mode` `=` $mode `,` $input `,` $scale `,` $offset `,` $border attr-dict `:` qualified(type($input)) `,` qualified(type($scale)) `,` qualified(type($offset)) `,` qualified(type($border)) `->` qualified(type($output))", results(output))]
 pub struct TosaResizeOp<'a> {
     #[slot(input_ty)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     #[slot(scale_ty)]
-    pub scale: Value<'a>,
+    pub scale: ValueId,
     #[slot(offset_ty)]
-    pub offset: Value<'a>,
+    pub offset: ValueId,
     #[slot(border_ty)]
-    pub border: Value<'a>,
+    pub border: ValueId,
     #[attr(dialect = "spirv.tosa_ext_resize_mode_type")]
     pub mode: Attribute<'a>,
     pub input_ty: Type<'a>,
@@ -3969,7 +3969,7 @@ pub struct TosaResizeOp<'a> {
 #[mlir::op("spirv.Tosa.Reverse", format = "`axis` `=` $axis `,` $input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
 pub struct TosaReverseOp<'a> {
     #[slot(output)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     #[attr(int = "i32")]
     pub axis: Attribute<'a>,
     pub output: Type<'a>,
@@ -3978,18 +3978,18 @@ pub struct TosaReverseOp<'a> {
 #[mlir::op("spirv.Tosa.Rsqrt", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
 pub struct TosaRsqrtOp<'a> {
     #[slot(output)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     pub output: Type<'a>,
 }
 
 #[mlir::op("spirv.Tosa.Scatter", format = "$values_in `,` $indices `,` $input attr-dict `:` qualified(type($values_in)) `,` qualified(type($indices)) `,` qualified(type($input)) `->` qualified(type($values_out))", results(values_out))]
 pub struct TosaScatterOp<'a> {
     #[slot(values_out)]
-    pub values_in: Value<'a>,
+    pub values_in: ValueId,
     #[slot(indices_ty)]
-    pub indices: Value<'a>,
+    pub indices: ValueId,
     #[slot(input_ty)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     pub indices_ty: Type<'a>,
     pub input_ty: Type<'a>,
     pub values_out: Type<'a>,
@@ -3998,11 +3998,11 @@ pub struct TosaScatterOp<'a> {
 #[mlir::op("spirv.Tosa.Select", format = "$condition `,` $true_value `,` $false_value attr-dict `:` qualified(type($condition)) `,` qualified(type($true_value)) `,` qualified(type($false_value)) `->` qualified(type($output))", results(output))]
 pub struct TosaSelectOp<'a> {
     #[slot(condition_ty)]
-    pub condition: Value<'a>,
+    pub condition: ValueId,
     #[slot(true_value_ty)]
-    pub true_value: Value<'a>,
+    pub true_value: ValueId,
     #[slot(false_value_ty)]
-    pub false_value: Value<'a>,
+    pub false_value: ValueId,
     pub condition_ty: Type<'a>,
     pub true_value_ty: Type<'a>,
     pub false_value_ty: Type<'a>,
@@ -4012,25 +4012,25 @@ pub struct TosaSelectOp<'a> {
 #[mlir::op("spirv.Tosa.Sigmoid", format = "$input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output))]
 pub struct TosaSigmoidOp<'a> {
     #[slot(output)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     pub output: Type<'a>,
 }
 
 #[mlir::op("spirv.Tosa.Sin", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
 pub struct TosaSinOp<'a> {
     #[slot(output)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     pub output: Type<'a>,
 }
 
 #[mlir::op("spirv.Tosa.Slice", format = "$input1 `,` $start `,` $size attr-dict `:` qualified(type($input1)) `,` qualified(type($start)) `,` qualified(type($size)) `->` qualified(type($output))", results(output))]
 pub struct TosaSliceOp<'a> {
     #[slot(input1_ty)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     #[slot(start_ty)]
-    pub start: Value<'a>,
+    pub start: ValueId,
     #[slot(size_ty)]
-    pub size: Value<'a>,
+    pub size: ValueId,
     pub input1_ty: Type<'a>,
     pub start_ty: Type<'a>,
     pub size_ty: Type<'a>,
@@ -4040,9 +4040,9 @@ pub struct TosaSliceOp<'a> {
 #[mlir::op("spirv.Tosa.Sub", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
 pub struct TosaSubOp<'a> {
     #[slot(input1_ty)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     #[slot(input2_ty)]
-    pub input2: Value<'a>,
+    pub input2: ValueId,
     pub input1_ty: Type<'a>,
     pub input2_ty: Type<'a>,
     pub output: Type<'a>,
@@ -4051,9 +4051,9 @@ pub struct TosaSubOp<'a> {
 #[mlir::op("spirv.Tosa.Table", format = "$input1 `,` $table attr-dict `:` qualified(type($input1)) `,` qualified(type($table)) `->` qualified(type($output))", results(output))]
 pub struct TosaTableOp<'a> {
     #[slot(input1_ty)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     #[slot(table_ty)]
-    pub table: Value<'a>,
+    pub table: ValueId,
     pub input1_ty: Type<'a>,
     pub table_ty: Type<'a>,
     pub output: Type<'a>,
@@ -4062,16 +4062,16 @@ pub struct TosaTableOp<'a> {
 #[mlir::op("spirv.Tosa.Tanh", format = "$input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output))]
 pub struct TosaTanhOp<'a> {
     #[slot(output)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     pub output: Type<'a>,
 }
 
 #[mlir::op("spirv.Tosa.Tile", format = "$input1 `,` $multiples attr-dict `:` qualified(type($input1)) `,` qualified(type($multiples)) `->` qualified(type($output))", results(output))]
 pub struct TosaTileOp<'a> {
     #[slot(input1_ty)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     #[slot(multiples_ty)]
-    pub multiples: Value<'a>,
+    pub multiples: ValueId,
     pub input1_ty: Type<'a>,
     pub multiples_ty: Type<'a>,
     pub output: Type<'a>,
@@ -4080,15 +4080,15 @@ pub struct TosaTileOp<'a> {
 #[mlir::op("spirv.Tosa.TransposeConv2D", results(output))]
 pub struct TosaTransposeConv2DOp<'a> {
     #[slot(input_ty)]
-    pub input: Value<'a>,
+    pub input: ValueId,
     #[slot(weight_ty)]
-    pub weight: Value<'a>,
+    pub weight: ValueId,
     #[slot(bias_ty)]
-    pub bias: Value<'a>,
+    pub bias: ValueId,
     #[slot(input_zp_ty)]
-    pub input_zp: Value<'a>,
+    pub input_zp: ValueId,
     #[slot(weight_zp_ty)]
-    pub weight_zp: Value<'a>,
+    pub weight_zp: ValueId,
     pub out_pad: Attribute<'a>,
     pub stride: Attribute<'a>,
     #[attr(dialect = "spirv.tosa_ext_acc_type")]
@@ -4105,7 +4105,7 @@ pub struct TosaTransposeConv2DOp<'a> {
 #[mlir::op("spirv.Tosa.Transpose", results(output))]
 pub struct TosaTransposeOp<'a> {
     #[slot(input1_ty)]
-    pub input1: Value<'a>,
+    pub input1: ValueId,
     pub perms: Attribute<'a>,
     pub input1_ty: Type<'a>,
     pub output: Type<'a>,
@@ -4114,7 +4114,7 @@ pub struct TosaTransposeOp<'a> {
 #[mlir::op("spirv.Transpose", format = "$matrix attr-dict `:` type($matrix) `->` type($result)", results(result))]
 pub struct TransposeOp<'a> {
     #[slot(matrix_ty)]
-    pub matrix: Value<'a>,
+    pub matrix: ValueId,
     pub matrix_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -4122,7 +4122,7 @@ pub struct TransposeOp<'a> {
 #[mlir::op("spirv.UConvert", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result))]
 pub struct UConvertOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -4130,20 +4130,20 @@ pub struct UConvertOp<'a> {
 #[mlir::op("spirv.UDiv", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
 pub struct UDivOp<'a> {
     #[slot(result)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(result)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.UDotAccSat", format = "$vector1 `,` $vector2 `,` $accumulator ( `,` $format^ )? attr-dict `:` type($vector1) `->` type($result)", results(result))]
 pub struct UDotAccSatOp<'a> {
     #[slot(vector1_ty)]
-    pub vector1: Value<'a>,
+    pub vector1: ValueId,
     #[slot(vector1_ty)]
-    pub vector2: Value<'a>,
+    pub vector2: ValueId,
     #[slot(result)]
-    pub accumulator: Value<'a>,
+    pub accumulator: ValueId,
     #[attr(dialect = "spirv.packed_vector_format")]
     pub format: Option<Attribute<'a>>,
     pub vector1_ty: Type<'a>,
@@ -4153,9 +4153,9 @@ pub struct UDotAccSatOp<'a> {
 #[mlir::op("spirv.UDot", format = "$vector1 `,` $vector2 ( `,` $format^ )? attr-dict `:` type($vector1) `->` type($result)", results(result))]
 pub struct UDotOp<'a> {
     #[slot(vector1_ty)]
-    pub vector1: Value<'a>,
+    pub vector1: ValueId,
     #[slot(vector1_ty)]
-    pub vector2: Value<'a>,
+    pub vector2: ValueId,
     #[attr(dialect = "spirv.packed_vector_format")]
     pub format: Option<Attribute<'a>>,
     pub vector1_ty: Type<'a>,
@@ -4165,9 +4165,9 @@ pub struct UDotOp<'a> {
 #[mlir::op("spirv.UGreaterThanEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct UGreaterThanEqualOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -4176,9 +4176,9 @@ pub struct UGreaterThanEqualOp<'a> {
 #[mlir::op("spirv.UGreaterThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct UGreaterThanOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -4187,9 +4187,9 @@ pub struct UGreaterThanOp<'a> {
 #[mlir::op("spirv.ULessThanEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct ULessThanEqualOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -4198,9 +4198,9 @@ pub struct ULessThanEqualOp<'a> {
 #[mlir::op("spirv.ULessThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct ULessThanOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -4209,18 +4209,18 @@ pub struct ULessThanOp<'a> {
 #[mlir::op("spirv.UMod", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
 pub struct UModOp<'a> {
     #[slot(result)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(result)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub result: Type<'a>,
 }
 
 #[mlir::op("spirv.UMulExtended", results(result))]
 pub struct UMulExtendedOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand2_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     pub operand2_ty: Type<'a>,
     pub result: Type<'a>,
@@ -4234,9 +4234,9 @@ pub struct UndefOp<'a> {
 #[mlir::op("spirv.Unordered", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
 pub struct UnorderedOp<'a> {
     #[slot(operand1_ty)]
-    pub operand1: Value<'a>,
+    pub operand1: ValueId,
     #[slot(operand1_ty)]
-    pub operand2: Value<'a>,
+    pub operand2: ValueId,
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
@@ -4249,7 +4249,7 @@ pub struct UnreachableOp<'a> {
 #[mlir::op("spirv.Variable", results(pointer))]
 pub struct VariableOp<'a> {
     #[slot(initializer_ty)]
-    pub initializer: Vec<Value<'a>>,
+    pub initializer: Vec<ValueId>,
     #[attr(dialect = "spirv.storage_class")]
     pub storage_class: Attribute<'a>,
     pub initializer_ty: Vec<Type<'a>>,
@@ -4259,9 +4259,9 @@ pub struct VariableOp<'a> {
 #[mlir::op("spirv.VectorExtractDynamic", format = "$vector `[` $index `]` attr-dict `:` type($vector) `,` type($index)", results(result))]
 pub struct VectorExtractDynamicOp<'a> {
     #[slot(vector_ty)]
-    pub vector: Value<'a>,
+    pub vector: ValueId,
     #[slot(index_ty)]
-    pub index: Value<'a>,
+    pub index: ValueId,
     pub vector_ty: Type<'a>,
     pub index_ty: Type<'a>,
     #[dtype(el = vector_ty)]
@@ -4271,11 +4271,11 @@ pub struct VectorExtractDynamicOp<'a> {
 #[mlir::op("spirv.VectorInsertDynamic", format = "$component `,` $vector `[` $index `]` attr-dict `:` type($vector) `,` type($index)", results(result))]
 pub struct VectorInsertDynamicOp<'a> {
     #[slot(result)]
-    pub vector: Value<'a>,
+    pub vector: ValueId,
     #[slot(component_ty)]
-    pub component: Value<'a>,
+    pub component: ValueId,
     #[slot(index_ty)]
-    pub index: Value<'a>,
+    pub index: ValueId,
     #[dtype(el = result)]
     pub component_ty: Type<'a>,
     pub index_ty: Type<'a>,
@@ -4285,9 +4285,9 @@ pub struct VectorInsertDynamicOp<'a> {
 #[mlir::op("spirv.VectorShuffle", format = "attr-dict $components $vector1 `,` $vector2 `:` type($vector1) `,` type($vector2) `->` type($result)", results(result))]
 pub struct VectorShuffleOp<'a> {
     #[slot(vector1_ty)]
-    pub vector1: Value<'a>,
+    pub vector1: ValueId,
     #[slot(vector2_ty)]
-    pub vector2: Value<'a>,
+    pub vector2: ValueId,
     pub components: Attribute<'a>,
     pub vector1_ty: Type<'a>,
     pub vector2_ty: Type<'a>,
@@ -4297,9 +4297,9 @@ pub struct VectorShuffleOp<'a> {
 #[mlir::op("spirv.VectorTimesMatrix", format = "$vector `,` $matrix attr-dict `:` type($vector) `,` type($matrix) `->` type($result)", results(result))]
 pub struct VectorTimesMatrixOp<'a> {
     #[slot(vector_ty)]
-    pub vector: Value<'a>,
+    pub vector: ValueId,
     #[slot(matrix_ty)]
-    pub matrix: Value<'a>,
+    pub matrix: ValueId,
     pub vector_ty: Type<'a>,
     pub matrix_ty: Type<'a>,
     pub result: Type<'a>,
@@ -4308,9 +4308,9 @@ pub struct VectorTimesMatrixOp<'a> {
 #[mlir::op("spirv.VectorTimesScalar", format = "$vector `,` $scalar attr-dict `:` `(` qualified(type($vector)) `,` qualified(type($scalar)) `)` `->` type($result)", results(result))]
 pub struct VectorTimesScalarOp<'a> {
     #[slot(vector_ty)]
-    pub vector: Value<'a>,
+    pub vector: ValueId,
     #[slot(scalar_ty)]
-    pub scalar: Value<'a>,
+    pub scalar: ValueId,
     pub vector_ty: Type<'a>,
     pub scalar_ty: Type<'a>,
     pub result: Type<'a>,
@@ -4319,7 +4319,7 @@ pub struct VectorTimesScalarOp<'a> {
 #[mlir::op("spirv.mlir.yield", format = "attr-dict $operand `:` type($operand)")]
 pub struct YieldOp<'a> {
     #[slot(operand_ty)]
-    pub operand: Value<'a>,
+    pub operand: ValueId,
     pub operand_ty: Type<'a>,
 }
 

@@ -4,14 +4,14 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
 
-use crate::{Attribute, Dim, Op, Parse, Print, Parser, Printer, R, Shaped, ShapedKind, Str, Type, Value, mlir};
+use crate::{BlockId, Attribute, Dim, Op, Parse, Print, Parser, Printer, R, Shaped, ShapedKind, Str, Type, ValueId, mlir};
 
 #[mlir::op("cf.br", format = "$dest (`(` $destOperands^ `:` type($destOperands) `)`)? attr-dict")]
 pub struct Br<'a> {
     #[successor]
-    pub dest: Str<'a>,
+    pub dest: BlockId,
     #[slot(dest_types, name = "destOperands")]
-    pub dest_operands: Vec<Value<'a>>,
+    pub dest_operands: Vec<ValueId>,
     pub dest_types: Vec<Type<'a>>,
 }
 
@@ -21,16 +21,16 @@ pub struct Br<'a> {
 )]
 pub struct CondBr<'a> {
     #[slot(condition_ty)]
-    pub condition: Value<'a>,
+    pub condition: ValueId,
     pub branch_weights: Option<Vec<i32>>,
     #[successor(name = "trueDest")]
-    pub true_dest: Str<'a>,
+    pub true_dest: BlockId,
     #[slot(true_types, name = "trueDestOperands")]
-    pub true_dest_operands: Vec<Value<'a>>,
+    pub true_dest_operands: Vec<ValueId>,
     #[successor(name = "falseDest")]
-    pub false_dest: Str<'a>,
+    pub false_dest: BlockId,
     #[slot(false_types, name = "falseDestOperands")]
-    pub false_dest_operands: Vec<Value<'a>>,
+    pub false_dest_operands: Vec<ValueId>,
     #[dtype(i1)]
     pub condition_ty: Type<'a>,
     pub true_types: Vec<Type<'a>>,
@@ -40,7 +40,7 @@ pub struct CondBr<'a> {
 #[mlir::op("cf.assert", format = "$arg `,` $msg attr-dict")]
 pub struct Assert<'a> {
     #[slot(arg_ty)]
-    pub arg: Value<'a>,
+    pub arg: ValueId,
     pub msg: String,
     #[dtype(i1)]
     pub arg_ty: Type<'a>,
@@ -49,15 +49,15 @@ pub struct Assert<'a> {
 #[mlir::op("cf.switch", custom)]
 pub struct Switch<'a> {
     #[slot(flag_ty)]
-    pub flag: Value<'a>,
+    pub flag: ValueId,
     #[slot(default_types, name = "defaultOperands")]
-    pub default_operands: Vec<Value<'a>>,
+    pub default_operands: Vec<ValueId>,
     #[slot(case_types, name = "caseOperands")]
-    pub case_operands: Vec<Value<'a>>,
+    pub case_operands: Vec<ValueId>,
     #[successor(name = "defaultDestination")]
-    pub default_destination: Str<'a>,
+    pub default_destination: BlockId,
     #[successor(name = "caseDestinations")]
-    pub case_destinations: Vec<Str<'a>>,
+    pub case_destinations: Vec<BlockId>,
     pub case_values: Option<Attribute<'a>>,
     pub case_operand_segments: Attribute<'a>,
     pub flag_ty: Type<'a>,
@@ -65,21 +65,19 @@ pub struct Switch<'a> {
     pub case_types: Vec<Type<'a>>,
 }
 
-struct Dest<'x, 'a>(&'x str, &'x [Value<'a>], &'x [Type<'a>]);
-
-impl fmt::Display for Dest<'_, '_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "^{}", self.0)?;
-        if self.1.is_empty() {
-            return Ok(());
-        }
-        let join = |f: &mut fmt::Formatter<'_>, xs: &mut dyn Iterator<Item = String>| xs.enumerate().try_for_each(|(i, x)| write!(f, "{}{x}", if i > 0 { ", " } else { "" }));
-        f.write_char('(')?;
-        join(f, &mut self.1.iter().map(|v| format!("{v}")))?;
-        f.write_str(" : ")?;
-        join(f, &mut self.2.iter().map(|t| format!("{t}")))?;
-        f.write_char(')')
+/// Writes `^bb1(%a, %b : i32, i32)`
+fn dest(p: &mut Printer<'_, '_>, b: BlockId, vs: &[ValueId], tys: &[Type<'_>]) -> fmt::Result {
+    p.successor(b)?;
+    if vs.is_empty() {
+        return Ok(());
     }
+    p.write_char('(')?;
+    p.values(vs, ", ")?;
+    p.write_str(" : ")?;
+    for (i, t) in tys.iter().enumerate() {
+        write!(p, "{}{t}", if i > 0 { ", " } else { "" })?;
+    }
+    p.write_char(')')
 }
 
 impl<'a> Switch<'a> {
@@ -114,8 +112,8 @@ impl<'a> Switch<'a> {
     }
 
     #[allow(clippy::type_complexity)]
-    fn dest<'s>(p: &mut Parser<'s, '_>) -> R<(Str<'s>, Vec<Value<'s>>, Vec<Type<'s>>)> {
-        let name = Str::Borrowed(p.sigil('^')?);
+    fn dest<'s>(p: &mut Parser<'s, '_>) -> R<(BlockId, Vec<ValueId>, Vec<Type<'s>>)> {
+        let name = p.successor()?;
         let (mut values, mut types) = (Vec::new(), Vec::new());
         if p.eat("(") {
             values.push(p.value()?);
@@ -151,18 +149,22 @@ impl Print for Switch<'_> {
         }
         let modulus = 1i128 << self.width();
         p.op_name(Self::NAME)?;
-        write!(p, " {} : {}, [", self.flag, self.flag_ty)?;
+        p.write_char(' ')?;
+        p.value(self.flag)?;
+        write!(p, " : {}, [", self.flag_ty)?;
         p.nested(|p| {
             p.nl()?;
-            write!(p, "default: {}", Dest(&self.default_destination, &self.default_operands, &self.default_types))?;
+            p.write_str("default: ")?;
+            dest(p, self.default_destination, &self.default_operands, &self.default_types)?;
             let mut at = 0;
-            for ((value, n), dest) in values.iter().zip(&segments).zip(&self.case_destinations) {
+            for ((value, n), to) in values.iter().zip(&segments).zip(&self.case_destinations) {
                 let ops = self.case_operands.get(at..at + n).ok_or(fmt::Error)?;
                 let tys = self.case_types.get(at..at + n).ok_or(fmt::Error)?;
                 at += n;
                 p.write_char(',')?;
                 p.nl()?;
-                write!(p, "{}: {}", value.rem_euclid(modulus), Dest(dest, ops, tys))?;
+                write!(p, "{}: ", value.rem_euclid(modulus))?;
+                dest(p, *to, ops, tys)?;
             }
             Ok(())
         })?;

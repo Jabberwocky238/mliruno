@@ -1,4 +1,4 @@
-use crate::Str;
+use crate::{BlockId, RegionId, Source, Str, ValueId};
 use alloc::borrow::Cow;
 use alloc::boxed::Box;
 use alloc::format;
@@ -28,13 +28,49 @@ impl<T: Display> Display for Sep<'_, T> {
     }
 }
 
+/// The names of an IR's values, to write them inside a `write!` (as `{}`)
+#[derive(Clone, Copy)]
+pub struct Ids<'d>(Option<&'d dyn Source>);
+
+impl<'d> Ids<'d> {
+    /// `v` as written: `%x`, `%x#1`
+    #[inline]
+    pub fn v(self, v: ValueId) -> IdText<'d> {
+        IdText(self, alloc::vec![v], "")
+    }
+
+    /// `vs` as written, `sep` between
+    #[inline]
+    pub fn vs(self, vs: &[ValueId], sep: &'static str) -> IdText<'d> {
+        IdText(self, vs.to_vec(), sep)
+    }
+}
+
+/// Values as written: [`Ids::v`], [`Ids::vs`]
+pub struct IdText<'d>(Ids<'d>, Vec<ValueId>, &'static str);
+
+impl Display for IdText<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        for (i, v) in self.1.iter().enumerate() {
+            if i > 0 {
+                f.write_str(self.2)?;
+            }
+            match self.0.0 {
+                Some(src) => src.names().write(*v, f)?,
+                None => write!(f, "%<{}>", v.raw())?,
+            }
+        }
+        Ok(())
+    }
+}
+
 pub struct Printer<'p, 'd> {
     out: Sink<'p>,
     indent: usize,
     opt: &'d MlirOpt,
     default_ns: Option<&'static str>,
     aliases: Vec<(String, String)>,
-    lent: &'p [Region<'p>],
+    /// The IR the ops printed point at: their regions' blocks, their values' names
     source: Option<&'d dyn Source>,
     par: Option<(&'d dyn Fork, &'d (dyn Source + Sync))>,
 }
@@ -62,26 +98,6 @@ impl<X: moremath::Executor + Sync> Fork for X {
 enum Sink<'p> {
     Write(&'p mut dyn Write),
     Text(&'p mut String),
-}
-
-pub trait Source {
-    fn region(&self, id: u64) -> Region<'_>;
-
-    fn blocks(&self, id: u64) -> Vec<Block<'_>> {
-        self.region(id).blocks.into_iter().map(|b| Block { ops: Vec::new(), ..b }).collect()
-    }
-
-    fn len(&self, id: u64, b: usize) -> usize {
-        self.region(id).blocks[b].ops.len()
-    }
-
-    fn op(&self, id: u64, b: usize, k: usize) -> Operation<'_> {
-        self.region(id).blocks.swap_remove(b).ops.swap_remove(k)
-    }
-
-    fn ops_iter<'s>(&'s self, id: u64, b: usize, range: core::ops::Range<usize>) -> Box<dyn Iterator<Item = Operation<'s>> + 's> {
-        Box::new(range.map(move |k| self.op(id, b, k)))
-    }
 }
 
 impl Write for Printer<'_, '_> {
@@ -115,24 +131,29 @@ impl<'p, 'd> Printer<'p, 'd> {
 
     #[inline]
     fn into(out: Sink<'p>, opt: &'d MlirOpt) -> Self {
-        Self { out, indent: 0, opt, default_ns: Some("builtin"), aliases: Vec::new(), lent: &[], source: None, par: None }
+        Self { out, indent: 0, opt, default_ns: Some("builtin"), aliases: Vec::new(), source: None, par: None }
+    }
+
+    /// The printer reading `source`: what the ops printed point at
+    #[must_use]
+    #[inline]
+    pub fn with_source(mut self, source: &'d dyn Source) -> Self {
+        self.source = Some(source);
+        self
+    }
+
+    /// The IR the ops printed point at
+    #[inline]
+    pub fn source(&self) -> Option<&'d dyn Source> {
+        self.source
     }
 
     #[inline]
     pub fn fork<'q>(&self, out: &'q mut dyn Write) -> Printer<'q, 'd> {
-        self.lend(out, &[])
+        Printer { out: Sink::Write(out), indent: self.indent, opt: self.opt, default_ns: self.default_ns, aliases: self.aliases.clone(), source: self.source, par: self.par }
     }
 
-    #[inline]
-    pub(crate) fn lend<'q>(&self, out: &'q mut dyn Write, lent: &'q [Region<'q>]) -> Printer<'q, 'd> {
-        self.with(Sink::Write(out), lent)
-    }
-
-    fn with<'q>(&self, out: Sink<'q>, lent: &'q [Region<'q>]) -> Printer<'q, 'd> {
-        Printer { out, indent: self.indent, opt: self.opt, default_ns: self.default_ns, aliases: self.aliases.clone(), lent, source: self.source, par: self.par }
-    }
-
-    pub(crate) fn attempt(&mut self, lent: &[Region<'_>], f: impl FnOnce(&mut Printer<'_, 'd>) -> Option<fmt::Result>) -> Option<fmt::Result> {
+    pub(crate) fn attempt(&mut self, f: impl FnOnce(&mut Printer<'_, 'd>) -> Option<fmt::Result>) -> Option<fmt::Result> {
         let mut aside = String::new();
         let (text, at) = match &mut self.out {
             Sink::Text(t) => {
@@ -141,7 +162,7 @@ impl<'p, 'd> Printer<'p, 'd> {
             }
             Sink::Write(_) => (&mut aside, None),
         };
-        let mut q = Printer { out: Sink::Text(text), indent: self.indent, opt: self.opt, default_ns: self.default_ns, aliases: self.aliases.clone(), lent, source: self.source, par: self.par };
+        let mut q = Printer { out: Sink::Text(text), indent: self.indent, opt: self.opt, default_ns: self.default_ns, aliases: self.aliases.clone(), source: self.source, par: self.par };
         let done = f(&mut q).and_then(Result::ok);
         match (done, at) {
             (Some(()), Some(_)) => Some(Ok(())),
@@ -192,7 +213,83 @@ impl<'p, 'd> Printer<'p, 'd> {
         f(&mut p)
     }
 
+    /// Writes `v` by its name, `%x` or `%x#1`
+    pub fn value(&mut self, v: ValueId) -> fmt::Result {
+        match self.source {
+            Some(src) => src.names().write(v, self),
+            None => write!(self, "%<{}>", v.raw()),
+        }
+    }
+
+    /// The names of the values printed, to write them inside a `write!`
+    #[inline]
+    pub fn ids(&self) -> Ids<'d> {
+        Ids(self.source)
+    }
+
+    /// The text `v` is written as, `%x` or `%x#1`
+    pub fn value_text(&self, v: ValueId) -> String {
+        let mut out = String::new();
+        let mut q = Printer { out: Sink::Text(&mut out), indent: 0, opt: self.opt, default_ns: None, aliases: Vec::new(), source: self.source, par: None };
+        let _ = q.value(v);
+        out
+    }
+
+    /// Writes `vs`, `sep` between
+    pub fn values(&mut self, vs: &[ValueId], sep: &str) -> fmt::Result {
+        for (i, v) in vs.iter().enumerate() {
+            if i > 0 {
+                self.write_str(sep)?;
+            }
+            self.value(*v)?;
+        }
+        Ok(())
+    }
+
+    /// Writes the label of `b`, `^bb1`
+    pub fn successor(&mut self, b: BlockId) -> fmt::Result {
+        let src = self.source.ok_or(fmt::Error)?;
+        write!(self, "^{}", src.names().label_of(b))
+    }
+
+    /// Writes a block's argument, `%x: i32 loc(...)`
+    pub fn block_arg(&mut self, a: &BlockArg<'_>) -> fmt::Result {
+        self.value(a.value)?;
+        write!(self, ": {}", a.ty)?;
+        self.loc(&a.loc)
+    }
+
+    /// Writes `results` as they are defined, `%a, %b:2 = `
+    fn results(&mut self, results: &[ValueId]) -> fmt::Result {
+        let Some(src) = self.source else { return Ok(()) };
+        let names = src.names();
+        let Some(&first) = results.first() else { return Ok(()) };
+        if names.spelling(first).is_none() {
+            return Ok(());
+        }
+        let starts = names.packs_of(first);
+        for (i, s) in starts.iter().enumerate() {
+            let end = starts.get(i + 1).map_or(results.len(), |e| *e as usize);
+            let (name, _) = names.spelling(results[*s as usize]).ok_or(fmt::Error)?;
+            write!(self, "{}%{name}", if i > 0 { ", " } else { "" })?;
+            let count = end - *s as usize;
+            if count > 1 {
+                write!(self, ":{count}")?;
+            }
+        }
+        self.write_str(" = ")
+    }
+
     pub fn module(&mut self, m: &Module<'_>) -> fmt::Result {
+        if self.source.is_none() {
+            let opt = self.opt;
+            let mut q = Printer { out: Sink::Write(self), indent: 0, opt, default_ns: Some("builtin"), aliases: Vec::new(), source: Some(&m.ir), par: None };
+            return q.items(m);
+        }
+        self.items(m)
+    }
+
+    fn items(&mut self, m: &Module<'_>) -> fmt::Result {
         self.aliases = m.aliases();
         for item in &m.items {
             match item {
@@ -207,14 +304,12 @@ impl<'p, 'd> Printer<'p, 'd> {
     }
 
     pub fn op(&mut self, op: &Operation<'_>) -> fmt::Result {
-        if !op.results.is_empty() {
-            write!(self, "{} = ", Sep(&op.results, ", "))?;
-        }
+        self.results(&op.results)?;
         if let Some(pieces) = &op.raw {
             self.write_str(&op.name)?;
             return pieces.iter().try_for_each(|piece| match piece {
                 Piece::Text(t) => self.write_str(t),
-                Piece::Region(r) => self.region(r, true),
+                Piece::Region(r) => self.region(*r, true),
             });
         }
         match self.opt.template(&op.name).and_then(|t| (t.print)(op, self)) {
@@ -224,11 +319,16 @@ impl<'p, 'd> Printer<'p, 'd> {
     }
 
     pub fn generic(&mut self, g: &Operation<'_>) -> fmt::Result {
-        write!(self, "\"{}\"({})", g.name, Sep(&g.operands, ", "))?;
+        write!(self, "\"{}\"(", g.name)?;
+        self.values(&g.operands, ", ")?;
+        self.write_char(')')?;
         if !g.successors.is_empty() {
             self.write_char('[')?;
             for (i, s) in g.successors.iter().enumerate() {
-                write!(self, "{}^{s}", if i > 0 { ", " } else { "" })?;
+                if i > 0 {
+                    self.write_str(", ")?;
+                }
+                self.successor(*s)?;
             }
             self.write_char(']')?;
         }
@@ -241,7 +341,7 @@ impl<'p, 'd> Printer<'p, 'd> {
                 if i > 0 {
                     self.write_str(", ")?;
                 }
-                self.region(r, true)?;
+                self.region(*r, true)?;
             }
             self.write_char(')')?;
         }
@@ -261,7 +361,10 @@ impl<'p, 'd> Printer<'p, 'd> {
         for (i, t) in ty.inputs.iter().enumerate() {
             self.write_str(if i > 0 { ", " } else { "" })?;
             match args.get(i) {
-                Some(a) => write!(self, "%{}: {t}", a.name)?,
+                Some(a) => {
+                    self.value(a.value)?;
+                    write!(self, ": {t}")?
+                }
                 None => write!(self, "{t}")?,
             }
             if let Some(d) = arg_attrs.and_then(|a| a.dict_at(i)) {
@@ -307,52 +410,62 @@ impl<'p, 'd> Printer<'p, 'd> {
     }
 
     #[inline]
-    pub fn region(&mut self, r: &Region<'_>, entry_label: bool) -> fmt::Result {
+    pub fn region(&mut self, r: RegionId, entry_label: bool) -> fmt::Result {
         self.region_in(None, r, entry_label)
     }
 
-    pub fn region_in(&mut self, ns: Option<&'static str>, r: &Region<'_>, entry_label: bool) -> fmt::Result {
+    pub fn region_in(&mut self, ns: Option<&'static str>, r: RegionId, entry_label: bool) -> fmt::Result {
         let saved = core::mem::replace(&mut self.default_ns, ns);
-        let done = self.blocks(r, entry_label);
+        let done = self.blocks(r, entry_label, None);
         self.default_ns = saved;
         done
     }
 
-    pub fn region_body(&mut self, r: &Region<'_>, terminator: &str) -> fmt::Result {
+    pub fn region_body(&mut self, r: RegionId, terminator: &str) -> fmt::Result {
         let saved = self.default_ns.take();
-        let done = self.blocks_eliding(r, false, Some(terminator));
+        let done = self.blocks(r, false, Some(terminator));
         self.default_ns = saved;
         done
     }
 
-    #[inline]
-    fn blocks(&mut self, r: &Region<'_>, entry_label: bool) -> fmt::Result {
-        self.blocks_eliding(r, entry_label, None)
+    /// Whether `r` has no blocks
+    pub fn region_empty(&self, r: RegionId) -> bool {
+        self.source.is_none_or(|src| src.blocks(r).is_empty())
     }
 
-    fn block_head(&mut self, b: &Block<'_>, i: usize, entry_label: bool) -> fmt::Result {
-        if let Some(label) = b.label.as_ref().filter(|_| i > 0 || entry_label) {
+    fn block_head(&mut self, src: &dyn Source, b: BlockId, i: usize, entry_label: bool) -> fmt::Result {
+        let names = src.names();
+        if names.is_labeled(b) && (i > 0 || entry_label) {
             self.nl()?;
-            write!(self, "^{label}")?;
-            if !b.args.is_empty() {
-                write!(self, "({})", Sep(&b.args, ", "))?;
+            write!(self, "^{}", names.label_of(b))?;
+            let args = src.args(b);
+            if !args.is_empty() {
+                self.write_char('(')?;
+                for (k, a) in args.iter().enumerate() {
+                    if k > 0 {
+                        self.write_str(", ")?;
+                    }
+                    self.block_arg(a)?;
+                }
+                self.write_char(')')?;
             }
             self.write_char(':')?;
         }
         Ok(())
     }
 
-    fn blocks_from(&mut self, src: &dyn Source, id: u64, entry_label: bool, elide: Option<&str>) -> fmt::Result {
+    fn blocks(&mut self, r: RegionId, entry_label: bool, elide: Option<&str>) -> fmt::Result {
+        let src = self.source.ok_or(fmt::Error)?;
         self.write_char('{')?;
-        for (i, b) in src.blocks(id).iter().enumerate() {
-            self.block_head(b, i, entry_label)?;
+        for (i, b) in src.blocks(r).iter().enumerate() {
+            self.block_head(src, *b, i, entry_label)?;
             self.indent += 2;
-            let n = src.len(id, i);
+            let n = src.len(*b);
             match self.par.take() {
-                Some(par) if n > 1 => self.ops_apart(par, id, i, n, elide)?,
+                Some(par) if n > 1 => self.ops_apart(par, *b, n, elide)?,
                 par => {
                     self.par = par;
-                    self.ops_from(src, id, i, 0..n, n, elide)?;
+                    self.ops_from(src, *b, 0..n, n, elide)?;
                 }
             }
             self.indent -= 2;
@@ -361,9 +474,9 @@ impl<'p, 'd> Printer<'p, 'd> {
         self.write_char('}')
     }
 
-    fn ops_from(&mut self, src: &dyn Source, id: u64, b: usize, range: core::ops::Range<usize>, n: usize, elide: Option<&str>) -> fmt::Result {
+    fn ops_from(&mut self, src: &dyn Source, b: BlockId, range: core::ops::Range<usize>, n: usize, elide: Option<&str>) -> fmt::Result {
         let start = range.start;
-        for (k, op) in (start..).zip(src.ops_iter(id, b, range)) {
+        for (k, op) in (start..).zip(src.ops(b, range)) {
             if k + 1 == n && elide.is_some_and(|t| Self::bare_terminator(&op, t)) {
                 break;
             }
@@ -373,7 +486,7 @@ impl<'p, 'd> Printer<'p, 'd> {
         Ok(())
     }
 
-    fn ops_apart(&mut self, (x, src): (&'d dyn Fork, &'d (dyn Source + Sync)), id: u64, b: usize, n: usize, elide: Option<&str>) -> fmt::Result {
+    fn ops_apart(&mut self, (x, src): (&'d dyn Fork, &'d (dyn Source + Sync)), b: BlockId, n: usize, elide: Option<&str>) -> fmt::Result {
         let step = n.div_ceil(x.threads() * 4).max(1);
         let (indent, opt, default_ns, aliases) = (self.indent, self.opt, self.default_ns, &self.aliases);
         let runs: Vec<Run<'_>> = (0..n)
@@ -381,8 +494,8 @@ impl<'p, 'd> Printer<'p, 'd> {
             .map(|from| {
                 Box::new(move || {
                     let mut out = String::new();
-                    let mut p = Printer { out: Sink::Text(&mut out), indent, opt, default_ns, aliases: aliases.clone(), lent: &[], source: Some(src), par: None };
-                    p.ops_from(src, id, b, from..(from + step).min(n), n, elide)?;
+                    let mut p = Printer { out: Sink::Text(&mut out), indent, opt, default_ns, aliases: aliases.clone(), source: Some(src), par: None };
+                    p.ops_from(src, b, from..(from + step).min(n), n, elide)?;
                     Ok(out)
                 }) as Run<'_>
             })
@@ -393,121 +506,36 @@ impl<'p, 'd> Printer<'p, 'd> {
         Ok(())
     }
 
-    /// The arguments of `r`'s entry block (`None` without blocks): read from the source when `r`
-    /// is sourced, as the regions of an op from mlirpass's body are, without making its ops.
-    pub(crate) fn entry_args<'o>(&self, r: &'o Region<'_>) -> Option<Vec<BlockArg<'o>>>
-    where
-        'd: 'o,
-    {
-        match self.source.zip(r.source_id()) {
-            Some((src, id)) => src.blocks(id).into_iter().next().map(|b| b.args),
-            None => r.blocks.first().map(|b| b.args.clone()),
-        }
+    /// The blocks of `r`
+    pub fn blocks_of(&self, r: RegionId) -> Vec<BlockId> {
+        self.source.map(|src| src.blocks(r).into_owned()).unwrap_or_default()
     }
 
-    pub(crate) fn expanded<'o>(&self, op: &'o Operation<'_>) -> Option<Operation<'o>>
-    where
-        'd: 'o,
-    {
+    /// The arguments of block `b`
+    pub fn args_of(&self, b: BlockId) -> Vec<BlockArg<'d>> {
+        self.source.map(|src| src.args(b).into_owned()).unwrap_or_default()
+    }
+
+    /// The ops of block `b`
+    pub fn ops_of(&self, b: BlockId) -> Vec<Operation<'d>> {
+        self.source.map(|src| src.ops(b, 0..src.len(b)).map(Cow::into_owned).collect()).unwrap_or_default()
+    }
+
+    /// How many ops block `b` has
+    pub fn len_of(&self, b: BlockId) -> usize {
+        self.source.map_or(0, |src| src.len(b))
+    }
+
+    /// The arguments of `r`'s entry block (`None` without blocks)
+    pub fn entry_args(&self, r: RegionId) -> Option<Vec<BlockArg<'d>>> {
         let src = self.source?;
-        op.regions.iter().any(|r| r.source_id().is_some()).then_some(())?;
-        let regions = op.regions.iter().map(|r| r.source_id().map_or_else(|| r.reborrow(), |id| src.region(id))).collect();
-        Some(Operation { regions, ..op.shallow() })
+        let b = *src.blocks(r).first()?;
+        Some(src.args(b).into_owned())
     }
 
     #[inline]
     fn bare_terminator(op: &Operation<'_>, name: &str) -> bool {
         op.name == name && op.operands.is_empty() && op.results.is_empty() && op.attributes.is_empty() && op.regions.is_empty()
-    }
-
-    fn blocks_eliding(&mut self, r: &Region<'_>, entry_label: bool, elide: Option<&str>) -> fmt::Result {
-        if let Some(lent) = r.lent().and_then(|i| self.lent.get(i)) {
-            return self.blocks_eliding(lent, entry_label, elide);
-        }
-        if let Some((src, id)) = self.source.zip(r.source_id()) {
-            return self.blocks_from(src, id, entry_label, elide);
-        }
-        self.write_char('{')?;
-        for (i, b) in r.blocks.iter().enumerate() {
-            self.block_head(b, i, entry_label)?;
-            self.indent += 2;
-            let last = b.ops.len().saturating_sub(1);
-            for (k, op) in b.ops.iter().enumerate() {
-                if k == last && elide.is_some_and(|t| Self::bare_terminator(op, t)) {
-                    break;
-                }
-                self.nl()?;
-                self.op(op)?;
-            }
-            self.indent -= 2;
-        }
-        self.nl()?;
-        self.write_char('}')
-    }
-}
-
-const HOLLOW: char = '\0';
-
-const SOURCED: char = '\u{1}';
-
-impl<'a> Region<'a> {
-    pub(crate) fn hollow(&self, i: usize) -> Self {
-        let mut blocks: Vec<Block<'a>> = self.blocks.iter().map(|b| Block { label: b.label.clone(), args: b.args.clone(), ops: b.ops.iter().map(Operation::without_regions).collect() }).collect();
-        if let Some(b) = blocks.first_mut() {
-            b.label = Some(Str::Owned(alloc::format!("{HOLLOW}{i}")));
-        }
-        Region { blocks }
-    }
-
-    fn lent(&self) -> Option<usize> {
-        self.blocks.first()?.label.as_deref()?.strip_prefix(HOLLOW)?.parse().ok()
-    }
-
-    pub fn sourced(id: u64) -> Self {
-        Region { blocks: alloc::vec![Block { label: Some(Str::Owned(format!("{SOURCED}{id}"))), args: Vec::new(), ops: Vec::new() }] }
-    }
-
-    fn source_id(&self) -> Option<u64> {
-        match &self.blocks[..] {
-            [b] => b.label.as_deref()?.strip_prefix(SOURCED)?.parse().ok(),
-            _ => None,
-        }
-    }
-}
-
-impl<'a> Operation<'a> {
-    fn shallow(&self) -> Operation<'_> {
-        Operation {
-            results: self.results.reborrow(),
-            name: self.name.reborrow(),
-            operands: self.operands.reborrow(),
-            successors: self.successors.reborrow(),
-            properties: self.properties.reborrow(),
-            regions: Vec::new(),
-            attributes: self.attributes.reborrow(),
-            ty: self.ty.reborrow(),
-            loc: self.loc.reborrow(),
-            raw: self.raw.reborrow(),
-        }
-    }
-
-    fn without_regions(&self) -> Self {
-        Operation {
-            results: self.results.clone(),
-            name: self.name.clone(),
-            operands: self.operands.clone(),
-            successors: self.successors.clone(),
-            properties: self.properties.clone(),
-            regions: Vec::new(),
-            attributes: self.attributes.clone(),
-            ty: self.ty.clone(),
-            loc: self.loc.clone(),
-            raw: self.raw.clone(),
-        }
-    }
-
-    pub(crate) fn hollow(&self) -> Self {
-        Operation { regions: self.regions.iter().enumerate().map(|(i, r)| r.hollow(i)).collect(), ..self.without_regions() }
     }
 }
 
@@ -556,12 +584,15 @@ impl<T: Emit + ?Sized> Display for ShownFrom<'_, T> {
     }
 }
 
-pub struct ShownIn<'x, T: ?Sized>(pub &'x MlirOpt, pub &'x [(String, String)], pub &'x T);
+pub struct ShownIn<'x, T: ?Sized>(pub &'x MlirOpt, pub &'x [(String, String)], pub &'x dyn Source, pub &'x T);
 
 impl<T: Emit + ?Sized> Display for ShownIn<'_, T> {
     #[inline]
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        Printer::write_in(f, self.0, self.1, |p| self.2.emit(p))
+        let mut p = Printer::new(f, self.0);
+        p.aliases = self.1.to_vec();
+        p.source = Some(self.2);
+        self.3.emit(&mut p)
     }
 }
 
@@ -583,29 +614,12 @@ macro_rules! emit {
     )*};
 }
 
-emit!(Module => module, Operation => op);
+emit!(Module => module);
 
-impl Display for ResultDef<'_> {
+impl Emit for Operation<'_> {
     #[inline]
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "%{}", self.name)?;
-        self.count.map_or(Ok(()), |n| write!(f, ":{n}"))
-    }
-}
-
-impl Display for Value<'_> {
-    #[inline]
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "%{}", self.name)?;
-        self.index.map_or(Ok(()), |n| write!(f, "#{n}"))
-    }
-}
-
-impl Display for BlockArg<'_> {
-    #[inline]
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "%{}: {}", self.name, self.ty)?;
-        self.loc.as_ref().map_or(Ok(()), |l| write!(f, " loc({l})"))
+    fn emit(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        p.op(self)
     }
 }
 
@@ -749,15 +763,6 @@ impl Content {
         value.serialize(Serializer)
     }
 
-    #[inline]
-    pub fn region(r: Region<'_>) -> Self {
-        Self::Region(Box::new(r.into_static()))
-    }
-
-    #[inline]
-    pub fn regions(rs: Vec<Region<'_>>) -> Self {
-        Self::Seq(rs.into_iter().map(Self::region).collect())
-    }
 }
 
 impl Serialize for Content {
@@ -813,7 +818,6 @@ impl Serialize for Content {
                 }
             },
             Self::Attr(a) => a.serialize(s),
-            Self::Region(r) => r.serialize(s),
         }
     }
 }
@@ -1050,11 +1054,7 @@ macro_rules! static_fields {
 
 static_fields! {
     Operation { results, name, operands, successors, properties, regions, attributes, ty, loc, raw }
-    ResultDef { name, count }
-    Value { name, index }
-    Region { blocks }
-    Block { label, args, ops }
-    BlockArg { name, ty, loc }
+    BlockArg { value, ty, loc }
     NamedAttr { name, value }
     FunctionType { inputs, results }
     Shaped { kind, shape, elem, extras }
@@ -1064,6 +1064,7 @@ static_fields! {
 static_fields! {
     @enum
     Piece { Text(x), Region(x) }
+    Item { AttrAlias { name, value }, TypeAlias { name, ty }, Metadata { body }, Op(x) }
     Type { Integer { signedness, width }, Float(x), Index, NoneType, Token, Complex(x), Tuple(x), Function(x), Shaped(x), Extended(x) }
     Attribute {
         Unit, Bool(x), Int { lit, ty }, Float { lit, ty }, Str { lit, ty }, Type(x), Array(x), Dict(x),
@@ -1157,11 +1158,7 @@ macro_rules! reborrow_fields {
 
 reborrow_fields! {
     Operation { results, name, operands, successors, properties, regions, attributes, ty, loc, raw }
-    ResultDef { name, count }
-    Value { name, index }
-    Region { blocks }
-    Block { label, args, ops }
-    BlockArg { name, ty, loc }
+    BlockArg { value, ty, loc }
     NamedAttr { name, value }
     FunctionType { inputs, results }
     Shaped { kind, shape, elem, extras }
@@ -1368,13 +1365,14 @@ impl Operation<'_> {
 
     fn of_content(schema: &Schema, content: Content) -> Result<Operation<'static>, Error> {
         let Content::Struct(name, mut values) = content else { return Err("an op must serialize as a struct".into()) };
-        let mut regions = Vec::new();
+        let mut regions: Vec<RegionId> = Vec::new();
         for f in schema.of_role(|r| *r == Role::Region) {
             let at = values.iter().position(|(k, _)| *k == f.name).ok_or_else(|| Error(format!("missing field `{}`", f.name)))?;
-            match values.swap_remove(at).1 {
-                Content::Seq(xs) if f.variadic => regions.extend(xs.into_iter().map(Content::into_region).collect::<Result<Vec<_>, _>>()?),
-                c if f.variadic => regions.extend(c.to::<Vec<Region<'static>>>()?),
-                c => regions.push(c.into_region()?),
+            let c = values.swap_remove(at).1;
+            if f.variadic {
+                regions.extend(c.to::<Vec<RegionId>>()?);
+            } else {
+                regions.push(c.to()?);
             }
         }
         let take = |key: &str| values.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone()).ok_or_else(|| Error(format!("missing field `{key}`")));
@@ -1385,7 +1383,7 @@ impl Operation<'_> {
         let (mut operands, mut inputs, mut sizes) = (Vec::new(), Vec::new(), Vec::new());
         for f in schema.of_role(|r| matches!(r, Role::Operand { .. })) {
             let Role::Operand { ty } = f.role else { continue };
-            let group: Vec<Value<'static>> = if f.variadic { take(f.name)?.to()? } else { vec![take(f.name)?.to()?] };
+            let group: Vec<ValueId> = if f.variadic { take(f.name)?.to()? } else { vec![take(f.name)?.to()?] };
             match ty_of(ty)? {
                 Bound::One(t) => inputs.extend(group.iter().map(|_| t.clone())),
                 Bound::Many(ts) if ts.len() == group.len() => inputs.extend(ts),
@@ -1498,11 +1496,11 @@ impl Format<'_> {
         }
     }
 
-    fn present(&self, f: &Field, v: &View<'_, '_>) -> Result<bool, Error> {
+    fn present(&self, f: &Field, v: &View<'_, '_>, p: &Printer<'_, '_>) -> Result<bool, Error> {
         Ok(match f.role {
             Role::Prop { .. } => v.prop(f)?.is_some(),
             Role::Region if f.variadic => return Err(format!("`{}`: a region list as an anchor", f.name).into()),
-            Role::Region => v.regions(f)?.iter().any(|r| !r.blocks.is_empty()),
+            Role::Region => v.regions(f)?.iter().any(|r| !p.region_empty(*r)),
             Role::Operand { .. } => !v.values(f)?.is_empty(),
             Role::Type { .. } => !v.types(f)?.is_empty(),
             Role::Successor => !v.successors(f)?.is_empty(),
@@ -1523,7 +1521,7 @@ impl Format<'_> {
             match e {
                 Elem::Lit(l) => s.lit(p, l).map_err(io)?,
                 Elem::Group { anchor, elems } => {
-                    if self.present(self.field(anchor)?, v)? {
+                    if self.present(self.field(anchor)?, v, p)? {
                         self.write(elems, v, s, p)?;
                     }
                 }
@@ -1538,7 +1536,7 @@ impl Format<'_> {
                         Role::Operand { .. } => {
                             let vs = v.values(f)?;
                             let vs = if f.variadic { vs } else { vs.get(..1).ok_or_else(|| Error(format!("no operand `{}`", f.name)))? };
-                            write!(p, "{}", Sep(vs, ", ")).map_err(io)?;
+                            p.values(vs, ", ").map_err(io)?;
                         }
                         Role::Type { .. } => write!(p, "{}", Sep(Self::shown_types(f, v)?, ", ")).map_err(io)?,
                         Role::Prop { unit: true, .. } | Role::Attrs | Role::Loc => {}
@@ -1575,19 +1573,19 @@ impl Format<'_> {
                         Role::Successor if f.variadic => return Err(format!("`{n}`: a successor list in a format").into()),
                         Role::Successor => {
                             let ss = v.successors(f)?;
-                            write!(p, "^{}", ss.first().ok_or_else(|| Error(format!("no successor `{}`", f.name)))?).map_err(io)?
+                            p.successor(*ss.first().ok_or_else(|| Error(format!("no successor `{}`", f.name)))?).map_err(io)?
                         }
                         Role::Region if f.variadic => {
                             for (i, r) in v.regions(f)?.iter().enumerate() {
                                 if i > 0 {
                                     p.write_str(", ").map_err(io)?;
                                 }
-                                p.region(r, true).map_err(io)?;
+                                p.region(*r, true).map_err(io)?;
                             }
                         }
                         Role::Region => {
                             let r = v.regions(f)?.first().ok_or_else(|| Error(format!("no region `{}`", f.name)))?;
-                            p.region(r, true).map_err(io)?
+                            p.region(*r, true).map_err(io)?
                         }
                     }
                 }
@@ -1609,7 +1607,7 @@ impl Format<'_> {
                             p.write_str(", ").map_err(io)?;
                         }
                         match (&**item == crate::parser::SENTINEL, ops.next()) {
-                            (true, Some(d)) => write!(p, "{d}").map_err(io)?,
+                            (true, Some(d)) => p.value(*d).map_err(io)?,
                             (true, None) => return Err(format!("`{values}`: too few values for `{integers}`").into()),
                             (false, _) => p.write_str(item).map_err(io)?,
                         }

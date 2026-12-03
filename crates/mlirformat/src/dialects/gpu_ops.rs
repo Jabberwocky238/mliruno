@@ -1,5 +1,6 @@
-use crate::common::{Attribute, BlockArg, FunctionType, NamedAttr, Op, Parse, Print, Region, Str, Type, Value};
-use crate::generator::{Printer, Sep};
+use crate::common::{Attribute, BlockArg, FunctionType, NamedAttr, Op, Parse, Print, Str, Type};
+use crate::{RegionId, ValueId};
+use crate::printer::Printer;
 use crate::mlir;
 use crate::parser::{Parser, R};
 use alloc::vec;
@@ -19,7 +20,7 @@ pub struct Func<'a> {
     pub known_cluster_size: Option<Attribute<'a>>,
     pub workgroup_attributions: Option<Attribute<'a>>,
     pub kernel: bool,
-    pub body: Region<'a>,
+    pub body: RegionId,
 }
 
 const HEAD: [&str; 2] = ["sym_name", "gpu.kernel"];
@@ -48,7 +49,11 @@ impl<'a> Func<'a> {
         }
         write!(p, " {keyword}(")?;
         for (i, a) in args.iter().enumerate() {
-            write!(p, "{}%{} : {}", if i > 0 { ", " } else { "" }, a.name, a.ty)?;
+            if i > 0 {
+                p.write_str(", ")?;
+            }
+            p.value(a.value)?;
+            write!(p, " : {}", a.ty)?;
             if let Some(d) = dicts.as_ref().and_then(|a| a.dict_at(i)) {
                 write!(p, " {d}")?;
             }
@@ -62,10 +67,10 @@ impl<'a> Func<'a> {
         }
         p.expect("(")?;
         let entries = p.list(")", |p| {
-            let name = p.sigil('%')?.into();
+            let name = p.sigil('%')?;
             p.expect(":")?;
             let ty = p.ty()?;
-            Ok((BlockArg { name, ty, loc: None }, p.opt_dict()?))
+            Ok((p.new_arg(name, ty, None), p.opt_dict()?))
         })?;
         Ok(entries.into_iter().unzip())
     }
@@ -79,8 +84,7 @@ impl Print for Func<'_> {
         if workgroups == 0 && self.workgroup_attributions.is_some() {
             return self.print_generic(p);
         };
-        let entry = self.body.blocks.first();
-        let args = entry.map_or(&[][..], |b| b.args.as_slice());
+        let args = p.entry_args(self.body).unwrap_or_default();
         if args.len() < ty.inputs.len() + workgroups {
             return self.print_generic(p);
         }
@@ -104,7 +108,7 @@ impl Print for Func<'_> {
         attrs.sort_by(|a, b| a.name.cmp(&b.name));
         p.attr_dict("attributes ", &attrs, &HEAD)?;
         p.write_char(' ')?;
-        p.region(&self.body, false)?;
+        p.region(self.body, false)?;
         p.loc(&self.loc)
     }
 }
@@ -115,13 +119,13 @@ impl Parse for Func<'_> {
         p.expect("(")?;
         let entries = p.list(")", |p| {
             let start = p.here();
-            let name = p.sigil('%')?.into();
+            let name = p.sigil('%')?;
             p.expect(":")?;
             let ty = p.ty()?;
             let attrs = p.opt_dict()?;
             let loc = p.opt_loc()?;
             let loc = p.loc_or_file(loc, start);
-            Ok((BlockArg { name, ty: ty.clone(), loc }, ty, attrs))
+            Ok((p.new_arg(name, ty.clone(), loc), ty, attrs))
         })?;
         let results = if !p.eat("->") {
             Vec::new()
@@ -134,7 +138,7 @@ impl Parse for Func<'_> {
         let (private, private_dicts) = Func::parse_attributions(p, "private")?;
         let kernel = p.eat_kw("kernel");
         let mut attrs = if p.eat_kw("attributes") { p.dict()? } else { Vec::new() };
-        let mut body = p.region()?;
+        let body = p.region()?;
         let (mut args, mut inputs, mut arg_dicts) = (Vec::new(), Vec::new(), Vec::new());
         for (arg, ty, d) in entries {
             args.push(arg);
@@ -148,10 +152,7 @@ impl Parse for Func<'_> {
         let (known_block_size, known_grid_size, known_cluster_size) = (known("known_block_size"), known("known_grid_size"), known("known_cluster_size"));
         args.extend(workgroup);
         args.extend(private);
-        if let Some(b) = body.blocks.first_mut() {
-            b.label = (!args.is_empty()).then(|| "bb0".into());
-            b.args = args;
-        }
+        p.set_entry(body, args);
         let (results, res_dicts): (Vec<_>, Vec<_>) = results.into_iter().unzip();
         let op = Func {
             function_type: Type::Function(alloc::boxed::Box::new(FunctionType { inputs, results })),
@@ -164,7 +165,7 @@ impl Parse for Func<'_> {
             known_cluster_size,
             workgroup_attributions,
             kernel,
-            body: p.lend(body),
+            body,
             attrs,
             loc: p.opt_loc()?,
         };
@@ -175,31 +176,31 @@ impl Parse for Func<'_> {
 #[mlir::op("gpu.launch_func", custom, results(async_token))]
 pub struct LaunchFunc<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
-    pub async_dependencies: Vec<Value<'a>>,
+    pub async_dependencies: Vec<ValueId>,
     #[slot(grid_size_x_ty, name = "gridSizeX")]
-    pub grid_size_x: Value<'a>,
+    pub grid_size_x: ValueId,
     #[slot(grid_size_x_ty, name = "gridSizeY")]
-    pub grid_size_y: Value<'a>,
+    pub grid_size_y: ValueId,
     #[slot(grid_size_x_ty, name = "gridSizeZ")]
-    pub grid_size_z: Value<'a>,
+    pub grid_size_z: ValueId,
     #[slot(grid_size_x_ty, name = "blockSizeX")]
-    pub block_size_x: Value<'a>,
+    pub block_size_x: ValueId,
     #[slot(grid_size_x_ty, name = "blockSizeY")]
-    pub block_size_y: Value<'a>,
+    pub block_size_y: ValueId,
     #[slot(grid_size_x_ty, name = "blockSizeZ")]
-    pub block_size_z: Value<'a>,
+    pub block_size_z: ValueId,
     #[slot(cluster_size_x_ty, name = "clusterSizeX")]
-    pub cluster_size_x: Vec<Value<'a>>,
+    pub cluster_size_x: Vec<ValueId>,
     #[slot(cluster_size_y_ty, name = "clusterSizeY")]
-    pub cluster_size_y: Vec<Value<'a>>,
+    pub cluster_size_y: Vec<ValueId>,
     #[slot(cluster_size_z_ty, name = "clusterSizeZ")]
-    pub cluster_size_z: Vec<Value<'a>>,
+    pub cluster_size_z: Vec<ValueId>,
     #[slot(dynamic_shared_memory_size_ty, name = "dynamicSharedMemorySize")]
-    pub dynamic_shared_memory_size: Vec<Value<'a>>,
+    pub dynamic_shared_memory_size: Vec<ValueId>,
     #[slot(kernel_operands_ty, name = "kernelOperands")]
-    pub kernel_operands: Vec<Value<'a>>,
+    pub kernel_operands: Vec<ValueId>,
     #[slot(async_object_ty, name = "asyncObject")]
-    pub async_object: Vec<Value<'a>>,
+    pub async_object: Vec<ValueId>,
     pub kernel: Attribute<'a>,
     pub cooperative: bool,
     #[dtype(name = "asyncDependencies_ty")]
@@ -228,7 +229,7 @@ impl<'a> LaunchFunc<'a> {
         Type::Extended(alloc::boxed::Box::new(crate::common::Extended { name: "gpu.async.token".into(), body: None, params: Vec::new() }))
     }
 
-    fn triple(p: &mut Parser<'a, '_>) -> R<[Value<'a>; 3]> {
+    fn triple(p: &mut Parser<'a, '_>) -> R<[ValueId; 3]> {
         p.expect("(")?;
         let x = p.value()?;
         p.expect(",")?;
@@ -255,24 +256,25 @@ impl Print for LaunchFunc<'_> {
         if !self.async_token.is_empty() {
             p.write_str("async")?;
         }
+        let ids = p.ids();
         if !self.async_dependencies.is_empty() {
-            write!(p, "{}[{}]", if self.async_token.is_empty() { "" } else { " " }, Sep(&self.async_dependencies, ", "))?;
+            write!(p, "{}[{}]", if self.async_token.is_empty() { "" } else { " " }, ids.vs(&self.async_dependencies, ", "))?;
         }
         if let (Some(o), Some(t)) = (self.async_object.first(), self.async_object_ty.first()) {
-            write!(p, "<{o} : {t}>")?;
+            write!(p, "<{} : {t}>", ids.v(*o))?;
         }
         write!(p, " {}", self.kernel)?;
         if let [x] = self.cluster_size_x.as_slice() {
-            write!(p, " clusters in ({x}, {}, {})", self.cluster_size_y[0], self.cluster_size_z[0])?;
+            write!(p, " clusters in ({}, {}, {})", ids.v(*x), ids.v(self.cluster_size_y[0]), ids.v(self.cluster_size_z[0]))?;
         }
-        write!(p, " blocks in ({}, {}, {})", self.grid_size_x, self.grid_size_y, self.grid_size_z)?;
-        write!(p, " threads in ({}, {}, {})", self.block_size_x, self.block_size_y, self.block_size_z)?;
+        write!(p, " blocks in ({}, {}, {})", ids.v(self.grid_size_x), ids.v(self.grid_size_y), ids.v(self.grid_size_z))?;
+        write!(p, " threads in ({}, {}, {})", ids.v(self.block_size_x), ids.v(self.block_size_y), ids.v(self.block_size_z))?;
         p.write_char(' ')?;
         if self.grid_size_x_ty != Type::Index {
             write!(p, ": {}", self.grid_size_x_ty)?;
         }
         if let [s] = self.dynamic_shared_memory_size.as_slice() {
-            write!(p, " dynamic_shared_memory_size {s}")?;
+            write!(p, " dynamic_shared_memory_size {}", ids.v(*s))?;
         }
         if self.cooperative {
             p.write_str(" cooperative")?;
@@ -281,7 +283,7 @@ impl Print for LaunchFunc<'_> {
         if !self.kernel_operands.is_empty() {
             p.write_str("args(")?;
             for (i, (v, t)) in self.kernel_operands.iter().zip(&self.kernel_operands_ty).enumerate() {
-                write!(p, "{}{v} : {t}", if i > 0 { ", " } else { "" })?;
+                write!(p, "{}{} : {t}", if i > 0 { ", " } else { "" }, ids.v(*v))?;
             }
             p.write_char(')')?;
         }

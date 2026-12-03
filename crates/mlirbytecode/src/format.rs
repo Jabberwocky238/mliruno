@@ -2,7 +2,7 @@ use alloc::boxed::Box;
 use alloc::format;
 use alloc::vec::Vec;
 
-use mlirformat::{Error, Operation};
+use mlirformat::{Error, Ir, Module, Operation};
 use moremath::Executor;
 
 /// The thread pool a format runs its work on: any moremath `Executor`, the same pools
@@ -35,8 +35,8 @@ pub trait Read: Send + Sync {
     /// Whether `bytes` are in this format (its magic number); `Binaries::read` asks each reader
     fn recognizes(&self, bytes: &[u8]) -> bool;
 
-    /// The op `bytes` hold, in generic form, work spread over `pool`
-    fn read(&self, bytes: &[u8], pool: &dyn Pool) -> Result<Operation<'static>, Error>;
+    /// The op `bytes` hold (a module of it alone), work spread over `pool`
+    fn read(&self, bytes: &[u8], pool: &dyn Pool) -> Result<Module<'static>, Error>;
 }
 
 /// Writing a format: an op (the format's root op, a `spirv.module`, a GPU's kernel) as bytes
@@ -44,8 +44,8 @@ pub trait Write: Send + Sync {
     /// The format's name, the one `Binaries::write` takes ("spirv")
     fn name(&self) -> &'static str;
 
-    /// `op` as bytes, work spread over `pool`
-    fn write(&self, op: &Operation<'_>, pool: &dyn Pool) -> Result<Vec<u8>, Error>;
+    /// `op` (whose regions are `ir`'s) as bytes, work spread over `pool`
+    fn write(&self, ir: &Ir<'_>, op: &Operation<'_>, pool: &dyn Pool) -> Result<Vec<u8>, Error>;
 }
 
 /// The formats a program reads and writes, loaded one by one; nothing is global.
@@ -99,12 +99,12 @@ impl Binaries {
     }
 
     /// `op` in format `name`, on the threads of `x`
-    pub fn write<X: Executor + Sync>(&self, name: &str, op: &Operation<'_>, x: &X) -> Result<Vec<u8>, Error> {
-        self.writer(name).ok_or_else(|| Error(format!("no writer for format {name}")))?.write(op, x)
+    pub fn write<X: Executor + Sync>(&self, name: &str, ir: &Ir<'_>, op: &Operation<'_>, x: &X) -> Result<Vec<u8>, Error> {
+        self.writer(name).ok_or_else(|| Error(format!("no writer for format {name}")))?.write(ir, op, x)
     }
 
     /// Reads `bytes` with the first reader that recognizes them, on the threads of `x`
-    pub fn read<X: Executor + Sync>(&self, bytes: &[u8], x: &X) -> Result<Operation<'static>, Error> {
+    pub fn read<X: Executor + Sync>(&self, bytes: &[u8], x: &X) -> Result<Module<'static>, Error> {
         self.readers.iter().find(|f| f.recognizes(bytes)).ok_or_else(|| Error(format!("no reader recognizes these {} bytes", bytes.len())))?.read(bytes, x)
     }
 }

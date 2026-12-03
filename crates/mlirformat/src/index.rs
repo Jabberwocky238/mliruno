@@ -1,16 +1,19 @@
+//! A dense, read-only numbering of an op and what it holds, for writers that encode by place (a
+//! bytecode's value numbers, a SPIR-V id per value): its own ids, `0..count`, apart from the
+//! [`Ir`](crate::Ir)'s.
+
 use alloc::collections::BTreeMap;
 use alloc::format;
-use alloc::string::String;
 use alloc::vec::Vec;
-use core::ops::{Index, Range};
+use core::ops::Range;
 
-use mlirformat::{Attribute, Error, NamedAttr, Operation, Type};
+use crate::{Attribute, Error, Ir, NamedAttr, Operation, Str, Type};
 
-/// An op of an `Ir`, by its place in the walk
+/// An op of an `Index`, by its place in the walk
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct OpId(pub u32);
 
-/// An SSA value of an `Ir`: an op's result or a block's argument
+/// An SSA value of an `Index`: an op's result or a block's argument
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ValueId(pub u32);
 
@@ -45,9 +48,11 @@ impl<'a> OpNode<'_, 'a> {
 
 pub struct ValueNode<'a> {
     pub ty: Type<'a>,
+    /// A block argument's location
+    pub loc: Option<Str<'a>>,
 }
 
-pub struct BlockNode {
+pub struct BlockEntry {
     pub args: Vec<ValueId>,
     pub ops: Vec<OpId>,
     pub parent: Option<RegionId>,
@@ -58,69 +63,60 @@ pub struct RegionNode {
     pub parent: OpId,
 }
 
-/// A read-only index over an mlirformat op tree: every op, value, block and region numbered, the
-/// operands and successors resolved by name (MLIR's scoping: a region sees the values of the
-/// regions around it, a block label is its region's).
-pub struct Ir<'o, 'a> {
+/// A read-only index over an op and the [`Ir`] it points into: every op, value, block and region
+/// numbered densely, in walk order.
+pub struct Index<'o, 'a> {
     ops: Vec<OpNode<'o, 'a>>,
     values: Vec<ValueNode<'a>>,
-    blocks: Vec<BlockNode>,
+    blocks: Vec<BlockEntry>,
     regions: Vec<RegionNode>,
     pub root: OpId,
 }
 
+/// The dense ids given to the [`Ir`]'s values and blocks
 #[derive(Default)]
-struct Scope {
-    values: BTreeMap<String, ValueId>,
-    blocks: BTreeMap<String, BlockId>,
+struct Dense {
+    values: BTreeMap<crate::ValueId, ValueId>,
+    blocks: BTreeMap<crate::BlockId, BlockId>,
 }
 
-impl<'o, 'a> Ir<'o, 'a> {
+impl<'o, 'a> Index<'o, 'a> {
     const SEGMENTS: &'static str = "operandSegmentSizes";
     /// A switch's case operands, case by case, after its default's (`spirv.Switch`, `cf.switch`)
     const CASE_SEGMENTS: &'static str = "case_operand_segments";
 
-    pub fn new(root: &'o Operation<'a>) -> Result<Self, Error> {
-        let mut ir = Ir { ops: Vec::new(), values: Vec::new(), blocks: Vec::new(), regions: Vec::new(), root: OpId(0) };
-        let mut scopes = alloc::vec![Scope::default()];
-        ir.root = ir.declare(root, None, &mut scopes)?;
-        ir.resolve(ir.root, &mut scopes)?;
-        Ok(ir)
+    /// The index of `root`, an op whose regions are `ir`'s
+    pub fn new(ir: &'o Ir<'a>, root: &'o Operation<'a>) -> Result<Self, Error> {
+        if let Some(e) = ir.problems.first() {
+            return Err(e.clone());
+        }
+        let mut index = Index { ops: Vec::new(), values: Vec::new(), blocks: Vec::new(), regions: Vec::new(), root: OpId(0) };
+        let mut dense = Dense::default();
+        index.root = index.declare(ir, root, None, &mut dense)?;
+        for k in 0..index.ops.len() {
+            let o = index.ops[k].op;
+            let value = |v: &crate::ValueId| dense.values.get(v).copied().ok_or_else(|| Error(format!("{}: use of undefined value {}", o.name, ir.names.print(*v))));
+            let block = |b: &crate::BlockId| dense.blocks.get(b).copied().ok_or_else(|| Error(format!("{}: reference to a block of no region", o.name)));
+            index.ops[k].operands = o.operands.iter().map(value).collect::<Result<_, _>>()?;
+            index.ops[k].successors = o.successors.iter().map(block).collect::<Result<_, _>>()?;
+        }
+        Ok(index)
     }
 
-    fn value(&mut self, ty: Type<'a>) -> ValueId {
-        self.values.push(ValueNode { ty });
+    fn value(&mut self, ty: Type<'a>, loc: Option<Str<'a>>) -> ValueId {
+        self.values.push(ValueNode { ty, loc });
         ValueId(self.values.len() as u32 - 1)
     }
 
-    fn result_names(op: &Operation<'_>) -> Vec<String> {
-        let mut names = Vec::new();
-        for r in &op.results {
-            match r.count {
-                Some(n) => names.extend((0..n).map(|i| format!("{}#{i}", r.name))),
-                None => names.push(String::from(&*r.name)),
-            }
+    /// Numbers `op`, its results and (depth first) its regions' blocks and ops
+    fn declare(&mut self, ir: &'o Ir<'a>, op: &'o Operation<'a>, parent: Option<BlockId>, dense: &mut Dense) -> Result<OpId, Error> {
+        if op.results.len() != op.ty.results.len() {
+            return Err(Error(format!("{}: {} results, {} result types", op.name, op.results.len(), op.ty.results.len())));
         }
-        names
-    }
-
-    fn operand_name(v: &mlirformat::Value<'_>) -> String {
-        match v.index {
-            Some(i) => format!("{}#{i}", v.name),
-            None => String::from(&*v.name),
-        }
-    }
-
-    /// Numbers `op` and its results in the innermost scope; its regions come later (`resolve`)
-    fn declare(&mut self, op: &'o Operation<'a>, parent: Option<BlockId>, scopes: &mut [Scope]) -> Result<OpId, Error> {
-        let names = Self::result_names(op);
-        if names.len() != op.ty.results.len() {
-            return Err(Error(format!("{}: {} results, {} result types", op.name, names.len(), op.ty.results.len())));
-        }
-        let mut results = Vec::new();
-        for (n, t) in names.into_iter().zip(&op.ty.results) {
-            let v = self.value(t.clone());
-            scopes.last_mut().expect("a scope").values.insert(Self::bare(&n), v);
+        let mut results = Vec::with_capacity(op.results.len());
+        for (r, t) in op.results.iter().zip(&op.ty.results) {
+            let v = self.value(t.clone(), None);
+            dense.values.insert(*r, v);
             results.push(v);
         }
         let mut attrs: Vec<NamedAttr<'a>> = match &op.properties {
@@ -130,57 +126,29 @@ impl<'o, 'a> Ir<'o, 'a> {
         attrs.extend(op.attributes.iter().cloned());
         attrs.sort_by(|a, b| a.name.cmp(&b.name));
         self.ops.push(OpNode { op, name: &op.name, operands: Vec::new(), results, successors: Vec::new(), regions: Vec::new(), parent, attrs });
-        Ok(OpId(self.ops.len() as u32 - 1))
-    }
-
-    /// Declares each region's blocks and ops (so a use may come before its definition, as across
-    /// the blocks of a CFG), then resolves the ops' operands and successors, region by region
-    fn resolve(&mut self, id: OpId, scopes: &mut Vec<Scope>) -> Result<(), Error> {
-        let op = self.ops[id.0 as usize].op;
+        let id = OpId(self.ops.len() as u32 - 1);
         for r in &op.regions {
-            scopes.push(Scope::default());
             self.regions.push(RegionNode { blocks: Vec::new(), parent: id });
             let region = RegionId(self.regions.len() as u32 - 1);
             self.ops[id.0 as usize].regions.push(region);
-            let mut placed = Vec::new();
-            for (k, b) in r.blocks.iter().enumerate() {
-                let mut args = Vec::new();
-                for a in &b.args {
-                    let v = self.value(a.ty.clone());
-                    scopes.last_mut().expect("a scope").values.insert(Self::bare(&a.name), v);
-                    args.push(v);
-                }
-                self.blocks.push(BlockNode { args, ops: Vec::new(), parent: Some(region) });
+            for b in ir.blocks(*r) {
+                let node = ir.node(*b);
+                let args = node.args.iter().map(|a| {
+                    let v = self.value(a.ty.clone(), a.loc.clone());
+                    dense.values.insert(a.value, v);
+                    v
+                }).collect();
+                self.blocks.push(BlockEntry { args, ops: Vec::new(), parent: Some(region) });
                 let block = BlockId(self.blocks.len() as u32 - 1);
-                let label = b.label.as_deref().map_or_else(|| format!("^{k}"), String::from);
-                scopes.last_mut().expect("a scope").blocks.insert(Self::bare(&label), block);
+                dense.blocks.insert(*b, block);
                 self.regions[region.0 as usize].blocks.push(block);
-                for o in &b.ops {
-                    let at = self.declare(o, Some(block), scopes)?;
+                for o in &node.ops {
+                    let at = self.declare(ir, o, Some(block), dense)?;
                     self.blocks[block.0 as usize].ops.push(at);
-                    placed.push(at);
                 }
             }
-            for at in placed {
-                let o = self.ops[at.0 as usize].op;
-                let operands = o.operands.iter().map(|v| Self::lookup(scopes, &Self::operand_name(v), |s| &s.values).ok_or_else(|| Error(format!("{}: no value %{}", o.name, Self::operand_name(v))))).collect::<Result<Vec<_>, _>>()?;
-                let successors = o.successors.iter().map(|s| Self::lookup(scopes, s, |sc| &sc.blocks).ok_or_else(|| Error(format!("{}: no block {s}", o.name)))).collect::<Result<Vec<_>, _>>()?;
-                self.ops[at.0 as usize].operands = operands;
-                self.ops[at.0 as usize].successors = successors;
-                self.resolve(at, scopes)?;
-            }
-            scopes.pop();
         }
-        Ok(())
-    }
-
-    fn bare(name: &str) -> String {
-        String::from(name.trim_start_matches(['%', '^']))
-    }
-
-    fn lookup<T: Copy>(scopes: &[Scope], name: &str, of: impl Fn(&Scope) -> &BTreeMap<String, T>) -> Option<T> {
-        let bare = Self::bare(name);
-        scopes.iter().rev().find_map(|s| of(s).get(&bare).copied())
+        Ok(id)
     }
 
     /// How many ops, values, blocks and regions there are; each id is below its count
@@ -239,7 +207,7 @@ impl<'o, 'a> Ir<'o, 'a> {
     }
 }
 
-impl<'o, 'a> Index<OpId> for Ir<'o, 'a> {
+impl<'o, 'a> core::ops::Index<OpId> for Index<'o, 'a> {
     type Output = OpNode<'o, 'a>;
 
     fn index(&self, i: OpId) -> &OpNode<'o, 'a> {
@@ -247,7 +215,7 @@ impl<'o, 'a> Index<OpId> for Ir<'o, 'a> {
     }
 }
 
-impl<'a> Index<ValueId> for Ir<'_, 'a> {
+impl<'a> core::ops::Index<ValueId> for Index<'_, 'a> {
     type Output = ValueNode<'a>;
 
     fn index(&self, i: ValueId) -> &ValueNode<'a> {
@@ -255,15 +223,15 @@ impl<'a> Index<ValueId> for Ir<'_, 'a> {
     }
 }
 
-impl Index<BlockId> for Ir<'_, '_> {
-    type Output = BlockNode;
+impl core::ops::Index<BlockId> for Index<'_, '_> {
+    type Output = BlockEntry;
 
-    fn index(&self, i: BlockId) -> &BlockNode {
+    fn index(&self, i: BlockId) -> &BlockEntry {
         &self.blocks[i.0 as usize]
     }
 }
 
-impl Index<RegionId> for Ir<'_, '_> {
+impl core::ops::Index<RegionId> for Index<'_, '_> {
     type Output = RegionNode;
 
     fn index(&self, i: RegionId) -> &RegionNode {
