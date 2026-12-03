@@ -82,6 +82,7 @@ const DIRECTIVES: &[(&str, Directive)] = &[
     ("VariableOpTypeOrInitialValue", Directive { parse: tosa_variable_parse, print: tosa_variable_print, ahead: never_ahead }),
     ("IteratorHeader", Directive { parse: iterator_header_parse, print: iterator_header_print, ahead: never_ahead }),
     ("EmitCGlobalOpTypeAndInitialValue", Directive { parse: emitc_global_parse, print: emitc_global_print, ahead: never_ahead }),
+    ("EmitCFieldOpTypeAndInitialValue", Directive { parse: emitc_global_parse, print: emitc_global_print, ahead: never_ahead }),
     ("DependVarList", Directive { parse: depend_parse, print: depend_print, ahead: never_ahead }),
     ("SwitchOpCases", Directive { parse: switch_cases_parse, print: switch_cases_print, ahead: never_ahead }),
     ("MultitileSizesTypes", Directive { parse: one_to_all_parse, print: one_to_all_print, ahead: never_ahead }),

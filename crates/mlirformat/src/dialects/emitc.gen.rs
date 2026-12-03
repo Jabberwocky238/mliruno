@@ -61,29 +61,6 @@ pub struct AddOp<'a> {
     pub result: Type<'a>,
 }
 
-/// `emitc.address_of`: Address operation
-///
-/// This operation models the C & (address of) operator for a single operand,
-/// which must be an emitc.lvalue, and returns an emitc pointer to its location.
-///
-/// Example:
-///
-/// ```mlir
-/// // Custom form of applying the & operator.
-/// %0 = emitc.address_of %arg0 : (!emitc.lvalue<i32>) -> !emitc.ptr<i32>
-/// ```
-///
-/// Generic form only (result type `result` inferred in C++).
-#[mlir::op("emitc.address_of", results(result))]
-pub struct AddressOfOp<'a> {
-    #[slot(reference_ty)]
-    pub reference: ValueId,
-    #[dtype(strip = "emitc.lvalue")]
-    pub reference_ty: Type<'a>,
-    #[dtype(strip = "emitc.ptr")]
-    pub result: Type<'a>,
-}
-
 /// `emitc.assign`: Assign operation
 ///
 /// The `emitc.assign` operation stores an SSA value to the location designated by an
@@ -732,9 +709,7 @@ pub struct ExpressionOp<'a> {
 /// emitc.field @fieldName0 : !emitc.array<1xf32> = dense<0.0> {
 ///   emitc.opaque = "input_tensor"}
 /// ```
-///
-/// Generic form only (directive `custom<EmitCFieldOpTypeAndInitialValue>`).
-#[mlir::op("emitc.field")]
+#[mlir::op("emitc.field", format = "$sym_name `:` custom<EmitCFieldOpTypeAndInitialValue>($type, $initial_value) attr-dict")]
 pub struct FieldOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -1533,12 +1508,13 @@ pub struct YieldOp<'a> {
     pub result_ty: Vec<Type<'a>>,
 }
 
+pub use super::emitc_ops::AddressOfOp;
 pub use super::emitc_ops::IncludeOp;
 
 /// The `emitc` dialect.
 #[mlir::dialect(
     "emitc",
-    ops = [AddOp, AddressOfOp, AssignOp, BitwiseAndOp, BitwiseLeftShiftOp, BitwiseNotOp, BitwiseOrOp, BitwiseRightShiftOp, BitwiseXorOp, CallOp, CallOpaqueOp, CastOp, ClassOp, CmpOp, ConditionalOp, ConstantOp, DeclareFuncOp, DereferenceOp, DivOp, DoOp, ExpressionOp, FieldOp, FileOp, ForOp, FuncOp, GetFieldOp, GetGlobalOp, GlobalOp, IfOp, super::emitc_ops::IncludeOp, LiteralOp, LoadOp, LogicalAndOp, LogicalNotOp, LogicalOrOp, MemberCallOpaqueOp, MemberOfPtrOp, MemberOp, MulOp, RemOp, ReturnOp, SubOp, SubscriptOp, SwitchOp, UnaryMinusOp, UnaryPlusOp, VariableOp, VerbatimOp, YieldOp],
+    ops = [AddOp, super::emitc_ops::AddressOfOp, AssignOp, BitwiseAndOp, BitwiseLeftShiftOp, BitwiseNotOp, BitwiseOrOp, BitwiseRightShiftOp, BitwiseXorOp, CallOp, CallOpaqueOp, CastOp, ClassOp, CmpOp, ConditionalOp, ConstantOp, DeclareFuncOp, DereferenceOp, DivOp, DoOp, ExpressionOp, FieldOp, FileOp, ForOp, FuncOp, GetFieldOp, GetGlobalOp, GlobalOp, IfOp, super::emitc_ops::IncludeOp, LiteralOp, LoadOp, LogicalAndOp, LogicalNotOp, LogicalOrOp, MemberCallOpaqueOp, MemberOfPtrOp, MemberOp, MulOp, RemOp, ReturnOp, SubOp, SubscriptOp, SwitchOp, UnaryMinusOp, UnaryPlusOp, VariableOp, VerbatimOp, YieldOp],
     materializer
 )]
 pub struct EmitcDialect;
