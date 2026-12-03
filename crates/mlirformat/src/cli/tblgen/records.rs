@@ -575,7 +575,13 @@ impl Records {
         };
         if let Some(int) = chain.iter().find_map(|c| Self::int_attr(c).or_else(|| typed_int(c))) {
             // `{}`: the value C++ initializes it to, zero
-            let number = default.map(str::trim).and_then(|v| if v == "{}" { Some(0) } else { v.parse::<i64>().ok().or_else(|| i64::from_str_radix(v.strip_prefix("0x")?, 16).ok()) });
+            let limit = |v: &str| match v.strip_prefix("std::numeric_limits<")?.strip_suffix(">::max()")? {
+                "unsigned" | "uint32_t" => Some(i64::from(u32::MAX)),
+                "int" | "int32_t" => Some(i64::from(i32::MAX)),
+                "int64_t" => Some(i64::MAX),
+                _ => None,
+            };
+            let number = default.map(str::trim).and_then(|v| if v == "{}" { Some(0) } else { v.parse::<i64>().ok().or_else(|| i64::from_str_radix(v.strip_prefix("0x")?, 16).ok()).or_else(|| limit(v)) });
             return match number {
                 Some(v) => (format!("#[attr({name}, int = \"{int}\", default = \"{v}\")]"), "Option<Attribute<'a>>".into()),
                 None => (format!("#[attr({name}, int = \"{int}\")]"), ty.into()),
@@ -686,7 +692,12 @@ impl Records {
             "F16Attr" | "F32Attr" | "F64Attr" => return Some(def[..3].to_lowercase()),
             _ => {}
         }
-        def.strip_prefix('I')?.strip_suffix("Attr")?.parse::<u32>().ok().filter(|w| [1, 8, 16, 32, 64].contains(w)).map(|w| format!("i{w}"))
+        let (sign, w) = match def.strip_suffix("Attr")? {
+            d if let Some(w) = d.strip_prefix("UI") => ("ui", w),
+            d if let Some(w) = d.strip_prefix("SI") => ("si", w),
+            d => ("i", d.strip_prefix('I')?),
+        };
+        w.parse::<u32>().ok().filter(|w| [1, 8, 16, 32, 64].contains(w)).map(|w| format!("{sign}{w}"))
     }
 
     fn dense_array(def: &str) -> Option<&'static str> {

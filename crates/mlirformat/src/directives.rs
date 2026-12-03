@@ -1216,7 +1216,11 @@ fn routine_gang_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, 
     loop {
         p.expect_lit("dim")?;
         p.expect(":")?;
-        ds.push(p.attr()?);
+        // an `i64` in an array, held untyped as MLIR writes it there
+        ds.push(match p.attr()? {
+            Attribute::Int { lit, ty: Some(Type::Integer { signedness: crate::common::Signedness::Signless, width: 64 }) } => Attribute::Int { lit, ty: None },
+            a => a,
+        });
         dts.push(device_suffix(p)?);
         if !p.eat(",") {
             break;
@@ -1241,7 +1245,8 @@ fn routine_gang_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
         p.write_str(", ").map_err(io)?;
     }
     for (i, (d, dt)) in ds.iter().zip(&dts).enumerate() {
-        write!(p, "{}dim: {d}", if i > 0 { ", " } else { "" }).map_err(io)?;
+        // an `i64` typed in full, as the C++ writes it
+        write!(p, "{}dim: {} : i64", if i > 0 { ", " } else { "" }, d.int()?).map_err(io)?;
         write_device(p, dt)?;
     }
     p.write_char(')').map_err(io)

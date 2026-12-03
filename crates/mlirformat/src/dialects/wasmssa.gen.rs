@@ -111,7 +111,7 @@ pub struct BranchIfOp<'a> {
     pub condition: ValueId,
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,
-    #[attr(name = "exitLevel")]
+    #[attr(name = "exitLevel", int = "ui32")]
     pub exit_level: Attribute<'a>,
     #[successor(name = "elseSuccessor")]
     pub else_successor: BlockId,
