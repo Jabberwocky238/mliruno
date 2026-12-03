@@ -116,7 +116,7 @@ impl MlirOpt {
             .load(vcix::VcixDialect)
             .load(wasmssa::WasmssaDialect);
         for t in llvm_hand::LlvmHand::templates().into_iter().chain(tosa_hand::templates()).chain(affine_ops::by_hand::templates()).chain(transform_hand::templates()).chain(spirv_hand::templates()).chain(wasmssa_hand::templates()).chain(vector_hand::by_hand::templates()).chain(scf_hand::by_hand::templates()).chain(omp_hand::templates())
-            .chain(crate::dialects::llvm_more_ops::templates()) {
+            .chain(crate::dialects::llvm_more_ops::templates()).chain(crate::dialects::nvvm_ops::templates()) {
             opt.inject(t);
         }
         opt
