@@ -2635,29 +2635,6 @@ pub struct EXTSetMeshOutputsOp<'a> {
     pub primitive_count_ty: Type<'a>,
 }
 
-/// `spirv.EXT.SpecConstantCompositeReplicate`: Declare a new replicated composite specialization constant op.
-///
-/// Represents a splat spec composite constant i.e., all elements of spec composite
-/// constant have the same value. The splat value must come from a symbol reference
-/// of spec constant instruction.
-///
-/// #### Example:
-///
-/// ```mlir
-/// spirv.SpecConstant @sc_i32_1 = 1 : i32
-/// spirv.EXT.SpecConstantCompositeReplicate @scc_splat_array_of_i32 (@sc_i32_1) : !spirv.array<3 x i32>
-/// spirv.EXT.SpecConstantCompositeReplicate @scc_splat_struct_of_i32 (@sc_i32_1) : !spirv.struct<(i32, i32, i32)>
-/// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.EXT.SpecConstantCompositeReplicate")]
-pub struct EXTSpecConstantCompositeReplicateOp<'a> {
-    #[attr(name = "type")]
-    pub type_: Attribute<'a>,
-    pub sym_name: Attribute<'a>,
-    pub constituent: Attribute<'a>,
-}
-
 /// `spirv.EmitVertex`: Emits the current values of all output variables to the current output     primitive. After execution, the values of all output variables are     undefined.
 ///
 /// This instruction must only be used when only one stream is present.
@@ -5059,39 +5036,6 @@ pub struct GraphConstantARMOp<'a> {
     #[attr(int = "i32")]
     pub graph_constant_id: Attribute<'a>,
     pub output: Type<'a>,
-}
-
-/// `spirv.ARM.GraphEntryPoint`: Declare a graph entry point and its interface.
-///
-/// Graph Entry Point must be the Result `<id>` of an OpGraphARM instruction.
-///
-/// Name is a name string for the graphentry point. A module cannot have two
-/// OpGraphEntryPointARM instructions with the same Name string.
-///
-/// Interface is a list of symbol references to `spirv.GlobalVariable`
-/// operations. These declare the set of global variables from a
-/// module that form the interface of this entry point. The set of
-/// Interface symbols must be equal to or a superset of the
-/// `spirv.GlobalVariable`s referenced by the entry point’s static call
-/// tree, within the interface’s storage classes.
-///
-/// #### Example:
-///
-/// ```mlir
-/// spirv.GlobalVariable @arg_0 bind(0, 0) : !spirv.ptr<!spirv.arm.tensor<14x19xi16>, UniformConstant>
-/// spirv.GlobalVariable @res_0 bind(0, 1) : !spirv.ptr<!spirv.arm.tensor<14x19xi16>, UniformConstant>
-/// spirv.ARM.GraphEntryPoint @graph, @arg_0, @res_0
-/// spirv.ARM.Graph @graph(%arg0 : !spirv.arm.tensor<14x19xi16>) -> !spirv.arm.tensor<14x19xi16> {
-///     ...
-/// }
-/// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.ARM.GraphEntryPoint")]
-pub struct GraphEntryPointARMOp<'a> {
-    #[attr(name = "fn")]
-    pub fn_: Attribute<'a>,
-    pub interface: Attribute<'a>,
 }
 
 /// `spirv.ARM.GraphOutputs`: Define graph outputs.
@@ -12020,10 +11964,12 @@ pub use super::spirv_ops::CompositeExtractOp;
 pub use super::spirv_ops::CompositeInsertOp;
 pub use super::spirv_ops::ConstantOp;
 pub use super::spirv_ops::CopyMemoryOp;
+pub use super::spirv_ops::EXTSpecConstantCompositeReplicateOp;
 pub use super::spirv_ops::EntryPointOp;
 pub use super::spirv_ops::ExecutionModeIdOp;
 pub use super::spirv_ops::ExecutionModeOp;
 pub use super::spirv_ops::GlobalVariableOp;
+pub use super::spirv_ops::GraphEntryPointARMOp;
 pub use super::spirv_ops::LoadOp;
 pub use super::spirv_ops::LoopOp;
 pub use super::spirv_ops::SelectionOp;
@@ -12035,7 +11981,7 @@ pub use super::spirv_ops::VariableOp;
 /// The `spirv` dialect.
 #[mlir::dialect(
     "spirv",
-    ops = [AccessChainOp, AddressOfOp, AllOp, AnyOp, AtomicAndOp, AtomicCompareExchangeOp, AtomicCompareExchangeWeakOp, AtomicExchangeOp, AtomicIAddOp, AtomicIDecrementOp, AtomicIIncrementOp, AtomicISubOp, AtomicLoadOp, AtomicOrOp, AtomicSMaxOp, AtomicSMinOp, AtomicStoreOp, AtomicUMaxOp, AtomicUMinOp, AtomicXorOp, BitCountOp, BitFieldInsertOp, BitFieldSExtractOp, BitFieldUExtractOp, BitReverseOp, BitcastOp, BitwiseAndOp, BitwiseOrOp, BitwiseXorOp, super::spirv_ops::BranchConditionalOp, BranchOp, CLAcosOp, CLAcoshOp, CLAsinOp, CLAsinhOp, CLAtan2Op, CLAtanOp, CLAtanhOp, CLCbrtOp, CLCeilOp, CLClzOp, CLCopysignOp, CLCosOp, CLCoshOp, CLErfOp, CLErfcOp, CLExp10Op, CLExp2Op, CLExpOp, CLExpm1Op, CLFAbsOp, CLFMaxOp, CLFMinOp, CLFdimOp, CLFloorOp, CLFmaOp, CLFmodOp, CLHypotOp, CLLdexpOp, CLLog10Op, CLLog1pOp, CLLog2Op, CLLogOp, CLMixOp, CLPowOp, CLPownOp, CLPrintfOp, CLRintOp, CLRootnOp, CLRoundOp, CLRsqrtOp, CLSAbsOp, CLSMaxOp, CLSMinOp, CLSinOp, CLSinhOp, CLSqrtOp, CLTanOp, CLTanhOp, CLTruncOp, CLUMaxOp, CLUMinOp, CompositeConstructOp, super::spirv_ops::CompositeExtractOp, super::spirv_ops::CompositeInsertOp, super::spirv_ops::ConstantOp, ControlBarrierOp, ConvertFToSOp, ConvertFToUOp, ConvertPtrToUOp, ConvertSToFOp, ConvertUToFOp, ConvertUToPtrOp, super::spirv_ops::CopyMemoryOp, DotOp, EXTAtomicFAddOp, EXTConstantCompositeReplicateOp, EXTEmitMeshTasksOp, EXTSetMeshOutputsOp, EXTSpecConstantCompositeReplicateOp, EmitVertexOp, EndPrimitiveOp, super::spirv_ops::EntryPointOp, super::spirv_ops::ExecutionModeIdOp, super::spirv_ops::ExecutionModeOp, ExperimentalMLCallOp, FAddOp, FConvertOp, FDivOp, FModOp, FMulOp, FNegateOp, FOrdEqualOp, FOrdGreaterThanEqualOp, FOrdGreaterThanOp, FOrdLessThanEqualOp, FOrdLessThanOp, FOrdNotEqualOp, FRemOp, FSubOp, FUnordEqualOp, FUnordGreaterThanEqualOp, FUnordGreaterThanOp, FUnordLessThanEqualOp, FUnordLessThanOp, FUnordNotEqualOp, FuncOp, FunctionCallOp, GLAcosOp, GLAcoshOp, GLAsinOp, GLAsinhOp, GLAtan2Op, GLAtanOp, GLAtanhOp, GLCeilOp, GLCosOp, GLCoshOp, GLCrossOp, GLDegreesOp, GLDistanceOp, GLExp2Op, GLExpOp, GLFAbsOp, GLFClampOp, GLFMaxOp, GLFMinOp, GLFMixOp, GLFSignOp, GLFindILsbOp, GLFindSMsbOp, GLFindUMsbOp, GLFloorOp, GLFmaOp, GLFractOp, GLFrexpStructOp, GLInverseSqrtOp, GLLdexpOp, GLLengthOp, GLLog2Op, GLLogOp, GLNClampOp, GLNMaxOp, GLNMinOp, GLNormalizeOp, GLPackHalf2x16Op, GLPackSnorm4x8Op, GLPowOp, GLRadiansOp, GLReflectOp, GLRoundEvenOp, GLRoundOp, GLSAbsOp, GLSClampOp, GLSMaxOp, GLSMinOp, GLSSignOp, GLSinOp, GLSinhOp, GLSmoothStepOp, GLSqrtOp, GLStepOp, GLTanOp, GLTanhOp, GLTruncOp, GLUClampOp, GLUMaxOp, GLUMinOp, GLUnpackHalf2x16Op, GLUnpackSnorm4x8Op, GenericCastToPtrExplicitOp, GenericCastToPtrOp, super::spirv_ops::GlobalVariableOp, GraphARMOp, GraphConstantARMOp, GraphEntryPointARMOp, GraphOutputsARMOp, GroupBroadcastOp, GroupFAddOp, GroupFMaxOp, GroupFMinOp, GroupFMulKHROp, GroupIAddOp, GroupIMulKHROp, GroupNonUniformAllEqualOp, GroupNonUniformAllOp, GroupNonUniformAnyOp, GroupNonUniformBallotBitCountOp, GroupNonUniformBallotFindLSBOp, GroupNonUniformBallotFindMSBOp, GroupNonUniformBallotOp, GroupNonUniformBitwiseAndOp, GroupNonUniformBitwiseOrOp, GroupNonUniformBitwiseXorOp, GroupNonUniformBroadcastFirstOp, GroupNonUniformBroadcastOp, GroupNonUniformElectOp, GroupNonUniformFAddOp, GroupNonUniformFMaxOp, GroupNonUniformFMinOp, GroupNonUniformFMulOp, GroupNonUniformIAddOp, GroupNonUniformIMulOp, GroupNonUniformLogicalAndOp, GroupNonUniformLogicalOrOp, GroupNonUniformLogicalXorOp, GroupNonUniformQuadSwapOp, GroupNonUniformRotateKHROp, GroupNonUniformSMaxOp, GroupNonUniformSMinOp, GroupNonUniformShuffleDownOp, GroupNonUniformShuffleOp, GroupNonUniformShuffleUpOp, GroupNonUniformShuffleXorOp, GroupNonUniformUMaxOp, GroupNonUniformUMinOp, GroupSMaxOp, GroupSMinOp, GroupUMaxOp, GroupUMinOp, IAddCarryOp, IAddOp, IEqualOp, IMulOp, INTELControlBarrierArriveOp, INTELControlBarrierWaitOp, INTELConvertBF16ToFOp, INTELConvertFToBF16Op, INTELMaskedGatherOp, INTELMaskedScatterOp, INTELRoundFToTF32Op, INTELSubgroupBlockReadOp, INTELSubgroupBlockWriteOp, INotEqualOp, ISubBorrowOp, ISubOp, ImageDrefGatherOp, ImageFetchOp, ImageOp, ImageQuerySizeOp, ImageReadOp, ImageSampleExplicitLodOp, ImageSampleImplicitLodOp, ImageSampleProjDrefImplicitLodOp, ImageWriteOp, InBoundsPtrAccessChainOp, IsFiniteOp, IsInfOp, IsNanOp, IsNormalOp, KHRAssumeTrueOp, KHRCooperativeMatrixLengthOp, KHRCooperativeMatrixLoadOp, KHRCooperativeMatrixMulAddOp, KHRCooperativeMatrixStoreOp, KHRExpectOp, KHRSubgroupBallotOp, KillOp, super::spirv_ops::LoadOp, LogicalAndOp, LogicalEqualOp, LogicalNotEqualOp, LogicalNotOp, LogicalOrOp, super::spirv_ops::LoopOp, MatrixTimesMatrixOp, MatrixTimesScalarOp, MatrixTimesVectorOp, MemoryBarrierOp, MemoryNamedBarrierOp, MergeOp, ModuleOp, NamedBarrierInitializeOp, NotOp, OrderedOp, OuterProductOp, PtrAccessChainOp, PtrCastToGenericOp, ReferenceOfOp, ReturnOp, ReturnValueOp, SConvertOp, SDivOp, SDotAccSatOp, SDotOp, SGreaterThanEqualOp, SGreaterThanOp, SLessThanEqualOp, SLessThanOp, SModOp, SMulExtendedOp, SNegateOp, SRemOp, SUDotAccSatOp, SUDotOp, SampledImageOp, SelectOp, super::spirv_ops::SelectionOp, ShiftLeftLogicalOp, ShiftRightArithmeticOp, ShiftRightLogicalOp, super::spirv_ops::SpecConstantCompositeOp, super::spirv_ops::SpecConstantOp, SpecConstantOperationOp, super::spirv_ops::StoreOp, SwitchOp, TosaAbsOp, TosaAddOp, TosaArgMaxOp, TosaArithmeticRightShiftOp, TosaAvgPool2DOp, TosaBitwiseAndOp, TosaBitwiseNotOp, TosaBitwiseOrOp, TosaBitwiseXorOp, TosaCastOp, TosaCeilOp, TosaClampOp, TosaClzOp, TosaConcatOp, TosaConv2DOp, TosaConv3DOp, TosaCosOp, TosaDepthwiseConv2DOp, TosaEqualOp, TosaErfOp, TosaExpOp, TosaFFT2DOp, TosaFloorOp, TosaGatherOp, TosaGreaterEqualOp, TosaGreaterOp, TosaIntDivOp, TosaLogOp, TosaLogicalAndOp, TosaLogicalLeftShiftOp, TosaLogicalNotOp, TosaLogicalOrOp, TosaLogicalRightShiftOp, TosaLogicalXorOp, TosaMatMulOp, TosaMaxPool2DOp, TosaMaximumOp, TosaMinimumOp, TosaMulOp, TosaNegateOp, TosaPadOp, TosaPowOp, TosaRFFT2DOp, TosaReciprocalOp, TosaReduceAllOp, TosaReduceAnyOp, TosaReduceMaxOp, TosaReduceMinOp, TosaReduceProductOp, TosaReduceSumOp, TosaRescaleOp, TosaReshapeOp, TosaResizeOp, TosaReverseOp, TosaRsqrtOp, TosaScatterOp, TosaSelectOp, TosaSigmoidOp, TosaSinOp, TosaSliceOp, TosaSubOp, TosaTableOp, TosaTanhOp, TosaTileOp, TosaTransposeConv2DOp, TosaTransposeOp, TransposeOp, UConvertOp, UDivOp, UDotAccSatOp, UDotOp, UGreaterThanEqualOp, UGreaterThanOp, ULessThanEqualOp, ULessThanOp, UModOp, UMulExtendedOp, UndefOp, UnorderedOp, UnreachableOp, super::spirv_ops::VariableOp, VectorExtractDynamicOp, VectorInsertDynamicOp, VectorShuffleOp, VectorTimesMatrixOp, VectorTimesScalarOp, YieldOp],
+    ops = [AccessChainOp, AddressOfOp, AllOp, AnyOp, AtomicAndOp, AtomicCompareExchangeOp, AtomicCompareExchangeWeakOp, AtomicExchangeOp, AtomicIAddOp, AtomicIDecrementOp, AtomicIIncrementOp, AtomicISubOp, AtomicLoadOp, AtomicOrOp, AtomicSMaxOp, AtomicSMinOp, AtomicStoreOp, AtomicUMaxOp, AtomicUMinOp, AtomicXorOp, BitCountOp, BitFieldInsertOp, BitFieldSExtractOp, BitFieldUExtractOp, BitReverseOp, BitcastOp, BitwiseAndOp, BitwiseOrOp, BitwiseXorOp, super::spirv_ops::BranchConditionalOp, BranchOp, CLAcosOp, CLAcoshOp, CLAsinOp, CLAsinhOp, CLAtan2Op, CLAtanOp, CLAtanhOp, CLCbrtOp, CLCeilOp, CLClzOp, CLCopysignOp, CLCosOp, CLCoshOp, CLErfOp, CLErfcOp, CLExp10Op, CLExp2Op, CLExpOp, CLExpm1Op, CLFAbsOp, CLFMaxOp, CLFMinOp, CLFdimOp, CLFloorOp, CLFmaOp, CLFmodOp, CLHypotOp, CLLdexpOp, CLLog10Op, CLLog1pOp, CLLog2Op, CLLogOp, CLMixOp, CLPowOp, CLPownOp, CLPrintfOp, CLRintOp, CLRootnOp, CLRoundOp, CLRsqrtOp, CLSAbsOp, CLSMaxOp, CLSMinOp, CLSinOp, CLSinhOp, CLSqrtOp, CLTanOp, CLTanhOp, CLTruncOp, CLUMaxOp, CLUMinOp, CompositeConstructOp, super::spirv_ops::CompositeExtractOp, super::spirv_ops::CompositeInsertOp, super::spirv_ops::ConstantOp, ControlBarrierOp, ConvertFToSOp, ConvertFToUOp, ConvertPtrToUOp, ConvertSToFOp, ConvertUToFOp, ConvertUToPtrOp, super::spirv_ops::CopyMemoryOp, DotOp, EXTAtomicFAddOp, EXTConstantCompositeReplicateOp, EXTEmitMeshTasksOp, EXTSetMeshOutputsOp, super::spirv_ops::EXTSpecConstantCompositeReplicateOp, EmitVertexOp, EndPrimitiveOp, super::spirv_ops::EntryPointOp, super::spirv_ops::ExecutionModeIdOp, super::spirv_ops::ExecutionModeOp, ExperimentalMLCallOp, FAddOp, FConvertOp, FDivOp, FModOp, FMulOp, FNegateOp, FOrdEqualOp, FOrdGreaterThanEqualOp, FOrdGreaterThanOp, FOrdLessThanEqualOp, FOrdLessThanOp, FOrdNotEqualOp, FRemOp, FSubOp, FUnordEqualOp, FUnordGreaterThanEqualOp, FUnordGreaterThanOp, FUnordLessThanEqualOp, FUnordLessThanOp, FUnordNotEqualOp, FuncOp, FunctionCallOp, GLAcosOp, GLAcoshOp, GLAsinOp, GLAsinhOp, GLAtan2Op, GLAtanOp, GLAtanhOp, GLCeilOp, GLCosOp, GLCoshOp, GLCrossOp, GLDegreesOp, GLDistanceOp, GLExp2Op, GLExpOp, GLFAbsOp, GLFClampOp, GLFMaxOp, GLFMinOp, GLFMixOp, GLFSignOp, GLFindILsbOp, GLFindSMsbOp, GLFindUMsbOp, GLFloorOp, GLFmaOp, GLFractOp, GLFrexpStructOp, GLInverseSqrtOp, GLLdexpOp, GLLengthOp, GLLog2Op, GLLogOp, GLNClampOp, GLNMaxOp, GLNMinOp, GLNormalizeOp, GLPackHalf2x16Op, GLPackSnorm4x8Op, GLPowOp, GLRadiansOp, GLReflectOp, GLRoundEvenOp, GLRoundOp, GLSAbsOp, GLSClampOp, GLSMaxOp, GLSMinOp, GLSSignOp, GLSinOp, GLSinhOp, GLSmoothStepOp, GLSqrtOp, GLStepOp, GLTanOp, GLTanhOp, GLTruncOp, GLUClampOp, GLUMaxOp, GLUMinOp, GLUnpackHalf2x16Op, GLUnpackSnorm4x8Op, GenericCastToPtrExplicitOp, GenericCastToPtrOp, super::spirv_ops::GlobalVariableOp, GraphARMOp, GraphConstantARMOp, super::spirv_ops::GraphEntryPointARMOp, GraphOutputsARMOp, GroupBroadcastOp, GroupFAddOp, GroupFMaxOp, GroupFMinOp, GroupFMulKHROp, GroupIAddOp, GroupIMulKHROp, GroupNonUniformAllEqualOp, GroupNonUniformAllOp, GroupNonUniformAnyOp, GroupNonUniformBallotBitCountOp, GroupNonUniformBallotFindLSBOp, GroupNonUniformBallotFindMSBOp, GroupNonUniformBallotOp, GroupNonUniformBitwiseAndOp, GroupNonUniformBitwiseOrOp, GroupNonUniformBitwiseXorOp, GroupNonUniformBroadcastFirstOp, GroupNonUniformBroadcastOp, GroupNonUniformElectOp, GroupNonUniformFAddOp, GroupNonUniformFMaxOp, GroupNonUniformFMinOp, GroupNonUniformFMulOp, GroupNonUniformIAddOp, GroupNonUniformIMulOp, GroupNonUniformLogicalAndOp, GroupNonUniformLogicalOrOp, GroupNonUniformLogicalXorOp, GroupNonUniformQuadSwapOp, GroupNonUniformRotateKHROp, GroupNonUniformSMaxOp, GroupNonUniformSMinOp, GroupNonUniformShuffleDownOp, GroupNonUniformShuffleOp, GroupNonUniformShuffleUpOp, GroupNonUniformShuffleXorOp, GroupNonUniformUMaxOp, GroupNonUniformUMinOp, GroupSMaxOp, GroupSMinOp, GroupUMaxOp, GroupUMinOp, IAddCarryOp, IAddOp, IEqualOp, IMulOp, INTELControlBarrierArriveOp, INTELControlBarrierWaitOp, INTELConvertBF16ToFOp, INTELConvertFToBF16Op, INTELMaskedGatherOp, INTELMaskedScatterOp, INTELRoundFToTF32Op, INTELSubgroupBlockReadOp, INTELSubgroupBlockWriteOp, INotEqualOp, ISubBorrowOp, ISubOp, ImageDrefGatherOp, ImageFetchOp, ImageOp, ImageQuerySizeOp, ImageReadOp, ImageSampleExplicitLodOp, ImageSampleImplicitLodOp, ImageSampleProjDrefImplicitLodOp, ImageWriteOp, InBoundsPtrAccessChainOp, IsFiniteOp, IsInfOp, IsNanOp, IsNormalOp, KHRAssumeTrueOp, KHRCooperativeMatrixLengthOp, KHRCooperativeMatrixLoadOp, KHRCooperativeMatrixMulAddOp, KHRCooperativeMatrixStoreOp, KHRExpectOp, KHRSubgroupBallotOp, KillOp, super::spirv_ops::LoadOp, LogicalAndOp, LogicalEqualOp, LogicalNotEqualOp, LogicalNotOp, LogicalOrOp, super::spirv_ops::LoopOp, MatrixTimesMatrixOp, MatrixTimesScalarOp, MatrixTimesVectorOp, MemoryBarrierOp, MemoryNamedBarrierOp, MergeOp, ModuleOp, NamedBarrierInitializeOp, NotOp, OrderedOp, OuterProductOp, PtrAccessChainOp, PtrCastToGenericOp, ReferenceOfOp, ReturnOp, ReturnValueOp, SConvertOp, SDivOp, SDotAccSatOp, SDotOp, SGreaterThanEqualOp, SGreaterThanOp, SLessThanEqualOp, SLessThanOp, SModOp, SMulExtendedOp, SNegateOp, SRemOp, SUDotAccSatOp, SUDotOp, SampledImageOp, SelectOp, super::spirv_ops::SelectionOp, ShiftLeftLogicalOp, ShiftRightArithmeticOp, ShiftRightLogicalOp, super::spirv_ops::SpecConstantCompositeOp, super::spirv_ops::SpecConstantOp, SpecConstantOperationOp, super::spirv_ops::StoreOp, SwitchOp, TosaAbsOp, TosaAddOp, TosaArgMaxOp, TosaArithmeticRightShiftOp, TosaAvgPool2DOp, TosaBitwiseAndOp, TosaBitwiseNotOp, TosaBitwiseOrOp, TosaBitwiseXorOp, TosaCastOp, TosaCeilOp, TosaClampOp, TosaClzOp, TosaConcatOp, TosaConv2DOp, TosaConv3DOp, TosaCosOp, TosaDepthwiseConv2DOp, TosaEqualOp, TosaErfOp, TosaExpOp, TosaFFT2DOp, TosaFloorOp, TosaGatherOp, TosaGreaterEqualOp, TosaGreaterOp, TosaIntDivOp, TosaLogOp, TosaLogicalAndOp, TosaLogicalLeftShiftOp, TosaLogicalNotOp, TosaLogicalOrOp, TosaLogicalRightShiftOp, TosaLogicalXorOp, TosaMatMulOp, TosaMaxPool2DOp, TosaMaximumOp, TosaMinimumOp, TosaMulOp, TosaNegateOp, TosaPadOp, TosaPowOp, TosaRFFT2DOp, TosaReciprocalOp, TosaReduceAllOp, TosaReduceAnyOp, TosaReduceMaxOp, TosaReduceMinOp, TosaReduceProductOp, TosaReduceSumOp, TosaRescaleOp, TosaReshapeOp, TosaResizeOp, TosaReverseOp, TosaRsqrtOp, TosaScatterOp, TosaSelectOp, TosaSigmoidOp, TosaSinOp, TosaSliceOp, TosaSubOp, TosaTableOp, TosaTanhOp, TosaTileOp, TosaTransposeConv2DOp, TosaTransposeOp, TransposeOp, UConvertOp, UDivOp, UDotAccSatOp, UDotOp, UGreaterThanEqualOp, UGreaterThanOp, ULessThanEqualOp, ULessThanOp, UModOp, UMulExtendedOp, UndefOp, UnorderedOp, UnreachableOp, super::spirv_ops::VariableOp, VectorExtractDynamicOp, VectorInsertDynamicOp, VectorShuffleOp, VectorTimesMatrixOp, VectorTimesScalarOp, YieldOp],
     materializer
 )]
 pub struct SpirvDialect;

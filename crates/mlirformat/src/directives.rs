@@ -89,6 +89,7 @@ const DIRECTIVES: &[(&str, Directive)] = &[
     ("ContinuousTileSizeTypes", Directive { parse: one_to_all_parse, print: one_to_all_print, ahead: never_ahead }),
     ("OpBundles", Directive { parse: bundles_parse, print: bundles_print, ahead: bundles_ahead }),
     ("ImageOperands", Directive { parse: image_operands_parse, print: image_operands_print, ahead: never_ahead }),
+    ("HeapAllocClause", Directive { parse: heap_alloc_parse, print: heap_alloc_print, ahead: never_ahead }),
     ("AlternativesOpSelectedRegion", Directive { parse: selected_region_parse, print: selected_region_print, ahead: selected_region_ahead }),
     ("SwitchCases", Directive { parse: case_regions_parse, print: case_regions_print, ahead: never_ahead }),
     ("ForeachMatchSymbols", Directive { parse: foreach_match_parse, print: foreach_match_print, ahead: never_ahead }),
@@ -2844,4 +2845,49 @@ fn selected_region_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p:
 fn selected_region_ahead(_: &Format<'_>, _: &[Elem<'_>], p: &mut Parser<'_, '_>) -> bool {
     p.ws();
     p.at(b'%') || p.peek().is_some_and(|c| c.is_ascii_digit())
+}
+
+/// `custom<HeapAllocClause>($in_type, $typeparams, type($typeparams), $shape, type($shape))`
+/// (OpenMPDialect.cpp): `t(%p : u), %d0, %d1`, the shape's types `index`
+fn heap_alloc_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [in_type, params, params_ty, shape, shape_ty] = at(p, fields::<5>(f, "HeapAllocClause", args))?;
+    r.set(in_type, Attribute::Type(p.ty()?));
+    let (mut ps, mut pts) = (Vec::new(), Vec::new());
+    if p.eat("(") {
+        ps = p.values()?;
+        p.expect(":")?;
+        pts = p.types()?;
+        p.expect(")")?;
+    }
+    let mut dims = Vec::new();
+    if p.eat(",") {
+        dims = p.values()?;
+        if dims.is_empty() {
+            return p.err("expected SSA operand");
+        }
+    }
+    r.set_values(params, ps);
+    r.bind(params_ty.name, pts);
+    r.bind(shape_ty.name, dims.iter().map(|_| Type::Index).collect());
+    r.set_values(shape, dims);
+    Ok(())
+}
+
+fn heap_alloc_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [in_type, params, params_ty, shape, _] = fields::<5>(f, "HeapAllocClause", args)?;
+    match v.prop(in_type)?.as_deref() {
+        Some(Attribute::Type(t)) => write!(p, "{t}").map_err(io)?,
+        _ => return Err(Error("custom<HeapAllocClause>: a type".into())),
+    }
+    let ps = v.values(params)?;
+    if !ps.is_empty() {
+        p.write_char('(').map_err(io)?;
+        p.values(ps, ", ").map_err(io)?;
+        write!(p, " : {})", Sep(v.types(params_ty)?, ", ")).map_err(io)?;
+    }
+    for d in v.values(shape)? {
+        p.write_str(", ").map_err(io)?;
+        p.value(*d).map_err(io)?;
+    }
+    Ok(())
 }

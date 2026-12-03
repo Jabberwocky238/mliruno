@@ -664,6 +664,75 @@ impl crate::common::Parse for SpecConstantCompositeOp<'_> {
     }
 }
 
+/// `spirv.EXT.SpecConstantCompositeReplicate @sym (@a) : !spirv.array<2 x i32>`
+#[mlir::op("spirv.EXT.SpecConstantCompositeReplicate", custom)]
+pub struct EXTSpecConstantCompositeReplicateOp<'a> {
+    #[attr(name = "type")]
+    pub type_: Attribute<'a>,
+    pub sym_name: Attribute<'a>,
+    pub constituent: Attribute<'a>,
+}
+
+impl crate::common::Print for EXTSpecConstantCompositeReplicateOp<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let (Some(name), Attribute::Type(ty), true) = (symbol_text(&self.sym_name), &self.type_, self.attrs.is_empty()) else { return self.print_generic(p) };
+        p.op_name(Self::spec().name)?;
+        p.write_char(' ')?;
+        p.sym_name(&name)?;
+        write!(p, " ({}) : {ty}", self.constituent)?;
+        p.loc(&self.loc)
+    }
+}
+
+impl crate::common::Parse for EXTSpecConstantCompositeReplicateOp<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let sym_name = Attribute::str(&p.sym_name()?);
+        p.expect("(")?;
+        p.ws();
+        if !p.at(b'@') {
+            return p.err("expected a symbol reference");
+        }
+        let constituent = p.attr()?;
+        p.expect(")")?;
+        p.expect(":")?;
+        let type_ = Attribute::Type(p.ty()?);
+        let op = EXTSpecConstantCompositeReplicateOp { type_, sym_name, constituent, attrs: Vec::new(), loc: p.opt_loc()? };
+        Self::owned(op, p)
+    }
+}
+
+/// `spirv.ARM.GraphEntryPoint @graph, @var1, @var2`
+#[mlir::op("spirv.ARM.GraphEntryPoint", custom)]
+pub struct GraphEntryPointARMOp<'a> {
+    #[attr(name = "fn")]
+    pub fn_: Attribute<'a>,
+    pub interface: Attribute<'a>,
+}
+
+impl crate::common::Print for GraphEntryPointARMOp<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let (Attribute::Array(vars), true) = (&self.interface, self.attrs.is_empty()) else { return self.print_generic(p) };
+        p.op_name(Self::spec().name)?;
+        write!(p, " {}", self.fn_)?;
+        if !vars.is_empty() {
+            write!(p, ", {}", crate::printer::Sep(vars, ", "))?;
+        }
+        p.loc(&self.loc)
+    }
+}
+
+impl crate::common::Parse for GraphEntryPointARMOp<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let fn_ = p.attr()?;
+        let mut vars = Vec::new();
+        while p.eat(",") {
+            vars.push(p.attr()?);
+        }
+        let op = GraphEntryPointARMOp { fn_, interface: Attribute::Array(vars), attrs: Vec::new(), loc: p.opt_loc()? };
+        Self::owned(op, p)
+    }
+}
+
 /// The case of an enum attribute of `name`: `#spirv.execution_model<GLCompute>`
 fn case_in<'s>(a: &'s Attribute<'_>, name: &str) -> Option<&'s str> {
     match a {

@@ -1611,9 +1611,7 @@ pub struct SingleOp<'a> {
 ///
 /// The `shape` holds runtime shape operands for dynamic arrays. Each operand is
 /// an integer value representing the extent of a specific dimension.
-///
-/// Generic form only (directive `custom<HeapAllocClause>`).
-#[mlir::op("omp.target_allocmem", results(result))]
+#[mlir::op("omp.target_allocmem", format = "$device `:` type($device) `,` custom<HeapAllocClause>($in_type, $typeparams, type($typeparams), $shape, type($shape)) attr-dict", results(result))]
 pub struct TargetAllocMemOp<'a> {
     #[slot(device_ty)]
     pub device: ValueId,
