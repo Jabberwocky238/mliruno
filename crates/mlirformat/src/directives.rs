@@ -80,6 +80,7 @@ const DIRECTIVES: &[(&str, Directive)] = &[
     ("TokenOrdering", Directive { parse: token_ordering_parse, print: token_ordering_print, ahead: never_ahead }),
     ("OffloadingHandler", Directive { parse: offloading_parse, print: offloading_print, ahead: never_ahead }),
     ("VariableOpTypeOrInitialValue", Directive { parse: tosa_variable_parse, print: tosa_variable_print, ahead: never_ahead }),
+    ("IteratorHeader", Directive { parse: iterator_header_parse, print: iterator_header_print, ahead: never_ahead }),
     ("TransformMatchDims", Directive { parse: match_dims_parse, print: match_dims_print, ahead: never_ahead }),
 ];
 
@@ -2222,4 +2223,75 @@ fn tosa_variable_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &
         write!(p, "{}= {a}", if space { " " } else { "" }).map_err(io)?;
     }
     Ok(())
+}
+
+/// `custom<IteratorHeader>(region, lbs, ubs, steps, types..)` (OpenMPDialect.cpp), after `(`:
+/// `%i : t, %j) = (%lb to %ub step %s, ..) {..}`, each variable's type `index` unless written
+/// and that of its bounds
+fn iterator_header_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [region, lb, ub, step, lb_ty, ub_ty, step_ty] = at(p, fields::<7>(f, "IteratorHeader", args))?;
+    let mut ivs = Vec::new();
+    loop {
+        let name = p.sigil('%')?;
+        let ty = if p.eat(":") { p.ty()? } else { Type::Index };
+        ivs.push((name, ty));
+        if !p.eat(",") {
+            break;
+        }
+    }
+    p.expect(")")?;
+    p.expect("=")?;
+    p.expect("(")?;
+    let mut bounds: [Vec<ValueId>; 3] = Default::default();
+    loop {
+        bounds[0].push(p.value()?);
+        p.expect_lit("to")?;
+        bounds[1].push(p.value()?);
+        p.expect_lit("step")?;
+        bounds[2].push(p.value()?);
+        if !p.eat(",") {
+            break;
+        }
+    }
+    p.expect(")")?;
+    if ivs.len() != bounds[0].len() {
+        return p.err(format!("mismatch: {} variables but {} ranges", ivs.len(), bounds[0].len()));
+    }
+    let tys: Vec<Type<'a>> = ivs.iter().map(|(_, t)| t.clone()).collect();
+    let body = p.region()?;
+    let args = ivs.into_iter().map(|(n, t)| p.new_arg(n, t, None)).collect();
+    p.set_entry_args(body, args);
+    r.set(region, at(p, crate::common::Content::of(&body))?);
+    for ((ops, ty), vs) in [(lb, lb_ty), (ub, ub_ty), (step, step_ty)].into_iter().zip(bounds) {
+        r.set_values(ops, vs);
+        r.bind(ty.name, tys.clone());
+    }
+    Ok(())
+}
+
+fn iterator_header_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [region, lb, ub, step, ..] = fields::<7>(f, "IteratorHeader", args)?;
+    let &[body] = v.regions(region)? else { return Err(Error("custom<IteratorHeader>: one region".into())) };
+    let ivs = p.entry_args(body).unwrap_or_default();
+    for (i, a) in ivs.iter().enumerate() {
+        if i > 0 {
+            p.write_str(", ").map_err(io)?;
+        }
+        p.value(a.value).map_err(io)?;
+        write!(p, " : {}", a.ty).map_err(io)?;
+    }
+    p.write_str(") = (").map_err(io)?;
+    let (lbs, ubs, steps) = (v.values(lb)?, v.values(ub)?, v.values(step)?);
+    for (i, ((l, u), s)) in lbs.iter().zip(ubs).zip(steps).enumerate() {
+        if i > 0 {
+            p.write_str(", ").map_err(io)?;
+        }
+        p.value(*l).map_err(io)?;
+        p.write_str(" to ").map_err(io)?;
+        p.value(*u).map_err(io)?;
+        p.write_str(" step ").map_err(io)?;
+        p.value(*s).map_err(io)?;
+    }
+    p.write_str(") ").map_err(io)?;
+    p.region(body, false).map_err(io)
 }

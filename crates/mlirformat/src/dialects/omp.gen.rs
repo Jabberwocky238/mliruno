@@ -693,9 +693,7 @@ pub struct GroupprivateOp<'a> {
 ///     %addr = ...
 ///     omp.yield(%addr)
 ///   } -> !omp.iterated<ptr>
-///
-/// Generic form only (directive `custom<IteratorHeader>`).
-#[mlir::op("omp.iterator", results(iterated))]
+#[mlir::op("omp.iterator", format = "`(` custom<IteratorHeader>($region, $loop_lower_bounds, $loop_upper_bounds, $loop_steps, type($loop_lower_bounds), type($loop_upper_bounds), type($loop_steps)) `->` qualified(type($iterated)) attr-dict", results(iterated))]
 pub struct IteratorOp<'a> {
     #[slot(loop_lower_bounds_ty)]
     pub loop_lower_bounds: Vec<ValueId>,
