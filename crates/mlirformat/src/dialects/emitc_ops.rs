@@ -18,10 +18,11 @@ impl Print for IncludeOp<'_> {
         let Attribute::Str { lit, .. } = &self.include else { return self.print_generic(p) };
         p.op_name(Self::spec().name)?;
         if self.is_standard_include {
-            write!(p, " <\"{lit}\">")
+            write!(p, " <\"{lit}\">")?;
         } else {
-            write!(p, " \"{lit}\"")
+            write!(p, " \"{lit}\"")?;
         }
+        p.loc(&self.loc)
     }
 }
 
@@ -56,7 +57,8 @@ impl Print for AddressOfOp<'_> {
         p.write_char(' ')?;
         p.value(self.reference)?;
         write!(p, " : {}", self.reference_ty)?;
-        p.attr_dict("", &self.attrs, &[])
+        p.attr_dict("", &self.attrs, &[])?;
+        p.loc(&self.loc)
     }
 }
 
@@ -102,7 +104,8 @@ impl Print for IfOp<'_> {
             p.write_str(" else ")?;
             p.region_body(self.else_region, "emitc.yield")?;
         }
-        p.attr_dict("", &self.attrs, &[])
+        p.attr_dict("", &self.attrs, &[])?;
+        p.loc(&self.loc)
     }
 }
 
@@ -149,7 +152,8 @@ impl Print for ExpressionOp<'_> {
         let ty = crate::common::FunctionType { inputs: self.defs_ty.clone(), results: alloc::vec![self.result.clone()] };
         write!(p, " : {ty} ")?;
         let distinct = self.defs.iter().enumerate().all(|(i, v)| !self.defs[..i].contains(v));
-        if distinct { p.region_shadowing(self.region, &self.defs, None) } else { p.region(self.region, true) }
+        if distinct { p.region_shadowing(self.region, &self.defs, None) } else { p.region(self.region, true) }?;
+        p.loc(&self.loc)
     }
 }
 
@@ -220,7 +224,8 @@ impl Print for ForOp<'_> {
             write!(p, " : {} ", iv.ty)?;
         }
         p.region_body(self.region, "emitc.yield")?;
-        p.attr_dict("", &self.attrs, &[])
+        p.attr_dict("", &self.attrs, &[])?;
+        p.loc(&self.loc)
     }
 }
 
@@ -262,7 +267,8 @@ impl Print for DereferenceOp<'_> {
         p.write_char(' ')?;
         p.value(self.pointer)?;
         write!(p, " : {}", self.pointer_ty)?;
-        p.attr_dict("", &self.attrs, &[])
+        p.attr_dict("", &self.attrs, &[])?;
+        p.loc(&self.loc)
     }
 }
 

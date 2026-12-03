@@ -363,6 +363,12 @@ impl Elided {
         if let Some(schema) = opt.template(&op.name).map(|t| (t.schema)())
             && let Some(Attribute::Dict(props)) = &mut op.properties
         {
+            // an integer of no type, `i64` (as MLIR reads it, and writes it in a dictionary)
+            for a in props.iter_mut() {
+                if let Some(Attribute::Int { ty: ty @ None, .. }) = &mut a.value {
+                    *ty = Some(mlirformat::Type::int(64));
+                }
+            }
             // a property of its default (which C++ holds where the text has it not)
             props.retain(|a| !schema.field(&a.name).is_some_and(|fd| matches!(fd.role, Role::Prop { .. }) && fd.default_attr().is_some() && a.value.as_ref() == fd.default_attr().as_ref()));
             if props.is_empty() {

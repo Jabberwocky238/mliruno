@@ -115,7 +115,7 @@ impl Print for SplitOp<'_> {
         if let (true, Some(t)) = (dynamic, self.dynamic_chunk_sizes_ty.first()) {
             write!(p, ", {t}")?;
         }
-        Ok(())
+        p.loc(&self.loc)
     }
 }
 

@@ -45,7 +45,8 @@ impl Print for Shuffle<'_> {
         let ids = p.ids();
         write!(p, " {}, {} [{}]", ids.v(self.v1), ids.v(self.v2), Sep(values, ", "))?;
         p.attr_dict("", &self.attrs, &[])?;
-        write!(p, " : {}, {}", self.v1_ty, self.v2_ty)
+        write!(p, " : {}, {}", self.v1_ty, self.v2_ty)?;
+        p.loc(&self.loc)
     }
 }
 
@@ -131,6 +132,13 @@ pub mod by_hand {
         let Some((n, k)) = transfer_ranks(source, vector) else { return p.err("a shaped source and a vector") };
         let body = match dict.iter().find(|a| a.name == "permutation_map").and_then(|a| a.value.as_ref()) {
             Some(a) => match map_text(p, a) {
+                // the minor identity as the printer leaves it out (and MLIR writes it)
+                Some(b) if Map::try_from(b.as_str()).ok().is_some_and(|m| Map::try_from(minor_identity(n, k).as_str()).ok() == Some(m)) => {
+                    let body = minor_identity(n, k);
+                    let at = dict.iter().position(|a| a.name == "permutation_map").expect("the map");
+                    dict[at].value = Some(map_attr(p, &body));
+                    body
+                }
                 Some(b) => b,
                 None => return p.err("expected an affine map"),
             },

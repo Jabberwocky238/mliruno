@@ -26,7 +26,8 @@ impl Print for EqOp<'_> {
         p.write_char(' ')?;
         p.values(&self.inputs, ", ")?;
         p.attr_dict("", &self.attrs, &[])?;
-        write!(p, " : {}", self.inputs_ty.first().ok_or(fmt::Error)?)
+        write!(p, " : {}", self.inputs_ty.first().ok_or(fmt::Error)?)?;
+        p.loc(&self.loc)
     }
 }
 
@@ -58,7 +59,8 @@ impl Print for DistinctOp<'_> {
         p.write_char(' ')?;
         p.values(&self.inputs, ", ")?;
         p.attr_dict("", &self.attrs, &[])?;
-        write!(p, " : {}", self.inputs_ty.first().ok_or(fmt::Error)?)
+        write!(p, " : {}", self.inputs_ty.first().ok_or(fmt::Error)?)?;
+        p.loc(&self.loc)
     }
 }
 
@@ -157,7 +159,8 @@ impl Print for IntConstantOp<'_> {
             p.write_char('-')?;
         }
         p.write_str(&limbs_text(&limbs))?;
-        p.attr_dict("", &self.attrs, &["value"])
+        p.attr_dict("", &self.attrs, &["value"])?;
+        p.loc(&self.loc)
     }
 }
 
@@ -235,7 +238,8 @@ impl Print for ConcatOp<'_> {
         p.write_str(", ")?;
         p.value(self.rhs)?;
         p.attr_dict("", &self.attrs, &[])?;
-        write!(p, " : {}, {}", self.lhs_ty, self.rhs_ty)
+        write!(p, " : {}, {}", self.lhs_ty, self.rhs_ty)?;
+        p.loc(&self.loc)
     }
 }
 
@@ -284,7 +288,8 @@ impl Print for RepeatOp<'_> {
         write!(p, " {} times ", r / w)?;
         p.value(self.input)?;
         p.attr_dict("", &self.attrs, &[])?;
-        write!(p, " : {}", self.input_ty)
+        write!(p, " : {}", self.input_ty)?;
+        p.loc(&self.loc)
     }
 }
 

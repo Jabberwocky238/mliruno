@@ -70,7 +70,8 @@ impl Print for For<'_> {
             write!(p, " : {} ", self.lower_bound_ty)?;
         }
         p.region_body(self.region, "scf.yield")?;
-        p.attr_dict("", &self.attrs, &[])
+        p.attr_dict("", &self.attrs, &[])?;
+        p.loc(&self.loc)
     }
 }
 
@@ -145,7 +146,8 @@ impl Print for If<'_> {
             p.write_str(" else ")?;
             p.region_body(self.else_region, "scf.yield")?;
         }
-        p.attr_dict("", &self.attrs, &[])
+        p.attr_dict("", &self.attrs, &[])?;
+        p.loc(&self.loc)
     }
 }
 
@@ -198,7 +200,8 @@ impl Print for While<'_> {
         p.write_str(" do ")?;
         let after_args = p.blocks_of(self.after).first().is_some_and(|b| !p.args_of(*b).is_empty());
         p.region(self.after, after_args)?;
-        p.attr_dict("attributes ", &self.attrs, &[])
+        p.attr_dict("attributes ", &self.attrs, &[])?;
+        p.loc(&self.loc)
     }
 }
 
@@ -268,7 +271,8 @@ impl Print for IndexSwitch<'_> {
         }
         p.nl()?;
         p.write_str("default ")?;
-        p.region_body(self.default_region, "scf.yield")
+        p.region_body(self.default_region, "scf.yield")?;
+        p.loc(&self.loc)
     }
 }
 
@@ -323,7 +327,8 @@ impl Print for ExecuteRegion<'_> {
             p.write_str("no_inline ")?;
         }
         p.region(self.region, false)?;
-        p.attr_dict("", &self.attrs, &[])
+        p.attr_dict("", &self.attrs, &[])?;
+        p.loc(&self.loc)
     }
 }
 

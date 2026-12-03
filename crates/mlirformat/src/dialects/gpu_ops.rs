@@ -617,7 +617,8 @@ impl Print for WarpExecuteOnLane0Op<'_> {
         } else {
             p.region(self.warp_region, true)?;
         }
-        p.attr_dict("", &self.attrs, &["warp_size"])
+        p.attr_dict("", &self.attrs, &["warp_size"])?;
+        p.loc(&self.loc)
     }
 }
 

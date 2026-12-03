@@ -34,9 +34,10 @@ impl Print for MaterializeInDestination<'_> {
         p.attr_dict("", &self.attrs, &[])?;
         write!(p, " : ({}, {}) -> ", self.source_ty, self.dest_ty)?;
         match self.result.as_slice() {
-            [one] if !matches!(one, Type::Function(_)) => write!(p, "{one}"),
-            many => write!(p, "({})", Sep(many, ", ")),
+            [one] if !matches!(one, Type::Function(_)) => write!(p, "{one}")?,
+            many => write!(p, "({})", Sep(many, ", "))?,
         }
+        p.loc(&self.loc)
     }
 }
 

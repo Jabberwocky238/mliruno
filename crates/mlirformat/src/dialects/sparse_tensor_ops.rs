@@ -99,7 +99,8 @@ impl Print for IterateOp<'_> {
         }
         p.write_char(' ')?;
         if n > 0 { p.region(self.region, false)? } else { p.region_body(self.region, "sparse_tensor.yield")? }
-        p.attr_dict("", &self.attrs, &[])
+        p.attr_dict("", &self.attrs, &[])?;
+        p.loc(&self.loc)
     }
 }
 
@@ -282,7 +283,7 @@ impl Print for CoIterateOp<'_> {
             p.write_char(' ')?;
             p.region_shadowing(*r, &first[..n + crds], (n == 0).then_some("sparse_tensor.yield"))?;
         }
-        Ok(())
+        p.loc(&self.loc)
     }
 }
 

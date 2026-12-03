@@ -687,10 +687,46 @@ impl<'a, 'd> Parser<'a, 'd> {
             Some(b'(') => self.fn_ty().map(|f| Type::Function(f.into())),
             Some(b'!') => self.extended(SymKind::Type).map(|e| match &e {
                 Extended { name, body: None, params } if params.is_empty() && let Some((_, t)) = self.type_aliases.iter().find(|(n, _)| *n == &**name) => t.clone(),
+                // the pointer of address space 0, which MLIR writes without it
+                Extended { name, body: Some(b), params } if &**name == "llvm.ptr" && params.is_empty() && b.split_whitespace().collect::<String>() == "<0>" => {
+                    Type::Extended(alloc::boxed::Box::new(Extended { name: name.clone(), body: None, params: Vec::new() }))
+                }
+                // levels `lo to lo + 1`, which MLIR writes as `lo`
+                Extended { name, body: Some(b), params } if matches!(&**name, "sparse_tensor.iter_space" | "sparse_tensor.iterator") && let Some(b) = Self::one_level(b) => {
+                    Type::Extended(alloc::boxed::Box::new(Extended { name: name.clone(), body: Some(Str::Owned(b)), params: params.clone() }))
+                }
+                // a block encoding of defaults only, which MLIR leaves out
+                Extended { name, body: Some(b), params } if &**name == "xegpu.tensor_desc" && let Some(b) = Self::default_block(b) => {
+                    Type::Extended(alloc::boxed::Box::new(Extended { name: name.clone(), body: Some(Str::Owned(b)), params: params.clone() }))
+                }
                 _ => Type::Extended(alloc::boxed::Box::new(e)),
             }),
             _ => self.keyword_ty(),
         }
+    }
+
+    /// `body` of an `!xegpu.tensor_desc` without its `#xegpu.block_tdesc_attr<..>` where that holds
+    /// defaults only (`hasDefaultsOnly`)
+    fn default_block(body: &str) -> Option<String> {
+        const KEY: &str = "#xegpu.block_tdesc_attr<";
+        let key = body.find(KEY)?;
+        // from the comma before it
+        let at = body[..key].trim_end().strip_suffix(',')?.len();
+        let rest = &body[key + KEY.len()..];
+        let end = rest.find('>')?;
+        let defaults = ["memory_space = global", "array_length = 1", "boundary_check = true"];
+        let all = rest[..end].split(',').map(|p| p.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|p| !p.is_empty()).all(|p| defaults.contains(&p.as_str()));
+        all.then(|| alloc::format!("{}{}", &body[..at], &rest[end + 1..]))
+    }
+
+    /// `body` with its `lvls = lo to hi` of one level written `lvls = lo`
+    fn one_level(body: &str) -> Option<String> {
+        let at = body.find("lvls = ")? + "lvls = ".len();
+        let rest = &body[at..];
+        let end = rest.find(|c: char| c == '>' || c == ',').unwrap_or(rest.len());
+        let (lo, hi) = rest[..end].split_once(" to ")?;
+        let (lo, hi): (u64, u64) = (lo.trim().parse().ok()?, hi.trim().parse().ok()?);
+        (hi == lo + 1).then(|| alloc::format!("{}{lo}{}", &body[..at], &rest[end..]))
     }
 
     #[inline]
@@ -1931,7 +1967,7 @@ impl<'a> Operation<'a> {
     pub fn to_op<'o, O: Op<'o>>(&self) -> Result<O, Error> {
         let schema = Schema::of::<O>();
         let inherent = |name: &str| {
-            name == SEGMENTS || name == RESULT_SEGMENTS || schema.fields.iter().any(|f| f.name == name && matches!(f.role, Role::Prop { .. }))
+            (name == SEGMENTS && schema.segments.operands) || (name == RESULT_SEGMENTS && schema.segments.results) || schema.fields.iter().any(|f| f.name == name && matches!(f.role, Role::Prop { .. }))
         };
         if !self.attributes.iter().any(|a| inherent(&a.name)) {
             return O::from_content(self.view(&schema)?.content(schema.name)?);

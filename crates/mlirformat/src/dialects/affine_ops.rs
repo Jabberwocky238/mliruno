@@ -399,7 +399,8 @@ impl Print for For<'_> {
         }
         p.write_char(' ')?;
         p.region_body(self.region, "affine.yield")?;
-        p.attr_dict("", &self.attrs, &[])
+        p.attr_dict("", &self.attrs, &[])?;
+        p.loc(&self.loc)
     }
 }
 
@@ -527,7 +528,8 @@ impl Print for If<'_> {
             p.write_str(" else ")?;
             p.region_body(self.else_region, "affine.yield")?;
         }
-        p.attr_dict("", &self.attrs, &[])
+        p.attr_dict("", &self.attrs, &[])?;
+        p.loc(&self.loc)
     }
 }
 
@@ -661,7 +663,8 @@ impl Print for Parallel<'_> {
         }
         p.write_char(' ')?;
         p.region_body(self.region, "affine.yield")?;
-        p.attr_dict("", &self.attrs, &[])
+        p.attr_dict("", &self.attrs, &[])?;
+        p.loc(&self.loc)
     }
 }
 

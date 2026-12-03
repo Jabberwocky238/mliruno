@@ -34,7 +34,8 @@ impl Print for AssumingOp<'_> {
         } else {
             p.region(self.do_region, false)?;
         }
-        p.attr_dict("", &self.attrs, &[])
+        p.attr_dict("", &self.attrs, &[])?;
+        p.loc(&self.loc)
     }
 }
 
@@ -85,7 +86,8 @@ impl Print for ConstShapeOp<'_> {
         p.op_name(Self::spec().name)?;
         p.write_char(' ')?;
         p.attr_dict("", &self.attrs, &["shape"])?;
-        write!(p, "[{}] : {}", Sep(&extents, ", "), self.result)
+        write!(p, "[{}] : {}", Sep(&extents, ", "), self.result)?;
+        p.loc(&self.loc)
     }
 }
 
@@ -141,7 +143,8 @@ impl Print for ReduceOp<'_> {
         }
         p.write_char(' ')?;
         p.region(self.region, true)?;
-        p.attr_dict("", &self.attrs, &[])
+        p.attr_dict("", &self.attrs, &[])?;
+        p.loc(&self.loc)
     }
 }
 

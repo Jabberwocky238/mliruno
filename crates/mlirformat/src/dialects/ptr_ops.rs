@@ -22,7 +22,8 @@ impl Print for GetMetadataOp<'_> {
         p.write_char(' ')?;
         p.value(self.ptr)?;
         p.attr_dict("", &self.attrs, &[])?;
-        write!(p, " : {}", self.ptr_ty)
+        write!(p, " : {}", self.ptr_ty)?;
+        p.loc(&self.loc)
     }
 }
 
@@ -68,7 +69,8 @@ impl Print for FromPtrOp<'_> {
         // the `!ptr.ptr` written without its name
         let full = alloc::format!("{}", self.ptr_ty);
         let shown = full.strip_prefix("!ptr.ptr").filter(|r| r.starts_with('<')).unwrap_or(&full);
-        write!(p, " : {shown} -> {}", self.result)
+        write!(p, " : {shown} -> {}", self.result)?;
+        p.loc(&self.loc)
     }
 }
 

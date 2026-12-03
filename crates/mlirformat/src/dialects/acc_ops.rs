@@ -77,7 +77,8 @@ impl Print for ComputeRegionOp<'_> {
         }
         all.extend(self.attrs.iter().cloned());
         all.sort_by(|a, b| a.name.cmp(&b.name));
-        p.attr_dict("", &all, &[])
+        p.attr_dict("", &all, &[])?;
+        p.loc(&self.loc)
     }
 }
 

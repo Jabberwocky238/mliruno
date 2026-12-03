@@ -30,7 +30,8 @@ impl Print for AllocaScopeOp<'_> {
         } else {
             p.region(self.body_region, false)?;
         }
-        p.attr_dict("", &self.attrs, &[])
+        p.attr_dict("", &self.attrs, &[])?;
+        p.loc(&self.loc)
     }
 }
 
@@ -63,7 +64,8 @@ impl Print for TransposeOp<'_> {
         let map = super::hand::map_shown(p, &self.permutation).ok_or(fmt::Error)?;
         write!(p, " {map}")?;
         p.attr_dict("", &self.attrs, &["permutation"])?;
-        write!(p, " : {} to {}", self.in_ty, self.result)
+        write!(p, " : {} to {}", self.in_ty, self.result)?;
+        p.loc(&self.loc)
     }
 }
 
@@ -142,7 +144,8 @@ impl Print for DmaStartOp<'_> {
             p.values(&vs[end..], ", ")?;
         }
         p.attr_dict("", &self.attrs, &[])?;
-        write!(p, " : {}, {}, {}", ts[0], ts[dst_at], ts[tag_at])
+        write!(p, " : {}, {}, {}", ts[0], ts[dst_at], ts[tag_at])?;
+        p.loc(&self.loc)
     }
 }
 
@@ -279,7 +282,8 @@ impl Print for GenericAtomicRMWOp<'_> {
         p.values(&self.indices, ", ")?;
         write!(p, "] : {} ", self.memref_ty)?;
         p.region(self.atomic_body, true)?;
-        p.attr_dict("", &self.attrs, &[])
+        p.attr_dict("", &self.attrs, &[])?;
+        p.loc(&self.loc)
     }
 }
 
