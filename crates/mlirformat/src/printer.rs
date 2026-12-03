@@ -73,6 +73,8 @@ pub struct Printer<'p, 'd> {
     /// The IR the ops printed point at: their regions' blocks, their values' names
     source: Option<&'d dyn Source>,
     par: Option<(&'d dyn Fork, &'d (dyn Source + Sync))>,
+    /// Values written with another's name: a region's entry arguments shadowing its op's operands
+    shadow: Vec<(ValueId, ValueId)>,
 }
 
 type Run<'t> = Box<dyn FnOnce() -> Result<String, fmt::Error> + Send + 't>;
@@ -131,7 +133,7 @@ impl<'p, 'd> Printer<'p, 'd> {
 
     #[inline]
     fn into(out: Sink<'p>, opt: &'d MlirOpt) -> Self {
-        Self { out, indent: 0, opt, default_ns: Some("builtin"), aliases: Vec::new(), source: None, par: None }
+        Self { out, indent: 0, opt, default_ns: Some("builtin"), aliases: Vec::new(), source: None, par: None, shadow: Vec::new() }
     }
 
     /// The printer reading `source`: what the ops printed point at
@@ -150,7 +152,7 @@ impl<'p, 'd> Printer<'p, 'd> {
 
     #[inline]
     pub fn fork<'q>(&self, out: &'q mut dyn Write) -> Printer<'q, 'd> {
-        Printer { out: Sink::Write(out), indent: self.indent, opt: self.opt, default_ns: self.default_ns, aliases: self.aliases.clone(), source: self.source, par: self.par }
+        Printer { out: Sink::Write(out), indent: self.indent, opt: self.opt, default_ns: self.default_ns, aliases: self.aliases.clone(), source: self.source, par: self.par, shadow: self.shadow.clone() }
     }
 
     pub(crate) fn attempt(&mut self, f: impl FnOnce(&mut Printer<'_, 'd>) -> Option<fmt::Result>) -> Option<fmt::Result> {
@@ -162,7 +164,7 @@ impl<'p, 'd> Printer<'p, 'd> {
             }
             Sink::Write(_) => (&mut aside, None),
         };
-        let mut q = Printer { out: Sink::Text(text), indent: self.indent, opt: self.opt, default_ns: self.default_ns, aliases: self.aliases.clone(), source: self.source, par: self.par };
+        let mut q = Printer { out: Sink::Text(text), indent: self.indent, opt: self.opt, default_ns: self.default_ns, aliases: self.aliases.clone(), source: self.source, par: self.par, shadow: self.shadow.clone() };
         let done = f(&mut q).and_then(Result::ok);
         match (done, at) {
             (Some(()), Some(_)) => Some(Ok(())),
@@ -215,6 +217,7 @@ impl<'p, 'd> Printer<'p, 'd> {
 
     /// Writes `v` by its name, `%x` or `%x#1`
     pub fn value(&mut self, v: ValueId) -> fmt::Result {
+        let v = self.shadow.iter().rev().find(|(arg, _)| *arg == v).map_or(v, |(_, by)| *by);
         match self.source {
             Some(src) => src.names().write(v, self),
             None => write!(self, "%<{}>", v.raw()),
@@ -230,7 +233,7 @@ impl<'p, 'd> Printer<'p, 'd> {
     /// The text `v` is written as, `%x` or `%x#1`
     pub fn value_text(&self, v: ValueId) -> String {
         let mut out = String::new();
-        let mut q = Printer { out: Sink::Text(&mut out), indent: 0, opt: self.opt, default_ns: None, aliases: Vec::new(), source: self.source, par: None };
+        let mut q = Printer { out: Sink::Text(&mut out), indent: 0, opt: self.opt, default_ns: None, aliases: Vec::new(), source: self.source, par: None, shadow: self.shadow.clone() };
         let _ = q.value(v);
         out
     }
@@ -283,7 +286,7 @@ impl<'p, 'd> Printer<'p, 'd> {
     pub fn module(&mut self, m: &Module<'_>) -> fmt::Result {
         if self.source.is_none() {
             let opt = self.opt;
-            let mut q = Printer { out: Sink::Write(self), indent: 0, opt, default_ns: Some("builtin"), aliases: Vec::new(), source: Some(&m.ir), par: None };
+            let mut q = Printer { out: Sink::Write(self), indent: 0, opt, default_ns: Some("builtin"), aliases: Vec::new(), source: Some(&m.ir), par: None, shadow: Vec::new() };
             return q.items(m);
         }
         self.items(m)
@@ -434,6 +437,19 @@ impl<'p, 'd> Printer<'p, 'd> {
         done
     }
 
+    /// [`Self::region`] without its entry label, the entry arguments written as `operands` (MLIR's
+    /// `shadowRegionArgs`)
+    pub fn region_shadowing(&mut self, r: RegionId, operands: &[ValueId]) -> fmt::Result {
+        let Some(src) = self.source else { return self.region(r, false) };
+        let at = self.shadow.len();
+        if let Some(&b) = src.blocks(r).first() {
+            self.shadow.extend(src.args(b).iter().map(|a| a.value).zip(operands.iter().copied()));
+        }
+        let done = self.region(r, false);
+        self.shadow.truncate(at);
+        done
+    }
+
     /// Whether `r` has no blocks
     pub fn region_empty(&self, r: RegionId) -> bool {
         self.source.is_none_or(|src| src.blocks(r).is_empty())
@@ -494,13 +510,13 @@ impl<'p, 'd> Printer<'p, 'd> {
 
     fn ops_apart(&mut self, (x, src): (&'d dyn Fork, &'d (dyn Source + Sync)), b: BlockId, n: usize, elide: Option<&str>) -> fmt::Result {
         let step = n.div_ceil(x.threads() * 4).max(1);
-        let (indent, opt, default_ns, aliases) = (self.indent, self.opt, self.default_ns, &self.aliases);
+        let (indent, opt, default_ns, aliases, shadow) = (self.indent, self.opt, self.default_ns, &self.aliases, &self.shadow);
         let runs: Vec<Run<'_>> = (0..n)
             .step_by(step)
             .map(|from| {
                 Box::new(move || {
                     let mut out = String::new();
-                    let mut p = Printer { out: Sink::Text(&mut out), indent, opt, default_ns, aliases: aliases.clone(), source: Some(src), par: None };
+                    let mut p = Printer { out: Sink::Text(&mut out), indent, opt, default_ns, aliases: aliases.clone(), source: Some(src), par: None, shadow: shadow.clone() };
                     p.ops_from(src, b, from..(from + step).min(n), n, elide)?;
                     Ok(out)
                 }) as Run<'_>

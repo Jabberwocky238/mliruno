@@ -211,12 +211,18 @@ impl<'a, V: Copy, B: Copy> NameTable<'a, V, B> {
     /// Ends the innermost scope's definitions: a name defined twice, or shadowing a visible outer
     /// one, is an error. Lookups in it come after.
     pub fn seal(&mut self) -> Result<(), Error> {
+        self.seal_shadowing(0)
+    }
+
+    /// [`seal`](Self::seal), but the first `shadows` values defined in the scope (a region's entry
+    /// arguments named after its op's operands, as `emitc.expression` reads) may shadow outer names
+    pub fn seal_shadowing(&mut self, shadows: u32) -> Result<(), Error> {
         let (scope, outer) = self.scopes.split_last_mut().expect("a scope");
         sort(&mut scope.values, |v| &v.0).map_err(|n| format!("redefinition of SSA value '%{n}'"))?;
         sort(&mut scope.labels, |l| &l.0).map_err(|n| format!("redefinition of block '^{n}'"))?;
         let cuts = outer.iter().skip(1).map(|s| s.cut).chain([scope.cut]);
         let seen = |name: &str| outer.iter().zip(cuts.clone()).any(|(s, cut)| s.values.binary_search_by(|(k, ..)| (**k).cmp(name)).is_ok_and(|i| s.values[i].1 < cut));
-        match scope.values.iter().find(|(n, ..)| seen(n)) {
+        match scope.values.iter().find(|(n, at, _)| *at >= shadows && seen(n)) {
             Some((n, ..)) => Err(format!("redefinition of SSA value '%{n}'").into()),
             None => Ok(()),
         }

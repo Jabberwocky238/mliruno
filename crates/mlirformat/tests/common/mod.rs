@@ -333,7 +333,7 @@ impl Elided {
                 props.sort_by(|a, b| a.name.cmp(&b.name));
             }
         }
-        if op.name == "vector.mask" {
+        if matches!(&*op.name, "vector.mask" | "emitc.expression") {
             Self::rename(op);
         }
         if op.name.starts_with("linalg.") {

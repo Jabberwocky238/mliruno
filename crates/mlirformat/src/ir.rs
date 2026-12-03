@@ -50,6 +50,8 @@ pub struct Ir<'a> {
     pub problems: Vec<Error>,
     value_refs: IdVec<RefAt, (Str<'a>, Option<u32>)>,
     block_refs: IdVec<RefAt, Str<'a>>,
+    /// The regions whose entry arguments may shadow outer names
+    shadowing: Vec<RegionId>,
 }
 
 impl Default for Ir<'_> {
@@ -62,6 +64,7 @@ impl Default for Ir<'_> {
             problems: Vec::new(),
             value_refs: IdVec::new((Str::Borrowed(""), None)),
             block_refs: IdVec::new(Str::Borrowed("")),
+            shadowing: Vec::new(),
         }
     }
 }
@@ -135,6 +138,8 @@ impl<'a> Ir<'a> {
         }
         self.values[s] = apart.values.get(s).copied().unwrap_or(0);
         self.names.take_seg(seg, &mut apart.names);
+        self.shadowing.extend(apart.shadowing.iter().filter(|r| r.seg() == seg));
+        apart.shadowing.retain(|r| r.seg() != seg);
     }
 
     /// Takes over every segment `apart` made
@@ -151,6 +156,12 @@ impl<'a> Ir<'a> {
         self.problems.append(&mut apart.problems);
         self.value_refs.absorb(&mut apart.value_refs);
         self.block_refs.absorb(&mut apart.block_refs);
+        self.shadowing.append(&mut apart.shadowing);
+    }
+
+    /// Lets the entry arguments of `r` shadow the names around it
+    pub(crate) fn shadow(&mut self, r: RegionId) {
+        self.shadowing.push(r);
     }
 
     /// A use of the value `%name#index`, read in segment `seg`, to look up once the names are known
@@ -215,6 +226,10 @@ impl<'a> Ir<'a> {
     fn resolve_region(&mut self, r: RegionId, cut: u32, free: &mut BTreeMap<(Str<'a>, Option<u32>), ValueId>) {
         self.names.push(cut);
         let blocks = self.blocks(r).to_vec();
+        let shadows = match blocks.first() {
+            Some(b) if self.shadowing.contains(&r) => self.node(*b).args.len() as u32,
+            _ => 0,
+        };
         let mut cuts = Vec::with_capacity(blocks.len());
         for b in &blocks {
             if let Some(label) = self.names.read_label(*b) {
@@ -230,7 +245,7 @@ impl<'a> Ir<'a> {
             cuts.push(self.define(&ops));
             self.node_mut(*b).ops = ops;
         }
-        if let Err(e) = self.names.seal() {
+        if let Err(e) = self.names.seal_shadowing(shadows) {
             self.problems.push(e);
         }
         for (b, cs) in blocks.into_iter().zip(cuts) {
@@ -355,6 +370,7 @@ impl crate::IntoStatic for Ir<'_> {
             problems: self.problems,
             value_refs: self.value_refs.map(|(n, k)| (n.into_static(), k)),
             block_refs: self.block_refs.map(crate::IntoStatic::into_static),
+            shadowing: self.shadowing,
         }
     }
 }

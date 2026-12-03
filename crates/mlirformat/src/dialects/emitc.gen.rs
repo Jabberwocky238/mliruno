@@ -646,51 +646,6 @@ pub struct DoOp<'a> {
     pub condition_region: RegionId,
 }
 
-/// `emitc.expression`: Expression operation
-///
-/// The `emitc.expression` operation returns a single SSA value which is yielded by
-/// its single-basic-block region. The operation takes zero or more input operands
-/// that are passed as block arguments to the region.
-///
-/// As the operation is to be emitted as a C expression, the operations within
-/// its body must form a single Def-Use tree, or a DAG trivially expandable to
-/// one, i.e. a DAG where each operation with side effects is only reachable
-/// once from the expression root.
-///
-/// Input operands can be of both value types (`EmitCType`) and lvalue types
-/// (`EmitC_LValueType`).
-///
-/// Example:
-/// ```mlir
-/// %r = emitc.expression %a, %b, %c : (i32, i32, i32) -> i32 {
-///   %0 = emitc.call_opaque "foo"(%a) : (i32) -> i32
-///   %1 = emitc.add %b, %c : (i32, i32) -> i32
-///   %2 = emitc.mul %0, %1 : (i32, i32) -> i32
-///   emitc.yield %2 : i32
-/// }
-/// ```
-///
-/// May be emitted as:
-/// ```c++
-/// int32_t v4 = foo(v1) * (v2 + v3);
-/// ```
-///
-/// When specified, the optional `noinline` indicates that the expression is
-/// to be emitted as seen above, i.e. as the rhs of an EmitC SSA value
-/// definition. Otherwise, the expression may be emitted inline, i.e. directly
-/// at its use.
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("emitc.expression", results(result))]
-pub struct ExpressionOp<'a> {
-    #[slot(defs_ty)]
-    pub defs: Vec<ValueId>,
-    pub do_not_inline: bool,
-    pub region: RegionId,
-    pub defs_ty: Vec<Type<'a>>,
-    pub result: Type<'a>,
-}
-
 /// `emitc.field`: A field within a class
 ///
 /// The `emitc.field` operation declares a named field within an `emitc.class`
@@ -1477,13 +1432,14 @@ pub struct YieldOp<'a> {
 }
 
 pub use super::emitc_ops::AddressOfOp;
+pub use super::emitc_ops::ExpressionOp;
 pub use super::emitc_ops::IfOp;
 pub use super::emitc_ops::IncludeOp;
 
 /// The `emitc` dialect.
 #[mlir::dialect(
     "emitc",
-    ops = [AddOp, super::emitc_ops::AddressOfOp, AssignOp, BitwiseAndOp, BitwiseLeftShiftOp, BitwiseNotOp, BitwiseOrOp, BitwiseRightShiftOp, BitwiseXorOp, CallOp, CallOpaqueOp, CastOp, ClassOp, CmpOp, ConditionalOp, ConstantOp, DeclareFuncOp, DereferenceOp, DivOp, DoOp, ExpressionOp, FieldOp, FileOp, ForOp, FuncOp, GetFieldOp, GetGlobalOp, GlobalOp, super::emitc_ops::IfOp, super::emitc_ops::IncludeOp, LiteralOp, LoadOp, LogicalAndOp, LogicalNotOp, LogicalOrOp, MemberCallOpaqueOp, MemberOfPtrOp, MemberOp, MulOp, RemOp, ReturnOp, SubOp, SubscriptOp, SwitchOp, UnaryMinusOp, UnaryPlusOp, VariableOp, VerbatimOp, YieldOp],
+    ops = [AddOp, super::emitc_ops::AddressOfOp, AssignOp, BitwiseAndOp, BitwiseLeftShiftOp, BitwiseNotOp, BitwiseOrOp, BitwiseRightShiftOp, BitwiseXorOp, CallOp, CallOpaqueOp, CastOp, ClassOp, CmpOp, ConditionalOp, ConstantOp, DeclareFuncOp, DereferenceOp, DivOp, DoOp, super::emitc_ops::ExpressionOp, FieldOp, FileOp, ForOp, FuncOp, GetFieldOp, GetGlobalOp, GlobalOp, super::emitc_ops::IfOp, super::emitc_ops::IncludeOp, LiteralOp, LoadOp, LogicalAndOp, LogicalNotOp, LogicalOrOp, MemberCallOpaqueOp, MemberOfPtrOp, MemberOp, MulOp, RemOp, ReturnOp, SubOp, SubscriptOp, SwitchOp, UnaryMinusOp, UnaryPlusOp, VariableOp, VerbatimOp, YieldOp],
     materializer
 )]
 pub struct EmitcDialect;

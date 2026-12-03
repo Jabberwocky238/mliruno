@@ -241,6 +241,16 @@ impl<'a, 'd> Parser<'a, 'd> {
         }
     }
 
+    /// Whether the entry block of `r` has arguments
+    pub fn has_entry_args(&self, r: RegionId) -> bool {
+        self.ir.blocks(r).first().is_some_and(|b| !self.ir.node(*b).args.is_empty())
+    }
+
+    /// The entry arguments of `r` may shadow the names around it (MLIR's `enableNameShadowing`)
+    pub fn shadow_region(&mut self, r: RegionId) {
+        self.ir.shadow(r);
+    }
+
     /// The arguments of `r`'s entry block become `args` (written before the region, as
     /// `scf.for %iv = ...` writes its induction variable); nothing when `r` has no block
     pub fn set_entry_args(&mut self, r: RegionId, args: Vec<BlockArg<'a>>) {
