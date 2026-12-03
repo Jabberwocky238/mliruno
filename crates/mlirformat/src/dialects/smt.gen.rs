@@ -813,23 +813,6 @@ pub struct IntCmpOp<'a> {
     pub result: Type<'a>,
 }
 
-/// `smt.int.constant`: produce a constant (infinite-precision) integer
-///
-/// This operation represents (infinite-precision) integer literals of the `Int`
-/// sort. The set of values for the sort `Int` consists of all numerals and
-/// all terms of the form `-n`where n is a numeral other than 0. For more
-/// information refer to the
-/// [SMT Ints theory](https://smtlib.cs.uiowa.edu/Theories/Ints.smt2) of the
-/// SMT-LIB 2.7 standard.
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("smt.int.constant", results(result))]
-pub struct IntConstantOp<'a> {
-    pub value: Attribute<'a>,
-    #[dtype(is = "!smt.int")]
-    pub result: Type<'a>,
-}
-
 /// `smt.int.div`: integer division
 ///
 /// This operation represents (infinite-precision) integer division.
@@ -1095,11 +1078,12 @@ pub struct YieldOp<'a> {
 
 pub use super::smt_ops::DistinctOp;
 pub use super::smt_ops::EqOp;
+pub use super::smt_ops::IntConstantOp;
 
 /// The `smt` dialect.
 #[mlir::dialect(
     "smt",
-    ops = [AndOp, ApplyFuncOp, ArrayBroadcastOp, ArraySelectOp, ArrayStoreOp, AssertOp, BV2IntOp, BVAShrOp, BVAddOp, BVAndOp, BVCmpOp, BVConstantOp, BVLShrOp, BVMulOp, BVNegOp, BVNotOp, BVOrOp, BVSDivOp, BVSModOp, BVSRemOp, BVShlOp, BVUDivOp, BVURemOp, BVXOrOp, BoolConstantOp, CheckOp, ConcatOp, DeclareFunOp, super::smt_ops::DistinctOp, super::smt_ops::EqOp, ExistsOp, ExtractOp, ForallOp, ImpliesOp, Int2BVOp, IntAbsOp, IntAddOp, IntCmpOp, IntConstantOp, IntDivOp, IntModOp, IntMulOp, IntSubOp, IteOp, NotOp, OrOp, PopOp, PushOp, RepeatOp, ResetOp, SetLogicOp, SolverOp, XOrOp, YieldOp],
+    ops = [AndOp, ApplyFuncOp, ArrayBroadcastOp, ArraySelectOp, ArrayStoreOp, AssertOp, BV2IntOp, BVAShrOp, BVAddOp, BVAndOp, BVCmpOp, BVConstantOp, BVLShrOp, BVMulOp, BVNegOp, BVNotOp, BVOrOp, BVSDivOp, BVSModOp, BVSRemOp, BVShlOp, BVUDivOp, BVURemOp, BVXOrOp, BoolConstantOp, CheckOp, ConcatOp, DeclareFunOp, super::smt_ops::DistinctOp, super::smt_ops::EqOp, ExistsOp, ExtractOp, ForallOp, ImpliesOp, Int2BVOp, IntAbsOp, IntAddOp, IntCmpOp, super::smt_ops::IntConstantOp, IntDivOp, IntModOp, IntMulOp, IntSubOp, IteOp, NotOp, OrOp, PopOp, PushOp, RepeatOp, ResetOp, SetLogicOp, SolverOp, XOrOp, YieldOp],
     materializer
 )]
 pub struct SmtDialect;

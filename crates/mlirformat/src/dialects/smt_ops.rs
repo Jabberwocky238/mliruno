@@ -1,10 +1,11 @@
 //! The smt ops of a custom form of MLIR's C++
 
-use crate::common::{Op, Parse, Print, Type};
+use crate::common::{Attribute, Op, Parse, Print, Str, Type};
 use crate::mlir;
 use crate::parser::{Parser, R};
 use crate::printer::Printer;
 use crate::ValueId;
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
 
@@ -70,5 +71,137 @@ impl Parse for DistinctOp<'_> {
         let inputs_ty = alloc::vec![ty; inputs.len()];
         let op = DistinctOp { inputs, inputs_ty, result: Type::try_from("!smt.bool").or_else(|e| p.err(e.msg))?, attrs, loc: p.opt_loc()? };
         Self::owned(op, p)
+    }
+}
+
+/// `smt.int.constant -123` (SMTOps.cpp): the value an APInt of the width MLIR's parser reads it
+/// in (four bits a decimal digit), unsigned (`3973 : ui12`), written signed
+#[mlir::op("smt.int.constant", custom, results(result))]
+pub struct IntConstantOp<'a> {
+    pub value: Attribute<'a>,
+    #[dtype(is = "!smt.int")]
+    pub result: Type<'a>,
+}
+
+/// An unsigned integer of `width` bits in decimal digits, from the little-endian 32-bit limbs
+/// `limbs` (no `u128` holds 84 bits' worth of sign)
+fn limbs_text(limbs: &[u32]) -> String {
+    let mut limbs = limbs.to_vec();
+    let mut digits = Vec::new();
+    while limbs.iter().any(|&l| l != 0) {
+        let mut rem = 0u64;
+        for l in limbs.iter_mut().rev() {
+            let cur = (rem << 32) | u64::from(*l);
+            *l = (cur / 10) as u32;
+            rem = cur % 10;
+        }
+        digits.push(b'0' + rem as u8);
+    }
+    if digits.is_empty() {
+        digits.push(b'0');
+    }
+    digits.reverse();
+    String::from_utf8(digits).unwrap_or_default()
+}
+
+/// Decimal `text` as little-endian limbs of `width` bits
+fn text_limbs(text: &str, width: u32) -> Option<Vec<u32>> {
+    let mut limbs = alloc::vec![0u32; width.div_ceil(32) as usize];
+    for c in text.bytes() {
+        let d = u64::from(c.checked_sub(b'0').filter(|d| *d < 10)?);
+        let mut carry = d;
+        for l in limbs.iter_mut() {
+            let cur = u64::from(*l) * 10 + carry;
+            *l = cur as u32;
+            carry = cur >> 32;
+        }
+    }
+    Some(limbs)
+}
+
+/// `limbs` of `width` bits negated (two's complement)
+fn negate(limbs: &mut [u32], width: u32) {
+    let mut carry = 1u64;
+    for l in limbs.iter_mut() {
+        let cur = u64::from(!*l) + carry;
+        *l = cur as u32;
+        carry = cur >> 32;
+    }
+    mask(limbs, width);
+}
+
+fn mask(limbs: &mut [u32], width: u32) {
+    let rem = width % 32;
+    if rem != 0
+        && let Some(top) = limbs.last_mut()
+    {
+        *top &= (1u32 << rem) - 1;
+    }
+}
+
+fn top_bit(limbs: &[u32], width: u32) -> bool {
+    let b = width - 1;
+    limbs.get((b / 32) as usize).is_some_and(|l| l >> (b % 32) & 1 == 1)
+}
+
+impl Print for IntConstantOp<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let Attribute::Int { lit, ty: Some(Type::Integer { width, .. }) } = &self.value else { return self.print_generic(p) };
+        let (lit, width) = (lit.as_ref(), *width);
+        let Some(mut limbs) = text_limbs(lit.trim_start_matches('-'), width).filter(|_| width > 0 && !lit.starts_with('-')) else { return self.print_generic(p) };
+        p.op_name(Self::spec().name)?;
+        p.write_char(' ')?;
+        // (MLIR writes the APInt signed)
+        if top_bit(&limbs, width) {
+            negate(&mut limbs, width);
+            p.write_char('-')?;
+        }
+        p.write_str(&limbs_text(&limbs))?;
+        p.attr_dict("", &self.attrs, &["value"])
+    }
+}
+
+impl Parse for IntConstantOp<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        p.ws();
+        let negative = p.eat("-");
+        p.ws();
+        let rest = p.rest();
+        let n = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if n == 0 {
+            return p.err("expected integer value");
+        }
+        let text = &rest[..n];
+        p.seek(p.pos() + n);
+        // `StringRef::getAsInteger`: four bits a digit after the leading zeros, 64 for zero
+        let digits = text.trim_start_matches('0');
+        let mut width = if digits.is_empty() { 64 } else { 4 * digits.len() as u32 };
+        let mut limbs = text_limbs(digits, width).unwrap_or_default();
+        if top_bit(&limbs, width) {
+            width += 1;
+            limbs.resize(width.div_ceil(32) as usize, 0);
+        }
+        if negative {
+            negate(&mut limbs, width);
+        }
+        let value = Attribute::Int { lit: Str::Owned(limbs_text(&limbs)), ty: Some(Type::Integer { signedness: crate::common::Signedness::Unsigned, width }) };
+        let attrs = p.opt_dict()?;
+        let result = Type::try_from("!smt.int").or_else(|e| p.err(e.msg))?.owned();
+        let op = IntConstantOp { value, result, attrs, loc: p.opt_loc()? };
+        Self::owned(op, p)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_negative_constant_is_its_twos_complement() {
+        let mut l = text_limbs("123", 12).unwrap();
+        negate(&mut l, 12);
+        assert_eq!(limbs_text(&l), "3973");
+        assert!(top_bit(&l, 12));
+        assert_eq!(limbs_text(&text_limbs("184467440737095516152", 84).unwrap()), "184467440737095516152");
     }
 }
