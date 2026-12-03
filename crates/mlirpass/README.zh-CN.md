@@ -246,6 +246,8 @@ impl TensorCanon {
 - 来源：llvm-project 的 `mlir/test/Conversion`、`mlir/test/Transforms`，以及各方言的 `canonicalize*.mlir`、
   `mem2reg*.mlir`、`sroa*.mlir`。
 - 每条 `RUN:` 行一份。
+- 某条 `RUN:` 行的输入如果和该文件的通用形式逐字节相同，就不在这里另存，直接读 workspace 的
+  `tests/corpus/generic/`（与 mlirformat 共用）；SPIR-V 片段在 `tests/corpus/spirv/`（`scripts/spirv_fixtures.py`）。
 
 用原版 23.1.5 构建重新生成：
 

@@ -44,7 +44,7 @@ pub trait Write: Send + Sync {
 
 ## MLIR bytecode
 
-`BytecodeFormat`（名字 `"mlirbc"`，`Read`、`Write` 都实现）读写 MLIR 自己的二进制形式，即 `mlir-opt --emit-bytecode`（23.1.5）写的 bytecode（第 6 版）。对拍取上游每个测试文件一个模块，共 2269 个（`tests/bytecode/fixtures`，由 `scripts/mlirbc_fixtures.py` 生成；`cargo test --test bytecode`）：
+`BytecodeFormat`（名字 `"mlirbc"`，`Read`、`Write` 都实现）读写 MLIR 自己的二进制形式，即 `mlir-opt --emit-bytecode`（23.1.5）写的 bytecode（第 6 版）。对拍取上游每个测试文件一个模块，共 2269 个（workspace 根目录的 `tests/bytecode/fixtures`，由根目录 `scripts/mlirbc_fixtures.py` 生成；`cargo test -p mliruno --test bytecode`）：
 
 - 写入：2243 个逐字节一致。编号与 `mlir-opt` 相同（属性、类型、op 名按引用次数和方言排、值按区域编号、按使用情况判定隔离区域、按解析器的建表顺序推出 use-list 顺序）；内置属性/类型和 quant 方言的类型用各自的专用编码，其他方言的写成文本；
 - 读入：2245 个读出后打印成通用形式，与 `mlir-opt` 打印的完全一样（含值名）；2243 个读出再写回原样字节；

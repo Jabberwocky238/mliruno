@@ -21,8 +21,8 @@ cargo install mlirformat    # the `mlirformat` command line
 | `std` | yes | the standard library (without it the library is `no_std` and needs `alloc`), moremath's threads for `parse_in` / `print_in` |
 | `tblgen` | yes | the `mlirformat` command line, which generates dialects from ODS `.td` files (TableGen built in, no LLVM needed); pulls in `clap` and `serde_json`; jemalloc as the command line's global allocator (not on MSVC; the library leaves the allocator to the program); turns on `std` |
 | `gen-tests` | no | test only: the dialects `mlirformat tblgen` generated, one test crate each (`tests/generated/`) |
-| `less` | no | test only: the fixture tests read every 10th file of `tests/fixtures`, the same 10 % on every run (also when neither `less` nor `more` is on) |
-| `more` | no | test only: the fixture tests read every file of `tests/fixtures` (before a minor or major release) |
+| `less` | no | test only: the fixture tests read every 10th file of `tests/fixtures` and the workspace's `tests/corpus`, the same 10 % on every run (also when neither `less` nor `more` is on) |
+| `more` | no | test only: the fixture tests read every file of `tests/fixtures` and the workspace's `tests/corpus` (before a minor or major release) |
 
 For the library alone: `cargo add mlirformat --no-default-features`.
 
@@ -254,16 +254,8 @@ generates rather than keeps in the source tree, and `td/` holds them too, at the
 `OpenACC/AccCommon.td` (`--gen-directive-decl` of llvm's `OMP.td` / `ACC.td`, which
 `scripts/directive_common.py` reproduces).
 
-`mlirformat bc` converts between MLIR text and bytecode (`.mlirbc`, version 6, as `mlir-opt
---emit-bytecode` writes it): bytecode in, text out; text in, bytecode out. In the library the same is
-`Bytecode::read` / `Bytecode::write`. `tests/bytecode` holds a module per upstream test file, each
-written by `mlir-opt` 23.1.5 (`scripts/mlirbc_fixtures.py`); 2243 of 2269 write byte for byte, 2245 read
-back as `mlir-opt` prints them. The properties table is read off an LLVM build by `scripts/mlirbc_props.py`.
-
-```sh
-mlirformat bc module.mlir -o module.mlirbc   # text ⇒ bytecode
-mlirformat bc module.mlirbc                  # bytecode ⇒ text
-```
+MLIR bytecode (`.mlirbc`) is read and written by the `mlirbytecode` crate (`BytecodeFormat`); the
+`mlirpass` command line (crate `mlirtarget`) reads it and writes it with `--emit-bytecode`.
 
 ## Performance
 

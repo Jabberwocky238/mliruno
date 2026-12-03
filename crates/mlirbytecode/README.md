@@ -59,8 +59,8 @@ The grammar tables (`src/types/spirv/tables.gen.rs`) are generated from the SPIR
 
 `BytecodeFormat` (`"mlirbc"`, both `Read` and `Write`) reads and writes MLIR's own binary form,
 the bytecode `mlir-opt --emit-bytecode` (23.1.5) writes, version 6. Checked against `mlir-opt` on
-one module of each upstream test file (2269, `tests/bytecode/fixtures`, made by
-`scripts/mlirbc_fixtures.py`; `cargo test --test bytecode`):
+one module of each upstream test file (2269, the workspace's `tests/bytecode/fixtures`, made by
+the workspace's `scripts/mlirbc_fixtures.py`; `cargo test -p mliruno --test bytecode`):
 
 - writing: 2243 byte for byte, numbered as `mlir-opt` numbers (attributes, types and op names by
   use count and dialect, values per region, isolated regions found from their uses, use-list

@@ -300,7 +300,9 @@ of `OptLevel` (`O0` .. `O3`, `X86_64Emit { level }`, `AArch64Emit { level }`):
 
 `tests/fixtures/` holds `mlir-opt` 23.1.5's own output for llvm-project's `mlir/test/Conversion`,
 `mlir/test/Transforms` and the dialects' `canonicalize*.mlir`, `mem2reg*.mlir` and `sroa*.mlir`, one `RUN:` line each, so the tests
-need no LLVM. Regenerate with a vanilla 23.1.5 build:
+need no LLVM. A run's input that is byte for byte the generic form of its file is not kept here but
+read from the workspace's `tests/corpus/generic/` (shared with mlirformat), and the SPIR-V chunks are
+in `tests/corpus/spirv/` (`scripts/spirv_fixtures.py`). Regenerate with a vanilla 23.1.5 build:
 
 ```sh
 python3 scripts/fixtures.py --llvm $LLVM --mlir-opt $LLVM_BUILD/bin/mlir-opt

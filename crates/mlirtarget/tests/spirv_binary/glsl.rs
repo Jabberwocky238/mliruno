@@ -12,7 +12,7 @@ fn find<'o, 'a>(ops: &'o [Operation<'a>]) -> Option<&'o Operation<'a>> {
     ops.iter().find_map(|o| if o.name == "spirv.module" { Some(o) } else { o.regions.iter().flat_map(|r| &r.blocks).find_map(|b| find(&b.ops)) })
 }
 
-/// Each `.glsl` holds the GLSL written for the `spirv.module` of the `.in.mlir` beside it (or why
+/// Each `.glsl` holds the GLSL written for the `spirv.module` of the corpus's `.in.mlir` of its name (or why
 /// GLSL cannot say what it does), and the stage its entry point is
 #[test]
 fn writes_spirv_as_glsl() {
@@ -23,7 +23,7 @@ fn writes_spirv_as_glsl() {
     let (mut exact, mut failed) = (0, Vec::new());
     for stem in stems.iter().filter(|s| filter.as_deref().is_none_or(|f| s.contains(f))) {
         let want = fs::read_to_string(dir().join(format!("{stem}.glsl"))).unwrap();
-        let text = fs::read_to_string(dir().join(format!("{stem}.in.mlir"))).unwrap();
+        let text = fs::read_to_string(crate::corpus_spirv().join(format!("{stem}.in.mlir"))).unwrap();
         let m = opt.parse(&text).unwrap();
         let ops: Vec<Operation<'_>> = m.items.into_iter().filter_map(|i| if let Item::Op(o) = i { Some(o) } else { None }).collect();
         let module = find(&ops).unwrap();

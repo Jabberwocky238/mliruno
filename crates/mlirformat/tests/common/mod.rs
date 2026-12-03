@@ -20,8 +20,20 @@ pub enum Verdict {
 }
 
 impl Fixtures {
+    /// This crate's own fixtures: `custom/` (mlir-opt's custom form) and `rejected/`
     pub fn dir() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
+    }
+
+    /// The workspace's upstream corpus (`tests/corpus`): `upstream/` (the test files) and
+    /// `generic/` (mlir-opt's generic form of them)
+    pub fn corpus() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus")
+    }
+
+    /// `upstream` and `generic` are the corpus's, the rest this crate's
+    pub fn at(sub: &str) -> PathBuf {
+        if matches!(sub, "upstream" | "generic") { Self::corpus() } else { Self::dir() }.join(sub)
     }
 
     pub fn anon(s: &str) -> String {
@@ -93,7 +105,7 @@ impl Fixtures {
     }
 
     pub fn files() -> Vec<PathBuf> {
-        Self::sample(&Self::dir().join("generic"))
+        Self::sample(&Self::at("generic"))
     }
 
     pub fn map<T: Send>(f: impl Fn(&Path, &Operation<'_>, Option<&Operation<'_>>, bool, &str, &[(String, String)]) -> Option<T> + Sync) -> Vec<T> {

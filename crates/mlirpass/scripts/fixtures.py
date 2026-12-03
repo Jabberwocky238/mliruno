@@ -3,13 +3,16 @@
 
 For every kept `// RUN: mlir-opt ...` line of a test file it writes, under tests/fixtures/:
 
-    <name>.mlir             the upstream input (once per file)
     <name>.<k>.args         the mlir-opt arguments, one per line (`%s` dropped)
-    <name>.<k>.in.mlir      the input as mlir-opt reads it: parsed and printed generic, no pass run
+    <name>.<k>.in.mlir      the input as mlir-opt reads it: parsed and printed generic, no pass run;
+                            left out when it is byte for byte the workspace corpus's
+                            tests/corpus/generic/<file>.mlir (mlirformat's scripts/fixtures.py
+                            writes those; `<file>` is `<name>` without a leading `Dialect__`)
     <name>.<k>.out.mlir     what mlir-opt prints
     <name>.<k>.generic.mlir the same with --mlir-print-op-generic
 
-`<name>` is the path below mlir/test with `/` turned into `__`. A RUN line is dropped (and listed
+The upstream file itself is in tests/corpus/upstream when mlir-opt reads it whole (and in
+llvm-project otherwise). `<name>` is the path below mlir/test with `/` turned into `__`. A RUN line is dropped (and listed
 in tests/fixtures/SKIPPED with why) when it pipes into a second tool other than FileCheck (or a bare
 `mlir-opt`, which only prints back), runs a
 test-only `-test-*` pass, or mlir-opt itself fails on it. `-verify-diagnostics` runs are kept:
@@ -111,6 +114,17 @@ READING = ("-allow-unregistered-dialect", "--allow-unregistered-dialect", "-spli
 LOCATIONS = ("Conversion/GPUToNVVM/gpu-to-nvvm.mlir",)
 
 
+# The workspace's corpus of upstream inputs, shared with mlirformat's fixtures
+CORPUS = Path(__file__).resolve().parents[3] / "tests" / "corpus"
+
+
+def same_as_corpus(stem: str, text: str) -> bool:
+    """Whether the input of `stem` (`<name>.<k>` or `<name>`) is the corpus's generic form of its file."""
+    name = stem.rsplit(".", 1)[0] if stem.rsplit(".", 1)[-1].isdigit() else stem
+    generic = CORPUS / "generic" / f"{name.removeprefix('Dialect__')}.mlir"
+    return generic.exists() and generic.read_text() == text
+
+
 def mlir_opt(binary: str, args, input_path: Path, generic: bool):
     extra = ["--mlir-print-op-generic"] if generic else []
     return subprocess.run([binary, *args, *extra, str(input_path)], capture_output=True, text=True, timeout=120)
@@ -139,7 +153,6 @@ def main():
             continue
         name = "__".join(rel.with_suffix("").parts)
         text = path.read_text()
-        wrote_input = False
         for k, cmd in enumerate(run_lines(text)):
             args, why = args_of(cmd)
             if args is None:
@@ -159,11 +172,12 @@ def main():
             if reading.returncode != 0:
                 skipped.append(f"{name}.{k}\tmlir-opt failed (reading the input)")
                 continue
-            if not wrote_input:
-                (out / f"{name}.mlir").write_text(text)
-                wrote_input = True
             (out / f"{name}.{k}.args").write_text("".join(a + "\n" for a in args))
-            (out / f"{name}.{k}.in.mlir").write_text(reading.stdout)
+            given = out / f"{name}.{k}.in.mlir"
+            if same_as_corpus(f"{name}.{k}", reading.stdout):
+                given.unlink(missing_ok=True)
+            else:
+                given.write_text(reading.stdout)
             (out / f"{name}.{k}.out.mlir").write_text(custom.stdout)
             (out / f"{name}.{k}.generic.mlir").write_text(generic.stdout)
             kept += 1

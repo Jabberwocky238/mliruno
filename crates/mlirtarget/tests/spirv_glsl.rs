@@ -29,11 +29,12 @@ fn spirv_to_glsl_compiles() {
     let show = std::env::var_os("SHOW").is_some();
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/spirv-glsl");
     fs::create_dir_all(&dir).unwrap();
-    let mut stems: Vec<String> = fs::read_dir(Fixtures::dir()).unwrap().filter_map(|e| e.ok()?.file_name().into_string().ok()?.strip_suffix(".spv").map(str::to_owned)).collect();
+    let spirv = Fixtures::corpus().join("spirv");
+    let mut stems: Vec<String> = fs::read_dir(&spirv).unwrap().filter_map(|e| e.ok()?.file_name().into_string().ok()?.strip_suffix(".in.mlir").map(str::to_owned)).collect();
     stems.sort();
     let (mut ok, mut failed, mut unsupported) = (0, Vec::new(), BTreeMap::<String, usize>::new());
     for stem in stems.iter().filter(|s| filter.as_deref().is_none_or(|f| s.contains(f))) {
-        let text = fs::read_to_string(Fixtures::dir().join(format!("{stem}.in.mlir"))).unwrap();
+        let text = fs::read_to_string(spirv.join(format!("{stem}.in.mlir"))).unwrap();
         let body = Body::parse(ctx, &text, &moremath::ThreadSingle).unwrap();
         let module = body.ops_in(body.root).into_iter().find(|o| body[*o].name == "spirv.module").unwrap();
         let mut glsl = match SpirvGlsl.emit(&body, module, &moremath::ThreadSingle) {

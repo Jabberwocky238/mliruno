@@ -332,7 +332,7 @@ fn vulkan_integration() {
     for stem in stems.iter().filter(|s| filter.as_deref().is_none_or(|f| s.contains(f))) {
         let check = fs::read_to_string(Fixtures::dir().join(format!("{stem}.check"))).unwrap();
         let checks: Vec<String> = check.lines().filter(|l| l.starts_with("CHECK")).map(str::to_owned).collect();
-        let text = fs::read_to_string(Fixtures::dir().join(format!("{stem}.in.mlir"))).unwrap();
+        let text = Fixtures::read(stem, "in");
         let dir = target.join(stem);
         fs::create_dir_all(&dir).unwrap();
         let result = (|| -> Result<(String, String), String> {

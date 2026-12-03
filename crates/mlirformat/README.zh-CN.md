@@ -21,8 +21,8 @@ cargo install mlirformat    # `mlirformat` 命令行
 | `std` | 是 | 标准库（不开时库是 `no_std`，需要 `alloc`）；`parse_in` / `print_in` 用 moremath 的线程 |
 | `tblgen` | 是 | `mlirformat` 命令行：从 ODS `.td` 生成方言（内置 TableGen，不需要 LLVM）；引入 `clap` 和 `serde_json`；命令行以 jemalloc 作全局分配器（MSVC 除外；库本身不设分配器，留给链接它的程序）；会开 `std` |
 | `gen-tests` | 否 | 仅测试：`mlirformat tblgen` 生成的方言，每个一个测试 crate（`tests/generated/`） |
-| `less` | 否 | 仅测试：fixture 测试读 `tests/fixtures` 每 10 个文件中的一个，每次都是同样的 10 %（`less`、`more` 都不开时也是这样） |
-| `more` | 否 | 仅测试：fixture 测试读 `tests/fixtures` 的全部文件（发次版本或主版本前用） |
+| `less` | 否 | 仅测试：fixture 测试读 `tests/fixtures` 和 workspace 的 `tests/corpus` 每 10 个文件中的一个，每次都是同样的 10 %（`less`、`more` 都不开时也是这样） |
+| `more` | 否 | 仅测试：fixture 测试读 `tests/fixtures` 和 workspace 的 `tests/corpus` 的全部文件（发次版本或主版本前用） |
 
 只要库：`cargo add mlirformat --no-default-features`。
 
@@ -254,16 +254,7 @@ mlirformat tblgen --dialect linalg $D/LinalgOps.td $D/LinalgStructuredOps.td $D/
 - `OpenMP/OmpCommon.td` / `OpenACC/AccCommon.td`，是 llvm 的 `OMP.td` / `ACC.td` 经
   `--gen-directive-decl` 生成的，由 `scripts/directive_common.py` 复现。
 
-`mlirformat bc` 在 MLIR 文本和字节码（`.mlirbc`，版本 6，和 `mlir-opt --emit-bytecode` 写出的一样）之间转换：
-输入字节码就输出文本，输入文本就输出字节码。库里对应的是 `Bytecode::read` / `Bytecode::write`。
-- `tests/bytecode` 为每个上游测试文件放一个模块，各由 `mlir-opt` 23.1.5 写出（`scripts/mlirbc_fixtures.py`）。
-- 2269 个里 2243 个写出逐字节一致，2245 个读回后和 `mlir-opt` 打印的一样。
-- 属性表由 `scripts/mlirbc_props.py` 从 LLVM 构建里读出。
-
-```sh
-mlirformat bc module.mlir -o module.mlirbc   # 文本 ⇒ 字节码
-mlirformat bc module.mlirbc                  # 字节码 ⇒ 文本
-```
+MLIR 字节码（`.mlirbc`）的读写在 `mlirbytecode` crate（`BytecodeFormat`）；`mlirpass` 命令行（`mlirtarget` crate）能读入它，并用 `--emit-bytecode` 写出。
 
 ## 性能
 

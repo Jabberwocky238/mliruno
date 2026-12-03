@@ -13,7 +13,7 @@ fn find<'o, 'a>(ops: &'o [Operation<'a>]) -> Option<&'o Operation<'a>> {
 }
 
 /// Every `.spv` here is what `mlir-translate --serialize-spirv` (23.1.5) wrote for the
-/// `spirv.module` of the `.in.mlir` beside it.
+/// `spirv.module` of the corpus's `.in.mlir` of its name.
 #[test]
 fn writes_as_mlir_translate() {
     let opt = MlirOpt::upstream();
@@ -24,7 +24,7 @@ fn writes_as_mlir_translate() {
     let (mut exact, mut failed) = (0, Vec::new());
     for stem in stems.iter().filter(|s| filter.as_deref().is_none_or(|f| s.contains(f))) {
         let want = fs::read(dir().join(format!("{stem}.spv"))).unwrap();
-        let text = fs::read_to_string(dir().join(format!("{stem}.in.mlir"))).unwrap();
+        let text = fs::read_to_string(crate::corpus_spirv().join(format!("{stem}.in.mlir"))).unwrap();
         let got = opt.parse(&text).map_err(|e| e.to_string()).and_then(|m| {
             let ops: Vec<Operation<'_>> = m.items.into_iter().filter_map(|i| if let Item::Op(o) = i { Some(o) } else { None }).collect();
             let module = find(&ops).ok_or("no spirv.module")?;

@@ -12,3 +12,8 @@ mod write;
 fn fixtures(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/spirv/fixtures").join(name)
 }
+
+/// The workspace corpus's SPIR-V chunks (`tests/corpus/spirv/<name>.in.mlir`), each in generic form
+fn corpus_spirv() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus/spirv")
+}

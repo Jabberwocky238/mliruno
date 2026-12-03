@@ -2,7 +2,6 @@ mod common;
 
 use mlirformat::affine_expr::{Map, Set};
 use std::fmt::Display;
-use std::path::Path;
 
 fn bodies<'a>(src: &'a str, tag: &str) -> Vec<&'a str> {
     let mut out = Vec::new();
@@ -62,7 +61,7 @@ where
 
 #[test]
 fn affine_bodies_round_trip() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/custom");
+    let dir = common::Fixtures::at("custom");
     let (mut maps, mut sets, mut bad) = (0usize, 0usize, Vec::new());
     for path in common::Fixtures::sample(&dir) {
         let src = std::fs::read_to_string(&path).expect("read");

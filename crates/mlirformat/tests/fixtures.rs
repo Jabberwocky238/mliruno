@@ -14,7 +14,7 @@ fn each_chunk(dir: &str, check: impl Fn(&str) -> Result<(), String> + Sync) {
 }
 
 fn each_chunk_at(dir: &str, check: impl Fn(&Path, usize, &str) -> Result<(), String> + Sync) {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(dir);
+    let dir = Fixtures::at(dir);
     let files = Fixtures::sample(&dir);
     let next = AtomicUsize::new(0);
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());

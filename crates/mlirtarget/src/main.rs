@@ -20,7 +20,8 @@ fn main() -> ExitCode {
 
 /// What `llc` would be asked, taken out of the arguments before `mlir-opt`'s are parsed:
 /// `--emit=obj` writes an object file of the (llvm dialect) module after its passes, for
-/// `--target=<triple>` at `-O0`..`-O3`; `--emit=llvm` / `--emit=bc` write it as LLVM IR / bitcode.
+/// `--target=<triple>` at `-O0`..`-O3`; `--emit=llvm` / `--emit=bc` write it as LLVM IR / bitcode,
+/// `--emit=mlirbc` as MLIR bytecode (`mlir-opt --emit-bytecode`).
 struct Llc {
     emit: Option<String>,
     triple: Option<String>,
@@ -69,7 +70,12 @@ fn plugins(args: &[String]) -> (Vec<String>, Vec<String>) {
 }
 
 fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
-    let (llc, args) = Llc::take(args)?;
+    let (llc, mut args) = Llc::take(args)?;
+    // `--emit=mlirbc` writes the IR as it is, whatever the printing flags (as `mlir-opt
+    // --emit-bytecode`): the text it is read back from keeps every location, generic, no aliases
+    if llc.emit.as_deref() == Some("mlirbc") {
+        args.extend(["--mlir-print-op-generic", "--mlir-print-local-scope", "--mlir-print-debuginfo"].map(String::from));
+    }
     let (plugins, args) = plugins(&args);
     let mut host = mlirtarget::Host::upstream();
     for path in plugins {
@@ -86,16 +92,22 @@ fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         }
         Some(path) => std::fs::read(path)?,
     };
-    // LLVM IR (`.ll`) and bitcode (`.bc`) come in as the llvm dialect, as `mlir-translate --import-llvm`
-    let src = if mlirbytecode::Read::recognizes(&mlirbytecode::LlvmBitcodeFormat::default(), &bytes) {
-        mlirbytecode::LlvmBitcodeFormat::to_mlir(&bytes)?
-    } else {
-        let text = String::from_utf8(bytes).map_err(|_| "the input is not text, LLVM IR or bitcode")?;
-        if mlirbytecode::Read::recognizes(&mlirbytecode::LlvmIrFormat::default(), text.as_bytes()) { mlirbytecode::LlvmIrFormat::to_mlir(&text)? } else { text }
-    };
     // The one thread pool everything below runs on (one thread under `--mlir-disable-threading`).
     let pool = moremath::ThreadMulti::default();
     let x = inv.executor(&pool);
+    let mlirbc = host.binaries.reader(mlirbytecode::BytecodeFormat::NAME).filter(|r| r.recognizes(&bytes));
+    // MLIR bytecode (`.mlirbc`) comes in as the module it holds, as `mlir-opt` reads it;
+    // LLVM IR (`.ll`) and bitcode (`.bc`) come in as the llvm dialect, as `mlir-translate --import-llvm`
+    let src = if let Some(r) = mlirbc {
+        let op = r.read(&bytes, &x)?;
+        // generic, every location kept: nothing the bytecode held is lost on the way to the passes
+        mlirformat::MlirOpt::default().show(&mlirformat::Module { items: vec![mlirformat::Item::Op(op)] }).to_string()
+    } else if mlirbytecode::Read::recognizes(&mlirbytecode::LlvmBitcodeFormat::default(), &bytes) {
+        mlirbytecode::LlvmBitcodeFormat::to_mlir(&bytes)?
+    } else {
+        let text = String::from_utf8(bytes).map_err(|_| "the input is not text, MLIR bytecode, LLVM IR or bitcode")?;
+        if mlirbytecode::Read::recognizes(&mlirbytecode::LlvmIrFormat::default(), text.as_bytes()) { mlirbytecode::LlvmIrFormat::to_mlir(&text)? } else { text }
+    };
     let out = inv.run(host.ctx(), &src, &x)?;
     match llc.emit.as_deref() {
         None => {}
@@ -121,7 +133,20 @@ fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             }
             return Ok(());
         }
-        Some(other) => return Err(format!("--emit={other}: obj, llvm and bc are written (asm comes with the assembly printer)").into()),
+        // the module after its passes as MLIR bytecode, as `mlir-opt --emit-bytecode`
+        Some("mlirbc") => {
+            // a module, not `parse_op`: the printed text may open with attribute aliases (`#map = ...`)
+            let module = host.opt.parse(&out)?;
+            let op = module.items.into_iter().find_map(|i| if let mlirformat::Item::Op(o) = i { Some(o) } else { None }).ok_or("no op to write")?;
+            let writer = host.binaries.writer(mlirbytecode::BytecodeFormat::NAME).ok_or("no MLIR bytecode writer")?;
+            let bytes = writer.write(&op, &x)?;
+            match inv.output.as_deref() {
+                None | Some("-") => std::io::Write::write_all(&mut std::io::stdout(), &bytes)?,
+                Some(path) => std::fs::write(path, bytes)?,
+            }
+            return Ok(());
+        }
+        Some(other) => return Err(format!("--emit={other}: obj, llvm, bc and mlirbc are written (asm comes with the assembly printer)").into()),
     }
     match inv.output.as_deref() {
         None | Some("-") => print!("{out}"),

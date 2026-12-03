@@ -243,6 +243,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mliruno"
+version = "0.1.0"
+dependencies = [
+ "mlirbytecode",
+ "mlirformat",
+ "moremath",
+]
+
+[[package]]
 name = "moremath"
 version = "0.2.3"
 dependencies = [

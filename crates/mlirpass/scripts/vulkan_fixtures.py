@@ -4,7 +4,8 @@ and a vanilla mlir-opt 23.1.5.
 
 For every test it writes, under tests/fixtures/:
 
-    Integration__GPU__Vulkan__<name>.in.mlir   the test as mlir-opt reads it, generic
+    Integration__GPU__Vulkan__<name>.in.mlir   the test as mlir-opt reads it, generic; left out when
+                                              it is the corpus's tests/corpus/generic/<same>.mlir
     Integration__GPU__Vulkan__<name>.check     its FileCheck lines (`CHECK:` / `CHECK-COUNT-N:`),
                                               and `PIPELINE: <options>` for its runner pipeline
 
@@ -15,6 +16,8 @@ import argparse
 import re
 import subprocess
 from pathlib import Path
+
+from fixtures import same_as_corpus
 
 
 def main():
@@ -34,7 +37,11 @@ def main():
         checks = [m.group(0).strip() for m in re.finditer(r"CHECK(-COUNT-\d+)?:.*", text)]
         pipeline = re.search(r"-test-vulkan-runner-pipeline(=\S+)?", text)
         options = pipeline.group(1)[1:] if pipeline and pipeline.group(1) else ""
-        (out / f"{stem}.in.mlir").write_text(generic.stdout)
+        given = out / f"{stem}.in.mlir"
+        if same_as_corpus(stem, generic.stdout):
+            given.unlink(missing_ok=True)
+        else:
+            given.write_text(generic.stdout)
         (out / f"{stem}.check").write_text(f"PIPELINE: {options}\n" + "".join(c + "\n" for c in checks))
         print(f"{stem}: {len(checks)} checks")
 

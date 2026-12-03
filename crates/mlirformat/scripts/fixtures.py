@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Adds to tests/fixtures/ every llvm-project `mlir/test` file that a vanilla mlir-opt 23.1.5 reads.
+"""Adds every llvm-project `mlir/test` file that a vanilla mlir-opt 23.1.5 reads to tests/fixtures/ and the workspace's tests/corpus/.
 
     python3 scripts/fixtures.py --llvm $LLVM --mlir-opt /usr/lib/llvm-22/bin/mlir-opt
 
 For each `mlir/test/<path>.mlir` it writes, named by the path with `/` turned into `__` (and a
 leading `Dialect/` dropped: `Dialect/Affine/ops.mlir` ⇒ `Affine__ops.mlir`):
 
-    upstream/<name>.mlir   the test file as llvm-project has it
-    custom/<name>.mlir     `mlir-opt --allow-unregistered-dialect --split-input-file` (no pass run)
-    generic/<name>.mlir    the same with `--mlir-print-op-generic`
+    tests/corpus/upstream/<name>.mlir   the test file as llvm-project has it (the workspace's)
+    tests/corpus/generic/<name>.mlir    `mlir-opt --allow-unregistered-dialect --split-input-file
+                                        --mlir-print-op-generic` (no pass run; the workspace's)
+    tests/fixtures/custom/<name>.mlir   the same without `--mlir-print-op-generic` (this crate's)
 
 `-verify-diagnostics` is added when a RUN line has it (the chunks that fail on purpose are left
 out of the output). When mlir-opt fails on a file, or does not read back what it printed, its chunks are taken one
@@ -17,7 +18,7 @@ skipped; such a file gets no `upstream/` copy (its rejected chunks are not compa
 already there are kept; `--force` rewrites them.
 
 Then, for every `upstream/` file, which of its `// -----` chunks mlir-opt rejects when it only
-reads it (no pass), written to `rejected/<name>.txt`, one line per rejected chunk:
+reads it (no pass), written to tests/fixtures/rejected/<name>.txt, one line per rejected chunk:
 
     <chunk index>\t<parse|verify>\t<mlir-opt's first error>
 
@@ -48,6 +49,8 @@ def main():
     opts = ap.parse_args()
     root = Path(opts.llvm) / "mlir" / "test"
     out = Path(__file__).resolve().parent.parent / "tests" / "fixtures"
+    # The workspace's corpus of upstream inputs, shared with mlirpass's fixtures
+    corpus = Path(__file__).resolve().parents[3] / "tests" / "corpus"
 
     def run(args, stdin=None):
         return subprocess.run([opts.mlir_opt, *FLAGS, *args], input=stdin, capture_output=True, text=True, timeout=120)
@@ -83,9 +86,9 @@ def main():
             return "skipped: timeout"
         # `upstream/` (what the rejection tests read) only for a file mlir-opt reads whole.
         if whole:
-            (out / "upstream" / f"{name}.mlir").write_text(text)
+            (corpus / "upstream" / f"{name}.mlir").write_text(text)
         (out / "custom" / f"{name}.mlir").write_text(kept[0])
-        (out / "generic" / f"{name}.mlir").write_text(kept[1])
+        (corpus / "generic" / f"{name}.mlir").write_text(kept[1])
         return "added" if whole else "added: some chunks"
 
     def verdicts(path: Path) -> int:
@@ -118,7 +121,7 @@ def main():
         print(f"{n:5} {r}")
     (out / "rejected").mkdir(exist_ok=True)
     with ThreadPoolExecutor() as pool:
-        rejected = sum(pool.map(verdicts, sorted((out / "upstream").glob("*.mlir"))))
+        rejected = sum(pool.map(verdicts, sorted((corpus / "upstream").glob("*.mlir"))))
     print(f"{rejected:5} upstream chunks mlir-opt rejects (rejected/)")
 
 
