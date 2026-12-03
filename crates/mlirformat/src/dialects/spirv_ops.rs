@@ -10,7 +10,14 @@ use alloc::vec::Vec;
 use core::fmt::{self, Write};
 
 pub fn templates() -> Vec<Template> {
-    alloc::vec![by_hand(spirv::ModuleOp::template(), parse_module, print_module), by_hand(spirv::FuncOp::template(), parse_func, print_func)]
+    alloc::vec![
+        by_hand(spirv::ModuleOp::template(), parse_module, print_module),
+        by_hand(spirv::FuncOp::template(), parse_func, print_func),
+        by_hand(spirv::IAddCarryOp::template(), parse_extended::<0>, print_extended),
+        by_hand(spirv::ISubBorrowOp::template(), parse_extended::<1>, print_extended),
+        by_hand(spirv::SMulExtendedOp::template(), parse_extended::<2>, print_extended),
+        by_hand(spirv::UMulExtendedOp::template(), parse_extended::<3>, print_extended),
+    ]
 }
 
 /// `spirv.module [@name] Logical GLSL450 [requires #spirv.vce<..>] [attributes {..}] { .. }`
@@ -925,4 +932,63 @@ impl crate::common::Parse for BranchConditionalOp<'_> {
         };
         Self::owned(op, p)
     }
+}
+
+/// The ops of two results in a struct (`parseArithmeticExtendedBinaryOp`, SPIRVOps.cpp)
+const EXTENDED: [&str; 4] = ["spirv.IAddCarry", "spirv.ISubBorrow", "spirv.SMulExtended", "spirv.UMulExtended"];
+
+/// The text of the first member of `!spirv.struct<(t, ..)>`
+fn first_member(t: &crate::common::Type<'_>) -> Option<alloc::string::String> {
+    let crate::common::Type::Extended(e) = t else { return None };
+    if e.name != "spirv.struct" {
+        return None;
+    }
+    let inner = e.inner()?.trim().strip_prefix('(')?;
+    let mut depth = 0i32;
+    for (i, c) in inner.char_indices() {
+        match c {
+            '<' | '(' | '[' | '{' => depth += 1,
+            '>' | ')' | ']' | '}' if depth > 0 => depth -= 1,
+            ',' | ')' if depth == 0 => return Some(inner[..i].trim().into()),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// `spirv.IAddCarry {attrs} %a, %b : !spirv.struct<(t, t)>`: both operands the first member's type
+fn parse_extended<'a, const K: usize>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    let name = EXTENDED[K];
+    let dict = p.opt_dict()?;
+    let operands = hand::values(p)?;
+    p.expect(":")?;
+    let result = p.ty()?;
+    let Some(member) = first_member(&result) else { return p.err("expected spirv.struct type with two members") };
+    let member = match Parser::read(&member, |q| q.ty()) {
+        Ok(t) => t.owned(),
+        Err(e) => return p.err(alloc::format!("{e:?}")),
+    };
+    let inputs = operands.iter().map(|_| member.clone()).collect();
+    let (properties, attributes) = split(p, name, Vec::new(), dict);
+    let loc = p.opt_loc()?;
+    Ok(Operation { name: Str::Borrowed(name), operands, properties, attributes, ty: crate::common::FunctionType { inputs, results: alloc::vec![result] }, loc, ..Operation::default() })
+}
+
+fn print_extended(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    let [result] = op.ty.results.as_slice() else { return None };
+    let member = first_member(result)?;
+    if op.ty.inputs.iter().any(|t| alloc::format!("{t}") != member) {
+        return None;
+    }
+    let attrs = visible(op, &[]);
+    Some((|| {
+        p.op_name(&op.name)?;
+        p.write_char(' ')?;
+        if !attrs.is_empty() {
+            p.attr_dict("", &attrs, &[])?;
+        }
+        p.values(&op.operands, ", ")?;
+        write!(p, " : {result}")?;
+        p.loc(&op.loc)
+    })())
 }
