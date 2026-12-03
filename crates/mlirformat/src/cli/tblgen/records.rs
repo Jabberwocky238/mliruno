@@ -562,7 +562,15 @@ impl Records {
             return (format!("#[attr({name}, dense = {el:?}{default})]"), ty.into());
         }
         let default = filled.then(|| self.text(constraint, "defaultValue")).flatten();
-        if let Some(int) = chain.iter().find_map(|c| Self::int_attr(c)) {
+        // an integer attribute by its value type (`TypedAttrBase<Index, "IntegerAttr", ..>`)
+        let typed_int = |c: &str| {
+            (storage(c)? == "IntegerAttr").then_some(())?;
+            match self.field(c, "valueType").and_then(Self::def_of)? {
+                "Index" => Some(String::from("index")),
+                t => Self::int_attr(&format!("{t}Attr")),
+            }
+        };
+        if let Some(int) = chain.iter().find_map(|c| Self::int_attr(c).or_else(|| typed_int(c))) {
             let number = default.and_then(|v| v.parse::<i64>().ok().or_else(|| i64::from_str_radix(v.strip_prefix("0x")?, 16).ok()));
             return match number {
                 Some(v) => (format!("#[attr({name}, int = \"{int}\", default = \"{v}\")]"), "Option<Attribute<'a>>".into()),

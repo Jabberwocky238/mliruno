@@ -46,10 +46,15 @@ pub fn visible<'a>(op: &Operation<'a>, elide: &[&str]) -> Vec<NamedAttr<'a>> {
 /// `props` with the inherent attributes of `dict` and the defaults of those left out, and the
 /// rest of `dict`
 pub fn split<'a>(p: &Parser<'a, '_>, name: &str, mut props: Vec<NamedAttr<'a>>, dict: Vec<NamedAttr<'a>>) -> (Option<Attribute<'a>>, Vec<NamedAttr<'a>>) {
-    let inherent = p.opt().op_info(name).map_or(&[][..], |i| i.inherent);
+    // (an op with no traits recorded: the attributes of its struct)
+    let schema = p.opt().template(name).filter(|_| p.opt().op_info(name).is_none()).map(|t| (t.schema)());
+    let inherent = |n: &str| match &schema {
+        Some(s) => s.field(n).is_some_and(|f| matches!(f.role, crate::common::Role::Prop { .. })),
+        None => p.opt().op_info(name).is_some_and(|i| i.inherent.contains(&n)),
+    };
     let mut attrs = Vec::new();
     for a in dict {
-        if inherent.contains(&&*a.name) { props.push(a) } else { attrs.push(a) }
+        if inherent(&a.name) { props.push(a) } else { attrs.push(a) }
     }
     // the properties of a default the text leaves out, as MLIR's parser sets them
     if let Some(t) = p.opt().template(name) {

@@ -164,6 +164,11 @@ impl<'a> Ir<'a> {
         self.shadowing.push(r);
     }
 
+    /// Whether the entry arguments of `r` may shadow the names around it
+    pub(crate) fn shadows(&self, r: RegionId) -> bool {
+        self.shadowing.contains(&r)
+    }
+
     /// A use of the value `%name#index`, read in segment `seg`, to look up once the names are known
     pub(crate) fn value_ref(&mut self, seg: u32, name: Str<'a>, index: Option<u32>) -> ValueId {
         ValueId::at(seg, REF | self.value_refs.push(seg, (name, index)))

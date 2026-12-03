@@ -36,6 +36,8 @@ fn parse_module<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     }
     let dict = if p.eat_kw("attributes") { p.dict()? } else { Vec::new() };
     let body = p.region()?;
+    // (at least one block, as MLIR makes it)
+    p.ensure_block(body, "bb0");
     let (properties, attributes) = split(p, "spirv.module", props, dict);
     let loc = p.opt_loc()?;
     Ok(Operation { name: Str::Borrowed("spirv.module"), properties, attributes, regions: alloc::vec![body], loc, ..Operation::default() })
@@ -186,7 +188,11 @@ impl crate::common::Parse for SpecConstantOp<'_> {
         let mut attrs = Vec::new();
         if p.eat_kw("spec_id") {
             p.expect("(")?;
-            let id = p.attr()?;
+            // (an integer written untyped: an i64, as MLIR reads it)
+            let id = match p.attr()? {
+                Attribute::Int { lit, ty: None } => Attribute::Int { lit, ty: Some(crate::Type::int(64)) },
+                a => a,
+            };
             p.expect(")")?;
             attrs.push(crate::common::NamedAttr { name: "spec_id".into(), value: Some(id) });
         }

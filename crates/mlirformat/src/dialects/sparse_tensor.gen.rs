@@ -37,9 +37,9 @@ pub struct ExtractIterSpaceOp<'a> {
     pub tensor: ValueId,
     #[slot(parent_iter_ty, name = "parentIter")]
     pub parent_iter: Vec<ValueId>,
-    #[attr(name = "loLvl")]
+    #[attr(name = "loLvl", int = "index")]
     pub lo_lvl: Attribute<'a>,
-    #[attr(name = "hiLvl")]
+    #[attr(name = "hiLvl", int = "index")]
     pub hi_lvl: Attribute<'a>,
     pub tensor_ty: Type<'a>,
     pub parent_iter_ty: Vec<Type<'a>>,
@@ -304,6 +304,7 @@ pub struct CompressOp<'a> {
 pub struct ConcatenateOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,
+    #[attr(int = "index")]
     pub dimension: Attribute<'a>,
     pub inputs_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
@@ -571,6 +572,7 @@ pub struct GetStorageSpecifierOp<'a> {
     pub specifier: ValueId,
     #[attr(name = "specifierKind", dialect = "sparse_tensor<kind")]
     pub specifier_kind: Attribute<'a>,
+    #[attr(int = "index")]
     pub level: Option<Attribute<'a>>,
     #[dtype(strip = "sparse_tensor.storage_specifier")]
     pub specifier_ty: Type<'a>,
@@ -1034,6 +1036,7 @@ pub struct SetStorageSpecifierOp<'a> {
     pub value: ValueId,
     #[attr(name = "specifierKind", dialect = "sparse_tensor<kind")]
     pub specifier_kind: Attribute<'a>,
+    #[attr(int = "index")]
     pub level: Option<Attribute<'a>>,
     #[dtype(is = index)]
     pub value_ty: Type<'a>,
@@ -1170,6 +1173,7 @@ pub struct ToCoordinatesBufferOp<'a> {
 pub struct ToCoordinatesOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,
+    #[attr(int = "index")]
     pub level: Attribute<'a>,
     pub tensor_ty: Type<'a>,
     pub result: Type<'a>,
@@ -1197,6 +1201,7 @@ pub struct ToCoordinatesOp<'a> {
 pub struct ToPositionsOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,
+    #[attr(int = "index")]
     pub level: Attribute<'a>,
     pub tensor_ty: Type<'a>,
     pub result: Type<'a>,

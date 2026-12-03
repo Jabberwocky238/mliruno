@@ -336,7 +336,7 @@ impl<'x> Verify<'x> for Operation<'x> {
     fn verify(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
         v.loc(&self.loc)?;
         if let Some(ir) = v.ir {
-            let entry_names = || self.regions.iter().filter_map(|r| ir.blocks(*r).first()).flat_map(|b| &ir.node(*b).args).filter_map(|a| v.spelled(a.value)).map(|(n, _)| n);
+            let entry_names = || self.regions.iter().filter(|r| !ir.shadows(**r)).filter_map(|r| ir.blocks(*r).first()).flat_map(|b| &ir.node(*b).args).filter_map(|a| v.spelled(a.value)).map(|(n, _)| n);
             if let Some((name, _)) = self.operands.iter().filter_map(|u| v.spelled(*u)).find(|(n, _)| entry_names().any(|a| a == *n)) {
                 return Err(Invalid::RegionArgInUse(name.into()));
             }

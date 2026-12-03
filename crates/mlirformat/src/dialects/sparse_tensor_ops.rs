@@ -334,7 +334,8 @@ impl Parse for CoIterateOp<'_> {
                 args.push(p.new_arg(name, t, None));
             }
             p.set_entry_args(region, args);
-            cases.push(Attribute::Int { lit: Str::Owned(format!("{set}")), ty: Some(Type::int(64)) });
+            // (an i64 in an array, written untyped)
+            cases.push(Attribute::Int { lit: Str::Owned(format!("{set}")), ty: None });
             case_regions.push(region);
         }
         let attrs = p.opt_dict()?;
