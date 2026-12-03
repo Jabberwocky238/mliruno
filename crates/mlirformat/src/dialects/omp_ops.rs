@@ -58,6 +58,7 @@ enum Cl {
     Detach,
     Device,
     DistSchedule,
+    DynGroupprivate,
     Final,
     Grainsize,
     Hint,
@@ -65,6 +66,7 @@ enum Cl {
     IsDevicePtr,
     Linear,
     MapEntries,
+    MapIterated,
     MemoryOrder,
     Mergeable,
     Nogroup,
@@ -130,7 +132,7 @@ fn desc(name: &str) -> Option<Desc> {
     use Rg::*;
     let (shape, clauses, args): (Shape, &'static [Cl], &'static [Rg]) = match name {
         "omp.parallel" => (Shape::Region, &[Allocate, If, NumThreads, ProcBind], &[Private, Reduction]),
-        "omp.teams" => (Shape::Region, &[Allocate, If, NumTeams, ThreadLimit], &[Private, Reduction]),
+        "omp.teams" => (Shape::Region, &[Allocate, DynGroupprivate, If, NumTeams, ThreadLimit], &[Private, Reduction]),
         "omp.sections" => (Shape::Region, &[Allocate, Nowait], &[Private, Reduction]),
         "omp.scope" => (Shape::Region, &[Allocate, Nowait], &[Private, Reduction]),
         "omp.single" => (Shape::Region, &[Allocate, Copyprivate, Nowait], &[Private]),
@@ -139,7 +141,7 @@ fn desc(name: &str) -> Option<Desc> {
         "omp.distribute" => (Shape::Region, &[Allocate, DistSchedule, Order], &[Private]),
         "omp.task" => (Shape::Region, &[Affinity, Allocate, Depend, Final, If, Mergeable, Priority, Untied, Detach], &[InReduction, Private]),
         "omp.taskgroup" => (Shape::Region, &[Allocate], &[TaskReduction]),
-        "omp.target" => (Shape::Target, &[Allocate, Depend, Device, If, IsDevicePtr, Nowait, ThreadLimit], &[HasDeviceAddr, HostEval, InReduction, Map, Private]),
+        "omp.target" => (Shape::Target, &[Allocate, Depend, Device, DynGroupprivate, If, IsDevicePtr, Nowait, ThreadLimit, MapIterated], &[HasDeviceAddr, HostEval, InReduction, Map, Private]),
         "omp.taskwait" => (Shape::Bare, &[Depend, Nowait], &[]),
         "omp.atomic.read" => (Shape::Read, &[Hint, MemoryOrder], &[]),
         "omp.atomic.write" => (Shape::Write, &[Hint, MemoryOrder], &[]),
@@ -147,7 +149,7 @@ fn desc(name: &str) -> Option<Desc> {
         "omp.atomic.capture" => (Shape::Capture, &[Hint, MemoryOrder], &[]),
         "omp.critical.declare" => (Shape::Critical, &[Hint], &[]),
         "omp.taskloop.context" => (Shape::Region, &[Allocate, Final, Grainsize, If, Mergeable, Nogroup, NumTasks, Priority, Untied], &[InReduction, Private, Reduction]),
-        "omp.target_data" => (Shape::Region, &[Device, If, MapEntries], &[UseDeviceAddr, UseDevicePtr]),
+        "omp.target_data" => (Shape::Region, &[Device, If, MapEntries, MapIterated], &[UseDeviceAddr, UseDevicePtr]),
         _ => return None,
     };
     Some(Desc { shape, clauses, args })
@@ -242,6 +244,7 @@ impl Cl {
             Cl::Detach => "detach",
             Cl::Device => "device",
             Cl::DistSchedule => "dist_schedule_static",
+            Cl::DynGroupprivate => "dyn_groupprivate",
             Cl::Final => "final",
             Cl::Grainsize => "grainsize",
             Cl::Hint => "hint",
@@ -249,6 +252,7 @@ impl Cl {
             Cl::IsDevicePtr => "is_device_ptr",
             Cl::Linear => "linear",
             Cl::MapEntries => "map_entries",
+            Cl::MapIterated => "map_iterated",
             Cl::MemoryOrder => "memory_order",
             Cl::Mergeable => "mergeable",
             Cl::Nogroup => "nogroup",
@@ -287,6 +291,7 @@ impl Cl {
             Cl::Order => &["order", "order_mod"],
             Cl::Ordered => &["ordered"],
             Cl::ProcBind => &["proc_bind_kind"],
+            Cl::DynGroupprivate => &["dyn_groupprivate_access_group", "dyn_groupprivate_fallback"],
             Cl::Safelen => &["safelen"],
             Cl::Schedule => &["schedule_kind", "schedule_mod", "schedule_simd"],
             Cl::Simdlen => &["simdlen"],
@@ -401,10 +406,11 @@ impl Cl {
                 }
                 r.prop("hint", Attribute::i64(hint));
             }
-            Cl::IsDevicePtr | Cl::MapEntries | Cl::Nontemporal | Cl::NumThreads | Cl::ThreadLimit => {
+            Cl::IsDevicePtr | Cl::MapEntries | Cl::MapIterated | Cl::Nontemporal | Cl::NumThreads | Cl::ThreadLimit => {
                 let seg = match self {
                     Cl::IsDevicePtr => "is_device_ptr_vars",
                     Cl::MapEntries => "map_vars",
+                    Cl::MapIterated => "map_iterated",
                     Cl::Nontemporal => "nontemporal_vars",
                     Cl::NumThreads => "num_threads_vars",
                     _ => "thread_limit_vars",
@@ -491,6 +497,29 @@ impl Cl {
             Cl::ProcBind => {
                 let case = p.ident()?;
                 r.prop("proc_bind_kind", omp_enum("procbindkind", case, false));
+                p.expect(")")?;
+            }
+            // `cgroup, fallback(null), %size : t` (`parseDynGroupprivateClause`), any of them
+            Cl::DynGroupprivate => {
+                loop {
+                    if p.eat_kw("cgroup") {
+                        r.prop("dyn_groupprivate_access_group", omp_enum("access_group_modifier", "cgroup", true));
+                    } else if p.eat_kw("fallback") {
+                        p.expect("(")?;
+                        let case = p.ident()?;
+                        if !matches!(case, "abort" | "null" | "default_mem") {
+                            return p.err(format!("invalid fallback modifier '{case}'"));
+                        }
+                        r.prop("dyn_groupprivate_fallback", omp_enum("fallback_modifier", case, true));
+                        p.expect(")")?;
+                    } else {
+                        let (v, t) = typed(p)?;
+                        r.push("dyn_groupprivate_size", v, t);
+                    }
+                    if !p.eat(",") {
+                        break;
+                    }
+                }
                 p.expect(")")?;
             }
             Cl::Schedule => {
@@ -597,10 +626,11 @@ impl Cl {
                 }
                 ["uncontended", "contended", "nonspeculative", "speculative"].iter().enumerate().filter(|(i, _)| hint & (1 << i) != 0).map(|(_, h)| *h).collect::<Vec<_>>().join(", ")
             }
-            Cl::IsDevicePtr | Cl::MapEntries | Cl::Nontemporal | Cl::NumThreads | Cl::ThreadLimit => {
+            Cl::IsDevicePtr | Cl::MapEntries | Cl::MapIterated | Cl::Nontemporal | Cl::NumThreads | Cl::ThreadLimit => {
                 let seg = match self {
                     Cl::IsDevicePtr => "is_device_ptr_vars",
                     Cl::MapEntries => "map_vars",
+                    Cl::MapIterated => "map_iterated",
                     Cl::Nontemporal => "nontemporal_vars",
                     Cl::NumThreads => "num_threads_vars",
                     _ => "thread_limit_vars",
@@ -662,6 +692,23 @@ impl Cl {
             }
             Cl::Ordered | Cl::Safelen | Cl::Simdlen => format!("{}", v.prop(self.keyword())?.int().ok()?),
             Cl::ProcBind => String::from(case_of(v.prop("proc_bind_kind")?, "procbindkind")?),
+            Cl::DynGroupprivate => {
+                let mut out = Vec::new();
+                if let Some(a) = v.prop("dyn_groupprivate_access_group") {
+                    out.push(String::from(case_of(a, "access_group_modifier")?));
+                }
+                if let Some(a) = v.prop("dyn_groupprivate_fallback") {
+                    out.push(format!("fallback({})", case_of(a, "fallback_modifier")?));
+                }
+                let (vs, ts) = v.seg("dyn_groupprivate_size");
+                if let Some(x) = vs.first() {
+                    out.push(format!("{} : {}", t(*x), ts[0]));
+                }
+                if out.is_empty() {
+                    return None;
+                }
+                out.join(", ")
+            }
             Cl::Schedule => {
                 let mut s = String::from(case_of(v.prop("schedule_kind")?, "schedulekind")?);
                 let (cs, cts) = v.seg("schedule_chunk");
