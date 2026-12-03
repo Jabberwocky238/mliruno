@@ -160,7 +160,14 @@ const CPP_FORMATS: &[(&str, &str)] = &[
 ];
 
 /// Result types an op's C++ infers (`inferReturnTypes`): the def, the result, and the rule
-const CPP_INFER: [(&str, &str, &str); 2] = [("WasmSSA_LocalGetOp", "result", "el = localVar"), ("WasmSSA_LocalTeeOp", "result", "el = localVar")];
+const CPP_INFER: &[(&str, &str, &str)] = &[
+    ("WasmSSA_LocalGetOp", "result", "el = localVar"),
+    ("WasmSSA_LocalTeeOp", "result", "el = localVar"),
+    ("BVConstantOp", "result", "of = value"),
+    ("LLVM_MetadataAsValueOp", "res", "is = !llvm.metadata"),
+    // a pointer and offsets: as many pointers as offsets
+    ("Ptr_PtrAddOp", "result", "spread = base, by = offset"),
+];
 
 const GENERIC_ONLY: &[(&str, &str)] = &[
     ("omp.groupprivate", "the device type attribute's own syntax not matched yet"),
@@ -168,14 +175,6 @@ const GENERIC_ONLY: &[(&str, &str)] = &[
     ("shard.update_halo", "`split_axes` in the `[..]` syntax of its own attribute not matched yet"),
     ("transform.bufferization.one_shot_bufferize", "custom form not matched yet"),
     ("transform.structured.bufferize_to_allocation", "custom form not matched yet"),
-    ("ptr.from_ptr", "custom form not matched yet"),
-    ("ptr.gather", "custom form not matched yet"),
-    ("ptr.load", "custom form not matched yet"),
-    ("ptr.masked_load", "custom form not matched yet"),
-    ("ptr.masked_store", "custom form not matched yet"),
-    ("ptr.ptr_diff", "custom form not matched yet"),
-    ("ptr.scatter", "custom form not matched yet"),
-    ("ptr.store", "custom form not matched yet"),
     ("shard.sharding", "`split_axes` in the `[..]` syntax of its own attribute not matched yet"),
 ];
 
@@ -370,7 +369,7 @@ impl Records {
     }
 
     fn int_enum(&self, attr: &str) -> Option<(String, Vec<(String, i64)>, u64)> {
-        if !self.is_a(attr, "IntEnumAttr") && !self.is_a(attr, "IntEnumAttrInfo") {
+        if !self.is_a(attr, "IntEnumAttr") && !self.is_a(attr, "IntEnumAttrInfo") && !self.is_a(attr, "IntEnum") {
             return None;
         }
         let cases: Vec<(String, i64)> = self
@@ -390,6 +389,8 @@ impl Records {
     }
 
     fn bit_enum_prop(&self, prop: &str) -> Option<(String, u64, Option<i64>)> {
+        // (a `DefaultValuedProp`'s default is its own, not its base's)
+        let outer_default = self.text(prop, "defaultValue").filter(|v| !v.is_empty());
         let wrapped = self.field(prop, "baseProperty").and_then(Self::def_of);
         let prop = wrapped.filter(|_| !self.is_a(prop, "EnumProp")).unwrap_or(prop);
         if !self.is_a(prop, "EnumProp") || self.field(prop, "storeInCustomAttribute").and_then(Json::as_i64) == Some(1) {
@@ -404,7 +405,7 @@ impl Records {
             Some(format!("{}={}", self.text(c, "str")?, self.field(c, "value")?.as_i64()?))
         }).collect();
         let (mnemonic, sep) = (self.text(prop, "mnemonic").unwrap_or(""), self.text(info, "separator").unwrap_or("|"));
-        let default = self.text(prop, "defaultValue").and_then(|v| self.case_value(info, v.rsplit("::").next()?));
+        let default = outer_default.or_else(|| self.text(prop, "defaultValue")).and_then(|v| self.case_value(info, v.rsplit("::").next()?));
         Some((format!("{mnemonic}/{sep}/{}", cases.join(";")), self.field(info, "bitwidth").and_then(Json::as_u64).unwrap_or(32), default))
     }
 
@@ -492,7 +493,12 @@ impl Records {
                 None => (format!("#[attr({name}, int = \"i{width}\", bits = {bits:?})]"), "Attribute<'a>".into()),
             };
         }
-        if let Some((enum_rec, (rust, cases, width))) = core::iter::once(base).chain(chain.iter().skip(2).copied()).find_map(|c| Some((c, self.int_enum(c)?))) {
+        // an `EnumProp` of an integer enum (its `IntegerAttr` the generic form's): its cases' keywords
+        let enum_prop = {
+            let p = self.field(constraint, "baseProperty").and_then(Self::def_of).filter(|_| !self.is_a(constraint, "EnumProp")).unwrap_or(constraint);
+            (self.is_a(p, "EnumProp") && self.field(p, "storeInCustomAttribute").and_then(Json::as_i64) != Some(1)).then(|| self.field(p, "enum").and_then(Self::def_of)).flatten()
+        };
+        if let Some((enum_rec, (rust, cases, width))) = enum_prop.into_iter().chain(core::iter::once(base)).chain(chain.iter().skip(2).copied()).find_map(|c| Some((c, self.int_enum(c)?))) {
             dialect.enums.insert(rust.clone(), cases);
             let default = filled.then(|| chain.iter().find_map(|c| self.text(c, "defaultValue").filter(|v| !v.is_empty()))).flatten().and_then(|v| self.case_value(enum_rec, v.rsplit("::").next()?));
             return match default {
@@ -738,7 +744,7 @@ impl Records {
                             infer.insert(rhs, format!("i1 = {}", groups[lhs].name));
                             Vec::new()
                         }
-                        _ if plain.split_whitespace().collect::<String>().ends_with("($_self).cloneWith({},IntegerType::get($_ctxt,1))") => {
+                        _ if ["($_self).cloneWith({},IntegerType::get($_ctxt,1))", "($_self).clone(IntegerType::get($_self.getContext(),1))"].iter().any(|t| plain.split_whitespace().collect::<String>().ends_with(t)) => {
                             infer.insert(rhs, format!("i1 = {}", groups[lhs].name));
                             Vec::new()
                         }
@@ -780,7 +786,7 @@ impl Records {
             }
         }
         // result types C++'s `inferReturnTypes` works out, by the def of the op
-        for (def, result, rule) in CPP_INFER {
+        for &(def, result, rule) in CPP_INFER {
             if op == def
                 && let Some(r) = index(result)
             {
@@ -839,7 +845,15 @@ impl Records {
             let rule = infer.iter().find(|(i, _)| classes[**i] == c).map(|(_, r)| {
                 let (kind, target) = r.split_once(" = ").unwrap_or((r, ""));
                 // (`of` names an attribute, not a group's type)
-                if kind == "of" { format!("of = {target}") } else { format!("{kind} = {}", Self::ident(&var_name(target))) }
+                match kind {
+                    "of" => format!("of = {target}"),
+                    "is" => format!("is = {target:?}"),
+                    "spread" => {
+                        let (x, by) = target.split_once(", by = ").unwrap_or((target, target));
+                        format!("spread = {}, by = {}", Self::ident(&var_name(x)), Self::ident(&var_name(by)))
+                    }
+                    _ => format!("{kind} = {}", Self::ident(&var_name(target))),
+                }
             });
             rule.or_else(|| class_fixed(c).map(|t| if t.contains(['!', '<']) { format!("is = {t:?}") } else { format!("is = {t}") }))
         };
@@ -936,7 +950,9 @@ impl Records {
                 let of_operands = groups.first().is_some_and(|g| operands.first() == Some(g));
                 // several variadic results: the same size each
                 let several = !of_operands && groups.iter().filter(|(_, v)| *v).count() > 1;
-                return (typed && (of_operands || several)).then(|| format!("type({})", groups.iter().map(|(n, _)| format!("${n}")).collect::<Vec<_>>().join(", ")));
+                // one variadic result among others: as many types as the results left over
+                let one = !of_operands && groups.iter().filter(|(_, v)| *v).count() == 1;
+                return (typed && (of_operands || several || one)).then(|| format!("type({})", groups.iter().map(|(n, _)| format!("${n}")).collect::<Vec<_>>().join(", ")));
             }
             let one = |(n, _): &(String, bool)| if typed { format!("qualified(type(${n}))") } else { format!("${n}") };
             Some(groups.iter().map(one).collect::<Vec<_>>().join(" `,` "))

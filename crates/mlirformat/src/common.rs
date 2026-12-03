@@ -677,6 +677,9 @@ pub enum Infer {
     PdlRangeOf(&'static str),
     /// The `!pdl.value` (or range of) a `!pdl.type` (or range of) is the type of
     PdlValueOf(&'static str),
+    /// The first's type, spread over the second's shape where only the second is shaped (`ptr.ptr_add`
+    /// of a pointer and a vector of offsets is a vector of pointers)
+    Spread(&'static str, &'static str),
     Width(&'static str),
     Svbool(&'static str),
     OuterTile(&'static str),

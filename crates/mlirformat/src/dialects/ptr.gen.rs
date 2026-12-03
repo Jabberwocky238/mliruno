@@ -3,6 +3,38 @@
 
 use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec as Vec};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, mlirformat::__serde::Serialize, mlirformat::__serde::Deserialize, mlir::Cases)]
+#[serde(crate = "mlirformat::__serde")]
+pub enum AtomicOrdering {
+    #[serde(rename = "not_atomic")]
+    NotAtomic,
+    #[serde(rename = "unordered")]
+    Unordered,
+    #[serde(rename = "monotonic")]
+    Monotonic,
+    #[serde(rename = "acquire")]
+    Acquire,
+    #[serde(rename = "release")]
+    Release,
+    #[serde(rename = "acq_rel")]
+    AcqRel,
+    #[serde(rename = "seq_cst")]
+    SeqCst,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, mlirformat::__serde::Serialize, mlirformat::__serde::Deserialize, mlir::Cases)]
+#[serde(crate = "mlirformat::__serde")]
+pub enum PtrAddFlags {
+    #[serde(rename = "none")]
+    None,
+    #[serde(rename = "nusw")]
+    Nusw,
+    #[serde(rename = "nuw")]
+    Nuw,
+    #[serde(rename = "inbounds")]
+    Inbounds,
+}
+
 /// `ptr.constant`: Pointer constant operation
 ///
 /// The `constant` operation produces a pointer constant. The attribute must be
@@ -41,9 +73,7 @@ pub struct ConstantOp<'a> {
 /// // Cast the `%ptr` to a memref without utilizing metadata.
 /// %memref = ptr.from_ptr %ptr : !ptr.ptr<#ptr.generic_space> -> memref<f32, #ptr.generic_space>
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("ptr.from_ptr", results(result))]
+#[mlir::op("ptr.from_ptr", format = "$ptr (`metadata` $metadata^)? attr-dict `:` type($ptr) `->` type($result)", results(result))]
 pub struct FromPtrOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
@@ -76,9 +106,7 @@ pub struct FromPtrOp<'a> {
 /// %result = ptr.gather %ptrs, %mask, %passthrough alignment = 8 :
 ///   vector<4x!ptr.ptr<#ptr.generic_space>> -> vector<4xf32>
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("ptr.gather", results(result))]
+#[mlir::op("ptr.gather", format = "$ptrs `,` $mask `,` $passthrough (`alignment` `=` $alignment^)? attr-dict `:` type($ptrs) `->` type($result)", results(result))]
 pub struct GatherOp<'a> {
     #[slot(ptrs_ty)]
     pub ptrs: ValueId,
@@ -89,6 +117,7 @@ pub struct GatherOp<'a> {
     #[attr(prop = "?i64", default = "[]")]
     pub alignment: Option<Attribute<'a>>,
     pub ptrs_ty: Type<'a>,
+    #[dtype(i1 = result)]
     pub mask_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -137,9 +166,7 @@ pub struct GetMetadataOp<'a> {
 /// `volatile_`, `nontemporal`, `invariant`, `invariant_group`, `ordering`,
 /// and `syncscope`:
 /// https://llvm.org/docs/LangRef.html#load-instruction
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("ptr.load", results(value))]
+#[mlir::op("ptr.load", format = "(`volatile` $volatile_^)? $ptr (`atomic` (`syncscope` `(` $syncscope^ `)`)? $ordering^)? oilist( `nontemporal` $nontemporal | `invariant` $invariant | `invariant_group` $invariantGroup | `alignment` `=` $alignment ) attr-dict `:` qualified(type($ptr)) `->` type($value)", results(value))]
 pub struct LoadOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
@@ -153,7 +180,8 @@ pub struct LoadOp<'a> {
     pub invariant: bool,
     #[attr(name = "invariantGroup", unit_prop)]
     pub invariant_group: bool,
-    pub ordering: Option<Attribute<'a>>,
+    #[attr(int = "i32", default = "0")]
+    pub ordering: Option<AtomicOrdering>,
     pub syncscope: Option<Attribute<'a>>,
     #[dtype(strip = "ptr.ptr")]
     pub ptr_ty: Type<'a>,
@@ -179,9 +207,7 @@ pub struct LoadOp<'a> {
 /// %result = ptr.masked_load %ptr, %mask, %passthrough :
 ///   !ptr.ptr<#ptr.generic_space> -> tensor<4xf32>
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("ptr.masked_load", results(result))]
+#[mlir::op("ptr.masked_load", format = "$ptr `,` $mask `,` $passthrough (`alignment` `=` $alignment^)? attr-dict `:` qualified(type($ptr)) `->` type($result)", results(result))]
 pub struct MaskedLoadOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
@@ -193,6 +219,7 @@ pub struct MaskedLoadOp<'a> {
     pub alignment: Option<Attribute<'a>>,
     #[dtype(strip = "ptr.ptr")]
     pub ptr_ty: Type<'a>,
+    #[dtype(i1 = result)]
     pub mask_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -216,9 +243,7 @@ pub struct MaskedLoadOp<'a> {
 /// ptr.masked_store %value, %ptr, %mask alignment = 8 :
 ///   vector<4xf32>, !ptr.ptr<#ptr.generic_space>
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("ptr.masked_store")]
+#[mlir::op("ptr.masked_store", format = "$value `,` $ptr `,` $mask (`alignment` `=` $alignment^)? attr-dict `:` type($value) `,` qualified(type($ptr))")]
 pub struct MaskedStoreOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -231,6 +256,7 @@ pub struct MaskedStoreOp<'a> {
     pub value_ty: Type<'a>,
     #[dtype(strip = "ptr.ptr")]
     pub ptr_ty: Type<'a>,
+    #[dtype(i1 = value_ty)]
     pub mask_ty: Type<'a>,
 }
 
@@ -263,17 +289,17 @@ pub struct MaskedStoreOp<'a> {
 /// // Both base and offset are shaped
 /// %ptrs_offs = ptr.ptr_add %ptrs, %offs : vector<4x!ptr.ptr<#ptr.generic_space>>, vector<4xi32>
 /// ```
-///
-/// Generic form only (result type `result` inferred in C++).
-#[mlir::op("ptr.ptr_add", results(result))]
+#[mlir::op("ptr.ptr_add", format = "($flags^)? $base `,` $offset attr-dict `:` type($base) `,` type($offset)", results(result))]
 pub struct PtrAddOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,
     #[slot(offset_ty)]
     pub offset: ValueId,
-    pub flags: Option<Attribute<'a>>,
+    #[attr(int = "i32", default = "0")]
+    pub flags: Option<PtrAddFlags>,
     pub base_ty: Type<'a>,
     pub offset_ty: Type<'a>,
+    #[dtype(spread = base_ty, by = offset_ty)]
     pub result: Type<'a>,
 }
 
@@ -309,16 +335,14 @@ pub struct PtrAddOp<'a> {
 /// %diffs = ptr.ptr_diff nsw %ptrs1, %ptrs2 :
 ///   vector<4x!ptr.ptr<#ptr.generic_space>> -> vector<4xi64>
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("ptr.ptr_diff", results(result))]
+#[mlir::op("ptr.ptr_diff", format = "($flags^)? $lhs `,` $rhs attr-dict `:` type($lhs) `->` type($result)", results(result))]
 pub struct PtrDiffOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
     #[slot(lhs_ty)]
     pub rhs: ValueId,
-    #[attr(int = "i8", bits = "/|/none=0;nuw=1;nsw=2")]
-    pub flags: Attribute<'a>,
+    #[attr(int = "i8", default = "0", bits = "/|/none=0;nuw=1;nsw=2")]
+    pub flags: Option<Attribute<'a>>,
     pub lhs_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -342,9 +366,7 @@ pub struct PtrDiffOp<'a> {
 /// ptr.scatter %value, %ptrs, %mask alignment = 8 :
 ///   vector<4xf32>, vector<4x!ptr.ptr<#ptr.generic_space>>
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("ptr.scatter")]
+#[mlir::op("ptr.scatter", format = "$value `,` $ptrs `,` $mask (`alignment` `=` $alignment^)? attr-dict `:` type($value) `,` type($ptrs)")]
 pub struct ScatterOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -356,6 +378,7 @@ pub struct ScatterOp<'a> {
     pub alignment: Option<Attribute<'a>>,
     pub value_ty: Type<'a>,
     pub ptrs_ty: Type<'a>,
+    #[dtype(i1 = value_ty)]
     pub mask_ty: Type<'a>,
 }
 
@@ -381,9 +404,7 @@ pub struct ScatterOp<'a> {
 /// See the following link for more details on the meaning of `alignment`,
 /// `volatile_`, `nontemporal`, `invariant_group`, `ordering`, and `syncscope`:
 /// https://llvm.org/docs/LangRef.html#store-instruction
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("ptr.store")]
+#[mlir::op("ptr.store", format = "(`volatile` $volatile_^)? $value `,` $ptr (`atomic` (`syncscope` `(` $syncscope^ `)`)? $ordering^)? oilist( `nontemporal` $nontemporal | `invariant_group` $invariantGroup | `alignment` `=` $alignment ) attr-dict `:` type($value) `,` qualified(type($ptr))")]
 pub struct StoreOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -397,7 +418,8 @@ pub struct StoreOp<'a> {
     pub nontemporal: bool,
     #[attr(name = "invariantGroup", unit_prop)]
     pub invariant_group: bool,
-    pub ordering: Option<Attribute<'a>>,
+    #[attr(int = "i32", default = "0")]
+    pub ordering: Option<AtomicOrdering>,
     pub syncscope: Option<Attribute<'a>>,
     pub value_ty: Type<'a>,
     #[dtype(strip = "ptr.ptr")]

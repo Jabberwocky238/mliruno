@@ -117,9 +117,7 @@ pub struct Barrier<'a> {
 ///
 /// This operation can optionally return an `!mpi.retval` value that can be used
 /// to check for errors.
-///
-/// Generic form only (directive `results)`).
-#[mlir::op("mpi.comm_rank", results(retval, rank))]
+#[mlir::op("mpi.comm_rank", format = "`(` $comm `)` attr-dict `:` type($retval, $rank)", results(retval, rank))]
 pub struct CommRankOp<'a> {
     #[slot(comm_ty)]
     pub comm: ValueId,
@@ -135,9 +133,7 @@ pub struct CommRankOp<'a> {
 ///
 /// This operation can optionally return an `!mpi.retval` value that can be used
 /// to check for errors.
-///
-/// Generic form only (directive `results)`).
-#[mlir::op("mpi.comm_size", results(retval, size))]
+#[mlir::op("mpi.comm_size", format = "`(` $comm `)` attr-dict `:` type($retval, $size)", results(retval, size))]
 pub struct CommSizeOp<'a> {
     #[slot(comm_ty)]
     pub comm: ValueId,
@@ -158,9 +154,7 @@ pub struct CommSizeOp<'a> {
 ///
 /// This operation can optionally return an `!mpi.retval` value that can be used
 /// to check for errors.
-///
-/// Generic form only (directive `results)`).
-#[mlir::op("mpi.comm_split", results(retval, newcomm))]
+#[mlir::op("mpi.comm_split", format = "`(` $comm `,` $color `,` $key `)` attr-dict `:` type($retval, $newcomm)", results(retval, newcomm))]
 pub struct CommSplitOp<'a> {
     #[slot(comm_ty)]
     pub comm: ValueId,
@@ -226,9 +220,7 @@ pub struct FinalizeOp<'a> {
 ///
 /// This operation can optionally return an `!mpi.retval` value that can be used
 /// to check for errors.
-///
-/// Generic form only (directive `results)`).
-#[mlir::op("mpi.irecv", results(retval, req))]
+#[mlir::op("mpi.irecv", format = "`(` $ref `,` $tag `,` $source `,` $comm`)` attr-dict `:` type($ref) `,` type($tag) `,` type($source)`->` type($retval, $req)", results(retval, req))]
 pub struct IRecvOp<'a> {
     #[slot(ref_ty, name = "ref")]
     pub ref_: ValueId,
@@ -260,9 +252,7 @@ pub struct IRecvOp<'a> {
 ///
 /// This operation can optionally return an `!mpi.retval` value that can be used
 /// to check for errors.
-///
-/// Generic form only (directive `results)`).
-#[mlir::op("mpi.isend", results(retval, req))]
+#[mlir::op("mpi.isend", format = "`(` $ref `,` $tag `,` $dest `,` $comm`)` attr-dict `:` type($ref) `,` type($tag) `,` type($dest) `->` type($retval, $req)", results(retval, req))]
 pub struct ISendOp<'a> {
     #[slot(ref_ty, name = "ref")]
     pub ref_: ValueId,

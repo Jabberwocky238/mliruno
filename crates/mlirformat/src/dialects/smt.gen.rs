@@ -265,13 +265,11 @@ pub struct BVCmpOp<'a> {
 /// %c92_bv8 = smt.bv.constant #smt.bv<92> : !smt.bv<8>
 /// %c5_bv4 = smt.bv.constant #smt.bv<5> : !smt.bv<4>
 /// ```
-///
-/// Generic form only (result type `result` inferred in C++).
-#[mlir::op("smt.bv.constant", results(result))]
+#[mlir::op("smt.bv.constant", format = "qualified($value) attr-dict", results(result))]
 pub struct BVConstantOp<'a> {
     #[attr(dialect = "smt.bv")]
     pub value: Attribute<'a>,
-    #[dtype(strip = "smt.bv")]
+    #[dtype(of = value, strip = "smt.bv")]
     pub result: Type<'a>,
 }
 

@@ -54,6 +54,8 @@ struct Marked {
     ident: Ident,
     name: String,
     fixed: Option<String>,
+    /// The second variable of a rule of two (`spread = x, by = y`)
+    by: Option<Ident>,
     kind: Kind,
     variadic: bool,
     unit: bool,
@@ -97,6 +99,7 @@ impl Marked {
         let mut found = None;
         let mut name = None;
         let mut fixed: Option<String> = None;
+        let mut by: Option<Ident> = None;
         let mut unit_prop = false;
         for a in &f.attrs {
             let Some(marker) = ["slot", "dtype", "attr", "region", "successor"].into_iter().find(|m| a.path().is_ident(m)) else { continue };
@@ -114,7 +117,8 @@ impl Marked {
                             fixed = Some(if v.peek(LitStr) { v.parse::<LitStr>()?.value() } else { v.parse::<Ident>()?.to_string() });
                             rule = Some((key, None));
                         }
-                        ("dtype", "i1" | "of" | "eq" | "el" | "domain" | "width" | "svbool" | "outer" | "pair" | "field" | "range" | "pdl_value") => {
+                        ("dtype", "by") => by = Some(m.value()?.parse::<Ident>()?),
+                        ("dtype", "i1" | "of" | "eq" | "el" | "domain" | "width" | "svbool" | "outer" | "pair" | "field" | "range" | "pdl_value" | "spread") => {
                             let arg = if m.input.peek(Token![=]) { Some(m.value()?.parse::<Ident>()?) } else { None };
                             rule = Some((key, arg));
                         }
@@ -159,6 +163,7 @@ impl Marked {
             name: name.unwrap_or_else(|| ident.to_string().trim_start_matches("r#").into()),
             ident,
             fixed,
+            by,
             kind,
             variadic: seg.as_deref() == Some("Vec"),
             unit: seg.as_deref() == Some("bool"),
@@ -196,6 +201,10 @@ impl OpArgs {
                             quote!(::core::option::Option::Some(::mlirformat::Infer::Is(#ty)))
                         }
                         Some(("i1", None)) => quote!(::core::option::Option::Some(::mlirformat::Infer::I1)),
+                        Some(("spread", x)) => {
+                            let (v, by) = (var(x)?, var(&m.by)?);
+                            quote!(::core::option::Option::Some(::mlirformat::Infer::Spread(#v, #by)))
+                        }
                         Some((r, x)) => {
                             let v = var(x)?;
                             let rule = Ident::new(match r { "i1" => "I1Like", "of" => "TypeOf", "eq" => "Same", "el" => "ElemOf", "domain" => "DomainOf", "range" => "PdlRangeOf", "pdl_value" => "PdlValueOf", "svbool" => "Svbool", "outer" => "OuterTile", "pair" => "Pair", "field" => "Field", _ => "Width" }, m.ident.span());

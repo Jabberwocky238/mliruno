@@ -2589,11 +2589,10 @@ pub struct MemsetOp<'a> {
 /// %nr = llvm.mlir.metadata_as_value #llvm.md_node<#llvm.md_string<"sp">>
 ///     : !llvm.metadata
 /// ```
-///
-/// Generic form only (result type `res` inferred in C++).
-#[mlir::op("llvm.mlir.metadata_as_value", results(res))]
+#[mlir::op("llvm.mlir.metadata_as_value", format = "$metadata attr-dict", results(res))]
 pub struct MetadataAsValueOp<'a> {
     pub metadata: Attribute<'a>,
+    #[dtype(is = "!llvm.metadata")]
     pub res: Type<'a>,
 }
 

@@ -2364,9 +2364,18 @@ impl Format<'_> {
                             p.ws();
                             Got::Attr(Attribute::str(&p.sym_name()?))
                         }
-                        // an attribute of its own kind: no `: type` after it
+                        // an attribute of its own kind: its `: type` after it (a typed one's, as
+                        // `#smt.bv<0> : !smt.bv<32>`) where the format writes no `:` next
                         Role::Prop { dialect: Some(_), .. } if { p.ws(); p.at(b'#') } => {
-                            Got::Attr(p.bare_attr()?)
+                            let mut a = p.bare_attr()?;
+                            let next = outer[i + 1..].iter().chain(after).find(|e| !matches!(e, Elem::AttrDict(_)));
+                            if next != Some(&Elem::Lit(":"))
+                                && let Attribute::Extended { ty: ty @ None, .. } = &mut a
+                                && p.eat(":")
+                            {
+                                *ty = Some(p.ty()?);
+                            }
+                            Got::Attr(a)
                         }
                         Role::Prop { dialect: Some(_), .. } if let Some((ns, m)) = f.keyword_dialect() => {
                             p.ws();
@@ -2721,6 +2730,14 @@ impl Format<'_> {
                     },
                     _ => return Err(undetermined()),
                 },
+                (None, Role::Type { infer: Some(Infer::Spread(var, by)), .. }) => {
+                    let first = r.bound(var).and_then(|t| t.first()).ok_or_else(undetermined)?;
+                    match (first, r.bound(by).and_then(|t| t.first()).ok_or_else(undetermined)?) {
+                        (Type::Shaped(_), _) => vec![first.clone()],
+                        (_, Type::Shaped(s)) => vec![Type::Shaped(Box::new(Shaped { elem: Box::new(first.clone()), ..(**s).clone() }))],
+                        _ => vec![first.clone()],
+                    }
+                }
                 (None, Role::Type { infer: Some(Infer::PdlRangeOf(var)), .. }) => {
                     let of = r.bound(var).and_then(|t| t.first()).ok_or_else(undetermined)?;
                     let text = alloc::format!("{of}");
