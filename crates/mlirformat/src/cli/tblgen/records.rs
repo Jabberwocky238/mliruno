@@ -574,7 +574,8 @@ impl Records {
             }
         };
         if let Some(int) = chain.iter().find_map(|c| Self::int_attr(c).or_else(|| typed_int(c))) {
-            let number = default.and_then(|v| v.parse::<i64>().ok().or_else(|| i64::from_str_radix(v.strip_prefix("0x")?, 16).ok()));
+            // `{}`: the value C++ initializes it to, zero
+            let number = default.map(str::trim).and_then(|v| if v == "{}" { Some(0) } else { v.parse::<i64>().ok().or_else(|| i64::from_str_radix(v.strip_prefix("0x")?, 16).ok()) });
             return match number {
                 Some(v) => (format!("#[attr({name}, int = \"{int}\", default = \"{v}\")]"), "Option<Attribute<'a>>".into()),
                 None => (format!("#[attr({name}, int = \"{int}\")]"), ty.into()),
@@ -586,6 +587,10 @@ impl Records {
         if chain.iter().any(|c| *c == "StrAttr" || self.is_a(c, "StrAttr")) && let Some(v) = default.map(str::trim).filter(|v| v.len() >= 2 && v.starts_with('"') && v.ends_with('"')) {
             // a string by default (`DefaultValuedAttr<StrAttr, "\"memref.alloc\"">`)
             return (format!("#[attr({name}, default = {v:?})]"), "Option<Attribute<'a>>".into());
+        }
+        if chain.iter().any(|c| *c == "StrAttr" || self.is_a(c, "StrAttr")) && let Some(op) = default.and_then(Self::operation_name) {
+            // an op's name by default (`MaterializeInDestinationOp::getOperationName()`)
+            return (format!("#[attr({name}, default = \"\\\"{op}\\\"\")]"), "Option<Attribute<'a>>".into());
         }
         if default.is_some_and(|v| v.trim() == "{}") && chain.iter().any(|c| *c == "DictionaryAttr" || self.is_a(c, "DictionaryAttr")) {
             // a dictionary of nothing by default
@@ -599,6 +604,21 @@ impl Records {
             return (format!("#[attr({name}, symbol)]"), ty.into());
         }
         (format!("#[attr({name})]"), ty.into())
+    }
+
+    /// The name of the op of C++ `::mlir::<dialect>::<Name>Op::getOperationName()`, its mnemonic
+    /// `<Name>` in snake case (as upstream names its ops)
+    fn operation_name(cpp: &str) -> Option<String> {
+        let path = cpp.trim().strip_prefix("::")?.strip_prefix("mlir::")?.strip_suffix("Op::getOperationName()")?;
+        let (dialect, class) = path.split_once("::")?;
+        let mut name = format!("{dialect}.");
+        for (i, c) in class.chars().enumerate() {
+            if c.is_ascii_uppercase() && i > 0 {
+                name.push('_');
+            }
+            name.push(c.to_ascii_lowercase());
+        }
+        Some(name)
     }
 
     /// An ODS property (mlir/IR/Properties.td) as the spec of `mlirformat::props` and its default

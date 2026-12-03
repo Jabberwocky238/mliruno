@@ -3408,6 +3408,7 @@ pub struct PadOp<'a> {
     pub nofold_flags: Option<Attribute<'a>>,
     #[attr(default = "[]")]
     pub transpose_paddings: Option<Attribute<'a>>,
+    #[attr(default = "\"bufferization.materialize_in_destination\"")]
     pub copy_back_op: Option<Attribute<'a>>,
     pub use_prescribed_tensor_shapes: bool,
     pub target_ty: Type<'a>,
@@ -3775,9 +3776,9 @@ pub struct SpecializeOp<'a> {
 pub struct SplitReductionOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
-    #[attr(int = "i64")]
+    #[attr(int = "i64", default = "0")]
     pub split_factor: Option<Attribute<'a>>,
-    #[attr(int = "i64")]
+    #[attr(int = "i64", default = "0")]
     pub insert_split_dimension: Option<Attribute<'a>>,
     pub inner_parallel: bool,
     pub use_scaling_algorithm: bool,
