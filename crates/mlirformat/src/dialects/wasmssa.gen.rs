@@ -161,11 +161,10 @@ pub struct ClzOp<'a> {
 /// // Example of floating point constant
 /// %b = wasmssa.const 9.000000e+00 : f64
 /// ```
-///
-/// Generic form only (result type `result` inferred in C++).
-#[mlir::op("wasmssa.const", results(result))]
+#[mlir::op("wasmssa.const", format = "$value attr-dict", results(result))]
 pub struct ConstOp<'a> {
     pub value: Attribute<'a>,
+    #[dtype(of = value)]
     pub result: Type<'a>,
 }
 
@@ -772,13 +771,13 @@ pub struct LeUIOp<'a> {
 /// // Retrieves a reference to `%a`, a float32 local
 /// %b = wasmssa.local_get %a : ref to f32
 /// ```
-///
-/// Generic form only (result type `result` inferred in C++).
-#[mlir::op("wasmssa.local_get", results(result))]
+#[mlir::op("wasmssa.local_get", format = "$localVar `:` type($localVar) attr-dict", results(result))]
 pub struct LocalGetOp<'a> {
     #[slot(local_var_ty, name = "localVar")]
     pub local_var: ValueId,
+    #[dtype(strip = "wasmssa.local")]
     pub local_var_ty: Type<'a>,
+    #[dtype(el = local_var_ty)]
     pub result: Type<'a>,
 }
 
@@ -798,6 +797,7 @@ pub struct LocalGetOp<'a> {
 pub struct LocalOp<'a> {
     #[attr(name = "type")]
     pub type_: Attribute<'a>,
+    #[dtype(strip = "wasmssa.local")]
     pub result: Type<'a>,
 }
 
@@ -811,14 +811,13 @@ pub struct LocalOp<'a> {
 /// // Sets `%d`, to the value of `%c`
 /// wasmssa.local_set %d :  ref to i32 to %c : i32
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("wasmssa.local_set")]
+#[mlir::op("wasmssa.local_set", format = "$localVar `:` type($localVar) `to` $value `:` type($value) attr-dict")]
 pub struct LocalSetOp<'a> {
     #[slot(local_var_ty, name = "localVar")]
     pub local_var: ValueId,
     #[slot(value_ty)]
     pub value: ValueId,
+    #[dtype(strip = "wasmssa.local")]
     pub local_var_ty: Type<'a>,
     pub value_ty: Type<'a>,
 }
@@ -833,16 +832,16 @@ pub struct LocalSetOp<'a> {
 /// // Sets `%b`, to the value of `%c` and returns it in %a
 ///  %a = wasmssa.local_tee %b :  ref to i32 to %c : i32
 /// ```
-///
-/// Generic form only (result type `result` inferred in C++).
-#[mlir::op("wasmssa.local_tee", results(result))]
+#[mlir::op("wasmssa.local_tee", format = "$localVar `:` type($localVar) `to` $value `:` type($value) attr-dict", results(result))]
 pub struct LocalTeeOp<'a> {
     #[slot(local_var_ty, name = "localVar")]
     pub local_var: ValueId,
     #[slot(value_ty)]
     pub value: ValueId,
+    #[dtype(strip = "wasmssa.local")]
     pub local_var_ty: Type<'a>,
     pub value_ty: Type<'a>,
+    #[dtype(el = local_var_ty)]
     pub result: Type<'a>,
 }
 

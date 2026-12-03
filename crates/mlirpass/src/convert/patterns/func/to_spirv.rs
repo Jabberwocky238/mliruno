@@ -5,7 +5,7 @@ use mlirformat::func;
 use crate::patterns;
 use mlirformat::{Attribute, FunctionType, Type};
 
-use crate::{ConversionRewriter, OpData, OpId, SignatureConversion, ValueId};
+use crate::{ConversionRewriter, OpId, SignatureConversion, ValueId};
 use mlirformat::spirv;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
@@ -37,11 +37,13 @@ impl FuncToSpirv {
             let Some(t) = cr.type_converter().and_then(|tc| tc.convert(&cr.rw.body[*r].ty)) else { return false };
             types.push(t);
         }
-        let mut data = OpData::build("spirv.FunctionCall").operands(&ops);
-        for a in cr.all_attrs(op) {
-            data.set(&a.name, a.value.unwrap_or(Attribute::Unit));
+        let attrs = cr.all_attrs(op);
+        let callee = cr.rw.body[op].get("callee").unwrap_or(Attribute::Unit);
+        let arg_types = cr.rw.body.types(&ops);
+        let new = cr.replace_by(op, spirv::FunctionCallOp::new(ops.to_vec(), callee, None, None, arg_types, types));
+        for a in attrs {
+            cr.rw.body[new].set(&a.name, a.value.unwrap_or(Attribute::Unit));
         }
-        cr.replace_new(op, data, &types);
         true
     }
 
@@ -65,19 +67,16 @@ impl FuncToSpirv {
             None => Vec::new(),
         };
         let new_ty = Type::Function(alloc::boxed::Box::new(FunctionType { inputs: sig.converted_types().to_vec(), results }));
-        let mut data = OpData::build("spirv.func")
-            .with("sym_name", cr.rw.body[op].get("sym_name").unwrap_or(Attribute::Unit))
-            .with("function_type", Attribute::Type(new_ty))
-            .with("function_control", Attribute::dialect("spirv.function_control", "<None>"));
-        for a in cr.all_attrs(op) {
-            if a.name != "function_type" && a.name != "sym_name" {
-                data.set(&a.name, a.value.unwrap_or(Attribute::Unit));
-            }
-        }
+        let name = cr.rw.body[op].get("sym_name").unwrap_or(Attribute::Unit);
+        let attrs: Vec<_> = cr.all_attrs(op).into_iter().filter(|a| a.name != "function_type" && a.name != "sym_name").collect();
         let region = cr.rw.body[op].regions()[0];
         cr.rw.set_before(op);
-        let new = cr.rw.create_with(data, &[], |b, f| {
-            b.add_region(f);
+        let body = cr.rw.new_region();
+        let func = spirv::FuncOp::new(Attribute::Type(new_ty), None, None, name, Attribute::dialect("spirv.function_control", "<None>"), None, body);
+        let new = cr.rw.emit_with(alloc::boxed::Box::new(func), |b, f| {
+            for a in attrs {
+                b[f].set(&a.name, a.value.unwrap_or(Attribute::Unit));
+            }
         });
         let into = cr.rw.body[new].regions()[0];
         cr.inline_region(region, into, None);

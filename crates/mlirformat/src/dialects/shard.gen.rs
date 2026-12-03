@@ -39,9 +39,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 /// | 11 12 15 16 |
 /// +-------------+
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("shard.all_gather", results(result))]
+#[mlir::op("shard.all_gather", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `gather_axis` `=` $gather_axis attr-dict `:` type($input) `->` type($result)", results(result))]
 pub struct AllGatherOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -72,9 +70,7 @@ pub struct AllGatherOp<'a> {
 /// %1 = shard.all_reduce %0 on @grid0 grid_axes = [1, 0] reduction = <max>
 ///   : tensor<3x4xf32> -> tensor<3x4xf64>
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("shard.all_reduce", results(result))]
+#[mlir::op("shard.all_reduce", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? (`reduction` `=` $reduction^)? attr-dict `:` type($input) `->` type($result)", results(result))]
 pub struct AllReduceOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -127,9 +123,7 @@ pub struct AllReduceOp<'a> {
 ///                  | 11 12 | 15 16 |
 ///                  +-------+-------+
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("shard.all_slice", results(result))]
+#[mlir::op("shard.all_slice", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `slice_axis` `=` $slice_axis attr-dict `:` type($input) `->` type($result)", results(result))]
 pub struct AllSliceOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -177,9 +171,7 @@ pub struct AllSliceOp<'a> {
 /// | 31 32 | 33 34 | 35 36 |
 /// +-------+-------+-------+
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("shard.all_to_all", results(result))]
+#[mlir::op("shard.all_to_all", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `split_axis` `=` $split_axis `concat_axis` `=` $concat_axis attr-dict `:` type($input) `->` type($result)", results(result))]
 pub struct AllToAllOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -227,9 +219,7 @@ pub struct AllToAllOp<'a> {
 /// device (1, 0) -> |  1  2 |  3  4 | <- device (1, 1)
 ///                  +-------+-------+
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("shard.broadcast", results(result))]
+#[mlir::op("shard.broadcast", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `root` `=` custom<DynamicIndexList>($root_dynamic, $root) attr-dict `:` functional-type($input $root_dynamic, $result)", results(result))]
 pub struct BroadcastOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -285,9 +275,7 @@ pub struct BroadcastOp<'a> {
 /// +-------------+
 /// ```
 /// Devices `(0, 0)` and `(1, 0)` have undefined result.
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("shard.gather", results(result))]
+#[mlir::op("shard.gather", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `gather_axis` `=` $gather_axis `root` `=` custom<DynamicIndexList>($root_dynamic, $root) attr-dict `:` functional-type($input $root_dynamic, $result)", results(result))]
 pub struct GatherOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -364,15 +352,13 @@ pub struct GridOp<'a> {
 }
 
 /// `shard.grid_shape`: Get the shape of the grid.
-///
-/// Generic form only (a variadic result's types without parentheses not matched yet).
-#[mlir::op("shard.grid_shape", results(result))]
+#[mlir::op("shard.grid_shape", format = "$grid (`axes` `=` $axes^)? attr-dict `:` type($result)", results(result))]
 pub struct GridShapeOp<'a> {
     pub grid: Attribute<'a>,
     #[attr(dense = "i16", default = "{}")]
     pub axes: Option<Attribute<'a>>,
     #[dtype(is = index)]
-    pub result: Type<'a>,
+    pub result: Vec<Type<'a>>,
 }
 
 /// `shard.neighbors_linear_indices`: For given grid index get the linear indices of the direct neighbor processes along the given split.
@@ -426,15 +412,13 @@ pub struct ProcessLinearIndexOp<'a> {
 /// It is used in the SPMD format of IR.
 /// The `axes` mush be non-negative and less than the total number of grid axes.
 /// If the axes are empty then get the index along all axes.
-///
-/// Generic form only (a variadic result's types without parentheses not matched yet).
-#[mlir::op("shard.process_multi_index", results(result))]
+#[mlir::op("shard.process_multi_index", format = "`on` $grid (`axes` `=` $axes^)? attr-dict `:` type($result)", results(result))]
 pub struct ProcessMultiIndexOp<'a> {
     pub grid: Attribute<'a>,
     #[attr(dense = "i16", default = "{}")]
     pub axes: Option<Attribute<'a>>,
     #[dtype(is = index)]
-    pub result: Type<'a>,
+    pub result: Vec<Type<'a>>,
 }
 
 /// `shard.recv`: Send over a device grid.
@@ -480,9 +464,7 @@ pub struct RecvOp<'a> {
 ///   reduction = <max> root = [2, 3]
 ///   : (tensor<3x4xf32>) -> tensor<3x4xf64>
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("shard.reduce", results(result))]
+#[mlir::op("shard.reduce", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? (`reduction` `=` $reduction^)? `root` `=` custom<DynamicIndexList>($root_dynamic, $root) attr-dict `:` functional-type($input $root_dynamic, $result)", results(result))]
 pub struct ReduceOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -544,9 +526,7 @@ pub struct ReduceOp<'a> {
 /// | 15 16 | <- devices (1, 1)
 /// +-------+
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("shard.reduce_scatter", results(result))]
+#[mlir::op("shard.reduce_scatter", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? (`reduction` `=` $reduction^)? `scatter_dim` `=` $scatter_dim attr-dict `:` type($input) `->` type($result)", results(result))]
 pub struct ReduceScatterOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -608,9 +588,7 @@ pub struct ReduceScatterOp<'a> {
 ///                           device
 ///                           (1, 1)
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("shard.scatter", results(result))]
+#[mlir::op("shard.scatter", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `scatter_dim` `=` $scatter_dim `root` `=` custom<DynamicIndexList>($root_dynamic, $root) attr-dict `:` functional-type($input $root_dynamic, $result)", results(result))]
 pub struct ScatterOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -633,9 +611,7 @@ pub struct ScatterOp<'a> {
 ///
 /// Send input tensor to device `destination`, which is defined by its in-group
 /// multi-index. The groups are defined by `grid_axes`.
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("shard.send", results(result))]
+#[mlir::op("shard.send", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `destination` `=` custom<DynamicIndexList>($destination_dynamic, $destination) attr-dict `:` functional-type($input $destination_dynamic, $result)", results(result))]
 pub struct SendOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -765,9 +741,7 @@ pub struct ShardOp<'a> {
 /// The device/process id is a multi-index of the device/process in the shard.
 /// This operation might be used during partition when the shard shape depends
 /// on (non-constant) values used in `shard.sharding`.
-///
-/// Generic form only (a variadic result's types without parentheses not matched yet).
-#[mlir::op("shard.shard_shape", results(result))]
+#[mlir::op("shard.shard_shape", format = "`dims` `=` custom<DynamicIndexList>($dims_dynamic, $dims) `sharding` `=` $sharding `device` `=` custom<DynamicIndexList>($device_dynamic, $device) attr-dict `:` qualified(type($result))", results(result))]
 pub struct ShardShapeOp<'a> {
     #[slot(dims_dynamic_ty)]
     pub dims_dynamic: Vec<ValueId>,
@@ -945,7 +919,9 @@ pub struct ShiftOp<'a> {
 ///
 /// `split_axes` specifies for each tensor axis along which grid axes its halo
 /// data is updated.
-#[mlir::op("shard.update_halo", format = "$destination `on` $grid `split_axes` `=` $split_axes (`halo_sizes` `=` custom<DynamicIndexList>($halo_sizes, $static_halo_sizes)^)? attr-dict `:` type($result)", results(result))]
+///
+/// Generic form only (`split_axes` in the `[..]` syntax of its own attribute not matched yet).
+#[mlir::op("shard.update_halo", results(result))]
 pub struct UpdateHaloOp<'a> {
     #[slot(result)]
     pub destination: ValueId,

@@ -285,8 +285,8 @@ use mlirformat::interfaces::types::{Operand};
                         new.push(*v);
                         continue;
                     }
-                    let m = rw.gen_op::<bufferization::ToBufferOp>(&[*v], core::slice::from_ref(t));
-                    new.push(rw.body[m].results[0]);
+                    let vt = rw.body[*v].ty.clone();
+                    new.push(rw.put(bufferization::ToBufferOp::new(*v, false, vt, t.clone())));
                 }
                 rw.modify(r, |b| b.set_operands(r, new));
             }

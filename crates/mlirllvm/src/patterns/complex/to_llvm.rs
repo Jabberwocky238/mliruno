@@ -3,30 +3,50 @@ use alloc::vec::Vec;
 use crate::patterns;
 use mlirformat::Type;
 
-use crate::{ComplexCx as Cx, ComplexFlavor, Fmf, ConversionRewriter, OpData, OpId, ValueId};
+use crate::{BoxedOp, ComplexBitOp, ComplexCx as Cx, ComplexFlavor, ComplexFloatOp, Fmf, ConversionRewriter, OpData, OpId, ValueId};
+use alloc::boxed::Box;
+use mlirformat::arith::CmpFPredicate;
+use mlirformat::{llvm, Attribute};
 
 /// complex-to-llvm builds llvm's arithmetic.
-const LLVM: ComplexFlavor = ComplexFlavor {
-    op: |name| match name {
-        "arith.addf" => "llvm.fadd",
-        "arith.subf" => "llvm.fsub",
-        "arith.mulf" => "llvm.fmul",
-        "arith.divf" => "llvm.fdiv",
-        "arith.negf" => "llvm.fneg",
-        "arith.cmpf" => "llvm.fcmp",
-        "arith.constant" => "llvm.mlir.constant",
-        "arith.andi" => "llvm.and",
-        "arith.ori" => "llvm.or",
-        "arith.xori" => "llvm.xor",
-        "arith.select" => "llvm.select",
-        "math.absf" => "llvm.intr.fabs",
-        "math.copysign" => "llvm.intr.copysign",
-        "math.sqrt" => "llvm.intr.sqrt",
-        "math.fma" => "llvm.intr.fma",
-        n => n,
-    },
-    fastmath: |fmf| ("fastmathFlags", crate::llvm_fastmath(Some(&fmf.attr()))),
-};
+const LLVM: ComplexFlavor = ComplexFlavor { float: llvm_float, constant: llvm_constant, cmp: llvm_cmp, bit: llvm_bit, select: llvm_select };
+
+fn llvm_float<'a>(k: ComplexFloatOp, a: &[ValueId], fmf: Fmf, ty: Type<'a>) -> BoxedOp<'a> {
+    let f = Some(crate::llvm_fastmath(Some(&fmf.attr())));
+    match k {
+        ComplexFloatOp::Add => Box::new(llvm::FAddOp::new(a[0], a[1], f, ty)),
+        ComplexFloatOp::Sub => Box::new(llvm::FSubOp::new(a[0], a[1], f, ty)),
+        ComplexFloatOp::Mul => Box::new(llvm::FMulOp::new(a[0], a[1], f, ty)),
+        ComplexFloatOp::Div => Box::new(llvm::FDivOp::new(a[0], a[1], f, ty)),
+        ComplexFloatOp::Neg => Box::new(llvm::FNegOp::new(a[0], f, ty)),
+        ComplexFloatOp::Abs => Box::new(llvm::FAbsOp::new(a[0], f, ty)),
+        ComplexFloatOp::CopySign => Box::new(llvm::CopySignOp::new(a[0], a[1], f, ty)),
+        ComplexFloatOp::Sqrt => Box::new(llvm::SqrtOp::new(a[0], f, ty)),
+        ComplexFloatOp::Fma => Box::new(llvm::FMAOp::new(a[0], a[1], a[2], f, ty)),
+        _ => (ComplexFlavor::ARITH.float)(k, a, fmf, ty),
+    }
+}
+
+fn llvm_constant<'a>(value: Attribute<'a>, ty: Type<'a>) -> BoxedOp<'a> {
+    Box::new(llvm::ConstantOp::new(value, ty))
+}
+
+fn llvm_cmp<'a>(p: CmpFPredicate, a: ValueId, b: ValueId, fmf: Fmf, ty: Type<'a>) -> BoxedOp<'a> {
+    let p = llvm::FCmpPredicate::try_from(p as i64).expect("the same cases");
+    Box::new(llvm::FCmpOp::new(a, b, p, Some(crate::llvm_fastmath(Some(&fmf.attr()))), ty, Type::I1))
+}
+
+fn llvm_bit<'a>(k: ComplexBitOp, a: ValueId, b: ValueId, ty: Type<'a>) -> BoxedOp<'a> {
+    match k {
+        ComplexBitOp::And => Box::new(llvm::AndOp::new(a, b, ty)),
+        ComplexBitOp::Or => Box::new(llvm::OrOp::new(a, b, false, ty)),
+        ComplexBitOp::Xor => Box::new(llvm::XOrOp::new(a, b, ty)),
+    }
+}
+
+fn llvm_select<'a>(c: ValueId, a: ValueId, b: ValueId, ty: Type<'a>) -> BoxedOp<'a> {
+    Box::new(llvm::SelectOp::new(c, a, b, None, Type::I1, ty))
+}
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -38,7 +58,7 @@ impl ComplexToLlvm {
         let ct = cr.rw.body[cr.rw.body[op].results[0]].ty.clone();
         let st = cr.type_converter()?.convert(&ct)?;
         let mut b = Cx::new(cr, ct);
-        b.flavor = Some(LLVM);
+        b.flavor = LLVM;
         Some((b, st))
     }
 
@@ -55,7 +75,7 @@ impl ComplexToLlvm {
         let fmf = Fmf::of(cr, op);
         let ct = cr.rw.body[cr.rw.body[op].operands()[0]].ty.clone();
         let mut b = Cx::new(cr, ct);
-        b.flavor = Some(LLVM);
+        b.flavor = LLVM;
         let re = b.field(o[0][0], 0);
         let im = b.field(o[0][0], 1);
         let rr = b.mul(re, re, fmf);
@@ -102,7 +122,7 @@ impl ComplexToLlvm {
         let name = alloc::string::String::from(cr.rw.body[op].name());
         let Some((mut b, st)) = Self::begin(cr, op) else { return false };
         let (lr, li, rr, ri) = Self::unpack(&mut b, o);
-        let poison = b.mk(OpData::build("llvm.mlir.poison"), st.clone());
+        let poison = b.put(Box::new(llvm::PoisonOp::new(st.clone())));
         let (re, im) = match &*name {
             "complex.add" => (b.add(lr, rr, fmf), b.add(li, ri, fmf)),
             "complex.sub" => (b.sub(lr, rr, fmf), b.sub(li, ri, fmf)),
@@ -131,7 +151,7 @@ impl ComplexToLlvm {
         let fmf = Fmf::of(cr, op);
         let Some((mut b, st)) = Self::begin(cr, op) else { return false };
         let (lr, li, rr, ri) = Self::unpack(&mut b, o);
-        let poison = b.mk(OpData::build("llvm.mlir.poison"), st.clone());
+        let poison = b.put(Box::new(llvm::PoisonOp::new(st.clone())));
         let (re, im) = if improved { b.div_range_reduction(lr, li, rr, ri, fmf) } else { b.div_algebraic(lr, li, rr, ri, fmf) };
         let v = b.insert(poison, re, im);
         cr.replace_values(op, &[v]);

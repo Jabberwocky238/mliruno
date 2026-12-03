@@ -12,7 +12,6 @@ use mlirformat::vector::VectorScaleOp;
 use mlirformat::{Attribute, Const, Type};
 
 use crate::{asm_result_names_only, Body, BodyCx, Dialect, DialectInliner, InlineAll, OpId, ValueId};
-use mlirformat::builtin;
 
 pub struct ArithDialect;
 
@@ -145,7 +144,7 @@ mod bufferizable {
     use mlirformat::{Attribute, Error, Shaped, ShapedKind, Type};
 
     use super::ArithDialect;
-    use crate::{buffer_of, buffer_type, replace_with_buffers, AliasingValue, AnalysisState, Body, Bufferizable, BufferizationOptions, OpData, OpId, Rewriter, ValueId};
+    use crate::{buffer_of, buffer_type, replace_with_buffers, AliasingValue, AnalysisState, Body, Bufferizable, BufferizationOptions, OpId, Rewriter, ValueId};
 use mlirformat::interfaces::types::{Operand};
 
     struct Constant;
@@ -191,10 +190,9 @@ use mlirformat::interfaces::types::{Operand};
             let alignment = o.buffer_alignment;
             let block = rw.body[rw.body[module].regions()[0]].blocks[0];
             let existing = rw.body.ops(block).find(|g| {
-                let g = &rw.body[*g];
-                g.name() == "memref.global"
-                    && g.get("initial_value").as_ref() == Some(&value)
-                    && g.get("alignment").map_or(0, |a| if let Attribute::Int { lit, .. } = a { lit.parse().unwrap_or(0) } else { 0 }) == alignment
+                rw.body[*g].typed::<memref::GlobalOp>().is_some_and(|g| {
+                    g.initial_value.as_ref() == Some(&value) && g.alignment.as_ref().map_or(0, |a| if let Attribute::Int { lit, .. } = a { lit.parse().unwrap_or(0) } else { 0 }) == alignment
+                })
             });
             let (name, ty) = match existing {
                 Some(g) => {
@@ -216,19 +214,13 @@ use mlirformat::interfaces::types::{Operand};
                         k += 1;
                     }
                     let ty = BufferizationOptions::identity(&Shaped { kind: ShapedKind::Tensor, ..*t.clone() }, space);
-                    let mut data = OpData::build("memref.global")
-                        .with("sym_name", Attribute::str(&name))
-                        .with("sym_visibility", Attribute::str(&String::from("private")))
-                        .with("type", Attribute::Type(ty.clone()))
-                        .with("initial_value", value)
-                        .flag("constant");
-                    if alignment > 0 {
-                        data.set("alignment", Attribute::i64(alignment as i64));
-                    }
-                    data.loc.clone_from(&rw.body[op].loc());
+                    let align = (alignment > 0).then(|| Attribute::i64(alignment as i64));
+                    let global = memref::GlobalOp::new(Attribute::str(&name), Some(Attribute::str(&String::from("private"))), Attribute::Type(ty.clone()), Some(value), true, align);
+                    let loc = rw.body[op].loc();
                     let saved = rw.ip;
                     rw.set_start(block);
-                    rw.create(data, &[]);
+                    let g = rw.emit(global);
+                    rw.body[g].set_loc(loc);
                     rw.ip = saved;
                     (name, ty)
                 }

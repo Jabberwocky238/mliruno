@@ -1,10 +1,11 @@
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::{scf, scf_hand};
 
 use crate::patterns;
 use mlirformat::{Attribute, Dim, Type, arith};
 
-use crate::{ConversionRewriter, OpData, OpId, ValueId};
+use crate::{ConversionRewriter, OpId, ValueId};
 use mlirformat::{shape, tensor};
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
@@ -13,16 +14,20 @@ pub struct ShapeToStd;
 
 #[patterns]
 impl ShapeToStd {
-    fn make1<'a>(cr: &mut Cr<'_, 'a, '_>, data: OpData<'a>, ty: Type<'a>) -> ValueId {
-        cr.build(data, ty)
+    fn scf_yield(cr: &mut Cr<'_, '_, '_>, v: &[ValueId]) {
+        let t = cr.rw.body.types(v);
+        cr.rw.emit(scf::YieldOp::new(v.to_vec(), t));
     }
 
-    fn yield_(cr: &mut Cr<'_, '_, '_>, name: &str, v: &[ValueId]) {
-        cr.rw.create(OpData::build(name).operands(v), &[]);
+    fn tensor_yield(cr: &mut Cr<'_, '_, '_>, v: ValueId) {
+        let t = cr.ty(v);
+        cr.rw.emit(tensor::YieldOp::new(v, t));
     }
 
-    fn with_body<'a>(cr: &mut Cr<'_, 'a, '_>, data: OpData<'a>, types: &[Type<'a>], blocks: &[Vec<Type<'a>>], fill: &mut dyn FnMut(&mut Cr<'_, 'a, '_>, usize, &[ValueId])) -> OpId {
-        let op = cr.rw.body.create(data, types);
+    /// `op` (its regions new and empty) put at the insertion point, each region given a block of
+    /// the arguments `blocks` says, which `fill` fills
+    fn with_body<'a>(cr: &mut Cr<'_, 'a, '_>, op: alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>, blocks: &[Vec<Type<'a>>], fill: &mut dyn FnMut(&mut Cr<'_, 'a, '_>, usize, &[ValueId])) -> OpId {
+        let op = cr.rw.body.create_op(op);
         let mut made = Vec::new();
         for args in blocks {
             let r = cr.rw.body.add_region(op);
@@ -41,20 +46,22 @@ impl ShapeToStd {
 
     fn scf_for<'a>(cr: &mut Cr<'_, 'a, '_>, lb: ValueId, ub: ValueId, step: ValueId, inits: &[ValueId], body: &mut dyn FnMut(&mut Cr<'_, 'a, '_>, ValueId, &[ValueId]) -> Vec<ValueId>) -> OpId {
         let types = cr.rw.body.types(inits);
-        let mut ops = vec![lb, ub, step];
-        ops.extend(inits);
         let mut args = vec![Type::Index];
         args.extend(types.clone());
-        Self::with_body(cr, OpData::build("scf.for").operands(&ops), &types, &[args], &mut |cr, _, a| {
+        let region = cr.rw.new_region();
+        let op = scf_hand::For::new(lb, ub, step, inits.to_vec(), false, region, Type::Index, types);
+        Self::with_body(cr, alloc::boxed::Box::new(op), &[args], &mut |cr, _, a| {
             let y = body(cr, a[0], &a[1..]);
-            Self::yield_(cr, "scf.yield", &y);
+            Self::scf_yield(cr, &y);
         })
     }
 
     fn scf_if<'a>(cr: &mut Cr<'_, 'a, '_>, cond: ValueId, types: &[Type<'a>], then: &mut dyn FnMut(&mut Cr<'_, 'a, '_>) -> Option<ValueId>, other: &mut dyn FnMut(&mut Cr<'_, 'a, '_>) -> Option<ValueId>) -> OpId {
-        Self::with_body(cr, OpData::build("scf.if").operands(&[cond]), types, &[Vec::new(), Vec::new()], &mut |cr, k, _| {
+        let (then_region, else_region) = (cr.rw.new_region(), cr.rw.new_region());
+        let op = scf_hand::If::new(cond, then_region, else_region, Type::I1, types.to_vec());
+        Self::with_body(cr, alloc::boxed::Box::new(op), &[Vec::new(), Vec::new()], &mut |cr, k, _| {
             let v = if k == 0 { then(cr) } else { other(cr) };
-            Self::yield_(cr, "scf.yield", &v.into_iter().collect::<Vec<_>>());
+            Self::scf_yield(cr, &v.into_iter().collect::<Vec<_>>());
         })
     }
 
@@ -71,20 +78,16 @@ impl ShapeToStd {
     }
 
     fn cidx(cr: &mut Cr<'_, '_, '_>, v: i64) -> ValueId {
-        Self::gen1_attrs::<arith::Constant>(cr, &[], Type::Index, alloc::vec![mlirformat::NamedAttr::of("value", Attribute::index(v))])
+        cr.emit(arith::Constant::new(Attribute::index(v), Type::Index))
     }
 
     fn cmpi(cr: &mut Cr<'_, '_, '_>, pred: i64, a: ValueId, b: ValueId) -> ValueId {
-        Self::gen1_attrs::<arith::CmpI>(cr, &[a, b], Type::int(1), alloc::vec![mlirformat::NamedAttr::of("predicate", Attribute::i64(pred))])
-    }
-
-    fn bin(cr: &mut Cr<'_, '_, '_>, name: &str, a: ValueId, b: ValueId) -> ValueId {
-        let ty = cr.rw.body[a].ty.clone();
-        Self::make1(cr, OpData::build(name).operands(&[a, b]), ty)
+        let ty = cr.ty(a);
+        cr.emit(arith::CmpI::new(arith::CmpIPredicate::try_from(pred).expect("case"), a, b, ty, Type::int(1)))
     }
 
     fn boolean(cr: &mut Cr<'_, '_, '_>, v: bool) -> ValueId {
-        Self::gen1_attrs::<arith::Constant>(cr, &[], Type::int(1), alloc::vec![mlirformat::NamedAttr::of("value", Attribute::Bool(v))])
+        cr.emit(arith::Constant::new(Attribute::Bool(v), Type::int(1)))
     }
 
     fn extract(cr: &mut Cr<'_, '_, '_>, t: ValueId, i: ValueId) -> ValueId {
@@ -103,9 +106,9 @@ impl ShapeToStd {
         let ranks: Vec<ValueId> = shapes.iter().map(|s| Self::dim(cr, *s, zero)).collect();
         let mut max = ranks[0];
         for r in &ranks[1..] {
-            max = Self::bin(cr, "arith.maxui", *r, max);
+            max = cr.emit(arith::MaxUI::new(*r, max, cr.ty(*r)));
         }
-        let diffs = ranks.iter().map(|r| Self::bin(cr, "arith.subi", max, *r)).collect();
+        let diffs = ranks.iter().map(|r| cr.emit(arith::SubI::new(max, *r, None, cr.ty(max)))).collect();
         (max, diffs)
     }
 
@@ -116,7 +119,7 @@ impl ShapeToStd {
             let oob = Self::cmpi(cr, 6, d, *diff);
             let prev = dim;
             let op = Self::scf_if(cr, oob, &[Type::Index], &mut |_| Some(prev), &mut |cr| {
-                let ld = Self::bin(cr, "arith.subi", d, *diff);
+                let ld = cr.emit(arith::SubI::new(d, *diff, None, cr.ty(d)));
                 let e = Self::extract(cr, *s, ld);
                 let is_one = Self::cmpi(cr, 0, e, one);
                 Some(cr.emit(arith::Select::new(is_one, prev, e, cr.ty(is_one), Type::Index)))
@@ -132,14 +135,23 @@ impl ShapeToStd {
         true
     }
 
-    #[convert("shape.add", "shape.mul")]
-    fn binary(cr: &mut Cr<'_, '_, '_>, op: OpId, o: &[Vec<ValueId>]) -> bool {
+    #[convert(shape::AddOp)]
+    fn add<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: shape::AddOp<'a>) -> bool {
         let rt = Self::result_ty(cr, op);
         if Self::is(&rt, "shape.size") {
             return false;
         }
-        let name = if cr.rw.body[op].is::<shape::AddOp>() { "arith.addi" } else { "arith.muli" };
-        cr.replace_new(op, OpData::build(name).operands(&[o[0][0], o[1][0]]), &[rt]);
+        cr.replace_by(op, arith::AddI::new(o[0][0], o[1][0], None, rt));
+        true
+    }
+
+    #[convert(shape::MulOp)]
+    fn mul<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: shape::MulOp<'a>) -> bool {
+        let rt = Self::result_ty(cr, op);
+        if Self::is(&rt, "shape.size") {
+            return false;
+        }
+        cr.replace_by(op, arith::MulI::new(o[0][0], o[1][0], None, rt));
         true
     }
 
@@ -152,9 +164,11 @@ impl ShapeToStd {
         let shapes: Vec<ValueId> = o.iter().map(|v| v[0]).collect();
         let zero = Self::cidx(cr, 0);
         let (max, diffs) = Self::ranks(cr, &shapes, zero);
-        let g = Self::with_body(cr, OpData::build("tensor.generate").operands(&[max]), &[Self::extent_tensor()], &[vec![Type::Index]], &mut |cr, _, a| {
+        let region = cr.rw.new_region();
+        let generate = tensor::GenerateOp::new(alloc::vec![max], region, Type::Index, Self::extent_tensor());
+        let g = Self::with_body(cr, alloc::boxed::Box::new(generate), &[vec![Type::Index]], &mut |cr, _, a| {
             let d = Self::broadcasted_dim(cr, &shapes, &diffs, a[0]);
-            Self::yield_(cr, "tensor.yield", &[d]);
+            Self::tensor_yield(cr, d);
         });
         let mut r = cr.rw.body[g].results[0];
         if rt != Self::extent_tensor() {
@@ -174,7 +188,7 @@ impl ShapeToStd {
         let n = c.ty.element_count().unwrap_or(0);
         let ext: Vec<ValueId> = (0..n).map(|i| Self::cidx(cr, c.at(i).int().map_or(0, |x| x.unsigned() as i64))).collect();
         let t = Type::tensor(&[n as i64], Type::Index);
-        let fe = cr.gen1::<tensor::FromElementsOp>(&ext, t.clone());
+        let fe = { let o_: &[ValueId] = &ext; cr.emit(tensor::FromElementsOp::new(o_[0..].to_vec(), cr.rw.body.types(&o_[0..]), t.clone())) };
         cr.replace_by(op, tensor::CastOp::new(fe, cr.ty(fe), t));
         true
     }
@@ -203,12 +217,12 @@ impl ShapeToStd {
                 let oob = Self::cmpi(cr, 6, iv, *diff);
                 let prev = ok;
                 let i = Self::scf_if(cr, oob, &[Type::int(1)], &mut |_| Some(prev), &mut |cr| {
-                    let od = Self::bin(cr, "arith.subi", iv, *diff);
+                    let od = cr.emit(arith::SubI::new(iv, *diff, None, cr.ty(iv)));
                     let e = Self::extract(cr, *s, od);
                     let eq1 = Self::cmpi(cr, 0, e, one);
                     let eqb = Self::cmpi(cr, 0, e, bd);
-                    let or = Self::bin(cr, "arith.ori", eq1, eqb);
-                    Some(Self::bin(cr, "arith.andi", prev, or))
+                    let or = cr.emit(arith::OrI::new(eq1, eqb, cr.ty(eq1)));
+                    Some(cr.emit(arith::AndI::new(prev, or, cr.ty(prev))))
                 });
                 ok = cr.rw.body[i].results[0];
             }
@@ -319,7 +333,7 @@ impl ShapeToStd {
                         let le = Self::extract(cr, first, iv);
                         let re = Self::extract(cr, shape, iv);
                         let e = Self::cmpi(cr, 0, le, re);
-                        vec![Self::bin(cr, "arith.andi", a[0], e)]
+                        vec![cr.emit(arith::AndI::new(a[0], e, cr.ty(a[0])))]
                     });
                     Some(cr.rw.body[l].results[0])
                 },
@@ -328,7 +342,7 @@ impl ShapeToStd {
             let sv = cr.rw.body[same].results[0];
             result = Some(match result {
                 None => sv,
-                Some(r) => Self::bin(cr, "arith.andi", r, sv),
+                Some(r) => cr.emit(arith::AndI::new(r, sv, cr.ty(r))),
             });
         }
         cr.replace_values(op, &[result.expect("two shapes")]);
@@ -356,14 +370,16 @@ impl ShapeToStd {
                     }
                 })
                 .collect();
-            let fe = cr.gen1::<tensor::FromElementsOp>(&ext, Type::tensor(&[dims.len() as i64], Type::Index));
+            let fe = { let o_: &[ValueId] = &ext; cr.emit(tensor::FromElementsOp::new(o_[0..].to_vec(), cr.rw.body.types(&o_[0..]), Type::tensor(&[dims.len() as i64], Type::Index))) };
             cr.replace_by(op, tensor::CastOp::new(fe, cr.ty(fe), rt));
             return true;
         }
         let rank = cr.emit(tensor::RankOp::new(t, cr.ty(t), Type::Index));
-        let g = Self::with_body(cr, OpData::build("tensor.generate").operands(&[rank]), &[Self::extent_tensor()], &[vec![Type::Index]], &mut |cr, _, a| {
+        let region = cr.rw.new_region();
+        let generate = tensor::GenerateOp::new(alloc::vec![rank], region, Type::Index, Self::extent_tensor());
+        let g = Self::with_body(cr, alloc::boxed::Box::new(generate), &[vec![Type::Index]], &mut |cr, _, a| {
             let d = Self::dim(cr, t, a[0]);
-            Self::yield_(cr, "tensor.yield", &[d]);
+            Self::tensor_yield(cr, d);
         });
         let r = cr.rw.body[g].results[0];
         cr.replace_values(op, &[r]);
@@ -380,21 +396,17 @@ impl ShapeToStd {
         let (operand, index) = (o[0][0], o[1][0]);
         let zero = Self::cidx(cr, 0);
         let rank = Self::dim(cr, operand, zero);
-        let add = Self::bin(cr, "arith.addi", index, rank);
+        let add = cr.emit(arith::AddI::new(index, rank, None, cr.ty(index)));
         let neg = Self::cmpi(cr, 2, index, zero);
         let idx = cr.emit(arith::Select::new(neg, add, index, cr.ty(neg), Type::Index));
         let one = Self::cidx(cr, 1);
         let slice = |cr: &mut Cr<'_, '_, '_>, off: ValueId, size: ValueId| {
-            let data = OpData::build("tensor.extract_slice")
-                .operands(&[operand, off, size, one])
-                .segments(&[1, 1, 1, 1])
-                .with("static_offsets", Attribute::dense_i64(&[Dim::DYNAMIC]))
-                .with("static_sizes", Attribute::dense_i64(&[Dim::DYNAMIC]))
-                .with("static_strides", Attribute::dense_i64(&[Dim::DYNAMIC]));
-            Self::make1(cr, data, Self::extent_tensor())
+            let dynamic = || Attribute::dense_i64(&[Dim::DYNAMIC]);
+            let ot = cr.ty(operand);
+            cr.emit(tensor::ExtractSliceOp::new(operand, alloc::vec![off], alloc::vec![size], alloc::vec![one], dynamic(), dynamic(), dynamic(), ot, Type::Index, Type::Index, Type::Index, Self::extent_tensor()))
         };
         let head = slice(cr, zero, idx);
-        let ts = Self::bin(cr, "arith.subi", rank, idx);
+        let ts = cr.emit(arith::SubI::new(rank, idx, None, cr.ty(rank)));
         let tail = slice(cr, idx, ts);
         cr.replace_values(op, &[head, tail]);
         true
@@ -411,14 +423,24 @@ impl ShapeToStd {
         true
     }
 
-    #[convert("shape.cstr_broadcastable", "shape.cstr_eq")]
-    fn cstr(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        let b = &*cr.rw.body;
-        let shapes = b[op].operands();
+    #[convert(shape::CstrBroadcastableOp)]
+    fn cstr_broadcastable<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], c: shape::CstrBroadcastableOp<'a>) -> bool {
+        let t = cr.rw.body.types(&c.shapes);
+        let check = cr.emit(shape::IsBroadcastableOp::new(c.shapes, t, Type::int(1)));
+        Self::require(cr, op, check, "required broadcastable shapes")
+    }
+
+    #[convert(shape::CstrEqOp)]
+    fn cstr_eq<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], c: shape::CstrEqOp<'a>) -> bool {
+        let t = cr.rw.body.types(&c.shapes);
+        let check = cr.emit(shape::ShapeEqOp::new(c.shapes, t, Type::int(1)));
+        Self::require(cr, op, check, "required equal shapes")
+    }
+
+    /// The constraint `op` replaced by a `shape.cstr_require` of `check`
+    fn require<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, check: ValueId, msg: &'a str) -> bool {
         let wt = Self::result_ty(cr, op);
-        let (name, msg) = if b[op].is::<shape::CstrBroadcastableOp>() { ("shape.is_broadcastable", "required broadcastable shapes") } else { ("shape.shape_eq", "required equal shapes") };
-        let c = Self::make1(cr, OpData::build(name).operands(&shapes), Type::int(1));
-        cr.replace_by(op, shape::CstrRequireOp::new(c, Attribute::Str { lit: msg.into(), ty: None }, Type::I1, wt));
+        cr.replace_by(op, shape::CstrRequireOp::new(check, Attribute::Str { lit: msg.into(), ty: None }, Type::I1, wt));
         true
     }
 }

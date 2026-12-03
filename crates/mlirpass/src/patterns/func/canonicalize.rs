@@ -1,7 +1,6 @@
 use mlirformat::Attribute;
 use mlirformat::func;
 
-use crate::OpData;
 
 pub struct FuncCanon;
 
@@ -13,7 +12,7 @@ impl FuncCanon {
         let Some(callee @ Attribute::SymbolRef(_)) = b.constant_of(b[op].operands()[0]) else { return false };
         let args = b[op].operands()[1..].to_vec();
         let types = b.types(&b[op].results);
-        rw.replace_gen_attrs::<func::Call>(op, &args, &types, alloc::vec![mlirformat::NamedAttr::of("callee", callee)]);
+        { let o_: &[mlirformat::ValueId] = &args; rw.replace_by(op, func::Call::new(callee, o_[0..].to_vec(), None, None, false, rw.body.types(&o_[0..]), (types).to_vec())) };
         true
     }
 }

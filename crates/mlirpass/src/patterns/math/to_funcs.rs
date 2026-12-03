@@ -2,12 +2,14 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use alloc::boxed::Box;
 use mlirformat::math;
+use mlirformat::{cf, scf, scf_hand};
 
 use mlirformat::{arith, Attribute, FunctionType, Type};
 use crate::{blocks, patterns};
 
-use crate::{BlockId, Body, ConversionRewriter, OpData, OpId, RegionId, ValueId};
+use crate::{BlockId, Body, ConversionRewriter, OpId, RegionId, ValueId};
 use mlirformat::{ApFloat, Const, Scalar};
 use mlirformat::{func, vector};
 
@@ -24,65 +26,69 @@ struct Fb<'b, 'a> {
 }
 
 impl<'a> Fb<'_, 'a> {
-    fn op(&mut self, data: OpData<'a>, types: &[Type<'a>]) -> OpId {
-        let o = self.b.create(data, types);
+    /// `op` put at the insertion point
+    fn place(&mut self, op: impl mlirformat::Op<'a>) -> OpId {
+        let o = self.b.emit(op);
         self.b.insert(o, self.at, None);
         o
     }
 
-    fn v(&mut self, name: &str, ops: &[ValueId], ty: Type<'a>) -> ValueId {
-        let o = self.op(OpData::build(name).operands(ops), &[ty]);
+    /// `op` put at the insertion point; its result
+    fn put(&mut self, op: impl mlirformat::Op<'a>) -> ValueId {
+        let o = self.place(op);
         self.b[o].results[0]
     }
 
-    fn bin(&mut self, name: &str, a: ValueId, b: ValueId) -> ValueId {
-        let ty = self.b[a].ty.clone();
-        self.v(name, &[a, b], ty)
-    }
-
-    fn arith(&mut self, float: &str, int: &str, a: ValueId, b: ValueId) -> ValueId {
-        let name = if matches!(self.b[a].ty, Type::Float(_)) { float } else { int };
-        self.bin(name, a, b)
+    fn float(&self, a: ValueId) -> bool {
+        matches!(self.b[a].ty, Type::Float(_))
     }
 
     fn sub(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.arith("arith.subf", "arith.subi", a, b)
+        let t = self.b[a].ty.clone();
+        if self.float(a) { self.put(arith::SubF::new(a, b, None, None, t)) } else { self.put(arith::SubI::new(a, b, None, t)) }
     }
 
     fn mul(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.arith("arith.mulf", "arith.muli", a, b)
+        let t = self.b[a].ty.clone();
+        if self.float(a) { self.put(arith::MulF::new(a, b, None, None, t)) } else { self.put(arith::MulI::new(a, b, None, t)) }
     }
 
     fn div(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.arith("arith.divf", "arith.divsi", a, b)
+        let t = self.b[a].ty.clone();
+        if self.float(a) { self.put(arith::DivF::new(a, b, None, None, t)) } else { self.put(arith::DivSI::new(a, b, false, t)) }
     }
 
     fn and(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.bin("arith.andi", a, b)
+        let t = self.b[a].ty.clone();
+        self.put(arith::AndI::new(a, b, t))
     }
 
     fn shr(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.bin("arith.shrui", a, b)
+        let t = self.b[a].ty.clone();
+        self.put(arith::ShRUI::new(a, b, false, t))
     }
 
     fn select(&mut self, c: ValueId, a: ValueId, b: ValueId) -> ValueId {
-        let ty = self.b[a].ty.clone();
-        self.v("arith.select", &[c, a, b], ty)
+        let (ct, ty) = (self.b[c].ty.clone(), self.b[a].ty.clone());
+        self.put(arith::Select::new(c, a, b, ct, ty))
     }
 
     fn constant(&mut self, value: Attribute<'a>, ty: &Type<'a>) -> ValueId {
-        let o = self.op(OpData::build("arith.constant").with("value", value), &[ty.clone()]);
-        self.b[o].results[0]
+        self.put(arith::Constant::new(value, ty.clone()))
     }
 
     fn int(&mut self, v: i128, ty: &Type<'a>) -> ValueId {
-        let o = self.op(OpData::build("arith.constant").with("value", Attribute::integer(v, ty.clone())), &[ty.clone()]);
-        self.b[o].results[0]
+        self.put(arith::Constant::new(Attribute::integer(v, ty.clone()), ty.clone()))
     }
 
     fn cmpi(&mut self, pred: i64, a: ValueId, b: ValueId) -> ValueId {
-        let o = self.op(OpData::build("arith.cmpi").operands(&[a, b]).with("predicate", Attribute::i64(pred)), &[Type::int(1)]);
-        self.b[o].results[0]
+        let t = self.b[a].ty.clone();
+        self.put(arith::CmpI::new(arith::CmpIPredicate::try_from(pred).expect("a cmpi predicate"), a, b, t, Type::int(1)))
+    }
+
+    fn yields(&mut self, vals: &[ValueId]) {
+        let t = self.b.types(vals);
+        self.place(scf::YieldOp::new(vals.to_vec(), t));
     }
 
     fn block(&mut self, types: &[Type<'a>]) -> BlockId {
@@ -96,18 +102,18 @@ impl<'a> Fb<'_, 'a> {
     }
 
     fn ret(&mut self, vals: &[ValueId]) {
-        self.op(OpData::build("func.return").operands(vals), &[]);
+        let t = self.b.types(vals);
+        self.place(func::Return::new(vals.to_vec(), t));
     }
 
     fn br(&mut self, dest: BlockId, args: &[ValueId]) {
-        self.op(OpData::build("cf.br").operands(args).successors(&[dest]), &[]);
+        let t = self.b.types(args);
+        self.place(cf::Br::new(dest, args.to_vec(), t));
     }
 
     fn cond_br(&mut self, c: ValueId, t: BlockId, ta: &[ValueId], f: BlockId, fa: &[ValueId]) {
-        let mut ops = vec![c];
-        ops.extend(ta);
-        ops.extend(fa);
-        self.op(OpData::build("cf.cond_br").operands(&ops).successors(&[t, f]).segments(&[1, ta.len(), fa.len()]), &[]);
+        let (ct, tt, ft) = (self.b[c].ty.clone(), self.b.types(ta), self.b.types(fa));
+        self.place(cf::CondBr::new(c, None, t, ta.to_vec(), f, fa.to_vec(), ct, tt, ft));
     }
 
     fn at_end(&mut self, block: BlockId, f: impl FnOnce(&mut Self)) {
@@ -131,12 +137,9 @@ impl MathToFuncs {
 
     fn function<'b, 'a>(b: &'b mut Body<'a>, module: OpId, name: &str, ty: FunctionType<'a>) -> Fb<'b, 'a> {
         let inputs = ty.inputs.clone();
-        let data = OpData::build("func.func")
-            .with("sym_name", Attribute::str(name))
-            .with("function_type", Attribute::Type(Type::Function(alloc::boxed::Box::new(ty))))
-            .with("llvm.linkage", Attribute::dialect("llvm.linkage", "<linkonce_odr>"))
-            .with("sym_visibility", Attribute::str("private"));
-        let f = b.create(data, &[]);
+        let body = b.new_region();
+        let f = b.emit(func::FuncOp::new(String::from(name), Type::Function(alloc::boxed::Box::new(ty)), Some(String::from("private")), None, None, false, body));
+        b[f].set("llvm.linkage", Attribute::dialect("llvm.linkage", "<linkonce_odr>"));
         let top = b[b[module].regions()[0]].blocks[0];
         b.insert(f, top, None);
         let region = b.add_region(f);
@@ -283,41 +286,40 @@ impl MathToFuncs {
         let bw = f.int(i128::from(w), &t);
         let zero = f.int(0, &t);
         let eq = f.cmpi(0, arg, zero);
-        let i = f.op(OpData::build("scf.if").operands(&[eq]), core::slice::from_ref(&t));
+        let [tr, er] = [0, 1].map(|_| f.b.new_region());
+        let i = f.place(scf_hand::If::new(eq, tr, er, Type::int(1), vec![t.clone()]));
         let [tr, er] = [0, 1].map(|_| f.b.add_region(i));
         let tb = f.b.add_block(tr, &[]);
         let eb = f.b.add_block(er, &[]);
-        f.at_end(tb, |f| {
-            f.op(OpData::build("scf.yield").operands(&[bw]), &[]);
-        });
+        f.at_end(tb, |f| f.yields(&[bw]));
         f.at = eb;
         let one_i = f.int(1, &Type::Index);
         let one = f.int(1, &t);
         let bw_i = f.int(i128::from(w), &Type::Index);
         let n = f.int(0, &t);
-        let lp = f.op(OpData::build("scf.for").operands(&[one_i, bw_i, one_i, arg, n]), &[t.clone(), t.clone()]);
+        let lr = f.b.new_region();
+        let lp = f.place(scf_hand::For::new(one_i, bw_i, one_i, vec![arg, n], false, lr, Type::Index, vec![t.clone(), t.clone()]));
         let lr = f.b.add_region(lp);
         let lb = f.b.add_block(lr, &[(Type::Index, None), (t.clone(), None), (t.clone(), None)]);
         f.at_end(lb, |f| {
             let (ai, ni) = (f.arg(lb, 1), f.arg(lb, 2));
             let neg = f.cmpi(2, ai, zero);
-            let inner = f.op(OpData::build("scf.if").operands(&[neg]), &[t.clone(), t.clone()]);
+            let [tr, er] = [0, 1].map(|_| f.b.new_region());
+            let inner = f.place(scf_hand::If::new(neg, tr, er, Type::int(1), vec![t.clone(), t.clone()]));
             let [tr, er] = [0, 1].map(|_| f.b.add_region(inner));
             let tb = f.b.add_block(tr, &[]);
             let eb = f.b.add_block(er, &[]);
-            f.at_end(tb, |f| {
-                f.op(OpData::build("scf.yield").operands(&[ai, ni]), &[]);
-            });
+            f.at_end(tb, |f| f.yields(&[ai, ni]));
             f.at_end(eb, |f| {
-                let nn = f.bin("arith.addi", ni, one);
-                let an = f.bin("arith.shli", ai, one);
-                f.op(OpData::build("scf.yield").operands(&[an, nn]), &[]);
+                let nn = f.put(arith::AddI::new(ni, one, None, t.clone()));
+                let an = f.put(arith::ShLI::new(ai, one, None, t.clone()));
+                f.yields(&[an, nn]);
             });
             let rs = f.b[inner].results.clone();
-            f.op(OpData::build("scf.yield").operands(&rs), &[]);
+            f.yields(&rs);
         });
         let r1 = f.b[lp].results[1];
-        f.op(OpData::build("scf.yield").operands(&[r1]), &[]);
+        f.yields(&[r1]);
         f.at = entry;
         let r = f.b[i].results[0];
         f.ret(&[r]);
@@ -340,7 +342,7 @@ impl MathToFuncs {
     fn call(cr: &mut Cr<'_, '_, '_>, op: OpId, name: &str) -> bool {
         let Some((_, results)) = Self::callee(cr, op, name) else { return false };
         let ops = cr.rw.body[op].operands();
-        cr.replace_gen_attrs::<func::Call>(op, &ops, &results, alloc::vec![mlirformat::NamedAttr::of("callee", Attribute::SymbolRef(vec![String::from(name).into()]))]);
+        { let o_: &[ValueId] = &ops; cr.replace_by(op, func::Call::new(Attribute::SymbolRef(vec![String::from(name).into()]), o_[0..].to_vec(), None, None, false, cr.rw.body.types(&o_[0..]), (results).to_vec())) };
         true
     }
 
@@ -352,8 +354,24 @@ impl MathToFuncs {
 
 #[patterns(convert_ctlz: bool)]
 impl MathToFuncs {
-    #[convert("math.ipowi", "math.fpowi", "math.ctlz")]
-    fn scalarize(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(math::IPowIOp)]
+    fn scalarize_ipowi<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: math::IPowIOp<'a>) -> bool {
+        Self::scalarize(cr, op, &|_, o, et| Box::new(math::IPowIOp::new(o[0], o[1], et)))
+    }
+
+    #[convert(math::FPowIOp)]
+    fn scalarize_fpowi<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], p: math::FPowIOp<'a>) -> bool {
+        Self::scalarize(cr, op, &|b, o, et| Box::new(math::FPowIOp::new(o[0], o[1], p.fastmath.clone(), et, b[o[1]].ty.clone())))
+    }
+
+    #[convert(math::CountLeadingZerosOp)]
+    fn scalarize_ctlz<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: math::CountLeadingZerosOp<'a>) -> bool {
+        Self::scalarize(cr, op, &|_, o, et| Box::new(math::CountLeadingZerosOp::new(o[0], et)))
+    }
+
+    /// The vector op `op` made one element at a time by the scalar op `make` gives
+    #[allow(clippy::type_complexity, reason = "a builder of the scalar op")]
+    fn scalarize<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, make: &dyn Fn(&Body<'a>, &[ValueId], Type<'a>) -> Box<dyn mlirformat::Op<'a> + 'a>) -> bool {
         if !Self::is_vector(cr, op) {
             return false;
         }
@@ -366,7 +384,6 @@ impl MathToFuncs {
         };
         let mut result = cr.emit(arith::Constant::new(zero, vt.clone()));
         let n: i64 = shape.iter().product();
-        let name = alloc::string::String::from(cr.rw.body[op].name());
         let inputs = cr.rw.body[op].operands();
         for lin in 0..n {
             let mut pos = vec![0i64; shape.len()];
@@ -382,7 +399,9 @@ impl MathToFuncs {
                     cr.emit(vector::ExtractOp::new(*v, alloc::vec![], Attribute::dense_i64(&pos), cr.ty(*v), Type::Index, ty))
                 })
                 .collect();
-            let s = cr.build(OpData::build(&name).operands(&ops), et.clone());
+            let scalar = make(cr.rw.body, &ops, et.clone());
+            let s = cr.rw.emit_box(scalar);
+            let s = cr.rw.body[s].results[0];
             result = cr.emit(vector::InsertOp::new(s, result, alloc::vec![], Attribute::dense_i64(&pos), cr.ty(s), Type::Index, vt.clone()));
         }
         cr.replace_values(op, &[result]);

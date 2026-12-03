@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use mlirformat::{Attribute, Dim, Shaped, ShapedKind, Type, arith, bufferization, memref};
 use crate::patterns;
 
-use crate::{ConversionRewriter as Cr, Listener, OpData, OpId, Rewriter, ValueId};
+use crate::{ConversionRewriter as Cr, Listener, OpId, Rewriter, ValueId};
 
 pub struct BufferizationToMemref;
 
@@ -25,8 +25,7 @@ impl BufferizationToMemref {
                 let mut sizes = Vec::new();
                 for (i, _) in shape.iter().enumerate().filter(|(_, d)| matches!(d, Dim::Dynamic)) {
                     let k = Self::cidx(&mut cr.rw, i as i64);
-                    let dim = OpData::build("memref.dim").operands(&[input, k]);
-                    sizes.extend(cr.rw.create_or_fold(dim, &[Type::Index]));
+                    sizes.extend(cr.rw.emit_or_fold(memref::DimOp::new(input, k, cr.rw.body[input].ty.clone(), Type::Index, Type::Index)));
                 }
                 let alloc = Self::result(&mut cr.rw, memref::AllocOp::new(Self::values(&sizes), Vec::new(), None, Type::Index, Type::Index, alloc_ty.clone()));
                 if alloc_ty == ty { alloc } else { Self::result(&mut cr.rw, memref::CastOp::new(alloc.into(), alloc_ty, ty.clone())) }

@@ -436,9 +436,7 @@ pub struct ExtPackedFp8Op<'a> {
 /// If the value of the memref's offset is not uniform (independent of the lane/thread ID),
 /// this will lead to substantially decreased performance due to the need for
 /// a waterfall loop on the base address of the buffer resource.
-///
-/// Generic form only (directive `oilist`).
-#[mlir::op("amdgpu.fat_raw_buffer_cast", results(result))]
+#[mlir::op("amdgpu.fat_raw_buffer_cast", format = "$source oilist (`validBytes` `(` $validBytes `)` | `cacheSwizzleStride` `(` $cacheSwizzleStride `)` | `boundsCheck` `(` $boundsCheck `)` | `resetOffset` $resetOffset ) attr-dict `:` type($source) `to` type($result)", results(result))]
 pub struct FatRawBufferCastOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -1066,9 +1064,7 @@ pub struct MemoryCounterWaitOp<'a> {
 /// The reason for this odd signature is that AMD GPUs cannot easily work with
 /// sub-registers, and so the conversion intrinsics take 32-bit wide
 /// packed vectors of float values.
-///
-/// Generic form only (directive `:`).
-#[mlir::op("amdgpu.packed_scaled_trunc", results(res))]
+#[mlir::op("amdgpu.packed_scaled_trunc", format = "attr-dict $source `into` ($existing^):(`undef`)? `[` $index `]` `,` $scale `:` type($source) `to` type($res) (`into` type($existing)^)?", results(res))]
 pub struct PackedScaledTruncOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -1097,9 +1093,7 @@ pub struct PackedScaledTruncOp<'a> {
 /// sub-registers, and so the conversion intrinsics (which are currently the
 /// only way to work with 8-bit float types) take packed vectors of 4 8-bit
 /// values.
-///
-/// Generic form only (directive `:`).
-#[mlir::op("amdgpu.packed_stoch_round_fp8", results(res))]
+#[mlir::op("amdgpu.packed_stoch_round_fp8", format = "attr-dict $source `+` $stochiasticParam `into` ($existing^):(`undef`)? `[` $storeIndex `]` `:` type($source) `to` type($res) (`into` type($existing)^)?", results(res))]
 pub struct PackedStochRoundFp8Op<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -1128,9 +1122,7 @@ pub struct PackedStochRoundFp8Op<'a> {
 /// sub-registers, and so the conversion intrinsics (which are currently the
 /// only way to work with 8-bit float types) take packed vectors of 4 8-bit
 /// values.
-///
-/// Generic form only (directive `:`).
-#[mlir::op("amdgpu.packed_trunc_2xfp8", results(res))]
+#[mlir::op("amdgpu.packed_trunc_2xfp8", format = "attr-dict $sourceA `,` ($sourceB^):(`undef`)? `into` ($existing^):(`undef`)? `[` `word` $wordIndex `]` `:` type($sourceA) `to` type($res) (`into` type($existing)^)?", results(res))]
 pub struct PackedTrunc2xFp8Op<'a> {
     #[slot(source_a_ty, name = "sourceA")]
     pub source_a: ValueId,

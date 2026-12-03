@@ -12,9 +12,9 @@ autotests = false
 
 # The crates a program needs, under one name: `mliruno::format`, `mliruno::pass`, `mliruno::llvm`.
 [dependencies]
-mlirformat.workspace = true
-mlirpass.workspace = true
-mlirllvm.workspace = true
+mlirformat = { path = "crates/mlirformat", version = "0.11.0", default-features = false }
+mlirpass = { path = "crates/mlirpass", version = "0.16.0", default-features = false }
+mlirllvm = { path = "crates/mlirllvm", version = "0.1.0", default-features = false }
 
 [features]
 default = ["std"]
@@ -31,7 +31,6 @@ name = "bytecode"
 path = "tests/bytecode/main.rs"
 
 [dev-dependencies]
-mlirformat = { workspace = true, features = ["std"] }
 mlirbytecode = { path = "crates/mlirbytecode" }
 moremath = { workspace = true, features = ["std"] }
 

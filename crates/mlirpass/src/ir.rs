@@ -1068,7 +1068,7 @@ impl<'a> Body<'a> {
             })
             .collect();
         moremath::Executor::execute(exec, tasks);
-        let mut declared: BTreeMap<String, Option<Attribute<'a>>> = symbols.iter().filter(|(_, d)| d.name() == "llvm.func").map(|(n, d)| (n.clone(), d.get("function_type"))).collect();
+        let mut declared: BTreeMap<String, Option<Attribute<'a>>> = symbols.iter().filter_map(|(n, d)| Some((n.clone(), Some(d.typed::<mlirformat::llvm::LLVMFuncOp>()?.function_type.clone())))).collect();
         let decided: Vec<Option<(Result<(), Error>, Body<'a>, Lent, Checkpoint, bool)>> = done
             .into_iter()
             .map(|d| {
@@ -1409,6 +1409,17 @@ impl<'a> Body<'a> {
         id
     }
 
+    /// A new region as [`new_region`](Self::new_region), kept with the function `block` is in
+    pub fn new_region_for(&mut self, block: BlockId) -> RegionId {
+        if self[block].parent.is_some_and(|r| self[r].parent == self.root) {
+            return self.new_region();
+        }
+        let home = core::mem::replace(&mut self.home, block.seg());
+        let id = self.new_region();
+        self.home = home;
+        id
+    }
+
     pub fn create_for(&mut self, block: BlockId, data: OpData<'a>, types: &[Type<'a>]) -> OpId {
         if self[block].parent.is_some_and(|r| self[r].parent == self.root) {
             return self.create(data, types);
@@ -1466,52 +1477,6 @@ impl<'a> Body<'a> {
                 }
                 Err(_) if fresh && want.len() < 4 => want.push(RegionId::at(u32::MAX - 1, want.len() as u32)),
                 Err(g) => panic!("`{}`: no op struct takes it ({} operands, {} results, {} regions)", g.name, g.operands.len(), g.ty.results.len(), g.regions.len()),
-            }
-        }
-    }
-
-    /// The op struct `T` of `operands`, result types `results` and attributes `attrs`, as ODS's
-    /// generic builder (`build(builder, state, resultTypes, operands, attributes)`) makes one;
-    /// `None` if `T` takes no such op
-    pub fn generic<T: Op<'a> + Clone>(&self, operands: &[ValueId], results: Vec<Type<'a>>, attrs: Vec<NamedAttr<'a>>) -> Option<T> {
-        let op = T::build(self.generic_state::<T>(operands, &[], results, attrs, Vec::new())).ok()?;
-        mlirformat::downcast_ref::<T>(&*op).cloned()
-    }
-
-    fn generic_state<T: Op<'a>>(&self, operands: &[ValueId], successors: &[BlockId], results: Vec<Type<'a>>, attributes: Vec<NamedAttr<'a>>, regions: Vec<RegionId>) -> Operation<'a> {
-        Operation {
-            results: Vec::new(),
-            name: Str::Borrowed(T::spec().name),
-            operands: operands.to_vec(),
-            successors: successors.to_vec(),
-            properties: None,
-            regions,
-            attributes,
-            ty: FunctionType { inputs: self.types(operands), results },
-            loc: None,
-        }
-    }
-
-    /// Puts in the body (in no block yet) the op struct `T` of `operands` and result types
-    /// `types`, as ODS's generic builder makes it (new, empty regions)
-    pub fn gen_op<T: Op<'a>>(&mut self, operands: &[ValueId], types: &[Type<'a>]) -> OpId {
-        let op = self.generic_box::<T>(operands, &[], types.to_vec(), Vec::new());
-        self.create_op(op)
-    }
-
-    /// [`Body::generic`] as a box, with `successors`, and as many new, empty regions as `T` has;
-    /// panics if `T` takes no such op
-    pub fn generic_box<T: Op<'a>>(&mut self, operands: &[ValueId], successors: &[BlockId], results: Vec<Type<'a>>, attrs: Vec<NamedAttr<'a>>) -> alloc::boxed::Box<dyn Op<'a> + 'a> {
-        let mut want = Vec::new();
-        loop {
-            match T::build(self.generic_state::<T>(operands, successors, results.clone(), attrs.clone(), want.clone())) {
-                Ok(mut op) => {
-                    let made: Vec<RegionId> = want.iter().map(|_| self.new_region()).collect();
-                    op.parts_mut().regions().zip(made).for_each(|(r, m)| *r = m);
-                    return op;
-                }
-                Err(_) if want.len() < 4 => want.push(RegionId::at(u32::MAX - 1, want.len() as u32)),
-                Err((e, _)) => panic!("`{}`: no op of {} operands, {} results: {e}", T::spec().name, operands.len(), results.len()),
             }
         }
     }
@@ -1960,12 +1925,14 @@ impl<'a> Body<'a> {
         }
     }
 
-    /// Sets every operand of `op`; of another count, the op struct is made again with them
+    /// Sets every operand of `op`; of another count or other types, the op struct is made again
+    /// with them
     pub fn set_operands(&mut self, op: OpId, operands: impl Into<Ids<ValueId>>) {
         let operands = operands.into();
         self.drop_uses(op);
         self[op].slots.0.clear();
-        if operands.len() == self[op].operands().len() {
+        let old = self[op].operands();
+        if operands.len() == old.len() && old.iter().zip(operands.iter()).all(|(a, b)| self[*a].ty == self[*b].ty) {
             self[op].op.parts_mut().operands().zip(&operands).for_each(|(o, v)| *o = *v);
         } else {
             let new = self.regrouped(op, &operands, None).unwrap_or_else(|g| panic!("`{}`: not of {} operands", g.name, operands.len()));
@@ -2128,6 +2095,11 @@ impl<'a> Body<'a> {
             Def::Result(op, _) => Some(op),
             Def::Arg(..) => None,
         }
+    }
+
+    /// The type of `op`'s first result
+    pub fn result_ty(&self, op: OpId) -> Type<'a> {
+        self[self[op].results[0]].ty.clone()
     }
 
     pub fn types(&self, values: &[ValueId]) -> Vec<Type<'a>> {

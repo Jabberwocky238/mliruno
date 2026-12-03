@@ -4,11 +4,12 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use mlirformat::cf;
 
 use mlirformat::spirv_types::SpirvType;
 use mlirformat::{Attribute, Error, Extended, FunctionType, NamedAttr, Type};
 
-use crate::{Attrs, Body, ConversionConfig, ConversionPatterns, ConversionTarget, Converter, Mapping, Mode, OpData, OpId, Quiet, Rewriter, SpirvToArith, ValueId, pass};
+use crate::{Attrs, Body, ConversionConfig, ConversionPatterns, ConversionTarget, Converter, Mapping, Mode, OpId, Quiet, Rewriter, SpirvToArith, ValueId, pass};
 use mlirformat::{func, spirv};
 use mlirformat::gpu;
 
@@ -88,7 +89,7 @@ impl<'a> Entry<'_, '_, 'a> {
             let o = &self.rw.body[op];
             let Some(n) = o.operands().first().and_then(|p| named.get(p)) else { continue };
             let nested = o.parent != Some(from);
-            if output(n) && ((o.name() == "spirv.Store" && nested) || o.name() == "spirv.Load") {
+            if output(n) && ((o.is::<spirv::StoreOp>() && nested) || o.is::<spirv::LoadOp>()) {
                 local.insert(n.clone());
             }
         }
@@ -97,15 +98,16 @@ impl<'a> Entry<'_, '_, 'a> {
         args.extend(used.iter().map(|(_, v)| v.ptr.clone()));
         let fty = FunctionType { inputs: args.clone(), results: outputs.iter().map(|(_, v)| v.ty.clone()).collect() };
         let name = self.rw.body[f].get("sym_name").ok_or_else(|| Error("spirv.func without a name".into()))?;
-        let mut data = OpData::build("func.func").with("sym_name", name).with("function_type", Attribute::Type(Type::Function(Box::new(fty))));
-        data.set("spirv.execution_model", model);
-        if !used.is_empty() {
+        let Attribute::Str { lit: name, .. } = name else { return Err(Error("spirv.func name is not a string".into())) };
+        let arg_attrs = (!used.is_empty()).then(|| {
             let dict = |a: Option<Attribute<'a>>| Attribute::Dict(a.into_iter().map(|v| NamedAttr { name: String::from("spirv.interface_var_abi").into(), value: Some(v) }).collect());
-            let attrs = inputs.iter().map(|_| dict(None)).chain(used.iter().map(|(_, v)| dict(Some(v.abi())))).collect();
-            data.set("arg_attrs", Attribute::Array(attrs));
-        }
+            Attribute::Array(inputs.iter().map(|_| dict(None)).chain(used.iter().map(|(_, v)| dict(Some(v.abi())))).collect())
+        });
         self.rw.set_before(before);
-        let new = self.rw.create_with(data, &[], |b, new| {
+        let body = self.rw.new_region();
+        let func = func::FuncOp::new(String::from(&*name), Type::Function(Box::new(fty)), None, arg_attrs, None, false, body);
+        let new = self.rw.emit_with(Box::new(func), |b, new| {
+            b[new].set("spirv.execution_model", model);
             let region = b.add_region(new);
             b.add_block(region, &args.iter().map(|t| (t.clone(), None)).collect::<Vec<_>>());
         });
@@ -169,7 +171,7 @@ impl<'a> Entry<'_, '_, 'a> {
                             (None, None) => return Err(Error(format!("output @{n} never stored"))),
                         });
                     }
-                    self.rw.gen_op::<func::Return>(&values, &[]);
+                    { let o_: &[ValueId] = &values; self.rw.emit(func::Return::new(o_[0..].to_vec(), self.rw.body.types(&o_[0..]))) };
                     self.rw.erase_op(op);
                 }
                 _ => {}
@@ -186,8 +188,6 @@ impl<'a> Entry<'_, '_, 'a> {
 struct Calls;
 
 impl Calls {
-    const CALL: &'static str = "spirv.FunctionCall";
-    const BR: &'static str = "cf.br";
     /// More rounds than this is a recursive call (GLSL has none)
     const DEPTH: usize = 64;
 
@@ -195,7 +195,7 @@ impl Calls {
         for _ in 0..Calls::DEPTH {
             let mut calls = Vec::new();
             rw.body.walk(module, &mut |o| {
-                if rw.body[o].name() == Calls::CALL {
+                if rw.body[o].is::<spirv::FunctionCallOp>() {
                     calls.push(o);
                 }
             });
@@ -210,9 +210,9 @@ impl Calls {
     }
 
     fn one(rw: &mut Rewriter<'_, '_>, module: OpId, call: OpId) -> Result<(), Error> {
-        let name = match rw.body[call].get("callee") {
+        let name = match rw.body[call].typed::<spirv::FunctionCallOp>().map(|c| &c.callee) {
             Some(Attribute::SymbolRef(p)) if p.len() == 1 => p[0].trim_matches('"').to_owned(),
-            _ => return Err(Error(format!("{} without a callee", Calls::CALL))),
+            _ => return Err(Error("spirv.FunctionCall without a callee".into())),
         };
         let top = rw.body.top_block(module);
         let callee = rw.body.ops(top).find(|f| rw.body[*f].is::<spirv::FuncOp>() && rw.body[*f].get_str("sym_name").as_ref() == Some(&name)).ok_or_else(|| Error(format!("no spirv.func @{name}")))?;
@@ -233,16 +233,20 @@ impl Calls {
         let made = rw.body.clone_region_into(from, region, Some(rest), &mut map);
         for &b in &made {
             let Some(t) = rw.body.last_op(b) else { continue };
-            let back = match &*rw.body[t].name() {
-                "spirv.ReturnValue" | "spirv.Return" => rw.body[t].operands(),
-                _ => continue,
+            let back = if let Some(r) = rw.body[t].typed::<spirv::ReturnValueOp>() {
+                alloc::vec![r.value]
+            } else if rw.body[t].is::<spirv::ReturnOp>() {
+                Vec::new()
+            } else {
+                continue;
             };
             rw.set_before(t);
-            rw.create(OpData::build(Calls::BR).operands(&back).successors(&[rest]), &[]);
+            let tys = rw.body.types(&back);
+            rw.emit(cf::Br::new(rest, back, tys));
             rw.erase_op(t);
         }
         rw.set_end(block);
-        rw.create(OpData::build(Calls::BR).successors(&[made[0]]), &[]);
+        rw.emit(cf::Br::new(made[0], Vec::new(), Vec::new()));
         rw.erase_op(call);
         Ok(())
     }

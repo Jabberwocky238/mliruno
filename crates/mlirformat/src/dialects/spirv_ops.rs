@@ -1,7 +1,8 @@
 //! The spirv ops of a custom form of MLIR's C++: `spirv.module` and `spirv.func`
 
 use super::hand::{self, by_hand, named, prop, split, str_of, visible};
-use crate::common::{Attribute, Operation, Str, Template};
+use crate::common::{Attribute, Op, Operation, Str, Template};
+use crate::mlir;
 use crate::parser::{Parser, R};
 use crate::printer::Printer;
 use crate::spirv;
@@ -71,4 +72,857 @@ fn parse_func<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
 fn print_func(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
     let control = prop(op, "function_control")?.case_of("spirv.function_control")?;
     hand::print_func(op, p, None, &[], &["function_control"], &|p| write!(p, " \"{control}\""))
+}
+
+/// The type of an attribute where it has one (`1 : i32`, `true`, `dense<..> : vector<..>`)
+fn attr_type<'a>(a: &Attribute<'a>) -> Option<crate::Type<'a>> {
+    match a {
+        Attribute::Bool(_) => Some(crate::Type::I1),
+        Attribute::Int { ty, .. } => Some(ty.clone().unwrap_or(crate::Type::int(64))),
+        Attribute::Float { ty, .. } => Some(ty.clone().unwrap_or(crate::Type::Float(crate::common::FloatKind::F64))),
+        Attribute::Builtin { ty, .. } | Attribute::Extended { ty, .. } => ty.clone(),
+        _ => None,
+    }
+}
+
+/// `spirv.Constant 1 : i32`, `spirv.Constant [..] : !spirv.array<..>`: the value, then the type
+/// where the value has none of its own or is an array or a struct
+#[mlir::op("spirv.Constant", custom, results(constant))]
+pub struct ConstantOp<'a> {
+    pub value: Attribute<'a>,
+    pub constant: crate::Type<'a>,
+}
+
+impl ConstantOp<'_> {
+    fn aggregate(t: &crate::Type<'_>) -> bool {
+        matches!(t, crate::Type::Extended(e) if e.name == "spirv.array" || e.name == "spirv.struct")
+    }
+}
+
+impl crate::common::Print for ConstantOp<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        // the custom form has no attributes; nor a type the value does not tell, but where the
+        // type is an array or a struct
+        let shown = attr_type(&self.value);
+        if !self.attrs.is_empty() || (!Self::aggregate(&self.constant) && shown.as_ref() != Some(&self.constant)) {
+            return self.print_generic(p);
+        }
+        p.op_name(Self::spec().name)?;
+        write!(p, " {}", self.value)?;
+        if Self::aggregate(&self.constant) {
+            write!(p, " : {}", self.constant)?;
+        }
+        p.loc(&self.loc)
+    }
+}
+
+impl crate::common::Parse for ConstantOp<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let value = p.attr()?;
+        let mut ty = attr_type(&value);
+        let tensor = |t: &Option<crate::Type<'_>>| matches!(t, Some(crate::Type::Shaped(s)) if s.kind == crate::common::ShapedKind::Tensor);
+        if ty.is_none() || tensor(&ty) {
+            p.expect(":")?;
+            ty = Some(p.ty()?);
+        } else if matches!(&ty, Some(crate::Type::Extended(e)) if e.name == "spirv.arm.tensor") && p.eat(":") {
+            ty = Some(p.ty()?);
+        }
+        let Some(constant) = ty else { return p.err("expected a type") };
+        let op = ConstantOp { value, constant, attrs: Vec::new(), loc: p.opt_loc()? };
+        Self::owned(op, p)
+    }
+}
+
+/// An integer of no type as an `i32`
+fn i32(a: Attribute<'_>) -> Attribute<'_> {
+    match a {
+        Attribute::Int { lit, ty: None } => Attribute::Int { lit, ty: Some(crate::Type::int(32)) },
+        a => a,
+    }
+}
+
+/// The symbol name of a string attribute
+fn symbol_text(a: &Attribute<'_>) -> Option<alloc::string::String> {
+    a.text().ok().map(|s| alloc::string::String::from(&*s))
+}
+
+/// `spirv.SpecConstant @sym spec_id(1) = 42 : i32`
+#[mlir::op("spirv.SpecConstant", custom)]
+pub struct SpecConstantOp<'a> {
+    pub sym_name: Attribute<'a>,
+    pub default_value: Attribute<'a>,
+}
+
+impl crate::common::Print for SpecConstantOp<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let spec_id = self.attrs.iter().find(|a| a.name == "spec_id").and_then(|a| a.value.as_ref());
+        let others = self.attrs.iter().any(|a| a.name != "spec_id");
+        let (Some(name), false) = (symbol_text(&self.sym_name), others) else { return self.print_generic(p) };
+        if spec_id.is_some_and(|s| !matches!(s, Attribute::Int { .. })) {
+            return self.print_generic(p);
+        }
+        p.op_name(Self::spec().name)?;
+        p.write_char(' ')?;
+        p.sym_name(&name)?;
+        if let Some(Attribute::Int { lit, .. }) = spec_id {
+            write!(p, " spec_id({lit})")?;
+        }
+        write!(p, " = {}", self.default_value)?;
+        p.loc(&self.loc)
+    }
+}
+
+impl crate::common::Parse for SpecConstantOp<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let sym_name = Attribute::str(&p.sym_name()?);
+        let mut attrs = Vec::new();
+        if p.eat_kw("spec_id") {
+            p.expect("(")?;
+            let id = p.attr()?;
+            p.expect(")")?;
+            attrs.push(crate::common::NamedAttr { name: "spec_id".into(), value: Some(id) });
+        }
+        p.expect("=")?;
+        let default_value = p.attr()?;
+        let op = SpecConstantOp { sym_name, default_value, attrs, loc: p.opt_loc()? };
+        Self::owned(op, p)
+    }
+}
+
+/// `spirv.GlobalVariable @var initializer(@init) bind(0, 1) built_in("..") {..} : !spirv.ptr<..>`
+#[mlir::op("spirv.GlobalVariable", custom)]
+pub struct GlobalVariableOp<'a> {
+    #[attr(name = "type")]
+    pub type_: Attribute<'a>,
+    pub sym_name: Attribute<'a>,
+    pub initializer: Option<Attribute<'a>>,
+    #[attr(int = "i32")]
+    pub location: Option<Attribute<'a>>,
+    #[attr(int = "i32")]
+    pub binding: Option<Attribute<'a>>,
+    #[attr(int = "i32")]
+    pub descriptor_set: Option<Attribute<'a>>,
+    pub built_in: Option<Attribute<'a>>,
+    #[attr(dialect = "spirv.linkage_attributes")]
+    pub linkage_attributes: Option<Attribute<'a>>,
+}
+
+impl crate::common::Print for GlobalVariableOp<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let (Some(name), Attribute::Type(ty)) = (symbol_text(&self.sym_name), &self.type_) else { return self.print_generic(p) };
+        let initializer = match &self.initializer {
+            None => None,
+            Some(Attribute::SymbolRef(path)) if path.len() == 1 => Some(&*path[0]),
+            Some(_) => return self.print_generic(p),
+        };
+        let bind = match (&self.descriptor_set, &self.binding) {
+            (Some(Attribute::Int { lit: set, .. }), Some(Attribute::Int { lit: b, .. })) => Some((set, b)),
+            _ => None,
+        };
+        let built_in = match &self.built_in {
+            Some(a @ Attribute::Str { .. }) => a.text().ok(),
+            _ => None,
+        };
+        // the rest in the attribute dictionary, by name
+        let mut rest: Vec<crate::common::NamedAttr<'_>> = self.attrs.iter().filter(|a| a.name != "storage_class").cloned().collect();
+        let none = None;
+        let kept = [
+            ("location", &self.location),
+            ("linkage_attributes", &self.linkage_attributes),
+            ("descriptor_set", if bind.is_none() { &self.descriptor_set } else { &none }),
+            ("binding", if bind.is_none() { &self.binding } else { &none }),
+            ("built_in", if built_in.is_none() { &self.built_in } else { &none }),
+        ];
+        for (name, a) in kept {
+            if let Some(a) = a {
+                rest.push(crate::common::NamedAttr { name: name.into(), value: Some(a.clone()) });
+            }
+        }
+        rest.sort_by(|a, b| a.name.cmp(&b.name));
+        p.op_name(Self::spec().name)?;
+        p.write_char(' ')?;
+        p.sym_name(&name)?;
+        if let Some(init) = initializer {
+            p.write_str(" initializer(")?;
+            p.sym_name(init)?;
+            p.write_char(')')?;
+        }
+        if let Some((set, b)) = bind {
+            write!(p, " bind({set}, {b})")?;
+        }
+        if let Some(b) = built_in {
+            write!(p, " built_in({})", Attribute::str(&b))?;
+        }
+        p.attr_dict("", &rest, &[])?;
+        write!(p, " : {ty}")?;
+        p.loc(&self.loc)
+    }
+}
+
+impl crate::common::Parse for GlobalVariableOp<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let sym_name = Attribute::str(&p.sym_name()?);
+        let mut initializer = None;
+        if p.eat_kw("initializer") {
+            p.expect("(")?;
+            initializer = Some(p.attr()?);
+            p.expect(")")?;
+        }
+        let (mut descriptor_set, mut binding, mut built_in) = (None, None, None);
+        if p.eat_kw("bind") {
+            p.expect("(")?;
+            descriptor_set = Some(i32(p.attr()?));
+            p.expect(",")?;
+            binding = Some(i32(p.attr()?));
+            p.expect(")")?;
+        } else if p.eat_kw("built_in") {
+            p.expect("(")?;
+            built_in = Some(p.attr()?);
+            p.expect(")")?;
+        }
+        let (mut location, mut linkage_attributes, mut attrs) = (None, None, Vec::new());
+        for a in p.opt_dict()? {
+            let v = a.value.clone();
+            match &*a.name {
+                "location" => location = v,
+                "linkage_attributes" => linkage_attributes = v,
+                "descriptor_set" => descriptor_set = v,
+                "binding" => binding = v,
+                "built_in" => built_in = v,
+                "initializer" => initializer = v,
+                _ => attrs.push(a),
+            }
+        }
+        p.expect(":")?;
+        let type_ = Attribute::Type(p.ty()?);
+        let op = GlobalVariableOp { type_, sym_name, initializer, location, binding, descriptor_set, built_in, linkage_attributes, attrs, loc: p.opt_loc()? };
+        Self::owned(op, p)
+    }
+}
+
+/// ` ["Volatile|Aligned", 4]`: the memory access, and its alignment where it is aligned (`None`
+/// where these are not of the custom form)
+fn memory_access_text(access: &Option<Attribute<'_>>, alignment: &Option<Attribute<'_>>) -> Option<alloc::string::String> {
+    let Some(access) = access else { return alignment.is_none().then(alloc::string::String::new) };
+    let Attribute::Extended { ext, .. } = access else { return None };
+    let case = ext.inner()?;
+    let aligned = case.split('|').any(|c| c.trim() == "Aligned");
+    let mut out = alloc::format!(" [{}", Attribute::str(case));
+    match alignment {
+        Some(Attribute::Int { lit, .. }) if aligned => out.push_str(&alloc::format!(", {lit}")),
+        None => {}
+        Some(_) => return None,
+    }
+    out.push(']');
+    Some(out)
+}
+
+/// The memory access and the alignment of `["Aligned", 4]`, nothing where there is no `[`
+fn memory_access<'a>(p: &mut Parser<'a, '_>) -> R<(Option<Attribute<'a>>, Option<Attribute<'a>>)> {
+    if !p.eat("[") {
+        return Ok((None, None));
+    }
+    let case = p.string()?;
+    let mut alignment = None;
+    if case.split('|').any(|c| c.trim() == "Aligned") {
+        p.expect(",")?;
+        alignment = Some(i32(p.attr()?));
+    }
+    p.expect("]")?;
+    Ok((Some(Attribute::dialect_with("spirv.memory_access", case)), alignment))
+}
+
+/// The storage class and the pointee of a `!spirv.ptr<pointee, class>`
+fn pointer<'t>(t: &crate::Type<'t>) -> Option<(alloc::string::String, crate::Type<'static>)> {
+    match crate::dialects::spirv_types::SpirvType::try_from(t).ok()? {
+        crate::dialects::spirv_types::SpirvType::Ptr { pointee, storage } => Some((storage, *pointee)),
+        _ => None,
+    }
+}
+
+/// `"Function"`, then the pointer to the type: what a load or store reads
+fn class_and_pointer<'a>(p: &mut Parser<'a, '_>) -> R<alloc::string::String> {
+    Ok(alloc::string::String::from(p.string()?))
+}
+
+/// `spirv.Load "Function" %ptr ["Aligned", 4] {..} : f32`
+#[mlir::op("spirv.Load", custom, results(value))]
+pub struct LoadOp<'a> {
+    #[slot(ptr_ty)]
+    pub ptr: crate::ValueId,
+    #[attr(dialect = "spirv.memory_access")]
+    pub memory_access: Option<Attribute<'a>>,
+    #[attr(int = "i32")]
+    pub alignment: Option<Attribute<'a>>,
+    pub ptr_ty: crate::Type<'a>,
+    pub value: crate::Type<'a>,
+}
+
+impl crate::common::Print for LoadOp<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let Some((class, pointee)) = pointer(&self.ptr_ty) else { return self.print_generic(p) };
+        if pointee != self.value || self.attrs.iter().any(|a| a.name == "memory_access" || a.name == "alignment") {
+            return self.print_generic(p);
+        }
+        let Some(access) = memory_access_text(&self.memory_access, &self.alignment) else { return self.print_generic(p) };
+        p.op_name(Self::spec().name)?;
+        write!(p, " {} ", Attribute::str(&class))?;
+        p.value(self.ptr)?;
+        p.write_str(&access)?;
+        p.attr_dict("", &self.attrs, &[])?;
+        write!(p, " : {}", self.value)?;
+        p.loc(&self.loc)
+    }
+}
+
+impl crate::common::Parse for LoadOp<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let class = class_and_pointer(p)?;
+        let ptr = p.value()?;
+        let (memory_access, alignment) = memory_access(p)?;
+        let attrs = p.opt_dict()?;
+        p.expect(":")?;
+        let value = p.ty()?;
+        let ptr_ty = crate::dialects::spirv_types::SpirvType::ptr(value.clone(), &class);
+        let op = LoadOp { ptr, memory_access, alignment, ptr_ty, value, attrs, loc: p.opt_loc()? };
+        Self::owned(op, p)
+    }
+}
+
+/// `spirv.Store "Function" %ptr, %value ["Aligned", 4] : f32 {..}`
+#[mlir::op("spirv.Store", custom)]
+pub struct StoreOp<'a> {
+    #[slot(ptr_ty)]
+    pub ptr: crate::ValueId,
+    #[slot(value_ty)]
+    pub value: crate::ValueId,
+    #[attr(dialect = "spirv.memory_access")]
+    pub memory_access: Option<Attribute<'a>>,
+    #[attr(int = "i32")]
+    pub alignment: Option<Attribute<'a>>,
+    pub ptr_ty: crate::Type<'a>,
+    pub value_ty: crate::Type<'a>,
+}
+
+impl crate::common::Print for StoreOp<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let Some((class, pointee)) = pointer(&self.ptr_ty) else { return self.print_generic(p) };
+        if pointee != self.value_ty || self.attrs.iter().any(|a| a.name == "memory_access" || a.name == "alignment") {
+            return self.print_generic(p);
+        }
+        let Some(access) = memory_access_text(&self.memory_access, &self.alignment) else { return self.print_generic(p) };
+        p.op_name(Self::spec().name)?;
+        write!(p, " {} ", Attribute::str(&class))?;
+        p.value(self.ptr)?;
+        p.write_str(", ")?;
+        p.value(self.value)?;
+        p.write_str(&access)?;
+        write!(p, " : {}", self.value_ty)?;
+        p.attr_dict("", &self.attrs, &[])?;
+        p.loc(&self.loc)
+    }
+}
+
+impl crate::common::Parse for StoreOp<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let class = class_and_pointer(p)?;
+        let ptr = p.value()?;
+        p.expect(",")?;
+        let value = p.value()?;
+        let (memory_access, alignment) = memory_access(p)?;
+        p.expect(":")?;
+        let value_ty = p.ty()?;
+        let attrs = p.opt_dict()?;
+        let ptr_ty = crate::dialects::spirv_types::SpirvType::ptr(value_ty.clone(), &class);
+        let op = StoreOp { ptr, value, memory_access, alignment, ptr_ty, value_ty, attrs, loc: p.opt_loc()? };
+        Self::owned(op, p)
+    }
+}
+
+/// ` bind(0, 1)` and ` built_in("..")` of the attributes, then the rest of them
+fn write_decorations(p: &mut Printer<'_, '_>, attrs: &[crate::common::NamedAttr<'_>], elide: &[&str]) -> fmt::Result {
+    let get = |n: &str| attrs.iter().find(|a| a.name == n).and_then(|a| a.value.as_ref());
+    let mut elided: Vec<&str> = elide.to_vec();
+    if let (Some(Attribute::Int { lit: set, .. }), Some(Attribute::Int { lit: b, .. })) = (get("descriptor_set"), get("binding")) {
+        write!(p, " bind({set}, {b})")?;
+        elided.extend(["descriptor_set", "binding"]);
+    }
+    if let Some(b @ Attribute::Str { .. }) = get("built_in")
+        && let Ok(text) = b.text()
+    {
+        write!(p, " built_in({})", Attribute::str(&text))?;
+        elided.push("built_in");
+    }
+    p.attr_dict("", attrs, &elided)
+}
+
+/// `bind(0, 1)` or `built_in("..")`, then an attribute dictionary
+fn decorations<'a>(p: &mut Parser<'a, '_>) -> R<Vec<crate::common::NamedAttr<'a>>> {
+    let mut attrs = Vec::new();
+    if p.eat_kw("bind") {
+        p.expect("(")?;
+        let set = i32(p.attr()?);
+        p.expect(",")?;
+        let b = i32(p.attr()?);
+        p.expect(")")?;
+        attrs.push(crate::common::NamedAttr { name: "descriptor_set".into(), value: Some(set) });
+        attrs.push(crate::common::NamedAttr { name: "binding".into(), value: Some(b) });
+    } else if p.eat_kw("built_in") {
+        p.expect("(")?;
+        let b = p.attr()?;
+        p.expect(")")?;
+        attrs.push(crate::common::NamedAttr { name: "built_in".into(), value: Some(b) });
+    }
+    attrs.extend(p.opt_dict()?);
+    Ok(attrs)
+}
+
+/// `spirv.Variable init(%v) bind(0, 1) {..} : !spirv.ptr<f32, Function>`
+#[mlir::op("spirv.Variable", custom, results(pointer))]
+pub struct VariableOp<'a> {
+    #[slot(initializer_ty)]
+    pub initializer: Vec<crate::ValueId>,
+    #[attr(dialect = "spirv.storage_class")]
+    pub storage_class: Attribute<'a>,
+    pub initializer_ty: Vec<crate::Type<'a>>,
+    pub pointer: crate::Type<'a>,
+}
+
+impl crate::common::Print for VariableOp<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let Some((class, pointee)) = pointer(&self.pointer) else { return self.print_generic(p) };
+        let stored = matches!(&self.storage_class, Attribute::Extended { ext, .. } if ext.inner() == Some(&*class));
+        if !stored || self.initializer.len() > 1 || self.initializer_ty.iter().any(|t| *t != pointee) || self.attrs.iter().any(|a| a.name == "storage_class") {
+            return self.print_generic(p);
+        }
+        p.op_name(Self::spec().name)?;
+        if let [init] = self.initializer.as_slice() {
+            p.write_str(" init(")?;
+            p.value(*init)?;
+            p.write_char(')')?;
+        }
+        write_decorations(p, &self.attrs, &[])?;
+        write!(p, " : {}", self.pointer)?;
+        p.loc(&self.loc)
+    }
+}
+
+impl crate::common::Parse for VariableOp<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let mut initializer = Vec::new();
+        if p.eat_kw("init") {
+            p.expect("(")?;
+            initializer.push(p.value()?);
+            p.expect(")")?;
+        }
+        let attrs = decorations(p)?;
+        p.expect(":")?;
+        let pointer_ty = p.ty()?;
+        let Some((class, pointee)) = pointer(&pointer_ty) else { return p.err("expected spirv.ptr type") };
+        let initializer_ty = if initializer.is_empty() { Vec::new() } else { alloc::vec![pointee] };
+        let storage_class = Attribute::dialect_with("spirv.storage_class", &class);
+        let op = VariableOp { initializer, storage_class, initializer_ty, pointer: pointer_ty, attrs, loc: p.opt_loc()? };
+        Self::owned(op, p)
+    }
+}
+
+/// The type of what `indices` pick out of `t`, nothing where they pick nothing
+fn element_at<'t>(t: &crate::Type<'t>, indices: &Attribute<'_>) -> Option<crate::Type<'static>> {
+    let Attribute::Array(xs) = indices else { return None };
+    let mut t: crate::Type<'static> = t.owned();
+    for x in xs {
+        let Attribute::Int { lit, .. } = x else { return None };
+        let i: usize = lit.parse().ok()?;
+        t = match &t {
+            crate::Type::Shaped(s) if s.kind == crate::common::ShapedKind::Vector => (*s.elem).clone(),
+            _ => match crate::dialects::spirv_types::SpirvType::try_from(&t).ok()? {
+                crate::dialects::spirv_types::SpirvType::Struct { members: Some(ms), .. } => ms.into_iter().nth(i)?.ty,
+                st => st.element()?.owned(),
+            },
+        };
+    }
+    Some(t)
+}
+
+/// `spirv.CompositeExtract %v[0 : i32] : vector<4xf32>`
+#[mlir::op("spirv.CompositeExtract", custom, results(component))]
+pub struct CompositeExtractOp<'a> {
+    #[slot(composite_ty)]
+    pub composite: crate::ValueId,
+    pub indices: Attribute<'a>,
+    pub composite_ty: crate::Type<'a>,
+    pub component: crate::Type<'a>,
+}
+
+impl crate::common::Print for CompositeExtractOp<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        if !self.attrs.is_empty() || element_at(&self.composite_ty, &self.indices).as_ref() != Some(&self.component) {
+            return self.print_generic(p);
+        }
+        p.op_name(Self::spec().name)?;
+        p.write_char(' ')?;
+        p.value(self.composite)?;
+        write!(p, "{} : {}", self.indices, self.composite_ty)?;
+        p.loc(&self.loc)
+    }
+}
+
+impl crate::common::Parse for CompositeExtractOp<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let composite = p.value()?;
+        let indices = p.attr()?;
+        p.expect(":")?;
+        let composite_ty = p.ty()?;
+        let Some(component) = element_at(&composite_ty, &indices) else { return p.err("indices pick no element of the composite type") };
+        let op = CompositeExtractOp { composite, indices, composite_ty, component, attrs: Vec::new(), loc: p.opt_loc()? };
+        Self::owned(op, p)
+    }
+}
+
+/// `spirv.CompositeInsert %x, %v[0 : i32] : f32 into vector<4xf32>`
+#[mlir::op("spirv.CompositeInsert", custom, results(result))]
+pub struct CompositeInsertOp<'a> {
+    #[slot(object_ty)]
+    pub object: crate::ValueId,
+    #[slot(composite_ty)]
+    pub composite: crate::ValueId,
+    pub indices: Attribute<'a>,
+    pub object_ty: crate::Type<'a>,
+    pub composite_ty: crate::Type<'a>,
+    pub result: crate::Type<'a>,
+}
+
+impl crate::common::Print for CompositeInsertOp<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        if !self.attrs.is_empty() || self.result != self.composite_ty {
+            return self.print_generic(p);
+        }
+        p.op_name(Self::spec().name)?;
+        p.write_char(' ')?;
+        p.value(self.object)?;
+        p.write_str(", ")?;
+        p.value(self.composite)?;
+        write!(p, "{} : {} into {}", self.indices, self.object_ty, self.composite_ty)?;
+        p.loc(&self.loc)
+    }
+}
+
+impl crate::common::Parse for CompositeInsertOp<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let object = p.value()?;
+        p.expect(",")?;
+        let composite = p.value()?;
+        let indices = p.attr()?;
+        p.expect(":")?;
+        let object_ty = p.ty()?;
+        p.expect_lit("into")?;
+        let composite_ty = p.ty()?;
+        let op = CompositeInsertOp { object, composite, indices, object_ty, result: composite_ty.clone(), composite_ty, attrs: Vec::new(), loc: p.opt_loc()? };
+        Self::owned(op, p)
+    }
+}
+
+/// `spirv.SpecConstantComposite @sym (@a, @b) : !spirv.array<2 x i32>`
+#[mlir::op("spirv.SpecConstantComposite", custom)]
+pub struct SpecConstantCompositeOp<'a> {
+    #[attr(name = "type")]
+    pub type_: Attribute<'a>,
+    pub sym_name: Attribute<'a>,
+    pub constituents: Attribute<'a>,
+}
+
+impl crate::common::Print for SpecConstantCompositeOp<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let (Some(name), Attribute::Type(ty), Attribute::Array(parts)) = (symbol_text(&self.sym_name), &self.type_, &self.constituents) else { return self.print_generic(p) };
+        if !self.attrs.is_empty() || parts.is_empty() {
+            return self.print_generic(p);
+        }
+        p.op_name(Self::spec().name)?;
+        p.write_char(' ')?;
+        p.sym_name(&name)?;
+        write!(p, " ({}) : {ty}", crate::printer::Sep(parts, ", "))?;
+        p.loc(&self.loc)
+    }
+}
+
+impl crate::common::Parse for SpecConstantCompositeOp<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let sym_name = Attribute::str(&p.sym_name()?);
+        p.expect("(")?;
+        let parts = p.list(")", Parser::attr)?;
+        p.expect(":")?;
+        let type_ = Attribute::Type(p.ty()?);
+        let op = SpecConstantCompositeOp { type_, sym_name, constituents: Attribute::Array(parts), attrs: Vec::new(), loc: p.opt_loc()? };
+        Self::owned(op, p)
+    }
+}
+
+/// The case of an enum attribute of `name`: `#spirv.execution_model<GLCompute>`
+fn case_in<'s>(a: &'s Attribute<'_>, name: &str) -> Option<&'s str> {
+    match a {
+        Attribute::Extended { ext, .. } if ext.name == name => ext.inner(),
+        _ => None,
+    }
+}
+
+/// `spirv.EntryPoint "GLCompute" @fn, @var1, @var2`
+#[mlir::op("spirv.EntryPoint", custom)]
+pub struct EntryPointOp<'a> {
+    #[attr(dialect = "spirv.execution_model")]
+    pub execution_model: Attribute<'a>,
+    #[attr(name = "fn")]
+    pub fn_: Attribute<'a>,
+    pub interface: Attribute<'a>,
+}
+
+impl crate::common::Print for EntryPointOp<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let (Some(model), Attribute::Array(vars)) = (case_in(&self.execution_model, "spirv.execution_model"), &self.interface) else { return self.print_generic(p) };
+        if !self.attrs.is_empty() {
+            return self.print_generic(p);
+        }
+        p.op_name(Self::spec().name)?;
+        write!(p, " {} {}", Attribute::str(model), self.fn_)?;
+        if !vars.is_empty() {
+            write!(p, ", {}", crate::printer::Sep(vars, ", "))?;
+        }
+        p.loc(&self.loc)
+    }
+}
+
+impl crate::common::Parse for EntryPointOp<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let model = p.string()?;
+        let fn_ = p.attr()?;
+        let mut vars = Vec::new();
+        while p.eat(",") {
+            vars.push(p.attr()?);
+        }
+        let execution_model = Attribute::dialect_with("spirv.execution_model", model);
+        let op = EntryPointOp { execution_model, fn_, interface: Attribute::Array(vars), attrs: Vec::new(), loc: p.opt_loc()? };
+        Self::owned(op, p)
+    }
+}
+
+/// `spirv.ExecutionMode @fn "LocalSize", 32, 1, 1`
+#[mlir::op("spirv.ExecutionMode", custom)]
+pub struct ExecutionModeOp<'a> {
+    #[attr(name = "fn")]
+    pub fn_: Attribute<'a>,
+    #[attr(dialect = "spirv.execution_mode")]
+    pub execution_mode: Attribute<'a>,
+    pub values: Attribute<'a>,
+}
+
+impl crate::common::Print for ExecutionModeOp<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let (Some(mode), Attribute::Array(values)) = (case_in(&self.execution_mode, "spirv.execution_mode"), &self.values) else { return self.print_generic(p) };
+        let ints: Option<Vec<&str>> = values.iter().map(|v| if let Attribute::Int { lit, .. } = v { Some(&**lit) } else { None }).collect();
+        let (Some(ints), true) = (ints, self.attrs.is_empty()) else { return self.print_generic(p) };
+        p.op_name(Self::spec().name)?;
+        write!(p, " {} {}", self.fn_, Attribute::str(mode))?;
+        if !ints.is_empty() {
+            write!(p, ", {}", ints.join(", "))?;
+        }
+        p.loc(&self.loc)
+    }
+}
+
+impl crate::common::Parse for ExecutionModeOp<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let fn_ = p.attr()?;
+        let mode = p.string()?;
+        let mut values = Vec::new();
+        while p.eat(",") {
+            values.push(i32(p.attr()?));
+        }
+        let execution_mode = Attribute::dialect_with("spirv.execution_mode", mode);
+        let op = ExecutionModeOp { fn_, execution_mode, values: Attribute::Array(values), attrs: Vec::new(), loc: p.opt_loc()? };
+        Self::owned(op, p)
+    }
+}
+
+/// ` control(Unroll)` but for `None`, then ` -> types`, then the region with its terminators
+fn write_structured(p: &mut Printer<'_, '_>, control: Option<&str>, results: &[crate::Type<'_>], body: crate::RegionId) -> fmt::Result {
+    if let Some(c) = control.filter(|c| *c != "None") {
+        write!(p, " control({c})")?;
+    }
+    if !results.is_empty() {
+        write!(p, " -> {}", crate::printer::Sep(results, ", "))?;
+    }
+    p.write_char(' ')?;
+    p.region(body, false)
+}
+
+/// The control (`None` where it is left out), the result types and the region
+fn structured<'a>(p: &mut Parser<'a, '_>, control: &str) -> R<(Attribute<'a>, Vec<crate::Type<'a>>, crate::RegionId)> {
+    let case = if p.eat_kw("control") {
+        p.expect("(")?;
+        let c = p.ident()?;
+        p.expect(")")?;
+        c
+    } else {
+        "None"
+    };
+    let results = if p.eat("->") { hand::types(p)? } else { Vec::new() };
+    let body = p.region()?;
+    Ok((Attribute::dialect_with(control, case), results, body))
+}
+
+/// `spirv.mlir.loop control(Unroll) -> i32 { .. }`
+#[mlir::op("spirv.mlir.loop", custom, results(results))]
+pub struct LoopOp<'a> {
+    #[attr(dialect = "spirv.loop_control")]
+    pub loop_control: Attribute<'a>,
+    pub body: crate::RegionId,
+    pub results: Vec<crate::Type<'a>>,
+}
+
+impl crate::common::Print for LoopOp<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let Some(control) = case_in(&self.loop_control, "spirv.loop_control") else { return self.print_generic(p) };
+        if !self.attrs.is_empty() || control.contains('|') || p.entry_args(self.body).is_some_and(|a| !a.is_empty()) {
+            return self.print_generic(p);
+        }
+        p.op_name(Self::spec().name)?;
+        write_structured(p, Some(control), &self.results, self.body)?;
+        p.loc(&self.loc)
+    }
+}
+
+impl crate::common::Parse for LoopOp<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let (loop_control, results, body) = structured(p, "spirv.loop_control")?;
+        let op = LoopOp { loop_control, body, results, attrs: Vec::new(), loc: p.opt_loc()? };
+        Self::owned(op, p)
+    }
+}
+
+/// `spirv.mlir.selection control(Flatten) -> i32 { .. }`
+#[mlir::op("spirv.mlir.selection", custom, results(results))]
+pub struct SelectionOp<'a> {
+    #[attr(dialect = "spirv.selection_control")]
+    pub selection_control: Attribute<'a>,
+    pub body: crate::RegionId,
+    pub results: Vec<crate::Type<'a>>,
+}
+
+impl crate::common::Print for SelectionOp<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let Some(control) = case_in(&self.selection_control, "spirv.selection_control") else { return self.print_generic(p) };
+        if !self.attrs.is_empty() || control.contains('|') || p.entry_args(self.body).is_some_and(|a| !a.is_empty()) {
+            return self.print_generic(p);
+        }
+        p.op_name(Self::spec().name)?;
+        write_structured(p, Some(control), &self.results, self.body)?;
+        p.loc(&self.loc)
+    }
+}
+
+impl crate::common::Parse for SelectionOp<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let (selection_control, results, body) = structured(p, "spirv.selection_control")?;
+        let op = SelectionOp { selection_control, body, results, attrs: Vec::new(), loc: p.opt_loc()? };
+        Self::owned(op, p)
+    }
+}
+
+/// `^bb1(%x, %y : i32, f32)`, or `^bb1` for no operands
+fn write_successor(p: &mut Printer<'_, '_>, b: crate::BlockId, operands: &[crate::ValueId], types: &[crate::Type<'_>]) -> fmt::Result {
+    p.successor(b)?;
+    if !operands.is_empty() {
+        p.write_char('(')?;
+        p.values(operands, ", ")?;
+        write!(p, " : {})", crate::printer::Sep(types, ", "))?;
+    }
+    Ok(())
+}
+
+fn successor<'a>(p: &mut Parser<'a, '_>) -> R<(crate::BlockId, Vec<crate::ValueId>, Vec<crate::Type<'a>>)> {
+    let b = p.successor()?;
+    if !p.eat("(") {
+        return Ok((b, Vec::new(), Vec::new()));
+    }
+    let vs = hand::values(p)?;
+    p.expect(":")?;
+    let ts = hand::types(p)?;
+    p.expect(")")?;
+    if vs.len() != ts.len() {
+        return p.err("as many types as operands");
+    }
+    Ok((b, vs, ts))
+}
+
+/// `spirv.BranchConditional %c [1, 2], ^bb1(%x : i32), ^bb2`
+#[mlir::op("spirv.BranchConditional", custom)]
+pub struct BranchConditionalOp<'a> {
+    #[slot(condition_ty)]
+    pub condition: crate::ValueId,
+    #[slot(true_target_operands_ty, name = "trueTargetOperands")]
+    pub true_target_operands: Vec<crate::ValueId>,
+    #[slot(false_target_operands_ty, name = "falseTargetOperands")]
+    pub false_target_operands: Vec<crate::ValueId>,
+    pub branch_weights: Option<Attribute<'a>>,
+    #[successor(name = "trueTarget")]
+    pub true_target: crate::BlockId,
+    #[successor(name = "falseTarget")]
+    pub false_target: crate::BlockId,
+    #[dtype(is = i1)]
+    pub condition_ty: crate::Type<'a>,
+    pub true_target_operands_ty: Vec<crate::Type<'a>>,
+    pub false_target_operands_ty: Vec<crate::Type<'a>>,
+}
+
+impl crate::common::Print for BranchConditionalOp<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let weights: Option<Option<Vec<&str>>> = match &self.branch_weights {
+            None => Some(None),
+            Some(Attribute::Array(ws)) => ws.iter().map(|w| if let Attribute::Int { lit, .. } = w { Some(&**lit) } else { None }).collect::<Option<Vec<_>>>().map(Some),
+            Some(_) => None,
+        };
+        let (Some(weights), true) = (weights, self.attrs.is_empty()) else { return self.print_generic(p) };
+        p.op_name(Self::spec().name)?;
+        p.write_char(' ')?;
+        p.value(self.condition)?;
+        if let Some(ws) = weights {
+            write!(p, " [{}]", ws.join(", "))?;
+        }
+        p.write_str(", ")?;
+        write_successor(p, self.true_target, &self.true_target_operands, &self.true_target_operands_ty)?;
+        p.write_str(", ")?;
+        write_successor(p, self.false_target, &self.false_target_operands, &self.false_target_operands_ty)?;
+        p.loc(&self.loc)
+    }
+}
+
+impl crate::common::Parse for BranchConditionalOp<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let condition = p.value()?;
+        let mut branch_weights = None;
+        if p.eat("[") {
+            let t = i32(p.attr()?);
+            p.expect(",")?;
+            let f = i32(p.attr()?);
+            p.expect("]")?;
+            branch_weights = Some(Attribute::Array(alloc::vec![t, f]));
+        }
+        p.expect(",")?;
+        let (true_target, true_target_operands, true_target_operands_ty) = successor(p)?;
+        p.expect(",")?;
+        let (false_target, false_target_operands, false_target_operands_ty) = successor(p)?;
+        let op = BranchConditionalOp {
+            condition,
+            true_target_operands,
+            false_target_operands,
+            branch_weights,
+            true_target,
+            false_target,
+            condition_ty: crate::Type::I1,
+            true_target_operands_ty,
+            false_target_operands_ty,
+            attrs: Vec::new(),
+            loc: p.opt_loc()?,
+        };
+        Self::owned(op, p)
+    }
 }

@@ -1,11 +1,10 @@
 use mlirformat::interfaces::infer_type_op_interface::ReifyRankedShapedTypeOpInterface;
 use mlirformat::interfaces::types::Ofr;
-use alloc::vec;
 use alloc::vec::Vec;
 
 use mlirformat::{arith, Attribute, Dim, ShapedKind, StridedLayout, Type};
 
-use crate::{BodyCx, Body, MemrefLayout, OpData, OpId, ValueId};
+use crate::{BodyCx, Body, MemrefLayout, OpId, ValueId};
 
 pub fn ofr_in_bounds(shape: &[i64], offsets: &[Ofr], sizes: &[Ofr], strides: &[Ofr]) -> bool {
     let st = |o: &Ofr| if let Ofr::C(c) = o { *c } else { Dim::DYNAMIC };
@@ -61,22 +60,64 @@ pub fn ofr_mixed(statics: &[i64], dynamic: &[ValueId]) -> Vec<Ofr> {
     statics.iter().map(|s| if *s == Dim::DYNAMIC { d.next().map_or(Ofr::C(Dim::DYNAMIC), |v| Ofr::V(*v)) } else { Ofr::C(*s) }).collect()
 }
 
-impl<'a> OpData<'a> {
-    pub(crate) fn mixed(name: &str, lead: &[ValueId], lists: &[&[Ofr]], names: &[&str]) -> Self {
-        let mut ops = lead.to_vec();
-        let mut segs = vec![1usize; lead.len()];
-        let mut data = OpData::build(name);
-        for (l, n) in lists.iter().zip(names) {
-            let (st, dy) = ofr_split(l);
-            segs.push(dy.len());
-            ops.extend(dy);
-            data.set(n, Attribute::dense_i64(&st));
-        }
-        data.operands(&ops).segments(&segs)
-    }
+/// `list` as the op's operands for its dynamic entries and the dense i64 array of all entries
+/// (`Dim::DYNAMIC` where dynamic)
+pub fn ofr_parts<'a>(list: &[Ofr]) -> (Vec<ValueId>, Attribute<'a>) {
+    let (st, dy) = ofr_split(list);
+    (dy, Attribute::dense_i64(&st))
+}
 
-    pub fn sliced(name: &str, lead: &[ValueId], l: &[Vec<Ofr>; 3]) -> Self {
-        OpData::mixed(name, lead, &[&l[0], &l[1], &l[2]], &["static_offsets", "static_sizes", "static_strides"])
+/// `tensor.extract_slice` of `src` at `l` (offsets, sizes, strides), of type `ty`
+pub fn extract_slice<'a>(b: &Body<'a>, src: ValueId, l: &[Vec<Ofr>; 3], ty: Type<'a>) -> mlirformat::tensor::ExtractSliceOp<'a> {
+    let [(o, so), (z, sz), (t, st)] = l.clone().map(|x| ofr_parts(&x));
+    mlirformat::tensor::ExtractSliceOp::new(src, o, z, t, so, sz, st, b[src].ty.clone(), Type::Index, Type::Index, Type::Index, ty)
+}
+
+/// `tensor.insert_slice` of `src` into `dst` at `l`
+pub fn insert_slice<'a>(b: &Body<'a>, src: ValueId, dst: ValueId, l: &[Vec<Ofr>; 3]) -> mlirformat::tensor::InsertSliceOp<'a> {
+    let [(o, so), (z, sz), (t, st)] = l.clone().map(|x| ofr_parts(&x));
+    mlirformat::tensor::InsertSliceOp::new(src, dst, o, z, t, so, sz, st, b[src].ty.clone(), Type::Index, Type::Index, Type::Index, b[dst].ty.clone())
+}
+
+/// `tensor.parallel_insert_slice` of `src` into `dst` at `l`
+pub fn parallel_insert_slice<'a>(b: &Body<'a>, src: ValueId, dst: ValueId, l: &[Vec<Ofr>; 3]) -> mlirformat::tensor::ParallelInsertSliceOp<'a> {
+    let [(o, so), (z, sz), (t, st)] = l.clone().map(|x| ofr_parts(&x));
+    mlirformat::tensor::ParallelInsertSliceOp::new(src, dst, o, z, t, so, sz, st, b[src].ty.clone(), b[dst].ty.clone(), Type::Index, Type::Index, Type::Index)
+}
+
+/// `memref.subview` of `src` at `l`, of type `ty`
+pub fn subview<'a>(b: &Body<'a>, src: ValueId, l: &[Vec<Ofr>; 3], ty: Type<'a>) -> mlirformat::memref::SubViewOp<'a> {
+    let [(o, so), (z, sz), (t, st)] = l.clone().map(|x| ofr_parts(&x));
+    mlirformat::memref::SubViewOp::new(src, o, z, t, so, sz, st, b[src].ty.clone(), Type::Index, Type::Index, Type::Index, ty)
+}
+
+/// `memref.reinterpret_cast` of `src` to offset, sizes and strides `l`, of type `ty`
+pub fn reinterpret_cast<'a>(b: &Body<'a>, src: ValueId, l: &[Vec<Ofr>; 3], ty: Type<'a>) -> mlirformat::memref::ReinterpretCastOp<'a> {
+    let [(o, so), (z, sz), (t, st)] = l.clone().map(|x| ofr_parts(&x));
+    mlirformat::memref::ReinterpretCastOp::new(src, o, z, t, so, sz, st, b[src].ty.clone(), Type::Index, Type::Index, Type::Index, ty)
+}
+
+/// The extract op `op` is (`tensor.extract_slice` or `memref.subview`), of `src` at `l` and of
+/// type `ty` instead
+pub fn extract_like<'a>(b: &Body<'a>, op: OpId, src: ValueId, l: &[Vec<Ofr>; 3], ty: Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
+    if b[op].is::<mlirformat::tensor::ExtractSliceOp>() {
+        Some(alloc::boxed::Box::new(extract_slice(b, src, l, ty)))
+    } else if b[op].is::<mlirformat::memref::SubViewOp>() {
+        Some(alloc::boxed::Box::new(subview(b, src, l, ty)))
+    } else {
+        None
+    }
+}
+
+/// The insert op `op` is (`tensor.insert_slice` or `tensor.parallel_insert_slice`), of `src` into
+/// `dst` at `l` instead
+pub fn insert_like<'a>(b: &Body<'a>, op: OpId, src: ValueId, dst: ValueId, l: &[Vec<Ofr>; 3]) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
+    if b[op].is::<mlirformat::tensor::InsertSliceOp>() {
+        Some(alloc::boxed::Box::new(insert_slice(b, src, dst, l)))
+    } else if b[op].is::<mlirformat::tensor::ParallelInsertSliceOp>() {
+        Some(alloc::boxed::Box::new(parallel_insert_slice(b, src, dst, l)))
+    } else {
+        None
     }
 }
 

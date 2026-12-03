@@ -7,7 +7,7 @@ use mlirformat::{emitc, Attribute, Dim, ShapedKind, Type};
 use mlirformat::emitc_types::EmitcType;
 
 use crate::Emitc;
-use crate::{Body, ConversionRewriter, OpData, OpId, ValueId};
+use crate::{Body, ConversionRewriter, OpId, ValueId};
 use mlirformat::interfaces::types::{Visibility};
 use mlirformat::Const;
 use crate::prelude::*;
@@ -61,8 +61,7 @@ impl MemrefToEmitc {
     }
 
     fn total_size<'a>(cr: &mut Cr<'_, 'a, '_>, elem: &Type<'a>, count: i64) -> ValueId {
-        let data = OpData::build("emitc.call_opaque").with("callee", Attribute::str("sizeof")).with("args", Attribute::Array(vec![Attribute::Type(elem.clone())]));
-        let size = cr.build(data, EmitcType::size_t());
+        let size = cr.emit(emitc::CallOpaqueOp::new(Vec::new(), Attribute::str("sizeof"), Some(Attribute::Array(vec![Attribute::Type(elem.clone())])), None, Vec::new(), vec![EmitcType::size_t()]));
         let n = cr.emitc_constant(Emitc::int(count, Type::Index), Type::Index);
         cr.emitc::<emitc::MulOp>(&[size, n], EmitcType::size_t())
     }
@@ -134,7 +133,7 @@ impl MemrefToEmitc {
             }
             None => ("malloc", vec![total]),
         };
-        let call = cr.gen1_attrs::<emitc::CallOpaqueOp>(&args, EmitcType::void_ptr(), alloc::vec![mlirformat::NamedAttr::of("callee", Attribute::str(callee))]);
+        let call = { let o_: &[ValueId] = &args; cr.emit(emitc::CallOpaqueOp::new(o_[0..].to_vec(), Attribute::str(callee), None, None, cr.rw.body.types(&o_[0..]), alloc::vec![EmitcType::void_ptr()])) };
         let cast = cr.emitc::<emitc::CastOp>(&[call], EmitcType::ptr(&elem));
         cr.replace_values(op, &[cast]);
         true
@@ -173,8 +172,8 @@ impl MemrefToEmitc {
     }
 
     #[convert(memref::GlobalOp)]
-    fn global<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: memref::GlobalOp<'a>) -> bool {
-        let Some(Attribute::Type(ty)) = cr.rw.body[op].get("type") else { return false };
+    fn global<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], g: memref::GlobalOp<'a>) -> bool {
+        let Attribute::Type(ty) = g.type_.clone() else { return false };
         let Type::Shaped(s) = &ty else { return false };
         if s.shape.is_none() || s.dims().unwrap_or_default().contains(&Dim::DYNAMIC) || Self::alignment(cr, op).unwrap_or(1) > 1 {
             return false;
@@ -184,7 +183,7 @@ impl MemrefToEmitc {
             Visibility::Nested => return false,
             v => v == Visibility::Private,
         };
-        let mut init = cr.rw.body[op].get("initial_value");
+        let mut init = g.initial_value.clone();
         if s.shape.as_ref().is_some_and(Vec::is_empty) {
             let Some(p) = Self::pointee(&res) else { return false };
             res = p;
@@ -192,31 +191,21 @@ impl MemrefToEmitc {
                 init = c.splat_value().map(|v| Const::scalar(v, (*s.elem).clone()).into());
             }
         }
-        let name = cr.rw.body[op].get("sym_name").unwrap_or(Attribute::Unit);
-        let mut data = OpData::build("emitc.global").with("sym_name", name).with("type", Attribute::Type(res));
-        if let Some(i) = init.filter(|a| *a != Attribute::Unit) {
-            data.set("initial_value", i);
-        }
-        data.set(if private { "static_specifier" } else { "extern_specifier" }, Attribute::Unit);
-        if cr.rw.body[op].get("constant").is_some() {
-            data.set("const_specifier", Attribute::Unit);
-        }
-        cr.replace_new(op, data, &[]);
+        let init = init.filter(|a| *a != Attribute::Unit);
+        cr.replace_by(op, emitc::GlobalOp::new(g.sym_name, Attribute::Type(res), init, !private, private, g.constant));
         true
     }
 
     #[convert(memref::GetGlobalOp)]
-    fn get_global<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: memref::GetGlobalOp<'a>) -> bool {
+    fn get_global<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], g: memref::GetGlobalOp<'a>) -> bool {
         let ty = cr.ty(cr.rw.body[op].results[0]);
         let Some(res) = cr.type_converter().and_then(|tc| tc.convert(&ty)) else { return false };
-        let name = cr.rw.body[op].get("name").unwrap_or(Attribute::Unit);
-        let data = OpData::build("emitc.get_global").with("name", name);
         if matches!(&ty, Type::Shaped(s) if s.kind == ShapedKind::MemRef && s.shape.as_ref().is_some_and(Vec::is_empty)) {
             let Some(elem) = Self::pointee(&res) else { return false };
-            let lv = cr.build(data, EmitcType::lvalue(&elem));
+            let lv = cr.emit(emitc::GetGlobalOp::new(g.name, EmitcType::lvalue(&elem)));
             cr.replace_by(op, emitc::AddressOfOp::new(lv, cr.ty(lv), res));
         } else {
-            cr.replace_new(op, data, &[res]);
+            cr.replace_by(op, emitc::GetGlobalOp::new(g.name, res));
         }
         true
     }
@@ -262,8 +251,8 @@ impl MemrefToEmitc {
                 continue;
             }
             let loc = body[module].loc();
-            let data = OpData::build("emitc.include").with("include", Attribute::str(header)).flag("is_standard_include").located(loc);
-            let inc = body.create(data, &[]);
+            let inc = body.emit(emitc::IncludeOp::new(Attribute::str(header), true));
+            body[inc].set_loc(loc);
             match first {
                 Some(f) => body.insert_before(inc, f),
                 None => body.insert(inc, block, None),

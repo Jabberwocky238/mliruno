@@ -373,13 +373,14 @@ fn reify_structured(rw: &mut Rewriter<'_, '_>, op: OpId, inits: Range<usize>) ->
 
 #[cfg(feature = "dialect.bufferization")]
 mod bufferizable {
+    use mlirformat::linalg;
     use alloc::vec;
     use alloc::vec::Vec;
 
     use mlirformat::{AffineMap, Attribute, Error};
 
     use super::LinalgDialect;
-    use crate::{buffer_of, replace_with_buffers, AliasingValue, AnalysisState, Body, Bufferizable, BufferizationOptions, OpData, OpId, Rewriter};
+    use crate::{buffer_of, replace_with_buffers, AliasingValue, AnalysisState, Body, Bufferizable, BufferizationOptions, OpId, Rewriter};
 use mlirformat::interfaces::types::{Operand};
 
     struct Structured;
@@ -472,12 +473,11 @@ use mlirformat::interfaces::types::{Operand};
         }
 
         fn bufferize(&self, rw: &mut Rewriter<'_, '_>, o: &BufferizationOptions, op: OpId) -> Result<(), Error> {
-            let (input, output) = (rw.body[op].operands()[0], rw.body[op].operands()[1]);
-            let ib = buffer_of(rw, o, input)?;
-            let ob = buffer_of(rw, o, output)?;
-            let mut data = OpData::named(alloc::string::String::from(rw.body[op].name())).operands(&[ib, ob]);
-            data.properties.clone_from(&rw.body[op].properties());
-            rw.create(data, &[]);
+            let s = rw.body[op].typed::<linalg::SoftmaxOp>().ok_or_else(|| Error("expected a linalg.softmax".into()))?.clone();
+            let ib = buffer_of(rw, o, s.input)?;
+            let ob = buffer_of(rw, o, s.output)?;
+            let (it, ot) = (rw.body[ib].ty.clone(), rw.body[ob].ty.clone());
+            rw.emit(linalg::SoftmaxOp { input: ib, output: ob, input_ty: it, output_ty: ot, result: Vec::new(), ..s });
             replace_with_buffers(rw, op, &[ob]);
             Ok(())
         }

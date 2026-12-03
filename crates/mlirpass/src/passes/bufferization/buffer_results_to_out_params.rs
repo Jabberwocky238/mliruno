@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use mlirformat::{Attribute, Dim, Error, FunctionType, NamedAttr, Shaped, Type};
 use crate::pass;
 
-use crate::{Body, Def, MemrefLayout, OpData, OpId, Run, ValueId};
+use crate::{Body, Def, MemrefLayout, OpId, Run, ValueId};
 use mlirformat::interfaces::types::{Visibility};
 use mlirformat::{func, memref};
 
@@ -137,7 +137,7 @@ impl BufferResultsToOutParams {
                 let s = Memref::shaped(&b[*orig].ty).expect("a memref").clone();
                 let st = Memref::static_shape(&s);
                 let hoist = (self.hoist_static && st) || (self.hoist_dynamic && !st);
-                let alloc = b.def_op(*orig).filter(|d| (b[*d].is::<memref::AllocOp>() || b[*d].is::<memref::AllocaOp>() || b[*d].is::<memref::ReallocOp>()));
+                let alloc = b.def_op(*orig).filter(|d| b[*d].is::<memref::AllocOp>() || b[*d].is::<memref::AllocaOp>() || b[*d].is::<memref::ReallocOp>());
                 match alloc {
                     Some(d) if hoist => {
                         let ds = if !st { Self::dynamic_size(b, *orig, f) } else { Vec::new() };
@@ -153,7 +153,7 @@ impl BufferResultsToOutParams {
                     }
                 }
             }
-            let n = b.gen_op::<func::Return>(&keep, &[]);
+            let n = { let o_: &[ValueId] = &keep; b.emit(func::Return::new(o_[0..].to_vec(), b.types(&o_[0..]))) };
             b.insert_before(n, r);
             b.erase(r);
             first.get_or_insert(sizes);
@@ -200,7 +200,7 @@ impl BufferResultsToOutParams {
                     d = d.iter().flat_map(|v| b[call].operands().iter().zip(&cargs).filter(|(_, a)| *a == v).map(|(o, _)| *o).collect::<Vec<_>>()).collect();
                 }
                 let at = Memref::without_layout(&s);
-                let a = b.create(OpData::build("memref.alloc").operands(&d).segments(&[d.len(), 0]), &[at]);
+                let a = b.emit(memref::AllocOp::new(d, Vec::new(), None, Type::Index, Type::Index, at));
                 b.insert_before(a, call);
                 let mut p = b[a].results[0];
                 if !s.identity_layout() {
@@ -215,7 +215,7 @@ impl BufferResultsToOutParams {
             ops.extend(params);
             let callee_attr = b[call].get("callee").expect("callee");
             let types: Vec<Type> = keep.iter().map(|v| b[*v].ty.clone()).collect();
-            let n = b.gen_attrs::<func::Call>(&ops, &types, alloc::vec![mlirformat::NamedAttr::of("callee", callee_attr)]);
+            let n = { let arg_types = b.types(&ops); b.emit(func::Call::new(callee_attr, ops.to_vec(), None, None, false, arg_types, types)) };
             b.insert_before(n, call);
             for (o, r) in keep.iter().zip(b[n].results.clone()) {
                 b.replace_all_uses(*o, r);

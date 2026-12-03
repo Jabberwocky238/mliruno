@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 use mlirformat::{Attribute, Dim, FloatKind, Signedness, Type, UniformQuantized};
 
 use crate::patterns::Broadcast;
-use crate::{Body, Fold, Folded, OpData, OpId, ValueId};
+use crate::{Body, Fold, Folded, OpId, ValueId};
 use mlirformat::{ApFloat, ApInt, Const, Scalar};
 use mlirformat::{tensor, tosa};
 
@@ -620,11 +620,14 @@ impl<'a> Tf<'_, '_, 'a> {
 }
 
 impl<'a> Tf<'_, '_, 'a> {
-    fn fold_pad(rw: &mut crate::Rewriter<'_, 'a>, op: OpId, pool: bool) -> bool {
+    /// Folds a `tosa.pad` feeding `input` into the padding `own` of `op`; `rebuild` makes `op` again
+    /// from the pad's source, its type and the folded padding
+    fn fold_pad(rw: &mut crate::Rewriter<'_, 'a>, op: OpId, input: ValueId, own: &Attribute<'a>, kernel: Option<&Attribute<'a>>, rebuild: &dyn Fn(ValueId, Type<'a>, Attribute<'a>) -> alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>) -> bool {
+        let pool = kernel.is_some();
         let b = &*rw.body;
-        let Some(pad) = b.def_of::<tosa::PadOp>(b[op].operands()[0]) else { return false };
-        let own: Vec<i64> = match b[op].get("pad") {
-            Some(Attribute::DenseArray { values, .. }) => values.iter().filter_map(|v| v.parse().ok()).collect(),
+        let Some(pad) = b.def_of::<tosa::PadOp>(input) else { return false };
+        let own: Vec<i64> = match own {
+            Attribute::DenseArray { values, .. } => values.iter().filter_map(|v| v.parse().ok()).collect(),
             _ => return false,
         };
         let Some(p) = Tf::ints_of(b, b[pad].operands()[1]).filter(|p| own.len() == 4 && p.len() == 8) else { return false };
@@ -632,7 +635,7 @@ impl<'a> Tf<'_, '_, 'a> {
             return false;
         }
         let folded = [p[2] + own[0], p[3] + own[1], p[4] + own[2], p[5] + own[3]];
-        let kernel: Vec<i64> = match b[op].get("kernel") {
+        let kernel: Vec<i64> = match kernel {
             Some(Attribute::DenseArray { values, .. }) => values.iter().filter_map(|v| v.parse().ok()).collect(),
             _ => Vec::new(),
         };
@@ -651,16 +654,9 @@ impl<'a> Tf<'_, '_, 'a> {
         if !ok || folded.iter().any(|v| *v > 8192) {
             return false;
         }
-        let mut data = OpData::build(&b[op].name());
-        data.operands = b[op].operands();
-        data.operands[0] = b[pad].operands()[0];
-        b[op].properties().iter().for_each(|a| data.set(&a.name, a.value.clone().unwrap_or(Attribute::Unit)));
-        if !pool && data.get("local_bound").is_none() {
-            data.set("local_bound", Attribute::Bool(false));
-        }
-        data.set("pad", Attribute::dense_i64(&folded));
-        let ty = b[b[op].results[0]].ty.clone();
-        rw.replace_with(op, data, &[ty]);
+        let src = b[pad].operands()[0];
+        let st = b[src].ty.clone();
+        rw.replace_box(op, rebuild(src, st, Attribute::dense_i64(&folded)));
         true
     }
 }
@@ -706,7 +702,7 @@ impl TosaCanon {
     }
 
     #[rewrite(tosa::ClampOp)]
-    fn clamp_clamp_optimization<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::ClampOp<'a>) -> bool {
+    fn clamp_clamp_optimization<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, c: tosa::ClampOp<'a>) -> bool {
         let b = &*rw.body;
         let Some(inner) = b.def_of::<tosa::ClampOp>(b[op].operands()[0]) else { return false };
         let mode = |o: OpId| match b[o].get("nan_mode") {
@@ -740,13 +736,9 @@ impl TosaCanon {
             _ => return false,
         };
         let ignore = outer_ignore != inner_ignore || outer_ignore;
-        let ty = b[b[op].results[0]].ty.clone();
-        let data = OpData::build("tosa.clamp")
-            .operands(&[src])
-            .with("min_val", Const::scalar(lo, elem.clone()).into())
-            .with("max_val", Const::scalar(hi, elem).into())
-            .with("nan_mode", Attribute::dialect("tosa.nan_mode", if ignore { "<IGNORE>" } else { "<PROPAGATE>" }));
-        rw.replace_with(op, data, &[ty]);
+        let input_ty = b[src].ty.clone();
+        let nan_mode = Some(Attribute::dialect("tosa.nan_mode", if ignore { "<IGNORE>" } else { "<PROPAGATE>" }));
+        rw.replace_by(op, tosa::ClampOp { input: src, input_ty, min_val: Const::scalar(lo, elem.clone()).into(), max_val: Const::scalar(hi, elem).into(), nan_mode, ..c });
         true
     }
 
@@ -765,13 +757,17 @@ impl TosaCanon {
     }
 
     #[rewrite(tosa::AvgPool2dAdaptiveOp)]
-    fn avg_pool2d_adaptive_to_avg_pool2d<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::AvgPool2dAdaptiveOp<'a>) -> bool {
-        Pool::from_adaptive(rw, op, "tosa.avg_pool2d", 3)
+    fn avg_pool2d_adaptive_to_avg_pool2d<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, a: tosa::AvgPool2dAdaptiveOp<'a>) -> bool {
+        let Some([kernel, stride, pad]) = Pool::from_adaptive(rw.body, [a.kernel, a.stride, a.pad]) else { return false };
+        rw.replace_by(op, tosa::AvgPool2dOp::new(a.input, a.input_zp, a.output_zp, kernel, stride, pad, a.acc_type, a.input_ty, a.input_zp_ty, a.output_zp_ty, a.output));
+        true
     }
 
     #[rewrite(tosa::MaxPool2dAdaptiveOp)]
-    fn max_pool2d_adaptive_to_max_pool2d<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::MaxPool2dAdaptiveOp<'a>) -> bool {
-        Pool::from_adaptive(rw, op, "tosa.max_pool2d", 1)
+    fn max_pool2d_adaptive_to_max_pool2d<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, m: tosa::MaxPool2dAdaptiveOp<'a>) -> bool {
+        let Some([kernel, stride, pad]) = Pool::from_adaptive(rw.body, [m.kernel, m.stride, m.pad]) else { return false };
+        rw.replace_by(op, tosa::MaxPool2dOp::new(m.input, kernel, stride, pad, m.nan_mode, m.input_ty, m.output));
+        true
     }
 
     #[rewrite(tosa::MaxPool2dOp)]
@@ -793,18 +789,20 @@ impl TosaCanon {
     }
 
     #[rewrite(tosa::MaxPool2dOp)]
-    fn fold_pad_to_max_pool2d<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::MaxPool2dOp<'a>) -> bool {
-        Tf::fold_pad(rw, op, true)
+    fn fold_pad_to_max_pool2d<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, m: tosa::MaxPool2dOp<'a>) -> bool {
+        Tf::fold_pad(rw, op, m.input, &m.pad, Some(&m.kernel), &|input, input_ty, pad| alloc::boxed::Box::new(tosa::MaxPool2dOp { input, input_ty, pad, ..m.clone() }))
     }
 
     #[rewrite(tosa::Conv2DOp)]
-    fn fold_pad_to_conv2d<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::Conv2DOp<'a>) -> bool {
-        Tf::fold_pad(rw, op, false)
+    fn fold_pad_to_conv2d<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, c: tosa::Conv2DOp<'a>) -> bool {
+        let local_bound = c.local_bound.clone().or(Some(Attribute::Bool(false)));
+        Tf::fold_pad(rw, op, c.input, &c.pad, None, &|input, input_ty, pad| alloc::boxed::Box::new(tosa::Conv2DOp { input, input_ty, pad, local_bound: local_bound.clone(), ..c.clone() }))
     }
 
     #[rewrite(tosa::DepthwiseConv2DOp)]
-    fn fold_pad_to_depthwise_conv2d<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::DepthwiseConv2DOp<'a>) -> bool {
-        Tf::fold_pad(rw, op, false)
+    fn fold_pad_to_depthwise_conv2d<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, c: tosa::DepthwiseConv2DOp<'a>) -> bool {
+        let local_bound = c.local_bound.clone().or(Some(Attribute::Bool(false)));
+        Tf::fold_pad(rw, op, c.input, &c.pad, None, &|input, input_ty, pad| alloc::boxed::Box::new(tosa::DepthwiseConv2DOp { input, input_ty, pad, local_bound: local_bound.clone(), ..c.clone() }))
     }
 
     #[rewrite(tosa::SliceOp)]
@@ -909,16 +907,15 @@ impl TosaCanon {
     }
 
     #[rewrite(tosa::ConcatOp)]
-    fn consecutive_concat_optimization<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::ConcatOp<'a>) -> bool {
+    fn consecutive_concat_optimization<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, c: tosa::ConcatOp<'a>) -> bool {
         let b = &*rw.body;
-        let axis = b[op].get("axis");
         let mut operands = Vec::new();
         let mut found = false;
-        for v in b[op].operands().iter() {
-            match b.def_of::<tosa::ConcatOp>(*v) {
-                Some(p) if b[p].get("axis") == axis => {
+        for v in &c.input1 {
+            match b.def_of::<tosa::ConcatOp>(*v).and_then(|p| b[p].typed::<tosa::ConcatOp>()) {
+                Some(p) if p.axis == c.axis => {
                     found = true;
-                    operands.extend(b[p].operands().iter().copied());
+                    operands.extend(p.input1.iter().copied());
                 }
                 _ => operands.push(*v),
             }
@@ -926,9 +923,8 @@ impl TosaCanon {
         if !found || TosaLevel::of(b, op).is_some_and(|l| operands.len() > l.max_tensor_list_size()) {
             return false;
         }
-        let ty = b[b[op].results[0]].ty.clone();
-        let data = OpData::build("tosa.concat").operands(&operands).with("axis", axis.unwrap_or(Attribute::Unit));
-        rw.replace_with(op, data, &[ty]);
+        let types = b.types(&operands);
+        rw.replace_by(op, tosa::ConcatOp { input1: operands, input1_ty: types, ..c });
         true
     }
 
@@ -1053,8 +1049,7 @@ impl TosaCanon {
         let ty = b[b[op].results[0]].ty.clone();
         let src = b[inner].operands()[0];
         let values = composed.iter().map(|p| alloc::format!("{p}").into()).collect();
-        let data = OpData::build("tosa.transpose").operands(&[src]).with("perms", Attribute::DenseArray { ty: Type::int(32), values });
-        rw.replace_with(op, data, &[ty]);
+        rw.replace_by(op, tosa::TransposeOp::new(src, Attribute::DenseArray { ty: Type::int(32), values }, rw.body[src].ty.clone(), ty));
         true
     }
 
@@ -1102,23 +1097,13 @@ impl Pool {
         self.kernel.iter().all(|k| *k == 1) && self.stride.iter().all(|s| *s == 1) && self.pad.iter().all(|p| *p == 0)
     }
 
-    fn from_adaptive(rw: &mut crate::Rewriter<'_, '_>, op: OpId, name: &str, at: usize) -> bool {
-        let b = &*rw.body;
-        let shape = |i: usize| {
-            let def = b.def_of::<tosa::ConstShapeOp>(b[op].operands()[at + i])?;
-            Const::try_from(&b[def].get("values")?).ok()?.ints()
+    /// The kernel, stride and pad operands of an adaptive pool, when constant shapes, as dense arrays
+    fn from_adaptive<'a>(b: &crate::Body<'a>, shapes: [ValueId; 3]) -> Option<[Attribute<'a>; 3]> {
+        let shape = |v: ValueId| {
+            let def = b[b.def_of::<tosa::ConstShapeOp>(v)?].typed::<tosa::ConstShapeOp>()?.clone();
+            Const::try_from(&def.values).ok()?.ints().map(|i| Attribute::dense_i64(&i))
         };
-        let (Some(kernel), Some(stride), Some(pad)) = (shape(0), shape(1), shape(2)) else { return false };
-        let mut data = OpData::build(name).operands(&b[op].operands()[..at]);
-        data.set("kernel", Attribute::dense_i64(&kernel));
-        data.set("stride", Attribute::dense_i64(&stride));
-        data.set("pad", Attribute::dense_i64(&pad));
-        for a in b[op].properties().iter() {
-            data.set(&a.name, a.value.clone().unwrap_or(Attribute::Unit));
-        }
-        let ty = b[b[op].results[0]].ty.clone();
-        rw.replace_with(op, data, &[ty]);
-        true
+        Some([shape(shapes[0])?, shape(shapes[1])?, shape(shapes[2])?])
     }
 }
 

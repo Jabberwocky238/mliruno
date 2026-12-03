@@ -3,30 +3,57 @@ use alloc::vec::Vec;
 use mlirformat::{ApFloat, Attribute, Const, FloatKind, Scalar, Type};
 
 use crate::patterns;
-use crate::{ConversionRewriter, Libm, OpData, OpId, ValueId};
+use crate::{ConversionRewriter, Libm, OpId, ValueId};
 use mlirformat::{arith, complex};
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
-
-const OCML: [(&str, &str); 8] = [
-    ("complex.abs", "__ocml_cabs_f32,__ocml_cabs_f64"),
-    ("complex.cos", "__ocml_ccos_f32,__ocml_ccos_f64"),
-    ("complex.exp", "__ocml_cexp_f32,__ocml_cexp_f64"),
-    ("complex.log", "__ocml_clog_f32,__ocml_clog_f64"),
-    ("complex.sin", "__ocml_csin_f32,__ocml_csin_f64"),
-    ("complex.sqrt", "__ocml_csqrt_f32,__ocml_csqrt_f64"),
-    ("complex.tan", "__ocml_ctan_f32,__ocml_ctan_f64"),
-    ("complex.tanh", "__ocml_ctanh_f32,__ocml_ctanh_f64"),
-];
 
 pub struct ComplexToRocdlLibCalls;
 
 #[patterns]
 impl ComplexToRocdlLibCalls {
-    #[convert("complex.abs", "complex.cos", "complex.exp", "complex.log", "complex.sin", "complex.sqrt", "complex.tan", "complex.tanh")]
-    fn library_call(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        let name = alloc::string::String::from(cr.rw.body[op].name());
-        let Some((_, fns)) = OCML.iter().find(|(n, _)| **n == *name) else { return false };
+    #[convert(complex::AbsOp)]
+    fn abs<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: complex::AbsOp<'a>) -> bool {
+        Self::library_call(cr, op, "__ocml_cabs_f32,__ocml_cabs_f64")
+    }
+
+    #[convert(complex::CosOp)]
+    fn cos<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: complex::CosOp<'a>) -> bool {
+        Self::library_call(cr, op, "__ocml_ccos_f32,__ocml_ccos_f64")
+    }
+
+    #[convert(complex::ExpOp)]
+    fn exp<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: complex::ExpOp<'a>) -> bool {
+        Self::library_call(cr, op, "__ocml_cexp_f32,__ocml_cexp_f64")
+    }
+
+    #[convert(complex::LogOp)]
+    fn log<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: complex::LogOp<'a>) -> bool {
+        Self::library_call(cr, op, "__ocml_clog_f32,__ocml_clog_f64")
+    }
+
+    #[convert(complex::SinOp)]
+    fn sin<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: complex::SinOp<'a>) -> bool {
+        Self::library_call(cr, op, "__ocml_csin_f32,__ocml_csin_f64")
+    }
+
+    #[convert(complex::SqrtOp)]
+    fn sqrt<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: complex::SqrtOp<'a>) -> bool {
+        Self::library_call(cr, op, "__ocml_csqrt_f32,__ocml_csqrt_f64")
+    }
+
+    #[convert(complex::TanOp)]
+    fn tan<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: complex::TanOp<'a>) -> bool {
+        Self::library_call(cr, op, "__ocml_ctan_f32,__ocml_ctan_f64")
+    }
+
+    #[convert(complex::TanhOp)]
+    fn tanh<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: complex::TanhOp<'a>) -> bool {
+        Self::library_call(cr, op, "__ocml_ctanh_f32,__ocml_ctanh_f64")
+    }
+
+    /// `op` as a call of the OCML function `fns` names (f32, f64)
+    fn library_call(cr: &mut Cr<'_, '_, '_>, op: OpId, fns: &str) -> bool {
         let ty = cr.rw.body[cr.rw.body[op].results[0]].ty.clone();
         let elem = match &ty {
             Type::Complex(e) => (**e).clone(),
@@ -36,27 +63,21 @@ impl ComplexToRocdlLibCalls {
     }
 
     #[convert(complex::PowOp)]
-    fn pow<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: complex::PowOp<'a>) -> bool {
+    fn pow<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], p: complex::PowOp<'a>) -> bool {
         let b = &*cr.rw.body;
         let (lhs, rhs) = (b[op].operands()[0], b[op].operands()[1]);
         let ty = b[b[op].results[0]].ty.clone();
-        let fm = b[op].get("fastmath");
-        let with = |d: OpData<'a>| -> OpData<'a> {
-            match &fm {
-                Some(f) => d.with("fastmath", f.clone()),
-                None => d,
-            }
-        };
+        let fm = p.fastmath;
         cr.rw.set_before(op);
-        let log = cr.build(with(OpData::build("complex.log").operands(&[lhs])), ty.clone());
-        let mul = cr.build(with(OpData::build("complex.mul").operands(&[rhs, log])), ty.clone());
-        let exp = cr.build(with(OpData::build("complex.exp").operands(&[mul])), ty);
+        let log = cr.emit(complex::LogOp::new(lhs, fm.clone(), ty.clone()));
+        let mul = cr.emit(complex::MulOp::new(rhs, log, fm.clone(), ty.clone()));
+        let exp = cr.emit(complex::ExpOp::new(mul, fm, ty));
         cr.replace(op, alloc::vec![alloc::vec![exp]]);
         true
     }
 
     #[convert(complex::PowiOp)]
-    fn powi<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: complex::PowiOp<'a>) -> bool {
+    fn powi<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], p: complex::PowiOp<'a>) -> bool {
         let b = &*cr.rw.body;
         let (lhs, rhs) = (b[op].operands()[0], b[op].operands()[1]);
         let ty = b[b[op].results[0]].ty.clone();
@@ -68,7 +89,7 @@ impl ComplexToRocdlLibCalls {
             Type::Shaped(s) => Type::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { elem: elem.clone().into(), ..*s.clone() })),
             _ => elem.clone(),
         };
-        let fm = b[op].get("fastmath");
+        let fm = p.fastmath;
         cr.rw.set_before(op);
         let real = cr.emit(arith::SIToFP::new(rhs, cr.ty(rhs), exp_ty.clone()));
         let zero = Scalar::Float(ApFloat::from_f64(k, 0.0).unwrap_or_else(|| ApFloat::from_f64(FloatKind::F32, 0.0).expect("f32")));
@@ -76,11 +97,7 @@ impl ComplexToRocdlLibCalls {
         let imag = cr.emit(arith::Constant::new(value, exp_ty));
         let lhs_ty = cr.rw.body[lhs].ty.clone();
         let exponent = cr.emit(complex::CreateOp::new(real, imag, cr.ty(real), lhs_ty));
-        let mut d = OpData::build("complex.pow").operands(&[lhs, exponent]);
-        if let Some(f) = fm {
-            d.set("fastmath", f);
-        }
-        cr.replace_new(op, d, &[ty]);
+        cr.replace_by(op, complex::PowOp::new(lhs, exponent, fm, ty));
         true
     }
 }

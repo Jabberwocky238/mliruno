@@ -7,6 +7,7 @@
 mod emitc;
 #[cfg(feature = "target.spirv")]
 mod spirv;
+pub(crate) mod from_operands;
 mod passes;
 mod patterns;
 

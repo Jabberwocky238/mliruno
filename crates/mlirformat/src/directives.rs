@@ -39,6 +39,14 @@ const DIRECTIVES: &[Directive] = &[
     Directive { name: "AwaitResultType", parse: await_parse, print: await_print },
     Directive { name: "GlobalMemrefOpTypeAndInitialValue", parse: global_parse, print: global_print },
     Directive { name: "SemiFunctionType", parse: semi_parse, print: semi_print },
+    Directive { name: "CachePolicy", parse: cache_parse, print: cache_print },
+    Directive { name: "BindName", parse: bind_parse, print: bind_print },
+    Directive { name: "RoutineGangClause", parse: routine_gang_parse, print: routine_gang_print },
+    Directive { name: "DeviceTypeArrayAttr", parse: dt_array_parse, print: dt_array_print },
+    Directive { name: "AllReduceOperation", parse: optional_case_parse, print: optional_case_print },
+    Directive { name: "ClauseAttr", parse: case_parse, print: case_print },
+    Directive { name: "AllocateAndAllocator", parse: allocate_parse, print: allocate_print },
+    Directive { name: "LLVMLinkage", parse: linkage_parse, print: linkage_print },
 ];
 
 pub(crate) fn find(name: &str) -> Option<&'static Directive> {
@@ -1051,4 +1059,264 @@ fn semi_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Print
         rs => write!(p, "({a}) -> ({})", crate::printer::Sep(rs, ", ")),
     }
     .map_err(io)
+}
+
+/// The families of a ROCDL cache policy: `pre_gfx12<..>` is `#rocdl.pre_gfx12_cache_policy<..>`
+const CACHE_FAMILIES: [&str; 4] = ["pre_gfx12", "gfx942", "gfx12", "gfx12_atomic"];
+
+/// A 32-bit integer, or `family<bits>` of a ROCDL cache policy
+fn cache_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [field] = at(p, fields::<1>(f, "CachePolicy", args))?;
+    p.ws();
+    if p.peek().is_some_and(|c| c.is_ascii_digit()) {
+        let lit = p.nonempty("an integer", |c| c.is_ascii_digit())?;
+        r.set(field, Attribute::Int { lit: crate::Str::Borrowed(lit), ty: Some(Type::int(32)) });
+        return Ok(());
+    }
+    let family = p.ident()?;
+    if !CACHE_FAMILIES.contains(&family) {
+        return p.err("expected cache policy family 'pre_gfx12', 'gfx942', 'gfx12', 'gfx12_atomic', or a 32-bit integer");
+    }
+    p.expect("<")?;
+    let start = p.pos();
+    let Some(len) = p.rest().find('>') else { return p.err("`<` without its `>`") };
+    p.seek(start + len);
+    let bits = p.since(start).trim();
+    p.expect(">")?;
+    r.set(field, Attribute::dialect_with(&format!("rocdl.{family}_cache_policy"), bits));
+    Ok(())
+}
+
+fn cache_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [field] = fields::<1>(f, "CachePolicy", args)?;
+    match v.prop(field)?.as_deref() {
+        None => p.write_char('0'),
+        Some(Attribute::Int { lit, .. }) => p.write_str(lit),
+        Some(Attribute::Extended { ext, .. }) if let Some(family) = ext.name.strip_prefix("rocdl.").and_then(|n| n.strip_suffix("_cache_policy")) => {
+            write!(p, "{family}<{}>", ext.inner().unwrap_or(""))
+        }
+        Some(a) => return Err(Error(format!("custom<CachePolicy>: `{a}` is no cache policy"))),
+    }
+    .map_err(io)
+}
+
+/// `[#dt, ..]`, nothing for no device types
+fn write_device_types(p: &mut Printer<'_, '_>, dts: &[Attribute<'_>]) -> Result<(), Error> {
+    if !dts.is_empty() {
+        write!(p, "[{}]", crate::printer::Sep(dts, ", ")).map_err(io)?;
+    }
+    Ok(())
+}
+
+/// `@sym [#dt], "name", ..`: the names (symbols and strings apart) each with its device type
+fn bind_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [ids, strs, id_dts, str_dts] = at(p, fields::<4>(f, "BindName", args))?;
+    let (mut is, mut ss, mut ids_dt, mut strs_dt) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    loop {
+        let a = p.attr()?;
+        let symbol = matches!(a, Attribute::SymbolRef(_));
+        let d = device_suffix(p)?;
+        if symbol {
+            is.push(a);
+            ids_dt.push(d);
+        } else {
+            ss.push(a);
+            strs_dt.push(d);
+        }
+        if !p.eat(",") {
+            break;
+        }
+    }
+    r.set(ids, Attribute::Array(is));
+    r.set(strs, Attribute::Array(ss));
+    r.set(id_dts, Attribute::Array(ids_dt));
+    r.set(str_dts, Attribute::Array(strs_dt));
+    Ok(())
+}
+
+fn bind_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [ids, strs, id_dts, str_dts] = fields::<4>(f, "BindName", args)?;
+    let mut pairs = Vec::new();
+    for (names, dts) in [(ids, id_dts), (strs, str_dts)] {
+        let dts = array_prop(v, dts)?;
+        if !dts.is_empty() {
+            pairs.extend(array_prop(v, names)?.into_iter().zip(dts));
+        }
+    }
+    for (i, (n, d)) in pairs.iter().enumerate() {
+        write!(p, "{}{n}", if i > 0 { ", " } else { "" }).map_err(io)?;
+        write_device(p, d)?;
+    }
+    Ok(())
+}
+
+/// Nothing (`gang` alone, for no device type), or `([#dt, ..], dim: 1 [#dt], ..)`
+fn routine_gang_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [gang, dims, dim_dts] = at(p, fields::<3>(f, "RoutineGangClause", args))?;
+    if !p.eat("(") {
+        r.set(gang, Attribute::Array(alloc::vec![device_none()]));
+        return Ok(());
+    }
+    let mut gangs = Vec::new();
+    let listed = p.eat("[");
+    if listed {
+        gangs = p.list("]", Parser::attr)?;
+        p.expect(",")?;
+    }
+    let (mut ds, mut dts) = (Vec::new(), Vec::new());
+    loop {
+        p.expect_lit("dim")?;
+        p.expect(":")?;
+        ds.push(p.attr()?);
+        dts.push(device_suffix(p)?);
+        if !p.eat(",") {
+            break;
+        }
+    }
+    p.expect(")")?;
+    r.set(gang, Attribute::Array(gangs));
+    r.set(dims, Attribute::Array(ds));
+    r.set(dim_dts, Attribute::Array(dts));
+    Ok(())
+}
+
+fn routine_gang_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [gang, dims, dim_dts] = fields::<3>(f, "RoutineGangClause", args)?;
+    let (gangs, ds, dts) = (array_prop(v, gang)?, array_prop(v, dims)?, array_prop(v, dim_dts)?);
+    if dts.is_empty() && matches!(&gangs[..], [d] if is_none_device(d)) {
+        return Ok(());
+    }
+    p.write_char('(').map_err(io)?;
+    write_device_types(p, &gangs)?;
+    if !gangs.is_empty() && !dts.is_empty() {
+        p.write_str(", ").map_err(io)?;
+    }
+    for (i, (d, dt)) in ds.iter().zip(&dts).enumerate() {
+        write!(p, "{}dim: {d}", if i > 0 { ", " } else { "" }).map_err(io)?;
+        write_device(p, dt)?;
+    }
+    p.write_char(')').map_err(io)
+}
+
+/// Nothing (the keyword alone, for no device type), or `([#dt, ..])`
+fn dt_array_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [field] = at(p, fields::<1>(f, "DeviceTypeArrayAttr", args))?;
+    if !p.eat("(") {
+        r.set(field, Attribute::Array(alloc::vec![device_none()]));
+        return Ok(());
+    }
+    let mut dts = Vec::new();
+    if p.eat("[") {
+        dts = p.list("]", Parser::attr)?;
+        p.expect(")")?;
+    }
+    r.set(field, Attribute::Array(dts));
+    Ok(())
+}
+
+fn dt_array_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [field] = fields::<1>(f, "DeviceTypeArrayAttr", args)?;
+    let dts = array_prop(v, field)?;
+    if dts.is_empty() || matches!(&dts[..], [d] if is_none_device(d)) {
+        return Ok(());
+    }
+    p.write_char('(').map_err(io)?;
+    write_device_types(p, &dts)?;
+    p.write_char(')').map_err(io)
+}
+
+/// An enum by its case where a word is there (the case is left out where it is not)
+fn optional_case_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [arg] = args else { return p.err("this directive takes 1 argument") };
+    p.ws();
+    if p.peek().is_some_and(|c| c.is_ascii_alphabetic()) {
+        f.read(core::slice::from_ref(arg), None, r, p)?;
+    }
+    Ok(())
+}
+
+fn optional_case_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [arg] = args else { return Err(Error("this directive takes 1 argument".into())) };
+    if v.prop(f.field(named(arg)?)?)?.is_some() {
+        let mut s = crate::printer::Spacer { space: false, punct: true };
+        f.write(core::slice::from_ref(arg), v, &mut s, p)?;
+    }
+    Ok(())
+}
+
+/// An enum by its case
+fn case_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [arg] = args else { return p.err("this directive takes 1 argument") };
+    f.read(core::slice::from_ref(arg), None, r, p)
+}
+
+fn case_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [arg] = args else { return Err(Error("this directive takes 1 argument".into())) };
+    let mut s = crate::printer::Spacer { space: false, punct: true };
+    f.write(core::slice::from_ref(arg), v, &mut s, p)
+}
+
+/// `%allocator : t -> %var : u, ..`
+fn allocate_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [vars, var_tys, allocators, allocator_tys] = at(p, fields::<4>(f, "AllocateAndAllocator", args))?;
+    let (mut vs, mut vts, mut als, mut ats) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    loop {
+        als.push(p.value()?);
+        p.expect(":")?;
+        ats.push(p.ty()?);
+        p.expect("->")?;
+        vs.push(p.value()?);
+        p.expect(":")?;
+        vts.push(p.ty()?);
+        if !p.eat(",") {
+            break;
+        }
+    }
+    r.set_values(vars, vs);
+    r.bind(var_tys.name, vts);
+    r.set_values(allocators, als);
+    r.bind(allocator_tys.name, ats);
+    Ok(())
+}
+
+fn allocate_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [vars, var_tys, allocators, allocator_tys] = fields::<4>(f, "AllocateAndAllocator", args)?;
+    let (vs, vts, als, ats) = (v.values(vars)?, v.types(var_tys)?, v.values(allocators)?, v.types(allocator_tys)?);
+    for (i, (((a, at), x), xt)) in als.iter().zip(ats).zip(vs).zip(vts).enumerate() {
+        if i > 0 {
+            p.write_str(", ").map_err(io)?;
+        }
+        p.value(*a).map_err(io)?;
+        write!(p, " : {at} -> ").map_err(io)?;
+        p.value(*x).map_err(io)?;
+        write!(p, " : {xt}").map_err(io)?;
+    }
+    Ok(())
+}
+
+/// The linkages of LLVM, as their keywords
+const LINKAGES: [&str; 11] = ["private", "internal", "available_externally", "linkonce", "weak", "common", "appending", "extern_weak", "linkonce_odr", "weak_odr", "external"];
+
+/// A linkage keyword, `external` where there is none
+fn linkage_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [field] = at(p, fields::<1>(f, "LLVMLinkage", args))?;
+    let save = p.pos();
+    let case = match p.ident() {
+        Ok(w) if LINKAGES.contains(&w) => w,
+        _ => {
+            p.seek(save);
+            "external"
+        }
+    };
+    r.set(field, Attribute::dialect_with("llvm.linkage", case));
+    Ok(())
+}
+
+fn linkage_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [field] = fields::<1>(f, "LLVMLinkage", args)?;
+    match v.prop(field)?.as_deref() {
+        Some(Attribute::Extended { ext, .. }) if ext.name == "llvm.linkage" && let Some(case) = ext.inner() => p.write_str(case).map_err(io),
+        None => p.write_str("external").map_err(io),
+        Some(a) => Err(Error(format!("custom<LLVMLinkage>: `{a}` is no linkage"))),
+    }
 }

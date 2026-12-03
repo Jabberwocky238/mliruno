@@ -75,23 +75,23 @@ impl MpiCanon {
         Self::fold_to_dlti(rw, op, WORLD_SIZE)
     }
 
-    #[rewrite("mpi.send", name = "FoldCastSend")]
-    fn fold_cast_send(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(mpi::SendOp, name = "FoldCastSend")]
+    fn fold_cast_send<'a>(rw: &mut Rewriter<'_, '_>, op: OpId, _: mpi::SendOp<'a>) -> bool {
         Self::fold_cast(rw, op)
     }
 
-    #[rewrite("mpi.recv", name = "FoldCastRecv")]
-    fn fold_cast_recv(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(mpi::RecvOp, name = "FoldCastRecv")]
+    fn fold_cast_recv<'a>(rw: &mut Rewriter<'_, '_>, op: OpId, _: mpi::RecvOp<'a>) -> bool {
         Self::fold_cast(rw, op)
     }
 
-    #[rewrite("mpi.isend", name = "FoldCastISend")]
-    fn fold_cast_isend(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(mpi::ISendOp, name = "FoldCastISend")]
+    fn fold_cast_isend<'a>(rw: &mut Rewriter<'_, '_>, op: OpId, _: mpi::ISendOp<'a>) -> bool {
         Self::fold_cast(rw, op)
     }
 
-    #[rewrite("mpi.irecv", name = "FoldCastIRecv")]
-    fn fold_cast_irecv(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(mpi::IRecvOp, name = "FoldCastIRecv")]
+    fn fold_cast_irecv<'a>(rw: &mut Rewriter<'_, '_>, op: OpId, _: mpi::IRecvOp<'a>) -> bool {
         Self::fold_cast(rw, op)
     }
 }

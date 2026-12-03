@@ -4,9 +4,8 @@ use mlirformat::tensor;
 use mlirformat::{Attribute, Dim, Type};
 use crate::patterns;
 
-use crate::patterns::Named;
 use mlirformat::interfaces::types::Ofr;
-use crate::{Body, ConversionRewriter as Cr, OpData, OpId, ValueId};
+use crate::{Body, ConversionRewriter as Cr, OpId, ValueId};
 use mlirformat::Trait;
 use mlirformat::arith;
 
@@ -35,11 +34,11 @@ impl TensorToLinalg {
             let block = cr.rw.body[op].parent.expect("tensor.pad is in a block");
             cr.rw.move_before(def, block, Some(op));
         }
-        let fill = cr.named("linalg.fill", Named::Fill, &[pad_value], &[empty], core::slice::from_ref(&rt), Vec::new());
+        let fill = cr.fill(pad_value, empty, rt.clone());
         let fill = cr.rw.body[fill].results[0];
         let sizes = cr.mixed_sizes(src);
         let ones = sizes.iter().map(|_| Ofr::C(1)).collect();
-        cr.replace_new(op, OpData::sliced("tensor.insert_slice", &[src, fill], &[low, sizes, ones]), &[rt]);
+        cr.replace_by(op, crate::patterns::slice::insert_slice(&cr.rw.body, src, fill, &[low, sizes, ones]));
         true
     }
 }

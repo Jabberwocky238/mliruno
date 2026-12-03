@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use mlirformat::{Attribute, Error, Op, Str, Type};
 
 use crate::cfg_to_scf::{At, CfgToScfInterface};
-use crate::{BlockId, Body, OpData, OpId, RegionId, ValueId};
+use crate::{BlockId, Body, OpId, RegionId, ValueId};
 use mlirformat::{arith, func, scf, scf_hand};
 use mlirformat::cf;
 use mlirformat::ub;
@@ -34,7 +34,7 @@ impl ControlFlowToScf {
 
 impl<'a> CfgToScfInterface<'a> for ControlFlowToScf {
     fn can_convert_multi_successor(&self, body: &Body<'a>, op: OpId) -> bool {
-        (body[op].is::<cf::CondBr>() || body[op].is::<cf::Switch>())
+        body[op].is::<cf::CondBr>() || body[op].is::<cf::Switch>()
     }
 
     fn branch_region_op(&mut self, body: &mut Body<'a>, at: At, cond: OpId, result_types: &[Type<'a>], regions: Vec<Vec<BlockId>>) -> Result<OpId, Error> {

@@ -6,7 +6,7 @@ use crate::patterns;
 use mlirformat::emitc_types::EmitcType;
 use mlirformat::{Attribute, Extended, FunctionType, Type};
 
-use crate::{ConversionRewriter, OpData, OpId, SignatureConversion, ValueId};
+use crate::{ConversionRewriter, OpId, SignatureConversion, ValueId};
 use mlirformat::interfaces::types::{Visibility};
 use mlirformat::emitc;
 
@@ -17,7 +17,7 @@ pub struct FuncToEmitc;
 #[patterns(converter, options = bool)]
 impl FuncToEmitc {
     #[convert(func::Call)]
-    fn call<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], cpp: bool, _: func::Call<'a>) -> bool {
+    fn call<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], cpp: bool, c: func::Call<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let results = cr.rw.body[op].results.clone();
         if results.len() > 1 && cpp {
@@ -25,17 +25,14 @@ impl FuncToEmitc {
         }
         let Some(types) = Self::converted(cr, &cr.rw.body.types(&results)) else { return false };
         if results.len() <= 1 {
-            let mut data = OpData::build("emitc.call").operands(&ops);
-            for a in cr.all_attrs(op) {
-                data.set(&a.name, a.value.unwrap_or(Attribute::Unit));
-            }
-            cr.replace_new(op, data, &types);
+            let ot = cr.rw.body.types(&ops);
+            cr.replace_by(op, emitc::CallOp::new(ops, c.callee, c.arg_attrs, c.res_attrs, ot, types));
             return true;
         }
         let Some(st) = Self::multi_return_type(cr, op, &types) else { return false };
         cr.rw.set_before(op);
-        let callee = cr.rw.body[op].get("callee").unwrap_or(Attribute::Unit);
-        let call = cr.rw.gen_attrs::<emitc::CallOp>(&ops, &[st], alloc::vec![mlirformat::NamedAttr::of("callee", callee)]);
+        let ot = cr.rw.body.types(&ops);
+        let call = cr.rw.emit(emitc::CallOp::new(ops, c.callee, None, None, ot, alloc::vec![st]));
         let packed = cr.rw.body[call].results[0];
         let mut values = Vec::new();
         for (i, (r, t)) in results.iter().zip(&types).enumerate() {
@@ -71,21 +68,21 @@ impl FuncToEmitc {
             },
         };
         let new_ty = Type::Function(alloc::boxed::Box::new(FunctionType { inputs: sig.converted_types().to_vec(), results }));
-        let mut data = OpData::build("emitc.func").with("sym_name", cr.rw.body[op].get("sym_name").unwrap_or(Attribute::Unit)).with("function_type", Attribute::Type(new_ty));
-        for a in cr.all_attrs(op) {
-            if a.name != "function_type" && a.name != "sym_name" {
-                data.set(&a.name, a.value.unwrap_or(Attribute::Unit));
-            }
-        }
+        let name = cr.rw.body[op].get("sym_name").unwrap_or(Attribute::Unit);
+        let attrs: Vec<_> = cr.all_attrs(op).into_iter().filter(|a| a.name != "function_type" && a.name != "sym_name").collect();
         let region = cr.rw.body[op].regions()[0];
         let declaration = cr.rw.body[region].blocks.is_empty();
         let private = cr.rw.body.visibility(op) == Visibility::Private;
-        if declaration || private {
-            data.set("specifiers", Attribute::Array(alloc::vec![Attribute::str(if declaration { "extern" } else { "static" })]));
-        }
+        let specifiers = (declaration || private).then(|| Attribute::Array(alloc::vec![Attribute::str(if declaration { "extern" } else { "static" })]));
         cr.rw.set_before(op);
-        let new = cr.rw.create_with(data, &[], |b, f| {
-            b.add_region(f);
+        let body = cr.rw.new_region();
+        let new = cr.rw.emit_with(alloc::boxed::Box::new(emitc::FuncOp::new(name, Attribute::Type(new_ty), None, None, None, body)), |b, f| {
+            for a in attrs {
+                b[f].set(&a.name, a.value.unwrap_or(Attribute::Unit));
+            }
+            if let Some(s) = specifiers {
+                b[f].set("specifiers", s);
+            }
         });
         if !declaration {
             let into = cr.rw.body[new].regions()[0];
@@ -110,7 +107,7 @@ impl FuncToEmitc {
             return false;
         }
         if ops.len() <= 1 {
-            cr.replace_gen::<emitc::ReturnOp>(op, &ops, &[]);
+            { let o_: &[ValueId] = &ops; cr.replace_by(op, emitc::ReturnOp::new(o_[0..].to_vec(), cr.rw.body.types(&o_[0..]))) };
             return true;
         }
         let Some(st) = Self::multi_return_type(cr, op, &types) else { return false };
@@ -177,7 +174,8 @@ impl FuncToEmitc {
             None => {
                 let saved = cr.rw.ip;
                 cr.rw.set_before(child);
-                let class = cr.rw.create_with(OpData::build("emitc.class").with("sym_name", Attribute::str(&name)).with("class_type", Attribute::i32(1)), &[], |b, c| {
+                let region = cr.rw.new_region();
+                let class = cr.rw.emit_with(alloc::boxed::Box::new(emitc::ClassOp::new(Attribute::str(&name), false, Some(emitc::ClassType::Struct), region)), |b, c| {
                     let r = b.add_region(c);
                     b.add_block(r, &[]);
                 });

@@ -1,7 +1,7 @@
 use crate::{is_composite, splat};
 use alloc::vec::Vec;
 use mlirformat::{Attribute, Error};
-use crate::{Body, OpData, OpId};
+use crate::{Body, OpId};
 use mlirformat::spirv;
 
 #[crate::pass("spirv-promote-to-replicated-constants", on = "spirv.module")]
@@ -16,7 +16,7 @@ pub fn spirv_promote_to_replicated_constants<'a>(body: &mut Body<'a>, module: Op
                 if n == 1 {
                     continue;
                 }
-                let c = body.gen_attrs::<spirv::EXTConstantCompositeReplicateOp>(&[], &[ty], alloc::vec![mlirformat::NamedAttr::of("value", value)]);
+                let c = body.emit(spirv::EXTConstantCompositeReplicateOp::new(value, ty));
                 body.insert_before(c, o);
                 let (from, to) = (body[o].results[0], body[c].results[0]);
                 body.replace_all_uses(from, to);
@@ -32,8 +32,7 @@ pub fn spirv_promote_to_replicated_constants<'a>(body: &mut Body<'a>, module: Op
                     continue;
                 }
                 let Some(name) = body[o].get("sym_name") else { continue };
-                let data = OpData::build("spirv.EXT.SpecConstantCompositeReplicate").with("constituent", parts[0].clone()).with("sym_name", name).with("type", Attribute::Type(ty));
-                let c = body.create(data, &[]);
+                let c = body.emit(spirv::EXTSpecConstantCompositeReplicateOp::new(Attribute::Type(ty), name, parts[0].clone()));
                 body.insert_before(c, o);
                 c
             }

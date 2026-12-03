@@ -1,8 +1,7 @@
 use alloc::vec;
-use alloc::vec::Vec;
 
 use mlirformat::emitc::{self, CmpPredicate};
-use mlirformat::{Attribute, Op, Shaped, ShapedKind, Signedness, Type};
+use mlirformat::{Attribute, Shaped, ShapedKind, Signedness, Type};
 use mlirformat::emitc_types::EmitcType;
 
 use crate::{ConversionRewriter, MemrefLayout, Rewriter, TypeConverter, ValueId};
@@ -71,7 +70,7 @@ impl Emitc {
 
     fn cast<'a>(rw: &mut Rewriter<'_, 'a>, ty: &Type<'a>, inputs: &[ValueId]) -> Option<ValueId> {
         let [_] = inputs else { return None };
-        let c = rw.gen_op::<builtin::UnrealizedConversionCast>(inputs, core::slice::from_ref(ty));
+        let c = { let o_: &[ValueId] = inputs; rw.emit(builtin::UnrealizedConversionCast::new(o_[0..].to_vec(), rw.body.types(&o_[0..]), (core::slice::from_ref(ty)).to_vec())) };
         Some(rw.body[c].results[0])
     }
 
@@ -111,17 +110,15 @@ impl Emitc {
 /// emitc ops built with a conversion rewriter.
 pub trait EmitcBuild<'a> {
     /// The result of a `T` of `operands` and result type `ty`
-    fn emitc<T: Op<'a> + Clone>(&mut self, operands: &[ValueId], ty: Type<'a>) -> ValueId;
+    fn emitc<T: crate::convert::from_operands::FromOperands<'a>>(&mut self, operands: &[ValueId], ty: Type<'a>) -> ValueId;
     fn emitc_constant(&mut self, value: Attribute<'a>, ty: Type<'a>) -> ValueId;
     fn emitc_cmp(&mut self, pred: CmpPredicate, l: ValueId, r: ValueId) -> ValueId;
     fn emitc_cast(&mut self, v: ValueId, ty: Type<'a>) -> ValueId;
 }
 
 impl<'a> EmitcBuild<'a> for ConversionRewriter<'_, 'a, '_> {
-    fn emitc<T: Op<'a> + Clone>(&mut self, operands: &[ValueId], ty: Type<'a>) -> ValueId {
-        let Some(op) = self.rw.body.generic::<T>(operands, vec![ty], Vec::new()) else {
-            panic!("`{}` takes no {} operands", T::spec().name, operands.len())
-        };
+    fn emitc<T: crate::convert::from_operands::FromOperands<'a>>(&mut self, operands: &[ValueId], ty: Type<'a>) -> ValueId {
+        let op = T::from_operands(&self.rw.body, operands, ty);
         self.emit(op)
     }
 

@@ -181,7 +181,7 @@ impl<'c> TypeConverter<'c> {
         let all = |vs: &[ValueId]| vs.iter().all(|v| self.is_legal(&b[*v].ty));
         match &*b[op].name() {
             "scf.for" | "scf.if" | "scf.index_switch" => all(&b[op].results),
-            "scf.yield" => !b.parent_op(op).is_some_and(|p| (b[p].is::<scf_hand::For>() || b[p].is::<scf_hand::If>() || b[p].is::<scf_hand::While>() || b[p].is::<scf_hand::IndexSwitch>())) || all(&b[op].operands()),
+            "scf.yield" => !b.parent_op(op).is_some_and(|p| b[p].is::<scf_hand::For>() || b[p].is::<scf_hand::If>() || b[p].is::<scf_hand::While>() || b[p].is::<scf_hand::IndexSwitch>()) || all(&b[op].operands()),
             "scf.while" | "scf.condition" => self.is_legal_op(b, op),
             _ => true,
         }
@@ -694,12 +694,12 @@ impl<'r, 'a, 'p> ConversionRewriter<'r, 'a, 'p> {
     }
 
     fn materialization(&mut self, kind: MatKind, ip: InsertPoint, loc: Option<Str<'a>>, to_map: Vec<ValueId>, inputs: &[ValueId], types: &[Type<'a>], original: Option<Type<'a>>, converter: Option<usize>, pure: bool) -> Vec<ValueId> {
-        let mut data = OpData::named("builtin.unrealized_conversion_cast").operands(inputs);
-        data.loc = loc;
+        let input_types = self.rw.body.types(inputs);
+        let op = self.rw.body.emit(mlirformat::builtin::UnrealizedConversionCast::new(inputs.to_vec(), input_types, types.to_vec()));
+        self.rw.body[op].set_loc(loc);
         if pure {
-            data.attributes.push(mlirformat::NamedAttr { name: PURE.into(), value: None });
+            self.rw.body[op].set(PURE, mlirformat::Attribute::Unit);
         }
-        let op = self.rw.body.create(data, types);
         match ip.before {
             Some(b) => self.rw.body.insert_before(op, b),
             None => self.rw.body.insert(op, ip.block, None),
@@ -1415,55 +1415,6 @@ impl<'a> ConversionRewriter<'_, 'a, '_> {
 
     pub fn converted(&self, t: &Type<'a>) -> Option<Type<'a>> {
         self.type_converter()?.convert(t)
-    }
-
-    /// The first result of the op struct `T` of `operands` and result type `ty`, put at the
-    /// insertion point
-    pub fn gen1<T: Op<'a>>(&mut self, operands: &[ValueId], ty: Type<'a>) -> ValueId {
-        self.rw.gen1::<T>(operands, ty)
-    }
-
-    /// The op struct `T` of `operands` and result types `types`, put at the insertion point
-    pub fn gen_op<T: Op<'a>>(&mut self, operands: &[ValueId], types: &[Type<'a>]) -> OpId {
-        self.rw.gen_op::<T>(operands, types)
-    }
-
-    /// [`ConversionRewriter::gen1`] with attributes `attrs`
-    pub fn gen1_attrs<T: Op<'a>>(&mut self, operands: &[ValueId], ty: Type<'a>, attrs: Vec<NamedAttr<'a>>) -> ValueId {
-        self.rw.gen1_attrs::<T>(operands, ty, attrs)
-    }
-
-    /// [`ConversionRewriter::gen_op`] with attributes `attrs`
-    pub fn gen_attrs<T: Op<'a>>(&mut self, operands: &[ValueId], types: &[Type<'a>], attrs: Vec<NamedAttr<'a>>) -> OpId {
-        self.rw.gen_attrs::<T>(operands, types, attrs)
-    }
-
-    /// [`ConversionRewriter::replace_gen`] with attributes `attrs`
-    pub fn replace_gen_attrs<T: Op<'a>>(&mut self, op: OpId, operands: &[ValueId], types: &[Type<'a>], attrs: Vec<NamedAttr<'a>>) -> OpId {
-        self.rw.set_before(op);
-        let n = self.rw.gen_attrs::<T>(operands, types, attrs);
-        let results = self.rw.body[n].results.clone();
-        self.replace_values(op, &results);
-        n
-    }
-
-    /// [`ConversionRewriter::gen_attrs`], or what it folds to
-    pub fn gen_or_fold_attrs<T: Op<'a>>(&mut self, operands: &[ValueId], types: &[Type<'a>], attrs: Vec<NamedAttr<'a>>) -> Vec<ValueId> {
-        self.rw.gen_or_fold_attrs::<T>(operands, types, attrs)
-    }
-
-    /// [`ConversionRewriter::gen_op`], or what it folds to
-    pub fn gen_or_fold<T: Op<'a>>(&mut self, operands: &[ValueId], types: &[Type<'a>]) -> Vec<ValueId> {
-        self.rw.gen_or_fold::<T>(operands, types)
-    }
-
-    /// [`ConversionRewriter::gen_op`] before `op`, `op`'s values replaced by its results
-    pub fn replace_gen<T: Op<'a>>(&mut self, op: OpId, operands: &[ValueId], types: &[Type<'a>]) -> OpId {
-        self.rw.set_before(op);
-        let n = self.rw.gen_op::<T>(operands, types);
-        let results = self.rw.body[n].results.clone();
-        self.replace_values(op, &results);
-        n
     }
 
     pub fn build(&mut self, data: OpData<'a>, ty: Type<'a>) -> ValueId {

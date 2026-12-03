@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use mlirformat::{llvm, Attribute, Type};
 
-use crate::{Body, Fold, Folded, OpData, OpId};
+use crate::{Body, Fold, Folded, OpId};
 use mlirformat::{Const, Scalar};
 use mlirformat::llvm_types::LlvmType;
 

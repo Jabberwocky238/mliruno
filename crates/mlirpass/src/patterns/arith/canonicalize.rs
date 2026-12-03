@@ -2,9 +2,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use mlirformat::{arith, Attribute, FloatKind, Op, Type};
+use mlirformat::{arith, Attribute, FloatKind, Type};
 
-use crate::{Body, Fold, Folded, OpData, OpId, Rewriter, ValueId};
+use crate::{Body, Fold, Folded, OpId, Rewriter, ValueId};
 use mlirformat::{ApFloat, ApInt, Const, Scalar};
 
 const EQ: i64 = 0;
@@ -1079,29 +1079,9 @@ impl<'a> Rewriter<'_, 'a> {
         self.body[c].results[0]
     }
 
-    /// `op` replaced by the op struct `T` of `operands` and `op`'s result types
-    fn replace_typed<T: Op<'a>>(&mut self, op: OpId, operands: &[ValueId]) -> bool {
-        let types = self.body.types(&self.body[op].results.clone());
-        self.replace_gen::<T>(op, operands, &types);
+    fn replace_new(&mut self, op: OpId, with: Boxed<'a>) -> bool {
+        self.replace_box(op, with);
         true
-    }
-
-    fn replace_new(&mut self, op: OpId, data: OpData<'a>) -> bool {
-        let types = self.body.types(&self.body[op].results.clone());
-        self.replace_with(op, data, &types);
-        true
-    }
-
-    fn make(&mut self, op: OpId, data: OpData<'a>, ty: Type<'a>) -> ValueId {
-        self.set_before(op);
-        let n = self.create(data, &[ty]);
-        self.body[n].results[0]
-    }
-
-    /// The result of the op struct `T` of `operands` and result type `ty`, put before `op`
-    fn put<T: Op<'a>>(&mut self, op: OpId, operands: &[ValueId], ty: Type<'a>) -> ValueId {
-        self.set_before(op);
-        self.gen1::<T>(operands, ty)
     }
 }
 
@@ -1120,6 +1100,35 @@ impl<'a> Body<'a> {
     }
 }
 
+type Boxed<'a> = alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>;
+
+/// The op defining a value, if it is of one kind (a [`Body::def_of`])
+type Find = for<'b> fn(&Body<'b>, ValueId) -> Option<OpId>;
+
+/// The integer binary ops the combining patterns make
+#[derive(Clone, Copy)]
+enum IntBin {
+    AddI,
+    SubI,
+    MulI,
+    XOrI,
+    AndI,
+    OrI,
+}
+
+impl IntBin {
+    fn op<'a>(self, l: ValueId, r: ValueId, flags: Attribute<'a>, ty: Type<'a>) -> Boxed<'a> {
+        match self {
+            Self::AddI => alloc::boxed::Box::new(arith::AddI::new(l, r, Some(flags), ty)),
+            Self::SubI => alloc::boxed::Box::new(arith::SubI::new(l, r, Some(flags), ty)),
+            Self::MulI => alloc::boxed::Box::new(arith::MulI::new(l, r, Some(flags), ty)),
+            Self::XOrI => alloc::boxed::Box::new(arith::XOrI::new(l, r, ty)),
+            Self::AndI => alloc::boxed::Box::new(arith::AndI::new(l, r, ty)),
+            Self::OrI => alloc::boxed::Box::new(arith::OrI::new(l, r, ty)),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum ConstFold {
     Add,
@@ -1132,12 +1141,12 @@ enum ConstFold {
 }
 
 struct Combine {
-    inner: &'static str,
+    inner: Find,
     inner_const_first: bool,
     const_on_lhs: bool,
     fold: ConstFold,
     merge_flags: bool,
-    new: &'static str,
+    new: IntBin,
     const_first: bool,
 }
 
@@ -1146,7 +1155,7 @@ impl Combine {
         let b = &*rw.body;
         let (lhs, rhs) = b.operands2(op);
         let (inner_v, c1_v) = if self.const_on_lhs { (rhs, lhs) } else { (lhs, rhs) };
-        let Some(inner) = b.def_named(inner_v, self.inner) else { return false };
+        let Some(inner) = (self.inner)(b, inner_v) else { return false };
         let (il, ir) = b.operands2(inner);
         let (x, c0_v) = if self.inner_const_first { (ir, il) } else { (il, ir) };
         let (Some((c0, t0)), Some((c1, t1))) = (b.int_attr(c0_v), b.int_attr(c1_v)) else { return false };
@@ -1172,8 +1181,9 @@ impl Combine {
         rw.set_before(op);
         let c = rw.constant(Const::int(value, res_ty.clone()).into(), res_ty);
         let operands = if self.const_first { [c, x] } else { [x, c] };
-        let data = OpData::build(self.new).operands(&operands);
-        rw.replace_new(op, if bitwise { data } else { data.with("overflowFlags", flags) })
+        let ty = rw.body.result_ty(op);
+        let new = self.new.op(operands[0], operands[1], flags, ty);
+        rw.replace_new(op, new)
     }
 }
 
@@ -1183,33 +1193,60 @@ enum Nneg {
     Either,
 }
 
-fn hoist_ext(rw: &mut Rewriter<'_, '_>, op: OpId, root: &str, ext: &str, nneg: Nneg) -> bool {
+/// `root(ext(x), ext(y))` to `ext(root(x, y))`, the extension unsigned or not
+fn hoist_ext(rw: &mut Rewriter<'_, '_>, op: OpId, root: IntBin, unsigned: bool, nneg: Nneg) -> bool {
     let b = &*rw.body;
     let (l, r) = b.operands2(op);
-    let (Some(el), Some(er)) = (b.def_named(l, ext), b.def_named(r, ext)) else { return false };
+    let find = |v: ValueId| if unsigned { b.def_of::<arith::ExtUI>(v) } else { b.def_of::<arith::ExtSI>(v) };
+    let (Some(el), Some(er)) = (find(l), find(r)) else { return false };
     let (x, y) = (b[el].operands()[0], b[er].operands()[0]);
     if b[x].ty != b[y].ty {
         return false;
     }
     let ty = b[x].ty.clone();
     let (nl, nr) = (b[el].get("nonNeg").is_some(), b[er].get("nonNeg").is_some());
-    let keep = ext == "arith.extui" && if nneg == Nneg::Both { nl && nr } else { nl || nr };
+    let keep = unsigned && if nneg == Nneg::Both { nl && nr } else { nl || nr };
     rw.fuse_locs(&[op, el, er]);
-    let inner = rw.make(op, OpData::build(root).operands(&[x, y]), ty);
-    let data = OpData::build(ext).operands(&[inner]);
-    rw.replace_new(op, if keep { data.flag("nonNeg") } else { data })
+    rw.set_before(op);
+    let inner = root.op(x, y, Attribute::Unit, ty.clone());
+    let inner = rw.emit_box(inner);
+    let inner = rw.body[inner].results[0];
+    let rt = rw.body.result_ty(op);
+    let ext: Boxed<'_> = if unsigned { alloc::boxed::Box::new(arith::ExtUI::new(inner, keep, ty, rt)) } else { alloc::boxed::Box::new(arith::ExtSI::new(inner, ty, rt)) };
+    rw.replace_new(op, ext)
 }
 
-fn collapse(rw: &mut Rewriter<'_, '_>, op: OpId, inner: &str, new: Option<&str>) -> bool {
+/// The casts `collapse` makes of a cast of a cast
+#[derive(Clone, Copy)]
+enum Cast {
+    SIToFP,
+    UIToFP,
+    IndexCast,
+    IndexCastUI,
+    Bitcast,
+    ExtUI,
+}
+
+/// `op` (a cast of the cast `inner` finds) made the one cast `new` of `inner`'s source, or that
+/// source itself without `new`
+fn collapse(rw: &mut Rewriter<'_, '_>, op: OpId, inner: Find, new: Option<Cast>) -> bool {
     let b = &*rw.body;
-    let Some(i) = b.def_named(b[op].operands()[0], inner) else { return false };
+    let Some(i) = inner(b, b[op].operands()[0]) else { return false };
     let x = b[i].operands()[0];
     let nneg = b[i].is::<arith::ExtUI>() && b[i].get("nonNeg").is_some();
     match new {
         Some(n) => {
             rw.fuse_locs(&[op, i]);
-            let data = OpData::build(n).operands(&[x]);
-            rw.replace_new(op, if nneg { data.flag("nonNeg") } else { data })
+            let (xt, rt) = (rw.body[x].ty.clone(), rw.body.result_ty(op));
+            let new: Boxed<'_> = match n {
+                Cast::SIToFP => alloc::boxed::Box::new(arith::SIToFP::new(x, xt, rt)),
+                Cast::UIToFP => alloc::boxed::Box::new(arith::UIToFP::new(x, nneg, xt, rt)),
+                Cast::IndexCast => alloc::boxed::Box::new(arith::IndexCast::new(x, xt, rt)),
+                Cast::IndexCastUI => alloc::boxed::Box::new(arith::IndexCastUI::new(x, nneg, xt, rt)),
+                Cast::Bitcast => alloc::boxed::Box::new(arith::Bitcast::new(x, xt, rt)),
+                Cast::ExtUI => alloc::boxed::Box::new(arith::ExtUI::new(x, nneg, xt, rt)),
+            };
+            rw.replace_new(op, new)
         }
         None => {
             if rw.body[rw.body[op].results[0]].ty != rw.body[x].ty {
@@ -1227,91 +1264,91 @@ pub struct ArithCanon;
 impl ArithCanon {
     #[rewrite(arith::AddI, benefit = 2)]
     fn add_i_add_constant<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::AddI<'a>) -> bool {
-        Combine { inner: "arith.addi", inner_const_first: false, const_on_lhs: false, fold: ConstFold::Add, merge_flags: true, new: "arith.addi", const_first: false }.rewrite(rw, op)
+        Combine { inner: |b, v| b.def_of::<arith::AddI>(v), inner_const_first: false, const_on_lhs: false, fold: ConstFold::Add, merge_flags: true, new: IntBin::AddI, const_first: false }.rewrite(rw, op)
     }
 
     #[rewrite(arith::AddI, benefit = 2, name = "AddISubConstantRHS")]
     fn add_i_sub_constant_rhs<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::AddI<'a>) -> bool {
-        Combine { inner: "arith.subi", inner_const_first: false, const_on_lhs: false, fold: ConstFold::Sub10, merge_flags: true, new: "arith.addi", const_first: false }.rewrite(rw, op)
+        Combine { inner: |b, v| b.def_of::<arith::SubI>(v), inner_const_first: false, const_on_lhs: false, fold: ConstFold::Sub10, merge_flags: true, new: IntBin::AddI, const_first: false }.rewrite(rw, op)
     }
 
     #[rewrite(arith::AddI, benefit = 2, name = "AddISubConstantLHS")]
     fn add_i_sub_constant_lhs<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::AddI<'a>) -> bool {
-        Combine { inner: "arith.subi", inner_const_first: true, const_on_lhs: false, fold: ConstFold::Add, merge_flags: true, new: "arith.subi", const_first: true }.rewrite(rw, op)
+        Combine { inner: |b, v| b.def_of::<arith::SubI>(v), inner_const_first: true, const_on_lhs: false, fold: ConstFold::Add, merge_flags: true, new: IntBin::SubI, const_first: true }.rewrite(rw, op)
     }
 
     #[rewrite(arith::MulI, benefit = 2)]
     fn mul_i_mul_i_constant<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::MulI<'a>) -> bool {
-        Combine { inner: "arith.muli", inner_const_first: false, const_on_lhs: false, fold: ConstFold::Mul, merge_flags: true, new: "arith.muli", const_first: false }.rewrite(rw, op)
+        Combine { inner: |b, v| b.def_of::<arith::MulI>(v), inner_const_first: false, const_on_lhs: false, fold: ConstFold::Mul, merge_flags: true, new: IntBin::MulI, const_first: false }.rewrite(rw, op)
     }
 
     #[rewrite(arith::SubI, benefit = 2, name = "SubIRHSAddConstant")]
     fn sub_irhs_add_constant<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::SubI<'a>) -> bool {
-        Combine { inner: "arith.addi", inner_const_first: false, const_on_lhs: false, fold: ConstFold::Sub01, merge_flags: false, new: "arith.addi", const_first: false }.rewrite(rw, op)
+        Combine { inner: |b, v| b.def_of::<arith::AddI>(v), inner_const_first: false, const_on_lhs: false, fold: ConstFold::Sub01, merge_flags: false, new: IntBin::AddI, const_first: false }.rewrite(rw, op)
     }
 
     #[rewrite(arith::SubI, benefit = 2, name = "SubILHSAddConstant")]
     fn sub_ilhs_add_constant<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::SubI<'a>) -> bool {
-        Combine { inner: "arith.addi", inner_const_first: false, const_on_lhs: true, fold: ConstFold::Sub10, merge_flags: true, new: "arith.subi", const_first: true }.rewrite(rw, op)
+        Combine { inner: |b, v| b.def_of::<arith::AddI>(v), inner_const_first: false, const_on_lhs: true, fold: ConstFold::Sub10, merge_flags: true, new: IntBin::SubI, const_first: true }.rewrite(rw, op)
     }
 
     #[rewrite(arith::SubI, benefit = 2, name = "SubIRHSSubConstantRHS")]
     fn sub_irhs_sub_constant_rhs<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::SubI<'a>) -> bool {
-        Combine { inner: "arith.subi", inner_const_first: false, const_on_lhs: false, fold: ConstFold::Add, merge_flags: true, new: "arith.subi", const_first: false }.rewrite(rw, op)
+        Combine { inner: |b, v| b.def_of::<arith::SubI>(v), inner_const_first: false, const_on_lhs: false, fold: ConstFold::Add, merge_flags: true, new: IntBin::SubI, const_first: false }.rewrite(rw, op)
     }
 
     #[rewrite(arith::SubI, benefit = 2, name = "SubIRHSSubConstantLHS")]
     fn sub_irhs_sub_constant_lhs<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::SubI<'a>) -> bool {
-        Combine { inner: "arith.subi", inner_const_first: true, const_on_lhs: false, fold: ConstFold::Sub01, merge_flags: true, new: "arith.subi", const_first: true }.rewrite(rw, op)
+        Combine { inner: |b, v| b.def_of::<arith::SubI>(v), inner_const_first: true, const_on_lhs: false, fold: ConstFold::Sub01, merge_flags: true, new: IntBin::SubI, const_first: true }.rewrite(rw, op)
     }
 
     #[rewrite(arith::SubI, benefit = 2, name = "SubILHSSubConstantRHS")]
     fn sub_ilhs_sub_constant_rhs<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::SubI<'a>) -> bool {
-        Combine { inner: "arith.subi", inner_const_first: false, const_on_lhs: true, fold: ConstFold::Add, merge_flags: true, new: "arith.subi", const_first: true }.rewrite(rw, op)
+        Combine { inner: |b, v| b.def_of::<arith::SubI>(v), inner_const_first: false, const_on_lhs: true, fold: ConstFold::Add, merge_flags: true, new: IntBin::SubI, const_first: true }.rewrite(rw, op)
     }
 
     #[rewrite(arith::SubI, benefit = 2, name = "SubILHSSubConstantLHS")]
     fn sub_ilhs_sub_constant_lhs<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::SubI<'a>) -> bool {
-        Combine { inner: "arith.subi", inner_const_first: true, const_on_lhs: true, fold: ConstFold::Sub10, merge_flags: true, new: "arith.addi", const_first: false }.rewrite(rw, op)
+        Combine { inner: |b, v| b.def_of::<arith::SubI>(v), inner_const_first: true, const_on_lhs: true, fold: ConstFold::Sub10, merge_flags: true, new: IntBin::AddI, const_first: false }.rewrite(rw, op)
     }
 
     #[rewrite(arith::XOrI, benefit = 2)]
     fn x_or_i_x_or_i_constant<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::XOrI<'a>) -> bool {
-        Combine { inner: "arith.xori", inner_const_first: false, const_on_lhs: false, fold: ConstFold::Xor, merge_flags: false, new: "arith.xori", const_first: false }.rewrite(rw, op)
+        Combine { inner: |b, v| b.def_of::<arith::XOrI>(v), inner_const_first: false, const_on_lhs: false, fold: ConstFold::Xor, merge_flags: false, new: IntBin::XOrI, const_first: false }.rewrite(rw, op)
     }
 
     #[rewrite(arith::AndI, benefit = 2)]
     fn and_i_and_i_constant<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::AndI<'a>) -> bool {
-        Combine { inner: "arith.andi", inner_const_first: false, const_on_lhs: false, fold: ConstFold::And, merge_flags: false, new: "arith.andi", const_first: false }.rewrite(rw, op)
+        Combine { inner: |b, v| b.def_of::<arith::AndI>(v), inner_const_first: false, const_on_lhs: false, fold: ConstFold::And, merge_flags: false, new: IntBin::AndI, const_first: false }.rewrite(rw, op)
     }
 
     #[rewrite(arith::OrI, benefit = 2)]
     fn or_i_or_i_constant<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::OrI<'a>) -> bool {
-        Combine { inner: "arith.ori", inner_const_first: false, const_on_lhs: false, fold: ConstFold::Or, merge_flags: false, new: "arith.ori", const_first: false }.rewrite(rw, op)
+        Combine { inner: |b, v| b.def_of::<arith::OrI>(v), inner_const_first: false, const_on_lhs: false, fold: ConstFold::Or, merge_flags: false, new: IntBin::OrI, const_first: false }.rewrite(rw, op)
     }
 
-    #[rewrite("arith.subui_extended", name = "SubUIExtendedToSubI")]
-    fn sub_ui_extended_to_sub_i(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
-        extended_to_plain(rw, op, "arith.subi")
+    #[rewrite(arith::SubUIExtended, name = "SubUIExtendedToSubI")]
+    fn sub_ui_extended_to_sub_i<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::SubUIExtended<'a>) -> bool {
+        extended_to_plain(rw, op, IntBin::SubI)
     }
 
     #[rewrite(arith::SIToFP, benefit = 2, name = "SIToFPOfExtSI")]
     fn si_to_fp_of_ext_si<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::SIToFP<'a>) -> bool {
-        collapse(rw, op, "arith.extsi", Some("arith.sitofp"))
+        collapse(rw, op, |b, v| b.def_of::<arith::ExtSI>(v), Some(Cast::SIToFP))
     }
 
     #[rewrite(arith::SIToFP, benefit = 2, name = "SIToFPOfExtUI")]
     fn si_to_fp_of_ext_ui<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::SIToFP<'a>) -> bool {
-        collapse(rw, op, "arith.extui", Some("arith.uitofp"))
+        collapse(rw, op, |b, v| b.def_of::<arith::ExtUI>(v), Some(Cast::UIToFP))
     }
 
     #[rewrite(arith::UIToFP, benefit = 2, name = "UIToFPOfExtUI")]
     fn ui_to_fp_of_ext_ui<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::UIToFP<'a>) -> bool {
-        collapse(rw, op, "arith.extui", Some("arith.uitofp"))
+        collapse(rw, op, |b, v| b.def_of::<arith::ExtUI>(v), Some(Cast::UIToFP))
     }
 
-    #[rewrite("arith.subf", name = "SubFOfNegZero")]
-    fn sub_f_of_neg_zero(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(arith::SubF, name = "SubFOfNegZero")]
+    fn sub_f_of_neg_zero<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::SubF<'a>) -> bool {
         let b = &*rw.body;
         let (c, x) = b.operands2(op);
         if b[op].get("roundingmode").is_some() {
@@ -1321,61 +1358,60 @@ impl ArithCanon {
         if !neg_zero {
             return false;
         }
-        let mut data = OpData::build("arith.negf").operands(&[x]);
-        if let Some(f) = b[op].get("fastmath") {
-            data = data.with("fastmath", f);
-        }
-        rw.replace_new(op, data)
+        let fmf = b[op].get("fastmath");
+        let ty = rw.body.result_ty(op);
+        rw.replace_by(op, arith::NegF::new(x, fmf, ty));
+        true
     }
 
     #[rewrite(arith::XOrI, benefit = 3, name = "XOrIOfExtUI")]
     fn x_or_i_of_ext_ui<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::XOrI<'a>) -> bool {
-        hoist_ext(rw, op, "arith.xori", "arith.extui", Nneg::Both)
+        hoist_ext(rw, op, IntBin::XOrI, true, Nneg::Both)
     }
 
     #[rewrite(arith::XOrI, benefit = 3, name = "XOrIOfExtSI")]
     fn x_or_i_of_ext_si<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::XOrI<'a>) -> bool {
-        hoist_ext(rw, op, "arith.xori", "arith.extsi", Nneg::Both)
+        hoist_ext(rw, op, IntBin::XOrI, false, Nneg::Both)
     }
 
     #[rewrite(arith::AndI, benefit = 3, name = "AndOfExtUI")]
     fn and_of_ext_ui<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::AndI<'a>) -> bool {
-        hoist_ext(rw, op, "arith.andi", "arith.extui", Nneg::Either)
+        hoist_ext(rw, op, IntBin::AndI, true, Nneg::Either)
     }
 
     #[rewrite(arith::AndI, benefit = 3, name = "AndOfExtSI")]
     fn and_of_ext_si<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::AndI<'a>) -> bool {
-        hoist_ext(rw, op, "arith.andi", "arith.extsi", Nneg::Either)
+        hoist_ext(rw, op, IntBin::AndI, false, Nneg::Either)
     }
 
     #[rewrite(arith::OrI, benefit = 3, name = "OrOfExtUI")]
     fn or_of_ext_ui<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::OrI<'a>) -> bool {
-        hoist_ext(rw, op, "arith.ori", "arith.extui", Nneg::Both)
+        hoist_ext(rw, op, IntBin::OrI, true, Nneg::Both)
     }
 
     #[rewrite(arith::OrI, benefit = 3, name = "OrOfExtSI")]
     fn or_of_ext_si<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::OrI<'a>) -> bool {
-        hoist_ext(rw, op, "arith.ori", "arith.extsi", Nneg::Both)
+        hoist_ext(rw, op, IntBin::OrI, false, Nneg::Both)
     }
 
     #[rewrite(arith::IndexCast, benefit = 2, name = "IndexCastOfExtSI")]
     fn index_cast_of_ext_si<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::IndexCast<'a>) -> bool {
-        collapse(rw, op, "arith.extsi", Some("arith.index_cast"))
+        collapse(rw, op, |b, v| b.def_of::<arith::ExtSI>(v), Some(Cast::IndexCast))
     }
 
     #[rewrite(arith::IndexCastUI, benefit = 2, name = "IndexCastUIOfExtUI")]
     fn index_cast_ui_of_ext_ui<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::IndexCastUI<'a>) -> bool {
-        collapse(rw, op, "arith.extui", Some("arith.index_castui"))
+        collapse(rw, op, |b, v| b.def_of::<arith::ExtUI>(v), Some(Cast::IndexCastUI))
     }
 
     #[rewrite(arith::Bitcast, benefit = 2)]
     fn bitcast_of_bitcast<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::Bitcast<'a>) -> bool {
-        collapse(rw, op, "arith.bitcast", Some("arith.bitcast"))
+        collapse(rw, op, |b, v| b.def_of::<arith::Bitcast>(v), Some(Cast::Bitcast))
     }
 
     #[rewrite(arith::ExtSI, benefit = 2, name = "ExtSIOfExtUI")]
     fn ext_si_of_ext_ui<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::ExtSI<'a>) -> bool {
-        collapse(rw, op, "arith.extui", Some("arith.extui"))
+        collapse(rw, op, |b, v| b.def_of::<arith::ExtUI>(v), Some(Cast::ExtUI))
     }
 
     #[rewrite(arith::AddI, benefit = 2)]
@@ -1423,26 +1459,30 @@ impl ArithCanon {
         rw.fuse_locs(&[op, sub]);
         rw.set_before(op);
         let c = rw.constant(zero, ty);
-        rw.replace_gen_attrs::<arith::SubI>(op, &[c, y], alloc::vec![mlirformat::NamedAttr::of("overflowFlags", flags)])
+        {
+            let t = rw.body.result_ty(op);
+            rw.replace_by(op, arith::SubI::new(c, y, Some(flags), t));
+            true
+        }
     }
 
-    #[rewrite("arith.addui_extended", name = "AddUIExtendedToAddI")]
-    fn add_ui_extended_to_add_i(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
-        extended_to_plain(rw, op, "arith.addi")
+    #[rewrite(arith::AddUIExtended, name = "AddUIExtendedToAddI")]
+    fn add_ui_extended_to_add_i<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::AddUIExtended<'a>) -> bool {
+        extended_to_plain(rw, op, IntBin::AddI)
     }
 
-    #[rewrite("arith.mulsi_extended", name = "MulSIExtendedToMulI")]
-    fn mul_si_extended_to_mul_i(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
-        extended_to_plain(rw, op, "arith.muli")
+    #[rewrite(arith::MulSIExtended, name = "MulSIExtendedToMulI")]
+    fn mul_si_extended_to_mul_i<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::MulSIExtended<'a>) -> bool {
+        extended_to_plain(rw, op, IntBin::MulI)
     }
 
-    #[rewrite("arith.mului_extended", name = "MulUIExtendedToMulI")]
-    fn mul_ui_extended_to_mul_i(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
-        extended_to_plain(rw, op, "arith.muli")
+    #[rewrite(arith::MulUIExtended, name = "MulUIExtendedToMulI")]
+    fn mul_ui_extended_to_mul_i<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::MulUIExtended<'a>) -> bool {
+        extended_to_plain(rw, op, IntBin::MulI)
     }
 
-    #[rewrite("arith.mulsi_extended", name = "MulSIExtendedRHSOne")]
-    fn mul_si_extended_rhs_one(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(arith::MulSIExtended, name = "MulSIExtendedRHSOne")]
+    fn mul_si_extended_rhs_one<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::MulSIExtended<'a>) -> bool {
         let b = &*rw.body;
         let (x, c) = b.operands2(op);
         if !b.splat_int(c).is_some_and(|v| v.is_one() && !v.is_negative() && v.width > 1) {
@@ -1453,8 +1493,8 @@ impl ArithCanon {
         let i1 = ty.with_element(Type::I1);
         rw.set_before(op);
         let z = rw.constant(zero, ty.clone());
-        let cmp = rw.gen_attrs::<arith::CmpI>(op, &[x, z], i1, alloc::vec![mlirformat::NamedAttr::of("predicate", Attribute::i64(SLT))]);
-        let ext = { rw.set_before(op); rw.put(arith::ExtSI::new(cmp, rw.body[cmp].ty.clone(), ty)) };
+        let cmp = rw.put(arith::CmpI::new(arith::CmpIPredicate::try_from(SLT).expect("case"), x, z, ty.clone(), i1.clone()));
+        let ext = rw.put(arith::ExtSI::new(cmp, i1, ty));
         rw.replace_op(op, &[x, ext]);
         true
     }
@@ -1482,17 +1522,21 @@ impl ArithCanon {
         };
         let (a, c) = b.operands2(cmp);
         rw.fuse_locs(&[op, cmp]);
-        rw.replace_gen_attrs::<arith::CmpI>(op, &[a, c], alloc::vec![mlirformat::NamedAttr::of("predicate", Attribute::i64(inverted))])
+        {
+            let (ty, rt) = (rw.body[a].ty.clone(), rw.body.result_ty(op));
+            rw.replace_by(op, arith::CmpI::new(arith::CmpIPredicate::try_from(inverted).expect("case"), a, c, ty, rt));
+            true
+        }
     }
 
     #[rewrite(arith::CmpI, benefit = 3, name = "CmpIExtSI")]
     fn cmp_i_ext_si<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::CmpI<'a>) -> bool {
-        cmpi_of_ext(rw, op, "arith.extsi")
+        cmpi_of_ext(rw, op, |b, v| b.def_of::<arith::ExtSI>(v))
     }
 
     #[rewrite(arith::CmpI, benefit = 3, name = "CmpIExtUI")]
     fn cmp_i_ext_ui<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::CmpI<'a>) -> bool {
-        cmpi_of_ext(rw, op, "arith.extui")
+        cmpi_of_ext(rw, op, |b, v| b.def_of::<arith::ExtUI>(v))
     }
 
     #[rewrite(arith::Select, benefit = 2)]
@@ -1556,31 +1600,34 @@ impl ArithCanon {
         let Some(cmp) = b.def_of::<arith::CmpI>(c) else { return false };
         let (x, y) = b.operands2(cmp);
         let Some(p) = pred_of(b[cmp].get("predicate").as_ref()) else { return false };
-        let direct = match p {
-            SLT | SLE => "arith.minsi",
-            SGT | SGE => "arith.maxsi",
-            ULT | ULE => "arith.minui",
-            UGT | UGE => "arith.maxui",
+        // (min, signed) of the select as the compare reads
+        let (min, signed) = match p {
+            SLT | SLE => (true, true),
+            SGT | SGE => (false, true),
+            ULT | ULE => (true, false),
+            UGT | UGE => (false, false),
             _ => return false,
         };
-        let new = if (t, f) == (x, y) {
-            direct
+        let min = if (t, f) == (x, y) {
+            min
         } else if (t, f) == (y, x) {
-            match direct {
-                "arith.minsi" => "arith.maxsi",
-                "arith.maxsi" => "arith.minsi",
-                "arith.minui" => "arith.maxui",
-                _ => "arith.minui",
-            }
+            !min
         } else {
             return false;
         };
         rw.fuse_locs(&[op, cmp]);
-        rw.replace_new(op, OpData::build(new).operands(&[x, y]))
+        let ty = rw.body.result_ty(op);
+        let new: Boxed<'_> = match (min, signed) {
+            (true, true) => alloc::boxed::Box::new(arith::MinSI::new(x, y, ty)),
+            (false, true) => alloc::boxed::Box::new(arith::MaxSI::new(x, y, ty)),
+            (true, false) => alloc::boxed::Box::new(arith::MinUI::new(x, y, ty)),
+            (false, false) => alloc::boxed::Box::new(arith::MaxUI::new(x, y, ty)),
+        };
+        rw.replace_new(op, new)
     }
 
-    #[rewrite("arith.select", name = "SelectToExtUI")]
-    fn select_to_ext_ui(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(arith::Select, name = "SelectToExtUI")]
+    fn select_to_ext_ui<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::Select<'a>) -> bool {
         let b = &*rw.body;
         let ty = b[b[op].results[0]].ty.clone();
         if !matches!(ty, Type::Integer { width, .. } if width != 1) {
@@ -1603,12 +1650,12 @@ impl ArithCanon {
 
     #[rewrite(arith::TruncI, benefit = 2, name = "TruncIExtSIToExtSI")]
     fn trunc_i_ext_si_to_ext_si<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::TruncI<'a>) -> bool {
-        trunc_of_ext(rw, op, "arith.extsi")
+        trunc_of_ext(rw, op, false)
     }
 
     #[rewrite(arith::TruncI, benefit = 2, name = "TruncIExtUIToExtUI")]
     fn trunc_i_ext_ui_to_ext_ui<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::TruncI<'a>) -> bool {
-        trunc_of_ext(rw, op, "arith.extui")
+        trunc_of_ext(rw, op, true)
     }
 
     #[rewrite(arith::TruncI, benefit = 2, name = "TruncIShrSIToTrunciShrUI")]
@@ -1629,72 +1676,75 @@ impl ArithCanon {
         rw.fuse_locs(&locs);
         rw.set_before(op);
         let c2 = rw.constant(attr, cty);
-        let mut shr_data = OpData::build("arith.shrui").operands(&[x, c2]);
-        if exact {
-            shr_data = shr_data.flag("isExact");
-        }
-        let s = rw.make(op, shr_data, xty);
-        let mut t = OpData::build("arith.trunci").operands(&[s]);
-        if let Some(f) = flags {
-            t = t.with("overflowFlags", f);
-        }
-        rw.replace_new(op, t)
+        let s = rw.put(arith::ShRUI::new(x, c2, exact, xty.clone()));
+        let rt = rw.body.result_ty(op);
+        rw.replace_by(op, arith::TruncI::new(s, flags, xty, rt));
+        true
     }
 
     #[rewrite(arith::TruncF, benefit = 2, name = "TruncFSIToFPToSIToFP")]
     fn trunc_fsi_to_fp_to_si_to_fp<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::TruncF<'a>) -> bool {
-        truncf_of_itofp(rw, op, "arith.sitofp")
+        truncf_of_itofp(rw, op, false)
     }
 
     #[rewrite(arith::TruncF, benefit = 2, name = "TruncFUIToFPToUIToFP")]
     fn trunc_fui_to_fp_to_ui_to_fp<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::TruncF<'a>) -> bool {
-        truncf_of_itofp(rw, op, "arith.uitofp")
+        truncf_of_itofp(rw, op, true)
     }
 
     #[rewrite(arith::MulF, benefit = 3)]
     fn mul_f_of_neg_f<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::MulF<'a>) -> bool {
-        negf_pair(rw, op, "arith.mulf")
+        negf_pair(rw, op, true)
     }
 
     #[rewrite(arith::DivF, benefit = 3)]
     fn div_f_of_neg_f<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::DivF<'a>) -> bool {
-        negf_pair(rw, op, "arith.divf")
+        negf_pair(rw, op, false)
     }
 
-    #[rewrite("arith.cmpf", name = "CmpFIntToFPConst")]
-    fn cmp_f_int_to_fp_const(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(arith::CmpF, name = "CmpFIntToFPConst")]
+    fn cmp_f_int_to_fp_const<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::CmpF<'a>) -> bool {
         cmpf_int_to_fp_const(rw, op)
     }
 }
 
-fn extended_to_plain(rw: &mut Rewriter<'_, '_>, op: OpId, plain: &str) -> bool {
+fn extended_to_plain(rw: &mut Rewriter<'_, '_>, op: OpId, plain: IntBin) -> bool {
     let b = &*rw.body;
     if !b[b[op].results[1]].uses.is_empty() {
         return false;
     }
     let (x, y) = b.operands2(op);
     let ty = b[b[op].results[0]].ty.clone();
-    let n = rw.make(op, OpData::build(plain).operands(&[x, y]), ty);
+    rw.set_before(op);
+    let n = rw.emit_box(plain.op(x, y, overflow_attr(0), ty));
+    let n = rw.body[n].results[0];
     rw.replace_op(op, &[n, x]);
     true
 }
 
-fn cmpi_of_ext(rw: &mut Rewriter<'_, '_>, op: OpId, ext: &str) -> bool {
+fn cmpi_of_ext(rw: &mut Rewriter<'_, '_>, op: OpId, ext: Find) -> bool {
     let b = &*rw.body;
     let (l, r) = b.operands2(op);
-    let (Some(el), Some(er)) = (b.def_named(l, ext), b.def_named(r, ext)) else { return false };
+    let (Some(el), Some(er)) = (ext(b, l), ext(b, r)) else { return false };
     let (a, c) = (b[el].operands()[0], b[er].operands()[0]);
     let pred = b[op].get("predicate");
     if b[a].ty != b[c].ty || !matches!(pred_of(pred.as_ref()), Some(EQ | NE)) {
         return false;
     }
     rw.fuse_locs(&[op, el, er]);
-    rw.replace_gen_attrs::<arith::CmpI>(op, &[a, c], alloc::vec![mlirformat::NamedAttr::of("predicate", pred.expect("predicate"))])
+    {
+        let (ty, rt) = (rw.body[a].ty.clone(), rw.body.result_ty(op));
+        let p = pred_of(pred.as_ref()).and_then(|p| arith::CmpIPredicate::try_from(p).ok()).expect("predicate");
+        rw.replace_by(op, arith::CmpI::new(p, a, c, ty, rt));
+        true
+    }
 }
 
-fn trunc_of_ext(rw: &mut Rewriter<'_, '_>, op: OpId, ext: &str) -> bool {
+/// `trunci(ext(x))` to `ext(x)` of the narrower type, the extension unsigned or not
+fn trunc_of_ext(rw: &mut Rewriter<'_, '_>, op: OpId, unsigned: bool) -> bool {
     let b = &*rw.body;
-    let Some(e) = b.def_named(b[op].operands()[0], ext) else { return false };
+    let x0 = b[op].operands()[0];
+    let Some(e) = (if unsigned { b.def_of::<arith::ExtUI>(x0) } else { b.def_of::<arith::ExtSI>(x0) }) else { return false };
     let x = b[e].operands()[0];
     let (we, wt, wx) = (b.elem_width(b[e].results[0]), b.elem_width(b[op].results[0]), b.elem_width(x));
     if !(we > wt && wt > 0 && wt > wx && wx > 0) {
@@ -1702,24 +1752,29 @@ fn trunc_of_ext(rw: &mut Rewriter<'_, '_>, op: OpId, ext: &str) -> bool {
     }
     let nneg = b[e].get("nonNeg").is_some();
     rw.fuse_locs(&[op, e]);
-    let data = OpData::build(ext).operands(&[x]);
-    rw.replace_new(op, if nneg { data.flag("nonNeg") } else { data })
+    let (xt, rt) = (rw.body[x].ty.clone(), rw.body.result_ty(op));
+    let new: Boxed<'_> = if unsigned { alloc::boxed::Box::new(arith::ExtUI::new(x, nneg, xt, rt)) } else { alloc::boxed::Box::new(arith::ExtSI::new(x, xt, rt)) };
+    rw.replace_new(op, new)
 }
 
-fn truncf_of_itofp(rw: &mut Rewriter<'_, '_>, op: OpId, itofp: &str) -> bool {
+/// `truncf(itofp(x))` to `itofp(x)` of the narrower type, the conversion unsigned or not
+fn truncf_of_itofp(rw: &mut Rewriter<'_, '_>, op: OpId, unsigned: bool) -> bool {
     let b = &*rw.body;
-    let Some(fp) = b.def_named(b[op].operands()[0], itofp) else { return false };
+    let x0 = b[op].operands()[0];
+    let Some(fp) = (if unsigned { b.def_of::<arith::UIToFP>(x0) } else { b.def_of::<arith::SIToFP>(x0) }) else { return false };
     if b[op].get("roundingmode").is_some() {
         return false;
     }
     let x = b[fp].operands()[0];
     let nneg = b[fp].get("nonNeg").is_some();
     rw.fuse_locs(&[op, fp]);
-    let data = OpData::build(itofp).operands(&[x]);
-    rw.replace_new(op, if nneg { data.flag("nonNeg") } else { data })
+    let (xt, rt) = (rw.body[x].ty.clone(), rw.body.result_ty(op));
+    let new: Boxed<'_> = if unsigned { alloc::boxed::Box::new(arith::UIToFP::new(x, nneg, xt, rt)) } else { alloc::boxed::Box::new(arith::SIToFP::new(x, xt, rt)) };
+    rw.replace_new(op, new)
 }
 
-fn negf_pair(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str) -> bool {
+/// `op(negf(x), negf(y))` to `op(x, y)`, `op` a mulf (`mul`) or a divf
+fn negf_pair(rw: &mut Rewriter<'_, '_>, op: OpId, mul: bool) -> bool {
     let b = &*rw.body;
     let (l, r) = b.operands2(op);
     let (Some(nl), Some(nr)) = (b.def_of::<arith::NegF>(l), b.def_of::<arith::NegF>(r)) else { return false };
@@ -1728,12 +1783,10 @@ fn negf_pair(rw: &mut Rewriter<'_, '_>, op: OpId, name: &str) -> bool {
         return false;
     }
     let fmf = b[op].get("fastmath");
-    let mut d = OpData::build(name).operands(&[x, y]);
-    if let Some(f) = fmf {
-        d = d.with("fastmath", f);
-    }
     rw.fuse_locs(&[op, nl, nr]);
-    rw.replace_new(op, d)
+    let ty = rw.body.result_ty(op);
+    let new: Boxed<'_> = if mul { alloc::boxed::Box::new(arith::MulF::new(x, y, fmf, None, ty)) } else { alloc::boxed::Box::new(arith::DivF::new(x, y, fmf, None, ty)) };
+    rw.replace_new(op, new)
 }
 
 fn cmpf_int_to_fp_const(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
@@ -1852,7 +1905,11 @@ fn cmpf_int_to_fp_const(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     let ity = b[x].ty.clone();
     rw.set_before(op);
     let c = rw.constant(Const::int(rhs_int, ity.clone()).into(), ity);
-    rw.replace_gen_attrs::<arith::CmpI>(op, &[x, c], alloc::vec![mlirformat::NamedAttr::of("predicate", Attribute::i64(pred))])
+    {
+        let (ty, rt) = (rw.body[x].ty.clone(), rw.body.result_ty(op));
+        rw.replace_by(op, arith::CmpI::new(arith::CmpIPredicate::try_from(pred).expect("case"), x, c, ty, rt));
+        true
+    }
 }
 
 impl ArithCanon {

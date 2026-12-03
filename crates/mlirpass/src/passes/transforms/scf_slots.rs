@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use super::memslot::{Promotable};
 use mlirformat::interfaces::types::{MemorySlot};
-use crate::{BlockId, Body, OpData, OpId, RegionId, Rewriter, ValueId};
+use crate::{BlockId, Body, OpId, RegionId, Rewriter, ValueId};
 use mlirformat::scf;
 
 pub struct ScfSlots;
@@ -122,7 +122,9 @@ impl Promotable for ScfSlots {
                     let block = rw.body.add_block(regions[1], &[]);
                     rw.set_start(block);
                     let loc = rw.body[op].loc();
-                    rw.create(OpData { loc, ..OpData::build("scf.yield").operands(&[reaching]) }, &[]);
+                    let rt = rw.body[reaching].ty.clone();
+                    let y = rw.emit(mlirformat::scf::YieldOp::new(alloc::vec![reaching], alloc::vec![rt]));
+                    rw.body[y].set_loc(loc);
                     rw.ip = ip;
                 }
             }

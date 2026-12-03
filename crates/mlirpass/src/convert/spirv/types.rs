@@ -1,11 +1,12 @@
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::spirv;
 
 use mlirformat::spirv_types::{SpirvMember, SpirvType};
 use mlirformat::{Attribute, Dim, FloatKind, Shaped, ShapedKind, Signedness, Type};
 
 use super::TargetEnv;
-use crate::{MemrefLayout, OpData, Rewriter, TypeConverter, ValueId};
+use crate::{MemrefLayout, Rewriter, TypeConverter, ValueId};
 use mlirformat::builtin;
 
 #[derive(Debug, Clone, Copy)]
@@ -300,12 +301,12 @@ impl<'t> SpirvTypes<'t> {
         tc.conversion(move |t| Some(self.convert(t).map(|t| vec![t])));
         tc.source(move |rw, ty, inputs| {
             self.cast_to_source(rw, ty, inputs).or_else(|| {
-                let o = rw.gen_op::<builtin::UnrealizedConversionCast>(inputs, core::slice::from_ref(ty));
+                let o = { let o_: &[ValueId] = inputs; rw.emit(builtin::UnrealizedConversionCast::new(o_[0..].to_vec(), rw.body.types(&o_[0..]), (core::slice::from_ref(ty)).to_vec())) };
                 Some(rw.body[o].results[0])
             })
         });
         tc.target(|rw, types, inputs, _| {
-            let o = rw.gen_op::<builtin::UnrealizedConversionCast>(inputs, types);
+            let o = { let o_: &[ValueId] = inputs; rw.emit(builtin::UnrealizedConversionCast::new(o_[0..].to_vec(), rw.body.types(&o_[0..]), (types).to_vec())) };
             Some(rw.body[o].results.clone().to_vec())
         });
         tc
@@ -318,18 +319,13 @@ impl<'t> SpirvTypes<'t> {
         if !TargetEnv::is_scalar(ty) || iw < w {
             return None;
         }
-        let value = |rw: &mut Rewriter<'_, 'a>, d: OpData<'a>, t: Type<'a>| {
-            let o = rw.create(d, &[t]);
-            rw.body[o].results[0]
-        };
         if *w == 1 {
-            let one = value(rw, OpData::build("spirv.Constant").with("value", Attribute::integer(1, in_t.clone())), in_t);
-            return Some(value(rw, OpData::build("spirv.IEqual").operands(&[*input, one]), Type::I1));
+            let one = rw.put(spirv::ConstantOp::new(Attribute::integer(1, in_t.clone()), in_t.clone()));
+            return Some(rw.put(spirv::IEqualOp::new(*input, one, in_t, Type::I1)));
         }
         if !self.env.allows_type(ty, None) {
             return None;
         }
-        let op = if *signedness == Signedness::Signed { "spirv.SConvert" } else { "spirv.UConvert" };
-        Some(value(rw, OpData::build(op).operands(&[*input]), ty.clone()))
+        Some(if *signedness == Signedness::Signed { rw.put(spirv::SConvertOp::new(*input, in_t, ty.clone())) } else { rw.put(spirv::UConvertOp::new(*input, in_t, ty.clone())) })
     }
 }

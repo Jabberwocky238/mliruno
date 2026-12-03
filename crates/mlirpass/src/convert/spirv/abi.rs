@@ -8,7 +8,7 @@ use mlirformat::{Attribute, Error, FunctionType, ShapedKind, Type};
 
 use super::TargetEnv;
 use mlirbytecode::EnumSpec;
-use crate::{Body, OpData, OpId};
+use crate::{Body, OpId};
 use mlirformat::spirv;
 
 pub struct VulkanLayout;
@@ -119,8 +119,7 @@ impl Abi {
         };
         let Ok(SpirvType::Ptr { pointee, storage }) = SpirvType::try_from(&ptr) else { return None };
         let ty = if matches!(SpirvType::try_from(&*pointee), Ok(SpirvType::SampledImage(_))) { ptr } else { SpirvType::ptr(VulkanLayout::decorate(&pointee)?.0, &storage) };
-        let data = OpData::build("spirv.GlobalVariable").with("binding", Attribute::i32(binding)).with("descriptor_set", Attribute::i32(set)).with("sym_name", Attribute::str(&name)).with("type", Attribute::Type(ty));
-        let g = body.create(data, &[]);
+        let g = body.emit(spirv::GlobalVariableOp::new(Attribute::Type(ty), Attribute::str(&name), None, None, Some(Attribute::i32(binding)), Some(Attribute::i32(set)), None, None));
         body.insert_before(g, f);
         Some(g)
     }
@@ -141,21 +140,24 @@ impl Abi {
         for (i, (t, abi)) in fty.inputs.iter().zip(abis).enumerate() {
             let g = Self::global(body, f, i, t, &abi.expect("checked")).ok_or_else(|| Error(String::from("failed to legalize operation 'spirv.func'")))?;
             let (Some(Attribute::Type(gt)), Some(name)) = (body[g].get("type"), body[g].get("sym_name").as_ref().and_then(super::lower::symbol_text)) else { unreachable!() };
-            let addr = body.gen_attrs::<spirv::AddressOfOp>(&[], core::slice::from_ref(&gt), alloc::vec![mlirformat::NamedAttr::of("variable", Attribute::SymbolRef(vec![name.into()]))]);
+            let addr = body.emit(spirv::AddressOfOp::new(Attribute::SymbolRef(vec![name.into()]), gt.clone()));
             place(body, addr, at);
             let mut repl = body[addr].results[0];
             if Self::scalar_or_vector(t) {
-                let zero = body.gen_attrs::<spirv::ConstantOp>(&[], &[Type::int(32)], alloc::vec![mlirformat::NamedAttr::of("value", Attribute::i32(0))]);
+                let zero = body.emit(spirv::ConstantOp::new(Attribute::i32(0), Type::int(32)));
                 place(body, zero, at);
                 let Ok(SpirvType::Ptr { storage, .. }) = SpirvType::try_from(&gt) else { unreachable!() };
                 let ac = { let v1 = body[zero].results[0]; body.emit(spirv::AccessChainOp::new(repl, alloc::vec![v1], body[repl].ty.clone(), alloc::vec![body[v1].ty.clone()], SpirvType::ptr(t.clone(), &storage))) };
                 place(body, ac, at);
-                let ld = body.gen_op::<spirv::LoadOp>(&[body[ac].results[0]], core::slice::from_ref(t));
+                let p = body[ac].results[0];
+                let pt = body[p].ty.clone();
+                let ld = body.emit(spirv::LoadOp::new(p, None, None, pt, t.clone()));
                 place(body, ld, at);
                 repl = body[ld].results[0];
             }
             if body[repl].ty != *t && !body[args[i]].uses.is_empty() {
-                let bc = body.gen_op::<spirv::BitcastOp>(&[repl], core::slice::from_ref(t));
+                let rt = body[repl].ty.clone();
+                let bc = body.emit(spirv::BitcastOp::new(repl, rt, t.clone()));
                 let def = body.def_op(repl).expect("defined");
                 let next = body.next_op(def);
                 place(body, bc, next);
@@ -200,15 +202,14 @@ impl Abi {
                 let (set, binding, sc) = Self::interface_var(&abi).ok_or_else(failed)?;
                 let var = format!("{name}_{kind}_{i}");
                 let ty = SpirvType::ptr(t.clone(), sc.as_deref().unwrap_or("UniformConstant"));
-                let data = OpData::build("spirv.GlobalVariable").with("binding", Attribute::i32(binding)).with("descriptor_set", Attribute::i32(set)).with("sym_name", Attribute::str(&var)).with("type", Attribute::Type(ty));
-                let o = body.create(data, &[]);
+                let o = body.emit(spirv::GlobalVariableOp::new(Attribute::Type(ty), Attribute::str(&var), None, None, Some(Attribute::i32(binding)), Some(Attribute::i32(set)), None, None));
                 body.insert_before(o, g);
                 vars.push(Attribute::SymbolRef(vec![var.into()]));
             }
         }
         body[g].remove("arg_attrs");
         body[g].remove("res_attrs");
-        let ep = body.gen_attrs::<spirv::GraphEntryPointARMOp>(&[], &[], alloc::vec![mlirformat::NamedAttr::of("fn", Attribute::SymbolRef(vec![name.into()])), mlirformat::NamedAttr::of("interface", Attribute::Array(vars))]);
+        let ep = body.emit(spirv::GraphEntryPointARMOp::new(Attribute::SymbolRef(vec![name.into()]), Attribute::Array(vars)));
         body.insert_before(ep, g);
         Ok(())
     }
@@ -242,13 +243,11 @@ impl Abi {
         });
         let Some(model) = model else { return Err(Error(String::from("lower entry point failure: could not select execution model based on 'spirv.target_env'"))) };
         let sym = |n: &str| Attribute::SymbolRef(vec![String::from(n).into()]);
-        let ep = OpData::build("spirv.EntryPoint").with("execution_model", Attribute::dialect_with("spirv.execution_model", model)).with("fn", sym(&name)).with("interface", Attribute::Array(vars.iter().map(|v| sym(v)).collect()));
-        let o = body.create(ep, &[]);
+        let o = body.emit(spirv::EntryPointOp::new(Attribute::dialect_with("spirv.execution_model", model), sym(&name), Attribute::Array(vars.iter().map(|v| sym(v)).collect())));
         body.insert(o, block, None);
         let mode_allowed = |m: &str| EnumSpec::of("ExecutionMode").and_then(|e| e.case(m)).is_none_or(|c| c.avail.caps.iter().all(|ors| ors.iter().any(|x| env.allows_cap(x))));
         let mode = |body: &mut Body<'_>, m: &str, values: Vec<i64>| {
-            let d = OpData::build("spirv.ExecutionMode").with("execution_mode", Attribute::dialect_with("spirv.execution_mode", m)).with("fn", sym(&name)).with("values", Attribute::Array(values.into_iter().map(Attribute::i32).collect()));
-            let o = body.create(d, &[]);
+            let o = body.emit(spirv::ExecutionModeOp::new(sym(&name), Attribute::dialect_with("spirv.execution_mode", m), Attribute::Array(values.into_iter().map(Attribute::i32).collect())));
             body.insert(o, block, None);
         };
         if let Some(w) = abi.workgroup_size.clone()

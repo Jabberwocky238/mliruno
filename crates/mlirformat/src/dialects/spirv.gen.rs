@@ -1049,59 +1049,6 @@ pub struct BitwiseXorOp<'a> {
     pub result: Type<'a>,
 }
 
-/// `spirv.BranchConditional`: If Condition is true, branch to true block, otherwise branch to false     block.
-///
-/// Condition must be a Boolean type scalar.
-///
-/// Branch weights are unsigned 32-bit integer literals. There must be
-/// either no Branch Weights or exactly two branch weights. If present, the
-/// first is the weight for branching to True Label, and the second is the
-/// weight for branching to False Label. The implied probability that a
-/// branch is taken is its weight divided by the sum of the two Branch
-/// weights. At least one weight must be non-zero. A weight of zero does not
-/// imply a branch is dead or permit its removal; branch weights are only
-/// hints. The two weights must not overflow a 32-bit unsigned integer when
-/// added together.
-///
-/// This instruction must be the last instruction in a block.
-///
-/// <!-- End of AutoGen section -->
-///
-/// ```text
-/// branch-conditional-op ::= `spirv.BranchConditional` ssa-use
-///                           (`[` integer-literal, integer-literal `]`)?
-///                           `,` successor `,` successor
-/// successor ::= bb-id branch-use-list?
-/// branch-use-list ::= `(` ssa-use-list `:` type-list-no-parens `)`
-/// ```
-///
-/// #### Example:
-///
-/// ```mlir
-/// spirv.BranchConditional %condition, ^true_branch, ^false_branch
-/// spirv.BranchConditional %condition, ^true_branch(%0: i32), ^false_branch(%1: i32)
-/// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.BranchConditional")]
-pub struct BranchConditionalOp<'a> {
-    #[slot(condition_ty)]
-    pub condition: ValueId,
-    #[slot(true_target_operands_ty, name = "trueTargetOperands")]
-    pub true_target_operands: Vec<ValueId>,
-    #[slot(false_target_operands_ty, name = "falseTargetOperands")]
-    pub false_target_operands: Vec<ValueId>,
-    pub branch_weights: Option<Attribute<'a>>,
-    #[successor(name = "trueTarget")]
-    pub true_target: BlockId,
-    #[successor(name = "falseTarget")]
-    pub false_target: BlockId,
-    #[dtype(is = i1)]
-    pub condition_ty: Type<'a>,
-    pub true_target_operands_ty: Vec<Type<'a>>,
-    pub false_target_operands_ty: Vec<Type<'a>>,
-}
-
 /// `spirv.Branch`: Unconditional branch to target block.
 ///
 /// This instruction must be the last instruction in a block.
@@ -2332,126 +2279,6 @@ pub struct CompositeConstructOp<'a> {
     pub result: Type<'a>,
 }
 
-/// `spirv.CompositeExtract`: Extract a part of a composite object.
-///
-/// Result Type must be the type of object selected by the last provided
-/// index.  The instruction result is the extracted object.
-///
-/// Composite is the composite to extract from.
-///
-/// Indexes walk the type hierarchy, potentially down to component
-/// granularity, to select the part to extract. All indexes must be in
-/// bounds.  All composite constituents use zero-based numbering, as
-/// described by their OpType… instruction.
-///
-/// <!-- End of AutoGen section -->
-///
-/// ```text
-/// composite-extract-op ::= ssa-id `=` `spirv.CompositeExtract` ssa-use
-///                          `[` integer-literal (',' integer-literal)* `]`
-///                          `:` composite-type
-/// ```
-///
-/// #### Example:
-///
-/// ```mlir
-/// %0 = spirv.Variable : !spirv.ptr<!spirv.array<4x!spirv.array<4xf32>>, Function>
-/// %1 = spirv.Load "Function" %0 ["Volatile"] : !spirv.array<4x!spirv.array<4xf32>>
-/// %2 = spirv.CompositeExtract %1[1 : i32] : !spirv.array<4x!spirv.array<4xf32>>
-/// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.CompositeExtract", results(component))]
-pub struct CompositeExtractOp<'a> {
-    #[slot(composite_ty)]
-    pub composite: ValueId,
-    pub indices: Attribute<'a>,
-    pub composite_ty: Type<'a>,
-    pub component: Type<'a>,
-}
-
-/// `spirv.CompositeInsert`: Make a copy of a composite object, while modifying one part of it.
-///
-/// Result Type must be the same type as Composite.
-///
-/// Object is the object to use as the modified part.
-///
-/// Composite is the composite to copy all but the modified part from.
-///
-/// Indexes walk the type hierarchy of Composite to the desired depth,
-/// potentially down to component granularity, to select the part to modify.
-/// All indexes must be in bounds. All composite constituents use zero-based
-/// numbering, as described by their OpType… instruction. The type of the
-/// part selected to modify must match the type of Object.
-///
-/// <!-- End of AutoGen section -->
-///
-/// ```text
-/// composite-insert-op ::= ssa-id `=` `spirv.CompositeInsert` ssa-use, ssa-use
-///                         `[` integer-literal (',' integer-literal)* `]`
-///                         `:` object-type `into` composite-type
-/// ```
-///
-/// #### Example:
-///
-/// ```mlir
-/// %0 = spirv.CompositeInsert %object, %composite[1 : i32] : f32 into !spirv.array<4xf32>
-/// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.CompositeInsert", results(result))]
-pub struct CompositeInsertOp<'a> {
-    #[slot(object_ty)]
-    pub object: ValueId,
-    #[slot(composite_ty)]
-    pub composite: ValueId,
-    pub indices: Attribute<'a>,
-    pub object_ty: Type<'a>,
-    pub composite_ty: Type<'a>,
-    pub result: Type<'a>,
-}
-
-/// `spirv.Constant`: Declare a new integer-type or floating-point-type scalar constant.
-///
-/// This op declares a SPIR-V normal constant. SPIR-V has multiple constant
-/// instructions covering different constant types:
-///
-/// * `OpConstantTrue` and `OpConstantFalse` for boolean constants
-/// * `OpConstant` for scalar constants
-/// * `OpConstantComposite` for composite constants
-/// * `OpConstantNull` for null constants
-/// * ...
-///
-/// Having such a plethora of constant instructions renders IR transformations
-/// more tedious. Therefore, we use a single `spirv.Constant` op to represent
-/// them all. Note that conversion between those SPIR-V constant instructions
-/// and this op is purely mechanical; so it can be scoped to the binary
-/// (de)serialization process.
-///
-/// <!-- End of AutoGen section -->
-///
-/// ```text
-/// spirv.Constant-op ::= ssa-id `=` `spirv.Constant` attribute-value
-///                     (`:` spirv-type)?
-/// ```
-///
-/// #### Example:
-///
-/// ```mlir
-/// %0 = spirv.Constant true
-/// %1 = spirv.Constant dense<[2.0, 3.0]> : vector<2xf32>
-/// %2 = spirv.Constant [dense<3.0> : vector<2xf32>] : !spirv.array<1xvector<2xf32>>
-/// ```
-///
-/// TODO: support constant structs
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.Constant", results(constant))]
-pub struct ConstantOp<'a> {
-    pub value: Attribute<'a>,
-    pub constant: Type<'a>,
-}
-
 /// `spirv.ControlBarrier`: Wait for other invocations of this module to reach the current point of     execution.
 ///
 /// All invocations of this module within Execution scope must reach this
@@ -2906,56 +2733,6 @@ pub struct EmitVertexOp<'a> {
 pub struct EndPrimitiveOp<'a> {
 }
 
-/// `spirv.EntryPoint`: Declare an entry point, its execution model, and its interface.
-///
-/// Execution Model is the execution model for the entry point and its
-/// static call tree. See Execution Model.
-///
-/// Entry Point must be the Result `<id>` of an OpFunction instruction.
-///
-/// Name is a name string for the entry point. A module cannot have two
-/// OpEntryPoint instructions with the same Execution Model and the same
-/// Name string.
-///
-/// Interface is a list of symbol references to `spirv.GlobalVariable`
-/// operations. These declare the set of global variables from a
-/// module that form the interface of this entry point. The set of
-/// Interface symbols must be equal to or a superset of the
-/// `spirv.GlobalVariable`s referenced by the entry point’s static call
-/// tree, within the interface’s storage classes.  Before version 1.4,
-/// the interface’s storage classes are limited to the Input and
-/// Output storage classes. Starting with version 1.4, the interface’s
-/// storage classes are all storage classes used in declaring all
-/// global variables referenced by the entry point’s call tree.
-///
-/// <!-- End of AutoGen section -->
-///
-/// ```text
-/// execution-model ::= "Vertex" | "TesellationControl" |
-///                     <and other SPIR-V execution models...>
-///
-/// entry-point-op ::= ssa-id `=` `spirv.EntryPoint` execution-model
-///                    symbol-reference (`, ` symbol-reference)*
-/// ```
-///
-/// #### Example:
-///
-/// ```mlir
-/// spirv.EntryPoint "GLCompute" @foo
-/// spirv.EntryPoint "Kernel" @foo, @var1, @var2
-///
-/// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.EntryPoint")]
-pub struct EntryPointOp<'a> {
-    #[attr(dialect = "spirv.execution_model")]
-    pub execution_model: Attribute<'a>,
-    #[attr(name = "fn")]
-    pub fn_: Attribute<'a>,
-    pub interface: Attribute<'a>,
-}
-
 /// `spirv.ExecutionModeId`: Declare an execution mode for an entry point, using <id>s as Extra     Operands.
 ///
 /// Entry Point must be the Entry Point <id> operand of an OpEntryPoint
@@ -2986,44 +2763,6 @@ pub struct EntryPointOp<'a> {
 /// Generic form only (custom C++ syntax).
 #[mlir::op("spirv.ExecutionModeId")]
 pub struct ExecutionModeIdOp<'a> {
-    #[attr(name = "fn")]
-    pub fn_: Attribute<'a>,
-    #[attr(dialect = "spirv.execution_mode")]
-    pub execution_mode: Attribute<'a>,
-    pub values: Attribute<'a>,
-}
-
-/// `spirv.ExecutionMode`: Declare an execution mode for an entry point.
-///
-/// Entry Point must be the Entry Point `<id>` operand of an OpEntryPoint
-/// instruction.
-///
-/// Mode is the execution mode. See Execution Mode.
-///
-/// This instruction is only valid when the Mode operand is an execution
-/// mode that takes no Extra Operands, or takes Extra Operands that are not
-/// `<id>` operands.
-///
-/// <!-- End of AutoGen section -->
-///
-/// ```text
-/// execution-mode ::= "Invocations" | "SpacingEqual" |
-///                    <and other SPIR-V execution modes...>
-///
-/// execution-mode-op ::= `spirv.ExecutionMode ` ssa-use execution-mode
-///                       (integer-literal (`, ` integer-literal)* )?
-/// ```
-///
-/// #### Example:
-///
-/// ```mlir
-/// spirv.ExecutionMode @foo "ContractionOff"
-/// spirv.ExecutionMode @bar "LocalSizeHint", 3, 4, 5
-/// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.ExecutionMode")]
-pub struct ExecutionModeOp<'a> {
     #[attr(name = "fn")]
     pub fn_: Attribute<'a>,
     #[attr(dialect = "spirv.execution_mode")]
@@ -5369,63 +5108,6 @@ pub struct GenericCastToPtrOp<'a> {
     pub pointer: ValueId,
     pub pointer_ty: Type<'a>,
     pub result: Type<'a>,
-}
-
-/// `spirv.GlobalVariable`: Allocate an object in memory at module scope. The object is     referenced using a symbol name.
-///
-/// The variable type must be an OpTypePointer. Its type operand is the type of
-/// object in memory.
-///
-/// Storage Class is the Storage Class of the memory holding the object. It
-/// cannot be Generic. It must be the same as the Storage Class operand of
-/// the variable types. Only those storage classes that are valid at module
-/// scope (like Input, Output, StorageBuffer, etc.) are valid.
-///
-/// Initializer is optional.  If Initializer is present, it will be
-/// the initial value of the variable’s memory content. Initializer
-/// must be an symbol defined from a constant instruction or other
-/// `spirv.GlobalVariable` operation in module scope. Initializer must
-/// have the same type as the type of the defined symbol.
-///
-/// <!-- End of AutoGen section -->
-///
-/// ```text
-/// variable-op ::= `spirv.GlobalVariable` spirv-type symbol-ref-id
-///                 (`initializer(` symbol-ref-id `)`)?
-///                 (`bind(` integer-literal, integer-literal `)`)?
-///                 (`built_in(` string-literal `)`)?
-///                 attribute-dict?
-/// ```
-///
-/// where `initializer` specifies initializer and `bind` specifies the
-/// descriptor set and binding number. `built_in` specifies SPIR-V
-/// BuiltIn decoration associated with the op.
-///
-/// #### Example:
-///
-/// ```mlir
-/// spirv.GlobalVariable @var0 : !spirv.ptr<f32, Input>
-/// spirv.GlobalVariable @var1 initializer(@var0) : !spirv.ptr<f32, Output>
-/// spirv.GlobalVariable @var2 bind(1, 2) : !spirv.ptr<f32, Uniform>
-/// spirv.GlobalVariable @var3 built_in("GlobalInvocationId") : !spirv.ptr<vector<3xi32>, Input>
-/// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.GlobalVariable")]
-pub struct GlobalVariableOp<'a> {
-    #[attr(name = "type")]
-    pub type_: Attribute<'a>,
-    pub sym_name: Attribute<'a>,
-    pub initializer: Option<Attribute<'a>>,
-    #[attr(int = "i32")]
-    pub location: Option<Attribute<'a>>,
-    #[attr(int = "i32")]
-    pub binding: Option<Attribute<'a>>,
-    #[attr(int = "i32")]
-    pub descriptor_set: Option<Attribute<'a>>,
-    pub built_in: Option<Attribute<'a>>,
-    #[attr(dialect = "spirv.linkage_attributes")]
-    pub linkage_attributes: Option<Attribute<'a>>,
 }
 
 /// `spirv.ARM.Graph`: Declare or define a SPIR-V graph
@@ -8606,51 +8288,6 @@ pub struct KHRSubgroupBallotOp<'a> {
 pub struct KillOp<'a> {
 }
 
-/// `spirv.Load`: Load through a pointer.
-///
-/// Result Type is the type of the loaded object. It must be a type with
-/// fixed size; i.e., it cannot be, nor include, any OpTypeRuntimeArray
-/// types.
-///
-/// Pointer is the pointer to load through.  Its type must be an
-/// OpTypePointer whose Type operand is the same as Result Type.
-///
-/// If present, any Memory Operands must begin with a memory operand
-/// literal. If not present, it is the same as specifying the memory operand
-/// None.
-///
-/// <!-- End of AutoGen section -->
-///
-/// ```text
-/// memory-access ::= `"None"` | `"Volatile"` | `"Aligned", ` integer-literal
-///                 | `"NonTemporal"`
-///
-/// load-op ::= ssa-id ` = spirv.Load ` storage-class ssa-use
-///             (`[` memory-access `]`)? ` : ` spirv-element-type
-/// ```
-///
-/// #### Example:
-///
-/// ```mlir
-/// %0 = spirv.Variable : !spirv.ptr<f32, Function>
-/// %1 = spirv.Load "Function" %0 : f32
-/// %2 = spirv.Load "Function" %0 ["Volatile"] : f32
-/// %3 = spirv.Load "Function" %0 ["Aligned", 4] : f32
-/// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.Load", results(value))]
-pub struct LoadOp<'a> {
-    #[slot(ptr_ty)]
-    pub ptr: ValueId,
-    #[attr(dialect = "spirv.memory_access")]
-    pub memory_access: Option<Attribute<'a>>,
-    #[attr(int = "i32")]
-    pub alignment: Option<Attribute<'a>>,
-    pub ptr_ty: Type<'a>,
-    pub value: Type<'a>,
-}
-
 /// `spirv.LogicalAnd`: Result is true if both Operand 1 and Operand 2 are true. Result is false     if either Operand 1 or Operand 2 are false.
 ///
 /// Result Type must be a scalar or vector of Boolean type.
@@ -8780,45 +8417,6 @@ pub struct LogicalOrOp<'a> {
     pub operand1_ty: Type<'a>,
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
-}
-
-/// `spirv.mlir.loop`: Define a structured loop.
-///
-/// SPIR-V can explicitly declare structured control-flow constructs using merge
-/// instructions. These explicitly declare a header block before the control
-/// flow diverges and a merge block where control flow subsequently converges.
-/// These blocks delimit constructs that must nest, and can only be entered
-/// and exited in structured ways. See "2.11. Structured Control Flow" of the
-/// SPIR-V spec for more details.
-///
-/// Instead of having a `spirv.LoopMerge` op to directly model loop merge
-/// instruction for indicating the merge and continue target, we use regions
-/// to delimit the boundary of the loop: the merge target is the next op
-/// following the `spirv.mlir.loop` op and the continue target is the block that
-/// has a back-edge pointing to the entry block inside the `spirv.mlir.loop`'s region.
-/// This way it's easier to discover all blocks belonging to a construct and
-/// it plays nicer with the MLIR system.
-///
-/// The `spirv.mlir.loop` region should contain at least four blocks: one entry block,
-/// one loop header block, one loop continue block, one loop merge block.
-/// The entry block should be the first block and it should jump to the loop
-/// header block, which is the second block. The loop merge block should be the
-/// last block. The merge block should only contain a `spirv.mlir.merge` op.
-/// The continue block should be the second to last block and it should have a
-/// branch to the loop header block. The loop continue block should be the only
-/// block, except the entry block, branching to the header block.
-///
-/// Values defined inside the loop regions cannot be directly used
-/// outside of them; however, the loop region can yield values. These values are
-/// yielded using a `spirv.mlir.merge` op and returned as a result of the loop op.
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.mlir.loop", results(results))]
-pub struct LoopOp<'a> {
-    #[attr(dialect = "spirv.loop_control")]
-    pub loop_control: Attribute<'a>,
-    pub body: RegionId,
-    pub results: Vec<Type<'a>>,
 }
 
 /// `spirv.MatrixTimesMatrix`: Linear-algebraic multiply of LeftMatrix X RightMatrix.
@@ -9816,39 +9414,6 @@ pub struct SelectOp<'a> {
     pub result: Type<'a>,
 }
 
-/// `spirv.mlir.selection`: Define a structured selection.
-///
-/// SPIR-V can explicitly declare structured control-flow constructs using merge
-/// instructions. These explicitly declare a header block before the control
-/// flow diverges and a merge block where control flow subsequently converges.
-/// These blocks delimit constructs that must nest, and can only be entered
-/// and exited in structured ways. See "2.11. Structured Control Flow" of the
-/// SPIR-V spec for more details.
-///
-/// Instead of having a `spirv.SelectionMerge` op to directly model selection
-/// merge instruction for indicating the merge target, we use regions to delimit
-/// the boundary of the selection: the merge target is the next op following the
-/// `spirv.mlir.selection` op. This way it's easier to discover all blocks belonging to
-/// the selection and it plays nicer with the MLIR system.
-///
-/// The `spirv.mlir.selection` region should contain at least two blocks: one selection
-/// header block, and one selection merge. The selection header block should be
-/// the first block. The selection merge block should be the last block.
-/// The merge block should only contain a `spirv.mlir.merge` op.
-///
-/// Values defined inside the selection regions cannot be directly used
-/// outside of them; however, the selection region can yield values. These values are
-/// yielded using a `spirv.mlir.merge` op and returned as a result of the selection op.
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.mlir.selection", results(results))]
-pub struct SelectionOp<'a> {
-    #[attr(dialect = "spirv.selection_control")]
-    pub selection_control: Attribute<'a>,
-    pub body: RegionId,
-    pub results: Vec<Type<'a>>,
-}
-
 /// `spirv.ShiftLeftLogical`: Shift the bits in Base left by the number of bits specified in Shift.     The least-significant bits are zero filled.
 ///
 /// Result Type must be a scalar or vector of integer type.
@@ -9943,87 +9508,6 @@ pub struct ShiftRightLogicalOp<'a> {
     pub result: Type<'a>,
 }
 
-/// `spirv.SpecConstantComposite`: Declare a new composite specialization constant.
-///
-/// This op declares a SPIR-V composite specialization constant. This covers
-/// the `OpSpecConstantComposite` SPIR-V instruction. Scalar constants are
-/// covered by `spirv.SpecConstant`.
-///
-/// A constituent of a spec constant composite can be:
-/// - A symbol referring of another spec constant.
-/// - The SSA ID of a non-specialization constant (i.e. defined through
-///   `spirv.SpecConstant`).
-/// - The SSA ID of a `spirv.Undef`.
-///
-/// ```text
-/// spv-spec-constant-composite-op ::= `spirv.SpecConstantComposite` symbol-ref-id ` (`
-///                                    symbol-ref-id (`, ` symbol-ref-id)*
-///                                    `) :` composite-type
-/// ```
-///
-///  where `composite-type` is some non-scalar type that can be represented in the `spv`
-///  dialect: `spirv.struct`, `spirv.array`, or `vector`.
-///
-///  #### Example:
-///
-/// ```mlir
-///  spirv.SpecConstant @sc1 = 1   : i32
-///  spirv.SpecConstant @sc2 = 2.5 : f32
-///  spirv.SpecConstant @sc3 = 3.5 : f32
-///  spirv.SpecConstantComposite @scc (@sc1, @sc2, @sc3) : !spirv.struct<i32, f32, f32>
-/// ```
-///
-/// TODO Add support for constituents that are:
-/// - regular constants.
-/// - undef.
-/// - spec constant composite.
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.SpecConstantComposite")]
-pub struct SpecConstantCompositeOp<'a> {
-    #[attr(name = "type")]
-    pub type_: Attribute<'a>,
-    pub sym_name: Attribute<'a>,
-    pub constituents: Attribute<'a>,
-}
-
-/// `spirv.SpecConstant`: Declare a new integer-type or floating-point-type scalar specialization     constant.
-///
-/// This op declares a SPIR-V scalar specialization constant. SPIR-V has
-/// multiple constant instructions covering different scalar types:
-///
-/// * `OpSpecConstantTrue` and `OpSpecConstantFalse` for boolean constants
-/// * `OpSpecConstant` for scalar constants
-///
-/// Similar as `spirv.Constant`, this op represents all of the above cases.
-/// `OpSpecConstantComposite` and `OpSpecConstantOp` are modelled with
-/// separate ops.
-///
-/// <!-- End of AutoGen section -->
-///
-/// ```text
-/// spv-spec-constant-op ::= `spirv.SpecConstant` symbol-ref-id
-///                          `spec_id(` integer `)`
-///                          `=` attribute-value (`:` spirv-type)?
-/// ```
-///
-/// where `spec_id` specifies the SPIR-V SpecId decoration associated with
-/// the op.
-///
-/// #### Example:
-///
-/// ```mlir
-/// spirv.SpecConstant @spec_const1 = true
-/// spirv.SpecConstant @spec_const2 spec_id(5) = 42 : i32
-/// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.SpecConstant")]
-pub struct SpecConstantOp<'a> {
-    pub sym_name: Attribute<'a>,
-    pub default_value: Attribute<'a>,
-}
-
 /// `spirv.SpecConstantOperation`: Declare a new specialization constant that results from doing an operation.
 ///
 /// This op declares a SPIR-V specialization constant that results from
@@ -10099,49 +9583,6 @@ pub struct SpecConstantOperationOp<'a> {
     pub result: Type<'a>,
 }
 
-/// `spirv.Store`: Store through a pointer.
-///
-/// Pointer is the pointer to store through.  Its type must be an
-/// OpTypePointer whose Type operand is the same as the type of Object.
-///
-/// Object is the object to store.
-///
-/// If present, any Memory Operands must begin with a memory operand
-/// literal. If not present, it is the same as specifying the memory operand
-/// None.
-///
-/// <!-- End of AutoGen section -->
-///
-/// ```text
-/// store-op ::= `spirv.Store ` storage-class ssa-use `, ` ssa-use `, `
-///               (`[` memory-access `]`)? `:` spirv-element-type
-/// ```
-///
-/// #### Example:
-///
-/// ```mlir
-/// %0 = spirv.Variable : !spirv.ptr<f32, Function>
-/// %1 = spirv.FMul ... : f32
-/// spirv.Store "Function" %0, %1 : f32
-/// spirv.Store "Function" %0, %1 ["Volatile"] : f32
-/// spirv.Store "Function" %0, %1 ["Aligned", 4] : f32
-/// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.Store")]
-pub struct StoreOp<'a> {
-    #[slot(ptr_ty)]
-    pub ptr: ValueId,
-    #[slot(value_ty)]
-    pub value: ValueId,
-    #[attr(dialect = "spirv.memory_access")]
-    pub memory_access: Option<Attribute<'a>>,
-    #[attr(int = "i32")]
-    pub alignment: Option<Attribute<'a>>,
-    pub ptr_ty: Type<'a>,
-    pub value_ty: Type<'a>,
-}
-
 /// `spirv.Switch`: Multi-way branch to one of the operand label `<id>`.
 ///
 /// Selector must have a type of OpTypeInt. Selector is compared for equality to
@@ -10173,7 +9614,7 @@ pub struct StoreOp<'a> {
 /// ]
 /// ```
 ///
-/// Generic form only (an escaped literal).
+/// Generic form only (directive `custom<SwitchOpCases>`).
 #[mlir::op("spirv.Switch")]
 pub struct SwitchOp<'a> {
     #[slot(selector_ty)]
@@ -12514,58 +11955,6 @@ pub struct UnorderedOp<'a> {
 pub struct UnreachableOp<'a> {
 }
 
-/// `spirv.Variable`: Allocate an object in memory, resulting in a pointer to it, which can be     used with OpLoad and OpStore.
-///
-/// Result Type must be an OpTypePointer. Its Type operand is the type of
-/// object in memory.
-///
-/// Storage Class is the Storage Class of the memory holding the object.
-/// Since the op is used to model function-level variables, the storage class
-/// must be the `Function` Storage Class.
-///
-/// Initializer is optional. If Initializer is present, it will be the
-/// initial value of the variable's memory content. Initializer must be an
-/// `<id>` from a constant instruction or a global (module scope) OpVariable
-/// instruction. Initializer must have the same type as the type pointed to
-/// by Result Type.
-///
-/// From `SPV_KHR_physical_storage_buffer`:
-/// If an OpVariable's pointee type is a pointer (or array of pointers) in
-/// PhysicalStorageBuffer storage class, then the variable must be decorated
-/// with exactly one of AliasedPointer or RestrictPointer.
-///
-/// <!-- End of AutoGen section -->
-///
-/// ```text
-/// variable-op ::= ssa-id `=` `spirv.Variable` (`init(` ssa-use `)`)?
-///                 attribute-dict? `:` spirv-pointer-type
-/// ```
-///
-/// where `init` specifies initializer.
-///
-/// #### Example:
-///
-/// ```mlir
-/// %0 = spirv.Constant ...
-///
-/// %1 = spirv.Variable : !spirv.ptr<f32, Function>
-/// %2 = spirv.Variable init(%0): !spirv.ptr<f32, Function>
-///
-/// %3 = spirv.Variable {aliased_pointer} :
-///   !spirv.ptr<!spirv.ptr<f32, PhysicalStorageBuffer>, Function>
-/// ```
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.Variable", results(pointer))]
-pub struct VariableOp<'a> {
-    #[slot(initializer_ty)]
-    pub initializer: Vec<ValueId>,
-    #[attr(dialect = "spirv.storage_class")]
-    pub storage_class: Attribute<'a>,
-    pub initializer_ty: Vec<Type<'a>>,
-    pub pointer: Type<'a>,
-}
-
 /// `spirv.VectorExtractDynamic`: Extract a single, dynamically selected, component of a vector.
 ///
 /// Result Type must be a scalar type.
@@ -12758,10 +12147,25 @@ pub struct YieldOp<'a> {
     pub operand_ty: Type<'a>,
 }
 
+pub use super::spirv_ops::BranchConditionalOp;
+pub use super::spirv_ops::CompositeExtractOp;
+pub use super::spirv_ops::CompositeInsertOp;
+pub use super::spirv_ops::ConstantOp;
+pub use super::spirv_ops::EntryPointOp;
+pub use super::spirv_ops::ExecutionModeOp;
+pub use super::spirv_ops::GlobalVariableOp;
+pub use super::spirv_ops::LoadOp;
+pub use super::spirv_ops::LoopOp;
+pub use super::spirv_ops::SelectionOp;
+pub use super::spirv_ops::SpecConstantCompositeOp;
+pub use super::spirv_ops::SpecConstantOp;
+pub use super::spirv_ops::StoreOp;
+pub use super::spirv_ops::VariableOp;
+
 /// The `spirv` dialect.
 #[mlir::dialect(
     "spirv",
-    ops = [AccessChainOp, AddressOfOp, AllOp, AnyOp, AtomicAndOp, AtomicCompareExchangeOp, AtomicCompareExchangeWeakOp, AtomicExchangeOp, AtomicIAddOp, AtomicIDecrementOp, AtomicIIncrementOp, AtomicISubOp, AtomicLoadOp, AtomicOrOp, AtomicSMaxOp, AtomicSMinOp, AtomicStoreOp, AtomicUMaxOp, AtomicUMinOp, AtomicXorOp, BitCountOp, BitFieldInsertOp, BitFieldSExtractOp, BitFieldUExtractOp, BitReverseOp, BitcastOp, BitwiseAndOp, BitwiseOrOp, BitwiseXorOp, BranchConditionalOp, BranchOp, CLAcosOp, CLAcoshOp, CLAsinOp, CLAsinhOp, CLAtan2Op, CLAtanOp, CLAtanhOp, CLCbrtOp, CLCeilOp, CLClzOp, CLCopysignOp, CLCosOp, CLCoshOp, CLErfOp, CLErfcOp, CLExp10Op, CLExp2Op, CLExpOp, CLExpm1Op, CLFAbsOp, CLFMaxOp, CLFMinOp, CLFdimOp, CLFloorOp, CLFmaOp, CLFmodOp, CLHypotOp, CLLdexpOp, CLLog10Op, CLLog1pOp, CLLog2Op, CLLogOp, CLMixOp, CLPowOp, CLPownOp, CLPrintfOp, CLRintOp, CLRootnOp, CLRoundOp, CLRsqrtOp, CLSAbsOp, CLSMaxOp, CLSMinOp, CLSinOp, CLSinhOp, CLSqrtOp, CLTanOp, CLTanhOp, CLTruncOp, CLUMaxOp, CLUMinOp, CompositeConstructOp, CompositeExtractOp, CompositeInsertOp, ConstantOp, ControlBarrierOp, ConvertFToSOp, ConvertFToUOp, ConvertPtrToUOp, ConvertSToFOp, ConvertUToFOp, ConvertUToPtrOp, CopyMemoryOp, DotOp, EXTAtomicFAddOp, EXTConstantCompositeReplicateOp, EXTEmitMeshTasksOp, EXTSetMeshOutputsOp, EXTSpecConstantCompositeReplicateOp, EmitVertexOp, EndPrimitiveOp, EntryPointOp, ExecutionModeIdOp, ExecutionModeOp, ExperimentalMLCallOp, FAddOp, FConvertOp, FDivOp, FModOp, FMulOp, FNegateOp, FOrdEqualOp, FOrdGreaterThanEqualOp, FOrdGreaterThanOp, FOrdLessThanEqualOp, FOrdLessThanOp, FOrdNotEqualOp, FRemOp, FSubOp, FUnordEqualOp, FUnordGreaterThanEqualOp, FUnordGreaterThanOp, FUnordLessThanEqualOp, FUnordLessThanOp, FUnordNotEqualOp, FuncOp, FunctionCallOp, GLAcosOp, GLAcoshOp, GLAsinOp, GLAsinhOp, GLAtan2Op, GLAtanOp, GLAtanhOp, GLCeilOp, GLCosOp, GLCoshOp, GLCrossOp, GLDegreesOp, GLDistanceOp, GLExp2Op, GLExpOp, GLFAbsOp, GLFClampOp, GLFMaxOp, GLFMinOp, GLFMixOp, GLFSignOp, GLFindILsbOp, GLFindSMsbOp, GLFindUMsbOp, GLFloorOp, GLFmaOp, GLFractOp, GLFrexpStructOp, GLInverseSqrtOp, GLLdexpOp, GLLengthOp, GLLog2Op, GLLogOp, GLNClampOp, GLNMaxOp, GLNMinOp, GLNormalizeOp, GLPackHalf2x16Op, GLPackSnorm4x8Op, GLPowOp, GLRadiansOp, GLReflectOp, GLRoundEvenOp, GLRoundOp, GLSAbsOp, GLSClampOp, GLSMaxOp, GLSMinOp, GLSSignOp, GLSinOp, GLSinhOp, GLSmoothStepOp, GLSqrtOp, GLStepOp, GLTanOp, GLTanhOp, GLTruncOp, GLUClampOp, GLUMaxOp, GLUMinOp, GLUnpackHalf2x16Op, GLUnpackSnorm4x8Op, GenericCastToPtrExplicitOp, GenericCastToPtrOp, GlobalVariableOp, GraphARMOp, GraphConstantARMOp, GraphEntryPointARMOp, GraphOutputsARMOp, GroupBroadcastOp, GroupFAddOp, GroupFMaxOp, GroupFMinOp, GroupFMulKHROp, GroupIAddOp, GroupIMulKHROp, GroupNonUniformAllEqualOp, GroupNonUniformAllOp, GroupNonUniformAnyOp, GroupNonUniformBallotBitCountOp, GroupNonUniformBallotFindLSBOp, GroupNonUniformBallotFindMSBOp, GroupNonUniformBallotOp, GroupNonUniformBitwiseAndOp, GroupNonUniformBitwiseOrOp, GroupNonUniformBitwiseXorOp, GroupNonUniformBroadcastFirstOp, GroupNonUniformBroadcastOp, GroupNonUniformElectOp, GroupNonUniformFAddOp, GroupNonUniformFMaxOp, GroupNonUniformFMinOp, GroupNonUniformFMulOp, GroupNonUniformIAddOp, GroupNonUniformIMulOp, GroupNonUniformLogicalAndOp, GroupNonUniformLogicalOrOp, GroupNonUniformLogicalXorOp, GroupNonUniformQuadSwapOp, GroupNonUniformRotateKHROp, GroupNonUniformSMaxOp, GroupNonUniformSMinOp, GroupNonUniformShuffleDownOp, GroupNonUniformShuffleOp, GroupNonUniformShuffleUpOp, GroupNonUniformShuffleXorOp, GroupNonUniformUMaxOp, GroupNonUniformUMinOp, GroupSMaxOp, GroupSMinOp, GroupUMaxOp, GroupUMinOp, IAddCarryOp, IAddOp, IEqualOp, IMulOp, INTELControlBarrierArriveOp, INTELControlBarrierWaitOp, INTELConvertBF16ToFOp, INTELConvertFToBF16Op, INTELMaskedGatherOp, INTELMaskedScatterOp, INTELRoundFToTF32Op, INTELSubgroupBlockReadOp, INTELSubgroupBlockWriteOp, INotEqualOp, ISubBorrowOp, ISubOp, ImageDrefGatherOp, ImageFetchOp, ImageOp, ImageQuerySizeOp, ImageReadOp, ImageSampleExplicitLodOp, ImageSampleImplicitLodOp, ImageSampleProjDrefImplicitLodOp, ImageWriteOp, InBoundsPtrAccessChainOp, IsFiniteOp, IsInfOp, IsNanOp, IsNormalOp, KHRAssumeTrueOp, KHRCooperativeMatrixLengthOp, KHRCooperativeMatrixLoadOp, KHRCooperativeMatrixMulAddOp, KHRCooperativeMatrixStoreOp, KHRExpectOp, KHRSubgroupBallotOp, KillOp, LoadOp, LogicalAndOp, LogicalEqualOp, LogicalNotEqualOp, LogicalNotOp, LogicalOrOp, LoopOp, MatrixTimesMatrixOp, MatrixTimesScalarOp, MatrixTimesVectorOp, MemoryBarrierOp, MemoryNamedBarrierOp, MergeOp, ModuleOp, NamedBarrierInitializeOp, NotOp, OrderedOp, OuterProductOp, PtrAccessChainOp, PtrCastToGenericOp, ReferenceOfOp, ReturnOp, ReturnValueOp, SConvertOp, SDivOp, SDotAccSatOp, SDotOp, SGreaterThanEqualOp, SGreaterThanOp, SLessThanEqualOp, SLessThanOp, SModOp, SMulExtendedOp, SNegateOp, SRemOp, SUDotAccSatOp, SUDotOp, SampledImageOp, SelectOp, SelectionOp, ShiftLeftLogicalOp, ShiftRightArithmeticOp, ShiftRightLogicalOp, SpecConstantCompositeOp, SpecConstantOp, SpecConstantOperationOp, StoreOp, SwitchOp, TosaAbsOp, TosaAddOp, TosaArgMaxOp, TosaArithmeticRightShiftOp, TosaAvgPool2DOp, TosaBitwiseAndOp, TosaBitwiseNotOp, TosaBitwiseOrOp, TosaBitwiseXorOp, TosaCastOp, TosaCeilOp, TosaClampOp, TosaClzOp, TosaConcatOp, TosaConv2DOp, TosaConv3DOp, TosaCosOp, TosaDepthwiseConv2DOp, TosaEqualOp, TosaErfOp, TosaExpOp, TosaFFT2DOp, TosaFloorOp, TosaGatherOp, TosaGreaterEqualOp, TosaGreaterOp, TosaIntDivOp, TosaLogOp, TosaLogicalAndOp, TosaLogicalLeftShiftOp, TosaLogicalNotOp, TosaLogicalOrOp, TosaLogicalRightShiftOp, TosaLogicalXorOp, TosaMatMulOp, TosaMaxPool2DOp, TosaMaximumOp, TosaMinimumOp, TosaMulOp, TosaNegateOp, TosaPadOp, TosaPowOp, TosaRFFT2DOp, TosaReciprocalOp, TosaReduceAllOp, TosaReduceAnyOp, TosaReduceMaxOp, TosaReduceMinOp, TosaReduceProductOp, TosaReduceSumOp, TosaRescaleOp, TosaReshapeOp, TosaResizeOp, TosaReverseOp, TosaRsqrtOp, TosaScatterOp, TosaSelectOp, TosaSigmoidOp, TosaSinOp, TosaSliceOp, TosaSubOp, TosaTableOp, TosaTanhOp, TosaTileOp, TosaTransposeConv2DOp, TosaTransposeOp, TransposeOp, UConvertOp, UDivOp, UDotAccSatOp, UDotOp, UGreaterThanEqualOp, UGreaterThanOp, ULessThanEqualOp, ULessThanOp, UModOp, UMulExtendedOp, UndefOp, UnorderedOp, UnreachableOp, VariableOp, VectorExtractDynamicOp, VectorInsertDynamicOp, VectorShuffleOp, VectorTimesMatrixOp, VectorTimesScalarOp, YieldOp],
+    ops = [AccessChainOp, AddressOfOp, AllOp, AnyOp, AtomicAndOp, AtomicCompareExchangeOp, AtomicCompareExchangeWeakOp, AtomicExchangeOp, AtomicIAddOp, AtomicIDecrementOp, AtomicIIncrementOp, AtomicISubOp, AtomicLoadOp, AtomicOrOp, AtomicSMaxOp, AtomicSMinOp, AtomicStoreOp, AtomicUMaxOp, AtomicUMinOp, AtomicXorOp, BitCountOp, BitFieldInsertOp, BitFieldSExtractOp, BitFieldUExtractOp, BitReverseOp, BitcastOp, BitwiseAndOp, BitwiseOrOp, BitwiseXorOp, super::spirv_ops::BranchConditionalOp, BranchOp, CLAcosOp, CLAcoshOp, CLAsinOp, CLAsinhOp, CLAtan2Op, CLAtanOp, CLAtanhOp, CLCbrtOp, CLCeilOp, CLClzOp, CLCopysignOp, CLCosOp, CLCoshOp, CLErfOp, CLErfcOp, CLExp10Op, CLExp2Op, CLExpOp, CLExpm1Op, CLFAbsOp, CLFMaxOp, CLFMinOp, CLFdimOp, CLFloorOp, CLFmaOp, CLFmodOp, CLHypotOp, CLLdexpOp, CLLog10Op, CLLog1pOp, CLLog2Op, CLLogOp, CLMixOp, CLPowOp, CLPownOp, CLPrintfOp, CLRintOp, CLRootnOp, CLRoundOp, CLRsqrtOp, CLSAbsOp, CLSMaxOp, CLSMinOp, CLSinOp, CLSinhOp, CLSqrtOp, CLTanOp, CLTanhOp, CLTruncOp, CLUMaxOp, CLUMinOp, CompositeConstructOp, super::spirv_ops::CompositeExtractOp, super::spirv_ops::CompositeInsertOp, super::spirv_ops::ConstantOp, ControlBarrierOp, ConvertFToSOp, ConvertFToUOp, ConvertPtrToUOp, ConvertSToFOp, ConvertUToFOp, ConvertUToPtrOp, CopyMemoryOp, DotOp, EXTAtomicFAddOp, EXTConstantCompositeReplicateOp, EXTEmitMeshTasksOp, EXTSetMeshOutputsOp, EXTSpecConstantCompositeReplicateOp, EmitVertexOp, EndPrimitiveOp, super::spirv_ops::EntryPointOp, ExecutionModeIdOp, super::spirv_ops::ExecutionModeOp, ExperimentalMLCallOp, FAddOp, FConvertOp, FDivOp, FModOp, FMulOp, FNegateOp, FOrdEqualOp, FOrdGreaterThanEqualOp, FOrdGreaterThanOp, FOrdLessThanEqualOp, FOrdLessThanOp, FOrdNotEqualOp, FRemOp, FSubOp, FUnordEqualOp, FUnordGreaterThanEqualOp, FUnordGreaterThanOp, FUnordLessThanEqualOp, FUnordLessThanOp, FUnordNotEqualOp, FuncOp, FunctionCallOp, GLAcosOp, GLAcoshOp, GLAsinOp, GLAsinhOp, GLAtan2Op, GLAtanOp, GLAtanhOp, GLCeilOp, GLCosOp, GLCoshOp, GLCrossOp, GLDegreesOp, GLDistanceOp, GLExp2Op, GLExpOp, GLFAbsOp, GLFClampOp, GLFMaxOp, GLFMinOp, GLFMixOp, GLFSignOp, GLFindILsbOp, GLFindSMsbOp, GLFindUMsbOp, GLFloorOp, GLFmaOp, GLFractOp, GLFrexpStructOp, GLInverseSqrtOp, GLLdexpOp, GLLengthOp, GLLog2Op, GLLogOp, GLNClampOp, GLNMaxOp, GLNMinOp, GLNormalizeOp, GLPackHalf2x16Op, GLPackSnorm4x8Op, GLPowOp, GLRadiansOp, GLReflectOp, GLRoundEvenOp, GLRoundOp, GLSAbsOp, GLSClampOp, GLSMaxOp, GLSMinOp, GLSSignOp, GLSinOp, GLSinhOp, GLSmoothStepOp, GLSqrtOp, GLStepOp, GLTanOp, GLTanhOp, GLTruncOp, GLUClampOp, GLUMaxOp, GLUMinOp, GLUnpackHalf2x16Op, GLUnpackSnorm4x8Op, GenericCastToPtrExplicitOp, GenericCastToPtrOp, super::spirv_ops::GlobalVariableOp, GraphARMOp, GraphConstantARMOp, GraphEntryPointARMOp, GraphOutputsARMOp, GroupBroadcastOp, GroupFAddOp, GroupFMaxOp, GroupFMinOp, GroupFMulKHROp, GroupIAddOp, GroupIMulKHROp, GroupNonUniformAllEqualOp, GroupNonUniformAllOp, GroupNonUniformAnyOp, GroupNonUniformBallotBitCountOp, GroupNonUniformBallotFindLSBOp, GroupNonUniformBallotFindMSBOp, GroupNonUniformBallotOp, GroupNonUniformBitwiseAndOp, GroupNonUniformBitwiseOrOp, GroupNonUniformBitwiseXorOp, GroupNonUniformBroadcastFirstOp, GroupNonUniformBroadcastOp, GroupNonUniformElectOp, GroupNonUniformFAddOp, GroupNonUniformFMaxOp, GroupNonUniformFMinOp, GroupNonUniformFMulOp, GroupNonUniformIAddOp, GroupNonUniformIMulOp, GroupNonUniformLogicalAndOp, GroupNonUniformLogicalOrOp, GroupNonUniformLogicalXorOp, GroupNonUniformQuadSwapOp, GroupNonUniformRotateKHROp, GroupNonUniformSMaxOp, GroupNonUniformSMinOp, GroupNonUniformShuffleDownOp, GroupNonUniformShuffleOp, GroupNonUniformShuffleUpOp, GroupNonUniformShuffleXorOp, GroupNonUniformUMaxOp, GroupNonUniformUMinOp, GroupSMaxOp, GroupSMinOp, GroupUMaxOp, GroupUMinOp, IAddCarryOp, IAddOp, IEqualOp, IMulOp, INTELControlBarrierArriveOp, INTELControlBarrierWaitOp, INTELConvertBF16ToFOp, INTELConvertFToBF16Op, INTELMaskedGatherOp, INTELMaskedScatterOp, INTELRoundFToTF32Op, INTELSubgroupBlockReadOp, INTELSubgroupBlockWriteOp, INotEqualOp, ISubBorrowOp, ISubOp, ImageDrefGatherOp, ImageFetchOp, ImageOp, ImageQuerySizeOp, ImageReadOp, ImageSampleExplicitLodOp, ImageSampleImplicitLodOp, ImageSampleProjDrefImplicitLodOp, ImageWriteOp, InBoundsPtrAccessChainOp, IsFiniteOp, IsInfOp, IsNanOp, IsNormalOp, KHRAssumeTrueOp, KHRCooperativeMatrixLengthOp, KHRCooperativeMatrixLoadOp, KHRCooperativeMatrixMulAddOp, KHRCooperativeMatrixStoreOp, KHRExpectOp, KHRSubgroupBallotOp, KillOp, super::spirv_ops::LoadOp, LogicalAndOp, LogicalEqualOp, LogicalNotEqualOp, LogicalNotOp, LogicalOrOp, super::spirv_ops::LoopOp, MatrixTimesMatrixOp, MatrixTimesScalarOp, MatrixTimesVectorOp, MemoryBarrierOp, MemoryNamedBarrierOp, MergeOp, ModuleOp, NamedBarrierInitializeOp, NotOp, OrderedOp, OuterProductOp, PtrAccessChainOp, PtrCastToGenericOp, ReferenceOfOp, ReturnOp, ReturnValueOp, SConvertOp, SDivOp, SDotAccSatOp, SDotOp, SGreaterThanEqualOp, SGreaterThanOp, SLessThanEqualOp, SLessThanOp, SModOp, SMulExtendedOp, SNegateOp, SRemOp, SUDotAccSatOp, SUDotOp, SampledImageOp, SelectOp, super::spirv_ops::SelectionOp, ShiftLeftLogicalOp, ShiftRightArithmeticOp, ShiftRightLogicalOp, super::spirv_ops::SpecConstantCompositeOp, super::spirv_ops::SpecConstantOp, SpecConstantOperationOp, super::spirv_ops::StoreOp, SwitchOp, TosaAbsOp, TosaAddOp, TosaArgMaxOp, TosaArithmeticRightShiftOp, TosaAvgPool2DOp, TosaBitwiseAndOp, TosaBitwiseNotOp, TosaBitwiseOrOp, TosaBitwiseXorOp, TosaCastOp, TosaCeilOp, TosaClampOp, TosaClzOp, TosaConcatOp, TosaConv2DOp, TosaConv3DOp, TosaCosOp, TosaDepthwiseConv2DOp, TosaEqualOp, TosaErfOp, TosaExpOp, TosaFFT2DOp, TosaFloorOp, TosaGatherOp, TosaGreaterEqualOp, TosaGreaterOp, TosaIntDivOp, TosaLogOp, TosaLogicalAndOp, TosaLogicalLeftShiftOp, TosaLogicalNotOp, TosaLogicalOrOp, TosaLogicalRightShiftOp, TosaLogicalXorOp, TosaMatMulOp, TosaMaxPool2DOp, TosaMaximumOp, TosaMinimumOp, TosaMulOp, TosaNegateOp, TosaPadOp, TosaPowOp, TosaRFFT2DOp, TosaReciprocalOp, TosaReduceAllOp, TosaReduceAnyOp, TosaReduceMaxOp, TosaReduceMinOp, TosaReduceProductOp, TosaReduceSumOp, TosaRescaleOp, TosaReshapeOp, TosaResizeOp, TosaReverseOp, TosaRsqrtOp, TosaScatterOp, TosaSelectOp, TosaSigmoidOp, TosaSinOp, TosaSliceOp, TosaSubOp, TosaTableOp, TosaTanhOp, TosaTileOp, TosaTransposeConv2DOp, TosaTransposeOp, TransposeOp, UConvertOp, UDivOp, UDotAccSatOp, UDotOp, UGreaterThanEqualOp, UGreaterThanOp, ULessThanEqualOp, ULessThanOp, UModOp, UMulExtendedOp, UndefOp, UnorderedOp, UnreachableOp, super::spirv_ops::VariableOp, VectorExtractDynamicOp, VectorInsertDynamicOp, VectorShuffleOp, VectorTimesMatrixOp, VectorTimesScalarOp, YieldOp],
     materializer
 )]
 pub struct SpirvDialect;

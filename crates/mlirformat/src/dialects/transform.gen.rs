@@ -112,9 +112,7 @@ pub struct AlternativesOp<'a> {
 /// Produces a silenceable failure if the length of the parameter payload does
 /// not match the length of the target payload. Does not consume the provided
 /// handles.
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("transform.annotate")]
+#[mlir::op("transform.annotate", format = "$target $name attr-dict (`=` $param^)?`:` type($target) (`,` type($param)^)?")]
 pub struct AnnotateOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -793,7 +791,7 @@ pub struct MergeHandlesOp<'a> {
 /// Named sequences may include other named sequences via `transform.include`,
 /// but recursion is *not* allowed.
 ///
-/// Generic form only (custom form not matched yet).
+/// Generic form only (custom C++ syntax).
 #[mlir::op("transform.named_sequence")]
 pub struct NamedSequenceOp<'a> {
     #[attr(symbol)]
@@ -1406,9 +1404,7 @@ pub struct ApplyFuncToLLVMConversionPatternsOp<'a> {
 /// target function, or if it fails to materialize the conversion casts of
 /// either the inputs to the function argument types, or the call results to
 /// the output types.
-///
-/// Generic form only (directive `:`).
-#[mlir::op("transform.func.cast_and_call", results(result))]
+#[mlir::op("transform.func.cast_and_call", format = "($function_name^)? ($function^)? ( `(` $inputs^ `)` )? ( `->` $outputs^ )? (`after` $insert_after^):(`before`)? $insertion_point ($conversions^)? attr-dict `:` functional-type($insertion_point $inputs $outputs $function, $result)", results(result))]
 pub struct CastAndCallOp<'a> {
     #[slot(insertion_point_ty)]
     pub insertion_point: ValueId,
@@ -2849,9 +2845,7 @@ pub struct GeneralizeOp<'a> {
 ///
 /// The return handle points to only the subset of successfully created packing
 /// loop nests, which can be empty.
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("transform.structured.hoist_pad.build_packing_loop_nest", results(packing_loop))]
+#[mlir::op("transform.structured.hoist_pad.build_packing_loop_nest", format = "$target `above` $loop (`,` `transpose` `by` $transpose^)? attr-dict `:` functional-type($target $loop, $packing_loop)", results(packing_loop))]
 pub struct HoistPadBuildPackingLoopNestOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -2882,9 +2876,7 @@ pub struct HoistPadBuildPackingLoopNestOp<'a> {
 ///
 /// The return handle points to only the subset of successfully hoisted
 /// tensor.pad operations, which can be empty.
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("transform.structured.hoist_pad", results(transformed))]
+#[mlir::op("transform.structured.hoist_pad", format = "$target `by` $num_loops `loops` (`,` `transpose` `by` $transpose^)? attr-dict `:` functional-type($target, $transformed)", results(transformed))]
 pub struct HoistPadOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -3260,9 +3252,7 @@ pub struct MultiTileSizesOp<'a> {
 /// This operation ignores non-Linalg ops and drops them in the return.
 /// It returns the list of packed Linalg ops or the original op when all available
 /// packing strategies failed to apply.
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("transform.structured.pack_greedily", results(packed_op))]
+#[mlir::op("transform.structured.pack_greedily", format = "$target oilist( `matmul_packed_sizes` `=` custom<DynamicIndexList>($matmul_packed_sizes, $static_matmul_packed_sizes) (`matmul_padded_sizes_next_multiple_of` `=` $matmul_padded_sizes_next_multiple_of^)? `matmul_inner_dims_order` `=` $matmul_inner_dims_order ) attr-dict `:` functional-type($target $matmul_packed_sizes, $packed_op)", results(packed_op))]
 pub struct PackGreedilyOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -3859,9 +3849,7 @@ pub struct SplitOp<'a> {
 ///
 ///  return %4 : tensor<16x32xf32>
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("transform.structured.split_reduction", results(init_or_alloc_op, fill_op, split_linalg_op, combining_linalg_op))]
+#[mlir::op("transform.structured.split_reduction", format = "$target attr-dict `:`functional-type($target, $init_or_alloc_op $fill_op $split_linalg_op $combining_linalg_op)", results(init_or_alloc_op, fill_op, split_linalg_op, combining_linalg_op))]
 pub struct SplitReductionOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -3950,9 +3938,7 @@ pub struct SplitReductionOp<'a> {
 ///     linalg.yield %4 : f32
 ///   } -> tensor<?xf32>
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("transform.structured.tile_reduction_using_for", results(fill_op, split_op, combining_op, for_op))]
+#[mlir::op("transform.structured.tile_reduction_using_for", format = "$target (`reduction_dims` `=` $reduction_dims^)? `by` `tile_sizes` `=` $tile_sizes attr-dict `:` functional-type($target, $fill_op $split_op $combining_op $for_op)", results(fill_op, split_op, combining_op, for_op))]
 pub struct TileReductionUsingForOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -4031,9 +4017,7 @@ pub struct TileReductionUsingForOp<'a> {
 ///     linalg.yield %4 : f32
 ///   } -> tensor<?xf32>
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("transform.structured.tile_reduction_using_forall", results(fill_op, split_op, combining_op, forall_op))]
+#[mlir::op("transform.structured.tile_reduction_using_forall", format = "$target (`reduction_dims` `=` $reduction_dims^)? `by` (`num_threads` `=` $num_threads^)? (`tile_sizes` `=` $tile_sizes^)? (`mapping` `=` $mapping^)? attr-dict `:` functional-type($target, $fill_op $split_op $combining_op $forall_op)", results(fill_op, split_op, combining_op, forall_op))]
 pub struct TileReductionUsingForallOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -5283,9 +5267,7 @@ pub struct ApplyDropUnitDimWithShapeCastPatternsOp<'a> {
 ///
 /// Collect patterns to rewrite contiguous row-major vector.transfer_read or
 /// vector.transfer_write operations to a 1D operation.
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("transform.apply_patterns.vector.flatten_vector_transfer_ops")]
+#[mlir::op("transform.apply_patterns.vector.flatten_vector_transfer_ops", format = "(`target_vector_bitwidth` `=` $target_vector_bitwidth^)? attr-dict")]
 pub struct ApplyFlattenVectorTransferOpsPatternsOp<'a> {
     pub target_vector_bitwidth: Option<Attribute<'a>>,
 }
@@ -5452,9 +5434,7 @@ pub struct ApplyLowerTransferPatternsOp<'a> {
 ///
 /// This is usually a late step that is run after bufferization as part of the
 /// process of lowering to e.g. LLVM or NVVM.
-///
-/// Generic form only (directive `oilist`).
-#[mlir::op("transform.apply_patterns.vector.lower_transpose")]
+#[mlir::op("transform.apply_patterns.vector.lower_transpose", format = "oilist ( `lowering_strategy` `=` $lowering_strategy | `avx2_lowering_strategy` `=` $avx2_lowering_strategy ) attr-dict")]
 pub struct ApplyLowerTransposePatternsOp<'a> {
     #[attr(int = "i32", default = "0")]
     pub lowering_strategy: Option<VectorTransposeLowering>,
@@ -5583,9 +5563,7 @@ pub struct ApplySinkVectorPatternsOp<'a> {
 ///
 /// This is usually a late step that is run after bufferization as part of the
 /// process of lowering to e.g. LLVM or NVVM.
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("transform.apply_patterns.vector.split_transfer_full_partial")]
+#[mlir::op("transform.apply_patterns.vector.split_transfer_full_partial", format = "(`split_transfer_strategy` `=` $split_transfer_strategy^)? attr-dict")]
 pub struct ApplySplitTransferFullPartialPatternsOp<'a> {
     #[attr(int = "i32", default = "2")]
     pub split_transfer_strategy: Option<VectorTransferSplit>,
@@ -5614,9 +5592,7 @@ pub struct ApplyTransferPermutationPatternsOp<'a> {
 ///
 /// This is usually a late step that is run after bufferization as part of the
 /// process of lowering to e.g. LLVM or NVVM.
-///
-/// Generic form only (directive `oilist`).
-#[mlir::op("transform.apply_patterns.vector.transfer_to_scf")]
+#[mlir::op("transform.apply_patterns.vector.transfer_to_scf", format = "oilist ( `max_transfer_rank` `=` $max_transfer_rank | `full_unroll` `=` $full_unroll ) attr-dict")]
 pub struct ApplyTransferToScfPatternsOp<'a> {
     #[attr(int = "i64", default = "1")]
     pub max_transfer_rank: Option<Attribute<'a>>,
@@ -5783,9 +5759,7 @@ pub struct GetLoadOp<'a> {
 /// The load op must reside within the `scf.for` loop. Number of prefetch steps
 /// is set by the `nb_prefetch` argument (default value is 1). Returns a handle
 /// to the created `xegpu.create_nd_desc` op.
-///
-/// Generic form only (directive `:`).
-#[mlir::op("transform.xegpu.insert_prefetch", results(desc_op))]
+#[mlir::op("transform.xegpu.insert_prefetch", format = "$target `nb_prefetch` `=` ($dynamic_nb_prefetch^):($static_nb_prefetch)? attr-dict `:` functional-type($target $dynamic_nb_prefetch, $desc_op)", results(desc_op))]
 pub struct InsertPrefetchOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,

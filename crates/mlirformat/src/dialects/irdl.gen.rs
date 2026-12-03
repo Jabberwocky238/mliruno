@@ -190,9 +190,7 @@ pub struct AttributesOp<'a> {
 /// name of an `IntegerType` type.
 /// It also defines a `cmath.complex_wrapper` type that expects a single
 /// parameter, which is a type of base type `cmath.complex`.
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("irdl.base", results(output))]
+#[mlir::op("irdl.base", format = "($base_ref^)? ($base_name^)? ` ` attr-dict", results(output))]
 pub struct BaseOp<'a> {
     pub base_ref: Option<Attribute<'a>>,
     pub base_name: Option<Attribute<'a>>,
@@ -319,7 +317,7 @@ pub struct IsOp<'a> {
 /// will expect a 'operandSegmentSizes' attribute that defines the number of
 /// operands in each segment.
 ///
-/// Generic form only (named value lists not matched yet).
+/// Generic form only (directive `custom<NamedValueListWithVariadicity>`).
 #[mlir::op("irdl.operands")]
 pub struct OperandsOp<'a> {
     #[slot(args_ty)]
@@ -513,7 +511,7 @@ pub struct RegionOp<'a> {
 /// The first region (`foo`) should contain three blocks.
 /// The second region (`bar`) should have one region with one argument.
 ///
-/// Generic form only (named value lists not matched yet).
+/// Generic form only (directive `custom<NamedValueList>`).
 #[mlir::op("irdl.regions")]
 pub struct RegionsOp<'a> {
     #[slot(args_ty)]
@@ -561,7 +559,7 @@ pub struct RegionsOp<'a> {
 /// will expect a 'resultSegmentSizes' attribute that defines the number of
 /// results in each segment.
 ///
-/// Generic form only (named value lists not matched yet).
+/// Generic form only (directive `custom<NamedValueListWithVariadicity>`).
 #[mlir::op("irdl.results")]
 pub struct ResultsOp<'a> {
     #[slot(args_ty)]

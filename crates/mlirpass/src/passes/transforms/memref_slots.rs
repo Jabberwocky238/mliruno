@@ -51,14 +51,14 @@ impl MemrefSlots {
         Some((s.dims()?, (*s.elem).clone()))
     }
 
-    fn sub_allocators<'a>(rw: &mut Rewriter<'_, 'a>, name: &str, alloc: OpId, slot: &DestructurableMemorySlot<'a>, used: &[Attribute<'a>], allocators: &mut Vec<OpId>) -> Vec<(Attribute<'a>, MemorySlot<'a>)> {
+    fn sub_allocators<'a>(rw: &mut Rewriter<'_, 'a>, make: &dyn Fn(&mut Rewriter<'_, 'a>, Type<'a>) -> OpId, alloc: OpId, slot: &DestructurableMemorySlot<'a>, used: &[Attribute<'a>], allocators: &mut Vec<OpId>) -> Vec<(Attribute<'a>, MemorySlot<'a>)> {
         rw.set_after(alloc);
         let loc = rw.body[alloc].loc();
         let mut sub = |index: &Attribute<'a>| {
             let elem = slot.subelements.iter().find(|(i, _)| i == index).expect("a used index is a subelement").1.clone();
             let ty = Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(Vec::new()), elem: elem.clone().into(), extras: Vec::new() }));
-            let data = OpData { loc: loc.clone(), ..OpData::build(name) };
-            let op = rw.create(if name == "memref.alloca" { data.segments(&[0, 0]) } else { data }, &[ty]);
+            let op = make(rw, ty);
+            rw.body[op].set_loc(loc.clone());
             allocators.push(op);
             (index.clone(), MemorySlot { ptr: rw.body[op].results[0], elem })
         };
@@ -85,8 +85,9 @@ impl Promotable for MemrefSlots {
     }
 
     fn default_value<'a>(&self, rw: &mut Rewriter<'_, 'a>, alloc: OpId, slot: &MemorySlot<'a>) -> ValueId {
-        let data = OpData { loc: rw.body[alloc].loc(), ..OpData::build("ub.poison").with("value", Attribute::dialect("ub.poison", "")) };
-        let p = rw.create(data, core::slice::from_ref(&slot.elem));
+        let p = rw.emit(mlirformat::ub::PoisonOp::new(Some(Attribute::dialect("ub.poison", "")), slot.elem.clone()));
+        let loc = rw.body[alloc].loc();
+        rw.body[p].set_loc(loc);
         rw.body[p].results[0]
     }
 
@@ -163,7 +164,7 @@ impl Destructurable for MemrefSlots {
     }
 
     fn destructure<'a>(&self, _: Slots<'_>, rw: &mut Rewriter<'_, 'a>, alloc: OpId, slot: &DestructurableMemorySlot<'a>, used: &[Attribute<'a>], allocators: &mut Vec<OpId>) -> Vec<(Attribute<'a>, MemorySlot<'a>)> {
-        Self::sub_allocators(rw, "memref.alloca", alloc, slot, used, allocators)
+        Self::sub_allocators(rw, &|rw, ty| rw.emit(memref::AllocaOp::new(Vec::new(), Vec::new(), None, Type::Index, Type::Index, ty)), alloc, slot, used, allocators)
     }
 
     fn handle_destructuring_complete<'a>(&self, rw: &mut Rewriter<'_, 'a>, alloc: OpId, _: &DestructurableMemorySlot<'a>) -> Option<OpId> {
@@ -244,7 +245,9 @@ impl TestUser {
 
     fn cast<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, inputs: &[ValueId], ty: &Type<'a>) -> ValueId {
         let loc = rw.body[op].loc();
-        let c = rw.create(OpData { loc, ..OpData::build("builtin.unrealized_conversion_cast").operands(inputs) }, core::slice::from_ref(ty));
+        let types = rw.body.types(inputs);
+        let c = rw.emit(mlirformat::builtin::UnrealizedConversionCast::new(inputs.to_vec(), types, alloc::vec![ty.clone()]));
+        rw.body[c].set_loc(loc);
         rw.body[c].results[0]
     }
 
@@ -342,7 +345,7 @@ impl Destructurable for TestSlots {
     }
 
     fn destructure<'a>(&self, _: Slots<'_>, rw: &mut Rewriter<'_, 'a>, alloc: OpId, slot: &DestructurableMemorySlot<'a>, used: &[Attribute<'a>], allocators: &mut Vec<OpId>) -> Vec<(Attribute<'a>, MemorySlot<'a>)> {
-        MemrefSlots::sub_allocators(rw, Self::ALLOCA, alloc, slot, used, allocators)
+        MemrefSlots::sub_allocators(rw, &|rw, ty| rw.create(OpData::build(Self::ALLOCA), &[ty]), alloc, slot, used, allocators)
     }
 
     fn handle_destructuring_complete<'a>(&self, rw: &mut Rewriter<'_, 'a>, alloc: OpId, slot: &DestructurableMemorySlot<'a>) -> Option<OpId> {

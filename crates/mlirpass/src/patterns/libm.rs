@@ -1,6 +1,6 @@
 use mlirformat::{Attribute, FloatKind, FunctionType, Type};
 
-use crate::{ConversionRewriter as Cr, OpData, OpId};
+use crate::{ConversionRewriter as Cr, OpId};
 use mlirformat::func;
 
 pub(crate) struct Libm;
@@ -27,17 +27,17 @@ impl Libm {
         let results = b.types(&b[op].results);
         if b.lookup(table, name).is_none() {
             let ty = FunctionType { inputs: b.types(&operands), results: results.clone() };
-            let mut data = OpData::build("func.func").with("sym_name", Attribute::str(name)).with("function_type", Attribute::Type(Type::Function(alloc::boxed::Box::new(ty)))).with("sym_visibility", Attribute::str("private"));
+            let top = b[b[table].regions()[0]].blocks[0];
+            let region = cr.rw.body.new_region_for(top);
+            let func = func::FuncOp::new(alloc::string::String::from(name), Type::Function(alloc::boxed::Box::new(ty)), Some(alloc::string::String::from("private")), None, None, false, region);
+            let f = cr.rw.body.create_op_for(top, alloc::boxed::Box::new(func));
             if readnone {
-                data.set("llvm.readnone", Attribute::Unit);
+                cr.rw.body[f].set("llvm.readnone", Attribute::Unit);
             }
-            let f = cr.rw.body.create(data, &[]);
-            cr.rw.body.add_region(f);
-            let top = cr.rw.body[cr.rw.body[table].regions()[0]].blocks[0];
             let first = cr.rw.body.first_op(top);
             cr.rw.move_before(f, top, first);
         }
-        cr.replace_gen_attrs::<func::Call>(op, &operands, &results, alloc::vec![mlirformat::NamedAttr::of("callee", Attribute::SymbolRef(alloc::vec![alloc::string::String::from(name).into()]))]);
+        { let o_: &[mlirformat::ValueId] = &operands; cr.replace_by(op, func::Call::new(Attribute::SymbolRef(alloc::vec![alloc::string::String::from(name).into()]), o_[0..].to_vec(), None, None, false, cr.rw.body.types(&o_[0..]), (results).to_vec())) };
         true
     }
 }

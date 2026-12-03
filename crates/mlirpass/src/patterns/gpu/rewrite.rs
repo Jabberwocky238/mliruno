@@ -1,11 +1,12 @@
 use alloc::vec;
 use alloc::vec::Vec;
 use mlirformat::{gpu, gpu_hand};
+use mlirformat::{amdgpu, cf};
 
 use mlirformat::{Attribute, Dim, Shaped, ShapedKind, Type};
 
 use super::attrs::{AllReduceOp, Dimension};
-use crate::{BlockId, Mapping, OpData, OpId, RegionId, Rewriter, ValueId};
+use crate::{BlockId, Mapping, OpId, RegionId, Rewriter, ValueId};
 use mlirformat::{arith, memref};
 
 type Rw<'r, 'a> = Rewriter<'r, 'a>;
@@ -25,22 +26,12 @@ struct AllReduce<'k> {
     accum: Accum<'k>,
 }
 
-fn mk<'a>(rw: &mut Rw<'_, 'a>, data: OpData<'a>, ty: Type<'a>) -> ValueId {
-    let o = rw.create(data, &[ty]);
-    rw.body[o].results[0]
-}
-
 fn int<'a>(rw: &mut Rw<'_, 'a>, v: i64) -> ValueId {
-    mk(rw, OpData::build("arith.constant").with("value", Attribute::i32(v)), Type::int(32))
-}
-
-fn bin<'a>(rw: &mut Rw<'_, 'a>, name: &str, a: ValueId, b: ValueId) -> ValueId {
-    let ty = rw.body[a].ty.clone();
-    mk(rw, OpData::build(name).operands(&[a, b]), ty)
+    rw.put(arith::Constant::new(Attribute::i32(v), Type::int(32)))
 }
 
 fn cmp<'a>(rw: &mut Rw<'_, 'a>, pred: i64, a: ValueId, b: ValueId) -> ValueId {
-    mk(rw, OpData::build("arith.cmpi").operands(&[a, b]).with("predicate", Attribute::i64(pred)), Type::int(1))
+    rw.put(arith::CmpI::new(arith::CmpIPredicate::try_from((pred) as i64).expect("case"), a, b, rw.body[a].ty.clone(), Type::int(1)))
 }
 
 fn split_here(rw: &mut Rw<'_, '_>) -> BlockId {
@@ -60,13 +51,16 @@ fn split_here(rw: &mut Rw<'_, '_>) -> BlockId {
 }
 
 fn br<'a>(rw: &mut Rw<'_, 'a>, dest: BlockId, args: &[ValueId]) {
-    rw.create(OpData::build("cf.br").operands(args).successors(&[dest]), &[]);
+    let t = rw.body.types(args);
+    rw.emit(cf::Br::new(dest, args.to_vec(), t));
 }
 
 impl<'k> AllReduce<'k> {
-    fn dim<'a>(rw: &mut Rw<'_, 'a>, name: &str, d: &str) -> ValueId {
-        let v = mk(rw, OpData::build(name).with("dimension", Attribute::dialect_with("gpu", format_args!("dim {d}"))), Type::Index);
-        mk(rw, OpData::build("arith.index_cast").operands(&[v]), Type::int(32))
+    /// The `d` component of the thread id (`thread`) or block size, as an i32
+    fn dim<'a>(rw: &mut Rw<'_, 'a>, thread: bool, d: &str) -> ValueId {
+        let dimension = Attribute::dialect_with("gpu", format_args!("dim {d}"));
+        let v = if thread { rw.put(gpu::ThreadIdOp::new(dimension, None, Type::Index)) } else { rw.put(gpu::BlockDimOp::new(dimension, None, Type::Index)) };
+        rw.put(arith::IndexCast::new(v, rw.body[v].ty.clone(), Type::int(32)))
     }
 
     fn create_if<'a>(rw: &mut Rw<'_, 'a>, cond: ValueId, then: &mut dyn FnMut(&mut Rw<'_, 'a>) -> Vec<ValueId>, other: &mut dyn FnMut(&mut Rw<'_, 'a>) -> Vec<ValueId>) {
@@ -77,7 +71,8 @@ impl<'k> AllReduce<'k> {
         rw.set_start(else_b);
         let cont = split_here(rw);
         rw.set_end(current);
-        rw.create(OpData::build("cf.cond_br").operands(&[cond]).segments(&[1, 0, 0]).successors(&[then_b, else_b]), &[]);
+        let ct = rw.body[cond].ty.clone();
+        rw.emit(cf::CondBr::new(cond, None, then_b, Vec::new(), else_b, Vec::new(), ct, Vec::new(), Vec::new()));
         rw.set_start(then_b);
         let t = then(rw);
         br(rw, cont, &t);
@@ -98,11 +93,8 @@ impl<'k> AllReduce<'k> {
             Type::Shaped(s) => s.extras.iter().find(|a| matches!(a, Attribute::Extended { ext, .. } if ext.name == "gpu.address_space")).map(Attribute::owned),
             _ => None,
         };
-        let mut d = OpData::build("gpu.barrier").with("scope", Attribute::dialect("gpu.barrier_scope", "<workgroup>"));
-        if let Some(sp) = space {
-            d.set("address_spaces", Attribute::Array(alloc::vec![sp]));
-        }
-        rw.create(d, &[]);
+        let spaces = space.map(|sp| Attribute::Array(alloc::vec![sp]));
+        rw.emit(gpu::BarrierOp::new(Vec::new(), spaces, Some(Attribute::dialect("gpu.barrier_scope", "<workgroup>")), Vec::new()));
     }
 
     fn predicated<'a>(rw: &mut Rw<'_, 'a>, cond: ValueId, f: &mut dyn FnMut(&mut Rw<'_, 'a>)) {
@@ -144,7 +136,8 @@ impl<'k> AllReduce<'k> {
                     }
                     let v = rw.body[term].operands()[0];
                     rw.set_end(*b);
-                    rw.replace_with(term, OpData::build("cf.br").operands(&[v]).successors(&[split]), &[]);
+                    let vt = rw.body[v].ty.clone();
+                    rw.replace_by(term, cf::Br::new(split, alloc::vec![v], alloc::vec![vt]));
                 }
                 rw.set_start(split);
                 let ty = rw.body[lhs].ty.clone();
@@ -159,29 +152,28 @@ impl<'k> AllReduce<'k> {
     fn combine<'a>(rw: &mut Rw<'_, 'a>, kind: &str, a: ValueId, b: ValueId) -> ValueId {
         let ty = rw.body[a].ty.clone();
         let float = matches!(ty, Type::Float(_));
-        let name = match (kind, float) {
-            ("add", false) => "arith.addi",
-            ("add", true) => "arith.addf",
-            ("mul", false) => "arith.muli",
-            ("mul", true) => "arith.mulf",
-            ("and", _) => "arith.andi",
-            ("or", _) => "arith.ori",
-            ("xor", _) => "arith.xori",
-            ("maxnumf", _) => "arith.maxnumf",
-            ("maximumf", _) => "arith.maximumf",
-            ("minnumf", _) => "arith.minnumf",
-            ("minimumf", _) => "arith.minimumf",
-            ("maxsi", _) => "arith.maxsi",
-            ("minsi", _) => "arith.minsi",
-            ("maxui", _) => "arith.maxui",
-            _ => "arith.minui",
+        let op: alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a> = match (kind, float) {
+            ("add", false) => alloc::boxed::Box::new(arith::AddI::new(a, b, None, ty)),
+            ("add", true) => alloc::boxed::Box::new(arith::AddF::new(a, b, None, None, ty)),
+            ("mul", false) => alloc::boxed::Box::new(arith::MulI::new(a, b, None, ty)),
+            ("mul", true) => alloc::boxed::Box::new(arith::MulF::new(a, b, None, None, ty)),
+            ("and", _) => alloc::boxed::Box::new(arith::AndI::new(a, b, ty)),
+            ("or", _) => alloc::boxed::Box::new(arith::OrI::new(a, b, ty)),
+            ("xor", _) => alloc::boxed::Box::new(arith::XOrI::new(a, b, ty)),
+            ("maxnumf", _) => alloc::boxed::Box::new(arith::MaxNumF::new(a, b, None, ty)),
+            ("maximumf", _) => alloc::boxed::Box::new(arith::MaximumF::new(a, b, None, ty)),
+            ("minnumf", _) => alloc::boxed::Box::new(arith::MinNumF::new(a, b, None, ty)),
+            ("minimumf", _) => alloc::boxed::Box::new(arith::MinimumF::new(a, b, None, ty)),
+            ("maxsi", _) => alloc::boxed::Box::new(arith::MaxSI::new(a, b, ty)),
+            ("minsi", _) => alloc::boxed::Box::new(arith::MinSI::new(a, b, ty)),
+            ("maxui", _) => alloc::boxed::Box::new(arith::MaxUI::new(a, b, ty)),
+            _ => alloc::boxed::Box::new(arith::MinUI::new(a, b, ty)),
         };
-        rw.create_or_fold(OpData::build(name).operands(&[a, b]), &[ty])[0]
+        rw.emit_boxed_or_fold(op)[0]
     }
 
     fn shuffle<'a>(&self, rw: &mut Rw<'_, 'a>, value: ValueId, offset: ValueId, width: ValueId) -> (ValueId, ValueId) {
-        let data = OpData::build("gpu.shuffle").operands(&[value, offset, width]).with("mode", Attribute::dialect("gpu", "<shuffle_mode xor>"));
-        let o = rw.create(data, &[self.value_ty.clone(), Type::int(1)]);
+        let o = rw.emit(gpu::ShuffleOp::new(value, offset, width, Attribute::dialect("gpu", "<shuffle_mode xor>"), Type::int(32), Type::int(32), self.value_ty.clone(), Type::int(1)));
         (rw.body[o].results[0], rw.body[o].results[1])
     }
 
@@ -223,7 +215,7 @@ impl<'k> AllReduce<'k> {
 
     fn div_subgroup<'a>(rw: &mut Rw<'_, 'a>, v: ValueId) -> ValueId {
         let s = int(rw, SUBGROUP);
-        bin(rw, "arith.divsi", v, s)
+        rw.put(arith::DivSI::new(v, s, false, rw.body[v].ty.clone()))
     }
 
     fn workgroup_buffer<'a>(&self, rw: &mut Rw<'_, 'a>) -> ValueId {
@@ -245,41 +237,41 @@ impl<'k> AllReduce<'k> {
     fn rewrite(&self, rw: &mut Rw<'_, '_>) {
         rw.set_before(self.op);
         let value = rw.body[self.op].operands()[0];
-        let [dim_x, dim_y, dim_z] = ["x", "y", "z"].map(|d| Self::dim(rw, "gpu.block_dim", d));
-        let [tid_x, tid_y, tid_z] = ["x", "y", "z"].map(|d| Self::dim(rw, "gpu.thread_id", d));
-        let t1 = bin(rw, "arith.muli", tid_z, dim_y);
-        let t2 = bin(rw, "arith.addi", t1, tid_y);
-        let t3 = bin(rw, "arith.muli", t2, dim_x);
-        let t4 = bin(rw, "arith.muli", dim_x, dim_y);
-        let invocation = bin(rw, "arith.addi", t3, tid_x);
-        let wg_size = bin(rw, "arith.muli", t4, dim_z);
+        let [dim_x, dim_y, dim_z] = ["x", "y", "z"].map(|d| Self::dim(rw, false, d));
+        let [tid_x, tid_y, tid_z] = ["x", "y", "z"].map(|d| Self::dim(rw, true, d));
+        let t1 = rw.put(arith::MulI::new(tid_z, dim_y, None, rw.body[tid_z].ty.clone()));
+        let t2 = rw.put(arith::AddI::new(t1, tid_y, None, rw.body[t1].ty.clone()));
+        let t3 = rw.put(arith::MulI::new(t2, dim_x, None, rw.body[t2].ty.clone()));
+        let t4 = rw.put(arith::MulI::new(dim_x, dim_y, None, rw.body[dim_x].ty.clone()));
+        let invocation = rw.put(arith::AddI::new(t3, tid_x, None, rw.body[t3].ty.clone()));
+        let wg_size = rw.put(arith::MulI::new(t4, dim_z, None, rw.body[t4].ty.clone()));
         let mask = int(rw, SUBGROUP - 1);
-        let lane = bin(rw, "arith.andi", invocation, mask);
+        let lane = rw.put(arith::AndI::new(invocation, mask, rw.body[invocation].ty.clone()));
         let zero32 = int(rw, 0);
         let first = cmp(rw, 0, lane, zero32);
-        let smaller = bin(rw, "arith.subi", invocation, lane);
-        let active = bin(rw, "arith.subi", wg_size, smaller);
+        let smaller = rw.put(arith::SubI::new(invocation, lane, None, rw.body[invocation].ty.clone()));
+        let active = rw.put(arith::SubI::new(wg_size, smaller, None, rw.body[wg_size].ty.clone()));
         let reduced = self.subgroup_reduce(rw, active, value);
         let buffer = self.workgroup_buffer(rw);
         let vt = self.value_ty.clone();
         Self::predicated(rw, first, &mut |rw| {
             let sid = Self::div_subgroup(rw, invocation);
-            let idx = mk(rw, OpData::build("arith.index_cast").operands(&[sid]), Type::Index);
+            let idx = rw.put(arith::IndexCast::new(sid, rw.body[sid].ty.clone(), Type::Index));
             rw.emit(memref::StoreOp::new(reduced, buffer, alloc::vec![idx], None, None, rw.body[reduced].ty.clone(), rw.body[buffer].ty.clone(), Type::Index));
         });
         Self::barrier(rw, buffer);
-        let biased = bin(rw, "arith.addi", wg_size, mask);
+        let biased = rw.put(arith::AddI::new(wg_size, mask, None, rw.body[wg_size].ty.clone()));
         let n_sub = Self::div_subgroup(rw, biased);
         let valid = cmp(rw, 2, invocation, n_sub);
-        let zero = mk(rw, OpData::build("arith.constant").with("value", Attribute::index(0)), Type::Index);
+        let zero = rw.put(arith::Constant::new(Attribute::index(0), Type::Index));
         Self::predicated(rw, valid, &mut |rw| {
-            let idx = mk(rw, OpData::build("arith.index_cast").operands(&[invocation]), Type::Index);
-            let v = mk(rw, OpData::build("memref.load").operands(&[buffer, idx]), vt.clone());
+            let idx = rw.put(arith::IndexCast::new(invocation, rw.body[invocation].ty.clone(), Type::Index));
+            let v = rw.put(memref::LoadOp::new(buffer, alloc::vec![idx], None, None, None, rw.body[buffer].ty.clone(), Type::Index, vt.clone()));
             let r = self.subgroup_reduce(rw, n_sub, v);
             rw.emit(memref::StoreOp::new(r, buffer, alloc::vec![zero], None, None, rw.body[r].ty.clone(), rw.body[buffer].ty.clone(), Type::Index));
         });
         Self::barrier(rw, buffer);
-        let r = mk(rw, OpData::build("memref.load").operands(&[buffer, zero]), self.value_ty.clone());
+        let r = rw.put(memref::LoadOp::new(buffer, alloc::vec![zero], None, None, None, rw.body[buffer].ty.clone(), Type::Index, self.value_ty.clone()));
         rw.replace_op(self.op, &[r]);
     }
 }
@@ -327,10 +319,10 @@ impl GpuRewrite {
             return false;
         }
         rw.set_before(op);
-        let id = mk(rw, OpData::build("gpu.block_id").with("dimension", d.clone()), Type::Index);
-        let dim = mk(rw, OpData::build("gpu.block_dim").with("dimension", d.clone()), Type::Index);
-        let tmp = bin(rw, "arith.muli", id, dim);
-        let tid = mk(rw, OpData::build("gpu.thread_id").with("dimension", d), Type::Index);
+        let id = rw.put(gpu::BlockIdOp::new(d.clone(), None, Type::Index));
+        let dim = rw.put(gpu::BlockDimOp::new(d.clone(), None, Type::Index));
+        let tmp = rw.put(arith::MulI::new(id, dim, None, rw.body[id].ty.clone()));
+        let tid = rw.put(gpu::ThreadIdOp::new(d, None, Type::Index));
         rw.replace_by(op, arith::AddI::new(tid, tmp, None, Type::Index));
         true
     }
@@ -348,30 +340,27 @@ impl GpuRewrite {
         let float = matches!(vt, Type::Float(_));
         let mut value = ops[0];
         if float {
-            value = mk(rw, OpData::build("arith.bitcast").operands(&[value]), i64t.clone());
+            value = rw.put(arith::Bitcast::new(value, rw.body[value].ty.clone(), i64t.clone()));
         }
-        let lo = mk(rw, OpData::build("arith.trunci").operands(&[value]), i32t.clone());
-        let c32 = mk(rw, OpData::build("arith.constant").with("value", Attribute::of_int(32, i64t.clone())), i64t.clone());
-        let hi = bin(rw, "arith.shrui", value, c32);
-        let hi = mk(rw, OpData::build("arith.trunci").operands(&[hi]), i32t.clone());
+        let lo = rw.put(arith::TruncI::new(value, None, rw.body[value].ty.clone(), i32t.clone()));
+        let c32 = rw.put(arith::Constant::new(Attribute::of_int(32, i64t.clone()), i64t.clone()));
+        let hi = rw.put(arith::ShRUI::new(value, c32, false, rw.body[value].ty.clone()));
+        let hi = rw.put(arith::TruncI::new(hi, None, rw.body[hi].ty.clone(), i32t.clone()));
         let shuffle = |rw: &mut Rw<'_, 'a>, v: ValueId| {
-            let mut d = OpData::build("gpu.shuffle").operands(&[v, ops[1], ops[2]]);
-            if let Some(m) = &mode {
-                d.set("mode", m.clone());
-            }
-            let o = rw.create(d, &[Type::int(32), Type::int(1)]);
+            let (ot, wt) = (rw.body[ops[1]].ty.clone(), rw.body[ops[2]].ty.clone());
+            let o = rw.emit(gpu::ShuffleOp::new(v, ops[1], ops[2], mode.clone().unwrap_or(Attribute::Unit), ot, wt, Type::int(32), Type::int(1)));
             (rw.body[o].results[0], rw.body[o].results[1])
         };
         let (lo_v, lo_ok) = shuffle(rw, lo);
         let (hi_v, hi_ok) = shuffle(rw, hi);
-        let lo = mk(rw, OpData::build("arith.extui").operands(&[lo_v]), i64t.clone());
-        let hi = mk(rw, OpData::build("arith.extui").operands(&[hi_v]), i64t.clone());
-        let hi = bin(rw, "arith.shli", hi, c32);
-        let mut v = bin(rw, "arith.ori", hi, lo);
+        let lo = rw.put(arith::ExtUI::new(lo_v, false, rw.body[lo_v].ty.clone(), i64t.clone()));
+        let hi = rw.put(arith::ExtUI::new(hi_v, false, rw.body[hi_v].ty.clone(), i64t.clone()));
+        let hi = rw.put(arith::ShLI::new(hi, c32, None, rw.body[hi].ty.clone()));
+        let mut v = rw.put(arith::OrI::new(hi, lo, rw.body[hi].ty.clone()));
         if float {
-            v = mk(rw, OpData::build("arith.bitcast").operands(&[v]), vt);
+            v = rw.put(arith::Bitcast::new(v, rw.body[v].ty.clone(), vt));
         }
-        let ok = bin(rw, "arith.andi", lo_ok, hi_ok);
+        let ok = rw.put(arith::AndI::new(lo_ok, hi_ok, rw.body[lo_ok].ty.clone()));
         rw.replace_op(op, &[v, ok]);
         true
     }
@@ -390,11 +379,14 @@ fn xor64_offset(rw: &Rw<'_, '_>, op: OpId) -> Option<i64> {
     b.int_constant(b[op].operands()[1]).map(|o| o as i64)
 }
 
-fn promoted<'a>(rw: &mut Rw<'_, 'a>, op: OpId, data: OpData<'a>) {
+/// The shuffle `op` replaced by the op `make` gives of the value it shuffles and its type
+fn promoted<'a>(rw: &mut Rw<'_, 'a>, op: OpId, make: impl FnOnce(ValueId, Type<'a>) -> alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>) {
     let ty = rw.body[rw.body[op].results[0]].ty.clone();
+    let v = rw.body[op].operands()[0];
     rw.set_before(op);
-    let r = mk(rw, data, ty);
-    let valid = mk(rw, OpData::build("arith.constant").with("value", Attribute::Bool(true)), Type::int(1));
+    let r = rw.emit_box(make(v, ty));
+    let r = rw.body[r].results[0];
+    let valid = rw.put(arith::Constant::new(Attribute::Bool(true), Type::int(1)));
     rw.replace_op(op, &[r, valid]);
 }
 
@@ -403,9 +395,7 @@ impl GpuPromoteShuffleToSwizzle {
     #[rewrite(gpu::ShuffleOp)]
     fn promote_shuffle_to_swizzle_pattern<'a>(rw: &mut Rw<'_, 'a>, op: OpId, _: gpu::ShuffleOp<'a>) -> bool {
         let Some(offset) = xor64_offset(rw, op).filter(|o| (0..32).contains(o)) else { return false };
-        let v = rw.body[op].operands()[0];
-        let i32a = |n: i64| Attribute::i32(n);
-        promoted(rw, op, OpData::build("amdgpu.swizzle_bitmode").operands(&[v]).with("and_mask", i32a(31)).with("or_mask", i32a(0)).with("xor_mask", i32a(offset)));
+        promoted(rw, op, |v, ty| alloc::boxed::Box::new(amdgpu::SwizzleBitModeOp::new(v, Attribute::i32(31), Attribute::i32(0), Attribute::i32(offset), ty)));
         true
     }
 }
@@ -415,8 +405,7 @@ impl GpuPromoteShuffleToPermlane {
     #[rewrite(gpu::ShuffleOp, benefit = 2)]
     fn promote_shuffle_to_permlane_pattern<'a>(rw: &mut Rw<'_, 'a>, op: OpId, _: gpu::ShuffleOp<'a>) -> bool {
         let Some(offset) = xor64_offset(rw, op).filter(|o| matches!(o, 16 | 32)) else { return false };
-        let v = rw.body[op].operands()[0];
-        promoted(rw, op, OpData::build("amdgpu.permlane_swap").operands(&[v]).with("row_length", Attribute::i32(offset)));
+        promoted(rw, op, |v, ty| alloc::boxed::Box::new(amdgpu::PermlaneSwapOp::new(v, Attribute::i32(offset), None, None, ty)));
         true
     }
 }

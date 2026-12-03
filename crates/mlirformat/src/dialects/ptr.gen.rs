@@ -14,12 +14,10 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 /// // Create a null pointer
 /// %null = ptr.constant #ptr.null : !ptr.ptr<#ptr.generic_space>
 /// ```
-///
-/// Generic form only (result type `result` inferred in C++).
-#[mlir::op("ptr.constant", results(result))]
+#[mlir::op("ptr.constant", format = "attr-dict $value", results(result))]
 pub struct ConstantOp<'a> {
     pub value: Attribute<'a>,
-    #[dtype(strip = "ptr.ptr")]
+    #[dtype(of = value, strip = "ptr.ptr")]
     pub result: Type<'a>,
 }
 

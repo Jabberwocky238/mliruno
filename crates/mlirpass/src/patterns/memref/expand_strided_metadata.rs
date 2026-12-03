@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use mlirformat::{Attribute, Dim, Shaped, ShapedKind, Type, arith};
 
 use mlirformat::interfaces::types::Ofr;
-use crate::{Body, Def, MemrefLayout, OpData, OpId, PatternSet, Rewriter, ValueId};
+use crate::{Body, Def, MemrefLayout, OpId, PatternSet, Rewriter, ValueId};
 use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::memref;
 
@@ -45,36 +45,28 @@ impl<'a> Rewriter<'_, 'a> {
         let base = Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(Vec::new()), elem: s.elem.clone(), extras: space }));
         let mut types = vec![base, Type::Index];
         types.extend(vec![Type::Index; 2 * rank]);
-        self.emit(memref::ExtractStridedMetadataOp::new(src, self.body[src].ty.clone(), types[0].clone(), types[1].clone(), types[2].clone(), types[3].clone()))
+        self.emit(memref::ExtractStridedMetadataOp::new(src, self.body[src].ty.clone(), types[0].clone(), types[1].clone(), types[2..2 + (types.len() - 2) / 2].to_vec(), types[2 + (types.len() - 2) / 2..].to_vec()))
     }
 
-    fn reinterpret_cast_data(&self, src: ValueId, offset: Ofr, sizes: &[Ofr], strides: &[Ofr]) -> OpData<'a> {
-        let mut operands = vec![src];
-        let mut segs = vec![1usize];
-        let mut statics: Vec<Vec<i64>> = Vec::new();
-        for group in [&[offset][..], sizes, strides] {
+    /// `src` reinterpreted with `offset`, `sizes` and `strides` as a `ty`
+    fn reinterpret_cast(&self, src: ValueId, offset: Ofr, sizes: &[Ofr], strides: &[Ofr], ty: Type<'a>) -> memref::ReinterpretCastOp<'a> {
+        let split = |group: &[Ofr]| {
             let mut st = Vec::new();
-            let mut n = 0;
+            let mut dynamic = Vec::new();
             for o in group {
                 match o {
                     Ofr::C(c) => st.push(*c),
                     Ofr::V(v) => {
                         st.push(Dim::DYNAMIC);
-                        operands.push(*v);
-                        n += 1;
+                        dynamic.push(*v);
                     }
                 }
             }
-            segs.push(n);
-            statics.push(st);
-        }
-        let arr = |v: &[i64]| Attribute::dense_i64(&v);
-        OpData::build("memref.reinterpret_cast")
-            .operands(&operands)
-            .with("operandSegmentSizes", Attribute::dense_i32(&segs))
-            .with("static_offsets", arr(&statics[0]))
-            .with("static_sizes", arr(&statics[1]))
-            .with("static_strides", arr(&statics[2]))
+            (dynamic, Attribute::dense_i64(&st))
+        };
+        let ((o, so), (s, ss), (t, st)) = (split(&[offset]), split(sizes), split(strides));
+        let src_ty = self.body[src].ty.clone();
+        memref::ReinterpretCastOp::new(src, o, s, t, so, ss, st, src_ty, Type::Index, Type::Index, Type::Index, ty)
     }
 
     fn subview_metadata(&mut self, sv: OpId) -> Option<Metadata> {
@@ -246,9 +238,8 @@ fn alloc_folder(rw: &mut Rewriter<'_, '_>, op: OpId, alloc: &str) -> bool {
     } else if b[av].ty == base_ty {
         Some(av)
     } else {
-        let data = rw.reinterpret_cast_data(av, Ofr::C(0), &[], &[]);
-        let o = rw.create(data, &[base_ty]);
-        Some(rw.body[o].results[0])
+        let cast = rw.reinterpret_cast(av, Ofr::C(0), &[], &[], base_ty);
+        Some(rw.put(cast))
     };
     let mut results = vec![base.unwrap_or(base_v)];
     results.push(rw.value_of(Ofr::C(0)));
@@ -294,8 +285,8 @@ impl Rules {
         rw.set_before(op);
         let Some(m) = rw.subview_metadata(op) else { return false };
         let ty = rw.body[rw.body[op].results[0]].ty.clone();
-        let data = rw.reinterpret_cast_data(m.base, m.offset, &m.sizes, &m.strides);
-        rw.replace_with(op, data, &[ty]);
+        let cast = rw.reinterpret_cast(m.base, m.offset, &m.sizes, &m.strides, ty);
+        rw.replace_by(op, cast);
         true
     }
 
@@ -304,8 +295,8 @@ impl Rules {
         rw.set_before(op);
         let Some(m) = rw.reshape_metadata(op) else { return false };
         let ty = rw.body[rw.body[op].results[0]].ty.clone();
-        let data = rw.reinterpret_cast_data(m.base, m.offset, &m.sizes, &m.strides);
-        rw.replace_with(op, data, &[ty]);
+        let cast = rw.reinterpret_cast(m.base, m.offset, &m.sizes, &m.strides, ty);
+        rw.replace_by(op, cast);
         true
     }
 
@@ -314,8 +305,8 @@ impl Rules {
         rw.set_before(op);
         let Some(m) = rw.reshape_metadata(op) else { return false };
         let ty = rw.body[rw.body[op].results[0]].ty.clone();
-        let data = rw.reinterpret_cast_data(m.base, m.offset, &m.sizes, &m.strides);
-        rw.replace_with(op, data, &[ty]);
+        let cast = rw.reinterpret_cast(m.base, m.offset, &m.sizes, &m.strides, ty);
+        rw.replace_by(op, cast);
         true
     }
 
@@ -365,9 +356,8 @@ impl Rules {
         let base = if same {
             gv
         } else {
-            let data = rw.reinterpret_cast_data(gv, Ofr::C(0), &[], &[]);
-            let o = rw.create(data, &[base_ty]);
-            rw.body[o].results[0]
+            let cast = rw.reinterpret_cast(gv, Ofr::C(0), &[], &[], base_ty);
+            rw.put(cast)
         };
         let mut results = vec![base];
         for v in core::iter::once(0).chain(dims).chain(strides) {
@@ -384,7 +374,7 @@ impl Rules {
         let Some(a) = b.def_of::<memref::AssumeAlignmentOp>(b[op].operands()[0]) else { return false };
         let src = b[a].operands()[0];
         let types = b.types(&b[op].results.clone());
-        rw.replace_by(op, memref::ExtractStridedMetadataOp::new(src, rw.body[src].ty.clone(), types[0].clone(), types[1].clone(), types[2].clone(), types[3].clone()));
+        rw.replace_by(op, memref::ExtractStridedMetadataOp::new(src, rw.body[src].ty.clone(), types[0].clone(), types[1].clone(), types[2..2 + (types.len() - 2) / 2].to_vec(), types[2 + (types.len() - 2) / 2..].to_vec()));
         true
     }
 

@@ -1,8 +1,9 @@
 use alloc::vec::Vec;
+use mlirformat::{cf, spirv};
 
 use mlirformat::Error;
 
-use crate::{Body, OpData, OpId, Quiet, Rewriter, pass};
+use crate::{Body, OpId, Quiet, Rewriter, pass};
 
 /// Flattens `spirv.mlir.selection` / `spirv.mlir.loop` into their parent's blocks and turns
 /// `spirv.Branch` / `spirv.BranchConditional` / `spirv.mlir.merge` into `cf` branches, so
@@ -19,23 +20,23 @@ enum Spirv {
 }
 
 impl Spirv {
-    const TABLE: &[(&str, Spirv)] = &[
-        ("spirv.mlir.selection", Spirv::Structured),
-        ("spirv.mlir.loop", Spirv::Structured),
-        ("spirv.Branch", Spirv::Branch),
-        ("spirv.BranchConditional", Spirv::BranchConditional),
-        ("spirv.mlir.merge", Spirv::Merge),
-    ];
-
     fn of(b: &Body<'_>, op: OpId) -> Option<Self> {
-        Self::TABLE.iter().find(|(n, _)| *n == b[op].name()).map(|(_, k)| *k)
+        let o = &b[op];
+        if o.is::<spirv::SelectionOp>() || o.is::<spirv::LoopOp>() {
+            Some(Spirv::Structured)
+        } else if o.is::<spirv::BranchOp>() {
+            Some(Spirv::Branch)
+        } else if o.is::<spirv::BranchConditionalOp>() {
+            Some(Spirv::BranchConditional)
+        } else if o.is::<spirv::MergeOp>() {
+            Some(Spirv::Merge)
+        } else {
+            None
+        }
     }
 }
 
 impl ConvertSpirvCfToCf {
-    const BR: &str = "cf.br";
-    const COND_BR: &str = "cf.cond_br";
-
     fn ops(body: &Body<'_>, root: OpId, kind: Spirv) -> Vec<OpId> {
         let mut found = Vec::new();
         body.walk(root, &mut |o| found.push(o));
@@ -58,32 +59,27 @@ impl ConvertSpirvCfToCf {
         for b in &blocks {
             if let Some(t) = rw.body.last_op(*b).filter(|t| Spirv::of(rw.body, *t) == Some(Spirv::Merge)) {
                 rw.set_before(t);
-                rw.create(OpData::build(Self::BR).successors(&[rest]), &[]);
+                rw.emit(cf::Br::new(rest, Vec::new(), Vec::new()));
                 rw.erase_op(t);
             }
         }
         rw.inline_region_before(region, parent, Some(rest));
         rw.set_end(block);
-        rw.create(OpData::build(Self::BR).successors(&[entry]), &[]);
+        rw.emit(cf::Br::new(entry, Vec::new(), Vec::new()));
         rw.erase_op(op);
         Ok(())
     }
 
-    fn branch(rw: &mut Rewriter<'_, '_>, op: OpId, kind: Spirv) {
-        let (operands, successors) = (rw.body[op].operands(), rw.body[op].successors());
-        let data = match kind {
-            Spirv::BranchConditional => {
-                let segments = rw.body[op].get("operandSegmentSizes");
-                let data = OpData::build(Self::COND_BR).operands(&operands).successors(&successors);
-                match segments {
-                    Some(s) => data.with("operandSegmentSizes", s),
-                    None => data.segments(&[1, 0, 0]),
-                }
-            }
-            _ => OpData::build(Self::BR).operands(&operands).successors(&successors),
+    fn branch(rw: &mut Rewriter<'_, '_>, op: OpId) {
+        let new: alloc::boxed::Box<dyn mlirformat::Op<'_> + '_> = if let Some(b) = rw.body[op].typed::<spirv::BranchOp>() {
+            alloc::boxed::Box::new(cf::Br::new(b.target, b.target_operands.clone(), b.target_operands_ty.clone()))
+        } else if let Some(b) = rw.body[op].typed::<spirv::BranchConditionalOp>() {
+            alloc::boxed::Box::new(cf::CondBr::new(b.condition, None, b.true_target, b.true_target_operands.clone(), b.false_target, b.false_target_operands.clone(), b.condition_ty.clone(), b.true_target_operands_ty.clone(), b.false_target_operands_ty.clone()))
+        } else {
+            return;
         };
         rw.set_before(op);
-        rw.create(data, &[]);
+        rw.emit_box(new);
         rw.erase_op(op);
     }
 }
@@ -97,7 +93,7 @@ impl crate::Run for ConvertSpirvCfToCf {
         }
         for kind in [Spirv::Branch, Spirv::BranchConditional] {
             for b in Self::ops(rw.body, op, kind) {
-                Self::branch(&mut rw, b, kind);
+                Self::branch(&mut rw, b);
             }
         }
         Ok(())

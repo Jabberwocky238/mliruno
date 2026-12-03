@@ -1482,6 +1482,7 @@ impl Spacer {
     pub fn skip(&mut self, elems: &[Elem<'_>]) {
         for e in elems {
             match e {
+                Elem::Lit("\\n") => (self.space, self.punct) = (false, true),
                 Elem::Lit(l) => match l.as_bytes().first() {
                     None => (self.space, self.punct) = (false, true),
                     Some(_) if *l == " " => (self.space, self.punct) = (false, true),
@@ -1490,7 +1491,7 @@ impl Spacer {
                         self.punct = c != b'_' && !c.is_ascii_alphabetic();
                     }
                 },
-                Elem::Group { elems, .. } | Elem::Custom { parts: elems, .. } | Elem::OiList(elems) => self.skip(elems),
+                Elem::Group { elems, .. } | Elem::Custom { parts: elems, .. } | Elem::OiList(elems) | Elem::Either { then: elems, .. } => self.skip(elems),
                 Elem::Native { .. } => (self.space, self.punct) = (true, false),
                 Elem::AttrDict(_) => self.dict(),
                 _ => (self.space, self.punct) = (true, false),
@@ -1556,7 +1557,18 @@ impl Format<'_> {
         let io = |_| Error("write failed".into());
         for e in elems {
             match e {
+                Elem::Lit("\\n") => {
+                    p.nl().map_err(io)?;
+                    (s.space, s.punct) = (false, true);
+                }
                 Elem::Lit(l) => s.lit(p, l).map_err(io)?,
+                Elem::Either { anchor, then, other } => {
+                    if self.present(self.field(anchor)?, v, p)? {
+                        self.write(then, v, s, p)?;
+                    } else {
+                        self.write(other, v, s, p)?;
+                    }
+                }
                 Elem::Group { anchor, elems } => {
                     // a directive as the anchor is there where any of its arguments is
                     let mut names = alloc::vec![*anchor];
@@ -1696,6 +1708,13 @@ impl Format<'_> {
                     let ts: Cow<'_, [Type<'_>]> = if k > 1 { ts.iter().cycle().take(k).cloned().collect() } else { Cow::Borrowed(ts) };
                     let ts = &*ts;
                     match f.role {
+                        Role::Type { strip: Some("wasmssa.local"), .. } if !*qualified => {
+                            for (i, t) in ts.iter().enumerate() {
+                                let full = t.to_string();
+                                let shown = full.strip_prefix("!wasmssa<local ").and_then(|r| r.strip_suffix('>')).filter(|r| r.starts_with("ref ")).unwrap_or(&full);
+                                write!(p, "{}{shown}", if i > 0 { ", " } else { "" }).map_err(io)?;
+                            }
+                        }
                         Role::Type { strip: Some(d), .. } if !*qualified => {
                             for (i, t) in ts.iter().enumerate() {
                                 let full = t.to_string();

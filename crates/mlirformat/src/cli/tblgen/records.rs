@@ -153,34 +153,15 @@ const CPP_FORMATS: &[(&str, &str)] = &[
     ),
 ];
 
+/// Result types an op's C++ infers (`inferReturnTypes`): the def, the result, and the rule
+const CPP_INFER: [(&str, &str, &str); 2] = [("WasmSSA_LocalGetOp", "result", "el = localVar"), ("WasmSSA_LocalTeeOp", "result", "el = localVar")];
+
 const GENERIC_ONLY: &[(&str, &str)] = &[
-    ("acc.gpu_shared_memory", "custom form not matched yet"),
-    ("acc.reduction.recipe", "`attr-dict-with-keyword` before the regions not matched yet"),
-    ("acc.reduction_accumulate", "custom form not matched yet"),
-    ("acc.reduction_accumulate_array", "custom form not matched yet"),
-    ("acc.reduction_combine", "custom form not matched yet"),
-    ("acc.reduction_init", "custom form not matched yet"),
-    ("irdl.base", "custom form not matched yet"),
-    ("shard.sharding", "`split_axes` in the `[..]` syntax of its own attribute not matched yet"),
-    ("irdl.operands", "named value lists not matched yet"),
-    ("irdl.regions", "named value lists not matched yet"),
-    ("irdl.results", "named value lists not matched yet"),
-    ("omp.atomic.update", "custom form not matched yet"),
-    ("omp.declare_mapper.info", "custom form not matched yet"),
-    ("omp.groupprivate", "custom form not matched yet"),
-    ("omp.ordered", "custom form not matched yet"),
-    ("omp.private", "the data-sharing type attribute's own syntax not matched yet"),
-    ("pdl_interp.apply_rewrite", "custom form not matched yet"),
-    ("pdl_interp.extract", "result type inferred from a range not matched yet"),
-    ("pdl_interp.get_operands", "result type inferred from a range not matched yet"),
-    ("pdl_interp.get_results", "result type inferred from a range not matched yet"),
-    ("pdl_interp.get_value_type", "result type inferred from a range not matched yet"),
-    ("pdl_interp.switch_attribute", "custom form not matched yet"),
-    ("pdl_interp.switch_operand_count", "custom form not matched yet"),
-    ("pdl_interp.switch_operation_name", "custom form not matched yet"),
-    ("pdl_interp.switch_result_count", "custom form not matched yet"),
-    ("pdl_interp.switch_type", "custom form not matched yet"),
-    ("pdl_interp.switch_types", "custom form not matched yet"),
+    ("omp.groupprivate", "the device type attribute's own syntax not matched yet"),
+    ("omp.ordered", "the depend type attribute's own syntax not matched yet"),
+    ("shard.update_halo", "`split_axes` in the `[..]` syntax of its own attribute not matched yet"),
+    ("transform.bufferization.one_shot_bufferize", "custom form not matched yet"),
+    ("transform.structured.bufferize_to_allocation", "custom form not matched yet"),
     ("ptr.from_ptr", "custom form not matched yet"),
     ("ptr.gather", "custom form not matched yet"),
     ("ptr.load", "custom form not matched yet"),
@@ -189,42 +170,7 @@ const GENERIC_ONLY: &[(&str, &str)] = &[
     ("ptr.ptr_diff", "custom form not matched yet"),
     ("ptr.scatter", "custom form not matched yet"),
     ("ptr.store", "custom form not matched yet"),
-    ("shard.all_gather", "custom form not matched yet"),
-    ("shard.all_reduce", "custom form not matched yet"),
-    ("shard.all_slice", "custom form not matched yet"),
-    ("shard.all_to_all", "custom form not matched yet"),
-    ("shard.broadcast", "custom form not matched yet"),
-    ("shard.gather", "custom form not matched yet"),
-    ("shard.grid_shape", "a variadic result's types without parentheses not matched yet"),
-    ("shard.process_multi_index", "a variadic result's types without parentheses not matched yet"),
-    ("shard.reduce", "custom form not matched yet"),
-    ("shard.reduce_scatter", "custom form not matched yet"),
-    ("shard.scatter", "custom form not matched yet"),
-    ("shard.send", "custom form not matched yet"),
-    ("shard.shard_shape", "a variadic result's types without parentheses not matched yet"),
-    ("smt.array.broadcast", "custom form not matched yet"),
-    ("smt.array.store", "custom form not matched yet"),
-    ("smt.declare_fun", "custom form not matched yet"),
-    ("smt.exists", "custom form not matched yet"),
-    ("smt.forall", "custom form not matched yet"),
-    ("smt.yield", "custom form not matched yet"),
-    ("sparse_tensor.crd_translate", "custom form not matched yet"),
-    ("sparse_tensor.storage_specifier.get", "custom form not matched yet"),
-    ("sparse_tensor.storage_specifier.set", "custom form not matched yet"),
-    ("sparse_tensor.yield", "custom form not matched yet"),
-    ("transform.annotate", "custom form not matched yet"),
-    ("transform.apply_patterns.vector.flatten_vector_transfer_ops", "custom form not matched yet"),
-    ("transform.apply_patterns.vector.split_transfer_full_partial", "custom form not matched yet"),
-    ("transform.bufferization.one_shot_bufferize", "custom form not matched yet"),
-    ("transform.named_sequence", "custom form not matched yet"),
-    ("transform.structured.bufferize_to_allocation", "custom form not matched yet"),
-    ("transform.structured.hoist_pad", "custom form not matched yet"),
-    ("transform.structured.hoist_pad.build_packing_loop_nest", "custom form not matched yet"),
-    ("transform.structured.pack_greedily", "custom form not matched yet"),
-    ("transform.structured.split_reduction", "custom form not matched yet"),
-    ("transform.structured.tile_reduction_using_for", "custom form not matched yet"),
-    ("transform.structured.tile_reduction_using_forall", "custom form not matched yet"),
-    ("wasmssa.local_set", "custom form not matched yet"),
+    ("shard.sharding", "`split_axes` in the `[..]` syntax of its own attribute not matched yet"),
 ];
 
 const KEYWORDS: &[&str] = &[
@@ -451,7 +397,9 @@ impl Records {
         let def = if self.is_a(c, "TypeDef") { c } else { self.type_def_of_cpp(self.text(c, "cppType")?)? };
         let custom = self.field(def, "hasCustomAssemblyFormat").and_then(Json::as_i64) == Some(1) && self.text(def, "mnemonic").is_some_and(|m| !m.is_empty());
         let angled = self.text(def, "assemblyFormat").map(str::trim_start).is_some_and(|f| f.starts_with("`<`") || f.starts_with("(`<`"));
-        (custom || angled).then(|| self.text(def, "typeName").map(String::from)).flatten()
+        // (`!wasmssa<local ref to t>` is `ref to t` stripped: its parameters, no `<`)
+        let keyword = self.text(def, "typeName") == Some("wasmssa.local");
+        (custom || angled || keyword).then(|| self.text(def, "typeName").map(String::from)).flatten()
     }
 
     fn type_def_of_cpp(&self, cpp: &str) -> Option<&str> {
@@ -465,7 +413,8 @@ impl Records {
     }
 
     fn dialect_enum(&self, attr: &str) -> Option<(String, BTreeMap<String, String>)> {
-        let format = self.text(attr, "assemblyFormat").map(|f| f.split_whitespace().collect::<String>());
+        // (an empty literal, no space before what follows, changes nothing here)
+        let format = self.text(attr, "assemblyFormat").map(|f| f.split_whitespace().collect::<String>().replace("``", ""));
         (self.is_a(attr, "EnumAttr") && matches!(format.as_deref(), Some("`<`$value`>`" | "$value"))).then_some(())?;
         let name = self.text(attr, "attrName")?.to_string();
         let name = if format.as_deref() == Some("$value") { name.replacen('.', "<", 1) } else { name };
@@ -673,7 +622,16 @@ impl Records {
             let members: Vec<usize> = match t {
                 "SameOperandsAndResultType" => (0..groups.len()).collect(),
                 "SameTypeOperands" => (0..groups.len()).filter(|&i| !groups[i].result).collect(),
-                _ if self.is_a(t, "AllTypesMatch") => self.field(t, "values").and_then(Json::as_array).into_iter().flatten().filter_map(|v| index(v.as_str()?)).collect(),
+                _ if self.is_a(t, "AllTypesMatch") => {
+                    let values: Vec<&str> = self.field(t, "values").and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_str).collect();
+                    // a typed attribute among them: the results' type is its type
+                    if let Some(attr) = values.iter().find(|v| index(v).is_none()) {
+                        for r in values.iter().filter_map(|v| index(v)).filter(|&i| groups[i].result) {
+                            infer.insert(r, format!("of = {}", Self::ident(attr)));
+                        }
+                    }
+                    values.iter().filter_map(|v| index(v)).collect()
+                }
                 _ if self.is_a(t, "ShapedTypeMatchesElementCountAndTypes") => {
                     if let (Some(shaped), Some(elements)) = (self.text(t, "shaped").and_then(index), self.text(t, "elements").and_then(index)) {
                         infer.insert(elements, format!("el = {}", groups[shaped].name));
@@ -710,7 +668,11 @@ impl Records {
                             infer.insert(rhs, format!("outer = {}", groups[lhs].name));
                             Vec::new()
                         }
-                        _ if !plain.contains("VectorType::get") && (transformer.contains("getElementType()") || (plain.contains("cast<") && [">($_self).getValueType()", ">($_self).getPointeeType()", ">($_self).getImageType()"].iter().any(|g| plain.ends_with(g)))) && !groups[lhs].variadic => {
+                        _ if (plain.ends_with("ArrayType>($_self).getDomainType()") || plain.ends_with("SMTFuncType>($_self).getDomainTypes()")) && !groups[lhs].variadic => {
+                            infer.insert(rhs, format!("domain = {}", groups[lhs].name));
+                            Vec::new()
+                        }
+                        _ if !plain.contains("VectorType::get") && (transformer.contains("getElementType()") || (plain.contains("cast<") && [">($_self).getValueType()", ">($_self).getPointeeType()", ">($_self).getImageType()", ">($_self).getRangeType()"].iter().any(|g| plain.ends_with(g)))) && !groups[lhs].variadic => {
                             infer.insert(rhs, format!("el = {}", groups[lhs].name));
                             Vec::new()
                         }
@@ -721,6 +683,14 @@ impl Records {
             };
             for w in members.windows(2) {
                 unite(&mut parent, w[0], w[1]);
+            }
+        }
+        // result types C++'s `inferReturnTypes` works out, by the def of the op
+        for (def, result, rule) in CPP_INFER {
+            if op == def
+                && let Some(r) = index(result)
+            {
+                infer.insert(r, String::from(rule));
             }
         }
         if op == "LLVM_AtomicCmpXchgOp"
@@ -763,7 +733,8 @@ impl Records {
         let class_infer = |c: usize| {
             let rule = infer.iter().find(|(i, _)| classes[**i] == c).map(|(_, r)| {
                 let (kind, target) = r.split_once(" = ").unwrap_or((r, ""));
-                format!("{kind} = {}", Self::ident(&var_name(target)))
+                // (`of` names an attribute, not a group's type)
+                if kind == "of" { format!("of = {target}") } else { format!("{kind} = {}", Self::ident(&var_name(target))) }
             });
             rule.or_else(|| class_fixed(c).map(|t| if t.contains(['!', '<']) { format!("is = {t:?}") } else { format!("is = {t}") }))
         };
@@ -801,7 +772,11 @@ impl Records {
                 let (marker, ty) = if var == Self::ident(&g.name) {
                     emitted.insert(c);
                     let infer = class_infer(c).map_or_else(String::new, |r| format!(", {r}")) + &class_strip(c);
-                    (format!("#[dtype(name = {:?}{infer})]", g.name), if class_variadic(c) { "Vec<Type<'a>>" } else { "Type<'a>" })
+                    // a variadic result whose types the text lists: a list (one type would not tell
+                    // how many); several variadic results (the same size each): each its own list
+                    let several = groups.iter().filter(|h| h.result && h.variadic).count() > 1;
+                    let listed = self.text(op, "assemblyFormat").is_some_and(|f| f.contains(&format!("type(${})", g.name)));
+                    (format!("#[dtype(name = {:?}{infer})]", g.name), if class_variadic(c) || (g.variadic && (several || listed)) { "Vec<Type<'a>>" } else { "Type<'a>" })
                 } else {
                     (format!("#[dtype(name = {:?}, eq = {var})]", g.name), if g.variadic { "Vec<Type<'a>>" } else { "Type<'a>" })
                 };
@@ -815,7 +790,9 @@ impl Records {
         let variadic: Vec<bool> = groups.iter().filter(|g| g.result).map(|g| g.variadic).collect();
         let (format, generic_why) = match GENERIC_ONLY.iter().find(|(n, _)| *n == name) {
             Some((_, why)) => (None, Some((*why).to_string())),
-            None if variadic.iter().filter(|v| **v).count() > 1 => (None, Some("several variadic results".into())),
+            // several variadic results the same size each (`SameVariadicResultSize`): told apart by
+            // their number
+            None if groups.iter().filter(|g| g.result && g.variadic && !g.optional).count() > 1 && !self.field(op, "traits").and_then(Json::as_array).into_iter().flatten().filter_map(Self::def_of).any(|t| t == "SameVariadicResultSize") => (None, Some("several variadic results".into())),
             None => self.format(op, &name, &fields, &results, &variadic),
         };
         GenOp { rust, name, summary, description, format, generic_why, results: results.iter().map(|r| Self::ident(r)).collect(), fields }
@@ -830,7 +807,9 @@ impl Records {
                 // the types of all operands, one list however many each has (an optional result
                 // is no list of its struct's)
                 let of_operands = groups.first().is_some_and(|g| operands.first() == Some(g));
-                return (typed && of_operands).then(|| format!("type({})", groups.iter().map(|(n, _)| format!("${n}")).collect::<Vec<_>>().join(", ")));
+                // several variadic results: the same size each
+                let several = !of_operands && groups.iter().filter(|(_, v)| *v).count() > 1;
+                return (typed && (of_operands || several)).then(|| format!("type({})", groups.iter().map(|(n, _)| format!("${n}")).collect::<Vec<_>>().join(", ")));
             }
             let one = |(n, _): &(String, bool)| if typed { format!("qualified(type(${n}))") } else { format!("${n}") };
             Some(groups.iter().map(one).collect::<Vec<_>>().join(" `,` "))
@@ -901,7 +880,7 @@ impl Records {
         while let Some(c) = rest.chars().next() {
             rest = match c {
                 '`' => match rest[1..].find('`') {
-                    Some(end) if !rest[1..=end].contains('\\') => &rest[end + 2..],
+                    Some(end) if !rest[1..=end].contains('\\') || &rest[1..=end] == "\\n" => &rest[end + 2..],
                     _ => return (None, Some("an escaped literal".into())),
                 },
                 '$' => {
@@ -911,7 +890,7 @@ impl Records {
                     }
                     &rest[end..]
                 }
-                ' ' | '(' | ')' | '?' | '^' | ',' | '|' => &rest[1..],
+                ' ' | '(' | ')' | '?' | '^' | ',' | '|' | ':' => &rest[1..],
                 // a C++ expression a directive takes
                 '"' => match rest[1..].find('"') {
                     Some(end) => &rest[end + 2..],
@@ -925,7 +904,7 @@ impl Records {
                         None => return (None, Some("`custom<` without its `>`".into())),
                     }
                 }
-                _ => match ["type(", "functional-type(", "qualified(", "attr-dict-with-keyword", "attr-dict", "prop-dict", "oilist("].iter().find(|w| rest.starts_with(**w)) {
+                _ => match ["type(", "functional-type(", "qualified(", "attr-dict-with-keyword", "attr-dict", "prop-dict", "oilist(", "oilist ("].iter().find(|w| rest.starts_with(**w)) {
                     Some(w) => &rest[w.len()..],
                     None => return (None, Some(format!("directive `{}`", rest.split([' ', '(']).next().unwrap_or(rest)))),
                 },

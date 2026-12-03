@@ -1880,6 +1880,12 @@ impl<'a> Operation<'a> {
             _ => None,
         });
         let rest = self.ty.results.len().checked_sub(results.iter().filter(|f| !f.variadic).count()).ok_or_else(|| Error("too few results".into()))?;
+        // several variadic groups have the same size each (`SameVariadicResultSize`)
+        let groups = results.iter().filter(|f| f.variadic).count().max(1);
+        if rest % groups != 0 {
+            return Err("the variadic results are not of the same size".into());
+        }
+        let rest = rest / groups;
         let mut at = 0;
         for f in results {
             let n = if f.variadic { rest } else { 1 };
@@ -2059,7 +2065,27 @@ impl Format<'_> {
         for (i, e) in elems.iter().enumerate() {
             match e {
                 Elem::Lit(l) if l.trim().is_empty() => {}
+                // a new line the printer starts: nothing to read
+                Elem::Lit("\\n") => {}
                 Elem::Lit(l) => p.expect_lit(l)?,
+                Elem::Either { anchor, then, other } => {
+                    if self.group_ahead(then, p).or_else(|e| p.err(e.0))? {
+                        self.read(then, outer.get(i + 1).or(after), r, p)?;
+                        // the regions of the other side: empty
+                        for n in Elem::all_names(other) {
+                            if let Ok(f) = self.field(n)
+                                && f.role == Role::Region
+                                && r.get(f).is_none()
+                            {
+                                let empty = p.ir.region(p.seg);
+                                r.set(f, Content::of(&empty).or_else(|e| p.err(e.0))?);
+                            }
+                        }
+                    } else {
+                        self.absent(anchor, then, r, p)?;
+                        self.read(other, outer.get(i + 1).or(after), r, p)?;
+                    }
+                }
                 Elem::Group { anchor, elems } => {
                     if self.group_ahead(elems, p).or_else(|e| p.err(e.0))? {
                         self.read(elems, outer.get(i + 1).or(after), r, p)?;
@@ -2146,8 +2172,9 @@ impl Format<'_> {
                             p.ws();
                             Got::Attr(Attribute::str(&p.sym_name()?))
                         }
+                        // an attribute of its own kind: no `: type` after it
                         Role::Prop { dialect: Some(_), .. } if { p.ws(); p.at(b'#') } => {
-                            Got::Attr(p.attr()?)
+                            Got::Attr(p.bare_attr()?)
                         }
                         Role::Prop { dialect: Some(_), .. } if let Some((ns, m)) = f.keyword_dialect() => {
                             p.ws();
@@ -2242,6 +2269,13 @@ impl Format<'_> {
                     let var = ty_var(p, n)?;
                     let one = |p: &mut Parser<'a, '_>| match var.role {
                         Role::Type { strip: Some(d), .. } if !*qualified && { p.ws(); p.at(b'<') } => p.stripped_ty(d).map(|t| vec![t]),
+                        // `ref to t`: `!wasmssa<local ref to t>`
+                        Role::Type { strip: Some("wasmssa.local"), .. } if !*qualified && p.rest().starts_with("ref ") => {
+                            p.expect_lit("ref")?;
+                            p.expect_lit("to")?;
+                            let t = p.ty()?;
+                            Ok(vec![Type::Extended(alloc::boxed::Box::new(crate::common::Extended { name: crate::Str::Borrowed("wasmssa"), body: Some(crate::Str::Owned(format!("<local ref to {t}>"))), params: Vec::new() }))])
+                        }
                         _ => self.types(&var, p),
                     };
                     let ts = one(p)?;
@@ -2326,11 +2360,12 @@ impl Format<'_> {
         let counts: Vec<Option<usize>> = names.iter().zip(&vars).map(|x| if open(x) { r.values(x.0).map(<[_]>::len) } else { Some(1) }).collect();
         let fixed: usize = counts.iter().flatten().sum();
         let unknown = counts.iter().filter(|c| c.is_none()).count();
-        if unknown > 1 || ts.len() < fixed || (unknown == 0 && ts.len() != fixed) {
+        // several of unknown size: the same size each (`SameVariadicResultSize`)
+        if ts.len() < fixed || (unknown == 0 && ts.len() != fixed) || (unknown > 1 && (ts.len() - fixed) % unknown != 0) {
             return p.err(format!("expected {} types in the function type", names.len()));
         }
         let mut ts = ts.into_iter();
-        let rest = ts.len() - fixed;
+        let rest = (ts.len() - fixed) / unknown.max(1);
         for ((n, v), c) in names.iter().zip(&vars).zip(&counts) {
             let take = c.unwrap_or(rest);
             let mine: Vec<Type<'a>> = ts.by_ref().take(take).collect();
@@ -2402,7 +2437,7 @@ impl Format<'_> {
         }
         for e in elems {
             match e {
-                Elem::Group { anchor, elems } => self.absent(anchor, elems, r, p)?,
+                Elem::Group { anchor, elems } | Elem::Either { anchor, then: elems, .. } => self.absent(anchor, elems, r, p)?,
                 Elem::OiList(clauses) => self.absent(anchor, clauses, r, p)?,
                 _ => {}
             }
@@ -2464,6 +2499,13 @@ impl Format<'_> {
                 }
                 (None, Role::Type { infer: Some(Infer::I1), .. }) => vec![Type::I1],
                 (None, Role::Type { infer: Some(Infer::I1Like(var)), .. }) => vec![r.bound(var).and_then(|t| t.first()).ok_or_else(undetermined)?.i1_like(); if f.variadic { self.arity(f, &r, results) } else { 1 }],
+                (None, Role::Type { infer: Some(Infer::DomainOf(var)), .. }) => match r.bound(var).and_then(|t| t.first()) {
+                    Some(Type::Extended(ext)) => match ext.smt_domain().ok_or_else(undetermined)? {
+                        ts if ext.name == "smt.func" => ts,
+                        ts => vec![ts.into_iter().next().ok_or_else(undetermined)?; if f.variadic { self.arity(f, &r, results) } else { 1 }],
+                    },
+                    _ => return Err(undetermined()),
+                },
                 (None, Role::Type { infer: Some(Infer::ElemOf(var)), .. }) => {
                     let elem: Type<'a> = match r.bound(var).and_then(|t| t.first()) {
                         Some(Type::Complex(elem)) => (**elem).clone(),

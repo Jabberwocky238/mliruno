@@ -1,6 +1,6 @@
 use mlirformat::{Attribute, Const, Scalar, Type};
 
-use crate::{OpData, OpId, Rewriter, ValueId};
+use crate::{OpId, Rewriter, ValueId};
 use mlirformat::spirv;
 
 fn scalar_or_splat<'a>(ty: &Type<'a>, v: i128) -> Attribute<'a> {
@@ -19,31 +19,24 @@ fn i32_operands(rw: &Rewriter<'_, '_>, op: OpId) -> Option<(ValueId, ValueId, Ty
 
 /// spirv ops spirv-webgpu-prepare builds with a rewriter.
 pub trait WebgpuBuild<'a> {
-    fn spirv(&mut self, name: &str, ops: &[ValueId], ty: &Type<'a>) -> ValueId;
     fn spirv_constant(&mut self, ty: &Type<'a>, v: i128) -> ValueId;
     fn extended_mul(&mut self, op: OpId, lhs: ValueId, rhs: ValueId, ty: &Type<'a>, signed: bool);
 }
 
 impl<'a> WebgpuBuild<'a> for Rewriter<'_, 'a> {
-    fn spirv(&mut self, name: &str, ops: &[ValueId], ty: &Type<'a>) -> ValueId {
-        let o = self.create(OpData::build(name).operands(ops), core::slice::from_ref(ty));
-        self.body[o].results[0]
-    }
-
     fn spirv_constant(&mut self, ty: &Type<'a>, v: i128) -> ValueId {
-        let o = self.gen_attrs::<spirv::ConstantOp>(&[], core::slice::from_ref(ty), alloc::vec![mlirformat::NamedAttr::of("value", scalar_or_splat(ty, v))]);
-        self.body[o].results[0]
+        self.put(spirv::ConstantOp::new(scalar_or_splat(ty, v), ty.clone()))
     }
 
     fn extended_mul(&mut self, op: OpId, lhs: ValueId, rhs: ValueId, ty: &Type<'a>, signed: bool) {
         let mask = self.spirv_constant(ty, (1 << 16) - 1);
         let c16 = self.spirv_constant(ty, 16);
         let c0 = self.spirv_constant(ty, 0);
-        let low = |rw: &mut Self, v| rw.spirv("spirv.BitwiseAnd", &[v, mask], ty);
-        let high = |rw: &mut Self, v| rw.spirv("spirv.ShiftRightLogical", &[v, c16], ty);
+        let low = |rw: &mut Self, v| rw.put(spirv::BitwiseAndOp::new(v, mask, ty.clone()));
+        let high = |rw: &mut Self, v| rw.put(spirv::ShiftRightLogicalOp::new(v, c16, rw.body[c16].ty.clone(), ty.clone()));
         let sign = |rw: &mut Self, v| {
-            let s = rw.spirv("spirv.ShiftRightArithmetic", &[v, c16], ty);
-            rw.spirv("spirv.ShiftRightLogical", &[s, c16], ty)
+            let s = rw.put(spirv::ShiftRightArithmeticOp::new(v, c16, rw.body[c16].ty.clone(), ty.clone()));
+            rw.put(spirv::ShiftRightLogicalOp::new(s, c16, rw.body[c16].ty.clone(), ty.clone()))
         };
         let (ll, lh) = (low(self, lhs), high(self, lhs));
         let le = if signed { sign(self, lhs) } else { c0 };
@@ -56,22 +49,22 @@ impl<'a> WebgpuBuild<'a> for Rewriter<'_, 'a> {
                 if i + j >= 4 || *l == c0 || *r == c0 {
                     continue;
                 }
-                let mul = self.spirv("spirv.IMul", &[*l, *r], ty);
-                let cur = self.gen_or_fold::<spirv::IAddOp>(&[res[i + j], mul], core::slice::from_ref(ty))[0];
+                let mul = self.put(spirv::IMulOp::new(*l, *r, ty.clone()));
+                let cur = self.emit_or_fold(spirv::IAddOp::new(res[i + j], mul, ty.clone()))[0];
                 res[i + j] = low(self, cur);
                 if i + j + 1 != 4 {
                     let h = high(self, cur);
-                    res[i + j + 1] = self.gen_or_fold::<spirv::IAddOp>(&[res[i + j + 1], h], core::slice::from_ref(ty))[0];
+                    res[i + j + 1] = self.emit_or_fold(spirv::IAddOp::new(res[i + j + 1], h, ty.clone()))[0];
                 }
             }
         }
         let combine = |rw: &mut Self, l, h| {
-            let hb = rw.spirv("spirv.ShiftLeftLogical", &[h, c16], ty);
-            rw.spirv("spirv.BitwiseOr", &[l, hb], ty)
+            let hb = rw.put(spirv::ShiftLeftLogicalOp::new(h, c16, rw.body[c16].ty.clone(), ty.clone()));
+            rw.put(spirv::BitwiseOrOp::new(l, hb, ty.clone()))
         };
         let (lo, hi) = (combine(self, res[0], res[1]), combine(self, res[2], res[3]));
         let rt = self.body[self.body[op].results[0]].ty.clone();
-        let v = self.spirv("spirv.CompositeConstruct", &[lo, hi], &rt);
+        let v = self.put(spirv::CompositeConstructOp::new(alloc::vec![lo, hi], alloc::vec![self.body[lo].ty.clone(), self.body[hi].ty.clone()], rt.clone()));
         self.replace_op(op, &[v]);
     }
 }
@@ -126,12 +119,12 @@ fn expand_carry_borrow(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId, sub: b
     rw.set_before(op);
     let one = rw.spirv_constant(&ty, 1);
     let zero = rw.spirv_constant(&ty, 0);
-    let out = rw.spirv(if sub { "spirv.ISub" } else { "spirv.IAdd" }, &[l, r], &ty);
+    let out = if sub { rw.put(spirv::ISubOp::new(l, r, ty.clone())) } else { rw.put(spirv::IAddOp::new(l, r, ty.clone())) };
     let wrapped = if sub { [l, r] } else { [out, l] };
-    let cmp = rw.spirv("spirv.ULessThan", &wrapped, &ty.with_element(Type::I1));
-    let flag = rw.spirv("spirv.Select", &[cmp, one, zero], &ty);
+    let cmp = rw.put(spirv::ULessThanOp::new(wrapped[0], wrapped[1], rw.body[wrapped[0]].ty.clone(), ty.with_element(Type::I1).clone()));
+    let flag = rw.put(spirv::SelectOp::new(cmp, one, zero, rw.body[cmp].ty.clone(), ty.clone()));
     let rt = rw.body[rw.body[op].results[0]].ty.clone();
-    let v = rw.spirv("spirv.CompositeConstruct", &[out, flag], &rt);
+    let v = rw.put(spirv::CompositeConstructOp::new(alloc::vec![out, flag], alloc::vec![rw.body[out].ty.clone(), rw.body[flag].ty.clone()], rt.clone()));
     rw.replace_op(op, &[v]);
     true
 }

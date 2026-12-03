@@ -3,9 +3,10 @@ use alloc::vec::Vec;
 
 use mlirformat::{ApFloat, Attribute, Const, FloatKind, Scalar, ShapedKind, Type};
 
-use crate::{AmdChipset, OpData, OpId, Pattern, PatternSet, Rewriter, ValueId};
+use crate::{AmdChipset, OpId, Pattern, PatternSet, Rewriter, ValueId};
 use mlirformat::vector;
 use mlirformat::arith;
+use mlirformat::{amdgpu, llvm, rocdl};
 
 type Rw<'r, 'a> = Rewriter<'r, 'a>;
 
@@ -50,7 +51,6 @@ fn zero_attr<'a>(elem: &Type<'_>) -> Attribute<'a> {
 }
 
 trait Build<'a> {
-    fn mk(&mut self, data: OpData<'a>, ty: Type<'a>) -> ValueId;
     fn vextract(&mut self, v: ValueId, pos: &[i64]) -> ValueId;
     fn vinsert(&mut self, v: ValueId, dest: ValueId, pos: &[i64]) -> ValueId;
     fn extract_slice(&mut self, v: ValueId, offsets: &[i64], sizes: &[i64]) -> ValueId;
@@ -62,21 +62,16 @@ trait Build<'a> {
 }
 
 impl<'a> Build<'a> for Rw<'_, 'a> {
-    fn mk(&mut self, data: OpData<'a>, ty: Type<'a>) -> ValueId {
-        let o = self.create(data, &[ty]);
-        self.body[o].results[0]
-    }
-
     fn vextract(&mut self, v: ValueId, pos: &[i64]) -> ValueId {
         let (shape, elem) = vshape(&self.body[v].ty).expect("a vector");
         let rest = &shape[pos.len()..];
         let ty = if rest.is_empty() { elem } else { vty(rest, &elem) };
-        self.mk(OpData::build("vector.extract").operands(&[v]).with("static_position", Attribute::dense_i64(pos)), ty)
+        self.put(vector::ExtractOp::new(v, alloc::vec![], Attribute::dense_i64(pos), self.body[v].ty.clone(), Type::Index, ty))
     }
 
     fn vinsert(&mut self, v: ValueId, dest: ValueId, pos: &[i64]) -> ValueId {
         let ty = self.body[dest].ty.clone();
-        self.mk(OpData::build("vector.insert").operands(&[v, dest]).with("static_position", Attribute::dense_i64(pos)), ty)
+        self.put(vector::InsertOp::new(v, dest, alloc::vec![], Attribute::dense_i64(pos), self.body[v].ty.clone(), Type::Index, ty))
     }
 
     fn extract_slice(&mut self, v: ValueId, offsets: &[i64], sizes: &[i64]) -> ValueId {
@@ -84,29 +79,30 @@ impl<'a> Build<'a> for Rw<'_, 'a> {
         let mut dims = sizes.to_vec();
         dims.extend_from_slice(&shape[sizes.len()..]);
         let strides = vec![1; offsets.len()];
-        self.mk(OpData::build("vector.extract_strided_slice").operands(&[v]).with("offsets", Attribute::int_array(offsets)).with("sizes", Attribute::int_array(sizes)).with("strides", Attribute::int_array(&strides)), vty(&dims, &elem))
+        self.put(vector::ExtractStridedSliceOp::new(v, Attribute::int_array(offsets), Attribute::int_array(sizes), Attribute::int_array(&strides), self.body[v].ty.clone(), vty(&dims, &elem)))
     }
 
     fn insert_slice(&mut self, v: ValueId, dest: ValueId, offsets: &[i64]) -> ValueId {
         let ty = self.body[dest].ty.clone();
         let rank = vshape(&self.body[v].ty).map_or(0, |(s, _)| s.len());
-        self.mk(OpData::build("vector.insert_strided_slice").operands(&[v, dest]).with("offsets", Attribute::int_array(offsets)).with("strides", Attribute::int_array(&vec![1; rank])), ty)
+        self.put(vector::InsertStridedSliceOp::new(v, dest, Attribute::int_array(offsets), Attribute::int_array(&vec![1; rank]), self.body[v].ty.clone(), ty))
     }
 
     fn shape_cast(&mut self, v: ValueId, ty: Type<'a>) -> ValueId {
-        self.mk(OpData::build("vector.shape_cast").operands(&[v]), ty)
+        self.put(vector::ShapeCastOp::new(v, self.body[v].ty.clone(), ty))
     }
 
     fn splat(&mut self, v: ValueId, ty: Type<'a>) -> ValueId {
-        self.gen_or_fold::<vector::BroadcastOp>(&[v], &[ty])[0]
+        let vt = self.body[v].ty.clone();
+        self.emit_or_fold(vector::BroadcastOp::new(v, vt, ty))[0]
     }
 
     fn cast_f32_to(&mut self, des: Type<'a>, v: ValueId) -> ValueId {
         let bits = des.element_type().bit_width().unwrap_or(32);
         match bits {
             32 => v,
-            b if b < 32 => self.mk(OpData::build("arith.truncf").operands(&[v]), des),
-            _ => self.mk(OpData::build("arith.extf").operands(&[v]), des),
+            b if b < 32 => self.put(arith::TruncF::new(v, None, None, self.body[v].ty.clone(), des)),
+            _ => self.put(arith::ExtF::new(v, None, self.body[v].ty.clone(), des)),
         }
     }
 
@@ -114,8 +110,8 @@ impl<'a> Build<'a> for Rw<'_, 'a> {
         let f32t = Type::Float(FloatKind::F32);
         match self.body[v].ty.bit_width().unwrap_or(32) {
             32 => v,
-            b if b < 32 => self.mk(OpData::build("arith.extf").operands(&[v]), f32t),
-            _ => self.mk(OpData::build("arith.truncf").operands(&[v]), f32t),
+            b if b < 32 => self.put(arith::ExtF::new(v, None, self.body[v].ty.clone(), f32t)),
+            _ => self.put(arith::TruncF::new(v, None, None, self.body[v].ty.clone(), f32t)),
         }
     }
 }
@@ -192,7 +188,7 @@ impl Pattern for ArithToAmdgpuPattern {
 
 impl ArithToAmdgpuPattern {
     fn zero<'a>(rw: &mut Rw<'_, 'a>, elem: &Type<'_>) -> ValueId {
-        rw.mk(OpData::build("arith.constant").with("value", zero_attr(elem)), elem.owned())
+        rw.put(arith::Constant::new(zero_attr(elem), elem.owned()))
     }
 
     fn ext_f8(&self, rw: &mut Rw<'_, '_>, op: OpId) -> bool {
@@ -208,7 +204,7 @@ impl ArithToAmdgpuPattern {
         let f32t = Type::Float(FloatKind::F32);
         rw.set_before(op);
         let Some((in_shape, in_e)) = vec_in else {
-            let f = rw.mk(OpData::build("amdgpu.ext_packed_fp8").operands(&[input]).with("index", Attribute::i32(0)), f32t);
+            let f = rw.put(amdgpu::ExtPackedFp8Op::new(input, Attribute::i32(0), rw.body[input].ty.clone(), f32t));
             let r = rw.cast_f32_to(out_elem, f);
             rw.replace_op(op, &[r]);
             return true;
@@ -218,7 +214,7 @@ impl ArithToAmdgpuPattern {
         if in_shape.is_empty() {
             let splat = rw.splat(zero, out_ty.clone());
             let s = rw.vextract(input, &[]);
-            let e = rw.mk(OpData::build("arith.extf").operands(&[s]), out_elem.clone());
+            let e = rw.put(arith::ExtF::new(s, None, rw.body[s].ty.clone(), out_elem.clone()));
             let r = rw.vinsert(e, splat, &[]);
             rw.replace_op(op, &[r]);
             return true;
@@ -237,11 +233,11 @@ impl ArithToAmdgpuPattern {
             let mut j = 0;
             while j < this {
                 if i + j + 1 < n {
-                    let fs = rw.mk(OpData::build("amdgpu.ext_packed_fp8").operands(&[slice]).with("index", Attribute::i32(j / 2)), vty(&[2], &f32t));
+                    let fs = rw.put(amdgpu::ExtPackedFp8Op::new(slice, Attribute::i32(j / 2), rw.body[slice].ty.clone(), vty(&[2], &f32t)));
                     let t = rw.cast_f32_to(vty(&[2], &out_elem), fs);
                     result = rw.insert_slice(t, result, &[i + j]);
                 } else {
-                    let f = rw.mk(OpData::build("amdgpu.ext_packed_fp8").operands(&[slice]).with("index", Attribute::i32(j / 2 * 2)), f32t.clone());
+                    let f = rw.put(amdgpu::ExtPackedFp8Op::new(slice, Attribute::i32(j / 2 * 2), rw.body[slice].ty.clone(), f32t.clone()));
                     let t = rw.cast_f32_to(out_elem.clone(), f);
                     result = rw.vinsert(t, result, &[i + j]);
                 }
@@ -264,7 +260,7 @@ impl ArithToAmdgpuPattern {
         let cst = |rw: &mut Rw<'_, 'a>, x: f64| -> Option<ValueId> {
             let s = Scalar::Float(ApFloat::from_f64(sk, x)?);
             let value: Attribute<'_> = if vshape(&st).is_some() { Const::splat(s, st.clone()).into() } else { Const::scalar(s, st.clone()).into() };
-            Some(rw.mk(OpData::build("arith.constant").with("value", value), st.clone()))
+            Some(rw.put(arith::Constant::new(value, st.clone())))
         };
         let min_c = cst(rw, -max)?;
         let max_c = cst(rw, max)?;
@@ -278,19 +274,18 @@ impl ArithToAmdgpuPattern {
         let is_inf = cmp(rw, 1, source, inf);
         let is_neg_inf = cmp(rw, 1, source, neg_inf);
         let is_nan = cmp(rw, 14, source, source);
-        let or1 = rw.mk(OpData::build("arith.ori").operands(&[is_inf, is_neg_inf]), i1.clone());
-        let non_finite = rw.mk(OpData::build("arith.ori").operands(&[or1, is_nan]), i1);
-        let below = rw.mk(OpData::build("arith.maximumf").operands(&[source, min_c]), st.clone());
-        let clamped = rw.mk(OpData::build("arith.minimumf").operands(&[below, max_c]), st.clone());
-        Some(rw.mk(OpData::build("arith.select").operands(&[non_finite, source, clamped]), st))
+        let or1 = rw.put(arith::OrI::new(is_inf, is_neg_inf, i1.clone()));
+        let non_finite = rw.put(arith::OrI::new(or1, is_nan, i1));
+        let below = rw.put(arith::MaximumF::new(source, min_c, None, st.clone()));
+        let clamped = rw.put(arith::MinimumF::new(below, max_c, None, st.clone()));
+        Some(rw.put(arith::Select::new(non_finite, source, clamped, rw.body[non_finite].ty.clone(), st)))
     }
 
     fn trunc_2x(rw: &mut Rw<'_, '_>, ty: &Type<'_>, a: ValueId, b: Option<ValueId>, word: i64, existing: Option<ValueId>) -> ValueId {
-        let mut ops = vec![a];
-        ops.extend(b);
-        ops.extend(existing);
-        let data = OpData::build("amdgpu.packed_trunc_2xfp8").operands(&ops).segments(&[1, usize::from(b.is_some()), usize::from(existing.is_some())]).with("wordIndex", Attribute::i32(word));
-        rw.mk(data, ty.owned())
+        let at = rw.body[a].ty.clone();
+        let existing: Vec<ValueId> = existing.into_iter().collect();
+        let et = rw.body.types(&existing);
+        rw.put(amdgpu::PackedTrunc2xFp8Op::new(a, b.into_iter().collect(), existing, Attribute::i32(word), at.clone(), at, et, ty.owned()))
     }
 
     fn trunc_f8(&self, rw: &mut Rw<'_, '_>, op: OpId, saturate: bool) -> bool {
@@ -327,7 +322,7 @@ impl ArithToAmdgpuPattern {
         let zero = Self::zero(rw, &out_elem);
         if out_shape.is_empty() {
             let s = rw.vextract(input, &[]);
-            let t = rw.mk(OpData::build("arith.truncf").operands(&[s]), out_elem.clone());
+            let t = rw.put(arith::TruncF::new(s, None, None, rw.body[s].ty.clone(), out_elem.clone()));
             let r = rw.vinsert(t, zero, &[]);
             rw.replace_op(op, &[r]);
             return true;
@@ -379,9 +374,9 @@ impl ArithToAmdgpuPattern {
         }
         let f32t = Type::Float(FloatKind::F32);
         rw.set_before(op);
-        let pk = |rw: &mut Rw<'_, '_>, a: ValueId, b: ValueId| rw.mk(OpData::build("rocdl.cvt.pkrtz").operands(&[a, b]), vty(&[2], &Type::Float(FloatKind::F16)));
+        let pk = |rw: &mut Rw<'_, '_>, a: ValueId, b: ValueId| rw.put(rocdl::CvtPkRtz::new(a, b, rw.body[a].ty.clone(), rw.body[b].ty.clone(), vty(&[2], &Type::Float(FloatKind::F16))));
         let Some((in_shape, in_e)) = vshape(&rw.body[input].ty) else {
-            let b = rw.mk(OpData::build("llvm.mlir.poison"), f32t);
+            let b = rw.put(llvm::PoisonOp::new(f32t));
             let p = pk(rw, input, b);
             let r = rw.vextract(p, &[0]);
             rw.replace_op(op, &[r]);
@@ -400,7 +395,7 @@ impl ArithToAmdgpuPattern {
         while i < n {
             let this = n.min(i + 2) - i;
             let a = rw.vextract(input, &[i]);
-            let mut b = rw.mk(OpData::build("llvm.mlir.poison"), f32t.clone());
+            let mut b = rw.put(llvm::PoisonOp::new(f32t.clone()));
             if this == 2 {
                 b = rw.vextract(input, &[i + 1]);
             }
@@ -449,25 +444,29 @@ impl ArithToAmdgpuPattern {
             None => f32t.clone(),
         };
         match scale_ty.element_type().bit_width().unwrap_or(32) {
-            b if b < 32 => scale = rw.mk(OpData::build("arith.extf").operands(&[scale]), scale_f32),
-            b if b > 32 => scale = rw.mk(OpData::build("arith.truncf").operands(&[scale]), scale_f32),
+            b if b < 32 => scale = rw.put(arith::ExtF::new(scale, None, rw.body[scale].ty.clone(), scale_f32)),
+            b if b > 32 => scale = rw.put(arith::TruncF::new(scale, None, None, rw.body[scale].ty.clone(), scale_f32)),
             _ => {}
         }
         let (in_bits, out_bits) = (in_elem.bit_width().unwrap_or(8) as i64, out_elem.bit_width().unwrap_or(8) as i64);
         let (in_width, out_width) = if ext { (32 / in_bits, 2) } else { (2, 32 / out_bits) };
         let res_ty = vty(&[if ext { 2 } else { out_width }], &out_elem);
         let ext_op = |rw: &mut Rw<'_, '_>, src: ValueId, s: ValueId, index: i64, existing: Option<ValueId>| {
-            let mut ops = vec![src, s];
-            ops.extend(existing);
-            let name = if ext { "amdgpu.scaled_ext_packed" } else { "amdgpu.packed_scaled_trunc" };
-            rw.mk(OpData::build(name).operands(&ops).with("index", Attribute::i32(index)), res_ty.clone())
+            let (st, sct) = (rw.body[src].ty.clone(), rw.body[s].ty.clone());
+            if ext {
+                rw.put(amdgpu::ScaledExtPackedOp::new(src, s, Attribute::i32(index), st, sct, res_ty.clone()))
+            } else {
+                let existing: Vec<ValueId> = existing.into_iter().collect();
+                let et = rw.body.types(&existing);
+                rw.put(amdgpu::PackedScaledTruncOp::new(src, s, existing, Attribute::i32(index), st, sct, et, res_ty.clone()))
+            }
         };
-        let zero_of = |rw: &mut Rw<'_, '_>| rw.mk(OpData::build("arith.constant").with("value", zero_attr(&out_elem)), out_elem.clone());
+        let zero_of = |rw: &mut Rw<'_, '_>| rw.put(arith::Constant::new(zero_attr(&out_elem), out_elem.clone()));
         let Some((in_shape, _)) = vshape(&rw.body[input].ty) else {
             if !ext {
                 let _ = zero_of(rw);
             }
-            let cast = rw.mk(OpData::build("vector.broadcast").operands(&[input]), vty(&[1], &in_elem));
+            let cast = rw.put(vector::BroadcastOp::new(input, rw.body[input].ty.clone(), vty(&[1], &in_elem)));
             let r = ext_op(rw, cast, scale, 0, None);
             let r = rw.vextract(r, &[0]);
             rw.replace_op(op, &[r]);
@@ -515,7 +514,7 @@ impl ArithToAmdgpuPattern {
                         let slice = rw.extract_slice(blk1, &[i], &[out_w]);
                         ext_op(rw, slice, uniform, 0, None)
                     } else {
-                        let mut acc = rw.mk(OpData::build("vector.broadcast").operands(&[zero]), res_ty.clone());
+                        let mut acc = rw.put(vector::BroadcastOp::new(zero, rw.body[zero].ty.clone(), res_ty.clone()));
                         let mut j = 0;
                         while j < out_w {
                             let in_w = in_width.min(out_w - j);

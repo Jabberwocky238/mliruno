@@ -57,7 +57,7 @@ mod bufferizable {
 
     use mlirformat::Error;
 
-    use crate::{buffer_of, is_tensor, AliasingOperand, AliasingValue, AnalysisState, Body, BufferRelation, Bufferizable, BufferizationOptions, Def, OpData, OpId, Rewriter, ValueId};
+    use crate::{buffer_of, is_tensor, AliasingOperand, AliasingValue, AnalysisState, Body, BufferRelation, Bufferizable, BufferizationOptions, Def, OpId, Rewriter, ValueId};
 use mlirformat::interfaces::types::{Operand};
 
     pub(super) struct Assuming;
@@ -115,7 +115,7 @@ use mlirformat::interfaces::types::{Operand};
             for v in rw.body[op].operands().to_vec() {
                 new.push(if is_tensor(&rw.body[v].ty) { buffer_of(rw, o, v)? } else { v });
             }
-            rw.replace_with(op, OpData::named(alloc::string::String::from(rw.body[op].name())).operands(&new), &[]);
+            rw.modify(op, |b| b.set_operands(op, new));
             Ok(())
         }
     }

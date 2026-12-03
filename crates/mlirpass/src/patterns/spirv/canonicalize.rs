@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 use mlirformat::spirv_types::SpirvType;
 use mlirformat::{ApInt, Attribute, Const, Scalar, Type};
 
-use crate::{Body, Fold, Folded, OpData, OpId, Rewriter, ValueId};
+use crate::{Body, Fold, Folded, OpId, Rewriter, ValueId};
 use mlirformat::spirv;
 
 pub struct Folder<'x, 'a> {
@@ -312,7 +312,7 @@ fn fold_binary<'a>(a: &Const<'a>, b: &Const<'a>, ty: &Type<'a>, f: impl Fn(ApInt
 
 fn construct<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, parts: &[ValueId]) {
     let ty = rw.body[rw.body[op].results[0]].ty.clone();
-    rw.replace_gen::<spirv::CompositeConstructOp>(op, parts, &[ty]);
+    { let o_: &[ValueId] = parts; rw.replace_by(op, spirv::CompositeConstructOp::new(o_[0..].to_vec(), rw.body.types(&o_[0..]), ty)) };
 }
 
 fn constant_pair<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, first: Attribute<'a>, second: Attribute<'a>) {
@@ -363,48 +363,91 @@ fn mul_extended(rw: &mut Rewriter<'_, '_>, op: OpId, signed: bool) -> bool {
     true
 }
 
-fn negate_compare(rw: &mut Rewriter<'_, '_>, op: OpId, from: &str, to: &str) -> bool {
-    let Some(cmp) = rw.body.def_op(rw.body[op].operands()[0]).filter(|d| rw.body[*d].name() == from) else { return false };
+/// The equality comparisons `spirv.LogicalNot` of one negates
+#[derive(Clone, Copy)]
+enum Eq {
+    IEqual,
+    INotEqual,
+    LogicalEqual,
+    LogicalNotEqual,
+}
+
+impl Eq {
+    fn def(self, b: &Body<'_>, v: ValueId) -> Option<OpId> {
+        match self {
+            Eq::IEqual => b.def_of::<spirv::IEqualOp>(v),
+            Eq::INotEqual => b.def_of::<spirv::INotEqualOp>(v),
+            Eq::LogicalEqual => b.def_of::<spirv::LogicalEqualOp>(v),
+            Eq::LogicalNotEqual => b.def_of::<spirv::LogicalNotEqualOp>(v),
+        }
+    }
+
+    fn op<'a>(self, l: ValueId, r: ValueId, lt: Type<'a>, ty: Type<'a>) -> alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a> {
+        use alloc::boxed::Box;
+        match self {
+            Eq::IEqual => Box::new(spirv::IEqualOp::new(l, r, lt, ty)),
+            Eq::INotEqual => Box::new(spirv::INotEqualOp::new(l, r, lt, ty)),
+            Eq::LogicalEqual => Box::new(spirv::LogicalEqualOp::new(l, r, lt, ty)),
+            Eq::LogicalNotEqual => Box::new(spirv::LogicalNotEqualOp::new(l, r, lt, ty)),
+        }
+    }
+}
+
+fn negate_compare(rw: &mut Rewriter<'_, '_>, op: OpId, from: Eq, to: Eq) -> bool {
+    let Some(cmp) = from.def(rw.body, rw.body[op].operands()[0]) else { return false };
     let ops = rw.body[cmp].operands();
     let ty = rw.body[rw.body[op].results[0]].ty.clone();
-    rw.replace_with(op, OpData::build(to).operands(&ops), &[ty]);
+    let lt = rw.body[ops[0]].ty.clone();
+    rw.replace_box(op, to.op(ops[0], ops[1], lt, ty));
     true
 }
 
 fn clamp(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-    const PAIRS: [(&str, &str); 6] = [
-        ("spirv.FOrdLessThan", "spirv.GL.FClamp"),
-        ("spirv.FOrdLessThanEqual", "spirv.GL.FClamp"),
-        ("spirv.SLessThan", "spirv.GL.SClamp"),
-        ("spirv.SLessThanEqual", "spirv.GL.SClamp"),
-        ("spirv.ULessThan", "spirv.GL.UClamp"),
-        ("spirv.ULessThanEqual", "spirv.GL.UClamp"),
+    type Find = for<'b> fn(&Body<'b>, ValueId) -> Option<OpId>;
+    #[derive(Clone, Copy)]
+    enum Clamp {
+        F,
+        S,
+        U,
+    }
+    let pairs: [(Find, Clamp); 6] = [
+        (|b, v| b.def_of::<spirv::FOrdLessThanOp>(v), Clamp::F),
+        (|b, v| b.def_of::<spirv::FOrdLessThanEqualOp>(v), Clamp::F),
+        (|b, v| b.def_of::<spirv::SLessThanOp>(v), Clamp::S),
+        (|b, v| b.def_of::<spirv::SLessThanEqualOp>(v), Clamp::S),
+        (|b, v| b.def_of::<spirv::ULessThanOp>(v), Clamp::U),
+        (|b, v| b.def_of::<spirv::ULessThanEqualOp>(v), Clamp::U),
     ];
     let b = &*rw.body;
-    let def = |v: ValueId, name: &str| b.def_op(v).filter(|d| b[*d].name() == name);
+    let select = |v: ValueId| b.def_of::<spirv::SelectOp>(v);
     let [c, t, f] = b[op].operands()[..] else { return false };
-    let found = PAIRS.iter().find_map(|(cmp, clamp)| {
-        let outer = def(c, cmp)?;
+    let found = pairs.iter().find_map(|(cmp, clamp)| {
+        let outer = cmp(b, c)?;
         let [l, r] = b[outer].operands()[..] else { return None };
         let first = (|| {
-            let inner = def(l, "spirv.Select")?;
+            let inner = select(l)?;
             let [ic, it, if_] = b[inner].operands()[..] else { return None };
-            let icmp = def(ic, cmp)?;
+            let icmp = cmp(b, ic)?;
             let [min, input] = b[icmp].operands()[..] else { return None };
             (it == input && if_ == min && r == f && t == l).then_some([input, min, f])
         })();
         let second = || {
-            let inner = def(f, "spirv.Select")?;
+            let inner = select(f)?;
             let [ic, it, if_] = b[inner].operands()[..] else { return None };
-            let icmp = def(ic, cmp)?;
+            let icmp = cmp(b, ic)?;
             let [input, min] = b[icmp].operands()[..] else { return None };
             (l == t && r == input && it == min && if_ == input).then_some([input, min, t])
         };
         Some((*clamp, first.or_else(second)?))
     });
-    let Some((name, args)) = found else { return false };
+    let Some((clamp, [x, y, z])) = found else { return false };
     let ty = rw.body[rw.body[op].results[0]].ty.clone();
-    rw.replace_with(op, OpData::build(name).operands(&args), &[ty]);
+    let (xt, yt, zt) = (rw.body[x].ty.clone(), rw.body[y].ty.clone(), rw.body[z].ty.clone());
+    match clamp {
+        Clamp::F => rw.replace_by(op, spirv::GLFClampOp::new(x, y, z, xt, yt, zt, ty)),
+        Clamp::S => rw.replace_by(op, spirv::GLSClampOp::new(x, y, z, xt, yt, zt, ty)),
+        Clamp::U => rw.replace_by(op, spirv::GLUClampOp::new(x, y, z, xt, yt, zt, ty)),
+    };
     true
 }
 
@@ -418,7 +461,7 @@ impl SpirvCanon {
         let mut ops = rw.body[parent].operands();
         ops.extend_from_slice(&rw.body[op].operands()[1..]);
         let ty = rw.body[rw.body[op].results[0]].ty.clone();
-        rw.replace_gen::<spirv::AccessChainOp>(op, &ops, &[ty]);
+        { let o_: &[ValueId] = &ops; rw.replace_by(op, spirv::AccessChainOp::new(o_[0], o_[1..].to_vec(), rw.body[o_[0]].ty.clone(), rw.body.types(&o_[1..]), ty)) };
         true
     }
 
@@ -477,22 +520,22 @@ impl SpirvCanon {
 
     #[rewrite(spirv::LogicalNotOp, benefit = 2)]
     fn convert_logical_not_of_i_equal<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: spirv::LogicalNotOp<'a>) -> bool {
-        negate_compare(rw, op, "spirv.IEqual", "spirv.INotEqual")
+        negate_compare(rw, op, Eq::IEqual, Eq::INotEqual)
     }
 
     #[rewrite(spirv::LogicalNotOp, benefit = 2)]
     fn convert_logical_not_of_i_not_equal<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: spirv::LogicalNotOp<'a>) -> bool {
-        negate_compare(rw, op, "spirv.INotEqual", "spirv.IEqual")
+        negate_compare(rw, op, Eq::INotEqual, Eq::IEqual)
     }
 
     #[rewrite(spirv::LogicalNotOp, benefit = 2)]
     fn convert_logical_not_of_logical_equal<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: spirv::LogicalNotOp<'a>) -> bool {
-        negate_compare(rw, op, "spirv.LogicalEqual", "spirv.LogicalNotEqual")
+        negate_compare(rw, op, Eq::LogicalEqual, Eq::LogicalNotEqual)
     }
 
     #[rewrite(spirv::LogicalNotOp, benefit = 2)]
     fn convert_logical_not_of_logical_not_equal<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: spirv::LogicalNotOp<'a>) -> bool {
-        negate_compare(rw, op, "spirv.LogicalNotEqual", "spirv.LogicalEqual")
+        negate_compare(rw, op, Eq::LogicalNotEqual, Eq::LogicalEqual)
     }
 
     #[rewrite(spirv::SelectOp, benefit = 4)]
@@ -525,16 +568,12 @@ impl SpirvCanon {
         if ptr != b[fs].operands()[0] || b[ts].all_attrs() != b[fs].all_attrs() || !scalar_or_vector {
             return false;
         }
-        let attrs = b[ts].all_attrs();
+        let Some(store) = b[ts].typed::<spirv::StoreOp>().cloned() else { return false };
         let cond = b[br].operands()[0];
         rw.set_before(op);
         let sel = rw.emit(spirv::SelectOp::new(cond, tv, fv, rw.body[cond].ty.clone(), ty.clone()));
         let sel = rw.body[sel].results[0];
-        let mut store = OpData::build("spirv.Store").operands(&[ptr, sel]);
-        for a in attrs {
-            store.set(&a.name, a.value.unwrap_or(Attribute::Unit));
-        }
-        rw.create(store, &[]);
+        rw.emit(spirv::StoreOp { value: sel, value_ty: ty, ..store });
         rw.erase_op(op);
         true
     }

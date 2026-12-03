@@ -1,12 +1,12 @@
-use crate::{OpData, OpId, Rewriter};
+use crate::{OpId, Rewriter};
 use mlirformat::omp;
 
 pub struct OmpCanon;
 
 #[crate::patterns]
 impl OmpCanon {
-    #[rewrite("omp.atomic.update", name = "OmpAtomicUpdate")]
-    fn atomic_update(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(omp::AtomicUpdateOp, name = "OmpAtomicUpdate")]
+    fn atomic_update<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, u: omp::AtomicUpdateOp<'a>) -> bool {
         let b = &*rw.body;
         let Some(&block) = b[op].regions().first().and_then(|r| b[*r].blocks.first()) else { return false };
         let Some(first) = b.first_op(block) else { return false };
@@ -18,13 +18,8 @@ impl OmpCanon {
             rw.erase_op(op);
             return true;
         }
-        let mut data = OpData::build("omp.atomic.write").operands(&[b[op].operands()[0], yielded]);
-        for name in ["hint", "memory_order"] {
-            if let Some(v) = b[op].get(name) {
-                data.set(name, v);
-            }
-        }
-        rw.replace_with(op, data, &[]);
+        let yt = b[yielded].ty.clone();
+        rw.replace_by(op, omp::AtomicWriteOp::new(u.x, yielded, u.hint, u.memory_order, u.x_ty, yt));
         true
     }
 }

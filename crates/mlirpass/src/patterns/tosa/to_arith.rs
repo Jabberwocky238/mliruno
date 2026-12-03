@@ -7,7 +7,7 @@ use mlirformat::arith::CmpIPredicate;
 use mlirformat::{arith, Attribute, Shaped, Type};
 
 use crate::FromOp;
-use crate::{ConversionRewriter, OpData, OpId, ValueId};
+use crate::{ConversionRewriter, OpId, ValueId};
 use mlirformat::{ApInt, Const, Scalar};
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
@@ -36,13 +36,19 @@ impl<'a> Sc<'_, '_, 'a, '_> {
         self.cr.emit(arith::Constant::new(attr, ty.clone()))
     }
 
-    fn op(&mut self, name: &str, ops: &[ValueId], ty: &Type<'a>) -> ValueId {
-        self.cr.build(OpData::build(name).operands(ops), ty.clone())
+    fn extui(&mut self, v: ValueId, ty: &Type<'a>) -> ValueId {
+        let vt = self.cr.ty(v);
+        self.cr.emit(arith::ExtUI::new(v, false, vt, ty.clone()))
     }
 
-    fn same(&mut self, name: &str, a: ValueId, b: ValueId) -> ValueId {
-        let ty = self.cr.rw.body[a].ty.clone();
-        self.op(name, &[a, b], &ty)
+    fn extsi(&mut self, v: ValueId, ty: &Type<'a>) -> ValueId {
+        let vt = self.cr.ty(v);
+        self.cr.emit(arith::ExtSI::new(v, vt, ty.clone()))
+    }
+
+    fn trunci(&mut self, v: ValueId, ty: &Type<'a>) -> ValueId {
+        let vt = self.cr.ty(v);
+        self.cr.emit(arith::TruncI::new(v, None, vt, ty.clone()))
     }
 
     fn cmp(&mut self, pred: i64, a: ValueId, b: ValueId) -> ValueId {
@@ -52,7 +58,8 @@ impl<'a> Sc<'_, '_, 'a, '_> {
 
     fn select(&mut self, c: ValueId, a: ValueId, b: ValueId) -> ValueId {
         let ty = self.cr.rw.body[a].ty.clone();
-        self.op("arith.select", &[c, a, b], &ty)
+        let ct = self.cr.ty(c);
+        self.cr.emit(arith::Select::new(c, a, b, ct, ty))
     }
 
     fn ty(&self, v: ValueId) -> Type<'a> {
@@ -60,27 +67,27 @@ impl<'a> Sc<'_, '_, 'a, '_> {
     }
 
     fn add(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.same("arith.addi", a, b)
+        self.cr.emit(arith::AddI::new(a, b, None, self.cr.ty(a)))
     }
 
     fn sub(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.same("arith.subi", a, b)
+        self.cr.emit(arith::SubI::new(a, b, None, self.cr.ty(a)))
     }
 
     fn mul(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.same("arith.muli", a, b)
+        self.cr.emit(arith::MulI::new(a, b, None, self.cr.ty(a)))
     }
 
     fn shl(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.same("arith.shli", a, b)
+        self.cr.emit(arith::ShLI::new(a, b, None, self.cr.ty(a)))
     }
 
     fn shr(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.same("arith.shrsi", a, b)
+        self.cr.emit(arith::ShRSI::new(a, b, false, self.cr.ty(a)))
     }
 
     fn shrui(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        self.same("arith.shrui", a, b)
+        self.cr.emit(arith::ShRUI::new(a, b, false, self.cr.ty(a)))
     }
 }
 
@@ -117,7 +124,7 @@ impl TosaToArith {
         Sc { cr, rt }
     }
 
-    #[convert("tosa.apply_scale", benefit = 100, when = rescale)]
+    #[convert(tosa::ApplyScaleOp, benefit = 100, when = rescale)]
     #[ops(s)]
     fn generic(s: &mut Sc<'_, '_, '_, '_>, value: ValueId, mult: ValueId, shift: ValueId, round: Rounding) -> Option<ValueId> {
         let double = round.0?;
@@ -126,11 +133,11 @@ impl TosaToArith {
         let zero = s.cst(&vt, 0);
         let one64 = s.cst(&i64t, 1);
         let thirty_one = s.cst(&i32t, 31);
-        let shift32 = s.op("arith.extui", &[shift], &i32t);
-        let value64 = if vt.element_type() != &Type::int(64) { s.op("arith.extsi", &[value], &i64t) } else { value };
-        let m64 = s.op("arith.extsi", &[mult], &i64t);
+        let shift32 = s.extui(shift, &i32t);
+        let value64 = if vt.element_type() != &Type::int(64) { s.extsi(value, &i64t) } else { value };
+        let m64 = s.extsi(mult, &i64t);
         let mut mul = value64 * m64;
-        let shift64 = s.op("arith.extui", &[shift32], &i64t);
+        let shift64 = s.extui(shift32, &i64t);
         mul = mul + s.shrui(one64 << shift64, one64);
         if double {
             let up = s.cst(&i64t, HALF_ROUND);
@@ -140,10 +147,10 @@ impl TosaToArith {
             let valid = s.cmp(CmpIPredicate::sgt as i64, shift32, thirty_one);
             mul = s.select(valid, val, mul);
         }
-        Some(s.op("arith.trunci", &[mul >> shift64], &i32t))
+        Some(s.trunci(mul >> shift64, &i32t))
     }
 
-    #[convert("tosa.apply_scale", benefit = 200, when = rescale && use_32)]
+    #[convert(tosa::ApplyScaleOp, benefit = 200, when = rescale && use_32)]
     #[ops(s)]
     fn bits32(s: &mut Sc<'_, '_, '_, '_>, value: ValueId, mult: ValueId, shift: ValueId, round: Rounding) -> Option<ValueId> {
         let double = round.0?;
@@ -152,7 +159,7 @@ impl TosaToArith {
         }
         let rt = s.rt.clone();
         let i32t = Sc::container(Type::int(32), &rt);
-        let shift32 = s.op("arith.extui", &[shift], &i32t);
+        let shift32 = s.extui(shift, &i32t);
         let zero = s.cst(&i32t, 0);
         let one = s.cst(&i32t, 1);
         let two = s.cst(&i32t, 2);
@@ -181,13 +188,13 @@ impl TosaToArith {
         let new_low = low + bit;
         let wrapped = s.cmp(CmpIPredicate::ugt as i64, low, new_low);
         low = new_low;
-        high = high + s.op("arith.extui", &[wrapped], &i32t);
+        high = high + s.extui(wrapped, &i32t);
         let bit = one << (shr - one);
         let bit = s.select(round_high, bit, zero);
         high = (high + bit) << shl >> shr;
         low = s.shrui(low, shift32);
         low = s.select(over, zero, low);
         let result = low + high;
-        Some(if rt.element_type() != &Type::int(32) { s.op("arith.trunci", &[result], &rt) } else { result })
+        Some(if rt.element_type() != &Type::int(32) { s.trunci(result, &rt) } else { result })
     }
 }

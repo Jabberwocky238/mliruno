@@ -1,12 +1,13 @@
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::tensor;
 
 use mlirformat::{Attribute, Dim, ShapedKind, Shaped, Type};
 
 use crate::Build;
 use crate::patterns::{VectorBuild, elem, vshape};
 use mlirformat::interfaces::types::Ofr;
-use crate::{Body, MemrefLayout, OpData, OpId, Pattern, PatternSet, Rewriter, ValueId};
+use crate::{Body, MemrefLayout, OpId, Pattern, PatternSet, Rewriter, ValueId};
 use mlirformat::{AffineExpr, AffineMap, Trait};
 use mlirformat::{arith, scf, scf_hand, vector};
 use mlirformat::memref;
@@ -164,7 +165,7 @@ fn bools<'a>(v: &[bool]) -> Attribute<'a> {
 
 impl<'a> Rw<'_, 'a> {
     fn cidx(&mut self, v: i64) -> ValueId {
-        self.gen1_attrs::<arith::Constant>(&[], Type::Index, alloc::vec![mlirformat::NamedAttr::of("value", Attribute::index(v))])
+        self.put(arith::Constant::new(Attribute::index(v), Type::Index))
     }
 
     fn add_apply(&mut self, a: ValueId, b: ValueId) -> ValueId {
@@ -173,50 +174,36 @@ impl<'a> Rw<'_, 'a> {
     }
 
     fn xfer_read(&mut self, vt: Type<'a>, base: ValueId, indices: &[ValueId], map: &AffineMap, padding: ValueId, mask: Option<ValueId>, in_bounds: &[bool]) -> OpId {
-        let mut ops = vec![base];
-        ops.extend(indices);
-        ops.push(padding);
-        ops.extend(mask);
-        let data = OpData::build("vector.transfer_read").operands(&ops).segments(&[1, indices.len(), 1, usize::from(mask.is_some())]).with("permutation_map", Attribute::from(map)).with("in_bounds", bools(in_bounds));
-        self.make(data, &[vt])
+        let (bt, pt) = (self.body[base].ty.clone(), self.body[padding].ty.clone());
+        let mask: Vec<ValueId> = mask.into_iter().collect();
+        let mt = self.body.types(&mask);
+        self.emit(vector::TransferReadOp::new(base, indices.to_vec(), padding, mask, Attribute::from(map), bools(in_bounds), bt, Type::Index, pt, mt, vt))
     }
 
     fn xfer_write(&mut self, ty: Option<Type<'a>>, vec: ValueId, base: ValueId, indices: &[ValueId], map: &AffineMap, mask: Option<ValueId>, in_bounds: &[bool]) -> OpId {
-        let mut ops = vec![vec, base];
-        ops.extend(indices);
-        ops.extend(mask);
-        let data = OpData::build("vector.transfer_write").operands(&ops).segments(&[1, 1, indices.len(), usize::from(mask.is_some())]).with("permutation_map", Attribute::from(map)).with("in_bounds", bools(in_bounds));
-        let types: Vec<Type<'a>> = ty.into_iter().collect();
-        self.make(data, &types)
+        let (vt, bt) = (self.body[vec].ty.clone(), self.body[base].ty.clone());
+        let mask: Vec<ValueId> = mask.into_iter().collect();
+        let mt = self.body.types(&mask);
+        self.emit(vector::TransferWriteOp::new(vec, base, indices.to_vec(), mask, Attribute::from(map), bools(in_bounds), vt, bt, Type::Index, mt, ty.into_iter().collect()))
     }
 
     fn mload(&mut self, buf: ValueId, indices: &[ValueId]) -> ValueId {
         let ty = elem(&self.body[buf].ty).clone();
-        let mut ops = vec![buf];
-        ops.extend(indices);
-        let mut data = OpData::build("memref.load").operands(&ops);
-        if indices.is_empty() {
-            data.remove("nontemporal");
-            data.remove("invariant");
-        }
-        self.make1(data, ty)
+        let bt = self.body[buf].ty.clone();
+        self.put(memref::LoadOp::new(buf, indices.to_vec(), None, None, None, bt, Type::Index, ty))
     }
 
     fn mstore(&mut self, v: ValueId, buf: ValueId, indices: &[ValueId]) {
-        let mut ops = vec![v, buf];
-        ops.extend(indices);
-        let mut data = OpData::build("memref.store").operands(&ops);
-        if indices.is_empty() {
-            data.remove("nontemporal");
-        }
-        self.make(data, &[]);
+        let (vt, bt) = (self.body[v].ty.clone(), self.body[buf].ty.clone());
+        self.emit(memref::StoreOp::new(v, buf, indices.to_vec(), None, None, vt, bt, Type::Index));
     }
 
     fn extract_dyn(&mut self, v: ValueId, i: ValueId) -> ValueId {
         let ty = self.body[v].ty.clone();
         let (s, sc) = vshape(&ty).expect("a vector");
         let rt = if s.len() == 1 { elem(&ty).clone() } else { Type::vector(&s[1..], &sc[1..], elem(&ty).clone()) };
-        self.gen1_attrs::<vector::ExtractOp>(&[v, i], rt, alloc::vec![mlirformat::NamedAttr::of("static_position", Attribute::dense_i64(&[Dim::DYNAMIC]))])
+        let vt = self.body[v].ty.clone();
+        self.put(vector::ExtractOp::new(v, alloc::vec![i], Attribute::dense_i64(&[Dim::DYNAMIC]), vt, Type::Index, rt))
     }
 
     fn mixed_extract(&mut self, v: ValueId, pos: &[Ofr]) -> ValueId {
@@ -224,26 +211,25 @@ impl<'a> Rw<'_, 'a> {
         let (s, sc) = vshape(&ty).expect("a vector");
         let rt = if s.len() == pos.len() { elem(&ty).clone() } else { Type::vector(&s[pos.len()..], &sc[pos.len()..], elem(&ty).clone()) };
         let (st, dy) = split(pos);
-        let mut ops = vec![v];
-        ops.extend(dy);
-        self.gen1_attrs::<vector::ExtractOp>(&ops, rt, alloc::vec![mlirformat::NamedAttr::of("static_position", Attribute::dense_i64(&st))])
+        self.put(vector::ExtractOp::new(v, dy.to_vec(), Attribute::dense_i64(&st), ty, Type::Index, rt))
     }
 
     fn mixed_insert(&mut self, v: ValueId, dest: ValueId, pos: &[Ofr]) -> ValueId {
         let ty = self.body[dest].ty.clone();
         let (st, dy) = split(pos);
-        let mut ops = vec![v, dest];
-        ops.extend(dy);
-        self.gen1_attrs::<vector::InsertOp>(&ops, ty, alloc::vec![mlirformat::NamedAttr::of("static_position", Attribute::dense_i64(&st))])
+        let vt = self.body[v].ty.clone();
+        self.put(vector::InsertOp::new(v, dest, dy.to_vec(), Attribute::dense_i64(&st), vt, Type::Index, ty))
     }
 
     fn print(&mut self, v: Option<ValueId>, punct: &str) -> OpId {
-        let data = OpData::build("vector.print").operands(&v.into_iter().collect::<Vec<_>>()).with("punctuation", Attribute::dialect_with("vector.punctuation", punct));
-        self.make(data, &[])
+        let source: Vec<ValueId> = v.into_iter().collect();
+        let st = self.body.types(&source);
+        self.emit(vector::PrintOp::new(source, Some(Attribute::dialect_with("vector.punctuation", punct)), None, st))
     }
 
     fn bare_for(&mut self, lb: ValueId, ub: ValueId, step: ValueId) -> OpId {
-        let op = self.body.gen_op::<scf_hand::For>(&[lb, ub, step], &[]);
+        let region = self.new_region();
+        let op = self.body.emit(scf_hand::For::new(lb, ub, step, alloc::vec![], false, region, Type::Index, alloc::vec![]));
         let r = self.body.add_region(op);
         let blk = self.body.add_block(r, &[(Type::Index, None)]);
         let y = self.body.emit(scf::YieldOp::new(alloc::vec![], alloc::vec![]));
@@ -253,8 +239,12 @@ impl<'a> Rw<'_, 'a> {
 
     fn dim_of(&mut self, v: ValueId, d: usize) -> ValueId {
         let i = self.cidx(d as i64);
-        let name = if matches!(&self.body[v].ty, Type::Shaped(s) if s.kind == ShapedKind::Tensor) { "tensor.dim" } else { "memref.dim" };
-        self.create_or_fold(OpData::build(name).operands(&[v, i]), &[Type::Index])[0]
+        let vt = self.body[v].ty.clone();
+        if matches!(&vt, Type::Shaped(s) if s.kind == ShapedKind::Tensor) {
+            self.emit_or_fold(tensor::DimOp::new(v, i, vt, Type::Index, Type::Index))[0]
+        } else {
+            self.emit_or_fold(memref::DimOp::new(v, i, vt, Type::Index, Type::Index))[0]
+        }
     }
 
     fn xfer_indices(&mut self, x: &Xfer<'a>, iv: ValueId) -> Vec<ValueId> {
@@ -270,12 +260,12 @@ impl<'a> Rw<'_, 'a> {
         if let (false, Some(d)) = (x.in_bounds0(), dim) {
             let size = self.dim_of(x.base, d);
             let idx = self.add_apply(x.indices[d], iv);
-            cond = Some(self.gen1_attrs::<arith::CmpI>(&[size, idx], Type::int(1), alloc::vec![mlirformat::NamedAttr::of("predicate", Attribute::i64(4))]));
+            cond = Some(self.put(arith::CmpI::new(arith::CmpIPredicate::sgt, size, idx, Type::Index, Type::int(1))));
         }
         if let Some(m) = x.mask.filter(|_| x.mask_rank(self.body) == 1 && !x.broadcast0()) {
             let mc = self.extract_dyn(m, iv);
             cond = Some(match cond {
-                Some(c) => self.gen1::<arith::AndI>(&[c, mc], Type::int(1)),
+                Some(c) => self.put(arith::AndI::new(c, mc, Type::int(1))),
                 None => mc,
             });
         }
@@ -294,11 +284,11 @@ impl<'a> Rw<'_, 'a> {
         let saved = self.ip;
         self.set_start(block);
         let memref = |t: &Type<'a>| Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(Vec::new()), elem: t.clone().into(), extras: Vec::new() }));
-        let data = self.make1(OpData::build("memref.alloca").segments(&[0, 0]), memref(&x.vt));
+        let data = self.put(memref::AllocaOp::new(alloc::vec![], alloc::vec![], None, Type::Index, Type::Index, memref(&x.vt)));
         let mut mask = None;
         if let Some(m) = x.mask {
             let mt = self.body[m].ty.clone();
-            let buf = self.make1(OpData::build("memref.alloca").segments(&[0, 0]), memref(&mt));
+            let buf = self.put(memref::AllocaOp::new(alloc::vec![], alloc::vec![], None, Type::Index, Type::Index, memref(&mt)));
             self.set_before(op);
             self.mstore(m, buf, &[]);
             mask = Some(self.mload(buf, &[]));
@@ -850,8 +840,8 @@ fn decompose_print(rw: &mut Rw<'_, '_>, op: OpId) -> bool {
         let (ss, st, tt) = (with(width, mlirformat::Signedness::Signless), with(legal, mlirformat::Signedness::Signless), with(legal, signedness));
         value = rw.put(vector::BitCastOp::new(value, rw.body[value].ty.clone(), ss));
         if rw.body[value].ty != st {
-            let ext = if width == 1 || signedness == mlirformat::Signedness::Unsigned { "arith.extui" } else { "arith.extsi" };
-            value = rw.make1(OpData::build(ext).operands(&[value]), st);
+            let vt = rw.body[value].ty.clone();
+            value = if width == 1 || signedness == mlirformat::Signedness::Unsigned { rw.put(arith::ExtUI::new(value, false, vt, st)) } else { rw.put(arith::ExtSI::new(value, vt, st)) };
         }
         value = rw.put(vector::BitCastOp::new(value, rw.body[value].ty.clone(), tt.clone()));
         vt = tt;
@@ -964,7 +954,7 @@ fn scalable_transpose_write(rw: &mut Rw<'_, '_>, op: OpId, o: VectorToScfOptions
             Ofr::V(v) => *v,
             Ofr::C(c) => rw.cidx(*c),
         }).collect();
-        slice_mask = Some(rw.gen1::<vector::CreateMaskOp>(&vals, Type::vector(&shape[1..], &sc[1..], Type::int(1))));
+        slice_mask = Some({ let o_: &[ValueId] = &vals; rw.put(vector::CreateMaskOp::new(o_[0..].to_vec(), Type::Index, Type::vector(&shape[1..], &sc[1..], Type::int(1)))) });
     }
     let inits: Vec<ValueId> = if x.tensor { vec![x.base] } else { Vec::new() };
     let in_bounds_rest = x.in_bounds.get(1..).unwrap_or(&[]).to_vec();
@@ -973,7 +963,7 @@ fn scalable_transpose_write(rw: &mut Rw<'_, '_>, op: OpId, o: VectorToScfOptions
     let f = rw.build_for(lb, ub, step, &inits, &mut |rw, iv, args| {
         let xi = rw.xfer_indices(&x, iv);
         let els: Vec<ValueId> = slices.iter().map(|s| rw.extract_dyn(*s, iv)).collect();
-        let sv = rw.gen1::<vector::FromElementsOp>(&els, slice_ty.clone());
+        let sv = { let o_: &[ValueId] = &els; rw.put(vector::FromElementsOp::new(o_[0..].to_vec(), rw.body.types(&o_[0..]), slice_ty.clone())) };
         let dest = args.first().copied().unwrap_or(x.base);
         let ty = x.tensor.then(|| rw.body[dest].ty.clone());
         let w = rw.xfer_write(ty, sv, dest, &xi, &map, slice_mask, &in_bounds_rest);

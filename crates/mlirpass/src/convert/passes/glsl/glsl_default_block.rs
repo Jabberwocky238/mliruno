@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use mlirformat::spirv_types::{SpirvDecoration, SpirvMember, SpirvType};
 use mlirformat::{Attribute, Dim, Error, Op, Type};
 
-use crate::{A, Body, Heads, OpData, OpId, Quiet, Rewriter, Run, Symbol, pass};
+use crate::{Body, Heads, OpId, Quiet, Rewriter, Run, Symbol, pass};
 use mlirformat::glsl::{GlslGlobal, GlslLoad, GlslShader, Storage};
 use mlirformat::arith;
 
@@ -155,7 +155,7 @@ impl GlslDefaultBlock {
     fn loose_in<'a>(body: &Body<'a>, shader: OpId) -> Result<Vec<(u32, String, Type<'a>, OpId)>, Error> {
         let mut found = Vec::new();
         for g in body.ops(body.top_block(shader)) {
-            if *body[g].name() == *<GlslGlobal<'_> as Op<'_>>::spec().name {
+            if body[g].is::<GlslGlobal>() {
                 let head = body.head::<GlslGlobal>(g)?;
                 if GlslDefaultBlock::loose(&head) {
                     let name = String::from(Symbol::defined(&head.sym_name)?);
@@ -192,7 +192,7 @@ impl GlslDefaultBlock {
         let ty = Std140::block(&tys, vec![SpirvDecoration { name: String::from("Block"), value: None }])?;
         let mut loads = Vec::new();
         body.walk(shader, &mut |o| loads.push(o));
-        loads.retain(|&o| *body[o].name() == *<GlslLoad<'_> as Op<'_>>::spec().name);
+        loads.retain(|&o| body[o].is::<GlslLoad>());
         let word = |v: u32| Attribute::of_int(i128::from(v), Type::int(32));
         let locations = Attribute::Array(all.iter().map(|f| word(f.0)).collect());
         let (starts, _, _) = Std140::members(&tys)?;
@@ -202,36 +202,31 @@ impl GlslDefaultBlock {
             Std140::leaves(&f.2, start, &mut leaves)?;
             offsets.extend(leaves.into_iter().zip(f.0..).map(|(o, l)| Attribute::Array(vec![word(l), word(o)])));
         }
-        let data = OpData::build(<GlslGlobal<'_> as Op<'_>>::spec().name)
-            .with("sym_name", Attribute::str(GlslDefaultBlock::NAME))
-            .with("ty", Attribute::Type(ty))
-            .with("storage", A::from(Storage::Uniform as i64).into())
-            .with("binding", word(self.binding))
-            .with(GlslDefaultBlock::LOCATIONS, locations)
-            .with(GlslDefaultBlock::OFFSETS, Attribute::Array(offsets));
+        let global = GlslGlobal::new(Attribute::str(GlslDefaultBlock::NAME), ty, Storage::Uniform, None, Some(self.binding), None, false, false, None, None);
         let mut quiet = Quiet;
         let mut rw = Rewriter::new(body, &mut quiet);
         rw.set_before(found[0].3);
-        rw.create(data, &[]);
+        let g = rw.emit(global);
+        rw.body[g].set(GlslDefaultBlock::LOCATIONS, locations);
+        rw.body[g].set(GlslDefaultBlock::OFFSETS, Attribute::Array(offsets));
         for load in loads {
-            let Some(var) = rw.body[load].get("var").and_then(|v| match v {
-                Attribute::SymbolRef(p) if p.len() == 1 => Some(String::from(p[0].trim_matches('"'))),
-                _ => None,
-            }) else {
-                continue;
+            let Some(old) = rw.body[load].typed::<GlslLoad>().cloned() else { continue };
+            let var = match &old.var {
+                Attribute::SymbolRef(p) if p.len() == 1 => String::from(p[0].trim_matches('"')),
+                _ => continue,
             };
             if !found.iter().any(|f| f.1 == var) {
                 continue;
             }
             let Some(k) = all.iter().position(|f| f.1 == var) else { continue };
             rw.set_before(load);
-            let at = rw.emit(arith::Constant::new(word(u32::try_from(k).unwrap_or(u32::MAX)), Type::int(32)));
-            let mut operands = vec![rw.body[at].results[0]];
-            operands.extend(rw.body[load].operands().iter().copied());
+            let at = rw.put(arith::Constant::new(word(u32::try_from(k).unwrap_or(u32::MAX)), Type::int(32)));
+            let mut indices = vec![at];
+            indices.extend(old.indices.iter().copied());
+            let mut index_types = vec![Type::int(32)];
+            index_types.extend(old.index_types.iter().cloned());
             let result = rw.body[load].results[0];
-            let ty = rw.body[result].ty.clone();
-            let new = rw.create(OpData::build(<GlslLoad<'_> as Op<'_>>::spec().name).operands(&operands).with("var", Attribute::SymbolRef(vec![String::from(GlslDefaultBlock::NAME).into()])), &[ty]);
-            let v = rw.body[new].results[0];
+            let v = rw.put(GlslLoad { var: Attribute::SymbolRef(vec![String::from(GlslDefaultBlock::NAME).into()]), indices, index_types, ..old });
             rw.replace_all_uses(result, v);
             rw.erase_op(load);
         }
@@ -246,7 +241,7 @@ impl Run for GlslDefaultBlock {
     fn run<'a>(&self, body: &mut Body<'a>, op: OpId, _: &crate::Exec<'_>) -> Result<(), Error> {
         let mut shaders = Vec::new();
         body.walk(op, &mut |o| shaders.push(o));
-        shaders.retain(|&o| *body[o].name() == *<GlslShader<'_> as Op<'_>>::spec().name);
+        shaders.retain(|&o| body[o].is::<GlslShader>());
         let all = GlslDefaultBlock::union(body, &shaders)?;
         if all.is_empty() {
             return Ok(());

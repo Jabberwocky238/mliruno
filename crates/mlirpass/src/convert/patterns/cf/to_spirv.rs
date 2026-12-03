@@ -1,9 +1,10 @@
 use alloc::vec::Vec;
 use mlirformat::cf;
+use mlirformat::spirv;
 
 use crate::patterns;
 
-use crate::{BlockId, ConversionRewriter, OpData, OpId, Quiet, Rewriter, ValueId};
+use crate::{BlockId, ConversionRewriter, OpId, Quiet, Rewriter, ValueId};
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -38,7 +39,8 @@ impl CfToSpirv {
         if !Self::legalize_args(cr, dest) {
             return false;
         }
-        cr.replace_new(op, OpData::build("spirv.Branch").operands(&args).successors(&[dest]), &[]);
+        let t = cr.rw.body.types(&args);
+        cr.replace_by(op, spirv::BranchOp::new(args, dest, t));
         true
     }
 
@@ -52,8 +54,8 @@ impl CfToSpirv {
             return false;
         }
         let (ta, fa) = (&ops[tr], &ops[fr]);
-        let data = OpData::build("spirv.BranchConditional").operands(&[&ops[..1], ta, fa].concat()).successors(&[t, f]).segments(&[1, ta.len(), fa.len()]);
-        cr.replace_new(op, data, &[]);
+        let (ct, tt, ft) = (cr.ty(ops[0]), cr.rw.body.types(ta), cr.rw.body.types(fa));
+        cr.replace_by(op, spirv::BranchConditionalOp::new(ops[0], ta.to_vec(), fa.to_vec(), None, t, f, ct, tt, ft));
         true
     }
 }

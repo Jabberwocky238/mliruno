@@ -4,7 +4,6 @@ use mlirformat::ml_program::{GlobalLoadConstOp, GlobalLoadOp};
 use mlirformat::Attribute;
 
 use crate::{asm_result_names_only, Body, BodyCx, Dialect, OpId, ValueId};
-use mlirformat::memref;
 
 pub struct MlProgramDialect;
 
@@ -51,14 +50,15 @@ impl<'a> OpAsmOpInterface<'a, BodyCx> for GlobalLoadConstOp<'a> {
 
 #[cfg(feature = "dialect.bufferization")]
 mod bufferizable {
+    use mlirformat::ml_program;
     use mlirformat::memref;
-    use alloc::format;
+    
     use alloc::vec::Vec;
 
     use mlirformat::{Attribute, Error, Type};
 
     use super::MlProgramDialect;
-    use crate::{buffer_of, replace_with_buffers, AliasingValue, AnalysisState, Body, Bufferizable, BufferizationOptions, OpData, OpId, Rewriter, ValueId};
+    use crate::{buffer_of, replace_with_buffers, AliasingValue, AnalysisState, Body, Bufferizable, BufferizationOptions, OpId, Rewriter, ValueId};
 use mlirformat::interfaces::types::{Operand};
 
     struct Global;
@@ -106,18 +106,11 @@ use mlirformat::interfaces::types::{Operand};
         }
 
         fn bufferize(&self, rw: &mut Rewriter<'_, '_>, _: &BufferizationOptions, op: OpId) -> Result<(), Error> {
-            let d = rw.body[op].clone();
-            let Some(value) = d.get("value") else { return Err(Error(format!("'{}' op global op must have a value", d.name()))) };
-            let Some(Attribute::Type(t)) = d.get("type") else { return Err(Error("a global without a type".into())) };
-            let ty = identity(&t)?;
-            let mut data = OpData::build("memref.global").with("sym_name", d.get("sym_name").unwrap_or(Attribute::Unit)).with("type", Attribute::Type(ty)).with("initial_value", value);
-            if let Some(v) = d.get("sym_visibility") {
-                data.set("sym_visibility", v.clone());
-            }
-            if d.get("is_mutable").is_none() {
-                data = data.flag("constant");
-            }
-            rw.replace_with(op, data, &[]);
+            let g = rw.body[op].typed::<ml_program::GlobalOp>().ok_or_else(|| Error("expected an ml_program.global".into()))?.clone();
+            let Some(value) = g.value else { return Err(Error("'ml_program.global' op global op must have a value".into())) };
+            let Attribute::Type(t) = &g.type_ else { return Err(Error("a global without a type".into())) };
+            let ty = identity(t)?;
+            rw.replace_by(op, memref::GlobalOp::new(g.sym_name, g.sym_visibility, Attribute::Type(ty), Some(value), !g.is_mutable, None));
             Ok(())
         }
     }

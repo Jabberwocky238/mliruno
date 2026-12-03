@@ -1,6 +1,6 @@
 use alloc::vec::Vec;
 
-use mlirformat::{ApFloat, ApInt, Dim, Op, Scalar, ShapedKind, Type};
+use mlirformat::{ApFloat, ApInt, Dim, Scalar, ShapedKind, Type};
 
 use crate::patterns;
 
@@ -36,8 +36,8 @@ impl MathToSpirv {
         cr.converted(&cr.rw.body[r].ty.clone())
     }
 
-    fn op<'a, T: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, ops: &[ValueId], ty: &Type<'a>) -> ValueId {
-        cr.gen1::<T>(ops, ty.clone())
+    fn op<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, ops: &[ValueId], ty: &Type<'a>) -> ValueId {
+        cr.emit(T::from_operands(&cr.rw.body, &ops, ty.clone()))
     }
 
     fn float<'a>(cr: &mut Cr<'_, 'a, '_>, ty: &Type<'a>, f: impl Fn(mlirformat::FloatKind) -> ApFloat) -> ValueId {
@@ -48,11 +48,11 @@ impl MathToSpirv {
         cr.spirv_const(ty.clone(), attr)
     }
 
-    fn elementwise<'a, T: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions) -> bool {
+    fn elementwise<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: MathSpirvOptions) -> bool {
         Self::checked(cr, op) && ArithToSpirv::elementwise::<T>(cr, op, operands, ArithSpirvOptions { no_wrap: false, emulate_floats: true })
     }
 
-    fn expm1<'a, E: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn expm1<'a, E: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some([x]) = Cr::one_to_one(operands).map(|o| <[ValueId; 1]>::try_from(o).ok()).flatten() else { return false };
         if !Self::checked(cr, op) {
             return false;
@@ -64,7 +64,7 @@ impl MathToSpirv {
         true
     }
 
-    fn log1p<'a, L: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn log1p<'a, L: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some([x]) = Cr::one_to_one(operands).map(|o| <[ValueId; 1]>::try_from(o).ok()).flatten() else { return false };
         if !Self::checked(cr, op) {
             return false;
@@ -72,11 +72,12 @@ impl MathToSpirv {
         let Some(ty) = Self::result_ty(cr, op) else { return false };
         let one = cr.spirv_int_like(&ty, 1);
         let sum = Self::op::<spirv::FAddOp>(cr, &[one, x], &ty);
-        cr.replace_gen::<L>(op, &[sum], &[ty]);
+        let new = L::from_operands(&cr.rw.body, &[sum], ty);
+        cr.replace_by(op, new);
         true
     }
 
-    fn sincos<'a, S: Op<'a>, C: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn sincos<'a, S: crate::convert::from_operands::FromOperands<'a>, C: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some([x]) = Cr::one_to_one(operands).map(|o| <[ValueId; 1]>::try_from(o).ok()).flatten() else { return false };
         if !Self::checked(cr, op) {
             return false;
@@ -102,7 +103,7 @@ impl MathToSpirv {
         }).collect()
     }
 
-    fn log10<'a, L: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn log10<'a, L: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         const LOG10_RECIPROCAL: f64 = 0.4342944819032518276511289189166050822943970058036665661144537832;
         let Some([x]) = Cr::one_to_one(operands).map(|o| <[ValueId; 1]>::try_from(o).ok()).flatten() else { return false };
         if !Self::checked(cr, op) {

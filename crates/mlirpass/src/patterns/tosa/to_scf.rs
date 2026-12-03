@@ -17,7 +17,9 @@ impl TosaToScf {
         let (cond, inputs) = cr.rw.body[op].operands().split_first().map(|(c, i)| (*c, i.to_vec())).expect("tosa.cond_if has a condition");
         let c = Self::extract(&mut cr.rw, cond, &[]);
         let types = cr.rw.body.types(&cr.rw.body[op].results.clone());
-        let new = cr.rw.body.gen_op::<scf_hand::If>(&[c], &types);
+        let (then_region, else_region) = (cr.rw.body.new_region(), cr.rw.body.new_region());
+        let cty = cr.rw.body[c].ty.clone();
+        let new = cr.rw.body.emit(scf_hand::If::new(c, then_region, else_region, cty, types));
         let regions = cr.rw.body[op].regions();
         for src in regions {
             let dst = cr.rw.body.add_region(new);
@@ -39,7 +41,9 @@ impl TosaToScf {
     fn while_loop<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: tosa::WhileOp<'a>) -> bool {
         let inits = cr.rw.body[op].operands();
         let types = cr.rw.body.types(&cr.rw.body[op].results.clone());
-        let new = cr.rw.body.gen_op::<scf_hand::While>(&inits, &types);
+        let (before, after) = (cr.rw.body.new_region(), cr.rw.body.new_region());
+        let ity = cr.rw.body.types(&inits);
+        let new = cr.rw.body.emit(scf_hand::While::new(inits.to_vec(), before, after, ity, types));
         let regions = cr.rw.body[op].regions();
         for (k, src) in regions.into_iter().enumerate() {
             let dst = cr.rw.body.add_region(new);

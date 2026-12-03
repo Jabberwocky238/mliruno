@@ -7,7 +7,7 @@ use crate::pass;
 use mlirformat::{Attribute, Error, Type};
 
 use super::dataflow::Solver;
-use crate::{Body, BlockId, OpData, OpId, Run, ValueId};
+use crate::{Body, BlockId, OpId, Run, ValueId};
 use mlirformat::interfaces::types::{Visibility};
 use mlirformat::Trait;
 
@@ -306,7 +306,7 @@ impl<'a> Body<'a> {
             return;
         }
         let ty = self[v].ty.clone();
-        let p = self.create(OpData::build("rdv.dropped"), &[ty]);
+        let p = self.emit(mlirformat::ub::PoisonOp::new(None, ty));
         let r = self[p].results[0];
         self.replace_all_uses(v, r);
     }
@@ -489,7 +489,7 @@ impl Cleanup {
                 continue;
             }
             if body.has(op, Trait::IsTerminator) {
-                let u = body.create(OpData::build("ub.unreachable"), &[]);
+                let u = body.emit(mlirformat::ub::UnreachableOp::new());
                 body.insert_before(u, op);
             }
             for r in body[op].results.clone() {
@@ -512,7 +512,8 @@ impl Cleanup {
         let loc = body.value_loc(v);
         let poison = Attribute::Extended { ext: alloc::boxed::Box::new(mlirformat::Extended { name: "ub.poison".into(), body: None, params: Vec::new() }), ty: None };
         let block = body[at].parent.expect("placed");
-        let p = body.create_for(block, OpData { loc, ..OpData::build("ub.poison").with("value", poison) }, &[ty]);
+        let p = body.create_op_for(block, alloc::boxed::Box::new(mlirformat::ub::PoisonOp::new(Some(poison), ty)));
+        body[p].set_loc(loc);
         body.insert_before(p, at);
         made.push(p);
         body[p].results[0]

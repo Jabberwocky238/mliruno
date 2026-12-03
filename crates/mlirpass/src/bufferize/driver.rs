@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use mlirformat::{Error, Type};
 
 use super::{is_tensor, AnalysisState, BufferizationOptions};
-use crate::{BlockId, Body, Def, Listener, OpData, OpId, Rewriter, ValueId};
+use crate::{BlockId, Body, Def, Listener, OpId, Rewriter, ValueId};
 use mlirformat::{bufferization, memref};
 use mlirformat::func;
 
@@ -149,12 +149,8 @@ pub fn cast_or_realloc<'a>(rw: &mut Rewriter<'_, 'a>, o: &BufferizationOptions, 
 
 impl BufferizationOptions {
     pub fn create_alloc<'a>(&self, rw: &mut Rewriter<'_, 'a>, ty: &Type<'a>, dynamic: &[ValueId]) -> ValueId {
-        let mut data = OpData::build("memref.alloc").operands(dynamic).segments(&[dynamic.len(), 0]);
-        if self.buffer_alignment != 0 {
-            data.set("alignment", mlirformat::Attribute::i64(self.buffer_alignment as i64));
-        }
-        let a = rw.create(data, core::slice::from_ref(ty));
-        rw.body[a].results[0]
+        let alignment = (self.buffer_alignment != 0).then(|| mlirformat::Attribute::i64(self.buffer_alignment as i64));
+        rw.put(memref::AllocOp::new(dynamic.to_vec(), Vec::new(), alignment, Type::Index, Type::Index, ty.clone()))
     }
 }
 
@@ -298,7 +294,7 @@ pub(crate) fn bufferize_op(body: &mut Body<'_>, o: &BufferizationOptions, root: 
         if body[op].results.iter().all(|r| body[*r].uses.is_empty()) && body.is_memory_effect_free(op) {
             continue;
         }
-        if (body[op].is::<bufferization::ToTensorOp>() || body[op].is::<bufferization::ToBufferOp>()) {
+        if body[op].is::<bufferization::ToTensorOp>() || body[op].is::<bufferization::ToBufferOp>() {
             continue;
         }
         return Err(Error(format!("'{}' op op was not bufferized", body[op].name())));

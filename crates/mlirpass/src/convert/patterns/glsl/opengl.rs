@@ -1,10 +1,11 @@
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::arith;
 
 use mlirformat::spirv_types::SpirvType;
 use mlirformat::{ApFloat, Attribute, Const, FloatKind, Scalar, Type};
 
-use crate::{ArithToSpirv, ConversionRewriter, GlslToSpirv, OpData, ValueId};
+use crate::{ArithToSpirv, ConversionRewriter, GlslToSpirv, ValueId};
 use mlirformat::glsl::Builtin;
 use crate::prelude::*;
 use mlirformat::spirv;
@@ -105,9 +106,6 @@ struct Ops<'c, 'r, 'a, 'p> {
 
 impl<'a> Ops<'_, '_, 'a, '_> {
     const WORD: u32 = 32;
-    const CONSTANT: &'static str = "spirv.Constant";
-    const ARITH_CONSTANT: &'static str = "arith.constant";
-    const CONSTRUCT: &'static str = "spirv.CompositeConstruct";
 
     fn shape(t: &Type<'a>) -> Option<(usize, Type<'a>)> {
         match SpirvType::try_from(t) {
@@ -126,9 +124,6 @@ impl<'a> Ops<'_, '_, 'a, '_> {
         }
     }
 
-    fn op(&mut self, name: &'static str, args: &[ValueId], ty: &Type<'a>) -> ValueId {
-        self.cr.build(OpData::build(name).operands(args), ty.clone())
-    }
 
     fn k(&mut self, v: f32, ty: &Type<'a>) -> ValueId {
         let attr = ArithToSpirv::splat(ty, |_| Scalar::Float(ApFloat { kind: FloatKind::F32, bits: u64::from(v.to_bits()) }));
@@ -136,19 +131,19 @@ impl<'a> Ops<'_, '_, 'a, '_> {
     }
 
     fn mul(&mut self, a: ValueId, b: ValueId, ty: &Type<'a>) -> ValueId {
-        self.op("spirv.FMul", &[a, b], ty)
+        self.cr.emit(spirv::FMulOp::new(a, b, ty.clone()))
     }
 
     fn add(&mut self, a: ValueId, b: ValueId, ty: &Type<'a>) -> ValueId {
-        self.op("spirv.FAdd", &[a, b], ty)
+        self.cr.emit(spirv::FAddOp::new(a, b, ty.clone()))
     }
 
     fn sub(&mut self, a: ValueId, b: ValueId, ty: &Type<'a>) -> ValueId {
-        self.op("spirv.FSub", &[a, b], ty)
+        self.cr.emit(spirv::FSubOp::new(a, b, ty.clone()))
     }
 
     fn neg(&mut self, a: ValueId, ty: &Type<'a>) -> ValueId {
-        self.op("spirv.FNegate", &[a], ty)
+        self.cr.emit(spirv::FNegateOp::new(a, ty.clone()))
     }
 
     fn extract(&mut self, m: ValueId, at: &[u32], ty: &Type<'a>) -> ValueId {
@@ -162,11 +157,12 @@ impl<'a> Ops<'_, '_, 'a, '_> {
     }
 
     fn splat(&mut self, v: ValueId, n: u32, ty: &Type<'a>) -> ValueId {
-        self.op("spirv.CompositeConstruct", &Vec::from_iter((0..n).map(|_| v)), ty)
+        self.vector(&Vec::from_iter((0..n).map(|_| v)), ty)
     }
 
     fn vector(&mut self, lanes: &[ValueId], ty: &Type<'a>) -> ValueId {
-        self.op("spirv.CompositeConstruct", lanes, ty)
+        let types = self.cr.rw.body.types(lanes);
+        self.cr.emit(spirv::CompositeConstructOp::new(lanes.to_vec(), types, ty.clone()))
     }
 
     fn product_difference(&mut self, m: ValueId, Minor([a, b, c, d]): &Minor) -> ValueId {
@@ -190,7 +186,7 @@ impl<'a> Ops<'_, '_, 'a, '_> {
     }
 
     fn asin(&mut self, x: ValueId, ty: &Type<'a>) -> ValueId {
-        let a = self.op("spirv.GL.FAbs", &[x], ty);
+        let a = self.cr.emit(spirv::GLFAbsOp::new(x, ty.clone()));
         let p1 = self.k(Asin::P1, ty);
         let t = self.mul(a, p1, ty);
         let p0 = self.k(Asin::P0, ty);
@@ -203,20 +199,21 @@ impl<'a> Ops<'_, '_, 'a, '_> {
         let t = self.add(half_pi, t, ty);
         let one = self.k(1.0, ty);
         let s = self.sub(one, a, ty);
-        let s = self.op("spirv.GL.Sqrt", &[s], ty);
+        let s = self.cr.emit(spirv::GLSqrtOp::new(s, ty.clone()));
         let t = self.mul(s, t, ty);
         let half_pi = self.k(Asin::HALF_PI, ty);
         let t = self.sub(half_pi, t, ty);
-        let sign = self.op("spirv.GL.FSign", &[x], ty);
+        let sign = self.cr.emit(spirv::GLFSignOp::new(x, ty.clone()));
         self.mul(sign, t, ty)
     }
 
     fn floats(&self, v: ValueId) -> Option<Vec<f32>> {
         let body = &self.cr.rw.body;
         let d = body.def_op(v)?;
-        match &*body[d].name() {
-            Ops::CONSTANT | Ops::ARITH_CONSTANT => {
-                let c = Const::try_from(&body[d].get("value")?).ok()?;
+        let value = body[d].typed::<spirv::ConstantOp>().map(|c| &c.value).or_else(|| body[d].typed::<arith::Constant>().map(|c| &c.value));
+        match value {
+            Some(value) => {
+                let c = Const::try_from(value).ok()?;
                 let n = Ops::lanes(&body[v].ty)? as usize;
                 let one = |s: &Scalar| match s {
                     Scalar::Float(f) if f.kind == FloatKind::F32 => u32::try_from(f.bits).ok().map(f32::from_bits),
@@ -227,14 +224,14 @@ impl<'a> Ops<'_, '_, 'a, '_> {
                     many => many.iter().map(one).collect(),
                 }
             }
-            Ops::CONSTRUCT => {
+            None => {
+                let construct = body[d].typed::<spirv::CompositeConstructOp>()?;
                 let mut out = Vec::new();
-                for &o in &body[d].operands() {
+                for &o in &construct.constituents {
                     out.extend(self.floats(o)?);
                 }
                 Some(out)
             }
-            _ => None,
         }
     }
 
@@ -271,7 +268,7 @@ impl<'a> Ops<'_, '_, 'a, '_> {
 
     fn refract(&mut self, i: ValueId, n: ValueId, eta: ValueId, (lanes, ty): (u32, &Type<'a>)) -> ValueId {
         let f = self.float.clone();
-        let ndi = self.op("spirv.Dot", &[n, i], &f);
+        let ndi = self.cr.emit(spirv::DotOp::new(n, i, self.cr.ty(n), f.clone()));
         let one = self.k(1.0, &f);
         let sq = self.mul(ndi, ndi, &f);
         let k = self.sub(one, sq, &f);
@@ -280,11 +277,11 @@ impl<'a> Ops<'_, '_, 'a, '_> {
         let one = self.k(1.0, &f);
         let k = self.sub(one, k, &f);
         let zero = self.k(0.0, &f);
-        let negative = self.op("spirv.FOrdLessThan", &[k, zero], &Type::I1);
+        let negative = self.cr.emit(spirv::FOrdLessThanOp::new(k, zero, f.clone(), Type::I1));
         let etas = self.splat(eta, lanes, ty);
         let ei = self.mul(etas, i, ty);
         let en = self.mul(eta, ndi, &f);
-        let root = self.op("spirv.GL.Sqrt", &[k], &f);
+        let root = self.cr.emit(spirv::GLSqrtOp::new(k, f.clone()));
         let scale = self.add(en, root, &f);
         let scales = self.splat(scale, lanes, ty);
         let sn = self.mul(scales, n, ty);
@@ -292,7 +289,8 @@ impl<'a> Ops<'_, '_, 'a, '_> {
         let zeros = self.k(0.0, ty);
         let mask_ty = Type::vector(&[i64::from(lanes)], &[], Type::I1);
         let mask = if lanes == 1 { negative } else { self.splat(negative, lanes, &mask_ty) };
-        self.op("spirv.Select", &[mask, zeros, r], ty)
+        let mt = self.cr.ty(mask);
+        self.cr.emit(spirv::SelectOp::new(mask, zeros, r, mt, ty.clone()))
     }
 
     fn det4(&mut self, m: ValueId, column: &Type<'a>) -> ValueId {
@@ -301,7 +299,7 @@ impl<'a> Ops<'_, '_, 'a, '_> {
         let adj0 = self.vector(&adj0, column);
         let col0 = self.extract(m, &[0], column);
         let f = self.float.clone();
-        self.op("spirv.Dot", &[col0, adj0], &f)
+        self.cr.emit(spirv::DotOp::new(col0, adj0, self.cr.ty(col0), f.clone()))
     }
 
     fn inverse(&mut self, m: ValueId, n: u32, (column, ty): (&Type<'a>, &Type<'a>)) -> ValueId {
@@ -344,7 +342,7 @@ impl<'a> Ops<'_, '_, 'a, '_> {
             .iter()
             .map(|lanes| {
                 let v = self.vector(lanes, column);
-                self.op("spirv.FDiv", &[v, dets], column)
+                self.cr.emit(spirv::FDivOp::new(v, dets, column.clone()))
             })
             .collect();
         self.vector(&cols, ty)
@@ -365,14 +363,14 @@ impl GlslToSpirv {
             return Some(v);
         }
         match (func, args, shape) {
-            (Builtin::Normalize, [x], _) if scalar => Some(o.op("spirv.GL.FSign", &[*x], ty)),
+            (Builtin::Normalize, [x], _) if scalar => Some(o.cr.emit(spirv::GLFSignOp::new(*x, ty.clone()))),
             (Builtin::Length, [x], _) if scalar => {
                 let sq = o.mul(*x, *x, ty);
-                Some(o.op("spirv.GL.Sqrt", &[sq], ty))
+                Some(o.cr.emit(spirv::GLSqrtOp::new(sq, ty.clone())))
             }
             (Builtin::Distance, [a, b], _) if scalar => {
                 let d = o.sub(*a, *b, ty);
-                Some(o.op("spirv.GL.FAbs", &[d], ty))
+                Some(o.cr.emit(spirv::GLFAbsOp::new(d, ty.clone())))
             }
             (Builtin::Asin, [x], _) => Some(o.asin(*x, ty)),
             (Builtin::Refract, [i, n, eta], _) => Some(o.refract(*i, *n, *eta, (Ops::lanes(ty)?, ty))),

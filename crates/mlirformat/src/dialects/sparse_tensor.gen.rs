@@ -298,9 +298,7 @@ pub struct AssembleOp<'a> {
 ///     linalg.yield %result : f64
 /// } -> tensor<?x?xf64, #CSR>
 /// ```
-///
-/// Generic form only (an escaped literal).
-#[mlir::op("sparse_tensor.binary", results(output))]
+#[mlir::op("sparse_tensor.binary", format = "$x `,` $y `:` attr-dict type($x) `,` type($y) `to` type($output) `\\n` `overlap` `=` $overlapRegion `\\n` `left` `=` (`identity` $left_identity^):($leftRegion)? `\\n` `right` `=` (`identity` $right_identity^):($rightRegion)?", results(output))]
 pub struct BinaryOp<'a> {
     #[slot(x_ty)]
     pub x: ValueId,
@@ -533,9 +531,7 @@ pub struct ConvertOp<'a> {
 /// %l0, %l1, %l2, %l3 = sparse_tensor.crd_translate dim_to_lvl [%d0, %d1] as #BSR
 ///                    : index, index, index, index
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("sparse_tensor.crd_translate", results(out_crds))]
+#[mlir::op("sparse_tensor.crd_translate", format = "$direction `[` $in_crds `]` `as` $encoder attr-dict `:` type($out_crds)", results(out_crds))]
 pub struct CrdTranslateOp<'a> {
     #[slot(in_crds_ty)]
     pub in_crds: Vec<ValueId>,
@@ -546,7 +542,7 @@ pub struct CrdTranslateOp<'a> {
     #[dtype(is = index)]
     pub in_crds_ty: Type<'a>,
     #[dtype(is = index)]
-    pub out_crds: Type<'a>,
+    pub out_crds: Vec<Type<'a>>,
 }
 
 /// `sparse_tensor.disassemble`: Copies the levels and values of the given sparse tensor
@@ -581,9 +577,7 @@ pub struct CrdTranslateOp<'a> {
 /// // %c_len = 6 (3x2)
 /// // %v_len = 3
 /// ```
-///
-/// Generic form only (several variadic results).
-#[mlir::op("sparse_tensor.disassemble", results(ret_levels, ret_values, lvl_lens, val_len))]
+#[mlir::op("sparse_tensor.disassemble", format = "$tensor attr-dict `:` type($tensor)`out_lvls` `(` $out_levels `:` type($out_levels) `)` `out_vals` `(` $out_values `:` type($out_values) `)` `->``(` type($ret_levels) `)` `,` type($ret_values) `,` `(` type($lvl_lens) `)` `,` type($val_len)", results(ret_levels, ret_values, lvl_lens, val_len))]
 pub struct DisassembleOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,
@@ -737,9 +731,7 @@ pub struct ForeachOp<'a> {
 /// %0 = sparse_tensor.storage_specifier.get %arg0 crd_mem_sz at 0
 ///      : !sparse_tensor.storage_specifier<#COO>
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("sparse_tensor.storage_specifier.get", results(result))]
+#[mlir::op("sparse_tensor.storage_specifier.get", format = "$specifier $specifierKind (`at` $level^)? attr-dict`:` qualified(type($specifier))", results(result))]
 pub struct GetStorageSpecifierOp<'a> {
     #[slot(specifier_ty)]
     pub specifier: ValueId,
@@ -1200,9 +1192,7 @@ pub struct SelectOp<'a> {
 /// %0 = sparse_tensor.storage_specifier.set %arg0 crd_mem_sz at 0 with %new_sz
 ///    : !sparse_tensor.storage_specifier<#COO>
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("sparse_tensor.storage_specifier.set", results(result))]
+#[mlir::op("sparse_tensor.storage_specifier.set", format = "$specifier $specifierKind (`at` $level^)? `with` $value attr-dict `:` qualified(type($result))", results(result))]
 pub struct SetStorageSpecifierOp<'a> {
     #[slot(result)]
     pub specifier: ValueId,
@@ -1552,9 +1542,7 @@ pub struct ToValuesOp<'a> {
 ///     linalg.yield %result : i64
 /// } -> tensor<?xi64, #SparseVector>
 /// ```
-///
-/// Generic form only (an escaped literal).
-#[mlir::op("sparse_tensor.unary", results(output))]
+#[mlir::op("sparse_tensor.unary", format = "$x attr-dict `:` type($x) `to` type($output) `\\n` `present` `=` $presentRegion `\\n` `absent` `=` $absentRegion", results(output))]
 pub struct UnaryOp<'a> {
     #[slot(x_ty)]
     pub x: ValueId,
@@ -1583,9 +1571,7 @@ pub struct UnaryOp<'a> {
 ///   }
 /// }
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("sparse_tensor.yield")]
+#[mlir::op("sparse_tensor.yield", format = "$results attr-dict `:` type($results)")]
 pub struct YieldOp<'a> {
     #[slot(results_ty)]
     pub results: Vec<ValueId>,

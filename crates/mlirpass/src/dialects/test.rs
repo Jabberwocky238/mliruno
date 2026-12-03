@@ -41,10 +41,11 @@ impl DialectInliner for TestDialect {
         if b[op].name() != "test.return" {
             return;
         }
-        let mut data = crate::OpData::build("cf.br").operands(&b[op].operands());
-        data.successors = smallvec::smallvec![dest];
-        data.loc = b[op].loc();
-        let br = b.create(data, &[]);
+        let args = b[op].operands().to_vec();
+        let types = b.types(&args);
+        let loc = b[op].loc();
+        let br = b.emit(mlirformat::cf::Br::new(dest, args, types));
+        b[br].set_loc(loc);
         b.insert_before(br, op);
         b.erase(op);
     }

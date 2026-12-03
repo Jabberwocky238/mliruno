@@ -9,7 +9,7 @@ use mlirformat::interfaces::types::Ofr;
 use mlirformat::linalg::{PackOp, UnPackOp};
 use crate::patterns::slice::ofr_mixed;
 use crate::patterns::RegionLocs;
-use crate::{Body, OpDsl, Def, Fold, Folded, Mapping, OpData, OpId, Rewriter, ValueId};
+use crate::{Body, OpDsl, Def, Fold, Folded, Mapping, OpId, Rewriter, ValueId};
 use mlirformat::{AffineExpr, AffineMap, Const, Trait};
 use mlirformat::{sparse_tensor, tensor};
 
@@ -346,11 +346,19 @@ impl<'a> Rewriter<'_, 'a> {
         self.insert(new)
     }
 
-    fn structured(&mut self, data: OpData<'a>) -> Vec<ValueId> {
-        let locs = RegionLocs::from(&*data.name);
+    /// Puts `op` (a structured op whose region is still empty, of one input and one init) at the
+    /// insertion point, its body yielding the first block argument
+    fn structured(&mut self, op: alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>, locs: RegionLocs) -> Vec<ValueId> {
         let unknown = || Some(Str::from("unknown"));
-        let args: Vec<(Type<'a>, Option<_>)> = data
-            .operands
+        let yield_loc = match locs {
+            RegionLocs::Operands => self.loc.clone(),
+            RegionLocs::Unknown => unknown(),
+        };
+        let op = self.emit_with(op, |b, o| {
+            b.add_region(o);
+        });
+        let args: Vec<(Type<'a>, Option<_>)> = self.body[op]
+            .operands()
             .iter()
             .map(|v| {
                 let loc = match locs {
@@ -360,31 +368,41 @@ impl<'a> Rewriter<'_, 'a> {
                 (self.body[*v].ty.element_type().clone(), loc)
             })
             .collect();
-        let yield_loc = match locs {
-            RegionLocs::Operands => self.loc.clone(),
-            RegionLocs::Unknown => unknown(),
-        };
-        let types = Lg::results_for(&self.body[*data.operands.last().expect("an init")].ty);
-        let op = self.create_with(data, &types, |b, o| {
-            let r = b.add_region(o);
-            let blk = b.add_block(r, &args);
-            let a = b[blk].args[0];
-            let y = b.create(OpData { loc: yield_loc, ..OpData::build("linalg.yield").operands(&[a]) }, &[]);
-            b.insert(y, blk, None);
-        });
+        let r = self.body[op].regions()[0];
+        let blk = self.body.add_block(r, &args);
+        let a = self.body[blk].args[0];
+        let y = self.body.emit(linalg_hand::Yield::new(alloc::vec![a], alloc::vec![self.body[a].ty.clone()]));
+        self.body[y].set_loc(yield_loc);
+        self.body.insert(y, blk, None);
         self.body[op].results.clone().to_vec()
     }
 
     fn fill(&mut self, value: ValueId, init: ValueId) -> Vec<ValueId> {
-        self.structured(OpData::build("linalg.fill").operands(&[value, init]).segments(&[1, 1]))
+        let region = self.new_region();
+        let (vt, it) = (self.body[value].ty.clone(), self.body[init].ty.clone());
+        let op = linalg_hand::Fill::new(alloc::vec![value], alloc::vec![init], region, alloc::vec![vt], alloc::vec![it.clone()], Lg::results_for(&it));
+        self.structured(alloc::boxed::Box::new(op), RegionLocs::Unknown)
+    }
+
+    fn copy(&mut self, input: ValueId, init: ValueId) -> Vec<ValueId> {
+        let region = self.new_region();
+        let (vt, it) = (self.body[input].ty.clone(), self.body[init].ty.clone());
+        let op = linalg_hand::Copy::new(alloc::vec![input], alloc::vec![init], None, region, alloc::vec![vt], alloc::vec![it.clone()], Lg::results_for(&it));
+        self.structured(alloc::boxed::Box::new(op), RegionLocs::Unknown)
     }
 
     fn transpose(&mut self, input: ValueId, init: ValueId, perm: &[i64]) -> Vec<ValueId> {
-        self.structured(OpData::build("linalg.transpose").operands(&[input, init]).with("permutation", Attribute::dense_i64(perm)))
+        let region = self.new_region();
+        let (vt, it) = (self.body[input].ty.clone(), self.body[init].ty.clone());
+        let op = linalg_hand::Transpose::new(input, init, Attribute::dense_i64(perm), region, vt, it.clone(), Lg::results_for(&it));
+        self.structured(alloc::boxed::Box::new(op), RegionLocs::Operands)
     }
 
     fn broadcast(&mut self, input: ValueId, init: ValueId, dims: &[i64]) -> Vec<ValueId> {
-        self.structured(OpData::build("linalg.broadcast").operands(&[input, init]).with("dimensions", Attribute::dense_i64(dims)))
+        let region = self.new_region();
+        let (vt, it) = (self.body[input].ty.clone(), self.body[init].ty.clone());
+        let op = linalg_hand::Broadcast::new(input, init, Attribute::dense_i64(dims), region, vt, it.clone(), Lg::results_for(&it));
+        self.structured(alloc::boxed::Box::new(op), RegionLocs::Operands)
     }
 
     fn tensor_dim(&mut self, v: ValueId, i: usize) -> ValueId {
@@ -397,7 +415,7 @@ impl<'a> Rewriter<'_, 'a> {
     fn empty(&mut self, sizes: &[Ofr], elem: Type<'a>) -> ValueId {
         let dims: Vec<i64> = sizes.iter().map(|s| if let Ofr::C(c) = s { *c } else { Dim::DYNAMIC }).collect();
         let dynamic: Vec<ValueId> = sizes.iter().filter_map(|s| if let Ofr::V(v) = s { Some(*v) } else { None }).collect();
-        let e = self.gen_op::<tensor::EmptyOp>(&dynamic, &[Lg::tensor(&dims, elem)]);
+        let e = { let o_: &[ValueId] = &dynamic; self.emit(tensor::EmptyOp::new(o_[0..].to_vec(), Type::Index, Lg::tensor(&dims, elem))) };
         self.body[e].results[0]
     }
 
@@ -453,21 +471,14 @@ impl<'a> Rewriter<'_, 'a> {
         true
     }
 
-    fn fill_reshape(&mut self, op: OpId) -> bool {
+    /// A reshape `op` of a fill as a fill of the reshape (`reshape` of a source and its type) of the fill's init
+    fn fill_reshape(&mut self, op: OpId, reshape: &dyn Fn(ValueId, Type<'a>) -> alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>) -> bool {
         let b = &*self.body;
-        let Some(fill) = b.def_named(b[op].operands()[0], "linalg.fill") else { return false };
+        let Some(fill) = b.def_of::<linalg_hand::Fill>(b[op].operands()[0]) else { return false };
         let (value, init) = (b[fill].operands()[0], b[fill].operands()[1]);
-        let mut ops = b[op].operands();
-        ops[0] = init;
-        let mut data = OpData::build(&*b[op].name()).operands(&ops);
-        for a in ["reassociation", "static_output_shape"] {
-            if let Some(v) = b[op].get(a) {
-                data.set(a, v.clone());
-            }
-        }
-        let ty = b[b[op].results[0]].ty.clone();
+        let it = b[init].ty.clone();
         self.set_before(op);
-        let r = self.create(data, &[ty]);
+        let r = self.emit_box(reshape(init, it));
         let r = self.body[r].results[0];
         let f = self.fill(value, r);
         self.replace_op(op, &f);
@@ -581,7 +592,7 @@ impl<'a> Rewriter<'_, 'a> {
             let sizes: Vec<i64> = lists[1].iter().map(|s| if let Ofr::C(c) = s { *c } else { Dim::DYNAMIC }).collect();
             let ty = Lg::tensor(&sizes, b[u.dest].ty.element_type().clone());
             self.set_before(op);
-            let s = self.create(OpData::sliced("tensor.extract_slice", &[u.dest], &lists), &[ty.clone()]);
+            let s = self.emit(crate::patterns::slice::extract_slice(&self.body, u.dest, &lists, ty.clone()));
             let s = self.body[s].results[0];
             self.modify(op, |b| {
                 b.set_operand(op, 1, s);
@@ -765,19 +776,16 @@ impl LinalgCanon {
         rw.splat_through(op, false)
     }
 
-    #[rewrite("linalg.copy")]
-    fn erase_self_copy(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(linalg_hand::Copy)]
+    fn erase_self_copy<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, c: linalg_hand::Copy<'a>) -> bool {
         let b = &*rw.body;
-        let Some(inits) = b.dps_inits(op) else { return false };
-        let ops = &b[op].operands();
-        if ops[..inits.start] != ops[inits.clone()] {
+        if c.inputs != c.outputs {
             return false;
         }
         if b.pure_buffer(op) {
             rw.erase_op(op);
         } else {
-            let inputs = ops[..inits.start].to_vec();
-            rw.replace_op(op, &inputs);
+            rw.replace_op(op, &c.inputs);
         }
         true
     }
@@ -796,22 +804,22 @@ impl LinalgCanon {
         let Some(dim) = b[op].get("dim") else { return false };
         let Some(ty) = Lg::int(Some(&dim)).and_then(|d| b.concat_type(&outs, d as usize)) else { return false };
         rw.set_before(op);
-        let c = rw.gen_attrs::<tensor::ConcatOp>(&outs, &[ty], alloc::vec![mlirformat::NamedAttr::of("dim", dim)]);
+        let c = { let o_: &[ValueId] = &outs; rw.emit(tensor::ConcatOp::new(o_[0..].to_vec(), dim, rw.body.types(&o_[0..]), ty)) };
         let c = rw.body[c].results[0];
         let f = rw.fill(value, c);
         rw.replace_op(op, &f);
         true
     }
 
-    #[rewrite("linalg.copy")]
-    fn fold_fill_with_copy(rw: &mut crate::Rewriter<'_, '_>, op: crate::OpId) -> bool {
+    #[rewrite(linalg_hand::Copy)]
+    fn fold_fill_with_copy<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: linalg_hand::Copy<'a>) -> bool {
         let b = &*rw.body;
         let (input, output) = (b[op].operands()[0], b[op].operands()[1]);
-        let (from, into) = (b.def_named(input, "linalg.fill").map(|f| b[f].operands()[0]), b.def_named(output, "linalg.fill").map(|f| b[f].operands()[1]));
+        let (from, into) = (b.def_of::<linalg_hand::Fill>(input).map(|f| b[f].operands()[0]), b.def_of::<linalg_hand::Fill>(output).map(|f| b[f].operands()[1]));
         rw.set_before(op);
         let r = match (from, into) {
             (Some(value), _) => rw.fill(value, output),
-            (None, Some(init)) => rw.structured(OpData::build("linalg.copy").operands(&[input, init]).segments(&[1, 1])),
+            (None, Some(init)) => rw.copy(input, init),
             _ => return false,
         };
         rw.replace_op(op, &r);
@@ -874,13 +882,13 @@ impl LinalgCanon {
     }
 
     #[rewrite(tensor::CollapseShapeOp)]
-    fn fold_fill_with_collapse<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::CollapseShapeOp<'a>) -> bool {
-        rw.fill_reshape(op)
+    fn fold_fill_with_collapse<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, c: tensor::CollapseShapeOp<'a>) -> bool {
+        rw.fill_reshape(op, &|src, src_ty| alloc::boxed::Box::new(tensor::CollapseShapeOp { src, src_ty, ..c.clone() }))
     }
 
     #[rewrite(tensor::ExpandShapeOp)]
-    fn fold_fill_with_expand<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ExpandShapeOp<'a>) -> bool {
-        rw.fill_reshape(op)
+    fn fold_fill_with_expand<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, e: tensor::ExpandShapeOp<'a>) -> bool {
+        rw.fill_reshape(op, &|src, src_ty| alloc::boxed::Box::new(tensor::ExpandShapeOp { src, src_ty, ..e.clone() }))
     }
 
     #[rewrite(tensor::InsertSliceOp)]
@@ -917,7 +925,7 @@ impl LinalgCanon {
         }
         let [low, _] = b.pad_lists(pad);
         let [offsets, _, strides] = b.slice_lists(op);
-        let (psrc, dst, rt) = (b[pad].operands()[0], b[op].operands()[1], b[b[op].results[0]].ty.clone());
+        let (psrc, dst, _rt) = (b[pad].operands()[0], b[op].operands()[1], b[b[op].results[0]].ty.clone());
         let pdims = Lg::dims(&b[psrc].ty).unwrap_or_default();
         rw.set_before(op);
         let add = AffineMap { dims: 0, syms: 2, results: vec![AffineExpr::Sym(0).add(AffineExpr::Sym(1))] };
@@ -929,7 +937,7 @@ impl LinalgCanon {
         for (i, d) in pdims.iter().enumerate() {
             sizes.push(if *d == Dim::DYNAMIC { Ofr::V(rw.tensor_dim(psrc, i)) } else { Ofr::C(*d) });
         }
-        rw.replace_with(op, OpData::sliced("tensor.insert_slice", &[psrc, dst], &[new_offsets, sizes, strides]), &[rt]);
+        rw.replace_by(op, crate::patterns::slice::insert_slice(&rw.body, psrc, dst, &[new_offsets, sizes, strides]));
         true
     }
 

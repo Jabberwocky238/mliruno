@@ -4,10 +4,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 use mlirformat::memref;
 
-use mlirformat::{nvgpu, vector, AffineExpr, AffineMap, Attribute, Dim, Type};
+use mlirformat::{gpu, nvgpu, vector, AffineExpr, AffineMap, Attribute, Dim, Type};
 
-use crate::rewrite::Build;
-use crate::{MemrefLayout, OpData, OpId, Rewriter, ValueId};
+use crate::{MemrefLayout, OpId, Rewriter, ValueId};
 use mlirformat::affine;
 
 pub struct FoldAlias;
@@ -27,31 +26,109 @@ enum Alias {
 }
 
 impl Alias {
-    fn of(name: &str) -> Option<Self> {
-        Some(match name {
-            "memref.subview" => Self::SubView,
-            "memref.expand_shape" => Self::Expand,
-            "memref.collapse_shape" => Self::Collapse,
-            _ => return None,
-        })
+    fn of(b: &crate::Body<'_>, op: OpId) -> Option<Self> {
+        if b[op].is::<memref::SubViewOp>() {
+            Some(Self::SubView)
+        } else if b[op].is::<memref::ExpandShapeOp>() {
+            Some(Self::Expand)
+        } else if b[op].is::<memref::CollapseShapeOp>() {
+            Some(Self::Collapse)
+        } else {
+            None
+        }
     }
 }
 
 #[crate::patterns]
 impl FoldAlias {
-    #[rewrite("_")]
-    fn access_op_of_alias(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-        Self::access(rw, op)
+    #[rewrite(memref::LoadOp)]
+    fn access_memref_load<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: memref::LoadOp<'a>) -> bool {
+        Self::access(rw, op, 0, Access::Scalar)
     }
 
-    #[rewrite("_")]
-    fn indexed_mem_copy_op_of_alias(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-        Self::mem_copy(rw, op)
+    #[rewrite(memref::PrefetchOp)]
+    fn access_memref_prefetch<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: memref::PrefetchOp<'a>) -> bool {
+        Self::access(rw, op, 0, Access::Scalar)
     }
 
-    #[rewrite("_")]
-    fn transfer_op_of_alias(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-        Self::transfer(rw, op)
+    #[rewrite(memref::GenericAtomicRMWOp)]
+    fn access_memref_generic_atomic_rmw<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: memref::GenericAtomicRMWOp<'a>) -> bool {
+        Self::access(rw, op, 0, Access::Scalar)
+    }
+
+    #[rewrite(memref::StoreOp)]
+    fn access_memref_store<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: memref::StoreOp<'a>) -> bool {
+        Self::access(rw, op, 1, Access::Scalar)
+    }
+
+    #[rewrite(memref::AtomicRMWOp)]
+    fn access_memref_atomic_rmw<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: memref::AtomicRMWOp<'a>) -> bool {
+        Self::access(rw, op, 1, Access::Scalar)
+    }
+
+    #[rewrite(vector::LoadOp)]
+    fn access_vector_load<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: vector::LoadOp<'a>) -> bool {
+        Self::access(rw, op, 0, Access::Vector { rank_zero: true })
+    }
+
+    #[rewrite(vector::StoreOp)]
+    fn access_vector_store<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: vector::StoreOp<'a>) -> bool {
+        Self::access(rw, op, 1, Access::Vector { rank_zero: true })
+    }
+
+    #[rewrite(vector::MaskedLoadOp)]
+    fn access_vector_masked_load<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: vector::MaskedLoadOp<'a>) -> bool {
+        Self::access(rw, op, 0, Access::Vector { rank_zero: false })
+    }
+
+    #[rewrite(vector::MaskedStoreOp)]
+    fn access_vector_masked_store<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: vector::MaskedStoreOp<'a>) -> bool {
+        Self::access(rw, op, 0, Access::Vector { rank_zero: false })
+    }
+
+    #[rewrite(vector::ExpandLoadOp)]
+    fn access_vector_expand_load<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: vector::ExpandLoadOp<'a>) -> bool {
+        Self::access(rw, op, 0, Access::Vector { rank_zero: false })
+    }
+
+    #[rewrite(vector::CompressStoreOp)]
+    fn access_vector_compress_store<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: vector::CompressStoreOp<'a>) -> bool {
+        Self::access(rw, op, 0, Access::Vector { rank_zero: false })
+    }
+
+    #[rewrite(gpu::SubgroupMmaLoadMatrixOp)]
+    fn access_mma_load_matrix<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: gpu::SubgroupMmaLoadMatrixOp<'a>) -> bool {
+        Self::access(rw, op, 0, Access::Row)
+    }
+
+    #[rewrite(nvgpu::LdMatrixOp)]
+    fn access_ldmatrix<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: nvgpu::LdMatrixOp<'a>) -> bool {
+        Self::access(rw, op, 0, Access::Row)
+    }
+
+    #[rewrite(gpu::SubgroupMmaStoreMatrixOp)]
+    fn access_mma_store_matrix<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: gpu::SubgroupMmaStoreMatrixOp<'a>) -> bool {
+        Self::access(rw, op, 1, Access::Row)
+    }
+
+    #[rewrite(memref::DmaStartOp, name = "IndexedMemCopyOpOfAlias")]
+    fn dma_start_of_alias<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: memref::DmaStartOp<'a>) -> bool {
+        Self::mem_copy(rw, op, true)
+    }
+
+    #[rewrite(nvgpu::DeviceAsyncCopyOp, name = "DeviceAsyncCopyOfAlias")]
+    fn device_async_copy_of_alias<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, _: nvgpu::DeviceAsyncCopyOp<'a>) -> bool {
+        Self::mem_copy(rw, op, false)
+    }
+
+    #[rewrite(vector::TransferReadOp, name = "TransferReadOfAlias")]
+    fn transfer_read_of_alias<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, r: vector::TransferReadOp<'a>) -> bool {
+        Self::transfer(rw, op, true, &r.permutation_map, &r.in_bounds, !r.mask.is_empty())
+    }
+
+    #[rewrite(vector::TransferWriteOp, name = "TransferWriteOfAlias")]
+    fn transfer_write_of_alias<'a>(rw: &mut Rewriter<'_, 'a>, op: OpId, w: vector::TransferWriteOp<'a>) -> bool {
+        Self::transfer(rw, op, false, &w.permutation_map, &w.in_bounds, !w.mask.is_empty())
     }
 
     #[rewrite(memref::SubViewOp)]
@@ -78,7 +155,7 @@ impl FoldAlias {
         }
         let src = rw.body[inner].operands()[0];
         let ty = rw.body[rw.body[op].results[0]].ty.clone();
-        rw.replace_with(op, OpData::sliced("memref.subview", &[src], &[o, s, t]), &[ty]);
+        rw.replace_by(op, crate::patterns::slice::subview(&rw.body, src, &[o, s, t], ty));
         true
     }
 }
@@ -88,26 +165,12 @@ impl FoldAlias {
         AffineMap { dims: 0, syms: 3, results: vec![e] }
     }
 
-    fn access_kind(name: &str) -> Option<(usize, Access)> {
-        let vector = |rank_zero| Access::Vector { rank_zero };
-        Some(match name {
-            "memref.load" | "memref.prefetch" | "memref.generic_atomic_rmw" => (0, Access::Scalar),
-            "memref.store" | "memref.atomic_rmw" => (1, Access::Scalar),
-            "vector.load" => (0, vector(true)),
-            "vector.store" => (1, vector(true)),
-            "vector.maskedload" | "vector.maskedstore" | "vector.expandload" | "vector.compressstore" => (0, vector(false)),
-            "gpu.subgroup_mma_load_matrix" | "nvgpu.ldmatrix" => (0, Access::Row),
-            "gpu.subgroup_mma_store_matrix" => (1, Access::Row),
-            _ => return None,
-        })
-    }
-
     fn access_vector<'a>(rw: &Rewriter<'_, 'a>, op: OpId) -> Option<Type<'a>> {
         let b = &*rw.body;
-        let v = match (b[op].results.first(), &*b[op].name()) {
-            (Some(r), _) => *r,
-            (None, "vector.store") => b[op].operands()[0],
-            (None, _) => *b[op].operands().last()?,
+        let v = match b[op].results.first() {
+            Some(r) => *r,
+            None if b[op].is::<vector::StoreOp>() => b[op].operands()[0],
+            None => *b[op].operands().last()?,
         };
         Some(b[v].ty.clone())
     }
@@ -159,11 +222,11 @@ impl FoldAlias {
         }
     }
 
-    fn access(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-        let Some((at, kind)) = Self::access_kind(&rw.body[op].name()) else { return false };
+    /// Folds the alias (a subview or reshape) feeding the memref operand `at` of the access `op`
+    fn access(rw: &mut Rewriter<'_, '_>, op: OpId, at: usize, kind: Access) -> bool {
         let base = rw.body[op].operands()[at];
         let Some(alias) = rw.body.def_op(base) else { return false };
-        let Some(how) = Alias::of(&rw.body[alias].name()) else { return false };
+        let Some(how) = Alias::of(rw.body, alias) else { return false };
         let Some(rank) = rw.body[base].ty.dims().map(|d| d.len()) else { return false };
         let Some(accessed) = Self::accessed_rank(rw, op, kind) else { return false };
         let src_rank = Self::src_rank(rw, alias);
@@ -235,22 +298,14 @@ impl FoldAlias {
         }
     }
 
-    fn mem_copy(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    /// Folds aliases feeding a `memref.dma_start` (`dma`) or `nvgpu.device_async_copy`
+    fn mem_copy(rw: &mut Rewriter<'_, '_>, op: OpId, dma: bool) -> bool {
         let b = &*rw.body;
-        if !(b[op].is::<memref::DmaStartOp>() || b[op].is::<nvgpu::DeviceAsyncCopyOp>()) {
-            return false;
-        }
         let ops = b[op].operands().to_vec();
         let rank = |v: ValueId| b[v].ty.dims().map_or(0, |d| d.len());
-        let (src_at, dst_at) = match &*b[op].name() {
-            "memref.dma_start" => (0, 1 + rank(ops[0])),
-            _ => {
-                let nd = rank(ops[0]);
-                (1 + nd, 0)
-            }
-        };
+        let (src_at, dst_at) = if dma { (0, 1 + rank(ops[0])) } else { (1 + rank(ops[0]), 0) };
         let (src, dst) = (ops[src_at], ops[dst_at]);
-        let alias = |v: ValueId| b.def_op(v).and_then(|a| Some((a, Alias::of(&b[a].name())?)));
+        let alias = |v: ValueId| b.def_op(v).and_then(|a| Some((a, Alias::of(b, a)?)));
         let (sa, da) = (alias(src), alias(dst));
         if sa.is_none() && da.is_none() {
             return false;
@@ -279,34 +334,26 @@ impl FoldAlias {
         true
     }
 
-    fn out_of_bounds(rw: &Rewriter<'_, '_>, op: OpId) -> bool {
-        match rw.body[op].get("in_bounds") {
-            Some(Attribute::Array(a)) => a.iter().any(|x| !matches!(x, Attribute::Bool(true))),
+    fn out_of_bounds(in_bounds: &Attribute<'_>) -> bool {
+        match in_bounds {
+            Attribute::Array(a) => a.iter().any(|x| !matches!(x, Attribute::Bool(true))),
             _ => true,
         }
     }
 
-    fn transfer(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
+    /// Folds the alias feeding a `vector.transfer_read` (`read`) or `vector.transfer_write`
+    fn transfer(rw: &mut Rewriter<'_, '_>, op: OpId, read: bool, permutation_map: &Attribute<'_>, in_bounds: &Attribute<'_>, masked: bool) -> bool {
         let b = &*rw.body;
-        if !(b[op].is::<vector::TransferReadOp>() || b[op].is::<vector::TransferWriteOp>()) {
-            return false;
-        }
-        let read = b[op].is::<vector::TransferReadOp>();
         let at = usize::from(!read);
         let base = b[op].operands()[at];
         let Some(alias) = b.def_op(base) else { return false };
-        let Some(how) = Alias::of(&b[alias].name()) else { return false };
-        let Some(perm) = b[op].get("permutation_map").and_then(|a| AffineMap::try_from(&a).ok()) else { return false };
+        let Some(how) = Alias::of(b, alias) else { return false };
+        let Ok(perm) = AffineMap::try_from(permutation_map) else { return false };
         let vt = if read { b[b[op].results[0]].ty.clone() } else { b[b[op].operands()[0]].ty.clone() };
         let vrank = vt.shape().map_or(0, |d| d.len());
         let rank = b[base].ty.dims().map_or(0, |d| d.len());
         let src_rank = Self::src_rank(rw, alias);
-        let masked = match (b[op].typed::<vector::TransferReadOp>(), b[op].typed::<vector::TransferWriteOp>()) {
-            (Some(r), _) => !r.mask.is_empty(),
-            (_, Some(w)) => !w.mask.is_empty(),
-            _ => return false,
-        };
-        if Self::out_of_bounds(rw, op) {
+        if Self::out_of_bounds(in_bounds) {
             return false;
         }
         let new_perm = match how {
@@ -434,14 +481,10 @@ impl FoldAlias {
                 continue;
             }
             let basis: Vec<Ofr> = g.iter().map(|d| shape[*d as usize]).collect();
-            let mut operands: Vec<ValueId> = g.iter().map(|d| indices[*d as usize]).collect();
+            let multi: Vec<ValueId> = g.iter().map(|d| indices[*d as usize]).collect();
             let dynamic: Vec<ValueId> = basis.iter().filter_map(|o| if let Ofr::V(v) = o { Some(*v) } else { None }).collect();
-            operands.extend(&dynamic);
             let statics: Vec<i64> = basis.iter().map(|o| if let Ofr::C(c) = o { *c } else { Dim::DYNAMIC }).collect();
-            let mut data = OpData::build("affine.linearize_index").operands(&operands).with("static_basis", Attribute::dense_i64(&statics)).segments(&[g.len(), dynamic.len()]);
-            data = if inbounds { data.flag("disjoint") } else { data.with("disjoint", Attribute::Bool(false)) };
-            let l = rw.create(data, &[Type::Index]);
-            sources.push(rw.body[l].results[0]);
+            sources.push(rw.put(mlirformat::affine::AffineLinearizeIndexOp::new(multi, dynamic, Attribute::dense_i64(&statics), inbounds, Type::Index, Type::Index)));
         }
         sources
     }
@@ -463,7 +506,7 @@ impl FoldAlias {
             let mut operands = vec![*index];
             operands.extend(basis.iter().filter_map(|o| if let Ofr::V(v) = o { Some(*v) } else { None }));
             let statics: Vec<i64> = basis.iter().map(|o| if let Ofr::C(c) = o { *c } else { Dim::DYNAMIC }).collect();
-            let d = rw.gen_attrs::<affine::AffineDelinearizeIndexOp>(&operands, &vec![Type::Index; g.len()], alloc::vec![mlirformat::NamedAttr::of("static_basis", Attribute::dense_i64(&statics))]);
+            let d = { let o_: &[ValueId] = &operands; rw.emit(affine::AffineDelinearizeIndexOp::new(o_[0], o_[1..].to_vec(), Attribute::dense_i64(&statics), rw.body[o_[0]].ty.clone(), Type::Index, (vec![Type::Index; g.len()]).to_vec())) };
             sources.extend(rw.body[d].results.iter().copied());
         }
         if groups.is_empty() {

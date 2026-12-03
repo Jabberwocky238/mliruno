@@ -4520,9 +4520,7 @@ pub struct Tcgen05WaitOp<'a> {
 /// `element_stride` fields.
 ///
 /// [For more information, see PTX ISA.](https://docs.nvidia.com/cuda/parallel-thread-execution/#data-movement-and-conversion-instructions-tensormap-replace)
-///
-/// Generic form only (directive `:`).
-#[mlir::op("nvvm.tensormap.replace")]
+#[mlir::op("nvvm.tensormap.replace", format = "`field` `=` $field (`[` $ord^ `]`)? `,` `new_value` `=` ($new_value_attr^):($new_value)? `in` $addr attr-dict `:` type($addr, $new_value)")]
 pub struct TensormapReplaceOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,

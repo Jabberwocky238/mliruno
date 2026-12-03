@@ -1,4 +1,5 @@
 use alloc::vec::Vec;
+use mlirformat::spirv;
 
 use alloc::boxed::Box;
 
@@ -7,7 +8,7 @@ use mlirformat::{Attribute, Type};
 
 use super::memslot::{Destructurable, Promotable, Slots};
 use mlirformat::interfaces::types::{Deletion, DestructurableMemorySlot, MemorySlot};
-use crate::{Body, OpData, OpId, Rewriter, Use, ValueId};
+use crate::{Body, OpId, Rewriter, Use, ValueId};
 
 /// `spirv.Variable` inside a function (always `Function` storage) read and written only by whole
 /// `spirv.Load` / `spirv.Store`.
@@ -28,9 +29,6 @@ impl Access {
 }
 
 impl SpirvSlots {
-    const VARIABLE: &str = "spirv.Variable";
-    const UNDEF: &str = "spirv.Undef";
-    const ACCESS_CHAIN: &str = "spirv.AccessChain";
     /// Composites with more parts than this stay in memory.
     const MAX_PARTS: u32 = 64;
 
@@ -51,7 +49,7 @@ impl SpirvSlots {
     /// The constant first index of an access chain on `ptr`.
     fn first_index<'a>(b: &Body<'a>, op: OpId, ptr: ValueId) -> Option<Attribute<'a>> {
         let o = &b[op].operands();
-        (b[op].name() == Self::ACCESS_CHAIN && o.len() >= 2 && o[0] == ptr).then_some(())?;
+        (b[op].is::<spirv::AccessChainOp>() && o.len() >= 2 && o[0] == ptr).then_some(())?;
         let k = usize::try_from(b.const_int(o[1])?.unsigned()).ok()?;
         Some(Self::index(k))
     }
@@ -79,7 +77,7 @@ impl Promotable for SpirvSlots {
     }
 
     fn promotable_slots<'a>(&self, b: &Body<'a>, op: OpId) -> Option<Vec<MemorySlot<'a>>> {
-        (b[op].name() == Self::VARIABLE).then_some(())?;
+        (b[op].is::<spirv::VariableOp>()).then_some(())?;
         let ptr = b[op].results[0];
         Some(Self::pointee(&b[ptr].ty).map(|elem| MemorySlot { ptr, elem }).into_iter().collect())
     }
@@ -88,8 +86,9 @@ impl Promotable for SpirvSlots {
         if let Some(init) = rw.body[alloc].operands().first().copied() {
             return init;
         }
-        let data = OpData { loc: rw.body[alloc].loc(), ..OpData::build(Self::UNDEF) };
-        let u = rw.create(data, core::slice::from_ref(&slot.elem));
+        let u = rw.emit(spirv::UndefOp::new(slot.elem.clone()));
+        let loc = rw.body[alloc].loc();
+        rw.body[u].set_loc(loc);
         rw.body[u].results[0]
     }
 
@@ -148,7 +147,7 @@ impl Destructurable for SpirvSlots {
     }
 
     fn destructurable_slots<'a>(&self, cx: Slots<'_>, b: &Body<'a>, op: OpId) -> Option<Vec<DestructurableMemorySlot<'a>>> {
-        (b[op].name() == Self::VARIABLE && b[op].operands().is_empty()).then_some(())?;
+        (b[op].is::<spirv::VariableOp>() && b[op].operands().is_empty()).then_some(())?;
         let ptr = b[op].results[0];
         let elem = Self::pointee(&b[ptr].ty)?;
         Some(cx.subelements(&elem).map(|subelements| DestructurableMemorySlot { slot: MemorySlot { ptr, elem }, subelements }).into_iter().collect())
@@ -161,12 +160,10 @@ impl Destructurable for SpirvSlots {
         for index in used {
             let elem = slot.subelements.iter().find(|(i, _)| i == index).expect("a used index is a part").1.clone();
             let ptr: Type<'a> = SpirvType::Ptr { pointee: Box::new(elem.clone()), storage: storage.clone() }.into();
-            let data = OpData { loc: rw.body[alloc].loc(), ..OpData::build(Self::VARIABLE) };
-            let data = match rw.body[alloc].get("storage_class") {
-                Some(c) => data.with("storage_class", c),
-                None => data,
-            };
-            let v = rw.create(data, &[ptr]);
+            let Some(class) = rw.body[alloc].typed::<spirv::VariableOp>().map(|v| v.storage_class.clone()) else { unreachable!("a spirv.Variable") };
+            let v = rw.emit(spirv::VariableOp::new(Vec::new(), class, Vec::new(), ptr));
+            let loc = rw.body[alloc].loc();
+            rw.body[v].set_loc(loc);
             allocators.push(v);
             out.push((index.clone(), MemorySlot { ptr: rw.body[v].results[0], elem }));
         }
@@ -179,7 +176,7 @@ impl Destructurable for SpirvSlots {
     }
 
     fn is_accessor(&self, b: &Body<'_>, op: OpId) -> bool {
-        b[op].name() == Self::ACCESS_CHAIN
+        b[op].is::<spirv::AccessChainOp>()
     }
 
     fn can_rewire<'a>(&self, _: Slots<'_>, b: &Body<'a>, op: OpId, slot: &DestructurableMemorySlot<'a>, used: &mut Vec<Attribute<'a>>, _: &mut Vec<MemorySlot<'a>>) -> bool {
@@ -198,12 +195,12 @@ impl Destructurable for SpirvSlots {
         let to = if rest.is_empty() {
             ptr
         } else {
-            let mut operands = alloc::vec![ptr];
-            operands.extend(rest);
             let ty = rw.body[result].ty.clone();
             rw.set_before(op);
-            let data = OpData { loc: rw.body[op].loc(), ..OpData::build(Self::ACCESS_CHAIN).operands(&operands) };
-            let c = rw.create(data, &[ty]);
+            let (pt, it) = (rw.body[ptr].ty.clone(), rw.body.types(&rest));
+            let c = rw.emit(spirv::AccessChainOp::new(ptr, rest, pt, it, ty));
+            let loc = rw.body[op].loc();
+            rw.body[c].set_loc(loc);
             rw.body[c].results[0]
         };
         rw.replace_all_uses(result, to);

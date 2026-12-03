@@ -1338,9 +1338,7 @@ pub struct FirstprivateRecipeOp<'a> {
 ///      dynamic_shared_memory_fixed_bytes = 24 : i64}
 ///     : (index) -> memref<?xf32, #gpu.address_space<workgroup>>
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("acc.gpu_shared_memory", results(result))]
+#[mlir::op("acc.gpu_shared_memory", format = "(`(` $dynamic_sizes^ `)`)? attr-dict `:` functional-type($dynamic_sizes, $result)", results(result))]
 pub struct GPUSharedMemoryOp<'a> {
     #[slot(dynamic_sizes_ty)]
     pub dynamic_sizes: Vec<ValueId>,
@@ -1832,6 +1830,7 @@ pub struct LoopOp<'a> {
     pub tile_operands_segments: Option<Attribute<'a>>,
     #[attr(name = "tileOperandsDeviceType")]
     pub tile_operands_device_type: Option<Attribute<'a>>,
+    #[attr(dialect = "acc.combined_constructs")]
     pub combined: Option<Attribute<'a>>,
     pub unstructured: bool,
     pub region: RegionId,
@@ -2353,15 +2352,13 @@ pub struct PrivatizeOp<'a> {
 ///
 /// Accumulates elements of an array across the specified parallel dimension
 /// given an acc.bounds op.
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("acc.reduction_accumulate_array")]
+#[mlir::op("acc.reduction_accumulate_array", format = "$memref `bounds` `(` $bounds `)` $reductionOperator `:` type($memref) attr-dict")]
 pub struct ReductionAccumulateArrayOp<'a> {
     #[slot(memref_ty)]
     pub memref: ValueId,
     #[slot(bounds_ty)]
     pub bounds: ValueId,
-    #[attr(name = "reductionOperator")]
+    #[attr(name = "reductionOperator", dialect = "acc.reduction_operator")]
     pub reduction_operator: Attribute<'a>,
     #[attr(dialect = "acc.par_dims")]
     pub par_dims: Attribute<'a>,
@@ -2391,15 +2388,13 @@ pub struct ReductionAccumulateArrayOp<'a> {
 /// acc.reduction_combine %private into %shared <add> : memref<i32>
 ///     {acc.par_dims = #acc<par_dims[thread_x]>}
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("acc.reduction_accumulate")]
+#[mlir::op("acc.reduction_accumulate", format = "$value `to` $memref $reductionOperator `:` type($value) `->` type($memref) attr-dict")]
 pub struct ReductionAccumulateOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
     #[slot(memref_ty)]
     pub memref: ValueId,
-    #[attr(name = "reductionOperator")]
+    #[attr(name = "reductionOperator", dialect = "acc.reduction_operator")]
     pub reduction_operator: Attribute<'a>,
     #[attr(dialect = "acc.par_dims")]
     pub par_dims: Attribute<'a>,
@@ -2432,15 +2427,13 @@ pub struct ReductionAccumulateOp<'a> {
 ///
 /// The $kind is the OpenACC reduction operator that determines how to
 /// accumulate the two values.
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("acc.reduction_combine")]
+#[mlir::op("acc.reduction_combine", format = "$srcMemref `into` $destMemref $reductionOperator `:` type($destMemref) attr-dict")]
 pub struct ReductionCombineOp<'a> {
     #[slot(dest_memref_ty, name = "destMemref")]
     pub dest_memref: ValueId,
     #[slot(dest_memref_ty, name = "srcMemref")]
     pub src_memref: ValueId,
-    #[attr(name = "reductionOperator")]
+    #[attr(name = "reductionOperator", dialect = "acc.reduction_operator")]
     pub reduction_operator: Attribute<'a>,
     pub dest_memref_ty: Type<'a>,
 }
@@ -2474,13 +2467,11 @@ pub struct ReductionCombineRegionOp<'a> {
 ///
 /// The var operand is the original/shared reduction variable. The
 /// reduction_operator specifies the reduction kind (e.g. add, mul).
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("acc.reduction_init", results(result))]
+#[mlir::op("acc.reduction_init", format = "$var $reductionOperator `:` type($result) $region attr-dict", results(result))]
 pub struct ReductionInitOp<'a> {
     #[slot(result)]
     pub var: ValueId,
-    #[attr(name = "reductionOperator")]
+    #[attr(name = "reductionOperator", dialect = "acc.reduction_operator")]
     pub reduction_operator: Attribute<'a>,
     pub region: RegionId,
     pub result: Type<'a>,
@@ -2652,15 +2643,13 @@ pub struct ReductionOp<'a> {
 /// |          |            |   .eqv.  |    .true.   |
 /// |          |            |  .neqv.  |   .false.   |
 /// -------------------------------------------------|
-///
-/// Generic form only (`attr-dict-with-keyword` before the regions not matched yet).
-#[mlir::op("acc.reduction.recipe")]
+#[mlir::op("acc.reduction.recipe", format = "$sym_name `:` $type attr-dict-with-keyword `reduction_operator` $reductionOperator `init` $initRegion `combiner` $combinerRegion (`destroy` $destroyRegion^)?")]
 pub struct ReductionRecipeOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
     #[attr(name = "type")]
     pub type_: Attribute<'a>,
-    #[attr(name = "reductionOperator")]
+    #[attr(name = "reductionOperator", dialect = "acc.reduction_operator")]
     pub reduction_operator: Attribute<'a>,
     #[region(name = "initRegion")]
     pub init_region: RegionId,
@@ -2691,9 +2680,7 @@ pub struct ReductionRecipeOp<'a> {
 /// `device_type` information. They should only be accessed by the extra
 /// provided getters. If modified, the corresponding `device_type` attributes
 /// must be modified as well.
-///
-/// Generic form only (directive `oilist`).
-#[mlir::op("acc.routine")]
+#[mlir::op("acc.routine", format = "$sym_name `func` `(` $func_name `)` oilist ( `bind` `(` custom<BindName>($bindIdName, $bindStrName ,$bindIdNameDeviceType, $bindStrNameDeviceType) `)` | `gang` `` custom<RoutineGangClause>($gang, $gangDim, $gangDimDeviceType) | `worker` custom<DeviceTypeArrayAttr>($worker) | `vector` custom<DeviceTypeArrayAttr>($vector) | `seq` custom<DeviceTypeArrayAttr>($seq) | `nohost` $nohost | `implicit` $implicit ) attr-dict-with-keyword")]
 pub struct RoutineOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -2799,6 +2786,7 @@ pub struct SetOp<'a> {
     pub device_num: Vec<ValueId>,
     #[slot(if_cond_ty, name = "ifCond")]
     pub if_cond: Vec<ValueId>,
+    #[attr(dialect = "acc.device_type")]
     pub device_type: Option<Attribute<'a>>,
     pub default_async_ty: Vec<Type<'a>>,
     pub device_num_ty: Vec<Type<'a>>,

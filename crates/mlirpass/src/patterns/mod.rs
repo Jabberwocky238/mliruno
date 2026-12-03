@@ -74,7 +74,7 @@ pub(crate) use build::i64_elements;
 pub(crate) use libm::Libm;
 pub use chipset::Chipset as AmdChipset;
 pub use fastmath::Fmf;
-pub use reshape::{reassoc_of, Reshape, ComposeCollapseOfExpand, ComposeExpandOfCollapse, ComposeReassociative, Reassoc};
+pub use reshape::{reassoc_of, Reshape, ComposeCollapseOfExpand, ComposeExpandOfCollapse, ComposeReassociative, Reassoc, Shapes};
 #[cfg(feature = "dialect.affine")]
 pub use affine::*;
 #[cfg(feature = "dialect.nir")]

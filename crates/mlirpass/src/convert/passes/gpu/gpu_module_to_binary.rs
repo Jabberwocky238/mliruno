@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use mlirformat::{Attribute, Error, Extended};
 
-use crate::{Body, OpData, OpId, Quiet, Rewriter, Run, escape};
+use crate::{Body, OpId, Quiet, Rewriter, Run, escape};
 use mlirformat::{gpu, spirv};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -45,8 +45,8 @@ impl Run for GpuModuleToBinary {
         let top = body.top_block(op);
         let modules: Vec<OpId> = body.ops(top).filter(|m| body[*m].is::<gpu::GPUModuleOp>()).collect();
         for m in modules {
-            let name = body[m].get("sym_name").ok_or_else(|| Error("gpu.module without a name".to_owned()))?;
-            let targets = match body[m].get("targets") {
+            let gm = body[m].typed::<gpu::GPUModuleOp>().expect("a gpu.module").clone();
+            let targets = match &gm.targets {
                 Some(Attribute::Array(t)) if !t.is_empty() => t.clone(),
                 _ => return Err(Error("the module has no target attributes".to_owned())),
             };
@@ -57,11 +57,8 @@ impl Run for GpuModuleToBinary {
             let mut quiet = Quiet;
             let mut rw = Rewriter::new(body, &mut quiet);
             rw.set_before(m);
-            let mut data = OpData::build("gpu.binary");
-            data.set("sym_name", name);
-            data.set("objects", Attribute::Array(objects));
-            data.set("offloadingHandler", Attribute::Extended { ext: alloc::boxed::Box::new(Extended { name: String::from("gpu.select_object").into(), body: None, params: Vec::new() }), ty: None });
-            rw.create(data, &[]);
+            let handler = Attribute::Extended { ext: alloc::boxed::Box::new(Extended { name: String::from("gpu.select_object").into(), body: None, params: Vec::new() }), ty: None };
+            rw.emit(gpu::BinaryOp::new(gm.sym_name, Some(handler), Attribute::Array(objects)));
             rw.erase_op(m);
         }
         Ok(())

@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 
 use mlirformat::{Attribute, Error, Shaped, ShapedKind, StridedLayout, Type};
 
-use crate::{Body, Def, OpData, OpId, Rewriter, ValueId};
+use crate::{Body, Def, OpId, Rewriter, ValueId};
 use mlirformat::interfaces::types::{Operand};
 use mlirformat::Trait;
 
@@ -760,12 +760,8 @@ impl<'o> AnalysisState<'o> {
                 }
             }
         }
-        let mut operands = dynamic.clone();
-        if copy {
-            operands.push(v);
-        }
         let ty = Type::Shaped(t.clone());
-        let mut data = OpData::build("bufferization.alloc_tensor").operands(&operands).segments(&[dynamic.len(), usize::from(copy), 0]);
+        let mut memory_space = None;
         if !copy {
             let buffer = driver::buffer_type_in(self.options, rw.body, v, &mut Vec::new())?;
             let space = match &buffer {
@@ -776,11 +772,9 @@ impl<'o> AnalysisState<'o> {
                 Some(s) => Some(s),
                 None => self.options.default_memory_space(&t).flatten(),
             };
-            if let Some(s) = space {
-                data.set("memory_space", s);
-            }
+            memory_space = space;
         }
-        let a = rw.create(data, &[ty]);
-        Ok(rw.body[a].results[0])
+        let (copy, copy_ty) = if copy { (alloc::vec![v], alloc::vec![rw.body[v].ty.clone()]) } else { (Vec::new(), Vec::new()) };
+        Ok(rw.put(bufferization::AllocTensorOp::new(dynamic, copy, Vec::new(), memory_space, Type::Index, copy_ty, Type::Index, ty)))
     }
 }

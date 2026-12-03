@@ -1,6 +1,5 @@
 use mlirformat::{arith, Attribute, Type};
 
-use crate::OpData;
 use mlirformat::func;
 
 const DIALECT_CANONICAL: i32 = 42;

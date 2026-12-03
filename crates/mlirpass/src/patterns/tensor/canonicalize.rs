@@ -1,4 +1,5 @@
 use mlirformat::interfaces::destination_style_op_interface::DestinationStyleOpInterface;
+use crate::patterns::slice;
 use crate::patterns::slice::ofr_fold_list;
 use crate::patterns::slice::ofr_in_bounds;
 use crate::patterns::slice::ofr_split;
@@ -10,7 +11,7 @@ use crate::patterns::slice::ofr_mixed;
 
 use crate::{ComposeCollapseOfExpand, ComposeExpandOfCollapse, ComposeReassociative, Reassoc, Reshape};
 use mlirformat::interfaces::types::Ofr;
-use crate::{Body, Fold, Folded, Mapping, OpData, OpId, Rewriter, ValueId};
+use crate::{Body, Fold, Folded, Mapping, OpId, Rewriter, ValueId};
 use mlirformat::{AffineExpr, AffineMap, Const, Trait};
 use mlirformat::{linalg, scf};
 
@@ -240,32 +241,29 @@ fn reshape_constant<'a>(c: Option<&Attribute<'a>>, ty: &Type<'a>) -> Option<Attr
 }
 
 impl<'a> Rewriter<'_, 'a> {
-    fn single(&mut self, data: OpData<'a>, ty: Type<'a>) -> ValueId {
-        let o = self.create(data, &[ty]);
-        self.body[o].results[0]
-    }
-
     pub fn tensor_cast(&mut self, v: ValueId, ty: Type<'a>) -> ValueId {
-        self.single(OpData::build("tensor.cast").operands(&[v]), ty)
+        let vt = self.body[v].ty.clone();
+        self.put(tensor::CastOp::new(v, vt, ty))
     }
 
     fn replace_with_cast(&mut self, op: OpId, v: ValueId, ty: Type<'a>) {
         self.replace_by(op, tensor::CastOp::new(v, self.body[v].ty.clone(), ty));
     }
 
-    fn pad_data(&self, pad: OpId, src: ValueId, low: &[Ofr], high: &[Ofr]) -> OpData<'a> {
-        let b = &*self.body;
-        let mut d = OpData::mixed("tensor.pad", &[src], &[low, high], &["static_low", "static_high"]);
-        if b[pad].get("nofold").is_some() {
-            d.set("nofold", Attribute::Unit);
-        }
-        d.attrs(b[pad].attributes().clone())
+    /// `tensor.pad` like `pad`, of `src` padded by `low` and `high` to type `ty`, its region empty
+    fn pad_op(&mut self, pad: OpId, src: ValueId, low: &[Ofr], high: &[Ofr], ty: Type<'a>) -> tensor::PadOp<'a> {
+        let nofold = self.body[pad].typed::<tensor::PadOp>().is_some_and(|p| p.nofold);
+        let ((lo, slo), (hi, shi)) = (slice::ofr_parts(low), slice::ofr_parts(high));
+        let region = self.body.new_region();
+        tensor::PadOp::new(src, lo, hi, slo, shi, nofold, region, self.body[src].ty.clone(), Type::Index, Type::Index, ty)
     }
 
-    fn new_pad(&mut self, data: OpData<'a>, ty: Type<'a>, from: OpId, take: bool) -> OpId {
-        let new = self.create_with(data, &[ty], |b, p| {
-            b.add_region(p);
-        });
+    /// `pad` put before the insertion point, with `from`'s discardable attributes and its region
+    /// (taken or cloned)
+    fn new_pad(&mut self, pad: tensor::PadOp<'a>, from: OpId, take: bool) -> OpId {
+        let new = self.emit(pad);
+        let attrs = self.body[from].attributes();
+        self.body[new].set_attributes(attrs);
         let (src, into) = (self.body[from].regions()[0], self.body[new].regions()[0]);
         if take {
             self.inline_region_before(src, into, None);
@@ -306,13 +304,11 @@ fn constant_slice_arguments(rw: &mut Rewriter<'_, '_>, op: OpId, insert: bool) -
     if !ofr_in_bounds(&b[base].ty.dims().unwrap_or_default(), &o, &s, &t) {
         return false;
     }
-    let name = alloc::string::String::from(b[op].name());
     let lists = [o, s, t];
     if insert {
         let src = b[op].operands()[0];
         let rank = b[src].ty.dims().map_or(0, |d| d.len());
         let ty = Tn::rank_reduced_slice_type(rank, &bt, &lists[1]);
-        let result_types = b.types(&b[op].results);
         let mut to_insert = src;
         if ty != b[src].ty {
             let saved = rw.ip;
@@ -321,13 +317,19 @@ fn constant_slice_arguments(rw: &mut Rewriter<'_, '_>, op: OpId, insert: bool) -
             rw.ip = saved;
         }
         let dst = rw.body[op].operands()[1];
-        rw.replace_with(op, OpData::sliced(&name, &[to_insert, dst], &lists), &result_types);
+        let new = slice::insert_like(&rw.body, op, to_insert, dst, &lists).expect("an insert slice");
+        rw.set_before(op);
+        let n = rw.emit_box(new);
+        let results = rw.body[n].results.to_vec();
+        rw.replace_op(op, &results);
     } else {
         let rt = b[b[op].results[0]].ty.clone();
         let original = b.slice_lists(op);
         let ty = Tn::slice_type_dropping(&bt, &original[1], &lists[1], &rt);
         rw.set_before(op);
-        let mut v = rw.single(OpData::sliced(&name, &[base], &lists), ty.clone());
+        let new = slice::extract_like(&rw.body, op, base, &lists, ty.clone()).expect("an extract slice");
+        let n = rw.emit_box(new);
+        let mut v = rw.body[n].results[0];
         if ty != rt {
             v = rw.tensor_cast(v, rt);
         }
@@ -368,18 +370,16 @@ fn insert_slice_cast(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         return false;
     }
     let parallel = b[op].is::<tensor::ParallelInsertSliceOp>();
-    let name = alloc::string::String::from(b[op].name());
     let old_dst_ty = b[dst0].ty.clone();
     let new_dst_ty = b[dst].ty.clone();
     rw.set_before(op);
     let lists = [o, s, t];
-    let data = OpData::sliced(&name, &[src, dst], &lists);
     if parallel {
-        rw.create(data, &[]);
+        rw.emit(slice::parallel_insert_slice(&rw.body, src, dst, &lists));
         rw.erase_op(op);
         return true;
     }
-    let mut v = rw.single(data, new_dst_ty.clone());
+    let mut v = rw.put(slice::insert_slice(&rw.body, src, dst, &lists));
     if new_dst_ty != old_dst_ty {
         v = rw.tensor_cast(v, old_dst_ty);
     }
@@ -409,13 +409,15 @@ fn insert_slice_source_cast(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     if b[src].ty == new_ty || !Body::preserves_static(&b[src].ty, &new_ty) || !compatible {
         return false;
     }
-    let name = alloc::string::String::from(b[op].name());
-    let types = b.types(&b[op].results);
     let saved = rw.ip;
     rw.before_parallel_parent(op);
     let cast = rw.tensor_cast(src, new_ty);
     rw.ip = saved;
-    rw.replace_with(op, OpData::sliced(&name, &[cast, dst], &lists), &types);
+    let new = slice::insert_like(&rw.body, op, cast, dst, &lists).expect("an insert slice");
+    rw.set_before(op);
+    let n = rw.emit_box(new);
+    let results = rw.body[n].results.to_vec();
+    rw.replace_op(op, &results);
     true
 }
 
@@ -469,7 +471,7 @@ impl TensorCanon {
             }
         }
         let src = b[ext].operands()[0];
-        rw.replace_with(op, OpData::sliced("tensor.extract_slice", &[src], &[o, s, t]), &[rt]);
+        rw.replace_by(op, crate::patterns::slice::extract_slice(&rw.body, src, &[o, s, t], rt));
         true
     }
 
@@ -501,7 +503,7 @@ impl TensorCanon {
             rw.modify(op, |b| b.set_operand(op, 0, src));
         } else {
             rw.set_before(op);
-            let n = rw.single(OpData::build("tensor.collapse_shape").operands(&[src]).with("reassociation", Reshape::attr(&r)), new_ty);
+            let n = rw.put(tensor::CollapseShapeOp::new(src, Reshape::attr(&r), rw.body[src].ty.clone(), new_ty));
             rw.replace_with_cast(op, n, rt);
         }
         true
@@ -543,7 +545,7 @@ impl TensorCanon {
     }
 
     #[rewrite(tensor::ConcatOp)]
-    fn infer_concat_result_type<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tensor::ConcatOp<'a>) -> bool {
+    fn infer_concat_result_type<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, concat: tensor::ConcatOp<'a>) -> bool {
         let b = &*rw.body;
         let dim = concat_dim(b, op);
         let Some(inferred) = b.concat_type(&b[op].operands(), dim) else { return false };
@@ -551,9 +553,8 @@ impl TensorCanon {
         if Body::preserves_static(&inferred, &rt) {
             return false;
         }
-        let data = OpData::build("tensor.concat").operands(&b[op].operands()).with("dim", b[op].get("dim").unwrap_or(Attribute::Unit));
         rw.set_before(op);
-        let n = rw.single(data, inferred);
+        let n = rw.put(tensor::ConcatOp { result: inferred, ..concat });
         rw.replace_with_cast(op, n, rt);
         true
     }
@@ -585,9 +586,9 @@ impl TensorCanon {
         let (shape, i) = (b[r].operands()[1], b[op].operands()[1]);
         let elem = b[shape].ty.element_type().clone();
         rw.set_after(op);
-        let mut v = rw.single(OpData::build("tensor.extract").operands(&[shape, i]), elem.clone());
+        let mut v = rw.put(tensor::ExtractOp::new(shape, alloc::vec![i], rw.body[shape].ty.clone(), Type::Index, elem.clone()));
         if elem != Type::Index {
-            v = rw.single(OpData::build("arith.index_cast").operands(&[v]), Type::Index);
+            v = rw.put(arith::IndexCast::new(v, elem, Type::Index));
         }
         rw.replace_op(op, &[v]);
         true
@@ -624,7 +625,7 @@ impl TensorCanon {
         }
         let encoding = Tn::ranked(&rt).map(|s| s.extras.clone()).unwrap_or_default();
         let ty = Tn::tensor(&dims, rt.element_type().clone(), encoding);
-        rw.replace_gen::<tensor::EmptyOp>(op, &kept, &[ty]);
+        { let o_: &[ValueId] = &kept; rw.replace_by(op, tensor::EmptyOp::new(o_[0..].to_vec(), Type::Index, ty)) };
         true
     }
 
@@ -652,7 +653,7 @@ impl TensorCanon {
             return false;
         }
         rw.set_before(op);
-        let n = rw.single(OpData::build("tensor.empty").operands(&kept), new_ty);
+        let n = rw.put(tensor::EmptyOp::new(kept.to_vec(), Type::Index, new_ty));
         rw.replace_with_cast(op, n, ty);
         true
     }
@@ -705,7 +706,7 @@ impl TensorCanon {
         let src = b[op].operands()[0];
         rw.set_before(op);
         let cin = rw.tensor_cast(src, Tn::tensor(&input, elem.clone(), Vec::new()));
-        let n = rw.single(expand_data(cin, &r, &shape), Tn::tensor(&out, elem, Vec::new()));
+        let n = rw.put(expand_shape(rw.body, cin, &r, &shape, Tn::tensor(&out, elem, Vec::new())));
         rw.replace_with_cast(op, n, rt);
         true
     }
@@ -736,7 +737,7 @@ impl TensorCanon {
         let mut ops = vec![src];
         ops.extend(&b[op].operands()[1..]);
         let ty = b[b[op].results[0]].ty.clone();
-        rw.replace_gen::<tensor::ExtractOp>(op, &ops, &[ty]);
+        { let o_: &[ValueId] = &ops; rw.replace_by(op, tensor::ExtractOp::new(o_[0], o_[1..].to_vec(), rw.body[o_[0]].ty.clone(), Type::Index, ty)) };
         true
     }
 
@@ -758,7 +759,7 @@ impl TensorCanon {
             return false;
         }
         let ty = b[b[op].results[0]].ty.clone();
-        rw.replace_with(op, OpData::sliced("tensor.extract_slice", &[src], &lists), &[ty]);
+        rw.replace_by(op, crate::patterns::slice::extract_slice(&rw.body, src, &lists, ty));
         true
     }
 
@@ -772,7 +773,7 @@ impl TensorCanon {
         ops.extend(&b[op].operands()[1..]);
         let ty = b[b[op].results[0]].ty.clone();
         rw.set_before(op);
-        let e = rw.single(OpData::build("tensor.extract").operands(&ops), elem);
+        let e = rw.put(tensor::ExtractOp::new(input, ops[1..].to_vec(), rw.body[input].ty.clone(), Type::Index, elem));
         rw.replace_by(op, arith::IndexCast::new(e, rw.body[e].ty.clone(), ty));
         true
     }
@@ -810,7 +811,8 @@ impl TensorCanon {
             return false;
         }
         rw.set_before(op);
-        let new = rw.create_with(OpData::build("tensor.generate").operands(&kept), &[new_ty], |b, g| {
+        let region = rw.new_region();
+        let new = rw.emit_with(alloc::boxed::Box::new(tensor::GenerateOp::new(kept.to_vec(), region, Type::Index, new_ty)), |b, g| {
             b.add_region(g);
         });
         let (from, into) = (rw.body[op].regions()[0], rw.body[new].regions()[0]);
@@ -861,9 +863,9 @@ impl TensorCanon {
             return true;
         }
         let [l, h] = b.pad_lists(op);
-        let data = rw.pad_data(op, src, &l, &h);
         rw.set_before(op);
-        let new = rw.new_pad(data, new_ty, op, false);
+        let pad = rw.pad_op(op, src, &l, &h, new_ty.clone());
+        let new = rw.new_pad(pad, op, false);
         let v = rw.body[new].results[0];
         rw.replace_with_cast(op, v, rt);
         true
@@ -883,9 +885,10 @@ impl TensorCanon {
             return false;
         }
         let [l, h] = b.pad_lists(op);
-        let data = rw.pad_data(op, b[op].operands()[0], &l, &h);
+        let src = b[op].operands()[0];
         rw.set_before(op);
-        let new = rw.new_pad(data, ct, op, true);
+        let pad = rw.pad_op(op, src, &l, &h, ct.clone());
+        let new = rw.new_pad(pad, op, true);
         let v = rw.body[new].results[0];
         rw.replace_op(op, &[v]);
         rw.replace_op(cast, &[v]);
@@ -950,9 +953,9 @@ impl TensorCanon {
         let Some(bt) = Tn::ranked(&b[base].ty).cloned() else { return false };
         rw.set_before(op);
         let slice_ty = Tn::slice_type(&bt, &sizes);
-        let s = rw.single(OpData::sliced("tensor.extract_slice", &[base], &[offsets, sizes, strides]), slice_ty);
-        let data = rw.pad_data(op, s, &pl, &high);
-        let new = rw.new_pad(data, rt, op, true);
+        let s = rw.put(crate::patterns::slice::extract_slice(&rw.body, base, &[offsets, sizes, strides], slice_ty));
+        let pad = rw.pad_op(op, s, &pl, &high, rt.clone());
+        let new = rw.new_pad(pad, op, true);
         let v = rw.body[new].results[0];
         rw.replace_op(op, &[v]);
         true
@@ -1004,9 +1007,9 @@ impl TensorCanon {
         let (mut lv, mut hv) = (new_lows.into_iter(), new_highs.into_iter());
         let lo: Vec<Ofr> = low.iter().map(|x| if *x == Dim::DYNAMIC { Ofr::V(lv.next().expect("value")) } else { Ofr::C(*x) }).collect();
         let ho: Vec<Ofr> = high.iter().map(|x| if *x == Dim::DYNAMIC { Ofr::V(hv.next().expect("value")) } else { Ofr::C(*x) }).collect();
-        let data = rw.pad_data(op, input, &lo, &ho);
         rw.set_before(op);
-        let new = rw.new_pad(data, new_ty, op, false);
+        let pad = rw.pad_op(op, input, &lo, &ho, new_ty.clone());
+        let new = rw.new_pad(pad, op, false);
         let v = rw.body[new].results[0];
         rw.replace_with_cast(op, v, rt);
         true
@@ -1030,8 +1033,8 @@ impl TensorCanon {
         rw.set_before(op);
         let high: Vec<Ofr> = ch.iter().zip(&ph).map(|(c, p)| rw.composed_folded_apply(sum.clone(), &[*c, *p])).collect();
         let low: Vec<Ofr> = cl.iter().zip(&pl).map(|(c, p)| rw.composed_folded_apply(sum.clone(), &[*c, *p])).collect();
-        let data = rw.pad_data(op, src, &low, &high);
-        let new = rw.new_pad(data, rt, op, true);
+        let pad = rw.pad_op(op, src, &low, &high, rt.clone());
+        let new = rw.new_pad(pad, op, true);
         let v = rw.body[new].results[0];
         rw.replace_op(op, &[v]);
         true
@@ -1136,11 +1139,9 @@ impl<'a> Body<'a> {
     }
 }
 
-fn expand_data<'a>(src: ValueId, r: &Reassoc, shape: &[Ofr]) -> OpData<'a> {
+fn expand_shape<'a>(b: &Body<'a>, src: ValueId, r: &Reassoc, shape: &[Ofr], ty: Type<'a>) -> tensor::ExpandShapeOp<'a> {
     let (st, dy) = ofr_split(shape);
-    let mut ops = vec![src];
-    ops.extend(dy);
-    OpData::build("tensor.expand_shape").operands(&ops).with("reassociation", Reshape::attr(r)).with("static_output_shape", Attribute::dense_i64(&st))
+    tensor::ExpandShapeOp::new(src, dy, Reshape::attr(r), Attribute::dense_i64(&st), b[src].ty.clone(), Type::Index, ty)
 }
 
 fn reshape_with_constant(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
@@ -1173,7 +1174,7 @@ fn reshape_with_from_elements(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         return false;
     }
     let els = b[fe].operands();
-    rw.replace_gen::<tensor::FromElementsOp>(op, &els, &[ty]);
+    { let o_: &[ValueId] = &els; rw.replace_by(op, tensor::FromElementsOp::new(o_[0..].to_vec(), rw.body.types(&o_[0..]), ty)) };
     true
 }
 
@@ -1373,14 +1374,14 @@ impl TensorCanon {
         set.add(FoldTensorCastProducerOp);
         set.add(ChainedTensorBitcast);
         set.add(ChainedTensorCast).add(TensorCastExtractSlice);
-        set.add_boxed(alloc::boxed::Box::new(ComposeReassociative { name: "ComposeCollapseOfCollapse", dialect: "tensor", root: "tensor.collapse_shape", expand: false }));
-        set.add_boxed(alloc::boxed::Box::new(ComposeCollapseOfExpand { name: "ComposeCollapseOfExpandOp", dialect: "tensor" }));
+        set.add_boxed(alloc::boxed::Box::new(ComposeReassociative { name: "ComposeCollapseOfCollapse", dialect: crate::Shapes::Tensor, expand: false }));
+        set.add_boxed(alloc::boxed::Box::new(ComposeCollapseOfExpand { name: "ComposeCollapseOfExpandOp", dialect: crate::Shapes::Tensor }));
         set.add(CollapseWithConstant).add(CollapseWithSplat).add(CollapseWithFromElements).add(FoldCollapseOfCastOp);
         set.add(SingleInputConcatOp).add(InferConcatOperandTypes).add(InferConcatResultType);
         set.add(DimOfCastOp).add(DimOfDestStyleOp).add(DimOfReshapeOp);
         set.add(FoldEmptyTensorWithCastOp).add(FoldEmptyTensorWithDimOp).add(ReplaceEmptyTensorStaticShapeDims);
-        set.add_boxed(alloc::boxed::Box::new(ComposeReassociative { name: "ComposeExpandOfExpand", dialect: "tensor", root: "tensor.expand_shape", expand: true }));
-        set.add_boxed(alloc::boxed::Box::new(ComposeExpandOfCollapse { name: "ComposeExpandOfCollapseOp", dialect: "tensor" }));
+        set.add_boxed(alloc::boxed::Box::new(ComposeReassociative { name: "ComposeExpandOfExpand", dialect: crate::Shapes::Tensor, expand: true }));
+        set.add_boxed(alloc::boxed::Box::new(ComposeExpandOfCollapse { name: "ComposeExpandOfCollapseOp", dialect: crate::Shapes::Tensor }));
         set.add(ConvertToStaticExpandShape).add(ExpandWithConstant).add(ExpandWithSplat).add(ExpandWithFromElements);
         set.add(ExtractFromTensorCast);
         set.add(ExtractSliceConstantArguments).add(ExtractSliceOpCastFolder);

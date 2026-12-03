@@ -1,13 +1,12 @@
 use crate::patterns::slice::ofr_fold_list;
 use crate::patterns::slice::ofr_mixed;
-use crate::patterns::slice::ofr_split;
 use mlirformat::interfaces::types::Ofr;
 use alloc::vec::Vec;
 use mlirformat::tensor;
 
 use mlirformat::{scf, Attribute, Type};
 
-use crate::{Body, BlockId, Mapping, OpData, OpId, Rewriter, ValueId};
+use crate::{Body, BlockId, Mapping, OpId, Rewriter, ValueId};
 
 const BOUND_ATTRS: [&str; 3] = ["staticLowerBound", "staticUpperBound", "staticStep"];
 
@@ -30,19 +29,11 @@ impl Forall {
         b[arg].uses.iter().map(|u| u.op).filter(|o| b[*o].is::<tensor::ParallelInsertSliceOp>()).collect()
     }
 
-    fn data<'a>(bounds: &[Vec<Ofr>; 3], outputs: &[ValueId]) -> OpData<'a> {
-        let mut operands = Vec::new();
-        let mut segs = Vec::new();
-        let mut data = OpData::build("scf.forall");
-        for (list, name) in bounds.iter().zip(BOUND_ATTRS) {
-            let (st, dy) = ofr_split(list);
-            segs.push(dy.len());
-            operands.extend(dy);
-            data.set(name, Attribute::dense_i64(&st));
-        }
-        segs.push(outputs.len());
-        operands.extend_from_slice(outputs);
-        data.operands(&operands).segments(&segs)
+    /// An `scf.forall` over `bounds` sharing `outputs`, of body `region`
+    fn op<'a>(b: &Body<'a>, bounds: &[Vec<Ofr>; 3], outputs: &[ValueId], mapping: Option<Attribute<'a>>, region: crate::RegionId) -> scf::ForallOp<'a> {
+        let [(lb, slb), (ub, sub), (st, sst)] = bounds.clone().map(|x| crate::patterns::slice::ofr_parts(&x));
+        let types = b.types(outputs);
+        scf::ForallOp::new(lb, ub, st, outputs.to_vec(), slb, sub, sst, mapping, region, Type::Index, Type::Index, Type::Index, types.clone(), types)
     }
 }
 
@@ -95,13 +86,13 @@ impl ForallCanon {
         }
         let loc = b[op].loc();
         let types = b.types(&outputs);
-        let mut data = Forall::data(&f.bounds, &outputs);
-        if let Some(m) = b[op].get("mapping") {
-            data.set("mapping", m);
-        }
+        let mapping = b[op].get("mapping");
         let rank = f.rank();
         rw.set_before(op);
-        let new = rw.create_with(OpData { loc: loc.clone(), ..data }, &types, |body, n| {
+        let region = rw.new_region();
+        let forall = Forall::op(rw.body, &f.bounds, &outputs, mapping, region);
+        let new = rw.emit_with(alloc::boxed::Box::new(forall), |body, n| {
+            body[n].set_loc(loc.clone());
             let r = body.add_region(n);
             let blk = body.add_block(r, &[]);
             for _ in 0..rank {
@@ -118,7 +109,9 @@ impl ForallCanon {
         let mut repl = new_args.clone();
         rw.set_start(nf.block);
         for (i, ty) in &casts {
-            let c = rw.create(OpData { loc: loc.clone(), ..OpData::build("tensor.cast").operands(&[new_args[rank + i]]) }, core::slice::from_ref(ty));
+            let from = new_args[rank + i];
+            let c = rw.emit(tensor::CastOp::new(from, rw.body[from].ty.clone(), ty.clone()));
+            rw.body[c].set_loc(loc.clone());
             repl[rank + i] = rw.body[c].results[0];
         }
         rw.inline_block_before(f.block, nf.block, None, &repl);
@@ -140,7 +133,9 @@ impl ForallCanon {
         rw.set_after(new);
         let mut results = rw.body[new].results.to_vec();
         for (i, ty) in &casts {
-            let c = rw.create(OpData { loc: loc.clone(), ..OpData::build("tensor.cast").operands(&[results[*i]]) }, core::slice::from_ref(ty));
+            let from = results[*i];
+            let c = rw.emit(tensor::CastOp::new(from, rw.body[from].ty.clone(), ty.clone()));
+            rw.body[c].set_loc(loc.clone());
             results[*i] = rw.body[c].results[0];
         }
         rw.replace_op(op, &results);
@@ -155,14 +150,11 @@ impl ForallCanon {
         if !folded {
             return false;
         }
-        let data = Forall::data(&f.bounds, &f.outputs);
-        rw.modify(op, |body| {
-            body.set_operands(op, data.operands.clone());
-            for name in BOUND_ATTRS.iter().chain(&["operandSegmentSizes"]) {
-                if let Some(v) = data.get(name).cloned() {
-                    body[op].set(name, v);
-                }
-            }
+        let [(lb, slb), (ub, sub), (st, sst)] = f.bounds.map(|x| crate::patterns::slice::ofr_parts(&x));
+        rw.update::<scf::ForallOp>(op, |o| {
+            (o.dynamic_lower_bound, o.static_lower_bound) = (lb, slb);
+            (o.dynamic_upper_bound, o.static_upper_bound) = (ub, sub);
+            (o.dynamic_step, o.static_step) = (st, sst);
         });
         true
     }
@@ -199,12 +191,10 @@ impl ForallCanon {
         let block = f.block;
         rw.modify(op, |body| body.erase_args(block, &dead.iter().map(|i| rank + i).collect::<Vec<_>>()));
         let new = rw.erase_op_results(op, &dead);
-        let data = Forall::data(&f.bounds, &kept);
-        rw.modify(new, |body| {
-            body.set_operands(new, data.operands.clone());
-            if let Some(v) = data.get("operandSegmentSizes").cloned() {
-                body[new].set("operandSegmentSizes", v);
-            }
+        let kept_types = rw.body.types(&kept);
+        rw.update::<scf::ForallOp>(new, |o| {
+            o.outputs = kept;
+            o.outputs_ty = kept_types;
         });
         true
     }
@@ -246,17 +236,17 @@ impl ForallCanon {
             return false;
         }
         let b = &*rw.body;
-        let types = b.types(&b[op].results.clone());
-        let mut data = Forall::data(&kept, &f.outputs);
-        for a in b[op].all_attrs() {
-            if BOUND_ATTRS.contains(&&*a.name) || &*a.name == "operandSegmentSizes" {
-                continue;
-            }
-            data.set(&a.name, a.value.clone().unwrap_or(Attribute::Unit));
-        }
+        let attrs: Vec<_> = b[op].all_attrs().into_iter().filter(|a| !BOUND_ATTRS.contains(&&*a.name) && !matches!(&*a.name, "operandSegmentSizes" | "mapping")).collect();
+        let mapping = b[op].get("mapping");
         let loc = b[op].loc();
         rw.set_before(op);
-        let new = rw.create_with(OpData { loc, ..data }, &types, |body, n| {
+        let region = rw.new_region();
+        let forall = Forall::op(rw.body, &kept, &f.outputs, mapping, region);
+        let new = rw.emit_with(alloc::boxed::Box::new(forall), |body, n| {
+            body[n].set_loc(loc);
+            for a in attrs {
+                body[n].set(&a.name, a.value.unwrap_or(Attribute::Unit));
+            }
             body.add_region(n);
         });
         let (from, into) = (rw.body[op].regions()[0], rw.body[new].regions()[0]);
@@ -310,16 +300,9 @@ impl ForallCanon {
             if !rw.body[y].is::<tensor::ParallelInsertSliceOp>() {
                 continue;
             }
-            let d = &rw.body[y];
-            let dest = d.operands()[1];
-            let ty = rw.body[dest].ty.clone();
-            let mut data = OpData { loc: loc.clone(), ..OpData::build("tensor.insert_slice").operands(&d.operands()) };
-            for name in ["static_offsets", "static_sizes", "static_strides", "operandSegmentSizes"] {
-                if let Some(v) = d.get(name) {
-                    data.set(name, v);
-                }
-            }
-            let s = rw.create(data, &[ty]);
+            let p = rw.body[y].typed::<tensor::ParallelInsertSliceOp>().expect("a parallel_insert_slice").clone();
+            let s = rw.emit(tensor::InsertSliceOp::new(p.source, p.dest, p.offsets, p.sizes, p.strides, p.static_offsets, p.static_sizes, p.static_strides, p.source_ty, Type::Index, Type::Index, Type::Index, p.dest_ty));
+            rw.body[s].set_loc(loc.clone());
             results.push(rw.body[s].results[0]);
         }
         let old = rw.body[op].results.to_vec();

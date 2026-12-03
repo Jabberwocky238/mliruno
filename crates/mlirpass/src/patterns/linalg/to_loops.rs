@@ -1,10 +1,11 @@
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::scf_hand;
 
 use mlirformat::{Attribute, Dim, Type};
 
 use mlirformat::interfaces::types::Ofr;
-use crate::{Body, Def, GreedyConfig, Mapping, OpData, OpId, Pattern, Rewriter, ValueId};
+use crate::{Body, Def, GreedyConfig, Mapping, OpId, Pattern, Rewriter, ValueId};
 use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::{affine, memref, scf};
 use mlirformat::linalg;
@@ -158,7 +159,10 @@ impl<'a> Rewriter<'_, 'a> {
     fn scf_nest(&mut self, bounds: &[[ValueId; 3]]) -> Vec<ValueId> {
         let mut ivs = Vec::new();
         for &[lb, ub, step] in bounds {
-            let f = self.with_body(OpData::build("scf.for").operands(&[lb, ub, step]), &[], &[vec![Type::Index]], &mut |rw, _, a| {
+            let region = self.new_region();
+            let lt = self.body[lb].ty.clone();
+            let op = scf_hand::For::new(lb, ub, step, alloc::vec![], false, region, lt.clone(), alloc::vec![]);
+            let f = self.with_body(alloc::boxed::Box::new(op), &[vec![lt]], &mut |rw, _, a| {
                 rw.emit(scf::YieldOp::new(alloc::vec![], alloc::vec![]));
                 ivs.push(a[0]);
             });
@@ -173,11 +177,13 @@ impl<'a> Rewriter<'_, 'a> {
         for &[lb, ub, step] in bounds {
             let constant = |rw: &Self, v: ValueId| rw.body.int_constant(v).and_then(|c| i64::try_from(c).ok());
             let step = constant(self, step).unwrap_or(1);
-            let data = match (constant(self, lb), constant(self, ub)) {
-                (Some(l), Some(u)) => OpData::build("affine.for").segments(&[0, 0, 0]).with("lowerBoundMap", Attribute::from(&AffineMap::constant(l))).with("upperBoundMap", Attribute::from(&AffineMap::constant(u))),
-                _ => OpData::build("affine.for").operands(&[lb, ub]).segments(&[1, 1, 0]).with("lowerBoundMap", Attribute::from(&AffineMap::identity(1))).with("upperBoundMap", Attribute::from(&AffineMap::identity(1))),
+            let ((lbs, lmap), (ubs, umap)) = match (constant(self, lb), constant(self, ub)) {
+                (Some(l), Some(u)) => ((alloc::vec![], AffineMap::constant(l)), (alloc::vec![], AffineMap::constant(u))),
+                _ => ((alloc::vec![lb], AffineMap::identity(1)), (alloc::vec![ub], AffineMap::identity(1))),
             };
-            let f = self.with_body(data.with("step", Attribute::index(step)), &[], &[vec![Type::Index]], &mut |rw, _, a| {
+            let region = self.new_region();
+            let op = affine_ops::For::new(lbs, ubs, alloc::vec![], Attribute::from(&lmap), Attribute::from(&umap), Attribute::index(step), region, Type::Index, Type::Index, alloc::vec![]);
+            let f = self.with_body(alloc::boxed::Box::new(op), &[vec![Type::Index]], &mut |rw, _, a| {
                 rw.emit(affine::AffineYieldOp::new(alloc::vec![], alloc::vec![]));
                 ivs.push(a[0]);
             });
@@ -196,11 +202,10 @@ impl<'a> Rewriter<'_, 'a> {
             ivs.extend(self.scf_nest(&bounds[..1]));
             return self.parallel_nest(&bounds[1..], &reductions[1..], ivs);
         }
-        let mut operands = Vec::new();
-        for k in 0..3 {
-            operands.extend(bounds[..n].iter().map(|b| b[k]));
-        }
-        let p = self.with_body(OpData::build("scf.parallel").operands(&operands).segments(&[n, n, n, 0]), &[], &[vec![Type::Index; n]], &mut |rw, _, a| {
+        let [lbs, ubs, steps] = [0, 1, 2].map(|k| bounds[..n].iter().map(|b| b[k]).collect::<Vec<_>>());
+        let region = self.new_region();
+        let op = scf::ParallelOp::new(lbs, ubs, steps, alloc::vec![], region, Type::Index, Type::Index, Type::Index, alloc::vec![], alloc::vec![]);
+        let p = self.with_body(alloc::boxed::Box::new(op), &[vec![Type::Index; n]], &mut |rw, _, a| {
             rw.emit(scf::ReduceOp::new(alloc::vec![], alloc::vec::Vec::new(), alloc::vec![]));
             ivs.extend_from_slice(a);
         });
@@ -216,7 +221,7 @@ impl<'a> Rewriter<'_, 'a> {
                 let mut m = AffineMap { dims: map.dims, syms: map.syms, results: vec![e.clone()] };
                 let mut ops: crate::Ids<ValueId> = vals.into();
                 self.body.canonicalize_map_or_set(&mut m, &mut ops);
-                let a = self.gen_attrs::<affine_ops::Apply>(&ops, &[Type::Index], alloc::vec![mlirformat::NamedAttr::of("map", Attribute::from(&m))]);
+                let a = { let o_: &[ValueId] = &ops; self.emit(affine_ops::Apply::new(o_[0..].to_vec(), Attribute::from(&m), Type::Index, Type::Index)) };
                 self.body[a].results[0]
             })
             .collect()
@@ -246,20 +251,26 @@ impl<'a> Rewriter<'_, 'a> {
             self.clone(*o, &mut map);
         }
         for (v, (buffer, at)) in self.body[*yielded].operands().into_iter().zip(outs) {
-            let mut operands = vec![map.get(v), buffer];
-            operands.extend(at);
-            let data = if affine { OpData::build("affine.store").with("map", self.access_map(buffer)) } else { OpData::build("memref.store") };
-            self.create(data.operands(&operands), &[]);
+            let value = map.get(v);
+            let (vt, bt) = (self.body[value].ty.clone(), self.body[buffer].ty.clone());
+            if affine {
+                let m = self.access_map(buffer);
+                self.emit(affine_ops::Store::new(value, buffer, at.to_vec(), m, bt, Type::Index, vt));
+            } else {
+                self.emit(memref::StoreOp::new(value, buffer, at.to_vec(), None, None, vt, bt, Type::Index));
+            }
         }
     }
 
     fn load(&mut self, v: ValueId, at: &[ValueId], affine: bool) -> ValueId {
         let ty = self.body[v].ty.element_type().clone();
-        let mut operands = vec![v];
-        operands.extend_from_slice(at);
-        let data = if affine { OpData::build("affine.load").with("map", self.access_map(v)) } else { OpData::build("memref.load") };
-        let l = self.create(data.operands(&operands), &[ty]);
-        self.body[l].results[0]
+        let vt = self.body[v].ty.clone();
+        if affine {
+            let m = self.access_map(v);
+            self.put(affine_ops::Load::new(v, at.to_vec(), m, vt, Type::Index, ty))
+        } else {
+            self.put(memref::LoadOp::new(v, at.to_vec(), None, None, None, vt, Type::Index, ty))
+        }
     }
 
     fn access_map(&self, memref: ValueId) -> Attribute<'a> {

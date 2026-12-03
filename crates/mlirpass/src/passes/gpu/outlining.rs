@@ -2,17 +2,20 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::gpu_hand;
 
 use mlirformat::{gpu, Attribute, FunctionType, Type};
 
-use crate::{Body, Mapping, OpData, OpId, RegionId, ValueId};
+use crate::{Body, Mapping, OpId, RegionId, ValueId};
 use mlirformat::{arith, memref};
 
-const ASYNC: (usize, usize) = (0, 1);
-const GRID: (usize, usize) = (1, 3);
-const BLOCK: (usize, usize) = (4, 3);
-const CLUSTER: (usize, usize) = (7, 3);
-const SHMEM: (usize, usize) = (10, 1);
+/// A group of a `gpu.launch`'s sizes
+#[derive(Clone, Copy)]
+enum Sizes {
+    Grid,
+    Block,
+    Cluster,
+}
 
 impl<'a> Body<'a> {
     fn region_within(&self, mut r: RegionId, of: RegionId) -> bool {
@@ -44,16 +47,13 @@ impl<'a> Body<'a> {
         out
     }
 
-    /// The operands of `gpu.launch` `launch` in a group: its async dependencies, grid, block or
-    /// cluster sizes, or dynamic shared memory size
-    fn launch_group(&self, launch: OpId, (first, _): (usize, usize)) -> Vec<ValueId> {
+    /// The sizes of `gpu.launch` `launch` in a group
+    fn launch_group(&self, launch: OpId, group: Sizes) -> Vec<ValueId> {
         let l = self[launch].typed::<mlirformat::gpu_hand::LaunchOp>().expect("a gpu.launch");
-        match first {
-            0 => l.async_dependencies.clone(),
-            1 => vec![l.grid_size_x, l.grid_size_y, l.grid_size_z],
-            4 => vec![l.block_size_x, l.block_size_y, l.block_size_z],
-            7 => [&l.cluster_size_x[..], &l.cluster_size_y, &l.cluster_size_z].concat(),
-            _ => l.dynamic_shared_memory_size.clone(),
+        match group {
+            Sizes::Grid => vec![l.grid_size_x, l.grid_size_y, l.grid_size_z],
+            Sizes::Block => vec![l.block_size_x, l.block_size_y, l.block_size_z],
+            Sizes::Cluster => [&l.cluster_size_x[..], &l.cluster_size_y, &l.cluster_size_z].concat(),
         }
     }
 
@@ -116,13 +116,20 @@ impl<'a> Body<'a> {
     }
 
     fn index_ops(&mut self, block: crate::BlockId, cluster: bool) -> Vec<ValueId> {
-        let mut kinds = vec!["gpu.block_id", "gpu.thread_id", "gpu.grid_dim", "gpu.block_dim"];
+        type Make<'a> = fn(Attribute<'a>) -> alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>;
+        let mut kinds: Vec<Make<'a>> = vec![
+            |d| alloc::boxed::Box::new(gpu::BlockIdOp::new(d, None, Type::Index)),
+            |d| alloc::boxed::Box::new(gpu::ThreadIdOp::new(d, None, Type::Index)),
+            |d| alloc::boxed::Box::new(gpu::GridDimOp::new(d, None, Type::Index)),
+            |d| alloc::boxed::Box::new(gpu::BlockDimOp::new(d, None, Type::Index)),
+        ];
         if cluster {
-            kinds.extend(["gpu.cluster_id", "gpu.cluster_dim"]);
+            kinds.push(|d| alloc::boxed::Box::new(gpu::ClusterIdOp::new(d, None, Type::Index)));
+            kinds.push(|d| alloc::boxed::Box::new(gpu::ClusterDimOp::new(d, None, Type::Index)));
         }
         let mut out = Vec::new();
-        for (i, k) in kinds.iter().flat_map(|k| ["x", "y", "z"].map(|d| (*k, d))).enumerate() {
-            let o = self.create(OpData::build(k.0).with("dimension", Attribute::dialect_with("gpu", format_args!("dim {}", k.1))), &[Type::Index]);
+        for (i, (make, d)) in kinds.iter().flat_map(|k| ["x", "y", "z"].map(|d| (*k, d))).enumerate() {
+            let o = self.create_op(make(Attribute::dialect_with("gpu", format_args!("dim {d}"))));
             self.insert(o, block, Some(i));
             out.push(self[o].results[0]);
         }
@@ -132,29 +139,22 @@ impl<'a> Body<'a> {
     pub(crate) fn outline_kernel(&mut self, launch: OpId, name: &str) -> (OpId, Vec<ValueId>) {
         let region = self[launch].regions()[0];
         let operands = self.used_values_defined_above(region);
-        let cluster = !self.launch_group(launch, CLUSTER).is_empty();
+        let cluster = !self.launch_group(launch, Sizes::Cluster).is_empty();
         let entry = self[region].blocks[0];
         let args = self[entry].args.clone();
         let fixed = if cluster { 18 } else { 12 };
         let workgroup = self[launch].get("workgroup_attributions").and_then(|a| mlirformat::Const::try_from(&a).ok()?.as_int()).map_or(0, |i| i.signed() as usize);
         let attributions = &args[fixed..];
         let inputs = self.types(&operands);
-        let mut data = OpData::build("gpu.func").with("function_type", Attribute::Type(Type::Function(alloc::boxed::Box::new(FunctionType { inputs: inputs.clone(), results: Vec::new() }))));
-        if let Some(b) = self.constant_dims(&self.launch_group(launch, BLOCK)) {
-            data.set("known_block_size", b);
-        }
-        if let Some(g) = self.constant_dims(&self.launch_group(launch, GRID)) {
-            data.set("known_grid_size", g);
-        }
-        if cluster && let Some(c) = self.constant_dims(&self.launch_group(launch, CLUSTER)) {
-            data.set("known_cluster_size", c);
-        }
-        data.set("kernel", Attribute::Unit);
-        data.set("sym_name", Attribute::str(name));
-        data.set("workgroup_attributions", Attribute::i64(workgroup as i64));
-        data.loc = self[launch].loc();
-        let func = self.create(data, &[]);
-        let body = self.add_region(func);
+        let function_type = Type::Function(alloc::boxed::Box::new(FunctionType { inputs: inputs.clone(), results: Vec::new() }));
+        let known_block = self.constant_dims(&self.launch_group(launch, Sizes::Block));
+        let known_grid = self.constant_dims(&self.launch_group(launch, Sizes::Grid));
+        let known_cluster = if cluster { self.constant_dims(&self.launch_group(launch, Sizes::Cluster)) } else { None };
+        let body = self.new_region();
+        let func = self.emit(gpu_hand::Func::new(function_type, None, None, None, None, known_block, known_grid, known_cluster, Some(Attribute::i64(workgroup as i64)), true, body));
+        self[func].set("sym_name", Attribute::str(name));
+        let loc = self[launch].loc();
+        self[func].set_loc(loc);
         let block_args: Vec<_> = inputs.into_iter().chain(self.types(attributions)).map(|t| (t, None)).collect();
         let fentry = self.add_block(body, &block_args);
         let mut map = Mapping::default();
@@ -172,9 +172,9 @@ impl<'a> Body<'a> {
         for b in &cloned {
             let Some(t) = self.last_op(*b) else { continue };
             if self[t].is::<gpu::TerminatorOp>() {
-                let mut ret = OpData::build("gpu.return");
-                ret.loc = self[t].loc();
-                let r = self.create(ret, &[]);
+                let loc = self[t].loc();
+                let r = self.emit(gpu::ReturnOp::new(Vec::new(), Vec::new()));
+                self[r].set_loc(loc);
                 self.insert_before(r, t);
                 self.erase(t);
             }
@@ -193,29 +193,40 @@ impl<'a> Body<'a> {
     }
 
     pub(crate) fn launch_func(&mut self, launch: OpId, module: &str, func: &str, operands: &[ValueId]) {
-        let g = |i| self.launch_group(launch, i);
-        let groups = [g(ASYNC), g(GRID), g(BLOCK), g(CLUSTER), g(SHMEM)];
-        let mut ops = Vec::new();
-        let mut sizes = vec![groups[0].len()];
-        ops.extend(groups[0].iter().copied());
-        for grp in &groups[1..4] {
-            for v in grp.iter().copied().map(Some).chain(core::iter::repeat(None)).take(3) {
-                sizes.push(usize::from(v.is_some()));
-                ops.extend(v);
-            }
-        }
-        sizes.push(groups[4].len());
-        ops.extend(groups[4].iter().copied());
-        sizes.extend([operands.len(), 0]);
-        ops.extend(operands.iter().copied());
-        let seg: Vec<i32> = sizes.iter().map(|n| *n as i32).collect();
-        let mut data = OpData::build("gpu.launch_func").operands(&ops).with("kernel", Attribute::SymbolRef(vec![String::from(module).into(), String::from(func).into()])).with("operandSegmentSizes", Attribute::dense_i32(&seg));
-        data.loc = self[launch].loc();
-        if self[launch].get("cooperative").is_some() {
-            data.set("cooperative", Attribute::Unit);
-        }
-        let types = self.types(&self[launch].results);
-        let lf = self.create(data, &types);
+        let l = self[launch].typed::<gpu_hand::LaunchOp>().expect("a gpu.launch").clone();
+        let kernel = Attribute::SymbolRef(vec![String::from(module).into(), String::from(func).into()]);
+        let tys = |v: &[ValueId]| alloc::vec![l.index_ty.clone(); v.len()];
+        let (cx, cy, cz) = (tys(&l.cluster_size_x), tys(&l.cluster_size_y), tys(&l.cluster_size_z));
+        let ot = self.types(operands);
+        let launch_func = gpu_hand::LaunchFunc::new(
+            l.async_dependencies.clone(),
+            l.grid_size_x,
+            l.grid_size_y,
+            l.grid_size_z,
+            l.block_size_x,
+            l.block_size_y,
+            l.block_size_z,
+            l.cluster_size_x.clone(),
+            l.cluster_size_y.clone(),
+            l.cluster_size_z.clone(),
+            l.dynamic_shared_memory_size.clone(),
+            operands.to_vec(),
+            Vec::new(),
+            kernel,
+            l.cooperative,
+            l.async_dependencies_ty.clone(),
+            l.index_ty.clone(),
+            cx,
+            cy,
+            cz,
+            l.i32_ty.clone(),
+            ot,
+            Vec::new(),
+            l.async_token.clone(),
+        );
+        let loc = self[launch].loc();
+        let lf = self.emit(launch_func);
+        self[lf].set_loc(loc);
         self.insert_before(lf, launch);
         for (a, b) in self[launch].results.clone().into_iter().zip(self[lf].results.clone()) {
             self.replace_all_uses(a, b);

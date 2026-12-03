@@ -800,9 +800,7 @@ pub struct ExtractAlignedPointerAsIndexOp<'a> {
 ///       strides: [%strides#0, %strides#1]
 ///     : memref<f32> to memref<?x?xf32, strided<[?, ?], offset:?>>
 /// ```
-///
-/// Generic form only (several variadic results).
-#[mlir::op("memref.extract_strided_metadata", results(base_buffer, offset, sizes, strides))]
+#[mlir::op("memref.extract_strided_metadata", format = "$source `:` type($source) `->` type($base_buffer, $offset, $sizes, $strides) attr-dict", results(base_buffer, offset, sizes, strides))]
 pub struct ExtractStridedMetadataOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -811,9 +809,9 @@ pub struct ExtractStridedMetadataOp<'a> {
     #[dtype(is = index)]
     pub offset: Type<'a>,
     #[dtype(is = index)]
-    pub sizes: Type<'a>,
+    pub sizes: Vec<Type<'a>>,
     #[dtype(is = index)]
-    pub strides: Type<'a>,
+    pub strides: Vec<Type<'a>>,
 }
 
 /// `memref.get_global`: get the memref pointing to a global variable

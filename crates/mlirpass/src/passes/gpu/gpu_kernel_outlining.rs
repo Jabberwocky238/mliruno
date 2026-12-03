@@ -3,7 +3,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use mlirformat::{Attribute, Error};
-use crate::{Body, Mapping, OpData, OpId};
+use crate::{Body, Mapping, OpId};
 use mlirformat::Trait;
 use mlirformat::gpu;
 
@@ -80,10 +80,10 @@ impl crate::Run for GpuKernelOutlining {
                 let wanted = sym(body[l].get("module").as_ref());
                 let existing = wanted.as_deref().and_then(|m| body.lookup(module, m)).filter(|o| body[*o].is::<gpu::GPUModuleOp>());
                 let kmod = existing.unwrap_or_else(|| {
-                    let mut d = OpData::build("gpu.module").with("sym_name", Attribute::str(wanted.as_deref().unwrap_or(&name)));
-                    d.loc = body[func].loc();
-                    let m = body.create(d, &[]);
-                    let r = body.add_region(m);
+                    let loc = body[func].loc();
+                    let r = body.new_region();
+                    let m = body.emit(gpu::GPUModuleOp::new(Attribute::str(wanted.as_deref().unwrap_or(&name)), None, None, r));
+                    body[m].set_loc(loc);
                     body.add_block(r, &[]);
                     m
                 });

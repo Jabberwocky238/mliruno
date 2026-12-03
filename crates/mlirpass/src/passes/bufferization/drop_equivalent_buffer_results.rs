@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use mlirformat::{Attribute, Error, FunctionType, Type};
 use crate::pass;
 
-use crate::{Body, OpData, OpId, Run, ValueId};
+use crate::{Body, OpId, Run, ValueId};
 use mlirformat::interfaces::types::{Visibility};
 use mlirformat::memref;
 use mlirformat::func;
@@ -86,10 +86,10 @@ impl Run for DropEquivalentBufferResults {
                 let results = body[call].results.clone();
                 let keep: Vec<ValueId> = results.iter().enumerate().filter(|(i, _)| !to_arg.contains_key(i)).map(|(_, r)| *r).collect();
                 let types: Vec<Type<'a>> = keep.iter().map(|v| body[*v].ty.clone()).collect();
-                let callee = body[call].get("callee").expect("callee");
-                let mut data = OpData::build("func.call").operands(&body[call].operands()).with("callee", callee);
-                data.loc = body[call].loc();
-                let n = body.create(data, &types);
+                let old = body[call].typed::<func::Call>().expect("a func.call").clone();
+                let loc = body[call].loc();
+                let n = body.emit(func::Call { results: types, ..old });
+                body[n].set_loc(loc);
                 body.insert_before(n, call);
                 let new_results = body[n].results.clone();
                 for (r, nr) in keep.iter().zip(new_results) {

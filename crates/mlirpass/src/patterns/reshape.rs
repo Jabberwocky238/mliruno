@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use mlirformat::{arith, Attribute, Dim, ShapedKind, Type};
 
-use crate::{Body, Fold, Folded, MemrefLayout, OpData, OpId, Pattern, Rewriter, ValueId};
+use crate::{Body, Fold, Folded, MemrefLayout, OpId, Pattern, Rewriter, ValueId};
 use mlirformat::Const;
 
 impl<'a> Body<'a> {
@@ -241,36 +241,102 @@ impl<'a> Body<'a> {
 }
 
 impl<'a> Rewriter<'_, 'a> {
-    fn collapse_data(dialect: &str, src: ValueId, r: &Reassoc) -> OpData<'a> {
-        OpData::build(&format!("{dialect}.collapse_shape")).operands(&[src]).with("reassociation", Reshape::attr(r))
+    fn index_mul(&mut self, a: ValueId, b: ValueId) -> ValueId {
+        self.put(arith::MulI::new(a, b, Some(Attribute::dialect("arith.overflow", "<nsw>")), Type::Index))
+    }
+}
+
+/// Whose reshape ops a reshape pattern works on
+#[derive(Clone, Copy)]
+pub enum Shapes {
+    Tensor,
+    Memref,
+}
+
+type BoxedOp<'a> = alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>;
+
+impl Shapes {
+    fn collapse_name(self) -> &'static str {
+        use mlirformat::{memref, tensor, Op};
+        match self {
+            Shapes::Tensor => <tensor::CollapseShapeOp<'static> as Op<'static>>::spec().name,
+            Shapes::Memref => <memref::CollapseShapeOp<'static> as Op<'static>>::spec().name,
+        }
     }
 
-    pub fn expand_data(dialect: &str, src: ValueId, r: &Reassoc, shape: &[Ofr]) -> OpData<'a> {
-        let mut ops = vec![src];
+    fn expand_name(self) -> &'static str {
+        use mlirformat::{memref, tensor, Op};
+        match self {
+            Shapes::Tensor => <tensor::ExpandShapeOp<'static> as Op<'static>>::spec().name,
+            Shapes::Memref => <memref::ExpandShapeOp<'static> as Op<'static>>::spec().name,
+        }
+    }
+
+    /// The collapse that defines `v`
+    fn collapse_of(self, b: &Body<'_>, v: ValueId) -> Option<OpId> {
+        use mlirformat::{memref, tensor};
+        match self {
+            Shapes::Tensor => b.def_of::<tensor::CollapseShapeOp>(v),
+            Shapes::Memref => b.def_of::<memref::CollapseShapeOp>(v),
+        }
+    }
+
+    /// The expand that defines `v`
+    fn expand_of(self, b: &Body<'_>, v: ValueId) -> Option<OpId> {
+        use mlirformat::{memref, tensor};
+        match self {
+            Shapes::Tensor => b.def_of::<tensor::ExpandShapeOp>(v),
+            Shapes::Memref => b.def_of::<memref::ExpandShapeOp>(v),
+        }
+    }
+
+    fn collapse<'a>(self, b: &Body<'a>, src: ValueId, r: &Reassoc, ty: Type<'a>) -> BoxedOp<'a> {
+        use alloc::boxed::Box;
+        use mlirformat::{memref, tensor};
+        let st = b[src].ty.clone();
+        match self {
+            Shapes::Tensor => Box::new(tensor::CollapseShapeOp::new(src, Reshape::attr(r), st, ty)),
+            Shapes::Memref => Box::new(memref::CollapseShapeOp::new(src, Reshape::attr(r), st, ty)),
+        }
+    }
+
+    /// The expand of `src` by `r` to the `shape` of a `ty`
+    pub fn expand<'a>(self, b: &Body<'a>, src: ValueId, r: &Reassoc, shape: &[Ofr], ty: Type<'a>) -> BoxedOp<'a> {
+        use alloc::boxed::Box;
+        use mlirformat::{memref, tensor};
+        let mut dynamic = Vec::new();
         let mut statics = Vec::new();
         for s in shape {
             match s {
                 Ofr::C(c) => statics.push(*c),
                 Ofr::V(v) => {
-                    ops.push(*v);
+                    dynamic.push(*v);
                     statics.push(Dim::DYNAMIC);
                 }
             }
         }
-        let values = statics.iter().map(|x| mlirformat::Str::Owned(format!("{x}"))).collect();
-        OpData::build(&format!("{dialect}.expand_shape")).operands(&ops).with("reassociation", Reshape::attr(r)).with("static_output_shape", Attribute::DenseArray { ty: Type::int(64), values })
+        let st = b[src].ty.clone();
+        let (r, statics) = (Reshape::attr(r), Attribute::dense_i64(&statics));
+        match self {
+            Shapes::Tensor => Box::new(tensor::ExpandShapeOp::new(src, dynamic, r, statics, st, Type::Index, ty)),
+            Shapes::Memref => Box::new(memref::ExpandShapeOp::new(src, dynamic, r, statics, st, Type::Index, ty)),
+        }
     }
 
-    fn index_mul(&mut self, a: ValueId, b: ValueId) -> ValueId {
-        let o = self.gen_attrs::<arith::MulI>(&[a, b], &[Type::Index], alloc::vec![mlirformat::NamedAttr::of("overflowFlags", Attribute::dialect("arith.overflow", "<nsw>"))]);
-        self.body[o].results[0]
+    fn cast<'a>(self, b: &Body<'a>, src: ValueId, ty: Type<'a>) -> BoxedOp<'a> {
+        use alloc::boxed::Box;
+        use mlirformat::{memref, tensor};
+        let st = b[src].ty.clone();
+        match self {
+            Shapes::Tensor => Box::new(tensor::CastOp::new(src, st, ty)),
+            Shapes::Memref => Box::new(memref::CastOp::new(src, st, ty)),
+        }
     }
 }
 
 pub struct ComposeReassociative {
     pub name: &'static str,
-    pub dialect: &'static str,
-    pub root: &'static str,
+    pub dialect: Shapes,
     pub expand: bool,
 }
 
@@ -280,12 +346,13 @@ impl Pattern for ComposeReassociative {
     }
 
     fn root(&self) -> Option<&str> {
-        Some(self.root)
+        Some(if self.expand { self.dialect.expand_name() } else { self.dialect.collapse_name() })
     }
 
     fn rewrite(&self, rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         let b = &*rw.body;
-        let Some(s) = b.def_named(b[op].operands()[0], self.root) else { return false };
+        let v = b[op].operands()[0];
+        let Some(s) = (if self.expand { self.dialect.expand_of(b, v) } else { self.dialect.collapse_of(b, v) }) else { return false };
         let res = b[op].results[0];
         if Reshape::non_identity(&b[b[s].operands()[0]].ty) || Reshape::non_identity(&b[b[op].operands()[0]].ty) || Reshape::non_identity(&b[res].ty) {
             return false;
@@ -293,15 +360,15 @@ impl Pattern for ComposeReassociative {
         let Some(r) = Reshape::compose(&b.reassociation(s), &b.reassociation(op)) else { return false };
         let ty = b[res].ty.clone();
         let src = b[s].operands()[0];
-        let data = if self.expand { Rewriter::expand_data(self.dialect, src, &r, &b.mixed_output_shape(op)) } else { Rewriter::collapse_data(self.dialect, src, &r) };
-        rw.replace_with(op, data, &[ty]);
+        let new = if self.expand { self.dialect.expand(b, src, &r, &b.mixed_output_shape(op), ty) } else { self.dialect.collapse(b, src, &r, ty) };
+        rw.replace_box(op, new);
         true
     }
 }
 
 pub struct ComposeCollapseOfExpand {
     pub name: &'static str,
-    pub dialect: &'static str,
+    pub dialect: Shapes,
 }
 
 impl Pattern for ComposeCollapseOfExpand {
@@ -310,15 +377,12 @@ impl Pattern for ComposeCollapseOfExpand {
     }
 
     fn root(&self) -> Option<&str> {
-        match self.dialect {
-            "tensor" => Some("tensor.collapse_shape"),
-            _ => Some("memref.collapse_shape"),
-        }
+        Some(self.dialect.collapse_name())
     }
 
     fn rewrite(&self, rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         let b = &*rw.body;
-        let Some(e) = b.def_named(b[op].operands()[0], &format!("{}.expand_shape", self.dialect)) else { return false };
+        let Some(e) = self.dialect.expand_of(b, b[op].operands()[0]) else { return false };
         let src = b[e].operands()[0];
         let (st, rt) = (b[src].ty.clone(), b[b[op].results[0]].ty.clone());
         if Reshape::non_identity(&b[b[op].operands()[0]].ty) || Reshape::non_identity(&st) || Reshape::non_identity(&b[b[e].results[0]].ty) {
@@ -348,7 +412,8 @@ impl Pattern for ComposeCollapseOfExpand {
             composed.push(group);
         }
         if sr > rr {
-            rw.replace_with(op, Rewriter::collapse_data(self.dialect, src, &composed), &[rt]);
+            let new = self.dialect.collapse(rw.body, src, &composed, rt);
+            rw.replace_box(op, new);
         } else if sr < rr {
             let orig = b.mixed_output_shape(e);
             let groups = b.reassociation(op);
@@ -379,9 +444,11 @@ impl Pattern for ComposeCollapseOfExpand {
                 }
                 shape.push(Ofr::V(acc));
             }
-            rw.replace_with(op, Rewriter::expand_data(self.dialect, src, &composed, &shape), &[rt]);
+            let new = self.dialect.expand(rw.body, src, &composed, &shape, rt);
+            rw.replace_box(op, new);
         } else {
-            rw.replace_with(op, OpData::build(&format!("{}.cast", self.dialect)).operands(&[src]), &[rt]);
+            let new = self.dialect.cast(rw.body, src, rt);
+                rw.replace_box(op, new);
         }
         true
     }
@@ -389,7 +456,7 @@ impl Pattern for ComposeCollapseOfExpand {
 
 pub struct ComposeExpandOfCollapse {
     pub name: &'static str,
-    pub dialect: &'static str,
+    pub dialect: Shapes,
 }
 
 impl ComposeExpandOfCollapse {
@@ -426,21 +493,19 @@ impl Pattern for ComposeExpandOfCollapse {
     }
 
     fn root(&self) -> Option<&str> {
-        match self.dialect {
-            "tensor" => Some("tensor.expand_shape"),
-            _ => Some("memref.expand_shape"),
-        }
+        Some(self.dialect.expand_name())
     }
 
     fn rewrite(&self, rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         let b = &*rw.body;
-        let Some(c) = b.def_named(b[op].operands()[0], &format!("{}.collapse_shape", self.dialect)) else { return false };
+        let Some(c) = self.dialect.collapse_of(b, b[op].operands()[0]) else { return false };
         let src = b[c].operands()[0];
         let (st, rt) = (b[src].ty.clone(), b[b[op].results[0]].ty.clone());
         if Reshape::non_identity(&b[b[op].operands()[0]].ty) || Reshape::non_identity(&st) || Reshape::non_identity(&b[b[c].results[0]].ty) {
             let fixed = st.dims().is_some_and(|d| d.iter().all(|x| *x != Dim::DYNAMIC));
             if fixed && crate::memref_cast_compatible(&st, &rt) {
-                rw.replace_with(op, OpData::build(&format!("{}.cast", self.dialect)).operands(&[src]), &[rt]);
+                let new = self.dialect.cast(rw.body, src, rt);
+                rw.replace_box(op, new);
                 return true;
             }
             return false;
@@ -453,12 +518,14 @@ impl Pattern for ComposeExpandOfCollapse {
         let (ss, rs) = (st.dims().unwrap_or_default(), rt.dims().unwrap_or_default());
         if sr > rr {
             let Some(composed) = Self::find(&src_r, &res_r, &ss, &rs) else { return false };
-            rw.replace_with(op, Rewriter::collapse_data(self.dialect, src, &composed), &[rt]);
+            let new = self.dialect.collapse(rw.body, src, &composed, rt);
+            rw.replace_box(op, new);
             return true;
         }
         let Some(composed) = Self::find(&res_r, &src_r, &rs, &ss) else { return false };
         let shape = b.mixed_output_shape(op);
-        rw.replace_with(op, Rewriter::expand_data(self.dialect, src, &composed, &shape), &[rt]);
+        let new = self.dialect.expand(rw.body, src, &composed, &shape, rt);
+            rw.replace_box(op, new);
         true
     }
 }

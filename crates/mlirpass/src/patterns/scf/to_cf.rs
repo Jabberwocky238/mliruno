@@ -1,10 +1,11 @@
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::cf;
 
 use crate::patterns;
 use mlirformat::{scf, scf_hand, Attribute, Dim, NamedAttr, Type};
 
-use crate::{BlockId, ConversionRewriter, OpData, OpId, ValueId};
+use crate::{BlockId, ConversionRewriter, OpId, ValueId};
 use mlirformat::arith;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
@@ -14,14 +15,13 @@ pub struct ScfToCf;
 #[patterns]
 impl ScfToCf {
     fn br(cr: &mut Cr<'_, '_, '_>, dest: BlockId, args: &[ValueId]) -> OpId {
-        cr.rw.create(OpData::build("cf.br").operands(args).successors(&[dest]), &[])
+        let t = cr.rw.body.types(args);
+        cr.rw.emit(cf::Br::new(dest, args.to_vec(), t))
     }
 
     fn cond_br(cr: &mut Cr<'_, '_, '_>, cond: ValueId, t: BlockId, ta: &[ValueId], f: BlockId, fa: &[ValueId]) -> OpId {
-        let mut ops = vec![cond];
-        ops.extend(ta);
-        ops.extend(fa);
-        cr.rw.create(OpData::build("cf.cond_br").operands(&ops).successors(&[t, f]).segments(&[1, ta.len(), fa.len()]), &[])
+        let (ct, tt, ft) = (cr.ty(cond), cr.rw.body.types(ta), cr.rw.body.types(fa));
+        cr.rw.emit(cf::CondBr::new(cond, None, t, ta.to_vec(), f, fa.to_vec(), ct, tt, ft))
     }
 
     fn loop_attrs(cr: &mut Cr<'_, '_, '_>, from: OpId, to: OpId) {
@@ -52,7 +52,7 @@ impl ScfToCf {
         let term = cr.rw.body.last_op(last).expect("terminator");
         cr.rw.set_end(last);
         let ops = cr.rw.body[op].operands();
-        let stepped = cr.bin("arith.addi", iv, ops[2]);
+        let stepped = cr.emit(arith::AddI::new(iv, ops[2], None, cr.ty(iv)));
         let mut carried = vec![stepped];
         carried.extend(cr.rw.body[term].operands());
         let b = Self::br(cr, cond, &carried);
@@ -218,27 +218,25 @@ impl ScfToCf {
         let default = convert(cr, regions[0]);
         cr.rw.set_end(cond_block);
         let arg = cr.rw.body[op].operands()[0];
-        let v = cr.op1("arith.index_cast", &[arg], Type::int(64));
-        let mut all = vec![default];
-        all.extend(&succs);
-        let mut data = OpData::build("cf.switch").operands(&[v]).successors(&all).segments(&[1, 0, 0]).with("case_operand_segments", Attribute::DenseArray { ty: Type::int(32), values: vec!["0".into(); succs.len()].into() });
-        if !cases.is_empty() {
+        let v = cr.emit(arith::IndexCast::new(arg, cr.ty(arg), Type::int(64)));
+        let segments = Attribute::dense_i32(&vec![0; succs.len()]);
+        let case_values = (!cases.is_empty()).then(|| {
             let ty = Type::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { kind: mlirformat::ShapedKind::Vector, shape: Some(vec![mlirformat::Dim::Static(cases.len() as i64)]), elem: Type::int(64).into(), extras: Vec::new() }));
             let values = cases.iter().map(|c| mlirformat::Scalar::Int(mlirformat::ApInt::new(64, i128::from(*c)))).collect();
-            data.set("case_values", mlirformat::Const { ty, values, elements: true }.into());
-        }
-        cr.rw.create(data, &[]);
+            mlirformat::Const { ty, values, elements: true }.into()
+        });
+        cr.rw.emit(cf::Switch::new(v, Vec::new(), Vec::new(), default, succs, case_values, segments, Type::int(64), Vec::new(), Vec::new()));
         cr.replace_values(op, &results);
         true
     }
 
     fn bare_for(cr: &mut Cr<'_, '_, '_>, lb: ValueId, ub: ValueId, step: ValueId, inits: &[ValueId]) -> OpId {
         let types: Vec<Type> = inits.iter().map(|v| cr.rw.body[*v].ty.clone()).collect();
-        let mut ops = vec![lb, ub, step];
-        ops.extend(inits);
-        let mut args = vec![(cr.rw.body[lb].ty.clone(), None)];
+        let lt = cr.rw.body[lb].ty.clone();
+        let mut args = vec![(lt.clone(), None)];
         args.extend(types.iter().map(|t| (t.clone(), None)));
-        let f = cr.rw.create_with(OpData::build("scf.for").operands(&ops), &types, |b, o| {
+        let region = cr.rw.new_region();
+        let f = cr.rw.emit_with(alloc::boxed::Box::new(scf_hand::For::new(lb, ub, step, inits.to_vec(), false, region, lt, types.clone())), |b, o| {
             let r = b.add_region(o);
             let blk = b.add_block(r, &args);
             if inits.is_empty() {
@@ -270,7 +268,7 @@ impl ScfToCf {
             } else if !fr.is_empty() {
                 let blk = cr.rw.ip.expect("inside a loop").block;
                 cr.rw.set_end(blk);
-                cr.rw.gen_op::<scf::YieldOp>(&fr, &[]);
+                { let o_: &[ValueId] = &fr; cr.rw.emit(scf::YieldOp::new(o_[0..].to_vec(), cr.rw.body.types(&o_[0..]))) };
             }
             cr.rw.set_start(fb);
         }
@@ -292,7 +290,7 @@ impl ScfToCf {
         }
         if !yields.is_empty() {
             cr.rw.set_end(new_body);
-            cr.rw.gen_op::<scf::YieldOp>(&yields, &[]);
+            { let o_: &[ValueId] = &yields; cr.rw.emit(scf::YieldOp::new(o_[0..].to_vec(), cr.rw.body.types(&o_[0..]))) };
         }
         cr.replace_values(op, &results);
         true
@@ -310,16 +308,14 @@ impl ScfToCf {
         let lbs = mixed(cr, &fa.static_lower_bound, &fa.dynamic_lower_bound);
         let ubs = mixed(cr, &fa.static_upper_bound, &fa.dynamic_upper_bound);
         let steps = mixed(cr, &fa.static_step, &fa.dynamic_step);
-        let mut operands = lbs.clone();
-        operands.extend(&ubs);
-        operands.extend(&steps);
-        let k = lbs.len();
-        let mut data = OpData::build("scf.parallel").operands(&operands).segments(&[k, k, k, 0]);
-        if let Some(m) = cr.rw.body[op].get("mapping") {
-            data.set("mapping", m);
-        }
+        let mapping = cr.rw.body[op].get("mapping");
         let region = cr.rw.body[op].regions()[0];
-        let p = cr.rw.create_with(data, &[], |b, o| {
+        let body = cr.rw.new_region();
+        let par = scf::ParallelOp::new(lbs, ubs, steps, alloc::vec![], body, Type::Index, Type::Index, Type::Index, alloc::vec![], alloc::vec![]);
+        let p = cr.rw.emit_with(alloc::boxed::Box::new(par), |b, o| {
+            if let Some(m) = mapping {
+                b[o].set("mapping", m);
+            }
             b.add_region(o);
         });
         let pr = cr.rw.body[p].regions()[0];
@@ -327,7 +323,7 @@ impl ScfToCf {
         let blk = cr.rw.body[pr].blocks[0];
         let term = cr.rw.body.last_op(blk).expect("in_parallel");
         cr.rw.set_before(term);
-        cr.rw.create_with(OpData::build("scf.reduce"), &[], |_, _| {});
+        {  cr.rw.emit_with(alloc::boxed::Box::new(scf::ReduceOp::new(alloc::vec![], alloc::vec::Vec::new(), alloc::vec![])), |_, _| {}) };
         cr.erase(term);
         cr.replace_values(op, &[]);
         true

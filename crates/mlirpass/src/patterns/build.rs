@@ -1,10 +1,10 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlirformat::{arith, Attribute, Dim, Type};
+use mlirformat::{arith, Attribute, Dim, Op, Type};
 
 use mlirformat::interfaces::types::Ofr;
-use crate::{ConversionRewriter, OpData, OpId, ValueId};
+use crate::{ConversionRewriter, OpId, ValueId};
 use mlirformat::AffineMap;
 use mlirformat::{linalg_hand, tensor};
 use mlirformat::linalg;
@@ -15,15 +15,6 @@ type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 pub enum RegionLocs {
     Operands,
     Unknown,
-}
-
-impl From<&str> for RegionLocs {
-    fn from(name: &str) -> Self {
-        match name {
-            "linalg.generic" | "linalg.map" | "linalg.reduce" | "linalg.transpose" | "linalg.broadcast" => Self::Operands,
-            _ => Self::Unknown,
-        }
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -68,22 +59,14 @@ impl<'a> Cr<'_, 'a, '_> {
         self.emit(arith::Constant::new(value, ty))
     }
 
-    pub fn op1(&mut self, name: &str, ops: &[ValueId], ty: Type<'a>) -> ValueId {
-        self.build(OpData::build(name).operands(ops), ty)
-    }
-
-    pub fn bin(&mut self, name: &str, a: ValueId, b: ValueId) -> ValueId {
-        let ty = self.rw.body[a].ty.clone();
-        self.op1(name, &[a, b], ty)
-    }
-
     pub fn tdim(&mut self, v: ValueId, i: i64) -> ValueId {
         let k = self.cidx(i);
-        self.op1("tensor.dim", &[v, k], Type::Index)
+        let vt = self.ty(v);
+        self.emit(tensor::DimOp::new(v, k, vt, Type::Index, Type::Index))
     }
 
     pub fn empty(&mut self, dims: &[i64], elem: Type<'a>, dynamic: &[ValueId]) -> ValueId {
-        self.op1("tensor.empty", dynamic, Type::tensor(dims, elem))
+        self.emit(tensor::EmptyOp::new(dynamic.to_vec(), Type::Index, Type::tensor(dims, elem)))
     }
 
     pub fn empty_mixed(&mut self, sizes: &[Ofr], elem: Type<'a>) -> ValueId {
@@ -106,18 +89,14 @@ impl<'a> Cr<'_, 'a, '_> {
         self.rw.body.ofr_int(Ofr::V(r)).map_or(Ofr::V(r), Ofr::C)
     }
 
-    pub fn structured(&mut self, name: &str, inputs: &[ValueId], outputs: &[ValueId], results: &[Type<'a>], props: Vec<(&str, Attribute<'a>)>, body: &mut dyn FnMut(&mut Self, &[ValueId]) -> Vec<ValueId>) -> OpId {
-        let mut ops = inputs.to_vec();
-        ops.extend(outputs);
-        let mut data = OpData::build(name).operands(&ops);
-        if name != "linalg.transpose" && name != "linalg.broadcast" && name != "linalg.reduce" {
-            data = data.segments(&[inputs.len(), outputs.len()]);
-        }
-        for (k, v) in props {
-            data.set(k, v);
-        }
-        let locs = RegionLocs::from(name);
-        let args: Vec<(Type<'a>, Option<_>)> = ops
+    /// Puts the structured op `op` (whose region is still empty) at the insertion point, filling its
+    /// body with a block of one element argument per operand and what `body` yields
+    pub fn structured(&mut self, op: alloc::boxed::Box<dyn Op<'a> + 'a>, locs: RegionLocs, body: &mut dyn FnMut(&mut Self, &[ValueId]) -> Vec<ValueId>) -> OpId {
+        let op = self.rw.emit_with(op, |b, o| {
+            b.add_region(o);
+        });
+        let args: Vec<(Type<'a>, Option<_>)> = self.rw.body[op]
+            .operands()
             .iter()
             .map(|v| {
                 let loc = match locs {
@@ -127,11 +106,8 @@ impl<'a> Cr<'_, 'a, '_> {
                 (self.rw.body[*v].ty.element_type().clone(), loc)
             })
             .collect();
-        let op = self.rw.create_with(data, results, |b, o| {
-            let r = b.add_region(o);
-            b.add_block(r, &args);
-        });
-        let block = self.rw.body.top_block(op);
+        let region = self.rw.body[op].regions()[0];
+        let block = self.rw.body.add_block(region, &args);
         let saved = self.rw.ip;
         let saved_loc = match locs {
             RegionLocs::Operands => self.rw.loc.clone(),
@@ -140,19 +116,32 @@ impl<'a> Cr<'_, 'a, '_> {
         self.rw.set_end(block);
         let a = self.rw.body[block].args.clone();
         let y = body(self, &a);
-        self.rw.gen_op::<linalg_hand::Yield>(&y, &[]);
+        let yt = self.rw.body.types(&y);
+        self.rw.emit(linalg_hand::Yield::new(y, yt));
         self.rw.ip = saved;
         self.rw.loc = saved_loc;
         op
     }
 
     pub fn generic(&mut self, results: &[Type<'a>], inputs: &[ValueId], outputs: &[ValueId], maps: &[AffineMap], iters: &[bool], body: &mut dyn FnMut(&mut Self, &[ValueId]) -> Vec<ValueId>) -> OpId {
-        let props = vec![("indexing_maps", Attribute::Array(maps.iter().map(Attribute::from).collect())), ("iterator_types", iterators(iters))];
-        self.structured("linalg.generic", inputs, outputs, results, props, body)
+        let region = self.rw.new_region();
+        let (it, ot) = (self.rw.body.types(inputs), self.rw.body.types(outputs));
+        let maps = Attribute::Array(maps.iter().map(Attribute::from).collect());
+        let op = linalg_hand::Generic::new(inputs.to_vec(), outputs.to_vec(), maps, iterators(iters), None, None, region, it, ot, results.to_vec());
+        self.structured(alloc::boxed::Box::new(op), RegionLocs::Operands, body)
     }
 
-    pub fn named(&mut self, name: &str, kind: Named, inputs: &[ValueId], outputs: &[ValueId], results: &[Type<'a>], props: Vec<(&str, Attribute<'a>)>) -> OpId {
-        self.structured(name, inputs, outputs, results, props, &mut |cr, a| cr.named_body(kind, a))
+    /// Puts the named structured op `op` at the insertion point, its body that of `kind`
+    pub fn named(&mut self, op: alloc::boxed::Box<dyn Op<'a> + 'a>, kind: Named, locs: RegionLocs) -> OpId {
+        self.structured(op, locs, &mut |cr, a| cr.named_body(kind, a))
+    }
+
+    /// A `linalg.fill` of `outputs` with `value`
+    pub fn fill(&mut self, value: ValueId, output: ValueId, ty: Type<'a>) -> OpId {
+        let region = self.rw.new_region();
+        let (vt, ot) = (self.ty(value), self.ty(output));
+        let op = linalg_hand::Fill::new(vec![value], vec![output], region, vec![vt], vec![ot], vec![ty]);
+        self.named(alloc::boxed::Box::new(op), Named::Fill, RegionLocs::Unknown)
     }
 
     fn named_body(&mut self, kind: Named, a: &[ValueId]) -> Vec<ValueId> {
@@ -196,20 +185,19 @@ impl<'a> Cr<'_, 'a, '_> {
         let ty = self.rw.body[a].ty.clone();
         let float = matches!(ty, Type::Float(_));
         let boolean = matches!(ty, Type::Integer { width: 1, .. });
-        let name = match (f, float, boolean) {
-            (Bin::Add, true, _) => "arith.addf",
-            (Bin::Add, _, true) => "arith.ori",
-            (Bin::Add, ..) => "arith.addi",
-            (Bin::Sub, true, _) => "arith.subf",
-            (Bin::Sub, ..) => "arith.subi",
-            (Bin::Mul, true, _) => "arith.mulf",
-            (Bin::Mul, _, true) => "arith.andi",
-            (Bin::Mul, ..) => "arith.muli",
-            (Bin::MaxS, true, _) => "arith.maximumf",
-            (Bin::MaxS, ..) => "arith.maxsi",
-            (Bin::MaxU, ..) => "arith.maxui",
-        };
-        self.op1(name, &[a, b], ty)
+        match (f, float, boolean) {
+            (Bin::Add, true, _) => self.emit(arith::AddF::new(a, b, None, None, ty)),
+            (Bin::Add, _, true) => self.emit(arith::OrI::new(a, b, ty)),
+            (Bin::Add, ..) => self.emit(arith::AddI::new(a, b, None, ty)),
+            (Bin::Sub, true, _) => self.emit(arith::SubF::new(a, b, None, None, ty)),
+            (Bin::Sub, ..) => self.emit(arith::SubI::new(a, b, None, ty)),
+            (Bin::Mul, true, _) => self.emit(arith::MulF::new(a, b, None, None, ty)),
+            (Bin::Mul, _, true) => self.emit(arith::AndI::new(a, b, ty)),
+            (Bin::Mul, ..) => self.emit(arith::MulI::new(a, b, None, ty)),
+            (Bin::MaxS, true, _) => self.emit(arith::MaximumF::new(a, b, None, ty)),
+            (Bin::MaxS, ..) => self.emit(arith::MaxSI::new(a, b, ty)),
+            (Bin::MaxU, ..) => self.emit(arith::MaxUI::new(a, b, ty)),
+        }
     }
 
     pub fn cast_scalar(&mut self, v: ValueId, to: &Type<'a>, unsigned: bool) -> ValueId {
@@ -218,37 +206,28 @@ impl<'a> Cr<'_, 'a, '_> {
             return v;
         }
         let width = |t: &Type<'_>| t.bit_width().unwrap_or(0);
-        let name = match (&from, to) {
-            (Type::Float(_), Type::Integer { .. }) => if unsigned { "arith.fptoui" } else { "arith.fptosi" },
-            (Type::Index, Type::Integer { .. }) | (Type::Integer { .. }, Type::Index) => "arith.index_cast",
-            (Type::Integer { .. }, Type::Integer { .. }) => {
-                if width(to) > width(&from) {
-                    if unsigned { "arith.extui" } else { "arith.extsi" }
-                } else if width(to) < width(&from) {
-                    "arith.trunci"
-                } else {
-                    return v;
-                }
-            }
-            (Type::Integer { .. }, Type::Float(_)) => if unsigned { "arith.uitofp" } else { "arith.sitofp" },
-            (Type::Float(_), Type::Float(_)) => {
-                if width(to) > width(&from) {
-                    "arith.extf"
-                } else if width(to) < width(&from) {
-                    "arith.truncf"
-                } else {
-                    return v;
-                }
-            }
-            _ => return v,
-        };
-        self.op1(name, &[v], to.clone())
+        let to = to.clone();
+        match (&from, &to) {
+            (Type::Float(_), Type::Integer { .. }) if unsigned => self.emit(arith::FPToUI::new(v, from, to)),
+            (Type::Float(_), Type::Integer { .. }) => self.emit(arith::FPToSI::new(v, from, to)),
+            (Type::Index, Type::Integer { .. }) | (Type::Integer { .. }, Type::Index) => self.emit(arith::IndexCast::new(v, from, to)),
+            (Type::Integer { .. }, Type::Integer { .. }) if width(&to) > width(&from) && unsigned => self.emit(arith::ExtUI::new(v, false, from, to)),
+            (Type::Integer { .. }, Type::Integer { .. }) if width(&to) > width(&from) => self.emit(arith::ExtSI::new(v, from, to)),
+            (Type::Integer { .. }, Type::Integer { .. }) if width(&to) < width(&from) => self.emit(arith::TruncI::new(v, None, from, to)),
+            (Type::Integer { .. }, Type::Float(_)) if unsigned => self.emit(arith::UIToFP::new(v, false, from, to)),
+            (Type::Integer { .. }, Type::Float(_)) => self.emit(arith::SIToFP::new(v, from, to)),
+            (Type::Float(_), Type::Float(_)) if width(&to) > width(&from) => self.emit(arith::ExtF::new(v, None, from, to)),
+            (Type::Float(_), Type::Float(_)) if width(&to) < width(&from) => self.emit(arith::TruncF::new(v, None, None, from, to)),
+            _ => v,
+        }
     }
 
     pub fn pad_static(&mut self, input: ValueId, low: &[i64], high: &[i64], value: ValueId, ty: Type<'a>) -> ValueId {
         let rank = low.len();
-        let data = OpData::build("tensor.pad").operands(&[input]).segments(&[1, 0, 0]).with("static_low", Attribute::dense_i64(low)).with("static_high", Attribute::dense_i64(high));
-        let op = self.rw.create_with(data, core::slice::from_ref(&ty), |b, p| {
+        let region = self.rw.new_region();
+        let it = self.ty(input);
+        let pad = tensor::PadOp::new(input, vec![], vec![], Attribute::dense_i64(low), Attribute::dense_i64(high), false, region, it, Type::Index, Type::Index, ty);
+        let op = self.rw.emit_with(alloc::boxed::Box::new(pad), |b, p| {
             let r = b.add_region(p);
             let args: Vec<_> = (0..rank).map(|_| (Type::Index, None)).collect();
             let blk = b.add_block(r, &args);
@@ -259,10 +238,11 @@ impl<'a> Cr<'_, 'a, '_> {
     }
 
     pub fn collapse(&mut self, v: ValueId, r: &[Vec<i64>], ty: Type<'a>) -> ValueId {
-        self.gen1_attrs::<tensor::CollapseShapeOp>(&[v], ty, alloc::vec![mlirformat::NamedAttr::of("reassociation", crate::Reshape::attr(&r.to_vec()))])
+        let vt = self.ty(v);
+        self.emit(tensor::CollapseShapeOp::new(v, crate::Reshape::attr(&r.to_vec()), vt, ty))
     }
 
     pub fn index(&mut self, d: i64) -> ValueId {
-        self.gen1_attrs::<linalg::IndexOp>(&[], Type::Index, alloc::vec![mlirformat::NamedAttr::of("dim", Attribute::i64(d))])
+        self.emit(linalg::IndexOp::new(Attribute::i64(d), Type::Index))
     }
 }

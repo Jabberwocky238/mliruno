@@ -29,9 +29,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 ///
 /// If `uniform` flag is set either none or all work items of a workgroup
 /// need to execute this op in convergence.
-///
-/// Generic form only (directive `custom<AllReduceOperation>`).
-#[mlir::op("gpu.all_reduce", results(result))]
+#[mlir::op("gpu.all_reduce", format = "custom<AllReduceOperation>($op) $value (`uniform` $uniform^)? $body attr-dict `:` functional-type($value, $result)", results(result))]
 pub struct AllReduceOp<'a> {
     #[slot(result)]
     pub value: ValueId,
@@ -1584,9 +1582,7 @@ pub struct SpGEMMWorkEstimationOrComputeOp<'a> {
 /// ```mlir
 /// %bufferszs, %token = gpu.spmm_buffer_size async [%dep] %spmatA{TRANSPOSE}, %dnmatB{TRANSPOSE}, %dnmatC : i64 into f32
 /// ```
-///
-/// Generic form only (several variadic results).
-#[mlir::op("gpu.spmm_buffer_size", results(buffer_szs, async_token))]
+#[mlir::op("gpu.spmm_buffer_size", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $spmatA (`{` $modeA^ `}`)? `,` $dnmatB (`{` $modeB^ `}`)? `,` $dnmatC attr-dict `:` type($bufferSzs) `into` $computeType", results(buffer_szs, async_token))]
 pub struct SpMMBufferSizeOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -1610,9 +1606,9 @@ pub struct SpMMBufferSizeOp<'a> {
     pub dnmat_b_ty: Type<'a>,
     #[dtype(is = "!gpu.sparse.dntensor_handle")]
     pub dnmat_c_ty: Type<'a>,
-    #[dtype(is = index)]
-    pub buffer_szs: Type<'a>,
-    #[dtype(is = "!gpu.async.token")]
+    #[dtype(name = "bufferSzs", is = index)]
+    pub buffer_szs: Vec<Type<'a>>,
+    #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
 
@@ -2145,9 +2141,7 @@ pub struct SubgroupMmaStoreMatrixOp<'a> {
 ///    `or`, `xor`
 /// *  Floating point types: `add`, `mul`, `minnumf`, `maxnumf`, `minimumf`,
 ///    `maximumf`
-///
-/// Generic form only (directive `custom<AllReduceOperation>`).
-#[mlir::op("gpu.subgroup_reduce", results(result))]
+#[mlir::op("gpu.subgroup_reduce", format = "custom<AllReduceOperation>($op) $value (`uniform` $uniform^)? (`cluster` `(` `size` `=` $cluster_size^ (`,` `stride` `=` $cluster_stride^)? `)`)? attr-dict `:` functional-type($value, $result)", results(result))]
 pub struct SubgroupReduceOp<'a> {
     #[slot(result)]
     pub value: ValueId,

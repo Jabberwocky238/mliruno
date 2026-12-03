@@ -6,7 +6,7 @@ use crate::patterns;
 use mlirformat::{arith, Attribute, Dim, Shaped, ShapedKind, Signedness, Type};
 
 use mlirformat::interfaces::types::Ofr;
-use crate::{ConversionRewriter, OpData, OpId, Rewriter, TypeConverter, ValueId};
+use crate::{ConversionRewriter, OpId, Rewriter, TypeConverter, ValueId};
 use mlirformat::Const;
 use mlirformat::{builtin, tensor};
 
@@ -31,7 +31,7 @@ impl TosaToTensor {
         });
         fn cast<'a>(rw: &mut Rewriter<'_, 'a>, ty: &Type<'a>, inputs: &[ValueId]) -> Option<ValueId> {
             let [_] = inputs else { return None };
-            let c = rw.gen_op::<builtin::UnrealizedConversionCast>(inputs, core::slice::from_ref(ty));
+            let c = { let o_: &[ValueId] = inputs; rw.emit(builtin::UnrealizedConversionCast::new(o_[0..].to_vec(), rw.body.types(&o_[0..]), (core::slice::from_ref(ty)).to_vec())) };
             Some(rw.body[c].results[0])
         }
         tc.source(|rw, ty, inputs| cast(rw, ty, inputs));
@@ -149,8 +149,14 @@ impl TosaToTensor {
         map
     }
 
-    fn fold1<'a>(cr: &mut Cr<'_, 'a, '_>, data: OpData<'a>, ty: Type<'a>) -> ValueId {
-        cr.rw.create_or_fold(data, &[ty])[0]
+    fn dim(cr: &mut Cr<'_, '_, '_>, v: ValueId, k: ValueId) -> ValueId {
+        let vt = cr.ty(v);
+        cr.rw.emit_or_fold(tensor::DimOp::new(v, k, vt, Type::Index, Type::Index))[0]
+    }
+
+    fn cast<'a>(cr: &mut Cr<'_, 'a, '_>, v: ValueId, ty: Type<'a>) -> ValueId {
+        let vt = cr.ty(v);
+        cr.rw.emit_or_fold(tensor::CastOp::new(v, vt, ty))[0]
     }
 
     fn cidx(cr: &mut Cr<'_, '_, '_>, v: i64) -> ValueId {
@@ -166,7 +172,7 @@ impl TosaToTensor {
                     return Ofr::C(*d);
                 }
                 let k = Self::cidx(cr, i as i64);
-                let r = Self::fold1(cr, OpData::build("tensor.dim").operands(&[v, k]), Type::Index);
+                let r = Self::dim(cr, v, k);
                 cr.rw.body.ofr_int(Ofr::V(r)).map_or(Ofr::V(r), Ofr::C)
             })
             .collect()
@@ -210,7 +216,7 @@ impl TosaToTensor {
                     Ofr::C(c) => Self::cidx(cr, c),
                 };
                 let p = Self::cidx(cr, prod);
-                let q = Self::fold1(cr, OpData::build("arith.divsi").operands(&[size, p]), Type::Index);
+                let q = cr.rw.emit_or_fold(arith::DivSI::new(size, p, false, Type::Index))[0];
                 s[at] = Ofr::V(q);
             }
             if ok {
@@ -218,7 +224,7 @@ impl TosaToTensor {
             }
         }
         let shape = shape.unwrap_or_default();
-        let mut ops = vec![src];
+        let mut ops = Vec::new();
         let mut statics = Vec::new();
         for o in &shape {
             match o {
@@ -229,8 +235,9 @@ impl TosaToTensor {
                 }
             }
         }
-        let data = OpData::build("tensor.expand_shape").operands(&ops).with("reassociation", crate::Reshape::attr(&r.to_vec())).with("static_output_shape", Attribute::dense_i64(&statics));
-        if fold { Self::fold1(cr, data, ty) } else { cr.build(data, ty) }
+        let st = cr.ty(src);
+        let op = tensor::ExpandShapeOp::new(src, ops, crate::Reshape::attr(&r.to_vec()), Attribute::dense_i64(&statics), st, Type::Index, ty);
+        if fold { cr.rw.emit_or_fold(op)[0] } else { cr.emit(op) }
     }
 
     #[convert(tosa::ReshapeOp)]
@@ -247,12 +254,13 @@ impl TosaToTensor {
         let in_ty = if shape.is_empty() { Self::with_shape(&it, &vec![1; it.dims().map_or(0, |d| d.len())]) } else { it.clone() };
         let ex = Self::expanded_type(&in_ty, &shape);
         let co = Self::collapsed_type(&in_ty, &ex);
-        let cast = Self::fold1(cr, OpData::build("tensor.cast").operands(&[input]), in_ty.clone());
+        let cast = Self::cast(cr, input, in_ty.clone());
         let cr_re = Self::reassociation(&cr.rw.body[cast].ty.clone(), &co);
-        let collapsed = Self::fold1(cr, OpData::build("tensor.collapse_shape").operands(&[cast]).with("reassociation", crate::Reshape::attr(&cr_re)), co.clone());
+        let ct = cr.ty(cast);
+        let collapsed = cr.rw.emit_or_fold(tensor::CollapseShapeOp::new(cast, crate::Reshape::attr(&cr_re), ct, co.clone()))[0];
         let ex_re = Self::reassociation(&ex, &cr.rw.body[collapsed].ty.clone());
         let expanded = Self::expand(cr, ex, collapsed, &ex_re, true);
-        let res = Self::fold1(cr, OpData::build("tensor.cast").operands(&[expanded]), rt);
+        let res = Self::cast(cr, expanded, rt);
         cr.replace_values(op, &[res]);
         true
     }
@@ -278,10 +286,8 @@ impl TosaToTensor {
             let off = Self::cidx(cr, starts[i]);
             dynamic.push(cr.emit(arith::SubI::new(d, off, None, Type::Index)));
         }
-        let mut ops = vec![input];
-        ops.extend(&dynamic);
-        let data = OpData::build("tensor.extract_slice").operands(&ops).segments(&[1, 0, dynamic.len(), 0]).with("static_offsets", Attribute::dense_i64(&starts)).with("static_sizes", Attribute::dense_i64(&sizes)).with("static_strides", Attribute::dense_i64(&strides));
-        let new = cr.build(data, rt);
+        let it = cr.ty(input);
+        let new = cr.emit(tensor::ExtractSliceOp::new(input, vec![], dynamic, vec![], Attribute::dense_i64(&starts), Attribute::dense_i64(&sizes), Attribute::dense_i64(&strides), it, Type::Index, Type::Index, Type::Index, rt));
         for v in [start_v, size_v] {
             if cr.rw.body[v].uses.len() == 1
                 && let Some(d) = cr.rw.body.def_op(v)
@@ -302,18 +308,18 @@ impl TosaToTensor {
         let rank = cr.rw.body[input].ty.dims().map_or(0, |d| d.len());
         let zero = Self::cidx(cr, 0);
         let et = cr.rw.body[pad_const].ty.element_type().clone();
-        let pc = Self::fold1(cr, OpData::build("tensor.extract").operands(&[pad_const, zero]), et.clone());
+        let pt = cr.ty(pad_const);
+        let pc = cr.rw.emit_or_fold(tensor::ExtractOp::new(pad_const, vec![zero], pt, Type::Index, et.clone()))[0];
         let mut low = Vec::new();
         let mut high = Vec::new();
         for i in 0..rank {
             low.push(Self::cidx(cr, vals[2 * i]));
             high.push(Self::cidx(cr, vals[2 * i + 1]));
         }
-        let mut ops = vec![input];
-        ops.extend(&low);
-        ops.extend(&high);
-        let data = OpData::build("tensor.pad").operands(&ops).segments(&[1, rank, rank]).with("static_low", Attribute::dense_i64(&vec![Dim::DYNAMIC; rank])).with("static_high", Attribute::dense_i64(&vec![Dim::DYNAMIC; rank]));
-        let new = cr.rw.create_with(data, core::slice::from_ref(&rt), |b, p| {
+        let region = cr.rw.new_region();
+        let it = cr.ty(input);
+        let pad = tensor::PadOp::new(input, low, high, Attribute::dense_i64(&vec![Dim::DYNAMIC; rank]), Attribute::dense_i64(&vec![Dim::DYNAMIC; rank]), false, region, it, Type::Index, Type::Index, rt);
+        let new = cr.rw.emit_with(alloc::boxed::Box::new(pad), |b, p| {
             let r = b.add_region(p);
             let args: Vec<_> = (0..rank).map(|_| (Type::Index, None)).collect();
             let blk = b.add_block(r, &args);
@@ -342,10 +348,10 @@ impl TosaToTensor {
         let mut sizes = Self::mixed_sizes(cr, args[0]);
         let mut axis_offsets = vec![Ofr::C(0), sizes[axis]];
         for a in &args[1..] {
-            let size = Self::fold1(cr, OpData::build("tensor.dim").operands(&[*a, axis_v]), Type::Index);
+            let size = Self::dim(cr, *a, axis_v);
             let cur = *axis_offsets.last().expect("an offset");
             let cur = Self::value_of(cr, cur);
-            let total = Self::fold1(cr, OpData::build("arith.addi").operands(&[cur, size]), Type::Index);
+            let total = cr.rw.emit_or_fold(arith::AddI::new(cur, size, None, Type::Index))[0];
             axis_offsets.push(cr.rw.body.ofr_int(Ofr::V(total)).map_or(Ofr::V(total), Ofr::C));
         }
         sizes[axis] = *axis_offsets.last().expect("an offset");
@@ -359,38 +365,14 @@ impl TosaToTensor {
             Type::Shaped(s) => *s.clone(),
             _ => return false,
         } }));
-        let mut result = cr.gen1::<tensor::EmptyOp>(&dyn_dims, empty_ty);
+        let mut result = { let o_: &[ValueId] = &dyn_dims; cr.emit(tensor::EmptyOp::new(o_[0..].to_vec(), Type::Index, empty_ty)) };
         for (a, off) in args.iter().zip(axis_offsets) {
             let sz = Self::mixed_sizes(cr, *a);
             offsets[axis] = off;
-            let ty = cr.rw.body[result].ty.clone();
-            let data = Self::slice_data("tensor.insert_slice", &[*a, result], [&offsets, &sz, &strides]);
-            result = Self::fold1(cr, data, ty);
+            let insert = crate::patterns::slice::insert_slice(cr.rw.body, *a, result, &[offsets.clone(), sz, strides.clone()]);
+            result = cr.rw.emit_or_fold(insert)[0];
         }
         cr.replace_values(op, &[result]);
         true
-    }
-
-    fn slice_data<'a>(name: &str, lead: &[ValueId], lists: [&[Ofr]; 3]) -> OpData<'a> {
-        let mut ops = lead.to_vec();
-        let mut segs = vec![1usize; lead.len()];
-        let mut data = OpData::build(name);
-        for (l, n) in lists.iter().zip(["static_offsets", "static_sizes", "static_strides"]) {
-            let mut st = Vec::new();
-            let mut k = 0;
-            for o in l.iter() {
-                match o {
-                    Ofr::C(c) => st.push(*c),
-                    Ofr::V(v) => {
-                        st.push(Dim::DYNAMIC);
-                        ops.push(*v);
-                        k += 1;
-                    }
-                }
-            }
-            segs.push(k);
-            data.set(n, Attribute::dense_i64(&st));
-        }
-        data.operands(&ops).segments(&segs)
     }
 }

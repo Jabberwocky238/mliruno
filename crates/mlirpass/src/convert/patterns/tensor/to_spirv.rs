@@ -6,7 +6,7 @@ use mlirformat::Type;
 
 use crate::patterns;
 
-use crate::{ConversionRewriter, MemrefToSpirv, OpData, OpId, TargetEnv, ValueId};
+use crate::{ConversionRewriter, MemrefToSpirv, OpId, TargetEnv, ValueId};
 use crate::prelude::*;
 use mlirformat::spirv;
 

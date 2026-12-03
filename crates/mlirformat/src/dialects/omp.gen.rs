@@ -227,7 +227,7 @@ pub struct AtomicReadOp<'a> {
 /// `memory_order` indicates the memory ordering behavior of the construct. It
 /// can be one of `seq_cst`, `acq_rel`, `release`, `acquire` or `relaxed`.
 ///
-/// Generic form only (custom form not matched yet).
+/// Generic form only (directive `custom<SynchronizationHint>`).
 #[mlir::op("omp.atomic.update")]
 pub struct AtomicUpdateOp<'a> {
     #[slot(x_ty)]
@@ -285,9 +285,7 @@ pub struct BarrierOp<'a> {
 ///
 /// The cancel construct activates cancellation of the innermost enclosing
 /// region of the type specified.
-///
-/// Generic form only (directive `custom<ClauseAttr>`).
-#[mlir::op("omp.cancel")]
+#[mlir::op("omp.cancel", format = "`cancellation_construct_type` `(` custom<ClauseAttr>($cancel_directive) `)` oilist( `if` `(` $if_expr `)` ) attr-dict")]
 pub struct CancelOp<'a> {
     #[slot(if_expr_ty)]
     pub if_expr: Vec<ValueId>,
@@ -302,9 +300,7 @@ pub struct CancelOp<'a> {
 /// The cancellation point construct introduces a user-defined cancellation
 /// point at which implicit or explicit tasks check if cancellation of the
 /// innermost enclosing region of the type specified has been activated.
-///
-/// Generic form only (directive `custom<ClauseAttr>`).
-#[mlir::op("omp.cancellation_point")]
+#[mlir::op("omp.cancellation_point", format = "`cancellation_construct_type` `(` custom<ClauseAttr>($cancel_directive) `)` attr-dict")]
 pub struct CancellationPointOp<'a> {
     #[attr(dialect = "omp<cancellationconstructtype")]
     pub cancel_directive: Attribute<'a>,
@@ -450,9 +446,7 @@ pub struct CriticalOp<'a> {
 /// The optional `map_iterated` holds iterator-produced handles (from
 /// `omp.iterator`) whose bodies create `omp.map.info` ops, specifying
 /// map entries expanded at runtime via an iterator modifier.
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("omp.declare_mapper.info")]
+#[mlir::op("omp.declare_mapper.info", format = "oilist( `map_entries` `(` $map_vars `:` type($map_vars) `)` | `map_iterated` `(` $map_iterated `:` type($map_iterated) `)` ) attr-dict")]
 pub struct DeclareMapperInfoOp<'a> {
     #[slot(map_vars_ty)]
     pub map_vars: Vec<ValueId>,
@@ -653,7 +647,7 @@ pub struct DeclareSimdOp<'a> {
 /// associated loops are executed in. Currently the only option for this
 /// attribute is "concurrent".
 ///
-/// Generic form only (directive `custom<AllocateAndAllocator>`).
+/// Generic form only (directive `custom<OrderClause>`).
 #[mlir::op("omp.distribute")]
 pub struct DistributeOp<'a> {
     #[slot(allocate_vars_ty)]
@@ -778,7 +772,7 @@ pub struct FuseOp<'a> {
 /// The optional `device_type` attribute specifies where the groupprivate
 /// storage should be allocated (host, nohost, or any).
 ///
-/// Generic form only (custom form not matched yet).
+/// Generic form only (the device type attribute's own syntax not matched yet).
 #[mlir::op("omp.groupprivate", results(gp_addr))]
 pub struct GroupprivateOp<'a> {
     pub sym_name: Attribute<'a>,
@@ -918,7 +912,7 @@ pub struct LoopNestOp<'a> {
 /// thread or simd lane defined by the operation's region into the final value,
 /// which is available in the accumulator after they all complete.
 ///
-/// Generic form only (directive `custom<ClauseAttr>`).
+/// Generic form only (directive `custom<OrderClause>`).
 #[mlir::op("omp.loop")]
 pub struct LoopOp<'a> {
     #[slot(private_vars_ty)]
@@ -1180,7 +1174,7 @@ pub struct NewCliOp<'a> {
 /// clause. It contains the operands in multiple "vec" when multiple
 /// DEPEND(SINK: vec) clauses exist in one ORDERED directive.
 ///
-/// Generic form only (custom form not matched yet).
+/// Generic form only (the depend type attribute's own syntax not matched yet).
 #[mlir::op("omp.ordered")]
 pub struct OrderedOp<'a> {
     #[slot(doacross_depend_vars_ty)]
@@ -1249,7 +1243,7 @@ pub struct OrderedRegionOp<'a> {
 /// thread or simd lane defined by the operation's region into the final value,
 /// which is available in the accumulator after they all complete.
 ///
-/// Generic form only (directive `custom<AllocateAndAllocator>`).
+/// Generic form only (directive `custom<PrivateReductionRegion>`).
 #[mlir::op("omp.parallel")]
 pub struct ParallelOp<'a> {
     #[slot(allocate_vars_ty)]
@@ -1352,9 +1346,7 @@ pub struct ParallelOp<'a> {
 ///
 /// The `data_sharing_type` attribute specifies whether privatizer corresponds
 /// to a `private` or a `firstprivate` clause.
-///
-/// Generic form only (the data-sharing type attribute's own syntax not matched yet).
-#[mlir::op("omp.private")]
+#[mlir::op("omp.private", format = "$data_sharing_type $sym_name `:` $type (`init` $init_region^)? (`copy` $copy_region^)? (`dealloc` $dealloc_region^)? attr-dict")]
 pub struct PrivateClauseOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -1430,7 +1422,7 @@ pub struct ScanOp<'a> {
 /// thread or simd lane defined by the operation's region into the final value,
 /// which is available in the accumulator after they all complete.
 ///
-/// Generic form only (directive `custom<AllocateAndAllocator>`).
+/// Generic form only (directive `custom<PrivateReductionRegion>`).
 #[mlir::op("omp.scope")]
 pub struct ScopeOp<'a> {
     #[slot(allocate_vars_ty)]
@@ -1499,7 +1491,7 @@ pub struct SectionOp<'a> {
 /// thread or simd lane defined by the operation's region into the final value,
 /// which is available in the accumulator after they all complete.
 ///
-/// Generic form only (directive `custom<AllocateAndAllocator>`).
+/// Generic form only (directive `custom<PrivateReductionRegion>`).
 #[mlir::op("omp.sections")]
 pub struct SectionsOp<'a> {
     #[slot(allocate_vars_ty)]
@@ -1655,7 +1647,7 @@ pub struct SimdOp<'a> {
 /// barrier at the end of the construct, so the parent operation can make
 /// progress even if the child operation has not completed yet.
 ///
-/// Generic form only (directive `custom<AllocateAndAllocator>`).
+/// Generic form only (directive `custom<Copyprivate>`).
 #[mlir::op("omp.single")]
 pub struct SingleOp<'a> {
     #[slot(allocate_vars_ty)]
@@ -2030,7 +2022,7 @@ pub struct TargetFreeMemOp<'a> {
 /// - Format: `thread_limit(%value : type)`
 /// - Example: `thread_limit(%n : i32)`
 ///
-/// Generic form only (directive `custom<AllocateAndAllocator>`).
+/// Generic form only (directive `custom<DependVarList>`).
 #[mlir::op("omp.target")]
 pub struct TargetOp<'a> {
     #[slot(allocate_vars_ty)]
@@ -2312,7 +2304,7 @@ pub struct TaskOp<'a> {
 /// attribute, and whether the reduction variable should be passed into the
 /// reduction region by value or by reference in `task_reduction_byref`.
 ///
-/// Generic form only (directive `custom<AllocateAndAllocator>`).
+/// Generic form only (directive `custom<TaskReductionRegion>`).
 #[mlir::op("omp.taskgroup")]
 pub struct TaskgroupOp<'a> {
     #[slot(allocate_vars_ty)]
@@ -2448,7 +2440,7 @@ pub struct TaskgroupOp<'a> {
 /// participants of the reduction defined by the `task_reduction` clause that
 /// was applied to the implicit taskgroup construct.
 ///
-/// Generic form only (directive `custom<AllocateAndAllocator>`).
+/// Generic form only (directive `custom<GrainsizeClause>`).
 #[mlir::op("omp.taskloop.context")]
 pub struct TaskloopContextOp<'a> {
     #[slot(allocate_vars_ty)]
@@ -2639,7 +2631,7 @@ pub struct TaskyieldOp<'a> {
 /// - Format: `thread_limit(%value : type)`
 /// - Example: `thread_limit(%n : i32)`
 ///
-/// Generic form only (directive `custom<AllocateAndAllocator>`).
+/// Generic form only (directive `custom<DynGroupprivateClause>`).
 #[mlir::op("omp.teams")]
 pub struct TeamsOp<'a> {
     #[slot(allocate_vars_ty)]
@@ -2923,7 +2915,7 @@ pub struct WorkshareOp<'a> {
 /// The optional `schedule_chunk` associated with this determines further
 /// controls this distribution.
 ///
-/// Generic form only (directive `custom<AllocateAndAllocator>`).
+/// Generic form only (directive `custom<LinearClause>`).
 #[mlir::op("omp.wsloop")]
 pub struct WsloopOp<'a> {
     #[slot(allocate_vars_ty)]

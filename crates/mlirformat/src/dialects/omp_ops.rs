@@ -24,6 +24,7 @@ pub fn templates() -> Vec<Template> {
         ParallelOp => parse_construct, print_construct;
         TeamsOp => parse_construct, print_construct;
         SectionsOp => parse_construct, print_construct;
+        ScopeOp => parse_construct, print_construct;
         SingleOp => parse_construct, print_construct;
         WsloopOp => parse_construct, print_construct;
         SimdOp => parse_construct, print_construct;
@@ -124,6 +125,7 @@ fn desc(name: &str) -> Option<Desc> {
         "omp.parallel" => (Shape::Region, &[Allocate, If, NumThreads, ProcBind], &[Private, Reduction]),
         "omp.teams" => (Shape::Region, &[Allocate, If, NumTeams, ThreadLimit], &[Private, Reduction]),
         "omp.sections" => (Shape::Region, &[Allocate, Nowait], &[Private, Reduction]),
+        "omp.scope" => (Shape::Region, &[Allocate, Nowait], &[Private, Reduction]),
         "omp.single" => (Shape::Region, &[Allocate, Copyprivate, Nowait], &[Private]),
         "omp.wsloop" => (Shape::Region, &[Allocate, Linear, Nowait, Order, Ordered, Schedule], &[Private, Reduction]),
         "omp.simd" => (Shape::Region, &[Aligned, If, Linear, Nontemporal, Order, Safelen, Simdlen], &[Private, Reduction]),

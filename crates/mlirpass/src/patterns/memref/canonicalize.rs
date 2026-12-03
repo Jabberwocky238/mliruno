@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use mlirformat::{arith, memref, Attribute, Dim, ShapedKind, StridedLayout, Type};
 
 use mlirformat::interfaces::types::Ofr;
-use crate::{Body, Def, Fold, Folded, MemrefLayout, OpData, OpId, ValueId};
+use crate::{Body, Def, Fold, Folded, MemrefLayout, OpId, ValueId};
 
 impl<'a> Body<'a> {
     pub fn dims_of(&self, v: ValueId) -> Option<Vec<i64>> {
@@ -309,7 +309,7 @@ impl MemrefCanon {
         let mut ops = b[op].operands()[..2].to_vec();
         ops.extend(dynamic);
         rw.set_before(op);
-        let new = rw.gen_op::<memref::ViewOp>(&ops, &[ty]);
+        let new = { let o_: &[ValueId] = &ops; rw.emit(memref::ViewOp::new(o_[0], o_[1], o_[2..].to_vec(), rw.body[o_[0]].ty.clone(), Type::Index, Type::Index, ty)) };
         let new = rw.body[new].results[0];
         rw.replace_by(op, memref::CastOp::new(new, rw.body[new].ty.clone(), rt));
         true
@@ -322,7 +322,7 @@ impl MemrefCanon {
         let mut ops = b[op].operands();
         ops[0] = b[c].operands()[0];
         let rt = b[b[op].results[0]].ty.clone();
-        rw.replace_gen::<memref::ViewOp>(op, &ops, &[rt]);
+        { let o_: &[ValueId] = &ops; rw.replace_by(op, memref::ViewOp::new(o_[0], o_[1], o_[2..].to_vec(), rw.body[o_[0]].ty.clone(), Type::Index, Type::Index, rt)) };
         true
     }
 
@@ -344,7 +344,7 @@ impl MemrefCanon {
         let Some(ty) = ofr_subview_type(&st, &o, &s, &t, &ofr_dropped(&sizes, &dims(&rt))) else { return false };
         let lists = [o, s, t];
         rw.set_before(op);
-        let new = rw.create(OpData::sliced("memref.subview", &[src], &lists), &[ty]);
+        let new = rw.emit(crate::patterns::slice::subview(&rw.body, src, &lists, ty));
         let new = rw.body[new].results[0];
         rw.replace_by(op, memref::CastOp::new(new, rw.body[new].ty.clone(), rt));
         true
@@ -373,7 +373,7 @@ impl MemrefCanon {
     }
 
     #[rewrite(memref::SubViewOp)]
-    fn sub_view_op_mem_ref_cast_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: memref::SubViewOp<'a>) -> bool {
+    fn sub_view_op_mem_ref_cast_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, sv: memref::SubViewOp<'a>) -> bool {
         let b = &*rw.body;
         if b[op].operands().iter().any(|v| b.const_index(*v).is_some()) {
             return false;
@@ -388,12 +388,9 @@ impl MemrefCanon {
         let [o, s, t] = b.slice_lists(op);
         let dims = rt.shape().map(|d| d.iter().map(|d| if let Dim::Static(n) = d { *n } else { Dim::DYNAMIC }).collect::<Vec<_>>()).unwrap_or_default();
         let Some(ty) = ofr_subview_type(&st, &o, &s, &t, &ofr_dropped(&s, &dims)) else { return false };
-        let mut data = OpData { operands: b[op].operands(), ..OpData::named(alloc::string::String::from(b[op].name())) };
-        data.properties = b[op].properties().clone();
-        data.operands[0] = from;
+        let source_ty = b[from].ty.clone();
         rw.set_before(op);
-        let new = rw.create(data, &[ty]);
-        let new = rw.body[new].results[0];
+        let new = rw.put(memref::SubViewOp { source: from, source_ty, result: ty, ..sv });
         rw.replace_by(op, memref::CastOp::new(new, rw.body[new].ty.clone(), rt));
         true
     }
@@ -477,7 +474,7 @@ impl MemrefCanon {
     }
 
     #[rewrite(memref::CollapseShapeOp)]
-    fn collapse_shape_op_mem_ref_cast_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: memref::CollapseShapeOp<'a>) -> bool {
+    fn collapse_shape_op_mem_ref_cast_folder<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, c: memref::CollapseShapeOp<'a>) -> bool {
         let b = &*rw.body;
         let Some(cast) = b.def_of::<memref::CastOp>(b[op].operands()[0]) else { return false };
         let (from, cur) = (b[cast].operands()[0], b[op].operands()[0]);
@@ -502,10 +499,9 @@ impl MemrefCanon {
         if ty == rt {
             rw.modify(op, |b| b.set_operand(op, 0, from));
         } else {
-            let data = OpData { operands: smallvec::smallvec![from], properties: b[op].properties().clone(), ..OpData::build("memref.collapse_shape") };
+            let src_ty = b[from].ty.clone();
             rw.set_before(op);
-            let new = rw.create(data, &[ty]);
-            let new = rw.body[new].results[0];
+            let new = rw.put(memref::CollapseShapeOp { src: from, src_ty, result: ty, ..c });
             rw.replace_by(op, memref::CastOp::new(new, rw.body[new].ty.clone(), rt));
         }
         true
@@ -545,9 +541,9 @@ impl MemrefCanon {
         if ty == rt {
             rw.modify(op, |b| b.set_operand(op, 0, from));
         } else {
-            let data = crate::Rewriter::expand_data("memref", from, &r, &shape);
+            let new = crate::Shapes::Memref.expand(rw.body, from, &r, &shape, ty);
             rw.set_before(op);
-            let new = rw.create(data, &[ty]);
+            let new = rw.emit_box(new);
             let new = rw.body[new].results[0];
             rw.replace_by(op, memref::CastOp::new(new, rw.body[new].ty.clone(), rt));
         }
@@ -600,7 +596,7 @@ impl MemrefCanon {
         let ty = Type::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { kind: ShapedKind::MemRef, shape: Some(shape), elem: st.elem.clone(), extras }));
         let rt = b[b[op].results[0]].ty.clone();
         rw.set_before(op);
-        let new = rw.create(OpData::sliced("memref.reinterpret_cast", &[src], &lists), &[ty]);
+        let new = rw.emit(crate::patterns::slice::reinterpret_cast(&rw.body, src, &lists, ty));
         let new = rw.body[new].results[0];
         rw.replace_by(op, memref::CastOp::new(new, rw.body[new].ty.clone(), rt));
         true
@@ -714,10 +710,8 @@ impl<'a> Body<'a> {
             Some(g) => &self[g],
             None => self.outside_symbol(table, name)?,
         };
-        if global.name() != "memref.global" || global.get("constant").is_none() {
-            return None;
-        }
-        mlirformat::Const::try_from(&global.get("initial_value")?).ok().filter(|c| c.elements)
+        let global = global.typed::<memref::GlobalOp>().filter(|g| g.constant)?;
+        mlirformat::Const::try_from(global.initial_value.as_ref()?).ok().filter(|c| c.elements)
     }
 }
 
@@ -812,11 +806,11 @@ impl MemrefCanon {
 
     pub fn canonicalization(set: &mut crate::PatternSet) {
         set.add(SimplifyAllocConst).add(SimplifyDeadAlloc).add(SimplifyAllocaConst).add(SimplifyDeadAlloca).add(SimplifyDeadRealloc);
-        set.add_boxed(alloc::boxed::Box::new(crate::ComposeReassociative { name: "ComposeExpandOfExpand", dialect: "memref", root: "memref.expand_shape", expand: true }));
-        set.add_boxed(alloc::boxed::Box::new(crate::ComposeExpandOfCollapse { name: "ComposeExpandOfCollapseOp", dialect: "memref" }));
+        set.add_boxed(alloc::boxed::Box::new(crate::ComposeReassociative { name: "ComposeExpandOfExpand", dialect: crate::Shapes::Memref, expand: true }));
+        set.add_boxed(alloc::boxed::Box::new(crate::ComposeExpandOfCollapse { name: "ComposeExpandOfCollapseOp", dialect: crate::Shapes::Memref }));
         set.add(ExpandShapeOpMemRefCastFolder);
-        set.add_boxed(alloc::boxed::Box::new(crate::ComposeReassociative { name: "ComposeCollapseOfCollapse", dialect: "memref", root: "memref.collapse_shape", expand: false }));
-        set.add_boxed(alloc::boxed::Box::new(crate::ComposeCollapseOfExpand { name: "ComposeCollapseOfExpandOp", dialect: "memref" }));
+        set.add_boxed(alloc::boxed::Box::new(crate::ComposeReassociative { name: "ComposeCollapseOfCollapse", dialect: crate::Shapes::Memref, expand: false }));
+        set.add_boxed(alloc::boxed::Box::new(crate::ComposeCollapseOfExpand { name: "ComposeCollapseOfExpandOp", dialect: crate::Shapes::Memref }));
         set.add(CollapseShapeOpMemRefCastFolder);
         set.add(ReinterpretCastOpExtractStridedMetadataFolder).add(ReinterpretCastOpConstantFolder);
         set.add(FoldEmptyCopy).add(FoldSelfCopy).add(DimOfMemRefReshape);

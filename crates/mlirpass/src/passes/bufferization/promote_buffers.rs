@@ -25,7 +25,7 @@ impl ViewFlow {
         let mut f = Self { deps: BTreeMap::new() };
         for op in b.ops_in(root) {
             let d = &b[op];
-            if d.name() == "arith.select" {
+            if d.is::<mlirformat::arith::Select>() {
                 f.add(d.operands()[1], d.results[0]);
                 f.add(d.operands()[2], d.results[0]);
             } else if b.has(op, Trait::ViewLikeOpInterface) {

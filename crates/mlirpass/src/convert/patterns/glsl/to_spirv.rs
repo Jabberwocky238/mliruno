@@ -11,8 +11,8 @@ use mlirformat::spirv_types::SpirvType;
 use mlirformat::{Attribute, Dim, Error, Op, ShapedKind, Type};
 
 use crate::patterns;
-use crate::{Attrs, Body, ConversionRewriter, Heads, OpData, OpId, Quiet, Rewriter, Symbol, ValueId};
-use mlirformat::glsl::{Builtin, BuiltinVar, GlslCall, GlslConstruct, GlslDeriv, Derivative, GlslGlobal, GlslStage, Interpolation, GlslLoad, Lod, GlslShader, Storage, GlslStore, GlslTexelFetch, GlslTexture};
+use crate::{Attrs, Body, ConversionRewriter, Heads, OpId, Quiet, Rewriter, Symbol, ValueId};
+use mlirformat::glsl::{Builtin, BuiltinVar, GlslCall, GlslConstruct, GlslGlobal, GlslStage, Interpolation, GlslLoad, Lod, GlslShader, Storage, GlslStore, GlslTexelFetch, GlslTexture};
 use crate::prelude::*;
 use mlirformat::spirv;
 
@@ -103,40 +103,25 @@ impl StorageSpirv for Storage {
     }
 }
 
-/// A derivative as a SPIR-V op
-trait DerivativeSpirv {
-    fn spirv(self) -> &'static str;
-}
-
-impl DerivativeSpirv for Derivative {
-    fn spirv(self) -> &'static str {
-        match self {
-            Derivative::Dfdx => "spirv.DPdx",
-            Derivative::Dfdy => "spirv.DPdy",
-            Derivative::Fwidth => "spirv.Fwidth",
-        }
-    }
-}
-
 /// A texture lookup as a SPIR-V op
 trait LodSpirv {
-    fn spirv(self, proj: bool, dref: bool) -> &'static str;
+    /// The SPIR-V sample op of `ops` (the sampled image, the coordinate, a depth reference if `dref`, then the image
+    /// operands' arguments), if there is one
+    fn spirv<'a>(self, proj: bool, dref: bool, ops: &[ValueId], t: &[Type<'a>], image_operands: Option<Attribute<'a>>, ty: Type<'a>) -> Option<Box<dyn Op<'a> + 'a>>;
     fn operand(self) -> Option<&'static str>;
 }
 
 impl LodSpirv for Lod {
-    fn spirv(self, proj: bool, dref: bool) -> &'static str {
+    fn spirv<'a>(self, proj: bool, dref: bool, ops: &[ValueId], t: &[Type<'a>], image_operands: Option<Attribute<'a>>, ty: Type<'a>) -> Option<Box<dyn Op<'a> + 'a>> {
         let explicit = matches!(self, Lod::Explicit | Lod::Grad);
-        match (explicit, proj, dref) {
-            (false, false, false) => "spirv.ImageSampleImplicitLod",
-            (true, false, false) => "spirv.ImageSampleExplicitLod",
-            (false, true, false) => "spirv.ImageSampleProjImplicitLod",
-            (true, true, false) => "spirv.ImageSampleProjExplicitLod",
-            (false, false, true) => "spirv.ImageSampleDrefImplicitLod",
-            (true, false, true) => "spirv.ImageSampleDrefExplicitLod",
-            (false, true, true) => "spirv.ImageSampleProjDrefImplicitLod",
-            (true, true, true) => "spirv.ImageSampleProjDrefExplicitLod",
-        }
+        let at = if dref { 3 } else { 2 };
+        let (rest, rest_ty) = (ops.get(at..)?.to_vec(), t.get(at..)?.to_vec());
+        Some(match (explicit, proj, dref) {
+            (false, false, false) => Box::new(spirv::ImageSampleImplicitLodOp::new(ops[0], ops[1], rest, image_operands, t[0].clone(), t[1].clone(), rest_ty, ty)),
+            (true, false, false) => Box::new(spirv::ImageSampleExplicitLodOp::new(ops[0], ops[1], rest, image_operands?, t[0].clone(), t[1].clone(), rest_ty, ty)),
+            (false, true, true) => Box::new(spirv::ImageSampleProjDrefImplicitLodOp::new(ops[0], ops[1], ops[2], rest, image_operands, t[0].clone(), t[1].clone(), t[2].clone(), rest_ty, ty)),
+            _ => return None,
+        })
     }
 
     fn operand(self) -> Option<&'static str> {
@@ -151,82 +136,258 @@ impl LodSpirv for Lod {
 
 /// A built-in function as a SPIR-V op
 trait BuiltinSpirv {
-    fn spirv(self, float: bool) -> Option<&'static str>;
+    /// The SPIR-V op computing it of `a` (of types `t`) as a `ty`, if there is one
+    fn spirv<'a>(self, float: bool, a: &[ValueId], t: &[Type<'a>], ty: Type<'a>) -> Option<Box<dyn Op<'a> + 'a>>;
     fn splats(self) -> bool;
 }
 
 impl BuiltinSpirv for Builtin {
-    fn spirv(self, float: bool) -> Option<&'static str> {
+    fn spirv<'a>(self, float: bool, a: &[ValueId], t: &[Type<'a>], ty: Type<'a>) -> Option<Box<dyn Op<'a> + 'a>> {
         Some(match (self, float) {
-            (Builtin::Radians, true) => "spirv.GL.Radians",
-            (Builtin::Degrees, true) => "spirv.GL.Degrees",
-            (Builtin::Sin, true) => "spirv.GL.Sin",
-            (Builtin::Cos, true) => "spirv.GL.Cos",
-            (Builtin::Tan, true) => "spirv.GL.Tan",
-            (Builtin::Asin, true) => "spirv.GL.Asin",
-            (Builtin::Acos, true) => "spirv.GL.Acos",
-            (Builtin::Atan, true) => "spirv.GL.Atan",
-            (Builtin::Atan2, true) => "spirv.GL.Atan2",
-            (Builtin::Sinh, true) => "spirv.GL.Sinh",
-            (Builtin::Cosh, true) => "spirv.GL.Cosh",
-            (Builtin::Tanh, true) => "spirv.GL.Tanh",
-            (Builtin::Asinh, true) => "spirv.GL.Asinh",
-            (Builtin::Acosh, true) => "spirv.GL.Acosh",
-            (Builtin::Atanh, true) => "spirv.GL.Atanh",
-            (Builtin::Exp, true) => "spirv.GL.Exp",
-            (Builtin::Log, true) => "spirv.GL.Log",
-            (Builtin::Exp2, true) => "spirv.GL.Exp2",
-            (Builtin::Log2, true) => "spirv.GL.Log2",
-            (Builtin::Sqrt, true) => "spirv.GL.Sqrt",
-            (Builtin::InverseSqrt, true) => "spirv.GL.InverseSqrt",
-            (Builtin::Abs, true) => "spirv.GL.FAbs",
-            (Builtin::Abs, false) => "spirv.GL.SAbs",
-            (Builtin::Floor, true) => "spirv.GL.Floor",
-            (Builtin::Trunc, true) => "spirv.GL.Trunc",
-            (Builtin::Round, true) => "spirv.GL.Round",
-            (Builtin::RoundEven, true) => "spirv.GL.RoundEven",
-            (Builtin::Ceil, true) => "spirv.GL.Ceil",
-            (Builtin::Min, true) => "spirv.GL.FMin",
-            (Builtin::Min, false) => "spirv.GL.SMin",
-            (Builtin::Max, true) => "spirv.GL.FMax",
-            (Builtin::Max, false) => "spirv.GL.SMax",
-            (Builtin::UMin, false) => "spirv.GL.UMin",
-            (Builtin::UMax, false) => "spirv.GL.UMax",
-            (Builtin::UClamp, false) => "spirv.GL.UClamp",
-            (Builtin::Faceforward, true) => "spirv.GL.FaceForward",
-            (Builtin::Refract, true) => "spirv.GL.Refract",
-            (Builtin::Determinant, true) => "spirv.GL.Determinant",
-            (Builtin::Inverse, true) => "spirv.GL.MatrixInverse",
-            (Builtin::PackSnorm2x16, _) => "spirv.GL.PackSnorm2x16",
-            (Builtin::UnpackSnorm2x16, _) => "spirv.GL.UnpackSnorm2x16",
-            (Builtin::PackUnorm2x16, _) => "spirv.GL.PackUnorm2x16",
-            (Builtin::UnpackUnorm2x16, _) => "spirv.GL.UnpackUnorm2x16",
-            (Builtin::Pow, true) => "spirv.GL.Pow",
-            (Builtin::Sign, true) => "spirv.GL.FSign",
-            (Builtin::Sign, false) => "spirv.GL.SSign",
-            (Builtin::Clamp, true) => "spirv.GL.FClamp",
-            (Builtin::Clamp, false) => "spirv.GL.SClamp",
-            (Builtin::Fract, true) => "spirv.GL.Fract",
-            (Builtin::Mod, true) => "spirv.FMod",
-            (Builtin::Mix, true) => "spirv.GL.FMix",
-            (Builtin::Step, true) => "spirv.GL.Step",
-            (Builtin::Smoothstep, true) => "spirv.GL.SmoothStep",
-            (Builtin::IsNan, true) => "spirv.IsNan",
-            (Builtin::IsInf, true) => "spirv.IsInf",
-            (Builtin::Length, true) => "spirv.GL.Length",
-            (Builtin::Distance, true) => "spirv.GL.Distance",
-            (Builtin::Dot, true) => "spirv.Dot",
-            (Builtin::Cross, true) => "spirv.GL.Cross",
-            (Builtin::Normalize, true) => "spirv.GL.Normalize",
-            (Builtin::Reflect, true) => "spirv.GL.Reflect",
-            (Builtin::OuterProduct, true) => "spirv.OuterProduct",
-            (Builtin::Transpose, true) => "spirv.Transpose",
-            (Builtin::MatrixTimesMatrix, true) => "spirv.MatrixTimesMatrix",
-            (Builtin::MatrixTimesVector, true) => "spirv.MatrixTimesVector",
-            (Builtin::VectorTimesMatrix, true) => "spirv.VectorTimesMatrix",
-            (Builtin::MatrixTimesScalar, true) => "spirv.MatrixTimesScalar",
-            (Builtin::PackHalf2x16, _) => "spirv.GL.PackHalf2x16",
-            (Builtin::UnpackHalf2x16, _) => "spirv.GL.UnpackHalf2x16",
+            (Builtin::Radians, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLRadiansOp::new(x, ty))
+            }
+            (Builtin::Degrees, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLDegreesOp::new(x, ty))
+            }
+            (Builtin::Sin, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLSinOp::new(x, ty))
+            }
+            (Builtin::Cos, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLCosOp::new(x, ty))
+            }
+            (Builtin::Tan, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLTanOp::new(x, ty))
+            }
+            (Builtin::Asin, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLAsinOp::new(x, ty))
+            }
+            (Builtin::Acos, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLAcosOp::new(x, ty))
+            }
+            (Builtin::Atan, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLAtanOp::new(x, ty))
+            }
+            (Builtin::Atan2, true) => {
+                let &[x, y] = a else { return None };
+                Box::new(spirv::GLAtan2Op::new(x, y, ty))
+            }
+            (Builtin::Sinh, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLSinhOp::new(x, ty))
+            }
+            (Builtin::Cosh, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLCoshOp::new(x, ty))
+            }
+            (Builtin::Tanh, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLTanhOp::new(x, ty))
+            }
+            (Builtin::Asinh, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLAsinhOp::new(x, ty))
+            }
+            (Builtin::Acosh, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLAcoshOp::new(x, ty))
+            }
+            (Builtin::Atanh, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLAtanhOp::new(x, ty))
+            }
+            (Builtin::Exp, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLExpOp::new(x, ty))
+            }
+            (Builtin::Log, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLLogOp::new(x, ty))
+            }
+            (Builtin::Exp2, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLExp2Op::new(x, ty))
+            }
+            (Builtin::Log2, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLLog2Op::new(x, ty))
+            }
+            (Builtin::Sqrt, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLSqrtOp::new(x, ty))
+            }
+            (Builtin::InverseSqrt, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLInverseSqrtOp::new(x, ty))
+            }
+            (Builtin::Abs, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLFAbsOp::new(x, ty))
+            }
+            (Builtin::Abs, false) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLSAbsOp::new(x, ty))
+            }
+            (Builtin::Floor, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLFloorOp::new(x, ty))
+            }
+            (Builtin::Trunc, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLTruncOp::new(x, ty))
+            }
+            (Builtin::Round, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLRoundOp::new(x, ty))
+            }
+            (Builtin::RoundEven, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLRoundEvenOp::new(x, ty))
+            }
+            (Builtin::Ceil, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLCeilOp::new(x, ty))
+            }
+            (Builtin::Min, true) => {
+                let &[x, y] = a else { return None };
+                Box::new(spirv::GLFMinOp::new(x, y, ty))
+            }
+            (Builtin::Min, false) => {
+                let &[x, y] = a else { return None };
+                Box::new(spirv::GLSMinOp::new(x, y, ty))
+            }
+            (Builtin::Max, true) => {
+                let &[x, y] = a else { return None };
+                Box::new(spirv::GLFMaxOp::new(x, y, ty))
+            }
+            (Builtin::Max, false) => {
+                let &[x, y] = a else { return None };
+                Box::new(spirv::GLSMaxOp::new(x, y, ty))
+            }
+            (Builtin::UMin, false) => {
+                let &[x, y] = a else { return None };
+                Box::new(spirv::GLUMinOp::new(x, y, ty))
+            }
+            (Builtin::UMax, false) => {
+                let &[x, y] = a else { return None };
+                Box::new(spirv::GLUMaxOp::new(x, y, ty))
+            }
+            (Builtin::UClamp, false) => {
+                let &[x, y, z] = a else { return None };
+                Box::new(spirv::GLUClampOp::new(x, y, z, t[0].clone(), t[1].clone(), t[2].clone(), ty))
+            }
+            (Builtin::Pow, true) => {
+                let &[x, y] = a else { return None };
+                Box::new(spirv::GLPowOp::new(x, y, ty))
+            }
+            (Builtin::Sign, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLFSignOp::new(x, ty))
+            }
+            (Builtin::Sign, false) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLSSignOp::new(x, ty))
+            }
+            (Builtin::Clamp, true) => {
+                let &[x, y, z] = a else { return None };
+                Box::new(spirv::GLFClampOp::new(x, y, z, t[0].clone(), t[1].clone(), t[2].clone(), ty))
+            }
+            (Builtin::Clamp, false) => {
+                let &[x, y, z] = a else { return None };
+                Box::new(spirv::GLSClampOp::new(x, y, z, t[0].clone(), t[1].clone(), t[2].clone(), ty))
+            }
+            (Builtin::Fract, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLFractOp::new(x, ty))
+            }
+            (Builtin::Mod, true) => {
+                let &[x, y] = a else { return None };
+                Box::new(spirv::FModOp::new(x, y, ty))
+            }
+            (Builtin::Mix, true) => {
+                let &[x, y, z] = a else { return None };
+                Box::new(spirv::GLFMixOp::new(x, y, z, ty))
+            }
+            (Builtin::Step, true) => {
+                let &[x, y] = a else { return None };
+                Box::new(spirv::GLStepOp::new(x, y, ty))
+            }
+            (Builtin::Smoothstep, true) => {
+                let &[x, y, z] = a else { return None };
+                Box::new(spirv::GLSmoothStepOp::new(x, y, z, t[0].clone(), t[1].clone(), t[2].clone(), ty))
+            }
+            (Builtin::IsNan, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::IsNanOp::new(x, t[0].clone(), ty))
+            }
+            (Builtin::IsInf, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::IsInfOp::new(x, t[0].clone(), ty))
+            }
+            (Builtin::Length, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLLengthOp::new(x, t[0].clone(), ty))
+            }
+            (Builtin::Distance, true) => {
+                let &[x, y] = a else { return None };
+                Box::new(spirv::GLDistanceOp::new(x, y, t[0].clone(), ty))
+            }
+            (Builtin::Dot, true) => {
+                let &[x, y] = a else { return None };
+                Box::new(spirv::DotOp::new(x, y, t[0].clone(), ty))
+            }
+            (Builtin::Cross, true) => {
+                let &[x, y] = a else { return None };
+                Box::new(spirv::GLCrossOp::new(x, y, ty))
+            }
+            (Builtin::Normalize, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLNormalizeOp::new(x, ty))
+            }
+            (Builtin::Reflect, true) => {
+                let &[x, y] = a else { return None };
+                Box::new(spirv::GLReflectOp::new(x, y, ty))
+            }
+            (Builtin::OuterProduct, true) => {
+                let &[x, y] = a else { return None };
+                Box::new(spirv::OuterProductOp::new(x, y, t[0].clone(), t[1].clone(), ty))
+            }
+            (Builtin::Transpose, true) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::TransposeOp::new(x, t[0].clone(), ty))
+            }
+            (Builtin::MatrixTimesMatrix, true) => {
+                let &[x, y] = a else { return None };
+                Box::new(spirv::MatrixTimesMatrixOp::new(x, y, t[0].clone(), t[1].clone(), ty))
+            }
+            (Builtin::MatrixTimesVector, true) => {
+                let &[x, y] = a else { return None };
+                Box::new(spirv::MatrixTimesVectorOp::new(x, y, t[0].clone(), t[1].clone(), ty))
+            }
+            (Builtin::VectorTimesMatrix, true) => {
+                let &[x, y] = a else { return None };
+                Box::new(spirv::VectorTimesMatrixOp::new(x, y, t[0].clone(), t[1].clone(), ty))
+            }
+            (Builtin::MatrixTimesScalar, true) => {
+                let &[x, y] = a else { return None };
+                Box::new(spirv::MatrixTimesScalarOp::new(x, y, t[1].clone(), ty))
+            }
+            (Builtin::PackHalf2x16, _) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLPackHalf2x16Op::new(x, t[0].clone(), ty))
+            }
+            (Builtin::UnpackHalf2x16, _) => {
+                let &[x] = a else { return None };
+                Box::new(spirv::GLUnpackHalf2x16Op::new(x, t[0].clone(), ty))
+            }
             _ => return None,
         })
     }
@@ -242,7 +403,6 @@ impl GlslToSpirv {
     const ENTRY: &str = "main";
     const BLOCK: &str = "Block";
     const SAMPLE_BASE: usize = 2;
-    const KILL: &str = "spirv.Kill";
 
     const FETCH_OPERANDS: usize = 2;
     const CONST_OFFSET: &str = "ConstOffset";
@@ -286,35 +446,38 @@ impl GlslToSpirv {
     pub fn modules(body: &mut Body<'_>, root: OpId, client: GlslClient) -> Result<Vec<OpId>, Error> {
         let mut shaders = Vec::new();
         body.walk(root, &mut |o| shaders.push(o));
-        shaders.retain(|&o| &*body[o].name() == <GlslShader<'_> as Op<'_>>::spec().name);
+        shaders.retain(|&o| body[o].is::<GlslShader>());
         shaders.into_iter().map(|s| Self::module(body, s, client)).collect()
     }
 
-    fn variable<'a>(g: &GlslGlobal<'a>, name: &str, client: GlslClient) -> Result<OpData<'a>, Error> {
+    /// The `spirv.GlobalVariable` for `g`, with the decorations it carries besides its fields
+    fn variable<'a>(g: &GlslGlobal<'a>, name: &str, client: GlslClient) -> Result<(spirv::GlobalVariableOp<'a>, Vec<&'a str>), Error> {
         let class = g.storage.class(&g.ty, client)?;
-        let mut data = OpData::build("spirv.GlobalVariable").with("sym_name", Attribute::str(name)).with("type", Attribute::Type(Self::ptr(g.ty.clone(), class)));
+        let mut var = spirv::GlobalVariableOp::new(Attribute::Type(Self::ptr(g.ty.clone(), class)), Attribute::str(name), None, None, None, None, None, None);
         match g.builtin.map(|b| (b, client.built_in(b))) {
-            Some((_, Some(spirv))) => data = data.with("built_in", Attribute::str(spirv)),
-            Some((BuiltinVar::FragColor, None)) => data = data.with("location", Attribute::i32(0)),
+            Some((_, Some(spirv))) => var.built_in = Some(Attribute::str(spirv)),
+            Some((BuiltinVar::FragColor, None)) => var.location = Some(Attribute::i32(0)),
             Some((b, None)) => return Err(Error(format!("{} is not lowered yet", b.glsl()))),
             None => {}
         }
         if let Some(l) = g.location {
-            data = data.with("location", Attribute::i32(l.into()));
+            var.location = Some(Attribute::i32(l.into()));
         }
         if let Some(b) = g.binding {
-            data = data.with("binding", Attribute::i32(b.into())).with("descriptor_set", Attribute::i32(0));
+            var.binding = Some(Attribute::i32(b.into()));
+            var.descriptor_set = Some(Attribute::i32(0));
         }
+        let mut marks = Vec::new();
         if g.interpolation == Some(Interpolation::Flat) {
-            data = data.with("flat", Attribute::Unit);
+            marks.push("flat");
         }
         if g.centroid {
-            data = data.with("centroid", Attribute::Unit);
+            marks.push("centroid");
         }
         if g.invariant {
-            data = data.with("invariant", Attribute::Unit);
+            marks.push("invariant");
         }
-        Ok(data)
+        Ok((var, marks))
     }
 
     fn module(body: &mut Body<'_>, shader: OpId, client: GlslClient) -> Result<OpId, Error> {
@@ -323,18 +486,22 @@ impl GlslToSpirv {
         let mut quiet = Quiet;
         let mut rw = Rewriter::new(body, &mut quiet);
         rw.set_before(shader);
-        let module = OpData::build("spirv.module")
-            .with("addressing_model", Attribute::dialect("spirv.addressing_model", "<Logical>"))
-            .with("memory_model", Attribute::dialect("spirv.memory_model", "<GLSL450>"))
-            .with("vce_triple", Attribute::dialect("spirv.vce", "<v1.0, [Shader], []>"));
-        let m = rw.create_with(module, &[], |b, op| {
+        let region = rw.new_region();
+        let module = spirv::ModuleOp::new(
+            Attribute::dialect("spirv.addressing_model", "<Logical>"),
+            Attribute::dialect("spirv.memory_model", "<GLSL450>"),
+            Some(Attribute::dialect("spirv.vce", "<v1.0, [Shader], []>")),
+            None,
+            region,
+        );
+        let m = rw.emit_with(alloc::boxed::Box::new(module), |b, op| {
             let r = b.add_region(op);
             b.add_block(r, &[]);
         });
         let block = rw.body.top_block(m);
         let mut interface = Vec::new();
         for o in inner {
-            if &*rw.body[o].name() == <GlslGlobal<'_> as Op<'_>>::spec().name {
+            if rw.body[o].is::<GlslGlobal>() {
                 let g = rw.body.head::<GlslGlobal>(o)?;
                 let name = Symbol::defined(&g.sym_name)?.to_owned();
                 let var = Self::variable(&g, &name, client)?;
@@ -342,24 +509,20 @@ impl GlslToSpirv {
                     interface.push(Self::sym(&name));
                 }
                 rw.set_end(block);
-                rw.create(var, &[]);
+                let (var, marks) = var;
+                let v = rw.emit(var);
+                for m in marks {
+                    rw.body[v].set(m, Attribute::Unit);
+                }
                 rw.erase_op(o);
             } else {
                 rw.move_before(o, block, None);
             }
         }
         rw.set_end(block);
-        let ep = OpData::build("spirv.EntryPoint")
-            .with("execution_model", Attribute::dialect_with("spirv.execution_model", head.stage.execution_model()))
-            .with("fn", Self::sym(Self::ENTRY))
-            .with("interface", Attribute::Array(interface));
-        rw.create(ep, &[]);
+        rw.emit(spirv::EntryPointOp::new(Attribute::dialect_with("spirv.execution_model", head.stage.execution_model()), Self::sym(Self::ENTRY), Attribute::Array(interface)));
         if head.stage == GlslStage::Fragment {
-            let mode = OpData::build("spirv.ExecutionMode")
-                .with("execution_mode", Attribute::dialect_with("spirv.execution_mode", client.origin()))
-                .with("fn", Self::sym(Self::ENTRY))
-                .with("values", Attribute::Array(Vec::new()));
-            rw.create(mode, &[]);
+            rw.emit(spirv::ExecutionModeOp::new(Self::sym(Self::ENTRY), Attribute::dialect_with("spirv.execution_mode", client.origin()), Attribute::Array(Vec::new())));
         }
         rw.erase_op(shader);
         Ok(m)
@@ -370,7 +533,7 @@ impl GlslToSpirv {
         for &m in modules {
             body.walk(m, &mut |o| kills.push(o));
         }
-        kills.retain(|&o| &*body[o].name() == Self::KILL);
+        kills.retain(|&o| body[o].is::<spirv::KillOp>());
         let mut quiet = Quiet;
         let mut rw = Rewriter::new(body, &mut quiet);
         for k in kills {
@@ -440,7 +603,7 @@ impl GlslToSpirv {
         let elem = indices.iter().try_fold(pointee, |t, &i| Self::element(&cr.rw.body, &t, i))?;
         let mut operands = vec![base];
         operands.extend_from_slice(indices);
-        Some((cr.gen1::<spirv::AccessChainOp>(&operands, Self::ptr(elem.clone(), &class)), elem))
+        Some(({ let o_: &[ValueId] = &operands; cr.emit(spirv::AccessChainOp::new(o_[0], o_[1..].to_vec(), cr.ty(o_[0]), cr.rw.body.types(&o_[1..]), Self::ptr(elem.clone(), &class))) }, elem))
     }
 
     const UNIFORM: &str = "Uniform";
@@ -462,7 +625,7 @@ impl GlslToSpirv {
         let Some(parts) = parts else {
             let mut operands = vec![base];
             operands.extend_from_slice(at);
-            let ptr = cr.gen1::<spirv::AccessChainOp>(&operands, Self::ptr(ty.clone(), class));
+            let ptr = { let o_: &[ValueId] = &operands; cr.emit(spirv::AccessChainOp::new(o_[0], o_[1..].to_vec(), cr.ty(o_[0]), cr.rw.body.types(&o_[1..]), Self::ptr(ty.clone(), class))) };
             return cr.emit(spirv::LoadOp::new(ptr, None, None, cr.ty(ptr), ty.clone()));
         };
         let mut pieces = Vec::new();
@@ -472,7 +635,7 @@ impl GlslToSpirv {
             pieces.push(Self::gather(cr, (base, class), at, t));
             at.pop();
         }
-        cr.gen1::<spirv::CompositeConstructOp>(&pieces, ty.clone())
+        { let o_: &[ValueId] = &pieces; cr.emit(spirv::CompositeConstructOp::new(o_[0..].to_vec(), cr.rw.body.types(&o_[0..]), ty.clone())) }
     }
 
     fn extract<'a>(cr: &mut Cr<'_, 'a, '_>, v: ValueId, i: usize, ty: &Type<'a>) -> ValueId {
@@ -514,7 +677,7 @@ impl GlslToSpirv {
                         Self::sum_columns(cr, a, &shape, bj)
                     })
                     .collect();
-                Some(cr.gen1::<spirv::CompositeConstructOp>(&out, ty.clone()))
+                Some({ let o_: &[ValueId] = &out; cr.emit(spirv::CompositeConstructOp::new(o_[0..].to_vec(), cr.rw.body.types(&o_[0..]), ty.clone())) })
             }
             Builtin::VectorTimesMatrix => {
                 let (cols, column) = Self::columns(&Self::ty_of(cr, b))?;
@@ -525,7 +688,7 @@ impl GlslToSpirv {
                         cr.emit(spirv::DotOp::new(a, c, cr.ty(a), scalar.clone()))
                     })
                     .collect();
-                Some(cr.gen1::<spirv::CompositeConstructOp>(&out, ty.clone()))
+                Some({ let o_: &[ValueId] = &out; cr.emit(spirv::CompositeConstructOp::new(o_[0..].to_vec(), cr.rw.body.types(&o_[0..]), ty.clone())) })
             }
             _ => None,
         }
@@ -564,7 +727,7 @@ impl GlslToSpirv {
                 Self::cast(cr, x, t)
             })
             .collect();
-        cr.gen1::<spirv::CompositeConstructOp>(&pieces, to.clone())
+        { let o_: &[ValueId] = &pieces; cr.emit(spirv::CompositeConstructOp::new(o_[0..].to_vec(), cr.rw.body.types(&o_[0..]), to.clone())) }
     }
 
     fn lanes(t: &Type<'_>) -> Option<usize> {
@@ -591,7 +754,7 @@ impl GlslToSpirv {
 
     fn splat<'a>(cr: &mut Cr<'_, 'a, '_>, v: ValueId, to: &Type<'a>) -> ValueId {
         match Self::lanes(to) {
-            Some(n) if n > 1 && Self::lanes(&Self::ty_of(cr, v)) == Some(1) => cr.gen1::<spirv::CompositeConstructOp>(&vec![v; n], to.clone()),
+            Some(n) if n > 1 && Self::lanes(&Self::ty_of(cr, v)) == Some(1) => { let o_: &[ValueId] = &vec![v; n]; cr.emit(spirv::CompositeConstructOp::new(o_[0..].to_vec(), cr.rw.body.types(&o_[0..]), to.clone())) },
             _ => v,
         }
     }
@@ -643,7 +806,7 @@ impl GlslToSpirv {
             if parts.len() != cols || parts.iter().any(|&p| Self::ty_of(cr, p) != column) {
                 return false;
             }
-            cr.replace_gen::<spirv::CompositeConstructOp>(op, &parts, &[ty]);
+            { let o_: &[ValueId] = &parts; cr.replace_by(op, spirv::CompositeConstructOp::new(o_[0..].to_vec(), cr.rw.body.types(&o_[0..]), ty)) };
             return true;
         }
         let Some(n) = Self::lanes(&ty) else { return false };
@@ -653,18 +816,24 @@ impl GlslToSpirv {
             return false;
         }
         let Some(counts) = types.iter().map(Self::lanes).collect::<Option<Vec<usize>>>() else { return false };
-        let data = match (&parts[..], &counts[..]) {
-            ([p], [1]) if n > 1 => OpData::build("spirv.CompositeConstruct").operands(&vec![*p; n]),
-            ([p], [1]) | ([p], _) if Self::ty_of(cr, *p) == ty => {
-                cr.replace_values(op, &[*p]);
-                return true;
-            }
-            ([p], [_]) if n == 1 => OpData::build("spirv.CompositeExtract").operands(&[*p]).with("indices", Attribute::int_array_of(32, &[0])),
-            ([p], [m]) if *m > n => OpData::build("spirv.VectorShuffle").operands(&[*p, *p]).with("components", Attribute::Array((0..n).map(|i| Attribute::i32(i as i64)).collect())),
-            _ if counts.iter().sum::<usize>() == n => OpData::build("spirv.CompositeConstruct").operands(&parts),
-            _ => return false,
+        let construct = |cr: &mut Cr<'_, 'a, '_>, parts: Vec<ValueId>, ty: Type<'a>| {
+            let types = cr.rw.body.types(&parts);
+            cr.replace_by(op, spirv::CompositeConstructOp::new(parts, types, ty));
         };
-        cr.replace_new(op, data, &[ty]);
+        match (&parts[..], &counts[..]) {
+            ([p], [1]) if n > 1 => construct(cr, vec![*p; n], ty),
+            ([p], [1]) | ([p], _) if Self::ty_of(cr, *p) == ty => cr.replace_values(op, &[*p]),
+            ([p], [_]) if n == 1 => {
+                let pt = cr.ty(*p);
+                cr.replace_by(op, spirv::CompositeExtractOp::new(*p, Attribute::int_array_of(32, &[0]), pt, ty));
+            }
+            ([p], [m]) if *m > n => {
+                let pt = cr.ty(*p);
+                cr.replace_by(op, spirv::VectorShuffleOp::new(*p, *p, Attribute::Array((0..n).map(|i| Attribute::i32(i as i64)).collect()), pt.clone(), pt, ty));
+            }
+            _ if counts.iter().sum::<usize>() == n => construct(cr, parts.to_vec(), ty),
+            _ => return false,
+        }
         true
     }
 
@@ -682,14 +851,15 @@ impl GlslToSpirv {
             cr.replace_values(op, &[v]);
             return true;
         }
-        let Some(name) = c.func.spirv(float) else { return false };
         if c.func.splats() {
             let wide = args.iter().map(|&a| Self::ty_of(cr, a)).max_by_key(|t| Self::lanes(t).unwrap_or(1));
             if let Some(wide) = wide {
                 args = args.into_iter().map(|a| Self::splat(cr, a, &wide)).collect();
             }
         }
-        cr.replace_new(op, OpData::build(name).operands(&args), &[ty]);
+        let types = cr.rw.body.types(&args);
+        let Some(new) = c.func.spirv(float, &args, &types, ty) else { return false };
+        cr.rw.replace_box(op, new);
         true
     }
 
@@ -702,12 +872,12 @@ impl GlslToSpirv {
         }
         let r = cr.rw.body[op].results[0];
         let Some(ty) = cr.converted(&cr.rw.body[r].ty.clone()) else { return false };
-        let mut data = OpData::build(t.lod.spirv(t.proj, t.dref)).operands(&ops);
-        if let Some(o) = Self::mask(t.lod.operand(), t.offset) {
-            data = data.with("image_operands", Self::image_operands(&o));
-        }
+        let image_operands = Self::mask(t.lod.operand(), t.offset).map(|o| Self::image_operands(&o));
         let sampled = Self::sampled_as(cr, ops[0], &ty);
-        let v = cr.build(data, sampled);
+        let types = cr.rw.body.types(&ops);
+        let Some(sample) = t.lod.spirv(t.proj, t.dref, &ops, &types, image_operands, sampled) else { return false };
+        let v = cr.rw.emit_box(sample);
+        let v = cr.rw.body[v].results[0];
         let v = Self::cast(cr, v, &ty);
         cr.replace_values(op, &[v]);
         true
@@ -728,30 +898,9 @@ impl GlslToSpirv {
         args.extend_from_slice(rest);
         let Some(mask) = Self::mask(Lod::Explicit.operand(), t.offset) else { return false };
         let fetched = Self::sampled_as(cr, sampled, &ty);
-        let v = cr.gen1_attrs::<spirv::ImageFetchOp>(&args, fetched, alloc::vec![mlirformat::NamedAttr::of("image_operands", Self::image_operands(&mask))]);
+        let v = { let o_: &[ValueId] = &args; cr.emit(spirv::ImageFetchOp::new(o_[0], o_[1], o_[2..].to_vec(), Some(Self::image_operands(&mask)), cr.ty(o_[0]), cr.ty(o_[1]), cr.rw.body.types(&o_[2..]), fetched)) };
         let v = Self::cast(cr, v, &ty);
         cr.replace_values(op, &[v]);
-        true
-    }
-
-    #[convert(glsl::GlslTextureSize)]
-    fn texture_size<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: GlslClient, _: glsl::GlslTextureSize<'a>) -> bool {
-        let Some(ops) = Cr::one_to_one(operands) else { return false };
-        let Ok([sampled, level]) = <[ValueId; 2]>::try_from(ops) else { return false };
-        let Some(image) = Self::image_of(cr, sampled) else { return false };
-        let r = cr.rw.body[op].results[0];
-        let Some(ty) = cr.converted(&cr.rw.body[r].ty.clone()) else { return false };
-        cr.replace_new(op, OpData::build("spirv.ImageQuerySizeLod").operands(&[image, level]), &[ty]);
-        true
-    }
-
-    #[convert(glsl::GlslDeriv)]
-    fn derivative<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: GlslClient, _: glsl::GlslDeriv<'a>) -> bool {
-        let Ok(d) = cr.rw.body.head::<GlslDeriv>(op) else { return false };
-        let Some(ops) = Cr::one_to_one(operands) else { return false };
-        let r = cr.rw.body[op].results[0];
-        let Some(ty) = cr.converted(&cr.rw.body[r].ty.clone()) else { return false };
-        cr.replace_new(op, OpData::build(d.kind.spirv()).operands(&ops), &[ty]);
         true
     }
 
@@ -767,15 +916,15 @@ impl GlslToSpirv {
             return false;
         }
         let lanes = Type::Shaped(Box::new(mlirformat::Shaped { elem: Type::I1.into(), ..*s.clone() }));
-        let c = cr.gen1::<spirv::CompositeConstructOp>(&vec![ops[0]; n], lanes);
+        let c = { let o_: &[ValueId] = &vec![ops[0]; n]; cr.emit(spirv::CompositeConstructOp::new(o_[0..].to_vec(), cr.rw.body.types(&o_[0..]), lanes)) };
         let v = cr.emit(spirv::SelectOp::new(c, ops[1], ops[2], cr.ty(c), ty));
         cr.replace_values(op, &[v]);
         true
     }
 
-    #[convert("glsl.discard")]
-    fn discard(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], _: GlslClient) -> bool {
-        cr.replace_new(op, OpData::build(Self::KILL), &[]);
+    #[convert(mlirformat::glsl::GlslDiscard)]
+    fn discard(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], _: GlslClient, _: mlirformat::glsl::GlslDiscard) -> bool {
+        cr.replace_by(op, spirv::KillOp::new());
         true
     }
 }

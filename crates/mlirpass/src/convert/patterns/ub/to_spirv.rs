@@ -20,8 +20,8 @@ impl UbToSpirv {
         true
     }
 
-    #[convert("ub.unreachable")]
-    fn unreachable<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(ub::UnreachableOp)]
+    fn unreachable<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: ub::UnreachableOp) -> bool {
         cr.replace_by(op, spirv::UnreachableOp::new());
         true
     }

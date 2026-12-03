@@ -1,11 +1,10 @@
 use alloc::vec::Vec;
 use mlirformat::scf_hand;
 
-use mlirformat::{Attribute, Type};
+use mlirformat::Type;
 
 use crate::patterns;
-use crate::{ConversionRewriter, ConversionTarget, OpData, OpId, TypeConverter, ValueId};
-use mlirformat::scf;
+use crate::{ConversionRewriter, ConversionTarget, OpId, RegionId, TypeConverter, ValueId};
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 
@@ -14,46 +13,39 @@ pub struct ScfStructural;
 #[patterns(converter)]
 impl ScfStructural {
     #[convert(scf_hand::For)]
-    fn for_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: scf_hand::For<'a>) -> bool {
+    fn for_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], f: scf_hand::For<'a>) -> bool {
         let ([lb], [ub], [step]) = (o[0].as_slice(), o[1].as_slice(), o[2].as_slice()) else { return false };
-        let mut operands = Vec::from([*lb, *ub, *step]);
-        operands.extend(o[3..].concat());
-        Self::structural(cr, op, operands, true)
+        let (lb, ub, step, inits) = (*lb, *ub, *step, o[3..].concat());
+        let lbt = cr.ty(lb);
+        Self::structural(cr, op, true, move |results, r| {
+            alloc::boxed::Box::new(scf_hand::For { lower_bound: lb, upper_bound: ub, step, init_args: inits, region: r[0], lower_bound_ty: lbt, results, ..f })
+        })
     }
 
     #[convert(scf_hand::If)]
-    fn if_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: scf_hand::If<'a>) -> bool {
+    fn if_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], f: scf_hand::If<'a>) -> bool {
         let [c] = o[0].as_slice() else { return false };
-        Self::structural(cr, op, Vec::from([*c]), false)
+        let c = *c;
+        Self::structural(cr, op, false, move |results, r| alloc::boxed::Box::new(scf_hand::If { condition: c, then_region: r[0], else_region: r[1], results, ..f }))
     }
 
     #[convert(scf_hand::While)]
-    fn while_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: scf_hand::While<'a>) -> bool {
-        Self::structural(cr, op, o.concat(), true)
+    fn while_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], f: scf_hand::While<'a>) -> bool {
+        let inits = o.concat();
+        let it = cr.rw.body.types(&inits);
+        Self::structural(cr, op, true, move |results, r| alloc::boxed::Box::new(scf_hand::While { inits, before: r[0], after: r[1], inits_ty: it, results, ..f }))
     }
 
     #[convert(scf_hand::IndexSwitch)]
-    fn index_switch<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _o: &[Vec<ValueId>], _: scf_hand::IndexSwitch<'a>) -> bool {
-        let arg = cr.rw.body[op].operands()[0];
-        Self::structural(cr, op, Vec::from([arg]), false)
-    }
-
-    #[convert(scf::YieldOp)]
-    fn yield_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: scf::YieldOp<'a>) -> bool {
-        cr.replace_gen::<scf::YieldOp>(op, &o.concat(), &[]);
-        true
-    }
-
-    #[convert(scf::ConditionOp)]
-    fn condition<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, o: &[Vec<ValueId>], _: scf::ConditionOp<'a>) -> bool {
-        let flat = o.concat();
-        cr.modify(op, |b| b.set_operands(op, flat));
-        true
+    fn index_switch<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _o: &[Vec<ValueId>], f: scf_hand::IndexSwitch<'a>) -> bool {
+        Self::structural(cr, op, false, move |results, r| alloc::boxed::Box::new(scf_hand::IndexSwitch { default_region: r[0], case_regions: r[1..].to_vec(), results, ..f }))
     }
 }
 
 impl ScfStructural {
-    fn structural(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: Vec<ValueId>, convert_regions: bool) -> bool {
+    /// `op` made again by `make` (given the converted result types and new regions, in `op`'s
+    /// order), its regions moved into the new ones
+    fn structural<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, convert_regions: bool, make: impl FnOnce(Vec<Type<'a>>, Vec<RegionId>) -> alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>) -> bool {
         let Some(tc) = cr.type_converter() else { return false };
         let Some(current) = cr.current else { return false };
         let mut groups = Vec::new();
@@ -69,15 +61,11 @@ impl ScfStructural {
                 }
             }
         }
-        let name = alloc::string::String::from(cr.rw.body[op].name());
-        let mut data = OpData::build(&name).operands(&operands);
-        for a in cr.rw.body[op].attributes().clone() {
-            data.set(&a.name, a.value.unwrap_or(Attribute::Unit));
-        }
-        let flat: Vec<Type<'_>> = groups.concat();
-        let n = regions.len();
+        let flat: Vec<Type<'a>> = groups.concat();
         cr.rw.set_before(op);
-        let new = cr.rw.create_with(data, &flat, |b, k| {
+        let fresh: Vec<RegionId> = regions.iter().map(|_| cr.rw.new_region()).collect();
+        let n = fresh.len();
+        let new = cr.rw.emit_with(make(flat, fresh), |b, k| {
             for _ in 0..n {
                 b.add_region(k);
             }

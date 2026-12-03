@@ -57,9 +57,7 @@ pub struct ApplyConstraintOp<'a> {
 /// // from the matcher.
 /// pdl_interp.apply_rewrite "rewriter"(%root : !pdl.operation, %value : !pdl.value)
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("pdl_interp.apply_rewrite", results(results))]
+#[mlir::op("pdl_interp.apply_rewrite", format = "$name (`(` $args^ `:` type($args) `)`)? (`:` type($results)^)? attr-dict", results(results))]
 pub struct ApplyRewriteOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,
@@ -453,9 +451,7 @@ pub struct EraseOp<'a> {
 /// // Extract the value at index 1 from a range of values.
 /// %ops = pdl_interp.extract 1 of %values : !pdl.value
 /// ```
-///
-/// Generic form only (result type inferred from a range not matched yet).
-#[mlir::op("pdl_interp.extract", results(result))]
+#[mlir::op("pdl_interp.extract", format = "$index `of` $range `:` type($result) attr-dict", results(result))]
 pub struct ExtractOp<'a> {
     #[slot(range_ty)]
     pub range: ValueId,
@@ -645,9 +641,7 @@ pub struct GetOperandOp<'a> {
 /// // Get all of the operands from an operation.
 /// %operands = pdl_interp.get_operands of %op : !pdl.range<value>
 /// ```
-///
-/// Generic form only (result type inferred from a range not matched yet).
-#[mlir::op("pdl_interp.get_operands", results(value))]
+#[mlir::op("pdl_interp.get_operands", format = "($index^)? `of` $inputOp `:` type($value) attr-dict", results(value))]
 pub struct GetOperandsOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,
@@ -702,9 +696,7 @@ pub struct GetResultOp<'a> {
 /// // Get all of the results from an operation.
 /// %results = pdl_interp.get_results of %op : !pdl.range<value>
 /// ```
-///
-/// Generic form only (result type inferred from a range not matched yet).
-#[mlir::op("pdl_interp.get_results", results(value))]
+#[mlir::op("pdl_interp.get_results", format = "($index^)? `of` $inputOp `:` type($value) attr-dict", results(value))]
 pub struct GetResultsOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,
@@ -753,9 +745,7 @@ pub struct GetUsersOp<'a> {
 /// // Get the types of a value range.
 /// %type = pdl_interp.get_value_type of %values : !pdl.range<type>
 /// ```
-///
-/// Generic form only (result type inferred from a range not matched yet).
-#[mlir::op("pdl_interp.get_value_type", results(result))]
+#[mlir::op("pdl_interp.get_value_type", format = "`of` $value `:` type($result) attr-dict", results(result))]
 pub struct GetValueTypeOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -857,9 +847,7 @@ pub struct ReplaceOp<'a> {
 /// ```mlir
 /// pdl_interp.switch_attribute %attr to [10, true](^10Dest, ^trueDest) -> ^defaultDest
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("pdl_interp.switch_attribute")]
+#[mlir::op("pdl_interp.switch_attribute", format = "$attribute `to` $caseValues `(` $cases `)` attr-dict `->` $defaultDest")]
 pub struct SwitchAttributeOp<'a> {
     #[slot(attribute_ty)]
     pub attribute: ValueId,
@@ -885,9 +873,7 @@ pub struct SwitchAttributeOp<'a> {
 /// ```mlir
 /// pdl_interp.switch_operand_count of %op to [10, 2] -> ^10Dest, ^2Dest, ^defaultDest
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("pdl_interp.switch_operand_count")]
+#[mlir::op("pdl_interp.switch_operand_count", format = "`of` $inputOp `to` $caseValues `(` $cases `)` attr-dict `->` $defaultDest")]
 pub struct SwitchOperandCountOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,
@@ -913,9 +899,7 @@ pub struct SwitchOperandCountOp<'a> {
 /// ```mlir
 /// pdl_interp.switch_operation_name of %op to ["foo.op", "bar.op"](^fooDest, ^barDest) -> ^defaultDest
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("pdl_interp.switch_operation_name")]
+#[mlir::op("pdl_interp.switch_operation_name", format = "`of` $inputOp `to` $caseValues `(` $cases `)` attr-dict `->` $defaultDest")]
 pub struct SwitchOperationNameOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,
@@ -941,9 +925,7 @@ pub struct SwitchOperationNameOp<'a> {
 /// ```mlir
 /// pdl_interp.switch_result_count of %op to [0, 2](^0Dest, ^2Dest) -> ^defaultDest
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("pdl_interp.switch_result_count")]
+#[mlir::op("pdl_interp.switch_result_count", format = "`of` $inputOp `to` $caseValues `(` $cases `)` attr-dict `->` $defaultDest")]
 pub struct SwitchResultCountOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,
@@ -969,9 +951,7 @@ pub struct SwitchResultCountOp<'a> {
 /// ```mlir
 /// pdl_interp.switch_type %type to [i32, i64] -> ^i32Dest, ^i64Dest, ^defaultDest
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("pdl_interp.switch_type")]
+#[mlir::op("pdl_interp.switch_type", format = "$value `to` $caseValues `(` $cases `)` attr-dict `->` $defaultDest")]
 pub struct SwitchTypeOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -997,9 +977,7 @@ pub struct SwitchTypeOp<'a> {
 /// ```mlir
 /// pdl_interp.switch_types %type is [[i32], [i64, i64]] -> ^i32Dest, ^i64Dest, ^defaultDest
 /// ```
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("pdl_interp.switch_types")]
+#[mlir::op("pdl_interp.switch_types", format = "$value `to` $caseValues `(` $cases `)` attr-dict `->` $defaultDest")]
 pub struct SwitchTypesOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

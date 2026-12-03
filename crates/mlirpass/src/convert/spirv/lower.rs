@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use mlirformat::spirv_types::SpirvType;
 use mlirformat::{Attribute, NamedAttr, Shaped, ShapedKind, Type};
 
-use crate::{Body, ConversionRewriter, OpData, OpId, ValueId};
+use crate::{Body, ConversionRewriter, OpId, ValueId};
 use mlirformat::spirv;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,8 +125,7 @@ impl<'a> SpirvBuild<'a> for ConversionRewriter<'_, 'a, '_> {
     fn builtin_value(&mut self, op: OpId, builtin: &str, int: Type<'a>) -> Option<ValueId> {
         let block = self.symbol_table_block(op)?;
         let existing = self.rw.body.ops(block).find(|o| {
-            let d = &self.rw.body[*o];
-            d.name() == "spirv.GlobalVariable" && matches!(d.get("built_in"), Some(Attribute::Str { lit, .. }) if &*lit == builtin)
+            self.rw.body[*o].typed::<mlirformat::spirv::GlobalVariableOp>().is_some_and(|g| matches!(&g.built_in, Some(Attribute::Str { lit, .. }) if &**lit == builtin))
         });
         let var = match existing {
             Some(v) => v,

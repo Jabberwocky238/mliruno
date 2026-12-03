@@ -10,7 +10,7 @@ use mlirformat::vector;
 
 use mlirformat::{Attribute, Dim, Shaped, ShapedKind, Type};
 
-use crate::{Chip, MemrefLayout, OpData, OpId, Rewriter, ValueId};
+use crate::{Chip, MemrefLayout, OpId, Rewriter, ValueId};
 use mlirformat::{AffineExpr, AffineMap};
 use mlirformat::{memref, xegpu};
 use mlirformat::{arith, gpu};
@@ -43,26 +43,15 @@ fn tensor_desc<'a>(shape: &[i64], elem: &Type<'_>, boundary_check: bool) -> Opti
 }
 
 trait Xg<'a> {
-    fn mk(&mut self, data: OpData<'a>, ty: Type<'a>) -> ValueId;
-    fn bin(&mut self, name: &str, a: ValueId, b: ValueId) -> ValueId;
     fn splat_to(&mut self, v: ValueId, ty: Type<'a>) -> ValueId;
     fn ofr_of(&self, v: ValueId) -> Ofr;
     fn strided_metadata(&mut self, m: ValueId) -> Option<(ValueId, ValueId, Vec<ValueId>, Vec<ValueId>)>;
 }
 
 impl<'a> Xg<'a> for Rw<'_, 'a> {
-    fn mk(&mut self, data: OpData<'a>, ty: Type<'a>) -> ValueId {
-        let o = self.create(data, &[ty]);
-        self.body[o].results[0]
-    }
-
-    fn bin(&mut self, name: &str, a: ValueId, b: ValueId) -> ValueId {
-        let ty = self.body[a].ty.clone();
-        self.mk(OpData::build(name).operands(&[a, b]), ty)
-    }
-
     fn splat_to(&mut self, v: ValueId, ty: Type<'a>) -> ValueId {
-        self.mk(OpData::build("vector.broadcast").operands(&[v]), ty)
+        let vt = self.body[v].ty.clone();
+        self.put(vector::BroadcastOp::new(v, vt, ty))
     }
 
     fn ofr_of(&self, v: ValueId) -> Ofr {
@@ -73,8 +62,8 @@ impl<'a> Xg<'a> for Rw<'_, 'a> {
         let s = memref_of(&self.body[m].ty)?.clone();
         let rank = s.shape.as_ref().map_or(0, Vec::len);
         let base = Type::Shaped(alloc::boxed::Box::new(Shaped { shape: Some(Vec::new()), extras: s.memory_space().cloned().into_iter().collect(), ..s.clone() }));
-        let types: Vec<Type<'a>> = [base, Type::Index].into_iter().chain(core::iter::repeat_n(Type::Index, 2 * rank)).collect();
-        let o = self.gen_op::<memref::ExtractStridedMetadataOp>(&[m], &types);
+        let mt = self.body[m].ty.clone();
+        let o = self.emit(memref::ExtractStridedMetadataOp::new(m, mt, base, Type::Index, alloc::vec![Type::Index; rank], alloc::vec![Type::Index; rank]));
         let r = self.body[o].results.clone();
         Some((r[0], r[1], r[2..2 + rank].to_vec(), r[2 + rank..].to_vec()))
     }
@@ -137,7 +126,7 @@ impl VectorToXegpu {
         let s = memref_of(&rw.body[base].ty)?.clone();
         let dims: String = s.dims()?.iter().map(|d| format!("{d}x")).collect();
         let ty = mlirformat::Parser::read(&format!("!xegpu.mem_desc<{dims}{}>", s.elem), |p| p.ty()).ok()?.owned();
-        Some(rw.mk(OpData::build("xegpu.create_mem_desc").operands(&[base]), ty))
+        Some(rw.put(xegpu::CreateMemDescOp::new(base, rw.body[base].ty.clone(), ty)))
     }
 
     fn projected_permutation(m: &AffineMap) -> bool {
@@ -208,7 +197,7 @@ impl VectorToXegpu {
         if strides.is_empty() || offset.is_none() {
             let rank = s.shape.as_ref().map_or(0, Vec::len);
             let types: Vec<Type<'_>> = [shaped(ShapedKind::MemRef, &[], (*s.elem).clone()), Type::Index].into_iter().chain(core::iter::repeat_n(Type::Index, 2 * rank)).collect();
-            let o = rw.emit(memref::ExtractStridedMetadataOp::new(base, rw.body[base].ty.clone(), types[0].clone(), types[1].clone(), types[2].clone(), types[3].clone()));
+            let o = rw.emit(memref::ExtractStridedMetadataOp::new(base, rw.body[base].ty.clone(), types[0].clone(), types[1].clone(), types[2..2 + (types.len() - 2) / 2].to_vec(), types[2 + (types.len() - 2) / 2..].to_vec()));
             let r = rw.body[o].results.clone();
             if strides.is_empty() {
                 strides = r[2 + rank..].to_vec();
@@ -224,50 +213,50 @@ impl VectorToXegpu {
         let (_, indices, _, _) = rw.body.xfer_parts(op);
         let map = rw.body.affine_map(op, "permutation_map")?;
         let permuted = Self::permute_strides(&map, strides.to_vec());
-        let steps: Vec<ValueId> = shape.iter().map(|&d| rw.mk(OpData::build("vector.step"), shaped(ShapedKind::Vector, &[d], Type::Index))).collect();
+        let steps: Vec<ValueId> = shape.iter().map(|&d| rw.put(vector::StepOp::new(shaped(ShapedKind::Vector, &[d], Type::Index)))).collect();
         let (mr, vr) = (permuted.len(), shape.len());
         let mut muls = Vec::new();
         for i in 0..vr {
             let ty = rw.body[steps[i]].ty.clone();
             let b = rw.splat_to(permuted[mr - vr + i], ty);
-            muls.push(rw.bin("arith.muli", steps[i], b));
+            muls.push(rw.put(arith::MulI::new(steps[i], b, None, rw.body[steps[i]].ty.clone())));
         }
         let full = shaped(ShapedKind::Vector, &shape, Type::Index);
         let mut casts = Vec::new();
         for (i, m) in muls.into_iter().enumerate() {
             let mut unit = vec![1; vr];
             unit[i] = shape[i];
-            casts.push(rw.mk(OpData::build("vector.shape_cast").operands(&[m]), shaped(ShapedKind::Vector, &unit, Type::Index)));
+            casts.push(rw.put(vector::ShapeCastOp::new(m, rw.body[m].ty.clone(), shaped(ShapedKind::Vector, &unit, Type::Index))));
         }
         let bcast: Vec<ValueId> = casts.into_iter().map(|c| rw.splat_to(c, full.clone())).collect();
         let mut local = bcast[0];
         for b in &bcast[1..] {
-            local = rw.bin("arith.addi", local, *b);
+            local = rw.put(arith::AddI::new(local, *b, None, rw.body[local].ty.clone()));
         }
         for (i, idx) in indices.iter().enumerate() {
-            let c = rw.bin("arith.muli", *idx, strides[i]);
-            base = rw.bin("arith.addi", base, c);
+            let c = rw.put(arith::MulI::new(*idx, strides[i], None, rw.body[*idx].ty.clone()));
+            base = rw.put(arith::AddI::new(base, c, None, rw.body[base].ty.clone()));
         }
         let b = rw.splat_to(base, full);
-        Some(rw.bin("arith.addi", b, local))
+        Some(rw.put(arith::AddI::new(b, local, None, rw.body[b].ty.clone())))
     }
 
     fn gather_offsets(rw: &mut Rw<'_, '_>, offsets: &[ValueId], indices: ValueId, strides: &[ValueId], mut base: ValueId) -> ValueId {
         for (o, s) in offsets.iter().zip(strides) {
-            let c = rw.bin("arith.muli", *o, *s);
-            base = rw.bin("arith.addi", base, c);
+            let c = rw.put(arith::MulI::new(*o, *s, None, rw.body[*o].ty.clone()));
+            base = rw.put(arith::AddI::new(base, c, None, rw.body[base].ty.clone()));
         }
         let ity = rw.body[indices].ty.clone();
         let sv = rw.splat_to(*strides.last().expect("a stride"), ity.clone());
-        let si = rw.bin("arith.muli", sv, indices);
+        let si = rw.put(arith::MulI::new(sv, indices, None, rw.body[sv].ty.clone()));
         let shape = vector_shape(&ity).unwrap_or_default();
         let bv = rw.splat_to(base, shaped(ShapedKind::Vector, &shape, Type::Index));
-        rw.bin("arith.addi", bv, si)
+        rw.put(arith::AddI::new(bv, si, None, rw.body[bv].ty.clone()))
     }
 
     fn index_ptr(rw: &mut Rw<'_, '_>, base: ValueId) -> ValueId {
-        let p = rw.mk(OpData::build("memref.extract_aligned_pointer_as_index").operands(&[base]), Type::Index);
-        rw.mk(OpData::build("arith.index_cast").operands(&[p]), Type::int(64))
+        let p = rw.put(memref::ExtractAlignedPointerAsIndexOp::new(base, rw.body[base].ty.clone(), Type::Index));
+        rw.put(arith::IndexCast::new(p, rw.body[p].ty.clone(), Type::int(64)))
     }
 
     fn to_rank(rw: &mut Rw<'_, '_>, m: ValueId, offsets: Vec<Ofr>, rank: usize) -> Option<(ValueId, Vec<Ofr>)> {
@@ -295,7 +284,7 @@ impl VectorToXegpu {
         let dropped = ofr_dropped(&sizes, &result);
         let ty = ofr_subview_type(&s, &offs, &sizes, &strides, &dropped)?;
         let lists = [offs, sizes, strides];
-        let o = rw.create(OpData::sliced("memref.subview", &[m], &lists), &[ty]);
+        let o = rw.emit(crate::patterns::slice::subview(&rw.body, m, &lists, ty));
         Some((rw.body[o].results[0], offsets[combined..].to_vec()))
     }
 
@@ -304,27 +293,39 @@ impl VectorToXegpu {
         let (strides, offset) = s.strides_and_offset()?;
         let static_shape = s.shape.as_ref()?.iter().all(|d| matches!(d, Dim::Static(_)));
         if static_shape && offset != Dim::DYNAMIC && !strides.contains(&Dim::DYNAMIC) {
-            return Some(rw.mk(OpData::build("xegpu.create_nd_tdesc").operands(&[src]).segments(&[1, 0, 0]), desc));
+            return Some({ let st = rw.body[src].ty.clone(); rw.put(xegpu::CreateNdDescOp::new(src, alloc::vec![], alloc::vec![], None, None, st, Type::Index, Type::Index, desc)) });
         }
         let (base, off, sizes_v, strides_v) = rw.strided_metadata(src)?;
-        let ptr = rw.mk(OpData::build("memref.extract_aligned_pointer_as_index").operands(&[base]), Type::Index);
+        let ptr = rw.put(memref::ExtractAlignedPointerAsIndexOp::new(base, rw.body[base].ty.clone(), Type::Index));
         let size = rw.value_of(Ofr::C(i64::from(s.elem.bit_width()? / 8)));
-        let bytes = rw.bin("arith.muli", off, size);
-        let addr = rw.bin("arith.addi", ptr, bytes);
-        let addr = rw.mk(OpData::build("arith.index_cast").operands(&[addr]), Type::int(64));
+        let bytes = rw.put(arith::MulI::new(off, size, None, rw.body[off].ty.clone()));
+        let addr = rw.put(arith::AddI::new(ptr, bytes, None, rw.body[ptr].ty.clone()));
+        let addr = rw.put(arith::IndexCast::new(addr, rw.body[addr].ty.clone(), Type::int(64)));
         let constify = |rw: &Rw<'_, '_>, vals: &[ValueId], statics: &[i64]| -> Vec<Ofr> { vals.iter().zip(statics).map(|(v, s)| if *s != Dim::DYNAMIC { Ofr::C(*s) } else { rw.ofr_of(*v) }).collect() };
         let shape = s.dims()?;
         let sizes = constify(rw, &sizes_v, &shape);
         let strides = constify(rw, &strides_v, &strides);
-        let data = OpData::mixed("xegpu.create_nd_tdesc", &[addr], &[&sizes, &strides], &["const_shape", "const_strides"]);
-        Some(rw.mk(data, desc))
+        let ((sv, cs), (tv, ct)) = (crate::patterns::slice::ofr_parts(&sizes), crate::patterns::slice::ofr_parts(&strides));
+        let at = rw.body[addr].ty.clone();
+        Some(rw.put(xegpu::CreateNdDescOp::new(addr, sv, tv, Some(cs), Some(ct), at, Type::Index, Type::Index, desc)))
     }
 
-    fn nd_op<'a>(name: &str, lead: &[ValueId], offsets: &[Ofr]) -> OpData<'a> {
+    /// The dynamic offsets and the static ones' attribute
+    fn offsets<'a>(offsets: &[Ofr]) -> (Vec<ValueId>, Attribute<'a>) {
         let (statics, dynamics) = ofr_split(offsets);
-        let mut ops = lead.to_vec();
-        ops.extend(dynamics);
-        OpData::build(name).operands(&ops).with("const_offsets", Attribute::dense_i64(&statics))
+        (dynamics, Attribute::dense_i64(&statics))
+    }
+
+    fn load_nd<'a>(rw: &mut Rw<'_, 'a>, d: ValueId, offs: &[Ofr], ty: Type<'a>) -> ValueId {
+        let (dy, st) = Self::offsets(offs);
+        let dt = rw.body[d].ty.clone();
+        rw.put(xegpu::LoadNdOp::new(d, dy, st, false, None, None, None, None, None, dt, Type::Index, ty))
+    }
+
+    fn store_nd(rw: &mut Rw<'_, '_>, value: ValueId, d: ValueId, offs: &[Ofr]) {
+        let (dy, st) = Self::offsets(offs);
+        let (vt, dt) = (rw.body[value].ty.clone(), rw.body[d].ty.clone());
+        rw.emit(xegpu::StoreNdOp::new(value, d, dy, st, None, None, None, None, vt, dt, Type::Index));
     }
 
     fn scattered(rw: &mut Rw<'_, '_>, op: OpId) -> bool {
@@ -336,9 +337,9 @@ impl VectorToXegpu {
         let Some((strides, offset)) = Self::memref_meta(rw, op, base) else { return false };
         let Some(offsets) = Self::transfer_offsets(rw, op, &strides, offset) else { return false };
         let flat = Self::index_ptr(rw, base);
-        let mask = rw.mk(OpData::build("vector.constant_mask").with("mask_dim_sizes", Attribute::dense_i64(&shape)), shaped(ShapedKind::Vector, &shape, Type::int(1)));
+        let mask = rw.put(vector::ConstantMaskOp::new(Attribute::dense_i64(&shape), shaped(ShapedKind::Vector, &shape, Type::int(1))));
         if read {
-            let r = rw.mk(OpData::build("xegpu.load").operands(&[flat, offsets, mask]), vt);
+            let r = rw.put(xegpu::LoadGatherOp::new(flat, offsets, mask, None, None, None, None, None, None, rw.body[flat].ty.clone(), rw.body[offsets].ty.clone(), rw.body[mask].ty.clone(), vt));
             rw.replace_op(op, &[r]);
         } else {
             rw.emit(xegpu::StoreScatterOp::new(value, flat, offsets, mask, None, None, None, None, None, None, rw.body[value].ty.clone(), rw.body[flat].ty.clone(), rw.body[offsets].ty.clone(), rw.body[mask].ty.clone()));
@@ -375,7 +376,8 @@ impl VectorToXegpu {
             rw.set_before(op);
             let Some(md) = Self::mem_desc(rw, base) else { return false };
             let offs: Vec<Ofr> = indices.iter().map(|v| rw.ofr_of(*v)).collect();
-            let r = rw.mk(Self::nd_op("xegpu.load_matrix", &[md], &offs), vt);
+            let (dy, st) = Self::offsets(&offs);
+            let r = rw.put(xegpu::LoadMatrixOp::new(md, dy, st, false, None, rw.body[md].ty.clone(), Type::Index, vt));
             rw.replace_op(op, &[r]);
             return true;
         }
@@ -406,10 +408,10 @@ impl VectorToXegpu {
         let Some(desc) = tensor_desc(&dshape, &elem, oob) else { return false };
         rw.set_before(op);
         let Some((d, offs)) = Self::nd_source(rw, base, &indices, desc, shape.len()) else { return false };
-        let mut r = rw.mk(Self::nd_op("xegpu.load_nd", &[d], &offs), loaded);
+        let mut r = Self::load_nd(rw, d, &offs, loaded);
         if transpose {
             let perm: Vec<i64> = (0..map.results.len() as i64).rev().collect();
-            r = rw.mk(OpData::build("vector.transpose").operands(&[r]).with("permutation", Attribute::dense_i64(&perm)), vt);
+            r = rw.put(vector::TransposeOp::new(r, Attribute::dense_i64(&perm), rw.body[r].ty.clone(), vt));
         }
         rw.replace_op(op, &[r]);
         true
@@ -432,7 +434,8 @@ impl VectorToXegpu {
             rw.set_before(op);
             let Some(md) = Self::mem_desc(rw, base) else { return false };
             let offs: Vec<Ofr> = indices.iter().map(|v| rw.ofr_of(*v)).collect();
-            rw.create(Self::nd_op("xegpu.store_matrix", &[value, md], &offs), &[]);
+            let (dy, st) = Self::offsets(&offs);
+            rw.emit(xegpu::StoreMatrixOp::new(value, md, dy, st, false, None, rw.body[value].ty.clone(), rw.body[md].ty.clone(), Type::Index));
             rw.erase_op(op);
             return true;
         }
@@ -450,7 +453,7 @@ impl VectorToXegpu {
         let Some(desc) = tensor_desc(&shape, &s.elem, oob) else { return false };
         rw.set_before(op);
         let Some((d, offs)) = Self::nd_source(rw, base, &indices, desc, shape.len()) else { return false };
-        rw.create(Self::nd_op("xegpu.store_nd", &[value, d], &offs), &[]);
+        Self::store_nd(rw, value, d, &offs);
         rw.erase_op(op);
         true
     }
@@ -467,7 +470,7 @@ impl VectorToXegpu {
         let Some(desc) = tensor_desc(&shape, &s.elem, shape.len() > 1) else { return false };
         rw.set_before(op);
         let Some((d, offs)) = Self::nd_source(rw, ops[0], &ops[1..], desc, shape.len()) else { return false };
-        let r = rw.mk(Self::nd_op("xegpu.load_nd", &[d], &offs), vt);
+        let r = Self::load_nd(rw, d, &offs, vt);
         rw.replace_op(op, &[r]);
         true
     }
@@ -484,7 +487,7 @@ impl VectorToXegpu {
         let Some(desc) = tensor_desc(&shape, &s.elem, shape.len() > 1) else { return false };
         rw.set_before(op);
         let Some((d, offs)) = Self::nd_source(rw, ops[1], &ops[2..], desc, shape.len()) else { return false };
-        rw.create(Self::nd_op("xegpu.store_nd", &[ops[0], d], &offs), &[]);
+        Self::store_nd(rw, ops[0], d, &offs);
         rw.erase_op(op);
         true
     }
@@ -502,8 +505,8 @@ impl VectorToXegpu {
         let Some((strides, offset)) = Self::memref_meta(rw, op, base) else { return false };
         let local = Self::gather_offsets(rw, offsets, indices, &strides, offset);
         let flat = Self::index_ptr(rw, base);
-        let g = rw.mk(OpData::build("xegpu.load").operands(&[flat, local, mask]), vt.clone());
-        let r = rw.mk(OpData::build("arith.select").operands(&[mask, g, pass]), vt);
+        let g = rw.put(xegpu::LoadGatherOp::new(flat, local, mask, None, None, None, None, None, None, rw.body[flat].ty.clone(), rw.body[local].ty.clone(), rw.body[mask].ty.clone(), vt.clone()));
+        let r = rw.put(arith::Select::new(mask, g, pass, rw.body[mask].ty.clone(), vt));
         rw.replace_op(op, &[r]);
         true
     }
@@ -543,7 +546,7 @@ impl VectorToXegpu {
         }
         let rt = b[b[op].results[0]].ty.clone();
         rw.set_before(op);
-        let r = rw.mk(OpData::build("xegpu.dpas").operands(&ops), rt);
+        let r = { let o_: &[ValueId] = &ops; rw.put(xegpu::DpasOp::new(o_[0], o_[1], o_[2..].to_vec(), None, None, None, rw.body[o_[0]].ty.clone(), rw.body[o_[1]].ty.clone(), rw.body.types(&o_[2..]), rt)) };
         rw.replace_op(op, &[r]);
         true
     }
@@ -577,7 +580,7 @@ pub struct PrepareVectorToMma;
 #[crate::patterns]
 impl PrepareVectorToMma {
     #[rewrite(vector::ContractionOp)]
-    fn prepare_contract_to_gpu_mma<'a>(rw: &mut Rw<'_, 'a>, op: OpId, _: vector::ContractionOp<'a>) -> bool {
+    fn prepare_contract_to_gpu_mma<'a>(rw: &mut Rw<'_, 'a>, op: OpId, c: vector::ContractionOp<'a>) -> bool {
         let b = &*rw.body;
         let Some(Attribute::Array(iters)) = b[op].get("iterator_types") else { return false };
         let kinds: Vec<String> = iters.iter().map(|a| format!("{a}")).collect();
@@ -617,7 +620,6 @@ impl PrepareVectorToMma {
         };
         let ops = b[op].operands();
         let (mut lhs, mut rhs, acc) = (ops[0], ops[1], ops[2]);
-        let props: Vec<_> = b[op].all_attrs().into_iter().filter(|a| a.name != "indexing_maps").collect();
         rw.set_before(op);
         if swap {
             core::mem::swap(&mut lhs, &mut rhs);
@@ -626,7 +628,7 @@ impl PrepareVectorToMma {
             let Some(d) = vector_shape(&rw.body[v].ty) else { return v };
             let Type::Shaped(s) = rw.body[v].ty.clone() else { return v };
             let t = shaped(ShapedKind::Vector, &[d[1], d[0]], (*s.elem).clone());
-            rw.mk(OpData::build("vector.transpose").operands(&[v]).with("permutation", Attribute::dense_i64(&[1, 0])), t)
+            rw.put(vector::TransposeOp::new(v, Attribute::dense_i64(&[1, 0]), rw.body[v].ty.clone(), t))
         };
         if t_rhs {
             rhs = transpose(rw, rhs);
@@ -635,12 +637,9 @@ impl PrepareVectorToMma {
             lhs = transpose(rw, lhs);
         }
         let row = |rs: [u32; 2]| Attribute::from(&AffineMap { dims: 3, syms: 0, results: rs.iter().map(|d| AffineExpr::Dim(*d)).collect() });
-        let mut data = OpData::build("vector.contract").operands(&[lhs, rhs, acc]).with("indexing_maps", Attribute::Array(vec![row([m, k]), row([k, n]), row([m, n])]));
-        for a in props {
-            data.set(&a.name, a.value.unwrap_or(Attribute::Unit));
-        }
-        let ty = rw.body[rw.body[op].results[0]].ty.clone();
-        rw.replace_with(op, data, &[ty]);
+        let (lhs_ty, rhs_ty) = (rw.body[lhs].ty.clone(), rw.body[rhs].ty.clone());
+        let indexing_maps = Attribute::Array(vec![row([m, k]), row([k, n]), row([m, n])]);
+        rw.replace_by(op, vector::ContractionOp { lhs, rhs, acc, indexing_maps, lhs_ty, rhs_ty, ..c });
         true
     }
 
@@ -649,10 +648,10 @@ impl PrepareVectorToMma {
         let b = &*rw.body;
         let mut source = b[op].operands()[0];
         let res_ty = b[b[op].results[0]].ty.clone();
-        let ext = ["arith.extsi", "arith.extui", "arith.extf"].iter().find_map(|n| b.def_named(source, n));
+        let ext = Ext::of(b, source);
         let mut read_ty = res_ty.clone();
-        if let Some(e) = ext {
-            source = b[e].operands()[0];
+        if let Some(e) = &ext {
+            source = e.input();
             let Type::Shaped(s) = &b[source].ty else { return false };
             read_ty = res_ty.with_element((*s.elem).clone());
         }
@@ -668,14 +667,12 @@ impl PrepareVectorToMma {
         let perm = b.dense_i64(op, "permutation");
         let pmap = AffineMap { dims: perm.len() as u32, syms: 0, results: perm.iter().map(|p| AffineExpr::Dim(*p as u32)).collect() };
         let new_map = pmap.compose(&map);
-        let mut data = OpData::named(alloc::string::String::from(b[read].name())).operands(&b[read].operands());
-        data.properties.clone_from(&b[read].properties());
-        data.set("permutation_map", Attribute::from(&new_map));
-        let ext_name = ext.map(|e| alloc::string::String::from(b[e].name()));
+        let Some(old) = b[read].typed::<vector::TransferReadOp>().cloned() else { return false };
         rw.set_before(op);
-        let mut r = rw.mk(data, read_ty);
-        if let Some(n) = ext_name {
-            r = rw.mk(OpData::named(n).operands(&[r]), res_ty);
+        let mut r = rw.put(vector::TransferReadOp { permutation_map: Attribute::from(&new_map), vector: read_ty.clone(), ..old });
+        if let Some(e) = ext {
+            let o = rw.emit_box(e.with(r, read_ty, res_ty));
+            r = rw.body[o].results[0];
         }
         rw.replace_op(op, &[r]);
         true
@@ -721,6 +718,39 @@ impl PrepareVectorToMma {
                     Self::to_slm(body, r);
                 }
             }
+        }
+    }
+}
+
+/// An extension of a transfer read's elements
+enum Ext<'a> {
+    S(arith::ExtSI<'a>),
+    U(arith::ExtUI<'a>),
+    F(arith::ExtF<'a>),
+}
+
+impl<'a> Ext<'a> {
+    fn of(b: &crate::Body<'a>, v: ValueId) -> Option<Self> {
+        let d = b.def_op(v)?;
+        let o = &b[d];
+        o.typed::<arith::ExtSI>().cloned().map(Ext::S).or_else(|| o.typed::<arith::ExtUI>().cloned().map(Ext::U)).or_else(|| o.typed::<arith::ExtF>().cloned().map(Ext::F))
+    }
+
+    fn input(&self) -> ValueId {
+        match self {
+            Ext::S(e) => e.input,
+            Ext::U(e) => e.input,
+            Ext::F(e) => e.input,
+        }
+    }
+
+    /// The same extension of `input`, an `in_ty`, to an `out`
+    fn with(self, input: ValueId, in_ty: Type<'a>, out: Type<'a>) -> alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a> {
+        use alloc::boxed::Box;
+        match self {
+            Ext::S(e) => Box::new(arith::ExtSI { input, in_ty, out, ..e }),
+            Ext::U(e) => Box::new(arith::ExtUI { input, in_ty, out, ..e }),
+            Ext::F(e) => Box::new(arith::ExtF { input, in_ty, out, ..e }),
         }
     }
 }

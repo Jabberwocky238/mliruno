@@ -458,9 +458,7 @@ pub struct ClusterIdZOp<'a> {
 /// // Cluster broadcast 128-bit load to LDS.
 /// rocdl.cluster.load.async.to.lds.b128 %src, %dst, 0, 0, %mask : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.cluster.load.async.to.lds.b128")]
+#[mlir::op("rocdl.cluster.load.async.to.lds.b128", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($cpol) `,` $mask attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
 pub struct ClusterLoadAsyncToLDSB128Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -492,9 +490,7 @@ pub struct ClusterLoadAsyncToLDSB128Op<'a> {
 /// // Cluster broadcast 32-bit load to LDS.
 /// rocdl.cluster.load.async.to.lds.b32 %src, %dst, 0, 0, %mask : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.cluster.load.async.to.lds.b32")]
+#[mlir::op("rocdl.cluster.load.async.to.lds.b32", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($cpol) `,` $mask attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
 pub struct ClusterLoadAsyncToLDSB32Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -526,9 +522,7 @@ pub struct ClusterLoadAsyncToLDSB32Op<'a> {
 /// // Cluster broadcast 64-bit load to LDS.
 /// rocdl.cluster.load.async.to.lds.b64 %src, %dst, 0, 0, %mask : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.cluster.load.async.to.lds.b64")]
+#[mlir::op("rocdl.cluster.load.async.to.lds.b64", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($cpol) `,` $mask attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
 pub struct ClusterLoadAsyncToLDSB64Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -560,9 +554,7 @@ pub struct ClusterLoadAsyncToLDSB64Op<'a> {
 /// // Cluster broadcast 8-bit load to LDS.
 /// rocdl.cluster.load.async.to.lds.b8 %src, %dst, 0, 0, %mask : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.cluster.load.async.to.lds.b8")]
+#[mlir::op("rocdl.cluster.load.async.to.lds.b8", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($cpol) `,` $mask attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
 pub struct ClusterLoadAsyncToLDSB8Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -3248,9 +3240,7 @@ pub struct FMed3Op<'a> {
 /// // Prefetch from flat memory into cache.
 /// rocdl.flat.prefetch %ptr, 0 : !llvm.ptr
 /// ```
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.flat.prefetch")]
+#[mlir::op("rocdl.flat.prefetch", format = "$ptr `,` custom<CachePolicy>($cachePolicy) attr-dict `:` qualified(type($ptr))")]
 pub struct FlatPrefetchOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
@@ -3312,9 +3302,7 @@ pub struct GetNamedBarrierStateOp<'a> {
 /// // Async load from global pointer to LDS (address space 1 only).
 /// rocdl.load.async.to.lds %global, %shared, 4, 0, 0 : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.global.load.async.lds")]
+#[mlir::op("rocdl.global.load.async.lds", format = "$globalPtr `,` $ldsPtr `,` $size `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
 pub struct GlobalLoadAsyncLDSOp<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -3345,9 +3333,7 @@ pub struct GlobalLoadAsyncLDSOp<'a> {
 /// // Async 128-bit load from global to LDS.
 /// rocdl.global.load.async.to.lds.b128 %src, %dst, 0, 0 : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.global.load.async.to.lds.b128")]
+#[mlir::op("rocdl.global.load.async.to.lds.b128", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
 pub struct GlobalLoadAsyncToLDSB128Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -3376,9 +3362,7 @@ pub struct GlobalLoadAsyncToLDSB128Op<'a> {
 /// // Async 32-bit load from global to LDS.
 /// rocdl.global.load.async.to.lds.b32 %src, %dst, 0, 0 : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.global.load.async.to.lds.b32")]
+#[mlir::op("rocdl.global.load.async.to.lds.b32", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
 pub struct GlobalLoadAsyncToLDSB32Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -3407,9 +3391,7 @@ pub struct GlobalLoadAsyncToLDSB32Op<'a> {
 /// // Async 64-bit load from global to LDS.
 /// rocdl.global.load.async.to.lds.b64 %src, %dst, 0, 0 : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.global.load.async.to.lds.b64")]
+#[mlir::op("rocdl.global.load.async.to.lds.b64", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
 pub struct GlobalLoadAsyncToLDSB64Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -3438,9 +3420,7 @@ pub struct GlobalLoadAsyncToLDSB64Op<'a> {
 /// // Async 8-bit load from global to LDS.
 /// rocdl.global.load.async.to.lds.b8 %src, %dst, 0, 0 : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.global.load.async.to.lds.b8")]
+#[mlir::op("rocdl.global.load.async.to.lds.b8", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
 pub struct GlobalLoadAsyncToLDSB8Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -3458,9 +3438,7 @@ pub struct GlobalLoadAsyncToLDSB8Op<'a> {
     pub lds_ptr_ty: Type<'a>,
 }
 
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.global.load.lds")]
+#[mlir::op("rocdl.global.load.lds", format = "$globalPtr `,` $ldsPtr `,` $size `,` $offset `,` custom<CachePolicy>($aux) attr-dict")]
 pub struct GlobalLoadLDSOp<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -3625,9 +3603,7 @@ pub struct GlobalLoadTr8_B64<'a> {
 /// // Prefetch from global memory into cache.
 /// rocdl.global.prefetch %ptr, 0 : !llvm.ptr<1>
 /// ```
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.global.prefetch")]
+#[mlir::op("rocdl.global.prefetch", format = "$ptr `,` custom<CachePolicy>($cachePolicy) attr-dict `:` qualified(type($ptr))")]
 pub struct GlobalPrefetchOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
@@ -3651,9 +3627,7 @@ pub struct GlobalPrefetchOp<'a> {
 /// // Async 128-bit store from LDS to global.
 /// rocdl.global.store.async.from.lds.b128 %dst, %src, 0, 0 : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.global.store.async.from.lds.b128")]
+#[mlir::op("rocdl.global.store.async.from.lds.b128", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
 pub struct GlobalStoreAsyncFromLDSB128Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -3682,9 +3656,7 @@ pub struct GlobalStoreAsyncFromLDSB128Op<'a> {
 /// // Async 32-bit store from LDS to global.
 /// rocdl.global.store.async.from.lds.b32 %dst, %src, 0, 0 : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.global.store.async.from.lds.b32")]
+#[mlir::op("rocdl.global.store.async.from.lds.b32", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
 pub struct GlobalStoreAsyncFromLDSB32Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -3713,9 +3685,7 @@ pub struct GlobalStoreAsyncFromLDSB32Op<'a> {
 /// // Async 64-bit store from LDS to global.
 /// rocdl.global.store.async.from.lds.b64 %dst, %src, 0, 0 : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.global.store.async.from.lds.b64")]
+#[mlir::op("rocdl.global.store.async.from.lds.b64", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
 pub struct GlobalStoreAsyncFromLDSB64Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -3744,9 +3714,7 @@ pub struct GlobalStoreAsyncFromLDSB64Op<'a> {
 /// // Async 8-bit store from LDS to global.
 /// rocdl.global.store.async.from.lds.b8 %dst, %src, 0, 0 : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.global.store.async.from.lds.b8")]
+#[mlir::op("rocdl.global.store.async.from.lds.b8", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
 pub struct GlobalStoreAsyncFromLDSB8Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -3803,9 +3771,7 @@ pub struct IglpOpt<'a> {
 /// // Async load 4 bytes from fat buffer pointer to LDS.
 /// rocdl.load.async.to.lds %fatBuffer, %shared, 4, 0, 0 : !llvm.ptr<7>, !llvm.ptr<3>
 /// ```
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.load.async.to.lds")]
+#[mlir::op("rocdl.load.async.to.lds", format = "$globalPtr `,` $ldsPtr `,` $size `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
 pub struct LoadAsyncToLDSOp<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -3825,9 +3791,7 @@ pub struct LoadAsyncToLDSOp<'a> {
     pub lds_ptr_ty: Type<'a>,
 }
 
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.load.to.lds")]
+#[mlir::op("rocdl.load.to.lds", format = "$globalPtr `,` $ldsPtr `,` $size `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` type($globalPtr)")]
 pub struct LoadToLDSOp<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -4106,9 +4070,7 @@ pub struct PermlaneX16VarOp<'a> {
     pub res: Type<'a>,
 }
 
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.raw.buffer.atomic.cmpswap", results(res))]
+#[mlir::op("rocdl.raw.buffer.atomic.cmpswap", format = "attr-dict `(` $src `,` $cmp `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) `)` `:` type($res) `,` type($rsrc)", results(res))]
 pub struct RawBufferAtomicCmpSwap<'a> {
     #[slot(res)]
     pub src: ValueId,
@@ -4130,9 +4092,7 @@ pub struct RawBufferAtomicCmpSwap<'a> {
     pub res: Type<'a>,
 }
 
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.raw.buffer.atomic.fadd", results(res))]
+#[mlir::op("rocdl.raw.buffer.atomic.fadd", format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($vdata)", results(res))]
 pub struct RawBufferAtomicFAddOp<'a> {
     #[slot(res)]
     pub vdata: ValueId,
@@ -4152,9 +4112,7 @@ pub struct RawBufferAtomicFAddOp<'a> {
     pub res: Type<'a>,
 }
 
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.raw.buffer.atomic.fmax", results(res))]
+#[mlir::op("rocdl.raw.buffer.atomic.fmax", format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($vdata)", results(res))]
 pub struct RawBufferAtomicFMaxOp<'a> {
     #[slot(res)]
     pub vdata: ValueId,
@@ -4174,9 +4132,7 @@ pub struct RawBufferAtomicFMaxOp<'a> {
     pub res: Type<'a>,
 }
 
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.raw.buffer.atomic.smax", results(res))]
+#[mlir::op("rocdl.raw.buffer.atomic.smax", format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($vdata)", results(res))]
 pub struct RawBufferAtomicSMaxOp<'a> {
     #[slot(res)]
     pub vdata: ValueId,
@@ -4196,9 +4152,7 @@ pub struct RawBufferAtomicSMaxOp<'a> {
     pub res: Type<'a>,
 }
 
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.raw.buffer.atomic.umin", results(res))]
+#[mlir::op("rocdl.raw.buffer.atomic.umin", format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($vdata)", results(res))]
 pub struct RawBufferAtomicUMinOp<'a> {
     #[slot(res)]
     pub vdata: ValueId,
@@ -4218,9 +4172,7 @@ pub struct RawBufferAtomicUMinOp<'a> {
     pub res: Type<'a>,
 }
 
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.raw.buffer.load", results(res))]
+#[mlir::op("rocdl.raw.buffer.load", format = "$rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($res)", results(res))]
 pub struct RawBufferLoadOp<'a> {
     #[slot(rsrc_ty)]
     pub rsrc: ValueId,
@@ -4238,9 +4190,7 @@ pub struct RawBufferLoadOp<'a> {
     pub res: Type<'a>,
 }
 
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.raw.buffer.store")]
+#[mlir::op("rocdl.raw.buffer.store", format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($vdata)")]
 pub struct RawBufferStoreOp<'a> {
     #[slot(vdata_ty)]
     pub vdata: ValueId,
@@ -4260,9 +4210,7 @@ pub struct RawBufferStoreOp<'a> {
     pub soffset_ty: Type<'a>,
 }
 
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.raw.ptr.buffer.atomic.cmpswap", results(res))]
+#[mlir::op("rocdl.raw.ptr.buffer.atomic.cmpswap", format = "$src `,` $cmp `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($res)", results(res))]
 pub struct RawPtrBufferAtomicCmpSwap<'a> {
     #[slot(res)]
     pub src: ValueId,
@@ -4287,9 +4235,7 @@ pub struct RawPtrBufferAtomicCmpSwap<'a> {
     pub res: Type<'a>,
 }
 
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.raw.ptr.buffer.atomic.fadd", results(res))]
+#[mlir::op("rocdl.raw.ptr.buffer.atomic.fadd", format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($vdata)", results(res))]
 pub struct RawPtrBufferAtomicFaddOp<'a> {
     #[slot(res)]
     pub vdata: ValueId,
@@ -4312,9 +4258,7 @@ pub struct RawPtrBufferAtomicFaddOp<'a> {
     pub res: Type<'a>,
 }
 
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.raw.ptr.buffer.atomic.fmax", results(res))]
+#[mlir::op("rocdl.raw.ptr.buffer.atomic.fmax", format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($vdata)", results(res))]
 pub struct RawPtrBufferAtomicFmaxOp<'a> {
     #[slot(res)]
     pub vdata: ValueId,
@@ -4337,9 +4281,7 @@ pub struct RawPtrBufferAtomicFmaxOp<'a> {
     pub res: Type<'a>,
 }
 
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.raw.ptr.buffer.atomic.smax", results(res))]
+#[mlir::op("rocdl.raw.ptr.buffer.atomic.smax", format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($vdata)", results(res))]
 pub struct RawPtrBufferAtomicSmaxOp<'a> {
     #[slot(res)]
     pub vdata: ValueId,
@@ -4362,9 +4304,7 @@ pub struct RawPtrBufferAtomicSmaxOp<'a> {
     pub res: Type<'a>,
 }
 
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.raw.ptr.buffer.atomic.umin", results(res))]
+#[mlir::op("rocdl.raw.ptr.buffer.atomic.umin", format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($vdata)", results(res))]
 pub struct RawPtrBufferAtomicUminOp<'a> {
     #[slot(res)]
     pub vdata: ValueId,
@@ -4402,9 +4342,7 @@ pub struct RawPtrBufferAtomicUminOp<'a> {
 /// // Async buffer load to LDS via buffer resource pointer.
 /// rocdl.raw.ptr.buffer.load.async.lds %rsrc, %ldsPtr, %size, %voffset, %soffset, %offset, 0
 /// ```
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.raw.ptr.buffer.load.async.lds")]
+#[mlir::op("rocdl.raw.ptr.buffer.load.async.lds", format = "$rsrc `,` $ldsPtr `,` $size `,` $voffset `,` $soffset `,` $offset `,` custom<CachePolicy>($aux) attr-dict")]
 pub struct RawPtrBufferLoadAsyncLdsOp<'a> {
     #[slot(rsrc_ty)]
     pub rsrc: ValueId,
@@ -4436,9 +4374,7 @@ pub struct RawPtrBufferLoadAsyncLdsOp<'a> {
     pub offset_ty: Type<'a>,
 }
 
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.raw.ptr.buffer.load.lds")]
+#[mlir::op("rocdl.raw.ptr.buffer.load.lds", format = "$rsrc `,` $ldsPtr `,` $size `,` $voffset `,` $soffset `,` $offset `,` custom<CachePolicy>($aux) attr-dict")]
 pub struct RawPtrBufferLoadLdsOp<'a> {
     #[slot(rsrc_ty)]
     pub rsrc: ValueId,
@@ -4470,9 +4406,7 @@ pub struct RawPtrBufferLoadLdsOp<'a> {
     pub offset_ty: Type<'a>,
 }
 
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.raw.ptr.buffer.load", results(res))]
+#[mlir::op("rocdl.raw.ptr.buffer.load", format = "$rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($res)", results(res))]
 pub struct RawPtrBufferLoadOp<'a> {
     #[slot(rsrc_ty)]
     pub rsrc: ValueId,
@@ -4493,9 +4427,7 @@ pub struct RawPtrBufferLoadOp<'a> {
     pub res: Type<'a>,
 }
 
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.raw.ptr.buffer.store")]
+#[mlir::op("rocdl.raw.ptr.buffer.store", format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($vdata)")]
 pub struct RawPtrBufferStoreOp<'a> {
     #[slot(vdata_ty)]
     pub vdata: ValueId,
@@ -4689,9 +4621,7 @@ pub struct SetPrioOp<'a> {
 /// // Tensor store from LDS to global memory using 4 descriptor groups.
 /// rocdl.tensor.store.from.lds %dg0, %dg1, %dg2, %dg3, %dg4, 0 : vector<4xi32>, vector<8xi32>
 /// ```
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.tensor.load.to.lds")]
+#[mlir::op("rocdl.tensor.load.to.lds", format = "$dgroup0 `,` $dgroup1 `,` $dgroup2 `,` $dgroup3 `,` $dgroup4 `,` custom<CachePolicy>($cachePolicy) attr-dict `:` type($dgroup0) `,` type($dgroup1)")]
 pub struct TensorLoadToLDSOp<'a> {
     #[slot(dgroup0_ty)]
     pub dgroup0: ValueId,
@@ -4737,9 +4667,7 @@ pub struct TensorLoadToLDSOp<'a> {
 /// // Tensor store from LDS to global memory using 4 descriptor groups.
 /// rocdl.tensor.store.from.lds %dg0, %dg1, %dg2, %dg3, %dg4, 0 : vector<4xi32>, vector<8xi32>
 /// ```
-///
-/// Generic form only (directive `custom<CachePolicy>`).
-#[mlir::op("rocdl.tensor.store.from.lds")]
+#[mlir::op("rocdl.tensor.store.from.lds", format = "$dgroup0 `,` $dgroup1 `,` $dgroup2 `,` $dgroup3 `,` $dgroup4 `,` custom<CachePolicy>($cachePolicy) attr-dict `:` type($dgroup0) `,` type($dgroup1)")]
 pub struct TensorStoreFromLDSOp<'a> {
     #[slot(dgroup0_ty)]
     pub dgroup0: ValueId,

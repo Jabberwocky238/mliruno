@@ -4,7 +4,7 @@ use mlirformat::cf;
 
 use mlirformat::{arith, Attribute, Type};
 
-use crate::{Body, BlockId, OpData, OpId, Rewriter, ValueId};
+use crate::{Body, BlockId, OpId, Rewriter, ValueId};
 use mlirformat::{ApInt, Const};
 
 impl<'a> Body<'a> {
@@ -72,26 +72,27 @@ impl<'a> Body<'a> {
 
 impl<'a> Rewriter<'_, 'a> {
     fn br(&mut self, op: OpId, dest: BlockId, operands: &[ValueId]) -> bool {
-        self.replace_with(op, OpData::build("cf.br").operands(operands).successors(&[dest]), &[]);
+        let t = self.body.types(operands);
+        self.replace_by(op, cf::Br::new(dest, operands.to_vec(), t));
         true
     }
 
     fn switch(&mut self, op: OpId, flag: ValueId, default: (BlockId, Vec<ValueId>), cases: Vec<(ApInt, BlockId, Vec<ValueId>)>) -> bool {
         let flag_ty = self.body[flag].ty.clone();
-        let mut operands = vec![flag];
-        operands.extend(&default.1);
+        let mut case_operands = Vec::new();
         let mut segs = Vec::new();
         for (_, _, ops) in &cases {
-            operands.extend(ops);
-            segs.push(ops.len());
+            case_operands.extend(ops);
+            segs.push(ops.len() as i32);
         }
-        let mut data = OpData::build("cf.switch").operands(&operands).successors(&core::iter::once(default.0).chain(cases.iter().map(|c| c.1)).collect::<Vec<_>>()).segments(&[1, default.1.len(), segs.iter().sum()]).with("case_operand_segments", Attribute::dense_i32(&segs));
-        if !cases.is_empty() {
-            let shape = Type::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { kind: mlirformat::ShapedKind::Vector, shape: Some(vec![mlirformat::Dim::Static(cases.len() as i64)]), elem: flag_ty.into(), extras: Vec::new() }));
+        let case_values = (!cases.is_empty()).then(|| {
+            let shape = Type::Shaped(alloc::boxed::Box::new(mlirformat::Shaped { kind: mlirformat::ShapedKind::Vector, shape: Some(vec![mlirformat::Dim::Static(cases.len() as i64)]), elem: flag_ty.clone().into(), extras: Vec::new() }));
             let values = cases.iter().map(|c| mlirformat::Scalar::Int(c.0)).collect();
-            data = data.with("case_values", Const { ty: shape, values, elements: true }.into());
-        }
-        self.replace_with(op, data, &[]);
+            Const { ty: shape, values, elements: true }.into()
+        });
+        let (dt, ct) = (self.body.types(&default.1), self.body.types(&case_operands));
+        let dests = cases.iter().map(|c| c.1).collect();
+        self.replace_by(op, cf::Switch::new(flag, default.1, case_operands, default.0, dests, case_values, Attribute::dense_i32(&segs), flag_ty, dt, ct));
         true
     }
 }
@@ -151,7 +152,7 @@ impl CfCanon {
     }
 
     #[rewrite(cf::CondBr)]
-    fn simplify_pass_through_cond_branch<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: cf::CondBr<'a>) -> bool {
+    fn simplify_pass_through_cond_branch<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, c: cf::CondBr<'a>) -> bool {
         let b = &*rw.body;
         let (t, f) = (b[op].successors()[0], b[op].successors()[1]);
         let (to, fo) = (b.succ_operands(op, 0), b.succ_operands(op, 1));
@@ -163,11 +164,8 @@ impl CfCanon {
         let (t, to) = ct.unwrap_or((t, to));
         let (f, fo) = cf.unwrap_or((f, fo));
         let cond = b[op].operands()[0];
-        let mut data = OpData::build("cf.cond_br").operands(&[&[cond][..], &to, &fo].concat()).successors(&[t, f]).segments(&[1, to.len(), fo.len()]);
-        if let Some(w) = b[op].get("branch_weights") {
-            data = data.with("branch_weights", w);
-        }
-        rw.replace_with(op, data, &[]);
+        let (tt, ft) = (b.types(&to), b.types(&fo));
+        rw.replace_by(op, cf::CondBr { true_dest: t, true_dest_operands: to.to_vec(), false_dest: f, false_dest_operands: fo.to_vec(), true_types: tt, false_types: ft, condition: cond, ..c });
         true
     }
 
@@ -249,7 +247,7 @@ impl CfCanon {
     fn drop_unreachable_cond_branch<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: cf::CondBr<'a>) -> bool {
         let b = &*rw.body;
         let (t, f) = (b[op].successors()[0], b[op].successors()[1]);
-        let unreachable = |blk: BlockId| b.len_ops(blk) == 1 && b.terminator(blk).is_some_and(|o| b[o].name() == "ub.unreachable");
+        let unreachable = |blk: BlockId| b.len_ops(blk) == 1 && b.terminator(blk).is_some_and(|o| b[o].is::<mlirformat::ub::UnreachableOp>());
         if unreachable(t) {
             let operands = b.succ_operands(op, 1);
             return rw.br(op, f, &operands);

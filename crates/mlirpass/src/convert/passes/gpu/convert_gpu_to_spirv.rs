@@ -2,7 +2,7 @@ use crate::{GpuSpirvOptions, GpuToSpirv};
 use alloc::format;
 use alloc::vec::Vec;
 use mlirformat::{Attribute, Type};
-use crate::{OpData, OpId};
+use crate::OpId;
 use mlirformat::func;
 use mlirformat::{gpu, gpu_hand};
 
@@ -68,14 +68,12 @@ impl crate::Run for ConvertGpuToSpirv {
             }
             let funcs: Vec<OpId> = body.ops_in(gm).into_iter().filter(|o| body[*o].is::<gpu_hand::Func>()).collect();
             for f in funcs {
-                let mut data = OpData::build("func.func");
-                for a in ["sym_name", "function_type"] {
-                    data.set(a, body[f].get(a).unwrap_or(Attribute::Unit));
-                }
-                data.set("gpu.kernel", Attribute::Unit);
-                let Some(Attribute::Type(Type::Function(fty))) = body[f].get("function_type") else { continue };
-                let new = body.create(data, &[]);
-                let r = body.add_region(new);
+                let Some(g) = body[f].typed::<gpu_hand::Func>().cloned() else { continue };
+                let Type::Function(fty) = &g.function_type else { continue };
+                let name = body.sym_name(f).unwrap_or_default();
+                let r = body.new_region();
+                let new = body.emit(func::FuncOp::new(name, g.function_type.clone(), None, None, None, false, r));
+                body[new].set("gpu.kernel", Attribute::Unit);
                 let args: Vec<_> = fty.inputs.iter().map(|t| (t.clone(), body[f].loc())).collect();
                 let blk = body.add_block(r, &args);
                 let ret = body.emit(func::Return::new(alloc::vec![], alloc::vec![]));

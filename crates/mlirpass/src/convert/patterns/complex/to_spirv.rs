@@ -5,7 +5,7 @@ use mlirformat::{Attribute, Type};
 
 use crate::patterns;
 
-use crate::{ConversionRewriter, OpData, OpId, ValueId};
+use crate::{ConversionRewriter, OpId, ValueId};
 use mlirformat::Const;
 use mlirformat::spirv;
 
@@ -14,6 +14,44 @@ type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 pub struct ComplexToSpirv;
 
 impl ComplexToSpirv {
+    /// complex.add (`add`) or complex.sub, part by part
+    fn elementwise(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], add: bool) -> bool {
+        let Some(ops) = Cr::one_to_one(operands) else { return false };
+        let Some(ty) = Self::result_ty(cr, op) else { return false };
+        let p = Self::parts(cr, &ops);
+        let re = Self::bin(cr, add, p[0], p[2]);
+        let im = Self::bin(cr, add, p[1], p[3]);
+        Self::construct(cr, op, ty, re, im)
+    }
+
+    /// complex.eq (`eq`) or complex.neq
+    fn compare<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], eq: bool) -> bool {
+        let Some(ops) = Cr::one_to_one(operands) else { return false };
+        let Some(ty) = Self::result_ty(cr, op) else { return false };
+        let p = Self::parts(cr, &ops);
+        let ft = cr.ty(p[0]);
+        let cmp = |cr: &mut Cr<'_, 'a, '_>, a: ValueId, b: ValueId| if eq { cr.emit(spirv::FOrdEqualOp::new(a, b, ft.clone(), Type::I1)) } else { cr.emit(spirv::FUnordNotEqualOp::new(a, b, ft.clone(), Type::I1)) };
+        let re = cmp(cr, p[0], p[2]);
+        let im = cmp(cr, p[1], p[3]);
+        if eq {
+            cr.replace_by(op, spirv::LogicalAndOp::new(re, im, Type::I1, ty));
+        } else {
+            cr.replace_by(op, spirv::LogicalOrOp::new(re, im, Type::I1, ty));
+        }
+        true
+    }
+
+    /// complex.neg (`both`) or complex.conj
+    fn negate(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], both: bool) -> bool {
+        let Some(ops) = Cr::one_to_one(operands) else { return false };
+        let Some(ty) = Self::result_ty(cr, op) else { return false };
+        let p = Self::parts(cr, &ops);
+        let et = cr.rw.body[p[0]].ty.clone();
+        let re = if both { cr.emit(spirv::FNegateOp::new(p[0], et.clone())) } else { p[0] };
+        let im = cr.emit(spirv::FNegateOp::new(p[1], et));
+        Self::construct(cr, op, ty, re, im)
+    }
+
     fn result_ty<'a>(cr: &Cr<'_, 'a, '_>, op: OpId) -> Option<Type<'a>> {
         let r = cr.rw.body[op].results[0];
         cr.converted(&cr.rw.body[r].ty.clone())
@@ -28,9 +66,9 @@ impl ComplexToSpirv {
         ops.iter().flat_map(|v| [*v, *v].into_iter().zip([0, 1])).map(|(v, i)| Self::element(cr, v, i)).collect()
     }
 
-    fn bin<'a>(cr: &mut Cr<'_, 'a, '_>, name: &str, a: ValueId, b: ValueId) -> ValueId {
+    fn bin<'a>(cr: &mut Cr<'_, 'a, '_>, add: bool, a: ValueId, b: ValueId) -> ValueId {
         let ty = cr.rw.body[a].ty.clone();
-        cr.build(OpData::build(name).operands(&[a, b]), ty)
+        if add { cr.emit(spirv::FAddOp::new(a, b, ty)) } else { cr.emit(spirv::FSubOp::new(a, b, ty)) }
     }
 
     fn construct<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, ty: Type<'a>, re: ValueId, im: ValueId) -> bool {
@@ -38,14 +76,18 @@ impl ComplexToSpirv {
         true
     }
 
-    fn abs(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], sqrt: &str) -> bool {
+    fn abs(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>], gl: bool) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = Self::result_ty(cr, op) else { return false };
         let p = Self::parts(cr, &ops);
-        let rr = Self::bin(cr, "spirv.FMul", p[0], p[0]);
-        let ii = Self::bin(cr, "spirv.FMul", p[1], p[1]);
-        let sum = Self::bin(cr, "spirv.FAdd", rr, ii);
-        cr.replace_new(op, OpData::build(sqrt).operands(&[sum]), &[ty]);
+        let rr = cr.emit(spirv::FMulOp::new(p[0], p[0], cr.ty(p[0])));
+        let ii = cr.emit(spirv::FMulOp::new(p[1], p[1], cr.ty(p[1])));
+        let sum = cr.emit(spirv::FAddOp::new(rr, ii, cr.ty(rr)));
+        if gl {
+            cr.replace_by(op, spirv::GLSqrtOp::new(sum, ty));
+        } else {
+            cr.replace_by(op, spirv::CLSqrtOp::new(sum, ty));
+        }
         true
     }
 
@@ -76,7 +118,7 @@ impl ComplexToSpirv {
     fn create<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: complex::CreateOp<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = Self::result_ty(cr, op) else { return false };
-        cr.replace_gen::<spirv::CompositeConstructOp>(op, &ops, &[ty]);
+        { let o_: &[ValueId] = &ops; cr.replace_by(op, spirv::CompositeConstructOp::new(o_[0..].to_vec(), cr.rw.body.types(&o_[0..]), ty)) };
         true
     }
 
@@ -90,27 +132,34 @@ impl ComplexToSpirv {
         Self::part(cr, op, operands, 1)
     }
 
-    #[convert("complex.add", "complex.sub")]
-    fn elementwise(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        let Some(ops) = Cr::one_to_one(operands) else { return false };
-        let Some(ty) = Self::result_ty(cr, op) else { return false };
-        let name = if cr.rw.body[op].is::<complex::AddOp>() { "spirv.FAdd" } else { "spirv.FSub" };
-        let p = Self::parts(cr, &ops);
-        let re = Self::bin(cr, name, p[0], p[2]);
-        let im = Self::bin(cr, name, p[1], p[3]);
-        Self::construct(cr, op, ty, re, im)
+    #[convert(complex::AddOp)]
+    fn add<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: complex::AddOp<'a>) -> bool {
+        Self::elementwise(cr, op, operands, true)
     }
 
-    #[convert("complex.eq", "complex.neq")]
-    fn compare(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        let Some(ops) = Cr::one_to_one(operands) else { return false };
-        let Some(ty) = Self::result_ty(cr, op) else { return false };
-        let (cmp, combine) = if cr.rw.body[op].is::<complex::EqualOp>() { ("spirv.FOrdEqual", "spirv.LogicalAnd") } else { ("spirv.FUnordNotEqual", "spirv.LogicalOr") };
-        let p = Self::parts(cr, &ops);
-        let re = cr.build(OpData::build(cmp).operands(&[p[0], p[2]]), Type::I1);
-        let im = cr.build(OpData::build(cmp).operands(&[p[1], p[3]]), Type::I1);
-        cr.replace_new(op, OpData::build(combine).operands(&[re, im]), &[ty]);
-        true
+    #[convert(complex::SubOp)]
+    fn sub<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: complex::SubOp<'a>) -> bool {
+        Self::elementwise(cr, op, operands, false)
+    }
+
+    #[convert(complex::EqualOp)]
+    fn equal<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: complex::EqualOp<'a>) -> bool {
+        Self::compare(cr, op, operands, true)
+    }
+
+    #[convert(complex::NotEqualOp)]
+    fn not_equal<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: complex::NotEqualOp<'a>) -> bool {
+        Self::compare(cr, op, operands, false)
+    }
+
+    #[convert(complex::NegOp)]
+    fn neg<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: complex::NegOp<'a>) -> bool {
+        Self::negate(cr, op, operands, true)
+    }
+
+    #[convert(complex::ConjOp)]
+    fn conj<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: complex::ConjOp<'a>) -> bool {
+        Self::negate(cr, op, operands, false)
     }
 
     #[convert(complex::MulOp)]
@@ -119,12 +168,12 @@ impl ComplexToSpirv {
         let Some(ty) = Self::result_ty(cr, op) else { return false };
         let p = Self::parts(cr, &ops);
         let (a, b, c, d) = (p[0], p[1], p[2], p[3]);
-        let ac = Self::bin(cr, "spirv.FMul", a, c);
-        let bd = Self::bin(cr, "spirv.FMul", b, d);
-        let ad = Self::bin(cr, "spirv.FMul", a, d);
-        let bc = Self::bin(cr, "spirv.FMul", b, c);
-        let re = Self::bin(cr, "spirv.FSub", ac, bd);
-        let im = Self::bin(cr, "spirv.FAdd", ad, bc);
+        let ac = cr.emit(spirv::FMulOp::new(a, c, cr.ty(a)));
+        let bd = cr.emit(spirv::FMulOp::new(b, d, cr.ty(b)));
+        let ad = cr.emit(spirv::FMulOp::new(a, d, cr.ty(a)));
+        let bc = cr.emit(spirv::FMulOp::new(b, c, cr.ty(b)));
+        let re = cr.emit(spirv::FSubOp::new(ac, bd, cr.ty(ac)));
+        let im = cr.emit(spirv::FAddOp::new(ad, bc, cr.ty(ad)));
         Self::construct(cr, op, ty, re, im)
     }
 
@@ -134,38 +183,27 @@ impl ComplexToSpirv {
         let Some(ty) = Self::result_ty(cr, op) else { return false };
         let p = Self::parts(cr, &ops);
         let (a, b, c, d) = (p[0], p[1], p[2], p[3]);
-        let ac = Self::bin(cr, "spirv.FMul", a, c);
-        let bd = Self::bin(cr, "spirv.FMul", b, d);
-        let bc = Self::bin(cr, "spirv.FMul", b, c);
-        let ad = Self::bin(cr, "spirv.FMul", a, d);
-        let cc = Self::bin(cr, "spirv.FMul", c, c);
-        let dd = Self::bin(cr, "spirv.FMul", d, d);
-        let denom = Self::bin(cr, "spirv.FAdd", cc, dd);
-        let num_re = Self::bin(cr, "spirv.FAdd", ac, bd);
-        let num_im = Self::bin(cr, "spirv.FSub", bc, ad);
-        let re = Self::bin(cr, "spirv.FDiv", num_re, denom);
-        let im = Self::bin(cr, "spirv.FDiv", num_im, denom);
-        Self::construct(cr, op, ty, re, im)
-    }
-
-    #[convert("complex.neg", "complex.conj")]
-    fn negate(cr: &mut Cr<'_, '_, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        let Some(ops) = Cr::one_to_one(operands) else { return false };
-        let Some(ty) = Self::result_ty(cr, op) else { return false };
-        let p = Self::parts(cr, &ops);
-        let et = cr.rw.body[p[0]].ty.clone();
-        let re = if cr.rw.body[op].is::<complex::NegOp>() { cr.emit(spirv::FNegateOp::new(p[0], et.clone())) } else { p[0] };
-        let im = cr.emit(spirv::FNegateOp::new(p[1], et));
+        let ac = cr.emit(spirv::FMulOp::new(a, c, cr.ty(a)));
+        let bd = cr.emit(spirv::FMulOp::new(b, d, cr.ty(b)));
+        let bc = cr.emit(spirv::FMulOp::new(b, c, cr.ty(b)));
+        let ad = cr.emit(spirv::FMulOp::new(a, d, cr.ty(a)));
+        let cc = cr.emit(spirv::FMulOp::new(c, c, cr.ty(c)));
+        let dd = cr.emit(spirv::FMulOp::new(d, d, cr.ty(d)));
+        let denom = cr.emit(spirv::FAddOp::new(cc, dd, cr.ty(cc)));
+        let num_re = cr.emit(spirv::FAddOp::new(ac, bd, cr.ty(ac)));
+        let num_im = cr.emit(spirv::FSubOp::new(bc, ad, cr.ty(bc)));
+        let re = cr.emit(spirv::FDivOp::new(num_re, denom, cr.ty(num_re)));
+        let im = cr.emit(spirv::FDivOp::new(num_im, denom, cr.ty(num_im)));
         Self::construct(cr, op, ty, re, im)
     }
 
     #[convert(complex::AbsOp)]
     fn abs_gl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: complex::AbsOp<'a>) -> bool {
-        Self::abs(cr, op, operands, "spirv.GL.Sqrt")
+        Self::abs(cr, op, operands, true)
     }
 
     #[convert(complex::AbsOp)]
     fn abs_cl<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: complex::AbsOp<'a>) -> bool {
-        Self::abs(cr, op, operands, "spirv.CL.sqrt")
+        Self::abs(cr, op, operands, false)
     }
 }

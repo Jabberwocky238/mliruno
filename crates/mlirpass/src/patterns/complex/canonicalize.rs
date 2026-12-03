@@ -3,7 +3,7 @@ use mlirformat::arith;
 
 use mlirformat::{ApFloat, Attribute, Type};
 
-use crate::{Body, Fmf, Fold, Folded, OpData, OpId, ValueId};
+use crate::{Body, Fmf, Fold, Folded, OpId, ValueId};
 use mlirformat::complex;
 
 #[derive(Clone, Copy)]
@@ -212,16 +212,20 @@ impl ComplexCanon {
         let b = &*rw.body;
         let ty = b[b[op].results[0]].ty.clone();
         let src = b[op].operands()[0];
-        let (name, from) = if let Some(d) = b.def_of::<complex::BitcastOp>(src) {
+        let (complex, from) = if let Some(d) = b.def_of::<complex::BitcastOp>(src) {
             let from = b[d].operands()[0];
-            let complex = matches!(ty, Type::Complex(_)) || matches!(b[from].ty, Type::Complex(_));
-            (if complex { "complex.bitcast" } else { "arith.bitcast" }, from)
+            (matches!(ty, Type::Complex(_)) || matches!(b[from].ty, Type::Complex(_)), from)
         } else if let Some(d) = b.def_of::<arith::Bitcast>(src) {
-            ("complex.bitcast", b[d].operands()[0])
+            (true, b[d].operands()[0])
         } else {
             return false;
         };
-        rw.replace_with(op, OpData::build(name).operands(&[from]), &[ty]);
+        let ft = b[from].ty.clone();
+        if complex {
+            rw.replace_by(op, complex::BitcastOp::new(from, ft, ty));
+        } else {
+            rw.replace_by(op, arith::Bitcast::new(from, ft, ty));
+        }
         true
     }
 
@@ -234,13 +238,13 @@ impl ComplexCanon {
         true
     }
 
-    #[rewrite("complex.re", name = "FoldComponentNegRe")]
-    fn fold_component_neg_re(rw: &mut crate::Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(complex::ReOp, name = "FoldComponentNegRe")]
+    fn fold_component_neg_re<'a>(rw: &mut crate::Rewriter<'_, '_>, op: OpId, _: complex::ReOp<'a>) -> bool {
         Self::component_neg(rw, op, 0)
     }
 
-    #[rewrite("complex.im", name = "FoldComponentNegIm")]
-    fn fold_component_neg_im(rw: &mut crate::Rewriter<'_, '_>, op: OpId) -> bool {
+    #[rewrite(complex::ImOp, name = "FoldComponentNegIm")]
+    fn fold_component_neg_im<'a>(rw: &mut crate::Rewriter<'_, '_>, op: OpId, _: complex::ImOp<'a>) -> bool {
         Self::component_neg(rw, op, 1)
     }
 }

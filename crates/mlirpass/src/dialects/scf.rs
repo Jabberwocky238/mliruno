@@ -297,7 +297,7 @@ mod bufferizable {
     use mlirformat::{Error, Shaped, ShapedKind, Type};
 
     use super::ScfDialect;
-    use crate::{buffer_of, buffer_type, is_tensor, replace_with_buffers, AliasingOperand, AliasingValue, AnalysisState, Body, BufferRelation, Bufferizable, BufferizationOptions, Def, OpData, OpId, RegionId, Rewriter, ValueId};
+    use crate::{buffer_of, buffer_type, is_tensor, replace_with_buffers, AliasingOperand, AliasingValue, AnalysisState, Body, BufferRelation, Bufferizable, BufferizationOptions, Def, OpId, RegionId, Rewriter, ValueId};
     use mlirformat::interfaces::types::{Ofr, Operand};
     use mlirformat::scf::ForallOp;
 
@@ -342,8 +342,8 @@ mod bufferizable {
         if rw.body[buffer].ty == *ty {
             return buffer;
         }
-        let c = rw.gen_op::<memref::CastOp>(&[buffer], core::slice::from_ref(ty));
-        rw.body[c].results[0]
+        let bt = rw.body[buffer].ty.clone();
+        rw.put(memref::CastOp::new(buffer, bt, ty.clone()))
     }
 
     fn region_contains(b: &Body<'_>, r: RegionId, mut of: Option<RegionId>) -> bool {
@@ -779,7 +779,7 @@ mod bufferizable {
                 let ty = buffer_type(o, rw.body, arg)?;
                 new.push(cast_buffer(rw, buffer, &ty));
             }
-            rw.replace_with(op, OpData::named(alloc::string::String::from(rw.body[op].name())).operands(&new), &[]);
+            rw.modify(op, |b| b.set_operands(op, new));
             Ok(())
         }
     }
@@ -973,7 +973,7 @@ mod bufferizable {
                 }
                 new.push(buffer);
             }
-            rw.replace_with(op, OpData::named(alloc::string::String::from(rw.body[op].name())).operands(&new), &[]);
+            rw.modify(op, |b| b.set_operands(op, new));
             Ok(())
         }
     }

@@ -1,9 +1,10 @@
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::arith;
 
 use mlirformat::{Attribute, Dim, ShapedKind, Type};
 
-use crate::{Body, Fold, Folded, OpData, OpId, Rewriter, ValueId};
+use crate::{Body, Fold, Folded, OpId, Rewriter, ValueId};
 use mlirformat::{ApInt, Const, Scalar};
 use mlirformat::{shape, tensor};
 
@@ -57,11 +58,6 @@ impl<'a> Body<'a> {
 }
 
 impl<'a> Rewriter<'_, 'a> {
-    fn one(&mut self, data: OpData<'a>, ty: Type<'a>) -> ValueId {
-        let o = self.create(data, &[ty]);
-        self.body[o].results[0]
-    }
-
     fn remove_duplicate_operands(&mut self, op: OpId) -> bool {
         let b = &*self.body;
         let mut unique: Vec<ValueId> = Vec::new();
@@ -90,7 +86,7 @@ impl<'a> Rewriter<'_, 'a> {
         let kept: Vec<ValueId> = b[op].operands().iter().copied().filter(|v| !empty(v)).collect();
         let types = b.types(&b[op].results);
         if kept.is_empty() {
-            self.replace_gen_attrs::<shape::ConstShapeOp>(op, &[], &types[..1], alloc::vec![mlirformat::NamedAttr::of("shape", Shp::index_tensor(&[]))]);
+            self.replace_by(op, shape::ConstShapeOp::new(Shp::index_tensor(&[]), types[0].clone()));
             return true;
         }
         if kept.len() == b[op].operands().len() {
@@ -120,9 +116,7 @@ impl<'a> Rewriter<'_, 'a> {
         if !changed {
             return false;
         }
-        let types = b.types(&b[op].results);
-        let name = alloc::string::String::from(b[op].name());
-        self.replace_with(op, OpData::build(&name).operands(&ops), &types);
+        self.modify(op, |b| b.set_operands(op, ops));
         true
     }
 
@@ -159,12 +153,12 @@ impl ShapeCanon {
         }
         let witness = b[op].operands()[0];
         rw.set_end(body);
-        rw.replace_gen::<shape::AssumingYieldOp>(yield_op, &kept, &[]);
+        { let o_: &[ValueId] = &kept; rw.replace_by(yield_op, shape::AssumingYieldOp::new(o_[0..].to_vec(), rw.body.types(&o_[0..]))) };
         rw.set_before(op);
         let types = rw.body.types(&kept);
-        let new = rw.create_with(OpData::build("shape.assuming").operands(&[witness]), &types, |b, o| {
+        let new = { let __region_do_region = rw.new_region(); rw.emit_with(alloc::boxed::Box::new(shape::AssumingOp::new(witness, __region_do_region, rw.body[witness].ty.clone(), (types).to_vec())), |b, o| {
             b.add_region(o);
-        });
+        }) };
         let into = rw.body[new].regions()[0];
         rw.inline_region_before(region, into, None);
         let mut src = rw.body[new].results.clone().into_iter();
@@ -202,7 +196,7 @@ impl ShapeCanon {
             return false;
         }
         let ty = b[b[op].results[0]].ty.clone();
-        rw.replace_gen::<shape::AssumingAllOp>(op, &ops, &[ty]);
+        { let o_: &[ValueId] = &ops; rw.replace_by(op, shape::AssumingAllOp::new(o_[0..].to_vec(), ty.clone(), ty)) };
         true
     }
 
@@ -243,7 +237,7 @@ impl ShapeCanon {
         }
         let unique: Vec<ValueId> = shapes.iter().map(|(c, _)| b[*c].results[0]).collect();
         let ty = b[b[op].results[0]].ty.clone();
-        rw.replace_gen::<shape::AssumingAllOp>(op, &unique, &[ty]);
+        { let o_: &[ValueId] = &unique; rw.replace_by(op, shape::AssumingAllOp::new(o_[0..].to_vec(), ty.clone(), ty)) };
         for c in erased {
             if rw.body[rw.body[c].results[0]].uses.is_empty() {
                 rw.erase_op(c);
@@ -266,7 +260,7 @@ impl ShapeCanon {
             shapes.extend(these.iter().copied());
         }
         let ty = b[b[op].results[0]].ty.clone();
-        rw.replace_gen::<shape::CstrEqOp>(op, &shapes, &[ty]);
+        { let o_: &[ValueId] = &shapes; rw.replace_by(op, shape::CstrEqOp::new(o_[0..].to_vec(), rw.body.types(&o_[0..]), ty)) };
         true
     }
 
@@ -293,7 +287,8 @@ impl ShapeCanon {
         }
         let ops = b[op].operands();
         rw.set_before(op);
-        let n = rw.one(OpData::build("shape.broadcast").operands(&ops), Type::tensor(&[max], Type::Index));
+        let ot = rw.body.types(&ops);
+        let n = rw.put(shape::BroadcastOp::new(ops.to_vec(), None, ot, Type::tensor(&[max], Type::Index)));
         rw.replace_by(op, tensor::CastOp::new(n, rw.body[n].ty.clone(), rt));
         true
     }
@@ -317,9 +312,9 @@ impl ShapeCanon {
         }
         let rt = b[b[op].results[0]].ty.clone();
         rw.set_before(op);
-        let c = rw.one(OpData::build("shape.const_shape").with("shape", Shp::index_tensor(&folded)), Type::tensor(&[folded.len() as i64], Type::Index));
+        let c = rw.put(shape::ConstShapeOp::new(Shp::index_tensor(&folded), Type::tensor(&[folded.len() as i64], Type::Index)));
         kept.push(c);
-        rw.replace_gen::<shape::BroadcastOp>(op, &kept, &[rt]);
+        { let o_: &[ValueId] = &kept; rw.replace_by(op, shape::BroadcastOp::new(o_[0..].to_vec(), None, rw.body.types(&o_[0..]), rt)) };
         true
     }
 
@@ -330,8 +325,8 @@ impl ShapeCanon {
         let rt = b[b[op].results[0]].ty.clone();
         if b[v].ty != rt {
             rw.set_before(op);
-            let name = if Shp::is(&rt, "shape") { "shape.from_extent_tensor" } else { "tensor.cast" };
-            v = rw.one(OpData::build(name).operands(&[v]), rt);
+            let vt = rw.body[v].ty.clone();
+            v = if Shp::is(&rt, "shape") { rw.put(shape::FromExtentTensorOp::new(v, vt, rt)) } else { rw.put(tensor::CastOp::new(v, vt, rt)) };
         }
         rw.replace_op(op, &[v]);
         true
@@ -428,12 +423,11 @@ impl ShapeCanon {
         }
         let rank = Shp::index(d.len() as i64);
         let rt = b[b[op].results[0]].ty.clone();
-        let name = match &rt {
-            Type::Index => "arith.constant",
-            t if Shp::is(t, "size") => "shape.const_size",
+        match &rt {
+            Type::Index => rw.replace_by(op, arith::Constant::new(rank, rt)),
+            t if Shp::is(t, "size") => rw.replace_by(op, shape::ConstSizeOp::new(rank, rt)),
             _ => return false,
         };
-        rw.replace_with(op, OpData::build(name).with("value", rank), &[rt]);
         true
     }
 
@@ -465,9 +459,9 @@ impl ShapeCanon {
         if st != ty {
             rw.set_before(op);
             if st.element_type() == ty.element_type() {
-                shape = rw.one(OpData::build("tensor.cast").operands(&[shape]), ty);
+                shape = rw.put(tensor::CastOp::new(shape, st, ty));
             } else if !Shp::extent_tensor(&st) {
-                shape = rw.one(OpData::build("arith.index_cast").operands(&[shape]), ty);
+                shape = rw.put(arith::IndexCast::new(shape, st, ty));
             }
         }
         rw.replace_op(op, &[shape]);
@@ -495,9 +489,9 @@ impl ShapeCanon {
         let ty = b[b[op].results[0]].ty.clone();
         rw.set_before(op);
         let ct = if Shp::is(&ty, "shape") { ty.clone() } else { Type::tensor(&[d.len() as i64], Type::Index) };
-        let mut c = rw.one(OpData::build("shape.const_shape").with("shape", Shp::index_tensor(&d)), ct.clone());
+        let mut c = rw.put(shape::ConstShapeOp::new(Shp::index_tensor(&d), ct.clone()));
         if ct != ty {
-            c = rw.one(OpData::build("tensor.cast").operands(&[c]), ty);
+            c = rw.put(tensor::CastOp::new(c, ct, ty));
         }
         rw.replace_op(op, &[c]);
         true

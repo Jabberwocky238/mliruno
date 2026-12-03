@@ -4,13 +4,39 @@ use alloc::vec::Vec;
 use crate::patterns;
 use mlirformat::{Attribute, Dim, FloatKind, Type, tosa};
 
-use crate::patterns::{Named, i64_elements};
+use crate::patterns::{Named, RegionLocs, i64_elements};
+use mlirformat::{linalg_hand, Op};
 use mlirformat::interfaces::types::Ofr;
-use crate::{ConversionRewriter, Mapping, OpData, OpId, ValueId};
+use crate::{ConversionRewriter, Mapping, OpId, ValueId};
 use mlirformat::{AffineExpr, AffineMap, ApFloat, Const, Scalar};
 use mlirformat::arith;
+use mlirformat::math;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
+
+/// The indexing a convolution or pooling op made here has, for its memoized maps
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Layout {
+    ConvFhwc,
+    ConvHwcf,
+    Conv3d,
+    Depthwise,
+    QBatchMatmul,
+    Pooling,
+}
+
+/// The windowed named op `$ty` (strides and dilations its only attributes) of `inputs` into
+/// `output`, boxed, with a new region
+macro_rules! named_op {
+    ($cr:expr, $ty:path, $inputs:expr, $output:expr, $rt:expr, $stride:expr, $dil:expr, $vector:expr) => {{
+        let inputs: Vec<ValueId> = $inputs.to_vec();
+        let region = $cr.rw.new_region();
+        let it = $cr.rw.body.types(&inputs);
+        let ot = $cr.ty($output);
+        let op: alloc::boxed::Box<dyn Op<'_> + '_> = alloc::boxed::Box::new(<$ty>::new(inputs, vec![$output], Some(i64_elements($stride, $vector)), Some(i64_elements($dil, $vector)), region, it, vec![ot], vec![($rt).clone()]));
+        op
+    }};
+}
 
 pub struct TosaToLinalgNamed;
 
@@ -66,7 +92,11 @@ impl TosaToLinalgNamed {
         let float = matches!(Self::elem(&rt), Type::Float(_));
         let g = cr.generic(core::slice::from_ref(&rt), &[source], &[result], &maps, &vec![true; rank], &mut |cr, a| {
             let rt = Self::ty(cr, a[1]);
-            let v = if Self::ty(cr, a[0]) != rt { cr.op1(if float { "arith.extf" } else { "arith.extsi" }, &[a[0]], rt) } else { a[0] };
+            let v = match (Self::ty(cr, a[0]) != rt, float) {
+                (false, _) => a[0],
+                (true, true) => cr.emit(arith::ExtF::new(a[0], None, cr.ty(a[0]), rt)),
+                (true, false) => cr.emit(arith::ExtSI::new(a[0], cr.ty(a[0]), rt)),
+            };
             vec![v]
         });
         cr.rw.body[g].results[0]
@@ -75,17 +105,17 @@ impl TosaToLinalgNamed {
     fn output_dim(cr: &mut Cr<'_, '_, '_>, input: ValueId, before: i64, after: i64, kernel: ValueId, stride: i64, dilation: i64) -> ValueId {
         let one = cr.constant(Attribute::integer(1, (Type::Index).clone()), Type::Index);
         let pb = cr.cidx(before);
-        let a = cr.bin("arith.addi", input, pb);
+        let a = cr.emit(arith::AddI::new(input, pb, None, cr.ty(input)));
         let pa = cr.cidx(after);
-        let a = cr.bin("arith.addi", a, pa);
-        let k1 = cr.bin("arith.subi", kernel, one);
+        let a = cr.emit(arith::AddI::new(a, pa, None, cr.ty(a)));
+        let k1 = cr.emit(arith::SubI::new(kernel, one, None, cr.ty(kernel)));
         let d = cr.cidx(dilation);
-        let dk = cr.bin("arith.muli", d, k1);
-        let dk1 = cr.bin("arith.addi", dk, one);
-        let s = cr.bin("arith.subi", a, dk1);
+        let dk = cr.emit(arith::MulI::new(d, k1, None, cr.ty(d)));
+        let dk1 = cr.emit(arith::AddI::new(dk, one, None, cr.ty(dk)));
+        let s = cr.emit(arith::SubI::new(a, dk1, None, cr.ty(a)));
         let st = cr.cidx(stride);
-        let q = cr.bin("arith.divui", s, st);
-        cr.bin("arith.addi", q, one)
+        let q = cr.emit(arith::DivUI::new(s, st, false, cr.ty(s)));
+        cr.emit(arith::AddI::new(q, one, None, cr.ty(q)))
     }
 
     fn conv_dyn_dims(cr: &mut Cr<'_, '_, '_>, input: ValueId, weight: ValueId, rdims: &[i64], pad: &[i64], stride: &[i64], dil: &[i64], in_dims: &[i64], k_dims: &[i64]) -> Vec<ValueId> {
@@ -123,7 +153,7 @@ impl TosaToLinalgNamed {
         }
     }
 
-    fn conv(cr: &mut Cr<'_, '_, '_>, op: OpId, names: (&str, &str)) -> bool {
+    fn conv(cr: &mut Cr<'_, '_, '_>, op: OpId, layout: Layout) -> bool {
         let b = &*cr.rw.body;
         let (mut input, mut weight, bias) = (b[op].operands()[0], b[op].operands()[1], b[op].operands()[2]);
         let (izv, wzv) = (b[op].operands()[3], b[op].operands()[4]);
@@ -162,20 +192,30 @@ impl TosaToLinalgNamed {
         pad.extend([0, 0]);
         input = Self::apply_pad(cr, input, &pad, zero_attr);
         let rank = it.dims().unwrap_or_default().len();
-        let (op_name, q_name) = names;
-        if (rank == 4 && op_name == "linalg.conv_2d_nhwc_hwcf") || rank == 5 {
+        if (rank == 4 && layout == Layout::ConvHwcf) || rank == 5 {
             weight = Self::transpose_weight(cr, weight, rank);
         }
-        let props = |s: &[i64], d: &[i64]| vec![("strides", i64_elements(s, false)), ("dilations", i64_elements(d, false))];
         let empty = cr.empty(&rdims, acc.clone(), &dyn_dims);
         let bb = Self::broadcast_ext(cr, bias, empty);
         let conv = if has_zp {
             let i = cr.constant(Attribute::integer(i128::from(izp), (Type::int(32)).clone()), Type::int(32));
             let k = cr.constant(Attribute::integer(i128::from(wzp), (Type::int(32)).clone()), Type::int(32));
-            let c = Self::yaml_named(cr, q_name, Named::MulAddZp, &[input, weight, i, k], &[bb], &rt, props(&stride, &dil), &stride, &dil);
+            let inputs = [input, weight, i, k];
+            let op = match layout {
+                Layout::ConvFhwc => named_op!(cr, linalg_hand::Conv2dNhwcFhwcQ, &inputs, bb, &rt, &stride, &dil, false),
+                Layout::ConvHwcf => named_op!(cr, linalg_hand::Conv2dNhwcHwcfQ, &inputs, bb, &rt, &stride, &dil, false),
+                _ => named_op!(cr, linalg_hand::Conv3dNdhwcDhwcfQ, &inputs, bb, &rt, &stride, &dil, false),
+            };
+            let c = Self::yaml_named(cr, op, Named::MulAddZp, layout, true, &stride, &dil);
             cr.rw.body[c].results[0]
         } else {
-            let c = Self::yaml_named(cr, op_name, Named::MulAdd, &[input, weight], &[bb], &acc_ty, props(&stride, &dil), &stride, &dil);
+            let inputs = [input, weight];
+            let op = match layout {
+                Layout::ConvFhwc => named_op!(cr, linalg_hand::Conv2dNhwcFhwc, &inputs, bb, &acc_ty, &stride, &dil, false),
+                Layout::ConvHwcf => named_op!(cr, linalg_hand::Conv2dNhwcHwcf, &inputs, bb, &acc_ty, &stride, &dil, false),
+                _ => named_op!(cr, linalg_hand::Conv3dNdhwcDhwcf, &inputs, bb, &acc_ty, &stride, &dil, false),
+            };
+            let c = Self::yaml_named(cr, op, Named::MulAdd, layout, false, &stride, &dil);
             let mut v = cr.rw.body[c].results[0];
             if rt != acc_ty {
                 v = cr.emit(tosa::CastOp::new(v.into(), Self::ty(cr, v), rt));
@@ -188,21 +228,21 @@ impl TosaToLinalgNamed {
 
     #[convert(tosa::Conv2DOp, when = !hwcf, untyped)]
     fn conv2d_fhwc<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: tosa::Conv2DOp<'a>) -> bool {
-        Self::conv(cr, op, ("linalg.conv_2d_nhwc_fhwc", "linalg.conv_2d_nhwc_fhwc_q"))
+        Self::conv(cr, op, Layout::ConvFhwc)
     }
 
     #[convert(tosa::Conv2DOp, when = hwcf, untyped)]
     fn conv2d_hwcf<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], _: tosa::Conv2DOp<'a>) -> bool {
-        Self::conv(cr, op, ("linalg.conv_2d_nhwc_hwcf", "linalg.conv_2d_nhwc_hwcf_q"))
+        Self::conv(cr, op, Layout::ConvHwcf)
     }
 
-    #[convert("tosa.conv3d", untyped)]
-    fn conv3d(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        Self::conv(cr, op, ("linalg.conv_3d_ndhwc_dhwcf", "linalg.conv_3d_ndhwc_dhwcf_q"))
+    #[convert(tosa::Conv3DOp, untyped)]
+    fn conv3d<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], _: tosa::Conv3DOp<'a>) -> bool {
+        Self::conv(cr, op, Layout::Conv3d)
     }
 
-    #[convert("tosa.depthwise_conv2d", untyped)]
-    fn depthwise(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(tosa::DepthwiseConv2DOp, untyped)]
+    fn depthwise<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], _: tosa::DepthwiseConv2DOp<'a>) -> bool {
         let b = &*cr.rw.body;
         let (mut input, weight, bias) = (b[op].operands()[0], b[op].operands()[1], b[op].operands()[2]);
         let (izv, wzv) = (b[op].operands()[3], b[op].operands()[4]);
@@ -240,32 +280,33 @@ impl TosaToLinalgNamed {
         let conv_ty = Type::tensor(&conv_dims, acc.clone());
         let empty = cr.empty(&conv_dims, acc.clone(), &dyn_dims);
         let zero = cr.constant(Self::zero(&acc), acc.clone());
-        let fill = cr.named("linalg.fill", Named::Fill, &[zero], &[empty], &[conv_ty.clone()], Vec::new());
+        let fill = cr.fill(zero, empty, conv_ty.clone());
         let zt = cr.rw.body[fill].results[0];
         let bias_empty = cr.empty(&rdims, re.clone(), &dyn_dims);
         let maps = [Self::broadcasting_map(cr, bias, bias_empty), AffineMap::identity(rank as u32), AffineMap::identity(rank as u32)];
-        let props = vec![("strides", i64_elements(&stride, false)), ("dilations", i64_elements(&dil, false))];
         let reassoc: Vec<Vec<i64>> = (0..rank as i64).map(|i| if i as usize == rank - 1 { vec![i, i + 1] } else { vec![i] }).collect();
         let float = matches!(ie, Type::Float(_));
         let result = if null {
-            let c = Self::yaml_named(cr, "linalg.depthwise_conv_2d_nhwc_hwcm", Named::MulAdd, &[input, weight], &[zt], &conv_ty, props, &stride, &dil);
+            let op = named_op!(cr, linalg_hand::DepthwiseConv2dNhwcHwcm, &[input, weight], zt, &conv_ty, &stride, &dil, false);
+            let c = Self::yaml_named(cr, op, Named::MulAdd, Layout::Depthwise, false, &stride, &dil);
             let mut v = cr.rw.body[c].results[0];
             if acc != re {
                 v = cr.emit(tosa::CastOp::new(v.into(), Self::ty(cr, v), Type::tensor(&conv_dims, re.clone())));
             }
             let r = cr.collapse(v, &reassoc, rt.clone());
-            let g = cr.generic(core::slice::from_ref(&rt), &[bias, r], &[bias_empty], &maps, &vec![true; rank], &mut |cr, a| vec![cr.bin(if float { "arith.addf" } else { "arith.addi" }, a[0], a[1])]);
+            let g = cr.generic(core::slice::from_ref(&rt), &[bias, r], &[bias_empty], &maps, &vec![true; rank], &mut |cr, a| vec![if float { cr.emit(arith::AddF::new(a[0], a[1], None, None, cr.ty(a[0]))) } else { cr.emit(arith::AddI::new(a[0], a[1], None, cr.ty(a[0]))) }]);
             cr.rw.body[g].results[0]
         } else {
             let i = cr.constant(Attribute::integer(i128::from(izp), (Type::int(32)).clone()), Type::int(32));
             let k = cr.constant(Attribute::integer(i128::from(wzp), (Type::int(32)).clone()), Type::int(32));
-            let c = Self::yaml_named(cr, "linalg.depthwise_conv_2d_nhwc_hwcm_q", Named::MulAddZp, &[input, weight, i, k], &[zt], &conv_ty, props, &stride, &dil);
+            let op = named_op!(cr, linalg_hand::DepthwiseConv2dNhwcHwcmQ, &[input, weight, i, k], zt, &conv_ty, &stride, &dil, false);
+            let c = Self::yaml_named(cr, op, Named::MulAddZp, Layout::Depthwise, true, &stride, &dil);
             let v = cr.rw.body[c].results[0];
             let r = cr.collapse(v, &reassoc, rt.clone());
             let g = cr.generic(core::slice::from_ref(&rt), &[bias, r], &[bias_empty], &maps, &vec![true; rank], &mut |cr, a| {
                 let rt = Self::ty(cr, a[1]);
-                let bv = if Self::ty(cr, a[0]) != rt { cr.op1("arith.extsi", &[a[0]], rt) } else { a[0] };
-                vec![cr.bin("arith.addi", bv, a[1])]
+                let bv = if Self::ty(cr, a[0]) != rt { cr.emit(arith::ExtSI::new(a[0], cr.ty(a[0]), rt)) } else { a[0] };
+                vec![cr.emit(arith::AddI::new(bv, a[1], None, cr.ty(bv)))]
             });
             cr.rw.body[g].results[0]
         };
@@ -278,8 +319,8 @@ impl TosaToLinalgNamed {
         Attribute::Array(vec![m([0, 1, 3]), m([0, 3, 2]), m([0, 1, 2])])
     }
 
-    #[convert("tosa.matmul", untyped)]
-    fn matmul(cr: &mut Cr<'_, '_, '_>, op: OpId, o: &[Vec<ValueId>]) -> bool {
+    #[convert(tosa::MatMulOp, untyped)]
+    fn matmul<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, o: &[Vec<ValueId>], _: tosa::MatMulOp<'a>) -> bool {
         let b = &*cr.rw.body;
         let (a0, a1, azv, bzv) = (b[op].operands()[0], b[op].operands()[1], b[op].operands()[2], b[op].operands()[3]);
         let ot = Self::ty(cr, cr.rw.body[op].results[0]);
@@ -293,7 +334,7 @@ impl TosaToLinalgNamed {
         let oe = Self::elem(&ot);
         let zero = cr.constant(Self::zero(&oe), oe.clone());
         let empty = cr.empty(&od, oe, &dyn_dims);
-        let fill = cr.named("linalg.fill", Named::Fill, &[zero], &[empty], core::slice::from_ref(&ot), Vec::new());
+        let fill = cr.fill(zero, empty, ot.clone());
         let zt = cr.rw.body[fill].results[0];
         let (Some(az), Some(bz)) = (cr.rw.body.zp_value(azv), cr.rw.body.zp_value(bzv)) else { return false };
         if !Self::zp_ok(cr, azv, az) || !Self::zp_ok(cr, bzv, bz) {
@@ -301,50 +342,49 @@ impl TosaToLinalgNamed {
         }
         let (a, bb) = (o[0][0], o[1][0]);
         let r = if az == 0 && bz == 0 {
-            cr.named("linalg.batch_matmul", Named::MulAdd, &[a, bb], &[zt], core::slice::from_ref(&ot), vec![("indexing_maps", Self::batch_matmul_maps())])
+            let region = cr.rw.new_region();
+            let it = cr.rw.body.types(&[a, bb]);
+            let op = linalg_hand::BatchMatmul::new(vec![a, bb], vec![zt], Some(Self::batch_matmul_maps()), None, region, it, vec![cr.ty(zt)], vec![ot.clone()]);
+            cr.named(alloc::boxed::Box::new(op), Named::MulAdd, RegionLocs::Unknown)
         } else {
             let ac = cr.constant(Attribute::integer(i128::from(az), (Type::int(32)).clone()), Type::int(32));
             let bc = cr.constant(Attribute::integer(i128::from(bz), (Type::int(32)).clone()), Type::int(32));
-            Self::yaml_named(cr, "linalg.quantized_batch_matmul", Named::MulAddZp, &[a, bb, ac, bc], &[zt], &ot, Vec::new(), &[], &[])
+            let region = cr.rw.new_region();
+            let inputs = vec![a, bb, ac, bc];
+            let it = cr.rw.body.types(&inputs);
+            let op = linalg_hand::QuantizedBatchMatmul::new(inputs, vec![zt], region, it, vec![cr.ty(zt)], vec![ot.clone()]);
+            Self::yaml_named(cr, alloc::boxed::Box::new(op), Named::MulAddZp, Layout::QBatchMatmul, true, &[], &[])
         };
         let v = cr.rw.body[r].results[0];
         cr.replace_values(op, &[v]);
         true
     }
 
-    fn memoized<'a>(name: &str, stride: &[i64], dil: &[i64]) -> Option<Attribute<'a>> {
+    fn memoized<'a>(layout: Layout, quantized: bool, stride: &[i64], dil: &[i64]) -> Attribute<'a> {
         let d = AffineExpr::Dim;
         let at = |o: u32, k: u32, i: usize| d(o).mul_const(stride[i]).add(d(k).mul_const(dil[i]));
         let ds = |v: &[u32]| v.iter().map(|x| d(*x)).collect::<Vec<_>>();
-        let (n, maps): (u32, Vec<Vec<AffineExpr>>) = match name.trim_end_matches("_q") {
-            "linalg.conv_2d_nhwc_fhwc" => (7, vec![vec![d(0), at(1, 4, 0), at(2, 5, 1), d(6)], ds(&[3, 4, 5, 6]), ds(&[0, 1, 2, 3])]),
-            "linalg.conv_2d_nhwc_hwcf" => (7, vec![vec![d(0), at(1, 4, 0), at(2, 5, 1), d(6)], ds(&[4, 5, 6, 3]), ds(&[0, 1, 2, 3])]),
-            "linalg.conv_3d_ndhwc_dhwcf" => (9, vec![vec![d(0), at(1, 5, 0), at(2, 6, 1), at(3, 7, 2), d(8)], ds(&[5, 6, 7, 8, 4]), ds(&[0, 1, 2, 3, 4])]),
-            "linalg.depthwise_conv_2d_nhwc_hwcm" => (7, vec![vec![d(0), at(1, 5, 0), at(2, 6, 1), d(3)], ds(&[5, 6, 3, 4]), ds(&[0, 1, 2, 3, 4])]),
-            "linalg.quantized_batch_matmul" => (4, vec![ds(&[0, 1, 3]), ds(&[0, 3, 2]), ds(&[0, 1, 2])]),
-            n if n.starts_with("linalg.pooling_nhwc") => (6, vec![vec![d(0), at(1, 4, 0), at(2, 5, 1), d(3)], ds(&[4, 5]), ds(&[0, 1, 2, 3])]),
-            _ => return None,
+        let (n, maps): (u32, Vec<Vec<AffineExpr>>) = match layout {
+            Layout::ConvFhwc => (7, vec![vec![d(0), at(1, 4, 0), at(2, 5, 1), d(6)], ds(&[3, 4, 5, 6]), ds(&[0, 1, 2, 3])]),
+            Layout::ConvHwcf => (7, vec![vec![d(0), at(1, 4, 0), at(2, 5, 1), d(6)], ds(&[4, 5, 6, 3]), ds(&[0, 1, 2, 3])]),
+            Layout::Conv3d => (9, vec![vec![d(0), at(1, 5, 0), at(2, 6, 1), at(3, 7, 2), d(8)], ds(&[5, 6, 7, 8, 4]), ds(&[0, 1, 2, 3, 4])]),
+            Layout::Depthwise => (7, vec![vec![d(0), at(1, 5, 0), at(2, 6, 1), d(3)], ds(&[5, 6, 3, 4]), ds(&[0, 1, 2, 3, 4])]),
+            Layout::QBatchMatmul => (4, vec![ds(&[0, 1, 3]), ds(&[0, 3, 2]), ds(&[0, 1, 2])]),
+            Layout::Pooling => (6, vec![vec![d(0), at(1, 4, 0), at(2, 5, 1), d(3)], ds(&[4, 5]), ds(&[0, 1, 2, 3])]),
         };
         let mut maps: Vec<AffineMap> = maps.into_iter().map(|r| AffineMap { dims: n, syms: 0, results: r }.simplified()).collect();
-        if name.ends_with("_q") || name == "linalg.quantized_batch_matmul" {
+        if quantized {
             let unit = AffineMap { dims: n, syms: 0, results: Vec::new() };
             maps.insert(2, unit.clone());
             maps.insert(3, unit);
         }
-        Some(Attribute::Array(maps.iter().map(Attribute::from).collect()))
+        Attribute::Array(maps.iter().map(Attribute::from).collect())
     }
 
-    fn yaml_named<'a>(cr: &mut Cr<'_, 'a, '_>, name: &str, kind: Named, inputs: &[ValueId], outputs: &[ValueId], rt: &Type<'a>, props: Vec<(&str, Attribute<'a>)>, stride: &[i64], dil: &[i64]) -> OpId {
-        let p = cr.named(name, kind, inputs, outputs, core::slice::from_ref(rt), props);
-        if let Some(m) = Self::memoized(name, stride, dil) {
-            cr.rw.body[p].attributes().push(mlirformat::NamedAttr { name: "linalg.memoized_indexing_maps".into(), value: Some(m) });
-        }
+    fn yaml_named<'a>(cr: &mut Cr<'_, 'a, '_>, op: alloc::boxed::Box<dyn Op<'a> + 'a>, kind: Named, layout: Layout, quantized: bool, stride: &[i64], dil: &[i64]) -> OpId {
+        let p = cr.named(op, kind, RegionLocs::Unknown);
+        cr.rw.body[p].set("linalg.memoized_indexing_maps", Self::memoized(layout, quantized, stride, dil));
         p
-    }
-
-    fn pooling<'a>(cr: &mut Cr<'_, 'a, '_>, name: &str, kind: Named, inputs: &[ValueId], init: ValueId, rt: &Type<'a>, stride: &[i64]) -> OpId {
-        let props = vec![("strides", i64_elements(stride, true)), ("dilations", i64_elements(&[1, 1], true))];
-        Self::yaml_named(cr, name, kind, inputs, &[init], rt, props, stride, &[1, 1])
     }
 
     #[convert(tosa::MaxPool2dOp)]
@@ -385,24 +425,26 @@ impl TosaToLinalgNamed {
         let padded = Self::apply_pad(cr, input, &pad, initial.clone());
         let iv = cr.constant(initial, re.clone());
         let empty = cr.empty(&rt.dims().unwrap_or_default(), Self::elem(&rt), &dyn_dims);
-        let fill = cr.named("linalg.fill", Named::Fill, &[iv], &[empty], core::slice::from_ref(&rt), Vec::new());
+        let fill = cr.fill(iv, empty, rt.clone());
         let filled = cr.rw.body[fill].results[0];
         let window = cr.empty(&kernel, re.clone(), &[]);
         if unsigned {
-            let p = Self::pooling(cr, "linalg.pooling_nhwc_max_unsigned", Named::MaxU, &[padded, window], filled, &rt, &stride);
+            let pool = named_op!(cr, linalg_hand::PoolingNhwcMaxUnsigned, &[padded, window], filled, &rt, &stride, &[1, 1], true);
+            let p = Self::yaml_named(cr, pool, Named::MaxU, Layout::Pooling, false, &stride, &[1, 1]);
             let v = cr.rw.body[p].results[0];
             cr.replace_values(op, &[v]);
             return true;
         }
-        let p = Self::pooling(cr, "linalg.pooling_nhwc_max", Named::MaxS, &[padded, window], filled, &rt, &stride);
+        let pool = named_op!(cr, linalg_hand::PoolingNhwcMax, &[padded, window], filled, &rt, &stride, &[1, 1], true);
+        let p = Self::yaml_named(cr, pool, Named::MaxS, Layout::Pooling, false, &stride, &[1, 1]);
         let v = cr.rw.body[p].results[0];
         let ignore = matches!(cr.rw.body[op].get("nan_mode"), Some(Attribute::Extended { ext, .. }) if ext.body.as_deref().is_some_and(|b| b.contains("IGNORE")));
         if !matches!(re, Type::Float(_)) || !ignore {
             cr.replace_values(op, &[v]);
             return true;
         }
-        let maps: Vec<AffineMap> = match &cr.rw.body[p].attributes().last().and_then(|a| a.value.clone()) {
-            Some(Attribute::Array(ms)) => ms.iter().filter_map(|m| AffineMap::try_from(m).ok()).collect(),
+        let maps: Vec<AffineMap> = match &Self::memoized(Layout::Pooling, false, &stride, &[1, 1]) {
+            Attribute::Array(ms) => ms.iter().filter_map(|m| AffineMap::try_from(m).ok()).collect(),
             _ => Vec::new(),
         };
         let region = cr.rw.body[p].regions()[0];
@@ -417,7 +459,7 @@ impl TosaToLinalgNamed {
             let nan = cr.emit(arith::CmpF::new(arith::CmpFPredicate::try_from((14) as i64).expect("case"), a[0], a[0], None, cr.ty(a[0]), Type::int(1)));
             let r = cr.rw.body[c].results[0];
             let last = *a.last().expect("an output");
-            vec![cr.op1("arith.select", &[nan, last, r], Self::ty(cr, r))]
+            vec![cr.emit(arith::Select::new(nan, last, r, cr.ty(nan), Self::ty(cr, r)))]
         });
         let gv = cr.rw.body[g].results[0];
         cr.erase(p);
@@ -436,8 +478,8 @@ impl TosaToLinalgNamed {
         Some(vec![cr.tdim(params[0], 0)])
     }
 
-    #[convert("tosa.avg_pool2d", untyped)]
-    fn avg_pool(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(tosa::AvgPool2dOp, untyped)]
+    fn avg_pool<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], _: tosa::AvgPool2dOp<'a>) -> bool {
         let b = &*cr.rw.body;
         let (input, izv, ozv, out) = (b[op].operands()[0], b[op].operands()[1], b[op].operands()[2], b[op].results[0]);
         let it = Self::ty(cr, input);
@@ -455,16 +497,17 @@ impl TosaToLinalgNamed {
         let padded = Self::apply_pad(cr, input, &pad, Self::zero(&ie));
         let iv = cr.constant(Self::zero(&acc), acc.clone());
         let empty = cr.empty(&acc_ty.dims().unwrap_or_default(), acc.clone(), &dyn_dims);
-        let fill = cr.named("linalg.fill", Named::Fill, &[iv], &[empty], core::slice::from_ref(&acc_ty), Vec::new());
+        let fill = cr.fill(iv, empty, acc_ty.clone());
         let filled = cr.rw.body[fill].results[0];
         let window = cr.empty(&kernel, acc.clone(), &[]);
-        let p = Self::pooling(cr, "linalg.pooling_nhwc_sum", Named::Sum, &[padded, window], filled, &acc_ty, &stride);
+        let pool = named_op!(cr, linalg_hand::PoolingNhwcSum, &[padded, window], filled, &acc_ty, &stride, &[1, 1], true);
+        let p = Self::yaml_named(cr, pool, Named::Sum, Layout::Pooling, false, &stride, &[1, 1]);
         let pool = cr.rw.body[p].results[0];
         let ih = cr.tdim(pool, 1);
         let iw = cr.tdim(pool, 2);
         let one = cr.cidx(1);
-        let ih = cr.bin("arith.subi", ih, one);
-        let iw = cr.bin("arith.subi", iw, one);
+        let ih = cr.emit(arith::SubI::new(ih, one, None, cr.ty(ih)));
+        let iw = cr.emit(arith::SubI::new(iw, one, None, cr.ty(iw)));
         let gempty = cr.empty(&rt.dims().unwrap_or_default(), re.clone(), &dyn_dims);
         let rank = rt.dims().unwrap_or_default().len() as u32;
         let id = AffineMap::identity(rank);
@@ -475,69 +518,69 @@ impl TosaToLinalgNamed {
                     return valid;
                 }
                 let pv = cr.cidx(p);
-                let dpos = cr.bin("arith.subi", pos, pv);
-                let off = cr.bin("arith.minsi", dpos, zero);
-                cr.bin("arith.addi", valid, off)
+                let dpos = cr.emit(arith::SubI::new(pos, pv, None, cr.ty(pos)));
+                let off = cr.emit(arith::MinSI::new(dpos, zero, cr.ty(dpos)));
+                cr.emit(arith::AddI::new(valid, off, None, cr.ty(valid)))
             };
             let coverage = |cr: &mut Cr<'_, '_, '_>, i: usize, isize: ValueId| -> ValueId {
                 let sv = cr.cidx(stride[i - 1]);
                 let mut val = cr.cidx(kernel[i - 1]);
                 let mut left = cr.index(i as i64);
-                let mut right = cr.bin("arith.subi", isize, left);
-                left = cr.bin("arith.muli", left, sv);
-                right = cr.bin("arith.muli", right, sv);
+                let mut right = cr.emit(arith::SubI::new(isize, left, None, cr.ty(isize)));
+                left = cr.emit(arith::MulI::new(left, sv, None, cr.ty(left)));
+                right = cr.emit(arith::MulI::new(right, sv, None, cr.ty(right)));
                 val = pad_fn(cr, val, left, pad[i * 2]);
                 val = pad_fn(cr, val, right, pad[i * 2 + 1]);
-                cr.bin("arith.maxsi", one, val)
+                cr.emit(arith::MaxSI::new(one, val, cr.ty(one)))
             };
             let kh = coverage(cr, 1, ih);
             let kw = coverage(cr, 2, iw);
-            let m = cr.bin("arith.muli", kh, kw);
-            let count = cr.op1("arith.index_cast", &[m], Type::int(32));
+            let m = cr.emit(arith::MulI::new(kh, kw, None, cr.ty(kh)));
+            let count = cr.emit(arith::IndexCast::new(m, cr.ty(m), Type::int(32)));
             let mut pv = a[0];
             if matches!(acc, Type::Float(_)) {
-                let cf = cr.op1("arith.sitofp", &[count], acc.clone());
-                pv = cr.bin("arith.divf", pv, cf);
+                let cf = cr.emit(arith::SIToFP::new(count, cr.ty(count), acc.clone()));
+                pv = cr.emit(arith::DivF::new(pv, cf, None, None, cr.ty(pv)));
                 if acc.bit_width() > re.bit_width() {
-                    pv = cr.op1("arith.truncf", &[pv], re.clone());
+                    pv = cr.emit(arith::TruncF::new(pv, None, None, cr.ty(pv), re.clone()));
                 }
                 return vec![pv];
             }
             if izp != 0 {
                 let z = cr.constant(Attribute::integer(i128::from(izp), acc.clone()), acc.clone());
-                let off = cr.op1("arith.muli", &[count, z], acc.clone());
-                pv = cr.op1("arith.subi", &[pv, off], acc.clone());
+                let off = cr.emit(arith::MulI::new(count, z, None, acc.clone()));
+                pv = cr.emit(arith::SubI::new(pv, off, None, acc.clone()));
             }
             let i32t = Type::int(32);
             let one32 = cr.constant(Attribute::integer(1, i32t.clone()), i32t.clone());
             let t32 = cr.constant(Attribute::integer(32, i32t.clone()), i32t.clone());
-            let csub = cr.bin("arith.subi", count, one32);
-            let lz = cr.op1("math.ctlz", &[csub], i32t.clone());
-            let k = cr.bin("arith.subi", t32, lz);
-            let k64 = cr.op1("arith.extui", &[k], Type::int(64));
+            let csub = cr.emit(arith::SubI::new(count, one32, None, cr.ty(count)));
+            let lz = cr.emit(math::CountLeadingZerosOp::new(csub, i32t.clone()));
+            let k = cr.emit(arith::SubI::new(t32, lz, None, cr.ty(t32)));
+            let k64 = cr.emit(arith::ExtUI::new(k, false, cr.ty(k), Type::int(64)));
             let tsp = cr.constant(Attribute::integer((1 << 30) + 1, (Type::int(64)).clone()), Type::int(64));
-            let num = cr.bin("arith.shli", tsp, k64);
-            let c64 = cr.op1("arith.extui", &[count], Type::int(64));
-            let mult = cr.bin("arith.divui", num, c64);
-            let mult = cr.op1("arith.trunci", &[mult], i32t.clone());
-            let k8 = cr.op1("arith.trunci", &[k], Type::int(8));
+            let num = cr.emit(arith::ShLI::new(tsp, k64, None, cr.ty(tsp)));
+            let c64 = cr.emit(arith::ExtUI::new(count, false, cr.ty(count), Type::int(64)));
+            let mult = cr.emit(arith::DivUI::new(num, c64, false, cr.ty(num)));
+            let mult = cr.emit(arith::TruncI::new(mult, None, cr.ty(mult), i32t.clone()));
+            let k8 = cr.emit(arith::TruncI::new(k, None, cr.ty(k), Type::int(8)));
             let t8 = cr.constant(Attribute::integer(30, (Type::int(8)).clone()), Type::int(8));
-            let shift = cr.bin("arith.addi", k8, t8);
+            let shift = cr.emit(arith::AddI::new(k8, t8, None, cr.ty(k8)));
             let rounding = Attribute::dialect("tosa.rounding_mode", "<SINGLE_ROUND>");
             let tys = cr.rw.body.types(&[pv, mult, shift]);
             let mut scaled = cr.emit(tosa::ApplyScaleOp::new(pv.into(), mult.into(), shift.into(), rounding, tys[0].clone(), tys[1].clone(), tys[2].clone(), i32t.clone()));
             if ozp != 0 {
                 let st = Self::ty(cr, scaled);
                 let z = cr.constant(Attribute::integer(i128::from(ozp), st.clone()), st);
-                scaled = cr.bin("arith.addi", scaled, z);
+                scaled = cr.emit(arith::AddI::new(scaled, z, None, cr.ty(scaled)));
             }
             let w = re.bit_width().unwrap_or(32);
             let mn = cr.constant(Attribute::integer(-(1i128 << (w - 1)), acc.clone()), acc.clone());
             let mx = cr.constant(Attribute::integer((1i128 << (w - 1)) - 1, acc.clone()), acc.clone());
-            let lo = cr.bin("arith.maxsi", mn, scaled);
-            let mut c = cr.bin("arith.minsi", mx, lo);
+            let lo = cr.emit(arith::MaxSI::new(mn, scaled, cr.ty(mn)));
+            let mut c = cr.emit(arith::MinSI::new(mx, lo, cr.ty(mx)));
             if re != Self::ty(cr, c) {
-                c = cr.op1("arith.trunci", &[c], re.clone());
+                c = cr.emit(arith::TruncI::new(c, None, cr.ty(c), re.clone()));
             }
             vec![c]
         });
@@ -546,8 +589,8 @@ impl TosaToLinalgNamed {
         true
     }
 
-    #[convert("tosa.transpose", untyped)]
-    fn transpose(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
+    #[convert(tosa::TransposeOp, untyped)]
+    fn transpose<'a>(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], _: tosa::TransposeOp<'a>) -> bool {
         let input = cr.rw.body[op].operands()[0];
         let Some(perms) = cr.rw.body[op].get("perms").as_ref().and_then(Attribute::dense_values) else { return false };
         let sizes = cr.mixed_sizes(input);
@@ -555,7 +598,9 @@ impl TosaToLinalgNamed {
         let e = Self::elem(&Self::ty(cr, input));
         let init = cr.empty_mixed(&permuted, e);
         let it = Self::ty(cr, init);
-        let t = cr.named("linalg.transpose", Named::Copy, &[input], &[init], &[it], vec![("permutation", Attribute::dense_i64(&perms))]);
+        let region = cr.rw.new_region();
+        let tr = linalg_hand::Transpose::new(input, init, Attribute::dense_i64(&perms), region, cr.ty(input), it.clone(), vec![it]);
+        let t = cr.named(alloc::boxed::Box::new(tr), Named::Copy, RegionLocs::Operands);
         let v = cr.rw.body[t].results[0];
         cr.replace_values(op, &[v]);
         true

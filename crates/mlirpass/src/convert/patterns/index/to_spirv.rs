@@ -1,6 +1,6 @@
 use alloc::vec::Vec;
 
-use mlirformat::{index, Attribute, Op, Type};
+use mlirformat::{index, Attribute, Type};
 
 use crate::patterns;
 
@@ -14,11 +14,11 @@ type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 pub struct IndexToSpirv;
 
 impl IndexToSpirv {
-    fn op<'a, T: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, ops: &[ValueId], ty: &Type<'a>) -> ValueId {
-        cr.gen1::<T>(ops, ty.clone())
+    fn op<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, ops: &[ValueId], ty: &Type<'a>) -> ValueId {
+        cr.emit(T::from_operands(&cr.rw.body, &ops, ty.clone()))
     }
 
-    fn ew<'a, T: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn ew<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         ArithToSpirv::elementwise::<T>(cr, op, operands, ArithSpirvOptions { no_wrap: false, emulate_floats: true })
     }
 
@@ -128,7 +128,7 @@ impl IndexToSpirv {
     }
 
     /// `casts`, `castu` as the conversion `T`, or nothing when the types are the same
-    fn cast<'a, T: Op<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn cast<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some(index) = Self::index(cr) else { return false };
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let as_index = |v: ValueId| match &cr.rw.body[v].ty {
@@ -139,7 +139,8 @@ impl IndexToSpirv {
         if src == dst {
             cr.replace_values(op, &ops);
         } else {
-            cr.replace_gen::<T>(op, &ops, &[dst]);
+            let new = T::from_operands(&cr.rw.body, &ops, dst);
+            cr.replace_by(op, new);
         }
         true
     }

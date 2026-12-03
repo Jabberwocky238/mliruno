@@ -130,7 +130,46 @@ impl Extended<'_> {
         self.body.as_deref()?.strip_prefix('<')?.strip_suffix('>')
     }
 
+    /// The domain of an `!smt.array<[domain -> range]>`, the domain types of an
+    /// `!smt.func<(domain..) range>`
+    pub fn smt_domain(&self) -> Option<alloc::vec::Vec<Type<'static>>> {
+        if self.name == "smt.func" {
+            let inner = self.inner()?.trim();
+            return crate::Parser::read(inner, |p| {
+                p.expect("(")?;
+                let ts = if p.eat(")") { alloc::vec::Vec::new() } else { p.list(")", crate::Parser::ty)? };
+                p.ty()?;
+                Ok(ts.into_iter().map(|t| t.owned()).collect())
+            })
+            .ok();
+        }
+        let domain = self.inner()?.trim().strip_prefix('[')?.strip_suffix(']')?.split_once("->")?.0;
+        crate::Parser::read(domain.trim(), |p| p.ty()).ok().map(|t| alloc::vec![t.owned()])
+    }
+
     pub fn shaped_elem(&self) -> Option<Type<'static>> {
+        // `!wasmssa<local ref to t>`: `t`
+        if self.name == "wasmssa"
+            && let Some(t) = self.inner()?.strip_prefix("local ref to ")
+        {
+            return crate::Parser::read(t.trim(), |p| p.ty()).ok().map(|t| t.owned());
+        }
+        // `!smt.array<[domain -> range]>` and `!smt.func<(domain..) range>`: the range
+        if self.name == "smt.array" {
+            let range = self.inner()?.trim().strip_prefix('[')?.strip_suffix(']')?.rsplit_once("->")?.1;
+            return crate::Parser::read(range.trim(), |p| p.ty()).ok().map(|t| t.owned());
+        }
+        if self.name == "smt.func" {
+            let inner = self.inner()?.trim().strip_prefix('(')?;
+            let mut depth = 0usize;
+            let close = inner.char_indices().find_map(|(i, c)| match c {
+                '(' | '<' | '[' => { depth += 1; None }
+                ')' if depth == 0 => Some(i),
+                ')' | '>' | ']' => { depth = depth.saturating_sub(1); None }
+                _ => None,
+            })?;
+            return crate::Parser::read(inner[close + 1..].trim(), |p| p.ty()).ok().map(|t| t.owned());
+        }
         let body = self.body.as_deref()?.strip_prefix('<')?;
         let mut depth = 0usize;
         let end = body.char_indices().find_map(|(i, c)| {
@@ -619,6 +658,8 @@ pub enum Infer {
     Same(&'static str),
     Is(&'static str),
     ElemOf(&'static str),
+    /// The domain of an `!smt.array<[domain -> range]>`
+    DomainOf(&'static str),
     Width(&'static str),
     Svbool(&'static str),
     OuterTile(&'static str),
@@ -816,6 +857,8 @@ pub enum Elem<'f> {
     /// `prop-dict`: the properties the format spells nowhere else, as `<{...}>`
     PropDict,
     Group { anchor: &'f str, elems: Vec<Elem<'f>> },
+    /// `(then^):(other)?`: `then` where its anchor is there, else `other`
+    Either { anchor: &'f str, then: Vec<Elem<'f>>, other: Vec<Elem<'f>> },
     Zip { integers: &'f str, values: &'f str },
     Custom { name: &'f str, parts: Vec<Elem<'f>> },
     /// `custom<Name>(args)` read and printed by Rust code of its own (`crate::directives`)
@@ -922,7 +965,7 @@ impl<'f> Elem<'f> {
                 rest = tail.strip_prefix('^').unwrap_or(tail);
                 continue;
             }
-            if let Some(after) = rest.strip_prefix("oilist(") {
+            if let Some(after) = rest.strip_prefix("oilist(").or_else(|| rest.strip_prefix("oilist (")) {
                 let (elem, tail) = Self::oilist(after, op)?;
                 out.push(elem);
                 rest = tail;
@@ -941,7 +984,13 @@ impl<'f> Elem<'f> {
                 Some('(') => {
                     let (elems, tail) = Self::list(&rest[1..], op)?;
                     let anchor = Self::anchor(&rest[1..]).ok_or_else(|| bad("a group needs an anchor `$x^`".into()))?;
-                    (Self::Group { anchor, elems }, tail.strip_prefix(")?").ok_or_else(|| bad("a group must end with `)?`".into()))?)
+                    // `(then^):(other)?`
+                    if let Some(other) = tail.strip_prefix(')').map(str::trim_start).and_then(|t| t.strip_prefix(':')).map(str::trim_start).and_then(|t| t.strip_prefix('(')) {
+                        let (other, tail) = Self::list(other, op)?;
+                        (Self::Either { anchor, then: elems, other }, tail.strip_prefix(")?").ok_or_else(|| bad("an alternative must end with `)?`".into()))?)
+                    } else {
+                        (Self::Group { anchor, elems }, tail.strip_prefix(")?").ok_or_else(|| bad("a group must end with `)?`".into()))?)
+                    }
                 }
                 _ if rest.starts_with("attr-dict-with-keyword") => (Self::AttrDict(true), &rest["attr-dict-with-keyword".len()..]),
                 _ if rest.starts_with("attr-dict") => (Self::AttrDict(false), &rest["attr-dict".len()..]),
@@ -1036,6 +1085,10 @@ impl<'f> Elem<'f> {
         for e in elems {
             match e {
                 Self::Group { elems, .. } | Self::Custom { parts: elems, .. } | Self::Native { args: elems, .. } | Self::OiList(elems) => Self::flatten(elems, out),
+                Self::Either { then, other, .. } => {
+                    Self::flatten(then, out);
+                    Self::flatten(other, out);
+                }
                 e => out.push(e),
             }
         }
@@ -1047,6 +1100,10 @@ impl<'f> Elem<'f> {
                 Self::Var(n) | Self::QVar(n) => out.push(n),
                 Self::Zip { integers, values } => out.extend([integers, values]),
                 Self::Group { elems, .. } | Self::Custom { parts: elems, .. } | Self::Native { args: elems, .. } | Self::OiList(elems) => Self::names(elems, out),
+                Self::Either { then, other, .. } => {
+                    Self::names(then, out);
+                    Self::names(other, out);
+                }
                 _ => {}
             }
         }

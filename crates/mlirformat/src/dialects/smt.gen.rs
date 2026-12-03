@@ -62,9 +62,7 @@ pub struct AndOp<'a> {
 /// This operation performs a function application as described in the
 /// [SMT-LIB 2.7 standard](https://smt-lib.org/papers/smt-lib-reference-v2.7-r2025-02-05.pdf).
 /// It is part of the language itself rather than a theory or logic.
-///
-/// Generic form only (result type `result` inferred in C++).
-#[mlir::op("smt.apply_func", results(result))]
+#[mlir::op("smt.apply_func", format = "$func `(` $args `)` attr-dict `:` qualified(type($func))", results(result))]
 pub struct ApplyFuncOp<'a> {
     #[slot(func_ty)]
     pub func: ValueId,
@@ -72,7 +70,9 @@ pub struct ApplyFuncOp<'a> {
     pub args: Vec<ValueId>,
     #[dtype(strip = "smt.func")]
     pub func_ty: Type<'a>,
+    #[dtype(domain = func_ty)]
     pub args_ty: Vec<Type<'a>>,
+    #[dtype(el = func_ty)]
     pub result: Type<'a>,
 }
 
@@ -94,12 +94,11 @@ pub struct ApplyFuncOp<'a> {
 ///
 /// In SMT-LIB, this is frequently written as
 /// `((as const (Array Int Bool)) value)`.
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("smt.array.broadcast", results(result))]
+#[mlir::op("smt.array.broadcast", format = "$value attr-dict `:` qualified(type($result))", results(result))]
 pub struct ArrayBroadcastOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
+    #[dtype(el = result)]
     pub value_ty: Type<'a>,
     #[dtype(strip = "smt.array")]
     pub result: Type<'a>,
@@ -111,9 +110,7 @@ pub struct ArrayBroadcastOp<'a> {
 /// index. The semantics are equivalent to the `select` operator defined in the
 /// [SMT ArrayEx theory](https://smtlib.cs.uiowa.edu/Theories/ArraysEx.smt2) of
 /// the SMT-LIB standard 2.7.
-///
-/// Generic form only (result type `result` inferred in C++).
-#[mlir::op("smt.array.select", results(result))]
+#[mlir::op("smt.array.select", format = "$array `[` $index `]` attr-dict `:` qualified(type($array))", results(result))]
 pub struct ArraySelectOp<'a> {
     #[slot(array_ty)]
     pub array: ValueId,
@@ -121,7 +118,9 @@ pub struct ArraySelectOp<'a> {
     pub index: ValueId,
     #[dtype(strip = "smt.array")]
     pub array_ty: Type<'a>,
+    #[dtype(domain = array_ty)]
     pub index_ty: Type<'a>,
+    #[dtype(el = array_ty)]
     pub result: Type<'a>,
 }
 
@@ -132,9 +131,7 @@ pub struct ArraySelectOp<'a> {
 /// The semantics are equivalent to the 'store' operator described in the
 /// [SMT ArrayEx theory](https://smtlib.cs.uiowa.edu/Theories/ArraysEx.smt2) of
 /// the SMT-LIB standard 2.7.
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("smt.array.store", results(result))]
+#[mlir::op("smt.array.store", format = "$array `[` $index `]` `,` $value attr-dict `:` qualified(type($array))", results(result))]
 pub struct ArrayStoreOp<'a> {
     #[slot(result)]
     pub array: ValueId,
@@ -142,7 +139,9 @@ pub struct ArrayStoreOp<'a> {
     pub index: ValueId,
     #[slot(value_ty)]
     pub value: ValueId,
+    #[dtype(domain = result)]
     pub index_ty: Type<'a>,
+    #[dtype(el = result)]
     pub value_ty: Type<'a>,
     #[dtype(strip = "smt.array")]
     pub result: Type<'a>,
@@ -596,9 +595,7 @@ pub struct ConcatOp<'a> {
 /// Note that this operation cannot be marked as Pure since two operations (even
 /// with the same identifier string) could then be CSEd, leading to incorrect
 /// behavior.
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("smt.declare_fun", results(result))]
+#[mlir::op("smt.declare_fun", format = "($namePrefix^)? attr-dict `:` qualified(type($result))", results(result))]
 pub struct DeclareFunOp<'a> {
     #[attr(name = "namePrefix")]
     pub name_prefix: Option<Attribute<'a>>,
@@ -698,9 +695,7 @@ pub struct EqOp<'a> {
 /// adding custom attributes to provide solvers with additional metadata, e.g.,
 /// hints such as above mentioned attributes. They are not part of the standard
 /// themselves, but supported by common SMT solvers (e.g., Z3).
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("smt.exists", results(result))]
+#[mlir::op("smt.exists", format = "($boundVarNames^)? (`no_pattern` $noPattern^)? (`weight` $weight^)? attr-dict-with-keyword $body (`patterns` $patterns^)?", results(result))]
 pub struct ExistsOp<'a> {
     #[attr(int = "i32", default = "0")]
     pub weight: Option<Attribute<'a>>,
@@ -774,9 +769,7 @@ pub struct ExtractOp<'a> {
 /// adding custom attributes to provide solvers with additional metadata, e.g.,
 /// hints such as above mentioned attributes. They are not part of the standard
 /// themselves, but supported by common SMT solvers (e.g., Z3).
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("smt.forall", results(result))]
+#[mlir::op("smt.forall", format = "($boundVarNames^)? (`no_pattern` $noPattern^)? (`weight` $weight^)? attr-dict-with-keyword $body (`patterns` $patterns^)?", results(result))]
 pub struct ForallOp<'a> {
     #[attr(int = "i32", default = "0")]
     pub weight: Option<Attribute<'a>>,
@@ -1157,9 +1150,7 @@ pub struct XOrOp<'a> {
 }
 
 /// `smt.yield`: terminator operation for various regions of SMT operations
-///
-/// Generic form only (custom form not matched yet).
-#[mlir::op("smt.yield")]
+#[mlir::op("smt.yield", format = "($values^ `:` qualified(type($values)))? attr-dict")]
 pub struct YieldOp<'a> {
     #[slot(values_ty)]
     pub values: Vec<ValueId>,

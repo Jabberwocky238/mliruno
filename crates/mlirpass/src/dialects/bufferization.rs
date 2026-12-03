@@ -86,7 +86,8 @@ mod bufferizable {
         }
 
         pub(crate) fn mem_cpy(&mut self, from: ValueId, to: ValueId) {
-            self.emit(memref::CopyOp::new(from, to, self[from].ty.clone(), self[to].ty.clone()));
+            let (ft, tt) = (self.body[from].ty.clone(), self.body[to].ty.clone());
+            self.emit(memref::CopyOp::new(from, to, ft, tt));
         }
     }
 

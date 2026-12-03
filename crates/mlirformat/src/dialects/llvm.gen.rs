@@ -1809,9 +1809,7 @@ pub struct ICmpOp<'a> {
 ///   %res = llvm.call @foo(%value) : i64 -> f32
 /// }
 /// ```
-///
-/// Generic form only (directive `custom<LLVMLinkage>`).
-#[mlir::op("llvm.mlir.ifunc")]
+#[mlir::op("llvm.mlir.ifunc", format = "custom<LLVMLinkage>($linkage) ($visibility_^)? ($unnamed_addr^)? $sym_name `:` $i_func_type `,` $resolver_type $resolver attr-dict")]
 pub struct IFuncOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

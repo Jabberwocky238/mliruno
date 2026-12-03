@@ -1,7 +1,7 @@
 use crate::{insertion_chain};
 use alloc::vec::Vec;
 use mlirformat::Error;
-use crate::{Body, OpData, OpId, ValueId};
+use crate::{Body, OpId, ValueId};
 use mlirformat::spirv;
 
 #[crate::pass("spirv-rewrite-inserts", on = "spirv.module")]
@@ -18,9 +18,10 @@ pub fn spirv_rewrite_inserts<'a>(body: &mut Body<'a>, module: OpId) -> Result<()
         let last = *chain.last().expect("a chain");
         let parts: Vec<ValueId> = chain.iter().map(|o| body[*o].operands()[0]).collect();
         let ty = body[body[last].results[0]].ty.clone();
-        let mut data = OpData::build("spirv.CompositeConstruct").operands(&parts);
-        data.loc = body[last].loc();
-        let c = body.create(data, &[ty]);
+        let types = body.types(&parts);
+        let c = body.emit(mlirformat::spirv::CompositeConstructOp::new(parts, types, ty));
+        let loc = body[last].loc();
+        body[c].set_loc(loc);
         body.insert_before(c, last);
         let (from, to) = (body[last].results[0], body[c].results[0]);
         body.replace_all_uses(from, to);

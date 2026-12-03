@@ -341,8 +341,8 @@ impl TargetEnv {
         if types.iter().any(|t| !Self::is_spirv_type(t)) {
             return false;
         }
-        if d.name() == "spirv.GlobalVariable"
-            && let Some(Attribute::Type(t)) = d.get("type")
+        if let Some(g) = d.typed::<mlirformat::spirv::GlobalVariableOp>()
+            && let Attribute::Type(t) = &g.type_
         {
             types.push(t.clone());
         }

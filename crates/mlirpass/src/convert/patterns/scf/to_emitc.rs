@@ -6,7 +6,7 @@ use crate::patterns;
 use mlirformat::{emitc, Attribute, Type};
 use mlirformat::emitc_types::EmitcType;
 
-use crate::{ConversionRewriter, OpData, OpId, RegionId, ValueId};
+use crate::{ConversionRewriter, OpId, RegionId, ValueId};
 use crate::prelude::*;
 
 type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
@@ -18,8 +18,7 @@ pub struct ScfToEmitc;
 #[patterns(converter)]
 impl ScfToEmitc {
     fn variable<'a>(cr: &mut Cr<'_, 'a, '_>, ty: &Type<'a>) -> ValueId {
-        let data = OpData::build("emitc.variable").with("value", Attribute::dialect("emitc.opaque", "<\"\">"));
-        cr.build(data, EmitcType::lvalue(ty))
+        cr.emit(emitc::VariableOp::new(Attribute::dialect("emitc.opaque", "<\"\">"), EmitcType::lvalue(ty)))
     }
 
     fn result_vars<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId) -> Option<Vars<'a>> {
@@ -84,7 +83,8 @@ impl ScfToEmitc {
         let Some(vars) = Self::result_vars(cr, op) else { return false };
         Self::assign(cr, &ops[3..], &vars);
         let iv = cr.ty(ops[0]);
-        let new = cr.rw.create_with(OpData::build("emitc.for").operands(&ops[..3]), &[], |b, f| {
+        let region = cr.rw.new_region();
+        let new = cr.rw.emit_with(alloc::boxed::Box::new(emitc::ForOp::new(ops[0], ops[1], ops[2], region, iv.clone())), |b, f| {
             let r = b.add_region(f);
             b.add_block(r, &[(iv, None)]);
         });
@@ -114,7 +114,9 @@ impl ScfToEmitc {
     fn if_op<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], _: scf_hand::If<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(vars) = Self::result_vars(cr, op) else { return false };
-        let new = cr.rw.create_with(OpData::build("emitc.if").operands(&ops[..1]), &[], |b, f| {
+        let (then_region, else_region) = (cr.rw.new_region(), cr.rw.new_region());
+        let ct = cr.ty(ops[0]);
+        let new = cr.rw.emit_with(alloc::boxed::Box::new(emitc::IfOp::new(ops[0], then_region, else_region, ct)), |b, f| {
             b.add_region(f);
             b.add_region(f);
         });
@@ -137,7 +139,10 @@ impl ScfToEmitc {
         let Some(vars) = Self::result_vars(cr, op) else { return false };
         let cases = cr.rw.body[op].get("cases").unwrap_or(Attribute::Unit);
         let from = cr.rw.body[op].regions();
-        let new = cr.rw.create_with(OpData::build("emitc.switch").operands(&ops[..1]).with("cases", cases), &[], |b, f| {
+        let default_region = cr.rw.new_region();
+        let case_regions = (1..from.len()).map(|_| cr.rw.new_region()).collect();
+        let at = cr.ty(ops[0]);
+        let new = cr.rw.emit_with(alloc::boxed::Box::new(emitc::SwitchOp::new(ops[0], cases, default_region, case_regions, at)), |b, f| {
             for _ in &from {
                 b.add_region(f);
             }
@@ -179,10 +184,10 @@ impl ScfToEmitc {
     fn do_while<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, loop_vars: &Vars<'a>, results: &Vars<'a>) -> bool {
         let i1 = Type::int(1);
         let cond_var = Self::variable(cr, &i1);
-        let lowered = cr.rw.create_with(OpData::build("emitc.do"), &[], |b, d| {
+        let lowered = { let __region_body_region = cr.rw.new_region(); let __region_condition_region = cr.rw.new_region(); cr.rw.emit_with(alloc::boxed::Box::new(emitc::DoOp::new(__region_body_region, __region_condition_region)), |b, d| {
             b.add_region(d);
             b.add_region(d);
-        });
+        }) };
         let [before, after] = cr.rw.body[op].regions()[..] else { return false };
         let Some(current) = cr.current else { return false };
         if cr.convert_region_types(before, current, None).is_none() || cr.convert_region_types(after, current, None).is_none() {
@@ -203,10 +208,10 @@ impl ScfToEmitc {
         cr.rw.emit(emitc::AssignOp::new(cond_var, condition, cr.rw.body[cond_var].ty.clone(), cr.rw.body[condition].ty.clone()));
         let after_block = cr.rw.body[after].blocks[0];
         if cr.rw.body.len_ops(after_block) > 1 {
-            let if_op = cr.rw.create_with(OpData::build("emitc.if").operands(&[condition]), &[], |b, f| {
+            let if_op = { let __region_then_region = cr.rw.new_region(); let __region_else_region = cr.rw.new_region(); cr.rw.emit_with(alloc::boxed::Box::new(emitc::IfOp::new(condition, __region_then_region, __region_else_region, Type::I1)), |b, f| {
                 b.add_region(f);
                 b.add_region(f);
-            });
+            }) };
             let then = cr.rw.body[if_op].regions()[0];
             let if_body = cr.rw.body.add_block(then, &[]);
             cr.rw.set_end(if_body);
@@ -221,10 +226,10 @@ impl ScfToEmitc {
         let cond_block = cr.rw.body.add_block(cond_region, &[]);
         cr.rw.set_start(cond_block);
         let lv = EmitcType::lvalue(&i1);
-        let expr = cr.rw.create_with(OpData::build("emitc.expression").operands(&[cond_var]), core::slice::from_ref(&i1), |b, e| {
+        let expr = { let __region_region = cr.rw.new_region(); cr.rw.emit_with(alloc::boxed::Box::new(emitc::ExpressionOp::new(alloc::vec![cond_var], false, __region_region, alloc::vec![cr.rw.body[cond_var].ty.clone()], i1.clone())), |b, e| {
             let r = b.add_region(e);
             b.add_block(r, &[(lv, None)]);
-        });
+        }) };
         let expr_block = cr.rw.body.top_block(expr);
         cr.rw.set_start(expr_block);
         let arg = cr.rw.body[expr_block].args[0];

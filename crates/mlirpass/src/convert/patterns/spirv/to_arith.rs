@@ -1,9 +1,8 @@
 use alloc::vec::Vec;
 
-use alloc::vec;
 
 use mlirformat::arith::{CmpFPredicate, CmpIPredicate};
-use mlirformat::{arith, math, spirv, vector, vector_hand, Attribute, NamedAttr, Op, Type};
+use mlirformat::{arith, math, spirv, vector, vector_hand, Attribute, Type};
 
 use crate::{Attrs, ConversionRewriter, OpId, ValueId, patterns};
 
@@ -66,19 +65,19 @@ pub struct SpirvToArith;
 #[map(spirv::UGreaterThanOp => arith::CmpI, via = Self::cmp(CmpIPredicate::ugt as i64))]
 impl SpirvToArith {
     /// `op` as a `T` of the same operands and result type
-    fn plain<'a, T: Op<'a> + Clone>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        Self::generic::<T>(cr, op, operands, Vec::new())
+    fn plain<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+        let Some(ops) = Cr::one_to_one(operands) else { return false };
+        let ty = cr.rw.body.result_ty(op);
+        let new = T::from_operands(&cr.rw.body, &ops, ty);
+        cr.replace_by(op, new);
+        true
     }
 
     /// `op` as a comparison `T` of predicate `pred`
-    fn cmp<'a, T: Op<'a> + Clone>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], pred: i64) -> bool {
-        Self::generic::<T>(cr, op, operands, vec![NamedAttr::of("predicate", Attribute::i64(pred))])
-    }
-
-    fn generic<'a, T: Op<'a> + Clone>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], attrs: Vec<NamedAttr<'a>>) -> bool {
+    fn cmp<'a, T: crate::convert::from_operands::FromCompare<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], pred: i64) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
-        let ty = cr.rw.body[cr.rw.body[op].results[0]].ty.clone();
-        let Some(new) = cr.rw.body.generic::<T>(&ops, vec![ty], attrs) else { return false };
+        let ty = cr.rw.body.result_ty(op);
+        let new = T::from_compare(&cr.rw.body, pred, ops[0], ops[1], ty);
         cr.replace_by(op, new);
         true
     }

@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use crate::patterns;
 use mlirformat::emitc::CmpPredicate;
-use mlirformat::{arith, emitc, Attribute, Op, ShapedKind, Type};
+use mlirformat::{arith, emitc, Attribute, ShapedKind, Type};
 use mlirformat::emitc_types::EmitcType;
 
 use crate::Emitc;
@@ -15,7 +15,6 @@ type Cr<'r, 'a, 'p> = ConversionRewriter<'r, 'a, 'p>;
 pub struct ArithToEmitc;
 
 #[patterns(converter)]
-#[map(arith::Constant => emitc::ConstantOp, via = Self::constant)]
 #[map(arith::AddF => emitc::AddOp, via = Self::plain)]
 #[map(arith::DivF => emitc::DivOp, via = Self::plain)]
 #[map(arith::DivSI => emitc::DivOp, via = Self::plain)]
@@ -33,8 +32,6 @@ pub struct ArithToEmitc;
 #[map(arith::ShLI => emitc::BitwiseLeftShiftOp, via = Self::shift(true))]
 #[map(arith::ShRSI => emitc::BitwiseRightShiftOp, via = Self::shift(false))]
 #[map(arith::ShRUI => emitc::BitwiseRightShiftOp, via = Self::shift(true))]
-#[map(arith::CmpF => emitc::CmpOp, via = Self::cmpf)]
-#[map(arith::CmpI => emitc::CmpOp, via = Self::cmpi)]
 #[map(arith::NegF => emitc::UnaryMinusOp, via = Self::negf)]
 #[map(arith::Select => emitc::ConditionalOp, via = Self::select)]
 #[map(arith::TruncI => emitc::CastOp, via = Self::cast(true))]
@@ -55,13 +52,13 @@ impl ArithToEmitc {
     }
 
     /// `T` of `operands` and result type `ty`, replacing `op`
-    fn replace<'a, T: Op<'a> + Clone>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[ValueId], ty: Type<'a>) {
+    fn replace<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[ValueId], ty: Type<'a>) {
         let v = cr.emitc::<T>(operands, ty);
         cr.replace_values(op, &[v]);
     }
 
-    fn constant<'a, T: Op<'a> + Clone>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>]) -> bool {
-        let Some(c) = cr.rw.body[op].typed::<arith::Constant>().cloned() else { return false };
+    #[convert(arith::Constant)]
+    fn constant<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, _: &[Vec<ValueId>], c: arith::Constant<'a>) -> bool {
         let Some(ty) = cr.converted_result(op) else { return false };
         if matches!(c.result, Type::Shaped(ref s) if s.kind == ShapedKind::MemRef) {
             return false;
@@ -70,14 +67,14 @@ impl ArithToEmitc {
         true
     }
 
-    fn plain<'a, T: Op<'a> + Clone>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn plain<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = cr.converted_result(op) else { return false };
         Self::replace::<T>(cr, op, &ops, ty);
         true
     }
 
-    fn unsigned_binary<'a, T: Op<'a> + Clone>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn unsigned_binary<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = cr.converted_result(op).filter(|t| matches!(t, Type::Integer { .. })) else { return false };
         let u = Emitc::signedness(&ty, true);
@@ -94,7 +91,7 @@ impl ArithToEmitc {
         o.typed::<arith::AddI>().map(|x| x.overflow_flags.clone()).or_else(|| o.typed::<arith::SubI>().map(|x| x.overflow_flags.clone())).or_else(|| o.typed::<arith::MulI>().map(|x| x.overflow_flags.clone())).flatten()
     }
 
-    fn integer<'a, T: Op<'a> + Clone>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn integer<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = cr.converted_result(op).filter(EmitcType::integral) else { return false };
         if Emitc::i1(&ty) {
@@ -107,7 +104,7 @@ impl ArithToEmitc {
         true
     }
 
-    fn bitwise<'a, T: Op<'a> + Clone>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn bitwise<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = cr.converted_result(op).filter(|t| matches!(t, Type::Integer { .. })) else { return false };
         if Emitc::i1(&ty) {
@@ -119,8 +116,8 @@ impl ArithToEmitc {
         true
     }
 
-    fn cmpi<'a, T: Op<'a> + Clone>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        let Some(c) = cr.rw.body[op].typed::<arith::CmpI>().cloned() else { return false };
+    #[convert(arith::CmpI)]
+    fn cmpi<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], c: arith::CmpI<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let ty = cr.ty(ops[0]);
         if !EmitcType::integral(&ty) {
@@ -135,7 +132,7 @@ impl ArithToEmitc {
         true
     }
 
-    fn negf<'a, T: Op<'a> + Clone>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn negf<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let ty = cr.ty(ops[0]);
         if matches!(&ty, Type::Shaped(s) if s.kind != ShapedKind::MemRef) || !EmitcType::supported_float(&ty) {
@@ -145,7 +142,7 @@ impl ArithToEmitc {
         true
     }
 
-    fn select<'a, T: Op<'a> + Clone>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn select<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = cr.converted_result(op) else { return false };
         if cr.ty(ops[0]) != Type::int(1) {
@@ -155,7 +152,7 @@ impl ArithToEmitc {
         true
     }
 
-    fn itof<'a, T: Op<'a> + Clone>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn itof<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let ot = cr.ty(ops[0]);
         let Some(dst) = cr.converted_result(op).filter(|t| EmitcType::supported_int(&ot) && EmitcType::supported_float(t)) else { return false };
@@ -170,7 +167,7 @@ impl ArithToEmitc {
         true
     }
 
-    fn ftoi<'a, T: Op<'a> + Clone>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn ftoi<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         if !EmitcType::supported_float(&cr.ty(ops[0])) {
             return false;
@@ -186,7 +183,7 @@ impl ArithToEmitc {
         true
     }
 
-    fn fp_cast<'a, T: Op<'a> + Clone>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
+    fn fp_cast<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let rounded = cr.rw.body[op].typed::<arith::TruncF>().is_some_and(|t| t.roundingmode.is_some());
         if !EmitcType::supported_float(&cr.ty(ops[0])) || rounded {
@@ -197,14 +194,14 @@ impl ArithToEmitc {
         true
     }
 
-    fn through<'a, T: Op<'a> + Clone>(cr: &mut Cr<'_, 'a, '_>, op: OpId, ops: &[ValueId], arith: Type<'a>, ty: Type<'a>) {
+    fn through<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, ops: &[ValueId], arith: Type<'a>, ty: Type<'a>) {
         let (l, r) = (cr.emitc_cast(ops[0], arith.clone()), cr.emitc_cast(ops[1], arith.clone()));
         let v = cr.emitc::<T>(&[l, r], arith);
         let res = cr.emitc_cast(v, ty);
         cr.replace_values(op, &[res]);
     }
 
-    fn shift<'a, T: Op<'a> + Clone>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], unsigned: bool) -> bool {
+    fn shift<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], unsigned: bool) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ty) = cr.converted_result(op).filter(EmitcType::integral) else { return false };
         if Emitc::i1(&ty) {
@@ -243,8 +240,8 @@ impl ArithToEmitc {
         true
     }
 
-    fn cmpf<'a, T: Op<'a> + Clone>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>]) -> bool {
-        let Some(c) = cr.rw.body[op].typed::<arith::CmpF>().cloned() else { return false };
+    #[convert(arith::CmpF)]
+    fn cmpf<'a>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], c: arith::CmpF<'a>) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let (l, r) = (ops[0], ops[1]);
         if !matches!(cr.ty(r), Type::Float(_)) {
@@ -281,7 +278,7 @@ impl ArithToEmitc {
         if unordered { cr.emitc::<emitc::LogicalOrOp>(&[a, b], Type::int(1)) } else { cr.emitc::<emitc::LogicalAndOp>(&[a, b], Type::int(1)) }
     }
 
-    fn cast<'a, T: Op<'a> + Clone>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], unsigned: bool) -> bool {
+    fn cast<'a, T: crate::convert::from_operands::FromOperands<'a>>(cr: &mut Cr<'_, 'a, '_>, op: OpId, operands: &[Vec<ValueId>], unsigned: bool) -> bool {
         let Some(ops) = Cr::one_to_one(operands) else { return false };
         let Some(ret) = cr.converted_result(op).filter(EmitcType::integral) else { return false };
         let [input] = ops[..] else { return false };

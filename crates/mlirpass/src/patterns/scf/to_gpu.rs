@@ -1,11 +1,12 @@
 use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
+use mlirformat::{gpu_hand, scf_hand};
 
 use mlirformat::{AffineExpr, AffineMap, Attribute, EffectKind, Type};
 
 use crate::AffineExpand;
-use crate::{Body, ConversionPattern, ConversionPatterns, ConversionRewriter, Mapping, OpData, OpId, ValueId};
+use crate::{Body, ConversionPattern, ConversionPatterns, ConversionRewriter, Mapping, OpId, ValueId};
 use mlirformat::{gpu, scf};
 use mlirformat::memref;
 use mlirformat::{affine_ops, arith};
@@ -77,7 +78,7 @@ impl Body<'_> {
 
     fn may_alias(&self, a: ValueId, b: ValueId) -> bool {
         let base = |mut v: ValueId| {
-            while let Some(d) = self.def_op(v).filter(|d| (self[*d].is::<memref::SubViewOp>() || self[*d].is::<memref::CastOp>() || self[*d].is::<memref::ViewOp>() || self[*d].is::<memref::ReinterpretCastOp>() || self[*d].is::<memref::CollapseShapeOp>() || self[*d].is::<memref::ExpandShapeOp>())) {
+            while let Some(d) = self.def_op(v).filter(|d| self[*d].is::<memref::SubViewOp>() || self[*d].is::<memref::CastOp>() || self[*d].is::<memref::ViewOp>() || self[*d].is::<memref::ReinterpretCastOp>() || self[*d].is::<memref::CollapseShapeOp>() || self[*d].is::<memref::ExpandShapeOp>()) {
                 v = self[d].operands()[0];
             }
             v
@@ -86,7 +87,7 @@ impl Body<'_> {
         if a == b {
             return true;
         }
-        let alloc = |v: ValueId| self.def_op(v).is_some_and(|d| (self[d].is::<memref::AllocOp>() || self[d].is::<memref::AllocaOp>()));
+        let alloc = |v: ValueId| self.def_op(v).is_some_and(|d| self[d].is::<memref::AllocOp>() || self[d].is::<memref::AllocaOp>());
         let arg = |v: ValueId| self.def_op(v).is_none();
         !((alloc(a) && alloc(b)) || (alloc(a) && arg(b)) || (arg(a) && alloc(b)))
     }
@@ -221,9 +222,9 @@ impl ParallelToLaunch {
                 cr.rw.ip = saved;
                 if !precise {
                     let cmp = { let v1 = map.get(ub); cr.emit(arith::CmpI::new(arith::CmpIPredicate::try_from((2) as i64).expect("case"), new_index, v1, cr.ty(new_index), Type::I1)) };
-                    let mut data = OpData::build("scf.if").operands(&[cmp]);
-                    data.loc = loc.clone();
-                    let if_op = cr.rw.create_with(data, &[], |b, o| {
+                    let (then_region, else_region) = (cr.rw.new_region(), cr.rw.new_region());
+                    let if_op = cr.rw.emit_with(alloc::boxed::Box::new(scf_hand::If::new(cmp, then_region, else_region, Type::I1, alloc::vec![])), |b, o| {
+                        b[o].set_loc(loc.clone());
                         let then = b.add_region(o);
                         b.add_region(o);
                         let blk = b.add_block(then, &[]);
@@ -235,9 +236,10 @@ impl ParallelToLaunch {
                     work.push(Work::Leave);
                 }
             } else {
-                let mut data = OpData::build("scf.for").operands(&[map.get(lb), map.get(ub), map.get(step)]);
-                data.loc = loc.clone();
-                let for_op = cr.rw.create_with(data, &[], |b, o| {
+                let region = cr.rw.new_region();
+                let lbt = cr.ty(map.get(lb));
+                let for_op = cr.rw.emit_with(alloc::boxed::Box::new(scf_hand::For::new(map.get(lb), map.get(ub), map.get(step), alloc::vec![], false, region, lbt, alloc::vec![])), |b, o| {
+                    b[o].set_loc(loc.clone());
                     let r = b.add_region(o);
                     let blk = b.add_block(r, &[(Type::Index, loc.clone())]);
                     let y = b.emit(scf::YieldOp::new(alloc::vec![], alloc::vec![]));
@@ -283,14 +285,14 @@ impl ParallelToLaunch {
         let loc = cr.rw.body[par].loc();
         cr.rw.set_before(par);
         let one = Self::index(cr, 1);
-        let mut data = OpData::build("gpu.launch").operands(&[one; 6]).with("operandSegmentSizes", Attribute::dense_i32(&[0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0]));
-        data.loc = loc.clone();
-        let launch = cr.rw.create_with(data, &[], |b, o| {
+        let region = cr.rw.new_region();
+        let launch = gpu_hand::LaunchOp::new(alloc::vec![], one, one, one, one, one, one, alloc::vec![], alloc::vec![], alloc::vec![], alloc::vec![], false, None, None, None, region, alloc::vec![], Type::Index, Type::int(32), alloc::vec![]);
+        let launch = cr.rw.emit_with(alloc::boxed::Box::new(launch), |b, o| {
+            b[o].set_loc(loc.clone());
             let r = b.add_region(o);
             let blk = b.add_block(r, &vec![(Type::Index, loc.clone()); 12]);
-            let mut t = OpData::build("gpu.terminator");
-            t.loc = loc.clone();
-            let t = b.create(t, &[]);
+            let t = b.emit(gpu::TerminatorOp::new());
+            b[t].set_loc(loc.clone());
             b.insert(t, blk, None);
         });
         let block = cr.rw.body[cr.rw.body[launch].regions()[0]].blocks[0];
@@ -333,9 +335,9 @@ impl ParallelToLaunch {
                         return false;
                     }
                     let ty = cr.rw.body[value].ty.clone();
-                    let mut data = OpData::build("gpu.all_reduce").operands(&[value]);
-                    data.loc = loc.clone();
-                    let red = cr.rw.create_with(data, &[ty], |b, o| {
+                    let body_region = cr.rw.new_region();
+                    let red = cr.rw.emit_with(alloc::boxed::Box::new(gpu::AllReduceOp::new(value, None, false, body_region, ty)), |b, o| {
+                        b[o].set_loc(loc.clone());
                         b.add_region(o);
                     });
                     let r0 = cr.rw.body[parent].results[0];

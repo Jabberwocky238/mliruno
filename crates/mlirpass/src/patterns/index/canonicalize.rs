@@ -1,6 +1,6 @@
 use mlirformat::{Attribute, Const, Type};
 
-use crate::{Body, Fold, Folded, OpData, OpId};
+use crate::{Body, Fold, Folded, OpId};
 use mlirformat::ApInt;
 use mlirformat::index;
 

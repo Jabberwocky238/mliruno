@@ -9,7 +9,7 @@ use mlirformat::linalg_hand;
 use mlirformat::{arith, memref, tensor, AffineExpr, AffineMap, Attribute, Dim, Shaped, ShapedKind, Type};
 
 use crate::{Reshape};
-use crate::{ops, Body, Def, Mapping, MemrefLayout, OpData, OpId, PatternSet, Rewriter, ValueId};
+use crate::{ops, Body, Def, Mapping, MemrefLayout, OpId, PatternSet, Rewriter, ValueId};
 use mlirformat::Trait;
 use mlirformat::linalg;
 
@@ -225,20 +225,20 @@ impl Unit {
         let src_ty = rw.body[v].ty.clone();
         let o = match (sh.kind, s) {
             (ShapedKind::MemRef, _) if !sh.identity_layout() => return None,
-            (ShapedKind::MemRef, Strategy::ExtractInsertSlice) => return Some(Self::rank_reduce(rw, v, target, "memref.subview")),
+            (ShapedKind::MemRef, Strategy::ExtractInsertSlice) => return Some(Self::rank_reduce(rw, v, target)),
             (ShapedKind::MemRef, Strategy::ReassociativeReshape) => {
                 let result = Type::Shaped(alloc::boxed::Box::new(Shaped { kind: ShapedKind::MemRef, shape: Some(target.iter().map(|d| Dim::from(*d)).collect()), elem: sh.elem.clone(), extras: sh.extras.iter().filter(|a| !a.is_layout()).cloned().collect() }));
                 rw.emit(memref::CollapseShapeOp::new(v.into(), reassociation, src_ty, result))
             }
             (ShapedKind::Tensor, _) if sh.extras.iter().any(|a| !a.is_layout()) => return None,
-            (ShapedKind::Tensor, Strategy::ExtractInsertSlice) => return Some(Self::rank_reduce(rw, v, target, "tensor.extract_slice")),
+            (ShapedKind::Tensor, Strategy::ExtractInsertSlice) => return Some(Self::rank_reduce(rw, v, target)),
             (ShapedKind::Tensor, Strategy::ReassociativeReshape) => rw.emit(tensor::CollapseShapeOp::new(v.into(), reassociation, src_ty, Type::tensor(target, (*sh.elem).clone()))),
             _ => return None,
         };
         Some(rw.body[o].results[0])
     }
 
-    fn rank_reduce(rw: &mut Rewriter<'_, '_>, v: ValueId, target: &[i64], name: &str) -> ValueId {
+    fn rank_reduce(rw: &mut Rewriter<'_, '_>, v: ValueId, target: &[i64]) -> ValueId {
         let shape = rw.body[v].ty.dims().unwrap_or_default();
         if shape == target {
             return v;
@@ -250,8 +250,11 @@ impl Unit {
             Type::Shaped(sh) if sh.kind == ShapedKind::MemRef => ofr_subview_type(sh, &lists[0], &lists[1], &lists[2], &ofr_dropped(&sizes, target)).expect("a strided memref"),
             t => Type::tensor(target, t.element_type().clone()),
         };
-        let o = rw.create(OpData::sliced(name, &[v], &lists), &[ty]);
-        rw.body[o].results[0]
+        if matches!(&rw.body[v].ty, Type::Shaped(sh) if sh.kind == ShapedKind::MemRef) {
+            rw.put(crate::patterns::slice::subview(&rw.body, v, &lists, ty))
+        } else {
+            rw.put(crate::patterns::slice::extract_slice(&rw.body, v, &lists, ty))
+        }
     }
 
     #[ops(ix)]
@@ -280,7 +283,8 @@ impl Unit {
 
     fn expand_to<'a>(rw: &mut Rewriter<'_, 'a>, src: ValueId, r: &[Vec<i64>], ty: Type<'a>) -> ValueId {
         let shape = Self::expand_output_shape(rw, src, &ty.dims().unwrap_or_default(), r);
-        let o = rw.create(Rewriter::expand_data("tensor", src, &r.to_vec(), &shape), &[ty]);
+        let new = crate::Shapes::Tensor.expand(rw.body, src, &r.to_vec(), &shape, ty);
+        let o = rw.emit_box(new);
         rw.body[o].results[0]
     }
 
@@ -294,7 +298,7 @@ impl Unit {
             let rank = ot.dims().unwrap_or_default().len();
             let sizes = Self::mixed_sizes(rw, orig_dest);
             let lists = [vec![Ofr::C(0); rank], sizes, vec![Ofr::C(1); rank]];
-            return Some(rw.create_or_fold(OpData::sliced("tensor.insert_slice", &[v, orig_dest], &lists), &[ot])[0]);
+            return Some(rw.emit_or_fold(crate::patterns::slice::insert_slice(&rw.body, v, orig_dest, &lists))[0]);
         }
         Some(Self::expand_to(rw, v, r, ot))
     }
@@ -343,13 +347,12 @@ impl Unit {
         let iters: Vec<Attribute<'_>> = Self::iterators(rw.body, op).into_iter().enumerate().filter(|(i, _)| !unit.contains(i)).map(|(_, a)| a).collect();
         let nres = rw.body[op].results.len();
         let rts: Vec<Type<'_>> = news[ninputs..ninputs + nres].iter().map(|v| rw.body[*v].ty.clone()).collect();
-        let d = OpData::build("linalg.generic")
-            .operands(&news)
-            .with("indexing_maps", Attribute::Array(new_maps.iter().map(Attribute::from).collect()))
-            .with("iterator_types", Attribute::Array(iters))
-            .segments(&[ninputs, news.len() - ninputs]);
+        let region = rw.new_region();
+        let (ins, outs) = news.split_at(ninputs);
+        let (it, ot) = (rw.body.types(ins), rw.body.types(outs));
+        let d = linalg_hand::Generic::new(ins.to_vec(), outs.to_vec(), Attribute::Array(new_maps.iter().map(Attribute::from).collect()), Attribute::Array(iters), None, None, region, it, ot, rts);
         let old_region = rw.body[op].regions()[0];
-        let g = rw.create_with(d, &rts, |b, o| {
+        let g = rw.emit_with(alloc::boxed::Box::new(d), |b, o| {
             let r = b.add_region(o);
             b.clone_region_into(old_region, r, None, &mut Mapping::default());
         });
@@ -452,15 +455,11 @@ impl Unit {
         rw.set_before(op);
         let Some(c) = Self::collapse(rw, src, &ns, &reassoc, s) else { return false };
         let (dl, dh): (Vec<ValueId>, Vec<ValueId>) = (nl.iter().filter_map(Self::value).collect(), nh.iter().filter_map(Self::value).collect());
-        let mut ops = vec![c];
-        ops.extend(&dl);
-        ops.extend(&dh);
-        let mut d = OpData::build("tensor.pad").operands(&ops).segments(&[1, dl.len(), dh.len()]).with("static_low", Attribute::dense_i64(&Self::statics(&nl))).with("static_high", Attribute::dense_i64(&Self::statics(&nh)));
-        if nofold {
-            d.set("nofold", Attribute::Unit);
-        }
+        let region = rw.new_region();
+        let ct = rw.body[c].ty.clone();
+        let d = tensor::PadOp::new(c, dl, dh, Attribute::dense_i64(&Self::statics(&nl)), Attribute::dense_i64(&Self::statics(&nh)), nofold, region, ct, Type::Index, Type::Index, Type::tensor(&nr, elem.clone()));
         let rank = ns.len();
-        let np = rw.create_with(d, &[Type::tensor(&nr, elem.clone())], |b, o| {
+        let np = rw.emit_with(alloc::boxed::Box::new(d), |b, o| {
             let r = b.add_region(o);
             let blk = b.add_block(r, &vec![(Type::Index, None); rank]);
             let y = b.emit(tensor::YieldOp::new(value, b[value].ty.clone()));
@@ -525,22 +524,17 @@ impl Unit {
             outs[*k - ninputs] = Self::empty(rw, &dynamic, ty);
         }
         rw.set_before(op);
-        let mut all = ins.clone();
-        all.extend(&outs);
-        let mut d = OpData::build("linalg.generic")
-            .operands(&all)
-            .with("indexing_maps", Attribute::Array(new_maps.iter().map(Attribute::from).collect()))
-            .with("iterator_types", Attribute::Array(iters))
-            .segments(&[ins.len(), outs.len()]);
-        for a in &rw.body[op].attributes() {
-            if !d.attributes.iter().any(|x| x.name == a.name) {
-                d.attributes.push(a.clone());
-            }
-        }
         let rts: Vec<Type<'_>> = rw.body[op].results.iter().map(|r| rw.body[*r].ty.clone()).collect();
+        let kept: Vec<_> = rw.body[op].attributes().into_iter().filter(|a| !matches!(&*a.name, "indexing_maps" | "iterator_types" | "operandSegmentSizes")).collect();
+        let region = rw.new_region();
+        let (it, ot) = (rw.body.types(&ins), rw.body.types(&outs));
+        let d = linalg_hand::Generic::new(ins.clone(), outs.clone(), Attribute::Array(new_maps.iter().map(Attribute::from).collect()), Attribute::Array(iters), None, None, region, it, ot, rts);
         let body_ops = rw.body.block_ops(blk);
         let loc = rw.body[op].loc();
-        let g = rw.create_with(d, &rts, |b, o| {
+        let g = rw.emit_with(alloc::boxed::Box::new(d), |b, o| {
+            for a in kept {
+                b[o].set(&a.name, a.value.unwrap_or(Attribute::Unit));
+            }
             let r = b.add_region(o);
             let mut types: Vec<_> = args[..ninputs].iter().map(|a| (b[*a].ty.clone(), loc.clone())).collect();
             types.extend(candidates.iter().map(|k| (b[args[*k]].ty.clone(), loc.clone())));
@@ -598,7 +592,7 @@ impl Unit {
         let lists = rw.body.slice_lists(op);
         let src = rw.body[op].operands()[0];
         rw.set_before(op);
-        let s = rw.create(OpData::sliced("tensor.extract_slice", &[src], &lists), &[Type::tensor(&reduced, rt.element_type().clone())]);
+        let s = rw.emit(crate::patterns::slice::extract_slice(&rw.body, src, &lists, Type::tensor(&reduced, rt.element_type().clone())));
         let sv = rw.body[s].results[0];
         let x = Self::expand_to(rw, sv, &re, rt);
         rw.replace_op(op, &[x]);
@@ -621,10 +615,9 @@ impl Unit {
         let c = rw.emit(tensor::CollapseShapeOp::new(src.into(), Reshape::attr(&re), st.clone(), Type::tensor(&collapsed, st.element_type().clone())));
         let cv = rw.body[c].results[0];
         let lists = rw.body.slice_lists(op);
-        let name = alloc::string::String::from(rw.body[op].name());
-        let rts: Vec<Type<'_>> = rw.body[op].results.iter().map(|r| rw.body[*r].ty.clone()).collect();
         rw.set_before(op);
-        let n = rw.create(OpData::sliced(&name, &[cv, dest], &lists), &rts);
+        let new = crate::patterns::slice::insert_like(&rw.body, op, cv, dest, &lists).expect("an insert slice");
+        let n = rw.emit_box(new);
         let nv = rw.body[n].results.to_vec();
         rw.replace_op(op, &nv);
         true

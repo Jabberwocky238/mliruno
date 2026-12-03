@@ -102,7 +102,7 @@ impl Marked {
                             fixed = Some(if v.peek(LitStr) { v.parse::<LitStr>()?.value() } else { v.parse::<Ident>()?.to_string() });
                             rule = Some((key, None));
                         }
-                        ("dtype", "i1" | "of" | "eq" | "el" | "width" | "svbool" | "outer" | "pair" | "field") => {
+                        ("dtype", "i1" | "of" | "eq" | "el" | "domain" | "width" | "svbool" | "outer" | "pair" | "field") => {
                             let arg = if m.input.peek(Token![=]) { Some(m.value()?.parse::<Ident>()?) } else { None };
                             rule = Some((key, arg));
                         }
@@ -182,7 +182,7 @@ impl OpArgs {
                         Some(("i1", None)) => quote!(::core::option::Option::Some(::mlirformat::Infer::I1)),
                         Some((r, x)) => {
                             let v = var(x)?;
-                            let rule = Ident::new(match r { "i1" => "I1Like", "of" => "TypeOf", "eq" => "Same", "el" => "ElemOf", "svbool" => "Svbool", "outer" => "OuterTile", "pair" => "Pair", "field" => "Field", _ => "Width" }, m.ident.span());
+                            let rule = Ident::new(match r { "i1" => "I1Like", "of" => "TypeOf", "eq" => "Same", "el" => "ElemOf", "domain" => "DomainOf", "svbool" => "Svbool", "outer" => "OuterTile", "pair" => "Pair", "field" => "Field", _ => "Width" }, m.ident.span());
                             quote!(::core::option::Option::Some(::mlirformat::Infer::#rule(#v)))
                         }
                     };
