@@ -178,7 +178,9 @@ impl TestText<'_, '_> {
         }
         loop {
             let digits = self.p.rest().bytes().take_while(u8::is_ascii_digit).count();
-            if digits == 0 {
+            // `0xb` is one hexadecimal integer to MLIR's lexer, not a dimension
+            let hex = self.p.rest().strip_prefix("0x").is_some_and(|r| r.starts_with(|c: char| c.is_ascii_hexdigit()));
+            if digits == 0 || hex {
                 return self.p.err("expected an integer");
             }
             self.p.seek(self.p.pos() + digits);

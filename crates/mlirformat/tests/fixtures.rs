@@ -120,6 +120,8 @@ fn upstream_rejections_match_mlir_opt() {
     let opt = MlirOpt::upstream();
     let accepted_invalid = AtomicUsize::new(0);
     each_chunk_at("upstream", |path, i, src| match rejected(path, i) {
+        // the test dialect's attributes and types: its plugin's to read (tests/test_dialect)
+        Some(Rejected::Parse) if src.contains("#test.") || src.contains("!test.") => Ok(()),
         Some(Rejected::Parse) => match opt.parse(src) {
             Err(_) => Ok(()),
             Ok(m) if opt.verify(&m).is_err() => Ok(()),

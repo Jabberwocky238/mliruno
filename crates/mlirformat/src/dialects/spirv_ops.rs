@@ -342,7 +342,11 @@ impl crate::common::Parse for GlobalVariableOp<'_> {
             }
         }
         p.expect(":")?;
-        let type_ = Attribute::Type(p.ty()?);
+        let ty = p.ty()?;
+        if pointer(&ty).is_none() {
+            return p.err("expected spirv.ptr type");
+        }
+        let type_ = Attribute::Type(ty);
         let op = GlobalVariableOp { type_, sym_name, initializer, location, binding, descriptor_set, built_in, linkage_attributes, attrs, loc: p.opt_loc()? };
         Self::owned(op, p)
     }
@@ -576,15 +580,28 @@ impl crate::common::Parse for VariableOp<'_> {
 
 /// The type of what `indices` pick out of `t`, nothing where they pick nothing
 fn element_at<'t>(t: &crate::Type<'t>, indices: &Attribute<'_>) -> Option<crate::Type<'static>> {
+    use crate::dialects::spirv_types::SpirvType;
+    // at least one index, each within its composite (as the C++ checks)
     let Attribute::Array(xs) = indices else { return None };
+    if xs.is_empty() {
+        return None;
+    }
     let mut t: crate::Type<'static> = t.owned();
     for x in xs {
         let Attribute::Int { lit, .. } = x else { return None };
         let i: usize = lit.parse().ok()?;
         t = match &t {
-            crate::Type::Shaped(s) if s.kind == crate::common::ShapedKind::Vector => (*s.elem).clone(),
-            _ => match crate::dialects::spirv_types::SpirvType::try_from(&t).ok()? {
-                crate::dialects::spirv_types::SpirvType::Struct { members: Some(ms), .. } => ms.into_iter().nth(i)?.ty,
+            crate::Type::Shaped(s) if s.kind == crate::common::ShapedKind::Vector => {
+                let within = match s.shape.as_deref() {
+                    Some([crate::common::Dim::Static(n), ..]) => (i as u64) < *n as u64,
+                    _ => true,
+                };
+                within.then(|| (*s.elem).clone())?
+            }
+            _ => match SpirvType::try_from(&t).ok()? {
+                SpirvType::Struct { members: Some(ms), .. } => ms.into_iter().nth(i)?.ty,
+                SpirvType::Array { len, .. } if i >= len as usize => return None,
+                SpirvType::Matrix { cols, .. } if i >= cols as usize => return None,
                 st => st.element()?.owned(),
             },
         };

@@ -80,6 +80,15 @@ fn rejected(path: &Path, i: usize) -> bool {
     list.lines().any(|l| l.split('\t').next().and_then(|k| k.parse::<usize>().ok()) == Some(i))
 }
 
+/// Whether mlir-opt refuses chunk `i` of `path` as it reads it (`<chunk>\tparse\t..`)
+fn rejected_on_parse(path: &Path, i: usize) -> bool {
+    let list = fs::read_to_string(Fixtures::dir().join("rejected").join(path.with_extension("txt").file_name().unwrap())).unwrap_or_default();
+    list.lines().any(|l| {
+        let mut f = l.split('\t');
+        f.next().and_then(|k| k.parse::<usize>().ok()) == Some(i) && f.next() == Some("parse")
+    })
+}
+
 /// `check` on each chunk of each file of `sub` with a `test.*` op, the failures together
 fn each_chunk(sub: &str, check: impl Fn(&Path, usize, &str) -> Result<(), String>) {
     let (mut total, mut failures) = (0, Vec::new());
@@ -153,6 +162,28 @@ fn custom_form_matches_mlir_opt() {
     println!("test: {} ops {tally:?}", verdicts.len());
     assert!(!tally.contains_key("unknown"), "test ops of no template");
     assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
+}
+
+/// The chunks of the test dialect's attributes and types mlir-opt does not read: this crate reads
+/// (and verifies) them not either
+#[test]
+fn rejections_match_mlir_opt() {
+    let opt = opt();
+    let (mut total, mut failures) = (0, Vec::new());
+    for path in fs::read_dir(Fixtures::at("upstream")).unwrap().map(|e| e.unwrap().path()) {
+        let src = fs::read_to_string(&path).unwrap();
+        for (i, chunk) in src.split("// -----").enumerate() {
+            if !(chunk.contains("#test.") || chunk.contains("!test.")) || !rejected_on_parse(&path, i) {
+                continue;
+            }
+            total += 1;
+            if opt.parse(chunk.trim_start_matches('-')).is_ok_and(|m| opt.verify(&m).is_ok()) {
+                failures.push(format!("{}#{i}", path.file_name().unwrap().to_string_lossy()));
+            }
+        }
+    }
+    assert!(total > 0, "no rejected chunk of the test dialect's attributes or types");
+    assert!(failures.is_empty(), "read although mlir-opt does not: {}", failures.join(", "));
 }
 
 /// Each test op of the corpus as its typed struct and back, unchanged
