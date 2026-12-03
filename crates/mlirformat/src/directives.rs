@@ -2475,6 +2475,9 @@ fn switch_cases_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, 
         (flag, None, values, dests, ops, tys)
     };
     let flag_ty = r.bound(flag.name).and_then(|t| t.first()).cloned().unwrap_or(Type::int(64));
+    if !matches!(flag_ty, Type::Integer { .. }) {
+        return p.err(format!("expected builtin.integer, but found '{flag_ty}'"));
+    }
     let sizes = at(p, group_sizes(f, ops))?;
     let mut blocks = Vec::new();
     if let Some((d, dops, dtys)) = default {

@@ -937,23 +937,31 @@ impl crate::common::Parse for BranchConditionalOp<'_> {
 /// The ops of two results in a struct (`parseArithmeticExtendedBinaryOp`, SPIRVOps.cpp)
 const EXTENDED: [&str; 4] = ["spirv.IAddCarry", "spirv.ISubBorrow", "spirv.SMulExtended", "spirv.UMulExtended"];
 
-/// The text of the first member of `!spirv.struct<(t, ..)>`
+/// The text of the first member of `!spirv.struct<(t, u)>`, of two members
 fn first_member(t: &crate::common::Type<'_>) -> Option<alloc::string::String> {
     let crate::common::Type::Extended(e) = t else { return None };
     if e.name != "spirv.struct" {
         return None;
     }
     let inner = e.inner()?.trim().strip_prefix('(')?;
-    let mut depth = 0i32;
+    let (mut depth, mut first, mut members) = (0i32, None, 1);
     for (i, c) in inner.char_indices() {
         match c {
             '<' | '(' | '[' | '{' => depth += 1,
-            '>' | ')' | ']' | '}' if depth > 0 => depth -= 1,
-            ',' | ')' if depth == 0 => return Some(inner[..i].trim().into()),
+            '>' | ']' | '}' if depth > 0 => depth -= 1,
+            ')' if depth > 0 => depth -= 1,
+            ',' | ')' if depth == 0 => {
+                first.get_or_insert(i);
+                if c == ')' {
+                    break;
+                }
+                members += 1;
+            }
             _ => {}
         }
     }
-    None
+    let first = first?;
+    (members == 2).then(|| inner[..first].trim().into())
 }
 
 /// `spirv.IAddCarry {attrs} %a, %b : !spirv.struct<(t, t)>`: both operands the first member's type
