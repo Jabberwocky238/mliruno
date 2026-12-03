@@ -86,6 +86,7 @@ pub struct GatherOp<'a> {
     pub mask: ValueId,
     #[slot(result)]
     pub passthrough: ValueId,
+    #[attr(prop = "?i64", default = "[]")]
     pub alignment: Option<Attribute<'a>>,
     pub ptrs_ty: Type<'a>,
     pub mask_ty: Type<'a>,
@@ -142,11 +143,15 @@ pub struct GetMetadataOp<'a> {
 pub struct LoadOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
+    #[attr(prop = "?i64", default = "[]")]
     pub alignment: Option<Attribute<'a>>,
+    #[attr(unit_prop)]
     pub volatile_: bool,
+    #[attr(unit_prop)]
     pub nontemporal: bool,
+    #[attr(unit_prop)]
     pub invariant: bool,
-    #[attr(name = "invariantGroup")]
+    #[attr(name = "invariantGroup", unit_prop)]
     pub invariant_group: bool,
     pub ordering: Option<Attribute<'a>>,
     pub syncscope: Option<Attribute<'a>>,
@@ -184,6 +189,7 @@ pub struct MaskedLoadOp<'a> {
     pub mask: ValueId,
     #[slot(result)]
     pub passthrough: ValueId,
+    #[attr(prop = "?i64", default = "[]")]
     pub alignment: Option<Attribute<'a>>,
     #[dtype(strip = "ptr.ptr")]
     pub ptr_ty: Type<'a>,
@@ -220,6 +226,7 @@ pub struct MaskedStoreOp<'a> {
     pub ptr: ValueId,
     #[slot(mask_ty)]
     pub mask: ValueId,
+    #[attr(prop = "?i64", default = "[]")]
     pub alignment: Option<Attribute<'a>>,
     pub value_ty: Type<'a>,
     #[dtype(strip = "ptr.ptr")]
@@ -345,6 +352,7 @@ pub struct ScatterOp<'a> {
     pub ptrs: ValueId,
     #[slot(mask_ty)]
     pub mask: ValueId,
+    #[attr(prop = "?i64", default = "[]")]
     pub alignment: Option<Attribute<'a>>,
     pub value_ty: Type<'a>,
     pub ptrs_ty: Type<'a>,
@@ -381,10 +389,13 @@ pub struct StoreOp<'a> {
     pub value: ValueId,
     #[slot(ptr_ty)]
     pub ptr: ValueId,
+    #[attr(prop = "?i64", default = "[]")]
     pub alignment: Option<Attribute<'a>>,
+    #[attr(unit_prop)]
     pub volatile_: bool,
+    #[attr(unit_prop)]
     pub nontemporal: bool,
-    #[attr(name = "invariantGroup")]
+    #[attr(name = "invariantGroup", unit_prop)]
     pub invariant_group: bool,
     pub ordering: Option<Attribute<'a>>,
     pub syncscope: Option<Attribute<'a>>,

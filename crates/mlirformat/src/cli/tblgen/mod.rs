@@ -29,6 +29,10 @@ pub struct Args {
     /// name is not generated, and the dialect lists `super::<file>::X` for it
     #[arg(long = "hand", value_name = "FILE")]
     hand: Vec<PathBuf>,
+    /// A `custom<NAME>` directive the dialect's plugin registers (`MlirOpt::directive`): the ops
+    /// whose formats name it get their custom form
+    #[arg(long = "directive", value_name = "NAME")]
+    directive: Vec<String>,
 }
 
 impl Args {
@@ -105,6 +109,8 @@ impl Args {
             None => Records::parse(tds, &self.includes),
         }
         .map_err(|e| e.to_string())?;
+        let mut records = records;
+        records.directives = self.directive.clone();
         let hand = self.hand_ops()?;
         let source = tds.iter().filter_map(|td| td.file_name()).map(|f| f.to_string_lossy()).collect::<Vec<_>>().join("`, `");
         let dialects: Vec<_> = records.dialects(self.dialect.as_deref()).into_iter().filter(|d| !d.ops.is_empty()).collect();

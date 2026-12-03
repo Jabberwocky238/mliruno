@@ -20,9 +20,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 /// // `op`.
 /// pdl_interp.apply_constraint "myConstraint"(%input, %attr, %op : !pdl.value, !pdl.attribute, !pdl.operation) -> ^matchDest, ^failureDest
 /// ```
-///
-/// Generic form only (directive `successors`).
-#[mlir::op("pdl_interp.apply_constraint", results(results))]
+#[mlir::op("pdl_interp.apply_constraint", format = "$name `(` $args `:` type($args) `)` (`:` type($results)^)? attr-dict `->` $trueDest `,` $falseDest", results(results))]
 pub struct ApplyConstraintOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,
@@ -77,9 +75,7 @@ pub struct ApplyRewriteOp<'a> {
 /// ```mlir
 /// pdl_interp.are_equal %result1, %result2 : !pdl.value -> ^matchDest, ^failureDest
 /// ```
-///
-/// Generic form only (directive `successors`).
-#[mlir::op("pdl_interp.are_equal")]
+#[mlir::op("pdl_interp.are_equal", format = "$lhs `,` $rhs `:` type($lhs) attr-dict `->` $trueDest `,` $falseDest")]
 pub struct AreEqualOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -120,9 +116,7 @@ pub struct BranchOp<'a> {
 /// ```mlir
 /// pdl_interp.check_attribute %attr is 10 -> ^matchDest, ^failureDest
 /// ```
-///
-/// Generic form only (directive `successors`).
-#[mlir::op("pdl_interp.check_attribute")]
+#[mlir::op("pdl_interp.check_attribute", format = "$attribute `is` $constantValue attr-dict `->` $trueDest `,` $falseDest")]
 pub struct CheckAttributeOp<'a> {
     #[slot(attribute_ty)]
     pub attribute: ValueId,
@@ -153,9 +147,7 @@ pub struct CheckAttributeOp<'a> {
 /// // Check for at least N operands.
 /// pdl_interp.check_operand_count of %op is at_least 2 -> ^matchDest, ^failureDest
 /// ```
-///
-/// Generic form only (directive `successors`).
-#[mlir::op("pdl_interp.check_operand_count")]
+#[mlir::op("pdl_interp.check_operand_count", format = "`of` $inputOp `is` (`at_least` $compareAtLeast^)? $count attr-dict `->` $trueDest `,` $falseDest")]
 pub struct CheckOperandCountOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,
@@ -182,9 +174,7 @@ pub struct CheckOperandCountOp<'a> {
 /// ```mlir
 /// pdl_interp.check_operation_name of %op is "foo.op" -> ^matchDest, ^failureDest
 /// ```
-///
-/// Generic form only (directive `successors`).
-#[mlir::op("pdl_interp.check_operation_name")]
+#[mlir::op("pdl_interp.check_operation_name", format = "`of` $inputOp `is` $name attr-dict `->` $trueDest `,` $falseDest")]
 pub struct CheckOperationNameOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,
@@ -214,9 +204,7 @@ pub struct CheckOperationNameOp<'a> {
 /// // Check for at least N results.
 /// pdl_interp.check_result_count of %op is at_least 2 -> ^matchDest, ^failureDest
 /// ```
-///
-/// Generic form only (directive `successors`).
-#[mlir::op("pdl_interp.check_result_count")]
+#[mlir::op("pdl_interp.check_result_count", format = "`of` $inputOp `is` (`at_least` $compareAtLeast^)? $count attr-dict `->` $trueDest `,` $falseDest")]
 pub struct CheckResultCountOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,
@@ -243,9 +231,7 @@ pub struct CheckResultCountOp<'a> {
 /// ```mlir
 /// pdl_interp.check_type %type is i32 -> ^matchDest, ^failureDest
 /// ```
-///
-/// Generic form only (directive `successors`).
-#[mlir::op("pdl_interp.check_type")]
+#[mlir::op("pdl_interp.check_type", format = "$value `is` $type attr-dict `->` $trueDest `,` $falseDest")]
 pub struct CheckTypeOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -270,9 +256,7 @@ pub struct CheckTypeOp<'a> {
 /// ```mlir
 /// pdl_interp.check_types %type are [i32, i64] -> ^matchDest, ^failureDest
 /// ```
-///
-/// Generic form only (directive `successors`).
-#[mlir::op("pdl_interp.check_types")]
+#[mlir::op("pdl_interp.check_types", format = "$value `are` $types attr-dict `->` $trueDest `,` $falseDest")]
 pub struct CheckTypesOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -334,9 +318,7 @@ pub struct CreateAttributeOp<'a> {
 /// // (using the InferTypeOpInterface).
 /// %op = pdl_interp.create_operation "foo.op"(%arg0 : !pdl.value) {"attrA" = %attr0} -> <inferred>
 /// ```
-///
-/// Generic form only (directive `custom<CreateOperationOpAttributes>`).
-#[mlir::op("pdl_interp.create_operation", results(result_op))]
+#[mlir::op("pdl_interp.create_operation", format = "$name (`(` $inputOperands^ `:` type($inputOperands) `)`)? `` custom<CreateOperationOpAttributes>($inputAttributes, $inputAttributeNames) custom<CreateOperationOpResults>($inputResultTypes, type($inputResultTypes), $inferredResultTypes) attr-dict", results(result_op))]
 pub struct CreateOperationOp<'a> {
     #[slot(input_operands_ty, name = "inputOperands")]
     pub input_operands: Vec<ValueId>,
@@ -376,9 +358,7 @@ pub struct CreateOperationOp<'a> {
 /// // Construct an empty range of types.
 /// %valueRange = pdl_interp.create_range : !pdl.range<type>
 /// ```
-///
-/// Generic form only (directive `custom<RangeType>`).
-#[mlir::op("pdl_interp.create_range", results(result))]
+#[mlir::op("pdl_interp.create_range", format = "($arguments^ `:` type($arguments))? custom<RangeType>(ref(type($arguments)), type($result)) attr-dict", results(result))]
 pub struct CreateRangeOp<'a> {
     #[slot(arguments_ty)]
     pub arguments: Vec<ValueId>,
@@ -457,7 +437,7 @@ pub struct ExtractOp<'a> {
     pub range: ValueId,
     #[attr(int = "i32")]
     pub index: Attribute<'a>,
-    #[dtype(strip = "pdl.range")]
+    #[dtype(range = result, strip = "pdl.range")]
     pub range_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -749,6 +729,7 @@ pub struct GetUsersOp<'a> {
 pub struct GetValueTypeOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
+    #[dtype(pdl_value = result)]
     pub value_ty: Type<'a>,
     pub result: Type<'a>,
 }
@@ -765,9 +746,7 @@ pub struct GetValueTypeOp<'a> {
 /// ```mlir
 /// pdl_interp.is_not_null %value : !pdl.value -> ^matchDest, ^failureDest
 /// ```
-///
-/// Generic form only (directive `successors`).
-#[mlir::op("pdl_interp.is_not_null")]
+#[mlir::op("pdl_interp.is_not_null", format = "$value `:` type($value) attr-dict `->` $trueDest `,` $falseDest")]
 pub struct IsNotNullOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

@@ -849,7 +849,7 @@ pub struct IteratorOp<'a> {
 /// non-perfectly nested loops.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("omp.loop_nest")]
+#[mlir::op("omp.loop_nest", segments = "none")]
 pub struct LoopNestOp<'a> {
     #[slot(loop_lower_bounds_ty)]
     pub loop_lower_bounds: Vec<ValueId>,

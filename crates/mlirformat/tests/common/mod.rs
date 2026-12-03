@@ -93,13 +93,23 @@ pub enum Verdict {
 impl Fixtures {
     /// This crate's own fixtures: `custom/` (mlir-opt's custom form) and `rejected/`
     pub fn dir() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
+        Self::home().join("tests/fixtures")
+    }
+
+    /// mlirformat's directory, from its own tests or from another crate's of the workspace
+    /// (which take this file by its path)
+    pub fn home() -> PathBuf {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        if here.join("tests/common/mod.rs").is_file() && here.ends_with("crates/mlirformat") {
+            return here.to_path_buf();
+        }
+        here.ancestors().map(|a| a.join("crates/mlirformat")).find(|d| d.is_dir()).unwrap_or_else(|| here.to_path_buf())
     }
 
     /// The workspace's upstream corpus (`tests/corpus`): `upstream/` (the test files) and
     /// `generic/` (mlir-opt's generic form of them)
     pub fn corpus() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus")
+        Self::home().join("../../tests/corpus")
     }
 
     /// `upstream` and `generic` are the corpus's, the rest this crate's
@@ -178,11 +188,13 @@ impl Fixtures {
     }
 
     pub fn map<T: Send>(f: impl Fn(&Path, At<'_, '_>, Option<&Operation<'_>>, bool, &str, &[(String, String)]) -> Option<T> + Sync) -> Vec<T> {
-        let files = Self::files();
+        Self::map_in(&MlirOpt::upstream(), &Self::files(), f)
+    }
+
+    /// [`Self::map`] over `files` (of `generic/`), read with `opt`
+    pub fn map_in<T: Send>(opt: &MlirOpt, files: &[PathBuf], f: impl Fn(&Path, At<'_, '_>, Option<&Operation<'_>>, bool, &str, &[(String, String)]) -> Option<T> + Sync) -> Vec<T> {
         let next = AtomicUsize::new(0);
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
-        let opt = MlirOpt::upstream();
-        let opt = &opt;
         let mut per_file: Vec<(usize, Vec<T>)> = std::thread::scope(|s| {
             let workers: Vec<_> = (0..threads)
                 .map(|_| {

@@ -23,6 +23,8 @@ pub struct MlirOpt {
     ops: BTreeMap<&'static str, Template>,
     formats: BTreeMap<&'static str, Arc<Format<'static>>>,
     infos: crate::OpInfos,
+    /// The `custom<..>` directives plugins brought, by name
+    directives: BTreeMap<String, crate::directives::Directive>,
 }
 
 impl MlirOpt {
@@ -58,7 +60,7 @@ impl MlirOpt {
 
     #[inline]
     pub const fn new() -> Self {
-        Self { dialects: BTreeMap::new(), ops: BTreeMap::new(), formats: BTreeMap::new(), infos: crate::OpInfos::new() }
+        Self { dialects: BTreeMap::new(), ops: BTreeMap::new(), formats: BTreeMap::new(), infos: crate::OpInfos::new(), directives: BTreeMap::new() }
     }
 
     pub fn upstream() -> Self {
@@ -116,6 +118,18 @@ impl MlirOpt {
             opt.inject(t);
         }
         opt
+    }
+
+    /// Registers directive `custom<name>` for the formats of the ops loaded (a dialect's own
+    /// C++ `parseName` / `printName`); MLIR's own directives cannot be replaced
+    pub fn directive(&mut self, name: &str, d: crate::directives::Directive) -> &mut Self {
+        self.directives.insert(String::from(name), d);
+        self
+    }
+
+    /// Directive `custom<name>`: MLIR's own, or one a plugin registered
+    pub fn find_directive(&self, name: &str) -> Option<crate::directives::Directive> {
+        crate::directives::find(name).or_else(|| self.directives.get(name).copied())
     }
 
     pub fn load(&mut self, dialect: impl Dialect + 'static) -> &mut Self {
@@ -245,7 +259,13 @@ impl Template {
     #[inline]
     pub fn of<O: Op<'static> + Parse>() -> Self {
         let s = O::spec();
-        Self { name: s.name, custom: s.custom, parse: Self::parse_as::<O>, print: Self::print_as::<O>, defaults: Self::defaults_of::<O>, format: Self::format_of::<O>, schema: Schema::of::<O>, build: O::build }
+        Self { name: s.name, custom: s.custom, parse: Self::parse_as::<O>, print: Self::print_as::<O>, defaults: Self::defaults_of::<O>, format: Self::format_of::<O>, schema: Schema::of::<O>, build: O::build, result_names: Self::no_names }
+    }
+
+    /// The [`Template::result_names`] of an op that names no result
+    #[inline]
+    pub fn no_names(_: &Operation<'_>) -> Vec<Option<String>> {
+        Vec::new()
     }
 
     #[inline]

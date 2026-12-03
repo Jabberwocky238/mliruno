@@ -72,27 +72,6 @@ pub struct AssumingAllOp<'a> {
     pub result: Type<'a>,
 }
 
-/// `shape.assuming`: Execute the region
-///
-/// Executes the region assuming all witnesses are true.
-///
-/// "assuming" operations represent an execution order restriction to the
-/// compiler, information for dependent code to rely on (by assuming), and
-/// nothing else. They should not exist after a program is fully lowered and
-/// ready to execute.
-///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("shape.assuming", results(results))]
-pub struct AssumingOp<'a> {
-    #[slot(witness_ty)]
-    pub witness: ValueId,
-    #[region(name = "doRegion")]
-    pub do_region: RegionId,
-    #[dtype(is = "!shape.witness")]
-    pub witness_ty: Type<'a>,
-    pub results: Vec<Type<'a>>,
-}
-
 /// `shape.assuming_yield`: Yield operation
 ///
 /// This yield operation represents a return operation within the
@@ -840,10 +819,12 @@ pub struct YieldOp<'a> {
     pub operands_ty: Vec<Type<'a>>,
 }
 
+pub use super::shape_ops::AssumingOp;
+
 /// The `shape` dialect.
 #[mlir::dialect(
     "shape",
-    ops = [AddOp, AnyOp, AssumingAllOp, AssumingOp, AssumingYieldOp, BroadcastOp, ConcatOp, ConstShapeOp, ConstSizeOp, ConstWitnessOp, CstrBroadcastableOp, CstrEqOp, CstrRequireOp, DebugPrintOp, DimOp, DivOp, FromExtentTensorOp, FromExtentsOp, FuncOp, FunctionLibraryOp, GetExtentOp, IndexToSizeOp, IsBroadcastableOp, MaxOp, MeetOp, MinOp, MulOp, NumElementsOp, RankOp, ReduceOp, ReturnOp, ShapeEqOp, ShapeOfOp, SizeToIndexOp, SplitAtOp, ToExtentTensorOp, ValueAsShapeOp, ValueOfOp, WithOp, YieldOp],
+    ops = [AddOp, AnyOp, AssumingAllOp, super::shape_ops::AssumingOp, AssumingYieldOp, BroadcastOp, ConcatOp, ConstShapeOp, ConstSizeOp, ConstWitnessOp, CstrBroadcastableOp, CstrEqOp, CstrRequireOp, DebugPrintOp, DimOp, DivOp, FromExtentTensorOp, FromExtentsOp, FuncOp, FunctionLibraryOp, GetExtentOp, IndexToSizeOp, IsBroadcastableOp, MaxOp, MeetOp, MinOp, MulOp, NumElementsOp, RankOp, ReduceOp, ReturnOp, ShapeEqOp, ShapeOfOp, SizeToIndexOp, SplitAtOp, ToExtentTensorOp, ValueAsShapeOp, ValueOfOp, WithOp, YieldOp],
     dependents = ["arith", "tensor"],
     materializer
 )]

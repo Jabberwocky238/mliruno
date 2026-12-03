@@ -269,9 +269,7 @@ pub struct OperandsOp<'a> {
 /// %otherResults = pdl.types
 /// %op = pdl.operation "foo.op" -> (%result, %otherResults : !pdl.type, !pdl.range<type>)
 /// ```
-///
-/// Generic form only (directive `custom<OperationOpAttributes>`).
-#[mlir::op("pdl.operation", results(op))]
+#[mlir::op("pdl.operation", format = "($opName^)? (`(` $operandValues^ `:` type($operandValues) `)`)? custom<OperationOpAttributes>($attributeValues, $attributeValueNames) (`->` `(` $typeValues^ `:` type($typeValues) `)`)? attr-dict", results(op))]
 pub struct OperationOp<'a> {
     #[slot(operand_values_ty, name = "operandValues")]
     pub operand_values: Vec<ValueId>,
@@ -348,9 +346,7 @@ pub struct PatternOp<'a> {
 /// determine how to extract the underlying elements. If we can't, e.g. if
 /// there are multiple sub ranges used for construction, we won't be able
 /// to determine their sizes during constraint time.
-///
-/// Generic form only (directive `custom<RangeType>`).
-#[mlir::op("pdl.range", results(result))]
+#[mlir::op("pdl.range", format = "($arguments^ `:` type($arguments))? custom<RangeType>(ref(type($arguments)), type($result)) attr-dict", results(result))]
 pub struct RangeOp<'a> {
     #[slot(arguments_ty)]
     pub arguments: Vec<ValueId>,

@@ -33,6 +33,8 @@ pub struct Parser<'a, 'd> {
     aliases: Vec<(String, String)>,
     type_aliases: Vec<(&'a str, Type<'a>)>,
     results: usize,
+    /// The names the op being read is written with, `%a, %b:2 = `: each name and its count
+    written: Vec<(Str<'a>, u32)>,
     fork: Option<&'d dyn for<'x> Fork<'x>>,
     file: Option<&'d str>,
     /// What the ops read so far point at, and the names read
@@ -119,6 +121,77 @@ const fn closer(c: u8) -> u8 {
 }
 
 impl<'a, 'd> Parser<'a, 'd> {
+    /// How many results the op being read is written with (`%a, %b:2 = ` is 3); 0 where none
+    /// are named. Read it before the op's regions: an op in them is read after.
+    #[inline]
+    pub fn result_count(&self) -> usize {
+        self.results
+    }
+
+    /// The names the op being read is written with, each and its count (`%b:2` is `("b", 2)`)
+    #[inline]
+    pub fn result_names(&self) -> &[(Str<'a>, u32)] {
+        &self.written
+    }
+
+    /// Values `%a, %b` as long as one comes
+    pub fn values(&mut self) -> R<Vec<ValueId>> {
+        let mut out = Vec::new();
+        while self.at(b'%') {
+            out.push(self.value()?);
+            if !self.eat(",") {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    /// Types `t, u`: one at least
+    pub fn types(&mut self) -> R<Vec<Type<'a>>> {
+        let mut out = alloc::vec![self.ty()?];
+        while self.eat(",") {
+            out.push(self.ty()?);
+        }
+        Ok(out)
+    }
+
+    /// Types as MLIR writes them after `->`: one bare, else in parentheses
+    pub fn arrow_types(&mut self) -> R<Vec<Type<'a>>> {
+        if !self.eat("(") {
+            return Ok(alloc::vec![self.ty()?]);
+        }
+        if self.eat(")") {
+            return Ok(Vec::new());
+        }
+        let ts = self.types()?;
+        self.expect(")")?;
+        Ok(ts)
+    }
+
+    /// `(%x = %v, ...)`: the names of a region's arguments, and the values bound to them
+    pub fn bindings(&mut self) -> R<(Vec<String>, Vec<ValueId>)> {
+        let (mut names, mut values) = (Vec::new(), Vec::new());
+        self.expect("(")?;
+        while !self.eat(")") {
+            names.push(String::from(self.sigil('%')?));
+            self.expect("=")?;
+            values.push(self.value()?);
+            self.eat(",");
+        }
+        Ok((names, values))
+    }
+
+    /// The entry block of `r` gets arguments named `names` of `types` where it has none (the
+    /// arguments a custom form writes before the region, like a loop's variable)
+    pub fn bind_entry(&mut self, r: RegionId, names: Vec<String>, types: &[Type<'a>]) {
+        let has = self.ir.blocks(r).first().is_some_and(|b| !self.ir.node(*b).args.is_empty());
+        if has || names.is_empty() {
+            return;
+        }
+        let args = names.into_iter().zip(types).map(|(n, t)| self.new_arg(n, t.clone(), None)).collect();
+        self.set_entry_args(r, args);
+    }
+
     #[inline]
     pub fn opt(&self) -> &'d MlirOpt {
         self.opt
@@ -126,7 +199,7 @@ impl<'a, 'd> Parser<'a, 'd> {
 
     #[inline]
     pub fn new(src: &'a str, opt: &'d MlirOpt) -> Self {
-        Self { src, pos: 0, opt, default_ns: None, bare: false, aliases: Vec::new(), type_aliases: Vec::new(), results: 0, fork: None, file: None, ir: Ir::default(), seg: 0, segs: None }
+        Self { src, pos: 0, opt, default_ns: None, bare: false, aliases: Vec::new(), type_aliases: Vec::new(), results: 0, written: Vec::new(), fork: None, file: None, ir: Ir::default(), seg: 0, segs: None }
     }
 
     /// The IR the ops read so far point at
@@ -917,6 +990,7 @@ impl<'a, 'd> Parser<'a, 'd> {
         }
         let named: u32 = results.iter().map(|r| r.count.unwrap_or(1)).sum();
         self.results = named.try_into().unwrap_or(0);
+        self.written = results.iter().map(|r| (r.name.clone(), r.count.unwrap_or(1))).collect();
         let mut op = if self.at(b'"') { self.generic()? } else { self.custom()? };
         let typed = op.ty.results.len();
         if named != 0 && named as usize != typed {
@@ -925,6 +999,17 @@ impl<'a, 'd> Parser<'a, 'd> {
         let n = if named != 0 { named as usize } else { typed };
         op.results = (0..n).map(|_| self.ir.value(self.seg)).collect();
         self.name_results(&op.results, &results);
+        // the op's own names for results read under numbers (as MLIR's printer gives them)
+        if results.iter().all(|d| d.name.bytes().all(|c| c.is_ascii_digit()))
+            && let Some(t) = self.opt.template(&op.name)
+        {
+            for (v, name) in op.results.iter().zip((t.result_names)(&op)) {
+                if let Some(name) = name.filter(|n| !n.is_empty()) {
+                    let head = self.ir.names.head(self.seg, Str::Owned(name));
+                    self.ir.names.name(*v, Some(Name { head, index: None }));
+                }
+            }
+        }
         if op.loc.is_none() {
             op.loc = self.file_loc(start);
         }
@@ -1679,11 +1764,20 @@ impl Schema {
     #[inline]
     pub fn of<'o, O: Op<'o>>() -> Self {
         let s = O::spec();
-        Self { name: s.name, fields: s.fields }
+        Self { name: s.name, fields: s.fields, segments: s.segments }
     }
 }
 
 pub(crate) const SEGMENTS: &str = "operandSegmentSizes";
+pub(crate) const RESULT_SEGMENTS: &str = "resultSegmentSizes";
+
+/// The sizes of a `*SegmentSizes` property
+fn segment_sizes(a: &Option<Attribute<'_>>) -> Result<Vec<usize>, Error> {
+    match a {
+        Some(Attribute::DenseArray { values, .. }) => values.iter().map(|v| v.parse().map_err(|_| Error("bad segment size".into()))).collect(),
+        _ => Err("bad segment sizes".into()),
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Bound<'a> {
@@ -1709,7 +1803,8 @@ pub(crate) enum Shape {
     Attr,
 }
 
-pub(crate) struct View<'o, 'a> {
+/// An op as its format prints it, by field: a directive's print reads what its arguments name
+pub struct View<'o, 'a> {
     pub(crate) slots: Vec<(&'static Field, Slot<'o, 'a>)>,
 }
 
@@ -1719,28 +1814,28 @@ impl<'o, 'a> View<'o, 'a> {
         self.slots.iter().find(|(g, _)| g.name == f.name).map(|(_, s)| s)
     }
 
-    pub(crate) fn values(&self, f: &Field) -> Result<&'o [ValueId], Error> {
+    pub fn values(&self, f: &Field) -> Result<&'o [ValueId], Error> {
         match self.slot(f) {
             Some(Slot::Values(vs)) => Ok(vs),
             _ => Err(format!("`{}` is not an operand group", f.name).into()),
         }
     }
 
-    pub(crate) fn types(&self, f: &Field) -> Result<&[Type<'a>], Error> {
+    pub fn types(&self, f: &Field) -> Result<&[Type<'a>], Error> {
         match self.slot(f) {
             Some(Slot::Types(ts)) => Ok(ts),
             _ => Err(format!("`{}` is not a type variable", f.name).into()),
         }
     }
 
-    pub(crate) fn regions(&self, f: &Field) -> Result<&'o [RegionId], Error> {
+    pub fn regions(&self, f: &Field) -> Result<&'o [RegionId], Error> {
         match self.slot(f) {
             Some(Slot::Regions(rs)) => Ok(rs),
             _ => Err(format!("`{}` is not a region", f.name).into()),
         }
     }
 
-    pub(crate) fn successors(&self, f: &Field) -> Result<&'o [BlockId], Error> {
+    pub fn successors(&self, f: &Field) -> Result<&'o [BlockId], Error> {
         match self.slot(f) {
             Some(Slot::Successors(ss)) => Ok(ss),
             _ => Err(format!("`{}` is not a successor", f.name).into()),
@@ -1748,12 +1843,12 @@ impl<'o, 'a> View<'o, 'a> {
     }
 
     #[inline]
-    pub(crate) fn attrs(&self) -> &'o [NamedAttr<'a>] {
+    pub fn attrs(&self) -> &'o [NamedAttr<'a>] {
         self.slots.iter().find_map(|(_, s)| if let Slot::Attrs(a) = s { Some(*a) } else { None }).unwrap_or(&[])
     }
 
     #[inline]
-    pub(crate) fn loc(&self) -> Option<&'o Str<'a>> {
+    pub fn loc(&self) -> Option<&'o Str<'a>> {
         self.slots.iter().find_map(|(_, s)| if let Slot::Loc(l) = s { *l } else { None })
     }
 
@@ -1778,7 +1873,7 @@ impl<'o, 'a> View<'o, 'a> {
     }
 
     #[inline]
-    pub(crate) fn prop(&self, f: &Field) -> Result<Option<Cow<'_, Attribute<'a>>>, Error> {
+    pub fn prop(&self, f: &Field) -> Result<Option<Cow<'_, Attribute<'a>>>, Error> {
         let (a, _) = self.shown(f)?;
         Ok(a.filter(|a| Some(&**a) != f.default_attr().as_ref()))
     }
@@ -1832,17 +1927,17 @@ impl<'a> Operation<'a> {
         };
         let groups: Vec<&'static Field> = schema.of_role(|r| matches!(r, Role::Operand { .. })).collect();
         let sizes: Vec<usize> = match props.iter().position(|p| p.name == SEGMENTS) {
-            Some(i) => match &props.remove(i).value {
-                Some(Attribute::DenseArray { values, .. }) => values.iter().map(|v| v.parse().map_err(|_| Error("bad segment size".into()))).collect::<Result<_, _>>()?,
-                _ => return Err("bad operandSegmentSizes".into()),
-            },
-            None => {
+            Some(i) if schema.segments.operands => segment_sizes(&props.remove(i).value)?,
+            _ if schema.segments.operands => return Err("operandSegmentSizes is missing".into()),
+            _ => {
                 let singles = groups.iter().filter(|f| !f.variadic).count();
                 let rest = self.operands.len().checked_sub(singles).ok_or_else(|| Error("too few operands".into()))?;
+                // several variadic groups: the same size each (`SameVariadicOperandSize`)
                 match groups.iter().filter(|f| f.variadic).count() {
                     0 if rest > 0 => return Err("too many operands".into()),
-                    0 | 1 => groups.iter().map(|f| if f.variadic { rest } else { 1 }).collect(),
-                    _ => return Err("several variadic operand groups need operandSegmentSizes".into()),
+                    0 => groups.iter().map(|_| 1).collect(),
+                    k if rest % k == 0 => groups.iter().map(|f| if f.variadic { rest / k } else { 1 }).collect(),
+                    _ => return Err("the variadic operands are not of the same size".into()),
                 }
             }
         };
@@ -1860,7 +1955,7 @@ impl<'a> Operation<'a> {
         };
         let mut at = 0;
         for (f, &n) in groups.iter().zip(&sizes) {
-            let Role::Operand { ty } = f.role else { continue };
+            let Role::Operand { ty, .. } = f.role else { continue };
             let (ops, tys) = (&self.operands[at..at + n], &self.ty.inputs[at..at + n]);
             at += n;
             if !f.variadic && n != 1 {
@@ -1879,16 +1974,27 @@ impl<'a> Operation<'a> {
             Role::Type { result, .. } => result,
             _ => None,
         });
-        let rest = self.ty.results.len().checked_sub(results.iter().filter(|f| !f.variadic).count()).ok_or_else(|| Error("too few results".into()))?;
-        // several variadic groups have the same size each (`SameVariadicResultSize`)
-        let groups = results.iter().filter(|f| f.variadic).count().max(1);
-        if rest % groups != 0 {
-            return Err("the variadic results are not of the same size".into());
+        let result_sizes: Vec<usize> = match props.iter().position(|p| p.name == RESULT_SEGMENTS) {
+            Some(i) if schema.segments.results => segment_sizes(&props.remove(i).value)?,
+            _ if schema.segments.results => return Err("resultSegmentSizes is missing".into()),
+            _ => {
+                let rest = self.ty.results.len().checked_sub(results.iter().filter(|f| !f.variadic).count()).ok_or_else(|| Error("too few results".into()))?;
+                // several variadic groups have the same size each (`SameVariadicResultSize`)
+                let groups = results.iter().filter(|f| f.variadic).count().max(1);
+                if rest % groups != 0 {
+                    return Err("the variadic results are not of the same size".into());
+                }
+                results.iter().map(|f| if f.variadic { rest / groups } else { 1 }).collect()
+            }
+        };
+        if result_sizes.len() != results.len() {
+            return Err("resultSegmentSizes does not match the op's result groups".into());
         }
-        let rest = rest / groups;
         let mut at = 0;
-        for f in results {
-            let n = if f.variadic { rest } else { 1 };
+        for (f, &n) in results.into_iter().zip(&result_sizes) {
+            if at + n > self.ty.results.len() {
+                return Err("too few results".into());
+            }
             bind(f.name, &self.ty.results[at..at + n])?;
             at += n;
         }
@@ -1992,8 +2098,10 @@ impl TryFrom<Got<'_>> for Content {
     }
 }
 
+/// What a format has read of an op so far, by field: a directive's parse sets what its arguments
+/// name
 #[derive(Default)]
-pub(crate) struct Slots<'a> {
+pub struct Slots<'a> {
     fields: Vec<(&'static str, Got<'a>)>,
     values: Vec<(&'static str, Vec<ValueId>)>,
     types: Vec<(&'static str, Vec<Type<'a>>)>,
@@ -2005,23 +2113,51 @@ impl<'a> Slots<'a> {
         self.fields.push((f.name, v.into()));
     }
 
+    /// What attribute (or property) field `f` was read as so far (`ref($f)` of a directive)
+    pub fn attr(&self, f: &Field) -> Option<&Attribute<'a>> {
+        match self.get(f)? {
+            Got::Attr(a) => Some(a),
+            _ => None,
+        }
+    }
+
+    /// Attribute (or property) field `f` is `a`
     #[inline]
-    pub(crate) fn bind(&mut self, name: &'static str, ts: Vec<Type<'a>>) {
+    pub fn set_attr(&mut self, f: &Field, a: Attribute<'a>) {
+        self.set(f, a);
+    }
+
+    /// Region field `f` is `rs`
+    pub fn set_regions(&mut self, f: &Field, rs: &[RegionId]) -> Result<(), Error> {
+        let c = Content::of(&rs.to_vec())?;
+        self.set(f, c);
+        Ok(())
+    }
+
+    /// Successor field `f` is `bs`
+    pub fn set_successors(&mut self, f: &Field, bs: &[BlockId]) -> Result<(), Error> {
+        let c = Content::of(&bs.to_vec())?;
+        self.set(f, c);
+        Ok(())
+    }
+
+    #[inline]
+    pub fn bind(&mut self, name: &'static str, ts: Vec<Type<'a>>) {
         self.types.push((name, ts));
     }
 
     #[inline]
-    pub(crate) fn bound(&self, name: &str) -> Option<&[Type<'a>]> {
+    pub fn bound(&self, name: &str) -> Option<&[Type<'a>]> {
         self.types.iter().rev().find(|(n, _)| *n == name).map(|(_, t)| &**t)
     }
 
     #[inline]
-    pub(crate) fn set_values(&mut self, f: &Field, vs: Vec<ValueId>) {
+    pub fn set_values(&mut self, f: &Field, vs: Vec<ValueId>) {
         self.values.push((f.name, vs));
     }
 
     #[inline]
-    pub(crate) fn values(&self, name: &str) -> Option<&[ValueId]> {
+    pub fn values(&self, name: &str) -> Option<&[ValueId]> {
         self.values.iter().find(|(k, _)| *k == name).map(|(_, v)| v.as_slice())
     }
 
@@ -2062,6 +2198,7 @@ impl Format<'_> {
         let outer = elems;
         let field = |p: &Parser<'a, '_>, n: &str| self.field(n).copied().or_else(|e| p.err(e.0));
         let ty_var = |p: &Parser<'a, '_>, n: &str| self.type_var(n).copied().or_else(|e| p.err(e.0));
+        let first = elems.iter().position(|e| !matches!(e, Elem::Lit(l) if l.trim().is_empty() || *l == "\\n"));
         for (i, e) in elems.iter().enumerate() {
             match e {
                 Elem::Lit(l) if l.trim().is_empty() => {}
@@ -2119,6 +2256,24 @@ impl Format<'_> {
                 Elem::Var(n) | Elem::QVar(n) => {
                     let f = field(p, n)?;
                     let c = match f.role {
+                        // `(%a), (%b, %c)`: the groups' sizes into their attribute
+                        Role::Operand { groups: Some(sizes), .. } => {
+                            let (mut vs, mut counts) = (Vec::new(), Vec::new());
+                            while { p.ws(); p.at(b'(') } {
+                                p.expect("(")?;
+                                let group = if p.at(b'%') { p.values()? } else { Vec::new() };
+                                p.expect(")")?;
+                                counts.push(Str::Owned(alloc::format!("{}", group.len())));
+                                vs.extend(group);
+                                if !p.eat(",") {
+                                    break;
+                                }
+                            }
+                            r.set_values(&f, vs);
+                            let sizes = field(p, sizes)?;
+                            r.set(&sizes, Attribute::DenseArray { ty: Type::int(32), values: counts.into() });
+                            continue;
+                        }
                         Role::Operand { .. } if f.variadic => {
                             let next = if i + 1 < outer.len() { outer.get(i + 1) } else { after };
                             let one = matches!(next, Some(Elem::Lit(",")));
@@ -2146,6 +2301,11 @@ impl Format<'_> {
                             r.bind(f.name, ts);
                             continue;
                         }
+                        // first in its group: written `unit`
+                        Role::Prop { unit: true, .. } if first == Some(i) => {
+                            p.expect_lit("unit")?;
+                            Got::Attr(Attribute::Unit)
+                        }
                         Role::Prop { unit: true, .. } => Got::Attr(Attribute::Unit),
                         Role::Prop { bits: Some(_), int, .. } => {
                             let Some(e) = f.bit_enum() else { return p.err("a bad bit enum") };
@@ -2168,6 +2328,7 @@ impl Format<'_> {
                             }
                             Got::Attr(Attribute::Int { lit: Str::Owned(format!("{value}")), ty: int.and_then(|t| Type::try_from(t).ok()) })
                         }
+                        Role::Prop { prop: Some(spec), .. } => Got::Attr(crate::props::parse(spec, p)?),
                         Role::Prop { symbol: true, .. } => {
                             p.ws();
                             Got::Attr(Attribute::str(&p.sym_name()?))
@@ -2192,8 +2353,14 @@ impl Format<'_> {
                         }
                         Role::Prop { dialect: Some(d), .. } => {
                             p.ws();
-                            let body = Some(Str::Owned(p.group()?.into()));
-                            Got::Attr(Attribute::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::Borrowed(d), body, params: Vec::new() }), ty: None })
+                            let text = p.group()?;
+                            // an attribute of a syntax of its own (`[..]`), not `<..>`: MLIR writes it
+                            // `#ns<mnemonic[..]>`
+                            let (name, body) = match d.split_once('.') {
+                                Some((ns, m)) if !text.starts_with('<') => (ns, format!("<{m}{text}>")),
+                                _ => (d, String::from(text)),
+                            };
+                            Got::Attr(Attribute::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::Borrowed(name), body: Some(Str::Owned(body)), params: Vec::new() }), ty: None })
                         }
                         Role::Prop { .. } => {
                             let save = p.pos();
@@ -2211,6 +2378,17 @@ impl Format<'_> {
                                     Got::Attr(a)
                                 }
                             }
+                        }
+                        // `^a, ^b`: as long as one comes
+                        Role::Successor if f.variadic => {
+                            let mut bs = Vec::new();
+                            while { p.ws(); p.at(b'^') } {
+                                bs.push(p.successor()?);
+                                if !p.eat(",") {
+                                    break;
+                                }
+                            }
+                            Content::of(&bs).or_else(|e| p.err(e.0))?.into()
                         }
                         Role::Successor => {
                             let b = p.successor()?;
@@ -2235,7 +2413,7 @@ impl Format<'_> {
                     r.set(&f, c);
                 }
                 Elem::Custom { parts, .. } => self.read(parts, outer.get(i + 1).or(after), r, p)?,
-                Elem::Native { name, args } => match crate::directives::find(name) {
+                Elem::Native { name, args } => match p.opt.find_directive(name) {
                     Some(d) => (d.parse)(self, args, r, p)?,
                     None => return p.err(format!("`custom<{name}>`: no such directive")),
                 },
@@ -2258,7 +2436,7 @@ impl Format<'_> {
                     let ty = Type::Integer { signedness: Signedness::Signless, width: 64 };
                     r.set(&ints, Attribute::DenseArray { ty, values: statics.into() });
                     r.set_values(&vals, ops);
-                    if let Role::Operand { ty } = vals.role
+                    if let Role::Operand { ty, .. } = vals.role
                         && let Ok(t) = self.field(ty)
                         && t.variadic
                     {
@@ -2407,7 +2585,7 @@ impl Format<'_> {
         let vars = Elem::all_names(elems);
         for name in core::iter::once(anchor).chain(vars) {
             if let Ok(f) = self.field(name)
-                && let Role::Operand { ty } = f.role
+                && let Role::Operand { ty, .. } = f.role
                 && f.variadic
             {
                 if r.values(f.name).is_none() {
@@ -2449,7 +2627,11 @@ impl Format<'_> {
         let save = p.pos();
         let hit = match elems.iter().find(|e| !matches!(e, Elem::Lit(l) if l.trim().is_empty())) {
             Some(Elem::Lit(l)) => p.eat_lit(l),
+            Some(Elem::Native { name, args }) => p.opt().find_directive(name).is_some_and(|d| (d.ahead)(self, args, p)),
             Some(Elem::Var(n) | Elem::QVar(n)) => match self.field(n)?.role {
+                Role::Prop { prop: Some(spec), .. } => crate::props::ahead(spec, p),
+                // a unit first in its group: written `unit`
+                Role::Prop { unit: true, .. } => p.eat_kw("unit"),
                 Role::Prop { bits: Some(_), .. } => self.field(n)?.bit_enum().is_some_and(|e| {
                     p.ws();
                     if e.mnemonic.is_empty() { p.ident().is_ok_and(|w| e.value(w).is_some()) } else { p.rest().starts_with(e.mnemonic) }
@@ -2459,10 +2641,12 @@ impl Format<'_> {
                 Role::Region => p.at(b'{'),
                 Role::Prop { symbol: true, .. } => p.at(b'@'),
                 Role::Prop { dialect: Some(d), .. } if d.contains('<') => p.at(b'#') || p.ident().is_ok_and(|w| !self.literal(w)),
-                Role::Prop { dialect: Some(_), .. } => p.at(b'<') || p.at(b'#'),
+                Role::Prop { dialect: Some(_), .. } => p.at(b'<') || p.at(b'#') || p.at(b'['),
                 Role::Prop { int: None, .. } if p.at(b'[') => true,
                 // a string: an attribute, nothing else
                 Role::Prop { int: None, .. } if p.at(b'"') => true,
+                // an integer property: its number
+                Role::Prop { int: Some(_), .. } if { p.ws(); p.peek().is_some_and(|c| c.is_ascii_digit() || c == b'-') } => true,
                 Role::Prop { .. } => p.ident().is_ok_and(|w| !self.literal(w) && !(w == "attributes" && self.keyword_dict())),
                 _ => false,
             },
@@ -2477,7 +2661,7 @@ impl Format<'_> {
             let fixed = self.schema.of_role(|x| matches!(x, Role::Type { result: Some(_), .. })).filter(|g| !g.variadic).count();
             return results.saturating_sub(fixed);
         }
-        let group = self.schema.of_role(|x| matches!(x, Role::Operand { ty } if *ty == f.name)).next();
+        let group = self.schema.of_role(|x| matches!(x, Role::Operand { ty, .. } if *ty == f.name)).next();
         group.and_then(|g| r.values(g.name)).map_or(1, <[_]>::len)
     }
 
@@ -2506,6 +2690,21 @@ impl Format<'_> {
                     },
                     _ => return Err(undetermined()),
                 },
+                (None, Role::Type { infer: Some(Infer::PdlRangeOf(var)), .. }) => {
+                    let of = r.bound(var).and_then(|t| t.first()).ok_or_else(undetermined)?;
+                    let text = alloc::format!("{of}");
+                    let elem = text.strip_prefix("!pdl.").ok_or_else(undetermined)?;
+                    vec![Type::try_from(alloc::format!("!pdl.range<{elem}>").as_str()).map_err(|e| Error(e.msg))?.owned(); if f.variadic { self.arity(f, &r, results) } else { 1 }]
+                }
+                (None, Role::Type { infer: Some(Infer::PdlValueOf(var)), .. }) => {
+                    let of = r.bound(var).and_then(|t| t.first()).ok_or_else(undetermined)?;
+                    let value = match alloc::format!("{of}").as_str() {
+                        "!pdl.type" => "!pdl.value",
+                        "!pdl.range<type>" => "!pdl.range<value>",
+                        _ => return Err(undetermined()),
+                    };
+                    vec![Type::try_from(value).map_err(|e| Error(e.msg))?.owned(); if f.variadic { self.arity(f, &r, results) } else { 1 }]
+                }
                 (None, Role::Type { infer: Some(Infer::ElemOf(var)), .. }) => {
                     let elem: Type<'a> = match r.bound(var).and_then(|t| t.first()) {
                         Some(Type::Complex(elem)) => (**elem).clone(),
@@ -2632,7 +2831,7 @@ impl Format<'_> {
         }
         let (mut operands, mut inputs, mut sizes) = (Vec::new(), Vec::new(), Vec::new());
         for f in self.schema.of_role(|r| matches!(r, Role::Operand { .. })) {
-            let Role::Operand { ty } = f.role else { continue };
+            let Role::Operand { ty, .. } = f.role else { continue };
             let group = match r.values.iter().position(|(k, _)| *k == f.name) {
                 Some(i) => r.values.swap_remove(i).1,
                 None => return Err(missing(f.name)),
@@ -2651,14 +2850,20 @@ impl Format<'_> {
         }
         let mut result_vars: Vec<(usize, &str)> = self.schema.fields.iter().filter_map(|f| if let Role::Type { result: Some(k), .. } = f.role { Some((k, f.name)) } else { None }).collect();
         result_vars.sort_by_key(|(k, _)| *k);
-        let mut result_tys = Vec::new();
+        let (mut result_tys, mut result_sizes) = (Vec::new(), Vec::new());
         for (_, name) in result_vars {
-            result_tys.extend(ty_of(name)?.iter().cloned());
+            let ts = ty_of(name)?;
+            result_sizes.push(ts.len());
+            result_tys.extend(ts.iter().cloned());
         }
         let mut props = smallvec::SmallVec::<[NamedAttr<'a>; 4]>::new();
         for f in self.schema.of_role(|r| matches!(r, Role::Prop { .. })) {
             let a: Option<Attribute<'a>> = match (take(f.name), f.ty) {
-                (None, _) if matches!(f.role, Role::Prop { unit: true, .. }) => continue,
+                // a `UnitProp` absent: `false`
+                (None, _) if matches!(f.role, Role::Prop { unit: true, .. }) => match f.default_attr() {
+                    Some(d) => Some(d),
+                    None => continue,
+                },
                 (Some(g), FieldType::Typed(through)) => through(Content::try_from(g)?)?.try_into()?,
                 (Some(Got::Attr(a)), FieldType::Attr { .. }) => Some(a),
                 (Some(g), FieldType::Attr { .. }) => Content::try_from(g)?.try_into()?,
@@ -2666,11 +2871,18 @@ impl Format<'_> {
                 (None, FieldType::Attr { required: true }) => return Err(missing(f.name)),
                 (None, FieldType::Attr { required: false }) => continue,
             };
+            // a `UnitProp` false: written `= false`, not left out
+            let a = match a {
+                None if matches!(f.role, Role::Prop { unit: true, .. }) => f.default_attr(),
+                a => a,
+            };
             props.extend(f.retype(a)?.map(|a| NamedAttr::of(f.name, a)));
         }
-        if self.schema.of_role(|r| matches!(r, Role::Operand { .. })).filter(|f| f.variadic).count() > 1 {
-            let values = sizes.iter().map(|n| Str::Owned(format!("{n}"))).collect();
-            props.push(NamedAttr::of(SEGMENTS, Attribute::DenseArray { ty: Type::int(32), values }));
+        for (on, key, sizes) in [(self.schema.segments.operands, SEGMENTS, &sizes), (self.schema.segments.results, RESULT_SEGMENTS, &result_sizes)] {
+            if on {
+                let values = sizes.iter().map(|n| Str::Owned(format!("{n}"))).collect();
+                props.push(NamedAttr::of(key, Attribute::DenseArray { ty: Type::int(32), values }));
+            }
         }
         props.sort_by(|a, b| a.name.cmp(&b.name));
         let mut successors = Vec::new();

@@ -12,7 +12,7 @@ use serde::ser;
 
 use crate::common::*;
 use crate::mliropt::MlirOpt;
-use crate::parser::{Bound, SEGMENTS, Shape, View};
+use crate::parser::{Bound, RESULT_SEGMENTS, SEGMENTS, Shape, View};
 
 pub struct Sep<'x, T>(pub &'x [T], pub &'x str);
 
@@ -419,6 +419,14 @@ impl<'p, 'd> Printer<'p, 'd> {
         done
     }
 
+    /// [`Self::region_body`] with the entry block's arguments written
+    pub fn region_body_with_args(&mut self, r: RegionId, terminator: &str) -> fmt::Result {
+        let saved = self.default_ns.take();
+        let done = self.blocks(r, true, Some(terminator));
+        self.default_ns = saved;
+        done
+    }
+
     pub fn region_body(&mut self, r: RegionId, terminator: &str) -> fmt::Result {
         let saved = self.default_ns.take();
         let done = self.blocks(r, false, Some(terminator));
@@ -525,6 +533,41 @@ impl<'p, 'd> Printer<'p, 'd> {
     }
 
     /// The arguments of `r`'s entry block (`None` without blocks)
+    /// Whether `r`'s entry block has arguments
+    #[inline]
+    pub fn entry_has_args(&self, r: RegionId) -> bool {
+        self.entry_args(r).is_some_and(|a| !a.is_empty())
+    }
+
+    /// Types as MLIR writes them after `->`: one bare, else in parentheses
+    pub fn arrow_types(&mut self, ts: &[Type<'_>]) -> fmt::Result {
+        match ts {
+            [t] if !matches!(t, Type::Function(_)) => write!(self, "{t}"),
+            ts => write!(self, "({})", Sep(ts, ", ")),
+        }
+    }
+
+    /// `(%x = %v, ...)` of the arguments of `r`'s entry block and `values`; none where they are
+    /// not as many
+    pub fn bindings(&mut self, r: RegionId, values: &[ValueId]) -> Option<fmt::Result> {
+        let args = self.entry_args(r)?;
+        if args.len() != values.len() {
+            return None;
+        }
+        Some((|| {
+            self.write_char('(')?;
+            for (i, (a, v)) in args.iter().zip(values).enumerate() {
+                if i > 0 {
+                    self.write_str(", ")?;
+                }
+                self.value(a.value)?;
+                self.write_str(" = ")?;
+                self.value(*v)?;
+            }
+            self.write_char(')')
+        })())
+    }
+
     pub fn entry_args(&self, r: RegionId) -> Option<Vec<BlockArg<'d>>> {
         let src = self.source?;
         let b = *src.blocks(r).first()?;
@@ -1381,7 +1424,7 @@ impl Operation<'_> {
         };
         let (mut operands, mut inputs, mut sizes) = (Vec::new(), Vec::new(), Vec::new());
         for f in schema.of_role(|r| matches!(r, Role::Operand { .. })) {
-            let Role::Operand { ty } = f.role else { continue };
+            let Role::Operand { ty, .. } = f.role else { continue };
             let group: Vec<ValueId> = if f.variadic { take(f.name)?.to()? } else { vec![take(f.name)?.to()?] };
             match ty_of(ty)? {
                 Bound::One(t) => inputs.extend(group.iter().map(|_| t.clone())),
@@ -1402,9 +1445,13 @@ impl Operation<'_> {
         for f in schema.of_role(|r| matches!(r, Role::Prop { .. })) {
             props.extend(f.attr(take(f.name)?)?.map(|a| NamedAttr::of(f.name, a)));
         }
-        if schema.of_role(|r| matches!(r, Role::Operand { .. })).filter(|f| f.variadic).count() > 1 {
+        if schema.segments.operands {
             let values = sizes.iter().map(|n| Str::Owned(n.to_string())).collect();
             props.push(NamedAttr::of(SEGMENTS, Attribute::DenseArray { ty: Type::int(32), values }));
+        }
+        if schema.segments.results {
+            let values = results.iter().map(|(_, b)| Str::Owned(match b { Bound::One(_) => 1, Bound::Many(ts) => ts.len() }.to_string())).collect();
+            props.push(NamedAttr::of(RESULT_SEGMENTS, Attribute::DenseArray { ty: Type::int(32), values }));
         }
         props.sort_by(|a, b| a.name.cmp(&b.name));
         let one = |role: Role| schema.of_role(move |r| *r == role).next().map(|f| take(f.name)).transpose();
@@ -1555,7 +1602,8 @@ impl Format<'_> {
 
     pub(crate) fn write(&self, elems: &[Elem<'_>], v: &View<'_, '_>, s: &mut Spacer, p: &mut Printer<'_, '_>) -> Result<(), Error> {
         let io = |_| Error("write failed".into());
-        for e in elems {
+        let first = elems.iter().position(|e| !matches!(e, Elem::Lit(l) if l.trim().is_empty() || *l == "\\n"));
+        for (i, e) in elems.iter().enumerate() {
             match e {
                 Elem::Lit("\\n") => {
                     p.nl().map_err(io)?;
@@ -1610,10 +1658,39 @@ impl Format<'_> {
                 Elem::Var(n) | Elem::QVar(n) => {
                     let qualified = matches!(e, Elem::QVar(_));
                     let f = self.field(n)?;
+                    // a unit first in its group is written `unit` (MLIR elides it only as an
+                    // anchor after others)
+                    if matches!(f.role, Role::Prop { unit: true, .. }) && first == Some(i) {
+                        if v.prop(f)?.is_some_and(|a| *a == Attribute::Unit) {
+                            s.elem(p).map_err(io)?;
+                            p.write_str("unit").map_err(io)?;
+                        }
+                        continue;
+                    }
                     if !matches!(f.role, Role::Prop { unit: true, .. }) {
                         s.elem(p).map_err(io)?;
                     }
                     match f.role {
+                        Role::Operand { groups: Some(sizes), .. } => {
+                            let vs = v.values(f)?;
+                            let counts: Vec<usize> = match v.prop(self.field(sizes)?)?.as_deref() {
+                                Some(Attribute::DenseArray { values, .. }) => values.iter().map(|c| c.parse().unwrap_or(0)).collect(),
+                                _ => Vec::new(),
+                            };
+                            if counts.iter().sum::<usize>() != vs.len() {
+                                return Err(Error(format!("`{}`: groups of {counts:?} for {} operands", f.name, vs.len())));
+                            }
+                            let mut at = 0;
+                            for (i, n) in counts.into_iter().enumerate() {
+                                if i > 0 {
+                                    p.write_str(", ").map_err(io)?;
+                                }
+                                p.write_char('(').map_err(io)?;
+                                p.values(&vs[at..at + n], ", ").map_err(io)?;
+                                p.write_char(')').map_err(io)?;
+                                at += n;
+                            }
+                        }
                         Role::Operand { .. } => {
                             let vs = v.values(f)?;
                             let vs = if f.variadic { vs } else { vs.get(..1).ok_or_else(|| Error(format!("no operand `{}`", f.name)))? };
@@ -1631,6 +1708,11 @@ impl Format<'_> {
                             Some(a) => write!(p, "{a}").map_err(io)?,
                             None => {}
                         },
+                        Role::Prop { prop: Some(spec), .. } => {
+                            if let Some(a) = v.prop(f)? {
+                                crate::props::print(spec, &a, p)?;
+                            }
+                        }
                         Role::Prop { dialect, int, .. } => {
                             let (shown, shape) = v.shown(f)?;
                             match (shape, shown.as_deref()) {
@@ -1645,13 +1727,27 @@ impl Format<'_> {
                                 {
                                     p.write_str(case).map_err(io)?
                                 }
+                                (_, Some(Attribute::Extended { ext, .. }))
+                                    if let Some((ns, m)) = dialect.and_then(|d| d.split_once('.'))
+                                        && ext.name == ns
+                                        && let Some(own) = ext.body.as_deref().and_then(|b| b.strip_prefix('<')?.strip_prefix(m)?.strip_suffix('>')).filter(|o| o.starts_with('[')) =>
+                                {
+                                    p.write_str(own).map_err(io)?
+                                }
                                 (_, Some(Attribute::DenseArray { values, .. })) => write!(p, "[{}]", Sep(values, ", ")).map_err(io)?,
                                 (_, Some(a)) if self.before_colon(n) || int.is_some() => write!(p, "{}", Untyped(a)).map_err(io)?,
                                 (_, Some(a)) => write!(p, "{a}").map_err(io)?,
                                 (_, None) => {}
                             }
                         }
-                        Role::Successor if f.variadic => return Err(format!("`{n}`: a successor list in a format").into()),
+                        Role::Successor if f.variadic => {
+                            for (i, b) in v.successors(f)?.iter().enumerate() {
+                                if i > 0 {
+                                    p.write_str(", ").map_err(io)?;
+                                }
+                                p.successor(*b).map_err(io)?;
+                            }
+                        }
                         Role::Successor => {
                             let ss = v.successors(f)?;
                             p.successor(*ss.first().ok_or_else(|| Error(format!("no successor `{}`", f.name)))?).map_err(io)?
@@ -1671,7 +1767,7 @@ impl Format<'_> {
                     }
                 }
                 Elem::Native { name, args } => {
-                    let d = crate::directives::find(name).ok_or_else(|| Error(format!("`custom<{name}>`: no such directive")))?;
+                    let d = p.opt.find_directive(name).ok_or_else(|| Error(format!("`custom<{name}>`: no such directive")))?;
                     // spaced as any other element
                     s.elem(p).map_err(io)?;
                     (d.print)(self, args, v, p)?;

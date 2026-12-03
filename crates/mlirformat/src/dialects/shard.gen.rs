@@ -341,9 +341,7 @@ pub struct GetShardingOp<'a> {
 /// // is unknown
 /// shard.grid @grid3(shape = ?x?)
 /// ```
-///
-/// Generic form only (directive `custom<DimensionList>`).
-#[mlir::op("shard.grid")]
+#[mlir::op("shard.grid", format = "$sym_name `(` `shape` `=` custom<DimensionList>($shape) `)` attr-dict")]
 pub struct GridOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -838,6 +836,7 @@ pub struct ShardingOp<'a> {
     #[slot(dynamic_halo_sizes_ty)]
     pub dynamic_halo_sizes: Vec<ValueId>,
     pub grid: Attribute<'a>,
+    #[attr(dialect = "shard.axisarray")]
     pub split_axes: Attribute<'a>,
     #[attr(dense = "i64", default = "{}")]
     pub static_sharded_dims_offsets: Option<Attribute<'a>>,
@@ -928,6 +927,7 @@ pub struct UpdateHaloOp<'a> {
     #[slot(halo_sizes_ty)]
     pub halo_sizes: Vec<ValueId>,
     pub grid: Attribute<'a>,
+    #[attr(dialect = "shard.axisarray")]
     pub split_axes: Attribute<'a>,
     #[attr(dense = "i64", default = "{}")]
     pub static_halo_sizes: Option<Attribute<'a>>,

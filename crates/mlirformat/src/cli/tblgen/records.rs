@@ -22,6 +22,8 @@ impl std::fmt::Display for TdError {
 pub struct Records {
     all: Map<String, Json>,
     file: String,
+    /// The `custom<..>` directives a plugin brings besides MLIR's own (`--directive`)
+    pub directives: Vec<String>,
 }
 
 pub struct GenDialect {
@@ -42,6 +44,8 @@ pub struct GenOp {
     pub generic_why: Option<String>,
     pub results: Vec<String>,
     pub fields: Vec<GenField>,
+    /// `#[mlir::op(.., segments = "..")]` where the default is not the op's
+    pub segments: Option<&'static str>,
 }
 
 impl GenOp {
@@ -132,6 +136,8 @@ struct Group {
     /// an `Optional<..>` result, there or not
     optional: bool,
     strip: Option<String>,
+    /// a `VariadicOfVariadic` operand: the attribute of its groups' sizes
+    nested: Option<String>,
 }
 
 /// Ops whose assembly format the generated syntax does not reproduce yet: they are read and printed in
@@ -188,7 +194,7 @@ impl Records {
 
     pub fn from_json(text: &str, td: &Path) -> Result<Self, TdError> {
         let Json::Object(all) = serde_json::from_str(text).map_err(|e| TdError::Json(e.to_string()))? else { return Err(TdError::Json("not an object".into())) };
-        Ok(Self { all, file: td.file_name().map_or_else(String::new, |f| f.to_string_lossy().into_owned()) })
+        Ok(Self { all, file: td.file_name().map_or_else(String::new, |f| f.to_string_lossy().into_owned()), directives: Vec::new() })
     }
 
     fn rec(&self, name: &str) -> Option<&Map<String, Json>> {
@@ -233,7 +239,18 @@ impl Records {
             }
             _ if call.contains("getIndexType") => "index".into(),
             _ if call.contains("getNoneType") => "none".into(),
-            _ if call.contains("getIntegerType(") => format!("i{}", inner("getIntegerType(")?),
+            // `getIntegerType(32, /*isSigned=*/true)`: `si32`; `false`: `ui32`
+            _ if call.contains("getIntegerType(") => {
+                let args = inner("getIntegerType(")?;
+                let mut args = args.split(',').map(|a| a.rsplit("*/").next().unwrap_or(a).trim());
+                let width = args.next()?;
+                match args.next() {
+                    None => format!("i{width}"),
+                    Some("true") => format!("si{width}"),
+                    Some("false") => format!("ui{width}"),
+                    Some(_) => return None,
+                }
+            }
             _ if let Some(w) = packed.split_once(".getI").and_then(|(_, r)| r.strip_suffix("Type()")).filter(|w| w.parse::<u32>().is_ok()) => format!("i{w}"),
             _ if call.contains("getBF16Type") || call.contains("BFloat16Type>") => "bf16".into(),
             _ if call.contains("getF16Type") || call.contains("Float16Type>") => "f16".into(),
@@ -457,8 +474,17 @@ impl Records {
         let defaulted = self.text(constraint, "defaultValue").is_some_and(|v| !v.is_empty());
         let filled = defaulted;
         let name = format!("name = {ods:?}");
+        if self.is_a(constraint, "UnitProp") || self.is_a(base, "UnitProp") {
+            return (format!("#[attr({name}, unit_prop)]"), "bool".into());
+        }
         if unit(constraint) || unit(base) {
             return (format!("#[attr({name})]"), "bool".into());
+        }
+        if let Some((spec, default)) = self.prop_spec(constraint) {
+            return match default {
+                Some(d) => (format!("#[attr({name}, prop = {spec:?}, default = {d:?})]"), "Option<Attribute<'a>>".into()),
+                None => (format!("#[attr({name}, prop = {spec:?})]"), "Attribute<'a>".into()),
+            };
         }
         if let Some((bits, width, default)) = self.bit_enum_prop(constraint) {
             return match default {
@@ -500,7 +526,7 @@ impl Records {
             return (format!("#[attr({name}, dialect = {:?})]", attr.replacen('.', "<", 1)), ty.into());
         }
         let custom = self.field(base, "hasCustomAssemblyFormat").and_then(Json::as_i64) == Some(1) && self.text(base, "mnemonic").is_some_and(|m| !m.is_empty());
-        if self.is_a(base, "AttrDef") && (custom || self.text(base, "assemblyFormat").is_some_and(|f| f.trim_start().starts_with("`<`"))) && let Some(attr) = self.text(base, "attrName") {
+        if self.is_a(base, "AttrDef") && (custom || self.text(base, "assemblyFormat").is_some_and(|f| f.trim_start().starts_with("`<`") || f.trim_start().starts_with("`[`"))) && let Some(attr) = self.text(base, "attrName") {
             return (format!("#[attr({name}, dialect = {attr:?})]"), ty.into());
         }
         // A dense array by its def's name, or a dialect's own def of one (`Shard_GridAxesAttr`) by its storage type.
@@ -533,6 +559,65 @@ impl Records {
             return (format!("#[attr({name}, symbol)]"), ty.into());
         }
         (format!("#[attr({name})]"), ty.into())
+    }
+
+    /// An ODS property (mlir/IR/Properties.td) as the spec of `mlirformat::props` and its default
+    /// in the custom form: from its C++ storage type, an `OptionalProp` taking the long syntax
+    /// (`some<..>`) where its printer writes it
+    fn prop_spec(&self, c: &str) -> Option<(String, Option<String>)> {
+        if !self.is_a(c, "Property") {
+            return None;
+        }
+        let storage = self.text(c, "storageType")?.trim();
+        let printer = self.text(c, "printer").unwrap_or("");
+        // after each `none` the printer writes, whether `some<` comes next: the optionals, outer first
+        let mut long = printer.split("<< \"none\";").skip(1).map(|rest| {
+            let rest = rest.trim_start().trim_start_matches("return;").trim_start().trim_start_matches('}').trim_start();
+            rest.starts_with("$_printer << \"some<\"")
+        });
+        let units = printer.contains("unit_absent");
+        let dense = self.text(c, "convertToAttribute").is_some_and(|t| t.trim() == "return convertToAttribute($_ctxt, $_storage);");
+        fn spec(ty: &str, top: bool, dense: bool, units: bool, long: &mut dyn Iterator<Item = bool>) -> Option<String> {
+            let ty = ty.trim().trim_start_matches("::");
+            if let Some(inner) = ty.strip_prefix("std::optional<").and_then(|t| t.strip_suffix('>')) {
+                let general = long.next()?;
+                let inner = spec(inner, false, false, units, long)?;
+                return Some(format!("{}{inner}", if general { "?!" } else { "?" }));
+            }
+            if let Some(inner) = ty.strip_prefix("llvm::SmallVector<").and_then(|t| t.strip_suffix('>')) {
+                let inner = spec(inner, false, false, units, long)?;
+                if top && dense && inner.starts_with('i') {
+                    return Some(format!("dense<{inner}>"));
+                }
+                return Some(format!("[{inner}]"));
+            }
+            Some(match ty {
+                "std::string" => "str".into(),
+                "bool" if units => "unit".into(),
+                "bool" => "bool".into(),
+                _ => {
+                    let (unsigned, bits) = match ty.strip_prefix('u') {
+                        Some(t) => (true, t),
+                        None => (false, ty),
+                    };
+                    let w = bits.strip_prefix("int")?.strip_suffix("_t")?;
+                    format!("{}{w}", if unsigned { 'u' } else { 'i' })
+                }
+            })
+        }
+        let spec = spec(storage, true, dense, units, &mut long)?;
+        let given = self.text(c, "defaultValue").map(str::trim).filter(|d| !d.is_empty());
+        let default = if spec.starts_with('?') {
+            Some("[]".into())
+        } else {
+            match given {
+                None => None,
+                Some(d) if d.ends_with("{}") => Some("[]".into()),
+                Some(d) if spec == "str" || spec == "bool" || d.parse::<i128>().is_ok() => Some(d.into()),
+                Some(_) => return None,
+            }
+        };
+        Some((spec, default))
     }
 
     fn int_attr(def: &str) -> Option<String> {
@@ -579,7 +664,8 @@ impl Records {
             if self.is_a(constraint, "TypeConstraint") {
                 let variadic = self.is_a(constraint, "Variadic") || self.is_a(constraint, "Optional") || self.is_a(constraint, "VariadicOfVariadic");
                 let base = self.field(constraint, "baseType").and_then(Self::def_of).unwrap_or(constraint);
-                groups.push(Group { name: ods.into(), variadic, result: false, fixed: self.buildable(base), strip: self.type_def(constraint), optional: false });
+                let nested = if self.is_a(constraint, "VariadicOfVariadic") { self.text(constraint, "segmentAttrName").map(String::from) } else { None };
+                groups.push(Group { name: ods.into(), variadic, result: false, fixed: self.buildable(base), strip: self.type_def(constraint), optional: false, nested });
                 operand_names.push(ods);
             } else {
                 let (marker, ty) = self.property(constraint, ods, dialect);
@@ -597,7 +683,7 @@ impl Records {
             };
             let variadic = self.is_a(constraint, "Variadic") || self.is_a(constraint, "Optional");
             let base = self.field(constraint, "baseType").and_then(Self::def_of).unwrap_or(constraint);
-            groups.push(Group { name: ods.clone(), variadic, result: true, fixed: self.buildable(base), strip: self.type_def(constraint), optional: self.is_a(constraint, "Optional") });
+            groups.push(Group { name: ods.clone(), variadic, result: true, fixed: self.buildable(base), strip: self.type_def(constraint), optional: self.is_a(constraint, "Optional"), nested: None });
             results.push(ods);
         }
         let mut parent: Vec<usize> = (0..groups.len()).collect();
@@ -668,6 +754,14 @@ impl Records {
                             infer.insert(rhs, format!("outer = {}", groups[lhs].name));
                             Vec::new()
                         }
+                        _ if plain == "pdl::RangeType::get($_self)" && !groups[lhs].variadic => {
+                            infer.insert(rhs, format!("range = {}", groups[lhs].name));
+                            Vec::new()
+                        }
+                        _ if plain == "getGetValueTypeOpValueType($_self)" && !groups[lhs].variadic => {
+                            infer.insert(rhs, format!("pdl_value = {}", groups[lhs].name));
+                            Vec::new()
+                        }
                         _ if (plain.ends_with("ArrayType>($_self).getDomainType()") || plain.ends_with("SMTFuncType>($_self).getDomainTypes()")) && !groups[lhs].variadic => {
                             infer.insert(rhs, format!("domain = {}", groups[lhs].name));
                             Vec::new()
@@ -707,7 +801,18 @@ impl Records {
             }
         }
         let classes: Vec<usize> = (0..groups.len()).map(|i| find(&mut parent, i)).collect();
+        // a class of variadic operands and variadic results (`SameOperandsAndResultType` over
+        // variadic groups): as many results as operands it does not say, and the types are
+        // compatible, not the same (`tensor<1xf32>`, `tensor<*xf32>`): the operands' types and
+        // the results' are lists of their own
+        let mixed = |c: usize| {
+            let mut members = groups.iter().enumerate().filter(|(i, _)| classes[*i] == c).map(|(_, g)| g);
+            members.clone().any(|g| g.result && g.variadic) && members.clone().any(|g| !g.result) && members.all(|g| g.variadic)
+        };
         let mut var_of: BTreeMap<usize, (String, String)> = BTreeMap::new();
+        for (i, g) in groups.iter().enumerate().filter(|(i, g)| !g.result && mixed(classes[*i])) {
+            var_of.entry(classes[i]).or_insert_with(|| (Self::ident(&format!("{}_ty", g.name)), format!("{}_ty", g.name)));
+        }
         for (i, g) in groups.iter().enumerate().filter(|(_, g)| g.result) {
             var_of.entry(classes[i]).or_insert((Self::ident(&g.name), g.name.clone()));
         }
@@ -742,7 +847,8 @@ impl Records {
         for (i, g) in groups.iter().enumerate().filter(|(_, g)| !g.result) {
             let (var, _) = &var_of[&classes[i]];
             let ty = if g.variadic { "Vec<ValueId>" } else { "ValueId" };
-            fields.push(GenField { marker: format!("#[slot({var}, name = {:?})]", g.name), ident: Self::ident(&g.name), ty: ty.into() });
+            let nested = g.nested.as_ref().map_or_else(String::new, |n| format!(", groups = {n:?}"));
+            fields.push(GenField { marker: format!("#[slot({var}, name = {:?}{nested})]", g.name), ident: Self::ident(&g.name), ty: ty.into() });
         }
         fields.extend(props);
         for (key, marker) in [("regions", "region"), ("successors", "successor")] {
@@ -776,32 +882,53 @@ impl Records {
                     // how many); several variadic results (the same size each): each its own list
                     let several = groups.iter().filter(|h| h.result && h.variadic).count() > 1;
                     let listed = self.text(op, "assemblyFormat").is_some_and(|f| f.contains(&format!("type(${})", g.name)));
-                    (format!("#[dtype(name = {:?}{infer})]", g.name), if class_variadic(c) || (g.variadic && (several || listed)) { "Vec<Type<'a>>" } else { "Type<'a>" })
+                    // in the generic form alone, the text lists the result types
+                    let unformatted = self.text(op, "assemblyFormat").is_none_or(str::is_empty) && self.field(op, "hasCustomAssemblyFormat").and_then(Json::as_i64) != Some(1);
+                    (format!("#[dtype(name = {:?}{infer})]", g.name), if class_variadic(c) || (g.variadic && (several || listed || unformatted)) { "Vec<Type<'a>>" } else { "Type<'a>" })
                 } else {
-                    (format!("#[dtype(name = {:?}, eq = {var})]", g.name), if g.variadic { "Vec<Type<'a>>" } else { "Type<'a>" })
+                    if mixed(c) {
+                        (format!("#[dtype(name = {:?})]", g.name), "Vec<Type<'a>>")
+                    } else {
+                        (format!("#[dtype(name = {:?}, eq = {var})]", g.name), if g.variadic { "Vec<Type<'a>>" } else { "Type<'a>" })
+                    }
                 };
                 fields.push(GenField { marker, ident: Self::ident(&g.name), ty: ty.into() });
-            } else if !groups.iter().enumerate().any(|(j, h)| h.result && classes[j] == c) && emitted.insert(c) {
+            } else if !groups.iter().any(|h| h.result && h.name == ods) && emitted.insert(c) {
                 let infer = class_infer(c).map_or_else(String::new, |r| format!(", {r}")) + &class_strip(c);
                 let ty = if class_variadic(c) { "Vec<Type<'a>>" } else { "Type<'a>" };
                 fields.push(GenField { marker: format!("#[dtype(name = {ods:?}{infer})]"), ident: var, ty: ty.into() });
             }
         }
         let variadic: Vec<bool> = groups.iter().filter(|g| g.result).map(|g| g.variadic).collect();
+        let has_trait = |t: &str| self.field(op, "traits").and_then(Json::as_array).into_iter().flatten().filter_map(Self::def_of).any(|d| d == t);
         let (format, generic_why) = match GENERIC_ONLY.iter().find(|(n, _)| *n == name) {
             Some((_, why)) => (None, Some((*why).to_string())),
             // several variadic results the same size each (`SameVariadicResultSize`): told apart by
             // their number
-            None if groups.iter().filter(|g| g.result && g.variadic && !g.optional).count() > 1 && !self.field(op, "traits").and_then(Json::as_array).into_iter().flatten().filter_map(Self::def_of).any(|t| t == "SameVariadicResultSize") => (None, Some("several variadic results".into())),
+            None if groups.iter().filter(|g| g.result && g.variadic && !g.optional).count() > 1 && !has_trait("SameVariadicResultSize") && !has_trait("AttrSizedResultSegments") => (None, Some("several variadic results".into())),
             None => self.format(op, &name, &fields, &results, &variadic),
         };
-        GenOp { rust, name, summary, description, format, generic_why, results: results.iter().map(|r| Self::ident(r)).collect(), fields }
+        // the sizes of its variadic groups the op carries; by default `#[mlir::op]` takes several
+        // variadic operand groups to carry theirs
+        let several_operands = groups.iter().filter(|g| !g.result && g.variadic).count() > 1;
+        let segments = match (has_trait("AttrSizedOperandSegments"), has_trait("AttrSizedResultSegments")) {
+            (true, true) => Some("both"),
+            (true, false) if !several_operands => Some("operands"),
+            (true, false) => None,
+            (false, true) => Some("results"),
+            (false, false) if several_operands => Some("none"),
+            (false, false) => None,
+        };
+        GenOp { rust, name, summary, description, format, generic_why, results: results.iter().map(|r| Self::ident(r)).collect(), fields, segments }
     }
 
     fn spell_groups(format: &str, fields: &[GenField], results: &[String], variadic: &[bool]) -> String {
         let name_of = |f: &GenField| f.marker.split("name = \"").nth(1).and_then(|n| n.split('"').next()).map(String::from);
         let operands: Vec<(String, bool)> = fields.iter().filter(|f| f.marker.starts_with("#[slot(")).filter_map(|f| Some((name_of(f)?, f.ty.starts_with("Vec<")))).collect();
         let results: Vec<(String, bool)> = results.iter().cloned().zip(variadic.iter().copied()).collect();
+        // `successors`, `regions`: each of the op's, a comma between
+        let of_marker = |m: &str| fields.iter().filter(|f| f.marker.starts_with(m)).filter_map(name_of).map(|n| format!("${n}")).collect::<Vec<_>>().join(" `,` ");
+        let (successors, regions) = (of_marker("#[successor("), of_marker("#[region("));
         let spelled = |groups: &[(String, bool)], typed: bool| -> Option<String> {
             if groups.len() > 1 && groups.iter().any(|(_, v)| *v) {
                 // the types of all operands, one list however many each has (an optional result
@@ -823,6 +950,14 @@ impl Records {
                 continue;
             }
             let word_start = !out.ends_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '-'));
+            if let Some((w, s)) = [("successors", &successors), ("regions", &regions)]
+                .into_iter()
+                .find(|(w, s)| word_start && !s.is_empty() && rest.starts_with(w) && !rest[w.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
+            {
+                out.push_str(s);
+                rest = &rest[w.len()..];
+                continue;
+            }
             let directive = [("type(operands)", &operands, true), ("type(results)", &results, true), ("operands", &operands, false), ("results", &results, false)]
                 .into_iter()
                 .find(|(w, _, _)| word_start && rest.starts_with(w) && !rest[w.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'));
@@ -899,12 +1034,12 @@ impl Records {
                 _ if rest.starts_with("custom<") => {
                     let after = &rest["custom<".len()..];
                     match after.split_once('>') {
-                        Some((name, tail)) if mlirformat::syntax::known(name) || mlirformat::syntax::native(name) => tail,
+                        Some((name, tail)) if mlirformat::syntax::known(name) || mlirformat::syntax::native(name) || self.directives.iter().any(|d| d == name) => tail,
                         Some((name, _)) => return (None, Some(format!("directive `custom<{name}>`"))),
                         None => return (None, Some("`custom<` without its `>`".into())),
                     }
                 }
-                _ => match ["type(", "functional-type(", "qualified(", "attr-dict-with-keyword", "attr-dict", "prop-dict", "oilist(", "oilist ("].iter().find(|w| rest.starts_with(**w)) {
+                _ => match ["type(", "functional-type(", "qualified(", "ref(", "attr-dict-with-keyword", "attr-dict", "prop-dict", "oilist(", "oilist ("].iter().find(|w| rest.starts_with(**w)) {
                     Some(w) => &rest[w.len()..],
                     None => return (None, Some(format!("directive `{}`", rest.split([' ', '(']).next().unwrap_or(rest)))),
                 },
@@ -961,7 +1096,8 @@ impl GenDialect {
             }
             let results = if op.results.is_empty() { String::new() } else { format!(", results({})", op.results.join(", ")) };
             let syntax = op.format.as_ref().map_or_else(String::new, |f| format!(", format = {f:?}"));
-            let _ = writeln!(out, "#[mlir::op({:?}{syntax}{results})]", op.name);
+            let segments = op.segments.map_or_else(String::new, |s| format!(", segments = {s:?}"));
+            let _ = writeln!(out, "#[mlir::op({:?}{syntax}{results}{segments})]", op.name);
             let _ = writeln!(out, "pub struct {}<'a> {{", op.rust);
             for f in &op.fields {
                 let marker = f.shown(op.format.as_deref());

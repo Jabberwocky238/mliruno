@@ -3,7 +3,7 @@
 
 use crate::common::{Attribute, NamedAttr, Operation, Str, Template, Type};
 use crate::parser::{Parser, R};
-use crate::printer::{Printer, Sep};
+use crate::printer::Printer;
 use crate::ValueId;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -69,96 +69,51 @@ pub fn named<'a>(name: &str, value: Attribute<'a>) -> NamedAttr<'a> {
 }
 
 /// Values `%a, %b` as long as one comes
+#[inline]
 pub fn values<'a>(p: &mut Parser<'a, '_>) -> R<Vec<ValueId>> {
-    let mut out = Vec::new();
-    while p.at(b'%') {
-        out.push(p.value()?);
-        if !p.eat(",") {
-            break;
-        }
-    }
-    Ok(out)
+    p.values()
 }
 
 /// Types `t, u` as long as one comes
+#[inline]
 pub fn types<'a>(p: &mut Parser<'a, '_>) -> R<Vec<Type<'a>>> {
-    let mut out = alloc::vec![p.ty()?];
-    while p.eat(",") {
-        out.push(p.ty()?);
-    }
-    Ok(out)
+    p.types()
 }
 
 /// Result types as MLIR writes them after `->`: one bare, else in parentheses
+#[inline]
 pub fn result_types<'a>(p: &mut Parser<'a, '_>) -> R<Vec<Type<'a>>> {
-    if !p.eat("(") {
-        return Ok(alloc::vec![p.ty()?]);
-    }
-    if p.eat(")") {
-        return Ok(Vec::new());
-    }
-    let ts = types(p)?;
-    p.expect(")")?;
-    Ok(ts)
+    p.arrow_types()
 }
 
 /// Result types as MLIR writes them after `->`
+#[inline]
 pub fn write_results(p: &mut Printer<'_, '_>, ts: &[Type<'_>]) -> fmt::Result {
-    match ts {
-        [t] if !matches!(t, Type::Function(_)) => write!(p, "{t}"),
-        ts => write!(p, "({})", Sep(ts, ", ")),
-    }
+    p.arrow_types(ts)
 }
 
 /// `%x = %v, ...`: the names of the region's arguments, and the values bound to them
+#[inline]
 pub fn bindings<'a>(p: &mut Parser<'a, '_>) -> R<(Vec<String>, Vec<ValueId>)> {
-    let (mut names, mut values) = (Vec::new(), Vec::new());
-    p.expect("(")?;
-    while !p.eat(")") {
-        names.push(String::from(p.sigil('%')?));
-        p.expect("=")?;
-        values.push(p.value()?);
-        p.eat(",");
-    }
-    Ok((names, values))
+    p.bindings()
 }
 
 /// `%x = %v, ...` of the arguments of `r`'s entry block and `values`
+#[inline]
 pub fn write_bindings(p: &mut Printer<'_, '_>, r: crate::RegionId, values: &[ValueId]) -> Option<fmt::Result> {
-    let args = p.entry_args(r)?;
-    if args.len() != values.len() {
-        return None;
-    }
-    Some((|| {
-        p.write_char('(')?;
-        for (i, (a, v)) in args.iter().zip(values).enumerate() {
-            if i > 0 {
-                p.write_str(", ")?;
-            }
-            p.value(a.value)?;
-            p.write_str(" = ")?;
-            p.value(*v)?;
-        }
-        p.write_char(')')
-    })())
+    p.bindings(r, values)
 }
 
 /// The entry block of `r` gets arguments named `names` of `types` where it has none
+#[inline]
 pub fn bind_entry<'a>(p: &mut Parser<'a, '_>, r: crate::RegionId, names: Vec<String>, types: &[Type<'a>]) {
-    let has = {
-        let (ir, _) = p.ir_mut();
-        ir.blocks(r).first().is_some_and(|b| !ir.node(*b).args.is_empty())
-    };
-    if has || names.is_empty() {
-        return;
-    }
-    let args = names.into_iter().zip(types).map(|(n, t)| p.new_arg(n, t.clone(), None)).collect();
-    p.set_entry_args(r, args);
+    p.bind_entry(r, names, types);
 }
 
 /// Whether `r`'s entry block has arguments
+#[inline]
 pub fn entry_has_args(p: &Printer<'_, '_>, r: crate::RegionId) -> bool {
-    p.entry_args(r).is_some_and(|a| !a.is_empty())
+    p.entry_has_args(r)
 }
 
 /// The properties of a function-like op its signature stands for

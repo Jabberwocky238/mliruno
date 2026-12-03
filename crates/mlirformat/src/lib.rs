@@ -50,6 +50,7 @@ mod ir;
 mod mliropt;
 mod names;
 mod parser;
+mod props;
 mod plugin;
 mod text;
 
@@ -68,6 +69,8 @@ pub use ir::{BlockNode, Ir, Source};
 pub use mliropt::*;
 pub use names::{Head, Id, IdVec, Name, NameTable, StrAt};
 pub use plugin::Plugin;
+pub use directives::{never_ahead, Directive};
+pub use parser::{Slots, View};
 
 pub use traits::{Effect, EffectKind, EffectOn, Effects, OpInfo, OpInfos, Trait};
 pub use values::*;

@@ -9621,7 +9621,7 @@ pub struct SwitchOp<'a> {
     pub selector: ValueId,
     #[slot(default_operands_ty, name = "defaultOperands")]
     pub default_operands: Vec<ValueId>,
-    #[slot(target_operands_ty, name = "targetOperands")]
+    #[slot(target_operands_ty, name = "targetOperands", groups = "case_operand_segments")]
     pub target_operands: Vec<ValueId>,
     pub literals: Option<Attribute<'a>>,
     #[attr(dense = "i32")]

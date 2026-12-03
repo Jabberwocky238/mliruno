@@ -90,9 +90,7 @@ pub enum MatchCmpIPredicate {
 ///   transform.yield %arg0 : !transform.any_op
 /// }
 /// ```
-///
-/// Generic form only (directive `regions`).
-#[mlir::op("transform.alternatives", results(results))]
+#[mlir::op("transform.alternatives", format = "($scope^ `:` type($scope))? (`->` type($results)^)? attr-dict-with-keyword $alternatives", results(results))]
 pub struct AlternativesOp<'a> {
     #[slot(scope_ty)]
     pub scope: Vec<ValueId>,
@@ -837,9 +835,7 @@ pub struct ParamConstantOp<'a> {
 /// storage location for information between multiple transform invocations.
 ///
 /// The operations contained in this payload must satisfy the normal forms specified by the `normal_forms` attribute.
-///
-/// Generic form only (directive `regions`).
-#[mlir::op("transform.payload")]
+#[mlir::op("transform.payload", format = "attr-dict-with-keyword $body")]
 pub struct PayloadOp<'a> {
     pub normal_forms: Attribute<'a>,
     pub body: RegionId,
@@ -896,13 +892,16 @@ pub struct PrintOp<'a> {
 /// MergeHandlesOp may be used to deduplicate the associated list of payload IR
 /// ops when necessary. Furthermore, a combination of ReplicateOp and
 /// MergeHandlesOp can be used to construct arbitrary lists with repetitions.
-#[mlir::op("transform.replicate", format = "`num` `(` $pattern `)` $handles attr-dict `:` type($pattern) `,` type($handles)", results(replicated))]
+///
+/// Generic form only (result type `replicated` inferred in C++).
+#[mlir::op("transform.replicate", results(replicated))]
 pub struct ReplicateOp<'a> {
     #[slot(pattern_ty)]
     pub pattern: ValueId,
-    #[slot(replicated)]
+    #[slot(handles_ty)]
     pub handles: Vec<ValueId>,
     pub pattern_ty: Type<'a>,
+    pub handles_ty: Vec<Type<'a>>,
     pub replicated: Vec<Type<'a>>,
 }
 
@@ -2165,9 +2164,7 @@ pub struct MatchStructuredNumInputsOp<'a> {
 /// in "suppress" mode as long as the operand handle is associated with exactly
 /// one payload operation. It produces a definite failure when the handle is
 /// not associated with exactly one payload operation.
-///
-/// Generic form only (directive `regions`).
-#[mlir::op("transform.match.structured", results(outputs))]
+#[mlir::op("transform.match.structured", format = "(`failures` `(` $failure_propagation_mode^ `)`)?$current `:` custom<SemiFunctionType>(type($current), type($outputs))attr-dict-with-keyword $body_region", results(outputs))]
 pub struct MatchStructuredOp<'a> {
     #[slot(current_ty)]
     pub current: ValueId,
@@ -3570,9 +3567,7 @@ pub struct PromoteTensorOp<'a> {
 /// #### Return modes
 ///
 /// This operation consumes the `target` handle.
-///
-/// Generic form only (directive `regions`).
-#[mlir::op("transform.structured.replace", results(replacement))]
+#[mlir::op("transform.structured.replace", format = "$target attr-dict-with-keyword $bodyRegion `:` custom<SemiFunctionType>(type($target), type($replacement), \"false\")", results(replacement))]
 pub struct ReplaceOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -5862,9 +5857,7 @@ pub struct EmitRemarkAtOp<'a> {
 }
 
 /// `transform.irdl.collect_matching`: Finds ops that match the IRDL definition without registering them.
-///
-/// Generic form only (directive `regions`).
-#[mlir::op("transform.irdl.collect_matching", results(matched))]
+#[mlir::op("transform.irdl.collect_matching", format = "`in` $root `:` functional-type($root, $matched) attr-dict-with-keyword $body", results(matched))]
 pub struct IRDLCollectMatchingOp<'a> {
     #[slot(root_ty)]
     pub root: ValueId,
@@ -5979,9 +5972,7 @@ pub struct PDLMatchOp<'a> {
 /// available. This op is a possible top-level Transform IR op, the argument of
 /// its entry block corresponds to either the root op of the payload IR or the
 /// ops associated with its operand when provided.
-///
-/// Generic form only (directive `regions`).
-#[mlir::op("transform.with_pdl_patterns")]
+#[mlir::op("transform.with_pdl_patterns", format = "($root^ `:` type($root))? attr-dict-with-keyword $body")]
 pub struct WithPDLPatternsOp<'a> {
     #[slot(root_ty)]
     pub root: Vec<ValueId>,

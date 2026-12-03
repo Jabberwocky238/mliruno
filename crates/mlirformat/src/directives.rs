@@ -10,47 +10,64 @@ use alloc::string::ToString;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
-/// A directive: how it reads its arguments' fields from the text, and prints them
-pub(crate) struct Directive {
-    pub name: &'static str,
+/// A `custom<Name>(..)` directive: how it reads the fields its arguments name from the text into
+/// the op's [`Slots`], and prints them from its [`View`]. MLIR's own are mlirformat's; a plugin
+/// registers those of its dialects with [`crate::MlirOpt::directive`].
+#[derive(Clone, Copy)]
+pub struct Directive {
     pub parse: for<'a> fn(&Format<'_>, &[Elem<'_>], &mut Slots<'a>, &mut Parser<'a, '_>) -> R<()>,
     pub print: fn(&Format<'_>, &[Elem<'_>], &View<'_, '_>, &mut Printer<'_, '_>) -> Result<(), Error>,
+    /// Whether the text at `p` begins the directive, for one anchoring an optional group (a
+    /// C++ `parse` of an `OptionalParseResult`); `p`'s position is restored after
+    pub ahead: fn(&Format<'_>, &[Elem<'_>], &mut Parser<'_, '_>) -> bool,
 }
 
-const DIRECTIVES: &[Directive] = &[
-    Directive { name: "AsyncDependencies", parse: async_parse, print: async_print },
-    Directive { name: "Var", parse: var_parse, print: var_print },
-    Directive { name: "AccVar", parse: acc_var_parse, print: acc_var_print },
-    Directive { name: "VarPtrType", parse: var_ptr_type_parse, print: var_ptr_type_print },
-    Directive { name: "RecipeSym", parse: recipe_parse, print: recipe_print },
-    Directive { name: "DeviceTypeOperandsWithKeywordOnly", parse: keyword_only_parse, print: keyword_only_print },
-    Directive { name: "OperandWithKeywordOnly", parse: operand_keyword_parse, print: operand_keyword_print },
-    Directive { name: "OperandsWithKeywordOnly", parse: operands_keyword_parse, print: operands_keyword_print },
-    Directive { name: "NumGangs", parse: segments_parse, print: segments_print },
-    Directive { name: "DeviceTypeOperandsWithSegment", parse: segments_parse, print: segments_print },
-    Directive { name: "WaitClause", parse: wait_parse, print: wait_print },
-    Directive { name: "DeviceTypeOperands", parse: device_operands_parse, print: device_operands_print },
-    Directive { name: "CombinedConstructsLoop", parse: combined_parse, print: combined_print },
-    Directive { name: "GangClause", parse: gang_parse, print: gang_print },
-    Directive { name: "LoopControl", parse: loop_control_parse, print: loop_control_print },
-    Directive { name: "PackedOrDynamicIndexList", parse: packed_parse, print: packed_print },
-    Directive { name: "InnerTileAlignmentArray", parse: alignments_parse, print: alignments_print },
-    Directive { name: "DynamicIndexList", parse: index_list_parse, print: index_list_print },
-    Directive { name: "AwaitResultType", parse: await_parse, print: await_print },
-    Directive { name: "GlobalMemrefOpTypeAndInitialValue", parse: global_parse, print: global_print },
-    Directive { name: "SemiFunctionType", parse: semi_parse, print: semi_print },
-    Directive { name: "CachePolicy", parse: cache_parse, print: cache_print },
-    Directive { name: "BindName", parse: bind_parse, print: bind_print },
-    Directive { name: "RoutineGangClause", parse: routine_gang_parse, print: routine_gang_print },
-    Directive { name: "DeviceTypeArrayAttr", parse: dt_array_parse, print: dt_array_print },
-    Directive { name: "AllReduceOperation", parse: optional_case_parse, print: optional_case_print },
-    Directive { name: "ClauseAttr", parse: case_parse, print: case_print },
-    Directive { name: "AllocateAndAllocator", parse: allocate_parse, print: allocate_print },
-    Directive { name: "LLVMLinkage", parse: linkage_parse, print: linkage_print },
+/// The [`Directive::ahead`] of a directive that anchors no group
+pub fn never_ahead(_: &Format<'_>, _: &[Elem<'_>], _: &mut Parser<'_, '_>) -> bool {
+    false
+}
+
+/// MLIR's own directives by name
+const DIRECTIVES: &[(&str, Directive)] = &[
+    ("AsyncDependencies", Directive { parse: async_parse, print: async_print, ahead: never_ahead }),
+    ("Var", Directive { parse: var_parse, print: var_print, ahead: never_ahead }),
+    ("AccVar", Directive { parse: acc_var_parse, print: acc_var_print, ahead: never_ahead }),
+    ("VarPtrType", Directive { parse: var_ptr_type_parse, print: var_ptr_type_print, ahead: never_ahead }),
+    ("RecipeSym", Directive { parse: recipe_parse, print: recipe_print, ahead: never_ahead }),
+    ("DeviceTypeOperandsWithKeywordOnly", Directive { parse: keyword_only_parse, print: keyword_only_print, ahead: never_ahead }),
+    ("OperandWithKeywordOnly", Directive { parse: operand_keyword_parse, print: operand_keyword_print, ahead: never_ahead }),
+    ("OperandsWithKeywordOnly", Directive { parse: operands_keyword_parse, print: operands_keyword_print, ahead: never_ahead }),
+    ("NumGangs", Directive { parse: segments_parse, print: segments_print, ahead: never_ahead }),
+    ("DeviceTypeOperandsWithSegment", Directive { parse: segments_parse, print: segments_print, ahead: never_ahead }),
+    ("WaitClause", Directive { parse: wait_parse, print: wait_print, ahead: never_ahead }),
+    ("DeviceTypeOperands", Directive { parse: device_operands_parse, print: device_operands_print, ahead: never_ahead }),
+    ("CombinedConstructsLoop", Directive { parse: combined_parse, print: combined_print, ahead: never_ahead }),
+    ("GangClause", Directive { parse: gang_parse, print: gang_print, ahead: never_ahead }),
+    ("LoopControl", Directive { parse: loop_control_parse, print: loop_control_print, ahead: never_ahead }),
+    ("PackedOrDynamicIndexList", Directive { parse: packed_parse, print: packed_print, ahead: never_ahead }),
+    ("InnerTileAlignmentArray", Directive { parse: alignments_parse, print: alignments_print, ahead: never_ahead }),
+    ("DynamicIndexList", Directive { parse: index_list_parse, print: index_list_print, ahead: never_ahead }),
+    ("AwaitResultType", Directive { parse: await_parse, print: await_print, ahead: never_ahead }),
+    ("GlobalMemrefOpTypeAndInitialValue", Directive { parse: global_parse, print: global_print, ahead: never_ahead }),
+    ("SemiFunctionType", Directive { parse: semi_parse, print: semi_print, ahead: never_ahead }),
+    ("CachePolicy", Directive { parse: cache_parse, print: cache_print, ahead: never_ahead }),
+    ("BindName", Directive { parse: bind_parse, print: bind_print, ahead: never_ahead }),
+    ("RoutineGangClause", Directive { parse: routine_gang_parse, print: routine_gang_print, ahead: never_ahead }),
+    ("DeviceTypeArrayAttr", Directive { parse: dt_array_parse, print: dt_array_print, ahead: never_ahead }),
+    ("AllReduceOperation", Directive { parse: optional_case_parse, print: optional_case_print, ahead: never_ahead }),
+    ("ClauseAttr", Directive { parse: case_parse, print: case_print, ahead: never_ahead }),
+    ("AllocateAndAllocator", Directive { parse: allocate_parse, print: allocate_print, ahead: never_ahead }),
+    ("LLVMLinkage", Directive { parse: linkage_parse, print: linkage_print, ahead: never_ahead }),
+    ("CreateOperationOpAttributes", Directive { parse: named_values_parse, print: named_values_print, ahead: never_ahead }),
+    ("OperationOpAttributes", Directive { parse: named_values_parse, print: named_values_print, ahead: never_ahead }),
+    ("CreateOperationOpResults", Directive { parse: create_results_parse, print: create_results_print, ahead: never_ahead }),
+    ("RangeType", Directive { parse: range_type_parse, print: range_type_print, ahead: never_ahead }),
+    ("DimensionList", Directive { parse: dimension_list_parse, print: dimension_list_print, ahead: never_ahead }),
 ];
 
-pub(crate) fn find(name: &str) -> Option<&'static Directive> {
-    DIRECTIVES.iter().find(|d| d.name == name)
+/// MLIR's own directive `name`
+pub(crate) fn find(name: &str) -> Option<Directive> {
+    DIRECTIVES.iter().find(|(n, _)| *n == name).map(|(_, d)| *d)
 }
 
 /// The name an argument names: `$x`, `type($x)`, `qualified(..)`
@@ -85,7 +102,7 @@ fn at<T>(p: &Parser<'_, '_>, r: Result<T, Error>) -> R<T> {
 
 /// The type of the values of operand field `f` (the first of them)
 fn operand_ty<'v, 'a>(f: &Format<'_>, field: &Field, v: &'v View<'_, 'a>) -> Result<Option<&'v Type<'a>>, Error> {
-    let Role::Operand { ty } = field.role else { return Err(Error(format!("`{}` is no operand", field.name))) };
+    let Role::Operand { ty, .. } = field.role else { return Err(Error(format!("`{}` is no operand", field.name))) };
     Ok(v.types(f.type_var(ty)?)?.first())
 }
 
@@ -112,7 +129,7 @@ fn ty<'a>(text: &str) -> Result<Type<'a>, Error> {
 fn operands<'a>(f: &Format<'_>, field: &Field, vs: Vec<crate::ValueId>, t: Type<'a>, r: &mut Slots<'a>) {
     let n = vs.len();
     r.set_values(field, vs);
-    if let Role::Operand { ty } = field.role
+    if let Role::Operand { ty, .. } = field.role
         && let Ok(tf) = f.field(ty)
         && tf.variadic
     {
@@ -861,7 +878,7 @@ fn index_list_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p:
     }
     let n = vs.len();
     r.set_values(l.values, vs);
-    if let Role::Operand { ty } = l.values.role
+    if let Role::Operand { ty, .. } = l.values.role
         && let Ok(t) = f.field(ty)
         && t.variadic
     {
@@ -1319,4 +1336,179 @@ fn linkage_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Pr
         None => p.write_str("external").map_err(io),
         Some(a) => Err(Error(format!("custom<LLVMLinkage>: `{a}` is no linkage"))),
     }
+}
+
+/// `{"name" = %v, ..}`: operands by the names of an array property (pdl's attributes of an op)
+fn named_values_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [values, names] = at(p, fields::<2>(f, "OperationOpAttributes", args))?;
+    let (mut vs, mut ns) = (Vec::new(), Vec::new());
+    if p.eat("{") {
+        loop {
+            ns.push(p.attr()?);
+            p.expect("=")?;
+            vs.push(p.value()?);
+            if !p.eat(",") {
+                break;
+            }
+        }
+        p.expect("}")?;
+    }
+    r.set_values(values, vs);
+    r.set(names, Attribute::Array(ns));
+    Ok(())
+}
+
+fn named_values_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [values, names] = fields::<2>(f, "OperationOpAttributes", args)?;
+    let vs = v.values(values)?;
+    let ns = match v.prop(names)?.as_deref() {
+        Some(Attribute::Array(ns)) => ns.clone(),
+        None => Vec::new(),
+        Some(a) => return Err(Error(format!("custom<OperationOpAttributes>: `{a}` is no array"))),
+    };
+    if ns.is_empty() {
+        return Ok(());
+    }
+    if ns.len() != vs.len() {
+        return Err(Error("custom<OperationOpAttributes>: as many names as values".into()));
+    }
+    // the C++ printer's own space, after the one of the format before it
+    p.write_str(" {").map_err(io)?;
+    for (i, (n, x)) in ns.iter().zip(vs).enumerate() {
+        write!(p, "{}{n} = ", if i > 0 { ", " } else { "" }).map_err(io)?;
+        p.value(*x).map_err(io)?;
+    }
+    p.write_char('}').map_err(io)
+}
+
+/// ` -> <inferred>` (a unit property) or ` -> (%t, .. : types)`, or nothing
+fn create_results_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [values, tys, inferred] = at(p, fields::<3>(f, "CreateOperationOpResults", args))?;
+    let (mut vs, mut ts) = (Vec::new(), Vec::new());
+    if p.eat("->") {
+        if p.eat("<") {
+            p.expect_lit("inferred")?;
+            p.expect(">")?;
+            r.set(inferred, Attribute::Unit);
+        } else {
+            p.expect("(")?;
+            loop {
+                vs.push(p.value()?);
+                if !p.eat(",") {
+                    break;
+                }
+            }
+            p.expect(":")?;
+            loop {
+                ts.push(p.ty()?);
+                if !p.eat(",") {
+                    break;
+                }
+            }
+            p.expect(")")?;
+            if vs.len() != ts.len() {
+                return p.err("as many result types as values");
+            }
+        }
+    }
+    r.set_values(values, vs);
+    r.bind(tys.name, ts);
+    Ok(())
+}
+
+fn create_results_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [values, tys, inferred] = fields::<3>(f, "CreateOperationOpResults", args)?;
+    if v.prop(inferred)?.is_some() {
+        return p.write_str(" -> <inferred>").map_err(io);
+    }
+    let (vs, ts) = (v.values(values)?, v.types(tys)?);
+    if ts.is_empty() {
+        return Ok(());
+    }
+    p.write_str(" -> (").map_err(io)?;
+    p.values(vs, ", ").map_err(io)?;
+    write!(p, " : {})", crate::printer::Sep(ts, ", ")).map_err(io)
+}
+
+/// `!pdl.range<T>` of the arguments' (their element type), else `: type` where there are none
+fn range_type_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [arg_tys, result] = at(p, fields::<2>(f, "RangeType", args))?;
+    let t = match r.bound(arg_tys.name).and_then(<[Type<'a>]>::first).cloned() {
+        Some(first) => {
+            let elem = match &first {
+                Type::Extended(e) if e.name == "pdl.range" => at(p, e.inner().ok_or_else(|| Error("`!pdl.range` without its type".into())).and_then(ty))?,
+                _ => first.clone(),
+            };
+            at(p, ty(&alloc::format!("!pdl.range<{}>", elem.to_string().trim_start_matches("!pdl."))))?
+        }
+        None => {
+            p.expect(":")?;
+            p.ty()?
+        }
+    };
+    r.bind(result.name, alloc::vec![t]);
+    Ok(())
+}
+
+fn range_type_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [arg_tys, result] = fields::<2>(f, "RangeType", args)?;
+    if !v.types(arg_tys)?.is_empty() {
+        return Ok(());
+    }
+    let [t] = v.types(result)? else { return Err(Error("custom<RangeType>: one result type".into())) };
+    write!(p, ": {t}").map_err(io)
+}
+
+/// `ShapedType::kDynamic`, a `?` of a dimension list
+const DYNAMIC: i64 = i64::MIN;
+
+/// `custom<DimensionList>` (mlir/IR/OpImplementation.h): `[]` for none, else `1x?x3`
+fn dimension_list_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [field] = at(p, fields::<1>(f, "DimensionList", args))?;
+    let mut dims: Vec<i64> = Vec::new();
+    if p.eat("[") {
+        if !p.eat("]") {
+            return p.err("Failed parsing dimension list.");
+        }
+    } else {
+        loop {
+            p.ws();
+            match p.peek() {
+                Some(b'?') => {
+                    p.expect("?")?;
+                    dims.push(DYNAMIC);
+                }
+                Some(c) if c.is_ascii_digit() => dims.push(p.number()?),
+                _ => return p.err(if dims.is_empty() { "Failed parsing dimension list. Did you mean an empty list? It must be denoted by \"[]\"." } else { "Failed parsing dimension list." }),
+            }
+            if !p.eat("x") {
+                break;
+            }
+        }
+    }
+    let values = dims.iter().map(|d| crate::common::Str::Owned(d.to_string())).collect();
+    r.set(field, Attribute::DenseArray { ty: Type::int(64), values });
+    Ok(())
+}
+
+fn dimension_list_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [field] = fields::<1>(f, "DimensionList", args)?;
+    let values = match v.prop(field)?.as_deref() {
+        Some(Attribute::DenseArray { values, .. }) => values.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+        Some(Attribute::Array(a)) if a.is_empty() => Vec::new(),
+        a => return Err(Error(format!("`{}`: {a:?} is no dimension list", field.name))),
+    };
+    if values.is_empty() {
+        return p.write_str("[]").map_err(io);
+    }
+    for (i, d) in values.iter().enumerate() {
+        if i > 0 {
+            p.write_char('x').map_err(io)?;
+        }
+        match d.parse::<i64>() {
+            Ok(DYNAMIC) => p.write_char('?').map_err(io)?,
+            _ => p.write_str(d).map_err(io)?,
+        }
+    }
+    Ok(())
 }

@@ -323,6 +323,7 @@ pub struct OperandsOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,
     pub names: Attribute<'a>,
+    #[attr(dialect = "irdl.variadicity_array")]
     pub variadicity: Attribute<'a>,
     #[dtype(is = "!irdl.attribute")]
     pub args_ty: Type<'a>,
@@ -565,6 +566,7 @@ pub struct ResultsOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,
     pub names: Attribute<'a>,
+    #[attr(dialect = "irdl.variadicity_array")]
     pub variadicity: Attribute<'a>,
     #[dtype(is = "!irdl.attribute")]
     pub args_ty: Type<'a>,

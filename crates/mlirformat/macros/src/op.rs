@@ -9,11 +9,13 @@ pub struct OpArgs {
     format: Option<LitStr>,
     results: Vec<Ident>,
     custom: bool,
+    /// `segments = "operands" | "results" | "both" | "none"`: which `*SegmentSizes` the op carries
+    segments: Option<LitStr>,
 }
 
 impl Parse for OpArgs {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let mut a = Self { name: input.parse()?, format: None, results: Vec::new(), custom: false };
+        let mut a = Self { name: input.parse()?, format: None, results: Vec::new(), custom: false, segments: None };
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             match key.to_string().as_str() {
@@ -27,7 +29,11 @@ impl Parse for OpArgs {
                     a.results = Punctuated::<Ident, Token![,]>::parse_terminated(&c)?.into_iter().collect();
                 }
                 "custom" => a.custom = true,
-                _ => return Err(Error::new(key.span(), "expected `format = \"...\"`, `results(...)` or `custom`")),
+                "segments" => {
+                    input.parse::<Token![=]>()?;
+                    a.segments = Some(input.parse()?);
+                }
+                _ => return Err(Error::new(key.span(), "expected `format = \"...\"`, `results(...)`, `segments = \"...\"` or `custom`")),
             }
         }
         Ok(a)
@@ -35,9 +41,11 @@ impl Parse for OpArgs {
 }
 
 enum Kind {
-    Slot(Ident),
+    /// An operand field: its type variable, and the attribute of its groups' sizes (a
+    /// `VariadicOfVariadic`)
+    Slot(Ident, Option<String>),
     DType(Option<(String, Option<Ident>)>, Option<String>),
-    Prop { int: Option<String>, dialect: Option<String>, default: Option<String>, dense: Option<String>, symbol: bool, bits: Option<String>, optional: bool },
+    Prop { int: Option<String>, dialect: Option<String>, default: Option<String>, dense: Option<String>, symbol: bool, bits: Option<String>, optional: bool, prop: Option<String> },
     Region,
     Successor,
 }
@@ -49,6 +57,8 @@ struct Marked {
     kind: Kind,
     variadic: bool,
     unit: bool,
+    /// A `UnitProp`: `false` is written (`= false`), not left out as a `UnitAttr`'s
+    unit_prop: bool,
 }
 
 fn last_segment(ty: &Type) -> Option<String> {
@@ -87,32 +97,36 @@ impl Marked {
         let mut found = None;
         let mut name = None;
         let mut fixed: Option<String> = None;
+        let mut unit_prop = false;
         for a in &f.attrs {
             let Some(marker) = ["slot", "dtype", "attr", "region", "successor"].into_iter().find(|m| a.path().is_ident(m)) else { continue };
-            let (mut ty_var, mut rule, mut int, mut dialect, mut default, mut dense, mut symbol, mut bits, mut strip, mut optional) = (None, None, None, None, None, None, false, None, None, false);
+            let (mut prop, mut groups, mut ty_var, mut rule, mut int, mut dialect, mut default, mut dense, mut symbol, mut bits, mut strip, mut optional) = (None, None, None, None, None, None, None, None, false, None, None, false);
             if !matches!(a.meta, Meta::Path(_)) {
                 a.parse_nested_meta(|m| {
                     let key = m.path.get_ident().map(Ident::to_string).unwrap_or_default();
                     let value = |m: &syn::meta::ParseNestedMeta| m.value().and_then(|v| v.parse::<LitStr>()).map(|s| s.value());
                     match (marker, key.as_str()) {
                         (_, "name") => name = Some(value(&m)?),
+                        ("slot", "groups") => groups = Some(value(&m)?),
                         ("slot", _) => ty_var = m.path.get_ident().cloned(),
                         ("dtype", "is") => {
                             let v = m.value()?;
                             fixed = Some(if v.peek(LitStr) { v.parse::<LitStr>()?.value() } else { v.parse::<Ident>()?.to_string() });
                             rule = Some((key, None));
                         }
-                        ("dtype", "i1" | "of" | "eq" | "el" | "domain" | "width" | "svbool" | "outer" | "pair" | "field") => {
+                        ("dtype", "i1" | "of" | "eq" | "el" | "domain" | "width" | "svbool" | "outer" | "pair" | "field" | "range" | "pdl_value") => {
                             let arg = if m.input.peek(Token![=]) { Some(m.value()?.parse::<Ident>()?) } else { None };
                             rule = Some((key, arg));
                         }
                         ("dtype", "strip") => strip = Some(value(&m)?),
                         ("attr", "int") => int = Some(value(&m)?),
+                        ("attr", "prop") => prop = Some(value(&m)?),
                         ("attr", "dialect") => dialect = Some(value(&m)?),
                         ("attr", "default") => default = Some(value(&m)?),
                         ("attr", "dense") => dense = Some(value(&m)?),
                         ("attr", "symbol") => symbol = true,
                         ("attr", "optional") => optional = true,
+                        ("attr", "unit_prop") => unit_prop = true,
                         ("attr", "bits") => bits = Some(value(&m)?),
                         _ => return Err(m.error(format!("unknown `#[{marker}(...)]` option"))),
                     }
@@ -120,9 +134,9 @@ impl Marked {
                 })?;
             }
             let kind = match marker {
-                "slot" => Kind::Slot(ty_var.ok_or_else(|| Error::new_spanned(a, "`#[slot(T)]` needs its type variable"))?),
+                "slot" => Kind::Slot(ty_var.ok_or_else(|| Error::new_spanned(a, "`#[slot(T)]` needs its type variable"))?, groups.take()),
                 "dtype" => Kind::DType(rule, strip),
-                "attr" => Kind::Prop { int, dialect, default, dense, symbol, bits, optional },
+                "attr" => Kind::Prop { int, dialect, default, dense, symbol, bits, optional, prop: prop.take() },
                 "region" => Kind::Region,
                 _ => Kind::Successor,
             };
@@ -137,7 +151,7 @@ impl Marked {
                 Some("Type") => Kind::DType(None, None),
                 Some("RegionId") => Kind::Region,
                 Some("ValueId") => return Err(Error::new_spanned(&ident, "an operand needs #[slot(T)]: its type variable")),
-                _ => Kind::Prop { int: None, dialect: None, default: None, dense: None, symbol: false, bits: None, optional: false },
+                _ => Kind::Prop { int: None, dialect: None, default: None, dense: None, symbol: false, bits: None, optional: false, prop: None },
             },
         };
         let seg = last_segment(&f.ty);
@@ -148,6 +162,7 @@ impl Marked {
             kind,
             variadic: seg.as_deref() == Some("Vec"),
             unit: seg.as_deref() == Some("bool"),
+            unit_prop,
         })
     }
 }
@@ -166,9 +181,10 @@ impl OpArgs {
         let s = |v: &Option<String>| v.as_ref().map_or_else(|| quote!(::core::option::Option::None), |v| quote!(::core::option::Option::Some(#v)));
         for (f, m) in named.named.iter_mut().zip(&marked) {
             let role = match &m.kind {
-                Kind::Slot(t) => {
+                Kind::Slot(t, groups) => {
                     let t = mlir_name(t)?;
-                    quote!(Operand { ty: #t })
+                    let groups = s(groups);
+                    quote!(Operand { ty: #t, groups: #groups })
                 }
                 Kind::DType(rule, strip) => {
                     let result = self.results.iter().position(|r| *r == m.ident).map_or_else(|| quote!(::core::option::Option::None), |k| quote!(::core::option::Option::Some(#k)));
@@ -182,16 +198,18 @@ impl OpArgs {
                         Some(("i1", None)) => quote!(::core::option::Option::Some(::mlirformat::Infer::I1)),
                         Some((r, x)) => {
                             let v = var(x)?;
-                            let rule = Ident::new(match r { "i1" => "I1Like", "of" => "TypeOf", "eq" => "Same", "el" => "ElemOf", "domain" => "DomainOf", "svbool" => "Svbool", "outer" => "OuterTile", "pair" => "Pair", "field" => "Field", _ => "Width" }, m.ident.span());
+                            let rule = Ident::new(match r { "i1" => "I1Like", "of" => "TypeOf", "eq" => "Same", "el" => "ElemOf", "domain" => "DomainOf", "range" => "PdlRangeOf", "pdl_value" => "PdlValueOf", "svbool" => "Svbool", "outer" => "OuterTile", "pair" => "Pair", "field" => "Field", _ => "Width" }, m.ident.span());
                             quote!(::core::option::Option::Some(::mlirformat::Infer::#rule(#v)))
                         }
                     };
                     let strip = s(strip);
                     quote!(Type { result: #result, infer: #infer, strip: #strip })
                 }
-                Kind::Prop { int, dialect, default, dense, symbol, bits, optional } => {
-                    let (unit, int, dialect, default, dense, bits) = (m.unit, s(int), s(dialect), s(default), s(dense), s(bits));
-                    quote!(Prop { unit: #unit, int: #int, dialect: #dialect, default: #default, dense: #dense, symbol: #symbol, bits: #bits, optional: #optional })
+                Kind::Prop { int, dialect, default, dense, symbol, bits, optional, prop } => {
+                    // a `UnitProp` absent is `false` (as MLIR's properties hold it), not left out
+                    let default = if m.unit_prop && default.is_none() { Some(String::from("false")) } else { default.clone() };
+                    let (unit, int, dialect, default, dense, bits, prop) = (m.unit, s(int), s(dialect), s(&default), s(dense), s(bits), s(prop));
+                    quote!(Prop { unit: #unit, int: #int, dialect: #dialect, default: #default, dense: #dense, symbol: #symbol, bits: #bits, optional: #optional, prop: #prop })
                 }
                 Kind::Region => quote!(Region),
                 Kind::Successor => quote!(Successor),
@@ -200,10 +218,15 @@ impl OpArgs {
             fields.push(quote!(::mlirformat::Field { name: #key, variadic: #variadic, role: ::mlirformat::Role::#role, ty: #ty }));
             let id = &m.ident;
             let (take, put) = match (&m.kind, m.variadic) {
+                _ if m.unit_prop => (
+                    quote!(#id: f.or_default(#key)?),
+                    quote!((#key, ::mlirformat::Content::Attr(if self.#id { ::mlirformat::Attribute::Unit } else { ::mlirformat::Attribute::Bool(false) }))),
+                ),
                 _ if m.unit => (quote!(#id: f.or_default(#key)?), quote!((#key, ::mlirformat::Content::of(&self.#id)?))),
                 _ => (quote!(#id: f.take(#key)?), quote!((#key, ::mlirformat::Content::of(&self.#id)?))),
             };
-            keys.push((key.clone(), take, put, quote!((#key, ::mlirformat::Content::of(&self.#id)?))));
+            let by_ref = if m.unit_prop { put.clone() } else { quote!((#key, ::mlirformat::Content::of(&self.#id)?)) };
+            keys.push((key.clone(), take, put, by_ref));
         }
         if let Some(r) = self.results.iter().find(|r| !marked.iter().any(|m| m.ident == **r && matches!(m.kind, Kind::DType(..)))) {
             return Err(Error::new(r.span(), format!("`{r}` is not a #[dtype] field")));
@@ -284,7 +307,7 @@ impl OpArgs {
                 }
             }).unzip()
         };
-        let (operands, operands_mut) = slices(&|m| matches!(m.kind, Kind::Slot(_)));
+        let (operands, operands_mut) = slices(&|m| matches!(m.kind, Kind::Slot(..)));
         let (successors, successors_mut) = slices(&|m| matches!(m.kind, Kind::Successor));
         let (regions, regions_mut) = slices(&|m| matches!(m.kind, Kind::Region));
         let (results, results_mut): (Vec<Ts>, Vec<Ts>) = self.results.iter().map(|r| {
@@ -315,6 +338,8 @@ impl OpArgs {
                 (_, _, true) => (quote!(self.#id.then_some(#unit)), quote!(match a {
                     ::core::option::Option::None => self.#id = false,
                     ::core::option::Option::Some(#unit) => self.#id = true,
+                    // a `UnitProp`'s `false`
+                    ::core::option::Option::Some(::mlirformat::Attribute::Bool(false)) => self.#id = false,
                     ::core::option::Option::Some(_) => return ::core::result::Result::Err(::core::convert::From::from("a unit attribute")),
                 })),
                 (false, Some(t), _) => {
@@ -336,13 +361,23 @@ impl OpArgs {
             sets.push(set);
             prop_keys.push(key.clone());
         }
+        // by default an op of several variadic operand groups tells their sizes (`AttrSizedOperandSegments`)
+        let variadic_operands = marked.iter().filter(|m| m.variadic && matches!(m.kind, Kind::Slot(..))).count();
+        let (seg_operands, seg_results) = match self.segments.as_ref().map(LitStr::value).as_deref() {
+            None => (variadic_operands > 1, false),
+            Some("operands") => (true, false),
+            Some("results") => (false, true),
+            Some("both") => (true, true),
+            Some("none") => (false, false),
+            Some(_) => return Err(Error::new(self.segments.as_ref().map_or(name.span(), LitStr::span), "`segments` is \"operands\", \"results\", \"both\" or \"none\"")),
+        };
         let static_ty = quote!(#ty<'static>);
         let op_impl = quote! {
             // SAFETY: `type_key` is the struct's of `'static`; the struct is `Op` of its own lifetime alone
             unsafe impl #ig ::mlirformat::Op<#lt> for #ty #tg #wc {
                 #[inline]
                 fn spec() -> &'static ::mlirformat::OpSpec {
-                    const { &::mlirformat::OpSpec { name: #name, keys: &[#(#keys),*], fields: &[#(#fields),*], format: #format, custom: #custom } }
+                    const { &::mlirformat::OpSpec { name: #name, keys: &[#(#keys),*], fields: &[#(#fields),*], format: #format, custom: #custom, segments: ::mlirformat::Segments { operands: #seg_operands, results: #seg_results } } }
                 }
 
                 #[inline]

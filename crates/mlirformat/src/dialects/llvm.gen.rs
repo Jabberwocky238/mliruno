@@ -445,7 +445,7 @@ pub struct ArithmeticFenceOp<'a> {
 pub struct AssumeOp<'a> {
     #[slot(cond_ty)]
     pub cond: ValueId,
-    #[slot(op_bundle_operands_ty)]
+    #[slot(op_bundle_operands_ty, groups = "op_bundle_sizes")]
     pub op_bundle_operands: Vec<ValueId>,
     #[attr(dense = "i32")]
     pub op_bundle_sizes: Attribute<'a>,
@@ -599,7 +599,7 @@ pub struct ByteSwapOp<'a> {
 pub struct CallIntrinsicOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,
-    #[slot(op_bundle_operands_ty)]
+    #[slot(op_bundle_operands_ty, groups = "op_bundle_sizes")]
     pub op_bundle_operands: Vec<ValueId>,
     pub intrin: Attribute<'a>,
     #[attr(name = "fastmathFlags", dialect = "llvm.fastmath", default = "<none>")]
@@ -662,7 +662,7 @@ pub struct CallIntrinsicOp<'a> {
 pub struct CallOp<'a> {
     #[slot(callee_operands_ty)]
     pub callee_operands: Vec<ValueId>,
-    #[slot(op_bundle_operands_ty)]
+    #[slot(op_bundle_operands_ty, groups = "op_bundle_sizes")]
     pub op_bundle_operands: Vec<ValueId>,
     pub var_callee_type: Option<Attribute<'a>>,
     pub callee: Option<Attribute<'a>>,
@@ -1862,7 +1862,7 @@ pub struct IFuncOp<'a> {
 pub struct IndirectBrOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,
-    #[slot(succ_operands_ty, name = "succOperands")]
+    #[slot(succ_operands_ty, name = "succOperands", groups = "indbr_operand_segments")]
     pub succ_operands: Vec<ValueId>,
     #[attr(dense = "i32")]
     pub indbr_operand_segments: Attribute<'a>,
@@ -1972,7 +1972,7 @@ pub struct InvokeOp<'a> {
     pub normal_dest_operands: Vec<ValueId>,
     #[slot(unwind_dest_operands_ty, name = "unwindDestOperands")]
     pub unwind_dest_operands: Vec<ValueId>,
-    #[slot(op_bundle_operands_ty)]
+    #[slot(op_bundle_operands_ty, groups = "op_bundle_sizes")]
     pub op_bundle_operands: Vec<ValueId>,
     pub var_callee_type: Option<Attribute<'a>>,
     pub callee: Option<Attribute<'a>>,
@@ -3211,7 +3211,7 @@ pub struct SwitchOp<'a> {
     pub value: ValueId,
     #[slot(default_operands_ty, name = "defaultOperands")]
     pub default_operands: Vec<ValueId>,
-    #[slot(case_operands_ty, name = "caseOperands")]
+    #[slot(case_operands_ty, name = "caseOperands", groups = "case_operand_segments")]
     pub case_operands: Vec<ValueId>,
     pub case_values: Option<Attribute<'a>>,
     #[attr(dense = "i32")]

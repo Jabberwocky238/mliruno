@@ -206,6 +206,7 @@ pub struct AffineLinearizeIndexOp<'a> {
     pub dynamic_basis: Vec<ValueId>,
     #[attr(dense = "i64")]
     pub static_basis: Attribute<'a>,
+    #[attr(unit_prop)]
     pub disjoint: bool,
     #[dtype(is = index)]
     pub dynamic_basis_ty: Type<'a>,
