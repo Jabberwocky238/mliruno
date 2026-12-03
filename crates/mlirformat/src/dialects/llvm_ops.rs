@@ -503,7 +503,7 @@ impl LlvmHand {
         let Some(Attribute::Type(fty)) = Self::prop(op, "function_type") else { return None };
         let Ok(LlvmType::Func { ret, params, vararg }) = LlvmType::try_from(fty) else { return None };
         let rebuilt: Type<'_> = LlvmType::Func { ret: ret.clone(), params: params.clone(), vararg }.into();
-        if Self::prop(op, "vscale_range").is_some() || rebuilt != *fty || Self::prop(op, "unnamed_addr").is_none() {
+        if Self::prop(op, "vscale_range").is_some() || rebuilt != *fty {
             return None;
         }
         let linkage = Self::prop(op, "linkage").and_then(|a| a.case_of("llvm.linkage")).filter(|l| *l != "external");
@@ -511,7 +511,7 @@ impl LlvmHand {
         let unnamed = UNNAMED_ADDRS.get(usize::try_from(Self::int(Self::prop(op, "unnamed_addr")).unwrap_or(0)).ok()?)?;
         let cconv = Self::prop(op, "CConv").and_then(|a| a.case_of("llvm.cconv")).filter(|c| *c != "ccc");
         let body = op.regions.first().filter(|r| !r.blocks.is_empty());
-        let args = body.and_then(|r| r.blocks.first()).map_or(&[][..], |b| b.args.as_slice());
+        let args = body.and_then(|r| p.entry_args(r)).unwrap_or_default();
         if body.is_some() && args.len() != params.len() {
             return None;
         }

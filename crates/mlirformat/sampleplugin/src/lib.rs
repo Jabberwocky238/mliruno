@@ -120,6 +120,19 @@ fn params<'a>(kind: SymKind, name: &str, p: &mut Parser<'a, '_>) -> Option<R<Vec
 #[mlir::dialect("sample", ops = [Add, Scale, Round, Tag, Loop, Jump, Pack, Weights, Comment], params = params)]
 pub struct SampleDialect;
 
+/// The sample dialect as a plugin: what a host adds with `MlirOpt::plugin`.
+pub struct SamplePlugin;
+
+impl mlirformat::Plugin for SamplePlugin {
+    fn name(&self) -> &str {
+        "sample"
+    }
+
+    fn register(&self, opt: &mut mlirformat::MlirOpt) {
+        opt.load(SampleDialect);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use mlirformat::{Extended, Item, MlirOpt, Operation};
@@ -159,7 +172,7 @@ sample.comment "say \22hi\22"
     #[test]
     fn registers_converts_unregisters() {
         let mut opt = MlirOpt::upstream();
-        opt.load(SampleDialect);
+        opt.plugin(&SamplePlugin);
         let m = opt.parse(CUSTOM).unwrap();
         assert_eq!(m.to_string(), GENERIC);
         assert_eq!(opt.show(&m).to_string(), CUSTOM);

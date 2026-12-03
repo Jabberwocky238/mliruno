@@ -1,6 +1,8 @@
 #![no_std]
 
 extern crate alloc;
+// The macros' paths (`::mlirpass::Run`) name this crate from inside it as from a crate using it.
+extern crate self as mlirpass;
 #[cfg(feature = "std")]
 extern crate std;
 
@@ -17,6 +19,7 @@ mod interfaces;
 mod ir;
 mod layout;
 mod pass;
+mod plugin;
 #[path = "registry.gen.rs"]
 mod registry;
 mod passes;
@@ -40,6 +43,7 @@ pub use interfaces::*;
 pub use ir::*;
 pub use layout::*;
 pub use pass::*;
+pub use plugin::{Plugin, Registry};
 pub use passes::*;
 pub use patterns::*;
 pub use region::*;

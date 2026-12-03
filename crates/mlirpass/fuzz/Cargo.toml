@@ -2,13 +2,18 @@
 name = "mlirpass-fuzz"
 version = "0.0.0"
 edition = "2024"
-description = "Random valid MLIR, run through mlirpass and mlir-opt 22.1.8 side by side; and timed"
+description = "Random valid MLIR, run through mlirpass and mlir-opt 23.1.5 side by side; and timed"
 license = "MIT"
 publish = false
+
+# A workspace of its own: the root's `exclude` alone does not keep cargo 1.100 from claiming it.
+[workspace]
 
 [dependencies]
 mlirpass = { path = ".." }
 mlirformat = { path = "../../mlirformat" }
+# The lowerings into llvm (`convert-to-llvm` & co.) live there since the crates split.
+mlirllvm = { path = "../../mlirllvm" }
 moremath = { path = "../../moremath", features = ["std"] }
 
 [profile.release]

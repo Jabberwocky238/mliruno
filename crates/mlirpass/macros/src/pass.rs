@@ -92,7 +92,7 @@ impl PassArgs {
             None => quote!(None),
         };
         quote! {
-            impl crate::PassDecl for #ty {
+            impl ::mlirpass::PassDecl for #ty {
                 const NAME: &'static str = #name;
                 const ANCHOR: Option<&'static str> = #on;
             }
@@ -121,7 +121,7 @@ impl PassArgs {
                 inits.push(if o.from_str {
                     quote!(#id: o.value::<#fty>(#key, #default)?)
                 } else {
-                    quote!(#id: <#fty as crate::OptionValue>::read(o, #key, #default)?)
+                    quote!(#id: <#fty as ::mlirpass::OptionValue>::read(o, #key, #default)?)
                 });
             }
         }
@@ -132,9 +132,9 @@ impl PassArgs {
         Ok(quote! {
             #s
             #d
-            impl TryFrom<&crate::Options<'_>> for #ty {
-                type Error = mlirformat::Error;
-                fn try_from(o: &crate::Options<'_>) -> Result<Self, mlirformat::Error> {
+            impl TryFrom<&::mlirpass::Options<'_>> for #ty {
+                type Error = ::mlirformat::Error;
+                fn try_from(o: &::mlirpass::Options<'_>) -> Result<Self, ::mlirformat::Error> {
                     o.only(#name, &[#(#keys),*])?;
                     let made = #build;
                     #check
@@ -168,15 +168,15 @@ impl PassArgs {
             #[doc = #doc]
             #vis struct #ty;
             #d
-            impl TryFrom<&crate::Options<'_>> for #ty {
-                type Error = mlirformat::Error;
-                fn try_from(o: &crate::Options<'_>) -> Result<Self, mlirformat::Error> {
+            impl TryFrom<&::mlirpass::Options<'_>> for #ty {
+                type Error = ::mlirformat::Error;
+                fn try_from(o: &::mlirpass::Options<'_>) -> Result<Self, ::mlirformat::Error> {
                     o.only(#name, &[#(#keys),*])?;
                     Ok(Self)
                 }
             }
-            impl crate::Run for #ty {
-                fn run<'a>(&self, body: &mut crate::Body<'a>, op: crate::OpId, exec: &crate::Exec<'_>) -> Result<(), mlirformat::Error> {
+            impl ::mlirpass::Run for #ty {
+                fn run<'a>(&self, body: &mut ::mlirpass::Body<'a>, op: ::mlirpass::OpId, exec: &::mlirpass::Exec<'_>) -> Result<(), ::mlirformat::Error> {
                     #(#attrs)*
                     fn pass #generics (#inputs) #output #block
                     #call

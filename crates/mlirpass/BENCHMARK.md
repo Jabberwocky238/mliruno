@@ -1,5 +1,41 @@
 # Benchmark: mlirpass vs `mlir-opt`
 
+## Apple M5 Max (macOS, 18 threads): against `mlir-opt` 23.1.5
+
+Measured 2026-12-02 on an Apple M5 Max (18 threads, macOS) with other builds running on the
+machine (load average 17.9 at the start, 5.8 at the end: the numbers are under load, `mlir-opt`'s
+as much as mlirpass's), working tree after `990ed76`, against a Release build of `mlir-opt`
+23.1.5 (`llvmorg-23.1.5`, no assertions) built on the same machine. Same seed 5 module, in process
+(`fuzz/`: `bench --seed 5 --reps 3`); run 1t / Nt is the pass on one thread / on 18, "total Nt" is
+parse + run Nt + print, against the threaded `mlir-opt` process. Not comparable with the Linux
+tables below (other CPU, other OS, other allocator under `mlir-opt`).
+
+| pipeline | parse | run 1t | run Nt | print | **total Nt** | **`mlir-opt` Nt** | speed-up | same |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
+| `func.func(canonicalize)` | 95 | 477 | 47 | 7 | **148** | 914 | **6.2×** | yes |
+| `func.func(cse)` | 90 | 74 | 8 | 24 | **122** | 1,002 | **8.2×** | yes |
+| `func.func(canonicalize,cse)` | 84 | 452 | 38 | 6 | **127** | 829 | **6.5×** | yes |
+| `sccp` | 91 | 442 | 59 | 40 | **190** | 1,922 | **10.1×** | no ¹ |
+| `func.func(loop-invariant-code-motion)` | 90 | 66 | 8 | 41 | **138** | 1,162 | **8.4×** | yes |
+| `func.func(mem2reg)` | 87 | 27 | 4 | 42 | **132** | 1,134 | **8.6×** | yes |
+| `convert-scf-to-cf` | 89 | 116 | 16 | 44 | **149** | 1,283 | **8.6×** | yes |
+| `remove-dead-values` | 91 | 785 | 148 | 9 | **248** | 2,109 | **8.5×** | no ² |
+| the `-to-llvm` pipeline | 89 | 1,488 | 184 | 100 | **373** | 2,636 | **7.1×** | no ¹ |
+
+¹ Only folded `expm1` constants differ, by one ulp (20 in `sccp`'s output plus one `i64` compare
+against such a constant's bits, 9 after the `-to-llvm` pipeline): mlirpass folds `math.expm1` with the libm crate
+(fdlibm), as glibc computes it, and `mlir-opt` here folds with macOS's libm
+(`expm1(1.0)` = `1.7182818284590453` on macOS, `…0451` from fdlibm). On Linux the two agree.
+² As below: `mlir-opt`'s `remove-dead-values` output is not deterministic.
+
+Two fixes came out of this run. The fuzz harness registered only mlirpass's passes since the crates
+split, so it no longer knew `convert-to-llvm` (it now takes `mlirllvm::passes()`). And `llvm.func`
+printed in generic form whenever it had arguments: its hand-written printer read the entry block's
+arguments from the op's regions, which an op exported from a body only names (they are read from
+the body as they are printed), so it found none; it now reads them through the printer's source.
+It also no longer asks for an `unnamed_addr` property to print the custom form, as `mlir-opt`
+does not.
+
 ## main after 0.9.0: against `mlir-opt` 23.1.5
 
 Measured 2026-11-11 on the machine of the setup below (load average ~3), mlirpass `634a31d`

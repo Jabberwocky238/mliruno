@@ -232,9 +232,12 @@ impl DialectInliner for InlineAll {
     }
 }
 
+/// The op interfaces of each dialect, and the registries crates above keep here (`extension`):
+/// what a pass reaches through its body's `Ctx`.
 #[derive(Default)]
 pub struct Interfaces<'i> {
     dialects: Vec<&'i dyn OpInterfaces>,
+    extensions: Vec<alloc::boxed::Box<dyn core::any::Any + Send + Sync>>,
 }
 
 impl<'i> Interfaces<'i> {
@@ -254,6 +257,24 @@ impl<'i> Interfaces<'i> {
     pub fn of(&self, name: &str) -> Option<&'i dyn OpInterfaces> {
         let ns = name.split_once('.').map_or(name, |(ns, _)| ns);
         self.dialects.iter().copied().find(|d| d.namespace() == ns)
+    }
+
+    /// The registry of type `T` a crate above keeps here (mlirllvm's lowerings into llvm), if one
+    /// was made.
+    pub fn extension<T: core::any::Any + Send + Sync>(&self) -> Option<&T> {
+        self.extensions.iter().find_map(|e| e.downcast_ref::<T>())
+    }
+
+    /// The registry of type `T`, made from its `Default` the first time.
+    pub fn extension_mut<T: core::any::Any + Send + Sync + Default>(&mut self) -> &mut T {
+        let at = match self.extensions.iter().position(|e| e.is::<T>()) {
+            Some(at) => at,
+            None => {
+                self.extensions.push(alloc::boxed::Box::new(T::default()));
+                self.extensions.len() - 1
+            }
+        };
+        self.extensions[at].downcast_mut::<T>().expect("an extension of its own type")
     }
 }
 

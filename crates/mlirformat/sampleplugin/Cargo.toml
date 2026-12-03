@@ -6,6 +6,9 @@ description = "A sample out-of-tree dialect for mlirformat"
 license = "MIT"
 publish = false
 
+# A workspace of its own: the root's `exclude` alone does not keep cargo 1.100 from claiming it.
+[workspace]
+
 [dependencies]
 mlirformat = { path = ".." }
 serde = { version = "1", features = ["derive"] }

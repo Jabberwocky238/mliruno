@@ -18,6 +18,7 @@ use mlirpass::*;
 pub mod codegen;
 mod passes;
 mod patterns;
+mod plugin;
 #[path = "registry.gen.rs"]
 mod registry;
 mod targets;
@@ -28,6 +29,7 @@ pub use codegen::*;
 pub use passes::*;
 #[allow(unused_imports)]
 pub use patterns::*;
+pub use plugin::{Plugin, Registry};
 pub use registry::{add_passes, passes};
 pub use targets::*;
 

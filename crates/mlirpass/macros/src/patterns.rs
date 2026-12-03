@@ -56,9 +56,9 @@ impl Populate {
     fn add(&mut self, root: &LitStr, benefit: Tokens, when: Tokens, f: &Ident, opts: bool, typed: bool) {
         self.root(root);
         let make = if opts {
-            quote!(crate::OptLowering { root: #root, benefit: #benefit, opts, f: Self::#f })
+            quote!(::mlirpass::OptLowering { root: #root, benefit: #benefit, opts, f: Self::#f })
         } else {
-            quote!(crate::Lowering { root: #root, benefit: #benefit, f: Self::#f })
+            quote!(::mlirpass::Lowering { root: #root, benefit: #benefit, f: Self::#f })
         };
         let add = if typed { quote!(patterns.add_with(tc, l)) } else { quote!(patterns.add(l)) };
         self.adds.push(quote! {
@@ -74,7 +74,7 @@ impl Populate {
             self.root(r);
         }
         self.plain.push(quote!(if #when { set.add(#s); }));
-        self.adds.push(quote!(if #when { patterns.add(crate::Plain(#s)); }));
+        self.adds.push(quote!(if #when { patterns.add(::mlirpass::Plain(#s)); }));
     }
 
     fn root(&mut self, root: &LitStr) {
@@ -128,7 +128,7 @@ impl PatternsArgs {
         let unused = [args.converter.then(|| quote!(let _ = tc;)), args.options.as_ref().map(|_| quote!(let _ = &opts;))];
         let populate = format_ident!("populate");
         imp.items.push(syn::parse_quote! {
-            pub fn #populate<'p>(patterns: &mut crate::ConversionPatterns<'p>, #tc #opts #(#params),*) {
+            pub fn #populate<'p>(patterns: &mut ::mlirpass::ConversionPatterns<'p>, #tc #opts #(#params),*) {
                 #(#unused)*
                 #(let _ = &#names;)*
                 #(#adds)*
@@ -137,7 +137,7 @@ impl PatternsArgs {
         });
         if !plain.is_empty() {
             imp.items.push(syn::parse_quote! {
-                pub fn patterns(set: &mut crate::PatternSet, #(#params),*) {
+                pub fn patterns(set: &mut ::mlirpass::PatternSet, #(#params),*) {
                     #(let _ = &#names;)*
                     #(#plain)*
                 }

@@ -80,15 +80,16 @@ impl crate::Run for ConvertGpuToNvvm {
         if self.has_redux {
             crate::GpuReduxToNvvm::populate(&mut patterns, i);
         }
+        let interfaces = ToLlvmInterfaces::of(body.ctx, &self.interfaces);
         let env = LlvmEnv { llvm, counter: &self.counter };
         let mut target = crate::llvm_target();
-        for d in self.interfaces.dialects() {
+        for d in interfaces.dialects() {
             if d == "math" || (!self.allowed.is_empty() && !self.allowed.iter().any(|a| a == d)) {
                 continue;
             }
-            self.interfaces.populate(d, &mut patterns, i, &env);
+            interfaces.populate(d, &mut patterns, i, &env);
         }
-        if let Some(d) = self.allowed.iter().find(|d| !self.interfaces.knows(d)) {
+        if let Some(d) = self.allowed.iter().find(|d| !interfaces.knows(d)) {
             return Err(Error(format!("dialect does not implement ConvertToLLVMPatternInterface: {d}")));
         }
         configure_nvvm(&mut patterns, i, llvm, &mut target);

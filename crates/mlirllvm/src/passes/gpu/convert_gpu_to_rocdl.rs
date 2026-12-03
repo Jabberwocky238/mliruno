@@ -93,15 +93,16 @@ impl crate::Run for ConvertGpuToRocdl {
         let mut patterns = ConversionPatterns::default();
         let i = patterns.converter(&tc);
         MathToRocdl::populate(&mut patterns, i, MathRocdlOptions::new(Some(chipset)));
+        let interfaces = ToLlvmInterfaces::of(body.ctx, &self.interfaces);
         let env = LlvmEnv { llvm, counter: &self.counter };
         let mut target = crate::llvm_target();
-        for d in self.interfaces.dialects() {
+        for d in interfaces.dialects() {
             if !self.allowed.is_empty() && !self.allowed.iter().any(|a| a == d) {
                 continue;
             }
-            self.interfaces.populate(d, &mut patterns, i, &env);
+            interfaces.populate(d, &mut patterns, i, &env);
         }
-        if let Some(d) = self.allowed.iter().find(|d| !self.interfaces.knows(d)) {
+        if let Some(d) = self.allowed.iter().find(|d| !interfaces.knows(d)) {
             return Err(Error(format!("dialect does not implement ConvertToLLVMPatternInterface: {d}")));
         }
         AmdgpuToRocdl::populate(&mut patterns, i, AmdgpuRocdlOptions { llvm, chipset });

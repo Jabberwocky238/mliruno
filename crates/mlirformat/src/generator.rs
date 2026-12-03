@@ -393,6 +393,18 @@ impl<'p, 'd> Printer<'p, 'd> {
         Ok(())
     }
 
+    /// The arguments of `r`'s entry block (`None` without blocks): read from the source when `r`
+    /// is sourced, as the regions of an op from mlirpass's body are, without making its ops.
+    pub(crate) fn entry_args<'o>(&self, r: &'o Region<'_>) -> Option<Vec<BlockArg<'o>>>
+    where
+        'd: 'o,
+    {
+        match self.source.zip(r.source_id()) {
+            Some((src, id)) => src.blocks(id).into_iter().next().map(|b| b.args),
+            None => r.blocks.first().map(|b| b.args.clone()),
+        }
+    }
+
     pub(crate) fn expanded<'o>(&self, op: &'o Operation<'_>) -> Option<Operation<'o>>
     where
         'd: 'o,

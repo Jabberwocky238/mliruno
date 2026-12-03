@@ -1,8 +1,7 @@
 use std::io::Read;
 use std::process::ExitCode;
 
-use mlirpass::{Ctx, Interfaces, Invocation};
-use mlirformat::MlirOpt;
+use mlirpass::Invocation;
 
 #[cfg(not(target_env = "msvc"))]
 #[global_allocator]
@@ -53,11 +52,32 @@ impl Llc {
     }
 }
 
+/// The plugin libraries to load, taken out of the arguments: `--load-plugin=<path>`, and MLIR's
+/// `--load-pass-plugin=<path>` / `--load-dialect-plugin=<path>` (one library brings both here).
+fn plugins(args: &[String]) -> (Vec<String>, Vec<String>) {
+    let (mut paths, mut rest) = (Vec::new(), Vec::new());
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let flag = a.trim_start_matches('-');
+        match flag.split_once('=') {
+            Some(("load-plugin" | "load-pass-plugin" | "load-dialect-plugin", path)) if a.starts_with('-') => paths.push(path.to_owned()),
+            None if a.starts_with('-') && matches!(flag, "load-plugin" | "load-pass-plugin" | "load-dialect-plugin") => paths.extend(it.next().cloned()),
+            _ => rest.push(a.clone()),
+        }
+    }
+    (paths, rest)
+}
+
 fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
-    let (passes, opt, interfaces) = (mlirtarget::passes(), MlirOpt::upstream(), Interfaces::upstream());
     let (llc, args) = Llc::take(args)?;
+    let (plugins, args) = plugins(&args);
+    let mut host = mlirtarget::Host::upstream();
+    for path in plugins {
+        mlirtarget::plugin::load(&mut host, std::path::Path::new(&path))?;
+    }
+    let host = host;
     let args = &args[..];
-    let inv = Invocation::parse(&passes, args)?;
+    let inv = Invocation::parse(&host.passes, args)?;
     let bytes = match inv.input.as_deref() {
         None | Some("-") => {
             let mut b = Vec::new();
@@ -76,17 +96,15 @@ fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     // The one thread pool everything below runs on (one thread under `--mlir-disable-threading`).
     let pool = moremath::ThreadMulti::default();
     let x = inv.executor(&pool);
-    let out = inv.run(Ctx::new(&opt, &interfaces), &src, &x)?;
+    let out = inv.run(host.ctx(), &src, &x)?;
     match llc.emit.as_deref() {
         None => {}
         Some("obj") => {
             let triple = llc.triple.as_deref().ok_or("--emit=obj needs --target=<triple>")?;
-            let target = mlirtarget::object::Target::parse(triple)?;
-            let mut body = mlirpass::Body::parse(Ctx::new(&opt, &interfaces), &out, &x)?;
+            let mut body = mlirpass::Body::parse(host.ctx(), &out, &x)?;
             let root = body.root;
             llc.level.pipeline()?.run(&mut body, root, &x)?;
-            let code = mlirtarget::object::compile(&body, root, target, llc.level, &x)?;
-            let bytes = mlirtarget::object::write(target, &code)?;
+            let bytes = host.backends.compile(&body, root, triple, llc.level, &x)?;
             match inv.output.as_deref() {
                 None | Some("-") => std::io::Write::write_all(&mut std::io::stdout(), &bytes)?,
                 Some(path) => std::fs::write(path, bytes)?,
@@ -95,7 +113,7 @@ fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         }
         // the module after its passes as LLVM IR or bitcode, as `mlir-translate --mlir-to-llvmir`
         Some(kind @ ("llvm" | "bc")) => {
-            let op = opt.parse_op(&out)?;
+            let op = host.opt.parse_op(&out)?;
             let bytes = if kind == "llvm" { mlirbytecode::LlvmIrFormat::source(&op)?.into_bytes() } else { mlirbytecode::LlvmBitcodeFormat::bitcode(&op)? };
             match inv.output.as_deref() {
                 None | Some("-") => std::io::Write::write_all(&mut std::io::stdout(), &bytes)?,

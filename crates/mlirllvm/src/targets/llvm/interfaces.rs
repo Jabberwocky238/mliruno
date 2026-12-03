@@ -55,9 +55,18 @@ impl ToLlvmInterfaces {
         }
     }
 
+    /// Adds the lowering of dialect `ns`, replacing one already there (a plugin's over a
+    /// built-in one).
     pub fn register(&mut self, ns: &'static str, f: ToLlvmFn) -> &mut Self {
+        self.by_dialect.retain(|(n, _)| *n != ns);
         self.by_dialect.push((ns, f));
         self
+    }
+
+    /// The lowerings a pass uses: those its body's context carries (`Interfaces`' extension, what
+    /// plugins added to: `crate::Registry::to_llvm`), else the pass's own `fallback`.
+    pub fn of<'s>(ctx: mlirpass::Ctx<'s>, fallback: &'s Self) -> &'s Self {
+        ctx.interfaces.extension::<Self>().unwrap_or(fallback)
     }
 }
 

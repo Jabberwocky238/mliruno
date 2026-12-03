@@ -77,7 +77,7 @@ pub struct Mlirpass {
 
 impl Default for Mlirpass {
     fn default() -> Self {
-        Self { opt: MlirOpt::upstream(), interfaces: Interfaces::upstream(), passes: Passes::upstream(), pool: moremath::ThreadMulti::default() }
+        Self { opt: MlirOpt::upstream(), interfaces: Interfaces::upstream(), passes: mlirllvm::passes(), pool: moremath::ThreadMulti::default() }
     }
 }
 

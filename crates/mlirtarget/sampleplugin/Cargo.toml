@@ -1,0 +1,22 @@
+[package]
+name = "mlirtarget-sampleplugin"
+version = "0.1.0"
+edition = "2024"
+description = "A sample plugin library for the mlirpass command line: --load-plugin=<this library>"
+license = "MIT"
+publish = false
+
+# A workspace of its own: the root's `exclude` alone does not keep cargo 1.100 from claiming it.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# The features the command line is built with, less `cli` (its allocator): the plugin's ABI string
+# must equal the host's (mlirtarget::plugin::PLUGIN_ABI).
+mlirtarget = { path = "..", default-features = false, features = ["std", "all-dialects", "all-targets"] }
+mlirformat = { path = "../../mlirformat" }
+mlirpass = { path = "../../mlirpass" }
+mlirllvm = { path = "../../mlirllvm" }
+mlirbytecode = { path = "../../mlirbytecode" }
