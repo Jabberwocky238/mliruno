@@ -22,8 +22,8 @@ use crate::mlir;
 
 mod _syntax;
 use _syntax::*;
-mod _types;
-pub use _types::*;
+mod cond_br;
+pub use cond_br::*;
 mod assert;
 pub use assert::*;
 mod br;
