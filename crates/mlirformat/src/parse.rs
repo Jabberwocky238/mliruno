@@ -2080,7 +2080,7 @@ pub(crate) enum Slot<'o, 'a> {
     Prop(Cow<'o, Attribute<'a>>),
     Regions(&'o [RegionId]),
     Successors(&'o [BlockId]),
-    Attrs(&'o [NamedAttr<'a>]),
+    Attrs(Cow<'o, [NamedAttr<'a>]>),
     Loc(Option<&'o Str<'a>>),
 }
 
@@ -2131,8 +2131,8 @@ impl<'o, 'a> View<'o, 'a> {
     }
 
     #[inline]
-    pub fn attrs(&self) -> &'o [NamedAttr<'a>] {
-        self.slots.iter().find_map(|(_, s)| if let Slot::Attrs(a) = s { Some(*a) } else { None }).unwrap_or(&[])
+    pub fn attrs(&self) -> &[NamedAttr<'a>] {
+        self.slots.iter().find_map(|(_, s)| if let Slot::Attrs(a) = s { Some(&**a) } else { None }).unwrap_or(&[])
     }
 
     #[inline]
@@ -2179,7 +2179,7 @@ impl<'o, 'a> View<'o, 'a> {
                 Slot::Regions(rs) => Content::of(&rs[0])?,
                 Slot::Successors(ss) if f.variadic => Content::of(ss)?,
                 Slot::Successors(ss) => Content::of(&ss[0])?,
-                Slot::Attrs(a) => Content::of(a)?,
+                Slot::Attrs(a) => Content::of(&**a)?,
                 Slot::Loc(l) => Content::of(l)?,
             };
             fields.push((f.name, c));
@@ -2197,186 +2197,70 @@ impl Content {
     }
 }
 
-impl<'a> Operation<'a> {
-    #[inline]
-    pub fn to_op<'o, O: Op<'o>>(&self) -> Result<O, Error> {
-        let schema = Schema::of::<O>();
-        let inherent = |name: &str| {
-            (name == SEGMENTS && schema.segments.operands) || (name == RESULT_SEGMENTS && schema.segments.results) || schema.fields.iter().any(|f| f.name == name && matches!(f.role, Role::Prop { .. }))
-        };
-        if !self.attributes.iter().any(|a| inherent(&a.name)) {
-            return O::from_content(self.view(&schema)?.content(schema.name)?);
-        }
-        // inherent attributes in the attribute dictionary are the op's properties (as MLIR takes them)
-        let mut props: Vec<NamedAttr<'a>> = match &self.properties {
-            None => Vec::new(),
-            Some(Attribute::Dict(ps)) => ps.to_vec(),
-            Some(other) => return Err(format!("properties must be a dictionary, found `{other}`").into()),
-        };
-        let mut attributes = Vec::new();
-        for a in &self.attributes {
-            match inherent(&a.name) {
-                true if props.iter().any(|p| p.name == a.name) => return Err(format!("`{}` is both a property and an attribute", a.name).into()),
-                true => props.push(a.clone()),
-                false => attributes.push(a.clone()),
-            }
-        }
-        let op = Operation {
-            results: self.results.clone(),
-            name: self.name.clone(),
-            operands: self.operands.clone(),
-            successors: self.successors.clone(),
-            properties: Some(Attribute::Dict(props.into())),
-            regions: self.regions.clone(),
-            attributes,
-            ty: self.ty.clone(),
-            loc: self.loc.clone(),
-        };
-        O::from_content(op.view(&schema)?.content(schema.name)?)
-    }
-
-    pub(crate) fn view<'o>(&'o self, schema: &Schema) -> Result<View<'o, 'a>, Error> {
-        if self.name != schema.name {
-            return Err(format!("`{}` is not `{}`", self.name, schema.name).into());
-        }
-        let mut props: Vec<&'o NamedAttr<'a>> = match &self.properties {
-            None => Vec::new(),
-            Some(Attribute::Dict(ps)) => ps.iter().collect(),
-            Some(other) => return Err(format!("properties must be a dictionary, found `{other}`").into()),
-        };
-        let groups: Vec<&'static Field> = schema.of_role(|r| matches!(r, Role::Operand { .. })).collect();
-        let sizes: Vec<usize> = match props.iter().position(|p| p.name == SEGMENTS) {
-            Some(i) if schema.segments.operands => segment_sizes(&props.remove(i).value)?,
-            _ if schema.segments.operands => return Err("operandSegmentSizes is missing".into()),
-            _ => {
-                let singles = groups.iter().filter(|f| !f.variadic).count();
-                let rest = self.operands.len().checked_sub(singles).ok_or_else(|| Error("too few operands".into()))?;
-                // several variadic groups: the same size each (`SameVariadicOperandSize`)
-                match groups.iter().filter(|f| f.variadic).count() {
-                    0 if rest > 0 => return Err("too many operands".into()),
-                    0 => groups.iter().map(|_| 1).collect(),
-                    k if rest % k == 0 => groups.iter().map(|f| if f.variadic { rest / k } else { 1 }).collect(),
-                    _ => return Err("the variadic operands are not of the same size".into()),
-                }
-            }
-        };
-        if sizes.len() != groups.len() || sizes.iter().sum::<usize>() != self.operands.len() || self.ty.inputs.len() != self.operands.len() {
-            return Err("operands do not match the op's operand groups".into());
-        }
+impl<'o, 'a> View<'o, 'a> {
+    /// Op `op` of `ssa` by the fields of its format: its groups are the SSA's, its type variables the
+    /// types of the values they name, its properties `props`
+    pub(crate) fn of<O: crate::Registry<'a>>(ssa: &'o SSA<'a, O>, op: OpId, schema: &Schema, props: Vec<NamedAttr<'a>>, attrs: Vec<NamedAttr<'a>>) -> Result<Self, Error> {
+        use mlircontext::Part;
         let mut slots: Vec<(&'static Field, Slot<'o, 'a>)> = Vec::with_capacity(schema.fields.len());
-        let mut bound: Vec<(&'static str, &'o [Type<'a>])> = Vec::new();
-        let mut bind = |name: &'static str, ts: &'o [Type<'a>]| -> Result<(), Error> {
+        let mut bound: Vec<(&'static str, Vec<Type<'a>>)> = Vec::new();
+        let mut bind = |name: &'static str, ts: Vec<Type<'a>>| -> Result<(), Error> {
             match bound.iter().find(|(n, _)| *n == name) {
                 Some((_, old)) if *old != ts => Err(format!("type variable `{name}` bound twice to different types").into()),
                 Some(_) => Ok(()),
                 None => Ok(bound.push((name, ts))),
             }
         };
-        let mut at = 0;
-        for (f, &n) in groups.iter().zip(&sizes) {
+        let ty_of = |vs: &[ValueId]| -> Vec<Type<'a>> { vs.iter().map(|v| ssa.value_type(*v).clone()).collect() };
+        for (k, f) in schema.of_role(|r| matches!(r, Role::Operand { .. })).enumerate() {
             let Role::Operand { ty, .. } = f.role else { continue };
-            let (ops, tys) = (&self.operands[at..at + n], &self.ty.inputs[at..at + n]);
-            at += n;
-            if !f.variadic && n != 1 {
-                return Err(format!("`{}` takes exactly one operand", f.name).into());
-            }
-            slots.push((*f, Slot::Values(ops)));
+            let vs = ssa.operand_group(op, k);
+            slots.push((f, Slot::Values(vs)));
             let var = schema.field(ty).ok_or_else(|| Error(format!("no type variable `{ty}`")))?;
+            let tys = ty_of(vs);
             if var.variadic {
                 bind(var.name, tys)?;
             } else {
-                tys.chunks(1).try_for_each(|t| bind(var.name, t))?;
+                tys.into_iter().try_for_each(|t| bind(var.name, alloc::vec![t]))?;
             }
         }
-        let mut results: Vec<&Field> = schema.of_role(|r| matches!(r, Role::Type { result: Some(_), .. })).collect();
-        results.sort_by_key(|f| match f.role {
-            Role::Type { result, .. } => result,
-            _ => None,
-        });
-        let result_sizes: Vec<usize> = match props.iter().position(|p| p.name == RESULT_SEGMENTS) {
-            Some(i) if schema.segments.results => segment_sizes(&props.remove(i).value)?,
-            _ if schema.segments.results => return Err("resultSegmentSizes is missing".into()),
-            _ => {
-                let rest = self.ty.results.len().checked_sub(results.iter().filter(|f| !f.variadic).count()).ok_or_else(|| Error("too few results".into()))?;
-                // several variadic groups have the same size each (`SameVariadicResultSize`)
-                let groups = results.iter().filter(|f| f.variadic).count().max(1);
-                if rest % groups != 0 {
-                    return Err("the variadic results are not of the same size".into());
-                }
-                results.iter().map(|f| if f.variadic { rest / groups } else { 1 }).collect()
+        for f in schema.of_role(|r| matches!(r, Role::Type { result: Some(_), .. })) {
+            let Role::Type { result: Some(k), .. } = f.role else { continue };
+            if k < ssa.group_sizes(op, Part::Results).len() {
+                bind(f.name, ty_of(ssa.result_group(op, k)))?;
             }
-        };
-        if result_sizes.len() != results.len() {
-            return Err("resultSegmentSizes does not match the op's result groups".into());
-        }
-        let mut at = 0;
-        for (f, &n) in results.into_iter().zip(&result_sizes) {
-            if at + n > self.ty.results.len() {
-                return Err("too few results".into());
-            }
-            bind(f.name, &self.ty.results[at..at + n])?;
-            at += n;
-        }
-        if at != self.ty.results.len() {
-            return Err("too many results".into());
         }
         for f in schema.of_role(|r| matches!(r, Role::Type { .. })) {
             let ts = match bound.iter().find(|(n, _)| *n == f.name) {
-                Some((_, ts)) => Cow::Borrowed(*ts),
+                Some((_, ts)) => Cow::Owned(ts.clone()),
                 None if f.variadic => Cow::Borrowed(&[][..]),
                 None if let Role::Type { infer: Some(Infer::Is(ty)), .. } = f.role => Cow::Owned(vec![Type::from_text(ty).map_err(|e| Error(e.msg))?.owned()]),
                 _ => return Err(format!("type variable `{}` is not determined", f.name).into()),
             };
             slots.push((f, Slot::Types(ts)));
         }
+        let mut props = props;
         for f in schema.of_role(|r| matches!(r, Role::Prop { .. })) {
-            let ty = f.ty;
             let a = match props.iter().position(|p| p.name == f.name) {
-                Some(i) => Some(props.remove(i).value.as_ref().map_or(Cow::Owned(Attribute::Unit), Cow::Borrowed)),
+                Some(i) => Some(Cow::Owned(props.remove(i).value.unwrap_or(Attribute::Unit))),
                 None if matches!(f.role, Role::Prop { optional: true, .. }) => None,
                 None => f.default_attr().map(Cow::Owned),
             };
-            match (a, ty) {
-                (Some(a), _) => slots.push((f, Slot::Prop(a))),
-                (None, FieldType::Attr { required: true }) => return Err(format!("`{}` needs `{}`", schema.name, f.name).into()),
-                (None, FieldType::Typed(through)) if !matches!(f.role, Role::Prop { unit: true, .. }) => {
-                    through(Content::None).map_err(|_| Error(format!("`{}` needs `{}`", schema.name, f.name)))?;
-                }
-                (None, _) => {}
+            if let Some(a) = a {
+                slots.push((f, Slot::Prop(a)));
             }
         }
-        if let Some(p) = props.first() {
-            return Err(format!("`{}` has no property `{}`", schema.name, p.name).into());
+        for (k, f) in schema.of_role(|r| *r == Role::Region).enumerate() {
+            slots.push((f, Slot::Regions(ssa.region_group(op, k))));
         }
-        let mut at = 0;
-        for f in schema.of_role(|r| *r == Role::Region) {
-            let n = if f.variadic { self.regions.len().saturating_sub(at) } else { 1 };
-            let rs = self.regions.get(at..at + n).ok_or_else(|| Error("too few regions".into()))?;
-            at += n;
-            slots.push((f, Slot::Regions(rs)));
+        for (k, f) in schema.of_role(|r| *r == Role::Successor).enumerate() {
+            slots.push((f, Slot::Successors(ssa.successor_group(op, k))));
         }
-        if at < self.regions.len() {
-            return Err("too many regions".into());
-        }
-        let succ: Vec<&Field> = schema.of_role(|r| *r == Role::Successor).collect();
-        let rest = self.successors.len().checked_sub(succ.iter().filter(|f| !f.variadic).count()).ok_or_else(|| Error("too few successors".into()))?;
-        if rest > 0 && !succ.iter().any(|f| f.variadic) {
-            return Err("too many successors".into());
-        }
-        let mut at = 0;
-        for f in succ {
-            let n = if f.variadic { rest } else { 1 };
-            let ss = self.successors.get(at..at + n).ok_or_else(|| Error("too few successors".into()))?;
-            at += n;
-            slots.push((f, Slot::Successors(ss)));
-        }
-        match schema.of_role(|r| *r == Role::Attrs).next() {
-            Some(f) => slots.push((f, Slot::Attrs(&self.attributes))),
-            None if !self.attributes.is_empty() => return Err("discardable attributes on an op without an attribute dictionary".into()),
-            None => {}
+        if let Some(f) = schema.of_role(|r| *r == Role::Attrs).next() {
+            slots.push((f, Slot::Attrs(Cow::Owned(attrs))));
         }
         if let Some(f) = schema.of_role(|r| *r == Role::Loc).next() {
-            slots.push((f, Slot::Loc(self.loc.as_ref())));
+            slots.push((f, Slot::Loc(ssa.loc(op))));
         }
         Ok(View { slots })
     }

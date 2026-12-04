@@ -3,7 +3,6 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 
 use crate::Attribute;
-use crate::ir::BlockArg;
 use crate::FunctionType;
 use crate::NamedAttr;
 use crate::op::Op;

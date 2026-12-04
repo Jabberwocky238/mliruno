@@ -9,7 +9,6 @@ use crate::Attribute;
 use crate::Extended;
 use crate::FunctionType;
 use crate::NamedAttr;
-use crate::ir::Operation;
 use crate::Str;
 use crate::Type;
 use crate::parse::Parser;

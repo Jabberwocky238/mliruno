@@ -6,7 +6,6 @@ use crate::Attribute;
 use crate::Extended;
 use crate::NamedAttr;
 use crate::op::Op;
-use crate::ir::Operation;
 use crate::op::Parse;
 use crate::op::Print;
 use crate::Str;

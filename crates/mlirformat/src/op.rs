@@ -23,17 +23,12 @@ pub use crate::parse::Parser;
 pub use crate::parse::R;
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
-use crate::Source;
 use alloc::vec;
 use crate::parse::Slots;
 use crate::parse::View;
 use alloc::string::ToString;
 use core::fmt::Write;
-use crate::ir::Operation;
 pub use crate::dialects::builtin;
-pub use crate::print::Emit;
-pub use crate::print::IdText;
-pub use crate::print::Ids;
 pub use crate::print::Spacer;
 pub use crate::parse::Read;
 
@@ -327,6 +322,8 @@ pub trait Op<'a>: mlircontext::Op + Default + 'a {
     fn result_names<O: Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> AsmNamed {
         match Self::FORMAT.asm.name {
             Some(n) if !ssa.results(op).is_empty() => alloc::vec![Some(String::from(n))],
+            // the names ODS gives the results of several groups
+            None => crate::print::ods_result_names(Self::FORMAT, ssa, op),
             _ => Vec::new(),
         }
     }
@@ -1586,101 +1583,106 @@ impl C<'_> {
 
 /// A `custom<Name>(..)` directive: how it reads the fields its arguments name from the text into
 /// the op's [`Slots`], and prints them from its [`View`]. MLIR's own are mlirformat's; a plugin
-/// registers those of its dialects with [`crate::MlirOpt::directive`].
-#[derive(Clone, Copy)]
-pub struct Directive {
-    pub parse: for<'a> fn(&Format<'_>, &[Elem<'_>], &mut Slots<'a>, &mut Parser<'a, '_>) -> R<()>,
-    pub print: fn(&Format<'_>, &[Elem<'_>], &View<'_, '_>, &mut Printer<'_, '_>) -> Result<(), Error>,
+/// registers those of its dialects through its registry.
+pub struct Directive<'a, O> {
+    pub parse: fn(&Format<'_>, &[Elem<'_>], &mut Slots<'a>, &mut Parser<'a, '_, O>) -> R<()>,
+    pub print: fn(&Format<'_>, &[Elem<'_>], &View<'_, 'a>, &mut Printer<'_, '_, 'a, O>) -> Result<(), Error>,
     /// Whether the text at `p` begins the directive, for one anchoring an optional group (a
     /// C++ `parse` of an `OptionalParseResult`); `p`'s position is restored after
-    pub ahead: fn(&Format<'_>, &[Elem<'_>], &mut Parser<'_, '_>) -> bool,
+    pub ahead: fn(&Format<'_>, &[Elem<'_>], &mut Parser<'a, '_, O>) -> bool,
 }
 
+impl<O> Clone for Directive<'_, O> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<O> Copy for Directive<'_, O> {}
+
 /// The [`Directive::ahead`] of a directive that anchors no group
-pub fn never_ahead(_: &Format<'_>, _: &[Elem<'_>], _: &mut Parser<'_, '_>) -> bool {
+pub fn never_ahead<'a, O: crate::Registry<'a>>(_: &Format<'_>, _: &[Elem<'_>], _: &mut Parser<'a, '_, O>) -> bool {
     false
 }
 
-/// MLIR's own directives by name
-const DIRECTIVES: &[(&str, Directive)] = &[
-    ("AsyncDependencies", Directive { parse: async_parse, print: async_print, ahead: never_ahead }),
-    ("Var", Directive { parse: var_parse, print: var_print, ahead: never_ahead }),
-    ("AccVar", Directive { parse: acc_var_parse, print: acc_var_print, ahead: never_ahead }),
-    ("VarPtrType", Directive { parse: var_ptr_type_parse, print: var_ptr_type_print, ahead: never_ahead }),
-    ("RecipeSym", Directive { parse: recipe_parse, print: recipe_print, ahead: never_ahead }),
-    ("ResultsValueType", Directive { parse: results_value_type_parse, print: results_value_type_print, ahead: never_ahead }),
-    ("DeviceTypeOperandsWithKeywordOnly", Directive { parse: keyword_only_parse, print: keyword_only_print, ahead: never_ahead }),
-    ("OperandWithKeywordOnly", Directive { parse: operand_keyword_parse, print: operand_keyword_print, ahead: never_ahead }),
-    ("OperandsWithKeywordOnly", Directive { parse: operands_keyword_parse, print: operands_keyword_print, ahead: never_ahead }),
-    ("NumGangs", Directive { parse: segments_parse, print: segments_print, ahead: never_ahead }),
-    ("DeviceTypeOperandsWithSegment", Directive { parse: segments_parse, print: segments_print, ahead: never_ahead }),
-    ("WaitClause", Directive { parse: wait_parse, print: wait_print, ahead: never_ahead }),
-    ("DeviceTypeOperands", Directive { parse: device_operands_parse, print: device_operands_print, ahead: never_ahead }),
-    ("CombinedConstructsLoop", Directive { parse: combined_parse, print: combined_print, ahead: never_ahead }),
-    ("GangClause", Directive { parse: gang_parse, print: gang_print, ahead: never_ahead }),
-    ("LoopControl", Directive { parse: loop_control_parse, print: loop_control_print, ahead: never_ahead }),
-    ("PackedOrDynamicIndexList", Directive { parse: packed_parse, print: packed_print, ahead: never_ahead }),
-    ("InnerTileAlignmentArray", Directive { parse: alignments_parse, print: alignments_print, ahead: never_ahead }),
-    ("DynamicIndexList", Directive { parse: index_list_parse, print: index_list_print, ahead: never_ahead }),
-    ("SPIRV_I32_1DArmTensor", Directive { parse: arm_i32_list_parse, print: arm_i32_list_print, ahead: never_ahead }),
-    ("AwaitResultType", Directive { parse: await_parse, print: await_print, ahead: never_ahead }),
-    ("GlobalMemrefOpTypeAndInitialValue", Directive { parse: global_parse, print: global_print, ahead: never_ahead }),
-    ("SemiFunctionType", Directive { parse: semi_parse, print: semi_print, ahead: never_ahead }),
-    ("CachePolicy", Directive { parse: cache_parse, print: cache_print, ahead: never_ahead }),
-    ("BindName", Directive { parse: bind_parse, print: bind_print, ahead: never_ahead }),
-    ("RoutineGangClause", Directive { parse: routine_gang_parse, print: routine_gang_print, ahead: never_ahead }),
-    ("DeviceTypeArrayAttr", Directive { parse: dt_array_parse, print: dt_array_print, ahead: never_ahead }),
-    ("AllReduceOperation", Directive { parse: optional_case_parse, print: optional_case_print, ahead: never_ahead }),
-    ("ClauseAttr", Directive { parse: case_parse, print: case_print, ahead: never_ahead }),
-    ("AllocateAndAllocator", Directive { parse: allocate_parse, print: allocate_print, ahead: never_ahead }),
-    ("LLVMLinkage", Directive { parse: linkage_parse, print: linkage_print, ahead: never_ahead }),
-    ("CreateOperationOpAttributes", Directive { parse: named_values_parse, print: named_values_print, ahead: never_ahead }),
-    ("OperationOpAttributes", Directive { parse: named_values_parse, print: named_values_print, ahead: never_ahead }),
-    ("CreateOperationOpResults", Directive { parse: create_results_parse, print: create_results_print, ahead: never_ahead }),
-    ("RangeType", Directive { parse: range_type_parse, print: range_type_print, ahead: never_ahead }),
-    ("DimensionList", Directive { parse: dimension_list_parse, print: dimension_list_print, ahead: never_ahead }),
-    ("MNKDimensionList", Directive { parse: mnk_parse, print: mnk_print, ahead: never_ahead }),
-    ("LevelRange", Directive { parse: level_range_parse, print: level_range_print, ahead: never_ahead }),
-    ("SingleBlockRegion", Directive { parse: single_block_parse, print: single_block_print, ahead: never_ahead }),
-    ("ElseRegion", Directive { parse: else_region_parse, print: else_region_print, ahead: never_ahead }),
-    ("IndirectBrOpSucessors", Directive { parse: indirect_br_parse, print: indirect_br_print, ahead: never_ahead }),
-    ("GrainsizeClause", Directive { parse: granularity_parse, print: granularity_print, ahead: never_ahead }),
-    ("NumTasksClause", Directive { parse: granularity_parse, print: granularity_print, ahead: never_ahead }),
-    ("NamedValueList", Directive { parse: irdl_values_parse, print: irdl_values_print, ahead: never_ahead }),
-    ("NamedValueListWithVariadicity", Directive { parse: irdl_values_parse, print: irdl_values_print, ahead: never_ahead }),
-    ("SequenceOpOperands", Directive { parse: sequence_parse, print: sequence_print, ahead: never_ahead }),
-    ("ApplyRegisteredPassOptions", Directive { parse: pass_options_parse, print: pass_options_print, ahead: never_ahead }),
-    ("LoopTransformClis", Directive { parse: clis_parse, print: clis_print, ahead: never_ahead }),
-    ("SymbolVisibility", Directive { parse: visibility_parse, print: visibility_print, ahead: never_ahead }),
-    ("TypedInitialValue", Directive { parse: initial_value_parse, print: initial_value_print, ahead: never_ahead }),
-    ("TokenOrdering", Directive { parse: token_ordering_parse, print: token_ordering_print, ahead: never_ahead }),
-    ("OffloadingHandler", Directive { parse: offloading_parse, print: offloading_print, ahead: never_ahead }),
-    ("VariableOpTypeOrInitialValue", Directive { parse: tosa_variable_parse, print: tosa_variable_print, ahead: never_ahead }),
-    ("IteratorHeader", Directive { parse: iterator_header_parse, print: iterator_header_print, ahead: never_ahead }),
-    ("EmitCGlobalOpTypeAndInitialValue", Directive { parse: emitc_global_parse, print: emitc_global_print, ahead: never_ahead }),
-    ("EmitCFieldOpTypeAndInitialValue", Directive { parse: emitc_global_parse, print: emitc_global_print, ahead: never_ahead }),
-    ("DependVarList", Directive { parse: depend_parse, print: depend_print, ahead: never_ahead }),
-    ("AlignedClause", Directive { parse: aligned_parse, print: aligned_print, ahead: never_ahead }),
-    ("LinearClause", Directive { parse: linear_parse, print: linear_print, ahead: never_ahead }),
-    ("UniformClause", Directive { parse: uniform_parse, print: uniform_print, ahead: never_ahead }),
-    ("SynchronizationHint", Directive { parse: hint_parse, print: hint_print, ahead: never_ahead }),
-    ("InsertExtractValueElementType", Directive { parse: nothing_parse, print: nothing_print, ahead: never_ahead }),
-    ("SwitchOpCases", Directive { parse: switch_cases_parse, print: switch_cases_print, ahead: never_ahead }),
-    ("MultitileSizesTypes", Directive { parse: one_to_all_parse, print: one_to_all_print, ahead: never_ahead }),
-    ("ContinuousTileSizeTypes", Directive { parse: one_to_all_parse, print: one_to_all_print, ahead: never_ahead }),
-    ("OpBundles", Directive { parse: bundles_parse, print: bundles_print, ahead: bundles_ahead }),
-    ("ImageOperands", Directive { parse: image_operands_parse, print: image_operands_print, ahead: never_ahead }),
-    ("AttributesOp", Directive { parse: irdl_attributes_parse, print: irdl_attributes_print, ahead: never_ahead }),
-    ("HeapAllocClause", Directive { parse: heap_alloc_parse, print: heap_alloc_print, ahead: never_ahead }),
-    ("AlternativesOpSelectedRegion", Directive { parse: selected_region_parse, print: selected_region_print, ahead: selected_region_ahead }),
-    ("SwitchCases", Directive { parse: case_regions_parse, print: case_regions_print, ahead: never_ahead }),
-    ("ForeachMatchSymbols", Directive { parse: foreach_match_parse, print: foreach_match_print, ahead: never_ahead }),
-    ("TransformMatchDims", Directive { parse: match_dims_parse, print: match_dims_print, ahead: never_ahead }),
-];
-
-/// MLIR's own directive `name`
-pub(crate) fn find(name: &str) -> Option<Directive> {
-    DIRECTIVES.iter().find(|(n, _)| *n == name).map(|(_, d)| *d)
+/// MLIR's own directives by name, for registry `O`
+pub(crate) fn find<'a, O: crate::Registry<'a>>(name: &str) -> Option<Directive<'a, O>> {
+    Some(match name {
+        "AsyncDependencies" => Directive { parse: async_parse::<O>, print: async_print::<O>, ahead: never_ahead::<O> },
+        "Var" => Directive { parse: var_parse::<O>, print: var_print::<O>, ahead: never_ahead::<O> },
+        "AccVar" => Directive { parse: acc_var_parse::<O>, print: acc_var_print::<O>, ahead: never_ahead::<O> },
+        "VarPtrType" => Directive { parse: var_ptr_type_parse::<O>, print: var_ptr_type_print::<O>, ahead: never_ahead::<O> },
+        "RecipeSym" => Directive { parse: recipe_parse::<O>, print: recipe_print::<O>, ahead: never_ahead::<O> },
+        "ResultsValueType" => Directive { parse: results_value_type_parse::<O>, print: results_value_type_print::<O>, ahead: never_ahead::<O> },
+        "DeviceTypeOperandsWithKeywordOnly" => Directive { parse: keyword_only_parse::<O>, print: keyword_only_print::<O>, ahead: never_ahead::<O> },
+        "OperandWithKeywordOnly" => Directive { parse: operand_keyword_parse::<O>, print: operand_keyword_print::<O>, ahead: never_ahead::<O> },
+        "OperandsWithKeywordOnly" => Directive { parse: operands_keyword_parse::<O>, print: operands_keyword_print::<O>, ahead: never_ahead::<O> },
+        "NumGangs" => Directive { parse: segments_parse::<O>, print: segments_print::<O>, ahead: never_ahead::<O> },
+        "DeviceTypeOperandsWithSegment" => Directive { parse: segments_parse::<O>, print: segments_print::<O>, ahead: never_ahead::<O> },
+        "WaitClause" => Directive { parse: wait_parse::<O>, print: wait_print::<O>, ahead: never_ahead::<O> },
+        "DeviceTypeOperands" => Directive { parse: device_operands_parse::<O>, print: device_operands_print::<O>, ahead: never_ahead::<O> },
+        "CombinedConstructsLoop" => Directive { parse: combined_parse::<O>, print: combined_print::<O>, ahead: never_ahead::<O> },
+        "GangClause" => Directive { parse: gang_parse::<O>, print: gang_print::<O>, ahead: never_ahead::<O> },
+        "LoopControl" => Directive { parse: loop_control_parse::<O>, print: loop_control_print::<O>, ahead: never_ahead::<O> },
+        "PackedOrDynamicIndexList" => Directive { parse: packed_parse::<O>, print: packed_print::<O>, ahead: never_ahead::<O> },
+        "InnerTileAlignmentArray" => Directive { parse: alignments_parse::<O>, print: alignments_print::<O>, ahead: never_ahead::<O> },
+        "DynamicIndexList" => Directive { parse: index_list_parse::<O>, print: index_list_print::<O>, ahead: never_ahead::<O> },
+        "SPIRV_I32_1DArmTensor" => Directive { parse: arm_i32_list_parse::<O>, print: arm_i32_list_print::<O>, ahead: never_ahead::<O> },
+        "AwaitResultType" => Directive { parse: await_parse::<O>, print: await_print::<O>, ahead: never_ahead::<O> },
+        "GlobalMemrefOpTypeAndInitialValue" => Directive { parse: global_parse::<O>, print: global_print::<O>, ahead: never_ahead::<O> },
+        "SemiFunctionType" => Directive { parse: semi_parse::<O>, print: semi_print::<O>, ahead: never_ahead::<O> },
+        "CachePolicy" => Directive { parse: cache_parse::<O>, print: cache_print::<O>, ahead: never_ahead::<O> },
+        "BindName" => Directive { parse: bind_parse::<O>, print: bind_print::<O>, ahead: never_ahead::<O> },
+        "RoutineGangClause" => Directive { parse: routine_gang_parse::<O>, print: routine_gang_print::<O>, ahead: never_ahead::<O> },
+        "DeviceTypeArrayAttr" => Directive { parse: dt_array_parse::<O>, print: dt_array_print::<O>, ahead: never_ahead::<O> },
+        "AllReduceOperation" => Directive { parse: optional_case_parse::<O>, print: optional_case_print::<O>, ahead: never_ahead::<O> },
+        "ClauseAttr" => Directive { parse: case_parse::<O>, print: case_print::<O>, ahead: never_ahead::<O> },
+        "AllocateAndAllocator" => Directive { parse: allocate_parse::<O>, print: allocate_print::<O>, ahead: never_ahead::<O> },
+        "LLVMLinkage" => Directive { parse: linkage_parse::<O>, print: linkage_print::<O>, ahead: never_ahead::<O> },
+        "CreateOperationOpAttributes" => Directive { parse: named_values_parse::<O>, print: named_values_print::<O>, ahead: never_ahead::<O> },
+        "OperationOpAttributes" => Directive { parse: named_values_parse::<O>, print: named_values_print::<O>, ahead: never_ahead::<O> },
+        "CreateOperationOpResults" => Directive { parse: create_results_parse::<O>, print: create_results_print::<O>, ahead: never_ahead::<O> },
+        "RangeType" => Directive { parse: range_type_parse::<O>, print: range_type_print::<O>, ahead: never_ahead::<O> },
+        "DimensionList" => Directive { parse: dimension_list_parse::<O>, print: dimension_list_print::<O>, ahead: never_ahead::<O> },
+        "MNKDimensionList" => Directive { parse: mnk_parse::<O>, print: mnk_print::<O>, ahead: never_ahead::<O> },
+        "LevelRange" => Directive { parse: level_range_parse::<O>, print: level_range_print::<O>, ahead: never_ahead::<O> },
+        "SingleBlockRegion" => Directive { parse: single_block_parse::<O>, print: single_block_print::<O>, ahead: never_ahead::<O> },
+        "ElseRegion" => Directive { parse: else_region_parse::<O>, print: else_region_print::<O>, ahead: never_ahead::<O> },
+        "IndirectBrOpSucessors" => Directive { parse: indirect_br_parse::<O>, print: indirect_br_print::<O>, ahead: never_ahead::<O> },
+        "GrainsizeClause" => Directive { parse: granularity_parse::<O>, print: granularity_print::<O>, ahead: never_ahead::<O> },
+        "NumTasksClause" => Directive { parse: granularity_parse::<O>, print: granularity_print::<O>, ahead: never_ahead::<O> },
+        "NamedValueList" => Directive { parse: irdl_values_parse::<O>, print: irdl_values_print::<O>, ahead: never_ahead::<O> },
+        "NamedValueListWithVariadicity" => Directive { parse: irdl_values_parse::<O>, print: irdl_values_print::<O>, ahead: never_ahead::<O> },
+        "SequenceOpOperands" => Directive { parse: sequence_parse::<O>, print: sequence_print::<O>, ahead: never_ahead::<O> },
+        "ApplyRegisteredPassOptions" => Directive { parse: pass_options_parse::<O>, print: pass_options_print::<O>, ahead: never_ahead::<O> },
+        "LoopTransformClis" => Directive { parse: clis_parse::<O>, print: clis_print::<O>, ahead: never_ahead::<O> },
+        "SymbolVisibility" => Directive { parse: visibility_parse::<O>, print: visibility_print::<O>, ahead: never_ahead::<O> },
+        "TypedInitialValue" => Directive { parse: initial_value_parse::<O>, print: initial_value_print::<O>, ahead: never_ahead::<O> },
+        "TokenOrdering" => Directive { parse: token_ordering_parse::<O>, print: token_ordering_print::<O>, ahead: never_ahead::<O> },
+        "OffloadingHandler" => Directive { parse: offloading_parse::<O>, print: offloading_print::<O>, ahead: never_ahead::<O> },
+        "VariableOpTypeOrInitialValue" => Directive { parse: tosa_variable_parse::<O>, print: tosa_variable_print::<O>, ahead: never_ahead::<O> },
+        "IteratorHeader" => Directive { parse: iterator_header_parse::<O>, print: iterator_header_print::<O>, ahead: never_ahead::<O> },
+        "EmitCGlobalOpTypeAndInitialValue" => Directive { parse: emitc_global_parse::<O>, print: emitc_global_print::<O>, ahead: never_ahead::<O> },
+        "EmitCFieldOpTypeAndInitialValue" => Directive { parse: emitc_global_parse::<O>, print: emitc_global_print::<O>, ahead: never_ahead::<O> },
+        "DependVarList" => Directive { parse: depend_parse::<O>, print: depend_print::<O>, ahead: never_ahead::<O> },
+        "AlignedClause" => Directive { parse: aligned_parse::<O>, print: aligned_print::<O>, ahead: never_ahead::<O> },
+        "LinearClause" => Directive { parse: linear_parse::<O>, print: linear_print::<O>, ahead: never_ahead::<O> },
+        "UniformClause" => Directive { parse: uniform_parse::<O>, print: uniform_print::<O>, ahead: never_ahead::<O> },
+        "SynchronizationHint" => Directive { parse: hint_parse::<O>, print: hint_print::<O>, ahead: never_ahead::<O> },
+        "InsertExtractValueElementType" => Directive { parse: nothing_parse::<O>, print: nothing_print::<O>, ahead: never_ahead::<O> },
+        "SwitchOpCases" => Directive { parse: switch_cases_parse::<O>, print: switch_cases_print::<O>, ahead: never_ahead::<O> },
+        "MultitileSizesTypes" => Directive { parse: one_to_all_parse::<O>, print: one_to_all_print::<O>, ahead: never_ahead::<O> },
+        "ContinuousTileSizeTypes" => Directive { parse: one_to_all_parse::<O>, print: one_to_all_print::<O>, ahead: never_ahead::<O> },
+        "OpBundles" => Directive { parse: bundles_parse::<O>, print: bundles_print::<O>, ahead: bundles_ahead::<O> },
+        "ImageOperands" => Directive { parse: image_operands_parse::<O>, print: image_operands_print::<O>, ahead: never_ahead::<O> },
+        "AttributesOp" => Directive { parse: irdl_attributes_parse::<O>, print: irdl_attributes_print::<O>, ahead: never_ahead::<O> },
+        "HeapAllocClause" => Directive { parse: heap_alloc_parse::<O>, print: heap_alloc_print::<O>, ahead: never_ahead::<O> },
+        "AlternativesOpSelectedRegion" => Directive { parse: selected_region_parse::<O>, print: selected_region_print::<O>, ahead: selected_region_ahead::<O> },
+        "SwitchCases" => Directive { parse: case_regions_parse::<O>, print: case_regions_print::<O>, ahead: never_ahead::<O> },
+        "ForeachMatchSymbols" => Directive { parse: foreach_match_parse::<O>, print: foreach_match_print::<O>, ahead: never_ahead::<O> },
+        "TransformMatchDims" => Directive { parse: match_dims_parse::<O>, print: match_dims_print::<O>, ahead: never_ahead::<O> },
+        _ => return None,
+    })
 }
 
 /// The name an argument names: `$x`, `type($x)`, `qualified(..)`
@@ -1709,7 +1711,7 @@ fn fields<'f, const N: usize>(f: &'f Format<'_>, name: &str, args: &[Elem<'_>]) 
 }
 
 /// The error of a parser at where it is
-fn at<T>(p: &Parser<'_, '_>, r: Result<T, Error>) -> R<T> {
+fn at<'a, O: crate::Registry<'a>, T>(p: &Parser<'a, '_, O>, r: Result<T, Error>) -> R<T> {
     r.or_else(|e| p.err(e.0))
 }
 
@@ -1752,7 +1754,7 @@ fn operands<'a>(f: &Format<'_>, field: &Field, vs: Vec<crate::ValueId>, t: Type<
 
 /// `async [%a, %b]` (`GPUDialect.cpp`): `async` where the op has its async token, the token
 /// dependencies in square brackets where it has some
-fn async_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn async_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [tok, deps] = args else { return p.err("custom<AsyncDependencies> takes 2 arguments") };
     let token = ty("!gpu.async.token").or_else(|e| p.err(e.0))?;
     let tok = f.type_var(elem_named(tok).or_else(|e| p.err(e.0))?).copied().or_else(|e| p.err(e.0))?;
@@ -1769,7 +1771,7 @@ fn async_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut
     Ok(())
 }
 
-fn async_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn async_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [tok, deps] = args else { return Err(Error("custom<AsyncDependencies> takes 2 arguments".into())) };
     let has_token = !v.types(f.type_var(elem_named(tok)?)?)?.is_empty();
     let deps = v.values(f.field(elem_named(deps)?)?)?;
@@ -1789,7 +1791,7 @@ fn async_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Prin
 
 /// `var(%v` or `varPtr(%v` (`OpenACC.cpp`): `varPtr` for a pointer-like value; the `:` and the
 /// type with the closing parenthesis are `custom<VarPtrType>`'s
-fn var_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn var_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [var] = at(p, fields::<1>(f, "Var", args))?;
     if !p.eat_kw("varPtr") {
         p.expect_lit("var")?;
@@ -1800,7 +1802,7 @@ fn var_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut P
     Ok(())
 }
 
-fn var_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn var_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [var] = fields::<1>(f, "Var", args)?;
     let ptr = operand_ty(f, var, v)?.is_some_and(|t| pointee(t).is_some());
     p.write_str(if ptr { "varPtr(" } else { "var(" }).map_err(io)?;
@@ -1809,7 +1811,7 @@ fn var_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printe
 }
 
 /// `accVar(%v : t)` or `accPtr(%v : t)`
-fn acc_var_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn acc_var_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [var, ty] = at(p, fields::<2>(f, "AccVar", args))?;
     if !p.eat_kw("accPtr") {
         p.expect_lit("accVar")?;
@@ -1824,7 +1826,7 @@ fn acc_var_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &m
     Ok(())
 }
 
-fn acc_var_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn acc_var_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [var, ty] = fields::<2>(f, "AccVar", args)?;
     let &[x] = v.values(var)? else { return Err(Error("custom<AccVar>: one value".into())) };
     let [t] = v.types(ty)? else { return Err(Error("custom<AccVar>: one type".into())) };
@@ -1834,7 +1836,7 @@ fn acc_var_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Pr
 }
 
 /// `t)` and ` varType(t2)` where the variable's type is not what `t` points to
-fn var_ptr_type_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn var_ptr_type_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [ty, var_type] = at(p, fields::<2>(f, "VarPtrType", args))?;
     let t = p.ty()?;
     p.expect(")")?;
@@ -1851,7 +1853,7 @@ fn var_ptr_type_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, 
     Ok(())
 }
 
-fn var_ptr_type_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn var_ptr_type_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [ty, var_type] = fields::<2>(f, "VarPtrType", args)?;
     let [t] = v.types(ty)? else { return Err(Error("custom<VarPtrType>: one type".into())) };
     write!(p, "{t})").map_err(io)?;
@@ -1864,7 +1866,7 @@ fn var_ptr_type_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
 
 /// `custom<ResultsValueType>(ref($index), type($val))` (PDL.cpp): ` -> type` after an index,
 /// `!pdl.range<value>` without one
-fn results_value_type_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn results_value_type_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [index, ty] = at(p, fields::<2>(f, "ResultsValueType", args))?;
     let t = if r.attr(index).is_some() {
         p.expect("->")?;
@@ -1876,7 +1878,7 @@ fn results_value_type_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots
     Ok(())
 }
 
-fn results_value_type_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn results_value_type_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [index, ty] = fields::<2>(f, "ResultsValueType", args)?;
     if v.prop(index)?.is_none() {
         return Ok(());
@@ -1886,14 +1888,14 @@ fn results_value_type_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>,
 }
 
 /// A symbol reference as it is
-fn recipe_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn recipe_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [recipe] = at(p, fields::<1>(f, "RecipeSym", args))?;
     let a = p.attr()?;
     r.set(recipe, a);
     Ok(())
 }
 
-fn recipe_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn recipe_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [recipe] = fields::<1>(f, "RecipeSym", args)?;
     let a = v.prop(recipe)?.ok_or_else(|| Error("custom<RecipeSym>: no recipe".into()))?;
     write!(p, "{a}").map_err(io)
@@ -1911,7 +1913,7 @@ fn is_none_device(a: &crate::Attribute<'_>) -> bool {
 /// Nothing (the keyword alone, for no device type), or `([#dt, ..], %v : t [#dt], ..)`: the
 /// device types of the keyword alone in square brackets, then the operands each with its device
 /// type where it is not `none`
-fn keyword_only_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn keyword_only_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [ops, tys, devs, only] = at(p, fields::<4>(f, "DeviceTypeOperandsWithKeywordOnly", args))?;
     if !p.eat("(") {
         r.set(only, Attribute::Array(alloc::vec![device_none()]));
@@ -1956,7 +1958,7 @@ fn keyword_only_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, 
     Ok(())
 }
 
-fn keyword_only_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn keyword_only_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [ops, tys, devs, only] = fields::<4>(f, "DeviceTypeOperandsWithKeywordOnly", args)?;
     let vs = v.values(ops)?;
     let ts = v.types(tys)?;
@@ -1993,7 +1995,7 @@ fn keyword_only_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
 }
 
 /// Nothing (the unit set) or `(%v : t)`
-fn operand_keyword_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn operand_keyword_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [op, ty, unit] = at(p, fields::<3>(f, "OperandWithKeywordOnly", args))?;
     if !p.eat("(") {
         r.set(unit, Attribute::Unit);
@@ -2010,7 +2012,7 @@ fn operand_keyword_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a
     Ok(())
 }
 
-fn operand_keyword_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn operand_keyword_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [op, ty, unit] = fields::<3>(f, "OperandWithKeywordOnly", args)?;
     if v.prop(unit)?.is_some() {
         return Ok(());
@@ -2042,7 +2044,7 @@ fn i32s<'a>(ns: &[usize]) -> Attribute<'a> {
 }
 
 /// ` [#dt]` after an operand or group, nothing for `none`
-fn device_suffix<'a>(p: &mut Parser<'a, '_>) -> R<Attribute<'a>> {
+fn device_suffix<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Attribute<'a>> {
     if p.eat("[") {
         let d = p.attr()?;
         p.expect("]")?;
@@ -2052,7 +2054,7 @@ fn device_suffix<'a>(p: &mut Parser<'a, '_>) -> R<Attribute<'a>> {
     }
 }
 
-fn write_device(p: &mut Printer<'_, '_>, d: &Attribute<'_>) -> Result<(), Error> {
+fn write_device<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, d: &Attribute<'_>) -> Result<(), Error> {
     if !is_none_device(d) {
         write!(p, " [{d}]").map_err(io)?;
     }
@@ -2060,7 +2062,7 @@ fn write_device(p: &mut Printer<'_, '_>, d: &Attribute<'_>) -> Result<(), Error>
 }
 
 /// `%v : t` one after another, comma separated, into `vs` and `ts`
-fn typed_operands<'a>(p: &mut Parser<'a, '_>, vs: &mut Vec<crate::ValueId>, ts: &mut Vec<Type<'a>>) -> R<()> {
+fn typed_operands<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, vs: &mut Vec<crate::ValueId>, ts: &mut Vec<Type<'a>>) -> R<()> {
     loop {
         vs.push(p.value()?);
         p.expect(":")?;
@@ -2071,7 +2073,7 @@ fn typed_operands<'a>(p: &mut Parser<'a, '_>, vs: &mut Vec<crate::ValueId>, ts: 
     }
 }
 
-fn write_typed(p: &mut Printer<'_, '_>, vs: &[crate::ValueId], ts: &[Type<'_>]) -> Result<(), Error> {
+fn write_typed<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, vs: &[crate::ValueId], ts: &[Type<'_>]) -> Result<(), Error> {
     for (i, x) in vs.iter().enumerate() {
         if i > 0 {
             p.write_str(", ").map_err(io)?;
@@ -2085,7 +2087,7 @@ fn write_typed(p: &mut Printer<'_, '_>, vs: &[crate::ValueId], ts: &[Type<'_>]) 
 /// The groups `{%v : t, ..} [#dt], ..` (with `devnum: ` first in a group where `devnum` says):
 /// the operands, their types, the device types, the counts of the groups and the devnum flags
 #[allow(clippy::type_complexity)]
-fn groups<'a>(p: &mut Parser<'a, '_>, devnum: bool) -> R<(Vec<crate::ValueId>, Vec<Type<'a>>, Vec<Attribute<'a>>, Vec<usize>, Vec<Attribute<'a>>)> {
+fn groups<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, devnum: bool) -> R<(Vec<crate::ValueId>, Vec<Type<'a>>, Vec<Attribute<'a>>, Vec<usize>, Vec<Attribute<'a>>)> {
     let (mut vs, mut ts, mut ds, mut segs, mut nums) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     loop {
         p.expect("{")?;
@@ -2107,7 +2109,7 @@ fn groups<'a>(p: &mut Parser<'a, '_>, devnum: bool) -> R<(Vec<crate::ValueId>, V
     }
 }
 
-fn write_groups(p: &mut Printer<'_, '_>, vs: &[crate::ValueId], ts: &[Type<'_>], ds: &[Attribute<'_>], segs: &[usize], nums: Option<&[Attribute<'_>]>) -> Result<(), Error> {
+fn write_groups<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, vs: &[crate::ValueId], ts: &[Type<'_>], ds: &[Attribute<'_>], segs: &[usize], nums: Option<&[Attribute<'_>]>) -> Result<(), Error> {
     let mut at = 0;
     for (i, d) in ds.iter().enumerate() {
         if i > 0 {
@@ -2128,7 +2130,7 @@ fn write_groups(p: &mut Printer<'_, '_>, vs: &[crate::ValueId], ts: &[Type<'_>],
 }
 
 /// `{%v : t, ..} [#dt], ..` (`NumGangs`, `DeviceTypeOperandsWithSegment`)
-fn segments_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn segments_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [ops, tys, devs, segs] = at(p, fields::<4>(f, "NumGangs", args))?;
     let (vs, ts, ds, ns, _) = groups(p, false)?;
     r.set_values(ops, vs);
@@ -2138,13 +2140,13 @@ fn segments_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &
     Ok(())
 }
 
-fn segments_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn segments_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [ops, tys, devs, segs] = fields::<4>(f, "NumGangs", args)?;
     write_groups(p, v.values(ops)?, v.types(tys)?, &array_prop(v, devs)?, &ints_prop(v, segs)?, None)
 }
 
 /// Nothing (the keyword alone), or `([#dt, ..], {devnum: %v : t, ..} [#dt], ..)`
-fn wait_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn wait_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [ops, tys, devs, segs, nums, only] = at(p, fields::<6>(f, "WaitClause", args))?;
     if !p.eat("(") {
         r.set(only, Attribute::Array(alloc::vec![device_none()]));
@@ -2171,7 +2173,7 @@ fn wait_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut 
     Ok(())
 }
 
-fn wait_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn wait_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [ops, tys, devs, segs, nums, only] = fields::<6>(f, "WaitClause", args)?;
     let (vs, kw, ds) = (v.values(ops)?, array_prop(v, only)?, array_prop(v, devs)?);
     if vs.is_empty() && kw.len() == 1 && is_none_device(&kw[0]) {
@@ -2189,7 +2191,7 @@ fn wait_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Print
 }
 
 /// `%v : t [#dt], ..`
-fn device_operands_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn device_operands_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [ops, tys, devs] = at(p, fields::<3>(f, "DeviceTypeOperands", args))?;
     let (mut vs, mut ts, mut ds) = (Vec::new(), Vec::new(), Vec::new());
     loop {
@@ -2207,7 +2209,7 @@ fn device_operands_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a
     Ok(())
 }
 
-fn device_operands_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn device_operands_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [ops, tys, devs] = fields::<3>(f, "DeviceTypeOperands", args)?;
     let (vs, ts, ds) = (v.values(ops)?, v.types(tys)?, array_prop(v, devs)?);
     for (i, (x, d)) in vs.iter().zip(&ds).enumerate() {
@@ -2222,7 +2224,7 @@ fn device_operands_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p:
 }
 
 /// Nothing (the unit set) or `(%a, %b : t1, t2)`
-fn operands_keyword_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn operands_keyword_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [ops, tys, unit] = at(p, fields::<3>(f, "OperandsWithKeywordOnly", args))?;
     if !p.eat("(") {
         r.set(unit, Attribute::Unit);
@@ -2245,7 +2247,7 @@ fn operands_keyword_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'
     Ok(())
 }
 
-fn operands_keyword_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn operands_keyword_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [ops, tys, unit] = fields::<3>(f, "OperandsWithKeywordOnly", args)?;
     if v.prop(unit)?.is_some() {
         return Ok(());
@@ -2258,14 +2260,14 @@ fn operands_keyword_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p
 /// `kernels`, `parallel` or `serial`: the combined construct
 const COMBINED: [(&str, &str); 3] = [("kernels", "kernels_loop"), ("parallel", "parallel_loop"), ("serial", "serial_loop")];
 
-fn combined_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn combined_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [attr] = at(p, fields::<1>(f, "CombinedConstructsLoop", args))?;
     let Some((_, case)) = COMBINED.iter().find(|(kw, _)| p.eat_kw(kw)) else { return p.err("expected compute construct name") };
     r.set(attr, Attribute::dialect_with("acc.combined_constructs", case));
     Ok(())
 }
 
-fn combined_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn combined_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [attr] = fields::<1>(f, "CombinedConstructsLoop", args)?;
     if let Some(a) = v.prop(attr)?
         && let Some((kw, _)) = COMBINED.iter().find(|(_, case)| a.case_of("acc.combined_constructs") == Some(*case))
@@ -2279,7 +2281,7 @@ fn combined_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut P
 const GANG_ARGS: [(&str, &str); 3] = [("num", "Num"), ("dim", "Dim"), ("static", "Static")];
 
 /// Nothing (the keyword alone), or `([#dt, ..], {num=%v : t, dim=..} [#dt], ..)`
-fn gang_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn gang_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [ops, tys, kinds, devs, segs, only] = at(p, fields::<6>(f, "GangClause", args))?;
     if !p.eat("(") {
         r.set(only, Attribute::Array(alloc::vec![device_none()]));
@@ -2323,7 +2325,7 @@ fn gang_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut 
     Ok(())
 }
 
-fn gang_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn gang_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [ops, tys, kinds, devs, segs, only] = fields::<6>(f, "GangClause", args)?;
     let (vs, ts, kw, ds, ks, ns) = (v.values(ops)?, v.types(tys)?, array_prop(v, only)?, array_prop(v, devs)?, array_prop(v, kinds)?, ints_prop(v, segs)?);
     if vs.is_empty() && kw.len() == 1 && is_none_device(&kw[0]) {
@@ -2360,7 +2362,7 @@ fn gang_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Print
 }
 
 /// `%a, %b : t1, t2` in parentheses, `n` of them
-fn paren_operands<'a>(p: &mut Parser<'a, '_>, n: usize) -> R<(Vec<crate::ValueId>, Vec<Type<'a>>)> {
+fn paren_operands<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, n: usize) -> R<(Vec<crate::ValueId>, Vec<Type<'a>>)> {
     p.expect("(")?;
     let mut vs = Vec::new();
     for i in 0..n {
@@ -2380,7 +2382,7 @@ fn paren_operands<'a>(p: &mut Parser<'a, '_>, n: usize) -> R<(Vec<crate::ValueId
 
 /// `control(%i : t, ..) = (%lb : t, ..) to (%ub : t, ..)  step (%s : t, ..) ` before the region,
 /// whose entry block they are the arguments of; the region alone without them
-fn loop_control_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn loop_control_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [region, lb, lb_ty, ub, ub_ty, step, step_ty] = at(p, fields::<7>(f, "LoopControl", args))?;
     let mut ivs = Vec::new();
     let mut bounds: [(Vec<crate::ValueId>, Vec<Type<'a>>); 3] = Default::default();
@@ -2415,7 +2417,7 @@ fn loop_control_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, 
     Ok(())
 }
 
-fn loop_control_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn loop_control_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [region, lb, lb_ty, ub, ub_ty, step, step_ty] = fields::<7>(f, "LoopControl", args)?;
     let &[body] = v.regions(region)? else { return Err(Error("custom<LoopControl>: one region".into())) };
     let ivs = p.entry_args(body).unwrap_or_default();
@@ -2483,7 +2485,7 @@ impl<'f> IndexList<'f> {
 /// `[1, %v, [4], %w : i32]`: integers, values (with their types where the directive has them)
 /// and scalable sizes in square brackets
 /// `[1, 0, 0, 0]`: a `dense<[..]> : !spirv.arm.tensor<4xi32>` (MLIR's `parseSPIRV_I32_1DArmTensor`)
-fn arm_i32_list_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn arm_i32_list_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [field] = at(p, fields::<1>(f, "SPIRV_I32_1DArmTensor", args))?;
     p.expect("[")?;
     let values: Vec<i64> = p.list("]", |p| p.number())?;
@@ -2497,7 +2499,7 @@ fn arm_i32_list_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, 
     Ok(())
 }
 
-fn arm_i32_list_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn arm_i32_list_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [field] = fields::<1>(f, "SPIRV_I32_1DArmTensor", args)?;
     // the elements of its `dense<[..]>` (the arm tensor type is the dialect's: read the text)
     let values: Vec<i128> = match v.prop(field)?.as_deref() {
@@ -2522,7 +2524,7 @@ fn arm_i32_list_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
     write!(p, "[{}]", values.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(", ")).map_err(io)
 }
 
-fn index_list_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn index_list_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let l = at(p, IndexList::of(f, args))?;
     let (open, close) = l.delims;
     p.expect(open)?;
@@ -2565,7 +2567,7 @@ fn index_list_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p:
     Ok(())
 }
 
-fn index_list_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn index_list_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let l = IndexList::of(f, args)?;
     let ints: Vec<alloc::string::String> = match v.prop(l.integers)?.as_deref() {
         Some(Attribute::DenseArray { values, .. }) => values.iter().map(|x| x.to_string()).collect(),
@@ -2608,7 +2610,7 @@ fn index_list_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut
 }
 
 /// `*(%packed)`, the sizes in one value, or a list as `custom<DynamicIndexList>`'s
-fn packed_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn packed_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [packed, values, integers] = at(p, fields::<3>(f, "PackedOrDynamicIndexList", args))?;
     if p.eat("*") {
         p.expect("(")?;
@@ -2623,7 +2625,7 @@ fn packed_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mu
     f.read(&index_list(values.name, integers.name), None, r, p)
 }
 
-fn packed_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn packed_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [packed, values, integers] = fields::<3>(f, "PackedOrDynamicIndexList", args)?;
     if let &[x] = v.values(packed)? {
         p.write_str("*(").map_err(io)?;
@@ -2642,7 +2644,7 @@ fn i64s<'a>(ns: &[i64]) -> Attribute<'a> {
 const ALIGNMENTS: [&str; 3] = ["Unknown", "Multiple", "Equal"];
 
 /// `[Multiple, Equal, ..]`: the alignments by their names, a dense `i64` array of their values
-fn alignments_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn alignments_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [field] = at(p, fields::<1>(f, "InnerTileAlignmentArray", args))?;
     p.expect("[")?;
     let ns = p.list("]", |p| {
@@ -2656,14 +2658,14 @@ fn alignments_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p:
     Ok(())
 }
 
-fn alignments_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn alignments_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [field] = fields::<1>(f, "InnerTileAlignmentArray", args)?;
     let names = ints_prop(v, field)?.into_iter().map(|i| ALIGNMENTS.get(i).copied().ok_or_else(|| Error(format!("no InnerTileAlignment {i}")))).collect::<Result<Vec<_>, _>>()?;
     write!(p, "[{}]", names.join(", ")).map_err(io)
 }
 
 /// The operand's type, `!async.value<T>` (the result `T`) or `!async.token` (no result)
-fn await_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn await_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [operand, result] = at(p, fields::<2>(f, "AwaitResultType", args))?;
     let t = p.ty()?;
     let inner = match &t {
@@ -2675,7 +2677,7 @@ fn await_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut
     Ok(())
 }
 
-fn await_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn await_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [operand, _] = fields::<2>(f, "AwaitResultType", args)?;
     let [t] = v.types(operand)? else { return Err(Error("custom<AwaitResultType>: one operand type".into())) };
     write!(p, "{t}").map_err(io)
@@ -2693,7 +2695,7 @@ fn tensor_of<'a>(t: &Type<'a>) -> Option<Type<'a>> {
 
 /// `memref<..>`, then ` = dense<..>` (of the tensor type of the memref's, left out) or
 /// ` = uninitialized` where the global is not external
-fn global_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn global_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [ty_attr, initial] = at(p, fields::<2>(f, "GlobalMemrefOpTypeAndInitialValue", args))?;
     let t = p.ty()?;
     if p.eat("=") {
@@ -2712,7 +2714,7 @@ fn global_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mu
     Ok(())
 }
 
-fn global_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn global_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [ty_attr, initial] = fields::<2>(f, "GlobalMemrefOpTypeAndInitialValue", args)?;
     match v.prop(ty_attr)?.as_deref() {
         Some(Attribute::Type(t)) => write!(p, "{t}").map_err(io)?,
@@ -2726,7 +2728,7 @@ fn global_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Pri
 }
 
 /// `t`, or `(t) -> r` / `(t) -> (r1, r2)` where there are result types
-fn semi_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn semi_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let (Some(arg), Some(res)) = (args.first(), args.get(1)) else { return p.err("custom<SemiFunctionType> takes 2 arguments") };
     let (arg, res) = (at(p, elem_named(arg).and_then(|n| f.type_var(n)))?, at(p, elem_named(res).and_then(|n| f.type_var(n)))?);
     if !p.eat("(") {
@@ -2742,7 +2744,7 @@ fn semi_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut 
     Ok(())
 }
 
-fn semi_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn semi_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let (Some(arg), Some(res)) = (args.first(), args.get(1)) else { return Err(Error("custom<SemiFunctionType> takes 2 arguments".into())) };
     let (arg, res) = (f.type_var(elem_named(arg)?)?, f.type_var(elem_named(res)?)?);
     let [a] = v.types(arg)? else { return Err(Error("custom<SemiFunctionType>: one argument type".into())) };
@@ -2758,7 +2760,7 @@ fn semi_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Print
 const CACHE_FAMILIES: [&str; 4] = ["pre_gfx12", "gfx942", "gfx12", "gfx12_atomic"];
 
 /// A 32-bit integer, or `family<bits>` of a ROCDL cache policy
-fn cache_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn cache_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [field] = at(p, fields::<1>(f, "CachePolicy", args))?;
     p.ws();
     if p.peek().is_some_and(|c| c.is_ascii_digit()) {
@@ -2780,7 +2782,7 @@ fn cache_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut
     Ok(())
 }
 
-fn cache_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn cache_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [field] = fields::<1>(f, "CachePolicy", args)?;
     match v.prop(field)?.as_deref() {
         None => p.write_char('0'),
@@ -2794,7 +2796,7 @@ fn cache_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Prin
 }
 
 /// `[#dt, ..]`, nothing for no device types
-fn write_device_types(p: &mut Printer<'_, '_>, dts: &[Attribute<'_>]) -> Result<(), Error> {
+fn write_device_types<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, dts: &[Attribute<'_>]) -> Result<(), Error> {
     if !dts.is_empty() {
         write!(p, "[{}]", crate::Sep(dts, ", ")).map_err(io)?;
     }
@@ -2802,7 +2804,7 @@ fn write_device_types(p: &mut Printer<'_, '_>, dts: &[Attribute<'_>]) -> Result<
 }
 
 /// `@sym [#dt], "name", ..`: the names (symbols and strings apart) each with its device type
-fn bind_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn bind_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [ids, strs, id_dts, str_dts] = at(p, fields::<4>(f, "BindName", args))?;
     let (mut is, mut ss, mut ids_dt, mut strs_dt) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     loop {
@@ -2827,7 +2829,7 @@ fn bind_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut 
     Ok(())
 }
 
-fn bind_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn bind_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [ids, strs, id_dts, str_dts] = fields::<4>(f, "BindName", args)?;
     let mut pairs = Vec::new();
     for (names, dts) in [(ids, id_dts), (strs, str_dts)] {
@@ -2844,7 +2846,7 @@ fn bind_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Print
 }
 
 /// Nothing (`gang` alone, for no device type), or `([#dt, ..], dim: 1 [#dt], ..)`
-fn routine_gang_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn routine_gang_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [gang, dims, dim_dts] = at(p, fields::<3>(f, "RoutineGangClause", args))?;
     if !p.eat("(") {
         r.set(gang, Attribute::Array(alloc::vec![device_none()]));
@@ -2877,7 +2879,7 @@ fn routine_gang_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, 
     Ok(())
 }
 
-fn routine_gang_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn routine_gang_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [gang, dims, dim_dts] = fields::<3>(f, "RoutineGangClause", args)?;
     let (gangs, ds, dts) = (array_prop(v, gang)?, array_prop(v, dims)?, array_prop(v, dim_dts)?);
     if dts.is_empty() && matches!(&gangs[..], [d] if is_none_device(d)) {
@@ -2897,7 +2899,7 @@ fn routine_gang_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
 }
 
 /// Nothing (the keyword alone, for no device type), or `([#dt, ..])`
-fn dt_array_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn dt_array_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [field] = at(p, fields::<1>(f, "DeviceTypeArrayAttr", args))?;
     if !p.eat("(") {
         r.set(field, Attribute::Array(alloc::vec![device_none()]));
@@ -2912,7 +2914,7 @@ fn dt_array_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &
     Ok(())
 }
 
-fn dt_array_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn dt_array_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [field] = fields::<1>(f, "DeviceTypeArrayAttr", args)?;
     let dts = array_prop(v, field)?;
     if dts.is_empty() || matches!(&dts[..], [d] if is_none_device(d)) {
@@ -2924,7 +2926,7 @@ fn dt_array_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut P
 }
 
 /// An enum by its case where a word is there (the case is left out where it is not)
-fn optional_case_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn optional_case_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [arg] = args else { return p.err("this directive takes 1 argument") };
     p.ws();
     if p.peek().is_some_and(|c| c.is_ascii_alphabetic()) {
@@ -2933,7 +2935,7 @@ fn optional_case_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>,
     Ok(())
 }
 
-fn optional_case_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn optional_case_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [arg] = args else { return Err(Error("this directive takes 1 argument".into())) };
     if v.prop(f.field(elem_named(arg)?)?)?.is_some() {
         let mut s = crate::print::Spacer { space: false, punct: true };
@@ -2943,19 +2945,19 @@ fn optional_case_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &
 }
 
 /// An enum by its case
-fn case_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn case_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [arg] = args else { return p.err("this directive takes 1 argument") };
     f.read(core::slice::from_ref(arg), None, r, p)
 }
 
-fn case_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn case_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [arg] = args else { return Err(Error("this directive takes 1 argument".into())) };
     let mut s = crate::print::Spacer { space: false, punct: true };
     f.write(core::slice::from_ref(arg), v, &mut s, p)
 }
 
 /// `%allocator : t -> %var : u, ..`
-fn allocate_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn allocate_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [vars, var_tys, allocators, allocator_tys] = at(p, fields::<4>(f, "AllocateAndAllocator", args))?;
     let (mut vs, mut vts, mut als, mut ats) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     loop {
@@ -2977,7 +2979,7 @@ fn allocate_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &
     Ok(())
 }
 
-fn allocate_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn allocate_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [vars, var_tys, allocators, allocator_tys] = fields::<4>(f, "AllocateAndAllocator", args)?;
     let (vs, vts, als, ats) = (v.values(vars)?, v.types(var_tys)?, v.values(allocators)?, v.types(allocator_tys)?);
     for (i, (((a, at), x), xt)) in als.iter().zip(ats).zip(vs).zip(vts).enumerate() {
@@ -2996,7 +2998,7 @@ fn allocate_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut P
 const LINKAGES: [&str; 11] = ["private", "internal", "available_externally", "linkonce", "weak", "common", "appending", "extern_weak", "linkonce_odr", "weak_odr", "external"];
 
 /// A linkage keyword, `external` where there is none
-fn linkage_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn linkage_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [field] = at(p, fields::<1>(f, "LLVMLinkage", args))?;
     let save = p.pos();
     let case = match p.ident() {
@@ -3010,7 +3012,7 @@ fn linkage_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &m
     Ok(())
 }
 
-fn linkage_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn linkage_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [field] = fields::<1>(f, "LLVMLinkage", args)?;
     match v.prop(field)?.as_deref() {
         Some(Attribute::Extended { ext, .. }) if ext.name == "llvm.linkage" && let Some(case) = ext.inner() => p.write_str(case).map_err(io),
@@ -3020,7 +3022,7 @@ fn linkage_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Pr
 }
 
 /// `{"name" = %v, ..}`: operands by the names of an array property (pdl's attributes of an op)
-fn named_values_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn named_values_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [values, names] = at(p, fields::<2>(f, "OperationOpAttributes", args))?;
     let (mut vs, mut ns) = (Vec::new(), Vec::new());
     if p.eat("{") {
@@ -3039,7 +3041,7 @@ fn named_values_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, 
     Ok(())
 }
 
-fn named_values_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn named_values_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [values, names] = fields::<2>(f, "OperationOpAttributes", args)?;
     let vs = v.values(values)?;
     let ns = match v.prop(names)?.as_deref() {
@@ -3063,7 +3065,7 @@ fn named_values_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
 }
 
 /// ` -> <inferred>` (a unit property) or ` -> (%t, .. : types)`, or nothing
-fn create_results_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn create_results_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [values, tys, inferred] = at(p, fields::<3>(f, "CreateOperationOpResults", args))?;
     let (mut vs, mut ts) = (Vec::new(), Vec::new());
     if p.eat("->") {
@@ -3097,7 +3099,7 @@ fn create_results_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>
     Ok(())
 }
 
-fn create_results_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn create_results_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [values, tys, inferred] = fields::<3>(f, "CreateOperationOpResults", args)?;
     if v.prop(inferred)?.is_some() {
         return p.write_str(" -> <inferred>").map_err(io);
@@ -3112,7 +3114,7 @@ fn create_results_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: 
 }
 
 /// `!pdl.range<T>` of the arguments' (their element type), else `: type` where there are none
-fn range_type_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn range_type_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [arg_tys, result] = at(p, fields::<2>(f, "RangeType", args))?;
     let t = match r.bound(arg_tys.name).and_then(<[Type<'a>]>::first).cloned() {
         Some(first) => {
@@ -3131,7 +3133,7 @@ fn range_type_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p:
     Ok(())
 }
 
-fn range_type_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn range_type_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [arg_tys, result] = fields::<2>(f, "RangeType", args)?;
     if !v.types(arg_tys)?.is_empty() {
         return Ok(());
@@ -3144,7 +3146,7 @@ fn range_type_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut
 const DYNAMIC: i64 = i64::MIN;
 
 /// `custom<DimensionList>` (mlir/IR/OpImplementation.h): `[]` for none, else `1x?x3`
-fn dimension_list_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn dimension_list_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [field] = at(p, fields::<1>(f, "DimensionList", args))?;
     let mut dims: Vec<i64> = Vec::new();
     if p.eat("[") {
@@ -3172,7 +3174,7 @@ fn dimension_list_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>
     Ok(())
 }
 
-fn dimension_list_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn dimension_list_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [field] = fields::<1>(f, "DimensionList", args)?;
     let values = match v.prop(field)?.as_deref() {
         Some(Attribute::DenseArray { values, .. }) => values.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
@@ -3195,7 +3197,7 @@ fn dimension_list_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: 
 }
 
 /// `custom<MNKDimensionList>($m, $n, $k)` (AMDGPUOps.cpp): `16x16x32`, each an `i32`
-fn mnk_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn mnk_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let fs = at(p, fields::<3>(f, "MNKDimensionList", args))?;
     let mut dims: Vec<i64> = Vec::new();
     loop {
@@ -3214,7 +3216,7 @@ fn mnk_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut P
     Ok(())
 }
 
-fn mnk_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn mnk_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let fs = fields::<3>(f, "MNKDimensionList", args)?;
     for (i, field) in fs.iter().enumerate() {
         if i > 0 {
@@ -3228,7 +3230,7 @@ fn mnk_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printe
 
 /// `custom<LevelRange>($lo, $hi)` (SparseTensorDialect.cpp): `lo to hi`, or `lo` alone where `hi`
 /// is `lo + 1`; each an `index`
-fn level_range_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn level_range_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [lo_f, hi_f] = at(p, fields::<2>(f, "LevelRange", args))?;
     p.ws();
     let lo: u64 = p.number()?;
@@ -3246,7 +3248,7 @@ fn level_range_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p
     Ok(())
 }
 
-fn level_range_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn level_range_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [lo_f, hi_f] = fields::<2>(f, "LevelRange", args)?;
     let int = |field: &Field| -> Result<i128, Error> { v.prop(field)?.ok_or_else(|| Error(format!("`{}` is missing", field.name)))?.int() };
     let (lo, hi) = (int(lo_f)?, int(hi_f)?);
@@ -3255,7 +3257,7 @@ fn level_range_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mu
 
 /// `custom<SingleBlockRegion>($body)` (IRDL.cpp): the region, left out where its one block is
 /// empty
-fn single_block_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn single_block_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [field] = at(p, fields::<1>(f, "SingleBlockRegion", args))?;
     p.ws();
     let region = if p.at(b'{') {
@@ -3269,7 +3271,7 @@ fn single_block_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, 
     Ok(())
 }
 
-fn single_block_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn single_block_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [field] = fields::<1>(f, "SingleBlockRegion", args)?;
     let &[body] = v.regions(field)? else { return Err(Error("custom<SingleBlockRegion>: one region".into())) };
     match p.blocks_of(body).first() {
@@ -3279,7 +3281,7 @@ fn single_block_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
 }
 
 /// WasmSSA's `else {..}`: the region after `else`, an empty one without it
-fn else_region_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn else_region_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [field] = at(p, fields::<1>(f, "ElseRegion", args))?;
     p.ws();
     let region = if p.eat_kw("else") { p.region()? } else { p.empty_region() };
@@ -3287,7 +3289,7 @@ fn else_region_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p
     Ok(())
 }
 
-fn else_region_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn else_region_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [field] = fields::<1>(f, "ElseRegion", args)?;
     let &[body] = v.regions(field)? else { return Err(Error("custom<ElseRegion>: one region".into())) };
     if p.blocks_of(body).is_empty() {
@@ -3309,7 +3311,7 @@ fn group_sizes<'f>(f: &'f Format<'_>, ops: &Field) -> Result<&'f Field, Error> {
 
 /// `custom<IndirectBrOpSucessors>(ref(type($addr)), $successors, $succOperands,
 /// type($succOperands))` (LLVMDialect.cpp): `[^bb1(%a : i32), ^bb2]`, a successor a line
-fn indirect_br_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn indirect_br_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [_, succs, ops, tys] = at(p, fields::<4>(f, "IndirectBrOpSucessors", args))?;
     let sizes = at(p, group_sizes(f, ops))?;
     let (mut blocks, mut vs, mut ts, mut counts) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -3344,7 +3346,7 @@ fn indirect_br_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p
     Ok(())
 }
 
-fn indirect_br_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn indirect_br_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [_, succs, ops, tys] = fields::<4>(f, "IndirectBrOpSucessors", args)?;
     let sizes: Vec<usize> = match v.prop(group_sizes(f, ops)?)?.as_deref() {
         Some(Attribute::DenseArray { values, .. }) => values.iter().map(|n| n.parse().map_err(|_| Error(format!("`{n}` is no size")))).collect::<Result<_, _>>()?,
@@ -3376,7 +3378,7 @@ fn indirect_br_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mu
 
 /// `custom<GrainsizeClause>($mod, $x, type($x))`, `custom<NumTasksClause>(..)` (OpenMPDialect.cpp):
 /// `strict, %x: i64`, the modifier a case of its enum attribute (`#omp<grainsizetype strict>`)
-fn granularity_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn granularity_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [modifier, value, ty] = at(p, fields::<3>(f, "GrainsizeClause", args))?;
     p.ws();
     if !p.at(b'%') {
@@ -3394,7 +3396,7 @@ fn granularity_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p
     Ok(())
 }
 
-fn granularity_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn granularity_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [modifier, value, ty] = fields::<3>(f, "GrainsizeClause", args)?;
     if let Some(a) = v.prop(modifier)?
         && let Attribute::Extended { ext, .. } = &*a
@@ -3412,7 +3414,7 @@ fn granularity_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mu
 /// `custom<NamedValueList>($args, $names)`, `custom<NamedValueListWithVariadicity>($args, $names,
 /// $variadicity)` (IRDL.cpp): `(lhs: %a, rhs: variadic %b)`, a variadicity before a value
 /// (`single` left out) where the op has them
-fn irdl_values_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn irdl_values_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let (values, names, variadicity) = match args.len() {
         2 => {
             let [v, n] = at(p, fields::<2>(f, "NamedValueList", args))?;
@@ -3449,7 +3451,7 @@ fn irdl_values_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p
     Ok(())
 }
 
-fn irdl_values_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn irdl_values_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let (values, names, variadicity) = match args.len() {
         2 => {
             let [v, n] = fields::<2>(f, "NamedValueList", args)?;
@@ -3495,7 +3497,7 @@ fn irdl_values_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mu
 /// `custom<SequenceOpOperands>($root, type($root), $extra_bindings, type($extra_bindings))`
 /// (TransformOps.cpp): nothing, `%root : t`, or `%root, %a, %b : (t, ta, tb)` (the parentheses
 /// optional when read)
-fn sequence_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn sequence_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [root, root_ty, extras, extras_ty] = at(p, fields::<4>(f, "SequenceOpOperands", args))?;
     p.ws();
     if !p.at(b'%') {
@@ -3529,7 +3531,7 @@ fn sequence_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &
     Ok(())
 }
 
-fn sequence_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn sequence_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [root, root_ty, extras, extras_ty] = fields::<4>(f, "SequenceOpOperands", args)?;
     let Some(&first) = v.values(root)?.first() else { return Ok(()) };
     let more = v.values(extras)?;
@@ -3563,7 +3565,7 @@ fn param_index(a: &Attribute<'_>) -> Option<usize> {
 }
 
 /// An option's value: an attribute, a dynamic option `%p`, or a list `[..]` of them
-fn pass_option<'a>(p: &mut Parser<'a, '_>, dynamic: &mut Vec<ValueId>) -> R<Attribute<'a>> {
+fn pass_option<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, dynamic: &mut Vec<ValueId>) -> R<Attribute<'a>> {
     p.ws();
     if p.eat("[") {
         return Ok(Attribute::Array(p.list("]", |p| pass_option(p, dynamic))?));
@@ -3577,7 +3579,7 @@ fn pass_option<'a>(p: &mut Parser<'a, '_>, dynamic: &mut Vec<ValueId>) -> R<Attr
 
 /// `custom<ApplyRegisteredPassOptions>($options, $dynamic_options)` (TransformOps.cpp):
 /// `{key = value, "key" = %param, ..}`
-fn pass_options_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn pass_options_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [options, dynamic] = at(p, fields::<2>(f, "ApplyRegisteredPassOptions", args))?;
     let mut vs = Vec::new();
     p.expect("{")?;
@@ -3605,7 +3607,7 @@ fn pass_options_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, 
     Ok(())
 }
 
-fn pass_options_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn pass_options_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [options, dynamic] = fields::<2>(f, "ApplyRegisteredPassOptions", args)?;
     let opts = v.prop(options)?;
     let Some(Attribute::Dict(kvs)) = opts.as_deref() else { return Ok(()) };
@@ -3613,7 +3615,7 @@ fn pass_options_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
         return Ok(());
     }
     let vs = v.values(dynamic)?;
-    fn value(a: &Attribute<'_>, vs: &[ValueId], p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    fn value<'a, O: crate::Registry<'a>>(a: &Attribute<'_>, vs: &[ValueId], p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
         if let Some(i) = param_index(a) {
             let x = vs.get(i).ok_or_else(|| Error(format!("no dynamic option {i}")))?;
             return p.value(*x).map_err(io);
@@ -3650,7 +3652,7 @@ fn pass_options_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
 
 /// `custom<LoopTransformClis>($generatees, $applyees)` (OpenMPDialect.cpp): `(%g, ..) <- (%a, ..)`,
 /// the generatees and their parentheses left out where there are none
-fn clis_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn clis_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [generatees, applyees] = at(p, fields::<2>(f, "LoopTransformClis", args))?;
     let gs = if p.eat("(") { p.list(")", Parser::value)? } else { Vec::new() };
     p.expect("<")?;
@@ -3662,7 +3664,7 @@ fn clis_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut 
     Ok(())
 }
 
-fn clis_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn clis_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [generatees, applyees] = fields::<2>(f, "LoopTransformClis", args)?;
     let (gs, applied) = (v.values(generatees)?, v.values(applyees)?);
     if !gs.is_empty() {
@@ -3680,7 +3682,7 @@ fn clis_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Print
 
 /// `custom<SymbolVisibility>($sym_visibility)` (MLProgramOps.cpp): `public`, `private` or
 /// `nested`, `public` for none
-fn visibility_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn visibility_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [vis] = at(p, fields::<1>(f, "SymbolVisibility", args))?;
     let word = p.ident()?;
     if !matches!(word, "public" | "private" | "nested") {
@@ -3690,7 +3692,7 @@ fn visibility_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p:
     Ok(())
 }
 
-fn visibility_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn visibility_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [vis] = fields::<1>(f, "SymbolVisibility", args)?;
     match v.prop(vis)?.as_deref() {
         Some(Attribute::Str { lit, .. }) => p.write_str(lit).map_err(io),
@@ -3701,7 +3703,7 @@ fn visibility_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut
 
 /// `custom<TypedInitialValue>($type, $value)` (MLProgramOps.cpp): `(value) : type`, `: type`
 /// for no value
-fn initial_value_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn initial_value_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [ty, value] = at(p, fields::<2>(f, "TypedInitialValue", args))?;
     if p.eat("(") {
         let a = p.attr()?;
@@ -3714,7 +3716,7 @@ fn initial_value_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>,
     Ok(())
 }
 
-fn initial_value_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn initial_value_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [ty, value] = fields::<2>(f, "TypedInitialValue", args)?;
     if let Some(a) = v.prop(value)? {
         write!(p, "({a})").map_err(io)?;
@@ -3728,7 +3730,7 @@ fn initial_value_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &
 
 /// `custom<TokenOrdering>($consumeTokens, type($produceToken))` (MLProgramOps.cpp):
 /// ` ordering(%a, %b -> !ml_program.token)`, `ordering(() -> t)`; nothing for no tokens
-fn token_ordering_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn token_ordering_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [consume, produce] = at(p, fields::<2>(f, "TokenOrdering", args))?;
     if !p.eat_kw("ordering") {
         r.set_values(consume, Vec::new());
@@ -3750,7 +3752,7 @@ fn token_ordering_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>
     Ok(())
 }
 
-fn token_ordering_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn token_ordering_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [consume, produce] = fields::<2>(f, "TokenOrdering", args)?;
     let (tokens, ts) = (v.values(consume)?, v.types(produce)?);
     if tokens.is_empty() && ts.is_empty() {
@@ -3775,7 +3777,7 @@ fn select_object() -> Attribute<'static> {
 
 /// `custom<OffloadingHandler>($offloadingHandler)` (GPUDialect.cpp): `<#handler>`, nothing for
 /// `#gpu.select_object`
-fn offloading_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn offloading_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [handler] = at(p, fields::<1>(f, "OffloadingHandler", args))?;
     let a = if p.eat("<") {
         let a = p.attr()?;
@@ -3788,7 +3790,7 @@ fn offloading_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p:
     Ok(())
 }
 
-fn offloading_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn offloading_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [handler] = fields::<1>(f, "OffloadingHandler", args)?;
     match v.prop(handler)?.as_deref() {
         Some(a) if *a != select_object() => write!(p, "<{a}>").map_err(io),
@@ -3798,7 +3800,7 @@ fn offloading_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut
 
 /// `custom<TransformMatchDims>($raw, $is_inverted, $is_all)` (MatchInterfaces.cpp): `all`,
 /// `except(1, 2)` or `1, 2`
-fn match_dims_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn match_dims_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [raw, inverted, all] = at(p, fields::<3>(f, "TransformMatchDims", args))?;
     let dense = |values: Vec<Str<'a>>| Attribute::DenseArray { ty: Type::int(64), values: values.into() };
     if p.eat_kw("all") {
@@ -3828,7 +3830,7 @@ fn match_dims_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p:
     Ok(())
 }
 
-fn match_dims_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn match_dims_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [raw, inverted, all] = fields::<3>(f, "TransformMatchDims", args)?;
     let set = |x: Option<_>| matches!(x.as_deref(), Some(Attribute::Unit));
     if set(v.prop(all)?) {
@@ -3852,7 +3854,7 @@ fn match_dims_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut
 /// `custom<VariableOpTypeOrInitialValue>($var_shape, $type, $initial_value)` (TosaOps.cpp):
 /// `= value` typed, else `: tensor<..>`; held as the shape (`?` as `-1`) in an index tensor and
 /// the element type
-fn tosa_variable_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn tosa_variable_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [shape_f, ty_f, init_f] = at(p, fields::<3>(f, "VariableOpTypeOrInitialValue", args))?;
     let t = if p.eat("=") {
         let a = p.attr()?;
@@ -3888,7 +3890,7 @@ fn tosa_variable_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>,
     Ok(())
 }
 
-fn tosa_variable_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn tosa_variable_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [shape_f, ty_f, init_f] = fields::<3>(f, "VariableOpTypeOrInitialValue", args)?;
     let init = v.prop(init_f)?;
     let typed = matches!(init.as_deref(), Some(Attribute::Builtin { ty: Some(_), .. } | Attribute::Int { ty: Some(_), .. } | Attribute::Float { ty: Some(_), .. } | Attribute::Extended { ty: Some(_), .. }));
@@ -3923,7 +3925,7 @@ fn tosa_variable_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &
 /// `custom<IteratorHeader>(region, lbs, ubs, steps, types..)` (OpenMPDialect.cpp), after `(`:
 /// `%i : t, %j) = (%lb to %ub step %s, ..) {..}`, each variable's type `index` unless written
 /// and that of its bounds
-fn iterator_header_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn iterator_header_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [region, lb, ub, step, lb_ty, ub_ty, step_ty] = at(p, fields::<7>(f, "IteratorHeader", args))?;
     let mut ivs = Vec::new();
     loop {
@@ -3964,7 +3966,7 @@ fn iterator_header_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a
     Ok(())
 }
 
-fn iterator_header_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn iterator_header_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [region, lb, ub, step, ..] = fields::<7>(f, "IteratorHeader", args)?;
     let &[body] = v.regions(region)? else { return Err(Error("custom<IteratorHeader>: one region".into())) };
     let ivs = p.entry_args(body).unwrap_or_default();
@@ -3992,7 +3994,7 @@ fn iterator_header_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p:
 
 /// `custom<EmitCGlobalOpTypeAndInitialValue>($type, $initial_value)` (EmitC.cpp): `t`, then
 /// ` = value` written without its type: that of `t`, a tensor of an `!emitc.array`'s
-fn emitc_global_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn emitc_global_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [ty_attr, initial] = at(p, fields::<2>(f, "EmitCGlobalOpTypeAndInitialValue", args))?;
     let t = p.ty()?;
     if p.eat("=") {
@@ -4018,7 +4020,7 @@ fn emitc_global_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, 
     Ok(())
 }
 
-fn emitc_global_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn emitc_global_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [ty_attr, initial] = fields::<2>(f, "EmitCGlobalOpTypeAndInitialValue", args)?;
     match v.prop(ty_attr)?.as_deref() {
         Some(Attribute::Type(t)) => write!(p, "{t}").map_err(io)?,
@@ -4032,7 +4034,7 @@ fn emitc_global_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
 
 /// `custom<DependVarList>(vars, types, kinds, iterated, types, kinds)` (OpenMPDialect.cpp):
 /// `kind -> %v : t, ..`, a `!omp.iterated` one among the iterated
-fn depend_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn depend_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [vars, tys, kinds, it_vars, it_tys, it_kinds] = at(p, fields::<6>(f, "DependVarList", args))?;
     let mut out: [(Vec<ValueId>, Vec<Type<'a>>, Vec<Attribute<'a>>); 2] = Default::default();
     loop {
@@ -4063,7 +4065,7 @@ fn depend_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mu
     Ok(())
 }
 
-fn depend_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn depend_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [vars, tys, kinds, it_vars, it_tys, it_kinds] = fields::<6>(f, "DependVarList", args)?;
     let mut first = true;
     for (vars, tys, kinds) in [(vars, tys, kinds), (it_vars, it_tys, it_kinds)] {
@@ -4091,7 +4093,7 @@ fn depend_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Pri
 }
 
 /// OpenMP's `aligned` list: `%v : t -> 64 : i64, ..`, the alignments one array attribute
-fn aligned_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn aligned_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [vars, tys, aligns] = at(p, fields::<3>(f, "AlignedClause", args))?;
     let (mut vs, mut ts, mut als) = (Vec::new(), Vec::new(), Vec::new());
     loop {
@@ -4110,7 +4112,7 @@ fn aligned_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &m
     Ok(())
 }
 
-fn aligned_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn aligned_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [vars, tys, aligns] = fields::<3>(f, "AlignedClause", args)?;
     let (vs, ts) = (v.values(vars)?, v.types(tys)?);
     let als = match v.prop(aligns)?.as_deref() {
@@ -4136,7 +4138,7 @@ fn aligned_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Pr
 
 /// OpenMP's `linear` list: `%v : t = %step : s`, or that in `val(..)`, `ref(..)`, `uval(..)`; the
 /// modifiers one array attribute, `unit` where there is none
-fn linear_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn linear_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [vars, tys, steps, step_tys, mods] = at(p, fields::<5>(f, "LinearClause", args))?;
     let (mut vs, mut ts, mut ss, mut sts, mut ms) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     loop {
@@ -4173,7 +4175,7 @@ fn linear_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mu
     Ok(())
 }
 
-fn linear_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn linear_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [vars, tys, steps, step_tys, mods] = fields::<5>(f, "LinearClause", args)?;
     let (vs, ts, ss, sts) = (v.values(vars)?, v.types(tys)?, v.values(steps)?, v.types(step_tys)?);
     let ms = match v.prop(mods)?.as_deref() {
@@ -4203,11 +4205,11 @@ fn linear_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Pri
 /// A directive that reads and writes nothing (LLVM's `custom<InsertExtractValueElementType>`: the
 /// element type is the container's, as `dtype` infers it); spaced as any other, so it leaves the
 /// space MLIR writes before it
-fn nothing_parse<'a>(_: &Format<'_>, _: &[Elem<'_>], _: &mut Slots<'a>, _: &mut Parser<'a, '_>) -> R<()> {
+fn nothing_parse<'a, O: crate::Registry<'a>>(_: &Format<'_>, _: &[Elem<'_>], _: &mut Slots<'a>, _: &mut Parser<'a, '_, O>) -> R<()> {
     Ok(())
 }
 
-fn nothing_print(_: &Format<'_>, _: &[Elem<'_>], _: &View<'_, '_>, _: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn nothing_print<'a, O: crate::Registry<'a>>(_: &Format<'_>, _: &[Elem<'_>], _: &View<'_, '_>, _: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     Ok(())
 }
 
@@ -4215,7 +4217,7 @@ fn nothing_print(_: &Format<'_>, _: &[Elem<'_>], _: &View<'_, '_>, _: &mut Print
 const OMP_HINTS: [&str; 4] = ["uncontended", "contended", "nonspeculative", "speculative"];
 
 /// OpenMP's `hint(..)`: `none` or a list of [`OMP_HINTS`], one i64 of their bits
-fn hint_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn hint_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [field] = at(p, fields::<1>(f, "SynchronizationHint", args))?;
     let mut hint = 0u32;
     if !p.eat_kw("none") {
@@ -4234,7 +4236,7 @@ fn hint_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut 
     Ok(())
 }
 
-fn hint_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn hint_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [field] = fields::<1>(f, "SynchronizationHint", args)?;
     let hint = match v.prop(field)?.as_deref() {
         Some(Attribute::Int { lit, .. }) => lit.trim().parse::<i64>().map_err(|_| Error(format!("`{lit}` is no hint")))?,
@@ -4245,7 +4247,7 @@ fn hint_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Print
 }
 
 /// OpenMP's `uniform` list: `%v : t, ..`
-fn uniform_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn uniform_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [vars, tys] = at(p, fields::<2>(f, "UniformClause", args))?;
     let (mut vs, mut ts) = (Vec::new(), Vec::new());
     loop {
@@ -4261,7 +4263,7 @@ fn uniform_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &m
     Ok(())
 }
 
-fn uniform_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn uniform_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [vars, tys] = fields::<2>(f, "UniformClause", args)?;
     for (k, (x, t)) in v.values(vars)?.iter().zip(v.types(tys)?).enumerate() {
         if k > 0 {
@@ -4274,7 +4276,7 @@ fn uniform_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Pr
 }
 
 /// `^bb(%a, %b : t, u)`, the parenthesized part optional
-fn switch_dest<'a>(p: &mut Parser<'a, '_>) -> R<(crate::BlockId, Vec<ValueId>, Vec<Type<'a>>)> {
+fn switch_dest<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(crate::BlockId, Vec<ValueId>, Vec<Type<'a>>)> {
     let b = p.successor()?;
     if !p.eat("(") {
         return Ok((b, Vec::new(), Vec::new()));
@@ -4286,7 +4288,7 @@ fn switch_dest<'a>(p: &mut Parser<'a, '_>) -> R<(crate::BlockId, Vec<ValueId>, V
     Ok((b, vs, ts))
 }
 
-fn print_switch_dest(p: &mut Printer<'_, '_>, b: crate::BlockId, vs: &[ValueId], ts: &[Type<'_>]) -> Result<(), Error> {
+fn print_switch_dest<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, b: crate::BlockId, vs: &[ValueId], ts: &[Type<'_>]) -> Result<(), Error> {
     p.successor(b).map_err(io)?;
     if !vs.is_empty() {
         p.write_char('(').map_err(io)?;
@@ -4337,7 +4339,7 @@ fn switch_values(a: Option<&Attribute<'_>>) -> Result<Vec<i128>, Error> {
 /// `custom<SwitchOpCases>`: LLVM's (LLVMDialect.cpp; flag type, values, destinations, operands,
 /// types) `[` then a case a line `v: ^bb(..)`, `]`; SPIR-V's (SPIRVOpDefinition.cpp; flag type,
 /// default, its operands and types, then the cases') `default: ^bb, v: ^bb(..)` a line each
-fn switch_cases_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn switch_cases_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let spirv = args.len() == 8;
     let (flag, default, values, dests, ops, tys) = if spirv {
         let [flag, d, dops, dtys, values, dests, ops, tys] = at(p, fields::<8>(f, "SwitchOpCases", args))?;
@@ -4363,7 +4365,7 @@ fn switch_cases_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, 
         p.expect("[")?;
     }
     let (mut vals, mut vs, mut ts, mut counts) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let more = |p: &mut Parser<'a, '_>, first: bool| if spirv || !first { p.eat(",") } else { !p.at(b']') };
+    let more = |p: &mut Parser<'a, '_, O>, first: bool| if spirv || !first { p.eat(",") } else { !p.at(b']') };
     let mut first = true;
     while more(p, first) {
         first = false;
@@ -4391,7 +4393,7 @@ fn switch_cases_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, 
     Ok(())
 }
 
-fn switch_cases_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn switch_cases_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let spirv = args.len() == 8;
     let (flag, default, values, dests, ops, tys) = if spirv {
         let [flag, d, dops, dtys, values, dests, ops, tys] = fields::<8>(f, "SwitchOpCases", args)?;
@@ -4451,7 +4453,7 @@ fn type_fields<'f>(f: &'f Format<'_>, args: &[Elem<'_>]) -> Result<Vec<&'f Field
 
 /// `custom<MultitileSizesTypes>`, `custom<ContinuousTileSizeTypes>` (LinalgTransformOps.cpp):
 /// `(target) -> t`, every type but the first `t`
-fn one_to_all_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn one_to_all_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let fs = at(p, type_fields(f, args))?;
     let Some((target, rest)) = fs.split_first() else { return p.err("a directive of types takes one at least") };
     let Type::Function(ft) = p.ty()? else { return p.err("expects a trailing functional type with one argument and one result") };
@@ -4463,7 +4465,7 @@ fn one_to_all_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p:
     Ok(())
 }
 
-fn one_to_all_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn one_to_all_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let fs = type_fields(f, args)?;
     let (Some(target), Some(first)) = (fs.first(), fs.get(1)) else { return Err(Error("a directive of two types at least".into())) };
     let ([a], [res]) = (v.types(target)?, v.types(first)?) else { return Err(Error("one type each".into())) };
@@ -4476,7 +4478,7 @@ fn one_to_all_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut
 
 /// `custom<OpBundles>($operands, type($operands), $tags)` (LLVMDialect.cpp): `["tag"(%a : t),
 /// "other"()]`, nothing for no bundles
-fn bundles_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn bundles_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [ops, tys, tags_f] = at(p, fields::<3>(f, "OpBundles", args))?;
     let sizes_f = at(p, group_sizes(f, ops))?;
     if !p.eat("[") {
@@ -4528,7 +4530,7 @@ fn bundles_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &m
     Ok(())
 }
 
-fn bundles_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn bundles_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [ops, tys, tags_f] = fields::<3>(f, "OpBundles", args)?;
     let sizes: Vec<usize> = match v.prop(group_sizes(f, ops)?)?.as_deref() {
         Some(Attribute::DenseArray { values, .. }) => values.iter().map(|n| n.parse().map_err(|_| Error(format!("`{n}` is no size")))).collect::<Result<_, _>>()?,
@@ -4561,13 +4563,13 @@ fn bundles_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Pr
     p.write_char(']').map_err(io)
 }
 
-fn bundles_ahead(_: &Format<'_>, _: &[Elem<'_>], p: &mut Parser<'_, '_>) -> bool {
+fn bundles_ahead<'a, O: crate::Registry<'a>>(_: &Format<'_>, _: &[Elem<'_>], p: &mut Parser<'a, '_, O>) -> bool {
     p.at(b'[')
 }
 
 /// `custom<ImageOperands>($image_operands)` (SPIRVOpDefinition.cpp): `["Bias|Lod"]`, nothing for
 /// none
-fn image_operands_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn image_operands_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [field] = at(p, fields::<1>(f, "ImageOperands", args))?;
     if !p.eat("[") {
         return Ok(());
@@ -4582,7 +4584,7 @@ fn image_operands_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>
     Ok(())
 }
 
-fn image_operands_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn image_operands_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [field] = fields::<1>(f, "ImageOperands", args)?;
     match v.prop(field)?.as_deref() {
         None => Ok(()),
@@ -4593,7 +4595,7 @@ fn image_operands_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: 
 
 /// `custom<ForeachMatchSymbols>($matchers, $actions)` (TransformOps.cpp): `@matcher -> @action`
 /// pairs, `,` between, each on a line of its own indented twice
-fn foreach_match_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn foreach_match_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [matchers, actions] = at(p, fields::<2>(f, "ForeachMatchSymbols", args))?;
     let (mut ms, mut as_) = (Vec::new(), Vec::new());
     loop {
@@ -4609,7 +4611,7 @@ fn foreach_match_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>,
     Ok(())
 }
 
-fn foreach_match_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn foreach_match_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [matchers, actions] = fields::<2>(f, "ForeachMatchSymbols", args)?;
     let (ms, as_) = (v.prop(matchers)?, v.prop(actions)?);
     let (Some(Attribute::Array(ms)), Some(Attribute::Array(as_))) = (ms.as_deref(), as_.as_deref()) else {
@@ -4635,7 +4637,7 @@ fn foreach_match_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &
 
 /// `custom<SwitchCases>($cases, $caseRegions)` (SCF.cpp, EmitC.cpp): `case 2 { .. }`, each on a
 /// line of its own
-fn case_regions_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn case_regions_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [cases, regions] = at(p, fields::<2>(f, "SwitchCases", args))?;
     let (mut values, mut rs) = (Vec::new(), Vec::new());
     while p.eat_kw("case") {
@@ -4651,7 +4653,7 @@ fn case_regions_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, 
     at(p, r.set_regions(regions, &rs))
 }
 
-fn case_regions_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn case_regions_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [cases, regions] = fields::<2>(f, "SwitchCases", args)?;
     let values = match v.prop(cases)?.as_deref() {
         Some(Attribute::DenseArray { values, .. }) => values.to_vec(),
@@ -4671,7 +4673,7 @@ fn case_regions_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
 
 /// `custom<AlternativesOpSelectedRegion>($attr, $param)` (TuneExtensionOps.cpp): an index or a
 /// param operand
-fn selected_region_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn selected_region_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [attr, param] = at(p, fields::<2>(f, "AlternativesOpSelectedRegion", args))?;
     p.ws();
     if p.at(b'%') {
@@ -4688,7 +4690,7 @@ fn selected_region_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a
     Ok(())
 }
 
-fn selected_region_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn selected_region_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [attr, param] = fields::<2>(f, "AlternativesOpSelectedRegion", args)?;
     if let Some(a) = v.prop(attr)?.as_deref() {
         write!(p, "{}", a.int()?).map_err(io)?;
@@ -4699,14 +4701,14 @@ fn selected_region_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p:
     Ok(())
 }
 
-fn selected_region_ahead(_: &Format<'_>, _: &[Elem<'_>], p: &mut Parser<'_, '_>) -> bool {
+fn selected_region_ahead<'a, O: crate::Registry<'a>>(_: &Format<'_>, _: &[Elem<'_>], p: &mut Parser<'a, '_, O>) -> bool {
     p.ws();
     p.at(b'%') || p.peek().is_some_and(|c| c.is_ascii_digit())
 }
 
 /// `custom<HeapAllocClause>($in_type, $typeparams, type($typeparams), $shape, type($shape))`
 /// (OpenMPDialect.cpp): `t(%p : u), %d0, %d1`, the shape's types `index`
-fn heap_alloc_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn heap_alloc_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [in_type, params, params_ty, shape, shape_ty] = at(p, fields::<5>(f, "HeapAllocClause", args))?;
     r.set(in_type, Attribute::Type(p.ty()?));
     let (mut ps, mut pts) = (Vec::new(), Vec::new());
@@ -4730,7 +4732,7 @@ fn heap_alloc_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p:
     Ok(())
 }
 
-fn heap_alloc_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn heap_alloc_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [in_type, params, params_ty, shape, _] = fields::<5>(f, "HeapAllocClause", args)?;
     match v.prop(in_type)?.as_deref() {
         Some(Attribute::Type(t)) => write!(p, "{t}").map_err(io)?,
@@ -4751,7 +4753,7 @@ fn heap_alloc_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut
 
 /// `custom<AttributesOp>($attributeValues, $attributeValueNames)` (IRDL.cpp): `{"a" = %v, ..}`,
 /// nothing where there are none
-fn irdl_attributes_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+fn irdl_attributes_parse<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_, O>) -> R<()> {
     let [values, names] = at(p, fields::<2>(f, "AttributesOp", args))?;
     let (mut vs, mut ns) = (Vec::new(), Vec::new());
     if p.at(b'{') {
@@ -4771,7 +4773,7 @@ fn irdl_attributes_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a
     Ok(())
 }
 
-fn irdl_attributes_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+fn irdl_attributes_print<'a, O: crate::Registry<'a>>(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let [values, names] = fields::<2>(f, "AttributesOp", args)?;
     let ns = match v.prop(names)?.as_deref() {
         Some(Attribute::Array(xs)) => xs.to_vec(),
@@ -4797,9 +4799,9 @@ fn irdl_attributes_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p:
 
 // ---- dialects/hand.rs ----
 
-pub type ParseFn = for<'a> fn(&mut Parser<'a, '_>) -> R<Operation<'a>>;
+pub type ParseFn = for<'a> fn(&mut Parser<'a, '_, O>) -> R<Operation<'a>>;
 
-pub type PrintFn = fn(&Operation<'_>, &mut Printer<'_, '_>) -> Option<fmt::Result>;
+pub type PrintFn = fn(&Operation<'_>, &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result>;
 
 /// The template of the generated struct, read and printed by `parse` and `print`
 #[inline]
@@ -4924,7 +4926,7 @@ pub fn visible<'a>(op: &Operation<'a>, elide: &[&str]) -> Vec<NamedAttr<'a>> {
 
 /// `props` with the inherent attributes of `dict` and the defaults of those left out, and the
 /// rest of `dict`
-pub fn split<'a>(p: &Parser<'a, '_>, name: &str, mut props: Vec<NamedAttr<'a>>, dict: Vec<NamedAttr<'a>>) -> (Option<Attribute<'a>>, Vec<NamedAttr<'a>>) {
+pub fn split<'a, O: crate::Registry<'a>>(p: &Parser<'a, '_, O>, name: &str, mut props: Vec<NamedAttr<'a>>, dict: Vec<NamedAttr<'a>>) -> (Option<Attribute<'a>>, Vec<NamedAttr<'a>>) {
     let spec = p.opt().spec(name);
     // an op's segment sizes are inherent too where it has such segments
     let segments = p.opt().template(name).map(|t| (t.schema)().segments);
@@ -4969,49 +4971,49 @@ pub fn named<'a>(name: &str, value: Attribute<'a>) -> NamedAttr<'a> {
 
 /// Values `%a, %b` as long as one comes
 #[inline]
-pub fn values<'a>(p: &mut Parser<'a, '_>) -> R<Vec<ValueId>> {
+pub fn values<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Vec<ValueId>> {
     p.values()
 }
 
 /// Types `t, u` as long as one comes
 #[inline]
-pub fn types<'a>(p: &mut Parser<'a, '_>) -> R<Vec<Type<'a>>> {
+pub fn types<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Vec<Type<'a>>> {
     p.types()
 }
 
 /// Result types as MLIR writes them after `->`: one bare, else in parentheses
 #[inline]
-pub fn result_types<'a>(p: &mut Parser<'a, '_>) -> R<Vec<Type<'a>>> {
+pub fn result_types<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<Vec<Type<'a>>> {
     p.arrow_types()
 }
 
 /// Result types as MLIR writes them after `->`
 #[inline]
-pub fn write_results(p: &mut Printer<'_, '_>, ts: &[Type<'_>]) -> fmt::Result {
+pub fn write_results<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, ts: &[Type<'_>]) -> fmt::Result {
     p.arrow_types(ts)
 }
 
 /// `%x = %v, ...`: the names of the region's arguments, and the values bound to them
 #[inline]
-pub fn bindings<'a>(p: &mut Parser<'a, '_>) -> R<(Vec<String>, Vec<ValueId>)> {
+pub fn bindings<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Vec<String>, Vec<ValueId>)> {
     p.bindings()
 }
 
 /// `%x = %v, ...` of the arguments of `r`'s entry block and `values`
 #[inline]
-pub fn write_bindings(p: &mut Printer<'_, '_>, r: crate::RegionId, values: &[ValueId]) -> Option<fmt::Result> {
+pub fn write_bindings<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, r: crate::RegionId, values: &[ValueId]) -> Option<fmt::Result> {
     p.bindings(r, values)
 }
 
 /// The entry block of `r` gets arguments named `names` of `types` where it has none
 #[inline]
-pub fn bind_entry<'a>(p: &mut Parser<'a, '_>, r: crate::RegionId, names: Vec<String>, types: &[Type<'a>]) {
+pub fn bind_entry<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, r: crate::RegionId, names: Vec<String>, types: &[Type<'a>]) {
     p.bind_entry(r, names, types);
 }
 
 /// Whether `r`'s entry block has arguments
 #[inline]
-pub fn entry_has_args(p: &Printer<'_, '_>, r: crate::RegionId) -> bool {
+pub fn entry_has_args<'a, O: crate::Registry<'a>>(p: &Printer<'_, '_, 'a, O>, r: crate::RegionId) -> bool {
     p.entry_has_args(r)
 }
 
@@ -5020,18 +5022,18 @@ pub const FUNC_PROPS: [&str; 5] = ["sym_name", "function_type", "sym_visibility"
 
 /// What a function-like op reads before its body and after its signature: the words, like
 /// `attributes {...}`, of an op that has more than func.func
-pub type FuncExtra<'a, 'p> = &'p mut dyn FnMut(&mut Parser<'a, '_>) -> R<Vec<NamedAttr<'a>>>;
+pub type FuncExtra<'a, 'p> = &'p mut dyn FnMut(&mut Parser<'a, '_, O>) -> R<Vec<NamedAttr<'a>>>;
 
 /// `[private] @f(%a: t {attrs}, ...) [-> (t {attrs}, ...)] [attributes {...}] [{ body }]` of
 /// MLIR's function interface, as the op `name`; `words` are the unit properties written
 /// before the symbol, and `extra` reads what comes between the signature and the body
-pub fn parse_func<'a>(p: &mut Parser<'a, '_>, name: &str, ns: Option<&'static str>, words: &[&str], extra: FuncExtra<'a, '_>) -> R<Operation<'a>> {
+pub fn parse_func<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, name: &str, ns: Option<&'static str>, words: &[&str], extra: FuncExtra<'a, '_>) -> R<Operation<'a>> {
     parse_func_as(p, name, ns, words, extra, true)
 }
 
 /// [`parse_func`]; without `keyword` the visibility is no word before the symbol but an attribute
 /// like any (as `spirv.func` reads it)
-pub fn parse_func_as<'a>(p: &mut Parser<'a, '_>, name: &str, ns: Option<&'static str>, words: &[&str], extra: FuncExtra<'a, '_>, keyword: bool) -> R<Operation<'a>> {
+pub fn parse_func_as<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, name: &str, ns: Option<&'static str>, words: &[&str], extra: FuncExtra<'a, '_>, keyword: bool) -> R<Operation<'a>> {
     let visibility = if keyword { ["private", "public", "nested"].into_iter().find(|v| p.eat_kw(v)) } else { None };
     let units: Vec<NamedAttr<'a>> = words.iter().filter(|w| p.eat_kw(w)).map(|w| NamedAttr { name: Str::Owned((*w).into()), value: None }).collect();
     let sym_name = p.sym_name()?;
@@ -5113,12 +5115,12 @@ pub fn str_of<'o>(a: &'o Attribute<'_>) -> Option<&'o str> {
 
 /// A function-like op as [`parse_func`] reads it; `extra` writes what comes between the
 /// signature and `attributes`, and `elide` names what it wrote
-pub fn print_func(op: &Operation<'_>, p: &mut Printer<'_, '_>, ns: Option<&'static str>, words: &[&str], elide: &[&str], extra: &dyn Fn(&mut Printer<'_, '_>) -> fmt::Result) -> Option<fmt::Result> {
+pub fn print_func<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>, ns: Option<&'static str>, words: &[&str], elide: &[&str], extra: &dyn Fn(&mut Printer<'_, '_, 'a, O>) -> fmt::Result) -> Option<fmt::Result> {
     print_func_as(op, p, ns, words, elide, extra, true)
 }
 
 /// [`print_func`]; without `keyword` the visibility is written among the attributes
-pub fn print_func_as(op: &Operation<'_>, p: &mut Printer<'_, '_>, ns: Option<&'static str>, words: &[&str], elide: &[&str], extra: &dyn Fn(&mut Printer<'_, '_>) -> fmt::Result, keyword: bool) -> Option<fmt::Result> {
+pub fn print_func_as<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>, ns: Option<&'static str>, words: &[&str], elide: &[&str], extra: &dyn Fn(&mut Printer<'_, '_, 'a, O>) -> fmt::Result, keyword: bool) -> Option<fmt::Result> {
     let [body] = op.regions.as_slice() else { return None };
     if !op.operands.is_empty() || !op.ty.results.is_empty() || !op.successors.is_empty() {
         return None;
@@ -5166,17 +5168,17 @@ pub fn print_func_as(op: &Operation<'_>, p: &mut Printer<'_, '_>, ns: Option<&'s
 /// The template of the function-like op `O` of `generated`, read and printed as MLIR's
 /// function interface
 pub fn func<O: crate::Op<'static>>(generated: Template) -> Template {
-    fn parse<'a, O: crate::Op<'static>>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
+    fn parse<'a, O: crate::Op<'static>>(p: &mut Parser<'a, '_, O>) -> R<Operation<'a>> {
         parse_func(p, O::spec().name, None, &[], &mut |_| Ok(Vec::new()))
     }
-    fn print(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fmt::Result> {
+    fn print<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
         print_func(op, p, None, &[], &[], &|_| Ok(()))
     }
     by_hand(generated, parse::<O>, print)
 }
 
 /// The `affine_map<body>` attribute, by the alias the text names it with where there is one
-pub fn map_attr<'a>(p: &Parser<'a, '_>, body: &str) -> Attribute<'a> {
+pub fn map_attr<'a, O: crate::Registry<'a>>(p: &Parser<'a, '_, O>, body: &str) -> Attribute<'a> {
     match p.alias_named(&alloc::format!("affine_map<{body}>")) {
         Some(name) => Attribute::Extended { ext: alloc::boxed::Box::new(crate::Extended { name: Str::Owned(name.into()), body: None, params: Vec::new() }), ty: None },
         None => Attribute::Builtin { name: Str::Borrowed("affine_map"), body: Str::Owned(alloc::format!("<{body}>")), ty: None },
@@ -5185,14 +5187,14 @@ pub fn map_attr<'a>(p: &Parser<'a, '_>, body: &str) -> Attribute<'a> {
 
 /// The body of the affine map `a`, through an alias, as the parser has it
 #[cfg(feature = "dialect.affine")]
-pub fn map_text(p: &Parser<'_, '_>, a: &Attribute<'_>) -> Option<String> {
+pub fn map_text<'a, O: crate::Registry<'a>>(p: &Parser<'a, '_, O>, a: &Attribute<'_>) -> Option<String> {
     let alias = |n: &str| p.alias(n).map(String::from);
     crate::dialects::affine::map_body(a, &alias)
 }
 
 /// The body of the affine map `a`, through an alias, as the printer has it
 #[cfg(feature = "dialect.affine")]
-pub fn map_shown(p: &Printer<'_, '_>, a: &Attribute<'_>) -> Option<String> {
+pub fn map_shown<'a, O: crate::Registry<'a>>(p: &Printer<'_, '_, 'a, O>, a: &Attribute<'_>) -> Option<String> {
     let alias = |n: &str| p.alias(n).map(String::from);
     crate::dialects::affine::map_body(a, &alias)
 }
@@ -5210,7 +5212,7 @@ pub fn segments<'a>(sizes: &[usize]) -> NamedAttr<'a> {
 
 /// `(4, %n, 8)` between `open` and `close`: the static values with the sentinel where a value
 /// is, and the values
-pub fn mixed<'a>(p: &mut Parser<'a, '_>, open: &str, close: &str) -> R<(Attribute<'a>, Vec<ValueId>)> {
+pub fn mixed<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, open: &str, close: &str) -> R<(Attribute<'a>, Vec<ValueId>)> {
     p.expect(open)?;
     let (mut statics, mut dynamic) = (Vec::new(), Vec::new());
     while !p.eat(close) {
@@ -5228,7 +5230,7 @@ pub fn mixed<'a>(p: &mut Parser<'a, '_>, open: &str, close: &str) -> R<(Attribut
 }
 
 /// `statics` with `dynamic` where the sentinel is, between `open` and `close`
-pub fn write_mixed(p: &mut Printer<'_, '_>, open: &str, close: &str, statics: &[i64], dynamic: &[ValueId]) -> fmt::Result {
+pub fn write_mixed<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, open: &str, close: &str, statics: &[i64], dynamic: &[ValueId]) -> fmt::Result {
     let mut next = dynamic.iter();
     p.write_str(open)?;
     for (i, s) in statics.iter().enumerate() {

@@ -7,6 +7,7 @@ use crate::{AffineBin, AffineExpr, AffineMap, ApFloat, ApInt, Attribute, BlockId
 use alloc::borrow::Cow;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::boxed::Box;
+use mlircontext::SSA;
 use alloc::format;
 use alloc::string::String;
 use alloc::string::ToString;
@@ -16,10 +17,8 @@ use core::fmt::Display;
 use core::fmt::Formatter;
 use core::fmt::Write;
 use core::fmt;
-use crate::Source;
 use crate::ir::*;
 use crate::op::*;
-use crate::op::MlirOpt;
 use crate::parse::Bound;
 use crate::parse::RESULT_SEGMENTS;
 use crate::parse::SEGMENTS;
@@ -29,81 +28,23 @@ use crate::parse::{prop_dense, prop_elems, prop_int};
 use serde::Serialize;
 use serde::ser;
 
-/// The names of an IR's values, to write them inside a `write!` (as `{}`)
-#[derive(Clone, Copy)]
-pub struct Ids<'d>(Option<&'d dyn Source>, Option<&'d Canon>);
-
-impl<'d> Ids<'d> {
-    /// `v` as written: `%x`, `%x#1`
-    #[inline]
-    pub fn v(self, v: ValueId) -> IdText<'d> {
-        IdText(self, alloc::vec![v], "")
-    }
-
-    /// `vs` as written, `sep` between
-    #[inline]
-    pub fn vs(self, vs: &[ValueId], sep: &'static str) -> IdText<'d> {
-        IdText(self, vs.to_vec(), sep)
-    }
-}
-
-/// Values as written: [`Ids::v`], [`Ids::vs`]
-pub struct IdText<'d>(Ids<'d>, Vec<ValueId>, &'static str);
-
-impl Display for IdText<'_> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        for (i, v) in self.1.iter().enumerate() {
-            if i > 0 {
-                f.write_str(self.2)?;
-            }
-            match (self.0.1, self.0.0) {
-                (Some(c), _) => c.write(*v, f)?,
-                (None, Some(src)) => src.names().write(*v, f)?,
-                (None, None) => write!(f, "%<{}>", v.raw())?,
-            }
-        }
-        Ok(())
-    }
-}
-
-pub struct Printer<'p, 'd> {
+/// Writes MLIR text of the ops of an [`SSA`]: their values and blocks named as `mlir-opt` names
+/// them ([`Canon`]), each op in its custom form (its registry's `print`) or the generic one
+pub struct Printer<'p, 'd, 'a, O> {
     out: Sink<'p>,
     indent: usize,
-    opt: &'d MlirOpt,
+    ssa: &'d SSA<'a, O>,
     default_ns: Option<&'static str>,
     aliases: Vec<(String, String)>,
-    /// The IR the ops printed point at: their regions' blocks, their values' names
-    source: Option<&'d dyn Source>,
-    par: Option<(&'d dyn Fork, &'d (dyn Source + Sync))>,
     /// Values written with another's name: a region's entry arguments shadowing its op's operands
     shadow: Vec<(ValueId, ValueId)>,
     /// Every op in MLIR's generic form (`--mlir-print-op-generic`)
     generic: bool,
-    /// The names mlir-opt writes the values and blocks with, where the printer gives its own
-    canon: Option<&'d Canon>,
+    /// The names mlir-opt writes the values and blocks with
+    canon: &'d Canon,
     /// The default dialect of the op being written: its regions name that dialect's ops without
     /// it (MLIR's printRegion pushes the parent op's `getDefaultDialect`, `""` for one without)
     op_ns: Option<&'static str>,
-}
-
-type Run<'t> = Box<dyn FnOnce() -> Result<String, fmt::Error> + Send + 't>;
-
-trait Fork: Sync {
-    fn threads(&self) -> usize;
-
-    fn fork<'t>(&self, runs: Vec<Run<'t>>) -> Vec<Result<String, fmt::Error>>;
-}
-
-impl<X: moremath::Executor + Sync> Fork for X {
-    #[inline]
-    fn threads(&self) -> usize {
-        moremath::Executor::threads(self)
-    }
-
-    #[inline]
-    fn fork<'t>(&self, runs: Vec<Run<'t>>) -> Vec<Result<String, fmt::Error>> {
-        self.execute(runs)
-    }
 }
 
 enum Sink<'p> {
@@ -111,7 +52,7 @@ enum Sink<'p> {
     Text(&'p mut String),
 }
 
-impl Write for Printer<'_, '_> {
+impl<O> Write for Printer<'_, '_, '_, O> {
     #[inline]
     fn write_str(&mut self, s: &str) -> fmt::Result {
         match &mut self.out {
@@ -124,55 +65,38 @@ impl Write for Printer<'_, '_> {
     }
 }
 
-impl<'p, 'd> Printer<'p, 'd> {
+/// The text of `ssa` as `mlir-opt` writes it: its ops in one `module` (the implicit one where they
+/// are not a single `builtin.module`), its values and blocks named afresh (MLIR's `SSANameState`),
+/// without locations; `aliases`: those the text it was read from had
+pub fn text<'a, O: crate::Registry<'a>>(ssa: &SSA<'a, O>, aliases: &[(String, String)], generic: bool) -> Result<String, fmt::Error> {
+    let top: Vec<OpId> = ssa.block_ops(ssa.top()).collect();
+    let implicit = !matches!(top.as_slice(), [op] if ssa.name(*op) == "builtin.module");
+    let canon = Canon::new(ssa, generic, &top, implicit);
+    let mut out = String::new();
+    let mut p = Printer { out: Sink::Text(&mut out), indent: 0, ssa, default_ns: Some("builtin"), aliases: aliases.to_vec(), shadow: Vec::new(), generic, canon: &canon, op_ns: None };
+    p.module(&top, implicit)?;
+    Ok(out)
+}
+
+impl<'p, 'd, 'a, O: crate::Registry<'a>> Printer<'p, 'd, 'a, O> {
+    /// The SSA the ops printed are in
     #[inline]
-    pub(crate) fn opt(&self) -> &'d MlirOpt {
-        self.opt
+    pub fn ssa(&self) -> &'d SSA<'a, O> {
+        self.ssa
+    }
+
+    /// Whether every op is written in the generic form
+    #[inline]
+    pub fn generic_form(&self) -> bool {
+        self.generic
     }
 
     #[inline]
-    pub fn new(out: &'p mut dyn Write, opt: &'d MlirOpt) -> Self {
-        Self::into(Sink::Write(out), opt)
+    pub fn fork<'q>(&self, out: &'q mut dyn Write) -> Printer<'q, 'd, 'a, O> {
+        Printer { out: Sink::Write(out), indent: self.indent, ssa: self.ssa, default_ns: self.default_ns, aliases: self.aliases.clone(), shadow: self.shadow.clone(), generic: self.generic, canon: self.canon, op_ns: self.op_ns }
     }
 
-    #[inline]
-    pub fn text(out: &'p mut String, opt: &'d MlirOpt) -> Self {
-        Self::into(Sink::Text(out), opt)
-    }
-
-    #[inline]
-    fn into(out: Sink<'p>, opt: &'d MlirOpt) -> Self {
-        Self { out, indent: 0, opt, default_ns: Some("builtin"), aliases: Vec::new(), source: None, par: None, shadow: Vec::new(), generic: false, canon: None, op_ns: None }
-    }
-
-    /// The printer reading `source`: what the ops printed point at
-    #[must_use]
-    #[inline]
-    pub fn with_source(mut self, source: &'d dyn Source) -> Self {
-        self.source = Some(source);
-        self
-    }
-
-    /// The printer writing every op in MLIR's generic form, as `mlir-opt --mlir-print-op-generic`
-    #[must_use]
-    #[inline]
-    pub fn generic_form(mut self) -> Self {
-        self.generic = true;
-        self
-    }
-
-    /// The IR the ops printed point at
-    #[inline]
-    pub fn source(&self) -> Option<&'d dyn Source> {
-        self.source
-    }
-
-    #[inline]
-    pub fn fork<'q>(&self, out: &'q mut dyn Write) -> Printer<'q, 'd> {
-        Printer { out: Sink::Write(out), indent: self.indent, opt: self.opt, default_ns: self.default_ns, aliases: self.aliases.clone(), source: self.source, par: self.par, shadow: self.shadow.clone(), generic: self.generic, canon: self.canon, op_ns: self.op_ns }
-    }
-
-    pub(crate) fn attempt(&mut self, f: impl FnOnce(&mut Printer<'_, 'd>) -> Option<fmt::Result>) -> Option<fmt::Result> {
+    pub(crate) fn attempt(&mut self, f: impl FnOnce(&mut Printer<'_, 'd, 'a, O>) -> Option<fmt::Result>) -> Option<fmt::Result> {
         let mut aside = String::new();
         let (text, at) = match &mut self.out {
             Sink::Text(t) => {
@@ -181,7 +105,7 @@ impl<'p, 'd> Printer<'p, 'd> {
             }
             Sink::Write(_) => (&mut aside, None),
         };
-        let mut q = Printer { out: Sink::Text(text), indent: self.indent, opt: self.opt, default_ns: self.default_ns, aliases: self.aliases.clone(), source: self.source, par: self.par, shadow: self.shadow.clone(), generic: self.generic, canon: self.canon, op_ns: self.op_ns };
+        let mut q = Printer { out: Sink::Text(text), indent: self.indent, ssa: self.ssa, default_ns: self.default_ns, aliases: self.aliases.clone(), shadow: self.shadow.clone(), generic: self.generic, canon: self.canon, op_ns: self.op_ns };
         let done = f(&mut q).and_then(Result::ok);
         match (done, at) {
             (Some(()), Some(_)) => Some(Ok(())),
@@ -194,11 +118,6 @@ impl<'p, 'd> Printer<'p, 'd> {
             }
             (None, None) => None,
         }
-    }
-
-    #[inline]
-    pub fn write(out: &mut dyn Write, f: impl FnOnce(&mut Printer<'_, '_>) -> fmt::Result) -> fmt::Result {
-        f(&mut Printer::new(out, &MlirOpt::new()))
     }
 
     #[inline]
@@ -230,24 +149,15 @@ impl<'p, 'd> Printer<'p, 'd> {
     /// Writes `v` by its name, `%x` or `%x#1`
     pub fn value(&mut self, v: ValueId) -> fmt::Result {
         let v = self.shadow.iter().rev().find(|(arg, _)| *arg == v).map_or(v, |(_, by)| *by);
-        match (self.canon, self.source) {
-            (Some(c), _) => c.write(v, self),
-            (None, Some(src)) => src.names().write(v, self),
-            (None, None) => write!(self, "%<{}>", v.raw()),
-        }
-    }
-
-    /// The names of the values printed, to write them inside a `write!`
-    #[inline]
-    pub fn ids(&self) -> Ids<'d> {
-        Ids(self.source, self.canon)
+        let canon = self.canon;
+        canon.write(v, self)
     }
 
     /// The text `v` is written as, `%x` or `%x#1`
     pub fn value_text(&self, v: ValueId) -> String {
+        let v = self.shadow.iter().rev().find(|(arg, _)| *arg == v).map_or(v, |(_, by)| *by);
         let mut out = String::new();
-        let mut q = Printer { out: Sink::Text(&mut out), indent: 0, opt: self.opt, default_ns: None, aliases: Vec::new(), source: self.source, par: None, shadow: self.shadow.clone(), generic: self.generic, canon: self.canon, op_ns: self.op_ns };
-        let _ = q.value(v);
+        let _ = self.canon.write(v, &mut out);
         out
     }
 
@@ -264,168 +174,110 @@ impl<'p, 'd> Printer<'p, 'd> {
 
     /// Writes the label of `b`, `^bb1`
     pub fn successor(&mut self, b: BlockId) -> fmt::Result {
-        if let Some(c) = self.canon {
-            return write!(self, "^{}", c.label(b));
-        }
-        let src = self.source.ok_or(fmt::Error)?;
-        write!(self, "^{}", src.names().label_of(b))
+        let canon = self.canon;
+        write!(self, "^{}", canon.label(b))
     }
 
-    /// The integer `v` is where an `arith.constant` defines it (known where the printer names the
-    /// values as `mlir-opt` does)
-    #[cfg(feature = "dialect.scf")]
+    /// The integer `v` is where an `arith.constant` defines it
     pub(crate) fn constant_int(&self, v: ValueId) -> Option<i64> {
-        self.canon?.defs.get(&v)?.1
+        self.canon.defs.get(&v)?.1
     }
 
     /// Writes a block's argument, `%x: i32 loc(...)`
-    pub fn block_arg(&mut self, a: &BlockArg<'_>) -> fmt::Result {
-        self.value(a.value)?;
-        write!(self, ": {}", a.ty)?;
-        self.loc(&a.loc)
+    pub fn block_arg(&mut self, a: ValueId) -> fmt::Result {
+        self.value(a)?;
+        let (ty, loc) = (self.ssa.value_type(a).clone(), self.ssa.value_loc(a).cloned());
+        write!(self, ": {ty}")?;
+        self.loc(&loc)
     }
 
-    /// Writes `results` as they are defined, `%a, %b:2 = `
-    fn results(&mut self, results: &[ValueId]) -> fmt::Result {
-        if let Some(c) = self.canon {
-            return c.write_results(results, self);
-        }
-        let Some(src) = self.source else { return Ok(()) };
-        let names = src.names();
-        let Some(&first) = results.first() else { return Ok(()) };
-        if names.spelling(first).is_none() {
-            return Ok(());
-        }
-        let starts = names.packs_of(first);
-        for (i, s) in starts.iter().enumerate() {
-            let end = starts.get(i + 1).map_or(results.len(), |e| *e as usize);
-            let (name, _) = names.spelling(results[*s as usize]).ok_or(fmt::Error)?;
-            write!(self, "{}%{name}", if i > 0 { ", " } else { "" })?;
-            let count = end - *s as usize;
-            if count > 1 {
-                write!(self, ":{count}")?;
-            }
-        }
-        self.write_str(" = ")
+    /// Writes the results of `op` as they are defined, `%a, %b:2 = `
+    fn results(&mut self, op: OpId) -> fmt::Result {
+        let canon = self.canon;
+        canon.write_results(self.ssa.results(op), self)
     }
 
-    /// Writes `m` as `mlir-opt` does: its ops in one `module` (the implicit one where they are not a
-    /// single `builtin.module`), its values and blocks named afresh (MLIR's `SSANameState`),
-    /// without locations or the aliases it was read with
-    pub fn module(&mut self, m: &Module<'_>) -> fmt::Result {
-        let (opt, generic) = (self.opt, self.generic);
-        let src: &dyn Source = match self.source {
-            Some(s) => s,
-            None => &m.ir,
-        };
-        let ops: Vec<&Operation<'_>> = m.items.iter().filter_map(|i| if let Item::Op(op) = i { Some(op) } else { None }).collect();
-        let implicit = !matches!(ops.as_slice(), [op] if op.name == "builtin.module");
-        let canon = Canon::new(src, opt, generic, &ops, implicit);
+    fn module(&mut self, top: &[OpId], implicit: bool) -> fmt::Result {
+        let generic = self.generic;
         let mut body = String::new();
-        let mut q = Printer { out: Sink::Text(&mut body), indent: 0, opt, default_ns: Some("builtin"), aliases: m.aliases(), source: Some(src), par: None, shadow: Vec::new(), generic, canon: Some(&canon), op_ns: None };
+        let mut q = self.fork(&mut body);
         if implicit {
             q.write_str(if generic { "\"builtin.module\"() ({" } else { "module {" })?;
             q.indent += 2;
-            for op in &ops {
+            for op in top {
                 q.nl()?;
-                q.op(op)?;
+                q.op(*op)?;
             }
             q.indent -= 2;
-            if generic && ops.is_empty() {
+            if generic && top.is_empty() {
                 q.write_str("\n^bb0:")?;
             }
             q.nl()?;
             q.write_str(if generic { "}) : () -> ()" } else { "}" })?;
         } else {
-            q.op(ops[0])?;
+            q.op(top[0])?;
         }
         q.write_char('\n')?;
-        let read: Vec<(String, String)> = m
-            .items
-            .iter()
-            .filter_map(|i| match i {
-                Item::AttrAlias { name, value } => Some((format!("#{name}"), format!("{value}"))),
-                Item::TypeAlias { name, ty } => Some((format!("!{name}"), format!("{ty}"))),
-                _ => None,
-            })
-            .collect();
-        let visits = generic.then(|| alias_walk(src, &ops, implicit));
-        let text = realias(&body, &read, visits.as_deref());
+        let visits = generic.then(|| alias_walk(self.ssa, top, implicit));
+        let text = realias(&body, &self.aliases, visits.as_deref());
         self.write_str(&text)?;
-        for item in &m.items {
-            if let Item::Metadata { body } = item {
-                writeln!(self, "\n{{-#{}#-}}", reprint_metadata(body, &text))?;
+        for r in self.ssa.resources() {
+            if r.dialect.is_empty() && r.key.is_empty() {
+                writeln!(self, "\n{{-#{}#-}}", reprint_metadata(&r.value, &text))?;
             }
         }
         Ok(())
     }
 
-    /// Writes `m`'s items as they were read: aliases, ops, metadata, each on its line
-    pub fn items(&mut self, m: &Module<'_>) -> fmt::Result {
-        if self.source.is_none() {
-            let (opt, generic) = (self.opt, self.generic);
-            let mut q = Printer { out: Sink::Write(self), indent: 0, opt, default_ns: Some("builtin"), aliases: Vec::new(), source: Some(&m.ir), par: None, shadow: Vec::new(), generic, canon: None, op_ns: None };
-            return q.items_in(m);
-        }
-        self.items_in(m)
-    }
-
-    fn items_in(&mut self, m: &Module<'_>) -> fmt::Result {
-        self.aliases = m.aliases();
-        for item in &m.items {
-            match item {
-                Item::AttrAlias { name, value } => write!(self, "#{name} = {value}")?,
-                Item::TypeAlias { name, ty } => write!(self, "!{name} = {ty}")?,
-                Item::Metadata { body } => write!(self, "{{-#{body}#-}}")?,
-                Item::Op(op) => self.op(op)?,
-            }
-            self.write_char('\n')?;
-        }
-        Ok(())
-    }
-
-    pub fn op(&mut self, op: &Operation<'_>) -> fmt::Result {
-        self.results(&op.results)?;
+    pub fn op(&mut self, op: OpId) -> fmt::Result {
+        self.results(op)?;
         self.op_body(op)
     }
 
     /// `op` without its results, as an op holding it prints it (`vector.mask %m { op }`)
-    pub fn op_body(&mut self, op: &Operation<'_>) -> fmt::Result {
-        if self.canon.is_some() {
-            // mlir-opt writes a number as its value prints, not as it was read (`1.0` → `1.000000e+00`)
-            let mut own = op.clone();
-            own.properties = own.properties.as_ref().map(canonical_attr);
-            // the properties as MLIR's DictionaryAttr keeps them: by name
-            if let Some(Attribute::Dict(xs)) = &mut own.properties {
-                xs.sort_by(|a, b| a.name.cmp(&b.name));
-            }
-            for a in &mut own.attributes {
-                a.value = a.value.as_ref().map(canonical_value);
-            }
-            // the attributes as MLIR's DictionaryAttr keeps them: by name
-            own.attributes.sort_by(|a, b| a.name.cmp(&b.name));
-            return self.op_body_as_read(&own);
-        }
-        self.op_body_as_read(op)
-    }
-
-    fn op_body_as_read(&mut self, op: &Operation<'_>) -> fmt::Result {
-        let saved = core::mem::replace(&mut self.op_ns, self.opt.template(&op.name).and_then(|t| (t.spec)().asm.dialect));
-        let done = match self.opt.template(&op.name).filter(|_| !self.generic).and_then(|t| (t.print)(op, self)) {
-            Some(r) => r,
-            None => self.generic(op),
-        };
+    pub fn op_body(&mut self, op: OpId) -> fmt::Result {
+        let ssa = self.ssa;
+        let o = ssa.op(op);
+        let saved = core::mem::replace(&mut self.op_ns, O::format_of(ssa.name(op)).and_then(|f| f.asm.dialect));
+        let done = if self.generic { self.generic(op) } else { o.print(op, self) };
         self.op_ns = saved;
         done
     }
 
-    pub fn generic(&mut self, g: &Operation<'_>) -> fmt::Result {
-        write!(self, "\"{}\"(", g.name)?;
-        self.values(&g.operands, ", ")?;
+    /// The properties of `op` as its generic form writes them, `<{..}>`: its properties set, and
+    /// the sizes of its groups where it keeps them as properties; numbers as their values print,
+    /// by name
+    pub fn properties(&self, op: OpId) -> Vec<NamedAttr<'a>> {
+        let ssa = self.ssa;
+        let Some(f) = O::format_of(ssa.name(op)) else { return Vec::new() };
+        let o = ssa.op(op);
+        let mut out: Vec<NamedAttr<'a>> = f.inherent().filter_map(|k| o.prop(k).map(|a| NamedAttr { name: Str::Borrowed(k), value: Some(canonical_attr(&a)) })).collect();
+        let sizes = |part| Attribute::DenseArray { ty: Type::int(32), values: ssa.group_sizes(op, part).iter().map(|n| Str::Owned(format!("{n}"))).collect() };
+        if f.segments.operands {
+            out.push(NamedAttr { name: Str::Borrowed(SEGMENTS), value: Some(sizes(mlircontext::Part::Operands)) });
+        }
+        if f.segments.results {
+            out.push(NamedAttr { name: Str::Borrowed(RESULT_SEGMENTS), value: Some(sizes(mlircontext::Part::Results)) });
+        }
+        out.sort_by(|a, b| a.name.cmp(&b.name));
+        out
+    }
+
+    /// The discardable attributes of `op`, numbers as their values print, by name
+    pub fn attributes(&self, op: OpId) -> Vec<NamedAttr<'a>> {
+        let mut out: Vec<NamedAttr<'a>> = self.ssa.attrs(op).iter().map(|a| NamedAttr { name: a.name.clone(), value: a.value.as_ref().map(canonical_value) }).collect();
+        out.sort_by(|a, b| a.name.cmp(&b.name));
+        out
+    }
+
+    pub fn generic(&mut self, op: OpId) -> fmt::Result {
+        let ssa = self.ssa;
+        write!(self, "\"{}\"(", ssa.name(op))?;
+        self.values(ssa.operands(op), ", ")?;
         self.write_char(')')?;
-        if !g.successors.is_empty() {
+        if !ssa.successors(op).is_empty() {
             self.write_char('[')?;
-            for (i, s) in g.successors.iter().enumerate() {
+            for (i, s) in ssa.successors(op).iter().enumerate() {
                 if i > 0 {
                     self.write_str(", ")?;
                 }
@@ -433,12 +285,13 @@ impl<'p, 'd> Printer<'p, 'd> {
             }
             self.write_char(']')?;
         }
-        if let Some(p) = &g.properties {
-            write!(self, " <{p}>")?;
+        let props = self.properties(op);
+        if !props.is_empty() {
+            write!(self, " <{}>", Attribute::Dict(props))?;
         }
-        if !g.regions.is_empty() {
+        if !ssa.regions(op).is_empty() {
             self.write_str(" (")?;
-            for (i, r) in g.regions.iter().enumerate() {
+            for (i, r) in ssa.regions(op).iter().enumerate() {
                 if i > 0 {
                     self.write_str(", ")?;
                 }
@@ -446,9 +299,12 @@ impl<'p, 'd> Printer<'p, 'd> {
             }
             self.write_char(')')?;
         }
-        self.attr_dict("", &g.attributes, &[])?;
-        write!(self, " : {}", g.ty)?;
-        self.loc(&g.loc)
+        let attrs = self.attributes(op);
+        self.attr_dict("", &attrs, &[])?;
+        let ty = FunctionType { inputs: ssa.operands(op).iter().map(|v| ssa.value_type(*v).clone()).collect(), results: ssa.results(op).iter().map(|v| ssa.value_type(*v).clone()).collect() };
+        write!(self, " : {ty}")?;
+        let loc = ssa.loc(op).cloned();
+        self.loc(&loc)
     }
 
     #[inline]
@@ -457,13 +313,15 @@ impl<'p, 'd> Printer<'p, 'd> {
         if bare { write!(self, "@{name}") } else { write!(self, "@{}", Attribute::str(name)) }
     }
 
-    pub fn func_signature(&mut self, ty: &FunctionType<'_>, args: &[BlockArg<'_>], arg_attrs: Option<&Attribute<'_>>, res_attrs: Option<&Attribute<'_>>) -> fmt::Result {
+    /// `(%a: t, ..) -> (u, ..)` of a function: its arguments `args` (the entry block's, where it
+    /// has a body) or just the types
+    pub fn func_signature(&mut self, ty: &FunctionType<'_>, args: &[ValueId], arg_attrs: Option<&Attribute<'_>>, res_attrs: Option<&Attribute<'_>>) -> fmt::Result {
         self.write_char('(')?;
         for (i, t) in ty.inputs.iter().enumerate() {
             self.write_str(if i > 0 { ", " } else { "" })?;
             match args.get(i) {
                 Some(a) => {
-                    self.value(a.value)?;
+                    self.value(*a)?;
                     write!(self, ": {t}")?
                 }
                 None => write!(self, "{t}")?,
@@ -471,7 +329,8 @@ impl<'p, 'd> Printer<'p, 'd> {
             if let Some(d) = arg_attrs.and_then(|a| a.dict_at(i)) {
                 write!(self, " {d}")?;
             }
-            self.loc(&args.get(i).and_then(|a| a.loc.clone()))?;
+            let loc = args.get(i).and_then(|a| self.ssa.value_loc(*a).cloned());
+            self.loc(&loc)?;
         }
         self.write_char(')')?;
         let res = |i: usize| res_attrs.and_then(|a| a.dict_at(i));
@@ -491,12 +350,9 @@ impl<'p, 'd> Printer<'p, 'd> {
         }
     }
 
-    pub fn loc(&mut self, loc: &Option<Str<'_>>) -> fmt::Result {
-        match loc {
-            // mlir-opt writes no locations unless asked for debug info
-            Some(l) if self.canon.is_none() => write!(self, " loc({l})"),
-            _ => Ok(()),
-        }
+    /// mlir-opt writes no locations unless asked for debug info
+    pub fn loc(&mut self, _: &Option<Str<'_>>) -> fmt::Result {
+        Ok(())
     }
 
     pub fn attr_dict(&mut self, prefix: &str, attrs: &[NamedAttr<'_>], elide: &[&str]) -> fmt::Result {
@@ -542,10 +398,9 @@ impl<'p, 'd> Printer<'p, 'd> {
     /// (MLIR's `shadowRegionArgs`); the `terminator` left out where it is one with nothing to it
     pub fn region_shadowing(&mut self, r: RegionId, operands: &[ValueId], terminator: Option<&str>) -> fmt::Result {
         let at = self.shadow.len();
-        if let Some(src) = self.source
-            && let Some(&b) = src.blocks(r).first()
-        {
-            self.shadow.extend(src.args(b).iter().map(|a| a.value).zip(operands.iter().copied()));
+        if let Some(&b) = self.ssa.blocks(r).first() {
+            let args = self.ssa.args(b).to_vec();
+            self.shadow.extend(args.into_iter().zip(operands.iter().copied()));
         }
         let done = match terminator {
             Some(t) => self.region_body(r, t),
@@ -558,72 +413,54 @@ impl<'p, 'd> Printer<'p, 'd> {
     /// [`Self::region`] with its entry arguments, the terminator of its one block left out where
     /// nothing is to it (as MLIR prints the region of an op of `SingleBlockImplicitTerminator`)
     pub fn region_implicit(&mut self, r: RegionId, terminator: &str) -> fmt::Result {
-        let one = self.source.is_some_and(|src| src.blocks(r).len() == 1);
-        if one { self.region_body_with_args(r, terminator) } else { self.region(r, true) }
+        if self.ssa.blocks(r).len() == 1 { self.region_body_with_args(r, terminator) } else { self.region(r, true) }
     }
 
     /// Whether `r` has no blocks
     pub fn region_empty(&self, r: RegionId) -> bool {
-        self.source.is_none_or(|src| src.blocks(r).is_empty())
+        self.ssa.blocks(r).is_empty()
     }
 
-    fn block_head(&mut self, src: &dyn Source, b: BlockId, i: usize, entry_label: bool) -> fmt::Result {
-        if let Some(c) = self.canon {
-            // MLIR's printRegion: the entry block's header only where it has arguments to show, or
-            // (generic form) where it is empty; the others always, with their predecessors
-            let args = src.args(b);
-            let head = i > 0 || (entry_label && !args.is_empty()) || (self.generic && src.len(b) == 0);
-            if !head {
-                return Ok(());
-            }
-            self.nl()?;
-            write!(self, "^{}", c.label(b))?;
-            if !args.is_empty() {
-                self.write_char('(')?;
-                for (k, a) in args.iter().enumerate() {
-                    if k > 0 {
-                        self.write_str(", ")?;
-                    }
-                    self.block_arg(a)?;
-                }
-                self.write_char(')')?;
-            }
-            self.write_char(':')?;
-            return self.write_str(c.preds(b));
+    fn block_head(&mut self, b: BlockId, i: usize, entry_label: bool) -> fmt::Result {
+        // MLIR's printRegion: the entry block's header only where it has arguments to show, or
+        // (generic form) where it is empty; the others always, with their predecessors
+        let ssa = self.ssa;
+        let args = ssa.args(b);
+        let head = i > 0 || (entry_label && !args.is_empty()) || (self.generic && ssa.block_len(b) == 0);
+        if !head {
+            return Ok(());
         }
-        let names = src.names();
-        if names.is_labeled(b) && (i > 0 || entry_label) {
-            self.nl()?;
-            write!(self, "^{}", names.label_of(b))?;
-            let args = src.args(b);
-            if !args.is_empty() {
-                self.write_char('(')?;
-                for (k, a) in args.iter().enumerate() {
-                    if k > 0 {
-                        self.write_str(", ")?;
-                    }
-                    self.block_arg(a)?;
+        self.nl()?;
+        self.successor(b)?;
+        if !args.is_empty() {
+            self.write_char('(')?;
+            for (k, a) in args.iter().enumerate() {
+                if k > 0 {
+                    self.write_str(", ")?;
                 }
-                self.write_char(')')?;
+                self.block_arg(*a)?;
             }
-            self.write_char(':')?;
+            self.write_char(')')?;
         }
-        Ok(())
+        self.write_char(':')?;
+        let canon = self.canon;
+        self.write_str(canon.preds(b))
     }
 
     fn blocks(&mut self, r: RegionId, entry_label: bool, elide: Option<&str>) -> fmt::Result {
-        let src = self.source.ok_or(fmt::Error)?;
+        let ssa = self.ssa;
         self.write_char('{')?;
-        for (i, b) in src.blocks(r).iter().enumerate() {
-            self.block_head(src, *b, i, entry_label)?;
+        for (i, b) in ssa.blocks(r).iter().enumerate() {
+            self.block_head(*b, i, entry_label)?;
             self.indent += 2;
-            let n = src.len(*b);
-            match self.par.take() {
-                Some(par) if n > 1 => self.ops_apart(par, *b, n, elide)?,
-                par => {
-                    self.par = par;
-                    self.ops_from(src, *b, 0..n, n, elide)?;
+            let ops: Vec<OpId> = ssa.block_ops(*b).collect();
+            let n = ops.len();
+            for (k, op) in ops.into_iter().enumerate() {
+                if k + 1 == n && elide.is_some_and(|t| self.bare_terminator(op, t)) {
+                    break;
                 }
+                self.nl()?;
+                self.op(op)?;
             }
             self.indent -= 2;
         }
@@ -631,59 +468,29 @@ impl<'p, 'd> Printer<'p, 'd> {
         self.write_char('}')
     }
 
-    fn ops_from(&mut self, src: &dyn Source, b: BlockId, range: core::ops::Range<usize>, n: usize, elide: Option<&str>) -> fmt::Result {
-        let start = range.start;
-        for (k, op) in (start..).zip(src.ops(b, range)) {
-            if k + 1 == n && elide.is_some_and(|t| Self::bare_terminator(src, &op, t)) {
-                break;
-            }
-            self.nl()?;
-            self.op(&op)?;
-        }
-        Ok(())
-    }
-
-    fn ops_apart(&mut self, (x, src): (&'d dyn Fork, &'d (dyn Source + Sync)), b: BlockId, n: usize, elide: Option<&str>) -> fmt::Result {
-        let step = n.div_ceil(x.threads() * 4).max(1);
-        let (indent, opt, default_ns, aliases, shadow, generic, canon) = (self.indent, self.opt, self.default_ns, &self.aliases, &self.shadow, self.generic, self.canon);
-        let runs: Vec<Run<'_>> = (0..n)
-            .step_by(step)
-            .map(|from| {
-                Box::new(move || {
-                    let mut out = String::new();
-                    let mut p = Printer { out: Sink::Text(&mut out), indent, opt, default_ns, aliases: aliases.clone(), source: Some(src), par: None, shadow: shadow.clone(), generic, canon, op_ns: None };
-                    p.ops_from(src, b, from..(from + step).min(n), n, elide)?;
-                    Ok(out)
-                }) as Run<'_>
-            })
-            .collect();
-        for slot in x.fork(runs) {
-            self.write_str(&slot?)?;
-        }
-        Ok(())
-    }
-
     /// The blocks of `r`
-    pub fn blocks_of(&self, r: RegionId) -> Vec<BlockId> {
-        self.source.map(|src| src.blocks(r).into_owned()).unwrap_or_default()
+    #[inline]
+    pub fn blocks_of(&self, r: RegionId) -> &'d [BlockId] {
+        self.ssa.blocks(r)
     }
 
     /// The arguments of block `b`
-    pub fn args_of(&self, b: BlockId) -> Vec<BlockArg<'d>> {
-        self.source.map(|src| src.args(b).into_owned()).unwrap_or_default()
+    #[inline]
+    pub fn args_of(&self, b: BlockId) -> &'d [ValueId] {
+        self.ssa.args(b)
     }
 
     /// The ops of block `b`
-    pub fn ops_of(&self, b: BlockId) -> Vec<Operation<'d>> {
-        self.source.map(|src| src.ops(b, 0..src.len(b)).map(Cow::into_owned).collect()).unwrap_or_default()
+    pub fn ops_of(&self, b: BlockId) -> Vec<OpId> {
+        self.ssa.block_ops(b).collect()
     }
 
     /// How many ops block `b` has
+    #[inline]
     pub fn len_of(&self, b: BlockId) -> usize {
-        self.source.map_or(0, |src| src.len(b))
+        self.ssa.block_len(b)
     }
 
-    /// The arguments of `r`'s entry block (`None` without blocks)
     /// Whether `r`'s entry block has arguments
     #[inline]
     pub fn entry_has_args(&self, r: RegionId) -> bool {
@@ -711,7 +518,7 @@ impl<'p, 'd> Printer<'p, 'd> {
                 if i > 0 {
                     self.write_str(", ")?;
                 }
-                self.value(a.value)?;
+                self.value(*a)?;
                 self.write_str(" = ")?;
                 self.value(*v)?;
             }
@@ -719,25 +526,25 @@ impl<'p, 'd> Printer<'p, 'd> {
         })())
     }
 
-    pub fn entry_args(&self, r: RegionId) -> Option<Vec<BlockArg<'d>>> {
-        let src = self.source?;
-        let b = *src.blocks(r).first()?;
-        Some(src.args(b).into_owned())
+    /// The arguments of `r`'s entry block (`None` without blocks)
+    pub fn entry_args(&self, r: RegionId) -> Option<&'d [ValueId]> {
+        let b = *self.ssa.blocks(r).first()?;
+        Some(self.ssa.args(b))
     }
 
     /// Whether `op` is the terminator `name` MLIR leaves out: nothing to it, its regions (as
     /// `scf.forall.in_parallel`'s) an empty block at most
-    #[inline]
-    fn bare_terminator(src: &dyn Source, op: &Operation<'_>, name: &str) -> bool {
-        let empty = |r: &RegionId| src.blocks(*r).iter().all(|b| src.len(*b) == 0 && src.args(*b).is_empty()) && src.blocks(*r).len() <= 1;
-        op.name == name && op.operands.is_empty() && op.results.is_empty() && op.attributes.is_empty() && op.regions.iter().all(empty)
+    fn bare_terminator(&self, op: OpId, name: &str) -> bool {
+        let ssa = self.ssa;
+        let empty = |r: &RegionId| ssa.blocks(*r).iter().all(|b| ssa.block_len(*b) == 0 && ssa.args(*b).is_empty()) && ssa.blocks(*r).len() <= 1;
+        ssa.name(op) == name && ssa.operands(op).is_empty() && ssa.results(op).is_empty() && ssa.attrs(op).is_empty() && ssa.regions(op).iter().all(empty)
     }
 }
 
 /// The names `mlir-opt` writes an IR's values and blocks with (MLIR's `SSANameState`): a region is
 /// numbered once its parent region is, its counters starting where the parent's ended and its names
 /// unique within it and the regions around it; an op's results are `%<n>` (or the names its
-/// [`Template::result_names`] gives, in the custom form), an entry block's arguments `%arg<n>`,
+/// `Op::result_names` gives, in the custom form), an entry block's arguments `%arg<n>`,
 /// another block's `%<n>`, blocks `^bb<k>` in their region's order
 pub(crate) struct Canon {
     /// Each value's name without its `%`, and its place in its op's result group (`%x#1`)
@@ -785,63 +592,63 @@ struct LoopFrame {
 /// The names MLIR gives the `omp.new_cli` results (`NewCliOp::getAsmResultNames`), by the op that
 /// generates each loop: `canonloop` with its nesting (`generateLoopNestingName`), a tile's `grid<n>`
 /// / `intratile<n>`, a fuse's `fused` / `canonloop_fuse`
-fn cli_names(src: &dyn Source, opt: &MlirOpt, top: &[&Operation<'_>], implicit: bool) -> Names {
+fn cli_names<'a, O: crate::Registry<'a>>(ssa: &SSA<'a, O>, top: &[OpId], implicit: bool) -> Names {
     let mut out = Names::default();
     let mut stack = Vec::new();
     if implicit {
-        cli_walk_ops(src, opt, top, None, 0, &mut stack, &mut out);
-    } else if let Some(op) = top.first() {
-        for (i, r) in op.regions.iter().enumerate() {
-            cli_walk(src, opt, *r, Some(op), i, &mut stack, &mut out);
+        cli_walk_ops(ssa, top, None, 0, &mut stack, &mut out);
+    } else if let Some(&op) = top.first() {
+        for (i, r) in ssa.regions(op).iter().enumerate() {
+            cli_walk(ssa, *r, Some(op), i, &mut stack, &mut out);
         }
     }
     out
 }
 
-fn cli_walk(src: &dyn Source, opt: &MlirOpt, r: RegionId, parent: Option<&Operation<'_>>, region: usize, stack: &mut Vec<LoopFrame>, out: &mut Names) {
-    let ops: Vec<Operation<'_>> = src.blocks(r).iter().flat_map(|b| src.ops(*b, 0..src.len(*b)).into_iter().map(|o| o.into_owned()).collect::<Vec<_>>()).collect();
-    let refs: Vec<&Operation<'_>> = ops.iter().collect();
-    cli_walk_ops(src, opt, &refs, parent, region, stack, out);
+fn cli_walk<'a, O: crate::Registry<'a>>(ssa: &SSA<'a, O>, r: RegionId, parent: Option<OpId>, region: usize, stack: &mut Vec<LoopFrame>, out: &mut Names) {
+    let ops: Vec<OpId> = ssa.blocks(r).iter().flat_map(|b| ssa.block_ops(*b)).collect();
+    cli_walk_ops(ssa, &ops, parent, region, stack, out);
 }
 
-fn cli_walk_ops(src: &dyn Source, opt: &MlirOpt, ops: &[&Operation<'_>], parent: Option<&Operation<'_>>, region: usize, stack: &mut Vec<LoopFrame>, out: &mut Names) {
-    let containers = ops.iter().filter(|o| !o.regions.is_empty()).count();
-    let stop = parent.is_none_or(|p| opt.traits(&p.name).is_some_and(|t| t.set.is_isolated_from_above));
-    let one_region = parent.is_none_or(|p| p.regions.len() <= 1);
+fn cli_walk_ops<'a, O: crate::Registry<'a>>(ssa: &SSA<'a, O>, ops: &[OpId], parent: Option<OpId>, region: usize, stack: &mut Vec<LoopFrame>, out: &mut Names) {
+    let containers = ops.iter().filter(|o| !ssa.regions(**o).is_empty()).count();
+    let stop = parent.is_none_or(|p| ssa.spec(p).traits.set.is_isolated_from_above);
+    let one_region = parent.is_none_or(|p| ssa.regions(p).len() <= 1);
     let mut pos = 0;
-    for op in ops {
+    for &op in ops {
         // the generatees a tile or fuse names
-        let gens = || operand_segments(op).and_then(|s| s.first().copied()).unwrap_or(0);
-        match &*op.name {
+        let gens = || ssa.group_sizes(op, mlircontext::Part::Operands).first().copied().unwrap_or(0) as usize;
+        match ssa.name(op) {
             "omp.tile" => {
                 let n = gens();
-                for (k, v) in op.operands.iter().take(n).enumerate() {
+                for (k, v) in ssa.operands(op).iter().take(n).enumerate() {
                     let name = if k < n / 2 { format!("grid{}", k + 1) } else { format!("intratile{}", k - n / 2 + 1) };
                     out.clis.insert(*v, name);
                 }
             }
             "omp.fuse" => {
-                let first = prop(op, "first").and_then(|a| if let Attribute::Int { lit, .. } = a { lit.trim().parse::<usize>().ok() } else { None });
-                for (k, v) in op.operands.iter().take(gens()).enumerate() {
+                let first = ssa.op(op).prop("first").and_then(|a| if let Attribute::Int { lit, .. } = a { lit.trim().parse::<usize>().ok() } else { None });
+                for (k, v) in ssa.operands(op).iter().take(gens()).enumerate() {
                     out.clis.insert(*v, String::from(if first.is_some_and(|f| f != k) { "canonloop_fuse" } else { "fused" }));
                 }
             }
             _ => {}
         }
-        if op.regions.is_empty() {
+        if ssa.regions(op).is_empty() {
             continue;
         }
-        stack.push(LoopFrame { pos, unique: containers == 1, is_loop: op.name == "omp.canonical_loop", region, one_region, stop });
-        if op.name == "omp.canonical_loop" {
-            if let [_, cli] = op.operands.as_slice() {
+        let is_loop = ssa.name(op) == "omp.canonical_loop";
+        stack.push(LoopFrame { pos, unique: containers == 1, is_loop, region, one_region, stop });
+        if is_loop {
+            if let [_, cli] = ssa.operands(op) {
                 out.clis.insert(*cli, loop_nesting_name("canonloop", stack));
             }
-            if let Some(r) = op.regions.first() {
+            if let Some(r) = ssa.regions(op).first() {
                 out.ivs.insert(*r, loop_nesting_name("iv", stack));
             }
         }
-        for (i, r) in op.regions.iter().enumerate() {
-            cli_walk(src, opt, *r, Some(op), i, stack, out);
+        for (i, r) in ssa.regions(op).iter().enumerate() {
+            cli_walk(ssa, *r, Some(op), i, stack, out);
         }
         stack.pop();
         pos += 1;
@@ -933,22 +740,24 @@ impl Canon {
     /// MLIR's `SSANameState` constructor: the top op's results, then its regions from a stack, last
     /// pushed first; each region numbered from the counters it was pushed with (the generic form
     /// prints unique ids: the counters go on), its names in a scope over its parent's
-    fn new(src: &dyn Source, opt: &MlirOpt, generic: bool, ops: &[&Operation<'_>], implicit: bool) -> Self {
+    fn new<'a, O: crate::Registry<'a>>(ssa: &SSA<'a, O>, generic: bool, top: &[OpId], implicit: bool) -> Self {
         let mut c = Canon { values: BTreeMap::new(), groups: BTreeMap::new(), labels: BTreeMap::new(), preds: BTreeMap::new(), next_value: 0, next_arg: 0, next_conflict: 0, used: BTreeSet::new(), taken: Vec::new(), defs: BTreeMap::new(), clis: BTreeMap::new(), ivs: BTreeMap::new() };
         if !generic {
-            let names = cli_names(src, opt, ops, implicit);
+            let names = cli_names(ssa, top, implicit);
             (c.clis, c.ivs) = (names.clis, names.ivs);
         }
-        // (region, counters when pushed, the depth of its parent's scope); scopes: where each starts in `taken`
-        let mut stack: Vec<(Vec<Operation<'_>>, Option<RegionId>, AsmNamed, (u32, u32, u32), usize)> = Vec::new();
+        // (the ops of the implicit module, or a region; its entry arguments' names; the counters
+        // when pushed; the depth of its parent's scope); scopes: where each starts in `taken`
+        #[allow(clippy::type_complexity)]
+        let mut stack: Vec<(Vec<OpId>, Option<RegionId>, AsmNamed, (u32, u32, u32), usize)> = Vec::new();
         let mut scopes: Vec<usize> = vec![0];
         if implicit {
             // the implicit module: no results, one region holding these ops in its one block
-            stack.push((ops.iter().map(|op| (*op).clone()).collect(), None, Vec::new(), (0, 0, 0), 0));
-        } else if let Some(op) = ops.first() {
-            c.op(op, opt, generic);
-            for (i, r) in op.regions.iter().enumerate() {
-                stack.push((Vec::new(), Some(*r), c.arg_names(src, opt, generic, op, i, *r), (0, 0, 0), 0));
+            stack.push((top.to_vec(), None, Vec::new(), (0, 0, 0), 0));
+        } else if let Some(&op) = top.first() {
+            c.op(ssa, op, generic);
+            for (i, r) in ssa.regions(op).iter().enumerate() {
+                stack.push((Vec::new(), Some(*r), c.arg_names(ssa, generic, op, i, *r), (0, 0, 0), 0));
             }
         }
         while let Some((top, region, arg_names, counters, parent)) = stack.pop() {
@@ -964,18 +773,18 @@ impl Canon {
             scopes.push(c.taken.len());
             let depth = scopes.len() - 1;
             let ops = match region {
-                Some(r) => c.region(src, opt, generic, r, &arg_names),
+                Some(r) => c.region(ssa, generic, r, &arg_names),
                 None => {
-                    for op in &top {
-                        c.op(op, opt, generic);
+                    for &op in &top {
+                        c.op(ssa, op, generic);
                     }
                     top
                 }
             };
             let now = (c.next_value, c.next_arg, c.next_conflict);
-            for op in &ops {
-                for (i, r) in op.regions.iter().enumerate() {
-                    stack.push((Vec::new(), Some(*r), c.arg_names(src, opt, generic, op, i, *r), now, depth));
+            for &op in &ops {
+                for (i, r) in ssa.regions(op).iter().enumerate() {
+                    stack.push((Vec::new(), Some(*r), c.arg_names(ssa, generic, op, i, *r), now, depth));
                 }
             }
         }
@@ -983,27 +792,26 @@ impl Canon {
     }
 
     /// The names `op` gives the entry arguments of its region `i` (`r`), in the custom form
-    fn arg_names(&self, src: &dyn Source, opt: &MlirOpt, generic: bool, op: &Operation<'_>, i: usize, r: RegionId) -> AsmNamed {
+    fn arg_names<'a, O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, generic: bool, op: OpId, i: usize, r: RegionId) -> AsmNamed {
         if generic {
             return Vec::new();
         }
         if let Some(iv) = self.ivs.get(&r) {
             return alloc::vec![Some(iv.clone())];
         }
-        let Some(t) = opt.template(&op.name) else { return Vec::new() };
-        let args = src.blocks(r).first().map_or(0, |b| src.args(*b).len());
-        (t.spec)().asm.of_args(op, i, args)
+        let args = ssa.blocks(r).first().map_or(0, |b| ssa.args(*b).len());
+        ssa.op(op).arg_names(ssa, op, i, args)
     }
 
     /// Numbers `r`'s blocks, their arguments (the entry block's named `arg_names` where given) and
     /// their ops' results; its ops, for their regions
-    fn region<'s>(&mut self, src: &'s dyn Source, opt: &MlirOpt, generic: bool, r: RegionId, arg_names: &[Option<String>]) -> Vec<Operation<'s>> {
-        let blocks = src.blocks(r);
+    fn region<'a, O: crate::Registry<'a>>(&mut self, ssa: &SSA<'a, O>, generic: bool, r: RegionId, arg_names: &[Option<String>]) -> Vec<OpId> {
+        let blocks = ssa.blocks(r);
         let mut preds: BTreeMap<BlockId, Vec<usize>> = BTreeMap::new();
-        let mut ops: Vec<Operation<'_>> = Vec::new();
+        let mut ops: Vec<OpId> = Vec::new();
         for (k, b) in blocks.iter().enumerate() {
             self.labels.insert(*b, format!("bb{k}"));
-            for (j, a) in src.args(*b).iter().enumerate() {
+            for (j, a) in ssa.args(*b).iter().enumerate() {
                 let own = if k == 0 { arg_names.get(j).cloned().flatten() } else { None };
                 let name = if let Some(own) = own {
                     if own.is_empty() { self.number() } else { self.unique(sanitize(&own)) }
@@ -1014,14 +822,14 @@ impl Canon {
                 } else {
                     self.number()
                 };
-                self.values.insert(a.value, (name, None));
+                self.values.insert(*a, (name, None));
             }
-            for op in src.ops(*b, 0..src.len(*b)) {
-                self.op(&op, opt, generic);
-                for s in &op.successors {
+            for op in ssa.block_ops(*b) {
+                self.op(ssa, op, generic);
+                for s in ssa.successors(op) {
                     preds.entry(*s).or_default().push(k);
                 }
-                ops.push(op.into_owned());
+                ops.push(op);
             }
         }
         for (k, b) in blocks.iter().enumerate() {
@@ -1040,28 +848,26 @@ impl Canon {
     }
 
     /// Names `op`'s results: its own names (custom form), the first result numbered otherwise
-    fn op(&mut self, op: &Operation<'_>, opt: &MlirOpt, generic: bool) {
-        let n = op.results.len();
+    fn op<'a, O: crate::Registry<'a>>(&mut self, ssa: &SSA<'a, O>, op: OpId, generic: bool) {
+        let results = ssa.results(op);
+        let n = results.len();
         if n == 0 {
             return;
         }
-        let value = match &op.properties {
-            Some(Attribute::Dict(ps)) => ps.iter().find(|a| a.name == "value").and_then(|a| a.value.as_ref()),
-            _ => None,
-        };
-        let constant = (op.name == "arith.constant").then(|| match value {
+        let name = ssa.name(op);
+        let constant = (name == "arith.constant").then(|| match ssa.op(op).prop("value") {
             Some(Attribute::Int { lit, .. }) => lit.trim().parse::<i64>().ok(),
             _ => None,
         });
-        self.defs.insert(op.results[0], (String::from(&*op.name), constant.flatten()));
-        let own = match opt.template(&op.name).filter(|_| !generic) {
-            Some(_) if op.name == "arith.muli" => self.vscale_name(op).map(|n| alloc::vec![Some(n)]).unwrap_or_default(),
-            Some(_) if op.name == "omp.new_cli" => alloc::vec![Some(self.clis.get(&op.results[0]).cloned().unwrap_or_else(|| String::from("cli")))],
-            Some(t) => {
-                let spec = (t.spec)();
-                if spec.asm.name.is_none() && spec.asm.results.is_none() { ods_result_names(spec, op) } else { (t.result_names)(op) }
-            }
-            None => Vec::new(),
+        self.defs.insert(results[0], (String::from(name), constant.flatten()));
+        let own = if generic {
+            Vec::new()
+        } else if name == "arith.muli" {
+            self.vscale_name(ssa, op).map(|n| alloc::vec![Some(n)]).unwrap_or_default()
+        } else if name == "omp.new_cli" {
+            alloc::vec![Some(self.clis.get(&results[0]).cloned().unwrap_or_else(|| String::from("cli")))]
+        } else {
+            ssa.op(op).result_names(ssa, op)
         };
         let mut starts = vec![0usize];
         let mut heads: Vec<Option<String>> = vec![None; n];
@@ -1079,21 +885,21 @@ impl Canon {
         for (g, s) in starts.iter().enumerate() {
             let end = starts.get(g + 1).copied().unwrap_or(n);
             let head = heads[*s].clone().unwrap_or_default();
-            for k in *s..end {
+            for (k, v) in results.iter().enumerate().take(end).skip(*s) {
                 let index = (n > 1 && end - s != 1).then(|| (k - s) as u32);
-                self.values.insert(op.results[k], (head.clone(), index));
+                self.values.insert(*v, (head.clone(), index));
             }
             groups.push((head, (end - s) as u32));
         }
-        self.groups.insert(op.results[0], groups);
+        self.groups.insert(results[0], groups);
     }
 
     /// `arith.muli`'s name for `c * vscale` of index (`c4_vscale`), as its `getAsmResultNames` gives
-    fn vscale_name(&self, op: &Operation<'_>) -> Option<String> {
-        if op.ty.results.first() != Some(&Type::Index) {
+    fn vscale_name<'a, O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<String> {
+        if ssa.results(op).first().map(|v| ssa.value_type(*v)) != Some(&Type::Index) {
             return None;
         }
-        let [a, b] = op.operands.as_slice() else { return None };
+        let [a, b] = ssa.operands(op) else { return None };
         let def = |v: &ValueId| self.defs.get(v);
         let vscale = |v: &ValueId| def(v).is_some_and(|(n, _)| n == "vector.vscale");
         let base = |v: &ValueId| def(v).and_then(|(_, c)| *c);
@@ -1125,7 +931,7 @@ impl Canon {
         name
     }
 
-    fn write(&self, v: ValueId, out: &mut dyn Write) -> fmt::Result {
+    fn write(&self, v: ValueId, out: &mut impl Write) -> fmt::Result {
         match self.values.get(&v) {
             Some((name, Some(k))) => write!(out, "%{name}#{k}"),
             Some((name, None)) => write!(out, "%{name}"),
@@ -1133,7 +939,7 @@ impl Canon {
         }
     }
 
-    fn write_results(&self, results: &[ValueId], out: &mut dyn Write) -> fmt::Result {
+    fn write_results(&self, results: &[ValueId], out: &mut impl Write) -> fmt::Result {
         let Some(groups) = results.first().and_then(|v| self.groups.get(v)) else { return Ok(()) };
         for (i, (name, count)) in groups.iter().enumerate() {
             write!(out, "{}%{name}", if i > 0 { ", " } else { "" })?;
@@ -1155,31 +961,19 @@ impl Canon {
 
 /// The names MLIR's ODS generator gives the results of an op of several ODS results that names none
 /// itself: each non-empty group's first value takes its result's ODS name (`%sum, %overflow`)
-fn ods_result_names(spec: &crate::OpSpec, op: &Operation<'_>) -> crate::AsmNamed {
-    let fields: Vec<&crate::Field> = spec.fields.iter().filter(|f| matches!(f.role, crate::Role::Type { result: Some(_), .. })).collect();
+pub(crate) fn ods_result_names<'a, O: crate::Registry<'a>>(format: &crate::FormatSpec, ssa: &SSA<'a, O>, op: OpId) -> AsmNamed {
+    let fields: Vec<&crate::Field> = format.fields.iter().filter(|f| matches!(f.role, crate::Role::Type { result: Some(_), .. })).collect();
     if fields.len() < 2 {
         return Vec::new();
     }
-    let n = op.results.len();
-    let sizes: Vec<usize> = match crate::prop(op, "resultSegmentSizes") {
-        Some(Attribute::DenseArray { values, .. }) if spec.segments.results => match values.iter().map(|v| v.trim().parse().ok()).collect::<Option<Vec<usize>>>() {
-            Some(s) => s,
-            None => return Vec::new(),
-        },
-        _ => {
-            let variadic = fields.iter().filter(|f| f.variadic).count();
-            let fixed = fields.len() - variadic;
-            let each = if variadic == 0 { 0 } else { n.saturating_sub(fixed) / variadic };
-            fields.iter().map(|f| if f.variadic { each } else { 1 }).collect()
-        }
-    };
+    let n = ssa.results(op).len();
     let mut names = vec![None; n];
     let mut at = 0;
-    for (f, size) in fields.iter().zip(sizes) {
-        if size > 0 && at < n {
+    for (f, size) in fields.iter().zip(ssa.group_sizes(op, mlircontext::Part::Results)) {
+        if *size > 0 && at < n {
             names[at] = Some(String::from(f.name));
         }
-        at += size;
+        at += *size as usize;
     }
     names
 }
@@ -3686,49 +3480,6 @@ fn angle_end(b: &[u8], i: usize) -> Option<usize> {
     None
 }
 
-pub trait Emit {
-    fn emit(&self, p: &mut Printer<'_, '_>) -> fmt::Result;
-}
-
-/// `item` as text: the ids it holds named by the IR `source` (none: an item that holds its own,
-/// a module), the aliases `aliases` in scope, its top-level ops written as tasks of `x`
-pub(crate) fn text<T: Emit + ?Sized, X: moremath::Executor + Sync>(opt: &MlirOpt, item: &T, source: Option<&(dyn Source + Sync)>, aliases: &[(String, String)], x: &X) -> Result<String, fmt::Error> {
-    let mut out = String::new();
-    let mut p = Printer::text(&mut out, opt);
-    p.aliases = aliases.to_vec();
-    p.source = source.map(|s| s as &dyn Source);
-    p.par = source.filter(|_| moremath::Executor::threads(x) > 1).map(|s| (x as &dyn Fork, s));
-    item.emit(&mut p)?;
-    Ok(out)
-}
-
-macro_rules! emit {
-    ($($ty:ident => $m:ident),* $(,)?) => {$(
-        impl Emit for $ty<'_> {
-            #[inline]
-            fn emit(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
-                p.$m(self)
-            }
-        }
-
-        impl Display for $ty<'_> {
-            #[inline]
-            fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-                Printer::write(f, |p| p.$m(self))
-            }
-        }
-    )*};
-}
-
-emit!(Module => module);
-
-impl Emit for Operation<'_> {
-    #[inline]
-    fn emit(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
-        p.op(self)
-    }
-}
-
 struct Serializer;
 
 struct SeqBuilder(Vec<Content>, Option<(&'static str, u32, &'static str)>);
@@ -4177,7 +3928,7 @@ impl Default for Spacer {
 }
 
 impl Spacer {
-    pub fn lit(&mut self, p: &mut Printer<'_, '_>, s: &str) -> fmt::Result {
+    pub fn lit<'a, O: crate::Registry<'a>>(&mut self, p: &mut Printer<'_, '_, 'a, O>, s: &str) -> fmt::Result {
         let Some(&c) = s.as_bytes().first() else {
             (self.space, self.punct) = (false, true);
             return Ok(());
@@ -4200,7 +3951,7 @@ impl Spacer {
         Ok(())
     }
 
-    pub fn elem(&mut self, p: &mut Printer<'_, '_>) -> fmt::Result {
+    pub fn elem<'a, O: crate::Registry<'a>>(&mut self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
         if self.space || !self.punct {
             p.write_char(' ')?;
         }
@@ -4235,24 +3986,28 @@ impl Spacer {
     }
 }
 
+/// Op `op`'s custom form printed by its format (what `Op::print` does but for an op of a syntax of
+/// its own)
+pub(crate) fn by_format<'a, T: crate::Op<'a>, O: crate::Registry<'a>>(_: &T, op: OpId, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
+    let spec = T::FORMAT;
+    if !spec.custom {
+        return p.generic(op);
+    }
+    // (formats are read for each op printed: a cache of them is the printer's to keep)
+    let f = Format::new(spec.format, spec.schema()).map_err(|_| fmt::Error)?;
+    f.print(op, p)
+}
+
 impl Format<'_> {
-    #[inline]
-    pub fn print<'o, O: Op<'o>>(&self, op: &O, p: &mut Printer<'_, '_>) -> fmt::Result {
-        self.print_op(&Operation::of_op(op).map_err(|_| fmt::Error)?, p)
-    }
-
-    pub fn print_op(&self, op: &Operation<'_>, p: &mut Printer<'_, '_>) -> fmt::Result {
-        let v = op.view(&self.schema).map_err(|_| fmt::Error)?;
+    pub fn print<'a, O: crate::Registry<'a>>(&self, op: OpId, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
+        let (props, attrs) = (p.properties(op), p.attributes(op));
+        let ssa = p.ssa();
+        let v = View::of(ssa, op, &self.schema, props, attrs).map_err(|_| fmt::Error)?;
         p.op_name(self.schema.name)?;
-        self.write(&self.elems, &v, &mut Spacer::default(), p).map_err(|_| fmt::Error)?;
-        match v.loc() {
-            // mlir-opt writes no locations unless asked for debug info
-            Some(l) if p.canon.is_none() => write!(p, " loc({l})"),
-            _ => Ok(()),
-        }
+        self.write(&self.elems, &v, &mut Spacer::default(), p).map_err(|_| fmt::Error)
     }
 
-    fn present(&self, f: &Field, v: &View<'_, '_>, p: &Printer<'_, '_>) -> Result<bool, Error> {
+    fn present<'a, O: crate::Registry<'a>>(&self, f: &Field, v: &View<'_, '_>, p: &Printer<'_, '_, 'a, O>) -> Result<bool, Error> {
         Ok(match f.role {
             // a property of its default value is as good as none (MLIR's non-default check)
             Role::Prop { .. } => v.prop(f)?.is_some_and(|a| f.default_attr().is_none_or(|d| *a != d)),
@@ -4290,7 +4045,7 @@ impl Format<'_> {
         Ok(if f.variadic { ts } else { ts.get(..1).ok_or_else(|| Error(format!("no type for `{}`", f.name)))? })
     }
 
-    pub(crate) fn write(&self, elems: &[Elem<'_>], v: &View<'_, '_>, s: &mut Spacer, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    pub(crate) fn write<'a, O: crate::Registry<'a>>(&self, elems: &[Elem<'_>], v: &View<'_, '_>, s: &mut Spacer, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
         let io = |_| Error("write failed".into());
         let first = elems.iter().position(|e| !matches!(e, Elem::Lit(l) if l.trim().is_empty() || *l == "\\n"));
         for (i, e) in elems.iter().enumerate() {
@@ -4592,7 +4347,7 @@ impl Format<'_> {
 // ---- from props ----
 
 /// Prints property `a` of `spec`
-pub(crate) fn print_prop(spec: &str, a: &Attribute<'_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+pub(crate) fn print_prop<'a, O: crate::Registry<'a>>(spec: &str, a: &Attribute<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Result<(), Error> {
     let io = |_| Error("write failed".into());
     let bad = || Error(format!("`{a}` is no property `{spec}`"));
     if let Some(inner) = spec.strip_prefix("?!") {

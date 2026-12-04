@@ -10,7 +10,6 @@ use crate::Attribute;
 use crate::FunctionType;
 use crate::NamedAttr;
 use crate::op::Op;
-use crate::ir::Operation;
 use crate::parse::Parser;
 use crate::parse::R;
 use crate::print::Printer;
