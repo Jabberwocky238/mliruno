@@ -2693,8 +2693,25 @@ fn canonical_bit_enums(text: &str) -> String {
     text
 }
 
+/// A ROCDL enum attribute of the default format `$value` (`#rocdl.pre_gfx12_cache_policy<glc>`):
+/// its mnemonic and value not simple enough for the pretty form, `#rocdl<pre_gfx12_cache_policy glc>`
+fn canonical_rocdl_enums(text: &str) -> String {
+    const NAMES: [&str; 5] = ["pre_gfx12_cache_policy", "gfx942_cache_policy", "gfx12_cache_policy", "gfx12_atomic_cache_policy", "sched_group_mask"];
+    let mut text = String::from(text);
+    for n in NAMES {
+        let open = format!("#rocdl.{n}<");
+        while let Some(at) = text.find(&open) {
+            let body = at + open.len();
+            let Some(end) = angle_end(text.as_bytes(), body - 1) else { break };
+            let new = format!("#rocdl<{n} {}>", text[body..end - 1].trim());
+            text.replace_range(at..end, &new);
+        }
+    }
+    text
+}
+
 fn canonical_fastmath(text: &str) -> String {
-    let text = &canonical_bit_enums(text);
+    let text = &canonical_rocdl_enums(&canonical_bit_enums(text));
     const FLAGS: [&str; 7] = ["reassoc", "nnan", "ninf", "nsz", "arcp", "contract", "afn"];
     const OPEN: &str = "fastmath<";
     let mut out = String::new();
