@@ -370,8 +370,15 @@ impl<'a> Named<'a> {
 
     #[inline]
     pub fn region<O: crate::Registry<'a>>(&self, p: &mut Parser<'a, '_, O>, props: &[NamedAttr<'a>], fns: &[(&str, &str)], yields: &[Scalar<'_>]) -> Option<RegionId> {
-        let types: Vec<Type<'a>> = self.inputs_ty.iter().chain(&self.outputs_ty).cloned().collect();
-        RegionBuilder::new(p, props, fns, &types).region(yields)
+        // phase 4 2c: gated, the region builder still makes old Operations; until it builds on the
+        // SSA a named op's body is not made (its custom form is not read)
+        #[cfg(any())]
+        {
+            let types: Vec<Type<'a>> = self.inputs_ty.iter().chain(&self.outputs_ty).cloned().collect();
+            return RegionBuilder::new(p, props, fns, &types).region(yields);
+        }
+        let _ = (p, props, fns, yields);
+        None
     }
 }
 
