@@ -119,7 +119,6 @@ use super::*;
 /// participants of the reduction defined by the `task_reduction` clause that
 /// was applied to the implicit taskgroup construct.
 ///
-/// Generic form only (directive `custom<InReductionPrivateReductionRegion>`).
 #[mlir::op("omp.taskloop.context", traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasRecursiveMemoryEffects, SingleBlock), ods("grainsize_mod" = C::DialectCases("omp.grainsizetype", Pick::OneOf(&["strict"])), "in_reduction_byref" = C::DenseArray { elem: Elem::Int(1), order: None, min: None }, "mergeable" = C::Unit, "nogroup" = C::Unit, "num_tasks_mod" = C::DialectCases("omp.numtaskstype", Pick::OneOf(&["strict"])), "private_needs_barrier" = C::Unit, "reduction_mod" = C::DialectCases("omp.reduction_modifier", Pick::OneOf(&["defaultmod", "inscan", "task"])), "reduction_byref" = C::DenseArray { elem: Elem::Int(1), order: None, min: None }, "untied" = C::Unit))]
 pub struct TaskloopContextOp<'a> {
     #[slot(allocate_vars_ty)]

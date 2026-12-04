@@ -28,7 +28,6 @@ use super::*;
 /// attribute, and whether the reduction variable should be passed into the
 /// reduction region by value or by reference in `task_reduction_byref`.
 ///
-/// Generic form only (directive `custom<TaskReductionRegion>`).
 #[mlir::op("omp.taskgroup", traits(AttrSizedOperandSegments, AutomaticAllocationScope), ods("task_reduction_byref" = C::DenseArray { elem: Elem::Int(1), order: None, min: None }))]
 pub struct TaskgroupOp<'a> {
     #[slot(allocate_vars_ty)]

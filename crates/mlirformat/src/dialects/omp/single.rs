@@ -21,7 +21,6 @@ use super::*;
 /// barrier at the end of the construct, so the parent operation can make
 /// progress even if the child operation has not completed yet.
 ///
-/// Generic form only (directive `custom<Copyprivate>`).
 #[mlir::op("omp.single", traits(AttrSizedOperandSegments), ods("nowait" = C::Unit, "private_needs_barrier" = C::Unit))]
 pub struct SingleOp<'a> {
     #[slot(allocate_vars_ty)]

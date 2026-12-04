@@ -2065,6 +2065,8 @@ const DIRECTIVES: &[(&str, Directive)] = &[
     ("AlignedClause", Directive { parse: aligned_parse, print: aligned_print, ahead: never_ahead }),
     ("LinearClause", Directive { parse: linear_parse, print: linear_print, ahead: never_ahead }),
     ("UniformClause", Directive { parse: uniform_parse, print: uniform_print, ahead: never_ahead }),
+    ("SynchronizationHint", Directive { parse: hint_parse, print: hint_print, ahead: never_ahead }),
+    ("InsertExtractValueElementType", Directive { parse: nothing_parse, print: nothing_print, ahead: never_ahead }),
     ("SwitchOpCases", Directive { parse: switch_cases_parse, print: switch_cases_print, ahead: never_ahead }),
     ("MultitileSizesTypes", Directive { parse: one_to_all_parse, print: one_to_all_print, ahead: never_ahead }),
     ("ContinuousTileSizeTypes", Directive { parse: one_to_all_parse, print: one_to_all_print, ahead: never_ahead }),
@@ -4555,6 +4557,50 @@ fn linear_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Pri
         }
     }
     Ok(())
+}
+
+/// A directive that reads and writes nothing (LLVM's `custom<InsertExtractValueElementType>`: the
+/// element type is the container's, as `dtype` infers it); spaced as any other, so it leaves the
+/// space MLIR writes before it
+fn nothing_parse<'a>(_: &Format<'_>, _: &[Elem<'_>], _: &mut Slots<'a>, _: &mut Parser<'a, '_>) -> R<()> {
+    Ok(())
+}
+
+fn nothing_print(_: &Format<'_>, _: &[Elem<'_>], _: &View<'_, '_>, _: &mut Printer<'_, '_>) -> Result<(), Error> {
+    Ok(())
+}
+
+/// The OpenMP synchronization hints, by the bit each sets
+const OMP_HINTS: [&str; 4] = ["uncontended", "contended", "nonspeculative", "speculative"];
+
+/// OpenMP's `hint(..)`: `none` or a list of [`OMP_HINTS`], one i64 of their bits
+fn hint_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [field] = at(p, fields::<1>(f, "SynchronizationHint", args))?;
+    let mut hint = 0u32;
+    if !p.eat_kw("none") {
+        loop {
+            let kw = p.ident()?;
+            match OMP_HINTS.iter().position(|h| *h == kw) {
+                Some(bit) => hint |= 1 << bit,
+                None => return p.err(format!("{kw} is not a valid hint")),
+            }
+            if !p.eat(",") {
+                break;
+            }
+        }
+    }
+    r.set(field, Attribute::Int { lit: Str::Owned(format!("{hint}")), ty: Some(Type::int(64)) });
+    Ok(())
+}
+
+fn hint_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [field] = fields::<1>(f, "SynchronizationHint", args)?;
+    let hint = match v.prop(field)?.as_deref() {
+        Some(Attribute::Int { lit, .. }) => lit.trim().parse::<i64>().map_err(|_| Error(format!("`{lit}` is no hint")))?,
+        _ => 0,
+    };
+    let names: Vec<&str> = OMP_HINTS.iter().enumerate().filter(|(bit, _)| hint & (1 << bit) != 0).map(|(_, h)| *h).collect();
+    p.write_str(if names.is_empty() { "none".into() } else { names.join(", ") }.as_str()).map_err(io)
 }
 
 /// OpenMP's `uniform` list: `%v : t, ..`

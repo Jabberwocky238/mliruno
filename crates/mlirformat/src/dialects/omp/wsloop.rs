@@ -67,7 +67,6 @@ use super::*;
 /// The optional `schedule_chunk` associated with this determines further
 /// controls this distribution.
 ///
-/// Generic form only (directive `custom<LinearClause>`).
 #[mlir::op("omp.wsloop", traits(AttrSizedOperandSegments, HasRecursiveMemoryEffects, NoTerminator, SingleBlock), ods("nowait" = C::Unit, "order" = C::DialectCases("omp.orderkind", Pick::OneOf(&["concurrent"])), "order_mod" = C::DialectCases("omp.order_mod", Pick::OneOf(&["reproducible", "unconstrained"])), "private_needs_barrier" = C::Unit, "reduction_mod" = C::DialectCases("omp.reduction_modifier", Pick::OneOf(&["defaultmod", "inscan", "task"])), "reduction_byref" = C::DenseArray { elem: Elem::Int(1), order: None, min: None }, "schedule_kind" = C::DialectCases("omp.schedulekind", Pick::OneOf(&["static", "dynamic", "guided", "auto", "runtime", "distribute"])), "schedule_mod" = C::DialectCases("omp.sched_mod", Pick::OneOf(&["none", "monotonic", "nonmonotonic", "simd"])), "schedule_simd" = C::Unit))]
 pub struct WsloopOp<'a> {
     #[slot(allocate_vars_ty)]

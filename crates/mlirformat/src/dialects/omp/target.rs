@@ -87,7 +87,6 @@ use super::*;
 /// - Format: `thread_limit(%value : type)`
 /// - Example: `thread_limit(%n : i32)`
 ///
-/// Generic form only (directive `custom<DynGroupprivateClause>`).
 #[mlir::op("omp.target", traits(AttrSizedOperandSegments, IsIsolatedFromAbove), ods("dyn_groupprivate_access_group" = C::DialectCases("omp.access_group_modifier", Pick::OneOf(&["cgroup"])), "dyn_groupprivate_fallback" = C::DialectCases("omp.fallback_modifier", Pick::OneOf(&["abort", "null", "default_mem"])), "in_reduction_byref" = C::DenseArray { elem: Elem::Int(1), order: None, min: None }, "nowait" = C::Unit, "private_needs_barrier" = C::Unit, "private_maps" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "kernel_type" = C::DialectCases("omp.kernel_type", Pick::OneOf(&["bare", "generic", "spmd", "spmd_no_loop"]))))]
 pub struct TargetOp<'a> {
     #[slot(allocate_vars_ty)]

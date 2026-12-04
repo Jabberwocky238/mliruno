@@ -2,7 +2,7 @@
 use super::*;
 
 /// `llvm.extractvalue`: Extract a value from an LLVM struct.
-#[mlir::op("llvm.extractvalue", format = "$container `` $position attr-dict `:` type($container)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("position" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }))]
+#[mlir::op("llvm.extractvalue", format = "$container `` $position attr-dict `:` type($container) custom<InsertExtractValueElementType>(type($res), ref(type($container)), ref($position))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("position" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }))]
 pub struct ExtractValueOp<'a> {
     #[slot(container_ty)]
     pub container: ValueId,

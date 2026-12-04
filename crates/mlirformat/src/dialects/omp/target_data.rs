@@ -31,7 +31,6 @@ use super::*;
 /// The optional `use_device_ptr_vars` specifies the device pointers to the
 /// corresponding list items in the device data environment.
 ///
-/// Generic form only (directive `custom<UseDeviceAddrUseDevicePtrRegion>`).
 #[mlir::op("omp.target_data", traits(AttrSizedOperandSegments))]
 pub struct TargetDataOp<'a> {
     #[slot(device_ty)]

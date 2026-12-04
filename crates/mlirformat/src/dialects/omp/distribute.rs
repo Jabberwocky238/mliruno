@@ -46,7 +46,6 @@ use super::*;
 /// associated loops are executed in. Currently the only option for this
 /// attribute is "concurrent".
 ///
-/// Generic form only (directive `custom<OrderClause>`).
 #[mlir::op("omp.distribute", traits(AttrSizedOperandSegments, HasRecursiveMemoryEffects, NoTerminator, SingleBlock), ods("dist_schedule_static" = C::Unit, "order" = C::DialectCases("omp.orderkind", Pick::OneOf(&["concurrent"])), "order_mod" = C::DialectCases("omp.order_mod", Pick::OneOf(&["reproducible", "unconstrained"])), "private_needs_barrier" = C::Unit))]
 pub struct DistributeOp<'a> {
     #[slot(allocate_vars_ty)]

@@ -67,7 +67,6 @@ use super::*;
 /// When a `simdlen` clause is present, the preferred number of iterations to be
 /// executed concurrently is the value provided to the `simdlen` clause.
 ///
-/// Generic form only (directive `custom<AlignedClause>`).
 #[mlir::op("omp.simd", traits(AttrSizedOperandSegments, HasRecursiveMemoryEffects, NoTerminator, SingleBlock), ods("order" = C::DialectCases("omp.orderkind", Pick::OneOf(&["concurrent"])), "order_mod" = C::DialectCases("omp.order_mod", Pick::OneOf(&["reproducible", "unconstrained"])), "private_needs_barrier" = C::Unit, "reduction_mod" = C::DialectCases("omp.reduction_modifier", Pick::OneOf(&["defaultmod", "inscan", "task"])), "reduction_byref" = C::DenseArray { elem: Elem::Int(1), order: None, min: None }, "safelen" = C::Int { width: 64, sign: Sign::Signless, min: Some(1), cases: None }, "simdlen" = C::Int { width: 64, sign: Sign::Signless, min: Some(1), cases: None }))]
 pub struct SimdOp<'a> {
     #[slot(aligned_vars_ty)]

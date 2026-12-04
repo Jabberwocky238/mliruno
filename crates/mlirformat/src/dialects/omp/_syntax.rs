@@ -279,7 +279,8 @@ pub(super) fn print_construct<O: Op<'static>>(op: &Operation<'_>, p: &mut Printe
             elide.extend(a.all_props());
             at += n;
         }
-        if at != args.len() {
+        // an update's entry argument is its own (the value read), written with the region
+        if at != args.len() && d.shape != Shape::Update {
             return None;
         }
     }
@@ -295,6 +296,7 @@ pub(super) fn print_construct<O: Op<'static>>(op: &Operation<'_>, p: &mut Printe
             write!(p, " {bound}")?;
             match d.shape {
                 Shape::Capture => p.region_body(r, "omp.terminator")?,
+                Shape::Update => p.region_implicit(r, "omp.yield")?,
                 _ => p.region(r, false)?,
             }
         }

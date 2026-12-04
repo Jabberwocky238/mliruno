@@ -63,7 +63,6 @@ use super::*;
 /// - Format: `thread_limit(%value : type)`
 /// - Example: `thread_limit(%n : i32)`
 ///
-/// Generic form only (directive `custom<DynGroupprivateClause>`).
 #[mlir::op("omp.teams", traits(AttrSizedOperandSegments, HasRecursiveMemoryEffects), ods("dyn_groupprivate_access_group" = C::DialectCases("omp.access_group_modifier", Pick::OneOf(&["cgroup"])), "dyn_groupprivate_fallback" = C::DialectCases("omp.fallback_modifier", Pick::OneOf(&["abort", "null", "default_mem"])), "private_needs_barrier" = C::Unit, "reduction_mod" = C::DialectCases("omp.reduction_modifier", Pick::OneOf(&["defaultmod", "inscan", "task"])), "reduction_byref" = C::DenseArray { elem: Elem::Int(1), order: None, min: None }))]
 pub struct TeamsOp<'a> {
     #[slot(allocate_vars_ty)]
