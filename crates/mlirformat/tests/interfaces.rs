@@ -1,10 +1,10 @@
-//! An op struct implements a generated interface trait over a context of its user's, records so
-//! with `implement!`, and is seen as the interface through `dyn Op`
+//! An op is seen as an interface through `OpInterface::as_interface` alone ([`mlirformat::cast`]):
+//! an op struct offers what `#[mlir::op(.., interfaces(..))]` names (or what its hand-written
+//! `impl OpInterface` offers), and every other op is `None` for it, an interface this test
+//! defines too.
 
-use mlirformat::BranchOpInterface;
-use mlirformat::SuccessorOperands;
-use mlirformat::{Context, Implementations};
-use mlirformat::{Attribute, BlockId, MlirOpt, Op, OpId, Type, ValueId, cf, implement};
+use mlirformat::{mlir, BranchOpInterface, Context, Interface, OpInterface, SuccessorOperands, Want};
+use mlirformat::{cast, implements, Attribute, BlockId, MlirOpt, Op, OpId, Type, ValueId};
 
 /// A context of the test's: what the methods see is the number of the successor operands
 enum Test {}
@@ -19,7 +19,26 @@ impl Context for Test {
     type ConversionTarget<'a> = ();
 }
 
-impl<'a> BranchOpInterface<'a, Test> for cf::Br<'a> {
+/// An interface of the test's own, no upstream op implements
+trait Named<'a>: OpInterface<'a> {
+    fn label(&self) -> &'static str;
+}
+
+impl Interface for dyn Named<'static> {
+    type Dyn<'a> = dyn Named<'a> + 'a;
+}
+
+/// A branch of the test's, offering two interfaces through `interfaces(..)`
+#[mlir::op("itest.br", format = "$dest (`(` $dest_operands^ `:` type($dest_operands) `)`)? attr-dict", interfaces(BranchOpInterface<Test>, Named))]
+pub struct Br<'a> {
+    #[successor]
+    pub dest: BlockId,
+    #[slot(dest_types)]
+    pub dest_operands: Vec<ValueId>,
+    pub dest_types: Vec<Type<'a>>,
+}
+
+impl<'a> BranchOpInterface<'a, Test> for Br<'a> {
     fn get_successor_operands(&self, cx: &usize, _: OpId, _: u32) -> SuccessorOperands<'a> {
         SuccessorOperands { produced: 0, operands: 0..*cx.min(&self.dest_operands.len()), group: 0, split: None }
     }
@@ -37,21 +56,66 @@ impl<'a> BranchOpInterface<'a, Test> for cf::Br<'a> {
     }
 }
 
+impl<'a> Named<'a> for Br<'a> {
+    fn label(&self) -> &'static str {
+        "br"
+    }
+}
+
+/// An op whose file writes its `impl OpInterface` by hand
+#[mlir::op("itest.nop", format = "attr-dict", interfaces(hand))]
+pub struct Nop<'a> {}
+
+impl<'a> OpInterface<'a> for Nop<'a> {
+    fn as_interface<'s>(&'s self, want: &mut Want<'_, 's, 'a>) {
+        want.offer::<dyn Named<'static>>(|| self as &dyn Named<'a>);
+    }
+}
+
+impl<'a> Named<'a> for Nop<'a> {
+    fn label(&self) -> &'static str {
+        "nop"
+    }
+}
+
+/// An op of no interface: `as_interface` is the default
+#[mlir::op("itest.plain", format = "attr-dict")]
+pub struct Plain<'a> {}
+
 #[test]
-fn br_is_seen_as_a_branch() {
-    use cf::Br;
-    let mut reg = Implementations::new();
-    implement!(reg, Test, Br: BranchOpInterface);
+fn offered_interfaces_are_seen() {
+    let br = Br { dest: BlockId::at(0, 1), ..Default::default() };
+    let op: &dyn Op<'_> = &br;
+    let b = cast::<dyn BranchOpInterface<'static, Test>>(op).expect("itest.br is a branch");
+    assert_eq!(b.get_successor_operands(&5, OpId::at(0, 0), 0).operands, 0..0);
+    assert_eq!(b.get_successor_for_operands(&0, OpId::at(0, 0), &[]), Some(BlockId::at(0, 1)));
+    assert!(b.are_types_compatible(&0, OpId::at(0, 0), Type::I1, Type::I1));
+    assert_eq!(cast::<dyn Named<'static>>(op).map(|n| n.label()), Some("br"));
+}
 
+#[test]
+fn a_hand_written_impl_is_seen() {
+    let nop = Nop::default();
+    let op: &dyn Op<'_> = &nop;
+    assert_eq!(cast::<dyn Named<'static>>(op).map(|n| n.label()), Some("nop"));
+    assert!(!implements::<dyn BranchOpInterface<'static, Test>>(op));
+}
+
+#[test]
+fn an_op_of_no_interface_is_none() {
+    let plain = Plain::default();
+    let op: &dyn Op<'_> = &plain;
+    assert!(cast::<dyn Named<'static>>(op).is_none());
+    assert!(cast::<dyn BranchOpInterface<'static, Test>>(op).is_none());
+}
+
+#[test]
+fn upstream_ops_are_none_for_an_interface_they_do_not_offer() {
     let opt = MlirOpt::upstream();
-    let m = opt.parse_op(&[], "cf.br ^bb1(%a, %b : i32, i32)", &moremath::ThreadSingle).unwrap();
-    let op: Box<dyn Op<'_> + '_> = opt.build(m.first_op().unwrap().clone()).unwrap_or_else(|_| panic!("no struct"));
-    let br = reg.cast::<dyn BranchOpInterface<'static, Test>>(&*op).expect("cf.br is a branch");
-    assert_eq!(br.get_successor_operands(&5, OpId::at(0, 0), 0).operands, 0..2);
-    assert!(br.get_successor_for_operands(&0, OpId::at(0, 0), &[]).is_some());
-    assert!(br.are_types_compatible(&0, OpId::at(0, 0), Type::I1, Type::I1));
-    assert!(reg.implements::<dyn BranchOpInterface<'static, Test>>(op.type_key()));
-
-    let other = opt.build(opt.parse_op(&[], "cf.cond_br %c, ^bb1, ^bb2", &moremath::ThreadSingle).unwrap().first_op().unwrap().clone()).unwrap_or_else(|_| panic!("no struct"));
-    assert!(reg.cast::<dyn BranchOpInterface<'static, Test>>(&*other).is_none());
+    for src in ["cf.br ^bb1(%a, %b : i32, i32)", "cf.cond_br %c, ^bb1, ^bb2", "arith.addi %a, %b : i32"] {
+        let m = opt.parse_op(&[], src, &moremath::ThreadSingle).unwrap();
+        let op: Box<dyn Op<'_> + '_> = opt.build(m.first_op().unwrap().clone()).unwrap_or_else(|_| panic!("no struct for {src}"));
+        assert!(cast::<dyn Named<'static>>(&*op).is_none(), "{src}");
+        assert!(cast::<dyn BranchOpInterface<'static, Test>>(&*op).is_none(), "{src}");
+    }
 }

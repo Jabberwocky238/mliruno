@@ -30,6 +30,10 @@ pub struct OpArgs {
     /// `asm_arg_names = f`: `fn(&Operation<'_>, region, args) -> Vec<Option<String>>`, the names of
     /// a region's entry arguments (MLIR's `getAsmBlockArgumentNames`)
     asm_arg_names: Option<syn::Path>,
+    /// `interfaces(BranchOpInterface, RegionBranchOpInterface<Cx>)`: the interfaces the op struct
+    /// implements, offered by the generated `OpInterface::as_interface`; `interfaces(hand)`: the
+    /// op file writes its `impl OpInterface` itself. `None`: the op implements none
+    interfaces: Option<Vec<syn::Path>>,
 }
 
 /// One trait of `traits(..)`: a name, and the parameter of one that takes one
@@ -244,7 +248,7 @@ impl OpArgs {
 
 impl Parse for OpArgs {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let mut a = Self { name: input.parse()?, format: None, results: Vec::new(), custom: false, segments: None, traits: Vec::new(), effects: None, ods: Vec::new(), kinds: (None, None), asm_name: None, asm_names: None, asm_arg_names: None };
+        let mut a = Self { name: input.parse()?, format: None, results: Vec::new(), custom: false, segments: None, traits: Vec::new(), effects: None, ods: Vec::new(), kinds: (None, None), asm_name: None, asm_names: None, asm_arg_names: None, interfaces: Some(Vec::new()) };
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             match key.to_string().as_str() {
@@ -321,7 +325,16 @@ impl Parse for OpArgs {
                     input.parse::<Token![=]>()?;
                     a.asm_arg_names = Some(input.parse()?);
                 }
-                _ => return Err(Error::new(key.span(), "expected `format = \"...\"`, `results(...)`, `segments = \"...\"`, `traits(..)`, `effects(..)`, `ods(..)`, `kinds(..)`, `asm_name = \"..\"`, `asm_names = f`, `asm_arg_names = f` or `custom`")),
+                "interfaces" => {
+                    let c;
+                    syn::parenthesized!(c in input);
+                    let paths: Vec<syn::Path> = Punctuated::<syn::Path, Token![,]>::parse_terminated(&c)?.into_iter().collect();
+                    a.interfaces = match paths.as_slice() {
+                        [p] if p.is_ident("hand") => None,
+                        _ => Some(paths),
+                    };
+                }
+                _ => return Err(Error::new(key.span(), "expected `format = \"...\"`, `results(...)`, `segments = \"...\"`, `traits(..)`, `effects(..)`, `ods(..)`, `kinds(..)`, `asm_name = \"..\"`, `asm_names = f`, `asm_arg_names = f`, `interfaces(..)` or `custom`")),
             }
         }
         Ok(a)
@@ -689,6 +702,21 @@ impl OpArgs {
         };
         let static_ty = quote!(#ty<'static>);
         let traits = self.traits_const()?;
+        let interfaces = self.interfaces.as_ref().map(|list| {
+            let offers = list.iter().map(|p| {
+                let (at_static, at_lt) = (with_lifetime(p, quote!('static)), with_lifetime(p, lt.clone()));
+                quote!(want.offer::<dyn #at_static>(|| self as &(dyn #at_lt + #lt));)
+            });
+            quote! {
+                impl #ig ::mlirformat::OpInterface<#lt> for #ty #tg #wc {
+                    #[inline]
+                    #[allow(unused_variables)]
+                    fn as_interface<'__s>(&'__s self, want: &mut ::mlirformat::Want<'_, '__s, #lt>) {
+                        #(#offers)*
+                    }
+                }
+            }
+        });
         let ods_fields = self.ods_fields();
         let op_impl = quote! {
             // SAFETY: `type_key` is the struct's of `'static`; the struct is `Op` of its own lifetime alone
@@ -726,6 +754,11 @@ impl OpArgs {
                 #[inline]
                 fn type_key(&self) -> ::core::any::TypeId {
                     ::core::any::TypeId::of::<#static_ty>()
+                }
+
+                #[inline]
+                fn interfaces(&self) -> &dyn ::mlirformat::OpInterface<#lt> {
+                    self
                 }
 
                 #[inline]
@@ -792,6 +825,8 @@ impl OpArgs {
             #item
 
             #op_impl
+
+            #interfaces
 
             impl #ig ::mlirformat::OpTraits for #ty #tg #wc {
                 const TRAITS: ::mlirformat::Traits = #traits;
@@ -863,4 +898,16 @@ impl OpArgs {
             }
         })
     }
+}
+
+/// `X<A, B>` as `X<'l, A, B>`: an interface path with the op's lifetime first
+fn with_lifetime(p: &syn::Path, l: Ts) -> syn::Path {
+    let mut p = p.clone();
+    let last = p.segments.last_mut().expect("a path has a segment");
+    let lt: syn::GenericArgument = parse_quote!(#l);
+    match &mut last.arguments {
+        syn::PathArguments::AngleBracketed(a) => a.args.insert(0, lt),
+        args => *args = syn::PathArguments::AngleBracketed(parse_quote!(<#lt>)),
+    }
+    p
 }

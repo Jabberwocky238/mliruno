@@ -7,9 +7,11 @@ extern crate self as mlirformat;
 
 pub use ir::*;
 pub use op::*;
+pub use interfaces::*;
 #[macro_use]
 mod ir;
 mod op;
+mod interfaces;
 mod dialects;
 
 
