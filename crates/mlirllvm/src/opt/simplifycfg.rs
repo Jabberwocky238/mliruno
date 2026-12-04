@@ -737,7 +737,7 @@ fn identical_commuted(a: &Inst, b: &Inst) -> bool {
 
 /// The name LLVM's `getName` gives `v`: an instruction's or a parameter's (empty if it is
 /// numbered), a global's, else empty.
-fn value_name(f: &Function, v: &Value) -> String {
+pub(super) fn value_name(f: &Function, v: &Value) -> String {
     match v {
         Value::Inst(i) => f.inst(*i).name.clone().unwrap_or_default(),
         Value::Arg(n) => f.params[*n as usize].name.clone().unwrap_or_default(),

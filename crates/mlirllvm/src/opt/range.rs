@@ -139,7 +139,7 @@ impl Range {
         self.lo == self.hi && self.lo == 0
     }
 
-    fn is_wrapped(&self) -> bool {
+    pub fn is_wrapped(&self) -> bool {
         self.lo > self.hi && self.hi != 0
     }
 

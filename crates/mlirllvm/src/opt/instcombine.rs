@@ -34,6 +34,7 @@ use crate::ir::{
 
 mod alloca;
 mod call;
+mod compare;
 mod float;
 mod gep;
 mod memcpy;
@@ -930,6 +931,9 @@ impl<'f> Combiner<'f> {
                     nf.int.nsw = flags.int.nsw && c != min_signed;
                     return new(BinOp::Add, nf, x, konst(c.wrapping_neg()));
                 }
+                if let Some(a) = self.sub_negated(i) {
+                    return a;
+                }
                 // (X + -1) - Y -> ~Y + X
                 if let Some((BinOp::Add, _, d)) = self.bin_of(&x)
                     && self.users[d.0 as usize].len() == 1
@@ -1069,6 +1073,12 @@ impl<'f> Combiner<'f> {
                 new(BinOp::And, Flags::default(), x, konst(c - 1))
             }
             BinOp::Shl | BinOp::LShr | BinOp::AShr => self.shift_flags(i, op, flags, &x, &y, w),
+            BinOp::And | BinOp::Or
+                if w == 1
+                    && let Some(a) = self.and_or_ranges(i, op == BinOp::And) =>
+            {
+                a
+            }
             BinOp::And => {
                 // what the mask clears is known to be clear already
                 if let Some(c) = c
@@ -1198,6 +1208,9 @@ impl<'f> Combiner<'f> {
         {
             let b = self.arg(d, 0);
             return new(pred, b, Value::Const(Constant::bool(false)));
+        }
+        if let Some(a) = self.icmp_ext(i, pred) {
+            return a;
         }
         if changed { Act::Same } else { Act::Nothing }
     }
@@ -1388,6 +1401,11 @@ impl<'f> Combiner<'f> {
         let us = &self.users[i.0 as usize];
         if us.len() == 1 && matches!(self.f.inst(us[0]).op, Op::Cast(CastOp::Trunc, _)) {
             return Act::Nothing;
+        }
+        if op == CastOp::ZExt
+            && let Some(a) = self.zext_sign(i)
+        {
+            return a;
         }
         let src = self.arg(i, 0);
         if src.as_const().is_some() || flags.nneg {
@@ -1832,6 +1850,15 @@ mod tests {
             "instcombine",
             include_str!("../../tests/opt/instcombine/folds.ll"),
             include_str!("../../tests/opt/instcombine/folds.expected.ll"),
+        );
+    }
+
+    #[test]
+    fn ranges() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/ranges.ll"),
+            include_str!("../../tests/opt/instcombine/ranges.expected.ll"),
         );
     }
 
