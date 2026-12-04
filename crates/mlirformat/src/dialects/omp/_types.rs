@@ -209,7 +209,11 @@ impl Cl {
                 each(p, |p| {
                     let (v, t) = typed(p)?;
                     p.expect("->")?;
-                    aligns.push(p.attr()?);
+                    // (an integer without a type an i64, as MLIR reads it)
+                    aligns.push(match p.attr()? {
+                        Attribute::Int { lit, ty: None } => Attribute::Int { lit, ty: Some(Type::int(64)) },
+                        a => a,
+                    });
                     r.push("aligned_vars", v, t);
                     Ok(())
                 })?;
@@ -460,7 +464,12 @@ impl Cl {
                 if vs.is_empty() {
                     return None;
                 }
-                (0..vs.len()).map(|i| format!("{} : {} -> {}", t(vs[i]), ts[i], al.get(i).map_or(String::new(), ToString::to_string))).collect::<Vec<_>>().join(", ")
+                // (an integer without a type is an i64, printed with it)
+                let align = |a: &Attribute<'_>| match a {
+                    Attribute::Int { lit, ty: None } => format!("{lit} : i64"),
+                    a => a.to_string(),
+                };
+                (0..vs.len()).map(|i| format!("{} : {} -> {}", t(vs[i]), ts[i], al.get(i).map_or(String::new(), align))).collect::<Vec<_>>().join(", ")
             }
             Cl::Copyprivate => {
                 let (vs, ts) = v.seg("copyprivate_vars");
