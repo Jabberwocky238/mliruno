@@ -1507,7 +1507,8 @@ fn canonical_sparse(body: &str) -> Option<String> {
     let body: String = body.lines().map(|l| l.find("//").map_or(l, |c| &l[..c])).collect::<Vec<_>>().join(" ");
     let inner = body.trim().strip_prefix('{')?.strip_suffix('}')?;
     let (mut map, mut pos, mut crd, mut explicit, mut implicit) = (None, None, None, None, None);
-    for part in top_level_split(inner) {
+    // a trailing comma (`{map = ..,}`) ends nothing
+    for part in top_level_split(inner).into_iter().filter(|p| !p.is_empty()) {
         let (k, v) = part.split_once('=')?;
         let v = v.trim();
         match k.trim() {
@@ -1762,8 +1763,9 @@ fn canonical_dlti(text: &str) -> String {
                 continue;
             }
         }
-        if text[i..].starts_with("#dlti.dl_spec<") && let Some(end) = angle_end(bytes, i + "#dlti.dl_spec".len()) {
-            let inner = &text[i + "#dlti.dl_spec<".len()..end - 1];
+        let spec = ["#dlti.dl_spec", "#dlti.target_device_spec"].into_iter().find(|s| text[i..].starts_with(s) && bytes.get(i + s.len()) == Some(&b'<'));
+        if let Some(spec) = spec && let Some(end) = angle_end(bytes, i + spec.len()) {
+            let inner = &text[i + spec.len() + 1..end - 1];
             let entries = top_level_split(inner);
             let mut rewritten = Vec::new();
             for e in &entries {
@@ -1778,11 +1780,17 @@ fn canonical_dlti(text: &str) -> String {
                     continue;
                 };
                 let value = value.trim();
-                let value = if value.trim_start_matches('-').bytes().all(|c| c.is_ascii_digit()) && !value.is_empty() { format!("{value} : i64") } else { value.to_string() };
+                let value = if value.trim_start_matches('-').bytes().all(|c| c.is_ascii_digit()) && !value.is_empty() {
+                    format!("{value} : i64")
+                } else {
+                    // a typed number as MLIR prints it (`4096.0 : f32` → `4.096000e+03 : f32`)
+                    crate::Attribute::try_from(value).ok().map(|a| canonical_attr(&a).to_string()).unwrap_or_else(|| value.to_string())
+                };
                 rewritten.push(format!("{} = {value}", key.trim()));
             }
             out.push_str(&text[from..i]);
-            out.push_str("#dlti.dl_spec<");
+            out.push_str(spec);
+            out.push('<');
             out.push_str(&canonical_dlti(&rewritten.join(", ")));
             out.push('>');
             (i, from) = (end, end);
