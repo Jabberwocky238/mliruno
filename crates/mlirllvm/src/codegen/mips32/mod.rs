@@ -11,10 +11,10 @@ mod lower;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlirformat::Error;
-
-use super::machine::{MachineCode, Ops, Optimism};
-use crate::{Body, Emit, OpId};
+use super::lir::Function;
+use super::machine::{Ops, Optimism};
+use super::{Emit, MachineCode};
+use crate::ir::Error;
 
 /// MIPS32r2 code (o32, little-endian), LLVM's fast selector, its integers in registers from `O1`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -23,9 +23,8 @@ pub struct Mips32Emit {
 }
 
 impl Emit for Mips32Emit {
-
-    fn emit<X: moremath::Executor + Sync>(&self, body: &Body<'_>, op: OpId, x: &X) -> Result<Vec<MachineCode>, Error> {
-        Ops::codes(body, op, x, &|f| lower::code(body, f, self.optimism))
+    fn emit<X: moremath::Executor + Sync>(&self, fs: &[Function], x: &X) -> Result<Vec<MachineCode>, Error> {
+        Ops::codes(fs, x, &|f| lower::code(f, self.optimism))
     }
 }
 
@@ -40,7 +39,7 @@ impl Mips32Emit {
 /// The instructions and convention `lower.rs` uses, MIPS32's.
 mod isa {
     use super::isel::{Class, Opcode};
-    use crate::codegen::Mvt;
+    use crate::codegen::machine::Mvt;
 
     pub const NAME: &str = "mips32";
     pub const PTR: Mvt = Mvt::I32;

@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 
 use crate::codegen::lir::{BlockId, InstId, Op, Val};
 use crate::codegen::OptLevel;
-use crate::ir::{Error, FloatKind, IPred, Type};
+use crate::ir::{Error, FloatKind, Type};
 
 use super::{Allocas, Func, Interval, Mvt, Ops};
 
@@ -97,14 +97,6 @@ pub fn fused_compares(f: &Func<'_>) -> BTreeSet<InstId> {
         }
     }
     out
-}
-
-/// The predicate of the `icmp` `i`.
-pub fn icmp_pred(f: &Func<'_>, i: InstId) -> Result<IPred, Error> {
-    match f.op(i) {
-        Op::ICmp(p) => Ok(*p),
-        _ => Err(Error("not an icmp".into())),
-    }
 }
 
 /// Where a value lives: a register, or its slot (an offset from the frame pointer).

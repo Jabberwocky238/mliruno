@@ -350,7 +350,7 @@ fn stencils() {
     }
 }
 
-/// The 32-bit targets and MIPS64 compile the test modules at `Optimism::O0`, `O1` and `O2`, and llvm-mc
+/// The 32-bit targets and MIPS64 compile the test modules at `Optimism::O0` to `O3`, and llvm-mc
 /// reads every byte of the code back as an instruction (the code is run under an emulator outside
 /// the tests).
 #[test]
@@ -363,31 +363,26 @@ fn cross() {
     let mipsel = Legal { va_list: VaList::Pointer { slot: 4, max_align: 8 }, pairs: Pairs::All, ..i686 };
     let mips64el = Legal { ptr_bits: 64, reg_bits: 64, va_list: VaList::Pointer { slot: 8, max_align: 16 }, ..mipsel };
     let riscv32 = Legal { soft_float: true, pairs: Pairs::Variadic, ..mipsel };
-    let targets: &[(&str, &str, &Legal, Compile, &[&str])] = &[
+    let targets: &[(&str, &str, &Legal, Compile)] = &[
         #[cfg(feature = "target.x86")]
-        ("x86", "i686", &i686, |fs, optimism| mlirllvm::codegen::X86Emit { optimism }.emit(fs, &moremath::ThreadSingle), &["run", "run32", "run32f"]),
+        ("x86", "i686", &i686, |fs, optimism| mlirllvm::codegen::X86Emit { optimism }.emit(fs, &moremath::ThreadSingle)),
         #[cfg(feature = "target.mips32")]
-        ("mips32", "mipsel -mcpu=mips32r2", &mipsel, |fs, optimism| mlirllvm::codegen::Mips32Emit { optimism }.emit(fs, &moremath::ThreadSingle), &["run32", "run32f"]),
+        ("mips32", "mipsel -mcpu=mips32r2", &mipsel, |fs, optimism| mlirllvm::codegen::Mips32Emit { optimism }.emit(fs, &moremath::ThreadSingle)),
         #[cfg(feature = "target.mips64")]
-        ("mips64", "mips64el -mcpu=mips64r2", &mips64el, |fs, optimism| mlirllvm::codegen::Mips64Emit { optimism }.emit(fs, &moremath::ThreadSingle), &["run", "run32", "run32f"]),
+        ("mips64", "mips64el -mcpu=mips64r2", &mips64el, |fs, optimism| mlirllvm::codegen::Mips64Emit { optimism }.emit(fs, &moremath::ThreadSingle)),
         #[cfg(feature = "target.riscv32")]
-        ("riscv32", "riscv32", &riscv32, |fs, optimism| mlirllvm::codegen::Riscv32Emit { optimism }.emit(fs, &moremath::ThreadSingle), &["run32", "run32f"]),
+        ("riscv32", "riscv32", &riscv32, |fs, optimism| mlirllvm::codegen::Riscv32Emit { optimism }.emit(fs, &moremath::ThreadSingle)),
     ];
     let modules = [("run", include_str!("machine_code/run.ll")), ("run32", include_str!("machine_code/run32.ll")), ("run32f", include_str!("machine_code/run32f.ll"))];
     let intrinsics = mlirllvm::intrinsics::Intrinsics::builtin();
     for (module, src) in modules {
-        for (&(name, triple, legal, compile, takes), optimism) in targets.iter().flat_map(|t| [(t, Optimism::O0), (t, Optimism::O1), (t, Optimism::O2), (t, Optimism::O3)]) {
+        for (&(name, triple, legal, compile), optimism) in targets.iter().flat_map(|t| [(t, Optimism::O0), (t, Optimism::O1), (t, Optimism::O2), (t, Optimism::O3)]) {
             let fs = mlirllvm::ir::parse(src).and_then(|mut m| {
                 intrinsics.check(&mut m)?;
                 intrinsics.lower(&mut m, legal)?;
                 mlirllvm::codegen::legalize(&m, legal, &intrinsics)
             });
             let got = fs.and_then(|fs| compile(&fs, optimism));
-            if !takes.contains(&module) {
-                // `i64` on a 32-bit target.
-                assert!(got.is_err(), "{name} compiled {module}");
-                continue;
-            }
             let codes = got.unwrap_or_else(|e| panic!("{name} {optimism:?}: {module}: {}", e.0));
             assert!(!codes.is_empty());
             let mc = std::env::var("LLVM_MC").unwrap_or_else(|_| "llvm-mc-22".into());

@@ -9,6 +9,12 @@ mod machine;
 mod stencil;
 #[cfg(feature = "target.aarch64")]
 mod aarch64;
+#[cfg(feature = "target.mips32")]
+mod mips32;
+#[cfg(feature = "target.mips64")]
+mod mips64;
+#[cfg(feature = "target.riscv32")]
+mod riscv32;
 #[cfg(feature = "target.x86")]
 mod x86;
 #[cfg(feature = "target.x86_64")]
@@ -23,6 +29,12 @@ pub use machine::Optimism;
 pub use stencil::{Hole, HoleKind, Stencil, StencilEmit, Stencils};
 #[cfg(feature = "target.aarch64")]
 pub use aarch64::AArch64Emit;
+#[cfg(feature = "target.mips32")]
+pub use mips32::Mips32Emit;
+#[cfg(feature = "target.mips64")]
+pub use mips64::Mips64Emit;
+#[cfg(feature = "target.riscv32")]
+pub use riscv32::Riscv32Emit;
 #[cfg(feature = "target.x86")]
 pub use x86::X86Emit;
 #[cfg(feature = "target.x86_64")]
