@@ -46,8 +46,9 @@ DIALECT_VALUE = re.compile(r'(?<![\w"%^@])([#!])([A-Za-z_]\w*)\.\w')
 
 
 # ops of an upstream dialect's namespace that the dialect does not define (mlir-opt reads them only
-# with --allow-unregistered-dialect): MLIR 23.1.5's ShapeOps.td has no `unknown_shape`
-UNDEFINED_OPS = {"shape.unknown_shape"}
+# with --allow-unregistered-dialect, or as the shape dialect's allowUnknownOperations lets
+# them): MLIR 23.1.5's ShapeOps.td has no `unknown_shape` and no `print` (its op is `debug_print`)
+UNDEFINED_OPS = {"shape.unknown_shape", "shape.print"}
 
 
 def foreign_op(name: str) -> bool:

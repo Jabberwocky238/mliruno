@@ -1276,7 +1276,7 @@ generic/Shape__canonicalize.mlir	79	consume.witness
 generic/Shape__canonicalize.mlir	95	consume.witness,test.source
 generic/Shape__canonicalize.mlir	103	use
 generic/Shape__canonicalize.mlir	118	use
-generic/Shape__ops.mlir	0	shape.unknown_shape
+generic/Shape__ops.mlir	0	shape.print,shape.unknown_shape
 generic/Shape__outline-shape-computation.mlir	0	test.abs,test.concat
 generic/Shape__outline-shape-computation.mlir	1	test.abs,test.concat
 generic/Shape__outline-shape-computation.mlir	2	test.abs,test.negate,test.nonzero
@@ -2992,7 +2992,7 @@ upstream/Shape__canonicalize.mlir	79	consume.witness
 upstream/Shape__canonicalize.mlir	95	consume.witness,test.source
 upstream/Shape__canonicalize.mlir	103	use
 upstream/Shape__canonicalize.mlir	118	use
-upstream/Shape__ops.mlir	0	shape.unknown_shape
+upstream/Shape__ops.mlir	0	shape.print,shape.unknown_shape
 upstream/Shape__outline-shape-computation.mlir	0	test.abs,test.concat
 upstream/Shape__outline-shape-computation.mlir	1	test.abs,test.concat
 upstream/Shape__outline-shape-computation.mlir	2	test.abs,test.negate,test.nonzero
