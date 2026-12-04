@@ -10,7 +10,6 @@ pub(crate) struct Tosa;
 /// The ops of trait `TosaShapeOperatorWithSameRanks`
 const SAME_RANKS: &[&str] = &["tosa.add_shape", "tosa.assert_equal_shape", "tosa.div_ceil_shape", "tosa.div_floor_shape", "tosa.exp2_shape", "tosa.log2_ceil_shape", "tosa.log2_floor_shape", "tosa.max_shape", "tosa.min_shape", "tosa.mod_shape", "tosa.mul_shape", "tosa.sub_shape"];
 
-#[cfg(any())] // phase 4 2c: gated
 impl Tosa {
     /// The rank of a `!tosa.shape<N>`
     pub(super) fn shape_rank(t: &Type<'_>) -> Option<u64> {
@@ -259,12 +258,12 @@ impl Tosa {
 
     /// The integers of the `tosa.const_shape` / `tosa.const` defining a value (one for a splat;
     /// `None`: not one, or not known)
-    pub(super) fn const_ints(v: &VerifyCx<'_, '_>, value: crate::ValueId) -> Option<Vec<i64>> {
-        let p = v.producer(value)??;
-        if !matches!(&*p.name, "tosa.const_shape" | "tosa.const") {
+    pub(super) fn const_ints<'a, O: crate::Registry<'a>>(v: &crate::VerifyCx<'_, 'a, O>, value: crate::ValueId) -> Option<Vec<i64>> {
+        let p = v.producer(value)?;
+        if !matches!(v.ssa().name(p), "tosa.const_shape" | "tosa.const") {
             return None;
         }
-        let Some(Attribute::Builtin { name, body, ty }) = crate::op::prop(p, "values") else { return None };
+        let Some(Attribute::Builtin { name, body, ty }) = v.ssa().op(p).prop("values") else { return None };
         (name == "dense").then_some(())?;
         let inner = body.trim().strip_prefix('<')?.strip_suffix('>')?;
         let xs: alloc::vec::Vec<i64> = inner.split(',').map(|x| x.trim().trim_matches(['[', ']']).trim().parse().ok()).collect::<Option<_>>()?;
