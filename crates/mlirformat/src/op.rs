@@ -5349,7 +5349,12 @@ pub fn parse_func_as<'a>(p: &mut Parser<'a, '_>, name: &str, ns: Option<&'static
     if entries.iter().any(|(a, ..)| a.is_some()) && entries.iter().any(|(a, ..)| a.is_none()) {
         return p.err("expected SSA identifier");
     }
-    let body = if p.at(b'{') { p.region_in(ns)? } else { p.empty_region() };
+    // the body names the ops of `ns`, or of the op's own default dialect, without it
+    let body = match ns {
+        _ if !p.at(b'{') => p.empty_region(),
+        Some(_) => p.region_in(ns)?,
+        None => p.region()?,
+    };
     let (mut args, mut inputs, mut arg_dicts) = (Vec::new(), Vec::new(), Vec::new());
     for (arg, ty, d) in entries {
         if let Some((n, loc)) = arg {
@@ -5431,7 +5436,10 @@ pub fn print_func_as(op: &Operation<'_>, p: &mut Printer<'_, '_>, ns: Option<&'s
         p.attr_dict("attributes ", &attrs, &[])?;
         if !p.region_empty(*body) {
             p.write_char(' ')?;
-            p.region_in(ns, *body, false)?;
+            match ns {
+                Some(_) => p.region_in(ns, *body, false)?,
+                None => p.region(*body, false)?,
+            }
         }
         p.loc(&op.loc)
     })())

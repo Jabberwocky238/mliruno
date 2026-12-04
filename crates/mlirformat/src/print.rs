@@ -2036,6 +2036,10 @@ fn canonical_quant(text: &str) -> String {
                     None => out.push_str(lit),
                 }
                 k = e;
+                // a scale's zero point 0: not written (MLIR's printQuantParams)
+                if real && b[k..].starts_with(b":0") && !b.get(k + 2).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'.') {
+                    k += 2;
+                }
             }
             (i, from) = (end, end);
             continue;
