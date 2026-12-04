@@ -1092,6 +1092,11 @@ fn canonical_attr<'a>(a: &Attribute<'a>) -> Attribute<'a> {
             Some(b) => Attribute::Builtin { name: name.clone(), body: Str::Owned(b), ty: Some(ty.clone()) },
             None => a.clone(),
         },
+        // a dialect attribute's type only where it is a TypedAttr (MLIR's printAttribute): the
+        // dialects that define those
+        Attribute::Extended { ext, ty: Some(_) } if !matches!(ext.name.split('.').next(), Some("complex" | "emitc" | "ml_program" | "ptr" | "smt")) => {
+            Attribute::Extended { ext: ext.clone(), ty: None }
+        }
         Attribute::Builtin { name, .. } if name == "affine_map" => crate::AffineMap::try_from(a).map_or_else(|()| a.clone(), |m| Attribute::from(&m)),
         Attribute::Builtin { name, .. } if name == "affine_set" => crate::IntegerSet::try_from(a).map_or_else(|()| a.clone(), |s| Attribute::from(&s)),
         Attribute::Int { ty: Some(_), .. } | Attribute::Float { ty: Some(_), .. } | Attribute::Builtin { ty: Some(_), .. } => {
