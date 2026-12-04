@@ -1435,6 +1435,7 @@ const ALIASED: &[(&str, &str, bool)] = &[
     ("#llvm.alias_scope<", "alias_scope", false),
     ("#llvm.access_group<", "access_group", false),
     ("#llvm.tbaa_root<", "tbaa_root", false),
+    ("#llvm.tbaa_root", "tbaa_root", false),
     ("#llvm.tbaa_type_desc<", "tbaa_type_desc", false),
     ("#llvm.tbaa_tag<", "tbaa_tag", false),
     ("#llvm.mmra_tag<", "mmra_tag", false),
@@ -2831,6 +2832,8 @@ const STRUCT_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
 /// The `<k=v, ..>` of a dialect attribute (`#ns.name<..>`, or one written without its name after
 /// `= `) whose every entry is `key = value`: written with ` = `, as `struct(params)` prints them
 fn canonical_struct_params(text: &str) -> String {
+    // an attribute written `(`<` struct(params)^ `>`)?` with none: its mnemonic alone
+    let text = &text.replace("#llvm.tbaa_root<>", "#llvm.tbaa_root");
     let bytes = text.as_bytes();
     let mut out = String::new();
     let (mut i, mut from) = (0, 0);
