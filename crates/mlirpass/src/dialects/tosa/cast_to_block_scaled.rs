@@ -1,15 +1,36 @@
+//! `tosa.cast_to_block_scaled`: its canonicalization patterns (upstream `TosaCanonicalizations.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use mlircontext::{Contains, OpId};
+use mlirformat::tosa;
 
-    #[rewrite(tosa::CastToBlockScaledOp)]
-    fn cancelling_cast_to_from_block_scaled<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::CastToBlockScaledOp<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(from) = b.def_of::<tosa::CastFromBlockScaledOp>(b[op].operands()[0]) else { return false };
-        let (data, scale) = (b[from].operands()[0], b[from].operands()[1]);
-        let r = &b[op].results;
-        if b[data].ty != b[r[0]].ty || b[scale].ty != b[r[1]].ty || b[from].get("block_size") != b[op].get("block_size") {
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Pattern, Rewriter};
+
+impl<'a, O: TosaRegistry<'a>> Canonicalize<'a, O> for tosa::CastToBlockScaledOp<'a> {
+    type Patterns = (CancellingCastToFromBlockScaled, ());
+}
+
+// ---- canonicalization patterns ----
+
+/// `CancellingCastToFromBlockScaled` (upstream's canonicalization pattern of the name)
+pub struct CancellingCastToFromBlockScaled;
+
+impl<'a, O: TosaRegistry<'a>> Pattern<'a, O> for CancellingCastToFromBlockScaled {
+    const NAME: &'static str = "CancellingCastToFromBlockScaled";
+
+    fn matches(op: &O) -> bool {
+        Contains::<tosa::CastToBlockScaledOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(from) = def_of::<O, tosa::CastFromBlockScaledOp<'a>>(b, b.operand(op, 0)) else { return false };
+        let (data, scale) = (b.operand(from, 0), b.operand(from, 1));
+        let r = b.results(op);
+        if b.value_type(data) != b.value_type(r[0]) || b.value_type(scale) != b.value_type(r[1]) || prop(b, from, "block_size") != prop(b, op, "block_size") {
             return false;
         }
         rw.replace_op(op, &[data, scale]);
         true
     }
+}

@@ -1,16 +1,38 @@
+//! `tosa.concat`: its canonicalization patterns (upstream `TosaCanonicalizations.cpp`)
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+use alloc::vec::Vec;
+use mlircontext::{Contains, OpId};
+use mlirformat::{tensor, tosa};
 
-    #[rewrite(tosa::ConcatOp)]
-    fn consecutive_concat_optimization<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, c: tosa::ConcatOp<'a>) -> bool {
-        let b = &*rw.body;
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Pattern, Rewriter};
+
+impl<'a, O: TosaRegistry<'a>> Canonicalize<'a, O> for tosa::ConcatOp<'a> {
+    type Patterns = (ConsecutiveConcatOptimization, (ConcatOptimization, ()));
+}
+
+// ---- canonicalization patterns ----
+
+/// `ConsecutiveConcatOptimization` (upstream's canonicalization pattern of the name)
+pub struct ConsecutiveConcatOptimization;
+
+impl<'a, O: TosaRegistry<'a>> Pattern<'a, O> for ConsecutiveConcatOptimization {
+    const NAME: &'static str = "ConsecutiveConcatOptimization";
+
+    fn matches(op: &O) -> bool {
+        Contains::<tosa::ConcatOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let c = rw.ssa().get::<tosa::ConcatOp<'a>>(op).cloned().expect("the op matched");
+        let b = rw.ssa();
         let mut operands = Vec::new();
         let mut found = false;
-        for v in &c.input1 {
-            match b.def_of::<tosa::ConcatOp>(*v).and_then(|p| b[p].typed::<tosa::ConcatOp>()) {
-                Some(p) if p.axis == c.axis => {
+        for v in tosa::ConcatOp::input1(b, op) {
+            match def_of::<O, tosa::ConcatOp<'a>>(b, *v) {
+                Some(p) if b.get::<tosa::ConcatOp<'a>>(p).is_some_and(|p| p.axis == c.axis) => {
                     found = true;
-                    operands.extend(p.input1.iter().copied());
+                    operands.extend(tosa::ConcatOp::input1(b, p).iter().copied());
                 }
                 _ => operands.push(*v),
             }
@@ -18,20 +40,33 @@
         if !found || TosaLevel::of(b, op).is_some_and(|l| operands.len() > l.max_tensor_list_size()) {
             return false;
         }
-        let types = b.types(&operands);
-        rw.replace_by(op, tosa::ConcatOp { input1: operands, input1_ty: types, ..c });
+        // the inputs in place: tosa.concat's one variadic group
+        rw.modify(op, |ssa| ssa.set_operand_group(op, 0, &operands));
         true
     }
+}
 
-    #[rewrite(tosa::ConcatOp)]
-    fn concat_optimization<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: tosa::ConcatOp<'a>) -> bool {
-        let b = &*rw.body;
-        let &[input] = &b[op].operands()[..] else { return false };
-        let ty = b[b[op].results[0]].ty.clone();
-        if b[input].ty != ty {
-            rw.replace_by(op, tensor::CastOp { source: input, source_ty: rw.body[input].ty.clone(), dest: ty, ..Default::default() });
+/// `ConcatOptimization` (upstream's canonicalization pattern of the name)
+pub struct ConcatOptimization;
+
+impl<'a, O: TosaRegistry<'a>> Pattern<'a, O> for ConcatOptimization {
+    const NAME: &'static str = "ConcatOptimization";
+
+    fn matches(op: &O) -> bool {
+        Contains::<tosa::ConcatOp<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let &[input] = b.operands(op) else { return false };
+        let ty = result_ty(b, op);
+        if *b.value_type(input) != ty {
+            let st = b.value_type(input).clone();
+            let state = tensor::CastOp::state(tensor::CastOpParts { source: input, source_ty: st, dest: ty }, Vec::new(), None);
+            rw.replace_with(op, tensor::CastOp::default(), state);
         } else {
             rw.replace_op(op, &[input]);
         }
         true
     }
+}
