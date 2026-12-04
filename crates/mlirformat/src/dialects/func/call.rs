@@ -1,5 +1,4 @@
 use super::*;
-use super::_verify::Func as Rules;
 use crate::Attribute;
 use alloc::format;
 
@@ -39,7 +38,7 @@ impl<'a> crate::VerifyOp<'a> for Call<'a> {
             let Some(f) = v.nearest_symbol(name).filter(|f| v.ssa().name(*f) == "func.func") else {
                 return Err(format!("'{name}' does not reference a valid function"));
             };
-            let Some(ft) = Rules::function_type(f) else { return Ok(()) };
+            let Some(Attribute::Type(crate::Type::Function(ft))) = v.ssa().op(f).prop("function_type") else { return Ok(()) };
             if ft.inputs.len() != v.ssa().operands(op).len() {
                 return Err("incorrect number of operands for callee".into());
             }

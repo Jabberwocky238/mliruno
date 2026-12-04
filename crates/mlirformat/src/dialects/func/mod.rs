@@ -28,7 +28,6 @@ mod constant;
 pub use constant::*;
 mod func;
 pub use func::*;
-mod _verify;
 mod r#return;
 pub use r#return::*;
 
