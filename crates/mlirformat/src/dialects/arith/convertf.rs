@@ -15,3 +15,35 @@ pub struct ConvertF<'a> {
     pub in_ty: Type<'a>,
     pub out: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept convertf_upstream {
+            input: r#"func.func @test_convertf(%arg0 : f16) -> bf16 {
+  %0 = arith.convertf %arg0 : f16 to bf16
+  return %0 : bf16
+}
+"#,
+            custom: r#"module {
+  func.func @test_convertf(%arg0: f16) -> bf16 {
+    %0 = arith.convertf %arg0 : f16 to bf16
+    return %0 : bf16
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f16) -> bf16, sym_name = "test_convertf"}> ({
+  ^bb0(%arg0: f16):
+    %0 = "arith.convertf"(%arg0) : (f16) -> bf16
+    "func.return"(%0) : (bf16) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

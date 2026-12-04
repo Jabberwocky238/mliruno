@@ -21,7 +21,7 @@ def first_op(d):
     for f in sorted(d.glob("*.rs")):
         if f.name.startswith("_") or f.name == "mod.rs":
             continue
-        m = re.search(r'#\[mlir::op\("([^"]+)"', f.read_text())
+        m = re.search(r'#\[mlir::op\(\s*"([^"]+)"', f.read_text())
         if m:
             return m[1]
     return None

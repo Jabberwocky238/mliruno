@@ -31,7 +31,7 @@ BUSY = set(subprocess.run(["git", "diff", "--name-only"], capture_output=True, t
 
 
 def ods_of(text, name):
-    head = re.search(r'#\[mlir::op\("' + re.escape(name) + r'"([^\n]*)\)\]', text)
+    head = re.search(r'#\[mlir::op\(\s*"' + re.escape(name) + r'"([^\n]*)\)\]', text)
     out = {}
     if not head:
         return out
@@ -320,7 +320,7 @@ def main():
         t = f.read_text()
         if "mlir_cases!" not in t or str(f.relative_to(Path(__file__).parents[2])) in BUSY:
             continue
-        for m in re.finditer(r'#\[mlir::op\("([^"]+)"', t):
+        for m in re.finditer(r'#\[mlir::op\(\s*"([^"]+)"', t):
             if opts.dialect and m[1].split(".")[0] not in opts.dialect:
                 continue
             d = vc.decl(t, m[1])

@@ -78,6 +78,8 @@ INPUTS.update({
 })
 
 
+INPUTS["cf.cond_br"] = "func.func @f(%c: i1, %x: i32) -> i32 {\n  cf.cond_br %c, ^bb1(%x : i32), ^bb2\n^bb1(%a: i32):\n  return %a : i32\n^bb2:\n  return %x : i32\n}\n"
+
 def op_files():
     out = {}
     for f in sorted((FMT / "src/dialects").rglob("*.rs")):
@@ -86,7 +88,7 @@ def op_files():
         t = f.read_text()
         if str(f.relative_to(Path(__file__).parents[2])) in BUSY:
             continue
-        for m in re.finditer(r'#\[mlir::op\("([^"]+)"', t):
+        for m in re.finditer(r'#\[mlir::op\(\s*"([^"]+)"', t):
             out[m[1]] = f
     return out
 

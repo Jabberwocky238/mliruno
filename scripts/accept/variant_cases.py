@@ -30,7 +30,7 @@ BUSY = set(subprocess.run(["git", "diff", "--name-only"], capture_output=True, t
 def decl(text, name):
     """(operand groups [(name, variadic)], result groups [(name, variadic)], props
     [(key, checked)]) of `#[mlir::op("name")]` in `text`"""
-    m = re.search(r'#\[mlir::op\("' + re.escape(name) + r'"([^\n]*)\)\]\s*pub struct \w+(?:<[^>]*>)?\s*\{(.*?)\n\}', text, re.S)
+    m = re.search(r'#\[mlir::op\(\s*"' + re.escape(name) + r'"([^\n]*)\)\]\s*pub struct \w+(?:<[^>]*>)?\s*\{(.*?)\n\}', text, re.S)
     if not m:
         return None
     head, body = m[1], m[2]
@@ -228,7 +228,7 @@ def main():
         t = f.read_text()
         if "mlir_cases!" not in t or str(f.relative_to(Path(__file__).parents[2])) in BUSY:
             continue
-        for m in re.finditer(r'#\[mlir::op\("([^"]+)"', t):
+        for m in re.finditer(r'#\[mlir::op\(\s*"([^"]+)"', t):
             if opts.dialect and m[1].split(".")[0] not in opts.dialect:
                 continue
             d = decl(t, m[1])

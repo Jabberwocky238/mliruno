@@ -61,7 +61,7 @@ def op_files():
     """op name -> its file"""
     out = {}
     for f in (FMT / "src/dialects").rglob("*.rs"):
-        for m in re.finditer(r'#\[mlir::op\("([^"]+)"', f.read_text()):
+        for m in re.finditer(r'#\[mlir::op\(\s*"([^"]+)"', f.read_text()):
             out.setdefault(m[1], f)
     return out
 

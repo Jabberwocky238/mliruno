@@ -63,7 +63,7 @@ TYPES = ["i32", "i64", "i1", "f32", "f16", "index", "vector<4xf32>", "vector<4xi
 
 
 def struct_of(text, name):
-    m = re.search(r'#\[mlir::op\("' + re.escape(name) + r'"[^\n]*\)\]\s*pub struct \w+(?:<[^>]*>)?\s*\{(.*?)\n\}', text, re.S)
+    m = re.search(r'#\[mlir::op\(\s*"' + re.escape(name) + r'"[^\n]*\)\]\s*pub struct \w+(?:<[^>]*>)?\s*\{(.*?)\n\}', text, re.S)
     return m[1] if m else None
 
 
@@ -72,7 +72,7 @@ def decl(text, name):
     body = struct_of(text, name)
     if body is None:
         return None
-    head = re.search(r'#\[mlir::op\("' + re.escape(name) + r'"([^\n]*)\)\]', text)[1]
+    head = re.search(r'#\[mlir::op\(\s*"' + re.escape(name) + r'"([^\n]*)\)\]', text)[1]
     results = re.search(r"results\(([^)]*)\)", head)
     results = [r.strip() for r in results[1].split(",") if r.strip()] if results else []
     fields = re.findall(r"((?:#\[[^\n]*\]\s*)*)pub (\w+): ([^,\n]+),", body)
@@ -172,7 +172,7 @@ def main():
         t = f.read_text()
         if "mlir_cases!" in t or str(f.relative_to(Path(__file__).parents[2])) in BUSY:
             continue
-        for m in re.finditer(r'#\[mlir::op\("([^"]+)"', t):
+        for m in re.finditer(r'#\[mlir::op\(\s*"([^"]+)"', t):
             if not opts.dialect or m[1].split(".")[0] in opts.dialect:
                 todo.append((m[1], f))
     with ThreadPoolExecutor(opts.jobs) as pool:

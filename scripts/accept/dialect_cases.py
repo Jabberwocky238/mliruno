@@ -37,7 +37,7 @@ def ops_of(d):
     for f in (DIALECTS / d).glob("*.rs"):
         if f.name.startswith("_") or f.name == "mod.rs":
             continue
-        out |= set(re.findall(r'#\[mlir::op\("([^"]+)"', f.read_text()))
+        out |= set(re.findall(r'#\[mlir::op\(\s*"([^"]+)"', f.read_text()))
     return out
 
 

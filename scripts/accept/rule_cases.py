@@ -32,7 +32,7 @@ def rules(d):
         if f.name.startswith("_") or f.name == "mod.rs":
             continue
         t = f.read_text()
-        for m in re.finditer(r'#\[mlir::op\("([^"]+)"([^\n]*)\)\]', t):
+        for m in re.finditer(r'#\[mlir::op\(\s*"([^"]+)"([^\n]*)\)\]', t):
             tm = re.search(r"\btraits\(([^\n]*?)\)(?:, \w+\(|, \w+ = |\)\]|$)", m[2])
             tr = tm[1] if tm else ""
             if re.search(r"\bIsTerminator\b", tr):
@@ -52,7 +52,7 @@ def struct_names(d):
     for f in DIALECTS.rglob("*.rs"):
         if f.name.startswith("_") or f.name == "mod.rs":
             continue
-        for m in re.finditer(r'#\[mlir::op\("([^"]+)"[^\n]*\)\]\s*pub struct (\w+)', f.read_text()):
+        for m in re.finditer(r'#\[mlir::op\(\s*"([^"]+)"[^\n]*\)\]\s*pub struct (\w+)', f.read_text()):
             out.setdefault(m[2], m[1])
     return out
 
@@ -153,7 +153,7 @@ def implicit_terms(d):
     own = {}
     for f in (DIALECTS / d).glob("*.rs"):
         if not f.name.startswith("_") and f.name != "mod.rs":
-            for m in re.finditer(r'#\[mlir::op\("([^"]+)"[^\n]*\)\]\s*pub struct (\w+)', f.read_text()):
+            for m in re.finditer(r'#\[mlir::op\(\s*"([^"]+)"[^\n]*\)\]\s*pub struct (\w+)', f.read_text()):
                 own[m[2]] = m[1]
     out = set()
     for f in (DIALECTS / d).glob("*.rs"):

@@ -21,3 +21,44 @@ pub struct CondBr<'a> {
     pub true_types: Vec<Type<'a>>,
     pub false_types: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept cond_br_hand {
+            input: r#"func.func @f(%c: i1, %x: i32) -> i32 {
+  cf.cond_br %c, ^bb1(%x : i32), ^bb2
+^bb1(%a: i32):
+  return %a : i32
+^bb2:
+  return %x : i32
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i1, %arg1: i32) -> i32 {
+    cf.cond_br %arg0, ^bb1(%arg1 : i32), ^bb2
+  ^bb1(%0: i32):  // pred: ^bb0
+    return %0 : i32
+  ^bb2:  // pred: ^bb0
+    return %arg1 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1, i32) -> i32, sym_name = "f"}> ({
+  ^bb0(%arg0: i1, %arg1: i32):
+    "cf.cond_br"(%arg0, %arg1)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 1, 0>}> : (i1, i32) -> ()
+  ^bb1(%0: i32):  // pred: ^bb0
+    "func.return"(%0) : (i32) -> ()
+  ^bb2:  // pred: ^bb0
+    "func.return"(%arg1) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

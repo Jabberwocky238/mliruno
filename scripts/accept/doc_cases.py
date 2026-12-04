@@ -174,7 +174,7 @@ def main():
         t = f.read_text()
         if "mlir_cases!" in t or str(f.relative_to(Path(__file__).parents[2])) in BUSY:
             continue
-        for m in re.finditer(r'#\[mlir::op\("([^"]+)"', t):
+        for m in re.finditer(r'#\[mlir::op\(\s*"([^"]+)"', t):
             if not opts.dialect or m[1].split(".")[0] in opts.dialect:
                 todo.append((m[1], f))
     want = {name: f for name, f in todo}
@@ -183,7 +183,7 @@ def main():
         if f.name.startswith("_") or f.name == "mod.rs":
             continue
         t = f.read_text()
-        for m in re.finditer(r'#\[mlir::op\("([^"]+)"', t):
+        for m in re.finditer(r'#\[mlir::op\(\s*"([^"]+)"', t):
             for body in examples(t, m[1]):
                 ops = [o for o in want if o in body]
                 if ops:

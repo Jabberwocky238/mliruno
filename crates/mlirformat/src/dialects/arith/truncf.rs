@@ -15,3 +15,35 @@ pub struct TruncF<'a> {
     pub in_ty: Type<'a>,
     pub out: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept truncf_upstream {
+            input: r#"func.func @truncf(%arg0: bf16) {
+  %0 = arith.truncf %arg0 : bf16 to f4E2M1FN
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @truncf(%arg0: bf16) {
+    %0 = arith.truncf %arg0 : bf16 to f4E2M1FN
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (bf16) -> (), sym_name = "truncf"}> ({
+  ^bb0(%arg0: bf16):
+    %0 = "arith.truncf"(%arg0) : (bf16) -> f4E2M1FN
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}
