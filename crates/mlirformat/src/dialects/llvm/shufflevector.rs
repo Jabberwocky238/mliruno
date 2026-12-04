@@ -6,6 +6,7 @@ use super::*;
 /// Generic form only (directive `custom<ShuffleType>`).
 #[mlir::op(
     "llvm.shufflevector",
+    custom,
     results(res),
     traits(
         AlwaysSpeculatableImplTrait,
@@ -41,6 +42,61 @@ pub struct ShuffleVectorOp<'a> {
     pub mask: Attribute<'a>,
     pub v1_ty: Type<'a>,
     pub res: Type<'a>,
+}
+
+/// `llvm.shufflevector %a, %b [0, 1] {..} : vector<..>`
+impl<'a> crate::Parse<'a> for ShuffleVectorOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let v1 = p.value()?;
+        p.expect(",")?;
+        let v2 = p.value()?;
+        p.expect("[")?;
+        let mask: alloc::vec::Vec<i64> = p.list("]", |p| p.number())?;
+        let mut dict = p.opt_dict()?;
+        p.expect(":")?;
+        let v1_ty = p.ty()?;
+        let n = mask.len() as i64;
+        let res = match &v1_ty {
+            Type::Shaped(s) if s.kind == crate::ShapedKind::Vector => {
+                let scalable = s.shape.as_ref().is_some_and(|d| d.iter().any(|d| matches!(d, crate::Dim::Scalable(_))));
+                let mut r = (**s).clone();
+                r.shape = Some(alloc::vec![if scalable { crate::Dim::Scalable(n) } else { crate::Dim::Static(n) }]);
+                Type::Shaped(alloc::boxed::Box::new(r))
+            }
+            Type::Extended(e) if e.name == "llvm.vec" && let Some(r) = llvm_vec_of(e.body.as_deref().unwrap_or(""), n) => r,
+            _ => return p.err("expected an LLVM compatible vector type"),
+        };
+        dict.push(crate::op::named("mask", Attribute::dense_i32(&mask)));
+        let mut op = ShuffleVectorOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        let parts = ShuffleVectorOpParts { v1, v2, v1_ty, res };
+        Ok((op, ShuffleVectorOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for ShuffleVectorOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = ShuffleVectorOp::parts(p.ssa(), op);
+        if p.ssa().value_type(parts.v2) != &parts.v1_ty {
+            return p.generic(op);
+        }
+        let Some(mask) = self.mask.dense_values() else { return p.generic(op) };
+        let attrs = crate::op::visible(p, op, &["mask"]);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_char(' ')?;
+        p.value(parts.v1)?;
+        p.write_str(", ")?;
+        p.value(parts.v2)?;
+        p.write_str(" [")?;
+        for (i, m) in mask.iter().enumerate() {
+            write!(p, "{}{m}", if i > 0 { ", " } else { "" })?;
+        }
+        p.write_char(']')?;
+        p.attr_dict("", &attrs, &[])?;
+        // (`custom<ShuffleType>` after it prints nothing, its space before it stays)
+        write!(p, " : {} ", parts.v1_ty)
+    }
 }
 
 #[cfg(test)]

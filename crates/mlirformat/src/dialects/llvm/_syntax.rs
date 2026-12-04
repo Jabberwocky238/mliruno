@@ -259,7 +259,6 @@ pub(super) fn parse_shuffle<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O
     Ok(Operation { name: "llvm.shufflevector".into(), operands: vec![a, b], properties, attributes, ty: FunctionType { inputs: vec![t.clone(), t], results: vec![result] }, loc, ..Operation::default() })
 }
 
-#[cfg(any())] // phase 4 2c: gated
 /// `!llvm.vec<n x T>` (`!llvm.vec<? x n x T>` scalable) of the elements of `!llvm.vec<body>`
 pub(super) fn llvm_vec_of(body: &str, n: i64) -> Option<Type<'static>> {
     let body = body.trim();
