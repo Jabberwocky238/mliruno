@@ -81,7 +81,7 @@ impl<'a> crate::VerifyOp<'a> for AssumingOp<'a> {
             {
                 return Err(format!(
                     "along control flow edge from Operation shape.assuming_yield to Operation shape.assuming: region branch point has {} operands, but region successor needs {} inputs",
-                    y.operands.len(),
+                    ir.operands(y).len(),
                     v.ssa().results(op).len()
                 ));
             }

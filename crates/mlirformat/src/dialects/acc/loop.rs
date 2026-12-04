@@ -228,7 +228,7 @@ impl<'a> crate::VerifyOp<'a> for LoopOp<'a> {
             {
                 return Err(alloc::format!(
                     "along control flow edge from Operation acc.yield to Operation acc.loop: region branch point has {} operands, but region successor needs {} inputs",
-                    y.operands.len(),
+                    ir.operands(y).len(),
                     v.ssa().results(op).len()
                 ));
             }

@@ -45,16 +45,16 @@ pub struct ExecuteOp<'a> {
     pub body_results: Vec<Type<'a>>,
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> ExecuteOp<'a> {
-    pub(super) fn token() -> Type<'a> {
+    /// `!async.token`
+    pub(super) fn token_type() -> Type<'a> {
         Type::Extended(Box::new(Extended { name: "async.token".into(), body: None, params: Vec::new() }))
     }
 
     /// What a value of `!async.value<T>` is when it is there: `T`
     pub(super) fn unwrapped(t: &Type<'_>) -> Option<Type<'static>> {
         match t {
-            Type::Extended(e) if e.name == "async.value" => crate::Parser::read(e.inner()?, |p| p.ty()).ok().map(|t| t.owned()),
+            Type::Extended(e) if e.name == "async.value" => crate::parse::Parser::<'_, '_, crate::parse::NoOps>::read(e.inner()?, |p| p.ty()).ok().map(|t| t.owned()),
             _ => None,
         }
     }
@@ -119,7 +119,7 @@ impl<'a> Parse<'a> for ExecuteOp<'a> {
         };
         let attrs = if p.eat_kw("attributes") { p.dict()? } else { Vec::new() };
         let body_region = p.region_with_entry(args)?;
-        let (__dependencies_ty, __dependencies, __body_operands, __body_operands_ty, __body_region, __token, __body_results, __attrs, __loc,) = (ExecuteOp::token(), dependencies, body_operands, body_operands_ty, body_region, ExecuteOp::token(), body_results, attrs, p.opt_loc()?,);
+        let (__dependencies_ty, __dependencies, __body_operands, __body_operands_ty, __body_region, __token, __body_results, __attrs, __loc,) = (ExecuteOp::token_type(), dependencies, body_operands, body_operands_ty, body_region, ExecuteOp::token_type(), body_results, attrs, p.opt_loc()?,);
         let op = ExecuteOp { ..Default::default() };
         let state = ExecuteOp::state(ExecuteOpParts { dependencies: __dependencies, body_operands: __body_operands, body_region: __body_region, dependencies_ty: __dependencies_ty, body_operands_ty: __body_operands_ty, token: __token, body_results: __body_results }.typed(p), __attrs, __loc);
         Ok((op, state))
