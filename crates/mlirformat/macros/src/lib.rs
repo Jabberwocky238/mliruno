@@ -3,6 +3,7 @@ use syn::{Error, ItemEnum, ItemStruct, parse_macro_input};
 
 mod cases;
 mod dialect;
+mod mlir_cases;
 mod op;
 mod syntax;
 
@@ -30,4 +31,12 @@ pub fn cases(item: TokenStream) -> TokenStream {
 pub fn syntax(input: TokenStream) -> TokenStream {
     let rules = parse_macro_input!(input as syntax::Rules);
     rules.expand().unwrap_or_else(Error::into_compile_error).into()
+}
+
+/// The unit tests of an op or a dialect (`accept` / `reject_parse` / `reject_verify` cases),
+/// their expectations `mlir-opt`'s
+#[proc_macro]
+pub fn mlir_cases(input: TokenStream) -> TokenStream {
+    let cases = parse_macro_input!(input as mlir_cases::Cases);
+    cases.expand().unwrap_or_else(Error::into_compile_error).into()
 }
