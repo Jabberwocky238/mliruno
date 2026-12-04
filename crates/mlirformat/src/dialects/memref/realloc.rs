@@ -57,7 +57,7 @@ use super::*;
 /// %4 = memref.load %new[%index] : memref<124xf32> // ok
 /// %5 = memref.load %old[%index] : memref<64xf32>  // undefined behavior
 /// ```
-#[mlir::op("memref.realloc", format = "$source (`(` $dynamicResultSize^ `)`)? attr-dict `:` type($source) `to` qualified(type($result))", results(result), effects(free(operand = 0), alloc(result = 0)), types("dynamicResultSize" = Tp::Index))]
+#[mlir::op("memref.realloc", format = "$source (`(` $dynamicResultSize^ `)`)? attr-dict `:` type($source) `to` qualified(type($result))", results(result), effects(free(operand = 0), alloc(result = 0)), types("source" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token)), Tp::HasRank, Tp::Rank(Cmp::Eq, 1)]), "dynamicResultSize" = Tp::Index))]
 pub struct ReallocOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

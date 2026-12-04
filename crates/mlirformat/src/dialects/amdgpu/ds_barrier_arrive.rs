@@ -18,7 +18,7 @@ use super::*;
 /// ```
 ///
 /// This operation is only available on gfx1250+.
-#[mlir::op("amdgpu.ds_barrier_arrive", format = "$base `[` $indices `]` `,` $count attr-dict `:` type($base) `,` type($count) `->` type($out)", results(out), effects(read(operand = 0), write(operand = 0)), types("indices" = Tp::Index, "count" = Tp::Int(Some(64), Some(Sign::Signless)), "out" = Tp::Dialect("amdgpu.ds_barrier_state")))]
+#[mlir::op("amdgpu.ds_barrier_arrive", format = "$base `[` $indices `]` `,` $count attr-dict `:` type($base) `,` type($count) `->` type($out)", results(out), effects(read(operand = 0), write(operand = 0)), types("base" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Dialect("amdgpu.ds_barrier_state"))]), "indices" = Tp::Index, "count" = Tp::Int(Some(64), Some(Sign::Signless)), "out" = Tp::Dialect("amdgpu.ds_barrier_state")))]
 pub struct DsBarrierArriveOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,

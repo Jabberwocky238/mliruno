@@ -25,7 +25,7 @@ use super::*;
 /// gpu.subgroup_mma_store_matrix %D, %sg[%i,%j] : { leadDimension = 32 : i32}
 ///                 : !gpu.mma_matrix<16x16xf16, "COp">, memref<32x32xf16, 3>
 /// ```
-#[mlir::op("gpu.subgroup_mma_store_matrix", format = "$src`,` $dstMemref`[`$indices`]` attr-dict `:` type($src)`,` type($dstMemref)", effects(write(op), write(operand = 1)), ods("leadDimension" = C::Index, "transpose" = C::Unit), types("indices" = Tp::Index))]
+#[mlir::op("gpu.subgroup_mma_store_matrix", format = "$src`,` $dstMemref`[`$indices`]` attr-dict `:` type($src)`,` type($dstMemref)", effects(write(op), write(operand = 1)), ods("leadDimension" = C::Index, "transpose" = C::Unit), types("dstMemref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Signless)), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Signless)), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Rank(Cmp::Eq, 1)])]))]), "indices" = Tp::Index))]
 pub struct SubgroupMmaStoreMatrixOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

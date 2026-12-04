@@ -19,7 +19,7 @@ use super::*;
 ///
 /// See `amdgpu.raw_buffer_load` for a description of how the underlying
 /// instruction is constructed.
-#[mlir::op("amdgpu.raw_buffer_store", format = "attr-dict $value `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) (`,` type($indices)^)?", traits(AttrSizedOperandSegments), effects(write(operand = 1)), ods("boundsCheck" = C::Bool, "indexOffset" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), types("value" = Tp::Not(&Tp::Token), "indices" = Tp::Int(Some(32), Some(Sign::Signless)), "sgprOffset" = Tp::Int(Some(32), Some(Sign::Signless))), matches("all of {value, memref} have same element type" = Same(What::Elem, &["value", "memref"])))]
+#[mlir::op("amdgpu.raw_buffer_store", format = "attr-dict $value `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) (`,` type($indices)^)?", traits(AttrSizedOperandSegments), effects(write(operand = 1)), ods("boundsCheck" = C::Bool, "indexOffset" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), types("value" = Tp::Not(&Tp::Token), "memref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "indices" = Tp::Int(Some(32), Some(Sign::Signless)), "sgprOffset" = Tp::Int(Some(32), Some(Sign::Signless))), matches("all of {value, memref} have same element type" = Same(What::Elem, &["value", "memref"])))]
 pub struct RawBufferStoreOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

@@ -17,7 +17,7 @@ use super::*;
 /// %2 = memref.view %0[%c16384][] : memref<?xi8, #gpu.address_space<workgroup>>
 ///                         to memref<32x64xf32, #gpu.address_space<workgroup>>
 /// ```
-#[mlir::op("gpu.dynamic_shared_memory", format = "attr-dict `:` type($resultMemref)", results(result_memref), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::MemRef]))]
+#[mlir::op("gpu.dynamic_shared_memory", format = "attr-dict `:` type($resultMemref)", results(result_memref), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::MemRef]), types("resultMemref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Int(Some(8), Some(Sign::Signless))), Tp::HasRank, Tp::Rank(Cmp::Eq, 1)])))]
 pub struct DynamicSharedMemoryOp<'a> {
     #[dtype(name = "resultMemref")]
     pub result_memref: Type<'a>,

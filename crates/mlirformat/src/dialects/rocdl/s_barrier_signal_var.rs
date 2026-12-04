@@ -11,7 +11,7 @@ use super::*;
 /// // Signal a named barrier with variable ID.
 /// rocdl.s.barrier.signal.var %ptr member_cnt = 1 : !llvm.ptr<3>
 /// ```
-#[mlir::op("rocdl.s.barrier.signal.var", format = "$ptr `member_cnt` `=` $memberCnt attr-dict `:` qualified(type($ptr))", ods("memberCnt" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }))]
+#[mlir::op("rocdl.s.barrier.signal.var", format = "$ptr `member_cnt` `=` $memberCnt attr-dict `:` qualified(type($ptr))", ods("memberCnt" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), types("ptr" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)])))]
 pub struct BarrierSignalVarOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,

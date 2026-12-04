@@ -16,7 +16,7 @@ use super::*;
 /// %0 = nvgpu.ldmatrix %sm[%c0, %c0] {numTiles = 4 : i32, transpose = false} :
 ///   memref<?x?xf16, 3> -> vector<4x2xf16>
 /// ```
-#[mlir::op("nvgpu.ldmatrix", format = "$srcMemref`[` $indices `]` attr-dict `:` type($srcMemref) `->` type($res)", results(res), effects(read(op), read(operand = 0)), ods("transpose" = C::Bool, "numTiles" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(results = [K::Vector]), types("indices" = Tp::Index, "res" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op("nvgpu.ldmatrix", format = "$srcMemref`[` $indices `]` attr-dict `:` type($srcMemref) `->` type($res)", results(res), effects(read(op), read(operand = 0)), ods("transpose" = C::Bool, "numTiles" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(results = [K::Vector]), types("srcMemref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "indices" = Tp::Index, "res" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct LdMatrixOp<'a> {
     #[slot(src_memref_ty, name = "srcMemref")]
     pub src_memref: ValueId,

@@ -15,7 +15,7 @@ use super::*;
 /// views or create an actual copy. Mutating the source or result
 /// of the clone operation after the clone operation thus leads to undefined
 /// behavior.
-#[mlir::op("bufferization.clone", format = "$input attr-dict `:` type($input) `to` type($output)", results(output), effects(read(operand = 0), write(result = 0), alloc(result = 0)), kinds(operands = [K::MemRef]))]
+#[mlir::op("bufferization.clone", format = "$input attr-dict `:` type($input) `to` type($output)", results(output), effects(read(operand = 0), write(result = 0), alloc(result = 0)), kinds(operands = [K::MemRef]), types("input" = Tp::And(&[Tp::BaseMemRef, Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct CloneOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

@@ -18,7 +18,7 @@ use super::*;
 /// ```mlir
 /// %1 = sparse_tensor.values %0 : tensor<64x64xf64, #CSR> to memref<?xf64>
 /// ```
-#[mlir::op("sparse_tensor.values", format = "$tensor attr-dict `:` type($tensor) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Tensor], results = [K::MemRef]), types("tensor" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op("sparse_tensor.values", format = "$tensor attr-dict `:` type($tensor) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Tensor], results = [K::MemRef]), types("tensor" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token)), Tp::HasRank, Tp::Rank(Cmp::Ge, 1)])))]
 pub struct ToValuesOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,

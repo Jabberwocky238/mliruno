@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("arm_sme.intr.write.horiz", ods("tile_id" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer, K::Vector, K::Vector]), matches("all of {predicate, vector} have same shape" = Same(What::Shape, &["predicate", "vector"])))]
+#[mlir::op("arm_sme.intr.write.horiz", ods("tile_id" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer, K::Vector, K::Vector]), types("tile_slice_index" = Tp::Int(Some(32), Some(Sign::Signless)), "predicate" = Tp::And(&[Tp::ScalableVector, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless))), Tp::Or(&[Tp::NumElements(Cmp::Eq, 16), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 1)])]), "vector" = Tp::And(&[Tp::ScalableVector, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), Some(Sign::Signless)), Tp::Int(Some(16), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless)), Tp::Int(Some(128), Some(Sign::Signless)), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 16), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 1)])])), matches("all of {predicate, vector} have same shape" = Same(What::Shape, &["predicate", "vector"])))]
 pub struct aarch64_sme_write_horiz<'a> {
     #[slot(tile_slice_index_ty)]
     pub tile_slice_index: ValueId,

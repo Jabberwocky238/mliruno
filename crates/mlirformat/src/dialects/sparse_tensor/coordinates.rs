@@ -19,7 +19,7 @@ use super::*;
 /// %1 = sparse_tensor.coordinates %0 { level = 1 : index }
 ///    : tensor<64x64xf64, #CSR> to memref<?xindex>
 /// ```
-#[mlir::op("sparse_tensor.coordinates", format = "$tensor attr-dict `:` type($tensor) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Tensor], results = [K::MemRef]), types("tensor" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op("sparse_tensor.coordinates", format = "$tensor attr-dict `:` type($tensor) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Tensor], results = [K::MemRef]), types("tensor" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token)), Tp::HasRank, Tp::Rank(Cmp::Ge, 1)])))]
 pub struct ToCoordinatesOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,

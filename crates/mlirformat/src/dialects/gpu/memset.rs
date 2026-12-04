@@ -17,7 +17,7 @@ use super::*;
 /// ```mlir
 /// %token = gpu.memset async [%dep] %dst, %value : memref<?xf32, 1>, f32
 /// ```
-#[mlir::op("gpu.memset", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $dst`,` $value `:` type($dst)`,` type($value) attr-dict", results(async_token), effects(write(operand = 1)), matches("all of {dst, value} have same element type" = Same(What::Elem, &["dst", "value"])))]
+#[mlir::op("gpu.memset", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $dst`,` $value `:` type($dst)`,` type($value) attr-dict", results(async_token), effects(write(operand = 1)), types("dst" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "value" = Tp::Not(&Tp::Token)), matches("all of {dst, value} have same element type" = Same(What::Elem, &["dst", "value"])))]
 pub struct MemsetOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,

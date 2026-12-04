@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("arm_sve.intr.dupq_lane", results(res), ods("lane" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Vector]))]
+#[mlir::op("arm_sve.intr.dupq_lane", results(res), ods("lane" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Vector]), types("v" = Tp::And(&[Tp::ScalableVector, Tp::Rank(Cmp::Eq, 1)])))]
 pub struct DupQLaneIntrOp<'a> {
     #[slot(v_ty)]
     pub v: ValueId,

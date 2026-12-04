@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("arm_sme.intr.str", effects(write(operand = 1)), kinds(operands = [K::Integer, K::Any, K::Integer]))]
+#[mlir::op("arm_sme.intr.str", effects(write(operand = 1)), kinds(operands = [K::Integer, K::Any, K::Integer]), types("index" = Tp::Int(Some(32), Some(Sign::Signless)), "store_address" = Tp::Dialect("llvm.ptr"), "offset" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct aarch64_sme_str<'a> {
     #[slot(index_ty)]
     pub index: ValueId,

@@ -9,7 +9,7 @@ use super::*;
 ///
 /// This operation can optionally return an `!mpi.retval` value that can be used
 /// to check for errors.
-#[mlir::op("mpi.send", format = "`(` $ref `,` $tag `,` $dest `,` $comm `)` attr-dict `:` type($ref) `,` type($tag) `,` type($dest)(`->` type($retval)^)?", results(retval), effects(read(op), write(op), read(operand = 0)), kinds(operands = [K::MemRef, K::Integer, K::Integer, K::Any]), types("tag" = Tp::Int(Some(32), Some(Sign::Signless)), "dest" = Tp::Int(Some(32), Some(Sign::Signless)), "comm" = Tp::Dialect("mpi.comm"), "retval" = Tp::Dialect("mpi.retval")))]
+#[mlir::op("mpi.send", format = "`(` $ref `,` $tag `,` $dest `,` $comm `)` attr-dict `:` type($ref) `,` type($tag) `,` type($dest)(`->` type($retval)^)?", results(retval), effects(read(op), write(op), read(operand = 0)), kinds(operands = [K::MemRef, K::Integer, K::Integer, K::Any]), types("ref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "tag" = Tp::Int(Some(32), Some(Sign::Signless)), "dest" = Tp::Int(Some(32), Some(Sign::Signless)), "comm" = Tp::Dialect("mpi.comm"), "retval" = Tp::Dialect("mpi.retval")))]
 pub struct SendOp<'a> {
     #[slot(ref_ty, name = "ref")]
     pub ref_: ValueId,

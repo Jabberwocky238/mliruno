@@ -1,7 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("rocdl.ds.read.tr8.b64", format = "$ptr attr-dict `:` type($ptr) `->` type($res)", results(res), effects(read(operand = 0)))]
+#[mlir::op("rocdl.ds.read.tr8.b64", format = "$ptr attr-dict `:` type($ptr) `->` type($res)", results(res), effects(read(operand = 0)), types("ptr" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)])))]
 pub struct ds_read_tr8_b64<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,

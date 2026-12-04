@@ -10,7 +10,7 @@ use super::*;
 /// // Prefetch from flat memory into cache.
 /// rocdl.flat.prefetch %ptr, 0 : !llvm.ptr
 /// ```
-#[mlir::op("rocdl.flat.prefetch", format = "$ptr `,` custom<CachePolicy>($cachePolicy) attr-dict `:` qualified(type($ptr))", effects(write(operand = 0), read(operand = 0)), ods("cachePolicy" = C::AnyOf(&[C::Dialect("rocdl.gfx12_cache_policy"), C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }])))]
+#[mlir::op("rocdl.flat.prefetch", format = "$ptr `,` custom<CachePolicy>($cachePolicy) attr-dict `:` qualified(type($ptr))", effects(write(operand = 0), read(operand = 0)), ods("cachePolicy" = C::AnyOf(&[C::Dialect("rocdl.gfx12_cache_policy"), C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }])), types("ptr" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(0)])))]
 pub struct FlatPrefetchOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,

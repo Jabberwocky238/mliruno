@@ -229,10 +229,14 @@ def split_list(text: str) -> list[str]:
 
 def constraint(j: dict, d: str, types: dict[str, str]) -> str | None:
     c = j[d]
+    # `Arg<T, ..>` / `Res<T, ..>`: T's
+    while "Arg" in c.get("!superclasses", []) and isinstance(c.get("constraint"), dict):
+        c = j[c["constraint"]["def"]]
     sc = c.get("!superclasses", [])
     if "TypeConstraint" not in sc:
         return None
-    while "baseType" in c and isinstance(c["baseType"], dict):
+    # (its own predicate where it has one: a `baseType` may be wider, as `MemRefRankOf`'s)
+    while not isinstance(c.get("predicate"), dict) and isinstance(c.get("baseType"), dict):
         c = j[c["baseType"]["def"]]
     p = c.get("predicate")
     if not p:

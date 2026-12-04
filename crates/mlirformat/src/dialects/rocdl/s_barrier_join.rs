@@ -9,7 +9,7 @@ use super::*;
 /// // Join a named barrier.
 /// rocdl.s.barrier.join %ptr : !llvm.ptr<3>
 /// ```
-#[mlir::op("rocdl.s.barrier.join", format = "$ptr attr-dict `:` qualified(type($ptr))")]
+#[mlir::op("rocdl.s.barrier.join", format = "$ptr attr-dict `:` qualified(type($ptr))", types("ptr" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)])))]
 pub struct BarrierJoinOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,

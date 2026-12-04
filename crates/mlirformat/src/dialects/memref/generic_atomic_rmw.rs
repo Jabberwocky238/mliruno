@@ -3,7 +3,7 @@ use super::*;
 
 /// `memref.generic_atomic_rmw %m[%i] : t { ^bb0(%cur: e): .. } {attrs}` (MemRefOps.cpp): the
 /// result the memref's element
-#[mlir::op("memref.generic_atomic_rmw", custom, results(result), traits(SingleBlock, SingleBlockImplicitTerminator = crate::dialects::memref::AtomicYieldOp), effects(read(operand = 0), write(operand = 0)), types("indices" = Tp::Index, "result" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat])), matches("result type matches element type of memref" = With("memref", "result", Xf::Elem)))]
+#[mlir::op("memref.generic_atomic_rmw", custom, results(result), traits(SingleBlock, SingleBlockImplicitTerminator = crate::dialects::memref::AtomicYieldOp), effects(read(operand = 0), write(operand = 0)), types("memref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]))]), "indices" = Tp::Index, "result" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat])), matches("result type matches element type of memref" = With("memref", "result", Xf::Elem)))]
 pub struct GenericAtomicRMWOp<'a> {
     #[slot(memref_ty)]
     pub memref: ValueId,

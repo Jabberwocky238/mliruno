@@ -20,7 +20,7 @@ use super::*;
 ///   // ... operations using %allocated_ptr on the device ...
 ///   omp.target_freemem %device_id, %allocated_ptr : i32, i64
 /// ```
-#[mlir::op("omp.target_freemem", format = "$device `,` $heapref attr-dict `:` type($device) `,` qualified(type($heapref))", effects(free(op), free(operand = 0), free(operand = 1)), kinds(operands = [K::Integer, K::Integer]))]
+#[mlir::op("omp.target_freemem", format = "$device `,` $heapref attr-dict `:` type($device) `,` qualified(type($heapref))", effects(free(op), free(operand = 0), free(operand = 1)), kinds(operands = [K::Integer, K::Integer]), types("device" = Tp::Int(None, None), "heapref" = Tp::Int(Some(64), Some(Sign::Signless))))]
 pub struct TargetFreeMemOp<'a> {
     #[slot(device_ty)]
     pub device: ValueId,

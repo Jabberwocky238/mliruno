@@ -26,7 +26,7 @@ use super::*;
 /// // Async load 4 bytes from fat buffer pointer to LDS.
 /// rocdl.load.async.to.lds %fatBuffer, %shared, 4, 0, 0 : !llvm.ptr<7>, !llvm.ptr<3>
 /// ```
-#[mlir::op("rocdl.load.async.to.lds", format = "$globalPtr `,` $ldsPtr `,` $size `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))", effects(read(operand = 0), write(operand = 1)), ods("size" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "offset" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "aux" = C::AnyOf(&[C::Dialect("rocdl.pre_gfx12_cache_policy"), C::Dialect("rocdl.gfx942_cache_policy"), C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }])))]
+#[mlir::op("rocdl.load.async.to.lds", format = "$globalPtr `,` $ldsPtr `,` $size `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))", effects(read(operand = 0), write(operand = 1)), ods("size" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "offset" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "aux" = C::AnyOf(&[C::Dialect("rocdl.pre_gfx12_cache_policy"), C::Dialect("rocdl.gfx942_cache_policy"), C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }])), types("globalPtr" = Tp::Dialect("llvm.ptr"), "ldsPtr" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)])))]
 pub struct LoadAsyncToLDSOp<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,

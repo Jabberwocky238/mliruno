@@ -45,7 +45,7 @@ use super::*;
 /// %1 = vector.expandload %base[%i, %j], %mask, %pass_thru
 ///    : memref<?x?xf32>, vector<16xi1>, vector<16xf32> into vector<16xf32>
 /// ```
-#[mlir::op("vector.expandload", format = "$base `[` $indices `]` `,` $mask `,` $pass_thru attr-dict `:` type($base) `,` type($mask) `,` type($pass_thru) `into` type($result)", results(result), effects(read(operand = 0)), kinds(results = [K::Vector]), types("indices" = Tp::Index, "mask" = Tp::And(&[Tp::FixedVector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))]), "pass_thru" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op("vector.expandload", format = "$base `[` $indices `]` `,` $mask `,` $pass_thru attr-dict `:` type($base) `,` type($mask) `,` type($pass_thru) `into` type($result)", results(result), effects(read(operand = 0)), kinds(results = [K::Vector]), types("base" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "indices" = Tp::Index, "mask" = Tp::And(&[Tp::FixedVector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Int(Some(1), Some(Sign::Signless)))]), "pass_thru" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))])))]
 pub struct ExpandLoadOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,

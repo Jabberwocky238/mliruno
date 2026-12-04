@@ -34,7 +34,7 @@ use super::*;
 /// will write to.
 ///
 /// Note: only supported on gfx9 and gfx10.
-#[mlir::op("amdgpu.gather_to_lds", format = "(`async` $async^)? $src `[` $srcIndices `]` `,` $dst `[` $dstIndices `]` attr-dict `:` $transferType `,` type($src) `,` type($dst)", traits(AttrSizedOperandSegments), effects(read(operand = 0), write(operand = 2)), ods("transferType" = C::Type(None), "async" = C::Unit), types("srcIndices" = Tp::Index, "dstIndices" = Tp::Index))]
+#[mlir::op("amdgpu.gather_to_lds", format = "(`async` $async^)? $src `[` $srcIndices `]` `,` $dst `[` $dstIndices `]` attr-dict `:` $transferType `,` type($src) `,` type($dst)", traits(AttrSizedOperandSegments), effects(read(operand = 0), write(operand = 2)), ods("transferType" = C::Type(None), "async" = C::Unit), types("src" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "srcIndices" = Tp::Index, "dst" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "dstIndices" = Tp::Index))]
 pub struct GatherToLDSOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

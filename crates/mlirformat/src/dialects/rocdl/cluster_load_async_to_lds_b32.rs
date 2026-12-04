@@ -11,7 +11,7 @@ use super::*;
 /// // Cluster broadcast 32-bit load to LDS.
 /// rocdl.cluster.load.async.to.lds.b32 %src, %dst, 0, 0, %mask : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-#[mlir::op("rocdl.cluster.load.async.to.lds.b32", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($cpol) `,` $mask attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))", effects(read(operand = 0), write(operand = 1)), ods("offset" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "cpol" = C::AnyOf(&[C::Dialect("rocdl.gfx12_cache_policy"), C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }])), kinds(operands = [K::Any, K::Any, K::Integer]), types("mask" = Tp::Int(Some(32), Some(Sign::Signless))))]
+#[mlir::op("rocdl.cluster.load.async.to.lds.b32", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($cpol) `,` $mask attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))", effects(read(operand = 0), write(operand = 1)), ods("offset" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "cpol" = C::AnyOf(&[C::Dialect("rocdl.gfx12_cache_policy"), C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }])), kinds(operands = [K::Any, K::Any, K::Integer]), types("globalPtr" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(1)]), "ldsPtr" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)]), "mask" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct ClusterLoadAsyncToLDSB32Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,

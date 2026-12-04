@@ -3,7 +3,7 @@ use super::*;
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.memmove", effects(write(operand = 0), read(operand = 1)), ods("isVolatile" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Any, K::Any, K::Integer]), types("len" = Tp::Int(None, Some(Sign::Signless))))]
+#[mlir::op("llvm.intr.memmove", effects(write(operand = 0), read(operand = 1)), ods("isVolatile" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Any, K::Any, K::Integer]), types("dst" = Tp::Dialect("llvm.ptr"), "src" = Tp::Dialect("llvm.ptr"), "len" = Tp::Int(None, Some(Sign::Signless))))]
 pub struct MemmoveOp<'a> {
     #[slot(dst_ty)]
     pub dst: ValueId,

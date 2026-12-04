@@ -23,7 +23,7 @@ use super::*;
 /// // 128-bit transpose load from LDS with bf16 result.
 /// %3 = rocdl.ds.load.tr16.b128 %ptr : !llvm.ptr<3> -> vector<8xbf16>
 /// ```
-#[mlir::op("rocdl.ds.load.tr6.b96", format = "$ptr attr-dict `:` qualified(type($ptr)) `->` type($res)", results(res), effects(read(operand = 0)))]
+#[mlir::op("rocdl.ds.load.tr6.b96", format = "$ptr attr-dict `:` qualified(type($ptr)) `->` type($res)", results(res), effects(read(operand = 0)), types("ptr" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)])))]
 pub struct DsLoadTr6_B96<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,

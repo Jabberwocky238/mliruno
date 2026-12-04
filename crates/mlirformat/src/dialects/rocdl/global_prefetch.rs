@@ -10,7 +10,7 @@ use super::*;
 /// // Prefetch from global memory into cache.
 /// rocdl.global.prefetch %ptr, 0 : !llvm.ptr<1>
 /// ```
-#[mlir::op("rocdl.global.prefetch", format = "$ptr `,` custom<CachePolicy>($cachePolicy) attr-dict `:` qualified(type($ptr))", effects(write(operand = 0), read(operand = 0)), ods("cachePolicy" = C::AnyOf(&[C::Dialect("rocdl.gfx12_cache_policy"), C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }])))]
+#[mlir::op("rocdl.global.prefetch", format = "$ptr `,` custom<CachePolicy>($cachePolicy) attr-dict `:` qualified(type($ptr))", effects(write(operand = 0), read(operand = 0)), ods("cachePolicy" = C::AnyOf(&[C::Dialect("rocdl.gfx12_cache_policy"), C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }])), types("ptr" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(1)])))]
 pub struct GlobalPrefetchOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
