@@ -2275,26 +2275,9 @@ impl<'x> Verify<'x> for Operation<'x> {
                 return Err(Invalid::TypeKind { op: self.name.to_string(), what, index, ty: t.to_string() });
             }
         }
-        // each operand and result group against its ODS type constraint
-        if let Some(spec) = spec.filter(|s| !s.types.is_empty())
-            && let Some(schema) = v.opt.template(&self.name).map(|t| (t.schema)())
-            && let Ok(view) = self.view(&schema)
-        {
-            for (name, c) in spec.types {
-                let Some(f) = schema.field(name) else { continue };
-                let (what, tys) = match f.role {
-                    crate::op::Role::Operand { ty, .. } => ("operand", schema.field(ty).and_then(|var| view.types(var).ok())),
-                    crate::op::Role::Type { result: Some(_), .. } => ("result", view.types(f).ok()),
-                    _ => continue,
-                };
-                let index = schema.fields.iter().filter(|g| core::mem::discriminant(&g.role) == core::mem::discriminant(&f.role)).position(|g| g.name == f.name).unwrap_or(0);
-                if let Some(t) = tys.unwrap_or_default().iter().find(|t| c.admits(t) == Some(false)) {
-                    return Err(Invalid::TypeKind { op: self.name.to_string(), what, index, ty: t.to_string() });
-                }
-            }
-        }
-        // the ODS traits relating the types of its values, on values of one type each
-        if let Some(spec) = spec.filter(|s| !s.matches.is_empty())
+        // each operand and result group against its ODS type constraint, then the ODS traits
+        // relating the types of its values
+        if let Some(spec) = spec.filter(|s| !s.types.is_empty() || !s.matches.is_empty())
             && let Some(schema) = v.opt.template(&self.name).map(|t| (t.schema)())
         {
             let view = self.view(&schema).ok();
@@ -2310,11 +2293,27 @@ impl<'x> Verify<'x> for Operation<'x> {
                     }).collect()
                 })
             });
+            // where the view cannot be made (its type variables bound to different types), the
+            // types by position, of the operands where none is variadic and of the results where
+            // none is
+            let fixed: Option<Vec<(&str, &Type<'_>)>> = view.is_none().then(|| {
+                let ops: Vec<&crate::op::Field> = schema.fields.iter().filter(|f| matches!(f.role, crate::op::Role::Operand { .. })).collect();
+                let res: Vec<(usize, &crate::op::Field)> = schema.fields.iter().filter_map(|f| match f.role {
+                    crate::op::Role::Type { result: Some(i), .. } => Some((i, f)),
+                    _ => None,
+                }).collect();
+                let ops = (ops.iter().all(|f| !f.variadic) && ops.len() == self.ty.inputs.len()).then_some(ops).unwrap_or_default();
+                let res = (res.iter().all(|(i, f)| !f.variadic && *i < res.len()) && res.len() == self.ty.results.len()).then_some(res).unwrap_or_default();
+                Some(ops.iter().zip(&self.ty.inputs).map(|(f, t)| (f.name, t)).chain(res.iter().map(|(i, f)| (f.name, &self.ty.results[*i]))).collect())
+            }).flatten();
             // a value's types (a group's all, as ODS compares a range's `getType()`), none where
             // not known; an operand group cut by its sizes may be empty
             let group = |name: &str| -> Option<Vec<Type<'_>>> {
                 if let Some((_, tys)) = cut.as_ref().and_then(|c| c.iter().find(|(n, _)| *n == name)) {
                     return Some(tys.to_vec());
+                }
+                if let Some((_, t)) = fixed.as_ref().and_then(|c| c.iter().find(|(n, _)| *n == name)) {
+                    return Some(alloc::vec![(*t).clone()]);
                 }
                 let (f, view) = (schema.field(name)?, view.as_ref()?);
                 let tys = match f.role {
@@ -2324,6 +2323,18 @@ impl<'x> Verify<'x> for Operation<'x> {
                 };
                 (!tys.is_empty()).then(|| tys.to_vec())
             };
+            for (name, c) in spec.types {
+                let Some(f) = schema.field(name) else { continue };
+                let what = match f.role {
+                    crate::op::Role::Operand { .. } => "operand",
+                    crate::op::Role::Type { result: Some(_), .. } => "result",
+                    _ => continue,
+                };
+                let index = schema.fields.iter().filter(|g| core::mem::discriminant(&g.role) == core::mem::discriminant(&f.role)).position(|g| g.name == f.name).unwrap_or(0);
+                if let Some(t) = group(name).unwrap_or_default().iter().find(|t| c.admits(t) == Some(false)) {
+                    return Err(Invalid::TypeKind { op: self.name.to_string(), what, index, ty: t.to_string() });
+                }
+            }
             let one = |name: &str| group(name).filter(|g| g.len() == 1).and_then(|g| g.into_iter().next());
             for (summary, m) in spec.matches {
                 let holds = match m {
