@@ -5,9 +5,9 @@
 //! public interface alone: what it cannot do with it, a plugin cannot.
 
 use core::fmt::Write;
-use mlirformat::{never_ahead, Attribute, Directive, Str, Type, Elem, Error, Format, MlirOpt, Parser, Plugin, Printer, Slots, View, R};
+use mlirformat::{never_ahead, Attribute, Directive, Str, Type, Elem, Error, Format, Invalid, MlirOpt, Op, Parser, Plugin, Printer, Slots, VerifyCx, VerifyGroup, View, R};
 
-use super::{rules, test, test_ops};
+use super::{test, test_ops};
 
 /// The `test` dialect for an [`MlirOpt`]
 pub struct TestPlugin;
@@ -25,10 +25,19 @@ impl Plugin for TestPlugin {
         opt.directive("SumProperty", Directive { parse: sum_parse, print: sum_print, ahead: never_ahead });
         opt.directive("DummyRegionRef", Directive { parse: nothing_parse, print: nothing_print, ahead: never_ahead });
         opt.load(test::TestDialect);
-        opt.rules(rules::Test);
+        opt.verify_group(VerifyGroup::new("test-func").depends::<test::TestDialect>().depends::<mlirformat::func::FuncDialect>().verify_op(group_forbidden));
         for t in test_ops::templates() {
             opt.inject(t);
         }
+    }
+}
+
+/// The check of the group `test-func`, which runs only where `test` and `func` are both loaded:
+/// an op carrying the discardable attribute `test.group_forbidden` is refused
+fn group_forbidden(_: &VerifyCx<'_, '_>, op: &dyn Op<'_>) -> Result<(), Invalid> {
+    match op.attr("test.group_forbidden") {
+        Some(_) => Err(Invalid::DialectOp { op: op.name().into(), why: "carries `test.group_forbidden` where `func` is loaded".into() }),
+        None => Ok(()),
     }
 }
 

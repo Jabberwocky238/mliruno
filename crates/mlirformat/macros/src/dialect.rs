@@ -11,16 +11,20 @@ pub struct DialectArgs {
     dependents: Vec<LitStr>,
     materializer: bool,
     canonicalizer: bool,
+    /// `verifier`: the dialect writes its `impl VerifyDialect` (its types' and attributes'
+    /// checks); without, one that checks nothing is generated
+    verifier: bool,
 }
 
 impl Parse for DialectArgs {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let mut a = Self { ns: input.parse()?, ops: Vec::new(), params: None, dependents: Vec::new(), materializer: false, canonicalizer: false };
+        let mut a = Self { ns: input.parse()?, ops: Vec::new(), params: None, dependents: Vec::new(), materializer: false, canonicalizer: false, verifier: false };
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             match key.to_string().as_str() {
                 "materializer" => a.materializer = true,
                 "canonicalizer" => a.canonicalizer = true,
+                "verifier" => a.verifier = true,
                 "params" => {
                     input.parse::<Token![=]>()?;
                     a.params = Some(input.parse()?);
@@ -37,7 +41,7 @@ impl Parse for DialectArgs {
                     bracketed!(list in input);
                     a.dependents = Punctuated::<LitStr, Token![,]>::parse_terminated(&list)?.into_iter().collect();
                 }
-                _ => return Err(Error::new(key.span(), "expected `ops = [..]`, `params = path`, `dependents = [..]`, `materializer` or `canonicalizer`")),
+                _ => return Err(Error::new(key.span(), "expected `ops = [..]`, `params = path`, `dependents = [..]`, `materializer`, `canonicalizer` or `verifier`")),
             }
         }
         Ok(a)
@@ -49,7 +53,7 @@ impl DialectArgs {
         if !matches!(item.fields, Fields::Unit) || !item.generics.params.is_empty() {
             return Err(Error::new_spanned(&item, "#[mlir::dialect] goes on a unit struct: `pub struct ArithDialect;`"));
         }
-        let DialectArgs { ns, ops, params, dependents, materializer, canonicalizer } = self;
+        let DialectArgs { ns, ops, params, dependents, materializer, canonicalizer, verifier } = self;
         let ty = &item.ident;
         let params = params.map(|f| {
             quote! {
@@ -64,6 +68,7 @@ impl DialectArgs {
                 }
             }
         });
+        let verify = (!verifier).then(|| quote!(impl ::mlirformat::VerifyDialect for #ty {}));
         Ok(quote! {
             #[derive(::core::fmt::Debug, ::core::clone::Clone, ::core::marker::Copy, ::core::cmp::PartialEq, ::core::cmp::Eq, ::core::default::Default)]
             #item
@@ -85,6 +90,8 @@ impl DialectArgs {
 
                 #params
             }
+
+            #verify
         })
     }
 }

@@ -239,7 +239,8 @@ pub use r#yield::*;
     "tosa",
     ops = [AbsOp, AddOp, AddShapeOp, ApplyScaleOp, ArgMaxOp, ArithmeticRightShiftOp, AssertEqualShapeOp, AvgPool2dAdaptiveOp, AvgPool2dOp, BitwiseAndOp, BitwiseNotOp, BitwiseOrOp, BitwiseXorOp, CastFromBlockScaledOp, CastOp, CastToBlockScaledOp, CeilOp, ClampOp, ClzOp, ConcatOp, ConcatShapeOp, ConstOp, ConstShapeOp, Conv2DBlockScaledOp, Conv2DOp, Conv3DOp, CosOp, CustomOp, DepthwiseConv2DOp, DimOp, DivCeilShapeOp, DivFloorShapeOp, EqualOp, ErfOp, Exp2ShapeOp, ExpOp, FFT2dOp, FloorOp, GatherOp, GreaterEqualOp, GreaterOp, IdentityOp, IfOp, IntDivOp, Log2CeilShapeOp, Log2FloorShapeOp, LogOp, LogicalAndOp, LogicalLeftShiftOp, LogicalNotOp, LogicalOrOp, LogicalRightShiftOp, LogicalXorOp, MatMulOp, MatMulTOp, MatmulTBlockScaledOp, MaxPool2dAdaptiveOp, MaxPool2dOp, MaxShapeOp, MaximumOp, MinShapeOp, MinimumOp, ModShapeOp, MulOp, MulShapeOp, NegateOp, PadOp, PowOp, RFFT2dOp, ReciprocalOp, ReduceAllOp, ReduceAnyOp, ReduceMaxOp, ReduceMinOp, ReduceProductOp, ReduceSumOp, RescaleOp, ReshapeBlockScaledOp, ReshapeOp, ResizeOp, ReverseOp, RowGatherBlockScaledOp, RowGatherOp, RsqrtOp, ScatterOp, SelectOp, SigmoidOp, SinOp, SliceOp, SliceShapeOp, SubOp, SubShapeOp, TableOp, TanhOp, TileOp, TransposeConv2DOp, TransposeOp, VariableOp, VariableReadOp, VariableWriteOp, WhileOp, YieldOp],
     dependents = ["tensor", "quant"],
-    materializer
+    materializer,
+    verifier,
 )]
 pub struct TosaDialect;
 

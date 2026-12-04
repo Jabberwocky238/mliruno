@@ -2,7 +2,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::{DialectRules, Invalid, Operation, Verifier};
+use crate::{DialectRules, Invalid, Operation, VerifyCx};
 use crate::{Attribute, Extended, Parser, R, Signedness, Type};
 
 pub(crate) struct Tosa;
@@ -50,7 +50,7 @@ impl Tosa {
     }
 
     /// The `tosa.cond_if` and `tosa.while_loop` verifiers' checks of their values and graphs
-    fn control(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn control(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let (names, skip): (&[&str], usize) = match &*op.name {
             "tosa.cond_if" => (&["'then_graph'", "'else_graph'"], 1),
             "tosa.while_loop" => (&["'cond_graph'", "'body_graph'"], 0),
@@ -249,7 +249,7 @@ impl Tosa {
 
     /// `verifyVariableOpErrorIf`: the `tosa.variable` of the name, in the nearest symbol table,
     /// and its element type
-    fn variable(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn variable(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let Some(ir) = v.ir() else { return Ok(()) };
         // (a `SymbolNameAttr`: a string)
         let wanted = match crate::op::prop(op, "name") {
@@ -259,7 +259,7 @@ impl Tosa {
         };
         let is = |o: &&Operation<'_>| o.name == "tosa.variable" && matches!(crate::op::prop(o, "sym_name"), Some(Attribute::Str { lit, .. }) if lit.trim_matches('"') == wanted);
         // the nearest symbol table: an op's, or the implicit module
-        let found = match v.parents().iter().rev().find(|p| v.opt.traits(&p.name).is_some_and(|t| t.set.symbol_table)) {
+        let found = match v.parents().iter().rev().find(|p| v.opt().traits(&p.name).is_some_and(|t| t.set.symbol_table)) {
             Some(table) => table.regions.iter().flat_map(|r| ir.blocks(*r)).flat_map(|b| &ir.node(*b).ops).find(is),
             None => v.top_ops().find(is),
         };
@@ -273,7 +273,7 @@ impl Tosa {
         Ok(())
     }
 
-    fn more(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn more(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
         if !typed {
             return Ok(());
@@ -330,7 +330,7 @@ impl Tosa {
 
     /// The integers of the `tosa.const_shape` / `tosa.const` defining a value (one for a splat;
     /// `None`: not one, or not known)
-    fn const_ints(v: &Verifier<'_>, value: crate::ValueId) -> Option<Vec<i64>> {
+    fn const_ints(v: &VerifyCx<'_, '_>, value: crate::ValueId) -> Option<Vec<i64>> {
         let p = v.producer(value)??;
         if !matches!(&*p.name, "tosa.const_shape" | "tosa.const") {
             return None;
@@ -383,7 +383,7 @@ impl Tosa {
 
     /// Shape checks of `tosa.matmul`, `tosa.matmul_t`, `tosa.mul`, `tosa.rescale`, `tosa.slice`,
     /// `tosa.slice_shape` and `tosa.pad`
-    fn shapes(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn shapes(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != op.results.len() {
             return Ok(());
         }
@@ -575,7 +575,7 @@ impl Tosa {
         Ok(())
     }
 
-    fn op_why(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn op_why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         if SAME_RANKS.contains(&&*op.name) {
             Self::same_ranks(op)?;
         }
@@ -646,19 +646,23 @@ impl DialectRules for Tosa {
         "tosa"
     }
 
-    #[inline]
-    fn dense_element(&self, elem: &Type<'_>, a: &Attribute<'_>) -> Option<bool> {
-        Self::dense_element(elem, a)
-    }
 
-    fn op(&self, v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
+
+    fn op(&self, v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
         Self::op_why(v, op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
     }
+}
 
-    fn ty(&self, _v: &Verifier<'_>, t: &Type<'_>) -> Result<(), Invalid> {
+impl crate::VerifyDialect for super::TosaDialect {
+    #[inline]
+    fn dense_element(&self, elem: &Type<'_>, a: &Attribute<'_>) -> Option<bool> {
+        Tosa::dense_element(elem, a)
+    }
+
+    fn verify_type(&self, _v: &VerifyCx<'_, '_>, t: &Type<'_>) -> Result<(), Invalid> {
         match t {
             Type::Extended(e) if let Extended { name, body: Some(body), .. } = &**e && name == "tosa.block_scaled" => {
-                Parser::read(body, Self::block_scaled).map(drop).map_err(|e| Invalid::DialectType { ty: t.to_string(), why: e.to_string() })
+                Parser::read(body, Tosa::block_scaled).map(drop).map_err(|e| Invalid::DialectType { ty: t.to_string(), why: e.to_string() })
             }
             _ => Ok(()),
         }

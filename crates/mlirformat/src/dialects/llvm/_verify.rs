@@ -2,7 +2,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::{DialectRules, Invalid, Operation, Verifier};
+use crate::{DialectRules, Invalid, Operation, VerifyCx};
 use crate::Attribute;
 
 const CCONVS: &[&str] = &[
@@ -31,7 +31,7 @@ impl Llvm {
     }
 
     /// Whether an op's region 0 has no block (`None`: not known)
-    fn empty_body(v: &Verifier<'_>, op: &Operation<'_>) -> Option<bool> {
+    fn empty_body(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Option<bool> {
         match op.regions.first() {
             None => Some(true),
             Some(r) => Some(v.ir()?.blocks(*r).is_empty()),
@@ -73,7 +73,7 @@ impl Llvm {
         Some((String::from(body[..open].trim()), out))
     }
 
-    fn why(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         match &*op.name {
             "llvm.func" => {
                 let linkage = Self::linkage(op);
@@ -140,7 +140,7 @@ impl Llvm {
             }
             "llvm.mlir.global" => {
                 if let Some(p) = v.parents().last()
-                    && !v.opt.traits(&p.name).is_some_and(|t| t.set.symbol_table)
+                    && !v.opt().traits(&p.name).is_some_and(|t| t.set.symbol_table)
                 {
                     return Err("symbol's parent must have the SymbolTable trait".into());
                 }
@@ -157,11 +157,13 @@ impl DialectRules for Llvm {
         "llvm"
     }
 
-    fn op(&self, v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
+    fn op(&self, v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
         Self::why(v, op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
     }
+}
 
-    fn attr(&self, _v: &Verifier<'_>, a: &Attribute<'_>) -> Result<(), Invalid> {
+impl crate::VerifyDialect for super::LlvmDialect {
+    fn verify_attr(&self, _v: &VerifyCx<'_, '_>, a: &Attribute<'_>) -> Result<(), Invalid> {
         let Attribute::Extended { ext, .. } = a else { return Ok(()) };
         let cases = match ext.mnemonic() {
             "cconv" => CCONVS,

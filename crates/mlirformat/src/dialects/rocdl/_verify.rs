@@ -1,6 +1,6 @@
 use alloc::string::ToString;
 
-use crate::{DialectRules, Invalid, Verifier};
+use crate::{Invalid, VerifyCx};
 use crate::Attribute;
 
 keywords! {
@@ -19,15 +19,8 @@ keywords! {
     }
 }
 
-pub(crate) struct Rocdl;
-
-impl DialectRules for Rocdl {
-    #[inline]
-    fn namespace(&self) -> &str {
-        "rocdl"
-    }
-
-    fn attr(&self, _v: &Verifier<'_>, a: &Attribute<'_>) -> Result<(), Invalid> {
+impl crate::VerifyDialect for super::RocdlDialect {
+    fn verify_attr(&self, _v: &VerifyCx<'_, '_>, a: &Attribute<'_>) -> Result<(), Invalid> {
         let Attribute::Extended { ext, .. } = a else { return Ok(()) };
         if OobAttr::try_from(ext.mnemonic()).is_err() {
             return Ok(());

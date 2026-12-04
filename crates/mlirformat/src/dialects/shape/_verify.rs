@@ -1,13 +1,13 @@
 use alloc::format;
 use alloc::string::{String, ToString};
 
-use crate::{Attribute, DialectRules, Invalid, Operation, Verifier};
+use crate::{Attribute, DialectRules, Invalid, Operation, VerifyCx};
 
 /// The checks of MLIR's shape op verifiers that read operand counts and their regions
 pub(crate) struct Shape;
 
 impl Shape {
-    fn why(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         match &*op.name {
             "shape.assuming_all" if op.operands.is_empty() => return Err("no operands specified".into()),
             "shape.cstr_broadcastable" if op.operands.len() < 2 => return Err("required at least 2 input shapes".into()),
@@ -56,7 +56,7 @@ impl DialectRules for Shape {
         "shape"
     }
 
-    fn op(&self, v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
+    fn op(&self, v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
         Self::why(v, op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
     }
 }

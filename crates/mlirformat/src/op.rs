@@ -289,6 +289,13 @@ pub unsafe trait Op<'a>: Print + Send + Sync + 'a {
     /// ([`cast`](crate::cast)); `#[mlir::op]` writes it
     fn interfaces(&self) -> &dyn crate::OpInterface<'a>;
 
+    /// The op's own checks before its regions' ([`VerifyOp::verify`](crate::VerifyOp::verify));
+    /// `#[mlir::op(.., verifier)]` writes it, `Ok` without
+    fn verify_op(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid>;
+
+    /// The op's own checks after its regions' ([`VerifyOp::verify_regions`](crate::VerifyOp::verify_regions))
+    fn verify_op_regions(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid>;
+
     /// The operands, result types, successors and regions, a slice for each group, and the
     /// discardable attributes and location
     fn parts(&self) -> Parts<'_, 'a>;
@@ -532,7 +539,9 @@ pub struct DialectTraits {
     pub canonicalizer: bool,
 }
 
-pub trait Dialect: Send + Sync {
+/// A dialect: its ops, and through [`VerifyDialect`](crate::VerifyDialect) the checks of its
+/// types and attributes, registered together by [`MlirOpt::load`]
+pub trait Dialect: crate::VerifyDialect + Send + Sync {
     fn namespace(&self) -> &'static str;
 
     #[inline]
@@ -1842,6 +1851,8 @@ impl C<'_> {
 #[derive(Clone)]
 struct Loaded {
     dialect: Arc<dyn Dialect>,
+    /// The dialect's type, which a [`VerifyGroup`](crate::VerifyGroup) depends on
+    key: TypeId,
     ops: Vec<&'static str>,
 }
 
@@ -1854,6 +1865,8 @@ pub struct MlirOpt {
     directives: BTreeMap<String, crate::op::Directive>,
     /// The rules plugins brought for their dialects
     rules: Vec<Arc<dyn crate::ir::DialectRules>>,
+    /// The cross-dialect checks registered
+    groups: Vec<crate::VerifyGroup>,
 }
 
 impl MlirOpt {
@@ -1891,7 +1904,7 @@ impl MlirOpt {
 
     #[inline]
     pub const fn new() -> Self {
-        Self { dialects: BTreeMap::new(), ops: BTreeMap::new(), formats: BTreeMap::new(), directives: BTreeMap::new(), rules: Vec::new() }
+        Self { dialects: BTreeMap::new(), ops: BTreeMap::new(), formats: BTreeMap::new(), directives: BTreeMap::new(), rules: Vec::new(), groups: Vec::new() }
     }
 
     pub fn upstream() -> Self {
@@ -1999,8 +2012,6 @@ impl MlirOpt {
         opt.rules(crate::dialects::amdgpu::Rules);
         #[cfg(feature = "dialect.rocdl")]
         opt.load(rocdl::RocdlDialect);
-        #[cfg(feature = "dialect.rocdl")]
-        opt.rules(crate::dialects::rocdl::Rules);
         #[cfg(feature = "dialect.xegpu")]
         opt.load(xegpu::XegpuDialect);
         #[cfg(feature = "dialect.xegpu")]
@@ -2033,12 +2044,8 @@ impl MlirOpt {
         opt.load(pdl_interp::PdlInterpDialect);
         #[cfg(feature = "dialect.ptr")]
         opt.load(ptr::PtrDialect);
-        #[cfg(feature = "dialect.ptr")]
-        opt.rules(crate::dialects::ptr::Rules);
         #[cfg(feature = "dialect.quant")]
         opt.load(quant::QuantDialect);
-        #[cfg(feature = "dialect.quant")]
-        opt.rules(crate::dialects::quant::Rules);
         #[cfg(feature = "dialect.shard")]
         opt.load(shard::ShardDialect);
         #[cfg(feature = "dialect.smt")]
@@ -2111,15 +2118,32 @@ impl MlirOpt {
         self
     }
 
-    /// Registers the rules a dialect's types, attributes and ops are verified by
-    pub fn rules(&mut self, r: impl crate::ir::DialectRules + 'static) -> &mut Self {
+    /// Registers the op checks of a dialect not yet moved to its ops' `impl VerifyOp`
+    pub(crate) fn rules(&mut self, r: impl crate::ir::DialectRules + 'static) -> &mut Self {
         self.rules.push(Arc::new(r));
         self
     }
 
-    /// The rules a plugin registered for dialect `ns`
-    pub fn dialect_rules(&self, ns: &str) -> Option<&dyn crate::ir::DialectRules> {
+    /// The op checks registered for dialect `ns`
+    pub(crate) fn dialect_rules(&self, ns: &str) -> Option<&dyn crate::ir::DialectRules> {
         self.rules.iter().rev().find(|r| r.namespace() == ns).map(|r| &**r)
+    }
+
+    /// Registers the cross-dialect checks `g`, run where every dialect it depends on is loaded
+    pub fn verify_group(&mut self, g: crate::VerifyGroup) -> &mut Self {
+        self.groups.push(g);
+        self
+    }
+
+    /// The cross-dialect checks that apply: those whose dialects are all loaded
+    pub(crate) fn live_groups(&self) -> impl Iterator<Item = &crate::VerifyGroup> {
+        self.groups.iter().filter(|g| g.dependencies().iter().all(|k| self.dialects.values().any(|l| l.key == *k)))
+    }
+
+    /// The type of the dialect loaded as `ns`
+    #[inline]
+    pub(crate) fn dialect_key(&self, ns: &str) -> Option<TypeId> {
+        self.dialects.get(ns).map(|l| l.key)
     }
 
     /// Directive `custom<name>`: MLIR's own, or one a plugin registered
@@ -2127,7 +2151,7 @@ impl MlirOpt {
         crate::op::find(name).or_else(|| self.directives.get(name).copied())
     }
 
-    pub fn load(&mut self, dialect: impl Dialect + 'static) -> &mut Self {
+    pub fn load<D: Dialect + 'static>(&mut self, dialect: D) -> &mut Self {
         let ns = dialect.namespace();
         self.unregister(ns);
         let templates = dialect.ops();
@@ -2135,7 +2159,7 @@ impl MlirOpt {
         for t in templates {
             self.inject(t);
         }
-        self.dialects.insert(ns, Loaded { dialect: Arc::new(dialect), ops });
+        self.dialects.insert(ns, Loaded { dialect: Arc::new(dialect), key: TypeId::of::<D>(), ops });
         self
     }
 
@@ -5597,11 +5621,11 @@ pub fn operand_segments(op: &Operation<'_>) -> Option<Vec<usize>> {
 
 /// The size of each of `op`'s operand groups: by `operandSegmentSizes`, or where at most one
 /// group is variadic (`None`: not known)
-pub(crate) fn operand_groups(v: &crate::Verifier<'_>, op: &Operation<'_>) -> Option<Vec<usize>> {
+pub(crate) fn operand_groups(v: &crate::VerifyCx<'_, '_>, op: &Operation<'_>) -> Option<Vec<usize>> {
     if let Some(sizes) = operand_segments(op) {
         return Some(sizes);
     }
-    let schema = (v.opt.template(&op.name)?.schema)();
+    let schema = (v.opt().template(&op.name)?.schema)();
     let fields: Vec<bool> = schema.fields.iter().filter(|f| matches!(f.role, Role::Operand { .. })).map(|f| f.variadic).collect();
     let fixed = fields.iter().filter(|x| !**x).count();
     match fields.iter().filter(|x| **x).count() {
@@ -5616,8 +5640,8 @@ pub(crate) fn operand_groups(v: &crate::Verifier<'_>, op: &Operation<'_>) -> Opt
 
 /// The size of the operand group `name` (`dataClauseOperands` or `data_clause_operands`): by
 /// `operandSegmentSizes`, or the op's one variadic group
-pub(crate) fn operand_group(v: &crate::Verifier<'_>, op: &Operation<'_>, name: &str) -> Option<usize> {
-    let schema = (v.opt.template(&op.name)?.schema)();
+pub(crate) fn operand_group(v: &crate::VerifyCx<'_, '_>, op: &Operation<'_>, name: &str) -> Option<usize> {
+    let schema = (v.opt().template(&op.name)?.schema)();
     let fields: Vec<&Field> = schema.fields.iter().filter(|f| matches!(f.role, Role::Operand { .. })).collect();
     let bare = |n: &str| n.chars().filter(|c| *c != '_').flat_map(char::to_lowercase).collect::<String>();
     let at = fields.iter().position(|f| bare(f.name) == bare(name))?;
@@ -5633,7 +5657,7 @@ pub(crate) fn operand_group(v: &crate::Verifier<'_>, op: &Operation<'_>, name: &
 
 /// Where operand group `memref` (of one value) is a ranked memref and group `indices` does not
 /// have as many values as its rank: the rank and the count
-pub(crate) fn index_count_mismatch(v: &crate::Verifier<'_>, op: &Operation<'_>, memref: usize, indices: usize) -> Option<(usize, usize)> {
+pub(crate) fn index_count_mismatch(v: &crate::VerifyCx<'_, '_>, op: &Operation<'_>, memref: usize, indices: usize) -> Option<(usize, usize)> {
     if op.ty.inputs.len() != op.operands.len() {
         return None;
     }

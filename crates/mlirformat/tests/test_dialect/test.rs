@@ -1,6 +1,7 @@
 //! The `test` dialect's ops, as upstream's `TestOps.td` and `TestOpsSyntax.td` define them.
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec as Vec};
+use mlirformat::{OdsAttr as C, OdsElem as Elem, OdsKind as K, OdsOrder as Order, OdsPick as Pick, OdsSign as Sign, OdsTypeOf as TypeOf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlirformat::__serde::Serialize, mlirformat::__serde::Deserialize, mlir::Cases)]
 #[serde(crate = "mlirformat::__serde")]
@@ -39,7 +40,7 @@ pub struct AllocaScopeRegionOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.another_three_result", results(result1, result2, result3))]
+#[mlir::op("test.another_three_result", results(result1, result2, result3), ods("kind" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[1, 2, 3, 4, 5, 6]) }), kinds(results = [K::Integer, K::Float, K::Float]))]
 pub struct AnotherThreeResultOp<'a> {
     #[attr(int = "i64")]
     pub kind: MultiResultOpEnum,
@@ -53,7 +54,7 @@ pub struct AnotherThreeResultOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.another_two_result", results(result1, result2))]
+#[mlir::op("test.another_two_result", results(result1, result2), ods("kind" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[1, 2, 3, 4, 5, 6]) }), kinds(results = [K::Float, K::Float]))]
 pub struct AnotherTwoResultOp<'a> {
     #[attr(int = "i64")]
     pub kind: MultiResultOpEnum,
@@ -65,7 +66,7 @@ pub struct AnotherTwoResultOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.any_attr_of_i32_str")]
+#[mlir::op("test.any_attr_of_i32_str", ods("attr" = C::AnyOf(&[C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, C::Str])))]
 pub struct AnyAttrOfOp<'a> {
     pub attr: Attribute<'a>,
 }
@@ -198,7 +199,7 @@ pub struct BlockArgumentNameFromTypeOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.broadcastable", results(result), traits(ResultsBroadcastableShape))]
+#[mlir::op("test.broadcastable", results(result), traits(ResultsBroadcastableShape), kinds(results = [K::Tensor]))]
 pub struct BroadcastableOp<'a> {
     #[slot(operand_ty)]
     pub operand: Vec<ValueId>,
@@ -208,7 +209,7 @@ pub struct BroadcastableOp<'a> {
 
 ///
 /// A buffer based operation, that uses memRefs as input and output.
-#[mlir::op("test.buffer_based", format = "`in` `(` $input`:` type($input) `)` `out` `(` $output`:` type($output) `)` attr-dict", effects(read(operand = 0), write(operand = 1)))]
+#[mlir::op("test.buffer_based", format = "`in` `(` $input`:` type($input) `)` `out` `(` $output`:` type($output) `)` attr-dict", effects(read(operand = 0), write(operand = 1)), kinds(operands = [K::MemRef, K::MemRef]))]
 pub struct BufferBasedOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -219,7 +220,7 @@ pub struct BufferBasedOp<'a> {
 }
 
 /// `test.call_with_segments`: test call op with segmented args
-#[mlir::op("test.call_with_segments", format = "$callee `(` $prefix `:` type($prefix) `)` `(` $args `:` type($args) `)` `(` $suffix `:` type($suffix) `)` attr-dict", traits(AttrSizedOperandSegments))]
+#[mlir::op("test.call_with_segments", format = "$callee `(` $prefix `:` type($prefix) `)` `(` $args `:` type($args) `)` `(` $suffix `:` type($suffix) `)` attr-dict", traits(AttrSizedOperandSegments), ods("callee" = C::FlatSymbolRef))]
 pub struct CallWithSegmentsOp<'a> {
     #[slot(prefix_ty)]
     pub prefix: Vec<ValueId>,
@@ -269,7 +270,7 @@ pub struct ChildWithParentOneOf<'a> {
 /// of the second operand.
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.compare")]
+#[mlir::op("test.compare", ods("cmp" = C::Str, "compose" = C::Unit))]
 pub struct CompareOp<'a> {
     #[slot(var_operands_ty)]
     pub var_operands: Vec<ValueId>,
@@ -290,14 +291,14 @@ pub struct ComplexOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.complex_f64_tensor", results(result))]
+#[mlir::op("test.complex_f64_tensor", results(result), kinds(results = [K::Tensor]))]
 pub struct ComplexTensorOp<'a> {
     pub result: Type<'a>,
 }
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.conditional_side_effect_op", results(result), effects(custom))]
+#[mlir::op("test.conditional_side_effect_op", results(result), effects(custom), ods("has_effects" = C::Bool))]
 pub struct ConditionalSideEffectOp<'a> {
     pub has_effects: Attribute<'a>,
     pub result: Type<'a>,
@@ -308,7 +309,7 @@ pub struct ConditionalSideEffectOp<'a> {
 /// executed if the input to it is an `arith.constant`.
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.conditionally_speculatable_op", results(result), traits(ConditionallySpeculatable), effects())]
+#[mlir::op("test.conditionally_speculatable_op", results(result), traits(ConditionallySpeculatable), effects(), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct ConditionallySpeculatableOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -320,7 +321,7 @@ pub struct ConditionallySpeculatableOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.confined_dense_array_attr")]
+#[mlir::op("test.confined_dense_array_attr", ods("emptyattr" = C::DenseArray { elem: Elem::Int(16), order: Some(Order::Increasing), min: None }, "i32attr" = C::DenseArray { elem: Elem::Int(32), order: Some(Order::NonDecreasing), min: None }, "i64attr" = C::DenseArray { elem: Elem::Int(64), order: Some(Order::Increasing), min: None }))]
 pub struct ConfinedDenseArrayAttrOp<'a> {
     #[attr(dense = "i16")]
     pub emptyattr: Attribute<'a>,
@@ -332,7 +333,7 @@ pub struct ConfinedDenseArrayAttrOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.conversion_call_op", results(result))]
+#[mlir::op("test.conversion_call_op", results(result), ods("callee" = C::SymbolRef))]
 pub struct ConversionCallOp<'a> {
     #[slot(arg_operands_ty)]
     pub arg_operands: Vec<ValueId>,
@@ -345,7 +346,7 @@ pub struct ConversionCallOp<'a> {
 
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("test.conversion_func_op")]
+#[mlir::op("test.conversion_func_op", ods("sym_name" = C::Str, "function_type" = C::Type(Some(TypeOf::Function)), "sym_visibility" = C::Str))]
 pub struct ConversionFuncOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -356,7 +357,7 @@ pub struct ConversionFuncOp<'a> {
     pub body: RegionId,
 }
 
-#[mlir::op("test.convert_block_args", format = "$val (`is_legal` $is_legal^)? (`duplicate` $duplicate^)? (`replace_with_operand` $replace_with_operand^)? $body attr-dict `:` functional-type($val, )", traits(SingleBlock))]
+#[mlir::op("test.convert_block_args", format = "$val (`is_legal` $is_legal^)? (`duplicate` $duplicate^)? (`replace_with_operand` $replace_with_operand^)? $body attr-dict `:` functional-type($val, )", traits(SingleBlock), ods("is_legal" = C::Unit, "replace_with_operand" = C::Unit, "duplicate" = C::Unit))]
 pub struct ConvertBlockArgsOp<'a> {
     #[slot(val_ty)]
     pub val: Vec<ValueId>,
@@ -381,7 +382,7 @@ pub struct CopyOp<'a> {
 
 ///
 /// Test printing/parsing of dimension list attribute.
-#[mlir::op("test.custom_dimension_list_attr", format = "`dimension_list` `=` custom<DimensionList>($dimension_list) attr-dict")]
+#[mlir::op("test.custom_dimension_list_attr", format = "`dimension_list` `=` custom<DimensionList>($dimension_list) attr-dict", ods("dimension_list" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }))]
 pub struct CustomDimensionListAttrOp<'a> {
     #[attr(dense = "i64")]
     pub dimension_list: Attribute<'a>,
@@ -415,7 +416,7 @@ pub struct DefaultDialectOp<'a> {
     pub body: RegionId,
 }
 
-#[mlir::op("test.dense_array_attr", format = "`i1attr` `=` $i1attr `i8attr` `=` $i8attr `i16attr` `=` $i16attr `i32attr` `=` $i32attr `i64attr` `=` $i64attr `f32attr` `=` $f32attr `f64attr` `=` $f64attr `emptyattr` `=` $emptyattr attr-dict")]
+#[mlir::op("test.dense_array_attr", format = "`i1attr` `=` $i1attr `i8attr` `=` $i8attr `i16attr` `=` $i16attr `i32attr` `=` $i32attr `i64attr` `=` $i64attr `f32attr` `=` $f32attr `f64attr` `=` $f64attr `emptyattr` `=` $emptyattr attr-dict", ods("i1attr" = C::DenseArray { elem: Elem::Int(1), order: None, min: None }, "i8attr" = C::DenseArray { elem: Elem::Int(8), order: None, min: None }, "i16attr" = C::DenseArray { elem: Elem::Int(16), order: None, min: None }, "i32attr" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }, "i64attr" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "f32attr" = C::DenseArray { elem: Elem::Float(32), order: None, min: None }, "f64attr" = C::DenseArray { elem: Elem::Float(64), order: None, min: None }, "emptyattr" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }))]
 pub struct DenseArrayAttrOp<'a> {
     #[attr(dense = "i1")]
     pub i1attr: Attribute<'a>,
@@ -437,7 +438,7 @@ pub struct DenseArrayAttrOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.confined_non_negative_attr")]
+#[mlir::op("test.confined_non_negative_attr", ods("i8attr" = C::DenseArray { elem: Elem::Int(8), order: None, min: Some(0) }, "i16attr" = C::DenseArray { elem: Elem::Int(16), order: None, min: Some(0) }, "i32attr" = C::DenseArray { elem: Elem::Int(32), order: None, min: Some(0) }, "i64attr" = C::DenseArray { elem: Elem::Int(64), order: None, min: Some(0) }, "emptyattr" = C::DenseArray { elem: Elem::Int(16), order: None, min: Some(0) }))]
 pub struct DenseArrayNonNegativeOp<'a> {
     #[attr(dense = "i8")]
     pub i8attr: Attribute<'a>,
@@ -457,7 +458,7 @@ pub struct DenseArrayNonNegativeOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.confined_strictly_positive_attr")]
+#[mlir::op("test.confined_strictly_positive_attr", ods("i8attr" = C::DenseArray { elem: Elem::Int(8), order: None, min: Some(1) }, "i16attr" = C::DenseArray { elem: Elem::Int(16), order: None, min: Some(1) }, "i32attr" = C::DenseArray { elem: Elem::Int(32), order: None, min: Some(1) }, "i64attr" = C::DenseArray { elem: Elem::Int(64), order: None, min: Some(1) }, "emptyattr" = C::DenseArray { elem: Elem::Int(16), order: None, min: Some(1) }))]
 pub struct DenseArrayStrictlyPositiveAttrOp<'a> {
     #[attr(dense = "i8")]
     pub i8attr: Attribute<'a>,
@@ -477,7 +478,7 @@ pub struct DenseArrayStrictlyPositiveAttrOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.derived_type_attr", results(output))]
+#[mlir::op("test.derived_type_attr", results(output), kinds(results = [K::Tensor]))]
 pub struct DerivedTypeAttrOp<'a> {
     pub output: Type<'a>,
 }
@@ -501,7 +502,7 @@ pub struct FloatAttrOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.float_elements_attr")]
+#[mlir::op("test.float_elements_attr", ods("scalar_f32_attr" = C::Elements { elem: Elem::Float(32), shape: Some(&[2]) }, "tensor_f64_attr" = C::Elements { elem: Elem::Float(64), shape: Some(&[4, 8]) }))]
 pub struct FloatElementsAttrOp<'a> {
     pub scalar_f32_attr: Attribute<'a>,
     pub tensor_f64_attr: Attribute<'a>,
@@ -509,7 +510,7 @@ pub struct FloatElementsAttrOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.fold_to_call_op")]
+#[mlir::op("test.fold_to_call_op", ods("callee" = C::FlatSymbolRef))]
 pub struct FoldToCallOp<'a> {
     pub callee: Attribute<'a>,
 }
@@ -521,7 +522,7 @@ pub struct FoldToCallOp<'a> {
 /// does not implement any interface.
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.forward_buffer", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("test.forward_buffer", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::MemRef], results = [K::MemRef]))]
 pub struct ForwardBufferOp<'a> {
     #[slot(buffer_ty)]
     pub buffer: ValueId,
@@ -549,7 +550,7 @@ pub struct FunctionalRegionOp<'a> {
 /// Test op that returns a specified element of the tuple.
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.get_tuple_element", results(result))]
+#[mlir::op("test.get_tuple_element", results(result), ods("index" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }))]
 pub struct GetTupleElementOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -569,14 +570,14 @@ pub struct GraphRegionOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.i32ElementsAttr")]
+#[mlir::op("test.i32ElementsAttr", ods("attr" = C::Elements { elem: Elem::Int(32), shape: None }))]
 pub struct I32ElementsAttrOp<'a> {
     pub attr: Attribute<'a>,
 }
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.i32_enum_attr", results(val))]
+#[mlir::op("test.i32_enum_attr", results(val), ods("attr" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: Some(&[5, 10, 2147483648, 4294967295]) }), kinds(results = [K::Integer]))]
 pub struct I32EnumAttrOp<'a> {
     pub attr: Attribute<'a>,
     #[dtype(is = i32)]
@@ -585,7 +586,7 @@ pub struct I32EnumAttrOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.i64_enum_attr", results(val))]
+#[mlir::op("test.i64_enum_attr", results(val), ods("attr" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[5, 10, 4294967296]) }), kinds(results = [K::Integer]))]
 pub struct I64EnumAttrOp<'a> {
     pub attr: Attribute<'a>,
     #[dtype(is = i32)]
@@ -594,7 +595,7 @@ pub struct I64EnumAttrOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.illegal_op_a", results(result))]
+#[mlir::op("test.illegal_op_a", results(result), kinds(results = [K::Integer]))]
 pub struct ILLegalOpA<'a> {
     #[dtype(is = i32)]
     pub result: Type<'a>,
@@ -602,7 +603,7 @@ pub struct ILLegalOpA<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.illegal_op_b", results(result))]
+#[mlir::op("test.illegal_op_b", results(result), kinds(results = [K::Integer]))]
 pub struct ILLegalOpB<'a> {
     #[dtype(is = i32)]
     pub result: Type<'a>,
@@ -610,7 +611,7 @@ pub struct ILLegalOpB<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.illegal_op_c", results(result))]
+#[mlir::op("test.illegal_op_c", results(result), kinds(results = [K::Integer]))]
 pub struct ILLegalOpC<'a> {
     #[dtype(is = i32)]
     pub result: Type<'a>,
@@ -618,7 +619,7 @@ pub struct ILLegalOpC<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.illegal_op_d", results(result))]
+#[mlir::op("test.illegal_op_d", results(result), kinds(results = [K::Integer]))]
 pub struct ILLegalOpD<'a> {
     #[dtype(is = i32)]
     pub result: Type<'a>,
@@ -626,7 +627,7 @@ pub struct ILLegalOpD<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.illegal_op_e", results(result))]
+#[mlir::op("test.illegal_op_e", results(result), kinds(results = [K::Integer]))]
 pub struct ILLegalOpE<'a> {
     #[dtype(is = i32)]
     pub result: Type<'a>,
@@ -634,7 +635,7 @@ pub struct ILLegalOpE<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.illegal_op_f", results(result))]
+#[mlir::op("test.illegal_op_f", results(result), kinds(results = [K::Integer]))]
 pub struct ILLegalOpF<'a> {
     #[dtype(is = i32)]
     pub result: Type<'a>,
@@ -642,7 +643,7 @@ pub struct ILLegalOpF<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.illegal_op_g", results(result))]
+#[mlir::op("test.illegal_op_g", results(result), kinds(results = [K::Integer]))]
 pub struct ILLegalOpG<'a> {
     #[dtype(is = i32)]
     pub result: Type<'a>,
@@ -680,14 +681,14 @@ pub struct IllegalOpWithRegionAnchor<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.indexElementsAttr")]
+#[mlir::op("test.indexElementsAttr", ods("attr" = C::Elements { elem: Elem::Index, shape: None }))]
 pub struct IndexElementsAttrOp<'a> {
     pub attr: Attribute<'a>,
 }
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.int_attrs")]
+#[mlir::op("test.int_attrs", ods("any_i32_attr" = C::Int { width: 32, sign: Sign::Any, min: None, cases: None }, "index_attr" = C::Index, "ui32_attr" = C::Int { width: 32, sign: Sign::Unsigned, min: None, cases: None }, "si32_attr" = C::Int { width: 32, sign: Sign::Signed, min: None, cases: None }))]
 pub struct IntAttrOp<'a> {
     pub any_i32_attr: Attribute<'a>,
     #[attr(int = "index")]
@@ -698,7 +699,7 @@ pub struct IntAttrOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.int_elements_attr")]
+#[mlir::op("test.int_elements_attr", ods("any_i32_attr" = C::Elements { elem: Elem::AnyInt(32), shape: None }, "i32_attr" = C::Elements { elem: Elem::Int(32), shape: None }))]
 pub struct IntElementsAttrOp<'a> {
     pub any_i32_attr: Attribute<'a>,
     pub i32_attr: Attribute<'a>,
@@ -706,7 +707,7 @@ pub struct IntElementsAttrOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.int_types", results(any_i16, si32, ui64, any_int))]
+#[mlir::op("test.int_types", results(any_i16, si32, ui64, any_int), kinds(results = [K::Any, K::Integer, K::Integer, K::Integer]))]
 pub struct IntTypesOp<'a> {
     pub any_i16: Type<'a>,
     #[dtype(is = si32)]
@@ -739,7 +740,7 @@ pub struct IsolatedOneRegionOp<'a> {
 /// argument is of index type.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("test.isolated_region", traits(IsIsolatedFromAbove))]
+#[mlir::op("test.isolated_region", traits(IsIsolatedFromAbove), kinds(operands = [K::Index]))]
 pub struct IsolatedRegionOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -755,7 +756,7 @@ pub struct IsolatedRegionsOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.legal_op_a", results(result))]
+#[mlir::op("test.legal_op_a", results(result), ods("status" = C::Str), kinds(results = [K::Integer]))]
 pub struct LegalOpA<'a> {
     pub status: Attribute<'a>,
     #[dtype(is = i32)]
@@ -764,7 +765,7 @@ pub struct LegalOpA<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.legal_op_b", results(result))]
+#[mlir::op("test.legal_op_b", results(result), kinds(results = [K::Integer]))]
 pub struct LegalOpB<'a> {
     #[dtype(is = i32)]
     pub result: Type<'a>,
@@ -772,7 +773,7 @@ pub struct LegalOpB<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.legal_op_c", results(result))]
+#[mlir::op("test.legal_op_c", results(result), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct LegalOpC<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -791,7 +792,7 @@ pub struct LegalOpD<'a> {
     pub operand_ty: Type<'a>,
 }
 
-#[mlir::op("test.less_than", format = "$lhs `,` $rhs attr-dict `:` functional-type($lhs $rhs, $result)", results(result), traits(SameOperandsAndResultShape))]
+#[mlir::op("test.less_than", format = "$lhs `,` $rhs attr-dict `:` functional-type($lhs $rhs, $result)", results(result), traits(SameOperandsAndResultShape), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor]))]
 pub struct LessThanOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -802,7 +803,7 @@ pub struct LessThanOp<'a> {
     pub result: Type<'a>,
 }
 
-#[mlir::op("test.loop_block", format = "$init `:` functional-type($init, $floatResult) $body attr-dict-with-keyword", results(float_result), traits(HasRecursiveMemoryEffects))]
+#[mlir::op("test.loop_block", format = "$init `:` functional-type($init, $floatResult) $body attr-dict-with-keyword", results(float_result), traits(HasRecursiveMemoryEffects), kinds(operands = [K::Integer], results = [K::Float]))]
 pub struct LoopBlockOp<'a> {
     #[slot(init_ty)]
     pub init: ValueId,
@@ -813,7 +814,7 @@ pub struct LoopBlockOp<'a> {
     pub float_result: Type<'a>,
 }
 
-#[mlir::op("test.loop_block_term", format = "`iter` $nextIterArg `exit` $exitArg attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
+#[mlir::op("test.loop_block_term", format = "`iter` $nextIterArg `exit` $exitArg attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects(), kinds(operands = [K::Integer, K::Float]))]
 pub struct LoopBlockTerminatorOp<'a> {
     #[slot(next_iter_arg_ty, name = "nextIterArg")]
     pub next_iter_arg: ValueId,
@@ -839,7 +840,7 @@ pub struct MakeTupleOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.many_arguments")]
+#[mlir::op("test.many_arguments", ods("attr1" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "attr2" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "attr3" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "attr4" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "attr5" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "attr6" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "attr7" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "attr8" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "attr9" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer, K::Integer, K::Integer, K::Integer, K::Integer, K::Integer, K::Integer, K::Integer, K::Integer]))]
 pub struct ManyArgsOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -934,7 +935,7 @@ pub struct MixedNormalVariadicResults<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.mixed_variadic_in_out_i32", results(output))]
+#[mlir::op("test.mixed_variadic_in_out_i32", results(output), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct MixedVOperandInOutI32Op<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -982,7 +983,7 @@ pub struct MixedVOperandOp2<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.mixed_variadic_in3", results(result), segments = "none")]
+#[mlir::op("test.mixed_variadic_in3", results(result), segments = "none", ods("count" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(results = [K::Integer]))]
 pub struct MixedVOperandOp3<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1004,7 +1005,7 @@ pub struct MixedVOperandOp3<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.mixed_variadic_in4")]
+#[mlir::op("test.mixed_variadic_in4", ods("attr1" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }))]
 pub struct MixedVOperandOp4<'a> {
     #[slot(input1_ty)]
     pub input1: Vec<ValueId>,
@@ -1020,7 +1021,7 @@ pub struct MixedVOperandOp4<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.mixed_variadic_in5")]
+#[mlir::op("test.mixed_variadic_in5", ods("attr1" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "pattern_name" = C::Str), kinds(operands = [K::Integer, K::Integer, K::Integer]))]
 pub struct MixedVOperandOp5<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1041,7 +1042,7 @@ pub struct MixedVOperandOp5<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.mixed_variadic_in6", segments = "none")]
+#[mlir::op("test.mixed_variadic_in6", segments = "none", ods("attr1" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }))]
 pub struct MixedVOperandOp6<'a> {
     #[slot(input1_ty)]
     pub input1: Vec<ValueId>,
@@ -1057,7 +1058,7 @@ pub struct MixedVOperandOp6<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.mixed_variadic_optional_in7", traits(AttrSizedOperandSegments))]
+#[mlir::op("test.mixed_variadic_optional_in7", traits(AttrSizedOperandSegments), ods("attr1" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }))]
 pub struct MixedVOperandOp7<'a> {
     #[slot(input1_ty)]
     pub input1: Vec<ValueId>,
@@ -1097,7 +1098,7 @@ pub struct MixedVResultOp2<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.mixed_variadic_out3", results(output1, output2, output3))]
+#[mlir::op("test.mixed_variadic_out3", results(output1, output2, output3), ods("count" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }))]
 pub struct MixedVResultOp3<'a> {
     #[attr(int = "i32")]
     pub count: Attribute<'a>,
@@ -1111,7 +1112,7 @@ pub struct MixedVResultOp3<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.multi_tensor_rank_of")]
+#[mlir::op("test.multi_tensor_rank_of", kinds(operands = [K::Tensor]))]
 pub struct MultiTensorRankOf<'a> {
     #[slot(arg0_ty)]
     pub arg0: ValueId,
@@ -1120,7 +1121,7 @@ pub struct MultiTensorRankOf<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.nd_tensor_of")]
+#[mlir::op("test.nd_tensor_of", kinds(operands = [K::Tensor, K::Tensor, K::Tensor, K::Tensor, K::Tensor]))]
 pub struct NDTensorOfOp<'a> {
     #[slot(arg0_ty)]
     pub arg0: ValueId,
@@ -1151,7 +1152,7 @@ pub struct NestedTupleOp<'a> {
 /// speculatively executed.
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.never_speculatable_op", results(result), traits(ConditionallySpeculatable))]
+#[mlir::op("test.never_speculatable_op", results(result), traits(ConditionallySpeculatable), kinds(results = [K::Integer]))]
 pub struct NeverSpeculatableOp<'a> {
     #[dtype(is = i32)]
     pub result: Type<'a>,
@@ -1159,7 +1160,7 @@ pub struct NeverSpeculatableOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.non_negative_int_attr")]
+#[mlir::op("test.non_negative_int_attr", ods("i32attr" = C::Int { width: 32, sign: Sign::Signless, min: Some(0), cases: None }, "i64attr" = C::Int { width: 64, sign: Sign::Signless, min: Some(0), cases: None }))]
 pub struct NonNegIntAttrOp<'a> {
     #[attr(int = "i32")]
     pub i32attr: Attribute<'a>,
@@ -1169,7 +1170,7 @@ pub struct NonNegIntAttrOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.one_i32_out", results(result))]
+#[mlir::op("test.one_i32_out", results(result), kinds(results = [K::Integer]))]
 pub struct OneI32ResultOp<'a> {
     #[dtype(is = i32)]
     pub result: Type<'a>,
@@ -1205,7 +1206,7 @@ pub struct OneRegionWithRecursiveMemoryEffectsOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.one_result1", results(result1))]
+#[mlir::op("test.one_result1", results(result1), ods("kind" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[1, 2, 3, 4, 5, 6]) }), kinds(results = [K::Float]))]
 pub struct OneResultOp1<'a> {
     #[attr(int = "i64")]
     pub kind: MultiResultOpEnum,
@@ -1215,7 +1216,7 @@ pub struct OneResultOp1<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.one_result2", results(result1))]
+#[mlir::op("test.one_result2", results(result1), ods("kind" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[1, 2, 3, 4, 5, 6]) }), kinds(results = [K::Integer]))]
 pub struct OneResultOp2<'a> {
     #[attr(int = "i64")]
     pub kind: MultiResultOpEnum,
@@ -1225,7 +1226,7 @@ pub struct OneResultOp2<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.one_result3", results(result1))]
+#[mlir::op("test.one_result3", results(result1), kinds(operands = [K::Float], results = [K::Integer]))]
 pub struct OneResultOp3<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -1237,7 +1238,7 @@ pub struct OneResultOp3<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.one_to_two", results(result0, result1))]
+#[mlir::op("test.one_to_two", results(result0, result1), kinds(operands = [K::Integer], results = [K::Integer, K::Integer]))]
 pub struct OneToTwo<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -1272,7 +1273,7 @@ pub struct OneVResOneVOperandOp2<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_a", results(result))]
+#[mlir::op("test.op_a", results(result), ods("attr" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct OpA<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -1286,7 +1287,7 @@ pub struct OpA<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.all_attr_constraint_of1", results(result))]
+#[mlir::op("test.all_attr_constraint_of1", results(result), kinds(results = [K::Integer]))]
 pub struct OpAllAttrConstraint1<'a> {
     pub attr: Attribute<'a>,
     #[dtype(is = i32)]
@@ -1295,7 +1296,7 @@ pub struct OpAllAttrConstraint1<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.all_attr_constraint_of2", results(result))]
+#[mlir::op("test.all_attr_constraint_of2", results(result), kinds(results = [K::Integer]))]
 pub struct OpAllAttrConstraint2<'a> {
     pub attr: Attribute<'a>,
     #[dtype(is = i32)]
@@ -1304,7 +1305,7 @@ pub struct OpAllAttrConstraint2<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.match_op_attribute1", results(result))]
+#[mlir::op("test.match_op_attribute1", results(result), ods("required_attr" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "optional_attr" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "default_valued_attr" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "more_attr" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(results = [K::Integer]))]
 pub struct OpAttrMatch1<'a> {
     #[attr(int = "i32")]
     pub required_attr: Attribute<'a>,
@@ -1320,7 +1321,7 @@ pub struct OpAttrMatch1<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.match_op_attribute2", results(result))]
+#[mlir::op("test.match_op_attribute2", results(result), ods("required_attr" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "optional_attr" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "default_valued_attr" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "more_attr" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(results = [K::Integer]))]
 pub struct OpAttrMatch2<'a> {
     #[attr(int = "i32")]
     pub required_attr: Attribute<'a>,
@@ -1336,7 +1337,7 @@ pub struct OpAttrMatch2<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.match_op_attribute3", results(result))]
+#[mlir::op("test.match_op_attribute3", results(result), ods("attr" = C::Unit), kinds(results = [K::Integer]))]
 pub struct OpAttrMatch3<'a> {
     pub attr: bool,
     #[dtype(is = i32)]
@@ -1345,7 +1346,7 @@ pub struct OpAttrMatch3<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.match_op_attribute4", results(result))]
+#[mlir::op("test.match_op_attribute4", results(result), ods("attr1" = C::Unit, "attr2" = C::Unit), kinds(results = [K::Integer]))]
 pub struct OpAttrMatch4<'a> {
     pub attr1: bool,
     pub attr2: bool,
@@ -1355,7 +1356,7 @@ pub struct OpAttrMatch4<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_b", results(result))]
+#[mlir::op("test.op_b", results(result), ods("attr" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct OpB<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -1369,7 +1370,7 @@ pub struct OpB<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_c", results(result))]
+#[mlir::op("test.op_c", results(result), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct OpC<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -1381,7 +1382,7 @@ pub struct OpC<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_crash_long", results(result))]
+#[mlir::op("test.op_crash_long", results(result), kinds(operands = [K::Integer, K::Integer, K::Integer], results = [K::Integer]))]
 pub struct OpCrashLong<'a> {
     #[slot(operand0_ty)]
     pub operand0: ValueId,
@@ -1401,7 +1402,7 @@ pub struct OpCrashLong<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_crash_short", results(result))]
+#[mlir::op("test.op_crash_short", results(result), kinds(results = [K::Integer]))]
 pub struct OpCrashShort<'a> {
     #[dtype(is = i32)]
     pub result: Type<'a>,
@@ -1409,7 +1410,7 @@ pub struct OpCrashShort<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_d", results(result))]
+#[mlir::op("test.op_d", results(result), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct OpD<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -1421,7 +1422,7 @@ pub struct OpD<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_e", results(result))]
+#[mlir::op("test.op_e", results(result), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct OpE<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -1433,7 +1434,7 @@ pub struct OpE<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_f", results(result))]
+#[mlir::op("test.op_f", results(result), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct OpF<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -1454,7 +1455,7 @@ pub struct OpFuncRef<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_g", results(result))]
+#[mlir::op("test.op_g", results(result), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct OpG<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -1466,7 +1467,7 @@ pub struct OpG<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_h")]
+#[mlir::op("test.op_h", kinds(operands = [K::Integer]))]
 pub struct OpH<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -1476,7 +1477,7 @@ pub struct OpH<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_i")]
+#[mlir::op("test.op_i", kinds(operands = [K::Integer]))]
 pub struct OpI<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -1486,7 +1487,7 @@ pub struct OpI<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.interleaved_operand_attr1")]
+#[mlir::op("test.interleaved_operand_attr1", ods("attr1" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "attr2" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer, K::Integer]))]
 pub struct OpInterleavedOperandAttribute1<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1504,7 +1505,7 @@ pub struct OpInterleavedOperandAttribute1<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.interleaved_operand_attr2")]
+#[mlir::op("test.interleaved_operand_attr2", ods("attr1" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "attr2" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer, K::Integer]))]
 pub struct OpInterleavedOperandAttribute2<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1522,7 +1523,7 @@ pub struct OpInterleavedOperandAttribute2<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_j", results(result))]
+#[mlir::op("test.op_j", results(result), kinds(results = [K::Integer]))]
 pub struct OpJ<'a> {
     #[dtype(is = i32)]
     pub result: Type<'a>,
@@ -1530,7 +1531,7 @@ pub struct OpJ<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_k", results(result))]
+#[mlir::op("test.op_k", results(result), kinds(results = [K::Integer]))]
 pub struct OpK<'a> {
     #[dtype(is = i32)]
     pub result: Type<'a>,
@@ -1538,7 +1539,7 @@ pub struct OpK<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_m", results(result))]
+#[mlir::op("test.op_m", results(result), ods("optional_attr" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct OpM<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -1552,7 +1553,7 @@ pub struct OpM<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_n", results(result))]
+#[mlir::op("test.op_n", results(result), kinds(operands = [K::Integer, K::Integer], results = [K::Integer]))]
 pub struct OpN<'a> {
     #[slot(operand0_ty)]
     pub operand0: ValueId,
@@ -1568,7 +1569,7 @@ pub struct OpN<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.native_code_call1", results(result))]
+#[mlir::op("test.native_code_call1", results(result), ods("choice" = C::Bool, "attr1" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "attr2" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer, K::Integer], results = [K::Integer]))]
 pub struct OpNativeCodeCall1<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1589,7 +1590,7 @@ pub struct OpNativeCodeCall1<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.native_code_call2", results(result))]
+#[mlir::op("test.native_code_call2", results(result), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct OpNativeCodeCall2<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -1602,7 +1603,7 @@ pub struct OpNativeCodeCall2<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.native_code_call3", results(result))]
+#[mlir::op("test.native_code_call3", results(result), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct OpNativeCodeCall3<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -1614,7 +1615,7 @@ pub struct OpNativeCodeCall3<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.native_code_call4", results(output1, output2))]
+#[mlir::op("test.native_code_call4", results(output1, output2), kinds(results = [K::Integer, K::Integer]))]
 pub struct OpNativeCodeCall4<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1627,7 +1628,7 @@ pub struct OpNativeCodeCall4<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.native_code_call5", results(output1, output2))]
+#[mlir::op("test.native_code_call5", results(output1, output2), kinds(operands = [K::Integer, K::Integer], results = [K::Integer, K::Integer]))]
 pub struct OpNativeCodeCall5<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1645,7 +1646,7 @@ pub struct OpNativeCodeCall5<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.native_code_call6", results(output1, output2))]
+#[mlir::op("test.native_code_call6", results(output1, output2), kinds(operands = [K::Integer, K::Integer], results = [K::Integer, K::Integer]))]
 pub struct OpNativeCodeCall6<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1663,7 +1664,7 @@ pub struct OpNativeCodeCall6<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.native_code_call7", results(result))]
+#[mlir::op("test.native_code_call7", results(result), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct OpNativeCodeCall7<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -1675,7 +1676,7 @@ pub struct OpNativeCodeCall7<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_nonnorm")]
+#[mlir::op("test.op_nonnorm", kinds(operands = [K::MemRef, K::MemRef]))]
 pub struct OpNonNorm<'a> {
     #[slot(x_ty, name = "X")]
     pub x: ValueId,
@@ -1687,7 +1688,7 @@ pub struct OpNonNorm<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_norm", traits(MemRefsNormalizable))]
+#[mlir::op("test.op_norm", traits(MemRefsNormalizable), kinds(operands = [K::MemRef, K::MemRef]))]
 pub struct OpNorm<'a> {
     #[slot(x_ty, name = "X")]
     pub x: ValueId,
@@ -1699,7 +1700,7 @@ pub struct OpNorm<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_norm_ret", results(y, z), traits(MemRefsNormalizable))]
+#[mlir::op("test.op_norm_ret", results(y, z), traits(MemRefsNormalizable), kinds(operands = [K::MemRef], results = [K::MemRef, K::MemRef]))]
 pub struct OpNormRet<'a> {
     #[slot(x_ty, name = "X")]
     pub x: ValueId,
@@ -1710,7 +1711,7 @@ pub struct OpNormRet<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_o", results(result))]
+#[mlir::op("test.op_o", results(result), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct OpO<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -1722,7 +1723,7 @@ pub struct OpO<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_p", results(result))]
+#[mlir::op("test.op_p", results(result), kinds(operands = [K::Integer, K::Integer, K::Integer, K::Integer, K::Integer, K::Integer], results = [K::Integer]))]
 pub struct OpP<'a> {
     #[slot(operand0_ty)]
     pub operand0: ValueId,
@@ -1767,7 +1768,7 @@ pub struct OpQ<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_r", results(result))]
+#[mlir::op("test.op_r", results(result), kinds(operands = [K::Integer, K::Integer], results = [K::Integer]))]
 pub struct OpR<'a> {
     #[slot(operand0_ty)]
     pub operand0: ValueId,
@@ -1780,7 +1781,7 @@ pub struct OpR<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_s", results(result))]
+#[mlir::op("test.op_s", results(result), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct OpS<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -1791,7 +1792,7 @@ pub struct OpS<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.symbol_binding_a", results(result))]
+#[mlir::op("test.symbol_binding_a", results(result), ods("attr" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct OpSymbolBindingA<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -1805,7 +1806,7 @@ pub struct OpSymbolBindingA<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.symbol_binding_b", results(result))]
+#[mlir::op("test.symbol_binding_b", results(result), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct OpSymbolBindingB<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -1817,7 +1818,7 @@ pub struct OpSymbolBindingB<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.symbol_binding_c", results(result))]
+#[mlir::op("test.symbol_binding_c", results(result), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct OpSymbolBindingC<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -1829,7 +1830,7 @@ pub struct OpSymbolBindingC<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.symbol_binding_d", results(result))]
+#[mlir::op("test.symbol_binding_d", results(result), ods("attr" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer, K::Integer], results = [K::Integer]))]
 pub struct OpSymbolBindingD<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1847,7 +1848,7 @@ pub struct OpSymbolBindingD<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.symbol_binding_no_result")]
+#[mlir::op("test.symbol_binding_no_result", kinds(operands = [K::Integer]))]
 pub struct OpSymbolBindingNoResult<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -1855,7 +1856,7 @@ pub struct OpSymbolBindingNoResult<'a> {
     pub operand_ty: Type<'a>,
 }
 
-#[mlir::op("test.op_with_bit_enum", format = "$value (`tag` $tag^)? attr-dict")]
+#[mlir::op("test.op_with_bit_enum", format = "$value (`tag` $tag^)? attr-dict", ods("value" = C::Dialect("test.bit_enum")))]
 pub struct OpWithBitEnum<'a> {
     #[attr(dialect = "test.bit_enum")]
     pub value: Attribute<'a>,
@@ -1870,7 +1871,7 @@ pub struct OpWithBitEnumPropNamed<'a> {
     pub value2: Option<Attribute<'a>>,
 }
 
-#[mlir::op("test.op_with_bit_enum_vbar", format = "$value (`tag` $tag^)? attr-dict")]
+#[mlir::op("test.op_with_bit_enum_vbar", format = "$value (`tag` $tag^)? attr-dict", ods("value" = C::Dialect("test.bit_enum_vbar")))]
 pub struct OpWithBitEnumVerticalBar<'a> {
     #[attr(dialect = "test.bit_enum_vbar")]
     pub value: Attribute<'a>,
@@ -1885,7 +1886,7 @@ pub struct OpWithDataLayoutOp<'a> {
     pub regions: Vec<RegionId>,
 }
 
-#[mlir::op("test.op_with_enum", format = "$value (`tag` $tag^)? attr-dict")]
+#[mlir::op("test.op_with_enum", format = "$value (`tag` $tag^)? attr-dict", ods("value" = C::DialectCases("test.enum", Pick::OneOf(&["first", "second", "third"]))))]
 pub struct OpWithEnum<'a> {
     #[attr(dialect = "test<enum")]
     pub value: Attribute<'a>,
@@ -1909,7 +1910,7 @@ pub struct OpWithEnumPropAttrFormAlways<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_with_infer_type_adaptor_if", results(result))]
+#[mlir::op("test.op_with_infer_type_adaptor_if", results(result), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor]))]
 pub struct OpWithInferTypeAdaptorInterfaceOp<'a> {
     #[slot(x_ty)]
     pub x: ValueId,
@@ -1922,7 +1923,7 @@ pub struct OpWithInferTypeAdaptorInterfaceOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_with_infer_type_if", results(result))]
+#[mlir::op("test.op_with_infer_type_if", results(result), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor]))]
 pub struct OpWithInferTypeInterfaceOp<'a> {
     #[slot(operand0_ty)]
     pub operand0: ValueId,
@@ -1933,7 +1934,7 @@ pub struct OpWithInferTypeInterfaceOp<'a> {
     pub result: Type<'a>,
 }
 
-#[mlir::op("test.op_with_property_predicates", format = "attr-dict prop-dict")]
+#[mlir::op("test.op_with_property_predicates", format = "attr-dict prop-dict", ods("scalar" = C::AnyInt, "defaulted" = C::AnyInt, "more_constrained" = C::AnyInt, "array" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "non_empty_unconstrained" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "non_empty_constrained" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "unconstrained" = C::AnyInt))]
 pub struct OpWithPropertyPredicates<'a> {
     #[attr(prop = "i64")]
     pub scalar: Attribute<'a>,
@@ -1957,7 +1958,7 @@ pub struct OpWithPropertyPredicates<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_with_refine_type_if", results(result))]
+#[mlir::op("test.op_with_refine_type_if", results(result), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor]))]
 pub struct OpWithRefineTypeInterfaceOp<'a> {
     #[slot(operand0_ty)]
     pub operand0: ValueId,
@@ -1970,7 +1971,7 @@ pub struct OpWithRefineTypeInterfaceOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_with_result_shape_interface", results(result1, result2))]
+#[mlir::op("test.op_with_result_shape_interface", results(result1, result2), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor, K::Tensor]))]
 pub struct OpWithResultShapeInterfaceOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -1984,7 +1985,7 @@ pub struct OpWithResultShapeInterfaceOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_with_shaped_type_infer_type_adaptor_if", results(result))]
+#[mlir::op("test.op_with_shaped_type_infer_type_adaptor_if", results(result), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor]))]
 pub struct OpWithShapedTypeInferTypeAdaptorInterfaceOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -1997,7 +1998,7 @@ pub struct OpWithShapedTypeInferTypeAdaptorInterfaceOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_with_shaped_type_infer_type_if", results(result))]
+#[mlir::op("test.op_with_shaped_type_infer_type_if", results(result), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor]))]
 pub struct OpWithShapedTypeInferTypeInterfaceOp<'a> {
     #[slot(operand0_ty)]
     pub operand0: ValueId,
@@ -2028,7 +2029,7 @@ pub struct OpWithTestBitEnum<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_x", results(result))]
+#[mlir::op("test.op_x", results(result), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct OpX<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -2171,7 +2172,7 @@ pub struct OperandsHaveSameType<'a> {
 ///
 /// Test using a custom directive as the optional group anchor and the first
 /// element to parse. It is expected to return an `OptionalParseResult`.
-#[mlir::op("test.optional_custom_attr", format = "attr-dict (custom<OptionalCustomParser>($attr)^) : (`bar`)?")]
+#[mlir::op("test.optional_custom_attr", format = "attr-dict (custom<OptionalCustomParser>($attr)^) : (`bar`)?", ods("attr" = C::Int { width: 1, sign: Sign::Signless, min: None, cases: None }))]
 pub struct OptionalCustomAttrOp<'a> {
     #[attr(int = "i1")]
     pub attr: Option<Attribute<'a>>,
@@ -2180,7 +2181,7 @@ pub struct OptionalCustomAttrOp<'a> {
 /// `test.overridden_symbol_visibility`: operation overridden symbol visibility accessors
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.overridden_symbol_visibility")]
+#[mlir::op("test.overridden_symbol_visibility", ods("sym_name" = C::Str))]
 pub struct OverriddenSymbolVisibilityOp<'a> {
     pub sym_name: Attribute<'a>,
 }
@@ -2201,7 +2202,7 @@ pub struct ParentOp1<'a> {
 
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("test.parse_b64")]
+#[mlir::op("test.parse_b64", ods("b64" = C::Str))]
 pub struct ParseB64BytesOp<'a> {
     pub b64: Attribute<'a>,
 }
@@ -2216,14 +2217,14 @@ pub struct ParseIntegerLiteralOp<'a> {
 
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("test.parse_wrapped_keyword")]
+#[mlir::op("test.parse_wrapped_keyword", ods("keyword" = C::Str))]
 pub struct ParseWrappedKeywordOp<'a> {
     pub keyword: Attribute<'a>,
 }
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.positive_int_attr")]
+#[mlir::op("test.positive_int_attr", ods("i32attr" = C::Int { width: 32, sign: Sign::Signless, min: Some(1), cases: None }, "i64attr" = C::Int { width: 64, sign: Sign::Signless, min: Some(1), cases: None }))]
 pub struct PositiveIntAttrOp<'a> {
     #[attr(int = "i32")]
     pub i32attr: Attribute<'a>,
@@ -2247,7 +2248,7 @@ pub struct PromisedInterfacesOp<'a> {
 /// speculatively executed.
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.always_speculatable_op", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("test.always_speculatable_op", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Integer]))]
 pub struct PureOp<'a> {
     #[dtype(is = i32)]
     pub result: Type<'a>,
@@ -2255,14 +2256,14 @@ pub struct PureOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.rank_less_than_2_I8_F32_memref", results(result))]
+#[mlir::op("test.rank_less_than_2_I8_F32_memref", results(result), kinds(results = [K::MemRef]))]
 pub struct RankLessThan2I8F32MemRefOp<'a> {
     pub result: Type<'a>,
 }
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.ranked_int_elements_attr")]
+#[mlir::op("test.ranked_int_elements_attr", ods("vector_i32_attr" = C::Elements { elem: Elem::Int(32), shape: Some(&[2]) }, "matrix_i64_attr" = C::Elements { elem: Elem::Int(64), shape: Some(&[4, 8]) }))]
 pub struct RankedIntElementsAttrOp<'a> {
     pub vector_i32_attr: Attribute<'a>,
     pub matrix_i64_attr: Attribute<'a>,
@@ -2270,7 +2271,7 @@ pub struct RankedIntElementsAttrOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.ranked_tensor_op")]
+#[mlir::op("test.ranked_tensor_op", kinds(operands = [K::Tensor]))]
 pub struct RankedTensorOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -2281,7 +2282,7 @@ pub struct RankedTensorOp<'a> {
 /// An operation that reads the buffer operand and dumps its contents.
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.read_buffer", effects(custom))]
+#[mlir::op("test.read_buffer", effects(custom), kinds(operands = [K::MemRef]))]
 pub struct ReadBufferOp<'a> {
     #[slot(buffer_ty)]
     pub buffer: ValueId,
@@ -2293,7 +2294,7 @@ pub struct ReadBufferOp<'a> {
 /// executed only if all the ops in the attached region can be.
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.recursively_speculatable_op", results(result), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, RecursivelySpeculatableImplTrait))]
+#[mlir::op("test.recursively_speculatable_op", results(result), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, RecursivelySpeculatableImplTrait), kinds(results = [K::Integer]))]
 pub struct RecursivelySpeculatableOp<'a> {
     pub body: RegionId,
     #[dtype(is = i32)]
@@ -2302,7 +2303,7 @@ pub struct RecursivelySpeculatableOp<'a> {
 
 ///
 /// A buffer based operation, that uses memRefs as input and output.
-#[mlir::op("test.region_buffer_based", format = "`in` `(` $input`:` type($input) `)` `out` `(` $output`:` type($output) `)` $region attr-dict", traits(SingleBlock, SingleBlockImplicitTerminator = RegionYieldOp), effects(read(operand = 0), write(operand = 1)))]
+#[mlir::op("test.region_buffer_based", format = "`in` `(` $input`:` type($input) `)` `out` `(` $output`:` type($output) `)` $region attr-dict", traits(SingleBlock, SingleBlockImplicitTerminator = RegionYieldOp), effects(read(operand = 0), write(operand = 1)), kinds(operands = [K::MemRef, K::MemRef]))]
 pub struct RegionBufferBasedOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -2337,7 +2338,7 @@ pub struct RegionYieldOp<'a> {
 /// a bound in terms of "vector.vscale" for a given range of vscale.
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.reify_bound", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("test.reify_bound", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("dim" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "type" = C::Str, "constant" = C::Unit, "allow_integer_type" = C::Unit, "scalable" = C::Unit, "vscale_min" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "vscale_max" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }), kinds(results = [K::Index]))]
 pub struct ReifyBoundOp<'a> {
     #[slot(var_ty)]
     pub var: ValueId,
@@ -2366,7 +2367,7 @@ pub struct ReifyBoundOp<'a> {
 /// as the first operand.
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.reify_shaped_type_using_reify_dim_of_result", results(result1, result2))]
+#[mlir::op("test.reify_shaped_type_using_reify_dim_of_result", results(result1, result2), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor, K::Tensor]))]
 pub struct ReifyShapedTypeUsingReifyDimOfResultOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -2386,7 +2387,7 @@ pub struct ReifyShapedTypeUsingReifyDimOfResultOp<'a> {
 /// and the second result has the same shape as the first operand.
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.reify_shaped_type_using_reify_result_shapes", results(result1, result2))]
+#[mlir::op("test.reify_shaped_type_using_reify_result_shapes", results(result1, result2), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor, K::Tensor]))]
 pub struct ReifyShapedTypeUsingReifyResultShapesOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -2407,7 +2408,7 @@ pub struct ReifyShapedTypeUsingReifyResultShapesOp<'a> {
 /// and the second result has the same shape as the first operand.
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.reify_shaped_type_using_reify_shape_of_result", results(result1, result2))]
+#[mlir::op("test.reify_shaped_type_using_reify_shape_of_result", results(result1, result2), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor, K::Tensor]))]
 pub struct ReifyShapedTypeUsingReifyShapeOfResultOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -2515,7 +2516,7 @@ pub struct SameOperandShapeOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.same_operand_result_type", results(result), traits(SameOperandsAndResultType))]
+#[mlir::op("test.same_operand_result_type", results(result), traits(SameOperandsAndResultType), kinds(operands = [K::Tensor], results = [K::Tensor]))]
 pub struct SameOperandsResultType<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -2538,7 +2539,7 @@ pub struct SideEffectWithRegionOp<'a> {
     pub result: Type<'a>,
 }
 
-#[mlir::op("test.sign", format = "$operand attr-dict `:` functional-type($operand, $result)", results(result), traits(SameOperandsAndResultShape))]
+#[mlir::op("test.sign", format = "$operand attr-dict `:` functional-type($operand, $result)", results(result), traits(SameOperandsAndResultShape), kinds(operands = [K::Tensor], results = [K::Tensor]))]
 pub struct SignOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -2592,7 +2593,7 @@ pub struct SlashAttrOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.source_op", results(result))]
+#[mlir::op("test.source_op", results(result), ods("tag" = C::Int { width: 32, sign: Sign::Any, min: None, cases: None }), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct SourceOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -2620,7 +2621,7 @@ pub struct StringElementsAttrOp<'a> {
 /// `test.symbol`: operation which defines a new symbol
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.symbol", effects())]
+#[mlir::op("test.symbol", effects(), ods("sym_name" = C::Str, "sym_visibility" = C::Str))]
 pub struct SymbolOp<'a> {
     pub sym_name: Attribute<'a>,
     pub sym_visibility: Option<Attribute<'a>>,
@@ -2653,7 +2654,7 @@ pub struct SymbolTableRegionOp<'a> {
 /// `test.symbol_with_result`: invalid symbol operation that produces an SSA result
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.symbol_with_result", results(result))]
+#[mlir::op("test.symbol_with_result", results(result), ods("sym_name" = C::Str, "sym_visibility" = C::Str))]
 pub struct SymbolWithResultOp<'a> {
     pub sym_name: Attribute<'a>,
     pub sym_visibility: Option<Attribute<'a>>,
@@ -2723,7 +2724,7 @@ pub struct TableGenBuildOp5<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.tblgen_build_6", results(result), traits(AttrSizedOperandSegments))]
+#[mlir::op("test.tblgen_build_6", results(result), traits(AttrSizedOperandSegments), kinds(results = [K::Float]))]
 pub struct TableGenBuildOp6<'a> {
     #[slot(a_ty)]
     pub a: Vec<ValueId>,
@@ -2737,7 +2738,7 @@ pub struct TableGenBuildOp6<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.tblgen_build_7")]
+#[mlir::op("test.tblgen_build_7", ods("attr0" = C::Bool))]
 pub struct TableGenBuildOp7<'a> {
     pub attr0: Attribute<'a>,
 }
@@ -2751,7 +2752,7 @@ pub struct TableGenConstant<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.takes_static_memref")]
+#[mlir::op("test.takes_static_memref", kinds(operands = [K::MemRef]))]
 pub struct TakesStaticMemRefOp<'a> {
     #[slot(x_ty)]
     pub x: ValueId,
@@ -2761,7 +2762,7 @@ pub struct TakesStaticMemRefOp<'a> {
 ///
 /// A tensor based operation, that uses a tensor as an input and results in a
 /// tensor again.
-#[mlir::op("test.tensor_based", format = "`in` `(` $input`:` type($input) `)` `->` type($result) attr-dict", results(result))]
+#[mlir::op("test.tensor_based", format = "`in` `(` $input`:` type($input) `)` `->` type($result) attr-dict", results(result), kinds(operands = [K::Tensor], results = [K::Tensor]))]
 pub struct TensorBasedOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -2788,7 +2789,7 @@ pub struct TestAddIOp<'a> {
     pub result: Type<'a>,
 }
 
-#[mlir::op("test.alloc_with_multiple_results", format = "attr-dict `:` type($index) `,` type($memref)", results(index, memref), effects(alloc(result = 1)))]
+#[mlir::op("test.alloc_with_multiple_results", format = "attr-dict `:` type($index) `,` type($memref)", results(index, memref), effects(alloc(result = 1)), kinds(results = [K::Index]))]
 pub struct TestAllocWithMultipleResults<'a> {
     #[dtype(is = index)]
     pub index: Type<'a>,
@@ -2822,7 +2823,7 @@ pub struct TestCSEOfSingleBlockOp<'a> {
     pub outputs: Vec<Type<'a>>,
 }
 
-#[mlir::op("test.call_and_store", format = "$callee `(` $callee_operands `)` `,` $address attr-dict `:` functional-type($address $callee_operands, $results)", results(results), effects(write(operand = 1)))]
+#[mlir::op("test.call_and_store", format = "$callee `(` $callee_operands `)` `,` $address attr-dict `:` functional-type($address $callee_operands, $results)", results(results), effects(write(operand = 1)), ods("callee" = C::SymbolRef, "store_before_call" = C::Bool))]
 pub struct TestCallAndStoreOp<'a> {
     #[slot(address_ty)]
     pub address: ValueId,
@@ -2837,7 +2838,7 @@ pub struct TestCallAndStoreOp<'a> {
     pub results: Vec<Type<'a>>,
 }
 
-#[mlir::op("test.call_on_device", format = "$callee `(` $forwarded_operands `)` `,` $non_forwarded_device_operand attr-dict `:` functional-type($forwarded_operands $non_forwarded_device_operand, $results)", results(results))]
+#[mlir::op("test.call_on_device", format = "$callee `(` $forwarded_operands `)` `,` $non_forwarded_device_operand attr-dict `:` functional-type($forwarded_operands $non_forwarded_device_operand, $results)", results(results), ods("callee" = C::SymbolRef))]
 pub struct TestCallOnDeviceOp<'a> {
     #[slot(forwarded_operands_ty)]
     pub forwarded_operands: Vec<ValueId>,
@@ -2851,7 +2852,7 @@ pub struct TestCallOnDeviceOp<'a> {
     pub results: Vec<Type<'a>>,
 }
 
-#[mlir::op("test.call", format = "$callee `(` $operands `)` attr-dict `:` functional-type($operands, $result)", results(result))]
+#[mlir::op("test.call", format = "$callee `(` $operands `)` attr-dict `:` functional-type($operands, $result)", results(result), ods("callee" = C::FlatSymbolRef))]
 pub struct TestCallOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
@@ -2872,7 +2873,7 @@ pub struct TestCastOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_commutative2", results(result), traits(IsCommutative))]
+#[mlir::op("test.op_commutative2", results(result), traits(IsCommutative), kinds(operands = [K::Integer, K::Integer], results = [K::Integer]))]
 pub struct TestCommutative2Op<'a> {
     #[slot(op1_ty)]
     pub op1: ValueId,
@@ -2888,7 +2889,7 @@ pub struct TestCommutative2Op<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_commutative", results(result), traits(IsCommutative))]
+#[mlir::op("test.op_commutative", results(result), traits(IsCommutative), kinds(operands = [K::Integer, K::Integer, K::Integer, K::Integer], results = [K::Integer]))]
 pub struct TestCommutativeOp<'a> {
     #[slot(op1_ty)]
     pub op1: ValueId,
@@ -2910,7 +2911,7 @@ pub struct TestCommutativeOp<'a> {
     pub result: Type<'a>,
 }
 
-#[mlir::op("test.crashing_return", format = "($args^ `:` type($args))? attr-dict", traits(IsTerminator))]
+#[mlir::op("test.crashing_return", format = "($args^ `:` type($args))? attr-dict", traits(IsTerminator), ods("valid" = C::Unit))]
 pub struct TestCrashingReturnOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,
@@ -2932,7 +2933,7 @@ pub struct TestCreateTensorOp<'a> {
     pub output: Type<'a>,
 }
 
-#[mlir::op("test.default_value_print", format = "attr-dict $operand")]
+#[mlir::op("test.default_value_print", format = "attr-dict $operand", ods("value_with_default" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer]))]
 pub struct TestDefaultAttrPrintOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -2942,12 +2943,12 @@ pub struct TestDefaultAttrPrintOp<'a> {
     pub operand_ty: Type<'a>,
 }
 
-#[mlir::op("test.has_str_value", format = "attr-dict")]
+#[mlir::op("test.has_str_value", format = "attr-dict", ods("value" = C::Str))]
 pub struct TestDefaultStrAttrHasValueOp<'a> {
     pub value: Option<Attribute<'a>>,
 }
 
-#[mlir::op("test.no_str_value", format = "attr-dict")]
+#[mlir::op("test.no_str_value", format = "attr-dict", ods("value" = C::Str))]
 pub struct TestDefaultStrAttrNoValueOp<'a> {
     pub value: Attribute<'a>,
 }
@@ -2968,7 +2969,7 @@ pub struct TestDestinationStyleOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.dialect_canonicalizable", results(result))]
+#[mlir::op("test.dialect_canonicalizable", results(result), kinds(results = [K::Integer]))]
 pub struct TestDialectCanonicalizerOp<'a> {
     #[dtype(is = i32)]
     pub result: Type<'a>,
@@ -3004,7 +3005,7 @@ pub struct TestDummyTensorOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_with_effects_a", results(result), effects(read(operand = 0), read(operand = 1), write(operand = 2), read(operand = 3), alloc(result = 0, resource = "TestResource")))]
+#[mlir::op("test.op_with_effects_a", results(result), effects(read(operand = 0), read(operand = 1), write(operand = 2), read(operand = 3), alloc(result = 0, resource = "TestResource")), ods("first" = C::FlatSymbolRef, "second" = C::SymbolRef, "optional_symbol" = C::SymbolRef))]
 pub struct TestEffectsOpA<'a> {
     #[slot(operand_ty)]
     pub operand: Vec<ValueId>,
@@ -3023,7 +3024,7 @@ pub struct TestEffectsOpB<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_with_memread", results(result), effects(read(op)))]
+#[mlir::op("test.op_with_memread", results(result), effects(read(op)), kinds(results = [K::Integer]))]
 pub struct TestEffectsRead<'a> {
     pub result: Type<'a>,
 }
@@ -3044,7 +3045,7 @@ pub struct TestEffectsWrite<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.either_helper_op_a", results(output))]
+#[mlir::op("test.either_helper_op_a", results(output), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct TestEitherHelperOpA<'a> {
     #[slot(arg0_ty)]
     pub arg0: ValueId,
@@ -3056,7 +3057,7 @@ pub struct TestEitherHelperOpA<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.either_helper_op_b", results(output))]
+#[mlir::op("test.either_helper_op_b", results(output), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct TestEitherHelperOpB<'a> {
     #[slot(arg0_ty)]
     pub arg0: ValueId,
@@ -3068,7 +3069,7 @@ pub struct TestEitherHelperOpB<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.either_op_a", results(output))]
+#[mlir::op("test.either_op_a", results(output), kinds(operands = [K::Integer, K::Integer, K::Integer], results = [K::Integer]))]
 pub struct TestEitherOpA<'a> {
     #[slot(arg0_ty)]
     pub arg0: ValueId,
@@ -3085,7 +3086,7 @@ pub struct TestEitherOpA<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.either_op_b", results(output))]
+#[mlir::op("test.either_op_b", results(output), kinds(operands = [K::Integer, K::Integer], results = [K::Integer]))]
 pub struct TestEitherOpB<'a> {
     #[slot(arg0_ty)]
     pub arg0: ValueId,
@@ -3099,7 +3100,7 @@ pub struct TestEitherOpB<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.either_op_c", results(output))]
+#[mlir::op("test.either_op_c", results(output), ods("attr" = C::Int { width: 32, sign: Sign::Any, min: None, cases: None }), kinds(operands = [K::Integer, K::Integer], results = [K::Integer]))]
 pub struct TestEitherOpC<'a> {
     #[slot(arg0_ty)]
     pub arg0: ValueId,
@@ -3151,7 +3152,7 @@ pub struct TestGraphLoopOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_idempotent_trait_binary", results(result), traits(IsIdempotent, SameOperandsAndResultType), effects())]
+#[mlir::op("test.op_idempotent_trait_binary", results(result), traits(IsIdempotent, SameOperandsAndResultType), effects(), kinds(operands = [K::Integer, K::Integer], results = [K::Integer]))]
 pub struct TestIdempotentTraitBinaryOp<'a> {
     #[slot(result)]
     pub op1: ValueId,
@@ -3163,7 +3164,7 @@ pub struct TestIdempotentTraitBinaryOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_idempotent_trait", results(result), traits(IsIdempotent, SameOperandsAndResultType), effects())]
+#[mlir::op("test.op_idempotent_trait", results(result), traits(IsIdempotent, SameOperandsAndResultType), effects(), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct TestIdempotentTraitOp<'a> {
     #[slot(result)]
     pub op1: ValueId,
@@ -3233,7 +3234,7 @@ pub struct TestInvalidOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_involution_trait_failing_operation_fold", results(result), traits(IsInvolution, SameOperandsAndResultType), effects())]
+#[mlir::op("test.op_involution_trait_failing_operation_fold", results(result), traits(IsInvolution, SameOperandsAndResultType), effects(), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct TestInvolutionTraitFailingOperationFolderOp<'a> {
     #[slot(result)]
     pub op1: ValueId,
@@ -3243,7 +3244,7 @@ pub struct TestInvolutionTraitFailingOperationFolderOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_involution_trait_no_operation_fold", results(result), traits(IsInvolution, SameOperandsAndResultType), effects())]
+#[mlir::op("test.op_involution_trait_no_operation_fold", results(result), traits(IsInvolution, SameOperandsAndResultType), effects(), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct TestInvolutionTraitNoOperationFolderOp<'a> {
     #[slot(result)]
     pub op1: ValueId,
@@ -3253,7 +3254,7 @@ pub struct TestInvolutionTraitNoOperationFolderOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_involution_trait_succesful_operation_fold", results(result), traits(IsInvolution, SameOperandsAndResultType), effects())]
+#[mlir::op("test.op_involution_trait_succesful_operation_fold", results(result), traits(IsInvolution, SameOperandsAndResultType), effects(), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct TestInvolutionTraitSuccesfulOperationFolderOp<'a> {
     #[slot(result)]
     pub op1: ValueId,
@@ -3263,7 +3264,7 @@ pub struct TestInvolutionTraitSuccesfulOperationFolderOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_large_commutative", results(result), traits(IsCommutative))]
+#[mlir::op("test.op_large_commutative", results(result), traits(IsCommutative), kinds(operands = [K::Integer, K::Integer, K::Integer, K::Integer, K::Integer, K::Integer, K::Integer], results = [K::Integer]))]
 pub struct TestLargeCommutativeOp<'a> {
     #[slot(op1_ty)]
     pub op1: ValueId,
@@ -3311,7 +3312,7 @@ pub struct TestLinalgConvOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.conv_op_not_linalg_op", results(result))]
+#[mlir::op("test.conv_op_not_linalg_op", results(result), kinds(results = [K::Tensor]))]
 pub struct TestLinalgConvOpNotLinalgOp<'a> {
     #[slot(image_ty)]
     pub image: ValueId,
@@ -3339,7 +3340,7 @@ pub struct TestLinalgFillOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.fill_op_not_linalg_op", results(result))]
+#[mlir::op("test.fill_op_not_linalg_op", results(result), kinds(results = [K::Tensor]))]
 pub struct TestLinalgFillOpNotLinalgOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -3357,7 +3358,7 @@ pub struct TestLocationAttrOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.loc_dst_no_res")]
+#[mlir::op("test.loc_dst_no_res", kinds(operands = [K::Integer]))]
 pub struct TestLocationDstNoResOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -3367,7 +3368,7 @@ pub struct TestLocationDstNoResOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.loc_dst", results(output), traits(SameOperandsAndResultType))]
+#[mlir::op("test.loc_dst", results(output), traits(SameOperandsAndResultType), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct TestLocationDstOp<'a> {
     #[slot(output)]
     pub input: ValueId,
@@ -3377,7 +3378,7 @@ pub struct TestLocationDstOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.loc_src_no_res")]
+#[mlir::op("test.loc_src_no_res", kinds(operands = [K::Integer]))]
 pub struct TestLocationSrcNoResOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -3387,7 +3388,7 @@ pub struct TestLocationSrcNoResOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.loc_src", results(output))]
+#[mlir::op("test.loc_src", results(output), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct TestLocationSrcOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -3454,7 +3455,7 @@ pub struct TestNVVMRequirestSMArchCondMultiOp<'a> {
 
 ///
 /// Generic form only (directive `custom<SwitchCases>`).
-#[mlir::op("test.switch_with_no_break", traits(NoTerminator))]
+#[mlir::op("test.switch_with_no_break", traits(NoTerminator), ods("cases" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), kinds(operands = [K::Index]))]
 pub struct TestNoTerminatorOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -3474,7 +3475,7 @@ pub struct TestOpConstant<'a> {
     pub result: Type<'a>,
 }
 
-#[mlir::op("test.fold_with_fold_adaptor", format = "$op `,` `[` $variadic `]` `,` `{` $var_of_var `}` $body attr-dict-with-keyword", results(res), traits(AttrSizedOperandSegments, NoTerminator))]
+#[mlir::op("test.fold_with_fold_adaptor", format = "$op `,` `[` $variadic `]` `,` `{` $var_of_var `}` $body attr-dict-with-keyword", results(res), traits(AttrSizedOperandSegments, NoTerminator), ods("attr" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }), kinds(results = [K::Integer]))]
 pub struct TestOpFoldWithFoldAdaptor<'a> {
     #[slot(op_ty)]
     pub op: ValueId,
@@ -3497,7 +3498,7 @@ pub struct TestOpFoldWithFoldAdaptor<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_in_place_fold", results(result))]
+#[mlir::op("test.op_in_place_fold", results(result), ods("attr" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct TestOpInPlaceFold<'a> {
     #[slot(op_ty)]
     pub op: ValueId,
@@ -3511,7 +3512,7 @@ pub struct TestOpInPlaceFold<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_in_place_fold_anchor", results(result))]
+#[mlir::op("test.op_in_place_fold_anchor", results(result), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct TestOpInPlaceFoldAnchor<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -3531,7 +3532,7 @@ pub struct TestOpInPlaceFoldSuccess<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_in_place_self_fold", results(result))]
+#[mlir::op("test.op_in_place_self_fold", results(result), ods("folded" = C::Unit), kinds(results = [K::Integer]))]
 pub struct TestOpInPlaceSelfFold<'a> {
     pub folded: bool,
     #[dtype(is = i32)]
@@ -3540,7 +3541,7 @@ pub struct TestOpInPlaceSelfFold<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.op_optionally_implementing_interface")]
+#[mlir::op("test.op_optionally_implementing_interface", ods("implementsInterface" = C::Bool))]
 pub struct TestOpOptionallyImplementingInterface<'a> {
     #[attr(name = "implementsInterface")]
     pub implements_interface: Attribute<'a>,
@@ -3548,19 +3549,19 @@ pub struct TestOpOptionallyImplementingInterface<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.using_int_property_with_worse_bytecode")]
+#[mlir::op("test.using_int_property_with_worse_bytecode", ods("value" = C::AnyInt))]
 pub struct TestOpUsingIntPropertyWithWorseBytecode<'a> {
     #[attr(prop = "i64")]
     pub value: Attribute<'a>,
 }
 
-#[mlir::op("test.using_property_in_custom", format = "custom<UsingPropertyInCustom>($prop) attr-dict")]
+#[mlir::op("test.using_property_in_custom", format = "custom<UsingPropertyInCustom>($prop) attr-dict", ods("prop" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }))]
 pub struct TestOpUsingPropertyInCustom<'a> {
     #[attr(prop = "dense<i64>")]
     pub prop: Attribute<'a>,
 }
 
-#[mlir::op("test.using_property_in_custom_and_other", format = "custom<UsingPropertyInCustom>($prop) prop-dict attr-dict")]
+#[mlir::op("test.using_property_in_custom_and_other", format = "custom<UsingPropertyInCustom>($prop) prop-dict attr-dict", ods("prop" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "other" = C::AnyInt))]
 pub struct TestOpUsingPropertyInCustomAndOther<'a> {
     #[attr(prop = "dense<i64>")]
     pub prop: Attribute<'a>,
@@ -3568,7 +3569,7 @@ pub struct TestOpUsingPropertyInCustomAndOther<'a> {
     pub other: Attribute<'a>,
 }
 
-#[mlir::op("test.using_property_ref_in_custom", format = "custom<IntProperty>($first) `+` custom<SumProperty>($second, ref($first)) attr-dict")]
+#[mlir::op("test.using_property_ref_in_custom", format = "custom<IntProperty>($first) `+` custom<SumProperty>($second, ref($first)) attr-dict", ods("first" = C::AnyInt, "second" = C::AnyInt))]
 pub struct TestOpUsingPropertyRefInCustom<'a> {
     #[attr(prop = "i64")]
     pub first: Attribute<'a>,
@@ -3576,7 +3577,7 @@ pub struct TestOpUsingPropertyRefInCustom<'a> {
     pub second: Attribute<'a>,
 }
 
-#[mlir::op("test.with_array_properties", format = "`ints` `=` $ints `strings` `=` $strings `nested` `=` $nested `opt` `=` $opt `explicitOptions` `=` $explicitOptions `explicitUnits` `=` $explicitUnits ($hasDefault^ `thats_has_default`)? attr-dict")]
+#[mlir::op("test.with_array_properties", format = "`ints` `=` $ints `strings` `=` $strings `nested` `=` $nested `opt` `=` $opt `explicitOptions` `=` $explicitOptions `explicitUnits` `=` $explicitUnits ($hasDefault^ `thats_has_default`)? attr-dict", ods("ints" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "hasDefault" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }))]
 pub struct TestOpWithArrayProperties<'a> {
     #[attr(prop = "[i64]")]
     pub ints: Attribute<'a>,
@@ -3594,7 +3595,7 @@ pub struct TestOpWithArrayProperties<'a> {
     pub has_default: Option<Attribute<'a>>,
 }
 
-#[mlir::op("test.with_default_valued_properties", format = "($a^) : (`na`)? ($b^)? ($c^)? ($unit^)? attr-dict")]
+#[mlir::op("test.with_default_valued_properties", format = "($a^) : (`na`)? ($b^)? ($c^)? ($unit^)? attr-dict", ods("a" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "b" = C::Str, "c" = C::AnyInt, "unit" = C::Unit))]
 pub struct TestOpWithDefaultValuedProperties<'a> {
     #[attr(int = "i32", default = "0")]
     pub a: Option<Attribute<'a>>,
@@ -3615,7 +3616,7 @@ pub struct TestOpWithNiceProperties<'a> {
     pub prop: Attribute<'a>,
 }
 
-#[mlir::op("test.with_optional_properties", format = "(`anAttr` `=` $anAttr^)? (`simple` `=` $simple^)? (`simplei8` `=` $simplei8^)? (`simpleui8` `=` $simpleui8^)? (`nonTrivialStorage` `=` $nonTrivialStorage^)? (`hasDefault` `=` $hasDefault^)? (`nested` `=` $nested^)? (`longSyntax` `=` $longSyntax^)? (`hasUnit` $hasUnit^)? (`maybeUnit` `=` $maybeUnit^)? attr-dict")]
+#[mlir::op("test.with_optional_properties", format = "(`anAttr` `=` $anAttr^)? (`simple` `=` $simple^)? (`simplei8` `=` $simplei8^)? (`simpleui8` `=` $simpleui8^)? (`nonTrivialStorage` `=` $nonTrivialStorage^)? (`hasDefault` `=` $hasDefault^)? (`nested` `=` $nested^)? (`longSyntax` `=` $longSyntax^)? (`hasUnit` $hasUnit^)? (`maybeUnit` `=` $maybeUnit^)? attr-dict", ods("anAttr" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "hasUnit" = C::Unit))]
 pub struct TestOpWithOptionalProperties<'a> {
     #[attr(name = "anAttr", int = "i32")]
     pub an_attr: Option<Attribute<'a>>,
@@ -3639,7 +3640,7 @@ pub struct TestOpWithOptionalProperties<'a> {
     pub maybe_unit: Option<Attribute<'a>>,
 }
 
-#[mlir::op("test.with_properties", format = "`a` `=` $a `,` `b` `=` $b `,` `c` `=` $c `,` `flag` `=` $flag `,` `array` `=` $array `,` `array32` `=` $array32 attr-dict")]
+#[mlir::op("test.with_properties", format = "`a` `=` $a `,` `b` `=` $b `,` `c` `=` $c `,` `flag` `=` $flag `,` `array` `=` $array `,` `array32` `=` $array32 attr-dict", ods("a" = C::AnyInt, "b" = C::Str, "c" = C::Str, "flag" = C::Bool, "array" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "array32" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }))]
 pub struct TestOpWithProperties<'a> {
     #[attr(prop = "i64")]
     pub a: Attribute<'a>,
@@ -3654,7 +3655,7 @@ pub struct TestOpWithProperties<'a> {
     pub array32: Attribute<'a>,
 }
 
-#[mlir::op("test.with_properties_and_attr", format = "$lhs prop-dict attr-dict")]
+#[mlir::op("test.with_properties_and_attr", format = "$lhs prop-dict attr-dict", ods("lhs" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "rhs" = C::AnyInt))]
 pub struct TestOpWithPropertiesAndAttr<'a> {
     #[attr(int = "i32")]
     pub lhs: Attribute<'a>,
@@ -3664,7 +3665,7 @@ pub struct TestOpWithPropertiesAndAttr<'a> {
 
 ///
 /// Generic form only (result type `result` inferred in C++).
-#[mlir::op("test.with_properties_and_inferred_type", results(result))]
+#[mlir::op("test.with_properties_and_inferred_type", results(result), ods("lhs" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "rhs" = C::AnyInt, "packed" = C::Unit))]
 pub struct TestOpWithPropertiesAndInferredType<'a> {
     #[attr(int = "i32")]
     pub lhs: Attribute<'a>,
@@ -3755,7 +3756,7 @@ pub struct TestOpWithWrappedProperties2<'a> {
     pub prop: Attribute<'a>,
 }
 
-#[mlir::op("test.partial_alias", format = "$source attr-dict `:` functional-type($source, $result)", results(result))]
+#[mlir::op("test.partial_alias", format = "$source attr-dict `:` functional-type($source, $result)", results(result), kinds(operands = [K::MemRef], results = [K::MemRef]))]
 pub struct TestPartialAlias<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -3765,7 +3766,7 @@ pub struct TestPartialAlias<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.producing_br", results(dummy), traits(AttrSizedOperandSegments, IsTerminator))]
+#[mlir::op("test.producing_br", results(dummy), traits(AttrSizedOperandSegments, IsTerminator), kinds(results = [K::Integer]))]
 pub struct TestProducingBranchOp<'a> {
     #[slot(first_operands_ty, name = "firstOperands")]
     pub first_operands: Vec<ValueId>,
@@ -3783,7 +3784,7 @@ pub struct TestProducingBranchOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.prop", results(results))]
+#[mlir::op("test.prop", results(results), ods("transforms" = C::Elements { elem: Elem::Int(32), shape: None }))]
 pub struct TestPropOp<'a> {
     #[slot(upper_inits_ty, name = "upperInits")]
     pub upper_inits: Vec<ValueId>,
@@ -3793,7 +3794,7 @@ pub struct TestPropOp<'a> {
     pub results: Vec<Type<'a>>,
 }
 
-#[mlir::op("test.prop_pattern_op_1", format = "$tag $val $cond attr-dict", results(results))]
+#[mlir::op("test.prop_pattern_op_1", format = "$tag $val $cond attr-dict", results(results), ods("tag" = C::Str, "val" = C::AnyInt, "cond" = C::Bool), kinds(results = [K::Integer]))]
 pub struct TestPropPatternOp1<'a> {
     #[attr(prop = "str")]
     pub tag: Attribute<'a>,
@@ -3805,7 +3806,7 @@ pub struct TestPropPatternOp1<'a> {
     pub results: Type<'a>,
 }
 
-#[mlir::op("test.prop_pattern_op_2", format = "$input $tag attr-dict")]
+#[mlir::op("test.prop_pattern_op_2", format = "$input $tag attr-dict", ods("tag" = C::Str), kinds(operands = [K::Integer]))]
 pub struct TestPropPatternOp2<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -3815,7 +3816,7 @@ pub struct TestPropPatternOp2<'a> {
     pub input_ty: Type<'a>,
 }
 
-#[mlir::op("test.recursive_rewrite", format = "$depth attr-dict")]
+#[mlir::op("test.recursive_rewrite", format = "$depth attr-dict", ods("depth" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }))]
 pub struct TestRecursiveRewriteOp<'a> {
     #[attr(int = "i64")]
     pub depth: Attribute<'a>,
@@ -3925,7 +3926,7 @@ pub struct TestSignatureConversionUndoOp<'a> {
     pub region: RegionId,
 }
 
-#[mlir::op("test.slot_tracker", format = "$source `,` $name attr-dict `:` type($source)")]
+#[mlir::op("test.slot_tracker", format = "$source `,` $name attr-dict `:` type($source)", ods("name" = C::Str), kinds(operands = [K::MemRef]))]
 pub struct TestSlotTracker<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -3933,7 +3934,7 @@ pub struct TestSlotTracker<'a> {
     pub source_ty: Type<'a>,
 }
 
-#[mlir::op("test.store_with_a_loop_region", format = "$address attr-dict-with-keyword $body `:` type($address)", traits(SingleBlock), effects(write(operand = 0)))]
+#[mlir::op("test.store_with_a_loop_region", format = "$address attr-dict-with-keyword $body `:` type($address)", traits(SingleBlock), effects(write(operand = 0)), ods("store_before_region" = C::Bool), kinds(operands = [K::MemRef]))]
 pub struct TestStoreWithALoopRegion<'a> {
     #[slot(address_ty)]
     pub address: ValueId,
@@ -3942,7 +3943,7 @@ pub struct TestStoreWithALoopRegion<'a> {
     pub address_ty: Type<'a>,
 }
 
-#[mlir::op("test.store_with_a_region", format = "$address attr-dict-with-keyword $body `:` type($address)", traits(SingleBlock), effects(write(operand = 0)))]
+#[mlir::op("test.store_with_a_region", format = "$address attr-dict-with-keyword $body `:` type($address)", traits(SingleBlock), effects(write(operand = 0)), ods("store_before_region" = C::Bool), kinds(operands = [K::MemRef]))]
 pub struct TestStoreWithARegion<'a> {
     #[slot(address_ty)]
     pub address: ValueId,
@@ -4015,7 +4016,7 @@ pub struct TestTokenRegionWithoutTraitOp<'a> {
     pub body: RegionId,
 }
 
-#[mlir::op("test.tracked_value", format = "$value `,` $name attr-dict `:` type($value)")]
+#[mlir::op("test.tracked_value", format = "$value `,` $name attr-dict `:` type($value)", ods("name" = C::Str))]
 pub struct TestTrackedValue<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -4023,7 +4024,7 @@ pub struct TestTrackedValue<'a> {
     pub value_ty: Type<'a>,
 }
 
-#[mlir::op("test.transparent_alias", format = "$source attr-dict `:` functional-type($source, $result)", results(result))]
+#[mlir::op("test.transparent_alias", format = "$source attr-dict `:` functional-type($source, $result)", results(result), kinds(operands = [K::MemRef], results = [K::MemRef]))]
 pub struct TestTransparentAlias<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -4031,7 +4032,7 @@ pub struct TestTransparentAlias<'a> {
     pub result: Type<'a>,
 }
 
-#[mlir::op("test.transparent_cast_alias", format = "$source attr-dict `:` functional-type($source, $result)", results(result))]
+#[mlir::op("test.transparent_cast_alias", format = "$source attr-dict `:` functional-type($source, $result)", results(result), kinds(operands = [K::MemRef], results = [K::MemRef]))]
 pub struct TestTransparentCastAlias<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -4039,7 +4040,7 @@ pub struct TestTransparentCastAlias<'a> {
     pub result: Type<'a>,
 }
 
-#[mlir::op("test.transparent_dual_alias", format = "$source attr-dict `:` functional-type($source, $result_signed $result_unsigned)", results(result_signed, result_unsigned))]
+#[mlir::op("test.transparent_dual_alias", format = "$source attr-dict `:` functional-type($source, $result_signed $result_unsigned)", results(result_signed, result_unsigned), kinds(operands = [K::MemRef], results = [K::MemRef, K::MemRef]))]
 pub struct TestTransparentDualAlias<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -4114,7 +4115,7 @@ pub struct TestValidProducerOp<'a> {
 /// ```mlir
 /// %0 = test.value_with_bounds { min = 4 : index, max = 5 : index}
 /// ```
-#[mlir::op("test.value_with_bounds", format = "attr-dict", results(result))]
+#[mlir::op("test.value_with_bounds", format = "attr-dict", results(result), ods("min" = C::Index, "max" = C::Index), kinds(results = [K::Index]))]
 pub struct TestValueWithBoundsOp<'a> {
     #[attr(int = "index")]
     pub min: Attribute<'a>,
@@ -4156,7 +4157,7 @@ pub struct TestVariadicRewriteSrcOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.verifiers", traits(IsIsolatedFromAbove, NoTerminator, SingleBlock))]
+#[mlir::op("test.verifiers", traits(IsIsolatedFromAbove, NoTerminator, SingleBlock), kinds(operands = [K::Integer]))]
 pub struct TestVerifiersOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -4167,7 +4168,7 @@ pub struct TestVerifiersOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.versionedA")]
+#[mlir::op("test.versionedA", ods("dims" = C::Int { width: 64, sign: Sign::Any, min: None, cases: None }, "modifier" = C::Bool))]
 pub struct TestVersionedOpA<'a> {
     pub dims: Attribute<'a>,
     pub modifier: Attribute<'a>,
@@ -4232,7 +4233,7 @@ pub struct TestWithoutBoundsOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.tiling_no_dps_op", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("test.tiling_no_dps_op", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor]))]
 pub struct TilingNoDpsOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -4245,7 +4246,7 @@ pub struct TilingNoDpsOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.three_result", results(result1, result2, result3))]
+#[mlir::op("test.three_result", results(result1, result2, result3), ods("kind" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[1, 2, 3, 4, 5, 6]) }), kinds(results = [K::Integer, K::Float, K::Float]))]
 pub struct ThreeResultOp<'a> {
     #[attr(int = "i64")]
     pub kind: MultiResultOpEnum,
@@ -4274,7 +4275,7 @@ pub struct TwoRegionOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.two_result", results(result1, result2))]
+#[mlir::op("test.two_result", results(result1, result2), ods("kind" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[1, 2, 3, 4, 5, 6]) }), kinds(results = [K::Integer, K::Float]))]
 pub struct TwoResultOp<'a> {
     #[attr(int = "i64")]
     pub kind: MultiResultOpEnum,
@@ -4286,7 +4287,7 @@ pub struct TwoResultOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.two_to_one", results(result))]
+#[mlir::op("test.two_to_one", results(result), kinds(operands = [K::Integer, K::Integer], results = [K::Integer]))]
 pub struct TwoToOne<'a> {
     #[slot(operand0_ty)]
     pub operand0: ValueId,
@@ -4299,14 +4300,14 @@ pub struct TwoToOne<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.type_array_attr")]
+#[mlir::op("test.type_array_attr", ods("attr" = C::TypeArray))]
 pub struct TypeArrayAttrOp<'a> {
     pub attr: Attribute<'a>,
 }
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.type_array_attr_with_default")]
+#[mlir::op("test.type_array_attr_with_default", ods("attr" = C::TypeArray))]
 pub struct TypeArrayAttrWithDefaultOp<'a> {
     #[attr(default = "[]")]
     pub attr: Option<Attribute<'a>>,
@@ -4320,7 +4321,7 @@ pub struct TypeAttrOfOp<'a> {
 
 ///
 /// Generic form only (directive `custom<AttrElideType>`).
-#[mlir::op("test.typed_attr")]
+#[mlir::op("test.typed_attr", ods("type" = C::Type(None)))]
 pub struct TypedAttrOp<'a> {
     #[attr(name = "type")]
     pub type_: Attribute<'a>,
@@ -4346,7 +4347,7 @@ pub struct TypedStringAttrWithTypeOp<'a> {
 /// dim 1 of `result` is not reifiable.
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.unreifiable_dim_of_result_shape", results(result))]
+#[mlir::op("test.unreifiable_dim_of_result_shape", results(result), kinds(operands = [K::Tensor], results = [K::Tensor]))]
 pub struct UnreifiableDimOfResultShapeOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -4363,7 +4364,7 @@ pub struct UnreifiableDimOfResultShapeOp<'a> {
 /// dim 1 of `result` is not reifiable.
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.unreifiable_result_shape", results(result))]
+#[mlir::op("test.unreifiable_result_shape", results(result), kinds(operands = [K::Tensor], results = [K::Tensor]))]
 pub struct UnreifiableResultShapeOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -4379,7 +4380,7 @@ pub struct UnreifiableResultShapeOp<'a> {
 /// dim 1 of `result` is not reifiable.
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.unreifiable_result_shapes", results(result))]
+#[mlir::op("test.unreifiable_result_shapes", results(result), kinds(operands = [K::Tensor], results = [K::Tensor]))]
 pub struct UnreifiableResultShapesOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -4402,7 +4403,7 @@ pub struct VariadicRegionInferredTypesOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("test.variadic_with_same_operand_results", results(result), traits(SameOperandsAndResultType))]
+#[mlir::op("test.variadic_with_same_operand_results", results(result), traits(SameOperandsAndResultType), kinds(results = [K::Integer]))]
 pub struct VariadicWithSameOperandsResult<'a> {
     #[slot(result)]
     pub operand: Vec<ValueId>,
@@ -4444,7 +4445,7 @@ pub struct FormatAllTypesMatchVarOp<'a> {
     pub result: Type<'a>,
 }
 
-#[mlir::op("test.format_attr_dict_w_keyword", format = "attr-dict-with-keyword")]
+#[mlir::op("test.format_attr_dict_w_keyword", format = "attr-dict-with-keyword", ods("attr" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "opt_attr" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }))]
 pub struct FormatAttrDictWithKeywordOp<'a> {
     #[attr(int = "i64")]
     pub attr: Attribute<'a>,
@@ -4452,13 +4453,13 @@ pub struct FormatAttrDictWithKeywordOp<'a> {
     pub opt_attr: Option<Attribute<'a>>,
 }
 
-#[mlir::op("test.format_attr_op", format = "$attr attr-dict")]
+#[mlir::op("test.format_attr_op", format = "$attr attr-dict", ods("attr" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }))]
 pub struct FormatAttrOp<'a> {
     #[attr(int = "i64")]
     pub attr: Attribute<'a>,
 }
 
-#[mlir::op("test.format_buildable_type_op", format = "$buildable attr-dict", results(buildable_res))]
+#[mlir::op("test.format_buildable_type_op", format = "$buildable attr-dict", results(buildable_res), kinds(operands = [K::Integer], results = [K::Integer]))]
 pub struct FormatBuildableTypeOp<'a> {
     #[slot(buildable_ty)]
     pub buildable: ValueId,
@@ -4476,7 +4477,7 @@ pub struct FormatCompoundAttr<'a> {
 
 ///
 /// Generic form only (directive `custom<CustomDirectiveAttrDict>`).
-#[mlir::op("test.format_custom_directive_attrdict")]
+#[mlir::op("test.format_custom_directive_attrdict", ods("attr" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "optAttr" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }))]
 pub struct FormatCustomDirectiveAttrDict<'a> {
     #[attr(int = "i64")]
     pub attr: Attribute<'a>,
@@ -4486,7 +4487,7 @@ pub struct FormatCustomDirectiveAttrDict<'a> {
 
 ///
 /// Generic form only (directive `custom<CustomDirectiveAttributes>`).
-#[mlir::op("test.format_custom_directive_attributes")]
+#[mlir::op("test.format_custom_directive_attributes", ods("attr" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "optAttr" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }))]
 pub struct FormatCustomDirectiveAttributes<'a> {
     #[attr(int = "i64")]
     pub attr: Attribute<'a>,
@@ -4555,7 +4556,7 @@ pub struct FormatCustomDirectiveResultsWithTypeRefs<'a> {
 
 ///
 /// Generic form only (directive `custom<CustomDirectiveSpacing>`).
-#[mlir::op("test.format_custom_directive_spacing")]
+#[mlir::op("test.format_custom_directive_spacing", ods("attr1" = C::Str, "attr2" = C::Str))]
 pub struct FormatCustomDirectiveSpacing<'a> {
     pub attr1: Attribute<'a>,
     pub attr2: Attribute<'a>,
@@ -4673,7 +4674,7 @@ pub struct FormatInferVariadicTypeFromNonVariadic<'a> {
     pub result: Type<'a>,
 }
 
-#[mlir::op("test.format_literal_following_optional_group", format = "(`(` $value^ `)`)? `:` $type attr-dict")]
+#[mlir::op("test.format_literal_following_optional_group", format = "(`(` $value^ `)`)? `:` $type attr-dict", ods("type" = C::Type(None)))]
 pub struct FormatLiteralFollowingOptionalGroup<'a> {
     #[attr(name = "type")]
     pub type_: Attribute<'a>,
@@ -4730,7 +4731,7 @@ pub struct FormatNestedType<'a> {
     pub nested_ty: Type<'a>,
 }
 
-#[mlir::op("test.format_operand_a_op", format = "$buildable `,` $operand `:` qualified(type($buildable)) `,` qualified(type($operand)) attr-dict")]
+#[mlir::op("test.format_operand_a_op", format = "$buildable `,` $operand `:` qualified(type($buildable)) `,` qualified(type($operand)) attr-dict", kinds(operands = [K::Integer, K::MemRef]))]
 pub struct FormatOperandAOp<'a> {
     #[slot(buildable_ty)]
     pub buildable: ValueId,
@@ -4741,7 +4742,7 @@ pub struct FormatOperandAOp<'a> {
     pub operand_ty: Type<'a>,
 }
 
-#[mlir::op("test.format_operand_b_op", format = "$buildable `,` $operand `:` type($operand) attr-dict")]
+#[mlir::op("test.format_operand_b_op", format = "$buildable `,` $operand `:` type($operand) attr-dict", kinds(operands = [K::Integer, K::MemRef]))]
 pub struct FormatOperandBOp<'a> {
     #[slot(buildable_ty)]
     pub buildable: ValueId,
@@ -4752,7 +4753,7 @@ pub struct FormatOperandBOp<'a> {
     pub operand_ty: Type<'a>,
 }
 
-#[mlir::op("test.format_operand_c_op", format = "$buildable `,` $operand `:` qualified(type($buildable)) `,` qualified(type($operand)) attr-dict")]
+#[mlir::op("test.format_operand_c_op", format = "$buildable `,` $operand `:` qualified(type($buildable)) `,` qualified(type($operand)) attr-dict", kinds(operands = [K::Integer, K::MemRef]))]
 pub struct FormatOperandCOp<'a> {
     #[slot(buildable_ty)]
     pub buildable: ValueId,
@@ -4763,7 +4764,7 @@ pub struct FormatOperandCOp<'a> {
     pub operand_ty: Type<'a>,
 }
 
-#[mlir::op("test.format_operand_d_op", format = "$buildable `,` $operand `:` type($operand) attr-dict")]
+#[mlir::op("test.format_operand_d_op", format = "$buildable `,` $operand `:` type($operand) attr-dict", kinds(operands = [K::Integer, K::MemRef]))]
 pub struct FormatOperandDOp<'a> {
     #[slot(buildable_ty)]
     pub buildable: ValueId,
@@ -4774,7 +4775,7 @@ pub struct FormatOperandDOp<'a> {
     pub operand_ty: Type<'a>,
 }
 
-#[mlir::op("test.format_operand_e_op", format = "$buildable `,` $operand `:` type($buildable) `,` type($operand) attr-dict")]
+#[mlir::op("test.format_operand_e_op", format = "$buildable `,` $operand `:` type($buildable) `,` type($operand) attr-dict", kinds(operands = [K::Integer, K::MemRef]))]
 pub struct FormatOperandEOp<'a> {
     #[slot(buildable_ty)]
     pub buildable: ValueId,
@@ -4785,30 +4786,30 @@ pub struct FormatOperandEOp<'a> {
     pub operand_ty: Type<'a>,
 }
 
-#[mlir::op("test.format_opt_attr_op_a", format = "(`(` $opt_attr^ `)` )? attr-dict")]
+#[mlir::op("test.format_opt_attr_op_a", format = "(`(` $opt_attr^ `)` )? attr-dict", ods("opt_attr" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }))]
 pub struct FormatOptAttrAOp<'a> {
     #[attr(int = "i64")]
     pub opt_attr: Option<Attribute<'a>>,
 }
 
-#[mlir::op("test.format_opt_attr_op_b", format = "($opt_attr^)? attr-dict")]
+#[mlir::op("test.format_opt_attr_op_b", format = "($opt_attr^)? attr-dict", ods("opt_attr" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }))]
 pub struct FormatOptAttrBOp<'a> {
     #[attr(int = "i64")]
     pub opt_attr: Option<Attribute<'a>>,
 }
 
-#[mlir::op("test.format_opt_symbol_name_attr_op", format = "($opt_attr^)? attr-dict")]
+#[mlir::op("test.format_opt_symbol_name_attr_op", format = "($opt_attr^)? attr-dict", ods("opt_attr" = C::Str))]
 pub struct FormatOptSymbolNameAttrOp<'a> {
     #[attr(symbol)]
     pub opt_attr: Option<Attribute<'a>>,
 }
 
-#[mlir::op("test.format_opt_symbol_ref_attr_op", format = "($opt_attr^)? attr-dict")]
+#[mlir::op("test.format_opt_symbol_ref_attr_op", format = "($opt_attr^)? attr-dict", ods("opt_attr" = C::SymbolRef))]
 pub struct FormatOptSymbolRefAttrOp<'a> {
     pub opt_attr: Option<Attribute<'a>>,
 }
 
-#[mlir::op("test.format_optional_default_attrs", format = "($str^)? ($sym^)? ($e^)? attr-dict")]
+#[mlir::op("test.format_optional_default_attrs", format = "($str^)? ($sym^)? ($e^)? attr-dict", ods("str" = C::Str, "sym" = C::Str, "e" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[5, 10, 4294967296]) }))]
 pub struct FormatOptionalDefaultAttrs<'a> {
     pub str: Option<Attribute<'a>>,
     #[attr(symbol)]
@@ -4816,12 +4817,12 @@ pub struct FormatOptionalDefaultAttrs<'a> {
     pub e: Option<Attribute<'a>>,
 }
 
-#[mlir::op("test.format_optional_default_enum_attr", format = "($e^)? attr-dict")]
+#[mlir::op("test.format_optional_default_enum_attr", format = "($e^)? attr-dict", ods("e" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[5, 10, 4294967296]) }))]
 pub struct FormatOptionalDefaultEnumAttrs<'a> {
     pub e: Option<Attribute<'a>>,
 }
 
-#[mlir::op("test.format_optional_enum_attr", format = "($attr^)? attr-dict")]
+#[mlir::op("test.format_optional_enum_attr", format = "($attr^)? attr-dict", ods("attr" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[5, 10, 4294967296]) }))]
 pub struct FormatOptionalEnumAttr<'a> {
     pub attr: Option<Attribute<'a>>,
 }
@@ -4854,7 +4855,7 @@ pub struct FormatOptionalOperandResultBOp<'a> {
     pub optional_res: Vec<Type<'a>>,
 }
 
-#[mlir::op("test.format_optional_prop_dict", format = "prop-dict attr-dict")]
+#[mlir::op("test.format_optional_prop_dict", format = "prop-dict attr-dict", ods("b" = C::AnyInt))]
 pub struct FormatOptionalPropDict<'a> {
     #[attr(prop = "?str", default = "[]")]
     pub a: Option<Attribute<'a>>,
@@ -4893,29 +4894,29 @@ pub struct FormatOptionalResultDOp<'a> {
     pub optional: Vec<Type<'a>>,
 }
 
-#[mlir::op("test.format_optional_unit_attribute", format = "(`is_optional` $is_optional^)? attr-dict")]
+#[mlir::op("test.format_optional_unit_attribute", format = "(`is_optional` $is_optional^)? attr-dict", ods("is_optional" = C::Unit))]
 pub struct FormatOptionalUnitAttr<'a> {
     pub is_optional: bool,
 }
 
-#[mlir::op("test.format_optional_unit_attribute_no_elide", format = "($is_optional^)? attr-dict")]
+#[mlir::op("test.format_optional_unit_attribute_no_elide", format = "($is_optional^)? attr-dict", ods("is_optional" = C::Unit))]
 pub struct FormatOptionalUnitAttrNoElide<'a> {
     pub is_optional: bool,
 }
 
-#[mlir::op("test.format_optional_unit_property", format = "(`is_optional` $is_optional^)? attr-dict")]
+#[mlir::op("test.format_optional_unit_property", format = "(`is_optional` $is_optional^)? attr-dict", ods("is_optional" = C::Unit))]
 pub struct FormatOptionalUnitProperty<'a> {
     #[attr(unit_prop)]
     pub is_optional: bool,
 }
 
-#[mlir::op("test.format_optional_unit_property_no_elide", format = "($is_optional^)? attr-dict")]
+#[mlir::op("test.format_optional_unit_property_no_elide", format = "($is_optional^)? attr-dict", ods("is_optional" = C::Unit))]
 pub struct FormatOptionalUnitPropertyNoElide<'a> {
     #[attr(unit_prop)]
     pub is_optional: bool,
 }
 
-#[mlir::op("test.format_optional_else", format = "(`then` $isFirstBranchPresent^):(`else`)? attr-dict")]
+#[mlir::op("test.format_optional_else", format = "(`then` $isFirstBranchPresent^):(`else`)? attr-dict", ods("isFirstBranchPresent" = C::Unit))]
 pub struct FormatOptionalWithElse<'a> {
     #[attr(name = "isFirstBranchPresent")]
     pub is_first_branch_present: bool,
@@ -4950,21 +4951,21 @@ pub struct FormatRegionCOp<'a> {
     pub region: RegionId,
 }
 
-#[mlir::op("test.format_result_a_op", format = "type($result) attr-dict", results(buildable_res, result))]
+#[mlir::op("test.format_result_a_op", format = "type($result) attr-dict", results(buildable_res, result), kinds(results = [K::Integer, K::MemRef]))]
 pub struct FormatResultAOp<'a> {
     #[dtype(is = i64)]
     pub buildable_res: Type<'a>,
     pub result: Type<'a>,
 }
 
-#[mlir::op("test.format_result_b_op", format = "qualified(type($buildable_res)) `,` qualified(type($result)) attr-dict", results(buildable_res, result))]
+#[mlir::op("test.format_result_b_op", format = "qualified(type($buildable_res)) `,` qualified(type($result)) attr-dict", results(buildable_res, result), kinds(results = [K::Integer, K::MemRef]))]
 pub struct FormatResultBOp<'a> {
     #[dtype(is = i64)]
     pub buildable_res: Type<'a>,
     pub result: Type<'a>,
 }
 
-#[mlir::op("test.format_result_c_op", format = "functional-type($buildable_res, $result) attr-dict", results(buildable_res, result))]
+#[mlir::op("test.format_result_c_op", format = "functional-type($buildable_res, $result) attr-dict", results(buildable_res, result), kinds(results = [K::Integer, K::MemRef]))]
 pub struct FormatResultCOp<'a> {
     #[dtype(is = i64)]
     pub buildable_res: Type<'a>,
@@ -4977,7 +4978,7 @@ pub struct FormatSuccessorAOp<'a> {
     pub targets: Vec<BlockId>,
 }
 
-#[mlir::op("test.format_symbol_name_attr_op", format = "$attr attr-dict")]
+#[mlir::op("test.format_symbol_name_attr_op", format = "$attr attr-dict", ods("attr" = C::Str))]
 pub struct FormatSymbolNameAttrOp<'a> {
     #[attr(symbol)]
     pub attr: Attribute<'a>,
@@ -5036,7 +5037,7 @@ pub struct FormatTypesMatchVariadicOp<'a> {
     pub result: Vec<Type<'a>>,
 }
 
-#[mlir::op("test.format_variadic_of_variadic_operand", format = "$operand `:` type($operand) attr-dict")]
+#[mlir::op("test.format_variadic_of_variadic_operand", format = "$operand `:` type($operand) attr-dict", ods("operand_segments" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }))]
 pub struct FormatVariadicOfVariadicOperand<'a> {
     #[slot(operand_ty, groups = "operand_segments")]
     pub operand: Vec<ValueId>,
@@ -5076,7 +5077,7 @@ pub struct FormatVariadicResult<'a> {
 pub struct OIListAllowedLiteral<'a> {
 }
 
-#[mlir::op("test.oilist_custom", format = "oilist( `private` `(` $arg0 `:` type($arg0) `)` | `reduction` custom<CustomOptionalOperand>($optOperand) | `nowait` $nowait ) attr-dict", traits(AttrSizedOperandSegments))]
+#[mlir::op("test.oilist_custom", format = "oilist( `private` `(` $arg0 `:` type($arg0) `)` | `reduction` custom<CustomOptionalOperand>($optOperand) | `nowait` $nowait ) attr-dict", traits(AttrSizedOperandSegments), ods("nowait" = C::Unit))]
 pub struct OIListCustom<'a> {
     #[slot(arg0_ty)]
     pub arg0: Vec<ValueId>,
@@ -5101,7 +5102,7 @@ pub struct OIListSimple<'a> {
     pub arg2_ty: Vec<Type<'a>>,
 }
 
-#[mlir::op("test.oilist_with_keywords_only", format = "oilist( `keyword` $keyword | `otherKeyword` $otherKeyword | `thirdKeyword` $diffNameUnitAttrKeyword) attr-dict")]
+#[mlir::op("test.oilist_with_keywords_only", format = "oilist( `keyword` $keyword | `otherKeyword` $otherKeyword | `thirdKeyword` $diffNameUnitAttrKeyword) attr-dict", ods("keyword" = C::Unit, "otherKeyword" = C::Unit, "diffNameUnitAttrKeyword" = C::Unit))]
 pub struct OIListTrivial<'a> {
     pub keyword: bool,
     #[attr(name = "otherKeyword")]
@@ -5110,7 +5111,7 @@ pub struct OIListTrivial<'a> {
     pub diff_name_unit_attr_keyword: bool,
 }
 
-#[mlir::op("test.oilist_with_keywords_only_properties", format = "oilist( `keyword` $keyword | `otherKeyword` $otherKeyword | `thirdKeyword` $diffNameUnitPropKeyword) attr-dict")]
+#[mlir::op("test.oilist_with_keywords_only_properties", format = "oilist( `keyword` $keyword | `otherKeyword` $otherKeyword | `thirdKeyword` $diffNameUnitPropKeyword) attr-dict", ods("keyword" = C::Unit, "otherKeyword" = C::Unit, "diffNameUnitPropKeyword" = C::Unit))]
 pub struct OIListTrivialProperties<'a> {
     #[attr(unit_prop)]
     pub keyword: bool,
@@ -5154,7 +5155,7 @@ pub struct OpWithTwoDefaultEnumProps<'a> {
 /// `test.parse_custom_operation_name_api`: noop that exercises the parseCustomOperationName API
 ///
 /// Generic form only (directive `custom<CustomOperationNameEntry>`).
-#[mlir::op("test.parse_custom_operation_name_api")]
+#[mlir::op("test.parse_custom_operation_name_api", ods("name" = C::Str))]
 pub struct ParseCustomOperationNameAPI<'a> {
     pub name: Attribute<'a>,
 }
@@ -5198,7 +5199,7 @@ pub struct TestAttrWithLoc<'a> {
     pub value: Attribute<'a>,
 }
 
-#[mlir::op("test.ellipsis", format = "`(` $operands (`...` $variadic^)? `)` attr-dict `:` type($operands) `...`")]
+#[mlir::op("test.ellipsis", format = "`(` $operands (`...` $variadic^)? `)` attr-dict `:` type($operands) `...`", ods("variadic" = C::Unit))]
 pub struct TestEllipsisOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
@@ -5206,7 +5207,7 @@ pub struct TestEllipsisOp<'a> {
     pub operands_ty: Vec<Type<'a>>,
 }
 
-#[mlir::op("test.variadic_args_types_split", format = "$str (`,` $args^)? attr-dict (`:` type($args)^)?")]
+#[mlir::op("test.variadic_args_types_split", format = "$str (`,` $args^)? attr-dict (`:` type($args)^)?", ods("str" = C::Str))]
 pub struct VariadicArgsTypesSplit<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,
@@ -5229,6 +5230,7 @@ pub struct WrappingRegionOp<'a> {
 /// The `test` dialect.
 #[mlir::dialect(
     "test",
-    ops = [AffineScopeOp, AllocaScopeRegionOp, AnotherThreeResultOp, AnotherTwoResultOp, AnyAttrOfOp, AnyCondOp, ArgAndResHaveFixedElementTypesOp, ArrayOfAttrOp, AsmBlockNameOp, AsmDialectInterfaceOp, AsmInterfaceOp, AttrSizedOperandOp, AttrSizedResultCompileTestOp, AttrSizedResultOp, AttrWithTraitOp, BlackHoleOp, BlockArgumentNameFromTypeInterfaceOp, BlockArgumentNameFromTypeOp, BroadcastableOp, BufferBasedOp, CallWithSegmentsOp, ChildOp, ChildWithAncestor, ChildWithAncestorOneOf, ChildWithParentOneOf, CompareOp, ComplexOp, ComplexTensorOp, ConditionalSideEffectOp, ConditionallySpeculatableOp, ConfinedDenseArrayAttrOp, ConversionCallOp, ConversionFuncOp, ConvertBlockArgsOp, CopyOp, CustomDimensionListAttrOp, CustomFormatFallbackOp, CustomResultsNameOp, DataLayoutQueryOp, DefaultDialectOp, DenseArrayAttrOp, DenseArrayNonNegativeOp, DenseArrayStrictlyPositiveAttrOp, DerivedTypeAttrOp, ElementwiseMappableOp, ElseAnchorOp, FloatAttrOp, FloatElementsAttrOp, FoldToCallOp, FormatAllTypesMatchAttrOp, FormatAllTypesMatchVarOp, FormatAttrDictWithKeywordOp, FormatAttrOp, FormatBuildableTypeOp, FormatCompoundAttr, FormatCustomDirectiveAttrDict, FormatCustomDirectiveAttributes, FormatCustomDirectiveOperands, FormatCustomDirectiveOperandsAndTypes, FormatCustomDirectiveRegions, FormatCustomDirectiveResults, FormatCustomDirectiveResultsWithTypeRefs, FormatCustomDirectiveSpacing, FormatCustomDirectiveSuccessors, FormatCustomDirectiveWithOptionalOperandRef, FormatFormatRegionImplicitTerminatorAOp, FormatInferType2Op, FormatInferTypeAllOperandsAndTypesOneOperandOp, FormatInferTypeAllOperandsAndTypesOp, FormatInferTypeAllOperandsAndTypesTwoOperandsOp, FormatInferTypeAllTypesOp, FormatInferTypeOp, FormatInferTypeRegionsOp, FormatInferTypeVariadicOperandsOp, FormatInferVariadicTypeFromNonVariadic, FormatLiteralFollowingOptionalGroup, FormatLiteralOp, FormatMaybeEmptyType, FormatMultipleVariadicOperands, FormatMultipleVariadicResults, FormatNestedAttr, FormatNestedCompoundAttr, FormatNestedType, FormatOperandAOp, FormatOperandBOp, FormatOperandCOp, FormatOperandDOp, FormatOperandEOp, FormatOptAttrAOp, FormatOptAttrBOp, FormatOptSymbolNameAttrOp, FormatOptSymbolRefAttrOp, FormatOptionalDefaultAttrs, FormatOptionalDefaultEnumAttrs, FormatOptionalEnumAttr, FormatOptionalOperandResultAOp, FormatOptionalOperandResultBOp, FormatOptionalPropDict, FormatOptionalResultAOp, FormatOptionalResultBOp, FormatOptionalResultCOp, FormatOptionalResultDOp, FormatOptionalUnitAttr, FormatOptionalUnitAttrNoElide, FormatOptionalUnitProperty, FormatOptionalUnitPropertyNoElide, FormatOptionalWithElse, FormatQualifiedCompoundAttr, FormatQualifiedNestedType, FormatRegionAOp, FormatRegionBOp, FormatRegionCOp, FormatResultAOp, FormatResultBOp, FormatResultCOp, FormatSuccessorAOp, FormatSymbolNameAttrOp, FormatTwoVariadicOperandsNoBuildableTypeOp, FormatTypesMatchAttrOp, FormatTypesMatchContextOp, FormatTypesMatchOptionalOp, FormatTypesMatchVarOp, FormatTypesMatchVariadicOp, FormatVariadicOfVariadicOperand, FormatVariadicOperand, FormatVariadicRegionAOp, FormatVariadicRegionBOp, FormatVariadicResult, ForwardBufferOp, FourEqualsFive, FunctionalRegionOp, GetTupleElementOp, GraphRegionOp, I32ElementsAttrOp, I32EnumAttrOp, I64EnumAttrOp, ILLegalOpA, ILLegalOpB, ILLegalOpC, ILLegalOpD, ILLegalOpE, ILLegalOpF, ILLegalOpG, IfFirstOperandIsNoneThenSoIsSecond, IllegalOpTerminator, IllegalOpWithRegion, IllegalOpWithRegionAnchor, IndexElementsAttrOp, IntAttrOp, IntElementsAttrOp, IntTypesOp, IsolatedGraphRegionOp, IsolatedOneRegionOp, IsolatedRegionOp, IsolatedRegionsOp, LegalOpA, LegalOpB, LegalOpC, LegalOpD, LessThanOp, LoopBlockOp, LoopBlockTerminatorOp, MakeTupleOp, ManyArgsOp, ManyRegionsOp, MixedNormalVariadicOperandOp, MixedNormalVariadicResults, MixedVOperandInOutI32Op, MixedVOperandOp1, MixedVOperandOp2, MixedVOperandOp3, MixedVOperandOp4, MixedVOperandOp5, MixedVOperandOp6, MixedVOperandOp7, MixedVResultOp1, MixedVResultOp2, MixedVResultOp3, MultiTensorRankOf, NDTensorOfOp, NestedTupleOp, NeverSpeculatableOp, NonNegIntAttrOp, OIListAllowedLiteral, OIListCustom, OIListSimple, OIListTrivial, OIListTrivialProperties, OIListVariadic, OneI32ResultOp, OneRegionOp, OneRegionWithOperandsOp, OneRegionWithRecursiveMemoryEffectsOp, OneResultOp1, OneResultOp2, OneResultOp3, OneToTwo, OneVResOneVOperandOp1, OneVResOneVOperandOp2, OpA, OpAllAttrConstraint1, OpAllAttrConstraint2, OpAttrMatch1, OpAttrMatch2, OpAttrMatch3, OpAttrMatch4, OpB, OpC, OpCrashLong, OpCrashShort, OpD, OpE, OpF, OpFuncRef, OpG, OpH, OpI, OpInterleavedOperandAttribute1, OpInterleavedOperandAttribute2, OpJ, OpK, OpM, OpN, OpNativeCodeCall1, OpNativeCodeCall2, OpNativeCodeCall3, OpNativeCodeCall4, OpNativeCodeCall5, OpNativeCodeCall6, OpNativeCodeCall7, OpNonNorm, OpNorm, OpNormRet, OpO, OpP, OpQ, OpR, OpS, OpSymbolBindingA, OpSymbolBindingB, OpSymbolBindingC, OpSymbolBindingD, OpSymbolBindingNoResult, OpWithBitEnum, OpWithBitEnumPropNamed, OpWithBitEnumVerticalBar, OpWithDataLayoutOp, OpWithDotInNameOp, OpWithEnum, OpWithEnumProp, OpWithEnumPropAttrForm, OpWithEnumPropAttrFormAlways, OpWithInferTypeAdaptorInterfaceOp, OpWithInferTypeInterfaceOp, OpWithPropertyPredicates, OpWithRefineTypeInterfaceOp, OpWithResultShapeInterfaceOp, OpWithShapedTypeInferTypeAdaptorInterfaceOp, OpWithShapedTypeInferTypeInterfaceOp, OpWithSimpleEnum16Prop, OpWithSimpleEnum8Prop, OpWithTestBitEnum, OpWithTwoDefaultBitEnumProps, OpWithTwoDefaultEnumProps, OpX, OperandAndResultHaveSameElementCountAnyType, OperandRankEqualsResultSize, OperandZeroAndResultHaveSameElementCount, OperandZeroAndResultHaveSameElementType, OperandZeroAndResultHaveSameRank, OperandZeroAndResultHaveSameShape, OperandZeroAndResultHaveSameType, OperandsAndResultHaveSameRank, OperandsHaveSameElementType, OperandsHaveSameRank, OperandsHaveSameType, OptionalCustomAttrOp, OverriddenSymbolVisibilityOp, ParentOp, ParentOp1, ParseB64BytesOp, ParseCustomOperationNameAPI, ParseIntegerLiteralOp, ParseWrappedKeywordOp, PolyForOp, PositiveIntAttrOp, PrettyPrintedRegionOp, PromisedInterfacesOp, PureOp, RankLessThan2I8F32MemRefOp, RankedIntElementsAttrOp, RankedTensorOp, ReadBufferOp, RecursivelySpeculatableOp, RegionBufferBasedOp, RegionIfYieldOp, RegionYieldOp, ReifyBoundOp, ReifyShapedTypeUsingReifyDimOfResultOp, ReifyShapedTypeUsingReifyResultShapesOp, ReifyShapedTypeUsingReifyShapeOfResultOp, ResultHasSameTypeAsAttr, ResultNameFromTypeInterfaceOp, ResultNameFromTypeOp, ResultTypeWithTraitOp, SSACFGRegionOp, SameOperandAndResultElementTypeOp, SameOperandAndResultShapeOp, SameOperandAndResultTypeOp, SameOperandElementTypeOp, SameOperandShapeOp, SameOperandsResultType, SideEffectOp, SideEffectWithRegionOp, SignOp, SignlessLikeVariadic, SingleBlockImplicitTerminatorOp, SingleNoTerminatorCustomAsmOp, SingleNoTerminatorOp, SizedRegionOp, SlashAttrOp, SourceOp, StringAttrPrettyNameOp, StringElementsAttrOp, SymbolOp, SymbolScopeIsolatedOp, SymbolScopeOp, SymbolTableRegionOp, SymbolWithResultOp, TableGenBuildOp0, TableGenBuildOp1, TableGenBuildOp2, TableGenBuildOp3, TableGenBuildOp4, TableGenBuildOp5, TableGenBuildOp6, TableGenBuildOp7, TableGenConstant, TakesStaticMemRefOp, TensorBasedOp, TerminatorOp, TestAddIOp, TestAllocWithMultipleResults, TestAnotherTypeProducerOp, TestAttrWithLoc, TestBranchOp, TestCSEOfSingleBlockOp, TestCallAndStoreOp, TestCallOnDeviceOp, TestCallOp, TestCastOp, TestCommutative2Op, TestCommutativeOp, TestCrashingReturnOp, TestCreateMemrefOp, TestCreateTensorOp, TestDefaultAttrPrintOp, TestDefaultStrAttrHasValueOp, TestDefaultStrAttrNoValueOp, TestDestinationStyleOp, TestDialectCanonicalizerOp, TestDummyCastOp, TestDummyMemrefOp, TestDummyTensorOp, TestEffectsOpA, TestEffectsOpB, TestEffectsRead, TestEffectsResult, TestEffectsWrite, TestEitherHelperOpA, TestEitherHelperOpB, TestEitherOpA, TestEitherOpB, TestEitherOpC, TestEllipsisOp, TestFallthroughBranchOp, TestForceNewLayoutOp, TestGraphLoopOp, TestIdempotentTraitBinaryOp, TestIdempotentTraitOp, TestIgnoreArgMatchDstOp, TestIgnoreArgMatchSrcOp, TestIncrementOp, TestInternalBranchOp, TestInvalidOp, TestInvolutionTraitFailingOperationFolderOp, TestInvolutionTraitNoOperationFolderOp, TestInvolutionTraitSuccesfulOperationFolderOp, TestLargeCommutativeOp, TestLinalgConvOp, TestLinalgConvOpNotLinalgOp, TestLinalgFillOp, TestLinalgFillOpNotLinalgOp, TestLocationAttrOp, TestLocationDstNoResOp, TestLocationDstOp, TestLocationSrcNoResOp, TestLocationSrcOp, TestLoopTypesCompatOp, TestMergeBlocksOp, TestMultiSlotAlloca, TestNVVMRequiresSMArchCondOp, TestNVVMRequiresSMArchOrFamilyCondOp, TestNVVMRequiresSMFamilyCondHigherOp, TestNVVMRequiresSMFamilyCondMultiOp, TestNVVMRequiresSMFamilyCondOp, TestNVVMRequiresSMOp, TestNVVMRequirestSMArchCondMultiOp, TestNoTerminatorOp, TestOpConstant, TestOpFoldWithFoldAdaptor, TestOpInPlaceFold, TestOpInPlaceFoldAnchor, TestOpInPlaceFoldSuccess, TestOpInPlaceSelfFold, TestOpOptionallyImplementingInterface, TestOpUsingIntPropertyWithWorseBytecode, TestOpUsingPropertyInCustom, TestOpUsingPropertyInCustomAndOther, TestOpUsingPropertyRefInCustom, TestOpWithArrayProperties, TestOpWithDefaultValuedProperties, TestOpWithEmptyProperties, TestOpWithNiceProperties, TestOpWithOptionalProperties, TestOpWithProperties, TestOpWithPropertiesAndAttr, TestOpWithPropertiesAndInferredType, TestOpWithRegionFold, TestOpWithRegionFoldNoMemoryEffect, TestOpWithRegionPattern, TestOpWithRegionRef, TestOpWithSuccessorRef, TestOpWithVariadicResultsAndFolder, TestOpWithVariadicSegmentProperties, TestOpWithVersionedProperties, TestOpWithWrappedProperties, TestOpWithWrappedProperties2, TestPartialAlias, TestProducingBranchOp, TestPropOp, TestPropPatternOp1, TestPropPatternOp2, TestRecursiveRewriteOp, TestReflectBoundsOp, TestRegionBuilderOp, TestRegionTypeChangerOp, TestRegionTypesCompatOp, TestRemappedValueRegionOp, TestReturnOp, TestReturnWithIgnoredValueOp, TestRewriteOp, TestSignatureConversionNoConverterOp, TestSignatureConversionUndoOp, TestSlotTracker, TestStoreWithALoopRegion, TestStoreWithARegion, TestStoreWithARegionTerminator, TestTensorWithFutureLayoutOp, TestTokenAnyTypeOp, TestTokenConsumeOp, TestTokenConsumeWithoutTraitOp, TestTokenProduceOp, TestTokenProduceWithoutTraitOp, TestTokenRegionOp, TestTokenRegionWithoutTraitOp, TestTrackedValue, TestTransparentAlias, TestTransparentCastAlias, TestTransparentDualAlias, TestTypeChangerOp, TestTypeConsumerOp, TestTypeProducerOp, TestTypesCompatYieldOp, TestValidConsumerOp, TestValidOp, TestValidProducerOp, TestValueWithBoundsOp, TestVariadicRewriteDstOp, TestVariadicRewriteSrcOp, TestVerifiersOp, TestVersionedOpA, TestVersionedOpB, TestVersionedOpC, TestWithBoundsOp, TestWithBoundsRegionOp, TestWithoutBoundsOp, ThreeResultOp, TilingNoDpsOp, TupleOp, TwoRegionOp, TwoResultOp, TwoToOne, TypeArrayAttrOp, TypeArrayAttrWithDefaultOp, TypeAttrOfOp, TypedAttrOp, TypedStringAttrWithMixedTypeOp, TypedStringAttrWithTypeOp, UnreifiableDimOfResultShapeOp, UnreifiableResultShapeOp, UnreifiableResultShapesOp, VariadicArgsTypesSplit, VariadicNoTerminatorOp, VariadicRegionInferredTypesOp, VariadicWithSameOperandsResult, WrappingRegionOp, super::test_ops::RegionIfOp]
+    ops = [AffineScopeOp, AllocaScopeRegionOp, AnotherThreeResultOp, AnotherTwoResultOp, AnyAttrOfOp, AnyCondOp, ArgAndResHaveFixedElementTypesOp, ArrayOfAttrOp, AsmBlockNameOp, AsmDialectInterfaceOp, AsmInterfaceOp, AttrSizedOperandOp, AttrSizedResultCompileTestOp, AttrSizedResultOp, AttrWithTraitOp, BlackHoleOp, BlockArgumentNameFromTypeInterfaceOp, BlockArgumentNameFromTypeOp, BroadcastableOp, BufferBasedOp, CallWithSegmentsOp, ChildOp, ChildWithAncestor, ChildWithAncestorOneOf, ChildWithParentOneOf, CompareOp, ComplexOp, ComplexTensorOp, ConditionalSideEffectOp, ConditionallySpeculatableOp, ConfinedDenseArrayAttrOp, ConversionCallOp, ConversionFuncOp, ConvertBlockArgsOp, CopyOp, CustomDimensionListAttrOp, CustomFormatFallbackOp, CustomResultsNameOp, DataLayoutQueryOp, DefaultDialectOp, DenseArrayAttrOp, DenseArrayNonNegativeOp, DenseArrayStrictlyPositiveAttrOp, DerivedTypeAttrOp, ElementwiseMappableOp, ElseAnchorOp, FloatAttrOp, FloatElementsAttrOp, FoldToCallOp, FormatAllTypesMatchAttrOp, FormatAllTypesMatchVarOp, FormatAttrDictWithKeywordOp, FormatAttrOp, FormatBuildableTypeOp, FormatCompoundAttr, FormatCustomDirectiveAttrDict, FormatCustomDirectiveAttributes, FormatCustomDirectiveOperands, FormatCustomDirectiveOperandsAndTypes, FormatCustomDirectiveRegions, FormatCustomDirectiveResults, FormatCustomDirectiveResultsWithTypeRefs, FormatCustomDirectiveSpacing, FormatCustomDirectiveSuccessors, FormatCustomDirectiveWithOptionalOperandRef, FormatFormatRegionImplicitTerminatorAOp, FormatInferType2Op, FormatInferTypeAllOperandsAndTypesOneOperandOp, FormatInferTypeAllOperandsAndTypesOp, FormatInferTypeAllOperandsAndTypesTwoOperandsOp, FormatInferTypeAllTypesOp, FormatInferTypeOp, FormatInferTypeRegionsOp, FormatInferTypeVariadicOperandsOp, FormatInferVariadicTypeFromNonVariadic, FormatLiteralFollowingOptionalGroup, FormatLiteralOp, FormatMaybeEmptyType, FormatMultipleVariadicOperands, FormatMultipleVariadicResults, FormatNestedAttr, FormatNestedCompoundAttr, FormatNestedType, FormatOperandAOp, FormatOperandBOp, FormatOperandCOp, FormatOperandDOp, FormatOperandEOp, FormatOptAttrAOp, FormatOptAttrBOp, FormatOptSymbolNameAttrOp, FormatOptSymbolRefAttrOp, FormatOptionalDefaultAttrs, FormatOptionalDefaultEnumAttrs, FormatOptionalEnumAttr, FormatOptionalOperandResultAOp, FormatOptionalOperandResultBOp, FormatOptionalPropDict, FormatOptionalResultAOp, FormatOptionalResultBOp, FormatOptionalResultCOp, FormatOptionalResultDOp, FormatOptionalUnitAttr, FormatOptionalUnitAttrNoElide, FormatOptionalUnitProperty, FormatOptionalUnitPropertyNoElide, FormatOptionalWithElse, FormatQualifiedCompoundAttr, FormatQualifiedNestedType, FormatRegionAOp, FormatRegionBOp, FormatRegionCOp, FormatResultAOp, FormatResultBOp, FormatResultCOp, FormatSuccessorAOp, FormatSymbolNameAttrOp, FormatTwoVariadicOperandsNoBuildableTypeOp, FormatTypesMatchAttrOp, FormatTypesMatchContextOp, FormatTypesMatchOptionalOp, FormatTypesMatchVarOp, FormatTypesMatchVariadicOp, FormatVariadicOfVariadicOperand, FormatVariadicOperand, FormatVariadicRegionAOp, FormatVariadicRegionBOp, FormatVariadicResult, ForwardBufferOp, FourEqualsFive, FunctionalRegionOp, GetTupleElementOp, GraphRegionOp, I32ElementsAttrOp, I32EnumAttrOp, I64EnumAttrOp, ILLegalOpA, ILLegalOpB, ILLegalOpC, ILLegalOpD, ILLegalOpE, ILLegalOpF, ILLegalOpG, IfFirstOperandIsNoneThenSoIsSecond, IllegalOpTerminator, IllegalOpWithRegion, IllegalOpWithRegionAnchor, IndexElementsAttrOp, IntAttrOp, IntElementsAttrOp, IntTypesOp, IsolatedGraphRegionOp, IsolatedOneRegionOp, IsolatedRegionOp, IsolatedRegionsOp, LegalOpA, LegalOpB, LegalOpC, LegalOpD, LessThanOp, LoopBlockOp, LoopBlockTerminatorOp, MakeTupleOp, ManyArgsOp, ManyRegionsOp, MixedNormalVariadicOperandOp, MixedNormalVariadicResults, MixedVOperandInOutI32Op, MixedVOperandOp1, MixedVOperandOp2, MixedVOperandOp3, MixedVOperandOp4, MixedVOperandOp5, MixedVOperandOp6, MixedVOperandOp7, MixedVResultOp1, MixedVResultOp2, MixedVResultOp3, MultiTensorRankOf, NDTensorOfOp, NestedTupleOp, NeverSpeculatableOp, NonNegIntAttrOp, OIListAllowedLiteral, OIListCustom, OIListSimple, OIListTrivial, OIListTrivialProperties, OIListVariadic, OneI32ResultOp, OneRegionOp, OneRegionWithOperandsOp, OneRegionWithRecursiveMemoryEffectsOp, OneResultOp1, OneResultOp2, OneResultOp3, OneToTwo, OneVResOneVOperandOp1, OneVResOneVOperandOp2, OpA, OpAllAttrConstraint1, OpAllAttrConstraint2, OpAttrMatch1, OpAttrMatch2, OpAttrMatch3, OpAttrMatch4, OpB, OpC, OpCrashLong, OpCrashShort, OpD, OpE, OpF, OpFuncRef, OpG, OpH, OpI, OpInterleavedOperandAttribute1, OpInterleavedOperandAttribute2, OpJ, OpK, OpM, OpN, OpNativeCodeCall1, OpNativeCodeCall2, OpNativeCodeCall3, OpNativeCodeCall4, OpNativeCodeCall5, OpNativeCodeCall6, OpNativeCodeCall7, OpNonNorm, OpNorm, OpNormRet, OpO, OpP, OpQ, OpR, OpS, OpSymbolBindingA, OpSymbolBindingB, OpSymbolBindingC, OpSymbolBindingD, OpSymbolBindingNoResult, OpWithBitEnum, OpWithBitEnumPropNamed, OpWithBitEnumVerticalBar, OpWithDataLayoutOp, OpWithDotInNameOp, OpWithEnum, OpWithEnumProp, OpWithEnumPropAttrForm, OpWithEnumPropAttrFormAlways, OpWithInferTypeAdaptorInterfaceOp, OpWithInferTypeInterfaceOp, OpWithPropertyPredicates, OpWithRefineTypeInterfaceOp, OpWithResultShapeInterfaceOp, OpWithShapedTypeInferTypeAdaptorInterfaceOp, OpWithShapedTypeInferTypeInterfaceOp, OpWithSimpleEnum16Prop, OpWithSimpleEnum8Prop, OpWithTestBitEnum, OpWithTwoDefaultBitEnumProps, OpWithTwoDefaultEnumProps, OpX, OperandAndResultHaveSameElementCountAnyType, OperandRankEqualsResultSize, OperandZeroAndResultHaveSameElementCount, OperandZeroAndResultHaveSameElementType, OperandZeroAndResultHaveSameRank, OperandZeroAndResultHaveSameShape, OperandZeroAndResultHaveSameType, OperandsAndResultHaveSameRank, OperandsHaveSameElementType, OperandsHaveSameRank, OperandsHaveSameType, OptionalCustomAttrOp, OverriddenSymbolVisibilityOp, ParentOp, ParentOp1, ParseB64BytesOp, ParseCustomOperationNameAPI, ParseIntegerLiteralOp, ParseWrappedKeywordOp, PolyForOp, PositiveIntAttrOp, PrettyPrintedRegionOp, PromisedInterfacesOp, PureOp, RankLessThan2I8F32MemRefOp, RankedIntElementsAttrOp, RankedTensorOp, ReadBufferOp, RecursivelySpeculatableOp, RegionBufferBasedOp, RegionIfYieldOp, RegionYieldOp, ReifyBoundOp, ReifyShapedTypeUsingReifyDimOfResultOp, ReifyShapedTypeUsingReifyResultShapesOp, ReifyShapedTypeUsingReifyShapeOfResultOp, ResultHasSameTypeAsAttr, ResultNameFromTypeInterfaceOp, ResultNameFromTypeOp, ResultTypeWithTraitOp, SSACFGRegionOp, SameOperandAndResultElementTypeOp, SameOperandAndResultShapeOp, SameOperandAndResultTypeOp, SameOperandElementTypeOp, SameOperandShapeOp, SameOperandsResultType, SideEffectOp, SideEffectWithRegionOp, SignOp, SignlessLikeVariadic, SingleBlockImplicitTerminatorOp, SingleNoTerminatorCustomAsmOp, SingleNoTerminatorOp, SizedRegionOp, SlashAttrOp, SourceOp, StringAttrPrettyNameOp, StringElementsAttrOp, SymbolOp, SymbolScopeIsolatedOp, SymbolScopeOp, SymbolTableRegionOp, SymbolWithResultOp, TableGenBuildOp0, TableGenBuildOp1, TableGenBuildOp2, TableGenBuildOp3, TableGenBuildOp4, TableGenBuildOp5, TableGenBuildOp6, TableGenBuildOp7, TableGenConstant, TakesStaticMemRefOp, TensorBasedOp, TerminatorOp, TestAddIOp, TestAllocWithMultipleResults, TestAnotherTypeProducerOp, TestAttrWithLoc, TestBranchOp, TestCSEOfSingleBlockOp, TestCallAndStoreOp, TestCallOnDeviceOp, TestCallOp, TestCastOp, TestCommutative2Op, TestCommutativeOp, TestCrashingReturnOp, TestCreateMemrefOp, TestCreateTensorOp, TestDefaultAttrPrintOp, TestDefaultStrAttrHasValueOp, TestDefaultStrAttrNoValueOp, TestDestinationStyleOp, TestDialectCanonicalizerOp, TestDummyCastOp, TestDummyMemrefOp, TestDummyTensorOp, TestEffectsOpA, TestEffectsOpB, TestEffectsRead, TestEffectsResult, TestEffectsWrite, TestEitherHelperOpA, TestEitherHelperOpB, TestEitherOpA, TestEitherOpB, TestEitherOpC, TestEllipsisOp, TestFallthroughBranchOp, TestForceNewLayoutOp, TestGraphLoopOp, TestIdempotentTraitBinaryOp, TestIdempotentTraitOp, TestIgnoreArgMatchDstOp, TestIgnoreArgMatchSrcOp, TestIncrementOp, TestInternalBranchOp, TestInvalidOp, TestInvolutionTraitFailingOperationFolderOp, TestInvolutionTraitNoOperationFolderOp, TestInvolutionTraitSuccesfulOperationFolderOp, TestLargeCommutativeOp, TestLinalgConvOp, TestLinalgConvOpNotLinalgOp, TestLinalgFillOp, TestLinalgFillOpNotLinalgOp, TestLocationAttrOp, TestLocationDstNoResOp, TestLocationDstOp, TestLocationSrcNoResOp, TestLocationSrcOp, TestLoopTypesCompatOp, TestMergeBlocksOp, TestMultiSlotAlloca, TestNVVMRequiresSMArchCondOp, TestNVVMRequiresSMArchOrFamilyCondOp, TestNVVMRequiresSMFamilyCondHigherOp, TestNVVMRequiresSMFamilyCondMultiOp, TestNVVMRequiresSMFamilyCondOp, TestNVVMRequiresSMOp, TestNVVMRequirestSMArchCondMultiOp, TestNoTerminatorOp, TestOpConstant, TestOpFoldWithFoldAdaptor, TestOpInPlaceFold, TestOpInPlaceFoldAnchor, TestOpInPlaceFoldSuccess, TestOpInPlaceSelfFold, TestOpOptionallyImplementingInterface, TestOpUsingIntPropertyWithWorseBytecode, TestOpUsingPropertyInCustom, TestOpUsingPropertyInCustomAndOther, TestOpUsingPropertyRefInCustom, TestOpWithArrayProperties, TestOpWithDefaultValuedProperties, TestOpWithEmptyProperties, TestOpWithNiceProperties, TestOpWithOptionalProperties, TestOpWithProperties, TestOpWithPropertiesAndAttr, TestOpWithPropertiesAndInferredType, TestOpWithRegionFold, TestOpWithRegionFoldNoMemoryEffect, TestOpWithRegionPattern, TestOpWithRegionRef, TestOpWithSuccessorRef, TestOpWithVariadicResultsAndFolder, TestOpWithVariadicSegmentProperties, TestOpWithVersionedProperties, TestOpWithWrappedProperties, TestOpWithWrappedProperties2, TestPartialAlias, TestProducingBranchOp, TestPropOp, TestPropPatternOp1, TestPropPatternOp2, TestRecursiveRewriteOp, TestReflectBoundsOp, TestRegionBuilderOp, TestRegionTypeChangerOp, TestRegionTypesCompatOp, TestRemappedValueRegionOp, TestReturnOp, TestReturnWithIgnoredValueOp, TestRewriteOp, TestSignatureConversionNoConverterOp, TestSignatureConversionUndoOp, TestSlotTracker, TestStoreWithALoopRegion, TestStoreWithARegion, TestStoreWithARegionTerminator, TestTensorWithFutureLayoutOp, TestTokenAnyTypeOp, TestTokenConsumeOp, TestTokenConsumeWithoutTraitOp, TestTokenProduceOp, TestTokenProduceWithoutTraitOp, TestTokenRegionOp, TestTokenRegionWithoutTraitOp, TestTrackedValue, TestTransparentAlias, TestTransparentCastAlias, TestTransparentDualAlias, TestTypeChangerOp, TestTypeConsumerOp, TestTypeProducerOp, TestTypesCompatYieldOp, TestValidConsumerOp, TestValidOp, TestValidProducerOp, TestValueWithBoundsOp, TestVariadicRewriteDstOp, TestVariadicRewriteSrcOp, TestVerifiersOp, TestVersionedOpA, TestVersionedOpB, TestVersionedOpC, TestWithBoundsOp, TestWithBoundsRegionOp, TestWithoutBoundsOp, ThreeResultOp, TilingNoDpsOp, TupleOp, TwoRegionOp, TwoResultOp, TwoToOne, TypeArrayAttrOp, TypeArrayAttrWithDefaultOp, TypeAttrOfOp, TypedAttrOp, TypedStringAttrWithMixedTypeOp, TypedStringAttrWithTypeOp, UnreifiableDimOfResultShapeOp, UnreifiableResultShapeOp, UnreifiableResultShapesOp, VariadicArgsTypesSplit, VariadicNoTerminatorOp, VariadicRegionInferredTypesOp, VariadicWithSameOperandsResult, WrappingRegionOp, super::test_ops::RegionIfOp],
+    verifier,
 )]
 pub struct TestDialect;

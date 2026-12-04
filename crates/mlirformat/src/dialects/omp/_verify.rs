@@ -2,7 +2,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::{DialectRules, Invalid, Operation, Verifier};
+use crate::{DialectRules, Invalid, Operation, VerifyCx};
 
 /// The checks of MLIR's OpenMP op verifiers that read only operand counts and entry blocks
 pub(crate) struct Omp;
@@ -32,14 +32,14 @@ const BLOCK_ARGS: &[(&str, &[&str])] = &[
 
 impl Omp {
     /// Each operand group's size by its name, as `operandSegmentSizes` gives them
-    fn sizes(v: &Verifier<'_>, op: &Operation<'_>) -> Option<Vec<(&'static str, usize)>> {
+    fn sizes(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Option<Vec<(&'static str, usize)>> {
         let sizes = crate::op::operand_segments(op)?;
-        let schema = (v.opt.template(&op.name)?.schema)();
+        let schema = (v.opt().template(&op.name)?.schema)();
         let names: Vec<&'static str> = schema.fields.iter().filter(|f| matches!(f.role, crate::op::Role::Operand { .. })).map(|f| f.name).collect();
         (names.len() == sizes.len()).then(|| names.into_iter().zip(sizes).collect())
     }
 
-    fn why(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let Some(sizes) = Self::sizes(v, op) else { return Ok(()) };
         let size = |name: &str| sizes.iter().find(|(n, _)| *n == name).map_or(0, |(_, k)| *k);
         if op.name == "omp.tile" {
@@ -77,7 +77,7 @@ impl DialectRules for Omp {
         "omp"
     }
 
-    fn op(&self, v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
+    fn op(&self, v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
         Self::why(v, op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
     }
 }

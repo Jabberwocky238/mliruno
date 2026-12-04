@@ -1,10 +1,8 @@
 //! What the test dialect's types, attributes and ops are checked by besides their ODS
 //! constraints (TestTypes.cpp, TestAttributes.cpp): a plugin's [`DialectRules`]
 
-use mlirformat::{OdsAttr as C, OdsKind as K};
-use mlirformat::{Attribute, DialectRules, Invalid, MlirOpt, Parser, Signedness, Type, Verifier, R};
+use mlirformat::{Attribute, Invalid, MlirOpt, Parser, Signedness, Type, VerifyCx, VerifyDialect, R};
 
-use super::infos;
 
 /// Enums of keywords: each read from its keyword and printed as it
 macro_rules! keywords {
@@ -286,20 +284,15 @@ impl Test {
     }
 }
 
-impl DialectRules for Test {
-    #[inline]
-    fn namespace(&self) -> &str {
-        "test"
-    }
-
-    fn ty(&self, v: &Verifier<'_>, t: &Type<'_>) -> Result<(), Invalid> {
+impl VerifyDialect for super::test::TestDialect {
+    fn verify_type(&self, v: &VerifyCx<'_, '_>, t: &Type<'_>) -> Result<(), Invalid> {
         let Type::Extended(e) = t else { return Ok(()) };
         let body = e.body.as_deref();
         let r = match TypeKind::try_from(e.mnemonic()) {
-            Ok(TypeKind::DynamicSingleton) => Self::dynamic(body, 0, "type"),
-            Ok(TypeKind::DynamicPair) => Self::dynamic(body, 2, "type"),
-            Ok(TypeKind::Struct) => Self::read(v.opt, body.unwrap_or(""), TestText::structure),
-            Ok(k @ (TypeKind::PredTrait | TypeKind::PredTraitMulti | TypeKind::PredTraitCombined)) => Self::pred_trait(k, body.unwrap_or("")),
+            Ok(TypeKind::DynamicSingleton) => Test::dynamic(body, 0, "type"),
+            Ok(TypeKind::DynamicPair) => Test::dynamic(body, 2, "type"),
+            Ok(TypeKind::Struct) => Test::read(v.opt(), body.unwrap_or(""), TestText::structure),
+            Ok(k @ (TypeKind::PredTrait | TypeKind::PredTraitMulti | TypeKind::PredTraitCombined)) => Test::pred_trait(k, body.unwrap_or("")),
             Ok(TypeKind::TypeVerification) => match body.and_then(|b| Parser::read(b.trim().strip_prefix('<')?.strip_suffix('>')?, |p| p.ty()).ok()) {
                 Some(Type::Integer { signedness: Signedness::Signless, width: 16 | 32 }) | None => Ok(()),
                 Some(_) => Err("failed to verify 'param': 16-bit signless integer or 32-bit signless integer".into()),
@@ -309,16 +302,16 @@ impl DialectRules for Test {
         r.map_err(|why| Invalid::DialectType { ty: t.to_string(), why })
     }
 
-    fn attr(&self, v: &Verifier<'_>, a: &Attribute<'_>) -> Result<(), Invalid> {
+    fn verify_attr(&self, v: &VerifyCx<'_, '_>, a: &Attribute<'_>) -> Result<(), Invalid> {
         let Attribute::Extended { ext, .. } = a else { return Ok(()) };
         let body = ext.body.as_deref();
         let r = match AttrKind::try_from(ext.mnemonic()) {
-            Ok(AttrKind::DynamicSingleton) => Self::dynamic(body, 0, "attribute"),
-            Ok(AttrKind::DynamicPair) => Self::dynamic(body, 2, "attribute"),
-            Ok(AttrKind::CustomStruct) => Self::read(v.opt, body.unwrap_or(""), TestText::custom_struct),
-            Ok(AttrKind::CustomFloat) => Self::read(v.opt, body.unwrap_or(""), TestText::custom_float),
-            Ok(AttrKind::BitEnum) => Self::read(v.opt, body.unwrap_or(""), TestText::bit_enum),
-            Ok(AttrKind::DecimalShape) => Self::read(v.opt, body.unwrap_or(""), TestText::decimal_shape),
+            Ok(AttrKind::DynamicSingleton) => Test::dynamic(body, 0, "attribute"),
+            Ok(AttrKind::DynamicPair) => Test::dynamic(body, 2, "attribute"),
+            Ok(AttrKind::CustomStruct) => Test::read(v.opt(), body.unwrap_or(""), TestText::custom_struct),
+            Ok(AttrKind::CustomFloat) => Test::read(v.opt(), body.unwrap_or(""), TestText::custom_float),
+            Ok(AttrKind::BitEnum) => Test::read(v.opt(), body.unwrap_or(""), TestText::bit_enum),
+            Ok(AttrKind::DecimalShape) => Test::read(v.opt(), body.unwrap_or(""), TestText::decimal_shape),
             Err(()) => Ok(()),
         };
         r.map_err(|why| Invalid::DialectAttr { attr: a.to_string(), why })
@@ -331,13 +324,5 @@ impl DialectRules for Test {
             Type::Extended(e) if e.name == "test.dense_element" => Some(matches!(a, Attribute::Int { ty: Some(t), .. } if t.bit_width() == Some(32))),
             _ => None,
         }
-    }
-
-    fn attr_constraints(&self, name: &str) -> &[(&str, C<'_>)] {
-        infos::OPS.binary_search_by(|(n, _)| (*n).cmp(name)).map_or(&[], |i| infos::OPS[i].1)
-    }
-
-    fn value_kinds(&self, name: &str) -> (Option<&[K]>, Option<&[K]>) {
-        infos::KINDS.binary_search_by(|(n, _, _)| (*n).cmp(name)).map_or((None, None), |i| (infos::KINDS[i].1, infos::KINDS[i].2))
     }
 }

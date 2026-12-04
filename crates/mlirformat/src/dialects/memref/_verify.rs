@@ -1,13 +1,13 @@
 use alloc::format;
 use alloc::string::{String, ToString};
 
-use crate::{DialectRules, Invalid, Operation, Verifier};
+use crate::{DialectRules, Invalid, Operation, VerifyCx};
 
 /// The checks of MLIR's memref op verifiers that read operand counts
 pub(crate) struct Memref;
 
 impl Memref {
-    fn why(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         match &*op.name {
             "memref.distinct_objects" if op.ty.inputs != op.ty.results => return Err("operand types and result types must match".into()),
             "memref.dma_start" if op.operands.len() < 4 => return Err("expected at least 4 operands".into()),
@@ -42,7 +42,7 @@ impl DialectRules for Memref {
         "memref"
     }
 
-    fn op(&self, v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
+    fn op(&self, v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
         Self::why(v, op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
     }
 }

@@ -1,7 +1,7 @@
 use alloc::format;
 use alloc::string::{String, ToString};
 
-use crate::{DialectRules, Invalid, Operation, Type, Verifier};
+use crate::{DialectRules, Invalid, Operation, Type, VerifyCx};
 use crate::Attribute;
 
 /// The checks of MLIR's `async.func` verifier (`FuncOp::verify`, `ReturnOp::verify`)
@@ -18,7 +18,7 @@ impl Async {
         matches!(t, Type::Extended(e) if e.name == "async.token")
     }
 
-    fn func(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn func(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let Some(Attribute::Type(Type::Function(f))) = crate::op::prop(op, "function_type") else { return Ok(()) };
         if f.results.is_empty() {
             return Err("result is expected to be at least of size 1, but got 0".into());
@@ -50,7 +50,7 @@ impl DialectRules for Async {
         "async"
     }
 
-    fn op(&self, v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
+    fn op(&self, v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
         match &*op.name {
             "async.func" => Self::func(v, op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why }),
             _ => Ok(()),

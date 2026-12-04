@@ -160,7 +160,8 @@ pub use r#yield::*;
 #[mlir::dialect(
     "acc",
     ops = [AtomicCaptureOp, AtomicReadOp, AtomicUpdateOp, AtomicWriteOp, AttachOp, CacheOp, crate::dialects::acc::ComputeRegionOp, CopyinOp, CopyoutOp, CreateOp, DataBoundsOp, DataOp, DeclareDeviceResidentOp, DeclareEnterOp, DeclareExitOp, DeclareLinkOp, DeclareOp, DeleteOp, DetachOp, DevicePtrOp, EnterDataOp, ExitDataOp, FirstprivateMapInitialOp, FirstprivateOp, FirstprivateRecipeOp, GPUSharedMemoryOp, GetDevicePtrOp, GetExtentOp, GetLowerboundOp, GetStrideOp, GetUpperboundOp, GlobalConstructorOp, GlobalDestructorOp, HostDataOp, InitOp, KernelEnvironmentOp, KernelsOp, LoopOp, NoCreateOp, OnDeviceOp, ParWidthOp, ParallelOp, PredicateRegionOp, PresentOp, PrivateLocalOp, PrivateOp, PrivateRecipeOp, PrivatizeOp, ReductionAccumulateArrayOp, ReductionAccumulateOp, ReductionCombineOp, ReductionCombineRegionOp, ReductionInitOp, ReductionOp, ReductionRecipeOp, RoutineOp, SerialOp, SetOp, ShutdownOp, TerminatorOp, UnwrapPrivateOp, UpdateDeviceOp, UpdateHostOp, UpdateOp, UseDeviceOp, WaitOp, YieldOp],
-    dependents = ["memref", "llvm", "gpu"]
+    dependents = ["memref", "llvm", "gpu"],
+    verifier,
 )]
 pub struct AccDialect;
 

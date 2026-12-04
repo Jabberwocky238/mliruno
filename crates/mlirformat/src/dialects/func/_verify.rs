@@ -1,7 +1,7 @@
 use alloc::format;
 use alloc::string::{String, ToString};
 
-use crate::{Attribute, DialectRules, Invalid, Operation, Verifier};
+use crate::{Attribute, DialectRules, Invalid, Operation, VerifyCx};
 
 /// The checks of `func.func`'s symbol and function interfaces, and of `func.call`'s callee
 pub(crate) struct Func;
@@ -14,7 +14,7 @@ impl Func {
         }
     }
 
-    fn why(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         match &*op.name {
             "func.func" => {
                 let declaration = match (v.ir(), op.regions.first()) {
@@ -79,7 +79,7 @@ impl DialectRules for Func {
         "func"
     }
 
-    fn op(&self, v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
+    fn op(&self, v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
         Self::why(v, op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
     }
 }

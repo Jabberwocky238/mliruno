@@ -32,7 +32,7 @@ pub use parse::{Slots, View};
 
 pub use op::{Effect, EffectKind, EffectOn, Effects, OpRef, OpTraits, TraitSet, Traits};
 pub use values::*;
-pub use ir::{DialectRules, Invalid, Verifier, Verify};
+pub use ir::{GroupCheck, Invalid, VerifyCx, VerifyDialect, VerifyGroup, VerifyOp};
 pub use op::{OdsElem, Order as OdsOrder, Pick as OdsPick, Sign as OdsSign, TypeOf as OdsTypeOf, C as OdsAttr, K as OdsKind, Cmp as OdsCmp, Tp as OdsType, Match as OdsMatch, What as OdsWhat, Xf as OdsXf};
 
 #[doc(hidden)]

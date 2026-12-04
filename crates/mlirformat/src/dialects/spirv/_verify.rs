@@ -1,7 +1,7 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::{DialectRules, Invalid, Operation, Verifier};
+use crate::{DialectRules, Invalid, Operation, VerifyCx};
 use crate::{Attribute, FloatKind, MlirOpt, Parser, R, ShapedKind, Type};
 
 keywords! {
@@ -751,7 +751,7 @@ impl Spirv {
         Ok(Some(t))
     }
 
-    fn composites(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn composites(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != op.results.len() {
             return Ok(());
         }
@@ -878,7 +878,7 @@ impl Spirv {
     }
 
     /// Checks of single ops' verifiers on pointers, dot products, cooperative matrices and branches
-    fn more(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn more(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
         let (ins, outs) = (&op.ty.inputs, &op.ty.results);
         const PRIVATE: &[&str] = &["Workgroup", "CrossWorkgroup", "Function"];
@@ -1151,7 +1151,7 @@ impl Spirv {
 
     /// `extractValueFromConstOp`: the integer of the `spirv.Constant` of a value (`Err`: not
     /// one, `Ok(None)`: not known)
-    fn constant(v: &Verifier<'_>, value: crate::ValueId) -> Result<Option<i64>, ()> {
+    fn constant(v: &VerifyCx<'_, '_>, value: crate::ValueId) -> Result<Option<i64>, ()> {
         match v.producer(value) {
             None => Ok(None),
             Some(Some(op)) if op.name == "spirv.Constant" => match crate::op::prop(op, "value") {
@@ -1162,7 +1162,7 @@ impl Spirv {
         }
     }
 
-    fn cluster_size(v: &Verifier<'_>, value: crate::ValueId) -> Result<(), String> {
+    fn cluster_size(v: &VerifyCx<'_, '_>, value: crate::ValueId) -> Result<(), String> {
         match Self::constant(v, value) {
             Err(()) => Err("cluster size operand must come from a constant op".into()),
             Ok(Some(k)) if k <= 0 || k & (k - 1) != 0 => Err("cluster size operand must be a power of two".into()),
@@ -1170,7 +1170,7 @@ impl Spirv {
         }
     }
 
-    fn op_why(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn op_why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let name = &*op.name;
         if GROUP_ARITH.contains(&name) {
             let clustered = crate::op::prop(op, "group_operation").is_some_and(|a| a.to_string().contains("ClusteredReduce"));
@@ -1250,14 +1250,14 @@ impl Spirv {
     }
 
     /// Checks of single ops' verifiers on their values' types and attributes
-    fn values(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn values(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
         let (ins, outs) = (&op.ty.inputs, &op.ty.results);
         // `InModuleScope`: right in a symbol table's block
         const IN_MODULE: &[&str] = &["spirv.SpecConstant", "spirv.SpecConstantComposite", "spirv.EXT.SpecConstantCompositeReplicate", "spirv.GlobalVariable", "spirv.func", "spirv.EntryPoint", "spirv.ExecutionMode", "spirv.ARM.Graph", "spirv.ARM.GraphEntryPoint"];
         if IN_MODULE.contains(&&*op.name)
             && let Some(p) = v.parents().last()
-            && !v.opt.traits(&p.name).is_some_and(|t| t.set.symbol_table)
+            && !v.opt().traits(&p.name).is_some_and(|t| t.set.symbol_table)
         {
             return Err("failed to verify that op must appear in a module-like op's block".into());
         }
@@ -1380,7 +1380,7 @@ impl Spirv {
     }
 
     /// `spirv.func`'s `verifyBody`, and `spirv.Unreachable`'s entry-block check
-    fn functions(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn functions(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         match &*op.name {
             "spirv.func" => {
                 let Some(ft) = Self::function_type(op) else { return Ok(()) };
@@ -1422,7 +1422,7 @@ impl Spirv {
 }
 
 impl DialectRules for Spirv {
-    fn op(&self, v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
+    fn op(&self, v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
         Self::op_why(v, op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
     }
 
@@ -1430,13 +1430,15 @@ impl DialectRules for Spirv {
     fn namespace(&self) -> &str {
         "spirv"
     }
+}
 
-    fn ty(&self, v: &Verifier<'_>, t: &Type<'_>) -> Result<(), Invalid> {
+impl crate::VerifyDialect for super::SpirvDialect {
+    fn verify_type(&self, v: &VerifyCx<'_, '_>, t: &Type<'_>) -> Result<(), Invalid> {
         let Type::Extended(e) = t else { return Ok(()) };
-        Self::why(v.opt, e.mnemonic(), e.body.as_deref(), &mut Vec::new()).map_err(|why| Invalid::DialectType { ty: t.to_string(), why })
+        Spirv::why(v.opt(), e.mnemonic(), e.body.as_deref(), &mut Vec::new()).map_err(|why| Invalid::DialectType { ty: t.to_string(), why })
     }
 
-    fn attr(&self, _v: &Verifier<'_>, a: &Attribute<'_>) -> Result<(), Invalid> {
+    fn verify_attr(&self, _v: &VerifyCx<'_, '_>, a: &Attribute<'_>) -> Result<(), Invalid> {
         let Attribute::Extended { ext, .. } = a else { return Ok(()) };
         let Some(e) = SpirvEnum::named(ext.mnemonic()) else { return Ok(()) };
         let body = ext.body.as_deref().unwrap_or("");

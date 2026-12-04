@@ -43,6 +43,9 @@ pub struct OpArgs {
     /// implements, offered by the generated `OpInterface::as_interface`; `interfaces(hand)`: the
     /// op file writes its `impl OpInterface` itself. `None`: the op implements none
     interfaces: Option<Vec<syn::Path>>,
+    /// `verifier`: the op file writes an `impl VerifyOp` (MLIR's `hasVerifier` /
+    /// `hasRegionVerifier`), which the generated `Op::verify_op` / `Op::verify_op_regions` call
+    verifier: bool,
 }
 
 /// One trait of `traits(..)`: a name, and the parameter of one that takes one
@@ -275,7 +278,7 @@ impl OpArgs {
 
 impl Parse for OpArgs {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let mut a = Self { name: input.parse()?, format: None, results: Vec::new(), custom: false, segments: None, traits: Vec::new(), effects: None, ods: Vec::new(), kinds: (None, None), types: Vec::new(), matches: Vec::new(), asm_name: None, asm_names: None, asm_arg_names: None, default_dialect: None, interfaces: Some(Vec::new()) };
+        let mut a = Self { name: input.parse()?, format: None, results: Vec::new(), custom: false, segments: None, traits: Vec::new(), effects: None, ods: Vec::new(), kinds: (None, None), types: Vec::new(), matches: Vec::new(), asm_name: None, asm_names: None, asm_arg_names: None, default_dialect: None, interfaces: Some(Vec::new()), verifier: false };
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             match key.to_string().as_str() {
@@ -289,6 +292,7 @@ impl Parse for OpArgs {
                     a.results = Punctuated::<Ident, Token![,]>::parse_terminated(&c)?.into_iter().collect();
                 }
                 "custom" => a.custom = true,
+                "verifier" => a.verifier = true,
                 "traits" => {
                     let c;
                     syn::parenthesized!(c in input);
@@ -391,7 +395,7 @@ impl Parse for OpArgs {
                         _ => Some(paths),
                     };
                 }
-                _ => return Err(Error::new(key.span(), "expected `format = \"...\"`, `results(...)`, `segments = \"...\"`, `traits(..)`, `effects(..)`, `ods(..)`, `kinds(..)`, `types(..)`, `matches(..)`, `asm_name = \"..\"`, `asm_names = f`, `asm_arg_names = f`, `default_dialect = \"..\"`, `interfaces(..)` or `custom`")),
+                _ => return Err(Error::new(key.span(), "expected `format = \"...\"`, `results(...)`, `segments = \"...\"`, `traits(..)`, `effects(..)`, `ods(..)`, `kinds(..)`, `types(..)`, `matches(..)`, `asm_name = \"..\"`, `asm_names = f`, `asm_arg_names = f`, `default_dialect = \"..\"`, `interfaces(..)`, `verifier` or `custom`")),
             }
         }
         Ok(a)
@@ -759,6 +763,31 @@ impl OpArgs {
         };
         let static_ty = quote!(#ty<'static>);
         let traits = self.traits_const()?;
+        let verify_fns = if self.verifier {
+            quote! {
+                #[inline]
+                fn verify_op(&self, cx: &::mlirformat::VerifyCx<'_, '_>) -> ::core::result::Result<(), ::mlirformat::Invalid> {
+                    <Self as ::mlirformat::VerifyOp>::verify(self, cx)
+                }
+
+                #[inline]
+                fn verify_op_regions(&self, cx: &::mlirformat::VerifyCx<'_, '_>) -> ::core::result::Result<(), ::mlirformat::Invalid> {
+                    <Self as ::mlirformat::VerifyOp>::verify_regions(self, cx)
+                }
+            }
+        } else {
+            quote! {
+                #[inline]
+                fn verify_op(&self, _: &::mlirformat::VerifyCx<'_, '_>) -> ::core::result::Result<(), ::mlirformat::Invalid> {
+                    ::core::result::Result::Ok(())
+                }
+
+                #[inline]
+                fn verify_op_regions(&self, _: &::mlirformat::VerifyCx<'_, '_>) -> ::core::result::Result<(), ::mlirformat::Invalid> {
+                    ::core::result::Result::Ok(())
+                }
+            }
+        };
         let interfaces = self.interfaces.as_ref().map(|list| {
             let offers = list.iter().map(|p| {
                 let (at_static, at_lt) = (with_lifetime(p, quote!('static)), with_lifetime(p, lt.clone()));
@@ -817,6 +846,8 @@ impl OpArgs {
                 fn interfaces(&self) -> &dyn ::mlirformat::OpInterface<#lt> {
                     self
                 }
+
+                #verify_fns
 
                 #[inline]
                 fn parts(&self) -> ::mlirformat::Parts<'_, #lt> {

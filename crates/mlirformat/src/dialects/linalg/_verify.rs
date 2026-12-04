@@ -2,7 +2,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::{DialectRules, Invalid, Operation, Type, Verifier};
+use crate::{DialectRules, Invalid, Operation, Type, VerifyCx};
 use crate::ir::ShapedKind;
 
 /// The checks of MLIR's `verifyStructuredOpInterface` and `linalg.yield`'s verifier that need no
@@ -22,7 +22,7 @@ impl Linalg {
         }
     }
 
-    fn structured(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn structured(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let Some([ins, outs]) = crate::op::operand_segments(op).as_deref().map(|s| <[usize; 2]>::try_from(s).ok()).flatten() else { return Ok(()) };
         let tys = &op.ty.inputs;
         if tys.len() != ins + outs {
@@ -64,7 +64,7 @@ impl Linalg {
 
     /// `linalg.yield`'s verifier, on the yield ending `op`'s body: one value of each of `inits`'
     /// elements
-    fn yields(v: &Verifier<'_>, op: &Operation<'_>, inits: &[Type<'_>]) -> Result<(), String> {
+    fn yields(v: &VerifyCx<'_, '_>, op: &Operation<'_>, inits: &[Type<'_>]) -> Result<(), String> {
         let Some(ir) = v.ir() else { return Ok(()) };
         let Some(block) = op.regions.first().and_then(|r| ir.blocks(*r).first()) else { return Ok(()) };
         let Some(y) = ir.node(*block).ops.last().filter(|y| y.name == "linalg.yield") else { return Ok(()) };
@@ -81,7 +81,7 @@ impl Linalg {
     }
 
     /// `linalg.map`: its last operand its init
-    fn map(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn map(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         match op.ty.inputs.split_last() {
             Some((init, _)) if op.ty.inputs.len() == op.operands.len() => Self::yields(v, op, core::slice::from_ref(init)),
             _ => Ok(()),
@@ -89,7 +89,7 @@ impl Linalg {
     }
 
     /// `linalg.reduce` (`SameVariadicOperandSize`): its inputs, then as many inits
-    fn reduce(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn reduce(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let tys = &op.ty.inputs;
         if tys.len() != op.operands.len() {
             return Ok(());
@@ -110,7 +110,7 @@ impl DialectRules for Linalg {
         "linalg"
     }
 
-    fn op(&self, v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
+    fn op(&self, v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
         match op.name.strip_prefix("linalg.") {
             Some("map") => Self::map(v, op),
             Some("reduce") => Self::reduce(v, op),

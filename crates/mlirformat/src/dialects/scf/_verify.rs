@@ -1,6 +1,6 @@
 use alloc::string::ToString;
 
-use crate::{DialectRules, Invalid, Operation, Verifier};
+use crate::{DialectRules, Invalid, Operation, VerifyCx};
 
 /// The checks of MLIR's scf op verifiers that read only operand counts
 pub(crate) struct Scf;
@@ -11,7 +11,7 @@ impl DialectRules for Scf {
         "scf"
     }
 
-    fn op(&self, v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
+    fn op(&self, v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
         let fail = |why: alloc::string::String| Err(Invalid::DialectOp { op: op.name.to_string(), why });
         // `scf.for`: as many inits as results
         if op.name == "scf.for" && op.operands.len() >= 3 && op.operands.len() - 3 != op.results.len() {

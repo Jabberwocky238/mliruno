@@ -1,7 +1,7 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::{DialectRules, Invalid, Operation, ShapedKind, Verifier};
+use crate::{DialectRules, Invalid, Operation, ShapedKind, VerifyCx};
 use crate::{Attribute, MlirOpt, Parser, Type};
 
 keywords! {
@@ -440,7 +440,7 @@ impl XeGpu {
 }
 
 impl DialectRules for XeGpu {
-    fn op(&self, _v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
+    fn op(&self, _v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
         Self::op_why(op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
     }
 
@@ -448,19 +448,21 @@ impl DialectRules for XeGpu {
     fn namespace(&self) -> &str {
         "xegpu"
     }
+}
 
-    fn ty(&self, v: &Verifier<'_>, t: &Type<'_>) -> Result<(), Invalid> {
+impl crate::VerifyDialect for super::XegpuDialect {
+    fn verify_type(&self, v: &VerifyCx<'_, '_>, t: &Type<'_>) -> Result<(), Invalid> {
         match t {
-            Type::Extended(e) if e.mnemonic() == "tensor_desc" => Self::tensor_desc(v.opt, e.body.as_deref().unwrap_or("")).map_err(|why| Invalid::DialectType { ty: t.to_string(), why }),
+            Type::Extended(e) if e.mnemonic() == "tensor_desc" => XeGpu::tensor_desc(v.opt(), e.body.as_deref().unwrap_or("")).map_err(|why| Invalid::DialectType { ty: t.to_string(), why }),
             _ => Ok(()),
         }
     }
 
-    fn attr(&self, v: &Verifier<'_>, a: &Attribute<'_>) -> Result<(), Invalid> {
+    fn verify_attr(&self, v: &VerifyCx<'_, '_>, a: &Attribute<'_>) -> Result<(), Invalid> {
         let Attribute::Extended { ext, .. } = a else { return Ok(()) };
         let body = ext.body.as_deref().unwrap_or("");
         let r = match AttrKind::try_from(ext.mnemonic()) {
-            Ok(AttrKind::Layout) => Layout::read(v.opt, body).and_then(|l| l.verify()),
+            Ok(AttrKind::Layout) => Layout::read(v.opt(), body).and_then(|l| l.verify()),
             _ => Ok(()),
         };
         r.map_err(|why| Invalid::DialectAttr { attr: a.to_string(), why })

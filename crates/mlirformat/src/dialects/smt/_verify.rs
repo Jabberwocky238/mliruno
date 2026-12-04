@@ -1,13 +1,13 @@
 use alloc::format;
 use alloc::string::{String, ToString};
 
-use crate::{DialectRules, Invalid, Operation, Verifier};
+use crate::{DialectRules, Invalid, Operation, VerifyCx};
 
 /// The checks of MLIR's smt op verifiers that count operands
 pub(crate) struct Smt;
 
 impl Smt {
-    fn why(_v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn why(_v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         if matches!(&*op.name, "smt.distinct" | "smt.eq") && op.operands.len() < 2 {
             return Err(format!("'inputs' must have at least size 2, but got {}", op.operands.len()));
         }
@@ -21,7 +21,7 @@ impl DialectRules for Smt {
         "smt"
     }
 
-    fn op(&self, v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
+    fn op(&self, v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
         Self::why(v, op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
     }
 }

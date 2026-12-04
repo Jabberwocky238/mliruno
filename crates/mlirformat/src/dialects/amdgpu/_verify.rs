@@ -1,7 +1,7 @@
 use alloc::format;
 use alloc::string::{String, ToString};
 
-use crate::{DialectRules, Invalid, Operation, Verifier};
+use crate::{DialectRules, Invalid, Operation, VerifyCx};
 
 /// The checks of MLIR's AMDGPU op verifiers that read operand counts
 pub(crate) struct Amdgpu;
@@ -30,7 +30,7 @@ const INDEXED: &[(&str, &[(usize, usize, &str)])] = &[
 ];
 
 impl Amdgpu {
-    fn why(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let Some((_, pairs)) = INDEXED.iter().find(|(n, _)| *n == op.name) else { return Ok(()) };
         for (memref, indices, word) in *pairs {
             if let Some((rank, n)) = crate::op::index_count_mismatch(v, op, *memref, *indices) {
@@ -47,7 +47,7 @@ impl DialectRules for Amdgpu {
         "amdgpu"
     }
 
-    fn op(&self, v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
+    fn op(&self, v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
         Self::why(v, op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
     }
 }

@@ -1,6 +1,6 @@
 use alloc::string::{String, ToString};
 
-use crate::{DialectRules, Invalid, Operation, Verifier};
+use crate::{DialectRules, Invalid, Operation, VerifyCx};
 
 /// The checks of arm_sme's `PredOpTrait`s that read optional operands and element widths
 pub(crate) struct ArmSme;
@@ -38,7 +38,7 @@ impl DialectRules for ArmSme {
         "arm_sme"
     }
 
-    fn op(&self, _: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
+    fn op(&self, _: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
         Self::why(op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
     }
 }

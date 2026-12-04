@@ -1,7 +1,7 @@
 use alloc::format;
 use alloc::string::{String, ToString};
 
-use crate::{Attribute, DialectRules, Invalid, Operation, Verifier};
+use crate::{Attribute, DialectRules, Invalid, Operation, VerifyCx};
 
 /// The checks of MLIR's transform op verifiers that count operands, block arguments and yields
 pub(crate) struct Transform;
@@ -10,14 +10,14 @@ const YIELD_COUNT: &str = "expected terminator to have as many operands as the p
 
 impl Transform {
     /// The last op of region `r`'s first block, and that block's argument count
-    fn body<'x>(v: &Verifier<'x>, op: &Operation<'_>, r: usize) -> Option<(Option<&'x Operation<'x>>, usize)> {
+    fn body<'x>(v: &VerifyCx<'_, 'x>, op: &Operation<'_>, r: usize) -> Option<(Option<&'x Operation<'x>>, usize)> {
         let ir = v.ir()?;
         let b = *ir.blocks(*op.regions.get(r)?).first()?;
         let node = ir.node(b);
         Some((node.ops.last(), node.args.len()))
     }
 
-    fn why(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         match &*op.name {
             "transform.include" => {
                 let Some(Attribute::SymbolRef(t)) = crate::op::prop(op, "target") else { return Ok(()) };
@@ -107,7 +107,7 @@ impl DialectRules for Transform {
         "transform"
     }
 
-    fn op(&self, v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
+    fn op(&self, v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
         Self::why(v, op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
     }
 }

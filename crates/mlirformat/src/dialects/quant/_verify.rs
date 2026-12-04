@@ -1,7 +1,7 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::{DialectRules, Invalid, Verifier};
+use crate::{DialectRules, Invalid, VerifyCx};
 use crate::{FloatKind, MlirOpt, Parser, R, Signedness, Type};
 
 keywords! {
@@ -376,14 +376,10 @@ impl Quant {
     }
 }
 
-impl DialectRules for Quant {
-    #[inline]
-    fn namespace(&self) -> &str {
-        "quant"
-    }
 
-    fn ty(&self, v: &Verifier<'_>, t: &Type<'_>) -> Result<(), Invalid> {
+impl crate::VerifyDialect for super::QuantDialect {
+    fn verify_type(&self, v: &VerifyCx<'_, '_>, t: &Type<'_>) -> Result<(), Invalid> {
         let Type::Extended(e) = t else { return Ok(()) };
-        Self::why(v.opt, e.mnemonic(), e.body.as_deref()).map_err(|why| Invalid::DialectType { ty: t.to_string(), why })
+        Quant::why(v.opt(), e.mnemonic(), e.body.as_deref()).map_err(|why| Invalid::DialectType { ty: t.to_string(), why })
     }
 }

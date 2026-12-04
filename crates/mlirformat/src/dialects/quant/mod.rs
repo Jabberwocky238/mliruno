@@ -21,13 +21,14 @@ pub use scast::*;
 /// The `quant` dialect.
 #[mlir::dialect(
     "quant",
-    ops = [DequantizeCastOp, QuantizeCastOp, StorageCastOp]
+    ops = [DequantizeCastOp, QuantizeCastOp, StorageCastOp],
+    verifier,
 )]
 pub struct QuantDialect;
 
 // the dialect's verification rules (registered with the dialect by MlirOpt::upstream)
 mod _verify;
-pub(crate) use _verify::Quant as Rules;
+pub(crate) use _verify::Quant;
 
 #[cfg(test)]
 mod tests {

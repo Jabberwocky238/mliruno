@@ -1,7 +1,7 @@
 use alloc::format;
 use alloc::string::{String, ToString};
 
-use crate::{Attribute, DialectRules, FloatKind, Invalid, Operation, Type, Verifier};
+use crate::{Attribute, DialectRules, FloatKind, Invalid, Operation, Type, VerifyCx};
 
 /// The checks of MLIR's NVVM op verifiers that read only attributes, operand counts and types
 pub(crate) struct Nvvm;
@@ -30,7 +30,7 @@ impl Nvvm {
     }
 
     /// The TMA ops' `cpAsyncBulkTensorCommonVerifier` / `verifyTMALoadParams`: their coordinates
-    fn tma(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn tma(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         const TMA: &[&str] = &["nvvm.cp.async.bulk.tensor.shared.cluster.global", "nvvm.cp.async.bulk.tensor.prefetch", "nvvm.cp.async.bulk.tensor.global.shared.cta", "nvvm.cp.async.bulk.tensor.reduce"];
         if TMA.contains(&&*op.name)
             && let Some(n) = crate::op::operand_group(v, op, "coordinates")
@@ -209,7 +209,7 @@ impl DialectRules for Nvvm {
         "nvvm"
     }
 
-    fn op(&self, v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
+    fn op(&self, v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
         Self::tma(v, op).and_then(|()| Self::why(op)).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
     }
 }

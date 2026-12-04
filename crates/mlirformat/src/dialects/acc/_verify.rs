@@ -1,6 +1,6 @@
 use alloc::string::{String, ToString};
 
-use crate::{DialectRules, Invalid, Operation, Verifier};
+use crate::{DialectRules, Invalid, Operation, VerifyCx};
 use crate::Attribute;
 
 keywords! {
@@ -20,7 +20,7 @@ pub(crate) struct Acc;
 impl Acc {
     /// `checkRecipe` of `acc.private` / `acc.firstprivate` / `acc.reduction` (no type upstream
     /// is a `MappableType`, which would need none)
-    fn recipe(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn recipe(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let Some(what) = op.name.strip_prefix("acc.").filter(|n| matches!(*n, "private" | "firstprivate" | "reduction")) else { return Ok(()) };
         let Some(r) = crate::op::prop(op, "recipe") else { return Err(alloc::format!("recipe expected for {what}")) };
         let Attribute::SymbolRef(names) = r else { return Ok(()) };
@@ -32,7 +32,7 @@ impl Acc {
         Ok(())
     }
 
-    fn why(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         Self::recipe(v, op)?;
         match &*op.name {
             "acc.gpu_shared_memory" => {
@@ -105,11 +105,13 @@ impl DialectRules for Acc {
         "acc"
     }
 
-    fn op(&self, v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
+    fn op(&self, v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
         Self::why(v, op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
     }
+}
 
-    fn attr(&self, _v: &Verifier<'_>, a: &Attribute<'_>) -> Result<(), Invalid> {
+impl crate::VerifyDialect for super::AccDialect {
+    fn verify_attr(&self, _v: &VerifyCx<'_, '_>, a: &Attribute<'_>) -> Result<(), Invalid> {
         let Attribute::Extended { ext, .. } = a else { return Ok(()) };
         let Some(dims) = ext.body.as_deref().and_then(|b| b.trim().strip_prefix('<')?.trim_start().strip_prefix("par_dims")?.trim().strip_prefix('[')?.strip_suffix(">")?.trim_end().strip_suffix(']')) else {
             return Ok(());
@@ -119,5 +121,4 @@ impl DialectRules for Acc {
             None => Ok(()),
         }
     }
-
 }

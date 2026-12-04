@@ -1,13 +1,13 @@
 use alloc::format;
 use alloc::string::{String, ToString};
 
-use crate::{Attribute, DialectRules, Invalid, Operation, Verifier};
+use crate::{Attribute, DialectRules, Invalid, Operation, VerifyCx};
 
 /// The checks of MLIR's pdl op verifiers that read operand counts and regions
 pub(crate) struct Pdl;
 
 impl Pdl {
-    fn why(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         match &*op.name {
             "pdl.apply_native_constraint" if op.operands.is_empty() => Err("expected at least one argument".into()),
             "pdl.rewrite" => {
@@ -32,7 +32,7 @@ impl DialectRules for Pdl {
         "pdl"
     }
 
-    fn op(&self, v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
+    fn op(&self, v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
         Self::why(v, op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
     }
 }

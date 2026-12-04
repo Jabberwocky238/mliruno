@@ -1,13 +1,13 @@
 use alloc::format;
 use alloc::string::{String, ToString};
 
-use crate::{DialectRules, Invalid, Operation, Verifier};
+use crate::{DialectRules, Invalid, Operation, VerifyCx};
 
 /// The `PredOpTrait`s of `arm_neon.2d.sdot` on its operands' shapes
 pub(crate) struct ArmNeon;
 
 impl ArmNeon {
-    fn why(_v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn why(_v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         if op.name != "arm_neon.2d.sdot" || op.ty.inputs.len() != op.operands.len() {
             return Ok(());
         }
@@ -41,7 +41,7 @@ impl DialectRules for ArmNeon {
         "arm_neon"
     }
 
-    fn op(&self, v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
+    fn op(&self, v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
         Self::why(v, op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
     }
 }

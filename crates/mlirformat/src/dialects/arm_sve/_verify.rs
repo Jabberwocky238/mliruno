@@ -1,6 +1,6 @@
 use alloc::string::ToString;
 
-use crate::{DialectRules, Invalid, Verifier};
+use crate::{DialectRules, Invalid, VerifyCx};
 use crate::{Dim, Operation, ShapedKind, Signedness, Type};
 
 pub(crate) struct ArmSve;
@@ -22,7 +22,7 @@ impl DialectRules for ArmSve {
         "arm_sve"
     }
 
-    fn op(&self, _v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
+    fn op(&self, _v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
         const SVBOOL: &[i64] = &[16];
         const PREDICATE: &[i64] = &[16, 8, 4, 2, 1];
         let (source, result) = match &*op.name {

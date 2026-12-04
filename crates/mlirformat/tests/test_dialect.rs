@@ -5,7 +5,6 @@ mod common;
 
 /// The plugin: the files of `tests/test_dialect/`
 mod test_dialect {
-    mod infos;
     mod plugin;
     mod rules;
     mod test;
@@ -223,6 +222,23 @@ fn ops_build_their_structs() {
         Some(format!("{}: {why}", path.file_name().unwrap().to_string_lossy()))
     });
     assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
+}
+
+/// The plugin's `VerifyGroup` `test-func` runs only where both its dialects are loaded, and then
+/// refuses what breaks its rule
+#[test]
+fn verify_group_runs_where_its_dialects_are_loaded() {
+    let src = "\"test.valid\"() {test.group_forbidden} : () -> ()\n";
+    let opt = opt();
+    let m = read(&opt, src).unwrap();
+    let e = opt.verify(&m).expect_err("the group refuses it").to_string();
+    assert!(e.contains("test.group_forbidden"), "{e}");
+    let clean = read(&opt, "\"test.valid\"() : () -> ()\n").unwrap();
+    opt.verify(&clean).unwrap();
+    let mut without = self::opt();
+    assert!(without.unregister("func"));
+    let m = read(&without, src).unwrap();
+    without.verify(&m).expect("func not loaded: the group does not run");
 }
 
 /// A text of `TEST_DIALECT_SRC` read, printed and read back: for looking into one failure

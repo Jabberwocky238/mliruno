@@ -58,7 +58,8 @@ pub use truncf::*;
 #[mlir::dialect(
     "xegpu",
     ops = [AllocNbarrierOp, AtomicRMWOp, ConvertLayoutOp, CreateMemDescOp, CreateNdDescOp, DpasMxOp, DpasOp, FenceOp, InitNbarrierOp, LoadGatherOp, LoadMatrixOp, LoadNdOp, NbarrierArriveOp, NbarrierWaitOp, PrefetchNdOp, PrefetchOp, StoreMatrixOp, StoreNdOp, StoreScatterOp, TruncfOp],
-    dependents = ["arith"]
+    dependents = ["arith"],
+    verifier,
 )]
 pub struct XegpuDialect;
 

@@ -2,7 +2,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::{Attribute, DialectRules, Invalid, Operation, ShapedKind, Type, Verifier};
+use crate::{Attribute, DialectRules, Invalid, Operation, ShapedKind, Type, VerifyCx};
 
 /// The checks of MLIR's affine op verifiers that read affine maps' sizes, element types and
 /// operand counts
@@ -56,7 +56,7 @@ impl Affine {
         None
     }
 
-    fn map(v: &Verifier<'_>, op: &Operation<'_>, name: &str) -> Option<Map> {
+    fn map(v: &VerifyCx<'_, '_>, op: &Operation<'_>, name: &str) -> Option<Map> {
         let a = crate::op::prop(op, name)?;
         let Attribute::Builtin { name: kind, body, .. } = v.unalias(a) else { return None };
         (kind == "affine_map").then_some(())?;
@@ -86,7 +86,7 @@ impl Affine {
         }
     }
 
-    fn why(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let typed = op.ty.inputs.len() == op.operands.len();
         match &*op.name {
             "affine.apply" => {
@@ -180,7 +180,7 @@ impl DialectRules for Affine {
         "affine"
     }
 
-    fn op(&self, v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
+    fn op(&self, v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
         Self::why(v, op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
     }
 }

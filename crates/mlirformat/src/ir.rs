@@ -1819,7 +1819,7 @@ impl From<Invalid> for crate::Error {
     }
 }
 
-pub struct Verifier<'x> {
+pub(crate) struct Verifier<'x> {
     pub opt: &'x MlirOpt,
     /// The IR the ops verified point at: their regions, the names of their values
     ir: Option<&'x Ir<'x>>,
@@ -2026,17 +2026,17 @@ impl<'x> Verifier<'x> {
         let r = if ty {
             let t = p.ty().ok()?;
             match &t {
-                Type::Extended(e) => rules(opt, &e.name).map_or(Ok(()), |d| d.ty(&v, &t)),
+                Type::Extended(e) => rules(opt, &e.name).map_or(Ok(()), |d| d.verify_type(&VerifyCx::new(&v, None), &t)),
                 _ => Ok(()),
             }
         } else {
             let a = p.attr().ok()?;
             match &a {
-                Attribute::Extended { ext, .. } => owner(opt, ext).map_or(Ok(()), |d| d.attr(&v, &a)).and_then(|()| match &ext.body {
+                Attribute::Extended { ext, .. } => owner(opt, ext).map_or(Ok(()), |d| d.verify_attr(&VerifyCx::new(&v, None), &a)).and_then(|()| match &ext.body {
                     Some(b) => Verifier::new(opt).raw_text(b.get(1..).unwrap_or("")),
                     None => Ok(()),
                 }),
-                a => Builtin.attr(&v, a),
+                a => Builtin.verify_attr(&VerifyCx::new(&v, None), a),
             }
         };
         Some((p.pos(), r))
@@ -2054,18 +2054,19 @@ impl<'x> Verifier<'x> {
     }
 }
 
-pub trait Verify<'x> {
-    fn verify(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid>;
+/// A node of the IR the verifier walks
+trait Walk<'x> {
+    fn walk(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid>;
 }
 
 macro_rules! verify_each {
     ($($(#[$m:meta])* $ty:ty => |$x:ident| $iter:expr;)*) => {$(
         $(#[$m])*
-        impl<'x, T: Verify<'x>> Verify<'x> for $ty {
+        impl<'x, T: Walk<'x>> Walk<'x> for $ty {
             #[inline]
-            fn verify(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
+            fn walk(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
                 let $x = self;
-                $iter.try_for_each(|t| t.verify(v))
+                $iter.try_for_each(|t| t.walk(v))
             }
         }
     )*};
@@ -2248,8 +2249,8 @@ fn check_parent(opt: &MlirOpt, child: &Operation<'_>, parent: &str) -> Result<()
     Err(Invalid::DialectOp { op: child.name.to_string(), why })
 }
 
-impl<'x> Verify<'x> for Module<'x> {
-    fn verify(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
+impl<'x> Walk<'x> for Module<'x> {
+    fn walk(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
         v.ir = Some(&self.ir);
         v.top = &self.items;
         // the ops of the implicit module are in a `builtin.module`
@@ -2258,7 +2259,7 @@ impl<'x> Verify<'x> for Module<'x> {
                 check_parent(v.opt, op, "builtin.module")?;
             }
         }
-        self.items.verify(v)?;
+        self.items.walk(v)?;
         v.close()?;
         for name in core::mem::take(&mut v.loc_aliases) {
             match v.attr_aliases.iter().find(|(n, _)| *n == name) {
@@ -2271,31 +2272,31 @@ impl<'x> Verify<'x> for Module<'x> {
     }
 }
 
-impl<'x> Verify<'x> for Item<'x> {
-    fn verify(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
+impl<'x> Walk<'x> for Item<'x> {
+    fn walk(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
         match self {
             Item::AttrAlias { name, value } => {
                 if v.attr_aliases.iter().any(|(n, _)| n == name) {
                     return Err(Invalid::AttrAliasRedefined(name.to_string()));
                 }
                 v.attr_aliases.push((name, value));
-                value.verify(v)
+                value.walk(v)
             }
             Item::TypeAlias { name, ty } => {
                 if v.type_aliases.contains(&&**name) {
                     return Err(Invalid::TypeAliasRedefined(name.to_string()));
                 }
                 v.type_aliases.push(name);
-                ty.verify(v)
+                ty.walk(v)
             }
             Item::Metadata { .. } => Ok(()),
-            Item::Op(op) => op.verify(v),
+            Item::Op(op) => op.walk(v),
         }
     }
 }
 
-impl<'x> Verify<'x> for Operation<'x> {
-    fn verify(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
+impl<'x> Walk<'x> for Operation<'x> {
+    fn walk(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
         v.loc(&self.loc)?;
         for r in &self.results {
             v.producers.insert(*r, Some(self));
@@ -2310,19 +2311,25 @@ impl<'x> Verify<'x> for Operation<'x> {
         for (i, u) in self.operands.iter().enumerate() {
             v.use_value(*u, typed.then(|| &self.ty.inputs[i]))?;
         }
-        let dialect = rules(v.opt, &self.name);
-        dialect.map_or(Ok(()), |d| d.op(v, self))?;
+        if let Some(d) = self.name.split_once('.').and_then(|(ns, _)| if ns == "builtin" { Some(&Builtin as &dyn DialectRules) } else { v.opt.dialect_rules(ns) }) {
+            d.op(&VerifyCx::new(v, Some(self)), self)?;
+        }
+        // the op's own checks and the cross-dialect ones, on its struct
+        let typed: Option<Box<dyn Op<'x> + 'x>> = v.opt.template(&self.name).and_then(|t| (t.build)(self.clone()).ok());
+        if let Some(t) = &typed {
+            let cx = VerifyCx::new(v, Some(self));
+            t.verify_op(&cx)?;
+            let key = self.name.split_once('.').and_then(|(ns, _)| v.opt.dialect_key(ns));
+            for g in v.opt.live_groups().filter(|g| key.is_some_and(|k| g.dependencies().contains(&k))) {
+                g.run_op(&cx, &**t)?;
+            }
+        }
         let props = match &self.properties {
             Some(Attribute::Dict(xs)) => xs.as_slice(),
             _ => &[],
         };
         let spec = v.opt.spec(&self.name);
-        let mut constraints: &[(&str, crate::op::C<'_>)] = spec.map_or(&[], |s| s.ods);
-        if constraints.is_empty()
-            && let Some(d) = dialect
-        {
-            constraints = d.attr_constraints(&self.name);
-        }
+        let constraints: &[(&str, crate::op::C<'_>)] = spec.map_or(&[], |s| s.ods);
         for (name, c) in constraints {
             // a unit property unset is `false` in the dictionary of properties
             let unset = |a: &NamedAttr<'_>| matches!((c, &a.value), (crate::op::C::Unit, Some(Attribute::Bool(false))));
@@ -2332,10 +2339,7 @@ impl<'x> Verify<'x> for Operation<'x> {
                 return Err(Invalid::AttrConstraint { op: self.name.to_string(), attr: (*name).into() });
             }
         }
-        let (ins, outs) = match spec.map_or((None, None), |s| (s.operand_kinds, s.result_kinds)) {
-            (None, None) => dialect.map_or((None, None), |d| d.value_kinds(&self.name)),
-            ks => ks,
-        };
+        let (ins, outs) = spec.map_or((None, None), |s| (s.operand_kinds, s.result_kinds));
         for (what, ks, tys) in [("operand", ins, &self.ty.inputs), ("result", outs, &self.ty.results)] {
             if let Some(ks) = ks.filter(|ks| ks.len() == tys.len())
                 && let Some((index, t)) = tys.iter().enumerate().find(|(i, t)| !ks[*i].admits(t))
@@ -2444,9 +2448,9 @@ impl<'x> Verify<'x> for Operation<'x> {
                 return Err(Invalid::DialectOp { op: self.name.to_string(), why });
             }
         }
-        self.properties.verify(v)?;
-        self.attributes.verify(v)?;
-        self.ty.verify(v)?;
+        self.properties.walk(v)?;
+        self.attributes.walk(v)?;
+        self.ty.walk(v)?;
         let isolated = v.opt.traits(&self.name).is_some_and(|t| t.set.is_isolated_from_above);
         // MLIR's structural traits on its types
         if let Some(t) = v.opt.traits(&self.name)
@@ -2484,6 +2488,14 @@ impl<'x> Verify<'x> for Operation<'x> {
         let walked = v.regions(self.regions.iter().copied(), isolated, false);
         v.parents.pop();
         walked?;
+        if let Some(t) = &typed {
+            let cx = VerifyCx::new(v, Some(self));
+            t.verify_op_regions(&cx)?;
+            let key = self.name.split_once('.').and_then(|(ns, _)| v.opt.dialect_key(ns));
+            for g in v.opt.live_groups().filter(|g| key.is_some_and(|k| g.dependencies().contains(&k))) {
+                g.run_regions(&cx, &**t)?;
+            }
+        }
         let counts = self.results.len();
         let given: Vec<Cow<'x, Type<'x>>> = self.ty.results.iter().map(Cow::Borrowed).collect();
         let typed = counts == given.len();
@@ -2506,148 +2518,289 @@ impl<'x> Verifier<'x> {
     fn block(&mut self, b: BlockId) -> Result<(), Invalid> {
         let Some(ir) = self.ir else { return Ok(()) };
         let node = ir.node(b);
-        node.args.verify(self)?;
+        node.args.walk(self)?;
         for a in &node.args {
             self.producers.insert(a.value, None);
             if let Some((name, _)) = self.spelled(a.value) {
                 self.define(name, alloc::vec![Some(Cow::Borrowed(&a.ty))])?;
             }
         }
-        node.ops.verify(self)
+        node.ops.walk(self)
     }
 }
 
-impl<'x> Verify<'x> for BlockArg<'x> {
+impl<'x> Walk<'x> for BlockArg<'x> {
     #[inline]
-    fn verify(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
+    fn walk(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
         v.loc(&self.loc)?;
-        self.ty.verify(v)
+        self.ty.walk(v)
     }
 }
 
-impl<'x> Verify<'x> for NamedAttr<'x> {
+impl<'x> Walk<'x> for NamedAttr<'x> {
     #[inline]
-    fn verify(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
-        self.value.verify(v)
+    fn walk(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
+        self.value.walk(v)
     }
 }
 
-impl<'x> Verify<'x> for FunctionType<'x> {
+impl<'x> Walk<'x> for FunctionType<'x> {
     #[inline]
-    fn verify(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
-        self.inputs.verify(v)?;
-        self.results.verify(v)
+    fn walk(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
+        self.inputs.walk(v)?;
+        self.results.walk(v)
     }
 }
 
-impl<'x> Verify<'x> for Type<'x> {
-    fn verify(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
+impl<'x> Walk<'x> for Type<'x> {
+    fn walk(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
         match self {
-            Type::Extended(e) => rules(v.opt, &e.name).map_or(Ok(()), |d| d.ty(v, self))?,
-            _ => Builtin.ty(v, self)?,
+            Type::Extended(e) => rules(v.opt, &e.name).map_or(Ok(()), |d| d.verify_type(&VerifyCx::new(v, None), self))?,
+            _ => Builtin.verify_type(&VerifyCx::new(v, None), self)?,
         }
         match self {
-            Type::Complex(t) => t.verify(v),
-            Type::Tuple(ts) => ts.verify(v),
-            Type::Function(f) => f.verify(v),
-            Type::Shaped(s) => s.verify(v),
-            Type::Extended(e) => e.verify(v),
+            Type::Complex(t) => t.walk(v),
+            Type::Tuple(ts) => ts.walk(v),
+            Type::Function(f) => f.walk(v),
+            Type::Shaped(s) => s.walk(v),
+            Type::Extended(e) => e.walk(v),
             Type::Integer { .. } | Type::Float(_) | Type::Index | Type::NoneType | Type::Token => Ok(()),
         }
     }
 }
 
-impl<'x> Verify<'x> for Shaped<'x> {
-    fn verify(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
-        self.elem.verify(v)?;
-        self.extras.verify(v)
+impl<'x> Walk<'x> for Shaped<'x> {
+    fn walk(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
+        self.elem.walk(v)?;
+        self.extras.walk(v)
     }
 }
 
-impl<'x> Verify<'x> for Extended<'x> {
+impl<'x> Walk<'x> for Extended<'x> {
     #[inline]
-    fn verify(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
-        self.params.verify(v)
+    fn walk(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
+        self.params.walk(v)
     }
 }
 
-impl<'x> Verify<'x> for Attribute<'x> {
-    fn verify(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
+impl<'x> Walk<'x> for Attribute<'x> {
+    fn walk(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
         match self {
-            Attribute::Extended { ext, .. } => owner(v.opt, ext).map_or(Ok(()), |d| d.attr(v, self))?,
-            _ => Builtin.attr(v, self)?,
+            Attribute::Extended { ext, .. } => owner(v.opt, ext).map_or(Ok(()), |d| d.verify_attr(&VerifyCx::new(v, None), self))?,
+            _ => Builtin.verify_attr(&VerifyCx::new(v, None), self)?,
         }
         match self {
-            Attribute::Builtin { ty, .. } | Attribute::Int { ty, .. } | Attribute::Float { ty, .. } | Attribute::Str { ty, .. } => ty.verify(v),
-            Attribute::Type(t) => t.verify(v),
-            Attribute::Array(xs) => xs.verify(v),
-            Attribute::Dict(xs) => xs.verify(v),
-            Attribute::DenseArray { ty, .. } => ty.verify(v),
+            Attribute::Builtin { ty, .. } | Attribute::Int { ty, .. } | Attribute::Float { ty, .. } | Attribute::Str { ty, .. } => ty.walk(v),
+            Attribute::Type(t) => t.walk(v),
+            Attribute::Array(xs) => xs.walk(v),
+            Attribute::Dict(xs) => xs.walk(v),
+            Attribute::DenseArray { ty, .. } => ty.walk(v),
             Attribute::Extended { ext, ty } => {
                 if let Some(b) = &ext.body {
                     v.raw_text(b.get(1..).unwrap_or(""))?;
                 }
-                ext.verify(v)?;
-                ty.verify(v)
+                ext.walk(v)?;
+                ty.walk(v)
             }
             Attribute::Unit | Attribute::Bool(_) | Attribute::SymbolRef(_) => Ok(()),
         }
     }
 }
 
-/// What a dialect's types, attributes and ops are checked by besides their ODS constraints:
-/// MLIR's own dialects' here, a plugin's registered with [`MlirOpt::rules`]
-pub trait DialectRules: Send + Sync {
-    fn namespace(&self) -> &str;
+/// What the checks of an op, a type or an attribute see of the IR around it: the ops holding it,
+/// the ops of the values it uses, the symbols in scope, the regions and blocks
+pub struct VerifyCx<'v, 'x> {
+    v: &'v Verifier<'x>,
+    op: Option<&'x Operation<'x>>,
+}
+
+impl<'v, 'x> VerifyCx<'v, 'x> {
+    #[inline]
+    fn new(v: &'v Verifier<'x>, op: Option<&'x Operation<'x>>) -> Self {
+        Self { v, op }
+    }
 
     #[inline]
-    fn ty(&self, _v: &Verifier<'_>, _t: &Type<'_>) -> Result<(), Invalid> {
+    pub fn opt(&self) -> &'x MlirOpt {
+        self.v.opt
+    }
+
+    /// The IR the ops verified point at, where it is known
+    #[inline]
+    pub fn ir(&self) -> Option<&'x Ir<'x>> {
+        self.v.ir()
+    }
+
+    /// The ops whose regions hold the op verified, the innermost last
+    #[inline]
+    pub fn parents(&self) -> &[&'x Operation<'x>] {
+        self.v.parents()
+    }
+
+    /// MLIR's `getDefiningOp` of a value verified before: `Some(None)` of a block's argument,
+    /// `None` where not known
+    #[inline]
+    pub fn producer(&self, v: ValueId) -> Option<Option<&'x Operation<'x>>> {
+        self.v.producer(v)
+    }
+
+    /// MLIR's `lookupNearestSymbolFrom`: the op named `name` in the nearest symbol table around
+    /// the op verified
+    #[inline]
+    pub fn nearest_symbol(&self, name: &str) -> Option<&'x Operation<'x>> {
+        self.v.nearest_symbol(name)
+    }
+
+    /// The ops of the module verified, outside any op
+    #[inline]
+    pub(crate) fn top_ops(&self) -> impl Iterator<Item = &'x Operation<'x>> {
+        self.v.top_ops()
+    }
+
+    /// An attribute with its alias (`#map`) written out
+    #[inline]
+    pub(crate) fn unalias<'a>(&'a self, a: &'a Attribute<'a>) -> &'a Attribute<'a> {
+        self.v.unalias(a)
+    }
+
+    /// The op verified, as read (`None`: a type or attribute checked outside an op's checks)
+    #[inline]
+    pub(crate) fn operation(&self) -> Option<&'x Operation<'x>> {
+        self.op
+    }
+
+    /// The op checks `why` of the op verified, a failure an [`Invalid::DialectOp`]
+    pub(crate) fn check(&self, why: impl FnOnce(&Self, &'x Operation<'x>) -> Result<(), String>) -> Result<(), Invalid> {
+        let Some(op) = self.op else { return Ok(()) };
+        why(self, op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
+    }
+}
+
+/// An op's own checks (MLIR's `hasVerifier` / `hasRegionVerifier`): those its struct, its traits
+/// and its interfaces do not make. `#[mlir::op(.., verifier)]` calls them
+pub trait VerifyOp {
+    /// Before its regions are verified (MLIR's `verify()`)
+    #[inline]
+    fn verify(&self, cx: &VerifyCx<'_, '_>) -> Result<(), Invalid> {
+        let _ = cx;
+        Ok(())
+    }
+
+    /// After the ops of its regions are verified (MLIR's `verifyRegions()`)
+    #[inline]
+    fn verify_regions(&self, cx: &VerifyCx<'_, '_>) -> Result<(), Invalid> {
+        let _ = cx;
+        Ok(())
+    }
+}
+
+/// A dialect's checks of its own types and attributes
+pub trait VerifyDialect {
+    #[inline]
+    fn verify_type(&self, cx: &VerifyCx<'_, '_>, t: &Type<'_>) -> Result<(), Invalid> {
+        let _ = (cx, t);
         Ok(())
     }
 
     #[inline]
-    fn attr(&self, _v: &Verifier<'_>, _a: &Attribute<'_>) -> Result<(), Invalid> {
-        Ok(())
-    }
-
-    #[inline]
-    fn op(&self, _v: &Verifier<'_>, _op: &Operation<'_>) -> Result<(), Invalid> {
+    fn verify_attr(&self, cx: &VerifyCx<'_, '_>, a: &Attribute<'_>) -> Result<(), Invalid> {
+        let _ = (cx, a);
         Ok(())
     }
 
     /// Whether `a` is an element of a `dense<..>` of element type `elem`, a type of this dialect
     /// (`None`: not told)
     #[inline]
-    fn dense_element(&self, _elem: &Type<'_>, _a: &Attribute<'_>) -> Option<bool> {
+    fn dense_element(&self, elem: &Type<'_>, a: &Attribute<'_>) -> Option<bool> {
+        let _ = (elem, a);
         None
-    }
-
-    /// The ODS constraints of op `name`'s inherent attributes, for an op ODS of MLIR's own does
-    /// not have (a plugin's)
-    #[inline]
-    fn attr_constraints(&self, _name: &str) -> &[(&str, crate::op::C<'_>)] {
-        &[]
-    }
-
-    /// The kinds of op `name`'s operands and results (`None`: not checked), for an op ODS of
-    /// MLIR's own does not have (a plugin's)
-    #[inline]
-    fn value_kinds(&self, _name: &str) -> (Option<&[crate::op::K]>, Option<&[crate::op::K]>) {
-        (None, None)
     }
 }
 
-/// The rules of dialect `ns`: MLIR's own, or a plugin's
-fn of_dialect<'o>(opt: &'o MlirOpt, ns: &str) -> Option<&'o dyn DialectRules> {
-    if ns == "builtin" { Some(&Builtin) } else { opt.dialect_rules(ns) }
+/// The checks of an op, given the IR around it
+pub type GroupCheck = for<'c, 'v, 'x, 'o> fn(&'c VerifyCx<'v, 'x>, &'o (dyn Op<'x> + 'x)) -> Result<(), Invalid>;
+
+/// Checks that name more than one dialect (`#nvvm.target` on a `gpu.module` deciding which nvvm
+/// ops may be used): run, on each op of the dialects it depends on, only where every one of them
+/// is loaded. Registered with [`MlirOpt::verify_group`]
+#[derive(Clone)]
+pub struct VerifyGroup {
+    name: String,
+    dependencies: Vec<core::any::TypeId>,
+    verify_op: GroupCheck,
+    verify_regions: GroupCheck,
+}
+
+impl VerifyGroup {
+    #[inline]
+    pub fn new(name: impl Into<String>) -> Self {
+        fn none(_: &VerifyCx<'_, '_>, _: &dyn Op<'_>) -> Result<(), Invalid> {
+            Ok(())
+        }
+        Self { name: name.into(), dependencies: Vec::new(), verify_op: none, verify_regions: none }
+    }
+
+    /// The group runs only where dialect `D` is loaded, on its ops among others
+    #[inline]
+    pub fn depends<D: crate::Dialect + 'static>(mut self) -> Self {
+        self.dependencies.push(core::any::TypeId::of::<D>());
+        self
+    }
+
+    /// `f` checks each op of the dialects depended on, after the op's own [`VerifyOp::verify`]
+    #[inline]
+    pub fn verify_op(mut self, f: GroupCheck) -> Self {
+        self.verify_op = f;
+        self
+    }
+
+    /// `f` checks each op of the dialects depended on, after its [`VerifyOp::verify_regions`]
+    #[inline]
+    pub fn verify_regions(mut self, f: GroupCheck) -> Self {
+        self.verify_regions = f;
+        self
+    }
+
+    /// The name diagnostics give it (`"nvvm-target"`)
+    #[inline]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    #[inline]
+    fn run_op<'x>(&self, cx: &VerifyCx<'_, 'x>, op: &(dyn Op<'x> + 'x)) -> Result<(), Invalid> {
+        (self.verify_op)(cx, op)
+    }
+
+    #[inline]
+    fn run_regions<'x>(&self, cx: &VerifyCx<'_, 'x>, op: &(dyn Op<'x> + 'x)) -> Result<(), Invalid> {
+        (self.verify_regions)(cx, op)
+    }
+
+    #[inline]
+    pub(crate) fn dependencies(&self) -> &[core::any::TypeId] {
+        &self.dependencies
+    }
+}
+
+/// The op checks of a dialect not yet moved to its ops' `impl VerifyOp`
+pub(crate) trait DialectRules: Send + Sync {
+    fn namespace(&self) -> &str;
+
+    fn op(&self, v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid>;
+}
+
+/// The checks of dialect `ns`'s types and attributes
+fn of_dialect<'o>(opt: &'o MlirOpt, ns: &str) -> Option<&'o dyn VerifyDialect> {
+    if ns == "builtin" { Some(&Builtin) } else { opt.dialect(ns).map(|d| d as &dyn VerifyDialect) }
 }
 
 #[inline]
-fn rules<'o>(opt: &'o MlirOpt, name: &str) -> Option<&'o dyn DialectRules> {
+fn rules<'o>(opt: &'o MlirOpt, name: &str) -> Option<&'o dyn VerifyDialect> {
     of_dialect(opt, name.split_once('.')?.0)
 }
 
-fn owner<'o>(opt: &'o MlirOpt, ext: &Extended<'_>) -> Option<&'o dyn DialectRules> {
+fn owner<'o>(opt: &'o MlirOpt, ext: &Extended<'_>) -> Option<&'o dyn VerifyDialect> {
     rules(opt, &ext.name).or_else(|| ext.body.as_ref().and_then(|_| of_dialect(opt, &ext.name)))
 }
 
@@ -2662,7 +2815,7 @@ impl Extended<'_> {
 impl MlirOpt {
     #[inline]
     pub fn verify<'x>(&'x self, m: &'x Module<'x>) -> Result<(), Invalid> {
-        m.verify(&mut Verifier::new(self))
+        m.walk(&mut Verifier::new(self))
     }
 }
 
@@ -2927,7 +3080,7 @@ impl Builtin {
         };
         let text = text.chars().filter(|c| !c.is_whitespace()).collect::<String>().replace(",offset:0>", ">");
         #[cfg(feature = "dialect.quant")]
-        return crate::dialects::quant::Rules::canonical(&text);
+        return crate::dialects::quant::Quant::canonical(&text);
         #[cfg(not(feature = "dialect.quant"))]
         text
     }
@@ -2935,7 +3088,7 @@ impl Builtin {
 
 impl Builtin {
     /// `builtin.module`'s verifier and its `NoRegionArguments` trait
-    fn module(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+    fn module(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         if op.name != "builtin.module" {
             return Ok(());
         }
@@ -2957,20 +3110,22 @@ impl DialectRules for Builtin {
         "builtin"
     }
 
-    fn op(&self, v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
+    fn op(&self, v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), Invalid> {
         Self::module(v, op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
     }
+}
 
-    fn ty(&self, _v: &Verifier<'_>, t: &Type<'_>) -> Result<(), Invalid> {
+impl VerifyDialect for Builtin {
+    fn verify_type(&self, _: &VerifyCx<'_, '_>, t: &Type<'_>) -> Result<(), Invalid> {
         match t {
             Type::Shaped(s) if s.kind == ShapedKind::Vector && matches!(*s.elem, Type::Shaped(_) | Type::Function(_) | Type::Tuple(_) | Type::NoneType | Type::Token | Type::Complex(_)) => Err(Invalid::VectorElement(s.elem.to_string())),
             _ => Ok(()),
         }
     }
 
-    fn attr(&self, v: &Verifier<'_>, a: &Attribute<'_>) -> Result<(), Invalid> {
+    fn verify_attr(&self, v: &VerifyCx<'_, '_>, a: &Attribute<'_>) -> Result<(), Invalid> {
         match a {
-            Attribute::Builtin { name, body, ty } => Keyword::try_from(&**name).map_or(Ok(()), |k| k.verify(body, ty.as_ref(), v.opt)),
+            Attribute::Builtin { name, body, ty } => Keyword::try_from(&**name).map_or(Ok(()), |k| k.verify(body, ty.as_ref(), v.opt())),
             Attribute::Int { lit, ty: Some(t @ Type::Float(_)) } if !Self::float_bits(lit, t.bit_width().unwrap_or(128)) => Err(Invalid::FloatLiteral(a.to_string())),
             Attribute::Float { ty: Some(t), .. } if !matches!(t, Type::Float(_)) && !matches!(t, Type::Extended(e) if !e.name.contains('.')) => Err(Invalid::FloatType(a.to_string())),
             Attribute::Int { lit, ty: Some(Type::Integer { signedness, width }) } if !Self::fits(lit, *signedness, *width) => Err(Invalid::IntRange(a.to_string())),
