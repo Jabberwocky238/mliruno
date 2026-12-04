@@ -146,5 +146,59 @@ func.func @unreachable() {
 
 "#,
         }
+        accept ub_dialect_cover_0 {
+            input: r#"func.func @rich(%rich_c: i1) {
+  cf.cond_br %rich_c, ^bb1, ^bb2
+^bb1:
+  scf.execute_region {
+    scf.execute_region {
+      %0 = ub.poison : index
+      scf.yield
+    }
+    scf.yield
+  }
+  cf.br ^bb2
+^bb2:
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @rich(%arg0: i1) {
+    cf.cond_br %arg0, ^bb1, ^bb2
+  ^bb1:  // pred: ^bb0
+    scf.execute_region {
+      scf.execute_region {
+        %0 = ub.poison : index
+        scf.yield
+      }
+      scf.yield
+    }
+    cf.br ^bb2
+  ^bb2:  // 2 preds: ^bb0, ^bb1
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1) -> (), sym_name = "rich"}> ({
+  ^bb0(%arg0: i1):
+    "cf.cond_br"(%arg0)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+  ^bb1:  // pred: ^bb0
+    "scf.execute_region"() ({
+      "scf.execute_region"() ({
+        %0 = "ub.poison"() <{value = #ub.poison}> : () -> index
+        "scf.yield"() : () -> ()
+      }) : () -> ()
+      "scf.yield"() : () -> ()
+    }) : () -> ()
+    "cf.br"()[^bb2] : () -> ()
+  ^bb2:  // 2 preds: ^bb0, ^bb1
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

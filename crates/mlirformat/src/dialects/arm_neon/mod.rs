@@ -246,5 +246,62 @@ func.func @arm_neon_sdot2d_2x4_i8i8(%a: vector<2xi32>, %b: vector<2x4xi8>, %c: v
 
 "#,
         }
+        accept arm_neon_dialect_cover_7 {
+            input: r#"!rich_t = vector<8xbf16>
+func.func @rich(%rich_c: i1, %a: !rich_t,
+                           %b: vector<8xbf16>,
+                           %c: vector<4xf32>) {
+  cf.cond_br %rich_c, ^bb1, ^bb2
+^bb1:
+  scf.execute_region {
+    scf.execute_region {
+      %0 = arm_neon.intr.bfmmla %c, %a, %b : vector<8xbf16> to vector<4xf32>
+      scf.yield
+    }
+    scf.yield
+  }
+  cf.br ^bb2
+^bb2:
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @rich(%arg0: i1, %arg1: vector<8xbf16>, %arg2: vector<8xbf16>, %arg3: vector<4xf32>) {
+    cf.cond_br %arg0, ^bb1, ^bb2
+  ^bb1:  // pred: ^bb0
+    scf.execute_region {
+      scf.execute_region {
+        %0 = arm_neon.intr.bfmmla %arg3, %arg1, %arg2 : vector<8xbf16> to vector<4xf32>
+        scf.yield
+      }
+      scf.yield
+    }
+    cf.br ^bb2
+  ^bb2:  // 2 preds: ^bb0, ^bb1
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1, vector<8xbf16>, vector<8xbf16>, vector<4xf32>) -> (), sym_name = "rich"}> ({
+  ^bb0(%arg0: i1, %arg1: vector<8xbf16>, %arg2: vector<8xbf16>, %arg3: vector<4xf32>):
+    "cf.cond_br"(%arg0)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+  ^bb1:  // pred: ^bb0
+    "scf.execute_region"() ({
+      "scf.execute_region"() ({
+        %0 = "arm_neon.intr.bfmmla"(%arg3, %arg1, %arg2) : (vector<4xf32>, vector<8xbf16>, vector<8xbf16>) -> vector<4xf32>
+        "scf.yield"() : () -> ()
+      }) : () -> ()
+      "scf.yield"() : () -> ()
+    }) : () -> ()
+    "cf.br"()[^bb2] : () -> ()
+  ^bb2:  // 2 preds: ^bb0, ^bb1
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

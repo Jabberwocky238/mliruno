@@ -6,7 +6,8 @@ blocks and an alias.
 The cases are upstream's test chunks (`~/llvm-project/mlir/test`, each `// -----` split, without
 the test's directives, and each top-level op of one with the aliases and symbols it uses), taken
 greedily (small ones then put together, as long as mlir-opt takes the whole; an op no chunk has
-comes with its own first case): the chunk mlir-opt 23.1.5 reads and verifies that has the
+comes with its own first case; a dialect no chunk gives nested regions, blocks and an alias to
+gets one of its op cases put in two nested regions in the second of three blocks): the chunk mlir-opt 23.1.5 reads and verifies that has the
 most ops of the dialect no case has yet, until every op is in one or no chunk adds one. The
 expectations are mlir-opt's.
 
@@ -129,7 +130,51 @@ def work(item):
         if rc == 0 and rc2 == 0 and f'"{o}"' in generic:
             added.append((c, custom, generic))
             missing = missing - shown(generic, missing)
-    return d, merged(added, limit), missing, is_rich
+    out = merged(added, limit)
+    if not is_rich:
+        r = rich_case(d)
+        if r:
+            out.append(r)
+            is_rich = True
+    return d, out, missing, is_rich
+
+
+def made_rich(c):
+    """`c` (one `func.func`) made a case of nested regions, several blocks and an alias: its ops
+    in an `scf.execute_region` in another, in the second of three blocks, a type of its arguments
+    named by an alias"""
+    m = re.fullmatch(r"\s*func\.func @[\w$.-]+\((.*?)\)(?: -> [^{]*)? \{\n(.*)\n\}\s*", c, re.S)
+    if not m or "^bb" in m[2] or "func.func" in m[2]:
+        return None
+    args, body = m[1], m[2]
+    lines = [l for l in body.split("\n") if l.strip() and not re.match(r"\s*(return|func\.return|llvm\.return)\b", l)]
+    if not lines:
+        return None
+    tys = re.findall(r":\s*([^,%]+?)\s*(?:,|$)", args)
+    alias = f"!rich_t = {tys[0]}\n" if tys and not tys[0].startswith(("!rich", "#")) else ""
+    sig = args.replace(tys[0], "!rich_t", 1) if alias else args
+    inner = "\n".join("      " + l.strip() for l in lines)
+    sig = "%rich_c: i1" + (", " + sig if sig.strip() else "")
+    return (f"{alias}func.func @rich({sig}) {{\n  cf.cond_br %rich_c, ^bb1, ^bb2\n^bb1:\n"
+            f"  scf.execute_region {{\n    scf.execute_region {{\n{inner}\n      scf.yield\n    }}\n    scf.yield\n  }}\n"
+            f"  cf.br ^bb2\n^bb2:\n  return\n}}\n")
+
+
+def rich_case(d):
+    """A case of nested regions, several blocks and an alias, from the first op case of `d` that
+    makes one mlir-opt takes"""
+    for f in sorted((DIALECTS / d).glob("*.rs")):
+        if f.name.startswith("_") or f.name == "mod.rs":
+            continue
+        for m in re.finditer(r'accept \w+ \{\s*input: r(#+)"(.*?)"\1', f.read_text(), re.S):
+            c = made_rich(m[2])
+            if not c:
+                continue
+            rc, custom, _ = run([], c)
+            rc2, generic, _ = run(["--mlir-print-op-generic"], c) if rc == 0 else (1, "", "")
+            if rc == 0 and rc2 == 0 and rich(generic):
+                return c, custom, generic
+    return None
 
 
 def op_file(d, o):
