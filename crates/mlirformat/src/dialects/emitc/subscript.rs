@@ -18,6 +18,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "emitc.subscript",
+    verifier,
     format = "$value `[` $indices `]` attr-dict `:` functional-type($value $indices, $result)",
     results(result),
     types(
@@ -38,6 +39,26 @@ pub struct SubscriptOp<'a> {
     pub indices_ty: Vec<Type<'a>>,
     #[dtype(strip = "emitc.lvalue")]
     pub result: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for SubscriptOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            // `!emitc.array<2x3xT>`: its rank
+            if let Some(&a) = ssa.operands(op).first() {
+                let text = alloc::string::ToString::to_string(ssa.value_type(a));
+                if let Some(body) = text.trim().strip_prefix("!emitc.array<").and_then(|b| b.strip_suffix('>')) {
+                    let rank = body.split('x').take_while(|d| d.trim().parse::<u64>().is_ok()).count();
+                    let n = ssa.operands(op).len() - 1;
+                    if n != rank {
+                        return Err(alloc::format!("on array operand requires number of indices ({n}) to match the rank of the array type ({rank})"));
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

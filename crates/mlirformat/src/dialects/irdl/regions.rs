@@ -25,6 +25,7 @@ use super::*;
 /// The second region (`bar`) should have one region with one argument.
 #[mlir::op(
     "irdl.regions",
+    verifier,
     format = "`` custom<NamedValueList>($args, $names) attr-dict",
     traits(HasParent = [OperationOp]),
     types("args" = Tp::Dialect("irdl.region"))
@@ -35,6 +36,20 @@ pub struct RegionsOp<'a> {
     pub names: Attribute<'a>,
     #[dtype(is = "!irdl.region")]
     pub args_ty: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for RegionsOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            let n = ssa.operands(op).len();
+            let k = super::Rules::count(crate::Op::prop(self, "names").as_ref());
+            if k != n {
+                return Err(alloc::format!("the number of regions and their names must be the same, but got {n} and {k} respectively"));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

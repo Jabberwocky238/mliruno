@@ -10,6 +10,7 @@ use super::*;
 /// tile shape. The descriptor is created by `nvgpu.tma.create.descriptor`
 #[mlir::op(
     "nvgpu.tma.async.store",
+    verifier,
     format = "$src `to` $tensorMapDescriptor `[` $coordinates `]` (`,` `predicate` `=` $predicate^)? attr-dict `:` type($src) `->` type($tensorMapDescriptor)",
     traits(AttrSizedOperandSegments),
     effects(
@@ -45,6 +46,31 @@ pub struct TmaAsyncStoreOp<'a> {
     pub coordinates_ty: Type<'a>,
     #[dtype(is = i1)]
     pub predicate_ty: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for TmaAsyncStoreOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            let k = ssa.spec(op).operands.iter().position(|g| g.name == "coordinates");
+            if let Some(k) = k {
+                let n = ssa.operand_group(op, k).len();
+                // the rank of the descriptor's `tensor = memref<..>`
+                let rank = ssa.operands(op).iter().find_map(|v| {
+                    let text = alloc::string::ToString::to_string(ssa.value_type(*v));
+                    let rest = text.split_once("tensor = memref<")?.1;
+                    Some(rest.split('x').take_while(|d| d.trim() == "?" || d.trim().parse::<u64>().is_ok()).count())
+                });
+                if n > 5 {
+                    return Err("Maximum 5 coordinates are supported.".into());
+                }
+                if rank.is_some_and(|r| r != n) {
+                    return Err("number of coordinates do not match with the rank of tensor descriptor map.".into());
+                }
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

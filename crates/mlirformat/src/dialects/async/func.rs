@@ -34,6 +34,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "async.func",
+    verifier,
     default_dialect = "async",
     traits(IsIsolatedFromAbove),
     ods(
@@ -51,6 +52,38 @@ pub struct FuncOp<'a> {
     pub arg_attrs: Option<Attribute<'a>>,
     pub res_attrs: Option<Attribute<'a>>,
     pub body: RegionId,
+}
+
+impl<'a> crate::VerifyOp<'a> for FuncOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            let function_type = crate::Op::prop(self, "function_type");
+            let Some(crate::Attribute::Type(crate::Type::Function(f))) = &function_type else { return Ok(()) };
+            if f.results.is_empty() {
+                return Err("result is expected to be at least of size 1, but got 0".into());
+            }
+            if let Some(t) = f.results.iter().find(|t| !super::Rules::token(t) && super::Rules::value_of(t).is_none()) {
+                return Err(alloc::format!("result type must be async value type or async token type, but got '{t}'"));
+            }
+            if let Some(k) = f.results.iter().skip(1).position(super::Rules::token) {
+                return Err(alloc::format!(" results' (optional) async token type is expected to appear as the 1st return value, but got {}", k + 2));
+            }
+            // the values its `async.return`s give: the results' value types, its token left out
+            let want: alloc::vec::Vec<alloc::string::String> = f.results.iter().filter_map(super::Rules::value_of).collect();
+            if let Some(&body) = ssa.regions(op).first() {
+                for b in ssa.blocks(body) {
+                    if let Some(ret) = ssa.last_op(*b).filter(|r| ssa.name(*r) == "async.return") {
+                        let got: alloc::vec::Vec<alloc::string::String> = ssa.operands(ret).iter().map(|v| alloc::string::ToString::to_string(ssa.value_type(*v))).collect();
+                        if got != want {
+                            return Err("'async.return' op operand types do not match the types returned from the parent FuncOp".into());
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

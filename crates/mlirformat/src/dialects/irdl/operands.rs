@@ -39,6 +39,7 @@ use super::*;
 /// operands in each segment.
 #[mlir::op(
     "irdl.operands",
+    verifier,
     format = "`` custom<NamedValueListWithVariadicity>($args, $names, $variadicity) attr-dict",
     traits(HasParent = [OperationOp]),
     types("args" = Tp::Dialect("irdl.attribute"))
@@ -51,6 +52,24 @@ pub struct OperandsOp<'a> {
     pub variadicity: Attribute<'a>,
     #[dtype(is = "!irdl.attribute")]
     pub args_ty: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for OperandsOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            let n = ssa.operands(op).len();
+            let k = super::Rules::count(crate::Op::prop(self, "variadicity").as_ref());
+            if k != n {
+                return Err(alloc::format!("the number of operands and their variadicities must be the same, but got {n} and {k} respectively"));
+            }
+            let k = super::Rules::count(crate::Op::prop(self, "names").as_ref());
+            if k != n {
+                return Err(alloc::format!("the number of operands and their names must be the same, but got {n} and {k} respectively"));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

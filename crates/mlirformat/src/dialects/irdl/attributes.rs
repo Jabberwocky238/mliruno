@@ -27,6 +27,7 @@ use super::*;
 /// attribute "attr2" with value `i64`.
 #[mlir::op(
     "irdl.attributes",
+    verifier,
     format = "custom<AttributesOp>($attributeValues, $attributeValueNames) attr-dict",
     traits(HasParent = [OperationOp]),
     types("attributeValues" = Tp::Dialect("irdl.attribute"))
@@ -38,6 +39,20 @@ pub struct AttributesOp<'a> {
     pub attribute_value_names: Attribute<'a>,
     #[dtype(is = "!irdl.attribute")]
     pub attribute_values_ty: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for AttributesOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            let n = ssa.operands(op).len();
+            let k = super::Rules::count(crate::Op::prop(self, "attributeValueNames").as_ref());
+            if k != n {
+                return Err(alloc::format!("the number of attribute names and their constraints must be the same but got {k} and {n} respectively"));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

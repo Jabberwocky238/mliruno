@@ -122,8 +122,6 @@ mod variable;
 pub use variable::*;
 mod verbatim;
 pub use verbatim::*;
-mod _verify;
-pub(crate) use _verify::Emitc as Rules;
 mod r#yield;
 pub use r#yield::*;
 

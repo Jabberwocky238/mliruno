@@ -23,6 +23,7 @@ use super::*;
 /// type has a single parameter `elem` that should be either `i32` or `i64`.
 #[mlir::op(
     "irdl.parameters",
+    verifier,
     format = "`` custom<NamedValueList>($args, $names) attr-dict",
     traits(HasParent = [
         AttributeOp,
@@ -36,6 +37,20 @@ pub struct ParametersOp<'a> {
     pub names: Attribute<'a>,
     #[dtype(is = "!irdl.attribute")]
     pub args_ty: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for ParametersOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            let n = ssa.operands(op).len();
+            let k = super::Rules::count(crate::Op::prop(self, "names").as_ref());
+            if k != n {
+                return Err(alloc::format!("the number of parameters and their names must be the same, but got {n} and {k} respectively"));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

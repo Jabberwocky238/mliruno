@@ -22,6 +22,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "nvgpu.extf",
+    verifier,
     format = "$in attr-dict `:` type($in) `to` type($out)",
     results(out),
     traits(
@@ -78,6 +79,22 @@ pub struct ExtfOp<'a> {
     pub relu: Option<Attribute<'a>>,
     pub in_ty: Type<'a>,
     pub out: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for ExtfOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if let (Some(&a), Some(&b)) = (ssa.operands(op).first(), ssa.results(op).first()) {
+                let (a, b) = (ssa.value_type(a), ssa.value_type(b));
+                let vector = |t: &crate::Type<'_>| matches!(t, crate::Type::Shaped(s) if s.kind == crate::ShapedKind::Vector);
+                if vector(a) != vector(b) {
+                    return Err(alloc::format!("input and output must both be scalars or both be vectors, got '{a}' and '{b}'"));
+                }
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]
