@@ -258,7 +258,10 @@ impl Parser {
         let mut m = Module::default();
         loop {
             match self.peek().clone() {
-                Tok::Eof => return Ok(m),
+                Tok::Eof => {
+                    super::upgrade::upgrade(&mut m);
+                    return Ok(m);
+                }
                 Tok::Word(w) if w == "source_filename" => {
                     self.next();
                     self.expect('=')?;

@@ -348,7 +348,7 @@ impl<'f> Combiner<'f> {
     /// `name`, of type `fty`, declared in the module, for a call made of it.
     fn declare(&self, name: &str, fty: &Type) {
         if let Type::Function(ft) = fty {
-            self.cx.declare(super::declare::declaration(name, ft));
+            self.cx.declare(crate::ir::declaration(name, ft));
         }
     }
 

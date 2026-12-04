@@ -84,6 +84,29 @@ impl Module {
         groups.iter().any(|g| self.attr_groups.get(g).is_some_and(|attrs| attrs.iter().any(|a| is_attr(a, keyword))))
     }
 
+    /// `f`, a declaration, added at the end unless there is a function of its name, as LLVM's
+    /// `getOrInsertFunction` adds one: its `suffix` an attribute group (one of the same
+    /// attributes, or a new one).
+    pub(crate) fn declare(&mut self, mut f: Function) {
+        if self.function(&f.name).is_some() {
+            return;
+        }
+        let attrs = core::mem::take(&mut f.suffix);
+        if !attrs.is_empty() {
+            let group = match self.attr_groups.iter().find(|(_, a)| **a == attrs) {
+                Some((n, _)) => n.clone(),
+                None => {
+                    let n = self.attr_groups.keys().filter_map(|k| k.parse::<u32>().ok()).max().map_or(0, |n| n + 1);
+                    let n = alloc::format!("{n}");
+                    self.attr_groups.insert(n.clone(), attrs);
+                    n
+                }
+            };
+            f.groups = alloc::vec![group];
+        }
+        self.functions.push(f);
+    }
+
     pub fn function(&self, name: &str) -> Option<&Function> {
         self.functions.iter().find(|f| f.name == name)
     }

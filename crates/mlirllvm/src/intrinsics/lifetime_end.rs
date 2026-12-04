@@ -25,7 +25,8 @@ impl Intrinsic for LifetimeEnd {
         vec![Prop::ArgMemOnly, Prop::NoCapture(1), Prop::DefaultAttrs]
     }
 
-    /// LLVM before 22 gave the object's size first: `llvm.lifetime.start.p0(i64 4, ptr %p)`.
+    /// LLVM before 22 gave the object's size first: `llvm.lifetime.end.p0(i64 4, ptr %p)` (which
+    /// the reader upgrades already, as LLVM's does).
     fn upgrade(&self, params: &[Type]) -> Option<Vec<usize>> {
         (params.len() == 2 && params[0].is_int() && params[1].is_ptr()).then(|| vec![1])
     }
@@ -53,12 +54,13 @@ mod tests {
 
     #[test]
     fn older_form_with_a_size() {
-        expect("llvm.lifetime.end::older_form_with_a_size", &checked("declare void @llvm.lifetime.end.p0(i64, ptr)\n\ndefine void @t(ptr %p) {\n  call void @llvm.lifetime.end.p0(i64 4, ptr nonnull %p)\n  ret void\n}\n"), "declare void @llvm.lifetime.end.p0(ptr)\n\ndefine void @t(ptr %p) {\n  call void @llvm.lifetime.end.p0(ptr nonnull %p)\n  ret void\n}\n");
+        // the reader upgrades it, as LLVM's does: the marker of an `alloca` kept, its attributes not
+        expect("llvm.lifetime.end::older_form_with_a_size", &checked("declare void @llvm.lifetime.end.p0(i64, ptr)\n\ndefine void @t(ptr %p) {\n  %a = alloca i32, align 4\n  call void @llvm.lifetime.end.p0(i64 4, ptr nonnull %a)\n  call void @llvm.lifetime.end.p0(i64 4, ptr nonnull %p)\n  ret void\n}\n"), "define void @t(ptr %p) {\n  %a = alloca i32, align 4\n  call void @llvm.lifetime.end.p0(ptr %a)\n  ret void\n}\n\ndeclare void @llvm.lifetime.end.p0(ptr captures(none)) #0\n\nattributes #0 = { nocallback nofree nosync nounwind willreturn memory(argmem: readwrite) }\n");
     }
 
     #[test]
     fn typed_pointer_form() {
-        expect("llvm.lifetime.end::typed_pointer_form", &checked("declare void @llvm.lifetime.end.p0i8(i64, ptr)\n\ndefine void @t(ptr %p) {\n  call void @llvm.lifetime.end.p0i8(i64 4, ptr %p)\n  ret void\n}\n"), "declare void @llvm.lifetime.end.p0(ptr)\n\ndefine void @t(ptr %p) {\n  call void @llvm.lifetime.end.p0(ptr %p)\n  ret void\n}\n");
+        expect("llvm.lifetime.end::typed_pointer_form", &checked("declare void @llvm.lifetime.end.p0i8(i64, i8*)\n\ndefine void @t() {\n  %a = alloca i32, align 4\n  %q = bitcast i32* %a to i8*\n  call void @llvm.lifetime.end.p0i8(i64 4, i8* %q)\n  ret void\n}\n"), "define void @t() {\n  %a = alloca i32, align 4\n  %q = bitcast ptr %a to ptr\n  call void @llvm.lifetime.end.p0(ptr %a)\n  ret void\n}\n\ndeclare void @llvm.lifetime.end.p0(ptr captures(none)) #0\n\nattributes #0 = { nocallback nofree nosync nounwind willreturn memory(argmem: readwrite) }\n");
     }
 
     #[test]

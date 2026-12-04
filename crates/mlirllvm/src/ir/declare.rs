@@ -5,7 +5,7 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::ir::{Attr, Function, FunctionType, Param, ParamAttrs};
+use super::{Attr, Function, FunctionType, Param, ParamAttrs};
 
 /// What LLVM gives the intrinsics that read and write their pointer arguments only.
 const ARGMEM: &str = "nocallback nofree nosync nounwind willreturn memory(argmem: readwrite)";
@@ -19,6 +19,8 @@ const PURE: &str =
 const INTRINSICS: &[(&str, &[&str], &str)] = &[
     ("llvm.memcpy.", &["noalias writeonly captures(none)", "noalias readonly captures(none)", "", "immarg"], ARGMEM),
     ("llvm.memmove.", &["writeonly captures(none)", "readonly captures(none)", "", "immarg"], ARGMEM),
+    ("llvm.lifetime.start.", &["captures(none)"], ARGMEM),
+    ("llvm.lifetime.end.", &["captures(none)"], ARGMEM),
     ("llvm.smax.", &[], PURE),
     ("llvm.smin.", &[], PURE),
     ("llvm.umax.", &[], PURE),
@@ -45,7 +47,7 @@ const LIBRARY: &[(&str, &str, &[&str], &str)] = &[
 ];
 
 /// The declaration of `name`, of type `ty`, a pass calls.
-pub(super) fn declaration(name: &str, ty: &FunctionType) -> Function {
+pub(crate) fn declaration(name: &str, ty: &FunctionType) -> Function {
     let (ret, params, attrs) = if let Some((_, p, a)) = INTRINSICS.iter().find(|k| name.starts_with(k.0)) {
         ("", *p, *a)
     } else if let Some((_, r, p, a)) = LIBRARY.iter().find(|k| k.0 == name) {

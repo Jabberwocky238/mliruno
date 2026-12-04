@@ -11,7 +11,6 @@
 //! inputs under `tests/opt/<pass>/` (`scripts/opt/expect.sh` writes the expected files).
 
 mod basicaa;
-mod declare;
 mod dom;
 mod earlycse;
 mod fold;
@@ -237,33 +236,11 @@ impl Pipeline<'_, '_> {
             let (mut decls, mut defs) = (core::mem::take(&mut m.functions).into_iter(), fs.into_iter());
             m.functions = defined.iter().filter_map(|&d| if d { defs.next() } else { decls.next() }).collect();
             for f in declared.into_iter().flatten() {
-                add_declaration(m, f);
+                m.declare(f);
             }
             declare_intrinsics(m);
         }
     }
-}
-
-/// `f` added at the end of `m` unless it has a function of its name, its `suffix` an attribute
-/// group (one of the same attributes, or a new one).
-fn add_declaration(m: &mut Module, mut f: Function) {
-    if m.function(&f.name).is_some() {
-        return;
-    }
-    let attrs = core::mem::take(&mut f.suffix);
-    if !attrs.is_empty() {
-        let group = match m.attr_groups.iter().find(|(_, a)| **a == attrs) {
-            Some((n, _)) => n.clone(),
-            None => {
-                let n = m.attr_groups.keys().filter_map(|k| k.parse::<u32>().ok()).max().map_or(0, |n| n + 1);
-                let n = format!("{n}");
-                m.attr_groups.insert(n.clone(), attrs);
-                n
-            }
-        };
-        f.groups = alloc::vec![group];
-    }
-    m.functions.push(f);
 }
 
 /// The intrinsics the functions call that the module does not declare, declared at its end in
@@ -280,11 +257,11 @@ fn declare_intrinsics(m: &mut Module) {
                 continue;
             }
             let Type::Function(ft) = &c.fty else { continue };
-            new.push(declare::declaration(name, ft));
+            new.push(crate::ir::declaration(name, ft));
         }
     }
     for f in new {
-        add_declaration(m, f);
+        m.declare(f);
     }
 }
 
