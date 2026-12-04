@@ -650,6 +650,199 @@ impl Spirv {
         Ok(())
     }
 
+    /// A SPIR-V composite type's text: its element count (`None`: not known at compile time) and
+    /// its element types' texts (one for all, or one for each struct member)
+    fn composite(text: &str) -> Option<(Option<usize>, Vec<String>)> {
+        let t = text.trim();
+        // the parameters of `<..>` split at the top-level commas
+        let params = |body: &str| -> Vec<String> {
+            let (mut out, mut depth, mut start) = (Vec::new(), 0i32, 0);
+            for (i, c) in body.char_indices() {
+                match c {
+                    '<' | '(' | '[' | '{' => depth += 1,
+                    '>' | ')' | ']' | '}' => depth -= 1,
+                    ',' if depth == 0 => {
+                        out.push(String::from(body[start..i].trim()));
+                        start = i + 1;
+                    }
+                    _ => {}
+                }
+            }
+            out.push(String::from(body[start..].trim()));
+            out
+        };
+        let counted = |p: &str| -> Option<(usize, String)> {
+            let (n, e) = p.split_once('x')?;
+            Some((n.trim().parse().ok()?, String::from(e.trim())))
+        };
+        if let Some(b) = t.strip_prefix("vector<").and_then(|b| b.strip_suffix('>')) {
+            let (n, e) = counted(b)?;
+            return (!e.contains('x') || e.starts_with('!')).then(|| (Some(n), alloc::vec![e]));
+        }
+        if let Some(b) = t.strip_prefix("!spirv.array<").and_then(|b| b.strip_suffix('>')) {
+            let (n, e) = counted(params(b).first()?)?;
+            return Some((Some(n), alloc::vec![e]));
+        }
+        if let Some(b) = t.strip_prefix("!spirv.matrix<").and_then(|b| b.strip_suffix('>')) {
+            let (n, e) = counted(b)?;
+            return Some((Some(n), alloc::vec![e]));
+        }
+        if let Some(b) = t.strip_prefix("!spirv.rtarray<").and_then(|b| b.strip_suffix('>')) {
+            return Some((None, alloc::vec![params(b).first()?.clone()]));
+        }
+        if let Some(b) = t.strip_prefix("!spirv.coopmatrix<").and_then(|b| b.strip_suffix('>')) {
+            let first = params(b).first()?.clone();
+            return Some((None, alloc::vec![String::from(first.rsplit('x').next()?.trim())]));
+        }
+        if let Some(b) = t.strip_prefix("!spirv.struct<").and_then(|b| b.strip_suffix('>')) {
+            // an identified struct's members: as those of a literal one (`None`: not known here)
+            let literal = match params(b).as_slice() {
+                [first, ..] if !first.starts_with('(') => {
+                    let rest = b.split_once(',').map(|(_, r)| r.trim()).unwrap_or("");
+                    alloc::format!("!spirv.struct<{rest}>")
+                }
+                _ => String::from(t),
+            };
+            let read = |text: &str| Parser::read(text, |p| p.ty()).ok().and_then(|ty| Self::struct_members(&ty).map(|ms| ms.iter().map(|m| m.to_string()).collect::<Vec<_>>()));
+            return Some(match read(&literal) {
+                Some(ms) if literal.contains('(') => (Some(ms.len()), ms),
+                _ => (None, Vec::new()),
+            });
+        }
+        None
+    }
+
+    /// The element `i` of a composite of [`Self::composite`]
+    fn member(elems: &[String], i: usize) -> Option<&String> {
+        if elems.len() == 1 { elems.first() } else { elems.get(i) }
+    }
+
+    /// `getElementType` of `CompositeExtract` / `CompositeInsert`
+    fn extracted(op: &Operation<'_>, composite: &Type<'_>) -> Result<Option<String>, String> {
+        let Some(Attribute::Array(is)) = crate::op::prop(op, "indices") else { return Ok(None) };
+        if is.is_empty() {
+            return Err("expected at least one index for spirv.CompositeExtract".into());
+        }
+        let mut t = composite.to_string();
+        for i in is.iter() {
+            let Attribute::Int { lit, .. } = i else { return Ok(None) };
+            let Ok(k) = lit.trim().parse::<i64>() else { return Ok(None) };
+            let Some((n, elems)) = Self::composite(&t) else {
+                return Err(alloc::format!("cannot extract from non-composite type '{t}' with index {k}"));
+            };
+            if let Some(n) = n
+                && (k < 0 || k as usize >= n)
+            {
+                return Err(alloc::format!("index {k} out of bounds for '{t}'"));
+            }
+            let Some(e) = Self::member(&elems, usize::try_from(k).unwrap_or(0)) else { return Ok(None) };
+            t = e.clone();
+        }
+        Ok(Some(t))
+    }
+
+    fn composites(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+        if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != op.results.len() {
+            return Ok(());
+        }
+        let (ins, outs) = (&op.ty.inputs, &op.ty.results);
+        match &*op.name {
+            "spirv.CompositeExtract" => {
+                if let (Some(c), Some(r)) = (ins.first(), outs.first())
+                    && let Some(want) = Self::extracted(op, c)?
+                    && bare(&want) != bare(&r.to_string())
+                {
+                    return Err(alloc::format!("invalid result type: expected '{want}' but provided '{r}'"));
+                }
+            }
+            "spirv.CompositeInsert" => {
+                if let ([obj, c], Some(r)) = (ins.as_slice(), outs.first()) {
+                    if let Some(want) = Self::extracted(op, c)?
+                        && bare(&want) != bare(&obj.to_string())
+                    {
+                        return Err(alloc::format!("object operand type should be '{want}', but found '{obj}'"));
+                    }
+                    if !Self::same(c, r) {
+                        return Err(alloc::format!("result type should be the same as the composite type, but found '{c}' vs '{r}'"));
+                    }
+                }
+            }
+            "spirv.CompositeConstruct" => {
+                let Some(r) = outs.first() else { return Ok(()) };
+                let rt = r.to_string();
+                let Some((n, elems)) = Self::composite(&rt) else { return Ok(()) };
+                if rt.trim_start().starts_with("!spirv.coopmatrix<") {
+                    if ins.len() != 1 {
+                        return Err(alloc::format!("has incorrect number of operands: expected 1, but provided {}", ins.len()));
+                    }
+                    if bare(&elems[0]) != bare(&ins[0].to_string()) {
+                        return Err(alloc::format!("operand type mismatch: expected operand type '{}', but provided '{}'", elems[0], ins[0]));
+                    }
+                    return Ok(());
+                }
+                let Some(n) = n else { return Ok(()) };
+                if ins.len() == n {
+                    for (i, t) in ins.iter().enumerate() {
+                        if let Some(e) = Self::member(&elems, i)
+                            && bare(e) != bare(&t.to_string())
+                        {
+                            return Err(alloc::format!("operand type mismatch: expected operand type '{e}', but provided '{t}'"));
+                        }
+                    }
+                    return Ok(());
+                }
+                if !matches!(r, Type::Shaped(s) if s.kind == ShapedKind::Vector) {
+                    return Err("expected to return a vector or cooperative matrix when the number of constituents is less than what the result needs".into());
+                }
+                let mut total = 0;
+                for t in ins {
+                    let (k, e) = match t {
+                        Type::Shaped(s) if s.kind == ShapedKind::Vector => (Self::lanes(t).unwrap_or(0), t.element_type()),
+                        Type::Integer { .. } | Type::Float(_) => (1, t),
+                        _ => return Err(alloc::format!("operand type mismatch: expected operand to have a scalar or vector type, but provided '{t}'")),
+                    };
+                    if !Self::same(e, r.element_type()) {
+                        return Err(alloc::format!("operand element type mismatch: expected to be '{}', but provided '{e}'", r.element_type()));
+                    }
+                    total += k;
+                }
+                if total != n {
+                    return Err(alloc::format!("has incorrect number of operands: expected {n}, but provided {total}"));
+                }
+            }
+            "spirv.AccessChain" => {
+                let Some(base) = ins.first() else { return Ok(()) };
+                let bt = base.to_string();
+                let Some(mut t) = bt.trim().strip_prefix("!spirv.ptr<").and_then(|b| b.strip_suffix('>')).and_then(|b| b.rsplit_once(',')).map(|(p, _)| String::from(p.trim())) else { return Ok(()) };
+                let mut index = 0i64;
+                for ix in op.operands.iter().skip(1) {
+                    let Some((n, elems)) = Self::composite(&t) else {
+                        return Err(alloc::format!("cannot extract from non-composite type '{t}' with index {index}"));
+                    };
+                    index = 0;
+                    if t.trim_start().starts_with("!spirv.struct<") {
+                        match v.producer(*ix) {
+                            None => return Ok(()),
+                            Some(None) => return Err("index must be an integer spirv.Constant to access element of spirv.struct".into()),
+                            Some(Some(p)) => match Self::constant(v, *ix) {
+                                Ok(Some(c)) => index = c,
+                                Ok(None) => return Ok(()),
+                                Err(()) => return Err(alloc::format!("index must be an integer spirv.Constant to access element of spirv.struct, but provided {}", p.name)),
+                            },
+                        }
+                        if index < 0 || n.is_some_and(|n| index as usize >= n) {
+                            return Err(alloc::format!("index {index} out of bounds for '{t}'"));
+                        }
+                    }
+                    let Some(e) = Self::member(&elems, usize::try_from(index).unwrap_or(0)) else { return Ok(()) };
+                    t = e.clone();
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     /// A `!spirv.matrix<C x vector<RxT>>`: its columns, rows and element type (as text)
     fn matrix(t: &Type<'_>) -> Option<(usize, usize, String)> {
         let crate::Extended { name, body: Some(body), .. } = t.extended()? else { return None };
@@ -813,6 +1006,7 @@ impl Spirv {
         Self::matrix_ops(op)?;
         Self::image_ops(op)?;
         Self::image_operands(op)?;
+        Self::composites(v, op)?;
         Self::values(v, op)
     }
 
