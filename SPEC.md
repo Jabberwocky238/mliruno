@@ -560,13 +560,13 @@ src/dialects/
 - P1-9 工作区：基线时 `cargo check --workspace --all-targets` 有错误：`crates/mlirformat/tests/interfaces.rs`（E0046，已修），以及 mlirtarget 的 5 个测试目标（gl、plugin、spirv_binary、spirv_glsl、vulkan，还在用旧 API）。
 - 本机有 mlir-opt 23.1.5：`~/llvm-project/build-mlir/bin/mlir-opt`。
 
-**进展**（2026-12-04，提交 `e410f92c`；P1-4 到 P1-7 由 `cargo test --release -p mlirformat --test corpus` 得出）
+**进展**（2026-12-04，提交 `d6301b39`；P1-4 到 P1-7 由 `cargo test --release -p mlirformat --test corpus` 得出）
 
 - P1-4：12912/12920。分母比基线小：排除清单补上了不属于任何方言的 op（`"foo"()`）所在的 chunk。
-- P1-5：11731/11840。打印器已产出规范形式：隐式 `module`、SSA 重命名（含 `getAsmResultNames` 与 ODS 多结果名）、别名重排（含 LLVM 的 `genMnemonicAlias` 属性）、数值 / 字符串 / affine map / sparse encoding / shaped 类型 / quant 类型的规范写法、方言属性写成一行、属性字典按名字排序、LLVM 嵌套类型省略前缀、dl_spec 条目、linalg 命名 op 的 `linalg.memoized_indexing_maps`、generic op 补默认值 properties、dlti map / target spec 条目、strided 布局、spirv 类型重打印、函数体用 op 自己的默认方言、规范形式不写位置、小浮点格式（FNUZ / f4 / f6 / E8M0）、位置与 distinct 别名、LLVM 调试信息属性（零值省略、参数按声明顺序）、struct 形参数写成 `k = v`、fast-math 标志、spirv 位枚举顺序、数组里省略 `f64`、带引号的符号名 / 属性名去引号、字符串按 `printEscapedString` 转义、`IntegerAttr` 参数写 `i64`、方言属性里的十六进制整数写成十进制。
+- P1-5：11774/11840。打印器已产出规范形式：隐式 `module`、SSA 重命名（含 `getAsmResultNames` 与 ODS 多结果名）、别名重排（含 LLVM 的 `genMnemonicAlias` 属性）、数值 / 字符串 / affine map / sparse encoding / shaped 类型 / quant 类型的规范写法、方言属性写成一行、属性字典按名字排序、LLVM 嵌套类型省略前缀、dl_spec 条目、linalg 命名 op 的 `linalg.memoized_indexing_maps`、generic op 补默认值 properties、dlti map / target spec 条目、strided 布局、spirv 类型重打印、函数体用 op 自己的默认方言、规范形式不写位置、小浮点格式（FNUZ / f4 / f6 / E8M0）、位置与 distinct 别名、LLVM 调试信息属性（零值省略、参数按声明顺序）、struct 形参数写成 `k = v`、fast-math 标志、spirv 位枚举顺序、数组里省略 `f64`、带引号的符号名 / 属性名去引号、字符串按 `printEscapedString` 转义、`IntegerAttr` 参数写 `i64`、方言属性里的十六进制整数写成十进制、方言符号的 pretty 形式、generic op 的固有属性并入 properties、类型不符的固有属性丢弃（同 `setInherentAttr`）。
 - P1-6：parse 157/417；verify 35/1047（不低于基线 18；排除清单变化使分母少 1）。
 - P1-7 排除清单：3384 条。
-- 单元测试（`cargo test -p mlirformat --lib`，各 op 文件的 `mlir_cases!`）：7195/8371 通过，P1-12 尚未达标。
+- 单元测试（`cargo test -p mlirformat --lib`，各 op 文件的 `mlir_cases!`）：7240/8371 通过，P1-12 尚未达标。
 
 ---
 
