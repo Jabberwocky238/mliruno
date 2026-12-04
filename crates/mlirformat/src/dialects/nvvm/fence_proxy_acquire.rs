@@ -32,3 +32,35 @@ pub struct FenceProxyAcquireOp<'a> {
     #[dtype(is = i32)]
     pub size_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept fence_proxy_acquire_written {
+            input: r#"func.func @f(%a0: !llvm.ptr, %a1: i32) {
+  "nvvm.fence.proxy.acquire"(%a0, %a1) <{scope = #nvvm.mem_scope<cta>}> : (!llvm.ptr, i32) -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr, %arg1: i32) {
+    nvvm.fence.proxy.acquire <cta> %arg0, %arg1
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: i32):
+    "nvvm.fence.proxy.acquire"(%arg0, %arg1) <{fromProxy = #nvvm.proxy_kind<generic>, scope = #nvvm.mem_scope<cta>, toProxy = #nvvm.proxy_kind<tensormap>}> : (!llvm.ptr, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

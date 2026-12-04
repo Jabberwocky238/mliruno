@@ -29,3 +29,35 @@ pub struct CvtSrFp8F32Op<'a> {
     pub old_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept cvt_sr_fp8_f32_written {
+            input: r#"func.func @f(%a0: f32, %a1: i32, %a2: i32) {
+  %r = "rocdl.cvt.sr.fp8.f32"(%a0, %a1, %a2) <{byteSel = 0 : i32}> : (f32, i32, i32) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: f32, %arg1: i32, %arg2: i32) {
+    %0 = rocdl.cvt.sr.fp8.f32 %arg0, %arg1 -> %arg2[0] : i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, i32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: f32, %arg1: i32, %arg2: i32):
+    %0 = "rocdl.cvt.sr.fp8.f32"(%arg0, %arg1, %arg2) <{byteSel = 0 : i32}> : (f32, i32, i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

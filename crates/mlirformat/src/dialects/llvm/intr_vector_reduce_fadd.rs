@@ -15,3 +15,35 @@ pub struct vector_reduce_fadd<'a> {
     pub input_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept intr_vector_reduce_fadd_written {
+            input: r#"func.func @f(%a0: f32, %a1: vector<4xf32>) {
+  %r = "llvm.intr.vector.reduce.fadd"(%a0, %a1) : (f32, vector<4xf32>) -> f32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: f32, %arg1: vector<4xf32>) {
+    %0 = "llvm.intr.vector.reduce.fadd"(%arg0, %arg1) <{fastmathFlags = #llvm.fastmath<none>}> : (f32, vector<4xf32>) -> f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, vector<4xf32>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: f32, %arg1: vector<4xf32>):
+    %0 = "llvm.intr.vector.reduce.fadd"(%arg0, %arg1) <{fastmathFlags = #llvm.fastmath<none>}> : (f32, vector<4xf32>) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

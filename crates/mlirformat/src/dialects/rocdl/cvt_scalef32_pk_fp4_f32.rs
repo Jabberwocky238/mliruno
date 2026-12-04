@@ -39,3 +39,35 @@ pub struct CvtScaleF32PkFp4F32Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept cvt_scalef32_pk_fp4_f32_written {
+            input: r#"func.func @f(%a0: i32, %a1: f32, %a2: f32, %a3: f32) {
+  %r = "rocdl.cvt.scalef32.pk.fp4.f32"(%a0, %a1, %a2, %a3) <{dstSelIndex = 0 : i32}> : (i32, f32, f32, f32) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i32, %arg1: f32, %arg2: f32, %arg3: f32) {
+    %0 = rocdl.cvt.scalef32.pk.fp4.f32 %arg1, %arg2, %arg3 -> %arg0[0] : i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, f32, f32, f32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32, %arg1: f32, %arg2: f32, %arg3: f32):
+    %0 = "rocdl.cvt.scalef32.pk.fp4.f32"(%arg0, %arg1, %arg2, %arg3) <{dstSelIndex = 0 : i32}> : (i32, f32, f32, f32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

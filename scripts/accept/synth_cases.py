@@ -107,6 +107,11 @@ def decl(text, name):
         elif ident in results:
             rtypes[ident] = ty.startswith("Vec<")
     segs = ("AttrSizedOperandSegments" in head, "AttrSizedResultSegments" in head)
+    km = {"Integer": "i32", "Index": "index", "Float": "f32", "Vector": "vector<4xf32>", "Tensor": "tensor<4xf32>", "MemRef": "memref<4xf32>", "Bool": "i1", "BoolLike": "i1"}
+    def kinds(which):
+        m = re.search(which + r" = \[([^\]]*)\]", head)
+        return [km.get(k.strip().removeprefix("K::")) for k in m[1].split(",")] if m else None
+    segs = (segs, kinds("operands"), kinds("results"))
     values = {}
     for r in required:
         v = value_of(ods.get(r, ""))
@@ -116,19 +121,22 @@ def decl(text, name):
     return operands, [rtypes.get(r, False) for r in results], regions, succs, values, segs
 
 
-def attempt(name, operands, results, regions, ty, props=None, segs=(False, False)):
+def attempt(name, operands, results, regions, ty, props=None, segs=((False, False), None, None)):
+    segs, kin, kout = segs
     n_in = len(operands)
+    tin = [(kin[i] if kin and i < len(kin) and kin[i] else ty) for i in range(n_in)]
+    tout = [(kout[i] if kout and i < len(kout) and kout[i] else ty) for i in range(len(results))]
     props = dict(props or {})
     if segs[0]:
         props["operandSegmentSizes"] = "array<i32: " + ", ".join("1" for _ in operands) + ">"
     if segs[1]:
         props["resultSegmentSizes"] = "array<i32: " + ", ".join("1" for _ in results) + ">"
-    args = ", ".join(f"%a{i}: {ty}" for i in range(n_in))
+    args = ", ".join(f"%a{i}: {tin[i]}" for i in range(n_in))
     vals = ", ".join(f"%a{i}" for i in range(n_in))
     res = len(results)
     lhs = "" if res == 0 else (f"%r = " if res == 1 else f"%r:{res} = ")
     regs = " (" + ", ".join("{\n  }" for _ in range(regions)) + ")" if regions else ""
-    fn = f"({', '.join([ty] * n_in)}) -> ({', '.join([ty] * res)})" if res != 1 else f"({', '.join([ty] * n_in)}) -> {ty}"
+    fn = f"({', '.join(tin)}) -> ({', '.join(tout)})" if res != 1 else f"({', '.join(tin)}) -> {tout[0]}"
     pr = " <{" + ", ".join(f"{k} = {v}" for k, v in props.items()) + "}>" if props else ""
     return f'func.func @f({args}) {{\n  {lhs}"{name}"({vals}){pr}{regs} : {fn}\n  return\n}}\n'
 

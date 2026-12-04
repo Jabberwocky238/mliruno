@@ -19,3 +19,35 @@ pub struct MatrixColumnMajorStoreOp<'a> {
     pub data_ty: Type<'a>,
     pub stride_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept intr_matrix_column_major_store_written {
+            input: r#"func.func @f(%a0: vector<4xf32>, %a1: !llvm.ptr, %a2: i32) {
+  "llvm.intr.matrix.column.major.store"(%a0, %a1, %a2) <{isVolatile = 0 : i1, rows = 0 : i32, columns = 0 : i32}> : (vector<4xf32>, !llvm.ptr, i32) -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: vector<4xf32>, %arg1: !llvm.ptr, %arg2: i32) {
+    llvm.intr.matrix.column.major.store %arg0, %arg1, <stride = %arg2> {columns = 0 : i32, isVolatile = false, rows = 0 : i32} : vector<4xf32> to !llvm.ptr stride i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xf32>, !llvm.ptr, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: vector<4xf32>, %arg1: !llvm.ptr, %arg2: i32):
+    "llvm.intr.matrix.column.major.store"(%arg0, %arg1, %arg2) <{columns = 0 : i32, isVolatile = false, rows = 0 : i32}> : (vector<4xf32>, !llvm.ptr, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

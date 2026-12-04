@@ -65,3 +65,35 @@ pub struct MBarrierTryWaitParityOp<'a> {
     #[dtype(is = i32)]
     pub ticks_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept mbarrier_try_wait_parity_written {
+            input: r#"func.func @f(%a0: !llvm.ptr, %a1: i32, %a2: i32) {
+  "nvvm.mbarrier.try_wait.parity"(%a0, %a1, %a2) : (!llvm.ptr, i32, i32) -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr, %arg1: i32, %arg2: i32) {
+    nvvm.mbarrier.try_wait.parity %arg0, %arg1, %arg2 : !llvm.ptr, i32, i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr, i32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: i32, %arg2: i32):
+    "nvvm.mbarrier.try_wait.parity"(%arg0, %arg1, %arg2) : (!llvm.ptr, i32, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

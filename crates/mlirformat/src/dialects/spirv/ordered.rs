@@ -28,3 +28,35 @@ pub struct OrderedOp<'a> {
     #[dtype(i1 = operand1_ty)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept ordered_written {
+            input: r#"func.func @f(%a0: f32, %a1: f32) {
+  %r = "spirv.Ordered"(%a0, %a1) : (f32, f32) -> i1
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: f32, %arg1: f32) {
+    %0 = spirv.Ordered %arg0, %arg1 : f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: f32, %arg1: f32):
+    %0 = "spirv.Ordered"(%arg0, %arg1) : (f32, f32) -> i1
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}
