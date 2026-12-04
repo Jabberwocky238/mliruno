@@ -545,7 +545,7 @@ fn speculation_cost(i: &Inst) -> u32 {
 
 /// LLVM's `isSafeToSpeculativelyExecute`, for what this pass speculates: no side effect, no
 /// trap (a division only by a constant that is neither 0 nor, signed, -1).
-fn safe_to_speculate(i: &Inst) -> bool {
+pub(super) fn safe_to_speculate(i: &Inst) -> bool {
     match &i.op {
         Op::Bin(op @ (BinOp::UDiv | BinOp::URem | BinOp::SDiv | BinOp::SRem), _) => {
             let Some((w, c)) = i.args[1].as_const().and_then(super::fold::int) else { return false };

@@ -9,7 +9,9 @@
 //! the same value), or the bits of a wider store's value that covers it ([`coerce`]); identical
 //! phis merged.
 //!
-//! Not (yet): PRE (scalar or of loads: a partially available value stays), branches on a
+//! Then scalar PRE ([`pre`]).
+//!
+//! Not (yet): PRE of loads (a partially available value stays), branches on a
 //! constant (their dead blocks), a load out of a wider load or a `memset` / `memcpy`, calls
 //! (each its own value; any call but a pure intrinsic may write, but an `alloca` it cannot see:
 //! [`capture`]), `llvm.assume`, MemorySSA,
@@ -18,6 +20,7 @@
 
 mod capture;
 mod coerce;
+mod pre;
 
 use alloc::collections::BTreeMap;
 use alloc::vec;
@@ -66,20 +69,28 @@ fn run(f: &mut Function, module: &Module, layout: &Layout) -> bool {
             changed = true;
         }
     }
-    while iterate(f, module, layout) {
+    let mut pre = false;
+    while iterate(f, module, layout, &mut pre) {
         changed = true;
     }
-    changed
+    changed | pre
 }
 
-/// One walk over the function (LLVM's `iterateOnFunction`): whether it changed anything.
-fn iterate(f: &mut Function, module: &Module, layout: &Layout) -> bool {
+/// One walk over the function (LLVM's `iterateOnFunction`): whether it changed anything; when
+/// it did not, scalar PRE with its numbers until that changes nothing ([`pre`]), whether it
+/// changed anything in `pre`.
+fn iterate(f: &mut Function, module: &Module, layout: &Layout, pre: &mut bool) -> bool {
     let Some(entry) = f.entry() else { return false };
     let dt = DomTree::of(f);
-    let mut g = State { layout, captures: capture::Captures { module, dt: &dt }, dt: &dt, entry, uses: Uses::of(f), vn: Numbers { next: 1, values: BTreeMap::new(), exprs: BTreeMap::new(), list: Vec::new() }, leaders: BTreeMap::new() };
+    let mut g = State { layout, captures: capture::Captures { module, dt: &dt }, dt: &dt, entry, uses: Uses::of(f), vn: Numbers { next: 1, values: BTreeMap::new(), exprs: BTreeMap::new(), list: Vec::new(), by_number: Vec::new(), phis: BTreeMap::new() }, leaders: BTreeMap::new(), translated: BTreeMap::new(), pre_numbers: Default::default() };
     let mut changed = false;
     for &b in dt.rpo() {
         changed |= g.block(f, b);
+    }
+    if !changed {
+        while g.pre(f, module) {
+            *pre = true;
+        }
     }
     changed
 }
@@ -100,6 +111,10 @@ struct Numbers {
     /// Each expression's number, by a hash of its operation's kind and operands.
     exprs: BTreeMap<u64, Vec<usize>>,
     list: Vec<(Expr, u32)>,
+    /// Each number's expression in `list`, by the number, if it is one (LLVM's `ExprIdx`).
+    by_number: Vec<Option<u32>>,
+    /// The numbers of `phi`s (LLVM's `NumberingPhi`).
+    phis: BTreeMap<u32, InstId>,
 }
 
 fn hash_of(v: &impl Hash) -> u64 {
@@ -124,16 +139,31 @@ impl Numbers {
 
     /// LLVM's `assignExpNewValueNum`: the expression's number, a new one if it has none.
     fn expr(&mut self, e: Expr) -> u32 {
-        let key = hash_of(&(core::mem::discriminant(&e.op), &e.ty, &e.args));
-        if let Some(list) = self.exprs.get(&key)
-            && let Some(&k) = list.iter().find(|&&k| self.list[k].0 == e)
-        {
-            return self.list[k].1;
+        if let Some(n) = self.find(&e) {
+            return n;
         }
+        let key = hash_of(&(core::mem::discriminant(&e.op), &e.ty, &e.args));
         let n = self.fresh();
         self.exprs.entry(key).or_default().push(self.list.len());
+        if self.by_number.len() <= n as usize {
+            self.by_number.resize(n as usize + 1, None);
+        }
+        self.by_number[n as usize] = Some(self.list.len() as u32);
         self.list.push((e, n));
         n
+    }
+
+    /// The expression's number, if it has one.
+    fn find(&self, e: &Expr) -> Option<u32> {
+        let key = hash_of(&(core::mem::discriminant(&e.op), &e.ty, &e.args));
+        let k = self.exprs.get(&key)?.iter().find(|&&k| self.list[k].0 == *e)?;
+        Some(self.list[*k].1)
+    }
+
+    /// The expression numbered `n`, if it is one.
+    fn expr_of_number(&self, n: u32) -> Option<Expr> {
+        let k = self.by_number.get(n as usize).copied().flatten()?;
+        Some(self.list[k as usize].0.clone())
     }
 }
 
@@ -147,6 +177,10 @@ struct State<'a> {
     /// Each number's leaders and their blocks, in LLVM's order (the first one, then the others
     /// latest first).
     leaders: BTreeMap<u32, Vec<(Value, BlockId)>>,
+    /// What each number is at the end of a predecessor ([`pre`]; LLVM's `PhiTranslateTable`).
+    translated: BTreeMap<(u32, BlockId), u32>,
+    /// The numbers PRE has made leaders of.
+    pre_numbers: alloc::collections::BTreeSet<u32>,
 }
 
 /// What is available for a load (LLVM's `AvailableValue`): a value, or the bits of a stored
@@ -198,6 +232,12 @@ impl State<'_> {
         let e = match &inst.op {
             Op::Bin(..) | Op::FNeg(_) | Op::ICmp(..) | Op::FCmp(..) | Op::Cast(..) | Op::Select(_) | Op::Freeze | Op::ExtractElement | Op::InsertElement | Op::ShuffleVector(_) | Op::InsertValue(_) | Op::ExtractValue(_) => self.expr_of(f, *i),
             Op::Gep { .. } => self.gep_expr(f, *i),
+            Op::Phi { .. } => {
+                let n = self.vn.fresh();
+                self.vn.set(v, n);
+                self.vn.phis.insert(n, *i);
+                return n;
+            }
             _ => {
                 let n = self.vn.fresh();
                 self.vn.set(v, n);

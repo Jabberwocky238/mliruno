@@ -107,6 +107,15 @@ mod tests {
     }
 
     #[test]
+    fn insert_what_is_extracted() {
+        check(
+            "instsimplify",
+            include_str!("../../tests/opt/instsimplify/aggregate.ll"),
+            include_str!("../../tests/opt/instsimplify/aggregate.expected.ll"),
+        );
+    }
+
+    #[test]
     fn arithmetic() {
         check(
             "instsimplify",

@@ -52,7 +52,7 @@ pub fn simplify(q: &Query<'_>, i: InstId) -> Option<Value> {
             facts.not_poison(&a[0], Some(i)).then(|| a[0].clone())
         }
         Op::ExtractValue(idx) => q.extract_value(&a[0], idx),
-        Op::InsertValue(idx) => insert_value(&a[0], &a[1], idx),
+        Op::InsertValue(idx) => insert_value(q.f, &a[0], &a[1], idx),
         Op::ExtractElement => q.extract_element(&a[0], &a[1]),
         Op::InsertElement => q.insert_element(&a[0], &a[1], &a[2]),
         // constant folding of an intrinsic's call (ConstantFoldCall)
@@ -92,13 +92,23 @@ pub(super) fn insert_const(c: &Constant, v: &Constant, idx: &[u32]) -> Option<Co
     Some(Constant { ty: c.ty.clone(), kind: ConstKind::Aggregate(es) })
 }
 
-/// LLVM's `simplifyInsertValueInst`: of constants, or of `poison`.
-fn insert_value(agg: &Value, v: &Value, idx: &[u32]) -> Option<Value> {
+/// LLVM's `simplifyInsertValueInst`: of constants, or of `poison`; of what is extracted from
+/// the same place of the same aggregate, or into `poison`.
+fn insert_value(f: &Function, agg: &Value, v: &Value, idx: &[u32]) -> Option<Value> {
     if let (Some(a), Some(c)) = (konst(agg), konst(v)) {
         return insert_const(a, c, idx).map(Value::Const);
     }
     if is_poison(v) {
         return Some(agg.clone());
+    }
+    if let Value::Inst(e) = v
+        && let Op::ExtractValue(at) = &f.inst(*e).op
+        && at[..] == *idx
+    {
+        let from = &f.inst(*e).args[0];
+        if f.value_type(from) == f.value_type(agg) && (is_poison(agg) || from == agg) {
+            return Some(from.clone());
+        }
     }
     None
 }
