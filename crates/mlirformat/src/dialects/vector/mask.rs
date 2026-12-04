@@ -58,6 +58,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "vector.mask",
+    custom,
     results(results),
     traits(
         HasRecursiveMemoryEffects,
@@ -91,6 +92,73 @@ pub struct MaskOp<'a> {
     pub mask_ty: Type<'a>,
     pub passthru_ty: Vec<Type<'a>>,
     pub results: Vec<Type<'a>>,
+}
+
+/// `vector.mask %m[, %passthru] { op } {..} : mask_ty [-> results]`
+impl<'a> crate::Parse<'a> for MaskOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let mask = p.value()?;
+        let passthru: alloc::vec::Vec<ValueId> = if p.eat(",") { alloc::vec![p.value()?] } else { alloc::vec::Vec::new() };
+        let mask_region = p.region()?;
+        let dict = p.opt_dict()?;
+        p.expect(":")?;
+        let mask_ty = p.ty()?;
+        let results = if p.eat("->") { crate::op::result_types(p)? } else { alloc::vec::Vec::new() };
+        // `{ op }`: one block, its `vector.yield` of the masked op's results implicit
+        let masked = p.ssa().blocks(mask_region).first().and_then(|b| p.ssa().last_op(*b));
+        let yielded: alloc::vec::Vec<ValueId> = match masked {
+            Some(o) if p.ssa().name(o) != "vector.yield" => p.ssa().results(o).to_vec(),
+            _ => alloc::vec::Vec::new(),
+        };
+        p.close_region(mask_region, "vector.yield")?;
+        if let Some(y) = p.ssa().blocks(mask_region).first().and_then(|b| p.ssa().last_op(*b))
+            && !yielded.is_empty()
+            && p.ssa().operands(y).is_empty()
+        {
+            p.ssa_mut().set_operand_group(y, 0, &yielded);
+        }
+        let passthru_ty = passthru.iter().map(|_| results.first().cloned().unwrap_or(crate::Type::I1)).collect();
+        let mut op = MaskOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        let parts = MaskOpParts { mask, passthru, mask_region, mask_ty, passthru_ty, results };
+        Ok((op, MaskOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for MaskOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = MaskOp::parts(p.ssa(), op);
+        if parts.passthru.len() > 1 {
+            return p.generic(op);
+        }
+        let ssa = p.ssa();
+        let [b] = p.blocks_of(parts.mask_region)[..] else { return p.generic(op) };
+        let ops = p.ops_of(b);
+        let inner = match ops.as_slice() {
+            [y] if ssa.name(*y) == "vector.yield" => *y,
+            [o, y] if ssa.name(*y) == "vector.yield" && ssa.operands(*y) == ssa.results(*o) && ssa.attrs(*y).is_empty() => *o,
+            _ => return p.generic(op),
+        };
+        let attrs = crate::op::visible(p, op, &[]);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_char(' ')?;
+        p.value(parts.mask)?;
+        for v in &parts.passthru {
+            p.write_str(", ")?;
+            p.value(*v)?;
+        }
+        p.write_str(" { ")?;
+        p.op_body(inner)?;
+        p.write_str(" }")?;
+        p.attr_dict("", &attrs, &[])?;
+        write!(p, " : {}", parts.mask_ty)?;
+        if !parts.results.is_empty() {
+            p.write_str(" -> ")?;
+            crate::op::write_results(p, &parts.results)?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
