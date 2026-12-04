@@ -1323,6 +1323,18 @@ fn canonical_attr<'a>(a: &Attribute<'a>) -> Attribute<'a> {
         }
         Attribute::Builtin { name, .. } if name == "affine_map" => crate::AffineMap::try_from(a).map_or_else(|()| a.clone(), |m| Attribute::from(&m)),
         Attribute::Builtin { name, .. } if name == "affine_set" => crate::IntegerSet::try_from(a).map_or_else(|()| a.clone(), |s| Attribute::from(&s)),
+        // dense elements of a dialect's shaped type (`!spirv.arm.tensor<2x3xf32>`,
+        // `!emitc.array<2xf32>`): their values as those of the tensor of its shape print
+        Attribute::Builtin { name, body, ty: Some(Type::Extended(e)) } if name == "dense" && matches!(&*e.name, "spirv.arm.tensor" | "emitc.array") => {
+            let tensor = e.body.as_deref().and_then(|b| b.trim().strip_prefix('<')?.strip_suffix('>').map(|s| format!("tensor<{s}>")));
+            match tensor.and_then(|t| Type::try_from(t.as_str()).ok().map(|t| t.owned())) {
+                Some(t) => match crate::Const::try_from(&Attribute::Builtin { name: name.clone(), body: body.clone(), ty: Some(t) }).map(Attribute::from) {
+                    Ok(Attribute::Builtin { name, body, .. }) => Attribute::Builtin { name, body, ty: Some(Type::Extended(e.clone())) },
+                    _ => a.clone(),
+                },
+                None => a.clone(),
+            }
+        }
         Attribute::Int { ty: Some(_), .. } | Attribute::Float { ty: Some(_), .. } | Attribute::Builtin { ty: Some(_), .. } => {
             crate::Const::try_from(a).map_or_else(|()| a.clone(), Attribute::from)
         }
