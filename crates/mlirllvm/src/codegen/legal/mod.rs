@@ -14,9 +14,21 @@
 //!
 //! [`lir::Function`]: super::lir::Function
 
+mod abi;
+mod data;
 mod layout;
+mod lower;
 
+use alloc::collections::BTreeSet;
+use alloc::format;
+use alloc::vec::Vec;
+
+pub use data::{DataKind, DataReloc, Linkage, MachineData, ModuleData};
 pub use layout::{Layout, Shape};
+
+use super::lir;
+use crate::intrinsics::Intrinsics;
+use crate::ir::{Error, FloatKind, Module, Type};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Legal {
@@ -49,6 +61,38 @@ pub struct Legal {
     /// shuffles, the lanes' extraction and insertion...) stay vector ops; the others work on the
     /// lanes as they do without it.
     pub vectors: bool,
+}
+
+impl Legal {
+    /// The lanes of each piece a vector of `n` elements of `e` is kept as (with
+    /// [`Legal::vectors`]): all of them when it is 64 or 128 bits wide, 128 bits' worth when it is
+    /// a multiple of that; `None` when it is taken apart.
+    pub fn kept_lanes(n: u64, e: &Type) -> Option<u64> {
+        let bits = match e {
+            Type::Int(w @ (8 | 16 | 32 | 64)) => u64::from(*w),
+            Type::Float(FloatKind::Float) => 32,
+            Type::Float(FloatKind::Double) => 64,
+            _ => return None,
+        };
+        match n * bits {
+            64 | 128 if n > 1 => Some(n),
+            w if w > 128 && w % 128 == 0 => Some(128 / bits),
+            _ => None,
+        }
+    }
+
+    /// Whether a value of `t` is a vector this target keeps in vector registers.
+    pub fn keeps(&self, t: &Type) -> bool {
+        self.vectors && matches!(t, Type::Vector { len, scalable: false, elem } if Self::kept_lanes(u64::from(*len), elem).is_some())
+    }
+}
+
+/// Every function with a body in `m` legalized for `legal`; `m`'s intrinsics lowered for it
+/// first ([`Intrinsics::lower`]), the kept ones read off `intrinsics`.
+pub fn legalize(m: &Module, legal: &Legal, intrinsics: &Intrinsics<'_>) -> Result<Vec<lir::Function>, Error> {
+    let layout = Layout::new(m.datalayout.as_deref().unwrap_or(""), legal.ptr_bits, &m.types);
+    let tls: BTreeSet<_> = m.globals.iter().filter(|g| g.thread_local.is_some()).map(|g| g.name.clone()).collect();
+    m.functions.iter().filter(|f| !f.is_declaration()).map(|f| lower::Tr::run(f, legal, &layout, intrinsics, &tls).map_err(|e| Error(format!("@{}: {}", f.name, e.0)))).collect()
 }
 
 /// See `Legal::pairs`.

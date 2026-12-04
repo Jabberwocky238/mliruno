@@ -1,19 +1,16 @@
 //! A module's data (LLVM's `AsmPrinter::emitGlobalVariable`, in no object file's terms): each
-//! `llvm.mlir.global` with an initializer as its bytes on the target and the symbols whose
-//! addresses go in them, the constructors (`llvm.mlir.global_ctors`), and every defined symbol's
-//! linkage. `mlirtarget::object` writes them as sections and symbols.
+//! global with an initializer as its bytes on the target and the symbols whose addresses go in
+//! them, the constructors and destructors (`@llvm.global_ctors` / `@llvm.global_dtors`), and
+//! every defined symbol's linkage. `object` writes them as sections and symbols.
 
 use alloc::collections::BTreeMap;
 use alloc::format;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlirformat::{llvm, Attribute, Error, Type};
-
-use super::lower::{numbers, parse_float, parse_int, unescape};
-use super::{Layout, Shape, float_bits};
-use crate::{Body, OpId, ValueId};
+use super::{Layout, Shape};
+use crate::ir::{CastOp, BinOp, ConstExpr, ConstKind, Constant, Error, Global, Module, Type};
 
 /// Where a global's bytes go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -34,6 +31,17 @@ pub enum Linkage {
     Global,
     Local,
     Weak,
+}
+
+impl Linkage {
+    /// What LLVM IR's linkage keyword (`None`: `external`) is.
+    pub fn of(l: Option<&str>) -> Self {
+        match l.unwrap_or("") {
+            "private" | "internal" => Linkage::Local,
+            "weak" | "weak_odr" | "linkonce" | "linkonce_odr" | "common" | "extern_weak" => Linkage::Weak,
+            _ => Linkage::Global,
+        }
+    }
 }
 
 /// A symbol's address (plus `addend`) as a pointer at `offset` of a global's bytes.
@@ -77,33 +85,28 @@ struct Img {
 }
 
 impl ModuleData {
-    /// The data of the module `root`, laid out as `layout` says.
-    pub fn of(body: &Body<'_>, root: OpId, layout: &Layout) -> Result<ModuleData, Error> {
+    /// The data of `m`, laid out as `layout` says.
+    pub fn of(m: &Module, layout: &Layout) -> Result<ModuleData, Error> {
         let mut out = ModuleData::default();
-        let top = body[root].regions().first().map(|&r| body[r].blocks.iter().copied().collect::<Vec<_>>()).unwrap_or_default();
-        let mut ctors: Vec<(i64, String)> = Vec::new();
-        let mut dtors: Vec<(i64, String)> = Vec::new();
-        for b in top {
-            for op in body.block_ops(b) {
-                let n = &body[op];
-                if let Some(g) = n.typed::<llvm::GlobalOp>() {
-                    let name = symbol(&g.sym_name);
-                    if g.thread_local_ {
-                        out.thread_locals.push(name.clone());
+        let mut ctors: Vec<(u128, String)> = Vec::new();
+        let mut dtors: Vec<(u128, String)> = Vec::new();
+        for g in &m.globals {
+            match g.name.as_str() {
+                "llvm.global_ctors" => structors(g, &mut ctors),
+                "llvm.global_dtors" => structors(g, &mut dtors),
+                "llvm.used" | "llvm.compiler.used" => {}
+                _ => {
+                    if g.thread_local.is_some() {
+                        out.thread_locals.push(g.name.clone());
                     }
-                    if let Some(d) = global(body, op, g, layout).map_err(|e| Error(format!("@{name}: {}", e.0)))? {
+                    if let Some(d) = global(g, layout).map_err(|e| Error(format!("@{}: {}", g.name, e.0)))? {
                         out.data.push(d);
                     }
-                } else if let Some(f) = n.typed::<llvm::LLVMFuncOp>() {
-                    if n.regions().first().is_some_and(|&r| !body[r].blocks.is_empty()) {
-                        out.functions.insert(symbol(&f.sym_name), linkage(f.linkage.as_ref()));
-                    }
-                } else if let Some(c) = n.typed::<llvm::GlobalCtorsOp>() {
-                    structors(&c.ctors, &c.priorities, &mut ctors);
-                } else if let Some(d) = n.typed::<llvm::GlobalDtorsOp>() {
-                    structors(&d.dtors, &d.priorities, &mut dtors);
                 }
             }
+        }
+        for f in m.functions.iter().filter(|f| !f.is_declaration()) {
+            out.functions.insert(f.name.clone(), Linkage::of(f.linkage.as_deref()));
         }
         ctors.sort_by_key(|(p, _)| *p);
         dtors.sort_by_key(|(p, _)| *p);
@@ -113,79 +116,29 @@ impl ModuleData {
     }
 }
 
-/// A symbol name attribute's text, unquoted
-pub(super) fn symbol(a: &Attribute<'_>) -> String {
-    match a {
-        Attribute::Str { lit, .. } => String::from(&**lit),
-        Attribute::SymbolRef(p) => p.first().map(|s| s.trim_matches('"').to_string()).unwrap_or_default(),
-        a => a.to_string().trim_matches('"').to_string(),
-    }
-}
-
-/// The functions of `llvm.mlir.global_ctors` / `global_dtors`, each with its priority
-fn structors(fns: &Attribute<'_>, priorities: &Attribute<'_>, list: &mut Vec<(i64, String)>) {
-    let fs: Vec<String> = match fns {
-        Attribute::Array(xs) => xs.iter().filter_map(|x| match x {
-            Attribute::SymbolRef(p) => p.first().map(|s| s.trim_matches('"').to_string()),
-            _ => None,
-        }).collect(),
-        _ => Vec::new(),
-    };
-    let ps: Vec<i64> = numbers(priorities).iter().filter_map(|s| parse_int(s)).map(|v| v as i64).collect();
-    for (i, f) in fs.into_iter().enumerate() {
-        list.push((ps.get(i).copied().unwrap_or(65535), f));
-    }
-}
-
-fn linkage(a: Option<&Attribute<'_>>) -> Linkage {
-    let l = a.and_then(|a| a.inner().map(String::from).or_else(|| numbers(a).first().cloned())).unwrap_or_default();
-    match l.as_str() {
-        "private" | "internal" => Linkage::Local,
-        "weak" | "weak_odr" | "linkonce" | "linkonce_odr" | "common" | "extern_weak" => Linkage::Weak,
-        _ => Linkage::Global,
+/// The functions of `@llvm.global_ctors` / `@llvm.global_dtors` (`{ i32 priority, ptr f, ptr
+/// data }` each), with their priorities.
+fn structors(g: &Global, list: &mut Vec<(u128, String)>) {
+    let Some(Constant { kind: ConstKind::Aggregate(entries), .. }) = &g.init else { return };
+    for e in entries {
+        if let ConstKind::Aggregate(fields) = &e.kind
+            && let [Constant { kind: ConstKind::Int(p), .. }, Constant { kind: ConstKind::Global(f), .. }, ..] = fields.as_slice()
+        {
+            list.push((*p, f.clone()));
+        }
     }
 }
 
 /// A global's data; `None` for a declaration.
-fn global(body: &Body<'_>, op: OpId, g: &llvm::GlobalOp<'_>, layout: &Layout) -> Result<Option<MachineData>, Error> {
-    let name = symbol(&g.sym_name);
-    let Attribute::Type(ty) = &g.global_type else { return Err(Error("no global_type".into())) };
-    let ty = ty.owned();
-    let size = layout.size(&ty)?;
-    let region = body[op].regions().first().copied().filter(|&r| !body[r].blocks.is_empty());
-    let img = match (&g.value, region) {
-        (Some(v), _) => attr_img(v, &ty, layout)?,
-        (None, Some(r)) => {
-            let block = body[r].blocks[0];
-            let mut vals: BTreeMap<ValueId, (Img, Type<'static>)> = BTreeMap::new();
-            let mut result = None;
-            for o in body.block_ops(block) {
-                if body[o].is::<llvm::ReturnOp>() {
-                    result = body[o].operands().first().and_then(|v| vals.get(v)).map(|(i, _)| i.clone());
-                    break;
-                }
-                let r = *body[o].results.first().ok_or_else(|| Error(format!("{} defines nothing", body[o].name())))?;
-                let t = body[r].ty.owned();
-                let img = eval(body, o, &t, &vals, layout).map_err(|e| Error(format!("{}: {}", body[o].name(), e.0)))?;
-                vals.insert(r, (img, t));
-            }
-            result.ok_or_else(|| Error("an initializer that returns nothing".into()))?
-        }
-        (None, None) => {
-            if linkage(Some(&g.linkage)) == Linkage::Weak && g.linkage.inner() == Some("common") {
-                Img { bytes: vec![0; size as usize], relocs: Vec::new() }
-            } else {
-                return Ok(None);
-            }
-        }
-    };
+fn global(g: &Global, layout: &Layout) -> Result<Option<MachineData>, Error> {
+    let Some(init) = &g.init else { return Ok(None) };
+    let size = layout.size(&g.ty)?;
+    let img = img(init, layout)?;
     let mut bytes = img.bytes;
     bytes.resize(size as usize, 0);
-    let given = g.alignment.as_ref().and_then(|a| numbers(a).first().and_then(|s| parse_int(s))).unwrap_or(0) as u64;
-    let align = given.max(layout.align(&ty)?).max(1);
+    let align = g.align.unwrap_or(0).max(layout.align(&g.ty)?).max(1);
     let zero = img.relocs.is_empty() && bytes.iter().all(|&b| b == 0);
-    let (tls, constant) = (g.thread_local_, g.constant);
-    let kind = match (tls, zero, constant, img.relocs.is_empty()) {
+    let kind = match (g.thread_local.is_some(), zero, g.constant, img.relocs.is_empty()) {
         (true, true, _, _) => DataKind::ThreadBss,
         (true, false, _, _) => DataKind::ThreadData,
         (false, true, false, _) => DataKind::Bss,
@@ -195,11 +148,11 @@ fn global(body: &Body<'_>, op: OpId, g: &llvm::GlobalOp<'_>, layout: &Layout) ->
     if matches!(kind, DataKind::Bss | DataKind::ThreadBss) {
         bytes.clear();
     }
-    Ok(Some(MachineData { name, bytes, size, align, kind, linkage: linkage(Some(&g.linkage)), relocs: img.relocs }))
+    Ok(Some(MachineData { name: g.name.clone(), bytes, size, align, kind, linkage: Linkage::of(g.linkage.as_deref()), relocs: img.relocs }))
 }
 
 /// The bytes of a scalar of `t` with `bits`.
-fn scalar_bytes(bits: u128, t: &Type<'_>, layout: &Layout) -> Result<Vec<u8>, Error> {
+fn scalar_bytes(bits: u128, t: &Type, layout: &Layout) -> Result<Vec<u8>, Error> {
     let n = layout.size(t)? as usize;
     let mut b = bits.to_le_bytes().to_vec();
     b.resize(n.max(16), 0);
@@ -207,108 +160,7 @@ fn scalar_bytes(bits: u128, t: &Type<'_>, layout: &Layout) -> Result<Vec<u8>, Er
     Ok(b)
 }
 
-/// An element's bits from its literal.
-fn elem_bits(s: &str, t: &Type<'_>, layout: &Layout) -> Result<u128, Error> {
-    Ok(match layout.shape(t)? {
-        Shape::Float(k) => {
-            let w = float_bits(k);
-            match w {
-                32 | 64 => u128::from(parse_float(s, w).ok_or_else(|| Error(format!("bad float {s}")))?),
-                16 => u128::from(half(parse_f64(s)?)),
-                80 => {
-                    if let Some(h) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
-                        u128::from_str_radix(h, 16).map_err(|_| Error(format!("bad float {s}")))?
-                    } else {
-                        x87(parse_f64(s)?)
-                    }
-                }
-                _ => {
-                    let h = s.strip_prefix("0x").ok_or_else(|| Error(format!("a {w}-bit float {s}")))?;
-                    u128::from_str_radix(h, 16).map_err(|_| Error(format!("bad float {s}")))?
-                }
-            }
-        }
-        _ => parse_int(s).ok_or_else(|| Error(format!("bad integer {s}")))? as u128,
-    })
-}
-
-fn parse_f64(s: &str) -> Result<f64, Error> {
-    Ok(f64::from_bits(parse_float(s, 64).ok_or_else(|| Error(format!("bad float {s}")))?))
-}
-
-fn half(v: f64) -> u16 {
-    let b = (v as f32).to_bits();
-    let sign = ((b >> 16) & 0x8000) as u16;
-    let exp = ((b >> 23) & 0xff) as i32 - 127 + 15;
-    let man = b & 0x7f_ffff;
-    if exp <= 0 {
-        sign
-    } else if exp >= 31 {
-        sign | 0x7c00
-    } else {
-        sign | ((exp as u16) << 10) | (man >> 13) as u16
-    }
-}
-
-/// An f64 as x87's 80 bits.
-fn x87(v: f64) -> u128 {
-    let b = v.to_bits();
-    let sign = (b >> 63) as u128;
-    let exp = ((b >> 52) & 0x7ff) as i64;
-    let man = b & ((1 << 52) - 1);
-    if exp == 0 && man == 0 {
-        return sign << 79;
-    }
-    if exp == 0x7ff {
-        return sign << 79 | 0x7fff << 64 | 1 << 63 | u128::from(man) << 11;
-    }
-    let e = (exp - 1023 + 16383) as u128;
-    sign << 79 | e << 64 | 1 << 63 | u128::from(man) << 11
-}
-
-/// The bytes of an initializer attribute (`value`) of `t`.
-fn attr_img(a: &Attribute<'_>, t: &Type<'_>, layout: &Layout) -> Result<Img, Error> {
-    let size = layout.size(t)? as usize;
-    let mut bytes = Vec::new();
-    match a {
-        Attribute::Str { lit, .. } => bytes = unescape(lit),
-        Attribute::Bool(b) => bytes = scalar_bytes(u128::from(*b), t, layout)?,
-        Attribute::Int { lit, .. } | Attribute::Float { lit, .. } => match layout.shape(t)? {
-            Shape::Array(n, e) | Shape::Vector(n, e) => {
-                let one = scalar_bytes(elem_bits(lit, &e, layout)?, &e, layout)?;
-                for _ in 0..n {
-                    bytes.extend_from_slice(&one);
-                }
-            }
-            _ => bytes = scalar_bytes(elem_bits(lit, t, layout)?, t, layout)?,
-        },
-        a => {
-            let elems = numbers(a);
-            let (n, e) = match layout.shape(t)? {
-                Shape::Array(n, e) | Shape::Vector(n, e) => (n as usize, e),
-                _ => (1, t.owned()),
-            };
-            // arrays of arrays: the innermost scalars
-            let mut leaf = e.clone();
-            let mut per = 1usize;
-            while let Shape::Array(m, inner) | Shape::Vector(m, inner) = layout.shape(&leaf)? {
-                per *= m as usize;
-                leaf = inner;
-            }
-            let total = n * per;
-            if !(elems.len() == total || elems.len() == 1) {
-                return Err(Error(format!("{a} for {t}")));
-            }
-            for i in 0..total {
-                let s = &elems[if elems.len() == 1 { 0 } else { i }];
-                bytes.extend(scalar_bytes(elem_bits(s, &leaf, layout)?, &leaf, layout)?);
-            }
-        }
-    }
-    bytes.resize(size, 0);
-    Ok(Img { bytes, relocs: Vec::new() })
-}
-
+/// The integer `img` holds (sign-extended from its bytes).
 fn int_of(img: &Img) -> Result<i128, Error> {
     if !img.relocs.is_empty() {
         return Err(Error("an address used as a number".into()));
@@ -321,85 +173,64 @@ fn int_of(img: &Img) -> Result<i128, Error> {
     Ok(if w == 0 || w >= 128 { v } else { (v << (128 - w)) >> (128 - w) })
 }
 
-/// The value one op of an initializer defines.
-fn eval(body: &Body<'_>, op: OpId, t: &Type<'static>, vals: &BTreeMap<ValueId, (Img, Type<'static>)>, layout: &Layout) -> Result<Img, Error> {
-    let arg = |i: usize| -> Result<&(Img, Type<'static>), Error> { body[op].operands().get(i).and_then(|v| vals.get(v)).ok_or_else(|| Error(format!("operand {i}"))) };
-    let size = layout.size(t)? as usize;
-    let n = &body[op];
-    let int_bin = |n: &crate::OpNode<'_>| -> Option<fn(i128, i128) -> i128> {
-        Some(if n.is::<llvm::AddOp>() {
-            i128::wrapping_add
-        } else if n.is::<llvm::SubOp>() {
-            i128::wrapping_sub
-        } else if n.is::<llvm::MulOp>() {
-            i128::wrapping_mul
-        } else if n.is::<llvm::AndOp>() {
-            |x, y| x & y
-        } else if n.is::<llvm::OrOp>() {
-            |x, y| x | y
-        } else if n.is::<llvm::XOrOp>() {
-            |x, y| x ^ y
-        } else {
-            return None;
-        })
-    };
-    let same_bits = n.is::<llvm::BitcastOp>() || n.is::<llvm::AddrSpaceCastOp>() || n.is::<llvm::IntToPtrOp>() || n.is::<llvm::PtrToIntOp>() || n.is::<llvm::ZExtOp>() || n.is::<llvm::SExtOp>() || n.is::<llvm::TruncOp>();
-    Ok(if let Some(c) = n.typed::<llvm::ConstantOp>() {
-        attr_img(&c.value, t, layout)?
-    } else if n.is::<llvm::ZeroOp>() || n.is::<llvm::UndefOp>() || n.is::<llvm::PoisonOp>() {
-        Img { bytes: vec![0; size], relocs: Vec::new() }
-    } else if let Some(a) = n.typed::<llvm::AddressOfOp>() {
-        let sym = match &a.global_name {
-            Attribute::SymbolRef(p) => p.first().map(|s| s.trim_matches('"').to_string()).unwrap_or_default(),
-            _ => return Err(Error("no global_name".into())),
-        };
-        Img { bytes: vec![0; size], relocs: vec![DataReloc { offset: 0, symbol: sym, addend: 0 }] }
-    } else if same_bits {
-        {
-            let (a, at) = arg(0)?;
-            let mut img = a.clone();
-            if img.relocs.is_empty() && n.is::<llvm::SExtOp>() {
-                let v = int_of(&img)?;
-                img.bytes = scalar_bytes(v as u128, t, layout)?;
-            }
-            let _ = at;
-            img.bytes.resize(size, 0);
-            img
-        }
-    } else if let Some(g) = n.typed::<llvm::GEPOp>() {
-        {
-            let (a, _) = arg(0)?;
-            let Attribute::Type(elem) = &g.elem_type else { return Err(Error("no element type".into())) };
-            let elem = elem.owned();
-            let raw: Vec<i64> = numbers(&g.raw_constant_indices).iter().filter_map(|s| parse_int(s)).map(|v| v as i64).collect();
-            let mut dynamic = 1usize;
-            let mut off: i64 = 0;
-            let mut cur = elem.clone();
-            for (k, &idx) in raw.iter().enumerate() {
-                let idx = if idx == i64::from(i32::MIN) {
-                    let v = int_of(&arg(dynamic)?.0)? as i64;
-                    dynamic += 1;
-                    v
-                } else {
-                    idx
-                };
-                if k == 0 {
-                    off += idx * layout.size(&elem)? as i64;
-                    continue;
+/// `c`'s bytes, its size's worth.
+fn img(c: &Constant, layout: &Layout) -> Result<Img, Error> {
+    let size = layout.size(&c.ty)? as usize;
+    let zeros = || Img { bytes: vec![0; size], relocs: Vec::new() };
+    let mut out = match &c.kind {
+        ConstKind::Int(v) | ConstKind::Float(v) => Img { bytes: scalar_bytes(*v, &c.ty, layout)?, relocs: Vec::new() },
+        ConstKind::Null | ConstKind::Undef | ConstKind::Poison | ConstKind::Zero => zeros(),
+        ConstKind::Str(s) => Img { bytes: s.clone(), relocs: Vec::new() },
+        ConstKind::Global(name) => Img { bytes: vec![0; size], relocs: vec![DataReloc { offset: 0, symbol: name.clone(), addend: 0 }] },
+        ConstKind::Aggregate(elems) => {
+            let offsets: Vec<u64> = match layout.shape(&c.ty)? {
+                Shape::Struct(fields, packed) => layout.offsets(&fields, packed)?,
+                Shape::Array(_, e) | Shape::Vector(_, e) => {
+                    let n = layout.size(&e)?;
+                    (0..elems.len() as u64).map(|i| i * n).collect()
                 }
-                cur = match layout.shape(&cur)? {
-                    Shape::Struct(fields, packed) => {
-                        off += layout.offsets(&fields, packed)?[idx as usize] as i64;
-                        fields[idx as usize].clone()
-                    }
-                    Shape::Array(_, e) | Shape::Vector(_, e) => {
-                        off += idx * layout.size(&e)? as i64;
-                        e
-                    }
-                    _ => return Err(Error(format!("an index into {cur}"))),
-                };
+                _ => return Err(Error(format!("an aggregate of {}", c.ty))),
+            };
+            let mut out = zeros();
+            for (e, &at) in elems.iter().zip(&offsets) {
+                put(&mut out, at, &img(e, layout)?);
             }
-            let mut img = a.clone();
+            out
+        }
+        ConstKind::Splat(e) => {
+            let Shape::Vector(n, et) = layout.shape(&c.ty)? else { return Err(Error(format!("a splat of {}", c.ty))) };
+            let one = img(e, layout)?;
+            let step = layout.size(&et)?;
+            let mut out = zeros();
+            for i in 0..n {
+                put(&mut out, i * step, &one);
+            }
+            out
+        }
+        ConstKind::Expr(e) => expr(e, &c.ty, layout)?,
+        ConstKind::Asm(_) | ConstKind::BlockAddress(..) | ConstKind::Metadata => return Err(Error(format!("{} in an initializer is not supported", c.ty))),
+    };
+    out.bytes.resize(size, 0);
+    Ok(out)
+}
+
+/// `x` written at `at` of `img`.
+fn put(img: &mut Img, at: u64, x: &Img) {
+    let o = at as usize;
+    if img.bytes.len() < o + x.bytes.len() {
+        img.bytes.resize(o + x.bytes.len(), 0);
+    }
+    img.bytes[o..o + x.bytes.len()].copy_from_slice(&x.bytes);
+    img.relocs.extend(x.relocs.iter().map(|r| DataReloc { offset: r.offset + at, ..r.clone() }));
+}
+
+/// A constant expression's bytes, of `t`.
+fn expr(e: &ConstExpr, t: &Type, layout: &Layout) -> Result<Img, Error> {
+    Ok(match e {
+        ConstExpr::Gep { elem, base, indices, .. } => {
+            let idx: Vec<i64> = indices.iter().map(|i| i.as_signed().map(|v| v as i64).ok_or_else(|| Error(format!("an index {} that is not a number", i.ty)))).collect::<Result<_, _>>()?;
+            let (off, _) = layout.offset(elem, &idx)?;
+            let mut img = img(base, layout)?;
             match img.relocs.first_mut() {
                 Some(r) => r.addend += off,
                 None => {
@@ -409,51 +240,85 @@ fn eval(body: &Body<'_>, op: OpId, t: &Type<'static>, vals: &BTreeMap<ValueId, (
             }
             img
         }
-    } else if let Some(iv) = n.typed::<llvm::InsertValueOp>() {
-        {
-            let (agg, at) = arg(0)?;
-            let (x, _) = arg(1)?;
-            let path: Vec<i64> = numbers(&iv.position).iter().filter_map(|s| parse_int(s)).map(|v| v as i64).collect();
-            let mut off = 0u64;
-            let mut cur = at.clone();
-            for &i in &path {
-                cur = match layout.shape(&cur)? {
-                    Shape::Struct(fields, packed) => {
-                        off += layout.offsets(&fields, packed)?[i as usize];
-                        fields[i as usize].clone()
-                    }
-                    Shape::Array(_, e) | Shape::Vector(_, e) => {
-                        off += i as u64 * layout.size(&e)?;
-                        e
-                    }
-                    _ => return Err(Error(format!("no position {i} in {cur}"))),
-                };
+        ConstExpr::Cast { op, v } => {
+            let mut img = img(v, layout)?;
+            if img.relocs.is_empty() && *op == CastOp::SExt {
+                let v = int_of(&img)?;
+                img.bytes = scalar_bytes(v as u128, t, layout)?;
+            } else if !matches!(op, CastOp::BitCast | CastOp::AddrSpaceCast | CastOp::IntToPtr | CastOp::PtrToInt | CastOp::ZExt | CastOp::Trunc) {
+                return Err(Error(format!("{} in an initializer is not supported", op.keyword())));
             }
-            let mut img = agg.clone();
-            img.bytes.resize(size, 0);
-            let n = layout.size(&cur)? as usize;
-            let o = off as usize;
-            let mut xb = x.bytes.clone();
-            xb.resize(n, 0);
-            img.bytes[o..o + n].copy_from_slice(&xb);
-            img.relocs.retain(|r| r.offset < off || r.offset >= off + n as u64);
-            img.relocs.extend(x.relocs.iter().map(|r| DataReloc { offset: r.offset + off, ..r.clone() }));
+            img.bytes.resize(layout.size(t)? as usize, 0);
             img
         }
-    } else if let Some(f) = int_bin(n) {
-        let (a, _) = arg(0)?;
-        let (b, _) = arg(1)?;
-        let (add, sub) = (n.is::<llvm::AddOp>(), n.is::<llvm::SubOp>());
-        // an address plus or minus a number keeps its relocation
-        if !a.relocs.is_empty() && b.relocs.is_empty() && (add || sub) {
-            let d = int_of(b)? as i64;
-            let mut img = a.clone();
-            img.relocs[0].addend += if add { d } else { -d };
-            return Ok(img);
+        ConstExpr::Bin { op, a, b, .. } => {
+            let (a, b) = (img(a, layout)?, img(b, layout)?);
+            // an address plus or minus a number keeps its relocation
+            if !a.relocs.is_empty() && b.relocs.is_empty() && matches!(op, BinOp::Add | BinOp::Sub) {
+                let d = int_of(&b)? as i64;
+                let mut img = a;
+                img.relocs[0].addend += if *op == BinOp::Add { d } else { -d };
+                return Ok(img);
+            }
+            let (x, y) = (int_of(&a)?, int_of(&b)?);
+            let v = match op {
+                BinOp::Add => x.wrapping_add(y),
+                BinOp::Sub => x.wrapping_sub(y),
+                BinOp::Mul => x.wrapping_mul(y),
+                BinOp::And => x & y,
+                BinOp::Or => x | y,
+                BinOp::Xor => x ^ y,
+                op => return Err(Error(format!("{} in an initializer is not supported", op.keyword()))),
+            };
+            Img { bytes: scalar_bytes(v as u128, t, layout)?, relocs: Vec::new() }
         }
-        let v = f(int_of(a)?, int_of(b)?);
-        Img { bytes: scalar_bytes(v as u128, t, layout)?, relocs: Vec::new() }
-    } else {
-        return Err(Error(format!("{} in an initializer is not supported", n.name())));
+        ConstExpr::ICmp { .. } | ConstExpr::FCmp { .. } => return Err(Error("a compare in an initializer is not supported".into())),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ir;
+
+    fn data(src: &str) -> ModuleData {
+        let m = ir::parse(src).unwrap();
+        let layout = Layout::new(m.datalayout.as_deref().unwrap_or(""), 64, &m.types);
+        ModuleData::of(&m, &layout).unwrap()
+    }
+
+    #[test]
+    fn kinds_by_contents() {
+        let d = data("@a = global i32 0\n@b = constant [3 x i8] c\"ab\\00\"\n@c = thread_local global i64 7\n@d = internal global ptr @a\n@e = external global i32\n@f = private constant ptr @b\n");
+        let kinds: Vec<(&str, DataKind, Linkage)> = d.data.iter().map(|m| (m.name.as_str(), m.kind, m.linkage)).collect();
+        assert_eq!(kinds, vec![("a", DataKind::Bss, Linkage::Global), ("b", DataKind::ReadOnly, Linkage::Global), ("c", DataKind::ThreadData, Linkage::Global), ("d", DataKind::Data, Linkage::Local), ("f", DataKind::Data, Linkage::Local)]);
+        assert_eq!(d.data[1].bytes, b"ab\0");
+        assert!(d.data[0].bytes.is_empty() && d.data[0].size == 4);
+        assert_eq!(d.thread_locals, vec![String::from("c")]);
+    }
+
+    #[test]
+    fn struct_fields_and_addresses_are_placed_at_their_offsets() {
+        let d = data("%struct.S = type { i8, ptr, [2 x i16] }\n@t = global i32 1\n@s = global %struct.S { i8 9, ptr getelementptr (i8, ptr @t, i64 4), [2 x i16] [i16 1, i16 -1] }\n");
+        let s = &d.data[1];
+        assert_eq!(s.size, 24);
+        assert_eq!(s.bytes, vec![9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0xff, 0xff, 0, 0, 0, 0]);
+        assert_eq!(s.relocs, vec![DataReloc { offset: 8, symbol: String::from("t"), addend: 4 }]);
+    }
+
+    #[test]
+    fn constructors_by_priority() {
+        let d = data("@llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 200, ptr @late, ptr null }, { i32, ptr, ptr } { i32 101, ptr @early, ptr null }]\ndefine void @early() {\n  ret void\n}\ndefine internal void @late() {\n  ret void\n}\n");
+        assert_eq!(d.ctors, vec![String::from("early"), String::from("late")]);
+        assert!(d.data.is_empty());
+        assert_eq!(d.functions.get("late"), Some(&Linkage::Local));
+    }
+
+    #[test]
+    fn floats_and_splats() {
+        let d = data("@x = global x86_fp80 0xK3FFF8000000000000000\n@v = global <4 x float> splat (float 1.000000e+00)\n");
+        assert_eq!(d.data[0].size, 16);
+        assert_eq!(&d.data[0].bytes[..10], &[0, 0, 0, 0, 0, 0, 0, 0x80, 0xff, 0x3f]);
+        assert_eq!(d.data[1].bytes, [0x00, 0x00, 0x80, 0x3f].repeat(4));
+    }
 }

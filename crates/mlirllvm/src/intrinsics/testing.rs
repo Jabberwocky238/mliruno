@@ -18,6 +18,11 @@ pub fn arm64() -> Legal {
     Legal { ptr_bits: 64, reg_bits: 64, soft_float: false, va_list: VaList::Pointer { slot: 8, max_align: 8 }, pairs: Pairs::None, promote: false, pack_v2f32: false, fma: true, hw_math: true, vectors: false }
 }
 
+/// Apple arm64 with its NEON vectors kept whole (`-O1` and up).
+pub fn arm64_neon() -> Legal {
+    Legal { vectors: true, ..arm64() }
+}
+
 /// RV32I: 32-bit registers, soft float.
 pub fn riscv32() -> Legal {
     Legal { ptr_bits: 32, reg_bits: 32, soft_float: true, va_list: VaList::Pointer { slot: 4, max_align: 8 }, pairs: Pairs::Variadic, promote: true, pack_v2f32: false, fma: false, hw_math: false, vectors: false }

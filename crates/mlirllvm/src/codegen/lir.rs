@@ -115,8 +115,8 @@ pub enum Op {
     /// Zero of the result's type: `null`, `0`, `0.0`, a vector of zeros.
     Zero,
     Undef,
-    /// The address of a function or a global (plus a byte offset).
-    Addr(String, i64),
+    /// The address of a function or a global.
+    Addr(String),
     /// The address of a `thread_local` global in the running thread.
     TlsAddr(String),
     Bin(BinOp, Flags),
@@ -171,7 +171,7 @@ impl Op {
 
     /// Whether it is a constant: made anew where it is used costs nothing but its instruction.
     pub fn is_constant(&self) -> bool {
-        matches!(self, Self::Int(_) | Self::Float(_) | Self::Zero | Self::Undef | Self::Addr(..))
+        matches!(self, Self::Int(_) | Self::Float(_) | Self::Zero | Self::Undef | Self::Addr(_))
     }
 }
 
@@ -384,8 +384,7 @@ impl fmt::Display for Function {
                     Op::Float(v) => write!(f, "float {v:#x}")?,
                     Op::Zero => f.write_str("zero")?,
                     Op::Undef => f.write_str("undef")?,
-                    Op::Addr(s, 0) => write!(f, "addr @{s}")?,
-                    Op::Addr(s, o) => write!(f, "addr @{s}+{o}")?,
+                    Op::Addr(s) => write!(f, "addr @{s}")?,
                     Op::TlsAddr(s) => write!(f, "tlsaddr @{s}")?,
                     Op::Bin(op, _) => write!(f, "{}", op.keyword())?,
                     Op::FNeg => f.write_str("fneg")?,

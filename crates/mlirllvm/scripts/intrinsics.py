@@ -172,7 +172,9 @@ def defined():
     for dirpath, _, files in os.walk(root):
         for f in files:
             if f.endswith(".rs"):
-                out.update(re.findall(r'fn name\(&self\) -> &str \{\s*"(llvm\.[^"]+)"', open(os.path.join(dirpath, f)).read()))
+                # a test's own intrinsics (a plugin's, in a `#[cfg(test)]` module) are not the crate's
+                src = open(os.path.join(dirpath, f)).read().split("#[cfg(test)]")[0]
+                out.update(re.findall(r'fn name\(&self\) -> &str \{\s*"(llvm\.[^"]+)"', src))
     return out
 
 

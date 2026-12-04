@@ -1,13 +1,13 @@
 //! `llvm.sqrt`: libm's `sqrt` (`sqrtf` of a `float`, `sqrtl` of an `x86_fp80` / `fp128`), lane by
 //! lane of a vector; kept, of a scalar `float` / `double`, for a target with the instruction
-//! ([`Legal::hw_math`]).
+//! ([`Legal::hw_math`]), and of a vector a target keeps whole ([`Legal::keeps`]).
 
 use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::codegen::lir::{Math, Op};
 use super::{Expand, Intrinsic, Lowering, Prop, Sig};
-use crate::ir::Error;
+use crate::ir::{Error, Type};
 
 pub struct Sqrt;
 
@@ -33,6 +33,10 @@ impl Intrinsic for Sqrt {
     }
 
     fn lower(&self, x: &mut Expand<'_>) -> Result<Lowering, Error> {
+        // NEON's `fsqrt` of a vector the target keeps whole
+        if x.legal().keeps(&x.ret_type()) && matches!(x.ret_type().scalar(), Type::Float(_)) {
+            return Ok(Lowering::Keep);
+        }
         x.libm("sqrt", true)
     }
 }
@@ -40,7 +44,7 @@ impl Intrinsic for Sqrt {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::intrinsics::testing::{arm64, expect, lower, lower_err, matches_reference, riscv32, x86_64};
+    use crate::intrinsics::testing::{arm64_neon, arm64, expect, lower, lower_err, matches_reference, riscv32, x86_64};
 
     #[test]
     fn reference() {
@@ -65,5 +69,10 @@ mod tests {
     #[test]
     fn soft_float_calls_libm() {
         expect("llvm.sqrt::soft_float_calls_libm", &lower("declare double @llvm.sqrt.f64(double)\n\ndefine double @t(double %a) {\n  %1 = call double @llvm.sqrt.f64(double %a)\n  ret double %1\n}\n", &riscv32()), "define double @t(double %a) {\n  %1 = call double @sqrt(double %a)\n  ret double %1\n}\n");
+    }
+
+    #[test]
+    fn a_kept_vector_is_kept() {
+        expect("llvm.sqrt::a_kept_vector_is_kept", &lower("declare <4 x float> @llvm.sqrt.v4f32(<4 x float>)\n\ndefine <4 x float> @t(<4 x float> %a) {\n  %1 = call <4 x float> @llvm.sqrt.v4f32(<4 x float> %a)\n  ret <4 x float> %1\n}\n", &arm64_neon()), "define <4 x float> @t(<4 x float> %a) {\n  %1 = call <4 x float> @llvm.sqrt.v4f32(<4 x float> %a)\n  ret <4 x float> %1\n}\n");
     }
 }

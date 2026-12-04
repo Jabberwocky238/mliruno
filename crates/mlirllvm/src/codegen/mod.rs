@@ -6,4 +6,4 @@
 pub mod lir;
 mod legal;
 
-pub use legal::{Legal, Pairs, VaList};
+pub use legal::{legalize, DataKind, DataReloc, Layout, Legal, Linkage, MachineData, ModuleData, Pairs, Shape, VaList};

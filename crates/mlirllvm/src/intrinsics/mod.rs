@@ -69,6 +69,7 @@ mod invariant_start;
 mod is_constant;
 mod lifetime_end;
 mod lifetime_start;
+mod load_relative;
 mod log;
 mod log10;
 mod log2;
@@ -694,6 +695,7 @@ fn builtin<'i>() -> Vec<Box<dyn Intrinsic + 'i>> {
         Box::new(is_constant::IsConstant),
         Box::new(lifetime_end::LifetimeEnd),
         Box::new(lifetime_start::LifetimeStart),
+        Box::new(load_relative::LoadRelative),
         Box::new(log::Log),
         Box::new(log10::Log10),
         Box::new(log2::Log2),

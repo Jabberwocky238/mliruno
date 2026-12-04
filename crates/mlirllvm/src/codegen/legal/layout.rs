@@ -141,6 +141,30 @@ impl Layout {
         })
     }
 
+    /// The byte offset of `getelementptr elem, base, indices` (constant indices): the first steps
+    /// over whole `elem`s, the others into structs' fields and arrays' and vectors' elements;
+    /// with the type it ends on.
+    pub fn offset(&self, elem: &Type, indices: &[i64]) -> Result<(i64, Type), Error> {
+        let Some((&first, rest)) = indices.split_first() else { return Ok((0, elem.clone())) };
+        let mut off = first.wrapping_mul(self.size(elem)? as i64);
+        let mut cur = elem.clone();
+        for &i in rest {
+            cur = match self.shape(&cur)? {
+                Shape::Struct(fields, packed) => {
+                    let f = usize::try_from(i).ok().filter(|&f| f < fields.len()).ok_or_else(|| Error(format!("no field {i} in {cur}")))?;
+                    off += self.offsets(&fields, packed)?[f] as i64;
+                    fields[f].clone()
+                }
+                Shape::Array(_, e) | Shape::Vector(_, e) => {
+                    off = off.wrapping_add(i.wrapping_mul(self.size(&e)? as i64));
+                    e
+                }
+                _ => return Err(Error(format!("an index into {cur}"))),
+            };
+        }
+        Ok((off, cur))
+    }
+
     /// Each field's offset in a struct.
     pub fn offsets(&self, fields: &[Type], packed: bool) -> Result<Vec<u64>, Error> {
         let mut out = Vec::with_capacity(fields.len());
@@ -196,6 +220,16 @@ mod tests {
         let p = Type::Named("struct.P".to_string());
         assert_eq!(l.size(&Type::Array(3, alloc::boxed::Box::new(p))).unwrap(), 48);
         assert_eq!(l.size(&Type::Named("struct.O".to_string())).unwrap_err().0, "the struct %struct.O has no body");
+    }
+
+    #[test]
+    fn gep_offsets_step_into_fields_and_elements() {
+        let l = Layout::new(X86_64, 64, &[]);
+        let s = st(vec![Type::I8, Type::Array(4, alloc::boxed::Box::new(Type::I32)), Type::I64]);
+        assert_eq!(l.size(&s).unwrap(), 32);
+        assert_eq!(l.offset(&s, &[1, 1, 2]).unwrap(), (32 + 4 + 8, Type::I32));
+        assert_eq!(l.offset(&s, &[-1]).unwrap().0, -32);
+        assert_eq!(l.offset(&s, &[0, 3]).unwrap_err().0, "no field 3 in { i8, [4 x i32], i64 }");
     }
 
     #[test]

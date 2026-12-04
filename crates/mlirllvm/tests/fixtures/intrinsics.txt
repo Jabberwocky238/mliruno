@@ -264,6 +264,11 @@ llvm.lifetime.start
   params: llvm_anyptr_ty
   props: IntrArgMemOnly NoCapture<ArgNo=1> DefaultAttrs
   target: 
+llvm.load.relative
+  ret: llvm_ptr_ty
+  params: llvm_ptr_ty llvm_anyint_ty
+  props: IntrReadMem IntrArgMemOnly DefaultAttrs
+  target: 
 llvm.log
   ret: llvm_anyfloat_ty
   params: LLVMMatchType<OverloadIndex=0>

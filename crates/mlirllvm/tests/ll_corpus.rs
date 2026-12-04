@@ -44,3 +44,51 @@ fn every_file_reads_and_writes_back() {
     println!("ll corpus: {} files, {} read and written back", all.len(), all.len() - bad.len());
     assert!(bad.is_empty(), "{} of {} files:\n{}", bad.len(), all.len(), bad.join("\n"));
 }
+
+/// What `object`'s targets give the legalizer, by the corpus's directory names (`<format>-<arch>`);
+/// AArch64 with its NEON vectors kept (what `-O1` and up select).
+fn legal(dir: &str) -> Option<mlirllvm::codegen::Legal> {
+    use mlirllvm::codegen::{Legal, Pairs, VaList};
+    let (format, arch) = dir.split_once('-')?;
+    let (bits, va_list, pairs) = match (format, arch) {
+        ("elf" | "macho", "x86_64") => (64, VaList::Struct { size: 24 }, Pairs::None),
+        ("elf", "aarch64") => (64, VaList::Struct { size: 32 }, Pairs::None),
+        ("macho", "arm64") => (64, VaList::Pointer { slot: 8, max_align: 8 }, Pairs::None),
+        ("elf", "mips64el") => (64, VaList::Pointer { slot: 8, max_align: 16 }, Pairs::All),
+        ("elf", "i686") => (32, VaList::Pointer { slot: 4, max_align: 4 }, Pairs::None),
+        ("elf", "mipsel") => (32, VaList::Pointer { slot: 4, max_align: 8 }, Pairs::All),
+        ("elf", "riscv32") => (32, VaList::Pointer { slot: 4, max_align: 8 }, Pairs::Variadic),
+        _ => return None,
+    };
+    let aarch64 = matches!(arch, "aarch64" | "arm64");
+    Some(Legal { ptr_bits: bits, reg_bits: bits, soft_float: arch == "riscv32", va_list, pairs, promote: arch != "arm64", pack_v2f32: arch == "x86_64", fma: aarch64, hw_math: aarch64, vectors: aarch64 })
+}
+
+#[test]
+#[ignore = "needs the corpus: MLIRLLVM_LL_CORPUS=target/accept/ll-corpus (scripts/ll_corpus.sh)"]
+fn every_file_legalizes_for_its_target() {
+    let dir = std::env::var("MLIRLLVM_LL_CORPUS").expect("MLIRLLVM_LL_CORPUS: the directory scripts/ll_corpus.sh wrote");
+    let mut all = Vec::new();
+    files(Path::new(&dir), &mut all);
+    all.sort();
+    let intrinsics = mlirllvm::intrinsics::Intrinsics::builtin();
+    let mut bad = Vec::new();
+    let mut functions = 0;
+    for p in &all {
+        let target = p.parent().and_then(|d| d.file_name()).and_then(|d| d.to_str()).unwrap_or("");
+        let Some(legal) = legal(target) else { continue };
+        let src = std::fs::read_to_string(p).unwrap();
+        let r = mlirllvm::ir::parse(&src).map_err(|e| format!("read: {e}")).and_then(|mut m| {
+            intrinsics.check(&mut m).map_err(|e| format!("check: {e}"))?;
+            intrinsics.lower(&mut m, &legal).map_err(|e| format!("intrinsics: {e}"))?;
+            let fs = mlirllvm::codegen::legalize(&m, &legal, &intrinsics).map_err(|e| format!("legalize: {e}"))?;
+            functions += fs.len();
+            Ok(())
+        });
+        if let Err(e) = r {
+            bad.push(format!("{}: {e}", p.display()));
+        }
+    }
+    println!("ll corpus: {} files, {} legalized ({functions} functions)", all.len(), all.len() - bad.len());
+    assert!(bad.is_empty(), "{} of {} files:\n{}", bad.len(), all.len(), bad.join("\n"));
+}

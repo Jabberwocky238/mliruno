@@ -1,7 +1,6 @@
 //! What a call and a function's entry take from the source's parameter attributes (`byval`,
 //! `sret`, `signext` / `zeroext`) and from the shape of each argument: the scalars an argument is
-//! passed as, and an `ArgAbi` for each (`legal.args` / `legal.params`) for the backend to place
-//! them by its ABI.
+//! passed as, and an [`ArgAbi`] for each for the backend to place them by its ABI.
 //!
 //! - `byval`: the caller copies the struct and passes the copy's words (`ArgAbi::MEMORY`: in the
 //!   stack argument area); the callee's parameter is the address of a copy of those words.
@@ -14,10 +13,10 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use mlirformat::{Attribute, Error, FloatKind, Type};
-
-use super::super::{ArgAbi, Shape};
-use super::{T, Tr, V, int, ptr};
+use super::super::lir::{ArgAbi, BlockId, Val};
+use super::Shape;
+use super::lower::{T, Tr, int, ptr};
+use crate::ir::{Error, FloatKind, ParamAttrs, Type};
 
 /// The parameter attributes the ABI depends on.
 #[derive(Clone, Debug, Default)]
@@ -30,29 +29,9 @@ pub(super) struct Attrs {
 }
 
 impl Attrs {
-    /// The attributes in one entry of an `arg_attrs` / `res_attrs` array.
-    pub fn of(a: Option<&Attribute<'_>>) -> Self {
-        let mut out = Attrs::default();
-        let Some(Attribute::Dict(d)) = a else { return out };
-        for na in d {
-            match (&*na.name, &na.value) {
-                ("llvm.byval", Some(Attribute::Type(t))) => out.byval = Some(t.owned()),
-                ("llvm.sret", _) => out.sret = true,
-                ("llvm.signext", _) => out.sext = true,
-                ("llvm.zeroext", _) => out.zext = true,
-                ("llvm.align", Some(Attribute::Int { lit, .. })) => out.align = lit.parse().ok(),
-                _ => {}
-            }
-        }
-        out
-    }
-
-    /// Every entry of `attr` (`arg_attrs`, `res_attrs`) of `op`.
-    pub fn list(a: Option<&Attribute<'_>>) -> Vec<Self> {
-        match a {
-            Some(Attribute::Array(v)) => v.iter().map(|a| Self::of(Some(a))).collect(),
-            _ => Vec::new(),
-        }
+    pub fn of(a: Option<&ParamAttrs>) -> Self {
+        let Some(a) = a else { return Attrs::default() };
+        Attrs { byval: a.byval().cloned(), sret: a.sret().is_some(), sext: a.signext(), zext: a.zeroext(), align: a.align() }
     }
 }
 
@@ -65,9 +44,9 @@ enum Piece {
 }
 
 impl Tr<'_, '_> {
-    fn pieces(&self, t: &Type<'_>, out: &mut Vec<Piece>) -> Result<(), Error> {
+    fn pieces(&self, t: &T, out: &mut Vec<Piece>) -> Result<(), Error> {
         match self.layout.shape(t)? {
-            Shape::Vector(2, e) if self.legal.pack_v2f32 && matches!(e, Type::Float(FloatKind::F32)) => out.push(Piece::V2F32),
+            Shape::Vector(2, Type::Float(FloatKind::Float)) if self.legal.pack_v2f32 => out.push(Piece::V2F32),
             Shape::Struct(fields, _) => {
                 for f in &fields {
                     self.pieces(f, out)?;
@@ -83,7 +62,7 @@ impl Tr<'_, '_> {
         Ok(())
     }
 
-    fn has_v2f32(&self, t: &Type<'_>) -> Result<bool, Error> {
+    fn has_v2f32(&self, t: &T) -> Result<bool, Error> {
         if !self.legal.pack_v2f32 {
             return Ok(false);
         }
@@ -93,11 +72,11 @@ impl Tr<'_, '_> {
     }
 
     fn v2f32() -> T {
-        Type::vector(&[2], &[], Type::Float(FloatKind::F32))
+        Type::vector(2, Type::Float(FloatKind::Float))
     }
 
     /// The scalars of a value of `t` as passed: each `<2 x float>` the `double` of its bits.
-    pub(super) fn pack(&mut self, t: &Type<'_>, leaves: &[V]) -> Result<Vec<V>, Error> {
+    pub(super) fn pack(&mut self, t: &T, leaves: &[Val]) -> Result<Vec<Val>, Error> {
         if !self.has_v2f32(t)? {
             return Ok(leaves.to_vec());
         }
@@ -111,7 +90,7 @@ impl Tr<'_, '_> {
                     at += n;
                 }
                 Piece::V2F32 => {
-                    let d = self.bitcast(&Self::v2f32(), &Type::Float(FloatKind::F64), &leaves[at..at + 2])?;
+                    let d = self.bitcast(&Self::v2f32(), &Type::Float(FloatKind::Double), &leaves[at..at + 2])?;
                     out.extend(d);
                     at += 2;
                 }
@@ -121,7 +100,7 @@ impl Tr<'_, '_> {
     }
 
     /// The types of the scalars a value of `t` is passed as (`pack`).
-    pub(super) fn packed_types(&self, t: &Type<'_>) -> Result<Vec<T>, Error> {
+    pub(super) fn packed_types(&self, t: &T) -> Result<Vec<T>, Error> {
         let leaves: Vec<T> = self.leaves(t)?.into_iter().map(|(t, _)| t).collect();
         if !self.has_v2f32(t)? {
             return Ok(leaves);
@@ -136,7 +115,7 @@ impl Tr<'_, '_> {
                     at += n;
                 }
                 Piece::V2F32 => {
-                    out.push(Type::Float(FloatKind::F64));
+                    out.push(Type::Float(FloatKind::Double));
                     at += 2;
                 }
             }
@@ -145,7 +124,7 @@ impl Tr<'_, '_> {
     }
 
     /// The inverse of `pack`: the scalars of a value of `t` from those it was passed as.
-    pub(super) fn unpack(&mut self, t: &Type<'_>, passed: &[V]) -> Result<Vec<V>, Error> {
+    pub(super) fn unpack(&mut self, t: &T, passed: &[Val]) -> Result<Vec<Val>, Error> {
         if !self.has_v2f32(t)? {
             return Ok(passed.to_vec());
         }
@@ -159,7 +138,7 @@ impl Tr<'_, '_> {
                     at += n;
                 }
                 Piece::V2F32 => {
-                    let v = self.bitcast(&Type::Float(FloatKind::F64), &Self::v2f32(), &passed[at..at + 1])?;
+                    let v = self.bitcast(&Type::Float(FloatKind::Double), &Self::v2f32(), &passed[at..at + 1])?;
                     out.extend(v);
                     at += 1;
                 }
@@ -169,7 +148,7 @@ impl Tr<'_, '_> {
     }
 
     /// The group an argument of `t` (attributes `a`) makes, its scalars to be marked by `flags`.
-    fn group(&self, t: &Type<'_>, a: &Attrs, group: u32) -> Result<ArgAbi, Error> {
+    fn group(&self, t: &T, a: &Attrs, group: u32) -> Result<ArgAbi, Error> {
         let mut flags = 0;
         if a.sret {
             flags |= ArgAbi::SRET;
@@ -194,11 +173,12 @@ impl Tr<'_, '_> {
         Ok(ArgAbi { group, size, align, flags })
     }
 
-    /// The scalars a call passes for `v` (of type `t`, attributes `a`), each with its `ArgAbi`.
-    pub(super) fn pass(&mut self, v: V, t: &T, a: &Attrs, group: u32, out: &mut Vec<V>, abi: &mut Vec<ArgAbi>) -> Result<(), Error> {
+    /// The scalars a call passes for `leaves` (a value of type `t`, attributes `a`), each with
+    /// its `ArgAbi`.
+    pub(super) fn pass(&mut self, leaves: Vec<Val>, t: &T, a: &Attrs, group: u32, out: &mut Vec<Val>, abi: &mut Vec<ArgAbi>) -> Result<(), Error> {
         if let Some(bt) = &a.byval {
             let (words, align, bytes) = self.byval_words(bt, a)?;
-            let src = self.get(v)?[0];
+            let src = leaves[0];
             let tmp = self.slot(bytes, align);
             let n = self.cint(int(self.legal.ptr_bits), i128::from(self.layout.size(bt)?));
             self.call("memcpy", &[tmp, src, n], &[ptr()]);
@@ -211,7 +191,7 @@ impl Tr<'_, '_> {
             return Ok(());
         }
         let g = self.group(t, a, group)?;
-        let mut leaves = self.get(v)?;
+        let mut leaves = leaves;
         if let Shape::Int(w) = self.layout.shape(t)?
             && w < 32
             && (a.sext || a.zext)
@@ -237,10 +217,10 @@ impl Tr<'_, '_> {
 
     /// The parameters of an entry block for one of the function's (type `t`, attributes `a`):
     /// adds them to `nb`, and returns what makes the old parameter from them (`entry`).
-    pub(super) fn param(&mut self, nb: crate::BlockId, t: &T, a: &Attrs, group: u32, abi: &mut Vec<ArgAbi>) -> Result<Param, Error> {
+    pub(super) fn param(&mut self, nb: BlockId, t: &T, a: &Attrs, group: u32, abi: &mut Vec<ArgAbi>) -> Result<Param, Error> {
         if let Some(bt) = &a.byval {
             let (words, align, bytes) = self.byval_words(bt, a)?;
-            let args: Vec<V> = (0..words).map(|_| self.body.add_arg(nb, int(self.legal.reg_bits))).collect();
+            let args: Vec<Val> = (0..words).map(|_| self.add_param(nb, int(self.legal.reg_bits))).collect();
             for _ in 0..words {
                 abi.push(ArgAbi { group, size: bytes as u32, align: align as u32, flags: ArgAbi::MEMORY | ArgAbi::COMPOSITE });
             }
@@ -248,7 +228,7 @@ impl Tr<'_, '_> {
         }
         let g = self.group(t, a, group)?;
         let tys = self.packed_types(t)?;
-        let args: Vec<V> = tys.into_iter().map(|lt| self.body.add_arg(nb, lt)).collect();
+        let args: Vec<Val> = tys.into_iter().map(|lt| self.add_param(nb, lt)).collect();
         for _ in &args {
             abi.push(g);
         }
@@ -259,7 +239,7 @@ impl Tr<'_, '_> {
     }
 
     /// The old parameter's scalars from what `param` made, emitted at the entry.
-    pub(super) fn entry(&mut self, p: Param) -> Result<Vec<V>, Error> {
+    pub(super) fn entry(&mut self, p: Param) -> Result<Vec<Val>, Error> {
         match p {
             Param::Plain(args) => Ok(args),
             Param::Packed { ty, args } => self.unpack(&ty, &args),
@@ -277,9 +257,9 @@ impl Tr<'_, '_> {
 
 /// A parameter as the entry block receives it (`Tr::param`).
 pub(super) enum Param {
-    Plain(Vec<V>),
-    Packed { ty: T, args: Vec<V> },
-    Byval { words: Vec<V>, align: u64, bytes: u64 },
+    Plain(Vec<Val>),
+    Packed { ty: T, args: Vec<Val> },
+    Byval { words: Vec<Val>, align: u64, bytes: u64 },
 }
 
 /// How a function returns: the old result type, extended (`signext` / `zeroext` of an `i8` /
@@ -288,5 +268,5 @@ pub(super) enum Param {
 pub(super) struct Ret {
     pub ty: Option<T>,
     pub ext: Option<bool>,
-    pub sret: Option<V>,
+    pub sret: Option<Val>,
 }
