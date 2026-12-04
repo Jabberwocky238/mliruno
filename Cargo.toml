@@ -40,6 +40,8 @@ resolver = "3"
 members = [
     "crates/moremath",
     "crates/moremath/macros",
+    "crates/mlircontext",
+    "crates/mlircontext/macros",
     "crates/mlirformat",
     "crates/mlirformat/macros",
     "crates/mlirbytecode",
