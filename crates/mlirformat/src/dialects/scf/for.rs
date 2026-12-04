@@ -67,42 +67,35 @@ pub struct For<'a> {
     pub results: Vec<Type<'a>>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for For<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        let args = p.blocks_of(self.region).first().map(|b| p.args_of(*b));
-        let Some(args) = args.filter(|a| a.len() == 1 + self.init_args.len() && self.results.len() == self.init_args.len()) else {
-            return self.print_generic(p);
+impl<'a> crate::Print<'a> for For<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = For::parts(p.ssa(), op);
+        let args = p.blocks_of(parts.region).first().map(|b| p.args_of(*b));
+        let Some(args) = args.filter(|a| a.len() == 1 + parts.init_args.len() && parts.results.len() == parts.init_args.len()) else {
+            return p.generic(op);
         };
-        p.op_name(Self::spec().name)?;
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
         if self.unsigned_cmp {
             p.write_str(" unsigned")?;
         }
         p.write_char(' ')?;
-        bind(p, &args[..1], &[self.lower_bound])?;
+        bind(p, &args[..1], &[parts.lower_bound])?;
         p.write_str(" to ")?;
-        p.value(self.upper_bound)?;
+        p.value(parts.upper_bound)?;
         p.write_str(" step ")?;
-        p.value(self.step)?;
-        if !self.init_args.is_empty() {
+        p.value(parts.step)?;
+        if !parts.init_args.is_empty() {
             p.write_str(" iter_args(")?;
-            bind(p, &args[1..], &self.init_args)?;
-            write!(p, ") -> ({})", Sep(&self.results, ", "))?;
+            bind(p, &args[1..], &parts.init_args)?;
+            write!(p, ") -> ({})", Sep(&parts.results, ", "))?;
         }
         p.write_char(' ')?;
-        if self.lower_bound_ty != Type::Index {
-            write!(p, " : {} ", self.lower_bound_ty)?;
+        if parts.lower_bound_ty != Type::Index {
+            write!(p, " : {} ", parts.lower_bound_ty)?;
         }
-        p.region_body(self.region, "scf.yield")?;
-        p.attr_dict("", &self.attrs, &[])?;
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for For<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        p.region_body(parts.region, "scf.yield")?;
+        p.attr_dict("", &p.attributes(op), &[])?;
+        p.loc(&None)
     }
 }
 

@@ -20,14 +20,13 @@ pub(super) fn plain<'a, O: crate::Registry<'a>>(p: &Printer<'_, '_, 'a, O>, r: R
     blocks.len() <= max && blocks.iter().all(|b| p.args_of(*b).is_empty())
 }
 
-#[cfg(any())] // phase 4 2c: gated
 /// Writes `%arg = %init` pairs
-pub(super) fn bind<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, args: &[crate::BlockArg<'_>], inits: &[ValueId]) -> fmt::Result {
+pub(super) fn bind<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, args: &[ValueId], inits: &[ValueId]) -> fmt::Result {
     for (i, (a, v)) in args.iter().zip(inits).enumerate() {
         if i > 0 {
             p.write_str(", ")?;
         }
-        p.value(a.value)?;
+        p.value(*a)?;
         p.write_str(" = ")?;
         p.value(*v)?;
     }

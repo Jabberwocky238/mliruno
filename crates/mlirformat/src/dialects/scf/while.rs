@@ -25,33 +25,26 @@ pub struct While<'a> {
     pub results: Vec<Type<'a>>,
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for While<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        let args = p.blocks_of(self.before).first().map(|b| p.args_of(*b));
-        let Some(args) = args.filter(|a| a.len() == self.inits.len()) else {
-            return self.print_generic(p);
-        };
-        p.op_name(Self::spec().name)?;
-        if !self.inits.is_empty() {
-            p.write_str(" (")?;
-            bind(p, &args, &self.inits)?;
-            p.write_char(')')?;
-        }
-        write!(p, " : {} ", Signature(&self.inits_ty, &self.results))?;
-        p.region(self.before, false)?;
-        p.write_str(" do ")?;
-        let after_args = p.blocks_of(self.after).first().is_some_and(|b| !p.args_of(*b).is_empty());
-        p.region(self.after, after_args)?;
-        p.attr_dict("attributes ", &self.attrs, &[])?;
-        p.loc(&self.loc)
-    }
-}
-
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
 impl<'a> crate::Print<'a> for While<'a> {
     fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
+        let parts = While::parts(p.ssa(), op);
+        let args = p.blocks_of(parts.before).first().map(|b| p.args_of(*b));
+        let Some(args) = args.filter(|a| a.len() == parts.inits.len()) else {
+            return p.generic(op);
+        };
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        if !parts.inits.is_empty() {
+            p.write_str(" (")?;
+            bind(p, &args, &parts.inits)?;
+            p.write_char(')')?;
+        }
+        write!(p, " : {} ", Signature(&parts.inits_ty, &parts.results))?;
+        p.region(parts.before, false)?;
+        p.write_str(" do ")?;
+        let after_args = p.blocks_of(parts.after).first().is_some_and(|b| !p.args_of(*b).is_empty());
+        p.region(parts.after, after_args)?;
+        p.attr_dict("attributes ", &p.attributes(op), &[])?;
+        p.loc(&None)
     }
 }
 
