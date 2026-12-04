@@ -19,3 +19,35 @@ pub struct TosaLogOp<'a> {
     pub input1: ValueId,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept tosa_log_doc {
+            input: r#"spirv.ARM.Graph @g(%input1: !spirv.arm.tensor<45x43x36xf16>) -> !spirv.arm.tensor<45x43x36xf16> {
+  %0 = spirv.Tosa.Log %input1 : !spirv.arm.tensor<45x43x36xf16> -> !spirv.arm.tensor<45x43x36xf16>
+  spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<45x43x36xf16>
+}
+"#,
+            custom: r#"module {
+  spirv.ARM.Graph @g(%arg0: !spirv.arm.tensor<45x43x36xf16>) -> !spirv.arm.tensor<45x43x36xf16> {
+    %0 = spirv.Tosa.Log %arg0 : !spirv.arm.tensor<45x43x36xf16> -> !spirv.arm.tensor<45x43x36xf16>
+    spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<45x43x36xf16>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.ARM.Graph"() <{function_type = (!spirv.arm.tensor<45x43x36xf16>) -> !spirv.arm.tensor<45x43x36xf16>, sym_name = "g"}> ({
+  ^bb0(%arg0: !spirv.arm.tensor<45x43x36xf16>):
+    %0 = "spirv.Tosa.Log"(%arg0) : (!spirv.arm.tensor<45x43x36xf16>) -> !spirv.arm.tensor<45x43x36xf16>
+    "spirv.ARM.GraphOutputs"(%0) : (!spirv.arm.tensor<45x43x36xf16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

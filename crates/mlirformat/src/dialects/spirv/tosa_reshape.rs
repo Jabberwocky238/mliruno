@@ -26,3 +26,35 @@ pub struct TosaReshapeOp<'a> {
     pub shape_ty: Type<'a>,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept tosa_reshape_doc {
+            input: r#"spirv.ARM.Graph @g(%input1: !spirv.arm.tensor<25x6x29x35xi16>, %shape: !spirv.arm.tensor<4xi32>) -> !spirv.arm.tensor<125x6x7x29xi16> {
+  %1 = spirv.Tosa.Reshape %input1, %shape : !spirv.arm.tensor<25x6x29x35xi16>, !spirv.arm.tensor<4xi32> -> !spirv.arm.tensor<125x6x7x29xi16>
+  spirv.ARM.GraphOutputs %1 : !spirv.arm.tensor<125x6x7x29xi16>
+}
+"#,
+            custom: r#"module {
+  spirv.ARM.Graph @g(%arg0: !spirv.arm.tensor<25x6x29x35xi16>, %arg1: !spirv.arm.tensor<4xi32>) -> !spirv.arm.tensor<125x6x7x29xi16> {
+    %0 = spirv.Tosa.Reshape %arg0, %arg1 : !spirv.arm.tensor<25x6x29x35xi16>, !spirv.arm.tensor<4xi32> -> !spirv.arm.tensor<125x6x7x29xi16>
+    spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<125x6x7x29xi16>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.ARM.Graph"() <{function_type = (!spirv.arm.tensor<25x6x29x35xi16>, !spirv.arm.tensor<4xi32>) -> !spirv.arm.tensor<125x6x7x29xi16>, sym_name = "g"}> ({
+  ^bb0(%arg0: !spirv.arm.tensor<25x6x29x35xi16>, %arg1: !spirv.arm.tensor<4xi32>):
+    %0 = "spirv.Tosa.Reshape"(%arg0, %arg1) : (!spirv.arm.tensor<25x6x29x35xi16>, !spirv.arm.tensor<4xi32>) -> !spirv.arm.tensor<125x6x7x29xi16>
+    "spirv.ARM.GraphOutputs"(%0) : (!spirv.arm.tensor<125x6x7x29xi16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

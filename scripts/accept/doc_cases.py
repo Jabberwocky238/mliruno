@@ -66,10 +66,24 @@ def token_at(text, line, col):
     return m[0] if m else None
 
 
-def wrapped(body, args):
+def wrapped(body, args, graph=None):
+    """`body` in a function of arguments `args`; with `graph` (the value it outputs and its
+    type), in a `spirv.ARM.Graph` (where the TOSA ops of SPIR-V have to be)"""
     sig = ", ".join(f"{v}: {t}" for v, t in args.items())
     inner = "".join("  " + l + "\n" if l else "\n" for l in body.rstrip("\n").split("\n"))
+    if graph:
+        out, ty = graph
+        return f"spirv.ARM.Graph @g({sig}) -> {ty} {{\n{inner}  spirv.ARM.GraphOutputs {out} : {ty}\n}}\n"
     return f"func.func @f({sig}) {{\n{inner}  return\n}}\n"
+
+
+def last_defined(body):
+    """The first value the last line of `body` that defines one defines"""
+    for line in reversed(body.rstrip("\n").split("\n")):
+        m = re.match(r"\s*(%[\w$.-]+)(?::\d+)?\s*(?:,\s*%[\w$.-]+\s*)*=", line)
+        if m:
+            return m[1]
+    return None
 
 
 def accepted(text, name):
@@ -83,15 +97,18 @@ def accepted(text, name):
     return custom, generic
 
 
+GRAPH = "op must appear in a spirv.ARM.Graph"
+
+
 def try_example(body, name):
     if "..." in body:
         return None
     got = accepted(body, name)
     if got:
         return body, got
-    args = {}
-    for _ in range(24):
-        text = wrapped(body, args)
+    args, graph = {}, None
+    for _ in range(32):
+        text = wrapped(body, args, graph)
         rc, err = opt_err(text)
         if rc == 0:
             got = accepted(text, name)
@@ -106,6 +123,12 @@ def try_example(body, name):
         m = EXPECTS.search(err)
         if m and m[3] in args and args[m[3]] == m[5]:
             args[m[3]] = m[4]
+            continue
+        if m and graph and m[3] == graph[0] and graph[1] == "none" and m[4] == "none":
+            graph = (graph[0], m[5])
+            continue
+        if GRAPH in err and graph is None and last_defined(body):
+            graph = (last_defined(body), "none")
             continue
         return None
     return None

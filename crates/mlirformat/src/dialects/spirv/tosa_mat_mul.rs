@@ -34,3 +34,35 @@ pub struct TosaMatMulOp<'a> {
     pub b_zp_ty: Type<'a>,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept tosa_matmul_doc {
+            input: r#"spirv.ARM.Graph @g(%A: !spirv.arm.tensor<8x2x3xi8>, %B: !spirv.arm.tensor<8x3x8xi8>, %A_zp: !spirv.arm.tensor<1xi8>, %B_zp: !spirv.arm.tensor<1xi8>) -> !spirv.arm.tensor<8x2x8xi32> {
+  %2 = spirv.Tosa.MatMul %A, %B, %A_zp, %B_zp : !spirv.arm.tensor<8x2x3xi8>, !spirv.arm.tensor<8x3x8xi8>, !spirv.arm.tensor<1xi8>, !spirv.arm.tensor<1xi8> -> !spirv.arm.tensor<8x2x8xi32>
+  spirv.ARM.GraphOutputs %2 : !spirv.arm.tensor<8x2x8xi32>
+}
+"#,
+            custom: r#"module {
+  spirv.ARM.Graph @g(%arg0: !spirv.arm.tensor<8x2x3xi8>, %arg1: !spirv.arm.tensor<8x3x8xi8>, %arg2: !spirv.arm.tensor<1xi8>, %arg3: !spirv.arm.tensor<1xi8>) -> !spirv.arm.tensor<8x2x8xi32> {
+    %0 = spirv.Tosa.MatMul %arg0, %arg1, %arg2, %arg3 : !spirv.arm.tensor<8x2x3xi8>, !spirv.arm.tensor<8x3x8xi8>, !spirv.arm.tensor<1xi8>, !spirv.arm.tensor<1xi8> -> !spirv.arm.tensor<8x2x8xi32>
+    spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<8x2x8xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.ARM.Graph"() <{function_type = (!spirv.arm.tensor<8x2x3xi8>, !spirv.arm.tensor<8x3x8xi8>, !spirv.arm.tensor<1xi8>, !spirv.arm.tensor<1xi8>) -> !spirv.arm.tensor<8x2x8xi32>, sym_name = "g"}> ({
+  ^bb0(%arg0: !spirv.arm.tensor<8x2x3xi8>, %arg1: !spirv.arm.tensor<8x3x8xi8>, %arg2: !spirv.arm.tensor<1xi8>, %arg3: !spirv.arm.tensor<1xi8>):
+    %0 = "spirv.Tosa.MatMul"(%arg0, %arg1, %arg2, %arg3) : (!spirv.arm.tensor<8x2x3xi8>, !spirv.arm.tensor<8x3x8xi8>, !spirv.arm.tensor<1xi8>, !spirv.arm.tensor<1xi8>) -> !spirv.arm.tensor<8x2x8xi32>
+    "spirv.ARM.GraphOutputs"(%0) : (!spirv.arm.tensor<8x2x8xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -101,3 +101,45 @@ pub struct MmaSpBlockScaleOp<'a> {
     pub thread_id_b_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept mma_sp_block_scale_doc {
+            input: r#"func.func @f(%a0: vector<2xf16>, %a1: vector<2xf16>, %b0: vector<2xf16>, %b1: vector<2xf16>, %c0: vector<2xf32>, %c1: vector<2xf32>, %meta: i32, %sel: i32, %scaleAData: i32, %byteIdA: i16, %threadIdA: i16, %scaleBData: i32, %byteIdB: i16, %threadIdB: i16) {
+  %d = nvvm.mma.sp.block_scale A[%a0, %a1] B[%b0, %b1] C[%c0, %c1]
+                               sparseMetadata[%meta] selector[%sel]
+                               scaleA[%scaleAData, %byteIdA, %threadIdA]
+                               scaleB[%scaleBData, %byteIdB, %threadIdB]
+                               {shape = #nvvm.shape<m = 16, n = 8, k = 128>,
+                                multiplicandAPtxType = #nvvm.mma_type<e2m1>,
+                                multiplicandBPtxType = #nvvm.mma_type<e2m1>,
+                                scaleVecSize = #nvvm.scale_vec_size<x2>,
+                                blockScaleFormat = #nvvm.block_scale_format<ue8m0>,
+                                kind = #nvvm.block_scale_kind<mxf4>}
+      : (vector<2xf16>, vector<2xf16>, vector<2xf32>) -> !llvm.struct<(f32, f32)>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: vector<2xf16>, %arg1: vector<2xf16>, %arg2: vector<2xf16>, %arg3: vector<2xf16>, %arg4: vector<2xf32>, %arg5: vector<2xf32>, %arg6: i32, %arg7: i32, %arg8: i32, %arg9: i16, %arg10: i16, %arg11: i32, %arg12: i16, %arg13: i16) {
+    %0 = nvvm.mma.sp.block_scale A[%arg0, %arg1] B[%arg2, %arg3] C[%arg4, %arg5] sparseMetadata[%arg6] selector[%arg7] scaleA[%arg8, %arg9, %arg10] scaleB[%arg11, %arg12, %arg13] {blockScaleFormat = #nvvm.block_scale_format<ue8m0>, kind = #nvvm.block_scale_kind<mxf4>, orderedMetadata, scaleVecSize = #nvvm.scale_vec_size<x2>, shape = #nvvm.shape<m = 16, n = 8, k = 128>} : (vector<2xf16>, vector<2xf16>, vector<2xf32>) -> !llvm.struct<(f32, f32)>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf32>, vector<2xf32>, i32, i32, i32, i16, i16, i32, i16, i16) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: vector<2xf16>, %arg1: vector<2xf16>, %arg2: vector<2xf16>, %arg3: vector<2xf16>, %arg4: vector<2xf32>, %arg5: vector<2xf32>, %arg6: i32, %arg7: i32, %arg8: i32, %arg9: i16, %arg10: i16, %arg11: i32, %arg12: i16, %arg13: i16):
+    %0 = "nvvm.mma.sp.block_scale"(%arg0, %arg1, %arg2, %arg3, %arg4, %arg5, %arg6, %arg7, %arg8, %arg9, %arg10, %arg11, %arg12, %arg13) <{blockScaleFormat = #nvvm.block_scale_format<ue8m0>, kind = #nvvm.block_scale_kind<mxf4>, multiplicandAPtxType = #nvvm.mma_type<e2m1>, multiplicandBPtxType = #nvvm.mma_type<e2m1>, operandSegmentSizes = array<i32: 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1>, orderedMetadata, scaleVecSize = #nvvm.scale_vec_size<x2>, shape = #nvvm.shape<m = 16, n = 8, k = 128>}> : (vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf32>, vector<2xf32>, i32, i32, i32, i16, i16, i32, i16, i16) -> !llvm.struct<(f32, f32)>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

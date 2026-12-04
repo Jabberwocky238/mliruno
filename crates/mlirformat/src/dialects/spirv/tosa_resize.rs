@@ -61,3 +61,35 @@ pub struct TosaResizeOp<'a> {
     pub border_ty: Type<'a>,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept tosa_resize_doc {
+            input: r#"spirv.ARM.Graph @g(%input: !spirv.arm.tensor<1x1x31x55xi8>, %scale: !spirv.arm.tensor<4xi32>, %offset: !spirv.arm.tensor<2xi32>, %border: !spirv.arm.tensor<2xi32>) -> !spirv.arm.tensor<1x1x278x55xi8> {
+  %4 = spirv.Tosa.Resize mode = <NearestNeighbor>, %input, %scale, %offset, %border : !spirv.arm.tensor<1x1x31x55xi8>, !spirv.arm.tensor<4xi32>, !spirv.arm.tensor<2xi32>, !spirv.arm.tensor<2xi32> -> !spirv.arm.tensor<1x1x278x55xi8>
+  spirv.ARM.GraphOutputs %4 : !spirv.arm.tensor<1x1x278x55xi8>
+}
+"#,
+            custom: r#"module {
+  spirv.ARM.Graph @g(%arg0: !spirv.arm.tensor<1x1x31x55xi8>, %arg1: !spirv.arm.tensor<4xi32>, %arg2: !spirv.arm.tensor<2xi32>, %arg3: !spirv.arm.tensor<2xi32>) -> !spirv.arm.tensor<1x1x278x55xi8> {
+    %0 = spirv.Tosa.Resize mode = <NearestNeighbor>, %arg0, %arg1, %arg2, %arg3 : !spirv.arm.tensor<1x1x31x55xi8>, !spirv.arm.tensor<4xi32>, !spirv.arm.tensor<2xi32>, !spirv.arm.tensor<2xi32> -> !spirv.arm.tensor<1x1x278x55xi8>
+    spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<1x1x278x55xi8>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.ARM.Graph"() <{function_type = (!spirv.arm.tensor<1x1x31x55xi8>, !spirv.arm.tensor<4xi32>, !spirv.arm.tensor<2xi32>, !spirv.arm.tensor<2xi32>) -> !spirv.arm.tensor<1x1x278x55xi8>, sym_name = "g"}> ({
+  ^bb0(%arg0: !spirv.arm.tensor<1x1x31x55xi8>, %arg1: !spirv.arm.tensor<4xi32>, %arg2: !spirv.arm.tensor<2xi32>, %arg3: !spirv.arm.tensor<2xi32>):
+    %0 = "spirv.Tosa.Resize"(%arg0, %arg1, %arg2, %arg3) <{mode = #spirv.tosa_ext_resize_mode_type<NearestNeighbor>}> : (!spirv.arm.tensor<1x1x31x55xi8>, !spirv.arm.tensor<4xi32>, !spirv.arm.tensor<2xi32>, !spirv.arm.tensor<2xi32>) -> !spirv.arm.tensor<1x1x278x55xi8>
+    "spirv.ARM.GraphOutputs"(%0) : (!spirv.arm.tensor<1x1x278x55xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

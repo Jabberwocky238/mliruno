@@ -25,3 +25,35 @@ pub struct TosaEqualOp<'a> {
     pub input2_ty: Type<'a>,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept tosa_equal_doc {
+            input: r#"spirv.ARM.Graph @g(%input1: !spirv.arm.tensor<51x28x59xi32>, %input2: !spirv.arm.tensor<51x1x59xi32>) -> !spirv.arm.tensor<51x28x59xi1> {
+  %0 = spirv.Tosa.Equal %input1, %input2 : !spirv.arm.tensor<51x28x59xi32>, !spirv.arm.tensor<51x1x59xi32> -> !spirv.arm.tensor<51x28x59xi1>
+  spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<51x28x59xi1>
+}
+"#,
+            custom: r#"module {
+  spirv.ARM.Graph @g(%arg0: !spirv.arm.tensor<51x28x59xi32>, %arg1: !spirv.arm.tensor<51x1x59xi32>) -> !spirv.arm.tensor<51x28x59xi1> {
+    %0 = spirv.Tosa.Equal %arg0, %arg1 : !spirv.arm.tensor<51x28x59xi32>, !spirv.arm.tensor<51x1x59xi32> -> !spirv.arm.tensor<51x28x59xi1>
+    spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<51x28x59xi1>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.ARM.Graph"() <{function_type = (!spirv.arm.tensor<51x28x59xi32>, !spirv.arm.tensor<51x1x59xi32>) -> !spirv.arm.tensor<51x28x59xi1>, sym_name = "g"}> ({
+  ^bb0(%arg0: !spirv.arm.tensor<51x28x59xi32>, %arg1: !spirv.arm.tensor<51x1x59xi32>):
+    %0 = "spirv.Tosa.Equal"(%arg0, %arg1) : (!spirv.arm.tensor<51x28x59xi32>, !spirv.arm.tensor<51x1x59xi32>) -> !spirv.arm.tensor<51x28x59xi1>
+    "spirv.ARM.GraphOutputs"(%0) : (!spirv.arm.tensor<51x28x59xi1>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

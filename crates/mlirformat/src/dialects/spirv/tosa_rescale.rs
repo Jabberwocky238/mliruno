@@ -64,3 +64,35 @@ pub struct TosaRescaleOp<'a> {
     pub output_zp_ty: Type<'a>,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept tosa_rescale_doc {
+            input: r#"spirv.ARM.Graph @g(%input: !spirv.arm.tensor<17x29x19xi16>, %multiplier: !spirv.arm.tensor<1xi32>, %shift: !spirv.arm.tensor<1xi8>, %input_zp: !spirv.arm.tensor<1xi16>, %output_zp: !spirv.arm.tensor<1xi16>) -> !spirv.arm.tensor<17x29x19xi16> {
+  %9 = spirv.Tosa.Rescale scale32 = true, rounding_mode = <DoubleRound>, per_channel = false, input_unsigned = false, output_unsigned = true, %input, %multiplier, %shift, %input_zp, %output_zp : !spirv.arm.tensor<17x29x19xi16>, !spirv.arm.tensor<1xi32>, !spirv.arm.tensor<1xi8>, !spirv.arm.tensor<1xi16>, !spirv.arm.tensor<1xi16> -> !spirv.arm.tensor<17x29x19xi16>
+  spirv.ARM.GraphOutputs %9 : !spirv.arm.tensor<17x29x19xi16>
+}
+"#,
+            custom: r#"module {
+  spirv.ARM.Graph @g(%arg0: !spirv.arm.tensor<17x29x19xi16>, %arg1: !spirv.arm.tensor<1xi32>, %arg2: !spirv.arm.tensor<1xi8>, %arg3: !spirv.arm.tensor<1xi16>, %arg4: !spirv.arm.tensor<1xi16>) -> !spirv.arm.tensor<17x29x19xi16> {
+    %0 = spirv.Tosa.Rescale scale32 = true, rounding_mode = <DoubleRound>, per_channel = false, input_unsigned = false, output_unsigned = true, %arg0, %arg1, %arg2, %arg3, %arg4 : !spirv.arm.tensor<17x29x19xi16>, !spirv.arm.tensor<1xi32>, !spirv.arm.tensor<1xi8>, !spirv.arm.tensor<1xi16>, !spirv.arm.tensor<1xi16> -> !spirv.arm.tensor<17x29x19xi16>
+    spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<17x29x19xi16>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.ARM.Graph"() <{function_type = (!spirv.arm.tensor<17x29x19xi16>, !spirv.arm.tensor<1xi32>, !spirv.arm.tensor<1xi8>, !spirv.arm.tensor<1xi16>, !spirv.arm.tensor<1xi16>) -> !spirv.arm.tensor<17x29x19xi16>, sym_name = "g"}> ({
+  ^bb0(%arg0: !spirv.arm.tensor<17x29x19xi16>, %arg1: !spirv.arm.tensor<1xi32>, %arg2: !spirv.arm.tensor<1xi8>, %arg3: !spirv.arm.tensor<1xi16>, %arg4: !spirv.arm.tensor<1xi16>):
+    %0 = "spirv.Tosa.Rescale"(%arg0, %arg1, %arg2, %arg3, %arg4) <{input_unsigned = false, output_unsigned = true, per_channel = false, rounding_mode = #spirv.tosa_ext_rounding_mode_type<DoubleRound>, scale32 = true}> : (!spirv.arm.tensor<17x29x19xi16>, !spirv.arm.tensor<1xi32>, !spirv.arm.tensor<1xi8>, !spirv.arm.tensor<1xi16>, !spirv.arm.tensor<1xi16>) -> !spirv.arm.tensor<17x29x19xi16>
+    "spirv.ARM.GraphOutputs"(%0) : (!spirv.arm.tensor<17x29x19xi16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

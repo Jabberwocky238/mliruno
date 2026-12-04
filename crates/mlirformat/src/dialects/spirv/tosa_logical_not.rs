@@ -19,3 +19,35 @@ pub struct TosaLogicalNotOp<'a> {
     pub input1: ValueId,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept tosa_logicalnot_doc {
+            input: r#"spirv.ARM.Graph @g(%input1: !spirv.arm.tensor<54x26x10xi1>) -> !spirv.arm.tensor<54x26x10xi1> {
+  %0 = spirv.Tosa.LogicalNot %input1 : !spirv.arm.tensor<54x26x10xi1> -> !spirv.arm.tensor<54x26x10xi1>
+  spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<54x26x10xi1>
+}
+"#,
+            custom: r#"module {
+  spirv.ARM.Graph @g(%arg0: !spirv.arm.tensor<54x26x10xi1>) -> !spirv.arm.tensor<54x26x10xi1> {
+    %0 = spirv.Tosa.LogicalNot %arg0 : !spirv.arm.tensor<54x26x10xi1> -> !spirv.arm.tensor<54x26x10xi1>
+    spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<54x26x10xi1>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.ARM.Graph"() <{function_type = (!spirv.arm.tensor<54x26x10xi1>) -> !spirv.arm.tensor<54x26x10xi1>, sym_name = "g"}> ({
+  ^bb0(%arg0: !spirv.arm.tensor<54x26x10xi1>):
+    %0 = "spirv.Tosa.LogicalNot"(%arg0) : (!spirv.arm.tensor<54x26x10xi1>) -> !spirv.arm.tensor<54x26x10xi1>
+    "spirv.ARM.GraphOutputs"(%0) : (!spirv.arm.tensor<54x26x10xi1>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

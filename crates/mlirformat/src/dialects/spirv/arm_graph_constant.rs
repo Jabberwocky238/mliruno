@@ -25,3 +25,34 @@ pub struct GraphConstantARMOp<'a> {
     pub graph_constant_id: Attribute<'a>,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept arm_graphconstant_doc {
+            input: r#"spirv.ARM.Graph @g() -> !spirv.arm.tensor<2x3xi16> {
+  %0 = spirv.ARM.GraphConstant { graph_constant_id = 42 : i32 } : !spirv.arm.tensor<2x3xi16>
+  spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<2x3xi16>
+}
+"#,
+            custom: r#"module {
+  spirv.ARM.Graph @g() -> !spirv.arm.tensor<2x3xi16> {
+    %0 = spirv.ARM.GraphConstant {graph_constant_id = 42 : i32} : !spirv.arm.tensor<2x3xi16>
+    spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<2x3xi16>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.ARM.Graph"() <{function_type = () -> !spirv.arm.tensor<2x3xi16>, sym_name = "g"}> ({
+    %0 = "spirv.ARM.GraphConstant"() <{graph_constant_id = 42 : i32}> : () -> !spirv.arm.tensor<2x3xi16>
+    "spirv.ARM.GraphOutputs"(%0) : (!spirv.arm.tensor<2x3xi16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

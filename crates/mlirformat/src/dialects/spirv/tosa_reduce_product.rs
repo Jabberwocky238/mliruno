@@ -22,3 +22,35 @@ pub struct TosaReduceProductOp<'a> {
     pub input_ty: Type<'a>,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept tosa_reduceproduct_doc {
+            input: r#"spirv.ARM.Graph @g(%input1: !spirv.arm.tensor<2x16x25xf16>) -> !spirv.arm.tensor<2x16x1xf16> {
+  %1 = spirv.Tosa.ReduceProduct axis = 2, %input1 : !spirv.arm.tensor<2x16x25xf16> -> !spirv.arm.tensor<2x16x1xf16>
+  spirv.ARM.GraphOutputs %1 : !spirv.arm.tensor<2x16x1xf16>
+}
+"#,
+            custom: r#"module {
+  spirv.ARM.Graph @g(%arg0: !spirv.arm.tensor<2x16x25xf16>) -> !spirv.arm.tensor<2x16x1xf16> {
+    %0 = spirv.Tosa.ReduceProduct axis = 2, %arg0 : !spirv.arm.tensor<2x16x25xf16> -> !spirv.arm.tensor<2x16x1xf16>
+    spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<2x16x1xf16>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.ARM.Graph"() <{function_type = (!spirv.arm.tensor<2x16x25xf16>) -> !spirv.arm.tensor<2x16x1xf16>, sym_name = "g"}> ({
+  ^bb0(%arg0: !spirv.arm.tensor<2x16x25xf16>):
+    %0 = "spirv.Tosa.ReduceProduct"(%arg0) <{axis = 2 : i32}> : (!spirv.arm.tensor<2x16x25xf16>) -> !spirv.arm.tensor<2x16x1xf16>
+    "spirv.ARM.GraphOutputs"(%0) : (!spirv.arm.tensor<2x16x1xf16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

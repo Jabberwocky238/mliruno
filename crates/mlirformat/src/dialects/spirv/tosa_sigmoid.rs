@@ -22,3 +22,35 @@ pub struct TosaSigmoidOp<'a> {
     pub input: ValueId,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept tosa_sigmoid_doc {
+            input: r#"spirv.ARM.Graph @g(%input: !spirv.arm.tensor<28x43x45xf32>) -> !spirv.arm.tensor<28x43x45xf32> {
+  %0 = spirv.Tosa.Sigmoid %input : !spirv.arm.tensor<28x43x45xf32> -> !spirv.arm.tensor<28x43x45xf32>
+  spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<28x43x45xf32>
+}
+"#,
+            custom: r#"module {
+  spirv.ARM.Graph @g(%arg0: !spirv.arm.tensor<28x43x45xf32>) -> !spirv.arm.tensor<28x43x45xf32> {
+    %0 = spirv.Tosa.Sigmoid %arg0 : !spirv.arm.tensor<28x43x45xf32> -> !spirv.arm.tensor<28x43x45xf32>
+    spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<28x43x45xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.ARM.Graph"() <{function_type = (!spirv.arm.tensor<28x43x45xf32>) -> !spirv.arm.tensor<28x43x45xf32>, sym_name = "g"}> ({
+  ^bb0(%arg0: !spirv.arm.tensor<28x43x45xf32>):
+    %0 = "spirv.Tosa.Sigmoid"(%arg0) : (!spirv.arm.tensor<28x43x45xf32>) -> !spirv.arm.tensor<28x43x45xf32>
+    "spirv.ARM.GraphOutputs"(%0) : (!spirv.arm.tensor<28x43x45xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

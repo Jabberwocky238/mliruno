@@ -19,3 +19,35 @@ pub struct TosaFloorOp<'a> {
     pub input1: ValueId,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept tosa_floor_doc {
+            input: r#"spirv.ARM.Graph @g(%input1: !spirv.arm.tensor<40x52x42xf32>) -> !spirv.arm.tensor<40x52x42xf32> {
+  %0 = spirv.Tosa.Floor %input1 : !spirv.arm.tensor<40x52x42xf32> -> !spirv.arm.tensor<40x52x42xf32>
+  spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<40x52x42xf32>
+}
+"#,
+            custom: r#"module {
+  spirv.ARM.Graph @g(%arg0: !spirv.arm.tensor<40x52x42xf32>) -> !spirv.arm.tensor<40x52x42xf32> {
+    %0 = spirv.Tosa.Floor %arg0 : !spirv.arm.tensor<40x52x42xf32> -> !spirv.arm.tensor<40x52x42xf32>
+    spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<40x52x42xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.ARM.Graph"() <{function_type = (!spirv.arm.tensor<40x52x42xf32>) -> !spirv.arm.tensor<40x52x42xf32>, sym_name = "g"}> ({
+  ^bb0(%arg0: !spirv.arm.tensor<40x52x42xf32>):
+    %0 = "spirv.Tosa.Floor"(%arg0) : (!spirv.arm.tensor<40x52x42xf32>) -> !spirv.arm.tensor<40x52x42xf32>
+    "spirv.ARM.GraphOutputs"(%0) : (!spirv.arm.tensor<40x52x42xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -32,3 +32,35 @@ pub struct TosaArithmeticRightShiftOp<'a> {
     pub input2_ty: Type<'a>,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept tosa_arithmeticrightshift_doc {
+            input: r#"spirv.ARM.Graph @g(%input1: !spirv.arm.tensor<1x47x22xi16>, %shift: !spirv.arm.tensor<49x47x22xi16>) -> !spirv.arm.tensor<49x47x22xi16> {
+  %1 = spirv.Tosa.ArithmeticRightShift round = true, %input1, %shift : !spirv.arm.tensor<1x47x22xi16>, !spirv.arm.tensor<49x47x22xi16> -> !spirv.arm.tensor<49x47x22xi16>
+  spirv.ARM.GraphOutputs %1 : !spirv.arm.tensor<49x47x22xi16>
+}
+"#,
+            custom: r#"module {
+  spirv.ARM.Graph @g(%arg0: !spirv.arm.tensor<1x47x22xi16>, %arg1: !spirv.arm.tensor<49x47x22xi16>) -> !spirv.arm.tensor<49x47x22xi16> {
+    %0 = spirv.Tosa.ArithmeticRightShift round = true, %arg0, %arg1 : !spirv.arm.tensor<1x47x22xi16>, !spirv.arm.tensor<49x47x22xi16> -> !spirv.arm.tensor<49x47x22xi16>
+    spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<49x47x22xi16>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.ARM.Graph"() <{function_type = (!spirv.arm.tensor<1x47x22xi16>, !spirv.arm.tensor<49x47x22xi16>) -> !spirv.arm.tensor<49x47x22xi16>, sym_name = "g"}> ({
+  ^bb0(%arg0: !spirv.arm.tensor<1x47x22xi16>, %arg1: !spirv.arm.tensor<49x47x22xi16>):
+    %0 = "spirv.Tosa.ArithmeticRightShift"(%arg0, %arg1) <{round = true}> : (!spirv.arm.tensor<1x47x22xi16>, !spirv.arm.tensor<49x47x22xi16>) -> !spirv.arm.tensor<49x47x22xi16>
+    "spirv.ARM.GraphOutputs"(%0) : (!spirv.arm.tensor<49x47x22xi16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

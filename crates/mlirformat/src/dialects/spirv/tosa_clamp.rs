@@ -29,3 +29,35 @@ pub struct TosaClampOp<'a> {
     pub nan_mode: Attribute<'a>,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept tosa_clamp_doc {
+            input: r#"spirv.ARM.Graph @g(%input: !spirv.arm.tensor<27x44x55xi8>) -> !spirv.arm.tensor<27x44x55xi8> {
+  %3 = spirv.Tosa.Clamp min_val = -102 : i8, max_val = -100 : i8, nan_mode = <Propagate>, %input : !spirv.arm.tensor<27x44x55xi8> -> !spirv.arm.tensor<27x44x55xi8>
+  spirv.ARM.GraphOutputs %3 : !spirv.arm.tensor<27x44x55xi8>
+}
+"#,
+            custom: r#"module {
+  spirv.ARM.Graph @g(%arg0: !spirv.arm.tensor<27x44x55xi8>) -> !spirv.arm.tensor<27x44x55xi8> {
+    %0 = spirv.Tosa.Clamp min_val = -102 : i8, max_val = -100 : i8, nan_mode = <Propagate>, %arg0 : !spirv.arm.tensor<27x44x55xi8> -> !spirv.arm.tensor<27x44x55xi8>
+    spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<27x44x55xi8>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.ARM.Graph"() <{function_type = (!spirv.arm.tensor<27x44x55xi8>) -> !spirv.arm.tensor<27x44x55xi8>, sym_name = "g"}> ({
+  ^bb0(%arg0: !spirv.arm.tensor<27x44x55xi8>):
+    %0 = "spirv.Tosa.Clamp"(%arg0) <{max_val = -100 : i8, min_val = -102 : i8, nan_mode = #spirv.tosa_ext_nan_propagation_mode_type<Propagate>}> : (!spirv.arm.tensor<27x44x55xi8>) -> !spirv.arm.tensor<27x44x55xi8>
+    "spirv.ARM.GraphOutputs"(%0) : (!spirv.arm.tensor<27x44x55xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -47,3 +47,35 @@ pub struct TosaConv2DOp<'a> {
     pub weight_zp_ty: Type<'a>,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept tosa_conv2d_doc {
+            input: r#"spirv.ARM.Graph @g(%input: !spirv.arm.tensor<1x65535x3x1xi8>, %weight: !spirv.arm.tensor<7x1x1x1xi8>, %bias: !spirv.arm.tensor<1xi32>, %input_zp: !spirv.arm.tensor<1xi8>, %weight_zp: !spirv.arm.tensor<1xi8>) -> !spirv.arm.tensor<1x65536x2x7xi32> {
+  %7 = spirv.Tosa.Conv2D pad = [1, 0, 0, 0], stride = [1, 2], dilation = [7, 1], acc_type = <INT32>, local_bound = false, %input, %weight, %bias, %input_zp, %weight_zp : !spirv.arm.tensor<1x65535x3x1xi8>, !spirv.arm.tensor<7x1x1x1xi8>, !spirv.arm.tensor<1xi32>, !spirv.arm.tensor<1xi8>, !spirv.arm.tensor<1xi8> -> !spirv.arm.tensor<1x65536x2x7xi32>
+  spirv.ARM.GraphOutputs %7 : !spirv.arm.tensor<1x65536x2x7xi32>
+}
+"#,
+            custom: r#"module {
+  spirv.ARM.Graph @g(%arg0: !spirv.arm.tensor<1x65535x3x1xi8>, %arg1: !spirv.arm.tensor<7x1x1x1xi8>, %arg2: !spirv.arm.tensor<1xi32>, %arg3: !spirv.arm.tensor<1xi8>, %arg4: !spirv.arm.tensor<1xi8>) -> !spirv.arm.tensor<1x65536x2x7xi32> {
+    %0 = spirv.Tosa.Conv2D pad = [1, 0, 0, 0], stride = [1, 2], dilation = [7, 1], acc_type = <INT32>, local_bound = false, %arg0, %arg1, %arg2, %arg3, %arg4 : !spirv.arm.tensor<1x65535x3x1xi8>, !spirv.arm.tensor<7x1x1x1xi8>, !spirv.arm.tensor<1xi32>, !spirv.arm.tensor<1xi8>, !spirv.arm.tensor<1xi8> -> !spirv.arm.tensor<1x65536x2x7xi32>
+    spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<1x65536x2x7xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.ARM.Graph"() <{function_type = (!spirv.arm.tensor<1x65535x3x1xi8>, !spirv.arm.tensor<7x1x1x1xi8>, !spirv.arm.tensor<1xi32>, !spirv.arm.tensor<1xi8>, !spirv.arm.tensor<1xi8>) -> !spirv.arm.tensor<1x65536x2x7xi32>, sym_name = "g"}> ({
+  ^bb0(%arg0: !spirv.arm.tensor<1x65535x3x1xi8>, %arg1: !spirv.arm.tensor<7x1x1x1xi8>, %arg2: !spirv.arm.tensor<1xi32>, %arg3: !spirv.arm.tensor<1xi8>, %arg4: !spirv.arm.tensor<1xi8>):
+    %0 = "spirv.Tosa.Conv2D"(%arg0, %arg1, %arg2, %arg3, %arg4) <{acc_type = #spirv.tosa_ext_acc_type<INT32>, dilation = dense<[7, 1]> : !spirv.arm.tensor<2xi32>, local_bound = false, pad = dense<[1, 0, 0, 0]> : !spirv.arm.tensor<4xi32>, stride = dense<[1, 2]> : !spirv.arm.tensor<2xi32>}> : (!spirv.arm.tensor<1x65535x3x1xi8>, !spirv.arm.tensor<7x1x1x1xi8>, !spirv.arm.tensor<1xi32>, !spirv.arm.tensor<1xi8>, !spirv.arm.tensor<1xi8>) -> !spirv.arm.tensor<1x65536x2x7xi32>
+    "spirv.ARM.GraphOutputs"(%0) : (!spirv.arm.tensor<1x65536x2x7xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

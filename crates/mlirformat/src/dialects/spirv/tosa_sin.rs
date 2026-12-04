@@ -19,3 +19,35 @@ pub struct TosaSinOp<'a> {
     pub input1: ValueId,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept tosa_sin_doc {
+            input: r#"spirv.ARM.Graph @g(%input1: !spirv.arm.tensor<49x38x58xf16>) -> !spirv.arm.tensor<49x38x58xf16> {
+  %0 = spirv.Tosa.Sin %input1 : !spirv.arm.tensor<49x38x58xf16> -> !spirv.arm.tensor<49x38x58xf16>
+  spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<49x38x58xf16>
+}
+"#,
+            custom: r#"module {
+  spirv.ARM.Graph @g(%arg0: !spirv.arm.tensor<49x38x58xf16>) -> !spirv.arm.tensor<49x38x58xf16> {
+    %0 = spirv.Tosa.Sin %arg0 : !spirv.arm.tensor<49x38x58xf16> -> !spirv.arm.tensor<49x38x58xf16>
+    spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<49x38x58xf16>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.ARM.Graph"() <{function_type = (!spirv.arm.tensor<49x38x58xf16>) -> !spirv.arm.tensor<49x38x58xf16>, sym_name = "g"}> ({
+  ^bb0(%arg0: !spirv.arm.tensor<49x38x58xf16>):
+    %0 = "spirv.Tosa.Sin"(%arg0) : (!spirv.arm.tensor<49x38x58xf16>) -> !spirv.arm.tensor<49x38x58xf16>
+    "spirv.ARM.GraphOutputs"(%0) : (!spirv.arm.tensor<49x38x58xf16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

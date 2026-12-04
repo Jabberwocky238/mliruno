@@ -20,3 +20,35 @@ pub struct TosaReciprocalOp<'a> {
     pub input1: ValueId,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept tosa_reciprocal_doc {
+            input: r#"spirv.ARM.Graph @g(%input1: !spirv.arm.tensor<38x47x44xf32>) -> !spirv.arm.tensor<38x47x44xf32> {
+  %0 = spirv.Tosa.Reciprocal %input1 : !spirv.arm.tensor<38x47x44xf32> -> !spirv.arm.tensor<38x47x44xf32>
+  spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<38x47x44xf32>
+}
+"#,
+            custom: r#"module {
+  spirv.ARM.Graph @g(%arg0: !spirv.arm.tensor<38x47x44xf32>) -> !spirv.arm.tensor<38x47x44xf32> {
+    %0 = spirv.Tosa.Reciprocal %arg0 : !spirv.arm.tensor<38x47x44xf32> -> !spirv.arm.tensor<38x47x44xf32>
+    spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<38x47x44xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.ARM.Graph"() <{function_type = (!spirv.arm.tensor<38x47x44xf32>) -> !spirv.arm.tensor<38x47x44xf32>, sym_name = "g"}> ({
+  ^bb0(%arg0: !spirv.arm.tensor<38x47x44xf32>):
+    %0 = "spirv.Tosa.Reciprocal"(%arg0) : (!spirv.arm.tensor<38x47x44xf32>) -> !spirv.arm.tensor<38x47x44xf32>
+    "spirv.ARM.GraphOutputs"(%0) : (!spirv.arm.tensor<38x47x44xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

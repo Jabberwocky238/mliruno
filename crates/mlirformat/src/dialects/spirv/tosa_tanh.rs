@@ -21,3 +21,35 @@ pub struct TosaTanhOp<'a> {
     pub input: ValueId,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept tosa_tanh_doc {
+            input: r#"spirv.ARM.Graph @g(%input: !spirv.arm.tensor<46x50x36xf16>) -> !spirv.arm.tensor<46x50x36xf16> {
+  %0 = spirv.Tosa.Tanh %input : !spirv.arm.tensor<46x50x36xf16> -> !spirv.arm.tensor<46x50x36xf16>
+  spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<46x50x36xf16>
+}
+"#,
+            custom: r#"module {
+  spirv.ARM.Graph @g(%arg0: !spirv.arm.tensor<46x50x36xf16>) -> !spirv.arm.tensor<46x50x36xf16> {
+    %0 = spirv.Tosa.Tanh %arg0 : !spirv.arm.tensor<46x50x36xf16> -> !spirv.arm.tensor<46x50x36xf16>
+    spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<46x50x36xf16>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.ARM.Graph"() <{function_type = (!spirv.arm.tensor<46x50x36xf16>) -> !spirv.arm.tensor<46x50x36xf16>, sym_name = "g"}> ({
+  ^bb0(%arg0: !spirv.arm.tensor<46x50x36xf16>):
+    %0 = "spirv.Tosa.Tanh"(%arg0) : (!spirv.arm.tensor<46x50x36xf16>) -> !spirv.arm.tensor<46x50x36xf16>
+    "spirv.ARM.GraphOutputs"(%0) : (!spirv.arm.tensor<46x50x36xf16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

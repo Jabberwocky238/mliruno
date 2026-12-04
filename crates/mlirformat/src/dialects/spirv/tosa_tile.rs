@@ -27,3 +27,35 @@ pub struct TosaTileOp<'a> {
     pub multiples_ty: Type<'a>,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept tosa_tile_doc {
+            input: r#"spirv.ARM.Graph @g(%input1: !spirv.arm.tensor<10x28x21xi16>, %multiples: !spirv.arm.tensor<3xi32>) -> !spirv.arm.tensor<10x28x63xi16> {
+  %1 = spirv.Tosa.Tile %input1, %multiples : !spirv.arm.tensor<10x28x21xi16>, !spirv.arm.tensor<3xi32> -> !spirv.arm.tensor<10x28x63xi16>
+  spirv.ARM.GraphOutputs %1 : !spirv.arm.tensor<10x28x63xi16>
+}
+"#,
+            custom: r#"module {
+  spirv.ARM.Graph @g(%arg0: !spirv.arm.tensor<10x28x21xi16>, %arg1: !spirv.arm.tensor<3xi32>) -> !spirv.arm.tensor<10x28x63xi16> {
+    %0 = spirv.Tosa.Tile %arg0, %arg1 : !spirv.arm.tensor<10x28x21xi16>, !spirv.arm.tensor<3xi32> -> !spirv.arm.tensor<10x28x63xi16>
+    spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<10x28x63xi16>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.ARM.Graph"() <{function_type = (!spirv.arm.tensor<10x28x21xi16>, !spirv.arm.tensor<3xi32>) -> !spirv.arm.tensor<10x28x63xi16>, sym_name = "g"}> ({
+  ^bb0(%arg0: !spirv.arm.tensor<10x28x21xi16>, %arg1: !spirv.arm.tensor<3xi32>):
+    %0 = "spirv.Tosa.Tile"(%arg0, %arg1) : (!spirv.arm.tensor<10x28x21xi16>, !spirv.arm.tensor<3xi32>) -> !spirv.arm.tensor<10x28x63xi16>
+    "spirv.ARM.GraphOutputs"(%0) : (!spirv.arm.tensor<10x28x63xi16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

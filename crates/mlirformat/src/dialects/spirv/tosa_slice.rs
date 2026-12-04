@@ -32,3 +32,35 @@ pub struct TosaSliceOp<'a> {
     pub size_ty: Type<'a>,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept tosa_slice_doc {
+            input: r#"spirv.ARM.Graph @g(%input1: !spirv.arm.tensor<32x19x41xi8>, %start: !spirv.arm.tensor<3xi32>, %size: !spirv.arm.tensor<3xi32>) -> !spirv.arm.tensor<21x5x2xi8> {
+  %2 = spirv.Tosa.Slice %input1, %start, %size : !spirv.arm.tensor<32x19x41xi8>, !spirv.arm.tensor<3xi32>, !spirv.arm.tensor<3xi32> -> !spirv.arm.tensor<21x5x2xi8>
+  spirv.ARM.GraphOutputs %2 : !spirv.arm.tensor<21x5x2xi8>
+}
+"#,
+            custom: r#"module {
+  spirv.ARM.Graph @g(%arg0: !spirv.arm.tensor<32x19x41xi8>, %arg1: !spirv.arm.tensor<3xi32>, %arg2: !spirv.arm.tensor<3xi32>) -> !spirv.arm.tensor<21x5x2xi8> {
+    %0 = spirv.Tosa.Slice %arg0, %arg1, %arg2 : !spirv.arm.tensor<32x19x41xi8>, !spirv.arm.tensor<3xi32>, !spirv.arm.tensor<3xi32> -> !spirv.arm.tensor<21x5x2xi8>
+    spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<21x5x2xi8>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.ARM.Graph"() <{function_type = (!spirv.arm.tensor<32x19x41xi8>, !spirv.arm.tensor<3xi32>, !spirv.arm.tensor<3xi32>) -> !spirv.arm.tensor<21x5x2xi8>, sym_name = "g"}> ({
+  ^bb0(%arg0: !spirv.arm.tensor<32x19x41xi8>, %arg1: !spirv.arm.tensor<3xi32>, %arg2: !spirv.arm.tensor<3xi32>):
+    %0 = "spirv.Tosa.Slice"(%arg0, %arg1, %arg2) : (!spirv.arm.tensor<32x19x41xi8>, !spirv.arm.tensor<3xi32>, !spirv.arm.tensor<3xi32>) -> !spirv.arm.tensor<21x5x2xi8>
+    "spirv.ARM.GraphOutputs"(%0) : (!spirv.arm.tensor<21x5x2xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

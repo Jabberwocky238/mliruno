@@ -26,3 +26,35 @@ pub struct TosaReduceSumOp<'a> {
     pub input_ty: Type<'a>,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept tosa_reducesum_doc {
+            input: r#"spirv.ARM.Graph @g(%input1: !spirv.arm.tensor<20x24x22xi32>) -> !spirv.arm.tensor<20x1x22xi32> {
+  %1 = spirv.Tosa.ReduceSum axis = 1, %input1 : !spirv.arm.tensor<20x24x22xi32> -> !spirv.arm.tensor<20x1x22xi32>
+  spirv.ARM.GraphOutputs %1 : !spirv.arm.tensor<20x1x22xi32>
+}
+"#,
+            custom: r#"module {
+  spirv.ARM.Graph @g(%arg0: !spirv.arm.tensor<20x24x22xi32>) -> !spirv.arm.tensor<20x1x22xi32> {
+    %0 = spirv.Tosa.ReduceSum axis = 1, %arg0 : !spirv.arm.tensor<20x24x22xi32> -> !spirv.arm.tensor<20x1x22xi32>
+    spirv.ARM.GraphOutputs %0 : !spirv.arm.tensor<20x1x22xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.ARM.Graph"() <{function_type = (!spirv.arm.tensor<20x24x22xi32>) -> !spirv.arm.tensor<20x1x22xi32>, sym_name = "g"}> ({
+  ^bb0(%arg0: !spirv.arm.tensor<20x24x22xi32>):
+    %0 = "spirv.Tosa.ReduceSum"(%arg0) <{axis = 1 : i32}> : (!spirv.arm.tensor<20x24x22xi32>) -> !spirv.arm.tensor<20x1x22xi32>
+    "spirv.ARM.GraphOutputs"(%0) : (!spirv.arm.tensor<20x1x22xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}
