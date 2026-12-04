@@ -10,7 +10,6 @@ description = "What mlirpass compiles to: EmitC, SPIR-V binaries, GLSL source an
 mlirformat = { version = "=0.13.2", default-features = false }
 mlirpass.workspace = true
 mlirllvm = { version = "=0.1.0", default-features = false }
-mlirbytecode.workspace = true
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 thiserror = { version = "2", default-features = false }
 libm = "0.2"
@@ -29,7 +28,7 @@ tikv-jemallocator = { version = "0.7", optional = true }
 
 [features]
 default = ["std", "cli", "all-dialects", "all-targets"]
-std = ["mlirllvm/std", "mlirpass/std", "mlirformat/std", "mlirbytecode/std", "moremath/std", "serde/std", "thiserror/std"]
+std = ["mlirllvm/std", "mlirpass/std", "mlirformat/std", "moremath/std", "serde/std", "thiserror/std"]
 # The `mlirpass` command line, every pass of mlirpass, mlirllvm and this crate, with jemalloc as
 # its allocator (not on MSVC).
 cli = ["std", "dep:tikv-jemallocator"]
