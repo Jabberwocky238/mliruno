@@ -212,10 +212,47 @@ impl<'a> Const<'a> {
         if self.is_splat() { self.values[0] } else { self.values[i] }
     }
 
+    /// The values as MLIR stores them, each in its width's bytes (rounded up to 8 bits), little
+    /// endian, a complex value's parts one after the other: `<"0x..">`
+    fn hex_body(&self, elem: &Type<'_>) -> Option<String> {
+        let part = if let Type::Complex(p) = elem { &**p } else { elem };
+        let bytes = part.bit_width().filter(|w| *w <= 128)?.div_ceil(8) as usize;
+        let mut out = String::from("<\"0x");
+        let mut push = |bits: u128| {
+            for k in 0..bytes {
+                out.push_str(&format!("{:02X}", (bits >> (8 * k)) as u8));
+            }
+        };
+        for v in &self.values {
+            match *v {
+                Scalar::Int(i) => push(i.bits()),
+                Scalar::Float(f) => push(u128::from(f.bits)),
+                Scalar::Wide(w) => push(w.bits()),
+                Scalar::Complex(re, im) => {
+                    push(re.bits());
+                    push(im.bits());
+                }
+                Scalar::ComplexFloat(re, im) => {
+                    push(u128::from(re.bits));
+                    push(u128::from(im.bits));
+                }
+            }
+        }
+        out.push_str("\">");
+        Some(out)
+    }
+
     fn dense_body(&self) -> String {
         let elem = self.ty.element_type();
         if self.values.len() == 1 || self.values.windows(2).all(|w| w[0] == w[1]) && !self.values.is_empty() {
             return format!("<{}>", self.values[0].print(elem));
+        }
+        // MLIR's printer writes more than 100 elements as their storage in hex
+        // (`--mlir-print-elementsattrs-with-hex-if-larger`'s default)
+        if self.values.len() > 100
+            && let Some(hex) = self.hex_body(elem)
+        {
+            return hex;
         }
         let Some(Shaped { shape: Some(shape), .. }) = self.ty.shaped() else { return String::from("<>") };
         let dims: Vec<usize> = shape.iter().map(|d| if let Dim::Static(k) | Dim::Scalable(k) = d { *k as usize } else { 0 }).collect();

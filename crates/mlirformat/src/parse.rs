@@ -953,9 +953,13 @@ impl<'a, 'd> Parser<'a, 'd> {
             | "strided" | "distinct" | "loc")
                 if self.at_group() =>
             {
-                let body = match name {
+                let body: Str<'a> = match name {
                     "affine_map" | "affine_set" => self.group()?.into(),
                     _ => self.groups()?.unwrap_or_default().into(),
+                };
+                let body = match name {
+                    "dense" | "sparse" if body.contains("//") => Str::Owned(without_comments(&body)),
+                    _ => body,
                 };
                 let typed = matches!(name, "dense" | "dense_resource" | "sparse" | "opaque");
                 let ty = if typed { self.suffix(bare)? } else { None };
@@ -3220,6 +3224,31 @@ pub(crate) fn prop_int(spec: &str) -> Option<(u32, bool)> {
 /// The spec of `[s]`'s elements
 pub(crate) fn prop_elems(spec: &str) -> Option<&str> {
     spec.strip_prefix('[')?.strip_suffix(']')
+}
+
+/// `text` without its `// ..` comments (outside its strings), each up to its line's end
+fn without_comments(text: &str) -> String {
+    let b = text.as_bytes();
+    let (mut out, mut i, mut from) = (String::new(), 0, 0);
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                i += 1;
+            }
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                out.push_str(&text[from..i]);
+                i += text[i..].find('\n').unwrap_or(b.len() - i);
+                from = i;
+            }
+            _ => i += 1,
+        }
+    }
+    out.push_str(&text[from.min(b.len())..]);
+    out
 }
 
 /// The element type of `prop_dense<iN>`
