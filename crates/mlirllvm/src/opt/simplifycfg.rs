@@ -4,9 +4,11 @@
 //! whose cases all go one way, made a jump; equal `phi`s of a block made one; a block merged
 //! into its only predecessor if that jumps only to it; a block of nothing but a jump folded
 //! into its successor (its predecessors jump there instead), unless that makes a loop's header
-//! lose its preheader.
+//! lose its preheader; the `phi`s of an if (a diamond or a triangle) made `select`s of its
+//! condition, the arms' cheap instructions hoisted (`foldTwoEntryPHINode`); an arm of one
+//! cheap instruction executed speculatively (`SpeculativelyExecuteBB`).
 //!
-//! Not (yet): `phi`s of two arms made `select`s, speculation, hoisting and sinking, branches
+//! Not (yet): hoisting and sinking common code, branches
 //! folded into their predecessors' conditions, switch formation, `unreachable` propagated
 //! into branches, returns merged.
 
@@ -16,7 +18,7 @@ use alloc::vec::Vec;
 
 use super::simplify::removable;
 use super::{Context, FunctionPass};
-use crate::ir::{BlockId, Constant, Function, Inst, InstId, Op, Type, Value};
+use crate::ir::{BinOp, BlockId, CastOp, Constant, Function, Inst, InstId, Op, Type, Value};
 
 pub struct SimplifyCfg;
 
@@ -340,7 +342,33 @@ fn simplify_once(f: &mut Function, b: BlockId, headers: &BTreeSet<BlockId>, cach
     if merge_into_predecessor(f, b, cache) {
         return (true, false);
     }
+    if let Some(&first) = f.block(b).insts.first()
+        && let Op::Phi { blocks, .. } = &f.inst(first).op
+        && blocks.len() == 2
+    {
+        let (c, folded) = fold_two_entry_phi(f, b, cache);
+        if c {
+            cache.clear();
+        }
+        changed |= c;
+        if folded {
+            return (true, false);
+        }
+    }
     let Some(t) = f.terminator(b) else { return (changed, false) };
+    if let Op::CondBr(s0, s1) = f.inst(t).op {
+        let then = if cache.single(f, s0).is_some() {
+            (cache.single(f, s1).is_none() && f.terminator(s0).map(|x| &f.inst(x).op) == Some(&Op::Br(s1))).then_some(s0)
+        } else {
+            (cache.single(f, s1).is_some() && f.terminator(s1).map(|x| &f.inst(x).op) == Some(&Op::Br(s0))).then_some(s1)
+        };
+        if let Some(then) = then
+            && speculatively_execute(f, b, then)
+        {
+            cache.clear();
+            return (true, true);
+        }
+    }
     if let Op::Br(succ) = f.inst(t).op {
         let first = f.block(b).insts.iter().copied().find(|&i| !f.is_phi(i));
         let need_loop = !headers.is_empty() && cache.of(f, b).len() >= 2 && (headers.contains(&b) || headers.contains(&succ));
@@ -442,6 +470,346 @@ fn duplicate_phis(f: &mut Function, b: BlockId) -> bool {
         }
         return changed;
     }
+}
+
+/// LLVM's `GetIfCondition`: the block whose conditional branch `b` joins the two ways of, and
+/// the blocks `b` is reached from when it goes the true and the false way.
+fn if_condition(f: &Function, b: BlockId, cache: &mut Preds) -> Option<(BlockId, BlockId, BlockId)> {
+    let first = *f.block(b).insts.first()?;
+    let (mut p1, mut p2) = match &f.inst(first).op {
+        Op::Phi { blocks, .. } if blocks.len() == 2 => (blocks[0], blocks[1]),
+        Op::Phi { .. } => return None,
+        _ => match cache.of(f, b)[..] {
+            [x, y] => (x, y),
+            _ => return None,
+        },
+    };
+    let term = |f: &Function, x: BlockId| f.terminator(x).map(|t| f.inst(t).op.clone());
+    let (mut t1, mut t2) = (term(f, p1)?, term(f, p2)?);
+    if matches!(t2, Op::CondBr(..)) {
+        if matches!(t1, Op::CondBr(..)) {
+            return None;
+        }
+        core::mem::swap(&mut p1, &mut p2);
+        core::mem::swap(&mut t1, &mut t2);
+    }
+    if !matches!(t2, Op::Br(_)) {
+        return None;
+    }
+    if let Op::CondBr(x, y) = t1 {
+        cache.single(f, p2)?;
+        return if x == b && y == p2 {
+            Some((p1, p1, p2))
+        } else if x == p2 && y == b {
+            Some((p1, p2, p1))
+        } else {
+            None
+        };
+    }
+    if !matches!(t1, Op::Br(_)) {
+        return None;
+    }
+    let common = cache.single(f, p1)?;
+    if cache.single(f, p2) != Some(common) {
+        return None;
+    }
+    let Op::CondBr(x, _) = term(f, common)? else { return None };
+    Some(if x == p1 { (common, p1, p2) } else { (common, p2, p1) })
+}
+
+/// What speculating an instruction costs (LLVM's `computeSpeculationCost`, roughly: a
+/// constant `getelementptr`, a `bitcast` and a `trunc` free, a division `TCC_Expensive`, the
+/// rest one).
+fn speculation_cost(i: &Inst) -> u32 {
+    match &i.op {
+        Op::Gep { .. } if i.args[1..].iter().all(|a| a.as_const().is_some()) => 0,
+        Op::Cast(CastOp::BitCast | CastOp::Trunc, _) => 0,
+        Op::Bin(BinOp::UDiv | BinOp::URem | BinOp::SDiv | BinOp::SRem | BinOp::FDiv | BinOp::FRem, _) => 4,
+        _ => 1,
+    }
+}
+
+/// LLVM's `isSafeToSpeculativelyExecute`, for what this pass speculates: no side effect, no
+/// trap (a division only by a constant that is neither 0 nor, signed, -1).
+fn safe_to_speculate(i: &Inst) -> bool {
+    match &i.op {
+        Op::Bin(op @ (BinOp::UDiv | BinOp::URem | BinOp::SDiv | BinOp::SRem), _) => {
+            let Some((w, c)) = i.args[1].as_const().and_then(super::fold::int) else { return false };
+            c != 0 && (matches!(op, BinOp::UDiv | BinOp::URem) || c != crate::ir::truncate(u128::MAX, w))
+        }
+        Op::Bin(..) | Op::FNeg(_) | Op::ICmp(..) | Op::FCmp(..) | Op::Cast(..) | Op::Select(_) | Op::Gep { .. } | Op::Freeze => true,
+        Op::ExtractValue(_) | Op::InsertValue(_) | Op::ShuffleVector(_) | Op::InsertElement | Op::ExtractElement => true,
+        _ => false,
+    }
+}
+
+/// LLVM's `MaxSpeculationDepth`.
+const MAX_SPECULATION_DEPTH: u32 = 10;
+/// LLVM's `TwoEntryPHINodeFoldingThreshold` (times `TCC_Basic`).
+const TWO_ENTRY_PHI_BUDGET: u32 = 4;
+
+/// What `dominatesMergePoint` keeps: the instructions to hoist, what they cost; and the
+/// blocks it looks in (the join, its two predecessors).
+struct Speculation {
+    insts: Vec<InstId>,
+    cost: u32,
+    blocks: [BlockId; 3],
+}
+
+impl Speculation {
+    /// LLVM's `dominatesMergePoint`: whether `v` is available before `b`'s `phi`s, or could be
+    /// made so by hoisting it (and what it uses) from an arm within the budget.
+    fn dominates(&mut self, f: &Function, v: &Value, b: BlockId, depth: u32) -> bool {
+        if depth == MAX_SPECULATION_DEPTH {
+            return false;
+        }
+        let Value::Inst(i) = v else { return true };
+        // a predecessor of `b` jumping only there is one of `blocks`: elsewhere `v` dominates
+        let Some(&pb) = self.blocks.iter().find(|&&x| f.block(x).insts.contains(i)) else { return true };
+        if pb == b {
+            return false;
+        }
+        match f.terminator(pb).map(|t| &f.inst(t).op) {
+            Some(Op::Br(s)) if *s == b => {}
+            _ => return true,
+        }
+        if self.insts.contains(i) {
+            return true;
+        }
+        let inst = f.inst(*i);
+        if !safe_to_speculate(inst) {
+            return false;
+        }
+        self.cost += speculation_cost(inst);
+        // SpeculateOneExpensiveInst
+        if self.cost > TWO_ENTRY_PHI_BUDGET && (!self.insts.is_empty() || depth > 0) {
+            return false;
+        }
+        for a in &inst.args {
+            if !self.dominates(f, a, b, depth + 1) {
+                return false;
+            }
+        }
+        self.insts.push(*i);
+        true
+    }
+}
+
+/// LLVM's `foldTwoEntryPHINode`: the `phi`s of a block two arms of a branch join made `select`s
+/// of the branch's condition, the arms' instructions hoisted above the branch, which becomes a
+/// jump. Whether it changed something, and whether it folded.
+fn fold_two_entry_phi(f: &mut Function, b: BlockId, cache: &mut Preds) -> (bool, bool) {
+    let Some((dom, if_true, if_false)) = if_condition(f, b, cache) else { return (false, false) };
+    let Some(dbi) = f.terminator(dom) else { return (false, false) };
+    let cond = f.inst(dbi).args[0].clone();
+    if cond.as_const().is_some() {
+        return (false, false);
+    }
+    let phis0 = phis(f, b);
+    if let Value::Inst(c) = &cond
+        && phis0.contains(c)
+    {
+        return (false, false);
+    }
+    if phis0.len() > 3 {
+        return (false, false);
+    }
+    let if_blocks: Vec<BlockId> = phi_blocks(f.inst(phis0[0])).iter().copied().filter(|&x| matches!(f.terminator(x).map(|t| &f.inst(t).op), Some(Op::Br(_)))).collect();
+    let pb = phi_blocks(f.inst(phis0[0]));
+    let mut sp = Speculation { insts: Vec::new(), cost: 0, blocks: [b, pb[0], pb[1]] };
+    let mut changed = false;
+    // what simplifying a `phi` needs dominance for: an `undef` or `poison` incoming value
+    let undef = |a: &Value| a.as_const().is_some_and(|c| super::fold::is_undef(c) || super::fold::is_poison(c));
+    let dt = phis0.iter().any(|&p| f.inst(p).args.iter().any(undef)).then(|| super::dom::DomTree::of(f));
+    for phi in phis0 {
+        let simple = match &dt {
+            Some(dt) => super::simplify::simplify(&super::simplify::Query { f, dt, at: phi }, phi),
+            None => {
+                let [x, y] = &f.inst(phi).args[..] else { unreachable!() };
+                let me = Value::Inst(phi);
+                if x == y || *y == me {
+                    Some(x.clone())
+                } else if *x == me {
+                    Some(y.clone())
+                } else {
+                    None
+                }
+            }
+        };
+        if let Some(v) = simple {
+            replace_and_erase(f, b, phi, &v);
+            changed = true;
+            continue;
+        }
+        let args = f.inst(phi).args.clone();
+        if !sp.dominates(f, &args[0], b, 0) || !sp.dominates(f, &args[1], b, 0) {
+            return (changed, false);
+        }
+    }
+    let phis1 = phis(f, b);
+    let Some(&pn) = phis1.first() else { return (true, false) };
+    // an i1 phi of an equality compare and something: left for other folds
+    let eq_binop = |v: &Value| {
+        let Value::Inst(i) = v else { return false };
+        let inst = f.inst(*i);
+        let is_eq = |a: &Value| matches!(a.as_inst().map(|d| &f.inst(d).op), Some(Op::ICmp(crate::ir::IPred::Eq | crate::ir::IPred::Ne, _)) | Some(Op::FCmp(crate::ir::FPred::Oeq | crate::ir::FPred::Ueq | crate::ir::FPred::One | crate::ir::FPred::Une, _)));
+        let is_cmp = |a: &Value| matches!(a.as_inst().map(|d| &f.inst(d).op), Some(Op::ICmp(..) | Op::FCmp(..)));
+        match &inst.op {
+            Op::Bin(..) => (is_cmp(&inst.args[0]) && is_eq(&inst.args[0])) || (!is_cmp(&inst.args[0]) && is_eq(&inst.args[1])),
+            Op::Select(_) => {
+                let (t, e) = (&inst.args[1], &inst.args[2]);
+                (t.as_const().is_some() && is_eq(e)) || (e.as_const().is_some() && is_eq(t))
+            }
+            _ => false,
+        }
+    };
+    let pargs = f.inst(pn).args.clone();
+    if f.inst(pn).ty == Type::I1 && (eq_binop(&pargs[0]) || eq_binop(&pargs[1]) || eq_binop(&cond)) {
+        return (changed, false);
+    }
+    for &ib in &if_blocks {
+        let insts = &f.block(ib).insts;
+        if insts[..insts.len() - 1].iter().any(|i| !sp.insts.contains(i)) {
+            return (changed, false);
+        }
+    }
+    // hoist the arms' instructions above the branch
+    for &ib in &if_blocks {
+        let insts = f.block(ib).insts.clone();
+        let (body, last) = insts.split_at(insts.len() - 1);
+        f.block_mut(ib).insts = last.to_vec();
+        let at = f.block(dom).insts.len() - 1;
+        f.block_mut(dom).insts.splice(at..at, body.iter().copied());
+    }
+    while let Some(&pn) = phis(f, b).first() {
+        let inst = f.inst(pn).clone();
+        let blocks = phi_blocks(&inst);
+        let tv = inst.args[blocks.iter().position(|&x| x == if_true).unwrap()].clone();
+        let fv = inst.args[blocks.iter().position(|&x| x == if_false).unwrap()].clone();
+        let fmf = match inst.op {
+            Op::Phi { fmf, .. } => fmf,
+            _ => Default::default(),
+        };
+        let sel = f.new_inst(Inst { op: Op::Select(fmf), ty: inst.ty.clone(), args: vec![cond.clone(), tv, fv], name: inst.name.clone() });
+        let at = f.block(dom).insts.len() - 1;
+        f.block_mut(dom).insts.insert(at, sel);
+        f.remove(b, pn);
+        f.replace_all_uses(&Value::Inst(pn), &Value::Inst(sel));
+    }
+    let br = f.new_inst(Inst { op: Op::Br(b), ty: Type::Void, args: Vec::new(), name: None });
+    let insts = &mut f.block_mut(dom).insts;
+    insts.pop();
+    insts.push(br);
+    (true, true)
+}
+
+/// LLVM's `PHINodeFoldingThreshold` (times `TCC_Basic`).
+const PHI_FOLDING_BUDGET: u32 = 2;
+
+/// LLVM's `passingValueIsAlwaysUndefined`, the part of it there is: `v` (`undef`, `poison` or
+/// null) flowing through `phi` into a use in its block that would make it undefined behavior
+/// (the pointer of a memory access, a divisor).
+fn always_undefined(f: &Function, v: &Value, phi: InstId, b: BlockId) -> bool {
+    let Some(c) = v.as_const() else { return false };
+    let null = super::fold::is_undef(c) || super::fold::is_poison(c) || matches!(c.kind, crate::ir::ConstKind::Zero | crate::ir::ConstKind::Null) || super::fold::int(c).is_some_and(|(_, x)| x == 0);
+    if !null {
+        return false;
+    }
+    let me = Value::Inst(phi);
+    f.block(b).insts.iter().any(|&u| {
+        let i = f.inst(u);
+        match &i.op {
+            Op::Load { .. } => i.args[0] == me,
+            Op::Store { .. } => i.args[1] == me,
+            Op::Bin(BinOp::UDiv | BinOp::SDiv | BinOp::URem | BinOp::SRem, _) => i.args[1] == me,
+            _ => false,
+        }
+    })
+}
+
+/// LLVM's `SpeculativelyExecuteBB`: `then`, an arm of `b`'s conditional branch of one cheap
+/// instruction that jumps to the other successor, hoisted into `b`; the successor's `phi`s
+/// given `select`s of the condition from both ways. Whether it did.
+fn speculatively_execute(f: &mut Function, b: BlockId, then: BlockId) -> bool {
+    let Some(bi) = f.terminator(b) else { return false };
+    let Op::CondBr(s0, _) = f.inst(bi).op else { return false };
+    let invert = then != s0;
+    let Some(Op::Br(end)) = f.terminator(then).map(|t| f.inst(t).op.clone()) else { return false };
+    let body: Vec<InstId> = f.block(then).insts[..f.block(then).insts.len() - 1].to_vec();
+    if body.len() > 1 {
+        return false;
+    }
+    let mut speculated = body.len();
+    if let Some(&i) = body.first() {
+        let inst = f.inst(i);
+        if !safe_to_speculate(inst) || speculation_cost(inst) > PHI_FOLDING_BUDGET {
+            return false;
+        }
+        // an operand defined in `b` for nothing but this is as good as speculated too
+        let mut counts: Vec<(InstId, usize)> = Vec::new();
+        for a in &inst.args {
+            if let Value::Inst(d) = a
+                && f.block(b).insts.contains(d)
+            {
+                match counts.iter_mut().find(|(x, _)| x == d) {
+                    Some(c) => c.1 += 1,
+                    None => counts.push((*d, 1)),
+                }
+            }
+        }
+        for (d, n) in counts {
+            let uses: usize = f.walk().map(|(_, u)| f.inst(u).args.iter().filter(|a| **a == Value::Inst(d)).count()).sum();
+            if uses == n {
+                speculated += 1;
+                if speculated > 1 {
+                    return false;
+                }
+            }
+        }
+    }
+    // validateAndCostRequiredSelects
+    let mut cost = 0;
+    let mut rewritable = false;
+    for pn in phis(f, end) {
+        let inst = f.inst(pn);
+        let (Some(orig), Some(tv)) = (incoming(inst, b), incoming(inst, then)) else { return false };
+        if orig == tv {
+            continue;
+        }
+        cost += 1;
+        if always_undefined(f, orig, pn, end) || always_undefined(f, tv, pn, end) {
+            return false;
+        }
+        rewritable = true;
+    }
+    if !rewritable || cost > PHI_FOLDING_BUDGET {
+        return false;
+    }
+    let cond = f.inst(bi).args[0].clone();
+    let at = f.block(b).insts.len() - 1;
+    f.block_mut(b).insts.splice(at..at, body.iter().copied());
+    f.block_mut(then).insts.drain(..body.len());
+    let mut names = f.names();
+    for pn in phis(f, end) {
+        let inst = f.inst(pn).clone();
+        let (orig, tv) = (incoming(&inst, b).unwrap().clone(), incoming(&inst, then).unwrap().clone());
+        if orig == tv {
+            continue;
+        }
+        let (t, e) = if invert { (orig, tv) } else { (tv, orig) };
+        let name = f.unique_name("spec.select", &mut names);
+        let sel = f.new_inst(Inst { op: Op::Select(Default::default()), ty: inst.ty.clone(), args: vec![cond.clone(), t, e], name: Some(name) });
+        let at = f.block(b).insts.len() - 1;
+        f.block_mut(b).insts.insert(at, sel);
+        let blocks = phi_blocks(&inst).to_vec();
+        let phi = f.inst_mut(pn);
+        for (k, &x) in blocks.iter().enumerate() {
+            if x == b || x == then {
+                phi.args[k] = Value::Inst(sel);
+            }
+        }
+    }
+    true
 }
 
 fn phi_blocks(i: &Inst) -> &[BlockId] {
@@ -653,5 +1021,10 @@ mod tests {
     #[test]
     fn branches() {
         check("simplifycfg", include_str!("../../tests/opt/simplifycfg/branches.ll"), include_str!("../../tests/opt/simplifycfg/branches.expected.ll"));
+    }
+
+    #[test]
+    fn selects() {
+        check("simplifycfg", include_str!("../../tests/opt/simplifycfg/select.ll"), include_str!("../../tests/opt/simplifycfg/select.expected.ll"));
     }
 }
