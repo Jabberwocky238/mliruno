@@ -1,4 +1,5 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use crate::Read;
 use super::*;
 
 // ---- from transform_ops.rs ----
@@ -24,7 +25,7 @@ pub(super) fn parse_foreach<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     p.expect_lit("in")?;
     let range = p.value()?;
     let elem_text = alloc::format!("{elem}");
-    let range_ty = Type::try_from(alloc::format!("!pdl.range<{}>", elem_text.trim_start_matches("!pdl.")).as_str()).or_else(|e| p.err(e.msg))?.owned();
+    let range_ty = Type::from_text(alloc::format!("!pdl.range<{}>", elem_text.trim_start_matches("!pdl.")).as_str()).or_else(|e| p.err(e.msg))?.owned();
     let body = p.region()?;
     hand::bind_entry(p, body, alloc::vec![name], core::slice::from_ref(&elem));
     let dict = p.opt_dict()?;

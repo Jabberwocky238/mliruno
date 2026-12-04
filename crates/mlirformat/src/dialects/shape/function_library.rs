@@ -1,6 +1,6 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
-use crate::ir::NamedAttr;
+use crate::NamedAttr;
 
 /// `shape.function_library`: Represents shape functions and corresponding ops
 ///

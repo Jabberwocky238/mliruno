@@ -15,6 +15,8 @@
 //! | `?s` | `OptionalProp<s>` | `none`, `x` | `[]`, `[x]` |
 //! | `?!s` | `OptionalProp<s, 0>` | `none`, `some<x>` | `[]`, `[x]` |
 
+#[allow(unused_imports)]
+use crate::{AffineBin, AffineExpr, AffineMap, ApFloat, ApInt, Attribute, BlockId, Const, Dim, Error, Extended, FloatKind, FunctionType, Id, IntegerSet, IntoStatic, Loc, NamedAttr, OpId, Reborrow, RegionId, Scalar, Sep, Shaped, ShapedKind, Signature, Signedness, Str, StridedLayout, Type, UNKNOWN_LOC, Untyped, ValueId, WideFloat};
 use alloc::borrow::Cow;
 use alloc::boxed::Box;
 use alloc::format;
@@ -22,20 +24,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use alloc::vec;
 use core::fmt;
-use crate::BlockId;
 use crate::BlockNode;
 use crate::Ir;
 use crate::Name;
-use crate::RegionId;
-use crate::Str;
-use crate::ValueId;
 use crate::ir::*;
 use crate::op::*;
-use crate::ir::Attribute;
-use crate::ir::Error;
-use crate::ir::Type;
 use crate::op::MlirOpt;
-use crate::print::IntoStatic;
 use serde::Deserialize;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -109,6 +103,12 @@ impl<'a, X: moremath::Executor + Sync> Fork<'a> for X {
 
 pub trait Read<'a>: Sized {
     fn read(p: &mut Parser<'a, '_>) -> R<Self>;
+
+    /// It, from all of `src` (`Type::from_text("i32")`)
+    #[inline]
+    fn from_text(src: &'a str) -> R<Self> {
+        Parser::read(src, |p| Self::read(p))
+    }
 }
 
 macro_rules! entry {
@@ -117,14 +117,6 @@ macro_rules! entry {
             #[inline]
             fn read(p: &mut Parser<'a, '_>) -> R<Self> {
                 p.$m()
-            }
-        }
-
-        impl<'a> TryFrom<&'a str> for $ty<'a> {
-            type Error = ParseError;
-            #[inline]
-            fn try_from(src: &'a str) -> R<Self> {
-                Parser::read(src, |p| Self::read(p))
             }
         }
     )*};
@@ -2089,8 +2081,8 @@ impl<'o, 'a> View<'o, 'a> {
         let Some((g, Slot::Prop(a))) = self.slots.iter().find(|(g, _)| g.name == f.name) else { return Ok((None, Shape::Attr)) };
         match g.ty {
             FieldType::Attr { .. } => Ok((Some(match (&**a, f.role) {
-                (Attribute::Int { lit, ty }, Role::Prop { int: Some(t), .. }) if let want = Type::try_from(t).ok() && *ty != want => Cow::Owned(Attribute::Int { lit: lit.clone(), ty: want }),
-                (Attribute::Float { lit, ty }, Role::Prop { int: Some(t), .. }) if let want = Type::try_from(t).ok() && *ty != want => Cow::Owned(Attribute::Float { lit: lit.clone(), ty: want }),
+                (Attribute::Int { lit, ty }, Role::Prop { int: Some(t), .. }) if let want = Type::from_text(t).ok() && *ty != want => Cow::Owned(Attribute::Int { lit: lit.clone(), ty: want }),
+                (Attribute::Float { lit, ty }, Role::Prop { int: Some(t), .. }) if let want = Type::from_text(t).ok() && *ty != want => Cow::Owned(Attribute::Float { lit: lit.clone(), ty: want }),
                 _ => Cow::Borrowed(&**a),
             }), Shape::Attr)),
             FieldType::Typed(through) => {
@@ -2269,7 +2261,7 @@ impl<'a> Operation<'a> {
             let ts = match bound.iter().find(|(n, _)| *n == f.name) {
                 Some((_, ts)) => Cow::Borrowed(*ts),
                 None if f.variadic => Cow::Borrowed(&[][..]),
-                None if let Role::Type { infer: Some(Infer::Is(ty)), .. } = f.role => Cow::Owned(vec![Type::try_from(ty).map_err(|e| Error(e.msg))?.owned()]),
+                None if let Role::Type { infer: Some(Infer::Is(ty)), .. } = f.role => Cow::Owned(vec![Type::from_text(ty).map_err(|e| Error(e.msg))?.owned()]),
                 _ => return Err(format!("type variable `{}` is not determined", f.name).into()),
             };
             slots.push((f, Slot::Types(ts)));
@@ -2596,7 +2588,7 @@ impl Format<'_> {
                             if !e.mnemonic.is_empty() {
                                 p.expect(">")?;
                             }
-                            Got::Attr(Attribute::Int { lit: Str::Owned(format!("{value}")), ty: int.and_then(|t| Type::try_from(t).ok()) })
+                            Got::Attr(Attribute::Int { lit: Str::Owned(format!("{value}")), ty: int.and_then(|t| Type::from_text(t).ok()) })
                         }
                         Role::Prop { prop: Some(spec), .. } => Got::Attr(crate::parse::parse_prop(spec, p)?),
                         Role::Prop { symbol: true, .. } => {
@@ -2663,8 +2655,8 @@ impl Format<'_> {
                                     let a = if built || self.before_colon(n) || matches!(f.role, Role::Prop { int: Some(_), .. }) { p.bare_attr()? } else { p.attr()? };
                                     let a = match (f.dense_ty(), a) {
                                         (Some(ty), Attribute::Array(xs)) => Attribute::DenseArray { ty, values: xs.into_iter().map(|x| Str::Owned(format!("{}", x.untyped()))).collect() },
-                                        (_, Attribute::Int { lit, ty: None }) if let Role::Prop { int: Some(t), .. } = f.role => Attribute::Int { lit, ty: Type::try_from(t).ok() },
-                                        (_, Attribute::Float { lit, ty: None }) if let Role::Prop { int: Some(t), .. } = f.role => Attribute::Float { lit, ty: Type::try_from(t).ok() },
+                                        (_, Attribute::Int { lit, ty: None }) if let Role::Prop { int: Some(t), .. } = f.role => Attribute::Int { lit, ty: Type::from_text(t).ok() },
+                                        (_, Attribute::Float { lit, ty: None }) if let Role::Prop { int: Some(t), .. } = f.role => Attribute::Float { lit, ty: Type::from_text(t).ok() },
                                         (_, a) => a,
                                     };
                                     Got::Attr(a)
@@ -2761,7 +2753,7 @@ impl Format<'_> {
                             p.expect_lit("ref")?;
                             p.expect_lit("to")?;
                             let t = p.ty()?;
-                            Ok(vec![Type::Extended(alloc::boxed::Box::new(crate::ir::Extended { name: crate::Str::Borrowed("wasmssa"), body: Some(crate::Str::Owned(format!("<local ref to {t}>"))), params: Vec::new() }))])
+                            Ok(vec![Type::Extended(alloc::boxed::Box::new(crate::Extended { name: crate::Str::Borrowed("wasmssa"), body: Some(crate::Str::Owned(format!("<local ref to {t}>"))), params: Vec::new() }))])
                         }
                         _ => self.types(&var, p),
                     };
@@ -3037,7 +3029,7 @@ impl Format<'_> {
                     let of = r.bound(var).and_then(|t| t.first()).ok_or_else(undetermined)?;
                     let text = alloc::format!("{of}");
                     let elem = text.strip_prefix("!pdl.").ok_or_else(undetermined)?;
-                    vec![Type::try_from(alloc::format!("!pdl.range<{elem}>").as_str()).map_err(|e| Error(e.msg))?.owned(); if f.variadic { self.arity(f, &r, results) } else { 1 }]
+                    vec![Type::from_text(alloc::format!("!pdl.range<{elem}>").as_str()).map_err(|e| Error(e.msg))?.owned(); if f.variadic { self.arity(f, &r, results) } else { 1 }]
                 }
                 (None, Role::Type { infer: Some(Infer::PdlValueOf(var)), .. }) => {
                     let of = r.bound(var).and_then(|t| t.first()).ok_or_else(undetermined)?;
@@ -3046,7 +3038,7 @@ impl Format<'_> {
                         "!pdl.range<type>" => "!pdl.range<value>",
                         _ => return Err(undetermined()),
                     };
-                    vec![Type::try_from(value).map_err(|e| Error(e.msg))?.owned(); if f.variadic { self.arity(f, &r, results) } else { 1 }]
+                    vec![Type::from_text(value).map_err(|e| Error(e.msg))?.owned(); if f.variadic { self.arity(f, &r, results) } else { 1 }]
                 }
                 (None, Role::Type { infer: Some(Infer::ElemOf(var)), .. }) => {
                     let elem: Type<'a> = match r.bound(var).and_then(|t| t.first()) {
@@ -3103,11 +3095,11 @@ impl Format<'_> {
                     }
                     vec![t]
                 }
-                (None, Role::Type { infer: Some(Infer::Is(ty)), .. }) => vec![Type::try_from(ty).map_err(|e| Error(e.msg))?; if f.variadic { self.arity(f, &r, results) } else { 1 }],
+                (None, Role::Type { infer: Some(Infer::Is(ty)), .. }) => vec![Type::from_text(ty).map_err(|e| Error(e.msg))?; if f.variadic { self.arity(f, &r, results) } else { 1 }],
                 (None, Role::Type { infer: Some(Infer::Same(var)), .. }) => r.bound(var).ok_or_else(undetermined)?.to_vec(),
                 (None, Role::Type { infer: Some(Infer::IfTensor(var)), .. }) => {
                     let t = r.bound(var).and_then(|t| t.first()).ok_or_else(undetermined)?;
-                    let tensor = matches!(t, Type::Shaped(sh) if sh.kind == crate::ir::ShapedKind::Tensor);
+                    let tensor = matches!(t, Type::Shaped(sh) if sh.kind == crate::ShapedKind::Tensor);
                     if tensor { vec![t.clone()] } else { Vec::new() }
                 }
                 (None, Role::Type { infer: Some(Infer::TypeOf(attr)), .. }) => {

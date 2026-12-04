@@ -40,7 +40,7 @@ impl crate::op::Parse for ConstantOp<'_> {
     fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
         let value = p.attr()?;
         let mut ty = attr_type(&value);
-        let tensor = |t: &Option<crate::Type<'_>>| matches!(t, Some(crate::Type::Shaped(s)) if s.kind == crate::ir::ShapedKind::Tensor);
+        let tensor = |t: &Option<crate::Type<'_>>| matches!(t, Some(crate::Type::Shaped(s)) if s.kind == crate::ShapedKind::Tensor);
         if ty.is_none() || tensor(&ty) {
             p.expect(":")?;
             ty = Some(p.ty()?);
@@ -74,9 +74,9 @@ fn names(op: &Operation<'_>) -> AsmNamed {
     }
     match ty {
         Some(t @ (crate::Type::Integer { .. } | crate::Type::Float(_))) => name += &format!("_{t}"),
-        Some(crate::Type::Shaped(s)) if s.kind == crate::ir::ShapedKind::Vector => {
+        Some(crate::Type::Shaped(s)) if s.kind == crate::ShapedKind::Vector => {
             let n = match s.shape.as_deref() {
-                Some([crate::ir::Dim::Static(n) | crate::ir::Dim::Scalable(n), ..]) => *n,
+                Some([crate::Dim::Static(n) | crate::Dim::Scalable(n), ..]) => *n,
                 _ => -1,
             };
             name += &format!("_vec_{n}");

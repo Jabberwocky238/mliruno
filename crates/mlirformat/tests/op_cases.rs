@@ -147,7 +147,7 @@ fn ticks(opt: &MlirOpt, spec: &OpSpec, op: &Operation<'_>, out: &mut BTreeSet<(S
             Role::Prop { unit, .. } => {
                 let set = match typed.attr(f.name) {
                     None => false,
-                    Some(a) if unit => a != mlirformat::Attribute::Bool(false),
+                    Some(a) if unit => a != mlircontext::Attribute::Bool(false),
                     Some(_) => true,
                 };
                 out.insert((f.name.to_string(), if set { "set" } else { "unset" }));

@@ -1,6 +1,6 @@
 mod common;
 
-use mlirformat::{AffineMap, IntegerSet};
+use mlircontext::{AffineMap, IntegerSet};
 
 fn bodies<'a>(src: &'a str, tag: &str) -> Vec<&'a str> {
     let mut out = Vec::new();

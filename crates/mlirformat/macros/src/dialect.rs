@@ -63,7 +63,7 @@ impl DialectArgs {
                     kind: ::mlirformat::SymKind,
                     name: &str,
                     p: &mut ::mlirformat::Parser<'p, '_>,
-                ) -> ::core::option::Option<::mlirformat::R<::mlirformat::__Vec<::mlirformat::Attribute<'p>>>> {
+                ) -> ::core::option::Option<::mlirformat::R<::mlirformat::__Vec<::mlircontext::Attribute<'p>>>> {
                     #f(kind, name, p)
                 }
             }

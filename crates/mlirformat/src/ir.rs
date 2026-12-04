@@ -2,6 +2,9 @@
 //! the verification of an IR
 
 #[allow(unused_imports)]
+#[allow(unused_imports)]
+use crate::{AffineBin, AffineExpr, AffineMap, ApFloat, ApInt, Attribute, BlockId, Const, Dim, Error, Extended, FloatKind, FunctionType, Id, IntegerSet, IntoStatic, Loc, NamedAttr, OpId, Reborrow, RegionId, Scalar, Sep, Shaped, ShapedKind, Signature, Signedness, Str, StridedLayout, Type, UNKNOWN_LOC, Untyped, ValueId, WideFloat};
+use crate::parse::{ParseAttr, ParseExtended};
 use crate::op::*;
 use alloc::boxed::Box;
 use alloc::format;
@@ -18,8 +21,6 @@ use alloc::collections::BTreeMap;
 use core::ops::Range;
 use alloc::string::ToString;
 use crate::MlirOpt;
-use crate::AffineMap;
-use crate::IntegerSet;
 
 macro_rules! ast {
     ($($(#[$m:meta])* $vis:vis $kw:ident $name:ident $(<$lt:lifetime>)? { $($body:tt)* })*) => {$(

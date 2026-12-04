@@ -20,6 +20,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::Fixtures;
 use mlirformat::*;
+use mlircontext::*;
+use mlircontext::*;
 
 const STACK: usize = 256 << 20;
 

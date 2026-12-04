@@ -4,6 +4,8 @@
 #![allow(clippy::too_many_arguments, clippy::type_complexity, clippy::doc_lazy_continuation, clippy::doc_overindented_list_items)]
 
 #[allow(unused_imports)]
+#[allow(unused_imports)]
+use crate::{AffineBin, AffineExpr, AffineMap, ApFloat, ApInt, Attribute, BlockId, Const, Dim, Error, Extended, FloatKind, FunctionType, Id, IntegerSet, IntoStatic, Loc, NamedAttr, OpId, Reborrow, RegionId, Scalar, Sep, Shaped, ShapedKind, Signature, Signedness, Str, StridedLayout, Type, UNKNOWN_LOC, Untyped, ValueId, WideFloat};
 use crate::ir::*;
 use alloc::boxed::Box;
 use alloc::format;
@@ -15,27 +17,15 @@ use smallvec::SmallVec;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 pub use crate::print::Printer;
-use crate::BlockId;
-use crate::RegionId;
-use crate::ValueId;
 pub use crate::parse::Fields;
 pub use crate::parse::Parser;
 pub use crate::parse::R;
 use alloc::collections::BTreeMap;
-use crate::Attribute;
-pub use crate::ir::Str;
-use crate::Type;
-use crate::Error;
-use crate::Signedness;
 use alloc::sync::Arc;
 use crate::Source;
 use alloc::vec;
-use crate::ir::Dim;
-use crate::ir::Extended;
-use crate::ir::NamedAttr;
 use crate::parse::Slots;
 use crate::parse::View;
-pub use crate::print::Sep;
 use alloc::string::ToString;
 use core::fmt::Write;
 use crate::ir::Operation;
@@ -43,11 +33,7 @@ pub use crate::dialects::builtin;
 pub use crate::print::Emit;
 pub use crate::print::IdText;
 pub use crate::print::Ids;
-pub use crate::print::IntoStatic;
-pub use crate::print::Reborrow;
-pub use crate::print::Signature;
 pub use crate::print::Spacer;
-pub use crate::print::Untyped;
 pub use crate::parse::Read;
 
 #[cfg(feature = "dialect.affine")]
@@ -727,14 +713,14 @@ impl Field {
         match self.role {
             Role::Prop { prop: Some(spec), default: Some(v), .. } => return crate::parse::prop_default(spec, v),
             Role::Prop { int: Some("i1"), default: Some(v), dialect: None, .. } => return Some(Attribute::Bool(!matches!(v, "0" | "false"))),
-            Role::Prop { int: Some(t), default: Some(v), dialect: None, .. } => return Some(Attribute::Int { lit: Str::Borrowed(v), ty: Type::try_from(t).ok() }),
+            Role::Prop { int: Some(t), default: Some(v), dialect: None, .. } => return Some(Attribute::Int { lit: Str::Borrowed(v), ty: Type::from_text(t).ok() }),
             Role::Prop { int: None, default: Some(v @ ("true" | "false")), dialect: None, .. } => return Some(Attribute::Bool(v == "true")),
             Role::Prop { int: None, dense: None, dialect: None, default: Some("[]"), .. } => return Some(Attribute::Array(Vec::new())),
             Role::Prop { int: None, dense: None, dialect: None, default: Some("{}"), .. } => return Some(Attribute::Dict(Vec::new())),
             Role::Prop { int: None, dense: None, dialect: None, default: Some(v), .. } if let Some(lit) = v.strip_prefix('"').and_then(|v| v.strip_suffix('"')) => {
                 return Some(Attribute::Str { lit: Str::Borrowed(lit), ty: None });
             }
-            Role::Prop { dense: Some(el), default: Some("{}"), .. } => return Some(Attribute::DenseArray { ty: Type::try_from(el).ok()?, values: alloc::boxed::Box::new([]) }),
+            Role::Prop { dense: Some(el), default: Some("{}"), .. } => return Some(Attribute::DenseArray { ty: Type::from_text(el).ok()?, values: alloc::boxed::Box::new([]) }),
             _ => {}
         }
         let Role::Prop { dialect: Some(d), default: Some(body), .. } = self.role else { return None };
@@ -2473,7 +2459,7 @@ fn operand_ty<'v, 'a>(f: &Format<'_>, field: &Field, v: &'v View<'_, 'a>) -> Res
 /// for an opaque pointer
 fn pointee<'t, 'a>(t: &'t Type<'a>) -> Option<&'t Type<'a>> {
     match t {
-        Type::Shaped(s) if s.kind == crate::ir::ShapedKind::MemRef => Some(&s.elem),
+        Type::Shaped(s) if s.kind == crate::ShapedKind::MemRef => Some(&s.elem),
         Type::Extended(e) if e.name == "llvm.ptr" => Some(t),
         Type::Extended(e) if e.name == "acc.private" => match e.params.first() {
             Some(Attribute::Type(t)) => Some(t),
@@ -2620,7 +2606,7 @@ fn results_value_type_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots
         p.expect("->")?;
         p.ty()?
     } else {
-        Type::try_from("!pdl.range<value>").or_else(|e| p.err(e.msg))?.owned()
+        Type::from_text("!pdl.range<value>").or_else(|e| p.err(e.msg))?.owned()
     };
     r.bind(ty.name, alloc::vec![t]);
     Ok(())
@@ -2650,11 +2636,11 @@ fn recipe_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Pri
 }
 
 /// The `#acc.device_type<none>` of a clause without one
-fn device_none<'a>() -> crate::ir::Attribute<'a> {
+fn device_none<'a>() -> crate::Attribute<'a> {
     Attribute::dialect_with("acc.device_type", "none")
 }
 
-fn is_none_device(a: &crate::ir::Attribute<'_>) -> bool {
+fn is_none_device(a: &crate::Attribute<'_>) -> bool {
     a == &device_none()
 }
 
@@ -2710,9 +2696,9 @@ fn keyword_only_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
     let [ops, tys, devs, only] = fields::<4>(f, "DeviceTypeOperandsWithKeywordOnly", args)?;
     let vs = v.values(ops)?;
     let ts = v.types(tys)?;
-    let array = |a: Option<alloc::borrow::Cow<'_, crate::ir::Attribute<'_>>>| -> Vec<crate::ir::Attribute<'static>> {
+    let array = |a: Option<alloc::borrow::Cow<'_, crate::Attribute<'_>>>| -> Vec<crate::Attribute<'static>> {
         match a.as_deref() {
-            Some(Attribute::Array(xs)) => xs.iter().map(|x| crate::print::IntoStatic::into_static(x.clone())).collect(),
+            Some(Attribute::Array(xs)) => xs.iter().map(|x| crate::IntoStatic::into_static(x.clone())).collect(),
             _ => Vec::new(),
         }
     };
@@ -2722,7 +2708,7 @@ fn keyword_only_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
     }
     p.write_char('(').map_err(io)?;
     if !kw.is_empty() {
-        write!(p, "[{}]", crate::print::Sep(&kw, ", ")).map_err(io)?;
+        write!(p, "[{}]", crate::Sep(&kw, ", ")).map_err(io)?;
         if !ds.is_empty() {
             p.write_str(", ").map_err(io)?;
         }
@@ -2929,7 +2915,7 @@ fn wait_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Print
     }
     p.write_char('(').map_err(io)?;
     if !kw.is_empty() {
-        write!(p, "[{}]", crate::print::Sep(&kw, ", ")).map_err(io)?;
+        write!(p, "[{}]", crate::Sep(&kw, ", ")).map_err(io)?;
         if !ds.is_empty() {
             p.write_str(", ").map_err(io)?;
         }
@@ -3002,7 +2988,7 @@ fn operands_keyword_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p
     }
     p.write_char('(').map_err(io)?;
     p.values(v.values(ops)?, ", ").map_err(io)?;
-    write!(p, " : {})", crate::print::Sep(v.types(tys)?, ", ")).map_err(io)
+    write!(p, " : {})", crate::Sep(v.types(tys)?, ", ")).map_err(io)
 }
 
 /// `kernels`, `parallel` or `serial`: the combined construct
@@ -3081,7 +3067,7 @@ fn gang_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Print
     }
     p.write_char('(').map_err(io)?;
     if !kw.is_empty() {
-        write!(p, "[{}]", crate::print::Sep(&kw, ", ")).map_err(io)?;
+        write!(p, "[{}]", crate::Sep(&kw, ", ")).map_err(io)?;
         if !ds.is_empty() {
             p.write_str(", ").map_err(io)?;
         }
@@ -3183,7 +3169,7 @@ fn loop_control_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
             p.write_str(["", " to ", "  step "][k]).map_err(io)?;
             p.write_char('(').map_err(io)?;
             p.values(v.values(ops)?, ", ").map_err(io)?;
-            write!(p, " : {})", crate::print::Sep(v.types(tys)?, ", ")).map_err(io)?;
+            write!(p, " : {})", crate::Sep(v.types(tys)?, ", ")).map_err(io)?;
         }
         p.write_char(' ').map_err(io)?;
     }
@@ -3319,7 +3305,7 @@ fn index_list_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut
     let l = IndexList::of(f, args)?;
     let ints: Vec<alloc::string::String> = match v.prop(l.integers)?.as_deref() {
         Some(Attribute::DenseArray { values, .. }) => values.iter().map(|x| x.to_string()).collect(),
-        Some(Attribute::Array(a)) => a.iter().map(|x| crate::print::Untyped(x).to_string()).collect(),
+        Some(Attribute::Array(a)) => a.iter().map(|x| crate::Untyped(x).to_string()).collect(),
         None => Vec::new(),
         _ => return Err(Error(format!("`{}`: an integer array", l.integers.name))),
     };
@@ -3434,8 +3420,8 @@ fn await_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Prin
 /// The tensor type of a memref's shape and element type: what an initial value is of
 fn tensor_of<'a>(t: &Type<'a>) -> Option<Type<'a>> {
     match t {
-        Type::Shaped(s) if s.kind == crate::ir::ShapedKind::MemRef => {
-            Some(Type::Shaped(alloc::boxed::Box::new(crate::ir::Shaped { kind: crate::ir::ShapedKind::Tensor, shape: s.shape.clone(), elem: s.elem.clone(), extras: Vec::new() })))
+        Type::Shaped(s) if s.kind == crate::ShapedKind::MemRef => {
+            Some(Type::Shaped(alloc::boxed::Box::new(crate::Shaped { kind: crate::ShapedKind::Tensor, shape: s.shape.clone(), elem: s.elem.clone(), extras: Vec::new() })))
         }
         _ => None,
     }
@@ -3471,7 +3457,7 @@ fn global_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Pri
     match v.prop(initial)?.as_deref() {
         None => Ok(()),
         Some(Attribute::Unit) => p.write_str(" = uninitialized").map_err(io),
-        Some(a) => write!(p, " = {}", crate::print::Untyped(a)).map_err(io),
+        Some(a) => write!(p, " = {}", crate::Untyped(a)).map_err(io),
     }
 }
 
@@ -3499,7 +3485,7 @@ fn semi_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Print
     match v.types(res)? {
         [] => write!(p, "{a}"),
         [r] => write!(p, "({a}) -> {r}"),
-        rs => write!(p, "({a}) -> ({})", crate::print::Sep(rs, ", ")),
+        rs => write!(p, "({a}) -> ({})", crate::Sep(rs, ", ")),
     }
     .map_err(io)
 }
@@ -3546,7 +3532,7 @@ fn cache_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Prin
 /// `[#dt, ..]`, nothing for no device types
 fn write_device_types(p: &mut Printer<'_, '_>, dts: &[Attribute<'_>]) -> Result<(), Error> {
     if !dts.is_empty() {
-        write!(p, "[{}]", crate::print::Sep(dts, ", ")).map_err(io)?;
+        write!(p, "[{}]", crate::Sep(dts, ", ")).map_err(io)?;
     }
     Ok(())
 }
@@ -3612,7 +3598,7 @@ fn routine_gang_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, 
         p.expect(":")?;
         // an `i64` in an array, held untyped as MLIR writes it there
         ds.push(match p.attr()? {
-            Attribute::Int { lit, ty: Some(Type::Integer { signedness: crate::ir::Signedness::Signless, width: 64 }) } => Attribute::Int { lit, ty: None },
+            Attribute::Int { lit, ty: Some(Type::Integer { signedness: crate::Signedness::Signless, width: 64 }) } => Attribute::Int { lit, ty: None },
             a => a,
         });
         dts.push(device_suffix(p)?);
@@ -3858,7 +3844,7 @@ fn create_results_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: 
     }
     p.write_str(" -> (").map_err(io)?;
     p.values(vs, ", ").map_err(io)?;
-    write!(p, " : {})", crate::print::Sep(ts, ", ")).map_err(io)
+    write!(p, " : {})", crate::Sep(ts, ", ")).map_err(io)
 }
 
 /// `!pdl.range<T>` of the arguments' (their element type), else `: type` where there are none
@@ -3917,7 +3903,7 @@ fn dimension_list_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>
             }
         }
     }
-    let values = dims.iter().map(|d| crate::op::Str::Owned(d.to_string())).collect();
+    let values = dims.iter().map(|d| crate::Str::Owned(d.to_string())).collect();
     r.set(field, Attribute::DenseArray { ty: Type::int(64), values });
     Ok(())
 }
@@ -4080,7 +4066,7 @@ fn indirect_br_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p
                 ts.extend(types);
                 p.expect(")")?;
             }
-            counts.push(crate::op::Str::Owned(n.to_string()));
+            counts.push(crate::Str::Owned(n.to_string()));
             if !p.eat(",") {
                 break;
             }
@@ -4114,7 +4100,7 @@ fn indirect_br_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mu
             let (group, types) = (vs.get(at..at + n).unwrap_or_default(), ts.get(at..at + n).unwrap_or_default());
             p.write_char('(').map_err(io)?;
             p.values(group, ", ").map_err(io)?;
-            write!(p, " : {})", crate::print::Sep(types, ", ")).map_err(io)?;
+            write!(p, " : {})", crate::Sep(types, ", ")).map_err(io)?;
         }
         at += n;
     }
@@ -4132,8 +4118,8 @@ fn granularity_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p
     if !p.at(b'%') {
         let Some((ns, enum_name)) = modifier.keyword_dialect() else { return p.err(format!("`{}` is no enum attribute", modifier.name)) };
         let case = p.ident()?;
-        let body = Some(crate::op::Str::Owned(format!("<{enum_name} {case}>")));
-        r.set(modifier, Attribute::Extended { ext: alloc::boxed::Box::new(crate::ir::Extended { name: crate::op::Str::Borrowed(ns), body, params: Vec::new() }), ty: None });
+        let body = Some(crate::Str::Owned(format!("<{enum_name} {case}>")));
+        r.set(modifier, Attribute::Extended { ext: alloc::boxed::Box::new(crate::Extended { name: crate::Str::Borrowed(ns), body, params: Vec::new() }), ty: None });
         p.expect(",")?;
     }
     let v = p.value()?;
@@ -4193,8 +4179,8 @@ fn irdl_values_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p
     r.set_values(values, vs);
     r.set(names, Attribute::Array(ns));
     if let Some(k) = variadicity {
-        let body = Some(crate::op::Str::Owned(format!("<variadicity_array[{}]>", ks.join(", "))));
-        r.set(k, Attribute::Extended { ext: alloc::boxed::Box::new(crate::ir::Extended { name: crate::op::Str::Borrowed("irdl"), body, params: Vec::new() }), ty: None });
+        let body = Some(crate::Str::Owned(format!("<variadicity_array[{}]>", ks.join(", "))));
+        r.set(k, Attribute::Extended { ext: alloc::boxed::Box::new(crate::Extended { name: crate::Str::Borrowed("irdl"), body, params: Vec::new() }), ty: None });
     }
     Ok(())
 }
@@ -4292,7 +4278,7 @@ fn sequence_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut P
     if more.is_empty() {
         write!(p, " : {t}").map_err(io)
     } else {
-        write!(p, " : ({t}, {})", crate::print::Sep(v.types(extras_ty)?, ", ")).map_err(io)
+        write!(p, " : ({t}, {})", crate::Sep(v.types(extras_ty)?, ", ")).map_err(io)
     }
 }
 
@@ -4776,7 +4762,7 @@ fn emitc_global_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
     }
     match v.prop(initial)?.as_deref() {
         None => Ok(()),
-        Some(a) => write!(p, " = {}", crate::print::Untyped(a)).map_err(io),
+        Some(a) => write!(p, " = {}", crate::Untyped(a)).map_err(io),
     }
 }
 
@@ -5066,7 +5052,7 @@ fn switch_dense<'a>(vs: &[i128], t: &Type<'a>) -> Attribute<'a> {
         _ => format!("<[{}]>", Sep(&vs, ", ")),
     };
     let n = i64::try_from(vs.len()).unwrap_or(i64::MAX);
-    let ty = Type::Shaped(alloc::boxed::Box::new(crate::ir::Shaped { kind: crate::ir::ShapedKind::Vector, shape: Some(alloc::vec![Dim::Static(n)]), elem: alloc::boxed::Box::new(t.clone()), extras: Vec::new() }));
+    let ty = Type::Shaped(alloc::boxed::Box::new(crate::Shaped { kind: crate::ShapedKind::Vector, shape: Some(alloc::vec![Dim::Static(n)]), elem: alloc::boxed::Box::new(t.clone()), extras: Vec::new() }));
     Attribute::Builtin { name: Str::Borrowed("dense"), body: Str::Owned(body), ty: Some(ty) }
 }
 

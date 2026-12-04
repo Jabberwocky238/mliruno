@@ -5,7 +5,8 @@
 //! public interface alone: what it cannot do with it, a plugin cannot.
 
 use core::fmt::Write;
-use mlirformat::{never_ahead, Attribute, Directive, Str, Type, Elem, Error, Format, Invalid, MlirOpt, Op, Parser, Plugin, Printer, Slots, VerifyCx, VerifyGroup, View, R};
+use mlirformat::{never_ahead, Directive, Elem, Format, Invalid, MlirOpt, Op, Parser, Plugin, Printer, Slots, VerifyCx, VerifyGroup, View, R};
+use mlircontext::{Attribute, Str, Type, Error};
 
 use super::{test, test_ops};
 

@@ -1264,7 +1264,7 @@ impl WideFloat {
         top | (e << (fraction + u32::from(f80))) | m
     }
 
-    pub(crate) fn from_bits(kind: FloatKind, bits: u128) -> Option<Self> {
+    pub fn from_bits(kind: FloatKind, bits: u128) -> Option<Self> {
         let f80 = kind == FloatKind::F80;
         let fraction = if f80 { Self::F80_FRACTION } else { Self::F128_FRACTION };
         let stored = fraction + u32::from(f80);

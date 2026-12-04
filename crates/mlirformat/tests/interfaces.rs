@@ -4,7 +4,8 @@
 //! defines too.
 
 use mlirformat::{mlir, BranchOpInterface, Context, Interface, OpInterface, SuccessorOperands, Want};
-use mlirformat::{cast, implements, Attribute, BlockId, MlirOpt, Op, OpId, Type, ValueId};
+use mlirformat::{cast, implements, MlirOpt, Op};
+use mlircontext::{Attribute, BlockId, OpId, Type, ValueId};
 
 /// A context of the test's: what the methods see is the number of the successor operands
 enum Test {}

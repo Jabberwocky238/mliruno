@@ -1,4 +1,5 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use crate::Read;
 use super::*;
 
 /// `smt.distinct %a, %b : t`, as `smt.eq`
@@ -29,7 +30,7 @@ impl Parse for DistinctOp<'_> {
         p.expect(":")?;
         let ty = p.ty()?;
         let inputs_ty = alloc::vec![ty; inputs.len()];
-        let op = DistinctOp { inputs, inputs_ty, result: Type::try_from("!smt.bool").or_else(|e| p.err(e.msg))?, attrs, loc: p.opt_loc()? };
+        let op = DistinctOp { inputs, inputs_ty, result: Type::from_text("!smt.bool").or_else(|e| p.err(e.msg))?, attrs, loc: p.opt_loc()? };
         Self::owned(op, p)
     }
 }

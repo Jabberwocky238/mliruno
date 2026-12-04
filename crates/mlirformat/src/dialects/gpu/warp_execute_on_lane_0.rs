@@ -29,10 +29,10 @@ impl Print for WarpExecuteOnLane0Op<'_> {
         if !self.args.is_empty() {
             p.write_str(" args(")?;
             p.values(&self.args, ", ")?;
-            write!(p, " : {})", crate::print::Sep(&self.args_ty, ", "))?;
+            write!(p, " : {})", crate::Sep(&self.args_ty, ", "))?;
         }
         if !self.results.is_empty() {
-            write!(p, " -> ({})", crate::print::Sep(&self.results, ", "))?;
+            write!(p, " -> ({})", crate::Sep(&self.results, ", "))?;
         }
         p.write_char(' ')?;
         if self.results.is_empty() {

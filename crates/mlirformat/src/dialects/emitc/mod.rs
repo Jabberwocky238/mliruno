@@ -2,7 +2,7 @@
 
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 
-use crate::ir::Attribute;
+use crate::Attribute;
 use crate::op::Op;
 use crate::op::Parse;
 use crate::op::Print;
@@ -15,11 +15,11 @@ use core::fmt::Write;
 use crate::Str;
 use alloc::vec::Vec;
 use core::fmt::Display;
-use crate::ir::Dim;
-use crate::ir::Extended;
-use crate::ir::FloatKind;
-use crate::ir::ShapedKind;
-use crate::ir::Type;
+use crate::Dim;
+use crate::Extended;
+use crate::FloatKind;
+use crate::ShapedKind;
+use crate::Type;
 use mlirformat::BlockId;
 use mlirformat::RegionId;
 use mlirformat::ValueId;

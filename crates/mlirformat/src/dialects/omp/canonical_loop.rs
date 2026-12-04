@@ -1,4 +1,5 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use crate::Read;
 use super::*;
 
 /// `omp.canonical_loop(%cli) %iv : i32 in range(%n) { .. }` (OpenMPDialect.cpp): the induction
@@ -55,7 +56,7 @@ impl crate::op::Parse for CanonicalLoopOp<'_> {
         let arg = p.new_arg(iv, trip_count_ty.clone(), None);
         p.set_entry_args(region, vec![arg]);
         let attrs = p.opt_dict()?;
-        let cli_ty = Type::try_from("!omp.cli").or_else(|e| p.err(e.msg))?.owned();
+        let cli_ty = Type::from_text("!omp.cli").or_else(|e| p.err(e.msg))?.owned();
         let op = CanonicalLoopOp { trip_count, cli, region, trip_count_ty, cli_ty, attrs, loc: p.opt_loc()? };
         Self::owned(op, p)
     }

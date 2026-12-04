@@ -1,4 +1,5 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use crate::Read;
 use super::*;
 use crate::Operation;
 use alloc::format;
@@ -42,7 +43,7 @@ impl Parse for AssumingOp<'_> {
         let results = if p.eat("->") { p.results_ty()? } else { Vec::new() };
         let do_region = p.region()?;
         p.close_region(do_region, "shape.assuming_yield");
-        let witness_ty = Type::try_from("!shape.witness").or_else(|e| p.err(e.msg))?;
+        let witness_ty = Type::from_text("!shape.witness").or_else(|e| p.err(e.msg))?;
         let op = AssumingOp { witness, do_region, witness_ty, results, attrs: p.opt_dict()?, loc: p.opt_loc()? };
         Self::owned(op, p)
     }

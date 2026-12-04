@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use common::{Fixtures, Verdict};
 use mlirformat::*;
+use mlircontext::*;
+use mlircontext::*;
 
 #[test]
 fn upstream_ops_match_mlir_opt() {

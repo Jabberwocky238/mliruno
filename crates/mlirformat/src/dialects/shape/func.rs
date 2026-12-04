@@ -1,6 +1,6 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
-use crate::ir::FunctionType;
+use crate::FunctionType;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;

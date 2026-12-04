@@ -236,8 +236,8 @@ impl XeGpu {
     pub(super) fn dims(t: &Type<'_>) -> Option<Vec<i64>> {
         match t {
             Type::Shaped(s) if s.kind == ShapedKind::Vector => s.shape.as_ref()?.iter().map(|d| match d {
-                crate::ir::Dim::Static(k) | crate::ir::Dim::Scalable(k) => Some(*k),
-                crate::ir::Dim::Dynamic => None,
+                crate::Dim::Static(k) | crate::Dim::Scalable(k) => Some(*k),
+                crate::Dim::Dynamic => None,
             }).collect(),
             _ => None,
         }

@@ -5,7 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use mlirformat::{Attribute, FunctionType, Ir, MlirOpt, Module, NamedAttr, Operation, Role, Str, Type};
+use mlirformat::{Ir, MlirOpt, Module, Operation, Read, Role};
+use mlircontext::{Attribute, FunctionType, NamedAttr, Str, Type};
 
 pub struct Fixtures;
 
@@ -342,7 +343,7 @@ impl Elided {
             if let Attribute::Dict(props) = props
                 && !props.iter().any(|a| a.name == "kernel")
             {
-                props.push(mlirformat::NamedAttr { name: "kernel".into(), value: None });
+                props.push(mlircontext::NamedAttr { name: "kernel".into(), value: None });
                 props.sort_by(|a, b| a.name.cmp(&b.name));
             }
         }
@@ -375,7 +376,7 @@ impl Elided {
             // an integer of no type, `i64` (as MLIR reads it, and writes it in a dictionary)
             for a in props.iter_mut() {
                 if let Some(Attribute::Int { ty: ty @ None, .. }) = &mut a.value {
-                    *ty = Some(mlirformat::Type::int(64));
+                    *ty = Some(mlircontext::Type::int(64));
                 }
             }
             // a property of its default (which C++ holds where the text has it not)
@@ -451,15 +452,15 @@ impl Elided {
     }
 
     fn expand(op: &mut Tree<'_>, aliases: &[(String, String)]) {
-        let Some(mlirformat::Attribute::Dict(props)) = &mut op.properties else { return };
+        let Some(mlircontext::Attribute::Dict(props)) = &mut op.properties else { return };
         for p in props.iter_mut().filter(|p| p.name == "indexing_maps") {
-            let Some(mlirformat::Attribute::Array(maps)) = &mut p.value else { continue };
+            let Some(mlircontext::Attribute::Array(maps)) = &mut p.value else { continue };
             for m in maps.iter_mut() {
                 let text = match &*m {
-                    mlirformat::Attribute::Extended { ext, .. } if ext.body.is_none() => aliases.iter().find(|(n, _)| *n == *ext.name).map(|(_, t)| t.clone()),
+                    mlircontext::Attribute::Extended { ext, .. } if ext.body.is_none() => aliases.iter().find(|(n, _)| *n == *ext.name).map(|(_, t)| t.clone()),
                     _ => None,
                 };
-                if let Some(attr) = text.and_then(|t| mlirformat::Attribute::try_from(t.as_str()).ok().map(|a| a.owned())) {
+                if let Some(attr) = text.and_then(|t| mlircontext::Attribute::from_text(t.as_str()).ok().map(|a| a.owned())) {
                     *m = attr;
                 }
             }

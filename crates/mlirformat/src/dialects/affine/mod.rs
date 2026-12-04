@@ -3,24 +3,24 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 
 use crate::{AffineExpr, IntegerSet};
-use crate::values::AffineMap;
+use crate::AffineMap;
 use crate::mlir;
-use crate::ir::Attribute;
+use crate::Attribute;
 use crate::op::Content;
-use crate::ir::Dim;
-use crate::ir::Extended;
+use crate::Dim;
+use crate::Extended;
 use crate::op::Op;
 use crate::op::Parse;
 use crate::op::Print;
-use crate::ir::Shaped;
-use crate::ir::ShapedKind;
-use crate::ir::Signedness;
-use crate::op::Str;
-use crate::ir::Type;
+use crate::Shaped;
+use crate::ShapedKind;
+use crate::Signedness;
+use crate::Str;
+use crate::Type;
 use crate::RegionId;
 use crate::ValueId;
 use crate::print::Printer;
-use crate::print::Sep;
+use crate::Sep;
 use crate::parse::Parser;
 use crate::parse::R;
 use alloc::string::String;

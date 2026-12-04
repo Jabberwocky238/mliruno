@@ -19,7 +19,7 @@ impl crate::op::Print for SpecConstantCompositeOp<'_> {
         p.op_name(Self::spec().name)?;
         p.write_char(' ')?;
         p.sym_name(&name)?;
-        write!(p, " ({}) : {ty}", crate::print::Sep(parts, ", "))?;
+        write!(p, " ({}) : {ty}", crate::Sep(parts, ", "))?;
         p.loc(&self.loc)
     }
 }

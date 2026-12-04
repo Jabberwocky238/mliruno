@@ -2,6 +2,8 @@
 //! the properties of ODS in an op's custom form (`print_prop`, the `printer` of each kind; the specs
 //! are in [`crate::parse`]).
 
+#[allow(unused_imports)]
+use crate::{AffineBin, AffineExpr, AffineMap, ApFloat, ApInt, Attribute, BlockId, Const, Dim, Error, Extended, FloatKind, FunctionType, Id, IntegerSet, IntoStatic, Loc, NamedAttr, OpId, Reborrow, RegionId, Scalar, Sep, Shaped, ShapedKind, Signature, Signedness, Str, StridedLayout, Type, UNKNOWN_LOC, Untyped, ValueId, WideFloat};
 use alloc::borrow::Cow;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::boxed::Box;
@@ -14,16 +16,9 @@ use core::fmt::Display;
 use core::fmt::Formatter;
 use core::fmt::Write;
 use core::fmt;
-use crate::BlockId;
-use crate::RegionId;
 use crate::Source;
-use crate::Str;
-use crate::ValueId;
 use crate::ir::*;
 use crate::op::*;
-use crate::ir::Attribute;
-use crate::ir::Error;
-use crate::ir::Type;
 use crate::op::MlirOpt;
 use crate::parse::Bound;
 use crate::parse::RESULT_SEGMENTS;
@@ -1313,7 +1308,7 @@ fn canonical_attr<'a>(a: &Attribute<'a>) -> Attribute<'a> {
         // `!emitc.array<2xf32>`): their values as those of the tensor of its shape print
         Attribute::Builtin { name, body, ty: Some(Type::Extended(e)) } if name == "dense" && matches!(&*e.name, "spirv.arm.tensor" | "emitc.array") => {
             let tensor = e.body.as_deref().and_then(|b| b.trim().strip_prefix('<')?.strip_suffix('>').map(|s| format!("tensor<{s}>")));
-            match tensor.and_then(|t| Type::try_from(t.as_str()).ok().map(|t| t.owned())) {
+            match tensor.and_then(|t| Type::from_text(t.as_str()).ok().map(|t| t.owned())) {
                 Some(t) => match crate::Const::try_from(&Attribute::Builtin { name: name.clone(), body: body.clone(), ty: Some(t) }).map(Attribute::from) {
                     Ok(Attribute::Builtin { name, body, .. }) => Attribute::Builtin { name, body, ty: Some(Type::Extended(e.clone())) },
                     _ => a.clone(),
@@ -1922,12 +1917,12 @@ fn canonical_sparse(body: &str) -> Option<String> {
         out += &format!(", crdWidth = {w}");
     }
     // a typed number as MLIR prints it (`1.0 : f32` as `1.000000e+00 : f32`)
-    let value = |v: &str| match crate::Attribute::try_from(v) {
+    let value = |v: &str| match crate::Attribute::from_text(v) {
         // `#complex.number<:f32 1.0, 0.0>`: its parts as floats of its type, the attribute typed
         _ if v.starts_with("#complex.number<:") && !v.contains("> :") => {
             let inner = v.strip_prefix("#complex.number<:").and_then(|b| b.strip_suffix('>')).unwrap_or("");
             let (ty, nums) = inner.trim().split_once(' ').unwrap_or((inner, ""));
-            let kind = crate::ir::FloatKind::try_from(ty).ok().filter(|k| crate::ApFloat::supported(*k));
+            let kind = crate::FloatKind::try_from(ty).ok().filter(|k| crate::ApFloat::supported(*k));
             let parts: Option<Vec<String>> = kind.and_then(|k| nums.split(',').map(|n| crate::ApFloat::parse(k, n.trim()).map(|f| f.print())).collect());
             match parts {
                 Some(ps) => format!("#complex.number<:{ty} {}> : complex<{ty}>", ps.join(", ")),
@@ -2186,7 +2181,7 @@ fn canonical_dlti(text: &str) -> String {
                     format!("{value} : i64")
                 } else {
                     // a typed number as MLIR prints it (`4096.0 : f32` → `4.096000e+03 : f32`)
-                    Some(value).filter(|v| v.starts_with(|c: char| c.is_ascii_digit() || c == '-')).and_then(|v| crate::Attribute::try_from(v).ok()).map_or_else(|| value.to_string(), |a| canonical_attr(&a).to_string())
+                    Some(value).filter(|v| v.starts_with(|c: char| c.is_ascii_digit() || c == '-')).and_then(|v| crate::Attribute::from_text(v).ok()).map_or_else(|| value.to_string(), |a| canonical_attr(&a).to_string())
                 };
                 rewritten.push(format!("{key} = {value}"));
             }
@@ -2782,7 +2777,7 @@ fn canonical_nested_builtin(text: &str) -> String {
         {
             let src = &text[i..end];
             let loose = src.as_bytes().windows(2).any(|w| w[0] == b',' && w[1] != b' ');
-            if loose && let Ok(ty) = Type::try_from(src) {
+            if loose && let Ok(ty) = Type::from_text(src) {
                 out.push_str(&text[from..i]);
                 out.push_str(&format!("{ty}"));
                 from = end;
@@ -2814,7 +2809,7 @@ fn canonical_nested_builtin(text: &str) -> String {
                     continue;
                 }
                 let loose = body.as_bytes().windows(2).any(|w| w[0] == b',' && w[1] != b' ');
-                if loose && parts.len() > 1 && parts.iter().all(|x| !x.trim().starts_with('!') && Type::try_from(x.trim()).is_ok()) {
+                if loose && parts.len() > 1 && parts.iter().all(|x| !x.trim().starts_with('!') && Type::from_text(x.trim()).is_ok()) {
                     out.push_str(&text[from..name + 1]);
                     out.push_str(&parts.iter().map(|x| x.trim()).collect::<Vec<_>>().join(", "));
                     out.push('>');
@@ -2975,9 +2970,9 @@ fn canonical_block_scaled(text: &str) -> String {
             let rest = &body[e..];
             let after = rest.trim_start().strip_prefix(':').map(str::trim_start);
             let word = after.map(|a| &a[..a.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(a.len())]);
-            let kind = word.and_then(|w| crate::ir::FloatKind::try_from(w).ok()).filter(|k| crate::ApFloat::supported(*k));
+            let kind = word.and_then(|w| crate::FloatKind::try_from(w).ok()).filter(|k| crate::ApFloat::supported(*k));
             let in_scales = body[..j].rfind('{').is_some_and(|o| !body[o..j].contains('}'));
-            match crate::ApFloat::parse(kind.unwrap_or(crate::ir::FloatKind::F64), lit).filter(|_| lit.contains(['.', 'e', 'E']) && !b.get(e).is_some_and(|c| c.is_ascii_alphabetic())) {
+            match crate::ApFloat::parse(kind.unwrap_or(crate::FloatKind::F64), lit).filter(|_| lit.contains(['.', 'e', 'E']) && !b.get(e).is_some_and(|c| c.is_ascii_alphabetic())) {
                 Some(f) => out.push_str(&f.print()),
                 None => out.push_str(lit),
             }
@@ -3430,9 +3425,9 @@ fn canonical_quant(text: &str) -> String {
             let kind = body
                 .split(':')
                 .nth(1)
-                .and_then(|t| crate::ir::FloatKind::try_from(t.trim()).ok())
+                .and_then(|t| crate::FloatKind::try_from(t.trim()).ok())
                 .filter(|k| sub && crate::ApFloat::supported(*k))
-                .unwrap_or(crate::ir::FloatKind::F64);
+                .unwrap_or(crate::FloatKind::F64);
             while k < b.len() {
                 // a per-axis or quantile list `{s:z,s:z}`: no space after its commas
                 match b[k] {
@@ -4077,10 +4072,10 @@ impl Field {
     pub fn retype<'a>(&self, a: Option<Attribute<'a>>) -> Result<Option<Attribute<'a>>, Error> {
         Ok(match (a, self.role) {
             (Some(Attribute::Int { lit, .. }), Role::Prop { int: Some(ty), .. }) => {
-                Some(Attribute::Int { lit, ty: Some(Type::try_from(ty).map_err(|e| Error(e.msg))?) })
+                Some(Attribute::Int { lit, ty: Some(Type::from_text(ty).map_err(|e| Error(e.msg))?) })
             }
             (Some(Attribute::Float { lit, .. }), Role::Prop { int: Some(ty), .. }) => {
-                Some(Attribute::Float { lit, ty: Some(Type::try_from(ty).map_err(|e| Error(e.msg))?) })
+                Some(Attribute::Float { lit, ty: Some(Type::from_text(ty).map_err(|e| Error(e.msg))?) })
             }
             (a, _) => a,
         })
@@ -4631,7 +4626,7 @@ pub(crate) fn print_prop(spec: &str, a: &Attribute<'_>, p: &mut Printer<'_, '_>)
     }
     if prop_dense(spec).is_some() {
         return match a {
-            Attribute::DenseArray { values, .. } => write!(p, "[{}]", crate::print::Sep(values, ", ")).map_err(io),
+            Attribute::DenseArray { values, .. } => write!(p, "[{}]", crate::Sep(values, ", ")).map_err(io),
             Attribute::Array(xs) if xs.is_empty() => p.write_str("[]").map_err(io),
             _ => Err(bad()),
         };

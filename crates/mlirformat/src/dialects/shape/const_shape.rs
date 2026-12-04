@@ -16,7 +16,7 @@ impl ConstShapeOp<'_> {
         if name != "dense" {
             return None;
         }
-        let Some([crate::ir::Dim::Static(n)]) = s.shape.as_deref() else { return None };
+        let Some([crate::Dim::Static(n)]) = s.shape.as_deref() else { return None };
         let n = usize::try_from(*n).ok()?;
         let inner = body.strip_prefix('<')?.strip_suffix('>')?.trim();
         if inner.is_empty() {
@@ -53,7 +53,7 @@ impl Parse for ConstShapeOp<'_> {
         p.expect(":")?;
         let result = p.ty()?;
         let n = i64::try_from(extents.len()).unwrap_or(i64::MAX);
-        let ty = Type::Shaped(alloc::boxed::Box::new(crate::ir::Shaped { kind: crate::ir::ShapedKind::Tensor, shape: Some(alloc::vec![crate::ir::Dim::Static(n)]), elem: alloc::boxed::Box::new(Type::Index), extras: Vec::new() }));
+        let ty = Type::Shaped(alloc::boxed::Box::new(crate::Shaped { kind: crate::ShapedKind::Tensor, shape: Some(alloc::vec![crate::Dim::Static(n)]), elem: alloc::boxed::Box::new(Type::Index), extras: Vec::new() }));
         let body = match extents.as_slice() {
             [] => alloc::string::String::from("<>"),
             [first, rest @ ..] if rest.iter().all(|v| v == first) => alloc::format!("<{first}>"),

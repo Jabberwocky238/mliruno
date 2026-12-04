@@ -351,7 +351,7 @@ impl LlvmHand {
         p.expect(":")?;
         let t = p.ty()?;
         let res = match &t {
-            Type::Shaped(s) if s.kind == ShapedKind::Vector => Type::Shaped(Box::new(crate::ir::Shaped { elem: Box::new(Type::I1), ..(**s).clone() })),
+            Type::Shaped(s) if s.kind == ShapedKind::Vector => Type::Shaped(Box::new(crate::Shaped { elem: Box::new(Type::I1), ..(**s).clone() })),
             _ => Type::I1,
         };
         let mut props = vec![Self::named("predicate", Attribute::i64(i64::try_from(index).unwrap_or(0)))];
@@ -792,7 +792,7 @@ impl LlvmHand {
             return Ok(());
         }
         let ids = p.ids();
-        write!(p, "({} : {})", ids.vs(vs, ", "), crate::print::Sep(ts, ", "))
+        write!(p, "({} : {})", ids.vs(vs, ", "), crate::Sep(ts, ", "))
     }
 
     /// What [`Self::print_dest`] writes

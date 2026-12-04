@@ -22,13 +22,16 @@ mod print;
 mod parse;
 
 pub use mlirformat_macros as mlir;
-pub use ir::{BlockId, OpId, RegionId, ValueId};
+// The IR's data and values are mlircontext's (SPEC phase 4): named here for the crate's own paths
+// (`crate::Type`), not exported
+#[allow(unused_imports)]
+use mlircontext::{AffineBin, AffineExpr, AffineMap, ApFloat, ApInt, Attribute, BlockId, Const, Dim, Error, Extended, FloatKind, FunctionType, Id, IntegerSet, IntoStatic, Loc, NamedAttr, OpId, Reborrow, RegionId, Scalar, Sep, Shaped, ShapedKind, Signature, Signedness, Str, StridedLayout, Type, UNKNOWN_LOC, Untyped, ValueId, WideFloat};
 pub use ir::{DenseBlock, DenseBlockId, DenseOp, DenseOpId, DenseRegion, DenseRegionId, DenseValue, DenseValueId, Index};
 pub use ir::{BlockNode, Ir, Source};
-pub use ir::{Head, Id, IdVec, Name, NameTable, StrAt};
+pub use ir::{Head, IdVec, Name, NameTable, StrAt};
 pub use op::Plugin;
 pub use op::{never_ahead, Directive};
-pub use parse::{Slots, View};
+pub use parse::{ParseAttr, ParseExtended, Read, Slots, View};
 
 pub use op::{Effect, EffectKind, EffectOn, Effects, OpRef, OpTraits, TraitSet, Traits};
 pub use values::*;

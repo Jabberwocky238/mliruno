@@ -1,4 +1,5 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use crate::Read;
 use super::*;
 use crate::{AffineExpr, AffineMap};
 
@@ -53,7 +54,7 @@ impl<'o, 'a> RegionBuilder<'o, 'a> {
         let opt = p.opt();
         let (ir, seg) = p.ir_mut();
         let elem = |t: &Type<'a>| match t {
-            Type::Shaped(s) if matches!(s.kind, crate::ir::ShapedKind::MemRef | crate::ir::ShapedKind::Tensor) => (*s.elem).clone(),
+            Type::Shaped(s) if matches!(s.kind, crate::ShapedKind::MemRef | crate::ShapedKind::Tensor) => (*s.elem).clone(),
             t => t.clone(),
         };
         let args = operands.iter().enumerate().map(|(i, t)| (Self::named(ir, seg, alloc::format!("__a{i}")), elem(t))).collect();
@@ -82,7 +83,7 @@ impl<'o, 'a> RegionBuilder<'o, 'a> {
             operands: operands.iter().map(|o| o.0).collect(),
             properties: (!all.is_empty()).then_some(Attribute::Dict(all)),
             attributes,
-            ty: crate::ir::FunctionType { inputs: operands.iter().map(|o| o.1.clone()).collect(), results: result.iter().cloned().collect() },
+            ty: crate::FunctionType { inputs: operands.iter().map(|o| o.1.clone()).collect(), results: result.iter().cloned().collect() },
             ..Operation::default()
         });
         (v, result.unwrap_or(Type::NoneType))
@@ -243,7 +244,7 @@ impl<'o, 'a> RegionBuilder<'o, 'a> {
         Some(match e {
             Scalar::Arg(i) => self.args.get(*i)?.clone(),
             Scalar::Const(text) => {
-                let value = Attribute::try_from(*text).ok()?.owned();
+                let value = Attribute::from_text(*text).ok()?.owned();
                 let ty = match &value {
                     Attribute::Int { ty: Some(t), .. } | Attribute::Float { ty: Some(t), .. } => t.clone(),
                     _ => return None,
@@ -270,7 +271,7 @@ impl<'o, 'a> RegionBuilder<'o, 'a> {
             Scalar::Cast(c, ty, a) => {
                 let to = match ty {
                     Ty::Arg(i) => self.args.get(*i)?.1.clone(),
-                    Ty::Named(n) => Type::try_from(*n).ok()?.owned(),
+                    Ty::Named(n) => Type::from_text(*n).ok()?.owned(),
                 };
                 let unsigned = self.unsigned(c);
                 let a = self.eval(a)?;
@@ -383,7 +384,7 @@ impl Contraction {
     #[inline]
     pub(super) fn defaults(maps: &[&str]) -> Option<Attribute<'static>> {
         let text = alloc::format!("[{}]", maps.iter().map(|m| alloc::format!("affine_map<{m}>")).collect::<Vec<_>>().join(", "));
-        Attribute::try_from(text.as_str()).ok().map(|a| a.owned())
+        Attribute::from_text(text.as_str()).ok().map(|a| a.owned())
     }
 
     pub(super) fn is_default(p: &Printer<'_, '_>, maps: &Attribute<'_>, defaults: &[&str]) -> bool {
@@ -465,7 +466,7 @@ impl Dst {
 
     #[inline]
     pub(super) fn results<'a>(outs: &[Type<'a>]) -> Vec<Type<'a>> {
-        outs.iter().filter(|t| matches!(t, Type::Shaped(s) if s.kind == crate::ir::ShapedKind::Tensor)).cloned().collect()
+        outs.iter().filter(|t| matches!(t, Type::Shaped(s) if s.kind == crate::ShapedKind::Tensor)).cloned().collect()
     }
 
     pub(super) fn short<'d>(p: &Printer<'_, 'd>, r: RegionId, init_first: bool, map_init: bool) -> Option<Operation<'d>> {

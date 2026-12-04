@@ -1,7 +1,8 @@
 //! An op struct through `dyn Op`: built from an `Operation`, its parts and attributes read and
 //! changed, and back
 
-use mlirformat::{Attribute, MlirOpt, Op, Operation, Type, arith, downcast, downcast_mut, downcast_ref, scf};
+use mlirformat::{MlirOpt, Op, Operation, arith, downcast, downcast_mut, downcast_ref, scf};
+use mlircontext::{Attribute, Type};
 
 fn built<'a>(opt: &MlirOpt, op: &Operation<'a>) -> Box<dyn Op<'a> + 'a> {
     opt.build(op.clone()).unwrap_or_else(|op| panic!("`{}` built no struct", op.name))

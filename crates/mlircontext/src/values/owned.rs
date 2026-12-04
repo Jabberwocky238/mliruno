@@ -311,3 +311,8 @@ impl<'a> NamedAttr<'a> {
         NamedAttr { name: Str::Borrowed(name), value: (value != Attribute::Unit).then_some(value) }
     }
 }
+
+// The ids are plain numbers (they lost these with mlirformat's `ids!`)
+static_as_is!(crate::OpId, crate::ValueId, crate::BlockId, crate::RegionId);
+
+reborrow_as_is!(crate::OpId, crate::ValueId, crate::BlockId, crate::RegionId);

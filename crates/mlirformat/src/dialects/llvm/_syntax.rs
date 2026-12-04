@@ -48,7 +48,7 @@ pub(super) fn int(a: Option<&Attribute<'_>>) -> i64 {
 /// What `llvm.mlir.global` and `llvm.mlir.alias` write before their symbol
 /// (`parseCommonGlobalAndAlias`): linkage, visibility, `thread_local`, unnamed address, and
 /// `constant` where `constant` may come; their properties
-pub(super) fn parse_common<'a>(p: &mut Parser<'a, '_>, props: &mut Vec<crate::ir::NamedAttr<'a>>, constant: bool) -> R<()> {
+pub(super) fn parse_common<'a>(p: &mut Parser<'a, '_>, props: &mut Vec<crate::NamedAttr<'a>>, constant: bool) -> R<()> {
     let mut linkage = "external";
     let (mut vis, mut unnamed) = (0i64, 0i64);
     loop {
@@ -148,7 +148,7 @@ pub(super) fn parse_global<'a>(p: &mut Parser<'a, '_>) -> R<Operation<'a>> {
     } else {
         // a number without a type: MLIR's parseAttribute gives it its default (f64, i64)
         let v = match p.attr()? {
-            Attribute::Float { lit, ty: None } => Attribute::Float { lit, ty: Some(Type::Float(crate::ir::FloatKind::F64)) },
+            Attribute::Float { lit, ty: None } => Attribute::Float { lit, ty: Some(Type::Float(crate::FloatKind::F64)) },
             Attribute::Int { lit, ty: None } => Attribute::Int { lit, ty: Some(Type::int(64)) },
             v => v,
         };

@@ -5,10 +5,10 @@
 use crate::op::Op;
 use crate::op::Parse;
 use crate::op::Print;
-use crate::ir::Type;
+use crate::Type;
 use crate::ValueId;
 use crate::print::Printer;
-use crate::print::Sep;
+use crate::Sep;
 use crate::mlir;
 use crate::parse::Parser;
 use crate::parse::R;

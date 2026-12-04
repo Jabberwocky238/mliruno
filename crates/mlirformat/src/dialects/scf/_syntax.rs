@@ -25,10 +25,10 @@ pub(super) fn bind(p: &mut Printer<'_, '_>, args: &[crate::BlockArg<'_>], inits:
 /// The scf ops of a custom form of MLIR's C++ over their generated structs: `scf.forall` and
 /// `scf.parallel`
 mod by_hand {
-    use crate::{ir::{Attribute, FunctionType, Operation, Type}, op::{Str, Template}};
+    use crate::{ir::Operation, op::Template, Attribute, FunctionType, Str, Type};
     use crate::op::{self as hand, by_hand, prop, segments, split, visible};
     use crate::parse::{Parser, R};
-    use crate::print::{Printer, Sep};
+    use crate::{print::Printer, Sep};
     use crate::scf;
     use crate::{RegionId, ValueId};
     use alloc::string::String;

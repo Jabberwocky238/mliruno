@@ -20,7 +20,7 @@ impl crate::op::Print for EntryPointOp<'_> {
         p.op_name(Self::spec().name)?;
         write!(p, " {} {}", Attribute::str(model), self.fn_)?;
         if !vars.is_empty() {
-            write!(p, ", {}", crate::print::Sep(vars, ", "))?;
+            write!(p, ", {}", crate::Sep(vars, ", "))?;
         }
         p.loc(&self.loc)
     }

@@ -15,7 +15,7 @@ impl crate::op::Print for GraphEntryPointARMOp<'_> {
         p.op_name(Self::spec().name)?;
         write!(p, " {}", self.fn_)?;
         if !vars.is_empty() {
-            write!(p, ", {}", crate::print::Sep(vars, ", "))?;
+            write!(p, ", {}", crate::Sep(vars, ", "))?;
         }
         p.loc(&self.loc)
     }

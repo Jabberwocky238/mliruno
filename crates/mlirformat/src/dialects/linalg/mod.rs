@@ -2,19 +2,19 @@
 
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 
-use crate::ir::Attribute;
-use crate::ir::Extended;
-use crate::ir::NamedAttr;
+use crate::Attribute;
+use crate::Extended;
+use crate::NamedAttr;
 use crate::op::Op;
 use crate::ir::Operation;
 use crate::op::Parse;
 use crate::op::Print;
-use crate::op::Str;
-use crate::ir::Type;
+use crate::Str;
+use crate::Type;
 use crate::RegionId;
 use crate::ValueId;
 use crate::print::Printer;
-use crate::print::Sep;
+use crate::Sep;
 use crate::mlir;
 use crate::parse::Parser;
 use crate::parse::R;

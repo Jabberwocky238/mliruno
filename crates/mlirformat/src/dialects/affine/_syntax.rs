@@ -316,10 +316,10 @@ pub(super) fn grouped(map: &AffineMap, values: &[String], groups: &[usize], word
 mod by_hand {
     use super::*;
     use crate::affine;
-    use crate::{ir::{Attribute, FunctionType, NamedAttr, Operation, Type}, op::{Str, Template}};
+    use crate::{ir::Operation, op::Template, Attribute, FunctionType, NamedAttr, Str, Type};
     use crate::op::{self as hand, by_hand, named, prop, split, visible};
     use crate::parse::{Parser, R};
-    use crate::print::{Printer, Sep};
+    use crate::{print::Printer, Sep};
     use crate::ValueId;
     use alloc::format;
     use alloc::string::String;

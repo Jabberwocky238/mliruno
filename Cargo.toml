@@ -72,3 +72,7 @@ license = "MIT"
 mlirbytecode = { path = "crates/mlirbytecode", version = "0.1.0" }
 mlirpass = { path = "crates/mlirpass", version = "0.16.0", default-features = false }
 mlirpass-macros = { path = "crates/mlirpass/macros", version = "0.6.0" }
+
+# TEMPORARY until mlircontext 0.1.1 is on crates.io (SPEC phase 4 step 2a)
+[patch.crates-io]
+mlircontext = { path = "crates/mlircontext" }

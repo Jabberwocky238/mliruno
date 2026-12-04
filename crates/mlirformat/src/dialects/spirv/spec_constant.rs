@@ -39,7 +39,7 @@ impl crate::op::Parse for SpecConstantOp<'_> {
                 a => a,
             };
             p.expect(")")?;
-            attrs.push(crate::ir::NamedAttr { name: "spec_id".into(), value: Some(id) });
+            attrs.push(crate::NamedAttr { name: "spec_id".into(), value: Some(id) });
         }
         p.expect("=")?;
         let default_value = p.attr()?;

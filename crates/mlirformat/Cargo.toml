@@ -20,10 +20,12 @@ thiserror = { version = "2", default-features = false }
 smallvec = { version = "1.15", default-features = false, features = ["union", "const_generics"] }
 # `Executor`: `MlirOpt::parse_in` reads a big module's ops on it (`ThreadMulti` with `std`).
 moremath = { version = "=0.2.3", default-features = false, features = ["alloc"] }
+# The IR's data and values (ids, strings, types, attributes, affine maps, numbers): SPEC phase 4.
+mlircontext = { version = "=0.1.1", default-features = false }
 
 [features]
 default = ["std", "all-dialects"]
-std = ["serde/std", "thiserror/std", "moremath/std"]
+std = ["serde/std", "thiserror/std", "moremath/std", "mlircontext/std"]
 # every dialect; `builtin` is always in (the root of every module)
 all-dialects = ["dialect.acc", "dialect.affine", "dialect.amdgpu", "dialect.arith", "dialect.arm_neon", "dialect.arm_sme", "dialect.arm_sve", "dialect.async", "dialect.bufferization", "dialect.cf", "dialect.complex", "dialect.emitc", "dialect.func", "dialect.gpu", "dialect.index", "dialect.irdl", "dialect.linalg", "dialect.llvm", "dialect.math", "dialect.memref", "dialect.ml_program", "dialect.mpi", "dialect.nvgpu", "dialect.nvvm", "dialect.omp", "dialect.pdl", "dialect.pdl_interp", "dialect.ptr", "dialect.quant", "dialect.rocdl", "dialect.scf", "dialect.shape", "dialect.shard", "dialect.smt", "dialect.sparse_tensor", "dialect.spirv", "dialect.tensor", "dialect.tosa", "dialect.transform", "dialect.ub", "dialect.vcix", "dialect.vector", "dialect.wasmssa", "dialect.x86", "dialect.xegpu", "dialect.xevm"]
 "dialect.acc" = []

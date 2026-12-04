@@ -1,4 +1,5 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use crate::Read;
 use super::*;
 
 // ---- from sparse_tensor_ops.rs ----
@@ -17,7 +18,7 @@ pub(super) fn space_dim(t: &Type<'_>) -> Option<usize> {
 /// The iterator type of an iteration space type
 pub(super) fn iterator_ty<'a>(p: &Parser<'a, '_>, space: &Type<'_>) -> R<Type<'a>> {
     let text = space.to_string().replacen("!sparse_tensor.iter_space<", "!sparse_tensor.iterator<", 1);
-    match Type::try_from(text.as_str()) {
+    match Type::from_text(text.as_str()) {
         Ok(t) => Ok(t.owned()),
         Err(e) => p.err(e.msg),
     }

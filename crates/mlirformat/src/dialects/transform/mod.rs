@@ -3,16 +3,16 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 
 use crate::op as hand;
-use crate::ir::Attribute;
-use crate::ir::FunctionType;
-use crate::ir::NamedAttr;
+use crate::Attribute;
+use crate::FunctionType;
+use crate::NamedAttr;
 use crate::op::Op;
 use crate::ir::Operation;
 use crate::op::Parse;
 use crate::op::Print;
-use crate::op::Str;
+use crate::Str;
 use crate::op::Template;
-use crate::ir::Type;
+use crate::Type;
 use crate::mlir;
 use crate::ValueId;
 use crate::parse::Parser;

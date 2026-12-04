@@ -1,4 +1,5 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use crate::Read;
 use super::*;
 
 /// `omp.unroll_heuristic(%cli)` (OpenMPDialect.cpp): `-> ()` after it read and left out
@@ -30,7 +31,7 @@ impl crate::op::Parse for UnrollHeuristicOp<'_> {
             p.expect(")")?;
         }
         let attrs = p.opt_dict()?;
-        let applyee_ty = Type::try_from("!omp.cli").or_else(|e| p.err(e.msg))?.owned();
+        let applyee_ty = Type::from_text("!omp.cli").or_else(|e| p.err(e.msg))?.owned();
         let op = UnrollHeuristicOp { applyee, applyee_ty, attrs, loc: p.opt_loc()? };
         Self::owned(op, p)
     }

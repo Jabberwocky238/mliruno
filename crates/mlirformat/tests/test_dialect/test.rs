@@ -1,6 +1,7 @@
 //! The `test` dialect's ops, as upstream's `TestOps.td` and `TestOpsSyntax.td` define them.
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
-use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec as Vec};
+use mlirformat::{mlir, __Vec as Vec};
+use mlircontext::{Attribute, BlockId, RegionId, Str, Type, ValueId};
 use mlirformat::{OdsAttr as C, OdsElem as Elem, OdsKind as K, OdsOrder as Order, OdsPick as Pick, OdsSign as Sign, OdsTypeOf as TypeOf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, mlirformat::__serde::Serialize, mlirformat::__serde::Deserialize, mlir::Cases)]

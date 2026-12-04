@@ -1,6 +1,6 @@
 [package]
 name = "mlircontext"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "The core of MLIR in Rust: SSA (the IR, with use-def) over an op set, an enum of the ops a program knows"
 license = "MIT"
@@ -11,6 +11,7 @@ readme = "README.md"
 
 [dependencies]
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+thiserror = { version = "2", default-features = false }
 # An op's operands, results, successors and regions, a block's arguments, a value's uses: a few inline.
 smallvec = { version = "1.15", default-features = false, features = ["union", "const_generics"] }
 
@@ -22,4 +23,4 @@ moremath = { version = "=0.2.3", default-features = false, features = ["std"] }
 
 [features]
 default = ["std"]
-std = ["serde/std"]
+std = ["serde/std", "thiserror/std"]

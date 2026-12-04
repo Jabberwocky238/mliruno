@@ -2,7 +2,8 @@
 //! outside crate writes its own: with mlirformat's public interface alone
 
 use core::fmt::{self, Write};
-use mlirformat::{mlir, Attribute, BlockArg, BlockNode, FunctionType, NamedAttr, Op, Operation, Parse, Parser, Print, Printer, RegionId, Sep, Str, Template, Type, ValueId, R};
+use mlirformat::{mlir, BlockArg, BlockNode, Op, Operation, Parse, Parser, Print, Printer, Template, R};
+use mlircontext::{Attribute, FunctionType, NamedAttr, RegionId, Sep, Str, Type, ValueId};
 
 use super::test;
 

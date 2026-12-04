@@ -1,4 +1,5 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
+use crate::Read;
 use super::*;
 
 /// `omp.unroll_partial(%cli) {unroll_factor = 4 : i64}` (OpenMPDialect.cpp): the factor among the
@@ -19,7 +20,7 @@ impl crate::op::Print for UnrollPartialOp<'_> {
         p.write_char('(')?;
         p.value(self.applyee)?;
         p.write_char(')')?;
-        let mut all = alloc::vec![crate::ir::NamedAttr::of("unroll_factor", self.unroll_factor.clone())];
+        let mut all = alloc::vec![crate::NamedAttr::of("unroll_factor", self.unroll_factor.clone())];
         all.extend(self.attrs.iter().cloned());
         all.sort_by(|a, b| a.name.cmp(&b.name));
         p.attr_dict("", &all, &[])
@@ -34,7 +35,7 @@ impl crate::op::Parse for UnrollPartialOp<'_> {
         let mut attrs = p.opt_dict()?;
         let Some(at) = attrs.iter().position(|a| a.name == "unroll_factor") else { return p.err("expected `unroll_factor`") };
         let Some(unroll_factor) = attrs.remove(at).value else { return p.err("`unroll_factor` takes a value") };
-        let applyee_ty = Type::try_from("!omp.cli").or_else(|e| p.err(e.msg))?.owned();
+        let applyee_ty = Type::from_text("!omp.cli").or_else(|e| p.err(e.msg))?.owned();
         let op = UnrollPartialOp { applyee, unroll_factor, applyee_ty, attrs, loc: p.opt_loc()? };
         Self::owned(op, p)
     }

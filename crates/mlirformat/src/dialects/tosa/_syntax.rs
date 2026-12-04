@@ -155,7 +155,7 @@ pub(super) fn print_if(op: &Operation<'_>, p: &mut Printer<'_, '_>) -> Option<fm
         }
         write!(p, " : {cond_ty}")?;
         if !input_tys.is_empty() {
-            write!(p, " ({})", crate::print::Sep(input_tys, ", "))?;
+            write!(p, " ({})", crate::Sep(input_tys, ", "))?;
         }
         p.write_str(" -> ")?;
         hand::write_results(p, &op.ty.results)?;

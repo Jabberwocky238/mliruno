@@ -39,7 +39,7 @@ impl crate::op::Print for GlobalVariableOp<'_> {
             _ => None,
         };
         // the rest in the attribute dictionary, by name
-        let mut rest: Vec<crate::ir::NamedAttr<'_>> = self.attrs.iter().filter(|a| a.name != "storage_class").cloned().collect();
+        let mut rest: Vec<crate::NamedAttr<'_>> = self.attrs.iter().filter(|a| a.name != "storage_class").cloned().collect();
         let none = None;
         let kept = [
             ("location", &self.location),
@@ -50,7 +50,7 @@ impl crate::op::Print for GlobalVariableOp<'_> {
         ];
         for (name, a) in kept {
             if let Some(a) = a {
-                rest.push(crate::ir::NamedAttr { name: name.into(), value: Some(a.clone()) });
+                rest.push(crate::NamedAttr { name: name.into(), value: Some(a.clone()) });
             }
         }
         rest.sort_by(|a, b| a.name.cmp(&b.name));

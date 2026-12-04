@@ -263,7 +263,8 @@ impl OpArgs {
             },
             types: {
                 #[allow(unused_imports)]
-                use ::mlirformat::{FloatKind, OdsCmp as Cmp, OdsSign as Sign, OdsType as Tp};
+                use ::mlircontext::FloatKind;
+                use ::mlirformat::{OdsCmp as Cmp, OdsSign as Sign, OdsType as Tp};
                 &[#((#type_names, #type_values)),*]
             },
             matches: {
@@ -591,7 +592,7 @@ impl OpArgs {
             let (take, put) = match (&m.kind, m.variadic) {
                 _ if m.unit_prop => (
                     quote!(#id: f.or_default(#key)?),
-                    quote!((#key, ::mlirformat::Content::Attr(if self.#id { ::mlirformat::Attribute::Unit } else { ::mlirformat::Attribute::Bool(false) }))),
+                    quote!((#key, ::mlirformat::Content::Attr(if self.#id { ::mlircontext::Attribute::Unit } else { ::mlircontext::Attribute::Bool(false) }))),
                 ),
                 _ if m.unit => (quote!(#id: f.or_default(#key)?), quote!((#key, ::mlirformat::Content::of(&self.#id)?))),
                 _ => (quote!(#id: f.take(#key)?), quote!((#key, ::mlirformat::Content::of(&self.#id)?))),
@@ -635,8 +636,8 @@ impl OpArgs {
             let (id, t) = (&f.ident, &f.ty);
             (quote!(#id: #t), quote!(#id))
         }).unzip();
-        named.named.push(parse_quote!(pub attrs: ::mlirformat::__Vec<::mlirformat::NamedAttr<#lt>>));
-        named.named.push(parse_quote!(pub loc: ::core::option::Option<::mlirformat::Str<#lt>>));
+        named.named.push(parse_quote!(pub attrs: ::mlirformat::__Vec<::mlircontext::NamedAttr<#lt>>));
+        named.named.push(parse_quote!(pub loc: ::core::option::Option<::mlircontext::Str<#lt>>));
         keys.push(("{}".into(), quote!(attrs: f.or_default("{}")?), quote!(("{}", ::mlirformat::Content::of(&self.attrs)?)), quote!(("{}", ::mlirformat::Content::of(&self.attrs)?))));
         keys.push(("@".into(), quote!(loc: f.or_default("@")?), quote!(("@", ::mlirformat::Content::of(&self.loc)?)), quote!(("@", ::mlirformat::Content::of(&self.loc)?))));
         let (mut takes, mut puts, mut refs) = (Vec::new(), Vec::new(), Vec::new());
@@ -649,13 +650,13 @@ impl OpArgs {
         let extra = |name: &str, role: Ts| quote!(::mlirformat::Field { name: #name, variadic: false, role: ::mlirformat::Role::#role, ty: ::mlirformat::FieldType::Attr { required: false } });
         fields.extend([extra("{}", quote!(Attrs)), extra("@", quote!(Loc))]);
         let fns = quote! {
-            fn from_fields(f: &mut ::mlirformat::Fields) -> ::core::result::Result<Self, ::mlirformat::Error> {
+            fn from_fields(f: &mut ::mlirformat::Fields) -> ::core::result::Result<Self, ::mlircontext::Error> {
                 ::core::result::Result::Ok(Self { #(#takes),* })
             }
-            fn into_fields(self) -> ::core::result::Result<::mlirformat::__Vec<(&'static str, ::mlirformat::Content)>, ::mlirformat::Error> {
+            fn into_fields(self) -> ::core::result::Result<::mlirformat::__Vec<(&'static str, ::mlirformat::Content)>, ::mlircontext::Error> {
                 ::core::result::Result::Ok(::mlirformat::__vec![#(#puts),*])
             }
-            fn fields(&self) -> ::core::result::Result<::mlirformat::__Vec<(&'static str, ::mlirformat::Content)>, ::mlirformat::Error> {
+            fn fields(&self) -> ::core::result::Result<::mlirformat::__Vec<(&'static str, ::mlirformat::Content)>, ::mlircontext::Error> {
                 ::core::result::Result::Ok(::mlirformat::__vec![#(#refs),*])
             }
         };
@@ -709,7 +710,7 @@ impl OpArgs {
         }).unzip();
 
         // the properties: how each reads as an attribute and is set from one
-        let unit = quote!(::mlirformat::Attribute::Unit);
+        let unit = quote!(::mlircontext::Attribute::Unit);
         let (mut gets, mut sets, mut prop_keys) = (Vec::new(), Vec::new(), Vec::new());
         for ((i, m), f) in marked.iter().enumerate().zip(named.named.iter()).filter(|((_, m), _)| matches!(m.kind, Kind::Prop { .. })) {
             let (id, key) = (&m.ident, &m.name);
@@ -718,7 +719,7 @@ impl OpArgs {
             let is_attr = last_segment(inner.unwrap_or(&f.ty)).as_deref() == Some("Attribute");
             let without = format!("`{}` cannot be without `{key}`", self.name.value());
             let required = quote!(::core::result::Result::Err(::core::convert::From::from(#without)));
-            let of = |t: &Type| quote!(::mlirformat::Content::Attr(::mlirformat::IntoStatic::into_static(a)).to::<#t>()?);
+            let of = |t: &Type| quote!(::mlirformat::Content::Attr(::mlircontext::IntoStatic::into_static(a)).to::<#t>()?);
             let (get, set) = match (is_attr, inner, m.unit) {
                 (true, None, _) => (quote!(#field.retype(::core::option::Option::Some(self.#id.clone())).ok().flatten()), quote!(match a {
                     ::core::option::Option::Some(a) => self.#id = a,
@@ -729,7 +730,7 @@ impl OpArgs {
                     ::core::option::Option::None => self.#id = false,
                     ::core::option::Option::Some(#unit) => self.#id = true,
                     // a `UnitProp`'s `false`
-                    ::core::option::Option::Some(::mlirformat::Attribute::Bool(false)) => self.#id = false,
+                    ::core::option::Option::Some(::mlircontext::Attribute::Bool(false)) => self.#id = false,
                     ::core::option::Option::Some(_) => return ::core::result::Result::Err(::core::convert::From::from("a unit attribute")),
                 })),
                 (false, Some(t), _) => {
@@ -818,7 +819,7 @@ impl OpArgs {
                 }
 
                 #[inline]
-                fn build<'__b>(op: ::mlirformat::Operation<'__b>) -> ::core::result::Result<::mlirformat::__Box<dyn ::mlirformat::Op<'__b> + '__b>, (::mlirformat::Error, ::mlirformat::Operation<'__b>)> {
+                fn build<'__b>(op: ::mlirformat::Operation<'__b>) -> ::core::result::Result<::mlirformat::__Box<dyn ::mlirformat::Op<'__b> + '__b>, (::mlircontext::Error, ::mlirformat::Operation<'__b>)> {
                     match op.to_op::<#ty<'__b>>() {
                         ::core::result::Result::Ok(x) => ::core::result::Result::Ok(::mlirformat::__Box::new(x)),
                         ::core::result::Result::Err(e) => ::core::result::Result::Err((e, op)),
@@ -874,7 +875,7 @@ impl OpArgs {
                 }
 
                 #[inline]
-                fn attr(&self, name: &str) -> ::core::option::Option<::mlirformat::Attribute<#lt>> {
+                fn attr(&self, name: &str) -> ::core::option::Option<::mlircontext::Attribute<#lt>> {
                     match name {
                         #(#prop_keys => #gets,)*
                         _ => self.attrs.iter().find(|a| a.name == name).map(::mlirformat::__value_of),
@@ -882,7 +883,7 @@ impl OpArgs {
                 }
 
                 #[allow(unreachable_code)]
-                fn set_attr(&mut self, name: &str, a: ::core::option::Option<::mlirformat::Attribute<#lt>>) -> ::core::result::Result<(), ::mlirformat::Error> {
+                fn set_attr(&mut self, name: &str, a: ::core::option::Option<::mlircontext::Attribute<#lt>>) -> ::core::result::Result<(), ::mlircontext::Error> {
                     match name {
                         #(#prop_keys => { #sets; })*
                         _ => ::mlirformat::__set_in(&mut self.attrs, name, a),
@@ -891,7 +892,7 @@ impl OpArgs {
                 }
 
                 #[inline]
-                fn to_operation(&self) -> ::core::result::Result<::mlirformat::Operation<#lt>, ::mlirformat::Error> {
+                fn to_operation(&self) -> ::core::result::Result<::mlirformat::Operation<#lt>, ::mlircontext::Error> {
                     ::mlirformat::Operation::of_op(self)
                 }
 
@@ -952,17 +953,17 @@ impl OpArgs {
             }
 
             impl #ig ::core::convert::TryFrom<&::mlirformat::Operation<'_>> for #ty #tg #wc {
-                type Error = ::mlirformat::Error;
+                type Error = ::mlircontext::Error;
                 #[inline]
-                fn try_from(op: &::mlirformat::Operation<'_>) -> ::core::result::Result<Self, ::mlirformat::Error> {
+                fn try_from(op: &::mlirformat::Operation<'_>) -> ::core::result::Result<Self, ::mlircontext::Error> {
                     op.to_op()
                 }
             }
 
             impl #ig ::core::convert::TryFrom<&#ty #tg> for ::mlirformat::Operation<'static> #wc {
-                type Error = ::mlirformat::Error;
+                type Error = ::mlircontext::Error;
                 #[inline]
-                fn try_from(op: &#ty #tg) -> ::core::result::Result<Self, ::mlirformat::Error> {
+                fn try_from(op: &#ty #tg) -> ::core::result::Result<Self, ::mlircontext::Error> {
                     ::mlirformat::Operation::of_op(op)
                 }
             }

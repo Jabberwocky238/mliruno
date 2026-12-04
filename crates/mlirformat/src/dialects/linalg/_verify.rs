@@ -3,7 +3,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use crate::{DialectRules, Invalid, Operation, Type, VerifyCx};
-use crate::ir::ShapedKind;
+use crate::ShapedKind;
 
 /// The checks of MLIR's `verifyStructuredOpInterface` and `linalg.yield`'s verifier that need no
 /// indexing maps, on the ops whose block arguments are their inputs' and outputs' elements

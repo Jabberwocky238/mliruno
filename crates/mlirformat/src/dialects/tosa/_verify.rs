@@ -129,8 +129,8 @@ impl Tosa {
     pub(super) fn dims(t: &Type<'_>) -> Option<Vec<Option<i64>>> {
         match t {
             Type::Shaped(s) => s.shape.as_ref().map(|ds| ds.iter().map(|d| match d {
-                crate::ir::Dim::Static(k) | crate::ir::Dim::Scalable(k) => Some(*k),
-                crate::ir::Dim::Dynamic => None,
+                crate::Dim::Static(k) | crate::Dim::Scalable(k) => Some(*k),
+                crate::Dim::Dynamic => None,
             }).collect()),
             _ => None,
         }

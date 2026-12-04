@@ -1,7 +1,8 @@
 //! What the test dialect's types, attributes and ops are checked by besides their ODS
 //! constraints (TestTypes.cpp, TestAttributes.cpp): a plugin's [`DialectRules`]
 
-use mlirformat::{Attribute, Invalid, MlirOpt, Parser, Signedness, Type, VerifyCx, VerifyDialect, R};
+use mlirformat::{Invalid, MlirOpt, Parser, VerifyCx, VerifyDialect, R};
+use mlircontext::{Attribute, Signedness, Type};
 
 
 /// Enums of keywords: each read from its keyword and printed as it
