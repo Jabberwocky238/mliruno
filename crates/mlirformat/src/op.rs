@@ -4356,8 +4356,7 @@ fn iterator_header_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p:
         if i > 0 {
             p.write_str(", ").map_err(io)?;
         }
-        p.value(a.value).map_err(io)?;
-        write!(p, " : {}", a.ty).map_err(io)?;
+        p.block_arg(a).map_err(io)?;
     }
     p.write_str(") = (").map_err(io)?;
     let (lbs, ubs, steps) = (v.values(lb)?, v.values(ub)?, v.values(step)?);
