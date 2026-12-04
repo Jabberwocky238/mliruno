@@ -1,13 +1,15 @@
 //! mlirpass's side of MLIR 23.1.5's `sparse_tensor` dialect: which of its ops fold, the canonicalization
-//! patterns of its ops, how it makes constants. None is ported yet (the old code waits in
-//! `src/legacy/`).
+//! patterns of its ops, how it makes constants. Ported: `sparse_tensor.iterate`'s pattern.
 
-use mlircontext::Registry;
+use mlircontext::{Contains, Registry};
+use mlirformat::sparse_tensor::IterateOp;
 
-use crate::rewrite::{DialectRewrites, NoConstants};
+use crate::rewrite::{Canonicalize, DialectRewrites, NoConstants};
 
-impl<'a, O: Registry> DialectRewrites<'a, O> for mlirformat::sparse_tensor::SparseTensorDialect<'a> {
+mod iterate;
+
+impl<'a, O: Registry + Contains<IterateOp<'a>>> DialectRewrites<'a, O> for mlirformat::sparse_tensor::SparseTensorDialect<'a> {
     type Folds = ();
-    type Canonicalizations = ();
+    type Canonicalizations = <IterateOp<'a> as Canonicalize<'a, O>>::Patterns;
     type Constants = NoConstants;
 }
