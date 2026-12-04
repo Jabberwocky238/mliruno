@@ -12411,5 +12411,53 @@ func.func @inbounds_ptr_access_chain1(%arg0: !spirv.ptr<f32, CrossWorkgroup>, %a
 
 "#,
         }
+        accept spirv_dialect_cover_117 {
+            input: r#"func.func @f(%a0: f32) {
+  %r = "spirv.GL.FSign"(%a0) : (f32) -> f32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: f32) {
+    %0 = spirv.GL.FSign %arg0 : f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "spirv.GL.FSign"(%arg0) : (f32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept spirv_dialect_cover_118 {
+            input: r#"func.func @f(%a0: i32) {
+  %r = "spirv.GL.SSign"(%a0) : (i32) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i32) {
+    %0 = spirv.GL.SSign %arg0 : i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "spirv.GL.SSign"(%arg0) : (i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

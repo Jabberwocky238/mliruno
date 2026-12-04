@@ -3215,5 +3215,34 @@ module attributes {gpu.container_module} {
 
 "#,
         }
+        accept gpu_dialect_cover_21 {
+            input: r#"%cDimX = gpu.cluster_dim x
+
+func.func @f(%dep: !gpu.async.token, %rows: index, %cols: index, %nnz: index, %idxs: memref<?xindex>, %values: memref<?xf64>) {
+  %spmat, %token = gpu.create_coo_aos async [%dep] %rows, %cols, %nnz, %idxs,
+      %values : memref<?xindex>, memref<?xf64>
+  return
+}
+"#,
+            custom: r#"module {
+  %cluster_dim_x = gpu.cluster_dim x
+  func.func @f(%arg0: !gpu.async.token, %arg1: index, %arg2: index, %arg3: index, %arg4: memref<?xindex>, %arg5: memref<?xf64>) {
+    %spmat, %asyncToken = gpu.create_coo_aos async [%arg0] %arg1, %arg2, %arg3, %arg4, %arg5 : memref<?xindex>, memref<?xf64>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  %0 = "gpu.cluster_dim"() <{dimension = #gpu<dim x>}> : () -> index
+  "func.func"() <{function_type = (!gpu.async.token, index, index, index, memref<?xindex>, memref<?xf64>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !gpu.async.token, %arg1: index, %arg2: index, %arg3: index, %arg4: memref<?xindex>, %arg5: memref<?xf64>):
+    %1:2 = "gpu.create_coo_aos"(%arg0, %arg1, %arg2, %arg3, %arg4, %arg5) : (!gpu.async.token, index, index, index, memref<?xindex>, memref<?xf64>) -> (!gpu.sparse.spmat_handle, !gpu.async.token)
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

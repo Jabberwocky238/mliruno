@@ -15831,5 +15831,281 @@ module attributes {transform.with_named_sequence} {
 
 "#,
         }
+        accept transform_dialect_cover_111 {
+            input: r#"func.func @f() {
+  "transform.apply_conversion_patterns.scf.structural_conversions"() : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    transform.apply_conversion_patterns.scf.structural_conversions
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "transform.apply_conversion_patterns.scf.structural_conversions"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_112 {
+            input: r#"func.func @f() {
+  "transform.apply_patterns.linalg.fold_unit_extent_dims_via_slices"() : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    transform.apply_patterns.linalg.fold_unit_extent_dims_via_slices
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "transform.apply_patterns.linalg.fold_unit_extent_dims_via_slices"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_113 {
+            input: r#"func.func @f() {
+  "transform.apply_patterns.memref.expand_ops"() : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    transform.apply_patterns.memref.expand_ops
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "transform.apply_patterns.memref.expand_ops"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_114 {
+            input: r#"func.func @f() {
+  "transform.apply_patterns.memref.expand_strided_metadata"() : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    transform.apply_patterns.memref.expand_strided_metadata
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "transform.apply_patterns.memref.expand_strided_metadata"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_115 {
+            input: r#"func.func @f() {
+  "transform.apply_patterns.memref.resolve_ranked_shaped_type_result_dims"() : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    transform.apply_patterns.memref.resolve_ranked_shaped_type_result_dims
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "transform.apply_patterns.memref.resolve_ranked_shaped_type_result_dims"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_116 {
+            input: r#"func.func @f() {
+  "transform.apply_patterns.scf.for_loop_canonicalization"() : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    transform.apply_patterns.scf.for_loop_canonicalization
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "transform.apply_patterns.scf.for_loop_canonicalization"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_117 {
+            input: r#"func.func @f() {
+  "transform.apply_patterns.tensor.drop_redundant_insert_slice_rank_expansion"() : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    transform.apply_patterns.tensor.drop_redundant_insert_slice_rank_expansion
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "transform.apply_patterns.tensor.drop_redundant_insert_slice_rank_expansion"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_118 {
+            input: r#"func.func @f() {
+  "transform.apply_patterns.tensor.fold_into_pack_and_unpack"() : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    transform.apply_patterns.tensor.fold_into_pack_and_unpack
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "transform.apply_patterns.tensor.fold_into_pack_and_unpack"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_119 {
+            input: r#"func.func @f() {
+  "transform.apply_patterns.tensor.merge_consecutive_insert_extract_slice"() : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    transform.apply_patterns.tensor.merge_consecutive_insert_extract_slice
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "transform.apply_patterns.tensor.merge_consecutive_insert_extract_slice"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_120 {
+            input: r#"func.func @f() {
+  "transform.apply_patterns.tensor.reassociative_reshape_folding"() : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    transform.apply_patterns.tensor.reassociative_reshape_folding
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "transform.apply_patterns.tensor.reassociative_reshape_folding"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_121 {
+            input: r#"func.func @f() {
+  "transform.apply_patterns.vector.lower_gather"() : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    transform.apply_patterns.vector.lower_gather
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "transform.apply_patterns.vector.lower_gather"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_dialect_cover_122 {
+            input: r#"func.func @f() {
+  "transform.apply_patterns.vector.lower_scan"() : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    transform.apply_patterns.vector.lower_scan
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "transform.apply_patterns.vector.lower_scan"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

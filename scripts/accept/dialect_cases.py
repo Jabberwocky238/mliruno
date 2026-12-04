@@ -5,7 +5,8 @@ blocks and an alias.
 
 The cases are upstream's test chunks (`~/llvm-project/mlir/test`, each `// -----` split, without
 the test's directives, and each top-level op of one with the aliases and symbols it uses), taken
-greedily (small ones then put together, as long as mlir-opt takes the whole): the chunk mlir-opt 23.1.5 reads and verifies that has the
+greedily (small ones then put together, as long as mlir-opt takes the whole; an op no chunk has
+comes with its own first case): the chunk mlir-opt 23.1.5 reads and verifies that has the
 most ops of the dialect no case has yet, until every op is in one or no chunk adds one. The
 expectations are mlir-opt's.
 
@@ -116,7 +117,26 @@ def work(item):
             added.append((c, custom, generic))
             missing -= new
             is_rich = is_rich or r
+    # what no upstream chunk has: the op's own first accept case, put together with others
+    for o in sorted(missing):
+        f = op_file(d, o)
+        m = re.search(r'accept \w+ \{\s*input: r(#+)"(.*?)"\1', f.read_text(), re.S) if f else None
+        if not m:
+            continue
+        c = m[2]
+        rc, custom, _ = run([], c)
+        rc2, generic, _ = run(["--mlir-print-op-generic"], c) if rc == 0 else (1, "", "")
+        if rc == 0 and rc2 == 0 and f'"{o}"' in generic:
+            added.append((c, custom, generic))
+            missing = missing - shown(generic, missing)
     return d, merged(added, limit), missing, is_rich
+
+
+def op_file(d, o):
+    for f in (DIALECTS / d).glob("*.rs"):
+        if not f.name.startswith("_") and f.name != "mod.rs" and f'#[mlir::op("{o}"' in f.read_text():
+            return f
+    return None
 
 
 def merged(added, limit):

@@ -1967,5 +1967,28 @@ gpu.func @prefetch_i64_src_value_offset(%src: i64, %offset: vector<1xindex>) {
 
 "#,
         }
+        accept xegpu_dialect_cover_7 {
+            input: r#"func.func @f() {
+  "xegpu.alloc_nbarrier"() <{nbarrier_num = 0 : i64}> : () -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    xegpu.alloc_nbarrier 0
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    "xegpu.alloc_nbarrier"() <{nbarrier_num = 0 : i64}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

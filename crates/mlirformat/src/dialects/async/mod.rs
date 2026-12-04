@@ -1064,5 +1064,28 @@ func.func @async_call() {
 
 "#,
         }
+        accept async_dialect_cover_2 {
+            input: r#"func.func @f() {
+  %r = "async.runtime.num_worker_threads"() : () -> index
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f() {
+    %0 = async.runtime.num_worker_threads : index
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "f"}> ({
+    %0 = "async.runtime.num_worker_threads"() : () -> index
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

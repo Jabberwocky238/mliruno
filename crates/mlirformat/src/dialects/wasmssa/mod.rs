@@ -1991,5 +1991,509 @@ wasmssa.memory exported @mem2 !wasmssa<limit[0:65536]>
 
 "#,
         }
+        accept wasmssa_dialect_cover_31 {
+            input: r#"func.func @f(%a0: i32, %a1: i32) {
+  %r = "wasmssa.eq"(%a0, %a1) : (i32, i32) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i32, %arg1: i32) {
+    %0 = wasmssa.eq %arg0 %arg1 : i32 -> i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = "wasmssa.eq"(%arg0, %arg1) : (i32, i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_32 {
+            input: r#"func.func @f(%a0: i32) {
+  %r = "wasmssa.eqz"(%a0) : (i32) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i32) {
+    %0 = wasmssa.eqz %arg0 : i32 -> i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "wasmssa.eqz"(%arg0) : (i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_33 {
+            input: r#"func.func @f(%b: i32) {
+  %a = wasmssa.extend_i32_s %b to i64
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i32) {
+    %0 = wasmssa.extend_i32_s %arg0 to i64
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32):
+    %0 = "wasmssa.extend_i32_s"(%arg0) : (i32) -> i64
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_34 {
+            input: r#"func.func @f(%a0: f32, %a1: f32) {
+  %r = "wasmssa.ge"(%a0, %a1) : (f32, f32) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: f32, %arg1: f32) {
+    %0 = wasmssa.ge %arg0 %arg1 : f32 -> i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: f32, %arg1: f32):
+    %0 = "wasmssa.ge"(%arg0, %arg1) : (f32, f32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_35 {
+            input: r#"func.func @f(%a0: i32, %a1: i32) {
+  %r = "wasmssa.ge_si"(%a0, %a1) : (i32, i32) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i32, %arg1: i32) {
+    %0 = wasmssa.ge_si %arg0 %arg1 : i32 -> i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = "wasmssa.ge_si"(%arg0, %arg1) : (i32, i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_36 {
+            input: r#"func.func @f(%a0: i32, %a1: i32) {
+  %r = "wasmssa.ge_ui"(%a0, %a1) : (i32, i32) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i32, %arg1: i32) {
+    %0 = wasmssa.ge_ui %arg0 %arg1 : i32 -> i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = "wasmssa.ge_ui"(%arg0, %arg1) : (i32, i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_37 {
+            input: r#"func.func @f(%a0: f32, %a1: f32) {
+  %r = "wasmssa.gt"(%a0, %a1) : (f32, f32) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: f32, %arg1: f32) {
+    %0 = wasmssa.gt %arg0 %arg1 : f32 -> i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: f32, %arg1: f32):
+    %0 = "wasmssa.gt"(%arg0, %arg1) : (f32, f32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_38 {
+            input: r#"func.func @f(%a0: i32, %a1: i32) {
+  %r = "wasmssa.gt_si"(%a0, %a1) : (i32, i32) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i32, %arg1: i32) {
+    %0 = wasmssa.gt_si %arg0 %arg1 : i32 -> i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = "wasmssa.gt_si"(%arg0, %arg1) : (i32, i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_39 {
+            input: r#"func.func @f(%a0: i32, %a1: i32) {
+  %r = "wasmssa.gt_ui"(%a0, %a1) : (i32, i32) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i32, %arg1: i32) {
+    %0 = wasmssa.gt_ui %arg0 %arg1 : i32 -> i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = "wasmssa.gt_ui"(%arg0, %arg1) : (i32, i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_40 {
+            input: r#"func.func @f(%a0: f32, %a1: f32) {
+  %r = "wasmssa.le"(%a0, %a1) : (f32, f32) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: f32, %arg1: f32) {
+    %0 = wasmssa.le %arg0 %arg1 : f32 -> i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: f32, %arg1: f32):
+    %0 = "wasmssa.le"(%arg0, %arg1) : (f32, f32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_41 {
+            input: r#"func.func @f(%a0: i32, %a1: i32) {
+  %r = "wasmssa.le_si"(%a0, %a1) : (i32, i32) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i32, %arg1: i32) {
+    %0 = wasmssa.le_si %arg0 %arg1 : i32 -> i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = "wasmssa.le_si"(%arg0, %arg1) : (i32, i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_42 {
+            input: r#"func.func @f(%a0: i32, %a1: i32) {
+  %r = "wasmssa.le_ui"(%a0, %a1) : (i32, i32) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i32, %arg1: i32) {
+    %0 = wasmssa.le_ui %arg0 %arg1 : i32 -> i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = "wasmssa.le_ui"(%arg0, %arg1) : (i32, i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_43 {
+            input: r#"func.func @f(%a0: f32, %a1: f32) {
+  %r = "wasmssa.lt"(%a0, %a1) : (f32, f32) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: f32, %arg1: f32) {
+    %0 = wasmssa.lt %arg0 %arg1 : f32 -> i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: f32, %arg1: f32):
+    %0 = "wasmssa.lt"(%arg0, %arg1) : (f32, f32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_44 {
+            input: r#"func.func @f(%a0: i32, %a1: i32) {
+  %r = "wasmssa.lt_si"(%a0, %a1) : (i32, i32) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i32, %arg1: i32) {
+    %0 = wasmssa.lt_si %arg0 %arg1 : i32 -> i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = "wasmssa.lt_si"(%arg0, %arg1) : (i32, i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_45 {
+            input: r#"func.func @f(%a0: i32, %a1: i32) {
+  %r = "wasmssa.lt_ui"(%a0, %a1) : (i32, i32) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i32, %arg1: i32) {
+    %0 = wasmssa.lt_ui %arg0 %arg1 : i32 -> i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = "wasmssa.lt_ui"(%arg0, %arg1) : (i32, i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_46 {
+            input: r#"func.func @f(%a0: i32, %a1: i32) {
+  %r = "wasmssa.ne"(%a0, %a1) : (i32, i32) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i32, %arg1: i32) {
+    %0 = wasmssa.ne %arg0 %arg1 : i32 -> i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = "wasmssa.ne"(%arg0, %arg1) : (i32, i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_47 {
+            input: r#"func.func @f(%a0: f32) {
+  %r = "wasmssa.nearest"(%a0) : (f32) -> f32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: f32) {
+    %0 = wasmssa.nearest %arg0 : f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "wasmssa.nearest"(%arg0) : (f32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_48 {
+            input: r#"func.func @f(%a0: i32, %a1: i32) {
+  %r = "wasmssa.rotl"(%a0, %a1) : (i32, i32) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i32, %arg1: i32) {
+    %0 = wasmssa.rotl %arg0 by %arg1 bits : i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = "wasmssa.rotl"(%arg0, %arg1) : (i32, i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_49 {
+            input: r#"func.func @f(%a0: i32, %a1: i32) {
+  %r = "wasmssa.rotr"(%a0, %a1) : (i32, i32) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i32, %arg1: i32) {
+    %0 = wasmssa.rotr %arg0 by %arg1 bits : i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = "wasmssa.rotr"(%arg0, %arg1) : (i32, i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_50 {
+            input: r#"func.func @f(%b: f32) {
+  %a = wasmssa.trunc_si %b : f32 to i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: f32) {
+    %0 = wasmssa.trunc_si %arg0 : f32 to i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "wasmssa.trunc_si"(%arg0) : (f32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_51 {
+            input: r#"func.func @f(%b: f32) {
+  %a = wasmssa.trunc_ui %b : f32 to i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: f32) {
+    %0 = wasmssa.trunc_ui %arg0 : f32 to i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "wasmssa.trunc_ui"(%arg0) : (f32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

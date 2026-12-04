@@ -4291,5 +4291,53 @@ llvm.func @rocdl.tensor.store.from.lds(%dgroup0 : vector<4xi32>, %dgroup1 : vect
 
 "#,
         }
+        accept rocdl_dialect_cover_24 {
+            input: r#"func.func @f(%a0: f32) {
+  %r = "rocdl.exp"(%a0) : (f32) -> f32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: f32) {
+    %0 = rocdl.exp %arg0 f32 -> f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "rocdl.exp"(%arg0) : (f32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept rocdl_dialect_cover_25 {
+            input: r#"func.func @f(%a0: i32, %a1: i32) {
+  %r = "rocdl.update.dpp"(%a0, %a1) <{dppCtrl = 0 : i32, rowMask = 0 : i32, bankMask = 0 : i32, boundCtrl = 0 : i1}> : (i32, i32) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i32, %arg1: i32) {
+    %0 = rocdl.update.dpp %arg0, %arg1 with 0, 0, 0, false : i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = "rocdl.update.dpp"(%arg0, %arg1) <{bankMask = 0 : i32, boundCtrl = false, dppCtrl = 0 : i32, rowMask = 0 : i32}> : (i32, i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

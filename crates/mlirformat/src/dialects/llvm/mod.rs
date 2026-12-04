@@ -9053,5 +9053,125 @@ func.func @vector_interleave2(%vec1: vector<[4]xf16>, %vec2 : vector<[4]xf16>) {
 
 "#,
         }
+        accept llvm_dialect_cover_42 {
+            input: r#"func.func @f(%a0: f32) {
+  %r = "llvm.intr.round"(%a0) : (f32) -> f32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: f32) {
+    %0 = llvm.intr.round(%arg0) : (f32) -> f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "llvm.intr.round"(%arg0) <{fastmathFlags = #llvm.fastmath<none>}> : (f32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept llvm_dialect_cover_43 {
+            input: r#"func.func @f(%a0: f32) {
+  %r = "llvm.intr.roundeven"(%a0) : (f32) -> f32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: f32) {
+    %0 = llvm.intr.roundeven(%arg0) : (f32) -> f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "llvm.intr.roundeven"(%arg0) <{fastmathFlags = #llvm.fastmath<none>}> : (f32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept llvm_dialect_cover_44 {
+            input: r#"func.func @f(%a0: f32) {
+  %r = "llvm.intr.trunc"(%a0) : (f32) -> f32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: f32) {
+    %0 = llvm.intr.trunc(%arg0) : (f32) -> f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "llvm.intr.trunc"(%arg0) <{fastmathFlags = #llvm.fastmath<none>}> : (f32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept llvm_dialect_cover_45 {
+            input: r#"llvm.func @f(%i: i32, %f: f32, %A: vector<8xi32>, %B: vector<8xi32>, %F: vector<8xf32>, %G: vector<8xf32>, %mask: vector<8xi1>, %evl: i32) {
+  %r = "llvm.intr.vp.sitofp"(%A, %mask, %evl) : (vector<8xi32>, vector<8xi1>, i32) -> vector<8xf32>
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @f(%arg0: i32, %arg1: f32, %arg2: vector<8xi32>, %arg3: vector<8xi32>, %arg4: vector<8xf32>, %arg5: vector<8xf32>, %arg6: vector<8xi1>, %arg7: i32) {
+    %0 = "llvm.intr.vp.sitofp"(%arg2, %arg6, %arg7) : (vector<8xi32>, vector<8xi1>, i32) -> vector<8xf32>
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32, f32, vector<8xi32>, vector<8xi32>, vector<8xf32>, vector<8xf32>, vector<8xi1>, i32)>, linkage = #llvm.linkage<external>, sym_name = "f", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32, %arg1: f32, %arg2: vector<8xi32>, %arg3: vector<8xi32>, %arg4: vector<8xf32>, %arg5: vector<8xf32>, %arg6: vector<8xi1>, %arg7: i32):
+    %0 = "llvm.intr.vp.sitofp"(%arg2, %arg6, %arg7) : (vector<8xi32>, vector<8xi1>, i32) -> vector<8xf32>
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept llvm_dialect_cover_46 {
+            input: r#"llvm.func @f(%i: i32, %f: f32, %A: vector<8xi32>, %B: vector<8xi32>, %F: vector<8xf32>, %G: vector<8xf32>, %mask: vector<8xi1>, %evl: i32) {
+  %r = "llvm.intr.vp.uitofp"(%A, %mask, %evl) : (vector<8xi32>, vector<8xi1>, i32) -> vector<8xf32>
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @f(%arg0: i32, %arg1: f32, %arg2: vector<8xi32>, %arg3: vector<8xi32>, %arg4: vector<8xf32>, %arg5: vector<8xf32>, %arg6: vector<8xi1>, %arg7: i32) {
+    %0 = "llvm.intr.vp.uitofp"(%arg2, %arg6, %arg7) : (vector<8xi32>, vector<8xi1>, i32) -> vector<8xf32>
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32, f32, vector<8xi32>, vector<8xi32>, vector<8xf32>, vector<8xf32>, vector<8xi1>, i32)>, linkage = #llvm.linkage<external>, sym_name = "f", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32, %arg1: f32, %arg2: vector<8xi32>, %arg3: vector<8xi32>, %arg4: vector<8xf32>, %arg5: vector<8xf32>, %arg6: vector<8xi1>, %arg7: i32):
+    %0 = "llvm.intr.vp.uitofp"(%arg2, %arg6, %arg7) : (vector<8xi32>, vector<8xi1>, i32) -> vector<8xf32>
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

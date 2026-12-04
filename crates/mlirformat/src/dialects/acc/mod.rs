@@ -3564,5 +3564,58 @@ acc.set default_async(%i32Value : i32)
 
 "#,
         }
+        accept acc_dialect_cover_20 {
+            input: r#"func.func @f(%bounds: !acc.data_bounds_ty) {
+  %ub = acc.get_upperbound %bounds : (!acc.data_bounds_ty) -> index
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !acc.data_bounds_ty) {
+    %0 = acc.get_upperbound %arg0 : (!acc.data_bounds_ty) -> index
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!acc.data_bounds_ty) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !acc.data_bounds_ty):
+    %0 = "acc.get_upperbound"(%arg0) : (!acc.data_bounds_ty) -> index
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept acc_dialect_cover_21 {
+            input: r#"func.func @f(%a: memref<i32>, %b: memref<i32>) {
+  acc.reduction_combine_region %a into %b : memref<i32> {
+    acc.yield
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: memref<i32>, %arg1: memref<i32>) {
+    acc.reduction_combine_region %arg0 into %arg1 : memref<i32> {
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<i32>, memref<i32>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: memref<i32>, %arg1: memref<i32>):
+    "acc.reduction_combine_region"(%arg1, %arg0) ({
+      "acc.yield"() : () -> ()
+    }) : (memref<i32>, memref<i32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }
