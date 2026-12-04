@@ -2927,6 +2927,22 @@ fn canonical_struct_params(text: &str) -> String {
                     (i, from) = (end, end);
                     continue;
                 }
+                // some of them named, in an attribute that prints them `k = v` (`#xegpu.slice<#xegpu.layout<..>,
+                // dims=[0]>`; `#spirv.target_env` prints its `api=OpenCL` as it is)
+                let spaced = |e: &str| match top_level_eq(e) {
+                    Some(at) if e[..at].trim().bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') && !e[..at].trim().is_empty() && !e[at + 1..].trim().is_empty() => {
+                        Some(format!("{} = {}", e[..at].trim(), e[at + 1..].trim()))
+                    }
+                    _ => None,
+                };
+                if named && head[word_start - 1..] == *"#xegpu.slice" && entries.iter().any(|e| spaced(e.trim()).is_some_and(|s| s != e.trim())) {
+                    out.push_str(&text[from..=i]);
+                    let parts: Vec<String> = entries.iter().map(|e| e.trim()).map(|e| spaced(e).map_or_else(|| canonical_struct_params(e), |s| canonical_struct_params(&s))).collect();
+                    out.push_str(&parts.join(", "));
+                    out.push('>');
+                    (i, from) = (end, end);
+                    continue;
+                }
             }
         }
         i += 1;
