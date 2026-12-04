@@ -1,0 +1,181 @@
+//! The IR's values as text (`Display`), moved from mlirformat by `scripts/restructure/mlircontext_values.py`
+
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use core::fmt::{self, Display, Formatter, Write};
+
+use crate::{Attribute, Dim, Extended, FunctionType, NamedAttr, Shaped, ShapedKind, Signedness, Type};
+
+// ---- from printer ----
+
+pub struct Sep<'x, T>(pub &'x [T], pub &'x str);
+
+impl<T: Display> Display for Sep<'_, T> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        for (i, x) in self.0.iter().enumerate() {
+            if i > 0 {
+                f.write_str(self.1)?;
+            }
+            x.fmt(f)?;
+        }
+        Ok(())
+    }
+}
+
+impl Display for NamedAttr<'_> {
+    #[inline]
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.name)?;
+        // `x = unit` is `x`
+        match &self.value {
+            None | Some(Attribute::Unit) => Ok(()),
+            Some(v) => write!(f, " = {v}"),
+        }
+    }
+}
+
+pub struct Signature<'s, 'a>(pub &'s [Type<'a>], pub &'s [Type<'a>]);
+
+impl Display for Signature<'_, '_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(f, "({}) -> ", Sep(self.0, ", "))?;
+        match self.1 {
+            [t] if !matches!(t, Type::Function(_)) => t.fmt(f),
+            ts => write!(f, "({})", Sep(ts, ", ")),
+        }
+    }
+}
+
+impl Display for FunctionType<'_> {
+    #[inline]
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        Signature(&self.inputs, &self.results).fmt(f)
+    }
+}
+
+impl Display for Dim {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Static(n) => write!(f, "{n}"),
+            Self::Dynamic => f.write_str("?"),
+            Self::Scalable(n) => write!(f, "[{n}]"),
+        }
+    }
+}
+
+impl Display for Shaped<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(f, "{}<", self.kind)?;
+        match &self.shape {
+            None => f.write_str("*x")?,
+            Some(dims) => dims.iter().try_for_each(|d| write!(f, "{d}x"))?,
+        }
+        self.elem.fmt(f)?;
+        // as MLIR keeps a memref: no identity layout, no memory space 0, a strided layout's
+        // offset 0 left out; its memory space without the integer's `i64`; a tensor's integer
+        // encoding with it
+        let memref = self.kind == ShapedKind::MemRef;
+        let i64_or_none = |ty: &Option<Type<'_>>| matches!(ty, None | Some(Type::Integer { width: 64, signedness: Signedness::Signless }));
+        for a in &self.extras {
+            match a {
+                _ if memref && a.is_identity_map() => {}
+                Attribute::Int { lit, ty } if memref && i64_or_none(ty) && lit.trim().parse::<i128>() == Ok(0) => {}
+                Attribute::Int { lit, ty } if memref && i64_or_none(ty) => write!(f, ", {lit}")?,
+                Attribute::Int { lit, ty: None } if !memref => write!(f, ", {lit} : i64")?,
+                Attribute::Builtin { name, body, ty: None } if memref && name == "strided" => write!(f, ", strided{}", strided_body(body))?,
+                a => write!(f, ", {a}")?,
+            }
+        }
+        f.write_char('>')
+    }
+}
+
+/// A strided layout's `<[..], offset: ..>` as MLIR's StridedLayoutAttr prints it: the strides
+/// joined by `, `, the offset only where it is not 0
+fn strided_body(body: &str) -> String {
+    let canon = || -> Option<String> {
+        let inner = body.trim().strip_prefix('<')?.strip_suffix('>')?.trim();
+        let (strides, rest) = inner.strip_prefix('[')?.split_once(']')?;
+        let strides: Vec<&str> = strides.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+        let rest = rest.trim();
+        let offset = if rest.is_empty() { "0" } else { rest.strip_prefix(',')?.trim().strip_prefix("offset")?.trim().strip_prefix(':')?.trim() };
+        Some(if offset == "0" { format!("<[{}]>", strides.join(", ")) } else { format!("<[{}], offset: {offset}>", strides.join(", ")) })
+    };
+    canon().unwrap_or_else(|| body.to_string())
+}
+
+impl Display for Extended<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.name)?;
+        match &self.body {
+            Some(b) => f.write_str(b),
+            None if !self.params.is_empty() => write!(f, "<{}>", Sep(&self.params, ", ")),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Display for Type<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Integer { signedness, width } => write!(f, "{signedness}{width}"),
+            Self::Float(k) => k.fmt(f),
+            Self::Index => f.write_str("index"),
+            Self::NoneType => f.write_str("none"),
+            Self::Token => f.write_str("token"),
+            Self::Complex(t) => write!(f, "complex<{t}>"),
+            Self::Tuple(ts) => write!(f, "tuple<{}>", Sep(ts, ", ")),
+            Self::Function(ft) => ft.fmt(f),
+            Self::Shaped(s) => s.fmt(f),
+            Self::Extended(e) => write!(f, "!{e}"),
+        }
+    }
+}
+
+struct TySuffix<'x, 'a>(&'x Option<Type<'a>>);
+
+impl Display for TySuffix<'_, '_> {
+    #[inline]
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        self.0.as_ref().map_or(Ok(()), |t| write!(f, " : {t}"))
+    }
+}
+
+impl Display for Attribute<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unit => f.write_str("unit"),
+            Self::Bool(b) => b.fmt(f),
+            Self::Int { lit, ty } | Self::Float { lit, ty } => write!(f, "{lit}{}", TySuffix(ty)),
+            Self::Str { lit, ty } => write!(f, "\"{lit}\"{}", TySuffix(ty)),
+            Self::Type(t) => t.fmt(f),
+            Self::Array(xs) => write!(f, "[{}]", Sep(xs, ", ")),
+            Self::Dict(xs) => write!(f, "{{{}}}", Sep(xs, ", ")),
+            Self::SymbolRef(path) => {
+                for (i, s) in path.iter().enumerate() {
+                    write!(f, "{}@{s}", if i > 0 { "::" } else { "" })?;
+                }
+                Ok(())
+            }
+            Self::DenseArray { ty, values } if values.is_empty() => write!(f, "array<{ty}>"),
+            Self::DenseArray { ty, values } => write!(f, "array<{ty}: {}>", Sep(values, ", ")),
+            Self::Builtin { name, body, ty } => write!(f, "{name}{body}{}", TySuffix(ty)),
+            Self::Extended { ext, ty } => write!(f, "#{ext}{}", TySuffix(ty)),
+        }
+    }
+}
+
+pub struct Untyped<'s, 'a>(pub &'s Attribute<'a>);
+
+impl Display for Untyped<'_, '_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Attribute::Int { lit, .. } | Attribute::Float { lit, .. } => f.write_str(lit),
+            Attribute::Str { lit, .. } => write!(f, "\"{lit}\""),
+            Attribute::Builtin { name, body, .. } => write!(f, "{name}{body}"),
+            Attribute::Extended { ext, .. } => write!(f, "#{ext}"),
+            other => other.fmt(f),
+        }
+    }
+}

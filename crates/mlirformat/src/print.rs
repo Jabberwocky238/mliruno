@@ -34,22 +34,6 @@ use crate::parse::{prop_dense, prop_elems, prop_int};
 use serde::Serialize;
 use serde::ser;
 
-// ---- from printer ----
-
-pub struct Sep<'x, T>(pub &'x [T], pub &'x str);
-
-impl<T: Display> Display for Sep<'_, T> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        for (i, x) in self.0.iter().enumerate() {
-            if i > 0 {
-                f.write_str(self.1)?;
-            }
-            x.fmt(f)?;
-        }
-        Ok(())
-    }
-}
-
 /// The names of an IR's values, to write them inside a `write!` (as `{}`)
 #[derive(Clone, Copy)]
 pub struct Ids<'d>(Option<&'d dyn Source>, Option<&'d Canon>);
@@ -3750,163 +3734,6 @@ impl Emit for Operation<'_> {
     }
 }
 
-impl Display for NamedAttr<'_> {
-    #[inline]
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.name)?;
-        // `x = unit` is `x`
-        match &self.value {
-            None | Some(Attribute::Unit) => Ok(()),
-            Some(v) => write!(f, " = {v}"),
-        }
-    }
-}
-
-pub struct Signature<'s, 'a>(pub &'s [Type<'a>], pub &'s [Type<'a>]);
-
-impl Display for Signature<'_, '_> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "({}) -> ", Sep(self.0, ", "))?;
-        match self.1 {
-            [t] if !matches!(t, Type::Function(_)) => t.fmt(f),
-            ts => write!(f, "({})", Sep(ts, ", ")),
-        }
-    }
-}
-
-impl Display for FunctionType<'_> {
-    #[inline]
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        Signature(&self.inputs, &self.results).fmt(f)
-    }
-}
-
-impl Display for Dim {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Static(n) => write!(f, "{n}"),
-            Self::Dynamic => f.write_str("?"),
-            Self::Scalable(n) => write!(f, "[{n}]"),
-        }
-    }
-}
-
-impl Display for Shaped<'_> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "{}<", self.kind)?;
-        match &self.shape {
-            None => f.write_str("*x")?,
-            Some(dims) => dims.iter().try_for_each(|d| write!(f, "{d}x"))?,
-        }
-        self.elem.fmt(f)?;
-        // as MLIR keeps a memref: no identity layout, no memory space 0, a strided layout's
-        // offset 0 left out; its memory space without the integer's `i64`; a tensor's integer
-        // encoding with it
-        let memref = self.kind == ShapedKind::MemRef;
-        let i64_or_none = |ty: &Option<Type<'_>>| matches!(ty, None | Some(Type::Integer { width: 64, signedness: Signedness::Signless }));
-        for a in &self.extras {
-            match a {
-                _ if memref && a.is_identity_map() => {}
-                Attribute::Int { lit, ty } if memref && i64_or_none(ty) && lit.trim().parse::<i128>() == Ok(0) => {}
-                Attribute::Int { lit, ty } if memref && i64_or_none(ty) => write!(f, ", {lit}")?,
-                Attribute::Int { lit, ty: None } if !memref => write!(f, ", {lit} : i64")?,
-                Attribute::Builtin { name, body, ty: None } if memref && name == "strided" => write!(f, ", strided{}", strided_body(body))?,
-                a => write!(f, ", {a}")?,
-            }
-        }
-        f.write_char('>')
-    }
-}
-
-/// A strided layout's `<[..], offset: ..>` as MLIR's StridedLayoutAttr prints it: the strides
-/// joined by `, `, the offset only where it is not 0
-fn strided_body(body: &str) -> String {
-    let canon = || -> Option<String> {
-        let inner = body.trim().strip_prefix('<')?.strip_suffix('>')?.trim();
-        let (strides, rest) = inner.strip_prefix('[')?.split_once(']')?;
-        let strides: Vec<&str> = strides.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
-        let rest = rest.trim();
-        let offset = if rest.is_empty() { "0" } else { rest.strip_prefix(',')?.trim().strip_prefix("offset")?.trim().strip_prefix(':')?.trim() };
-        Some(if offset == "0" { format!("<[{}]>", strides.join(", ")) } else { format!("<[{}], offset: {offset}>", strides.join(", ")) })
-    };
-    canon().unwrap_or_else(|| body.to_string())
-}
-
-impl Display for Extended<'_> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.name)?;
-        match &self.body {
-            Some(b) => f.write_str(b),
-            None if !self.params.is_empty() => write!(f, "<{}>", Sep(&self.params, ", ")),
-            None => Ok(()),
-        }
-    }
-}
-
-impl Display for Type<'_> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Integer { signedness, width } => write!(f, "{signedness}{width}"),
-            Self::Float(k) => k.fmt(f),
-            Self::Index => f.write_str("index"),
-            Self::NoneType => f.write_str("none"),
-            Self::Token => f.write_str("token"),
-            Self::Complex(t) => write!(f, "complex<{t}>"),
-            Self::Tuple(ts) => write!(f, "tuple<{}>", Sep(ts, ", ")),
-            Self::Function(ft) => ft.fmt(f),
-            Self::Shaped(s) => s.fmt(f),
-            Self::Extended(e) => write!(f, "!{e}"),
-        }
-    }
-}
-
-struct TySuffix<'x, 'a>(&'x Option<Type<'a>>);
-
-impl Display for TySuffix<'_, '_> {
-    #[inline]
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        self.0.as_ref().map_or(Ok(()), |t| write!(f, " : {t}"))
-    }
-}
-
-impl Display for Attribute<'_> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Unit => f.write_str("unit"),
-            Self::Bool(b) => b.fmt(f),
-            Self::Int { lit, ty } | Self::Float { lit, ty } => write!(f, "{lit}{}", TySuffix(ty)),
-            Self::Str { lit, ty } => write!(f, "\"{lit}\"{}", TySuffix(ty)),
-            Self::Type(t) => t.fmt(f),
-            Self::Array(xs) => write!(f, "[{}]", Sep(xs, ", ")),
-            Self::Dict(xs) => write!(f, "{{{}}}", Sep(xs, ", ")),
-            Self::SymbolRef(path) => {
-                for (i, s) in path.iter().enumerate() {
-                    write!(f, "{}@{s}", if i > 0 { "::" } else { "" })?;
-                }
-                Ok(())
-            }
-            Self::DenseArray { ty, values } if values.is_empty() => write!(f, "array<{ty}>"),
-            Self::DenseArray { ty, values } => write!(f, "array<{ty}: {}>", Sep(values, ", ")),
-            Self::Builtin { name, body, ty } => write!(f, "{name}{body}{}", TySuffix(ty)),
-            Self::Extended { ext, ty } => write!(f, "#{ext}{}", TySuffix(ty)),
-        }
-    }
-}
-
-pub struct Untyped<'s, 'a>(pub &'s Attribute<'a>);
-
-impl Display for Untyped<'_, '_> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        match self.0 {
-            Attribute::Int { lit, .. } | Attribute::Float { lit, .. } => f.write_str(lit),
-            Attribute::Str { lit, .. } => write!(f, "\"{lit}\""),
-            Attribute::Builtin { name, body, .. } => write!(f, "{name}{body}"),
-            Attribute::Extended { ext, .. } => write!(f, "#{ext}"),
-            other => other.fmt(f),
-        }
-    }
-}
-
 struct Serializer;
 
 struct SeqBuilder(Vec<Content>, Option<(&'static str, u32, &'static str)>);
@@ -4124,69 +3951,6 @@ macro_rules! struct_impls {
 
 struct_impls!(SerializeStruct, SerializeStructVariant);
 
-fn own(s: &Str<'_>) -> Str<'static> {
-    Str::Owned(String::from(&**s))
-}
-
-pub trait IntoStatic {
-    type Static;
-    fn into_static(self) -> Self::Static;
-}
-
-impl IntoStatic for Str<'_> {
-    type Static = Str<'static>;
-    #[inline]
-    fn into_static(self) -> Str<'static> {
-        Str::into_static(self)
-    }
-}
-
-impl<T: IntoStatic> IntoStatic for Option<T> {
-    type Static = Option<T::Static>;
-    #[inline]
-    fn into_static(self) -> Option<T::Static> {
-        self.map(T::into_static)
-    }
-}
-
-impl<T: IntoStatic> IntoStatic for Vec<T> {
-    type Static = Vec<T::Static>;
-    #[inline]
-    fn into_static(self) -> Vec<T::Static> {
-        self.into_iter().map(T::into_static).collect()
-    }
-}
-
-impl<T: IntoStatic> IntoStatic for Box<[T]> {
-    type Static = Box<[T::Static]>;
-    #[inline]
-    fn into_static(self) -> Box<[T::Static]> {
-        self.into_vec().into_iter().map(T::into_static).collect()
-    }
-}
-
-impl<T: IntoStatic> IntoStatic for Box<T> {
-    type Static = Box<T::Static>;
-    #[inline]
-    fn into_static(self) -> Box<T::Static> {
-        Box::new((*self).into_static())
-    }
-}
-
-macro_rules! static_as_is {
-    ($($t:ty),*) => {$(
-        impl IntoStatic for $t {
-            type Static = $t;
-            #[inline]
-            fn into_static(self) -> $t {
-                self
-            }
-        }
-    )*};
-}
-
-static_as_is!(u32, bool, Signedness, FloatKind, ShapedKind, Dim);
-
 macro_rules! static_fields {
     ($($name:ident { $($f:ident),* })*) => {$(
         impl IntoStatic for $name<'_> {
@@ -4213,82 +3977,12 @@ macro_rules! static_fields {
 static_fields! {
     Operation { results, name, operands, successors, properties, regions, attributes, ty, loc }
     BlockArg { value, ty, loc }
-    NamedAttr { name, value }
-    FunctionType { inputs, results }
-    Shaped { kind, shape, elem, extras }
-    Extended { name, body, params }
 }
 
 static_fields! {
     @enum
     Item { AttrAlias { name, value }, TypeAlias { name, ty }, Metadata { body }, Op(x) }
-    Type { Integer { signedness, width }, Float(x), Index, NoneType, Token, Complex(x), Tuple(x), Function(x), Shaped(x), Extended(x) }
-    Attribute {
-        Unit, Bool(x), Int { lit, ty }, Float { lit, ty }, Str { lit, ty }, Type(x), Array(x), Dict(x),
-        SymbolRef(x), DenseArray { ty, values }, Builtin { name, body, ty }, Extended { ext, ty }
-    }
 }
-
-pub trait Reborrow {
-    type Of<'s>
-    where
-        Self: 's;
-    fn reborrow(&self) -> Self::Of<'_>;
-}
-
-impl Reborrow for Str<'_> {
-    type Of<'s> = Str<'s> where Self: 's;
-    #[inline]
-    fn reborrow(&self) -> Str<'_> {
-        Str::reborrow(self)
-    }
-}
-
-impl<T: Reborrow> Reborrow for Option<T> {
-    type Of<'s> = Option<T::Of<'s>> where Self: 's;
-    #[inline]
-    fn reborrow(&self) -> Self::Of<'_> {
-        self.as_ref().map(T::reborrow)
-    }
-}
-
-impl<T: Reborrow> Reborrow for Vec<T> {
-    type Of<'s> = Vec<T::Of<'s>> where Self: 's;
-    #[inline]
-    fn reborrow(&self) -> Self::Of<'_> {
-        self.iter().map(T::reborrow).collect()
-    }
-}
-
-impl<T: Reborrow> Reborrow for Box<[T]> {
-    type Of<'s> = Box<[T::Of<'s>]> where Self: 's;
-    #[inline]
-    fn reborrow(&self) -> Self::Of<'_> {
-        self.iter().map(T::reborrow).collect()
-    }
-}
-
-impl<T: Reborrow> Reborrow for Box<T> {
-    type Of<'s> = Box<T::Of<'s>> where Self: 's;
-    #[inline]
-    fn reborrow(&self) -> Self::Of<'_> {
-        Box::new((**self).reborrow())
-    }
-}
-
-macro_rules! reborrow_as_is {
-    ($($t:ty),*) => {$(
-        impl Reborrow for $t {
-            type Of<'s> = $t;
-            #[inline]
-            fn reborrow(&self) -> $t {
-                self.clone()
-            }
-        }
-    )*};
-}
-
-reborrow_as_is!(u32, bool, Signedness, FloatKind, ShapedKind, Dim);
 
 macro_rules! reborrow_fields {
     ($($name:ident { $($f:ident),* })*) => {$(
@@ -4316,114 +4010,6 @@ macro_rules! reborrow_fields {
 reborrow_fields! {
     Operation { results, name, operands, successors, properties, regions, attributes, ty, loc }
     BlockArg { value, ty, loc }
-    NamedAttr { name, value }
-    FunctionType { inputs, results }
-    Shaped { kind, shape, elem, extras }
-    Extended { name, body, params }
-}
-
-reborrow_fields! {
-    @enum
-    Type { Integer { signedness, width }, Float(x), Index, NoneType, Token, Complex(x), Tuple(x), Function(x), Shaped(x), Extended(x) }
-    Attribute {
-        Unit, Bool(x), Int { lit, ty }, Float { lit, ty }, Str { lit, ty }, Type(x), Array(x), Dict(x),
-        SymbolRef(x), DenseArray { ty, values }, Builtin { name, body, ty }, Extended { ext, ty }
-    }
-}
-
-impl Extended<'_> {
-    #[inline]
-    pub fn owned(&self) -> Extended<'static> {
-        Extended { name: own(&self.name), body: self.body.as_ref().map(own), params: self.params.iter().map(Attribute::owned).collect() }
-    }
-}
-
-impl Type<'_> {
-    pub fn owned(&self) -> Type<'static> {
-        match self {
-            Type::Integer { signedness, width } => Type::Integer { signedness: *signedness, width: *width },
-            Type::Float(k) => Type::Float(*k),
-            Type::Index => Type::Index,
-            Type::NoneType => Type::NoneType,
-            Type::Token => Type::Token,
-            Type::Complex(e) => Type::Complex(e.owned().into()),
-            Type::Tuple(ts) => Type::Tuple(ts.iter().map(Type::owned).collect()),
-            Type::Function(f) => Type::Function(alloc::boxed::Box::new(FunctionType { inputs: f.inputs.iter().map(Type::owned).collect(), results: f.results.iter().map(Type::owned).collect() })),
-            Type::Shaped(s) => Type::Shaped(alloc::boxed::Box::new(Shaped { kind: s.kind, shape: s.shape.clone(), elem: s.elem.owned().into(), extras: s.extras.iter().map(Attribute::owned).collect() })),
-            Type::Extended(e) => Type::Extended(alloc::boxed::Box::new(e.owned())),
-        }
-    }
-}
-
-impl Attribute<'_> {
-    pub fn owned(&self) -> Attribute<'static> {
-        let ty = |t: &Option<Type<'_>>| t.as_ref().map(Type::owned);
-        match self {
-            Attribute::Unit => Attribute::Unit,
-            Attribute::Bool(b) => Attribute::Bool(*b),
-            Attribute::Int { lit, ty: t } => Attribute::Int { lit: own(lit), ty: ty(t) },
-            Attribute::Float { lit, ty: t } => Attribute::Float { lit: own(lit), ty: ty(t) },
-            Attribute::Str { lit, ty: t } => Attribute::Str { lit: own(lit), ty: ty(t) },
-            Attribute::Type(t) => Attribute::Type(t.owned()),
-            Attribute::Array(xs) => Attribute::Array(xs.iter().map(Attribute::owned).collect()),
-            Attribute::Dict(d) => Attribute::Dict(d.iter().map(|n| NamedAttr { name: own(&n.name), value: n.value.as_ref().map(Attribute::owned) }).collect()),
-            Attribute::SymbolRef(p) => Attribute::SymbolRef(p.iter().map(own).collect()),
-            Attribute::DenseArray { ty: t, values } => Attribute::DenseArray { ty: t.owned(), values: values.iter().map(own).collect() },
-            Attribute::Builtin { name, body, ty: t } => Attribute::Builtin { name: own(name), body: own(body), ty: ty(t) },
-            Attribute::Extended { ext, ty: t } => Attribute::Extended { ext: alloc::boxed::Box::new(ext.owned()), ty: ty(t) },
-        }
-    }
-
-    #[inline]
-    pub fn dialect(name: &str, body: &str) -> Attribute<'static> {
-        let body = (!body.is_empty()).then(|| Str::Owned(String::from(body)));
-        Attribute::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::Owned(name.into()), body, params: Vec::new() }), ty: None }
-    }
-
-    #[inline]
-    pub fn dialect_with(name: &str, inner: impl Display) -> Attribute<'static> {
-        Attribute::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::Owned(name.into()), body: Some(Str::Owned(format!("<{inner}>"))), params: Vec::new() }), ty: None }
-    }
-
-    #[inline]
-    pub fn i64(v: i64) -> Attribute<'static> {
-        Attribute::of_int(v.into(), Type::int(64))
-    }
-
-    #[inline]
-    pub fn i32(v: i64) -> Attribute<'static> {
-        Attribute::of_int(v.into(), Type::int(32))
-    }
-
-    #[inline]
-    pub fn of_int<'t>(value: i128, ty: Type<'t>) -> Attribute<'t> {
-        Attribute::Int { lit: Str::Owned(value.to_string()), ty: Some(ty) }
-    }
-
-    pub fn str(s: &str) -> Attribute<'static> {
-        let mut lit = String::with_capacity(s.len());
-        for b in s.bytes() {
-            match b {
-                b'\\' => lit.push_str("\\\\"),
-                b' '..=b'~' if b != b'"' => lit.push(b as char),
-                b => lit.push_str(&format!("\\{b:02X}")),
-            }
-        }
-        Attribute::Str { lit: Str::Owned(lit), ty: None }
-    }
-}
-
-impl<'a> Attribute<'a> {
-    pub fn untyped(self) -> Self {
-        match self {
-            Self::Int { lit, .. } => Self::Int { lit, ty: None },
-            Self::Float { lit, .. } => Self::Float { lit, ty: None },
-            Self::Str { lit, .. } => Self::Str { lit, ty: None },
-            Self::Builtin { name, body, .. } => Self::Builtin { name, body, ty: None },
-            Self::Extended { ext, .. } => Self::Extended { ext, ty: None },
-            other => other,
-        }
-    }
 }
 
 impl TryFrom<Content> for Option<Attribute<'static>> {
@@ -4498,13 +4084,6 @@ impl Field {
             }
             (a, _) => a,
         })
-    }
-}
-
-impl<'a> NamedAttr<'a> {
-    #[inline]
-    pub fn of(name: &'a str, value: Attribute<'a>) -> NamedAttr<'a> {
-        NamedAttr { name: Str::Borrowed(name), value: (value != Attribute::Unit).then_some(value) }
     }
 }
 

@@ -1,3 +1,6 @@
+use alloc::boxed::Box;
+use alloc::string::String;
+use crate::Error;
 use crate::Str;
 use alloc::format;
 use alloc::vec::Vec;
@@ -212,6 +215,68 @@ impl<'a> Attribute<'a> {
         match self {
             Attribute::DenseArray { values, .. } => Some(values.iter().map(|v| v.parse().unwrap_or(0)).collect()),
             _ => None,
+        }
+    }
+}
+
+impl Extended<'_> {
+    #[inline]
+    pub fn inner(&self) -> Option<&str> {
+        self.body.as_deref()?.strip_prefix('<')?.strip_suffix('>')
+    }
+}
+
+impl Extended<'_> {
+    /// The name without the dialect's namespace (`complex` of `!test.complex`)
+    #[inline]
+    pub fn mnemonic(&self) -> &str {
+        self.name.split_once('.').map_or(&*self.name, |(_, m)| m)
+    }
+}
+
+impl Attribute<'_> {
+    pub fn int(&self) -> Result<i128, Error> {
+        let Attribute::Int { lit, .. } = self else { return Err(format!("expected an integer, found `{self}`").into()) };
+        let (neg, digits) = lit.strip_prefix('-').map_or((false, lit.trim_start_matches('+')), |d| (true, d));
+        let v = match digits.strip_prefix("0x") {
+            Some(hex) => i128::from_str_radix(hex, 16),
+            None => digits.parse(),
+        }
+        .map_err(|_| Error(format!("not an integer: `{lit}`")))?;
+        Ok(if neg { -v } else { v })
+    }
+
+    pub fn text(&self) -> Result<String, Error> {
+        let Attribute::Str { lit, .. } = self else { return Err(format!("expected a string, found `{self}`").into()) };
+        let (mut out, mut bytes) = (Vec::with_capacity(lit.len()), lit.bytes());
+        while let Some(b) = bytes.next() {
+            let byte = match (b, bytes.clone().next()) {
+                (b'\\', Some(n @ (b'"' | b'\\'))) => n,
+                (b'\\', Some(b'n')) => b'\n',
+                (b'\\', Some(b't')) => b'\t',
+                (b'\\', Some(_)) => {
+                    let hex = [bytes.next(), bytes.next()];
+                    let digit = |c: Option<u8>| (c.unwrap_or(b'0') as char).to_digit(16).unwrap_or(0) as u8;
+                    out.push(digit(hex[0]) << 4 | digit(hex[1]));
+                    continue;
+                }
+                (b, _) => {
+                    out.push(b);
+                    continue;
+                }
+            };
+            bytes.next();
+            out.push(byte);
+        }
+        String::from_utf8(out).map_err(|_| Error(format!("not UTF-8: `{lit}`")))
+    }
+}
+
+impl<'a> Type<'a> {
+    pub fn i1_like(&self) -> Type<'a> {
+        match self {
+            Type::Shaped(s) => Type::Shaped(alloc::boxed::Box::new(Shaped { kind: s.kind, shape: s.shape.clone(), elem: Box::new(Type::I1), extras: s.extras.clone() })),
+            _ => Type::I1,
         }
     }
 }

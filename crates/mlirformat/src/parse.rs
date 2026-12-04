@@ -1491,45 +1491,87 @@ impl<'a, 'd> Parser<'a, 'd> {
         None
     }
 }
+/// What reads the body of a dialect type or attribute with the parser
+pub trait ParseExtended {
+    /// The domain of an `!smt.array<[domain -> range]>`, the domain types of an
+    /// `!smt.func<(domain..) range>`
+    fn smt_domain(&self) -> Option<alloc::vec::Vec<Type<'static>>>;
 
-impl Attribute<'_> {
-    pub fn int(&self) -> Result<i128, Error> {
-        let Attribute::Int { lit, .. } = self else { return Err(format!("expected an integer, found `{self}`").into()) };
-        let (neg, digits) = lit.strip_prefix('-').map_or((false, lit.trim_start_matches('+')), |d| (true, d));
-        let v = match digits.strip_prefix("0x") {
-            Some(hex) => i128::from_str_radix(hex, 16),
-            None => digits.parse(),
+
+    fn shaped_elem(&self) -> Option<Type<'static>>;
+}
+
+impl ParseExtended for Extended<'_> {
+    /// The domain of an `!smt.array<[domain -> range]>`, the domain types of an
+    /// `!smt.func<(domain..) range>`
+    fn smt_domain(&self) -> Option<alloc::vec::Vec<Type<'static>>> {
+        if self.name == "smt.func" {
+            let inner = self.inner()?.trim();
+            return crate::Parser::read(inner, |p| {
+                p.expect("(")?;
+                let ts = if p.eat(")") { alloc::vec::Vec::new() } else { p.list(")", crate::Parser::ty)? };
+                p.ty()?;
+                Ok(ts.into_iter().map(|t| t.owned()).collect())
+            })
+            .ok();
         }
-        .map_err(|_| Error(format!("not an integer: `{lit}`")))?;
-        Ok(if neg { -v } else { v })
+        let domain = self.inner()?.trim().strip_prefix('[')?.strip_suffix(']')?.split_once("->")?.0;
+        crate::Parser::read(domain.trim(), |p| p.ty()).ok().map(|t| alloc::vec![t.owned()])
     }
 
-    pub fn text(&self) -> Result<String, Error> {
-        let Attribute::Str { lit, .. } = self else { return Err(format!("expected a string, found `{self}`").into()) };
-        let (mut out, mut bytes) = (Vec::with_capacity(lit.len()), lit.bytes());
-        while let Some(b) = bytes.next() {
-            let byte = match (b, bytes.clone().next()) {
-                (b'\\', Some(n @ (b'"' | b'\\'))) => n,
-                (b'\\', Some(b'n')) => b'\n',
-                (b'\\', Some(b't')) => b'\t',
-                (b'\\', Some(_)) => {
-                    let hex = [bytes.next(), bytes.next()];
-                    let digit = |c: Option<u8>| (c.unwrap_or(b'0') as char).to_digit(16).unwrap_or(0) as u8;
-                    out.push(digit(hex[0]) << 4 | digit(hex[1]));
-                    continue;
-                }
-                (b, _) => {
-                    out.push(b);
-                    continue;
-                }
-            };
-            bytes.next();
-            out.push(byte);
+    fn shaped_elem(&self) -> Option<Type<'static>> {
+        // `!wasmssa<local ref to t>`: `t`
+        if self.name == "wasmssa"
+            && let Some(t) = self.inner()?.strip_prefix("local ref to ")
+        {
+            return crate::Parser::read(t.trim(), |p| p.ty()).ok().map(|t| t.owned());
         }
-        String::from_utf8(out).map_err(|_| Error(format!("not UTF-8: `{lit}`")))
+        // `!smt.array<[domain -> range]>` and `!smt.func<(domain..) range>`: the range
+        if self.name == "smt.array" {
+            let range = self.inner()?.trim().strip_prefix('[')?.strip_suffix(']')?.rsplit_once("->")?.1;
+            return crate::Parser::read(range.trim(), |p| p.ty()).ok().map(|t| t.owned());
+        }
+        if self.name == "smt.func" {
+            let inner = self.inner()?.trim().strip_prefix('(')?;
+            let mut depth = 0usize;
+            let close = inner.char_indices().find_map(|(i, c)| match c {
+                '(' | '<' | '[' => { depth += 1; None }
+                ')' if depth == 0 => Some(i),
+                ')' | '>' | ']' => { depth = depth.saturating_sub(1); None }
+                _ => None,
+            })?;
+            return crate::Parser::read(inner[close + 1..].trim(), |p| p.ty()).ok().map(|t| t.owned());
+        }
+        let body = self.body.as_deref()?.strip_prefix('<')?;
+        let mut depth = 0usize;
+        let end = body.char_indices().find_map(|(i, c)| {
+            match c {
+                '<' | '(' | '[' | '{' => depth += 1,
+                '>' | ')' | ']' | '}' if depth == 0 => return Some(i),
+                '>' | ')' | ']' | '}' => depth -= 1,
+                ',' if depth == 0 => return Some(i),
+                _ => {}
+            }
+            None
+        })?;
+        if let Ok(t) = crate::Parser::read(body[..end].trim(), |p| p.ty()) {
+            return Some(t.owned());
+        }
+        let shaped = format!("vector<{}>", body[..end].trim());
+        match crate::Parser::read(&shaped, |p| p.ty()).ok()? {
+            Type::Shaped(s) => Some(s.elem.owned()),
+            _ => None,
+        }
     }
+}
 
-    pub fn type_of(&self) -> Option<Type<'static>> {
+/// What reads an attribute's type out of its text with the parser
+pub trait ParseAttr {
+    fn type_of(&self) -> Option<Type<'static>>;
+}
+
+impl ParseAttr for Attribute<'_> {
+    fn type_of(&self) -> Option<Type<'static>> {
         let ty = match self {
             Attribute::Bool(_) => return Some(Type::I1),
             Attribute::Builtin { name, body, ty: None } if name == "dense" => {
@@ -1545,14 +1587,6 @@ impl Attribute<'_> {
     }
 }
 
-impl<'a> Type<'a> {
-    pub fn i1_like(&self) -> Type<'a> {
-        match self {
-            Type::Shaped(s) => Type::Shaped(alloc::boxed::Box::new(Shaped { kind: s.kind, shape: s.shape.clone(), elem: Box::new(Type::I1), extras: s.extras.clone() })),
-            _ => Type::I1,
-        }
-    }
-}
 
 impl Content {
     #[inline]
