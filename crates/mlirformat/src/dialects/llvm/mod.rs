@@ -9532,5 +9532,1287 @@ func.func @vector_interleave2(%vec1: vector<[4]xf16>, %vec2 : vector<[4]xf16>) {
 "#,
             error: r#"'arith.addi' op using value defined outside the region"#,
         }
+        accept llvm_types_cover_0 {
+            input: r#"llvm.func @atomicrmw(
+    %f32_ptr : !llvm.ptr, %f32 : f32,
+    %i32_ptr : !llvm.ptr, %i32 : i32,
+    %f16_vec_ptr : !llvm.ptr, %f16_vec : vector<2xf16>) {
+  %0 = llvm.atomicrmw fadd %f32_ptr, %f32 monotonic : !llvm.ptr, f32
+  %1 = llvm.atomicrmw fsub %f32_ptr, %f32 monotonic : !llvm.ptr, f32
+  %2 = llvm.atomicrmw fmax %f32_ptr, %f32 monotonic : !llvm.ptr, f32
+  %3 = llvm.atomicrmw fmin %f32_ptr, %f32 monotonic : !llvm.ptr, f32
+  %4 = llvm.atomicrmw xchg %f32_ptr, %f32 monotonic : !llvm.ptr, f32
+  %5 = llvm.atomicrmw add %i32_ptr, %i32 acquire : !llvm.ptr, i32
+  %6 = llvm.atomicrmw sub %i32_ptr, %i32 release : !llvm.ptr, i32
+  %7 = llvm.atomicrmw _and %i32_ptr, %i32 acq_rel : !llvm.ptr, i32
+  %8 = llvm.atomicrmw nand %i32_ptr, %i32 seq_cst : !llvm.ptr, i32
+  %9 = llvm.atomicrmw _or %i32_ptr, %i32 monotonic : !llvm.ptr, i32
+  %10 = llvm.atomicrmw _xor %i32_ptr, %i32 monotonic : !llvm.ptr, i32
+  %11 = llvm.atomicrmw max %i32_ptr, %i32 monotonic : !llvm.ptr, i32
+  %12 = llvm.atomicrmw min %i32_ptr, %i32 monotonic : !llvm.ptr, i32
+  %13 = llvm.atomicrmw umax %i32_ptr, %i32 monotonic : !llvm.ptr, i32
+  %14 = llvm.atomicrmw umin %i32_ptr, %i32 monotonic : !llvm.ptr, i32
+  %15 = llvm.atomicrmw uinc_wrap %i32_ptr, %i32 monotonic : !llvm.ptr, i32
+  %16 = llvm.atomicrmw udec_wrap %i32_ptr, %i32 monotonic : !llvm.ptr, i32
+  %17 = llvm.atomicrmw usub_cond %i32_ptr, %i32 monotonic : !llvm.ptr, i32
+  %18 = llvm.atomicrmw usub_sat %i32_ptr, %i32 monotonic : !llvm.ptr, i32
+  %19 = llvm.atomicrmw fadd %f16_vec_ptr, %f16_vec monotonic : !llvm.ptr, vector<2xf16>
+  %20 = llvm.atomicrmw fsub %f16_vec_ptr, %f16_vec monotonic : !llvm.ptr, vector<2xf16>
+  %21 = llvm.atomicrmw fmax %f16_vec_ptr, %f16_vec monotonic : !llvm.ptr, vector<2xf16>
+  %22 = llvm.atomicrmw fmin %f16_vec_ptr, %f16_vec monotonic : !llvm.ptr, vector<2xf16>
+  %23 = llvm.atomicrmw fmaximum %f32_ptr, %f32 monotonic : !llvm.ptr, f32
+  %24 = llvm.atomicrmw fminimum %f32_ptr, %f32 monotonic : !llvm.ptr, f32
+  %25 = llvm.atomicrmw fmaximum %f16_vec_ptr, %f16_vec monotonic : !llvm.ptr, vector<2xf16>
+  %26 = llvm.atomicrmw fminimum %f16_vec_ptr, %f16_vec monotonic : !llvm.ptr, vector<2xf16>
+
+  %27 = llvm.atomicrmw volatile udec_wrap %i32_ptr, %i32 syncscope("singlethread") monotonic {alignment = 8 : i64} : !llvm.ptr, i32
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @atomicrmw(%arg0: !llvm.ptr, %arg1: f32, %arg2: !llvm.ptr, %arg3: i32, %arg4: !llvm.ptr, %arg5: vector<2xf16>) {
+    %0 = llvm.atomicrmw fadd %arg0, %arg1 monotonic : !llvm.ptr, f32
+    %1 = llvm.atomicrmw fsub %arg0, %arg1 monotonic : !llvm.ptr, f32
+    %2 = llvm.atomicrmw fmax %arg0, %arg1 monotonic : !llvm.ptr, f32
+    %3 = llvm.atomicrmw fmin %arg0, %arg1 monotonic : !llvm.ptr, f32
+    %4 = llvm.atomicrmw xchg %arg0, %arg1 monotonic : !llvm.ptr, f32
+    %5 = llvm.atomicrmw add %arg2, %arg3 acquire : !llvm.ptr, i32
+    %6 = llvm.atomicrmw sub %arg2, %arg3 release : !llvm.ptr, i32
+    %7 = llvm.atomicrmw _and %arg2, %arg3 acq_rel : !llvm.ptr, i32
+    %8 = llvm.atomicrmw nand %arg2, %arg3 seq_cst : !llvm.ptr, i32
+    %9 = llvm.atomicrmw _or %arg2, %arg3 monotonic : !llvm.ptr, i32
+    %10 = llvm.atomicrmw _xor %arg2, %arg3 monotonic : !llvm.ptr, i32
+    %11 = llvm.atomicrmw max %arg2, %arg3 monotonic : !llvm.ptr, i32
+    %12 = llvm.atomicrmw min %arg2, %arg3 monotonic : !llvm.ptr, i32
+    %13 = llvm.atomicrmw umax %arg2, %arg3 monotonic : !llvm.ptr, i32
+    %14 = llvm.atomicrmw umin %arg2, %arg3 monotonic : !llvm.ptr, i32
+    %15 = llvm.atomicrmw uinc_wrap %arg2, %arg3 monotonic : !llvm.ptr, i32
+    %16 = llvm.atomicrmw udec_wrap %arg2, %arg3 monotonic : !llvm.ptr, i32
+    %17 = llvm.atomicrmw usub_cond %arg2, %arg3 monotonic : !llvm.ptr, i32
+    %18 = llvm.atomicrmw usub_sat %arg2, %arg3 monotonic : !llvm.ptr, i32
+    %19 = llvm.atomicrmw fadd %arg4, %arg5 monotonic : !llvm.ptr, vector<2xf16>
+    %20 = llvm.atomicrmw fsub %arg4, %arg5 monotonic : !llvm.ptr, vector<2xf16>
+    %21 = llvm.atomicrmw fmax %arg4, %arg5 monotonic : !llvm.ptr, vector<2xf16>
+    %22 = llvm.atomicrmw fmin %arg4, %arg5 monotonic : !llvm.ptr, vector<2xf16>
+    %23 = llvm.atomicrmw fmaximum %arg0, %arg1 monotonic : !llvm.ptr, f32
+    %24 = llvm.atomicrmw fminimum %arg0, %arg1 monotonic : !llvm.ptr, f32
+    %25 = llvm.atomicrmw fmaximum %arg4, %arg5 monotonic : !llvm.ptr, vector<2xf16>
+    %26 = llvm.atomicrmw fminimum %arg4, %arg5 monotonic : !llvm.ptr, vector<2xf16>
+    %27 = llvm.atomicrmw volatile udec_wrap %arg2, %arg3 syncscope("singlethread") monotonic {alignment = 8 : i64} : !llvm.ptr, i32
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, f32, ptr, i32, ptr, vector<2xf16>)>, linkage = #llvm.linkage<external>, sym_name = "atomicrmw", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: f32, %arg2: !llvm.ptr, %arg3: i32, %arg4: !llvm.ptr, %arg5: vector<2xf16>):
+    %0 = "llvm.atomicrmw"(%arg0, %arg1) <{bin_op = 11 : i64, ordering = 2 : i64}> : (!llvm.ptr, f32) -> f32
+    %1 = "llvm.atomicrmw"(%arg0, %arg1) <{bin_op = 12 : i64, ordering = 2 : i64}> : (!llvm.ptr, f32) -> f32
+    %2 = "llvm.atomicrmw"(%arg0, %arg1) <{bin_op = 13 : i64, ordering = 2 : i64}> : (!llvm.ptr, f32) -> f32
+    %3 = "llvm.atomicrmw"(%arg0, %arg1) <{bin_op = 14 : i64, ordering = 2 : i64}> : (!llvm.ptr, f32) -> f32
+    %4 = "llvm.atomicrmw"(%arg0, %arg1) <{bin_op = 0 : i64, ordering = 2 : i64}> : (!llvm.ptr, f32) -> f32
+    %5 = "llvm.atomicrmw"(%arg2, %arg3) <{bin_op = 1 : i64, ordering = 4 : i64}> : (!llvm.ptr, i32) -> i32
+    %6 = "llvm.atomicrmw"(%arg2, %arg3) <{bin_op = 2 : i64, ordering = 5 : i64}> : (!llvm.ptr, i32) -> i32
+    %7 = "llvm.atomicrmw"(%arg2, %arg3) <{bin_op = 3 : i64, ordering = 6 : i64}> : (!llvm.ptr, i32) -> i32
+    %8 = "llvm.atomicrmw"(%arg2, %arg3) <{bin_op = 4 : i64, ordering = 7 : i64}> : (!llvm.ptr, i32) -> i32
+    %9 = "llvm.atomicrmw"(%arg2, %arg3) <{bin_op = 5 : i64, ordering = 2 : i64}> : (!llvm.ptr, i32) -> i32
+    %10 = "llvm.atomicrmw"(%arg2, %arg3) <{bin_op = 6 : i64, ordering = 2 : i64}> : (!llvm.ptr, i32) -> i32
+    %11 = "llvm.atomicrmw"(%arg2, %arg3) <{bin_op = 7 : i64, ordering = 2 : i64}> : (!llvm.ptr, i32) -> i32
+    %12 = "llvm.atomicrmw"(%arg2, %arg3) <{bin_op = 8 : i64, ordering = 2 : i64}> : (!llvm.ptr, i32) -> i32
+    %13 = "llvm.atomicrmw"(%arg2, %arg3) <{bin_op = 9 : i64, ordering = 2 : i64}> : (!llvm.ptr, i32) -> i32
+    %14 = "llvm.atomicrmw"(%arg2, %arg3) <{bin_op = 10 : i64, ordering = 2 : i64}> : (!llvm.ptr, i32) -> i32
+    %15 = "llvm.atomicrmw"(%arg2, %arg3) <{bin_op = 15 : i64, ordering = 2 : i64}> : (!llvm.ptr, i32) -> i32
+    %16 = "llvm.atomicrmw"(%arg2, %arg3) <{bin_op = 16 : i64, ordering = 2 : i64}> : (!llvm.ptr, i32) -> i32
+    %17 = "llvm.atomicrmw"(%arg2, %arg3) <{bin_op = 17 : i64, ordering = 2 : i64}> : (!llvm.ptr, i32) -> i32
+    %18 = "llvm.atomicrmw"(%arg2, %arg3) <{bin_op = 18 : i64, ordering = 2 : i64}> : (!llvm.ptr, i32) -> i32
+    %19 = "llvm.atomicrmw"(%arg4, %arg5) <{bin_op = 11 : i64, ordering = 2 : i64}> : (!llvm.ptr, vector<2xf16>) -> vector<2xf16>
+    %20 = "llvm.atomicrmw"(%arg4, %arg5) <{bin_op = 12 : i64, ordering = 2 : i64}> : (!llvm.ptr, vector<2xf16>) -> vector<2xf16>
+    %21 = "llvm.atomicrmw"(%arg4, %arg5) <{bin_op = 13 : i64, ordering = 2 : i64}> : (!llvm.ptr, vector<2xf16>) -> vector<2xf16>
+    %22 = "llvm.atomicrmw"(%arg4, %arg5) <{bin_op = 14 : i64, ordering = 2 : i64}> : (!llvm.ptr, vector<2xf16>) -> vector<2xf16>
+    %23 = "llvm.atomicrmw"(%arg0, %arg1) <{bin_op = 19 : i64, ordering = 2 : i64}> : (!llvm.ptr, f32) -> f32
+    %24 = "llvm.atomicrmw"(%arg0, %arg1) <{bin_op = 20 : i64, ordering = 2 : i64}> : (!llvm.ptr, f32) -> f32
+    %25 = "llvm.atomicrmw"(%arg4, %arg5) <{bin_op = 19 : i64, ordering = 2 : i64}> : (!llvm.ptr, vector<2xf16>) -> vector<2xf16>
+    %26 = "llvm.atomicrmw"(%arg4, %arg5) <{bin_op = 20 : i64, ordering = 2 : i64}> : (!llvm.ptr, vector<2xf16>) -> vector<2xf16>
+    %27 = "llvm.atomicrmw"(%arg2, %arg3) <{alignment = 8 : i64, bin_op = 16 : i64, ordering = 2 : i64, syncscope = "singlethread", volatile_}> : (!llvm.ptr, i32) -> i32
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept llvm_types_cover_1 {
+            input: r#"llvm.func @fcmp(%arg0: f32, %arg1: f32) {
+  %0 = llvm.fcmp "oeq" %arg0, %arg1 : f32
+  %1 = llvm.fcmp "ogt" %arg0, %arg1 : f32
+  %2 = llvm.fcmp "oge" %arg0, %arg1 : f32
+  %3 = llvm.fcmp "olt" %arg0, %arg1 : f32
+  %4 = llvm.fcmp "ole" %arg0, %arg1 : f32
+  %5 = llvm.fcmp "one" %arg0, %arg1 : f32
+  %6 = llvm.fcmp "ord" %arg0, %arg1 : f32
+  %7 = llvm.fcmp "ueq" %arg0, %arg1 : f32
+  %8 = llvm.fcmp "ugt" %arg0, %arg1 : f32
+  %9 = llvm.fcmp "uge" %arg0, %arg1 : f32
+  %10 = llvm.fcmp "ult" %arg0, %arg1 : f32
+  %11 = llvm.fcmp "ule" %arg0, %arg1 : f32
+  %12 = llvm.fcmp "une" %arg0, %arg1 : f32
+  %13 = llvm.fcmp "uno" %arg0, %arg1 : f32
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @fcmp(%arg0: f32, %arg1: f32) {
+    %0 = llvm.fcmp "oeq" %arg0, %arg1 : f32
+    %1 = llvm.fcmp "ogt" %arg0, %arg1 : f32
+    %2 = llvm.fcmp "oge" %arg0, %arg1 : f32
+    %3 = llvm.fcmp "olt" %arg0, %arg1 : f32
+    %4 = llvm.fcmp "ole" %arg0, %arg1 : f32
+    %5 = llvm.fcmp "one" %arg0, %arg1 : f32
+    %6 = llvm.fcmp "ord" %arg0, %arg1 : f32
+    %7 = llvm.fcmp "ueq" %arg0, %arg1 : f32
+    %8 = llvm.fcmp "ugt" %arg0, %arg1 : f32
+    %9 = llvm.fcmp "uge" %arg0, %arg1 : f32
+    %10 = llvm.fcmp "ult" %arg0, %arg1 : f32
+    %11 = llvm.fcmp "ule" %arg0, %arg1 : f32
+    %12 = llvm.fcmp "une" %arg0, %arg1 : f32
+    %13 = llvm.fcmp "uno" %arg0, %arg1 : f32
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (f32, f32)>, linkage = #llvm.linkage<external>, sym_name = "fcmp", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: f32, %arg1: f32):
+    %0 = "llvm.fcmp"(%arg0, %arg1) <{fastmathFlags = #llvm.fastmath<none>, predicate = 1 : i64}> : (f32, f32) -> i1
+    %1 = "llvm.fcmp"(%arg0, %arg1) <{fastmathFlags = #llvm.fastmath<none>, predicate = 2 : i64}> : (f32, f32) -> i1
+    %2 = "llvm.fcmp"(%arg0, %arg1) <{fastmathFlags = #llvm.fastmath<none>, predicate = 3 : i64}> : (f32, f32) -> i1
+    %3 = "llvm.fcmp"(%arg0, %arg1) <{fastmathFlags = #llvm.fastmath<none>, predicate = 4 : i64}> : (f32, f32) -> i1
+    %4 = "llvm.fcmp"(%arg0, %arg1) <{fastmathFlags = #llvm.fastmath<none>, predicate = 5 : i64}> : (f32, f32) -> i1
+    %5 = "llvm.fcmp"(%arg0, %arg1) <{fastmathFlags = #llvm.fastmath<none>, predicate = 6 : i64}> : (f32, f32) -> i1
+    %6 = "llvm.fcmp"(%arg0, %arg1) <{fastmathFlags = #llvm.fastmath<none>, predicate = 7 : i64}> : (f32, f32) -> i1
+    %7 = "llvm.fcmp"(%arg0, %arg1) <{fastmathFlags = #llvm.fastmath<none>, predicate = 8 : i64}> : (f32, f32) -> i1
+    %8 = "llvm.fcmp"(%arg0, %arg1) <{fastmathFlags = #llvm.fastmath<none>, predicate = 9 : i64}> : (f32, f32) -> i1
+    %9 = "llvm.fcmp"(%arg0, %arg1) <{fastmathFlags = #llvm.fastmath<none>, predicate = 10 : i64}> : (f32, f32) -> i1
+    %10 = "llvm.fcmp"(%arg0, %arg1) <{fastmathFlags = #llvm.fastmath<none>, predicate = 11 : i64}> : (f32, f32) -> i1
+    %11 = "llvm.fcmp"(%arg0, %arg1) <{fastmathFlags = #llvm.fastmath<none>, predicate = 12 : i64}> : (f32, f32) -> i1
+    %12 = "llvm.fcmp"(%arg0, %arg1) <{fastmathFlags = #llvm.fastmath<none>, predicate = 13 : i64}> : (f32, f32) -> i1
+    %13 = "llvm.fcmp"(%arg0, %arg1) <{fastmathFlags = #llvm.fastmath<none>, predicate = 14 : i64}> : (f32, f32) -> i1
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept llvm_types_cover_2 {
+            input: r#"llvm.func @nvvm_redux_sync(%value: i32, %offset: i32) {
+  %0 = nvvm.redux.sync add %value, %offset: i32 -> i32
+  %1 = nvvm.redux.sync umax %value, %offset: i32 -> i32
+  %2 = nvvm.redux.sync umin %value, %offset: i32 -> i32
+  %3 = nvvm.redux.sync and %value, %offset: i32 -> i32
+  %4 = nvvm.redux.sync or %value, %offset: i32 -> i32
+  %5 = nvvm.redux.sync xor %value, %offset: i32 -> i32
+  %6 = nvvm.redux.sync max %value, %offset: i32 -> i32
+  %7 = nvvm.redux.sync min %value, %offset: i32 -> i32
+  llvm.return
+}
+
+llvm.func @nvvm_redux_sync_f32(%value: f32, %offset: i32) {
+  %0 = nvvm.redux.sync fmin %value, %offset: f32 -> f32
+  %1 = nvvm.redux.sync fmin %value, %offset {abs = true}: f32 -> f32
+  %2 = nvvm.redux.sync fmin %value, %offset {nan = true}: f32 -> f32
+  %3 = nvvm.redux.sync fmin %value, %offset {abs = true, nan = true}: f32 -> f32
+  %4 = nvvm.redux.sync fmax %value, %offset: f32 -> f32
+  %5 = nvvm.redux.sync fmax %value, %offset {abs = true}: f32 -> f32
+  %6 = nvvm.redux.sync fmax %value, %offset {nan = true}: f32 -> f32
+  %7 = nvvm.redux.sync fmax %value, %offset {abs = true, nan = true}: f32 -> f32
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @nvvm_redux_sync(%arg0: i32, %arg1: i32) {
+    %0 = nvvm.redux.sync add %arg0, %arg1 : i32 -> i32
+    %1 = nvvm.redux.sync umax %arg0, %arg1 : i32 -> i32
+    %2 = nvvm.redux.sync umin %arg0, %arg1 : i32 -> i32
+    %3 = nvvm.redux.sync and %arg0, %arg1 : i32 -> i32
+    %4 = nvvm.redux.sync or %arg0, %arg1 : i32 -> i32
+    %5 = nvvm.redux.sync xor %arg0, %arg1 : i32 -> i32
+    %6 = nvvm.redux.sync max %arg0, %arg1 : i32 -> i32
+    %7 = nvvm.redux.sync min %arg0, %arg1 : i32 -> i32
+    llvm.return
+  }
+  llvm.func @nvvm_redux_sync_f32(%arg0: f32, %arg1: i32) {
+    %0 = nvvm.redux.sync fmin %arg0, %arg1 : f32 -> f32
+    %1 = nvvm.redux.sync fmin %arg0, %arg1 {abs = true} : f32 -> f32
+    %2 = nvvm.redux.sync fmin %arg0, %arg1 {nan = true} : f32 -> f32
+    %3 = nvvm.redux.sync fmin %arg0, %arg1 {abs = true, nan = true} : f32 -> f32
+    %4 = nvvm.redux.sync fmax %arg0, %arg1 : f32 -> f32
+    %5 = nvvm.redux.sync fmax %arg0, %arg1 {abs = true} : f32 -> f32
+    %6 = nvvm.redux.sync fmax %arg0, %arg1 {nan = true} : f32 -> f32
+    %7 = nvvm.redux.sync fmax %arg0, %arg1 {abs = true, nan = true} : f32 -> f32
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32, i32)>, linkage = #llvm.linkage<external>, sym_name = "nvvm_redux_sync", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg2: i32, %arg3: i32):
+    %8 = "nvvm.redux.sync"(%arg2, %arg3) <{abs = false, kind = #nvvm<reduction_kind add>, nan = false}> : (i32, i32) -> i32
+    %9 = "nvvm.redux.sync"(%arg2, %arg3) <{abs = false, kind = #nvvm<reduction_kind umax>, nan = false}> : (i32, i32) -> i32
+    %10 = "nvvm.redux.sync"(%arg2, %arg3) <{abs = false, kind = #nvvm<reduction_kind umin>, nan = false}> : (i32, i32) -> i32
+    %11 = "nvvm.redux.sync"(%arg2, %arg3) <{abs = false, kind = #nvvm<reduction_kind and>, nan = false}> : (i32, i32) -> i32
+    %12 = "nvvm.redux.sync"(%arg2, %arg3) <{abs = false, kind = #nvvm<reduction_kind or>, nan = false}> : (i32, i32) -> i32
+    %13 = "nvvm.redux.sync"(%arg2, %arg3) <{abs = false, kind = #nvvm<reduction_kind xor>, nan = false}> : (i32, i32) -> i32
+    %14 = "nvvm.redux.sync"(%arg2, %arg3) <{abs = false, kind = #nvvm<reduction_kind max>, nan = false}> : (i32, i32) -> i32
+    %15 = "nvvm.redux.sync"(%arg2, %arg3) <{abs = false, kind = #nvvm<reduction_kind min>, nan = false}> : (i32, i32) -> i32
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (f32, i32)>, linkage = #llvm.linkage<external>, sym_name = "nvvm_redux_sync_f32", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: f32, %arg1: i32):
+    %0 = "nvvm.redux.sync"(%arg0, %arg1) <{abs = false, kind = #nvvm<reduction_kind fmin>, nan = false}> : (f32, i32) -> f32
+    %1 = "nvvm.redux.sync"(%arg0, %arg1) <{abs = true, kind = #nvvm<reduction_kind fmin>, nan = false}> : (f32, i32) -> f32
+    %2 = "nvvm.redux.sync"(%arg0, %arg1) <{abs = false, kind = #nvvm<reduction_kind fmin>, nan = true}> : (f32, i32) -> f32
+    %3 = "nvvm.redux.sync"(%arg0, %arg1) <{abs = true, kind = #nvvm<reduction_kind fmin>, nan = true}> : (f32, i32) -> f32
+    %4 = "nvvm.redux.sync"(%arg0, %arg1) <{abs = false, kind = #nvvm<reduction_kind fmax>, nan = false}> : (f32, i32) -> f32
+    %5 = "nvvm.redux.sync"(%arg0, %arg1) <{abs = true, kind = #nvvm<reduction_kind fmax>, nan = false}> : (f32, i32) -> f32
+    %6 = "nvvm.redux.sync"(%arg0, %arg1) <{abs = false, kind = #nvvm<reduction_kind fmax>, nan = true}> : (f32, i32) -> f32
+    %7 = "nvvm.redux.sync"(%arg0, %arg1) <{abs = true, kind = #nvvm<reduction_kind fmax>, nan = true}> : (f32, i32) -> f32
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept llvm_types_cover_3 {
+            input: r#"llvm.func @omp_atomic_compare(
+  %x : !llvm.ptr, %e : i32, %d : i32,
+  %xf : !llvm.ptr, %ef : f32, %df : f32,
+  %xc : !llvm.ptr, %ec : !llvm.struct<(f32, f32)>, %dc : !llvm.struct<(f32, f32)>,
+  %xp : !llvm.ptr, %ep : !llvm.ptr, %dp : !llvm.ptr) {
+
+  // Integer equality  →  cmpxchg
+  omp.atomic.compare %x : !llvm.ptr {
+  ^bb0(%xval : i32):
+    %cmp0 = llvm.icmp "eq" %xval, %e : i32
+    %sel0 = llvm.select %cmp0, %d, %xval : i1, i32
+    omp.yield(%sel0 : i32)
+  }
+
+  // Float equality  →  NaN guard + ±0.0 guard + cmpxchg.
+  // IEEE 754: NaN != NaN but same-bit-pattern NaN would match in cmpxchg;
+  // -0.0 == +0.0 but different bit patterns would mismatch.
+  // NaN check: skip cmpxchg if either E or X is NaN.
+  // NaNBB: NaN == anything is always false; skip cmpxchg.
+  // NotNaNBB: check ±0.0.
+  // ZeroBB: cmpxchg with x's bit-pattern; goto end.
+  // NormalBB: original cmpxchg; goto end.
+  // ExitBB: phi merge (3-way: NaN, Zero, Normal).
+  omp.atomic.compare %xf : !llvm.ptr {
+  ^bb0(%xval : f32):
+    %cmp1 = llvm.fcmp "oeq" %xval, %ef : f32
+    %sel1 = llvm.select %cmp1, %df, %xval : i1, f32
+    omp.yield(%sel1 : f32)
+  }
+
+  // Complex equality  →  bitcasted integer cmpxchg with consistent alignment
+  omp.atomic.compare %xc : !llvm.ptr {
+  ^bb0(%xval : !llvm.struct<(f32, f32)>):
+    %re_x = llvm.extractvalue %xval[0] : !llvm.struct<(f32, f32)>
+    %re_e = llvm.extractvalue %ec[0] : !llvm.struct<(f32, f32)>
+    %cmp_re = llvm.fcmp "oeq" %re_x, %re_e : f32
+    %im_x = llvm.extractvalue %xval[1] : !llvm.struct<(f32, f32)>
+    %im_e = llvm.extractvalue %ec[1] : !llvm.struct<(f32, f32)>
+    %cmp_im = llvm.fcmp "oeq" %im_x, %im_e : f32
+    %cmp = llvm.and %cmp_re, %cmp_im : i1
+    %sel = llvm.select %cmp, %dc, %xval : i1, !llvm.struct<(f32, f32)>
+    omp.yield(%sel : !llvm.struct<(f32, f32)>)
+  }
+
+  // Integer x < e  →  atomicrmw max (signed)
+  omp.atomic.compare %x : !llvm.ptr {
+  ^bb0(%xval : i32):
+    %cmp2 = llvm.icmp "slt" %xval, %e : i32
+    %sel2 = llvm.select %cmp2, %e, %xval : i1, i32
+    omp.yield(%sel2 : i32)
+  }
+
+  // Integer x > e  →  atomicrmw min (signed)
+  omp.atomic.compare %x : !llvm.ptr {
+  ^bb0(%xval : i32):
+    %cmp3 = llvm.icmp "sgt" %xval, %e : i32
+    %sel3 = llvm.select %cmp3, %e, %xval : i1, i32
+    omp.yield(%sel3 : i32)
+  }
+
+  // Float x < e  →  atomicrmw fmax (reversed)
+  omp.atomic.compare %xf : !llvm.ptr {
+  ^bb0(%xval : f32):
+    %cmp4 = llvm.fcmp "olt" %xval, %ef : f32
+    %sel4 = llvm.select %cmp4, %ef, %xval : i1, f32
+    omp.yield(%sel4 : f32)
+  }
+
+  // Float x > e  →  atomicrmw fmin (reversed)
+  omp.atomic.compare %xf : !llvm.ptr {
+  ^bb0(%xval : f32):
+    %cmp5 = llvm.fcmp "ogt" %xval, %ef : f32
+    %sel5 = llvm.select %cmp5, %ef, %xval : i1, f32
+    omp.yield(%sel5 : f32)
+  }
+
+  // Integer equality with seq_cst  →  cmpxchg + flush
+  omp.atomic.compare memory_order(seq_cst) %x : !llvm.ptr {
+  ^bb0(%xval6 : i32):
+    %cmp6 = llvm.icmp "eq" %xval6, %e : i32
+    %sel6 = llvm.select %cmp6, %d, %xval6 : i1, i32
+    omp.yield(%sel6 : i32)
+  }
+
+  // Complex equality with seq_cst  →  cmpxchg + flush
+  omp.atomic.compare memory_order(seq_cst) %xc : !llvm.ptr {
+  ^bb0(%xval7 : !llvm.struct<(f32, f32)>):
+    %re_x7 = llvm.extractvalue %xval7[0] : !llvm.struct<(f32, f32)>
+    %re_e7 = llvm.extractvalue %ec[0] : !llvm.struct<(f32, f32)>
+    %cmp_re7 = llvm.fcmp "oeq" %re_x7, %re_e7 : f32
+    %im_x7 = llvm.extractvalue %xval7[1] : !llvm.struct<(f32, f32)>
+    %im_e7 = llvm.extractvalue %ec[1] : !llvm.struct<(f32, f32)>
+    %cmp_im7 = llvm.fcmp "oeq" %im_x7, %im_e7 : f32
+    %cmp7 = llvm.and %cmp_re7, %cmp_im7 : i1
+    %sel7 = llvm.select %cmp7, %dc, %xval7 : i1, !llvm.struct<(f32, f32)>
+    omp.yield(%sel7 : !llvm.struct<(f32, f32)>)
+  }
+
+  // pointer-associated integer target:
+  %eval = llvm.load %ep : !llvm.ptr -> i32
+  %dval = llvm.load %dp : !llvm.ptr -> i32
+  omp.atomic.compare %xp : !llvm.ptr {
+  ^bb0(%xval : i32):
+    %cmp = llvm.icmp "eq" %xval, %eval : i32
+    %sel = llvm.select %cmp, %dval, %xval : i1, i32
+    omp.yield(%sel : i32)
+  }
+
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @omp_atomic_compare(%arg0: !llvm.ptr, %arg1: i32, %arg2: i32, %arg3: !llvm.ptr, %arg4: f32, %arg5: f32, %arg6: !llvm.ptr, %arg7: !llvm.struct<(f32, f32)>, %arg8: !llvm.struct<(f32, f32)>, %arg9: !llvm.ptr, %arg10: !llvm.ptr, %arg11: !llvm.ptr) {
+    omp.atomic.compare %arg0 : !llvm.ptr {
+    ^bb0(%arg12: i32):
+      %2 = llvm.icmp "eq" %arg12, %arg1 : i32
+      %3 = llvm.select %2, %arg2, %arg12 : i1, i32
+      omp.yield(%3 : i32)
+    }
+    omp.atomic.compare %arg3 : !llvm.ptr {
+    ^bb0(%arg12: f32):
+      %2 = llvm.fcmp "oeq" %arg12, %arg4 : f32
+      %3 = llvm.select %2, %arg5, %arg12 : i1, f32
+      omp.yield(%3 : f32)
+    }
+    omp.atomic.compare %arg6 : !llvm.ptr {
+    ^bb0(%arg12: !llvm.struct<(f32, f32)>):
+      %2 = llvm.extractvalue %arg12[0] : !llvm.struct<(f32, f32)> 
+      %3 = llvm.extractvalue %arg7[0] : !llvm.struct<(f32, f32)> 
+      %4 = llvm.fcmp "oeq" %2, %3 : f32
+      %5 = llvm.extractvalue %arg12[1] : !llvm.struct<(f32, f32)> 
+      %6 = llvm.extractvalue %arg7[1] : !llvm.struct<(f32, f32)> 
+      %7 = llvm.fcmp "oeq" %5, %6 : f32
+      %8 = llvm.and %4, %7 : i1
+      %9 = llvm.select %8, %arg8, %arg12 : i1, !llvm.struct<(f32, f32)>
+      omp.yield(%9 : !llvm.struct<(f32, f32)>)
+    }
+    omp.atomic.compare %arg0 : !llvm.ptr {
+    ^bb0(%arg12: i32):
+      %2 = llvm.icmp "slt" %arg12, %arg1 : i32
+      %3 = llvm.select %2, %arg1, %arg12 : i1, i32
+      omp.yield(%3 : i32)
+    }
+    omp.atomic.compare %arg0 : !llvm.ptr {
+    ^bb0(%arg12: i32):
+      %2 = llvm.icmp "sgt" %arg12, %arg1 : i32
+      %3 = llvm.select %2, %arg1, %arg12 : i1, i32
+      omp.yield(%3 : i32)
+    }
+    omp.atomic.compare %arg3 : !llvm.ptr {
+    ^bb0(%arg12: f32):
+      %2 = llvm.fcmp "olt" %arg12, %arg4 : f32
+      %3 = llvm.select %2, %arg4, %arg12 : i1, f32
+      omp.yield(%3 : f32)
+    }
+    omp.atomic.compare %arg3 : !llvm.ptr {
+    ^bb0(%arg12: f32):
+      %2 = llvm.fcmp "ogt" %arg12, %arg4 : f32
+      %3 = llvm.select %2, %arg4, %arg12 : i1, f32
+      omp.yield(%3 : f32)
+    }
+    omp.atomic.compare memory_order(seq_cst) %arg0 : !llvm.ptr {
+    ^bb0(%arg12: i32):
+      %2 = llvm.icmp "eq" %arg12, %arg1 : i32
+      %3 = llvm.select %2, %arg2, %arg12 : i1, i32
+      omp.yield(%3 : i32)
+    }
+    omp.atomic.compare memory_order(seq_cst) %arg6 : !llvm.ptr {
+    ^bb0(%arg12: !llvm.struct<(f32, f32)>):
+      %2 = llvm.extractvalue %arg12[0] : !llvm.struct<(f32, f32)> 
+      %3 = llvm.extractvalue %arg7[0] : !llvm.struct<(f32, f32)> 
+      %4 = llvm.fcmp "oeq" %2, %3 : f32
+      %5 = llvm.extractvalue %arg12[1] : !llvm.struct<(f32, f32)> 
+      %6 = llvm.extractvalue %arg7[1] : !llvm.struct<(f32, f32)> 
+      %7 = llvm.fcmp "oeq" %5, %6 : f32
+      %8 = llvm.and %4, %7 : i1
+      %9 = llvm.select %8, %arg8, %arg12 : i1, !llvm.struct<(f32, f32)>
+      omp.yield(%9 : !llvm.struct<(f32, f32)>)
+    }
+    %0 = llvm.load %arg10 : !llvm.ptr -> i32
+    %1 = llvm.load %arg11 : !llvm.ptr -> i32
+    omp.atomic.compare %arg9 : !llvm.ptr {
+    ^bb0(%arg12: i32):
+      %2 = llvm.icmp "eq" %arg12, %0 : i32
+      %3 = llvm.select %2, %1, %arg12 : i1, i32
+      omp.yield(%3 : i32)
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, i32, i32, ptr, f32, f32, ptr, struct<(f32, f32)>, struct<(f32, f32)>, ptr, ptr, ptr)>, linkage = #llvm.linkage<external>, sym_name = "omp_atomic_compare", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: i32, %arg2: i32, %arg3: !llvm.ptr, %arg4: f32, %arg5: f32, %arg6: !llvm.ptr, %arg7: !llvm.struct<(f32, f32)>, %arg8: !llvm.struct<(f32, f32)>, %arg9: !llvm.ptr, %arg10: !llvm.ptr, %arg11: !llvm.ptr):
+    "omp.atomic.compare"(%arg0) ({
+    ^bb0(%arg21: i32):
+      %32 = "llvm.icmp"(%arg21, %arg1) <{predicate = 0 : i64}> : (i32, i32) -> i1
+      %33 = "llvm.select"(%32, %arg2, %arg21) <{fastmathFlags = #llvm.fastmath<none>}> : (i1, i32, i32) -> i32
+      "omp.yield"(%33) : (i32) -> ()
+    }) : (!llvm.ptr) -> ()
+    "omp.atomic.compare"(%arg3) ({
+    ^bb0(%arg20: f32):
+      %30 = "llvm.fcmp"(%arg20, %arg4) <{fastmathFlags = #llvm.fastmath<none>, predicate = 1 : i64}> : (f32, f32) -> i1
+      %31 = "llvm.select"(%30, %arg5, %arg20) <{fastmathFlags = #llvm.fastmath<none>}> : (i1, f32, f32) -> f32
+      "omp.yield"(%31) : (f32) -> ()
+    }) : (!llvm.ptr) -> ()
+    "omp.atomic.compare"(%arg6) ({
+    ^bb0(%arg19: !llvm.struct<(f32, f32)>):
+      %22 = "llvm.extractvalue"(%arg19) <{position = array<i64: 0>}> : (!llvm.struct<(f32, f32)>) -> f32
+      %23 = "llvm.extractvalue"(%arg7) <{position = array<i64: 0>}> : (!llvm.struct<(f32, f32)>) -> f32
+      %24 = "llvm.fcmp"(%22, %23) <{fastmathFlags = #llvm.fastmath<none>, predicate = 1 : i64}> : (f32, f32) -> i1
+      %25 = "llvm.extractvalue"(%arg19) <{position = array<i64: 1>}> : (!llvm.struct<(f32, f32)>) -> f32
+      %26 = "llvm.extractvalue"(%arg7) <{position = array<i64: 1>}> : (!llvm.struct<(f32, f32)>) -> f32
+      %27 = "llvm.fcmp"(%25, %26) <{fastmathFlags = #llvm.fastmath<none>, predicate = 1 : i64}> : (f32, f32) -> i1
+      %28 = "llvm.and"(%24, %27) : (i1, i1) -> i1
+      %29 = "llvm.select"(%28, %arg8, %arg19) <{fastmathFlags = #llvm.fastmath<none>}> : (i1, !llvm.struct<(f32, f32)>, !llvm.struct<(f32, f32)>) -> !llvm.struct<(f32, f32)>
+      "omp.yield"(%29) : (!llvm.struct<(f32, f32)>) -> ()
+    }) : (!llvm.ptr) -> ()
+    "omp.atomic.compare"(%arg0) ({
+    ^bb0(%arg18: i32):
+      %20 = "llvm.icmp"(%arg18, %arg1) <{predicate = 2 : i64}> : (i32, i32) -> i1
+      %21 = "llvm.select"(%20, %arg1, %arg18) <{fastmathFlags = #llvm.fastmath<none>}> : (i1, i32, i32) -> i32
+      "omp.yield"(%21) : (i32) -> ()
+    }) : (!llvm.ptr) -> ()
+    "omp.atomic.compare"(%arg0) ({
+    ^bb0(%arg17: i32):
+      %18 = "llvm.icmp"(%arg17, %arg1) <{predicate = 4 : i64}> : (i32, i32) -> i1
+      %19 = "llvm.select"(%18, %arg1, %arg17) <{fastmathFlags = #llvm.fastmath<none>}> : (i1, i32, i32) -> i32
+      "omp.yield"(%19) : (i32) -> ()
+    }) : (!llvm.ptr) -> ()
+    "omp.atomic.compare"(%arg3) ({
+    ^bb0(%arg16: f32):
+      %16 = "llvm.fcmp"(%arg16, %arg4) <{fastmathFlags = #llvm.fastmath<none>, predicate = 4 : i64}> : (f32, f32) -> i1
+      %17 = "llvm.select"(%16, %arg4, %arg16) <{fastmathFlags = #llvm.fastmath<none>}> : (i1, f32, f32) -> f32
+      "omp.yield"(%17) : (f32) -> ()
+    }) : (!llvm.ptr) -> ()
+    "omp.atomic.compare"(%arg3) ({
+    ^bb0(%arg15: f32):
+      %14 = "llvm.fcmp"(%arg15, %arg4) <{fastmathFlags = #llvm.fastmath<none>, predicate = 2 : i64}> : (f32, f32) -> i1
+      %15 = "llvm.select"(%14, %arg4, %arg15) <{fastmathFlags = #llvm.fastmath<none>}> : (i1, f32, f32) -> f32
+      "omp.yield"(%15) : (f32) -> ()
+    }) : (!llvm.ptr) -> ()
+    "omp.atomic.compare"(%arg0) <{memory_order = #omp<memoryorderkind seq_cst>}> ({
+    ^bb0(%arg14: i32):
+      %12 = "llvm.icmp"(%arg14, %arg1) <{predicate = 0 : i64}> : (i32, i32) -> i1
+      %13 = "llvm.select"(%12, %arg2, %arg14) <{fastmathFlags = #llvm.fastmath<none>}> : (i1, i32, i32) -> i32
+      "omp.yield"(%13) : (i32) -> ()
+    }) : (!llvm.ptr) -> ()
+    "omp.atomic.compare"(%arg6) <{memory_order = #omp<memoryorderkind seq_cst>}> ({
+    ^bb0(%arg13: !llvm.struct<(f32, f32)>):
+      %4 = "llvm.extractvalue"(%arg13) <{position = array<i64: 0>}> : (!llvm.struct<(f32, f32)>) -> f32
+      %5 = "llvm.extractvalue"(%arg7) <{position = array<i64: 0>}> : (!llvm.struct<(f32, f32)>) -> f32
+      %6 = "llvm.fcmp"(%4, %5) <{fastmathFlags = #llvm.fastmath<none>, predicate = 1 : i64}> : (f32, f32) -> i1
+      %7 = "llvm.extractvalue"(%arg13) <{position = array<i64: 1>}> : (!llvm.struct<(f32, f32)>) -> f32
+      %8 = "llvm.extractvalue"(%arg7) <{position = array<i64: 1>}> : (!llvm.struct<(f32, f32)>) -> f32
+      %9 = "llvm.fcmp"(%7, %8) <{fastmathFlags = #llvm.fastmath<none>, predicate = 1 : i64}> : (f32, f32) -> i1
+      %10 = "llvm.and"(%6, %9) : (i1, i1) -> i1
+      %11 = "llvm.select"(%10, %arg8, %arg13) <{fastmathFlags = #llvm.fastmath<none>}> : (i1, !llvm.struct<(f32, f32)>, !llvm.struct<(f32, f32)>) -> !llvm.struct<(f32, f32)>
+      "omp.yield"(%11) : (!llvm.struct<(f32, f32)>) -> ()
+    }) : (!llvm.ptr) -> ()
+    %0 = "llvm.load"(%arg10) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    %1 = "llvm.load"(%arg11) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    "omp.atomic.compare"(%arg9) ({
+    ^bb0(%arg12: i32):
+      %2 = "llvm.icmp"(%arg12, %0) <{predicate = 0 : i64}> : (i32, i32) -> i1
+      %3 = "llvm.select"(%2, %1, %arg12) <{fastmathFlags = #llvm.fastmath<none>}> : (i1, i32, i32) -> i32
+      "omp.yield"(%3) : (i32) -> ()
+    }) : (!llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept llvm_types_cover_4 {
+            input: r#"llvm.comdat @__llvm_comdat {
+  llvm.comdat_selector @any_comdat any
+  llvm.comdat_selector @exactmatch_comdat exactmatch
+  llvm.comdat_selector @largest_comdat largest
+  llvm.comdat_selector @nodeduplicate_comdat nodeduplicate
+  llvm.comdat_selector @samesize_comdat samesize
+}
+"#,
+            custom: r#"module {
+  llvm.comdat @__llvm_comdat {
+    llvm.comdat_selector @any_comdat any
+    llvm.comdat_selector @exactmatch_comdat exactmatch
+    llvm.comdat_selector @largest_comdat largest
+    llvm.comdat_selector @nodeduplicate_comdat nodeduplicate
+    llvm.comdat_selector @samesize_comdat samesize
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.comdat"() <{sym_name = "__llvm_comdat"}> ({
+    "llvm.comdat_selector"() <{comdat = 0 : i64, sym_name = "any_comdat"}> : () -> ()
+    "llvm.comdat_selector"() <{comdat = 1 : i64, sym_name = "exactmatch_comdat"}> : () -> ()
+    "llvm.comdat_selector"() <{comdat = 2 : i64, sym_name = "largest_comdat"}> : () -> ()
+    "llvm.comdat_selector"() <{comdat = 3 : i64, sym_name = "nodeduplicate_comdat"}> : () -> ()
+    "llvm.comdat_selector"() <{comdat = 4 : i64, sym_name = "samesize_comdat"}> : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept llvm_types_cover_5 {
+            input: r#"#alias_scope_domain = #llvm.alias_scope_domain<id = distinct[0]<>, description = "The domain">
+#alias_scope = #llvm.alias_scope<id = distinct[0]<>, domain = #alias_scope_domain, description = "The domain">
+#alias_scope_domain2 = #llvm.alias_scope_domain<id = "domainid", description = "The domain">
+#alias_scope2 = #llvm.alias_scope<id = "stringid", domain = #alias_scope_domain2, description = "The domain">
+func.func @atomicrmw(%ptr : !llvm.ptr, %f32 : f32, %f16_vec : vector<2xf16>) {
+  %0 = llvm.atomicrmw fadd %ptr, %f32 monotonic : !llvm.ptr, f32
+  %1 = llvm.atomicrmw volatile fsub %ptr, %f32 syncscope("singlethread") monotonic {alignment = 16 : i64} : !llvm.ptr, f32
+  %2 = llvm.atomicrmw fmin %ptr, %f16_vec monotonic : !llvm.ptr, vector<2xf16>
+  %3 = llvm.atomicrmw fminimumnum %ptr, %f32 monotonic : !llvm.ptr, f32
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  func.func @atomicrmw(%arg0: !llvm.ptr, %arg1: f32, %arg2: vector<2xf16>) {
+    %0 = llvm.atomicrmw fadd %arg0, %arg1 monotonic : !llvm.ptr, f32
+    %1 = llvm.atomicrmw volatile fsub %arg0, %arg1 syncscope("singlethread") monotonic {alignment = 16 : i64} : !llvm.ptr, f32
+    %2 = llvm.atomicrmw fmin %arg0, %arg2 monotonic : !llvm.ptr, vector<2xf16>
+    %3 = llvm.atomicrmw fminimumnum %arg0, %arg1 monotonic : !llvm.ptr, f32
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr, f32, vector<2xf16>) -> (), sym_name = "atomicrmw"}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: f32, %arg2: vector<2xf16>):
+    %0 = "llvm.atomicrmw"(%arg0, %arg1) <{bin_op = 11 : i64, ordering = 2 : i64}> : (!llvm.ptr, f32) -> f32
+    %1 = "llvm.atomicrmw"(%arg0, %arg1) <{alignment = 16 : i64, bin_op = 12 : i64, ordering = 2 : i64, syncscope = "singlethread", volatile_}> : (!llvm.ptr, f32) -> f32
+    %2 = "llvm.atomicrmw"(%arg0, %arg2) <{bin_op = 14 : i64, ordering = 2 : i64}> : (!llvm.ptr, vector<2xf16>) -> vector<2xf16>
+    %3 = "llvm.atomicrmw"(%arg0, %arg1) <{bin_op = 22 : i64, ordering = 2 : i64}> : (!llvm.ptr, f32) -> f32
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept llvm_types_cover_6 {
+            input: r#"func.func @ops(f32, f32, i32, i32, f64) -> (f32, i32) {
+^bb0(%arg0: f32, %arg1: f32, %arg2: i32, %arg3: i32, %arg4: f64):
+  %0 = arith.subf %arg0, %arg1: f32
+  %1 = arith.subi %arg2, %arg3: i32
+  %2 = arith.cmpi slt, %arg2, %1 : i32
+  %3 = arith.cmpi sle, %arg2, %1 : i32
+  %4 = arith.cmpi sgt, %arg2, %1 : i32
+  %5 = arith.cmpi ult, %arg2, %1 : i32
+  %6 = arith.cmpi ule, %arg2, %1 : i32
+  %7 = arith.cmpi ugt, %arg2, %1 : i32
+  %8 = arith.cmpi eq, %arg2, %1 : i32
+  %9 = arith.divsi %arg2, %arg3 : i32
+  %10 = arith.divui %arg2, %arg3 : i32
+  %11 = arith.remsi %arg2, %arg3 : i32
+  %12 = arith.remui %arg2, %arg3 : i32
+  %13 = arith.divf %arg0, %arg1 : f32
+  %14 = arith.remf %arg0, %arg1 : f32
+  %15 = arith.andi %arg2, %arg3 : i32
+  %16 = arith.ori %arg2, %arg3 : i32
+  %17 = arith.xori %arg2, %arg3 : i32
+  %18 = arith.constant 7.9e-01 : f64
+  %19 = arith.shli %arg2, %arg3 : i32
+  %20 = arith.shrsi %arg2, %arg3 : i32
+  %21 = arith.shrui %arg2, %arg3 : i32
+  // There is no type conversion rule for tf32.
+  %22 = arith.constant 2.0 : tf32
+  return %0, %10 : f32, i32
+}
+"#,
+            custom: r#"module {
+  func.func @ops(%arg0: f32, %arg1: f32, %arg2: i32, %arg3: i32, %arg4: f64) -> (f32, i32) {
+    %0 = arith.subf %arg0, %arg1 : f32
+    %1 = arith.subi %arg2, %arg3 : i32
+    %2 = arith.cmpi slt, %arg2, %1 : i32
+    %3 = arith.cmpi sle, %arg2, %1 : i32
+    %4 = arith.cmpi sgt, %arg2, %1 : i32
+    %5 = arith.cmpi ult, %arg2, %1 : i32
+    %6 = arith.cmpi ule, %arg2, %1 : i32
+    %7 = arith.cmpi ugt, %arg2, %1 : i32
+    %8 = arith.cmpi eq, %arg2, %1 : i32
+    %9 = arith.divsi %arg2, %arg3 : i32
+    %10 = arith.divui %arg2, %arg3 : i32
+    %11 = arith.remsi %arg2, %arg3 : i32
+    %12 = arith.remui %arg2, %arg3 : i32
+    %13 = arith.divf %arg0, %arg1 : f32
+    %14 = arith.remf %arg0, %arg1 : f32
+    %15 = arith.andi %arg2, %arg3 : i32
+    %16 = arith.ori %arg2, %arg3 : i32
+    %17 = arith.xori %arg2, %arg3 : i32
+    %cst = arith.constant 7.900000e-01 : f64
+    %18 = arith.shli %arg2, %arg3 : i32
+    %19 = arith.shrsi %arg2, %arg3 : i32
+    %20 = arith.shrui %arg2, %arg3 : i32
+    %cst_0 = arith.constant 2.000000e+00 : tf32
+    return %0, %10 : f32, i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f32, i32, i32, f64) -> (f32, i32), sym_name = "ops"}> ({
+  ^bb0(%arg0: f32, %arg1: f32, %arg2: i32, %arg3: i32, %arg4: f64):
+    %0 = "arith.subf"(%arg0, %arg1) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+    %1 = "arith.subi"(%arg2, %arg3) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+    %2 = "arith.cmpi"(%arg2, %1) <{predicate = 2 : i64}> : (i32, i32) -> i1
+    %3 = "arith.cmpi"(%arg2, %1) <{predicate = 3 : i64}> : (i32, i32) -> i1
+    %4 = "arith.cmpi"(%arg2, %1) <{predicate = 4 : i64}> : (i32, i32) -> i1
+    %5 = "arith.cmpi"(%arg2, %1) <{predicate = 6 : i64}> : (i32, i32) -> i1
+    %6 = "arith.cmpi"(%arg2, %1) <{predicate = 7 : i64}> : (i32, i32) -> i1
+    %7 = "arith.cmpi"(%arg2, %1) <{predicate = 8 : i64}> : (i32, i32) -> i1
+    %8 = "arith.cmpi"(%arg2, %1) <{predicate = 0 : i64}> : (i32, i32) -> i1
+    %9 = "arith.divsi"(%arg2, %arg3) : (i32, i32) -> i32
+    %10 = "arith.divui"(%arg2, %arg3) : (i32, i32) -> i32
+    %11 = "arith.remsi"(%arg2, %arg3) : (i32, i32) -> i32
+    %12 = "arith.remui"(%arg2, %arg3) : (i32, i32) -> i32
+    %13 = "arith.divf"(%arg0, %arg1) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+    %14 = "arith.remf"(%arg0, %arg1) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+    %15 = "arith.andi"(%arg2, %arg3) : (i32, i32) -> i32
+    %16 = "arith.ori"(%arg2, %arg3) : (i32, i32) -> i32
+    %17 = "arith.xori"(%arg2, %arg3) : (i32, i32) -> i32
+    %18 = "arith.constant"() <{value = 7.900000e-01 : f64}> : () -> f64
+    %19 = "arith.shli"(%arg2, %arg3) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+    %20 = "arith.shrsi"(%arg2, %arg3) : (i32, i32) -> i32
+    %21 = "arith.shrui"(%arg2, %arg3) : (i32, i32) -> i32
+    %22 = "arith.constant"() <{value = 2.000000e+00 : tf32}> : () -> tf32
+    "func.return"(%0, %10) : (f32, i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept llvm_types_cover_7 {
+            input: r#"// Tests different variants of ptr_add operation with various attributes
+// (regular, nusw, nuw, inbounds)
+func.func @test_ptr_add(%arg0: !ptr.ptr<#ptr.generic_space>, %arg1: index) -> (!ptr.ptr<#ptr.generic_space>, !ptr.ptr<#ptr.generic_space>, !ptr.ptr<#ptr.generic_space>, !ptr.ptr<#ptr.generic_space>) {
+  %0 = ptr.ptr_add %arg0, %arg1 : !ptr.ptr<#ptr.generic_space>, index
+  %1 = ptr.ptr_add nusw %arg0, %arg1 : !ptr.ptr<#ptr.generic_space>, index
+  %2 = ptr.ptr_add nuw %arg0, %arg1 : !ptr.ptr<#ptr.generic_space>, index
+  %3 = ptr.ptr_add inbounds %arg0, %arg1 : !ptr.ptr<#ptr.generic_space>, index
+  return %0, %1, %2, %3 : !ptr.ptr<#ptr.generic_space>, !ptr.ptr<#ptr.generic_space>, !ptr.ptr<#ptr.generic_space>, !ptr.ptr<#ptr.generic_space>
+}
+
+// Tests type_offset operation which returns the size of different types
+func.func @test_type_offset() -> (index, index, index) {
+  %0 = ptr.type_offset f32 : index
+  %1 = ptr.type_offset i64 : index
+  %2 = ptr.type_offset !llvm.struct<(i32, f64)> : index
+  return %0, %1, %2 : index, index, index
+}
+
+// Tests converting a memref to a pointer using to_ptr
+func.func @test_to_ptr(%arg0: memref<10xf32, #ptr.generic_space>) -> !ptr.ptr<#ptr.generic_space> {
+  %0 = ptr.to_ptr %arg0 : memref<10xf32, #ptr.generic_space> -> <#ptr.generic_space>
+  return %0 : !ptr.ptr<#ptr.generic_space>
+}
+
+// Tests extracting metadata from a static-sized memref
+func.func @test_get_metadata_static(%arg0: memref<10x20xf32, #ptr.generic_space>) -> !ptr.ptr_metadata<memref<10x20xf32, #ptr.generic_space>> {
+  %0 = ptr.get_metadata %arg0 : memref<10x20xf32, #ptr.generic_space>
+  return %0 : !ptr.ptr_metadata<memref<10x20xf32, #ptr.generic_space>>
+}
+
+// Tests extracting metadata from a dynamically-sized memref
+func.func @test_get_metadata_dynamic(%arg0: memref<?x?xf32, #ptr.generic_space>) -> !ptr.ptr_metadata<memref<?x?xf32, #ptr.generic_space>> {
+  %0 = ptr.get_metadata %arg0 : memref<?x?xf32, #ptr.generic_space>
+  return %0 : !ptr.ptr_metadata<memref<?x?xf32, #ptr.generic_space>>
+}
+
+// Tests reconstructing a static-sized memref from a pointer and metadata
+func.func @test_from_ptr_static(%arg0: !ptr.ptr<#ptr.generic_space>, %arg1: !ptr.ptr_metadata<memref<10x20xf32, #ptr.generic_space>>) -> memref<10x20xf32, #ptr.generic_space> {
+  %0 = ptr.from_ptr %arg0 metadata %arg1 : <#ptr.generic_space> -> memref<10x20xf32, #ptr.generic_space>
+  return %0 : memref<10x20xf32, #ptr.generic_space>
+}
+
+// Tests reconstructing a dynamically-sized memref from a pointer and metadata
+func.func @test_from_ptr_dynamic(%arg0: !ptr.ptr<#ptr.generic_space>, %arg1: !ptr.ptr_metadata<memref<?x?xf32, #ptr.generic_space>>) -> memref<?x?xf32, #ptr.generic_space> {
+  %0 = ptr.from_ptr %arg0 metadata %arg1 : <#ptr.generic_space> -> memref<?x?xf32, #ptr.generic_space>
+  return %0 : memref<?x?xf32, #ptr.generic_space>
+}
+
+// Tests a round-trip conversion of a memref with mixed static/dynamic dimensions
+func.func @test_memref_mixed(%arg0: memref<10x?x30xf32, #ptr.generic_space>) -> memref<10x?x30xf32, #ptr.generic_space> {
+  %0 = ptr.to_ptr %arg0 : memref<10x?x30xf32, #ptr.generic_space> -> <#ptr.generic_space>
+  %1 = ptr.get_metadata %arg0 : memref<10x?x30xf32, #ptr.generic_space>
+  %2 = ptr.from_ptr %0 metadata %1 : <#ptr.generic_space> -> memref<10x?x30xf32, #ptr.generic_space>
+  return %2 : memref<10x?x30xf32, #ptr.generic_space>
+}
+
+// Tests a round-trip conversion of a strided memref with explicit offset
+func.func @test_memref_strided(%arg0: memref<10x20xf32, strided<[40, 2], offset: 5>, #ptr.generic_space>) -> memref<10x20xf32, strided<[40, 2], offset: 5>, #ptr.generic_space> {
+  %0 = ptr.to_ptr %arg0 : memref<10x20xf32, strided<[40, 2], offset: 5>, #ptr.generic_space> -> <#ptr.generic_space>
+  %1 = ptr.get_metadata %arg0 : memref<10x20xf32, strided<[40, 2], offset: 5>, #ptr.generic_space>
+  %2 = ptr.from_ptr %0 metadata %1 : <#ptr.generic_space> -> memref<10x20xf32, strided<[40, 2], offset: 5>, #ptr.generic_space>
+  return %2 : memref<10x20xf32, strided<[40, 2], offset: 5>, #ptr.generic_space>
+}
+
+// Tests a comprehensive scenario with fully dynamic memref, including pointer arithmetic
+func.func @test_comprehensive_dynamic(%arg0: memref<?x?xf32, strided<[?, ?], offset: ?>, #ptr.generic_space>) -> memref<?x?xf32, strided<[?, ?], offset: ?>, #ptr.generic_space> {
+  %0 = ptr.to_ptr %arg0 : memref<?x?xf32, strided<[?, ?], offset: ?>, #ptr.generic_space> -> <#ptr.generic_space>
+  %1 = ptr.get_metadata %arg0 : memref<?x?xf32, strided<[?, ?], offset: ?>, #ptr.generic_space>
+  %2 = ptr.type_offset f32 : index
+  %3 = ptr.ptr_add inbounds %0, %2 : !ptr.ptr<#ptr.generic_space>, index
+  %4 = ptr.from_ptr %3 metadata %1 : <#ptr.generic_space> -> memref<?x?xf32, strided<[?, ?], offset: ?>, #ptr.generic_space>
+  return %4 : memref<?x?xf32, strided<[?, ?], offset: ?>, #ptr.generic_space>
+}
+
+// Tests a round-trip conversion of a 0D (scalar) memref
+func.func @test_memref_0d(%arg0: memref<f32, #ptr.generic_space>) -> memref<f32, #ptr.generic_space> {
+  %0 = ptr.to_ptr %arg0 : memref<f32, #ptr.generic_space> -> <#ptr.generic_space>
+  %1 = ptr.get_metadata %arg0 : memref<f32, #ptr.generic_space>
+  %2 = ptr.from_ptr %0 metadata %1 : <#ptr.generic_space> -> memref<f32, #ptr.generic_space>
+  return %2 : memref<f32, #ptr.generic_space>
+}
+
+// Tests ptr indexing with a pointer coming from a memref.
+func.func @test_memref_ptradd_indexing(%arg0: memref<10x?x30xf32, #ptr.generic_space>, %arg1: index) -> !ptr.ptr<#ptr.generic_space> {
+  %0 = ptr.to_ptr %arg0 : memref<10x?x30xf32, #ptr.generic_space> -> <#ptr.generic_space>
+  %1 = ptr.type_offset f32 : index
+  %2 = arith.muli %1, %arg1 : index
+  %3 = ptr.ptr_add %0, %2 : !ptr.ptr<#ptr.generic_space>, index
+  return %3 : !ptr.ptr<#ptr.generic_space>
+}
+
+func.func @test_constant_address_ops() -> (!ptr.ptr<#ptr.generic_space>, !ptr.ptr<#ptr.generic_space>) {
+  %addr_0 = ptr.constant #ptr.address<0> : !ptr.ptr<#ptr.generic_space>
+  %null = ptr.constant #ptr.null : !ptr.ptr<#ptr.generic_space> 
+  return %addr_0, %null : !ptr.ptr<#ptr.generic_space>, !ptr.ptr<#ptr.generic_space>
+}
+"#,
+            custom: r#"module {
+  func.func @test_ptr_add(%arg0: !ptr.ptr<#ptr.generic_space>, %arg1: index) -> (!ptr.ptr<#ptr.generic_space>, !ptr.ptr<#ptr.generic_space>, !ptr.ptr<#ptr.generic_space>, !ptr.ptr<#ptr.generic_space>) {
+    %0 = ptr.ptr_add %arg0, %arg1 : !ptr.ptr<#ptr.generic_space>, index
+    %1 = ptr.ptr_add nusw %arg0, %arg1 : !ptr.ptr<#ptr.generic_space>, index
+    %2 = ptr.ptr_add nuw %arg0, %arg1 : !ptr.ptr<#ptr.generic_space>, index
+    %3 = ptr.ptr_add inbounds %arg0, %arg1 : !ptr.ptr<#ptr.generic_space>, index
+    return %0, %1, %2, %3 : !ptr.ptr<#ptr.generic_space>, !ptr.ptr<#ptr.generic_space>, !ptr.ptr<#ptr.generic_space>, !ptr.ptr<#ptr.generic_space>
+  }
+  func.func @test_type_offset() -> (index, index, index) {
+    %0 = ptr.type_offset f32 : index
+    %1 = ptr.type_offset i64 : index
+    %2 = ptr.type_offset !llvm.struct<(i32, f64)> : index
+    return %0, %1, %2 : index, index, index
+  }
+  func.func @test_to_ptr(%arg0: memref<10xf32, #ptr.generic_space>) -> !ptr.ptr<#ptr.generic_space> {
+    %0 = ptr.to_ptr %arg0 : memref<10xf32, #ptr.generic_space> -> <#ptr.generic_space>
+    return %0 : !ptr.ptr<#ptr.generic_space>
+  }
+  func.func @test_get_metadata_static(%arg0: memref<10x20xf32, #ptr.generic_space>) -> !ptr.ptr_metadata<memref<10x20xf32, #ptr.generic_space>> {
+    %0 = ptr.get_metadata %arg0 : memref<10x20xf32, #ptr.generic_space>
+    return %0 : !ptr.ptr_metadata<memref<10x20xf32, #ptr.generic_space>>
+  }
+  func.func @test_get_metadata_dynamic(%arg0: memref<?x?xf32, #ptr.generic_space>) -> !ptr.ptr_metadata<memref<?x?xf32, #ptr.generic_space>> {
+    %0 = ptr.get_metadata %arg0 : memref<?x?xf32, #ptr.generic_space>
+    return %0 : !ptr.ptr_metadata<memref<?x?xf32, #ptr.generic_space>>
+  }
+  func.func @test_from_ptr_static(%arg0: !ptr.ptr<#ptr.generic_space>, %arg1: !ptr.ptr_metadata<memref<10x20xf32, #ptr.generic_space>>) -> memref<10x20xf32, #ptr.generic_space> {
+    %0 = ptr.from_ptr %arg0 metadata %arg1 : <#ptr.generic_space> -> memref<10x20xf32, #ptr.generic_space>
+    return %0 : memref<10x20xf32, #ptr.generic_space>
+  }
+  func.func @test_from_ptr_dynamic(%arg0: !ptr.ptr<#ptr.generic_space>, %arg1: !ptr.ptr_metadata<memref<?x?xf32, #ptr.generic_space>>) -> memref<?x?xf32, #ptr.generic_space> {
+    %0 = ptr.from_ptr %arg0 metadata %arg1 : <#ptr.generic_space> -> memref<?x?xf32, #ptr.generic_space>
+    return %0 : memref<?x?xf32, #ptr.generic_space>
+  }
+  func.func @test_memref_mixed(%arg0: memref<10x?x30xf32, #ptr.generic_space>) -> memref<10x?x30xf32, #ptr.generic_space> {
+    %0 = ptr.to_ptr %arg0 : memref<10x?x30xf32, #ptr.generic_space> -> <#ptr.generic_space>
+    %1 = ptr.get_metadata %arg0 : memref<10x?x30xf32, #ptr.generic_space>
+    %2 = ptr.from_ptr %0 metadata %1 : <#ptr.generic_space> -> memref<10x?x30xf32, #ptr.generic_space>
+    return %2 : memref<10x?x30xf32, #ptr.generic_space>
+  }
+  func.func @test_memref_strided(%arg0: memref<10x20xf32, strided<[40, 2], offset: 5>, #ptr.generic_space>) -> memref<10x20xf32, strided<[40, 2], offset: 5>, #ptr.generic_space> {
+    %0 = ptr.to_ptr %arg0 : memref<10x20xf32, strided<[40, 2], offset: 5>, #ptr.generic_space> -> <#ptr.generic_space>
+    %1 = ptr.get_metadata %arg0 : memref<10x20xf32, strided<[40, 2], offset: 5>, #ptr.generic_space>
+    %2 = ptr.from_ptr %0 metadata %1 : <#ptr.generic_space> -> memref<10x20xf32, strided<[40, 2], offset: 5>, #ptr.generic_space>
+    return %2 : memref<10x20xf32, strided<[40, 2], offset: 5>, #ptr.generic_space>
+  }
+  func.func @test_comprehensive_dynamic(%arg0: memref<?x?xf32, strided<[?, ?], offset: ?>, #ptr.generic_space>) -> memref<?x?xf32, strided<[?, ?], offset: ?>, #ptr.generic_space> {
+    %0 = ptr.to_ptr %arg0 : memref<?x?xf32, strided<[?, ?], offset: ?>, #ptr.generic_space> -> <#ptr.generic_space>
+    %1 = ptr.get_metadata %arg0 : memref<?x?xf32, strided<[?, ?], offset: ?>, #ptr.generic_space>
+    %2 = ptr.type_offset f32 : index
+    %3 = ptr.ptr_add inbounds %0, %2 : !ptr.ptr<#ptr.generic_space>, index
+    %4 = ptr.from_ptr %3 metadata %1 : <#ptr.generic_space> -> memref<?x?xf32, strided<[?, ?], offset: ?>, #ptr.generic_space>
+    return %4 : memref<?x?xf32, strided<[?, ?], offset: ?>, #ptr.generic_space>
+  }
+  func.func @test_memref_0d(%arg0: memref<f32, #ptr.generic_space>) -> memref<f32, #ptr.generic_space> {
+    %0 = ptr.to_ptr %arg0 : memref<f32, #ptr.generic_space> -> <#ptr.generic_space>
+    %1 = ptr.get_metadata %arg0 : memref<f32, #ptr.generic_space>
+    %2 = ptr.from_ptr %0 metadata %1 : <#ptr.generic_space> -> memref<f32, #ptr.generic_space>
+    return %2 : memref<f32, #ptr.generic_space>
+  }
+  func.func @test_memref_ptradd_indexing(%arg0: memref<10x?x30xf32, #ptr.generic_space>, %arg1: index) -> !ptr.ptr<#ptr.generic_space> {
+    %0 = ptr.to_ptr %arg0 : memref<10x?x30xf32, #ptr.generic_space> -> <#ptr.generic_space>
+    %1 = ptr.type_offset f32 : index
+    %2 = arith.muli %1, %arg1 : index
+    %3 = ptr.ptr_add %0, %2 : !ptr.ptr<#ptr.generic_space>, index
+    return %3 : !ptr.ptr<#ptr.generic_space>
+  }
+  func.func @test_constant_address_ops() -> (!ptr.ptr<#ptr.generic_space>, !ptr.ptr<#ptr.generic_space>) {
+    %0 = ptr.constant #ptr.address<0> : !ptr.ptr<#ptr.generic_space>
+    %1 = ptr.constant #ptr.null : !ptr.ptr<#ptr.generic_space>
+    return %0, %1 : !ptr.ptr<#ptr.generic_space>, !ptr.ptr<#ptr.generic_space>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!ptr.ptr<#ptr.generic_space>, index) -> (!ptr.ptr<#ptr.generic_space>, !ptr.ptr<#ptr.generic_space>, !ptr.ptr<#ptr.generic_space>, !ptr.ptr<#ptr.generic_space>), sym_name = "test_ptr_add"}> ({
+  ^bb0(%arg13: !ptr.ptr<#ptr.generic_space>, %arg14: index):
+    %28 = "ptr.ptr_add"(%arg13, %arg14) <{flags = 0 : i32}> : (!ptr.ptr<#ptr.generic_space>, index) -> !ptr.ptr<#ptr.generic_space>
+    %29 = "ptr.ptr_add"(%arg13, %arg14) <{flags = 1 : i32}> : (!ptr.ptr<#ptr.generic_space>, index) -> !ptr.ptr<#ptr.generic_space>
+    %30 = "ptr.ptr_add"(%arg13, %arg14) <{flags = 2 : i32}> : (!ptr.ptr<#ptr.generic_space>, index) -> !ptr.ptr<#ptr.generic_space>
+    %31 = "ptr.ptr_add"(%arg13, %arg14) <{flags = 3 : i32}> : (!ptr.ptr<#ptr.generic_space>, index) -> !ptr.ptr<#ptr.generic_space>
+    "func.return"(%28, %29, %30, %31) : (!ptr.ptr<#ptr.generic_space>, !ptr.ptr<#ptr.generic_space>, !ptr.ptr<#ptr.generic_space>, !ptr.ptr<#ptr.generic_space>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (index, index, index), sym_name = "test_type_offset"}> ({
+    %25 = "ptr.type_offset"() <{elementType = f32}> : () -> index
+    %26 = "ptr.type_offset"() <{elementType = i64}> : () -> index
+    %27 = "ptr.type_offset"() <{elementType = !llvm.struct<(i32, f64)>}> : () -> index
+    "func.return"(%25, %26, %27) : (index, index, index) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<10xf32, #ptr.generic_space>) -> !ptr.ptr<#ptr.generic_space>, sym_name = "test_to_ptr"}> ({
+  ^bb0(%arg12: memref<10xf32, #ptr.generic_space>):
+    %24 = "ptr.to_ptr"(%arg12) : (memref<10xf32, #ptr.generic_space>) -> !ptr.ptr<#ptr.generic_space>
+    "func.return"(%24) : (!ptr.ptr<#ptr.generic_space>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<10x20xf32, #ptr.generic_space>) -> !ptr.ptr_metadata<memref<10x20xf32, #ptr.generic_space>>, sym_name = "test_get_metadata_static"}> ({
+  ^bb0(%arg11: memref<10x20xf32, #ptr.generic_space>):
+    %23 = "ptr.get_metadata"(%arg11) : (memref<10x20xf32, #ptr.generic_space>) -> !ptr.ptr_metadata<memref<10x20xf32, #ptr.generic_space>>
+    "func.return"(%23) : (!ptr.ptr_metadata<memref<10x20xf32, #ptr.generic_space>>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<?x?xf32, #ptr.generic_space>) -> !ptr.ptr_metadata<memref<?x?xf32, #ptr.generic_space>>, sym_name = "test_get_metadata_dynamic"}> ({
+  ^bb0(%arg10: memref<?x?xf32, #ptr.generic_space>):
+    %22 = "ptr.get_metadata"(%arg10) : (memref<?x?xf32, #ptr.generic_space>) -> !ptr.ptr_metadata<memref<?x?xf32, #ptr.generic_space>>
+    "func.return"(%22) : (!ptr.ptr_metadata<memref<?x?xf32, #ptr.generic_space>>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (!ptr.ptr<#ptr.generic_space>, !ptr.ptr_metadata<memref<10x20xf32, #ptr.generic_space>>) -> memref<10x20xf32, #ptr.generic_space>, sym_name = "test_from_ptr_static"}> ({
+  ^bb0(%arg8: !ptr.ptr<#ptr.generic_space>, %arg9: !ptr.ptr_metadata<memref<10x20xf32, #ptr.generic_space>>):
+    %21 = "ptr.from_ptr"(%arg8, %arg9) : (!ptr.ptr<#ptr.generic_space>, !ptr.ptr_metadata<memref<10x20xf32, #ptr.generic_space>>) -> memref<10x20xf32, #ptr.generic_space>
+    "func.return"(%21) : (memref<10x20xf32, #ptr.generic_space>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (!ptr.ptr<#ptr.generic_space>, !ptr.ptr_metadata<memref<?x?xf32, #ptr.generic_space>>) -> memref<?x?xf32, #ptr.generic_space>, sym_name = "test_from_ptr_dynamic"}> ({
+  ^bb0(%arg6: !ptr.ptr<#ptr.generic_space>, %arg7: !ptr.ptr_metadata<memref<?x?xf32, #ptr.generic_space>>):
+    %20 = "ptr.from_ptr"(%arg6, %arg7) : (!ptr.ptr<#ptr.generic_space>, !ptr.ptr_metadata<memref<?x?xf32, #ptr.generic_space>>) -> memref<?x?xf32, #ptr.generic_space>
+    "func.return"(%20) : (memref<?x?xf32, #ptr.generic_space>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<10x?x30xf32, #ptr.generic_space>) -> memref<10x?x30xf32, #ptr.generic_space>, sym_name = "test_memref_mixed"}> ({
+  ^bb0(%arg5: memref<10x?x30xf32, #ptr.generic_space>):
+    %17 = "ptr.to_ptr"(%arg5) : (memref<10x?x30xf32, #ptr.generic_space>) -> !ptr.ptr<#ptr.generic_space>
+    %18 = "ptr.get_metadata"(%arg5) : (memref<10x?x30xf32, #ptr.generic_space>) -> !ptr.ptr_metadata<memref<10x?x30xf32, #ptr.generic_space>>
+    %19 = "ptr.from_ptr"(%17, %18) : (!ptr.ptr<#ptr.generic_space>, !ptr.ptr_metadata<memref<10x?x30xf32, #ptr.generic_space>>) -> memref<10x?x30xf32, #ptr.generic_space>
+    "func.return"(%19) : (memref<10x?x30xf32, #ptr.generic_space>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<10x20xf32, strided<[40, 2], offset: 5>, #ptr.generic_space>) -> memref<10x20xf32, strided<[40, 2], offset: 5>, #ptr.generic_space>, sym_name = "test_memref_strided"}> ({
+  ^bb0(%arg4: memref<10x20xf32, strided<[40, 2], offset: 5>, #ptr.generic_space>):
+    %14 = "ptr.to_ptr"(%arg4) : (memref<10x20xf32, strided<[40, 2], offset: 5>, #ptr.generic_space>) -> !ptr.ptr<#ptr.generic_space>
+    %15 = "ptr.get_metadata"(%arg4) : (memref<10x20xf32, strided<[40, 2], offset: 5>, #ptr.generic_space>) -> !ptr.ptr_metadata<memref<10x20xf32, strided<[40, 2], offset: 5>, #ptr.generic_space>>
+    %16 = "ptr.from_ptr"(%14, %15) : (!ptr.ptr<#ptr.generic_space>, !ptr.ptr_metadata<memref<10x20xf32, strided<[40, 2], offset: 5>, #ptr.generic_space>>) -> memref<10x20xf32, strided<[40, 2], offset: 5>, #ptr.generic_space>
+    "func.return"(%16) : (memref<10x20xf32, strided<[40, 2], offset: 5>, #ptr.generic_space>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<?x?xf32, strided<[?, ?], offset: ?>, #ptr.generic_space>) -> memref<?x?xf32, strided<[?, ?], offset: ?>, #ptr.generic_space>, sym_name = "test_comprehensive_dynamic"}> ({
+  ^bb0(%arg3: memref<?x?xf32, strided<[?, ?], offset: ?>, #ptr.generic_space>):
+    %9 = "ptr.to_ptr"(%arg3) : (memref<?x?xf32, strided<[?, ?], offset: ?>, #ptr.generic_space>) -> !ptr.ptr<#ptr.generic_space>
+    %10 = "ptr.get_metadata"(%arg3) : (memref<?x?xf32, strided<[?, ?], offset: ?>, #ptr.generic_space>) -> !ptr.ptr_metadata<memref<?x?xf32, strided<[?, ?], offset: ?>, #ptr.generic_space>>
+    %11 = "ptr.type_offset"() <{elementType = f32}> : () -> index
+    %12 = "ptr.ptr_add"(%9, %11) <{flags = 3 : i32}> : (!ptr.ptr<#ptr.generic_space>, index) -> !ptr.ptr<#ptr.generic_space>
+    %13 = "ptr.from_ptr"(%12, %10) : (!ptr.ptr<#ptr.generic_space>, !ptr.ptr_metadata<memref<?x?xf32, strided<[?, ?], offset: ?>, #ptr.generic_space>>) -> memref<?x?xf32, strided<[?, ?], offset: ?>, #ptr.generic_space>
+    "func.return"(%13) : (memref<?x?xf32, strided<[?, ?], offset: ?>, #ptr.generic_space>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<f32, #ptr.generic_space>) -> memref<f32, #ptr.generic_space>, sym_name = "test_memref_0d"}> ({
+  ^bb0(%arg2: memref<f32, #ptr.generic_space>):
+    %6 = "ptr.to_ptr"(%arg2) : (memref<f32, #ptr.generic_space>) -> !ptr.ptr<#ptr.generic_space>
+    %7 = "ptr.get_metadata"(%arg2) : (memref<f32, #ptr.generic_space>) -> !ptr.ptr_metadata<memref<f32, #ptr.generic_space>>
+    %8 = "ptr.from_ptr"(%6, %7) : (!ptr.ptr<#ptr.generic_space>, !ptr.ptr_metadata<memref<f32, #ptr.generic_space>>) -> memref<f32, #ptr.generic_space>
+    "func.return"(%8) : (memref<f32, #ptr.generic_space>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<10x?x30xf32, #ptr.generic_space>, index) -> !ptr.ptr<#ptr.generic_space>, sym_name = "test_memref_ptradd_indexing"}> ({
+  ^bb0(%arg0: memref<10x?x30xf32, #ptr.generic_space>, %arg1: index):
+    %2 = "ptr.to_ptr"(%arg0) : (memref<10x?x30xf32, #ptr.generic_space>) -> !ptr.ptr<#ptr.generic_space>
+    %3 = "ptr.type_offset"() <{elementType = f32}> : () -> index
+    %4 = "arith.muli"(%3, %arg1) <{overflowFlags = #arith.overflow<none>}> : (index, index) -> index
+    %5 = "ptr.ptr_add"(%2, %4) <{flags = 0 : i32}> : (!ptr.ptr<#ptr.generic_space>, index) -> !ptr.ptr<#ptr.generic_space>
+    "func.return"(%5) : (!ptr.ptr<#ptr.generic_space>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (!ptr.ptr<#ptr.generic_space>, !ptr.ptr<#ptr.generic_space>), sym_name = "test_constant_address_ops"}> ({
+    %0 = "ptr.constant"() <{value = #ptr.address<0> : !ptr.ptr<#ptr.generic_space>}> : () -> !ptr.ptr<#ptr.generic_space>
+    %1 = "ptr.constant"() <{value = #ptr.null : !ptr.ptr<#ptr.generic_space>}> : () -> !ptr.ptr<#ptr.generic_space>
+    "func.return"(%0, %1) : (!ptr.ptr<#ptr.generic_space>, !ptr.ptr<#ptr.generic_space>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept llvm_types_cover_8 {
+            input: r#"func.func @load_scalable(%memref : memref<200x100xf32>, %i : index, %j : index) -> vector<[8]xf32> {
+  %0 = vector.load %memref[%i, %j] : memref<200x100xf32>, vector<[8]xf32>
+  return %0 : vector<[8]xf32>
+}
+
+// ALL-LABEL: func @load_scalable
+// ALL: %[[C100:.*]] = llvm.mlir.constant(100 : index) : i64
+// ALL: %[[MUL:.*]] = llvm.mul %{{.*}}, %[[C100]]
+// ALL: %[[ADD:.*]] = llvm.add %[[MUL]], %{{.*}}
+// DEFAULT: %[[GEP:.*]] = llvm.getelementptr %{{.*}}[%[[ADD]]] : (!llvm.ptr, i64) -> !llvm.ptr, f32
+// INBOUNDS: %[[GEP:.*]] = llvm.getelementptr inbounds|nuw %{{.*}}[%[[ADD]]] : (!llvm.ptr, i64) -> !llvm.ptr, f32
+// ALL: llvm.load %[[GEP]] {alignment = 4 : i64} : !llvm.ptr -> vector<[8]xf32>
+"#,
+            custom: r#"module {
+  func.func @load_scalable(%arg0: memref<200x100xf32>, %arg1: index, %arg2: index) -> vector<[8]xf32> {
+    %0 = vector.load %arg0[%arg1, %arg2] : memref<200x100xf32>, vector<[8]xf32>
+    return %0 : vector<[8]xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<200x100xf32>, index, index) -> vector<[8]xf32>, sym_name = "load_scalable"}> ({
+  ^bb0(%arg0: memref<200x100xf32>, %arg1: index, %arg2: index):
+    %0 = "vector.load"(%arg0, %arg1, %arg2) : (memref<200x100xf32>, index, index) -> vector<[8]xf32>
+    "func.return"(%0) : (vector<[8]xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept llvm_types_cover_9 {
+            input: r#"module @gemm attributes {gpu.container_module} {
+
+  gpu.module @kernel {
+    // - `cl_intel_subgroups` block load/store intrinsics operate at the *maximum* sub-group size,
+    //     regardless of the active sub-group size. Make sure `clGetKernelSubGroupInfo` meets your expectations.
+    // - The attribute `intel_reqd_sub_group_size` establishes the maximum sub-group size for a kernel.
+    //
+    // Note: launching 16 threads without explicit `intel_reqd_sub_group_size = 16` may still use
+    //       the default sub-group size of 32.
+    //
+    // https://registry.khronos.org/OpenCL/extensions/intel/cl_intel_required_subgroup_size.html
+    // https://registry.khronos.org/OpenCL/extensions/intel/cl_intel_subgroups.html
+
+    gpu.func @block_load_store(%src: !llvm.ptr<1>, %dst: !llvm.ptr<1>) kernel  {
+      %base_width = arith.constant 64 : i32 // bytewidth of the block
+      %base_height = arith.constant 8 : i32 // number of rows
+      %base_pitch = arith.constant 64 : i32 // bytewidth of the base row
+      %x = arith.constant 0 : i32
+      %y = arith.constant 0 : i32
+      // If `intel_reqd_sub_group_size = 16` is not set, the default (32) is used and this `blockload2d`
+      // would only load 4 elements into vector<8xi32>
+      %loaded = xevm.blockload2d %src, %base_width, %base_height, %base_pitch, %x, %y
+          <{elem_size_in_bits=32 : i32, tile_width=16 : i32, tile_height=8 : i32, v_blocks=1 : i32,
+            transpose=false, pack_register=false, cache_control=#xevm.load_cache_control<L1c_L2c_L3c>}> : (!llvm.ptr<1>, i32, i32, i32, i32, i32) -> vector<8xi32>
+      %loaded_f32 = vector.bitcast %loaded : vector<8xi32> to vector<8xf32>
+      %c0 = arith.constant 0 : index
+      %thread_x = gpu.thread_id x
+      %thread_x_i64 = arith.index_cast %thread_x : index to i64
+      %thread_x_i32 = llvm.trunc %thread_x_i64 : i64 to i32
+      %thread_x_f32 = arith.sitofp %thread_x_i32 : i32 to f32
+      %loaded_f32_modified = vector.insert %thread_x_f32, %loaded_f32[%c0] : f32 into vector<8xf32>
+      %loaded_modified = vector.bitcast %loaded_f32_modified : vector<8xf32> to vector<8xi32>
+      xevm.blockstore2d %dst, %base_width, %base_height, %base_pitch, %x, %y, %loaded_modified
+          <{elem_size_in_bits=32 : i32, tile_width=16 : i32, tile_height=8 : i32, cache_control = #xevm.store_cache_control<L1wt_L2uc_L3wb>}>
+          : (!llvm.ptr<1>, i32, i32, i32, i32, i32, vector<8xi32>)
+      gpu.return
+    }
+  }
+
+  func.func @test(%src : memref<8x16xf32>) -> memref<8x16xf32> attributes {llvm.emit_c_interface} {
+    %c1 = arith.constant 1 : index
+    %c16 = arith.constant 16 : index // Multiple of the *maximum sub-group size* (see `intel_reqd_sub_group_size`)
+    %memref_src = gpu.alloc() : memref<8x16xf32>
+    gpu.memcpy %memref_src, %src : memref<8x16xf32>, memref<8x16xf32>
+    %src_ptr_as_idx = memref.extract_aligned_pointer_as_index %memref_src : memref<8x16xf32> -> index
+    %src_ptr_as_i64 = arith.index_cast %src_ptr_as_idx : index to i64
+    %src_ptr = llvm.inttoptr %src_ptr_as_i64 : i64 to !llvm.ptr
+    %src_ptr_casted = llvm.addrspacecast %src_ptr : !llvm.ptr to !llvm.ptr<1>
+
+    %memref_dst = gpu.alloc() : memref<8x16xf32>
+    %dst_ptr_as_idx = memref.extract_aligned_pointer_as_index %memref_dst : memref<8x16xf32> -> index
+    %dst_ptr_as_i64 = arith.index_cast %dst_ptr_as_idx : index to i64
+    %dst_ptr = llvm.inttoptr %dst_ptr_as_i64 : i64 to !llvm.ptr
+    %dst_ptr_casted = llvm.addrspacecast %dst_ptr : !llvm.ptr to !llvm.ptr<1>
+
+    gpu.launch_func @kernel::@block_load_store blocks in (%c1, %c1, %c1) threads in (%c16, %c1, %c1)
+        args(%src_ptr_casted : !llvm.ptr<1>, %dst_ptr_casted : !llvm.ptr<1>)
+    gpu.dealloc %memref_src : memref<8x16xf32>
+    %dst = memref.alloc() : memref<8x16xf32>
+    gpu.memcpy %dst, %memref_dst : memref<8x16xf32>, memref<8x16xf32>
+    gpu.dealloc %memref_dst : memref<8x16xf32>
+    return %dst : memref<8x16xf32>
+  }
+
+  func.func @main() attributes {llvm.emit_c_interface} {
+    %A = memref.alloc() : memref<8x16xf32>
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c8 = arith.constant 8 : index
+    %c16 = arith.constant 16 : index
+    %c11_f32 = arith.constant 11.11 : f32
+    scf.for %i = %c0 to %c8 step %c1 {
+      scf.for %j = %c0 to %c16 step %c1 {
+        memref.store %c11_f32, %A[%i, %j] : memref<8x16xf32>
+      }
+    }
+    %B = call @test(%A) : (memref<8x16xf32>) -> memref<8x16xf32>
+    %B_cast = memref.cast %B : memref<8x16xf32> to memref<*xf32>
+    %A_cast = memref.cast %A : memref<8x16xf32> to memref<*xf32>
+    call @printMemrefF32(%A_cast) : (memref<*xf32>) -> ()
+    call @printMemrefF32(%B_cast) : (memref<*xf32>) -> ()
+
+
+
+    memref.dealloc %A : memref<8x16xf32>
+    memref.dealloc %B : memref<8x16xf32>
+    return
+  }
+  func.func private @printMemrefF32(%ptr : memref<*xf32>)
+}
+"#,
+            custom: r#"module @gemm attributes {gpu.container_module} {
+  gpu.module @kernel {
+    gpu.func @block_load_store(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<1>) kernel {
+      %c64_i32 = arith.constant 64 : i32
+      %c8_i32 = arith.constant 8 : i32
+      %c64_i32_0 = arith.constant 64 : i32
+      %c0_i32 = arith.constant 0 : i32
+      %c0_i32_1 = arith.constant 0 : i32
+      %0 = xevm.blockload2d %arg0, %c64_i32, %c8_i32, %c64_i32_0, %c0_i32, %c0_i32_1 <{cache_control = #xevm.load_cache_control<L1c_L2c_L3c>, elem_size_in_bits = 32 : i32, pack_register = false, tile_height = 8 : i32, tile_width = 16 : i32, transpose = false, v_blocks = 1 : i32}> : (!llvm.ptr<1>, i32, i32, i32, i32, i32) -> vector<8xi32>
+      %1 = vector.bitcast %0 : vector<8xi32> to vector<8xf32>
+      %c0 = arith.constant 0 : index
+      %thread_id_x = gpu.thread_id x
+      %2 = arith.index_cast %thread_id_x : index to i64
+      %3 = llvm.trunc %2 : i64 to i32
+      %4 = arith.sitofp %3 : i32 to f32
+      %5 = vector.insert %4, %1 [%c0] : f32 into vector<8xf32>
+      %6 = vector.bitcast %5 : vector<8xf32> to vector<8xi32>
+      xevm.blockstore2d %arg1, %c64_i32, %c8_i32, %c64_i32_0, %c0_i32, %c0_i32_1, %6 <{cache_control = #xevm.store_cache_control<L1wt_L2uc_L3wb>, elem_size_in_bits = 32 : i32, tile_height = 8 : i32, tile_width = 16 : i32}> : (!llvm.ptr<1>, i32, i32, i32, i32, i32, vector<8xi32>)
+      gpu.return
+    }
+  }
+  func.func @test(%arg0: memref<8x16xf32>) -> memref<8x16xf32> attributes {llvm.emit_c_interface} {
+    %c1 = arith.constant 1 : index
+    %c16 = arith.constant 16 : index
+    %memref = gpu.alloc  () : memref<8x16xf32>
+    gpu.memcpy  %memref, %arg0 : memref<8x16xf32>, memref<8x16xf32>
+    %intptr = memref.extract_aligned_pointer_as_index %memref : memref<8x16xf32> -> index
+    %0 = arith.index_cast %intptr : index to i64
+    %1 = llvm.inttoptr %0 : i64 to !llvm.ptr
+    %2 = llvm.addrspacecast %1 : !llvm.ptr to !llvm.ptr<1>
+    %memref_0 = gpu.alloc  () : memref<8x16xf32>
+    %intptr_1 = memref.extract_aligned_pointer_as_index %memref_0 : memref<8x16xf32> -> index
+    %3 = arith.index_cast %intptr_1 : index to i64
+    %4 = llvm.inttoptr %3 : i64 to !llvm.ptr
+    %5 = llvm.addrspacecast %4 : !llvm.ptr to !llvm.ptr<1>
+    gpu.launch_func  @kernel::@block_load_store blocks in (%c1, %c1, %c1) threads in (%c16, %c1, %c1)  args(%2 : !llvm.ptr<1>, %5 : !llvm.ptr<1>)
+    gpu.dealloc  %memref : memref<8x16xf32>
+    %alloc = memref.alloc() : memref<8x16xf32>
+    gpu.memcpy  %alloc, %memref_0 : memref<8x16xf32>, memref<8x16xf32>
+    gpu.dealloc  %memref_0 : memref<8x16xf32>
+    return %alloc : memref<8x16xf32>
+  }
+  func.func @main() attributes {llvm.emit_c_interface} {
+    %alloc = memref.alloc() : memref<8x16xf32>
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c8 = arith.constant 8 : index
+    %c16 = arith.constant 16 : index
+    %cst = arith.constant 1.111000e+01 : f32
+    scf.for %arg0 = %c0 to %c8 step %c1 {
+      scf.for %arg1 = %c0 to %c16 step %c1 {
+        memref.store %cst, %alloc[%arg0, %arg1] : memref<8x16xf32>
+      }
+    }
+    %0 = call @test(%alloc) : (memref<8x16xf32>) -> memref<8x16xf32>
+    %cast = memref.cast %0 : memref<8x16xf32> to memref<*xf32>
+    %cast_0 = memref.cast %alloc : memref<8x16xf32> to memref<*xf32>
+    call @printMemrefF32(%cast_0) : (memref<*xf32>) -> ()
+    call @printMemrefF32(%cast) : (memref<*xf32>) -> ()
+    memref.dealloc %alloc : memref<8x16xf32>
+    memref.dealloc %0 : memref<8x16xf32>
+    return
+  }
+  func.func private @printMemrefF32(memref<*xf32>)
+}
+
+"#,
+            generic: r#""builtin.module"() <{sym_name = "gemm"}> ({
+  "gpu.module"() <{sym_name = "kernel"}> ({
+    "gpu.func"() <{function_type = (!llvm.ptr<1>, !llvm.ptr<1>) -> (), kernel}> ({
+    ^bb0(%arg3: !llvm.ptr<1>, %arg4: !llvm.ptr<1>):
+      %22 = "arith.constant"() <{value = 64 : i32}> : () -> i32
+      %23 = "arith.constant"() <{value = 8 : i32}> : () -> i32
+      %24 = "arith.constant"() <{value = 64 : i32}> : () -> i32
+      %25 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+      %26 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+      %27 = "xevm.blockload2d"(%arg3, %22, %23, %24, %25, %26) <{cache_control = #xevm.load_cache_control<L1c_L2c_L3c>, elem_size_in_bits = 32 : i32, pack_register = false, tile_height = 8 : i32, tile_width = 16 : i32, transpose = false, v_blocks = 1 : i32}> : (!llvm.ptr<1>, i32, i32, i32, i32, i32) -> vector<8xi32>
+      %28 = "vector.bitcast"(%27) : (vector<8xi32>) -> vector<8xf32>
+      %29 = "arith.constant"() <{value = 0 : index}> : () -> index
+      %30 = "gpu.thread_id"() <{dimension = #gpu<dim x>}> : () -> index
+      %31 = "arith.index_cast"(%30) : (index) -> i64
+      %32 = "llvm.trunc"(%31) <{overflowFlags = 0 : i32}> : (i64) -> i32
+      %33 = "arith.sitofp"(%32) : (i32) -> f32
+      %34 = "vector.insert"(%33, %28, %29) <{static_position = array<i64: -9223372036854775808>}> : (f32, vector<8xf32>, index) -> vector<8xf32>
+      %35 = "vector.bitcast"(%34) : (vector<8xf32>) -> vector<8xi32>
+      "xevm.blockstore2d"(%arg4, %22, %23, %24, %25, %26, %35) <{cache_control = #xevm.store_cache_control<L1wt_L2uc_L3wb>, elem_size_in_bits = 32 : i32, tile_height = 8 : i32, tile_width = 16 : i32}> : (!llvm.ptr<1>, i32, i32, i32, i32, i32, vector<8xi32>) -> ()
+      "gpu.return"() : () -> ()
+    }) {sym_name = "block_load_store"} : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<8x16xf32>) -> memref<8x16xf32>, sym_name = "test"}> ({
+  ^bb0(%arg2: memref<8x16xf32>):
+    %9 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %10 = "arith.constant"() <{value = 16 : index}> : () -> index
+    %11 = "gpu.alloc"() <{operandSegmentSizes = array<i32: 0, 0, 0>}> : () -> memref<8x16xf32>
+    "gpu.memcpy"(%11, %arg2) : (memref<8x16xf32>, memref<8x16xf32>) -> ()
+    %12 = "memref.extract_aligned_pointer_as_index"(%11) : (memref<8x16xf32>) -> index
+    %13 = "arith.index_cast"(%12) : (index) -> i64
+    %14 = "llvm.inttoptr"(%13) : (i64) -> !llvm.ptr
+    %15 = "llvm.addrspacecast"(%14) : (!llvm.ptr) -> !llvm.ptr<1>
+    %16 = "gpu.alloc"() <{operandSegmentSizes = array<i32: 0, 0, 0>}> : () -> memref<8x16xf32>
+    %17 = "memref.extract_aligned_pointer_as_index"(%16) : (memref<8x16xf32>) -> index
+    %18 = "arith.index_cast"(%17) : (index) -> i64
+    %19 = "llvm.inttoptr"(%18) : (i64) -> !llvm.ptr
+    %20 = "llvm.addrspacecast"(%19) : (!llvm.ptr) -> !llvm.ptr<1>
+    "gpu.launch_func"(%9, %9, %9, %10, %9, %9, %15, %20) <{kernel = @kernel::@block_load_store, operandSegmentSizes = array<i32: 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 2, 0>}> : (index, index, index, index, index, index, !llvm.ptr<1>, !llvm.ptr<1>) -> ()
+    "gpu.dealloc"(%11) : (memref<8x16xf32>) -> ()
+    %21 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<8x16xf32>
+    "gpu.memcpy"(%21, %16) : (memref<8x16xf32>, memref<8x16xf32>) -> ()
+    "gpu.dealloc"(%16) : (memref<8x16xf32>) -> ()
+    "func.return"(%21) : (memref<8x16xf32>) -> ()
+  }) {llvm.emit_c_interface} : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "main"}> ({
+    %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<8x16xf32>
+    %1 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %3 = "arith.constant"() <{value = 8 : index}> : () -> index
+    %4 = "arith.constant"() <{value = 16 : index}> : () -> index
+    %5 = "arith.constant"() <{value = 1.111000e+01 : f32}> : () -> f32
+    "scf.for"(%1, %3, %2) ({
+    ^bb0(%arg0: index):
+      "scf.for"(%1, %4, %2) ({
+      ^bb0(%arg1: index):
+        "memref.store"(%5, %0, %arg0, %arg1) : (f32, memref<8x16xf32>, index, index) -> ()
+        "scf.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+      "scf.yield"() : () -> ()
+    }) : (index, index, index) -> ()
+    %6 = "func.call"(%0) <{callee = @test}> : (memref<8x16xf32>) -> memref<8x16xf32>
+    %7 = "memref.cast"(%6) : (memref<8x16xf32>) -> memref<*xf32>
+    %8 = "memref.cast"(%0) : (memref<8x16xf32>) -> memref<*xf32>
+    "func.call"(%8) <{callee = @printMemrefF32}> : (memref<*xf32>) -> ()
+    "func.call"(%7) <{callee = @printMemrefF32}> : (memref<*xf32>) -> ()
+    "memref.dealloc"(%0) : (memref<8x16xf32>) -> ()
+    "memref.dealloc"(%6) : (memref<8x16xf32>) -> ()
+    "func.return"() : () -> ()
+  }) {llvm.emit_c_interface} : () -> ()
+  "func.func"() <{function_type = (memref<*xf32>) -> (), sym_name = "printMemrefF32", sym_visibility = "private"}> ({
+  }) : () -> ()
+}) {gpu.container_module} : () -> ()
+
+"#,
+        }
+        accept llvm_types_cover_10 {
+            input: r#"llvm.func @volatile_load(%x : !llvm.ptr) {
+  // A volatile load may have side-effects such as a write operation to arbitrary memory.
+  // Make sure it is not removed.
+  %0 = llvm.load volatile %x : !llvm.ptr -> i8
+  // Same with monotonic atomics and any stricter modes.
+  %2 = llvm.load %x atomic monotonic { alignment = 1 } : !llvm.ptr -> i8
+  // But not unordered!
+  %3 = llvm.load %x  atomic unordered { alignment = 1 } : !llvm.ptr -> i8
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @volatile_load(%arg0: !llvm.ptr) {
+    %0 = llvm.load volatile %arg0 : !llvm.ptr -> i8
+    %1 = llvm.load %arg0 atomic monotonic {alignment = 1 : i64} : !llvm.ptr -> i8
+    %2 = llvm.load %arg0 atomic unordered {alignment = 1 : i64} : !llvm.ptr -> i8
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "volatile_load", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "llvm.load"(%arg0) <{ordering = 0 : i64, volatile_}> : (!llvm.ptr) -> i8
+    %1 = "llvm.load"(%arg0) <{alignment = 1 : i64, ordering = 2 : i64}> : (!llvm.ptr) -> i8
+    %2 = "llvm.load"(%arg0) <{alignment = 1 : i64, ordering = 1 : i64}> : (!llvm.ptr) -> i8
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept llvm_types_cover_11 {
+            input: r#"func.func @lds_barrier() {
+  // GFX908: llvm.inline_asm has_side_effects asm_dialect = att
+  // GFX908-SAME: ";;;WARNING: BREAKS DEBUG WATCHES\0As_barrier"
+  // GFX90A-NEXT: rocdl.s.barrier
+  // GFX942-NEXT: rocdl.s.barrier
+  // GFX10-NEXT: rocdl.s.barrier
+  // GFX11-NEXT: rocdl.s.barrier
+  // GFX12-NEXT: rocdl.s.barrier.signal id = -1
+  // GFX12-NEXT: rocdl.s.barrier.wait id = -1
+  // GFX1250-NEXT: rocdl.s.barrier.signal id = -1
+  // GFX1250-NEXT: rocdl.s.barrier.wait id = -1
+  amdgpu.lds_barrier
+  func.return
+}
+"#,
+            custom: r#"module {
+  func.func @lds_barrier() {
+    amdgpu.lds_barrier
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "lds_barrier"}> ({
+    "amdgpu.lds_barrier"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

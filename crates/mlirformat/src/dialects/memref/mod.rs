@@ -2810,5 +2810,166 @@ func.func @dim_of_alloca_with_dynamic_size(%arg0: memref<*xf32>) -> index {
 "#,
             error: r#"'memref.atomic_yield' op expects parent op 'memref.generic_atomic_rmw'"#,
         }
+        accept memref_types_cover_0 {
+            input: r#"func.func @atomic_rmw(%I : memref<10xi32>, %ival : i32, %F : memref<10xf32>, %fval : f32, %i : index) {
+  memref.atomic_rmw assign %fval, %F[%i] : (f32, memref<10xf32>) -> f32
+  memref.atomic_rmw addi %ival, %I[%i] : (i32, memref<10xi32>) -> i32
+  memref.atomic_rmw maxs %ival, %I[%i] : (i32, memref<10xi32>) -> i32
+  memref.atomic_rmw mins %ival, %I[%i] : (i32, memref<10xi32>) -> i32
+  memref.atomic_rmw maxu %ival, %I[%i] : (i32, memref<10xi32>) -> i32
+  memref.atomic_rmw minu %ival, %I[%i] : (i32, memref<10xi32>) -> i32
+  memref.atomic_rmw addf %fval, %F[%i] : (f32, memref<10xf32>) -> f32
+  memref.atomic_rmw maximumf %fval, %F[%i] : (f32, memref<10xf32>) -> f32
+  memref.atomic_rmw maxnumf %fval, %F[%i] : (f32, memref<10xf32>) -> f32
+  memref.atomic_rmw minimumf %fval, %F[%i] : (f32, memref<10xf32>) -> f32
+  memref.atomic_rmw minnumf %fval, %F[%i] : (f32, memref<10xf32>) -> f32
+  memref.atomic_rmw ori %ival, %I[%i] : (i32, memref<10xi32>) -> i32
+  memref.atomic_rmw andi %ival, %I[%i] : (i32, memref<10xi32>) -> i32
+  memref.atomic_rmw xori %ival, %I[%i] : (i32, memref<10xi32>) -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @atomic_rmw(%arg0: memref<10xi32>, %arg1: i32, %arg2: memref<10xf32>, %arg3: f32, %arg4: index) {
+    %0 = memref.atomic_rmw assign %arg3, %arg2[%arg4] : (f32, memref<10xf32>) -> f32
+    %1 = memref.atomic_rmw addi %arg1, %arg0[%arg4] : (i32, memref<10xi32>) -> i32
+    %2 = memref.atomic_rmw maxs %arg1, %arg0[%arg4] : (i32, memref<10xi32>) -> i32
+    %3 = memref.atomic_rmw mins %arg1, %arg0[%arg4] : (i32, memref<10xi32>) -> i32
+    %4 = memref.atomic_rmw maxu %arg1, %arg0[%arg4] : (i32, memref<10xi32>) -> i32
+    %5 = memref.atomic_rmw minu %arg1, %arg0[%arg4] : (i32, memref<10xi32>) -> i32
+    %6 = memref.atomic_rmw addf %arg3, %arg2[%arg4] : (f32, memref<10xf32>) -> f32
+    %7 = memref.atomic_rmw maximumf %arg3, %arg2[%arg4] : (f32, memref<10xf32>) -> f32
+    %8 = memref.atomic_rmw maxnumf %arg3, %arg2[%arg4] : (f32, memref<10xf32>) -> f32
+    %9 = memref.atomic_rmw minimumf %arg3, %arg2[%arg4] : (f32, memref<10xf32>) -> f32
+    %10 = memref.atomic_rmw minnumf %arg3, %arg2[%arg4] : (f32, memref<10xf32>) -> f32
+    %11 = memref.atomic_rmw ori %arg1, %arg0[%arg4] : (i32, memref<10xi32>) -> i32
+    %12 = memref.atomic_rmw andi %arg1, %arg0[%arg4] : (i32, memref<10xi32>) -> i32
+    %13 = memref.atomic_rmw xori %arg1, %arg0[%arg4] : (i32, memref<10xi32>) -> i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<10xi32>, i32, memref<10xf32>, f32, index) -> (), sym_name = "atomic_rmw"}> ({
+  ^bb0(%arg0: memref<10xi32>, %arg1: i32, %arg2: memref<10xf32>, %arg3: f32, %arg4: index):
+    %0 = "memref.atomic_rmw"(%arg3, %arg2, %arg4) <{kind = 3 : i64}> : (f32, memref<10xf32>, index) -> f32
+    %1 = "memref.atomic_rmw"(%arg1, %arg0, %arg4) <{kind = 1 : i64}> : (i32, memref<10xi32>, index) -> i32
+    %2 = "memref.atomic_rmw"(%arg1, %arg0, %arg4) <{kind = 6 : i64}> : (i32, memref<10xi32>, index) -> i32
+    %3 = "memref.atomic_rmw"(%arg1, %arg0, %arg4) <{kind = 10 : i64}> : (i32, memref<10xi32>, index) -> i32
+    %4 = "memref.atomic_rmw"(%arg1, %arg0, %arg4) <{kind = 7 : i64}> : (i32, memref<10xi32>, index) -> i32
+    %5 = "memref.atomic_rmw"(%arg1, %arg0, %arg4) <{kind = 11 : i64}> : (i32, memref<10xi32>, index) -> i32
+    %6 = "memref.atomic_rmw"(%arg3, %arg2, %arg4) <{kind = 0 : i64}> : (f32, memref<10xf32>, index) -> f32
+    %7 = "memref.atomic_rmw"(%arg3, %arg2, %arg4) <{kind = 4 : i64}> : (f32, memref<10xf32>, index) -> f32
+    %8 = "memref.atomic_rmw"(%arg3, %arg2, %arg4) <{kind = 5 : i64}> : (f32, memref<10xf32>, index) -> f32
+    %9 = "memref.atomic_rmw"(%arg3, %arg2, %arg4) <{kind = 8 : i64}> : (f32, memref<10xf32>, index) -> f32
+    %10 = "memref.atomic_rmw"(%arg3, %arg2, %arg4) <{kind = 9 : i64}> : (f32, memref<10xf32>, index) -> f32
+    %11 = "memref.atomic_rmw"(%arg1, %arg0, %arg4) <{kind = 14 : i64}> : (i32, memref<10xi32>, index) -> i32
+    %12 = "memref.atomic_rmw"(%arg1, %arg0, %arg4) <{kind = 2 : i64}> : (i32, memref<10xi32>, index) -> i32
+    %13 = "memref.atomic_rmw"(%arg1, %arg0, %arg4) <{kind = 15 : i64}> : (i32, memref<10xi32>, index) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept memref_types_cover_1 {
+            input: r#"#map_ceildiv = affine_map<(i) -> (i ceildiv 42)>
+#map_ceildiv_dynamic_divisor = affine_map<(i)[s] -> (i ceildiv s)>
+func.func @affine_parallel_with_reductions_i64(%arg0: memref<3x3xi64>, %arg1: memref<3x3xi64>) -> (i64, i64) {
+  %0:2 = affine.parallel (%kx, %ky) = (0, 0) to (2, 2) reduce ("addi", "muli") -> (i64, i64) {
+            %1 = affine.load %arg0[%kx, %ky] : memref<3x3xi64>
+            %2 = affine.load %arg1[%kx, %ky] : memref<3x3xi64>
+            %3 = arith.muli %1, %2 : i64
+            %4 = arith.addi %1, %2 : i64
+            affine.yield %3, %4 : i64, i64
+          }
+  return %0#0, %0#1 : i64, i64
+}
+"#,
+            custom: r#"module {
+  func.func @affine_parallel_with_reductions_i64(%arg0: memref<3x3xi64>, %arg1: memref<3x3xi64>) -> (i64, i64) {
+    %0:2 = affine.parallel (%arg2, %arg3) = (0, 0) to (2, 2) reduce ("addi", "muli") -> (i64, i64) {
+      %1 = affine.load %arg0[%arg2, %arg3] : memref<3x3xi64>
+      %2 = affine.load %arg1[%arg2, %arg3] : memref<3x3xi64>
+      %3 = arith.muli %1, %2 : i64
+      %4 = arith.addi %1, %2 : i64
+      affine.yield %3, %4 : i64, i64
+    }
+    return %0#0, %0#1 : i64, i64
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+#map1 = affine_map<() -> (0, 0)>
+#map2 = affine_map<() -> (2, 2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<3x3xi64>, memref<3x3xi64>) -> (i64, i64), sym_name = "affine_parallel_with_reductions_i64"}> ({
+  ^bb0(%arg0: memref<3x3xi64>, %arg1: memref<3x3xi64>):
+    %0:2 = "affine.parallel"() <{lowerBoundsGroups = dense<1> : tensor<2xi32>, lowerBoundsMap = #map1, reductions = [1, 13], steps = [1, 1], upperBoundsGroups = dense<1> : tensor<2xi32>, upperBoundsMap = #map2}> ({
+    ^bb0(%arg2: index, %arg3: index):
+      %1 = "affine.load"(%arg0, %arg2, %arg3) <{map = #map}> : (memref<3x3xi64>, index, index) -> i64
+      %2 = "affine.load"(%arg1, %arg2, %arg3) <{map = #map}> : (memref<3x3xi64>, index, index) -> i64
+      %3 = "arith.muli"(%1, %2) <{overflowFlags = #arith.overflow<none>}> : (i64, i64) -> i64
+      %4 = "arith.addi"(%1, %2) <{overflowFlags = #arith.overflow<none>}> : (i64, i64) -> i64
+      "affine.yield"(%3, %4) : (i64, i64) -> ()
+    }) : () -> (i64, i64)
+    "func.return"(%0#0, %0#1) : (i64, i64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept memref_types_cover_2 {
+            input: r#"#map_ceildiv = affine_map<(i) -> (i ceildiv 42)>
+#map_ceildiv_dynamic_divisor = affine_map<(i)[s] -> (i ceildiv s)>
+func.func @affine_parallel_with_reductions(%arg0: memref<3x3xf32>, %arg1: memref<3x3xf32>) -> (f32, f32) {
+  %0:2 = affine.parallel (%kx, %ky) = (0, 0) to (2, 2) reduce ("addf", "mulf") -> (f32, f32) {
+            %1 = affine.load %arg0[%kx, %ky] : memref<3x3xf32>
+            %2 = affine.load %arg1[%kx, %ky] : memref<3x3xf32>
+            %3 = arith.mulf %1, %2 : f32
+            %4 = arith.addf %1, %2 : f32
+            affine.yield %3, %4 : f32, f32
+          }
+  return %0#0, %0#1 : f32, f32
+}
+
+/////////////////////////////////////////////////////////////////////
+"#,
+            custom: r#"module {
+  func.func @affine_parallel_with_reductions(%arg0: memref<3x3xf32>, %arg1: memref<3x3xf32>) -> (f32, f32) {
+    %0:2 = affine.parallel (%arg2, %arg3) = (0, 0) to (2, 2) reduce ("addf", "mulf") -> (f32, f32) {
+      %1 = affine.load %arg0[%arg2, %arg3] : memref<3x3xf32>
+      %2 = affine.load %arg1[%arg2, %arg3] : memref<3x3xf32>
+      %3 = arith.mulf %1, %2 : f32
+      %4 = arith.addf %1, %2 : f32
+      affine.yield %3, %4 : f32, f32
+    }
+    return %0#0, %0#1 : f32, f32
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+#map1 = affine_map<() -> (0, 0)>
+#map2 = affine_map<() -> (2, 2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<3x3xf32>, memref<3x3xf32>) -> (f32, f32), sym_name = "affine_parallel_with_reductions"}> ({
+  ^bb0(%arg0: memref<3x3xf32>, %arg1: memref<3x3xf32>):
+    %0:2 = "affine.parallel"() <{lowerBoundsGroups = dense<1> : tensor<2xi32>, lowerBoundsMap = #map1, reductions = [0, 12], steps = [1, 1], upperBoundsGroups = dense<1> : tensor<2xi32>, upperBoundsMap = #map2}> ({
+    ^bb0(%arg2: index, %arg3: index):
+      %1 = "affine.load"(%arg0, %arg2, %arg3) <{map = #map}> : (memref<3x3xf32>, index, index) -> f32
+      %2 = "affine.load"(%arg1, %arg2, %arg3) <{map = #map}> : (memref<3x3xf32>, index, index) -> f32
+      %3 = "arith.mulf"(%1, %2) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %4 = "arith.addf"(%1, %2) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "affine.yield"(%3, %4) : (f32, f32) -> ()
+    }) : () -> (f32, f32)
+    "func.return"(%0#0, %0#1) : (f32, f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

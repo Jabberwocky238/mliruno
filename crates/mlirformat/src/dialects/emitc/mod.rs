@@ -2742,5 +2742,31 @@ emitc.file "file_two" {
 "#,
             error: r#"'arith.addi' op using value defined outside the region"#,
         }
+        accept emitc_types_cover_0 {
+            input: r#"emitc.class struct @structClass {
+  emitc.field @x : i32
+  emitc.field @y : i32
+}
+
+
+// union does not emit a public: section.
+"#,
+            custom: r#"module {
+  emitc.class struct @structClass {
+    emitc.field @x : i32
+    emitc.field @y : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "emitc.class"() <{class_type = 1 : i32, sym_name = "structClass"}> ({
+    "emitc.field"() <{sym_name = "x", type = i32}> : () -> ()
+    "emitc.field"() <{sym_name = "y", type = i32}> : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

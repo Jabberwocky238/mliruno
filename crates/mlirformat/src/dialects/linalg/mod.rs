@@ -7013,5 +7013,65 @@ func.func @unary_broadcasted(%A: tensor<8x32xf32>, %B: tensor<8x16x32xf32>) -> t
 "#,
             error: r#"block with no terminator, has %13 = "math.exp"(%arg26) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32"#,
         }
+        accept linalg_types_cover_0 {
+            input: r#"              
+func.func @binary_ops_complex(%A: memref<10xcomplex<f32>>, %B: memref<10xcomplex<f32>>,
+                              %Out: memref<10xcomplex<f32>>) {
+  linalg.elementwise kind=#linalg.elementwise_kind<add>
+    ins(%A, %B : memref<10xcomplex<f32>>, memref<10xcomplex<f32>>)
+    outs(%Out : memref<10xcomplex<f32>>)
+  linalg.elementwise kind=#linalg.elementwise_kind<sub>
+    ins(%A, %B : memref<10xcomplex<f32>>, memref<10xcomplex<f32>>)
+    outs(%Out : memref<10xcomplex<f32>>)
+  linalg.elementwise kind=#linalg.elementwise_kind<mul>
+    ins(%A, %B : memref<10xcomplex<f32>>, memref<10xcomplex<f32>>)
+    outs(%Out : memref<10xcomplex<f32>>)
+  linalg.elementwise kind=#linalg.elementwise_kind<div>
+    ins(%A, %B : memref<10xcomplex<f32>>, memref<10xcomplex<f32>>)
+    outs(%Out : memref<10xcomplex<f32>>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @binary_ops_complex(%arg0: memref<10xcomplex<f32>>, %arg1: memref<10xcomplex<f32>>, %arg2: memref<10xcomplex<f32>>) {
+    linalg.elementwise kind=#linalg.elementwise_kind<add> ins(%arg0, %arg1 : memref<10xcomplex<f32>>, memref<10xcomplex<f32>>) outs(%arg2 : memref<10xcomplex<f32>>)
+    linalg.elementwise kind=#linalg.elementwise_kind<sub> ins(%arg0, %arg1 : memref<10xcomplex<f32>>, memref<10xcomplex<f32>>) outs(%arg2 : memref<10xcomplex<f32>>)
+    linalg.elementwise kind=#linalg.elementwise_kind<mul> ins(%arg0, %arg1 : memref<10xcomplex<f32>>, memref<10xcomplex<f32>>) outs(%arg2 : memref<10xcomplex<f32>>)
+    linalg.elementwise kind=#linalg.elementwise_kind<div> ins(%arg0, %arg1 : memref<10xcomplex<f32>>, memref<10xcomplex<f32>>) outs(%arg2 : memref<10xcomplex<f32>>)
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0) -> (d0)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<10xcomplex<f32>>, memref<10xcomplex<f32>>, memref<10xcomplex<f32>>) -> (), sym_name = "binary_ops_complex"}> ({
+  ^bb0(%arg0: memref<10xcomplex<f32>>, %arg1: memref<10xcomplex<f32>>, %arg2: memref<10xcomplex<f32>>):
+    "linalg.elementwise"(%arg0, %arg1, %arg2) <{indexing_maps = [#map, #map, #map], kind = #linalg.elementwise_kind<add>, operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg12: complex<f32>, %arg13: complex<f32>, %arg14: complex<f32>):
+      %3 = "complex.add"(%arg12, %arg13) <{fastmath = #arith.fastmath<none>}> : (complex<f32>, complex<f32>) -> complex<f32>
+      "linalg.yield"(%3) : (complex<f32>) -> ()
+    }) : (memref<10xcomplex<f32>>, memref<10xcomplex<f32>>, memref<10xcomplex<f32>>) -> ()
+    "linalg.elementwise"(%arg0, %arg1, %arg2) <{indexing_maps = [#map, #map, #map], kind = #linalg.elementwise_kind<sub>, operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg9: complex<f32>, %arg10: complex<f32>, %arg11: complex<f32>):
+      %2 = "complex.sub"(%arg9, %arg10) <{fastmath = #arith.fastmath<none>}> : (complex<f32>, complex<f32>) -> complex<f32>
+      "linalg.yield"(%2) : (complex<f32>) -> ()
+    }) : (memref<10xcomplex<f32>>, memref<10xcomplex<f32>>, memref<10xcomplex<f32>>) -> ()
+    "linalg.elementwise"(%arg0, %arg1, %arg2) <{indexing_maps = [#map, #map, #map], kind = #linalg.elementwise_kind<mul>, operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg6: complex<f32>, %arg7: complex<f32>, %arg8: complex<f32>):
+      %1 = "complex.mul"(%arg6, %arg7) <{fastmath = #arith.fastmath<none>}> : (complex<f32>, complex<f32>) -> complex<f32>
+      "linalg.yield"(%1) : (complex<f32>) -> ()
+    }) : (memref<10xcomplex<f32>>, memref<10xcomplex<f32>>, memref<10xcomplex<f32>>) -> ()
+    "linalg.elementwise"(%arg0, %arg1, %arg2) <{indexing_maps = [#map, #map, #map], kind = #linalg.elementwise_kind<div>, operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg3: complex<f32>, %arg4: complex<f32>, %arg5: complex<f32>):
+      %0 = "complex.div"(%arg3, %arg4) <{fastmath = #arith.fastmath<none>}> : (complex<f32>, complex<f32>) -> complex<f32>
+      "linalg.yield"(%0) : (complex<f32>) -> ()
+    }) : (memref<10xcomplex<f32>>, memref<10xcomplex<f32>>, memref<10xcomplex<f32>>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }
