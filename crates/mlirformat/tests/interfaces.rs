@@ -44,7 +44,7 @@ fn br_is_seen_as_a_branch() {
     implement!(reg, Test, Br: BranchOpInterface);
 
     let opt = MlirOpt::upstream();
-    let m = opt.parse_op("cf.br ^bb1(%a, %b : i32, i32)").unwrap();
+    let m = opt.parse_op(&[], "cf.br ^bb1(%a, %b : i32, i32)", &moremath::ThreadSingle).unwrap();
     let op: Box<dyn Op<'_> + '_> = opt.build(m.first_op().unwrap().clone()).unwrap_or_else(|_| panic!("no struct"));
     let br = reg.cast::<dyn BranchOpInterface<'static, Test>>(&*op).expect("cf.br is a branch");
     assert_eq!(br.get_successor_operands(&5, OpId::at(0, 0), 0).operands, 0..2);
@@ -52,6 +52,6 @@ fn br_is_seen_as_a_branch() {
     assert!(br.are_types_compatible(&0, OpId::at(0, 0), Type::I1, Type::I1));
     assert!(reg.implements::<dyn BranchOpInterface<'static, Test>>(op.type_key()));
 
-    let other = opt.build(opt.parse_op("cf.cond_br %c, ^bb1, ^bb2").unwrap().first_op().unwrap().clone()).unwrap_or_else(|_| panic!("no struct"));
+    let other = opt.build(opt.parse_op(&[], "cf.cond_br %c, ^bb1, ^bb2", &moremath::ThreadSingle).unwrap().first_op().unwrap().clone()).unwrap_or_else(|_| panic!("no struct"));
     assert!(reg.cast::<dyn BranchOpInterface<'static, Test>>(&*other).is_none());
 }

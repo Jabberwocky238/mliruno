@@ -137,7 +137,7 @@ fn p1_4_generic_form_bytes() {
             }
             compared.fetch_add(1, Ordering::Relaxed);
             let src = want.strip_suffix('\n').unwrap_or(want);
-            let got = opt.parse(src).map_err(|e| format!("parse: {e}")).and_then(|m| print(&opt, &m, true));
+            let got = opt.parse(src, &moremath::ThreadSingle).map_err(|e| format!("parse: {e}")).and_then(|m| print(&opt, &m, true));
             match got {
                 Ok(got) if got == want => {}
                 Ok(got) => fail.push(format!("{file}#{k}: {}", diff(&got, want))),
@@ -170,7 +170,7 @@ fn p1_5_custom_form_bytes() {
             compared.fetch_add(1, Ordering::Relaxed);
             let src = src.trim_start_matches('-');
             let one = || -> Result<(), String> {
-                let m = opt.parse(src).map_err(|e| format!("parse: {e}"))?;
+                let m = opt.parse(src, &moremath::ThreadSingle).map_err(|e| format!("parse: {e}"))?;
                 let got = print(&opt, &m, false)?;
                 if got != custom[k] {
                     return Err(format!("custom {}", diff(&got, custom[k])));
@@ -179,7 +179,7 @@ fn p1_5_custom_form_bytes() {
                 if g != generic[k] {
                     return Err(format!("generic {}", diff(&g, generic[k])));
                 }
-                let again = opt.parse(&got).map_err(|e| format!("reparse: {e}"))?;
+                let again = opt.parse(&got, &moremath::ThreadSingle).map_err(|e| format!("reparse: {e}"))?;
                 let back = print(&opt, &again, false)?;
                 if back != got {
                     return Err(format!("not a fixed point {}", diff(&back, &got)));
@@ -214,13 +214,13 @@ fn p1_6_rejections() {
             match stage {
                 Rejected::Parse => {
                     parse_total.fetch_add(1, Ordering::Relaxed);
-                    if opt.parse(src).is_ok() {
+                    if opt.parse(src, &moremath::ThreadSingle).is_ok() {
                         fail.push(format!("{file}#{k}: mlir-opt does not read it, this crate does"));
                     }
                 }
                 Rejected::Verify => {
                     verify_total.fetch_add(1, Ordering::Relaxed);
-                    if opt.parse(src).is_err() || opt.parse(src).is_ok_and(|m| opt.verify(&m).is_err()) {
+                    if opt.parse(src, &moremath::ThreadSingle).is_err() || opt.parse(src, &moremath::ThreadSingle).is_ok_and(|m| opt.verify(&m).is_err()) {
                         verify_refused.fetch_add(1, Ordering::Relaxed);
                     }
                 }

@@ -98,6 +98,6 @@ fn a_store_has_no_result() {
 }
 ";
     let opt = mlirformat::MlirOpt::upstream();
-    let module = opt.parse(mlir_opt).expect("parse");
-    assert_eq!(opt.show(&module).to_string(), mlir_opt);
+    let module = opt.parse(mlir_opt, &moremath::ThreadSingle).expect("parse");
+    assert_eq!(opt.print(&module, None, &[], &moremath::ThreadSingle).unwrap(), mlir_opt);
 }

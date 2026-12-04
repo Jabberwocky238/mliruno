@@ -169,7 +169,7 @@ impl Fixtures {
     }
 
     fn generic_only(opt: &MlirOpt, ir: &Ir<'_>, op: &Operation<'_>) -> bool {
-        let text = opt.show_in(&[], ir, op).to_string();
+        let text = opt.print(op, Some(ir), &[], &moremath::ThreadSingle).unwrap();
         let body = if op.results.is_empty() { text.as_str() } else { text.split_once(" = ").map_or(text.as_str(), |(_, b)| b) };
         body.starts_with('"')
     }
@@ -224,7 +224,7 @@ impl Fixtures {
     /// The chunk read with the upstream dialects; none where it holds an op of none of them,
     /// which reads as an error
     pub fn module<'s>(opt: &MlirOpt, path: &Path, chunk: &'s str) -> Option<Module<'s>> {
-        match opt.parse(chunk.trim_start_matches('-')) {
+        match opt.parse(chunk.trim_start_matches('-'), &moremath::ThreadSingle) {
             Ok(m) => Some(m),
             Err(e) if e.msg.starts_with("unregistered op") => None,
             Err(e) => panic!("{}: {e}", path.display()),
@@ -276,14 +276,14 @@ impl Fixtures {
         if opt.template(&op.name).is_none() {
             return Verdict::Unknown;
         }
-        let text = opt.show_in(aliases, ir, op).to_string();
+        let text = opt.print(op, Some(ir), aliases, &moremath::ThreadSingle).unwrap();
         let body = if op.results.is_empty() { text.as_str() } else { text.split_once(" = ").map_or(text.as_str(), |(_, b)| b) };
         if body.starts_with('"') {
             return Verdict::Generic;
         }
         let mut plain = Tree::of(op, ir);
         Elided::optional_defaults(opt, &mut plain);
-        let reread = opt.parse_op_in(aliases, &text).map(|m| Tree::of(m.first_op().expect("an op"), &m.ir)).map(|mut back| {
+        let reread = opt.parse_op(aliases, &text, &moremath::ThreadSingle).map(|m| Tree::of(m.first_op().expect("an op"), &m.ir)).map(|mut back| {
             Elided::optional_defaults(opt, &mut back);
             back
         });
@@ -295,7 +295,7 @@ impl Fixtures {
         if !visible || text.contains('\n') {
             return Verdict::Reparsed;
         }
-        if Self::bare(op) && parent.is_some_and(|par| !opt.show_in(aliases, ir, par).to_string().contains(&*op.name)) {
+        if Self::bare(op) && parent.is_some_and(|par| !opt.print(par, Some(ir), aliases, &moremath::ThreadSingle).unwrap().contains(&*op.name)) {
             return Verdict::Reparsed;
         }
         let last = |par: &Operation<'_>| par.regions.iter().flat_map(|r| ir.blocks(*r)).any(|b| ir.node(*b).ops.last().is_some_and(|l| core::ptr::eq(l, op)));

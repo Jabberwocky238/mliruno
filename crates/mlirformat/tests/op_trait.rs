@@ -10,7 +10,7 @@ fn built<'a>(opt: &MlirOpt, op: &Operation<'a>) -> Box<dyn Op<'a> + 'a> {
 #[test]
 fn cmpi_reads_and_sets_its_property() {
     let opt = MlirOpt::upstream();
-    let m = opt.parse_op("%r = arith.cmpi slt, %a, %b {tag} : i32").unwrap();
+    let m = opt.parse_op(&[], "%r = arith.cmpi slt, %a, %b {tag} : i32", &moremath::ThreadSingle).unwrap();
     let op = m.first_op().unwrap();
     let mut x = built(&opt, op);
     assert_eq!(x.name(), "arith.cmpi");
@@ -28,7 +28,7 @@ fn cmpi_reads_and_sets_its_property() {
     assert_eq!(x.attr("tag"), Some(Attribute::Unit));
     let mut other = x.clone();
     assert!(x.eq_dyn(&*other));
-    let sgt = built(&opt, opt.parse_op("%r = arith.cmpi sgt, %a, %b : i32").unwrap().first_op().unwrap()).attr("predicate").unwrap();
+    let sgt = built(&opt, opt.parse_op(&[], "%r = arith.cmpi sgt, %a, %b : i32", &moremath::ThreadSingle).unwrap().first_op().unwrap()).attr("predicate").unwrap();
     other.set_attr("predicate", Some(sgt.clone())).unwrap();
     assert_eq!(other.attr("predicate"), Some(sgt));
     assert_ne!(other.attr("predicate"), Some(slt));
@@ -54,7 +54,7 @@ fn cmpi_reads_and_sets_its_property() {
 fn for_has_groups_of_its_fields() {
     let opt = MlirOpt::upstream();
     let text = "%r:2 = scf.for %i = %lo to %hi step %st iter_args(%x = %a, %y = %b) -> (f32, i32) {\n  scf.yield %x, %y : f32, i32\n}";
-    let m = opt.parse_op(text).unwrap();
+    let m = opt.parse_op(&[], text, &moremath::ThreadSingle).unwrap();
     let mut x = built(&opt, m.first_op().unwrap());
     let parts = x.parts();
     assert_eq!(parts.operands.iter().map(|g| g.len()).collect::<Vec<_>>(), [1, 1, 1, 2]);
@@ -74,7 +74,7 @@ fn for_has_groups_of_its_fields() {
 #[test]
 fn an_op_of_no_dialect_reads_as_an_error() {
     let opt = MlirOpt::upstream();
-    let e = opt.parse_op("%r = \"my.thing\"(%a) : (i32) -> i32").unwrap_err();
+    let e = opt.parse_op(&[], "%r = \"my.thing\"(%a) : (i32) -> i32", &moremath::ThreadSingle).unwrap_err();
     assert_eq!(e.msg, "unregistered op `my.thing`");
 }
 
@@ -82,7 +82,7 @@ fn an_op_of_no_dialect_reads_as_an_error() {
 fn inherent_attributes_in_the_dictionary_are_properties() {
     let opt = MlirOpt::upstream();
     for text in ["%r = llvm.icmp \"slt\" %a, %b : i32", "%r = llvm.mlir.constant(3 : i32) : i32", "%r = arith.cmpi slt, %a, %b {tag} : i32"] {
-        let m = opt.parse_op(text).unwrap();
+        let m = opt.parse_op(&[], text, &moremath::ThreadSingle).unwrap();
         let mut op = m.first_op().unwrap().clone();
         let Some(Attribute::Dict(ps)) = op.properties.take() else { panic!("`{text}` has no properties") };
         op.attributes.extend(ps.iter().cloned());
@@ -100,7 +100,7 @@ fn a_variadic_result_of_a_fixed_type_takes_any_number() {
         "%r = \"bufferization.dealloc\"(%m, %c) <{operandSegmentSizes = array<i32: 1, 1, 0>}> : (memref<2xi32>, i1) -> i1",
         "%r:3 = \"bufferization.dealloc\"(%m, %c, %a, %b, %d) <{operandSegmentSizes = array<i32: 1, 1, 3>}> : (memref<2xi32>, i1, memref<2xi32>, memref<2xi32>, memref<2xi32>) -> (i1, i1, i1)",
     ] {
-        let m = opt.parse_op(text).unwrap();
+        let m = opt.parse_op(&[], text, &moremath::ThreadSingle).unwrap();
         let x = built(&opt, m.first_op().unwrap());
         assert_eq!(x.name(), "bufferization.dealloc");
     }
@@ -113,8 +113,8 @@ fn an_absent_optional_variadic_region_is_none() {
         "%r = smt.forall [\"a\"] {\n^bb0(%x: !smt.int):\n  %e = smt.eq %x, %x : !smt.int\n  smt.yield %e : !smt.bool\n}",
         "%r = smt.forall {\n^bb0(%x: !smt.int):\n  %e = smt.eq %x, %x : !smt.int\n  smt.yield %e : !smt.bool\n} patterns {\n^bb0(%x: !smt.int):\n  smt.yield %x : !smt.int\n}",
     ] {
-        let m = opt.parse(text).unwrap_or_else(|e| panic!("`{text}`: {e}"));
-        let shown = opt.show(&m).to_string();
+        let m = opt.parse(text, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("`{text}`: {e}"));
+        let shown = opt.print(&m, None, &[], &moremath::ThreadSingle).unwrap();
         assert!(shown.contains("smt.forall"), "{shown}");
     }
 }

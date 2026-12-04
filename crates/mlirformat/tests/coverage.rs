@@ -54,7 +54,7 @@ fn op_coverage() {
                 match (template.print)(op, &mut Printer::new(&mut text, &opt).with_source(at.ir)) {
                     Some(Ok(())) => Seen::Converted,
                     _ if !template.custom => Seen::Generic,
-                    _ => Seen::Declined(opt.show_in(&[], at.ir, op).to_string()),
+                    _ => Seen::Declined(opt.print(op, Some(at.ir), &[], &moremath::ThreadSingle).unwrap()),
                 }
             }
         };

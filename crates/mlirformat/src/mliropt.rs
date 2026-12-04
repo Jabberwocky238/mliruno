@@ -99,7 +99,7 @@ pub use crate::dialects::smt;
 pub use crate::dialects::sparse_tensor;
 #[cfg(feature = "dialect.vcix")]
 pub use crate::dialects::vcix;
-pub use crate::print::{Emit, IdText, Ids, IntoStatic, Printer, Reborrow, Sep, Shown, ShownFrom, ShownIn, Signature, Spacer, Untyped};
+pub use crate::print::{Emit, IdText, Ids, IntoStatic, Printer, Reborrow, Sep, Signature, Spacer, Untyped};
 use crate::Source;
 pub use crate::parse::{Fields, Parser, R, Read};
 
@@ -387,58 +387,34 @@ impl MlirOpt {
         self.ops.keys().copied()
     }
 
+    /// Reads the module `src`; its top-level ops are read as tasks of `x`
     #[inline]
-    pub fn parse<'a>(&self, src: &'a str) -> R<Module<'a>> {
-        Parser::new(src, self).all(Parser::module)
+    pub fn parse<'a, X: moremath::Executor + Sync>(&self, src: &'a str, x: &X) -> R<Module<'a>> {
+        let segs = core::sync::atomic::AtomicU32::new(1);
+        Parser::new(src, self).with_fork(x, &segs).all(Parser::module)
     }
 
+    /// As [`parse`](Self::parse), the locations of `src` naming the file `name`
     #[inline]
-    pub fn parse_file<'a>(&self, src: &'a str, name: &str) -> R<Module<'a>> {
-        Parser::new(src, self).with_file(name).all(Parser::module)
-    }
-
-    #[inline]
-    pub fn parse_file_in<'a, X: moremath::Executor + Sync>(&self, src: &'a str, name: &str, x: &X) -> R<Module<'a>> {
+    pub fn parse_file<'a, X: moremath::Executor + Sync>(&self, src: &'a str, name: &str, x: &X) -> R<Module<'a>> {
         let segs = core::sync::atomic::AtomicU32::new(1);
         Parser::new(src, self).with_file(name).with_fork(x, &segs).all(Parser::module)
     }
 
     pub const PARALLEL_BYTES: usize = 1 << 16;
 
+    /// Reads one op, `src`, with the aliases `aliases` in scope
     #[inline]
-    pub fn parse_in<'a, X: moremath::Executor + Sync>(&self, src: &'a str, x: &X) -> R<Module<'a>> {
+    pub fn parse_op<'a, X: moremath::Executor + Sync>(&self, aliases: &[(String, String)], src: &'a str, x: &X) -> R<Module<'a>> {
         let segs = core::sync::atomic::AtomicU32::new(1);
-        Parser::new(src, self).with_fork(x, &segs).all(Parser::module)
+        Parser::new(src, self).with_aliases(aliases).with_fork(x, &segs).all(Parser::lone_op)
     }
 
+    /// `item` as text: the ids it holds named by the IR `source` (`None` for an item that holds
+    /// its own, a module), the aliases `aliases` in scope, its top-level ops written as tasks of `x`
     #[inline]
-    pub fn parse_op<'a>(&self, src: &'a str) -> R<Module<'a>> {
-        Parser::new(src, self).all(Parser::lone_op)
-    }
-
-    #[inline]
-    pub fn parse_op_in<'a>(&self, aliases: &[(String, String)], src: &'a str) -> R<Module<'a>> {
-        Parser::new(src, self).with_aliases(aliases).all(Parser::lone_op)
-    }
-
-    #[inline]
-    pub fn show_in<'x, T: Emit + ?Sized>(&'x self, aliases: &'x [(String, String)], source: &'x dyn Source, x: &'x T) -> ShownIn<'x, T> {
-        ShownIn(self, aliases, source, x)
-    }
-
-    #[inline]
-    pub fn show_from<'x, T: Emit + ?Sized>(&'x self, x: &'x T, source: &'x dyn Source) -> ShownFrom<'x, T> {
-        ShownFrom(self, x, source)
-    }
-
-    #[inline]
-    pub fn print_in<T: Emit + ?Sized, X: moremath::Executor + Sync>(&self, x: &T, source: &(dyn Source + Sync), exec: &X) -> Result<String, fmt::Error> {
-        ShownFrom(self, x, source).text_in(source, exec)
-    }
-
-    #[inline]
-    pub fn show<'x, T: Emit + ?Sized>(&'x self, x: &'x T) -> Shown<'x, T> {
-        Shown(self, x)
+    pub fn print<T: Emit + ?Sized, X: moremath::Executor + Sync>(&self, item: &T, source: Option<&(dyn Source + Sync)>, aliases: &[(String, String)], x: &X) -> Result<String, fmt::Error> {
+        crate::print::text(self, item, source, aliases, x)
     }
 }
 

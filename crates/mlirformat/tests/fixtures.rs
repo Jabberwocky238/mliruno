@@ -52,13 +52,13 @@ fn unregistered(e: &ParseError) -> bool {
 }
 
 fn roundtrip(src: &str, opt: &MlirOpt) -> Result<(), String> {
-    let m = match opt.parse(src) {
+    let m = match opt.parse(src, &moremath::ThreadSingle) {
         Ok(m) => m,
         Err(e) if unregistered(&e) => return Ok(()),
         Err(e) => return Err(e.to_string()),
     };
-    let text = opt.show(&m).to_string();
-    let again = opt.parse(&text).map_err(|e| format!("reparse: {e}\n{text}"))?;
+    let text = opt.print(&m, None, &[], &moremath::ThreadSingle).unwrap();
+    let again = opt.parse(&text, &moremath::ThreadSingle).map_err(|e| format!("reparse: {e}\n{text}"))?;
     let trees = |m: &Module<'_>| {
         let mut ts = common::Elided::module(m);
         ts.iter_mut().for_each(|t| common::Elided::optional_defaults(opt, t));
@@ -105,7 +105,7 @@ fn upstream_sources_roundtrip() {
         Some(_) => Ok(()),
         None => {
             roundtrip(src, &opt)?;
-            let m = match opt.parse(src) {
+            let m = match opt.parse(src, &moremath::ThreadSingle) {
                 Ok(m) => m,
                 Err(e) if unregistered(&e) => return Ok(()),
                 Err(e) => return Err(e.to_string()),
@@ -122,13 +122,13 @@ fn upstream_rejections_match_mlir_opt() {
     each_chunk_at("upstream", |path, i, src| match rejected(path, i) {
         // the test dialect's attributes and types: its plugin's to read (tests/test_dialect)
         Some(Rejected::Parse) if src.contains("#test.") || src.contains("!test.") => Ok(()),
-        Some(Rejected::Parse) => match opt.parse(src) {
+        Some(Rejected::Parse) => match opt.parse(src, &moremath::ThreadSingle) {
             Err(_) => Ok(()),
             Ok(m) if opt.verify(&m).is_err() => Ok(()),
             Ok(_) => Err("mlir-opt does not read it, this crate does".into()),
         },
         Some(Rejected::Verify) => {
-            if opt.parse(src).is_ok_and(|m| opt.verify(&m).is_ok()) {
+            if opt.parse(src, &moremath::ThreadSingle).is_ok_and(|m| opt.verify(&m).is_ok()) {
                 accepted_invalid.fetch_add(1, Ordering::Relaxed);
             }
             Ok(())

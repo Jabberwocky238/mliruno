@@ -11,8 +11,8 @@ fn walk<'a>(ir: &Ir<'a>, ops: &[Operation<'a>], out: &mut Vec<(String, Vec<Strin
 
 fn read(src: &str) -> Vec<(String, Vec<String>)> {
     let opt = MlirOpt::upstream();
-    let m = opt.parse(src).unwrap_or_else(|e| panic!("{src}\n{e}"));
-    let printed = opt.show(&m).to_string();
+    let m = opt.parse(src, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{src}\n{e}"));
+    let printed = opt.print(&m, None, &[], &moremath::ThreadSingle).unwrap();
     assert_eq!(printed.trim(), src.trim(), "printed back");
     let mut out = Vec::new();
     for op in m.ops() {

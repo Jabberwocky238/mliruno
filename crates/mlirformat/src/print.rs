@@ -644,57 +644,16 @@ pub trait Emit {
     fn emit(&self, p: &mut Printer<'_, '_>) -> fmt::Result;
 }
 
-pub struct Shown<'x, T: ?Sized>(pub &'x MlirOpt, pub &'x T);
-
-impl<T: Emit + ?Sized> Display for Shown<'_, T> {
-    #[inline]
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let mut out = String::new();
-        self.1.emit(&mut Printer::text(&mut out, self.0))?;
-        f.write_str(&out)
-    }
-}
-
-pub struct ShownFrom<'x, T: ?Sized>(pub &'x MlirOpt, pub &'x T, pub &'x dyn Source);
-
-impl<T: Emit + ?Sized> ShownFrom<'_, T> {
-    pub fn text(&self) -> Result<String, fmt::Error> {
-        let mut out = String::new();
-        let mut p = Printer::text(&mut out, self.0);
-        p.source = Some(self.2);
-        self.1.emit(&mut p)?;
-        Ok(out)
-    }
-}
-
-impl<T: Emit + ?Sized> ShownFrom<'_, T> {
-    pub(crate) fn text_in<X: moremath::Executor + Sync>(&self, source: &(dyn Source + Sync), x: &X) -> Result<String, fmt::Error> {
-        let mut out = String::new();
-        let mut p = Printer::text(&mut out, self.0);
-        p.source = Some(self.2);
-        p.par = (moremath::Executor::threads(x) > 1).then_some((x as &dyn Fork, source));
-        self.1.emit(&mut p)?;
-        Ok(out)
-    }
-}
-
-impl<T: Emit + ?Sized> Display for ShownFrom<'_, T> {
-    #[inline]
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.text()?)
-    }
-}
-
-pub struct ShownIn<'x, T: ?Sized>(pub &'x MlirOpt, pub &'x [(String, String)], pub &'x dyn Source, pub &'x T);
-
-impl<T: Emit + ?Sized> Display for ShownIn<'_, T> {
-    #[inline]
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let mut p = Printer::new(f, self.0);
-        p.aliases = self.1.to_vec();
-        p.source = Some(self.2);
-        self.3.emit(&mut p)
-    }
+/// `item` as text: the ids it holds named by the IR `source` (none: an item that holds its own,
+/// a module), the aliases `aliases` in scope, its top-level ops written as tasks of `x`
+pub(crate) fn text<T: Emit + ?Sized, X: moremath::Executor + Sync>(opt: &MlirOpt, item: &T, source: Option<&(dyn Source + Sync)>, aliases: &[(String, String)], x: &X) -> Result<String, fmt::Error> {
+    let mut out = String::new();
+    let mut p = Printer::text(&mut out, opt);
+    p.aliases = aliases.to_vec();
+    p.source = source.map(|s| s as &dyn Source);
+    p.par = source.filter(|_| moremath::Executor::threads(x) > 1).map(|s| (x as &dyn Fork, s));
+    item.emit(&mut p)?;
+    Ok(out)
 }
 
 macro_rules! emit {
