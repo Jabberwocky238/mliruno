@@ -25,9 +25,12 @@ impl crate::op::Print for CopyMemoryOp<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let (Some((target_class, pointee)), Some((source_class, _))) = (pointer(&self.target_ty), pointer(&self.source_ty)) else { return self.print_generic(p) };
         let Some(first) = memory_access_text(&self.memory_access, &self.alignment) else { return self.print_generic(p) };
-        // (MLIR prints the target's where the source has none, which reads back as the
-        // source's: the source's own here, the text read back the op)
-        let Some(second) = memory_access_text(&self.source_memory_access, &self.source_alignment) else { return self.print_generic(p) };
+        // (MLIR's printSourceMemoryAccessAttribute: the target's where the source has none, its
+        // alignment too, as mlir-opt writes it; read back, it is the source's)
+        let source_access = self.source_memory_access.clone().or_else(|| self.memory_access.clone());
+        let aligned = source_access.as_ref().is_some_and(|a| alloc::format!("{a}").contains("Aligned"));
+        let source_alignment = self.source_alignment.clone().or_else(|| self.alignment.clone().filter(|_| aligned));
+        let Some(second) = memory_access_text(&source_access, &source_alignment) else { return self.print_generic(p) };
         p.op_name(Self::spec().name)?;
         write!(p, "  \"{target_class}\" ")?;
         p.value(self.target)?;
