@@ -39,6 +39,7 @@ mod float;
 mod gep;
 mod memcpy;
 mod select;
+mod trunc;
 
 pub struct InstCombine;
 
@@ -627,6 +628,10 @@ impl<'f> Combiner<'f> {
             Op::ICmp(..) => self.icmp(i),
             Op::CondBr(..) => self.cond_br(i),
             Op::Cast(op @ (CastOp::ZExt | CastOp::SExt), flags) => self.ext(i, op, flags),
+            Op::Cast(CastOp::Trunc, _) => match simplify(&self.query(i), i) {
+                Some(v) => self.replace(i, v),
+                None => self.trunc(i),
+            },
             Op::Cast(CastOp::SIToFP, _) => match simplify(&self.query(i), i) {
                 Some(v) => self.replace(i, v),
                 None => self.sitofp(i),
@@ -1859,6 +1864,15 @@ mod tests {
             "instcombine",
             include_str!("../../tests/opt/instcombine/ranges.ll"),
             include_str!("../../tests/opt/instcombine/ranges.expected.ll"),
+        );
+    }
+
+    #[test]
+    fn truncation() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/trunc.ll"),
+            include_str!("../../tests/opt/instcombine/trunc.expected.ll"),
         );
     }
 
