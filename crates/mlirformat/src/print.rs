@@ -3258,6 +3258,13 @@ fn llvm_body(text: &str, foreign: &[&str]) -> String {
             i = end;
             continue;
         }
+        // `(i32,i32)`: the parameters separated by `, `
+        if c == b',' {
+            out.push_str(", ");
+            i += 1 + bytes[i + 1..].iter().take_while(|c| **c == b' ').count();
+            fresh = true;
+            continue;
+        }
         // `2 x!llvm.array<..>`: the `x` of an array's size its own word, a space after it
         let after_x = text[..i].ends_with(" x") && text[i..].starts_with('!');
         if after_x {
