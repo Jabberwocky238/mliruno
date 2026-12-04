@@ -2095,6 +2095,12 @@ impl Shape {
     }
 }
 
+/// MLIR's `verifyCompatibleShape` of two types (`None`: not known, as of a dialect's type)
+#[inline]
+pub(crate) fn compatible_shape(a: &Type<'_>, b: &Type<'_>) -> Option<bool> {
+    Shape::compatible_pair(a, b)
+}
+
 /// `getElementTypeOrSelf`, as text (`None`: a dialect's type, which may be shaped)
 fn element_of(t: &Type<'_>) -> Option<String> {
     match t {
