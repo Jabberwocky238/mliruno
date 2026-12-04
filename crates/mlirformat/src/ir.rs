@@ -1867,6 +1867,20 @@ impl<'x> Verifier<'x> {
         &self.parents
     }
 
+    /// MLIR's `lookupNearestSymbolFrom` of the op verified: the op named `name` (its `sym_name`)
+    /// in the nearest symbol table around it, or the implicit module's (`None`: none there, or the
+    /// IR not known)
+    pub(crate) fn nearest_symbol(&self, name: &str) -> Option<&'x Operation<'x>> {
+        let named = |o: &&'x Operation<'x>| matches!(crate::op::prop(o, "sym_name"), Some(Attribute::Str { lit, .. }) if lit.trim_matches('"') == name);
+        match self.parents.iter().rev().find(|p| self.opt.traits(&p.name).is_some_and(|t| t.set.symbol_table)) {
+            Some(table) => {
+                let ir = self.ir?;
+                table.regions.iter().flat_map(|r| ir.blocks(*r)).flat_map(|b| &ir.node(*b).ops).find(named)
+            }
+            None => self.top_ops().find(named),
+        }
+    }
+
     /// MLIR's `getDefiningOp` of a value verified before: `Some(None)` of a block's argument,
     /// `None` where not known (a value used before the op of it is verified)
     #[inline]

@@ -466,6 +466,16 @@ const IMAGE: &[(&str, bool, &[ImgRule])] = {
     ]
 };
 
+/// The type of a typed attribute, as text (`None`: one with no type read here)
+fn attr_type(a: &Attribute<'_>) -> Option<String> {
+    match a {
+        Attribute::Bool(_) => Some(String::from("i1")),
+        Attribute::Int { ty, .. } => Some(ty.as_ref().map_or(String::from("i64"), |t| t.to_string())),
+        Attribute::Float { ty, .. } => Some(ty.as_ref().map_or(String::from("f64"), |t| t.to_string())),
+        _ => None,
+    }
+}
+
 /// `text` without whitespace
 fn bare(text: &str) -> String {
     text.chars().filter(|c| !c.is_whitespace()).collect()
@@ -965,6 +975,48 @@ impl Spirv {
                     if !has("Aligned") && aligned {
                         return Err("found alignment attribute for non-'Aligned' memory operand".into());
                     }
+                }
+            }
+            "spirv.FunctionCall" if typed => {
+                let Some(Attribute::SymbolRef(callee)) = crate::op::prop(op, "callee") else { return Ok(()) };
+                let name = callee.last().map_or("", |n| n.trim_matches('"'));
+                let Some(f) = v.nearest_symbol(name).filter(|f| f.name == "spirv.func") else {
+                    return Err(alloc::format!("callee function '{name}' not found in nearest symbol table"));
+                };
+                let Some(ft) = Self::function_type(f) else { return Ok(()) };
+                if ft.inputs.len() != ins.len() {
+                    return Err(alloc::format!("has incorrect number of operands for callee: expected {}, but provided {}", ft.inputs.len(), ins.len()));
+                }
+                for (i, (want, got)) in ft.inputs.iter().zip(ins).enumerate() {
+                    if !Self::same(want, got) {
+                        return Err(alloc::format!("operand type mismatch: expected operand type '{want}', but provided '{got}' for operand number {i}"));
+                    }
+                }
+                if ft.results.len() != outs.len() {
+                    return Err(alloc::format!("has incorrect number of results has for callee: expected {}, but provided {}", ft.results.len(), outs.len()));
+                }
+                if let (Some(want), Some(got)) = (ft.results.first(), outs.first())
+                    && !Self::same(want, got)
+                {
+                    return Err(alloc::format!("result type mismatch: expected '{want}', but provided '{got}'"));
+                }
+            }
+            "spirv.mlir.referenceof" if typed => {
+                let Some(Attribute::SymbolRef(r)) = crate::op::prop(op, "spec_const") else { return Ok(()) };
+                let name = r.last().map_or("", |n| n.trim_matches('"'));
+                let found = v.nearest_symbol(name);
+                let ty = match found {
+                    Some(c) if c.name == "spirv.SpecConstant" => crate::op::prop(c, "default_value").and_then(attr_type),
+                    Some(c) if c.name == "spirv.SpecConstantComposite" => match crate::op::prop(c, "type") {
+                        Some(Attribute::Type(t)) => Some(t.to_string()),
+                        _ => None,
+                    },
+                    _ => return Err("expected spirv.SpecConstant or spirv.SpecConstantComposite symbol".into()),
+                };
+                if let (Some(t), Some(r)) = (ty, outs.first())
+                    && bare(&t) != bare(&r.to_string())
+                {
+                    return Err("result type mismatch with the referenced specialization constant's type".into());
                 }
             }
             "spirv.KHR.CooperativeMatrixMulAdd" if typed => {
