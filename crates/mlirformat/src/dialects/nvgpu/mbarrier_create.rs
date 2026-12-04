@@ -18,3 +18,25 @@ pub struct MBarrierCreateOp<'a> {
     #[dtype(strip = "nvgpu.mbarrier.group")]
     pub barriers: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept mbarrier_create_doc {
+            input: r#"%mbars = nvgpu.mbarrier.create -> !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>, num_barriers = 10>
+"#,
+            custom: r#"module {
+  %0 = nvgpu.mbarrier.create -> <memorySpace = #gpu.address_space<workgroup>, num_barriers = 10>
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  %0 = "nvgpu.mbarrier.create"() : () -> !nvgpu.mbarrier.group<memorySpace = #gpu.address_space<workgroup>, num_barriers = 10>
+}) : () -> ()
+
+"#,
+        }
+    }
+}

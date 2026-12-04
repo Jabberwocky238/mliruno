@@ -36,3 +36,37 @@ pub struct MaskedLoadOp<'a> {
     pub mask_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept masked_load_doc {
+            input: r#"func.func @f(%ptr: !ptr.ptr<#ptr.generic_space>, %mask: vector<4xi1>, %passthrough: vector<4xf32>) {
+  // Masked load with passthrough on vectors
+  %result = ptr.masked_load %ptr, %mask, %passthrough :
+    !ptr.ptr<#ptr.generic_space> -> vector<4xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !ptr.ptr<#ptr.generic_space>, %arg1: vector<4xi1>, %arg2: vector<4xf32>) {
+    %0 = ptr.masked_load %arg0, %arg1, %arg2 : !ptr.ptr<#ptr.generic_space> -> vector<4xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!ptr.ptr<#ptr.generic_space>, vector<4xi1>, vector<4xf32>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !ptr.ptr<#ptr.generic_space>, %arg1: vector<4xi1>, %arg2: vector<4xf32>):
+    %0 = "ptr.masked_load"(%arg0, %arg1, %arg2) <{alignment = []}> : (!ptr.ptr<#ptr.generic_space>, vector<4xi1>, vector<4xf32>) -> vector<4xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

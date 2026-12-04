@@ -17,3 +17,25 @@ pub struct CreateTypeOp<'a> {
     #[dtype(is = "!pdl.type")]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept create_type_doc {
+            input: r#"pdl_interp.create_type i64
+"#,
+            custom: r#"module {
+  %0 = pdl_interp.create_type i64
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  %0 = "pdl_interp.create_type"() <{value = i64}> : () -> !pdl.type
+}) : () -> ()
+
+"#,
+        }
+    }
+}

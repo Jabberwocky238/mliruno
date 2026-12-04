@@ -36,3 +36,37 @@ pub struct GatherOp<'a> {
     pub mask_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept gather_doc {
+            input: r#"func.func @f(%ptrs: vector<4x!ptr.ptr<#ptr.generic_space>>, %mask: vector<4xi1>, %passthrough: vector<4xf32>) {
+  // Gather values from multiple memory locations
+  %result = ptr.gather %ptrs, %mask, %passthrough :
+    vector<4x!ptr.ptr<#ptr.generic_space>> -> vector<4xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: vector<4x!ptr.ptr<#ptr.generic_space>>, %arg1: vector<4xi1>, %arg2: vector<4xf32>) {
+    %0 = ptr.gather %arg0, %arg1, %arg2 : vector<4x!ptr.ptr<#ptr.generic_space>> -> vector<4xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4x!ptr.ptr<#ptr.generic_space>>, vector<4xi1>, vector<4xf32>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: vector<4x!ptr.ptr<#ptr.generic_space>>, %arg1: vector<4xi1>, %arg2: vector<4xf32>):
+    %0 = "ptr.gather"(%arg0, %arg1, %arg2) <{alignment = []}> : (vector<4x!ptr.ptr<#ptr.generic_space>>, vector<4xi1>, vector<4xf32>) -> vector<4xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

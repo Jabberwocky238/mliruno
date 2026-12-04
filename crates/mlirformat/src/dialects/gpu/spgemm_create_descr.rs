@@ -28,3 +28,35 @@ pub struct SpGEMMCreateDescrOp<'a> {
     #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept spgemm_create_descr_doc {
+            input: r#"func.func @f(%dep: !gpu.async.token) {
+  %desc, %token = gpu.spgemm_create_descr async [%dep]
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !gpu.async.token) {
+    %desc, %asyncToken = gpu.spgemm_create_descr async [%arg0]
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!gpu.async.token) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !gpu.async.token):
+    %0:2 = "gpu.spgemm_create_descr"(%arg0) : (!gpu.async.token) -> (!gpu.sparse.spgemmop_handle, !gpu.async.token)
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

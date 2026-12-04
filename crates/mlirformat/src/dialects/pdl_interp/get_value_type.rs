@@ -23,3 +23,36 @@ pub struct GetValueTypeOp<'a> {
     pub value_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept get_value_type_doc {
+            input: r#"func.func @f(%value: !pdl.value) {
+  // Get the type of a single value.
+  %type = pdl_interp.get_value_type of %value : !pdl.type
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !pdl.value) {
+    %0 = pdl_interp.get_value_type of %arg0 : !pdl.type
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!pdl.value) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !pdl.value):
+    %0 = "pdl_interp.get_value_type"(%arg0) : (!pdl.value) -> !pdl.type
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

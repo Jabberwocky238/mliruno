@@ -42,3 +42,35 @@ pub struct RotateOp<'a> {
     #[dtype(is = i1)]
     pub valid: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept rotate_doc {
+            input: r#"func.func @f(%0: f32) {
+  %1, %2 = gpu.rotate %0, 1, 16 : f32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: f32) {
+    %rotateResult, %valid = gpu.rotate %arg0, 1, 16 : f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: f32):
+    %0:2 = "gpu.rotate"(%arg0) <{offset = 1 : i32, width = 16 : i32}> : (f32) -> (f32, i1)
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

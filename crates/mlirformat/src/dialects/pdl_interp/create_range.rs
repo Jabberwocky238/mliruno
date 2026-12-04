@@ -28,3 +28,36 @@ pub struct CreateRangeOp<'a> {
     #[dtype(strip = "pdl.range")]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept create_range_doc {
+            input: r#"func.func @f(%inputValue: !pdl.value, %inputRange: !pdl.range<value>) {
+  // Construct a range of values.
+  %valueRange = pdl_interp.create_range %inputValue, %inputRange : !pdl.value, !pdl.range<value>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !pdl.value, %arg1: !pdl.range<value>) {
+    %0 = pdl_interp.create_range %arg0, %arg1 : !pdl.value, !pdl.range<value> 
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!pdl.value, !pdl.range<value>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !pdl.value, %arg1: !pdl.range<value>):
+    %0 = "pdl_interp.create_range"(%arg0, %arg1) : (!pdl.value, !pdl.range<value>) -> !pdl.range<value>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

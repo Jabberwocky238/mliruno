@@ -28,3 +28,38 @@ pub struct FuncOp<'a> {
     pub res_attrs: Option<Attribute<'a>>,
     pub body: RegionId,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept func_doc {
+            input: r#"pdl_interp.func @rewriter(%root: !pdl.operation) {
+  %op = pdl_interp.create_operation "foo.new_operation"
+  pdl_interp.erase %root
+  pdl_interp.finalize
+}
+"#,
+            custom: r#"module {
+  pdl_interp.func @rewriter(%arg0: !pdl.operation) {
+    %0 = pdl_interp.create_operation "foo.new_operation" 
+    pdl_interp.erase %arg0
+    pdl_interp.finalize
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "pdl_interp.func"() <{function_type = (!pdl.operation) -> (), sym_name = "rewriter"}> ({
+  ^bb0(%arg0: !pdl.operation):
+    %0 = "pdl_interp.create_operation"() <{inputAttributeNames = [], name = "foo.new_operation", operandSegmentSizes = array<i32: 0, 0, 0>}> : () -> !pdl.operation
+    "pdl_interp.erase"(%arg0) : (!pdl.operation) -> ()
+    "pdl_interp.finalize"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

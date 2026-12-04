@@ -63,3 +63,35 @@ pub struct WMMAOp<'a> {
     pub source_b_ty: Type<'a>,
     pub dest_d: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept wmma_doc {
+            input: r#"func.func @f(%matA: vector<8xf16>, %matB: vector<8xf16>, %matC: vector<8xf16>) {
+    %0 = amdgpu.wmma 16x16x16 %matA * %matB + %matC : vector<8xf16>, vector<8xf16>, vector<8xf16>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: vector<8xf16>, %arg1: vector<8xf16>, %arg2: vector<8xf16>) {
+    %0 = amdgpu.wmma 16x16x16 %arg0 * %arg1 + %arg2 : vector<8xf16>, vector<8xf16>, vector<8xf16>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<8xf16>, vector<8xf16>, vector<8xf16>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: vector<8xf16>, %arg1: vector<8xf16>, %arg2: vector<8xf16>):
+    %0 = "amdgpu.wmma"(%arg0, %arg1, %arg2) <{k = 16 : i32, m = 16 : i32, n = 16 : i32, subwordOffset = 0 : i32}> : (vector<8xf16>, vector<8xf16>, vector<8xf16>) -> vector<8xf16>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

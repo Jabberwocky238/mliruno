@@ -23,3 +23,35 @@ pub struct ToPtrOp<'a> {
     #[dtype(strip = "ptr.ptr")]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept to_ptr_doc {
+            input: r#"func.func @f(%memref: memref<f32, #ptr.generic_space>) {
+  %ptr1 = ptr.to_ptr %memref : memref<f32, #ptr.generic_space> -> !ptr.ptr<#ptr.generic_space>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: memref<f32, #ptr.generic_space>) {
+    %0 = ptr.to_ptr %arg0 : memref<f32, #ptr.generic_space> -> <#ptr.generic_space>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32, #ptr.generic_space>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: memref<f32, #ptr.generic_space>):
+    %0 = "ptr.to_ptr"(%arg0) : (memref<f32, #ptr.generic_space>) -> !ptr.ptr<#ptr.generic_space>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -19,3 +19,26 @@ pub struct SchedGroupBarrier<'a> {
     #[attr(name = "groupId", int = "i32")]
     pub group_id: Attribute<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept sched_group_barrier_doc {
+            input: r#"// Schedule group barrier with mask, size, and group id.
+rocdl.sched.group.barrier mfma_wmma, 1, 0
+"#,
+            custom: r#"module {
+  rocdl.sched.group.barrier mfma_wmma, 1, 0
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "rocdl.sched.group.barrier"() <{groupId = 0 : i32, mask = #rocdl<sched_group_mask mfma_wmma>, size = 1 : i32}> : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

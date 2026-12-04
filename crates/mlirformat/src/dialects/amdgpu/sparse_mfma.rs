@@ -75,3 +75,36 @@ pub struct SparseMFMAOp<'a> {
     pub sparse_idx_ty: Type<'a>,
     pub dest_d: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept sparse_mfma_doc {
+            input: r#"func.func @f(%matA: vector<4xf16>, %matB: vector<8xf16>, %matC: vector<4xf32>, %idx: vector<4xi8>) {
+    %0 = amdgpu.sparse_mfma 16x16x32 %matA * %matB + %matC sparse(%idx : vector<4xi8>)
+      : vector<4xf16>, vector<8xf16>, vector<4xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: vector<4xf16>, %arg1: vector<8xf16>, %arg2: vector<4xf32>, %arg3: vector<4xi8>) {
+    %0 = amdgpu.sparse_mfma 16x16x32 %arg0 * %arg1 + %arg2 sparse(%arg3 : vector<4xi8>) : vector<4xf16>, vector<8xf16>, vector<4xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xf16>, vector<8xf16>, vector<4xf32>, vector<4xi8>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: vector<4xf16>, %arg1: vector<8xf16>, %arg2: vector<4xf32>, %arg3: vector<4xi8>):
+    %0 = "amdgpu.sparse_mfma"(%arg0, %arg1, %arg2, %arg3) <{abid = 0 : i32, cbsz = 0 : i32, k = 32 : i32, m = 16 : i32, n = 16 : i32}> : (vector<4xf16>, vector<8xf16>, vector<4xf32>, vector<4xi8>) -> vector<4xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

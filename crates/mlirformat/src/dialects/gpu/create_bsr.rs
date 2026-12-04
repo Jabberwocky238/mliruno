@@ -65,3 +65,37 @@ pub struct CreateBsrOp<'a> {
     #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept create_bsr_doc {
+            input: r#"func.func @f(%dep: !gpu.async.token, %brows: index, %bcols: index, %bnnz: index, %rBlockSize: index, %cBlockSize: index, %bRowPos: memref<?xindex>, %bColIdxs: memref<?xindex>, %values: memref<?xf64>) {
+  %spmat, %token = gpu.create_bsr async [%dep]
+     %brows, %bcols, %bnnz, %rBlockSize, %cBlockSize,
+     %bRowPos, %bColIdxs, %values : memref<?xindex>, memref<?xindex>, memref<?xf64>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !gpu.async.token, %arg1: index, %arg2: index, %arg3: index, %arg4: index, %arg5: index, %arg6: memref<?xindex>, %arg7: memref<?xindex>, %arg8: memref<?xf64>) {
+    %spmat, %asyncToken = gpu.create_bsr async [%arg0] %arg1, %arg2, %arg3, %arg4, %arg5, %arg6, %arg7, %arg8 : memref<?xindex>, memref<?xindex>, memref<?xf64>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!gpu.async.token, index, index, index, index, index, memref<?xindex>, memref<?xindex>, memref<?xf64>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !gpu.async.token, %arg1: index, %arg2: index, %arg3: index, %arg4: index, %arg5: index, %arg6: memref<?xindex>, %arg7: memref<?xindex>, %arg8: memref<?xf64>):
+    %0:2 = "gpu.create_bsr"(%arg0, %arg1, %arg2, %arg3, %arg4, %arg5, %arg6, %arg7, %arg8) : (!gpu.async.token, index, index, index, index, index, memref<?xindex>, memref<?xindex>, memref<?xf64>) -> (!gpu.sparse.spmat_handle, !gpu.async.token)
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

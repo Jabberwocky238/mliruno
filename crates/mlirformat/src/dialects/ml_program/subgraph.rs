@@ -31,3 +31,36 @@ pub struct SubgraphOp<'a> {
     pub sym_visibility: Option<Attribute<'a>>,
     pub body: RegionId,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept subgraph_doc {
+            input: r#"ml_program.subgraph private @some_extern(i32) -> i32
+ml_program.subgraph @compute(%arg0 : i32) -> i32 {
+  ml_program.output %arg0 : i32
+}
+"#,
+            custom: r#"module {
+  ml_program.subgraph private @some_extern(i32) -> i32
+  ml_program.subgraph @compute(%arg0: i32) -> i32 {
+    ml_program.output %arg0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "ml_program.subgraph"() <{function_type = (i32) -> i32, sym_name = "some_extern", sym_visibility = "private"}> ({
+  }) : () -> ()
+  "ml_program.subgraph"() <{function_type = (i32) -> i32, sym_name = "compute"}> ({
+  ^bb0(%arg0: i32):
+    "ml_program.output"(%arg0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -40,3 +40,35 @@ pub struct ResultsOp<'a> {
     pub parent_ty: Type<'a>,
     pub val: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept results_doc {
+            input: r#"func.func @f(%operation: !pdl.operation) {
+  %results = pdl.results of %operation
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !pdl.operation) {
+    %0 = pdl.results of %arg0 
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!pdl.operation) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !pdl.operation):
+    %0 = "pdl.results"(%arg0) : (!pdl.operation) -> !pdl.range<value>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

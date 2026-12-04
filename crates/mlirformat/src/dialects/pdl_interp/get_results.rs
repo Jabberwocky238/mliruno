@@ -32,3 +32,37 @@ pub struct GetResultsOp<'a> {
     pub input_op_ty: Type<'a>,
     pub value: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept get_results_doc {
+            input: r#"func.func @f(%op: !pdl.operation) {
+  // Get the first group of results from an operation, and expect a single
+  // element.
+  %result = pdl_interp.get_results 0 of %op : !pdl.value
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !pdl.operation) {
+    %0 = pdl_interp.get_results 0 of %arg0 : !pdl.value
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!pdl.operation) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !pdl.operation):
+    %0 = "pdl_interp.get_results"(%arg0) <{index = 0 : i32}> : (!pdl.operation) -> !pdl.value
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

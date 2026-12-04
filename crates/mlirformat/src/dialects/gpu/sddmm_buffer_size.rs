@@ -50,3 +50,35 @@ pub struct SDDMMBufferSizeOp<'a> {
     #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept sddmm_buffer_size_doc {
+            input: r#"func.func @f(%dep: !gpu.async.token, %dnmatA: !gpu.sparse.dntensor_handle, %dnmatB: !gpu.sparse.dntensor_handle, %spmatC: !gpu.sparse.spmat_handle) {
+  %buffersz, %token = gpu.sddmm_buffer_size async [%dep] %dnmatA{TRANSPOSE}, %dnmatB{TRANSPOSE}, %spmatC into f32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !gpu.async.token, %arg1: !gpu.sparse.dntensor_handle, %arg2: !gpu.sparse.dntensor_handle, %arg3: !gpu.sparse.spmat_handle) {
+    %bufferSz, %asyncToken = gpu.sddmm_buffer_size async [%arg0] %arg1{TRANSPOSE}, %arg2{TRANSPOSE}, %arg3 into f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!gpu.async.token, !gpu.sparse.dntensor_handle, !gpu.sparse.dntensor_handle, !gpu.sparse.spmat_handle) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !gpu.async.token, %arg1: !gpu.sparse.dntensor_handle, %arg2: !gpu.sparse.dntensor_handle, %arg3: !gpu.sparse.spmat_handle):
+    %0:2 = "gpu.sddmm_buffer_size"(%arg0, %arg1, %arg2, %arg3) <{computeType = f32, modeA = #gpu<mat_transpose_mode TRANSPOSE>, modeB = #gpu<mat_transpose_mode TRANSPOSE>}> : (!gpu.async.token, !gpu.sparse.dntensor_handle, !gpu.sparse.dntensor_handle, !gpu.sparse.spmat_handle) -> (index, !gpu.async.token)
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

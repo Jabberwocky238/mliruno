@@ -29,3 +29,36 @@ pub struct DsAtomicBarrierArriveRtnOp<'a> {
     #[dtype(is = i64)]
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept ds_atomic_barrier_arrive_rtn_b64_doc {
+            input: r#"func.func @f(%ptr: !llvm.ptr<3>, %val: i64) {
+  // Atomic barrier arrive with return of old barrier state.
+  %res = rocdl.ds.atomic.barrier.arrive.rtn.b64 %ptr, %val : !llvm.ptr<3>, i64 -> i64
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<3>, %arg1: i64) {
+    %0 = rocdl.ds.atomic.barrier.arrive.rtn.b64 %arg0, %arg1 : !llvm.ptr<3>, i64 -> i64
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<3>, i64) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<3>, %arg1: i64):
+    %0 = "rocdl.ds.atomic.barrier.arrive.rtn.b64"(%arg0, %arg1) : (!llvm.ptr<3>, i64) -> i64
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

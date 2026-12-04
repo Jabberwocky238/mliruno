@@ -36,3 +36,43 @@ pub struct MaskedStoreOp<'a> {
     #[dtype(i1 = value_ty)]
     pub mask_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept masked_store_doc {
+            input: r#"func.func @f(%value: vector<4xf32>, %ptr: !ptr.ptr<#ptr.generic_space>, %mask: vector<4xi1>) {
+  // Masked store
+  ptr.masked_store %value, %ptr, %mask :
+    vector<4xf32>, !ptr.ptr<#ptr.generic_space>
+
+  // Masked store with alignment
+  ptr.masked_store %value, %ptr, %mask alignment = 8 :
+    vector<4xf32>, !ptr.ptr<#ptr.generic_space>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: vector<4xf32>, %arg1: !ptr.ptr<#ptr.generic_space>, %arg2: vector<4xi1>) {
+    ptr.masked_store %arg0, %arg1, %arg2 : vector<4xf32>, !ptr.ptr<#ptr.generic_space>
+    ptr.masked_store %arg0, %arg1, %arg2 alignment = 8 : vector<4xf32>, !ptr.ptr<#ptr.generic_space>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xf32>, !ptr.ptr<#ptr.generic_space>, vector<4xi1>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: vector<4xf32>, %arg1: !ptr.ptr<#ptr.generic_space>, %arg2: vector<4xi1>):
+    "ptr.masked_store"(%arg0, %arg1, %arg2) <{alignment = []}> : (vector<4xf32>, !ptr.ptr<#ptr.generic_space>, vector<4xi1>) -> ()
+    "ptr.masked_store"(%arg0, %arg1, %arg2) <{alignment = [8]}> : (vector<4xf32>, !ptr.ptr<#ptr.generic_space>, vector<4xi1>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -114,3 +114,36 @@ pub struct DPPOp<'a> {
     pub bound_ctrl: Option<Attribute<'a>>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept dpp_doc {
+            input: r#"func.func @f(%old: i32, %src: i32) {
+  // Swap adjacent pairs within each quad (lanes 0<->1, 2<->3, etc.)
+  %0 = amdgpu.dpp %old %src quad_perm( [1, 0, 3, 2] ) : i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i32, %arg1: i32) {
+    %0 = amdgpu.dpp %arg0 %arg1 quad_perm([1, 0, 3, 2]) : i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = "amdgpu.dpp"(%arg0, %arg1) <{bank_mask = 15 : i32, bound_ctrl = false, kind = #amdgpu<dpp_perm quad_perm>, permArgument = [1, 0, 3, 2], row_mask = 15 : i32}> : (i32, i32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

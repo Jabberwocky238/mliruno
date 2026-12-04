@@ -38,3 +38,36 @@ pub struct TileMulIOp<'a> {
     #[dtype(strip = "x86.amx.tile")]
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept amx_tile_muli_doc {
+            input: r#"func.func @f(%a: !x86.amx.tile<16x64xi8>, %b: !x86.amx.tile<16x64xi8>, %c: !x86.amx.tile<16x16xi32>) {
+    %0 = x86.amx.tile_muli %a zext, %b zext, %c
+      : !x86.amx.tile<16x64xi8>, !x86.amx.tile<16x64xi8>, !x86.amx.tile<16x16xi32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !x86.amx.tile<16x64xi8>, %arg1: !x86.amx.tile<16x64xi8>, %arg2: !x86.amx.tile<16x16xi32>) {
+    %0 = x86.amx.tile_muli %arg0 zext, %arg1 zext, %arg2 : !x86.amx.tile<16x64xi8>, !x86.amx.tile<16x64xi8>, !x86.amx.tile<16x16xi32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!x86.amx.tile<16x64xi8>, !x86.amx.tile<16x64xi8>, !x86.amx.tile<16x16xi32>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !x86.amx.tile<16x64xi8>, %arg1: !x86.amx.tile<16x64xi8>, %arg2: !x86.amx.tile<16x16xi32>):
+    %0 = "x86.amx.tile_muli"(%arg0, %arg1, %arg2) <{isZextLhs, isZextRhs}> : (!x86.amx.tile<16x64xi8>, !x86.amx.tile<16x64xi8>, !x86.amx.tile<16x16xi32>) -> !x86.amx.tile<16x16xi32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

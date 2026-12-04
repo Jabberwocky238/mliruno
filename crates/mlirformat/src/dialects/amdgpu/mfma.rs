@@ -72,3 +72,37 @@ pub struct MFMAOp<'a> {
     pub source_b_ty: Type<'a>,
     pub dest_d: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept mfma_doc {
+            input: r#"func.func @f(%matD: f32, %matE: f32, %matF: vector<32xf32>) {
+    %1 = amdgpu.mfma 32x32x1 %matD * %matE + %matF
+      { abid = 1 : i32, cbsz = 1 : i32, blocks = 2 : i32 }
+      blgp = bcast_second_32 : f32, f32, vector<32xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: f32, %arg1: f32, %arg2: vector<32xf32>) {
+    %0 = amdgpu.mfma 32x32x1 %arg0 * %arg1 + %arg2 {abid = 1 : i32, blocks = 2 : i32, cbsz = 1 : i32} blgp = bcast_second_32 : f32, f32, vector<32xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f32, vector<32xf32>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: f32, %arg1: f32, %arg2: vector<32xf32>):
+    %0 = "amdgpu.mfma"(%arg0, %arg1, %arg2) <{abid = 1 : i32, blgp = #rocdl<mfma_perm_b bcast_second_32>, blocks = 2 : i32, cbsz = 1 : i32, k = 1 : i32, m = 32 : i32, n = 32 : i32}> : (f32, f32, vector<32xf32>) -> vector<32xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

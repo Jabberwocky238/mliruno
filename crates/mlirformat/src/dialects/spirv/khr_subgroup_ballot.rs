@@ -37,3 +37,35 @@ pub struct KHRSubgroupBallotOp<'a> {
     pub predicate_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept khr_subgroupballot_doc {
+            input: r#"func.func @f(%predicate: i1) {
+  %0 = spirv.KHR.SubgroupBallot %predicate : vector<4xi32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: i1) {
+    %0 = spirv.KHR.SubgroupBallot %arg0 : vector<4xi32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i1):
+    %0 = "spirv.KHR.SubgroupBallot"(%arg0) : (i1) -> vector<4xi32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

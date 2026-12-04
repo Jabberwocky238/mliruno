@@ -38,3 +38,38 @@ pub struct SubgroupMmaExtractThreadLocalOp<'a> {
     #[dtype(el = matrix_ty)]
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept subgroup_mma_extract_thread_local_doc {
+            input: r#"func.func @f(%m: !gpu.mma_matrix<16x16xf32, "AOp">) {
+  %c0 = arith.constant 0 : index
+  %val = gpu.subgroup_mma_extract_thread_local %m[%c0] : !gpu.mma_matrix<16x16xf32, "AOp"> -> f32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !gpu.mma_matrix<16x16xf32, "AOp">) {
+    %c0 = arith.constant 0 : index
+    %0 = gpu.subgroup_mma_extract_thread_local %arg0[%c0] : !gpu.mma_matrix<16x16xf32, "AOp"> -> f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!gpu.mma_matrix<16x16xf32, "AOp">) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !gpu.mma_matrix<16x16xf32, "AOp">):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "gpu.subgroup_mma_extract_thread_local"(%arg0, %0) : (!gpu.mma_matrix<16x16xf32, "AOp">, index) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

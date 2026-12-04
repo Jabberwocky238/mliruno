@@ -24,3 +24,25 @@ pub struct TypesOp<'a> {
     #[dtype(is = "!pdl.range<type>", strip = "pdl.range")]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept types_doc {
+            input: r#"%types = pdl.types : [i32, i64, i32]
+"#,
+            custom: r#"module {
+  %0 = pdl.types : [i32, i64, i32]
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  %0 = "pdl.types"() <{constantTypes = [i32, i64, i32]}> : () -> !pdl.range<type>
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -66,3 +66,84 @@ impl Parse for ExpressionOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept expression_doc {
+            input: r#"emitc.func @do_example() {
+  %counter = "emitc.variable"() <{value = 0 : i32}> : () -> !emitc.lvalue<i32>
+  %end = emitc.literal "10" : i32
+  %step = emitc.literal "1" : i32
+
+  emitc.do {
+    // Print current value
+    %val = emitc.load %counter : !emitc.lvalue<i32>
+    emitc.verbatim "printf(\"%d\\n\", {});" args %val : i32
+
+    // Increment counter
+    %new_val = emitc.add %val, %step : (i32, i32) -> i32
+    "emitc.assign"(%counter, %new_val) : (!emitc.lvalue<i32>, i32) -> ()
+  } while {
+    %condition = emitc.expression %counter, %end : (!emitc.lvalue<i32>, i32) -> i1 {
+      %current = emitc.load %counter : !emitc.lvalue<i32>
+      %cmp_res = emitc.cmp lt, %current, %end : (i32, i32) -> i1
+      emitc.yield %cmp_res : i1
+    }
+    emitc.yield %condition : i1
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  emitc.func @do_example() {
+    %0 = "emitc.variable"() <{value = 0 : i32}> : () -> !emitc.lvalue<i32>
+    %1 = literal "10" : i32
+    %2 = literal "1" : i32
+    do {
+      %3 = load %0 : <i32>
+      verbatim "printf(\22%d\\n\22, {});" args %3 : i32
+      %4 = add %3, %2 : (i32, i32) -> i32
+      assign %4 : i32 to %0 : <i32>
+    } while {
+      %3 = expression %0, %1 : (!emitc.lvalue<i32>, i32) -> i1 {
+        %4 = load %0 : <i32>
+        %5 = cmp lt, %4, %1 : (i32, i32) -> i1
+        yield %5 : i1
+      }
+      yield %3 : i1
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "emitc.func"() <{function_type = () -> (), sym_name = "do_example"}> ({
+    %0 = "emitc.variable"() <{value = 0 : i32}> : () -> !emitc.lvalue<i32>
+    %1 = "emitc.literal"() <{value = "10"}> : () -> i32
+    %2 = "emitc.literal"() <{value = "1"}> : () -> i32
+    "emitc.do"() ({
+      %6 = "emitc.load"(%0) : (!emitc.lvalue<i32>) -> i32
+      "emitc.verbatim"(%6) <{value = "printf(\22%d\\n\22, {});"}> : (i32) -> ()
+      %7 = "emitc.add"(%6, %2) : (i32, i32) -> i32
+      "emitc.assign"(%0, %7) : (!emitc.lvalue<i32>, i32) -> ()
+    }, {
+      %3 = "emitc.expression"(%0, %1) ({
+      ^bb0(%arg0: !emitc.lvalue<i32>, %arg1: i32):
+        %4 = "emitc.load"(%arg0) : (!emitc.lvalue<i32>) -> i32
+        %5 = "emitc.cmp"(%4, %arg1) <{predicate = 2 : i64}> : (i32, i32) -> i1
+        "emitc.yield"(%5) : (i1) -> ()
+      }) : (!emitc.lvalue<i32>, i32) -> i1
+      "emitc.yield"(%3) : (i1) -> ()
+    }) : () -> ()
+    "emitc.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

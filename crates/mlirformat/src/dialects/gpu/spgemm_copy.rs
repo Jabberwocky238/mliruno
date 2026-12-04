@@ -50,3 +50,35 @@ pub struct SpGEMMCopyOp<'a> {
     #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept spgemm_copy_doc {
+            input: r#"func.func @f(%spmatA: !gpu.sparse.spmat_handle, %spmatB: !gpu.sparse.spmat_handle, %spmatC: !gpu.sparse.spmat_handle, %spgemmDesc: !gpu.sparse.spgemmop_handle) {
+  gpu.spgemm_copy %spmatA, %spmatB, %spmatC, %spgemmDesc: f32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !gpu.sparse.spmat_handle, %arg1: !gpu.sparse.spmat_handle, %arg2: !gpu.sparse.spmat_handle, %arg3: !gpu.sparse.spgemmop_handle) {
+    gpu.spgemm_copy  %arg0, %arg1, %arg2, %arg3 : f32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!gpu.sparse.spmat_handle, !gpu.sparse.spmat_handle, !gpu.sparse.spmat_handle, !gpu.sparse.spgemmop_handle) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !gpu.sparse.spmat_handle, %arg1: !gpu.sparse.spmat_handle, %arg2: !gpu.sparse.spmat_handle, %arg3: !gpu.sparse.spgemmop_handle):
+    "gpu.spgemm_copy"(%arg3, %arg0, %arg1, %arg2) <{computeType = f32, modeA = #gpu<mat_transpose_mode NON_TRANSPOSE>, modeB = #gpu<mat_transpose_mode NON_TRANSPOSE>}> : (!gpu.sparse.spgemmop_handle, !gpu.sparse.spmat_handle, !gpu.sparse.spmat_handle, !gpu.sparse.spmat_handle) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

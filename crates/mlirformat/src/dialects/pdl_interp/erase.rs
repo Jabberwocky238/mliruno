@@ -19,3 +19,35 @@ pub struct EraseOp<'a> {
     #[dtype(is = "!pdl.operation")]
     pub input_op_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept erase_doc {
+            input: r#"func.func @f(%root: !pdl.operation) {
+  pdl_interp.erase %root
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !pdl.operation) {
+    pdl_interp.erase %arg0
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!pdl.operation) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !pdl.operation):
+    "pdl_interp.erase"(%arg0) : (!pdl.operation) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

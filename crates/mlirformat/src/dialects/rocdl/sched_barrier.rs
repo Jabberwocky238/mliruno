@@ -21,3 +21,31 @@ pub struct SchedBarrier<'a> {
     #[attr(dialect = "rocdl<sched_group_mask")]
     pub mask: Attribute<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept sched_barrier_doc {
+            input: r#"// Scheduling barrier with no instructions allowed to cross.
+rocdl.sched.barrier none
+
+// Allow VALU and all VMEM instructions to cross.
+rocdl.sched.barrier valu|all_vmem
+"#,
+            custom: r#"module {
+  rocdl.sched.barrier none
+  rocdl.sched.barrier valu|all_vmem
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "rocdl.sched.barrier"() <{mask = #rocdl<sched_group_mask none>}> : () -> ()
+  "rocdl.sched.barrier"() <{mask = #rocdl<sched_group_mask valu|all_vmem>}> : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

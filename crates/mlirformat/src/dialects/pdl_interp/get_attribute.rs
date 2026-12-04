@@ -22,3 +22,35 @@ pub struct GetAttributeOp<'a> {
     #[dtype(is = "!pdl.attribute")]
     pub attribute: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept get_attribute_doc {
+            input: r#"func.func @f(%op: !pdl.operation) {
+  %attr = pdl_interp.get_attribute "attr" of %op
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !pdl.operation) {
+    %0 = pdl_interp.get_attribute "attr" of %arg0
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!pdl.operation) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !pdl.operation):
+    %0 = "pdl_interp.get_attribute"(%arg0) <{name = "attr"}> : (!pdl.operation) -> !pdl.attribute
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

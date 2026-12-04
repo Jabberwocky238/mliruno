@@ -46,3 +46,41 @@ pub struct TensorStoreFromLDSOp<'a> {
     #[dtype(is = "vector<8xi32>")]
     pub dgroup4_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept tensor_store_from_lds_doc {
+            input: r#"func.func @f(%dg0: vector<4xi32>, %dg1: vector<8xi32>, %dg2: vector<4xi32>, %dg3: vector<4xi32>, %dg4: vector<8xi32>) {
+  // Tensor load from global memory to LDS using 4 descriptor groups.
+  rocdl.tensor.load.to.lds %dg0, %dg1, %dg2, %dg3, %dg4, 0 : vector<4xi32>, vector<8xi32>
+
+  // Tensor store from LDS to global memory using 4 descriptor groups.
+  rocdl.tensor.store.from.lds %dg0, %dg1, %dg2, %dg3, %dg4, 0 : vector<4xi32>, vector<8xi32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: vector<4xi32>, %arg1: vector<8xi32>, %arg2: vector<4xi32>, %arg3: vector<4xi32>, %arg4: vector<8xi32>) {
+    rocdl.tensor.load.to.lds %arg0, %arg1, %arg2, %arg3, %arg4, 0 : vector<4xi32>, vector<8xi32>
+    rocdl.tensor.store.from.lds %arg0, %arg1, %arg2, %arg3, %arg4, 0 : vector<4xi32>, vector<8xi32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xi32>, vector<8xi32>, vector<4xi32>, vector<4xi32>, vector<8xi32>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: vector<4xi32>, %arg1: vector<8xi32>, %arg2: vector<4xi32>, %arg3: vector<4xi32>, %arg4: vector<8xi32>):
+    "rocdl.tensor.load.to.lds"(%arg0, %arg1, %arg2, %arg3, %arg4) <{cachePolicy = 0 : i32}> : (vector<4xi32>, vector<8xi32>, vector<4xi32>, vector<4xi32>, vector<8xi32>) -> ()
+    "rocdl.tensor.store.from.lds"(%arg0, %arg1, %arg2, %arg3, %arg4) <{cachePolicy = 0 : i32}> : (vector<4xi32>, vector<8xi32>, vector<4xi32>, vector<4xi32>, vector<8xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

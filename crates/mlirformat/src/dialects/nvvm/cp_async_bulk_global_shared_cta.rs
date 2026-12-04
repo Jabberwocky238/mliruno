@@ -55,3 +55,54 @@ pub struct CpAsyncBulkSharedCTAToGlobalOp<'a> {
     #[dtype(is = i16)]
     pub byte_mask_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept cp_async_bulk_global_shared_cta_doc {
+            input: r#"func.func @f(%dst: !llvm.ptr<1>, %src: !llvm.ptr<3>, %size: i32, %ch: i64, %mask: i16) {
+    nvvm.cp.async.bulk.global.shared.cta %dst, %src, %size
+        : !llvm.ptr<1>, !llvm.ptr<3>
+
+    // with l2_cache_hint
+    nvvm.cp.async.bulk.global.shared.cta %dst, %src, %size l2_cache_hint = %ch
+        : !llvm.ptr<1>, !llvm.ptr<3>
+
+    // with byte_mask
+    nvvm.cp.async.bulk.global.shared.cta %dst, %src, %size byte_mask = %mask
+        : !llvm.ptr<1>, !llvm.ptr<3>
+
+    // with both l2_cache_hint and byte_mask
+    nvvm.cp.async.bulk.global.shared.cta %dst, %src, %size l2_cache_hint = %ch byte_mask = %mask
+        : !llvm.ptr<1>, !llvm.ptr<3>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>, %arg2: i32, %arg3: i64, %arg4: i16) {
+    nvvm.cp.async.bulk.global.shared.cta %arg0, %arg1, %arg2 : <1>, <3>
+    nvvm.cp.async.bulk.global.shared.cta %arg0, %arg1, %arg2 l2_cache_hint = %arg3 : <1>, <3>
+    nvvm.cp.async.bulk.global.shared.cta %arg0, %arg1, %arg2 byte_mask = %arg4 : <1>, <3>
+    nvvm.cp.async.bulk.global.shared.cta %arg0, %arg1, %arg2 l2_cache_hint = %arg3 byte_mask = %arg4 : <1>, <3>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>, !llvm.ptr<3>, i32, i64, i16) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>, %arg2: i32, %arg3: i64, %arg4: i16):
+    "nvvm.cp.async.bulk.global.shared.cta"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 1, 1, 1, 0, 0>}> : (!llvm.ptr<1>, !llvm.ptr<3>, i32) -> ()
+    "nvvm.cp.async.bulk.global.shared.cta"(%arg0, %arg1, %arg2, %arg3) <{operandSegmentSizes = array<i32: 1, 1, 1, 1, 0>}> : (!llvm.ptr<1>, !llvm.ptr<3>, i32, i64) -> ()
+    "nvvm.cp.async.bulk.global.shared.cta"(%arg0, %arg1, %arg2, %arg4) <{operandSegmentSizes = array<i32: 1, 1, 1, 0, 1>}> : (!llvm.ptr<1>, !llvm.ptr<3>, i32, i16) -> ()
+    "nvvm.cp.async.bulk.global.shared.cta"(%arg0, %arg1, %arg2, %arg3, %arg4) <{operandSegmentSizes = array<i32: 1, 1, 1, 1, 1>}> : (!llvm.ptr<1>, !llvm.ptr<3>, i32, i64, i16) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

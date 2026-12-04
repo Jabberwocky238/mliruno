@@ -20,3 +20,25 @@ pub struct ConstWitnessOp<'a> {
     #[dtype(is = "!shape.witness")]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept const_witness_doc {
+            input: r#"%w1 = shape.const_witness true
+"#,
+            custom: r#"module {
+  %0 = shape.const_witness true
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  %0 = "shape.const_witness"() <{passing = true}> : () -> !shape.witness
+}) : () -> ()
+
+"#,
+        }
+    }
+}

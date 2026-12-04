@@ -25,3 +25,25 @@ pub struct ClusterIdOp<'a> {
     #[dtype(is = index)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept cluster_id_doc {
+            input: r#"%cIdY = gpu.cluster_id y
+"#,
+            custom: r#"module {
+  %cluster_id_y = gpu.cluster_id y
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  %0 = "gpu.cluster_id"() <{dimension = #gpu<dim y>}> : () -> index
+}) : () -> ()
+
+"#,
+        }
+    }
+}

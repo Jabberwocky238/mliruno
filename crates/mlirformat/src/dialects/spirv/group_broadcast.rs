@@ -42,3 +42,35 @@ pub struct GroupBroadcastOp<'a> {
     pub localid_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept groupbroadcast_doc {
+            input: r#"func.func @f(%scalar_value: f32, %scalar_localid: i32) {
+  %0 = spirv.GroupBroadcast <Subgroup> %scalar_value, %scalar_localid : f32, i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: f32, %arg1: i32) {
+    %0 = spirv.GroupBroadcast <Subgroup> %arg0, %arg1 : f32, i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: f32, %arg1: i32):
+    %0 = "spirv.GroupBroadcast"(%arg0, %arg1) <{execution_scope = #spirv.scope<Subgroup>}> : (f32, i32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -40,3 +40,35 @@ pub struct INTELSubgroupBlockWriteOp<'a> {
     pub ptr_ty: Type<'a>,
     pub value_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept intel_subgroupblockwrite_doc {
+            input: r#"func.func @f(%ptr: !spirv.ptr<i32, StorageBuffer>, %value: i32) {
+  spirv.INTEL.SubgroupBlockWrite "StorageBuffer" %ptr, %value : i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !spirv.ptr<i32, StorageBuffer>, %arg1: i32) {
+    spirv.INTEL.SubgroupBlockWrite %arg0, %arg1 : i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!spirv.ptr<i32, StorageBuffer>, i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !spirv.ptr<i32, StorageBuffer>, %arg1: i32):
+    "spirv.INTEL.SubgroupBlockWrite"(%arg0, %arg1) : (!spirv.ptr<i32, StorageBuffer>, i32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

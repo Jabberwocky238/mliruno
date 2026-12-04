@@ -43,3 +43,39 @@ pub struct SubgroupMmaInsertThreadLocalOp<'a> {
     pub indices_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept subgroup_mma_insert_thread_local_doc {
+            input: r#"func.func @f(%val: f16, %m: !gpu.mma_matrix<16x16xf16, "COp">) {
+  %c0 = arith.constant 0 : index
+  %s0 = gpu.subgroup_mma_insert_thread_local %val, %m[%c0] : f16, !gpu.mma_matrix<16x16xf16, "COp">
+          -> !gpu.mma_matrix<16x16xf16, "COp">
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: f16, %arg1: !gpu.mma_matrix<16x16xf16, "COp">) {
+    %c0 = arith.constant 0 : index
+    %0 = gpu.subgroup_mma_insert_thread_local %arg0, %arg1[%c0] : f16, !gpu.mma_matrix<16x16xf16, "COp"> -> !gpu.mma_matrix<16x16xf16, "COp">
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f16, !gpu.mma_matrix<16x16xf16, "COp">) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: f16, %arg1: !gpu.mma_matrix<16x16xf16, "COp">):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "gpu.subgroup_mma_insert_thread_local"(%arg0, %arg1, %0) : (f16, !gpu.mma_matrix<16x16xf16, "COp">, index) -> !gpu.mma_matrix<16x16xf16, "COp">
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

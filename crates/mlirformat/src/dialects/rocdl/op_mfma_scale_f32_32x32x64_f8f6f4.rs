@@ -49,3 +49,49 @@ pub struct mfma_scale_f32_32x32x64_f8f6f4<'a> {
     pub scale_b_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept mfma_scale_f32_32x32x64_f8f6f4_doc {
+            input: r#"func.func @f(%a: vector<8xi32>, %c: vector<16xf32>, %scaleA: i32, %scaleB: i32, %b6: vector<6xi32>) {
+  // Scaled MFMA with fp8 * fp8 inputs.
+  %r0 = rocdl.mfma.scale.f32.32x32x64.f8f6f4 %a, %a, %c, fp8_e4m3, fp8_e4m3, 0, %scaleA, 0, %scaleB :
+    (vector<8xi32>, vector<8xi32>, vector<16xf32>, i32, i32) -> vector<16xf32>
+
+  // Scaled MFMA with fp8 * bf8 inputs.
+  %r1 = rocdl.mfma.scale.f32.32x32x64.f8f6f4 %a, %a, %c, fp8_e4m3, fp8_e5m2, 0, %scaleA, 0, %scaleB :
+    (vector<8xi32>, vector<8xi32>, vector<16xf32>, i32, i32) -> vector<16xf32>
+
+  // Scaled MFMA with fp8 * fp6 inputs (6xi32 operand B).
+  %r2 = rocdl.mfma.scale.f32.32x32x64.f8f6f4 %a, %b6, %c, fp8_e4m3, fp6_e2m3, 0, %scaleA, 0, %scaleB :
+    (vector<8xi32>, vector<6xi32>, vector<16xf32>, i32, i32) -> vector<16xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: vector<8xi32>, %arg1: vector<16xf32>, %arg2: i32, %arg3: i32, %arg4: vector<6xi32>) {
+    %0 = rocdl.mfma.scale.f32.32x32x64.f8f6f4 %arg0, %arg0, %arg1, fp8_e4m3, fp8_e4m3, 0, %arg2, 0, %arg3 : (vector<8xi32>, vector<8xi32>, vector<16xf32>, i32, i32) -> vector<16xf32>
+    %1 = rocdl.mfma.scale.f32.32x32x64.f8f6f4 %arg0, %arg0, %arg1, fp8_e4m3, fp8_e5m2, 0, %arg2, 0, %arg3 : (vector<8xi32>, vector<8xi32>, vector<16xf32>, i32, i32) -> vector<16xf32>
+    %2 = rocdl.mfma.scale.f32.32x32x64.f8f6f4 %arg0, %arg4, %arg1, fp8_e4m3, fp6_e2m3, 0, %arg2, 0, %arg3 : (vector<8xi32>, vector<6xi32>, vector<16xf32>, i32, i32) -> vector<16xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<8xi32>, vector<16xf32>, i32, i32, vector<6xi32>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: vector<8xi32>, %arg1: vector<16xf32>, %arg2: i32, %arg3: i32, %arg4: vector<6xi32>):
+    %0 = "rocdl.mfma.scale.f32.32x32x64.f8f6f4"(%arg0, %arg0, %arg1, %arg2, %arg3) <{blgp = #rocdl<matrix_format fp8_e4m3>, cbsz = #rocdl<matrix_format fp8_e4m3>, opselA = 0 : i32, opselB = 0 : i32}> : (vector<8xi32>, vector<8xi32>, vector<16xf32>, i32, i32) -> vector<16xf32>
+    %1 = "rocdl.mfma.scale.f32.32x32x64.f8f6f4"(%arg0, %arg0, %arg1, %arg2, %arg3) <{blgp = #rocdl<matrix_format fp8_e5m2>, cbsz = #rocdl<matrix_format fp8_e4m3>, opselA = 0 : i32, opselB = 0 : i32}> : (vector<8xi32>, vector<8xi32>, vector<16xf32>, i32, i32) -> vector<16xf32>
+    %2 = "rocdl.mfma.scale.f32.32x32x64.f8f6f4"(%arg0, %arg4, %arg1, %arg2, %arg3) <{blgp = #rocdl<matrix_format fp6_e2m3>, cbsz = #rocdl<matrix_format fp8_e4m3>, opselA = 0 : i32, opselB = 0 : i32}> : (vector<8xi32>, vector<6xi32>, vector<16xf32>, i32, i32) -> vector<16xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

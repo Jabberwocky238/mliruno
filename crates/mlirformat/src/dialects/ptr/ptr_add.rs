@@ -43,3 +43,54 @@ pub struct PtrAddOp<'a> {
     #[dtype(spread = base_ty, by = offset_ty)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept ptr_add_doc {
+            input: r#"func.func @f(%x: !ptr.ptr<#ptr.generic_space>, %off: i32, %ptrs: vector<4x!ptr.ptr<#ptr.generic_space>>, %offs: vector<4xi32>) {
+  // Scalar base and offset
+  %x_off  = ptr.ptr_add %x, %off : !ptr.ptr<#ptr.generic_space>, i32
+  %x_off0 = ptr.ptr_add nusw %x, %off : !ptr.ptr<#ptr.generic_space>, i32
+
+  // Shaped base with scalar offset
+  %ptrs_off = ptr.ptr_add %ptrs, %off : vector<4x!ptr.ptr<#ptr.generic_space>>, i32
+
+  // Scalar base with shaped offset
+  %x_offs = ptr.ptr_add %x, %offs : !ptr.ptr<#ptr.generic_space>, vector<4xi32>
+
+  // Both base and offset are shaped
+  %ptrs_offs = ptr.ptr_add %ptrs, %offs : vector<4x!ptr.ptr<#ptr.generic_space>>, vector<4xi32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !ptr.ptr<#ptr.generic_space>, %arg1: i32, %arg2: vector<4x!ptr.ptr<#ptr.generic_space>>, %arg3: vector<4xi32>) {
+    %0 = ptr.ptr_add %arg0, %arg1 : !ptr.ptr<#ptr.generic_space>, i32
+    %1 = ptr.ptr_add nusw %arg0, %arg1 : !ptr.ptr<#ptr.generic_space>, i32
+    %2 = ptr.ptr_add %arg2, %arg1 : vector<4x!ptr.ptr<#ptr.generic_space>>, i32
+    %3 = ptr.ptr_add %arg0, %arg3 : !ptr.ptr<#ptr.generic_space>, vector<4xi32>
+    %4 = ptr.ptr_add %arg2, %arg3 : vector<4x!ptr.ptr<#ptr.generic_space>>, vector<4xi32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!ptr.ptr<#ptr.generic_space>, i32, vector<4x!ptr.ptr<#ptr.generic_space>>, vector<4xi32>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !ptr.ptr<#ptr.generic_space>, %arg1: i32, %arg2: vector<4x!ptr.ptr<#ptr.generic_space>>, %arg3: vector<4xi32>):
+    %0 = "ptr.ptr_add"(%arg0, %arg1) <{flags = 0 : i32}> : (!ptr.ptr<#ptr.generic_space>, i32) -> !ptr.ptr<#ptr.generic_space>
+    %1 = "ptr.ptr_add"(%arg0, %arg1) <{flags = 1 : i32}> : (!ptr.ptr<#ptr.generic_space>, i32) -> !ptr.ptr<#ptr.generic_space>
+    %2 = "ptr.ptr_add"(%arg2, %arg1) <{flags = 0 : i32}> : (vector<4x!ptr.ptr<#ptr.generic_space>>, i32) -> vector<4x!ptr.ptr<#ptr.generic_space>>
+    %3 = "ptr.ptr_add"(%arg0, %arg3) <{flags = 0 : i32}> : (!ptr.ptr<#ptr.generic_space>, vector<4xi32>) -> vector<4x!ptr.ptr<#ptr.generic_space>>
+    %4 = "ptr.ptr_add"(%arg2, %arg3) <{flags = 0 : i32}> : (vector<4x!ptr.ptr<#ptr.generic_space>>, vector<4xi32>) -> vector<4x!ptr.ptr<#ptr.generic_space>>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

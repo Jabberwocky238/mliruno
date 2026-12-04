@@ -18,3 +18,35 @@ pub struct DsBarrierStatePendingCountOp<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept ds_barrier_state_pending_count_doc {
+            input: r#"func.func @f(%state: !amdgpu.ds_barrier_state) {
+  %pending = amdgpu.ds_barrier_state_pending_count %state : !amdgpu.ds_barrier_state -> i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !amdgpu.ds_barrier_state) {
+    %0 = amdgpu.ds_barrier_state_pending_count %arg0 : !amdgpu.ds_barrier_state -> i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!amdgpu.ds_barrier_state) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !amdgpu.ds_barrier_state):
+    %0 = "amdgpu.ds_barrier_state_pending_count"(%arg0) : (!amdgpu.ds_barrier_state) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

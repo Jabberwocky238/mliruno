@@ -25,3 +25,25 @@ pub struct ClusterDimOp<'a> {
     #[dtype(is = index)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept cluster_dim_doc {
+            input: r#"%cDimX = gpu.cluster_dim x
+"#,
+            custom: r#"module {
+  %cluster_dim_x = gpu.cluster_dim x
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  %0 = "gpu.cluster_dim"() <{dimension = #gpu<dim x>}> : () -> index
+}) : () -> ()
+
+"#,
+        }
+    }
+}

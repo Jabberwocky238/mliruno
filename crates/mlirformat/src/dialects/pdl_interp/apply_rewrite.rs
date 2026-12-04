@@ -29,3 +29,36 @@ pub struct ApplyRewriteOp<'a> {
     pub args_ty: Vec<Type<'a>>,
     pub results: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept apply_rewrite_doc {
+            input: r#"func.func @f(%root: !pdl.operation) {
+  // Rewriter operating solely on the root operation.
+  pdl_interp.apply_rewrite "rewriter"(%root : !pdl.operation)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !pdl.operation) {
+    pdl_interp.apply_rewrite "rewriter"(%arg0 : !pdl.operation)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!pdl.operation) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !pdl.operation):
+    "pdl_interp.apply_rewrite"(%arg0) <{name = "rewriter"}> : (!pdl.operation) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

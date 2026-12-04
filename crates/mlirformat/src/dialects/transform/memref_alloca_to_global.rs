@@ -57,3 +57,38 @@ pub struct MemRefAllocaToGlobalOp<'a> {
     pub get_global: Type<'a>,
     pub global: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept memref_alloca_to_global_doc {
+            input: r#"func.func @f(%alloca: !transform.op<"memref.alloca">) {
+  %get_global, %global =
+      transform.memref.alloca_to_global %alloca
+        : (!transform.op<"memref.alloca">)
+          -> (!transform.any_op, !transform.any_op)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !transform.op<"memref.alloca">) {
+    %getGlobal, %global = transform.memref.alloca_to_global %arg0 : (!transform.op<"memref.alloca">) -> (!transform.any_op, !transform.any_op)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!transform.op<"memref.alloca">) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !transform.op<"memref.alloca">):
+    %0:2 = "transform.memref.alloca_to_global"(%arg0) : (!transform.op<"memref.alloca">) -> (!transform.any_op, !transform.any_op)
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

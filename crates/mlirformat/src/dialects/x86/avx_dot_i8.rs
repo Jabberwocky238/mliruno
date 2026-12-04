@@ -29,3 +29,35 @@ pub struct DotInt8Op<'a> {
     pub a_ty: Type<'a>,
     pub dst: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept avx_dot_i8_doc {
+            input: r#"func.func @f(%w: vector<8xi32>, %a: vector<32xi8>, %b: vector<32xi8>) {
+  %dst = x86.avx.dot.i8 %w, %a, %b : vector<32xi8> -> vector<8xi32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: vector<8xi32>, %arg1: vector<32xi8>, %arg2: vector<32xi8>) {
+    %0 = x86.avx.dot.i8 %arg0, %arg1, %arg2 : vector<32xi8> -> vector<8xi32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<8xi32>, vector<32xi8>, vector<32xi8>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: vector<8xi32>, %arg1: vector<32xi8>, %arg2: vector<32xi8>):
+    %0 = "x86.avx.dot.i8"(%arg0, %arg1, %arg2) : (vector<8xi32>, vector<32xi8>, vector<32xi8>) -> vector<8xi32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

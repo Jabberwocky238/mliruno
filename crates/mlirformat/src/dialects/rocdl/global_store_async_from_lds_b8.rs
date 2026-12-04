@@ -29,3 +29,36 @@ pub struct GlobalStoreAsyncFromLDSB8Op<'a> {
     #[dtype(is = "!llvm.ptr<3>", strip = "llvm.ptr")]
     pub lds_ptr_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept global_store_async_from_lds_b8_doc {
+            input: r#"func.func @f(%dst: !llvm.ptr<1>, %src: !llvm.ptr<3>) {
+  // Async 8-bit store from LDS to global.
+  rocdl.global.store.async.from.lds.b8 %dst, %src, 0, 0 : !llvm.ptr<1>, !llvm.ptr<3>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>) {
+    rocdl.global.store.async.from.lds.b8 %arg0, %arg1, 0, 0 : !llvm.ptr<1>, !llvm.ptr<3>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr<1>, !llvm.ptr<3>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: !llvm.ptr<3>):
+    "rocdl.global.store.async.from.lds.b8"(%arg0, %arg1) <{aux = 0 : i32, offset = 0 : i32}> : (!llvm.ptr<1>, !llvm.ptr<3>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

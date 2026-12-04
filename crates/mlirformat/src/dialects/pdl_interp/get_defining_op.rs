@@ -21,3 +21,35 @@ pub struct GetDefiningOpOp<'a> {
     #[dtype(is = "!pdl.operation")]
     pub input_op: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept get_defining_op_doc {
+            input: r#"func.func @f(%value: !pdl.value) {
+  %op = pdl_interp.get_defining_op of %value : !pdl.value
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !pdl.value) {
+    %0 = pdl_interp.get_defining_op of %arg0 : !pdl.value
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!pdl.value) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !pdl.value):
+    %0 = "pdl_interp.get_defining_op"(%arg0) : (!pdl.value) -> !pdl.operation
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

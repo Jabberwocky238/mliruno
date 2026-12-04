@@ -35,3 +35,43 @@ pub struct ScatterOp<'a> {
     #[dtype(i1 = value_ty)]
     pub mask_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept scatter_doc {
+            input: r#"func.func @f(%value: vector<4xf32>, %ptrs: vector<4x!ptr.ptr<#ptr.generic_space>>, %mask: vector<4xi1>) {
+  // Scatter values to multiple memory locations
+  ptr.scatter %value, %ptrs, %mask :
+    vector<4xf32>, vector<4x!ptr.ptr<#ptr.generic_space>>
+
+  // Scatter with alignment
+  ptr.scatter %value, %ptrs, %mask alignment = 8 :
+    vector<4xf32>, vector<4x!ptr.ptr<#ptr.generic_space>>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: vector<4xf32>, %arg1: vector<4x!ptr.ptr<#ptr.generic_space>>, %arg2: vector<4xi1>) {
+    ptr.scatter %arg0, %arg1, %arg2 : vector<4xf32>, vector<4x!ptr.ptr<#ptr.generic_space>>
+    ptr.scatter %arg0, %arg1, %arg2 alignment = 8 : vector<4xf32>, vector<4x!ptr.ptr<#ptr.generic_space>>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xf32>, vector<4x!ptr.ptr<#ptr.generic_space>>, vector<4xi1>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: vector<4xf32>, %arg1: vector<4x!ptr.ptr<#ptr.generic_space>>, %arg2: vector<4xi1>):
+    "ptr.scatter"(%arg0, %arg1, %arg2) <{alignment = []}> : (vector<4xf32>, vector<4x!ptr.ptr<#ptr.generic_space>>, vector<4xi1>) -> ()
+    "ptr.scatter"(%arg0, %arg1, %arg2) <{alignment = [8]}> : (vector<4xf32>, vector<4x!ptr.ptr<#ptr.generic_space>>, vector<4xi1>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

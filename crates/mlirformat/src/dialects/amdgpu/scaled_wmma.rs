@@ -76,3 +76,47 @@ pub struct ScaledWMMAOp<'a> {
     pub scale_b_ty: Type<'a>,
     pub dest_d: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept scaled_wmma_doc {
+            input: r#"func.func @f(%scaleVecA: vector<4xf8E8M0FNU>, %matA: vector<64xf8E4M3FN>, %scaleVecB: vector<4xf8E8M0FNU>, %matB: vector<64xf8E4M3FN>, %matC: vector<8xf32>, %scaleVecD: vector<8xf8E4M3FN>, %matD: vector<128xf4E2M1FN>, %scaleVecE: vector<8xf8E4M3FN>, %matE: vector<64xf4E2M1FN>, %matF: vector<16xf32>) {
+    // 16x16x128: fp8 inputs
+    %0 = amdgpu.scaled_wmma 16x16x128 (%scaleVecA * %matA) * (%scaleVecB * %matB) + %matC
+      {a_first_scale_lane = 0 : i32, b_first_scale_lane = 0 : i32}
+      : vector<4xf8E8M0FNU>, vector<64xf8E4M3FN>,
+      vector<4xf8E8M0FNU>, vector<64xf8E4M3FN>, vector<8xf32>
+
+    // 32x16x128: fp4 inputs with different scale lanes
+    %1 = amdgpu.scaled_wmma 32x16x128 (%scaleVecD * %matD) * (%scaleVecE * %matE) + %matF
+      {a_first_scale_lane = 0 : i32, b_first_scale_lane = 16 : i32}
+      : vector<8xf8E4M3FN>, vector<128xf4E2M1FN>,
+      vector<8xf8E4M3FN>, vector<64xf4E2M1FN>, vector<16xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: vector<4xf8E8M0FNU>, %arg1: vector<64xf8E4M3FN>, %arg2: vector<4xf8E8M0FNU>, %arg3: vector<64xf8E4M3FN>, %arg4: vector<8xf32>, %arg5: vector<8xf8E4M3FN>, %arg6: vector<128xf4E2M1FN>, %arg7: vector<8xf8E4M3FN>, %arg8: vector<64xf4E2M1FN>, %arg9: vector<16xf32>) {
+    %0 = amdgpu.scaled_wmma 16x16x128 (%arg0 * %arg1) * (%arg2 * %arg3) + %arg4 {a_first_scale_lane = 0 : i32, b_first_scale_lane = 0 : i32} : vector<4xf8E8M0FNU>, vector<64xf8E4M3FN>, vector<4xf8E8M0FNU>, vector<64xf8E4M3FN>, vector<8xf32>
+    %1 = amdgpu.scaled_wmma 32x16x128 (%arg5 * %arg6) * (%arg7 * %arg8) + %arg9 {a_first_scale_lane = 0 : i32, b_first_scale_lane = 16 : i32} : vector<8xf8E4M3FN>, vector<128xf4E2M1FN>, vector<8xf8E4M3FN>, vector<64xf4E2M1FN>, vector<16xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<4xf8E8M0FNU>, vector<64xf8E4M3FN>, vector<4xf8E8M0FNU>, vector<64xf8E4M3FN>, vector<8xf32>, vector<8xf8E4M3FN>, vector<128xf4E2M1FN>, vector<8xf8E4M3FN>, vector<64xf4E2M1FN>, vector<16xf32>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: vector<4xf8E8M0FNU>, %arg1: vector<64xf8E4M3FN>, %arg2: vector<4xf8E8M0FNU>, %arg3: vector<64xf8E4M3FN>, %arg4: vector<8xf32>, %arg5: vector<8xf8E4M3FN>, %arg6: vector<128xf4E2M1FN>, %arg7: vector<8xf8E4M3FN>, %arg8: vector<64xf4E2M1FN>, %arg9: vector<16xf32>):
+    %0 = "amdgpu.scaled_wmma"(%arg1, %arg3, %arg4, %arg0, %arg2) <{a_first_scale_lane = 0 : i32, b_first_scale_lane = 0 : i32, k = 128 : i32, m = 16 : i32, n = 16 : i32}> : (vector<64xf8E4M3FN>, vector<64xf8E4M3FN>, vector<8xf32>, vector<4xf8E8M0FNU>, vector<4xf8E8M0FNU>) -> vector<8xf32>
+    %1 = "amdgpu.scaled_wmma"(%arg6, %arg8, %arg9, %arg5, %arg7) <{a_first_scale_lane = 0 : i32, b_first_scale_lane = 16 : i32, k = 128 : i32, m = 32 : i32, n = 16 : i32}> : (vector<128xf4E2M1FN>, vector<64xf4E2M1FN>, vector<16xf32>, vector<8xf8E4M3FN>, vector<8xf8E4M3FN>) -> vector<16xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

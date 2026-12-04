@@ -15,3 +15,35 @@ pub struct TruncSIOp<'a> {
     pub input_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept trunc_si_doc {
+            input: r#"func.func @f(%b: f32) {
+  %a = wasmssa.trunc_si %b : f32 to i32
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: f32) {
+    %0 = wasmssa.trunc_si %arg0 : f32 to i32
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "wasmssa.trunc_si"(%arg0) : (f32) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

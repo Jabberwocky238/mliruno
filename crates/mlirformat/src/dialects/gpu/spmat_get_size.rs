@@ -34,3 +34,35 @@ pub struct SpMatGetSizeOp<'a> {
     #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept spmat_get_size_doc {
+            input: r#"func.func @f(%dep: !gpu.async.token, %spmatC: !gpu.sparse.spmat_handle) {
+  %rows, %cols, %nnz, %token = gpu.spmat_get_size async [%dep] %spmatC
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !gpu.async.token, %arg1: !gpu.sparse.spmat_handle) {
+    %rows, %cols, %nnz, %asyncToken = gpu.spmat_get_size async [%arg0] %arg1
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!gpu.async.token, !gpu.sparse.spmat_handle) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !gpu.async.token, %arg1: !gpu.sparse.spmat_handle):
+    %0:4 = "gpu.spmat_get_size"(%arg0, %arg1) : (!gpu.async.token, !gpu.sparse.spmat_handle) -> (index, index, index, !gpu.async.token)
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

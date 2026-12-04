@@ -14,3 +14,36 @@ pub struct ReturnOp<'a> {
     pub operands: Vec<ValueId>,
     pub operands_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept return_doc {
+            input: r#"ml_program.func private @some_extern(i32) -> i32
+ml_program.func @compute(%arg0 : i32) -> i32 {
+  ml_program.return %arg0 : i32
+}
+"#,
+            custom: r#"module {
+  ml_program.func private @some_extern(i32) -> i32
+  ml_program.func @compute(%arg0: i32) -> i32 {
+    ml_program.return %arg0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "ml_program.func"() <{function_type = (i32) -> i32, sym_name = "some_extern", sym_visibility = "private"}> ({
+  }) : () -> ()
+  "ml_program.func"() <{function_type = (i32) -> i32, sym_name = "compute"}> ({
+  ^bb0(%arg0: i32):
+    "ml_program.return"(%arg0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

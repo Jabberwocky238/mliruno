@@ -44,3 +44,42 @@ pub struct PtrDiffOp<'a> {
     pub lhs_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept ptr_diff_doc {
+            input: r#"func.func @f(%p1: !ptr.ptr<#ptr.generic_space>, %p2: !ptr.ptr<#ptr.generic_space>, %ptrs1: vector<4x!ptr.ptr<#ptr.generic_space>>, %ptrs2: vector<4x!ptr.ptr<#ptr.generic_space>>) {
+  // Scalar pointers
+  %diff = ptr.ptr_diff %p1, %p2 : !ptr.ptr<#ptr.generic_space> -> i64
+
+  // Shaped pointers
+  %diffs = ptr.ptr_diff nsw %ptrs1, %ptrs2 :
+    vector<4x!ptr.ptr<#ptr.generic_space>> -> vector<4xi64>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !ptr.ptr<#ptr.generic_space>, %arg1: !ptr.ptr<#ptr.generic_space>, %arg2: vector<4x!ptr.ptr<#ptr.generic_space>>, %arg3: vector<4x!ptr.ptr<#ptr.generic_space>>) {
+    %0 = ptr.ptr_diff %arg0, %arg1 : !ptr.ptr<#ptr.generic_space> -> i64
+    %1 = ptr.ptr_diff nsw %arg2, %arg3 : vector<4x!ptr.ptr<#ptr.generic_space>> -> vector<4xi64>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!ptr.ptr<#ptr.generic_space>, !ptr.ptr<#ptr.generic_space>, vector<4x!ptr.ptr<#ptr.generic_space>>, vector<4x!ptr.ptr<#ptr.generic_space>>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !ptr.ptr<#ptr.generic_space>, %arg1: !ptr.ptr<#ptr.generic_space>, %arg2: vector<4x!ptr.ptr<#ptr.generic_space>>, %arg3: vector<4x!ptr.ptr<#ptr.generic_space>>):
+    %0 = "ptr.ptr_diff"(%arg0, %arg1) <{flags = 0 : i8}> : (!ptr.ptr<#ptr.generic_space>, !ptr.ptr<#ptr.generic_space>) -> i64
+    %1 = "ptr.ptr_diff"(%arg2, %arg3) <{flags = 2 : i8}> : (vector<4x!ptr.ptr<#ptr.generic_space>>, vector<4x!ptr.ptr<#ptr.generic_space>>) -> vector<4xi64>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

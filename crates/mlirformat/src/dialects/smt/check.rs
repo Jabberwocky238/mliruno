@@ -32,3 +32,52 @@ pub struct CheckOp<'a> {
     pub unsat_region: RegionId,
     pub results: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept check_doc {
+            input: r#"%0 = smt.check sat {
+  %c1_i32 = arith.constant 1 : i32
+  smt.yield %c1_i32 : i32
+} unknown {
+  %c0_i32 = arith.constant 0 : i32
+  smt.yield %c0_i32 : i32
+} unsat {
+  %c-1_i32 = arith.constant -1 : i32
+  smt.yield %c-1_i32 : i32
+} -> i32
+"#,
+            custom: r#"module {
+  %0 = smt.check sat {
+    %c1_i32 = arith.constant 1 : i32
+    smt.yield %c1_i32 : i32
+  } unknown {
+    %c0_i32 = arith.constant 0 : i32
+    smt.yield %c0_i32 : i32
+  } unsat {
+    %c-1_i32 = arith.constant -1 : i32
+    smt.yield %c-1_i32 : i32
+  } -> i32
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  %0 = "smt.check"() ({
+    %3 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+    "smt.yield"(%3) : (i32) -> ()
+  }, {
+    %2 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    "smt.yield"(%2) : (i32) -> ()
+  }, {
+    %1 = "arith.constant"() <{value = -1 : i32}> : () -> i32
+    "smt.yield"(%1) : (i32) -> ()
+  }) : () -> i32
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -29,3 +29,37 @@ pub struct wmma_f32_16x16x64_fp8_fp8<'a> {
     pub c_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept wmma_f32_16x16x64_fp8_fp8_doc {
+            input: r#"func.func @f(%a: vector<16xi32>, %b: vector<16xi32>, %c: vector<8xf32>) {
+  // WMMA f32 with fp8 inputs and modC/reuse controls.
+  %r = rocdl.wmma.f32.16x16x64.fp8_fp8 %a, %b, %c, modC = none :
+    (vector<16xi32>, vector<16xi32>, vector<8xf32>) -> vector<8xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: vector<16xi32>, %arg1: vector<16xi32>, %arg2: vector<8xf32>) {
+    %0 = rocdl.wmma.f32.16x16x64.fp8_fp8 %arg0, %arg1, %arg2, modC = none : (vector<16xi32>, vector<16xi32>, vector<8xf32>) -> vector<8xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<16xi32>, vector<16xi32>, vector<8xf32>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: vector<16xi32>, %arg1: vector<16xi32>, %arg2: vector<8xf32>):
+    %0 = "rocdl.wmma.f32.16x16x64.fp8_fp8"(%arg0, %arg1, %arg2) <{modC = #rocdl<wmma_c_modifier none>, reuseA = false, reuseB = false}> : (vector<16xi32>, vector<16xi32>, vector<8xf32>) -> vector<8xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -44,3 +44,27 @@ fn names(op: &Operation<'_>) -> AsmNamed {
     vec![Some(name)]
 }
 
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept bv_constant_doc {
+            input: r#"%c92_bv8 = smt.bv.constant #smt.bv<92> : !smt.bv<8>
+%c5_bv4 = smt.bv.constant #smt.bv<5> : !smt.bv<4>
+"#,
+            custom: r#"module {
+  %c92_bv8 = smt.bv.constant #smt.bv<92> : !smt.bv<8>
+  %c5_bv4 = smt.bv.constant #smt.bv<5> : !smt.bv<4>
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  %0 = "smt.bv.constant"() <{value = #smt.bv<92> : !smt.bv<8>}> : () -> !smt.bv<8>
+  %1 = "smt.bv.constant"() <{value = #smt.bv<5> : !smt.bv<4>}> : () -> !smt.bv<4>
+}) : () -> ()
+
+"#,
+        }
+    }
+}
