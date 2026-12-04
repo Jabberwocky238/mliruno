@@ -1,0 +1,238 @@
+//! Functions (LLVM's `Function` and `BasicBlock`): parameters, and blocks of instructions kept in
+//! two arenas, the blocks' order apart.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use super::inst::{Inst, InstId, Op};
+use super::ty::{FunctionType, Type};
+use super::value::{Constant, Value};
+
+/// A block of a function: an index into its `blocks`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct BlockId(pub u32);
+
+/// A basic block.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Block {
+    /// Its label; `None` for a numbered one.
+    pub name: Option<String>,
+    pub insts: Vec<InstId>,
+}
+
+/// A parameter's or result's attribute: those code generation reads by kind, the others as
+/// written.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Attr {
+    SignExt,
+    ZeroExt,
+    InReg,
+    NoUndef,
+    Align(u64),
+    SRet(Type),
+    ByVal(Type),
+    Other(String),
+}
+
+/// A parameter's or result's attributes, in the order they are written.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ParamAttrs(pub Vec<Attr>);
+
+impl ParamAttrs {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn has(&self, a: &Attr) -> bool {
+        self.0.contains(a)
+    }
+
+    pub fn signext(&self) -> bool {
+        self.has(&Attr::SignExt)
+    }
+
+    pub fn zeroext(&self) -> bool {
+        self.has(&Attr::ZeroExt)
+    }
+
+    pub fn inreg(&self) -> bool {
+        self.has(&Attr::InReg)
+    }
+
+    pub fn align(&self) -> Option<u64> {
+        self.0.iter().find_map(|a| if let Attr::Align(n) = a { Some(*n) } else { None })
+    }
+
+    pub fn sret(&self) -> Option<&Type> {
+        self.0.iter().find_map(|a| if let Attr::SRet(t) = a { Some(t) } else { None })
+    }
+
+    pub fn byval(&self) -> Option<&Type> {
+        self.0.iter().find_map(|a| if let Attr::ByVal(t) = a { Some(t) } else { None })
+    }
+}
+
+/// The attributes at a call site: of each argument, of the result, of the call.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct CallAttrs {
+    pub args: Vec<ParamAttrs>,
+    pub ret: ParamAttrs,
+    /// The function attributes written on the call (`nounwind`, `memory(none)`), as written.
+    pub func: Vec<String>,
+}
+
+/// A parameter.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Param {
+    pub ty: Type,
+    pub attrs: ParamAttrs,
+    /// `None` for a numbered one.
+    pub name: Option<String>,
+}
+
+/// A function: a declaration when it has no blocks.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Function {
+    pub name: String,
+    /// `internal`, `linkonce_odr`...: `None` is `external`.
+    pub linkage: Option<String>,
+    /// What is written between the linkage and the result (`dso_local`, `hidden`, `fastcc`), as
+    /// written.
+    pub prefix: Vec<String>,
+    pub ret: Type,
+    pub ret_attrs: ParamAttrs,
+    pub params: Vec<Param>,
+    pub vararg: bool,
+    /// What is written after the parameters (`unnamed_addr`, `nounwind`, `section "x"`), as
+    /// written; attribute groups (`#0`) are not kept.
+    pub suffix: Vec<String>,
+    pub personality: Option<Constant>,
+    /// Every block made, in no order: [`Function::layout`] is the order.
+    pub blocks: Vec<Block>,
+    /// The blocks in order: the first is the entry.
+    pub layout: Vec<BlockId>,
+    /// Every instruction made, in no order: a block's `insts` is its order.
+    pub insts: Vec<Inst>,
+}
+
+impl Function {
+    pub fn is_declaration(&self) -> bool {
+        self.layout.is_empty()
+    }
+
+    /// Its type.
+    pub fn ty(&self) -> FunctionType {
+        FunctionType { ret: self.ret.clone(), params: self.params.iter().map(|p| p.ty.clone()).collect(), vararg: self.vararg }
+    }
+
+    pub fn entry(&self) -> Option<BlockId> {
+        self.layout.first().copied()
+    }
+
+    pub fn inst(&self, i: InstId) -> &Inst {
+        &self.insts[i.0 as usize]
+    }
+
+    pub fn inst_mut(&mut self, i: InstId) -> &mut Inst {
+        &mut self.insts[i.0 as usize]
+    }
+
+    pub fn block(&self, b: BlockId) -> &Block {
+        &self.blocks[b.0 as usize]
+    }
+
+    pub fn block_mut(&mut self, b: BlockId) -> &mut Block {
+        &mut self.blocks[b.0 as usize]
+    }
+
+    /// A new block, not yet in the layout.
+    pub fn new_block(&mut self, name: Option<String>) -> BlockId {
+        self.blocks.push(Block { name, insts: Vec::new() });
+        BlockId(self.blocks.len() as u32 - 1)
+    }
+
+    /// A new block at the end of the layout.
+    pub fn append_block(&mut self, name: Option<String>) -> BlockId {
+        let b = self.new_block(name);
+        self.layout.push(b);
+        b
+    }
+
+    /// A new instruction, in no block.
+    pub fn new_inst(&mut self, inst: Inst) -> InstId {
+        self.insts.push(inst);
+        InstId(self.insts.len() as u32 - 1)
+    }
+
+    /// A new instruction at the end of `b`.
+    pub fn push(&mut self, b: BlockId, inst: Inst) -> InstId {
+        let i = self.new_inst(inst);
+        self.block_mut(b).insts.push(i);
+        i
+    }
+
+    /// `b`'s last instruction, if it ends the block.
+    pub fn terminator(&self, b: BlockId) -> Option<InstId> {
+        self.block(b).insts.last().copied().filter(|&i| self.inst(i).op.is_terminator())
+    }
+
+    /// The blocks `b` branches to.
+    pub fn successors(&self, b: BlockId) -> Vec<BlockId> {
+        self.terminator(b).map(|t| self.inst(t).op.successors()).unwrap_or_default()
+    }
+
+    /// Each block's predecessors, by `BlockId` (a block once per edge).
+    pub fn predecessors(&self) -> Vec<Vec<BlockId>> {
+        let mut preds = alloc::vec![Vec::new(); self.blocks.len()];
+        for &b in &self.layout {
+            for s in self.successors(b) {
+                preds[s.0 as usize].push(b);
+            }
+        }
+        preds
+    }
+
+    /// The type of a value of this function.
+    pub fn value_type(&self, v: &Value) -> Type {
+        match v {
+            Value::Inst(i) => self.inst(*i).ty.clone(),
+            Value::Arg(n) => self.params[*n as usize].ty.clone(),
+            Value::Const(c) => c.ty.clone(),
+        }
+    }
+
+    /// The instructions in layout order, each with its block.
+    pub fn walk(&self) -> impl Iterator<Item = (BlockId, InstId)> + '_ {
+        self.layout.iter().flat_map(move |&b| self.block(b).insts.iter().map(move |&i| (b, i)))
+    }
+
+    /// Every operand that is `from` becomes `to`, in every instruction in a block.
+    pub fn replace_all_uses(&mut self, from: &Value, to: &Value) {
+        for bi in 0..self.layout.len() {
+            let b = self.layout[bi];
+            for ii in 0..self.block(b).insts.len() {
+                let i = self.block(b).insts[ii];
+                for a in &mut self.insts[i.0 as usize].args {
+                    if a == from {
+                        *a = to.clone();
+                    }
+                }
+            }
+        }
+    }
+
+    /// The instructions in a block that use `v`.
+    pub fn users(&self, v: &Value) -> Vec<InstId> {
+        self.walk().filter(|&(_, i)| self.inst(i).args.contains(v)).map(|(_, i)| i).collect()
+    }
+
+    /// Removes `i` from `b` (it stays in the arena, unreachable).
+    pub fn remove(&mut self, b: BlockId, i: InstId) {
+        self.block_mut(b).insts.retain(|&x| x != i);
+    }
+
+    /// Whether `i` is a `phi`.
+    pub fn is_phi(&self, i: InstId) -> bool {
+        matches!(self.inst(i).op, Op::Phi { .. })
+    }
+}

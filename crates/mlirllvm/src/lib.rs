@@ -19,6 +19,7 @@ use mlirpass::*;
 use mlirformat::{BlockId, OpId, RegionId, ValueId};
 
 pub mod codegen;
+pub mod ir;
 mod passes;
 mod patterns;
 mod plugin;

@@ -1,0 +1,803 @@
+//! A [`Module`] written as LLVM IR text (LLVM's `AsmWriter`): unnamed values and blocks numbered
+//! in order, constants as LLVM writes them; no comments.
+
+use alloc::collections::BTreeMap;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::fmt::{self, Write};
+
+use super::func::{Attr, BlockId, Function, ParamAttrs};
+use super::inst::{Atomic, Call, FastMath, Flags, Inst, InstId, Op, Tail};
+use super::module::{Global, Module};
+use super::ty::{FloatKind, Type};
+use super::value::{ConstExpr, ConstKind, Constant, GepFlags, IntFlags, Value, sign_extend};
+
+/// An LLVM IR name (after `%` / `@`), quoted unless every character may stand bare.
+pub fn quote_name(name: &str) -> String {
+    let b = name.as_bytes();
+    let bare = !b.is_empty() && b.iter().all(|&c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'$' | b'.' | b'_')) && !b[0].is_ascii_digit()
+        || (!b.is_empty() && b.iter().all(u8::is_ascii_digit));
+    if bare {
+        String::from(name)
+    } else {
+        let mut s = String::from("\"");
+        s.push_str(&escape_str(b));
+        s.push('"');
+        s
+    }
+}
+
+/// The bytes of a string literal, escaped as LLVM writes them (`\XX` for `"`, `\` and what is
+/// not printable).
+pub fn escape_str(b: &[u8]) -> String {
+    let mut s = String::new();
+    for &c in b {
+        if c == b'"' || c == b'\\' || !(0x20..=0x7e).contains(&c) {
+            let _ = write!(s, "\\{c:02X}");
+        } else {
+            s.push(c as char);
+        }
+    }
+    s
+}
+
+impl fmt::Display for Module {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut head = false;
+        if let Some(s) = &self.source_filename {
+            writeln!(f, "source_filename = \"{}\"", escape_str(s.as_bytes()))?;
+            head = true;
+        }
+        if let Some(s) = &self.datalayout {
+            writeln!(f, "target datalayout = \"{}\"", escape_str(s.as_bytes()))?;
+            head = true;
+        }
+        if let Some(s) = &self.triple {
+            writeln!(f, "target triple = \"{}\"", escape_str(s.as_bytes()))?;
+            head = true;
+        }
+        if head {
+            writeln!(f)?;
+        }
+        for (name, t) in &self.types {
+            match t {
+                Some(t) => writeln!(f, "%{} = type {t}", quote_name(name))?,
+                None => writeln!(f, "%{} = type opaque", quote_name(name))?,
+            }
+        }
+        if !self.types.is_empty() {
+            writeln!(f)?;
+        }
+        for g in &self.globals {
+            writeln!(f, "{g}")?;
+        }
+        if !self.globals.is_empty() {
+            writeln!(f)?;
+        }
+        for (i, func) in self.functions.iter().enumerate() {
+            if i > 0 {
+                writeln!(f)?;
+            }
+            write!(f, "{func}")?;
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Display for Global {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "@{} =", quote_name(&self.name))?;
+        if let Some(l) = &self.linkage {
+            write!(f, " {l}")?;
+        }
+        let (before, after): (Vec<&String>, Vec<&String>) = self.prefix.iter().partition(|w| !matches!(w.as_str(), "unnamed_addr" | "local_unnamed_addr") && !w.starts_with("addrspace") && *w != "externally_initialized");
+        for w in before {
+            write!(f, " {w}")?;
+        }
+        if let Some(t) = &self.thread_local {
+            write!(f, " thread_local{t}")?;
+        }
+        for w in after {
+            write!(f, " {w}")?;
+        }
+        write!(f, " {} {}", if self.constant { "constant" } else { "global" }, self.ty)?;
+        if let Some(c) = &self.init {
+            f.write_str(" ")?;
+            write_const(f, c)?;
+        }
+        if let Some(s) = &self.section {
+            write!(f, ", section \"{}\"", escape_str(s.as_bytes()))?;
+        }
+        for w in &self.suffix {
+            write!(f, ", {w}")?;
+        }
+        if let Some(a) = self.align {
+            write!(f, ", align {a}")?;
+        }
+        Ok(())
+    }
+}
+
+fn write_attrs(f: &mut impl Write, a: &ParamAttrs) -> fmt::Result {
+    for x in &a.0 {
+        match x {
+            Attr::SignExt => f.write_str(" signext")?,
+            Attr::ZeroExt => f.write_str(" zeroext")?,
+            Attr::InReg => f.write_str(" inreg")?,
+            Attr::NoUndef => f.write_str(" noundef")?,
+            Attr::Align(n) => write!(f, " align {n}")?,
+            Attr::SRet(t) => write!(f, " sret({t})")?,
+            Attr::ByVal(t) => write!(f, " byval({t})")?,
+            Attr::Other(w) => write!(f, " {w}")?,
+        }
+    }
+    Ok(())
+}
+
+/// The numbers of a function's unnamed parameters, blocks and results.
+struct Slots {
+    args: Vec<Option<u32>>,
+    blocks: BTreeMap<BlockId, u32>,
+    insts: BTreeMap<InstId, u32>,
+}
+
+impl Slots {
+    fn new(func: &Function) -> Self {
+        let mut n = 0;
+        let mut s = Slots { args: Vec::new(), blocks: BTreeMap::new(), insts: BTreeMap::new() };
+        for p in &func.params {
+            if p.name.is_some() {
+                s.args.push(None);
+            } else {
+                s.args.push(Some(n));
+                n += 1;
+            }
+        }
+        for &b in &func.layout {
+            if func.block(b).name.is_none() {
+                s.blocks.insert(b, n);
+                n += 1;
+            }
+            for &i in &func.block(b).insts {
+                let inst = func.inst(i);
+                if inst.name.is_none() && !inst.ty.is_void() {
+                    s.insts.insert(i, n);
+                    n += 1;
+                }
+            }
+        }
+        s
+    }
+}
+
+/// Writes the instructions of one function.
+struct Writer<'f> {
+    func: &'f Function,
+    slots: Slots,
+}
+
+impl Writer<'_> {
+    fn value(&self, f: &mut impl Write, v: &Value) -> fmt::Result {
+        match v {
+            Value::Inst(i) => match &self.func.inst(*i).name {
+                Some(n) => write!(f, "%{}", quote_name(n)),
+                None => match self.slots.insts.get(i) {
+                    Some(n) => write!(f, "%{n}"),
+                    None => write!(f, "%<badref {}>", i.0),
+                },
+            },
+            Value::Arg(a) => match (&self.func.params.get(*a as usize).and_then(|p| p.name.as_ref()), self.slots.args.get(*a as usize)) {
+                (Some(n), _) => write!(f, "%{}", quote_name(n)),
+                (None, Some(Some(n))) => write!(f, "%{n}"),
+                _ => write!(f, "%<badarg {a}>"),
+            },
+            Value::Const(c) => write_const(f, c),
+        }
+    }
+
+    /// `T v`
+    fn typed(&self, f: &mut impl Write, v: &Value) -> fmt::Result {
+        write!(f, "{} ", self.func.value_type(v))?;
+        self.value(f, v)
+    }
+
+    fn block(&self, f: &mut impl Write, b: BlockId) -> fmt::Result {
+        match &self.func.block(b).name {
+            Some(n) => write!(f, "%{}", quote_name(n)),
+            None => match self.slots.blocks.get(&b) {
+                Some(n) => write!(f, "%{n}"),
+                None => write!(f, "%<badblock {}>", b.0),
+            },
+        }
+    }
+
+    fn label(&self, f: &mut impl Write, b: BlockId) -> fmt::Result {
+        f.write_str("label ")?;
+        self.block(f, b)
+    }
+
+    fn call(&self, f: &mut impl Write, call: &Call, inst: &Inst) -> fmt::Result {
+        if !call.fmf.is_empty() {
+            write_fmf(f, call.fmf)?;
+        }
+        if !call.cc.is_empty() {
+            write!(f, " {}", call.cc)?;
+        }
+        write_attrs(f, &call.attrs.ret)?;
+        match &call.fty {
+            Type::Function(ft) if ft.vararg => write!(f, " {}", call.fty)?,
+            _ => write!(f, " {}", inst.ty)?,
+        }
+        f.write_str(" ")?;
+        self.value(f, &inst.args[0])?;
+        f.write_str("(")?;
+        for (k, a) in inst.args[1..].iter().enumerate() {
+            if k > 0 {
+                f.write_str(", ")?;
+            }
+            write!(f, "{}", self.func.value_type(a))?;
+            if let Some(at) = call.attrs.args.get(k) {
+                write_attrs(f, at)?;
+            }
+            f.write_str(" ")?;
+            self.value(f, a)?;
+        }
+        f.write_str(")")?;
+        for w in &call.attrs.func {
+            write!(f, " {w}")?;
+        }
+        Ok(())
+    }
+
+    fn inst(&self, f: &mut impl Write, id: InstId) -> fmt::Result {
+        let inst = self.func.inst(id);
+        let a = &inst.args;
+        f.write_str("  ")?;
+        if !inst.ty.is_void() {
+            self.value(f, &Value::Inst(id))?;
+            f.write_str(" = ")?;
+        }
+        match &inst.op {
+            Op::Ret => {
+                f.write_str("ret ")?;
+                match a.first() {
+                    Some(v) => self.typed(f, v)?,
+                    None => f.write_str("void")?,
+                }
+            }
+            Op::Br(b) => {
+                f.write_str("br ")?;
+                self.label(f, *b)?;
+            }
+            Op::CondBr(t, e) => {
+                f.write_str("br ")?;
+                self.typed(f, &a[0])?;
+                f.write_str(", ")?;
+                self.label(f, *t)?;
+                f.write_str(", ")?;
+                self.label(f, *e)?;
+            }
+            Op::Switch { default, cases } => {
+                f.write_str("switch ")?;
+                self.typed(f, &a[0])?;
+                f.write_str(", ")?;
+                self.label(f, *default)?;
+                f.write_str(" [\n")?;
+                for (c, b) in cases {
+                    write!(f, "    {} ", c.ty)?;
+                    write_const(f, c)?;
+                    f.write_str(", ")?;
+                    self.label(f, *b)?;
+                    f.write_str("\n")?;
+                }
+                f.write_str("  ]")?;
+            }
+            Op::Unreachable => f.write_str("unreachable")?,
+            Op::Resume => {
+                f.write_str("resume ")?;
+                self.typed(f, &a[0])?;
+            }
+            Op::Bin(op, fl) => {
+                f.write_str(op.keyword())?;
+                write_flags(f, fl)?;
+                f.write_str(" ")?;
+                self.typed(f, &a[0])?;
+                f.write_str(", ")?;
+                self.value(f, &a[1])?;
+            }
+            Op::FNeg(fmf) => {
+                f.write_str("fneg")?;
+                write_fmf(f, *fmf)?;
+                f.write_str(" ")?;
+                self.typed(f, &a[0])?;
+            }
+            Op::ICmp(p, samesign) => {
+                write!(f, "icmp{} {} ", if *samesign { " samesign" } else { "" }, p.keyword())?;
+                self.typed(f, &a[0])?;
+                f.write_str(", ")?;
+                self.value(f, &a[1])?;
+            }
+            Op::FCmp(p, fmf) => {
+                f.write_str("fcmp")?;
+                write_fmf(f, *fmf)?;
+                write!(f, " {} ", p.keyword())?;
+                self.typed(f, &a[0])?;
+                f.write_str(", ")?;
+                self.value(f, &a[1])?;
+            }
+            Op::Cast(op, fl) => {
+                f.write_str(op.keyword())?;
+                write_flags(f, fl)?;
+                f.write_str(" ")?;
+                self.typed(f, &a[0])?;
+                write!(f, " to {}", inst.ty)?;
+            }
+            Op::Select(fmf) => {
+                f.write_str("select")?;
+                write_fmf(f, *fmf)?;
+                f.write_str(" ")?;
+                self.typed(f, &a[0])?;
+                f.write_str(", ")?;
+                self.typed(f, &a[1])?;
+                f.write_str(", ")?;
+                self.typed(f, &a[2])?;
+            }
+            Op::Alloca { elem, align, addrspace } => {
+                write!(f, "alloca {elem}")?;
+                if let Some(c) = a.first() {
+                    f.write_str(", ")?;
+                    self.typed(f, c)?;
+                }
+                if let Some(n) = align {
+                    write!(f, ", align {n}")?;
+                }
+                if *addrspace != 0 {
+                    write!(f, ", addrspace({addrspace})")?;
+                }
+            }
+            Op::Load { align, volatile, atomic } => {
+                f.write_str("load")?;
+                if atomic.is_some() {
+                    f.write_str(" atomic")?;
+                }
+                if *volatile {
+                    f.write_str(" volatile")?;
+                }
+                write!(f, " {}, ", inst.ty)?;
+                self.typed(f, &a[0])?;
+                if let Some(at) = atomic {
+                    write_atomic(f, at)?;
+                }
+                if let Some(n) = align {
+                    write!(f, ", align {n}")?;
+                }
+            }
+            Op::Store { align, volatile, atomic } => {
+                f.write_str("store")?;
+                if atomic.is_some() {
+                    f.write_str(" atomic")?;
+                }
+                if *volatile {
+                    f.write_str(" volatile")?;
+                }
+                f.write_str(" ")?;
+                self.typed(f, &a[0])?;
+                f.write_str(", ")?;
+                self.typed(f, &a[1])?;
+                if let Some(at) = atomic {
+                    write_atomic(f, at)?;
+                }
+                if let Some(n) = align {
+                    write!(f, ", align {n}")?;
+                }
+            }
+            Op::Gep { elem, flags } => {
+                f.write_str("getelementptr")?;
+                write_gep_flags(f, *flags)?;
+                write!(f, " {elem}")?;
+                for v in a {
+                    f.write_str(", ")?;
+                    self.typed(f, v)?;
+                }
+            }
+            Op::Call(call) => {
+                match call.tail {
+                    Tail::None => {}
+                    Tail::Tail => f.write_str("tail ")?,
+                    Tail::MustTail => f.write_str("musttail ")?,
+                    Tail::NoTail => f.write_str("notail ")?,
+                }
+                f.write_str("call")?;
+                self.call(f, call, inst)?;
+            }
+            Op::Invoke { call, normal, unwind } => {
+                f.write_str("invoke")?;
+                self.call(f, call, inst)?;
+                f.write_str("\n          to ")?;
+                self.label(f, *normal)?;
+                f.write_str(" unwind ")?;
+                self.label(f, *unwind)?;
+            }
+            Op::LandingPad { cleanup, catch } => {
+                write!(f, "landingpad {}", inst.ty)?;
+                if *cleanup {
+                    f.write_str("\n          cleanup")?;
+                }
+                for (c, v) in catch.iter().zip(a) {
+                    f.write_str(if *c { "\n          catch " } else { "\n          filter " })?;
+                    self.typed(f, v)?;
+                }
+            }
+            Op::Phi { blocks, fmf } => {
+                f.write_str("phi")?;
+                write_fmf(f, *fmf)?;
+                write!(f, " {} ", inst.ty)?;
+                for (k, (v, b)) in a.iter().zip(blocks).enumerate() {
+                    if k > 0 {
+                        f.write_str(", ")?;
+                    }
+                    f.write_str("[ ")?;
+                    self.value(f, v)?;
+                    f.write_str(", ")?;
+                    self.block(f, *b)?;
+                    f.write_str(" ]")?;
+                }
+            }
+            Op::ExtractValue(idx) | Op::InsertValue(idx) => {
+                f.write_str(if matches!(inst.op, Op::ExtractValue(_)) { "extractvalue " } else { "insertvalue " })?;
+                for (k, v) in a.iter().enumerate() {
+                    if k > 0 {
+                        f.write_str(", ")?;
+                    }
+                    self.typed(f, v)?;
+                }
+                for i in idx {
+                    write!(f, ", {i}")?;
+                }
+            }
+            Op::ExtractElement | Op::InsertElement => {
+                f.write_str(if matches!(inst.op, Op::ExtractElement) { "extractelement " } else { "insertelement " })?;
+                for (k, v) in a.iter().enumerate() {
+                    if k > 0 {
+                        f.write_str(", ")?;
+                    }
+                    self.typed(f, v)?;
+                }
+            }
+            Op::ShuffleVector(mask) => {
+                f.write_str("shufflevector ")?;
+                self.typed(f, &a[0])?;
+                f.write_str(", ")?;
+                self.typed(f, &a[1])?;
+                write!(f, ", <{} x i32> ", mask.len())?;
+                if mask.iter().all(|&m| m == 0) {
+                    f.write_str("zeroinitializer")?;
+                } else if mask.iter().all(|&m| m < 0) {
+                    f.write_str("poison")?;
+                } else {
+                    f.write_str("<")?;
+                    for (k, m) in mask.iter().enumerate() {
+                        if k > 0 {
+                            f.write_str(", ")?;
+                        }
+                        if *m < 0 {
+                            f.write_str("i32 poison")?;
+                        } else {
+                            write!(f, "i32 {m}")?;
+                        }
+                    }
+                    f.write_str(">")?;
+                }
+            }
+            Op::Freeze => {
+                f.write_str("freeze ")?;
+                self.typed(f, &a[0])?;
+            }
+            Op::VaArg => {
+                f.write_str("va_arg ")?;
+                self.typed(f, &a[0])?;
+                write!(f, ", {}", inst.ty)?;
+            }
+            Op::AtomicRmw { op, align, volatile, atomic } => {
+                f.write_str("atomicrmw")?;
+                if *volatile {
+                    f.write_str(" volatile")?;
+                }
+                write!(f, " {} ", op.keyword())?;
+                self.typed(f, &a[0])?;
+                f.write_str(", ")?;
+                self.typed(f, &a[1])?;
+                write_atomic(f, atomic)?;
+                if let Some(n) = align {
+                    write!(f, ", align {n}")?;
+                }
+            }
+            Op::CmpXchg { align, volatile, weak, success, failure } => {
+                f.write_str("cmpxchg")?;
+                if *weak {
+                    f.write_str(" weak")?;
+                }
+                if *volatile {
+                    f.write_str(" volatile")?;
+                }
+                f.write_str(" ")?;
+                self.typed(f, &a[0])?;
+                f.write_str(", ")?;
+                self.typed(f, &a[1])?;
+                f.write_str(", ")?;
+                self.typed(f, &a[2])?;
+                write_atomic(f, success)?;
+                write!(f, " {}", failure.keyword())?;
+                if let Some(n) = align {
+                    write!(f, ", align {n}")?;
+                }
+            }
+            Op::Fence(at) => {
+                f.write_str("fence")?;
+                write_atomic(f, at)?;
+            }
+        }
+        f.write_str("\n")
+    }
+}
+
+fn write_atomic(f: &mut impl Write, a: &Atomic) -> fmt::Result {
+    if let Some(s) = &a.scope {
+        write!(f, " syncscope(\"{}\")", escape_str(s.as_bytes()))?;
+    }
+    write!(f, " {}", a.ordering.keyword())
+}
+
+fn write_int_flags(f: &mut impl Write, fl: IntFlags) -> fmt::Result {
+    if fl.disjoint {
+        f.write_str(" disjoint")?;
+    }
+    if fl.nuw {
+        f.write_str(" nuw")?;
+    }
+    if fl.nsw {
+        f.write_str(" nsw")?;
+    }
+    if fl.exact {
+        f.write_str(" exact")?;
+    }
+    Ok(())
+}
+
+fn write_flags(f: &mut impl Write, fl: &Flags) -> fmt::Result {
+    if fl.nneg {
+        f.write_str(" nneg")?;
+    }
+    write_int_flags(f, fl.int)?;
+    write_fmf(f, fl.fmf)
+}
+
+fn write_fmf(f: &mut impl Write, m: FastMath) -> fmt::Result {
+    if m.is_fast() {
+        return f.write_str(" fast");
+    }
+    for (on, w) in [(m.reassoc, "reassoc"), (m.nnan, "nnan"), (m.ninf, "ninf"), (m.nsz, "nsz"), (m.arcp, "arcp"), (m.contract, "contract"), (m.afn, "afn")] {
+        if on {
+            write!(f, " {w}")?;
+        }
+    }
+    Ok(())
+}
+
+fn write_gep_flags(f: &mut impl Write, fl: GepFlags) -> fmt::Result {
+    if fl.inbounds {
+        f.write_str(" inbounds")?;
+    } else if fl.nusw {
+        f.write_str(" nusw")?;
+    }
+    if fl.nuw {
+        f.write_str(" nuw")?;
+    }
+    Ok(())
+}
+
+impl fmt::Display for Function {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let define = !self.is_declaration();
+        f.write_str(if define { "define" } else { "declare" })?;
+        if let Some(l) = &self.linkage {
+            write!(f, " {l}")?;
+        }
+        for w in &self.prefix {
+            write!(f, " {w}")?;
+        }
+        write_attrs(f, &self.ret_attrs)?;
+        write!(f, " {} @{}(", self.ret, quote_name(&self.name))?;
+        let w = Writer { func: self, slots: Slots::new(self) };
+        for (i, p) in self.params.iter().enumerate() {
+            if i > 0 {
+                f.write_str(", ")?;
+            }
+            write!(f, "{}", p.ty)?;
+            write_attrs(f, &p.attrs)?;
+            if define || p.name.is_some() {
+                f.write_str(" ")?;
+                w.value(f, &Value::Arg(i as u32))?;
+            }
+        }
+        if self.vararg {
+            f.write_str(if self.params.is_empty() { "..." } else { ", ..." })?;
+        }
+        f.write_str(")")?;
+        for s in &self.suffix {
+            write!(f, " {s}")?;
+        }
+        if let Some(p) = &self.personality {
+            write!(f, " personality {} ", p.ty)?;
+            write_const(f, p)?;
+        }
+        if !define {
+            return f.write_str("\n");
+        }
+        f.write_str(" {\n")?;
+        for (k, &b) in self.layout.iter().enumerate() {
+            if k > 0 {
+                f.write_str("\n")?;
+            }
+            match &self.block(b).name {
+                Some(n) => writeln!(f, "{}:", quote_name(n))?,
+                None if k > 0 => writeln!(f, "{}:", w.slots.blocks[&b])?,
+                None => {}
+            }
+            for &i in &self.block(b).insts {
+                w.inst(f, i)?;
+            }
+        }
+        f.write_str("}\n")
+    }
+}
+
+/// A constant without its type.
+pub fn write_const(f: &mut impl Write, c: &Constant) -> fmt::Result {
+    match &c.kind {
+        ConstKind::Int(v) => match c.ty {
+            Type::Int(1) => f.write_str(if *v != 0 { "true" } else { "false" }),
+            Type::Int(w) => write!(f, "{}", sign_extend(*v, w)),
+            _ => write!(f, "{v}"),
+        },
+        ConstKind::Float(bits) => match c.ty {
+            Type::Float(k) => write_float(f, k, *bits),
+            _ => write!(f, "{bits}"),
+        },
+        ConstKind::Null => f.write_str(if c.ty == Type::Token { "none" } else { "null" }),
+        ConstKind::Undef => f.write_str("undef"),
+        ConstKind::Poison => f.write_str("poison"),
+        ConstKind::Zero => f.write_str("zeroinitializer"),
+        ConstKind::Str(s) => write!(f, "c\"{}\"", escape_str(s)),
+        ConstKind::Aggregate(es) => {
+            let (open, close) = match &c.ty {
+                Type::Array(..) => ("[", "]"),
+                Type::Vector { .. } => ("<", ">"),
+                Type::Struct { packed: true, .. } => ("<{ ", " }>"),
+                _ => ("{ ", " }"),
+            };
+            if es.is_empty() {
+                return f.write_str(match &c.ty {
+                    Type::Array(..) => "[]",
+                    Type::Struct { packed: true, .. } => "<{}>",
+                    _ => "{}",
+                });
+            }
+            f.write_str(open)?;
+            for (i, e) in es.iter().enumerate() {
+                if i > 0 {
+                    f.write_str(", ")?;
+                }
+                write!(f, "{} ", e.ty)?;
+                write_const(f, e)?;
+            }
+            f.write_str(close)
+        }
+        ConstKind::Splat(e) => {
+            write!(f, "splat ({} ", e.ty)?;
+            write_const(f, e)?;
+            f.write_str(")")
+        }
+        ConstKind::Global(n) => write!(f, "@{}", quote_name(n)),
+        ConstKind::Expr(e) => write_expr(f, e, &c.ty),
+        ConstKind::Asm(a) => {
+            f.write_str("asm")?;
+            if a.side_effects {
+                f.write_str(" sideeffect")?;
+            }
+            if a.align_stack {
+                f.write_str(" alignstack")?;
+            }
+            if a.intel {
+                f.write_str(" inteldialect")?;
+            }
+            if a.unwind {
+                f.write_str(" unwind")?;
+            }
+            write!(f, " \"{}\", \"{}\"", escape_str(&a.asm), escape_str(&a.constraints))
+        }
+        ConstKind::BlockAddress(func, b) => write!(f, "blockaddress(@{}, %{})", quote_name(func), quote_name(b)),
+        ConstKind::Metadata => f.write_str("!{}"),
+    }
+}
+
+fn typed_const(f: &mut impl Write, c: &Constant) -> fmt::Result {
+    write!(f, "{} ", c.ty)?;
+    write_const(f, c)
+}
+
+fn write_expr(f: &mut impl Write, e: &ConstExpr, ty: &Type) -> fmt::Result {
+    match e {
+        ConstExpr::Gep { flags, elem, base, indices } => {
+            f.write_str("getelementptr")?;
+            write_gep_flags(f, *flags)?;
+            write!(f, " ({elem}, ")?;
+            typed_const(f, base)?;
+            for i in indices {
+                f.write_str(", ")?;
+                typed_const(f, i)?;
+            }
+            f.write_str(")")
+        }
+        ConstExpr::Cast { op, v } => {
+            write!(f, "{} (", op.keyword())?;
+            typed_const(f, v)?;
+            write!(f, " to {ty})")
+        }
+        ConstExpr::Bin { op, flags, a, b } => {
+            f.write_str(op.keyword())?;
+            write_int_flags(f, *flags)?;
+            f.write_str(" (")?;
+            typed_const(f, a)?;
+            f.write_str(", ")?;
+            typed_const(f, b)?;
+            f.write_str(")")
+        }
+        ConstExpr::ICmp { pred, a, b } => {
+            write!(f, "icmp {} (", pred.keyword())?;
+            typed_const(f, a)?;
+            f.write_str(", ")?;
+            typed_const(f, b)?;
+            f.write_str(")")
+        }
+        ConstExpr::FCmp { pred, a, b } => {
+            write!(f, "fcmp {} (", pred.keyword())?;
+            typed_const(f, a)?;
+            f.write_str(", ")?;
+            typed_const(f, b)?;
+            f.write_str(")")
+        }
+    }
+}
+
+/// A float as LLVM writes it: a `double` / `float` as `%e` with six digits when that reads back
+/// as the same value, else the double's bits in hex; the other kinds in their hex forms.
+pub fn write_float(f: &mut impl Write, k: FloatKind, bits: u128) -> fmt::Result {
+    match k {
+        FloatKind::Double | FloatKind::Float => {
+            let d = if k == FloatKind::Double { f64::from_bits(bits as u64) } else { f64::from(f32::from_bits(bits as u32)) };
+            if d.is_finite() {
+                let s = scientific(d);
+                if s.parse::<f64>().is_ok_and(|r| r == d) {
+                    return f.write_str(&s);
+                }
+            }
+            write!(f, "0x{:016X}", d.to_bits())
+        }
+        FloatKind::Half => write!(f, "0xH{:04X}", bits as u16),
+        FloatKind::BFloat => write!(f, "0xR{:04X}", bits as u16),
+        FloatKind::X86Fp80 => write!(f, "0xK{:04X}{:016X}", (bits >> 64) as u16, bits as u64),
+        FloatKind::Fp128 => write!(f, "0xL{:016X}{:016X}", bits as u64, (bits >> 64) as u64),
+    }
+}
+
+/// `d` as `1.000000e+00`.
+fn scientific(d: f64) -> String {
+    let s = alloc::format!("{d:.6e}");
+    let (m, e) = s.split_once('e').unwrap_or((&s, "0"));
+    let (sign, digits) = match e.strip_prefix('-') {
+        Some(x) => ('-', x),
+        None => ('+', e),
+    };
+    alloc::format!("{m}e{sign}{digits:0>2}")
+}

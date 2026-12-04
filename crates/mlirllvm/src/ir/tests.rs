@@ -1,0 +1,58 @@
+//! Reading and writing `.ll`: what is written reads back as the same module, and prints the same.
+
+use alloc::string::{String, ToString};
+
+use super::*;
+
+/// `src` read, written, read again: the two writes are the same text, the two modules the same.
+fn roundtrip(src: &str) -> String {
+    let m = parse(src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    let text = m.to_string();
+    let again = parse(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    assert_eq!(again.to_string(), text);
+    assert_eq!(again, m);
+    text
+}
+
+#[test]
+fn numbered_values_and_blocks() {
+    let src = "define dso_local i32 @f(i32 noundef %0, ptr %p) {\n  %2 = alloca i32, align 4\n  store i32 %0, ptr %2, align 4\n  %3 = load i32, ptr %2, align 4\n  %4 = icmp sgt i32 %3, 0\n  br i1 %4, label %5, label %7\n\n5:\n  %6 = add nsw i32 %3, 1\n  br label %7\n\n7:\n  %8 = phi i32 [ %6, %5 ], [ 0, %1 ]\n  ret i32 %8\n}\n";
+    assert_eq!(roundtrip(src), src);
+}
+
+#[test]
+fn named_entry_and_forward_reference() {
+    let src = "define void @g(i1 %c) {\nentry:\n  br label %loop\n\nloop:\n  %i = phi i64 [ 0, %entry ], [ %n, %loop ]\n  %n = add nuw i64 %i, 1\n  br i1 %c, label %loop, label %done\n\ndone:\n  ret void\n}\n";
+    assert_eq!(roundtrip(src), src);
+}
+
+#[test]
+fn module_header_types_globals() {
+    let src = "source_filename = \"t.c\"\ntarget datalayout = \"e-m:o-i64:64-i128:128-n32:64-S128-Fn32\"\ntarget triple = \"arm64-apple-macosx14.0.0\"\n\n%struct.S = type { i32, [4 x i8], ptr }\n%struct.O = type opaque\n\n@s = private unnamed_addr constant [6 x i8] c\"hello\\00\", align 1\n@g = dso_local global i32 -7, align 4\n@t = internal thread_local global %struct.S zeroinitializer, align 8\n@e = external global i64\n@p = global ptr getelementptr inbounds (i8, ptr @s, i64 2)\n\ndeclare i32 @printf(ptr noundef, ...)\n";
+    assert_eq!(roundtrip(src), src);
+}
+
+#[test]
+fn floats_as_llvm_writes_them() {
+    let src = "define double @h(float %x) {\n  %1 = fpext float %x to double\n  %2 = fadd fast double %1, 1.000000e-01\n  %3 = fmul nnan nsz double %2, 0x3FD3333340000000\n  %4 = fsub double %3, -0.000000e+00\n  ret double %4\n}\n";
+    assert_eq!(roundtrip(src), src);
+    let m = parse("@a = global float 0x3FD3333340000000\n@b = global half 0xH3C00\n@c = global x86_fp80 0xK3FFF8000000000000000\n@d = global fp128 0xL00000000000000003FFF000000000000\n").unwrap();
+    assert_eq!(m.globals[0].init.as_ref().unwrap().kind, ConstKind::Float(u128::from(0.3f32.to_bits())));
+    assert_eq!(m.globals[1].init.as_ref().unwrap().kind, ConstKind::Float(0x3c00));
+    assert_eq!(m.globals[3].init.as_ref().unwrap().kind, ConstKind::Float(0x3fff_0000_0000_0000_u128 << 64));
+    roundtrip("@a = global float 0x3FD3333340000000\n@b = global half 0xH3C00\n@c = global x86_fp80 0xK3FFF8000000000000000\n@d = global fp128 0xL00000000000000003FFF000000000000\n");
+}
+
+#[test]
+fn calls_switch_and_aggregates() {
+    let src = "declare i32 @printf(ptr, ...)\n\ndeclare { i32, i1 } @llvm.sadd.with.overflow.i32(i32, i32)\n\ndefine i32 @k(i32 %x, ptr %v) {\n  %1 = call { i32, i1 } @llvm.sadd.with.overflow.i32(i32 %x, i32 1)\n  %2 = extractvalue { i32, i1 } %1, 0\n  %3 = tail call i32 (ptr, ...) @printf(ptr %v, i32 %2) #0\n  switch i32 %2, label %4 [\n    i32 1, label %5\n    i32 -2, label %5\n  ]\n\n4:\n  unreachable\n\n5:\n  %6 = insertvalue { i32, i1 } %1, i32 3, 0\n  %7 = shufflevector <4 x i32> zeroinitializer, <4 x i32> poison, <2 x i32> <i32 1, i32 poison>\n  %8 = atomicrmw add ptr %v, i32 1 seq_cst, align 4\n  %9 = cmpxchg ptr %v, i32 0, i32 1 acquire monotonic, align 4\n  fence syncscope(\"singlethread\") release\n  ret i32 %8\n}\n\nattributes #0 = { nounwind }\n";
+    let out = roundtrip(src);
+    assert!(out.contains("tail call i32 (ptr, ...) @printf(ptr %v, i32 %2)\n"), "{out}");
+    assert!(out.contains("%9 = cmpxchg ptr %v, i32 0, i32 1 acquire monotonic, align 4"), "{out}");
+}
+
+#[test]
+fn undefined_names_are_errors() {
+    assert!(parse("define void @f() {\n  ret i32 %x\n}\n").is_err());
+    assert!(parse("define void @f() {\n  br label %nowhere\n}\n").is_err());
+}
