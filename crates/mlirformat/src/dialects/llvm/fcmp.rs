@@ -5,6 +5,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "llvm.fcmp",
+    custom,
     results(res),
     traits(
         AlwaysSpeculatableImplTrait,
@@ -66,6 +67,55 @@ pub struct FCmpOp<'a> {
     pub lhs_ty: Type<'a>,
     #[dtype(i1 = lhs_ty)]
     pub res: Type<'a>,
+}
+
+/// `llvm.fcmp "pred" %a, %b {..} : t`
+impl<'a> crate::Parse<'a> for FCmpOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let pred = p.string()?;
+        let Some(index) = FCMP.iter().position(|n| *n == pred) else { return p.err(alloc::format!("'{pred}' is an incorrect value of the 'predicate' attribute")) };
+        let lhs = p.value()?;
+        p.expect(",")?;
+        let rhs = p.value()?;
+        let mut dict = p.opt_dict()?;
+        p.expect(":")?;
+        let lhs_ty = p.ty()?;
+        let res = match &lhs_ty {
+            Type::Shaped(s) if s.kind == crate::ShapedKind::Vector => Type::Shaped(alloc::boxed::Box::new(crate::Shaped { elem: alloc::boxed::Box::new(Type::I1), ..(**s).clone() })),
+            _ => Type::I1,
+        };
+        dict.push(crate::op::named("predicate", Attribute::i64(i64::try_from(index).unwrap_or(0))));
+        if !dict.iter().any(|a| a.name == "fastmathFlags") {
+            dict.push(crate::op::named("fastmathFlags", Attribute::dialect_with("llvm.fastmath", "none")));
+        }
+        let mut op = FCmpOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        let parts = FCmpOpParts { lhs, rhs, lhs_ty, res };
+        Ok((op, FCmpOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for FCmpOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = FCmpOp::parts(p.ssa(), op);
+        let pred = match crate::Op::prop(self, "predicate") {
+            Some(Attribute::Int { lit, .. }) => lit.trim().parse::<usize>().ok().and_then(|i| FCMP.get(i).copied()),
+            _ => None,
+        };
+        let Some(pred) = pred else { return p.generic(op) };
+        let mut elide = alloc::vec!["predicate"];
+        // the default `#llvm.fastmath<none>` is left out
+        if self.fastmath_flags.as_ref().is_none_or(|a| a.case_of("llvm.fastmath") == Some("none")) {
+            elide.push("fastmathFlags");
+        }
+        let attrs = crate::op::visible(p, op, &elide);
+        let (a, b) = (p.value_text(parts.lhs), p.value_text(parts.rhs));
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        write!(p, " \"{pred}\" {a}, {b}")?;
+        p.attr_dict("", &attrs, &[])?;
+        write!(p, " : {}", parts.lhs_ty)
+    }
 }
 
 #[cfg(test)]
