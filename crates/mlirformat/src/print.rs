@@ -1653,8 +1653,9 @@ fn canonical_sparse(body: &str) -> Option<String> {
                 names.push(n.trim());
                 slices.push(Some(s.split_whitespace().collect::<Vec<_>>().join(" ").replace("( ", "(").replace(" )", ")")));
             }
+            // `i = il * 2 + ii`: the dim `i`, as the levels give it
             None => {
-                names.push(d.trim());
+                names.push(d.split_once('=').map_or(d, |(n, _)| n).trim());
                 slices.push(None);
             }
         }
@@ -1695,6 +1696,17 @@ fn canonical_sparse(body: &str) -> Option<String> {
     }
     // a typed number as MLIR prints it (`1.0 : f32` as `1.000000e+00 : f32`)
     let value = |v: &str| match crate::Attribute::try_from(v) {
+        // `#complex.number<:f32 1.0, 0.0>`: its parts as floats of its type, the attribute typed
+        _ if v.starts_with("#complex.number<:") && !v.contains("> :") => {
+            let inner = v.strip_prefix("#complex.number<:").and_then(|b| b.strip_suffix('>')).unwrap_or("");
+            let (ty, nums) = inner.trim().split_once(' ').unwrap_or((inner, ""));
+            let kind = crate::ir::FloatKind::try_from(ty).ok().filter(|k| crate::ApFloat::supported(*k));
+            let parts: Option<Vec<String>> = kind.and_then(|k| nums.split(',').map(|n| crate::ApFloat::parse(k, n.trim()).map(|f| f.print())).collect());
+            match parts {
+                Some(ps) => format!("#complex.number<:{ty} {}> : complex<{ty}>", ps.join(", ")),
+                None => String::from(v),
+            }
+        }
         Ok(a @ (crate::Attribute::Float { .. } | crate::Attribute::Int { .. })) => canonical_attr(&a).to_string(),
         _ => String::from(v),
     };
