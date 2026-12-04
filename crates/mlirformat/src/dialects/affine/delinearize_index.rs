@@ -58,6 +58,7 @@ use super::_verify::Affine as Rules;
 /// - that is, the product of all basis elements is positive as an `index` as well.
 #[mlir::op(
     "affine.delinearize_index",
+    custom,
     format = "$linear_index `into` custom<DynamicIndexList>($dynamic_basis, $static_basis, \"{}\", \"::mlir::AsmParser::Delimiter::Paren\") attr-dict `:` type($multi_index)",
     results(multi_index),
     traits(
@@ -116,6 +117,43 @@ impl<'a> crate::VerifyOp<'a> for AffineDelinearizeIndexOp<'a> {
             }
             Ok(())
         })
+    }
+}
+
+/// `affine.delinearize_index %i into (4, %n) {..} : index, index`
+impl<'a> crate::Parse<'a> for AffineDelinearizeIndexOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let linear_index = p.value()?;
+        p.expect_lit("into")?;
+        let (basis, dynamic_basis) = crate::op::mixed(p, "(", ")")?;
+        let mut dict = p.opt_dict()?;
+        p.expect(":")?;
+        let multi_index = crate::op::types(p)?;
+        let linear_index_ty = multi_index.first().cloned().unwrap_or(crate::Type::Index);
+        dict.push(crate::op::named("static_basis", basis));
+        let mut op = AffineDelinearizeIndexOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        let parts = AffineDelinearizeIndexOpParts { linear_index, dynamic_basis, linear_index_ty, dynamic_basis_ty: crate::Type::Index, multi_index };
+        Ok((op, AffineDelinearizeIndexOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for AffineDelinearizeIndexOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = AffineDelinearizeIndexOp::parts(p.ssa(), op);
+        let Some(statics) = self.static_basis.dense_values() else { return p.generic(op) };
+        if statics.iter().filter(|s| **s == i64::MIN).count() != parts.dynamic_basis.len() || parts.multi_index.is_empty() {
+            return p.generic(op);
+        }
+        let attrs = crate::op::visible(p, op, &["static_basis"]);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_char(' ')?;
+        p.value(parts.linear_index)?;
+        p.write_str(" into ")?;
+        crate::op::write_mixed(p, "(", ")", &statics, &parts.dynamic_basis)?;
+        p.attr_dict("", &attrs, &[])?;
+        write!(p, " : {}", crate::Sep(&parts.multi_index, ", "))
     }
 }
 

@@ -55,6 +55,7 @@ use super::_verify::Affine as Rules;
 /// ```
 #[mlir::op(
     "affine.linearize_index",
+    custom,
     format = "(`disjoint` $disjoint^)? ` ` `[` $multi_index `]` `by` custom<DynamicIndexList>($dynamic_basis, $static_basis, \"{}\", \"::mlir::AsmParser::Delimiter::Paren\") attr-dict `:` type($linear_index)",
     results(linear_index),
     traits(
@@ -123,6 +124,44 @@ impl<'a> crate::VerifyOp<'a> for AffineLinearizeIndexOp<'a> {
             }
             Ok(())
         })
+    }
+}
+
+/// `affine.linearize_index disjoint [%a, %b] by (4, %n) : index`
+impl<'a> crate::Parse<'a> for AffineLinearizeIndexOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let disjoint = p.eat_kw("disjoint");
+        p.expect("[")?;
+        let multi_index = p.list("]", |p| p.value())?;
+        p.expect_lit("by")?;
+        let (basis, dynamic_basis) = crate::op::mixed(p, "(", ")")?;
+        let mut dict = p.opt_dict()?;
+        p.expect(":")?;
+        let linear_index = p.ty()?;
+        dict.push(crate::op::named("static_basis", basis));
+        let mut op = AffineLinearizeIndexOp { disjoint, ..Default::default() };
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        let parts = AffineLinearizeIndexOpParts { multi_index, dynamic_basis, dynamic_basis_ty: crate::Type::Index, linear_index };
+        Ok((op, AffineLinearizeIndexOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for AffineLinearizeIndexOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = AffineLinearizeIndexOp::parts(p.ssa(), op);
+        let Some(statics) = self.static_basis.dense_values() else { return p.generic(op) };
+        if statics.iter().filter(|s| **s == i64::MIN).count() != parts.dynamic_basis.len() {
+            return p.generic(op);
+        }
+        let attrs = crate::op::visible(p, op, &["static_basis", "operandSegmentSizes", "disjoint"]);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_str(if self.disjoint { " disjoint [" } else { " [" })?;
+        p.values(&parts.multi_index, ", ")?;
+        p.write_str("] by ")?;
+        crate::op::write_mixed(p, "(", ")", &statics, &parts.dynamic_basis)?;
+        p.attr_dict("", &attrs, &[])?;
+        write!(p, " : {}", parts.linear_index)
     }
 }
 
