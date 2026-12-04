@@ -293,6 +293,12 @@ impl<'p, 'd> Printer<'p, 'd> {
     }
 
     /// Writes a block's argument, `%x: i32 loc(...)`
+    /// The integer `v` is where an `arith.constant` defines it (known where the printer names the
+    /// values as `mlir-opt` does)
+    pub(crate) fn constant_int(&self, v: ValueId) -> Option<i64> {
+        self.canon?.defs.get(&v)?.1
+    }
+
     pub fn block_arg(&mut self, a: &BlockArg<'_>) -> fmt::Result {
         self.value(a.value)?;
         write!(self, ": {}", a.ty)?;

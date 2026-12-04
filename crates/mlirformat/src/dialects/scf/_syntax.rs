@@ -145,7 +145,15 @@ mod by_hand {
         let (lbs, rest) = op.operands.split_at(nl);
         let (ubs, rest) = rest.split_at(nu);
         let (steps, outs) = rest.split_at(ns);
-        let normalized = nl == 0 && ns == 0 && lb.iter().all(|x| *x == 0) && st.iter().all(|x| *x == 1);
+        // (MLIR's `isNormalized`: its bounds' `getConstantIntValue`, a dynamic one an `arith.constant`'s)
+        let all = |statics: &[i64], dynamic: &[ValueId], want: i64| {
+            let mut dynamic = dynamic.iter();
+            statics.iter().all(|s| match *s == i64::MIN {
+                true => dynamic.next().and_then(|v| p.constant_int(*v)) == Some(want),
+                false => *s == want,
+            })
+        };
+        let normalized = all(&lb, lbs, 0) && all(&st, steps, 1);
         let attrs = visible(op, &["operandSegmentSizes", "staticLowerBound", "staticUpperBound", "staticStep"]);
         Some((|| {
             p.op_name(&op.name)?;
