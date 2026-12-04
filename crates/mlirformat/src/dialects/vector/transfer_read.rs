@@ -188,6 +188,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "vector.transfer_read",
+    custom,
     results(vector),
     traits(
         AttrSizedOperandSegments,
@@ -236,6 +237,57 @@ pub struct TransferReadOp<'a> {
     pub padding_ty: Type<'a>,
     pub mask_ty: Vec<Type<'a>>,
     pub vector: Type<'a>,
+}
+
+/// `vector.transfer_read %src[%i, %j], %pad[, %mask] {..} : memref<..>, vector<..>`
+impl<'a> crate::Parse<'a> for TransferReadOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let base = p.value()?;
+        p.expect("[")?;
+        let indices = p.list("]", |p| p.value())?;
+        p.expect(",")?;
+        let padding = p.value()?;
+        let mask = if p.eat(",") { Some(p.value()?) } else { None };
+        let mut dict = p.opt_dict()?;
+        p.expect(":")?;
+        let base_ty = p.ty()?;
+        p.expect(",")?;
+        let vector = p.ty()?;
+        let map = transfer_props(p, &mut dict, &base_ty, &vector)?;
+        let Some(padding_ty) = base_ty.shaped().map(|s| (*s.elem).clone()) else { return p.err("a shaped source") };
+        let mask_ty = match mask {
+            Some(_) => match mask_type(&vector, &map) {
+                Some(t) => alloc::vec![t],
+                None => return p.err("a mask type"),
+            },
+            None => alloc::vec::Vec::new(),
+        };
+        let mut op = TransferReadOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        let parts = TransferReadOpParts { base, indices, padding, mask: mask.into_iter().collect(), base_ty, indices_ty: crate::Type::Index, padding_ty, mask_ty, vector };
+        Ok((op, TransferReadOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for TransferReadOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = TransferReadOp::parts(p.ssa(), op);
+        let Some(attrs) = transfer_shown(p, op, &self.permutation_map, &self.in_bounds, &parts.base_ty, &parts.vector) else { return p.generic(op) };
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_char(' ')?;
+        p.value(parts.base)?;
+        p.write_char('[')?;
+        p.values(&parts.indices, ", ")?;
+        p.write_str("], ")?;
+        p.value(parts.padding)?;
+        for v in &parts.mask {
+            p.write_str(", ")?;
+            p.value(*v)?;
+        }
+        p.attr_dict("", &attrs, &[])?;
+        write!(p, " : {}, {}", parts.base_ty, parts.vector)
+    }
 }
 
 #[cfg(test)]

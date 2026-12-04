@@ -103,6 +103,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "vector.transfer_write",
+    custom,
     results(result),
     traits(
         AttrSizedOperandSegments,
@@ -153,6 +154,62 @@ pub struct TransferWriteOp<'a> {
     pub indices_ty: Type<'a>,
     pub mask_ty: Vec<Type<'a>>,
     pub result: Vec<Type<'a>>,
+}
+
+/// `vector.transfer_write %v, %dst[%i, %j][, %mask] {..} : vector<..>, memref<..>`
+impl<'a> crate::Parse<'a> for TransferWriteOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let value_to_store = p.value()?;
+        p.expect(",")?;
+        let base = p.value()?;
+        p.expect("[")?;
+        let indices = p.list("]", |p| p.value())?;
+        let mask = if p.eat(",") { Some(p.value()?) } else { None };
+        let mut dict = p.opt_dict()?;
+        p.expect(":")?;
+        let value_to_store_ty = p.ty()?;
+        p.expect(",")?;
+        let base_ty = p.ty()?;
+        let map = transfer_props(p, &mut dict, &base_ty, &value_to_store_ty)?;
+        let mask_ty = match mask {
+            Some(_) => match mask_type(&value_to_store_ty, &map) {
+                Some(t) => alloc::vec![t],
+                None => return p.err("a mask type"),
+            },
+            None => alloc::vec::Vec::new(),
+        };
+        // a tensor written is the result
+        let result = match base_ty.shaped() {
+            Some(crate::Shaped { kind: crate::ShapedKind::Tensor, .. }) => alloc::vec![base_ty.clone()],
+            _ => alloc::vec::Vec::new(),
+        };
+        let mut op = TransferWriteOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        let parts = TransferWriteOpParts { value_to_store, base, indices, mask: mask.into_iter().collect(), value_to_store_ty, base_ty, indices_ty: crate::Type::Index, mask_ty, result };
+        Ok((op, TransferWriteOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for TransferWriteOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = TransferWriteOp::parts(p.ssa(), op);
+        let Some(attrs) = transfer_shown(p, op, &self.permutation_map, &self.in_bounds, &parts.base_ty, &parts.value_to_store_ty) else { return p.generic(op) };
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_char(' ')?;
+        p.value(parts.value_to_store)?;
+        p.write_str(", ")?;
+        p.value(parts.base)?;
+        p.write_char('[')?;
+        p.values(&parts.indices, ", ")?;
+        p.write_char(']')?;
+        for v in &parts.mask {
+            p.write_str(", ")?;
+            p.value(*v)?;
+        }
+        p.attr_dict("", &attrs, &[])?;
+        write!(p, " : {}, {}", parts.value_to_store_ty, parts.base_ty)
+    }
 }
 
 #[cfg(test)]
