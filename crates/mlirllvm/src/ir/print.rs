@@ -82,6 +82,19 @@ impl fmt::Display for Module {
             }
             write!(f, "{func}")?;
         }
+        // the attribute groups, in number order
+        let mut groups: Vec<(&String, &Vec<String>)> = self.attr_groups.iter().collect();
+        groups.sort_by_key(|(n, _)| (n.parse::<u64>().unwrap_or(u64::MAX), n.as_str()));
+        if !groups.is_empty() && (!self.functions.is_empty() || !self.globals.is_empty()) {
+            writeln!(f)?;
+        }
+        for (n, attrs) in groups {
+            write!(f, "attributes #{n} = {{")?;
+            for a in attrs {
+                write!(f, " {a}")?;
+            }
+            writeln!(f, " }}")?;
+        }
         Ok(())
     }
 }
@@ -252,6 +265,9 @@ impl fmt::Display for Global {
         if let Some(a) = self.align {
             write!(f, ", align {a}")?;
         }
+        for g in &self.groups {
+            write!(f, " #{g}")?;
+        }
         Ok(())
     }
 }
@@ -383,6 +399,9 @@ impl Writer<'_> {
         f.write_str(")")?;
         for w in &call.attrs.func {
             write!(f, " {w}")?;
+        }
+        for g in &call.attrs.groups {
+            write!(f, " #{g}")?;
         }
         Ok(())
     }
@@ -762,7 +781,15 @@ impl fmt::Display for Function {
             f.write_str(if self.params.is_empty() { "..." } else { ", ..." })?;
         }
         f.write_str(")")?;
-        for s in &self.suffix {
+        // `unnamed_addr` and `addrspace` before the groups (LLVM's `AsmWriter`), the rest after
+        let lead = self.suffix.iter().take_while(|s| matches!(s.as_str(), "unnamed_addr" | "local_unnamed_addr") || s.starts_with("addrspace(")).count();
+        for s in &self.suffix[..lead] {
+            write!(f, " {s}")?;
+        }
+        for g in &self.groups {
+            write!(f, " #{g}")?;
+        }
+        for s in &self.suffix[lead..] {
             write!(f, " {s}")?;
         }
         if let Some(p) = &self.personality {

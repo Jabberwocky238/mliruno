@@ -27,6 +27,8 @@ pub struct Global {
     pub section: Option<String>,
     /// What is written after the initializer but `align` and `section` (`comdat`), as written.
     pub suffix: Vec<String>,
+    /// The attribute groups of the global (`#0`), by their numbers.
+    pub groups: Vec<String>,
 }
 
 impl Global {
@@ -46,7 +48,7 @@ pub struct Module {
     pub globals: Vec<Global>,
     pub functions: Vec<Function>,
     /// `attributes #n = { ... }`: each group's attributes, as written (`nounwind`,
-    /// `memory(none)`, `"key"="value"`). Not printed.
+    /// `memory(none)`, `"key"="value"`); printed at the end, in number order.
     pub attr_groups: BTreeMap<String, Vec<String>>,
 }
 

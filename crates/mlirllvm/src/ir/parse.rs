@@ -1,6 +1,6 @@
 //! LLVM IR text read into a [`Module`] (LLVM's `LLParser`). Attribute groups (`#0`) are kept by
-//! their numbers, beside what is printed; metadata, comdats and debug records are read past and
-//! not kept; an attribute the IR has no field for is kept as written, to print back.
+//! their numbers; metadata, comdats and debug records are read past and not kept; an attribute
+//! the IR has no field for is kept as written, to print back.
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -394,8 +394,11 @@ impl Parser {
             }
         }
         // attribute groups after the global (`#0`)
-        while matches!(self.peek(), Tok::AttrGroup(_)) && self.same_line() {
+        while let Tok::AttrGroup(n) = self.peek().clone()
+            && self.same_line()
+        {
             self.next();
+            g.groups.push(n);
         }
         Ok(g)
     }

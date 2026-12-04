@@ -246,13 +246,30 @@ fn check(pipeline: &str, input: &str, expected: &str) {
         m.source_filename = None;
         m
     };
+    // attribute groups are not compared: opt numbers them anew and gives its own to the
+    // declarations it makes
+    let ungrouped = |mut m: crate::ir::Module| {
+        m.attr_groups.clear();
+        for g in &mut m.globals {
+            g.groups.clear();
+        }
+        for f in &mut m.functions {
+            f.groups.clear();
+            for i in &mut f.insts {
+                if let crate::ir::Op::Call(c) | crate::ir::Op::Invoke { call: c, .. } = &mut i.op {
+                    c.attrs.groups.clear();
+                }
+            }
+        }
+        m.to_string()
+    };
     let mut one = read(input);
     pipe.run(&mut one, &moremath::ThreadSingle);
     let mut many = read(input);
     pipe.run(&mut many, &moremath::ThreadMulti::default());
-    let (one, many) = (one.to_string(), many.to_string());
+    let (one, many) = (ungrouped(one), ungrouped(many));
     assert_eq!(one, many, "{pipeline}: one thread and many differ");
-    let want = read(expected).to_string();
+    let want = ungrouped(read(expected));
     if one != want {
         panic!("{pipeline}: not opt's\n--- got\n{one}\n--- opt\n{want}");
     }

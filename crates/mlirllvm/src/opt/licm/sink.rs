@@ -268,7 +268,7 @@ impl Sinker<'_> {
         let writes = l
             .blocks
             .iter()
-            .any(|&b| f.block(b).insts.iter().any(|&i| may_write(f.inst(i))));
+            .any(|&b| f.block(b).insts.iter().any(|&i| may_write(self.module, f, i)));
         let inside =
             |at: &[Option<BlockId>], u: InstId| at[u.0 as usize].is_some_and(|b| l.contains(b));
         let mut names: Option<BTreeSet<String>> = None;

@@ -329,6 +329,12 @@ fn gcd(a: u64, b: u64) -> u64 {
     if b == 0 { a } else { gcd(b, a % b) }
 }
 
+/// `p` as an object and a constant byte offset into it, if its offset is constant.
+pub(super) fn constant_offset(f: &Function, layout: &Layout, p: &Value) -> Option<(Value, i64)> {
+    let d = decompose(f, layout, p);
+    d.vars.is_empty().then_some((d.base, d.offset))
+}
+
 /// What is known of an access of `ps` bytes at `p` and one of `qs` at `q`.
 pub(super) fn alias(
     f: &Function,

@@ -14,20 +14,22 @@
 //! of a `getelementptr` of one with variant ones is moved inward (LLVM's `hoistGEP`). Before
 //! that, what is used only after the loop is computed in its exits ([`sink`]). Loops are taken
 //! as LLVM's loop pass manager does: inner ones first, ones side by side in the blocks' order.
-//! Not (yet): promoting memory to registers, other reassociation.
+//! Then what the loop keeps in memory is kept in a register while it runs ([`promote`]).
+//! Not (yet): other reassociation.
 
 use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+mod promote;
 mod sink;
 
 use super::dom::DomTree;
 use super::known::known;
 use super::loops::{Loop, Loops};
 use super::{Context, FunctionPass};
-use crate::ir::{BinOp, BlockId, Function, GepFlags, Inst, InstId, Op, Value};
+use crate::ir::{BinOp, BlockId, ConstKind, Constant, Function, GepFlags, Inst, InstId, Module, Op, Value};
 
 pub struct Licm;
 
@@ -60,10 +62,20 @@ fn run(f: &mut Function, cx: &Context<'_>) -> bool {
         layout: &cx.layout,
         target: sink::Target::of(cx.module),
     };
+    let promoter = promote::Promoter { module: cx.module, layout: &cx.layout };
     for k in order(&dt, &loops) {
         if simple[k] {
             changed |= sinker.run(f, &dt, &loops, k);
-            changed |= hoist(f, &dt, &loops, k);
+            changed |= hoist(f, cx.module, &promoter, &dt, &loops, k);
+            if promoter.run(f, &dt, &loops, k) {
+                changed = true;
+                // formLCSSARecursively: the loops in it first
+                for j in order(&dt, &loops) {
+                    if simple[j] && (j == k || within(&loops, j, k)) {
+                        lcssa(f, &dt, &loops, j);
+                    }
+                }
+            }
         }
     }
     changed
@@ -90,6 +102,18 @@ fn order(dt: &DomTree, loops: &Loops) -> Vec<usize> {
         stack.extend(children(Some(k)).into_iter().rev().map(|c| (c, false)));
     }
     out
+}
+
+/// Whether loop `j` is in loop `k`.
+fn within(loops: &Loops, j: usize, k: usize) -> bool {
+    let mut p = loops.all[j].parent;
+    while let Some(x) = p {
+        if x == k {
+            return true;
+        }
+        p = loops.all[x].parent;
+    }
+    false
 }
 
 /// Each instruction's block.
@@ -203,18 +227,92 @@ fn lcssa(f: &mut Function, dt: &DomTree, loops: &Loops, k: usize) -> bool {
     changed
 }
 
-/// Whether an instruction may not go on to the next (a call or invoke: it may throw or not
-/// return).
-fn may_throw(inst: &Inst) -> bool {
-    matches!(inst.op, Op::Call(_) | Op::Invoke { .. } | Op::Resume | Op::Unreachable)
+/// The function attributes of call `i`, as written: on it, in its groups, its callee's.
+fn call_attrs(module: &Module, f: &Function, i: InstId) -> Vec<String> {
+    let inst = f.inst(i);
+    let (Op::Call(c) | Op::Invoke { call: c, .. }) = &inst.op else { return Vec::new() };
+    let mut out: Vec<String> = c.attrs.func.clone();
+    let groups = |gs: &[String], out: &mut Vec<String>| {
+        for g in gs {
+            if let Some(a) = module.attr_groups.get(g) {
+                out.extend(a.iter().cloned());
+            }
+        }
+    };
+    groups(&c.attrs.groups, &mut out);
+    if let Some(Value::Const(Constant { kind: ConstKind::Global(n), .. })) = inst.args.first()
+        && let Some(g) = module.function(n)
+    {
+        out.extend(g.suffix.iter().cloned());
+        groups(&g.groups, &mut out);
+    }
+    out
 }
 
-fn may_write(inst: &Inst) -> bool {
-    match &inst.op {
-        Op::Store { .. } | Op::Call(_) | Op::Invoke { .. } | Op::AtomicRmw { .. } | Op::CmpXchg { .. } | Op::Fence(_) | Op::VaArg => true,
+/// What a call's attributes say it does to memory (LLVM's `MemoryEffects`): (writes, reads,
+/// only through its pointer arguments).
+fn memory_effects(attrs: &[String]) -> (bool, bool, bool) {
+    let has = |k: &str| attrs.iter().any(|a| a == k);
+    if has("readnone") {
+        return (false, false, false);
+    }
+    if has("readonly") {
+        return (false, true, has("argmemonly"));
+    }
+    let Some(mem) = attrs.iter().find_map(|a| a.strip_prefix("memory(").and_then(|r| r.strip_suffix(')'))) else {
+        return (true, true, false);
+    };
+    let effect = |e: &str| match e.trim() {
+        "none" => (false, false),
+        "read" => (false, true),
+        "write" => (true, false),
+        _ => (true, true),
+    };
+    let (mut other, mut arg) = ((false, false), None);
+    for part in mem.split(',') {
+        match part.split_once(':') {
+            None => other = effect(part),
+            Some((loc, e)) if loc.trim() == "argmem" => arg = Some(effect(e)),
+            Some((_, e)) => {
+                let (w, r) = effect(e);
+                other = (other.0 | w, other.1 | r);
+            }
+        }
+    }
+    let arg = arg.unwrap_or(other);
+    (other.0 | arg.0, other.1 | arg.1, other == (false, false))
+}
+
+/// Whether an instruction may not go on to the next: it may throw (LLVM's `mayThrow`).
+fn may_throw(module: &Module, f: &Function, i: InstId) -> bool {
+    match &f.inst(i).op {
+        Op::Call(_) | Op::Invoke { .. } => !call_attrs(module, f, i).iter().any(|a| a == "nounwind"),
+        Op::Resume | Op::Unreachable => true,
+        _ => false,
+    }
+}
+
+fn may_write(module: &Module, f: &Function, i: InstId) -> bool {
+    match &f.inst(i).op {
+        Op::Store { .. } | Op::AtomicRmw { .. } | Op::CmpXchg { .. } | Op::Fence(_) | Op::VaArg => true,
+        Op::Call(_) | Op::Invoke { .. } => memory_effects(&call_attrs(module, f, i)).0,
         Op::Load { volatile, atomic, .. } => *volatile || atomic.is_some(),
         _ => false,
     }
+}
+
+/// LLVM's `canSinkOrHoistInst` of a call: one that cannot throw (nor is `convergent`), that
+/// touches no memory, or only reads it when nothing in the loop writes.
+fn hoistable_call(module: &Module, f: &Function, i: InstId, loop_writes: bool) -> bool {
+    if !matches!(f.inst(i).op, Op::Call(_)) || may_throw(module, f, i) {
+        return false;
+    }
+    let attrs = call_attrs(module, f, i);
+    if attrs.iter().any(|a| a == "convergent") {
+        return false;
+    }
+    let (writes, reads, _) = memory_effects(&attrs);
+    !writes && (!reads || !loop_writes)
 }
 
 /// Whether running `inst` where it would not run is harmless (LLVM's
@@ -232,12 +330,12 @@ fn speculatable(inst: &Inst) -> bool {
 }
 
 /// LLVM's `hoistRegion` of one loop.
-fn hoist(f: &mut Function, dt: &DomTree, loops: &Loops, k: usize) -> bool {
+fn hoist(f: &mut Function, module: &Module, promoter: &promote::Promoter<'_>, dt: &DomTree, loops: &Loops, k: usize) -> bool {
     let l = &loops.all[k];
     let Some(pre) = loops.preheader(f, dt, k) else { return false };
     let mut at = blocks_of(f);
-    let writes = l.blocks.iter().any(|&b| f.block(b).insts.iter().any(|&i| may_write(f.inst(i))));
-    let throws = l.blocks.iter().any(|&b| f.block(b).insts.iter().any(|&i| may_throw(f.inst(i))));
+    let writes = l.blocks.iter().any(|&b| f.block(b).insts.iter().any(|&i| may_write(module, f, i)));
+    let throws = l.blocks.iter().any(|&b| f.block(b).insts.iter().any(|&i| may_throw(module, f, i)));
     // the blocks every way round the loop passes: those dominating each block that leaves it
     let exiting: Vec<BlockId> = l.blocks.iter().copied().filter(|&b| f.successors(b).iter().any(|&s| !l.contains(s))).collect();
     let mut changed = false;
@@ -254,9 +352,11 @@ fn hoist(f: &mut Function, dt: &DomTree, loops: &Loops, k: usize) -> bool {
                 Value::Inst(d) => at[d.0 as usize].is_none_or(|db| !l.contains(db)),
                 _ => true,
             });
-            let kind = speculatable(inst) || matches!(inst.op, Op::Bin(..)) || matches!(&inst.op, Op::Load { volatile: false, atomic: None, .. } if !writes);
+            let load = matches!(&inst.op, Op::Load { volatile: false, atomic: None, .. });
+            let kind = speculatable(inst) || matches!(inst.op, Op::Bin(..)) || (load && invariant && !promoter.load_invalidated(f, &l.blocks, i)) || hoistable_call(module, f, i, writes);
             let guaranteed = if b == l.header { !thrown } else { always && !throws };
-            if invariant && kind && !inst.op.is_terminator() && (speculatable(inst) || guaranteed) {
+            let safe = speculatable(inst) || (load && promoter.speculatable_load(f, i)) || guaranteed;
+            if invariant && kind && !inst.op.is_terminator() && safe {
                 f.remove(b, i);
                 let t = f.terminator(pre).expect("a terminator");
                 let pos = f.block(pre).insts.iter().position(|&x| x == t).expect("in its block");
@@ -269,7 +369,7 @@ fn hoist(f: &mut Function, dt: &DomTree, loops: &Loops, k: usize) -> bool {
                 changed = true;
                 continue;
             }
-            if may_throw(f.inst(i)) {
+            if may_throw(module, f, i) {
                 thrown = true;
             }
         }
@@ -361,5 +461,15 @@ mod tests {
     #[test]
     fn back_edges() {
         check("licm", include_str!("../../tests/opt/licm/backedge.ll"), include_str!("../../tests/opt/licm/backedge.expected.ll"));
+    }
+
+    #[test]
+    fn promotes() {
+        check("licm", include_str!("../../tests/opt/licm/promote.ll"), include_str!("../../tests/opt/licm/promote.expected.ll"));
+    }
+
+    #[test]
+    fn hoists_loads() {
+        check("licm", include_str!("../../tests/opt/licm/loads.ll"), include_str!("../../tests/opt/licm/loads.expected.ll"));
     }
 }

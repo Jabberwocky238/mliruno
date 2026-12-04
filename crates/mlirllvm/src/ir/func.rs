@@ -143,7 +143,7 @@ pub struct CallAttrs {
     pub ret: ParamAttrs,
     /// The function attributes written on the call (`nounwind`, `memory(none)`), as written.
     pub func: Vec<String>,
-    /// The attribute groups of the call (`#0`), by their numbers: not printed.
+    /// The attribute groups of the call (`#0`), by their numbers.
     pub groups: Vec<String>,
 }
 
@@ -172,7 +172,7 @@ pub struct Function {
     /// What is written after the parameters (`unnamed_addr`, `nounwind`, `section "x"`), as
     /// written; attribute groups (`#0`) are in `groups`.
     pub suffix: Vec<String>,
-    /// The attribute groups of the function (`#0`), by their numbers: not printed.
+    /// The attribute groups of the function (`#0`), by their numbers.
     pub groups: Vec<String>,
     pub personality: Option<Constant>,
     /// Every block made, in no order: [`Function::layout`] is the order.
