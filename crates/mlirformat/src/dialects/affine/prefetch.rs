@@ -21,6 +21,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "affine.prefetch",
+    custom,
     traits(MemRefsNormalizable),
     ods(
         "isWrite" = C::Bool,
@@ -49,6 +50,56 @@ pub struct AffinePrefetchOp<'a> {
     pub memref_ty: Type<'a>,
     #[dtype(is = index)]
     pub indices_ty: Type<'a>,
+}
+
+/// `affine.prefetch %m[%i], read, locality<3>, data : memref<..>`
+impl<'a> crate::Parse<'a> for AffinePrefetchOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (memref, map, indices) = read_sub(p)?;
+        p.expect(",")?;
+        let write = match p.ident()? {
+            "read" => false,
+            "write" => true,
+            _ => return p.err("rw specifier has to be 'read' or 'write'"),
+        };
+        p.expect(",")?;
+        p.expect_lit("locality")?;
+        p.expect("<")?;
+        let locality: i64 = p.number()?;
+        p.expect(">")?;
+        p.expect(",")?;
+        let data = match p.ident()? {
+            "data" => true,
+            "instr" => false,
+            _ => return p.err("cache type has to be 'data' or 'instr'"),
+        };
+        let mut dict = p.opt_dict()?;
+        p.expect(":")?;
+        let memref_ty = p.ty()?;
+        dict.extend([crate::op::named("isDataCache", Attribute::Bool(data)), crate::op::named("isWrite", Attribute::Bool(write)), crate::op::named("localityHint", Attribute::i32(locality)), crate::op::named("map", map)]);
+        let mut op = AffinePrefetchOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        let parts = AffinePrefetchOpParts { memref, indices, memref_ty, indices_ty: crate::Type::Index };
+        Ok((op, AffinePrefetchOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for AffinePrefetchOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = AffinePrefetchOp::parts(p.ssa(), op);
+        let Some(sub) = write_sub(p, &self.map, &parts.indices) else { return p.generic(op) };
+        let write = matches!(self.is_write, Attribute::Bool(true));
+        let data = matches!(self.is_data_cache, Attribute::Bool(true));
+        let Ok(locality) = self.locality_hint.int() else { return p.generic(op) };
+        let attrs = crate::op::visible(p, op, &["map", "isWrite", "isDataCache", "localityHint"]);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_char(' ')?;
+        p.value(parts.memref)?;
+        write!(p, "{sub}, {}, locality<{locality}>, {}", if write { "write" } else { "read" }, if data { "data" } else { "instr" })?;
+        p.attr_dict("", &attrs, &[])?;
+        write!(p, " : {}", parts.memref_ty)
+    }
 }
 
 #[cfg(test)]
