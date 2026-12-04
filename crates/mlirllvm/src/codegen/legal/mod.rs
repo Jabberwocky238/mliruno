@@ -1,41 +1,23 @@
-//! Legalization (LLVM's type legalizer, `ExpandIntrinsics`, `LowerSwitch`, the `PreISelIntrinsic`
-//! and atomic expansions, in one walk over the llvm dialect): every function of a module rewritten
-//! into the ops each backend selects, on values each in one register.
+//! Legalization (LLVM's type legalizer, `LowerSwitch`, `ExpandVAArg` and the atomic expansions,
+//! in one walk over LLVM IR): every function of a module rewritten into a [`lir::Function`], on
+//! values each in one register, after its intrinsics are lowered for the target
+//! ([`crate::intrinsics::Intrinsics::lower`]).
 //!
 //! - Aggregates and vectors become their scalars (`extractvalue`, `insertelement`, ...: picking
 //!   scalars), integers wider than a register its halves (`add` with the carry, `mul` / `udiv` /
 //!   shifts as `__multi3` / `__udivdi3` / `__ashlti3`), floats on a target without an FPU their
-//!   bits (`fadd` as `__adddf3`). A value of several scalars is passed, returned (an `llvm.call`
-//!   of several results, an `llvm.return` of several operands) and carried by a block as them.
-//! - `getelementptr` becomes a byte offset (one index over `i8`), `alloca` a byte count of `i8`,
-//!   `switch` compares and branches, `va_arg` the loads and the step of a pointer `va_list`.
-//! - Intrinsics become libcalls (`memcpy`, libm, `__popcountdi2`), the ops they are
-//!   (`llvm.abs` as a compare and a select), or nothing (`llvm.lifetime.start`); atomics become
+//!   bits (`fadd` as `__adddf3`). A value of several scalars is passed, returned and carried
+//!   by a block as them.
+//! - `getelementptr` becomes a byte offset, `alloca` a byte count, `switch` compares and
+//!   branches, `va_arg` the loads and the step of a pointer `va_list`; atomics become
 //!   `__atomic_*` calls.
 //!
-//! What stays for a backend: constants (scalars), `addressof`, the integer and float arithmetic,
-//! `icmp` / `fcmp` / `select`, the casts between scalars, `load` / `store` of a scalar, the byte
-//! `getelementptr`, `alloca` of bytes (a count that may vary), direct and indirect calls,
-//! `br` / `cond_br` / `return` / `unreachable`, `fence`, `inline_asm`, `llvm.intr.vastart`,
-//! `llvm.intr.stacksave` / `stackrestore`, and `llvm.intr.threadlocal.address`: the address of a
-//! `thread_local` global (its `global_name`) in the running thread, what `addressof` of one is.
+//! [`lir::Function`]: super::lir::Function
 
-mod data;
 mod layout;
-mod lower;
 
-use alloc::format;
-use alloc::string::String;
-use alloc::vec::Vec;
+pub use layout::{Layout, Shape};
 
-use mlirformat::{llvm, Attribute, Error};
-
-use crate::{Body, OpId};
-pub use data::{DataKind, DataReloc, Linkage, MachineData, ModuleData};
-pub use layout::{Layout, Shape, float_bits};
-
-/// What a target takes: how wide its registers and pointers are, whether it has an FPU, how its
-/// `va_list` is laid out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Legal {
     pub ptr_bits: u32,
@@ -69,52 +51,6 @@ pub struct Legal {
     pub vectors: bool,
 }
 
-/// What the legalizer says of each scalar argument of a call (`legal.args`, the callee's address
-/// not counted) and each parameter of a function (`legal.params`): the argument of the source it
-/// is part of, that argument's size and alignment, and how the ABI passes it. A backend places a
-/// group as its target's ABI places that argument (a composite is not split between registers
-/// and the stack on AAPCS64, a two-word scalar is 8-aligned on the RV32 stack, ...).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ArgAbi {
-    pub group: u32,
-    pub size: u32,
-    pub align: u32,
-    pub flags: u8,
-}
-
-impl ArgAbi {
-    /// A word of a `byval` struct's copy: passed in the stack argument area, never in a register.
-    pub const MEMORY: u8 = 1;
-    /// The hidden pointer to the result's memory (`sret`): `x8` on AArch64; an i386 callee pops it.
-    pub const SRET: u8 = 2;
-    pub const SEXT: u8 = 4;
-    pub const ZEXT: u8 = 8;
-    /// A member of a homogeneous float aggregate (up to four floats of one kind).
-    pub const HFA: u8 = 16;
-    /// Part of an aggregate (an array or a struct).
-    pub const COMPOSITE: u8 = 32;
-
-    pub fn has(self, flag: u8) -> bool {
-        self.flags & flag != 0
-    }
-
-    pub fn encode(self) -> i64 {
-        i64::from(self.flags) | i64::from(self.align.max(1).trailing_zeros()) << 8 | i64::from(self.size.min(0xf_ffff)) << 12 | i64::from(self.group) << 32
-    }
-
-    pub fn decode(v: i64) -> Self {
-        ArgAbi { flags: v as u8, align: 1 << ((v >> 8) & 15), size: ((v >> 12) & 0xf_ffff) as u32, group: (v >> 32) as u32 }
-    }
-
-    /// The `legal.args` / `legal.params` of `op`, if it has them.
-    pub fn of(body: &Body<'_>, op: OpId, attr: &str) -> Option<Vec<ArgAbi>> {
-        match body[op].get(attr)? {
-            Attribute::DenseArray { values, .. } => Some(values.iter().filter_map(|s| s.parse::<i64>().ok()).map(Self::decode).collect()),
-            _ => None,
-        }
-    }
-}
-
 /// See `Legal::pairs`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pairs {
@@ -134,45 +70,3 @@ pub enum VaList {
     Struct { size: u64 },
 }
 
-/// Rewrites every function in `root` into ops the backends select (see the module).
-pub fn legalize(body: &mut Body<'_>, root: OpId, legal: &Legal) -> Result<(), Error> {
-    let spec = match body[root].get("llvm.data_layout") {
-        Some(Attribute::Str { lit, .. }) => String::from(&*lit),
-        _ => String::new(),
-    };
-    let layout = Layout::new(&spec, legal.ptr_bits);
-    let mut fs = Vec::new();
-    functions(body, root, &mut fs);
-    let mut tls = alloc::collections::BTreeSet::new();
-    if let Some(&r) = body[root].regions().first() {
-        for &b in body[r].blocks.iter() {
-            for op in body.block_ops(b) {
-                if let Some(g) = body[op].typed::<llvm::GlobalOp>().filter(|g| g.thread_local_) {
-                    tls.insert(data::symbol(&g.sym_name));
-                }
-            }
-        }
-    }
-    for f in fs {
-        let name = body[f].typed::<llvm::LLVMFuncOp>().map(|f| data::symbol(&f.sym_name)).unwrap_or_default();
-        lower::Tr::run(body, f, legal, &layout, &tls).map_err(|e| Error(format!("@{name}: {}", e.0)))?;
-    }
-    Ok(())
-}
-
-/// The `llvm.func`s with a body in `op`.
-fn functions(body: &Body<'_>, op: OpId, out: &mut Vec<OpId>) {
-    if body[op].is::<llvm::LLVMFuncOp>() {
-        if body[op].regions().first().is_some_and(|&r| !body[r].blocks.is_empty()) {
-            out.push(op);
-        }
-        return;
-    }
-    for &region in body[op].regions().iter() {
-        for &block in body[region].blocks.iter() {
-            for child in body.block_ops(block) {
-                functions(body, child, out);
-            }
-        }
-    }
-}

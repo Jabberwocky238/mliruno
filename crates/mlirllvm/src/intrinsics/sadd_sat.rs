@@ -4,7 +4,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{Expand, Intrinsic, Lowering, Prop, Sig};
-use crate::ir::{Error};
+use crate::ir::Error;
 
 pub struct SaddSat;
 

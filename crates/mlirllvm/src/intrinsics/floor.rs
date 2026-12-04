@@ -5,8 +5,9 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use crate::codegen::lir::{Math, Op};
 use super::{Expand, Intrinsic, Lowering, Prop, Sig};
-use crate::ir::{Error};
+use crate::ir::Error;
 
 pub struct Floor;
 
@@ -25,6 +26,10 @@ impl Intrinsic for Floor {
 
     fn props(&self) -> Vec<Prop> {
         vec![Prop::NoMem, Prop::Speculatable, Prop::NoCreateUndefOrPoison, Prop::DefaultAttrs]
+    }
+
+    fn machine(&self) -> Option<Op> {
+        Some(Op::Math(Math::Floor))
     }
 
     fn lower(&self, x: &mut Expand<'_>) -> Result<Lowering, Error> {

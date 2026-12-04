@@ -3,8 +3,9 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use crate::codegen::lir::{Op};
 use super::{Expand, Intrinsic, Lowering, Prop, Sig};
-use crate::ir::{Error};
+use crate::ir::Error;
 
 pub struct Stacksave;
 
@@ -23,6 +24,10 @@ impl Intrinsic for Stacksave {
 
     fn props(&self) -> Vec<Prop> {
         vec![Prop::DefaultAttrs]
+    }
+
+    fn machine(&self) -> Option<Op> {
+        Some(Op::StackSave)
     }
 
     fn lower(&self, x: &mut Expand<'_>) -> Result<Lowering, Error> {

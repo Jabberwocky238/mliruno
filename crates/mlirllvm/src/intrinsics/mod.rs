@@ -335,6 +335,12 @@ pub trait Intrinsic: Send + Sync {
         ""
     }
 
+    /// What a call of it kept for the target ([`Lowering::Keep`]) is in the legalized function:
+    /// the instruction the backends select; `None` when it is never kept.
+    fn machine(&self) -> Option<crate::codegen::lir::Op> {
+        None
+    }
+
     /// An older form of a declaration (what an older LLVM writes) as this one: which of the old
     /// parameters `params` the call keeps, in order; `None` when it is not one.
     fn upgrade(&self, _params: &[Type]) -> Option<Vec<usize>> {
