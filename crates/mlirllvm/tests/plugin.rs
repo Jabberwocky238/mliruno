@@ -67,7 +67,7 @@ fn an_unregistered_intrinsic_is_refused() {
     let m = mlirllvm::parse(SRC).unwrap();
     let target = Target::parse(host().unwrap_or("x86_64-linux-gnu")).unwrap();
     let r = Registry::builtin();
-    let e = mlirllvm::compile(&m, r.intrinsics(), target, OptLevel::O0, &moremath::ThreadSingle).err().expect("an error");
+    let e = mlirllvm::compile(&m, &r, target, OptLevel::O0, &moremath::ThreadSingle).err().expect("an error");
     assert!(e.0.contains("not a registered intrinsic"), "{}", e.0);
 }
 
@@ -84,7 +84,7 @@ fn a_plugin_intrinsic_compiles_links_and_runs() {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("plugin");
     std::fs::create_dir_all(&dir).unwrap();
     for level in [OptLevel::O0, OptLevel::O2] {
-        let compiled = mlirllvm::compile(&m, r.intrinsics(), target, level, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{level:?}: {}", e.0));
+        let compiled = mlirllvm::compile(&m, &r, target, level, &moremath::ThreadSingle).unwrap_or_else(|e| panic!("{level:?}: {}", e.0));
         let obj = dir.join(format!("twice-{level:?}.o"));
         std::fs::write(&obj, mlirllvm::write(target, &compiled).unwrap()).unwrap();
         let driver = dir.join("driver.c");

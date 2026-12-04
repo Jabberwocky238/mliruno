@@ -21,7 +21,7 @@ use crate::ir::Error;
 #[allow(unused_imports, reason = "with no `target.*` feature nothing emits")]
 use crate::codegen::{CodeModel, Emit};
 use crate::codegen::{DataKind, Layout, Legal, Linkage, MachineCode, ModuleData, OptLevel, Pairs, RelocKind, VaList, legalize};
-use crate::intrinsics::Intrinsics;
+use crate::plugin::Registry;
 
 /// The instruction set an object file is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,19 +124,21 @@ impl Target {
     }
 }
 
-/// The machine code of every function of `m` and its data, for `target` at `level`: the module's
-/// intrinsics checked and expanded (`intrinsics`) and the module legalized for the target, on a
-/// copy; calls PC-relative where the target has them (`CodeModel::Small`); the functions are
+/// The machine code of every function of `m` and its data, for `target` at `level`, on a copy of
+/// the module: its intrinsics checked (`r`'s), its `level`'s passes run (`r`'s), its intrinsics
+/// expanded and the module legalized for the target; calls PC-relative where the target has them (`CodeModel::Small`); the functions are
 /// compiled on `x`.
 #[cfg_attr(not(any(feature = "target.x86_64", feature = "target.aarch64", feature = "target.x86", feature = "target.mips32", feature = "target.mips64", feature = "target.riscv32")), allow(unused_variables, reason = "with no backend nothing runs on the executor"))]
-pub fn compile<X: moremath::Executor + Sync>(m: &crate::ir::Module, intrinsics: &Intrinsics<'_>, target: Target, level: OptLevel, x: &X) -> Result<Compiled, Error> {
+pub fn compile<X: moremath::Executor + Sync>(m: &crate::ir::Module, r: &Registry<'_>, target: Target, level: OptLevel, x: &X) -> Result<Compiled, Error> {
     let mut legal = target.legal();
     // NEON vectors through the DAG selector (the fast selector of `O0` takes the lanes)
     legal.vectors = target.arch == Arch::AArch64 && level != OptLevel::O0;
     let layout = Layout::new(m.datalayout.as_deref().unwrap_or(""), legal.ptr_bits, &m.types);
     let data = ModuleData::of(m, &layout)?;
     let mut m = m.clone();
+    let intrinsics = r.intrinsics();
     intrinsics.check(&mut m)?;
+    r.passes().level(level).run(&mut m, x);
     intrinsics.lower(&mut m, &legal)?;
     #[allow(unused_variables, reason = "with no `target.*` feature nothing emits")]
     let fs = legalize(&m, &legal, intrinsics)?;

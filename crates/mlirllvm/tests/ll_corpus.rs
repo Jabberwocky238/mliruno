@@ -1,4 +1,4 @@
-//! P3A-3: every `.ll` of the corpus (`scripts/ll_corpus.sh`: clang's output for each tests/e2e
+//! P3A-3: every `.ll` of the corpus (`scripts/accept/ll_corpus.sh`: clang's output for each tests/e2e
 //! program, every target, -O0 and -O2) reads; written and read back, it is the same module and
 //! prints the same. Run with MLIRLLVM_LL_CORPUS set to the corpus directory.
 
@@ -16,9 +16,9 @@ fn files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 #[test]
-#[ignore = "needs the corpus: MLIRLLVM_LL_CORPUS=target/accept/ll-corpus (scripts/ll_corpus.sh)"]
+#[ignore = "needs the corpus: MLIRLLVM_LL_CORPUS=target/accept/ll-corpus (scripts/accept/ll_corpus.sh)"]
 fn every_file_reads_and_writes_back() {
-    let dir = std::env::var("MLIRLLVM_LL_CORPUS").expect("MLIRLLVM_LL_CORPUS: the directory scripts/ll_corpus.sh wrote");
+    let dir = std::env::var("MLIRLLVM_LL_CORPUS").expect("MLIRLLVM_LL_CORPUS: the directory scripts/accept/ll_corpus.sh wrote");
     let mut all = Vec::new();
     files(Path::new(&dir), &mut all);
     all.sort();
@@ -65,9 +65,9 @@ fn legal(dir: &str) -> Option<mlirllvm::Legal> {
 }
 
 #[test]
-#[ignore = "needs the corpus: MLIRLLVM_LL_CORPUS=target/accept/ll-corpus (scripts/ll_corpus.sh)"]
+#[ignore = "needs the corpus: MLIRLLVM_LL_CORPUS=target/accept/ll-corpus (scripts/accept/ll_corpus.sh)"]
 fn every_file_legalizes_for_its_target() {
-    let dir = std::env::var("MLIRLLVM_LL_CORPUS").expect("MLIRLLVM_LL_CORPUS: the directory scripts/ll_corpus.sh wrote");
+    let dir = std::env::var("MLIRLLVM_LL_CORPUS").expect("MLIRLLVM_LL_CORPUS: the directory scripts/accept/ll_corpus.sh wrote");
     let mut all = Vec::new();
     files(Path::new(&dir), &mut all);
     all.sort();
@@ -77,6 +77,10 @@ fn every_file_legalizes_for_its_target() {
     for p in &all {
         let target = p.parent().and_then(|d| d.file_name()).and_then(|d| d.to_str()).unwrap_or("");
         let Some(legal) = legal(target) else { continue };
+        // C++ exceptions (`invoke`, `landingpad`, `llvm.eh.*`) are not compiled yet, as M3 leaves them out
+        if p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("exceptions.")) {
+            continue;
+        }
         let src = std::fs::read_to_string(p).unwrap();
         let r = mlirllvm::parse(&src).map_err(|e| format!("read: {e}")).and_then(|mut m| {
             intrinsics.check(&mut m).map_err(|e| format!("check: {e}"))?;

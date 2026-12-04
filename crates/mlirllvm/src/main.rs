@@ -100,8 +100,8 @@ fn run(args: Args) -> Result<(), String> {
         }
     }
     let compiled = match args.threads {
-        Some(1) => compile(&m, intrinsics, target, args.level, &moremath::ThreadSingle),
-        _ => compile(&m, intrinsics, target, args.level, &moremath::ThreadMulti::default()),
+        Some(1) => compile(&m, &registry, target, args.level, &moremath::ThreadSingle),
+        _ => compile(&m, &registry, target, args.level, &moremath::ThreadMulti::default()),
     }
     .map_err(|e| format!("{name}: {e}"))?;
     let bytes = write(target, &compiled).map_err(|e| format!("{name}: {e}"))?;
