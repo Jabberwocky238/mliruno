@@ -132,6 +132,11 @@ def ticks(generic, name, d):
             var = [g for g in gs if g[1]]
             if len(var) == 1:
                 return [(var[0], total - (len(gs) - 1))]
+            # several variadic groups and no sizes: MLIR's SameVariadic{Operand,Result}Size, the
+            # values the fixed groups leave split evenly
+            if var and (total - (len(gs) - len(var))) % len(var) == 0:
+                each = (total - (len(gs) - len(var))) // len(var)
+                return [(g, each) for g in var]
             return []
 
         for (k, v), n in groups(operands, n_operands, "operandSegmentSizes"):

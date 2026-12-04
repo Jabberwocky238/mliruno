@@ -419,5 +419,45 @@ module attributes {transform.with_named_sequence} {
 "#,
             error: r#"'transform.func.cast_and_call' op expected a function handle or name to call"#,
         }
+        accept func_cast_and_call_variant2_hand_cover_0 {
+            input: r#"module attributes {transform.with_named_sequence} {
+  func.func @second(%a: tensor<4xf32>) {
+    return
+  }
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    %1 = transform.func.cast_and_call @second before %0 : (!transform.any_op) -> !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  func.func @second(%arg0: tensor<4xf32>) {
+    return
+  }
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    %1 = transform.func.cast_and_call @second before %0 : (!transform.any_op) -> !transform.any_op
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<4xf32>) -> (), sym_name = "second"}> ({
+  ^bb0(%arg1: tensor<4xf32>):
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+    %1 = "transform.func.cast_and_call"(%0) <{function_name = @second, operandSegmentSizes = array<i32: 1, 0, 0, 0>}> ({
+    }) : (!transform.any_op) -> !transform.any_op
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
     }
 }

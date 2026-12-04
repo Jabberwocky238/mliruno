@@ -239,6 +239,22 @@ VARIANTS.update({
  "transform.match.structured.input": "module attributes {transform.with_named_sequence} {\n  transform.named_sequence @m(%op: !transform.any_op {transform.readonly}) -> !transform.any_op {\n    %0 = transform.match.structured failures(propagate) %op : (!transform.any_op) -> !transform.any_op {\n    ^bb0(%s: !transform.any_op):\n      transform.match.structured.input %s[all] : !transform.any_op\n      transform.match.structured.yield %s : !transform.any_op\n    }\n    transform.yield %0 : !transform.any_op\n  }\n}\n",
  "xegpu.create_nd_tdesc": "gpu.module @m {\n  gpu.func @f(%s: memref<24x32xf32>) {\n    %0 = xegpu.create_nd_tdesc %s : memref<24x32xf32> -> !xegpu.tensor_desc<8x16xf32>\n    gpu.return\n  }\n}\n",
 })
+# a third case of an op, by what the checklist still misses: `<op>_variant2_hand`
+OMP_RED = "omp.declare_reduction @add_f32 : f32 init {\n^bb0(%arg: f32):\n  %0 = llvm.mlir.constant(0.0 : f32) : f32\n  omp.yield (%0 : f32)\n} combiner {\n^bb1(%arg0: f32, %arg1: f32):\n  %1 = llvm.fadd %arg0, %arg1 : f32\n  omp.yield (%1 : f32)\n}\n\n"
+GPU_SYNC = "func.func @f(%m: memref<?xf64>, %n: index, %s: !gpu.sparse.spmat_handle, %d: !gpu.sparse.dntensor_handle, %e: !gpu.sparse.dntensor_handle, %buf: memref<?xf64>) {{\n  {}\n  return\n}}\n"
+VARIANTS2 = {
+ "gpu.create_dn_tensor": GPU_SYNC.format("%0 = gpu.create_dn_tensor %m, %n : index into memref<?xf64>"),
+ "gpu.destroy_dn_tensor": GPU_SYNC.format("gpu.destroy_dn_tensor %d"),
+ "gpu.destroy_sp_mat": GPU_SYNC.format("gpu.destroy_sp_mat %s"),
+ "gpu.spmm_buffer_size": GPU_SYNC.format("%0 = gpu.spmm_buffer_size %s, %d, %e : index into f64"),
+ "gpu.spmm": GPU_SYNC.format("gpu.spmm %s, %d, %e, %buf : memref<?xf64> into f64"),
+ "gpu.create_2to4_spmat": GPU_SYNC.format("%0 = gpu.create_2to4_spmat {PRUNE_AND_CHECK} %n, %n, %m : memref<?xf64>"),
+ "omp.task": OMP_RED + "func.func @f(%p: !llvm.ptr) {\n  omp.task in_reduction(@add_f32 %p -> %a : !llvm.ptr) {\n    omp.terminator\n  }\n  return\n}\n",
+ "omp.loop": OMP_RED + "func.func @f(%lb: index, %ub: index, %step: index, %p: !llvm.ptr) {\n  omp.loop reduction(@add_f32 %p -> %prv : !llvm.ptr) {\n    omp.loop_nest (%iv) : index = (%lb) to (%ub) step (%step) {\n      omp.yield\n    }\n  }\n  return\n}\n",
+ "wasmssa.call": "wasmssa.func @g() {\n  wasmssa.return\n}\nwasmssa.func @f() {\n  wasmssa.call @g : () -> ()\n  wasmssa.return\n}\n",
+ "transform.func.cast_and_call": "module attributes {transform.with_named_sequence} {\n  func.func @second(%a: tensor<4xf32>) {\n    return\n  }\n  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {\n    %0 = transform.structured.match ops{[\"func.func\"]} in %arg0 : (!transform.any_op) -> !transform.any_op\n    %1 = transform.func.cast_and_call @second before %0 : (!transform.any_op) -> !transform.any_op\n    transform.yield\n  }\n}\n",
+ "transform.match.structured.result": "module attributes {transform.with_named_sequence} {\n  transform.named_sequence @m(%op: !transform.any_op {transform.readonly}) -> !transform.any_op {\n    %0 = transform.match.structured failures(propagate) %op : (!transform.any_op) -> !transform.any_op {\n    ^bb0(%s: !transform.any_op):\n      %r = transform.match.structured.result %s[0] {single} : (!transform.any_op) -> !transform.any_op\n      transform.match.structured.yield %r : !transform.any_op\n    }\n    transform.yield %0 : !transform.any_op\n  }\n}\n",
+}
 
 def op_files():
     out = {}
@@ -259,7 +275,7 @@ def main():
     opts = ap.parse_args()
     files = op_files()
     wrote, refused = 0, {}
-    for name, text, suffix in [(n, x, "") for n, x in INPUTS.items()] + [(n, x, "_variant") for n, x in VARIANTS.items()]:
+    for name, text, suffix in [(n, x, "") for n, x in INPUTS.items()] + [(n, x, "_variant") for n, x in VARIANTS.items()] + [(n, x, "_variant2") for n, x in VARIANTS2.items()]:
         if name not in files or (opts.only and name not in opts.only):
             continue
         rc, custom, err = run([], text)

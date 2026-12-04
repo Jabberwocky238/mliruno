@@ -145,5 +145,29 @@ mod tests {
 
 "#,
         }
+        accept destroy_dn_tensor_variant2_hand_cover_0 {
+            input: r#"func.func @f(%m: memref<?xf64>, %n: index, %s: !gpu.sparse.spmat_handle, %d: !gpu.sparse.dntensor_handle, %e: !gpu.sparse.dntensor_handle, %buf: memref<?xf64>) {
+  gpu.destroy_dn_tensor %d
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: memref<?xf64>, %arg1: index, %arg2: !gpu.sparse.spmat_handle, %arg3: !gpu.sparse.dntensor_handle, %arg4: !gpu.sparse.dntensor_handle, %arg5: memref<?xf64>) {
+    gpu.destroy_dn_tensor  %arg3
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xf64>, index, !gpu.sparse.spmat_handle, !gpu.sparse.dntensor_handle, !gpu.sparse.dntensor_handle, memref<?xf64>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: memref<?xf64>, %arg1: index, %arg2: !gpu.sparse.spmat_handle, %arg3: !gpu.sparse.dntensor_handle, %arg4: !gpu.sparse.dntensor_handle, %arg5: memref<?xf64>):
+    "gpu.destroy_dn_tensor"(%arg3) : (!gpu.sparse.dntensor_handle) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

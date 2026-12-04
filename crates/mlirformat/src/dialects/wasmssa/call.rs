@@ -82,5 +82,37 @@ wasmssa.return %0 : i32
 
 "#,
         }
+        accept call_variant2_hand_cover_0 {
+            input: r#"wasmssa.func @g() {
+  wasmssa.return
+}
+wasmssa.func @f() {
+  wasmssa.call @g : () -> ()
+  wasmssa.return
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @g() {
+    wasmssa.return
+  }
+  wasmssa.func @f() {
+    wasmssa.call @g : () -> ()
+    wasmssa.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = () -> (), sym_name = "g"}> ({
+    "wasmssa.return"() : () -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{functionType = () -> (), sym_name = "f"}> ({
+    "wasmssa.call"() <{callee = @g}> : () -> ()
+    "wasmssa.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }
