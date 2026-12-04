@@ -809,13 +809,22 @@ impl OpArgs {
                 #parts_phantom
             }
 
+            impl<#lt> #parts_ty<#lt> {
+                /// Reading's side: each operand read before its definition takes the type of its
+                /// type variable
+                #[allow(unused_variables)]
+                pub fn typed<__O: ::mlirformat::Registry<#lt>>(self, p: &mut ::mlirformat::Parser<#lt, '_, __O>) -> Self {
+                    let parts = &self;
+                    #(#typing)*
+                    self
+                }
+            }
+
             impl #ig #ty #tg #wc {
                 /// The groups of an op of `parts`, in the order the declaration has them, with its
-                /// discardable attributes and location; an operand read before its definition
-                /// takes the type of its type variable
+                /// discardable attributes and location (building an op takes no parser)
                 #[allow(unused_variables, clippy::unused_unit)]
-                pub fn state<__O: ::mlirformat::Registry<#lt>>(p: &mut ::mlirformat::Parser<#lt, '_, __O>, parts: #parts_ty<#lt>, attrs: ::mlirformat::__Vec<::mlircontext::NamedAttr<#lt>>, loc: ::core::option::Option<::mlircontext::Str<#lt>>) -> ::mlircontext::OperationState<#lt> {
-                    #(#typing)*
+                pub fn state(parts: #parts_ty<#lt>, attrs: ::mlirformat::__Vec<::mlircontext::NamedAttr<#lt>>, loc: ::core::option::Option<::mlircontext::Str<#lt>>) -> ::mlircontext::OperationState<#lt> {
                     let mut state = ::mlircontext::OperationState::default() #(#chain)*;
                     state.attrs = attrs;
                     state.loc = loc;
