@@ -61,11 +61,16 @@ def undefined(text):
     return {n for n in names if n.split(".")[0] in UPSTREAM and n not in DEFINED} | set(UNDEFINED.findall(text))
 
 
-def sound(text, custom=None):
+CRASH = re.compile(r"PLEASE submit a bug report|Stack dump|LLVM ERROR|Assertion .* failed")
+
+
+def sound(text, custom=None, error=None):
     """`text` can be a generated case: it holds no op the upstream dialects do not define (mliruno
     never reads one), and mlir-opt reads `custom`, its default form of `text`, back to itself (a
-    form it does not is garbage or undefined behaviour, as `at(%a, _, _, ..)` read past a segment)"""
-    if undefined(text):
+    form it does not is garbage or undefined behaviour, as `at(%a, _, _, ..)` read past a segment);
+    `error`, what mlir-opt says rejecting `text`, is no crash of mlir-opt's (a stack dump is no
+    verifier's error)"""
+    if undefined(text) or (error is not None and CRASH.search(error)):
         return False
     if custom is None:
         return True

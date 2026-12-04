@@ -577,5 +577,314 @@ func.func @firstpriv_two_allocs_no_name() {
 "#,
             error: r#"'acc.firstprivate' op recipe expected for firstprivate"#,
         }
+        accept firstprivate_cover_0 {
+            input: r#""builtin.module"() ({
+  "acc.firstprivate.recipe"() <{sym_name = "memref_i32", type = memref<i32>}> ({
+  ^bb0(%arg6: memref<i32>):
+    %8 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i32>
+    "acc.yield"(%8) : (memref<i32>) -> ()
+  }, {
+  ^bb0(%arg4: memref<i32>, %arg5: memref<i32>):
+    %7 = "memref.load"(%arg4) : (memref<i32>) -> i32
+    "memref.store"(%7, %arg5) : (i32, memref<i32>) -> ()
+    "acc.terminator"() : () -> ()
+  }, {
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<10xi32>, memref<i32>, i1) -> (), sym_name = "test_acc_firstprivate"}> ({
+  ^bb0(%arg0: memref<10xi32>, %arg1: memref<i32>, %arg2: i1):
+    %0 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 10 : index}> : () -> index
+    %3 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<10xi32>) -> memref<10xi32>
+    %4 = "acc.firstprivate"(%arg1) <{dataClause = #acc<data_clause acc_firstprivate>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, recipe = @memref_i32, structured = true, varType = i32, asyncOnly = []}> : (memref<i32>) -> memref<i32>
+    "acc.parallel"(%arg2, %4, %3) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1>}> ({
+      %5 = "memref.load"(%4) : (memref<i32>) -> i32
+      %6 = "arith.index_cast"(%5) : (i32) -> index
+      "scf.for"(%1, %6, %1) ({
+      ^bb0(%arg3: index):
+        "memref.store"(%0, %3, %arg3) : (i32, memref<10xi32>, index) -> ()
+        "scf.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+      "acc.yield"() : () -> ()
+    }) : (i1, memref<i32>, memref<10xi32>) -> ()
+    "acc.copyout"(%3, %arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = i32}> : (memref<10xi32>, memref<10xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  acc.firstprivate.recipe @memref_i32 : memref<i32> init {
+  ^bb0(%arg0: memref<i32>):
+    %alloca = memref.alloca() : memref<i32>
+    acc.yield %alloca : memref<i32>
+  } copy {
+  ^bb0(%arg0: memref<i32>, %arg1: memref<i32>):
+    %0 = memref.load %arg0[] : memref<i32>
+    memref.store %0, %arg1[] : memref<i32>
+    acc.terminator
+  }
+  func.func @test_acc_firstprivate(%arg0: memref<10xi32>, %arg1: memref<i32>, %arg2: i1) {
+    %c0_i32 = arith.constant 0 : i32
+    %c1 = arith.constant 1 : index
+    %c10 = arith.constant 10 : index
+    %0 = acc.copyin varPtr(%arg0 : memref<10xi32>) -> memref<10xi32>
+    %1 = acc.firstprivate varPtr(%arg1 : memref<i32>) async() recipe(@memref_i32) -> memref<i32>
+    acc.parallel dataOperands(%0 : memref<10xi32>) firstprivate(%1 : memref<i32>) if(%arg2) {
+      %2 = memref.load %1[] : memref<i32>
+      %3 = arith.index_cast %2 : i32 to index
+      scf.for %arg3 = %c1 to %3 step %c1 {
+        memref.store %c0_i32, %0[%arg3] : memref<10xi32>
+      }
+      acc.yield
+    }
+    acc.copyout accPtr(%0 : memref<10xi32>) to varPtr(%arg0 : memref<10xi32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "acc.firstprivate.recipe"() <{sym_name = "memref_i32", type = memref<i32>}> ({
+  ^bb0(%arg6: memref<i32>):
+    %8 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i32>
+    "acc.yield"(%8) : (memref<i32>) -> ()
+  }, {
+  ^bb0(%arg4: memref<i32>, %arg5: memref<i32>):
+    %7 = "memref.load"(%arg4) : (memref<i32>) -> i32
+    "memref.store"(%7, %arg5) : (i32, memref<i32>) -> ()
+    "acc.terminator"() : () -> ()
+  }, {
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<10xi32>, memref<i32>, i1) -> (), sym_name = "test_acc_firstprivate"}> ({
+  ^bb0(%arg0: memref<10xi32>, %arg1: memref<i32>, %arg2: i1):
+    %0 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 10 : index}> : () -> index
+    %3 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<10xi32>) -> memref<10xi32>
+    %4 = "acc.firstprivate"(%arg1) <{asyncOnly = [], dataClause = #acc<data_clause acc_firstprivate>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, recipe = @memref_i32, structured = true, varType = i32}> : (memref<i32>) -> memref<i32>
+    "acc.parallel"(%arg2, %4, %3) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1>}> ({
+      %5 = "memref.load"(%4) : (memref<i32>) -> i32
+      %6 = "arith.index_cast"(%5) : (i32) -> index
+      "scf.for"(%1, %6, %1) ({
+      ^bb0(%arg3: index):
+        "memref.store"(%0, %3, %arg3) : (i32, memref<10xi32>, index) -> ()
+        "scf.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+      "acc.yield"() : () -> ()
+    }) : (i1, memref<i32>, memref<10xi32>) -> ()
+    "acc.copyout"(%3, %arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = i32}> : (memref<10xi32>, memref<10xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept firstprivate_cover_1 {
+            input: r#""builtin.module"() ({
+  "acc.firstprivate.recipe"() <{sym_name = "memref_i32", type = memref<i32>}> ({
+  ^bb0(%arg6: memref<i32>):
+    %8 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i32>
+    "acc.yield"(%8) : (memref<i32>) -> ()
+  }, {
+  ^bb0(%arg4: memref<i32>, %arg5: memref<i32>):
+    %7 = "memref.load"(%arg4) : (memref<i32>) -> i32
+    "memref.store"(%7, %arg5) : (i32, memref<i32>) -> ()
+    "acc.terminator"() : () -> ()
+  }, {
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<10xi32>, memref<i32>, i1) -> (), sym_name = "test_acc_firstprivate"}> ({
+  ^bb0(%arg0: memref<10xi32>, %arg1: memref<i32>, %arg2: i1):
+    %0 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 10 : index}> : () -> index
+    %3 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<10xi32>) -> memref<10xi32>
+    %4 = "acc.firstprivate"(%arg1, %arg2) <{dataClause = #acc<data_clause acc_firstprivate>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 1>, recipe = @memref_i32, structured = true, varType = i32}> : (memref<i32>, i1) -> memref<i32>
+    "acc.parallel"(%arg2, %4, %3) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1>}> ({
+      %5 = "memref.load"(%4) : (memref<i32>) -> i32
+      %6 = "arith.index_cast"(%5) : (i32) -> index
+      "scf.for"(%1, %6, %1) ({
+      ^bb0(%arg3: index):
+        "memref.store"(%0, %3, %arg3) : (i32, memref<10xi32>, index) -> ()
+        "scf.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+      "acc.yield"() : () -> ()
+    }) : (i1, memref<i32>, memref<10xi32>) -> ()
+    "acc.copyout"(%3, %arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = i32}> : (memref<10xi32>, memref<10xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  acc.firstprivate.recipe @memref_i32 : memref<i32> init {
+  ^bb0(%arg0: memref<i32>):
+    %alloca = memref.alloca() : memref<i32>
+    acc.yield %alloca : memref<i32>
+  } copy {
+  ^bb0(%arg0: memref<i32>, %arg1: memref<i32>):
+    %0 = memref.load %arg0[] : memref<i32>
+    memref.store %0, %arg1[] : memref<i32>
+    acc.terminator
+  }
+  func.func @test_acc_firstprivate(%arg0: memref<10xi32>, %arg1: memref<i32>, %arg2: i1) {
+    %c0_i32 = arith.constant 0 : i32
+    %c1 = arith.constant 1 : index
+    %c10 = arith.constant 10 : index
+    %0 = acc.copyin varPtr(%arg0 : memref<10xi32>) -> memref<10xi32>
+    %1 = acc.firstprivate varPtr(%arg1 : memref<i32>) async() recipe(@memref_i32) -> memref<i32>
+    acc.parallel dataOperands(%0 : memref<10xi32>) firstprivate(%1 : memref<i32>) if(%arg2) {
+      %2 = memref.load %1[] : memref<i32>
+      %3 = arith.index_cast %2 : i32 to index
+      scf.for %arg3 = %c1 to %3 step %c1 {
+        memref.store %c0_i32, %0[%arg3] : memref<10xi32>
+      }
+      acc.yield
+    }
+    acc.copyout accPtr(%0 : memref<10xi32>) to varPtr(%arg0 : memref<10xi32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "acc.firstprivate.recipe"() <{sym_name = "memref_i32", type = memref<i32>}> ({
+  ^bb0(%arg6: memref<i32>):
+    %8 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i32>
+    "acc.yield"(%8) : (memref<i32>) -> ()
+  }, {
+  ^bb0(%arg4: memref<i32>, %arg5: memref<i32>):
+    %7 = "memref.load"(%arg4) : (memref<i32>) -> i32
+    "memref.store"(%7, %arg5) : (i32, memref<i32>) -> ()
+    "acc.terminator"() : () -> ()
+  }, {
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<10xi32>, memref<i32>, i1) -> (), sym_name = "test_acc_firstprivate"}> ({
+  ^bb0(%arg0: memref<10xi32>, %arg1: memref<i32>, %arg2: i1):
+    %0 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 10 : index}> : () -> index
+    %3 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<10xi32>) -> memref<10xi32>
+    %4 = "acc.firstprivate"(%arg1, %arg2) <{dataClause = #acc<data_clause acc_firstprivate>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 1>, recipe = @memref_i32, structured = true, varType = i32}> : (memref<i32>, i1) -> memref<i32>
+    "acc.parallel"(%arg2, %4, %3) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1>}> ({
+      %5 = "memref.load"(%4) : (memref<i32>) -> i32
+      %6 = "arith.index_cast"(%5) : (i32) -> index
+      "scf.for"(%1, %6, %1) ({
+      ^bb0(%arg3: index):
+        "memref.store"(%0, %3, %arg3) : (i32, memref<10xi32>, index) -> ()
+        "scf.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+      "acc.yield"() : () -> ()
+    }) : (i1, memref<i32>, memref<10xi32>) -> ()
+    "acc.copyout"(%3, %arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = i32}> : (memref<10xi32>, memref<10xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept firstprivate_cover_2 {
+            input: r#""builtin.module"() ({
+  "acc.firstprivate.recipe"() <{sym_name = "memref_i32", type = memref<i32>}> ({
+  ^bb0(%arg6: memref<i32>):
+    %8 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i32>
+    "acc.yield"(%8) : (memref<i32>) -> ()
+  }, {
+  ^bb0(%arg4: memref<i32>, %arg5: memref<i32>):
+    %7 = "memref.load"(%arg4) : (memref<i32>) -> i32
+    "memref.store"(%7, %arg5) : (i32, memref<i32>) -> ()
+    "acc.terminator"() : () -> ()
+  }, {
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<10xi32>, memref<i32>, i1) -> (), sym_name = "test_acc_firstprivate"}> ({
+  ^bb0(%arg0: memref<10xi32>, %arg1: memref<i32>, %arg2: i1):
+    %0 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 10 : index}> : () -> index
+    %3 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<10xi32>) -> memref<10xi32>
+    %4 = "acc.firstprivate"(%arg1) <{dataClause = #acc<data_clause acc_firstprivate>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, recipe = @memref_i32, structured = true, varType = i32, asyncOperandsDeviceType = []}> : (memref<i32>) -> memref<i32>
+    "acc.parallel"(%arg2, %4, %3) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1>}> ({
+      %5 = "memref.load"(%4) : (memref<i32>) -> i32
+      %6 = "arith.index_cast"(%5) : (i32) -> index
+      "scf.for"(%1, %6, %1) ({
+      ^bb0(%arg3: index):
+        "memref.store"(%0, %3, %arg3) : (i32, memref<10xi32>, index) -> ()
+        "scf.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+      "acc.yield"() : () -> ()
+    }) : (i1, memref<i32>, memref<10xi32>) -> ()
+    "acc.copyout"(%3, %arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = i32}> : (memref<10xi32>, memref<10xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  acc.firstprivate.recipe @memref_i32 : memref<i32> init {
+  ^bb0(%arg0: memref<i32>):
+    %alloca = memref.alloca() : memref<i32>
+    acc.yield %alloca : memref<i32>
+  } copy {
+  ^bb0(%arg0: memref<i32>, %arg1: memref<i32>):
+    %0 = memref.load %arg0[] : memref<i32>
+    memref.store %0, %arg1[] : memref<i32>
+    acc.terminator
+  }
+  func.func @test_acc_firstprivate(%arg0: memref<10xi32>, %arg1: memref<i32>, %arg2: i1) {
+    %c0_i32 = arith.constant 0 : i32
+    %c1 = arith.constant 1 : index
+    %c10 = arith.constant 10 : index
+    %0 = acc.copyin varPtr(%arg0 : memref<10xi32>) -> memref<10xi32>
+    %1 = acc.firstprivate varPtr(%arg1 : memref<i32>) async() recipe(@memref_i32) -> memref<i32>
+    acc.parallel dataOperands(%0 : memref<10xi32>) firstprivate(%1 : memref<i32>) if(%arg2) {
+      %2 = memref.load %1[] : memref<i32>
+      %3 = arith.index_cast %2 : i32 to index
+      scf.for %arg3 = %c1 to %3 step %c1 {
+        memref.store %c0_i32, %0[%arg3] : memref<10xi32>
+      }
+      acc.yield
+    }
+    acc.copyout accPtr(%0 : memref<10xi32>) to varPtr(%arg0 : memref<10xi32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "acc.firstprivate.recipe"() <{sym_name = "memref_i32", type = memref<i32>}> ({
+  ^bb0(%arg6: memref<i32>):
+    %8 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i32>
+    "acc.yield"(%8) : (memref<i32>) -> ()
+  }, {
+  ^bb0(%arg4: memref<i32>, %arg5: memref<i32>):
+    %7 = "memref.load"(%arg4) : (memref<i32>) -> i32
+    "memref.store"(%7, %arg5) : (i32, memref<i32>) -> ()
+    "acc.terminator"() : () -> ()
+  }, {
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<10xi32>, memref<i32>, i1) -> (), sym_name = "test_acc_firstprivate"}> ({
+  ^bb0(%arg0: memref<10xi32>, %arg1: memref<i32>, %arg2: i1):
+    %0 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 10 : index}> : () -> index
+    %3 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<10xi32>) -> memref<10xi32>
+    %4 = "acc.firstprivate"(%arg1) <{asyncOperandsDeviceType = [], dataClause = #acc<data_clause acc_firstprivate>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, recipe = @memref_i32, structured = true, varType = i32}> : (memref<i32>) -> memref<i32>
+    "acc.parallel"(%arg2, %4, %3) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1>}> ({
+      %5 = "memref.load"(%4) : (memref<i32>) -> i32
+      %6 = "arith.index_cast"(%5) : (i32) -> index
+      "scf.for"(%1, %6, %1) ({
+      ^bb0(%arg3: index):
+        "memref.store"(%0, %3, %arg3) : (i32, memref<10xi32>, index) -> ()
+        "scf.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+      "acc.yield"() : () -> ()
+    }) : (i1, memref<i32>, memref<10xi32>) -> ()
+    "acc.copyout"(%3, %arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = i32}> : (memref<10xi32>, memref<10xi32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

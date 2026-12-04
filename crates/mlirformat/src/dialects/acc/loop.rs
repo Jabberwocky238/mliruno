@@ -728,51 +728,6 @@ func.func @device_routine_vector_with_loop(%buf: memref<8xi32>) attributes {acc.
 
 "#,
         }
-        reject_verify loop_cover_13 {
-            input: r#""builtin.module"() ({
-  "func.func"() <{function_type = (memref<8xi32>) -> (), sym_name = "orphan_loop"}> ({
-  ^bb0(%arg0: memref<8xi32>):
-    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
-    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
-    %2 = "arith.constant"() <{value = 8 : index}> : () -> index
-    %3 = "arith.constant"() <{value = 0 : i32}> : () -> i32
-    "acc.loop"(%0, %2, %1, %arg0) <{independent = [#acc.device_type<none>], operandSegmentSizes = array<i32: 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 0>}> ({
-    ^bb0(%arg1: index):
-      "memref.store"(%3, %arg0, %arg1) : (i32, memref<8xi32>, index) -> ()
-      "acc.yield"() : () -> ()
-    }) : (index, index, index, memref<8xi32>) -> ()
-    "func.return"() : () -> ()
-  }) : () -> ()
-}) : () -> ()
-
-"#,
-            error: r#"PLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/ and include the crash backtrace and instructions to reproduce the bug.
-Stack dump:
-0.	Program arguments: /Users/jw238/llvm-project/build-mlir/bin/mlir-opt -
-Stack dump without symbol names (ensure you have llvm-symbolizer in your PATH or set the environment var `LLVM_SYMBOLIZER_PATH` to point to it):
-0  mlir-opt                 0x0000000104ab5d74 llvm::sys::PrintStackTrace(llvm::raw_ostream&, int) + 56
-1  mlir-opt                 0x0000000104ab33f4 llvm::sys::RunSignalHandlers() + 172
-2  mlir-opt                 0x0000000104ab6850 SignalHandler(int, __siginfo*, void*) + 328
-3  libsystem_platform.dylib 0x0000000189769744 _sigtramp + 56
-4  mlir-opt                 0x0000000107c43574 llvm::LogicalResult checkPrivateOperands<mlir::acc::FirstprivateOp, mlir::acc::FirstprivateRecipeOp>(mlir::Operation*, mlir::ValueRange const&, llvm::StringRef) + 104
-5  mlir-opt                 0x0000000107c4caa0 mlir::acc::LoopOp::verify() + 4696
-6  mlir-opt                 0x0000000107dafc24 mlir::RegisteredOperationName::Model<mlir::acc::LoopOp>::verifyInvariants(mlir::Operation*) + 100
-7  mlir-opt                 0x000000010960b9c4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 2864
-8  mlir-opt                 0x000000010960bbb4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 3360
-9  mlir-opt                 0x000000010960bbb4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 3360
-10 mlir-opt                 0x000000010960ae80 mlir::verify(mlir::Operation*, bool) + 68
-11 mlir-opt                 0x000000010951e518 mlir::parseAsmSourceFile(llvm::SourceMgr const&, mlir::Block*, mlir::ParserConfig const&, mlir::AsmParserState*, mlir::AsmParserCodeCompleteContext*) + 3116
-12 mlir-opt                 0x00000001094f2ef0 mlir::parseSourceFile(std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::Block*, mlir::ParserConfig const&, mlir::LocationAttr*) + 272
-13 mlir-opt                 0x0000000104b142e8 mlir::parseSourceFileForTool(std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::ParserConfig const&, bool) + 100
-14 mlir-opt                 0x0000000104b1375c performActions(llvm::raw_ostream&, std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::MLIRContext*, mlir::MlirOptMainConfig const&) + 400
-15 mlir-opt                 0x0000000104b13538 llvm::LogicalResult llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>::callback_fn<mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&)::$_0>(long, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&) + 712
-16 mlir-opt                 0x0000000109618d44 mlir::splitAndProcessBuffer(std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>, llvm::raw_ostream&, llvm::StringRef, llvm::StringRef) + 268
-17 mlir-opt                 0x0000000104b0cae4 mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&) + 456
-18 mlir-opt                 0x0000000104b0cfc4 mlir::MlirOptMain(int, char**, llvm::StringRef, llvm::StringRef, mlir::DialectRegistry&) + 388
-19 mlir-opt                 0x0000000104b0d234 mlir::MlirOptMain(int, char**, llvm::StringRef, mlir::DialectRegistry&) + 212
-20 mlir-opt                 0x00000001047c1970 main + 160
-21 dyld                     0x00000001893944e4 start + 6992"#,
-        }
         reject_verify loop_cover_14 {
             input: r#""builtin.module"() ({
   "func.func"() <{function_type = (memref<8xi32>) -> (), sym_name = "orphan_loop"}> ({
@@ -792,96 +747,6 @@ Stack dump without symbol names (ensure you have llvm-symbolizer in your PATH or
 
 "#,
             error: r#"'acc.loop' op operand #3 must be variadic of integer or index, but got 'memref<8xi32>'"#,
-        }
-        reject_verify loop_cover_15 {
-            input: r#""builtin.module"() ({
-  "func.func"() <{function_type = (memref<8xi32>) -> (), sym_name = "orphan_loop"}> ({
-  ^bb0(%arg0: memref<8xi32>):
-    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
-    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
-    %2 = "arith.constant"() <{value = 8 : index}> : () -> index
-    %3 = "arith.constant"() <{value = 0 : i32}> : () -> i32
-    "acc.loop"(%0, %2, %1, %arg0) <{independent = [#acc.device_type<none>], operandSegmentSizes = array<i32: 1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0>}> ({
-    ^bb0(%arg1: index):
-      "memref.store"(%3, %arg0, %arg1) : (i32, memref<8xi32>, index) -> ()
-      "acc.yield"() : () -> ()
-    }) : (index, index, index, memref<8xi32>) -> ()
-    "func.return"() : () -> ()
-  }) : () -> ()
-}) : () -> ()
-
-"#,
-            error: r#"PLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/ and include the crash backtrace and instructions to reproduce the bug.
-Stack dump:
-0.	Program arguments: /Users/jw238/llvm-project/build-mlir/bin/mlir-opt -
-Stack dump without symbol names (ensure you have llvm-symbolizer in your PATH or set the environment var `LLVM_SYMBOLIZER_PATH` to point to it):
-0  mlir-opt                 0x000000010056dd74 llvm::sys::PrintStackTrace(llvm::raw_ostream&, int) + 56
-1  mlir-opt                 0x000000010056b3f4 llvm::sys::RunSignalHandlers() + 172
-2  mlir-opt                 0x000000010056e850 SignalHandler(int, __siginfo*, void*) + 328
-3  libsystem_platform.dylib 0x0000000189769744 _sigtramp + 56
-4  mlir-opt                 0x00000001036fb124 llvm::LogicalResult checkPrivateOperands<mlir::acc::PrivateOp, mlir::acc::PrivateRecipeOp>(mlir::Operation*, mlir::ValueRange const&, llvm::StringRef) + 104
-5  mlir-opt                 0x0000000103704a00 mlir::acc::LoopOp::verify() + 4536
-6  mlir-opt                 0x0000000103867c24 mlir::RegisteredOperationName::Model<mlir::acc::LoopOp>::verifyInvariants(mlir::Operation*) + 100
-7  mlir-opt                 0x00000001050c39c4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 2864
-8  mlir-opt                 0x00000001050c3bb4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 3360
-9  mlir-opt                 0x00000001050c3bb4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 3360
-10 mlir-opt                 0x00000001050c2e80 mlir::verify(mlir::Operation*, bool) + 68
-11 mlir-opt                 0x0000000104fd6518 mlir::parseAsmSourceFile(llvm::SourceMgr const&, mlir::Block*, mlir::ParserConfig const&, mlir::AsmParserState*, mlir::AsmParserCodeCompleteContext*) + 3116
-12 mlir-opt                 0x0000000104faaef0 mlir::parseSourceFile(std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::Block*, mlir::ParserConfig const&, mlir::LocationAttr*) + 272
-13 mlir-opt                 0x00000001005cc2e8 mlir::parseSourceFileForTool(std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::ParserConfig const&, bool) + 100
-14 mlir-opt                 0x00000001005cb75c performActions(llvm::raw_ostream&, std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::MLIRContext*, mlir::MlirOptMainConfig const&) + 400
-15 mlir-opt                 0x00000001005cb538 llvm::LogicalResult llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>::callback_fn<mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&)::$_0>(long, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&) + 712
-16 mlir-opt                 0x00000001050d0d44 mlir::splitAndProcessBuffer(std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>, llvm::raw_ostream&, llvm::StringRef, llvm::StringRef) + 268
-17 mlir-opt                 0x00000001005c4ae4 mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&) + 456
-18 mlir-opt                 0x00000001005c4fc4 mlir::MlirOptMain(int, char**, llvm::StringRef, llvm::StringRef, mlir::DialectRegistry&) + 388
-19 mlir-opt                 0x00000001005c5234 mlir::MlirOptMain(int, char**, llvm::StringRef, mlir::DialectRegistry&) + 212
-20 mlir-opt                 0x0000000100279970 main + 160
-21 dyld                     0x00000001893944e4 start + 6992"#,
-        }
-        reject_verify loop_cover_16 {
-            input: r#""builtin.module"() ({
-  "func.func"() <{function_type = (memref<8xi32>) -> (), sym_name = "orphan_loop"}> ({
-  ^bb0(%arg0: memref<8xi32>):
-    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
-    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
-    %2 = "arith.constant"() <{value = 8 : index}> : () -> index
-    %3 = "arith.constant"() <{value = 0 : i32}> : () -> i32
-    "acc.loop"(%0, %2, %1, %arg0) <{independent = [#acc.device_type<none>], operandSegmentSizes = array<i32: 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1>}> ({
-    ^bb0(%arg1: index):
-      "memref.store"(%3, %arg0, %arg1) : (i32, memref<8xi32>, index) -> ()
-      "acc.yield"() : () -> ()
-    }) : (index, index, index, memref<8xi32>) -> ()
-    "func.return"() : () -> ()
-  }) : () -> ()
-}) : () -> ()
-
-"#,
-            error: r#"PLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/ and include the crash backtrace and instructions to reproduce the bug.
-Stack dump:
-0.	Program arguments: /Users/jw238/llvm-project/build-mlir/bin/mlir-opt -
-Stack dump without symbol names (ensure you have llvm-symbolizer in your PATH or set the environment var `LLVM_SYMBOLIZER_PATH` to point to it):
-0  mlir-opt                 0x0000000102461d74 llvm::sys::PrintStackTrace(llvm::raw_ostream&, int) + 56
-1  mlir-opt                 0x000000010245f3f4 llvm::sys::RunSignalHandlers() + 172
-2  mlir-opt                 0x0000000102462850 SignalHandler(int, __siginfo*, void*) + 328
-3  libsystem_platform.dylib 0x0000000189769744 _sigtramp + 56
-4  mlir-opt                 0x00000001055ef9c4 llvm::LogicalResult checkPrivateOperands<mlir::acc::ReductionOp, mlir::acc::ReductionRecipeOp>(mlir::Operation*, mlir::ValueRange const&, llvm::StringRef) + 104
-5  mlir-opt                 0x00000001055f8ae0 mlir::acc::LoopOp::verify() + 4760
-6  mlir-opt                 0x000000010575bc24 mlir::RegisteredOperationName::Model<mlir::acc::LoopOp>::verifyInvariants(mlir::Operation*) + 100
-7  mlir-opt                 0x0000000106fb79c4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 2864
-8  mlir-opt                 0x0000000106fb7bb4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 3360
-9  mlir-opt                 0x0000000106fb7bb4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 3360
-10 mlir-opt                 0x0000000106fb6e80 mlir::verify(mlir::Operation*, bool) + 68
-11 mlir-opt                 0x0000000106eca518 mlir::parseAsmSourceFile(llvm::SourceMgr const&, mlir::Block*, mlir::ParserConfig const&, mlir::AsmParserState*, mlir::AsmParserCodeCompleteContext*) + 3116
-12 mlir-opt                 0x0000000106e9eef0 mlir::parseSourceFile(std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::Block*, mlir::ParserConfig const&, mlir::LocationAttr*) + 272
-13 mlir-opt                 0x00000001024c02e8 mlir::parseSourceFileForTool(std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::ParserConfig const&, bool) + 100
-14 mlir-opt                 0x00000001024bf75c performActions(llvm::raw_ostream&, std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::MLIRContext*, mlir::MlirOptMainConfig const&) + 400
-15 mlir-opt                 0x00000001024bf538 llvm::LogicalResult llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>::callback_fn<mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&)::$_0>(long, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&) + 712
-16 mlir-opt                 0x0000000106fc4d44 mlir::splitAndProcessBuffer(std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>, llvm::raw_ostream&, llvm::StringRef, llvm::StringRef) + 268
-17 mlir-opt                 0x00000001024b8ae4 mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&) + 456
-18 mlir-opt                 0x00000001024b8fc4 mlir::MlirOptMain(int, char**, llvm::StringRef, llvm::StringRef, mlir::DialectRegistry&) + 388
-19 mlir-opt                 0x00000001024b9234 mlir::MlirOptMain(int, char**, llvm::StringRef, mlir::DialectRegistry&) + 212
-20 mlir-opt                 0x000000010216d970 main + 160
-21 dyld                     0x00000001893944e4 start + 6992"#,
         }
         reject_verify loop_cover_17 {
             input: r#""builtin.module"() ({
@@ -915,6 +780,323 @@ Stack dump without symbol names (ensure you have llvm-symbolizer in your PATH or
 
 "#,
             error: r#"'acc.loop' op along control flow edge from Operation acc.yield to Operation acc.loop: region branch point has 0 operands, but region successor needs 1 inputs"#,
+        }
+        accept loop_cover_7 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "acc_unstructured_loop"}> ({
+    "acc.loop"() <{independent = [#acc.device_type<none>], operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>, unstructured, worker = [#acc.device_type<none>]}> ({
+      "acc.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @acc_unstructured_loop() {
+    acc.loop worker {
+      acc.yield
+    } attributes {independent = [#acc.device_type<none>], unstructured}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "acc_unstructured_loop"}> ({
+    "acc.loop"() <{independent = [#acc.device_type<none>], operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>, unstructured, worker = [#acc.device_type<none>]}> ({
+      "acc.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept loop_cover_8 {
+            input: r#"acc.private.recipe @privatization_memref_i64 : memref<i64> init {
+^bb0(%arg0: memref<i64>):
+  %0 = memref.alloca() : memref<i64>
+  acc.yield %0 : memref<i64>
+} destroy {
+^bb0(%arg0: memref<i64>, %arg1: memref<i64>):
+  acc.terminator
+}
+func.func @private_i64(%arg0 : memref<i64>) {
+  %c16 = arith.constant 16 : index
+  %c1 = arith.constant 1 : index
+  %priv = acc.private varPtr(%arg0 : memref<i64>) recipe(@privatization_memref_i64) -> memref<i64> {implicit = true, name = ""}
+  acc.loop private(%priv : memref<i64>) control(%siv : index) = (%c1 : index) to (%c16 : index) step (%c1 : index) {
+    %iv_i64 = arith.index_cast %siv : index to i64
+    acc.yield
+  } attributes {independent = [#acc.device_type<none>]}
+  return
+}
+func.func @par_private_i64(%arg0 : memref<i64>) {
+  %c16 = arith.constant 16 : index
+  %c1 = arith.constant 1 : index
+  %priv = acc.private varPtr(%arg0 : memref<i64>) recipe(@privatization_memref_i64) -> memref<i64> {implicit = true, name = ""}
+  acc.parallel private(%priv : memref<i64>) {
+    acc.loop control(%siv : index) = (%c1 : index) to (%c16 : index) step (%c1 : index) {
+      %iv_i64 = arith.index_cast %siv : index to i64
+      acc.yield
+    } attributes {independent = [#acc.device_type<none>]}
+    acc.yield
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  acc.private.recipe @privatization_memref_i64 : memref<i64> init {
+  ^bb0(%arg0: memref<i64>):
+    %alloca = memref.alloca() : memref<i64>
+    acc.yield %alloca : memref<i64>
+  } destroy {
+  ^bb0(%arg0: memref<i64>, %arg1: memref<i64>):
+    acc.terminator
+  }
+  func.func @private_i64(%arg0: memref<i64>) {
+    %c16 = arith.constant 16 : index
+    %c1 = arith.constant 1 : index
+    %0 = acc.private varPtr(%arg0 : memref<i64>) recipe(@privatization_memref_i64) -> memref<i64> {implicit = true, name = ""}
+    acc.loop private(%0 : memref<i64>) control(%arg1 : index) = (%c1 : index) to (%c16 : index)  step (%c1 : index) {
+      %1 = arith.index_cast %arg1 : index to i64
+      acc.yield
+    } attributes {independent = [#acc.device_type<none>]}
+    return
+  }
+  func.func @par_private_i64(%arg0: memref<i64>) {
+    %c16 = arith.constant 16 : index
+    %c1 = arith.constant 1 : index
+    %0 = acc.private varPtr(%arg0 : memref<i64>) recipe(@privatization_memref_i64) -> memref<i64> {implicit = true, name = ""}
+    acc.parallel private(%0 : memref<i64>) {
+      acc.loop control(%arg1 : index) = (%c1 : index) to (%c16 : index)  step (%c1 : index) {
+        %1 = arith.index_cast %arg1 : index to i64
+        acc.yield
+      } attributes {independent = [#acc.device_type<none>]}
+      acc.yield
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "acc.private.recipe"() <{sym_name = "privatization_memref_i64", type = memref<i64>}> ({
+  ^bb0(%arg6: memref<i64>):
+    %8 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i64>
+    "acc.yield"(%8) : (memref<i64>) -> ()
+  }, {
+  ^bb0(%arg4: memref<i64>, %arg5: memref<i64>):
+    "acc.terminator"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<i64>) -> (), sym_name = "private_i64"}> ({
+  ^bb0(%arg2: memref<i64>):
+    %4 = "arith.constant"() <{value = 16 : index}> : () -> index
+    %5 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %6 = "acc.private"(%arg2) <{dataClause = #acc<data_clause acc_private>, implicit = true, modifiers = #acc<data_clause_modifier none>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, recipe = @privatization_memref_i64, structured = true, varType = i64}> : (memref<i64>) -> memref<i64>
+    "acc.loop"(%5, %4, %5, %6) <{independent = [#acc.device_type<none>], operandSegmentSizes = array<i32: 1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0>}> ({
+    ^bb0(%arg3: index):
+      %7 = "arith.index_cast"(%arg3) : (index) -> i64
+      "acc.yield"() : () -> ()
+    }) : (index, index, index, memref<i64>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<i64>) -> (), sym_name = "par_private_i64"}> ({
+  ^bb0(%arg0: memref<i64>):
+    %0 = "arith.constant"() <{value = 16 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %2 = "acc.private"(%arg0) <{dataClause = #acc<data_clause acc_private>, implicit = true, modifiers = #acc<data_clause_modifier none>, name = "", operandSegmentSizes = array<i32: 1, 0, 0, 0>, recipe = @privatization_memref_i64, structured = true, varType = i64}> : (memref<i64>) -> memref<i64>
+    "acc.parallel"(%2) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0>}> ({
+      "acc.loop"(%1, %0, %1) <{independent = [#acc.device_type<none>], operandSegmentSizes = array<i32: 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      ^bb0(%arg1: index):
+        %3 = "arith.index_cast"(%arg1) : (index) -> i64
+        "acc.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+      "acc.yield"() : () -> ()
+    }) : (memref<i64>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept loop_cover_9 {
+            input: r#"acc.reduction.recipe @reduction_add_memref_i32 : memref<i32> reduction_operator <add> init {
+^bb0(%arg0: memref<i32>):
+  %c0_i32 = arith.constant 0 : i32
+  %alloc = memref.alloca() : memref<i32>
+  acc.yield %alloc : memref<i32>
+} combiner {
+^bb0(%arg0: memref<i32>, %arg1: memref<i32>):
+  %0 = memref.load %arg0[] : memref<i32>
+  %1 = memref.load %arg1[] : memref<i32>
+  %2 = arith.addi %0, %1 : i32
+  acc.yield %arg0 : memref<i32>
+}
+func.func @test_reduction_implicit_copy() {
+  %c1_i32 = arith.constant 1 : i32
+  %c100_i32 = arith.constant 100 : i32
+  %c0_i32 = arith.constant 0 : i32
+  %r = memref.alloca() : memref<i32>
+  acc.parallel {
+    %red_var = acc.reduction varPtr(%r : memref<i32>) recipe(@reduction_add_memref_i32) -> memref<i32> {name = "r"}
+    acc.loop reduction(%red_var : memref<i32>) control(%iv : i32) = (%c1_i32 : i32) to (%c100_i32 : i32) step (%c1_i32 : i32) {
+      %load = memref.load %red_var[] : memref<i32>
+      %add = arith.addi %load, %c1_i32 : i32
+      acc.yield
+    } attributes {independent = [#acc.device_type<none>]}
+    acc.yield
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  acc.reduction.recipe @reduction_add_memref_i32 : memref<i32> reduction_operator <add> init {
+  ^bb0(%arg0: memref<i32>):
+    %c0_i32 = arith.constant 0 : i32
+    %alloca = memref.alloca() : memref<i32>
+    acc.yield %alloca : memref<i32>
+  } combiner {
+  ^bb0(%arg0: memref<i32>, %arg1: memref<i32>):
+    %0 = memref.load %arg0[] : memref<i32>
+    %1 = memref.load %arg1[] : memref<i32>
+    %2 = arith.addi %0, %1 : i32
+    acc.yield %arg0 : memref<i32>
+  }
+  func.func @test_reduction_implicit_copy() {
+    %c1_i32 = arith.constant 1 : i32
+    %c100_i32 = arith.constant 100 : i32
+    %c0_i32 = arith.constant 0 : i32
+    %alloca = memref.alloca() : memref<i32>
+    acc.parallel {
+      %0 = acc.reduction varPtr(%alloca : memref<i32>) recipe(@reduction_add_memref_i32) -> memref<i32> {name = "r"}
+      acc.loop reduction(%0 : memref<i32>) control(%arg0 : i32) = (%c1_i32 : i32) to (%c100_i32 : i32)  step (%c1_i32 : i32) {
+        %1 = memref.load %0[] : memref<i32>
+        %2 = arith.addi %1, %c1_i32 : i32
+        acc.yield
+      } attributes {independent = [#acc.device_type<none>]}
+      acc.yield
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "acc.reduction.recipe"() <{reductionOperator = #acc.reduction_operator<add>, sym_name = "reduction_add_memref_i32", type = memref<i32>}> ({
+  ^bb0(%arg3: memref<i32>):
+    %10 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %11 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i32>
+    "acc.yield"(%11) : (memref<i32>) -> ()
+  }, {
+  ^bb0(%arg1: memref<i32>, %arg2: memref<i32>):
+    %7 = "memref.load"(%arg1) : (memref<i32>) -> i32
+    %8 = "memref.load"(%arg2) : (memref<i32>) -> i32
+    %9 = "arith.addi"(%7, %8) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+    "acc.yield"(%arg1) : (memref<i32>) -> ()
+  }, {
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "test_reduction_implicit_copy"}> ({
+    %0 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+    %1 = "arith.constant"() <{value = 100 : i32}> : () -> i32
+    %2 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %3 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i32>
+    "acc.parallel"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      %4 = "acc.reduction"(%3) <{dataClause = #acc<data_clause acc_reduction>, implicit = false, modifiers = #acc<data_clause_modifier none>, name = "r", operandSegmentSizes = array<i32: 1, 0, 0, 0>, recipe = @reduction_add_memref_i32, structured = true, varType = i32}> : (memref<i32>) -> memref<i32>
+      "acc.loop"(%0, %1, %0, %4) <{independent = [#acc.device_type<none>], operandSegmentSizes = array<i32: 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1>}> ({
+      ^bb0(%arg0: i32):
+        %5 = "memref.load"(%4) : (memref<i32>) -> i32
+        %6 = "arith.addi"(%5, %0) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+        "acc.yield"() : () -> ()
+      }) : (i32, i32, i32, memref<i32>) -> ()
+      "acc.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept loop_cover_10 {
+            input: r#"acc.firstprivate.recipe @privatization_memref_10xf32 : memref<10xf32> init {
+^bb0(%arg0: memref<10xf32>):
+  %0 = memref.alloc() : memref<10xf32>
+  acc.yield %0 : memref<10xf32>
+} copy {
+^bb0(%arg0: memref<10xf32>, %arg1: memref<10xf32>):
+  acc.terminator
+} destroy {
+^bb0(%arg0: memref<10xf32>):
+  memref.dealloc %arg0 : memref<10xf32> 
+  acc.terminator
+}
+
+func.func @f(%b: memref<10xf32>, %n: i64) {
+  %c0 = arith.constant 0 : index
+  %c10 = arith.constant 10 : index
+  %c1 = arith.constant 1 : index
+  %fp = acc.firstprivate varPtr(%b : memref<10xf32>) recipe(@privatization_memref_10xf32) -> memref<10xf32>
+  acc.loop gang({num=%n : i64}) vector(%n : i64) firstprivate(%fp : memref<10xf32>) control(%iv : index) = (%c0 : index) to (%c10 : index) step (%c1 : index) {
+    acc.yield
+  } attributes {independent = [#acc.device_type<none>]}
+  return
+}
+"#,
+            custom: r#"module {
+  acc.firstprivate.recipe @privatization_memref_10xf32 : memref<10xf32> init {
+  ^bb0(%arg0: memref<10xf32>):
+    %alloc = memref.alloc() : memref<10xf32>
+    acc.yield %alloc : memref<10xf32>
+  } copy {
+  ^bb0(%arg0: memref<10xf32>, %arg1: memref<10xf32>):
+    acc.terminator
+  } destroy {
+  ^bb0(%arg0: memref<10xf32>):
+    memref.dealloc %arg0 : memref<10xf32>
+    acc.terminator
+  }
+  func.func @f(%arg0: memref<10xf32>, %arg1: i64) {
+    %c0 = arith.constant 0 : index
+    %c10 = arith.constant 10 : index
+    %c1 = arith.constant 1 : index
+    %0 = acc.firstprivate varPtr(%arg0 : memref<10xf32>) recipe(@privatization_memref_10xf32) -> memref<10xf32>
+    acc.loop gang({num=%arg1 : i64}) vector(%arg1 : i64) firstprivate(%0 : memref<10xf32>) control(%arg2 : index) = (%c0 : index) to (%c10 : index)  step (%c1 : index) {
+      acc.yield
+    } attributes {independent = [#acc.device_type<none>]}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "acc.firstprivate.recipe"() <{sym_name = "privatization_memref_10xf32", type = memref<10xf32>}> ({
+  ^bb0(%arg6: memref<10xf32>):
+    %4 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<10xf32>
+    "acc.yield"(%4) : (memref<10xf32>) -> ()
+  }, {
+  ^bb0(%arg4: memref<10xf32>, %arg5: memref<10xf32>):
+    "acc.terminator"() : () -> ()
+  }, {
+  ^bb0(%arg3: memref<10xf32>):
+    "memref.dealloc"(%arg3) : (memref<10xf32>) -> ()
+    "acc.terminator"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<10xf32>, i64) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: memref<10xf32>, %arg1: i64):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 10 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %3 = "acc.firstprivate"(%arg0) <{dataClause = #acc<data_clause acc_firstprivate>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, recipe = @privatization_memref_10xf32, structured = true, varType = f32}> : (memref<10xf32>) -> memref<10xf32>
+    "acc.loop"(%0, %1, %2, %arg1, %arg1, %3) <{gang = [], gangOperandsArgType = [#acc.gang_arg_type<Num>], gangOperandsDeviceType = [#acc.device_type<none>], gangOperandsSegments = array<i32: 1>, independent = [#acc.device_type<none>], operandSegmentSizes = array<i32: 1, 1, 1, 1, 0, 1, 0, 0, 0, 1, 0>, vectorOperandsDeviceType = [#acc.device_type<none>]}> ({
+    ^bb0(%arg2: index):
+      "acc.yield"() : () -> ()
+    }) : (index, index, index, i64, i64, memref<10xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
         }
     }
 }

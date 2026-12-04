@@ -140,7 +140,7 @@ def work(item):
             if rc2 == 0 and sound(q, custom):
                 added.append((q, custom, generic))
                 missing = missing - words_of(q)
-        elif sound(q) and run([vc.UNCHECKED], q)[0] == 0:
+        elif sound(q, error=error) and run([vc.UNCHECKED], q)[0] == 0:
             added.append(("reject_verify", q, error))
             missing = missing - words_of(q)
     return d, added, missing

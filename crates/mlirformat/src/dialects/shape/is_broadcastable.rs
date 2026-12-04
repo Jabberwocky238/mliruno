@@ -106,5 +106,33 @@ mod tests {
 
 "#,
         }
+        accept is_broadcastable_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!shape.shape) -> i1, sym_name = "is_broadcastable_on_same_shape"}> ({
+  ^bb0(%arg0: !shape.shape):
+    %0 = "shape.is_broadcastable"() : () -> i1
+    "func.return"(%0) : (i1) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @is_broadcastable_on_same_shape(%arg0: !shape.shape) -> i1 {
+    %0 = shape.is_broadcastable  : 
+    return %0 : i1
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!shape.shape) -> i1, sym_name = "is_broadcastable_on_same_shape"}> ({
+  ^bb0(%arg0: !shape.shape):
+    %0 = "shape.is_broadcastable"() : () -> i1
+    "func.return"(%0) : (i1) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

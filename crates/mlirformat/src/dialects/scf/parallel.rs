@@ -231,5 +231,15 @@ mod tests {
 "#,
             error: r#"'scf.parallel' op expects number of results: 1 to be the same as number of reductions: 0"#,
         }
+        reject_verify parallel_cover_0 {
+            input: r#"func.func @f() {
+  scf.parallel () = () to () step () {
+    scf.reduce
+  }
+  return
+}
+"#,
+            error: r#"'scf.parallel' op needs at least one tuple element for lowerBound, upperBound and step"#,
+        }
     }
 }

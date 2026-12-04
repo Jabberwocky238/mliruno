@@ -139,5 +139,38 @@ func.func @shape_reduce(%shape : tensor<?xindex>) -> index {
 "#,
             error: r#"'shape.reduce' op ReduceOp body is expected to have 2 arguments"#,
         }
+        accept reduce_variant5_hand_cover_0 {
+            input: r#"func.func @f(%s: !shape.shape) {
+  "shape.reduce"(%s) ({
+  ^bb0(%i: index, %e: !shape.size):
+    "shape.yield"() : () -> ()
+  }) : (!shape.shape) -> ()
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !shape.shape) {
+    shape.reduce(%arg0, ) : !shape.shape {
+    ^bb0(%arg1: index, %arg2: !shape.size):
+      shape.yield
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!shape.shape) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: !shape.shape):
+    "shape.reduce"(%arg0) ({
+    ^bb0(%arg1: index, %arg2: !shape.size):
+      "shape.yield"() : () -> ()
+    }) : (!shape.shape) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

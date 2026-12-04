@@ -5,9 +5,10 @@ those of the same input as an earlier case of their file:
 - an input holding an op the upstream dialects do not define (`shape.unknown_shape`): mliruno never
   reads one;
 - an accept case whose `custom` mlir-opt does not read back to itself: garbage or undefined
-  behaviour (a segment read past its end, bounds of different counts, types dropped).
+  behaviour (a segment read past its end, bounds of different counts, types dropped);
+- a reject_verify case whose `error` is mlir-opt crashing (a stack dump), no verifier's error.
 
-Hand-written cases (`*_hand`) are kept: one of them may expect a form mlir-opt cannot read back on
+The cases reviewed_cases.txt lists are kept, as are hand-written cases (`*_hand`): one of them may expect a form mlir-opt cannot read back on
 purpose (`pdl_interp.apply_constraint "C"( : )`).
 
     python3 scripts/accept/drop_unsound.py [--dialect D]... [--dry-run]
@@ -28,6 +29,8 @@ ROOT = Path(__file__).resolve().parents[2]
 BUSY = set(subprocess.run(["git", "diff", "--name-only"], capture_output=True, text=True, cwd=ROOT).stdout.split())
 HEAD = re.compile(r"^        (accept|reject_verify) (\w+_cover_\d+) \{\n", re.M)
 FIELD = re.compile(r"            (\w+): ")
+# cases looked at and kept though their custom form is not read back (reviewed_cases.txt)
+REVIEWED = {tuple(line.split("\t")) for line in (Path(__file__).parent / "reviewed_cases.txt").read_text().splitlines() if line and not line.startswith("#")}
 
 
 def literal(text, i):
@@ -68,7 +71,7 @@ def cases(text):
 
 def unsound(case):
     _, _, kind, _, fields = case
-    return not sound(fields["input"], fields.get("custom") if kind == "accept" else None)
+    return not sound(fields["input"], fields.get("custom") if kind == "accept" else None, fields.get("error"))
 
 
 def main():
@@ -83,6 +86,8 @@ def main():
     for f in files:
         text = f.read_text()
         for c in cases(text):
+            if (str(f.relative_to(FMT)), c[3]) in REVIEWED:
+                continue
             # an earlier case (generated or not) of the same input
             if 0 <= text.find(f"input: {lit(c[4]['input'])},") < c[0]:
                 again.append((f, c))

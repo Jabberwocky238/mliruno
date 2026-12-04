@@ -93,7 +93,7 @@ def rejected(text):
     if rc == 0:
         return None
     rc2, _, _ = run([vc.UNCHECKED], text)
-    return error if rc2 == 0 else None
+    return error if rc2 == 0 and sound(text, error=error) else None
 
 
 def work(item):

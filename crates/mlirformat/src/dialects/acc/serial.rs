@@ -281,48 +281,6 @@ mod tests {
 "#,
             error: r#"'acc.serial' op operand #0 must be variadic of integer or index, but got 'memref<1xi32>'"#,
         }
-        reject_verify serial_cover_6 {
-            input: r#""builtin.module"() ({
-  "func.func"() <{function_type = (memref<1xi32>) -> (), sym_name = "serial_fallback_none_wait"}> ({
-  ^bb0(%arg0: memref<1xi32>):
-    %0 = "arith.constant"() <{value = 7 : i32}> : () -> i32
-    %1 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<1xi32>) -> memref<1xi32>
-    "acc.serial"(%0, %arg0, %1) <{hasWaitDevnum = [false], operandSegmentSizes = array<i32: 0, 1, 0, 0, 0, 0, 1, 1>, waitOnly = [], waitOperandsDeviceType = [#acc.device_type<none>], waitOperandsSegments = array<i32: 1>}> ({
-      "acc.yield"() : () -> ()
-    }) : (i32, memref<1xi32>, memref<1xi32>) -> ()
-    "acc.copyout"(%1, %arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = i32}> : (memref<1xi32>, memref<1xi32>) -> ()
-    "func.return"() : () -> ()
-  }) : () -> ()
-}) : () -> ()
-
-"#,
-            error: r#"PLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/ and include the crash backtrace and instructions to reproduce the bug.
-Stack dump:
-0.	Program arguments: /Users/jw238/llvm-project/build-mlir/bin/mlir-opt -
-Stack dump without symbol names (ensure you have llvm-symbolizer in your PATH or set the environment var `LLVM_SYMBOLIZER_PATH` to point to it):
-0  mlir-opt                 0x0000000100801d74 llvm::sys::PrintStackTrace(llvm::raw_ostream&, int) + 56
-1  mlir-opt                 0x00000001007ff3f4 llvm::sys::RunSignalHandlers() + 172
-2  mlir-opt                 0x0000000100802850 SignalHandler(int, __siginfo*, void*) + 328
-3  libsystem_platform.dylib 0x0000000189769744 _sigtramp + 56
-4  mlir-opt                 0x000000010398f574 llvm::LogicalResult checkPrivateOperands<mlir::acc::FirstprivateOp, mlir::acc::FirstprivateRecipeOp>(mlir::Operation*, mlir::ValueRange const&, llvm::StringRef) + 104
-5  mlir-opt                 0x0000000105f942f8 mlir::acc::SerialOp::verify() + 164
-6  mlir-opt                 0x0000000103b07308 mlir::RegisteredOperationName::Model<mlir::acc::SerialOp>::verifyInvariants(mlir::Operation*) + 132
-7  mlir-opt                 0x00000001053579c4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 2864
-8  mlir-opt                 0x0000000105357bb4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 3360
-9  mlir-opt                 0x0000000105357bb4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 3360
-10 mlir-opt                 0x0000000105356e80 mlir::verify(mlir::Operation*, bool) + 68
-11 mlir-opt                 0x000000010526a518 mlir::parseAsmSourceFile(llvm::SourceMgr const&, mlir::Block*, mlir::ParserConfig const&, mlir::AsmParserState*, mlir::AsmParserCodeCompleteContext*) + 3116
-12 mlir-opt                 0x000000010523eef0 mlir::parseSourceFile(std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::Block*, mlir::ParserConfig const&, mlir::LocationAttr*) + 272
-13 mlir-opt                 0x00000001008602e8 mlir::parseSourceFileForTool(std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::ParserConfig const&, bool) + 100
-14 mlir-opt                 0x000000010085f75c performActions(llvm::raw_ostream&, std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::MLIRContext*, mlir::MlirOptMainConfig const&) + 400
-15 mlir-opt                 0x000000010085f538 llvm::LogicalResult llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>::callback_fn<mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&)::$_0>(long, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&) + 712
-16 mlir-opt                 0x0000000105364d44 mlir::splitAndProcessBuffer(std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>, llvm::raw_ostream&, llvm::StringRef, llvm::StringRef) + 268
-17 mlir-opt                 0x0000000100858ae4 mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&) + 456
-18 mlir-opt                 0x0000000100858fc4 mlir::MlirOptMain(int, char**, llvm::StringRef, llvm::StringRef, mlir::DialectRegistry&) + 388
-19 mlir-opt                 0x0000000100859234 mlir::MlirOptMain(int, char**, llvm::StringRef, mlir::DialectRegistry&) + 212
-20 mlir-opt                 0x000000010050d970 main + 160
-21 dyld                     0x00000001893944e4 start + 6992"#,
-        }
         reject_verify serial_cover_7 {
             input: r#""builtin.module"() ({
   "func.func"() <{function_type = (memref<1xi32>) -> (), sym_name = "serial_fallback_none_wait"}> ({
@@ -340,90 +298,6 @@ Stack dump without symbol names (ensure you have llvm-symbolizer in your PATH or
 "#,
             error: r#"'acc.serial' op operand #1 must be 1-bit signless integer, but got 'memref<1xi32>'"#,
         }
-        reject_verify serial_cover_8 {
-            input: r#""builtin.module"() ({
-  "func.func"() <{function_type = (memref<1xi32>) -> (), sym_name = "serial_fallback_none_wait"}> ({
-  ^bb0(%arg0: memref<1xi32>):
-    %0 = "arith.constant"() <{value = 7 : i32}> : () -> i32
-    %1 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<1xi32>) -> memref<1xi32>
-    "acc.serial"(%0, %arg0, %1) <{hasWaitDevnum = [false], operandSegmentSizes = array<i32: 0, 1, 0, 0, 0, 1, 0, 1>, waitOnly = [], waitOperandsDeviceType = [#acc.device_type<none>], waitOperandsSegments = array<i32: 1>}> ({
-      "acc.yield"() : () -> ()
-    }) : (i32, memref<1xi32>, memref<1xi32>) -> ()
-    "acc.copyout"(%1, %arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = i32}> : (memref<1xi32>, memref<1xi32>) -> ()
-    "func.return"() : () -> ()
-  }) : () -> ()
-}) : () -> ()
-
-"#,
-            error: r#"PLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/ and include the crash backtrace and instructions to reproduce the bug.
-Stack dump:
-0.	Program arguments: /Users/jw238/llvm-project/build-mlir/bin/mlir-opt -
-Stack dump without symbol names (ensure you have llvm-symbolizer in your PATH or set the environment var `LLVM_SYMBOLIZER_PATH` to point to it):
-0  mlir-opt                 0x0000000100d51d74 llvm::sys::PrintStackTrace(llvm::raw_ostream&, int) + 56
-1  mlir-opt                 0x0000000100d4f3f4 llvm::sys::RunSignalHandlers() + 172
-2  mlir-opt                 0x0000000100d52850 SignalHandler(int, __siginfo*, void*) + 328
-3  libsystem_platform.dylib 0x0000000189769744 _sigtramp + 56
-4  mlir-opt                 0x0000000103edf124 llvm::LogicalResult checkPrivateOperands<mlir::acc::PrivateOp, mlir::acc::PrivateRecipeOp>(mlir::Operation*, mlir::ValueRange const&, llvm::StringRef) + 104
-5  mlir-opt                 0x00000001064e42a8 mlir::acc::SerialOp::verify() + 84
-6  mlir-opt                 0x0000000104057308 mlir::RegisteredOperationName::Model<mlir::acc::SerialOp>::verifyInvariants(mlir::Operation*) + 132
-7  mlir-opt                 0x00000001058a79c4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 2864
-8  mlir-opt                 0x00000001058a7bb4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 3360
-9  mlir-opt                 0x00000001058a7bb4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 3360
-10 mlir-opt                 0x00000001058a6e80 mlir::verify(mlir::Operation*, bool) + 68
-11 mlir-opt                 0x00000001057ba518 mlir::parseAsmSourceFile(llvm::SourceMgr const&, mlir::Block*, mlir::ParserConfig const&, mlir::AsmParserState*, mlir::AsmParserCodeCompleteContext*) + 3116
-12 mlir-opt                 0x000000010578eef0 mlir::parseSourceFile(std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::Block*, mlir::ParserConfig const&, mlir::LocationAttr*) + 272
-13 mlir-opt                 0x0000000100db02e8 mlir::parseSourceFileForTool(std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::ParserConfig const&, bool) + 100
-14 mlir-opt                 0x0000000100daf75c performActions(llvm::raw_ostream&, std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::MLIRContext*, mlir::MlirOptMainConfig const&) + 400
-15 mlir-opt                 0x0000000100daf538 llvm::LogicalResult llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>::callback_fn<mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&)::$_0>(long, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&) + 712
-16 mlir-opt                 0x00000001058b4d44 mlir::splitAndProcessBuffer(std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>, llvm::raw_ostream&, llvm::StringRef, llvm::StringRef) + 268
-17 mlir-opt                 0x0000000100da8ae4 mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&) + 456
-18 mlir-opt                 0x0000000100da8fc4 mlir::MlirOptMain(int, char**, llvm::StringRef, llvm::StringRef, mlir::DialectRegistry&) + 388
-19 mlir-opt                 0x0000000100da9234 mlir::MlirOptMain(int, char**, llvm::StringRef, mlir::DialectRegistry&) + 212
-20 mlir-opt                 0x0000000100a5d970 main + 160
-21 dyld                     0x00000001893944e4 start + 6992"#,
-        }
-        reject_verify serial_cover_9 {
-            input: r#""builtin.module"() ({
-  "func.func"() <{function_type = (memref<1xi32>) -> (), sym_name = "serial_fallback_none_wait"}> ({
-  ^bb0(%arg0: memref<1xi32>):
-    %0 = "arith.constant"() <{value = 7 : i32}> : () -> i32
-    %1 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<1xi32>) -> memref<1xi32>
-    "acc.serial"(%0, %arg0, %1) <{hasWaitDevnum = [false], operandSegmentSizes = array<i32: 0, 1, 0, 0, 1, 0, 0, 1>, waitOnly = [], waitOperandsDeviceType = [#acc.device_type<none>], waitOperandsSegments = array<i32: 1>}> ({
-      "acc.yield"() : () -> ()
-    }) : (i32, memref<1xi32>, memref<1xi32>) -> ()
-    "acc.copyout"(%1, %arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = i32}> : (memref<1xi32>, memref<1xi32>) -> ()
-    "func.return"() : () -> ()
-  }) : () -> ()
-}) : () -> ()
-
-"#,
-            error: r#"PLEASE submit a bug report to https://github.com/llvm/llvm-project/issues/ and include the crash backtrace and instructions to reproduce the bug.
-Stack dump:
-0.	Program arguments: /Users/jw238/llvm-project/build-mlir/bin/mlir-opt -
-Stack dump without symbol names (ensure you have llvm-symbolizer in your PATH or set the environment var `LLVM_SYMBOLIZER_PATH` to point to it):
-0  mlir-opt                 0x00000001046e5d74 llvm::sys::PrintStackTrace(llvm::raw_ostream&, int) + 56
-1  mlir-opt                 0x00000001046e33f4 llvm::sys::RunSignalHandlers() + 172
-2  mlir-opt                 0x00000001046e6850 SignalHandler(int, __siginfo*, void*) + 328
-3  libsystem_platform.dylib 0x0000000189769744 _sigtramp + 56
-4  mlir-opt                 0x00000001078739c4 llvm::LogicalResult checkPrivateOperands<mlir::acc::ReductionOp, mlir::acc::ReductionRecipeOp>(mlir::Operation*, mlir::ValueRange const&, llvm::StringRef) + 104
-5  mlir-opt                 0x0000000109e7832c mlir::acc::SerialOp::verify() + 216
-6  mlir-opt                 0x00000001079eb308 mlir::RegisteredOperationName::Model<mlir::acc::SerialOp>::verifyInvariants(mlir::Operation*) + 132
-7  mlir-opt                 0x000000010923b9c4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 2864
-8  mlir-opt                 0x000000010923bbb4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 3360
-9  mlir-opt                 0x000000010923bbb4 (anonymous namespace)::OperationVerifier::verifyOpAndDominance(mlir::Operation&) + 3360
-10 mlir-opt                 0x000000010923ae80 mlir::verify(mlir::Operation*, bool) + 68
-11 mlir-opt                 0x000000010914e518 mlir::parseAsmSourceFile(llvm::SourceMgr const&, mlir::Block*, mlir::ParserConfig const&, mlir::AsmParserState*, mlir::AsmParserCodeCompleteContext*) + 3116
-12 mlir-opt                 0x0000000109122ef0 mlir::parseSourceFile(std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::Block*, mlir::ParserConfig const&, mlir::LocationAttr*) + 272
-13 mlir-opt                 0x00000001047442e8 mlir::parseSourceFileForTool(std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::ParserConfig const&, bool) + 100
-14 mlir-opt                 0x000000010474375c performActions(llvm::raw_ostream&, std::__1::shared_ptr<llvm::SourceMgr> const&, mlir::MLIRContext*, mlir::MlirOptMainConfig const&) + 400
-15 mlir-opt                 0x0000000104743538 llvm::LogicalResult llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>::callback_fn<mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&)::$_0>(long, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&) + 712
-16 mlir-opt                 0x0000000109248d44 mlir::splitAndProcessBuffer(std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::function_ref<llvm::LogicalResult (std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, llvm::MemoryBufferRef const&, llvm::raw_ostream&)>, llvm::raw_ostream&, llvm::StringRef, llvm::StringRef) + 268
-17 mlir-opt                 0x000000010473cae4 mlir::MlirOptMain(llvm::raw_ostream&, std::__1::unique_ptr<llvm::MemoryBuffer, std::__1::default_delete<llvm::MemoryBuffer>>, mlir::DialectRegistry&, mlir::MlirOptMainConfig const&) + 456
-18 mlir-opt                 0x000000010473cfc4 mlir::MlirOptMain(int, char**, llvm::StringRef, llvm::StringRef, mlir::DialectRegistry&) + 388
-19 mlir-opt                 0x000000010473d234 mlir::MlirOptMain(int, char**, llvm::StringRef, mlir::DialectRegistry&) + 212
-20 mlir-opt                 0x00000001043f1970 main + 160
-21 dyld                     0x00000001893944e4 start + 6992"#,
-        }
         reject_verify serial_cover_10 {
             input: r#""builtin.module"() ({
   "func.func"() <{function_type = (memref<1xi32>) -> (), sym_name = "serial_fallback_none_wait"}> ({
@@ -440,6 +314,510 @@ Stack dump without symbol names (ensure you have llvm-symbolizer in your PATH or
 
 "#,
             error: r#"'acc.serial' op operand #1 must be 1-bit signless integer, but got 'memref<1xi32>'"#,
+        }
+        accept serial_cover_3 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "no_crash_acc_serial_empty_region"}> ({
+    "acc.serial"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>, asyncOnly = [#acc.device_type<none>]}> ({
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @no_crash_acc_serial_empty_region() {
+    acc.serial async {
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "no_crash_acc_serial_empty_region"}> ({
+    "acc.serial"() <{asyncOnly = [#acc.device_type<none>], operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept serial_cover_4 {
+            input: r#"acc.private.recipe @privatization_memref_10_f32 : memref<10xf32> init {
+^bb0(%arg0: memref<10xf32>):
+  acc.terminator
+}
+func.func @test(%a: memref<10xf32>) {
+  %lb = arith.constant 0 : index
+  %st = arith.constant 1 : index
+  %c10 = arith.constant 10 : index
+  %p1 = acc.private varPtr(%a : memref<10xf32>) varType(tensor<10xf32>) recipe(@privatization_memref_10_f32) -> memref<10xf32>
+  acc.serial private(%p1 : memref<10xf32>) {
+    acc.loop control(%i : index) = (%lb : index) to (%c10 : index) step (%st : index) {
+      acc.yield
+    } attributes {seq = [#acc.device_type<none>]}
+    acc.yield
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  acc.private.recipe @privatization_memref_10_f32 : memref<10xf32> init {
+  ^bb0(%arg0: memref<10xf32>):
+    acc.terminator
+  }
+  func.func @test(%arg0: memref<10xf32>) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c10 = arith.constant 10 : index
+    %0 = acc.private varPtr(%arg0 : memref<10xf32>) varType(tensor<10xf32>) recipe(@privatization_memref_10_f32) -> memref<10xf32>
+    acc.serial private(%0 : memref<10xf32>) {
+      acc.loop control(%arg1 : index) = (%c0 : index) to (%c10 : index)  step (%c1 : index) {
+        acc.yield
+      } attributes {seq = [#acc.device_type<none>]}
+      acc.yield
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "acc.private.recipe"() <{sym_name = "privatization_memref_10_f32", type = memref<10xf32>}> ({
+  ^bb0(%arg2: memref<10xf32>):
+    "acc.terminator"() : () -> ()
+  }, {
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<10xf32>) -> (), sym_name = "test"}> ({
+  ^bb0(%arg0: memref<10xf32>):
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 10 : index}> : () -> index
+    %3 = "acc.private"(%arg0) <{dataClause = #acc<data_clause acc_private>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, recipe = @privatization_memref_10_f32, structured = true, varType = tensor<10xf32>}> : (memref<10xf32>) -> memref<10xf32>
+    "acc.serial"(%3) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 0, 0>}> ({
+      "acc.loop"(%0, %2, %1) <{operandSegmentSizes = array<i32: 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0>, seq = [#acc.device_type<none>]}> ({
+      ^bb0(%arg1: index):
+        "acc.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+      "acc.yield"() : () -> ()
+    }) : (memref<10xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept serial_cover_6 {
+            input: r#"acc.private.recipe @privatization_memref_10_f32 : memref<10xf32> init {
+^bb0(%arg0: memref<10xf32>):
+  %0 = memref.alloc() : memref<10xf32>
+  acc.yield %0 : memref<10xf32>
+} destroy {
+^bb0(%arg0: memref<10xf32>):
+  acc.terminator
+}
+acc.private.recipe @privatization_memref_10_10_f32 : memref<10x10xf32> init {
+^bb0(%arg0: memref<10x10xf32>):
+  acc.terminator
+}
+acc.firstprivate.recipe @firstprivatization_memref_20xf32 : memref<20xf32> init {
+^bb0(%arg0: memref<20xf32>):
+  %0 = memref.alloc() : memref<20xf32>
+  acc.yield %0 : memref<20xf32>
+} copy {
+^bb0(%arg0: memref<20xf32>, %arg1: memref<20xf32>):
+  acc.terminator
+}
+acc.firstprivate.recipe @firstprivatization_memref_10xf32 : memref<10xf32> init {
+^bb0(%arg0: memref<10xf32>):
+  %0 = memref.alloc() : memref<10xf32>
+  acc.yield %0 : memref<10xf32>
+} copy {
+^bb0(%arg0: memref<10xf32>, %arg1: memref<10xf32>):
+  acc.terminator
+} destroy {
+^bb0(%arg0: memref<10xf32>):
+  acc.terminator
+}
+func.func @testserialop(%a: memref<10xf32>, %b: memref<10xf32>, %c: memref<10x10xf32>) -> () {
+  %i64value = arith.constant 1 : i64
+  %i32value = arith.constant 1 : i32
+  %idxValue = arith.constant 1 : index
+  acc.serial async(%i64value: i64) {
+  }
+  acc.serial async(%i32value: i32) {
+  }
+  acc.serial async(%idxValue: index) {
+  }
+  acc.serial wait({%i64value: i64}) {
+  }
+  acc.serial async {
+  }
+  acc.serial wait {
+  }
+  acc.serial {
+  } attributes {selfAttr}
+  return
+}
+"#,
+            custom: r#"module {
+  acc.private.recipe @privatization_memref_10_f32 : memref<10xf32> init {
+  ^bb0(%arg0: memref<10xf32>):
+    %alloc = memref.alloc() : memref<10xf32>
+    acc.yield %alloc : memref<10xf32>
+  } destroy {
+  ^bb0(%arg0: memref<10xf32>):
+    acc.terminator
+  }
+  acc.private.recipe @privatization_memref_10_10_f32 : memref<10x10xf32> init {
+  ^bb0(%arg0: memref<10x10xf32>):
+    acc.terminator
+  }
+  acc.firstprivate.recipe @firstprivatization_memref_20xf32 : memref<20xf32> init {
+  ^bb0(%arg0: memref<20xf32>):
+    %alloc = memref.alloc() : memref<20xf32>
+    acc.yield %alloc : memref<20xf32>
+  } copy {
+  ^bb0(%arg0: memref<20xf32>, %arg1: memref<20xf32>):
+    acc.terminator
+  }
+  acc.firstprivate.recipe @firstprivatization_memref_10xf32 : memref<10xf32> init {
+  ^bb0(%arg0: memref<10xf32>):
+    %alloc = memref.alloc() : memref<10xf32>
+    acc.yield %alloc : memref<10xf32>
+  } copy {
+  ^bb0(%arg0: memref<10xf32>, %arg1: memref<10xf32>):
+    acc.terminator
+  } destroy {
+  ^bb0(%arg0: memref<10xf32>):
+    acc.terminator
+  }
+  func.func @testserialop(%arg0: memref<10xf32>, %arg1: memref<10xf32>, %arg2: memref<10x10xf32>) {
+    %c1_i64 = arith.constant 1 : i64
+    %c1_i32 = arith.constant 1 : i32
+    %c1 = arith.constant 1 : index
+    acc.serial async(%c1_i64 : i64) {
+    }
+    acc.serial async(%c1_i32 : i32) {
+    }
+    acc.serial async(%c1 : index) {
+    }
+    acc.serial wait({%c1_i64 : i64}) {
+    }
+    acc.serial async {
+    }
+    acc.serial wait {
+    }
+    acc.serial {
+    } attributes {selfAttr}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "acc.private.recipe"() <{sym_name = "privatization_memref_10_f32", type = memref<10xf32>}> ({
+  ^bb0(%arg12: memref<10xf32>):
+    %5 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<10xf32>
+    "acc.yield"(%5) : (memref<10xf32>) -> ()
+  }, {
+  ^bb0(%arg11: memref<10xf32>):
+    "acc.terminator"() : () -> ()
+  }) : () -> ()
+  "acc.private.recipe"() <{sym_name = "privatization_memref_10_10_f32", type = memref<10x10xf32>}> ({
+  ^bb0(%arg10: memref<10x10xf32>):
+    "acc.terminator"() : () -> ()
+  }, {
+  }) : () -> ()
+  "acc.firstprivate.recipe"() <{sym_name = "firstprivatization_memref_20xf32", type = memref<20xf32>}> ({
+  ^bb0(%arg9: memref<20xf32>):
+    %4 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<20xf32>
+    "acc.yield"(%4) : (memref<20xf32>) -> ()
+  }, {
+  ^bb0(%arg7: memref<20xf32>, %arg8: memref<20xf32>):
+    "acc.terminator"() : () -> ()
+  }, {
+  }) : () -> ()
+  "acc.firstprivate.recipe"() <{sym_name = "firstprivatization_memref_10xf32", type = memref<10xf32>}> ({
+  ^bb0(%arg6: memref<10xf32>):
+    %3 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<10xf32>
+    "acc.yield"(%3) : (memref<10xf32>) -> ()
+  }, {
+  ^bb0(%arg4: memref<10xf32>, %arg5: memref<10xf32>):
+    "acc.terminator"() : () -> ()
+  }, {
+  ^bb0(%arg3: memref<10xf32>):
+    "acc.terminator"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<10xf32>, memref<10xf32>, memref<10x10xf32>) -> (), sym_name = "testserialop"}> ({
+  ^bb0(%arg0: memref<10xf32>, %arg1: memref<10xf32>, %arg2: memref<10x10xf32>):
+    %0 = "arith.constant"() <{value = 1 : i64}> : () -> i64
+    %1 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+    %2 = "arith.constant"() <{value = 1 : index}> : () -> index
+    "acc.serial"(%0) <{asyncOperandsDeviceType = [#acc.device_type<none>], operandSegmentSizes = array<i32: 1, 0, 0, 0, 0, 0, 0, 0>}> ({
+    }) : (i64) -> ()
+    "acc.serial"(%1) <{asyncOperandsDeviceType = [#acc.device_type<none>], operandSegmentSizes = array<i32: 1, 0, 0, 0, 0, 0, 0, 0>}> ({
+    }) : (i32) -> ()
+    "acc.serial"(%2) <{asyncOperandsDeviceType = [#acc.device_type<none>], operandSegmentSizes = array<i32: 1, 0, 0, 0, 0, 0, 0, 0>}> ({
+    }) : (index) -> ()
+    "acc.serial"(%0) <{hasWaitDevnum = [false], operandSegmentSizes = array<i32: 0, 1, 0, 0, 0, 0, 0, 0>, waitOnly = [], waitOperandsDeviceType = [#acc.device_type<none>], waitOperandsSegments = array<i32: 1>}> ({
+    }) : (i64) -> ()
+    "acc.serial"() <{asyncOnly = [#acc.device_type<none>], operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+    }) : () -> ()
+    "acc.serial"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>, waitOnly = [#acc.device_type<none>]}> ({
+    }) : () -> ()
+    "acc.serial"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0>, selfAttr}> ({
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept serial_cover_8 {
+            input: r#"acc.reduction.recipe @reduction_add_memref_i64 : memref<i64> reduction_operator <add> init {
+^bb0(%arg0: memref<i64>):
+  %c0_i64 = arith.constant 0 : i64
+  %alloca = memref.alloca() : memref<i64>
+  acc.yield %alloca : memref<i64>
+} combiner {
+^bb0(%arg0: memref<i64>, %arg1: memref<i64>):
+  %0 = memref.load %arg0[] : memref<i64>
+  %1 = memref.load %arg1[] : memref<i64>
+  %2 = arith.addi %0, %1 : i64
+  acc.yield %arg0 : memref<i64>
+}
+func.func @acc_reduc_test(%a : memref<i64>) -> () {
+  %reduction_a = acc.reduction varPtr(%a : memref<i64>) recipe(@reduction_add_memref_i64) -> memref<i64>
+  acc.serial reduction(%reduction_a : memref<i64>) {
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  acc.reduction.recipe @reduction_add_memref_i64 : memref<i64> reduction_operator <add> init {
+  ^bb0(%arg0: memref<i64>):
+    %c0_i64 = arith.constant 0 : i64
+    %alloca = memref.alloca() : memref<i64>
+    acc.yield %alloca : memref<i64>
+  } combiner {
+  ^bb0(%arg0: memref<i64>, %arg1: memref<i64>):
+    %0 = memref.load %arg0[] : memref<i64>
+    %1 = memref.load %arg1[] : memref<i64>
+    %2 = arith.addi %0, %1 : i64
+    acc.yield %arg0 : memref<i64>
+  }
+  func.func @acc_reduc_test(%arg0: memref<i64>) {
+    %0 = acc.reduction varPtr(%arg0 : memref<i64>) recipe(@reduction_add_memref_i64) -> memref<i64>
+    acc.serial reduction(%0 : memref<i64>) {
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "acc.reduction.recipe"() <{reductionOperator = #acc.reduction_operator<add>, sym_name = "reduction_add_memref_i64", type = memref<i64>}> ({
+  ^bb0(%arg3: memref<i64>):
+    %4 = "arith.constant"() <{value = 0 : i64}> : () -> i64
+    %5 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i64>
+    "acc.yield"(%5) : (memref<i64>) -> ()
+  }, {
+  ^bb0(%arg1: memref<i64>, %arg2: memref<i64>):
+    %1 = "memref.load"(%arg1) : (memref<i64>) -> i64
+    %2 = "memref.load"(%arg2) : (memref<i64>) -> i64
+    %3 = "arith.addi"(%1, %2) <{overflowFlags = #arith.overflow<none>}> : (i64, i64) -> i64
+    "acc.yield"(%arg1) : (memref<i64>) -> ()
+  }, {
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<i64>) -> (), sym_name = "acc_reduc_test"}> ({
+  ^bb0(%arg0: memref<i64>):
+    %0 = "acc.reduction"(%arg0) <{dataClause = #acc<data_clause acc_reduction>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, recipe = @reduction_add_memref_i64, structured = true, varType = i64}> : (memref<i64>) -> memref<i64>
+    "acc.serial"(%0) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 1, 0, 0, 0>}> ({
+    }) : (memref<i64>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept serial_cover_9 {
+            input: r#"acc.private.recipe @privatization_memref_10_f32 : memref<10xf32> init {
+^bb0(%arg0: memref<10xf32>):
+  %0 = memref.alloc() : memref<10xf32>
+  acc.yield %0 : memref<10xf32>
+} destroy {
+^bb0(%arg0: memref<10xf32>):
+  acc.terminator
+}
+acc.private.recipe @privatization_memref_10_10_f32 : memref<10x10xf32> init {
+^bb0(%arg0: memref<10x10xf32>):
+  %0 = memref.alloc() : memref<10x10xf32>
+  acc.yield %0 : memref<10x10xf32>
+} destroy {
+^bb0(%arg0: memref<10x10xf32>):
+  acc.terminator
+}
+acc.firstprivate.recipe @firstprivatization_memref_10xf32 : memref<10xf32> init {
+^bb0(%arg0: memref<10xf32>):
+  %0 = memref.alloc() : memref<10xf32>
+  acc.yield %0 : memref<10xf32>
+} copy {
+^bb0(%arg0: memref<10xf32>, %arg1: memref<10xf32>):
+  acc.terminator
+} destroy {
+^bb0(%arg0: memref<10xf32>):
+  acc.terminator
+}
+acc.reduction.recipe @reduction_add_i64 : i64 reduction_operator<add> init {
+^bb0(%0: i64):
+  %1 = arith.constant 0 : i64
+  acc.yield %1 : i64
+} combiner {
+^bb0(%0: i64, %1: i64):
+  %2 = arith.addi %0, %1 : i64
+  acc.yield %2 : i64
+}
+acc.reduction.recipe @reduction_add_memref_i64 : memref<i64> reduction_operator<add> init {
+^bb0(%arg0: memref<i64>):
+  %0 = memref.alloca() : memref<i64>
+  acc.yield %0 : memref<i64>
+} combiner {
+^bb0(%arg0: memref<i64>, %arg1: memref<i64>):
+  %0 = memref.load %arg0[] : memref<i64>
+  %1 = memref.load %arg1[] : memref<i64>
+  %2 = arith.addi %0, %1 : i64
+  acc.terminator
+}
+func.func @testserialop(%a: memref<10xf32>, %b: memref<10xf32>, %c: memref<10x10xf32>) -> () {
+  %firstprivate = acc.firstprivate varPtr(%b : memref<10xf32>) recipe(@firstprivatization_memref_10xf32) -> memref<10xf32>
+  %c_private = acc.private varPtr(%c : memref<10x10xf32>) recipe(@privatization_memref_10_10_f32) -> memref<10x10xf32>
+  acc.serial private(%c_private : memref<10x10xf32>) firstprivate(%firstprivate : memref<10xf32>) {
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  acc.private.recipe @privatization_memref_10_f32 : memref<10xf32> init {
+  ^bb0(%arg0: memref<10xf32>):
+    %alloc = memref.alloc() : memref<10xf32>
+    acc.yield %alloc : memref<10xf32>
+  } destroy {
+  ^bb0(%arg0: memref<10xf32>):
+    acc.terminator
+  }
+  acc.private.recipe @privatization_memref_10_10_f32 : memref<10x10xf32> init {
+  ^bb0(%arg0: memref<10x10xf32>):
+    %alloc = memref.alloc() : memref<10x10xf32>
+    acc.yield %alloc : memref<10x10xf32>
+  } destroy {
+  ^bb0(%arg0: memref<10x10xf32>):
+    acc.terminator
+  }
+  acc.firstprivate.recipe @firstprivatization_memref_10xf32 : memref<10xf32> init {
+  ^bb0(%arg0: memref<10xf32>):
+    %alloc = memref.alloc() : memref<10xf32>
+    acc.yield %alloc : memref<10xf32>
+  } copy {
+  ^bb0(%arg0: memref<10xf32>, %arg1: memref<10xf32>):
+    acc.terminator
+  } destroy {
+  ^bb0(%arg0: memref<10xf32>):
+    acc.terminator
+  }
+  acc.reduction.recipe @reduction_add_i64 : i64 reduction_operator <add> init {
+  ^bb0(%arg0: i64):
+    %c0_i64 = arith.constant 0 : i64
+    acc.yield %c0_i64 : i64
+  } combiner {
+  ^bb0(%arg0: i64, %arg1: i64):
+    %0 = arith.addi %arg0, %arg1 : i64
+    acc.yield %0 : i64
+  }
+  acc.reduction.recipe @reduction_add_memref_i64 : memref<i64> reduction_operator <add> init {
+  ^bb0(%arg0: memref<i64>):
+    %alloca = memref.alloca() : memref<i64>
+    acc.yield %alloca : memref<i64>
+  } combiner {
+  ^bb0(%arg0: memref<i64>, %arg1: memref<i64>):
+    %0 = memref.load %arg0[] : memref<i64>
+    %1 = memref.load %arg1[] : memref<i64>
+    %2 = arith.addi %0, %1 : i64
+    acc.terminator
+  }
+  func.func @testserialop(%arg0: memref<10xf32>, %arg1: memref<10xf32>, %arg2: memref<10x10xf32>) {
+    %0 = acc.firstprivate varPtr(%arg1 : memref<10xf32>) recipe(@firstprivatization_memref_10xf32) -> memref<10xf32>
+    %1 = acc.private varPtr(%arg2 : memref<10x10xf32>) recipe(@privatization_memref_10_10_f32) -> memref<10x10xf32>
+    acc.serial firstprivate(%0 : memref<10xf32>) private(%1 : memref<10x10xf32>) {
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "acc.private.recipe"() <{sym_name = "privatization_memref_10_f32", type = memref<10xf32>}> ({
+  ^bb0(%arg16: memref<10xf32>):
+    %10 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<10xf32>
+    "acc.yield"(%10) : (memref<10xf32>) -> ()
+  }, {
+  ^bb0(%arg15: memref<10xf32>):
+    "acc.terminator"() : () -> ()
+  }) : () -> ()
+  "acc.private.recipe"() <{sym_name = "privatization_memref_10_10_f32", type = memref<10x10xf32>}> ({
+  ^bb0(%arg14: memref<10x10xf32>):
+    %9 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<10x10xf32>
+    "acc.yield"(%9) : (memref<10x10xf32>) -> ()
+  }, {
+  ^bb0(%arg13: memref<10x10xf32>):
+    "acc.terminator"() : () -> ()
+  }) : () -> ()
+  "acc.firstprivate.recipe"() <{sym_name = "firstprivatization_memref_10xf32", type = memref<10xf32>}> ({
+  ^bb0(%arg12: memref<10xf32>):
+    %8 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<10xf32>
+    "acc.yield"(%8) : (memref<10xf32>) -> ()
+  }, {
+  ^bb0(%arg10: memref<10xf32>, %arg11: memref<10xf32>):
+    "acc.terminator"() : () -> ()
+  }, {
+  ^bb0(%arg9: memref<10xf32>):
+    "acc.terminator"() : () -> ()
+  }) : () -> ()
+  "acc.reduction.recipe"() <{reductionOperator = #acc.reduction_operator<add>, sym_name = "reduction_add_i64", type = i64}> ({
+  ^bb0(%arg8: i64):
+    %7 = "arith.constant"() <{value = 0 : i64}> : () -> i64
+    "acc.yield"(%7) : (i64) -> ()
+  }, {
+  ^bb0(%arg6: i64, %arg7: i64):
+    %6 = "arith.addi"(%arg6, %arg7) <{overflowFlags = #arith.overflow<none>}> : (i64, i64) -> i64
+    "acc.yield"(%6) : (i64) -> ()
+  }, {
+  }) : () -> ()
+  "acc.reduction.recipe"() <{reductionOperator = #acc.reduction_operator<add>, sym_name = "reduction_add_memref_i64", type = memref<i64>}> ({
+  ^bb0(%arg5: memref<i64>):
+    %5 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i64>
+    "acc.yield"(%5) : (memref<i64>) -> ()
+  }, {
+  ^bb0(%arg3: memref<i64>, %arg4: memref<i64>):
+    %2 = "memref.load"(%arg3) : (memref<i64>) -> i64
+    %3 = "memref.load"(%arg4) : (memref<i64>) -> i64
+    %4 = "arith.addi"(%2, %3) <{overflowFlags = #arith.overflow<none>}> : (i64, i64) -> i64
+    "acc.terminator"() : () -> ()
+  }, {
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<10xf32>, memref<10xf32>, memref<10x10xf32>) -> (), sym_name = "testserialop"}> ({
+  ^bb0(%arg0: memref<10xf32>, %arg1: memref<10xf32>, %arg2: memref<10x10xf32>):
+    %0 = "acc.firstprivate"(%arg1) <{dataClause = #acc<data_clause acc_firstprivate>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, recipe = @firstprivatization_memref_10xf32, structured = true, varType = f32}> : (memref<10xf32>) -> memref<10xf32>
+    %1 = "acc.private"(%arg2) <{dataClause = #acc<data_clause acc_private>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, recipe = @privatization_memref_10_10_f32, structured = true, varType = f32}> : (memref<10x10xf32>) -> memref<10x10xf32>
+    "acc.serial"(%1, %0) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 1, 0>}> ({
+    }) : (memref<10x10xf32>, memref<10xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
         }
     }
 }

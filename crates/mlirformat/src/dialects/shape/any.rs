@@ -103,5 +103,33 @@ mod tests {
 
 "#,
         }
+        accept any_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?xindex>) -> tensor<?xindex>, sym_name = "any_of_one"}> ({
+  ^bb0(%arg0: tensor<?xindex>):
+    %0 = "shape.any"() : () -> tensor<?xindex>
+    "func.return"(%0) : (tensor<?xindex>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @any_of_one(%arg0: tensor<?xindex>) -> tensor<?xindex> {
+    %0 = shape.any  :  -> tensor<?xindex>
+    return %0 : tensor<?xindex>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?xindex>) -> tensor<?xindex>, sym_name = "any_of_one"}> ({
+  ^bb0(%arg0: tensor<?xindex>):
+    %0 = "shape.any"() : () -> tensor<?xindex>
+    "func.return"(%0) : (tensor<?xindex>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -299,7 +299,7 @@ def work(item):
             continue
         rc, _, error = run([], text2)
         rc2, g, _ = run([vc.UNCHECKED, "--mlir-print-op-generic"], text2)
-        if rc and rc2 == 0 and sound(text2) and want in vc.ticks(g, name, d):
+        if rc and rc2 == 0 and sound(text2, error=error) and want in vc.ticks(g, name, d):
             added.append(("reject_verify", text2, error))
             missing -= vc.ticks(g, name, d) & missing
         if not missing:

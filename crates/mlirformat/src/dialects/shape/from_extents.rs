@@ -108,5 +108,34 @@ mod tests {
 
 "#,
         }
+        accept from_extents_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> !shape.shape, sym_name = "from_extents_poison"}> ({
+    %0 = "ub.poison"() <{value = #ub.poison}> : () -> index
+    %1 = "shape.from_extents"() : () -> !shape.shape
+    "func.return"(%1) : (!shape.shape) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  func.func @from_extents_poison() -> !shape.shape {
+    %0 = ub.poison : index
+    %1 = shape.from_extents  : 
+    return %1 : !shape.shape
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> !shape.shape, sym_name = "from_extents_poison"}> ({
+    %0 = "ub.poison"() <{value = #ub.poison}> : () -> index
+    %1 = "shape.from_extents"() : () -> !shape.shape
+    "func.return"(%1) : (!shape.shape) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }
