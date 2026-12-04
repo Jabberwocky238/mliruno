@@ -1,10 +1,14 @@
+//! A JIT's stencils: template functions (the string attribute `"stencil"`) compiled once to
+//! machine code with holes, then only copied and patched.
+
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlirformat::Error;
-
-use crate::{Body, Ctx, OpId, PassManager};
+use super::lir::Function;
+use super::{Legal, legalize};
+use crate::intrinsics::Intrinsics;
+use crate::ir::Error;
 
 /// Where a stencil's code takes a value it only learns when it is copied.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,22 +70,25 @@ impl Stencil {
 
 /// A backend that emits each template function as a stencil.
 pub trait StencilEmit {
-    fn stencils(&self, body: &Body<'_>, root: OpId) -> Result<Vec<Stencil>, Error>;
+    /// The stencils of the template functions of `fs` (the others are left).
+    fn stencils(&self, fs: &[Function]) -> Result<Vec<Stencil>, Error>;
 }
 
-/// The fast path: templates go through the pipeline and the backend once; afterwards code is only
-/// copied and patched.
+/// The fast path: templates go through the legalizer and the backend once; afterwards code is
+/// only copied and patched.
 pub struct Stencils {
     all: Vec<Stencil>,
     by_name: BTreeMap<String, usize>,
 }
 
 impl Stencils {
-    pub fn compile<X: moremath::Executor + Sync>(ctx: Ctx<'_>, templates: &str, pipeline: &PassManager, emit: &dyn StencilEmit, x: &X) -> Result<Self, Error> {
-        let mut body = Body::parse(ctx, templates, x)?;
-        let root = body.root;
-        pipeline.run(&mut body, root, x)?;
-        let all = emit.stencils(&body, root)?;
+    /// The stencils of the templates `templates` (LLVM IR) for a target of `legal`.
+    pub fn compile(templates: &str, legal: &Legal, intrinsics: &Intrinsics<'_>, emit: &dyn StencilEmit) -> Result<Self, Error> {
+        let mut m = crate::ir::parse(templates)?;
+        intrinsics.check(&mut m)?;
+        intrinsics.lower(&mut m, legal)?;
+        let fs = legalize(&m, legal, intrinsics)?;
+        let all = emit.stencils(&fs)?;
         let by_name = all.iter().enumerate().map(|(i, s)| (s.name.clone(), i)).collect();
         Ok(Self { all, by_name })
     }

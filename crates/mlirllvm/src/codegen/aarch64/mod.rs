@@ -36,7 +36,6 @@ pub struct AArch64Emit {
 }
 
 impl Emit for AArch64Emit {
-    type Output = Vec<MachineCode>;
 
     fn emit<X: moremath::Executor + Sync>(&self, body: &Body<'_>, op: OpId, x: &X) -> Result<Vec<MachineCode>, Error> {
         Ops::codes(body, op, x, &|f| code(body, f, self.level, self.code_model))

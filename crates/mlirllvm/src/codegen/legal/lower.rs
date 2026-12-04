@@ -145,6 +145,7 @@ impl<'x, 'i> Tr<'x, 'i> {
         let mut out = lir::Function::new(f.name.clone());
         out.global = Linkage::of(f.linkage.as_deref()) != Linkage::Local;
         out.variadic = f.vararg;
+        out.stencil = f.suffix.iter().any(|a| a == "\"stencil\"");
         let entry = order[0];
         let mut tr = Tr { f, out, legal, layout, intrinsics, tls, map: BTreeMap::new(), args: Vec::new(), subst: Vec::new(), blocks: BTreeMap::new(), src: entry, cur: lir::BlockId(0), ret: abi::Ret::default(), packing: legal.vectors };
         for &b in &order {

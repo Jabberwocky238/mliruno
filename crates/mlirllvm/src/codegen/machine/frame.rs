@@ -1,5 +1,5 @@
 //! What the backends that keep every value in a frame slot share (i386, MIPS, RV32I): the frame
-//! layout, the llvm dialect ops' operands as they read them, and the code they give.
+//! layout, the legalized instructions' operands as they read them, and the code they give.
 //!
 //! A slot is eight bytes below the frame pointer and holds a value's bytes from its start: each
 //! op reads its operands from their slots into scratch registers (an integer narrower than a
@@ -10,15 +10,13 @@
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
-use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlirformat::llvm_types::LlvmType;
-use mlirformat::{Attribute, Error, FloatKind, Type};
+use crate::codegen::lir::{BlockId, Function, InstId, Op, Val};
+use crate::codegen::OptLevel;
+use crate::ir::{Error, FloatKind, IPred, Type};
 
-use super::{Allocas, Constant, Interval, MachineCode, Mvt};
-use mlirpass::OptLevel;
-use crate::{BlockId, Body, OpId, ValueId};
+use super::{Allocas, Constant, Func, Interval, MachineCode, Mvt};
 
 /// How much a slot backend optimizes, chosen when it is made (`X86Emit { optimism }`).
 ///
@@ -75,40 +73,38 @@ impl From<OptLevel> for Optimism {
 pub struct Pools<'p, R> {
     pub kept: &'p [R],
     pub clobbered: &'p [R],
-    pub calls_at: &'p dyn Fn(OpId) -> bool,
+    pub calls_at: &'p dyn Fn(InstId) -> bool,
 }
 
-/// An `llvm.call`: the ops that are calls for a slot backend that makes no libcalls.
-pub fn is_call(body: &Body<'_>, op: OpId) -> bool {
-    Interval::clobbers(body, op)
+/// A call: the instructions that are calls for a slot backend that makes no libcalls.
+pub fn is_call(f: &Func<'_>, i: InstId) -> bool {
+    Interval::clobbers(f, i)
 }
 
-/// The `icmp`s of `f` that are the compare of the `llvm.cond_br` right after them and nothing
-/// else (`O2` fuses each into that branch).
-pub fn fused_compares(body: &Body<'_>, f: OpId) -> BTreeSet<OpId> {
-    let region = body[f].regions()[0];
-    let mut reads: BTreeMap<ValueId, usize> = BTreeMap::new();
-    for &b in body[region].blocks.iter() {
-        for op in body.block_ops(b) {
-            for &v in body[op].operands().iter() {
-                *reads.entry(v).or_default() += 1;
-            }
-        }
-    }
+/// The `icmp`s of `f` that are the compare of the conditional branch right after them and
+/// nothing else (`O2` fuses each into that branch).
+pub fn fused_compares(f: &Func<'_>) -> BTreeSet<InstId> {
     let mut out = BTreeSet::new();
-    for &b in body[region].blocks.iter() {
-        let ops = body.block_ops(b);
-        if let [.., cmp, br] = ops[..]
-            && body[cmp].name() == "llvm.icmp"
-            && body[br].name() == "llvm.cond_br"
-            && let Some(&c) = body[cmp].results.first()
-            && body[br].operands().first() == Some(&c)
-            && reads.get(&c) == Some(&1)
+    for &b in &f.layout {
+        if let [.., cmp, br] = f.insts_of(b)[..]
+            && matches!(f.op(cmp), Op::ICmp(_))
+            && matches!(f.op(br), Op::CondBr { .. })
+            && let Some(c) = f.result(cmp)
+            && f.args(br).first() == Some(&c)
+            && f.users(c).len() == 1
         {
             out.insert(cmp);
         }
     }
     out
+}
+
+/// The predicate of the `icmp` `i`.
+pub fn icmp_pred(f: &Func<'_>, i: InstId) -> Result<IPred, Error> {
+    match f.op(i) {
+        Op::ICmp(p) => Ok(*p),
+        _ => Err(Error("not an icmp".into())),
+    }
 }
 
 /// Where a value lives: a register, or its slot (an offset from the frame pointer).
@@ -120,7 +116,7 @@ pub enum Home<R> {
 
 /// The registers values live in, and the callee-saved ones the function uses (it saves them).
 pub struct Homes<R> {
-    pub regs: BTreeMap<ValueId, R>,
+    pub regs: BTreeMap<Val, R>,
     pub saved: Vec<R>,
 }
 
@@ -136,17 +132,15 @@ impl<R: Copy + PartialEq> Homes<R> {
     /// save). A value without a free register takes the one of the active value that lives
     /// longest, if that lives longer than it and the register is one it may have; that value
     /// goes to its slot.
-    pub fn of(body: &Body<'_>, f: OpId, optimism: Optimism, pools: Pools<'_, R>, fits: impl Fn(ValueId) -> bool) -> Result<Homes<R>, Error> {
+    pub fn of(f: &Func<'_>, optimism: Optimism, pools: Pools<'_, R>, fits: impl Fn(Val) -> bool) -> Result<Homes<R>, Error> {
         if !optimism.allocates() {
             return Ok(Self::none());
         }
         let clobbered = if optimism.o2() { pools.clobbered } else { &[] };
-        let region = body[f].regions()[0];
-        let blocks: Vec<BlockId> = body[region].blocks.iter().copied().collect();
         let mut regs = BTreeMap::new();
-        let mut active: Vec<(u32, ValueId, R)> = Vec::new();
+        let mut active: Vec<(u32, Val, R)> = Vec::new();
         let mut saved = Vec::new();
-        for iv in Interval::of_with(body, &blocks, &BTreeMap::new(), pools.calls_at)? {
+        for iv in Interval::of_with(f, &BTreeMap::new(), pools.calls_at)? {
             if !fits(iv.value) {
                 continue;
             }
@@ -173,22 +167,22 @@ impl<R: Copy + PartialEq> Homes<R> {
         Ok(Homes { regs, saved })
     }
 
-    pub fn reg(&self, v: ValueId) -> Option<R> {
+    pub fn reg(&self, v: Val) -> Option<R> {
         self.regs.get(&v).copied()
     }
 
     /// A jump's block-argument copies (`Ops::moves`) as steps in an order that reads each home
     /// before it is written: a copy whose destination no other copy still reads goes first, and
     /// a cycle (`(a, b) -> (b, a)`) is broken by one value through a scratch slot.
-    pub fn copies(&self, frame: &Frame, moves: &[(ValueId, ValueId)]) -> Result<Vec<Step>, Error> {
+    pub fn copies(&self, frame: &Frame, moves: &[(Val, Val)]) -> Result<Vec<Step>, Error> {
         #[derive(Clone, Copy)]
         enum Src {
-            Value(ValueId),
+            Value(Val),
             Scratch(usize),
         }
-        let home = |v: ValueId| -> Result<Home<R>, Error> { Ok(self.reg(v).map_or(Home::Slot(frame.slot(v)?), Home::Reg)) };
+        let home = |v: Val| -> Result<Home<R>, Error> { Ok(self.reg(v).map_or(Home::Slot(frame.slot(v)?), Home::Reg)) };
         // (source, its home if still there, destination, its home)
-        let mut pending: Vec<(Src, Option<Home<R>>, ValueId, Home<R>)> = Vec::new();
+        let mut pending: Vec<(Src, Option<Home<R>>, Val, Home<R>)> = Vec::new();
         for &(s, d) in moves {
             let (hs, hd) = (home(s)?, home(d)?);
             if hs != hd {
@@ -226,19 +220,19 @@ impl<R: Copy + PartialEq> Homes<R> {
 /// One step of a jump's block-argument copies (`Homes::copies`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
-    /// A value into a block argument.
-    Copy(ValueId, ValueId),
+    /// A value into a block parameter.
+    Copy(Val, Val),
     /// A value into scratch slot `k` (`Frame::scratch` + `SLOT * k`), before its home is written.
-    Stash(ValueId, usize),
-    /// Scratch slot `k` into a block argument, of the type of the value stashed there.
-    Unstash(usize, ValueId),
+    Stash(Val, usize),
+    /// Scratch slot `k` into a block parameter, of the type of the value stashed there.
+    Unstash(usize, Val),
 }
 
-/// Where a function's values and `llvm.alloca`s are, as offsets from its frame pointer.
+/// Where a function's values and `alloca`s are, as offsets from its frame pointer.
 pub struct Frame {
     pub blocks: Vec<BlockId>,
-    pub slots: BTreeMap<ValueId, i32>,
-    pub allocas: BTreeMap<ValueId, i32>,
+    pub slots: BTreeMap<Val, i32>,
+    pub allocas: BTreeMap<Val, i32>,
     /// The first of the slots block arguments are copied through when a jump's copies overlap.
     pub scratch: i32,
     /// The bytes from the frame pointer down to the stack pointer, a multiple of 16.
@@ -252,23 +246,19 @@ impl Frame {
     /// The frame of `f`: `top` bytes below the frame pointer the prologue keeps (saved registers),
     /// then the slots and allocas, then `bottom` bytes at the stack pointer (outgoing arguments).
     /// `bias` is the frame pointer's distance past a 16-byte boundary, which an alloca's alignment counts from.
-    pub fn of(body: &Body<'_>, f: OpId, top: i32, bottom: i32, bias: i32) -> Result<Frame, Error> {
-        let region = body[f].regions()[0];
-        let blocks: Vec<BlockId> = body[region].blocks.iter().copied().collect();
+    pub fn of(f: &Func<'_>, top: i32, bottom: i32, bias: i32) -> Result<Frame, Error> {
+        let blocks: Vec<BlockId> = f.layout.clone();
         let mut slots = BTreeMap::new();
         let mut next = -top;
         let mut most = 0;
         for &block in &blocks {
-            most = most.max(body[block].args.len());
-            for &a in body[block].args.iter() {
+            most = most.max(f.blk(block).params.len());
+            for &a in &f.blk(block).params {
                 next -= SLOT;
                 slots.insert(a, next);
             }
-            for op in body.block_ops(block) {
-                if !body[op].regions().is_empty() {
-                    return Err(Error(format!("{} has regions", body[op].name())));
-                }
-                for &r in body[op].results.iter() {
+            for &op in f.insts_of(block) {
+                for &r in &f.inst(op).results {
                     next -= SLOT;
                     slots.insert(r, next);
                 }
@@ -277,8 +267,8 @@ impl Frame {
         next -= SLOT * i32::try_from(most).map_err(|_| Error("too many block arguments".into()))?;
         let scratch = next;
         let mut allocas = BTreeMap::new();
-        for (v, size, align) in Allocas::of(body, &blocks)? {
-            let size = i32::try_from(size).map_err(|_| Error("an llvm.alloca larger than a frame".into()))?;
+        for (v, size, align) in Allocas::of(f) {
+            let size = i32::try_from(size).map_err(|_| Error("an alloca larger than a frame".into()))?;
             // At least the alignment of its size (up to 8): clang moves a struct coerced to registers
             // with loads of the registers' width (an `i32` of a 2-aligned `{i16, i8}`, an `i64` of a
             // 4-aligned struct), which MIPS traps on misaligned.
@@ -291,41 +281,41 @@ impl Frame {
         Ok(Frame { blocks, slots, allocas, scratch, size })
     }
 
-    pub fn slot(&self, v: ValueId) -> Result<i32, Error> {
+    pub fn slot(&self, v: Val) -> Result<i32, Error> {
         self.slots.get(&v).copied().ok_or_else(|| Error("a value defined outside the function".into()))
     }
 }
 
-/// A `getelementptr`'s offset: constant bytes, or an index times `1 << shift` bytes.
+/// A pointer's offset: constant bytes, or a value times `1 << shift` bytes.
 #[derive(Clone, Copy, Debug)]
 pub enum Index {
     Bytes(i64),
-    Scaled(ValueId, u32),
+    Scaled(Val, u32),
 }
 
-/// The llvm dialect ops as the slot backends read them; `ptr` is the pointer's type (`i32` or `i64`).
+/// The legalized instructions as the slot backends read them; `ptr` is the pointer's type (`i32`
+/// or `i64`).
 pub struct Ops;
 
 impl Ops {
-    pub fn operand(body: &Body<'_>, op: OpId, i: usize) -> Result<ValueId, Error> {
-        body[op].operands().get(i).copied().ok_or_else(|| Error(format!("{} needs operand {i}", body[op].name())))
+    pub fn operand(f: &Func<'_>, i: InstId, k: usize) -> Result<Val, Error> {
+        f.args(i).get(k).copied().ok_or_else(|| Error(format!("{:?} needs operand {k}", f.op(i))))
     }
 
-    pub fn result(body: &Body<'_>, op: OpId) -> Result<ValueId, Error> {
-        body[op].results.first().copied().ok_or_else(|| Error(format!("{} has no result", body[op].name())))
+    pub fn result(f: &Func<'_>, i: InstId) -> Result<Val, Error> {
+        f.result(i).ok_or_else(|| Error(format!("{:?} has no result", f.op(i))))
     }
 
-    /// The value type of `v`, a pointer or index a `ptr`; wider integers than `ptr` are not supported.
-    pub fn mvt(body: &Body<'_>, v: ValueId, ptr: Mvt) -> Result<Mvt, Error> {
-        Self::of_type(&body[v].ty, ptr)
+    /// The value type of `v`, a pointer a `ptr`; wider integers than `ptr` are not supported.
+    pub fn mvt(f: &Func<'_>, v: Val, ptr: Mvt) -> Result<Mvt, Error> {
+        Self::of_type(f.ty(v), ptr)
     }
 
-    pub fn of_type(t: &Type<'_>, ptr: Mvt) -> Result<Mvt, Error> {
+    pub fn of_type(t: &Type, ptr: Mvt) -> Result<Mvt, Error> {
         let m = match t {
-            Type::Index => ptr,
-            Type::Float(FloatKind::F32) => Mvt::F32,
-            Type::Float(FloatKind::F64) => Mvt::F64,
-            t if matches!(LlvmType::try_from(t), Ok(LlvmType::Ptr(_))) => ptr,
+            Type::Float(FloatKind::Float) => Mvt::F32,
+            Type::Float(FloatKind::Double) => Mvt::F64,
+            Type::Ptr(_) => ptr,
             t => Mvt::try_from(t)?,
         };
         if !m.is_float() && m.bits() > ptr.bits() {
@@ -335,94 +325,54 @@ impl Ops {
     }
 
     /// The bits of an integer value: its width (a pointer's is `ptr`'s).
-    pub fn bits(body: &Body<'_>, v: ValueId, ptr: Mvt) -> Result<u32, Error> {
-        Ok(match &body[v].ty {
-            Type::Integer { width, .. } => *width,
+    pub fn bits(f: &Func<'_>, v: Val, ptr: Mvt) -> Result<u32, Error> {
+        Ok(match f.ty(v) {
+            Type::Int(w) => *w,
             t => Self::of_type(t, ptr)?.bits(),
         })
     }
 
-    /// The constant `v` is, sign-extended, if an `llvm.mlir.constant` defines it as an integer.
-    pub fn constant(body: &Body<'_>, v: ValueId) -> Option<i64> {
-        let def = body.def_op(v)?;
-        if body[def].name() != "llvm.mlir.constant" || !matches!(body[v].ty, Type::Integer { .. }) {
+    /// The constant `v` is, sign-extended, if an integer constant defines it.
+    pub fn constant(f: &Func<'_>, v: Val) -> Option<i64> {
+        let def = f.def_of(v)?;
+        let Type::Int(width) = *f.ty(v) else { return None };
+        if !matches!(f.op(def), Op::Int(_)) {
             return None;
         }
-        let bits = Constant::bits(body, def, Mvt::I64).ok()?.cast_signed();
-        let width = match body[v].ty {
-            Type::Integer { width, .. } => width,
-            _ => 64,
-        };
+        let bits = Constant::bits(f, def, Mvt::I64)?.cast_signed();
         Some(if width >= 64 { bits } else { bits << (64 - width) >> (64 - width) })
     }
 
-    /// An `llvm.cond_br`'s condition and its two successors with their arguments.
-    pub fn cond_br(body: &Body<'_>, op: OpId) -> Result<(ValueId, [(BlockId, Vec<ValueId>); 2]), Error> {
-        let succ: Vec<BlockId> = body[op].successors().iter().copied().collect();
-        let [t, f] = succ[..] else { return Err(Error("llvm.cond_br needs two successors".into())) };
-        let sizes: Vec<usize> = crate::targets::operand_segments(body, op).unwrap_or_else(|| alloc::vec![1, 0, 0]);
-        let ops: Vec<ValueId> = body[op].operands().iter().copied().collect();
-        let (nt, nf) = (sizes.get(1).copied().unwrap_or(0), sizes.get(2).copied().unwrap_or(0));
-        let c = *ops.first().ok_or_else(|| Error("llvm.cond_br without a condition".into()))?;
-        Ok((c, [(t, ops[1..=nt].to_vec()), (f, ops[1 + nt..1 + nt + nf].to_vec())]))
+    /// A conditional branch's condition and its two successors with their arguments.
+    pub fn cond_br(f: &Func<'_>, i: InstId) -> Result<(Val, [(BlockId, Vec<Val>); 2]), Error> {
+        let Op::CondBr { then, else_, .. } = *f.op(i) else { return Err(Error("not a conditional branch".into())) };
+        let c = Self::operand(f, i, 0)?;
+        Ok((c, [(then, f.branch_args(i, 0).to_vec()), (else_, f.branch_args(i, 1).to_vec())]))
     }
 
-    /// The copies a jump to `to` with `values` makes: (source, block argument), the ones that change.
-    pub fn moves(body: &Body<'_>, values: &[ValueId], to: BlockId) -> Result<Vec<(ValueId, ValueId)>, Error> {
-        let args: Vec<ValueId> = body[to].args.iter().copied().collect();
-        if args.len() != values.len() {
+    /// The copies a jump to `to` with `values` makes: (source, block parameter), the ones that
+    /// change.
+    pub fn moves(f: &Func<'_>, values: &[Val], to: BlockId) -> Result<Vec<(Val, Val)>, Error> {
+        let params = &f.blk(to).params;
+        if params.len() != values.len() {
             return Err(Error("a jump with the wrong number of block arguments".into()));
         }
-        Ok(values.iter().copied().zip(args).filter(|(s, d)| s != d).collect())
+        Ok(values.iter().copied().zip(params.iter().copied()).filter(|(s, d)| s != d).collect())
     }
 
-    /// A `getelementptr` of one index over a scalar: its base and the offset.
-    pub fn gep(body: &Body<'_>, op: OpId, ptr: Mvt) -> Result<(ValueId, Index), Error> {
-        let elem = match body[op].get("elem_type") {
-            Some(Attribute::Type(t)) => t.clone(),
-            _ => return Err(Error("getelementptr without an element type".into())),
-        };
-        let size = Self::of_type(&elem, ptr).map_err(|_| Error(format!("getelementptr over {elem} is not supported")))?.bits().div_ceil(8);
-        let raw: Vec<i64> = match body[op].get("rawConstantIndices") {
-            Some(Attribute::DenseArray { values, .. }) => values.iter().map(|v| v.parse::<i64>().map_err(|_| Error(format!("bad index {v}")))).collect::<Result<_, _>>()?,
-            _ => return Err(Error("getelementptr without indices".into())),
-        };
-        let [index] = raw[..] else { return Err(Error("getelementptr with more than one index is not supported".into())) };
-        let base = Self::operand(body, op, 0)?;
-        const DYNAMIC: i64 = i32::MIN as i64;
-        Ok((base, if index == DYNAMIC { Index::Scaled(Self::operand(body, op, 1)?, size.trailing_zeros()) } else { Index::Bytes(index * i64::from(size)) }))
+    /// A pointer plus an offset: its base and the offset.
+    pub fn gep(f: &Func<'_>, i: InstId) -> Result<(Val, Index), Error> {
+        let Op::Gep(off) = *f.op(i) else { return Err(Error("not a getelementptr".into())) };
+        let base = Self::operand(f, i, 0)?;
+        Ok((base, match off {
+            Some(c) => Index::Bytes(c),
+            None => Index::Scaled(Self::operand(f, i, 1)?, 0),
+        }))
     }
 
-    /// The function's name.
-    pub fn name(body: &Body<'_>, f: OpId) -> Result<String, Error> {
-        Ok(body[f].get_str("sym_name").ok_or_else(|| Error("a function without a name".into()))?.into())
-    }
-
-    /// Every `llvm.func` with a body below `op`.
-    pub fn functions(body: &Body<'_>, op: OpId, out: &mut Vec<OpId>) {
-        if body[op].name() == "llvm.func" {
-            if let Some(&region) = body[op].regions().first()
-                && !body[region].blocks.is_empty()
-            {
-                out.push(op);
-            }
-            return;
-        }
-        for &region in body[op].regions().iter() {
-            for &block in body[region].blocks.iter() {
-                for child in body.block_ops(block) {
-                    Self::functions(body, child, out);
-                }
-            }
-        }
-    }
-
-    /// The machine code of every function in `op` (`functions`), each by `code`, on `x`: in the
-    /// order the functions come.
-    pub fn codes<X: moremath::Executor + Sync>(body: &Body<'_>, op: OpId, x: &X, code: &(dyn Fn(OpId) -> Result<MachineCode, Error> + Sync)) -> Result<Vec<MachineCode>, Error> {
-        let mut fs = Vec::new();
-        Self::functions(body, op, &mut fs);
-        let tasks: Vec<_> = fs.into_iter().map(|f| move || code(f)).collect();
+    /// The machine code of every function of `fs` by `code`, on `x`: in the order they come.
+    pub fn codes<X: moremath::Executor + Sync>(fs: &[Function], x: &X, code: &(dyn Fn(&Function) -> Result<MachineCode, Error> + Sync)) -> Result<Vec<MachineCode>, Error> {
+        let tasks: Vec<_> = fs.iter().map(|f| move || code(f)).collect();
         moremath::Executor::execute(x, tasks).into_iter().collect()
     }
 }

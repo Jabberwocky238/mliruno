@@ -1,6 +1,7 @@
 //! The SelectionDAG instruction selection both CPU targets share (`SelectionDAGISel`'s
-//! matching): a block's ops seen as the nodes a target's lowering leaves (`Lowering::view`), each
-//! root matched against the generated patterns in LLVM's order, single-use operands folded in.
+//! matching): a block's instructions seen as the nodes a target's lowering leaves
+//! (`Lowering::view`), each root matched against the generated patterns in LLVM's order,
+//! single-use operands folded in.
 //! Which nodes exist, the complex patterns and the predicates are each target's.
 
 use alloc::boxed::Box;
@@ -9,28 +10,29 @@ use alloc::vec::Vec;
 
 use smallvec::SmallVec;
 
-use super::{Constant, DagPattern, DagSrc, Mvt, Sd};
-use crate::{BlockId, Body, OpId, ValueId};
+use super::{Constant, DagPattern, DagSrc, Func, Mvt, Sd};
+use crate::codegen::lir::{BlockId, InstId, Op, Val};
+use crate::ir::{BinOp, CastOp, Type};
 
 /// What a node's operand is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kid {
-    V(ValueId),
+    V(Val),
     /// A shift amount: the patterns' amount type, whatever its own.
-    Amt(ValueId),
+    Amt(Val),
     /// An integer narrower than 32 bits as the `i32` its register holds it zero-extended to.
-    Wide(ValueId),
+    Wide(Val),
     /// The compare an `icmp` is.
-    Cmp(OpId),
+    Cmp(InstId),
     /// The compare of a value against zero.
-    Test(ValueId),
+    Test(Val),
     /// A constant the lowering puts there (the zero of a `Test`, the `1` of a `cset`).
     Const(i64),
     /// A condition code, the target's number.
     Cond(u8),
     Bb(BlockId),
-    /// A store or a branch: the root op itself.
-    Root(OpId),
+    /// A store or a branch: the root instruction itself.
+    Root(InstId),
 }
 
 pub struct View {
@@ -42,14 +44,14 @@ pub struct View {
 /// `base + index (scaled) + disp`, or a stencil's frame slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Base {
-    Val(ValueId),
-    Slot(ValueId),
+    Val(Val),
+    Slot(Val),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Addr {
     pub base: Base,
-    pub index: Option<(ValueId, u8)>,
+    pub index: Option<(Val, u8)>,
     pub disp: i32,
 }
 
@@ -57,23 +59,23 @@ pub struct Addr {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cap {
     None,
-    Val(ValueId),
+    Val(Val),
     Imm(i64),
     Addr(Addr),
     Cond(u8),
     Bb(BlockId),
     /// A register and the shift applied to it (AArch64's shifted-register operands).
-    Shifted(ValueId, i64),
+    Shifted(Val, i64),
 }
 
 /// A root matched: the pattern, its operands, the flags it reads (the compare matched on its
-/// own, emitted first), values copied to physical registers, the ops folded into it.
+/// own, emitted first), values copied to physical registers, the instructions folded into it.
 pub struct Match<R> {
     pub pat: usize,
     pub caps: Vec<Cap>,
     pub flags: Option<Box<Match<R>>>,
-    pub phys: Vec<(R, ValueId)>,
-    pub folded: Vec<OpId>,
+    pub phys: Vec<(R, Val)>,
+    pub folded: Vec<InstId>,
 }
 
 impl<R> Match<R> {
@@ -103,33 +105,33 @@ pub trait Lowering: Sized {
 
     fn patterns<'t>() -> &'t [DagPattern<'t, Self::Opcode, Self::Class, Self::Reg, Self::Pred, Self::Complex, Self::SubReg, Self::XForm>];
     fn is_float(c: Self::Class) -> bool;
-    /// The node `k` is, as the target's lowering leaves the llvm dialect.
+    /// The node `k` is, as the target's lowering leaves the legalized function.
     fn view(s: &Selector<'_, '_, Self>, k: Kid) -> Option<View>;
     /// A predicate on a constant.
     fn imm(p: Self::Pred, c: i64) -> bool;
     /// A predicate on the node `def` computes, part of `root`.
-    fn node(p: Self::Pred, s: &Selector<'_, '_, Self>, def: Option<OpId>, root: OpId) -> bool;
+    fn node(p: Self::Pred, s: &Selector<'_, '_, Self>, def: Option<InstId>, root: InstId) -> bool;
     /// A complex pattern on `k`: its operands set by name.
-    fn complex(s: &Selector<'_, '_, Self>, pat: Self::Complex, names: &[u8], k: Kid, root: OpId, m: &mut Match<Self::Reg>) -> bool;
+    fn complex(s: &Selector<'_, '_, Self>, pat: Self::Complex, names: &[u8], k: Kid, root: InstId, m: &mut Match<Self::Reg>) -> bool;
 }
 
-/// Selection of one function: its matches by root op, and each op folded into another.
+/// Selection of one function: its matches by root instruction, and each instruction folded
+/// into another.
 pub struct Selected<R> {
-    pub roots: BTreeMap<OpId, Match<R>>,
-    pub folded: BTreeMap<OpId, OpId>,
+    pub roots: BTreeMap<InstId, Match<R>>,
+    pub folded: BTreeMap<InstId, InstId>,
 }
 
 pub struct Selector<'b, 'a, T: Lowering> {
-    pub body: &'b Body<'a>,
-    pub slots: Option<&'b BTreeMap<ValueId, alloc::string::String>>,
+    pub f: &'b Func<'a>,
+    pub slots: Option<&'b BTreeMap<Val, alloc::string::String>>,
     by_root: BTreeMap<Sd, Vec<usize>>,
-    order: BTreeMap<OpId, (BlockId, usize)>,
-    taken: BTreeSet<OpId>,
+    taken: BTreeSet<InstId>,
     _t: core::marker::PhantomData<T>,
 }
 
 impl<'b, 'a, T: Lowering> Selector<'b, 'a, T> {
-    pub fn select(body: &'b Body<'a>, blocks: &[BlockId], slots: Option<&'b BTreeMap<ValueId, alloc::string::String>>) -> Selected<T::Reg> {
+    pub fn select(f: &'b Func<'a>, slots: Option<&'b BTreeMap<Val, alloc::string::String>>) -> Selected<T::Reg> {
         let mut by_root: BTreeMap<Sd, Vec<usize>> = BTreeMap::new();
         for (i, p) in T::patterns().iter().enumerate() {
             match p.src {
@@ -139,22 +141,16 @@ impl<'b, 'a, T: Lowering> Selector<'b, 'a, T> {
                 _ => {}
             }
         }
-        let mut order = BTreeMap::new();
-        for &b in blocks {
-            for (i, op) in body.block_ops(b).into_iter().enumerate() {
-                order.insert(op, (b, i));
-            }
-        }
-        let mut s = Selector::<T> { body, slots, by_root, order, taken: BTreeSet::new(), _t: core::marker::PhantomData };
+        let mut s = Selector::<T> { f, slots, by_root, taken: BTreeSet::new(), _t: core::marker::PhantomData };
         let (mut roots, mut folded) = (BTreeMap::new(), BTreeMap::new());
-        for &b in blocks {
-            for op in body.block_ops(b).into_iter().rev() {
+        for &b in &f.layout {
+            for &op in f.insts_of(b).iter().rev() {
                 if s.taken.contains(&op) {
                     continue;
                 }
-                let d = &body[op];
-                let kid = match &*d.name() {
-                    "llvm.store" | "llvm.cond_br" => Kid::Root(op),
+                let d = f.inst(op);
+                let kid = match d.op {
+                    Op::Store { .. } | Op::CondBr { .. } => Kid::Root(op),
                     _ if d.results.len() == 1 => Kid::V(d.results[0]),
                     _ => continue,
                 };
@@ -167,7 +163,7 @@ impl<'b, 'a, T: Lowering> Selector<'b, 'a, T> {
         Selected { roots, folded }
     }
 
-    fn claim(&mut self, m: &Match<T::Reg>, root: OpId, folded: &mut BTreeMap<OpId, OpId>) {
+    fn claim(&mut self, m: &Match<T::Reg>, root: InstId, folded: &mut BTreeMap<InstId, InstId>) {
         for &f in &m.folded {
             self.taken.insert(f);
             // an address shared by several loads and stores: read where the last of them is
@@ -179,31 +175,28 @@ impl<'b, 'a, T: Lowering> Selector<'b, 'a, T> {
         }
     }
 
-    pub fn mvt(&self, v: ValueId) -> Option<Mvt> {
-        Mvt::try_from(&self.body[v].ty).ok()
+    pub fn mvt(&self, v: Val) -> Option<Mvt> {
+        Mvt::try_from(self.f.ty(v)).ok()
     }
 
     /// The type of `v` when it is exactly an LLVM type (`i1`, `i7` are not their `i8`).
-    pub fn exact(&self, v: ValueId) -> Option<Mvt> {
+    pub fn exact(&self, v: Val) -> Option<Mvt> {
         let t = self.mvt(v)?;
-        match &self.body[v].ty {
-            mlirformat::Type::Integer { width, .. } if *width != t.bits() => None,
+        match self.f.ty(v) {
+            Type::Int(width) if *width != t.bits() => None,
             _ => Some(t),
         }
     }
 
     /// The constant `v` is, sign-extended from its type.
-    pub fn constant(&self, v: ValueId) -> Option<i64> {
-        let d = self.body.def_op(v)?;
+    pub fn constant(&self, v: Val) -> Option<i64> {
+        let d = self.f.def_of(v)?;
         let t = self.mvt(v)?;
         // a null pointer or an integer zero
-        if self.body[d].name() == "llvm.mlir.zero" && !t.is_float() {
+        if matches!(self.f.op(d), Op::Zero) && !t.is_float() {
             return Some(0);
         }
-        if self.body[d].name() != "llvm.mlir.constant" {
-            return None;
-        }
-        let bits = Constant::bits(self.body, d, t).ok()?;
+        let bits = Constant::bits(self.f, d, t)?;
         Some(match t {
             Mvt::I1 | Mvt::I8 => i64::from(bits as u8 as i8),
             Mvt::I16 => i64::from(bits as u16 as i16),
@@ -212,81 +205,79 @@ impl<'b, 'a, T: Lowering> Selector<'b, 'a, T> {
         })
     }
 
-    pub fn is_slot(&self, p: ValueId) -> bool {
+    pub fn is_slot(&self, p: Val) -> bool {
         self.slots.is_some_and(|s| s.contains_key(&p))
     }
 
     /// The `icmp` a condition is, when it is used only here and computed in this block.
-    pub fn single_icmp(&self, c: ValueId, user: OpId) -> Option<OpId> {
-        let d = self.body.def_op(c)?;
-        (self.body[d].name() == "llvm.icmp" && self.foldable(d, user)).then_some(d)
+    pub fn single_icmp(&self, c: Val, user: InstId) -> Option<InstId> {
+        let d = self.f.def_of(c)?;
+        (matches!(self.f.op(d), Op::ICmp(_)) && self.foldable(d, user)).then_some(d)
+    }
+
+    /// An instruction whose result's low bits only its operands' low bits make
+    /// (`SimplifyDemandedBits`).
+    fn low_bits_only(&self, op: InstId) -> bool {
+        matches!(self.f.op(op), Op::Bin(BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::And | BinOp::Or | BinOp::Xor, _))
     }
 
     /// `op` can become part of `root`'s instructions: used once, there, in the same block
     /// before it, not taken by another root, and (a load) no write to memory between them.
-    /// An op whose result's low bits only its operands' low bits make (`SimplifyDemandedBits`).
-    fn low_bits_only(body: &Body<'_>, op: OpId) -> bool {
-        use mlirformat::llvm;
-        let o = &body[op];
-        o.is::<llvm::AddOp>() || o.is::<llvm::SubOp>() || o.is::<llvm::MulOp>() || o.is::<llvm::AndOp>() || o.is::<llvm::OrOp>() || o.is::<llvm::XOrOp>()
-    }
-
-    pub fn foldable(&self, op: OpId, root: OpId) -> bool {
+    pub fn foldable(&self, op: InstId, root: InstId) -> bool {
         self.foldable_into(op, root, &[])
     }
 
-    /// As [`foldable`](Self::foldable), its one use `root` or an op already folded into it
-    /// (`inner`): a node under a node of the pattern.
-    pub fn foldable_into(&self, op: OpId, root: OpId, inner: &[OpId]) -> bool {
-        let d = &self.body[op];
-        if self.taken.contains(&op) || d.results.len() != 1 || self.body[d.results[0]].uses.single().is_none_or(|u| u.op != root && !inner.contains(&u.op)) {
+    /// As [`foldable`](Self::foldable), its one use `root` or an instruction already folded into
+    /// it (`inner`): a node under a node of the pattern.
+    pub fn foldable_into(&self, op: InstId, root: InstId, inner: &[InstId]) -> bool {
+        let d = self.f.inst(op);
+        if self.taken.contains(&op) || d.results.len() != 1 || self.f.single_use(d.results[0]).is_none_or(|(u, _)| u != root && !inner.contains(&u)) {
             return false;
         }
-        let (Some(&(b, i)), Some(&(rb, ri))) = (self.order.get(&op), self.order.get(&root)) else { return false };
+        let (Some((b, i)), Some((rb, ri))) = (self.f.at(op), self.f.at(root)) else { return false };
         if b != rb || i >= ri {
             return false;
         }
-        if d.name() != "llvm.load" {
+        if !matches!(d.op, Op::Load { .. }) {
             return true;
         }
-        self.body.block_ops(b).into_iter().skip(i + 1).take(ri - i - 1).all(|o| !matches!(&*self.body[o].name(), "llvm.store" | "llvm.call"))
+        self.f.insts_of(b)[i + 1..ri].iter().all(|&o| !matches!(self.f.op(o), Op::Store { .. } | Op::Call { .. } | Op::InlineAsm(_) | Op::Fence(_)))
     }
 
-    /// A `getelementptr` every use of which is the address of a load or store in its block after
-    /// it: each takes it into its addressing mode (as `CodeGenPrepare` sinks addresses), `root`
-    /// among them. Its operands are read where the last of them is (`claim`).
-    pub fn shared_address(&self, g: OpId, root: OpId) -> bool {
-        let d = &self.body[g];
-        let (Some(&(b, i)), Some(&(rb, ri))) = (self.order.get(&g), self.order.get(&root)) else { return false };
+    /// A pointer plus an offset every use of which is the address of a load or store in its
+    /// block after it: each takes it into its addressing mode (as `CodeGenPrepare` sinks
+    /// addresses), `root` among them. Its operands are read where the last of them is (`claim`).
+    pub fn shared_address(&self, g: InstId, root: InstId) -> bool {
+        let d = self.f.inst(g);
+        let (Some((b, i)), Some((rb, ri))) = (self.f.at(g), self.f.at(root)) else { return false };
         if b != rb || i >= ri || d.results.len() != 1 {
             return false;
         }
-        self.body[d.results[0]].uses.iter().all(|u| {
-            let n = self.body[u.op].name();
-            let addr = match &*n {
-                "llvm.load" => u.index == 0,
-                "llvm.store" => u.index == 1,
+        self.f.users(d.results[0]).iter().all(|&(u, k)| {
+            let addr = match self.f.op(u) {
+                Op::Load { .. } => k == 0,
+                Op::Store { .. } => k == 1,
                 _ => false,
             };
-            addr && self.order.get(&u.op).is_some_and(|&(ub, ui)| ub == b && ui > i)
+            addr && self.f.at(u).is_some_and(|(ub, ui)| ub == b && ui > i)
         })
     }
 
     /// `op` is used once, by `user`, and sits before `root` in its block: part of an operand
     /// `root` folds in through `user` (an address's index, folded with its address).
-    pub fn through(&self, op: OpId, user: OpId, root: OpId) -> bool {
-        let d = &self.body[op];
-        if d.results.len() != 1 || self.body[d.results[0]].uses.single().is_none_or(|u| u.op != user) {
+    pub fn through(&self, op: InstId, user: InstId, root: InstId) -> bool {
+        let d = self.f.inst(op);
+        if d.results.len() != 1 || self.f.single_use(d.results[0]).is_none_or(|(u, _)| u != user) {
             return false;
         }
-        matches!((self.order.get(&op), self.order.get(&root)), (Some(&(b, i)), Some(&(rb, ri))) if b == rb && i < ri)
+        matches!((self.f.at(op), self.f.at(root)), (Some((b, i)), Some((rb, ri))) if b == rb && i < ri)
     }
 
-    pub fn single_use(&self, def: Option<OpId>, root: OpId) -> bool {
+    pub fn single_use(&self, def: Option<InstId>, root: InstId) -> bool {
         def.is_some_and(|d| self.foldable(d, root) || d == root)
     }
 
-    pub fn best(&self, kid: Kid, root: OpId) -> Option<Match<T::Reg>> {
+    pub fn best(&self, kid: Kid, root: InstId) -> Option<Match<T::Reg>> {
         let view = T::view(self, kid)?;
         for &i in self.by_root.get(&view.op)? {
             let mut m = Match { pat: i, caps: Vec::new(), flags: None, phys: Vec::new(), folded: Vec::new() };
@@ -297,7 +288,7 @@ impl<'b, 'a, T: Lowering> Selector<'b, 'a, T> {
         None
     }
 
-    fn matches(&self, s: &DagSrc<'_, T::Class, T::Reg, T::Pred, T::Complex>, k: Kid, root: OpId, top: bool, m: &mut Match<T::Reg>) -> bool {
+    fn matches(&self, s: &DagSrc<'_, T::Class, T::Reg, T::Pred, T::Complex>, k: Kid, root: InstId, top: bool, m: &mut Match<T::Reg>) -> bool {
         match *s {
             DagSrc::Node { op, vt, kids, preds, name } => {
                 if let (Kid::Cond(c), true) = (k, op == T::COND) {
@@ -348,7 +339,7 @@ impl<'b, 'a, T: Lowering> Selector<'b, 'a, T> {
                     return false;
                 }
                 let def = match k {
-                    Kid::V(v) | Kid::Wide(v) => self.body.def_op(v),
+                    Kid::V(v) | Kid::Wide(v) => self.f.def_of(v),
                     Kid::Cmp(o) | Kid::Root(o) => Some(o),
                     _ => None,
                 };
@@ -377,14 +368,14 @@ impl<'b, 'a, T: Lowering> Selector<'b, 'a, T> {
                 let (Kid::V(v) | Kid::Amt(v) | Kid::Wide(v)) = k else { return false };
                 let Some(t) = self.mvt(v) else { return false };
                 let t = if matches!(k, Kid::Wide(_)) && !t.is_float() && t.bits() < 32 { Mvt::I32 } else { t };
-                if vt.is_some_and(|w| w != t.legal()) || T::is_float(class) != t.is_float() || !preds.iter().all(|&p| T::node(p, self, self.body.def_op(v), root)) {
+                if vt.is_some_and(|w| w != t.legal()) || T::is_float(class) != t.is_float() || !preds.iter().all(|&p| T::node(p, self, self.f.def_of(v), root)) {
                     return false;
                 }
                 // a 32-bit operand truncated from a 64-bit value: that value's low half (the
                 // `EXTRACT_SUBREG` LLVM selects a `trunc` to, coalesced away), the trunc folded
-                let v = match self.body.def_op(v) {
-                    Some(d) if vt == Some(Mvt::I32) && self.mvt(v) == Some(Mvt::I32) && self.body[d].is::<mlirformat::llvm::TruncOp>() && self.foldable_into(d, root, &m.folded) => {
-                        let src = self.body[d].operands()[0];
+                let v = match self.f.def_of(v) {
+                    Some(d) if vt == Some(Mvt::I32) && self.mvt(v) == Some(Mvt::I32) && matches!(self.f.op(d), Op::Cast(CastOp::Trunc)) && self.foldable_into(d, root, &m.folded) => {
+                        let src = self.f.args(d)[0];
                         if self.mvt(src) == Some(Mvt::I64) {
                             m.folded.push(d);
                             src
@@ -398,12 +389,12 @@ impl<'b, 'a, T: Lowering> Selector<'b, 'a, T> {
                     Some(d)
                         if matches!(k, Kid::Wide(_))
                             && !t.is_float()
-                            && self.body[d].is::<mlirformat::llvm::TruncOp>()
+                            && matches!(self.f.op(d), Op::Cast(CastOp::Trunc))
                             && self.mvt(v).is_some_and(|n| n.bits() < 32)
-                            && self.body[v].uses.single().is_some_and(|u| Self::low_bits_only(self.body, u.op))
+                            && self.f.single_use(v).is_some_and(|(u, _)| self.low_bits_only(u))
                             && self.foldable_into(d, root, &m.folded) =>
                     {
-                        let src = self.body[d].operands()[0];
+                        let src = self.f.args(d)[0];
                         if matches!(self.mvt(src), Some(Mvt::I32 | Mvt::I64)) {
                             m.folded.push(d);
                             src
@@ -469,52 +460,59 @@ impl<'b, 'a, T: Lowering> Selector<'b, 'a, T> {
     }
 
     /// The common part of `selectAddr` / `SelectAddrModeIndexed`: a stencil frame slot, or a
-    /// `getelementptr` folded in (a constant byte offset, or a 64-bit index times its size).
-    pub fn address(&self, p: ValueId, root: OpId, m: &mut Match<T::Reg>) -> Addr {
+    /// pointer plus an offset folded in (constant bytes, or a 64-bit index times 1, 2, 4 or 8
+    /// and constant bytes).
+    pub fn address(&self, p: Val, root: InstId, m: &mut Match<T::Reg>) -> Addr {
         if self.is_slot(p) {
             return Addr { base: Base::Slot(p), index: None, disp: 0 };
         }
         let plain = Addr { base: Base::Val(p), index: None, disp: 0 };
-        let Some(g) = self.body.def_op(p) else { return plain };
-        if self.body[g].name() != "llvm.getelementptr" || !(self.foldable(g, root) || self.shared_address(g, root)) {
+        let Some(g) = self.f.def_of(p) else { return plain };
+        let Op::Gep(off) = *self.f.op(g) else { return plain };
+        if !(self.foldable(g, root) || self.shared_address(g, root)) {
             return plain;
         }
-        let mut raw: Vec<i64> = match self.body[g].get("rawConstantIndices") {
-            Some(mlirformat::Attribute::DenseArray { values, .. }) => values.iter().filter_map(|v| v.parse::<i64>().ok()).collect(),
-            _ => return plain,
-        };
-        let size = match self.body[g].get("elem_type") {
-            Some(mlirformat::Attribute::Type(t)) => match Mvt::try_from(&t) {
-                Ok(m) => i64::from(m.bits().div_ceil(8)),
-                // `[n x T]` indexed `0, i`: an element of `T`
-                Err(_) => match mlirformat::llvm_types::LlvmType::try_from(&t) {
-                    Ok(mlirformat::llvm_types::LlvmType::Array(_, elem)) if raw.first() == Some(&0) && raw.len() == 2 => match Mvt::try_from(&*elem) {
-                        Ok(m) => {
-                            raw.remove(0);
-                            i64::from(m.bits().div_ceil(8))
-                        }
-                        Err(_) => return plain,
-                    },
-                    _ => return plain,
-                },
-            },
-            _ => return plain,
-        };
-        let base = self.body[g].operands()[0];
-        const DYNAMIC: i64 = i32::MIN as i64;
-        let out = match raw[..] {
-            [DYNAMIC] => {
-                let i = self.body[g].operands()[1];
-                if self.exact(i) != Some(Mvt::I64) || !matches!(size, 1 | 2 | 4 | 8) {
-                    return plain;
-                }
-                Addr { base: Base::Val(base), index: Some((i, u8::try_from(size).unwrap_or(1))), disp: 0 }
-            }
-            [c] => match i32::try_from(c * size) {
+        let base = self.f.args(g)[0];
+        let out = match off {
+            Some(c) => match i32::try_from(c) {
                 Ok(d) => Addr { base: Base::Val(base), index: None, disp: d },
                 Err(_) => return plain,
             },
-            _ => return plain,
+            None => {
+                let mut x = self.f.args(g)[1];
+                if self.exact(x) != Some(Mvt::I64) {
+                    return plain;
+                }
+                let mut disp = 0;
+                // `index + c`
+                if let Some(a) = self.f.def_of(x)
+                    && let Op::Bin(BinOp::Add, _) = self.f.op(a)
+                    && let [l, r] = self.f.args(a)[..]
+                    && let Some(c) = self.constant(r).and_then(|c| i32::try_from(c).ok())
+                    && self.through(a, g, root)
+                {
+                    m.folded.push(a);
+                    disp = c;
+                    x = l;
+                }
+                let mut scale = 1;
+                // `index * 2^k`, `index << k`
+                if let Some(s) = self.f.def_of(x)
+                    && let [l, r] = self.f.args(s)[..]
+                    && let Some(c) = self.constant(r)
+                    && let Some(k) = match self.f.op(s) {
+                        Op::Bin(BinOp::Mul, _) if matches!(c, 1 | 2 | 4 | 8) => Some(c as u8),
+                        Op::Bin(BinOp::Shl, _) if (0..=3).contains(&c) => Some(1u8 << c),
+                        _ => None,
+                    }
+                    && self.through(s, if disp != 0 { self.f.def_of(self.f.args(g)[1]).unwrap_or(g) } else { g }, root)
+                {
+                    m.folded.push(s);
+                    scale = k;
+                    x = l;
+                }
+                Addr { base: Base::Val(base), index: Some((x, scale)), disp }
+            }
         };
         m.folded.push(g);
         out

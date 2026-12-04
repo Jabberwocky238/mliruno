@@ -1,25 +1,25 @@
 //! What the CPU targets share: the tables `scripts/isel.py` generates from LLVM's fast instruction
-//! selectors (`Fast`, the `Isd` nodes, instruction operands), the llvm dialect ops each node is,
-//! and the stencil conventions and liveness both backends use.
+//! selectors (`Fast`, the `Isd` nodes, instruction operands), the legalized instructions each
+//! node is, and the stencil conventions and liveness the backends use.
 
 mod code;
 #[path = "isd.gen.rs"]
 mod isd;
 mod dag;
+mod func;
 #[cfg(any(feature = "target.x86", feature = "target.mips32", feature = "target.mips64", feature = "target.riscv32"))]
 mod frame;
 #[cfg(any(feature = "target.x86_64", feature = "target.aarch64"))]
 mod select;
 mod template;
 
-use mlirformat::llvm_types::LlvmType;
-use mlirformat::{Error, FloatKind, Type};
-
-use crate::{Body, OpId};
+use crate::codegen::lir::{Math, Op};
+use crate::ir::{BinOp, CastOp, Error, FloatKind, Type};
 
 pub use code::*;
 pub use isd::*;
 pub use dag::*;
+pub use func::Func;
 #[cfg(any(feature = "target.x86", feature = "target.mips32", feature = "target.mips64", feature = "target.riscv32"))]
 pub use frame::*;
 #[cfg(any(feature = "target.x86_64", feature = "target.aarch64"))]
@@ -131,20 +131,17 @@ impl Mvt {
     }
 }
 
-impl TryFrom<&Type<'_>> for Mvt {
+impl TryFrom<&Type> for Mvt {
     type Error = Error;
 
-    fn try_from(t: &Type<'_>) -> Result<Mvt, Error> {
+    /// A pointer is an `i64` (a 32-bit target's backend reads it as its own width).
+    fn try_from(t: &Type) -> Result<Mvt, Error> {
         match t {
-            Type::Integer { width, .. } => Mvt::int(*width),
-            Type::Index => Ok(Mvt::I64),
-            Type::Float(FloatKind::F32) => Ok(Mvt::F32),
-            Type::Float(FloatKind::F64) => Ok(Mvt::F64),
-            t if matches!(LlvmType::try_from(t), Ok(LlvmType::Ptr(_))) => Ok(Mvt::I64),
-            Type::Shaped(s) if s.kind == mlirformat::ShapedKind::Vector => {
-                let n = s.dims().unwrap_or_default().iter().product::<i64>();
-                Mvt::vector(u32::try_from(n).unwrap_or(0), Mvt::try_from(&*s.elem)?)
-            }
+            Type::Int(w) => Mvt::int(*w),
+            Type::Float(FloatKind::Float) => Ok(Mvt::F32),
+            Type::Float(FloatKind::Double) => Ok(Mvt::F64),
+            Type::Ptr(_) => Ok(Mvt::I64),
+            Type::Vector { len, scalable: false, elem } => Mvt::vector(*len, Mvt::try_from(&**elem)?),
             t => Err(Error(alloc::format!("values of type {t} are not supported"))),
         }
     }
@@ -213,47 +210,56 @@ pub struct MachineOperand<C, E> {
 }
 
 impl Isd {
-    /// The node an llvm dialect op is, as `SelectionDAGBuilder` builds it, for the ops a fast
-    /// selector's patterns take as they are.
-    pub fn of(body: &Body<'_>, op: OpId) -> Option<Isd> {
-        Some(match &*body[op].name() {
-            "llvm.add" => Isd::Add,
-            "llvm.sub" => Isd::Sub,
-            "llvm.mul" => Isd::Mul,
-            "llvm.and" => Isd::And,
-            "llvm.or" => Isd::Or,
-            "llvm.xor" => Isd::Xor,
-            "llvm.shl" => Isd::Shl,
-            "llvm.lshr" => Isd::Srl,
-            "llvm.ashr" => Isd::Sra,
-            "llvm.sdiv" => Isd::Sdiv,
-            "llvm.udiv" => Isd::Udiv,
-            "llvm.fadd" => Isd::Fadd,
-            "llvm.fsub" => Isd::Fsub,
-            "llvm.fmul" => Isd::Fmul,
-            "llvm.fdiv" => Isd::Fdiv,
-            "llvm.fneg" => Isd::Fneg,
-            "llvm.sext" => Isd::SignExtend,
-            "llvm.zext" => Isd::ZeroExtend,
-            "llvm.trunc" => Isd::Truncate,
-            "llvm.fpext" => Isd::FpExtend,
-            "llvm.fptrunc" => Isd::FpRound,
-            "llvm.sitofp" => Isd::SintToFp,
-            "llvm.uitofp" => Isd::UintToFp,
-            "llvm.fptosi" => Isd::FpToSint,
-            "llvm.fptoui" => Isd::FpToUint,
-            "llvm.bitcast" => Isd::Bitcast,
-            "llvm.intr.sqrt" => Isd::Fsqrt,
-            "llvm.intr.fabs" => Isd::Fabs,
-            "llvm.intr.floor" => Isd::Ffloor,
-            "llvm.intr.ceil" => Isd::Fceil,
-            "llvm.intr.trunc" => Isd::Ftrunc,
-            "llvm.intr.round" => Isd::Fround,
-            "llvm.intr.rint" => Isd::Frint,
-            "llvm.intr.minnum" => Isd::Fminnum,
-            "llvm.intr.maxnum" => Isd::Fmaxnum,
-            "llvm.intr.bswap" => Isd::Bswap,
-            "llvm.intr.ctlz" => Isd::Ctlz,
+    /// The node an instruction is, as `SelectionDAGBuilder` builds it, for the instructions a
+    /// fast selector's patterns take as they are.
+    pub fn of(op: &Op) -> Option<Isd> {
+        Some(match op {
+            Op::Bin(b, _) => match b {
+                BinOp::Add => Isd::Add,
+                BinOp::Sub => Isd::Sub,
+                BinOp::Mul => Isd::Mul,
+                BinOp::And => Isd::And,
+                BinOp::Or => Isd::Or,
+                BinOp::Xor => Isd::Xor,
+                BinOp::Shl => Isd::Shl,
+                BinOp::LShr => Isd::Srl,
+                BinOp::AShr => Isd::Sra,
+                BinOp::SDiv => Isd::Sdiv,
+                BinOp::UDiv => Isd::Udiv,
+                BinOp::FAdd => Isd::Fadd,
+                BinOp::FSub => Isd::Fsub,
+                BinOp::FMul => Isd::Fmul,
+                BinOp::FDiv => Isd::Fdiv,
+                BinOp::URem | BinOp::SRem | BinOp::FRem => return None,
+            },
+            Op::FNeg => Isd::Fneg,
+            Op::Cast(c) => match c {
+                CastOp::SExt => Isd::SignExtend,
+                CastOp::ZExt => Isd::ZeroExtend,
+                CastOp::Trunc => Isd::Truncate,
+                CastOp::FPExt => Isd::FpExtend,
+                CastOp::FPTrunc => Isd::FpRound,
+                CastOp::SIToFP => Isd::SintToFp,
+                CastOp::UIToFP => Isd::UintToFp,
+                CastOp::FPToSI => Isd::FpToSint,
+                CastOp::FPToUI => Isd::FpToUint,
+                CastOp::BitCast => Isd::Bitcast,
+                CastOp::PtrToInt | CastOp::IntToPtr | CastOp::AddrSpaceCast => return None,
+            },
+            Op::Math(m) => match m {
+                Math::Sqrt => Isd::Fsqrt,
+                Math::Fabs => Isd::Fabs,
+                Math::Floor => Isd::Ffloor,
+                Math::Ceil => Isd::Fceil,
+                Math::Trunc => Isd::Ftrunc,
+                Math::Round => Isd::Fround,
+                Math::Rint => Isd::Frint,
+                Math::MinNum => Isd::Fminnum,
+                Math::MaxNum => Isd::Fmaxnum,
+                Math::Bswap => Isd::Bswap,
+                Math::Ctlz => Isd::Ctlz,
+                Math::Fma => return None,
+            },
             _ => return None,
         })
     }

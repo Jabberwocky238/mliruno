@@ -23,7 +23,6 @@ pub struct Mips32Emit {
 }
 
 impl Emit for Mips32Emit {
-    type Output = Vec<MachineCode>;
 
     fn emit<X: moremath::Executor + Sync>(&self, body: &Body<'_>, op: OpId, x: &X) -> Result<Vec<MachineCode>, Error> {
         Ops::codes(body, op, x, &|f| lower::code(body, f, self.optimism))

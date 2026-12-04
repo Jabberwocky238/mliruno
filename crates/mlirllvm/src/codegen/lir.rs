@@ -197,6 +197,9 @@ pub struct Function {
     /// The ABI of each parameter of the entry block.
     pub params: Vec<ArgAbi>,
     pub variadic: bool,
+    /// A JIT's stencil template (the string attribute `"stencil"`): the backend emits it as a
+    /// [`crate::codegen::Stencil`].
+    pub stencil: bool,
     /// Each value's type.
     pub values: Vec<Type>,
     pub insts: Vec<Inst>,

@@ -1,22 +1,21 @@
-//! The x86-64 SelectionDAG selector of `O1` and up: a block's ops seen as the nodes
+//! The x86-64 SelectionDAG selector of `O1` and up: a block's instructions seen as the nodes
 //! `X86ISelLowering` leaves (`icmp` + `cond_br` as `X86brcond` over `X86cmp`, `select` as
 //! `X86cmov`, ...), each root matched against the generated patterns in LLVM's order (whole
 //! trees: a load folded into its user, an address into the access, a constant into the
 //! immediate form, a compare into the branch), and the match emitted as the pattern's result.
-//! Ops no pattern takes go to the fast selector.
+//! Instructions no pattern takes go to the fast selector.
 
 use alloc::vec::Vec;
 
-use mlirformat::Error;
-use mlirformat::llvm::ICmpPredicate;
 use smallvec::SmallVec;
 
 use super::encode::{Cc, Mem, X};
 use super::isel::{Class, Complex, Opcode, PATTERNS, Pred, Reg, SubReg, XForm};
 use super::{Lower, Pool};
-use crate::codegen::machine::{Base, Cap, Kid, Lowering, Match as M, Pred as Predicate, Selector, View};
-use crate::codegen::{DagDst, DagPattern, Mvt, Sd};
-use crate::{BlockId, HoleKind, OpId, ValueId};
+use crate::codegen::HoleKind;
+use crate::codegen::lir::{BlockId, InstId, Math, Op, Val};
+use crate::codegen::machine::{Base, Cap, DagDst, DagPattern, Kid, Lowering, Match as M, Mvt, Sd, Selector, View};
+use crate::ir::{BinOp, CastOp, Error};
 
 type Dst<'t> = DagDst<'t, Opcode, Reg, SubReg, XForm>;
 pub type Match = M<Reg>;
@@ -46,68 +45,77 @@ impl Lowering for X86 {
     }
 
     fn view(s: &Selector<'_, '_, X86>, k: Kid) -> Option<View> {
-        let body = s.body;
+        let f = s.f;
         let kids = |ks: &[Kid]| ks.iter().copied().collect::<SmallVec<[Kid; 4]>>();
-        let cc = |op: OpId| Predicate::of::<ICmpPredicate>(body, op).ok().map(|p| Lower::icmp_cc(p) as u8);
+        let cc = |op: InstId| match f.op(op) {
+            Op::ICmp(p) => Some(Lower::icmp_cc(*p) as u8),
+            _ => None,
+        };
         match k {
             Kid::Root(op) => {
-                let d = &body[op];
-                match &*d.name() {
-                    "llvm.store" if !s.is_slot(d.operands()[1]) => Some(View { op: Sd::St, vt: None, kids: kids(&[Kid::V(d.operands()[0]), Kid::V(d.operands()[1])]) }),
-                    "llvm.cond_br" if d.operands().len() == 1 => {
-                        let (c, t) = (d.operands()[0], d.successors()[0]);
+                let args = f.args(op);
+                match f.op(op) {
+                    Op::Store { .. } if !s.is_slot(args[1]) => Some(View { op: Sd::St, vt: None, kids: kids(&[Kid::V(args[0]), Kid::V(args[1])]) }),
+                    &Op::CondBr { then, .. } if args.len() == 1 => {
+                        let c = args[0];
                         match s.single_icmp(c, op) {
-                            Some(i) => Some(View { op: Sd::X86brcond, vt: None, kids: kids(&[Kid::Bb(t), Kid::Cond(cc(i)?), Kid::Cmp(i)]) }),
-                            None => Some(View { op: Sd::X86brcond, vt: None, kids: kids(&[Kid::Bb(t), Kid::Cond(Cc::Ne as u8), Kid::Test(c)]) }),
+                            Some(i) => Some(View { op: Sd::X86brcond, vt: None, kids: kids(&[Kid::Bb(then), Kid::Cond(cc(i)?), Kid::Cmp(i)]) }),
+                            None => Some(View { op: Sd::X86brcond, vt: None, kids: kids(&[Kid::Bb(then), Kid::Cond(Cc::Ne as u8), Kid::Test(c)]) }),
                         }
                     }
                     _ => None,
                 }
             }
-            Kid::Cmp(op) => Some(View { op: Sd::X86cmp, vt: Some(Mvt::I32), kids: kids(&[Kid::V(body[op].operands()[0]), Kid::V(body[op].operands()[1])]) }),
+            Kid::Cmp(op) => Some(View { op: Sd::X86cmp, vt: Some(Mvt::I32), kids: kids(&[Kid::V(f.args(op)[0]), Kid::V(f.args(op)[1])]) }),
             Kid::Test(v) => Some(View { op: Sd::X86cmp, vt: Some(Mvt::I32), kids: kids(&[Kid::V(v), Kid::Const(0)]) }),
             Kid::V(v) => {
-                let op = body.def_op(v)?;
-                let d = &body[op];
-                let a = |i: usize| Kid::V(d.operands()[i]);
+                let op = f.def_of(v)?;
+                let args = f.args(op);
+                let a = |i: usize| Kid::V(args[i]);
                 let vt = Some(s.exact(v)?);
                 let bin = |sd: Sd| Some(View { op: sd, vt, kids: kids(&[a(0), a(1)]) });
                 let un = |sd: Sd| Some(View { op: sd, vt, kids: kids(&[a(0)]) });
-                let shift = |sd: Sd| Some(View { op: sd, vt, kids: kids(&[a(0), Kid::Amt(d.operands()[1])]) });
-                match &*d.name() {
-                    "llvm.add" => bin(Sd::Add),
-                    "llvm.sub" => bin(Sd::Sub),
-                    "llvm.mul" => bin(Sd::Mul),
-                    "llvm.and" => bin(Sd::And),
-                    "llvm.or" => bin(Sd::Or),
-                    "llvm.xor" => bin(Sd::Xor),
-                    "llvm.shl" => shift(Sd::Shl),
-                    "llvm.lshr" => shift(Sd::Srl),
-                    "llvm.ashr" => shift(Sd::Sra),
-                    "llvm.load" if !s.is_slot(d.operands()[0]) => un(Sd::Ld),
-                    "llvm.icmp" => Some(View { op: Sd::X86setcc, vt: Some(Mvt::I8), kids: kids(&[Kid::Cond(cc(op)?), Kid::Cmp(op)]) }),
-                    "llvm.select" => {
-                        let c = d.operands()[0];
-                        let (t, f) = (a(1), a(2));
+                let shift = |sd: Sd| Some(View { op: sd, vt, kids: kids(&[a(0), Kid::Amt(args[1])]) });
+                match f.op(op) {
+                    Op::Bin(b, _) => match b {
+                        BinOp::Add => bin(Sd::Add),
+                        BinOp::Sub => bin(Sd::Sub),
+                        BinOp::Mul => bin(Sd::Mul),
+                        BinOp::And => bin(Sd::And),
+                        BinOp::Or => bin(Sd::Or),
+                        BinOp::Xor => bin(Sd::Xor),
+                        BinOp::Shl => shift(Sd::Shl),
+                        BinOp::LShr => shift(Sd::Srl),
+                        BinOp::AShr => shift(Sd::Sra),
+                        BinOp::FAdd => bin(Sd::Fadd),
+                        BinOp::FSub => bin(Sd::Fsub),
+                        BinOp::FMul => bin(Sd::Fmul),
+                        BinOp::FDiv => bin(Sd::Fdiv),
+                        _ => None,
+                    },
+                    Op::Load { volatile: false, .. } if !s.is_slot(args[0]) => un(Sd::Ld),
+                    Op::ICmp(_) => Some(View { op: Sd::X86setcc, vt: Some(Mvt::I8), kids: kids(&[Kid::Cond(cc(op)?), Kid::Cmp(op)]) }),
+                    Op::Select => {
+                        let c = args[0];
+                        let (t, e) = (a(1), a(2));
                         match s.single_icmp(c, op) {
-                            Some(i) => Some(View { op: Sd::X86cmov, vt, kids: kids(&[f, t, Kid::Cond(cc(i)?), Kid::Cmp(i)]) }),
-                            None => Some(View { op: Sd::X86cmov, vt, kids: kids(&[f, t, Kid::Cond(Cc::Ne as u8), Kid::Test(c)]) }),
+                            Some(i) => Some(View { op: Sd::X86cmov, vt, kids: kids(&[e, t, Kid::Cond(cc(i)?), Kid::Cmp(i)]) }),
+                            None => Some(View { op: Sd::X86cmov, vt, kids: kids(&[e, t, Kid::Cond(Cc::Ne as u8), Kid::Test(c)]) }),
                         }
                     }
-                    "llvm.zext" => s.exact(d.operands()[0]).and_then(|_| un(Sd::Zext)),
-                    "llvm.sext" => s.exact(d.operands()[0]).and_then(|_| un(Sd::Sext)),
-                    "llvm.trunc" => s.exact(d.operands()[0]).and_then(|_| un(Sd::Trunc)),
-                    "llvm.fadd" => bin(Sd::Fadd),
-                    "llvm.fsub" => bin(Sd::Fsub),
-                    "llvm.fmul" => bin(Sd::Fmul),
-                    "llvm.fdiv" => bin(Sd::Fdiv),
-                    "llvm.intr.sqrt" => un(Sd::Fsqrt),
-                    "llvm.sitofp" => s.exact(d.operands()[0]).and_then(|_| un(Sd::SintToFp)),
-                    "llvm.fptosi" => un(Sd::FpToSint),
-                    "llvm.fpext" => un(Sd::Fpextend),
-                    "llvm.fptrunc" => un(Sd::Fpround),
-                    "llvm.bitcast" => un(Sd::Bitconvert),
-                    "llvm.mlir.constant" => Some(View { op: if vt.is_some_and(Mvt::is_float) { Sd::Fpimm } else { Sd::Imm }, vt, kids: SmallVec::new() }),
+                    Op::Cast(c) => match c {
+                        CastOp::ZExt => s.exact(args[0]).and_then(|_| un(Sd::Zext)),
+                        CastOp::SExt => s.exact(args[0]).and_then(|_| un(Sd::Sext)),
+                        CastOp::Trunc => s.exact(args[0]).and_then(|_| un(Sd::Trunc)),
+                        CastOp::SIToFP => s.exact(args[0]).and_then(|_| un(Sd::SintToFp)),
+                        CastOp::FPToSI => un(Sd::FpToSint),
+                        CastOp::FPExt => un(Sd::Fpextend),
+                        CastOp::FPTrunc => un(Sd::Fpround),
+                        CastOp::BitCast => un(Sd::Bitconvert),
+                        _ => None,
+                    },
+                    Op::Math(Math::Sqrt) => un(Sd::Fsqrt),
+                    Op::Int(_) | Op::Float(_) => Some(View { op: if vt.is_some_and(Mvt::is_float) { Sd::Fpimm } else { Sd::Imm }, vt, kids: SmallVec::new() }),
                     _ => None,
                 }
             }
@@ -129,7 +137,7 @@ impl Lowering for X86 {
         }
     }
 
-    fn node(p: Pred, s: &Selector<'_, '_, X86>, def: Option<OpId>, root: OpId) -> bool {
+    fn node(p: Pred, s: &Selector<'_, '_, X86>, def: Option<InstId>, root: InstId) -> bool {
         match p {
             // Loads are plain and unindexed; stores neither truncate nor skip the cache.
             Pred::Unindexedload | Pred::Load | Pred::Loadi8 | Pred::Loadi16 | Pred::Loadi32 | Pred::Unindexedstore | Pred::Store => true,
@@ -141,13 +149,13 @@ impl Lowering for X86 {
             Pred::Def32 => true,
             Pred::AndSu | Pred::SrlSu | Pred::TruncSu => s.single_use(def, root),
             Pred::ShiftMask16 | Pred::ShiftMask32 | Pred::ShiftMask64 => false,
-            p => def.and_then(|d| s.constant(s.body[d].results[0])).is_some_and(|c| Self::imm(p, c)),
+            p => def.and_then(|d| s.f.result(d)).and_then(|r| s.constant(r)).is_some_and(|c| Self::imm(p, c)),
         }
     }
 
     /// `selectAddr` / `selectLEAAddr` (an address worth an `lea`: more than a base) /
     /// `selectRelocImm` (a symbol: never here).
-    fn complex(s: &Selector<'_, '_, X86>, pat: Complex, names: &[u8], k: Kid, root: OpId, m: &mut Match) -> bool {
+    fn complex(s: &Selector<'_, '_, X86>, pat: Complex, names: &[u8], k: Kid, root: InstId, m: &mut Match) -> bool {
         let (Kid::V(p), [name]) = (k, names) else { return false };
         match pat {
             Complex::Addr | Complex::Lea64addr => {
@@ -171,7 +179,7 @@ impl Lowering for X86 {
 enum Out {
     R(Reg),
     I(i64),
-    M(Mem, Option<ValueId>),
+    M(Mem, Option<Val>),
     C(Cc),
     B(BlockId),
     None,
@@ -179,24 +187,23 @@ enum Out {
 
 impl Lower<'_, '_> {
     /// Emits the match of `root`.
-    pub fn emit_match(&mut self, root: OpId, m: &Match) -> Result<(), Error> {
+    pub fn emit_match(&mut self, root: InstId, m: &Match) -> Result<(), Error> {
         // The result computed where it lives: no operand of this op is there (it is live here).
-        let into = match self.body[root].results.first().map(|&r| self.slot(r)) {
+        let into = match self.f.result(root).map(|r| self.slot(r)) {
             Some(Ok(super::Loc::Gpr(u) | super::Loc::Xmm(u))) => Some(u),
             _ => None,
         };
         let out = self.emit_pattern(m, into)?;
-        let body = self.body;
-        if body[root].results.len() == 1 {
-            let r = body[root].results[0];
+        let f = self.f;
+        if f.inst(root).results.len() == 1 {
+            let r = f.inst(root).results[0];
             match out {
                 Out::R(reg) => self.write(r, reg)?,
-                o => return Err(Error(alloc::format!("{}: a result {o:?}", body[root].name()))),
+                o => return Err(Error(alloc::format!("{:?}: a result {o:?}", f.op(root)))),
             }
         }
-        if body[root].name() == "llvm.cond_br" {
-            let f = body[root].successors()[1];
-            self.jump_to(f);
+        if let Op::CondBr { else_, .. } = *f.op(root) {
+            self.jump_to(else_);
         }
         Ok(())
     }
@@ -221,7 +228,7 @@ impl Lower<'_, '_> {
         Ok(temps.remove(0))
     }
 
-    fn reg_of(&mut self, v: ValueId, class: Class, temps: &mut Vec<Reg>, ftemps: &mut Vec<Reg>) -> Result<Reg, Error> {
+    fn reg_of(&mut self, v: Val, class: Class, temps: &mut Vec<Reg>, ftemps: &mut Vec<Reg>) -> Result<Reg, Error> {
         let t = if class.is_float() { Self::take(ftemps)? } else { Self::take(temps)? };
         self.read(v, t, class)
     }

@@ -5,5 +5,33 @@
 
 pub mod lir;
 mod legal;
+mod machine;
+mod stencil;
+#[cfg(feature = "target.x86_64")]
+mod x86_64;
+
+use alloc::vec::Vec;
 
 pub use legal::{legalize, DataKind, DataReloc, Layout, Legal, Linkage, MachineData, ModuleData, Pairs, Shape, VaList};
+pub use machine::{CodeModel, MachineCode, MachineReloc, Optimism, RelocKind};
+pub use stencil::{Hole, HoleKind, Stencil, StencilEmit, Stencils};
+#[cfg(feature = "target.x86_64")]
+pub use x86_64::X86_64Emit;
+
+use machine::Mvt;
+
+/// A backend: machine code for each function of a module.
+pub trait Emit {
+    fn emit<X: moremath::Executor + Sync>(&self, fs: &[lir::Function], x: &X) -> Result<Vec<MachineCode>, crate::ir::Error>;
+}
+
+/// How much the backend optimizes, as `llc -O0` .. `-O3`: `O0` is LLVM's fast instruction
+/// selector, the others its SelectionDAG patterns and register allocation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum OptLevel {
+    O0,
+    O1,
+    #[default]
+    O2,
+    O3,
+}

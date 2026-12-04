@@ -36,7 +36,6 @@ pub struct Riscv32Emit {
 }
 
 impl Emit for Riscv32Emit {
-    type Output = Vec<MachineCode>;
 
     fn emit<X: moremath::Executor + Sync>(&self, body: &Body<'_>, op: OpId, x: &X) -> Result<Vec<MachineCode>, Error> {
         Ops::codes(body, op, x, &|f| Lower::code(body, f, self.optimism))
