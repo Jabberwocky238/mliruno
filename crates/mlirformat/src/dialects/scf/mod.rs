@@ -840,5 +840,62 @@ module attributes {transform.with_named_sequence} {
 "#,
             error: r#"block with no terminator, has %4 = "arith.addf"(%arg7, %arg8) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32"#,
         }
+        accept scf_rule_cover_7 {
+            input: r#"func.func @parallel_if_store(%lb: index, %ub: index, %step: index, %cond: i1) -> i32 {
+  %c5 = arith.constant 5 : i32
+  %c7 = arith.constant 7 : i32
+  %alloca = memref.alloca() : memref<i32>
+  memref.store %c5, %alloca[] : memref<i32>
+  scf.parallel (%i) = (%lb) to (%ub) step (%step) {
+    scf.if %cond {
+      memref.store %c7, %alloca[] : memref<i32>
+      scf.yield
+    }
+  }
+  %load = memref.load %alloca[] : memref<i32>
+  return %load : i32
+}
+"#,
+            custom: r#"module {
+  func.func @parallel_if_store(%arg0: index, %arg1: index, %arg2: index, %arg3: i1) -> i32 {
+    %c5_i32 = arith.constant 5 : i32
+    %c7_i32 = arith.constant 7 : i32
+    %alloca = memref.alloca() : memref<i32>
+    memref.store %c5_i32, %alloca[] : memref<i32>
+    scf.parallel (%arg4) = (%arg0) to (%arg1) step (%arg2) {
+      scf.if %arg3 {
+        memref.store %c7_i32, %alloca[] : memref<i32>
+      }
+      scf.reduce 
+    }
+    %0 = memref.load %alloca[] : memref<i32>
+    return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index, i1) -> i32, sym_name = "parallel_if_store"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index, %arg3: i1):
+    %0 = "arith.constant"() <{value = 5 : i32}> : () -> i32
+    %1 = "arith.constant"() <{value = 7 : i32}> : () -> i32
+    %2 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i32>
+    "memref.store"(%0, %2) : (i32, memref<i32>) -> ()
+    "scf.parallel"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 1, 1, 1, 0>}> ({
+    ^bb0(%arg4: index):
+      "scf.if"(%arg3) ({
+        "memref.store"(%1, %2) : (i32, memref<i32>) -> ()
+        "scf.yield"() : () -> ()
+      }, {
+      }) : (i1) -> ()
+      "scf.reduce"() : () -> ()
+    }) : (index, index, index) -> ()
+    %3 = "memref.load"(%2) : (memref<i32>) -> i32
+    "func.return"(%3) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

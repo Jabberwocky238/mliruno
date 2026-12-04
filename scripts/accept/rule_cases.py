@@ -2,7 +2,8 @@
 """SPEC phase 1, P1-11: a dialect's own cases break its trait rules too (as `reject_verify` cases
 of its `mod.rs`): a block whose terminator (an `IsTerminator` op of the dialect) is taken out,
 an op of `HasParent` moved out of its parent (to just before it), and an op of
-`IsIsolatedFromAbove` whose region uses a value defined just before it. Each is a change of the
+`IsIsolatedFromAbove` whose region uses a value defined just before it; and (accept cases) a bare
+implicit terminator (`SingleBlockImplicitTerminator`) left out, which mlir-opt writes back. Each is a change of the
 generic form of a case the dialect has (its `mod.rs`'s or an op file's), kept only if mlir-opt
 23.1.5 reads it and does not verify it; the error is mlir-opt's.
 
@@ -145,17 +146,63 @@ def work(item):
     return d, out
 
 
+def implicit_terms(d):
+    """The op names of the implicit terminators (`SingleBlockImplicitTerminator = X`) of the ops of
+    dialect directory `d`"""
+    names = struct_names(d)
+    own = {}
+    for f in (DIALECTS / d).glob("*.rs"):
+        if not f.name.startswith("_") and f.name != "mod.rs":
+            for m in re.finditer(r'#\[mlir::op\("([^"]+)"[^\n]*\)\]\s*pub struct (\w+)', f.read_text()):
+                own[m[2]] = m[1]
+    out = set()
+    for f in (DIALECTS / d).glob("*.rs"):
+        for m in re.finditer(r"SingleBlockImplicitTerminator = ([\w:]+)", f.read_text()):
+            path = m[1].split("::")
+            out.add(own.get(path[-1]) if len(path) == 1 else names.get(path[-1]))
+    return {t for t in out if t}
+
+
+def implicit_cases(d):
+    """Accept cases of `d` whose bare implicit terminator is left out (mlir-opt puts it back)"""
+    texts = [(DIALECTS / d / "mod.rs").read_text()] + [f.read_text() for f in sorted((DIALECTS / d).glob("*.rs")) if not f.name.startswith("_") and f.name != "mod.rs"]
+    out = []
+    for t in sorted(implicit_terms(d)):
+        done = False
+        for text in texts:
+            for m in re.finditer(r'accept \w+ \{\s*input: r(#+)"(.*?)"\1', text, re.S):
+                lines = m[2].split("\n")
+                for i, line in enumerate(lines):
+                    if line.strip() == t:
+                        q = "\n".join(lines[:i] + lines[i + 1:])
+                        rc, custom, _ = run([], q)
+                        rc2, generic, _ = run(["--mlir-print-op-generic"], q) if rc == 0 else (1, "", "")
+                        if rc == 0 and rc2 == 0 and f'"{t}"' in generic:
+                            out.append((q, custom, generic))
+                            done = True
+                        break
+                if done:
+                    break
+            if done:
+                break
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dialect", action="append")
     ap.add_argument("--jobs", type=int, default=os.cpu_count())
     ap.add_argument("--per", type=int, default=4, help="cases of each rule a dialect gets at most")
-    ap.add_argument("--rules", default="term,parent,isolated", help="which rules: term, parent, isolated")
+    ap.add_argument("--rules", default="term,parent,isolated", help="which rules: term, parent, isolated, implicit (an implicit terminator left out: an accept case)")
     opts = ap.parse_args()
     ds = sorted(p.name for p in DIALECTS.iterdir() if (p / "mod.rs").is_file())
     ds = [d for d in ds if (not opts.dialect or d in opts.dialect) and str((DIALECTS / d / "mod.rs").relative_to(Path(__file__).parents[2])) not in BUSY]
+    kinds = set(opts.rules.split(","))
     with ThreadPoolExecutor(opts.jobs) as pool:
-        results = list(pool.map(work, [(d, opts.per, set(opts.rules.split(","))) for d in ds]))
+        results = list(pool.map(work, [(d, opts.per, kinds) for d in ds])) if kinds - {"implicit"} else [(d, []) for d in ds]
+        if "implicit" in kinds:
+            extra = dict(zip(ds, pool.map(implicit_cases, ds)))
+            results = [(d, cases + extra[d]) for d, cases in results]
     total = 0
     for d, cases in results:
         if cases:

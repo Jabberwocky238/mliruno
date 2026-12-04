@@ -1058,5 +1058,53 @@ module {
 "#,
             error: r#"block with no terminator, has "affine.store"(%2, %0, %1) <{map = affine_map<(d0) -> (d0)>}> : (f32, memref<10xf32>, index) -> ()"#,
         }
+        accept affine_rule_cover_1 {
+            input: r#"func.func @affine_constant_loops() {
+  affine.for %i = 0 to 10 {
+  }
+  affine.for %i = 0 to 10 step 2 {
+    affine.yield
+  }
+  affine.for %i = 10 to 0 {
+    affine.yield
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @affine_constant_loops() {
+    affine.for %arg0 = 0 to 10 {
+    }
+    affine.for %arg0 = 0 to 10 step 2 {
+    }
+    affine.for %arg0 = 10 to 0 {
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<() -> (0)>
+#map1 = affine_map<() -> (10)>
+"builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "affine_constant_loops"}> ({
+    "affine.for"() <{lowerBoundMap = #map, operandSegmentSizes = array<i32: 0, 0, 0>, step = 1 : index, upperBoundMap = #map1}> ({
+    ^bb0(%arg2: index):
+      "affine.yield"() : () -> ()
+    }) : () -> ()
+    "affine.for"() <{lowerBoundMap = #map, operandSegmentSizes = array<i32: 0, 0, 0>, step = 2 : index, upperBoundMap = #map1}> ({
+    ^bb0(%arg1: index):
+      "affine.yield"() : () -> ()
+    }) : () -> ()
+    "affine.for"() <{lowerBoundMap = #map1, operandSegmentSizes = array<i32: 0, 0, 0>, step = 1 : index, upperBoundMap = #map}> ({
+    ^bb0(%arg0: index):
+      "affine.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

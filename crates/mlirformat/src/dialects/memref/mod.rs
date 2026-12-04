@@ -2971,5 +2971,832 @@ func.func @affine_parallel_with_reductions(%arg0: memref<3x3xf32>, %arg1: memref
 
 "#,
         }
+        accept memref_rule_cover_4 {
+            input: r#"func.func @alloc() {
+^bb0:
+  // Test simple alloc.
+  %0 = memref.alloc() : memref<1024x64xf32, affine_map<(d0, d1) -> (d0, d1)>, 1>
+
+  %c0 = "arith.constant"() {value = 0: index} : () -> index
+  %c1 = "arith.constant"() {value = 1: index} : () -> index
+
+  // Test alloc with dynamic dimensions.
+  %1 = memref.alloc(%c0, %c1) : memref<?x?xf32, affine_map<(d0, d1) -> (d0, d1)>, 1>
+
+  // Test alloc with no dynamic dimensions and one symbol.
+  %2 = memref.alloc()[%c0] : memref<2x4xf32, affine_map<(d0, d1)[s0] -> ((d0 + s0), d1)>, 1>
+
+  // Test alloc with dynamic dimensions and one symbol.
+  %3 = memref.alloc(%c1)[%c0] : memref<2x?xf32, affine_map<(d0, d1)[s0] -> (d0 + s0, d1)>, 1>
+
+  // Alloc with no mappings.
+  // b/116054838 Parser crash while parsing ill-formed AllocOp
+  %4 = memref.alloc() : memref<2 x i32>
+
+  return
+}
+
+func.func @alloca() {
+^bb0:
+  // Test simple alloc.
+  %0 = memref.alloca() : memref<1024x64xf32, affine_map<(d0, d1) -> (d0, d1)>, 1>
+
+  %c0 = "arith.constant"() {value = 0: index} : () -> index
+  %c1 = "arith.constant"() {value = 1: index} : () -> index
+
+  // Test alloca with dynamic dimensions.
+  %1 = memref.alloca(%c0, %c1) : memref<?x?xf32, affine_map<(d0, d1) -> (d0, d1)>, 1>
+
+  // Test alloca with no dynamic dimensions and one symbol.
+  %2 = memref.alloca()[%c0] : memref<2x4xf32, affine_map<(d0, d1)[s0] -> ((d0 + s0), d1)>, 1>
+
+  // Test alloca with dynamic dimensions and one symbol.
+  %3 = memref.alloca(%c1)[%c0] : memref<2x?xf32, affine_map<(d0, d1)[s0] -> (d0 + s0, d1)>, 1>
+
+  // Alloca with no mappings, but with alignment.
+  %4 = memref.alloca() {alignment = 64} : memref<2 x i32>
+
+  return
+}
+
+func.func @dealloc() {
+^bb0:
+  %0 = memref.alloc() : memref<1024x64xf32, affine_map<(d0, d1) -> (d0, d1)>, 0>
+
+  memref.dealloc %0 : memref<1024x64xf32, affine_map<(d0, d1) -> (d0, d1)>, 0>
+  return
+}
+
+func.func @load_store() {
+^bb0:
+  %0 = memref.alloc() : memref<1024x64xf32, affine_map<(d0, d1) -> (d0, d1)>, 1>
+
+  %1 = arith.constant 0 : index
+  %2 = arith.constant 1 : index
+
+  %3 = memref.load %0[%1, %2] : memref<1024x64xf32, affine_map<(d0, d1) -> (d0, d1)>, 1>
+
+  memref.store %3, %0[%1, %2] : memref<1024x64xf32, affine_map<(d0, d1) -> (d0, d1)>, 1>
+
+  return
+}
+
+func.func @dma_ops() {
+  %c0 = arith.constant 0 : index
+  %stride = arith.constant 32 : index
+  %elt_per_stride = arith.constant 16 : index
+
+  %A = memref.alloc() : memref<256 x f32, affine_map<(d0) -> (d0)>, 0>
+  %Ah = memref.alloc() : memref<256 x f32, affine_map<(d0) -> (d0)>, 1>
+  %tag = memref.alloc() : memref<1 x f32>
+
+  %num_elements = arith.constant 256 : index
+
+  memref.dma_start %A[%c0], %Ah[%c0], %num_elements, %tag[%c0] : memref<256 x f32>, memref<256 x f32, 1>, memref<1 x f32>
+  memref.dma_wait %tag[%c0], %num_elements : memref<1 x f32>
+
+  // DMA with strides
+  memref.dma_start %A[%c0], %Ah[%c0], %num_elements, %tag[%c0], %stride, %elt_per_stride : memref<256 x f32>, memref<256 x f32, 1>, memref<1 x f32>
+  memref.dma_wait %tag[%c0], %num_elements : memref<1 x f32>
+
+  return
+}
+
+func.func @memref_reinterpret_cast(%in: memref<?xf32>)
+    -> memref<10x?xf32, strided<[?, 1], offset: ?>> {
+  %c0 = arith.constant 0 : index
+  %c10 = arith.constant 10 : index
+  %out = memref.reinterpret_cast %in to
+           offset: [%c0], sizes: [10, %c10], strides: [%c10, 1]
+           : memref<?xf32> to memref<10x?xf32, strided<[?, 1], offset: ?>>
+  return %out : memref<10x?xf32, strided<[?, 1], offset: ?>>
+}
+
+func.func @memref_reinterpret_cast_static_to_dynamic_sizes(%in: memref<?xf32>)
+    -> memref<10x?xf32, strided<[?, 1], offset: ?>> {
+  %out = memref.reinterpret_cast %in to
+           offset: [1], sizes: [10, 10], strides: [1, 1]
+           : memref<?xf32> to memref<10x?xf32, strided<[?, 1], offset: ?>>
+  return %out : memref<10x?xf32, strided<[?, 1], offset: ?>>
+}
+
+func.func @memref_reinterpret_cast_dynamic_offset(%in: memref<?xf32>, %offset: index)
+    -> memref<10x?xf32, strided<[?, 1], offset: ?>> {
+  %out = memref.reinterpret_cast %in to
+           offset: [%offset], sizes: [10, 10], strides: [1, 1]
+           : memref<?xf32> to memref<10x?xf32, strided<[?, 1], offset: ?>>
+  return %out : memref<10x?xf32, strided<[?, 1], offset: ?>>
+}
+
+func.func @memref_reshape(%unranked: memref<*xf32>, %shape1: memref<1xi32>,
+         %shape2: memref<2xi32>, %shape3: memref<?xi32>) -> memref<*xf32> {
+  %dyn_vec = memref.reshape %unranked(%shape1)
+               : (memref<*xf32>, memref<1xi32>) -> memref<?xf32>
+  %dyn_mat = memref.reshape %dyn_vec(%shape2)
+               : (memref<?xf32>, memref<2xi32>) -> memref<?x?xf32>
+  %new_unranked = memref.reshape %dyn_mat(%shape3)
+               : (memref<?x?xf32>, memref<?xi32>) -> memref<*xf32>
+  return %new_unranked : memref<*xf32>
+}
+
+memref.global @memref0 : memref<2xf32>
+
+memref.global constant @memref1 : memref<2xf32> = dense<[0.0, 1.0]>
+
+memref.global @memref2 : memref<2xf32>  = uninitialized
+
+memref.global "private" @memref3 : memref<2xf32>  = uninitialized
+
+memref.global "private" constant @memref4 : memref<2xf32>  = uninitialized
+
+"memref.global"() <{constant, initial_value = dense<1.000000e+00> : tensor<1xf16>, sym_name = "memref5", sym_visibility = "private", type = memref<1xf16, 42 : i32>}> : () -> ()
+
+func.func @read_global_memref() {
+  %0 = memref.get_global @memref0 : memref<2xf32>
+  return
+}
+
+func.func @memref_copy() {
+  %0 = memref.alloc() : memref<2xf32>
+  %1 = memref.cast %0 : memref<2xf32> to memref<*xf32>
+  %2 = memref.alloc() : memref<2xf32>
+  %3 = memref.cast %0 : memref<2xf32> to memref<*xf32>
+  memref.copy %1, %3 : memref<*xf32> to memref<*xf32>
+  return
+}
+
+func.func @memref_dealloc() {
+  %0 = memref.alloc() : memref<2xf32>
+  %1 = memref.cast %0 : memref<2xf32> to memref<*xf32>
+  memref.dealloc %1 : memref<*xf32>
+  return
+}
+
+
+func.func @memref_alloca_scope() {
+  memref.alloca_scope {
+  }
+  return
+}
+
+func.func @memref_cast(%arg0: memref<4xf32>, %arg1 : memref<?xf32>, %arg2 : memref<64x16x4xf32, strided<[64, 4, 1], offset: 0>>, %arg3 : memref<4x1x8xf32, strided<[32, 16, 1]>>, %arg4 : memref<4x?x8xf32, strided<[32, 8, 1]>>) {
+  %0 = memref.cast %arg0 : memref<4xf32> to memref<?xf32>
+
+  %1 = memref.cast %arg1 : memref<?xf32> to memref<4xf32>
+
+  %2 = memref.cast %arg2 : memref<64x16x4xf32, strided<[64, 4, 1], offset: 0>> to memref<64x16x4xf32, strided<[?, ?, ?], offset: ?>>
+
+  %3 = memref.cast %2 : memref<64x16x4xf32, strided<[?, ?, ?], offset: ?>> to memref<64x16x4xf32, strided<[64, 4, 1], offset: 0>>
+
+  %4 = memref.cast %1 : memref<4xf32> to memref<*xf32>
+
+  %5 = memref.cast %4 : memref<*xf32> to memref<4xf32>
+
+  %6 = memref.cast %arg3 : memref<4x1x8xf32, strided<[32, 16, 1]>> to memref<4x?x8xf32, strided<[32, 8, 1]>>
+
+  %7 = memref.cast %arg4 : memref<4x?x8xf32, strided<[32, 8, 1]>> to memref<4x1x8xf32, strided<[32, 16, 1]>>
+
+  %8 = memref.cast %4 : memref<*xf32> to memref<*xf32>
+  return
+}
+
+// Check that unranked memrefs with non-default memory space roundtrip
+// properly.
+func.func private @unranked_memref_roundtrip(memref<*xf32, 4>)
+
+func.func @load_store_prefetch(memref<4x4xi32>, index) {
+^bb0(%0: memref<4x4xi32>, %1: index):
+  %2 = "memref.load"(%0, %1, %1) : (memref<4x4xi32>, index, index)->i32
+
+  %3 = memref.load %0[%1, %1] : memref<4x4xi32>
+
+  memref.prefetch %0[%1, %1], write, locality<1>, data : memref<4x4xi32>
+
+  memref.prefetch %0[%1, %1], read, locality<3>, instr : memref<4x4xi32>
+
+  return
+}
+
+// Test with zero-dimensional operands using no index in load/store.
+func.func @zero_dim_no_idx(%arg0 : memref<i32>, %arg1 : memref<i32>, %arg2 : memref<i32>) {
+  %0 = memref.load %arg0[] : memref<i32>
+  memref.store %0, %arg1[] : memref<i32>
+  return
+}
+
+
+func.func @load_store_alignment(%memref: memref<4xi32>) {
+  %c0 = arith.constant 0 : index
+  %val = memref.load %memref[%c0] { alignment = 16 } : memref<4xi32>
+  memref.store %val, %memref[%c0] { alignment = 16 } : memref<4xi32>
+  return
+}
+
+func.func @load_invariant(%memref: memref<4xi32>) {
+  %c0 = arith.constant 0 : index
+  %val = memref.load %memref[%c0] { invariant = true } : memref<4xi32>
+  return
+}
+
+func.func @memref_view(%arg0 : index, %arg1 : index, %arg2 : index) {
+  %0 = memref.alloc() : memref<2048xi8>
+  // Test two dynamic sizes and dynamic offset.
+  %1 = memref.view %0[%arg2][%arg0, %arg1] : memref<2048xi8> to memref<?x?xf32>
+
+  // Test one dynamic size and dynamic offset.
+  %3 = memref.view %0[%arg2][%arg1] : memref<2048xi8> to memref<4x?xf32>
+
+  // Test static sizes and static offset.
+  %c0 = arith.constant 0: index
+  %5 = memref.view %0[%c0][] : memref<2048xi8> to memref<64x4xf32>
+  return
+}
+
+func.func @assume_alignment(%0: memref<4x4xf16>) {
+  %1 = memref.assume_alignment %0, 16 : memref<4x4xf16>
+  return
+}
+
+func.func @distinct_objects(%arg0: memref<?xf16>, %arg1: memref<?xf32>, %arg2: memref<?xf64>) -> (memref<?xf16>, memref<?xf32>, memref<?xf64>) {
+  %1, %2, %3 = memref.distinct_objects %arg0, %arg1, %arg2 : memref<?xf16>, memref<?xf32>, memref<?xf64>
+  return %1, %2, %3 : memref<?xf16>, memref<?xf32>, memref<?xf64>
+}
+
+func.func @expand_collapse_shape_static(
+    %arg0: memref<3x4x5xf32>,
+    %arg1: tensor<3x4x5xf32>,
+    %arg2: tensor<3x?x5xf32>,
+    %arg3: memref<30x20xf32, strided<[4000, 2], offset: 100>>,
+    %arg4: memref<1x5xf32, strided<[5, 1], offset: ?>>,
+    %arg5: memref<f32>,
+    %arg6: memref<3x4x5xf32, strided<[240, 60, 10], offset: 0>>,
+    %arg7: memref<1x2049xi64, strided<[?, ?], offset: ?>>,
+    %arg8: memref<1x1x1024xi8, strided<[40960, 4096, 1], offset: 0>>,
+    %arg9: memref<24x1x1x1024xi8, strided<[40960, 40960, 4096, 1], offset: 0>>) {
+  // Reshapes that collapse and expand back a contiguous buffer.
+  %0 = memref.collapse_shape %arg0 [[0, 1], [2]] :
+    memref<3x4x5xf32> into memref<12x5xf32>
+
+  %r0 = memref.expand_shape %0 [[0, 1], [2]] output_shape [3, 4, 5] :
+    memref<12x5xf32> into memref<3x4x5xf32>
+
+  %1 = memref.collapse_shape %arg0 [[0], [1, 2]] :
+    memref<3x4x5xf32> into memref<3x20xf32>
+
+  %r1 = memref.expand_shape %1 [[0], [1, 2]] output_shape [3, 4, 5] :
+    memref<3x20xf32> into memref<3x4x5xf32>
+
+  %2 = memref.collapse_shape %arg0 [[0, 1, 2]] :
+    memref<3x4x5xf32> into memref<60xf32>
+
+  %r2 = memref.expand_shape %2 [[0, 1, 2]] output_shape [3, 4, 5] :
+      memref<60xf32> into memref<3x4x5xf32>
+
+  %r5 = memref.expand_shape %arg5 [] output_shape [1, 1] :
+      memref<f32> into memref<1x1xf32>
+
+// Reshapes with a custom layout map.
+  %l0 = memref.expand_shape %arg3 [[0], [1, 2]] output_shape [30, 4, 5] :
+      memref<30x20xf32, strided<[4000, 2], offset: 100>>
+      into memref<30x4x5xf32, strided<[4000, 10, 2], offset: 100>>
+
+  %l1 = memref.expand_shape %arg3 [[0, 1], [2]] output_shape [2, 15, 20] :
+      memref<30x20xf32, strided<[4000, 2], offset: 100>>
+      into memref<2x15x20xf32, strided<[60000, 4000, 2], offset: 100>>
+
+  %r4 = memref.expand_shape %arg4 [[0], [1, 2]] output_shape [1, 1, 5] :
+      memref<1x5xf32, strided<[5, 1], offset: ?>> into
+      memref<1x1x5xf32, strided<[5, 5, 1], offset: ?>>
+
+  // Note: Only the collapsed two shapes are contiguous in the follow test case.
+  %r6 = memref.collapse_shape %arg6 [[0, 1], [2]] :
+      memref<3x4x5xf32, strided<[240, 60, 10], offset: 0>> into
+      memref<12x5xf32, strided<[60, 10], offset: 0>>
+
+  %r7 = memref.collapse_shape %arg7 [[0, 1]] :
+      memref<1x2049xi64, strided<[?, ?], offset: ?>> into
+      memref<2049xi64, strided<[?], offset: ?>>
+
+    // %arg8: memref<1x1x1024xi8, strided<[40960, 4096, 1], offset: 0>>,
+    // %arg9: memref<24x1x1x1024xi8, strided<[40960, 40960, 4096, 1], offset: 0>>) {
+
+  %r8 = memref.collapse_shape %arg8 [[0, 1, 2]] :
+      memref<1x1x1024xi8, strided<[40960, 4096, 1], offset: 0>> into
+      memref<1024xi8, strided<[1], offset: 0>>
+
+  %r9 = memref.collapse_shape %arg9 [[0], [1, 2, 3]] :
+      memref<24x1x1x1024xi8, strided<[40960, 40960, 4096, 1], offset: 0>> into
+      memref<24x1024xi8, strided<[40960, 1], offset: 0>>
+
+  // Reshapes that expand and collapse back a contiguous buffer with some 1's.
+  %3 = memref.expand_shape %arg0 [[0, 1], [2], [3, 4]] output_shape [1, 3, 4, 1, 5]:
+    memref<3x4x5xf32> into memref<1x3x4x1x5xf32>
+
+  %r3 = memref.collapse_shape %3 [[0, 1], [2], [3, 4]] :
+    memref<1x3x4x1x5xf32> into memref<3x4x5xf32>
+
+  // Reshapes on tensors.
+  %t0 = tensor.expand_shape %arg1 [[0, 1], [2], [3, 4]] output_shape [1, 3, 4, 1, 5] :
+    tensor<3x4x5xf32> into tensor<1x3x4x1x5xf32>
+
+  %rt0 = tensor.collapse_shape %t0 [[0, 1], [2], [3, 4]] :
+    tensor<1x3x4x1x5xf32> into tensor<3x4x5xf32>
+
+  %c1 = arith.constant 1 : index
+  %sz1 = tensor.dim %arg2, %c1 : tensor<3x?x5xf32>
+  %t1 = tensor.expand_shape %arg2 [[0, 1], [2], [3, 4]] output_shape [1, 3, %sz1, 1, 5] :
+    tensor<3x?x5xf32> into tensor<1x3x?x1x5xf32>
+
+  %rt1 = tensor.collapse_shape %t1 [[0], [1, 2], [3, 4]] :
+    tensor<1x3x?x1x5xf32> into tensor<1x?x5xf32>
+  return
+}
+
+func.func @expand_collapse_shape_dynamic(%arg0: memref<?x?x?xf32>,
+         %arg1: memref<?x?x?xf32, strided<[?, ?, 1], offset: 0>>,
+         %arg2: memref<?x?x?xf32, strided<[?, ?, 1], offset: ?>>,
+         %arg3: memref<?x42xf32, strided<[42, 1], offset: 0>>,
+         %arg4: index,
+         %arg5: index,
+         %arg6: index,
+         %arg7: memref<4x?x4xf32>,
+         %arg8: memref<1x1x18x?xf32, strided<[?, ?, ?, 1], offset: ?>>,
+         %arg9: memref<3x3x1x96xf32, strided<[288, 96, 96, 1], offset: 864>>) {
+
+  %0 = memref.collapse_shape %arg0 [[0, 1], [2]] :
+    memref<?x?x?xf32> into memref<?x?xf32>
+
+  %r0 = memref.expand_shape %0 [[0, 1], [2]] output_shape [%arg4, 4, %arg5] :
+    memref<?x?xf32> into memref<?x4x?xf32>
+
+  %1 = memref.collapse_shape %arg1 [[0, 1], [2]] :
+    memref<?x?x?xf32, strided<[?, ?, 1], offset: 0>> into
+    memref<?x?xf32, strided<[?, 1], offset: 0>>
+
+  %r1 = memref.expand_shape %1 [[0, 1], [2]] output_shape [%arg4, 4, %arg5] :
+    memref<?x?xf32, strided<[?, 1], offset: 0>> into
+    memref<?x4x?xf32, strided<[?, ?, 1], offset: 0>>
+
+  %2 = memref.collapse_shape %arg2 [[0, 1], [2]] :
+    memref<?x?x?xf32, strided<[?, ?, 1], offset: ?>> into
+    memref<?x?xf32, strided<[?, 1], offset: ?>>
+
+  %r2 = memref.expand_shape %2 [[0, 1], [2]] output_shape [%arg4, 4, %arg5] :
+    memref<?x?xf32, strided<[?, 1], offset: ?>> into
+    memref<?x4x?xf32, strided<[?, ?, 1], offset: ?>>
+
+  %3 = memref.collapse_shape %arg3 [[0, 1]] :
+    memref<?x42xf32, strided<[42, 1], offset: 0>> into
+    memref<?xf32, strided<[1]>>
+
+  %r3 = memref.expand_shape %3 [[0, 1]] output_shape [%arg6, 42] :
+    memref<?xf32, strided<[1]>> into memref<?x42xf32>
+
+  %4 = memref.expand_shape %arg7 [[0, 1], [2], [3, 4]] output_shape [2, 2, %arg4, 2, 2]
+        : memref<4x?x4xf32> into memref<2x2x?x2x2xf32>
+
+  %5 = memref.collapse_shape %arg8 [[0, 1], [2], [3]] : memref<1x1x18x?xf32, strided<[?, ?, ?, 1], offset: ?>> into memref<1x18x?xf32, strided<[?, ?, 1], offset: ?>>
+
+  %6 = memref.collapse_shape %arg9 [[0], [1, 2, 3]] :
+    memref<3x3x1x96xf32, strided<[288, 96, 96, 1], offset: 864>> into
+    memref<3x288xf32, strided<[288, 1], offset: 864>>
+  return
+}
+
+func.func @expand_collapse_shape_zero_dim(%arg0 : memref<1x1xf32>, %arg1 : memref<f32>)
+    -> (memref<f32>, memref<1x1xf32>) {
+  %0 = memref.collapse_shape %arg0 [] : memref<1x1xf32> into memref<f32>
+  %1 = memref.expand_shape %0 [] output_shape [1, 1] : memref<f32> into memref<1x1xf32>
+  return %0, %1 : memref<f32>, memref<1x1xf32>
+}
+
+func.func @collapse_shape_to_dynamic
+  (%arg0: memref<?x?x?x4x?xf32>) -> memref<?x?x?xf32> {
+  %0 = memref.collapse_shape %arg0 [[0], [1], [2, 3, 4]] :
+    memref<?x?x?x4x?xf32> into memref<?x?x?xf32>
+  return %0 : memref<?x?x?xf32>
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1)[s0] -> (d0 + s0, d1)>
+module {
+  func.func @alloc() {
+    %alloc = memref.alloc() : memref<1024x64xf32, 1>
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %alloc_0 = memref.alloc(%c0, %c1) : memref<?x?xf32, 1>
+    %alloc_1 = memref.alloc()[%c0] : memref<2x4xf32, #map, 1>
+    %alloc_2 = memref.alloc(%c1)[%c0] : memref<2x?xf32, #map, 1>
+    %alloc_3 = memref.alloc() : memref<2xi32>
+    return
+  }
+  func.func @alloca() {
+    %alloca = memref.alloca() : memref<1024x64xf32, 1>
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %alloca_0 = memref.alloca(%c0, %c1) : memref<?x?xf32, 1>
+    %alloca_1 = memref.alloca()[%c0] : memref<2x4xf32, #map, 1>
+    %alloca_2 = memref.alloca(%c1)[%c0] : memref<2x?xf32, #map, 1>
+    %alloca_3 = memref.alloca() {alignment = 64 : i64} : memref<2xi32>
+    return
+  }
+  func.func @dealloc() {
+    %alloc = memref.alloc() : memref<1024x64xf32>
+    memref.dealloc %alloc : memref<1024x64xf32>
+    return
+  }
+  func.func @load_store() {
+    %alloc = memref.alloc() : memref<1024x64xf32, 1>
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %0 = memref.load %alloc[%c0, %c1] : memref<1024x64xf32, 1>
+    memref.store %0, %alloc[%c0, %c1] : memref<1024x64xf32, 1>
+    return
+  }
+  func.func @dma_ops() {
+    %c0 = arith.constant 0 : index
+    %c32 = arith.constant 32 : index
+    %c16 = arith.constant 16 : index
+    %alloc = memref.alloc() : memref<256xf32>
+    %alloc_0 = memref.alloc() : memref<256xf32, 1>
+    %alloc_1 = memref.alloc() : memref<1xf32>
+    %c256 = arith.constant 256 : index
+    memref.dma_start %alloc[%c0], %alloc_0[%c0], %c256, %alloc_1[%c0] : memref<256xf32>, memref<256xf32, 1>, memref<1xf32>
+    memref.dma_wait %alloc_1[%c0], %c256 : memref<1xf32>
+    memref.dma_start %alloc[%c0], %alloc_0[%c0], %c256, %alloc_1[%c0], %c32, %c16 : memref<256xf32>, memref<256xf32, 1>, memref<1xf32>
+    memref.dma_wait %alloc_1[%c0], %c256 : memref<1xf32>
+    return
+  }
+  func.func @memref_reinterpret_cast(%arg0: memref<?xf32>) -> memref<10x?xf32, strided<[?, 1], offset: ?>> {
+    %c0 = arith.constant 0 : index
+    %c10 = arith.constant 10 : index
+    %reinterpret_cast = memref.reinterpret_cast %arg0 to offset: [%c0], sizes: [10, %c10], strides: [%c10, 1] : memref<?xf32> to memref<10x?xf32, strided<[?, 1], offset: ?>>
+    return %reinterpret_cast : memref<10x?xf32, strided<[?, 1], offset: ?>>
+  }
+  func.func @memref_reinterpret_cast_static_to_dynamic_sizes(%arg0: memref<?xf32>) -> memref<10x?xf32, strided<[?, 1], offset: ?>> {
+    %reinterpret_cast = memref.reinterpret_cast %arg0 to offset: [1], sizes: [10, 10], strides: [1, 1] : memref<?xf32> to memref<10x?xf32, strided<[?, 1], offset: ?>>
+    return %reinterpret_cast : memref<10x?xf32, strided<[?, 1], offset: ?>>
+  }
+  func.func @memref_reinterpret_cast_dynamic_offset(%arg0: memref<?xf32>, %arg1: index) -> memref<10x?xf32, strided<[?, 1], offset: ?>> {
+    %reinterpret_cast = memref.reinterpret_cast %arg0 to offset: [%arg1], sizes: [10, 10], strides: [1, 1] : memref<?xf32> to memref<10x?xf32, strided<[?, 1], offset: ?>>
+    return %reinterpret_cast : memref<10x?xf32, strided<[?, 1], offset: ?>>
+  }
+  func.func @memref_reshape(%arg0: memref<*xf32>, %arg1: memref<1xi32>, %arg2: memref<2xi32>, %arg3: memref<?xi32>) -> memref<*xf32> {
+    %reshape = memref.reshape %arg0(%arg1) : (memref<*xf32>, memref<1xi32>) -> memref<?xf32>
+    %reshape_0 = memref.reshape %reshape(%arg2) : (memref<?xf32>, memref<2xi32>) -> memref<?x?xf32>
+    %reshape_1 = memref.reshape %reshape_0(%arg3) : (memref<?x?xf32>, memref<?xi32>) -> memref<*xf32>
+    return %reshape_1 : memref<*xf32>
+  }
+  memref.global @memref0 : memref<2xf32>
+  memref.global constant @memref1 : memref<2xf32> = dense<[0.000000e+00, 1.000000e+00]>
+  memref.global @memref2 : memref<2xf32> = uninitialized
+  memref.global "private" @memref3 : memref<2xf32> = uninitialized
+  memref.global "private" constant @memref4 : memref<2xf32> = uninitialized
+  memref.global "private" constant @memref5 : memref<1xf16, 42 : i32> = dense<1.000000e+00>
+  func.func @read_global_memref() {
+    %0 = memref.get_global @memref0 : memref<2xf32>
+    return
+  }
+  func.func @memref_copy() {
+    %alloc = memref.alloc() : memref<2xf32>
+    %cast = memref.cast %alloc : memref<2xf32> to memref<*xf32>
+    %alloc_0 = memref.alloc() : memref<2xf32>
+    %cast_1 = memref.cast %alloc : memref<2xf32> to memref<*xf32>
+    memref.copy %cast, %cast_1 : memref<*xf32> to memref<*xf32>
+    return
+  }
+  func.func @memref_dealloc() {
+    %alloc = memref.alloc() : memref<2xf32>
+    %cast = memref.cast %alloc : memref<2xf32> to memref<*xf32>
+    memref.dealloc %cast : memref<*xf32>
+    return
+  }
+  func.func @memref_alloca_scope() {
+    memref.alloca_scope  {
+    }
+    return
+  }
+  func.func @memref_cast(%arg0: memref<4xf32>, %arg1: memref<?xf32>, %arg2: memref<64x16x4xf32, strided<[64, 4, 1]>>, %arg3: memref<4x1x8xf32, strided<[32, 16, 1]>>, %arg4: memref<4x?x8xf32, strided<[32, 8, 1]>>) {
+    %cast = memref.cast %arg0 : memref<4xf32> to memref<?xf32>
+    %cast_0 = memref.cast %arg1 : memref<?xf32> to memref<4xf32>
+    %cast_1 = memref.cast %arg2 : memref<64x16x4xf32, strided<[64, 4, 1]>> to memref<64x16x4xf32, strided<[?, ?, ?], offset: ?>>
+    %cast_2 = memref.cast %cast_1 : memref<64x16x4xf32, strided<[?, ?, ?], offset: ?>> to memref<64x16x4xf32, strided<[64, 4, 1]>>
+    %cast_3 = memref.cast %cast_0 : memref<4xf32> to memref<*xf32>
+    %cast_4 = memref.cast %cast_3 : memref<*xf32> to memref<4xf32>
+    %cast_5 = memref.cast %arg3 : memref<4x1x8xf32, strided<[32, 16, 1]>> to memref<4x?x8xf32, strided<[32, 8, 1]>>
+    %cast_6 = memref.cast %arg4 : memref<4x?x8xf32, strided<[32, 8, 1]>> to memref<4x1x8xf32, strided<[32, 16, 1]>>
+    %cast_7 = memref.cast %cast_3 : memref<*xf32> to memref<*xf32>
+    return
+  }
+  func.func private @unranked_memref_roundtrip(memref<*xf32, 4>)
+  func.func @load_store_prefetch(%arg0: memref<4x4xi32>, %arg1: index) {
+    %0 = memref.load %arg0[%arg1, %arg1] : memref<4x4xi32>
+    %1 = memref.load %arg0[%arg1, %arg1] : memref<4x4xi32>
+    memref.prefetch %arg0[%arg1, %arg1], write, locality<1>, data : memref<4x4xi32>
+    memref.prefetch %arg0[%arg1, %arg1], read, locality<3>, instr : memref<4x4xi32>
+    return
+  }
+  func.func @zero_dim_no_idx(%arg0: memref<i32>, %arg1: memref<i32>, %arg2: memref<i32>) {
+    %0 = memref.load %arg0[] : memref<i32>
+    memref.store %0, %arg1[] : memref<i32>
+    return
+  }
+  func.func @load_store_alignment(%arg0: memref<4xi32>) {
+    %c0 = arith.constant 0 : index
+    %0 = memref.load %arg0[%c0] {alignment = 16 : i64} : memref<4xi32>
+    memref.store %0, %arg0[%c0] {alignment = 16 : i64} : memref<4xi32>
+    return
+  }
+  func.func @load_invariant(%arg0: memref<4xi32>) {
+    %c0 = arith.constant 0 : index
+    %0 = memref.load %arg0[%c0] {invariant = true} : memref<4xi32>
+    return
+  }
+  func.func @memref_view(%arg0: index, %arg1: index, %arg2: index) {
+    %alloc = memref.alloc() : memref<2048xi8>
+    %view = memref.view %alloc[%arg2][%arg0, %arg1] : memref<2048xi8> to memref<?x?xf32>
+    %view_0 = memref.view %alloc[%arg2][%arg1] : memref<2048xi8> to memref<4x?xf32>
+    %c0 = arith.constant 0 : index
+    %view_1 = memref.view %alloc[%c0][] : memref<2048xi8> to memref<64x4xf32>
+    return
+  }
+  func.func @assume_alignment(%arg0: memref<4x4xf16>) {
+    %assume_align = memref.assume_alignment %arg0, 16 : memref<4x4xf16>
+    return
+  }
+  func.func @distinct_objects(%arg0: memref<?xf16>, %arg1: memref<?xf32>, %arg2: memref<?xf64>) -> (memref<?xf16>, memref<?xf32>, memref<?xf64>) {
+    %0:3 = memref.distinct_objects %arg0, %arg1, %arg2 : memref<?xf16>, memref<?xf32>, memref<?xf64>
+    return %0#0, %0#1, %0#2 : memref<?xf16>, memref<?xf32>, memref<?xf64>
+  }
+  func.func @expand_collapse_shape_static(%arg0: memref<3x4x5xf32>, %arg1: tensor<3x4x5xf32>, %arg2: tensor<3x?x5xf32>, %arg3: memref<30x20xf32, strided<[4000, 2], offset: 100>>, %arg4: memref<1x5xf32, strided<[5, 1], offset: ?>>, %arg5: memref<f32>, %arg6: memref<3x4x5xf32, strided<[240, 60, 10]>>, %arg7: memref<1x2049xi64, strided<[?, ?], offset: ?>>, %arg8: memref<1x1x1024xi8, strided<[40960, 4096, 1]>>, %arg9: memref<24x1x1x1024xi8, strided<[40960, 40960, 4096, 1]>>) {
+    %collapse_shape = memref.collapse_shape %arg0 [[0, 1], [2]] : memref<3x4x5xf32> into memref<12x5xf32>
+    %expand_shape = memref.expand_shape %collapse_shape [[0, 1], [2]] output_shape [3, 4, 5] : memref<12x5xf32> into memref<3x4x5xf32>
+    %collapse_shape_0 = memref.collapse_shape %arg0 [[0], [1, 2]] : memref<3x4x5xf32> into memref<3x20xf32>
+    %expand_shape_1 = memref.expand_shape %collapse_shape_0 [[0], [1, 2]] output_shape [3, 4, 5] : memref<3x20xf32> into memref<3x4x5xf32>
+    %collapse_shape_2 = memref.collapse_shape %arg0 [[0, 1, 2]] : memref<3x4x5xf32> into memref<60xf32>
+    %expand_shape_3 = memref.expand_shape %collapse_shape_2 [[0, 1, 2]] output_shape [3, 4, 5] : memref<60xf32> into memref<3x4x5xf32>
+    %expand_shape_4 = memref.expand_shape %arg5 [] output_shape [1, 1] : memref<f32> into memref<1x1xf32>
+    %expand_shape_5 = memref.expand_shape %arg3 [[0], [1, 2]] output_shape [30, 4, 5] : memref<30x20xf32, strided<[4000, 2], offset: 100>> into memref<30x4x5xf32, strided<[4000, 10, 2], offset: 100>>
+    %expand_shape_6 = memref.expand_shape %arg3 [[0, 1], [2]] output_shape [2, 15, 20] : memref<30x20xf32, strided<[4000, 2], offset: 100>> into memref<2x15x20xf32, strided<[60000, 4000, 2], offset: 100>>
+    %expand_shape_7 = memref.expand_shape %arg4 [[0], [1, 2]] output_shape [1, 1, 5] : memref<1x5xf32, strided<[5, 1], offset: ?>> into memref<1x1x5xf32, strided<[5, 5, 1], offset: ?>>
+    %collapse_shape_8 = memref.collapse_shape %arg6 [[0, 1], [2]] : memref<3x4x5xf32, strided<[240, 60, 10]>> into memref<12x5xf32, strided<[60, 10]>>
+    %collapse_shape_9 = memref.collapse_shape %arg7 [[0, 1]] : memref<1x2049xi64, strided<[?, ?], offset: ?>> into memref<2049xi64, strided<[?], offset: ?>>
+    %collapse_shape_10 = memref.collapse_shape %arg8 [[0, 1, 2]] : memref<1x1x1024xi8, strided<[40960, 4096, 1]>> into memref<1024xi8, strided<[1]>>
+    %collapse_shape_11 = memref.collapse_shape %arg9 [[0], [1, 2, 3]] : memref<24x1x1x1024xi8, strided<[40960, 40960, 4096, 1]>> into memref<24x1024xi8, strided<[40960, 1]>>
+    %expand_shape_12 = memref.expand_shape %arg0 [[0, 1], [2], [3, 4]] output_shape [1, 3, 4, 1, 5] : memref<3x4x5xf32> into memref<1x3x4x1x5xf32>
+    %collapse_shape_13 = memref.collapse_shape %expand_shape_12 [[0, 1], [2], [3, 4]] : memref<1x3x4x1x5xf32> into memref<3x4x5xf32>
+    %expanded = tensor.expand_shape %arg1 [[0, 1], [2], [3, 4]] output_shape [1, 3, 4, 1, 5] : tensor<3x4x5xf32> into tensor<1x3x4x1x5xf32>
+    %collapsed = tensor.collapse_shape %expanded [[0, 1], [2], [3, 4]] : tensor<1x3x4x1x5xf32> into tensor<3x4x5xf32>
+    %c1 = arith.constant 1 : index
+    %dim = tensor.dim %arg2, %c1 : tensor<3x?x5xf32>
+    %expanded_14 = tensor.expand_shape %arg2 [[0, 1], [2], [3, 4]] output_shape [1, 3, %dim, 1, 5] : tensor<3x?x5xf32> into tensor<1x3x?x1x5xf32>
+    %collapsed_15 = tensor.collapse_shape %expanded_14 [[0], [1, 2], [3, 4]] : tensor<1x3x?x1x5xf32> into tensor<1x?x5xf32>
+    return
+  }
+  func.func @expand_collapse_shape_dynamic(%arg0: memref<?x?x?xf32>, %arg1: memref<?x?x?xf32, strided<[?, ?, 1]>>, %arg2: memref<?x?x?xf32, strided<[?, ?, 1], offset: ?>>, %arg3: memref<?x42xf32, strided<[42, 1]>>, %arg4: index, %arg5: index, %arg6: index, %arg7: memref<4x?x4xf32>, %arg8: memref<1x1x18x?xf32, strided<[?, ?, ?, 1], offset: ?>>, %arg9: memref<3x3x1x96xf32, strided<[288, 96, 96, 1], offset: 864>>) {
+    %collapse_shape = memref.collapse_shape %arg0 [[0, 1], [2]] : memref<?x?x?xf32> into memref<?x?xf32>
+    %expand_shape = memref.expand_shape %collapse_shape [[0, 1], [2]] output_shape [%arg4, 4, %arg5] : memref<?x?xf32> into memref<?x4x?xf32>
+    %collapse_shape_0 = memref.collapse_shape %arg1 [[0, 1], [2]] : memref<?x?x?xf32, strided<[?, ?, 1]>> into memref<?x?xf32, strided<[?, 1]>>
+    %expand_shape_1 = memref.expand_shape %collapse_shape_0 [[0, 1], [2]] output_shape [%arg4, 4, %arg5] : memref<?x?xf32, strided<[?, 1]>> into memref<?x4x?xf32, strided<[?, ?, 1]>>
+    %collapse_shape_2 = memref.collapse_shape %arg2 [[0, 1], [2]] : memref<?x?x?xf32, strided<[?, ?, 1], offset: ?>> into memref<?x?xf32, strided<[?, 1], offset: ?>>
+    %expand_shape_3 = memref.expand_shape %collapse_shape_2 [[0, 1], [2]] output_shape [%arg4, 4, %arg5] : memref<?x?xf32, strided<[?, 1], offset: ?>> into memref<?x4x?xf32, strided<[?, ?, 1], offset: ?>>
+    %collapse_shape_4 = memref.collapse_shape %arg3 [[0, 1]] : memref<?x42xf32, strided<[42, 1]>> into memref<?xf32, strided<[1]>>
+    %expand_shape_5 = memref.expand_shape %collapse_shape_4 [[0, 1]] output_shape [%arg6, 42] : memref<?xf32, strided<[1]>> into memref<?x42xf32>
+    %expand_shape_6 = memref.expand_shape %arg7 [[0, 1], [2], [3, 4]] output_shape [2, 2, %arg4, 2, 2] : memref<4x?x4xf32> into memref<2x2x?x2x2xf32>
+    %collapse_shape_7 = memref.collapse_shape %arg8 [[0, 1], [2], [3]] : memref<1x1x18x?xf32, strided<[?, ?, ?, 1], offset: ?>> into memref<1x18x?xf32, strided<[?, ?, 1], offset: ?>>
+    %collapse_shape_8 = memref.collapse_shape %arg9 [[0], [1, 2, 3]] : memref<3x3x1x96xf32, strided<[288, 96, 96, 1], offset: 864>> into memref<3x288xf32, strided<[288, 1], offset: 864>>
+    return
+  }
+  func.func @expand_collapse_shape_zero_dim(%arg0: memref<1x1xf32>, %arg1: memref<f32>) -> (memref<f32>, memref<1x1xf32>) {
+    %collapse_shape = memref.collapse_shape %arg0 [] : memref<1x1xf32> into memref<f32>
+    %expand_shape = memref.expand_shape %collapse_shape [] output_shape [1, 1] : memref<f32> into memref<1x1xf32>
+    return %collapse_shape, %expand_shape : memref<f32>, memref<1x1xf32>
+  }
+  func.func @collapse_shape_to_dynamic(%arg0: memref<?x?x?x4x?xf32>) -> memref<?x?x?xf32> {
+    %collapse_shape = memref.collapse_shape %arg0 [[0], [1], [2, 3, 4]] : memref<?x?x?x4x?xf32> into memref<?x?x?xf32>
+    return %collapse_shape : memref<?x?x?xf32>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1)[s0] -> (d0 + s0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "alloc"}> ({
+    %93 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<1024x64xf32, 1>
+    %94 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %95 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %96 = "memref.alloc"(%94, %95) <{operandSegmentSizes = array<i32: 2, 0>}> : (index, index) -> memref<?x?xf32, 1>
+    %97 = "memref.alloc"(%94) <{operandSegmentSizes = array<i32: 0, 1>}> : (index) -> memref<2x4xf32, #map, 1>
+    %98 = "memref.alloc"(%95, %94) <{operandSegmentSizes = array<i32: 1, 1>}> : (index, index) -> memref<2x?xf32, #map, 1>
+    %99 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<2xi32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "alloca"}> ({
+    %86 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<1024x64xf32, 1>
+    %87 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %88 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %89 = "memref.alloca"(%87, %88) <{operandSegmentSizes = array<i32: 2, 0>}> : (index, index) -> memref<?x?xf32, 1>
+    %90 = "memref.alloca"(%87) <{operandSegmentSizes = array<i32: 0, 1>}> : (index) -> memref<2x4xf32, #map, 1>
+    %91 = "memref.alloca"(%88, %87) <{operandSegmentSizes = array<i32: 1, 1>}> : (index, index) -> memref<2x?xf32, #map, 1>
+    %92 = "memref.alloca"() <{alignment = 64 : i64, operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<2xi32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "dealloc"}> ({
+    %85 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<1024x64xf32>
+    "memref.dealloc"(%85) : (memref<1024x64xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "load_store"}> ({
+    %81 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<1024x64xf32, 1>
+    %82 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %83 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %84 = "memref.load"(%81, %82, %83) : (memref<1024x64xf32, 1>, index, index) -> f32
+    "memref.store"(%84, %81, %82, %83) : (f32, memref<1024x64xf32, 1>, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "dma_ops"}> ({
+    %74 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %75 = "arith.constant"() <{value = 32 : index}> : () -> index
+    %76 = "arith.constant"() <{value = 16 : index}> : () -> index
+    %77 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<256xf32>
+    %78 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<256xf32, 1>
+    %79 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<1xf32>
+    %80 = "arith.constant"() <{value = 256 : index}> : () -> index
+    "memref.dma_start"(%77, %74, %78, %74, %80, %79, %74) : (memref<256xf32>, index, memref<256xf32, 1>, index, index, memref<1xf32>, index) -> ()
+    "memref.dma_wait"(%79, %74, %80) : (memref<1xf32>, index, index) -> ()
+    "memref.dma_start"(%77, %74, %78, %74, %80, %79, %74, %75, %76) : (memref<256xf32>, index, memref<256xf32, 1>, index, index, memref<1xf32>, index, index, index) -> ()
+    "memref.dma_wait"(%79, %74, %80) : (memref<1xf32>, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<?xf32>) -> memref<10x?xf32, strided<[?, 1], offset: ?>>, sym_name = "memref_reinterpret_cast"}> ({
+  ^bb0(%arg49: memref<?xf32>):
+    %71 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %72 = "arith.constant"() <{value = 10 : index}> : () -> index
+    %73 = "memref.reinterpret_cast"(%arg49, %71, %72, %72) <{operandSegmentSizes = array<i32: 1, 1, 1, 1>, static_offsets = array<i64: -9223372036854775808>, static_sizes = array<i64: 10, -9223372036854775808>, static_strides = array<i64: -9223372036854775808, 1>}> : (memref<?xf32>, index, index, index) -> memref<10x?xf32, strided<[?, 1], offset: ?>>
+    "func.return"(%73) : (memref<10x?xf32, strided<[?, 1], offset: ?>>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<?xf32>) -> memref<10x?xf32, strided<[?, 1], offset: ?>>, sym_name = "memref_reinterpret_cast_static_to_dynamic_sizes"}> ({
+  ^bb0(%arg48: memref<?xf32>):
+    %70 = "memref.reinterpret_cast"(%arg48) <{operandSegmentSizes = array<i32: 1, 0, 0, 0>, static_offsets = array<i64: 1>, static_sizes = array<i64: 10, 10>, static_strides = array<i64: 1, 1>}> : (memref<?xf32>) -> memref<10x?xf32, strided<[?, 1], offset: ?>>
+    "func.return"(%70) : (memref<10x?xf32, strided<[?, 1], offset: ?>>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<?xf32>, index) -> memref<10x?xf32, strided<[?, 1], offset: ?>>, sym_name = "memref_reinterpret_cast_dynamic_offset"}> ({
+  ^bb0(%arg46: memref<?xf32>, %arg47: index):
+    %69 = "memref.reinterpret_cast"(%arg46, %arg47) <{operandSegmentSizes = array<i32: 1, 1, 0, 0>, static_offsets = array<i64: -9223372036854775808>, static_sizes = array<i64: 10, 10>, static_strides = array<i64: 1, 1>}> : (memref<?xf32>, index) -> memref<10x?xf32, strided<[?, 1], offset: ?>>
+    "func.return"(%69) : (memref<10x?xf32, strided<[?, 1], offset: ?>>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<*xf32>, memref<1xi32>, memref<2xi32>, memref<?xi32>) -> memref<*xf32>, sym_name = "memref_reshape"}> ({
+  ^bb0(%arg42: memref<*xf32>, %arg43: memref<1xi32>, %arg44: memref<2xi32>, %arg45: memref<?xi32>):
+    %66 = "memref.reshape"(%arg42, %arg43) : (memref<*xf32>, memref<1xi32>) -> memref<?xf32>
+    %67 = "memref.reshape"(%66, %arg44) : (memref<?xf32>, memref<2xi32>) -> memref<?x?xf32>
+    %68 = "memref.reshape"(%67, %arg45) : (memref<?x?xf32>, memref<?xi32>) -> memref<*xf32>
+    "func.return"(%68) : (memref<*xf32>) -> ()
+  }) : () -> ()
+  "memref.global"() <{sym_name = "memref0", type = memref<2xf32>}> : () -> ()
+  "memref.global"() <{constant, initial_value = dense<[0.000000e+00, 1.000000e+00]> : tensor<2xf32>, sym_name = "memref1", type = memref<2xf32>}> : () -> ()
+  "memref.global"() <{initial_value, sym_name = "memref2", type = memref<2xf32>}> : () -> ()
+  "memref.global"() <{initial_value, sym_name = "memref3", sym_visibility = "private", type = memref<2xf32>}> : () -> ()
+  "memref.global"() <{constant, initial_value, sym_name = "memref4", sym_visibility = "private", type = memref<2xf32>}> : () -> ()
+  "memref.global"() <{constant, initial_value = dense<1.000000e+00> : tensor<1xf16>, sym_name = "memref5", sym_visibility = "private", type = memref<1xf16, 42 : i32>}> : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "read_global_memref"}> ({
+    %65 = "memref.get_global"() <{name = @memref0}> : () -> memref<2xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "memref_copy"}> ({
+    %61 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<2xf32>
+    %62 = "memref.cast"(%61) : (memref<2xf32>) -> memref<*xf32>
+    %63 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<2xf32>
+    %64 = "memref.cast"(%61) : (memref<2xf32>) -> memref<*xf32>
+    "memref.copy"(%62, %64) : (memref<*xf32>, memref<*xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "memref_dealloc"}> ({
+    %59 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<2xf32>
+    %60 = "memref.cast"(%59) : (memref<2xf32>) -> memref<*xf32>
+    "memref.dealloc"(%60) : (memref<*xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "memref_alloca_scope"}> ({
+    "memref.alloca_scope"() ({
+      "memref.alloca_scope.return"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<4xf32>, memref<?xf32>, memref<64x16x4xf32, strided<[64, 4, 1]>>, memref<4x1x8xf32, strided<[32, 16, 1]>>, memref<4x?x8xf32, strided<[32, 8, 1]>>) -> (), sym_name = "memref_cast"}> ({
+  ^bb0(%arg37: memref<4xf32>, %arg38: memref<?xf32>, %arg39: memref<64x16x4xf32, strided<[64, 4, 1]>>, %arg40: memref<4x1x8xf32, strided<[32, 16, 1]>>, %arg41: memref<4x?x8xf32, strided<[32, 8, 1]>>):
+    %50 = "memref.cast"(%arg37) : (memref<4xf32>) -> memref<?xf32>
+    %51 = "memref.cast"(%arg38) : (memref<?xf32>) -> memref<4xf32>
+    %52 = "memref.cast"(%arg39) : (memref<64x16x4xf32, strided<[64, 4, 1]>>) -> memref<64x16x4xf32, strided<[?, ?, ?], offset: ?>>
+    %53 = "memref.cast"(%52) : (memref<64x16x4xf32, strided<[?, ?, ?], offset: ?>>) -> memref<64x16x4xf32, strided<[64, 4, 1]>>
+    %54 = "memref.cast"(%51) : (memref<4xf32>) -> memref<*xf32>
+    %55 = "memref.cast"(%54) : (memref<*xf32>) -> memref<4xf32>
+    %56 = "memref.cast"(%arg40) : (memref<4x1x8xf32, strided<[32, 16, 1]>>) -> memref<4x?x8xf32, strided<[32, 8, 1]>>
+    %57 = "memref.cast"(%arg41) : (memref<4x?x8xf32, strided<[32, 8, 1]>>) -> memref<4x1x8xf32, strided<[32, 16, 1]>>
+    %58 = "memref.cast"(%54) : (memref<*xf32>) -> memref<*xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<*xf32, 4>) -> (), sym_name = "unranked_memref_roundtrip", sym_visibility = "private"}> ({
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<4x4xi32>, index) -> (), sym_name = "load_store_prefetch"}> ({
+  ^bb0(%arg35: memref<4x4xi32>, %arg36: index):
+    %48 = "memref.load"(%arg35, %arg36, %arg36) : (memref<4x4xi32>, index, index) -> i32
+    %49 = "memref.load"(%arg35, %arg36, %arg36) : (memref<4x4xi32>, index, index) -> i32
+    "memref.prefetch"(%arg35, %arg36, %arg36) <{isDataCache = true, isWrite = true, localityHint = 1 : i32}> : (memref<4x4xi32>, index, index) -> ()
+    "memref.prefetch"(%arg35, %arg36, %arg36) <{isDataCache = false, isWrite = false, localityHint = 3 : i32}> : (memref<4x4xi32>, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<i32>, memref<i32>, memref<i32>) -> (), sym_name = "zero_dim_no_idx"}> ({
+  ^bb0(%arg32: memref<i32>, %arg33: memref<i32>, %arg34: memref<i32>):
+    %47 = "memref.load"(%arg32) : (memref<i32>) -> i32
+    "memref.store"(%47, %arg33) : (i32, memref<i32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<4xi32>) -> (), sym_name = "load_store_alignment"}> ({
+  ^bb0(%arg31: memref<4xi32>):
+    %45 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %46 = "memref.load"(%arg31, %45) <{alignment = 16 : i64}> : (memref<4xi32>, index) -> i32
+    "memref.store"(%46, %arg31, %45) <{alignment = 16 : i64}> : (i32, memref<4xi32>, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<4xi32>) -> (), sym_name = "load_invariant"}> ({
+  ^bb0(%arg30: memref<4xi32>):
+    %43 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %44 = "memref.load"(%arg30, %43) <{invariant = true}> : (memref<4xi32>, index) -> i32
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (index, index, index) -> (), sym_name = "memref_view"}> ({
+  ^bb0(%arg27: index, %arg28: index, %arg29: index):
+    %38 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<2048xi8>
+    %39 = "memref.view"(%38, %arg29, %arg27, %arg28) : (memref<2048xi8>, index, index, index) -> memref<?x?xf32>
+    %40 = "memref.view"(%38, %arg29, %arg28) : (memref<2048xi8>, index, index) -> memref<4x?xf32>
+    %41 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %42 = "memref.view"(%38, %41) : (memref<2048xi8>, index) -> memref<64x4xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<4x4xf16>) -> (), sym_name = "assume_alignment"}> ({
+  ^bb0(%arg26: memref<4x4xf16>):
+    %37 = "memref.assume_alignment"(%arg26) <{alignment = 16 : i32}> : (memref<4x4xf16>) -> memref<4x4xf16>
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<?xf16>, memref<?xf32>, memref<?xf64>) -> (memref<?xf16>, memref<?xf32>, memref<?xf64>), sym_name = "distinct_objects"}> ({
+  ^bb0(%arg23: memref<?xf16>, %arg24: memref<?xf32>, %arg25: memref<?xf64>):
+    %36:3 = "memref.distinct_objects"(%arg23, %arg24, %arg25) : (memref<?xf16>, memref<?xf32>, memref<?xf64>) -> (memref<?xf16>, memref<?xf32>, memref<?xf64>)
+    "func.return"(%36#0, %36#1, %36#2) : (memref<?xf16>, memref<?xf32>, memref<?xf64>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<3x4x5xf32>, tensor<3x4x5xf32>, tensor<3x?x5xf32>, memref<30x20xf32, strided<[4000, 2], offset: 100>>, memref<1x5xf32, strided<[5, 1], offset: ?>>, memref<f32>, memref<3x4x5xf32, strided<[240, 60, 10]>>, memref<1x2049xi64, strided<[?, ?], offset: ?>>, memref<1x1x1024xi8, strided<[40960, 4096, 1]>>, memref<24x1x1x1024xi8, strided<[40960, 40960, 4096, 1]>>) -> (), sym_name = "expand_collapse_shape_static"}> ({
+  ^bb0(%arg13: memref<3x4x5xf32>, %arg14: tensor<3x4x5xf32>, %arg15: tensor<3x?x5xf32>, %arg16: memref<30x20xf32, strided<[4000, 2], offset: 100>>, %arg17: memref<1x5xf32, strided<[5, 1], offset: ?>>, %arg18: memref<f32>, %arg19: memref<3x4x5xf32, strided<[240, 60, 10]>>, %arg20: memref<1x2049xi64, strided<[?, ?], offset: ?>>, %arg21: memref<1x1x1024xi8, strided<[40960, 4096, 1]>>, %arg22: memref<24x1x1x1024xi8, strided<[40960, 40960, 4096, 1]>>):
+    %14 = "memref.collapse_shape"(%arg13) <{reassociation = [[0, 1], [2]]}> : (memref<3x4x5xf32>) -> memref<12x5xf32>
+    %15 = "memref.expand_shape"(%14) <{reassociation = [[0, 1], [2]], static_output_shape = array<i64: 3, 4, 5>}> : (memref<12x5xf32>) -> memref<3x4x5xf32>
+    %16 = "memref.collapse_shape"(%arg13) <{reassociation = [[0], [1, 2]]}> : (memref<3x4x5xf32>) -> memref<3x20xf32>
+    %17 = "memref.expand_shape"(%16) <{reassociation = [[0], [1, 2]], static_output_shape = array<i64: 3, 4, 5>}> : (memref<3x20xf32>) -> memref<3x4x5xf32>
+    %18 = "memref.collapse_shape"(%arg13) <{reassociation = [[0, 1, 2]]}> : (memref<3x4x5xf32>) -> memref<60xf32>
+    %19 = "memref.expand_shape"(%18) <{reassociation = [[0, 1, 2]], static_output_shape = array<i64: 3, 4, 5>}> : (memref<60xf32>) -> memref<3x4x5xf32>
+    %20 = "memref.expand_shape"(%arg18) <{reassociation = [], static_output_shape = array<i64: 1, 1>}> : (memref<f32>) -> memref<1x1xf32>
+    %21 = "memref.expand_shape"(%arg16) <{reassociation = [[0], [1, 2]], static_output_shape = array<i64: 30, 4, 5>}> : (memref<30x20xf32, strided<[4000, 2], offset: 100>>) -> memref<30x4x5xf32, strided<[4000, 10, 2], offset: 100>>
+    %22 = "memref.expand_shape"(%arg16) <{reassociation = [[0, 1], [2]], static_output_shape = array<i64: 2, 15, 20>}> : (memref<30x20xf32, strided<[4000, 2], offset: 100>>) -> memref<2x15x20xf32, strided<[60000, 4000, 2], offset: 100>>
+    %23 = "memref.expand_shape"(%arg17) <{reassociation = [[0], [1, 2]], static_output_shape = array<i64: 1, 1, 5>}> : (memref<1x5xf32, strided<[5, 1], offset: ?>>) -> memref<1x1x5xf32, strided<[5, 5, 1], offset: ?>>
+    %24 = "memref.collapse_shape"(%arg19) <{reassociation = [[0, 1], [2]]}> : (memref<3x4x5xf32, strided<[240, 60, 10]>>) -> memref<12x5xf32, strided<[60, 10]>>
+    %25 = "memref.collapse_shape"(%arg20) <{reassociation = [[0, 1]]}> : (memref<1x2049xi64, strided<[?, ?], offset: ?>>) -> memref<2049xi64, strided<[?], offset: ?>>
+    %26 = "memref.collapse_shape"(%arg21) <{reassociation = [[0, 1, 2]]}> : (memref<1x1x1024xi8, strided<[40960, 4096, 1]>>) -> memref<1024xi8, strided<[1]>>
+    %27 = "memref.collapse_shape"(%arg22) <{reassociation = [[0], [1, 2, 3]]}> : (memref<24x1x1x1024xi8, strided<[40960, 40960, 4096, 1]>>) -> memref<24x1024xi8, strided<[40960, 1]>>
+    %28 = "memref.expand_shape"(%arg13) <{reassociation = [[0, 1], [2], [3, 4]], static_output_shape = array<i64: 1, 3, 4, 1, 5>}> : (memref<3x4x5xf32>) -> memref<1x3x4x1x5xf32>
+    %29 = "memref.collapse_shape"(%28) <{reassociation = [[0, 1], [2], [3, 4]]}> : (memref<1x3x4x1x5xf32>) -> memref<3x4x5xf32>
+    %30 = "tensor.expand_shape"(%arg14) <{reassociation = [[0, 1], [2], [3, 4]], static_output_shape = array<i64: 1, 3, 4, 1, 5>}> : (tensor<3x4x5xf32>) -> tensor<1x3x4x1x5xf32>
+    %31 = "tensor.collapse_shape"(%30) <{reassociation = [[0, 1], [2], [3, 4]]}> : (tensor<1x3x4x1x5xf32>) -> tensor<3x4x5xf32>
+    %32 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %33 = "tensor.dim"(%arg15, %32) : (tensor<3x?x5xf32>, index) -> index
+    %34 = "tensor.expand_shape"(%arg15, %33) <{reassociation = [[0, 1], [2], [3, 4]], static_output_shape = array<i64: 1, 3, -9223372036854775808, 1, 5>}> : (tensor<3x?x5xf32>, index) -> tensor<1x3x?x1x5xf32>
+    %35 = "tensor.collapse_shape"(%34) <{reassociation = [[0], [1, 2], [3, 4]]}> : (tensor<1x3x?x1x5xf32>) -> tensor<1x?x5xf32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<?x?x?xf32>, memref<?x?x?xf32, strided<[?, ?, 1]>>, memref<?x?x?xf32, strided<[?, ?, 1], offset: ?>>, memref<?x42xf32, strided<[42, 1]>>, index, index, index, memref<4x?x4xf32>, memref<1x1x18x?xf32, strided<[?, ?, ?, 1], offset: ?>>, memref<3x3x1x96xf32, strided<[288, 96, 96, 1], offset: 864>>) -> (), sym_name = "expand_collapse_shape_dynamic"}> ({
+  ^bb0(%arg3: memref<?x?x?xf32>, %arg4: memref<?x?x?xf32, strided<[?, ?, 1]>>, %arg5: memref<?x?x?xf32, strided<[?, ?, 1], offset: ?>>, %arg6: memref<?x42xf32, strided<[42, 1]>>, %arg7: index, %arg8: index, %arg9: index, %arg10: memref<4x?x4xf32>, %arg11: memref<1x1x18x?xf32, strided<[?, ?, ?, 1], offset: ?>>, %arg12: memref<3x3x1x96xf32, strided<[288, 96, 96, 1], offset: 864>>):
+    %3 = "memref.collapse_shape"(%arg3) <{reassociation = [[0, 1], [2]]}> : (memref<?x?x?xf32>) -> memref<?x?xf32>
+    %4 = "memref.expand_shape"(%3, %arg7, %arg8) <{reassociation = [[0, 1], [2]], static_output_shape = array<i64: -9223372036854775808, 4, -9223372036854775808>}> : (memref<?x?xf32>, index, index) -> memref<?x4x?xf32>
+    %5 = "memref.collapse_shape"(%arg4) <{reassociation = [[0, 1], [2]]}> : (memref<?x?x?xf32, strided<[?, ?, 1]>>) -> memref<?x?xf32, strided<[?, 1]>>
+    %6 = "memref.expand_shape"(%5, %arg7, %arg8) <{reassociation = [[0, 1], [2]], static_output_shape = array<i64: -9223372036854775808, 4, -9223372036854775808>}> : (memref<?x?xf32, strided<[?, 1]>>, index, index) -> memref<?x4x?xf32, strided<[?, ?, 1]>>
+    %7 = "memref.collapse_shape"(%arg5) <{reassociation = [[0, 1], [2]]}> : (memref<?x?x?xf32, strided<[?, ?, 1], offset: ?>>) -> memref<?x?xf32, strided<[?, 1], offset: ?>>
+    %8 = "memref.expand_shape"(%7, %arg7, %arg8) <{reassociation = [[0, 1], [2]], static_output_shape = array<i64: -9223372036854775808, 4, -9223372036854775808>}> : (memref<?x?xf32, strided<[?, 1], offset: ?>>, index, index) -> memref<?x4x?xf32, strided<[?, ?, 1], offset: ?>>
+    %9 = "memref.collapse_shape"(%arg6) <{reassociation = [[0, 1]]}> : (memref<?x42xf32, strided<[42, 1]>>) -> memref<?xf32, strided<[1]>>
+    %10 = "memref.expand_shape"(%9, %arg9) <{reassociation = [[0, 1]], static_output_shape = array<i64: -9223372036854775808, 42>}> : (memref<?xf32, strided<[1]>>, index) -> memref<?x42xf32>
+    %11 = "memref.expand_shape"(%arg10, %arg7) <{reassociation = [[0, 1], [2], [3, 4]], static_output_shape = array<i64: 2, 2, -9223372036854775808, 2, 2>}> : (memref<4x?x4xf32>, index) -> memref<2x2x?x2x2xf32>
+    %12 = "memref.collapse_shape"(%arg11) <{reassociation = [[0, 1], [2], [3]]}> : (memref<1x1x18x?xf32, strided<[?, ?, ?, 1], offset: ?>>) -> memref<1x18x?xf32, strided<[?, ?, 1], offset: ?>>
+    %13 = "memref.collapse_shape"(%arg12) <{reassociation = [[0], [1, 2, 3]]}> : (memref<3x3x1x96xf32, strided<[288, 96, 96, 1], offset: 864>>) -> memref<3x288xf32, strided<[288, 1], offset: 864>>
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<1x1xf32>, memref<f32>) -> (memref<f32>, memref<1x1xf32>), sym_name = "expand_collapse_shape_zero_dim"}> ({
+  ^bb0(%arg1: memref<1x1xf32>, %arg2: memref<f32>):
+    %1 = "memref.collapse_shape"(%arg1) <{reassociation = []}> : (memref<1x1xf32>) -> memref<f32>
+    %2 = "memref.expand_shape"(%1) <{reassociation = [], static_output_shape = array<i64: 1, 1>}> : (memref<f32>) -> memref<1x1xf32>
+    "func.return"(%1, %2) : (memref<f32>, memref<1x1xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (memref<?x?x?x4x?xf32>) -> memref<?x?x?xf32>, sym_name = "collapse_shape_to_dynamic"}> ({
+  ^bb0(%arg0: memref<?x?x?x4x?xf32>):
+    %0 = "memref.collapse_shape"(%arg0) <{reassociation = [[0], [1], [2, 3, 4]]}> : (memref<?x?x?x4x?xf32>) -> memref<?x?x?xf32>
+    "func.return"(%0) : (memref<?x?x?xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

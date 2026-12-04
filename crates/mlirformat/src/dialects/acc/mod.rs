@@ -3827,5 +3827,84 @@ acc.set default_async(%i32Value : i32)
 "#,
             error: r#"'arith.addi' op using value defined outside the region"#,
         }
+        accept acc_rule_cover_7 {
+            input: r#"func.func @privatize_inside_compute_region(%data : memref<64xf32>) {
+  %copy = acc.copyin varPtr(%data : memref<64xf32>) -> memref<64xf32>
+  acc.kernel_environment dataOperands(%copy : memref<64xf32>) {
+    %c64_kw = arith.constant 64 : index
+    %w = acc.par_width %c64_kw {par_dim = #acc.par_dim<thread_x>}
+    acc.compute_region launch(%lw = %w) ins(%d = %copy) : (memref<64xf32>) {
+      %priv = acc.privatize [#acc<par_dims[thread_x]>] : () -> !acc.private_type<memref<f32>>
+      %c0 = arith.constant 0 : index
+      %c1 = arith.constant 1 : index
+      %ub = arith.constant 64 : index
+      scf.parallel (%iv) = (%c0) to (%ub) step (%c1) {
+        %acc = acc.private_local %priv : (!acc.private_type<memref<f32>>) -> memref<f32>
+        %v = memref.load %d[%iv] : memref<64xf32>
+        memref.store %v, %acc[] : memref<f32>
+        scf.reduce
+      } {acc.par_dims = #acc<par_dims[thread_x]>}
+    } {origin = "acc.parallel"}
+  }
+  acc.delete accPtr(%copy : memref<64xf32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @privatize_inside_compute_region(%arg0: memref<64xf32>) {
+    %0 = acc.copyin varPtr(%arg0 : memref<64xf32>) -> memref<64xf32>
+    acc.kernel_environment dataOperands(%0 : memref<64xf32>) {
+      %c64 = arith.constant 64 : index
+      %1 = acc.par_width %c64 {par_dim = #acc.par_dim<thread_x>}
+      acc.compute_region launch(%arg1 = %1) ins(%arg2 = %0) : (memref<64xf32>) {
+        %2 = acc.privatize [#acc<par_dims[thread_x]>] : () -> !acc.private_type<memref<f32>>
+        %c0 = arith.constant 0 : index
+        %c1 = arith.constant 1 : index
+        %c64_0 = arith.constant 64 : index
+        scf.parallel (%arg3) = (%c0) to (%c64_0) step (%c1) {
+          %3 = acc.private_local %2 : (!acc.private_type<memref<f32>>) -> memref<f32>
+          %4 = memref.load %arg2[%arg3] : memref<64xf32>
+          memref.store %4, %3[] : memref<f32>
+          scf.reduce 
+        } {acc.par_dims = #acc<par_dims[thread_x]>}
+        acc.yield
+      } {origin = "acc.parallel"}
+    }
+    acc.delete accPtr(%0 : memref<64xf32>)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<64xf32>) -> (), sym_name = "privatize_inside_compute_region"}> ({
+  ^bb0(%arg0: memref<64xf32>):
+    %0 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<64xf32>) -> memref<64xf32>
+    "acc.kernel_environment"(%0) <{operandSegmentSizes = array<i32: 1, 0, 0, 0>}> ({
+      %1 = "arith.constant"() <{value = 64 : index}> : () -> index
+      %2 = "acc.par_width"(%1) <{par_dim = #acc.par_dim<thread_x>}> : (index) -> index
+      "acc.compute_region"(%2, %0) <{operandSegmentSizes = array<i32: 1, 1, 0>, origin = "acc.parallel"}> ({
+      ^bb0(%arg1: index, %arg2: memref<64xf32>):
+        %3 = "acc.privatize"() <{par_dims = #acc<par_dims[thread_x]>}> : () -> !acc.private_type<memref<f32>>
+        %4 = "arith.constant"() <{value = 0 : index}> : () -> index
+        %5 = "arith.constant"() <{value = 1 : index}> : () -> index
+        %6 = "arith.constant"() <{value = 64 : index}> : () -> index
+        "scf.parallel"(%4, %6, %5) <{operandSegmentSizes = array<i32: 1, 1, 1, 0>}> ({
+        ^bb0(%arg3: index):
+          %7 = "acc.private_local"(%3) : (!acc.private_type<memref<f32>>) -> memref<f32>
+          %8 = "memref.load"(%arg2, %arg3) : (memref<64xf32>, index) -> f32
+          "memref.store"(%8, %7) : (f32, memref<f32>) -> ()
+          "scf.reduce"() : () -> ()
+        }) {acc.par_dims = #acc<par_dims[thread_x]>} : (index, index, index) -> ()
+        "acc.yield"() : () -> ()
+      }) : (index, memref<64xf32>) -> ()
+    }) : (memref<64xf32>) -> ()
+    "acc.delete"(%0) <{dataClause = #acc<data_clause acc_delete>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0>, structured = true}> : (memref<64xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }
