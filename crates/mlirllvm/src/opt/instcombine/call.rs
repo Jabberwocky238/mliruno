@@ -1,7 +1,7 @@
 //! Calls in `instcombine` (LLVM's `visitCallBase`), the part of it there is: a pointer argument
 //! known not to be null gets `nonnull`, a library function's call what `libcall` makes of it; an `llvm.stackrestore` with nothing to undo goes.
 //!
-//! Not (yet): `isKnownNonZero` from dominating conditions, `!nonnull` loads, offsets that
+//! Not (yet): `!nonnull` loads, a phi's incoming values, offsets that
 //! cannot wrap to null, the rest of `visitCallBase`.
 
 use alloc::string::String;
@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 
 use super::{Act, Combiner};
 use super::super::simplify::pure_call;
-use crate::ir::{Attr, CastOp, ConstKind, Constant, Function, InstId, Op, Type, Value};
+use crate::ir::{Attr, BinOp, CastOp, ConstKind, Constant, Function, IPred, InstId, Op, Type, Value};
 
 /// The intrinsics whose first two arguments commute (`Commutative` in LLVM's `Intrinsics.td`).
 const COMMUTATIVE: &[&str] = &[
@@ -20,6 +20,9 @@ const COMMUTATIVE: &[&str] = &[
 
 /// LLVM's `MaxAnalysisRecursionDepth`.
 const MAX_DEPTH: u32 = 6;
+
+/// LLVM's `DomConditionsMaxUses`.
+const DOM_CONDITIONS_MAX_USES: usize = 20;
 
 impl Combiner<'_> {
     /// LLVM's `visitCallBase`, the part of it there is: the allocation's size and the arguments
@@ -221,6 +224,107 @@ impl Combiner<'_> {
 
     /// LLVM's `isKnownNonZero` of a pointer, the part of it there is.
     fn non_null(&self, v: &Value, depth: u32) -> bool {
+        self.non_null_operator(v, depth) || self.non_null_dominated(v)
+    }
+
+    /// Whether instruction `a` dominates `b`.
+    fn inst_dominates(&self, a: InstId, b: InstId) -> bool {
+        let (Some(ab), Some(bb)) = (self.block[a.0 as usize], self.block[b.0 as usize]) else {
+            return false;
+        };
+        if ab != bb {
+            return self.dt.dominates(ab, bb);
+        }
+        let insts = &self.f.block(ab).insts;
+        let pos = |x: InstId| insts.iter().position(|&y| y == x);
+        pos(a) < pos(b)
+    }
+
+    /// LLVM's `isKnownNonNullFromDominatingCondition` at the instruction visited: a load or
+    /// store through it, or a `nonnull` argument of a call, dominating; or a comparison of it
+    /// with null whose branch's not-null edge dominates.
+    fn non_null_dominated(&self, v: &Value) -> bool {
+        let users: Vec<InstId> = match v {
+            Value::Inst(d) => self.users_of(*d),
+            // the users at the start still using it, newest first
+            Value::Arg(k) => self
+                .arg_users
+                .get(*k as usize)
+                .map(|u| {
+                    u.iter()
+                        .rev()
+                        .copied()
+                        .filter(|&x| !self.dead[x.0 as usize] && self.f.inst(x).args.contains(v))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            _ => return false,
+        };
+        let ctx = self.at;
+        let Some(cb) = self.block[ctx.0 as usize] else {
+            return false;
+        };
+        let null_defined = self.null_defined() || !matches!(self.f.value_type(v), Type::Ptr(0));
+        for u in users.into_iter().take(DOM_CONDITIONS_MAX_USES) {
+            let inst = self.f.inst(u);
+            match &inst.op {
+                Op::Call(_) => {
+                    let nonnull = (1..inst.args.len())
+                        .any(|k| inst.args[k] == *v && self.param_has(u, k - 1, "nonnull"));
+                    if nonnull && self.inst_dominates(u, ctx) {
+                        return true;
+                    }
+                }
+                Op::Load { .. } if !null_defined && inst.args[0] == *v => {
+                    if self.inst_dominates(u, ctx) {
+                        return true;
+                    }
+                }
+                Op::Store { .. } if !null_defined && inst.args[1] == *v => {
+                    if self.inst_dominates(u, ctx) {
+                        return true;
+                    }
+                }
+                Op::ICmp(pred @ (IPred::Eq | IPred::Ne), _) => {
+                    let other = if inst.args[0] == *v { &inst.args[1] } else { &inst.args[0] };
+                    if !matches!(other, Value::Const(Constant { kind: ConstKind::Null, .. })) {
+                        continue;
+                    }
+                    let if_true = *pred == IPred::Ne;
+                    let mut work = self.users_of(u);
+                    let mut seen: Vec<InstId> = work.clone();
+                    while let Some(c) = work.pop() {
+                        let ci = self.f.inst(c);
+                        // through a logical `and` when not null if true
+                        let and = match &ci.op {
+                            Op::Bin(BinOp::And, _) => true,
+                            Op::Select(_) => ci.args[2] == Value::Const(Constant::bool(false)),
+                            _ => false,
+                        };
+                        if if_true && and && self.f.value_type(&Value::Inst(c)) == Type::I1 {
+                            for x in self.users_of(c) {
+                                if !seen.contains(&x) {
+                                    seen.push(x);
+                                    work.push(x);
+                                }
+                            }
+                            continue;
+                        }
+                        if let Op::CondBr(t, e) = ci.op
+                            && let Some(b) = self.block[c.0 as usize]
+                            && self.edge_dominates(b, if if_true { t } else { e }, cb)
+                        {
+                            return true;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn non_null_operator(&self, v: &Value, depth: u32) -> bool {
         let space0 = matches!(self.f.value_type(v), Type::Ptr(0));
         match v {
             Value::Const(Constant {
@@ -274,6 +378,10 @@ impl Combiner<'_> {
                     Op::Call(c) => {
                         let has = |kw: &str| c.attrs.ret.get(kw).is_some();
                         has("nonnull") || (has("dereferenceable") && space0 && !self.null_defined())
+                    }
+                    Op::Select(_) if depth < MAX_DEPTH => {
+                        self.non_null(&inst.args[1], depth + 1)
+                            && self.non_null(&inst.args[2], depth + 1)
                     }
                     Op::Cast(CastOp::BitCast, _) if depth < MAX_DEPTH => {
                         self.non_null(&inst.args[0], depth + 1)

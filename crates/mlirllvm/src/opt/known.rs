@@ -284,7 +284,79 @@ impl Known {
         }
     }
 
-    /// LLVM's `computeForAddSub` (without what `nsw` and `nuw` add).
+    /// LLVM's `computeForAddSub` with what `nsw` and `nuw` add.
+    pub(super) fn add_sub_wrap(add: bool, nsw: bool, nuw: bool, l: &Known, r: &Known) -> Known {
+        let w = l.w;
+        let mut k = Known::add_sub(add, l, r);
+        if !nsw && !nuw {
+            return k;
+        }
+        // the bits [lo, hi)
+        let bits = |lo: u32, hi: u32| mask(hi) & !mask(lo);
+        // leading ones / zeros of `v` in `n` bits
+        let lead_ones = |v: u128, n: u32| (!v & mask(n)).leading_zeros().saturating_sub(128 - n);
+        let lead_zeros = |v: u128, n: u32| (v & mask(n)).leading_zeros().saturating_sub(128 - n);
+        let all = mask(w);
+        if nuw {
+            if add {
+                let min = l.min().checked_add(r.min()).filter(|&m| m <= all).unwrap_or(all);
+                if nsw {
+                    let nb = lead_ones(min, w - 1);
+                    k.one |= bits(w - 1 - nb, w - 1);
+                }
+                k.one |= high(w, lead_ones(min, w));
+            } else {
+                let max = l.max().saturating_sub(r.min());
+                if nsw {
+                    let nb = lead_zeros(max, w - 1);
+                    k.zero |= bits(w - 1 - nb, w - 1);
+                }
+                k.zero |= high(w, lead_zeros(max, w));
+            }
+        }
+        if nsw {
+            let s = |v: u128| crate::ir::sign_extend(v, w);
+            let (smin, smax) = if w >= 128 {
+                (i128::MIN, i128::MAX)
+            } else {
+                (-(1i128 << (w - 1)), (1i128 << (w - 1)) - 1)
+            };
+            let sat = |v: Option<i128>, neg: bool| match v {
+                Some(v) => v.clamp(smin, smax),
+                None if neg => smin,
+                None => smax,
+            };
+            let (min, max) = if add {
+                (
+                    sat(s(l.smin()).checked_add(s(r.smin())), s(l.smin()) < 0),
+                    sat(s(l.smax()).checked_add(s(r.smax())), s(l.smax()) < 0),
+                )
+            } else {
+                (
+                    sat(s(l.smin()).checked_sub(s(r.smax())), s(l.smin()) < 0),
+                    sat(s(l.smax()).checked_sub(s(r.smin())), s(l.smax()) < 0),
+                )
+            };
+            let sign = 1u128 << (w - 1);
+            if min >= 0 {
+                let nb = lead_ones(min as u128, w - 1);
+                k.one |= bits(w - 1 - nb, w - 1);
+                k.zero |= sign;
+            }
+            if max < 0 {
+                let nb = lead_zeros(max as u128, w - 1);
+                k.zero |= bits(w - 1 - nb, w - 1);
+                k.one |= sign;
+            }
+        }
+        if k.zero & k.one != 0 {
+            k.zero = all;
+            k.one = 0;
+        }
+        k
+    }
+
+    /// LLVM's `computeForAddSub` without what `nsw` and `nuw` add.
     pub(super) fn add_sub(add: bool, l: &Known, r: &Known) -> Known {
         if l.is_unknown() && r.is_unknown() {
             return Known::unknown(l.w);
@@ -393,8 +465,8 @@ fn compute(f: &Function, v: &Value, depth: u32, cx: Option<&Cx<'_>>) -> Known {
                 one: (x.zero & y.one) | (x.one & y.zero),
             }
         }
-        Op::Bin(BinOp::Add, _) => Known::add_sub(true, &a(0), &a(1)),
-        Op::Bin(BinOp::Sub, _) => Known::add_sub(false, &a(0), &a(1)),
+        Op::Bin(BinOp::Add, fl) => Known::add_sub_wrap(true, fl.int.nsw, fl.int.nuw, &a(0), &a(1)),
+        Op::Bin(BinOp::Sub, fl) => Known::add_sub_wrap(false, fl.int.nsw, fl.int.nuw, &a(0), &a(1)),
         Op::Bin(BinOp::Mul, fl) => {
             let (x, y) = (a(0), a(1));
             if x.is_constant() && y.is_constant() {

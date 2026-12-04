@@ -83,6 +83,8 @@ struct Combiner<'f> {
     dt: DomTree,
     /// Each instruction's users, once per use, the newest last.
     users: Vec<Vec<InstId>>,
+    /// Each argument's users at the start, once per use (some may no longer use it).
+    arg_users: Vec<Vec<InstId>>,
     block: Vec<Option<BlockId>>,
     dead: Vec<bool>,
     list: Vec<Option<InstId>>,
@@ -117,11 +119,18 @@ impl<'f> Combiner<'f> {
         let n = f.insts.len();
         let mut users = vec![Vec::new(); n];
         let mut block = vec![None; n];
+        let mut arg_users = vec![Vec::new(); f.params.len()];
         for (b, i) in f.walk() {
             block[i.0 as usize] = Some(b);
             for a in &f.inst(i).args {
-                if let Value::Inst(d) = a {
-                    users[d.0 as usize].push(i);
+                match a {
+                    Value::Inst(d) => users[d.0 as usize].push(i),
+                    Value::Arg(k) => {
+                        if let Some(u) = arg_users.get_mut(*k as usize) {
+                            u.push(i);
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
@@ -131,6 +140,7 @@ impl<'f> Combiner<'f> {
             layout,
             dt,
             users,
+            arg_users,
             block,
             dead: vec![false; n],
             list: Vec::new(),
@@ -1276,6 +1286,10 @@ impl<'f> Combiner<'f> {
                 return new(pred, a, b);
             }
         }
+        let samesign = matches!(self.f.inst(i).op, Op::ICmp(_, true));
+        if let Some(a) = self.icmp_binop_const(i, pred, samesign) {
+            return a;
+        }
         // foldIRemByPowerOfTwoToBitTest: (X % 2^k) ==/!= 0 -> (X & (2^k - 1)) ==/!= 0
         if matches!(pred, IPred::Eq | IPred::Ne)
             && int_of(&y).is_some_and(|(_, c)| c == 0)
@@ -1373,7 +1387,12 @@ impl<'f> Combiner<'f> {
             nf.int.nuw = if add {
                 w < 128 && l.max() + r.max() <= ones(w)
             } else {
-                l.min() >= r.max()
+                // computeOverflowForUnsignedSub: a dominating condition, then the ranges
+                let (x, y) = (self.arg(i, 0), self.arg(i, 1));
+                match self.implied_by_dom(IPred::Uge, &x, &y) {
+                    Some(c) => c,
+                    None => l.min() >= r.max(),
+                }
             };
         }
         if nf == flags {
@@ -1981,6 +2000,15 @@ mod tests {
             "instcombine",
             include_str!("../../tests/opt/instcombine/narrow.ll"),
             include_str!("../../tests/opt/instcombine/narrow.expected.ll"),
+        );
+    }
+
+    #[test]
+    fn implied() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/implied.ll"),
+            include_str!("../../tests/opt/instcombine/implied.expected.ll"),
         );
     }
 }

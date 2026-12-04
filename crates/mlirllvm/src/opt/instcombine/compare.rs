@@ -39,7 +39,259 @@ fn icmp(p: IPred, a: Value, b: Value) -> Act {
     }))
 }
 
+/// What a predicate says of `x` against `y`: its signedness (`None` for an equality) and the
+/// outcomes it holds for (less, equal, greater, bits 0 to 2).
+fn outcomes(p: IPred) -> (Option<bool>, u8) {
+    match p {
+        IPred::Eq => (None, 0b010),
+        IPred::Ne => (None, 0b101),
+        IPred::Ult => (Some(false), 0b001),
+        IPred::Ule => (Some(false), 0b011),
+        IPred::Ugt => (Some(false), 0b100),
+        IPred::Uge => (Some(false), 0b110),
+        IPred::Slt => (Some(true), 0b001),
+        IPred::Sle => (Some(true), 0b011),
+        IPred::Sgt => (Some(true), 0b100),
+        IPred::Sge => (Some(true), 0b110),
+    }
+}
+
+/// LLVM's `ICmpInst::isImpliedByMatchingCmp`: whether `x l y` makes `x r y` true or false.
+fn implied_by_matching(l: IPred, r: IPred) -> Option<bool> {
+    let ((ls, lm), (rs, rm)) = (outcomes(l), outcomes(r));
+    if ls.is_some() && rs.is_some() && ls != rs {
+        return None;
+    }
+    if lm & !rm == 0 {
+        Some(true)
+    } else if lm & rm == 0 {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 impl Combiner<'_> {
+    /// The rest of LLVM's `foldICmpAddConstant`, the part of it there is: `icmp pred (add X,
+    /// C2), C` with `C - C2`'s range one side open; the offset made a sign change; a range check
+    /// of an `add` of one use the `ult` form.
+    fn icmp_add_const(&mut self, add: InstId, pred: IPred, x: Value, w: u32, c: u128, k: u128) -> Option<Act> {
+        let max = ones(w);
+        let konst = |v: u128| Value::Const(Constant::int(w, v & max));
+        let cr = Range::exact_icmp(pred, w, c);
+        if !cr.is_full() && !cr.is_empty() {
+            let (lower, upper) = (cr.lower().wrapping_sub(k) & max, cr.upper().wrapping_sub(k) & max);
+            let sign = 1u128 << (w - 1);
+            let signed = matches!(pred, IPred::Sgt | IPred::Sge | IPred::Slt | IPred::Sle);
+            if signed {
+                if lower == sign {
+                    return Some(icmp(IPred::Slt, x, konst(upper)));
+                }
+                if upper == sign {
+                    return Some(icmp(IPred::Sge, x, konst(lower)));
+                }
+            } else {
+                if lower == 0 {
+                    return Some(icmp(IPred::Ult, x, konst(upper)));
+                }
+                if upper == 0 {
+                    return Some(icmp(IPred::Uge, x, konst(lower)));
+                }
+            }
+        }
+        let (smax, smin) = (max >> 1, 1u128 << (w - 1));
+        match pred {
+            IPred::Ugt if c == k.wrapping_add(smax) & max => {
+                return Some(icmp(IPred::Slt, x, konst(k.wrapping_neg())));
+            }
+            IPred::Ult if c == k.wrapping_add(smin) & max => {
+                return Some(icmp(IPred::Sgt, x, konst(!k)));
+            }
+            IPred::Sgt if c == k.wrapping_sub(1) & max => {
+                return Some(icmp(IPred::Ult, x, konst(smax.wrapping_sub(c))));
+            }
+            IPred::Slt if c == k => return Some(icmp(IPred::Ugt, x, konst(c ^ smax))),
+            _ => {}
+        }
+        if self.users[add.0 as usize].len() != 1 {
+            return None;
+        }
+        let and = |s: &mut Self, m: u128| {
+            s.build(Op::Bin(BinOp::And, Flags::default()), Type::Int(w), vec![x.clone(), konst(m)], "")
+        };
+        if pred == IPred::Ult && c.is_power_of_two() && k & (c - 1) == 0 {
+            let a = and(self, c.wrapping_neg());
+            return Some(icmp(IPred::Eq, a, konst(k.wrapping_neg())));
+        }
+        if pred == IPred::Ult && k.is_power_of_two() && c == k.wrapping_neg() & max {
+            let a = and(self, c);
+            return Some(icmp(IPred::Ne, a, konst(c.wrapping_mul(2))));
+        }
+        if pred == IPred::Ugt && (c.wrapping_add(1) & max).is_power_of_two() && k & c == 0 {
+            let a = and(self, !c);
+            return Some(icmp(IPred::Ne, a, konst(k.wrapping_neg())));
+        }
+        if pred == IPred::Ugt {
+            let a = self.build(
+                Op::Bin(BinOp::Add, Flags::default()),
+                Type::Int(w),
+                vec![x.clone(), konst(k.wrapping_sub(c).wrapping_sub(1))],
+                "",
+            );
+            return Some(icmp(IPred::Ult, a, konst(!c)));
+        }
+        None
+    }
+
+    /// LLVM's `isImpliedByDomCondition` at the instruction visited, the part of it there is:
+    /// the condition of the branch of the block's single predecessor, a comparison, with a
+    /// common operand and a constant (`isImpliedCondCommonOperandWithCR`), or the same
+    /// operands (`isImpliedByMatchingCmp`).
+    pub(super) fn implied_by_dom(&self, pred: IPred, lhs: &Value, rhs: &Value) -> Option<bool> {
+        let b = self.block[self.at.0 as usize]?;
+        let &[p] = self.dt.preds(b) else {
+            return None;
+        };
+        let br = self.f.terminator(p)?;
+        let Op::CondBr(t, e) = self.f.inst(br).op else {
+            return None;
+        };
+        if t == e {
+            return None;
+        }
+        let c = self.f.inst(br).args[0].as_inst()?;
+        let Op::ICmp(lp, _) = self.f.inst(c).op else {
+            return None;
+        };
+        let mut lp = if t == b { lp } else { lp.inverse() };
+        let (mut l0, mut l1) = (self.arg(c, 0), self.arg(c, 1));
+        let (mut rp, mut r0, mut r1) = (pred, lhs.clone(), rhs.clone());
+        if l0 == r1 {
+            core::mem::swap(&mut r0, &mut r1);
+            rp = rp.swapped();
+        }
+        if r0 == l1 {
+            core::mem::swap(&mut l0, &mut l1);
+            lp = lp.swapped();
+        }
+        if l1 == r1 && (l0 != r0 || l0.as_const().is_some()) {
+            core::mem::swap(&mut l0, &mut l1);
+            lp = lp.swapped();
+            core::mem::swap(&mut r0, &mut r1);
+            rp = rp.swapped();
+        }
+        if l0 != r0 {
+            return None;
+        }
+        let (lc, rc) = (int_of(&l1), int_of(&r1));
+        if lc.is_some() || rc.is_some() {
+            let Type::Int(w) = self.f.value_type(&l0) else {
+                return None;
+            };
+            let cr = |c: Option<(u32, u128)>| c.map_or(Range::full(w), |(_, v)| Range::single(w, v));
+            let (lcr, rcr) = (cr(lc), cr(rc));
+            let allowed = Range::allowed_icmp(lp, &lcr);
+            if allowed.icmp(rp, &rcr) {
+                return Some(true);
+            }
+            if allowed.icmp(rp.inverse(), &rcr) {
+                return Some(false);
+            }
+            if lc.is_some() && rc.is_some() {
+                return None;
+            }
+        }
+        if l1 == r1 {
+            return implied_by_matching(lp, rp);
+        }
+        None
+    }
+
+    /// LLVM's `foldICmpBinOpWithConstant`, the part of it there is: `icmp (udiv X, C2), C` a
+    /// range check of `X` (`foldICmpDivConstant`, unsigned), `icmp (add nuw|nsw X, C2), C`
+    /// with `C - C2` (`foldICmpAddConstant`).
+    pub(super) fn icmp_binop_const(&mut self, i: InstId, pred: IPred, samesign: bool) -> Option<Act> {
+        let (w, c) = int_of(&self.arg(i, 1))?;
+        let d = self.arg(i, 0).as_inst()?;
+        let Op::Bin(op, flags) = self.f.inst(d).op else {
+            return None;
+        };
+        let (x, k) = (self.arg(d, 0), int_of(&self.arg(d, 1))?.1);
+        let konst = |v: u128| Value::Const(Constant::int(w, truncate(v, w)));
+        let max = ones(w);
+        match op {
+            BinOp::UDiv => {
+                if !matches!(pred, IPred::Eq | IPred::Ne | IPred::Ult | IPred::Ugt) || k <= 1 {
+                    return None;
+                }
+                let prod = c.wrapping_mul(k) & max;
+                let prod_ov = c.checked_mul(k).is_none_or(|p| p > max);
+                let size = if flags.int.exact { 1 } else { k };
+                let lo = prod;
+                let (hi, hi_ov) = if prod_ov {
+                    (0, true)
+                } else {
+                    match lo.checked_add(size) {
+                        Some(h) if h <= max => (h, false),
+                        _ => (0, true),
+                    }
+                };
+                let lo_ov = prod_ov;
+                Some(match pred {
+                    IPred::Eq | IPred::Ne => {
+                        let eq = pred == IPred::Eq;
+                        if lo_ov && hi_ov {
+                            return Some(self.replace(i, Value::Const(Constant::bool(!eq))));
+                        }
+                        if hi_ov {
+                            return Some(icmp(if eq { IPred::Uge } else { IPred::Ult }, x, konst(lo)));
+                        }
+                        if lo == 0 {
+                            return Some(icmp(if eq { IPred::Ult } else { IPred::Uge }, x, konst(hi)));
+                        }
+                        let name = format!("{}.off", value_name(self.f, &x));
+                        let off = self.build(
+                            Op::Bin(BinOp::Sub, Flags::default()),
+                            Type::Int(w),
+                            vec![x, konst(lo)],
+                            &name,
+                        );
+                        icmp(if eq { IPred::Ult } else { IPred::Uge }, off, konst(hi - lo))
+                    }
+                    IPred::Ult if lo_ov => self.replace(i, Value::Const(Constant::bool(true))),
+                    IPred::Ult => icmp(IPred::Ult, x, konst(lo)),
+                    _ if hi_ov => self.replace(i, Value::Const(Constant::bool(false))),
+                    _ => icmp(IPred::Uge, x, konst(hi)),
+                })
+            }
+            BinOp::Add => {
+                if matches!(pred, IPred::Eq | IPred::Ne) {
+                    return None;
+                }
+                if flags.int.nuw && matches!(pred, IPred::Ugt | IPred::Ult) && c >= k {
+                    return Some(icmp(pred, x, konst(c - k)));
+                }
+                // getPreferredSignedPredicate
+                let chosen = match pred {
+                    IPred::Ugt if samesign => IPred::Sgt,
+                    IPred::Ult if samesign => IPred::Slt,
+                    p => p,
+                };
+                if flags.int.nsw && matches!(chosen, IPred::Sgt | IPred::Slt) {
+                    let (sc, sk) = (sign_extend(c, w), sign_extend(k, w));
+                    let r = sc.checked_sub(sk)?;
+                    let (min, mx) = (-(1i128 << (w - 1)), (1i128 << (w - 1)) - 1);
+                    if w < 128 && (r < min || r > mx) {
+                        return None;
+                    }
+                    return Some(icmp(chosen, x, konst(r as u128)));
+                }
+                self.icmp_add_const(d, pred, x, w, c, k)
+            }
+            _ => None,
+        }
+    }
+
     /// LLVM's `foldICmpWithZextOrSext`.
     pub(super) fn icmp_ext(&mut self, i: InstId, pred: IPred) -> Option<Act> {
         let d = self.arg(i, 0).as_inst()?;
