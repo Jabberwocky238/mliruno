@@ -246,13 +246,6 @@ impl<'p, 'd> Printer<'p, 'd> {
         self.aliases.iter().find(|(n, _)| n == name).map(|(_, v)| &**v)
     }
 
-    #[inline]
-    pub fn write_in(out: &mut dyn Write, opt: &MlirOpt, aliases: &[(String, String)], f: impl FnOnce(&mut Printer<'_, '_>) -> fmt::Result) -> fmt::Result {
-        let mut p = Printer::new(out, opt);
-        p.aliases = aliases.to_vec();
-        f(&mut p)
-    }
-
     /// Writes `v` by its name, `%x` or `%x#1`
     pub fn value(&mut self, v: ValueId) -> fmt::Result {
         let v = self.shadow.iter().rev().find(|(arg, _)| *arg == v).map_or(v, |(_, by)| *by);
@@ -1096,7 +1089,7 @@ const ALIASED: &[(&str, &str, bool)] = &[("affine_map<", "map", false), ("affine
 /// written by it, the definitions first (by depth, types first, then by name, then as first met;
 /// the second `map` is `map1`)
 fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> String {
-    let body = canonical_quant(&canonical_llvm(&canonical_affine(&one_line(&expand(text, read, 0)))));
+    let body = canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_affine(&one_line(&expand(text, read, 0))))));
     // where they are first met: in the order MLIR's alias walk visits them (the generic form), else
     // as written
     let scan = match visits {
@@ -1424,6 +1417,61 @@ fn expand(text: &str, read: &[(String, String)], level: usize) -> String {
 }
 
 /// `i` at a `"`: the index after the string
+/// `text` with the entries of each `#dlti.dl_spec` as MLIR prints them (`key = value`, a bare
+/// integer `: i64`; `#dlti.dl_entry<key, value>` only on its own), and each `dense<[..]>` of one
+/// value written as its splat (`dense<64>`)
+fn canonical_dlti(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::new();
+    let (mut i, mut from) = (0, 0);
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            i = string_end(bytes, i);
+            continue;
+        }
+        let after_word = i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || b"_$.".contains(&bytes[i - 1]));
+        if !after_word && text[i..].starts_with("dense<[") && let Some(end) = angle_end(bytes, i + "dense".len()) {
+            let inner = &text[i + "dense<".len()..end - 1];
+            let flat: Vec<&str> = inner.split(|c| c == ',' || c == '[' || c == ']').map(str::trim).filter(|s| !s.is_empty()).collect();
+            if inner.trim_end().ends_with(']') && !inner.contains(['"', '(', '<']) && flat.first().is_some_and(|f| flat.iter().all(|x| x == f)) {
+                out.push_str(&text[from..i]);
+                out.push_str(&format!("dense<{}>", flat[0]));
+                (i, from) = (end, end);
+                continue;
+            }
+        }
+        if text[i..].starts_with("#dlti.dl_spec<") && let Some(end) = angle_end(bytes, i + "#dlti.dl_spec".len()) {
+            let inner = &text[i + "#dlti.dl_spec<".len()..end - 1];
+            let entries = top_level_split(inner);
+            let mut rewritten = Vec::new();
+            for e in &entries {
+                let e = e.trim();
+                let Some(body) = e.strip_prefix("#dlti.dl_entry<").and_then(|b| b.strip_suffix('>')) else {
+                    rewritten.push(e.to_string());
+                    continue;
+                };
+                let parts = top_level_split(body);
+                let [key, value] = parts.as_slice() else {
+                    rewritten.push(e.to_string());
+                    continue;
+                };
+                let value = value.trim();
+                let value = if value.trim_start_matches('-').bytes().all(|c| c.is_ascii_digit()) && !value.is_empty() { format!("{value} : i64") } else { value.to_string() };
+                rewritten.push(format!("{} = {value}", key.trim()));
+            }
+            out.push_str(&text[from..i]);
+            out.push_str("#dlti.dl_spec<");
+            out.push_str(&canonical_dlti(&rewritten.join(", ")));
+            out.push('>');
+            (i, from) = (end, end);
+            continue;
+        }
+        i += 1;
+    }
+    out.push_str(&text[from.min(text.len())..]);
+    out
+}
+
 /// `text` with each dialect attribute and type (`#d.x<..>`, `!d.x<..>`) written on one line, as
 /// MLIR prints it: a line break and its indent gone after an opening bracket or before a closing
 /// one, one space elsewhere
