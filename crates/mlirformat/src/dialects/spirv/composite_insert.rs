@@ -46,9 +46,7 @@ impl<'a> Parse<'a> for CompositeInsertOp<'a> {
         let composite_ty = p.ty()?;
         let (__object, __composite, __indices, __object_ty, __result, __composite_ty, __attrs, __loc,) = (object, composite, indices, object_ty, composite_ty.clone(), composite_ty, Vec::new(), p.opt_loc()?,);
         let op = CompositeInsertOp { indices: __indices, object_ty: __object_ty, composite_ty: __composite_ty, ..Default::default() };
-        let mut state = OperationState::default().operand(__object).operand(__composite).result(__result);
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = CompositeInsertOp::state(p, CompositeInsertOpParts { object: __object, composite: __composite, result: __result }, __attrs, __loc);
         Ok((op, state))
     }
 }

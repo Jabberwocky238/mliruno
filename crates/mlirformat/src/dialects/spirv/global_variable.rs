@@ -118,9 +118,7 @@ impl<'a> Parse<'a> for GlobalVariableOp<'a> {
         let type_ = Attribute::Type(ty);
         let (__type_, __sym_name, __initializer, __location, __binding, __descriptor_set, __built_in, __linkage_attributes, __attrs, __loc,) = (type_, sym_name, initializer, location, binding, descriptor_set, built_in, linkage_attributes, attrs, p.opt_loc()?,);
         let op = GlobalVariableOp { type_: __type_, sym_name: __sym_name, initializer: __initializer, location: __location, binding: __binding, descriptor_set: __descriptor_set, built_in: __built_in, linkage_attributes: __linkage_attributes, ..Default::default() };
-        let mut state = OperationState::default();
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = GlobalVariableOp::state(p, GlobalVariableOpParts { __lifetime: core::marker::PhantomData }, __attrs, __loc);
         Ok((op, state))
     }
 }

@@ -54,12 +54,8 @@ impl<'a> Parse<'a> for Map<'a> {
             None => Dst::parse_long(p)?,
         };
         let (__inputs, __init, __mapper, __inputs_ty, __init_ty, __result, __attrs, __loc,) = (inputs, init.clone(), mapper, inputs_ty, init_ty.clone(), Dst::results(&outs_ty), attrs, p.opt_loc()?,);
-        for (v, t) in __inputs.iter().zip(&__inputs_ty) { p.typed(*v, t.clone()); }
-        p.typed(__init, __init_ty.clone());
         let op = Map { ..Default::default() };
-        let mut state = OperationState::default().operands(__inputs).operand(__init).results(__result).region();
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = Map::state(p, MapParts { inputs: __inputs, init: __init, mapper: __mapper, inputs_ty: __inputs_ty, init_ty: __init_ty, result: __result }, __attrs, __loc);
         Ok((op, state))
     }
 }

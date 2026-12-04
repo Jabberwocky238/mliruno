@@ -64,9 +64,7 @@ impl<'a> Parse<'a> for IntConstantOp<'a> {
         let result = Type::from_text("!smt.int").or_else(|e| p.err(e.msg))?.owned();
         let (__value, __result, __attrs, __loc,) = (value, result, attrs, p.opt_loc()?,);
         let op = IntConstantOp { value: __value, ..Default::default() };
-        let mut state = OperationState::default().result(__result);
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = IntConstantOp::state(p, IntConstantOpParts { result: __result }, __attrs, __loc);
         Ok((op, state))
     }
 }

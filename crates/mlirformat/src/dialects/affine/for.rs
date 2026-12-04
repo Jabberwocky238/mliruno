@@ -109,20 +109,16 @@ impl<'a> Parse<'a> for For<'a> {
             true => p.results_ty()?,
             false => Vec::new(),
         };
-        let region = p.region()?;
-        let attrs = p.opt_dict()?;
-        p.close_region(region, "affine.yield");
-        let mut args = alloc::vec![p.new_arg(iv, Type::Index, iv_loc)];
+        let mut args = alloc::vec![(Str::from(iv), Type::Index, iv_loc)];
         for (name, ty) in names.into_iter().zip(&results) {
-            args.push(p.new_arg(name, ty.clone(), None));
+            args.push((Str::from(name), ty.clone(), None));
         }
-        p.set_entry_args(region, args);
+        let region = p.region_with_entry(args)?;
+        let attrs = p.opt_dict()?;
+        p.close_region(region, "affine.yield")?;
         let (__lower_bound_operands, __upper_bound_operands, __inits, __lower_bound_map, __upper_bound_map, __step, __region, __lower_bound_operands_ty, __upper_bound_operands_ty, __results, __attrs, __loc,) = (lower_bound_operands, upper_bound_operands, inits, lower_bound_map, upper_bound_map, step, region, Type::Index, Type::Index, results, attrs, p.opt_loc()?,);
-        for (v, t) in __inits.iter().zip(&__results) { p.typed(*v, t.clone()); }
         let op = For { lower_bound_map: __lower_bound_map, upper_bound_map: __upper_bound_map, step: __step, ..Default::default() };
-        let mut state = OperationState::default().operands(__lower_bound_operands).operands(__upper_bound_operands).operands(__inits).results(__results).region();
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = For::state(p, ForParts { lower_bound_operands: __lower_bound_operands, upper_bound_operands: __upper_bound_operands, inits: __inits, region: __region, lower_bound_operands_ty: __lower_bound_operands_ty, upper_bound_operands_ty: __upper_bound_operands_ty, results: __results }, __attrs, __loc);
         Ok((op, state))
     }
 }

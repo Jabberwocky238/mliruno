@@ -47,9 +47,7 @@ impl<'a> Parse<'a> for SpecConstantOp<'a> {
         let default_value = p.attr()?;
         let (__sym_name, __default_value, __attrs, __loc,) = (sym_name, default_value, attrs, p.opt_loc()?,);
         let op = SpecConstantOp { sym_name: __sym_name, default_value: __default_value, ..Default::default() };
-        let mut state = OperationState::default();
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = SpecConstantOp::state(p, SpecConstantOpParts { __lifetime: core::marker::PhantomData }, __attrs, __loc);
         Ok((op, state))
     }
 }

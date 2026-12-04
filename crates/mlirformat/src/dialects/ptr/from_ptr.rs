@@ -50,11 +50,8 @@ impl<'a> Parse<'a> for FromPtrOp<'a> {
             },
         };
         let (__ptr, __metadata, __ptr_ty, __metadata_ty, __result, __attrs, __loc,) = (ptr, metadata, ptr_ty, metadata_ty, result, attrs, p.opt_loc()?,);
-        p.typed(__ptr, __ptr_ty.clone());
         let op = FromPtrOp { metadata_ty: __metadata_ty, ..Default::default() };
-        let mut state = OperationState::default().operand(__ptr).operand(__metadata).result(__result);
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = FromPtrOp::state(p, FromPtrOpParts { ptr: __ptr, metadata: __metadata, ptr_ty: __ptr_ty, result: __result }, __attrs, __loc);
         Ok((op, state))
     }
 }

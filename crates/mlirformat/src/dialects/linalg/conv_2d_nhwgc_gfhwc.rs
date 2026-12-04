@@ -52,12 +52,8 @@ impl<'a> Parse<'a> for Conv2dNhwgcGfhwc<'a> {
                 return p.err("linalg.conv_2d_nhwgc_gfhwc: the region builder cannot build a body for these types");
             };
         let (__inputs, __outputs, __strides, __dilations, __region, __inputs_ty, __outputs_ty, __result_tensors, __attrs, __loc,) = (n.inputs, n.outputs, strides, dilations, region, n.inputs_ty, n.outputs_ty, n.results, n.attrs, p.opt_loc()?,);
-        for (v, t) in __inputs.iter().zip(&__inputs_ty) { p.typed(*v, t.clone()); }
-        for (v, t) in __outputs.iter().zip(&__outputs_ty) { p.typed(*v, t.clone()); }
         let op = Conv2dNhwgcGfhwc { strides: __strides, dilations: __dilations, ..Default::default() };
-        let mut state = OperationState::default().operands(__inputs).operands(__outputs).results(__result_tensors).region();
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = Conv2dNhwgcGfhwc::state(p, Conv2dNhwgcGfhwcParts { inputs: __inputs, outputs: __outputs, region: __region, inputs_ty: __inputs_ty, outputs_ty: __outputs_ty, result_tensors: __result_tensors }, __attrs, __loc);
         Ok((op, state))
     }
 }

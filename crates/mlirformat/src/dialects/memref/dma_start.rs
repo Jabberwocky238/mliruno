@@ -85,11 +85,8 @@ impl<'a> Parse<'a> for DmaStartOp<'a> {
         operands_ty.extend(stride.iter().map(|_| Type::Index));
         operands.extend(stride);
         let (__operands, __operands_ty, __attrs, __loc,) = (operands, operands_ty, attrs, p.opt_loc()?,);
-        for (v, t) in __operands.iter().zip(&__operands_ty) { p.typed(*v, t.clone()); }
         let op = DmaStartOp { ..Default::default() };
-        let mut state = OperationState::default().operands(__operands);
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = DmaStartOp::state(p, DmaStartOpParts { operands: __operands, operands_ty: __operands_ty }, __attrs, __loc);
         Ok((op, state))
     }
 }

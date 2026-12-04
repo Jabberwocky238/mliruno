@@ -177,28 +177,18 @@ impl<'a> Parse<'a> for LaunchOp<'a> {
             names.extend(ids);
             names.extend(sizes);
         }
-        let mut args: Vec<BlockArg<'_>> = names.into_iter().map(|n| p.new_arg(n, Type::Index, None)).collect();
+        let mut args: Vec<(Str<'a>, Type<'a>, Option<Str<'a>>)> = names.into_iter().map(|n| (Str::from(n), Type::Index, None)).collect();
         let (workgroup, _) = Func::parse_attributions(p, "workgroup")?;
         let (private, _) = Func::parse_attributions(p, "private")?;
         let workgroup_attributions = (!workgroup.is_empty()).then(|| Attribute::Int { lit: Str::Owned(alloc::format!("{}", workgroup.len())), ty: Some(Type::int(64)) });
         args.extend(workgroup);
         args.extend(private);
-        let body = p.region()?;
-        p.set_entry(body, args);
+        let body = p.region_with_entry(args)?;
         let attrs = p.opt_dict()?;
         let [cluster_size_x, cluster_size_y, cluster_size_z] = clusters.map_or_else(|| [Vec::new(), Vec::new(), Vec::new()], |(_, _, c)| c.map(|v| vec![v]));
         let (__async_dependencies_ty, __async_dependencies, __grid_size_x, __grid_size_y, __grid_size_z, __block_size_x, __block_size_y, __block_size_z, __cluster_size_x, __cluster_size_y, __cluster_size_z, __dynamic_shared_memory_size, __cooperative, __module, __function, __workgroup_attributions, __body, __index_ty, __i32_ty, __async_token, __attrs, __loc,) = (vec![LaunchFunc::token(); async_dependencies.len()], async_dependencies, grid[0], grid[1], grid[2], block[0], block[1], block[2], cluster_size_x, cluster_size_y, cluster_size_z, dynamic_shared_memory_size, cooperative, module, function, workgroup_attributions, body, Type::Index, Type::int(32), async_token, attrs, p.opt_loc()?,);
-        for (v, t) in __async_dependencies.iter().zip(&__async_dependencies_ty) { p.typed(*v, t.clone()); }
-        p.typed(__grid_size_x, __index_ty.clone());
-        p.typed(__grid_size_y, __index_ty.clone());
-        p.typed(__grid_size_z, __index_ty.clone());
-        p.typed(__block_size_x, __index_ty.clone());
-        p.typed(__block_size_y, __index_ty.clone());
-        p.typed(__block_size_z, __index_ty.clone());
         let op = LaunchOp { cooperative: __cooperative, module: __module, function: __function, workgroup_attributions: __workgroup_attributions, ..Default::default() };
-        let mut state = OperationState::default().operands(__async_dependencies).operand(__grid_size_x).operand(__grid_size_y).operand(__grid_size_z).operand(__block_size_x).operand(__block_size_y).operand(__block_size_z).operands(__cluster_size_x).operands(__cluster_size_y).operands(__cluster_size_z).operands(__dynamic_shared_memory_size).results(__async_token).region();
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = LaunchOp::state(p, LaunchOpParts { async_dependencies: __async_dependencies, grid_size_x: __grid_size_x, grid_size_y: __grid_size_y, grid_size_z: __grid_size_z, block_size_x: __block_size_x, block_size_y: __block_size_y, block_size_z: __block_size_z, cluster_size_x: __cluster_size_x, cluster_size_y: __cluster_size_y, cluster_size_z: __cluster_size_z, dynamic_shared_memory_size: __dynamic_shared_memory_size, body: __body, async_dependencies_ty: __async_dependencies_ty, index_ty: __index_ty, i32_ty: __i32_ty, async_token: __async_token }, __attrs, __loc);
         Ok((op, state))
     }
 }

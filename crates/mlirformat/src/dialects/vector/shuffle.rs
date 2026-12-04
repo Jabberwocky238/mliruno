@@ -66,12 +66,8 @@ impl<'a> Parse<'a> for Shuffle<'a> {
         let Some(vector) = Self::inferred(&v1_ty, values.len()) else { return p.err(format!("vector.shuffle of {v1_ty}: expected a vector")) };
         let mask = Attribute::DenseArray { ty: Type::int(Self::MASK_BITS), values: values.into() };
         let (__v1, __v2, __mask, __v1_ty, __v2_ty, __vector, __attrs, __loc,) = (v1, v2, mask, v1_ty, v2_ty, vector, attrs, p.opt_loc()?,);
-        p.typed(__v1, __v1_ty.clone());
-        p.typed(__v2, __v2_ty.clone());
         let op = Shuffle { mask: __mask, ..Default::default() };
-        let mut state = OperationState::default().operand(__v1).operand(__v2).result(__vector);
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = Shuffle::state(p, ShuffleParts { v1: __v1, v2: __v2, v1_ty: __v1_ty, v2_ty: __v2_ty, vector: __vector }, __attrs, __loc);
         Ok((op, state))
     }
 }

@@ -54,17 +54,13 @@ impl<'a> Parse<'a> for CanonicalLoopOp<'a> {
         p.expect("(")?;
         let trip_count = p.value()?;
         p.expect(")")?;
-        let region = p.region()?;
-        let arg = p.new_arg(iv, trip_count_ty.clone(), None);
-        p.set_entry_args(region, vec![arg]);
+        let arg = (Str::from(iv), trip_count_ty.clone(), None);
+        let region = p.region_with_entry(vec![arg])?;
         let attrs = p.opt_dict()?;
         let cli_ty = Type::from_text("!omp.cli").or_else(|e| p.err(e.msg))?.owned();
         let (__trip_count, __cli, __region, __trip_count_ty, __cli_ty, __attrs, __loc,) = (trip_count, cli, region, trip_count_ty, cli_ty, attrs, p.opt_loc()?,);
-        p.typed(__trip_count, __trip_count_ty.clone());
         let op = CanonicalLoopOp { ..Default::default() };
-        let mut state = OperationState::default().operand(__trip_count).operands(__cli).region();
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = CanonicalLoopOp::state(p, CanonicalLoopOpParts { trip_count: __trip_count, cli: __cli, region: __region, trip_count_ty: __trip_count_ty, cli_ty: __cli_ty }, __attrs, __loc);
         Ok((op, state))
     }
 }

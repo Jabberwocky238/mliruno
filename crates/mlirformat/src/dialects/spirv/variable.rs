@@ -48,11 +48,8 @@ impl<'a> Parse<'a> for VariableOp<'a> {
         let initializer_ty = if initializer.is_empty() { Vec::new() } else { alloc::vec![pointee] };
         let storage_class = Attribute::dialect_with("spirv.storage_class", &class);
         let (__initializer, __storage_class, __initializer_ty, __pointer, __attrs, __loc,) = (initializer, storage_class, initializer_ty, pointer_ty, attrs, p.opt_loc()?,);
-        for (v, t) in __initializer.iter().zip(&__initializer_ty) { p.typed(*v, t.clone()); }
         let op = VariableOp { storage_class: __storage_class, initializer_ty: __initializer_ty, ..Default::default() };
-        let mut state = OperationState::default().operands(__initializer).result(__pointer);
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = VariableOp::state(p, VariableOpParts { initializer: __initializer, pointer: __pointer }, __attrs, __loc);
         Ok((op, state))
     }
 }

@@ -101,17 +101,14 @@ impl<'a> Parse<'a> for Parallel<'a> {
             p.expect("->")?;
             results = p.results_ty()?;
         }
-        let region = p.region()?;
-        p.close_region(region, "affine.yield");
-        let args = ivs.into_iter().map(|n| p.new_arg(n, Type::Index, None)).collect();
-        p.set_entry_args(region, args);
+        let args = ivs.into_iter().map(|n| (Str::from(n), Type::Index, None)).collect();
+        let region = p.region_with_entry(args)?;
+        p.close_region(region, "affine.yield")?;
         let mut map_operands = lower_ops;
         map_operands.extend(upper_ops);
         let (__map_operands, __reductions, __lower_bounds_map, __lower_bounds_groups, __upper_bounds_map, __upper_bounds_groups, __steps, __region, __map_operands_ty, __results, __attrs, __loc,) = (map_operands, Attribute::Array(reductions), lower_bounds_map, groups_attr(&lower_groups), upper_bounds_map, groups_attr(&upper_groups), Attribute::int_array(&steps), region, Type::Index, results, p.opt_dict()?, p.opt_loc()?,);
         let op = Parallel { reductions: __reductions, lower_bounds_map: __lower_bounds_map, lower_bounds_groups: __lower_bounds_groups, upper_bounds_map: __upper_bounds_map, upper_bounds_groups: __upper_bounds_groups, steps: __steps, ..Default::default() };
-        let mut state = OperationState::default().operands(__map_operands).results(__results).region();
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = Parallel::state(p, ParallelParts { map_operands: __map_operands, region: __region, map_operands_ty: __map_operands_ty, results: __results }, __attrs, __loc);
         Ok((op, state))
     }
 }

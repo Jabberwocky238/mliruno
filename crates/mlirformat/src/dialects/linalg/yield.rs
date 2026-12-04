@@ -44,11 +44,8 @@ impl<'a> Parse<'a> for Yield<'a> {
             ts
         };
         let (__values, __values_ty, __attrs, __loc,) = (values, values_ty, attrs, p.opt_loc()?,);
-        for (v, t) in __values.iter().zip(&__values_ty) { p.typed(*v, t.clone()); }
         let op = Yield { ..Default::default() };
-        let mut state = OperationState::default().operands(__values);
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = Yield::state(p, YieldParts { values: __values, values_ty: __values_ty }, __attrs, __loc);
         Ok((op, state))
     }
 }

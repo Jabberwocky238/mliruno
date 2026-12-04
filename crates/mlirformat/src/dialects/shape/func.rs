@@ -80,25 +80,20 @@ impl<'a> Parse<'a> for FuncOp<'a> {
         if entries.iter().any(|(a, ..)| a.is_some()) && entries.iter().any(|(a, ..)| a.is_none()) {
             return p.err("shape.func: arguments are either all named or all unnamed");
         }
-        let body = if p.at(b'{') { p.region_in(Some("shape"))? } else { p.empty_region() };
         let mut args = Vec::new();
         let (mut inputs, mut arg_dicts) = (Vec::new(), Vec::new());
         for (arg, ty, d) in entries {
             if let Some((name, loc)) = arg {
-                args.push(p.new_arg(name, ty.clone(), loc));
+                args.push((Str::from(name), ty.clone(), loc));
             }
             inputs.push(ty);
             arg_dicts.push(d);
         }
-        if !args.is_empty() || inputs.is_empty() {
-            p.set_entry(body, args);
-        }
+        let body = if p.at(b'{') { p.region_with_entry_in(Some("shape"), args)? } else { p.empty_region() };
         let (results, res_dicts): (Vec<_>, Vec<_>) = results.into_iter().unzip();
         let (__sym_name, __function_type, __sym_visibility, __arg_attrs, __res_attrs, __body, __attrs, __loc,) = (sym_name, Type::Function(alloc::boxed::Box::new(FunctionType { inputs, results })), sym_visibility, Attribute::dicts(arg_dicts), Attribute::dicts(res_dicts), body, attrs, p.opt_loc()?,);
-        let op = FuncOp { sym_name: __sym_name, sym_visibility: __sym_visibility, arg_attrs: __arg_attrs, res_attrs: __res_attrs, ..Default::default() };
-        let mut state = OperationState::default().region();
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let op = FuncOp { sym_name: __sym_name, sym_visibility: __sym_visibility, arg_attrs: __arg_attrs, res_attrs: __res_attrs, function_type: __function_type, ..Default::default() };
+        let state = FuncOp::state(p, FuncOpParts { body: __body, __lifetime: core::marker::PhantomData }, __attrs, __loc);
         Ok((op, state))
     }
 }

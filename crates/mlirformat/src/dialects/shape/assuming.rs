@@ -47,11 +47,8 @@ impl<'a> Parse<'a> for AssumingOp<'a> {
         p.close_region(do_region, "shape.assuming_yield");
         let witness_ty = Type::from_text("!shape.witness").or_else(|e| p.err(e.msg))?;
         let (__witness, __do_region, __witness_ty, __results, __attrs, __loc,) = (witness, do_region, witness_ty, results, p.opt_dict()?, p.opt_loc()?,);
-        p.typed(__witness, __witness_ty.clone());
         let op = AssumingOp { ..Default::default() };
-        let mut state = OperationState::default().operand(__witness).results(__results).region();
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = AssumingOp::state(p, AssumingOpParts { witness: __witness, do_region: __do_region, witness_ty: __witness_ty, results: __results }, __attrs, __loc);
         Ok((op, state))
     }
 }

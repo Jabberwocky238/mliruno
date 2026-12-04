@@ -37,9 +37,7 @@ impl<'a> Parse<'a> for AddressOfOp<'a> {
         };
         let (__reference, __reference_ty, __result, __attrs, __loc,) = (reference, reference_ty, result, attrs, p.opt_loc()?,);
         let op = AddressOfOp { reference_ty: __reference_ty, ..Default::default() };
-        let mut state = OperationState::default().operand(__reference).result(__result);
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = AddressOfOp::state(p, AddressOfOpParts { reference: __reference, result: __result }, __attrs, __loc);
         Ok((op, state))
     }
 }

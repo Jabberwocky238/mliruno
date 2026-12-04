@@ -45,11 +45,8 @@ impl<'a> Parse<'a> for RepeatOp<'a> {
             return p.err("result bit-width (provided integer times bit-width of the input type) must fit into 63 bits");
         };
         let (__input, __input_ty, __result, __attrs, __loc,) = (input, input_ty, result, attrs, p.opt_loc()?,);
-        p.typed(__input, __input_ty.clone());
         let op = RepeatOp { ..Default::default() };
-        let mut state = OperationState::default().operand(__input).result(__result);
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = RepeatOp::state(p, RepeatOpParts { input: __input, input_ty: __input_ty, result: __result }, __attrs, __loc);
         Ok((op, state))
     }
 }

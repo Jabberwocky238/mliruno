@@ -38,9 +38,7 @@ impl<'a> Parse<'a> for ExecutionModeOp<'a> {
         let execution_mode = Attribute::dialect_with("spirv.execution_mode", mode);
         let (__fn_, __execution_mode, __values, __attrs, __loc,) = (fn_, execution_mode, Attribute::Array(values), Vec::new(), p.opt_loc()?,);
         let op = ExecutionModeOp { fn_: __fn_, execution_mode: __execution_mode, values: __values, ..Default::default() };
-        let mut state = OperationState::default();
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = ExecutionModeOp::state(p, ExecutionModeOpParts { __lifetime: core::marker::PhantomData }, __attrs, __loc);
         Ok((op, state))
     }
 }

@@ -40,13 +40,8 @@ impl<'a> Parse<'a> for Select<'a> {
         let first = p.ty()?;
         let (condition_ty, result) = if p.eat(",") { (first, p.ty()?) } else { (Type::I1, first) };
         let (__condition, __true_value, __false_value, __condition_ty, __result, __attrs, __loc,) = (condition, true_value, false_value, condition_ty, result, attrs, p.opt_loc()?,);
-        p.typed(__condition, __condition_ty.clone());
-        p.typed(__true_value, __result.clone());
-        p.typed(__false_value, __result.clone());
         let op = Select { ..Default::default() };
-        let mut state = OperationState::default().operand(__condition).operand(__true_value).operand(__false_value).result(__result);
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = Select::state(p, SelectParts { condition: __condition, true_value: __true_value, false_value: __false_value, condition_ty: __condition_ty, result: __result }, __attrs, __loc);
         Ok((op, state))
     }
 }

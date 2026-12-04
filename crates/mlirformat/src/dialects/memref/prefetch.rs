@@ -61,11 +61,8 @@ impl<'a> Parse<'a> for PrefetchOp<'a> {
         p.expect(":")?;
         let memref_ty = p.ty()?;
         let (__memref, __indices, __is_write, __locality_hint, __is_data_cache, __memref_ty, __indices_ty, __attrs, __loc,) = (memref, indices, Attribute::Bool(is_write), Attribute::of_int(hint.into(), Type::int(32)), Attribute::Bool(is_data_cache), memref_ty, Type::Index, attrs, p.opt_loc()?,);
-        p.typed(__memref, __memref_ty.clone());
         let op = PrefetchOp { is_write: __is_write, locality_hint: __locality_hint, is_data_cache: __is_data_cache, ..Default::default() };
-        let mut state = OperationState::default().operand(__memref).operands(__indices);
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = PrefetchOp::state(p, PrefetchOpParts { memref: __memref, indices: __indices, memref_ty: __memref_ty, indices_ty: __indices_ty }, __attrs, __loc);
         Ok((op, state))
     }
 }

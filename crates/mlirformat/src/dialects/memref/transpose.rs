@@ -42,11 +42,8 @@ impl<'a> Parse<'a> for TransposeOp<'a> {
         p.expect_lit("to")?;
         let result = p.ty()?;
         let (__in_, __permutation, __in_ty, __result, __attrs, __loc,) = (in_, permutation, in_ty, result, attrs, p.opt_loc()?,);
-        p.typed(__in_, __in_ty.clone());
         let op = TransposeOp { permutation: __permutation, ..Default::default() };
-        let mut state = OperationState::default().operand(__in_).result(__result);
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = TransposeOp::state(p, TransposeOpParts { in_: __in_, in_ty: __in_ty, result: __result }, __attrs, __loc);
         Ok((op, state))
     }
 }

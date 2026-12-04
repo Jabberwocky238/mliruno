@@ -80,23 +80,16 @@ impl<'a> Parse<'a> for For<'a> {
             true => p.ty()?,
             false => Type::Index,
         };
-        let region = p.region()?;
-        let attrs = p.opt_dict()?;
-        p.close_region(region, "scf.yield");
-        let mut args = alloc::vec![p.new_arg(iv, lower_bound_ty.clone(), None)];
+        let mut args = alloc::vec![(Str::from(iv), lower_bound_ty.clone(), None)];
         for (name, ty) in names.into_iter().zip(&results) {
-            args.push(p.new_arg(name, ty.clone(), None));
+            args.push((Str::from(name), ty.clone(), None));
         }
-        p.set_entry_args(region, args);
+        let region = p.region_with_entry(args)?;
+        let attrs = p.opt_dict()?;
+        p.close_region(region, "scf.yield")?;
         let (__lower_bound, __upper_bound, __step, __init_args, __unsigned_cmp, __region, __lower_bound_ty, __results, __attrs, __loc,) = (lower_bound, upper_bound, step, init_args, unsigned_cmp, region, lower_bound_ty, results, attrs, p.opt_loc()?,);
-        p.typed(__lower_bound, __lower_bound_ty.clone());
-        p.typed(__upper_bound, __lower_bound_ty.clone());
-        p.typed(__step, __lower_bound_ty.clone());
-        for (v, t) in __init_args.iter().zip(&__results) { p.typed(*v, t.clone()); }
         let op = For { unsigned_cmp: __unsigned_cmp, ..Default::default() };
-        let mut state = OperationState::default().operand(__lower_bound).operand(__upper_bound).operand(__step).operands(__init_args).results(__results).region();
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = For::state(p, ForParts { lower_bound: __lower_bound, upper_bound: __upper_bound, step: __step, init_args: __init_args, region: __region, lower_bound_ty: __lower_bound_ty, results: __results }, __attrs, __loc);
         Ok((op, state))
     }
 }

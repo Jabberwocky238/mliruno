@@ -80,7 +80,7 @@ impl<'a> Parse<'a> for ExecuteOp<'a> {
             })? {
                 let Some(inner) = ExecuteOp::unwrapped(&t) else { return p.err("expected `!async.value<..>`") };
                 body_operands.push(o);
-                args.push(p.new_arg(n, inner, None));
+                args.push((Str::from(n), inner, None));
                 body_operands_ty.push(t);
             }
         }
@@ -92,14 +92,10 @@ impl<'a> Parse<'a> for ExecuteOp<'a> {
             alloc::vec![p.ty()?]
         };
         let attrs = if p.eat_kw("attributes") { p.dict()? } else { Vec::new() };
-        let body_region = p.region()?;
-        p.set_entry(body_region, args);
+        let body_region = p.region_with_entry(args)?;
         let (__dependencies_ty, __dependencies, __body_operands, __body_operands_ty, __body_region, __token, __body_results, __attrs, __loc,) = (ExecuteOp::token(), dependencies, body_operands, body_operands_ty, body_region, ExecuteOp::token(), body_results, attrs, p.opt_loc()?,);
-        for (v, t) in __body_operands.iter().zip(&__body_operands_ty) { p.typed(*v, t.clone()); }
         let op = ExecuteOp { ..Default::default() };
-        let mut state = OperationState::default().operands(__dependencies).operands(__body_operands).result(__token).results(__body_results).region();
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = ExecuteOp::state(p, ExecuteOpParts { dependencies: __dependencies, body_operands: __body_operands, body_region: __body_region, dependencies_ty: __dependencies_ty, body_operands_ty: __body_operands_ty, token: __token, body_results: __body_results }, __attrs, __loc);
         Ok((op, state))
     }
 }

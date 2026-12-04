@@ -54,9 +54,7 @@ impl<'a> Parse<'a> for GlobalImportOp<'a> {
         let type_ = Attribute::Type(p.ty()?);
         let (__sym_name, __module_name, __import_name, __type_, __is_mutable, __attrs, __loc,) = (sym_name, module_name, import_name, type_, is_mutable, Vec::new(), p.opt_loc()?,);
         let op = GlobalImportOp { sym_name: __sym_name, module_name: __module_name, import_name: __import_name, type_: __type_, is_mutable: __is_mutable, ..Default::default() };
-        let mut state = OperationState::default();
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = GlobalImportOp::state(p, GlobalImportOpParts { __lifetime: core::marker::PhantomData }, __attrs, __loc);
         Ok((op, state))
     }
 }

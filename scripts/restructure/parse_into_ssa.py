@@ -118,6 +118,8 @@ def kind(fname, ty, attrs, results):
         return 'result', None
     if fname in ('attrs', 'loc'):
         return fname, None
+    if '#[attr' in a:
+        return 'prop', None
     if re.fullmatch(r"(Vec<|Option<)?Type<'a>>?", ty) or '#[dtype' in a:
         return 'tyvar', None
     return 'prop', None

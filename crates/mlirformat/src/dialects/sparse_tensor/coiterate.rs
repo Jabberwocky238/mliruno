@@ -111,22 +111,21 @@ impl<'a> Parse<'a> for CoIterateOp<'a> {
             if its.len() > iter_spaces.len() || set >> iter_spaces.len() != 0 {
                 return p.err("parsed more value than expected.");
             }
-            let region = p.region()?;
-            p.close_region(region, "sparse_tensor.yield");
             let mut args = Vec::new();
             for (name, t) in names.iter().zip(&results) {
-                args.push(p.new_arg(name.clone(), t.clone(), None));
+                args.push((Str::from(name.clone()), t.clone(), None));
             }
             for name in &crds {
-                args.push(p.new_arg(name.clone(), Type::Index, None));
+                args.push((Str::from(name.clone()), Type::Index, None));
             }
             let mut defined = (0..iter_spaces.len()).filter(|i| set & (1 << i) != 0);
             for name in its {
                 let Some(i) = defined.next() else { break };
                 let t = iterator_ty(p, &iter_spaces_ty[i])?;
-                args.push(p.new_arg(name, t, None));
+                args.push((Str::from(name), t, None));
             }
-            p.set_entry_args(region, args);
+            let region = p.region_with_entry(args)?;
+            p.close_region(region, "sparse_tensor.yield")?;
             // (an i64 in an array, written untyped)
             cases.push(Attribute::Int { lit: Str::Owned(format!("{set}")), ty: None });
             case_regions.push(region);
@@ -134,12 +133,8 @@ impl<'a> Parse<'a> for CoIterateOp<'a> {
         let attrs = p.opt_dict()?;
         let crd_used_lvls = Attribute::Int { lit: Str::Owned(format!("{used}")), ty: Some(Type::int(64)) };
         let (__iter_spaces, __init_args, __crd_used_lvls, __cases, __case_regions, __iter_spaces_ty, __init_args_ty, __results, __attrs, __loc,) = (iter_spaces, init_args, crd_used_lvls, Attribute::Array(cases), case_regions, iter_spaces_ty, results.clone(), results, attrs, p.opt_loc()?,);
-        for (v, t) in __iter_spaces.iter().zip(&__iter_spaces_ty) { p.typed(*v, t.clone()); }
-        for (v, t) in __init_args.iter().zip(&__init_args_ty) { p.typed(*v, t.clone()); }
         let op = CoIterateOp { crd_used_lvls: __crd_used_lvls, cases: __cases, ..Default::default() };
-        let mut state = OperationState::default().operands(__iter_spaces).operands(__init_args).results(__results).regions(__case_regions.len() as u32);
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = CoIterateOp::state(p, CoIterateOpParts { iter_spaces: __iter_spaces, init_args: __init_args, case_regions: __case_regions, iter_spaces_ty: __iter_spaces_ty, init_args_ty: __init_args_ty, results: __results }, __attrs, __loc);
         Ok((op, state))
     }
 }

@@ -72,11 +72,8 @@ impl<'a> Parse<'a> for Load<'a> {
             }
         }
         let (__memref, __indices, __map, __memref_ty, __indices_ty, __result, __attrs, __loc,) = (memref, indices, map, memref_ty.clone(), Type::Index, result, attrs, p.opt_loc()?,);
-        p.typed(__memref, __memref_ty.clone());
         let op = Load { map: __map, ..Default::default() };
-        let mut state = OperationState::default().operand(__memref).operands(__indices).result(__result);
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = Load::state(p, LoadParts { memref: __memref, indices: __indices, memref_ty: __memref_ty, indices_ty: __indices_ty, result: __result }, __attrs, __loc);
         Ok((op, state))
     }
 }

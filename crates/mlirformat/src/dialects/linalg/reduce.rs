@@ -55,11 +55,8 @@ impl<'a> Parse<'a> for Reduce<'a> {
             None => Dst::parse_long(p)?,
         };
         let (__operands, __dimensions, __combiner, __operands_ty, __result, __attrs, __loc,) = (operands, dimensions, combiner, operands_ty, result, attrs, p.opt_loc()?,);
-        for (v, t) in __operands.iter().zip(&__operands_ty) { p.typed(*v, t.clone()); }
         let op = Reduce { dimensions: __dimensions, ..Default::default() };
-        let mut state = OperationState::default().operands(__operands).results(__result).region();
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = Reduce::state(p, ReduceParts { operands: __operands, combiner: __combiner, operands_ty: __operands_ty, result: __result }, __attrs, __loc);
         Ok((op, state))
     }
 }

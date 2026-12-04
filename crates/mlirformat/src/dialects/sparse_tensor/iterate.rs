@@ -112,28 +112,23 @@ impl<'a> Parse<'a> for IterateOp<'a> {
         if init_args_ty.len() != init_args.len() {
             return p.err("a type for each iteration argument");
         }
-        let region = p.region()?;
-        p.close_region(region, "sparse_tensor.yield");
         let it_ty = iterator_ty(p, &iter_space_ty)?;
         let mut args = Vec::new();
         for (name, t) in names.into_iter().zip(&init_args_ty) {
-            args.push(p.new_arg(name, t.clone(), None));
+            args.push((Str::from(name), t.clone(), None));
         }
         for name in crds {
-            args.push(p.new_arg(name, Type::Index, None));
+            args.push((Str::from(name), Type::Index, None));
         }
-        args.push(p.new_arg(iterator, it_ty, None));
-        p.set_entry_args(region, args);
+        args.push((Str::from(iterator), it_ty, None));
+        let region = p.region_with_entry(args)?;
+        p.close_region(region, "sparse_tensor.yield")?;
         let attrs = p.opt_dict()?;
         let crd_used_lvls = Attribute::Int { lit: Str::Owned(format!("{used}")), ty: Some(Type::int(64)) };
         let results = init_args_ty.clone();
         let (__iter_space, __init_args, __crd_used_lvls, __region, __iter_space_ty, __init_args_ty, __results, __attrs, __loc,) = (iter_space, init_args, crd_used_lvls, region, iter_space_ty, init_args_ty, results, attrs, p.opt_loc()?,);
-        p.typed(__iter_space, __iter_space_ty.clone());
-        for (v, t) in __init_args.iter().zip(&__init_args_ty) { p.typed(*v, t.clone()); }
         let op = IterateOp { crd_used_lvls: __crd_used_lvls, ..Default::default() };
-        let mut state = OperationState::default().operand(__iter_space).operands(__init_args).results(__results).region();
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = IterateOp::state(p, IterateOpParts { iter_space: __iter_space, init_args: __init_args, region: __region, iter_space_ty: __iter_space_ty, init_args_ty: __init_args_ty, results: __results }, __attrs, __loc);
         Ok((op, state))
     }
 }

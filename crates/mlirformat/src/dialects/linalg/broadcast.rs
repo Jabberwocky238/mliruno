@@ -50,12 +50,8 @@ impl<'a> Parse<'a> for Broadcast<'a> {
             RegionBuilder::new(p, &[], &[],
                     &[input_ty.clone(), init_ty.clone()]).identity();
         let (__input, __init, __dimensions, __region, __input_ty, __init_ty, __result, __attrs, __loc,) = (input.clone(), init.clone(), dimensions, region, input_ty.clone(), init_ty.clone(), Dst::results(&outs_ty), attrs, p.opt_loc()?,);
-        p.typed(__input, __input_ty.clone());
-        p.typed(__init, __init_ty.clone());
         let op = Broadcast { dimensions: __dimensions, ..Default::default() };
-        let mut state = OperationState::default().operand(__input).operand(__init).results(__result).region();
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = Broadcast::state(p, BroadcastParts { input: __input, init: __init, region: __region, input_ty: __input_ty, init_ty: __init_ty, result: __result }, __attrs, __loc);
         Ok((op, state))
     }
 }

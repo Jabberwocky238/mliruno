@@ -49,19 +49,13 @@ impl<'a> Parse<'a> for ForOp<'a> {
         p.expect_lit("step")?;
         let step = p.value()?;
         let ty = if p.eat(":") { p.ty()? } else { crate::Type::Index };
-        let region = p.region()?;
-        if p.has_entry_args(region) {
-            return p.err("entry block arguments were already defined");
-        }
-        p.close_region(region, "emitc.yield");
-        let arg = p.new_arg(iv, ty.clone(), None);
-        p.set_entry_args(region, alloc::vec![arg]);
+        let arg = (Str::from(iv), ty.clone(), None);
+        let region = p.region_with_entry(alloc::vec![arg])?;
+        p.close_region(region, "emitc.yield")?;
         let attrs = p.opt_dict()?;
         let (__lower_bound, __upper_bound, __step, __region, __lower_bound_ty, __attrs, __loc,) = (lower_bound, upper_bound, step, region, ty, attrs, p.opt_loc()?,);
         let op = ForOp { lower_bound_ty: __lower_bound_ty, ..Default::default() };
-        let mut state = OperationState::default().operand(__lower_bound).operand(__upper_bound).operand(__step).region();
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = ForOp::state(p, ForOpParts { lower_bound: __lower_bound, upper_bound: __upper_bound, step: __step, region: __region, __lifetime: core::marker::PhantomData }, __attrs, __loc);
         Ok((op, state))
     }
 }

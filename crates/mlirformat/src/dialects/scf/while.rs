@@ -51,20 +51,14 @@ impl<'a> Parse<'a> for While<'a> {
         if inits_ty.len() != inits.len() {
             return p.err(alloc::format!("expected as many input types as operands (expected {} got {})", inits.len(), inits_ty.len()));
         }
-        let before = p.region()?;
-        if !names.is_empty() {
-            let args = names.into_iter().zip(&inits_ty).map(|(name, ty)| p.new_arg(name, ty.clone(), None)).collect();
-            p.set_entry_args(before, args);
-        }
+        let args = names.into_iter().zip(&inits_ty).map(|(name, ty)| (Str::from(name), ty.clone(), None)).collect();
+        let before = p.region_with_entry(args)?;
         p.expect_lit("do")?;
         let after = p.region()?;
         let attrs = if p.eat_kw("attributes") { p.dict()? } else { Vec::new() };
         let (__inits, __before, __after, __inits_ty, __results, __attrs, __loc,) = (inits, before, after, inits_ty, results, attrs, p.opt_loc()?,);
-        for (v, t) in __inits.iter().zip(&__inits_ty) { p.typed(*v, t.clone()); }
         let op = While { ..Default::default() };
-        let mut state = OperationState::default().operands(__inits).results(__results).region().region();
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = While::state(p, WhileParts { inits: __inits, before: __before, after: __after, inits_ty: __inits_ty, results: __results }, __attrs, __loc);
         Ok((op, state))
     }
 }

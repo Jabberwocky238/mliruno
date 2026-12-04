@@ -46,12 +46,8 @@ impl<'a> Parse<'a> for CmpOp<'a> {
         p.expect(")")?;
         let pred = Attribute::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::Borrowed("index"), body: Some(Str::Owned(format!("<cmp_predicate {predicate}>"))), params: alloc::vec::Vec::new() }), ty: None };
         let (__pred, __lhs, __rhs, __ty, __result, __attrs, __loc,) = (pred, lhs, rhs, Type::Index, Type::I1, p.opt_dict()?, p.opt_loc()?,);
-        p.typed(__lhs, __ty.clone());
-        p.typed(__rhs, __ty.clone());
         let op = CmpOp { pred: __pred, ..Default::default() };
-        let mut state = OperationState::default().operand(__lhs).operand(__rhs).result(__result);
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = CmpOp::state(p, CmpOpParts { lhs: __lhs, rhs: __rhs, ty: __ty, result: __result }, __attrs, __loc);
         Ok((op, state))
     }
 }

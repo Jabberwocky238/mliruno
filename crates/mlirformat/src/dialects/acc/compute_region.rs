@@ -103,27 +103,22 @@ impl<'a> Parse<'a> for ComputeRegionOp<'a> {
             return p.err("a type for each input argument");
         }
         let results = if p.eat("->") { p.results_ty()? } else { Vec::new() };
-        let region = p.region()?;
-        p.close_region(region, "acc.yield");
         let mut args = Vec::new();
         for name in launch_names {
-            args.push(p.new_arg(name, Type::Index, None));
+            args.push((Str::from(name), Type::Index, None));
         }
         for (name, t) in input_names.into_iter().zip(&input_args_ty) {
-            args.push(p.new_arg(name, t.clone(), None));
+            args.push((Str::from(name), t.clone(), None));
         }
-        p.set_entry_args(region, args);
+        let region = p.region_with_entry(args)?;
+        p.close_region(region, "acc.yield")?;
         let mut attrs = p.opt_dict()?;
         let mut take = |name: &str| attrs.iter().position(|a| a.name == name).and_then(|i| attrs.remove(i).value);
         let Some(origin) = take("origin") else { return p.err("`acc.compute_region` needs `origin`") };
         let (kernel_func_name, kernel_module_name) = (take("kernel_func_name"), take("kernel_module_name"));
         let (__launch_args, __input_args, __stream, __origin, __kernel_func_name, __kernel_module_name, __region, __launch_args_ty, __input_args_ty, __stream_ty, __results, __attrs, __loc,) = (launch_args, input_args, stream, origin, kernel_func_name, kernel_module_name, region, Type::Index, input_args_ty, stream_ty, results, attrs, p.opt_loc()?,);
-        for (v, t) in __input_args.iter().zip(&__input_args_ty) { p.typed(*v, t.clone()); }
-        for (v, t) in __stream.iter().zip(&__stream_ty) { p.typed(*v, t.clone()); }
         let op = ComputeRegionOp { origin: __origin, kernel_func_name: __kernel_func_name, kernel_module_name: __kernel_module_name, ..Default::default() };
-        let mut state = OperationState::default().operands(__launch_args).operands(__input_args).operands(__stream).results(__results).region();
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = ComputeRegionOp::state(p, ComputeRegionOpParts { launch_args: __launch_args, input_args: __input_args, stream: __stream, region: __region, launch_args_ty: __launch_args_ty, input_args_ty: __input_args_ty, stream_ty: __stream_ty, results: __results }, __attrs, __loc);
         Ok((op, state))
     }
 }

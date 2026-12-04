@@ -38,9 +38,7 @@ impl<'a> Parse<'a> for ExecuteRegion<'a> {
         let region = p.region()?;
         let (__no_inline, __region, __result, __attrs, __loc,) = (no_inline, region, result, p.opt_dict()?, p.opt_loc()?,);
         let op = ExecuteRegion { no_inline: __no_inline, ..Default::default() };
-        let mut state = OperationState::default().results(__result).region();
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = ExecuteRegion::state(p, ExecuteRegionParts { region: __region, result: __result }, __attrs, __loc);
         Ok((op, state))
     }
 }

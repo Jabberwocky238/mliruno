@@ -1,5 +1,5 @@
 use proc_macro2::TokenStream as Ts;
-use quote::quote;
+use quote::{format_ident, quote};
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::{Error, Fields, Ident, ItemStruct, LitStr, Meta, Token, Type, parse_quote};
@@ -638,6 +638,12 @@ impl OpArgs {
         let props: Punctuated<syn::Field, Token![,]> = named.named.iter().zip(&marked).filter(|(_, m)| matches!(m.kind, Kind::Prop { .. })).map(|(f, _)| f.clone()).collect();
         let lt_name = lt.to_string();
         let uses_lt = props.iter().any(|f| quote!(#f).to_string().contains(&lt_name));
+        // the rest (operands, results' types, successors, regions, type variables): `<Op>Parts`
+        let parts_fields: Vec<syn::Field> = named.named.iter().zip(&marked).filter(|(_, m)| !matches!(m.kind, Kind::Prop { .. })).map(|(f, _)| {
+            let mut f = f.clone();
+            f.vis = parse_quote!(pub);
+            f
+        }).collect();
         named.named = props;
         if !uses_lt {
             named.named.push(parse_quote!(#[doc(hidden)] pub __lifetime: ::core::marker::PhantomData<&#lt ()>));
@@ -710,6 +716,69 @@ impl OpArgs {
         let ty = &item.ident;
         let name = &self.name;
         let (ig, tg, wc) = item.generics.split_for_impl();
+
+        // `<Op>Parts` and `Op::state`: the groups of an op a custom form reads, in the order the
+        // declaration has them, made by the macro (a hand-written `Parse` names the parts, never
+        // their order)
+        let parts_ty = format_ident!("{}Parts", ty);
+        let vis = &item.vis;
+        let parts_use_lt = parts_fields.iter().any(|f| quote!(#f).to_string().contains(&lt_name));
+        let parts_phantom = if parts_use_lt { quote!() } else { quote!(#[doc(hidden)] pub __lifetime: ::core::marker::PhantomData<&#lt ()>,) };
+        let field_ty = |id: &Ident| -> Option<&Type> { marked.iter().zip(&tys).find(|(m, _)| m.ident == *id).map(|(_, t)| t) };
+        let is_vec = |t: &Type| wrapped(t, "Vec").is_some();
+        let mut typing = Vec::new();
+        for (_, m, t) in &operands {
+            let Kind::Slot(var, _) = &m.kind else { continue };
+            let Some(vt) = field_ty(var) else { continue };
+            let v = &m.ident;
+            typing.push(match (is_vec(t), option_of(t).is_some(), is_vec(vt), option_of(vt).is_some()) {
+                (false, false, false, false) => quote!(p.typed(parts.#v, parts.#var.clone());),
+                (true, _, true, _) => quote!(for (v, t) in parts.#v.iter().zip(&parts.#var) { p.typed(*v, t.clone()); }),
+                (_, true, false, false) => quote!(if let ::core::option::Option::Some(v) = parts.#v { p.typed(v, parts.#var.clone()); }),
+                (_, true, _, true) => quote!(if let (::core::option::Option::Some(v), ::core::option::Option::Some(t)) = (parts.#v, &parts.#var) { p.typed(v, t.clone()); }),
+                _ => quote!(),
+            });
+        }
+        let mut chain = Vec::new();
+        for (part, one, many) in [(&operands, quote!(operand), quote!(operands)), (&results, quote!(result), quote!(results)), (&successors, quote!(successor), quote!(successors))] {
+            for (_, m, t) in part.iter() {
+                let id = &m.ident;
+                chain.push(if is_vec(t) || option_of(t).is_some() { quote!(.#many(parts.#id)) } else { quote!(.#one(parts.#id)) });
+            }
+        }
+        for (_, m, t) in &regions {
+            let id = &m.ident;
+            chain.push(if is_vec(t) {
+                quote!(.regions(parts.#id.len() as u32))
+            } else if option_of(t).is_some() {
+                quote!(.regions(u32::from(parts.#id.is_some())))
+            } else {
+                quote!(.region())
+            });
+        }
+        let parts_doc = format!("The operands, result types, successors, regions and type variables of `{}` (its properties are the op's own fields): what [`{ty}::state`] makes its groups of", self.name);
+        let parts_struct = quote! {
+            #[doc = #parts_doc]
+            #[allow(clippy::type_complexity)]
+            #vis struct #parts_ty<#lt> {
+                #(#parts_fields,)*
+                #parts_phantom
+            }
+
+            impl #ig #ty #tg #wc {
+                /// The groups of an op of `parts`, in the order the declaration has them, with its
+                /// discardable attributes and location; an operand read before its definition
+                /// takes the type of its type variable
+                #[allow(unused_variables, clippy::unused_unit)]
+                pub fn state<__O: ::mlirformat::Registry<#lt>>(p: &mut ::mlirformat::Parser<#lt, '_, __O>, parts: #parts_ty<#lt>, attrs: ::mlirformat::__Vec<::mlircontext::NamedAttr<#lt>>, loc: ::core::option::Option<::mlircontext::Str<#lt>>) -> ::mlircontext::OperationState<#lt> {
+                    #(#typing)*
+                    let mut state = ::mlircontext::OperationState::default() #(#chain)*;
+                    state.attrs = attrs;
+                    state.loc = loc;
+                    state
+                }
+            }
+        };
         let (format, custom) = match (&self.format, self.custom) {
             (_, true) => (quote!(""), true),
             (Some(f), false) => (quote!(#f), true),
@@ -865,6 +934,8 @@ impl OpArgs {
             impl #ig #ty #tg #wc {
                 #(#accessors)*
             }
+
+            #parts_struct
         })
     }
 }

@@ -35,11 +35,8 @@ impl<'a> Parse<'a> for UnrollHeuristicOp<'a> {
         let attrs = p.opt_dict()?;
         let applyee_ty = Type::from_text("!omp.cli").or_else(|e| p.err(e.msg))?.owned();
         let (__applyee, __applyee_ty, __attrs, __loc,) = (applyee, applyee_ty, attrs, p.opt_loc()?,);
-        p.typed(__applyee, __applyee_ty.clone());
         let op = UnrollHeuristicOp { ..Default::default() };
-        let mut state = OperationState::default().operand(__applyee);
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = UnrollHeuristicOp::state(p, UnrollHeuristicOpParts { applyee: __applyee, applyee_ty: __applyee_ty }, __attrs, __loc);
         Ok((op, state))
     }
 }

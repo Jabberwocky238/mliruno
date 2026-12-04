@@ -37,12 +37,8 @@ impl<'a> Parse<'a> for CallIndirect<'a> {
         let ty = p.fn_ty()?;
         let (arg_types, results) = (ty.inputs.clone(), ty.results.clone());
         let (__callee, __callee_operands, __callee_ty, __arg_types, __results, __attrs, __loc,) = (callee, callee_operands, Type::Function(alloc::boxed::Box::new(ty)), arg_types, results, attrs, p.opt_loc()?,);
-        p.typed(__callee, __callee_ty.clone());
-        for (v, t) in __callee_operands.iter().zip(&__arg_types) { p.typed(*v, t.clone()); }
         let op = CallIndirect { ..Default::default() };
-        let mut state = OperationState::default().operand(__callee).operands(__callee_operands).results(__results);
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = CallIndirect::state(p, CallIndirectParts { callee: __callee, callee_operands: __callee_operands, callee_ty: __callee_ty, arg_types: __arg_types, results: __results }, __attrs, __loc);
         Ok((op, state))
     }
 }

@@ -57,7 +57,7 @@ impl<'a> Func<'a> {
         p.write_char(')')
     }
 
-    pub(super) fn parse_attributions<O: Registry<'a>>(p: &mut Parser<'a, '_, O>, keyword: &str) -> R<(Vec<BlockArg<'a>>, Vec<Vec<NamedAttr<'a>>>)> {
+    pub(super) fn parse_attributions<O: Registry<'a>>(p: &mut Parser<'a, '_, O>, keyword: &str) -> R<(Vec<(Str<'a>, Type<'a>, Option<Str<'a>>)>, Vec<Vec<NamedAttr<'a>>>)> {
         if !p.eat_kw(keyword) {
             return Ok((Vec::new(), Vec::new()));
         }
@@ -66,7 +66,7 @@ impl<'a> Func<'a> {
             let name = p.sigil('%')?;
             p.expect(":")?;
             let ty = p.ty()?;
-            Ok((p.new_arg(name, ty, None), p.opt_dict()?))
+            Ok(((Str::from(name), ty, None), p.opt_dict()?))
         })?;
         Ok(entries.into_iter().unzip())
     }
@@ -118,7 +118,7 @@ impl<'a> Parse<'a> for Func<'a> {
             let attrs = p.opt_dict()?;
             let loc = p.opt_loc()?;
             let loc = p.loc_or_file(loc, start);
-            Ok((p.new_arg(name, ty.clone(), loc), ty, attrs))
+            Ok(((Str::from(name), ty.clone(), loc), ty, attrs))
         })?;
         let results = if !p.eat("->") {
             Vec::new()
@@ -131,27 +131,25 @@ impl<'a> Parse<'a> for Func<'a> {
         let (private, private_dicts) = Func::parse_attributions(p, "private")?;
         let kernel = p.eat_kw("kernel");
         let mut attrs = if p.eat_kw("attributes") { p.dict()? } else { Vec::new() };
-        let body = p.region()?;
         let (mut args, mut inputs, mut arg_dicts) = (Vec::new(), Vec::new(), Vec::new());
         for (arg, ty, d) in entries {
             args.push(arg);
             inputs.push(ty);
             arg_dicts.push(d);
         }
+        let workgroup_count = workgroup.len();
+        args.extend(workgroup);
+        args.extend(private);
+        let body = p.region_with_entry(args)?;
         attrs.push(NamedAttr { name: "sym_name".into(), value: Some(Attribute::Str { lit: Str::Owned(sym_name), ty: None }) });
-        let workgroup_attributions = (!workgroup.is_empty()).then(|| Attribute::Int { lit: Str::Owned(alloc::format!("{}", workgroup.len())), ty: Some(Type::int(64)) });
+        let workgroup_attributions = (workgroup_count != 0).then(|| Attribute::Int { lit: Str::Owned(alloc::format!("{workgroup_count}")), ty: Some(Type::int(64)) });
         attrs.sort_by(|a, b| a.name.cmp(&b.name));
         let mut known = |name: &str| attrs.iter().position(|a| a.name == name).and_then(|i| attrs.remove(i).value);
         let (known_block_size, known_grid_size, known_cluster_size) = (known("known_block_size"), known("known_grid_size"), known("known_cluster_size"));
-        args.extend(workgroup);
-        args.extend(private);
-        p.set_entry(body, args);
         let (results, res_dicts): (Vec<_>, Vec<_>) = results.into_iter().unzip();
         let (__function_type, __arg_attrs, __res_attrs, __workgroup_attrib_attrs, __private_attrib_attrs, __known_block_size, __known_grid_size, __known_cluster_size, __workgroup_attributions, __kernel, __body, __attrs, __loc,) = (Type::Function(alloc::boxed::Box::new(FunctionType { inputs, results })), Attribute::dicts(arg_dicts), Attribute::dicts(res_dicts), Attribute::dicts(workgroup_dicts), Attribute::dicts(private_dicts), known_block_size, known_grid_size, known_cluster_size, workgroup_attributions, kernel, body, attrs, p.opt_loc()?,);
-        let op = Func { arg_attrs: __arg_attrs, res_attrs: __res_attrs, workgroup_attrib_attrs: __workgroup_attrib_attrs, private_attrib_attrs: __private_attrib_attrs, known_block_size: __known_block_size, known_grid_size: __known_grid_size, known_cluster_size: __known_cluster_size, workgroup_attributions: __workgroup_attributions, kernel: __kernel, ..Default::default() };
-        let mut state = OperationState::default().region();
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let op = Func { arg_attrs: __arg_attrs, res_attrs: __res_attrs, workgroup_attrib_attrs: __workgroup_attrib_attrs, private_attrib_attrs: __private_attrib_attrs, known_block_size: __known_block_size, known_grid_size: __known_grid_size, known_cluster_size: __known_cluster_size, workgroup_attributions: __workgroup_attributions, kernel: __kernel, function_type: __function_type, ..Default::default() };
+        let state = Func::state(p, FuncParts { body: __body, __lifetime: core::marker::PhantomData }, __attrs, __loc);
         Ok((op, state))
     }
 }

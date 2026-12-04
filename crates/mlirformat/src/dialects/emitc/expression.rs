@@ -51,22 +51,20 @@ impl<'a> Parse<'a> for ExpressionOp<'a> {
         }
         let Ok([result]) = <[crate::Type<'_>; 1]>::try_from(ty.results) else { return p.err("expected single return type") };
         let distinct = names.iter().enumerate().all(|(i, n)| !names[..i].contains(n));
-        let region = p.region()?;
-        if distinct {
-            if p.has_entry_args(region) {
-                return p.err("entry block arguments were already defined");
+        let region = if distinct {
+            // the operands' names, the entry block's arguments' in the region (shadowing them)
+            let args = names.iter().zip(&ty.inputs).map(|(n, t)| (Str::Owned(alloc::string::String::from(&n[1..])), t.clone(), None)).collect();
+            p.region_with_entry(args)?
+        } else {
+            let region = p.region()?;
+            if !p.has_entry_args(region) {
+                return p.err("with recurring operands expected block arguments");
             }
-            let args = names.iter().zip(&ty.inputs).map(|(n, t)| p.new_arg(&n[1..], t.clone(), None)).collect();
-            p.set_entry(region, args);
-            p.shadow_region(region);
-        } else if !p.has_entry_args(region) {
-            return p.err("with recurring operands expected block arguments");
-        }
+            region
+        };
         let (__defs, __do_not_inline, __region, __defs_ty, __result, __attrs, __loc,) = (defs, do_not_inline, region, ty.inputs, result, alloc::vec::Vec::new(), p.opt_loc()?,);
         let op = ExpressionOp { do_not_inline: __do_not_inline, defs_ty: __defs_ty, ..Default::default() };
-        let mut state = OperationState::default().operand(__defs).result(__result).region();
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = ExpressionOp::state(p, ExpressionOpParts { defs: __defs, region: __region, result: __result }, __attrs, __loc);
         Ok((op, state))
     }
 }

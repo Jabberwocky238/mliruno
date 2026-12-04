@@ -36,9 +36,7 @@ impl<'a> Parse<'a> for Apply<'a> {
         let map_operands = read_call(p)?;
         let (__map_operands, __map, __operands_ty, __result, __attrs, __loc,) = (map_operands, map, Type::Index, Type::Index, p.opt_dict()?, p.opt_loc()?,);
         let op = Apply { map: __map, ..Default::default() };
-        let mut state = OperationState::default().operands(__map_operands).result(__result);
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = Apply::state(p, ApplyParts { map_operands: __map_operands, operands_ty: __operands_ty, result: __result }, __attrs, __loc);
         Ok((op, state))
     }
 }

@@ -52,9 +52,7 @@ impl<'a> Parse<'a> for ConstantOp<'a> {
         let Some(constant) = ty else { return p.err("expected a type") };
         let (__value, __constant, __attrs, __loc,) = (value, constant, Vec::new(), p.opt_loc()?,);
         let op = ConstantOp { value: __value, ..Default::default() };
-        let mut state = OperationState::default().result(__constant);
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = ConstantOp::state(p, ConstantOpParts { constant: __constant }, __attrs, __loc);
         Ok((op, state))
     }
 }

@@ -38,9 +38,7 @@ impl<'a> Parse<'a> for IncludeOp<'a> {
         }
         let (__include, __is_standard_include, __attrs, __loc,) = (include, is_standard_include, alloc::vec::Vec::new(), p.opt_loc()?,);
         let op = IncludeOp { include: __include, is_standard_include: __is_standard_include, ..Default::default() };
-        let mut state = OperationState::default();
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = IncludeOp::state(p, IncludeOpParts { __lifetime: core::marker::PhantomData }, __attrs, __loc);
         Ok((op, state))
     }
 }

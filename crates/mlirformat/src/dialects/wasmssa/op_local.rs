@@ -35,9 +35,7 @@ impl<'a> Parse<'a> for LocalOp<'a> {
         };
         let (__type_, __result, __attrs, __loc,) = (Attribute::Type(t), result, attrs, p.opt_loc()?,);
         let op = LocalOp { type_: __type_, ..Default::default() };
-        let mut state = OperationState::default().result(__result);
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = LocalOp::state(p, LocalOpParts { result: __result }, __attrs, __loc);
         Ok((op, state))
     }
 }

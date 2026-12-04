@@ -44,12 +44,8 @@ impl<'a> Parse<'a> for ConcatOp<'a> {
             Err(e) => return p.err(alloc::format!("{e:?}")),
         };
         let (__lhs, __rhs, __lhs_ty, __rhs_ty, __result, __attrs, __loc,) = (lhs, rhs, lhs_ty, rhs_ty, result, attrs, p.opt_loc()?,);
-        p.typed(__lhs, __lhs_ty.clone());
-        p.typed(__rhs, __rhs_ty.clone());
         let op = ConcatOp { ..Default::default() };
-        let mut state = OperationState::default().operand(__lhs).operand(__rhs).result(__result);
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = ConcatOp::state(p, ConcatOpParts { lhs: __lhs, rhs: __rhs, lhs_ty: __lhs_ty, rhs_ty: __rhs_ty, result: __result }, __attrs, __loc);
         Ok((op, state))
     }
 }

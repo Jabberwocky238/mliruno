@@ -44,9 +44,7 @@ impl<'a> Parse<'a> for LoadOp<'a> {
         let ptr_ty = crate::dialects::spirv::SpirvType::ptr(value.clone(), &class);
         let (__ptr, __memory_access, __alignment, __ptr_ty, __value, __attrs, __loc,) = (ptr, memory_access, alignment, ptr_ty, value, attrs, p.opt_loc()?,);
         let op = LoadOp { memory_access: __memory_access, alignment: __alignment, ptr_ty: __ptr_ty, ..Default::default() };
-        let mut state = OperationState::default().operand(__ptr).result(__value);
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = LoadOp::state(p, LoadOpParts { ptr: __ptr, value: __value }, __attrs, __loc);
         Ok((op, state))
     }
 }

@@ -135,17 +135,18 @@ impl<'a> Parse<'a> for Switch<'a> {
         p.expect("[")?;
         p.expect_lit("default")?;
         p.expect(":")?;
-        let (default_destination, default_operands, _) = Switch::dest(p)?;
-        let (mut values, mut segments, mut case_destinations, mut case_operands) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (default_destination, default_operands, default_types) = Switch::dest(p)?;
+        let (mut values, mut segments, mut case_destinations, mut case_operands, mut case_types) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         while p.eat(",") {
             let raw = p.bare_attr()?.int().or_else(|e| p.err(e.0))?;
             let modulus = 1i128 << width;
             values.push(if raw >= modulus / 2 { raw - modulus } else { raw });
             p.expect(":")?;
-            let (name, ops, _) = Switch::dest(p)?;
+            let (name, ops, tys) = Switch::dest(p)?;
             segments.push(Str::Owned(format!("{}", ops.len())));
             case_destinations.push(name);
             case_operands.extend(ops);
+            case_types.extend(tys);
         }
         p.expect("]")?;
         let op = Switch {
@@ -153,9 +154,8 @@ impl<'a> Parse<'a> for Switch<'a> {
             case_operand_segments: Attribute::DenseArray { ty: Type::int(32), values: segments.into() },
             ..Default::default()
         };
-        let mut state = OperationState::default().operand(flag).operands(default_operands).operands(case_operands).successor(default_destination).successors(case_destinations);
-        state.attrs = p.opt_dict()?;
-        state.loc = p.opt_loc()?;
+        let (attrs, loc) = (p.opt_dict()?, p.opt_loc()?);
+        let state = Switch::state(p, SwitchParts { flag, default_operands, case_operands, default_destination, case_destinations, flag_ty, default_types, case_types }, attrs, loc);
         Ok((op, state))
     }
 }

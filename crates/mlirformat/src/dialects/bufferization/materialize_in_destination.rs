@@ -52,12 +52,8 @@ impl<'a> Parse<'a> for MaterializeInDestination<'a> {
         let ft = p.fn_ty()?;
         let [source_ty, dest_ty]: [Type<'_>; 2] = ft.inputs.try_into().or_else(|_| p.err("materialize_in_destination 要两个操作数类型"))?;
         let (__source, __dest, __restrict, __writable, __source_ty, __dest_ty, __result, __attrs, __loc,) = (source, dest, restrict, writable, source_ty, dest_ty, ft.results, attrs, p.opt_loc()?,);
-        p.typed(__source, __source_ty.clone());
-        p.typed(__dest, __dest_ty.clone());
         let op = MaterializeInDestination { restrict: __restrict, writable: __writable, ..Default::default() };
-        let mut state = OperationState::default().operand(__source).operand(__dest).results(__result);
-        state.attrs = __attrs;
-        state.loc = __loc;
+        let state = MaterializeInDestination::state(p, MaterializeInDestinationParts { source: __source, dest: __dest, source_ty: __source_ty, dest_ty: __dest_ty, result: __result }, __attrs, __loc);
         Ok((op, state))
     }
 }
