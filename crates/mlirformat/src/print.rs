@@ -1446,7 +1446,7 @@ const ALIASED: &[(&str, &str, bool)] = &[
 /// written by it, the definitions first (by depth, types first, then by name, then as first met;
 /// the second `map` is `map1`)
 fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> String {
-    let canonical = |t: &str| canonical_attr_params(&canonical_di(&llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_block_scaled(&canonical_dialect_types(&canonical_smt_bv(&canonical_hex_params(&canonical_fastmath(&canonical_dims(&canonical_affine(&canonical_struct_params(&canonical_locs(&canonical_strings(&one_line(&expand(t, read, 0))))))))))))))))));
+    let canonical = |t: &str| canonical_list_commas(&canonical_attr_params(&canonical_di(&llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_block_scaled(&canonical_dialect_types(&canonical_smt_bv(&canonical_hex_params(&canonical_fastmath(&canonical_dims(&canonical_affine(&canonical_struct_params(&canonical_locs(&canonical_strings(&one_line(&expand(t, read, 0)))))))))))))))))));
     let body = canonical(text);
     // where they are first met: in the order MLIR's alias walk visits them (the generic form), else
     // as written
@@ -2316,6 +2316,35 @@ fn canonical_strings(text: &str) -> String {
         }
         i = end;
     }
+    out
+}
+
+/// A list's elements `[a,b]` separated by `, ` as MLIR prints its lists (an `ArrayAttr`, an
+/// `ArrayRefParameter`), where a dialect's body kept them as written
+fn canonical_list_commas(text: &str) -> String {
+    let b = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut stack: Vec<u8> = Vec::new();
+    let (mut i, mut from) = (0, 0);
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                i = string_end(b, i);
+                continue;
+            }
+            b'[' | b'(' | b'{' => stack.push(b[i]),
+            b'<' if !text[..i].ends_with(' ') => stack.push(b'<'),
+            b']' | b')' | b'}' | b'>' if stack.last().is_some_and(|o| matches!((*o, b[i]), (b'[', b']') | (b'(', b')') | (b'{', b'}') | (b'<', b'>'))) => drop(stack.pop()),
+            b',' if stack.last() == Some(&b'[') && b.get(i + 1).is_some_and(|c| *c != b' ' && *c != b'\n') => {
+                out.push_str(&text[from..=i]);
+                out.push(' ');
+                from = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out.push_str(&text[from..]);
     out
 }
 
