@@ -1433,7 +1433,7 @@ const ALIASED: &[(&str, &str, bool)] = &[
 /// written by it, the definitions first (by depth, types first, then by name, then as first met;
 /// the second `map` is `map1`)
 fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> String {
-    let canonical = |t: &str| canonical_di(&llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_block_scaled(&canonical_dialect_types(&canonical_fastmath(&canonical_dims(&canonical_affine(&canonical_struct_params(&canonical_locs(&one_line(&expand(t, read, 0))))))))))))));
+    let canonical = |t: &str| canonical_di(&llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_block_scaled(&canonical_dialect_types(&canonical_hex_params(&canonical_fastmath(&canonical_dims(&canonical_affine(&canonical_struct_params(&canonical_locs(&one_line(&expand(t, read, 0)))))))))))))));
     let body = canonical(text);
     // where they are first met: in the order MLIR's alias walk visits them (the generic form), else
     // as written
@@ -2245,6 +2245,38 @@ fn canonical_dims(text: &str) -> String {
 
 /// The dialect types whose text a dialect reads and prints again (`!spirv.ptr<f32,Private>` as
 /// `!spirv.ptr<f32, Private>`), innermost first
+/// A dialect attribute whose one parameter is an integer written in hex (`#gpu.mask<0x2f1>`), the
+/// integer in decimal as MLIR prints it
+fn canonical_hex_params(text: &str) -> String {
+    let b = text.as_bytes();
+    let mut out = String::new();
+    let (mut i, mut from) = (0, 0);
+    while let Some(k) = text[i..].find("<0x") {
+        let at = i + k;
+        i = at + 3;
+        // `#ns.mnemonic` before it
+        let mut s = at;
+        while s > 0 && (b[s - 1].is_ascii_alphanumeric() || b[s - 1] == b'_' || b[s - 1] == b'.') {
+            s -= 1;
+        }
+        if s == 0 || b[s - 1] != b'#' || !text[s..at].contains('.') {
+            continue;
+        }
+        let digits = &text[at + 3..];
+        let n = digits.bytes().take_while(u8::is_ascii_hexdigit).count();
+        if n == 0 || n > 32 || b.get(at + 3 + n) != Some(&b'>') {
+            continue;
+        }
+        let Ok(v) = u128::from_str_radix(&digits[..n], 16) else { continue };
+        out.push_str(&text[from..at + 1]);
+        out.push_str(&format!("{v}"));
+        from = at + 3 + n;
+        i = from;
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
 /// A fast-math flag set (`#arith.fastmath<..>`, `#llvm.fastmath<..>`, or the custom form
 /// `fastmath<..>`) as MLIR prints the bit enum: its flags in their order, `none` for none of them
 /// and `fast` for all, joined by `, ` in llvm's and `,` in arith's
