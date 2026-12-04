@@ -39,6 +39,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "llvm.mlir.alias",
+    custom,
     traits(
         IsIsolatedFromAbove,
         SingleBlock,
@@ -83,6 +84,42 @@ pub struct AliasOp<'a> {
     #[attr(int = "i64", default = "0")]
     pub visibility_: Option<Visibility>,
     pub initializer: RegionId,
+}
+
+/// `llvm.mlir.alias linkage? visibility? thread_local? unnamed_addr? @x attr-dict : type region`
+impl<'a> crate::Parse<'a> for AliasOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let mut props = alloc::vec::Vec::new();
+        parse_common(p, &mut props, false)?;
+        let sym = p.sym_name()?;
+        let mut dict = p.opt_dict()?;
+        p.expect(":")?;
+        let ty = p.ty()?;
+        let initializer = p.region()?;
+        props.push(crate::op::named("sym_name", Attribute::Str { lit: crate::Str::Owned(sym), ty: None }));
+        props.push(crate::op::named("alias_type", Attribute::Type(ty)));
+        dict.extend(props);
+        let mut op = AliasOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        Ok((op, AliasOp::state(AliasOpParts { initializer, __lifetime: core::marker::PhantomData }.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for AliasOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = AliasOp::parts(p.ssa(), op);
+        let (Some(sym), Attribute::Type(ty)) = (crate::op::str_of(&self.sym_name), &self.alias_type) else { return p.generic(op) };
+        let attrs = crate::op::visible(p, op, &["sym_name", "alias_type", "linkage", "unnamed_addr", "thread_local_", "visibility_"]);
+        match print_common(op, p) {
+            Some(r) => r?,
+            None => return p.generic(op),
+        }
+        p.sym_name(sym)?;
+        p.attr_dict("", &attrs, &[])?;
+        write!(p, " : {ty} ")?;
+        p.region(parts.initializer, false)
+    }
 }
 
 #[cfg(test)]

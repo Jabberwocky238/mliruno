@@ -35,10 +35,9 @@ pub(super) fn str_len(lit: &str) -> u64 {
     n
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// Whether the unit property `name` is set (not left out, not `false`)
-pub(super) fn unit(op: &Operation<'_>, name: &str) -> bool {
-    has_prop(op, name) && !matches!(prop(op, name), Some(Attribute::Bool(false)))
+pub(super) fn unit<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, name: &str) -> bool {
+    !matches!(ssa.op(op).prop(name), None | Some(Attribute::Bool(false)))
 }
 
 pub(super) fn int(a: Option<&Attribute<'_>>) -> i64 {
@@ -83,19 +82,21 @@ pub(super) fn parse_common<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>
     Ok(())
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// What [`parse_common`] reads, `None` where the op's properties are not of it
-pub(super) fn print_common<'a, O: crate::Registry<'a>>(op: &Operation<'_>, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
-    let linkage = prop(op, "linkage")?.case_of("llvm.linkage")?;
-    let vis = VISIBILITIES.get(usize::try_from(int(prop(op, "visibility_"))).ok()?)?;
-    let unnamed = UNNAMED_ADDRS.get(usize::try_from(int(prop(op, "unnamed_addr"))).ok()?)?;
+pub(super) fn print_common<'a, O: crate::Registry<'a>>(op: mlircontext::OpId, p: &mut Printer<'_, '_, 'a, O>) -> Option<fmt::Result> {
+    let ssa = p.ssa();
+    let linkage = alloc::string::String::from(ssa.op(op).prop("linkage")?.case_of("llvm.linkage")?);
+    let vis = VISIBILITIES.get(usize::try_from(int(ssa.op(op).prop("visibility_").as_ref())).ok()?)?;
+    let unnamed = UNNAMED_ADDRS.get(usize::try_from(int(ssa.op(op).prop("unnamed_addr").as_ref())).ok()?)?;
+    let thread_local = unit(ssa, op, "thread_local_");
+    let name = ssa.name(op);
     Some((|| {
-        p.op_name(&op.name)?;
+        p.op_name(name)?;
         write!(p, " {linkage} ")?;
         if !vis.is_empty() {
             write!(p, "{vis} ")?;
         }
-        if unit(op, "thread_local_") {
+        if thread_local {
             p.write_str("thread_local ")?;
         }
         if !unnamed.is_empty() {
