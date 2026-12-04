@@ -349,6 +349,8 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
         let mut reused = false;
         // the loads and stores rewritten as new ones
         let mut split: Vec<InstId> = Vec::new();
+        // the names of the loads renamed, freed when the alloca is done
+        let mut renamed: Vec<String> = Vec::new();
         for (p, ty) in &parts {
             let part = if *ty == elem && p.begin == 0 {
                 reused = true;
@@ -363,14 +365,31 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
                 Op::Alloca { align, .. } => align,
                 _ => None,
             };
+            let widen = int_widening(layout, &slices, p, ty);
             for s in p.slices() {
                 let s = &slices[s];
+                // LLVM's rewritten load's name: `load` on an integer partition, else the old one's,
+                // after the partition and offset
+                let load_name = |f: &Function| {
+                    let old = if widen && s.ty.is_int() { "load" } else { f.inst(s.inst).name.as_deref().unwrap_or("") };
+                    format!("{part_name}.{}.{old}", s.begin)
+                };
                 match s.kind {
-                    Kind::Load | Kind::Store if s.begin >= p.begin && s.end <= p.end && s.ty == *ty => f.inst_mut(s.inst).args[s.operand] = Value::Inst(part),
+                    Kind::Load if s.begin >= p.begin && s.end <= p.end && s.ty == *ty => {
+                        // a new load in LLVM, the old one going with the alloca's dead
+                        let name = load_name(f);
+                        let name = st.name(f, &name);
+                        if let Some(old) = f.inst_mut(s.inst).name.replace(name) {
+                            renamed.push(old);
+                        }
+                        f.inst_mut(s.inst).args[s.operand] = Value::Inst(part);
+                    }
+                    Kind::Store if s.begin >= p.begin && s.end <= p.end && s.ty == *ty => f.inst_mut(s.inst).args[s.operand] = Value::Inst(part),
                     Kind::Load => {
                         // a load of another type, or a piece of a wider integer load
                         let prefix = format!("{part_name}.{}.", s.begin);
-                        let lname = f.inst(s.inst).name.clone().map(|n| st.name(f, &format!("{prefix}{n}")));
+                        let name = load_name(f);
+                        let lname = Some(st.name(f, &name));
                         let l = st.insert(f, s.inst, Inst { op: Op::Load { align: part_align, volatile: false, atomic: None }, ty: ty.clone(), args: vec![Value::Inst(part)], name: lname });
                         if s.begin >= p.begin && s.end <= p.end {
                             let v = convert(f, &mut st, s.inst, Value::Inst(l), &s.ty);
@@ -458,6 +477,9 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
         }
         if !reused {
             st.remove(f, a);
+        }
+        for n in renamed {
+            st.names.remove(&n);
         }
     }
     if !promotable.is_empty() {
@@ -597,6 +619,54 @@ fn common_type(slices: &[Slice], p: &Part) -> (Option<Type>, Option<Type>) {
         }
     }
     (if common { ty } else { None }, int.map(Type::Int))
+}
+
+/// LLVM's `isIntegerWideningViable`: whether the partition `p` of type `ty` is rewritten as an
+/// integer (its integer loads then named `load`).
+fn int_widening(layout: &Layout, slices: &[Slice], p: &Part, ty: &Type) -> bool {
+    let Ok(bits) = layout.bits(ty).map(u64::from) else { return false };
+    let Ok(size) = layout.store_size(ty) else { return false };
+    if !scalar(ty) || bits > (1 << 23) || bits != size * 8 || !convertible(layout, ty, &Type::Int(bits as u32)) {
+        return false;
+    }
+    let mut whole = p.si == p.sj && layout.legal_int(bits);
+    for k in p.slices() {
+        let s = &slices[k];
+        if matches!(s.kind, Kind::Lifetime) {
+            continue;
+        }
+        if s.end - p.begin > size {
+            return false;
+        }
+        match s.kind {
+            Kind::Load | Kind::Store => {
+                if s.begin < p.begin || layout.store_size(&s.ty).is_ok_and(|x| x > size) {
+                    return false;
+                }
+                let covers = s.begin == p.begin && s.end - p.begin == size;
+                whole |= covers && !matches!(s.ty, Type::Vector { .. });
+                match &s.ty {
+                    Type::Int(w) => {
+                        if u64::from(*w) % 8 != 0 {
+                            return false;
+                        }
+                    }
+                    t => {
+                        let ok = if matches!(s.kind, Kind::Load) { convertible(layout, ty, t) } else { convertible(layout, t, ty) };
+                        if !covers || !ok {
+                            return false;
+                        }
+                    }
+                }
+            }
+            _ => {
+                if !s.splittable {
+                    return false;
+                }
+            }
+        }
+    }
+    whole
 }
 
 /// A type a partition with loads and stores may be promoted as (no aggregates or vectors).
@@ -980,5 +1050,10 @@ mod tests {
     #[test]
     fn memset() {
         check("sroa", include_str!("../../tests/opt/sroa/memset.ll"), include_str!("../../tests/opt/sroa/memset.expected.ll"));
+    }
+
+    #[test]
+    fn names() {
+        check("sroa", include_str!("../../tests/opt/sroa/names.ll"), include_str!("../../tests/opt/sroa/names.expected.ll"));
     }
 }
