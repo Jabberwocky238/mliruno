@@ -365,7 +365,7 @@ fn cross() {
     let riscv32 = Legal { soft_float: true, pairs: Pairs::Variadic, ..mipsel };
     let targets: &[(&str, &str, &Legal, Compile, &[&str])] = &[
         #[cfg(feature = "target.x86")]
-        ("x86", "i686", &i686, |fs, optimism| mlirllvm::codegen::X86Emit { optimism }.emit(fs, &moremath::ThreadSingle), &["run32", "run32f"]),
+        ("x86", "i686", &i686, |fs, optimism| mlirllvm::codegen::X86Emit { optimism }.emit(fs, &moremath::ThreadSingle), &["run", "run32", "run32f"]),
         #[cfg(feature = "target.mips32")]
         ("mips32", "mipsel -mcpu=mips32r2", &mipsel, |fs, optimism| mlirllvm::codegen::Mips32Emit { optimism }.emit(fs, &moremath::ThreadSingle), &["run32", "run32f"]),
         #[cfg(feature = "target.mips64")]
@@ -394,7 +394,7 @@ fn cross() {
             let mut words = triple.split_whitespace();
             let Ok(mut child) = Command::new(mc).arg("--disassemble").arg(format!("--triple={}", words.next().unwrap())).args(words).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() else {
                 eprintln!("llvm-mc not found, skipped");
-                return;
+                continue;
             };
             let input: String = codes.iter().flat_map(|c| c.bytes.iter().map(|b| format!("0x{b:02x} "))).collect();
             child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();

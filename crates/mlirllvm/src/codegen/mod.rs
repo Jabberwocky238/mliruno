@@ -9,6 +9,8 @@ mod machine;
 mod stencil;
 #[cfg(feature = "target.aarch64")]
 mod aarch64;
+#[cfg(feature = "target.x86")]
+mod x86;
 #[cfg(feature = "target.x86_64")]
 mod x86_64;
 
@@ -21,6 +23,8 @@ pub use machine::Optimism;
 pub use stencil::{Hole, HoleKind, Stencil, StencilEmit, Stencils};
 #[cfg(feature = "target.aarch64")]
 pub use aarch64::AArch64Emit;
+#[cfg(feature = "target.x86")]
+pub use x86::X86Emit;
 #[cfg(feature = "target.x86_64")]
 pub use x86_64::X86_64Emit;
 

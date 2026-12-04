@@ -12,7 +12,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::vec::Vec;
 
-use crate::codegen::lir::{BlockId, Function, InstId, Op, Val};
+use crate::codegen::lir::{BlockId, InstId, Op, Val};
 use crate::codegen::OptLevel;
 use crate::ir::{Error, FloatKind, IPred, Type};
 

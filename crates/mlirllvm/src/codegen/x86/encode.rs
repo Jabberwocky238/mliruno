@@ -5,7 +5,7 @@
 use alloc::vec::Vec;
 
 use super::isel::{Encoding, Form, ImmT, Map, OpSize, Opcode, Prefix, Reg};
-use crate::codegen::OperandKind;
+use crate::codegen::machine::OperandKind;
 
 /// `X86::CondCode`.
 #[allow(dead_code)]
