@@ -1,6 +1,6 @@
 [package]
 name = "mlirformat-macros"
-version = "0.13.2"
+version = "0.13.3"
 edition = "2024"
 description = "Proc macros for mlirformat: #[mlir::op], #[derive(mlir::Cases)], syntax!, mlir_cases!"
 license = "MIT"
