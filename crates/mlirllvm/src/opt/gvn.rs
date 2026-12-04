@@ -6,15 +6,18 @@
 //! equal, the inverse comparison's value) known down the edges only it leads to; a load
 //! replaced by what a store or load of the same address left, or `undef` from a fresh alloca,
 //! when no write that may alias is between (also from other blocks, when every path leads to
-//! the same value); identical phis merged.
+//! the same value), or the bits of a wider store's value that covers it ([`coerce`]); identical
+//! phis merged.
 //!
 //! Not (yet): PRE (scalar or of loads: a partially available value stays), branches on a
-//! constant (their dead blocks), loads of another type than what was stored (coercion), calls
+//! constant (their dead blocks), a load out of a wider load or a `memset` / `memcpy`, calls
 //! (each its own value; any call but a pure intrinsic may write, but an `alloca` it cannot see:
 //! [`capture`]), `llvm.assume`, MemorySSA,
-//! translating an address through phis.
+//! translating an address through phis (one made of the block's own geps, casts and adds of a
+//! constant stays itself).
 
 mod capture;
+mod coerce;
 
 use alloc::collections::BTreeMap;
 use alloc::vec;
@@ -146,9 +149,19 @@ struct State<'a> {
     leaders: BTreeMap<u32, Vec<(Value, BlockId)>>,
 }
 
+/// What is available for a load (LLVM's `AvailableValue`): a value, or the bits of a stored
+/// value from a byte on.
+#[derive(Clone, Debug, PartialEq)]
+enum Avail {
+    Value(Value),
+    Part(Value, u64),
+}
+
 /// What a load depends on (LLVM's `MemDepResult`).
 enum Dep {
     Def(InstId),
+    /// A store that may write what is loaded (MemDep's clobber).
+    Store(InstId),
     Clobber,
     NonLocal,
     /// Not found in the function (or not looked for).
@@ -480,7 +493,7 @@ impl State<'_> {
                     match self.alias(f, &inst.args[1], s, ptr, size) {
                         Alias::No => continue,
                         Alias::Must => return Dep::Def(j),
-                        _ => return Dep::Clobber,
+                        _ => return Dep::Store(j),
                     }
                 }
                 Op::Alloca { .. } => {
@@ -503,7 +516,31 @@ impl State<'_> {
 
     /// What `load` reads if `dep` is what it depends on (LLVM's `AnalyzeLoadAvailability`
     /// without coercion).
-    fn available(&self, f: &Function, dep: InstId, load: InstId) -> Option<Value> {
+    fn available(&self, f: &Function, dep: InstId, load: InstId) -> Option<Avail> {
+        self.available_value(f, dep, load).map(Avail::Value)
+    }
+
+    /// What `load` reads out of `store`, which may write it (`AnalyzeLoadAvailability` of a
+    /// clobber): part of the stored value.
+    fn available_part(&self, f: &Function, store: InstId, load: InstId) -> Option<Avail> {
+        let l = f.inst(load);
+        let atomic = |op: &Op| matches!(op, Op::Load { atomic: Some(_), .. } | Op::Store { atomic: Some(_), .. });
+        if atomic(&l.op) && !atomic(&f.inst(store).op) {
+            return None;
+        }
+        let off = self.covered(f, store, &l.ty, &l.args[0])?;
+        Some(Avail::Part(f.inst(store).args[0].clone(), off))
+    }
+
+    /// The value of an available load, built before `at` in `b` if part of a stored value.
+    fn materialize(&mut self, f: &mut Function, a: Avail, ty: &Type, b: BlockId, at: InstId) -> Option<Value> {
+        match a {
+            Avail::Value(v) => Some(v),
+            Avail::Part(v, off) => self.bits_of(f, v, off, ty, b, at),
+        }
+    }
+
+    fn available_value(&self, f: &Function, dep: InstId, load: InstId) -> Option<Value> {
         let l = f.inst(load);
         let atomic = |op: &Op| matches!(op, Op::Load { atomic: Some(_), .. } | Op::Store { atomic: Some(_), .. });
         let d = f.inst(dep);
@@ -529,20 +566,35 @@ impl State<'_> {
         let ptr = inst.args[0].clone();
         let Ok(size) = self.layout.store_size(&inst.ty) else { return false };
         let atomic_query = atomic.is_some();
-        let v = match self.scan(f, b, Some(i), &ptr, size, atomic_query) {
-            Dep::Def(d) => self.available(f, d, i),
-            Dep::NonLocal => self.non_local(f, b, i, &ptr, size),
+        let ty = inst.ty.clone();
+        // what is available, and where a part of a stored value is taken out: before the load,
+        // or at the end of the block the store is in
+        let found = match self.scan(f, b, Some(i), &ptr, size, atomic_query) {
+            Dep::Def(d) => self.available(f, d, i).map(|a| (a, b, i)),
+            Dep::Store(d) => self.available_part(f, d, i).map(|a| (a, b, i)),
+            Dep::NonLocal => self.non_local(f, b, i, &ptr, size).and_then(|(a, at)| match a {
+                Avail::Part(..) => Some((a, at, f.terminator(at)?)),
+                Avail::Value(_) => Some((a, b, i)),
+            }),
             Dep::Clobber | Dep::Other => None,
         };
-        let Some(v) = v else { return false };
+        let Some((a, bb, at)) = found else { return false };
+        let Some(v) = self.materialize(f, a, &ty, bb, at) else { return false };
         self.uses.replace(f, i, &v);
         self.uses.erase(f, i);
         true
     }
 
     /// LLVM's `processNonLocalLoad` when every path to the load leads to the same value.
-    fn non_local(&self, f: &Function, b: BlockId, i: InstId, ptr: &Value, size: u64) -> Option<Value> {
-        // the instructions the address is made of: a block of one of them may not be passed
+    fn non_local(&self, f: &Function, b: BlockId, i: InstId, ptr: &Value, size: u64) -> Option<(Avail, BlockId)> {
+        // the instructions the address is made of (LLVM's `PHITransAddr`, through geps, casts
+        // and adds of a constant): leaving a block, the address stays itself unless one made in
+        // that block is a phi (it would need translating) or something else
+        let translatable = |op: &Op, args: &[Value]| match op {
+            Op::Gep { .. } | Op::Cast(..) => true,
+            Op::Bin(BinOp::Add, _) => args[1].as_const().is_some_and(|c| matches!(c.kind, ConstKind::Int(_))),
+            _ => false,
+        };
         let mut parts: Vec<InstId> = Vec::new();
         let mut work = vec![ptr.clone()];
         while let Some(Value::Inst(p)) = work.pop() {
@@ -550,17 +602,17 @@ impl State<'_> {
                 continue;
             }
             parts.push(p);
-            if matches!(f.inst(p).op, Op::Gep { .. } | Op::Cast(..)) {
+            if translatable(&f.inst(p).op, &f.inst(p).args) {
                 work.extend(f.inst(p).args.iter().cloned());
             }
         }
-        let defined_in = |x: BlockId| parts.iter().any(|&p| self.uses.block(p) == Some(x));
+        let defined_in = |x: BlockId| parts.iter().any(|&p| self.uses.block(p) == Some(x) && !translatable(&f.inst(p).op, &f.inst(p).args));
         if defined_in(b) {
             return None;
         }
         let mut seen = vec![false; f.blocks.len()];
         let mut work: Vec<BlockId> = self.dt.preds(b).to_vec();
-        let mut deps: Vec<(BlockId, InstId)> = Vec::new();
+        let mut deps: Vec<(BlockId, InstId, bool)> = Vec::new();
         while let Some(p) = work.pop() {
             if core::mem::replace(&mut seen[p.0 as usize], true) {
                 continue;
@@ -569,7 +621,8 @@ impl State<'_> {
                 return None;
             }
             match self.scan(f, p, None, ptr, size, matches!(f.inst(i).op, Op::Load { atomic: Some(_), .. })) {
-                Dep::Def(d) => deps.push((p, d)),
+                Dep::Def(d) => deps.push((p, d, false)),
+                Dep::Store(d) => deps.push((p, d, true)),
                 // past a block the address is made in it would need translating (LLVM's
                 // `PHITransAddr`)
                 Dep::NonLocal if defined_in(p) => return None,
@@ -580,17 +633,22 @@ impl State<'_> {
                 return None;
             }
         }
-        let (&(first_block, first), rest) = deps.split_first()?;
-        let v = self.available(f, first, i)?;
-        for &(_, d) in rest {
-            if self.available(f, d, i)? != v {
+        let avail = |s: &Self, d: InstId, clobber: bool| if clobber { s.available_part(f, d, i) } else { s.available(f, d, i) };
+        let (&(first_block, first, clobber), rest) = deps.split_first()?;
+        let v = avail(self, first, clobber)?;
+        // a part of a stored value only from one block (its own value, made there)
+        if matches!(v, Avail::Part(..)) && !rest.is_empty() {
+            return None;
+        }
+        for &(_, d, c) in rest {
+            if avail(self, d, c)? != v {
                 return None;
             }
         }
         if rest.is_empty() && (first_block == b || !self.dt.dominates(first_block, b)) {
             return None;
         }
-        Some(v)
+        Some((v, first_block))
     }
 
     /// Whether the edge `src` -> `dst` dominates `ub` (LLVM's `dominates(BasicBlockEdge, BB)`).
@@ -789,5 +847,10 @@ mod tests {
     #[test]
     fn alias() {
         check("gvn", include_str!("../../tests/opt/gvn/alias.ll"), include_str!("../../tests/opt/gvn/alias.expected.ll"));
+    }
+
+    #[test]
+    fn coerce() {
+        check("gvn", include_str!("../../tests/opt/gvn/coerce.ll"), include_str!("../../tests/opt/gvn/coerce.expected.ll"));
     }
 }

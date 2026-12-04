@@ -67,6 +67,9 @@ pub(super) fn canonical(module: &Module, layout: &Layout, c: &Constant) -> Optio
     let ConstKind::Expr(e) = &c.kind else {
         return None;
     };
+    if let ConstExpr::Cast { op: CastOp::BitCast, v } = &**e {
+        return vector_to_int(layout, v, &c.ty);
+    }
     let ConstExpr::Gep {
         flags,
         elem,
@@ -529,6 +532,34 @@ impl Combiner<'_> {
     }
 }
 
+/// `FoldBitCast` with the data layout, of a vector of integers or floats to an integer: the
+/// elements' bits side by side, the first at the low end on a little-endian target.
+fn vector_to_int(layout: &Layout, v: &Constant, ty: &Type) -> Option<Constant> {
+    let Type::Int(w) = *ty else { return None };
+    let Type::Vector { len, scalable: false, elem } = &v.ty else { return None };
+    let ew = layout.bits(elem).ok()?;
+    if w > 128 || ew * len != w {
+        return None;
+    }
+    let bits = |e: &Constant| match e.kind {
+        ConstKind::Int(x) | ConstKind::Float(x) => Some(x),
+        ConstKind::Zero => Some(0),
+        _ => None,
+    };
+    let elems: Vec<u128> = match &v.kind {
+        ConstKind::Aggregate(es) => es.iter().map(bits).collect::<Option<_>>()?,
+        ConstKind::Splat(e) => vec![bits(e)?; *len as usize],
+        ConstKind::Zero => vec![0; *len as usize],
+        _ => return None,
+    };
+    let mut out: u128 = 0;
+    for (k, x) in elems.iter().enumerate() {
+        let k = if layout.big_endian() { elems.len() - 1 - k } else { k };
+        out |= crate::ir::truncate(*x, ew) << (k as u32 * ew);
+    }
+    Some(Constant::int(w, out))
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::super::check;
@@ -536,5 +567,10 @@ mod tests {
     #[test]
     fn exact_index_and_negated_power_of_two_mul() {
         check("instcombine", include_str!("../../../tests/opt/instcombine/gepindex.ll"), include_str!("../../../tests/opt/instcombine/gepindex.expected.ll"));
+    }
+
+    #[test]
+    fn vector_constants_bitcast_to_integers() {
+        check("instcombine", include_str!("../../../tests/opt/instcombine/vecbits.ll"), include_str!("../../../tests/opt/instcombine/vecbits.expected.ll"));
     }
 }

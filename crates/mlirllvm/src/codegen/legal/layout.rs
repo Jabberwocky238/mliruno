@@ -28,6 +28,8 @@ pub struct Layout {
     floats: BTreeMap<u32, (u64, u64)>,
     /// The preferred alignment of structs (`a:0:64`).
     struct_pref: u64,
+    /// `E`: the most significant byte first.
+    big_endian: bool,
     /// The native integer widths (`n32:64`).
     legal: Vec<u32>,
     /// The module's named structs' bodies.
@@ -41,6 +43,7 @@ impl Layout {
         let mut ints: BTreeMap<u32, (u64, u64)> = [(1, 1), (8, 1), (16, 2), (32, 4), (64, 8), (128, 16)].into_iter().map(|(w, a)| (w, (a, a))).collect();
         let mut floats: BTreeMap<u32, (u64, u64)> = [(16, 2), (32, 4), (64, 8), (80, 16), (128, 16)].into_iter().map(|(w, a)| (w, (a, a))).collect();
         let mut struct_pref = 8;
+        let mut big_endian = false;
         let mut ptr_bytes = u64::from(ptr_bits / 8);
         let mut legal = Vec::new();
         // LLVM's own default under a layout string is `i64:32:64` (what i386's leaves as it is)
@@ -48,6 +51,11 @@ impl Layout {
             ints.insert(64, (4, 8));
         }
         for part in spec.split('-') {
+            match part {
+                "E" => big_endian = true,
+                "e" => big_endian = false,
+                _ => {}
+            }
             // the ABI alignment, and the preferred one (the ABI one when not given)
             let bits = |s: &str| {
                 let at = |k: usize| s.split(':').nth(k).and_then(|a| a.parse::<u64>().ok()).map(|b| b / 8);
@@ -79,7 +87,12 @@ impl Layout {
             }
         }
         let named = types.iter().filter_map(|(n, t)| Some((n.clone(), t.clone()?))).collect();
-        Layout { ptr_bytes, ints, floats, struct_pref, legal, named }
+        Layout { ptr_bytes, ints, floats, struct_pref, big_endian, legal, named }
+    }
+
+    /// Whether the most significant byte comes first (`isBigEndian`).
+    pub(crate) fn big_endian(&self) -> bool {
+        self.big_endian
     }
 
     /// Whether integers of `bits` are native (LLVM's `isLegalInteger`).
