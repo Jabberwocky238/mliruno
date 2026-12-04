@@ -5,6 +5,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "llvm.alloca",
+    custom,
     results(res),
     effects(alloc(
         result = 0,
@@ -35,6 +36,61 @@ pub struct AllocaOp<'a> {
     pub inalloca: bool,
     pub array_size_ty: Type<'a>,
     pub res: Type<'a>,
+}
+
+fn int_of(a: Option<&Attribute<'_>>) -> Option<i64> {
+    match a? {
+        Attribute::Int { lit, .. } => lit.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+/// `llvm.alloca [inalloca] %n x elem {..} : (i64) -> !llvm.ptr`
+impl<'a> crate::Parse<'a> for AllocaOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let inalloca = p.eat_kw("inalloca");
+        let array_size = p.value()?;
+        if !p.eat_kw("x") {
+            return p.err("expected `x`");
+        }
+        let elem = p.ty()?;
+        let mut dict = p.opt_dict()?;
+        dict.retain(|a| int_of(a.value.as_ref()) != Some(0) || a.name != "alignment");
+        p.expect(":")?;
+        let ty = p.fn_ty()?;
+        let ([array_size_ty], [res]) = (&ty.inputs[..], &ty.results[..]) else {
+            return p.err("expected trailing function type with one argument and one result");
+        };
+        if matches!(LlvmType::try_from(res), Ok(LlvmType::Ptr(_))) {
+            dict.push(crate::op::named("elem_type", Attribute::Type(elem)));
+        }
+        let mut op = AllocaOp { inalloca, ..Default::default() };
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        let parts = AllocaOpParts { array_size, array_size_ty: array_size_ty.clone(), res: res.clone() };
+        Ok((op, AllocaOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for AllocaOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = AllocaOp::parts(p.ssa(), op);
+        let Attribute::Type(elem) = &self.elem_type else { return p.generic(op) };
+        let mut elide = alloc::vec!["elem_type", "inalloca"];
+        if int_of(self.alignment.as_ref()).is_none_or(|a| a == 0) {
+            elide.push("alignment");
+        }
+        let attrs = crate::op::visible(p, op, &elide);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        if self.inalloca {
+            p.write_str(" inalloca")?;
+        }
+        p.write_char(' ')?;
+        p.value(parts.array_size)?;
+        write!(p, " x {elem}")?;
+        p.attr_dict("", &attrs, &[])?;
+        write!(p, " : ({}) -> {}", parts.array_size_ty, parts.res)
+    }
 }
 
 #[cfg(test)]
