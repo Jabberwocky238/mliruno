@@ -556,8 +556,38 @@ fn compute(f: &Function, v: &Value, depth: u32, cx: Option<&Cx<'_>>) -> Known {
         Op::Bin(BinOp::UDiv, fl) => udiv(&a(0), &a(1), fl.int.exact),
         Op::Select(_) => a(1).meet(&a(2)),
         Op::Phi { .. } => phi(f, *i, w, depth, cx),
+        Op::Call(_) => match abs_of(f, *i) {
+            // KnownBits::abs
+            Some(poison) => {
+                let x = a(1);
+                if x.sign_bit_zero() {
+                    return x;
+                }
+                let sign = 1u128 << (w - 1);
+                let mut k = Known { w, zero: mask(x.trailing_zeros()), one: 0 };
+                if poison || (x.one != 0 && x.one != sign) {
+                    k.zero |= sign;
+                }
+                k
+            }
+            None => Known::unknown(w),
+        },
         _ => Known::unknown(w),
     }
+}
+
+/// Whether call `i` is of `llvm.abs`: whether it has INT_MIN poison.
+pub(super) fn abs_of(f: &Function, i: InstId) -> Option<bool> {
+    let inst = f.inst(i);
+    let Value::Const(c) = inst.args.first()? else {
+        return None;
+    };
+    let crate::ir::ConstKind::Global(n) = &c.kind else {
+        return None;
+    };
+    n.strip_prefix("llvm.abs.")?;
+    let (_, p) = inst.args.get(2)?.as_const().and_then(fold::int)?;
+    Some(p != 0)
 }
 
 /// LLVM's `KnownBits::remGetLowBits`: the low bits a divisor's known trailing zeros keep.

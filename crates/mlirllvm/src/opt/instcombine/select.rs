@@ -5,7 +5,9 @@
 //! `select` (`foldSelectOpOp`); a floating-point min / max through a cast made one with the
 //! cast after it. Also the `and` of a bool extended made a `select` (`visitAnd`).
 //!
-//! Not (yet): clamps, min / max of `not`s or of signed compares against constants, `abs`,
+//! `abs` / `nabs` made `llvm.abs` (`SPF_ABS`, `SPF_NABS`).
+//!
+//! Not (yet): clamps, min / max of `not`s or of signed compares against constants,
 //! `minnum` / `maxnum` of `nnan nsz` selects, and the other `select` folds.
 
 use alloc::boxed::Box;
@@ -385,6 +387,90 @@ impl Combiner<'_> {
         Some(self.replace(i, v))
     }
 
+    /// LLVM's `isKnownNegation` (not needing `nsw`).
+    fn negation(&self, x: &Value, y: &Value) -> bool {
+        if self.neg_of(x).is_some_and(|v| v == *y) || self.neg_of(y).is_some_and(|v| v == *x) {
+            return true;
+        }
+        matches!((self.bin_of(x), self.bin_of(y)), (Some((BinOp::Sub, _, a)), Some((BinOp::Sub, _, b)))
+            if self.arg(a, 0) == self.arg(b, 1) && self.arg(a, 1) == self.arg(b, 0))
+    }
+
+    /// `canonicalizeSPF` of `matchSelectPattern`'s `SPF_ABS` / `SPF_NABS`: `select` `i` of
+    /// compare `ci` (`pred`) made `llvm.abs`, negated for the latter.
+    fn abs(&mut self, i: InstId, ci: InstId, pred: IPred) -> Option<Act> {
+        let (t, e) = (self.arg(i, 1), self.arg(i, 2));
+        let (cl, cr) = (self.arg(ci, 0), self.arg(ci, 1));
+        if !self.negation(&t, &e) {
+            return None;
+        }
+        // the compare's LHS, or it sign-extended
+        let is_cl = |s: &Self, v: &Value| {
+            *v == cl || matches!(v, Value::Inst(d) if matches!(s.f.inst(*d).op, Op::Cast(CastOp::SExt, _)) && s.arg(*d, 0) == cl)
+        };
+        let c = int_of(&cr).map(|(w, v)| (v, ones(w)));
+        let zero_or_ones = c.is_some_and(|(v, m)| v == 0 || v == m);
+        let zero_or_one = c.is_some_and(|(v, _)| v <= 1);
+        let (mut l, mut r, abs) = if is_cl(self, &t) {
+            let abs = match pred {
+                IPred::Sgt if zero_or_ones => true,
+                IPred::Sge if zero_or_one => true,
+                IPred::Slt if zero_or_one => false,
+                _ => return None,
+            };
+            (t.clone(), e.clone(), abs)
+        } else if is_cl(self, &e) {
+            let abs = match pred {
+                IPred::Sgt if zero_or_ones => false,
+                IPred::Slt if zero_or_one => true,
+                _ => return None,
+            };
+            (e.clone(), t.clone(), abs)
+        } else {
+            return None;
+        };
+        // the negated value is always RHS
+        if self.neg_of(&cl).is_some_and(|v| v == r) {
+            core::mem::swap(&mut l, &mut r);
+        }
+        let one_use = |s: &Self, v: &Value| matches!(v, Value::Inst(d) if s.users[d.0 as usize].len() == 1);
+        if self.users[ci.0 as usize].len() != 1 && !one_use(self, &r) {
+            return None;
+        }
+        let ty = self.f.inst(i).ty.clone();
+        let sfx = suffix(&ty)?;
+        let poison = abs && self.neg_of(&r).is_some_and(|v| v == l) && self.bin_of(&r).is_some_and(|(_, fl, _)| fl.int.nsw);
+        let name = format!("llvm.abs.{sfx}");
+        let fty = Type::Function(Box::new(FunctionType {
+            ret: ty.clone(),
+            params: vec![ty.clone(), Type::Int(1)],
+            vararg: false,
+        }));
+        self.declare(&name, &fty);
+        let callee = Value::Const(Constant {
+            ty: Type::Ptr(0),
+            kind: ConstKind::Global(name),
+        });
+        self.at = i;
+        let call = Inst {
+            op: Op::Call(Call { fty, ..Call::default() }),
+            ty: ty.clone(),
+            args: vec![callee, l, Value::Const(Constant::int(1, u128::from(poison)))],
+            name: None,
+        };
+        let n = self.insert(call, i);
+        self.add(n);
+        if abs {
+            return Some(self.replace(i, Value::Inst(n)));
+        }
+        let zero = Value::Const(match ty {
+            Type::Int(w) => Constant::int(w, 0),
+            _ => Constant::zero(ty.clone()),
+        });
+        let neg = self.build(Op::Bin(BinOp::Sub, Flags::default()), ty, vec![zero, Value::Inst(n)], "");
+        Some(self.replace(i, neg))
+    }
+
     /// LLVM's `visitSelectInst`.
     pub(super) fn select(&mut self, i: InstId) -> Act {
         if let Some(v) = super::simplify(&self.query(i), i) {
@@ -415,6 +501,9 @@ impl Combiner<'_> {
         };
         if !elem_int {
             return Act::Nothing;
+        }
+        if let Some(a) = self.abs(i, ci, pred) {
+            return a;
         }
         // matchSelectPattern: LHS and RHS the compare's operands as they were
         let (l, r) = (self.arg(ci, 0), self.arg(ci, 1));
@@ -476,5 +565,15 @@ impl Combiner<'_> {
         let n = self.insert(call, i);
         self.add(n);
         self.replace(i, Value::Inst(n))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::check;
+
+    #[test]
+    fn abs() {
+        check("instcombine", include_str!("../../../tests/opt/instcombine/abs.ll"), include_str!("../../../tests/opt/instcombine/abs.expected.ll"));
     }
 }

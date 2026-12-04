@@ -23,7 +23,7 @@ use alloc::vec::Vec;
 
 use super::dom::DomTree;
 use super::fold;
-use super::known::{Branches, Cx, Known, known, known_at, sign_bits};
+use super::known::{Branches, Cx, Known, abs_of, known, known_at, sign_bits};
 use super::simplify::{Query, RECURSION, removable, simplify};
 use super::{Context, FunctionPass};
 use crate::codegen::Layout;
@@ -1034,6 +1034,24 @@ impl<'f> Combiner<'f> {
                 {
                     return a;
                 }
+                if let Some(c) = c {
+                    // foldAddWithConstant: (C1 - X) + C2 -> (C1 + C2) - X
+                    if let Some((BinOp::Sub, _, d)) = self.bin_of(&x)
+                        && let Some((_, c1)) = int_of(&self.arg(d, 0))
+                    {
+                        let v = self.arg(d, 1);
+                        return new(BinOp::Sub, Flags::default(), konst(c1.wrapping_add(c)), v);
+                    }
+                    // ~X + C -> (C - 1) - X, `nsw` if the add's and C - 1 does not overflow
+                    if let Some((BinOp::Xor, _, d)) = self.bin_of(&x)
+                        && int_of(&self.arg(d, 1)).is_some_and(|(_, m)| m == ones(w))
+                    {
+                        let mut nf = Flags::default();
+                        nf.int.nsw = flags.int.nsw && c != min_signed;
+                        let v = self.arg(d, 0);
+                        return new(BinOp::Sub, nf, konst(c.wrapping_sub(1)), v);
+                    }
+                }
                 // foldAddWithConstant: X + signmask -> X ^ signmask
                 if c == Some(min_signed) {
                     return new(BinOp::Xor, Flags::default(), x, konst(min_signed));
@@ -1588,7 +1606,13 @@ impl<'f> Combiner<'f> {
         }
         if !flags.int.nuw {
             nf.int.nuw = if add {
-                l.max().checked_add(r.max()).is_some_and(|m| m <= ones(w))
+                // computeConstantRange: an `abs` of no poison is at most INT_MIN
+                let (x, y) = (self.arg(i, 0), self.arg(i, 1));
+                let bound = |v: &Value, k: &Known| match v {
+                    Value::Inst(d) if abs_of(self.f, *d) == Some(false) => k.max().min(1u128 << (w - 1)),
+                    _ => k.max(),
+                };
+                bound(&x, l).checked_add(bound(&y, r)).is_some_and(|m| m <= ones(w))
             } else {
                 // computeOverflowForUnsignedSub: a dominating condition, then the ranges
                 let (x, y) = (self.arg(i, 0), self.arg(i, 1));

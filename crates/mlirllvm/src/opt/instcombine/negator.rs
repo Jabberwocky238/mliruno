@@ -90,7 +90,7 @@ impl Combiner<'_> {
     }
 
     /// `Y` of `0 - Y`.
-    fn neg_of(&self, v: &Value) -> Option<Value> {
+    pub(super) fn neg_of(&self, v: &Value) -> Option<Value> {
         let (op, _, d) = self.bin_of(v)?;
         (op == BinOp::Sub && int_of(&self.arg(d, 0)).is_some_and(|(_, z)| z == 0)).then(|| self.arg(d, 1))
     }

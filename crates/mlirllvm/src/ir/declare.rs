@@ -28,6 +28,7 @@ const INTRINSICS: &[(&str, &[&str], &str)] = &[
     ("llvm.eh.typeid.for.", &[], "nounwind memory(none)"),
     ("llvm.lifetime.start.", &["captures(none)"], ARGMEM),
     ("llvm.lifetime.end.", &["captures(none)"], ARGMEM),
+    ("llvm.abs.", &["", "immarg"], "nocallback nofree nosync nounwind speculatable willreturn memory(none)"),
     ("llvm.scmp.", &[], PURE),
     ("llvm.ucmp.", &[], PURE),
     ("llvm.smax.", &[], PURE),
