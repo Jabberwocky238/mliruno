@@ -1830,6 +1830,8 @@ pub struct Verifier<'x> {
     floor: usize,
     forward: Vec<Vec<(&'x str, Vec<(u32, &'x Type<'x>)>)>>,
     opaque: usize,
+    /// The op of each value verified so far (`None`: a block's argument)
+    producers: BTreeMap<ValueId, Option<&'x Operation<'x>>>,
 }
 
 impl<'x> Verifier<'x> {
@@ -1839,9 +1841,16 @@ impl<'x> Verifier<'x> {
         self.ir
     }
 
+    /// MLIR's `getDefiningOp` of a value verified before: `Some(None)` of a block's argument,
+    /// `None` where not known (a value used before the op of it is verified)
+    #[inline]
+    pub(crate) fn producer(&self, v: ValueId) -> Option<Option<&'x Operation<'x>>> {
+        self.producers.get(&v).copied()
+    }
+
     #[inline]
     pub fn new(opt: &'x MlirOpt) -> Self {
-        Self { opt, ir: None, attr_aliases: Vec::new(), type_aliases: Vec::new(), loc_aliases: Vec::new(), scopes: alloc::vec![Vec::new()], floor: 0, forward: alloc::vec![Vec::new()], opaque: 0 }
+        Self { opt, ir: None, attr_aliases: Vec::new(), type_aliases: Vec::new(), loc_aliases: Vec::new(), scopes: alloc::vec![Vec::new()], floor: 0, forward: alloc::vec![Vec::new()], opaque: 0, producers: BTreeMap::new() }
     }
 
     #[inline]
@@ -2238,6 +2247,9 @@ impl<'x> Verify<'x> for Item<'x> {
 impl<'x> Verify<'x> for Operation<'x> {
     fn verify(&'x self, v: &mut Verifier<'x>) -> Result<(), Invalid> {
         v.loc(&self.loc)?;
+        for r in &self.results {
+            v.producers.insert(*r, Some(self));
+        }
         if let Some(ir) = v.ir {
             let entry_names = || self.regions.iter().filter(|r| !ir.shadows(**r)).filter_map(|r| ir.blocks(*r).first()).flat_map(|b| &ir.node(*b).args).filter_map(|a| v.spelled(a.value)).map(|(n, _)| n);
             if let Some((name, _)) = self.operands.iter().filter_map(|u| v.spelled(*u)).find(|(n, _)| entry_names().any(|a| a == *n)) {
@@ -2429,6 +2441,7 @@ impl<'x> Verifier<'x> {
         let node = ir.node(b);
         node.args.verify(self)?;
         for a in &node.args {
+            self.producers.insert(a.value, None);
             if let Some((name, _)) = self.spelled(a.value) {
                 self.define(name, alloc::vec![Some(Cow::Borrowed(&a.ty))])?;
             }

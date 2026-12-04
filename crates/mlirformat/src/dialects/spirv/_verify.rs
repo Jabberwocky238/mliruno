@@ -1,7 +1,7 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::{DialectRules, Invalid, Verifier};
+use crate::{DialectRules, Invalid, Operation, Verifier};
 use crate::{Attribute, FloatKind, MlirOpt, Parser, R, ShapedKind, Type};
 
 keywords! {
@@ -366,7 +366,127 @@ impl Spirv {
     }
 }
 
+/// The ops whose verifier is `verifyGroupNonUniformArithmeticOp`
+const GROUP_ARITH: &[&str] = &[
+    "spirv.GroupNonUniformBitwiseAnd", "spirv.GroupNonUniformBitwiseOr", "spirv.GroupNonUniformBitwiseXor", "spirv.GroupNonUniformFAdd",
+    "spirv.GroupNonUniformFMax", "spirv.GroupNonUniformFMin", "spirv.GroupNonUniformFMul", "spirv.GroupNonUniformIAdd", "spirv.GroupNonUniformIMul",
+    "spirv.GroupNonUniformLogicalAnd", "spirv.GroupNonUniformLogicalOr", "spirv.GroupNonUniformLogicalXor", "spirv.GroupNonUniformSMax",
+    "spirv.GroupNonUniformSMin", "spirv.GroupNonUniformUMax", "spirv.GroupNonUniformUMin",
+];
+
+/// The ops whose verifier is `verifyArithmeticExtendedBinaryOp`
+const EXTENDED_BINARY: &[&str] = &["spirv.IAddCarry", "spirv.ISubBorrow", "spirv.SMulExtended", "spirv.UMulExtended"];
+
+/// The ops whose verifier is `verifyFloatIntegerBuiltin` (of operands 0 and 1)
+const FLOAT_INT: &[&str] = &["spirv.CL.ldexp", "spirv.CL.pown", "spirv.CL.rootn", "spirv.GL.Ldexp"];
+
+impl Spirv {
+    /// The member types of a `!spirv.struct<(..)>` (`None`: not one, or a named one)
+    fn struct_members<'t>(t: &'t Type<'_>) -> Option<Vec<Type<'t>>> {
+        let crate::Extended { name, body: Some(body), .. } = t.extended()? else { return None };
+        (name == "spirv.struct").then_some(())?;
+        Parser::read(body, |p| {
+            p.expect("<")?;
+            p.expect("(")?;
+            let mut out = Vec::new();
+            if p.eat(")") {
+                return Ok(out);
+            }
+            loop {
+                out.push(p.ty()?);
+                if p.eat("[") {
+                    let end = p.rest().find(']').unwrap_or(0);
+                    p.seek(p.pos() + end);
+                    p.expect("]")?;
+                }
+                if !p.eat(",") {
+                    break;
+                }
+            }
+            p.expect(")")?;
+            let rest = p.rest().len();
+            p.seek(p.pos() + rest);
+            Ok(out)
+        })
+        .ok()
+    }
+
+    /// `extractValueFromConstOp`: the integer of the `spirv.Constant` of a value (`Err`: not
+    /// one, `Ok(None)`: not known)
+    fn constant(v: &Verifier<'_>, value: crate::ValueId) -> Result<Option<i64>, ()> {
+        match v.producer(value) {
+            None => Ok(None),
+            Some(Some(op)) if op.name == "spirv.Constant" => match crate::op::prop(op, "value") {
+                Some(Attribute::Int { lit, .. }) => Ok(lit.trim().parse().ok()),
+                _ => Err(()),
+            },
+            Some(_) => Err(()),
+        }
+    }
+
+    fn cluster_size(v: &Verifier<'_>, value: crate::ValueId) -> Result<(), String> {
+        match Self::constant(v, value) {
+            Err(()) => Err("cluster size operand must come from a constant op".into()),
+            Ok(Some(k)) if k <= 0 || k & (k - 1) != 0 => Err("cluster size operand must be a power of two".into()),
+            Ok(_) => Ok(()),
+        }
+    }
+
+    fn op_why(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+        let name = &*op.name;
+        if GROUP_ARITH.contains(&name) {
+            let clustered = crate::op::prop(op, "group_operation").is_some_and(|a| a.to_string().contains("ClusteredReduce"));
+            if clustered && op.operands.len() == 1 {
+                return Err("cluster size operand must be provided for 'ClusteredReduce' group operation".into());
+            }
+            if let Some(c) = op.operands.get(1) {
+                Self::cluster_size(v, *c)?;
+            }
+        }
+        if name == "spirv.GroupNonUniformRotateKHR"
+            && let Some(c) = op.operands.get(2)
+        {
+            Self::cluster_size(v, *c)?;
+        }
+        let typed = op.ty.inputs.len() == op.operands.len();
+        if EXTENDED_BINARY.contains(&name)
+            && typed
+            && let [a, b] = op.ty.inputs.as_slice()
+            && let Some(ms) = op.ty.results.first().and_then(Self::struct_members)
+        {
+            if ms.len() != 2 {
+                return Err("expected result struct type containing two members".into());
+            }
+            if a != b || ms.iter().any(|m| m != a) {
+                return Err("expected all operand types and struct member types are the same".into());
+            }
+        }
+        if FLOAT_INT.contains(&name)
+            && typed
+            && let [f, i, ..] = op.ty.inputs.as_slice()
+        {
+            if matches!(f, Type::Float(_)) != matches!(i, Type::Integer { .. }) {
+                return Err("operands must both be scalars or vectors".into());
+            }
+            let count = |t: &Type<'_>| match t {
+                Type::Shaped(s) if s.kind == ShapedKind::Vector => s.shape.as_ref().map(|d| d.len()).and(t.element_count()),
+                _ => Some(1),
+            };
+            if let (Some(x), Some(y)) = (count(f), count(i))
+                && x != y
+            {
+                return Err("operands must have the same number of elements".into());
+            }
+        }
+        Ok(())
+    }
+}
+
 impl DialectRules for Spirv {
+    fn op(&self, v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
+        Self::op_why(v, op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
+    }
+
     #[inline]
     fn namespace(&self) -> &str {
         "spirv"
