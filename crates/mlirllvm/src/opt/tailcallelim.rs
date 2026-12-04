@@ -7,9 +7,10 @@
 //! one associative operation on its result, which then accumulates in a `phi`) becomes a branch
 //! to the old entry, now `tailrecurse`, its arguments `phi`s (`<arg>.tr`) of the call's.
 //!
-//! What is known of a call is only what is written on it (the callee's declaration is not at
-//! hand): a call does not capture an argument marked `nocapture` / `captures(none)` there, and
-//! only reads memory when marked `readonly` / `readnone` / `memory(read)` / `memory(none)`.
+//! What is known of a call is what is written on it and on its callee's parameters (attribute
+//! groups are not kept): a call does not capture an argument marked `nocapture` /
+//! `captures(none)` there, and only reads memory when marked `readonly` / `readnone` /
+//! `memory(read)` / `memory(none)` on the call.
 //! Not: `byval` arguments of an eliminated call (left alone).
 
 use alloc::collections::BTreeSet;
@@ -21,7 +22,7 @@ use super::dom::DomTree;
 use super::simplify::{Query, simplify};
 use super::simplifycfg::{delete_block, phis, remove_predecessor};
 use super::{Context, FunctionPass};
-use crate::ir::{Attr, BinOp, BlockId, CastOp, ConstKind, Constant, Function, Inst, InstId, Op, Tail, Type, Value};
+use crate::ir::{Attr, BinOp, BlockId, CastOp, ConstKind, Constant, Function, Inst, InstId, Module, Op, ParamAttrs, Tail, Type, Value};
 
 pub struct TailCallElim;
 
@@ -30,16 +31,16 @@ impl FunctionPass for TailCallElim {
         "tailcallelim"
     }
 
-    fn run(&self, f: &mut Function, _: &Context<'_>) -> bool {
-        run(f)
+    fn run(&self, f: &mut Function, cx: &Context<'_>) -> bool {
+        run(f, cx.module)
     }
 }
 
-pub fn run(f: &mut Function) -> bool {
+pub fn run(f: &mut Function, module: &Module) -> bool {
     if f.is_declaration() {
         return false;
     }
-    let mut changed = mark_tails(f);
+    let mut changed = mark_tails(f, module);
     if f.vararg || !static_allocas(f) {
         return changed;
     }
@@ -86,7 +87,7 @@ struct Tracker {
 }
 
 impl Tracker {
-    fn walk(&mut self, f: &Function, root: Value, uses: &[Vec<(InstId, usize)>], seen: &mut BTreeSet<(InstId, usize)>) {
+    fn walk(&mut self, f: &Function, module: &Module, root: Value, uses: &[Vec<(InstId, usize)>], seen: &mut BTreeSet<(InstId, usize)>) {
         let mut work: Vec<(InstId, usize)> = Vec::new();
         let add = |v: &Value, work: &mut Vec<(InstId, usize)>, seen: &mut BTreeSet<(InstId, usize)>| {
             let list: &[(InstId, usize)] = match v {
@@ -110,7 +111,10 @@ impl Tracker {
                     if attrs.is_some_and(|a| a.byval().is_some()) {
                         continue;
                     }
-                    let nocapture = attrs.is_some_and(|a| a.0.iter().any(|x| matches!(x, Attr::Other(s) if s == "nocapture" || s == "captures(none)")));
+                    // on the call, or on the callee's declaration (LLVM's `doesNotCapture`)
+                    let declared = callee(inst).and_then(|name| module.functions.iter().find(|g| g.name == name)).and_then(|g| arg.and_then(|k| g.params.get(k))).map(|p| &p.attrs);
+                    let no_capture = |a: &ParamAttrs| a.0.iter().any(|x| matches!(x, Attr::Other(s) if s == "nocapture" || s == "captures(none)"));
+                    let nocapture = attrs.is_some_and(no_capture) || declared.is_some_and(no_capture);
                     self.users.insert(i);
                     if !nocapture && !call_has(inst, &["readonly", "readnone", "memory(read)", "memory(none)"]) {
                         self.escapes.insert(i);
@@ -137,7 +141,7 @@ impl Tracker {
 }
 
 /// LLVM's `markTails`.
-fn mark_tails(f: &mut Function) -> bool {
+fn mark_tails(f: &mut Function, module: &Module) -> bool {
     if f.walk().any(|(_, i)| call_has(f.inst(i), &["returns_twice"])) {
         return false;
     }
@@ -156,12 +160,12 @@ fn mark_tails(f: &mut Function) -> bool {
     let mut seen = BTreeSet::new();
     for (k, p) in f.params.iter().enumerate() {
         if p.attrs.byval().is_some() {
-            tracker.walk(f, Value::Arg(k as u32), &uses, &mut seen);
+            tracker.walk(f, module, Value::Arg(k as u32), &uses, &mut seen);
         }
     }
     for (_, i) in f.walk().collect::<Vec<_>>() {
         if matches!(f.inst(i).op, Op::Alloca { .. }) {
-            tracker.walk(f, Value::Inst(i), &uses, &mut seen);
+            tracker.walk(f, module, Value::Inst(i), &uses, &mut seen);
         }
     }
     // each block: 0 not visited, 1 visited with nothing escaped, 2 after an escape
@@ -554,5 +558,10 @@ mod tests {
     #[test]
     fn marks() {
         check("tailcallelim", include_str!("../../tests/opt/tailcallelim/marks.ll"), include_str!("../../tests/opt/tailcallelim/marks.expected.ll"));
+    }
+
+    #[test]
+    fn declared() {
+        check("tailcallelim", include_str!("../../tests/opt/tailcallelim/declared.ll"), include_str!("../../tests/opt/tailcallelim/declared.expected.ll"));
     }
 }

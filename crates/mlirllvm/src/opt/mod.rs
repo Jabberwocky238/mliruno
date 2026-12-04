@@ -49,8 +49,9 @@ pub use simplifycfg::SimplifyCfg;
 pub use sroa::Sroa;
 pub use tailcallelim::TailCallElim;
 
-/// What a function pass sees of the module besides its function: everything but the
-/// functions' bodies (the functions are being worked on, each by its own pass run).
+/// What a function pass sees of the module besides its function: everything but the functions
+/// with bodies (they are being worked on, each by its own pass run); the declarations are
+/// there.
 pub struct Context<'m> {
     pub module: &'m Module,
     /// The module's data layout (LLVM's defaults when it has none).
@@ -173,13 +174,22 @@ impl Pipeline<'_, '_> {
                     Pass::Module(_) => None,
                 })
                 .collect();
-            let mut fs = core::mem::take(&mut m.functions);
+            // the definitions out, the declarations left for the passes to see
+            let mut fs = Vec::new();
+            let mut defined = Vec::new();
+            for f in core::mem::take(&mut m.functions) {
+                defined.push(!f.is_declaration());
+                if f.is_declaration() {
+                    m.functions.push(f);
+                } else {
+                    fs.push(f);
+                }
+            }
             {
                 let cx = Context::new(m);
                 let (cx, group) = (&cx, &group);
                 let tasks: Vec<_> = fs
                     .iter_mut()
-                    .filter(|f| !f.is_declaration())
                     .map(|f| {
                         move || {
                             for p in group {
@@ -190,7 +200,8 @@ impl Pipeline<'_, '_> {
                     .collect();
                 moremath::Executor::execute(x, tasks);
             }
-            m.functions = fs;
+            let (mut decls, mut defs) = (core::mem::take(&mut m.functions).into_iter(), fs.into_iter());
+            m.functions = defined.iter().filter_map(|&d| if d { defs.next() } else { decls.next() }).collect();
             declare_intrinsics(m);
         }
     }

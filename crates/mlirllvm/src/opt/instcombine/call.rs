@@ -151,8 +151,9 @@ impl Combiner<'_> {
                 };
                 match global.or_else(function) {
                     Some((weak, other_space)) => !weak && !other_space,
-                    // the function being combined, taken out of the module
-                    None => *name == self.f.name,
+                    // a function with a body, out of the module while the passes run: never
+                    // extern_weak
+                    None => true,
                 }
             }
             Value::Arg(k) => {

@@ -258,3 +258,54 @@ fn must_not_be_poison<'a>(f: &Function, op: &Op, args: &'a [Value]) -> Vec<&'a V
 fn transfers(op: &Op) -> bool {
     !matches!(op, Op::Ret | Op::Unreachable | Op::Resume | Op::Call(_) | Op::Invoke { .. })
 }
+
+/// Whether `v` is never poison by what it is alone (LLVM's `isGuaranteedNotToBePoison` with
+/// no context): a constant, an argument `noundef` / `dereferenceable`, an instruction that
+/// cannot make poison of operands that are not, a call `noundef`.
+fn plainly_not_poison(f: &Function, v: &Value, depth: u32) -> bool {
+    match v {
+        Value::Const(c) => const_not_poison(c),
+        Value::Arg(n) => {
+            let attrs = &f.params[*n as usize].attrs;
+            attrs.has(&Attr::NoUndef) || attrs.0.iter().any(|a| matches!(a, Attr::Other(s) if s.starts_with("dereferenceable")))
+        }
+        Value::Inst(i) => {
+            let inst = f.inst(*i);
+            match &inst.op {
+                Op::Alloca { .. } | Op::Freeze => true,
+                Op::Call(c) if c.attrs.ret.has(&Attr::NoUndef) => true,
+                Op::Phi { .. } | Op::Call(_) | Op::Invoke { .. } | Op::Load { .. } => false,
+                op => depth < MAX_DEPTH && !can_create_poison(op, &inst.args) && inst.args.iter().all(|a| plainly_not_poison(f, a, depth + 1)),
+            }
+        }
+    }
+}
+
+/// LLVM's `directlyImpliesPoison`.
+fn directly_implies_poison(f: &Function, assumed: &Value, v: &Value, depth: u32) -> bool {
+    if assumed == v {
+        return true;
+    }
+    if depth >= 2 {
+        return false;
+    }
+    let Value::Inst(i) = v else { return false };
+    let inst = f.inst(*i);
+    inst.args.iter().enumerate().any(|(k, a)| propagates_poison(&inst.op, k) && directly_implies_poison(f, assumed, a, depth + 1))
+}
+
+/// Whether `v` is poison when `assumed` is (LLVM's `impliesPoison`).
+pub fn implies_poison(f: &Function, assumed: &Value, v: &Value) -> bool {
+    fn go(f: &Function, assumed: &Value, v: &Value, depth: u32) -> bool {
+        if plainly_not_poison(f, assumed, 0) || directly_implies_poison(f, assumed, v, 0) {
+            return true;
+        }
+        if depth >= 2 {
+            return false;
+        }
+        let Value::Inst(i) = assumed else { return false };
+        let inst = f.inst(*i);
+        !can_create_poison(&inst.op, &inst.args) && inst.args.iter().all(|a| go(f, a, v, depth + 1))
+    }
+    go(f, assumed, v, 0)
+}

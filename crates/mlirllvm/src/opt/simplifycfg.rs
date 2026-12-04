@@ -10,9 +10,13 @@
 //!
 //! Arms the same instruction for instruction hoisted whole (`hoistCommonCodeFromSuccessors`).
 //!
-//! Not (yet): hoisting part of the arms, sinking common code, branches
-//! folded into their predecessors' conditions, switch formation, `unreachable` propagated
-//! into branches.
+//! A block of a comparison and a branch one of whose ways a predecessor also goes is folded
+//! into it ([`common_dest`]).
+//!
+//! Not (yet): hoisting part of the arms, sinking common code, switch formation, `unreachable`
+//! propagated into branches, conditions implied by dominating ones.
+
+mod common_dest;
 
 use alloc::collections::BTreeSet;
 use alloc::string::String;
@@ -360,6 +364,9 @@ fn simplify_once(f: &mut Function, b: BlockId, headers: &BTreeSet<BlockId>, cach
     }
     let Some(t) = f.terminator(b) else { return (changed, false) };
     if let Op::CondBr(s0, s1) = f.inst(t).op {
+        if common_dest::fold_branch_to_common_dest(f, b, cache) {
+            return (true, true);
+        }
         if cache.single(f, s0).is_some() && cache.single(f, s1).is_some() && hoist_common(f, b, s0, s1) {
             cache.clear();
             return (true, true);
@@ -1193,5 +1200,10 @@ mod tests {
     #[test]
     fn hoisting() {
         check("simplifycfg", include_str!("../../tests/opt/simplifycfg/hoist.ll"), include_str!("../../tests/opt/simplifycfg/hoist.expected.ll"));
+    }
+
+    #[test]
+    fn common_dest() {
+        check("simplifycfg", include_str!("../../tests/opt/simplifycfg/common.ll"), include_str!("../../tests/opt/simplifycfg/common.expected.ll"));
     }
 }
