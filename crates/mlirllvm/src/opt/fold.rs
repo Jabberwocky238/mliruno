@@ -391,14 +391,163 @@ pub fn fneg(v: &Constant) -> Option<Constant> {
     make_float(&v.ty, -float(v)?)
 }
 
-/// A call of the libm intrinsic `name` (`llvm.sin.f64`, ...) on constants (LLVM's
-/// `ConstantFoldScalarCall1` / `2` with `ConstantFoldFP`): the host's libm in double precision,
-/// rounded to the call's type; `float` and `double` only, and not when libm would raise an
-/// exception other than inexact (a NaN, an overflow, an underflow).
-#[cfg(feature = "std")]
+/// A call of the intrinsic `name` (`llvm.ctpop.i32`, `llvm.sin.f64`, ...) on constants (LLVM's
+/// `ConstantFoldCall`): the integer ones, the exact float ones, and with `std` the libm ones.
 pub fn call(name: &str, args: &[Constant], ty: &Type) -> Option<Constant> {
     let base = name.strip_prefix("llvm.")?.rsplit_once('.')?.0;
+    if let Some(c) = int_call(base, args, ty) {
+        return Some(c);
+    }
+    if let Some(c) = exact_float_call(base, args, ty) {
+        return Some(c);
+    }
+    libm_call(base, args, ty)
+}
+
+/// The integer intrinsics (`ConstantFoldScalarCall1` / `2` / `3` on `ConstantInt`s).
+fn int_call(base: &str, args: &[Constant], ty: &Type) -> Option<Constant> {
+    let x: alloc::vec::Vec<(u32, u128)> = args.iter().map(int).collect::<Option<_>>()?;
+    let int_ty = |c: u128| match ty {
+        Type::Int(w) => Some(Constant::int(*w, truncate(c, *w))),
+        _ => None,
+    };
+    let s = |(w, v): (u32, u128)| sign_extend(v, w);
+    let r = match (base, x.as_slice()) {
+        ("ctpop", &[(_, a)]) => u128::from(a.count_ones()),
+        ("bswap", &[(w, a)]) if w % 16 == 0 => a.swap_bytes() >> (128 - w),
+        ("bitreverse", &[(w, a)]) => a.reverse_bits() >> (128 - w),
+        ("ctlz" | "cttz", &[(_, 0), (1, 1)]) => return Some(Constant::poison(ty.clone())),
+        ("ctlz", &[(w, a), _]) => u128::from(a.leading_zeros() - (128 - w)),
+        ("cttz", &[(w, a), _]) => u128::from(core::cmp::min(a.trailing_zeros(), w)),
+        ("abs", &[(w, a), (1, p)]) if a == 1u128 << (w - 1) && p == 1 => return Some(Constant::poison(ty.clone())),
+        ("abs", &[a, _]) => s(a).unsigned_abs(),
+        ("smin", &[a, b]) => if s(a) < s(b) { a.1 } else { b.1 },
+        ("smax", &[a, b]) => if s(a) > s(b) { a.1 } else { b.1 },
+        ("umin", &[a, b]) => core::cmp::min(a.1, b.1),
+        ("umax", &[a, b]) => core::cmp::max(a.1, b.1),
+        ("fshl" | "fshr", &[(w, a), (_, b), (_, c)]) => {
+            let c = (c % u128::from(w)) as u32;
+            let left = if base == "fshl" { c } else { (w - c) % w };
+            if left == 0 {
+                if base == "fshl" { a } else { b }
+            } else {
+                (a << left) | (b >> (w - left))
+            }
+        }
+        ("uadd.sat", &[(w, a), (_, b)]) => a.checked_add(b).filter(|r| w == 128 || r >> w == 0).unwrap_or(mask(w)),
+        ("usub.sat", &[(_, a), (_, b)]) => a.saturating_sub(b),
+        ("sadd.sat" | "ssub.sat", &[a, b]) => {
+            let w = a.0;
+            let r = if base == "sadd.sat" { s(a).checked_add(s(b)) } else { s(a).checked_sub(s(b)) };
+            let lo = if w == 128 { i128::MIN } else { -(1i128 << (w - 1)) };
+            let hi = if w == 128 { i128::MAX } else { (1i128 << (w - 1)) - 1 };
+            let r = match r {
+                Some(r) => r.clamp(lo, hi),
+                None => if s(b) > 0 && base == "sadd.sat" || s(b) < 0 && base == "ssub.sat" { hi } else { lo },
+            };
+            r as u128
+        }
+        (op, &[a, b]) if op.ends_with(".with.overflow") => {
+            let w = a.0;
+            let fits_s = |r: i128| w == 128 || sign_extend(truncate(r as u128, w), w) == r;
+            let fits_u = |r: u128| w == 128 || r >> w == 0;
+            let (r, o) = match op.strip_suffix(".with.overflow")? {
+                "sadd" => s(a).checked_add(s(b)).map_or((s(a).wrapping_add(s(b)) as u128, true), |r| (r as u128, !fits_s(r))),
+                "ssub" => s(a).checked_sub(s(b)).map_or((s(a).wrapping_sub(s(b)) as u128, true), |r| (r as u128, !fits_s(r))),
+                "smul" => s(a).checked_mul(s(b)).map_or((s(a).wrapping_mul(s(b)) as u128, true), |r| (r as u128, !fits_s(r))),
+                "uadd" => a.1.checked_add(b.1).map_or((a.1.wrapping_add(b.1), true), |r| (r, !fits_u(r))),
+                "usub" => (a.1.wrapping_sub(b.1), a.1 < b.1),
+                "umul" => a.1.checked_mul(b.1).map_or((a.1.wrapping_mul(b.1), true), |r| (r, !fits_u(r))),
+                _ => return None,
+            };
+            return Some(Constant { ty: ty.clone(), kind: ConstKind::Aggregate(alloc::vec![Constant::int(w, truncate(r, w)), Constant::bool(o)]) });
+        }
+        _ => return None,
+    };
+    int_ty(r)
+}
+
+fn mask(w: u32) -> u128 {
+    if w >= 128 { u128::MAX } else { (1u128 << w) - 1 }
+}
+
+/// The float intrinsics folded exactly (APFloat's `clearSign`, `copySign`, `minnum`,
+/// `roundToIntegral`, ...): `float` and `double`.
+fn exact_float_call(base: &str, args: &[Constant], ty: &Type) -> Option<Constant> {
+    let Type::Float(k @ (FloatKind::Float | FloatKind::Double)) = ty else { return None };
+    let bits: alloc::vec::Vec<u128> = args
+        .iter()
+        .map(|c| match &c.kind {
+            ConstKind::Float(b) => Some(*b),
+            ConstKind::Zero => Some(0),
+            _ => None,
+        })
+        .collect::<Option<_>>()?;
+    let sign = 1u128 << (k.bits() - 1);
+    match (base, bits.as_slice()) {
+        ("fabs", &[a]) => return Some(Constant::float(*k, a & !sign)),
+        ("copysign", &[a, b]) => return Some(Constant::float(*k, (a & !sign) | (b & sign))),
+        _ => {}
+    }
     let x: alloc::vec::Vec<f64> = args.iter().map(float).collect::<Option<_>>()?;
+    // -0 below +0, as APFloat's minnum / maxnum / minimum / maximum have it
+    let less = |a: f64, b: f64| a < b || (a == 0.0 && b == 0.0 && a.is_sign_negative() && !b.is_sign_negative());
+    let r = match (base, x.as_slice()) {
+        ("minnum" | "maxnum", &[a, b]) if a.is_nan() => b,
+        ("minnum" | "maxnum", &[a, b]) if b.is_nan() => a,
+        ("minnum" | "minimum", &[a, b]) => if less(b, a) { b } else { a },
+        ("maxnum" | "maximum", &[a, b]) => if less(a, b) { b } else { a },
+        ("floor", &[a]) => round_integral(a, Rounding::Down),
+        ("ceil", &[a]) => round_integral(a, Rounding::Up),
+        ("trunc", &[a]) => round_integral(a, Rounding::Zero),
+        ("round", &[a]) => round_integral(a, Rounding::Away),
+        ("roundeven" | "rint" | "nearbyint", &[a]) => round_integral(a, Rounding::Even),
+        _ => return None,
+    };
+    make_float(ty, r)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Rounding {
+    Down,
+    Up,
+    Zero,
+    Away,
+    Even,
+}
+
+/// `a` rounded to an integer (APFloat's `roundToIntegral`); the sign of a zero kept.
+fn round_integral(a: f64, mode: Rounding) -> f64 {
+    if !a.is_finite() || a.abs() >= 4_503_599_627_370_496.0 {
+        return a;
+    }
+    let t = a as i64 as f64;
+    let diff = a - t;
+    let step = if a < 0.0 { -1.0 } else { 1.0 };
+    let r = match mode {
+        Rounding::Zero => t,
+        Rounding::Down => if diff < 0.0 { t - 1.0 } else { t },
+        Rounding::Up => if diff > 0.0 { t + 1.0 } else { t },
+        Rounding::Away => if diff.abs() >= 0.5 { t + step } else { t },
+        Rounding::Even => {
+            if diff.abs() > 0.5 || (diff.abs() == 0.5 && (t as i64) % 2 != 0) { t + step } else { t }
+        }
+    };
+    if r == 0.0 { if a.is_sign_negative() { -0.0 } else { 0.0 } } else { r }
+}
+
+/// The libm intrinsics (`ConstantFoldFP`): the host's libm in double precision, rounded to the
+/// call's type; `float` and `double` only, and not when libm would raise an exception other
+/// than inexact (a NaN, an overflow, an underflow); `fma` / `fmuladd` fused.
+#[cfg(feature = "std")]
+fn libm_call(base: &str, args: &[Constant], ty: &Type) -> Option<Constant> {
+    let x: alloc::vec::Vec<f64> = args.iter().map(float).collect::<Option<_>>()?;
+    if let ("fma" | "fmuladd", &[a, b, c]) = (base, x.as_slice()) {
+        return match ty {
+            Type::Float(FloatKind::Float) => make_float(ty, f64::from((a as f32).mul_add(b as f32, c as f32))),
+            _ => make_float(ty, a.mul_add(b, c)),
+        };
+    }
     if x.iter().any(|v| !v.is_finite()) {
         return None;
     }
@@ -447,6 +596,6 @@ fn libm(r: f64, args: &[f64]) -> Option<f64> {
 }
 
 #[cfg(not(feature = "std"))]
-pub fn call(_: &str, _: &[Constant], _: &Type) -> Option<Constant> {
+fn libm_call(_: &str, _: &[Constant], _: &Type) -> Option<Constant> {
     None
 }

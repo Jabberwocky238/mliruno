@@ -141,4 +141,13 @@ mod tests {
             include_str!("../../tests/opt/instsimplify/libm.expected.ll"),
         );
     }
+
+    #[test]
+    fn intrinsic_calls() {
+        check(
+            "instsimplify",
+            include_str!("../../tests/opt/instsimplify/intrinsics.ll"),
+            include_str!("../../tests/opt/instsimplify/intrinsics.expected.ll"),
+        );
+    }
 }

@@ -960,7 +960,9 @@ const PURE_INTRINSICS: &[&str] = &[
     "exp10", "log", "log2", "log10", "sqrt", "pow", "fabs", "floor", "ceil", "trunc", "rint",
     "nearbyint", "round", "roundeven", "copysign", "minnum", "maxnum", "minimum", "maximum", "fma",
     "fmuladd", "ctpop", "ctlz", "cttz", "bswap", "abs", "smin", "smax", "umin", "umax", "fshl",
-    "fshr",
+    "fshr", "sadd.with.overflow", "uadd.with.overflow", "ssub.with.overflow",
+    "usub.with.overflow", "smul.with.overflow", "umul.with.overflow", "sadd.sat", "uadd.sat",
+    "ssub.sat", "usub.sat",
 ];
 
 /// Whether a call is of one of [`PURE_INTRINSICS`].
@@ -968,7 +970,7 @@ fn pure_call(inst: &Inst) -> bool {
     match (&inst.op, inst.args.first()) {
         (Op::Call(_), Some(Value::Const(Constant { kind: ConstKind::Global(n), .. }))) => n
             .strip_prefix("llvm.")
-            .and_then(|r| r.split_once('.'))
+            .and_then(|r| r.rsplit_once('.'))
             .is_some_and(|(base, _)| PURE_INTRINSICS.contains(&base)),
         _ => false,
     }
