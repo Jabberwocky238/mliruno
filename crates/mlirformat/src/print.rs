@@ -1097,6 +1097,26 @@ fn canonical_attr<'a>(a: &Attribute<'a>) -> Attribute<'a> {
         Attribute::Extended { ext, ty: Some(_) } if !matches!(ext.name.split('.').next(), Some("complex" | "emitc" | "ml_program" | "ptr" | "smt")) => {
             Attribute::Extended { ext: ext.clone(), ty: None }
         }
+        // a dense array's values as MLIR keeps them: integers in their width, signed (`255` of i8
+        // as `-1`); floats printed as doubles are
+        Attribute::DenseArray { ty, values } => {
+            let value = |v: &Str<'a>| -> Option<String> {
+                match ty {
+                    Type::Integer { width, .. } if *width > 1 && *width <= 64 => {
+                        let n: i128 = v.trim().parse().ok()?;
+                        let shift = 128 - width;
+                        Some(format!("{}", (n << shift) >> shift))
+                    }
+                    Type::Float(k) if crate::ApFloat::supported(*k) => Some(crate::ApFloat::parse(*k, v.trim())?.print()),
+                    _ => None,
+                }
+            };
+            let values: Option<Vec<Str<'a>>> = values.iter().map(|v| value(v).map(Str::Owned)).collect();
+            match values {
+                Some(values) => Attribute::DenseArray { ty: ty.clone(), values: values.into_boxed_slice() },
+                None => a.clone(),
+            }
+        }
         // a resource's key as a bare identifier where it is one (MLIR's printKeywordOrString)
         Attribute::Builtin { name, body, ty } if name == "dense_resource" => {
             let key = body.trim().strip_prefix("<\"").and_then(|b| b.strip_suffix("\">"));
@@ -1223,7 +1243,7 @@ const ALIASED: &[(&str, &str, bool)] = &[
 /// written by it, the definitions first (by depth, types first, then by name, then as first met;
 /// the second `map` is `map1`)
 fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> String {
-    let canonical = |t: &str| llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_block_scaled(&canonical_dialect_types(&canonical_dims(&canonical_affine(&one_line(&expand(t, read, 0))))))))));
+    let canonical = |t: &str| llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_block_scaled(&canonical_dialect_types(&canonical_dims(&canonical_affine(&canonical_locs(&one_line(&expand(t, read, 0)))))))))));
     let body = canonical(text);
     // where they are first met: in the order MLIR's alias walk visits them (the generic form), else
     // as written
@@ -1245,6 +1265,27 @@ fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> Strin
         }
         if let Some(end) = skip_to(i) {
             i = end;
+            continue;
+        }
+        // `distinct[n]<value>`: aliased `#distinct`, but where its value is empty (`<>`)
+        if scan[i..].starts_with("distinct[") && !(i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || b"_$.#".contains(&bytes[i - 1])))
+            && let Some(close) = scan[i..].find(']').map(|k| i + k + 1)
+            && bytes.get(close) == Some(&b'<')
+            && let Some(end) = angle_end(bytes, close)
+        {
+            if end - close > 2 {
+                found.push((i, end, "distinct", false));
+            }
+            i += 1;
+            continue;
+        }
+        // a location inside an attribute (`loop_annotation<startLoc = loc(..)>`): aliased `#loc`
+        // (MLIR's builtin `getAlias` of a LocationAttr)
+        if scan[i..].starts_with("loc(") && !(i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || b"_$.#".contains(&bytes[i - 1]))) {
+            if let Some(end) = paren_end(bytes, i + "loc".len()) {
+                found.push((i, end, "loc", false));
+            }
+            i += 1;
             continue;
         }
         if let Some((prefix, alias, ty)) = ALIASED.iter().find(|(p, ..)| scan[i..].starts_with(p)) {
@@ -1353,6 +1394,30 @@ fn region_arg_attrs_at(text: &str, i: usize) -> bool {
 }
 
 /// `i` at a `{`: the index after its `}`
+/// `i` at a `(`: the index after its `)`
+fn paren_end(b: &[u8], i: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut j = i;
+    while j < b.len() {
+        match b[j] {
+            b'"' => {
+                j = string_end(b, j);
+                continue;
+            }
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(j + 1);
+                }
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    None
+}
+
 fn brace_end(b: &[u8], i: usize) -> Option<usize> {
     let mut depth = 0usize;
     let mut j = i;
@@ -2009,6 +2074,115 @@ fn canonical_block_scaled(text: &str) -> String {
     }
     out.push_str(&text[from..]);
     out
+}
+
+/// Each location (`loc(..)`) with every location inside it written as one of its own
+/// (`loc(callsite(loc("foo") at loc("a.cc":1:2)))`), as MLIR aliases each of them
+fn canonical_locs(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::new();
+    let (mut i, mut from) = (0, 0);
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            i = string_end(bytes, i);
+            continue;
+        }
+        let after_word = i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || b"_$.#".contains(&bytes[i - 1]));
+        if !after_word && text[i..].starts_with("loc(") {
+            if let Some((inner, rest)) = loc_instance(&text[i + 4..]) && let Some(rest) = rest.trim_start().strip_prefix(')') {
+                out.push_str(&text[from..i]);
+                out.push_str("loc(");
+                out.push_str(&inner);
+                out.push(')');
+                let end = text.len() - rest.len();
+                (i, from) = (end, end);
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
+/// A part of a location: wrapped in `loc(..)`, unless it is an alias (`#loc1`) or wrapped already
+fn loc_part(s: &str) -> Option<(String, &str)> {
+    let s = s.trim_start();
+    if s.starts_with('#') {
+        let n = s.find(|c: char| !(c.is_ascii_alphanumeric() || "#_$.-".contains(c))).unwrap_or(s.len());
+        return Some((s[..n].to_string(), &s[n..]));
+    }
+    let (inner, rest) = match s.strip_prefix("loc(") {
+        Some(w) => {
+            let (inner, rest) = loc_instance(w)?;
+            (inner, rest.trim_start().strip_prefix(')')?)
+        }
+        None => loc_instance(s)?,
+    };
+    Some((format!("loc({inner})"), rest))
+}
+
+/// A location instance at the start of `s`: its text with its parts wrapped in `loc(..)`, and
+/// what follows it
+fn loc_instance(s: &str) -> Option<(String, &str)> {
+    let s = s.trim_start();
+    let part = loc_part;
+    if let Some(r) = s.strip_prefix("callsite(") {
+        let (a, r) = part(r)?;
+        let r = r.trim_start().strip_prefix("at")?;
+        let (b, r) = part(r)?;
+        let r = r.trim_start().strip_prefix(')')?;
+        return Some((format!("callsite({a} at {b})"), r));
+    }
+    if let Some(r) = s.strip_prefix("fused") {
+        let (meta, r) = match r.strip_prefix('<') {
+            Some(_) => {
+                let end = angle_end(r.as_bytes(), 0)?;
+                (&r[..end], &r[end..])
+            }
+            None => ("", r),
+        };
+        let mut r = r.trim_start().strip_prefix('[')?;
+        let mut parts = Vec::new();
+        loop {
+            if let Some(rest) = r.trim_start().strip_prefix(']') {
+                r = rest;
+                break;
+            }
+            let (x, rest) = part(r)?;
+            parts.push(x);
+            r = rest.trim_start();
+            r = r.strip_prefix(',').unwrap_or(r);
+        }
+        return Some((format!("fused{meta}[{}]", parts.join(", ")), r));
+    }
+    if let Some(r) = s.strip_prefix("unknown") {
+        return Some((String::from("unknown"), r));
+    }
+    if s.starts_with('"') {
+        let end = string_end(s.as_bytes(), 0);
+        let (name, r) = (&s[..end], &s[end..]);
+        // `"file":line:col`, with ` to line:col` or ` to :col`
+        if r.starts_with(':') {
+            let n = r.find(|c: char| !(c.is_ascii_digit() || c == ':')).unwrap_or(r.len());
+            let (mut pos, mut rest) = (r[..n].to_string(), &r[n..]);
+            if let Some(to) = rest.trim_start().strip_prefix("to ") {
+                let to = to.trim_start();
+                let m = to.find(|c: char| !(c.is_ascii_digit() || c == ':')).unwrap_or(to.len());
+                pos = format!("{pos} to {}", &to[..m]);
+                rest = &to[m..];
+            }
+            return Some((format!("{name}{pos}"), rest));
+        }
+        // `"name"(child)`
+        if let Some(c) = r.strip_prefix('(') {
+            let (child, r) = part(c)?;
+            let r = r.trim_start().strip_prefix(')')?;
+            return Some((format!("{name}({child})"), r));
+        }
+        return Some((name.to_string(), r));
+    }
+    None
 }
 
 fn one_line(text: &str) -> String {
