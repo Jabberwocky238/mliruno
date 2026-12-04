@@ -1,0 +1,606 @@
+# llvm-tblgen --dump-json llvm/include/llvm/IR/Intrinsics.td (LLVM 23.1.5), by scripts/intrinsics.py ref: do not edit.
+llvm.aarch64.neon.saddv
+  ret: llvm_anyint_ty
+  params: llvm_anyvector_ty
+  props: IntrNoMem DefaultAttrs
+  target: aarch64
+llvm.aarch64.neon.uaddv
+  ret: llvm_anyint_ty
+  params: llvm_anyvector_ty
+  props: IntrNoMem DefaultAttrs
+  target: aarch64
+llvm.abs
+  ret: llvm_anyint_ty
+  params: LLVMMatchType<OverloadIndex=0> llvm_i1_ty
+  props: IntrNoMem IntrSpeculatable ImmArg<ArgNo=2,Default=NoDefault> DefaultAttrs
+  target: 
+llvm.acos
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable DefaultAttrs
+  target: 
+llvm.asin
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable DefaultAttrs
+  target: 
+llvm.assume
+  ret: 
+  params: llvm_i1_ty
+  props: IntrWriteMem IntrInaccessibleMemOnly NoUndef<ArgNo=1> DefaultAttrs
+  target: 
+llvm.atan
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable DefaultAttrs
+  target: 
+llvm.atan2
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable DefaultAttrs
+  target: 
+llvm.bswap
+  ret: llvm_anyint_ty
+  params: LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.ceil
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.copysign
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.cos
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.cosh
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable DefaultAttrs
+  target: 
+llvm.ctlz
+  ret: llvm_anyint_ty
+  params: LLVMMatchType<OverloadIndex=0> llvm_i1_ty
+  props: IntrNoMem IntrSpeculatable ImmArg<ArgNo=2,Default=NoDefault> DefaultAttrs
+  target: 
+llvm.ctpop
+  ret: llvm_anyint_ty
+  params: LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.cttz
+  ret: llvm_anyint_ty
+  params: LLVMMatchType<OverloadIndex=0> llvm_i1_ty
+  props: IntrNoMem IntrSpeculatable ImmArg<ArgNo=2,Default=NoDefault> DefaultAttrs
+  target: 
+llvm.dbg.assign
+  ret: 
+  params: llvm_metadata_ty llvm_metadata_ty llvm_metadata_ty llvm_metadata_ty llvm_metadata_ty llvm_metadata_ty
+  props: IntrNoMem IntrSpeculatable DefaultAttrs
+  target: 
+llvm.dbg.declare
+  ret: 
+  params: llvm_metadata_ty llvm_metadata_ty llvm_metadata_ty
+  props: IntrNoMem IntrSpeculatable DefaultAttrs
+  target: 
+llvm.dbg.label
+  ret: 
+  params: llvm_metadata_ty
+  props: IntrNoMem IntrSpeculatable DefaultAttrs
+  target: 
+llvm.dbg.value
+  ret: 
+  params: llvm_metadata_ty llvm_metadata_ty llvm_metadata_ty
+  props: IntrNoMem IntrSpeculatable DefaultAttrs
+  target: 
+llvm.debugtrap
+  ret: 
+  params: 
+  props: 
+  target: 
+llvm.donothing
+  ret: 
+  params: 
+  props: IntrNoMem DefaultAttrs
+  target: 
+llvm.eh.dwarf.cfa
+  ret: llvm_ptr_ty
+  params: llvm_i32_ty
+  props: 
+  target: 
+llvm.eh.exceptioncode
+  ret: llvm_i32_ty
+  params: llvm_token_ty
+  props: IntrNoMem
+  target: 
+llvm.eh.exceptionpointer
+  ret: llvm_anyptr_ty
+  params: llvm_token_ty
+  props: IntrNoMem
+  target: 
+llvm.eh.recoverfp
+  ret: llvm_ptr_ty
+  params: llvm_ptr_ty llvm_ptr_ty
+  props: IntrNoMem DefaultAttrs
+  target: 
+llvm.eh.return.i32
+  ret: 
+  params: llvm_i32_ty llvm_ptr_ty
+  props: 
+  target: 
+llvm.eh.return.i64
+  ret: 
+  params: llvm_i64_ty llvm_ptr_ty
+  props: 
+  target: 
+llvm.eh.sjlj.callsite
+  ret: 
+  params: llvm_i32_ty
+  props: IntrNoMem ImmArg<ArgNo=1,Default=NoDefault>
+  target: 
+llvm.eh.sjlj.functioncontext
+  ret: 
+  params: llvm_ptr_ty
+  props: 
+  target: 
+llvm.eh.sjlj.longjmp
+  ret: 
+  params: llvm_ptr_ty
+  props: IntrNoReturn
+  target: 
+llvm.eh.sjlj.lsda
+  ret: llvm_ptr_ty
+  params: 
+  props: IntrNoMem
+  target: 
+llvm.eh.sjlj.setjmp
+  ret: llvm_i32_ty
+  params: llvm_ptr_ty
+  props: 
+  target: 
+llvm.eh.sjlj.setup.dispatch
+  ret: 
+  params: 
+  props: 
+  target: 
+llvm.eh.typeid.for
+  ret: llvm_i32_ty
+  params: llvm_anyptr_ty
+  props: IntrNoMem
+  target: 
+llvm.eh.unwind.init
+  ret: 
+  params: 
+  props: 
+  target: 
+llvm.exp
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.exp10
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.exp2
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.expect
+  ret: llvm_anyint_ty
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem DefaultAttrs
+  target: 
+llvm.expect.with.probability
+  ret: llvm_anyint_ty
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0> llvm_double_ty
+  props: IntrNoMem ImmArg<ArgNo=3,Default=NoDefault> DefaultAttrs
+  target: 
+llvm.experimental.noalias.scope.decl
+  ret: 
+  params: llvm_metadata_ty
+  props: IntrInaccessibleMemOnly DefaultAttrs
+  target: 
+llvm.fabs
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.floor
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.fma
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.fmuladd
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.fshl
+  ret: llvm_anyint_ty
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.fshr
+  ret: llvm_anyint_ty
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.invariant.end
+  ret: 
+  params: llvm_ptr_ty llvm_i64_ty llvm_anyptr_ty
+  props: IntrArgMemOnly NoCapture<ArgNo=3> ImmArg<ArgNo=2,Default=NoDefault> DefaultAttrs
+  target: 
+llvm.invariant.start
+  ret: llvm_ptr_ty
+  params: llvm_i64_ty llvm_anyptr_ty
+  props: IntrArgMemOnly NoCapture<ArgNo=2> ImmArg<ArgNo=1,Default=NoDefault> DefaultAttrs
+  target: 
+llvm.is.constant
+  ret: llvm_i1_ty
+  params: llvm_any_ty
+  props: IntrNoMem IntrConvergent DefaultAttrs
+  target: 
+llvm.lifetime.end
+  ret: 
+  params: llvm_anyptr_ty
+  props: IntrArgMemOnly NoCapture<ArgNo=1> DefaultAttrs
+  target: 
+llvm.lifetime.start
+  ret: 
+  params: llvm_anyptr_ty
+  props: IntrArgMemOnly NoCapture<ArgNo=1> DefaultAttrs
+  target: 
+llvm.log
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.log10
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.log2
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.maximum
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable Commutative IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.maximumnum
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable Commutative IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.maxnum
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable Commutative IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.memcpy
+  ret: 
+  params: llvm_anyptr_ty llvm_anyptr_ty llvm_anyint_ty llvm_i1_ty
+  props: IntrArgMemOnly NoCapture<ArgNo=1> NoCapture<ArgNo=2> NoAlias<ArgNo=1> NoAlias<ArgNo=2> WriteOnly<ArgNo=1> ReadOnly<ArgNo=2> ImmArg<ArgNo=4,Default=NoDefault> DefaultAttrs
+  target: 
+llvm.memcpy.element.unordered.atomic
+  ret: 
+  params: llvm_anyptr_ty llvm_anyptr_ty llvm_anyint_ty llvm_i32_ty
+  props: IntrArgMemOnly IntrWillReturn IntrNoSync NoCapture<ArgNo=1> NoCapture<ArgNo=2> WriteOnly<ArgNo=1> ReadOnly<ArgNo=2> ImmArg<ArgNo=4,Default=NoDefault>
+  target: 
+llvm.memcpy.inline
+  ret: 
+  params: llvm_anyptr_ty llvm_anyptr_ty llvm_anyint_ty llvm_i1_ty
+  props: IntrArgMemOnly NoCapture<ArgNo=1> NoCapture<ArgNo=2> NoAlias<ArgNo=1> NoAlias<ArgNo=2> WriteOnly<ArgNo=1> ReadOnly<ArgNo=2> ImmArg<ArgNo=4,Default=NoDefault> DefaultAttrs
+  target: 
+llvm.memmove
+  ret: 
+  params: llvm_anyptr_ty llvm_anyptr_ty llvm_anyint_ty llvm_i1_ty
+  props: IntrArgMemOnly NoCapture<ArgNo=1> NoCapture<ArgNo=2> WriteOnly<ArgNo=1> ReadOnly<ArgNo=2> ImmArg<ArgNo=4,Default=NoDefault> DefaultAttrs
+  target: 
+llvm.memmove.element.unordered.atomic
+  ret: 
+  params: llvm_anyptr_ty llvm_anyptr_ty llvm_anyint_ty llvm_i32_ty
+  props: IntrArgMemOnly IntrWillReturn IntrNoSync NoCapture<ArgNo=1> NoCapture<ArgNo=2> WriteOnly<ArgNo=1> ReadOnly<ArgNo=2> ImmArg<ArgNo=4,Default=NoDefault>
+  target: 
+llvm.memset
+  ret: 
+  params: llvm_anyptr_ty llvm_i8_ty llvm_anyint_ty llvm_i1_ty
+  props: IntrWriteMem IntrArgMemOnly NoCapture<ArgNo=1> WriteOnly<ArgNo=1> ImmArg<ArgNo=4,Default=NoDefault> DefaultAttrs
+  target: 
+llvm.memset.element.unordered.atomic
+  ret: 
+  params: llvm_anyptr_ty llvm_i8_ty llvm_anyint_ty llvm_i32_ty
+  props: IntrWriteMem IntrArgMemOnly IntrWillReturn IntrNoSync NoCapture<ArgNo=1> WriteOnly<ArgNo=1> ImmArg<ArgNo=4,Default=NoDefault>
+  target: 
+llvm.memset.inline
+  ret: 
+  params: llvm_anyptr_ty llvm_i8_ty llvm_anyint_ty llvm_i1_ty
+  props: IntrWriteMem IntrArgMemOnly NoCapture<ArgNo=1> WriteOnly<ArgNo=1> ImmArg<ArgNo=4,Default=NoDefault> DefaultAttrs
+  target: 
+llvm.minimum
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable Commutative IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.minimumnum
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable Commutative IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.minnum
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable Commutative IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.nearbyint
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.objectsize
+  ret: llvm_anyint_ty
+  params: llvm_anyptr_ty llvm_i1_ty llvm_i1_ty llvm_i1_ty
+  props: IntrNoMem IntrSpeculatable ImmArg<ArgNo=2,Default=NoDefault> ImmArg<ArgNo=3,Default=NoDefault> ImmArg<ArgNo=4,Default=NoDefault> DefaultAttrs
+  target: 
+llvm.pow
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.prefetch
+  ret: 
+  params: llvm_anyptr_ty llvm_i32_ty llvm_i32_ty llvm_i32_ty
+  props: IntrInaccessibleMemOrArgMemOnly ReadOnly<ArgNo=1> NoCapture<ArgNo=1> ImmArg<ArgNo=2,Default=NoDefault> Range<ArgNo=2,Lower=0,Upper=2> ImmArg<ArgNo=3,Default=NoDefault> Range<ArgNo=3,Lower=0,Upper=4> ImmArg<ArgNo=4,Default=NoDefault> Range<ArgNo=4,Lower=0,Upper=2> DefaultAttrs
+  target: 
+llvm.rint
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.round
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.roundeven
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.sadd.sat
+  ret: llvm_anyint_ty
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison Commutative DefaultAttrs
+  target: 
+llvm.sadd.with.overflow
+  ret: llvm_anyint_ty LLVMScalarOrSameVectorWidth<ElTy=llvm_i1_ty,OverloadIndex=0>
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.sideeffect
+  ret: 
+  params: 
+  props: IntrInaccessibleMemOnly DefaultAttrs
+  target: 
+llvm.sin
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.sinh
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable DefaultAttrs
+  target: 
+llvm.smax
+  ret: llvm_anyint_ty
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.smin
+  ret: llvm_anyint_ty
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.smul.with.overflow
+  ret: llvm_anyint_ty LLVMScalarOrSameVectorWidth<ElTy=llvm_i1_ty,OverloadIndex=0>
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.sqrt
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.ssub.sat
+  ret: llvm_anyint_ty
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.ssub.with.overflow
+  ret: llvm_anyint_ty LLVMScalarOrSameVectorWidth<ElTy=llvm_i1_ty,OverloadIndex=0>
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.stackrestore
+  ret: 
+  params: llvm_anyptr_ty
+  props: DefaultAttrs
+  target: 
+llvm.stacksave
+  ret: llvm_anyptr_ty
+  params: 
+  props: DefaultAttrs
+  target: 
+llvm.tan
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable DefaultAttrs
+  target: 
+llvm.tanh
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable DefaultAttrs
+  target: 
+llvm.threadlocal.address
+  ret: llvm_anyptr_ty
+  params: LLVMMatchType<OverloadIndex=0>
+  props: NonNull<ArgNo=0> NonNull<ArgNo=1> IntrNoMem IntrSpeculatable DefaultAttrs
+  target: 
+llvm.trap
+  ret: 
+  params: 
+  props: IntrNoReturn IntrCold IntrInaccessibleMemOnly IntrWriteMem
+  target: 
+llvm.trunc
+  ret: llvm_anyfloat_ty
+  params: LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.uadd.sat
+  ret: llvm_anyint_ty
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison Commutative DefaultAttrs
+  target: 
+llvm.uadd.with.overflow
+  ret: llvm_anyint_ty LLVMScalarOrSameVectorWidth<ElTy=llvm_i1_ty,OverloadIndex=0>
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.ubsantrap
+  ret: 
+  params: llvm_i8_ty
+  props: IntrNoReturn IntrCold ImmArg<ArgNo=1,Default=NoDefault> IntrInaccessibleMemOnly IntrWriteMem
+  target: 
+llvm.umax
+  ret: llvm_anyint_ty
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.umin
+  ret: llvm_anyint_ty
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.umul.with.overflow
+  ret: llvm_anyint_ty LLVMScalarOrSameVectorWidth<ElTy=llvm_i1_ty,OverloadIndex=0>
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.usub.sat
+  ret: llvm_anyint_ty
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.usub.with.overflow
+  ret: llvm_anyint_ty LLVMScalarOrSameVectorWidth<ElTy=llvm_i1_ty,OverloadIndex=0>
+  params: LLVMMatchType<OverloadIndex=0> LLVMMatchType<OverloadIndex=0>
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.va_copy
+  ret: 
+  params: llvm_anyptr_ty LLVMMatchType<OverloadIndex=0>
+  props: DefaultAttrs
+  target: 
+llvm.va_end
+  ret: 
+  params: llvm_anyptr_ty
+  props: DefaultAttrs
+  target: 
+llvm.va_start
+  ret: 
+  params: llvm_anyptr_ty
+  props: DefaultAttrs
+  target: 
+llvm.vector.reduce.add
+  ret: LLVMVectorElementType<OverloadIndex=0>
+  params: llvm_any_vector_int_ty
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.vector.reduce.and
+  ret: LLVMVectorElementType<OverloadIndex=0>
+  params: llvm_any_vector_int_ty
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.vector.reduce.fadd
+  ret: LLVMVectorElementType<OverloadIndex=0>
+  params: LLVMVectorElementType<OverloadIndex=0> llvm_any_vector_float_ty
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.vector.reduce.fmax
+  ret: LLVMVectorElementType<OverloadIndex=0>
+  params: llvm_any_vector_float_ty
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.vector.reduce.fmaximum
+  ret: LLVMVectorElementType<OverloadIndex=0>
+  params: llvm_any_vector_float_ty
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.vector.reduce.fmin
+  ret: LLVMVectorElementType<OverloadIndex=0>
+  params: llvm_any_vector_float_ty
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.vector.reduce.fminimum
+  ret: LLVMVectorElementType<OverloadIndex=0>
+  params: llvm_any_vector_float_ty
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.vector.reduce.fmul
+  ret: LLVMVectorElementType<OverloadIndex=0>
+  params: LLVMVectorElementType<OverloadIndex=0> llvm_any_vector_float_ty
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.vector.reduce.mul
+  ret: LLVMVectorElementType<OverloadIndex=0>
+  params: llvm_any_vector_int_ty
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.vector.reduce.or
+  ret: LLVMVectorElementType<OverloadIndex=0>
+  params: llvm_any_vector_int_ty
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.vector.reduce.smax
+  ret: LLVMVectorElementType<OverloadIndex=0>
+  params: llvm_any_vector_int_ty
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.vector.reduce.smin
+  ret: LLVMVectorElementType<OverloadIndex=0>
+  params: llvm_any_vector_int_ty
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.vector.reduce.umax
+  ret: LLVMVectorElementType<OverloadIndex=0>
+  params: llvm_any_vector_int_ty
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.vector.reduce.umin
+  ret: LLVMVectorElementType<OverloadIndex=0>
+  params: llvm_any_vector_int_ty
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 
+llvm.vector.reduce.xor
+  ret: LLVMVectorElementType<OverloadIndex=0>
+  params: llvm_any_vector_int_ty
+  props: IntrNoMem IntrSpeculatable IntrNoCreateUndefOrPoison DefaultAttrs
+  target: 

@@ -309,11 +309,7 @@ impl Parser {
             match self.peek().clone() {
                 Tok::Word(w) if LINKAGES.contains(&w.as_str()) => {
                     self.next();
-                    if w != "external" {
-                        g.linkage = Some(w);
-                    } else {
-                        g.linkage = Some(w);
-                    }
+                    g.linkage = Some(w);
                 }
                 Tok::Word(w) if w == "thread_local" => {
                     self.next();
@@ -1020,7 +1016,7 @@ impl Parser {
         let mut call = Call { fmf: self.flags().fmf, ..Call::default() };
         loop {
             match self.peek().clone() {
-                Tok::Word(w) if PREFIX_WORDS.contains(&w.as_str()) && w.ends_with("cc") || w.starts_with("x86_") || w.starts_with("aarch64_") => {
+                Tok::Word(w) if PREFIX_WORDS.contains(&w.as_str()) && (w.ends_with("cc") || w.starts_with("x86_") || w.starts_with("aarch64_")) => {
                     self.next();
                     call.cc = w;
                 }
