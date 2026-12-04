@@ -4,12 +4,22 @@ use alloc::string::{String, ToString};
 
 use super::*;
 
-/// `src` read, written, read again: the two writes are the same text, the two modules the same.
+/// `src` read, written, read again: the two writes are the same text, the two modules the same
+/// but for the attribute groups, which are not written.
 fn roundtrip(src: &str) -> String {
-    let m = parse(src).unwrap_or_else(|e| panic!("{e}\n{src}"));
+    let mut m = parse(src).unwrap_or_else(|e| panic!("{e}\n{src}"));
     let text = m.to_string();
     let again = parse(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
     assert_eq!(again.to_string(), text);
+    m.attr_groups.clear();
+    for f in &mut m.functions {
+        f.groups.clear();
+        for i in &mut f.insts {
+            if let Op::Call(c) | Op::Invoke { call: c, .. } = &mut i.op {
+                c.attrs.groups.clear();
+            }
+        }
+    }
     assert_eq!(again, m);
     text
 }

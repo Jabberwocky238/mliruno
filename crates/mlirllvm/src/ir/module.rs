@@ -1,12 +1,14 @@
 //! A module (LLVM's `Module`): its target, named types, globals and functions. Metadata,
 //! attribute groups, comdats and debug records are not kept.
 
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::func::Function;
+use super::inst::{InstId, Op};
 use super::ty::Type;
-use super::value::Constant;
+use super::value::{ConstKind, Constant, Value};
 
 /// A global variable.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -43,9 +45,43 @@ pub struct Module {
     pub types: Vec<(String, Option<Type>)>,
     pub globals: Vec<Global>,
     pub functions: Vec<Function>,
+    /// `attributes #n = { ... }`: each group's attributes, as written (`nounwind`,
+    /// `memory(none)`, `"key"="value"`). Not printed.
+    pub attr_groups: BTreeMap<String, Vec<String>>,
+}
+
+/// Whether `attr`, as written, is the attribute `keyword` (`memory` of `memory(none)`).
+fn is_attr(attr: &str, keyword: &str) -> bool {
+    attr.strip_prefix(keyword).is_some_and(|r| r.is_empty() || r.starts_with('('))
 }
 
 impl Module {
+    /// Whether function `f` has the function attribute `keyword`, written or in one of its
+    /// groups (LLVM's `Function::hasFnAttribute`).
+    pub fn fn_has(&self, f: &Function, keyword: &str) -> bool {
+        f.suffix.iter().any(|a| is_attr(a, keyword)) || self.groups_have(&f.groups, keyword)
+    }
+
+    /// Whether the call `call` (an instruction of `f`) has the function attribute `keyword`:
+    /// written on it, in one of its groups, or its callee's (LLVM's `CallBase::hasFnAttr`).
+    pub fn call_has(&self, f: &Function, call: InstId, keyword: &str) -> bool {
+        let inst = f.inst(call);
+        let (Op::Call(c) | Op::Invoke { call: c, .. }) = &inst.op else {
+            return false;
+        };
+        if c.attrs.func.iter().any(|a| is_attr(a, keyword)) || self.groups_have(&c.attrs.groups, keyword) {
+            return true;
+        }
+        match inst.args.first() {
+            Some(Value::Const(Constant { kind: ConstKind::Global(n), .. })) => self.function(n).is_some_and(|g| self.fn_has(g, keyword)),
+            _ => false,
+        }
+    }
+
+    fn groups_have(&self, groups: &[String], keyword: &str) -> bool {
+        groups.iter().any(|g| self.attr_groups.get(g).is_some_and(|attrs| attrs.iter().any(|a| is_attr(a, keyword))))
+    }
+
     pub fn function(&self, name: &str) -> Option<&Function> {
         self.functions.iter().find(|f| f.name == name)
     }

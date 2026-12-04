@@ -64,9 +64,10 @@ fn callee(inst: &Inst) -> Option<&str> {
     }
 }
 
-fn call_has(inst: &Inst, attrs: &[&str]) -> bool {
-    let Op::Call(c) = &inst.op else { return false };
-    c.attrs.func.iter().any(|a| attrs.contains(&a.as_str()))
+/// Whether call `i` has one of the function attributes `attrs`, on it or on its callee (LLVM's
+/// `CallBase::hasFnAttr`).
+fn call_has(module: &Module, f: &Function, i: InstId, attrs: &[&str]) -> bool {
+    attrs.iter().any(|a| module.call_has(f, i, a))
 }
 
 /// Whether every `alloca` is in the entry block with a constant count (LLVM's `canTRE`).
@@ -116,7 +117,7 @@ impl Tracker {
                     let no_capture = |a: &ParamAttrs| a.0.iter().any(|x| matches!(x, Attr::Other(s) if s == "nocapture" || s == "captures(none)"));
                     let nocapture = attrs.is_some_and(no_capture) || declared.is_some_and(no_capture);
                     self.users.insert(i);
-                    if !nocapture && !call_has(inst, &["readonly", "readnone", "memory(read)", "memory(none)"]) {
+                    if !nocapture && !call_has(module, f, i, &["readonly", "readnone", "memory(read)", "memory(none)"]) {
                         self.escapes.insert(i);
                     }
                     if nocapture {
@@ -142,7 +143,7 @@ impl Tracker {
 
 /// LLVM's `markTails`.
 fn mark_tails(f: &mut Function, module: &Module) -> bool {
-    if f.walk().any(|(_, i)| call_has(f.inst(i), &["returns_twice"])) {
+    if f.walk().any(|(_, i)| call_has(module, f, i, &["returns_twice"])) {
         return false;
     }
     // each value's uses: instructions' by id, then the parameters'
@@ -563,5 +564,10 @@ mod tests {
     #[test]
     fn declared() {
         check("tailcallelim", include_str!("../../tests/opt/tailcallelim/declared.ll"), include_str!("../../tests/opt/tailcallelim/declared.expected.ll"));
+    }
+
+    #[test]
+    fn attribute_groups() {
+        check("tailcallelim", include_str!("../../tests/opt/tailcallelim/groups.ll"), include_str!("../../tests/opt/tailcallelim/groups.expected.ll"));
     }
 }

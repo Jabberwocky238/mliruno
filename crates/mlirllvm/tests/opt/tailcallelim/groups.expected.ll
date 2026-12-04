@@ -1,0 +1,27 @@
+
+@env = global [48 x i64] zeroinitializer
+
+define i32 @calls_setjmp() {
+  %r = call i32 @setjmp(ptr @env)
+  call void @g()
+  ret i32 %r
+}
+
+define void @reads(i32 %x) {
+  %a = alloca i32, align 4
+  store i32 %x, ptr %a, align 4
+  call void @peek(ptr %a)
+  tail call void @g()
+  ret void
+}
+
+; Function Attrs: returns_twice
+declare i32 @setjmp(ptr) #0
+
+declare void @g()
+
+; Function Attrs: memory(read)
+declare void @peek(ptr) #1
+
+attributes #0 = { returns_twice }
+attributes #1 = { memory(read) }

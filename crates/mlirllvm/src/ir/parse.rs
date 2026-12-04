@@ -1,6 +1,6 @@
-//! LLVM IR text read into a [`Module`] (LLVM's `LLParser`). Metadata, attribute groups (`#0`),
-//! comdats and debug records are read past and not kept; an attribute the IR has no field for is
-//! kept as written, to print back.
+//! LLVM IR text read into a [`Module`] (LLVM's `LLParser`). Attribute groups (`#0`) are kept by
+//! their numbers, beside what is printed; metadata, comdats and debug records are read past and
+//! not kept; an attribute the IR has no field for is kept as written, to print back.
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -298,6 +298,32 @@ impl Parser {
                     let g = self.global(name)?;
                     m.globals.push(g);
                 }
+                Tok::Word(w) if w == "attributes" && matches!(self.peek2(), Tok::AttrGroup(_)) => {
+                    self.next();
+                    let Tok::AttrGroup(id) = self.next() else { unreachable!() };
+                    self.expect('=')?;
+                    self.expect('{')?;
+                    let mut attrs = Vec::new();
+                    while !self.eat('}') {
+                        match self.next() {
+                            Tok::Word(w) => {
+                                let g = if self.is_punct('(') { self.group() } else { String::new() };
+                                attrs.push(format!("{w}{g}"));
+                            }
+                            Tok::Str(k) => {
+                                let mut a = format!("\"{}\"", super::print::escape_str(&k));
+                                if self.eat('=') {
+                                    a.push('=');
+                                    a.push_str(&tok_text(&self.next()));
+                                }
+                                attrs.push(a);
+                            }
+                            Tok::Eof => return err("unterminated attribute group"),
+                            _ => {}
+                        }
+                    }
+                    m.attr_groups.insert(id, attrs);
+                }
                 _ => self.skip_to_top(),
             }
         }
@@ -482,8 +508,9 @@ impl Parser {
                     let t = self.ty()?;
                     f.personality = Some(self.constant(&t)?);
                 }
-                Tok::AttrGroup(_) => {
+                Tok::AttrGroup(g) => {
                     self.next();
+                    f.groups.push(g);
                 }
                 Tok::Meta(_) => self.metadata_value(),
                 Tok::Word(w) if matches!(w.as_str(), "section" | "gc" | "partition") => {
@@ -1053,8 +1080,9 @@ impl Parser {
         loop {
             let same_line = self.same_line();
             match self.peek().clone() {
-                Tok::AttrGroup(_) => {
+                Tok::AttrGroup(g) => {
                     self.next();
+                    call.attrs.groups.push(g);
                 }
                 Tok::Punct('[') if same_line => self.skip_group(),
                 Tok::Word(w) if same_line && w != "to" => {
