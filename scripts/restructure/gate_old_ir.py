@@ -19,7 +19,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2] / 'crates/mlirformat/src/dialects'
 GONE = ['Operation', 'DialectRules', 'MlirOpt', 'Template', 'Ir', 'NameTable', 'BlockNode',
-        'by_hand', 'hand_templates', 'operand_segments', 'index_count_mismatch', 'opt_dict_of', 'Ids', 'IdText']
+        'by_hand', 'hand_templates', 'operand_segments', 'index_count_mismatch', 'opt_dict_of', 'Ids', 'IdText',
+        'set_entry_args', 'set_entry', 'ir_mut', 'shadow_region', 'nested_generic', 'block_of']
 CODE = re.compile(r'(?<![\w:])(?:crate::(?:op::|ir::)?)?(' + '|'.join(GONE) + r')\b(?!\s*:)')
 MARK = '#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA\n'
 
@@ -121,7 +122,7 @@ def process(s):
         if text.lstrip().startswith('use ') or re.match(r'(pub(\([^)]*\))?\s+)?use ', code.lstrip()):
             res.append(fix_use(text))
             continue
-        if not CODE.search(code) or 'phase 4 2c: gated' in s[max(0, a - 120):a]:
+        if not CODE.search(code) or 'phase 4 2c: gated' in s[max(0, a - 120):a] or 'phase 4 2c: gated' in text.split('\n', 1)[0]:
             res.append(text)
             continue
         m = re.match(r'((?:\s*#\[[^\]]*\]\s*|\s*///[^\n]*\n|\s*//![^\n]*\n)*)\s*((?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?(impl\b[^{]*|mod\s+\w+\s*))\{', text)
