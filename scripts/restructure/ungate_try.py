@@ -18,11 +18,20 @@ def placeholder(trait, ty):
     return re.compile(r"// phase 4 2c: gated placeholder\nimpl(?:<'a>)? crate::" + trait + r"(?:<'a>)? for (?:[\w:]*::)?" + name + r"(?:<'[a_]>)? \{(?:\}|\n.*?\n\})\n\n?", re.S)
 
 
+# a method of such an impl gated by itself (gate_old_ir.py's)
+GATED_FN = re.compile(r"[ \t]*#\[cfg\(any\(\)\)\] // phase 4 2c: gated[^\n]*\n(\s*fn (?:verify|verify_regions|parse|print)<O: crate::Registry<'a>>)")
+
+
 def convert(path):
     s = path.read_text()
-    found = list(GATED.finditer(s))
+    t = GATED_FN.sub(lambda m: m.group(1).lstrip('\n'), s)
+    found = list(GATED.finditer(t))
     if not found:
+        if t != s:
+            path.write_text(t)
+            return True
         return False
+    s = t
     for m in reversed(found):
         s = s[:m.start()] + m.group(1) + s[m.end():]
         s = placeholder(m.group(2), m.group(3)).sub('', s, count=1)
