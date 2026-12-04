@@ -20,9 +20,7 @@ impl Print for ExpressionOp<'_> {
             p.write_char(' ')?;
             p.values(&self.defs, ", ")?;
         }
-        if self.do_not_inline {
-            p.write_str(" noinline")?;
-        }
+        // (MLIR 23.1.5's ExpressionOp::print writes no `noinline`: the custom form drops it)
         let ty = crate::ir::FunctionType { inputs: self.defs_ty.clone(), results: alloc::vec![self.result.clone()] };
         write!(p, " : {ty} ")?;
         let distinct = self.defs.iter().enumerate().all(|(i, v)| !self.defs[..i].contains(v));
