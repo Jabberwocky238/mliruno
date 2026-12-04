@@ -46,6 +46,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "spirv.module",
+    custom,
     traits(
         IsIsolatedFromAbove,
         NoRegionArguments,
@@ -96,6 +97,61 @@ impl<'a> crate::VerifyOp<'a> for ModuleOp<'a> {
             }
             Ok(())
         })
+    }
+}
+
+/// `spirv.module @name? Logical GLSL450 requires #spirv.vce<..>? attributes {..} { .. }`
+impl<'a> crate::Parse<'a> for ModuleOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let mut dict = alloc::vec::Vec::new();
+        if p.at(b'@') {
+            let name = p.sym_name()?;
+            dict.push(crate::op::named("sym_name", Attribute::str(&name)));
+        }
+        let addressing = p.ident()?;
+        dict.push(crate::op::named("addressing_model", Attribute::dialect_with("spirv.addressing_model", addressing)));
+        let memory = p.ident()?;
+        dict.push(crate::op::named("memory_model", Attribute::dialect_with("spirv.memory_model", memory)));
+        if p.eat_kw("requires") {
+            dict.push(crate::op::named("vce_triple", p.attr()?));
+        }
+        if p.eat_kw("attributes") {
+            dict.extend(p.dict()?);
+        }
+        let region = p.region()?;
+        // (at least one block, as MLIR makes it)
+        p.ensure_block(region);
+        let mut op = ModuleOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        Ok((op, ModuleOp::state(ModuleOpParts { region, __lifetime: core::marker::PhantomData }.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for ModuleOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = ModuleOp::parts(p.ssa(), op);
+        let (Some(addressing), Some(memory)) = (self.addressing_model.case_of("spirv.addressing_model"), self.memory_model.case_of("spirv.memory_model")) else { return p.generic(op) };
+        let sym_name = match &self.sym_name {
+            Some(a) => match crate::op::str_of(a) {
+                Some(n) => Some(n),
+                None => return p.generic(op),
+            },
+            None => None,
+        };
+        let attrs = crate::op::visible(p, op, &["sym_name", "addressing_model", "memory_model", "vce_triple"]);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        if let Some(n) = sym_name {
+            p.write_char(' ')?;
+            p.sym_name(n)?;
+        }
+        write!(p, " {addressing} {memory}")?;
+        if let Some(v) = &self.vce_triple {
+            write!(p, " requires {v}")?;
+        }
+        p.attr_dict("attributes ", &attrs, &[])?;
+        p.write_char(' ')?;
+        p.region(parts.region, false)
     }
 }
 
