@@ -212,6 +212,49 @@ impl<'a> Const<'a> {
         if self.is_splat() { self.values[0] } else { self.values[i] }
     }
 
+    /// The values of a `dense<"0x..">` of type `ty`: its elements' storage (see [`Self::hex_body`]),
+    /// one element's where it is a splat
+    fn from_hex(hex: &str, ty: &Type<'_>) -> Option<Vec<Scalar>> {
+        let elem = ty.element_type();
+        let part = if let Type::Complex(p) = elem { &**p } else { elem };
+        let width = part.bit_width().filter(|w| *w <= 128)?;
+        let bytes = width.div_ceil(8) as usize;
+        let parts = if matches!(elem, Type::Complex(_)) { 2 } else { 1 };
+        if hex.len() % 2 != 0 || !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        let raw: Vec<u8> = (0..hex.len() / 2).map(|k| u8::from_str_radix(&hex[2 * k..2 * k + 2], 16).unwrap_or(0)).collect();
+        let n = ty.element_count()?;
+        let size = bytes * parts;
+        if raw.len() != size * n && raw.len() != size {
+            return None;
+        }
+        let read = |at: usize| -> u128 {
+            let mut v = 0u128;
+            for k in (0..bytes).rev() {
+                v = (v << 8) | u128::from(raw[at + k]);
+            }
+            if width < 128 { v & ((1u128 << width) - 1) } else { v }
+        };
+        let one = |bits: u128| -> Option<Scalar> {
+            Some(match part {
+                Type::Float(k) if WideFloat::wide(*k) => Scalar::Wide(WideFloat::from_bits(*k, bits)?),
+                Type::Float(k) => Scalar::Float(ApFloat::from_bits(*k, u64::try_from(bits).ok()?)?),
+                Type::Integer { .. } | Type::Index => Scalar::Int(ApInt::from_bits(width, bits)),
+                _ => return None,
+            })
+        };
+        (0..raw.len() / size)
+            .map(|e| {
+                let at = e * size;
+                match parts {
+                    1 => one(read(at)),
+                    _ => Scalar::complex(one(read(at))?, one(read(at + bytes))?),
+                }
+            })
+            .collect()
+    }
+
     /// The values as MLIR stores them, each in its width's bytes (rounded up to 8 bits), little
     /// endian, a complex value's parts one after the other: `<"0x..">`
     fn hex_body(&self, elem: &Type<'_>) -> Option<String> {
@@ -327,6 +370,10 @@ impl<'a> TryFrom<&Attribute<'a>> for Const<'a> {
             Attribute::Builtin { name, body, ty: Some(ty) } if name == "dense" => {
                 let elem = ty.element_type();
                 let inner = body.strip_prefix('<').and_then(|b| b.strip_suffix('>')).ok_or(())?.trim();
+                if let Some(hex) = inner.strip_prefix("\"0x").and_then(|h| h.strip_suffix('"')) {
+                    let values = Self::from_hex(hex, ty).ok_or(())?;
+                    return Ok(Const { ty: ty.clone(), values, elements: true });
+                }
                 if inner.starts_with('"') {
                     return Err(());
                 }
