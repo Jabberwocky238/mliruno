@@ -59,7 +59,7 @@ use super::*;
 /// %3 = tensor.extract_slice %2[%o0, 4, %o2][1, %sz1, 1][1, %st1, 1] :
 ///   tensor<8x16x4xf32> to tensor<1x?xf32>
 /// ```
-#[mlir::op("tensor.extract_slice", format = "$source `` custom<DynamicIndexList>($offsets, $static_offsets) custom<DynamicIndexList>($sizes, $static_sizes) custom<DynamicIndexList>($strides, $static_strides) attr-dict `:` type($source) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects(), ods("static_offsets" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "static_sizes" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "static_strides" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), kinds(results = [K::Tensor]))]
+#[mlir::op("tensor.extract_slice", asm_name = "extracted_slice", format = "$source `` custom<DynamicIndexList>($offsets, $static_offsets) custom<DynamicIndexList>($sizes, $static_sizes) custom<DynamicIndexList>($strides, $static_strides) attr-dict `:` type($source) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects(), ods("static_offsets" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "static_sizes" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "static_strides" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), kinds(results = [K::Tensor]))]
 pub struct ExtractSliceOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

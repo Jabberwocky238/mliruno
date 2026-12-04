@@ -1,7 +1,6 @@
 mod common;
 
-use mlirformat::{AffineMapText as Map, IntegerSetText as Set};
-use std::fmt::Display;
+use mlirformat::{AffineMap, IntegerSet};
 
 fn bodies<'a>(src: &'a str, tag: &str) -> Vec<&'a str> {
     let mut out = Vec::new();
@@ -35,25 +34,21 @@ fn bodies<'a>(src: &'a str, tag: &str) -> Vec<&'a str> {
     out
 }
 
-fn check<'a, T>(src: &'a str, tag: &str) -> Vec<String>
-where
-    T: TryFrom<&'a str> + Display,
-    <T as TryFrom<&'a str>>::Error: Display,
-{
+/// Each `tag<..>` body of `src`, read by `read` and printed back, against the text
+fn check(src: &str, tag: &str, read: impl Fn(&str) -> Option<String>) -> Vec<String> {
     let mut bad = Vec::new();
     for body in bodies(src, tag) {
         if body.contains("{{") || body.contains("[[") {
             continue;
         }
-        match T::try_from(body) {
-            Ok(v) => {
-                let back = v.to_string();
+        match read(body) {
+            Some(back) => {
                 let tidy = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
                 if tidy(&back) != tidy(body) {
                     bad.push(format!("{tag}<{body}> printed back as <{back}>"));
                 }
             }
-            Err(e) => bad.push(format!("{tag}<{body}>: {e}")),
+            None => bad.push(format!("{tag}<{body}>: not read")),
         }
     }
     bad
@@ -68,8 +63,8 @@ fn affine_bodies_round_trip() {
         maps += bodies(&src, "affine_map").len();
         sets += bodies(&src, "affine_set").len();
         let here = |b: Vec<String>| b.into_iter().map(|m| format!("{}: {m}", path.file_name().unwrap().to_string_lossy()));
-        bad.extend(here(check::<Map>(&src, "affine_map")));
-        bad.extend(here(check::<Set>(&src, "affine_set")));
+        bad.extend(here(check(&src, "affine_map", |b| AffineMap::parse(b).map(|m| m.to_string()))));
+        bad.extend(here(check(&src, "affine_set", |b| IntegerSet::parse(b).map(|s| s.to_string()))));
     }
     println!("affine_map {maps}, affine_set {sets}");
     assert!(bad.is_empty(), "{} failures:\n{}", bad.len(), bad.iter().take(30).cloned().collect::<Vec<_>>().join("\n"));
@@ -77,9 +72,9 @@ fn affine_bodies_round_trip() {
 
 #[test]
 fn a_map_shows_against_operands() {
-    let map = Map::try_from("(d0)[s0] -> (d0 + 1, s0 * 2, d0 floordiv 4)").expect("parse");
-    let args = [("d0", "%i"), ("s0", "%n")];
-    let shown: Vec<String> = map.results.iter().map(|e| e.show(&args).to_string()).collect();
+    let map = AffineMap::parse("(d0)[s0] -> (d0 + 1, s0 * 2, d0 floordiv 4)").expect("parse");
+    let (dims, syms) = (["%i".to_string()], ["%n".to_string()]);
+    let shown: Vec<String> = map.results.iter().map(|e| e.show_with(&dims, &syms)).collect();
     assert_eq!(shown, ["%i + 1", "%n * 2", "%i floordiv 4"]);
 }
 

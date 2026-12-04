@@ -18,8 +18,6 @@ use alloc::collections::BTreeMap;
 use core::ops::Range;
 use alloc::string::ToString;
 use crate::MlirOpt;
-use crate::affine_expr::Map;
-use crate::affine_expr::Set;
 use crate::AffineMap;
 use crate::IntegerSet;
 
@@ -2490,8 +2488,8 @@ impl Keyword {
     fn verify(self, body: &str, ty: Option<&Type<'_>>, rules: &MlirOpt) -> Result<(), Invalid> {
         let inner = body.trim().strip_prefix('<').and_then(|b| b.strip_suffix('>')).unwrap_or(body);
         match self {
-            Keyword::AffineMap => Map::try_from(inner).ok().filter(|m| m.check().is_ok() && AffineMap::try_from(m).is_ok()).map(drop).ok_or_else(|| Invalid::AffineMap(body.into())),
-            Keyword::AffineSet => Set::try_from(inner).ok().filter(|s| s.check().is_ok() && IntegerSet::try_from(s).is_ok()).map(drop).ok_or_else(|| Invalid::AffineSet(body.into())),
+            Keyword::AffineMap => AffineMap::parse(inner).map(drop).ok_or_else(|| Invalid::AffineMap(body.into())),
+            Keyword::AffineSet => IntegerSet::parse(inner).map(drop).ok_or_else(|| Invalid::AffineSet(body.into())),
             Keyword::Dense => match inner.trim().strip_prefix('"').and_then(|h| h.strip_suffix('"')) {
                 Some(hex) if ty.map(Type::element_type).is_some_and(|t| matches!(t, Type::Integer { .. } | Type::Float(_) | Type::Index | Type::Complex(_))) && !Self::dense_hex(hex, ty) => Err(Invalid::DenseHex(body.into())),
                 Some(_) => Ok(()),

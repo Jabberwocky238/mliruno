@@ -60,7 +60,7 @@ use super::*;
 /// //                       \  /   \ /
 /// //          Outer Dims: 9x3x8   Inner Dims: 4x2
 /// ```
-#[mlir::op("linalg.unpack", format = "$source (`outer_dims_perm` `=` $outer_dims_perm^)? `inner_dims_pos` `=` $inner_dims_pos `inner_tiles` `=` custom<DynamicIndexList>($inner_tiles, $static_inner_tiles) `into` $dest attr-dict `:` type($source) `->` type($dest)", results(result), traits(ConditionallySpeculatable), effects(custom), ods("outer_dims_perm" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "inner_dims_pos" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "static_inner_tiles" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }))]
+#[mlir::op("linalg.unpack", asm_name = "unpack", format = "$source (`outer_dims_perm` `=` $outer_dims_perm^)? `inner_dims_pos` `=` $inner_dims_pos `inner_tiles` `=` custom<DynamicIndexList>($inner_tiles, $static_inner_tiles) `into` $dest attr-dict `:` type($source) `->` type($dest)", results(result), traits(ConditionallySpeculatable), effects(custom), ods("outer_dims_perm" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "inner_dims_pos" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "static_inner_tiles" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }))]
 pub struct UnPackOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

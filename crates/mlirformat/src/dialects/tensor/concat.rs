@@ -22,7 +22,7 @@ use super::*;
 /// %0 = tensor.concat dim(1) %0, %1, %2 :
 ///     (tensor<3x?xf32>, tensor<3x2xf32>, tensor<3x?xf32) -> tensor<3x10xf32>
 /// ```
-#[mlir::op("tensor.concat", format = "`dim` `(` $dim `)` $inputs attr-dict `:` functional-type($inputs, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("dim" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }), kinds(results = [K::Tensor]))]
+#[mlir::op("tensor.concat", asm_name = "concat", format = "`dim` `(` $dim `)` $inputs attr-dict `:` functional-type($inputs, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("dim" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }), kinds(results = [K::Tensor]))]
 pub struct ConcatOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

@@ -45,7 +45,7 @@ use super::*;
 ///
 /// Note: This op currently assumes that the inner strides are of the
 /// source/result layout map are the faster-varying ones.
-#[mlir::op("memref.expand_shape", format = "$src $reassociation `output_shape` custom<DynamicIndexList>($output_shape, $static_output_shape) attr-dict `:` type($src) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("static_output_shape" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), kinds(results = [K::MemRef]))]
+#[mlir::op("memref.expand_shape", asm_name = "expand_shape", format = "$src $reassociation `output_shape` custom<DynamicIndexList>($output_shape, $static_output_shape) attr-dict `:` type($src) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("static_output_shape" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), kinds(results = [K::MemRef]))]
 pub struct ExpandShapeOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

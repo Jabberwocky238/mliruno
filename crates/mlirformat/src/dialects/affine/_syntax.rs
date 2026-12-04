@@ -19,9 +19,9 @@ pub(crate) fn map_body(attr: &Attribute<'_>, alias: &dyn Fn(&str) -> Option<Stri
 
 pub(super) fn dims_of(attr: &Attribute<'_>, alias: &dyn Fn(&str) -> Option<String>, operands: usize) -> Option<usize> {
     let body = map_body(attr, alias)?;
-    let map = Map::try_from(body.as_str()).ok()?;
-    let syms = map.syms.as_ref().map_or(0, Vec::len);
-    (map.dims.len() + syms == operands).then_some(map.dims.len())
+    let map = AffineMap::parse(&body)?;
+    let syms = map.syms as usize;
+    (map.dims as usize + syms == operands).then_some(map.dims as usize)
 }
 
 pub(super) fn write_call(p: &mut Printer<'_, '_>, map: &Attribute<'_>, operands: &[ValueId], dims: usize) -> fmt::Result {
@@ -97,7 +97,7 @@ pub(super) fn indices_read(text: &str) -> Option<(String, Vec<String>)> {
         true => format!("({}) -> ({out})", names(&dims, 'd')),
         false => format!("({})[{}] -> ({out})", names(&dims, 'd'), names(&syms, 's')),
     };
-    Map::try_from(body.as_str()).ok()?;
+    AffineMap::parse(&body)?;
     dims.extend(syms);
     Some((body, dims))
 }
@@ -110,17 +110,16 @@ pub(super) fn indices_attr<'a>(body: &str, named: Option<String>) -> Attribute<'
 }
 
 #[inline]
-pub(super) fn indices_args(map: &Map<'_>, values: &[String]) -> Vec<(String, String)> {
-    let dims = map.dims.iter().map(|d| (String::from(*d), false));
-    let syms = map.syms.iter().flatten().map(|s| (String::from(*s), true));
-    dims.chain(syms).zip(values).map(|((name, symbol), v)| (name, if symbol { format!("symbol({v})") } else { v.clone() })).collect()
+pub(super) fn indices_args(map: &AffineMap, values: &[String]) -> (Vec<String>, Vec<String>) {
+    let dims = values.iter().take(map.dims as usize).cloned().collect();
+    let syms = values.iter().skip(map.dims as usize).take(map.syms as usize).map(|v| format!("symbol({v})")).collect();
+    (dims, syms)
 }
 
 #[inline]
-pub(super) fn indices_write(map: &Map<'_>, values: &[String]) -> String {
-    let args = indices_args(map, values);
-    let args: Vec<(&str, &str)> = args.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
-    map.results.iter().map(|e| format!("{}", e.show(&args))).collect::<Vec<_>>().join(", ")
+pub(super) fn indices_write(map: &AffineMap, values: &[String]) -> String {
+    let (dims, syms) = indices_args(map, values);
+    map.results.iter().map(|e| e.show_with(&dims, &syms)).collect::<Vec<_>>().join(", ")
 }
 
 #[inline]
@@ -129,20 +128,19 @@ pub(super) fn indices_texts(p: &Printer<'_, '_>, values: &[ValueId]) -> Vec<Stri
 }
 
 
-use crate::affine_expr::Expr;
 use alloc::format;
 use core::fmt::Write;
 
 pub(super) fn bound_write(p: &Printer<'_, '_>, map: &Attribute<'_>, operands: &[ValueId], pick: &str, alias: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     let body = map_body(map, alias)?;
-    let m = Map::try_from(body.as_str()).ok()?;
-    let syms = m.syms.as_ref().map_or(0, Vec::len);
-    if m.dims.len() + syms != operands.len() {
+    let m = AffineMap::parse(&body)?;
+    let syms = m.syms as usize;
+    if (m.dims as usize) + syms != operands.len() {
         return None;
     }
-    match (&*m.results, m.dims.len(), syms) {
-        ([Expr::Const(c)], 0, 0) => Some(format!("{c}")),
-        ([Expr::Id(d)], 1, 0) if *d == m.dims[0] => Some(p.value_text(operands[0])),
+    match (&*m.results, (m.dims as usize), syms) {
+        ([AffineExpr::Const(c)], 0, 0) => Some(format!("{c}")),
+        ([AffineExpr::Dim(0)], 1, 0) => Some(p.value_text(operands[0])),
         (results, dims, _) => {
             let mut out = String::new();
             if results.len() > 1 {
@@ -298,10 +296,9 @@ pub(super) fn top_level(text: &str) -> Vec<&str> {
     parts
 }
 
-pub(super) fn grouped(map: &Map<'_>, values: &[String], groups: &[usize], word: &str) -> String {
-    let args = indices_args(map, values);
-    let args: Vec<(&str, &str)> = args.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
-    let mut exprs = map.results.iter().map(|e| format!("{}", e.show(&args)));
+pub(super) fn grouped(map: &AffineMap, values: &[String], groups: &[usize], word: &str) -> String {
+    let (dims, syms) = indices_args(map, values);
+    let mut exprs = map.results.iter().map(|e| e.show_with(&dims, &syms));
     let parts: Vec<String> = groups
         .iter()
         .map(|&n| {
@@ -364,8 +361,8 @@ mod by_hand {
             let alias = |n: &str| p.alias(n).map(String::from);
             map_body(map, &alias)?
         };
-        let m = Map::try_from(body.as_str()).ok()?;
-        if m.dims.len() + m.syms.as_ref().map_or(0, Vec::len) != operands.len() {
+        let m = AffineMap::parse(&body)?;
+        if (m.dims as usize) + (m.syms as usize) != operands.len() {
             return None;
         }
         let texts = indices_texts(p, operands);
@@ -494,8 +491,8 @@ mod by_hand {
     fn arity(p: &Printer<'_, '_>, map: &Attribute<'_>) -> Option<usize> {
         let alias = |n: &str| p.alias(n).map(String::from);
         let body = map_body(map, &alias)?;
-        let m = Map::try_from(body.as_str()).ok()?;
-        Some(m.dims.len() + m.syms.as_ref().map_or(0, Vec::len))
+        let m = AffineMap::parse(&body)?;
+        Some((m.dims as usize) + (m.syms as usize))
     }
 
     /// `affine.dma_start %src[..], %dst[..], %tag[..], %n[, %stride, %per] : src, dst, tag`

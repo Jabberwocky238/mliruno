@@ -27,7 +27,7 @@ use super::*;
 /// %b = tensor.expand_shape %a [[0, 1], [2]] output_shape [%sz0, %sz1, 32]
 ///     : tensor<?x32xf32> into tensor<?x?x32xf32>
 /// ```
-#[mlir::op("tensor.expand_shape", format = "$src $reassociation `output_shape` custom<DynamicIndexList>($output_shape, $static_output_shape) attr-dict `:` type($src) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("static_output_shape" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), kinds(results = [K::Tensor]))]
+#[mlir::op("tensor.expand_shape", asm_name = "expanded", format = "$src $reassociation `output_shape` custom<DynamicIndexList>($output_shape, $static_output_shape) attr-dict `:` type($src) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("static_output_shape" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), kinds(results = [K::Tensor]))]
 pub struct ExpandShapeOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

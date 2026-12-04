@@ -4,7 +4,7 @@ use super::*;
 /// The vector ops of a custom form of MLIR's C++ over their generated structs: transfers,
 /// contraction, outer product and mask
 mod by_hand {
-    use crate::affine_expr::{Expr, Map};
+    use crate::{AffineExpr, AffineMap};
     use crate::{ir::{Attribute, Dim, FunctionType, NamedAttr, Operation, Shaped, ShapedKind, Type}, op::{Str, Template}};
     use crate::op::{self as hand, by_hand, map_attr, map_shown, map_text, minor_identity, named, prop, segments, split, visible};
     use crate::parse::{Parser, R};
@@ -38,9 +38,9 @@ mod by_hand {
     /// map reads, as MLIR infers it
     fn mask_type<'a>(vector: &Type<'a>, map: &str) -> Option<Type<'a>> {
         let shape = vector.shaped()?.shape.as_ref()?;
-        let m = Map::try_from(map).ok()?;
+        let m = AffineMap::parse(map)?;
         let mut used: Vec<(usize, usize)> = m.results.iter().enumerate().filter_map(|(j, e)| match e {
-            Expr::Id(d) => m.dims.iter().position(|x| x == d).map(|i| (i, j)),
+            AffineExpr::Dim(i) => Some((*i as usize, j)),
             _ => None,
         }).collect();
         used.sort();
@@ -61,7 +61,7 @@ mod by_hand {
         let body = match dict.iter().find(|a| a.name == "permutation_map").and_then(|a| a.value.as_ref()) {
             Some(a) => match map_text(p, a) {
                 // the minor identity as the printer leaves it out (and MLIR writes it)
-                Some(b) if Map::try_from(b.as_str()).ok().is_some_and(|m| Map::try_from(minor_identity(n, k).as_str()).ok() == Some(m)) => {
+                Some(b) if AffineMap::parse(&b).is_some_and(|m| AffineMap::parse(&minor_identity(n, k)) == Some(m)) => {
                     let body = minor_identity(n, k);
                     let at = dict.iter().position(|a| a.name == "permutation_map").expect("the map");
                     dict[at].value = Some(map_attr(p, &body));
@@ -77,7 +77,7 @@ mod by_hand {
             }
         };
         if !dict.iter().any(|a| a.name == "in_bounds") {
-            let results = Map::try_from(body.as_str()).map(|m| m.results.len()).unwrap_or(k);
+            let results = AffineMap::parse(&body).map_or(k, |m| m.results.len());
             dict.push(named("in_bounds", Attribute::Array(vec![Attribute::Bool(false); results])));
         }
         Ok(body)
@@ -88,7 +88,7 @@ mod by_hand {
     fn transfer_shown<'a>(p: &Printer<'_, '_>, op: &Operation<'a>, source: &Type<'_>, vector: &Type<'_>) -> Option<Vec<NamedAttr<'a>>> {
         let (n, k) = transfer_ranks(source, vector)?;
         let map = map_shown(p, prop(op, "permutation_map")?)?;
-        let identity = Map::try_from(map.as_str()).ok()? == Map::try_from(minor_identity(n, k).as_str()).ok()?;
+        let identity = AffineMap::parse(&map)? == AffineMap::parse(&minor_identity(n, k))?;
         let all_false = matches!(prop(op, "in_bounds")?, Attribute::Array(xs) if xs.iter().all(|x| *x == Attribute::Bool(false)));
         let mut elide = vec!["operandSegmentSizes"];
         if identity {

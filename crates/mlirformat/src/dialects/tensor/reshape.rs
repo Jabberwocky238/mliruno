@@ -33,7 +33,7 @@ use super::*;
 /// %dst = tensor.reshape %src(%shape)
 ///          : (tensor<*xf32>, tensor<?xi32>) -> tensor<*xf32>
 /// ```
-#[mlir::op("tensor.reshape", format = "$source `(` $shape `)` attr-dict `:` functional-type($source $shape, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor]))]
+#[mlir::op("tensor.reshape", asm_name = "reshape", format = "$source `(` $shape `)` attr-dict `:` functional-type($source $shape, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Tensor, K::Tensor], results = [K::Tensor]))]
 pub struct ReshapeOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

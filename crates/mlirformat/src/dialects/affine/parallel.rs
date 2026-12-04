@@ -31,11 +31,11 @@ impl Print for Parallel<'_> {
         let (Some(lo_text), Some(hi_text), Some(steps), Some(entry)) = (lo, hi, self.steps.int_values(), entry) else {
             return self.print_generic(p);
         };
-        let (Ok(lm), Ok(hm)) = (Map::try_from(lo_text.as_str()), Map::try_from(hi_text.as_str())) else {
+        let (Some(lm), Some(hm)) = (AffineMap::parse(&lo_text), AffineMap::parse(&hi_text)) else {
             return self.print_generic(p);
         };
         let ivs = entry.len();
-        let inputs = |m: &Map<'_>| m.dims.len() + m.syms.as_ref().map_or(0, Vec::len);
+        let inputs = |m: &AffineMap| (m.dims as usize) + (m.syms as usize);
         let split = inputs(&lm);
         let (Some(lg), Some(ug)) = (groups_of(&self.lower_bounds_groups, ivs), groups_of(&self.upper_bounds_groups, ivs)) else {
             return self.print_generic(p);

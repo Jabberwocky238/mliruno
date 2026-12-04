@@ -15,7 +15,7 @@ use super::*;
 /// op can be used to calculate the step in vector-length agnostic (VLA) loops.
 /// Right now we only support one contiguous set of scalable dimensions, all of
 /// them grouped and scaled with the value returned by 'vscale'.
-#[mlir::op("vector.vscale", format = "attr-dict", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Index]))]
+#[mlir::op("vector.vscale", asm_name = "vscale", format = "attr-dict", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Index]))]
 pub struct VectorScaleOp<'a> {
     #[dtype(is = index)]
     pub res: Type<'a>,

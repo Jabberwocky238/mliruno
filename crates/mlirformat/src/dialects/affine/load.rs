@@ -25,9 +25,9 @@ impl Print for Load<'_> {
             };
         let shown =
             body.as_deref().and_then(|b|
-                        Map::try_from(b).ok()).filter(|m|
-                    m.syms.as_ref().is_none_or(Vec::is_empty) &&
-                        m.dims.len() == self.indices.len());
+                        AffineMap::parse(b)).filter(|m|
+                    m.syms == 0 &&
+                        (m.dims as usize) == self.indices.len());
         let Some(map) = shown else { return self.print_generic(p); };
         let texts = indices_texts(p, &self.indices);
         let list = indices_write(&map, &texts);

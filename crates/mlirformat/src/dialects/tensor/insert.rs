@@ -18,7 +18,7 @@ use super::*;
 /// %4 = tensor.insert %t into %dest[%1, %2] : tensor<4x4xi32>
 /// %5 = tensor.insert %rt into %dest[%1, %2] : tensor<?x?xi32>
 /// ```
-#[mlir::op("tensor.insert", format = "$scalar `into` $dest `[` $indices `]` attr-dict `:` type($dest)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Tensor]))]
+#[mlir::op("tensor.insert", asm_name = "inserted", format = "$scalar `into` $dest `[` $indices `]` attr-dict `:` type($dest)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Tensor]))]
 pub struct InsertOp<'a> {
     #[slot(scalar_ty)]
     pub scalar: ValueId,

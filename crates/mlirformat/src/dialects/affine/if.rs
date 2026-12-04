@@ -23,13 +23,13 @@ impl Print for If<'_> {
         };
         let shaped = body
             .as_deref()
-            .and_then(|b| Set::try_from(b).ok())
-            .filter(|s| s.dims.len() + s.syms.as_ref().map_or(0, Vec::len) == self.args.len());
+            .and_then(|b| IntegerSet::parse(b))
+            .filter(|s| (s.dims as usize) + (s.syms as usize) == self.args.len());
         let Some(set) = shaped else {
             return self.print_generic(p);
         };
         p.op_name(Self::spec().name)?;
-        write_call(p, &self.condition, &self.args, set.dims.len())?;
+        write_call(p, &self.condition, &self.args, set.dims as usize)?;
         match &*self.results {
             [] => {}
             [t] => write!(p, " -> {t}")?,

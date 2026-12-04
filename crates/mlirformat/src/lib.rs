@@ -5,8 +5,6 @@ extern crate alloc;
 
 extern crate self as mlirformat;
 
-mod affine_expr;
-pub use affine_expr::{Cmp as AffineCmpText, Expr as AffineExprText, Map as AffineMapText, Op as AffineOpText, Set as IntegerSetText};
 pub use ir::*;
 pub use op::*;
 #[macro_use]

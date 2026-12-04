@@ -24,7 +24,7 @@ use super::*;
 /// %x = "memref.dim"(%A, %c0) : (memref<4 x ? x f32>, index) -> index
 /// %y = "memref.dim"(%A, %c1) : (memref<4 x ? x f32>, index) -> index
 /// ```
-#[mlir::op("memref.dim", format = "attr-dict $source `,` $index `:` type($source)", results(result), traits(ConditionallySpeculatable, MemRefsNormalizable), effects(), kinds(operands = [K::Any, K::Index], results = [K::Index]))]
+#[mlir::op("memref.dim", asm_name = "dim", format = "attr-dict $source `,` $index `:` type($source)", results(result), traits(ConditionallySpeculatable, MemRefsNormalizable), effects(), kinds(operands = [K::Any, K::Index], results = [K::Index]))]
 pub struct DimOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

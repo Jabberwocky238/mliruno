@@ -756,18 +756,18 @@ impl Canon {
     fn new(src: &dyn Source, opt: &MlirOpt, generic: bool, ops: &[&Operation<'_>], implicit: bool) -> Self {
         let mut c = Canon { values: BTreeMap::new(), groups: BTreeMap::new(), labels: BTreeMap::new(), preds: BTreeMap::new(), next_value: 0, next_arg: 0, next_conflict: 0, used: BTreeSet::new(), taken: Vec::new() };
         // (region, counters when pushed, the depth of its parent's scope); scopes: where each starts in `taken`
-        let mut stack: Vec<(Vec<Operation<'_>>, Option<RegionId>, (u32, u32, u32), usize)> = Vec::new();
+        let mut stack: Vec<(Vec<Operation<'_>>, Option<RegionId>, AsmNamed, (u32, u32, u32), usize)> = Vec::new();
         let mut scopes: Vec<usize> = vec![0];
         if implicit {
             // the implicit module: no results, one region holding these ops in its one block
-            stack.push((ops.iter().map(|op| (*op).clone()).collect(), None, (0, 0, 0), 0));
+            stack.push((ops.iter().map(|op| (*op).clone()).collect(), None, Vec::new(), (0, 0, 0), 0));
         } else if let Some(op) = ops.first() {
             c.op(op, opt, generic);
-            for r in &op.regions {
-                stack.push((Vec::new(), Some(*r), (0, 0, 0), 0));
+            for (i, r) in op.regions.iter().enumerate() {
+                stack.push((Vec::new(), Some(*r), Self::arg_names(src, opt, generic, op, i, *r), (0, 0, 0), 0));
             }
         }
-        while let Some((top, region, counters, parent)) = stack.pop() {
+        while let Some((top, region, arg_names, counters, parent)) = stack.pop() {
             if !generic {
                 (c.next_value, c.next_arg, c.next_conflict) = counters;
             }
@@ -780,7 +780,7 @@ impl Canon {
             scopes.push(c.taken.len());
             let depth = scopes.len() - 1;
             let ops = match region {
-                Some(r) => c.region(src, opt, generic, r),
+                Some(r) => c.region(src, opt, generic, r, &arg_names),
                 None => {
                     for op in &top {
                         c.op(op, opt, generic);
@@ -790,23 +790,37 @@ impl Canon {
             };
             let now = (c.next_value, c.next_arg, c.next_conflict);
             for op in &ops {
-                for r in &op.regions {
-                    stack.push((Vec::new(), Some(*r), now, depth));
+                for (i, r) in op.regions.iter().enumerate() {
+                    stack.push((Vec::new(), Some(*r), Self::arg_names(src, opt, generic, op, i, *r), now, depth));
                 }
             }
         }
         c
     }
 
-    /// Numbers `r`'s blocks, their arguments and their ops' results; its ops, for their regions
-    fn region<'s>(&mut self, src: &'s dyn Source, opt: &MlirOpt, generic: bool, r: RegionId) -> Vec<Operation<'s>> {
+    /// The names `op` gives the entry arguments of its region `i` (`r`), in the custom form
+    fn arg_names(src: &dyn Source, opt: &MlirOpt, generic: bool, op: &Operation<'_>, i: usize, r: RegionId) -> AsmNamed {
+        if generic {
+            return Vec::new();
+        }
+        let Some(t) = opt.template(&op.name) else { return Vec::new() };
+        let args = src.blocks(r).first().map_or(0, |b| src.args(*b).len());
+        (t.spec)().asm.of_args(op, i, args)
+    }
+
+    /// Numbers `r`'s blocks, their arguments (the entry block's named `arg_names` where given) and
+    /// their ops' results; its ops, for their regions
+    fn region<'s>(&mut self, src: &'s dyn Source, opt: &MlirOpt, generic: bool, r: RegionId, arg_names: &[Option<String>]) -> Vec<Operation<'s>> {
         let blocks = src.blocks(r);
         let mut preds: BTreeMap<BlockId, Vec<usize>> = BTreeMap::new();
         let mut ops: Vec<Operation<'_>> = Vec::new();
         for (k, b) in blocks.iter().enumerate() {
             self.labels.insert(*b, format!("bb{k}"));
-            for a in src.args(*b).iter() {
-                let name = if k == 0 {
+            for (j, a) in src.args(*b).iter().enumerate() {
+                let own = if k == 0 { arg_names.get(j).cloned().flatten() } else { None };
+                let name = if let Some(own) = own {
+                    if own.is_empty() { self.number() } else { self.unique(sanitize(&own)) }
+                } else if k == 0 {
                     let name = format!("arg{}", self.next_arg);
                     self.next_arg += 1;
                     self.unique(name)

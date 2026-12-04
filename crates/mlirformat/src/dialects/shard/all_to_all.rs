@@ -36,7 +36,7 @@ use super::*;
 /// | 31 32 | 33 34 | 35 36 |
 /// +-------+-------+-------+
 /// ```
-#[mlir::op("shard.all_to_all", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `split_axis` `=` $split_axis `concat_axis` `=` $concat_axis attr-dict `:` type($input) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType, SameOperandsAndResultRank), effects(), ods("grid" = C::FlatSymbolRef, "grid_axes" = C::DenseArray { elem: Elem::Int(16), order: None, min: None }, "split_axis" = C::Index, "concat_axis" = C::Index), kinds(operands = [K::Tensor], results = [K::Tensor]))]
+#[mlir::op("shard.all_to_all", asm_name = "all_to_all", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `split_axis` `=` $split_axis `concat_axis` `=` $concat_axis attr-dict `:` type($input) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType, SameOperandsAndResultRank), effects(), ods("grid" = C::FlatSymbolRef, "grid_axes" = C::DenseArray { elem: Elem::Int(16), order: None, min: None }, "split_axis" = C::Index, "concat_axis" = C::Index), kinds(operands = [K::Tensor], results = [K::Tensor]))]
 pub struct AllToAllOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

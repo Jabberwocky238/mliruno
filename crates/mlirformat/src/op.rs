@@ -175,6 +175,40 @@ pub struct OpSpec {
     /// `None`: not checked
     pub operand_kinds: Option<&'static [crate::OdsKind]>,
     pub result_kinds: Option<&'static [crate::OdsKind]>,
+    /// The names the custom form gives the op's values (`#[mlir::op(.., asm_name = "..")]`)
+    pub asm: AsmNames,
+}
+
+/// Names of values, each `None` where it has none of its own
+pub type AsmNamed = Vec<Option<String>>;
+
+/// The names the custom form gives an op's values (MLIR's `OpAsmOpInterface`): mlir-opt prints
+/// them in place of numbers, `%alloc`, `%c0_i32`, `^bb0(%in: f32, %out: f32)`
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AsmNames {
+    /// The name of the first result
+    pub name: Option<&'static str>,
+    /// Each result's name, where one starts a group of results (`getAsmResultNames`)
+    pub results: Option<fn(&Operation<'_>) -> AsmNamed>,
+    /// The names of the entry arguments of the op's region (its index, how many it has)
+    /// (`getAsmBlockArgumentNames`)
+    pub args: Option<fn(&Operation<'_>, usize, usize) -> AsmNamed>,
+}
+
+impl AsmNames {
+    /// The names `op`'s results take: its own (`results`), else its first result's (`name`)
+    pub fn of_results(&self, op: &Operation<'_>) -> AsmNamed {
+        match (self.results, self.name) {
+            (Some(f), _) => f(op),
+            (None, Some(n)) if !op.results.is_empty() => alloc::vec![Some(String::from(n))],
+            _ => Vec::new(),
+        }
+    }
+
+    /// The names the entry arguments of `op`'s region `region` (`args` of them) take
+    pub fn of_args(&self, op: &Operation<'_>, region: usize, args: usize) -> AsmNamed {
+        self.args.map_or_else(Vec::new, |f| f(op, region, args))
+    }
 }
 
 impl OpSpec {
@@ -5529,13 +5563,19 @@ impl Template {
     #[inline]
     pub fn of<O: Op<'static> + Parse>() -> Self {
         let s = O::spec();
-        Self { name: s.name, custom: s.custom, parse: Self::parse_as::<O>, print: Self::print_as::<O>, defaults: Self::defaults_of::<O>, format: Self::format_of::<O>, schema: Schema::of::<O>, spec: O::spec, build: O::build, result_names: Self::no_names }
+        Self { name: s.name, custom: s.custom, parse: Self::parse_as::<O>, print: Self::print_as::<O>, defaults: Self::defaults_of::<O>, format: Self::format_of::<O>, schema: Schema::of::<O>, spec: O::spec, build: O::build, result_names: Self::names_of::<O> }
     }
 
     /// The [`Template::result_names`] of an op that names no result
     #[inline]
     pub fn no_names(_: &Operation<'_>) -> Vec<Option<String>> {
         Vec::new()
+    }
+
+    /// The [`Template::result_names`] of `O`: those its spec declares
+    #[inline]
+    fn names_of<O: Op<'static> + Parse>(op: &Operation<'_>) -> Vec<Option<String>> {
+        O::spec().asm.of_results(op)
     }
 
     #[inline]

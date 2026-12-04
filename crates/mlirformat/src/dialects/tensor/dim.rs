@@ -24,7 +24,7 @@ use super::*;
 /// %x = "tensor.dim"(%A, %c0) : (tensor<4x?xf32>, index) -> index
 /// %y = "tensor.dim"(%A, %c1) : (tensor<4x?xf32>, index) -> index
 /// ```
-#[mlir::op("tensor.dim", format = "attr-dict $source `,` $index `:` type($source)", results(result), traits(ConditionallySpeculatable), effects(), kinds(operands = [K::Tensor, K::Index], results = [K::Index]))]
+#[mlir::op("tensor.dim", asm_name = "dim", format = "attr-dict $source `,` $index `:` type($source)", results(result), traits(ConditionallySpeculatable), effects(), kinds(operands = [K::Tensor, K::Index], results = [K::Index]))]
 pub struct DimOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

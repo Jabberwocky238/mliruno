@@ -42,7 +42,7 @@ use super::*;
 ///
 /// Note: This op currently assumes that the inner strides are of the
 /// source/result layout map are the faster-varying ones.
-#[mlir::op("memref.collapse_shape", format = "$src $reassociation attr-dict `:` type($src) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::MemRef], results = [K::MemRef]))]
+#[mlir::op("memref.collapse_shape", asm_name = "collapse_shape", format = "$src $reassociation attr-dict `:` type($src) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::MemRef], results = [K::MemRef]))]
 pub struct CollapseShapeOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

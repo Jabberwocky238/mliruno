@@ -44,7 +44,7 @@ use super::*;
 /// | 15 16 | <- devices (1, 1)
 /// +-------+
 /// ```
-#[mlir::op("shard.reduce_scatter", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? (`reduction` `=` $reduction^)? `scatter_dim` `=` $scatter_dim attr-dict `:` type($input) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultRank), effects(), ods("grid" = C::FlatSymbolRef, "grid_axes" = C::DenseArray { elem: Elem::Int(16), order: None, min: None }, "reduction" = C::DialectCases("shard.partial", Pick::OneOf(&["sum", "max", "min", "product", "average", "bitwise_and", "bitwise_or", "bitwise_xor", "generic"])), "scatter_dim" = C::Index))]
+#[mlir::op("shard.reduce_scatter", asm_name = "reduce_scatter", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? (`reduction` `=` $reduction^)? `scatter_dim` `=` $scatter_dim attr-dict `:` type($input) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultRank), effects(), ods("grid" = C::FlatSymbolRef, "grid_axes" = C::DenseArray { elem: Elem::Int(16), order: None, min: None }, "reduction" = C::DialectCases("shard.partial", Pick::OneOf(&["sum", "max", "min", "product", "average", "bitwise_and", "bitwise_or", "bitwise_xor", "generic"])), "scatter_dim" = C::Index))]
 pub struct ReduceScatterOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

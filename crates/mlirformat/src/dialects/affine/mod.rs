@@ -2,8 +2,7 @@
 
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 
-use crate::affine_expr::Map;
-use crate::affine_expr::Set;
+use crate::{AffineExpr, IntegerSet};
 use crate::values::AffineMap;
 use crate::mlir;
 use crate::ir::Attribute;
