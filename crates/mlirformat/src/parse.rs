@@ -2618,7 +2618,10 @@ impl Format<'_> {
                                 Ok(word) if !ATTR_WORDS.contains(&word) && !p.rest().starts_with(['<', '(', '[']) && !Parser::scalar_type_word(word) => Got::Other(Content::Str(word.into())),
                                 _ => {
                                     p.seek(save);
-                                    let a = if self.before_colon(n) || matches!(f.role, Role::Prop { int: Some(_), .. }) { p.bare_attr()? } else { p.attr()? };
+                                    // (one of a type ODS builds, StrAttr's none or BoolAttr's `i1`, takes no
+                                    // `: type`)
+                                    let built = p.opt().spec(self.schema.name).and_then(|s| s.ods.iter().find(|(m, _)| *m == f.name)).is_some_and(|(_, c)| matches!(c, crate::op::C::Str | crate::op::C::Bool));
+                                    let a = if built || self.before_colon(n) || matches!(f.role, Role::Prop { int: Some(_), .. }) { p.bare_attr()? } else { p.attr()? };
                                     let a = match (f.dense_ty(), a) {
                                         (Some(ty), Attribute::Array(xs)) => Attribute::DenseArray { ty, values: xs.into_iter().map(|x| Str::Owned(format!("{}", x.untyped()))).collect() },
                                         (_, Attribute::Int { lit, ty: None }) if let Role::Prop { int: Some(t), .. } = f.role => Attribute::Int { lit, ty: Type::try_from(t).ok() },

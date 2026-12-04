@@ -1623,6 +1623,8 @@ impl C<'_> {
                 sign.admits(s) && w == *width && min.is_none_or(|m| v >= i128::from(m)) && cases.is_none_or(|cs| cs.iter().any(|c| bits(i128::from(*c)) == bits(v)))
             }
             (C::Int { width: 1, .. }, Attribute::Bool(_)) | (C::Bool, Attribute::Bool(_)) => true,
+            // a signless `i1` integer is a BoolAttr
+            (C::Bool, Attribute::Int { ty: Some(Type::Integer { signedness: Signedness::Signless, width: 1 }), .. }) => true,
             (C::Index, Attribute::Int { ty: Some(Type::Index), .. }) => true,
             (C::AnyInt, Attribute::Int { ty: None | Some(Type::Integer { .. } | Type::Index), .. }) => true,
             (C::Float(w), Attribute::Float { ty, .. }) => ty.as_ref().map_or(Some(64), Type::bit_width) == Some(*w),
