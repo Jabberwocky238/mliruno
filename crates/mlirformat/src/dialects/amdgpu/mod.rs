@@ -109,7 +109,7 @@ mod wmma;
 pub use wmma::*;
 
 /// The `amdgpu` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "amdgpu",
     ops = [
         DPPOp<'a>,
@@ -161,7 +161,6 @@ pub use wmma::*;
         WMMAOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
 pub enum AmdgpuDialect<'a> {}
 
 #[cfg(test)]

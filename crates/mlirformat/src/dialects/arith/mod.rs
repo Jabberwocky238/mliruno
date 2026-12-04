@@ -126,7 +126,7 @@ pub use uitofp::*;
 mod xori;
 pub use xori::*;
 
-#[mlircontext::dialect(
+#[mlir::dialect(
     "arith",
     ops = [
         AndI<'a>,
@@ -185,8 +185,6 @@ pub use xori::*;
         ScalingTruncF<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
-#[ops(materializer)]
 pub enum ArithDialect<'a> {}
 
 #[cfg(test)]

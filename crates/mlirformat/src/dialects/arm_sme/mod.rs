@@ -151,7 +151,7 @@ mod _verify;
 pub(crate) use _verify::ArmSme as Rules;
 
 /// The `arm_sme` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "arm_sme",
     ops = [
         CopyTileOp<'a>,
@@ -224,7 +224,6 @@ pub(crate) use _verify::ArmSme as Rules;
         ZeroOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
 pub enum ArmSmeDialect<'a> {}
 
 #[cfg(test)]

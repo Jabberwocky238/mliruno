@@ -44,7 +44,7 @@ pub use types::*;
 mod _verify;
 
 /// The `pdl` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "pdl",
     ops = [
         ApplyNativeConstraintOp<'a>,
@@ -64,7 +64,6 @@ mod _verify;
         TypesOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
 pub enum PdlDialect<'a> {}
 
 #[cfg(test)]

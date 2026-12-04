@@ -108,7 +108,7 @@ mod r#yield;
 pub use r#yield::*;
 
 /// The `vector` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "vector",
     ops = [
         VectorScaleOp<'a>,
@@ -152,8 +152,6 @@ pub use r#yield::*;
         YieldOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
-#[ops(materializer)]
 pub enum VectorDialect<'a> {}
 
 #[cfg(test)]

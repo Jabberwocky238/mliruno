@@ -865,7 +865,7 @@ mod vector_times_scalar;
 pub use vector_times_scalar::*;
 
 /// The `spirv` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "spirv",
     ops = [
         AccessChainOp<'a>,
@@ -1281,10 +1281,9 @@ pub use vector_times_scalar::*;
         VectorTimesMatrixOp<'a>,
         VectorTimesScalarOp<'a>,
         YieldOp<'a>,
-    ]
+    ],
+    verifier
 )]
-#[derive(mlir::Ops)]
-#[ops(materializer, verifier)]
 pub enum SpirvDialect<'a> {}
 
 // the dialect's verification rules (registered with the dialect by MlirOpt::upstream)

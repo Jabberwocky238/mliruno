@@ -136,7 +136,7 @@ mod r#yield;
 pub use r#yield::*;
 
 /// The `smt` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "smt",
     ops = [
         AndOp<'a>,
@@ -195,8 +195,6 @@ pub use r#yield::*;
         YieldOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
-#[ops(materializer)]
 pub enum SmtDialect<'a> {}
 
 #[cfg(test)]

@@ -91,7 +91,7 @@ mod switch_types;
 pub use switch_types::*;
 
 /// The `pdl_interp` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "pdl_interp",
     ops = [
         ApplyConstraintOp<'a>,
@@ -135,7 +135,6 @@ pub use switch_types::*;
         SwitchTypesOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
 pub enum PdlInterpDialect<'a> {}
 
 #[cfg(test)]

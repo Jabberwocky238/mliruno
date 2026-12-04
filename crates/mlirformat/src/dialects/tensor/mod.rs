@@ -56,7 +56,7 @@ mod r#yield;
 pub use r#yield::*;
 
 /// The `tensor` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "tensor",
     ops = [
         BitcastOp<'a>,
@@ -82,8 +82,6 @@ pub use r#yield::*;
         YieldOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
-#[ops(materializer, canonicalizer)]
 pub enum TensorDialect<'a> {}
 
 #[cfg(test)]

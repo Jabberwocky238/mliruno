@@ -29,7 +29,7 @@ mod _verify;
 pub(crate) use _verify::ArmNeon as Rules;
 
 /// The `arm_neon` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "arm_neon",
     ops = [
         BfmmlaOp<'a>,
@@ -41,7 +41,6 @@ pub(crate) use _verify::ArmNeon as Rules;
         UsmmlaOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
 pub enum ArmNeonDialect<'a> {}
 
 #[cfg(test)]

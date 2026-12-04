@@ -17,12 +17,11 @@ mod v_sv;
 pub use v_sv::*;
 
 /// The `vcix` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "vcix",
     ops = [
         BinaryImmOp<'a>,
         BinaryOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
 pub enum VcixDialect<'a> {}

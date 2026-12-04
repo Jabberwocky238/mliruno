@@ -67,7 +67,7 @@ mod warpgroup_mma_store;
 pub use warpgroup_mma_store::*;
 
 /// The `nvgpu` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "nvgpu",
     ops = [
         DeviceAsyncCopyOp<'a>,
@@ -98,7 +98,6 @@ pub use warpgroup_mma_store::*;
         WarpgroupMmaStoreOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
 pub enum NvgpuDialect<'a> {}
 
 #[cfg(test)]

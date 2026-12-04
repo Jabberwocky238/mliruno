@@ -103,7 +103,7 @@ mod r#yield;
 pub use r#yield::*;
 
 /// The `shape` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "shape",
     ops = [
         AddOp<'a>,
@@ -148,8 +148,6 @@ pub use r#yield::*;
         YieldOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
-#[ops(materializer)]
 pub enum ShapeDialect<'a> {}
 
 #[cfg(test)]

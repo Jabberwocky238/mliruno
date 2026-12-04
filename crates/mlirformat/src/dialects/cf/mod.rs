@@ -31,7 +31,7 @@ pub use br::*;
 mod switch;
 pub use switch::*;
 
-#[mlircontext::dialect(
+#[mlir::dialect(
     "cf",
     ops = [
         Br<'a>,
@@ -40,7 +40,6 @@ pub use switch::*;
         Switch<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
 pub enum CfDialect<'a> {}
 
 #[cfg(test)]

@@ -51,7 +51,7 @@ mod _verify;
 pub(crate) use _verify::X86 as Rules;
 
 /// The `x86` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "x86",
     ops = [
         AVX10DotInt8Op<'a>,
@@ -74,7 +74,6 @@ pub(crate) use _verify::X86 as Rules;
         Vp2IntersectOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
 pub enum X86Dialect<'a> {}
 
 #[cfg(test)]

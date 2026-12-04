@@ -36,7 +36,7 @@ mod to_tensor;
 pub use to_tensor::*;
 
 /// The `bufferization` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "bufferization",
     ops = [
         AllocTensorOp<'a>,
@@ -48,7 +48,6 @@ pub use to_tensor::*;
         ToTensorOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
 pub enum BufferizationDialect<'a> {}
 
 #[cfg(test)]

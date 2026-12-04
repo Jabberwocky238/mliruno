@@ -57,7 +57,7 @@ mod update_halo;
 pub use update_halo::*;
 
 /// The `shard` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "shard",
     ops = [
         AllGatherOp<'a>,
@@ -84,8 +84,6 @@ pub use update_halo::*;
         UpdateHaloOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
-#[ops(materializer)]
 pub enum ShardDialect<'a> {}
 
 #[cfg(test)]

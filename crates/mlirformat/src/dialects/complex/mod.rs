@@ -62,7 +62,7 @@ pub use tan::*;
 mod tanh;
 pub use tanh::*;
 
-#[mlircontext::dialect(
+#[mlir::dialect(
     "complex",
     ops = [
         ConjOp<'a>,
@@ -96,8 +96,6 @@ pub use tanh::*;
         PowiOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
-#[ops(materializer)]
 pub enum ComplexDialect<'a> {}
 
 #[cfg(test)]

@@ -91,7 +91,7 @@ mod view;
 pub use view::*;
 
 /// The `memref` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "memref",
     ops = [
         AssumeAlignmentOp<'a>,
@@ -128,8 +128,6 @@ pub use view::*;
         SubViewOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
-#[ops(materializer)]
 pub enum MemrefDialect<'a> {}
 
 #[cfg(test)]

@@ -8,15 +8,13 @@ In each `crates/mlirformat/src/dialects/<d>/mod.rs`:
 
 becomes
 
-    #[mlircontext::dialect("cf", ops = [Br<'a>, CondBr<'a>])]
-    #[derive(mlir::Ops)]
-    #[ops(verifier)]
+    #[mlir::dialect("cf", ops = [Br<'a>, CondBr<'a>], verifier)]
     pub enum CfDialect<'a> {}
 
 - each op takes the lifetime every `#[mlir::op]` struct has;
 - `dependents` goes: the dialects a dialect needs are its Cargo feature's (SPEC phase 4, "方言依赖");
-- the flags (`verifier`, `materializer`, `canonicalizer`) go to mlirformat's `#[derive(mlir::Ops)]`,
-  which dispatches the dialect's reading, printing and checks by `match`.
+- `verifier` stays (the dialect writes its own `impl VerifyDialect`); `materializer` and
+  `canonicalizer` go (mlirpass's side of a dialect, not mlirformat's).
 
 The source is read at a commit (`git show <commit>:<path>`), never from a copy of the repository.
 
@@ -50,10 +48,8 @@ def rewrite(src: str) -> str:
     for f in flags:
         assert re.fullmatch(r"\w+", f), f
     listed = ",\n        ".join(f"{o}<'a>" for o in ops)
-    out = f"#[mlircontext::dialect(\n    {ns},\n    ops = [\n        {listed},\n    ]\n)]\n#[derive(mlir::Ops)]\n"
-    if flags:
-        out += f"#[ops({', '.join(flags)})]\n"
-    out += f"pub enum {name}<'a> {{}}"
+    tail = ",\n    verifier" if "verifier" in flags else ""
+    out = f"#[mlir::dialect(\n    {ns},\n    ops = [\n        {listed},\n    ]{tail}\n)]\npub enum {name}<'a> {{}}"
     return src[: m.start()] + out + src[m.end() :]
 
 

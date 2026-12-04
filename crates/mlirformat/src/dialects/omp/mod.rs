@@ -176,7 +176,7 @@ mod r#yield;
 pub use r#yield::*;
 
 /// The `omp` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "omp",
     ops = [
         AffinityEntryOp<'a>,
@@ -247,7 +247,6 @@ pub use r#yield::*;
         YieldOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
 pub enum OmpDialect<'a> {}
 
 #[cfg(test)]

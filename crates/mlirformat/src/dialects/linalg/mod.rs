@@ -231,7 +231,7 @@ mod r#yield;
 pub use r#yield::*;
 
 /// The `linalg` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "linalg",
     ops = [
         crate::dialects::linalg::Abs<'a>,
@@ -335,8 +335,6 @@ pub use r#yield::*;
         crate::dialects::linalg::Vecmat<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
-#[ops(materializer, canonicalizer)]
 pub enum LinalgDialect<'a> {}
 
 #[cfg(test)]

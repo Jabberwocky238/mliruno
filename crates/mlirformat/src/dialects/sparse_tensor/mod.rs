@@ -102,7 +102,7 @@ mod r#yield;
 pub use r#yield::*;
 
 /// The `sparse_tensor` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "sparse_tensor",
     ops = [
         ExtractIterSpaceOp<'a>,
@@ -144,8 +144,6 @@ pub use r#yield::*;
         YieldOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
-#[ops(materializer)]
 pub enum SparseTensorDialect<'a> {}
 
 #[cfg(test)]

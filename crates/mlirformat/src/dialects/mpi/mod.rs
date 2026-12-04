@@ -49,7 +49,7 @@ mod wait;
 pub use wait::*;
 
 /// The `mpi` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "mpi",
     ops = [
         AllGatherOp<'a>,
@@ -71,7 +71,6 @@ pub use wait::*;
         Wait<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
 pub enum MpiDialect<'a> {}
 
 #[cfg(test)]

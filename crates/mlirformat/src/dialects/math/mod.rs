@@ -96,7 +96,7 @@ pub use tanh::*;
 mod trunc;
 pub use trunc::*;
 
-#[mlircontext::dialect(
+#[mlir::dialect(
     "math",
     ops = [
         AbsF<'a>,
@@ -147,8 +147,6 @@ pub use trunc::*;
         ClampFOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
-#[ops(materializer)]
 pub enum MathDialect<'a> {}
 
 #[cfg(test)]

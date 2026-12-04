@@ -759,7 +759,7 @@ mod workitem_id_z;
 pub use workitem_id_z::*;
 
 /// The `rocdl` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "rocdl",
     ops = [
         ROCDLCos<'a>,
@@ -1135,10 +1135,9 @@ pub use workitem_id_z::*;
         wmma_scale16_f32_32x16x128_f4<'a>,
         wmma_scale_f32_16x16x128_f8f6f4<'a>,
         wmma_scale_f32_32x16x128_f4<'a>,
-    ]
+    ],
+    verifier
 )]
-#[derive(mlir::Ops)]
-#[ops(verifier)]
 pub enum RocdlDialect<'a> {}
 
 // the dialect's verification rules (registered with the dialect by MlirOpt::upstream)

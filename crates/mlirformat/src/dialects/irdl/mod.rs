@@ -49,7 +49,7 @@ mod r#type;
 pub use r#type::*;
 
 /// The `irdl` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "irdl",
     ops = [
         AllOfOp<'a>,
@@ -71,7 +71,6 @@ pub use r#type::*;
         TypeOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
 pub enum IrdlDialect<'a> {}
 
 #[cfg(test)]

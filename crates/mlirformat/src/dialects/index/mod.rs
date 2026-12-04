@@ -67,7 +67,7 @@ pub use sub::*;
 mod xor;
 pub use xor::*;
 
-#[mlircontext::dialect(
+#[mlir::dialect(
     "index",
     ops = [
         AddOp<'a>,
@@ -98,8 +98,6 @@ pub use xor::*;
         CmpOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
-#[ops(materializer)]
 pub enum IndexDialect<'a> {}
 
 #[cfg(test)]

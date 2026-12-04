@@ -65,7 +65,7 @@ mod truncf;
 pub use truncf::*;
 
 /// The `xevm` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "xevm",
     ops = [
         BlockLoad2dOp<'a>,
@@ -96,7 +96,6 @@ pub use truncf::*;
         WorkitemIdZOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
 pub enum XevmDialect<'a> {}
 
 #[cfg(test)]

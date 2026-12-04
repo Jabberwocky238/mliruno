@@ -37,7 +37,7 @@ mod _verify;
 pub(crate) use _verify::MlProgram as Rules;
 
 /// The `ml_program` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "ml_program",
     ops = [
         FuncOp<'a>,
@@ -53,7 +53,6 @@ pub(crate) use _verify::MlProgram as Rules;
         TokenOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
 pub enum MlProgramDialect<'a> {}
 
 #[cfg(test)]

@@ -451,7 +451,7 @@ mod wmma_store;
 pub use wmma_store::*;
 
 /// The `nvvm` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "nvvm",
     ops = [
         AddFOp<'a>,
@@ -664,7 +664,6 @@ pub use wmma_store::*;
         WgmmaWaitGroupSyncOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
 pub enum NvvmDialect<'a> {}
 
 #[cfg(test)]

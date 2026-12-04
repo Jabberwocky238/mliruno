@@ -157,7 +157,7 @@ mod r#yield;
 pub use r#yield::*;
 
 /// The `acc` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "acc",
     ops = [
         AtomicCaptureOp<'a>,
@@ -227,10 +227,9 @@ pub use r#yield::*;
         UseDeviceOp<'a>,
         WaitOp<'a>,
         YieldOp<'a>,
-    ]
+    ],
+    verifier
 )]
-#[derive(mlir::Ops)]
-#[ops(verifier)]
 pub enum AccDialect<'a> {}
 
 // the dialect's verification rules (registered with the dialect by MlirOpt::upstream)

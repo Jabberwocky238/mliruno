@@ -84,7 +84,7 @@ mod r#yield;
 pub use r#yield::*;
 
 /// The `async` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "async",
     ops = [
         AddToGroupOp<'a>,
@@ -118,7 +118,6 @@ pub use r#yield::*;
         YieldOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
 pub enum AsyncDialect<'a> {}
 
 #[cfg(test)]

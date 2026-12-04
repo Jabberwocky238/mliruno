@@ -97,7 +97,7 @@ mod zip_x4;
 pub use zip_x4::*;
 
 /// The `arm_sve` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "arm_sve",
     ops = [
         BfmmlaOp<'a>,
@@ -144,7 +144,6 @@ pub use zip_x4::*;
         ZipX4Op<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
 pub enum ArmSveDialect<'a> {}
 
 // the dialect's verification rules (registered with the dialect by MlirOpt::upstream)

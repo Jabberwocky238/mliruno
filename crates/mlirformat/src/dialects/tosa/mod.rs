@@ -235,7 +235,7 @@ mod r#yield;
 pub use r#yield::*;
 
 /// The `tosa` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "tosa",
     ops = [
         AbsOp<'a>,
@@ -340,10 +340,9 @@ pub use r#yield::*;
         VariableWriteOp<'a>,
         WhileOp<'a>,
         YieldOp<'a>,
-    ]
+    ],
+    verifier
 )]
-#[derive(mlir::Ops)]
-#[ops(materializer, verifier)]
 pub enum TosaDialect<'a> {}
 
 // the dialect's verification rules (registered with the dialect by MlirOpt::upstream)

@@ -505,7 +505,7 @@ mod r#yield;
 pub use r#yield::*;
 
 /// The `transform` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "transform",
     ops = [
         AlternativesOp<'a>,
@@ -744,7 +744,6 @@ pub use r#yield::*;
         crate::dialects::transform::SplitOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
 pub enum TransformDialect<'a> {}
 
 #[cfg(test)]

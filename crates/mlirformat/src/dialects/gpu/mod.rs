@@ -164,7 +164,7 @@ mod r#yield;
 pub use r#yield::*;
 
 /// The `gpu` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "gpu",
     ops = [
         AllReduceOp<'a>,
@@ -237,7 +237,6 @@ pub use r#yield::*;
         YieldOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
 pub enum GpuDialect<'a> {}
 
 #[cfg(test)]

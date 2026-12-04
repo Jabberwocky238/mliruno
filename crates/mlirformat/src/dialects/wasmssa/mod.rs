@@ -182,7 +182,7 @@ mod xor;
 pub use xor::*;
 
 /// The `wasmssa` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "wasmssa",
     ops = [
         AbsOp<'a>,
@@ -263,7 +263,6 @@ pub use xor::*;
         XOrOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
 pub enum WasmssaDialect<'a> {}
 
 #[cfg(test)]

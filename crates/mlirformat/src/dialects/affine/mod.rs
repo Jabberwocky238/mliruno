@@ -68,7 +68,7 @@ mod r#yield;
 pub use r#yield::*;
 
 /// The `affine` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "affine",
     ops = [
         crate::dialects::affine::Apply<'a>,
@@ -89,8 +89,6 @@ pub use r#yield::*;
         AffineYieldOp<'a>,
     ]
 )]
-#[derive(mlir::Ops)]
-#[ops(materializer)]
 pub enum AffineDialect<'a> {}
 
 #[cfg(test)]

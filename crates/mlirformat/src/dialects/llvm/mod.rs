@@ -638,7 +638,7 @@ mod zext;
 pub use zext::*;
 
 /// The `llvm` dialect.
-#[mlircontext::dialect(
+#[mlir::dialect(
     "llvm",
     ops = [
         ACosOp<'a>,
@@ -937,10 +937,9 @@ pub use zext::*;
         vector_reduce_umin<'a>,
         vector_reduce_xor<'a>,
         vscale<'a>,
-    ]
+    ],
+    verifier
 )]
-#[derive(mlir::Ops)]
-#[ops(materializer, verifier)]
 pub enum LlvmDialect<'a> {}
 
 // the dialect's verification rules (registered with the dialect by MlirOpt::upstream)
