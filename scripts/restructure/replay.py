@@ -337,6 +337,7 @@ MOVES = [
     ("split_leftover_ops.py", "516a8ccb"),
     ("drop_tblgen_headers.py", "e2f0bc17"),
     ("nostd_test.py", "4d1bc6f7"),
+    ("test_dialect_to_mlirformat.py", "19f80e93"),
 ]
 
 # the files a move commit changed beyond its script: (script, move) -> paths. 253b31e7 also holds
