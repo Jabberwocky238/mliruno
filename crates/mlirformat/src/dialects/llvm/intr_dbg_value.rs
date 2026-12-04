@@ -4,6 +4,7 @@ use super::*;
 /// `llvm.intr.dbg.value`: Describes how the value relates to a source language variable.
 #[mlir::op(
     "llvm.intr.dbg.value",
+    custom,
     format = "qualified($varInfo) (qualified($locationExpr)^)? `=` $value `:` qualified(type($value)) attr-dict"
 )]
 pub struct DbgValueOp<'a> {
@@ -14,6 +15,46 @@ pub struct DbgValueOp<'a> {
     #[attr(name = "locationExpr", dialect = "llvm.di_expression", default = "<>")]
     pub location_expr: Option<Attribute<'a>>,
     pub value_ty: Type<'a>,
+}
+
+/// `llvm.intr.dbg.value #var #expr? = %v : t {..}`
+impl<'a> crate::Parse<'a> for DbgValueOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let var = p.attr()?;
+        let expr = if p.at(b'=') { Attribute::dialect_with("llvm.di_expression", "") } else { p.attr()? };
+        let expr = match expr {
+            Attribute::Extended { ext, .. } if ext.name == "llvm.di_expression" && ext.body.as_deref().is_none_or(str::is_empty) => crate::parse::Parser::<'_, '_, crate::parse::NoOps>::read("#llvm.di_expression<>", |q| q.attr()).map(|a| a.owned())?,
+            e => e,
+        };
+        p.expect("=")?;
+        let value = p.value()?;
+        p.expect(":")?;
+        let value_ty = p.ty()?;
+        let mut dict = p.opt_dict()?;
+        dict.push(crate::op::named("varInfo", var));
+        dict.push(crate::op::named("locationExpr", expr));
+        let mut op = DbgValueOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        Ok((op, DbgValueOp::state(DbgValueOpParts { value, value_ty }.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for DbgValueOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = DbgValueOp::parts(p.ssa(), op);
+        let expr = self.location_expr.as_ref().filter(|e| alloc::string::ToString::to_string(e) != "#llvm.di_expression<>");
+        let attrs = crate::op::visible(p, op, &["varInfo", "locationExpr"]);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        write!(p, " {}", self.var_info)?;
+        if let Some(e) = expr {
+            write!(p, " {e}")?;
+        }
+        p.write_str(" = ")?;
+        p.value(parts.value)?;
+        write!(p, " : {}", parts.value_ty)?;
+        p.attr_dict("", &attrs, &[])
+    }
 }
 
 #[cfg(test)]
