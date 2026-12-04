@@ -3730,7 +3730,11 @@ impl Display for NamedAttr<'_> {
     #[inline]
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.write_str(&self.name)?;
-        self.value.as_ref().map_or(Ok(()), |v| write!(f, " = {v}"))
+        // `x = unit` is `x`
+        match &self.value {
+            None | Some(Attribute::Unit) => Ok(()),
+            Some(v) => write!(f, " = {v}"),
+        }
     }
 }
 
@@ -4845,11 +4849,16 @@ impl Format<'_> {
                             p.successor(*ss.first().ok_or_else(|| Error(format!("no successor `{}`", f.name)))?).map_err(io)?
                         }
                         Role::Region if f.variadic => {
+                            let implicit = p.opt.traits(self.schema.name).and_then(|t| t.implicit_terminator_name());
                             for (i, r) in v.regions(f)?.iter().enumerate() {
                                 if i > 0 {
                                     p.write_str(", ").map_err(io)?;
                                 }
-                                p.region(*r, true).map_err(io)?;
+                                match implicit {
+                                    Some(t) => p.region_implicit(*r, t),
+                                    None => p.region(*r, true),
+                                }
+                                .map_err(io)?;
                             }
                         }
                         Role::Region => {

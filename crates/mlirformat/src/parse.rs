@@ -2647,7 +2647,14 @@ impl Format<'_> {
                         Role::Region if f.variadic => {
                             let mut rs = Vec::new();
                             while { p.ws(); p.at(b'{') } {
-                                rs.push(p.region()?);
+                                let region = p.region()?;
+                                // each region's left-out terminator, as for one region
+                                if let Some(t) = p.opt.traits(self.schema.name).and_then(|t| t.implicit_terminator_name())
+                                    && !p.ends_in_terminator(region)
+                                {
+                                    p.close_region(region, t);
+                                }
+                                rs.push(region);
                                 if !p.eat(",") {
                                     break;
                                 }

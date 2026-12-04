@@ -17,6 +17,7 @@ pub fn templates() -> Vec<Template> {
         SingleOp => parse_construct, print_construct;
         WsloopOp => parse_construct, print_construct;
         SimdOp => parse_construct, print_construct;
+        LoopOp => parse_construct, print_construct;
         DistributeOp => parse_construct, print_construct;
         TaskOp => parse_construct, print_construct;
         TaskgroupOp => parse_construct, print_construct;
@@ -46,6 +47,7 @@ pub(super) fn desc(name: &str) -> Option<Desc> {
         "omp.scope" => (Shape::Region, &[Allocate, Nowait], &[Private, Reduction]),
         "omp.single" => (Shape::Region, &[Allocate, Copyprivate, Nowait], &[Private]),
         "omp.wsloop" => (Shape::Region, &[Allocate, Linear, Nowait, Order, Ordered, Schedule], &[Private, Reduction]),
+        "omp.loop" => (Shape::Region, &[Bind, Order], &[Private, Reduction]),
         "omp.simd" => (Shape::Region, &[Aligned, If, Linear, Nontemporal, Order, Safelen, Simdlen], &[Private, Reduction]),
         "omp.distribute" => (Shape::Region, &[Allocate, DistSchedule, Order], &[Private]),
         "omp.task" => (Shape::Region, &[Affinity, Allocate, Depend, Final, If, Mergeable, Priority, Untied, Detach], &[InReduction, Private]),
@@ -271,11 +273,8 @@ pub(super) fn print_construct<O: Op<'static>>(op: &Operation<'_>, p: &mut Printe
         let args = p.entry_args(r).unwrap_or_default();
         let mut at = 0;
         for a in d.args {
+            // (a clause of no variables MLIR does not print, nor its properties)
             let n = v.seg(a.seg()).0.len();
-            // (a clause of no variables MLIR does not print, its modifier with it)
-            if n == 0 && a.all_props().iter().any(|x| *x != "reduction_mod" && hand::has_prop(op, x)) {
-                return None;
-            }
             bound += &a.text(&v, p, args.get(at..at + n)?)?;
             elide.extend(a.all_props());
             at += n;

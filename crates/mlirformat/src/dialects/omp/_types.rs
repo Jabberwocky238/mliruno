@@ -33,6 +33,7 @@ pub(super) enum Cl {
     Ordered,
     Priority,
     ProcBind,
+    Bind,
     Safelen,
     Schedule,
     Simdlen,
@@ -148,6 +149,7 @@ impl Cl {
             Cl::Ordered => "ordered",
             Cl::Priority => "priority",
             Cl::ProcBind => "proc_bind",
+            Cl::Bind => "bind",
             Cl::Safelen => "safelen",
             Cl::Schedule => "schedule",
             Cl::Simdlen => "simdlen",
@@ -174,6 +176,7 @@ impl Cl {
             Cl::Order => &["order", "order_mod"],
             Cl::Ordered => &["ordered"],
             Cl::ProcBind => &["proc_bind_kind"],
+            Cl::Bind => &["bind_kind"],
             Cl::DynGroupprivate => &["dyn_groupprivate_access_group", "dyn_groupprivate_fallback"],
             Cl::Safelen => &["safelen"],
             Cl::Schedule => &["schedule_kind", "schedule_mod", "schedule_simd"],
@@ -386,6 +389,11 @@ impl Cl {
                 r.prop("proc_bind_kind", omp_enum("procbindkind", case, false));
                 p.expect(")")?;
             }
+            Cl::Bind => {
+                let case = p.ident()?;
+                r.prop("bind_kind", omp_enum("bindkind", case, false));
+                p.expect(")")?;
+            }
             // `cgroup, fallback(null), %size : t` (`parseDynGroupprivateClause`), any of them
             Cl::DynGroupprivate => {
                 loop {
@@ -453,8 +461,10 @@ impl Cl {
             Cl::Allocate => {
                 let (vs, vts) = v.seg("allocate_vars");
                 let (avs, ats) = v.seg("allocator_vars");
+                // (MLIR's oilist writes a clause any of whose groups is there: `allocate()` of
+                // allocators alone)
                 if vs.is_empty() {
-                    return None;
+                    return (!avs.is_empty()).then(|| String::from("allocate()"));
                 }
                 (0..vs.len()).map(|i| format!("{} : {} -> {} : {}", t(avs[i]), ats[i], t(vs[i]), vts[i])).collect::<Vec<_>>().join(", ")
             }
@@ -489,7 +499,9 @@ impl Cl {
                     }
                 }
                 if out.is_empty() {
-                    return None;
+                    // `depend()` of kinds alone
+                    let given = ["depend_kinds", "depend_iterated_kinds"].iter().any(|k| v.prop(k).is_some());
+                    return given.then(|| String::from("depend()"));
                 }
                 out.join(", ")
             }
@@ -585,6 +597,7 @@ impl Cl {
             }
             Cl::Ordered | Cl::Safelen | Cl::Simdlen => format!("{}", v.prop(self.keyword())?.int().ok()?),
             Cl::ProcBind => String::from(case_of(v.prop("proc_bind_kind")?, "procbindkind")?),
+            Cl::Bind => String::from(case_of(v.prop("bind_kind")?, "bindkind")?),
             Cl::DynGroupprivate => {
                 let mut out = Vec::new();
                 if let Some(a) = v.prop("dyn_groupprivate_access_group") {

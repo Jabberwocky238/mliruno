@@ -5453,13 +5453,19 @@ pub fn visible<'a>(op: &Operation<'a>, elide: &[&str]) -> Vec<NamedAttr<'a>> {
 /// rest of `dict`
 pub fn split<'a>(p: &Parser<'a, '_>, name: &str, mut props: Vec<NamedAttr<'a>>, dict: Vec<NamedAttr<'a>>) -> (Option<Attribute<'a>>, Vec<NamedAttr<'a>>) {
     let spec = p.opt().spec(name);
-    let inherent = |n: &str| spec.is_some_and(|s| s.is_inherent(n));
+    // an op's segment sizes are inherent too where it has such segments
+    let segments = p.opt().template(name).map(|t| (t.schema)().segments);
+    let sized = |n: &str| segments.as_ref().is_some_and(|s| (n == "operandSegmentSizes" && s.operands) || (n == "resultSegmentSizes" && s.results));
+    let inherent = |n: &str| spec.is_some_and(|s| s.is_inherent(n)) || sized(n);
     let mut attrs = Vec::new();
     for a in dict {
         match inherent(&a.name) {
             // one not of its property's kind: MLIR's setInherentAttr leaves the property unset
-            true if a.value.as_ref().is_some_and(|v| !inherent_admits(p.opt(), name, &a.name, v)) => {}
-            true => props.push(a),
+            true if !sized(&a.name) && a.value.as_ref().is_some_and(|v| !inherent_admits(p.opt(), name, &a.name, v)) => {}
+            true => {
+                props.retain(|b| b.name != a.name);
+                props.push(a);
+            }
             false => attrs.push(a),
         }
     }
