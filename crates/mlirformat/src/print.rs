@@ -1445,7 +1445,7 @@ const ALIASED: &[(&str, &str, bool)] = &[
 /// written by it, the definitions first (by depth, types first, then by name, then as first met;
 /// the second `map` is `map1`)
 fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> String {
-    let canonical = |t: &str| canonical_di(&llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_block_scaled(&canonical_dialect_types(&canonical_smt_bv(&canonical_attr_params(&canonical_hex_params(&canonical_fastmath(&canonical_dims(&canonical_affine(&canonical_struct_params(&canonical_locs(&canonical_strings(&one_line(&expand(t, read, 0))))))))))))))))));
+    let canonical = |t: &str| canonical_attr_params(&canonical_di(&llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_block_scaled(&canonical_dialect_types(&canonical_smt_bv(&canonical_hex_params(&canonical_fastmath(&canonical_dims(&canonical_affine(&canonical_struct_params(&canonical_locs(&canonical_strings(&one_line(&expand(t, read, 0))))))))))))))))));
     let body = canonical(text);
     // where they are first met: in the order MLIR's alias walk visits them (the generic form), else
     // as written
@@ -2318,19 +2318,69 @@ fn canonical_strings(text: &str) -> String {
     out
 }
 
-/// The dialect attributes whose parameter is an attribute (`#gpu.select_object<1>`): an integer
-/// without a type there typed `i64`, as MLIR prints the attribute
+/// The dialect attributes with `IntegerAttr` parameters (`#gpu.select_object<1>`,
+/// `#llvm.loop_unroll<count = 2>`): an integer without a type there typed `i64`, as MLIR prints the
+/// attribute. Each attribute with its parameter: its key, `""` for the whole body, `"[]"` for each
+/// element of a list body
 fn canonical_attr_params(text: &str) -> String {
-    const OPEN: [&str; 1] = ["#gpu.select_object<"];
+    const PARAMS: [(&str, &str); 9] = [
+        ("#gpu.select_object<", ""),
+        ("#llvm.loop_vectorize<", "width"),
+        ("#llvm.loop_interleave<", "count"),
+        ("#llvm.loop_unroll<", "count"),
+        ("#llvm.loop_unroll_and_jam<", "count"),
+        ("#llvm.loop_pipeline<", "initiationinterval"),
+        ("#llvm.loop_peeled<", "count"),
+        ("#xegpu.block_tdesc_attr<", "array_length"),
+        ("#xegpu.range<", "[]"),
+    ];
+    // the end of an untyped integer at `at`, if there is one
+    fn int_at(text: &str, at: usize) -> Option<usize> {
+        let n = text[at..].bytes().enumerate().take_while(|(k, c)| c.is_ascii_digit() || (*k == 0 && *c == b'-')).count();
+        let rest = text[at + n..].trim_start();
+        (n > 0 && text.as_bytes()[at + n - 1].is_ascii_digit() && (rest.starts_with([',', '>', ']']))).then_some(at + n)
+    }
     let mut text = String::from(text);
-    for open in OPEN {
+    for (open, key) in PARAMS {
         let mut i = 0;
         while let Some(k) = text[i..].find(open) {
             let at = i + k + open.len();
             i = at;
-            let n = text[at..].bytes().take_while(|c| c.is_ascii_digit() || *c == b'-').count();
-            if n > 0 && text[at + n..].starts_with('>') {
-                text.insert_str(at + n, " : i64");
+            let Some(end) = angle_end(text.as_bytes(), at - 1) else { continue };
+            let mut ends = Vec::new();
+            match key {
+                "" => ends.extend(int_at(&text, at)),
+                "[]" => {
+                    let body = &text[at..end];
+                    let Some(open) = body.find('[') else { continue };
+                    let mut j = at + open + 1;
+                    loop {
+                        while text.as_bytes()[j] == b' ' {
+                            j += 1;
+                        }
+                        let Some(e) = int_at(&text, j) else { break };
+                        ends.push(e);
+                        match text[e..end].find(',') {
+                            Some(c) => j = e + c + 1,
+                            None => break,
+                        }
+                    }
+                }
+                _ => {
+                    let pat = format!("{key} = ");
+                    let mut j = at;
+                    while let Some(f) = text[j..end].find(&pat) {
+                        let v = j + f + pat.len();
+                        let before = text.as_bytes()[j + f - 1];
+                        if before == b'<' || before == b' ' {
+                            ends.extend(int_at(&text, v));
+                        }
+                        j = v;
+                    }
+                }
+            }
+            for e in ends.into_iter().rev() {
+                text.insert_str(e, " : i64");
             }
         }
     }
@@ -2745,6 +2795,16 @@ fn canonical_di(text: &str) -> String {
     out
 }
 
+/// The parameters of dialect attributes written `struct(params)` whose order MLIR keeps (their
+/// definition's, LLVMAttrDefs.td), where they may be written in another
+const STRUCT_ORDER: &[(&str, &[&str])] = &[
+    (
+        "#llvm.loop_annotation",
+        &["disableNonforced", "vectorize", "interleave", "unroll", "unrollAndJam", "licm", "distribute", "pipeline", "peeled", "unswitch", "mustProgress", "isVectorized", "startLoc", "endLoc", "parallelAccesses"],
+    ),
+    ("#llvm.tbaa_tag", &["base_type", "access_type", "offset", "constant"]),
+];
+
 /// The scalar `DefaultValuedParameter`s of the dialect attributes written `struct(params)` (the
 /// dialects' *AttrDefs.td): not printed at their default
 const STRUCT_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
@@ -2787,6 +2847,29 @@ fn canonical_struct_params(text: &str) -> String {
             let bare = head.ends_with("= ") || head.ends_with('=') || head.ends_with("-> ") || head.ends_with(": ") || head.ends_with(", ");
             if (named || bare) && let Some(end) = angle_end(bytes, i) {
                 let inner = &text[i + 1..end - 1];
+                // the parameters in declared order; one that is a list (`a = #x, #y`) with its rest
+                if named && let Some((_, order)) = STRUCT_ORDER.iter().find(|(n, _)| head[word_start - 1..] == **n) {
+                    let mut pairs: Vec<(usize, String)> = Vec::new();
+                    for e in top_level_split(inner).into_iter().map(str::trim) {
+                        match top_level_eq(e).and_then(|at| order.iter().position(|n| *n == e[..at].trim())) {
+                            Some(k) => pairs.push((k, String::from(e))),
+                            None => match pairs.last_mut() {
+                                Some((_, last)) => {
+                                    last.push_str(", ");
+                                    last.push_str(e);
+                                }
+                                None => pairs.push((order.len(), String::from(e))),
+                            },
+                        }
+                    }
+                    pairs.sort_by_key(|(k, _)| *k);
+                    out.push_str(&text[from..=i]);
+                    let parts: Vec<String> = pairs.iter().map(|(_, e)| canonical_struct_params(e)).collect();
+                    out.push_str(&parts.join(", "));
+                    out.push('>');
+                    (i, from) = (end, end);
+                    continue;
+                }
                 let entries = top_level_split(inner);
                 let pairs: Option<Vec<(&str, &str)>> = entries
                     .iter()
