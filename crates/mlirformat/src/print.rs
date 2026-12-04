@@ -1282,7 +1282,10 @@ fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> Strin
         // a location inside an attribute (`loop_annotation<startLoc = loc(..)>`): aliased `#loc`
         // (MLIR's builtin `getAlias` of a LocationAttr)
         if scan[i..].starts_with("loc(") && !(i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || b"_$.#".contains(&bytes[i - 1]))) {
-            if let Some(end) = paren_end(bytes, i + "loc".len()) {
+            // only a location: what `loc(..)` holds reads as one (pdl_interp's `loc([%arg0])` does not)
+            if let Some(end) = paren_end(bytes, i + "loc".len())
+                && loc_instance(&scan[i + 4..end - 1]).is_some_and(|(_, rest)| rest.trim().is_empty())
+            {
                 found.push((i, end, "loc", false));
             }
             i += 1;
