@@ -11,13 +11,17 @@
 //!
 //! Loops are first put in `LoopSimplify` form ([`super::loopsimplify`]); then only those it
 //! made so (a preheader, one latch, exits only it leads to) are looked at. An invariant index
-//! of a `getelementptr` of one with variant ones is moved inward (LLVM's `hoistGEP`). Not
-//! (yet): sinking into exits, promoting memory to registers, other reassociation.
+//! of a `getelementptr` of one with variant ones is moved inward (LLVM's `hoistGEP`). Before
+//! that, what is used only after the loop is computed in its exits ([`sink`]). Loops are taken
+//! as LLVM's loop pass manager does: inner ones first, ones side by side in the blocks' order.
+//! Not (yet): promoting memory to registers, other reassociation.
 
 use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+
+mod sink;
 
 use super::dom::DomTree;
 use super::known::known;
@@ -32,12 +36,12 @@ impl FunctionPass for Licm {
         "licm"
     }
 
-    fn run(&self, f: &mut Function, _: &Context<'_>) -> bool {
-        run(f)
+    fn run(&self, f: &mut Function, cx: &Context<'_>) -> bool {
+        run(f, cx)
     }
 }
 
-pub fn run(f: &mut Function) -> bool {
+fn run(f: &mut Function, cx: &Context<'_>) -> bool {
     if f.is_declaration() {
         return false;
     }
@@ -51,10 +55,41 @@ pub fn run(f: &mut Function) -> bool {
     for (k, _) in simple.iter().enumerate().filter(|s| *s.1) {
         changed |= lcssa(f, &dt, &loops, k);
     }
-    for (k, _) in simple.iter().enumerate().filter(|s| *s.1) {
-        changed |= hoist(f, &dt, &loops, k);
+    let sinker = sink::Sinker {
+        module: cx.module,
+        layout: &cx.layout,
+        target: sink::Target::of(cx.module),
+    };
+    for k in order(&dt, &loops) {
+        if simple[k] {
+            changed |= sinker.run(f, &dt, &loops, k);
+            changed |= hoist(f, &dt, &loops, k);
+        }
     }
     changed
+}
+
+/// The loops in the order LLVM's loop pass manager takes them: each after the loops in it,
+/// loops side by side in the order of their headers.
+fn order(dt: &DomTree, loops: &Loops) -> Vec<usize> {
+    let rank = |k: usize| dt.rpo().iter().position(|&b| b == loops.all[k].header);
+    let children = |p: Option<usize>| {
+        let mut c: Vec<usize> = (0..loops.all.len()).filter(|&k| loops.all[k].parent == p).collect();
+        c.sort_by_key(|&k| rank(k));
+        c
+    };
+    let mut out = Vec::new();
+    // post-order, without recursion: (loop, children pushed)
+    let mut stack: Vec<(usize, bool)> = children(None).into_iter().rev().map(|k| (k, false)).collect();
+    while let Some((k, done)) = stack.pop() {
+        if done {
+            out.push(k);
+            continue;
+        }
+        stack.push((k, true));
+        stack.extend(children(Some(k)).into_iter().rev().map(|c| (c, false)));
+    }
+    out
 }
 
 /// Each instruction's block.
@@ -306,6 +341,11 @@ mod tests {
     #[test]
     fn hoist_gep() {
         check("licm", include_str!("../../tests/opt/licm/gep.ll"), include_str!("../../tests/opt/licm/gep.expected.ll"));
+    }
+
+    #[test]
+    fn sinks() {
+        check("licm", include_str!("../../tests/opt/licm/sink.ll"), include_str!("../../tests/opt/licm/sink.expected.ll"));
     }
 
     #[test]
