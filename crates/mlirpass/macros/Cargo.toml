@@ -1,10 +1,10 @@
 [package]
 name = "mlirpass-macros"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2024"
-description = "Proc macros for mlirpass: #[pass], #[patterns] / #[lowering]"
+description = "Proc macros of mlirpass, reached through it"
 license = "MIT"
-repository = "https://github.com/Jabberwocky238/mlirpass"
+repository = "https://github.com/Jabberwocky238/mliruno"
 
 [lib]
 proc-macro = true
