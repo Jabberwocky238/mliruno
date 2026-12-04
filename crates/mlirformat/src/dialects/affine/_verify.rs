@@ -9,10 +9,10 @@ use crate::{Attribute, DialectRules, Invalid, Operation, ShapedKind, Type, Verif
 pub(crate) struct Affine;
 
 /// An affine map's dimensions, symbols and results
-struct Map {
-    dims: usize,
-    syms: usize,
-    results: usize,
+pub(super) struct Map {
+    pub(super) dims: usize,
+    pub(super) syms: usize,
+    pub(super) results: usize,
 }
 
 impl Affine {
