@@ -1338,6 +1338,10 @@ impl fmt::Display for IntegerSet {
             write!(f, "[{}]", syms.join(", "))?;
         }
         let cs: Vec<String> = self.constraints.iter().map(|(e, eq)| format!("{e} {}", if *eq { "== 0" } else { ">= 0" })).collect();
+        // (MLIR's IntegerSet::print: no constraints as the one that always holds)
+        if cs.is_empty() {
+            return f.write_str(" : (0 == 0)");
+        }
         write!(f, " : ({})", cs.join(", "))
     }
 }
