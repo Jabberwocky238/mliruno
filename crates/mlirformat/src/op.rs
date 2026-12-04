@@ -4839,7 +4839,8 @@ fn switch_cases_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &m
         print_switch_dest(p, b, group, types)?;
         at += n;
     }
-    if spirv || !blocks.is_empty() {
+    // (SPIR-V's printSwitchOpCases ends its line only where it has `literals`)
+    if (spirv && v.prop(values)?.is_some()) || (!spirv && !blocks.is_empty()) {
         p.nl().map_err(io)?;
     }
     if !spirv {
