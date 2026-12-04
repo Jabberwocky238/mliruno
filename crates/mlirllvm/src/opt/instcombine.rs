@@ -21,6 +21,7 @@ use alloc::vec::Vec;
 
 use super::dom::DomTree;
 use super::fold;
+use super::known::{Known, known};
 use super::simplify::{Query, RECURSION, removable, simplify};
 use super::{Context, FunctionPass};
 use crate::ir::{
@@ -598,6 +599,7 @@ impl<'f> Combiner<'f> {
             Op::Bin(op, flags) => self.binary(i, op, flags),
             Op::ICmp(..) => self.icmp(i),
             Op::CondBr(..) => self.cond_br(i),
+            Op::Cast(op @ (CastOp::ZExt | CastOp::SExt), flags) => self.ext(i, op, flags),
             Op::Store { .. }
             | Op::Ret
             | Op::Br(_)
@@ -817,7 +819,24 @@ impl<'f> Combiner<'f> {
                 if c == Some(min_signed) {
                     return new(BinOp::Xor, Flags::default(), x, konst(min_signed));
                 }
-                Act::Nothing
+                if w == 1 {
+                    return new(BinOp::Xor, Flags::default(), x, y);
+                }
+                // X + X -> X << 1
+                if x == y {
+                    let mut nf = Flags::default();
+                    nf.int.nsw = flags.int.nsw;
+                    nf.int.nuw = flags.int.nuw;
+                    return new(BinOp::Shl, nf, x, konst(1));
+                }
+                let (l, r) = (self.known(&x), self.known(&y));
+                // A + B -> A | B when they have no bit set in common
+                if (l.zero | r.zero) == ones(w) {
+                    let mut nf = Flags::default();
+                    nf.int.disjoint = true;
+                    return new(BinOp::Or, nf, x, y);
+                }
+                self.no_wrap(i, true, flags, &l, &r)
             }
             BinOp::Sub => {
                 // X - (0 - Y) -> X + Y; X - C -> X + -C
@@ -834,7 +853,8 @@ impl<'f> Combiner<'f> {
                     nf.int.nsw = flags.int.nsw && c != min_signed;
                     return new(BinOp::Add, nf, x, konst(c.wrapping_neg()));
                 }
-                Act::Nothing
+                let (l, r) = (self.known(&x), self.known(&y));
+                self.no_wrap(i, false, flags, &l, &r)
             }
             BinOp::Mul => {
                 let Some(c) = c else { return Act::Nothing };
@@ -890,9 +910,9 @@ impl<'f> Combiner<'f> {
                 if c == Some(ones(w))
                     && let Some(d) = x.as_inst()
                     && self.users[d.0 as usize].len() == 1
-                    && let Op::ICmp(pred, _) = self.f.inst(d).op
+                    && let Op::ICmp(pred, samesign) = self.f.inst(d).op
                 {
-                    self.f.inst_mut(d).op = Op::ICmp(pred.inverse(), false);
+                    self.f.inst_mut(d).op = Op::ICmp(pred.inverse(), samesign);
                     return self.replace(i, x);
                 }
                 Act::Nothing
@@ -951,18 +971,38 @@ impl<'f> Combiner<'f> {
             IPred::Ne | IPred::Sle | IPred::Sge | IPred::Ule | IPred::Uge
         ) && self.freely_invertible(i)
         {
-            self.f.inst_mut(i).op = Op::ICmp(pred.inverse(), false);
-            let name = self.f.inst(i).name.clone();
-            self.f.inst_mut(i).name = None;
-            if let Some(n) = name {
-                if let Some(names) = &mut self.names {
-                    names.remove(&n);
-                }
-                let n = self.unique(&alloc::format!("{n}.not"));
-                self.f.inst_mut(i).name = Some(n);
+            if let Op::ICmp(p, _) = &mut self.f.inst_mut(i).op {
+                *p = pred.inverse();
             }
+            let name = self.f.inst_mut(i).name.take().unwrap_or_default();
+            if let Some(names) = &mut self.names {
+                names.remove(&name);
+            }
+            let n = self.unique(&alloc::format!("{name}.not"));
+            self.f.inst_mut(i).name = Some(n);
             self.invert_users(i);
             return Act::Same;
+        }
+        if let Some(a) = self.icmp_known(i, pred, &x, &y) {
+            return a;
+        }
+        // foldIRemByPowerOfTwoToBitTest: (X % 2^k) ==/!= 0 -> (X & (2^k - 1)) ==/!= 0
+        if matches!(pred, IPred::Eq | IPred::Ne)
+            && int_of(&y).is_some_and(|(_, c)| c == 0)
+            && let Some((BinOp::SRem | BinOp::URem, _, d)) = self.bin_of(&x)
+            && self.users[d.0 as usize].len() == 1
+            && let Some((w, c)) = int_of(&self.arg(d, 1))
+            && c.is_power_of_two()
+        {
+            let a = self.arg(d, 0);
+            let mask = Value::Const(Constant::int(w, c - 1));
+            let masked = self.build(
+                Op::Bin(BinOp::And, Flags::default()),
+                Type::Int(w),
+                vec![a, mask],
+                "",
+            );
+            return new(pred, masked, y.clone());
         }
         // icmp eq/ne (zext i1 b), 0 -> icmp eq/ne b, false
         if matches!(pred, IPred::Eq | IPred::Ne)
@@ -975,6 +1015,182 @@ impl<'f> Combiner<'f> {
             return new(pred, b, Value::Const(Constant::bool(false)));
         }
         if changed { Act::Same } else { Act::Nothing }
+    }
+
+    fn known(&self, v: &Value) -> Known {
+        known(self.f, v, 0)
+    }
+
+    /// The end of `visitAdd` and `visitSub`: `nsw` and `nuw` where it cannot wrap.
+    fn no_wrap(&mut self, i: InstId, add: bool, flags: Flags, l: &Known, r: &Known) -> Act {
+        let w = l.w;
+        let mut nf = flags;
+        if !flags.int.nsw {
+            nf.int.nsw = (l.sign_bits() > 1 && r.sign_bits() > 1) || {
+                let (lmin, lmax) = (sign_extend(l.smin(), w), sign_extend(l.smax(), w));
+                let (rmin, rmax) = (sign_extend(r.smin(), w), sign_extend(r.smax(), w));
+                let (lo, hi) = if add {
+                    (lmin + rmin, lmax + rmax)
+                } else {
+                    (lmin - rmax, lmax - rmin)
+                };
+                let (smin, smax) = (-(1i128 << (w - 1)), (1i128 << (w - 1)) - 1);
+                w < 127 && lo >= smin && hi <= smax
+            };
+        }
+        if !flags.int.nuw {
+            nf.int.nuw = if add {
+                w < 128 && l.max() + r.max() <= ones(w)
+            } else {
+                l.min() >= r.max()
+            };
+        }
+        if nf == flags {
+            return Act::Nothing;
+        }
+        self.set_flags(i, nf);
+        // the users of an add recurrence's phi
+        if add {
+            for k in 0..2 {
+                if let Value::Inst(p) = self.arg(i, k)
+                    && matches!(self.f.inst(p).op, Op::Phi { .. })
+                    && self.f.inst(p).args.len() == 2
+                    && self.f.inst(p).args.contains(&Value::Inst(i))
+                {
+                    self.push_users(p);
+                    break;
+                }
+            }
+        }
+        Act::Same
+    }
+
+    /// `visitZExt` and `visitSExt`: of what is not negative, a `zext nneg`.
+    fn ext(&mut self, i: InstId, op: CastOp, flags: Flags) -> Act {
+        if let Some(v) = simplify(&self.query(i), i) {
+            return self.replace(i, v);
+        }
+        let us = &self.users[i.0 as usize];
+        if us.len() == 1 && matches!(self.f.inst(us[0]).op, Op::Cast(CastOp::Trunc, _)) {
+            return Act::Nothing;
+        }
+        let src = self.arg(i, 0);
+        if src.as_const().is_some() || flags.nneg {
+            return Act::Nothing;
+        }
+        let k = self.known(&src);
+        if k.w < 2 || !k.sign_bit_zero() {
+            return Act::Nothing;
+        }
+        let nf = Flags {
+            nneg: true,
+            ..Flags::default()
+        };
+        if op == CastOp::ZExt {
+            if let Op::Cast(_, f) = &mut self.f.inst_mut(i).op {
+                f.nneg = true;
+            }
+            return Act::Same;
+        }
+        let ty = self.f.inst(i).ty.clone();
+        Act::New(Box::new(Inst {
+            op: Op::Cast(CastOp::ZExt, nf),
+            ty,
+            args: vec![src],
+            name: None,
+        }))
+    }
+
+    /// LLVM's `foldICmpUsingKnownBits` (without `SimplifyDemandedBits` of the operands).
+    fn icmp_known(&mut self, i: InstId, pred: IPred, x: &Value, y: &Value) -> Option<Act> {
+        let Type::Int(w) = self.f.value_type(x) else {
+            return None;
+        };
+        if w > 127 {
+            return None;
+        }
+        let (l, r) = (self.known(x), self.known(y));
+        let new = |p: IPred, a: Value, b: Value| {
+            Some(Act::New(Box::new(Inst {
+                op: Op::ICmp(p, false),
+                ty: Type::I1,
+                args: vec![a, b],
+                name: None,
+            })))
+        };
+        let konst = |v: u128| Value::Const(Constant::int(w, truncate(v, w)));
+        if x.as_const().is_none() && l.is_constant() {
+            return new(pred, konst(l.one), y.clone());
+        }
+        if y.as_const().is_none() && r.is_constant() {
+            return new(pred, x.clone(), konst(r.one));
+        }
+        if let Some(b) = compare(pred, &l, &r) {
+            return Some(self.replace(i, Value::Const(Constant::bool(b))));
+        }
+        let signed = pred.is_signed();
+        let s = |v: u128| if signed { sign_extend(v, w) } else { v as i128 };
+        let (min0, max0) = if signed {
+            (s(l.smin()), s(l.smax()))
+        } else {
+            (l.min() as i128, l.max() as i128)
+        };
+        let (min1, max1) = if signed {
+            (s(r.smin()), s(r.smax()))
+        } else {
+            (r.min() as i128, r.max() as i128)
+        };
+        let c = int_of(y).map(|(_, c)| s(c));
+        match pred {
+            IPred::Ult | IPred::Slt => {
+                if min1 == max0 {
+                    return new(IPred::Ne, x.clone(), y.clone());
+                }
+                if let Some(c) = c {
+                    if c == min0 + 1 {
+                        return new(IPred::Eq, x.clone(), konst((c - 1) as u128));
+                    }
+                    if pred == IPred::Ult && l.trailing_zeros() >= ceil_log2(c as u128) {
+                        return new(IPred::Eq, x.clone(), konst(0));
+                    }
+                }
+            }
+            IPred::Ugt | IPred::Sgt => {
+                if max1 == min0 {
+                    return new(IPred::Ne, x.clone(), y.clone());
+                }
+                if let Some(c) = c {
+                    if c == max0 - 1 {
+                        return new(IPred::Eq, x.clone(), konst((c + 1) as u128));
+                    }
+                    if pred == IPred::Ugt && l.trailing_zeros() >= 128 - (c as u128).leading_zeros()
+                    {
+                        return new(IPred::Ne, x.clone(), konst(0));
+                    }
+                }
+            }
+            IPred::Sge | IPred::Uge if min1 == max0 => return new(IPred::Eq, x.clone(), y.clone()),
+            IPred::Sle | IPred::Ule if max1 == min0 => return new(IPred::Eq, x.clone(), y.clone()),
+            _ => {}
+        }
+        let same_sign =
+            (l.sign_bit_zero() && r.sign_bit_zero()) || (l.sign_bit_one() && r.sign_bit_one());
+        let Op::ICmp(_, samesign) = self.f.inst(i).op else {
+            return None;
+        };
+        let unsigned = matches!(pred, IPred::Ugt | IPred::Uge | IPred::Ult | IPred::Ule);
+        if same_sign && (signed || (unsigned && !samesign)) {
+            let p = match pred {
+                IPred::Sgt => IPred::Ugt,
+                IPred::Sge => IPred::Uge,
+                IPred::Slt => IPred::Ult,
+                IPred::Sle => IPred::Ule,
+                p => p,
+            };
+            self.f.inst_mut(i).op = Op::ICmp(p, true);
+            return Some(Act::Same);
+        }
+        None
     }
 
     /// LLVM's `canFreelyInvertAllUsersOf`.
@@ -1092,6 +1308,78 @@ impl<'f> Combiner<'f> {
     }
 }
 
+/// The ceiling of log2 of `c` (0 for 0 and 1).
+fn ceil_log2(c: u128) -> u32 {
+    if c <= 1 {
+        0
+    } else {
+        128 - (c - 1).leading_zeros()
+    }
+}
+
+/// What the known bits say of `l pred r` (LLVM's `ICmpInst::compare` of `KnownBits`).
+fn compare(pred: IPred, l: &Known, r: &Known) -> Option<bool> {
+    let w = l.w;
+    let s = |v: u128| sign_extend(v, w);
+    let eq = || {
+        if (l.zero & r.one) | (l.one & r.zero) != 0 {
+            Some(false)
+        } else if l.is_constant() && r.is_constant() {
+            Some(true)
+        } else {
+            None
+        }
+    };
+    let ugt = |a: &Known, b: &Known| {
+        if a.min() > b.max() {
+            Some(true)
+        } else if a.max() <= b.min() {
+            Some(false)
+        } else {
+            None
+        }
+    };
+    let uge = |a: &Known, b: &Known| {
+        if a.min() >= b.max() {
+            Some(true)
+        } else if a.max() < b.min() {
+            Some(false)
+        } else {
+            None
+        }
+    };
+    let sgt = |a: &Known, b: &Known| {
+        if s(a.smin()) > s(b.smax()) {
+            Some(true)
+        } else if s(a.smax()) <= s(b.smin()) {
+            Some(false)
+        } else {
+            None
+        }
+    };
+    let sge = |a: &Known, b: &Known| {
+        if s(a.smin()) >= s(b.smax()) {
+            Some(true)
+        } else if s(a.smax()) < s(b.smin()) {
+            Some(false)
+        } else {
+            None
+        }
+    };
+    match pred {
+        IPred::Eq => eq(),
+        IPred::Ne => eq().map(|b| !b),
+        IPred::Ugt => ugt(l, r),
+        IPred::Uge => uge(l, r),
+        IPred::Ult => ugt(r, l),
+        IPred::Ule => uge(r, l),
+        IPred::Sgt => sgt(l, r),
+        IPred::Sge => sge(l, r),
+        IPred::Slt => sgt(r, l),
+        IPred::Sle => sge(r, l),
+    }
+}
+
 /// Whether a store, call or the like.
 fn writes(inst: &Inst) -> bool {
     match &inst.op {
@@ -1154,6 +1442,15 @@ mod tests {
             "instcombine",
             include_str!("../../tests/opt/instcombine/cmp.ll"),
             include_str!("../../tests/opt/instcombine/cmp.expected.ll"),
+        );
+    }
+
+    #[test]
+    fn known_bits() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/known.ll"),
+            include_str!("../../tests/opt/instcombine/known.expected.ll"),
         );
     }
 

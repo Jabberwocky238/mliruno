@@ -15,6 +15,7 @@ mod earlycse;
 mod fold;
 mod gvn;
 mod instcombine;
+mod known;
 mod instsimplify;
 mod licm;
 mod loops;
