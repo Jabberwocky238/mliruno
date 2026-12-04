@@ -645,6 +645,24 @@ impl LlvmHand {
         Ok(Operation { name: "llvm.call".into(), operands, properties, attributes, ty: FunctionType { inputs, results }, loc, ..Operation::default() })
     }
 
+    /// ` -> t`, ` -> (t {attrs})`, ` -> ()` of result types and their attributes
+    pub(super) fn print_result_types<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, results: &[Type<'_>], res_attrs: Option<&Attribute<'_>>) -> fmt::Result {
+        p.write_str(" -> ")?;
+        match results {
+            [t] if res_attrs.and_then(|a| a.dict_at(0)).is_none() && !matches!(t, Type::Function(_)) => write!(p, "{t}"),
+            ts => Self::types_with_attrs(p, ts, res_attrs),
+        }
+    }
+
+    /// The tags of an op's bundles (`op_bundle_tags`), `None` where they are not strings
+    pub(super) fn bundle_tags<'o>(tags: Option<&'o Attribute<'_>>) -> Option<Vec<&'o str>> {
+        match tags {
+            Some(Attribute::Array(ts)) => ts.iter().map(|t| if let Attribute::Str { lit, .. } = t { Some(&**lit) } else { None }).collect(),
+            None => Some(Vec::new()),
+            Some(_) => None,
+        }
+    }
+
     #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// The operands an `llvm.call`-like op calls with (before its bundles), the operands of each
     /// bundle and the bundles' tags, where those agree

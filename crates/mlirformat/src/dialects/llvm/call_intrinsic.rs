@@ -9,6 +9,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "llvm.call_intrinsic",
+    custom,
     results(results),
     traits(AttrSizedOperandSegments),
     ods(
@@ -37,6 +38,63 @@ pub struct CallIntrinsicOp<'a> {
     pub args_ty: Vec<Type<'a>>,
     pub op_bundle_operands_ty: Vec<Type<'a>>,
     pub results: Vec<Type<'a>>,
+}
+
+/// `llvm.call_intrinsic "llvm.round"(%x) [bundles] {attrs} : (t {..}) -> r`
+impl<'a> crate::Parse<'a> for CallIntrinsicOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let intrin = p.string()?;
+        p.expect("(")?;
+        let args = p.list(")", crate::Parser::value)?;
+        let (op_bundle_operands, op_bundle_operands_ty, bundle_sizes, tags) = LlvmHand::parse_bundles(p)?;
+        let mut dict = p.opt_dict()?;
+        p.expect(":")?;
+        let (args_ty, arg_dicts) = LlvmHand::parse_types_with_attrs(p)?;
+        let (results, res_dicts) = LlvmHand::parse_results(p)?;
+        if args_ty.len() != args.len() {
+            return p.err("`llvm.call_intrinsic`: a type for each operand");
+        }
+        dict.push(crate::op::named("intrin", Attribute::Str { lit: intrin.into(), ty: None }));
+        dict.push(crate::op::named("op_bundle_sizes", Attribute::dense_i32(&bundle_sizes)));
+        if !tags.is_empty() {
+            dict.push(crate::op::named("op_bundle_tags", Attribute::Array(tags)));
+        }
+        if !dict.iter().any(|a| a.name == "fastmathFlags") {
+            dict.push(crate::op::named("fastmathFlags", Attribute::dialect_with("llvm.fastmath", "none")));
+        }
+        if let Some(a) = Attribute::dicts(arg_dicts) {
+            dict.push(crate::op::named("arg_attrs", a));
+        }
+        if let Some(a) = Attribute::dicts(res_dicts) {
+            dict.push(crate::op::named("res_attrs", a));
+        }
+        let mut op = CallIntrinsicOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        let parts = CallIntrinsicOpParts { args, op_bundle_operands, args_ty, op_bundle_operands_ty, results };
+        Ok((op, CallIntrinsicOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for CallIntrinsicOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = CallIntrinsicOp::parts(p.ssa(), op);
+        let (Attribute::Str { lit, .. }, Some(sizes), Some(tags)) = (&self.intrin, self.op_bundle_sizes.dense_values(), LlvmHand::bundle_tags(self.op_bundle_tags.as_ref())) else { return p.generic(op) };
+        let mut elide = alloc::vec!["operandSegmentSizes", "op_bundle_sizes", "intrin", "op_bundle_tags", "arg_attrs", "res_attrs"];
+        if self.fastmath_flags.as_ref().is_none_or(|a| a.case_of("llvm.fastmath") == Some("none")) {
+            elide.push("fastmathFlags");
+        }
+        let attrs = crate::op::visible(p, op, &elide);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        write!(p, " \"{lit}\"(")?;
+        p.values(&parts.args, ", ")?;
+        p.write_char(')')?;
+        LlvmHand::print_bundles(p, &tags, &sizes, &parts.op_bundle_operands, &parts.op_bundle_operands_ty)?;
+        p.attr_dict("", &attrs, &[])?;
+        p.write_str(" : ")?;
+        LlvmHand::types_with_attrs(p, &parts.args_ty, self.arg_attrs.as_ref())?;
+        LlvmHand::print_result_types(p, &parts.results, self.res_attrs.as_ref())
+    }
 }
 
 #[cfg(test)]
