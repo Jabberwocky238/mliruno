@@ -8,18 +8,18 @@ use super::*;
 /// affine maps. Provides methods to access indexing maps between iteration
 /// domain and operand index spaces.
 ///
-pub trait IndexingMapOpInterface<'a, C: Context>: OpInterface<'a> {
+pub trait IndexingMapOpInterface<'a>: Op<'a> {
     /// Return the indexing maps attribute within the current operation.
     ///
-    fn get_indexing_maps(&self, cx: &C::Ir<'a>, op: OpId) -> Attribute<'a>;
+    fn get_indexing_maps<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Attribute<'a>;
 
     /// Return the indexing maps within the current operation.
     ///
-    fn get_indexing_maps_array(&self, cx: &C::Ir<'a>, op: OpId) -> Vec<AffineMap>;
+    fn get_indexing_maps_array<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<AffineMap>;
 
     /// Return the input or output indexing map for `opOperand`.
     ///
-    fn get_matching_indexing_map(&self, cx: &C::Ir<'a>, op: OpId, op_operand: Operand) -> AffineMap;
+    fn get_matching_indexing_map<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, op_operand: Operand) -> AffineMap;
 
     /// Hook to provide a custom AffineMap used to compute all the operand
     /// subshapes given loop bounds. This is used to answer the question: "given
@@ -33,7 +33,7 @@ pub trait IndexingMapOpInterface<'a, C: Context>: OpInterface<'a> {
     /// traversal order for which we can still easily compute hyperrectangular
     /// loop bounds and subviews.
     ///
-    fn get_loops_to_shapes_map(&self, cx: &C::Ir<'a>, op: OpId) -> AffineMap;
+    fn get_loops_to_shapes_map<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> AffineMap;
 
     /// Hook to provide a custom AffineMap used to construct the
     /// hyperrectangular loop iteration space given all the operand subshapes.
@@ -49,21 +49,17 @@ pub trait IndexingMapOpInterface<'a, C: Context>: OpInterface<'a> {
     /// A safer and more robust alternative is to allow each op to define
     /// its own AffineMap.
     ///
-    fn get_shapes_to_loops_map(&self, cx: &C::Ir<'a>, op: OpId) -> AffineMap;
+    fn get_shapes_to_loops_map<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> AffineMap;
 
     /// Returns the static shape of the underlying operand (note this is
     /// op-specific behavior).
     /// Returns ShapedType::kDynamic for non-statically-known loop ranges.
     ///
-    fn get_static_operand_shape(&self, cx: &C::Ir<'a>, op: OpId, op_operand: Operand) -> Vec<i64>;
+    fn get_static_operand_shape<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, op_operand: Operand) -> Vec<i64>;
 
     /// Returns loop ranges by composing `getShapesToLoopsMap()` with the
     /// flattened list of operand shapes.
     /// Returns ShapedType::kDynamic for non-statically-known loop ranges.
     ///
-    fn get_static_loop_ranges(&self, cx: &C::Ir<'a>, op: OpId) -> Vec<i64>;
-}
-
-impl<C: Context> Interface for dyn IndexingMapOpInterface<'static, C> {
-    type Dyn<'a> = dyn IndexingMapOpInterface<'a, C> + 'a;
+    fn get_static_loop_ranges<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<i64>;
 }

@@ -17,14 +17,10 @@ use super::*;
 /// The default implementations of the methods expect the operation
 /// to have an attribute of type DenseI32ArrayAttr named branch_weights.
 ///
-pub trait WeightedBranchOpInterface<'a, C: Context>: OpInterface<'a> {
+pub trait WeightedBranchOpInterface<'a>: Op<'a> {
     /// Returns the branch weights
-    fn get_weights(&self, cx: &C::Ir<'a>, op: OpId) -> Vec<i32>;
+    fn get_weights<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<i32>;
 
     /// Sets the branch weights
     fn set_weights(&mut self, weights: &[i32]);
-}
-
-impl<C: Context> Interface for dyn WeightedBranchOpInterface<'static, C> {
-    type Dyn<'a> = dyn WeightedBranchOpInterface<'a, C> + 'a;
 }

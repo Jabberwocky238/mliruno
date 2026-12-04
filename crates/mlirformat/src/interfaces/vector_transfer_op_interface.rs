@@ -27,20 +27,20 @@ use super::*;
 /// rank; the only exception is when a vector is flattened as part of the
 /// transfer (see `getPermutationMap`).
 ///
-pub trait VectorTransferOpInterface<'a, C: Context>: OpInterface<'a> {
+pub trait VectorTransferOpInterface<'a>: Op<'a> {
     /// Return the `in_bounds` attribute name.
     ///
-    fn get_in_bounds_attr_name(&self, cx: &C::Ir<'a>, op: OpId) -> String;
+    fn get_in_bounds_attr_name<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> String;
 
     /// Return the `permutation_map` attribute name.
     ///
-    fn get_permutation_map_attr_name(&self, cx: &C::Ir<'a>, op: OpId) -> String;
+    fn get_permutation_map_attr_name<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> String;
 
     /// Return the optional in_bounds attribute that specifies for each vector
     /// dimension whether it is in-bounds or not. (Broadcast dimensions are
     /// always in-bounds).
     ///
-    fn get_in_bounds(&self, cx: &C::Ir<'a>, op: OpId) -> Attribute<'a>;
+    fn get_in_bounds<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Attribute<'a>;
 
     /// Return the memref or ranked tensor operand that this operation operates
     /// on. In case of a "read" operation, that's the source from which the
@@ -48,17 +48,17 @@ pub trait VectorTransferOpInterface<'a, C: Context>: OpInterface<'a> {
     /// into which the operation writes.
     /// TODO: Change name of operand, which is not accurate for xfer_write.
     ///
-    fn get_base(&self, cx: &C::Ir<'a>, op: OpId) -> ValueId;
+    fn get_base<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> ValueId;
 
     /// Return the vector that this operation operates on. In case of a "read",
     /// that's the vector OpResult. In case of a "write", that's the vector
     /// operand value that is written by the op.
     ///
-    fn get_vector(&self, cx: &C::Ir<'a>, op: OpId) -> ValueId;
+    fn get_vector<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> ValueId;
 
     /// Return the type of the vector that this operation operates on.
     ///
-    fn get_vector_type(&self, cx: &C::Ir<'a>, op: OpId) -> Type<'a>;
+    fn get_vector_type<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Type<'a>;
 
     /// Return the indices that specify the starting offsets into the source
     /// operand. The starting offsets are guaranteed to be in-bounds except
@@ -66,7 +66,7 @@ pub trait VectorTransferOpInterface<'a, C: Context>: OpInterface<'a> {
     /// specify that that dimension is not necessarily in bounds. It is undefinied
     /// behavior if these guarantees are violated.
     ///
-    fn get_indices(&self, cx: &C::Ir<'a>, op: OpId) -> Vec<ValueId>;
+    fn get_indices<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<ValueId>;
 
     /// Return the permutation map that describes the mapping of vector
     /// dimensions to source dimensions, as well as broadcast dimensions.
@@ -86,12 +86,12 @@ pub trait VectorTransferOpInterface<'a, C: Context>: OpInterface<'a> {
     ///     : memref<?x?xvector<4x3xf32>>, vector<1x1x4x3xf32>
     /// ```
     ///
-    fn get_permutation_map(&self, cx: &C::Ir<'a>, op: OpId) -> AffineMap;
+    fn get_permutation_map<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> AffineMap;
 
     /// Return the mask operand if the op has a mask. Otherwise, return an
     /// empty value.
     ///
-    fn get_mask(&self, cx: &C::Ir<'a>, op: OpId) -> Option<ValueId>;
+    fn get_mask<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<ValueId>;
 
     /// Returns whether replacing the base operand with a shaped value of
     /// `newBaseType` and updating the permutation map according to
@@ -99,34 +99,5 @@ pub trait VectorTransferOpInterface<'a, C: Context>: OpInterface<'a> {
     /// conditions specified by `updateStartingPosition`, passes any additional
     /// op-specific constraints.
     ///
-    fn may_update_starting_position(&self, cx: &C::Ir<'a>, op: OpId, new_base_type: Type<'a>, new_permutation_map: AffineMap) -> Result<(), Error>;
-
-    /// Updates the base of this transfer operation to `newBase`, the indices into
-    /// that base into `newIndices`, and the permutation map to `newPermutationMap`.
-    /// The new base, indices, and map must:
-    /// - Keep the same element type as the base (this condition could be relaxed
-    ///   in the future)
-    /// - Preserve the number of transfer dimensions and avoid inserting new
-    ///   dimensions unaccounted for in the permutation map - that is, if the transfer operation is
-    ///   reading or writing a 4x2 vector to/from an Nx4x2 tensor or memref, it is
-    ///   not valid to update that base to an Nx8 one, but updating in an N0xN1x4x2
-    ///   base - or even an Nx16x32 one - is acceptable. Similarly, if the transfer
-    ///   rank is 2 and the base is MxN, replacing it with a base that is Mx1xN or
-    ///   MxKxN is only permitted if the permutation map is updated to skip the new
-    ///   dimension. This restriction means that the updater does not need to reshape
-    ///   or otherwise adjust the vector type of the transfer or other related attributes
-    ///   like the inbounds attribute array.
-    /// - Must not shrink the size of a transfer dimension such that an `inbounds`
-    ///   annotation becomes incorrect.
-    /// - Must pass any op-specific conditions in `mayUpdateStartingPosition`
-    ///
-    /// The update is performed in-place. Implementations of the interface
-    /// should use `RewriterBase::modifyOpInPlace` to ensure proper pattern
-    /// rewriter operation.
-    ///
-    fn update_starting_position(&self, rw: &mut C::Builder<'_, 'a>, op: OpId, new_base: ValueId, new_indices: &[ValueId], new_permutation_map: Attribute<'a>);
-}
-
-impl<C: Context> Interface for dyn VectorTransferOpInterface<'static, C> {
-    type Dyn<'a> = dyn VectorTransferOpInterface<'a, C> + 'a;
+    fn may_update_starting_position<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, new_base_type: Type<'a>, new_permutation_map: AffineMap) -> Result<(), Error>;
 }

@@ -18,13 +18,9 @@ use super::*;
 /// implemented by cast-like/metadata-only ops that cannot implement
 /// `CastOpInterface`.
 ///
-pub trait FindPayloadReplacementOpInterface<'a, C: Context>: OpInterface<'a> {
+pub trait FindPayloadReplacementOpInterface<'a>: Op<'a> {
     /// Return the operands at which the lookup for replacement payload ops
     /// should continue.
     ///
-    fn get_next_operands(&self, cx: &C::Ir<'a>, op: OpId) -> Vec<ValueId>;
-}
-
-impl<C: Context> Interface for dyn FindPayloadReplacementOpInterface<'static, C> {
-    type Dyn<'a> = dyn FindPayloadReplacementOpInterface<'a, C> + 'a;
+    fn get_next_operands<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<ValueId>;
 }

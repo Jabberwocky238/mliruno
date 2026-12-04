@@ -24,7 +24,7 @@ use super::*;
 /// - `tensor.gather/scatter` describe the subset as list of indices. (Not
 ///   implemented yet.)
 ///
-pub trait SubsetOpInterface<'a, C: Context>: OpInterface<'a> {
+pub trait SubsetOpInterface<'a>: Op<'a> {
     /// Return "true" if this op and the given candidate subset op operate on
     /// equivalent subsets. Return "false" if the two subsets are disjoint
     /// or cannot be proven to be equivalent.
@@ -32,7 +32,7 @@ pub trait SubsetOpInterface<'a, C: Context>: OpInterface<'a> {
     /// This interface method does not have to be implemented if
     /// `getAccessedHyperrectangularSlice` is implemented.
     ///
-    fn operates_on_equivalent_subset(&self, cx: &C::Ir<'a>, op: OpId, candidate: OpId, equivalence_fn: &dyn Fn(ValueId, ValueId) -> bool) -> bool;
+    fn operates_on_equivalent_subset<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, candidate: OpId, equivalence_fn: &dyn Fn(ValueId, ValueId) -> bool) -> bool;
 
     /// Return "true" if this op and the given candidate subset op operate on
     /// disjoint subsets. Return "false" if the two subsets are equivalent,
@@ -41,7 +41,7 @@ pub trait SubsetOpInterface<'a, C: Context>: OpInterface<'a> {
     /// This interface method does not have to be implemented if
     /// `getAccessedHyperrectangularSlice` is implemented.
     ///
-    fn operates_on_disjoint_subset(&self, cx: &C::Ir<'a>, op: OpId, candidate: OpId, equivalence_fn: &dyn Fn(ValueId, ValueId) -> bool) -> bool;
+    fn operates_on_disjoint_subset<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, candidate: OpId, equivalence_fn: &dyn Fn(ValueId, ValueId) -> bool) -> bool;
 
     /// If this op operates on a hyperrectangular subset, return a
     /// description of the subset in terms of offsets, sizes and strides.
@@ -52,9 +52,5 @@ pub trait SubsetOpInterface<'a, C: Context>: OpInterface<'a> {
     /// `operatesOnEquivalentSubset` and `operatesOnDisjointSubset` do not
     /// have to be implemented.
     ///
-    fn get_accessed_hyperrectangular_slice(&self, cx: &C::Ir<'a>, op: OpId) -> Result<HyperrectangularSlice, Error>;
-}
-
-impl<C: Context> Interface for dyn SubsetOpInterface<'static, C> {
-    type Dyn<'a> = dyn SubsetOpInterface<'a, C> + 'a;
+    fn get_accessed_hyperrectangular_slice<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Result<HyperrectangularSlice, Error>;
 }

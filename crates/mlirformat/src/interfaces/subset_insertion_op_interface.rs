@@ -16,10 +16,10 @@ use super::*;
 /// ops are operating on equivalent subsets. More details can be found in the
 /// documentation of One-Shot Analysis (see `areNonConflictingSubsets`).
 ///
-pub trait SubsetInsertionOpInterface<'a, C: Context>: OpInterface<'a> + SubsetOpInterface<'a, C> {
+pub trait SubsetInsertionOpInterface<'a>: Op<'a> + SubsetOpInterface<'a> {
     /// Return the source operand. The source operand can have any type.
     ///
-    fn get_source_operand(&self, cx: &C::Ir<'a>, op: OpId) -> Operand;
+    fn get_source_operand<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Operand;
 
     /// Return the destination operand. The destination operand must be a
     /// tensor.
@@ -27,14 +27,14 @@ pub trait SubsetInsertionOpInterface<'a, C: Context>: OpInterface<'a> + SubsetOp
     /// This function does not have to be implemented for destination style
     /// ops that have exactly one "init" operand.
     ///
-    fn get_destination_operand(&self, cx: &C::Ir<'a>, op: OpId) -> Operand;
+    fn get_destination_operand<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Operand;
 
     /// Return the updated destination result.
     ///
     /// This function does not have to be implemented for destination style
     /// ops.
     ///
-    fn get_updated_destination(&self, cx: &C::Ir<'a>, op: OpId) -> ValueId;
+    fn get_updated_destination<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> ValueId;
 
     /// Return "true" if this operation inserts into a subset that is
     /// equivalent to the subset defined by `candidate`.
@@ -65,25 +65,7 @@ pub trait SubsetInsertionOpInterface<'a, C: Context>: OpInterface<'a> + SubsetOp
     /// Note: By default, this function calls
     /// `SubsetOpInterface::operatesOnEquivalentSubset`.
     ///
-    fn is_equivalent_subset(&self, cx: &C::Ir<'a>, op: OpId, candidate: ValueId, equivalence_fn: &dyn Fn(ValueId, ValueId) -> bool) -> bool;
-
-    /// Return the subset of the destination tensor that this operation
-    /// inserts into.
-    ///
-    /// Example:
-    /// ```text
-    /// // SubsetOpInterface op:
-    /// %0 = tensor.insert_slice %t0 into %t1[%pos][5][1]
-    ///     : tensor<5xf32> into tensor<?xf32>
-    /// // Subset (built by this function):
-    /// %1 = tensor.extract_slice %t1[%pos][5][1]
-    ///     : tensor<?xf32> to tensor<5xf32>
-    /// ```
-    ///
-    /// Note: Implementations do not necessarily have to build new IR. They
-    /// may return existing SSA values.
-    ///
-    fn build_subset_extraction(&self, rw: &mut C::Builder<'_, 'a>, op: OpId, loc: Option<Str<'a>>) -> Option<ValueId>;
+    fn is_equivalent_subset<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, candidate: ValueId, equivalence_fn: &dyn Fn(ValueId, ValueId) -> bool) -> bool;
 
     /// Return all SSA values that are needed (i.e., must be in scope) at the
     /// insertion of the builder when calling `buildSubsetExtraction`. Users
@@ -93,9 +75,5 @@ pub trait SubsetInsertionOpInterface<'a, C: Context>: OpInterface<'a> + SubsetOp
     /// Example: The SSA values needed to build the subset in the example of
     /// `buildSubsetExtraction` are %t1 and %pos.
     ///
-    fn get_values_needed_to_build_subset_extraction(&self, cx: &C::Ir<'a>, op: OpId) -> Vec<ValueId>;
-}
-
-impl<C: Context> Interface for dyn SubsetInsertionOpInterface<'static, C> {
-    type Dyn<'a> = dyn SubsetInsertionOpInterface<'a, C> + 'a;
+    fn get_values_needed_to_build_subset_extraction<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<ValueId>;
 }

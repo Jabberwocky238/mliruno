@@ -13,7 +13,7 @@ use super::*;
 /// `PromotableMemOpInterface`. This ensures that mem2reg can remove the alias
 /// after the slot has been promoted.
 ///
-pub trait PromotableAliaserInterface<'a, C: Context>: OpInterface<'a> {
+pub trait PromotableAliaserInterface<'a>: Op<'a> {
     /// Populates `newMemorySlots` with the memory slots this operation
     /// exposes by aliasing `parentSlot` (accessed via
     /// `aliasedSlotPointerOperand`). Each new slot's pointer must be a
@@ -31,24 +31,5 @@ pub trait PromotableAliaserInterface<'a, C: Context>: OpInterface<'a> {
     ///
     /// No IR mutation is allowed in this method.
     ///
-    fn get_promotable_slot_aliases(&self, cx: &C::Ir<'a>, op: OpId, aliased_slot_pointer_operand: Operand, parent_slot: &MemorySlot<'a>) -> Vec<MemorySlot<'a>>;
-
-    /// Extracts the value of `aliasSlot` from `slotValue` (the value of
-    /// `parentSlot`). Mem2Reg invokes this method when a load on the new slot
-    /// requires the parent's value to be materialized with the new slot's
-    /// element type.
-    ///
-    fn project_slot_value_to_alias_value(&self, rw: &mut C::Builder<'_, 'a>, op: OpId, aliased_slot_pointer_operand: Operand, parent_slot: &MemorySlot<'a>, alias_slot: &MemorySlot<'a>, slot_value: ValueId) -> ValueId;
-
-    /// Reconstructs the value of `parentSlot` from `aliasValue` (a store to
-    /// `aliasSlot`) and `reachingDef` (the parent slot's value immediately
-    /// preceding the store). For full aliases, `reachingDef` can be ignored.
-    /// For partial sub-aliases, it allows the result to be constructed by
-    /// inserting `aliasValue` into `reachingDef`.
-    ///
-    fn project_alias_value_to_slot_value(&self, rw: &mut C::Builder<'_, 'a>, op: OpId, aliased_slot_pointer_operand: Operand, parent_slot: &MemorySlot<'a>, alias_slot: &MemorySlot<'a>, alias_value: ValueId, reaching_def: ValueId) -> ValueId;
-}
-
-impl<C: Context> Interface for dyn PromotableAliaserInterface<'static, C> {
-    type Dyn<'a> = dyn PromotableAliaserInterface<'a, C> + 'a;
+    fn get_promotable_slot_aliases<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, aliased_slot_pointer_operand: Operand, parent_slot: &MemorySlot<'a>) -> Vec<MemorySlot<'a>>;
 }

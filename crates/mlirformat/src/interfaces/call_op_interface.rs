@@ -7,13 +7,13 @@ use super::*;
 /// indirect calls to other operations `call_indirect %foo`. An operation that
 /// uses this interface, must *not* also provide the `CallableOpInterface`.
 ///
-pub trait CallOpInterface<'a, C: Context>: OpInterface<'a> + ArgAndResultAttrsOpInterface<'a, C> {
+pub trait CallOpInterface<'a>: Op<'a> + ArgAndResultAttrsOpInterface<'a> {
     /// Returns the callee of this call-like operation. A `callee` is either a
     /// reference to a symbol, via SymbolRefAttr, or a reference to a defined
     /// SSA value. If the reference is an SSA value, the SSA value corresponds
     /// to a region of a lambda-like operation.
     ///
-    fn get_callable_for_callee(&self, cx: &C::Ir<'a>, op: OpId) -> Callable<'a>;
+    fn get_callable_for_callee<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Callable<'a>;
 
     /// Sets the callee of this call-like operation. A `callee` is either a
     /// reference to a symbol, via SymbolRefAttr, or a reference to a defined
@@ -26,26 +26,22 @@ pub trait CallOpInterface<'a, C: Context>: OpInterface<'a> + ArgAndResultAttrsOp
     /// Returns the operands within this call that are used as arguments to the
     /// callee.
     ///
-    fn get_arg_operands(&self, cx: &C::Ir<'a>, op: OpId) -> Vec<ValueId>;
+    fn get_arg_operands<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<ValueId>;
 
     /// Returns the operands within this call that are used as arguments to the
     /// callee as a mutable range.
     ///
-    fn get_arg_operands_mutable(&self, cx: &C::Ir<'a>, op: OpId) -> Vec<Operand>;
+    fn get_arg_operands_mutable<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<Operand>;
 
     /// Resolve the callable operation for given callee to a
     /// CallableOpInterface, or nullptr if a valid callable was not resolved.
     /// `symbolTable` parameter allow for using a cached symbol table for symbol
     /// lookups instead of performing an O(N) scan.
     ///
-    fn resolve_callable_in_table(&self, cx: &C::Ir<'a>, op: OpId) -> Option<OpId>;
+    fn resolve_callable_in_table<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<OpId>;
 
     /// Resolve the callable operation for given callee to a
     /// CallableOpInterface, or nullptr if a valid callable was not resolved.
     ///
-    fn resolve_callable(&self, cx: &C::Ir<'a>, op: OpId) -> Option<OpId>;
-}
-
-impl<C: Context> Interface for dyn CallOpInterface<'static, C> {
-    type Dyn<'a> = dyn CallOpInterface<'a, C> + 'a;
+    fn resolve_callable<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<OpId>;
 }

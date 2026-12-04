@@ -32,114 +32,110 @@ use super::*;
 /// for carrying or injecting static behavior through the use of the static
 /// attributes.
 ///
-pub trait OffsetSizeAndStrideOpInterface<'a, C: Context>: OpInterface<'a> {
+pub trait OffsetSizeAndStrideOpInterface<'a>: Op<'a> {
     /// Return the number of leading operands before the `offsets`, `sizes` and
     /// and `strides` operands.
     ///
-    fn get_offset_size_and_stride_start_operand_index(&self, cx: &C::Ir<'a>, op: OpId) -> u32;
+    fn get_offset_size_and_stride_start_operand_index<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> u32;
 
     /// Return the expected rank of each of the`static_offsets`, `static_sizes`
     /// and `static_strides` attributes.
     ///
-    fn get_array_attr_max_ranks(&self, cx: &C::Ir<'a>, op: OpId) -> [u32; 3];
+    fn get_array_attr_max_ranks<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> [u32; 3];
 
     /// Return the dynamic offset operands.
     ///
-    fn get_offsets(&self, cx: &C::Ir<'a>, op: OpId) -> Vec<ValueId>;
+    fn get_offsets<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<ValueId>;
 
     /// Return the dynamic size operands.
     ///
-    fn get_sizes(&self, cx: &C::Ir<'a>, op: OpId) -> Vec<ValueId>;
+    fn get_sizes<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<ValueId>;
 
     /// Return the dynamic stride operands.
     ///
-    fn get_strides(&self, cx: &C::Ir<'a>, op: OpId) -> Vec<ValueId>;
+    fn get_strides<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<ValueId>;
 
     /// Return the static offset attributes.
     ///
-    fn get_static_offsets(&self, cx: &C::Ir<'a>, op: OpId) -> Vec<i64>;
+    fn get_static_offsets<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<i64>;
 
     /// Return the static size attributes.
     ///
-    fn get_static_sizes(&self, cx: &C::Ir<'a>, op: OpId) -> Vec<i64>;
+    fn get_static_sizes<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<i64>;
 
     /// Return the dynamic stride attributes.
     ///
-    fn get_static_strides(&self, cx: &C::Ir<'a>, op: OpId) -> Vec<i64>;
+    fn get_static_strides<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<i64>;
 
     /// Return a vector of all the static or dynamic offsets of the op.
     ///
-    fn get_mixed_offsets(&self, cx: &C::Ir<'a>, op: OpId) -> Vec<Ofr>;
+    fn get_mixed_offsets<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<Ofr>;
 
     /// Return a vector of all the static or dynamic sizes of the op.
     ///
-    fn get_mixed_sizes(&self, cx: &C::Ir<'a>, op: OpId) -> Vec<Ofr>;
+    fn get_mixed_sizes<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<Ofr>;
 
     /// Return a vector of all the static or dynamic strides of the op.
     ///
-    fn get_mixed_strides(&self, cx: &C::Ir<'a>, op: OpId) -> Vec<Ofr>;
+    fn get_mixed_strides<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<Ofr>;
 
     /// Return true if the offset `idx` is dynamic.
-    fn is_dynamic_offset(&self, cx: &C::Ir<'a>, op: OpId, idx: u32) -> bool;
+    fn is_dynamic_offset<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, idx: u32) -> bool;
 
     /// Return true if the size `idx` is dynamic.
-    fn is_dynamic_size(&self, cx: &C::Ir<'a>, op: OpId, idx: u32) -> bool;
+    fn is_dynamic_size<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, idx: u32) -> bool;
 
     /// Return true if the stride `idx` is dynamic.
-    fn is_dynamic_stride(&self, cx: &C::Ir<'a>, op: OpId, idx: u32) -> bool;
+    fn is_dynamic_stride<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, idx: u32) -> bool;
 
     /// Assert the offset `idx` is a static constant and return its value.
     ///
-    fn get_static_offset(&self, cx: &C::Ir<'a>, op: OpId, idx: u32) -> i64;
+    fn get_static_offset<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, idx: u32) -> i64;
 
     /// Assert the size `idx` is a static constant and return its value.
     ///
-    fn get_static_size(&self, cx: &C::Ir<'a>, op: OpId, idx: u32) -> i64;
+    fn get_static_size<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, idx: u32) -> i64;
 
     /// Assert the stride `idx` is a static constant and return its value.
     ///
-    fn get_static_stride(&self, cx: &C::Ir<'a>, op: OpId, idx: u32) -> i64;
+    fn get_static_stride<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, idx: u32) -> i64;
 
     /// Assert the offset `idx` is dynamic and return the position of the
     /// corresponding operand.
     ///
-    fn get_index_of_dynamic_offset(&self, cx: &C::Ir<'a>, op: OpId, idx: u32) -> u32;
+    fn get_index_of_dynamic_offset<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, idx: u32) -> u32;
 
     /// Assert the size `idx` is dynamic and return the position of the
     /// corresponding operand.
     ///
-    fn get_index_of_dynamic_size(&self, cx: &C::Ir<'a>, op: OpId, idx: u32) -> u32;
+    fn get_index_of_dynamic_size<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, idx: u32) -> u32;
 
     /// Assert the stride `idx` is dynamic and return the position of the
     /// corresponding operand.
     ///
-    fn get_index_of_dynamic_stride(&self, cx: &C::Ir<'a>, op: OpId, idx: u32) -> u32;
+    fn get_index_of_dynamic_stride<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, idx: u32) -> u32;
 
     /// Assert the offset `idx` is dynamic and return its value.
     ///
-    fn get_dynamic_offset(&self, cx: &C::Ir<'a>, op: OpId, idx: u32) -> ValueId;
+    fn get_dynamic_offset<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, idx: u32) -> ValueId;
 
     /// Assert the size `idx` is dynamic and return its value.
     ///
-    fn get_dynamic_size(&self, cx: &C::Ir<'a>, op: OpId, idx: u32) -> ValueId;
+    fn get_dynamic_size<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, idx: u32) -> ValueId;
 
     /// Assert the stride `idx` is dynamic and return its value.
     ///
-    fn get_dynamic_stride(&self, cx: &C::Ir<'a>, op: OpId, idx: u32) -> ValueId;
+    fn get_dynamic_stride<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, idx: u32) -> ValueId;
 
     /// Return true if all `other`'s offsets, sizes and strides are the same.
     /// Takes a custom `cmp` comparison function on OpFoldResult to avoid taking
     /// a dialect dependence.
     ///
-    fn is_same_as(&self, cx: &C::Ir<'a>, op: OpId, other: OpId, cmp: &dyn Fn(Ofr, Ofr) -> bool) -> bool;
+    fn is_same_as<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, other: OpId, cmp: &dyn Fn(Ofr, Ofr) -> bool) -> bool;
 
     /// Return true if all strides are guaranteed to be 1.
-    fn has_unit_stride(&self, cx: &C::Ir<'a>, op: OpId) -> bool;
+    fn has_unit_stride<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> bool;
 
     /// Return true if all offsets are guaranteed to be 0.
-    fn has_zero_offset(&self, cx: &C::Ir<'a>, op: OpId) -> bool;
-}
-
-impl<C: Context> Interface for dyn OffsetSizeAndStrideOpInterface<'static, C> {
-    type Dyn<'a> = dyn OffsetSizeAndStrideOpInterface<'a, C> + 'a;
+    fn has_zero_offset<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> bool;
 }

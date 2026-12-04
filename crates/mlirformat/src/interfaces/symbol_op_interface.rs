@@ -9,24 +9,24 @@ use super::*;
 /// See [Symbols and SymbolTables](../SymbolsAndSymbolTables.md) for more details
 /// and constraints on `Symbol` operations.
 ///
-pub trait SymbolOpInterface<'a, C: Context>: OpInterface<'a> {
+pub trait SymbolOpInterface<'a>: Op<'a> {
     /// Returns the name of this symbol.
-    fn get_name_attr(&self, cx: &C::Ir<'a>, op: OpId) -> Str<'a>;
+    fn get_name_attr<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Str<'a>;
 
     /// Sets the name of this symbol.
     fn set_name(&mut self, name: Str<'a>);
 
     /// Gets the visibility of this symbol.
-    fn get_visibility(&self, cx: &C::Ir<'a>, op: OpId) -> Visibility;
+    fn get_visibility<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Visibility;
 
     /// Returns true if this symbol has nested visibility.
-    fn is_nested(&self, cx: &C::Ir<'a>, op: OpId) -> bool;
+    fn is_nested<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> bool;
 
     /// Returns true if this symbol has private visibility.
-    fn is_private(&self, cx: &C::Ir<'a>, op: OpId) -> bool;
+    fn is_private<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> bool;
 
     /// Returns true if this symbol has public visibility.
-    fn is_public(&self, cx: &C::Ir<'a>, op: OpId) -> bool;
+    fn is_public<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> bool;
 
     /// Sets the visibility of this symbol.
     fn set_visibility(&mut self, vis: Visibility);
@@ -44,36 +44,32 @@ pub trait SymbolOpInterface<'a, C: Context>: OpInterface<'a> {
     /// given operation 'from'.
     /// Note: See mlir::SymbolTable::getSymbolUses for more details.
     ///
-    fn get_symbol_uses(&self, cx: &C::Ir<'a>, op: OpId, from: OpId) -> Option<Vec<SymbolUse<'a>>>;
+    fn get_symbol_uses<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, from: OpId) -> Option<Vec<SymbolUse<'a>>>;
 
     /// Return if the current symbol is known to have no uses that are nested
     /// within the given operation 'from'.
     /// Note: See mlir::SymbolTable::symbolKnownUseEmpty for more details.
     ///
-    fn symbol_known_use_empty(&self, cx: &C::Ir<'a>, op: OpId, from: OpId) -> bool;
+    fn symbol_known_use_empty<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, from: OpId) -> bool;
 
     /// Attempt to replace all uses of the current symbol with the provided
     /// symbol 'newSymbol' that are nested within the given operation 'from'.
     /// Note: See mlir::SymbolTable::replaceAllSymbolUses for more details.
     ///
-    fn replace_all_symbol_uses(&self, cx: &C::Ir<'a>, op: OpId, new_symbol: Str<'a>, from: OpId) -> Result<(), Error>;
+    fn replace_all_symbol_uses<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, new_symbol: Str<'a>, from: OpId) -> Result<(), Error>;
 
     /// Returns true if this operation optionally defines a symbol based on the
     /// presence of the symbol name.
     ///
-    fn is_optional_symbol(&self, cx: &C::Ir<'a>, op: OpId) -> bool;
+    fn is_optional_symbol<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> bool;
 
     /// Returns true if this operation can be discarded if it has no remaining
     /// symbol uses.
     ///
-    fn can_discard_on_use_empty(&self, cx: &C::Ir<'a>, op: OpId) -> bool;
+    fn can_discard_on_use_empty<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> bool;
 
     /// Returns true if this operation is a declaration of a symbol (as opposed
     /// to a definition).
     ///
-    fn is_declaration(&self, cx: &C::Ir<'a>, op: OpId) -> bool;
-}
-
-impl<C: Context> Interface for dyn SymbolOpInterface<'static, C> {
-    type Dyn<'a> = dyn SymbolOpInterface<'a, C> + 'a;
+    fn is_declaration<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> bool;
 }

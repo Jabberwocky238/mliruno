@@ -7,12 +7,8 @@ use super::*;
 /// An interface used to query information about the memory effects applied by
 /// an operation.
 ///
-pub trait MemoryEffectOpInterface<'a, C: Context>: OpInterface<'a> {
+pub trait MemoryEffectOpInterface<'a>: Op<'a> {
     /// Collects all of the operation's effects into `effects`.
     ///
-    fn get_effects(&self, cx: &C::Ir<'a>, op: OpId) -> Vec<EffectInstance>;
-}
-
-impl<C: Context> Interface for dyn MemoryEffectOpInterface<'static, C> {
-    type Dyn<'a> = dyn MemoryEffectOpInterface<'a, C> + 'a;
+    fn get_effects<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<EffectInstance>;
 }

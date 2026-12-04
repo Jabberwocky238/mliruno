@@ -7,7 +7,7 @@ use super::*;
 /// This interface provides hooks to interact with the AsmPrinter and AsmParser
 /// classes.
 ///
-pub trait OpAsmOpInterface<'a, C: Context>: OpInterface<'a> {
+pub trait OpAsmOpInterface<'a>: Op<'a> {
     /// Get a special name to use when printing the results of this operation.
     /// The given callback is invoked with a specific result value that starts a
     /// result "pack", and the name to give this result pack. To signal that a
@@ -29,12 +29,12 @@ pub trait OpAsmOpInterface<'a, C: Context>: OpInterface<'a> {
     ///   %first_result, %middle_results:2, %0 = "my.op" ...
     /// ```
     ///
-    fn get_asm_result_names(&self, cx: &C::Ir<'a>, op: OpId, set_name_fn: &mut dyn FnMut(ValueId, &str));
+    fn get_asm_result_names<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, set_name_fn: &mut dyn FnMut(ValueId, &str));
 
     /// Get a special name to use when printing the block arguments for a region
     /// immediately nested under this operation.
     ///
-    fn get_asm_block_argument_names(&self, cx: &C::Ir<'a>, op: OpId, region: RegionId, set_name_fn: &mut dyn FnMut(ValueId, &str));
+    fn get_asm_block_argument_names<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, region: RegionId, set_name_fn: &mut dyn FnMut(ValueId, &str));
 
     /// Get the name to use for a given block inside a region attached to this
     /// operation.
@@ -62,7 +62,7 @@ pub trait OpAsmOpInterface<'a, C: Context>: OpInterface<'a> {
     ///   })
     /// ```
     ///
-    fn get_asm_block_names(&self, cx: &C::Ir<'a>, op: OpId, set_name_fn: &mut dyn FnMut(BlockId, &str));
+    fn get_asm_block_names<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, set_name_fn: &mut dyn FnMut(BlockId, &str));
 
     /// Return the default dialect used when printing/parsing operations in
     /// regions nested under this operation. This allows for eliding the dialect
@@ -71,9 +71,5 @@ pub trait OpAsmOpInterface<'a, C: Context>: OpInterface<'a> {
     /// returned `spv`. The default implementation returns an empty string which
     /// is ignored.
     ///
-    fn get_default_dialect(&self, cx: &C::Ir<'a>, op: OpId) -> String;
-}
-
-impl<C: Context> Interface for dyn OpAsmOpInterface<'static, C> {
-    type Dyn<'a> = dyn OpAsmOpInterface<'a, C> + 'a;
+    fn get_default_dialect<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> String;
 }

@@ -62,7 +62,7 @@ use super::*;
 /// `%a` and %r are successor inputs. `%b` is an entry successor operand. `%c`
 /// is a successor operand.
 ///
-pub trait RegionBranchOpInterface<'a, C: Context>: OpInterface<'a> {
+pub trait RegionBranchOpInterface<'a>: Op<'a> {
     /// Returns the operands of this operation that are forwarded to the
     /// successor inputs when branching to `successor`. `successor` is
     /// guaranteed to be among the successors that are returned by
@@ -73,7 +73,7 @@ pub trait RegionBranchOpInterface<'a, C: Context>: OpInterface<'a> {
     /// forwards the same operands, regardless of whether the loop has 0 or more
     /// iterations.
     ///
-    fn get_entry_successor_operands(&self, cx: &C::Ir<'a>, op: OpId, successor: Succ) -> Vec<ValueId>;
+    fn get_entry_successor_operands<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, successor: Succ) -> Vec<ValueId>;
 
     /// Returns all potential region successors when first executing the op.
     ///
@@ -94,7 +94,7 @@ pub trait RegionBranchOpInterface<'a, C: Context>: OpInterface<'a> {
     /// Similarly, if it can be determined that the loop has at least one
     /// iteration, this method may choose to return only the region of the loop.
     ///
-    fn get_entry_successor_regions(&self, cx: &C::Ir<'a>, op: OpId, operands: &[Option<Attribute<'a>>]) -> Vec<Succ>;
+    fn get_entry_successor_regions<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, operands: &[Option<Attribute<'a>>]) -> Vec<Succ>;
 
     /// Returns all potential region successors when branching from `point`.
     /// These are the regions that may be selected during the flow of control.
@@ -110,29 +110,29 @@ pub trait RegionBranchOpInterface<'a, C: Context>: OpInterface<'a> {
     /// (e.g., by examining the operands of this op) that those successors are
     /// not branched to.
     ///
-    fn get_successor_regions(&self, cx: &C::Ir<'a>, op: OpId, point: Point) -> Vec<Succ>;
+    fn get_successor_regions<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, point: Point) -> Vec<Succ>;
 
     /// Returns all potential region successors when branching from any
     /// terminator in `region`.
     ///
-    fn get_successor_regions_with_region(&self, cx: &C::Ir<'a>, op: OpId, region: RegionId) -> Vec<Succ>;
+    fn get_successor_regions_with_region<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, region: RegionId) -> Vec<Succ>;
 
     /// Return all successor inputs for the given region successor. If the
     /// given region successor is a region, then the returned values are block
     /// arguments. Otherwise, if the given region successor is an operation,
     /// the returned values are op results.
     ///
-    fn get_successor_inputs(&self, cx: &C::Ir<'a>, op: OpId, successor: Succ) -> Vec<ValueId>;
+    fn get_successor_inputs<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, successor: Succ) -> Vec<ValueId>;
 
     /// Returns all potential branching points (predecessors) for a given
     /// region successor.
     ///
-    fn get_predecessors(&self, cx: &C::Ir<'a>, op: OpId, successor: Succ) -> Vec<Point>;
+    fn get_predecessors<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, successor: Succ) -> Vec<Point>;
 
     /// Returns all potential values across all (predecessors) for a given successor
     /// input, modeled by its index (its position in the list of values).
     ///
-    fn get_predecessor_values(&self, cx: &C::Ir<'a>, op: OpId, successor: Succ, index: i32) -> Vec<ValueId>;
+    fn get_predecessor_values<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, successor: Succ, index: i32) -> Vec<ValueId>;
 
     /// Populates `invocationBounds` with the minimum and maximum number of
     /// times this operation will invoke the attached regions (assuming the
@@ -150,14 +150,10 @@ pub trait RegionBranchOpInterface<'a, C: Context>: OpInterface<'a> {
     /// operands. This may occur in analyses that wish to determine "what would
     /// be the region invocations if these were the operands?"
     ///
-    fn get_region_invocation_bounds(&self, cx: &C::Ir<'a>, op: OpId, operands: &[Option<Attribute<'a>>]) -> Vec<InvocationBounds>;
+    fn get_region_invocation_bounds<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, operands: &[Option<Attribute<'a>>]) -> Vec<InvocationBounds>;
 
     /// This method is called to compare types along control-flow edges. By
     /// default, the types are checked as equal.
     ///
-    fn are_types_compatible(&self, cx: &C::Ir<'a>, op: OpId, lhs: Type<'a>, rhs: Type<'a>) -> bool;
-}
-
-impl<C: Context> Interface for dyn RegionBranchOpInterface<'static, C> {
-    type Dyn<'a> = dyn RegionBranchOpInterface<'a, C> + 'a;
+    fn are_types_compatible<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, lhs: Type<'a>, rhs: Type<'a>) -> bool;
 }

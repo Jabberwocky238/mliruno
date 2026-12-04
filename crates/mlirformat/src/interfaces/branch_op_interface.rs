@@ -14,7 +14,7 @@ use super::*;
 /// `areTypesCompatible` can be implemented to compare types along control-flow
 /// edges. By default, type equality is used.
 ///
-pub trait BranchOpInterface<'a, C: Context>: OpInterface<'a> {
+pub trait BranchOpInterface<'a>: Op<'a> {
     /// Returns the operands that correspond to the arguments of the successor
     /// at the given index. It consists of a number of operands that are
     /// internally produced by the operation, followed by a range of operands
@@ -41,25 +41,21 @@ pub trait BranchOpInterface<'a, C: Context>: OpInterface<'a> {
     /// to append more forwarded operands to the branch operation without
     /// interfering with other successor operands.
     ///
-    fn get_successor_operands(&self, cx: &C::Ir<'a>, op: OpId, index: u32) -> SuccessorOperands<'a>;
+    fn get_successor_operands<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, index: u32) -> SuccessorOperands<'a>;
 
     /// Returns the `BlockArgument` corresponding to operand `operandIndex` in
     /// some successor, or std::nullopt if `operandIndex` isn't a successor operand
     /// index.
     ///
-    fn get_successor_block_argument(&self, cx: &C::Ir<'a>, op: OpId, operand_index: u32) -> Option<ValueId>;
+    fn get_successor_block_argument<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, operand_index: u32) -> Option<ValueId>;
 
     /// Returns the successor that would be chosen with the given constant
     /// operands. Returns nullptr if a single successor could not be chosen.
     ///
-    fn get_successor_for_operands(&self, cx: &C::Ir<'a>, op: OpId, operands: &[Option<Attribute<'a>>]) -> Option<BlockId>;
+    fn get_successor_for_operands<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, operands: &[Option<Attribute<'a>>]) -> Option<BlockId>;
 
     /// This method is called to compare types along control-flow edges. By
     /// default, the types are checked as equal.
     ///
-    fn are_types_compatible(&self, cx: &C::Ir<'a>, op: OpId, lhs: Type<'a>, rhs: Type<'a>) -> bool;
-}
-
-impl<C: Context> Interface for dyn BranchOpInterface<'static, C> {
-    type Dyn<'a> = dyn BranchOpInterface<'a, C> + 'a;
+    fn are_types_compatible<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, lhs: Type<'a>, rhs: Type<'a>) -> bool;
 }

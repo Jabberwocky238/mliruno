@@ -30,68 +30,62 @@ use super::*;
 /// (e.g., `scf.while`) may produce results that do match 1-to-1 with the
 /// region iter_args.
 ///
-pub trait LoopLikeOpInterface<'a, C: Context>: OpInterface<'a> {
+pub trait LoopLikeOpInterface<'a>: Op<'a> {
     /// Returns true if the given value is defined outside of the loop.
     /// A sensible implementation could be to check whether the value's defining
     /// operation lies outside of the loops body region. If the loop uses
     /// explicit capture of dependencies, an implementation could check whether
     /// the value corresponds to a captured dependency.
     ///
-    fn is_defined_outside_of_loop(&self, cx: &C::Ir<'a>, op: OpId, value: ValueId) -> bool;
+    fn is_defined_outside_of_loop<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, value: ValueId) -> bool;
 
     /// Returns the regions that make up the body of the loop and should be
     /// inspected for loop-invariant operations.
     ///
-    fn get_loop_regions(&self, cx: &C::Ir<'a>, op: OpId) -> Vec<RegionId>;
+    fn get_loop_regions<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<RegionId>;
 
     /// Moves the given loop-invariant operation out of the loop.
     ///
-    fn move_out_of_loop(&self, cx: &C::Ir<'a>, op: OpId, op_: OpId);
-
-    /// Promotes the loop body to its containing block if the loop is known to
-    /// have a single iteration. Returns "success" if the promotion was
-    /// successful.
-    ///
-    fn promote_if_single_iteration(&self, rw: &mut C::Builder<'_, 'a>, op: OpId) -> Result<(), Error>;
+    fn move_out_of_loop<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, op_: OpId);
 
     /// Return all induction variables, if they exist. If the op has no notion of
     /// induction variable, then return std::nullopt. If it does have
     /// a notion but an instance doesn't have induction variables, then
     /// return empty vector.
     ///
-    fn get_loop_induction_vars(&self, cx: &C::Ir<'a>, op: OpId) -> Option<Vec<ValueId>>;
+    fn get_loop_induction_vars<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<ValueId>>;
 
     /// Return all lower bounds, if they exist. If the op has no notion of
     /// lower bounds, then return std::nullopt. If it does have
     /// a notion but an instance doesn't have lower bounds, then
     /// return empty vector.
     ///
-    fn get_loop_lower_bounds(&self, cx: &C::Ir<'a>, op: OpId) -> Option<Vec<Ofr>>;
+    fn get_loop_lower_bounds<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<Ofr>>;
 
     /// Return all steps, if they exist. If the op has no notion of
     /// steps, then return std::nullopt. If it does have
     /// a notion but an instance doesn't have steps, then
     /// return empty vector.
     ///
-    fn get_loop_steps(&self, cx: &C::Ir<'a>, op: OpId) -> Option<Vec<Ofr>>;
+    fn get_loop_steps<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<Ofr>>;
 
     /// Return all upper bounds, if they exist. If the op has no notion of
     /// lower bounds, then return std::nullopt. If it does have
     /// a notion but an instance doesn't have lower bounds, then
     /// return empty vector.
     ///
-    fn get_loop_upper_bounds(&self, cx: &C::Ir<'a>, op: OpId) -> Option<Vec<Ofr>>;
+    fn get_loop_upper_bounds<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<Ofr>>;
 
     /// Return the mutable "init" operands that are used as initialization
     /// values for the region "iter_args" of this loop.
     ///
-    fn get_inits_mutable(&self, cx: &C::Ir<'a>, op: OpId) -> Vec<Operand>;
+    fn get_inits_mutable<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<Operand>;
 
     /// Return the region "iter_args" (block arguments) that correspond to the
     /// "init" operands. If the op has multiple regions, return the
     /// corresponding block arguments of the entry region.
     ///
-    fn get_region_iter_args(&self, cx: &C::Ir<'a>, op: OpId) -> Vec<ValueId>;
+    fn get_region_iter_args<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<ValueId>;
 
     /// Return the mutable operand range of values that are yielded to the next
     /// iteration by the loop terminator.
@@ -99,7 +93,7 @@ pub trait LoopLikeOpInterface<'a, C: Context>: OpInterface<'a> {
     /// For loop operations that dont yield a value, this should return
     /// std::nullopt.
     ///
-    fn get_yielded_values_mutable(&self, cx: &C::Ir<'a>, op: OpId) -> Option<Vec<Operand>>;
+    fn get_yielded_values_mutable<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<Operand>>;
 
     /// Return the range of results that are return from this loop and
     /// correspond to the "init" operands.
@@ -112,48 +106,29 @@ pub trait LoopLikeOpInterface<'a, C: Context>: OpInterface<'a> {
     /// loop-carried variables, an empty result range (and not "std::nullopt")
     /// should be returned.
     ///
-    fn get_loop_results(&self, cx: &C::Ir<'a>, op: OpId) -> Option<Vec<ValueId>>;
-
-    /// Append the specified additional "init" operands: replace this loop with
-    /// a new loop that has the additional init operands. The loop body of
-    /// this loop is moved over to the new loop.
-    ///
-    /// `newInitOperands` specifies the additional "init" operands.
-    /// `newYieldValuesFn` is a function that returns the yielded values (which
-    /// can be computed based on the additional region iter_args). If
-    /// `replaceInitOperandUsesInLoop` is set, all uses of the additional init
-    /// operands inside of this loop are replaced with the corresponding, newly
-    /// added region iter_args.
-    ///
-    /// Note: Loops that do not support init/iter_args should return "failure".
-    ///
-    fn replace_with_additional_yields(&self, rw: &mut C::Builder<'_, 'a>, op: OpId, new_init_operands: &[ValueId], replace_init_operand_uses_in_loop: bool, new_yield_values_fn: &mut dyn FnMut(&mut C::Builder<'_, 'a>, Option<Str<'a>>, &[ValueId]) -> Vec<ValueId>) -> Result<OpId, Error>;
+    fn get_loop_results<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<Vec<ValueId>>;
 
     /// Compute the static trip count if possible.
     ///
-    fn get_static_trip_count(&self, cx: &C::Ir<'a>, op: OpId) -> Option<ApInt>;
+    fn get_static_trip_count<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<ApInt>;
 
     /// Check if the given type is supported as a loop induction variable.
     /// By default, only IndexType is supported.
     ///
-    fn is_valid_induction_var_type(&self, cx: &C::Ir<'a>, op: OpId, type_: Type<'a>) -> bool;
+    fn is_valid_induction_var_type<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, type_: Type<'a>) -> bool;
 
     /// Update the loop lower bounds. Returns failure if the loop doesn't
     /// support updating bounds or if the number of bounds doesn't match.
     ///
-    fn set_loop_lower_bounds(&self, cx: &C::Ir<'a>, op: OpId, bounds: &[Ofr]) -> Result<(), Error>;
+    fn set_loop_lower_bounds<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, bounds: &[Ofr]) -> Result<(), Error>;
 
     /// Update the loop upper bounds. Returns failure if the loop doesn't
     /// support updating bounds or if the number of bounds doesn't match.
     ///
-    fn set_loop_upper_bounds(&self, cx: &C::Ir<'a>, op: OpId, bounds: &[Ofr]) -> Result<(), Error>;
+    fn set_loop_upper_bounds<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, bounds: &[Ofr]) -> Result<(), Error>;
 
     /// Update the loop steps. Returns failure if the loop doesn't support
     /// updating steps or if the number of steps doesn't match.
     ///
-    fn set_loop_steps(&self, cx: &C::Ir<'a>, op: OpId, steps: &[Ofr]) -> Result<(), Error>;
-}
-
-impl<C: Context> Interface for dyn LoopLikeOpInterface<'static, C> {
-    type Dyn<'a> = dyn LoopLikeOpInterface<'a, C> + 'a;
+    fn set_loop_steps<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, steps: &[Ofr]) -> Result<(), Error>;
 }

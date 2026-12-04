@@ -12,23 +12,19 @@ use super::*;
 /// by the `MemorySpaceCastConsumerOpInterface`, allowing control over which
 /// casts can be bubbled-down or not.
 ///
-pub trait MemorySpaceCastOpInterface<'a, C: Context>: OpInterface<'a> {
+pub trait MemorySpaceCastOpInterface<'a>: Op<'a> {
     /// Returns the source ptr-like value.
     ///
-    fn get_source_ptr(&self, cx: &C::Ir<'a>, op: OpId) -> ValueId;
+    fn get_source_ptr<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> ValueId;
 
     /// Returns the target ptr-like value.
     ///
-    fn get_target_ptr(&self, cx: &C::Ir<'a>, op: OpId) -> ValueId;
+    fn get_target_ptr<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> ValueId;
 
     /// Returns whether the memory space cast specified by `tgt` and `src`
     /// is supported.
     ///
-    fn is_valid_memory_space_cast(&self, cx: &C::Ir<'a>, op: OpId, tgt: Type<'a>, src: Type<'a>) -> bool;
-
-    /// Clones the memory space cast op with the given source and target type.
-    ///
-    fn clone_memory_space_cast_op(&self, rw: &mut C::Builder<'_, 'a>, op: OpId, tgt: Type<'a>, src: ValueId) -> OpId;
+    fn is_valid_memory_space_cast<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, tgt: Type<'a>, src: Type<'a>) -> bool;
 
     /// Returns whether the source pointer of the memory-space cast can be used
     /// by the `MemorySpaceCastConsumerOpInterface::bubbleDownCasts` method to
@@ -37,9 +33,5 @@ pub trait MemorySpaceCastOpInterface<'a, C: Context>: OpInterface<'a> {
     /// For example, a cast operation might decide that all casts to the generic
     /// memory-space can be promoted.
     ///
-    fn is_source_promotable(&self, cx: &C::Ir<'a>, op: OpId) -> bool;
-}
-
-impl<C: Context> Interface for dyn MemorySpaceCastOpInterface<'static, C> {
-    type Dyn<'a> = dyn MemorySpaceCastOpInterface<'a, C> + 'a;
+    fn is_source_promotable<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> bool;
 }

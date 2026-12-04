@@ -4,11 +4,10 @@
 use crate::ir::*;
 #[allow(unused_imports)]
 use crate::*;
+use mlircontext::SSA;
 #[allow(unused_imports)]
 use alloc::{boxed::Box, collections::BTreeMap, string::String, sync::Arc, vec, vec::Vec};
-use core::any::TypeId;
 use core::marker::PhantomData;
-use core::ptr::NonNull;
 
 mod alignment_attr_op_interface;
 mod allocation_op_interface;
@@ -25,7 +24,6 @@ mod conditionally_speculatable;
 mod conversion_pattern_descriptor_op_interface;
 mod data_layout_op_interface;
 mod destination_style_op_interface;
-mod destructurable_accessor_op_interface;
 mod destructurable_allocation_op_interface;
 mod find_payload_replacement_op_interface;
 mod function_op_interface;
@@ -40,14 +38,11 @@ mod loop_like_op_interface;
 mod maskable_op_interface;
 mod masking_op_interface;
 mod memory_effect_op_interface;
-mod memory_space_cast_consumer_op_interface;
 mod memory_space_cast_op_interface;
 mod normal_form_checked_op_interface;
 mod offset_size_and_stride_op_interface;
 mod op_asm_op_interface;
 mod parallel_combining_op_interface;
-mod partial_reduction_op_interface;
-mod pattern_descriptor_op_interface;
 mod promotable_aliaser_interface;
 mod promotable_allocation_op_interface;
 mod promotable_mem_op_interface;
@@ -56,8 +51,6 @@ mod promotable_region_op_interface;
 mod region_branch_op_interface;
 mod region_branch_terminator_op_interface;
 mod region_kind_interface;
-mod reify_ranked_shaped_type_op_interface;
-mod safe_memory_slot_access_op_interface;
 mod select_like_op_interface;
 mod shaped_dim_op_interface;
 mod subset_extraction_op_interface;
@@ -89,7 +82,6 @@ pub use conditionally_speculatable::ConditionallySpeculatable;
 pub use conversion_pattern_descriptor_op_interface::ConversionPatternDescriptorOpInterface;
 pub use data_layout_op_interface::DataLayoutOpInterface;
 pub use destination_style_op_interface::DestinationStyleOpInterface;
-pub use destructurable_accessor_op_interface::DestructurableAccessorOpInterface;
 pub use destructurable_allocation_op_interface::DestructurableAllocationOpInterface;
 pub use find_payload_replacement_op_interface::FindPayloadReplacementOpInterface;
 pub use function_op_interface::FunctionOpInterface;
@@ -104,14 +96,11 @@ pub use loop_like_op_interface::LoopLikeOpInterface;
 pub use maskable_op_interface::MaskableOpInterface;
 pub use masking_op_interface::MaskingOpInterface;
 pub use memory_effect_op_interface::MemoryEffectOpInterface;
-pub use memory_space_cast_consumer_op_interface::MemorySpaceCastConsumerOpInterface;
 pub use memory_space_cast_op_interface::MemorySpaceCastOpInterface;
 pub use normal_form_checked_op_interface::NormalFormCheckedOpInterface;
 pub use offset_size_and_stride_op_interface::OffsetSizeAndStrideOpInterface;
 pub use op_asm_op_interface::OpAsmOpInterface;
 pub use parallel_combining_op_interface::ParallelCombiningOpInterface;
-pub use partial_reduction_op_interface::PartialReductionOpInterface;
-pub use pattern_descriptor_op_interface::PatternDescriptorOpInterface;
 pub use promotable_aliaser_interface::PromotableAliaserInterface;
 pub use promotable_allocation_op_interface::PromotableAllocationOpInterface;
 pub use promotable_mem_op_interface::PromotableMemOpInterface;
@@ -120,8 +109,6 @@ pub use promotable_region_op_interface::PromotableRegionOpInterface;
 pub use region_branch_op_interface::RegionBranchOpInterface;
 pub use region_branch_terminator_op_interface::RegionBranchTerminatorOpInterface;
 pub use region_kind_interface::RegionKindInterface;
-pub use reify_ranked_shaped_type_op_interface::ReifyRankedShapedTypeOpInterface;
-pub use safe_memory_slot_access_op_interface::SafeMemorySlotAccessOpInterface;
 pub use select_like_op_interface::SelectLikeOpInterface;
 pub use shaped_dim_op_interface::ShapedDimOpInterface;
 pub use subset_extraction_op_interface::SubsetExtractionOpInterface;
@@ -137,143 +124,6 @@ pub use vector_unroll_op_interface::VectorUnrollOpInterface;
 pub use view_like_op_interface::ViewLikeOpInterface;
 pub use weighted_branch_op_interface::WeightedBranchOpInterface;
 pub use weighted_region_branch_op_interface::WeightedRegionBranchOpInterface;
-
-/// The base of every op interface: each interface trait has it as its supertrait
-/// (`trait BranchOpInterface<'a, C: Context>: OpInterface<'a>`), and every op struct implements
-/// it (`#[mlir::op]` writes the impl, `interfaces(..)` names what it offers; with
-/// `interfaces(hand)` the op file writes it).
-///
-/// An op is seen as an interface through [`as_interface`](Self::as_interface) alone, chosen by
-/// the interface's type: no name, no table, no registry. An op that does not override it is no
-/// interface at all, so a new interface (one of a downstream crate or a plugin too) is `None`
-/// for every op that does not offer it.
-///
-/// An op that names an interface in `interfaces(..)` and does not implement it does not compile:
-///
-/// ```compile_fail
-/// use mlirformat::{mlir, OpInterface, Interface};
-///
-/// trait Named<'a>: OpInterface<'a> {
-///     fn label(&self) -> &'static str;
-/// }
-///
-/// impl Interface for dyn Named<'static> {
-///     type Dyn<'a> = dyn Named<'a> + 'a;
-/// }
-///
-/// #[mlir::op("demo.nop", format = "attr-dict", interfaces(Named))]
-/// pub struct Nop<'a> {}
-/// ```
-///
-/// and with the `impl` it does:
-///
-/// ```
-/// use mlirformat::{mlir, OpInterface, Interface};
-///
-/// trait Named<'a>: OpInterface<'a> {
-///     fn label(&self) -> &'static str;
-/// }
-///
-/// impl Interface for dyn Named<'static> {
-///     type Dyn<'a> = dyn Named<'a> + 'a;
-/// }
-///
-/// #[mlir::op("demo.nop", format = "attr-dict", interfaces(Named))]
-/// pub struct Nop<'a> {}
-///
-/// impl<'a> Named<'a> for Nop<'a> {
-///     fn label(&self) -> &'static str {
-///         "nop"
-///     }
-/// }
-/// ```
-pub trait OpInterface<'a>: Op<'a> {
-    /// Offers the op to `want` as each interface its struct implements
-    /// (`want.offer::<dyn BranchOpInterface<'static, C>>(|| self as &dyn BranchOpInterface<'a, C>)`);
-    /// by default as none. Use [`cast`].
-    #[inline]
-    fn as_interface<'s>(&'s self, want: &mut Want<'_, 's, 'a>) {
-        let _ = want;
-    }
-}
-
-/// An interface, as the key [`OpInterface::as_interface`] chooses by: implemented for its trait
-/// object of `'static` (`dyn I<'static, C>`), with `Dyn<'a>` the trait object of any lifetime
-pub trait Interface: 'static {
-    type Dyn<'a>: ?Sized + 'a;
-}
-
-/// What [`cast`] asks an op for: one interface, by its key, and where the op puts itself seen
-/// as it
-pub struct Want<'w, 's, 'a: 's> {
-    key: TypeId,
-    /// An `Option<&'s I::Dyn<'a>>` of the `I` whose `TypeId` is `key`, borrowed for `'w`
-    slot: NonNull<()>,
-    _slot: PhantomData<&'w mut Option<&'s &'a ()>>,
-}
-
-impl<'w, 's, 'a: 's> Want<'w, 's, 'a> {
-    /// Asks for the interface `I`, to be put in `slot`
-    #[inline]
-    pub fn new<I: Interface + ?Sized>(slot: &'w mut Option<&'s I::Dyn<'a>>) -> Self {
-        Self { key: TypeId::of::<I>(), slot: NonNull::from(slot).cast(), _slot: PhantomData }
-    }
-
-    /// The key of the interface asked for
-    #[inline]
-    pub fn key(&self) -> TypeId {
-        self.key
-    }
-
-    /// Whether the interface asked for is `I`
-    #[inline]
-    pub fn wants<I: Interface + ?Sized>(&self) -> bool {
-        self.key == TypeId::of::<I>()
-    }
-
-    /// Gives the op as `I`, made by `get`, if `I` is the interface asked for
-    #[inline]
-    pub fn offer<I: Interface + ?Sized>(&mut self, get: impl FnOnce() -> &'s I::Dyn<'a>) -> &mut Self {
-        if self.wants::<I>() {
-            // SAFETY: `slot` is an `Option<&'s J::Dyn<'a>>` of the `J` whose `TypeId` is `key`
-            // (`new`), and that is `I`'s: `I` is `J`, so `I::Dyn<'a>` is `J::Dyn<'a>`. `Want`
-            // is invariant in `'s` and `'a` and holds the slot borrowed mutably for `'w`.
-            unsafe { *self.slot.cast::<Option<&'s I::Dyn<'a>>>().as_ptr() = Some(get()) };
-        }
-        self
-    }
-}
-
-/// `op` as the interface `I`, if its struct offers it ([`OpInterface::as_interface`]):
-/// `cast::<dyn BranchOpInterface<'static, C>>(op)`
-#[inline]
-pub fn cast<'s, 'a: 's, I: Interface + ?Sized>(op: &'s (dyn Op<'a> + 'a)) -> Option<&'s I::Dyn<'a>> {
-    let mut got = None;
-    op.interfaces().as_interface(&mut Want::new::<I>(&mut got));
-    got
-}
-
-/// Whether `op`'s struct offers the interface `I`
-#[inline]
-pub fn implements<'a, I: Interface + ?Sized>(op: &(dyn Op<'a> + 'a)) -> bool {
-    cast::<I>(op).is_some()
-}
-
-/// The IR an interface method sees, named by a type of no lifetime of its own (`TypeId` asks
-/// for `'static`): `Ir<'a>` is what a method reads the op's IR from, `Builder<'r, 'a>` what one
-/// that makes IR (an `OpBuilder`, a `RewriterBase` in C++) makes it with, and `DataLayout` what
-/// answers the size and alignment of a type (`mlir::DataLayout`).
-pub trait Context: 'static {
-    type Ir<'a>: ?Sized;
-    type Builder<'r, 'a: 'r>: ?Sized;
-    type DataLayout: ?Sized;
-    /// RewritePatternSet: the rewrite patterns a pattern descriptor adds to
-    type Patterns: ?Sized;
-    /// The conversion patterns a conversion pattern descriptor adds to
-    type ConversionPatterns<'a>: ?Sized;
-    type TypeConverter<'a>: ?Sized;
-    type ConversionTarget<'a>: ?Sized;
-}
 
 /// An operand slot: the op and the operand's index in it (`OpOperand`)
 pub type Operand = (OpId, usize);

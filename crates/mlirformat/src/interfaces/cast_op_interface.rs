@@ -10,13 +10,9 @@ use super::*;
 /// trivially removable in cases where they produce an No-op, i.e when the
 /// input types and output types match 1-1.
 ///
-pub trait CastOpInterface<'a, C: Context>: OpInterface<'a> {
+pub trait CastOpInterface<'a>: Op<'a> {
     /// Returns true if the given set of input and result types are compatible
     /// to cast using this cast operation.
     ///
-    fn are_cast_compatible(&self, cx: &C::Ir<'a>, op: OpId, inputs: &[Type<'a>], outputs: &[Type<'a>]) -> bool;
-}
-
-impl<C: Context> Interface for dyn CastOpInterface<'static, C> {
-    type Dyn<'a> = dyn CastOpInterface<'a, C> + 'a;
+    fn are_cast_compatible<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, inputs: &[Type<'a>], outputs: &[Type<'a>]) -> bool;
 }

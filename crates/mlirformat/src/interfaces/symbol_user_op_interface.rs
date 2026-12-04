@@ -7,11 +7,7 @@ use super::*;
 /// symbol related utilities that are either costly or otherwise disallowed
 /// within an operation.
 ///
-pub trait SymbolUserOpInterface<'a, C: Context>: OpInterface<'a> {
+pub trait SymbolUserOpInterface<'a>: Op<'a> {
     /// Verify the symbol uses held by this operation.
-    fn verify_symbol_uses(&self, cx: &C::Ir<'a>, op: OpId) -> Result<(), Error>;
-}
-
-impl<C: Context> Interface for dyn SymbolUserOpInterface<'static, C> {
-    type Dyn<'a> = dyn SymbolUserOpInterface<'a, C> + 'a;
+    fn verify_symbol_uses<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Result<(), Error>;
 }

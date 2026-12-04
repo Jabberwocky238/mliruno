@@ -7,7 +7,7 @@ use super::*;
 /// Interface to infer the return types for an operation that could be used
 /// during op construction, verification or type inference.
 ///
-pub trait InferTypeOpInterface<'a, C: Context>: OpInterface<'a> {
+pub trait InferTypeOpInterface<'a>: Op<'a> {
     /// Infer the return types that an op would generate.
     ///
     /// ```text
@@ -22,7 +22,7 @@ pub trait InferTypeOpInterface<'a, C: Context>: OpInterface<'a> {
     ///   directly or produced by refinement, but are required to be compatible
     ///   (as defined by the op's compatibility function).
     /// ```
-    fn infer_return_types(&self, cx: &C::Ir<'a>, op: OpId, location: Option<Option<Str<'a>>>, operands: &[ValueId], attributes: Attribute<'a>, properties: Attribute<'a>, regions: &[RegionId]) -> Result<Vec<Type<'a>>, Error>;
+    fn infer_return_types<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, location: Option<Option<Str<'a>>>, operands: &[ValueId], attributes: Attribute<'a>, properties: Attribute<'a>, regions: &[RegionId]) -> Result<Vec<Type<'a>>, Error>;
 
     /// Refine the return types that an op would generate.
     ///
@@ -48,12 +48,8 @@ pub trait InferTypeOpInterface<'a, C: Context>: OpInterface<'a> {
     ///   IR and are responsible for checking inputs for validity to the degree
     ///   necessary to perform the return type inference.
     /// ```
-    fn refine_return_types(&self, cx: &C::Ir<'a>, op: OpId, location: Option<Option<Str<'a>>>, operands: &[ValueId], attributes: Attribute<'a>, properties: Attribute<'a>, regions: &[RegionId]) -> Result<Vec<Type<'a>>, Error>;
+    fn refine_return_types<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, location: Option<Option<Str<'a>>>, operands: &[ValueId], attributes: Attribute<'a>, properties: Attribute<'a>, regions: &[RegionId]) -> Result<Vec<Type<'a>>, Error>;
 
     /// Returns whether two type ranges are compatible result types.
-    fn is_compatible_return_types(&self, cx: &C::Ir<'a>, op: OpId, lhs: &[Type<'a>], rhs: &[Type<'a>]) -> bool;
-}
-
-impl<C: Context> Interface for dyn InferTypeOpInterface<'static, C> {
-    type Dyn<'a> = dyn InferTypeOpInterface<'a, C> + 'a;
+    fn is_compatible_return_types<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, lhs: &[Type<'a>], rhs: &[Type<'a>]) -> bool;
 }

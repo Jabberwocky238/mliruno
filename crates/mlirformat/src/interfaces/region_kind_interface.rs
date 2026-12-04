@@ -11,15 +11,11 @@ use super::*;
 /// [SSA-style control flow](../LangRef.md/#modeling-control-flow) region
 /// with basic blocks, sequential semantics, and reachability.
 ///
-pub trait RegionKindInterface<'a, C: Context>: OpInterface<'a> {
+pub trait RegionKindInterface<'a>: Op<'a> {
     /// Return the kind of the region with the given index inside this operation.
     ///
-    fn get_region_kind(&self, cx: &C::Ir<'a>, op: OpId, index: u32) -> RegionKind;
+    fn get_region_kind<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, index: u32) -> RegionKind;
 
     /// Return true if the kind of the given region requires the SSA-Dominance property
-    fn has_ssa_dominance(&self, cx: &C::Ir<'a>, op: OpId, index: u32) -> bool;
-}
-
-impl<C: Context> Interface for dyn RegionKindInterface<'static, C> {
-    type Dyn<'a> = dyn RegionKindInterface<'a, C> + 'a;
+    fn has_ssa_dominance<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, index: u32) -> bool;
 }

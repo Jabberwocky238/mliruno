@@ -7,20 +7,16 @@ use super::*;
 /// The 'MaskingOpInterface' defines an vector operation that can apply masking
 /// to its own or other vector operations.
 ///
-pub trait MaskingOpInterface<'a, C: Context>: OpInterface<'a> {
+pub trait MaskingOpInterface<'a>: Op<'a> {
     /// Returns the mask value of this masking operation.
-    fn get_mask(&self, cx: &C::Ir<'a>, op: OpId) -> Option<ValueId>;
+    fn get_mask<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<ValueId>;
 
     /// Returns the operation masked by this masking operation.
-    fn get_maskable_op(&self, cx: &C::Ir<'a>, op: OpId) -> Option<OpId>;
+    fn get_maskable_op<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<OpId>;
 
     /// Returns true if the masking operation has a passthru value.
-    fn has_passthru(&self, cx: &C::Ir<'a>, op: OpId) -> bool;
+    fn has_passthru<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> bool;
 
     /// Returns the passthru value of this masking operation.
-    fn get_passthru(&self, cx: &C::Ir<'a>, op: OpId) -> ValueId;
-}
-
-impl<C: Context> Interface for dyn MaskingOpInterface<'static, C> {
-    type Dyn<'a> = dyn MaskingOpInterface<'a, C> + 'a;
+    fn get_passthru<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> ValueId;
 }

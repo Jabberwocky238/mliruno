@@ -7,11 +7,7 @@ use super::*;
 /// verifier ensures this is the case by calling the corresponding checkers from
 /// the normal form interfaces.
 ///
-pub trait NormalFormCheckedOpInterface<'a, C: Context>: OpInterface<'a> {
+pub trait NormalFormCheckedOpInterface<'a>: Op<'a> {
     /// Returns the list of normal forms the operation satisfies.
-    fn get_checked_normal_forms(&self, cx: &C::Ir<'a>, op: OpId) -> Vec<Attribute<'a>>;
-}
-
-impl<C: Context> Interface for dyn NormalFormCheckedOpInterface<'static, C> {
-    type Dyn<'a> = dyn NormalFormCheckedOpInterface<'a, C> + 'a;
+    fn get_checked_normal_forms<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<Attribute<'a>>;
 }

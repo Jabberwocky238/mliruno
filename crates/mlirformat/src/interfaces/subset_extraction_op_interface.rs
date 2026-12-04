@@ -8,12 +8,8 @@ use super::*;
 ///
 /// Extraction ops must have a single result value.
 ///
-pub trait SubsetExtractionOpInterface<'a, C: Context>: OpInterface<'a> + SubsetOpInterface<'a, C> {
+pub trait SubsetExtractionOpInterface<'a>: Op<'a> + SubsetOpInterface<'a> {
     /// Return the source tensor operand.
     ///
-    fn get_source_operand(&self, cx: &C::Ir<'a>, op: OpId) -> Operand;
-}
-
-impl<C: Context> Interface for dyn SubsetExtractionOpInterface<'static, C> {
-    type Dyn<'a> = dyn SubsetExtractionOpInterface<'a, C> + 'a;
+    fn get_source_operand<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Operand;
 }

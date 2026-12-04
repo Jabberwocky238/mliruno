@@ -42,11 +42,7 @@ use super::*;
 /// This op is not in destination style because `%r` and `%t` have different
 /// shape.
 ///
-pub trait DestinationStyleOpInterface<'a, C: Context>: OpInterface<'a> {
+pub trait DestinationStyleOpInterface<'a>: Op<'a> {
     /// Return start and end indices of the init operands range.
-    fn get_dps_inits_mutable(&self, cx: &C::Ir<'a>, op: OpId) -> Vec<Operand>;
-}
-
-impl<C: Context> Interface for dyn DestinationStyleOpInterface<'static, C> {
-    type Dyn<'a> = dyn DestinationStyleOpInterface<'a, C> + 'a;
+    fn get_dps_inits_mutable<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<Operand>;
 }

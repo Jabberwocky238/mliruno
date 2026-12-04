@@ -31,16 +31,12 @@ use super::*;
 /// Note: This interface does not verify itself, it is up to the implementing operation
 /// to verify the correctness of the op.
 ///
-pub trait ParallelCombiningOpInterface<'a, C: Context>: OpInterface<'a> {
+pub trait ParallelCombiningOpInterface<'a>: Op<'a> {
     /// Returns the list of destination values this op contributes to.
     ///
-    fn get_updated_destinations(&self, cx: &C::Ir<'a>, op: OpId) -> Vec<Operand>;
+    fn get_updated_destinations<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Vec<Operand>;
 
     /// Returns the iterating parent for this op.
     ///
-    fn get_iterating_parent(&self, cx: &C::Ir<'a>, op: OpId) -> Option<OpId>;
-}
-
-impl<C: Context> Interface for dyn ParallelCombiningOpInterface<'static, C> {
-    type Dyn<'a> = dyn ParallelCombiningOpInterface<'a, C> + 'a;
+    fn get_iterating_parent<O: crate::Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId) -> Option<OpId>;
 }
