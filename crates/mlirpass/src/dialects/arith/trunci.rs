@@ -1,10 +1,13 @@
 //! `arith.trunci`: its fold (upstream `TruncIOp::fold`), in `_fold.rs` with the other arith ops'
 
 use mlircontext::{OpId, SSA};
-use mlirformat::arith::TruncI;
+use mlirformat::arith::{self, TruncI};
 
 use super::_fold::{ArithFold, ArithRegistry, Folder};
-use crate::rewrite::{Fold, FoldResult, Operands};
+use mlircontext::Contains;
+
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Fold, FoldResult, Operands, Pattern, Rewriter};
 
 impl<'a, O: ArithRegistry<'a> + mlircontext::Contains<TruncI<'a>>> Fold<'a, O> for TruncI<'a> {
     fn fold(ssa: &mut SSA<'a, O>, op: OpId, c: Operands<'_, 'a>) -> FoldResult<'a> {
@@ -12,38 +15,75 @@ impl<'a, O: ArithRegistry<'a> + mlircontext::Contains<TruncI<'a>>> Fold<'a, O> f
     }
 }
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+impl<'a, O: ArithRegistry<'a>> Canonicalize<'a, O> for arith::TruncI<'a> {
+    type Patterns = (TruncIExtSIToExtSI, (TruncIExtUIToExtUI, (TruncIShrSIToTrunciShrUI, ())));
+}
 
-    #[rewrite(arith::TruncI, benefit = 2, name = "TruncIExtSIToExtSI")]
-    fn trunc_i_ext_si_to_ext_si<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::TruncI<'a>) -> bool {
+// ---- canonicalization patterns ----
+
+/// `TruncIExtSIToExtSI` (upstream's canonicalization pattern of the name)
+pub struct TruncIExtSIToExtSI;
+
+impl<'a, O: ArithRegistry<'a>> Pattern<'a, O> for TruncIExtSIToExtSI {
+    const NAME: &'static str = "TruncIExtSIToExtSI";
+    const BENEFIT: u16 = 2;
+
+    fn matches(op: &O) -> bool {
+        Contains::<arith::TruncI<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
         trunc_of_ext(rw, op, false)
     }
+}
 
-    #[rewrite(arith::TruncI, benefit = 2, name = "TruncIExtUIToExtUI")]
-    fn trunc_i_ext_ui_to_ext_ui<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::TruncI<'a>) -> bool {
+/// `TruncIExtUIToExtUI` (upstream's canonicalization pattern of the name)
+pub struct TruncIExtUIToExtUI;
+
+impl<'a, O: ArithRegistry<'a>> Pattern<'a, O> for TruncIExtUIToExtUI {
+    const NAME: &'static str = "TruncIExtUIToExtUI";
+    const BENEFIT: u16 = 2;
+
+    fn matches(op: &O) -> bool {
+        Contains::<arith::TruncI<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
         trunc_of_ext(rw, op, true)
     }
+}
 
-    #[rewrite(arith::TruncI, benefit = 2, name = "TruncIShrSIToTrunciShrUI")]
-    fn trunc_i_shr_si_to_trunci_shr_ui<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::TruncI<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(shr) = b.def_of::<arith::ShRSI>(b[op].operands()[0]) else { return false };
-        let (x, c) = b.operands2(shr);
-        let Some(attr) = b.constant_of(c) else { return false };
-        let Some(amount) = b.splat_int(c) else { return false };
-        if b.elem_width(x) - b.elem_width(b[op].results[0]) != amount.signed() as i64 {
+/// `TruncIShrSIToTrunciShrUI` (upstream's canonicalization pattern of the name)
+pub struct TruncIShrSIToTrunciShrUI;
+
+impl<'a, O: ArithRegistry<'a>> Pattern<'a, O> for TruncIShrSIToTrunciShrUI {
+    const NAME: &'static str = "TruncIShrSIToTrunciShrUI";
+    const BENEFIT: u16 = 2;
+
+    fn matches(op: &O) -> bool {
+        Contains::<arith::TruncI<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let Some(shr) = def_of::<O, arith::ShRSI<'a>>(b, b.operand(op, 0)) else { return false };
+        let (x, c) = operands2(b, shr);
+        let Some(attr) = constant_of(b, c) else { return false };
+        let Some(amount) = splat_int(b, c) else { return false };
+        if elem_width(b, x) - elem_width(b, b.result(op, 0)) != amount.signed() as i64 {
             return false;
         }
-        let exact = b[shr].get("isExact").is_some();
-        let flags = b[op].get("overflowFlags");
-        let (xty, cty) = (b[x].ty.clone(), b[c].ty.clone());
+        let exact = prop(b, shr, "isExact").is_some();
+        let flags = prop(b, op, "overflowFlags");
+        let (xty, cty) = (b.value_type(x).clone(), b.value_type(c).clone());
         let mut locs = vec![op];
-        locs.extend(rw.body.def_op(c));
-        rw.fuse_locs(&locs);
+        locs.extend(rw.ssa().defining_op(c));
+        fuse_locs(rw, &locs);
         rw.set_before(op);
-        let c2 = rw.constant(attr, cty);
-        let s = rw.put(arith::ShRUI { lhs: x, rhs: c2, is_exact: exact, result: xty.clone(), ..Default::default() });
-        let rt = rw.body.result_ty(op);
-        rw.replace_by(op, arith::TruncI { input: s, overflow_flags: flags, in_ty: xty, out: rt, ..Default::default() });
+        let c2 = constant(rw, attr, cty);
+        let s = put(rw, (arith::ShRUI { is_exact: exact, ..Default::default() }, arith::ShRUI::state(arith::ShRUIParts { lhs: x, rhs: c2, result: xty.clone() }, Vec::new(), None)));
+        let rt = result_ty(rw.ssa(), op);
+        replace_by(rw, op, (arith::TruncI { overflow_flags: flags, ..Default::default() }, arith::TruncI::state(arith::TruncIParts { input: s, in_ty: xty, out: rt }, Vec::new(), None)));
         true
     }
+}

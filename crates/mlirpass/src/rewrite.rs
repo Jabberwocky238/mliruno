@@ -26,12 +26,14 @@ pub enum Change {
 pub struct Rewriter<'r, 'a, O> {
     ssa: &'r mut SSA<'a, O>,
     at: Option<At>,
+    /// The location the ops it makes get, when they have none
+    loc: Option<Str<'a>>,
     changes: Vec<Change>,
 }
 
 impl<'r, 'a, O: Registry> Rewriter<'r, 'a, O> {
     pub fn new(ssa: &'r mut SSA<'a, O>) -> Self {
-        Self { ssa, at: None, changes: Vec::new() }
+        Self { ssa, at: None, loc: None, changes: Vec::new() }
     }
 
     /// The IR, to read
@@ -85,6 +87,11 @@ impl<'r, 'a, O: Registry> Rewriter<'r, 'a, O> {
     /// If there is no insertion point
     pub fn insert(&mut self, op: OpId) -> OpId {
         let at = self.at.expect("the rewriter has no insertion point");
+        if self.ssa.loc(op).is_none()
+            && let Some(l) = &self.loc
+        {
+            self.ssa.set_loc(op, Some(l.clone()));
+        }
         self.ssa.insert(op, at);
         // the next op goes after this one: `After` and `Start` would otherwise reverse the order
         if matches!(at, At::After(_) | At::Start(_)) {
@@ -92,6 +99,18 @@ impl<'r, 'a, O: Registry> Rewriter<'r, 'a, O> {
         }
         self.changes.push(Change::Inserted(op));
         op
+    }
+
+    /// The ops made from now on get location `loc` (those made with one keep theirs)
+    pub fn set_new_loc(&mut self, loc: Option<Str<'a>>) {
+        self.loc = loc;
+    }
+
+    /// The ops made from now on get the fused location of `ops` (upstream `rewriter.getFusedLoc`)
+    pub fn fuse_locs(&mut self, ops: &[OpId]) {
+        let owned: Vec<Option<Str<'a>>> = ops.iter().map(|o| self.ssa.loc(*o).cloned()).collect();
+        let locs: Vec<Option<&str>> = owned.iter().map(|l| l.as_deref()).collect();
+        self.loc = Some(Str::from(fused_loc(&locs)));
     }
 
     // ---- making ops ----
@@ -962,4 +981,56 @@ fn used_outside<O: Registry>(ssa: &SSA<'_, O>, b: BlockId) -> bool {
         return true;
     }
     ssa.block_ops(b).flat_map(|o| ssa.preorder(o)).any(|o| ssa.results(o).iter().any(|v| ssa.uses(*v).iter().any(|u| !inside(u.op))))
+}
+
+/// The location fusing `locs` (upstream `FusedLoc::get`): their parts, nested fusions flattened,
+/// unknown ones and repeats dropped; one part alone is itself, none is unknown
+pub fn fused_loc(locs: &[Option<&str>]) -> alloc::string::String {
+    let mut out: Vec<&str> = Vec::new();
+    let mut parts: Vec<&str> = Vec::new();
+    for l in locs.iter().flatten() {
+        let l = l.trim();
+        match l.strip_prefix("fused[").and_then(|r| r.strip_suffix(']')) {
+            Some(inner) => parts.extend(split_top(inner)),
+            None => parts.push(l),
+        }
+    }
+    for p in parts {
+        if p != "unknown" && !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    match out.as_slice() {
+        [] => "unknown".into(),
+        [one] => (*one).into(),
+        _ => alloc::format!("fused[{}]", out.join(", ")),
+    }
+}
+
+/// `s` split at its commas outside brackets and quotes
+fn split_top(s: &str) -> Vec<&str> {
+    let (mut out, mut depth, mut start, mut quoted, mut escaped) = (Vec::new(), 0i32, 0usize, false, false);
+    for (i, c) in s.char_indices() {
+        if quoted {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '"' => quoted = false,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' => quoted = true,
+            '(' | '[' | '<' | '{' => depth += 1,
+            ')' | ']' | '>' | '}' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(s[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(s[start..].trim());
+    out
 }

@@ -7,18 +7,18 @@ use mlirformat::arith;
 
 use crate::rewrite::{FoldResult, Folded, Operands};
 
-const EQ: i64 = 0;
-const NE: i64 = 1;
-const SLT: i64 = 2;
-const SLE: i64 = 3;
-const SGT: i64 = 4;
-const SGE: i64 = 5;
-const ULT: i64 = 6;
-const ULE: i64 = 7;
-const UGT: i64 = 8;
-const UGE: i64 = 9;
+pub(super) const EQ: i64 = 0;
+pub(super) const NE: i64 = 1;
+pub(super) const SLT: i64 = 2;
+pub(super) const SLE: i64 = 3;
+pub(super) const SGT: i64 = 4;
+pub(super) const SGE: i64 = 5;
+pub(super) const ULT: i64 = 6;
+pub(super) const ULE: i64 = 7;
+pub(super) const UGT: i64 = 8;
+pub(super) const UGE: i64 = 9;
 
-fn overflow(a: Option<&Attribute<'_>>) -> u8 {
+pub(super) fn overflow(a: Option<&Attribute<'_>>) -> u8 {
     let Some(Attribute::Extended { ext, .. }) = a else { return 0 };
     let body = ext.body.as_deref().unwrap_or("");
     u8::from(body.contains("nsw")) | (u8::from(body.contains("nuw")) << 1)
@@ -67,7 +67,7 @@ fn flush_denormal(f: ApFloat) -> Option<ApFloat> {
     ApFloat::from_bits(f.kind, u64::from(f.is_negative()) << (e + m))
 }
 
-fn fastmath_has(a: Option<&Attribute<'_>>, flags: &[&str]) -> bool {
+pub(super) fn fastmath_has(a: Option<&Attribute<'_>>, flags: &[&str]) -> bool {
     let Some(Attribute::Extended { ext, .. }) = a else { return false };
     let body = ext.body.as_deref().unwrap_or("");
     let inner = body.trim_start_matches('<').trim_end_matches('>');
@@ -75,14 +75,14 @@ fn fastmath_has(a: Option<&Attribute<'_>>, flags: &[&str]) -> bool {
     set.contains(&"fast") || flags.iter().all(|f| set.contains(f))
 }
 
-fn pred_of(a: Option<&Attribute<'_>>) -> Option<i64> {
+pub(super) fn pred_of(a: Option<&Attribute<'_>>) -> Option<i64> {
     match a? {
         Attribute::Int { lit, .. } => lit.parse().ok(),
         _ => None,
     }
 }
 
-fn cmpi(pred: i64, l: ApInt, r: ApInt) -> bool {
+pub(super) fn cmpi(pred: i64, l: ApInt, r: ApInt) -> bool {
     match pred {
         EQ => l == r,
         NE => l != r,
@@ -97,7 +97,7 @@ fn cmpi(pred: i64, l: ApInt, r: ApInt) -> bool {
     }
 }
 
-fn cmpf(pred: i64, l: ApFloat, r: ApFloat) -> bool {
+pub(super) fn cmpf(pred: i64, l: ApFloat, r: ApFloat) -> bool {
     let c = l.compare(r);
     let (lt, eq, gt, un) = (c == Some(Ordering::Less), c == Some(Ordering::Equal), c == Some(Ordering::Greater), c.is_none());
     match pred {
@@ -202,43 +202,115 @@ pub(super) enum ArithFold {
 /// `Registry`), and the arith ops they look for among the definitions of their operands
 pub(super) trait ArithRegistry<'a>:
     mlirformat::Registry<'a>
-    + Contains<arith::Constant<'a>>
+    + Contains<arith::AndI<'a>>
+    + Contains<arith::OrI<'a>>
+    + Contains<arith::XOrI<'a>>
+    + Contains<arith::MaxSI<'a>>
+    + Contains<arith::MaxUI<'a>>
+    + Contains<arith::MinSI<'a>>
+    + Contains<arith::MinUI<'a>>
+    + Contains<arith::DivSI<'a>>
+    + Contains<arith::DivUI<'a>>
+    + Contains<arith::RemSI<'a>>
+    + Contains<arith::RemUI<'a>>
+    + Contains<arith::CeilDivSI<'a>>
+    + Contains<arith::CeilDivUI<'a>>
+    + Contains<arith::FloorDivSI<'a>>
+    + Contains<arith::ShRSI<'a>>
+    + Contains<arith::ShRUI<'a>>
     + Contains<arith::AddI<'a>>
     + Contains<arith::SubI<'a>>
     + Contains<arith::MulI<'a>>
-    + Contains<arith::AndI<'a>>
-    + Contains<arith::XOrI<'a>>
-    + Contains<arith::NegF<'a>>
-    + Contains<arith::FlushDenormals<'a>>
-    + Contains<arith::ExtSI<'a>>
-    + Contains<arith::ExtUI<'a>>
-    + Contains<arith::ExtF<'a>>
-    + Contains<arith::TruncI<'a>>
-    + Contains<arith::TruncF<'a>>
+    + Contains<arith::ShLI<'a>>
+    + Contains<arith::AddF<'a>>
+    + Contains<arith::SubF<'a>>
+    + Contains<arith::MulF<'a>>
+    + Contains<arith::DivF<'a>>
+    + Contains<arith::RemF<'a>>
+    + Contains<arith::MaximumF<'a>>
+    + Contains<arith::MinimumF<'a>>
+    + Contains<arith::MaxNumF<'a>>
+    + Contains<arith::MinNumF<'a>>
     + Contains<arith::IndexCast<'a>>
     + Contains<arith::IndexCastUI<'a>>
+    + Contains<arith::ExtSI<'a>>
+    + Contains<arith::ExtUI<'a>>
+    + Contains<arith::SIToFP<'a>>
+    + Contains<arith::UIToFP<'a>>
+    + Contains<arith::FPToSI<'a>>
+    + Contains<arith::FPToUI<'a>>
+    + Contains<arith::Bitcast<'a>>
+    + Contains<arith::NegF<'a>>
     + Contains<arith::CmpI<'a>>
+    + Contains<arith::CmpF<'a>>
+    + Contains<arith::Constant<'a>>
+    + Contains<arith::ExtF<'a>>
+    + Contains<arith::TruncF<'a>>
+    + Contains<arith::Select<'a>>
+    + Contains<arith::TruncI<'a>>
+    + Contains<arith::MulSIExtended<'a>>
+    + Contains<arith::MulUIExtended<'a>>
+    + Contains<arith::AddUIExtended<'a>>
+    + Contains<arith::SubUIExtended<'a>>
+    + Contains<arith::FlushDenormals<'a>>
+    + Contains<arith::ConvertF<'a>>
 {
 }
 
 impl<'a, O> ArithRegistry<'a> for O where
     O: mlirformat::Registry<'a>
-        + Contains<arith::Constant<'a>>
+        + Contains<arith::AndI<'a>>
+        + Contains<arith::OrI<'a>>
+        + Contains<arith::XOrI<'a>>
+        + Contains<arith::MaxSI<'a>>
+        + Contains<arith::MaxUI<'a>>
+        + Contains<arith::MinSI<'a>>
+        + Contains<arith::MinUI<'a>>
+        + Contains<arith::DivSI<'a>>
+        + Contains<arith::DivUI<'a>>
+        + Contains<arith::RemSI<'a>>
+        + Contains<arith::RemUI<'a>>
+        + Contains<arith::CeilDivSI<'a>>
+        + Contains<arith::CeilDivUI<'a>>
+        + Contains<arith::FloorDivSI<'a>>
+        + Contains<arith::ShRSI<'a>>
+        + Contains<arith::ShRUI<'a>>
         + Contains<arith::AddI<'a>>
         + Contains<arith::SubI<'a>>
         + Contains<arith::MulI<'a>>
-        + Contains<arith::AndI<'a>>
-        + Contains<arith::XOrI<'a>>
-        + Contains<arith::NegF<'a>>
-        + Contains<arith::FlushDenormals<'a>>
-        + Contains<arith::ExtSI<'a>>
-        + Contains<arith::ExtUI<'a>>
-        + Contains<arith::ExtF<'a>>
-        + Contains<arith::TruncI<'a>>
-        + Contains<arith::TruncF<'a>>
+        + Contains<arith::ShLI<'a>>
+        + Contains<arith::AddF<'a>>
+        + Contains<arith::SubF<'a>>
+        + Contains<arith::MulF<'a>>
+        + Contains<arith::DivF<'a>>
+        + Contains<arith::RemF<'a>>
+        + Contains<arith::MaximumF<'a>>
+        + Contains<arith::MinimumF<'a>>
+        + Contains<arith::MaxNumF<'a>>
+        + Contains<arith::MinNumF<'a>>
         + Contains<arith::IndexCast<'a>>
         + Contains<arith::IndexCastUI<'a>>
+        + Contains<arith::ExtSI<'a>>
+        + Contains<arith::ExtUI<'a>>
+        + Contains<arith::SIToFP<'a>>
+        + Contains<arith::UIToFP<'a>>
+        + Contains<arith::FPToSI<'a>>
+        + Contains<arith::FPToUI<'a>>
+        + Contains<arith::Bitcast<'a>>
+        + Contains<arith::NegF<'a>>
         + Contains<arith::CmpI<'a>>
+        + Contains<arith::CmpF<'a>>
+        + Contains<arith::Constant<'a>>
+        + Contains<arith::ExtF<'a>>
+        + Contains<arith::TruncF<'a>>
+        + Contains<arith::Select<'a>>
+        + Contains<arith::TruncI<'a>>
+        + Contains<arith::MulSIExtended<'a>>
+        + Contains<arith::MulUIExtended<'a>>
+        + Contains<arith::AddUIExtended<'a>>
+        + Contains<arith::SubUIExtended<'a>>
+        + Contains<arith::FlushDenormals<'a>>
+        + Contains<arith::ConvertF<'a>>
 {
 }
 
@@ -355,17 +427,8 @@ impl<'x, 'a, O: ArithRegistry<'a>> Folder<'x, 'a, O> {
         a.map(Folded::Attr).into()
     }
 
-    fn zero_attr(ty: &Type<'a>) -> Option<Attribute<'a>> {
-        let elem = ty.element_type();
-        let z = match elem {
-            Type::Float(k) => Scalar::Float(ApFloat::from_f64(*k, 0.0)?),
-            t => Scalar::Int(ApInt::zero(t.int_width()?.0)),
-        };
-        Some(match ty {
-            Type::Shaped(s) if s.kind != mlircontext::ShapedKind::MemRef => Const::splat(z, ty.clone()).into(),
-            Type::Shaped(_) => return None,
-            t => Const::scalar(z, t.clone()).into(),
-        })
+    pub(super) fn zero_attr(ty: &Type<'a>) -> Option<Attribute<'a>> {
+        zero_of(ty)
     }
 
     fn bool_attr(ty: &Type<'a>, v: bool) -> Option<Attribute<'a>> {
@@ -1170,7 +1233,7 @@ impl Rounded {
 }
 
 /// Whether every value of float kind `a` is one of kind `b` (also in the legacy patterns, until they are ported)
-fn representable_by(a: FloatKind, b: FloatKind) -> bool {
+pub(super) fn representable_by(a: FloatKind, b: FloatKind) -> bool {
     use FloatKind::*;
     let rank = |k: FloatKind| match k {
         F16 => Some((5, 11)),
@@ -1186,4 +1249,18 @@ fn representable_by(a: FloatKind, b: FloatKind) -> bool {
         (Some((ea, pa)), Some((eb, pb))) => ea <= eb && pa <= pb,
         _ => a == b,
     }
+}
+
+/// The zero of type `ty` (a splat of a shaped one) as an attribute
+pub(super) fn zero_of<'a>(ty: &Type<'a>) -> Option<Attribute<'a>> {
+    let elem = ty.element_type();
+    let z = match elem {
+        Type::Float(k) => Scalar::Float(ApFloat::from_f64(*k, 0.0)?),
+        t => Scalar::Int(ApInt::zero(t.int_width()?.0)),
+    };
+    Some(match ty {
+        Type::Shaped(s) if s.kind != mlircontext::ShapedKind::MemRef => Const::splat(z, ty.clone()).into(),
+        Type::Shaped(_) => return None,
+        t => Const::scalar(z, t.clone()).into(),
+    })
 }

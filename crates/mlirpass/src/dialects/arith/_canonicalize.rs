@@ -1,56 +1,105 @@
-fn representable_by(a: FloatKind, b: FloatKind) -> bool {
-    use FloatKind::*;
-    let rank = |k: FloatKind| match k {
-        F16 => Some((5, 11)),
-        BF16 => Some((8, 8)),
-        TF32 => Some((8, 11)),
-        F32 => Some((8, 24)),
-        F64 => Some((11, 53)),
-        F80 => Some((15, 64)),
-        F128 => Some((15, 113)),
-        _ => None,
+//! What arith's canonicalization patterns share (upstream `ArithOps.cpp` / `ArithCanonicalization.td`):
+//! reading the IR around an op, making arith ops through each op's `state` (the groups in the order
+//! its declaration has them), and the rewrites several patterns are made of
+
+use mlircontext::{Contains, OperationState, Registry, SSA};
+use mlirformat::arith;
+
+use crate::rewrite::Rewriter;
+
+pub(super) use alloc::vec;
+pub(super) use alloc::vec::Vec;
+pub(super) use mlircontext::{ApFloat, ApInt, Attribute, Const, FloatKind, OpId, Type, ValueId};
+pub(super) use super::_fold::{overflow, pred_of, ArithRegistry, EQ, NE, SGE, SGT, SLE, SLT, UGE, UGT, ULE, ULT};
+
+/// The arith overflow flags of `bits` (1: nsw, 2: nuw) as an attribute
+pub(super) fn overflow_attr<'a>(bits: u8) -> Attribute<'a> {
+    let body = match bits {
+        0 => "<none>",
+        1 => "<nsw>",
+        2 => "<nuw>",
+        _ => "<nsw, nuw>",
     };
-    match (rank(a), rank(b)) {
-        (Some((ea, pa)), Some((eb, pb))) => ea <= eb && pa <= pb,
-        _ => a == b,
-    }
+    Attribute::dialect("arith.overflow", body)
 }
 
-impl<'a> Rewriter<'_, 'a> {
-    fn constant(&mut self, value: Attribute<'a>, ty: Type<'a>) -> ValueId {
-        let c = self.emit(arith::Constant { value, result: ty, ..Default::default() });
-        self.body[c].results[0]
-    }
-
-    fn replace_new(&mut self, op: OpId, with: Boxed<'a>) -> bool {
-        self.replace_box(op, with);
-        true
-    }
+/// An `arith.cmpi` of predicate `pred` (its number, as `pred_of` gives it); mlirformat does not
+/// export the predicate's enum, so it is set as the property it reads from
+pub(super) fn cmpi_op<'a>(pred: i64) -> arith::CmpI<'a> {
+    let mut c = arith::CmpI::default();
+    // a predicate out of range is refused and the default one kept
+    let _ = mlirformat::Op::set_prop(&mut c, "predicate", Some(Attribute::i64(pred)));
+    c
 }
 
-impl<'a> Body<'a> {
-    fn int_attr(&self, v: ValueId) -> Option<(ApInt, Type<'a>)> {
-        let c = Const::try_from(&self.constant_of(v)?).ok()?;
-        (!c.elements).then(|| Some((c.as_int()?, c.ty)))?
-    }
-
-    fn operands2(&self, op: OpId) -> (ValueId, ValueId) {
-        (self[op].operands()[0], self[op].operands()[1])
-    }
-
-    fn elem_width(&self, v: ValueId) -> i64 {
-        self[v].ty.bit_width().map_or(-1, i64::from)
-    }
+/// The zero of type `ty` (a splat of a shaped one) as an attribute
+pub(super) fn zero_attr<'a>(ty: &Type<'a>) -> Option<Attribute<'a>> {
+    super::_fold::zero_of(ty)
 }
 
-type Boxed<'a> = alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>;
+/// The op defining `v`, if it is a `T`
+pub(super) fn def_of<O: Registry + Contains<T>, T>(ssa: &SSA<'_, O>, v: ValueId) -> Option<OpId> {
+    ssa.defining_op(v).filter(|d| ssa.is::<T>(*d))
+}
 
-/// The op defining a value, if it is of one kind (a [`Body::def_of`])
-type Find = for<'b> fn(&Body<'b>, ValueId) -> Option<OpId>;
+pub(super) fn operands2<O: Registry>(ssa: &SSA<'_, O>, op: OpId) -> (ValueId, ValueId) {
+    (ssa.operand(op, 0), ssa.operand(op, 1))
+}
+
+/// The type of the first result of `op`
+pub(super) fn result_ty<'a, O: Registry>(ssa: &SSA<'a, O>, op: OpId) -> Type<'a> {
+    ssa.value_type(ssa.result(op, 0)).clone()
+}
+
+/// The value of `v` if an `arith.constant` defines it
+pub(super) fn constant_of<'a, O: ArithRegistry<'a>>(ssa: &SSA<'a, O>, v: ValueId) -> Option<Attribute<'a>> {
+    def_of::<O, arith::Constant<'a>>(ssa, v).and_then(|d| ssa.get::<arith::Constant<'a>>(d)).map(|c| c.value.clone())
+}
+
+/// The integer `v` is a constant scalar of, with its type
+pub(super) fn int_attr<'a, O: ArithRegistry<'a>>(ssa: &SSA<'a, O>, v: ValueId) -> Option<(ApInt, Type<'a>)> {
+    let c = Const::try_from(&constant_of(ssa, v)?).ok()?;
+    (!c.elements).then(|| Some((c.as_int()?, c.ty)))?
+}
+
+/// The integer `v` is a constant (or a splat) of
+pub(super) fn splat_int<'a, O: ArithRegistry<'a>>(ssa: &SSA<'a, O>, v: ValueId) -> Option<ApInt> {
+    Const::try_from(&constant_of(ssa, v)?).ok()?.as_int()
+}
+
+/// The bit width of the elements of `v`'s type (-1: none)
+pub(super) fn elem_width<O: Registry>(ssa: &SSA<'_, O>, v: ValueId) -> i64 {
+    ssa.value_type(v).bit_width().map_or(-1, i64::from)
+}
+
+/// The property `name` of op `op`
+pub(super) fn prop<'a, O: ArithRegistry<'a>>(ssa: &SSA<'a, O>, op: OpId, name: &str) -> Option<Attribute<'a>> {
+    mlirformat::Registry::prop(ssa.op(op), name)
+}
+
+pub(super) fn fuse_locs<'a, O: Registry>(rw: &mut Rewriter<'_, 'a, O>, ops: &[OpId]) {
+    rw.fuse_locs(ops);
+}
+
+/// An `arith.constant` of `value`, of type `ty`, at the insertion point
+pub(super) fn constant<'a, O: ArithRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, value: Attribute<'a>, ty: Type<'a>) -> ValueId {
+    let state = arith::Constant::state(arith::ConstantParts { result: ty }, Vec::new(), None);
+    rw.put(arith::Constant { value }, state)
+}
+
+/// `op` replaced by the op made of `new` (its struct and its groups)
+pub(super) fn replace_by<'a, O: Registry + Contains<T>, T>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, new: (T, OperationState<'a>)) -> OpId {
+    rw.replace_with(op, new.0, new.1)
+}
+
+/// The op made of `new` at the insertion point; its first result
+pub(super) fn put<'a, O: Registry + Contains<T>, T>(rw: &mut Rewriter<'_, 'a, O>, new: (T, OperationState<'a>)) -> ValueId {
+    rw.put(new.0, new.1)
+}
 
 /// The integer binary ops the combining patterns make
 #[derive(Clone, Copy)]
-enum IntBin {
+pub(super) enum IntBin {
     AddI,
     SubI,
     MulI,
@@ -60,20 +109,29 @@ enum IntBin {
 }
 
 impl IntBin {
-    fn op<'a>(self, l: ValueId, r: ValueId, flags: Attribute<'a>, ty: Type<'a>) -> Boxed<'a> {
+    /// The op of this kind on `l` and `r` at the insertion point; its result
+    pub(super) fn put<'a, O: ArithRegistry<'a>>(self, rw: &mut Rewriter<'_, 'a, O>, l: ValueId, r: ValueId, flags: Attribute<'a>, ty: Type<'a>) -> ValueId {
         match self {
-            Self::AddI => alloc::boxed::Box::new(arith::AddI { lhs: l, rhs: r, overflow_flags: Some(flags), result: ty, ..Default::default() }),
-            Self::SubI => alloc::boxed::Box::new(arith::SubI { lhs: l, rhs: r, overflow_flags: Some(flags), result: ty, ..Default::default() }),
-            Self::MulI => alloc::boxed::Box::new(arith::MulI { lhs: l, rhs: r, overflow_flags: Some(flags), result: ty, ..Default::default() }),
-            Self::XOrI => alloc::boxed::Box::new(arith::XOrI { lhs: l, rhs: r, result: ty, ..Default::default() }),
-            Self::AndI => alloc::boxed::Box::new(arith::AndI { lhs: l, rhs: r, result: ty, ..Default::default() }),
-            Self::OrI => alloc::boxed::Box::new(arith::OrI { lhs: l, rhs: r, result: ty, ..Default::default() }),
+            Self::AddI => rw.put(arith::AddI { overflow_flags: Some(flags), ..Default::default() }, arith::AddI::state(arith::AddIParts { lhs: l, rhs: r, result: ty }, Vec::new(), None)),
+            Self::SubI => rw.put(arith::SubI { overflow_flags: Some(flags), ..Default::default() }, arith::SubI::state(arith::SubIParts { lhs: l, rhs: r, result: ty }, Vec::new(), None)),
+            Self::MulI => rw.put(arith::MulI { overflow_flags: Some(flags), ..Default::default() }, arith::MulI::state(arith::MulIParts { lhs: l, rhs: r, result: ty }, Vec::new(), None)),
+            Self::XOrI => rw.put(arith::XOrI::default(), arith::XOrI::state(arith::XOrIParts { lhs: l, rhs: r, result: ty }, Vec::new(), None)),
+            Self::AndI => rw.put(arith::AndI::default(), arith::AndI::state(arith::AndIParts { lhs: l, rhs: r, result: ty }, Vec::new(), None)),
+            Self::OrI => rw.put(arith::OrI::default(), arith::OrI::state(arith::OrIParts { lhs: l, rhs: r, result: ty }, Vec::new(), None)),
         }
+    }
+
+    /// `op` replaced by the op of this kind on `l` and `r`
+    pub(super) fn replace<'a, O: ArithRegistry<'a>>(self, rw: &mut Rewriter<'_, 'a, O>, op: OpId, l: ValueId, r: ValueId, flags: Attribute<'a>, ty: Type<'a>) -> bool {
+        rw.set_before(op);
+        let v = self.put(rw, l, r, flags, ty);
+        rw.replace_op(op, &[v]);
+        true
     }
 }
 
 #[derive(Clone, Copy)]
-enum ConstFold {
+pub(super) enum ConstFold {
     Add,
     Sub01,
     Sub10,
@@ -83,26 +141,27 @@ enum ConstFold {
     Xor,
 }
 
-struct Combine {
-    inner: Find,
-    inner_const_first: bool,
-    const_on_lhs: bool,
-    fold: ConstFold,
-    merge_flags: bool,
-    new: IntBin,
-    const_first: bool,
+/// `op(inner(x, c0), c1)` (the constants on either side) to `new(x, fold(c0, c1))`, the inner op
+/// a `T`
+pub(super) struct Combine {
+    pub inner_const_first: bool,
+    pub const_on_lhs: bool,
+    pub fold: ConstFold,
+    pub merge_flags: bool,
+    pub new: IntBin,
+    pub const_first: bool,
 }
 
 impl Combine {
-    fn rewrite(&self, rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-        let b = &*rw.body;
-        let (lhs, rhs) = b.operands2(op);
+    pub(super) fn rewrite<'a, O: ArithRegistry<'a> + Contains<T>, T>(&self, rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let (lhs, rhs) = operands2(b, op);
         let (inner_v, c1_v) = if self.const_on_lhs { (rhs, lhs) } else { (lhs, rhs) };
-        let Some(inner) = (self.inner)(b, inner_v) else { return false };
-        let (il, ir) = b.operands2(inner);
+        let Some(inner) = def_of::<O, T>(b, inner_v) else { return false };
+        let (il, ir) = operands2(b, inner);
         let (x, c0_v) = if self.inner_const_first { (ir, il) } else { (il, ir) };
-        let (Some((c0, t0)), Some((c1, t1))) = (b.int_attr(c0_v), b.int_attr(c1_v)) else { return false };
-        let res_ty = b[b[op].results[0]].ty.clone();
+        let (Some((c0, t0)), Some((c1, t1))) = (int_attr(b, c0_v), int_attr(b, c1_v)) else { return false };
+        let res_ty = result_ty(b, op);
         let bitwise = matches!(self.fold, ConstFold::And | ConstFold::Or | ConstFold::Xor);
         if (bitwise || matches!(self.fold, ConstFold::Mul)) && (t0 != res_ty || t1 != res_ty) {
             return false;
@@ -116,52 +175,55 @@ impl Combine {
             ConstFold::Or => c0.or(c1),
             ConstFold::Xor => c0.xor(c1),
         };
-        let flags = if self.merge_flags { overflow_attr(overflow(b[inner].get("overflowFlags").as_ref()) & overflow(b[op].get("overflowFlags").as_ref())) } else { overflow_attr(0) };
+        let flags = if self.merge_flags { overflow_attr(overflow(prop(b, inner, "overflowFlags").as_ref()) & overflow(prop(b, op, "overflowFlags").as_ref())) } else { overflow_attr(0) };
         let first_const = if self.const_on_lhs { c1_v } else { c0_v };
         let mut locs = vec![op];
-        locs.extend(rw.body.def_op(first_const));
+        locs.extend(b.defining_op(first_const));
         rw.fuse_locs(&locs);
         rw.set_before(op);
-        let c = rw.constant(Const::int(value, res_ty.clone()).into(), res_ty);
+        let c = constant(rw, Const::int(value, res_ty.clone()).into(), res_ty);
         let operands = if self.const_first { [c, x] } else { [x, c] };
-        let ty = rw.body.result_ty(op);
-        let new = self.new.op(operands[0], operands[1], flags, ty);
-        rw.replace_new(op, new)
+        let ty = result_ty(rw.ssa(), op);
+        self.new.replace(rw, op, operands[0], operands[1], flags, ty)
     }
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Nneg {
+pub(super) enum Nneg {
     Both,
     Either,
 }
 
 /// `root(ext(x), ext(y))` to `ext(root(x, y))`, the extension unsigned or not
-fn hoist_ext(rw: &mut Rewriter<'_, '_>, op: OpId, root: IntBin, unsigned: bool, nneg: Nneg) -> bool {
-    let b = &*rw.body;
-    let (l, r) = b.operands2(op);
-    let find = |v: ValueId| if unsigned { b.def_of::<arith::ExtUI>(v) } else { b.def_of::<arith::ExtSI>(v) };
+pub(super) fn hoist_ext<'a, O: ArithRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, root: IntBin, unsigned: bool, nneg: Nneg) -> bool {
+    let b = rw.ssa();
+    let (l, r) = operands2(b, op);
+    let find = |v: ValueId| if unsigned { def_of::<O, arith::ExtUI<'a>>(b, v) } else { def_of::<O, arith::ExtSI<'a>>(b, v) };
     let (Some(el), Some(er)) = (find(l), find(r)) else { return false };
-    let (x, y) = (b[el].operands()[0], b[er].operands()[0]);
-    if b[x].ty != b[y].ty {
+    let (x, y) = (b.operand(el, 0), b.operand(er, 0));
+    if b.value_type(x) != b.value_type(y) {
         return false;
     }
-    let ty = b[x].ty.clone();
-    let (nl, nr) = (b[el].get("nonNeg").is_some(), b[er].get("nonNeg").is_some());
+    let ty = b.value_type(x).clone();
+    let (nl, nr) = (prop(b, el, "nonNeg").is_some(), prop(b, er, "nonNeg").is_some());
     let keep = unsigned && if nneg == Nneg::Both { nl && nr } else { nl || nr };
     rw.fuse_locs(&[op, el, er]);
     rw.set_before(op);
-    let inner = root.op(x, y, Attribute::Unit, ty.clone());
-    let inner = rw.emit_box(inner);
-    let inner = rw.body[inner].results[0];
-    let rt = rw.body.result_ty(op);
-    let ext: Boxed<'_> = if unsigned { alloc::boxed::Box::new(arith::ExtUI { input: inner, non_neg: keep, in_ty: ty, out: rt, ..Default::default() }) } else { alloc::boxed::Box::new(arith::ExtSI { input: inner, in_ty: ty, out: rt, ..Default::default() }) };
-    rw.replace_new(op, ext)
+    let inner = root.put(rw, x, y, Attribute::Unit, ty.clone());
+    let rt = result_ty(rw.ssa(), op);
+    if unsigned {
+        let state = arith::ExtUI::state(arith::ExtUIParts { input: inner, in_ty: ty, out: rt }, Vec::new(), None);
+        rw.replace_with(op, arith::ExtUI { non_neg: keep, ..Default::default() }, state);
+    } else {
+        let state = arith::ExtSI::state(arith::ExtSIParts { input: inner, in_ty: ty, out: rt }, Vec::new(), None);
+        rw.replace_with(op, arith::ExtSI::default(), state);
+    }
+    true
 }
 
 /// The casts `collapse` makes of a cast of a cast
 #[derive(Clone, Copy)]
-enum Cast {
+pub(super) enum Cast {
     SIToFP,
     UIToFP,
     IndexCast,
@@ -170,129 +232,134 @@ enum Cast {
     ExtUI,
 }
 
-/// `op` (a cast of the cast `inner` finds) made the one cast `new` of `inner`'s source, or that
-/// source itself without `new`
-fn collapse(rw: &mut Rewriter<'_, '_>, op: OpId, inner: Find, new: Option<Cast>) -> bool {
-    let b = &*rw.body;
-    let Some(i) = inner(b, b[op].operands()[0]) else { return false };
-    let x = b[i].operands()[0];
-    let nneg = b[i].is::<arith::ExtUI>() && b[i].get("nonNeg").is_some();
-    match new {
-        Some(n) => {
-            rw.fuse_locs(&[op, i]);
-            let (xt, rt) = (rw.body[x].ty.clone(), rw.body.result_ty(op));
-            let new: Boxed<'_> = match n {
-                Cast::SIToFP => alloc::boxed::Box::new(arith::SIToFP { input: x, in_ty: xt, out: rt, ..Default::default() }),
-                Cast::UIToFP => alloc::boxed::Box::new(arith::UIToFP { input: x, non_neg: nneg, in_ty: xt, out: rt, ..Default::default() }),
-                Cast::IndexCast => alloc::boxed::Box::new(arith::IndexCast { input: x, in_ty: xt, out: rt, ..Default::default() }),
-                Cast::IndexCastUI => alloc::boxed::Box::new(arith::IndexCastUI { input: x, non_neg: nneg, in_ty: xt, out: rt, ..Default::default() }),
-                Cast::Bitcast => alloc::boxed::Box::new(arith::Bitcast { input: x, in_ty: xt, out: rt, ..Default::default() }),
-                Cast::ExtUI => alloc::boxed::Box::new(arith::ExtUI { input: x, non_neg: nneg, in_ty: xt, out: rt, ..Default::default() }),
-            };
-            rw.replace_new(op, new)
+/// `op` (a cast of a cast, the inner one a `T`) made the one cast `new` of the inner one's
+/// source, or that source itself without `new`
+pub(super) fn collapse<'a, O: ArithRegistry<'a> + Contains<T>, T>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, new: Option<Cast>) -> bool {
+    let b = rw.ssa();
+    let Some(i) = def_of::<O, T>(b, b.operand(op, 0)) else { return false };
+    let x = b.operand(i, 0);
+    let nneg = b.is::<arith::ExtUI<'a>>(i) && prop(b, i, "nonNeg").is_some();
+    let Some(n) = new else {
+        if result_ty(b, op) != *b.value_type(x) {
+            return false;
         }
-        None => {
-            if rw.body[rw.body[op].results[0]].ty != rw.body[x].ty {
-                return false;
-            }
-            rw.replace_op(op, &[x]);
-            true
-        }
-    }
+        rw.replace_op(op, &[x]);
+        return true;
+    };
+    rw.fuse_locs(&[op, i]);
+    let (xt, rt) = (rw.ssa().value_type(x).clone(), result_ty(rw.ssa(), op));
+    match n {
+        Cast::SIToFP => replace_by(rw, op, (arith::SIToFP::default(), arith::SIToFP::state(arith::SIToFPParts { input: x, in_ty: xt, out: rt }, Vec::new(), None))),
+        Cast::UIToFP => replace_by(rw, op, (arith::UIToFP { non_neg: nneg, ..Default::default() }, arith::UIToFP::state(arith::UIToFPParts { input: x, in_ty: xt, out: rt }, Vec::new(), None))),
+        Cast::IndexCast => replace_by(rw, op, (arith::IndexCast::default(), arith::IndexCast::state(arith::IndexCastParts { input: x, in_ty: xt, out: rt }, Vec::new(), None))),
+        Cast::IndexCastUI => replace_by(rw, op, (arith::IndexCastUI { non_neg: nneg, ..Default::default() }, arith::IndexCastUI::state(arith::IndexCastUIParts { input: x, in_ty: xt, out: rt }, Vec::new(), None))),
+        Cast::Bitcast => replace_by(rw, op, (arith::Bitcast::default(), arith::Bitcast::state(arith::BitcastParts { input: x, in_ty: xt, out: rt }, Vec::new(), None))),
+        Cast::ExtUI => replace_by(rw, op, (arith::ExtUI { non_neg: nneg, ..Default::default() }, arith::ExtUI::state(arith::ExtUIParts { input: x, in_ty: xt, out: rt }, Vec::new(), None))),
+    };
+    true
 }
 
-pub struct ArithCanon;
-
-fn extended_to_plain(rw: &mut Rewriter<'_, '_>, op: OpId, plain: IntBin) -> bool {
-    let b = &*rw.body;
-    if !b[b[op].results[1]].uses.is_empty() {
+pub(super) fn extended_to_plain<'a, O: ArithRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, plain: IntBin) -> bool {
+    let b = rw.ssa();
+    if b.has_uses(b.result(op, 1)) {
         return false;
     }
-    let (x, y) = b.operands2(op);
-    let ty = b[b[op].results[0]].ty.clone();
+    let (x, y) = operands2(b, op);
+    let ty = b.value_type(b.result(op, 0)).clone();
     rw.set_before(op);
-    let n = rw.emit_box(plain.op(x, y, overflow_attr(0), ty));
-    let n = rw.body[n].results[0];
+    let n = plain.put(rw, x, y, overflow_attr(0), ty);
     rw.replace_op(op, &[n, x]);
     true
 }
 
-fn cmpi_of_ext(rw: &mut Rewriter<'_, '_>, op: OpId, ext: Find) -> bool {
-    let b = &*rw.body;
-    let (l, r) = b.operands2(op);
-    let (Some(el), Some(er)) = (ext(b, l), ext(b, r)) else { return false };
-    let (a, c) = (b[el].operands()[0], b[er].operands()[0]);
-    let pred = b[op].get("predicate");
-    if b[a].ty != b[c].ty || !matches!(pred_of(pred.as_ref()), Some(EQ | NE)) {
+pub(super) fn cmpi_of_ext<'a, O: ArithRegistry<'a> + Contains<T>, T>(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+    let b = rw.ssa();
+    let (l, r) = operands2(b, op);
+    let (Some(el), Some(er)) = (def_of::<O, T>(b, l), def_of::<O, T>(b, r)) else { return false };
+    let (a, c) = (b.operand(el, 0), b.operand(er, 0));
+    let pred = prop(b, op, "predicate");
+    if b.value_type(a) != b.value_type(c) || !matches!(pred_of(pred.as_ref()), Some(EQ | NE)) {
         return false;
     }
-    rw.fuse_locs(&[op, el, er]);
+    fuse_locs(rw, &[op, el, er]);
     {
-        let (ty, rt) = (rw.body[a].ty.clone(), rw.body.result_ty(op));
-        let p = pred_of(pred.as_ref()).and_then(|p| arith::CmpIPredicate::try_from(p).ok()).expect("predicate");
-        rw.replace_by(op, arith::CmpI { predicate: p, lhs: a, rhs: c, ty, result: rt, ..Default::default() });
+        let (ty, rt) = (rw.ssa().value_type(a).clone(), result_ty(rw.ssa(), op));
+        let p = pred_of(pred.as_ref()).expect("predicate");
+        replace_by(rw, op, (cmpi_op(p), arith::CmpI::state(arith::CmpIParts { lhs: a, rhs: c, ty, result: rt }, Vec::new(), None)));
         true
     }
 }
 
 /// `trunci(ext(x))` to `ext(x)` of the narrower type, the extension unsigned or not
-fn trunc_of_ext(rw: &mut Rewriter<'_, '_>, op: OpId, unsigned: bool) -> bool {
-    let b = &*rw.body;
-    let x0 = b[op].operands()[0];
-    let Some(e) = (if unsigned { b.def_of::<arith::ExtUI>(x0) } else { b.def_of::<arith::ExtSI>(x0) }) else { return false };
-    let x = b[e].operands()[0];
-    let (we, wt, wx) = (b.elem_width(b[e].results[0]), b.elem_width(b[op].results[0]), b.elem_width(x));
+pub(super) fn trunc_of_ext<'a, O: ArithRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, unsigned: bool) -> bool {
+    let b = rw.ssa();
+    let x0 = b.operand(op, 0);
+    let Some(e) = (if unsigned { def_of::<O, arith::ExtUI<'a>>(b, x0) } else { def_of::<O, arith::ExtSI<'a>>(b, x0) }) else { return false };
+    let x = b.operand(e, 0);
+    let (we, wt, wx) = (elem_width(b, b.result(e, 0)), elem_width(b, b.result(op, 0)), elem_width(b, x));
     if !(we > wt && wt > 0 && wt > wx && wx > 0) {
         return false;
     }
-    let nneg = b[e].get("nonNeg").is_some();
-    rw.fuse_locs(&[op, e]);
-    let (xt, rt) = (rw.body[x].ty.clone(), rw.body.result_ty(op));
-    let new: Boxed<'_> = if unsigned { alloc::boxed::Box::new(arith::ExtUI { input: x, non_neg: nneg, in_ty: xt, out: rt, ..Default::default() }) } else { alloc::boxed::Box::new(arith::ExtSI { input: x, in_ty: xt, out: rt, ..Default::default() }) };
-    rw.replace_new(op, new)
+    let nneg = prop(b, e, "nonNeg").is_some();
+    fuse_locs(rw, &[op, e]);
+    let (xt, rt) = (rw.ssa().value_type(x).clone(), result_ty(rw.ssa(), op));
+    if unsigned {
+        replace_by(rw, op, (arith::ExtUI { non_neg: nneg, ..Default::default() }, arith::ExtUI::state(arith::ExtUIParts { input: x, in_ty: xt, out: rt }, Vec::new(), None)));
+    } else {
+        replace_by(rw, op, (arith::ExtSI { ..Default::default() }, arith::ExtSI::state(arith::ExtSIParts { input: x, in_ty: xt, out: rt }, Vec::new(), None)));
+    }
+    true
 }
 
 /// `truncf(itofp(x))` to `itofp(x)` of the narrower type, the conversion unsigned or not
-fn truncf_of_itofp(rw: &mut Rewriter<'_, '_>, op: OpId, unsigned: bool) -> bool {
-    let b = &*rw.body;
-    let x0 = b[op].operands()[0];
-    let Some(fp) = (if unsigned { b.def_of::<arith::UIToFP>(x0) } else { b.def_of::<arith::SIToFP>(x0) }) else { return false };
-    if b[op].get("roundingmode").is_some() {
+pub(super) fn truncf_of_itofp<'a, O: ArithRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, unsigned: bool) -> bool {
+    let b = rw.ssa();
+    let x0 = b.operand(op, 0);
+    let Some(fp) = (if unsigned { def_of::<O, arith::UIToFP<'a>>(b, x0) } else { def_of::<O, arith::SIToFP<'a>>(b, x0) }) else { return false };
+    if prop(b, op, "roundingmode").is_some() {
         return false;
     }
-    let x = b[fp].operands()[0];
-    let nneg = b[fp].get("nonNeg").is_some();
-    rw.fuse_locs(&[op, fp]);
-    let (xt, rt) = (rw.body[x].ty.clone(), rw.body.result_ty(op));
-    let new: Boxed<'_> = if unsigned { alloc::boxed::Box::new(arith::UIToFP { input: x, non_neg: nneg, in_ty: xt, out: rt, ..Default::default() }) } else { alloc::boxed::Box::new(arith::SIToFP { input: x, in_ty: xt, out: rt, ..Default::default() }) };
-    rw.replace_new(op, new)
+    let x = b.operand(fp, 0);
+    let nneg = prop(b, fp, "nonNeg").is_some();
+    fuse_locs(rw, &[op, fp]);
+    let (xt, rt) = (rw.ssa().value_type(x).clone(), result_ty(rw.ssa(), op));
+    if unsigned {
+        replace_by(rw, op, (arith::UIToFP { non_neg: nneg, ..Default::default() }, arith::UIToFP::state(arith::UIToFPParts { input: x, in_ty: xt, out: rt }, Vec::new(), None)));
+    } else {
+        replace_by(rw, op, (arith::SIToFP { ..Default::default() }, arith::SIToFP::state(arith::SIToFPParts { input: x, in_ty: xt, out: rt }, Vec::new(), None)));
+    }
+    true
 }
 
 /// `op(negf(x), negf(y))` to `op(x, y)`, `op` a mulf (`mul`) or a divf
-fn negf_pair(rw: &mut Rewriter<'_, '_>, op: OpId, mul: bool) -> bool {
-    let b = &*rw.body;
-    let (l, r) = b.operands2(op);
-    let (Some(nl), Some(nr)) = (b.def_of::<arith::NegF>(l), b.def_of::<arith::NegF>(r)) else { return false };
-    let (x, y) = (b[nl].operands()[0], b[nr].operands()[0]);
-    if b[x].ty != b[y].ty || b[op].get("roundingmode").is_some() {
+pub(super) fn negf_pair<'a, O: ArithRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId, mul: bool) -> bool {
+    let b = rw.ssa();
+    let (l, r) = operands2(b, op);
+    let (Some(nl), Some(nr)) = (def_of::<O, arith::NegF<'a>>(b, l), def_of::<O, arith::NegF<'a>>(b, r)) else { return false };
+    let (x, y) = (b.operand(nl, 0), b.operand(nr, 0));
+    if b.value_type(x) != b.value_type(y) || prop(b, op, "roundingmode").is_some() {
         return false;
     }
-    let fmf = b[op].get("fastmath");
-    rw.fuse_locs(&[op, nl, nr]);
-    let ty = rw.body.result_ty(op);
-    let new: Boxed<'_> = if mul { alloc::boxed::Box::new(arith::MulF { lhs: x, rhs: y, fastmath: fmf, result: ty, ..Default::default() }) } else { alloc::boxed::Box::new(arith::DivF { lhs: x, rhs: y, fastmath: fmf, result: ty, ..Default::default() }) };
-    rw.replace_new(op, new)
+    let fmf = prop(b, op, "fastmath");
+    fuse_locs(rw, &[op, nl, nr]);
+    let ty = result_ty(rw.ssa(), op);
+    if mul {
+        replace_by(rw, op, (arith::MulF { fastmath: fmf, ..Default::default() }, arith::MulF::state(arith::MulFParts { lhs: x, rhs: y, result: ty }, Vec::new(), None)));
+    } else {
+        replace_by(rw, op, (arith::DivF { fastmath: fmf, ..Default::default() }, arith::DivF::state(arith::DivFParts { lhs: x, rhs: y, result: ty }, Vec::new(), None)));
+    }
+    true
 }
 
-fn cmpf_int_to_fp_const(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
-    let b = &*rw.body;
-    let (l, r) = b.operands2(op);
-    let Some(rc) = b.constant_of(r).and_then(|a| Const::try_from(&a).ok()).filter(|c| !c.elements) else { return false };
+pub(super) fn cmpf_int_to_fp_const<'a, O: ArithRegistry<'a>>(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+    let b = rw.ssa();
+    let (l, r) = operands2(b, op);
+    let Some(rc) = constant_of(b, r).and_then(|a| Const::try_from(&a).ok()).filter(|c| !c.elements) else { return false };
     let Some(rhs) = rc.as_float() else { return false };
     if rhs.is_nan() {
         return false;
     }
-    let Type::Float(fk) = b[r].ty else { return false };
+    let &Type::Float(fk) = b.value_type(r) else { return false };
     let mantissa: i32 = match fk {
         FloatKind::F16 => 11,
         FloatKind::BF16 => 8,
@@ -301,14 +368,14 @@ fn cmpf_int_to_fp_const(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
         FloatKind::F64 => 53,
         _ => return false,
     };
-    let (unsigned, x) = if let Some(si) = b.def_of::<arith::SIToFP>(l) {
-        (false, b[si].operands()[0])
-    } else if let Some(ui) = b.def_of::<arith::UIToFP>(l) {
-        (true, b[ui].operands()[0])
+    let (unsigned, x) = if let Some(si) = def_of::<O, arith::SIToFP<'a>>(b, l) {
+        (false, b.operand(si, 0))
+    } else if let Some(ui) = def_of::<O, arith::UIToFP<'a>>(b, l) {
+        (true, b.operand(ui, 0))
     } else {
         return false;
     };
-    let Type::Integer { width, .. } = b[x].ty else { return false };
+    let &Type::Integer { width, .. } = b.value_type(x) else { return false };
     if width > 64 {
         return false;
     }
@@ -335,15 +402,15 @@ fn cmpf_int_to_fp_const(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
             }
         }
     }
-    let Some(fpred) = pred_of(b[op].get("predicate").as_ref()) else { return false };
-    let constant = |rw: &mut Rewriter<'_, '_>, v: bool| {
-        let t = rw.replace_by(op, arith::Constant { value: Attribute::Bool(v), result: Type::I1, ..Default::default() });
+    let Some(fpred) = pred_of(prop(b, op, "predicate").as_ref()) else { return false };
+    let fixed = |rw: &mut Rewriter<'_, 'a, O>, v: bool| {
+        let t = replace_by(rw, op, (arith::Constant { value: Attribute::Bool(v), ..Default::default() }, arith::Constant::state(arith::ConstantParts { result: Type::I1 }, Vec::new(), None)));
         let _ = t;
         true
     };
     let mut pred = match fpred {
-        7 => return constant(rw, true),
-        14 => return constant(rw, false),
+        7 => return fixed(rw, true),
+        14 => return fixed(rw, false),
         1 | 8 => EQ,
         2 | 9 => if unsigned { UGT } else { SGT },
         3 | 10 => if unsigned { UGE } else { SGE },
@@ -360,17 +427,17 @@ fn cmpf_int_to_fp_const(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     let w = width;
     if !unsigned {
         if to_f(ApInt::signed_max(w), true) < rv {
-            return constant(rw, matches!(pred, NE | SLT | SLE));
+            return fixed(rw, matches!(pred, NE | SLT | SLE));
         }
         if to_f(ApInt::signed_min(w), true) > rv {
-            return constant(rw, matches!(pred, NE | SGT | SGE));
+            return fixed(rw, matches!(pred, NE | SGT | SGE));
         }
     } else {
         if to_f(ApInt::all_ones(w), false) < rv {
-            return constant(rw, matches!(pred, NE | ULT | ULE));
+            return fixed(rw, matches!(pred, NE | ULT | ULE));
         }
         if 0.0 > rv {
-            return constant(rw, matches!(pred, NE | UGT | UGE));
+            return fixed(rw, matches!(pred, NE | UGT | UGE));
         }
     }
     let t = libm::trunc(rv);
@@ -382,72 +449,28 @@ fn cmpf_int_to_fp_const(rw: &mut Rewriter<'_, '_>, op: OpId) -> bool {
     if rv != 0.0 && to_f(rhs_int, !unsigned) != rv {
         let neg = rhs.is_negative();
         match pred {
-            NE => return constant(rw, true),
-            EQ => return constant(rw, false),
-            ULE if neg => return constant(rw, false),
+            NE => return fixed(rw, true),
+            EQ => return fixed(rw, false),
+            ULE if neg => return fixed(rw, false),
             SLE if neg => pred = SLT,
-            ULT if neg => return constant(rw, false),
+            ULT if neg => return fixed(rw, false),
             ULT => pred = ULE,
             SLT if !neg => pred = SLE,
-            UGT if neg => return constant(rw, true),
+            UGT if neg => return fixed(rw, true),
             SGT if neg => pred = SGE,
-            UGE if neg => return constant(rw, true),
+            UGE if neg => return fixed(rw, true),
             UGE => pred = UGT,
             SGE if !neg => pred = SGT,
             _ => {}
         }
     }
-    let ity = b[x].ty.clone();
+    let ity = b.value_type(x).clone();
     rw.set_before(op);
-    let c = rw.constant(Const::int(rhs_int, ity.clone()).into(), ity);
+    let c = constant(rw, Const::int(rhs_int, ity.clone()).into(), ity);
     {
-        let (ty, rt) = (rw.body[x].ty.clone(), rw.body.result_ty(op));
-        rw.replace_by(op, arith::CmpI { predicate: arith::CmpIPredicate::try_from(pred).expect("case"), lhs: x, rhs: c, ty, result: rt, ..Default::default() });
+        let (ty, rt) = (rw.ssa().value_type(x).clone(), result_ty(rw.ssa(), op));
+        replace_by(rw, op, (cmpi_op(pred), arith::CmpI::state(arith::CmpIParts { lhs: x, rhs: c, ty, result: rt }, Vec::new(), None)));
         true
     }
 }
 
-impl ArithCanon {
-    pub fn materialize<'a>(value: &Attribute<'a>, ty: &Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
-        if value.is_poison() {
-            return Some(alloc::boxed::Box::new(mlirformat::ub::PoisonOp { value: Some(value.clone()), result: ty.clone(), ..Default::default() }));
-        }
-        let typed = match value {
-            Attribute::Bool(_) => Some(Type::I1),
-            Attribute::Int { ty, .. } | Attribute::Float { ty, .. } => ty.clone(),
-            Attribute::Builtin { name, ty, .. } if matches!(&**name, "dense" | "dense_resource" | "sparse") => ty.clone(),
-            _ => None,
-        }?;
-        if typed != *ty || matches!(ty.element_type(), Type::Integer { signedness, .. } if *signedness != mlirformat::Signedness::Signless) {
-            return None;
-        }
-        Some(alloc::boxed::Box::new(arith::Constant { value: value.clone(), result: ty.clone(), ..Default::default() }))
-    }
-
-    pub fn canonicalization(set: &mut crate::PatternSet) {
-        set.add(AddIAddConstant).add(AddISubConstantRHS).add(AddISubConstantLHS).add(AddIMulNegativeOneRhs).add(AddIMulNegativeOneLhs);
-        set.add(AddUIExtendedToAddI);
-        set.add(SubUIExtendedToSubI);
-        set.add(SubIRHSAddConstant).add(SubILHSAddConstant).add(SubIRHSSubConstantRHS).add(SubIRHSSubConstantLHS).add(SubILHSSubConstantRHS).add(SubILHSSubConstantLHS).add(SubISubILHSRHSLHS);
-        set.add(MulIMulIConstant);
-        set.add(MulSIExtendedToMulI).add(MulSIExtendedRHSOne);
-        set.add(MulUIExtendedToMulI);
-        set.add(XOrIXOrIConstant).add(XOrINotCmpI).add(XOrIOfExtUI).add(XOrIOfExtSI);
-        set.add(SubFOfNegZero);
-        set.add(MulFOfNegF);
-        set.add(DivFOfNegF);
-        set.add(ExtSIOfExtUI);
-        set.add(TruncIExtSIToExtSI).add(TruncIExtUIToExtUI).add(TruncIShrSIToTrunciShrUI);
-        set.add(TruncFSIToFPToSIToFP).add(TruncFUIToFPToUIToFP);
-        set.add(AndIAndIConstant).add(AndOfExtUI).add(AndOfExtSI);
-        set.add(OrIOrIConstant).add(OrOfExtUI).add(OrOfExtSI);
-        set.add(UIToFPOfExtUI);
-        set.add(SIToFPOfExtSI).add(SIToFPOfExtUI);
-        set.add(IndexCastOfExtSI);
-        set.add(IndexCastUIOfExtUI);
-        set.add(BitcastOfBitcast);
-        set.add(CmpIExtSI).add(CmpIExtUI);
-        set.add(CmpFIntToFPConst);
-        set.add(RedundantSelectFalse).add(RedundantSelectTrue).add(SelectNotCond).add(SelectI1ToNot).add(SelectCmpIToMinMax).add(SelectToExtUI);
-    }
-}

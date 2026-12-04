@@ -1,10 +1,13 @@
 //! `arith.index_castui`: its fold (upstream `IndexCastUIOp::fold`), in `_fold.rs` with the other arith ops'
 
 use mlircontext::{OpId, SSA};
-use mlirformat::arith::IndexCastUI;
+use mlirformat::arith::{self, IndexCastUI};
 
 use super::_fold::{ArithFold, ArithRegistry, Folder};
-use crate::rewrite::{Fold, FoldResult, Operands};
+use mlircontext::Contains;
+
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Fold, FoldResult, Operands, Pattern, Rewriter};
 
 impl<'a, O: ArithRegistry<'a> + mlircontext::Contains<IndexCastUI<'a>>> Fold<'a, O> for IndexCastUI<'a> {
     fn fold(ssa: &mut SSA<'a, O>, op: OpId, c: Operands<'_, 'a>) -> FoldResult<'a> {
@@ -12,9 +15,24 @@ impl<'a, O: ArithRegistry<'a> + mlircontext::Contains<IndexCastUI<'a>>> Fold<'a,
     }
 }
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+impl<'a, O: ArithRegistry<'a>> Canonicalize<'a, O> for arith::IndexCastUI<'a> {
+    type Patterns = (IndexCastUIOfExtUI, ());
+}
 
-    #[rewrite(arith::IndexCastUI, benefit = 2, name = "IndexCastUIOfExtUI")]
-    fn index_cast_ui_of_ext_ui<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::IndexCastUI<'a>) -> bool {
-        collapse(rw, op, |b, v| b.def_of::<arith::ExtUI>(v), Some(Cast::IndexCastUI))
+// ---- canonicalization patterns ----
+
+/// `IndexCastUIOfExtUI` (upstream's canonicalization pattern of the name)
+pub struct IndexCastUIOfExtUI;
+
+impl<'a, O: ArithRegistry<'a>> Pattern<'a, O> for IndexCastUIOfExtUI {
+    const NAME: &'static str = "IndexCastUIOfExtUI";
+    const BENEFIT: u16 = 2;
+
+    fn matches(op: &O) -> bool {
+        Contains::<arith::IndexCastUI<'a>>::as_op(op).is_some()
     }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        collapse::<O, arith::ExtUI<'a>>(rw, op, Some(Cast::IndexCastUI))
+    }
+}

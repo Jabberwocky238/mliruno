@@ -1,10 +1,13 @@
 //! `arith.addui_extended`: its fold (upstream `AddUIExtendedOp::fold`), in `_fold.rs` with the other arith ops'
 
 use mlircontext::{OpId, SSA};
-use mlirformat::arith::AddUIExtended;
+use mlirformat::arith::{self, AddUIExtended};
 
 use super::_fold::{ArithFold, ArithRegistry, Folder};
-use crate::rewrite::{Fold, FoldResult, Operands};
+use mlircontext::Contains;
+
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Fold, FoldResult, Operands, Pattern, Rewriter};
 
 impl<'a, O: ArithRegistry<'a> + mlircontext::Contains<AddUIExtended<'a>>> Fold<'a, O> for AddUIExtended<'a> {
     fn fold(ssa: &mut SSA<'a, O>, op: OpId, c: Operands<'_, 'a>) -> FoldResult<'a> {
@@ -12,9 +15,23 @@ impl<'a, O: ArithRegistry<'a> + mlircontext::Contains<AddUIExtended<'a>>> Fold<'
     }
 }
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+impl<'a, O: ArithRegistry<'a>> Canonicalize<'a, O> for arith::AddUIExtended<'a> {
+    type Patterns = (AddUIExtendedToAddI, ());
+}
 
-    #[rewrite(arith::AddUIExtended, name = "AddUIExtendedToAddI")]
-    fn add_ui_extended_to_add_i<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::AddUIExtended<'a>) -> bool {
+// ---- canonicalization patterns ----
+
+/// `AddUIExtendedToAddI` (upstream's canonicalization pattern of the name)
+pub struct AddUIExtendedToAddI;
+
+impl<'a, O: ArithRegistry<'a>> Pattern<'a, O> for AddUIExtendedToAddI {
+    const NAME: &'static str = "AddUIExtendedToAddI";
+
+    fn matches(op: &O) -> bool {
+        Contains::<arith::AddUIExtended<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
         extended_to_plain(rw, op, IntBin::AddI)
     }
+}

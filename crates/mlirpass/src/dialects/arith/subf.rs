@@ -1,10 +1,13 @@
 //! `arith.subf`: its fold (upstream `SubFOp::fold`), in `_fold.rs` with the other arith ops'
 
 use mlircontext::{OpId, SSA};
-use mlirformat::arith::SubF;
+use mlirformat::arith::{self, SubF};
 
 use super::_fold::{ArithFold, ArithRegistry, Folder};
-use crate::rewrite::{Fold, FoldResult, Operands};
+use mlircontext::Contains;
+
+use super::_canonicalize::*;
+use crate::rewrite::{Canonicalize, Fold, FoldResult, Operands, Pattern, Rewriter};
 
 impl<'a, O: ArithRegistry<'a> + mlircontext::Contains<SubF<'a>>> Fold<'a, O> for SubF<'a> {
     fn fold(ssa: &mut SSA<'a, O>, op: OpId, c: Operands<'_, 'a>) -> FoldResult<'a> {
@@ -12,21 +15,35 @@ impl<'a, O: ArithRegistry<'a> + mlircontext::Contains<SubF<'a>>> Fold<'a, O> for
     }
 }
 
-// ---- canonicalization patterns: legacy code moved here as it was, to port onto SSA<O> ----
+impl<'a, O: ArithRegistry<'a>> Canonicalize<'a, O> for arith::SubF<'a> {
+    type Patterns = (SubFOfNegZero, ());
+}
 
-    #[rewrite(arith::SubF, name = "SubFOfNegZero")]
-    fn sub_f_of_neg_zero<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: arith::SubF<'a>) -> bool {
-        let b = &*rw.body;
-        let (c, x) = b.operands2(op);
-        if b[op].get("roundingmode").is_some() {
+// ---- canonicalization patterns ----
+
+/// `SubFOfNegZero` (upstream's canonicalization pattern of the name)
+pub struct SubFOfNegZero;
+
+impl<'a, O: ArithRegistry<'a>> Pattern<'a, O> for SubFOfNegZero {
+    const NAME: &'static str = "SubFOfNegZero";
+
+    fn matches(op: &O) -> bool {
+        Contains::<arith::SubF<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let (c, x) = operands2(b, op);
+        if prop(b, op, "roundingmode").is_some() {
             return false;
         }
-        let neg_zero = b.constant_of(c).and_then(|a| Const::try_from(&a).ok()).and_then(|k| k.as_float()).is_some_and(|f| f.is_zero() && f.is_negative());
+        let neg_zero = constant_of(b, c).and_then(|a| Const::try_from(&a).ok()).and_then(|k| k.as_float()).is_some_and(|f| f.is_zero() && f.is_negative());
         if !neg_zero {
             return false;
         }
-        let fmf = b[op].get("fastmath");
-        let ty = rw.body.result_ty(op);
-        rw.replace_by(op, arith::NegF { operand: x, fastmath: fmf, result: ty, ..Default::default() });
+        let fmf = prop(b, op, "fastmath");
+        let ty = result_ty(rw.ssa(), op);
+        replace_by(rw, op, (arith::NegF { fastmath: fmf, ..Default::default() }, arith::NegF::state(arith::NegFParts { operand: x, result: ty }, Vec::new(), None)));
         true
     }
+}
