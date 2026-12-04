@@ -9,7 +9,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 /// of the `scf.while` construct. If its first argument is true, the "after"
 /// region of `scf.while` is executed, with the remaining arguments forwarded
 /// to the entry block of the region. Otherwise, the loop terminates.
-#[mlir::op("scf.condition", format = "`(` $condition `)` attr-dict ($args^ `:` type($args))?")]
+#[mlir::op("scf.condition", format = "`(` $condition `)` attr-dict ($args^ `:` type($args))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [crate::dialects::scf_ops::While], IsTerminator), effects())]
 pub struct ConditionOp<'a> {
     #[slot(condition_ty)]
     pub condition: ValueId,
@@ -186,7 +186,7 @@ pub struct ConditionOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("scf.forall", results(results))]
+#[mlir::op("scf.forall", results(results), traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasParallelRegion, HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = InParallelOp))]
 pub struct ForallOp<'a> {
     #[slot(dynamic_lower_bound_ty, name = "dynamicLowerBound")]
     pub dynamic_lower_bound: Vec<ValueId>,
@@ -225,7 +225,7 @@ pub struct ForallOp<'a> {
 /// The result number corresponds to the position of the op in the terminator.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("scf.forall.in_parallel")]
+#[mlir::op("scf.forall.in_parallel", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasOnlyGraphRegion, HasParent = [ForallOp], IsTerminator, NoTerminator, ReturnLike, SingleBlock), effects())]
 pub struct InParallelOp<'a> {
     pub region: RegionId,
 }
@@ -285,7 +285,7 @@ pub struct InParallelOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("scf.parallel", results(results))]
+#[mlir::op("scf.parallel", results(results), traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasParallelRegion, HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = ReduceOp))]
 pub struct ParallelOp<'a> {
     #[slot(lower_bound_ty, name = "lowerBound")]
     pub lower_bound: Vec<ValueId>,
@@ -338,7 +338,7 @@ pub struct ParallelOp<'a> {
 ///     scf.reduce.return %res : f32
 /// }
 /// ```
-#[mlir::op("scf.reduce", format = "(`(` $operands^ `:` type($operands) `)`)? $reductions attr-dict")]
+#[mlir::op("scf.reduce", format = "(`(` $operands^ `:` type($operands) `)`)? $reductions attr-dict", traits(HasParent = [ParallelOp], HasRecursiveMemoryEffects, IsTerminator))]
 pub struct ReduceOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
@@ -357,7 +357,7 @@ pub struct ReduceOp<'a> {
 /// ```mlir
 /// scf.reduce.return %res : f32
 /// ```
-#[mlir::op("scf.reduce.return", format = "$result attr-dict `:` type($result)")]
+#[mlir::op("scf.reduce.return", format = "$result attr-dict `:` type($result)", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [ReduceOp], IsTerminator), effects())]
 pub struct ReduceReturnOp<'a> {
     #[slot(result_ty)]
     pub result: ValueId,
@@ -375,7 +375,7 @@ pub struct ReduceReturnOp<'a> {
 /// left out in the custom syntax and the builders will insert one implicitly.
 /// Otherwise, it has to be present in the syntax to indicate which values are
 /// yielded.
-#[mlir::op("scf.yield", format = "attr-dict ($results^ `:` type($results))?")]
+#[mlir::op("scf.yield", format = "attr-dict ($results^ `:` type($results))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [crate::dialects::scf_ops::ExecuteRegion, crate::dialects::scf_ops::For, crate::dialects::scf_ops::If, crate::dialects::scf_ops::IndexSwitch, crate::dialects::scf_ops::While], IsTerminator, ReturnLike), effects())]
 pub struct YieldOp<'a> {
     #[slot(results_ty)]
     pub results: Vec<ValueId>,

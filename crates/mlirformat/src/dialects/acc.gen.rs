@@ -28,7 +28,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 ///     acc.terminator
 ///   }
 /// ```
-#[mlir::op("acc.atomic.capture", format = "oilist( `if` `(` $ifCond `)` ) $region attr-dict")]
+#[mlir::op("acc.atomic.capture", format = "oilist( `if` `(` $ifCond `)` ) $region attr-dict", traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = TerminatorOp))]
 pub struct AtomicCaptureOp<'a> {
     #[slot(if_cond_ty, name = "ifCond")]
     pub if_cond: Vec<ValueId>,
@@ -80,7 +80,7 @@ pub struct AtomicReadOp<'a> {
 /// the core update operation is directly translated like regular operations by
 /// the host dialect. The front-end must handle semantic checks for allowed
 /// operations.
-#[mlir::op("acc.atomic.update", format = "oilist( `if` `(` $ifCond `)` ) $x `:` type($x) $region attr-dict")]
+#[mlir::op("acc.atomic.update", format = "oilist( `if` `(` $ifCond `)` ) $x `:` type($x) $region attr-dict", traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = YieldOp), effects(read(operand = 0), write(operand = 0)))]
 pub struct AtomicUpdateOp<'a> {
     #[slot(x_ty)]
     pub x: ValueId,
@@ -148,7 +148,7 @@ pub struct AtomicWriteOp<'a> {
 /// The async values attached to the data entry operation imply that the data
 /// action applies to all device types specified by the device_type clauses
 /// using the activity queues on these devices as defined by the async values.
-#[mlir::op("acc.attach", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var))]
+#[mlir::op("acc.attach", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var), traits(AttrSizedOperandSegments), effects(custom))]
 pub struct AttachOp<'a> {
     #[slot(var_ty)]
     pub var: ValueId,
@@ -217,7 +217,7 @@ pub struct AttachOp<'a> {
 /// The async values attached to the data entry operation imply that the data
 /// action applies to all device types specified by the device_type clauses
 /// using the activity queues on these devices as defined by the async values.
-#[mlir::op("acc.cache", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var))]
+#[mlir::op("acc.cache", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var), traits(AttrSizedOperandSegments), effects(custom))]
 pub struct CacheOp<'a> {
     #[slot(var_ty)]
     pub var: ValueId,
@@ -286,7 +286,7 @@ pub struct CacheOp<'a> {
 /// The async values attached to the data entry operation imply that the data
 /// action applies to all device types specified by the device_type clauses
 /// using the activity queues on these devices as defined by the async values.
-#[mlir::op("acc.copyin", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var))]
+#[mlir::op("acc.copyin", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var), traits(AttrSizedOperandSegments), effects(custom))]
 pub struct CopyinOp<'a> {
     #[slot(var_ty)]
     pub var: ValueId,
@@ -348,7 +348,7 @@ pub struct CopyinOp<'a> {
 /// The async values attached to the data exit operation imply that the data
 /// action applies to all device types specified by the device_type clauses
 /// using the activity queues on these devices as defined by the async values.
-#[mlir::op("acc.copyout", format = "custom<AccVar>($accVar, type($accVar)) (`bounds` `(` $bounds^ `)` )? (`async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly)^)? `to` custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) attr-dict")]
+#[mlir::op("acc.copyout", format = "custom<AccVar>($accVar, type($accVar)) (`bounds` `(` $bounds^ `)` )? (`async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly)^)? `to` custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) attr-dict", traits(AttrSizedOperandSegments), effects(custom))]
 pub struct CopyoutOp<'a> {
     #[slot(acc_var_ty, name = "accVar")]
     pub acc_var: ValueId,
@@ -414,7 +414,7 @@ pub struct CopyoutOp<'a> {
 /// The async values attached to the data entry operation imply that the data
 /// action applies to all device types specified by the device_type clauses
 /// using the activity queues on these devices as defined by the async values.
-#[mlir::op("acc.create", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var))]
+#[mlir::op("acc.create", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var), traits(AttrSizedOperandSegments), effects(custom))]
 pub struct CreateOp<'a> {
     #[slot(var_ty)]
     pub var: ValueId,
@@ -491,7 +491,7 @@ pub struct CreateOp<'a> {
 /// ```mlir
 /// acc.bounds lb(1) ub(9) extent(9) startIdx(1) stride(1)
 /// ```
-#[mlir::op("acc.bounds", format = "oilist( `lowerbound` `(` $lowerbound `:` type($lowerbound) `)` | `upperbound` `(` $upperbound `:` type($upperbound) `)` | `extent` `(` $extent `:` type($extent) `)` | `stride` `(` $stride `:` type($stride) `)` | `startIdx` `(` $startIdx `:` type($startIdx) `)` ) attr-dict", results(result))]
+#[mlir::op("acc.bounds", format = "oilist( `lowerbound` `(` $lowerbound `:` type($lowerbound) `)` | `upperbound` `(` $upperbound `:` type($upperbound) `)` | `extent` `(` $extent `:` type($extent) `)` | `stride` `(` $stride `:` type($stride) `)` | `startIdx` `(` $startIdx `:` type($startIdx) `)` ) attr-dict", results(result), traits(AttrSizedOperandSegments), effects())]
 pub struct DataBoundsOp<'a> {
     #[slot(lowerbound_ty)]
     pub lowerbound: Vec<ValueId>,
@@ -534,7 +534,7 @@ pub struct DataBoundsOp<'a> {
 /// `async` and `wait` operands are supported with `device_type` information.
 /// They should only be accessed by the extra provided getters. If modified,
 /// the corresponding `device_type` attributes must be modified as well.
-#[mlir::op("acc.data", format = "oilist( `if` `(` $ifCond `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` | `wait` `` custom<WaitClause>($waitOperands, type($waitOperands), $waitOperandsDeviceType, $waitOperandsSegments, $hasWaitDevnum, $waitOnly) ) $region attr-dict-with-keyword")]
+#[mlir::op("acc.data", format = "oilist( `if` `(` $ifCond `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` | `wait` `` custom<WaitClause>($waitOperands, type($waitOperands), $waitOperandsDeviceType, $waitOperandsSegments, $hasWaitDevnum, $waitOnly) ) $region attr-dict-with-keyword", traits(AttrSizedOperandSegments, HasRecursiveMemoryEffects), effects(write(op, resource = "ConstructResource"), read(op, resource = "CurrentDeviceIdResource")))]
 pub struct DataOp<'a> {
     #[slot(if_cond_ty, name = "ifCond")]
     pub if_cond: Vec<ValueId>,
@@ -600,7 +600,7 @@ pub struct DataOp<'a> {
 /// The async values attached to the data entry operation imply that the data
 /// action applies to all device types specified by the device_type clauses
 /// using the activity queues on these devices as defined by the async values.
-#[mlir::op("acc.declare_device_resident", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var))]
+#[mlir::op("acc.declare_device_resident", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var), traits(AttrSizedOperandSegments), effects(custom))]
 pub struct DeclareDeviceResidentOp<'a> {
     #[slot(var_ty)]
     pub var: ValueId,
@@ -647,7 +647,7 @@ pub struct DeclareDeviceResidentOp<'a> {
 /// %0 = acc.create varPtr(%a : !llvm.ptr) -> !llvm.ptr
 /// acc.declare_enter dataOperands(%0 : !llvm.ptr)
 /// ```
-#[mlir::op("acc.declare_enter", format = "oilist( `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` ) attr-dict-with-keyword", results(token))]
+#[mlir::op("acc.declare_enter", format = "oilist( `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` ) attr-dict-with-keyword", results(token), effects(write(op, resource = "ConstructResource"), read(op, resource = "CurrentDeviceIdResource")))]
 pub struct DeclareEnterOp<'a> {
     #[slot(data_clause_operands_ty, name = "dataClauseOperands")]
     pub data_clause_operands: Vec<ValueId>,
@@ -669,7 +669,7 @@ pub struct DeclareEnterOp<'a> {
 /// acc.declare_exit dataOperands(%0 : !llvm.ptr)
 /// acc.delete accPtr(%0 : !llvm.ptr) {dataClause = #acc<data_clause declare_device_resident>}
 /// ```
-#[mlir::op("acc.declare_exit", format = "oilist( `token` `(` $token `)` | `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` ) attr-dict-with-keyword")]
+#[mlir::op("acc.declare_exit", format = "oilist( `token` `(` $token `)` | `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` ) attr-dict-with-keyword", traits(AttrSizedOperandSegments), effects(write(op, resource = "ConstructResource"), read(op, resource = "CurrentDeviceIdResource")))]
 pub struct DeclareExitOp<'a> {
     #[slot(token_ty)]
     pub token: Vec<ValueId>,
@@ -714,7 +714,7 @@ pub struct DeclareExitOp<'a> {
 /// The async values attached to the data entry operation imply that the data
 /// action applies to all device types specified by the device_type clauses
 /// using the activity queues on these devices as defined by the async values.
-#[mlir::op("acc.declare_link", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var))]
+#[mlir::op("acc.declare_link", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var), traits(AttrSizedOperandSegments), effects(custom))]
 pub struct DeclareLinkOp<'a> {
     #[slot(var_ty)]
     pub var: ValueId,
@@ -762,7 +762,7 @@ pub struct DeclareLinkOp<'a> {
 ///   // implicit region
 /// }
 /// ```
-#[mlir::op("acc.declare", format = "`dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` $region attr-dict-with-keyword")]
+#[mlir::op("acc.declare", format = "`dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` $region attr-dict-with-keyword", traits(HasRecursiveMemoryEffects), effects(write(op, resource = "ConstructResource")))]
 pub struct DeclareOp<'a> {
     #[slot(data_clause_operands_ty, name = "dataClauseOperands")]
     pub data_clause_operands: Vec<ValueId>,
@@ -796,7 +796,7 @@ pub struct DeclareOp<'a> {
 /// The async values attached to the data exit operation imply that the data
 /// action applies to all device types specified by the device_type clauses
 /// using the activity queues on these devices as defined by the async values.
-#[mlir::op("acc.delete", format = "custom<AccVar>($accVar, type($accVar)) (`bounds` `(` $bounds^ `)` )? (`async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly)^)? attr-dict")]
+#[mlir::op("acc.delete", format = "custom<AccVar>($accVar, type($accVar)) (`bounds` `(` $bounds^ `)` )? (`async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly)^)? attr-dict", traits(AttrSizedOperandSegments), effects(custom))]
 pub struct DeleteOp<'a> {
     #[slot(acc_var_ty, name = "accVar")]
     pub acc_var: ValueId,
@@ -849,7 +849,7 @@ pub struct DeleteOp<'a> {
 /// The async values attached to the data exit operation imply that the data
 /// action applies to all device types specified by the device_type clauses
 /// using the activity queues on these devices as defined by the async values.
-#[mlir::op("acc.detach", format = "custom<AccVar>($accVar, type($accVar)) (`bounds` `(` $bounds^ `)` )? (`async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly)^)? attr-dict")]
+#[mlir::op("acc.detach", format = "custom<AccVar>($accVar, type($accVar)) (`bounds` `(` $bounds^ `)` )? (`async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly)^)? attr-dict", traits(AttrSizedOperandSegments), effects(custom))]
 pub struct DetachOp<'a> {
     #[slot(acc_var_ty, name = "accVar")]
     pub acc_var: ValueId,
@@ -910,7 +910,7 @@ pub struct DetachOp<'a> {
 /// The async values attached to the data entry operation imply that the data
 /// action applies to all device types specified by the device_type clauses
 /// using the activity queues on these devices as defined by the async values.
-#[mlir::op("acc.deviceptr", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var))]
+#[mlir::op("acc.deviceptr", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var), traits(AttrSizedOperandSegments), effects(custom))]
 pub struct DevicePtrOp<'a> {
     #[slot(var_ty)]
     pub var: ValueId,
@@ -954,7 +954,7 @@ pub struct DevicePtrOp<'a> {
 /// ```mlir
 /// acc.enter_data create(%d1 : memref<10xf32>) attributes {async}
 /// ```
-#[mlir::op("acc.enter_data", format = "oilist( `if` `(` $ifCond `)` | `async` `` custom<OperandWithKeywordOnly>($asyncOperand, type($asyncOperand), $async) | `wait_devnum` `(` $waitDevnum `:` type($waitDevnum) `)` | `wait` `` custom<OperandsWithKeywordOnly>($waitOperands, type($waitOperands), $wait) | `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` ) attr-dict-with-keyword")]
+#[mlir::op("acc.enter_data", format = "oilist( `if` `(` $ifCond `)` | `async` `` custom<OperandWithKeywordOnly>($asyncOperand, type($asyncOperand), $async) | `wait_devnum` `(` $waitDevnum `:` type($waitDevnum) `)` | `wait` `` custom<OperandsWithKeywordOnly>($waitOperands, type($waitOperands), $wait) | `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` ) attr-dict-with-keyword", traits(AttrSizedOperandSegments), effects(write(op, resource = "ConstructResource"), read(op, resource = "CurrentDeviceIdResource")))]
 pub struct EnterDataOp<'a> {
     #[slot(if_cond_ty, name = "ifCond")]
     pub if_cond: Vec<ValueId>,
@@ -986,7 +986,7 @@ pub struct EnterDataOp<'a> {
 /// ```mlir
 /// acc.exit_data delete(%d1 : memref<10xf32>) attributes {async}
 /// ```
-#[mlir::op("acc.exit_data", format = "oilist( `if` `(` $ifCond `)` | `async` `` custom<OperandWithKeywordOnly>($asyncOperand, type($asyncOperand), $async) | `wait_devnum` `(` $waitDevnum `:` type($waitDevnum) `)` | `wait` `` custom<OperandsWithKeywordOnly>($waitOperands, type($waitOperands), $wait) | `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` ) attr-dict-with-keyword")]
+#[mlir::op("acc.exit_data", format = "oilist( `if` `(` $ifCond `)` | `async` `` custom<OperandWithKeywordOnly>($asyncOperand, type($asyncOperand), $async) | `wait_devnum` `(` $waitDevnum `:` type($waitDevnum) `)` | `wait` `` custom<OperandsWithKeywordOnly>($waitOperands, type($waitOperands), $wait) | `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` ) attr-dict-with-keyword", traits(AttrSizedOperandSegments), effects(write(op, resource = "ConstructResource"), read(op, resource = "CurrentDeviceIdResource")))]
 pub struct ExitDataOp<'a> {
     #[slot(if_cond_ty, name = "ifCond")]
     pub if_cond: Vec<ValueId>,
@@ -1022,7 +1022,7 @@ pub struct ExitDataOp<'a> {
 ///   do not impact reference counters
 /// - The mapped value is used to initialize private copies rather than
 ///   being accessed directly
-#[mlir::op("acc.firstprivate_map", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var))]
+#[mlir::op("acc.firstprivate_map", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var), traits(AttrSizedOperandSegments), effects(custom))]
 pub struct FirstprivateMapInitialOp<'a> {
     #[slot(var_ty)]
     pub var: ValueId,
@@ -1091,7 +1091,7 @@ pub struct FirstprivateMapInitialOp<'a> {
 /// The async values attached to the data entry operation imply that the data
 /// action applies to all device types specified by the device_type clauses
 /// using the activity queues on these devices as defined by the async values.
-#[mlir::op("acc.firstprivate", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var))]
+#[mlir::op("acc.firstprivate", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var), traits(AttrSizedOperandSegments), effects(custom))]
 pub struct FirstprivateOp<'a> {
     #[slot(var_ty)]
     pub var: ValueId,
@@ -1194,7 +1194,7 @@ pub struct FirstprivateOp<'a> {
 /// acc.parallel firstprivate(@firstprivate_memref -> %a : memref<10x20xf32>) {
 /// }
 /// ```
-#[mlir::op("acc.firstprivate.recipe", format = "$sym_name `:` $type attr-dict-with-keyword `init` $initRegion `copy` $copyRegion (`destroy` $destroyRegion^)?")]
+#[mlir::op("acc.firstprivate.recipe", format = "$sym_name `:` $type attr-dict-with-keyword `init` $initRegion `copy` $copyRegion (`destroy` $destroyRegion^)?", traits(AutomaticAllocationScope, IsIsolatedFromAbove))]
 pub struct FirstprivateRecipeOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -1268,7 +1268,7 @@ pub struct FirstprivateRecipeOp<'a> {
 ///      dynamic_shared_memory_fixed_bytes = 24 : i64}
 ///     : (index) -> memref<?xf32, #gpu.address_space<workgroup>>
 /// ```
-#[mlir::op("acc.gpu_shared_memory", format = "(`(` $dynamic_sizes^ `)`)? attr-dict `:` functional-type($dynamic_sizes, $result)", results(result))]
+#[mlir::op("acc.gpu_shared_memory", format = "(`(` $dynamic_sizes^ `)`)? attr-dict `:` functional-type($dynamic_sizes, $result)", results(result), effects(alloc(result = 0)))]
 pub struct GPUSharedMemoryOp<'a> {
     #[slot(dynamic_sizes_ty)]
     pub dynamic_sizes: Vec<ValueId>,
@@ -1325,7 +1325,7 @@ pub struct GPUSharedMemoryOp<'a> {
 /// The async values attached to the data entry operation imply that the data
 /// action applies to all device types specified by the device_type clauses
 /// using the activity queues on these devices as defined by the async values.
-#[mlir::op("acc.getdeviceptr", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var))]
+#[mlir::op("acc.getdeviceptr", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var), traits(AttrSizedOperandSegments), effects(custom))]
 pub struct GetDevicePtrOp<'a> {
     #[slot(var_ty)]
     pub var: ValueId,
@@ -1370,7 +1370,7 @@ pub struct GetDevicePtrOp<'a> {
 /// ```mlir
 /// %extent = acc.get_extent %bounds : (!acc.data_bounds_ty) -> index
 /// ```
-#[mlir::op("acc.get_extent", format = "$bounds attr-dict `:` `(` type($bounds) `)` `->` type($result)", results(result))]
+#[mlir::op("acc.get_extent", format = "$bounds attr-dict `:` `(` type($bounds) `)` `->` type($result)", results(result), effects())]
 pub struct GetExtentOp<'a> {
     #[slot(bounds_ty)]
     pub bounds: ValueId,
@@ -1389,7 +1389,7 @@ pub struct GetExtentOp<'a> {
 /// ```mlir
 /// %lb = acc.get_lowerbound %bounds : (!acc.data_bounds_ty) -> index
 /// ```
-#[mlir::op("acc.get_lowerbound", format = "$bounds attr-dict `:` `(` type($bounds) `)` `->` type($result)", results(result))]
+#[mlir::op("acc.get_lowerbound", format = "$bounds attr-dict `:` `(` type($bounds) `)` `->` type($result)", results(result), effects())]
 pub struct GetLowerboundOp<'a> {
     #[slot(bounds_ty)]
     pub bounds: ValueId,
@@ -1408,7 +1408,7 @@ pub struct GetLowerboundOp<'a> {
 /// ```mlir
 /// %stride = acc.get_stride %bounds : (!acc.data_bounds_ty) -> index
 /// ```
-#[mlir::op("acc.get_stride", format = "$bounds attr-dict `:` `(` type($bounds) `)` `->` type($result)", results(result))]
+#[mlir::op("acc.get_stride", format = "$bounds attr-dict `:` `(` type($bounds) `)` `->` type($result)", results(result), effects())]
 pub struct GetStrideOp<'a> {
     #[slot(bounds_ty)]
     pub bounds: ValueId,
@@ -1428,7 +1428,7 @@ pub struct GetStrideOp<'a> {
 /// ```mlir
 /// %ub = acc.get_upperbound %bounds : (!acc.data_bounds_ty) -> index
 /// ```
-#[mlir::op("acc.get_upperbound", format = "$bounds attr-dict `:` `(` type($bounds) `)` `->` type($result)", results(result))]
+#[mlir::op("acc.get_upperbound", format = "$bounds attr-dict `:` `(` type($bounds) `)` `->` type($result)", results(result), effects())]
 pub struct GetUpperboundOp<'a> {
     #[slot(bounds_ty)]
     pub bounds: ValueId,
@@ -1457,7 +1457,7 @@ pub struct GetUpperboundOp<'a> {
 ///   acc.declare_enter dataOperands(%1 : !llvm.ptr)
 /// }
 /// ```
-#[mlir::op("acc.global_ctor", format = "$sym_name $region attr-dict-with-keyword")]
+#[mlir::op("acc.global_ctor", format = "$sym_name $region attr-dict-with-keyword", traits(IsIsolatedFromAbove))]
 pub struct GlobalConstructorOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -1484,7 +1484,7 @@ pub struct GlobalConstructorOp<'a> {
 ///   acc.delete accPtr(%1 : !llvm.ptr) {dataClause = #acc<data_clause create>}
 /// }
 /// ```
-#[mlir::op("acc.global_dtor", format = "$sym_name $region attr-dict-with-keyword")]
+#[mlir::op("acc.global_dtor", format = "$sym_name $region attr-dict-with-keyword", traits(IsIsolatedFromAbove))]
 pub struct GlobalDestructorOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -1503,7 +1503,7 @@ pub struct GlobalDestructorOp<'a> {
 ///
 /// }
 /// ```
-#[mlir::op("acc.host_data", format = "oilist( `if` `(` $ifCond `)` | `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` ) $region attr-dict-with-keyword")]
+#[mlir::op("acc.host_data", format = "oilist( `if` `(` $ifCond `)` | `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` ) $region attr-dict-with-keyword", traits(AttrSizedOperandSegments), effects(write(op, resource = "ConstructResource"), read(op, resource = "CurrentDeviceIdResource")))]
 pub struct HostDataOp<'a> {
     #[slot(if_cond_ty, name = "ifCond")]
     pub if_cond: Vec<ValueId>,
@@ -1528,7 +1528,7 @@ pub struct HostDataOp<'a> {
 /// acc.init
 /// acc.init device_num(%dev1 : i32)
 /// ```
-#[mlir::op("acc.init", format = "oilist(`device_num` `(` $deviceNum `:` type($deviceNum) `)` | `if` `(` $ifCond `)` ) attr-dict-with-keyword")]
+#[mlir::op("acc.init", format = "oilist(`device_num` `(` $deviceNum `:` type($deviceNum) `)` | `if` `(` $ifCond `)` ) attr-dict-with-keyword", traits(AttrSizedOperandSegments))]
 pub struct InitOp<'a> {
     #[slot(device_num_ty, name = "deviceNum")]
     pub device_num: Vec<ValueId>,
@@ -1552,7 +1552,7 @@ pub struct InitOp<'a> {
 /// This allows kernel execution parallelism and privatization to be
 /// handled separately, facilitating eventual lowering to GPU dialect where
 /// kernel launching and compute offloading are handled separately.
-#[mlir::op("acc.kernel_environment", format = "oilist( `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` | `async` `` custom<OperandWithKeywordOnly>($asyncOperand, type($asyncOperand), $asyncOnly) | `wait_devnum` `(` $waitDevnum `:` type($waitDevnum) `)` | `wait` `` custom<OperandsWithKeywordOnly>($waitOperands, type($waitOperands), $waitOnly) ) $region attr-dict")]
+#[mlir::op("acc.kernel_environment", format = "oilist( `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` | `async` `` custom<OperandWithKeywordOnly>($asyncOperand, type($asyncOperand), $asyncOnly) | `wait_devnum` `(` $waitDevnum `:` type($waitDevnum) `)` | `wait` `` custom<OperandsWithKeywordOnly>($waitOperands, type($waitOperands), $waitOnly) ) $region attr-dict", traits(AttrSizedOperandSegments, HasRecursiveMemoryEffects, NoTerminator, SingleBlock), effects(write(op, resource = "ConstructResource"), read(op, resource = "CurrentDeviceIdResource")))]
 pub struct KernelEnvironmentOp<'a> {
     #[slot(data_clause_operands_ty, name = "dataClauseOperands")]
     pub data_clause_operands: Vec<ValueId>,
@@ -1592,7 +1592,7 @@ pub struct KernelEnvironmentOp<'a> {
 /// `tile` operands are supported with `device_type` information. They should
 /// only be accessed by the extra provided getters. If modified, the
 /// corresponding `device_type` attributes must be modified as well.
-#[mlir::op("acc.kernels", format = "( `combined` `(` `loop` `)` $combined^)? oilist( `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `firstprivate` `(` $firstprivateOperands `:` type($firstprivateOperands) `)` | `num_gangs` `(` custom<NumGangs>($numGangs, type($numGangs), $numGangsDeviceType, $numGangsSegments) `)` | `num_workers` `(` custom<DeviceTypeOperands>($numWorkers, type($numWorkers), $numWorkersDeviceType) `)` | `private` `(` $privateOperands `:` type($privateOperands) `)` | `vector_length` `(` custom<DeviceTypeOperands>($vectorLength, type($vectorLength), $vectorLengthDeviceType) `)` | `wait` `` custom<WaitClause>($waitOperands, type($waitOperands), $waitOperandsDeviceType, $waitOperandsSegments, $hasWaitDevnum, $waitOnly) | `self` `(` $selfCond `)` | `if` `(` $ifCond `)` | `reduction` `(` $reductionOperands `:` type($reductionOperands) `)` ) $region attr-dict-with-keyword")]
+#[mlir::op("acc.kernels", format = "( `combined` `(` `loop` `)` $combined^)? oilist( `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `firstprivate` `(` $firstprivateOperands `:` type($firstprivateOperands) `)` | `num_gangs` `(` custom<NumGangs>($numGangs, type($numGangs), $numGangsDeviceType, $numGangsSegments) `)` | `num_workers` `(` custom<DeviceTypeOperands>($numWorkers, type($numWorkers), $numWorkersDeviceType) `)` | `private` `(` $privateOperands `:` type($privateOperands) `)` | `vector_length` `(` custom<DeviceTypeOperands>($vectorLength, type($vectorLength), $vectorLengthDeviceType) `)` | `wait` `` custom<WaitClause>($waitOperands, type($waitOperands), $waitOperandsDeviceType, $waitOperandsSegments, $hasWaitDevnum, $waitOnly) | `self` `(` $selfCond `)` | `if` `(` $ifCond `)` | `reduction` `(` $reductionOperands `:` type($reductionOperands) `)` ) $region attr-dict-with-keyword", traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasRecursiveMemoryEffects), effects(write(op, resource = "ConstructResource"), read(op, resource = "CurrentDeviceIdResource")))]
 pub struct KernelsOp<'a> {
     #[slot(async_operands_ty, name = "asyncOperands")]
     pub async_operands: Vec<ValueId>,
@@ -1711,7 +1711,7 @@ pub struct KernelsOp<'a> {
 /// operations. When this flag is set, the acc.loop should have no induction
 /// variables and the loop must be implemented via explicit control flow
 /// inside its body.
-#[mlir::op("acc.loop", format = "( `combined` `(` custom<CombinedConstructsLoop>($combined)^ `)` )? oilist( `gang` `` custom<GangClause>($gangOperands, type($gangOperands), $gangOperandsArgType, $gangOperandsDeviceType, $gangOperandsSegments, $gang) | `worker` `` custom<DeviceTypeOperandsWithKeywordOnly>( $workerNumOperands, type($workerNumOperands), $workerNumOperandsDeviceType, $worker) | `vector` `` custom<DeviceTypeOperandsWithKeywordOnly>($vectorOperands, type($vectorOperands), $vectorOperandsDeviceType, $vector) | `private` `(` $privateOperands `:` type($privateOperands) `)` | `firstprivate` `(` $firstprivateOperands `:` type($firstprivateOperands) `)` | `tile` `(` custom<DeviceTypeOperandsWithSegment>($tileOperands, type($tileOperands), $tileOperandsDeviceType, $tileOperandsSegments) `)` | `reduction` `(` $reductionOperands `:` type($reductionOperands) `)` | `cache` `(` $cacheOperands `:` type($cacheOperands) `)` ) custom<LoopControl>($region, $lowerbound, type($lowerbound), $upperbound, type($upperbound), $step, type($step)) ( `(` type($results)^ `)` )? attr-dict-with-keyword", results(results))]
+#[mlir::op("acc.loop", format = "( `combined` `(` custom<CombinedConstructsLoop>($combined)^ `)` )? oilist( `gang` `` custom<GangClause>($gangOperands, type($gangOperands), $gangOperandsArgType, $gangOperandsDeviceType, $gangOperandsSegments, $gang) | `worker` `` custom<DeviceTypeOperandsWithKeywordOnly>( $workerNumOperands, type($workerNumOperands), $workerNumOperandsDeviceType, $worker) | `vector` `` custom<DeviceTypeOperandsWithKeywordOnly>($vectorOperands, type($vectorOperands), $vectorOperandsDeviceType, $vector) | `private` `(` $privateOperands `:` type($privateOperands) `)` | `firstprivate` `(` $firstprivateOperands `:` type($firstprivateOperands) `)` | `tile` `(` custom<DeviceTypeOperandsWithSegment>($tileOperands, type($tileOperands), $tileOperandsDeviceType, $tileOperandsSegments) `)` | `reduction` `(` $reductionOperands `:` type($reductionOperands) `)` | `cache` `(` $cacheOperands `:` type($cacheOperands) `)` ) custom<LoopControl>($region, $lowerbound, type($lowerbound), $upperbound, type($upperbound), $step, type($step)) ( `(` type($results)^ `)` )? attr-dict-with-keyword", results(results), traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasRecursiveMemoryEffects), effects(write(op, resource = "ConstructResource")))]
 pub struct LoopOp<'a> {
     #[slot(lowerbound_ty)]
     pub lowerbound: Vec<ValueId>,
@@ -1812,7 +1812,7 @@ pub struct LoopOp<'a> {
 /// The async values attached to the data entry operation imply that the data
 /// action applies to all device types specified by the device_type clauses
 /// using the activity queues on these devices as defined by the async values.
-#[mlir::op("acc.nocreate", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var))]
+#[mlir::op("acc.nocreate", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var), traits(AttrSizedOperandSegments), effects(custom))]
 pub struct NoCreateOp<'a> {
     #[slot(var_ty)]
     pub var: ValueId,
@@ -1886,7 +1886,7 @@ pub struct OnDeviceOp<'a> {
 /// // Unknown width (to be computed later)
 /// %w2 = acc.par_width {par_dim = #acc.par_dim<block_x>}
 /// ```
-#[mlir::op("acc.par_width", format = "($launchArg^)? attr-dict", results(output))]
+#[mlir::op("acc.par_width", format = "($launchArg^)? attr-dict", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ParWidthOp<'a> {
     #[slot(launch_arg_ty, name = "launchArg")]
     pub launch_arg: Vec<ValueId>,
@@ -1916,7 +1916,7 @@ pub struct ParWidthOp<'a> {
 /// supported with `device_type` information. They should only be accessed by
 /// the extra provided getters. If modified, the corresponding `device_type`
 /// attributes must be modified as well.
-#[mlir::op("acc.parallel", format = "( `combined` `(` `loop` `)` $combined^)? oilist( `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `firstprivate` `(` $firstprivateOperands `:` type($firstprivateOperands) `)` | `num_gangs` `(` custom<NumGangs>($numGangs, type($numGangs), $numGangsDeviceType, $numGangsSegments) `)` | `num_workers` `(` custom<DeviceTypeOperands>($numWorkers, type($numWorkers), $numWorkersDeviceType) `)` | `private` `(` $privateOperands `:` type($privateOperands) `)` | `vector_length` `(` custom<DeviceTypeOperands>($vectorLength, type($vectorLength), $vectorLengthDeviceType) `)` | `wait` `` custom<WaitClause>($waitOperands, type($waitOperands), $waitOperandsDeviceType, $waitOperandsSegments, $hasWaitDevnum, $waitOnly) | `self` `(` $selfCond `)` | `if` `(` $ifCond `)` | `reduction` `(` $reductionOperands `:` type($reductionOperands) `)` ) $region attr-dict-with-keyword")]
+#[mlir::op("acc.parallel", format = "( `combined` `(` `loop` `)` $combined^)? oilist( `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `firstprivate` `(` $firstprivateOperands `:` type($firstprivateOperands) `)` | `num_gangs` `(` custom<NumGangs>($numGangs, type($numGangs), $numGangsDeviceType, $numGangsSegments) `)` | `num_workers` `(` custom<DeviceTypeOperands>($numWorkers, type($numWorkers), $numWorkersDeviceType) `)` | `private` `(` $privateOperands `:` type($privateOperands) `)` | `vector_length` `(` custom<DeviceTypeOperands>($vectorLength, type($vectorLength), $vectorLengthDeviceType) `)` | `wait` `` custom<WaitClause>($waitOperands, type($waitOperands), $waitOperandsDeviceType, $waitOperandsSegments, $hasWaitDevnum, $waitOnly) | `self` `(` $selfCond `)` | `if` `(` $ifCond `)` | `reduction` `(` $reductionOperands `:` type($reductionOperands) `)` ) $region attr-dict-with-keyword", traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasRecursiveMemoryEffects), effects(write(op, resource = "ConstructResource"), read(op, resource = "CurrentDeviceIdResource")))]
 pub struct ParallelOp<'a> {
     #[slot(async_operands_ty, name = "asyncOperands")]
     pub async_operands: Vec<ValueId>,
@@ -2024,7 +2024,7 @@ pub struct ParallelOp<'a> {
 ///   acc.yield
 /// } {origin = "acc.parallel"}
 /// ```
-#[mlir::op("acc.predicate_region", format = "$region attr-dict")]
+#[mlir::op("acc.predicate_region", format = "$region attr-dict", traits(HasRecursiveMemoryEffects, NoTerminator))]
 pub struct PredicateRegionOp<'a> {
     pub region: RegionId,
 }
@@ -2063,7 +2063,7 @@ pub struct PredicateRegionOp<'a> {
 /// The async values attached to the data entry operation imply that the data
 /// action applies to all device types specified by the device_type clauses
 /// using the activity queues on these devices as defined by the async values.
-#[mlir::op("acc.present", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var))]
+#[mlir::op("acc.present", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var), traits(AttrSizedOperandSegments), effects(custom))]
 pub struct PresentOp<'a> {
     #[slot(var_ty)]
     pub var: ValueId,
@@ -2110,7 +2110,7 @@ pub struct PresentOp<'a> {
 /// still aliases the same underlying storage as `T`; in that case passes that
 /// consume this operation must treat the handle type and the result type as
 /// describing the same storage layout.
-#[mlir::op("acc.private_local", format = "$privatized attr-dict `:` functional-type($privatized, $output)", results(output))]
+#[mlir::op("acc.private_local", format = "$privatized attr-dict `:` functional-type($privatized, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct PrivateLocalOp<'a> {
     #[slot(privatized_ty)]
     pub privatized: ValueId,
@@ -2153,7 +2153,7 @@ pub struct PrivateLocalOp<'a> {
 /// The async values attached to the data entry operation imply that the data
 /// action applies to all device types specified by the device_type clauses
 /// using the activity queues on these devices as defined by the async values.
-#[mlir::op("acc.private", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var))]
+#[mlir::op("acc.private", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var), traits(AttrSizedOperandSegments), effects(custom))]
 pub struct PrivateOp<'a> {
     #[slot(var_ty)]
     pub var: ValueId,
@@ -2240,7 +2240,7 @@ pub struct PrivateOp<'a> {
 /// acc.parallel private(@privatization_memref -> %a : memref<10x20xf32>) {
 /// }
 /// ```
-#[mlir::op("acc.private.recipe", format = "$sym_name `:` $type attr-dict-with-keyword `init` $initRegion (`destroy` $destroyRegion^)?")]
+#[mlir::op("acc.private.recipe", format = "$sym_name `:` $type attr-dict-with-keyword `init` $initRegion (`destroy` $destroyRegion^)?", traits(AutomaticAllocationScope, IsIsolatedFromAbove))]
 pub struct PrivateRecipeOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -2280,7 +2280,7 @@ pub struct PrivatizeOp<'a> {
 ///
 /// Accumulates elements of an array across the specified parallel dimension
 /// given an acc.bounds op.
-#[mlir::op("acc.reduction_accumulate_array", format = "$memref `bounds` `(` $bounds `)` $reductionOperator `:` type($memref) attr-dict")]
+#[mlir::op("acc.reduction_accumulate_array", format = "$memref `bounds` `(` $bounds `)` $reductionOperator `:` type($memref) attr-dict", effects(read(operand = 0), write(operand = 0)))]
 pub struct ReductionAccumulateArrayOp<'a> {
     #[slot(memref_ty)]
     pub memref: ValueId,
@@ -2316,7 +2316,7 @@ pub struct ReductionAccumulateArrayOp<'a> {
 /// acc.reduction_combine %private into %shared <add> : memref<i32>
 ///     {acc.par_dims = #acc<par_dims[thread_x]>}
 /// ```
-#[mlir::op("acc.reduction_accumulate", format = "$value `to` $memref $reductionOperator `:` type($value) `->` type($memref) attr-dict")]
+#[mlir::op("acc.reduction_accumulate", format = "$value `to` $memref $reductionOperator `:` type($value) `->` type($memref) attr-dict", effects(read(operand = 1), write(operand = 1)))]
 pub struct ReductionAccumulateOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -2355,7 +2355,7 @@ pub struct ReductionAccumulateOp<'a> {
 ///
 /// The $kind is the OpenACC reduction operator that determines how to
 /// accumulate the two values.
-#[mlir::op("acc.reduction_combine", format = "$srcMemref `into` $destMemref $reductionOperator `:` type($destMemref) attr-dict")]
+#[mlir::op("acc.reduction_combine", format = "$srcMemref `into` $destMemref $reductionOperator `:` type($destMemref) attr-dict", traits(SameTypeOperands), effects(custom))]
 pub struct ReductionCombineOp<'a> {
     #[slot(dest_memref_ty, name = "destMemref")]
     pub dest_memref: ValueId,
@@ -2376,7 +2376,7 @@ pub struct ReductionCombineOp<'a> {
 ///
 /// The destVar operand is the original/shared reduction variable.
 /// The srcVar operand is typically the result of acc.reduction_init.
-#[mlir::op("acc.reduction_combine_region", format = "$srcVar `into` $destVar `:` type($srcVar) $region attr-dict")]
+#[mlir::op("acc.reduction_combine_region", format = "$srcVar `into` $destVar `:` type($srcVar) $region attr-dict", traits(HasRecursiveMemoryEffects, SameTypeOperands, SingleBlock, SingleBlockImplicitTerminator = YieldOp))]
 pub struct ReductionCombineRegionOp<'a> {
     #[slot(dest_var_ty, name = "destVar")]
     pub dest_var: ValueId,
@@ -2395,7 +2395,7 @@ pub struct ReductionCombineRegionOp<'a> {
 ///
 /// The var operand is the original/shared reduction variable. The
 /// reduction_operator specifies the reduction kind (e.g. add, mul).
-#[mlir::op("acc.reduction_init", format = "$var $reductionOperator `:` type($result) $region attr-dict", results(result))]
+#[mlir::op("acc.reduction_init", format = "$var $reductionOperator `:` type($result) $region attr-dict", results(result), traits(HasRecursiveMemoryEffects, SameOperandsAndResultType, SingleBlock, SingleBlockImplicitTerminator = YieldOp))]
 pub struct ReductionInitOp<'a> {
     #[slot(result)]
     pub var: ValueId,
@@ -2439,7 +2439,7 @@ pub struct ReductionInitOp<'a> {
 /// The async values attached to the data entry operation imply that the data
 /// action applies to all device types specified by the device_type clauses
 /// using the activity queues on these devices as defined by the async values.
-#[mlir::op("acc.reduction", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var))]
+#[mlir::op("acc.reduction", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var), traits(AttrSizedOperandSegments), effects(custom))]
 pub struct ReductionOp<'a> {
     #[slot(var_ty)]
     pub var: ValueId,
@@ -2571,7 +2571,7 @@ pub struct ReductionOp<'a> {
 /// |          |            |   .eqv.  |    .true.   |
 /// |          |            |  .neqv.  |   .false.   |
 /// -------------------------------------------------|
-#[mlir::op("acc.reduction.recipe", format = "$sym_name `:` $type attr-dict-with-keyword `reduction_operator` $reductionOperator `init` $initRegion `combiner` $combinerRegion (`destroy` $destroyRegion^)?")]
+#[mlir::op("acc.reduction.recipe", format = "$sym_name `:` $type attr-dict-with-keyword `reduction_operator` $reductionOperator `init` $initRegion `combiner` $combinerRegion (`destroy` $destroyRegion^)?", traits(AutomaticAllocationScope, IsIsolatedFromAbove))]
 pub struct ReductionRecipeOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -2608,7 +2608,7 @@ pub struct ReductionRecipeOp<'a> {
 /// `device_type` information. They should only be accessed by the extra
 /// provided getters. If modified, the corresponding `device_type` attributes
 /// must be modified as well.
-#[mlir::op("acc.routine", format = "$sym_name `func` `(` $func_name `)` oilist ( `bind` `(` custom<BindName>($bindIdName, $bindStrName ,$bindIdNameDeviceType, $bindStrNameDeviceType) `)` | `gang` `` custom<RoutineGangClause>($gang, $gangDim, $gangDimDeviceType) | `worker` custom<DeviceTypeArrayAttr>($worker) | `vector` custom<DeviceTypeArrayAttr>($vector) | `seq` custom<DeviceTypeArrayAttr>($seq) | `nohost` $nohost | `implicit` $implicit ) attr-dict-with-keyword")]
+#[mlir::op("acc.routine", format = "$sym_name `func` `(` $func_name `)` oilist ( `bind` `(` custom<BindName>($bindIdName, $bindStrName ,$bindIdNameDeviceType, $bindStrNameDeviceType) `)` | `gang` `` custom<RoutineGangClause>($gang, $gangDim, $gangDimDeviceType) | `worker` custom<DeviceTypeArrayAttr>($worker) | `vector` custom<DeviceTypeArrayAttr>($vector) | `seq` custom<DeviceTypeArrayAttr>($seq) | `nohost` $nohost | `implicit` $implicit ) attr-dict-with-keyword", traits(IsIsolatedFromAbove))]
 pub struct RoutineOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -2649,7 +2649,7 @@ pub struct RoutineOp<'a> {
 /// `async` and `wait` operands are supported with `device_type` information.
 /// They should only be accessed by the extra provided getters. If modified,
 /// the corresponding `device_type` attributes must be modified as well.
-#[mlir::op("acc.serial", format = "( `combined` `(` `loop` `)` $combined^)? oilist( `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `firstprivate` `(` $firstprivateOperands `:` type($firstprivateOperands) `)` | `private` `(` $privateOperands `:` type($privateOperands) `)` | `wait` `` custom<WaitClause>($waitOperands, type($waitOperands), $waitOperandsDeviceType, $waitOperandsSegments, $hasWaitDevnum, $waitOnly) | `self` `(` $selfCond `)` | `if` `(` $ifCond `)` | `reduction` `(` $reductionOperands `:` type($reductionOperands) `)` ) $region attr-dict-with-keyword")]
+#[mlir::op("acc.serial", format = "( `combined` `(` `loop` `)` $combined^)? oilist( `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `firstprivate` `(` $firstprivateOperands `:` type($firstprivateOperands) `)` | `private` `(` $privateOperands `:` type($privateOperands) `)` | `wait` `` custom<WaitClause>($waitOperands, type($waitOperands), $waitOperandsDeviceType, $waitOperandsSegments, $hasWaitDevnum, $waitOnly) | `self` `(` $selfCond `)` | `if` `(` $ifCond `)` | `reduction` `(` $reductionOperands `:` type($reductionOperands) `)` ) $region attr-dict-with-keyword", traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasRecursiveMemoryEffects), effects(write(op, resource = "ConstructResource"), read(op, resource = "CurrentDeviceIdResource")))]
 pub struct SerialOp<'a> {
     #[slot(async_operands_ty, name = "asyncOperands")]
     pub async_operands: Vec<ValueId>,
@@ -2706,7 +2706,7 @@ pub struct SerialOp<'a> {
 /// ```mlir
 /// acc.set device_num(%dev1 : i32)
 /// ```
-#[mlir::op("acc.set", format = "oilist(`default_async` `(` $defaultAsync `:` type($defaultAsync) `)` | `device_num` `(` $deviceNum `:` type($deviceNum) `)` | `if` `(` $ifCond `)` ) attr-dict-with-keyword")]
+#[mlir::op("acc.set", format = "oilist(`default_async` `(` $defaultAsync `:` type($defaultAsync) `)` | `device_num` `(` $deviceNum `:` type($deviceNum) `)` | `if` `(` $ifCond `)` ) attr-dict-with-keyword", traits(AttrSizedOperandSegments), effects(write(op, resource = "CurrentDeviceIdResource")))]
 pub struct SetOp<'a> {
     #[slot(default_async_ty, name = "defaultAsync")]
     pub default_async: Vec<ValueId>,
@@ -2733,7 +2733,7 @@ pub struct SetOp<'a> {
 /// acc.shutdown
 /// acc.shutdown device_num(%dev1 : i32)
 /// ```
-#[mlir::op("acc.shutdown", format = "oilist(`device_num` `(` $deviceNum `:` type($deviceNum) `)` |`if` `(` $ifCond `)` ) attr-dict-with-keyword")]
+#[mlir::op("acc.shutdown", format = "oilist(`device_num` `(` $deviceNum `:` type($deviceNum) `)` |`if` `(` $ifCond `)` ) attr-dict-with-keyword", traits(AttrSizedOperandSegments))]
 pub struct ShutdownOp<'a> {
     #[slot(device_num_ty, name = "deviceNum")]
     pub device_num: Vec<ValueId>,
@@ -2751,7 +2751,7 @@ pub struct ShutdownOp<'a> {
 /// operation. Generic OpenACC construct regions are not expected to return any
 /// value so the terminator takes no operands. The terminator op returns control
 /// to the enclosing op.
-#[mlir::op("acc.terminator", format = "attr-dict")]
+#[mlir::op("acc.terminator", format = "attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct TerminatorOp<'a> {
 }
 
@@ -2759,7 +2759,7 @@ pub struct TerminatorOp<'a> {
 ///
 /// Converts a privatization handle (`acc.private_type<T>`) to a pointer-like
 /// view of the underlying private storage.
-#[mlir::op("acc.unwrap_private", format = "$handle attr-dict `:` qualified(type($handle)) `to` type($result)", results(result))]
+#[mlir::op("acc.unwrap_private", format = "$handle attr-dict `:` qualified(type($handle)) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct UnwrapPrivateOp<'a> {
     #[slot(handle_ty)]
     pub handle: ValueId,
@@ -2802,7 +2802,7 @@ pub struct UnwrapPrivateOp<'a> {
 /// The async values attached to the data entry operation imply that the data
 /// action applies to all device types specified by the device_type clauses
 /// using the activity queues on these devices as defined by the async values.
-#[mlir::op("acc.update_device", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var))]
+#[mlir::op("acc.update_device", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var), traits(AttrSizedOperandSegments), effects(custom))]
 pub struct UpdateDeviceOp<'a> {
     #[slot(var_ty)]
     pub var: ValueId,
@@ -2864,7 +2864,7 @@ pub struct UpdateDeviceOp<'a> {
 /// The async values attached to the data exit operation imply that the data
 /// action applies to all device types specified by the device_type clauses
 /// using the activity queues on these devices as defined by the async values.
-#[mlir::op("acc.update_host", format = "custom<AccVar>($accVar, type($accVar)) (`bounds` `(` $bounds^ `)` )? (`async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly)^)? `to` custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) attr-dict")]
+#[mlir::op("acc.update_host", format = "custom<AccVar>($accVar, type($accVar)) (`bounds` `(` $bounds^ `)` )? (`async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly)^)? `to` custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) attr-dict", traits(AttrSizedOperandSegments), effects(custom))]
 pub struct UpdateHostOp<'a> {
     #[slot(acc_var_ty, name = "accVar")]
     pub acc_var: ValueId,
@@ -2912,7 +2912,7 @@ pub struct UpdateHostOp<'a> {
 /// `async` and `wait` operands are supported with `device_type` information.
 /// They should only be accessed by the extra provided getters. If modified,
 /// the corresponding `device_type` attributes must be modified as well.
-#[mlir::op("acc.update", format = "oilist( `if` `(` $ifCond `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `wait` `` custom<WaitClause>($waitOperands, type($waitOperands), $waitOperandsDeviceType, $waitOperandsSegments, $hasWaitDevnum, $waitOnly) | `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` ) attr-dict-with-keyword")]
+#[mlir::op("acc.update", format = "oilist( `if` `(` $ifCond `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `wait` `` custom<WaitClause>($waitOperands, type($waitOperands), $waitOperandsDeviceType, $waitOperandsSegments, $hasWaitDevnum, $waitOnly) | `dataOperands` `(` $dataClauseOperands `:` type($dataClauseOperands) `)` ) attr-dict-with-keyword", traits(AttrSizedOperandSegments), effects(write(op, resource = "ConstructResource"), read(op, resource = "CurrentDeviceIdResource")))]
 pub struct UpdateOp<'a> {
     #[slot(if_cond_ty, name = "ifCond")]
     pub if_cond: Vec<ValueId>,
@@ -2977,7 +2977,7 @@ pub struct UpdateOp<'a> {
 /// The async values attached to the data entry operation imply that the data
 /// action applies to all device types specified by the device_type clauses
 /// using the activity queues on these devices as defined by the async values.
-#[mlir::op("acc.use_device", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var))]
+#[mlir::op("acc.use_device", format = "custom<Var>($var) `:` custom<VarPtrType>(type($var), $varType) oilist( `varPtrPtr` `(` $varPtrPtr `:` type($varPtrPtr) `)` | `bounds` `(` $bounds `)` | `async` `` custom<DeviceTypeOperandsWithKeywordOnly>($asyncOperands, type($asyncOperands), $asyncOperandsDeviceType, $asyncOnly) | `recipe` `(` custom<RecipeSym>($recipe) `)` ) `->` type($accVar) attr-dict", results(acc_var), traits(AttrSizedOperandSegments), effects(custom))]
 pub struct UseDeviceOp<'a> {
     #[slot(var_ty)]
     pub var: ValueId,
@@ -3028,7 +3028,7 @@ pub struct UseDeviceOp<'a> {
 /// so it affects all the resources. This is conservatively
 /// correct. More precise modelling of the memory effects
 /// seems to be impossible without the whole program analysis.
-#[mlir::op("acc.wait", format = "( `(` $waitOperands^ `:` type($waitOperands) `)` )? oilist( `async` `` custom<OperandWithKeywordOnly>($asyncOperand, type($asyncOperand), $async) | `wait_devnum` `(` $waitDevnum `:` type($waitDevnum) `)` | `if` `(` $ifCond `)` ) attr-dict-with-keyword")]
+#[mlir::op("acc.wait", format = "( `(` $waitOperands^ `:` type($waitOperands) `)` )? oilist( `async` `` custom<OperandWithKeywordOnly>($asyncOperand, type($asyncOperand), $async) | `wait_devnum` `(` $waitDevnum `:` type($waitDevnum) `)` | `if` `(` $ifCond `)` ) attr-dict-with-keyword", traits(AttrSizedOperandSegments))]
 pub struct WaitOp<'a> {
     #[slot(wait_operands_ty, name = "waitOperands")]
     pub wait_operands: Vec<ValueId>,
@@ -3052,7 +3052,7 @@ pub struct WaitOp<'a> {
 /// `acc.yield` is a special terminator operation for block inside regions in
 /// various acc ops (including parallel, loop, atomic.update). It returns values
 /// to the immediately enclosing acc op.
-#[mlir::op("acc.yield", format = "attr-dict ($operands^ `:` type($operands))?")]
+#[mlir::op("acc.yield", format = "attr-dict ($operands^ `:` type($operands))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [FirstprivateRecipeOp, LoopOp, ParallelOp, PrivateRecipeOp, ReductionRecipeOp, ReductionInitOp, ReductionCombineRegionOp, SerialOp, AtomicUpdateOp, crate::dialects::acc_ops::ComputeRegionOp], IsTerminator, ReturnLike), effects())]
 pub struct YieldOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,

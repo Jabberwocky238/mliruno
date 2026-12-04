@@ -7,7 +7,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
 
-#[mlir::op("gpu.func", custom)]
+#[mlir::op("gpu.func", custom, traits(AffineScope, AutomaticAllocationScope, HasParent = [crate::dialects::gpu::GPUModuleOp], IsIsolatedFromAbove))]
 pub struct Func<'a> {
     #[attr]
     pub function_type: Type<'a>,
@@ -173,7 +173,7 @@ impl Parse for Func<'_> {
     }
 }
 
-#[mlir::op("gpu.launch_func", custom, results(async_token))]
+#[mlir::op("gpu.launch_func", custom, results(async_token), traits(AttrSizedOperandSegments))]
 pub struct LaunchFunc<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -366,7 +366,7 @@ impl Parse for LaunchFunc<'_> {
     }
 }
 
-#[mlir::op("gpu.launch", custom, results(async_token))]
+#[mlir::op("gpu.launch", custom, results(async_token), traits(AffineScope, AttrSizedOperandSegments, AutomaticAllocationScope, HasRecursiveMemoryEffects))]
 pub struct LaunchOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -580,7 +580,7 @@ impl Parse for LaunchOp<'_> {
 
 /// `gpu.warp_execute_on_lane_0(%id)[32] args(%a : t) -> (types) { ^bb0(..): .. } {attrs}`: the
 /// terminator left out where nothing is yielded
-#[mlir::op("gpu.warp_execute_on_lane_0", custom, results(results))]
+#[mlir::op("gpu.warp_execute_on_lane_0", custom, results(results), traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::gpu::YieldOp))]
 pub struct WarpExecuteOnLane0Op<'a> {
     #[slot(laneid_ty)]
     pub laneid: ValueId,

@@ -30,7 +30,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 /// The above program defines a type `complex` inside the dialect `cmath` that
 /// has one parameter that must be 32-bit long and a float (in other
 /// words, that must be `f32`).
-#[mlir::op("irdl.all_of", format = "`(` $args `)` ` ` attr-dict", results(output))]
+#[mlir::op("irdl.all_of", format = "`(` $args `)` ` ` attr-dict", results(output), traits(HasParent = [TypeOp, AttributeOp, OperationOp], SameOperandsAndResultType))]
 pub struct AllOfOp<'a> {
     #[slot(output)]
     pub args: Vec<ValueId>,
@@ -61,7 +61,7 @@ pub struct AllOfOp<'a> {
 /// The above program defines a type `complex` inside the dialect `cmath` that
 /// has a single type parameter that can be either `i32`, `i64`, `f32` or
 /// `f64`.
-#[mlir::op("irdl.any_of", format = "`(` $args `)` ` ` attr-dict", results(output))]
+#[mlir::op("irdl.any_of", format = "`(` $args `)` ` ` attr-dict", results(output), traits(HasParent = [TypeOp, AttributeOp, OperationOp], SameOperandsAndResultType))]
 pub struct AnyOfOp<'a> {
     #[slot(output)]
     pub args: Vec<ValueId>,
@@ -86,7 +86,7 @@ pub struct AnyOfOp<'a> {
 ///
 /// The above program defines a type `complex_flexible` inside the dialect
 /// `cmath` that has a single parameter that can be any attribute.
-#[mlir::op("irdl.any", format = "attr-dict", results(output))]
+#[mlir::op("irdl.any", format = "attr-dict", results(output), traits(HasParent = [TypeOp, AttributeOp, OperationOp]))]
 pub struct AnyOp<'a> {
     #[dtype(is = "!irdl.attribute")]
     pub output: Type<'a>,
@@ -116,7 +116,7 @@ pub struct AnyOp<'a> {
 /// The above program defines an `enum_attr` attribute inside the `testd`
 /// dialect. The attribute has one `StringAttr` parameter that should be
 /// either a `"foo"` or a `"bar"`.
-#[mlir::op("irdl.attribute", format = "$sym_name attr-dict-with-keyword custom<SingleBlockRegion>($body)")]
+#[mlir::op("irdl.attribute", format = "$sym_name attr-dict-with-keyword custom<SingleBlockRegion>($body)", traits(AtMostOneChildOf = [ParametersOp], HasParent = [DialectOp], IsIsolatedFromAbove, NoRegionArguments, NoTerminator))]
 pub struct AttributeOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -147,7 +147,7 @@ pub struct AttributeOp<'a> {
 ///
 /// The operation will expect an arbitrary attribute "attr1" and an
 /// attribute "attr2" with value `i64`.
-#[mlir::op("irdl.attributes", format = "custom<AttributesOp>($attributeValues, $attributeValueNames) attr-dict")]
+#[mlir::op("irdl.attributes", format = "custom<AttributesOp>($attributeValues, $attributeValueNames) attr-dict", traits(HasParent = [OperationOp]))]
 pub struct AttributesOp<'a> {
     #[slot(attribute_values_ty, name = "attributeValues")]
     pub attribute_values: Vec<ValueId>,
@@ -186,7 +186,7 @@ pub struct AttributesOp<'a> {
 /// name of an `IntegerType` type.
 /// It also defines a `cmath.complex_wrapper` type that expects a single
 /// parameter, which is a type of base type `cmath.complex`.
-#[mlir::op("irdl.base", format = "($base_ref^)? ($base_name^)? ` ` attr-dict", results(output))]
+#[mlir::op("irdl.base", format = "($base_ref^)? ($base_name^)? ` ` attr-dict", results(output), traits(HasParent = [TypeOp, AttributeOp, OperationOp]))]
 pub struct BaseOp<'a> {
     pub base_ref: Option<Attribute<'a>>,
     pub base_name: Option<Attribute<'a>>,
@@ -242,7 +242,7 @@ pub struct CPredOp<'a> {
 /// ```
 ///
 /// The above program defines a `cmath` dialect.
-#[mlir::op("irdl.dialect", format = "$sym_name attr-dict-with-keyword custom<SingleBlockRegion>($body)")]
+#[mlir::op("irdl.dialect", format = "$sym_name attr-dict-with-keyword custom<SingleBlockRegion>($body)", traits(IsIsolatedFromAbove, NoTerminator, SymbolTable))]
 pub struct DialectOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -267,7 +267,7 @@ pub struct DialectOp<'a> {
 ///
 /// The above program defines a `complex_i32` type inside the dialect `cmath`
 /// that can only have a `i32` as its parameter.
-#[mlir::op("irdl.is", format = "$expected ` ` attr-dict", results(output))]
+#[mlir::op("irdl.is", format = "$expected ` ` attr-dict", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [TypeOp, AttributeOp, OperationOp]), effects())]
 pub struct IsOp<'a> {
     pub expected: Attribute<'a>,
     #[dtype(is = "!irdl.attribute")]
@@ -310,7 +310,7 @@ pub struct IsOp<'a> {
 /// When more than one operand is marked as optional or variadic, the operation
 /// will expect a 'operandSegmentSizes' attribute that defines the number of
 /// operands in each segment.
-#[mlir::op("irdl.operands", format = "`` custom<NamedValueListWithVariadicity>($args, $names, $variadicity) attr-dict")]
+#[mlir::op("irdl.operands", format = "`` custom<NamedValueListWithVariadicity>($args, $names, $variadicity) attr-dict", traits(HasParent = [OperationOp]))]
 pub struct OperandsOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,
@@ -349,7 +349,7 @@ pub struct OperandsOp<'a> {
 /// The above program defines an operation `norm` inside the dialect `cmath`.
 /// The operation expects a single operand of base type `cmath.complex`, and
 /// returns a single result of the element type of the operand.
-#[mlir::op("irdl.operation", format = "$sym_name attr-dict-with-keyword custom<SingleBlockRegion>($body)")]
+#[mlir::op("irdl.operation", format = "$sym_name attr-dict-with-keyword custom<SingleBlockRegion>($body)", traits(AtMostOneChildOf = [OperandsOp, ResultsOp, AttributesOp, RegionsOp], HasParent = [DialectOp], IsIsolatedFromAbove, NoRegionArguments, NoTerminator))]
 pub struct OperationOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -376,7 +376,7 @@ pub struct OperationOp<'a> {
 ///
 /// The above program defines a type `complex` inside the dialect `cmath`. The
 /// type has a single parameter `elem` that should be either `i32` or `i64`.
-#[mlir::op("irdl.parameters", format = "`` custom<NamedValueList>($args, $names) attr-dict")]
+#[mlir::op("irdl.parameters", format = "`` custom<NamedValueList>($args, $names) attr-dict", traits(HasParent = [AttributeOp, TypeOp]))]
 pub struct ParametersOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,
@@ -410,7 +410,7 @@ pub struct ParametersOp<'a> {
 ///
 /// The above program defines an operation `norm` inside the dialect `cmath` that
 /// for any `T` takes a `cmath.complex` with parameter `T` and returns a `T`.
-#[mlir::op("irdl.parametric", format = "$base_type `<` $args `>` ` ` attr-dict", results(output))]
+#[mlir::op("irdl.parametric", format = "$base_type `<` $args `>` ` ` attr-dict", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [TypeOp, AttributeOp, OperationOp]), effects())]
 pub struct ParametricOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,
@@ -463,7 +463,7 @@ pub struct ParametricOp<'a> {
 /// * Region `bar` should have an empty set of arguments.
 /// * Region `baz` should have two arguments of types `i32` and `i64`.
 /// * Region `qux` should contain exactly three blocks.
-#[mlir::op("irdl.region", format = "``(`(` $entryBlockArgs $constrainedArguments^ `)`)? ``(` ` `with` `size` $numberOfBlocks^)? attr-dict", results(output))]
+#[mlir::op("irdl.region", format = "``(`(` $entryBlockArgs $constrainedArguments^ `)`)? ``(` ` `with` `size` $numberOfBlocks^)? attr-dict", results(output), traits(HasParent = [OperationOp]))]
 pub struct RegionOp<'a> {
     #[slot(entry_block_args_ty, name = "entryBlockArgs")]
     pub entry_block_args: Vec<ValueId>,
@@ -499,7 +499,7 @@ pub struct RegionOp<'a> {
 /// In the snippet above the operation is constrained to have two regions.
 /// The first region (`foo`) should contain three blocks.
 /// The second region (`bar`) should have one region with one argument.
-#[mlir::op("irdl.regions", format = "`` custom<NamedValueList>($args, $names) attr-dict")]
+#[mlir::op("irdl.regions", format = "`` custom<NamedValueList>($args, $names) attr-dict", traits(HasParent = [OperationOp]))]
 pub struct RegionsOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,
@@ -545,7 +545,7 @@ pub struct RegionsOp<'a> {
 /// When more than one result is marked as optional or variadic, the operation
 /// will expect a 'resultSegmentSizes' attribute that defines the number of
 /// results in each segment.
-#[mlir::op("irdl.results", format = "`` custom<NamedValueListWithVariadicity>($args, $names, $variadicity) attr-dict")]
+#[mlir::op("irdl.results", format = "`` custom<NamedValueListWithVariadicity>($args, $names, $variadicity) attr-dict", traits(HasParent = [OperationOp]))]
 pub struct ResultsOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,
@@ -578,7 +578,7 @@ pub struct ResultsOp<'a> {
 ///
 /// The above program defines a type `complex` inside the dialect `cmath`. The
 /// type has a single parameter that should be either `i32` or `i64`.
-#[mlir::op("irdl.type", format = "$sym_name attr-dict-with-keyword custom<SingleBlockRegion>($body)")]
+#[mlir::op("irdl.type", format = "$sym_name attr-dict-with-keyword custom<SingleBlockRegion>($body)", traits(AtMostOneChildOf = [ParametersOp], HasParent = [DialectOp], IsIsolatedFromAbove, NoRegionArguments, NoTerminator))]
 pub struct TypeOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

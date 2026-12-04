@@ -47,7 +47,7 @@ pub enum IntPredicate {
 /// It supports a variadic number of operands, but requires at least two.
 /// This is because the operator is annotated with the `:left-assoc` attribute
 /// which means that `op a b c` is equivalent to `(op (op a b) c)`.
-#[mlir::op("smt.and", format = "$inputs attr-dict", results(result))]
+#[mlir::op("smt.and", format = "$inputs attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct AndOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,
@@ -62,7 +62,7 @@ pub struct AndOp<'a> {
 /// This operation performs a function application as described in the
 /// [SMT-LIB 2.7 standard](https://smt-lib.org/papers/smt-lib-reference-v2.7-r2025-02-05.pdf).
 /// It is part of the language itself rather than a theory or logic.
-#[mlir::op("smt.apply_func", format = "$func `(` $args `)` attr-dict `:` qualified(type($func))", results(result))]
+#[mlir::op("smt.apply_func", format = "$func `(` $args `)` attr-dict `:` qualified(type($func))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ApplyFuncOp<'a> {
     #[slot(func_ty)]
     pub func: ValueId,
@@ -490,7 +490,7 @@ pub struct BVXOrOp<'a> {
 /// Produces the constant expressions 'true' and 'false' as described in the
 /// [Core theory](https://smtlib.cs.uiowa.edu/Theories/Core.smt2) of the SMT-LIB
 /// Standard 2.7.
-#[mlir::op("smt.constant", format = "$value attr-dict", results(result))]
+#[mlir::op("smt.constant", format = "$value attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
 pub struct BoolConstantOp<'a> {
     pub value: Attribute<'a>,
     #[dtype(is = "!smt.bool")]
@@ -518,7 +518,7 @@ pub struct BoolConstantOp<'a> {
 ///   smt.yield %c-1_i32 : i32
 /// } -> i32
 /// ```
-#[mlir::op("smt.check", format = "attr-dict `sat` $satRegion `unknown` $unknownRegion `unsat` $unsatRegion (`->` qualified(type($results))^)?", results(results))]
+#[mlir::op("smt.check", format = "attr-dict `sat` $satRegion `unknown` $unknownRegion `unsat` $unsatRegion (`->` qualified(type($results))^)?", results(results), traits(NoRegionArguments, SingleBlock, SingleBlockImplicitTerminator = YieldOp))]
 pub struct CheckOp<'a> {
     #[region(name = "satRegion")]
     pub sat_region: RegionId,
@@ -562,7 +562,7 @@ pub struct CheckOp<'a> {
 /// Note that this operation cannot be marked as Pure since two operations (even
 /// with the same identifier string) could then be CSEd, leading to incorrect
 /// behavior.
-#[mlir::op("smt.declare_fun", format = "($namePrefix^)? attr-dict `:` qualified(type($result))", results(result))]
+#[mlir::op("smt.declare_fun", format = "($namePrefix^)? attr-dict `:` qualified(type($result))", results(result), effects(alloc(result = 0)))]
 pub struct DeclareFunOp<'a> {
     #[attr(name = "namePrefix")]
     pub name_prefix: Option<Attribute<'a>>,
@@ -602,7 +602,7 @@ pub struct DeclareFunOp<'a> {
 /// adding custom attributes to provide solvers with additional metadata, e.g.,
 /// hints such as above mentioned attributes. They are not part of the standard
 /// themselves, but supported by common SMT solvers (e.g., Z3).
-#[mlir::op("smt.exists", format = "($boundVarNames^)? (`no_pattern` $noPattern^)? (`weight` $weight^)? attr-dict-with-keyword $body (`patterns` $patterns^)?", results(result))]
+#[mlir::op("smt.exists", format = "($boundVarNames^)? (`no_pattern` $noPattern^)? (`weight` $weight^)? attr-dict-with-keyword $body (`patterns` $patterns^)?", results(result), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, RecursivelySpeculatableImplTrait, SingleBlock, SingleBlockImplicitTerminator = YieldOp))]
 pub struct ExistsOp<'a> {
     #[attr(int = "i32", default = "0")]
     pub weight: Option<Attribute<'a>>,
@@ -676,7 +676,7 @@ pub struct ExtractOp<'a> {
 /// adding custom attributes to provide solvers with additional metadata, e.g.,
 /// hints such as above mentioned attributes. They are not part of the standard
 /// themselves, but supported by common SMT solvers (e.g., Z3).
-#[mlir::op("smt.forall", format = "($boundVarNames^)? (`no_pattern` $noPattern^)? (`weight` $weight^)? attr-dict-with-keyword $body (`patterns` $patterns^)?", results(result))]
+#[mlir::op("smt.forall", format = "($boundVarNames^)? (`no_pattern` $noPattern^)? (`weight` $weight^)? attr-dict-with-keyword $body (`patterns` $patterns^)?", results(result), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, RecursivelySpeculatableImplTrait, SingleBlock, SingleBlockImplicitTerminator = YieldOp))]
 pub struct ForallOp<'a> {
     #[attr(int = "i32", default = "0")]
     pub weight: Option<Attribute<'a>>,
@@ -696,7 +696,7 @@ pub struct ForallOp<'a> {
 /// to the '=>' operator in the
 /// [Core theory](https://smtlib.cs.uiowa.edu/Theories/Core.smt2) of the SMT-LIB
 /// Standard 2.7.
-#[mlir::op("smt.implies", format = "$lhs `,` $rhs attr-dict", results(result))]
+#[mlir::op("smt.implies", format = "$lhs `,` $rhs attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ImpliesOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -867,7 +867,7 @@ pub struct IntSubOp<'a> {
 /// the `ite` operator defined in the
 /// [Core theory](https://smtlib.cs.uiowa.edu/Theories/Core.smt2) of the SMT-LIB
 /// 2.7 standard.
-#[mlir::op("smt.ite", format = "$cond `,` $thenValue `,` $elseValue attr-dict `:` qualified(type($result))", results(result))]
+#[mlir::op("smt.ite", format = "$cond `,` $thenValue `,` $elseValue attr-dict `:` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct IteOp<'a> {
     #[slot(cond_ty)]
     pub cond: ValueId,
@@ -886,7 +886,7 @@ pub struct IteOp<'a> {
 /// the 'not' operator in the
 /// [Core theory](https://smtlib.cs.uiowa.edu/Theories/Core.smt2) of the SMT-LIB
 /// Standard 2.7.
-#[mlir::op("smt.not", format = "$input attr-dict", results(result))]
+#[mlir::op("smt.not", format = "$input attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct NotOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -906,7 +906,7 @@ pub struct NotOp<'a> {
 /// It supports a variadic number of operands, but requires at least two.
 /// This is because the operator is annotated with the `:left-assoc` attribute
 /// which means that `op a b c` is equivalent to `(op (op a b) c)`.
-#[mlir::op("smt.or", format = "$inputs attr-dict", results(result))]
+#[mlir::op("smt.or", format = "$inputs attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct OrOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,
@@ -936,7 +936,7 @@ pub struct ResetOp<'a> {
 }
 
 /// `smt.set_logic`: set the logic for the SMT solver
-#[mlir::op("smt.set_logic", format = "$logic attr-dict")]
+#[mlir::op("smt.set_logic", format = "$logic attr-dict", traits(HasParent = [SolverOp]))]
 pub struct SetLogicOp<'a> {
     pub logic: Attribute<'a>,
 }
@@ -977,7 +977,7 @@ pub struct SetLogicOp<'a> {
 ///   smt.yield %arg0, %1 : i8, i32
 /// }
 /// ```
-#[mlir::op("smt.solver", format = "`(` $inputs `)` attr-dict `:` functional-type($inputs, $results) $bodyRegion", results(results))]
+#[mlir::op("smt.solver", format = "`(` $inputs `)` attr-dict `:` functional-type($inputs, $results) $bodyRegion", results(results), traits(IsIsolatedFromAbove, SingleBlock, SingleBlockImplicitTerminator = YieldOp))]
 pub struct SolverOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,
@@ -997,7 +997,7 @@ pub struct SolverOp<'a> {
 /// It supports a variadic number of operands, but requires at least two.
 /// This is because the operator is annotated with the `:left-assoc` attribute
 /// which means that `op a b c` is equivalent to `(op (op a b) c)`.
-#[mlir::op("smt.xor", format = "$inputs attr-dict", results(result))]
+#[mlir::op("smt.xor", format = "$inputs attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct XOrOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,
@@ -1008,7 +1008,7 @@ pub struct XOrOp<'a> {
 }
 
 /// `smt.yield`: terminator operation for various regions of SMT operations
-#[mlir::op("smt.yield", format = "($values^ `:` qualified(type($values)))? attr-dict")]
+#[mlir::op("smt.yield", format = "($values^ `:` qualified(type($values)))? attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, ReturnLike), effects())]
 pub struct YieldOp<'a> {
     #[slot(values_ty)]
     pub values: Vec<ValueId>,

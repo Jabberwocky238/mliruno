@@ -13,7 +13,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 /// ```mlir
 /// %0 = rocdl.cos %a f32 -> f32
 /// ```
-#[mlir::op("rocdl.cos", format = "$arg qualified(type($arg)) attr-dict `->` qualified(type($res))", results(res))]
+#[mlir::op("rocdl.cos", format = "$arg qualified(type($arg)) attr-dict `->` qualified(type($res))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ROCDLCos<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -31,7 +31,7 @@ pub struct ROCDLCos<'a> {
 /// ```mlir
 /// %0 = rocdl.exp %a f32 -> f32
 /// ```
-#[mlir::op("rocdl.exp", format = "$arg qualified(type($arg)) attr-dict `->` qualified(type($res))", results(res))]
+#[mlir::op("rocdl.exp", format = "$arg qualified(type($arg)) attr-dict `->` qualified(type($res))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ROCDLExp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -49,7 +49,7 @@ pub struct ROCDLExp<'a> {
 /// ```mlir
 /// %0 = rocdl.exp2 %a f32 -> f32
 /// ```
-#[mlir::op("rocdl.exp2", format = "$arg qualified(type($arg)) attr-dict `->` qualified(type($res))", results(res))]
+#[mlir::op("rocdl.exp2", format = "$arg qualified(type($arg)) attr-dict `->` qualified(type($res))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ROCDLExp2<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -67,7 +67,7 @@ pub struct ROCDLExp2<'a> {
 /// ```mlir
 /// %0 = rocdl.log %a f32 -> f32
 /// ```
-#[mlir::op("rocdl.log", format = "$arg qualified(type($arg)) attr-dict `->` qualified(type($res))", results(res))]
+#[mlir::op("rocdl.log", format = "$arg qualified(type($arg)) attr-dict `->` qualified(type($res))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ROCDLLog<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -85,7 +85,7 @@ pub struct ROCDLLog<'a> {
 /// ```mlir
 /// %0 = rocdl.rcp %a f32 -> f32
 /// ```
-#[mlir::op("rocdl.rcp", format = "$arg qualified(type($arg)) attr-dict `->` qualified(type($res))", results(res))]
+#[mlir::op("rocdl.rcp", format = "$arg qualified(type($arg)) attr-dict `->` qualified(type($res))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ROCDLRcp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -103,7 +103,7 @@ pub struct ROCDLRcp<'a> {
 /// ```mlir
 /// %0 = rocdl.rsq %a f32 -> f32
 /// ```
-#[mlir::op("rocdl.rsq", format = "$arg qualified(type($arg)) attr-dict `->` qualified(type($res))", results(res))]
+#[mlir::op("rocdl.rsq", format = "$arg qualified(type($arg)) attr-dict `->` qualified(type($res))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ROCDLRsq<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -121,7 +121,7 @@ pub struct ROCDLRsq<'a> {
 /// ```mlir
 /// %0 = rocdl.sin %a f32 -> f32
 /// ```
-#[mlir::op("rocdl.sin", format = "$arg qualified(type($arg)) attr-dict `->` qualified(type($res))", results(res))]
+#[mlir::op("rocdl.sin", format = "$arg qualified(type($arg)) attr-dict `->` qualified(type($res))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ROCDLSin<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -139,7 +139,7 @@ pub struct ROCDLSin<'a> {
 /// ```mlir
 /// %0 = rocdl.sqrt %a f32 -> f32
 /// ```
-#[mlir::op("rocdl.sqrt", format = "$arg qualified(type($arg)) attr-dict `->` qualified(type($res))", results(res))]
+#[mlir::op("rocdl.sqrt", format = "$arg qualified(type($arg)) attr-dict `->` qualified(type($res))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ROCDLSqrt<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -157,7 +157,7 @@ pub struct ROCDLSqrt<'a> {
 /// ```mlir
 /// %0 = rocdl.tanh %a f32 -> f32
 /// ```
-#[mlir::op("rocdl.tanh", format = "$arg qualified(type($arg)) attr-dict `->` qualified(type($res))", results(res))]
+#[mlir::op("rocdl.tanh", format = "$arg qualified(type($arg)) attr-dict `->` qualified(type($res))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ROCDLTanh<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -346,7 +346,7 @@ pub struct BarrierWaitOp<'a> {
 /// // Read with a known range constraint.
 /// %1 = rocdl.workitem.id.x range <i32, 0, 64> : i32
 /// ```
-#[mlir::op("rocdl.workgroup.id.x", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("rocdl.workgroup.id.x", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct BlockIdXOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -365,7 +365,7 @@ pub struct BlockIdXOp<'a> {
 /// // Read with a known range constraint.
 /// %1 = rocdl.workitem.id.x range <i32, 0, 64> : i32
 /// ```
-#[mlir::op("rocdl.workgroup.id.y", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("rocdl.workgroup.id.y", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct BlockIdYOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -384,7 +384,7 @@ pub struct BlockIdYOp<'a> {
 /// // Read with a known range constraint.
 /// %1 = rocdl.workitem.id.x range <i32, 0, 64> : i32
 /// ```
-#[mlir::op("rocdl.workgroup.id.z", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("rocdl.workgroup.id.z", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct BlockIdZOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -403,7 +403,7 @@ pub struct BlockIdZOp<'a> {
 /// // Read with a known range constraint.
 /// %1 = rocdl.workitem.id.x range <i32, 0, 64> : i32
 /// ```
-#[mlir::op("rocdl.cluster.id.x", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("rocdl.cluster.id.x", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ClusterIdXOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -422,7 +422,7 @@ pub struct ClusterIdXOp<'a> {
 /// // Read with a known range constraint.
 /// %1 = rocdl.workitem.id.x range <i32, 0, 64> : i32
 /// ```
-#[mlir::op("rocdl.cluster.id.y", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("rocdl.cluster.id.y", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ClusterIdYOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -441,7 +441,7 @@ pub struct ClusterIdYOp<'a> {
 /// // Read with a known range constraint.
 /// %1 = rocdl.workitem.id.x range <i32, 0, 64> : i32
 /// ```
-#[mlir::op("rocdl.cluster.id.z", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("rocdl.cluster.id.z", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ClusterIdZOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -458,7 +458,7 @@ pub struct ClusterIdZOp<'a> {
 /// // Cluster broadcast 128-bit load to LDS.
 /// rocdl.cluster.load.async.to.lds.b128 %src, %dst, 0, 0, %mask : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-#[mlir::op("rocdl.cluster.load.async.to.lds.b128", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($cpol) `,` $mask attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
+#[mlir::op("rocdl.cluster.load.async.to.lds.b128", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($cpol) `,` $mask attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))", effects(read(operand = 0), write(operand = 1)))]
 pub struct ClusterLoadAsyncToLDSB128Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -490,7 +490,7 @@ pub struct ClusterLoadAsyncToLDSB128Op<'a> {
 /// // Cluster broadcast 32-bit load to LDS.
 /// rocdl.cluster.load.async.to.lds.b32 %src, %dst, 0, 0, %mask : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-#[mlir::op("rocdl.cluster.load.async.to.lds.b32", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($cpol) `,` $mask attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
+#[mlir::op("rocdl.cluster.load.async.to.lds.b32", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($cpol) `,` $mask attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))", effects(read(operand = 0), write(operand = 1)))]
 pub struct ClusterLoadAsyncToLDSB32Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -522,7 +522,7 @@ pub struct ClusterLoadAsyncToLDSB32Op<'a> {
 /// // Cluster broadcast 64-bit load to LDS.
 /// rocdl.cluster.load.async.to.lds.b64 %src, %dst, 0, 0, %mask : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-#[mlir::op("rocdl.cluster.load.async.to.lds.b64", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($cpol) `,` $mask attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
+#[mlir::op("rocdl.cluster.load.async.to.lds.b64", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($cpol) `,` $mask attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))", effects(read(operand = 0), write(operand = 1)))]
 pub struct ClusterLoadAsyncToLDSB64Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -554,7 +554,7 @@ pub struct ClusterLoadAsyncToLDSB64Op<'a> {
 /// // Cluster broadcast 8-bit load to LDS.
 /// rocdl.cluster.load.async.to.lds.b8 %src, %dst, 0, 0, %mask : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-#[mlir::op("rocdl.cluster.load.async.to.lds.b8", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($cpol) `,` $mask attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
+#[mlir::op("rocdl.cluster.load.async.to.lds.b8", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($cpol) `,` $mask attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))", effects(read(operand = 0), write(operand = 1)))]
 pub struct ClusterLoadAsyncToLDSB8Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -588,7 +588,7 @@ pub struct ClusterLoadAsyncToLDSB8Op<'a> {
 /// // Read with a known range constraint.
 /// %1 = rocdl.workitem.id.x range <i32, 0, 64> : i32
 /// ```
-#[mlir::op("rocdl.cluster.workgroup.id.x", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("rocdl.cluster.workgroup.id.x", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ClusterWorkgroupIdXOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -607,7 +607,7 @@ pub struct ClusterWorkgroupIdXOp<'a> {
 /// // Read with a known range constraint.
 /// %1 = rocdl.workitem.id.x range <i32, 0, 64> : i32
 /// ```
-#[mlir::op("rocdl.cluster.workgroup.id.y", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("rocdl.cluster.workgroup.id.y", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ClusterWorkgroupIdYOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -626,7 +626,7 @@ pub struct ClusterWorkgroupIdYOp<'a> {
 /// // Read with a known range constraint.
 /// %1 = rocdl.workitem.id.x range <i32, 0, 64> : i32
 /// ```
-#[mlir::op("rocdl.cluster.workgroup.id.z", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("rocdl.cluster.workgroup.id.z", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ClusterWorkgroupIdZOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -642,7 +642,7 @@ pub struct ClusterWorkgroupIdZOp<'a> {
 /// // Convert bf8 byte 0 to f32.
 /// %0 = rocdl.cvt.f32.bf8 %src[0] : f32
 /// ```
-#[mlir::op("rocdl.cvt.f32.bf8", format = "attr-dict $srcA `[` $byteSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.f32.bf8", format = "attr-dict $srcA `[` $byteSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtF32Bf8Op<'a> {
     #[slot(src_a_ty, name = "srcA")]
     pub src_a: ValueId,
@@ -662,7 +662,7 @@ pub struct CvtF32Bf8Op<'a> {
 /// // Convert fp8 byte 0 to f32.
 /// %0 = rocdl.cvt.f32.fp8 %src[0] : f32
 /// ```
-#[mlir::op("rocdl.cvt.f32.fp8", format = "attr-dict $srcA `[` $byteSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.f32.fp8", format = "attr-dict $srcA `[` $byteSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtF32Fp8Op<'a> {
     #[slot(src_a_ty, name = "srcA")]
     pub src_a: ValueId,
@@ -683,7 +683,7 @@ pub struct CvtF32Fp8Op<'a> {
 /// // Pack two f32 values into bf8 in the low word of old.
 /// %0 = rocdl.cvt.pk.bf8.f32 %a, %b -> %old[false] : i32
 /// ```
-#[mlir::op("rocdl.cvt.pk.bf8.f32", format = "attr-dict $srcA `,` $srcB `->` $old `[` $wordSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.pk.bf8.f32", format = "attr-dict $srcA `,` $srcB `->` $old `[` $wordSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtPkBf8F32Op<'a> {
     #[slot(src_a_ty, name = "srcA")]
     pub src_a: ValueId,
@@ -711,7 +711,7 @@ pub struct CvtPkBf8F32Op<'a> {
 /// // Unpack bf8 word to packed f32.
 /// %0 = rocdl.cvt.pk.f32.bf8 %src[false] : vector<2xf32>
 /// ```
-#[mlir::op("rocdl.cvt.pk.f32.bf8", format = "attr-dict $src `[` $wordSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.pk.f32.bf8", format = "attr-dict $src `[` $wordSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtPkF32Bf8Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -731,7 +731,7 @@ pub struct CvtPkF32Bf8Op<'a> {
 /// // Unpack fp8 word to packed f32.
 /// %0 = rocdl.cvt.pk.f32.fp8 %src[false] : vector<2xf32>
 /// ```
-#[mlir::op("rocdl.cvt.pk.f32.fp8", format = "attr-dict $src `[` $wordSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.pk.f32.fp8", format = "attr-dict $src `[` $wordSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtPkF32Fp8Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -752,7 +752,7 @@ pub struct CvtPkF32Fp8Op<'a> {
 /// // Pack two f32 values into fp8 in the low word of old.
 /// %0 = rocdl.cvt.pk.fp8.f32 %a, %b -> %old[false] : i32
 /// ```
-#[mlir::op("rocdl.cvt.pk.fp8.f32", format = "attr-dict $srcA `,` $srcB `->` $old `[` $wordSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.pk.fp8.f32", format = "attr-dict $srcA `,` $srcB `->` $old `[` $wordSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtPkFp8F32Op<'a> {
     #[slot(src_a_ty, name = "srcA")]
     pub src_a: ValueId,
@@ -780,7 +780,7 @@ pub struct CvtPkFp8F32Op<'a> {
 /// // Pack two f32 values into a vector<2xf16> with round-to-zero.
 /// %0 = rocdl.cvt.pkrtz %a, %b : vector<2xf16>
 /// ```
-#[mlir::op("rocdl.cvt.pkrtz", format = "attr-dict $srcA `,` $srcB `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.pkrtz", format = "attr-dict $srcA `,` $srcB `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtPkRtz<'a> {
     #[slot(src_a_ty, name = "srcA")]
     pub src_a: ValueId,
@@ -796,7 +796,7 @@ pub struct CvtPkRtz<'a> {
 /// `rocdl.cvt.scale.pk16.bf16.bf6`: Scales 16 bf6 and converts them to 16 bf16.
 ///
 /// Available on gfx1250+.
-#[mlir::op("rocdl.cvt.scale.pk16.bf16.bf6", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scale.pk16.bf16.bf6", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtPkScalePk16Bf16Bf6Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -815,7 +815,7 @@ pub struct CvtPkScalePk16Bf16Bf6Op<'a> {
 /// `rocdl.cvt.scale.pk16.bf16.fp6`: Scales 16 fp6 and converts them to 16 bf16.
 ///
 /// Available on gfx1250+.
-#[mlir::op("rocdl.cvt.scale.pk16.bf16.fp6", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scale.pk16.bf16.fp6", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtPkScalePk16Bf16Fp6Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -834,7 +834,7 @@ pub struct CvtPkScalePk16Bf16Fp6Op<'a> {
 /// `rocdl.cvt.scale.pk16.f16.bf6`: Scales 16 bf6 and converts them to 16 f16.
 ///
 /// Available on gfx1250+.
-#[mlir::op("rocdl.cvt.scale.pk16.f16.bf6", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scale.pk16.f16.bf6", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtPkScalePk16F16Bf6Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -853,7 +853,7 @@ pub struct CvtPkScalePk16F16Bf6Op<'a> {
 /// `rocdl.cvt.scale.pk16.f16.fp6`: Scales 16 fp6 and converts them to 16 f16.
 ///
 /// Available on gfx1250+.
-#[mlir::op("rocdl.cvt.scale.pk16.f16.fp6", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scale.pk16.f16.fp6", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtPkScalePk16F16Fp6Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -872,7 +872,7 @@ pub struct CvtPkScalePk16F16Fp6Op<'a> {
 /// `rocdl.cvt.scale.pk16.f32.bf6`: Scales 16 bf6 and converts them to 16 f32.
 ///
 /// Available on gfx1250+.
-#[mlir::op("rocdl.cvt.scale.pk16.f32.bf6", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scale.pk16.f32.bf6", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtPkScalePk16F32Bf6Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -891,7 +891,7 @@ pub struct CvtPkScalePk16F32Bf6Op<'a> {
 /// `rocdl.cvt.scale.pk16.f32.fp6`: Scales 16 fp6 and converts them to 16 f32.
 ///
 /// Available on gfx1250+.
-#[mlir::op("rocdl.cvt.scale.pk16.f32.fp6", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scale.pk16.f32.fp6", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtPkScalePk16F32Fp6Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -910,7 +910,7 @@ pub struct CvtPkScalePk16F32Fp6Op<'a> {
 /// `rocdl.cvt.scale.pk8.bf16.bf8`: Scales 8 bf8 and converts them to 8 bf16.
 ///
 /// Available on gfx1250+.
-#[mlir::op("rocdl.cvt.scale.pk8.bf16.bf8", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scale.pk8.bf16.bf8", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtPkScalePk8Bf16Bf8Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -929,7 +929,7 @@ pub struct CvtPkScalePk8Bf16Bf8Op<'a> {
 /// `rocdl.cvt.scale.pk8.bf16.fp4`: Scales 8 fp4 and converts them to 8 bf16.
 ///
 /// Available on gfx1250+.
-#[mlir::op("rocdl.cvt.scale.pk8.bf16.fp4", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scale.pk8.bf16.fp4", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtPkScalePk8Bf16Fp4Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -948,7 +948,7 @@ pub struct CvtPkScalePk8Bf16Fp4Op<'a> {
 /// `rocdl.cvt.scale.pk8.bf16.fp8`: Scales 8 fp8 and converts them to 8 bf16.
 ///
 /// Available on gfx1250+.
-#[mlir::op("rocdl.cvt.scale.pk8.bf16.fp8", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scale.pk8.bf16.fp8", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtPkScalePk8Bf16Fp8Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -967,7 +967,7 @@ pub struct CvtPkScalePk8Bf16Fp8Op<'a> {
 /// `rocdl.cvt.scale.pk8.f16.bf8`: Scales 8 bf8 and converts them to 8 f16.
 ///
 /// Available on gfx1250+.
-#[mlir::op("rocdl.cvt.scale.pk8.f16.bf8", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scale.pk8.f16.bf8", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtPkScalePk8F16Bf8Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -986,7 +986,7 @@ pub struct CvtPkScalePk8F16Bf8Op<'a> {
 /// `rocdl.cvt.scale.pk8.f16.fp4`: Scales 8 fp4 and converts them to 8 f16.
 ///
 /// Available on gfx1250+.
-#[mlir::op("rocdl.cvt.scale.pk8.f16.fp4", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scale.pk8.f16.fp4", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtPkScalePk8F16Fp4Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1005,7 +1005,7 @@ pub struct CvtPkScalePk8F16Fp4Op<'a> {
 /// `rocdl.cvt.scale.pk8.f16.fp8`: Scales 8 fp8 and converts them to 8 f16.
 ///
 /// Available on gfx1250+.
-#[mlir::op("rocdl.cvt.scale.pk8.f16.fp8", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scale.pk8.f16.fp8", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtPkScalePk8F16Fp8Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1024,7 +1024,7 @@ pub struct CvtPkScalePk8F16Fp8Op<'a> {
 /// `rocdl.cvt.scale.pk8.f32.bf8`: Scales 8 bf8 and converts them to 8 f32.
 ///
 /// Available on gfx1250+.
-#[mlir::op("rocdl.cvt.scale.pk8.f32.bf8", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scale.pk8.f32.bf8", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtPkScalePk8F32Bf8Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1043,7 +1043,7 @@ pub struct CvtPkScalePk8F32Bf8Op<'a> {
 /// `rocdl.cvt.scale.pk8.f32.fp4`: Scales 8 fp4 and converts them to 8 f32.
 ///
 /// Available on gfx1250+.
-#[mlir::op("rocdl.cvt.scale.pk8.f32.fp4", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scale.pk8.f32.fp4", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtPkScalePk8F32Fp4Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1062,7 +1062,7 @@ pub struct CvtPkScalePk8F32Fp4Op<'a> {
 /// `rocdl.cvt.scale.pk8.f32.fp8`: Scales 8 fp8 and converts them to 8 f32.
 ///
 /// Available on gfx1250+.
-#[mlir::op("rocdl.cvt.scale.pk8.f32.fp8", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scale.pk8.f32.fp8", format = "attr-dict $src `,` $scale `[` $scaleSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtPkScalePk8F32Fp8Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1083,7 +1083,7 @@ pub struct CvtPkScalePk8F32Fp8Op<'a> {
 /// Convert 32 single-precision float values, packed into two length-16
 /// vectors that will be logically concanenated, to packed bf6, dividing by the exponent part of `scale`
 /// before doing so.
-#[mlir::op("rocdl.cvt.scalef32.2xpk16.bf6.f32", format = "attr-dict $src0 `,` $src1 `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.2xpk16.bf6.f32", format = "attr-dict $src0 `,` $src1 `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF322xPk16Bf6F32Op<'a> {
     #[slot(src0_ty)]
     pub src0: ValueId,
@@ -1106,7 +1106,7 @@ pub struct CvtScaleF322xPk16Bf6F32Op<'a> {
 /// Convert 32 single-precision float values, packed into two length-16
 /// vectors that will be logically concanenated, to packed fp6, dividing by the exponent part of `scale`
 /// before doing so.
-#[mlir::op("rocdl.cvt.scalef32.2xpk16.fp6.f32", format = "attr-dict $src0 `,` $src1 `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.2xpk16.fp6.f32", format = "attr-dict $src0 `,` $src1 `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF322xPk16Fp6F32Op<'a> {
     #[slot(src0_ty)]
     pub src0: ValueId,
@@ -1133,7 +1133,7 @@ pub struct CvtScaleF322xPk16Fp6F32Op<'a> {
 /// the return value.
 ///
 /// The bytes are stored as an `i32` and not a `<4 x i8>`.
-#[mlir::op("rocdl.cvt.scalef32.f16.bf8", format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `->` $oldVdst `[` $dstLoHiSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.f16.bf8", format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `->` $oldVdst `[` $dstLoHiSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32F16Bf8Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,
@@ -1164,7 +1164,7 @@ pub struct CvtScaleF32F16Bf8Op<'a> {
 /// the return value.
 ///
 /// The bytes are stored as an `i32` and not a `<4 x i8>`.
-#[mlir::op("rocdl.cvt.scalef32.f16.fp8", format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `->` $oldVdst `[` $dstLoHiSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.f16.fp8", format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `->` $oldVdst `[` $dstLoHiSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32F16Fp8Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,
@@ -1192,7 +1192,7 @@ pub struct CvtScaleF32F16Fp8Op<'a> {
 /// `srcSelIndex`, to f32, multiplying it by the exponent of `scale`.
 ///
 /// The bytes are stored in an `i32`, not a `<4 x i8>`.
-#[mlir::op("rocdl.cvt.scalef32.f32.bf8", format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.f32.bf8", format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32F32Bf8Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1214,7 +1214,7 @@ pub struct CvtScaleF32F32Bf8Op<'a> {
 /// `srcSelIndex`, to f32, multiplying it by the exponent of `scale`.
 ///
 /// The bytes are stored in an `i32`, not a `<4 x i8>`.
-#[mlir::op("rocdl.cvt.scalef32.f32.fp8", format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.f32.fp8", format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32F32Fp8Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1234,7 +1234,7 @@ pub struct CvtScaleF32F32Fp8Op<'a> {
 ///
 /// Convert 8 packed bf16 values to packed bf6, multiplying by the exponent part of `scale`
 /// before doing so. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.pk16.bf6.bf16", format = "attr-dict $src `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk16.bf6.bf16", format = "attr-dict $src `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32Pk16Bf6Bf16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1252,7 +1252,7 @@ pub struct CvtScaleF32Pk16Bf6Bf16Op<'a> {
 ///
 /// Convert 8 packed f16 values to packed bf6, multiplying by the exponent part of `scale`
 /// before doing so. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.pk16.bf6.f16", format = "attr-dict $src `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk16.bf6.f16", format = "attr-dict $src `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32Pk16Bf6F16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1270,7 +1270,7 @@ pub struct CvtScaleF32Pk16Bf6F16Op<'a> {
 ///
 /// Convert 8 packed f32 values to packed bf6, multiplying by the exponent part of `scale`
 /// before doing so. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.pk16.bf6.f32", format = "attr-dict $src `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk16.bf6.f32", format = "attr-dict $src `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32Pk16Bf6F32Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1288,7 +1288,7 @@ pub struct CvtScaleF32Pk16Bf6F32Op<'a> {
 ///
 /// Convert 8 packed bf16 values to packed fp6, multiplying by the exponent part of `scale`
 /// before doing so. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.pk16.fp6.bf16", format = "attr-dict $src `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk16.fp6.bf16", format = "attr-dict $src `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32Pk16Fp6Bf16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1306,7 +1306,7 @@ pub struct CvtScaleF32Pk16Fp6Bf16Op<'a> {
 ///
 /// Convert 8 packed f16 values to packed fp6, multiplying by the exponent part of `scale`
 /// before doing so. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.pk16.fp6.f16", format = "attr-dict $src `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk16.fp6.f16", format = "attr-dict $src `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32Pk16Fp6F16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1324,7 +1324,7 @@ pub struct CvtScaleF32Pk16Fp6F16Op<'a> {
 ///
 /// Convert 8 packed f32 values to packed fp6, multiplying by the exponent part of `scale`
 /// before doing so. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.pk16.fp6.f32", format = "attr-dict $src `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk16.fp6.f32", format = "attr-dict $src `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32Pk16Fp6F32Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1342,7 +1342,7 @@ pub struct CvtScaleF32Pk16Fp6F32Op<'a> {
 ///
 /// Convert 32 packed bf6 values to packed bf16, multiplying by the exponent part of `scale`
 /// before doing so.
-#[mlir::op("rocdl.cvt.scalef32.pk32.bf16.bf6", format = "attr-dict $src `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk32.bf16.bf6", format = "attr-dict $src `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32Pk32Bf16Bf6Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1360,7 +1360,7 @@ pub struct CvtScaleF32Pk32Bf16Bf6Op<'a> {
 ///
 /// Convert 32 packed fp6 values to packed bf16, multiplying by the exponent part of `scale`
 /// before doing so.
-#[mlir::op("rocdl.cvt.scalef32.pk32.bf16.fp6", format = "attr-dict $src `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk32.bf16.fp6", format = "attr-dict $src `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32Pk32Bf16Fp6Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1378,7 +1378,7 @@ pub struct CvtScaleF32Pk32Bf16Fp6Op<'a> {
 ///
 /// Convert 32 packed bf16 values to packed bf6, dividing by the exponent part of `scale`
 /// before doing so.
-#[mlir::op("rocdl.cvt.scalef32.pk32.bf6.bf16", format = "attr-dict $src `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk32.bf6.bf16", format = "attr-dict $src `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32Pk32Bf6Bf16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1396,7 +1396,7 @@ pub struct CvtScaleF32Pk32Bf6Bf16Op<'a> {
 ///
 /// Convert 32 packed f16 values to packed bf6, dividing by the exponent part of `scale`
 /// before doing so.
-#[mlir::op("rocdl.cvt.scalef32.pk32.bf6.f16", format = "attr-dict $src `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk32.bf6.f16", format = "attr-dict $src `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32Pk32Bf6F16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1414,7 +1414,7 @@ pub struct CvtScaleF32Pk32Bf6F16Op<'a> {
 ///
 /// Convert 32 packed bf6 values to packed f16, multiplying by the exponent part of `scale`
 /// before doing so.
-#[mlir::op("rocdl.cvt.scalef32.pk32.f16.bf6", format = "attr-dict $src `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk32.f16.bf6", format = "attr-dict $src `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32Pk32F16Bf6Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1432,7 +1432,7 @@ pub struct CvtScaleF32Pk32F16Bf6Op<'a> {
 ///
 /// Convert 32 packed fp6 values to packed f16, multiplying by the exponent part of `scale`
 /// before doing so.
-#[mlir::op("rocdl.cvt.scalef32.pk32.f16.fp6", format = "attr-dict $src `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk32.f16.fp6", format = "attr-dict $src `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32Pk32F16Fp6Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1450,7 +1450,7 @@ pub struct CvtScaleF32Pk32F16Fp6Op<'a> {
 ///
 /// Convert 32 packed bf6 values to packed f32, multiplying by the exponent part of `scale`
 /// before doing so.
-#[mlir::op("rocdl.cvt.scalef32.pk32.f32.bf6", format = "attr-dict $src `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk32.f32.bf6", format = "attr-dict $src `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32Pk32F32Bf6Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1468,7 +1468,7 @@ pub struct CvtScaleF32Pk32F32Bf6Op<'a> {
 ///
 /// Convert 32 packed fp6 values to packed f32, multiplying by the exponent part of `scale`
 /// before doing so.
-#[mlir::op("rocdl.cvt.scalef32.pk32.f32.fp6", format = "attr-dict $src `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk32.f32.fp6", format = "attr-dict $src `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32Pk32F32Fp6Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1486,7 +1486,7 @@ pub struct CvtScaleF32Pk32F32Fp6Op<'a> {
 ///
 /// Convert 32 packed bf16 values to packed fp6, dividing by the exponent part of `scale`
 /// before doing so.
-#[mlir::op("rocdl.cvt.scalef32.pk32.fp6.bf16", format = "attr-dict $src `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk32.fp6.bf16", format = "attr-dict $src `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32Pk32Fp6Bf16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1504,7 +1504,7 @@ pub struct CvtScaleF32Pk32Fp6Bf16Op<'a> {
 ///
 /// Convert 32 packed f16 values to packed fp6, dividing by the exponent part of `scale`
 /// before doing so.
-#[mlir::op("rocdl.cvt.scalef32.pk32.fp6.f16", format = "attr-dict $src `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk32.fp6.f16", format = "attr-dict $src `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32Pk32Fp6F16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1522,7 +1522,7 @@ pub struct CvtScaleF32Pk32Fp6F16Op<'a> {
 ///
 /// Convert 8 packed bf16 values to packed bf8, multiplying by the exponent part of `scale`
 /// before doing so. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.pk8.bf8.bf16", format = "attr-dict $src `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk8.bf8.bf16", format = "attr-dict $src `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32Pk8Bf8Bf16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1540,7 +1540,7 @@ pub struct CvtScaleF32Pk8Bf8Bf16Op<'a> {
 ///
 /// Convert 8 packed f16 values to packed bf8, multiplying by the exponent part of `scale`
 /// before doing so. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.pk8.bf8.f16", format = "attr-dict $src `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk8.bf8.f16", format = "attr-dict $src `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32Pk8Bf8F16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1558,7 +1558,7 @@ pub struct CvtScaleF32Pk8Bf8F16Op<'a> {
 ///
 /// Convert 8 packed f32 values to packed bf8, multiplying by the exponent part of `scale`
 /// before doing so. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.pk8.bf8.f32", format = "attr-dict $src `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk8.bf8.f32", format = "attr-dict $src `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32Pk8Bf8F32Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1576,7 +1576,7 @@ pub struct CvtScaleF32Pk8Bf8F32Op<'a> {
 ///
 /// Convert 8 packed bf16 values to packed fp4, multiplying by the exponent part of `scale`
 /// before doing so. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.pk8.fp4.bf16", format = "attr-dict $src `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk8.fp4.bf16", format = "attr-dict $src `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32Pk8Fp4Bf16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1594,7 +1594,7 @@ pub struct CvtScaleF32Pk8Fp4Bf16Op<'a> {
 ///
 /// Convert 8 packed f16 values to packed fp4, multiplying by the exponent part of `scale`
 /// before doing so. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.pk8.fp4.f16", format = "attr-dict $src `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk8.fp4.f16", format = "attr-dict $src `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32Pk8Fp4F16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1612,7 +1612,7 @@ pub struct CvtScaleF32Pk8Fp4F16Op<'a> {
 ///
 /// Convert 8 packed f32 values to packed fp4, multiplying by the exponent part of `scale`
 /// before doing so. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.pk8.fp4.f32", format = "attr-dict $src `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk8.fp4.f32", format = "attr-dict $src `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32Pk8Fp4F32Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1630,7 +1630,7 @@ pub struct CvtScaleF32Pk8Fp4F32Op<'a> {
 ///
 /// Convert 8 packed bf16 values to packed fp8, multiplying by the exponent part of `scale`
 /// before doing so. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.pk8.fp8.bf16", format = "attr-dict $src `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk8.fp8.bf16", format = "attr-dict $src `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32Pk8Fp8Bf16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1648,7 +1648,7 @@ pub struct CvtScaleF32Pk8Fp8Bf16Op<'a> {
 ///
 /// Convert 8 packed f16 values to packed fp8, multiplying by the exponent part of `scale`
 /// before doing so. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.pk8.fp8.f16", format = "attr-dict $src `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk8.fp8.f16", format = "attr-dict $src `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32Pk8Fp8F16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1666,7 +1666,7 @@ pub struct CvtScaleF32Pk8Fp8F16Op<'a> {
 ///
 /// Convert 8 packed f32 values to packed fp8, multiplying by the exponent part of `scale`
 /// before doing so. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.pk8.fp8.f32", format = "attr-dict $src `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk8.fp8.f32", format = "attr-dict $src `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32Pk8Fp8F32Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1686,7 +1686,7 @@ pub struct CvtScaleF32Pk8Fp8F32Op<'a> {
 /// The two values to be converted are selected from the low or high half
 /// of `src` (a packed vector represented as an `i32`)
 /// on the basis of `srcLoHiSel`.
-#[mlir::op("rocdl.cvt.scalef32.pk.bf16.bf8", format = "attr-dict $src `[` $srcLoHiSel `]` `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk.bf16.bf8", format = "attr-dict $src `[` $srcLoHiSel `]` `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32PkBf16Bf8Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1709,7 +1709,7 @@ pub struct CvtScaleF32PkBf16Bf8Op<'a> {
 /// before doing so.
 ///
 /// The byte to convert is chosen by `srcSelIndex`.
-#[mlir::op("rocdl.cvt.scalef32.pk.bf16.fp4", format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk.bf16.fp4", format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32PkBf16Fp4Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1731,7 +1731,7 @@ pub struct CvtScaleF32PkBf16Fp4Op<'a> {
 /// The two values to be converted are selected from the low or high half
 /// of `src` (a packed vector represented as an `i32`)
 /// on the basis of `srcLoHiSel`.
-#[mlir::op("rocdl.cvt.scalef32.pk.bf16.fp8", format = "attr-dict $src `[` $srcLoHiSel `]` `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk.bf16.fp8", format = "attr-dict $src `[` $srcLoHiSel `]` `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32PkBf16Fp8Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1752,7 +1752,7 @@ pub struct CvtScaleF32PkBf16Fp8Op<'a> {
 /// Convert two bf16 values in `src0` to two bf8 bytes, dividing by the exponent in `scale`. The bytes are
 /// packed into a 16-bit value which is inserted into `oldVdst` at the
 /// `dstLoHiSel` position, with the entire updated vector being returned.
-#[mlir::op("rocdl.cvt.scalef32.pk.bf8.bf16", format = "attr-dict $src0 `,` $scale `->` $oldVdst `[` $dstLoHiSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk.bf8.bf16", format = "attr-dict $src0 `,` $scale `->` $oldVdst `[` $dstLoHiSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32PkBf8Bf16Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,
@@ -1777,7 +1777,7 @@ pub struct CvtScaleF32PkBf8Bf16Op<'a> {
 /// Convert two f16 values in `src0` to two bf8 bytes, dividing by the exponent in `scale`. The bytes are
 /// packed into a 16-bit value which is inserted into `oldVdst` at the
 /// `dstLoHiSel` position, with the entire updated vector being returned.
-#[mlir::op("rocdl.cvt.scalef32.pk.bf8.f16", format = "attr-dict $src0 `,` $scale `->` $oldVdst `[` $dstLoHiSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk.bf8.f16", format = "attr-dict $src0 `,` $scale `->` $oldVdst `[` $dstLoHiSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32PkBf8F16Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,
@@ -1803,7 +1803,7 @@ pub struct CvtScaleF32PkBf8F16Op<'a> {
 /// dividing by the exponent in `scale`. The bytes are packed into
 /// a 16-bit value which is inserted into `oldVdst` at the `dstLoHiSel`
 /// position, with the entire updated vector being returned.
-#[mlir::op("rocdl.cvt.scalef32.pk.bf8.f32", format = "attr-dict $src0 `,` $src1 `,` $scale `->` $oldVdst `[` $dstLoHiSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk.bf8.f32", format = "attr-dict $src0 `,` $src1 `,` $scale `->` $oldVdst `[` $dstLoHiSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32PkBf8F32Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,
@@ -1833,7 +1833,7 @@ pub struct CvtScaleF32PkBf8F32Op<'a> {
 /// The two values to be converted are selected from the low or high half
 /// of `src` (a packed vector represented as an `i32`)
 /// on the basis of `srcLoHiSel`.
-#[mlir::op("rocdl.cvt.scalef32.pk.f16.bf8", format = "attr-dict $src `[` $srcLoHiSel `]` `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk.f16.bf8", format = "attr-dict $src `[` $srcLoHiSel `]` `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32PkF16Bf8Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1856,7 +1856,7 @@ pub struct CvtScaleF32PkF16Bf8Op<'a> {
 /// before doing so.
 ///
 /// The byte to convert is chosen by `srcSelIndex`.
-#[mlir::op("rocdl.cvt.scalef32.pk.f16.fp4", format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk.f16.fp4", format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32PkF16Fp4Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1878,7 +1878,7 @@ pub struct CvtScaleF32PkF16Fp4Op<'a> {
 /// The two values to be converted are selected from the low or high half
 /// of `src` (a packed vector represented as an `i32`)
 /// on the basis of `srcLoHiSel`.
-#[mlir::op("rocdl.cvt.scalef32.pk.f16.fp8", format = "attr-dict $src `[` $srcLoHiSel `]` `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk.f16.fp8", format = "attr-dict $src `[` $srcLoHiSel `]` `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32PkF16Fp8Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1900,7 +1900,7 @@ pub struct CvtScaleF32PkF16Fp8Op<'a> {
 /// The two values to be converted are selected from the low or high half
 /// of `src` (a packed vector represented as an `i32`)
 /// on the basis of `srcLoHiSel`.
-#[mlir::op("rocdl.cvt.scalef32.pk.f32.bf8", format = "attr-dict $src `[` $srcLoHiSel `]` `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk.f32.bf8", format = "attr-dict $src `[` $srcLoHiSel `]` `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32PkF32Bf8Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1923,7 +1923,7 @@ pub struct CvtScaleF32PkF32Bf8Op<'a> {
 /// before doing so.
 ///
 /// The byte to convert is chosen by `srcSelIndex`.
-#[mlir::op("rocdl.cvt.scalef32.pk.f32.fp4", format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk.f32.fp4", format = "attr-dict $src `[` $srcSelIndex `]` `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32PkF32Fp4Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1945,7 +1945,7 @@ pub struct CvtScaleF32PkF32Fp4Op<'a> {
 /// The two values to be converted are selected from the low or high half
 /// of `src` (a packed vector represented as an `i32`)
 /// on the basis of `srcLoHiSel`.
-#[mlir::op("rocdl.cvt.scalef32.pk.f32.fp8", format = "attr-dict $src `[` $srcLoHiSel `]` `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk.f32.fp8", format = "attr-dict $src `[` $srcLoHiSel `]` `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32PkF32Fp8Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1970,7 +1970,7 @@ pub struct CvtScaleF32PkF32Fp8Op<'a> {
 /// The two scaled values are packed  into a byte.
 /// That byte is used to update the `dstSelIndex`th
 /// byte of `oldVdst`, which is returned in its entirity.
-#[mlir::op("rocdl.cvt.scalef32.pk.fp4.bf16", format = "attr-dict $src `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk.fp4.bf16", format = "attr-dict $src `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32PkFp4Bf16Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,
@@ -1999,7 +1999,7 @@ pub struct CvtScaleF32PkFp4Bf16Op<'a> {
 /// The two scaled values are packed  into a byte.
 /// That byte is used to update the `dstSelIndex`th
 /// byte of `oldVdst`, which is returned in its entirity.
-#[mlir::op("rocdl.cvt.scalef32.pk.fp4.f16", format = "attr-dict $src `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk.fp4.f16", format = "attr-dict $src `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32PkFp4F16Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,
@@ -2034,7 +2034,7 @@ pub struct CvtScaleF32PkFp4F16Op<'a> {
 /// // Scaled convert two f32 values to packed fp4 in byte 0 of old.
 /// %0 = rocdl.cvt.scalef32.pk.fp4.f32 %a, %b, %scale -> %old[0] : i32
 /// ```
-#[mlir::op("rocdl.cvt.scalef32.pk.fp4.f32", format = "attr-dict $src0 `,` $src1 `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk.fp4.f32", format = "attr-dict $src0 `,` $src1 `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32PkFp4F32Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,
@@ -2063,7 +2063,7 @@ pub struct CvtScaleF32PkFp4F32Op<'a> {
 /// Convert two bf16 values in `src0` to two fp8 bytes, dividing by the exponent in `scale`. The bytes are
 /// packed into a 16-bit value which is inserted into `oldVdst` at the
 /// `dstLoHiSel` position, with the entire updated vector being returned.
-#[mlir::op("rocdl.cvt.scalef32.pk.fp8.bf16", format = "attr-dict $src0 `,` $scale `->` $oldVdst `[` $dstLoHiSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk.fp8.bf16", format = "attr-dict $src0 `,` $scale `->` $oldVdst `[` $dstLoHiSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32PkFp8Bf16Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,
@@ -2088,7 +2088,7 @@ pub struct CvtScaleF32PkFp8Bf16Op<'a> {
 /// Convert two f16 values in `src0` to two fp8 bytes, dividing by the exponent in `scale`. The bytes are
 /// packed into a 16-bit value which is inserted into `oldVdst` at the
 /// `dstLoHiSel` position, with the entire updated vector being returned.
-#[mlir::op("rocdl.cvt.scalef32.pk.fp8.f16", format = "attr-dict $src0 `,` $scale `->` $oldVdst `[` $dstLoHiSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk.fp8.f16", format = "attr-dict $src0 `,` $scale `->` $oldVdst `[` $dstLoHiSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32PkFp8F16Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,
@@ -2114,7 +2114,7 @@ pub struct CvtScaleF32PkFp8F16Op<'a> {
 /// dividing by the exponent in `scale`. The bytes are packed into
 /// a 16-bit value which is inserted into `oldVdst` at the `dstLoHiSel`
 /// position, with the entire updated vector being returned.
-#[mlir::op("rocdl.cvt.scalef32.pk.fp8.f32", format = "attr-dict $src0 `,` $src1 `,` $scale `->` $oldVdst `[` $dstLoHiSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.pk.fp8.f32", format = "attr-dict $src0 `,` $src1 `,` $scale `->` $oldVdst `[` $dstLoHiSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32PkFp8F32Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,
@@ -2144,7 +2144,7 @@ pub struct CvtScaleF32PkFp8F32Op<'a> {
 /// for stochiastic rounding. Place the resulting byte in the
 /// `dstSelIndex`th bit of `oldVdst` and return the entire packed vector,
 /// which is stored as an `i32`.
-#[mlir::op("rocdl.cvt.scalef32.sr.bf8.bf16", format = "attr-dict $src0 `,` $seed `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.bf8.bf16", format = "attr-dict $src0 `,` $seed `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrBf8BF16Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,
@@ -2174,7 +2174,7 @@ pub struct CvtScaleF32SrBf8BF16Op<'a> {
 /// for stochiastic rounding. Place the resulting byte in the
 /// `dstSelIndex`th bit of `oldVdst` and return the entire packed vector,
 /// which is stored as an `i32`.
-#[mlir::op("rocdl.cvt.scalef32.sr.bf8.f16", format = "attr-dict $src0 `,` $seed `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.bf8.f16", format = "attr-dict $src0 `,` $seed `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrBf8F16Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,
@@ -2204,7 +2204,7 @@ pub struct CvtScaleF32SrBf8F16Op<'a> {
 /// for stochiastic rounding. Place the resulting byte in the
 /// `dstSelIndex`th bit of `oldVdst` and return the entire packed vector,
 /// which is stored as an `i32`.
-#[mlir::op("rocdl.cvt.scalef32.sr.bf8.f32", format = "attr-dict $src0 `,` $seed `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.bf8.f32", format = "attr-dict $src0 `,` $seed `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrBf8F32Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,
@@ -2234,7 +2234,7 @@ pub struct CvtScaleF32SrBf8F32Op<'a> {
 /// for stochiastic rounding. Place the resulting byte in the
 /// `dstSelIndex`th bit of `oldVdst` and return the entire packed vector,
 /// which is stored as an `i32`.
-#[mlir::op("rocdl.cvt.scalef32.sr.fp8.bf16", format = "attr-dict $src0 `,` $seed `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.fp8.bf16", format = "attr-dict $src0 `,` $seed `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrFp8BF16Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,
@@ -2264,7 +2264,7 @@ pub struct CvtScaleF32SrFp8BF16Op<'a> {
 /// for stochiastic rounding. Place the resulting byte in the
 /// `dstSelIndex`th bit of `oldVdst` and return the entire packed vector,
 /// which is stored as an `i32`.
-#[mlir::op("rocdl.cvt.scalef32.sr.fp8.f16", format = "attr-dict $src0 `,` $seed `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.fp8.f16", format = "attr-dict $src0 `,` $seed `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrFp8F16Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,
@@ -2294,7 +2294,7 @@ pub struct CvtScaleF32SrFp8F16Op<'a> {
 /// for stochiastic rounding. Place the resulting byte in the
 /// `dstSelIndex`th bit of `oldVdst` and return the entire packed vector,
 /// which is stored as an `i32`.
-#[mlir::op("rocdl.cvt.scalef32.sr.fp8.f32", format = "attr-dict $src0 `,` $seed `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.fp8.f32", format = "attr-dict $src0 `,` $seed `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrFp8F32Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,
@@ -2322,7 +2322,7 @@ pub struct CvtScaleF32SrFp8F32Op<'a> {
 ///
 /// Convert 8 packed bf16 values to packed bf6, multiplying by the exponent part of `scale`
 /// before doing so and apply stochastic rounding. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk16.bf6.bf16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk16.bf6.bf16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrPk16Bf6Bf16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -2344,7 +2344,7 @@ pub struct CvtScaleF32SrPk16Bf6Bf16Op<'a> {
 ///
 /// Convert 8 packed f16 values to packed bf6, multiplying by the exponent part of `scale`
 /// before doing so and apply stochastic rounding. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk16.bf6.f16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk16.bf6.f16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrPk16Bf6F16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -2366,7 +2366,7 @@ pub struct CvtScaleF32SrPk16Bf6F16Op<'a> {
 ///
 /// Convert 8 packed f32 values to packed bf6, multiplying by the exponent part of `scale`
 /// before doing so and apply stochastic rounding. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk16.bf6.f32", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk16.bf6.f32", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrPk16Bf6F32Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -2388,7 +2388,7 @@ pub struct CvtScaleF32SrPk16Bf6F32Op<'a> {
 ///
 /// Convert 8 packed bf16 values to packed fp6, multiplying by the exponent part of `scale`
 /// before doing so and apply stochastic rounding. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk16.fp6.bf16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk16.fp6.bf16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrPk16Fp6Bf16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -2410,7 +2410,7 @@ pub struct CvtScaleF32SrPk16Fp6Bf16Op<'a> {
 ///
 /// Convert 8 packed f16 values to packed fp6, multiplying by the exponent part of `scale`
 /// before doing so and apply stochastic rounding. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk16.fp6.f16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk16.fp6.f16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrPk16Fp6F16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -2432,7 +2432,7 @@ pub struct CvtScaleF32SrPk16Fp6F16Op<'a> {
 ///
 /// Convert 8 packed f32 values to packed fp6, multiplying by the exponent part of `scale`
 /// before doing so and apply stochastic rounding. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk16.fp6.f32", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk16.fp6.f32", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrPk16Fp6F32Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -2455,7 +2455,7 @@ pub struct CvtScaleF32SrPk16Fp6F32Op<'a> {
 /// Convert 32 packed bf16 values to packed bf6, dividing by the exponent part of `scale`
 /// before doing so and applying random rounding derived from
 /// `seed`.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk32.bf6.bf16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk32.bf6.bf16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrPk32Bf6Bf16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -2478,7 +2478,7 @@ pub struct CvtScaleF32SrPk32Bf6Bf16Op<'a> {
 /// Convert 32 packed f16 values to packed bf6, dividing by the exponent part of `scale`
 /// before doing so and applying random rounding derived from
 /// `seed`.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk32.bf6.f16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk32.bf6.f16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrPk32Bf6F16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -2501,7 +2501,7 @@ pub struct CvtScaleF32SrPk32Bf6F16Op<'a> {
 /// Convert 32 packed f32 values to packed bf6, dividing by the exponent part of `scale`
 /// before doing so and applying random rounding derived from
 /// `seed`.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk32.bf6.f32", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk32.bf6.f32", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrPk32Bf6F32Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -2524,7 +2524,7 @@ pub struct CvtScaleF32SrPk32Bf6F32Op<'a> {
 /// Convert 32 packed bf16 values to packed fp6, dividing by the exponent part of `scale`
 /// before doing so and applying random rounding derived from
 /// `seed`.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk32.fp6.bf16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk32.fp6.bf16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrPk32Fp6Bf16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -2547,7 +2547,7 @@ pub struct CvtScaleF32SrPk32Fp6Bf16Op<'a> {
 /// Convert 32 packed f16 values to packed fp6, dividing by the exponent part of `scale`
 /// before doing so and applying random rounding derived from
 /// `seed`.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk32.fp6.f16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk32.fp6.f16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrPk32Fp6F16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -2570,7 +2570,7 @@ pub struct CvtScaleF32SrPk32Fp6F16Op<'a> {
 /// Convert 32 packed f32 values to packed fp6, dividing by the exponent part of `scale`
 /// before doing so and applying random rounding derived from
 /// `seed`.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk32.fp6.f32", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk32.fp6.f32", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrPk32Fp6F32Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -2592,7 +2592,7 @@ pub struct CvtScaleF32SrPk32Fp6F32Op<'a> {
 ///
 /// Convert 8 packed bf16 values to packed bf8, multiplying by the exponent part of `scale`
 /// before doing so and apply stochastic rounding. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk8.bf8.bf16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk8.bf8.bf16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrPk8Bf8Bf16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -2614,7 +2614,7 @@ pub struct CvtScaleF32SrPk8Bf8Bf16Op<'a> {
 ///
 /// Convert 8 packed f16 values to packed bf8, multiplying by the exponent part of `scale`
 /// before doing so and apply stochastic rounding. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk8.bf8.f16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk8.bf8.f16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrPk8Bf8F16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -2636,7 +2636,7 @@ pub struct CvtScaleF32SrPk8Bf8F16Op<'a> {
 ///
 /// Convert 8 packed f32 values to packed bf8, multiplying by the exponent part of `scale`
 /// before doing so and apply stochastic rounding. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk8.bf8.f32", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk8.bf8.f32", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrPk8Bf8F32Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -2658,7 +2658,7 @@ pub struct CvtScaleF32SrPk8Bf8F32Op<'a> {
 ///
 /// Convert 8 packed bf16 values to packed fp4, multiplying by the exponent part of `scale`
 /// before doing so and apply stochastic rounding. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk8.fp4.bf16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk8.fp4.bf16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrPk8Fp4Bf16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -2680,7 +2680,7 @@ pub struct CvtScaleF32SrPk8Fp4Bf16Op<'a> {
 ///
 /// Convert 8 packed f16 values to packed fp4, multiplying by the exponent part of `scale`
 /// before doing so and apply stochastic rounding. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk8.fp4.f16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk8.fp4.f16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrPk8Fp4F16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -2702,7 +2702,7 @@ pub struct CvtScaleF32SrPk8Fp4F16Op<'a> {
 ///
 /// Convert 8 packed f32 values to packed fp4, multiplying by the exponent part of `scale`
 /// before doing so and apply stochastic rounding. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk8.fp4.f32", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk8.fp4.f32", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrPk8Fp4F32Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -2724,7 +2724,7 @@ pub struct CvtScaleF32SrPk8Fp4F32Op<'a> {
 ///
 /// Convert 8 packed bf16 values to packed fp8, multiplying by the exponent part of `scale`
 /// before doing so and apply stochastic rounding. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk8.fp8.bf16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk8.fp8.bf16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrPk8Fp8Bf16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -2746,7 +2746,7 @@ pub struct CvtScaleF32SrPk8Fp8Bf16Op<'a> {
 ///
 /// Convert 8 packed f16 values to packed fp8, multiplying by the exponent part of `scale`
 /// before doing so and apply stochastic rounding. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk8.fp8.f16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk8.fp8.f16", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrPk8Fp8F16Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -2768,7 +2768,7 @@ pub struct CvtScaleF32SrPk8Fp8F16Op<'a> {
 ///
 /// Convert 8 packed f32 values to packed fp8, multiplying by the exponent part of `scale`
 /// before doing so and apply stochastic rounding. This op is for gfx1250+ arch.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk8.fp8.f32", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk8.fp8.f32", format = "attr-dict $src `,` $seed `,` $scale `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrPk8Fp8F32Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -2796,7 +2796,7 @@ pub struct CvtScaleF32SrPk8Fp8F32Op<'a> {
 /// The two scaled values are packed (little-endian)
 /// into a byte. That byte is used to update the `dstSelIndex`th
 /// byte of `oldVdst`, which is returned in its entirity.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk.fp4.bf16", format = "attr-dict $src `,` $seed `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk.fp4.bf16", format = "attr-dict $src `,` $seed `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrPkFp4Bf16Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,
@@ -2830,7 +2830,7 @@ pub struct CvtScaleF32SrPkFp4Bf16Op<'a> {
 /// The two scaled values are packed (little-endian)
 /// into a byte. That byte is used to update the `dstSelIndex`th
 /// byte of `oldVdst`, which is returned in its entirity.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk.fp4.f16", format = "attr-dict $src `,` $seed `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk.fp4.f16", format = "attr-dict $src `,` $seed `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrPkFp4F16Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,
@@ -2864,7 +2864,7 @@ pub struct CvtScaleF32SrPkFp4F16Op<'a> {
 /// The two scaled values are packed (little-endian)
 /// into a byte. That byte is used to update the `dstSelIndex`th
 /// byte of `oldVdst`, which is returned in its entirity.
-#[mlir::op("rocdl.cvt.scalef32.sr.pk.fp4.f32", format = "attr-dict $src `,` $seed `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.scalef32.sr.pk.fp4.f32", format = "attr-dict $src `,` $seed `,` $scale `->` $oldVdst `[` $dstSelIndex `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtScaleF32SrPkFp4F32Op<'a> {
     #[slot(old_vdst_ty, name = "oldVdst")]
     pub old_vdst: ValueId,
@@ -2898,7 +2898,7 @@ pub struct CvtScaleF32SrPkFp4F32Op<'a> {
 /// // Stochastic rounding convert f32 to bf8 in byte 2 of old.
 /// %0 = rocdl.cvt.sr.bf8.f32 %val, %stoch -> %old[2] : i32
 /// ```
-#[mlir::op("rocdl.cvt.sr.bf8.f32", format = "attr-dict $srcA `,` $srcB `->` $old `[` $byteSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.sr.bf8.f32", format = "attr-dict $srcA `,` $srcB `->` $old `[` $byteSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtSrBf8F32Op<'a> {
     #[slot(src_a_ty, name = "srcA")]
     pub src_a: ValueId,
@@ -2927,7 +2927,7 @@ pub struct CvtSrBf8F32Op<'a> {
 /// // Stochastic rounding convert f32 to fp8 in byte 3 of old.
 /// %0 = rocdl.cvt.sr.fp8.f32 %val, %stoch -> %old[3] : i32
 /// ```
-#[mlir::op("rocdl.cvt.sr.fp8.f32", format = "attr-dict $srcA `,` $srcB `->` $old `[` $byteSel `]` `:` type($res)", results(res))]
+#[mlir::op("rocdl.cvt.sr.fp8.f32", format = "attr-dict $srcA `,` $srcB `->` $old `[` $byteSel `]` `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CvtSrFp8F32Op<'a> {
     #[slot(src_a_ty, name = "srcA")]
     pub src_a: ValueId,
@@ -2973,7 +2973,7 @@ pub struct DPPUpdateOp<'a> {
 /// // Async atomic barrier arrive (fire-and-forget).
 /// rocdl.ds.atomic.async.barrier.arrive.b64 %ptr : !llvm.ptr<3>
 /// ```
-#[mlir::op("rocdl.ds.atomic.async.barrier.arrive.b64", format = "$barrierPtr attr-dict `:` qualified(type($barrierPtr))")]
+#[mlir::op("rocdl.ds.atomic.async.barrier.arrive.b64", format = "$barrierPtr attr-dict `:` qualified(type($barrierPtr))", effects(write(operand = 0)))]
 pub struct DsAtomicAsyncBarrierArriveOp<'a> {
     #[slot(barrier_ptr_ty, name = "barrierPtr")]
     pub barrier_ptr: ValueId,
@@ -2996,7 +2996,7 @@ pub struct DsAtomicAsyncBarrierArriveOp<'a> {
 /// // Atomic barrier arrive with return of old barrier state.
 /// %res = rocdl.ds.atomic.barrier.arrive.rtn.b64 %ptr, %val : !llvm.ptr<3>, i64 -> i64
 /// ```
-#[mlir::op("rocdl.ds.atomic.barrier.arrive.rtn.b64", format = "$barrierPtr `,` $val attr-dict `:` qualified(type($barrierPtr)) `,` type($val) `->` type($res)", results(res))]
+#[mlir::op("rocdl.ds.atomic.barrier.arrive.rtn.b64", format = "$barrierPtr `,` $val attr-dict `:` qualified(type($barrierPtr)) `,` type($val) `->` type($res)", results(res), effects(read(operand = 0), write(operand = 0)))]
 pub struct DsAtomicBarrierArriveRtnOp<'a> {
     #[slot(barrier_ptr_ty, name = "barrierPtr")]
     pub barrier_ptr: ValueId,
@@ -3063,7 +3063,7 @@ pub struct DsBpermuteOp<'a> {
 /// // 128-bit transpose load from LDS with bf16 result.
 /// %3 = rocdl.ds.load.tr16.b128 %ptr : !llvm.ptr<3> -> vector<8xbf16>
 /// ```
-#[mlir::op("rocdl.ds.load.tr16.b128", format = "$ptr attr-dict `:` qualified(type($ptr)) `->` type($res)", results(res))]
+#[mlir::op("rocdl.ds.load.tr16.b128", format = "$ptr attr-dict `:` qualified(type($ptr)) `->` type($res)", results(res), effects(read(operand = 0)))]
 pub struct DsLoadTr16_B128<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
@@ -3097,7 +3097,7 @@ pub struct DsLoadTr16_B128<'a> {
 /// // 128-bit transpose load from LDS with bf16 result.
 /// %3 = rocdl.ds.load.tr16.b128 %ptr : !llvm.ptr<3> -> vector<8xbf16>
 /// ```
-#[mlir::op("rocdl.ds.load.tr4.b64", format = "$ptr attr-dict `:` qualified(type($ptr)) `->` type($res)", results(res))]
+#[mlir::op("rocdl.ds.load.tr4.b64", format = "$ptr attr-dict `:` qualified(type($ptr)) `->` type($res)", results(res), effects(read(operand = 0)))]
 pub struct DsLoadTr4_B64<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
@@ -3131,7 +3131,7 @@ pub struct DsLoadTr4_B64<'a> {
 /// // 128-bit transpose load from LDS with bf16 result.
 /// %3 = rocdl.ds.load.tr16.b128 %ptr : !llvm.ptr<3> -> vector<8xbf16>
 /// ```
-#[mlir::op("rocdl.ds.load.tr6.b96", format = "$ptr attr-dict `:` qualified(type($ptr)) `->` type($res)", results(res))]
+#[mlir::op("rocdl.ds.load.tr6.b96", format = "$ptr attr-dict `:` qualified(type($ptr)) `->` type($res)", results(res), effects(read(operand = 0)))]
 pub struct DsLoadTr6_B96<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
@@ -3165,7 +3165,7 @@ pub struct DsLoadTr6_B96<'a> {
 /// // 128-bit transpose load from LDS with bf16 result.
 /// %3 = rocdl.ds.load.tr16.b128 %ptr : !llvm.ptr<3> -> vector<8xbf16>
 /// ```
-#[mlir::op("rocdl.ds.load.tr8.b64", format = "$ptr attr-dict `:` qualified(type($ptr)) `->` type($res)", results(res))]
+#[mlir::op("rocdl.ds.load.tr8.b64", format = "$ptr attr-dict `:` qualified(type($ptr)) `->` type($res)", results(res), effects(read(operand = 0)))]
 pub struct DsLoadTr8_B64<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
@@ -3220,7 +3220,7 @@ pub struct DsSwizzleOp<'a> {
 /// // Vector f16 median
 /// %result = rocdl.fmed3 %va, %vb, %vc : vector<4xf16>
 /// ```
-#[mlir::op("rocdl.fmed3", format = "$src0 `,` $src1 `,` $src2 attr-dict `:` type($res)", results(res))]
+#[mlir::op("rocdl.fmed3", format = "$src0 `,` $src1 `,` $src2 attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct FMed3Op<'a> {
     #[slot(res)]
     pub src0: ValueId,
@@ -3240,7 +3240,7 @@ pub struct FMed3Op<'a> {
 /// // Prefetch from flat memory into cache.
 /// rocdl.flat.prefetch %ptr, 0 : !llvm.ptr
 /// ```
-#[mlir::op("rocdl.flat.prefetch", format = "$ptr `,` custom<CachePolicy>($cachePolicy) attr-dict `:` qualified(type($ptr))")]
+#[mlir::op("rocdl.flat.prefetch", format = "$ptr `,` custom<CachePolicy>($cachePolicy) attr-dict `:` qualified(type($ptr))", effects(write(operand = 0), read(operand = 0)))]
 pub struct FlatPrefetchOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
@@ -3302,7 +3302,7 @@ pub struct GetNamedBarrierStateOp<'a> {
 /// // Async load from global pointer to LDS (address space 1 only).
 /// rocdl.load.async.to.lds %global, %shared, 4, 0, 0 : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-#[mlir::op("rocdl.global.load.async.lds", format = "$globalPtr `,` $ldsPtr `,` $size `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
+#[mlir::op("rocdl.global.load.async.lds", format = "$globalPtr `,` $ldsPtr `,` $size `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))", effects(read(operand = 0), write(operand = 1)))]
 pub struct GlobalLoadAsyncLDSOp<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -3333,7 +3333,7 @@ pub struct GlobalLoadAsyncLDSOp<'a> {
 /// // Async 128-bit load from global to LDS.
 /// rocdl.global.load.async.to.lds.b128 %src, %dst, 0, 0 : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-#[mlir::op("rocdl.global.load.async.to.lds.b128", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
+#[mlir::op("rocdl.global.load.async.to.lds.b128", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))", effects(read(operand = 0), write(operand = 1)))]
 pub struct GlobalLoadAsyncToLDSB128Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -3362,7 +3362,7 @@ pub struct GlobalLoadAsyncToLDSB128Op<'a> {
 /// // Async 32-bit load from global to LDS.
 /// rocdl.global.load.async.to.lds.b32 %src, %dst, 0, 0 : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-#[mlir::op("rocdl.global.load.async.to.lds.b32", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
+#[mlir::op("rocdl.global.load.async.to.lds.b32", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))", effects(read(operand = 0), write(operand = 1)))]
 pub struct GlobalLoadAsyncToLDSB32Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -3391,7 +3391,7 @@ pub struct GlobalLoadAsyncToLDSB32Op<'a> {
 /// // Async 64-bit load from global to LDS.
 /// rocdl.global.load.async.to.lds.b64 %src, %dst, 0, 0 : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-#[mlir::op("rocdl.global.load.async.to.lds.b64", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
+#[mlir::op("rocdl.global.load.async.to.lds.b64", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))", effects(read(operand = 0), write(operand = 1)))]
 pub struct GlobalLoadAsyncToLDSB64Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -3420,7 +3420,7 @@ pub struct GlobalLoadAsyncToLDSB64Op<'a> {
 /// // Async 8-bit load from global to LDS.
 /// rocdl.global.load.async.to.lds.b8 %src, %dst, 0, 0 : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-#[mlir::op("rocdl.global.load.async.to.lds.b8", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
+#[mlir::op("rocdl.global.load.async.to.lds.b8", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))", effects(read(operand = 0), write(operand = 1)))]
 pub struct GlobalLoadAsyncToLDSB8Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -3438,7 +3438,7 @@ pub struct GlobalLoadAsyncToLDSB8Op<'a> {
     pub lds_ptr_ty: Type<'a>,
 }
 
-#[mlir::op("rocdl.global.load.lds", format = "$globalPtr `,` $ldsPtr `,` $size `,` $offset `,` custom<CachePolicy>($aux) attr-dict")]
+#[mlir::op("rocdl.global.load.lds", format = "$globalPtr `,` $ldsPtr `,` $size `,` $offset `,` custom<CachePolicy>($aux) attr-dict", effects(read(operand = 0), write(operand = 1)))]
 pub struct GlobalLoadLDSOp<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -3480,7 +3480,7 @@ pub struct GlobalLoadLDSOp<'a> {
 /// // 128-bit transpose load from LDS with bf16 result.
 /// %3 = rocdl.ds.load.tr16.b128 %ptr : !llvm.ptr<3> -> vector<8xbf16>
 /// ```
-#[mlir::op("rocdl.global.load.tr4.b64", format = "$ptr attr-dict `:` qualified(type($ptr)) `->` type($res)", results(res))]
+#[mlir::op("rocdl.global.load.tr4.b64", format = "$ptr attr-dict `:` qualified(type($ptr)) `->` type($res)", results(res), effects(read(operand = 0)))]
 pub struct GlobalLoadTr4_B64<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
@@ -3514,7 +3514,7 @@ pub struct GlobalLoadTr4_B64<'a> {
 /// // 128-bit transpose load from LDS with bf16 result.
 /// %3 = rocdl.ds.load.tr16.b128 %ptr : !llvm.ptr<3> -> vector<8xbf16>
 /// ```
-#[mlir::op("rocdl.global.load.tr6.b96", format = "$ptr attr-dict `:` qualified(type($ptr)) `->` type($res)", results(res))]
+#[mlir::op("rocdl.global.load.tr6.b96", format = "$ptr attr-dict `:` qualified(type($ptr)) `->` type($res)", results(res), effects(read(operand = 0)))]
 pub struct GlobalLoadTr6_B96<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
@@ -3548,7 +3548,7 @@ pub struct GlobalLoadTr6_B96<'a> {
 /// // 128-bit transpose load from LDS with bf16 result.
 /// %3 = rocdl.ds.load.tr16.b128 %ptr : !llvm.ptr<3> -> vector<8xbf16>
 /// ```
-#[mlir::op("rocdl.global.load.tr.b128", format = "$ptr attr-dict `:` qualified(type($ptr)) `->` type($res)", results(res))]
+#[mlir::op("rocdl.global.load.tr.b128", format = "$ptr attr-dict `:` qualified(type($ptr)) `->` type($res)", results(res), effects(read(operand = 0)))]
 pub struct GlobalLoadTr8_B128<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
@@ -3582,7 +3582,7 @@ pub struct GlobalLoadTr8_B128<'a> {
 /// // 128-bit transpose load from LDS with bf16 result.
 /// %3 = rocdl.ds.load.tr16.b128 %ptr : !llvm.ptr<3> -> vector<8xbf16>
 /// ```
-#[mlir::op("rocdl.global.load.tr.b64", format = "$ptr attr-dict `:` qualified(type($ptr)) `->` type($res)", results(res))]
+#[mlir::op("rocdl.global.load.tr.b64", format = "$ptr attr-dict `:` qualified(type($ptr)) `->` type($res)", results(res), effects(read(operand = 0)))]
 pub struct GlobalLoadTr8_B64<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
@@ -3603,7 +3603,7 @@ pub struct GlobalLoadTr8_B64<'a> {
 /// // Prefetch from global memory into cache.
 /// rocdl.global.prefetch %ptr, 0 : !llvm.ptr<1>
 /// ```
-#[mlir::op("rocdl.global.prefetch", format = "$ptr `,` custom<CachePolicy>($cachePolicy) attr-dict `:` qualified(type($ptr))")]
+#[mlir::op("rocdl.global.prefetch", format = "$ptr `,` custom<CachePolicy>($cachePolicy) attr-dict `:` qualified(type($ptr))", effects(write(operand = 0), read(operand = 0)))]
 pub struct GlobalPrefetchOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
@@ -3627,7 +3627,7 @@ pub struct GlobalPrefetchOp<'a> {
 /// // Async 128-bit store from LDS to global.
 /// rocdl.global.store.async.from.lds.b128 %dst, %src, 0, 0 : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-#[mlir::op("rocdl.global.store.async.from.lds.b128", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
+#[mlir::op("rocdl.global.store.async.from.lds.b128", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))", effects(write(operand = 0), read(operand = 1)))]
 pub struct GlobalStoreAsyncFromLDSB128Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -3656,7 +3656,7 @@ pub struct GlobalStoreAsyncFromLDSB128Op<'a> {
 /// // Async 32-bit store from LDS to global.
 /// rocdl.global.store.async.from.lds.b32 %dst, %src, 0, 0 : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-#[mlir::op("rocdl.global.store.async.from.lds.b32", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
+#[mlir::op("rocdl.global.store.async.from.lds.b32", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))", effects(write(operand = 0), read(operand = 1)))]
 pub struct GlobalStoreAsyncFromLDSB32Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -3685,7 +3685,7 @@ pub struct GlobalStoreAsyncFromLDSB32Op<'a> {
 /// // Async 64-bit store from LDS to global.
 /// rocdl.global.store.async.from.lds.b64 %dst, %src, 0, 0 : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-#[mlir::op("rocdl.global.store.async.from.lds.b64", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
+#[mlir::op("rocdl.global.store.async.from.lds.b64", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))", effects(write(operand = 0), read(operand = 1)))]
 pub struct GlobalStoreAsyncFromLDSB64Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -3714,7 +3714,7 @@ pub struct GlobalStoreAsyncFromLDSB64Op<'a> {
 /// // Async 8-bit store from LDS to global.
 /// rocdl.global.store.async.from.lds.b8 %dst, %src, 0, 0 : !llvm.ptr<1>, !llvm.ptr<3>
 /// ```
-#[mlir::op("rocdl.global.store.async.from.lds.b8", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
+#[mlir::op("rocdl.global.store.async.from.lds.b8", format = "$globalPtr `,` $ldsPtr `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))", effects(write(operand = 0), read(operand = 1)))]
 pub struct GlobalStoreAsyncFromLDSB8Op<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -3771,7 +3771,7 @@ pub struct IglpOpt<'a> {
 /// // Async load 4 bytes from fat buffer pointer to LDS.
 /// rocdl.load.async.to.lds %fatBuffer, %shared, 4, 0, 0 : !llvm.ptr<7>, !llvm.ptr<3>
 /// ```
-#[mlir::op("rocdl.load.async.to.lds", format = "$globalPtr `,` $ldsPtr `,` $size `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))")]
+#[mlir::op("rocdl.load.async.to.lds", format = "$globalPtr `,` $ldsPtr `,` $size `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` qualified(type($globalPtr)) `,` qualified(type($ldsPtr))", effects(read(operand = 0), write(operand = 1)))]
 pub struct LoadAsyncToLDSOp<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -3791,7 +3791,7 @@ pub struct LoadAsyncToLDSOp<'a> {
     pub lds_ptr_ty: Type<'a>,
 }
 
-#[mlir::op("rocdl.load.to.lds", format = "$globalPtr `,` $ldsPtr `,` $size `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` type($globalPtr)")]
+#[mlir::op("rocdl.load.to.lds", format = "$globalPtr `,` $ldsPtr `,` $size `,` $offset `,` custom<CachePolicy>($aux) attr-dict `:` type($globalPtr)", effects(read(operand = 0), write(operand = 1)))]
 pub struct LoadToLDSOp<'a> {
     #[slot(global_ptr_ty, name = "globalPtr")]
     pub global_ptr: ValueId,
@@ -3811,7 +3811,7 @@ pub struct LoadToLDSOp<'a> {
     pub lds_ptr_ty: Type<'a>,
 }
 
-#[mlir::op("rocdl.make.buffer.rsrc", format = "$base `,` $stride `,` $numRecords `,` $flags attr-dict `:` type($base) `to` type($res)", results(res))]
+#[mlir::op("rocdl.make.buffer.rsrc", format = "$base `,` $stride `,` $numRecords `,` $flags attr-dict `:` type($base) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct MakeBufferRsrcOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,
@@ -3857,7 +3857,7 @@ pub struct MakeBufferRsrcOp<'a> {
 /// // Add the count from the high 32 lanes to get the full lane index.
 /// %hi = rocdl.mbcnt.hi %all_ones, %lo : (i32, i32) -> i32
 /// ```
-#[mlir::op("rocdl.mbcnt.hi", format = "$in0 `,` $in1 attr-dict `:` `(` type($in0) `,` type($in1) `)` `->` type($res)", results(res))]
+#[mlir::op("rocdl.mbcnt.hi", format = "$in0 `,` $in1 attr-dict `:` `(` type($in0) `,` type($in1) `)` `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct MbcntHiOp<'a> {
     #[slot(in0_ty)]
     pub in0: ValueId,
@@ -3897,7 +3897,7 @@ pub struct MbcntHiOp<'a> {
 /// // Add the count from the high 32 lanes to get the full lane index.
 /// %hi = rocdl.mbcnt.hi %all_ones, %lo : (i32, i32) -> i32
 /// ```
-#[mlir::op("rocdl.mbcnt.lo", format = "$in0 `,` $in1 attr-dict `:` `(` type($in0) `,` type($in1) `)` `->` type($res)", results(res))]
+#[mlir::op("rocdl.mbcnt.lo", format = "$in0 `,` $in1 attr-dict `:` `(` type($in0) `,` type($in1) `)` `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct MbcntLoOp<'a> {
     #[slot(in0_ty)]
     pub in0: ValueId,
@@ -4210,7 +4210,7 @@ pub struct RawBufferStoreOp<'a> {
     pub soffset_ty: Type<'a>,
 }
 
-#[mlir::op("rocdl.raw.ptr.buffer.atomic.cmpswap", format = "$src `,` $cmp `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($res)", results(res))]
+#[mlir::op("rocdl.raw.ptr.buffer.atomic.cmpswap", format = "$src `,` $cmp `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($res)", results(res), effects(read(operand = 2), write(operand = 2)))]
 pub struct RawPtrBufferAtomicCmpSwap<'a> {
     #[slot(res)]
     pub src: ValueId,
@@ -4235,7 +4235,7 @@ pub struct RawPtrBufferAtomicCmpSwap<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("rocdl.raw.ptr.buffer.atomic.fadd", format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($vdata)", results(res))]
+#[mlir::op("rocdl.raw.ptr.buffer.atomic.fadd", format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($vdata)", results(res), effects(read(operand = 1), write(operand = 1)))]
 pub struct RawPtrBufferAtomicFaddOp<'a> {
     #[slot(res)]
     pub vdata: ValueId,
@@ -4258,7 +4258,7 @@ pub struct RawPtrBufferAtomicFaddOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("rocdl.raw.ptr.buffer.atomic.fmax", format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($vdata)", results(res))]
+#[mlir::op("rocdl.raw.ptr.buffer.atomic.fmax", format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($vdata)", results(res), effects(read(operand = 1), write(operand = 1)))]
 pub struct RawPtrBufferAtomicFmaxOp<'a> {
     #[slot(res)]
     pub vdata: ValueId,
@@ -4281,7 +4281,7 @@ pub struct RawPtrBufferAtomicFmaxOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("rocdl.raw.ptr.buffer.atomic.smax", format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($vdata)", results(res))]
+#[mlir::op("rocdl.raw.ptr.buffer.atomic.smax", format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($vdata)", results(res), effects(read(operand = 1), write(operand = 1)))]
 pub struct RawPtrBufferAtomicSmaxOp<'a> {
     #[slot(res)]
     pub vdata: ValueId,
@@ -4304,7 +4304,7 @@ pub struct RawPtrBufferAtomicSmaxOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("rocdl.raw.ptr.buffer.atomic.umin", format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($vdata)", results(res))]
+#[mlir::op("rocdl.raw.ptr.buffer.atomic.umin", format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($vdata)", results(res), effects(read(operand = 1), write(operand = 1)))]
 pub struct RawPtrBufferAtomicUminOp<'a> {
     #[slot(res)]
     pub vdata: ValueId,
@@ -4342,7 +4342,7 @@ pub struct RawPtrBufferAtomicUminOp<'a> {
 /// // Async buffer load to LDS via buffer resource pointer.
 /// rocdl.raw.ptr.buffer.load.async.lds %rsrc, %ldsPtr, %size, %voffset, %soffset, %offset, 0
 /// ```
-#[mlir::op("rocdl.raw.ptr.buffer.load.async.lds", format = "$rsrc `,` $ldsPtr `,` $size `,` $voffset `,` $soffset `,` $offset `,` custom<CachePolicy>($aux) attr-dict")]
+#[mlir::op("rocdl.raw.ptr.buffer.load.async.lds", format = "$rsrc `,` $ldsPtr `,` $size `,` $voffset `,` $soffset `,` $offset `,` custom<CachePolicy>($aux) attr-dict", effects(read(operand = 0), write(operand = 1)))]
 pub struct RawPtrBufferLoadAsyncLdsOp<'a> {
     #[slot(rsrc_ty)]
     pub rsrc: ValueId,
@@ -4374,7 +4374,7 @@ pub struct RawPtrBufferLoadAsyncLdsOp<'a> {
     pub offset_ty: Type<'a>,
 }
 
-#[mlir::op("rocdl.raw.ptr.buffer.load.lds", format = "$rsrc `,` $ldsPtr `,` $size `,` $voffset `,` $soffset `,` $offset `,` custom<CachePolicy>($aux) attr-dict")]
+#[mlir::op("rocdl.raw.ptr.buffer.load.lds", format = "$rsrc `,` $ldsPtr `,` $size `,` $voffset `,` $soffset `,` $offset `,` custom<CachePolicy>($aux) attr-dict", effects(read(operand = 0), write(operand = 1)))]
 pub struct RawPtrBufferLoadLdsOp<'a> {
     #[slot(rsrc_ty)]
     pub rsrc: ValueId,
@@ -4406,7 +4406,7 @@ pub struct RawPtrBufferLoadLdsOp<'a> {
     pub offset_ty: Type<'a>,
 }
 
-#[mlir::op("rocdl.raw.ptr.buffer.load", format = "$rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($res)", results(res))]
+#[mlir::op("rocdl.raw.ptr.buffer.load", format = "$rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($res)", results(res), effects(read(operand = 0)))]
 pub struct RawPtrBufferLoadOp<'a> {
     #[slot(rsrc_ty)]
     pub rsrc: ValueId,
@@ -4427,7 +4427,7 @@ pub struct RawPtrBufferLoadOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("rocdl.raw.ptr.buffer.store", format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($vdata)")]
+#[mlir::op("rocdl.raw.ptr.buffer.store", format = "$vdata `,` $rsrc `,` $offset `,` $soffset `,` custom<CachePolicy>($aux) attr-dict `:` type($vdata)", effects(write(operand = 1)))]
 pub struct RawPtrBufferStoreOp<'a> {
     #[slot(vdata_ty)]
     pub vdata: ValueId,
@@ -4708,7 +4708,7 @@ pub struct TensorStoreFromLDSOp<'a> {
 /// // Read with a known range constraint.
 /// %1 = rocdl.workitem.id.x range <i32, 0, 64> : i32
 /// ```
-#[mlir::op("rocdl.workitem.id.x", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("rocdl.workitem.id.x", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ThreadIdXOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -4727,7 +4727,7 @@ pub struct ThreadIdXOp<'a> {
 /// // Read with a known range constraint.
 /// %1 = rocdl.workitem.id.x range <i32, 0, 64> : i32
 /// ```
-#[mlir::op("rocdl.workitem.id.y", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("rocdl.workitem.id.y", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ThreadIdYOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -4746,7 +4746,7 @@ pub struct ThreadIdYOp<'a> {
 /// // Read with a known range constraint.
 /// %1 = rocdl.workitem.id.x range <i32, 0, 64> : i32
 /// ```
-#[mlir::op("rocdl.workitem.id.z", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("rocdl.workitem.id.z", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ThreadIdZOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -4944,7 +4944,7 @@ pub struct WaveBarrierOp<'a> {
 /// // Read with a known range constraint.
 /// %1 = rocdl.workitem.id.x range <i32, 0, 64> : i32
 /// ```
-#[mlir::op("rocdl.wave.id", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("rocdl.wave.id", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct WaveId<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -4963,7 +4963,7 @@ pub struct WaveId<'a> {
 /// // Read with a known range constraint.
 /// %1 = rocdl.workitem.id.x range <i32, 0, 64> : i32
 /// ```
-#[mlir::op("rocdl.wavefrontsize", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("rocdl.wavefrontsize", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct WavefrontSizeOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -4981,7 +4981,7 @@ pub struct WavefrontSizeOp<'a> {
 /// ```mlir
 /// %r = rocdl.dot4.f32.bf8.bf8 %a, %b, %c : (i32, i32, f32) -> f32
 /// ```
-#[mlir::op("rocdl.dot4.f32.bf8.bf8", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res))]
+#[mlir::op("rocdl.dot4.f32.bf8.bf8", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct dot4_f32_bf8_bf8<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -5010,7 +5010,7 @@ pub struct dot4_f32_bf8_bf8<'a> {
 /// ```mlir
 /// %r = rocdl.dot4.f32.bf8.fp8 %a, %b, %c : (i32, i32, f32) -> f32
 /// ```
-#[mlir::op("rocdl.dot4.f32.bf8.fp8", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res))]
+#[mlir::op("rocdl.dot4.f32.bf8.fp8", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct dot4_f32_bf8_fp8<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -5039,7 +5039,7 @@ pub struct dot4_f32_bf8_fp8<'a> {
 /// ```mlir
 /// %r = rocdl.dot4.f32.fp8.bf8 %a, %b, %c : (i32, i32, f32) -> f32
 /// ```
-#[mlir::op("rocdl.dot4.f32.fp8.bf8", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res))]
+#[mlir::op("rocdl.dot4.f32.fp8.bf8", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct dot4_f32_fp8_bf8<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -5068,7 +5068,7 @@ pub struct dot4_f32_fp8_bf8<'a> {
 /// ```mlir
 /// %r = rocdl.dot4.f32.fp8.fp8 %a, %b, %c : (i32, i32, f32) -> f32
 /// ```
-#[mlir::op("rocdl.dot4.f32.fp8.fp8", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res))]
+#[mlir::op("rocdl.dot4.f32.fp8.fp8", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct dot4_f32_fp8_fp8<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -5086,7 +5086,7 @@ pub struct dot4_f32_fp8_fp8<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("rocdl.ds.read.tr16.b64", format = "$ptr attr-dict `:` type($ptr) `->` type($res)", results(res))]
+#[mlir::op("rocdl.ds.read.tr16.b64", format = "$ptr attr-dict `:` type($ptr) `->` type($res)", results(res), effects(read(operand = 0)))]
 pub struct ds_read_tr16_b64<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
@@ -5098,7 +5098,7 @@ pub struct ds_read_tr16_b64<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("rocdl.ds.read.tr4.b64", format = "$ptr attr-dict `:` type($ptr) `->` type($res)", results(res))]
+#[mlir::op("rocdl.ds.read.tr4.b64", format = "$ptr attr-dict `:` type($ptr) `->` type($res)", results(res), effects(read(operand = 0)))]
 pub struct ds_read_tr4_b64<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
@@ -5110,7 +5110,7 @@ pub struct ds_read_tr4_b64<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("rocdl.ds.read.tr6.b96", format = "$ptr attr-dict `:` type($ptr) `->` type($res)", results(res))]
+#[mlir::op("rocdl.ds.read.tr6.b96", format = "$ptr attr-dict `:` type($ptr) `->` type($res)", results(res), effects(read(operand = 0)))]
 pub struct ds_read_tr6_b96<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
@@ -5122,7 +5122,7 @@ pub struct ds_read_tr6_b96<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("rocdl.ds.read.tr8.b64", format = "$ptr attr-dict `:` type($ptr) `->` type($res)", results(res))]
+#[mlir::op("rocdl.ds.read.tr8.b64", format = "$ptr attr-dict `:` type($ptr) `->` type($res)", results(res), effects(read(operand = 0)))]
 pub struct ds_read_tr8_b64<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
@@ -5144,7 +5144,7 @@ pub struct ds_read_tr8_b64<'a> {
 /// %r = rocdl.fdot2 %a, %b, %c {clamp = true} :
 ///      (vector<2xf16>, vector<2xf16>, f32) -> f32
 /// ```
-#[mlir::op("rocdl.fdot2", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res))]
+#[mlir::op("rocdl.fdot2", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct fdot2<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -5175,7 +5175,7 @@ pub struct fdot2<'a> {
 /// ```mlir
 /// %r = rocdl.fdot2.bf16.bf16 %a, %b, %c : (vector<2xbf16>, vector<2xbf16>, bf16) -> bf16
 /// ```
-#[mlir::op("rocdl.fdot2.bf16.bf16", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res))]
+#[mlir::op("rocdl.fdot2.bf16.bf16", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct fdot2_bf16_bf16<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -5204,7 +5204,7 @@ pub struct fdot2_bf16_bf16<'a> {
 /// ```mlir
 /// %r = rocdl.fdot2.f16.f16 %a, %b, %c : (vector<2xf16>, vector<2xf16>, f16) -> f16
 /// ```
-#[mlir::op("rocdl.fdot2.f16.f16", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res))]
+#[mlir::op("rocdl.fdot2.f16.f16", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct fdot2_f16_f16<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -5232,7 +5232,7 @@ pub struct fdot2_f16_f16<'a> {
 /// %r = rocdl.fdot2.f32.bf16 %a, %b, %c {clamp = true} :
 ///      (vector<2xbf16>, vector<2xbf16>, f32) -> f32
 /// ```
-#[mlir::op("rocdl.fdot2.f32.bf16", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res))]
+#[mlir::op("rocdl.fdot2.f32.bf16", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct fdot2_f32_bf16<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -6843,7 +6843,7 @@ pub struct mfma_scale_f32_32x32x64_f8f6f4<'a> {
 /// %r = rocdl.sdot2 %a, %b, %c {clamp = true} :
 ///      (vector<2xi16>, vector<2xi16>, i32) -> i32
 /// ```
-#[mlir::op("rocdl.sdot2", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res))]
+#[mlir::op("rocdl.sdot2", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct sdot2<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -6873,7 +6873,7 @@ pub struct sdot2<'a> {
 /// %r = rocdl.sdot4 %a, %b, %c {clamp = true} :
 ///      (i32, i32, i32) -> i32
 /// ```
-#[mlir::op("rocdl.sdot4", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res))]
+#[mlir::op("rocdl.sdot4", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct sdot4<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -6903,7 +6903,7 @@ pub struct sdot4<'a> {
 /// %r = rocdl.sdot8 %a, %b, %c {clamp = true} :
 ///      (i32, i32, i32) -> i32
 /// ```
-#[mlir::op("rocdl.sdot8", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res))]
+#[mlir::op("rocdl.sdot8", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct sdot8<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -8311,7 +8311,7 @@ pub struct smfmac_i32_32x32x64_i8<'a> {
 ///        {signA = true, signB = false, clamp = true} :
 ///      (i32, i32, i32) -> i32
 /// ```
-#[mlir::op("rocdl.sudot4", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res))]
+#[mlir::op("rocdl.sudot4", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct sudot4<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -8351,7 +8351,7 @@ pub struct sudot4<'a> {
 ///        {signA = true, signB = false, clamp = true} :
 ///      (i32, i32, i32) -> i32
 /// ```
-#[mlir::op("rocdl.sudot8", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res))]
+#[mlir::op("rocdl.sudot8", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct sudot8<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -8935,7 +8935,7 @@ pub struct swmmac_i32_16x16x64_iu4<'a> {
 /// %r = rocdl.udot2 %a, %b, %c {clamp = true} :
 ///      (vector<2xi16>, vector<2xi16>, i32) -> i32
 /// ```
-#[mlir::op("rocdl.udot2", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res))]
+#[mlir::op("rocdl.udot2", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct udot2<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -8965,7 +8965,7 @@ pub struct udot2<'a> {
 /// %r = rocdl.udot4 %a, %b, %c {clamp = true} :
 ///      (i32, i32, i32) -> i32
 /// ```
-#[mlir::op("rocdl.udot4", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res))]
+#[mlir::op("rocdl.udot4", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct udot4<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -8995,7 +8995,7 @@ pub struct udot4<'a> {
 /// %r = rocdl.udot8 %a, %b, %c {clamp = true} :
 ///      (i32, i32, i32) -> i32
 /// ```
-#[mlir::op("rocdl.udot8", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res))]
+#[mlir::op("rocdl.udot8", format = "$a `,` $b `,` $c attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct udot8<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

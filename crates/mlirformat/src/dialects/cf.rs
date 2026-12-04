@@ -6,7 +6,7 @@ use core::fmt::{self, Write};
 
 use crate::{BlockId, Attribute, Dim, Op, Parse, Print, Parser, Printer, R, Shaped, ShapedKind, Str, Type, ValueId, mlir};
 
-#[mlir::op("cf.br", format = "$dest (`(` $destOperands^ `:` type($destOperands) `)`)? attr-dict")]
+#[mlir::op("cf.br", format = "$dest (`(` $destOperands^ `:` type($destOperands) `)`)? attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct Br<'a> {
     #[successor]
     pub dest: BlockId,
@@ -37,7 +37,7 @@ pub struct CondBr<'a> {
     pub false_types: Vec<Type<'a>>,
 }
 
-#[mlir::op("cf.assert", format = "$arg `,` $msg attr-dict")]
+#[mlir::op("cf.assert", format = "$arg `,` $msg attr-dict", effects(custom))]
 pub struct Assert<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -46,7 +46,7 @@ pub struct Assert<'a> {
     pub arg_ty: Type<'a>,
 }
 
-#[mlir::op("cf.switch", custom)]
+#[mlir::op("cf.switch", custom, traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct Switch<'a> {
     #[slot(flag_ty)]
     pub flag: ValueId,

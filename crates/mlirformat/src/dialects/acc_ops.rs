@@ -11,7 +11,7 @@ use core::fmt::{self, Write};
 /// `acc.compute_region stream(%s : t) launch(%a = %w) ins(%b = %x) : (tx) -> (r) { .. } {origin = ..}`:
 /// the entry block's arguments the launch and input arguments; the op's attributes, its own
 /// among them, after the region
-#[mlir::op("acc.compute_region", custom, results(results))]
+#[mlir::op("acc.compute_region", custom, results(results), traits(AffineScope, AttrSizedOperandSegments, HasRecursiveMemoryEffects, IsIsolatedFromAbove, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::acc::YieldOp))]
 pub struct ComputeRegionOp<'a> {
     #[slot(launch_args_ty, name = "launchArgs")]
     pub launch_args: Vec<ValueId>,

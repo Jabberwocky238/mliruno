@@ -131,7 +131,7 @@ fn attr_type<'a>(a: &Attribute<'a>) -> Option<crate::Type<'a>> {
 
 /// `spirv.Constant 1 : i32`, `spirv.Constant [..] : !spirv.array<..>`: the value, then the type
 /// where the value has none of its own or is an array or a struct
-#[mlir::op("spirv.Constant", custom, results(constant))]
+#[mlir::op("spirv.Constant", custom, results(constant), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
 pub struct ConstantOp<'a> {
     pub value: Attribute<'a>,
     pub constant: crate::Type<'a>,
@@ -610,7 +610,7 @@ fn element_at<'t>(t: &crate::Type<'t>, indices: &Attribute<'_>) -> Option<crate:
 }
 
 /// `spirv.CompositeExtract %v[0 : i32] : vector<4xf32>`
-#[mlir::op("spirv.CompositeExtract", custom, results(component))]
+#[mlir::op("spirv.CompositeExtract", custom, results(component), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, UsableInSpecConstantOp), effects())]
 pub struct CompositeExtractOp<'a> {
     #[slot(composite_ty)]
     pub composite: crate::ValueId,
@@ -645,7 +645,7 @@ impl crate::common::Parse for CompositeExtractOp<'_> {
 }
 
 /// `spirv.CompositeInsert %x, %v[0 : i32] : f32 into vector<4xf32>`
-#[mlir::op("spirv.CompositeInsert", custom, results(result))]
+#[mlir::op("spirv.CompositeInsert", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, UsableInSpecConstantOp), effects())]
 pub struct CompositeInsertOp<'a> {
     #[slot(object_ty)]
     pub object: crate::ValueId,
@@ -988,7 +988,7 @@ fn successor<'a>(p: &mut Parser<'a, '_>) -> R<(crate::BlockId, Vec<crate::ValueI
 }
 
 /// `spirv.BranchConditional %c [1, 2], ^bb1(%x : i32), ^bb2`
-#[mlir::op("spirv.BranchConditional", custom)]
+#[mlir::op("spirv.BranchConditional", custom, traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct BranchConditionalOp<'a> {
     #[slot(condition_ty)]
     pub condition: crate::ValueId,

@@ -46,7 +46,7 @@ pub enum PtrAddFlags {
 /// // Create a null pointer
 /// %null = ptr.constant #ptr.null : !ptr.ptr<#ptr.generic_space>
 /// ```
-#[mlir::op("ptr.constant", format = "attr-dict $value", results(result))]
+#[mlir::op("ptr.constant", format = "attr-dict $value", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
 pub struct ConstantOp<'a> {
     pub value: Attribute<'a>,
     #[dtype(of = value, strip = "ptr.ptr")]
@@ -73,7 +73,7 @@ pub struct ConstantOp<'a> {
 /// %result = ptr.gather %ptrs, %mask, %passthrough alignment = 8 :
 ///   vector<4x!ptr.ptr<#ptr.generic_space>> -> vector<4xf32>
 /// ```
-#[mlir::op("ptr.gather", format = "$ptrs `,` $mask `,` $passthrough (`alignment` `=` $alignment^)? attr-dict `:` type($ptrs) `->` type($result)", results(result))]
+#[mlir::op("ptr.gather", format = "$ptrs `,` $mask `,` $passthrough (`alignment` `=` $alignment^)? attr-dict `:` type($ptrs) `->` type($result)", results(result), effects(custom))]
 pub struct GatherOp<'a> {
     #[slot(ptrs_ty)]
     pub ptrs: ValueId,
@@ -112,7 +112,7 @@ pub struct GatherOp<'a> {
 /// `volatile_`, `nontemporal`, `invariant`, `invariant_group`, `ordering`,
 /// and `syncscope`:
 /// https://llvm.org/docs/LangRef.html#load-instruction
-#[mlir::op("ptr.load", format = "(`volatile` $volatile_^)? $ptr (`atomic` (`syncscope` `(` $syncscope^ `)`)? $ordering^)? oilist( `nontemporal` $nontemporal | `invariant` $invariant | `invariant_group` $invariantGroup | `alignment` `=` $alignment ) attr-dict `:` qualified(type($ptr)) `->` type($value)", results(value))]
+#[mlir::op("ptr.load", format = "(`volatile` $volatile_^)? $ptr (`atomic` (`syncscope` `(` $syncscope^ `)`)? $ordering^)? oilist( `nontemporal` $nontemporal | `invariant` $invariant | `invariant_group` $invariantGroup | `alignment` `=` $alignment ) attr-dict `:` qualified(type($ptr)) `->` type($value)", results(value), effects(custom))]
 pub struct LoadOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
@@ -153,7 +153,7 @@ pub struct LoadOp<'a> {
 /// %result = ptr.masked_load %ptr, %mask, %passthrough :
 ///   !ptr.ptr<#ptr.generic_space> -> tensor<4xf32>
 /// ```
-#[mlir::op("ptr.masked_load", format = "$ptr `,` $mask `,` $passthrough (`alignment` `=` $alignment^)? attr-dict `:` qualified(type($ptr)) `->` type($result)", results(result))]
+#[mlir::op("ptr.masked_load", format = "$ptr `,` $mask `,` $passthrough (`alignment` `=` $alignment^)? attr-dict `:` qualified(type($ptr)) `->` type($result)", results(result), effects(custom))]
 pub struct MaskedLoadOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
@@ -189,7 +189,7 @@ pub struct MaskedLoadOp<'a> {
 /// ptr.masked_store %value, %ptr, %mask alignment = 8 :
 ///   vector<4xf32>, !ptr.ptr<#ptr.generic_space>
 /// ```
-#[mlir::op("ptr.masked_store", format = "$value `,` $ptr `,` $mask (`alignment` `=` $alignment^)? attr-dict `:` type($value) `,` qualified(type($ptr))")]
+#[mlir::op("ptr.masked_store", format = "$value `,` $ptr `,` $mask (`alignment` `=` $alignment^)? attr-dict `:` type($value) `,` qualified(type($ptr))", effects(custom))]
 pub struct MaskedStoreOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -235,7 +235,7 @@ pub struct MaskedStoreOp<'a> {
 /// // Both base and offset are shaped
 /// %ptrs_offs = ptr.ptr_add %ptrs, %offs : vector<4x!ptr.ptr<#ptr.generic_space>>, vector<4xi32>
 /// ```
-#[mlir::op("ptr.ptr_add", format = "($flags^)? $base `,` $offset attr-dict `:` type($base) `,` type($offset)", results(result))]
+#[mlir::op("ptr.ptr_add", format = "($flags^)? $base `,` $offset attr-dict `:` type($base) `,` type($offset)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct PtrAddOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,
@@ -281,7 +281,7 @@ pub struct PtrAddOp<'a> {
 /// %diffs = ptr.ptr_diff nsw %ptrs1, %ptrs2 :
 ///   vector<4x!ptr.ptr<#ptr.generic_space>> -> vector<4xi64>
 /// ```
-#[mlir::op("ptr.ptr_diff", format = "($flags^)? $lhs `,` $rhs attr-dict `:` type($lhs) `->` type($result)", results(result))]
+#[mlir::op("ptr.ptr_diff", format = "($flags^)? $lhs `,` $rhs attr-dict `:` type($lhs) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape), effects())]
 pub struct PtrDiffOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -312,7 +312,7 @@ pub struct PtrDiffOp<'a> {
 /// ptr.scatter %value, %ptrs, %mask alignment = 8 :
 ///   vector<4xf32>, vector<4x!ptr.ptr<#ptr.generic_space>>
 /// ```
-#[mlir::op("ptr.scatter", format = "$value `,` $ptrs `,` $mask (`alignment` `=` $alignment^)? attr-dict `:` type($value) `,` type($ptrs)")]
+#[mlir::op("ptr.scatter", format = "$value `,` $ptrs `,` $mask (`alignment` `=` $alignment^)? attr-dict `:` type($value) `,` type($ptrs)", effects(custom))]
 pub struct ScatterOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -350,7 +350,7 @@ pub struct ScatterOp<'a> {
 /// See the following link for more details on the meaning of `alignment`,
 /// `volatile_`, `nontemporal`, `invariant_group`, `ordering`, and `syncscope`:
 /// https://llvm.org/docs/LangRef.html#store-instruction
-#[mlir::op("ptr.store", format = "(`volatile` $volatile_^)? $value `,` $ptr (`atomic` (`syncscope` `(` $syncscope^ `)`)? $ordering^)? oilist( `nontemporal` $nontemporal | `invariant_group` $invariantGroup | `alignment` `=` $alignment ) attr-dict `:` type($value) `,` qualified(type($ptr))")]
+#[mlir::op("ptr.store", format = "(`volatile` $volatile_^)? $value `,` $ptr (`atomic` (`syncscope` `(` $syncscope^ `)`)? $ordering^)? oilist( `nontemporal` $nontemporal | `invariant_group` $invariantGroup | `alignment` `=` $alignment ) attr-dict `:` type($value) `,` qualified(type($ptr))", effects(custom))]
 pub struct StoreOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -386,7 +386,7 @@ pub struct StoreOp<'a> {
 /// %ptr0 = ptr.to_ptr %my_ptr : !my.ptr<f32, #ptr.generic_space> -> !ptr.ptr<#ptr.generic_space>
 /// %ptr1 = ptr.to_ptr %memref : memref<f32, #ptr.generic_space> -> !ptr.ptr<#ptr.generic_space>
 /// ```
-#[mlir::op("ptr.to_ptr", format = "$ptr attr-dict `:` type($ptr) `->` type($result)", results(result))]
+#[mlir::op("ptr.to_ptr", format = "$ptr attr-dict `:` type($ptr) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ToPtrOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
@@ -409,7 +409,7 @@ pub struct ToPtrOp<'a> {
 /// // Return the offset between two memref descriptors stored in memory
 /// %1 = ptr.type_offset memref<12 x f64> : i32
 /// ```
-#[mlir::op("ptr.type_offset", format = "$elementType attr-dict `:` type($result)", results(result))]
+#[mlir::op("ptr.type_offset", format = "$elementType attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TypeOffsetOp<'a> {
     #[attr(name = "elementType")]
     pub element_type: Attribute<'a>,

@@ -17,7 +17,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 /// ```mlir
 /// %dst = x86.avx10.dot.i8 %w, %a, %b : vector<64xi8> -> vector<16xi32>
 /// ```
-#[mlir::op("x86.avx10.dot.i8", format = "$w `,` $a `,` $b attr-dict `:` type($a) `->` type($w)", results(dst))]
+#[mlir::op("x86.avx10.dot.i8", format = "$w `,` $a `,` $b attr-dict `:` type($a) `->` type($w)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp), effects())]
 pub struct AVX10DotInt8Op<'a> {
     #[slot(dst)]
     pub w: ValueId,
@@ -43,7 +43,7 @@ pub struct AVX10DotInt8Op<'a> {
 /// %dst = x86.avx.bcst_to_f32.packed %a : memref<1xbf16> -> vector<8xf32>
 /// %dst = x86.avx.bcst_to_f32.packed %a : memref<1xf16> -> vector<8xf32>
 /// ```
-#[mlir::op("x86.avx.bcst_to_f32.packed", format = "$a attr-dict`:` type($a)`->` type($dst)", results(dst))]
+#[mlir::op("x86.avx.bcst_to_f32.packed", format = "$a attr-dict`:` type($a)`->` type($dst)", results(dst), traits(X86IntrinsicOp), effects(read(op)))]
 pub struct BcstToPackedF32Op<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -64,7 +64,7 @@ pub struct BcstToPackedF32Op<'a> {
 /// %dst = x86.avx.cvt.packed.even.indexed_to_f32 %a : memref<16xbf16> -> vector<8xf32>
 /// %dst = x86.avx.cvt.packed.even.indexed_to_f32 %a : memref<16xf16> -> vector<8xf32>
 /// ```
-#[mlir::op("x86.avx.cvt.packed.even.indexed_to_f32", format = "$a attr-dict`:` type($a)`->` type($dst)", results(dst))]
+#[mlir::op("x86.avx.cvt.packed.even.indexed_to_f32", format = "$a attr-dict`:` type($a)`->` type($dst)", results(dst), traits(X86IntrinsicOp), effects(read(op)))]
 pub struct CvtPackedEvenIndexedToF32Op<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -87,7 +87,7 @@ pub struct CvtPackedEvenIndexedToF32Op<'a> {
 /// ```mlir
 /// %dst = x86.avx512.cvt.packed.f32_to_bf16 %a : vector<8xf32> -> vector<8xbf16>
 /// ```
-#[mlir::op("x86.avx512.cvt.packed.f32_to_bf16", format = "$a attr-dict `:` type($a) `->` type($dst)", results(dst))]
+#[mlir::op("x86.avx512.cvt.packed.f32_to_bf16", format = "$a attr-dict `:` type($a) `->` type($dst)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp), effects())]
 pub struct CvtPackedF32ToBF16Op<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -108,7 +108,7 @@ pub struct CvtPackedF32ToBF16Op<'a> {
 /// %dst = x86.avx.cvt.packed.odd.indexed_to_f32 %a : memref<16xbf16> -> vector<8xf32>
 /// %dst = x86.avx.cvt.packed.odd.indexed_to_f32 %a : memref<16xf16> -> vector<8xf32>
 /// ```
-#[mlir::op("x86.avx.cvt.packed.odd.indexed_to_f32", format = "$a attr-dict`:` type($a)`->` type($dst)", results(dst))]
+#[mlir::op("x86.avx.cvt.packed.odd.indexed_to_f32", format = "$a attr-dict`:` type($a)`->` type($dst)", results(dst), traits(X86IntrinsicOp), effects(read(op)))]
 pub struct CvtPackedOddIndexedToF32Op<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -132,7 +132,7 @@ pub struct CvtPackedOddIndexedToF32Op<'a> {
 /// ```mlir
 /// %dst = x86.avx512.dot %src, %a, %b : vector<32xbf16> -> vector<16xf32>
 /// ```
-#[mlir::op("x86.avx512.dot", format = "$src `,` $a `,` $b attr-dict `:` type($a) `->` type($src)", results(dst))]
+#[mlir::op("x86.avx512.dot", format = "$src `,` $a `,` $b attr-dict `:` type($a) `->` type($src)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp), effects())]
 pub struct DotBF16Op<'a> {
     #[slot(dst)]
     pub src: ValueId,
@@ -161,7 +161,7 @@ pub struct DotBF16Op<'a> {
 /// ```mlir
 /// %dst = x86.avx.dot.i8 %w, %a, %b : vector<32xi8> -> vector<8xi32>
 /// ```
-#[mlir::op("x86.avx.dot.i8", format = "$w `,` $a `,` $b attr-dict `:` type($a) `->` type($w)", results(dst))]
+#[mlir::op("x86.avx.dot.i8", format = "$w `,` $a `,` $b attr-dict `:` type($a) `->` type($w)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp), effects())]
 pub struct DotInt8Op<'a> {
     #[slot(dst)]
     pub w: ValueId,
@@ -189,7 +189,7 @@ pub struct DotInt8Op<'a> {
 /// %2 = vector.extract %0[%i4] : f32 from vector<8xf32>
 /// %d = arith.addf %1, %2 : f32
 /// ```
-#[mlir::op("x86.avx.intr.dot", format = "$a `,` $b attr-dict `:` type($res)", results(res))]
+#[mlir::op("x86.avx.intr.dot", format = "$a `,` $b attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType, X86IntrinsicOp), effects())]
 pub struct DotOp<'a> {
     #[slot(res)]
     pub a: ValueId,
@@ -211,7 +211,7 @@ pub struct DotOp<'a> {
 /// Contiguously store the active integer/floating-point elements in `a` (those
 /// with their respective bit set in writemask `k`) to `dst`, and pass through the
 /// remaining elements from `src`.
-#[mlir::op("x86.avx512.mask.compress", format = "$k `,` $a (`,` $src^)? attr-dict `:` type($dst) (`,` type($src)^)?", results(dst))]
+#[mlir::op("x86.avx512.mask.compress", format = "$k `,` $a (`,` $src^)? attr-dict `:` type($dst) (`,` type($src)^)?", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp), effects())]
 pub struct MaskCompressOp<'a> {
     #[slot(k_ty)]
     pub k: ValueId,
@@ -238,7 +238,7 @@ pub struct MaskCompressOp<'a> {
 /// Round packed floating-point elements in `a` to the number of fraction bits
 /// specified by `imm`, and store the results in `dst` using writemask `k`
 /// (elements are copied from src when the corresponding mask bit is not set).
-#[mlir::op("x86.avx512.mask.rndscale", format = "$src `,` $k `,` $a `,` $imm `,` $rounding attr-dict `:` type($dst)", results(dst))]
+#[mlir::op("x86.avx512.mask.rndscale", format = "$src `,` $k `,` $a `,` $imm `,` $rounding attr-dict `:` type($dst)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp), effects())]
 pub struct MaskRndScaleOp<'a> {
     #[slot(dst)]
     pub src: ValueId,
@@ -271,7 +271,7 @@ pub struct MaskRndScaleOp<'a> {
 /// Scale the packed floating-point elements in `a` using values from `b`, and
 /// store the results in `dst` using writemask `k` (elements are copied from src
 /// when the corresponding mask bit is not set).
-#[mlir::op("x86.avx512.mask.scalef", format = "$src `,` $a `,` $b `,` $k `,` $rounding attr-dict `:` type($dst)", results(dst))]
+#[mlir::op("x86.avx512.mask.scalef", format = "$src `,` $a `,` $b `,` $k `,` $rounding attr-dict `:` type($dst)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp), effects())]
 pub struct MaskScaleFOp<'a> {
     #[slot(dst)]
     pub src: ValueId,
@@ -291,7 +291,7 @@ pub struct MaskScaleFOp<'a> {
 }
 
 /// `x86.avx.rsqrt`: Rsqrt
-#[mlir::op("x86.avx.rsqrt", format = "$a attr-dict `:` type($a)", results(b))]
+#[mlir::op("x86.avx.rsqrt", format = "$a attr-dict `:` type($a)", results(b), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType, X86IntrinsicOp), effects())]
 pub struct RsqrtOp<'a> {
     #[slot(b)]
     pub a: ValueId,
@@ -334,7 +334,7 @@ pub struct RsqrtOp<'a> {
 ///   // Tile load from a 1-D memref with explicit stride.
 ///   %0 = x86.amx.tile_load %arg0[%c0], %stride : memref<?xi8> into !x86.amx.tile<16x64xi8>
 /// ```
-#[mlir::op("x86.amx.tile_load", format = "$base `[` $indices `]` (`,` $stride^)? attr-dict`:` type($base) `into` qualified(type($res))", results(res))]
+#[mlir::op("x86.amx.tile_load", format = "$base `[` $indices `]` (`,` $stride^)? attr-dict`:` type($base) `into` qualified(type($res))", results(res), traits(AttrSizedOperandSegments, X86IntrinsicOp), effects(write(op), read(operand = 0)))]
 pub struct TileLoadOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,
@@ -366,7 +366,7 @@ pub struct TileLoadOp<'a> {
 ///   %0 = x86.amx.tile_mulf %a, %b, %c
 ///     : !x86.amx.tile<16x32xbf16>, !x86.amx.tile<16x32xbf16>, !x86.amx.tile<16x16xf32>
 /// ```
-#[mlir::op("x86.amx.tile_mulf", format = "$lhs `,` $rhs `,` $acc attr-dict `:` qualified(type($lhs)) `,` qualified(type($rhs)) `,` qualified(type($acc))", results(res))]
+#[mlir::op("x86.amx.tile_mulf", format = "$lhs `,` $rhs `,` $acc attr-dict `:` qualified(type($lhs)) `,` qualified(type($rhs)) `,` qualified(type($acc))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp), effects())]
 pub struct TileMulFOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -400,7 +400,7 @@ pub struct TileMulFOp<'a> {
 ///   %0 = x86.amx.tile_muli %a zext, %b zext, %c
 ///     : !x86.amx.tile<16x64xi8>, !x86.amx.tile<16x64xi8>, !x86.amx.tile<16x16xi32>
 /// ```
-#[mlir::op("x86.amx.tile_muli", format = "$lhs (`zext` $isZextLhs^)? `,` $rhs (`zext` $isZextRhs^)? `,` $acc attr-dict `:` qualified(type($lhs)) `,` qualified(type($rhs)) `,` qualified(type($acc))", results(res))]
+#[mlir::op("x86.amx.tile_muli", format = "$lhs (`zext` $isZextLhs^)? `,` $rhs (`zext` $isZextRhs^)? `,` $acc attr-dict `:` qualified(type($lhs)) `,` qualified(type($rhs)) `,` qualified(type($acc))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp), effects())]
 pub struct TileMulIOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -453,7 +453,7 @@ pub struct TileMulIOp<'a> {
 ///   // Tile store to a 1-D memref with explicit stride.
 ///   x86.amx.tile_store %arg1[%c0], %0, %stride : memref<?xi8>, !x86.amx.tile<16x64xi8>
 /// ```
-#[mlir::op("x86.amx.tile_store", format = "$base `[` $indices `]` `,` $val (`,` $stride^)?attr-dict `:` type($base) `,` qualified(type($val))")]
+#[mlir::op("x86.amx.tile_store", format = "$base `[` $indices `]` `,` $val (`,` $stride^)?attr-dict `:` type($base) `,` qualified(type($val))", traits(AttrSizedOperandSegments, X86IntrinsicOp), effects(write(operand = 0)))]
 pub struct TileStoreOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,
@@ -488,7 +488,7 @@ pub struct TileStoreOp<'a> {
 /// ```mlir
 ///   %0 = x86.amx.tile_zero : !x86.amx.tile<16x16xbf16>
 /// ```
-#[mlir::op("x86.amx.tile_zero", format = "attr-dict `:` qualified(type($res))", results(res))]
+#[mlir::op("x86.amx.tile_zero", format = "attr-dict `:` qualified(type($res))", results(res), traits(X86IntrinsicOp), effects(write(op)))]
 pub struct TileZeroOp<'a> {
     #[dtype(strip = "x86.amx.tile")]
     pub res: Type<'a>,
@@ -508,7 +508,7 @@ pub struct TileZeroOp<'a> {
 /// specified by `k1` and `k2`. A match in corresponding elements of `a` and
 /// `b` is indicated by a set bit in the corresponding bit of the mask
 /// registers.
-#[mlir::op("x86.avx512.vp2intersect", format = "$a `,` $b attr-dict `:` type($a)", results(k1, k2))]
+#[mlir::op("x86.avx512.vp2intersect", format = "$a `,` $b attr-dict `:` type($a)", results(k1, k2), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, X86IntrinsicOp), effects())]
 pub struct Vp2IntersectOp<'a> {
     #[slot(a_ty)]
     pub a: ValueId,

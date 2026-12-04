@@ -165,7 +165,7 @@ impl crate::common::Parse for GlobalImportOp<'_> {
 
 /// `wasmssa.global exported @g i32 mutable : { .. }` (WasmSSAOps.cpp): the region with its
 /// terminator, left out when empty; no attribute dictionary (an op with more is generic)
-#[mlir::op("wasmssa.global", custom)]
+#[mlir::op("wasmssa.global", custom, traits(AffineScope, AutomaticAllocationScope, ConstantExpressionInitializerOpTrait, IsIsolatedFromAbove))]
 pub struct GlobalOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

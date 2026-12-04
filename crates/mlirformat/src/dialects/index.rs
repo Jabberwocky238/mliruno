@@ -6,8 +6,8 @@ use alloc::format;
 use crate::{Attribute, Extended, Op, Parse, Print, Parser, Printer, R, Type, ValueId, mlir};
 
 macro_rules! binops {
-    ($($ty:ident = $name:literal),* $(,)?) => {$(
-        #[mlir::op($name, format = "$lhs `,` $rhs attr-dict", results(ty))]
+    ($($ty:ident = $name:literal $([$($traits_effects:tt)*])?),* $(,)?) => {$(
+        #[mlir::op($name, format = "$lhs `,` $rhs attr-dict", results(ty) $(, $($traits_effects)*)?)]
         pub struct $ty<'a> {
             #[slot(ty)]
             pub lhs: ValueId,
@@ -20,8 +20,8 @@ macro_rules! binops {
 }
 
 macro_rules! casts {
-    ($($ty:ident = $name:literal),* $(,)?) => {$(
-        #[mlir::op($name, format = "$input attr-dict `:` type($input) `to` type($output)", results(output))]
+    ($($ty:ident = $name:literal $([$($traits_effects:tt)*])?),* $(,)?) => {$(
+        #[mlir::op($name, format = "$input attr-dict `:` type($input) `to` type($output)", results(output) $(, $($traits_effects)*)?)]
         pub struct $ty<'a> {
             #[slot(in_ty)]
             pub input: ValueId,
@@ -32,16 +32,16 @@ macro_rules! casts {
 }
 
 binops! {
-    AddOp = "index.add", SubOp = "index.sub", MulOp = "index.mul", DivSOp = "index.divs", DivUOp = "index.divu",
-    CeilDivSOp = "index.ceildivs", CeilDivUOp = "index.ceildivu", FloorDivSOp = "index.floordivs", RemSOp = "index.rems",
-    RemUOp = "index.remu", MaxSOp = "index.maxs", MaxUOp = "index.maxu", MinSOp = "index.mins", MinUOp = "index.minu",
-    ShlOp = "index.shl", ShrSOp = "index.shrs", ShrUOp = "index.shru", AndOp = "index.and", OrOp = "index.or",
-    XOrOp = "index.xor",
+    AddOp = "index.add" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects()], SubOp = "index.sub" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects()], MulOp = "index.mul" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects()], DivSOp = "index.divs" [effects()], DivUOp = "index.divu" [effects()],
+    CeilDivSOp = "index.ceildivs" [effects()], CeilDivUOp = "index.ceildivu" [effects()], FloorDivSOp = "index.floordivs" [effects()], RemSOp = "index.rems" [effects()],
+    RemUOp = "index.remu" [effects()], MaxSOp = "index.maxs" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects()], MaxUOp = "index.maxu" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects()], MinSOp = "index.mins" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects()], MinUOp = "index.minu" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects()],
+    ShlOp = "index.shl" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects()], ShrSOp = "index.shrs" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects()], ShrUOp = "index.shru" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects()], AndOp = "index.and" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects()], OrOp = "index.or" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects()],
+    XOrOp = "index.xor" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects()],
 }
 
-casts! { CastSOp = "index.casts", CastUOp = "index.castu" }
+casts! { CastSOp = "index.casts" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects()], CastUOp = "index.castu" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects()] }
 
-#[mlir::op("index.constant", format = "attr-dict $value", results(result))]
+#[mlir::op("index.constant", format = "attr-dict $value", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
 pub struct ConstantOp<'a> {
     #[attr(int = "index")]
     pub value: i64,
@@ -49,20 +49,20 @@ pub struct ConstantOp<'a> {
     pub result: Type<'a>,
 }
 
-#[mlir::op("index.bool.constant", format = "attr-dict $value", results(result))]
+#[mlir::op("index.bool.constant", format = "attr-dict $value", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
 pub struct BoolConstantOp<'a> {
     pub value: Attribute<'a>,
     #[dtype(is = i1)]
     pub result: Type<'a>,
 }
 
-#[mlir::op("index.sizeof", format = "attr-dict", results(result))]
+#[mlir::op("index.sizeof", format = "attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct SizeOfOp<'a> {
     #[dtype(is = index)]
     pub result: Type<'a>,
 }
 
-#[mlir::op("index.cmp", custom, results(result))]
+#[mlir::op("index.cmp", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CmpOp<'a> {
     pub pred: Attribute<'a>,
     #[slot(ty)]

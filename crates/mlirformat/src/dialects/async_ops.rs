@@ -9,7 +9,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
 
-#[mlir::op("async.execute", custom, results(token, body_results))]
+#[mlir::op("async.execute", custom, results(token, body_results), traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::r#async::YieldOp))]
 pub struct ExecuteOp<'a> {
     #[slot(dependencies_ty)]
     pub dependencies: Vec<ValueId>,

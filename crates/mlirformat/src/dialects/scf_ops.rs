@@ -26,7 +26,7 @@ fn bind(p: &mut Printer<'_, '_>, args: &[crate::BlockArg<'_>], inits: &[ValueId]
     Ok(())
 }
 
-#[mlir::op("scf.for", custom, results(results))]
+#[mlir::op("scf.for", custom, results(results), traits(AutomaticAllocationScope, ConditionallySpeculatable, HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::scf::YieldOp))]
 pub struct For<'a> {
     #[slot(lower_bound_ty, name = "lowerBound")]
     pub lower_bound: ValueId,
@@ -116,7 +116,7 @@ impl Parse for For<'_> {
     }
 }
 
-#[mlir::op("scf.if", custom, results(results))]
+#[mlir::op("scf.if", custom, results(results), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, NoRegionArguments, RecursivelySpeculatableImplTrait, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::scf::YieldOp))]
 pub struct If<'a> {
     #[slot(condition_ty)]
     pub condition: ValueId,
@@ -173,7 +173,7 @@ impl Parse for If<'_> {
     }
 }
 
-#[mlir::op("scf.while", custom, results(results))]
+#[mlir::op("scf.while", custom, results(results), traits(HasRecursiveMemoryEffects, SingleBlock))]
 pub struct While<'a> {
     #[slot(inits_ty)]
     pub inits: Vec<ValueId>,
@@ -234,7 +234,7 @@ impl Parse for While<'_> {
     }
 }
 
-#[mlir::op("scf.index_switch", custom, results(results))]
+#[mlir::op("scf.index_switch", custom, results(results), traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::scf::YieldOp))]
 pub struct IndexSwitch<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -307,7 +307,7 @@ impl Parse for IndexSwitch<'_> {
     }
 }
 
-#[mlir::op("scf.execute_region", custom, results(result))]
+#[mlir::op("scf.execute_region", custom, results(result), traits(HasRecursiveMemoryEffects))]
 pub struct ExecuteRegion<'a> {
     pub no_inline: bool,
     pub region: RegionId,

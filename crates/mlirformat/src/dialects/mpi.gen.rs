@@ -50,7 +50,7 @@ pub enum MPI_ReductionOpEnum {
 ///
 /// This operation may optionally return an !mpi.retval value, which can be
 /// used for error checking.
-#[mlir::op("mpi.allgather", format = "`(` $sendbuf `,` $recvbuf `,` $comm `)` attr-dict `:` type($sendbuf) `,` type($recvbuf) (`->` type($retval)^)?", results(retval))]
+#[mlir::op("mpi.allgather", format = "`(` $sendbuf `,` $recvbuf `,` $comm `)` attr-dict `:` type($sendbuf) `,` type($recvbuf) (`->` type($retval)^)?", results(retval), effects(read(operand = 0), write(operand = 1)))]
 pub struct AllGatherOp<'a> {
     #[slot(sendbuf_ty)]
     pub sendbuf: ValueId,
@@ -78,7 +78,7 @@ pub struct AllGatherOp<'a> {
 ///
 /// This operation can optionally return an `!mpi.retval` value that can be used
 /// to check for errors.
-#[mlir::op("mpi.allreduce", format = "`(` $sendbuf `,` $recvbuf `,` $op `,` $comm `)` attr-dict `:` type($sendbuf) `,` type($recvbuf) (`->` type($retval)^)?", results(retval))]
+#[mlir::op("mpi.allreduce", format = "`(` $sendbuf `,` $recvbuf `,` $op `,` $comm `)` attr-dict `:` type($sendbuf) `,` type($recvbuf) (`->` type($retval)^)?", results(retval), effects(read(operand = 0), write(operand = 1)))]
 pub struct AllReduceOp<'a> {
     #[slot(sendbuf_ty)]
     pub sendbuf: ValueId,
@@ -103,7 +103,7 @@ pub struct AllReduceOp<'a> {
 ///
 /// This operation can optionally return an `!mpi.retval` value that can be used
 /// to check for errors.
-#[mlir::op("mpi.barrier", format = "`(` $comm `)` attr-dict (`->` type($retval)^)?", results(retval))]
+#[mlir::op("mpi.barrier", format = "`(` $comm `)` attr-dict (`->` type($retval)^)?", results(retval), effects(read(op), write(op)))]
 pub struct Barrier<'a> {
     #[slot(comm_ty)]
     pub comm: ValueId,
@@ -117,7 +117,7 @@ pub struct Barrier<'a> {
 ///
 /// This operation can optionally return an `!mpi.retval` value that can be used
 /// to check for errors.
-#[mlir::op("mpi.comm_rank", format = "`(` $comm `)` attr-dict `:` type($retval, $rank)", results(retval, rank))]
+#[mlir::op("mpi.comm_rank", format = "`(` $comm `)` attr-dict `:` type($retval, $rank)", results(retval, rank), effects())]
 pub struct CommRankOp<'a> {
     #[slot(comm_ty)]
     pub comm: ValueId,
@@ -133,7 +133,7 @@ pub struct CommRankOp<'a> {
 ///
 /// This operation can optionally return an `!mpi.retval` value that can be used
 /// to check for errors.
-#[mlir::op("mpi.comm_size", format = "`(` $comm `)` attr-dict `:` type($retval, $size)", results(retval, size))]
+#[mlir::op("mpi.comm_size", format = "`(` $comm `)` attr-dict `:` type($retval, $size)", results(retval, size), effects())]
 pub struct CommSizeOp<'a> {
     #[slot(comm_ty)]
     pub comm: ValueId,
@@ -154,7 +154,7 @@ pub struct CommSizeOp<'a> {
 ///
 /// This operation can optionally return an `!mpi.retval` value that can be used
 /// to check for errors.
-#[mlir::op("mpi.comm_split", format = "`(` $comm `,` $color `,` $key `)` attr-dict `:` type($retval, $newcomm)", results(retval, newcomm))]
+#[mlir::op("mpi.comm_split", format = "`(` $comm `,` $color `,` $key `)` attr-dict `:` type($retval, $newcomm)", results(retval, newcomm), effects(read(op), write(op)))]
 pub struct CommSplitOp<'a> {
     #[slot(comm_ty)]
     pub comm: ValueId,
@@ -177,7 +177,7 @@ pub struct CommSplitOp<'a> {
 /// `mpi.comm_world`: Get the World communicator, equivalent to `MPI_COMM_WORLD`
 ///
 /// This operation returns the predefined MPI_COMM_WORLD communicator.
-#[mlir::op("mpi.comm_world", format = "attr-dict `:` qualified(type($comm))", results(comm))]
+#[mlir::op("mpi.comm_world", format = "attr-dict `:` qualified(type($comm))", results(comm), effects())]
 pub struct CommWorldOp<'a> {
     #[dtype(is = "!mpi.comm")]
     pub comm: Type<'a>,
@@ -187,7 +187,7 @@ pub struct CommWorldOp<'a> {
 ///
 /// `MPI_Error_class` maps return values from MPI calls to a set of well-known
 /// MPI error classes.
-#[mlir::op("mpi.error_class", format = "$val attr-dict `:` type($val)", results(errclass))]
+#[mlir::op("mpi.error_class", format = "$val attr-dict `:` type($val)", results(errclass), effects())]
 pub struct ErrorClassOp<'a> {
     #[slot(val_ty)]
     pub val: ValueId,
@@ -205,7 +205,7 @@ pub struct ErrorClassOp<'a> {
 ///
 /// This operation can optionally return an `!mpi.retval` value that can be used
 /// to check for errors.
-#[mlir::op("mpi.finalize", format = "attr-dict (`:` type($retval)^)?", results(retval))]
+#[mlir::op("mpi.finalize", format = "attr-dict (`:` type($retval)^)?", results(retval), effects(read(op), write(op)))]
 pub struct FinalizeOp<'a> {
     #[dtype(is = "!mpi.retval")]
     pub retval: Vec<Type<'a>>,
@@ -220,7 +220,7 @@ pub struct FinalizeOp<'a> {
 ///
 /// This operation can optionally return an `!mpi.retval` value that can be used
 /// to check for errors.
-#[mlir::op("mpi.irecv", format = "`(` $ref `,` $tag `,` $source `,` $comm`)` attr-dict `:` type($ref) `,` type($tag) `,` type($source)`->` type($retval, $req)", results(retval, req))]
+#[mlir::op("mpi.irecv", format = "`(` $ref `,` $tag `,` $source `,` $comm`)` attr-dict `:` type($ref) `,` type($tag) `,` type($source)`->` type($retval, $req)", results(retval, req), effects(read(op), write(op), write(operand = 0)))]
 pub struct IRecvOp<'a> {
     #[slot(ref_ty, name = "ref")]
     pub ref_: ValueId,
@@ -252,7 +252,7 @@ pub struct IRecvOp<'a> {
 ///
 /// This operation can optionally return an `!mpi.retval` value that can be used
 /// to check for errors.
-#[mlir::op("mpi.isend", format = "`(` $ref `,` $tag `,` $dest `,` $comm`)` attr-dict `:` type($ref) `,` type($tag) `,` type($dest) `->` type($retval, $req)", results(retval, req))]
+#[mlir::op("mpi.isend", format = "`(` $ref `,` $tag `,` $dest `,` $comm`)` attr-dict `:` type($ref) `,` type($tag) `,` type($dest) `->` type($retval, $req)", results(retval, req), effects(read(op), write(op), read(operand = 0)))]
 pub struct ISendOp<'a> {
     #[slot(ref_ty, name = "ref")]
     pub ref_: ValueId,
@@ -284,7 +284,7 @@ pub struct ISendOp<'a> {
 ///
 /// This operation can optionally return an `!mpi.retval` value that can be used
 /// to check for errors.
-#[mlir::op("mpi.init", format = "attr-dict (`:` type($retval)^)?", results(retval))]
+#[mlir::op("mpi.init", format = "attr-dict (`:` type($retval)^)?", results(retval), effects(read(op), write(op)))]
 pub struct InitOp<'a> {
     #[dtype(is = "!mpi.retval")]
     pub retval: Vec<Type<'a>>,
@@ -302,7 +302,7 @@ pub struct InitOp<'a> {
 ///
 /// This operation can optionally return an `!mpi.retval` value that can be used
 /// to check for errors.
-#[mlir::op("mpi.recv", format = "`(` $ref `,` $tag `,` $source `,` $comm `)` attr-dict `:` type($ref) `,` type($tag) `,` type($source) (`->` type($retval)^)?", results(retval))]
+#[mlir::op("mpi.recv", format = "`(` $ref `,` $tag `,` $source `,` $comm `)` attr-dict `:` type($ref) `,` type($tag) `,` type($source) (`->` type($retval)^)?", results(retval), effects(read(op), write(op), write(operand = 0)))]
 pub struct RecvOp<'a> {
     #[slot(ref_ty, name = "ref")]
     pub ref_: ValueId,
@@ -335,7 +335,7 @@ pub struct RecvOp<'a> {
 ///
 /// This operation can optionally return an `!mpi.retval` value that can be used
 /// to check for errors.
-#[mlir::op("mpi.reduce_scatter_block", format = "`(` $sendbuf `,` $recvbuf `,` $op `,` $comm `)` attr-dict `:` type($sendbuf) `,` type($recvbuf) (`->` type($retval)^)?", results(retval))]
+#[mlir::op("mpi.reduce_scatter_block", format = "`(` $sendbuf `,` $recvbuf `,` $op `,` $comm `)` attr-dict `:` type($sendbuf) `,` type($recvbuf) (`->` type($retval)^)?", results(retval), effects(read(operand = 0), write(operand = 1)))]
 pub struct ReduceScatterBlockOp<'a> {
     #[slot(sendbuf_ty)]
     pub sendbuf: ValueId,
@@ -357,7 +357,7 @@ pub struct ReduceScatterBlockOp<'a> {
 ///
 /// This operation compares MPI status codes to known error class
 /// constants such as `MPI_SUCCESS`, or `MPI_ERR_COMM`.
-#[mlir::op("mpi.retval_check", format = "$val `=` $errclass attr-dict `:` type($res)", results(res))]
+#[mlir::op("mpi.retval_check", format = "$val `=` $errclass attr-dict `:` type($res)", results(res), effects())]
 pub struct RetvalCheckOp<'a> {
     #[slot(val_ty)]
     pub val: ValueId,
@@ -377,7 +377,7 @@ pub struct RetvalCheckOp<'a> {
 ///
 /// This operation can optionally return an `!mpi.retval` value that can be used
 /// to check for errors.
-#[mlir::op("mpi.send", format = "`(` $ref `,` $tag `,` $dest `,` $comm `)` attr-dict `:` type($ref) `,` type($tag) `,` type($dest)(`->` type($retval)^)?", results(retval))]
+#[mlir::op("mpi.send", format = "`(` $ref `,` $tag `,` $dest `,` $comm `)` attr-dict `:` type($ref) `,` type($tag) `,` type($dest)(`->` type($retval)^)?", results(retval), effects(read(op), write(op), read(operand = 0)))]
 pub struct SendOp<'a> {
     #[slot(ref_ty, name = "ref")]
     pub ref_: ValueId,
@@ -407,7 +407,7 @@ pub struct SendOp<'a> {
 ///
 /// This operation can optionally return an `!mpi.retval` value that can be used
 /// to check for errors.
-#[mlir::op("mpi.wait", format = "`(` $req `)` attr-dict `:` type($req) (`->` type($retval)^)?", results(retval))]
+#[mlir::op("mpi.wait", format = "`(` $req `)` attr-dict `:` type($req) (`->` type($retval)^)?", results(retval), effects())]
 pub struct Wait<'a> {
     #[slot(req_ty)]
     pub req: ValueId,

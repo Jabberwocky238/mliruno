@@ -8,7 +8,7 @@ use alloc::format;
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
 
-#[mlir::op("vector.shuffle", custom, results(vector))]
+#[mlir::op("vector.shuffle", custom, results(vector), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct Shuffle<'a> {
     #[slot(v1_ty)]
     pub v1: ValueId,

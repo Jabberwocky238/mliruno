@@ -55,7 +55,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 /// As with other affine operations, lowerings of delinearize_index may assume
 /// that the underlying computations do not overflow the index type in a signed sense
 /// - that is, the product of all basis elements is positive as an `index` as well.
-#[mlir::op("affine.delinearize_index", format = "$linear_index `into` custom<DynamicIndexList>($dynamic_basis, $static_basis, \"{}\", \"::mlir::AsmParser::Delimiter::Paren\") attr-dict `:` type($multi_index)", results(multi_index))]
+#[mlir::op("affine.delinearize_index", format = "$linear_index `into` custom<DynamicIndexList>($dynamic_basis, $static_basis, \"{}\", \"::mlir::AsmParser::Delimiter::Paren\") attr-dict `:` type($multi_index)", results(multi_index), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise), effects())]
 pub struct AffineDelinearizeIndexOp<'a> {
     #[slot(linear_index_ty)]
     pub linear_index: ValueId,
@@ -110,7 +110,7 @@ pub struct AffineDelinearizeIndexOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("affine.dma_start")]
+#[mlir::op("affine.dma_start", traits(MemRefsNormalizable), effects(custom))]
 pub struct AffineDmaStartOp<'a> {
     #[slot(operand_ty)]
     pub operand: Vec<ValueId>,
@@ -139,7 +139,7 @@ pub struct AffineDmaStartOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("affine.dma_wait")]
+#[mlir::op("affine.dma_wait", traits(MemRefsNormalizable), effects(custom))]
 pub struct AffineDmaWaitOp<'a> {
     #[slot(operand_ty)]
     pub operand: Vec<ValueId>,
@@ -198,7 +198,7 @@ pub struct AffineDmaWaitOp<'a> {
 /// #map = affine_map<()[s0, s1, s2] -> (s0 * 15 + s1 * 5 + s2)>
 /// %linear_index = affine.apply #map()[%index_0, %index_1, %index_2]
 /// ```
-#[mlir::op("affine.linearize_index", format = "(`disjoint` $disjoint^)? ` ` `[` $multi_index `]` `by` custom<DynamicIndexList>($dynamic_basis, $static_basis, \"{}\", \"::mlir::AsmParser::Delimiter::Paren\") attr-dict `:` type($linear_index)", results(linear_index))]
+#[mlir::op("affine.linearize_index", format = "(`disjoint` $disjoint^)? ` ` `[` $multi_index `]` `by` custom<DynamicIndexList>($dynamic_basis, $static_basis, \"{}\", \"::mlir::AsmParser::Delimiter::Paren\") attr-dict `:` type($linear_index)", results(linear_index), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, Elementwise), effects())]
 pub struct AffineLinearizeIndexOp<'a> {
     #[slot(linear_index)]
     pub multi_index: Vec<ValueId>,
@@ -231,7 +231,7 @@ pub struct AffineLinearizeIndexOp<'a> {
 /// instruction cache.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("affine.prefetch")]
+#[mlir::op("affine.prefetch", traits(MemRefsNormalizable))]
 pub struct AffinePrefetchOp<'a> {
     #[slot(memref_ty)]
     pub memref: ValueId,
@@ -288,7 +288,7 @@ pub struct AffinePrefetchOp<'a> {
 /// (see [vector.transfer_read](../Vector/#vectortransfer_read-mlirvectortransferreadop)).
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("affine.vector_load", results(result))]
+#[mlir::op("affine.vector_load", results(result), traits(MemRefsNormalizable), effects(read(operand = 0)))]
 pub struct AffineVectorLoadOp<'a> {
     #[slot(memref_ty)]
     pub memref: ValueId,
@@ -342,7 +342,7 @@ pub struct AffineVectorLoadOp<'a> {
 /// (see [vector.transfer_write](../Vector/#vectortransfer_write-mlirvectortransferwriteop)).
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("affine.vector_store")]
+#[mlir::op("affine.vector_store", traits(MemRefsNormalizable), effects(write(operand = 1)))]
 pub struct AffineVectorStoreOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -368,7 +368,7 @@ pub struct AffineVectorStoreOp<'a> {
 /// left out in the custom syntax and the builders will insert one implicitly.
 /// Otherwise, it has to be present in the syntax to indicate which values are
 /// yielded.
-#[mlir::op("affine.yield", format = "attr-dict ($operands^ `:` type($operands))?")]
+#[mlir::op("affine.yield", format = "attr-dict ($operands^ `:` type($operands))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, MemRefsNormalizable, ReturnLike), effects())]
 pub struct AffineYieldOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,

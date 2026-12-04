@@ -61,9 +61,9 @@ fn read_call<'a>(p: &mut Parser<'a, '_>) -> R<Vec<ValueId>> {
 }
 
 macro_rules! call_ops {
-    ($($ty:ident = $name:literal, $doc:literal;)*) => {$(
+    ($($ty:ident = $name:literal $([$($traits_effects:tt)*])?, $doc:literal;)*) => {$(
         #[doc = $doc]
-        #[mlir::op($name, custom, results(result))]
+        #[mlir::op($name, custom, results(result) $(, $($traits_effects)*)?)]
         pub struct $ty<'a> {
             #[slot(operands_ty, name = "mapOperands")]
             pub map_operands: Vec<ValueId>,
@@ -107,9 +107,9 @@ macro_rules! call_ops {
 }
 
 call_ops! {
-    Apply = "affine.apply", "`affine.apply #map(%i)[%n]`: the map applied to its operands.";
-    Min = "affine.min", "`affine.min #map(%i)[%n]`: the least of the map's results.";
-    Max = "affine.max", "`affine.max #map(%i)[%n]`: the greatest of the map's results.";
+    Apply = "affine.apply" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects()], "`affine.apply #map(%i)[%n]`: the map applied to its operands.";
+    Min = "affine.min" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects()], "`affine.min #map(%i)[%n]`: the least of the map's results.";
+    Max = "affine.max" [traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects()], "`affine.max #map(%i)[%n]`: the greatest of the map's results.";
 }
 
 mod indices {
@@ -191,9 +191,9 @@ mod indices {
 }
 
 macro_rules! memory_ops {
-    ($($ty:ident = $name:literal, $doc:literal, ($($res:ident)?), $($value:ident)?;)*) => {$(
+    ($($ty:ident = $name:literal $([$($traits_effects:tt)*])?, $doc:literal, ($($res:ident)?), $($value:ident)?;)*) => {$(
         #[doc = $doc]
-        #[mlir::op($name, custom, results($($res)?))]
+        #[mlir::op($name, custom, results($($res)?) $(, $($traits_effects)*)?)]
         pub struct $ty<'a> {
             $(#[slot(result, name = "value")]
             pub $value: ValueId,)?
@@ -271,8 +271,8 @@ macro_rules! memory_ops {
 }
 
 memory_ops! {
-    Load = "affine.load", "`affine.load %A[%i + 1]`: the map's results against the operands.", (result),;
-    Store = "affine.store", "`affine.store %v, %A[%i + 1]`: the value stored where the map says.", (), value;
+    Load = "affine.load" [traits(MemRefsNormalizable), effects(read(operand = 0))], "`affine.load %A[%i + 1]`: the map's results against the operands.", (result),;
+    Store = "affine.store" [traits(MemRefsNormalizable), effects(write(operand = 1))], "`affine.store %v, %A[%i + 1]`: the value stored where the map says.", (), value;
 }
 
 mod bound {
@@ -331,7 +331,7 @@ mod bound {
     }
 }
 
-#[mlir::op("affine.for", custom, results(results))]
+#[mlir::op("affine.for", custom, results(results), traits(AttrSizedOperandSegments, AutomaticAllocationScope, ConditionallySpeculatable, HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::affine::AffineYieldOp))]
 pub struct For<'a> {
     #[slot(lower_bound_operands_ty, name = "lowerBoundOperands")]
     pub lower_bound_operands: Vec<ValueId>,
@@ -488,7 +488,7 @@ fn read_bound<'a>(p: &mut Parser<'a, '_>, prefix: &str) -> R<(Attribute<'static>
     Ok((bound::of_constant(i64::try_from(c).unwrap_or_default(), &named), Vec::new()))
 }
 
-#[mlir::op("affine.if", custom, results(results))]
+#[mlir::op("affine.if", custom, results(results), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, NoRegionArguments, RecursivelySpeculatableImplTrait, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::affine::AffineYieldOp))]
 pub struct If<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,
@@ -565,7 +565,7 @@ impl Parse for If<'_> {
     }
 }
 
-#[mlir::op("affine.parallel", custom, results(results))]
+#[mlir::op("affine.parallel", custom, results(results), traits(AutomaticAllocationScope, ConditionallySpeculatable, HasRecursiveMemoryEffects, MemRefsNormalizable, RecursivelySpeculatableImplTrait, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::affine::AffineYieldOp))]
 pub struct Parallel<'a> {
     #[slot(map_operands_ty, name = "mapOperands")]
     pub map_operands: Vec<ValueId>,

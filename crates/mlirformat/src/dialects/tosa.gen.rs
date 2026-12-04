@@ -15,7 +15,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 /// ```mlir
 /// %output = tosa.abs(%input1) : (tensor<21x3xf32>) -> tensor<21x3xf32>
 /// ```
-#[mlir::op("tosa.abs", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output))]
+#[mlir::op("tosa.abs", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, SameOperandsAndResultShape, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct AbsOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -40,7 +40,7 @@ pub struct AbsOp<'a> {
 /// // Elementwise addition with broadcasting.
 /// %out = tosa.add %input1, %input2 : tensor<12x6xsi32>, tensor<1x1xsi32> -> tensor<12x6xsi32>
 /// ```
-#[mlir::op("tosa.add", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output))]
+#[mlir::op("tosa.add", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(IsCommutative, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct AddOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -54,7 +54,7 @@ pub struct AddOp<'a> {
 /// `tosa.add_shape`: Elementwise addition of shapes.
 ///
 /// Elementwise addition of input1 and input2. Size of shapes must match.
-#[mlir::op("tosa.add_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output))]
+#[mlir::op("tosa.add_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator, TosaShapeOperatorWithSameRanks), effects())]
 pub struct AddShapeOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -78,7 +78,7 @@ pub struct AddShapeOp<'a> {
 /// avoid wider than necessary types.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.apply_scale", results(output))]
+#[mlir::op("tosa.apply_scale", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, Scalarizable, Tensorizable, TosaOp, TosaResolvableShapeOperands, Vectorizable), effects())]
 pub struct ApplyScaleOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -104,7 +104,7 @@ pub struct ApplyScaleOp<'a> {
 /// is out of bounds for the output data type.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.argmax", results(output))]
+#[mlir::op("tosa.argmax", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct ArgMaxOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -124,7 +124,7 @@ pub struct ArgMaxOp<'a> {
 ///
 /// This operation is not pure. Undefined behaviour may occur if the specified
 /// shift is out of range.
-#[mlir::op("tosa.arithmetic_right_shift", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output))]
+#[mlir::op("tosa.arithmetic_right_shift", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct ArithmeticRightShiftOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -140,7 +140,7 @@ pub struct ArithmeticRightShiftOp<'a> {
 ///
 /// Verify input1 and input2 are equal. If allow_broadcast is set, shapes which
 /// are broadcast compatible are allowed.
-#[mlir::op("tosa.assert_equal_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, )")]
+#[mlir::op("tosa.assert_equal_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, )", traits(TosaOp, TosaResolvableShapeOperands, TosaShapeOperator, TosaShapeOperatorWithSameRanks))]
 pub struct AssertEqualShapeOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -161,7 +161,7 @@ pub struct AssertEqualShapeOp<'a> {
 /// average, only the number of valid input tensor values, but not padding, are
 /// used to calculate the divisor. Compared to avg_pool2d, the kernel/stride/
 /// pad values are provided as inputs.
-#[mlir::op("tosa.avg_pool2d_adaptive", format = "$input `,` $input_zp `,` $output_zp `,` $kernel `,` $stride `,` $pad attr-dict `:` functional-type($input $input_zp $output_zp $kernel $stride $pad, $output)", results(output))]
+#[mlir::op("tosa.avg_pool2d_adaptive", format = "$input `,` $input_zp `,` $output_zp `,` $kernel `,` $stride `,` $pad attr-dict `:` functional-type($input $input_zp $output_zp $kernel $stride $pad, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct AvgPool2dAdaptiveOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -195,7 +195,7 @@ pub struct AvgPool2dAdaptiveOp<'a> {
 ///
 /// This operation is not pure. Undefined behaviour may occur if the accumulated
 /// result overflows.
-#[mlir::op("tosa.avg_pool2d", format = "$input `,` $input_zp `,` $output_zp attr-dict `:` functional-type($input $input_zp $output_zp, $output)", results(output))]
+#[mlir::op("tosa.avg_pool2d", format = "$input `,` $input_zp `,` $output_zp attr-dict `:` functional-type($input $input_zp $output_zp, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct AvgPool2dOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -220,7 +220,7 @@ pub struct AvgPool2dOp<'a> {
 ///
 /// Elementwise bitwise AND of input1 and input2. Axis of size 1
 /// will be broadcast as necessary. Rank of input tensors must match.
-#[mlir::op("tosa.bitwise_and", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output))]
+#[mlir::op("tosa.bitwise_and", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct BitwiseAndOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -234,7 +234,7 @@ pub struct BitwiseAndOp<'a> {
 /// `tosa.bitwise_not`: Bitwise NOT operator.
 ///
 /// Elementwise bitwise NOT of input tensor.
-#[mlir::op("tosa.bitwise_not", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output))]
+#[mlir::op("tosa.bitwise_not", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, SameOperandsAndResultShape, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct BitwiseNotOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -246,7 +246,7 @@ pub struct BitwiseNotOp<'a> {
 ///
 /// Elementwise bitwise OR of input1 and input2. Axis of size 1 will be
 /// broadcast as necessary. Rank of input tensors must match.
-#[mlir::op("tosa.bitwise_or", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output))]
+#[mlir::op("tosa.bitwise_or", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct BitwiseOrOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -261,7 +261,7 @@ pub struct BitwiseOrOp<'a> {
 ///
 /// Elementwise bitwise XOR of input1 and input2. Axis of size 1 will be
 /// broadcast as necessary. Rank of input tensors must match.
-#[mlir::op("tosa.bitwise_xor", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output))]
+#[mlir::op("tosa.bitwise_xor", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct BitwiseXorOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -281,7 +281,7 @@ pub struct BitwiseXorOp<'a> {
 /// Note: This operation is deprecated. It will be removed in the future.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.cast_from_block_scaled", results(output_data))]
+#[mlir::op("tosa.cast_from_block_scaled", results(output_data), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct CastFromBlockScaledOp<'a> {
     #[slot(input_data_ty)]
     pub input_data: ValueId,
@@ -297,7 +297,7 @@ pub struct CastFromBlockScaledOp<'a> {
 /// `tosa.cast`: Cast operation.
 ///
 /// Casts a tensor from one data type to another.
-#[mlir::op("tosa.cast", format = "$input attr-dict `:` functional-type($input, $output)", results(output))]
+#[mlir::op("tosa.cast", format = "$input attr-dict `:` functional-type($input, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct CastOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -315,7 +315,7 @@ pub struct CastOp<'a> {
 /// Note: This operation is deprecated. It will be removed in the future.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.cast_to_block_scaled", results(output_data, output_scale))]
+#[mlir::op("tosa.cast_to_block_scaled", results(output_data, output_scale), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct CastToBlockScaledOp<'a> {
     #[slot(input_data_ty)]
     pub input_data: ValueId,
@@ -329,7 +329,7 @@ pub struct CastToBlockScaledOp<'a> {
 /// `tosa.ceil`: Elementwise ceil operator.
 ///
 /// Elementwise ceiling operation.
-#[mlir::op("tosa.ceil", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output))]
+#[mlir::op("tosa.ceil", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, SameOperandsAndResultShape, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct CeilOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -346,7 +346,7 @@ pub struct CeilOp<'a> {
 /// point value, the zero point itself should be supplied as the minimum value.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.clamp", results(output))]
+#[mlir::op("tosa.clamp", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, SameOperandsAndResultShape, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct ClampOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -361,7 +361,7 @@ pub struct ClampOp<'a> {
 /// `tosa.clz`: Elementwise count leading zero operator.
 ///
 /// Elementwise count leading zeros operation.
-#[mlir::op("tosa.clz", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output))]
+#[mlir::op("tosa.clz", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, SameOperandsAndResultShape, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct ClzOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -373,7 +373,7 @@ pub struct ClzOp<'a> {
 ///
 /// Concatenate a list of tensors along a given axis.
 /// No data conversion happens during a concat operation.
-#[mlir::op("tosa.concat", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output))]
+#[mlir::op("tosa.concat", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct ConcatOp<'a> {
     #[slot(input1_ty)]
     pub input1: Vec<ValueId>,
@@ -387,7 +387,7 @@ pub struct ConcatOp<'a> {
 ///
 /// Concatenates a list of shapes into a new shape with length equal to the sum
 /// of the lengths of the inputs.
-#[mlir::op("tosa.concat_shape", format = "$input attr-dict `:` functional-type($input, $output)", results(output))]
+#[mlir::op("tosa.concat_shape", format = "$input attr-dict `:` functional-type($input, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator), effects())]
 pub struct ConcatShapeOp<'a> {
     #[slot(input_ty)]
     pub input: Vec<ValueId>,
@@ -409,7 +409,7 @@ pub struct ConcatShapeOp<'a> {
 /// ```
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("tosa.const", results(output))]
+#[mlir::op("tosa.const", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct ConstOp<'a> {
     pub values: Attribute<'a>,
     pub output: Type<'a>,
@@ -425,7 +425,7 @@ pub struct ConstOp<'a> {
 /// // Generic form
 /// %out = "tosa.const_shape"() {values = dense<0> : tensor<4xindex>} : () -> !tosa.shape<4>
 /// ```
-#[mlir::op("tosa.const_shape", format = " attr-dict `:` functional-type(, $output)", results(output))]
+#[mlir::op("tosa.const_shape", format = " attr-dict `:` functional-type(, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator), effects())]
 pub struct ConstShapeOp<'a> {
     pub values: Attribute<'a>,
     #[dtype(strip = "tosa.shape")]
@@ -442,7 +442,7 @@ pub struct ConstShapeOp<'a> {
 /// result overflows.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.conv2d_block_scaled", results(output))]
+#[mlir::op("tosa.conv2d_block_scaled", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct Conv2DBlockScaledOp<'a> {
     #[slot(input_data_ty)]
     pub input_data: ValueId,
@@ -481,7 +481,7 @@ pub struct Conv2DBlockScaledOp<'a> {
 ///
 /// This operation is not pure. Undefined behaviour may occur if the accumulated
 /// result overflows.
-#[mlir::op("tosa.conv2d", format = "$input `,` $weight `,` $bias `,` $input_zp `,` $weight_zp attr-dict `:` functional-type($input $weight $bias $input_zp $weight_zp, $output)", results(output))]
+#[mlir::op("tosa.conv2d", format = "$input `,` $weight `,` $bias `,` $input_zp `,` $weight_zp attr-dict `:` functional-type($input $weight $bias $input_zp $weight_zp, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct Conv2DOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -517,7 +517,7 @@ pub struct Conv2DOp<'a> {
 ///
 /// This operation is not pure. Undefined behaviour may occur if the accumulated
 /// result overflows.
-#[mlir::op("tosa.conv3d", format = "$input `,` $weight `,` $bias `,` $input_zp `,` $weight_zp attr-dict `:` functional-type($input $weight $bias $input_zp $weight_zp, $output)", results(output))]
+#[mlir::op("tosa.conv3d", format = "$input `,` $weight `,` $bias `,` $input_zp `,` $weight_zp attr-dict `:` functional-type($input $weight $bias $input_zp $weight_zp, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct Conv3DOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -549,7 +549,7 @@ pub struct Conv3DOp<'a> {
 /// `tosa.cos`: Elementwise cos operator.
 ///
 /// Elementwise cosine operation for values given in radians.
-#[mlir::op("tosa.cos", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output))]
+#[mlir::op("tosa.cos", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, SameOperandsAndResultShape, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct CosOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -585,7 +585,7 @@ pub struct CosOp<'a> {
 ///        "custom_test", implementation_attrs = ""}: (tensor<10xi32>) ->
 ///        (tensor<10xi32>)
 /// ```
-#[mlir::op("tosa.custom", format = "$input_list attr-dict `:` functional-type($input_list, $output_list)", results(output_list))]
+#[mlir::op("tosa.custom", format = "$input_list attr-dict `:` functional-type($input_list, $output_list)", results(output_list), traits(TosaOp, TosaResolvableShapeOperands))]
 pub struct CustomOp<'a> {
     #[slot(input_list_ty)]
     pub input_list: Vec<ValueId>,
@@ -604,7 +604,7 @@ pub struct CustomOp<'a> {
 ///
 /// This operation is not pure. Undefined behaviour may occur if the accumulated
 /// result overflows.
-#[mlir::op("tosa.depthwise_conv2d", format = "$input `,` $weight `,` $bias `,` $input_zp `,` $weight_zp attr-dict `:` functional-type($input $weight $bias $input_zp $weight_zp, $output)", results(output))]
+#[mlir::op("tosa.depthwise_conv2d", format = "$input `,` $weight `,` $bias `,` $input_zp `,` $weight_zp attr-dict `:` functional-type($input $weight $bias $input_zp $weight_zp, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct DepthwiseConv2DOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -636,7 +636,7 @@ pub struct DepthwiseConv2DOp<'a> {
 /// `tosa.dim`: Extract size of dimension from input tensor.
 ///
 /// Returns a length 1 shape_t of the size of the input tensor for the given axis.
-#[mlir::op("tosa.dim", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output))]
+#[mlir::op("tosa.dim", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator), effects())]
 pub struct DimOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -650,7 +650,7 @@ pub struct DimOp<'a> {
 /// `tosa.div_ceil_shape`: Elementwise ceiling divide of shapes.
 ///
 /// Elementwise divide of input1 by input2. The result of the divide is rounded up.
-#[mlir::op("tosa.div_ceil_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output))]
+#[mlir::op("tosa.div_ceil_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator, TosaShapeOperatorWithSameRanks), effects())]
 pub struct DivCeilShapeOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -667,7 +667,7 @@ pub struct DivCeilShapeOp<'a> {
 /// `tosa.div_floor_shape`: Elementwise floor divide of shapes.
 ///
 /// Elementwise integer divide of input1 by input2. The result of the divide is rounded down.
-#[mlir::op("tosa.div_floor_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output))]
+#[mlir::op("tosa.div_floor_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator, TosaShapeOperatorWithSameRanks), effects())]
 pub struct DivFloorShapeOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -684,7 +684,7 @@ pub struct DivFloorShapeOp<'a> {
 /// `tosa.equal`: Returns the truth value of (input1 == input2) element-wise.
 ///
 /// Elementwise comparison operation.
-#[mlir::op("tosa.equal", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output))]
+#[mlir::op("tosa.equal", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, ResultsBroadcastableShape, SameOperandsAndResultRank, SameOperandsElementType, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct EqualOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -701,7 +701,7 @@ pub struct EqualOp<'a> {
 /// For quantized integer data types, the TABLE operator should be used instead
 /// with the following definition. The ERF table has 513 entries each of
 /// 16-bit precision and covering the input range -4.0 to +4.0 in steps of 1/64.
-#[mlir::op("tosa.erf", format = "$input attr-dict `:` functional-type($input, $output)", results(output))]
+#[mlir::op("tosa.erf", format = "$input attr-dict `:` functional-type($input, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, SameOperandsAndResultShape, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct ErfOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -712,7 +712,7 @@ pub struct ErfOp<'a> {
 /// `tosa.exp2_shape`: Elementwise base-2 exponential of shapes.
 ///
 /// Computation of raising two to the power of each element in input.
-#[mlir::op("tosa.exp2_shape", format = "$input attr-dict `:` functional-type($input, $output)", results(output))]
+#[mlir::op("tosa.exp2_shape", format = "$input attr-dict `:` functional-type($input, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator, TosaShapeOperatorWithSameRanks), effects())]
 pub struct Exp2ShapeOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -725,7 +725,7 @@ pub struct Exp2ShapeOp<'a> {
 /// `tosa.exp`: Elementwise exp operator.
 ///
 /// Elementwise e to the x operation
-#[mlir::op("tosa.exp", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output))]
+#[mlir::op("tosa.exp", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, SameOperandsAndResultShape, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct ExpOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -746,7 +746,7 @@ pub struct ExpOp<'a> {
 /// ```mlir
 ///  %output_real, %output_imag = tosa.fft2d %input_real, %input_imag : (tensor<8x9xf32>, tensor<8x9xf32>) -> (tensor<8x9xf32>, tensor<8x9xf32>)
 /// ```
-#[mlir::op("tosa.fft2d", format = "$input_real `,` $input_imag attr-dict `:` functional-type($input_real $input_imag, $output_real $output_imag)", results(output_real, output_imag))]
+#[mlir::op("tosa.fft2d", format = "$input_real `,` $input_imag attr-dict `:` functional-type($input_real $input_imag, $output_real $output_imag)", results(output_real, output_imag), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsAreFloatLike, SameOperandsAndResultElementType, SameOperandsAndResultShape, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct FFT2dOp<'a> {
     #[slot(input_real_ty)]
     pub input_real: ValueId,
@@ -764,7 +764,7 @@ pub struct FFT2dOp<'a> {
 /// `tosa.floor`: Elementwise floor operator.
 ///
 /// Elementwise floor operation.
-#[mlir::op("tosa.floor", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output))]
+#[mlir::op("tosa.floor", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, SameOperandsAndResultShape, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct FloorOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -781,7 +781,7 @@ pub struct FloorOp<'a> {
 ///
 /// This operation is not pure. Undefined behaviour may occur if the specified
 /// indices are out of range.
-#[mlir::op("tosa.gather", format = "$values `,` $indices attr-dict `:` functional-type($values $indices, $output)", results(output))]
+#[mlir::op("tosa.gather", format = "$values `,` $indices attr-dict `:` functional-type($values $indices, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct GatherOp<'a> {
     #[slot(values_ty)]
     pub values: ValueId,
@@ -795,7 +795,7 @@ pub struct GatherOp<'a> {
 /// `tosa.greater_equal`: Returns the truth value of (input1 >= input2) element-wise.
 ///
 /// Elementwise comparison operation.
-#[mlir::op("tosa.greater_equal", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output))]
+#[mlir::op("tosa.greater_equal", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsBroadcastableShape, SameOperandsAndResultRank, SameOperandsElementType, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct GreaterEqualOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -809,7 +809,7 @@ pub struct GreaterEqualOp<'a> {
 /// `tosa.greater`: Returns the truth value of (input1 > input2) element-wise.
 ///
 /// Elementwise greater than comparison operation.
-#[mlir::op("tosa.greater", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output))]
+#[mlir::op("tosa.greater", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsBroadcastableShape, SameOperandsAndResultRank, SameOperandsElementType, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct GreaterOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -823,7 +823,7 @@ pub struct GreaterOp<'a> {
 /// `tosa.identity`: Identity operator.
 ///
 /// Returns a tensor with the same shape, type, and contents as the input.
-#[mlir::op("tosa.identity", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output))]
+#[mlir::op("tosa.identity", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct IdentityOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -837,7 +837,7 @@ pub struct IdentityOp<'a> {
 /// paths. This implements the semantic If-then-else structure.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.cond_if", results(output_list))]
+#[mlir::op("tosa.cond_if", results(output_list), traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = YieldOp, TosaOp, TosaResolvableShapeOperands))]
 pub struct IfOp<'a> {
     #[slot(condition_ty)]
     pub condition: ValueId,
@@ -859,7 +859,7 @@ pub struct IfOp<'a> {
 /// Quantized integer divide should use TABLE (for 1/x) and MUL.
 ///
 /// This operation is not pure. Undefined behaviour may occur on division by zero.
-#[mlir::op("tosa.intdiv", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output))]
+#[mlir::op("tosa.intdiv", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct IntDivOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -873,7 +873,7 @@ pub struct IntDivOp<'a> {
 /// `tosa.log2_ceil_shape`: Elementwise ceil base-2 logarithm of shapes.
 ///
 /// Computation of the base two logarithm of each element in input. Result is rounded up.
-#[mlir::op("tosa.log2_ceil_shape", format = "$input attr-dict `:` functional-type($input, $output)", results(output))]
+#[mlir::op("tosa.log2_ceil_shape", format = "$input attr-dict `:` functional-type($input, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator, TosaShapeOperatorWithSameRanks), effects())]
 pub struct Log2CeilShapeOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -886,7 +886,7 @@ pub struct Log2CeilShapeOp<'a> {
 /// `tosa.log2_floor_shape`: Elementwise floor base-2 logarithm of shapes.
 ///
 /// Computation of the base two logarithm of each element in input. Result is rounded down.
-#[mlir::op("tosa.log2_floor_shape", format = "$input attr-dict `:` functional-type($input, $output)", results(output))]
+#[mlir::op("tosa.log2_floor_shape", format = "$input attr-dict `:` functional-type($input, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator, TosaShapeOperatorWithSameRanks), effects())]
 pub struct Log2FloorShapeOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -899,7 +899,7 @@ pub struct Log2FloorShapeOp<'a> {
 /// `tosa.log`: Elementwise log operator.
 ///
 /// Elementwise natural logarithm operation
-#[mlir::op("tosa.log", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output))]
+#[mlir::op("tosa.log", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, SameOperandsAndResultShape, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct LogOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -911,7 +911,7 @@ pub struct LogOp<'a> {
 ///
 /// Elementwise logical AND of input1 and input2. Axis of size 1 will be
 /// broadcast, as necessary. Rank of input tensors must match.
-#[mlir::op("tosa.logical_and", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output))]
+#[mlir::op("tosa.logical_and", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct LogicalAndOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -930,7 +930,7 @@ pub struct LogicalAndOp<'a> {
 ///
 /// This operation is not pure. Undefined behaviour may occur if the specified
 /// shift is out of range.
-#[mlir::op("tosa.logical_left_shift", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output))]
+#[mlir::op("tosa.logical_left_shift", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct LogicalLeftShiftOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -944,7 +944,7 @@ pub struct LogicalLeftShiftOp<'a> {
 /// `tosa.logical_not`: Returns the truth value of NOT input1 element-wise.
 ///
 /// Elementwise logical NOT of input.
-#[mlir::op("tosa.logical_not", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output))]
+#[mlir::op("tosa.logical_not", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, SameOperandsAndResultShape, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct LogicalNotOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -956,7 +956,7 @@ pub struct LogicalNotOp<'a> {
 ///
 /// Elementwise logical OR of input1 and input2. Axis of size 1 will be
 /// broadcast as necessary. Rank of input tensors must match.
-#[mlir::op("tosa.logical_or", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output))]
+#[mlir::op("tosa.logical_or", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct LogicalOrOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -975,7 +975,7 @@ pub struct LogicalOrOp<'a> {
 ///
 /// This operation is not pure. Undefined behaviour may occur if the specified
 /// shift is out of range.
-#[mlir::op("tosa.logical_right_shift", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output))]
+#[mlir::op("tosa.logical_right_shift", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct LogicalRightShiftOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -990,7 +990,7 @@ pub struct LogicalRightShiftOp<'a> {
 ///
 /// Elementwise logical XOR of input1 and input2. Axis of size 1 will be
 /// broadcast as necessary. Rank of input tensors must match.
-#[mlir::op("tosa.logical_xor", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output))]
+#[mlir::op("tosa.logical_xor", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct LogicalXorOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1007,7 +1007,7 @@ pub struct LogicalXorOp<'a> {
 ///
 /// This operation is not pure. Undefined behaviour may occur if the accumulated
 /// result overflows.
-#[mlir::op("tosa.matmul", format = "$a `,` $b `,` $a_zp `,` $b_zp attr-dict `:` functional-type($a $b $a_zp $b_zp, $output)", results(output))]
+#[mlir::op("tosa.matmul", format = "$a `,` $b `,` $a_zp `,` $b_zp attr-dict `:` functional-type($a $b $a_zp $b_zp, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct MatMulOp<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -1030,7 +1030,7 @@ pub struct MatMulOp<'a> {
 /// `N x H x C`. `B` matrix is of shape `D x W x C`. This is effectively a
 /// matrix multiply of `A` by the transposed `B` matrix. If the batched
 /// dimension of input `B` is of size 1, the `B` matrix is broadcast.
-#[mlir::op("tosa.matmul_t", format = "$a `,` $b `,` $a_zp `,` $b_zp attr-dict `:` functional-type($a $b $a_zp $b_zp, $output)", results(output))]
+#[mlir::op("tosa.matmul_t", format = "$a `,` $b `,` $a_zp `,` $b_zp attr-dict `:` functional-type($a $b $a_zp $b_zp, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct MatMulTOp<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -1058,7 +1058,7 @@ pub struct MatMulTOp<'a> {
 /// result overflows.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.matmul_t_block_scaled", results(output_data))]
+#[mlir::op("tosa.matmul_t_block_scaled", results(output_data), traits(TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct MatmulTBlockScaledOp<'a> {
     #[slot(a_data_ty)]
     pub a_data: ValueId,
@@ -1086,7 +1086,7 @@ pub struct MatmulTBlockScaledOp<'a> {
 /// pad arguments as inputs rather than attributes.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.max_pool2d_adaptive", results(output))]
+#[mlir::op("tosa.max_pool2d_adaptive", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct MaxPool2dAdaptiveOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -1113,7 +1113,7 @@ pub struct MaxPool2dAdaptiveOp<'a> {
 /// output tensor.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.max_pool2d", results(output))]
+#[mlir::op("tosa.max_pool2d", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct MaxPool2dOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -1132,7 +1132,7 @@ pub struct MaxPool2dOp<'a> {
 /// `tosa.max_shape`: Elementwise maximum of shapes.
 ///
 /// Elementwise maximum of input1 and input2.
-#[mlir::op("tosa.max_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output))]
+#[mlir::op("tosa.max_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator, TosaShapeOperatorWithSameRanks), effects())]
 pub struct MaxShapeOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1152,7 +1152,7 @@ pub struct MaxShapeOp<'a> {
 /// necessary. Rank of input tensors must match.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.maximum", results(output))]
+#[mlir::op("tosa.maximum", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct MaximumOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1168,7 +1168,7 @@ pub struct MaximumOp<'a> {
 /// `tosa.min_shape`: Elementwise minimum of shapes.
 ///
 /// Elementwise minimum of input1 and input2.
-#[mlir::op("tosa.min_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output))]
+#[mlir::op("tosa.min_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator, TosaShapeOperatorWithSameRanks), effects())]
 pub struct MinShapeOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1188,7 +1188,7 @@ pub struct MinShapeOp<'a> {
 /// will be broadcast, as necessary. Rank of input tensors must match.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.minimum", results(output))]
+#[mlir::op("tosa.minimum", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct MinimumOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1204,7 +1204,7 @@ pub struct MinimumOp<'a> {
 /// `tosa.mod_shape`: Elementwise modulo of shapes.
 ///
 /// Elementwise modulo of input1 divided by input2.
-#[mlir::op("tosa.mod_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output))]
+#[mlir::op("tosa.mod_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator, TosaShapeOperatorWithSameRanks), effects())]
 pub struct ModShapeOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1226,7 +1226,7 @@ pub struct ModShapeOp<'a> {
 ///
 /// This operation is not pure. Undefined behaviour may occur if the specifed
 /// shift is out of range or the result overflows.
-#[mlir::op("tosa.mul", format = "$input1 `,` $input2 `,` $shift attr-dict `:` functional-type($input1 $input2 $shift, $output)", results(output))]
+#[mlir::op("tosa.mul", format = "$input1 `,` $input2 `,` $shift attr-dict `:` functional-type($input1 $input2 $shift, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct MulOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1243,7 +1243,7 @@ pub struct MulOp<'a> {
 /// `tosa.mul_shape`: Elementwise multiplication of shapes.
 ///
 /// Elementwise multiplication of input1 and input2.
-#[mlir::op("tosa.mul_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output))]
+#[mlir::op("tosa.mul_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator, TosaShapeOperatorWithSameRanks), effects())]
 pub struct MulShapeOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1263,7 +1263,7 @@ pub struct MulShapeOp<'a> {
 ///
 /// This operation is not pure. Undefined behaviour may occur if the calculated
 /// result underflows or overflows.
-#[mlir::op("tosa.negate", format = "$input1 `,` $input1_zp `,` $output_zp attr-dict `:` functional-type($input1 $input1_zp $output_zp, $output)", results(output))]
+#[mlir::op("tosa.negate", format = "$input1 `,` $input1_zp `,` $output_zp attr-dict `:` functional-type($input1 $input1_zp $output_zp, $output)", results(output), traits(TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct NegateOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1298,7 +1298,7 @@ pub struct NegateOp<'a> {
 /// %padding = tosa.const_shape {values = dense<[-1, 2, 3, 4]> : tensor<4xindex>} : () -> !tosa.shape<4>
 /// tosa.pad %arg0, %padding, %pad_const : (tensor<1x2xf32>, !tosa.shape<4>, tensor<1xf32>)  -> (tensor<?x9xf32>)
 /// ```
-#[mlir::op("tosa.pad", format = "$input1 `,` $padding `,` $pad_const attr-dict `:` functional-type($input1 $padding $pad_const, $output)", results(output))]
+#[mlir::op("tosa.pad", format = "$input1 `,` $padding `,` $pad_const attr-dict `:` functional-type($input1 $padding $pad_const, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct PadOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1321,7 +1321,7 @@ pub struct PadOp<'a> {
 ///
 /// This operation is not pure. Undefined behaviour may occur if specified
 /// exponent is negative.
-#[mlir::op("tosa.pow", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output))]
+#[mlir::op("tosa.pow", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct PowOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1348,7 +1348,7 @@ pub struct PowOp<'a> {
 /// ```mlir
 ///  %ouput_real, %output_imag = tosa.rfft2d %input_real : (tensor<8x16xf32>) -> (tensor<8x9xf32>, tensor<8x9xf32>)
 /// ```
-#[mlir::op("tosa.rfft2d", format = "$input_real attr-dict `:` functional-type($input_real, $output_real $output_imag)", results(output_real, output_imag))]
+#[mlir::op("tosa.rfft2d", format = "$input_real attr-dict `:` functional-type($input_real, $output_real $output_imag)", results(output_real, output_imag), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsAreFloatLike, SameOperandsAndResultElementType, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct RFFT2dOp<'a> {
     #[slot(input_real_ty)]
     pub input_real: ValueId,
@@ -1363,7 +1363,7 @@ pub struct RFFT2dOp<'a> {
 ///
 /// Elementwise reciprocal operation. For integer operation, a TABLE should be
 /// used with the appropriate ranges.
-#[mlir::op("tosa.reciprocal", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output))]
+#[mlir::op("tosa.reciprocal", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, SameOperandsAndResultShape, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct ReciprocalOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1374,7 +1374,7 @@ pub struct ReciprocalOp<'a> {
 /// `tosa.reduce_all`: Reduce All operator.
 ///
 /// Reduce a tensor along the given axis with a logical AND operation.
-#[mlir::op("tosa.reduce_all", format = "$input attr-dict `:` functional-type($input, $output)", results(output))]
+#[mlir::op("tosa.reduce_all", format = "$input attr-dict `:` functional-type($input, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct ReduceAllOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -1387,7 +1387,7 @@ pub struct ReduceAllOp<'a> {
 /// `tosa.reduce_any`: Reduce Any operator.
 ///
 /// Reduce a tensor along the given axis with a logical OR operation.
-#[mlir::op("tosa.reduce_any", format = "$input attr-dict `:` functional-type($input, $output)", results(output))]
+#[mlir::op("tosa.reduce_any", format = "$input attr-dict `:` functional-type($input, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct ReduceAnyOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -1402,7 +1402,7 @@ pub struct ReduceAnyOp<'a> {
 /// Reduce a tensor along the given axis with a maximum operation.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.reduce_max", results(output))]
+#[mlir::op("tosa.reduce_max", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct ReduceMaxOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -1419,7 +1419,7 @@ pub struct ReduceMaxOp<'a> {
 /// Reduce a tensor along the given axis with a minimum operation.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.reduce_min", results(output))]
+#[mlir::op("tosa.reduce_min", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct ReduceMinOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -1437,7 +1437,7 @@ pub struct ReduceMinOp<'a> {
 ///
 /// This operation is not pure. Undefined behaviour may occur if the accumulated
 /// result overflows.
-#[mlir::op("tosa.reduce_product", format = "$input attr-dict `:` functional-type($input, $output)", results(output))]
+#[mlir::op("tosa.reduce_product", format = "$input attr-dict `:` functional-type($input, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct ReduceProductOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -1453,7 +1453,7 @@ pub struct ReduceProductOp<'a> {
 ///
 /// This operation is not pure. Undefined behaviour may occur if the accumulated
 /// result overflows.
-#[mlir::op("tosa.reduce_sum", format = "$input attr-dict `:` functional-type($input, $output)", results(output))]
+#[mlir::op("tosa.reduce_sum", format = "$input attr-dict `:` functional-type($input, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct ReduceSumOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -1502,7 +1502,7 @@ pub struct ReduceSumOp<'a> {
 /// | signed 8 to unsigned 8 | int8  | uint8  |  false         |  true           |
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.rescale", results(output))]
+#[mlir::op("tosa.rescale", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct RescaleOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -1538,7 +1538,7 @@ pub struct RescaleOp<'a> {
 /// and their scale in a block for block-scaled content.
 ///
 /// Generic form only (directive `operands`).
-#[mlir::op("tosa.reshape_block_scaled", results(output))]
+#[mlir::op("tosa.reshape_block_scaled", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct ReshapeBlockScaledOp<'a> {
     #[slot(input_ty)]
     pub input: Vec<ValueId>,
@@ -1557,7 +1557,7 @@ pub struct ReshapeBlockScaledOp<'a> {
 /// Returns a tensor with the same type/values as the input, with a new shape
 /// specified by the shape argument. Reshape may operate on tensors of any rank.
 /// No data conversion happens during a reshape operation.
-#[mlir::op("tosa.reshape", format = "$input1 `,` $shape attr-dict `:` functional-type($input1 $shape, $output)", results(output))]
+#[mlir::op("tosa.reshape", format = "$input1 `,` $shape attr-dict `:` functional-type($input1 $shape, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct ReshapeOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1597,7 +1597,7 @@ pub struct ReshapeOp<'a> {
 /// larger than MAX_SCALE.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.resize", results(output))]
+#[mlir::op("tosa.resize", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct ResizeOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -1621,7 +1621,7 @@ pub struct ResizeOp<'a> {
 /// Returns a tensor with the same type/values as the input, with the data
 /// reversed along the given axis. No data conversion happens during a reverse
 /// operation.
-#[mlir::op("tosa.reverse", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output))]
+#[mlir::op("tosa.reverse", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType, SameOperandsAndResultRank, SameOperandsAndResultShape, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct ReverseOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1649,7 +1649,7 @@ pub struct ReverseOp<'a> {
 /// indices are out of range.
 ///
 /// Generic form only (directive `operands`).
-#[mlir::op("tosa.row_gather_block_scaled", results(output))]
+#[mlir::op("tosa.row_gather_block_scaled", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct RowGatherBlockScaledOp<'a> {
     #[slot(values_ty)]
     pub values: Vec<ValueId>,
@@ -1676,7 +1676,7 @@ pub struct RowGatherBlockScaledOp<'a> {
 ///
 /// This operation is not pure. Undefined behaviour may occur if the specified
 /// indices are out of range.
-#[mlir::op("tosa.row_gather", format = "$values `,` $indices `,` $row_count attr-dict `:` functional-type($values $indices $row_count, $output)", results(output))]
+#[mlir::op("tosa.row_gather", format = "$values `,` $indices `,` $row_count attr-dict `:` functional-type($values $indices $row_count, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct RowGatherOp<'a> {
     #[slot(values_ty)]
     pub values: ValueId,
@@ -1694,7 +1694,7 @@ pub struct RowGatherOp<'a> {
 ///
 /// Elementwise reciprocal square root operation. For integer operation, a TABLE
 /// should be used with the appropriate ranges.
-#[mlir::op("tosa.rsqrt", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output))]
+#[mlir::op("tosa.rsqrt", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, SameOperandsAndResultShape, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct RsqrtOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1715,7 +1715,7 @@ pub struct RsqrtOp<'a> {
 ///
 /// This operation is not pure. Undefined behaviour may occur if the specified
 /// indices are out of range or duplicate indices are provided.
-#[mlir::op("tosa.scatter", format = "$values_in `,` $indices `,` $input attr-dict `:` functional-type($values_in $indices $input, $values_out)", results(values_out))]
+#[mlir::op("tosa.scatter", format = "$values_in `,` $indices `,` $input attr-dict `:` functional-type($values_in $indices $input, $values_out)", results(values_out), traits(TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct ScatterOp<'a> {
     #[slot(values_in_ty)]
     pub values_in: ValueId,
@@ -1732,7 +1732,7 @@ pub struct ScatterOp<'a> {
 /// `tosa.select`: Elementwise select operator.
 ///
 /// Elementwise select of the output based on a condition.
-#[mlir::op("tosa.select", format = "$input1 `,` $input2 `,` $input3 attr-dict `:` functional-type($input1 $input2 $input3, $output)", results(output))]
+#[mlir::op("tosa.select", format = "$input1 `,` $input2 `,` $input3 attr-dict `:` functional-type($input1 $input2 $input3, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsBroadcastableShape, SameOperandsAndResultRank, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct SelectOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1755,7 +1755,7 @@ pub struct SelectOp<'a> {
 /// Each implementation may choose an appropriate TABLE given the scale and zero
 /// point of the input data. Eight or sixteen bit precision tables may be used
 /// based on the input tensor to the sigmoid function.
-#[mlir::op("tosa.sigmoid", format = "$input attr-dict `:` functional-type($input, $output)", results(output))]
+#[mlir::op("tosa.sigmoid", format = "$input attr-dict `:` functional-type($input, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, SameOperandsAndResultShape, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct SigmoidOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -1766,7 +1766,7 @@ pub struct SigmoidOp<'a> {
 /// `tosa.sin`: Elementwise sin operator.
 ///
 /// Elementwise sine operation for values given in radians.
-#[mlir::op("tosa.sin", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output))]
+#[mlir::op("tosa.sin", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, SameOperandsAndResultShape, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct SinOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1779,7 +1779,7 @@ pub struct SinOp<'a> {
 /// Extracts a slice of input1, beginning at the start coordinates,
 /// and extending for size elements in each direction.
 /// No data conversion happens during a slice operation.
-#[mlir::op("tosa.slice", format = "$input1 `,` $start `,` $size attr-dict `:` functional-type($input1 $start $size, $output)", results(output))]
+#[mlir::op("tosa.slice", format = "$input1 `,` $start `,` $size attr-dict `:` functional-type($input1 $start $size, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct SliceOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1798,7 +1798,7 @@ pub struct SliceOp<'a> {
 /// `tosa.slice_shape`: Extract slice of a shape.
 ///
 /// Extract a shape of size from input.
-#[mlir::op("tosa.slice_shape", format = "$input `,` $start `,` $size attr-dict `:` functional-type($input $start $size, $output)", results(output))]
+#[mlir::op("tosa.slice_shape", format = "$input `,` $start `,` $size attr-dict `:` functional-type($input $start $size, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator), effects())]
 pub struct SliceShapeOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -1821,7 +1821,7 @@ pub struct SliceShapeOp<'a> {
 ///
 /// This operation is not pure. Undefined behaviour may occur if the calculated
 /// result underflows.
-#[mlir::op("tosa.sub", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output))]
+#[mlir::op("tosa.sub", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct SubOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1835,7 +1835,7 @@ pub struct SubOp<'a> {
 /// `tosa.sub_shape`: Elementwise subtraction of shapes.
 ///
 /// Elementwise subtraction of input1 and input2. Size of shapes must match.
-#[mlir::op("tosa.sub_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output))]
+#[mlir::op("tosa.sub_shape", format = "$input1 `,` $input2 attr-dict `:` functional-type($input1 $input2, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator, TosaShapeOperatorWithSameRanks), effects())]
 pub struct SubShapeOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1868,7 +1868,7 @@ pub struct SubShapeOp<'a> {
 ///
 /// This operation is not pure. Undefined behaviour may occur if the calculated
 /// slope is out of range.
-#[mlir::op("tosa.table", format = "$input1 `,` $table attr-dict `:` functional-type($input1 $table, $output)", results(output))]
+#[mlir::op("tosa.table", format = "$input1 `,` $table attr-dict `:` functional-type($input1 $table, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct TableOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1887,7 +1887,7 @@ pub struct TableOp<'a> {
 /// Each implementation may choose an appropriate TABLE given the scale and zero
 /// point of the input data. Eight or sixteen bit precision tables may be used
 /// based on the input tensor to the tanh function.
-#[mlir::op("tosa.tanh", format = "$input attr-dict `:` functional-type($input, $output)", results(output))]
+#[mlir::op("tosa.tanh", format = "$input attr-dict `:` functional-type($input, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ResultsBroadcastableShape, SameOperandsAndResultElementType, SameOperandsAndResultRank, SameOperandsAndResultShape, TosaElementwiseOperator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct TanhOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -1898,7 +1898,7 @@ pub struct TanhOp<'a> {
 /// `tosa.tile`: Tile operator.
 ///
 /// Replicates input1 multiples times along each dimension.
-#[mlir::op("tosa.tile", format = "$input1 `,` $multiples attr-dict `:` functional-type($input1 $multiples, $output)", results(output))]
+#[mlir::op("tosa.tile", format = "$input1 `,` $multiples attr-dict `:` functional-type($input1 $multiples, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct TileOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1918,7 +1918,7 @@ pub struct TileOp<'a> {
 ///
 /// This operation is not pure. Undefined behaviour may occur if the accumulated
 /// result overflows.
-#[mlir::op("tosa.transpose_conv2d", format = "$input `,` $weight `,` $bias `,` $input_zp `,` $weight_zp attr-dict `:` functional-type($input $weight $bias $input_zp $weight_zp, $output)", results(output))]
+#[mlir::op("tosa.transpose_conv2d", format = "$input `,` $weight `,` $bias `,` $input_zp `,` $weight_zp attr-dict `:` functional-type($input $weight $bias $input_zp $weight_zp, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct TransposeConv2DOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -1950,7 +1950,7 @@ pub struct TransposeConv2DOp<'a> {
 /// Permutes the dimensions of the input tensor input1 based on the perms
 /// argument. Each value in the perms list must be a valid dimension of the
 /// input tensor and may not be repeated.
-#[mlir::op("tosa.transpose", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output))]
+#[mlir::op("tosa.transpose", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct TransposeOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -1964,7 +1964,7 @@ pub struct TransposeOp<'a> {
 ///
 /// Defines a new TOSA variable. This is a persistent mutable value across multiple
 /// TOSA graph invocations. Modifications are expressed using read/write semantics.
-#[mlir::op("tosa.variable", format = "$sym_name attr-dict custom<VariableOpTypeOrInitialValue>($var_shape, $type, $initial_value)")]
+#[mlir::op("tosa.variable", format = "$sym_name attr-dict custom<VariableOpTypeOrInitialValue>($var_shape, $type, $initial_value)", traits(TosaOp, TosaResolvableShapeOperands))]
 pub struct VariableOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -1977,7 +1977,7 @@ pub struct VariableOp<'a> {
 /// `tosa.variable_read`: read_buffer operator
 ///
 /// Reads the value from a pseudo-buffer resource holding a persistent mutable tensor.
-#[mlir::op("tosa.variable_read", format = "$name attr-dict `:` type($output1)", results(output1))]
+#[mlir::op("tosa.variable_read", format = "$name attr-dict `:` type($output1)", results(output1), traits(TosaOp, TosaResolvableShapeOperands))]
 pub struct VariableReadOp<'a> {
     #[attr(symbol)]
     pub name: Attribute<'a>,
@@ -1987,7 +1987,7 @@ pub struct VariableReadOp<'a> {
 /// `tosa.variable_write`: write_buffer operator
 ///
 /// Assigns a value to the pseudo-buffer resource holding a persistent mutable tensor.
-#[mlir::op("tosa.variable_write", format = "$name attr-dict `,` $input1 `:` type($input1)")]
+#[mlir::op("tosa.variable_write", format = "$name attr-dict `,` $input1 `:` type($input1)", traits(TosaOp, TosaResolvableShapeOperands))]
 pub struct VariableWriteOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -2004,7 +2004,7 @@ pub struct VariableWriteOp<'a> {
 /// implements the semantic foreach or while iterative loop structure.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.while_loop", results(output_list))]
+#[mlir::op("tosa.while_loop", results(output_list), traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = YieldOp, TosaOp, TosaResolvableShapeOperands))]
 pub struct WhileOp<'a> {
     #[slot(input_list_ty)]
     pub input_list: Vec<ValueId>,
@@ -2019,7 +2019,7 @@ pub struct WhileOp<'a> {
 /// return operation within the conditional and body of
 /// structured control flow. Operation takes variadic operands
 /// but produces no results of its own.
-#[mlir::op("tosa.yield", format = "$inputs attr-dict `:` type($inputs)")]
+#[mlir::op("tosa.yield", format = "$inputs attr-dict `:` type($inputs)", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, TosaOp, TosaResolvableShapeOperands), effects())]
 pub struct YieldOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

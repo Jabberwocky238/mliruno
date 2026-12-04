@@ -4,7 +4,7 @@
 use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec as Vec};
 
 /// `omp.affinity_entry`: OpenMP affinity clause entry value
-#[mlir::op("omp.affinity_entry", format = "$addr `,` $len `:` `(` type($addr) `,` type($len) `)` `->` qualified(type($entry)) attr-dict", results(entry))]
+#[mlir::op("omp.affinity_entry", format = "$addr `,` $len `:` `(` type($addr) `,` type($len) `)` `->` qualified(type($entry)) attr-dict", results(entry), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct AffinityEntryOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,
@@ -37,7 +37,7 @@ pub struct AffinityEntryOp<'a> {
 ///
 /// The optional `mem_alignment` is used to specify the alignment for each
 /// element. If not set, the `DataLayout` defaults will be used instead.
-#[mlir::op("omp.alloc_shared_mem", format = "$mem_array_size `x` $mem_elem_type `:` `(` type($mem_array_size) `)` oilist( `align` `(` $mem_alignment `)` ) `->` qualified(type($result)) attr-dict", results(result))]
+#[mlir::op("omp.alloc_shared_mem", format = "$mem_array_size `x` $mem_elem_type `:` `(` type($mem_array_size) `)` oilist( `align` `(` $mem_alignment `)` ) `->` qualified(type($result)) attr-dict", results(result), effects(alloc(op)))]
 pub struct AllocSharedMemOp<'a> {
     #[slot(mem_array_size_ty)]
     pub mem_array_size: ValueId,
@@ -58,7 +58,7 @@ pub struct AllocSharedMemOp<'a> {
 ///
 /// `allocator` specifies the memory allocator to be used for allocations
 /// associated with the construct on which the clause appears.
-#[mlir::op("omp.allocate_dir", format = "`(` $varList `:` type($varList) `)` oilist( `align` `(` $align `)` | `allocator` `(` $allocator `:` type($allocator) `)` ) attr-dict")]
+#[mlir::op("omp.allocate_dir", format = "`(` $varList `:` type($varList) `)` oilist( `align` `(` $align `)` | `allocator` `(` $allocator `:` type($allocator) `)` ) attr-dict", traits(AttrSizedOperandSegments))]
 pub struct AllocateDirOp<'a> {
     #[slot(var_list_ty, name = "varList")]
     pub var_list: Vec<ValueId>,
@@ -77,7 +77,7 @@ pub struct AllocateDirOp<'a> {
 ///
 /// `allocator` specifies the memory allocator to be used for allocations
 /// associated with the construct on which the clause appears.
-#[mlir::op("omp.allocate_free", format = "`(` $varList `:` type($varList) `)` oilist( `allocator` `(` $allocator `:` type($allocator) `)` ) attr-dict")]
+#[mlir::op("omp.allocate_free", format = "`(` $varList `:` type($varList) `)` oilist( `allocator` `(` $allocator `:` type($allocator) `)` ) attr-dict", traits(AttrSizedOperandSegments))]
 pub struct AllocateFreeOp<'a> {
     #[slot(var_list_ty, name = "varList")]
     pub var_list: Vec<ValueId>,
@@ -120,7 +120,7 @@ pub struct AllocateFreeOp<'a> {
 /// can be one of `seq_cst`, `acq_rel`, `release`, `acquire` or `relaxed`.
 ///
 /// Generic form only (directive `custom<SynchronizationHint>`).
-#[mlir::op("omp.atomic.capture")]
+#[mlir::op("omp.atomic.capture", traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = TerminatorOp))]
 pub struct AtomicCaptureOp<'a> {
     #[attr(int = "i64", default = "0", optional)]
     pub hint: Option<Attribute<'a>>,
@@ -154,7 +154,7 @@ pub struct AtomicCaptureOp<'a> {
 /// can be one of `seq_cst`, `acq_rel`, `release`, `acquire` or `relaxed`.
 ///
 /// Generic form only (directive `custom<SynchronizationHint>`).
-#[mlir::op("omp.atomic.compare")]
+#[mlir::op("omp.atomic.compare", traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = YieldOp), effects(read(operand = 0), write(operand = 0)))]
 pub struct AtomicCompareOp<'a> {
     #[slot(x_ty)]
     pub x: ValueId,
@@ -228,7 +228,7 @@ pub struct AtomicReadOp<'a> {
 /// can be one of `seq_cst`, `acq_rel`, `release`, `acquire` or `relaxed`.
 ///
 /// Generic form only (directive `custom<SynchronizationHint>`).
-#[mlir::op("omp.atomic.update")]
+#[mlir::op("omp.atomic.update", traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = YieldOp), effects(read(operand = 0), write(operand = 0)))]
 pub struct AtomicUpdateOp<'a> {
     #[slot(x_ty)]
     pub x: ValueId,
@@ -350,7 +350,7 @@ pub struct CriticalOp<'a> {
 /// The optional `map_iterated` holds iterator-produced handles (from
 /// `omp.iterator`) whose bodies create `omp.map.info` ops, specifying
 /// map entries expanded at runtime via an iterator modifier.
-#[mlir::op("omp.declare_mapper.info", format = "oilist( `map_entries` `(` $map_vars `:` type($map_vars) `)` | `map_iterated` `(` $map_iterated `:` type($map_iterated) `)` ) attr-dict")]
+#[mlir::op("omp.declare_mapper.info", format = "oilist( `map_entries` `(` $map_vars `:` type($map_vars) `)` | `map_iterated` `(` $map_iterated `:` type($map_iterated) `)` ) attr-dict", traits(AttrSizedOperandSegments, HasParent = [DeclareMapperOp], IsTerminator))]
 pub struct DeclareMapperInfoOp<'a> {
     #[slot(map_vars_ty)]
     pub map_vars: Vec<ValueId>,
@@ -364,7 +364,7 @@ pub struct DeclareMapperInfoOp<'a> {
 ///
 /// The declare mapper directive declares a user-defined mapper for a given
 /// type, and defines a mapper-identifier that can be used in a map clause.
-#[mlir::op("omp.declare_mapper", format = "$sym_name `:` $type $body attr-dict")]
+#[mlir::op("omp.declare_mapper", format = "$sym_name `:` $type $body attr-dict", traits(IsIsolatedFromAbove, SingleBlock))]
 pub struct DeclareMapperOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -418,7 +418,7 @@ pub struct DeclareMapperOp<'a> {
 /// * `$byref_element_type`: For by-ref reductions, we want to keep track of the
 ///   boxed/allocated type.  For example, for a `real, allocatable` variable,
 ///   `real` should be stored in this attribute.
-#[mlir::op("omp.declare_reduction", format = "$sym_name `:` $type attr-dict-with-keyword ( `alloc` $allocRegion^)? `init` $initializerRegion `combiner` $reductionRegion ( `atomic` $atomicReductionRegion^)? ( `cleanup` $cleanupRegion^)? ( `data_ptr_ptr` $dataPtrPtrRegion^)?")]
+#[mlir::op("omp.declare_reduction", format = "$sym_name `:` $type attr-dict-with-keyword ( `alloc` $allocRegion^)? `init` $initializerRegion `combiner` $reductionRegion ( `atomic` $atomicReductionRegion^)? ( `cleanup` $cleanupRegion^)? ( `data_ptr_ptr` $dataPtrPtrRegion^)?", traits(IsIsolatedFromAbove))]
 pub struct DeclareReductionOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -482,7 +482,7 @@ pub struct DeclareReductionOp<'a> {
 /// a single SIMD loop.
 ///
 /// Generic form only (directive `custom<AlignedClause>`).
-#[mlir::op("omp.declare_simd")]
+#[mlir::op("omp.declare_simd", traits(AttrSizedOperandSegments))]
 pub struct DeclareSimdOp<'a> {
     #[slot(aligned_vars_ty)]
     pub aligned_vars: Vec<ValueId>,
@@ -551,7 +551,7 @@ pub struct DeclareSimdOp<'a> {
 /// attribute is "concurrent".
 ///
 /// Generic form only (directive `custom<OrderClause>`).
-#[mlir::op("omp.distribute")]
+#[mlir::op("omp.distribute", traits(AttrSizedOperandSegments, HasRecursiveMemoryEffects, NoTerminator, SingleBlock))]
 pub struct DistributeOp<'a> {
     #[slot(allocate_vars_ty)]
     pub allocate_vars: Vec<ValueId>,
@@ -611,7 +611,7 @@ pub struct FlushOp<'a> {
 ///
 /// The optional `mem_alignment` is used to specify the alignment for each
 /// element. If not set, the `DataLayout` defaults will be used instead.
-#[mlir::op("omp.free_shared_mem", format = "` ` `[` $mem_array_size `x` $mem_elem_type `:` `(` type($mem_array_size) `)` oilist( `align` `(` $mem_alignment `)` ) `]` $heapref `:` type($heapref) attr-dict")]
+#[mlir::op("omp.free_shared_mem", format = "` ` `[` $mem_array_size `x` $mem_elem_type `:` `(` type($mem_array_size) `)` oilist( `align` `(` $mem_alignment `)` ) `]` $heapref `:` type($heapref) attr-dict", effects(free(op), free(operand = 3)))]
 pub struct FreeSharedMemOp<'a> {
     #[slot(mem_array_size_ty)]
     pub mem_array_size: ValueId,
@@ -645,7 +645,7 @@ pub struct FreeSharedMemOp<'a> {
 /// by a loop fusion. The `first` attribute is the first loop of the sequence
 /// that will be affected and the `count` attribute is the number of loops that
 /// are affected by the loop fusion.
-#[mlir::op("omp.fuse", format = "custom<LoopTransformClis>($generatees, $applyees) oilist( `looprange` `(` `first` `=` $first `,` `count` `=` $count `)` ) attr-dict")]
+#[mlir::op("omp.fuse", format = "custom<LoopTransformClis>($generatees, $applyees) oilist( `looprange` `(` `first` `=` $first `,` `count` `=` $count `)` ) attr-dict", traits(AttrSizedOperandSegments))]
 pub struct FuseOp<'a> {
     #[slot(generatees_ty)]
     pub generatees: Vec<ValueId>,
@@ -672,7 +672,7 @@ pub struct FuseOp<'a> {
 ///
 /// The optional `device_type` attribute specifies where the groupprivate
 /// storage should be allocated (host, nohost, or any).
-#[mlir::op("omp.groupprivate", format = "$sym_name (`device_type` $device_type^)? `:` type($gp_addr) attr-dict", results(gp_addr))]
+#[mlir::op("omp.groupprivate", format = "$sym_name (`device_type` $device_type^)? `:` type($gp_addr) attr-dict", results(gp_addr), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GroupprivateOp<'a> {
     pub sym_name: Attribute<'a>,
     #[attr(dialect = "omp<device_type")]
@@ -693,7 +693,7 @@ pub struct GroupprivateOp<'a> {
 ///     %addr = ...
 ///     omp.yield(%addr)
 ///   } -> !omp.iterated<ptr>
-#[mlir::op("omp.iterator", format = "`(` custom<IteratorHeader>($region, $loop_lower_bounds, $loop_upper_bounds, $loop_steps, type($loop_lower_bounds), type($loop_upper_bounds), type($loop_steps)) `->` qualified(type($iterated)) attr-dict", results(iterated))]
+#[mlir::op("omp.iterator", format = "`(` custom<IteratorHeader>($region, $loop_lower_bounds, $loop_upper_bounds, $loop_steps, type($loop_lower_bounds), type($loop_upper_bounds), type($loop_steps)) `->` qualified(type($iterated)) attr-dict", results(iterated), traits(AttrSizedOperandSegments, SingleBlock))]
 pub struct IteratorOp<'a> {
     #[slot(loop_lower_bounds_ty)]
     pub loop_lower_bounds: Vec<ValueId>,
@@ -747,7 +747,7 @@ pub struct IteratorOp<'a> {
 /// non-perfectly nested loops.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("omp.loop_nest", segments = "none")]
+#[mlir::op("omp.loop_nest", segments = "none", traits(HasRecursiveMemoryEffects))]
 pub struct LoopNestOp<'a> {
     #[slot(loop_lower_bounds_ty)]
     pub loop_lower_bounds: Vec<ValueId>,
@@ -811,7 +811,7 @@ pub struct LoopNestOp<'a> {
 /// which is available in the accumulator after they all complete.
 ///
 /// Generic form only (directive `custom<OrderClause>`).
-#[mlir::op("omp.loop")]
+#[mlir::op("omp.loop", traits(AttrSizedOperandSegments, NoTerminator, SingleBlock))]
 pub struct LoopOp<'a> {
     #[slot(private_vars_ty)]
     pub private_vars: Vec<ValueId>,
@@ -905,7 +905,7 @@ pub struct LoopOp<'a> {
 /// This operation must have an `upper_bound` or `extent` (or both are allowed -
 /// but not checked for consistency). When the source language's arrays are
 /// not zero-based, the `start_idx` must specify the zero-position index.
-#[mlir::op("omp.map.bounds", format = "oilist( `lower_bound` `(` $lower_bound `:` type($lower_bound) `)` | `upper_bound` `(` $upper_bound `:` type($upper_bound) `)` | `extent` `(` $extent `:` type($extent) `)` | `stride` `(` $stride `:` type($stride) `)` | `start_idx` `(` $start_idx `:` type($start_idx) `)` ) attr-dict", results(result))]
+#[mlir::op("omp.map.bounds", format = "oilist( `lower_bound` `(` $lower_bound `:` type($lower_bound) `)` | `upper_bound` `(` $upper_bound `:` type($upper_bound) `)` | `extent` `(` $extent `:` type($extent) `)` | `stride` `(` $stride `:` type($stride) `)` | `start_idx` `(` $start_idx `:` type($start_idx) `)` ) attr-dict", results(result), traits(AttrSizedOperandSegments), effects())]
 pub struct MapBoundsOp<'a> {
     #[slot(lower_bound_ty)]
     pub lower_bound: Vec<ValueId>,
@@ -990,7 +990,7 @@ pub struct MapBoundsOp<'a> {
 ///    it may be used however, in a mapping to bind it's mapped components together.
 ///
 /// Generic form only (directive `custom<MapClause>`).
-#[mlir::op("omp.map.info", results(omp_ptr))]
+#[mlir::op("omp.map.info", results(omp_ptr), traits(AttrSizedOperandSegments))]
 pub struct MapInfoOp<'a> {
     #[slot(var_ptr_ty)]
     pub var_ptr: ValueId,
@@ -1143,7 +1143,7 @@ pub struct OrderedRegionOp<'a> {
 /// which is available in the accumulator after they all complete.
 ///
 /// Generic form only (directive `custom<PrivateReductionRegion>`).
-#[mlir::op("omp.parallel")]
+#[mlir::op("omp.parallel", traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasRecursiveMemoryEffects))]
 pub struct ParallelOp<'a> {
     #[slot(allocate_vars_ty)]
     pub allocate_vars: Vec<ValueId>,
@@ -1246,7 +1246,7 @@ pub struct ParallelOp<'a> {
 ///
 /// The `data_sharing_type` attribute specifies whether privatizer corresponds
 /// to a `private` or a `firstprivate` clause.
-#[mlir::op("omp.private", format = "$data_sharing_type $sym_name `:` $type (`init` $init_region^)? (`copy` $copy_region^)? (`dealloc` $dealloc_region^)? attr-dict")]
+#[mlir::op("omp.private", format = "$data_sharing_type $sym_name `:` $type (`init` $init_region^)? (`copy` $copy_region^)? (`dealloc` $dealloc_region^)? attr-dict", traits(IsIsolatedFromAbove))]
 pub struct PrivateClauseOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -1282,7 +1282,7 @@ pub struct PrivateClauseOp<'a> {
 ///
 /// The `exclusive_vars` is a variadic list of operands that specifies the
 /// scan-reduction accumulator symbols.
-#[mlir::op("omp.scan", format = "oilist( `inclusive` `(` $inclusive_vars `:` type($inclusive_vars) `)` | `exclusive` `(` $exclusive_vars `:` type($exclusive_vars) `)` ) attr-dict")]
+#[mlir::op("omp.scan", format = "oilist( `inclusive` `(` $inclusive_vars `:` type($inclusive_vars) `)` | `exclusive` `(` $exclusive_vars `:` type($exclusive_vars) `)` ) attr-dict", traits(AttrSizedOperandSegments), effects(write(op)))]
 pub struct ScanOp<'a> {
     #[slot(inclusive_vars_ty)]
     pub inclusive_vars: Vec<ValueId>,
@@ -1323,7 +1323,7 @@ pub struct ScanOp<'a> {
 /// which is available in the accumulator after they all complete.
 ///
 /// Generic form only (directive `custom<PrivateReductionRegion>`).
-#[mlir::op("omp.scope")]
+#[mlir::op("omp.scope", traits(AttrSizedOperandSegments))]
 pub struct ScopeOp<'a> {
     #[slot(allocate_vars_ty)]
     pub allocate_vars: Vec<ValueId>,
@@ -1356,7 +1356,7 @@ pub struct ScopeOp<'a> {
 /// which corespond to the block arguments of the surrounding `omp.sections`
 /// operation. This is done to reflect situations where these block arguments
 /// represent variables private to each section.
-#[mlir::op("omp.section", format = "$region attr-dict")]
+#[mlir::op("omp.section", format = "$region attr-dict", traits(HasParent = [SectionsOp]))]
 pub struct SectionOp<'a> {
     pub region: RegionId,
 }
@@ -1393,7 +1393,7 @@ pub struct SectionOp<'a> {
 /// which is available in the accumulator after they all complete.
 ///
 /// Generic form only (directive `custom<PrivateReductionRegion>`).
-#[mlir::op("omp.sections")]
+#[mlir::op("omp.sections", traits(AttrSizedOperandSegments))]
 pub struct SectionsOp<'a> {
     #[slot(allocate_vars_ty)]
     pub allocate_vars: Vec<ValueId>,
@@ -1485,7 +1485,7 @@ pub struct SectionsOp<'a> {
 /// executed concurrently is the value provided to the `simdlen` clause.
 ///
 /// Generic form only (directive `custom<AlignedClause>`).
-#[mlir::op("omp.simd")]
+#[mlir::op("omp.simd", traits(AttrSizedOperandSegments, HasRecursiveMemoryEffects, NoTerminator, SingleBlock))]
 pub struct SimdOp<'a> {
     #[slot(aligned_vars_ty)]
     pub aligned_vars: Vec<ValueId>,
@@ -1551,7 +1551,7 @@ pub struct SimdOp<'a> {
 /// progress even if the child operation has not completed yet.
 ///
 /// Generic form only (directive `custom<Copyprivate>`).
-#[mlir::op("omp.single")]
+#[mlir::op("omp.single", traits(AttrSizedOperandSegments))]
 pub struct SingleOp<'a> {
     #[slot(allocate_vars_ty)]
     pub allocate_vars: Vec<ValueId>,
@@ -1611,7 +1611,7 @@ pub struct SingleOp<'a> {
 ///
 /// The `shape` holds runtime shape operands for dynamic arrays. Each operand is
 /// an integer value representing the extent of a specific dimension.
-#[mlir::op("omp.target_allocmem", format = "$device `:` type($device) `,` custom<HeapAllocClause>($in_type, $typeparams, type($typeparams), $shape, type($shape)) attr-dict", results(result))]
+#[mlir::op("omp.target_allocmem", format = "$device `:` type($device) `,` custom<HeapAllocClause>($in_type, $typeparams, type($typeparams), $shape, type($shape)) attr-dict", results(result), traits(AttrSizedOperandSegments), effects(alloc(op)))]
 pub struct TargetAllocMemOp<'a> {
     #[slot(device_ty)]
     pub device: ValueId,
@@ -1660,7 +1660,7 @@ pub struct TargetAllocMemOp<'a> {
 /// corresponding list items in the device data environment.
 ///
 /// Generic form only (directive `custom<UseDeviceAddrUseDevicePtrRegion>`).
-#[mlir::op("omp.target_data")]
+#[mlir::op("omp.target_data", traits(AttrSizedOperandSegments))]
 pub struct TargetDataOp<'a> {
     #[slot(device_ty)]
     pub device: Vec<ValueId>,
@@ -1715,7 +1715,7 @@ pub struct TargetDataOp<'a> {
 /// The optional `nowait` attribute, when present, eliminates the implicit
 /// barrier at the end of the construct, so the parent operation can make
 /// progress even if the child operation has not completed yet.
-#[mlir::op("omp.target_enter_data", format = "oilist( `depend` `(` custom<DependVarList>($depend_vars, type($depend_vars), $depend_kinds, $depend_iterated, type($depend_iterated), $depend_iterated_kinds) `)` | `device` `(` $device `:` type($device) `)` | `if` `(` $if_expr `)` | `map_entries` `(` $map_vars `:` type($map_vars) `)` | `map_iterated` `(` $map_iterated `:` type($map_iterated) `)` | `nowait` $nowait ) attr-dict")]
+#[mlir::op("omp.target_enter_data", format = "oilist( `depend` `(` custom<DependVarList>($depend_vars, type($depend_vars), $depend_kinds, $depend_iterated, type($depend_iterated), $depend_iterated_kinds) `)` | `device` `(` $device `:` type($device) `)` | `if` `(` $if_expr `)` | `map_entries` `(` $map_vars `:` type($map_vars) `)` | `map_iterated` `(` $map_iterated `:` type($map_iterated) `)` | `nowait` $nowait ) attr-dict", traits(AttrSizedOperandSegments))]
 pub struct TargetEnterDataOp<'a> {
     #[slot(depend_vars_ty)]
     pub depend_vars: Vec<ValueId>,
@@ -1772,7 +1772,7 @@ pub struct TargetEnterDataOp<'a> {
 /// The optional `nowait` attribute, when present, eliminates the implicit
 /// barrier at the end of the construct, so the parent operation can make
 /// progress even if the child operation has not completed yet.
-#[mlir::op("omp.target_exit_data", format = "oilist( `depend` `(` custom<DependVarList>($depend_vars, type($depend_vars), $depend_kinds, $depend_iterated, type($depend_iterated), $depend_iterated_kinds) `)` | `device` `(` $device `:` type($device) `)` | `if` `(` $if_expr `)` | `map_entries` `(` $map_vars `:` type($map_vars) `)` | `map_iterated` `(` $map_iterated `:` type($map_iterated) `)` | `nowait` $nowait ) attr-dict")]
+#[mlir::op("omp.target_exit_data", format = "oilist( `depend` `(` custom<DependVarList>($depend_vars, type($depend_vars), $depend_kinds, $depend_iterated, type($depend_iterated), $depend_iterated_kinds) `)` | `device` `(` $device `:` type($device) `)` | `if` `(` $if_expr `)` | `map_entries` `(` $map_vars `:` type($map_vars) `)` | `map_iterated` `(` $map_iterated `:` type($map_iterated) `)` | `nowait` $nowait ) attr-dict", traits(AttrSizedOperandSegments))]
 pub struct TargetExitDataOp<'a> {
     #[slot(depend_vars_ty)]
     pub depend_vars: Vec<ValueId>,
@@ -1817,7 +1817,7 @@ pub struct TargetExitDataOp<'a> {
 ///   // ... operations using %allocated_ptr on the device ...
 ///   omp.target_freemem %device_id, %allocated_ptr : i32, i64
 /// ```
-#[mlir::op("omp.target_freemem", format = "$device `,` $heapref attr-dict `:` type($device) `,` qualified(type($heapref))")]
+#[mlir::op("omp.target_freemem", format = "$device `,` $heapref attr-dict `:` type($device) `,` qualified(type($heapref))", effects(free(op), free(operand = 0), free(operand = 1)))]
 pub struct TargetFreeMemOp<'a> {
     #[slot(device_ty)]
     pub device: ValueId,
@@ -1915,7 +1915,7 @@ pub struct TargetFreeMemOp<'a> {
 /// - Example: `thread_limit(%n : i32)`
 ///
 /// Generic form only (directive `custom<DynGroupprivateClause>`).
-#[mlir::op("omp.target")]
+#[mlir::op("omp.target", traits(AttrSizedOperandSegments, IsIsolatedFromAbove))]
 pub struct TargetOp<'a> {
     #[slot(allocate_vars_ty)]
     pub allocate_vars: Vec<ValueId>,
@@ -2021,7 +2021,7 @@ pub struct TargetOp<'a> {
 /// The optional `nowait` attribute, when present, eliminates the implicit
 /// barrier at the end of the construct, so the parent operation can make
 /// progress even if the child operation has not completed yet.
-#[mlir::op("omp.target_update", format = "oilist( `depend` `(` custom<DependVarList>($depend_vars, type($depend_vars), $depend_kinds, $depend_iterated, type($depend_iterated), $depend_iterated_kinds) `)` | `device` `(` $device `:` type($device) `)` | `if` `(` $if_expr `)` | `map_entries` `(` $map_vars `:` type($map_vars) `)` | `map_iterated` `(` $map_iterated `:` type($map_iterated) `)` | `nowait` $nowait ) attr-dict")]
+#[mlir::op("omp.target_update", format = "oilist( `depend` `(` custom<DependVarList>($depend_vars, type($depend_vars), $depend_kinds, $depend_iterated, type($depend_iterated), $depend_iterated_kinds) `)` | `device` `(` $device `:` type($device) `)` | `if` `(` $if_expr `)` | `map_entries` `(` $map_vars `:` type($map_vars) `)` | `map_iterated` `(` $map_iterated `:` type($map_iterated) `)` | `nowait` $nowait ) attr-dict", traits(AttrSizedOperandSegments))]
 pub struct TargetUpdateOp<'a> {
     #[slot(depend_vars_ty)]
     pub depend_vars: Vec<ValueId>,
@@ -2111,7 +2111,7 @@ pub struct TargetUpdateOp<'a> {
 /// event before the task data environment is created.
 ///
 /// Generic form only (directive `custom<AffinityClause>`).
-#[mlir::op("omp.task")]
+#[mlir::op("omp.task", traits(AttrSizedOperandSegments, AutomaticAllocationScope))]
 pub struct TaskOp<'a> {
     #[slot(iterated_ty)]
     pub iterated: Vec<ValueId>,
@@ -2191,7 +2191,7 @@ pub struct TaskOp<'a> {
 /// reduction region by value or by reference in `task_reduction_byref`.
 ///
 /// Generic form only (directive `custom<TaskReductionRegion>`).
-#[mlir::op("omp.taskgroup")]
+#[mlir::op("omp.taskgroup", traits(AttrSizedOperandSegments, AutomaticAllocationScope))]
 pub struct TaskgroupOp<'a> {
     #[slot(allocate_vars_ty)]
     pub allocate_vars: Vec<ValueId>,
@@ -2327,7 +2327,7 @@ pub struct TaskgroupOp<'a> {
 /// was applied to the implicit taskgroup construct.
 ///
 /// Generic form only (directive `custom<InReductionPrivateReductionRegion>`).
-#[mlir::op("omp.taskloop.context")]
+#[mlir::op("omp.taskloop.context", traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasRecursiveMemoryEffects, SingleBlock))]
 pub struct TaskloopContextOp<'a> {
     #[slot(allocate_vars_ty)]
     pub allocate_vars: Vec<ValueId>,
@@ -2411,7 +2411,7 @@ pub struct TaskloopContextOp<'a> {
 ///   omp.terminator
 /// }
 /// ```
-#[mlir::op("omp.taskloop.wrapper", format = "$region attr-dict")]
+#[mlir::op("omp.taskloop.wrapper", format = "$region attr-dict", traits(HasRecursiveMemoryEffects, NoTerminator, SingleBlock))]
 pub struct TaskloopWrapperOp<'a> {
     pub region: RegionId,
 }
@@ -2432,7 +2432,7 @@ pub struct TaskloopWrapperOp<'a> {
 /// The optional `nowait` attribute, when present, eliminates the implicit
 /// barrier at the end of the construct, so the parent operation can make
 /// progress even if the child operation has not completed yet.
-#[mlir::op("omp.taskwait", format = "oilist( `depend` `(` custom<DependVarList>($depend_vars, type($depend_vars), $depend_kinds, $depend_iterated, type($depend_iterated), $depend_iterated_kinds) `)` | `nowait` $nowait ) attr-dict")]
+#[mlir::op("omp.taskwait", format = "oilist( `depend` `(` custom<DependVarList>($depend_vars, type($depend_vars), $depend_kinds, $depend_iterated, type($depend_iterated), $depend_iterated_kinds) `)` | `nowait` $nowait ) attr-dict", traits(AttrSizedOperandSegments))]
 pub struct TaskwaitOp<'a> {
     #[slot(depend_vars_ty)]
     pub depend_vars: Vec<ValueId>,
@@ -2516,7 +2516,7 @@ pub struct TaskyieldOp<'a> {
 /// - Example: `thread_limit(%n : i32)`
 ///
 /// Generic form only (directive `custom<DynGroupprivateClause>`).
-#[mlir::op("omp.teams")]
+#[mlir::op("omp.teams", traits(AttrSizedOperandSegments, HasRecursiveMemoryEffects))]
 pub struct TeamsOp<'a> {
     #[slot(allocate_vars_ty)]
     pub allocate_vars: Vec<ValueId>,
@@ -2566,7 +2566,7 @@ pub struct TeamsOp<'a> {
 /// operation.  These regions are not expected to return any value so the
 /// terminator takes no operands. The terminator op returns control to the
 /// enclosing op.
-#[mlir::op("omp.terminator", format = "attr-dict")]
+#[mlir::op("omp.terminator", format = "attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct TerminatorOp<'a> {
 }
 
@@ -2614,7 +2614,7 @@ pub struct ThreadprivateOp<'a> {
 /// values that are not at least 2 make sense. It is not specified what happens
 /// when smaller values are used, but should still result in a loop nest that
 /// executes each logical iteration once.
-#[mlir::op("omp.tile", format = "custom<LoopTransformClis>($generatees, $applyees) oilist( `sizes` `(` $sizes `:` type($sizes) `)` ) attr-dict")]
+#[mlir::op("omp.tile", format = "custom<LoopTransformClis>($generatees, $applyees) oilist( `sizes` `(` $sizes `:` type($sizes) `)` ) attr-dict", traits(AttrSizedOperandSegments))]
 pub struct TileOp<'a> {
     #[slot(generatees_ty)]
     pub generatees: Vec<ValueId>,
@@ -2650,7 +2650,7 @@ pub struct WorkdistributeOp<'a> {
 ///
 /// This operation wraps a loop nest that is marked for dividing into units of
 /// work by an encompassing omp.workshare operation.
-#[mlir::op("omp.workshare.loop_wrapper", format = "$region attr-dict")]
+#[mlir::op("omp.workshare.loop_wrapper", format = "$region attr-dict", traits(HasAncestor = WorkshareOp, HasRecursiveMemoryEffects, NoTerminator, SingleBlock))]
 pub struct WorkshareLoopWrapperOp<'a> {
     pub region: RegionId,
 }
@@ -2669,7 +2669,7 @@ pub struct WorkshareLoopWrapperOp<'a> {
 /// The optional `nowait` attribute, when present, eliminates the implicit
 /// barrier at the end of the construct, so the parent operation can make
 /// progress even if the child operation has not completed yet.
-#[mlir::op("omp.workshare", format = "oilist( `nowait` $nowait ) $region attr-dict")]
+#[mlir::op("omp.workshare", format = "oilist( `nowait` $nowait ) $region attr-dict", traits(HasRecursiveMemoryEffects))]
 pub struct WorkshareOp<'a> {
     pub nowait: bool,
     pub region: RegionId,
@@ -2742,7 +2742,7 @@ pub struct WorkshareOp<'a> {
 /// controls this distribution.
 ///
 /// Generic form only (directive `custom<LinearClause>`).
-#[mlir::op("omp.wsloop")]
+#[mlir::op("omp.wsloop", traits(AttrSizedOperandSegments, HasRecursiveMemoryEffects, NoTerminator, SingleBlock))]
 pub struct WsloopOp<'a> {
     #[slot(allocate_vars_ty)]
     pub allocate_vars: Vec<ValueId>,
@@ -2794,7 +2794,7 @@ pub struct WsloopOp<'a> {
 /// "omp.yield" yields SSA values from the OpenMP dialect op region and
 /// terminates the region. The semantics of how the values are yielded is
 /// defined by the parent operation.
-#[mlir::op("omp.yield", format = "( `(` $results^ `:` type($results) `)` )? attr-dict")]
+#[mlir::op("omp.yield", format = "( `(` $results^ `:` type($results) `)` )? attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [AtomicUpdateOp, AtomicCompareOp, DeclareReductionOp, LoopNestOp, PrivateClauseOp, IteratorOp], IsTerminator, ReturnLike), effects())]
 pub struct YieldOp<'a> {
     #[slot(results_ty)]
     pub results: Vec<ValueId>,

@@ -11,7 +11,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 /// `size`, the result must be of type `size`. If error propagation is not
 /// possible because both operands are of type `index` then the result may be
 /// of type `size` or `index`.
-#[mlir::op("shape.add", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs) `->` type($result)", results(result))]
+#[mlir::op("shape.add", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects())]
 pub struct AddOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -36,7 +36,7 @@ pub struct AddOp<'a> {
 /// %s0 = shape.any [2,?], [?,3] // [2,3]
 /// %s1 = shape.any [?,?], [1,2] // [1,2]
 /// ```
-#[mlir::op("shape.any", format = "$inputs attr-dict `:` type($inputs) `->` type($result)", results(result))]
+#[mlir::op("shape.any", format = "$inputs attr-dict `:` type($inputs) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects())]
 pub struct AnyOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,
@@ -62,7 +62,7 @@ pub struct AnyOp<'a> {
 /// %wf = shape.assuming_all %w0, %w1 // Failure
 /// %wt = shape.assuming_all %w0, %w2 // Passing
 /// ```
-#[mlir::op("shape.assuming_all", format = "$inputs attr-dict", results(result))]
+#[mlir::op("shape.assuming_all", format = "$inputs attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects())]
 pub struct AssumingAllOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,
@@ -78,7 +78,7 @@ pub struct AssumingAllOp<'a> {
 /// `shape.assuming` operation region. The operation takes variable number of
 /// operands and produces no results. The operand number and types must match
 /// the number and types of parent `shape.assuming` results.
-#[mlir::op("shape.assuming_yield", format = "attr-dict ($operands^ `:` type($operands))?")]
+#[mlir::op("shape.assuming_yield", format = "attr-dict ($operands^ `:` type($operands))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [crate::dialects::shape_ops::AssumingOp], IsTerminator, ReturnLike), effects())]
 pub struct AssumingYieldOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
@@ -108,7 +108,7 @@ pub struct AssumingYieldOp<'a> {
 /// value. If the result type is an extent tensor (and can therefore not hold
 /// the error value) the behavior may be undefined. The optional string
 /// attribute can be used to describe the error case.
-#[mlir::op("shape.broadcast", format = "$shapes attr-dict `:` type($shapes) `->` type($result)", results(result))]
+#[mlir::op("shape.broadcast", format = "$shapes attr-dict `:` type($shapes) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects())]
 pub struct BroadcastOp<'a> {
     #[slot(shapes_ty)]
     pub shapes: Vec<ValueId>,
@@ -126,7 +126,7 @@ pub struct BroadcastOp<'a> {
 /// concat([2,3], [4,5]) -> [2,3,4,5]
 /// concat([], []) -> []
 /// concat([], [4,5,6]) -> [4,5,6]
-#[mlir::op("shape.concat", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs) `->` type($result)", results(result))]
+#[mlir::op("shape.concat", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ConcatOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -144,7 +144,7 @@ pub struct ConcatOp<'a> {
 /// ```mlir
 /// %x = shape.const_size 10
 /// ```
-#[mlir::op("shape.const_size", format = "$value attr-dict", results(result))]
+#[mlir::op("shape.const_size", format = "$value attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
 pub struct ConstSizeOp<'a> {
     #[attr(int = "index")]
     pub value: Attribute<'a>,
@@ -165,7 +165,7 @@ pub struct ConstSizeOp<'a> {
 /// %w1 = shape.const_witness true
 /// %w2 = shape.assuming_all(%w0, %w2) // Can be folded to "const_witness true"
 /// ```
-#[mlir::op("shape.const_witness", format = "$passing attr-dict", results(result))]
+#[mlir::op("shape.const_witness", format = "$passing attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
 pub struct ConstWitnessOp<'a> {
     pub passing: Attribute<'a>,
     #[dtype(is = "!shape.witness")]
@@ -185,7 +185,7 @@ pub struct ConstWitnessOp<'a> {
 /// %w0 = shape.cstr_broadcastable [2,2], [3,1,2] // Passing
 /// %w1 = shape.cstr_broadcastable [2,2], [3,2] // Failure
 /// ```
-#[mlir::op("shape.cstr_broadcastable", format = "$shapes attr-dict `:` type($shapes)", results(result))]
+#[mlir::op("shape.cstr_broadcastable", format = "$shapes attr-dict `:` type($shapes)", results(result), traits(IsCommutative))]
 pub struct CstrBroadcastableOp<'a> {
     #[slot(shapes_ty)]
     pub shapes: Vec<ValueId>,
@@ -205,7 +205,7 @@ pub struct CstrBroadcastableOp<'a> {
 /// %w0 = shape.cstr_eq [1,2], [1,2], [1,2] // Passing
 /// %w1 = shape.cstr_eq [2,2], [1,2] // Failure
 /// ```
-#[mlir::op("shape.cstr_eq", format = "$shapes attr-dict `:` type($shapes)", results(result))]
+#[mlir::op("shape.cstr_eq", format = "$shapes attr-dict `:` type($shapes)", results(result), traits(IsCommutative))]
 pub struct CstrEqOp<'a> {
     #[slot(shapes_ty)]
     pub shapes: Vec<ValueId>,
@@ -265,7 +265,7 @@ pub struct DebugPrintOp<'a> {
 ///
 /// This is a convenience op that performs the equivalent of getting the extent
 /// of a shape (e.g., `dim(x, i) == get_extent(shape_of(x), i)`).
-#[mlir::op("shape.dim", format = "$value `,` $index attr-dict `:` type($value) `,`type($index) `->` type($extent)", results(extent))]
+#[mlir::op("shape.dim", format = "$value `,` $index attr-dict `:` type($value) `,`type($index) `->` type($extent)", results(extent), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct DimOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -293,7 +293,7 @@ pub struct DimOp<'a> {
 ///
 /// always holds. If any of the values is of type `size`, the behavior for
 /// negative value is undefined.
-#[mlir::op("shape.div", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs) `->` type($result)", results(result))]
+#[mlir::op("shape.div", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct DivOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -309,7 +309,7 @@ pub struct DivOp<'a> {
 /// Creates a shape from a 1D integral tensor of extents. The rank of the
 /// resulting shape equals the number of elements in the tensor, and the
 /// extents match the values of the elements.
-#[mlir::op("shape.from_extent_tensor", format = "$input attr-dict `:` type($input)", results(result))]
+#[mlir::op("shape.from_extent_tensor", format = "$input attr-dict `:` type($input)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct FromExtentTensorOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -329,7 +329,7 @@ pub struct FromExtentTensorOp<'a> {
 /// // Rank 0 shape.
 /// %s1 = shape.from_extents
 /// ```
-#[mlir::op("shape.from_extents", format = "$extents attr-dict `:` type($extents)", results(shape))]
+#[mlir::op("shape.from_extents", format = "$extents attr-dict `:` type($extents)", results(shape), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct FromExtentsOp<'a> {
     #[slot(extents_ty)]
     pub extents: Vec<ValueId>,
@@ -345,7 +345,7 @@ pub struct FromExtentsOp<'a> {
 /// function.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("shape.func")]
+#[mlir::op("shape.func", traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove))]
 pub struct FuncOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -375,7 +375,7 @@ pub struct FuncOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("shape.function_library")]
+#[mlir::op("shape.function_library", traits(AffineScope, IsIsolatedFromAbove, NoRegionArguments, NoTerminator, SingleBlock, SymbolTable))]
 pub struct FunctionLibraryOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -388,7 +388,7 @@ pub struct FunctionLibraryOp<'a> {
 ///
 /// Gets the extent indexed by `dim` from the `shape` operand. If the shape is
 /// an error then it returns an invalid size.
-#[mlir::op("shape.get_extent", format = "$shape `,` $dim attr-dict `:` type($shape) `,` type($dim) `->` type($extent)", results(extent))]
+#[mlir::op("shape.get_extent", format = "$shape `,` $dim attr-dict `:` type($shape) `,` type($dim) `->` type($extent)", results(extent), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GetExtentOp<'a> {
     #[slot(shape_ty)]
     pub shape: ValueId,
@@ -406,7 +406,7 @@ pub struct GetExtentOp<'a> {
 /// and the shape dialect.
 ///
 /// The behavior is undefined for negative indices.
-#[mlir::op("shape.index_to_size", format = "$arg attr-dict", results(result))]
+#[mlir::op("shape.index_to_size", format = "$arg attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct IndexToSizeOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -432,7 +432,7 @@ pub struct IndexToSizeOp<'a> {
 /// %true = shape.is_broadcastable [2,2], [3,1,2]
 /// %false = shape.is_broadcastable [2,2], [3,2]
 /// ```
-#[mlir::op("shape.is_broadcastable", format = "$shapes attr-dict `:` type($shapes)", results(result))]
+#[mlir::op("shape.is_broadcastable", format = "$shapes attr-dict `:` type($shapes)", results(result), traits(IsCommutative))]
 pub struct IsBroadcastableOp<'a> {
     #[slot(shapes_ty)]
     pub shapes: Vec<ValueId>,
@@ -447,7 +447,7 @@ pub struct IsBroadcastableOp<'a> {
 /// If either operand is an error, then an error will be propagated to the
 /// result. If the input types mismatch or the ranks do not match, then the
 /// result is an error.
-#[mlir::op("shape.max", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs) `->` type($result)", results(result))]
+#[mlir::op("shape.max", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects())]
 pub struct MaxOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -483,7 +483,7 @@ pub struct MaxOp<'a> {
 /// ```mlir
 /// %c = shape.meet %a, %b, error="<reason>" : !shape.shape, !shape.shape -> !shape.shape
 /// ```
-#[mlir::op("shape.meet", format = "$arg0 `,` $arg1 (`,` `error` `=` $error^)? attr-dict `:` type($arg0) `,` type($arg1) `->` type($result)", results(result))]
+#[mlir::op("shape.meet", format = "$arg0 `,` $arg1 (`,` `error` `=` $error^)? attr-dict `:` type($arg0) `,` type($arg1) `->` type($result)", results(result), traits(IsCommutative))]
 pub struct MeetOp<'a> {
     #[slot(arg0_ty)]
     pub arg0: ValueId,
@@ -501,7 +501,7 @@ pub struct MeetOp<'a> {
 /// If either operand is an error, then an error will be propagated to the
 /// result. If the input types mismatch or the ranks do not match, then the
 /// result is an error.
-#[mlir::op("shape.min", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs) `->` type($result)", results(result))]
+#[mlir::op("shape.min", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects())]
 pub struct MinOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -520,7 +520,7 @@ pub struct MinOp<'a> {
 /// `size`, the result must be of type `size`. If error propagation is not
 /// possible because both operands are of type `index` then the result may be
 /// of type `size` or `index`.
-#[mlir::op("shape.mul", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs) `->` type($result)", results(result))]
+#[mlir::op("shape.mul", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($rhs) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects())]
 pub struct MulOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -538,7 +538,7 @@ pub struct MulOp<'a> {
 /// type `size` and potential errors will be propagated. Otherwise, if the
 /// argument is and extent tensor `tensor<?xindex>` then the result will be of
 /// type `index`.
-#[mlir::op("shape.num_elements", format = "$shape attr-dict `:` type($shape) `->` type($result)", results(result))]
+#[mlir::op("shape.num_elements", format = "$shape attr-dict `:` type($shape) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct NumElementsOp<'a> {
     #[slot(shape_ty)]
     pub shape: ValueId,
@@ -549,7 +549,7 @@ pub struct NumElementsOp<'a> {
 /// `shape.rank`: Gets the rank of a shape
 ///
 /// Returns the rank of the shape or extent tensor, i.e. the number of extents.
-#[mlir::op("shape.rank", format = "$shape attr-dict `:` type($shape) `->` type($rank)", results(rank))]
+#[mlir::op("shape.rank", format = "$shape attr-dict `:` type($shape) `->` type($rank)", results(rank), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct RankOp<'a> {
     #[slot(shape_ty)]
     pub shape: ValueId,
@@ -562,7 +562,7 @@ pub struct RankOp<'a> {
 /// The `shape.return` operation represents a return operation within a
 /// function.  The operation takes variable number of operands and produces no
 /// results.
-#[mlir::op("shape.return", format = "attr-dict ($operands^ `:` type($operands))?")]
+#[mlir::op("shape.return", format = "attr-dict ($operands^ `:` type($operands))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [FuncOp], IsTerminator, ReturnLike), effects())]
 pub struct ReturnOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
@@ -576,7 +576,7 @@ pub struct ReturnOp<'a> {
 /// regarded as their equivalent non-error shapes. Error shapes can be tested
 /// for equality like any other shape value, meaning that the error value is
 /// equal to itself.
-#[mlir::op("shape.shape_eq", format = "$shapes attr-dict `:` type($shapes)", results(result))]
+#[mlir::op("shape.shape_eq", format = "$shapes attr-dict `:` type($shapes)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects())]
 pub struct ShapeEqOp<'a> {
     #[slot(shapes_ty)]
     pub shapes: Vec<ValueId>,
@@ -589,7 +589,7 @@ pub struct ShapeEqOp<'a> {
 ///
 /// The operation takes a value or a shaped operand as an argument and it
 /// returns a shape or extent tensor.
-#[mlir::op("shape.shape_of", format = "$arg attr-dict `:` type($arg) `->` type($result)", results(result))]
+#[mlir::op("shape.shape_of", format = "$arg attr-dict `:` type($arg) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ShapeOfOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -603,7 +603,7 @@ pub struct ShapeOfOp<'a> {
 /// inverse, `index_to_size`, facilitate index conversion between the standard
 /// and the shape dialect. The behavior is undefined for unknown and invalid
 /// arguments.
-#[mlir::op("shape.size_to_index", format = "$arg attr-dict `:` type($arg)", results(result))]
+#[mlir::op("shape.size_to_index", format = "$arg attr-dict `:` type($arg)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct SizeToIndexOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -636,7 +636,7 @@ pub struct SizeToIndexOp<'a> {
 /// - `index` is in the range [-rank(operand),rank(operand)]
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("shape.split_at", results(head, tail))]
+#[mlir::op("shape.split_at", results(head, tail), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct SplitAtOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -655,7 +655,7 @@ pub struct SplitAtOp<'a> {
 /// extents of the shape.
 ///
 /// If the shape represents an error, this op's behavior is undefined.
-#[mlir::op("shape.to_extent_tensor", format = "$input attr-dict `:` type($input) `->` type($result)", results(result))]
+#[mlir::op("shape.to_extent_tensor", format = "$input attr-dict `:` type($input) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ToExtentTensorOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -679,7 +679,7 @@ pub struct ToExtentTensorOp<'a> {
 /// ```
 ///
 /// This operation is the complement of `shape_of` wrt ValueShape values.
-#[mlir::op("shape.value_as_shape", format = "$arg attr-dict `:` type($arg) `->` type($result)", results(result))]
+#[mlir::op("shape.value_as_shape", format = "$arg attr-dict `:` type($arg) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ValueAsShapeOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -692,7 +692,7 @@ pub struct ValueAsShapeOp<'a> {
 /// The operation takes !shape.value_shape, a.k.a. (value, shape) tuple as an
 /// argument, and returns its value. The behavior is undefined for unknown and
 /// invalid arguments.
-#[mlir::op("shape.value_of", format = "$arg attr-dict `:` type($result)", results(result))]
+#[mlir::op("shape.value_of", format = "$arg attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ValueOfOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -734,7 +734,7 @@ pub struct ValueOfOp<'a> {
 /// the result may be less specified than `operand`'s shape as `shape` is
 /// merely used to construct the new ValueShape. If join behavior is desired
 /// then a join op should be used.
-#[mlir::op("shape.with_shape", format = "$operand `,` $shape attr-dict `:` type($operand) `,` type($shape)", results(result))]
+#[mlir::op("shape.with_shape", format = "$operand `,` $shape attr-dict `:` type($operand) `,` type($shape)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct WithOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -747,7 +747,7 @@ pub struct WithOp<'a> {
 }
 
 /// `shape.yield`: Returns the value to parent op
-#[mlir::op("shape.yield", format = "attr-dict ($operands^ `:` type($operands))?")]
+#[mlir::op("shape.yield", format = "attr-dict ($operands^ `:` type($operands))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [crate::dialects::shape_ops::ReduceOp, FunctionLibraryOp], IsTerminator, ReturnLike), effects())]
 pub struct YieldOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,

@@ -175,7 +175,7 @@ pub struct CoroSaveOp<'a> {
 /// In switched-resume lowering coroutine can be already in resumed state when
 /// suspend operation is called, in this case control will be transferred to the
 /// `resume` successor skipping the `suspend` successor.
-#[mlir::op("async.coro.suspend", format = "$state `,` $suspendDest `,` $resumeDest `,` $cleanupDest attr-dict")]
+#[mlir::op("async.coro.suspend", format = "$state `,` $suspendDest `,` $resumeDest `,` $cleanupDest attr-dict", traits(IsTerminator))]
 pub struct CoroSuspendOp<'a> {
     #[slot(state_ty)]
     pub state: ValueId,
@@ -204,7 +204,7 @@ pub struct CoroSuspendOp<'a> {
 /// ...
 /// async.await_all %group
 /// ```
-#[mlir::op("async.create_group", format = "$size `:` type($result) attr-dict", results(result))]
+#[mlir::op("async.create_group", format = "$size `:` type($result) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CreateGroupOp<'a> {
     #[slot(size_ty)]
     pub size: ValueId,
@@ -245,7 +245,7 @@ pub struct CreateGroupOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("async.func")]
+#[mlir::op("async.func", traits(IsIsolatedFromAbove))]
 pub struct FuncOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -267,7 +267,7 @@ pub struct FuncOp<'a> {
 ///   return
 /// }
 /// ```
-#[mlir::op("async.return", format = "attr-dict ($operands^ `:` type($operands))?")]
+#[mlir::op("async.return", format = "attr-dict ($operands^ `:` type($operands))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [FuncOp], IsTerminator, ReturnLike), effects())]
 pub struct ReturnOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
@@ -460,7 +460,7 @@ pub struct RuntimeStoreOp<'a> {
 ///
 /// The `async.yield` is a special terminator operation for the block inside
 /// `async.execute` operation.
-#[mlir::op("async.yield", format = "($operands^ `:` type($operands))? attr-dict")]
+#[mlir::op("async.yield", format = "($operands^ `:` type($operands))? attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [crate::dialects::async_ops::ExecuteOp], IsTerminator, ReturnLike), effects())]
 pub struct YieldOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,

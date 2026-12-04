@@ -13,7 +13,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 /// ```mlir
 /// %copy = arm_sme.copy_tile %tile : vector<[4]x[4]xf32>
 /// ```
-#[mlir::op("arm_sme.copy_tile", format = "$tile attr-dict `:` type($result)", results(result))]
+#[mlir::op("arm_sme.copy_tile", format = "$tile attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CopyTileOp<'a> {
     #[slot(result)]
     pub tile: ValueId,
@@ -38,7 +38,7 @@ pub struct CopyTileOp<'a> {
 /// ```mlir
 /// %slice = arm_sme.extract_tile_slice %tile[%tile_slice_index] layout<vertical> : vector<[2]xf64> from vector<[2]x[2]xf64>
 /// ```
-#[mlir::op("arm_sme.extract_tile_slice", format = "$tile `[` $tile_slice_index `]` (`layout` `` $layout^)? attr-dict `:` type($result) `from` type($tile)", results(result))]
+#[mlir::op("arm_sme.extract_tile_slice", format = "$tile `[` $tile_slice_index `]` (`layout` `` $layout^)? attr-dict `:` type($result) `from` type($tile)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ExtractTileSliceOp<'a> {
     #[slot(tile_ty)]
     pub tile: ValueId,
@@ -153,7 +153,7 @@ pub struct ExtractTileSliceOp<'a> {
 /// | [BFMOPA (widening, 2-way, BF16 to FP32)](https://developer.arm.com/documentation/ddi0602/2023-09/SME-Instructions/BFMOPA--widening---BFloat16-sum-of-outer-products-and-accumulate-) | +sme |
 ///
 /// [1] https://developer.arm.com/documentation/ddi0616
-#[mlir::op("arm_sme.fmopa_2way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
+#[mlir::op("arm_sme.fmopa_2way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct FMopa2WayOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -196,7 +196,7 @@ pub struct FMopa2WayOp<'a> {
 /// | ---- | -------- |
 /// | [FMOPS (widening, 2-way, FP16 to FP32)](https://developer.arm.com/documentation/ddi0602/2023-09/SME-Instructions/FMOPS--widening---Half-precision-floating-point-sum-of-outer-products-and-subtract-) | +sme |
 /// | [BFMOPS (widening, 2-way, BF16 to FP32)](https://developer.arm.com/documentation/ddi0602/2023-09/SME-Instructions/BMOPS--Bitwise-exclusive-NOR-population-count-outer-product-and-subtract-) | +sme |
-#[mlir::op("arm_sme.fmops_2way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
+#[mlir::op("arm_sme.fmops_2way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct FMops2WayOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -241,7 +241,7 @@ pub struct FMops2WayOp<'a> {
 /// // Create an 128-bit element "virtual tile" value:
 /// %za0_q = arm_sme.get_tile : vector<[1]x[1]xi128>
 /// ```
-#[mlir::op("arm_sme.get_tile", format = "attr-dict `:` type($tile)", results(tile))]
+#[mlir::op("arm_sme.get_tile", format = "attr-dict `:` type($tile)", results(tile), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GetTileOp<'a> {
     pub tile: Type<'a>,
 }
@@ -266,7 +266,7 @@ pub struct GetTileOp<'a> {
 /// ```mlir
 /// %tile_update = arm_sme.insert_tile_slice %vector, %tile[%tile_slice_index] layout<vertical> : vector<[2]xf64> into vector<[2]x[2]xf64>
 /// ```
-#[mlir::op("arm_sme.insert_tile_slice", format = "$vector `,` $tile `[` $tile_slice_index `]` (`layout` `` $layout^)? attr-dict `:` type($vector) `into` type($result)", results(result))]
+#[mlir::op("arm_sme.insert_tile_slice", format = "$vector `,` $tile `[` $tile_slice_index `]` (`layout` `` $layout^)? attr-dict `:` type($vector) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct InsertTileSliceOp<'a> {
     #[slot(vector_ty)]
     pub vector: ValueId,
@@ -669,7 +669,7 @@ pub struct aarch64_sme_smops_za32<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("arm_sme.intr.st1b.horiz")]
+#[mlir::op("arm_sme.intr.st1b.horiz", effects(write(operand = 1)))]
 pub struct aarch64_sme_st1b_horiz<'a> {
     #[slot(predicate_ty)]
     pub predicate: ValueId,
@@ -687,7 +687,7 @@ pub struct aarch64_sme_st1b_horiz<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("arm_sme.intr.st1b.vert")]
+#[mlir::op("arm_sme.intr.st1b.vert", effects(write(operand = 1)))]
 pub struct aarch64_sme_st1b_vert<'a> {
     #[slot(predicate_ty)]
     pub predicate: ValueId,
@@ -705,7 +705,7 @@ pub struct aarch64_sme_st1b_vert<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("arm_sme.intr.st1d.horiz")]
+#[mlir::op("arm_sme.intr.st1d.horiz", effects(write(operand = 1)))]
 pub struct aarch64_sme_st1d_horiz<'a> {
     #[slot(predicate_ty)]
     pub predicate: ValueId,
@@ -723,7 +723,7 @@ pub struct aarch64_sme_st1d_horiz<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("arm_sme.intr.st1d.vert")]
+#[mlir::op("arm_sme.intr.st1d.vert", effects(write(operand = 1)))]
 pub struct aarch64_sme_st1d_vert<'a> {
     #[slot(predicate_ty)]
     pub predicate: ValueId,
@@ -741,7 +741,7 @@ pub struct aarch64_sme_st1d_vert<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("arm_sme.intr.st1h.horiz")]
+#[mlir::op("arm_sme.intr.st1h.horiz", effects(write(operand = 1)))]
 pub struct aarch64_sme_st1h_horiz<'a> {
     #[slot(predicate_ty)]
     pub predicate: ValueId,
@@ -759,7 +759,7 @@ pub struct aarch64_sme_st1h_horiz<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("arm_sme.intr.st1h.vert")]
+#[mlir::op("arm_sme.intr.st1h.vert", effects(write(operand = 1)))]
 pub struct aarch64_sme_st1h_vert<'a> {
     #[slot(predicate_ty)]
     pub predicate: ValueId,
@@ -777,7 +777,7 @@ pub struct aarch64_sme_st1h_vert<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("arm_sme.intr.st1q.horiz")]
+#[mlir::op("arm_sme.intr.st1q.horiz", effects(write(operand = 1)))]
 pub struct aarch64_sme_st1q_horiz<'a> {
     #[slot(predicate_ty)]
     pub predicate: ValueId,
@@ -795,7 +795,7 @@ pub struct aarch64_sme_st1q_horiz<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("arm_sme.intr.st1q.vert")]
+#[mlir::op("arm_sme.intr.st1q.vert", effects(write(operand = 1)))]
 pub struct aarch64_sme_st1q_vert<'a> {
     #[slot(predicate_ty)]
     pub predicate: ValueId,
@@ -813,7 +813,7 @@ pub struct aarch64_sme_st1q_vert<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("arm_sme.intr.st1w.horiz")]
+#[mlir::op("arm_sme.intr.st1w.horiz", effects(write(operand = 1)))]
 pub struct aarch64_sme_st1w_horiz<'a> {
     #[slot(predicate_ty)]
     pub predicate: ValueId,
@@ -831,7 +831,7 @@ pub struct aarch64_sme_st1w_horiz<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("arm_sme.intr.st1w.vert")]
+#[mlir::op("arm_sme.intr.st1w.vert", effects(write(operand = 1)))]
 pub struct aarch64_sme_st1w_vert<'a> {
     #[slot(predicate_ty)]
     pub predicate: ValueId,
@@ -849,7 +849,7 @@ pub struct aarch64_sme_st1w_vert<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("arm_sme.intr.str")]
+#[mlir::op("arm_sme.intr.str", effects(write(operand = 1)))]
 pub struct aarch64_sme_str<'a> {
     #[slot(index_ty)]
     pub index: ValueId,
@@ -1099,7 +1099,7 @@ pub struct aarch64_sme_zero<'a> {
 /// ```mlir
 /// %tile_update = arm_sme.load_tile_slice %base[%c0], %mask, %tile, %tile_slice_index layout<vertical> : memref<?x?xi128>, vector<[1]xi1>, vector<[1]x[1]xi128>
 /// ```
-#[mlir::op("arm_sme.load_tile_slice", format = "$base `[` $indices `]` `,` $mask `,` $tile `,` $tile_slice_index (`layout` `` $layout^)? attr-dict `:` type($base) `,` type($mask) `,` type($result)", results(result))]
+#[mlir::op("arm_sme.load_tile_slice", format = "$base `[` $indices `]` `,` $mask `,` $tile `,` $tile_slice_index (`layout` `` $layout^)? attr-dict `:` type($base) `,` type($mask) `,` type($result)", results(result), effects(read(operand = 0)))]
 pub struct LoadTileSliceOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,
@@ -1152,7 +1152,7 @@ pub struct LoadTileSliceOp<'a> {
 /// %result = arm_sme.outerproduct $lhs, $rhs acc($accumulator) masks($lhsMask, $rhsMask)
 ///             : vector<[4]xf32>, vector<[4]xf32>
 /// ```
-#[mlir::op("arm_sme.outerproduct", format = "$lhs `,` $rhs oilist( `kind` `` $kind | `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs)", results(result))]
+#[mlir::op("arm_sme.outerproduct", format = "$lhs `,` $rhs oilist( `kind` `` $kind | `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct OuterProductOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -1191,7 +1191,7 @@ pub struct OuterProductOp<'a> {
 /// | Spec | Features |
 /// | ---- | -------- |
 /// | [SMOPA (2-way)](https://developer.arm.com/documentation/ddi0602/2023-09/SME-Instructions/SMOPA--2-way---Signed-integer-sum-of-outer-products-and-accumulate-) | +sme2 |
-#[mlir::op("arm_sme.smopa_2way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
+#[mlir::op("arm_sme.smopa_2way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct SMopa2WayOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -1337,7 +1337,7 @@ pub struct SMopa2WayOp<'a> {
 /// | Spec | Features |
 /// | ---- | -------- |
 /// | [SMOPA (4-way)](https://developer.arm.com/documentation/ddi0602/2023-09/SME-Instructions/SMOPA--4-way---Signed-integer-sum-of-outer-products-and-accumulate-) | +sme (32-bit), +sme-i16i64 (64-bit)|
-#[mlir::op("arm_sme.smopa_4way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
+#[mlir::op("arm_sme.smopa_4way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct SMopa4WayOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -1371,7 +1371,7 @@ pub struct SMopa4WayOp<'a> {
 /// | Spec | Features |
 /// | ---- | -------- |
 /// | [SMOPS (2-way)](https://developer.arm.com/documentation/ddi0602/2023-09/SME-Instructions/SMOPS--2-way---Signed-integer-sum-of-outer-products-and-subtract-) | +sme2 |
-#[mlir::op("arm_sme.smops_2way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
+#[mlir::op("arm_sme.smops_2way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct SMops2WayOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -1412,7 +1412,7 @@ pub struct SMops2WayOp<'a> {
 /// | Spec | Features |
 /// | ---- | -------- |
 /// | [SMOPS (4-way)](https://developer.arm.com/documentation/ddi0602/2023-09/SME-Instructions/SMOPS--4-way---Signed-integer-sum-of-outer-products-and-subtract-) | +sme (32-bit), +sme-i16i64 (64-bit)|
-#[mlir::op("arm_sme.smops_4way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
+#[mlir::op("arm_sme.smops_4way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct SMops4WayOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -1463,7 +1463,7 @@ pub struct SMops4WayOp<'a> {
 /// ```mlir
 /// arm_sme.store_tile_slice %tile, %tile_slice_index, %mask, %base[%c0] layout<vertical> : vector<[1]x[1]xi128>, vector<[1]xi1>, memref<?x?xi128>
 /// ```
-#[mlir::op("arm_sme.store_tile_slice", format = "$tile `,` $tile_slice_index `,` $mask `,` $base `[` $indices `]` (`layout` `` $layout^)? attr-dict `:` type($base) `,` type($mask) `,` type($tile)")]
+#[mlir::op("arm_sme.store_tile_slice", format = "$tile `,` $tile_slice_index `,` $mask `,` $base `[` $indices `]` (`layout` `` $layout^)? attr-dict `:` type($base) `,` type($mask) `,` type($tile)", effects(write(operand = 3)))]
 pub struct StoreTileSliceOp<'a> {
     #[slot(tile_ty)]
     pub tile: ValueId,
@@ -1504,7 +1504,7 @@ pub struct StoreTileSliceOp<'a> {
 /// // - double words (64-bit, SVL.D)
 /// %svl_d = arm_sme.streaming_vl <double>
 /// ```
-#[mlir::op("arm_sme.streaming_vl", format = "$type_size attr-dict", results(result))]
+#[mlir::op("arm_sme.streaming_vl", format = "$type_size attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct StreamingVLOp<'a> {
     #[attr(dialect = "arm_sme.type_size")]
     pub type_size: Attribute<'a>,
@@ -1530,7 +1530,7 @@ pub struct StreamingVLOp<'a> {
 /// | Spec | Features |
 /// | ---- | -------- |
 /// | [SUMOPA (4-way)](https://developer.arm.com/documentation/ddi0602/2023-09/SME-Instructions/SUMOPA--Signed-by-unsigned-integer-sum-of-outer-products-and-accumulate-) | +sme (32-bit), +sme-i16i64 (64-bit)|
-#[mlir::op("arm_sme.sumopa_4way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
+#[mlir::op("arm_sme.sumopa_4way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct SuMopa4WayOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -1568,7 +1568,7 @@ pub struct SuMopa4WayOp<'a> {
 /// | Spec | Features |
 /// | ---- | -------- |
 /// | [SUMOPS (4-way)](https://developer.arm.com/documentation/ddi0602/2023-09/SME-Instructions/SUMOPS--Signed-by-unsigned-integer-sum-of-outer-products-and-subtract-) | +sme (32-bit), +sme-i16i64 (64-bit)|
-#[mlir::op("arm_sme.sumops_4way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
+#[mlir::op("arm_sme.sumops_4way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct SuMops4WayOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -1627,7 +1627,7 @@ pub struct SuMops4WayOp<'a> {
 /// ```mlir
 /// %tile = arm_sme.tile_load %base[%c0, %c0], %pad, %mask : memref<?x?xf32>, vector<[4]x[4]xf32>
 /// ```
-#[mlir::op("arm_sme.tile_load", format = "$base `[` $indices `]` (`,` $padding `,` $mask^)? (`layout` `` $layout^)?attr-dict `:` type($base) `,` type($result)", results(result))]
+#[mlir::op("arm_sme.tile_load", format = "$base `[` $indices `]` (`,` $padding `,` $mask^)? (`layout` `` $layout^)?attr-dict `:` type($base) `,` type($result)", results(result), traits(AttrSizedOperandSegments), effects(read(operand = 0)))]
 pub struct TileLoadOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,
@@ -1681,7 +1681,7 @@ pub struct TileLoadOp<'a> {
 /// ```mlir
 /// arm_sme.tile_store %tile, %base[%c0, %c0], %mask layout<vertical> : vector<[4]x[4]xf32>, memref<?x?xf32>
 /// ```
-#[mlir::op("arm_sme.tile_store", format = "$valueToStore `,` $base `[` $indices `]` (`,` $mask^)? (`layout` `` $layout^)?attr-dict `:` type($base) `,` type($valueToStore)")]
+#[mlir::op("arm_sme.tile_store", format = "$valueToStore `,` $base `[` $indices `]` (`,` $mask^)? (`layout` `` $layout^)?attr-dict `:` type($base) `,` type($valueToStore)", traits(AttrSizedOperandSegments), effects(write(operand = 1)))]
 pub struct TileStoreOp<'a> {
     #[slot(value_to_store_ty, name = "valueToStore")]
     pub value_to_store: ValueId,
@@ -1715,7 +1715,7 @@ pub struct TileStoreOp<'a> {
 /// | Spec | Features |
 /// | ---- | -------- |
 /// | [UMOPA (2-way)](https://developer.arm.com/documentation/ddi0602/2023-09/SME-Instructions/UMOPA--2-way---Unsigned-integer-sum-of-outer-products-and-accumulate-) | +sme2 |
-#[mlir::op("arm_sme.umopa_2way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
+#[mlir::op("arm_sme.umopa_2way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct UMopa2WayOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -1753,7 +1753,7 @@ pub struct UMopa2WayOp<'a> {
 /// | Spec | Features |
 /// | ---- | -------- |
 /// | [UMOPA (4-way)](https://developer.arm.com/documentation/ddi0602/2023-09/SME-Instructions/UMOPA--4-way---Unsigned-integer-sum-of-outer-products-and-accumulate-) | +sme (32-bit), +sme-i16i64 (64-bit)|
-#[mlir::op("arm_sme.umopa_4way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
+#[mlir::op("arm_sme.umopa_4way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct UMopa4WayOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -1787,7 +1787,7 @@ pub struct UMopa4WayOp<'a> {
 /// | Spec | Features |
 /// | ---- | -------- |
 /// | [UMOPS (2-way)](https://developer.arm.com/documentation/ddi0602/2023-09/SME-Instructions/UMOPS--2-way---Unsigned-integer-sum-of-outer-products-and-subtract-) | +sme2 |
-#[mlir::op("arm_sme.umops_2way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
+#[mlir::op("arm_sme.umops_2way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct UMops2WayOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -1825,7 +1825,7 @@ pub struct UMops2WayOp<'a> {
 /// | Spec | Features |
 /// | ---- | -------- |
 /// | [UMOPS (4-way)](https://developer.arm.com/documentation/ddi0602/2023-09/SME-Instructions/UMOPS--4-way---Unsigned-integer-sum-of-outer-products-and-subtract-) | +sme (32-bit), +sme-i16i64 (64-bit)|
-#[mlir::op("arm_sme.umops_4way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
+#[mlir::op("arm_sme.umops_4way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct UMops4WayOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -1863,7 +1863,7 @@ pub struct UMops4WayOp<'a> {
 /// | Spec | Features |
 /// | ---- | -------- |
 /// | [USMOPA (4-way)](https://developer.arm.com/documentation/ddi0602/2023-09/SME-Instructions/USMOPA--Unsigned-by-signed-integer-sum-of-outer-products-and-accumulate-) | +sme (32-bit), +sme-i16i64 (64-bit)|
-#[mlir::op("arm_sme.usmopa_4way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
+#[mlir::op("arm_sme.usmopa_4way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct UsMopa4WayOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -1901,7 +1901,7 @@ pub struct UsMopa4WayOp<'a> {
 /// | Spec | Features |
 /// | ---- | -------- |
 /// | [USMOPS (4-way)](https://developer.arm.com/documentation/ddi0602/2023-09/SME-Instructions/USMOPS--Unsigned-by-signed-integer-sum-of-outer-products-and-subtract-) | +sme (32-bit), +sme-i16i64 (64-bit)|
-#[mlir::op("arm_sme.usmops_4way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result))]
+#[mlir::op("arm_sme.usmops_4way", format = "$lhs `,` $rhs oilist( `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)` ) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct UsMops4WayOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -1937,7 +1937,7 @@ pub struct UsMops4WayOp<'a> {
 /// ```mlir
 /// %0 = arm_sme.zero : vector<[2]x[2]xi64>
 /// ```
-#[mlir::op("arm_sme.zero", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("arm_sme.zero", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ZeroOp<'a> {
     pub res: Type<'a>,
 }

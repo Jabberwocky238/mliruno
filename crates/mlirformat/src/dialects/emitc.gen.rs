@@ -78,7 +78,7 @@ pub struct AddOp<'a> {
 /// // Assign emitted as `... = ...;`
 /// "emitc.assign"(%0, %1) : (!emitc.lvalue<i32>, i32) -> ()
 /// ```
-#[mlir::op("emitc.assign", format = "$value `:` type($value) `to` $var `:` type($var) attr-dict")]
+#[mlir::op("emitc.assign", format = "$value `:` type($value) `to` $var `:` type($var) attr-dict", effects(write(operand = 0)))]
 pub struct AssignOp<'a> {
     #[slot(var_ty)]
     pub var: ValueId,
@@ -316,7 +316,7 @@ pub struct CallOpaqueOp<'a> {
 /// and `getEffects()` reports no effects. It is UB if the `pure` attribute is
 /// set and the actual conversion is not pure, e.g. when the user-defined
 /// conversion has memory effects.
-#[mlir::op("emitc.cast", format = "$source attr-dict `:` type($source) `to` type($dest)", results(dest))]
+#[mlir::op("emitc.cast", format = "$source attr-dict `:` type($source) `to` type($dest)", results(dest), traits(ConditionallySpeculatable), effects(custom))]
 pub struct CastOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -355,7 +355,7 @@ pub struct CastOp<'a> {
 ///   }
 /// }
 /// ```
-#[mlir::op("emitc.class", format = "($class_type^)? (`final` $final_specifier^)? $sym_name attr-dict-with-keyword $body")]
+#[mlir::op("emitc.class", format = "($class_type^)? (`final` $final_specifier^)? $sym_name attr-dict-with-keyword $body", traits(AutomaticAllocationScope, HasOnlyGraphRegion, IsIsolatedFromAbove, NoTerminator, SingleBlock, SymbolTable))]
 pub struct ClassOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -464,7 +464,7 @@ pub struct ConditionalOp<'a> {
 /// ```
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("emitc.constant", results(result))]
+#[mlir::op("emitc.constant", results(result), traits(ConstantLike))]
 pub struct ConstantOp<'a> {
     pub value: Attribute<'a>,
     pub result: Type<'a>,
@@ -614,7 +614,7 @@ pub struct DivOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("emitc.do")]
+#[mlir::op("emitc.do", traits(HasRecursiveMemoryEffects, NoTerminator))]
 pub struct DoOp<'a> {
     #[region(name = "bodyRegion")]
     pub body_region: RegionId,
@@ -666,7 +666,7 @@ pub struct FieldOp<'a> {
 ///   }
 /// }
 /// ```
-#[mlir::op("emitc.file", format = "$id attr-dict-with-keyword $bodyRegion")]
+#[mlir::op("emitc.file", format = "$id attr-dict-with-keyword $bodyRegion", traits(HasOnlyGraphRegion, IsIsolatedFromAbove, NoRegionArguments, NoTerminator, SingleBlock, SymbolTable))]
 pub struct FileOp<'a> {
     pub id: Attribute<'a>,
     #[region(name = "bodyRegion")]
@@ -713,7 +713,7 @@ pub struct FileOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("emitc.func")]
+#[mlir::op("emitc.func", traits(AutomaticAllocationScope, IsIsolatedFromAbove))]
 pub struct FuncOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -734,7 +734,7 @@ pub struct FuncOp<'a> {
 /// ```mlir
 /// %0 = get_field @fieldName0 : !emitc.array<1xf32>
 /// ```
-#[mlir::op("emitc.get_field", format = "$field_name `:` type($result) attr-dict", results(result))]
+#[mlir::op("emitc.get_field", format = "$field_name `:` type($result) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasAncestor = ClassOp), effects())]
 pub struct GetFieldOp<'a> {
     pub field_name: Attribute<'a>,
     pub result: Type<'a>,
@@ -752,7 +752,7 @@ pub struct GetFieldOp<'a> {
 /// %x = emitc.get_global @foo : !emitc.array<2xf32>
 /// %y = emitc.get_global @bar : !emitc.lvalue<i32>
 /// ```
-#[mlir::op("emitc.get_global", format = "$name `:` type($result) attr-dict", results(result))]
+#[mlir::op("emitc.get_global", format = "$name `:` type($result) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GetGlobalOp<'a> {
     pub name: Attribute<'a>,
     pub result: Type<'a>,
@@ -816,7 +816,7 @@ pub struct GlobalOp<'a> {
 /// // Code emitted for the operation above.
 /// float v2 = v1 + M_PI;
 /// ```
-#[mlir::op("emitc.literal", format = "$value attr-dict `:` type($result)", results(result))]
+#[mlir::op("emitc.literal", format = "$value attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct LiteralOp<'a> {
     pub value: Attribute<'a>,
     pub result: Type<'a>,
@@ -837,7 +837,7 @@ pub struct LiteralOp<'a> {
 /// // Code emitted for the operation above.
 /// int32_t v2 = v1;
 /// ```
-#[mlir::op("emitc.load", format = "$operand attr-dict `:` type($operand)", results(result))]
+#[mlir::op("emitc.load", format = "$operand attr-dict `:` type($operand)", results(result), effects(read(operand = 0)))]
 pub struct LoadOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -1074,7 +1074,7 @@ pub struct RemOp<'a> {
 ///   emitc.return %0 : i32
 /// }
 /// ```
-#[mlir::op("emitc.return", format = "attr-dict ($operand^ `:` type($operand))?")]
+#[mlir::op("emitc.return", format = "attr-dict ($operand^ `:` type($operand))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [FuncOp], IsTerminator, ReturnLike), effects())]
 pub struct ReturnOp<'a> {
     #[slot(operand_ty)]
     pub operand: Vec<ValueId>,
@@ -1192,7 +1192,7 @@ pub struct SubscriptOp<'a> {
 /// }
 /// }
 /// ```
-#[mlir::op("emitc.switch", format = "$arg `:` type($arg) attr-dict custom<SwitchCases>($cases, $caseRegions) `\\n` `` `default` $defaultRegion")]
+#[mlir::op("emitc.switch", format = "$arg `:` type($arg) attr-dict custom<SwitchCases>($cases, $caseRegions) `\\n` `` `default` $defaultRegion", traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = YieldOp))]
 pub struct SwitchOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -1283,7 +1283,7 @@ pub struct UnaryPlusOp<'a> {
 /// ```
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("emitc.variable", results(result))]
+#[mlir::op("emitc.variable", results(result), effects(alloc(result = 0)))]
 pub struct VariableOp<'a> {
     pub value: Attribute<'a>,
     pub result: Type<'a>,
@@ -1354,7 +1354,7 @@ pub struct VerbatimOp<'a> {
 /// may be left out in the custom syntax and the builders will insert one
 /// implicitly. Otherwise, it has to be present in the syntax to indicate which
 /// value is yielded.
-#[mlir::op("emitc.yield", format = "attr-dict ($result^ `:` type($result))?")]
+#[mlir::op("emitc.yield", format = "attr-dict ($result^ `:` type($result))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [DoOp, crate::dialects::emitc_ops::ExpressionOp, crate::dialects::emitc_ops::ForOp, crate::dialects::emitc_ops::IfOp, SwitchOp], IsTerminator), effects())]
 pub struct YieldOp<'a> {
     #[slot(result_ty)]
     pub result: Vec<ValueId>,

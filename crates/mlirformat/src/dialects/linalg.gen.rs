@@ -49,7 +49,7 @@ pub enum WinogradConv2DFmr {
 ///   }
 /// }
 /// ```
-#[mlir::op("linalg.index", format = "$dim attr-dict `:` type($result)", results(result))]
+#[mlir::op("linalg.index", format = "$dim attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct IndexOp<'a> {
     #[attr(int = "i64")]
     pub dim: Attribute<'a>,
@@ -156,7 +156,7 @@ pub struct IndexOp<'a> {
 /// //                             \
 /// //            expect tensor<2x8xf32> because CeilDiv(9, 8) = 2
 /// ```
-#[mlir::op("linalg.pack", format = "$source (`padding_value` `(` $padding_value^ `:` type($padding_value) `)`)? (`outer_dims_perm` `=` $outer_dims_perm^)? `inner_dims_pos` `=` $inner_dims_pos `inner_tiles` `=` custom<DynamicIndexList>($inner_tiles, $static_inner_tiles) `into` $dest attr-dict `:` type($source) `->` type($dest)", results(result))]
+#[mlir::op("linalg.pack", format = "$source (`padding_value` `(` $padding_value^ `:` type($padding_value) `)`)? (`outer_dims_perm` `=` $outer_dims_perm^)? `inner_dims_pos` `=` $inner_dims_pos `inner_tiles` `=` custom<DynamicIndexList>($inner_tiles, $static_inner_tiles) `into` $dest attr-dict `:` type($source) `->` type($dest)", results(result), traits(AttrSizedOperandSegments, ConditionallySpeculatable), effects(custom))]
 pub struct PackOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -199,7 +199,7 @@ pub struct PackOp<'a> {
 /// of the transformation calling the tiling to ensure that the provided
 /// sizes for each dimension make sense with respect to the semantic of
 /// softmax.
-#[mlir::op("linalg.softmax", format = "attr-dict `dimension` `(` $dimension `)` `ins` `(` $input `:` type($input) `)` `outs` `(` $output `:` type($output) `)` (`->` type($result)^)?", results(result))]
+#[mlir::op("linalg.softmax", format = "attr-dict `dimension` `(` $dimension `)` `ins` `(` $input `:` type($input) `)` `outs` `(` $output `:` type($output) `)` (`->` type($result)^)?", results(result), effects(custom))]
 pub struct SoftmaxOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -271,7 +271,7 @@ pub struct SoftmaxOp<'a> {
 /// //                       \  /   \ /
 /// //          Outer Dims: 9x3x8   Inner Dims: 4x2
 /// ```
-#[mlir::op("linalg.unpack", format = "$source (`outer_dims_perm` `=` $outer_dims_perm^)? `inner_dims_pos` `=` $inner_dims_pos `inner_tiles` `=` custom<DynamicIndexList>($inner_tiles, $static_inner_tiles) `into` $dest attr-dict `:` type($source) `->` type($dest)", results(result))]
+#[mlir::op("linalg.unpack", format = "$source (`outer_dims_perm` `=` $outer_dims_perm^)? `inner_dims_pos` `=` $inner_dims_pos `inner_tiles` `=` custom<DynamicIndexList>($inner_tiles, $static_inner_tiles) `into` $dest attr-dict `:` type($source) `->` type($dest)", results(result), traits(ConditionallySpeculatable), effects(custom))]
 pub struct UnPackOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

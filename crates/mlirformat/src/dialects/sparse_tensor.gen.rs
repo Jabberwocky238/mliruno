@@ -31,7 +31,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 ///   : tensor<4x8xf32, #COO>, !sparse_tensor.iterator<#COO, lvls = 0>
 ///  ->!sparse_tensor.iter_space<#COO, lvls = 1>
 /// ```
-#[mlir::op("sparse_tensor.extract_iteration_space", format = "$tensor (`at` $parentIter^)? `lvls` `=` custom<LevelRange>($loLvl, $hiLvl) attr-dict `:` type($tensor) (`,` type($parentIter)^)? `->` qualified(type($extractedSpace))", results(extracted_space))]
+#[mlir::op("sparse_tensor.extract_iteration_space", format = "$tensor (`at` $parentIter^)? `lvls` `=` custom<LevelRange>($loLvl, $hiLvl) attr-dict `:` type($tensor) (`,` type($parentIter)^)? `->` qualified(type($extractedSpace))", results(extracted_space), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ExtractIterSpaceOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,
@@ -58,7 +58,7 @@ pub struct ExtractIterSpaceOp<'a> {
 /// %val = sparse_tensor.extract_value %sp at %it
 ///      : tensor<?x?xf32, #CSR>, !sparse_tensor.iterator<#CSR, lvl = 1>
 /// ```
-#[mlir::op("sparse_tensor.extract_value", format = "$tensor `at` $iterator attr-dict `:` type($tensor)`,` qualified(type($iterator))", results(result))]
+#[mlir::op("sparse_tensor.extract_value", format = "$tensor `at` $iterator attr-dict `:` type($tensor)`,` qualified(type($iterator))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ExtractValOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,
@@ -103,7 +103,7 @@ pub struct ExtractValOp<'a> {
 /// //     of 3x4 matrix |0.0, 0.0, 2.2, 3.3|
 /// //                   |0.0, 0.0, 0.0, 0.0|
 /// ```
-#[mlir::op("sparse_tensor.assemble", format = "` ` `(` $levels `)` `,` $values attr-dict `:` `(` type($levels) `)` `,` type($values) `to` type($result)", results(result))]
+#[mlir::op("sparse_tensor.assemble", format = "` ` `(` $levels `)` `,` $values attr-dict `:` `(` type($levels) `)` `,` type($values) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct AssembleOp<'a> {
     #[slot(levels_ty)]
     pub levels: Vec<ValueId>,
@@ -218,7 +218,7 @@ pub struct AssembleOp<'a> {
 ///     linalg.yield %result : f64
 /// } -> tensor<?x?xf64, #CSR>
 /// ```
-#[mlir::op("sparse_tensor.binary", format = "$x `,` $y `:` attr-dict type($x) `,` type($y) `to` type($output) `\\n` `overlap` `=` $overlapRegion `\\n` `left` `=` (`identity` $left_identity^):($leftRegion)? `\\n` `right` `=` (`identity` $right_identity^):($rightRegion)?", results(output))]
+#[mlir::op("sparse_tensor.binary", format = "$x `,` $y `:` attr-dict type($x) `,` type($y) `to` type($output) `\\n` `overlap` `=` $overlapRegion `\\n` `left` `=` (`identity` $left_identity^):($leftRegion)? `\\n` `right` `=` (`identity` $right_identity^):($rightRegion)?", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct BinaryOp<'a> {
     #[slot(x_ty)]
     pub x: ValueId,
@@ -300,7 +300,7 @@ pub struct CompressOp<'a> {
 /// %0 = sparse_tensor.concatenate %1, %2 { dimension = 0 : index }
 ///   : tensor<64x64xf64, #CSR>, tensor<64x64xf64, #CSR> to tensor<128x64xf64, #CSR>
 /// ```
-#[mlir::op("sparse_tensor.concatenate", format = "$inputs attr-dict `:` type($inputs) `to` type($result)", results(result))]
+#[mlir::op("sparse_tensor.concatenate", format = "$inputs attr-dict `:` type($inputs) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, StageWithSortSparseOp), effects())]
 pub struct ConcatenateOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,
@@ -347,7 +347,7 @@ pub struct ConcatenateOp<'a> {
 /// // runtime assertion that the source's dimension size is actually 100).
 /// %4 = sparse_tensor.convert %d : tensor<?xf64> to tensor<100xf64, #SV>
 /// ```
-#[mlir::op("sparse_tensor.convert", format = "$source attr-dict `:` type($source) `to` type($dest)", results(dest))]
+#[mlir::op("sparse_tensor.convert", format = "$source attr-dict `:` type($source) `to` type($dest)", results(dest), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, StageWithSortSparseOp), effects())]
 pub struct ConvertOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -366,7 +366,7 @@ pub struct ConvertOp<'a> {
 /// %l0, %l1, %l2, %l3 = sparse_tensor.crd_translate dim_to_lvl [%d0, %d1] as #BSR
 ///                    : index, index, index, index
 /// ```
-#[mlir::op("sparse_tensor.crd_translate", format = "$direction `[` $in_crds `]` `as` $encoder attr-dict `:` type($out_crds)", results(out_crds))]
+#[mlir::op("sparse_tensor.crd_translate", format = "$direction `[` $in_crds `]` `as` $encoder attr-dict `:` type($out_crds)", results(out_crds), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CrdTranslateOp<'a> {
     #[slot(in_crds_ty)]
     pub in_crds: Vec<ValueId>,
@@ -412,7 +412,7 @@ pub struct CrdTranslateOp<'a> {
 /// // %c_len = 6 (3x2)
 /// // %v_len = 3
 /// ```
-#[mlir::op("sparse_tensor.disassemble", format = "$tensor attr-dict `:` type($tensor)`out_lvls` `(` $out_levels `:` type($out_levels) `)` `out_vals` `(` $out_values `:` type($out_values) `)` `->``(` type($ret_levels) `)` `,` type($ret_values) `,` `(` type($lvl_lens) `)` `,` type($val_len)", results(ret_levels, ret_values, lvl_lens, val_len))]
+#[mlir::op("sparse_tensor.disassemble", format = "$tensor attr-dict `:` type($tensor)`out_lvls` `(` $out_levels `:` type($out_levels) `)` `out_vals` `(` $out_values `:` type($out_values) `)` `->``(` type($ret_levels) `)` `,` type($ret_values) `,` `(` type($lvl_lens) `)` `,` type($val_len)", results(ret_levels, ret_values, lvl_lens, val_len), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct DisassembleOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,
@@ -544,7 +544,7 @@ pub struct ExpandOp<'a> {
 /// }
 ///
 /// ```
-#[mlir::op("sparse_tensor.foreach", format = "`in` $tensor (`init``(`$initArgs^`)`)? attr-dict `:` type($tensor) (`,` type($initArgs)^)? (`->` type($results)^)? `do` $region", results(results))]
+#[mlir::op("sparse_tensor.foreach", format = "`in` $tensor (`init``(`$initArgs^`)`)? attr-dict `:` type($tensor) (`,` type($initArgs)^)? (`->` type($results)^)? `do` $region", results(results), traits(SingleBlock, SingleBlockImplicitTerminator = YieldOp))]
 pub struct ForeachOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,
@@ -566,7 +566,7 @@ pub struct ForeachOp<'a> {
 /// %0 = sparse_tensor.storage_specifier.get %arg0 crd_mem_sz at 0
 ///      : !sparse_tensor.storage_specifier<#COO>
 /// ```
-#[mlir::op("sparse_tensor.storage_specifier.get", format = "$specifier $specifierKind (`at` $level^)? attr-dict`:` qualified(type($specifier))", results(result))]
+#[mlir::op("sparse_tensor.storage_specifier.get", format = "$specifier $specifierKind (`at` $level^)? attr-dict`:` qualified(type($specifier))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GetStorageSpecifierOp<'a> {
     #[slot(specifier_ty)]
     pub specifier: ValueId,
@@ -627,7 +627,7 @@ pub struct HasRuntimeLibraryOp<'a> {
 ///
 /// %1 = sparse_tensor.load %0 hasInserts : tensor<16x32xf32, #CSR>
 /// ```
-#[mlir::op("sparse_tensor.load", format = "$tensor (`hasInserts` $hasInserts^)? attr-dict `:` type($tensor)", results(result))]
+#[mlir::op("sparse_tensor.load", format = "$tensor (`hasInserts` $hasInserts^)? attr-dict `:` type($tensor)", results(result), traits(SameOperandsAndResultType))]
 pub struct LoadOp<'a> {
     #[slot(result)]
     pub tensor: ValueId,
@@ -669,7 +669,7 @@ pub struct LoadOp<'a> {
 /// %c3 = arith.constant 3 : index
 /// %y = sparse_tensor.lvl %A, %c3 : tensor<4x?xf32, #BSR>
 /// ```
-#[mlir::op("sparse_tensor.lvl", format = "attr-dict $source `,` $index `:` type($source)", results(result))]
+#[mlir::op("sparse_tensor.lvl", format = "attr-dict $source `,` $index `:` type($source)", results(result), traits(ConditionallySpeculatable), effects())]
 pub struct LvlOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -702,7 +702,7 @@ pub struct LvlOp<'a> {
 /// ```mlir
 /// sparse_tensor.new %source : !Source to tensor<1024x1024xf64, #CSR>
 /// ```
-#[mlir::op("sparse_tensor.new", format = "$source attr-dict `:` type($source) `to` type($result)", results(result))]
+#[mlir::op("sparse_tensor.new", format = "$source attr-dict `:` type($source) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct NewOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -722,7 +722,7 @@ pub struct NewOp<'a> {
 /// ```mlir
 /// %noe = sparse_tensor.number_of_entries %tensor : tensor<64x64xf64, #CSR>
 /// ```
-#[mlir::op("sparse_tensor.number_of_entries", format = "$tensor attr-dict `:` type($tensor)", results(result))]
+#[mlir::op("sparse_tensor.number_of_entries", format = "$tensor attr-dict `:` type($tensor)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct NumberOfEntriesOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,
@@ -881,7 +881,7 @@ pub struct PushBackOp<'a> {
 ///     linalg.yield %result : f64
 /// } -> tensor<?xf64, #SparseVector>
 /// ```
-#[mlir::op("sparse_tensor.reduce", format = "$x `,` $y `,` $identity attr-dict `:` type($output) $region", results(output))]
+#[mlir::op("sparse_tensor.reduce", format = "$x `,` $y `,` $identity attr-dict `:` type($output) $region", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct ReduceOp<'a> {
     #[slot(output)]
     pub x: ValueId,
@@ -928,7 +928,7 @@ pub struct ReduceOp<'a> {
 /// }>
 /// %t1 = sparse_tensor.reinterpret_map %t0 : tensor<6x12xi32, #BSR> to tensor<3x4x2x3xi32, #DSDD>
 /// ```
-#[mlir::op("sparse_tensor.reinterpret_map", format = "$source attr-dict `:` type($source) `to` type($dest)", results(dest))]
+#[mlir::op("sparse_tensor.reinterpret_map", format = "$source attr-dict `:` type($source) `to` type($dest)", results(dest), effects())]
 pub struct ReinterpretMapOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -952,7 +952,7 @@ pub struct ReinterpretMapOp<'a> {
 ///                                                    tensor<?x?xf64 : #Ordered_COO>
 ///
 /// ```
-#[mlir::op("sparse_tensor.reorder_coo", format = "$algorithm $input_coo attr-dict`:` type($input_coo) `to` type($result_coo)", results(result_coo))]
+#[mlir::op("sparse_tensor.reorder_coo", format = "$algorithm $input_coo attr-dict`:` type($input_coo) `to` type($result_coo)", results(result_coo), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ReorderCOOOp<'a> {
     #[slot(input_coo_ty)]
     pub input_coo: ValueId,
@@ -1010,7 +1010,7 @@ pub struct ReorderCOOOp<'a> {
 ///     linalg.yield %result : f64
 /// } -> tensor<?x?xf64, #CSR>
 /// ```
-#[mlir::op("sparse_tensor.select", format = "$x attr-dict `:` type($x) $region", results(output))]
+#[mlir::op("sparse_tensor.select", format = "$x attr-dict `:` type($x) $region", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct SelectOp<'a> {
     #[slot(output)]
     pub x: ValueId,
@@ -1028,7 +1028,7 @@ pub struct SelectOp<'a> {
 /// %0 = sparse_tensor.storage_specifier.set %arg0 crd_mem_sz at 0 with %new_sz
 ///    : !sparse_tensor.storage_specifier<#COO>
 /// ```
-#[mlir::op("sparse_tensor.storage_specifier.set", format = "$specifier $specifierKind (`at` $level^)? `with` $value attr-dict `:` qualified(type($result))", results(result))]
+#[mlir::op("sparse_tensor.storage_specifier.set", format = "$specifier $specifierKind (`at` $level^)? `with` $value attr-dict `:` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct SetStorageSpecifierOp<'a> {
     #[slot(result)]
     pub specifier: ValueId,
@@ -1111,7 +1111,7 @@ pub struct SortOp<'a> {
 ///      : !sparse_tensor.storage_specifier<#CSR> to
 ///        !sparse_tensor.storage_specifier<#CSR_SLICE>
 /// ```
-#[mlir::op("sparse_tensor.storage_specifier.init", format = "attr-dict (`with` $source^)? `:` (`from` qualified(type($source))^ `to`)? qualified(type($result))", results(result))]
+#[mlir::op("sparse_tensor.storage_specifier.init", format = "attr-dict (`with` $source^)? `:` (`from` qualified(type($source))^ `to`)? qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct StorageSpecifierInitOp<'a> {
     #[slot(source_ty)]
     pub source: Vec<ValueId>,
@@ -1143,7 +1143,7 @@ pub struct StorageSpecifierInitOp<'a> {
 /// %1 = sparse_tensor.coordinates_buffer %0
 ///    : tensor<64x64xf64, #COO> to memref<?xindex>
 /// ```
-#[mlir::op("sparse_tensor.coordinates_buffer", format = "$tensor attr-dict `:` type($tensor) `to` type($result)", results(result))]
+#[mlir::op("sparse_tensor.coordinates_buffer", format = "$tensor attr-dict `:` type($tensor) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ToCoordinatesBufferOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,
@@ -1169,7 +1169,7 @@ pub struct ToCoordinatesBufferOp<'a> {
 /// %1 = sparse_tensor.coordinates %0 { level = 1 : index }
 ///    : tensor<64x64xf64, #CSR> to memref<?xindex>
 /// ```
-#[mlir::op("sparse_tensor.coordinates", format = "$tensor attr-dict `:` type($tensor) `to` type($result)", results(result))]
+#[mlir::op("sparse_tensor.coordinates", format = "$tensor attr-dict `:` type($tensor) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ToCoordinatesOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,
@@ -1197,7 +1197,7 @@ pub struct ToCoordinatesOp<'a> {
 /// %1 = sparse_tensor.positions %0 { level = 1 : index }
 ///    : tensor<64x64xf64, #CSR> to memref<?xindex>
 /// ```
-#[mlir::op("sparse_tensor.positions", format = "$tensor attr-dict `:` type($tensor) `to` type($result)", results(result))]
+#[mlir::op("sparse_tensor.positions", format = "$tensor attr-dict `:` type($tensor) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ToPositionsOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,
@@ -1226,7 +1226,7 @@ pub struct ToPositionsOp<'a> {
 /// // %1 = %v1
 /// // %2 = %v2
 /// ```
-#[mlir::op("sparse_tensor.slice.offset", format = "$slice `at` $dim attr-dict `:` type($slice)", results(offset))]
+#[mlir::op("sparse_tensor.slice.offset", format = "$slice `at` $dim attr-dict `:` type($slice)", results(offset), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ToSliceOffsetOp<'a> {
     #[slot(slice_ty)]
     pub slice: ValueId,
@@ -1257,7 +1257,7 @@ pub struct ToSliceOffsetOp<'a> {
 /// // %2 = %s2
 ///
 /// ```
-#[mlir::op("sparse_tensor.slice.stride", format = "$slice `at` $dim attr-dict `:` type($slice)", results(stride))]
+#[mlir::op("sparse_tensor.slice.stride", format = "$slice `at` $dim attr-dict `:` type($slice)", results(stride), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ToSliceStrideOp<'a> {
     #[slot(slice_ty)]
     pub slice: ValueId,
@@ -1285,7 +1285,7 @@ pub struct ToSliceStrideOp<'a> {
 /// ```mlir
 /// %1 = sparse_tensor.values %0 : tensor<64x64xf64, #CSR> to memref<?xf64>
 /// ```
-#[mlir::op("sparse_tensor.values", format = "$tensor attr-dict `:` type($tensor) `to` type($result)", results(result))]
+#[mlir::op("sparse_tensor.values", format = "$tensor attr-dict `:` type($tensor) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ToValuesOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,
@@ -1378,7 +1378,7 @@ pub struct ToValuesOp<'a> {
 ///     linalg.yield %result : i64
 /// } -> tensor<?xi64, #SparseVector>
 /// ```
-#[mlir::op("sparse_tensor.unary", format = "$x attr-dict `:` type($x) `to` type($output) `\\n` `present` `=` $presentRegion `\\n` `absent` `=` $absentRegion", results(output))]
+#[mlir::op("sparse_tensor.unary", format = "$x attr-dict `:` type($x) `to` type($output) `\\n` `present` `=` $presentRegion `\\n` `absent` `=` $absentRegion", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct UnaryOp<'a> {
     #[slot(x_ty)]
     pub x: ValueId,
@@ -1407,7 +1407,7 @@ pub struct UnaryOp<'a> {
 ///   }
 /// }
 /// ```
-#[mlir::op("sparse_tensor.yield", format = "$results attr-dict `:` type($results)")]
+#[mlir::op("sparse_tensor.yield", format = "$results attr-dict `:` type($results)", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [BinaryOp, UnaryOp, ReduceOp, SelectOp, ForeachOp, crate::dialects::sparse_tensor_ops::IterateOp, crate::dialects::sparse_tensor_ops::CoIterateOp], IsTerminator), effects())]
 pub struct YieldOp<'a> {
     #[slot(results_ty)]
     pub results: Vec<ValueId>,

@@ -51,7 +51,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 /// %0 = nvgpu.device_async_copy %src[%c0, %c0], %dst[%c0, %c0, %c0], 4 :
 ///   memref<4x5xf32> to memref<2x7x5xf32, 3>
 /// ```
-#[mlir::op("nvgpu.device_async_copy", format = "$src `[` $srcIndices `]` `,` $dst `[` $dstIndices `]` `,` $dstElements (`,` $srcElements^)? attr-dict `:` type($src) `to` type($dst)", results(async_token))]
+#[mlir::op("nvgpu.device_async_copy", format = "$src `[` $srcIndices `]` `,` $dst `[` $dstIndices `]` `,` $dstElements (`,` $srcElements^)? attr-dict `:` type($src) `to` type($dst)", results(async_token), traits(AttrSizedOperandSegments), effects(write(operand = 0), read(operand = 2)))]
 pub struct DeviceAsyncCopyOp<'a> {
     #[slot(dst_ty)]
     pub dst: ValueId,
@@ -152,7 +152,7 @@ pub struct DeviceAsyncWaitOp<'a> {
 /// %r = nvgpu.extf %in : vector<4xf8E5M2> to vector<4xf32>
 /// %r = nvgpu.extf %in : f8E4M3FN to f32
 /// ```
-#[mlir::op("nvgpu.extf", format = "$in attr-dict `:` type($in) `to` type($out)", results(out))]
+#[mlir::op("nvgpu.extf", format = "$in attr-dict `:` type($in) `to` type($out)", results(out), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ExtfOp<'a> {
     #[slot(in_ty, name = "in")]
     pub in_: ValueId,
@@ -179,7 +179,7 @@ pub struct ExtfOp<'a> {
 /// %0 = nvgpu.ldmatrix %sm[%c0, %c0] {numTiles = 4 : i32, transpose = false} :
 ///   memref<?x?xf16, 3> -> vector<4x2xf16>
 /// ```
-#[mlir::op("nvgpu.ldmatrix", format = "$srcMemref`[` $indices `]` attr-dict `:` type($srcMemref) `->` type($res)", results(res))]
+#[mlir::op("nvgpu.ldmatrix", format = "$srcMemref`[` $indices `]` attr-dict `:` type($srcMemref) `->` type($res)", results(res), effects(read(op), read(operand = 0)))]
 pub struct LdMatrixOp<'a> {
     #[slot(src_memref_ty, name = "srcMemref")]
     pub src_memref: ValueId,
@@ -438,7 +438,7 @@ pub struct MBarrierTryWaitParityOp<'a> {
 /// nvgpu.mma.sp.sync (%a, %b, %c) metadata (%meta) {mmaShape = [16, 8, 32]} :
 ///   (vector<4x2xf16>, vector<2x2xf16>, vector<2x2xf16>) -> vector<2x2xf16>
 /// ```
-#[mlir::op("nvgpu.mma.sp.sync", format = "`(` $matrixA`,` $matrixB`,` $matrixC `)` `metadata` `(` $sparseMetadata `)` attr-dict `:` `(` type($matrixA) `,` type($matrixB) `,` type($matrixC) `)` `->` type($res)", results(res))]
+#[mlir::op("nvgpu.mma.sp.sync", format = "`(` $matrixA`,` $matrixB`,` $matrixC `)` `metadata` `(` $sparseMetadata `)` attr-dict `:` `(` type($matrixA) `,` type($matrixB) `,` type($matrixC) `)` `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct MmaSparseSyncOp<'a> {
     #[slot(matrix_a_ty, name = "matrixA")]
     pub matrix_a: ValueId,
@@ -481,7 +481,7 @@ pub struct MmaSparseSyncOp<'a> {
 /// %res = nvgpu.mma.sync (%matrixA, %matrixB, %matrixC) {mmaShape = [16, 8, 16]} :
 ///     (vector<4x2xf16>, vector<2x2xf16>, vector<2x2xf32>) -> vector<2x2xf32>
 /// ```
-#[mlir::op("nvgpu.mma.sync", format = "`(` $matrixA`,` $matrixB`,` $matrixC `)` attr-dict `:` `(` type($matrixA) `,` type($matrixB) `,` type($matrixC) `)` `->` type($res)", results(res))]
+#[mlir::op("nvgpu.mma.sync", format = "`(` $matrixA`,` $matrixB`,` $matrixC `)` attr-dict `:` `(` type($matrixA) `,` type($matrixB) `,` type($matrixC) `)` `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct MmaSyncOp<'a> {
     #[slot(matrix_a_ty, name = "matrixA")]
     pub matrix_a: ValueId,
@@ -506,7 +506,7 @@ pub struct MmaSyncOp<'a> {
 /// Currently, only the `approx` rounding mode and `ftz` are supported, and only for the `f32` type.
 ///
 /// The input and output must be of the same vector type and shape.
-#[mlir::op("nvgpu.rcp", format = "$in attr-dict `:` type($out)", results(out))]
+#[mlir::op("nvgpu.rcp", format = "$in attr-dict `:` type($out)", results(out), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct RcpOp<'a> {
     #[slot(out, name = "in")]
     pub in_: ValueId,
@@ -528,7 +528,7 @@ pub struct RcpOp<'a> {
 /// tile shape. The descriptor is created by `nvgpu.tma.create.descriptor`
 ///
 /// The Op uses `$barrier` mbarrier based completion mechanism.
-#[mlir::op("nvgpu.tma.async.load", format = "$tensorMapDescriptor `[` $coordinates `]` `,` $barriers `[` $mbarId `]` `to` $dst (`multicast_mask` `=` $multicastMask^)? (`,` `predicate` `=` $predicate^)? attr-dict `:` type($tensorMapDescriptor) `,` type($barriers) `->` type($dst)")]
+#[mlir::op("nvgpu.tma.async.load", format = "$tensorMapDescriptor `[` $coordinates `]` `,` $barriers `[` $mbarId `]` `to` $dst (`multicast_mask` `=` $multicastMask^)? (`,` `predicate` `=` $predicate^)? attr-dict `:` type($tensorMapDescriptor) `,` type($barriers) `->` type($dst)", traits(AttrSizedOperandSegments), effects(write(operand = 0)))]
 pub struct TmaAsyncLoadOp<'a> {
     #[slot(dst_ty)]
     pub dst: ValueId,
@@ -566,7 +566,7 @@ pub struct TmaAsyncLoadOp<'a> {
 ///
 /// `$tensorMapDescriptor` is tensor map descriptor which has information about
 /// tile shape. The descriptor is created by `nvgpu.tma.create.descriptor`
-#[mlir::op("nvgpu.tma.async.store", format = "$src `to` $tensorMapDescriptor `[` $coordinates `]` (`,` `predicate` `=` $predicate^)? attr-dict `:` type($src) `->` type($tensorMapDescriptor)")]
+#[mlir::op("nvgpu.tma.async.store", format = "$src `to` $tensorMapDescriptor `[` $coordinates `]` (`,` `predicate` `=` $predicate^)? attr-dict `:` type($src) `->` type($tensorMapDescriptor)", traits(AttrSizedOperandSegments), effects(read(operand = 0), write(operand = 1)))]
 pub struct TmaAsyncStoreOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -663,7 +663,7 @@ pub struct TmaPrefetchOp<'a> {
 /// %r = nvgpu.truncf %in : f32 to f16
 /// %r = nvgpu.truncf %in : vector<2x4xf16> to vector<2x4xf8E5M2>
 /// ```
-#[mlir::op("nvgpu.truncf", format = "$in (`,` $random_bits^)? attr-dict `:` type($in) `to` type($out)", results(out))]
+#[mlir::op("nvgpu.truncf", format = "$in (`,` $random_bits^)? attr-dict `:` type($in) `to` type($out)", results(out), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TruncfOp<'a> {
     #[slot(in_ty, name = "in")]
     pub in_: ValueId,
@@ -689,7 +689,7 @@ pub struct TruncfOp<'a> {
 ///
 /// The descriptor specifies the properties of the matrix in shared memory that
 /// is a multiplicand in the matrix multiply and accumulate operation.
-#[mlir::op("nvgpu.warpgroup.generate.descriptor", format = "$tensor `,` $tensorMap attr-dict `:` type($tensor) `,` type($tensorMap) `->` type($descriptor)", results(descriptor))]
+#[mlir::op("nvgpu.warpgroup.generate.descriptor", format = "$tensor `,` $tensorMap attr-dict `:` type($tensor) `,` type($tensorMap) `->` type($descriptor)", results(descriptor), effects(read(operand = 0)))]
 pub struct WarpgroupGenerateDescriptorOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,
@@ -771,7 +771,7 @@ pub struct WarpgroupMmaOp<'a> {
 /// (https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#wgmma-64n16-d)
 ///
 /// Note that, the op must be run with warp group.
-#[mlir::op("nvgpu.warpgroup.mma.store", format = "$matrixD `,` $dstMemref attr-dict `:` type($matrixD) `to` type($dstMemref)")]
+#[mlir::op("nvgpu.warpgroup.mma.store", format = "$matrixD `,` $dstMemref attr-dict `:` type($matrixD) `to` type($dstMemref)", effects(write(operand = 1)))]
 pub struct WarpgroupMmaStoreOp<'a> {
     #[slot(matrix_d_ty, name = "matrixD")]
     pub matrix_d: ValueId,

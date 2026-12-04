@@ -14,7 +14,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 ///
 /// Source:
 /// https://developer.arm.com/architectures/instruction-sets/intrinsics/vbfmmlaq_f32
-#[mlir::op("arm_neon.intr.bfmmla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($res)", results(res))]
+#[mlir::op("arm_neon.intr.bfmmla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct BfmmlaOp<'a> {
     #[slot(res)]
     pub acc: ValueId,
@@ -35,7 +35,7 @@ pub struct BfmmlaOp<'a> {
 ///
 /// Source:
 /// https://developer.arm.com/architectures/instruction-sets/simd-isas/neon/intrinsics
-#[mlir::op("arm_neon.intr.smull", format = "$a `,` $b attr-dict `:` type($a) `to` type($res)", results(res))]
+#[mlir::op("arm_neon.intr.smull", format = "$a `,` $b attr-dict `:` type($a) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct SMullOp<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -55,7 +55,7 @@ pub struct SMullOp<'a> {
 /// ```text
 /// res[i] := a[i] + dot_product(b[i, ...], c[i, ...])
 /// ```
-#[mlir::op("arm_neon.2d.sdot", format = "$a `,` $b `,` $c attr-dict `:` type($b) `,` type($c) `to` type($res)", results(res))]
+#[mlir::op("arm_neon.2d.sdot", format = "$a `,` $b `,` $c attr-dict `:` type($b) `,` type($c) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct Sdot2dOp<'a> {
     #[slot(res)]
     pub a: ValueId,
@@ -75,7 +75,7 @@ pub struct Sdot2dOp<'a> {
 ///
 /// Source:
 /// https://developer.arm.com/architectures/instruction-sets/simd-isas/neon/intrinsics
-#[mlir::op("arm_neon.intr.sdot", format = "$a `,` $b `,` $c attr-dict `:` type($b) `,` type($c) `to` type($res)", results(res))]
+#[mlir::op("arm_neon.intr.sdot", format = "$a `,` $b `,` $c attr-dict `:` type($b) `,` type($c) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct SdotOp<'a> {
     #[slot(res)]
     pub a: ValueId,
@@ -100,7 +100,7 @@ pub struct SdotOp<'a> {
 ///
 /// Source:
 /// https://developer.arm.com/architectures/instruction-sets/intrinsics/#f:@navigationhierarchiessimdisa=[Neon]&q=smmla
-#[mlir::op("arm_neon.intr.smmla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($res)", results(res))]
+#[mlir::op("arm_neon.intr.smmla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct SmmlaOp<'a> {
     #[slot(res)]
     pub acc: ValueId,
@@ -126,7 +126,7 @@ pub struct SmmlaOp<'a> {
 ///
 /// Source:
 /// https://developer.arm.com/architectures/instruction-sets/intrinsics/#f:@navigationhierarchiessimdisa=[Neon]&q=ummla
-#[mlir::op("arm_neon.intr.ummla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($res)", results(res))]
+#[mlir::op("arm_neon.intr.ummla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct UmmlaOp<'a> {
     #[slot(res)]
     pub acc: ValueId,
@@ -153,7 +153,7 @@ pub struct UmmlaOp<'a> {
 ///
 /// Source:
 /// https://developer.arm.com/architectures/instruction-sets/intrinsics/#f:@navigationhierarchiessimdisa=[Neon]&q=usmmla
-#[mlir::op("arm_neon.intr.usmmla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($res)", results(res))]
+#[mlir::op("arm_neon.intr.usmmla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct UsmmlaOp<'a> {
     #[slot(res)]
     pub acc: ValueId,

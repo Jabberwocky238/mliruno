@@ -39,7 +39,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 /// | 11 12 15 16 |
 /// +-------------+
 /// ```
-#[mlir::op("shard.all_gather", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `gather_axis` `=` $gather_axis attr-dict `:` type($input) `->` type($result)", results(result))]
+#[mlir::op("shard.all_gather", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `gather_axis` `=` $gather_axis attr-dict `:` type($input) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType, SameOperandsAndResultRank), effects())]
 pub struct AllGatherOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -70,7 +70,7 @@ pub struct AllGatherOp<'a> {
 /// %1 = shard.all_reduce %0 on @grid0 grid_axes = [1, 0] reduction = <max>
 ///   : tensor<3x4xf32> -> tensor<3x4xf64>
 /// ```
-#[mlir::op("shard.all_reduce", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? (`reduction` `=` $reduction^)? attr-dict `:` type($input) `->` type($result)", results(result))]
+#[mlir::op("shard.all_reduce", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? (`reduction` `=` $reduction^)? attr-dict `:` type($input) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape), effects())]
 pub struct AllReduceOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -123,7 +123,7 @@ pub struct AllReduceOp<'a> {
 ///                  | 11 12 | 15 16 |
 ///                  +-------+-------+
 /// ```
-#[mlir::op("shard.all_slice", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `slice_axis` `=` $slice_axis attr-dict `:` type($input) `->` type($result)", results(result))]
+#[mlir::op("shard.all_slice", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `slice_axis` `=` $slice_axis attr-dict `:` type($input) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType, SameOperandsAndResultRank), effects())]
 pub struct AllSliceOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -171,7 +171,7 @@ pub struct AllSliceOp<'a> {
 /// | 31 32 | 33 34 | 35 36 |
 /// +-------+-------+-------+
 /// ```
-#[mlir::op("shard.all_to_all", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `split_axis` `=` $split_axis `concat_axis` `=` $concat_axis attr-dict `:` type($input) `->` type($result)", results(result))]
+#[mlir::op("shard.all_to_all", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `split_axis` `=` $split_axis `concat_axis` `=` $concat_axis attr-dict `:` type($input) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType, SameOperandsAndResultRank), effects())]
 pub struct AllToAllOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -219,7 +219,7 @@ pub struct AllToAllOp<'a> {
 /// device (1, 0) -> |  1  2 |  3  4 | <- device (1, 1)
 ///                  +-------+-------+
 /// ```
-#[mlir::op("shard.broadcast", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `root` `=` custom<DynamicIndexList>($root_dynamic, $root) attr-dict `:` functional-type($input $root_dynamic, $result)", results(result))]
+#[mlir::op("shard.broadcast", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `root` `=` custom<DynamicIndexList>($root_dynamic, $root) attr-dict `:` functional-type($input $root_dynamic, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct BroadcastOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -275,7 +275,7 @@ pub struct BroadcastOp<'a> {
 /// +-------------+
 /// ```
 /// Devices `(0, 0)` and `(1, 0)` have undefined result.
-#[mlir::op("shard.gather", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `gather_axis` `=` $gather_axis `root` `=` custom<DynamicIndexList>($root_dynamic, $root) attr-dict `:` functional-type($input $root_dynamic, $result)", results(result))]
+#[mlir::op("shard.gather", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `gather_axis` `=` $gather_axis `root` `=` custom<DynamicIndexList>($root_dynamic, $root) attr-dict `:` functional-type($input $root_dynamic, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GatherOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -297,7 +297,7 @@ pub struct GatherOp<'a> {
 /// `shard.get_sharding`: Get the sharding of the given tensor.
 ///
 /// This operation returns the sharding of the given tensor as a Sharding.
-#[mlir::op("shard.get_sharding", format = "$source attr-dict `:` type($source) `->` type($result)", results(result))]
+#[mlir::op("shard.get_sharding", format = "$source attr-dict `:` type($source) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GetShardingOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -341,7 +341,7 @@ pub struct GetShardingOp<'a> {
 /// // is unknown
 /// shard.grid @grid3(shape = ?x?)
 /// ```
-#[mlir::op("shard.grid", format = "$sym_name `(` `shape` `=` custom<DimensionList>($shape) `)` attr-dict")]
+#[mlir::op("shard.grid", format = "$sym_name `(` `shape` `=` custom<DimensionList>($shape) `)` attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GridOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -350,7 +350,7 @@ pub struct GridOp<'a> {
 }
 
 /// `shard.grid_shape`: Get the shape of the grid.
-#[mlir::op("shard.grid_shape", format = "$grid (`axes` `=` $axes^)? attr-dict `:` type($result)", results(result))]
+#[mlir::op("shard.grid_shape", format = "$grid (`axes` `=` $axes^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GridShapeOp<'a> {
     pub grid: Attribute<'a>,
     #[attr(dense = "i16", default = "{}")]
@@ -375,7 +375,7 @@ pub struct GridShapeOp<'a> {
 ///
 /// A negative value is returned if there is no neighbor in the respective
 /// direction along the given `split_axes`.
-#[mlir::op("shard.neighbors_linear_indices", format = "`on` $grid `[` $device `]` `split_axes` `=` $split_axes attr-dict `:` qualified(type($neighbor_down)) `,` qualified(type($neighbor_up))", results(neighbor_down, neighbor_up))]
+#[mlir::op("shard.neighbors_linear_indices", format = "`on` $grid `[` $device `]` `split_axes` `=` $split_axes attr-dict `:` qualified(type($neighbor_down)) `,` qualified(type($neighbor_up))", results(neighbor_down, neighbor_up), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct NeighborsLinearIndicesOp<'a> {
     #[slot(device_ty)]
     pub device: Vec<ValueId>,
@@ -398,7 +398,7 @@ pub struct NeighborsLinearIndicesOp<'a> {
 /// ```
 /// if `@grid` has shape `(10, 20, 30)`, a device with multi
 /// index `(1, 2, 3)` will have linear index `3 + 30*2 + 20*30*1`.
-#[mlir::op("shard.process_linear_index", format = "`on` $grid attr-dict `:` type($result)", results(result))]
+#[mlir::op("shard.process_linear_index", format = "`on` $grid attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ProcessLinearIndexOp<'a> {
     pub grid: Attribute<'a>,
     #[dtype(is = index)]
@@ -410,7 +410,7 @@ pub struct ProcessLinearIndexOp<'a> {
 /// It is used in the SPMD format of IR.
 /// The `axes` mush be non-negative and less than the total number of grid axes.
 /// If the axes are empty then get the index along all axes.
-#[mlir::op("shard.process_multi_index", format = "`on` $grid (`axes` `=` $axes^)? attr-dict `:` type($result)", results(result))]
+#[mlir::op("shard.process_multi_index", format = "`on` $grid (`axes` `=` $axes^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ProcessMultiIndexOp<'a> {
     pub grid: Attribute<'a>,
     #[attr(dense = "i16", default = "{}")]
@@ -462,7 +462,7 @@ pub struct RecvOp<'a> {
 ///   reduction = <max> root = [2, 3]
 ///   : (tensor<3x4xf32>) -> tensor<3x4xf64>
 /// ```
-#[mlir::op("shard.reduce", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? (`reduction` `=` $reduction^)? `root` `=` custom<DynamicIndexList>($root_dynamic, $root) attr-dict `:` functional-type($input $root_dynamic, $result)", results(result))]
+#[mlir::op("shard.reduce", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? (`reduction` `=` $reduction^)? `root` `=` custom<DynamicIndexList>($root_dynamic, $root) attr-dict `:` functional-type($input $root_dynamic, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ReduceOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -524,7 +524,7 @@ pub struct ReduceOp<'a> {
 /// | 15 16 | <- devices (1, 1)
 /// +-------+
 /// ```
-#[mlir::op("shard.reduce_scatter", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? (`reduction` `=` $reduction^)? `scatter_dim` `=` $scatter_dim attr-dict `:` type($input) `->` type($result)", results(result))]
+#[mlir::op("shard.reduce_scatter", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? (`reduction` `=` $reduction^)? `scatter_dim` `=` $scatter_dim attr-dict `:` type($input) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultRank), effects())]
 pub struct ReduceScatterOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -586,7 +586,7 @@ pub struct ReduceScatterOp<'a> {
 ///                           device
 ///                           (1, 1)
 /// ```
-#[mlir::op("shard.scatter", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `scatter_dim` `=` $scatter_dim `root` `=` custom<DynamicIndexList>($root_dynamic, $root) attr-dict `:` functional-type($input $root_dynamic, $result)", results(result))]
+#[mlir::op("shard.scatter", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `scatter_dim` `=` $scatter_dim `root` `=` custom<DynamicIndexList>($root_dynamic, $root) attr-dict `:` functional-type($input $root_dynamic, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ScatterOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -722,7 +722,7 @@ pub struct SendOp<'a> {
 ///     ...
 ///   }
 /// ```
-#[mlir::op("shard.shard", format = "$src `to` $sharding (`annotate_for_users` $annotate_for_users^)? attr-dict `:` type($result)", results(result))]
+#[mlir::op("shard.shard", format = "$src `to` $sharding (`annotate_for_users` $annotate_for_users^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ShardOp<'a> {
     #[slot(result)]
     pub src: ValueId,
@@ -739,7 +739,7 @@ pub struct ShardOp<'a> {
 /// The device/process id is a multi-index of the device/process in the shard.
 /// This operation might be used during partition when the shard shape depends
 /// on (non-constant) values used in `shard.sharding`.
-#[mlir::op("shard.shard_shape", format = "`dims` `=` custom<DynamicIndexList>($dims_dynamic, $dims) `sharding` `=` $sharding `device` `=` custom<DynamicIndexList>($device_dynamic, $device) attr-dict `:` qualified(type($result))", results(result))]
+#[mlir::op("shard.shard_shape", format = "`dims` `=` custom<DynamicIndexList>($dims_dynamic, $dims) `sharding` `=` $sharding `device` `=` custom<DynamicIndexList>($device_dynamic, $device) attr-dict `:` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct ShardShapeOp<'a> {
     #[slot(dims_dynamic_ty)]
     pub dims_dynamic: Vec<ValueId>,
@@ -827,7 +827,7 @@ pub struct ShardShapeOp<'a> {
 /// %sharding4 = shard.sharding @grid1d_4 split_axes = [[], [0]] sharded_dims_offsets = [0, 2, 5, 9, 14]
 /// %sharded2 = shard.shard %arg0 to %sharding4 : tensor<4x14xf32>
 /// ```
-#[mlir::op("shard.sharding", format = "$grid `split_axes` `=` $split_axes (`halo_sizes` `=` custom<DynamicIndexList>($dynamic_halo_sizes, $static_halo_sizes)^)? (`sharded_dims_offsets` `=` custom<DynamicIndexList>($dynamic_sharded_dims_offsets, $static_sharded_dims_offsets)^)? attr-dict `:` type($result)", results(result))]
+#[mlir::op("shard.sharding", format = "$grid `split_axes` `=` $split_axes (`halo_sizes` `=` custom<DynamicIndexList>($dynamic_halo_sizes, $static_halo_sizes)^)? (`sharded_dims_offsets` `=` custom<DynamicIndexList>($dynamic_sharded_dims_offsets, $static_sharded_dims_offsets)^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct ShardingOp<'a> {
     #[slot(dynamic_sharded_dims_offsets_ty)]
     pub dynamic_sharded_dims_offsets: Vec<ValueId>,
@@ -884,7 +884,7 @@ pub struct ShardingOp<'a> {
 /// |  7 |  8 |  5 |  6 |
 /// +----+----+----+----+
 /// ```
-#[mlir::op("shard.shift", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `shift_axis` `=` $shift_axis `offset` `=` $offset (`rotate` $rotate^)? attr-dict `:` type($input) `->` type($result)", results(result))]
+#[mlir::op("shard.shift", format = "$input `on` $grid (`grid_axes` `=` $grid_axes^)? `shift_axis` `=` $shift_axis `offset` `=` $offset (`rotate` $rotate^)? attr-dict `:` type($input) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType, SameOperandsAndResultShape), effects())]
 pub struct ShiftOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -916,7 +916,7 @@ pub struct ShiftOp<'a> {
 ///
 /// `split_axes` specifies for each tensor axis along which grid axes its halo
 /// data is updated.
-#[mlir::op("shard.update_halo", format = "$destination `on` $grid `split_axes` `=` $split_axes (`halo_sizes` `=` custom<DynamicIndexList>($halo_sizes, $static_halo_sizes)^)? attr-dict `:` type($result)", results(result))]
+#[mlir::op("shard.update_halo", format = "$destination `on` $grid `split_axes` `=` $split_axes (`halo_sizes` `=` custom<DynamicIndexList>($halo_sizes, $static_halo_sizes)^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct UpdateHaloOp<'a> {
     #[slot(result)]
     pub destination: ValueId,

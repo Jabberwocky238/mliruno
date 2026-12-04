@@ -10,7 +10,7 @@ use core::fmt::{self, Write};
 
 /// `memref.alloca_scope -> (types) { .. } {attrs}` (MemRefOps.cpp): the terminator left out
 /// where nothing is returned
-#[mlir::op("memref.alloca_scope", custom, results(results))]
+#[mlir::op("memref.alloca_scope", custom, results(results), traits(AutomaticAllocationScope, HasRecursiveMemoryEffects, NoRegionArguments, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::memref::AllocaScopeReturnOp))]
 pub struct AllocaScopeOp<'a> {
     #[region(name = "bodyRegion")]
     pub body_region: RegionId,
@@ -47,7 +47,7 @@ impl Parse for AllocaScopeOp<'_> {
 
 /// `memref.transpose %in (d0, d1) -> (d1, d0) {attrs} : t to u` (MemRefOps.cpp): the
 /// permutation a bare affine map
-#[mlir::op("memref.transpose", custom, results(result))]
+#[mlir::op("memref.transpose", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TransposeOp<'a> {
     #[slot(in_ty, name = "in")]
     pub in_: ValueId,
@@ -188,7 +188,7 @@ impl Parse for DmaStartOp<'_> {
 }
 
 /// `memref.prefetch %m[%i, ..], read|write, locality<3>, data|instr {attrs} : t` (MemRefOps.cpp)
-#[mlir::op("memref.prefetch", custom)]
+#[mlir::op("memref.prefetch", custom, effects(write(operand = 0)))]
 pub struct PrefetchOp<'a> {
     #[slot(memref_ty)]
     pub memref: ValueId,
@@ -260,7 +260,7 @@ impl Parse for PrefetchOp<'_> {
 
 /// `memref.generic_atomic_rmw %m[%i] : t { ^bb0(%cur: e): .. } {attrs}` (MemRefOps.cpp): the
 /// result the memref's element
-#[mlir::op("memref.generic_atomic_rmw", custom, results(result))]
+#[mlir::op("memref.generic_atomic_rmw", custom, results(result), traits(SingleBlock, SingleBlockImplicitTerminator = crate::dialects::memref::AtomicYieldOp), effects(read(operand = 0), write(operand = 0)))]
 pub struct GenericAtomicRMWOp<'a> {
     #[slot(memref_ty)]
     pub memref: ValueId,

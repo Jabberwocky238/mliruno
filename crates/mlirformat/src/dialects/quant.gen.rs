@@ -59,7 +59,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 /// // Dequantize an unranked tensor using per-axis quantization information
 /// %result = quant.dcast %input : tensor<*x!quant.uniform<i8:f32:1, {2.0, 3.0}>> to tensor<*xf32>
 /// ```
-#[mlir::op("quant.dcast", format = "$input attr-dict `:` type($input) `to` type($result)", results(result))]
+#[mlir::op("quant.dcast", format = "$input attr-dict `:` type($input) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct DequantizeCastOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -125,7 +125,7 @@ pub struct DequantizeCastOp<'a> {
 /// // Quantize an unranked tensor using per-axis quantization information
 /// %result = quant.qcast %input : tensor<*xf32> to tensor<*x!quant.uniform<i8:f32:1, {2.0, 3.0}>>
 /// ```
-#[mlir::op("quant.qcast", format = "$input attr-dict `:` type($input) `to` type($result)", results(result))]
+#[mlir::op("quant.qcast", format = "$input attr-dict `:` type($input) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct QuantizeCastOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -176,7 +176,7 @@ pub struct QuantizeCastOp<'a> {
 /// // per-channel quantization
 /// %result = quant.scast %input : tensor<*xi8> to tensor<*x!quant.uniform<i8:f32:1, {2.0, 3.0}>>
 /// ```
-#[mlir::op("quant.scast", format = "$input attr-dict `:` type($input) `to` type($result)", results(result))]
+#[mlir::op("quant.scast", format = "$input attr-dict `:` type($input) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct StorageCastOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,

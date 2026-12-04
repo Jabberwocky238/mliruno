@@ -23,7 +23,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("ml_program.func")]
+#[mlir::op("ml_program.func", traits(IsIsolatedFromAbove))]
 pub struct FuncOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -46,7 +46,7 @@ pub struct FuncOp<'a> {
 /// ```mlir
 /// %0 = ml_program.global_load_const @foobar : tensor<?xi32>
 /// ```
-#[mlir::op("ml_program.global_load_const", format = "$global `:` type($result) attr-dict", results(result))]
+#[mlir::op("ml_program.global_load_const", format = "$global `:` type($result) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GlobalLoadConstOp<'a> {
     pub global: Attribute<'a>,
     pub result: Type<'a>,
@@ -70,7 +70,7 @@ pub struct GlobalLoadConstOp<'a> {
 /// %0, %cstr = ml_program.global_load_graph @foobar
 ///   ordering (%token -> !ml_program.token) : tensor<?xi32>
 /// ```
-#[mlir::op("ml_program.global_load_graph", format = "$global `` custom<TokenOrdering>($consumeTokens, type($produceToken)) `:` type($result) attr-dict", results(result, produce_token))]
+#[mlir::op("ml_program.global_load_graph", format = "$global `` custom<TokenOrdering>($consumeTokens, type($produceToken)) `:` type($result) attr-dict", results(result, produce_token), effects(read(operand = 0)))]
 pub struct GlobalLoadGraphOp<'a> {
     #[slot(consume_tokens_ty, name = "consumeTokens")]
     pub consume_tokens: Vec<ValueId>,
@@ -100,7 +100,7 @@ pub struct GlobalLoadGraphOp<'a> {
 /// ```mlir
 /// %0 = ml_program.global_load @foobar : tensor<?xi32>
 /// ```
-#[mlir::op("ml_program.global_load", format = "$global `:` type($result) attr-dict", results(result))]
+#[mlir::op("ml_program.global_load", format = "$global `:` type($result) attr-dict", results(result), effects(read(operand = 0)))]
 pub struct GlobalLoadOp<'a> {
     pub global: Attribute<'a>,
     pub result: Type<'a>,
@@ -163,7 +163,7 @@ pub struct GlobalOp<'a> {
 /// %token = ml_program.global_store @foobar = %0 : tensor<?xi32>
 ///   ordering (%in_token -> !ml_program.token) : tensor<?xi32>
 /// ```
-#[mlir::op("ml_program.global_store_graph", format = "$global `=` $value `` custom<TokenOrdering>($consumeTokens, type($produceToken)) `:` type($value) attr-dict", results(produce_token))]
+#[mlir::op("ml_program.global_store_graph", format = "$global `=` $value `` custom<TokenOrdering>($consumeTokens, type($produceToken)) `:` type($value) attr-dict", results(produce_token), effects(read(operand = 0)))]
 pub struct GlobalStoreGraphOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -195,7 +195,7 @@ pub struct GlobalStoreGraphOp<'a> {
 /// ```mlir
 /// ml_program.global_store @foobar = %0 : tensor<?xi32>
 /// ```
-#[mlir::op("ml_program.global_store", format = "$global `=` $value `:` type($value) attr-dict")]
+#[mlir::op("ml_program.global_store", format = "$global `=` $value `:` type($value) attr-dict", effects(write(operand = 0)))]
 pub struct GlobalStoreOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -210,7 +210,7 @@ pub struct GlobalStoreOp<'a> {
 /// The operation takes variable number of operands and produces no results.
 /// The operand number and types must match the signature of the function
 /// that contains the operation.
-#[mlir::op("ml_program.output", format = "attr-dict ($operands^ `:` type($operands))?")]
+#[mlir::op("ml_program.output", format = "attr-dict ($operands^ `:` type($operands))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [SubgraphOp], IsTerminator, ReturnLike), effects())]
 pub struct OutputOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
@@ -224,7 +224,7 @@ pub struct OutputOp<'a> {
 /// The operation takes variable number of operands and produces no results.
 /// The operand number and types must match the signature of the function
 /// that contains the operation.
-#[mlir::op("ml_program.return", format = "attr-dict ($operands^ `:` type($operands))?")]
+#[mlir::op("ml_program.return", format = "attr-dict ($operands^ `:` type($operands))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [FuncOp], IsTerminator, ReturnLike), effects())]
 pub struct ReturnOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
@@ -251,7 +251,7 @@ pub struct ReturnOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("ml_program.subgraph")]
+#[mlir::op("ml_program.subgraph", traits(HasOnlyGraphRegion, IsIsolatedFromAbove, SingleBlock))]
 pub struct SubgraphOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -266,7 +266,7 @@ pub struct SubgraphOp<'a> {
 ///
 /// Token values are used to chain side effecting ops in a graph so as to
 /// establish an execution order. This op produces a token.
-#[mlir::op("ml_program.token", format = "attr-dict", results(token))]
+#[mlir::op("ml_program.token", format = "attr-dict", results(token), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TokenOp<'a> {
     #[dtype(is = "!ml_program.token")]
     pub token: Type<'a>,

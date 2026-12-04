@@ -6,7 +6,7 @@ use crate::parser::{Parser, R};
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
 
-#[mlir::op("bufferization.materialize_in_destination", custom, results(result))]
+#[mlir::op("bufferization.materialize_in_destination", custom, results(result), effects(custom))]
 pub struct MaterializeInDestination<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

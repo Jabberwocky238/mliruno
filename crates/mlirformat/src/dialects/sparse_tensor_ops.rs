@@ -33,7 +33,7 @@ fn iterator_ty<'a>(p: &Parser<'a, '_>, space: &Type<'_>) -> R<Type<'a>> {
 /// `sparse_tensor.iterate %it in %space at(%c0, _) iter_args(%a = %init) : space_ty -> t { .. }`:
 /// the entry block's arguments the iteration arguments, the coordinates used and the iterator, as
 /// written before the region; the terminator written where there are iteration arguments
-#[mlir::op("sparse_tensor.iterate", custom, results(results))]
+#[mlir::op("sparse_tensor.iterate", custom, results(results), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, RecursivelySpeculatableImplTrait, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::sparse_tensor::YieldOp))]
 pub struct IterateOp<'a> {
     #[slot(iter_space_ty, name = "iterSpace")]
     pub iter_space: ValueId,
@@ -215,7 +215,7 @@ fn parse_defined(p: &mut Parser<'_, '_>, close: Option<&str>) -> R<(u64, Vec<Str
 /// `case %it0, _ { .. }` for each region: each region's arguments the iteration arguments, the
 /// coordinates and the iterators of its case, those of the first region written; the terminators
 /// written where there are iteration arguments; no attribute dictionary
-#[mlir::op("sparse_tensor.coiterate", custom, results(results))]
+#[mlir::op("sparse_tensor.coiterate", custom, results(results), traits(AttrSizedOperandSegments, HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::sparse_tensor::YieldOp))]
 pub struct CoIterateOp<'a> {
     #[slot(iter_spaces_ty, name = "iterSpaces")]
     pub iter_spaces: Vec<ValueId>,

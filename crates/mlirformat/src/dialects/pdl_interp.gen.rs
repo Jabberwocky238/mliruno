@@ -20,7 +20,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 /// // `op`.
 /// pdl_interp.apply_constraint "myConstraint"(%input, %attr, %op : !pdl.value, !pdl.attribute, !pdl.operation) -> ^matchDest, ^failureDest
 /// ```
-#[mlir::op("pdl_interp.apply_constraint", format = "$name `(` $args `:` type($args) `)` (`:` type($results)^)? attr-dict `->` $trueDest `,` $falseDest", results(results))]
+#[mlir::op("pdl_interp.apply_constraint", format = "$name `(` $args `:` type($args) `)` (`:` type($results)^)? attr-dict `->` $trueDest `,` $falseDest", results(results), traits(IsTerminator))]
 pub struct ApplyConstraintOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,
@@ -75,7 +75,7 @@ pub struct ApplyRewriteOp<'a> {
 /// ```mlir
 /// pdl_interp.are_equal %result1, %result2 : !pdl.value -> ^matchDest, ^failureDest
 /// ```
-#[mlir::op("pdl_interp.are_equal", format = "$lhs `,` $rhs `:` type($lhs) attr-dict `->` $trueDest `,` $falseDest")]
+#[mlir::op("pdl_interp.are_equal", format = "$lhs `,` $rhs `:` type($lhs) attr-dict `->` $trueDest `,` $falseDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, SameTypeOperands), effects())]
 pub struct AreEqualOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -99,7 +99,7 @@ pub struct AreEqualOp<'a> {
 /// ```mlir
 /// pdl_interp.branch ^dest
 /// ```
-#[mlir::op("pdl_interp.branch", format = "$dest attr-dict")]
+#[mlir::op("pdl_interp.branch", format = "$dest attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct BranchOp<'a> {
     #[successor]
     pub dest: BlockId,
@@ -116,7 +116,7 @@ pub struct BranchOp<'a> {
 /// ```mlir
 /// pdl_interp.check_attribute %attr is 10 -> ^matchDest, ^failureDest
 /// ```
-#[mlir::op("pdl_interp.check_attribute", format = "$attribute `is` $constantValue attr-dict `->` $trueDest `,` $falseDest")]
+#[mlir::op("pdl_interp.check_attribute", format = "$attribute `is` $constantValue attr-dict `->` $trueDest `,` $falseDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct CheckAttributeOp<'a> {
     #[slot(attribute_ty)]
     pub attribute: ValueId,
@@ -147,7 +147,7 @@ pub struct CheckAttributeOp<'a> {
 /// // Check for at least N operands.
 /// pdl_interp.check_operand_count of %op is at_least 2 -> ^matchDest, ^failureDest
 /// ```
-#[mlir::op("pdl_interp.check_operand_count", format = "`of` $inputOp `is` (`at_least` $compareAtLeast^)? $count attr-dict `->` $trueDest `,` $falseDest")]
+#[mlir::op("pdl_interp.check_operand_count", format = "`of` $inputOp `is` (`at_least` $compareAtLeast^)? $count attr-dict `->` $trueDest `,` $falseDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct CheckOperandCountOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,
@@ -174,7 +174,7 @@ pub struct CheckOperandCountOp<'a> {
 /// ```mlir
 /// pdl_interp.check_operation_name of %op is "foo.op" -> ^matchDest, ^failureDest
 /// ```
-#[mlir::op("pdl_interp.check_operation_name", format = "`of` $inputOp `is` $name attr-dict `->` $trueDest `,` $falseDest")]
+#[mlir::op("pdl_interp.check_operation_name", format = "`of` $inputOp `is` $name attr-dict `->` $trueDest `,` $falseDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct CheckOperationNameOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,
@@ -204,7 +204,7 @@ pub struct CheckOperationNameOp<'a> {
 /// // Check for at least N results.
 /// pdl_interp.check_result_count of %op is at_least 2 -> ^matchDest, ^failureDest
 /// ```
-#[mlir::op("pdl_interp.check_result_count", format = "`of` $inputOp `is` (`at_least` $compareAtLeast^)? $count attr-dict `->` $trueDest `,` $falseDest")]
+#[mlir::op("pdl_interp.check_result_count", format = "`of` $inputOp `is` (`at_least` $compareAtLeast^)? $count attr-dict `->` $trueDest `,` $falseDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct CheckResultCountOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,
@@ -231,7 +231,7 @@ pub struct CheckResultCountOp<'a> {
 /// ```mlir
 /// pdl_interp.check_type %type is i32 -> ^matchDest, ^failureDest
 /// ```
-#[mlir::op("pdl_interp.check_type", format = "$value `is` $type attr-dict `->` $trueDest `,` $falseDest")]
+#[mlir::op("pdl_interp.check_type", format = "$value `is` $type attr-dict `->` $trueDest `,` $falseDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct CheckTypeOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -256,7 +256,7 @@ pub struct CheckTypeOp<'a> {
 /// ```mlir
 /// pdl_interp.check_types %type are [i32, i64] -> ^matchDest, ^failureDest
 /// ```
-#[mlir::op("pdl_interp.check_types", format = "$value `are` $types attr-dict `->` $trueDest `,` $falseDest")]
+#[mlir::op("pdl_interp.check_types", format = "$value `are` $types attr-dict `->` $trueDest `,` $falseDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct CheckTypesOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -280,7 +280,7 @@ pub struct CheckTypesOp<'a> {
 /// ```mlir
 /// pdl_interp.continue
 /// ```
-#[mlir::op("pdl_interp.continue", format = "attr-dict")]
+#[mlir::op("pdl_interp.continue", format = "attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [ForEachOp], IsTerminator), effects())]
 pub struct ContinueOp<'a> {
 }
 
@@ -294,7 +294,7 @@ pub struct ContinueOp<'a> {
 /// ```mlir
 /// %attr = pdl_interp.create_attribute 10 : i64
 /// ```
-#[mlir::op("pdl_interp.create_attribute", format = "$value attr-dict-with-keyword", results(attribute))]
+#[mlir::op("pdl_interp.create_attribute", format = "$value attr-dict-with-keyword", results(attribute), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CreateAttributeOp<'a> {
     pub value: Attribute<'a>,
     #[dtype(is = "!pdl.attribute")]
@@ -318,7 +318,7 @@ pub struct CreateAttributeOp<'a> {
 /// // (using the InferTypeOpInterface).
 /// %op = pdl_interp.create_operation "foo.op"(%arg0 : !pdl.value) {"attrA" = %attr0} -> <inferred>
 /// ```
-#[mlir::op("pdl_interp.create_operation", format = "$name (`(` $inputOperands^ `:` type($inputOperands) `)`)? `` custom<CreateOperationOpAttributes>($inputAttributes, $inputAttributeNames) custom<CreateOperationOpResults>($inputResultTypes, type($inputResultTypes), $inferredResultTypes) attr-dict", results(result_op))]
+#[mlir::op("pdl_interp.create_operation", format = "$name (`(` $inputOperands^ `:` type($inputOperands) `)`)? `` custom<CreateOperationOpAttributes>($inputAttributes, $inputAttributeNames) custom<CreateOperationOpResults>($inputResultTypes, type($inputResultTypes), $inferredResultTypes) attr-dict", results(result_op), traits(AttrSizedOperandSegments))]
 pub struct CreateOperationOp<'a> {
     #[slot(input_operands_ty, name = "inputOperands")]
     pub input_operands: Vec<ValueId>,
@@ -358,7 +358,7 @@ pub struct CreateOperationOp<'a> {
 /// // Construct an empty range of types.
 /// %valueRange = pdl_interp.create_range : !pdl.range<type>
 /// ```
-#[mlir::op("pdl_interp.create_range", format = "($arguments^ `:` type($arguments))? custom<RangeType>(ref(type($arguments)), type($result)) attr-dict", results(result))]
+#[mlir::op("pdl_interp.create_range", format = "($arguments^ `:` type($arguments))? custom<RangeType>(ref(type($arguments)), type($result)) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CreateRangeOp<'a> {
     #[slot(arguments_ty)]
     pub arguments: Vec<ValueId>,
@@ -377,7 +377,7 @@ pub struct CreateRangeOp<'a> {
 /// ```mlir
 /// pdl_interp.create_type i64
 /// ```
-#[mlir::op("pdl_interp.create_type", format = "$value attr-dict", results(result))]
+#[mlir::op("pdl_interp.create_type", format = "$value attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CreateTypeOp<'a> {
     pub value: Attribute<'a>,
     #[dtype(is = "!pdl.type")]
@@ -394,7 +394,7 @@ pub struct CreateTypeOp<'a> {
 /// ```mlir
 /// pdl_interp.create_types [i64, i64]
 /// ```
-#[mlir::op("pdl_interp.create_types", format = "$value attr-dict", results(result))]
+#[mlir::op("pdl_interp.create_types", format = "$value attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CreateTypesOp<'a> {
     pub value: Attribute<'a>,
     #[dtype(is = "!pdl.range<type>", strip = "pdl.range")]
@@ -431,7 +431,7 @@ pub struct EraseOp<'a> {
 /// // Extract the value at index 1 from a range of values.
 /// %ops = pdl_interp.extract 1 of %values : !pdl.value
 /// ```
-#[mlir::op("pdl_interp.extract", format = "$index `of` $range `:` type($result) attr-dict", results(result))]
+#[mlir::op("pdl_interp.extract", format = "$index `of` $range `:` type($result) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ExtractOp<'a> {
     #[slot(range_ty)]
     pub range: ValueId,
@@ -452,7 +452,7 @@ pub struct ExtractOp<'a> {
 /// ```mlir
 /// pdl_interp.finalize
 /// ```
-#[mlir::op("pdl_interp.finalize", format = "attr-dict")]
+#[mlir::op("pdl_interp.finalize", format = "attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct FinalizeOp<'a> {
 }
 
@@ -475,7 +475,7 @@ pub struct FinalizeOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("pdl_interp.foreach")]
+#[mlir::op("pdl_interp.foreach", traits(IsTerminator))]
 pub struct ForEachOp<'a> {
     #[slot(values_ty)]
     pub values: ValueId,
@@ -504,7 +504,7 @@ pub struct ForEachOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("pdl_interp.func")]
+#[mlir::op("pdl_interp.func", traits(IsIsolatedFromAbove))]
 pub struct FuncOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -525,7 +525,7 @@ pub struct FuncOp<'a> {
 /// ```mlir
 /// %attr = pdl_interp.get_attribute "attr" of %op
 /// ```
-#[mlir::op("pdl_interp.get_attribute", format = "$name `of` $inputOp attr-dict", results(attribute))]
+#[mlir::op("pdl_interp.get_attribute", format = "$name `of` $inputOp attr-dict", results(attribute), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GetAttributeOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,
@@ -546,7 +546,7 @@ pub struct GetAttributeOp<'a> {
 /// ```mlir
 /// %type = pdl_interp.get_attribute_type of %attr
 /// ```
-#[mlir::op("pdl_interp.get_attribute_type", format = "`of` $value attr-dict", results(result))]
+#[mlir::op("pdl_interp.get_attribute_type", format = "`of` $value attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GetAttributeTypeOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -568,7 +568,7 @@ pub struct GetAttributeTypeOp<'a> {
 /// ```mlir
 /// %op = pdl_interp.get_defining_op of %value : !pdl.value
 /// ```
-#[mlir::op("pdl_interp.get_defining_op", format = "`of` $value `:` type($value) attr-dict", results(input_op))]
+#[mlir::op("pdl_interp.get_defining_op", format = "`of` $value `:` type($value) attr-dict", results(input_op), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GetDefiningOpOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -588,7 +588,7 @@ pub struct GetDefiningOpOp<'a> {
 /// ```mlir
 /// %operand = pdl_interp.get_operand 1 of %op
 /// ```
-#[mlir::op("pdl_interp.get_operand", format = "$index `of` $inputOp attr-dict", results(value))]
+#[mlir::op("pdl_interp.get_operand", format = "$index `of` $inputOp attr-dict", results(value), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GetOperandOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,
@@ -621,7 +621,7 @@ pub struct GetOperandOp<'a> {
 /// // Get all of the operands from an operation.
 /// %operands = pdl_interp.get_operands of %op : !pdl.range<value>
 /// ```
-#[mlir::op("pdl_interp.get_operands", format = "($index^)? `of` $inputOp `:` type($value) attr-dict", results(value))]
+#[mlir::op("pdl_interp.get_operands", format = "($index^)? `of` $inputOp `:` type($value) attr-dict", results(value), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GetOperandsOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,
@@ -643,7 +643,7 @@ pub struct GetOperandsOp<'a> {
 /// ```mlir
 /// %result = pdl_interp.get_result 1 of %op
 /// ```
-#[mlir::op("pdl_interp.get_result", format = "$index `of` $inputOp attr-dict", results(value))]
+#[mlir::op("pdl_interp.get_result", format = "$index `of` $inputOp attr-dict", results(value), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GetResultOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,
@@ -676,7 +676,7 @@ pub struct GetResultOp<'a> {
 /// // Get all of the results from an operation.
 /// %results = pdl_interp.get_results of %op : !pdl.range<value>
 /// ```
-#[mlir::op("pdl_interp.get_results", format = "($index^)? `of` $inputOp `:` type($value) attr-dict", results(value))]
+#[mlir::op("pdl_interp.get_results", format = "($index^)? `of` $inputOp `:` type($value) attr-dict", results(value), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GetResultsOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,
@@ -702,7 +702,7 @@ pub struct GetResultsOp<'a> {
 /// // Get all the users of the first value in a range.
 /// %ops = pdl_interp.get_users of %values : !pdl.range<value>
 /// ```
-#[mlir::op("pdl_interp.get_users", format = "`of` $value `:` type($value) attr-dict", results(operations))]
+#[mlir::op("pdl_interp.get_users", format = "`of` $value `:` type($value) attr-dict", results(operations), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GetUsersOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -725,7 +725,7 @@ pub struct GetUsersOp<'a> {
 /// // Get the types of a value range.
 /// %type = pdl_interp.get_value_type of %values : !pdl.range<type>
 /// ```
-#[mlir::op("pdl_interp.get_value_type", format = "`of` $value `:` type($result) attr-dict", results(result))]
+#[mlir::op("pdl_interp.get_value_type", format = "`of` $value `:` type($result) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GetValueTypeOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -746,7 +746,7 @@ pub struct GetValueTypeOp<'a> {
 /// ```mlir
 /// pdl_interp.is_not_null %value : !pdl.value -> ^matchDest, ^failureDest
 /// ```
-#[mlir::op("pdl_interp.is_not_null", format = "$value `:` type($value) attr-dict `->` $trueDest `,` $falseDest")]
+#[mlir::op("pdl_interp.is_not_null", format = "$value `:` type($value) attr-dict `->` $trueDest `,` $falseDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct IsNotNullOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -770,7 +770,7 @@ pub struct IsNotNullOp<'a> {
 /// ```mlir
 /// pdl_interp.record_match @rewriters::myRewriter(%root : !pdl.operation) : benefit(1), loc([%root, %op1]), root("foo.op") -> ^nextDest
 /// ```
-#[mlir::op("pdl_interp.record_match", format = "$rewriter (`(` $inputs^ `:` type($inputs) `)`)? `:` `benefit` `(` $benefit `)` `,` (`generatedOps` `(` $generatedOps^ `)` `,`)? `loc` `(` `[` $matchedOps `]` `)` (`,` `root` `(` $rootKind^ `)`)? attr-dict `->` $dest")]
+#[mlir::op("pdl_interp.record_match", format = "$rewriter (`(` $inputs^ `:` type($inputs) `)`)? `:` `benefit` `(` $benefit `)` `,` (`generatedOps` `(` $generatedOps^ `)` `,`)? `loc` `(` `[` $matchedOps `]` `)` (`,` `root` `(` $rootKind^ `)`)? attr-dict `->` $dest", traits(AttrSizedOperandSegments, IsTerminator))]
 pub struct RecordMatchOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,
@@ -826,7 +826,7 @@ pub struct ReplaceOp<'a> {
 /// ```mlir
 /// pdl_interp.switch_attribute %attr to [10, true](^10Dest, ^trueDest) -> ^defaultDest
 /// ```
-#[mlir::op("pdl_interp.switch_attribute", format = "$attribute `to` $caseValues `(` $cases `)` attr-dict `->` $defaultDest")]
+#[mlir::op("pdl_interp.switch_attribute", format = "$attribute `to` $caseValues `(` $cases `)` attr-dict `->` $defaultDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct SwitchAttributeOp<'a> {
     #[slot(attribute_ty)]
     pub attribute: ValueId,
@@ -852,7 +852,7 @@ pub struct SwitchAttributeOp<'a> {
 /// ```mlir
 /// pdl_interp.switch_operand_count of %op to [10, 2] -> ^10Dest, ^2Dest, ^defaultDest
 /// ```
-#[mlir::op("pdl_interp.switch_operand_count", format = "`of` $inputOp `to` $caseValues `(` $cases `)` attr-dict `->` $defaultDest")]
+#[mlir::op("pdl_interp.switch_operand_count", format = "`of` $inputOp `to` $caseValues `(` $cases `)` attr-dict `->` $defaultDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct SwitchOperandCountOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,
@@ -878,7 +878,7 @@ pub struct SwitchOperandCountOp<'a> {
 /// ```mlir
 /// pdl_interp.switch_operation_name of %op to ["foo.op", "bar.op"](^fooDest, ^barDest) -> ^defaultDest
 /// ```
-#[mlir::op("pdl_interp.switch_operation_name", format = "`of` $inputOp `to` $caseValues `(` $cases `)` attr-dict `->` $defaultDest")]
+#[mlir::op("pdl_interp.switch_operation_name", format = "`of` $inputOp `to` $caseValues `(` $cases `)` attr-dict `->` $defaultDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct SwitchOperationNameOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,
@@ -904,7 +904,7 @@ pub struct SwitchOperationNameOp<'a> {
 /// ```mlir
 /// pdl_interp.switch_result_count of %op to [0, 2](^0Dest, ^2Dest) -> ^defaultDest
 /// ```
-#[mlir::op("pdl_interp.switch_result_count", format = "`of` $inputOp `to` $caseValues `(` $cases `)` attr-dict `->` $defaultDest")]
+#[mlir::op("pdl_interp.switch_result_count", format = "`of` $inputOp `to` $caseValues `(` $cases `)` attr-dict `->` $defaultDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct SwitchResultCountOp<'a> {
     #[slot(input_op_ty, name = "inputOp")]
     pub input_op: ValueId,
@@ -930,7 +930,7 @@ pub struct SwitchResultCountOp<'a> {
 /// ```mlir
 /// pdl_interp.switch_type %type to [i32, i64] -> ^i32Dest, ^i64Dest, ^defaultDest
 /// ```
-#[mlir::op("pdl_interp.switch_type", format = "$value `to` $caseValues `(` $cases `)` attr-dict `->` $defaultDest")]
+#[mlir::op("pdl_interp.switch_type", format = "$value `to` $caseValues `(` $cases `)` attr-dict `->` $defaultDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct SwitchTypeOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -956,7 +956,7 @@ pub struct SwitchTypeOp<'a> {
 /// ```mlir
 /// pdl_interp.switch_types %type is [[i32], [i64, i64]] -> ^i32Dest, ^i64Dest, ^defaultDest
 /// ```
-#[mlir::op("pdl_interp.switch_types", format = "$value `to` $caseValues `(` $cases `)` attr-dict `->` $defaultDest")]
+#[mlir::op("pdl_interp.switch_types", format = "$value `to` $caseValues `(` $cases `)` attr-dict `->` $defaultDest", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct SwitchTypesOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

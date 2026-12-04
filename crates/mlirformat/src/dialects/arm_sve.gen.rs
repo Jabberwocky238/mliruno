@@ -16,7 +16,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 ///
 /// Source:
 /// https://developer.arm.com/documentation/100987/0000
-#[mlir::op("arm_sve.intr.bfmmla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($res)", results(res))]
+#[mlir::op("arm_sve.intr.bfmmla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct BfmmlaOp<'a> {
     #[slot(res)]
     pub acc: ValueId,
@@ -63,7 +63,7 @@ pub struct ConvertFromSvboolIntrOp<'a> {
 /// represented as `vector<[16]xi1>`. Smaller SVE predicate types
 /// (`vector<[1|2|4|8]xi1>`) must be stored as a `svbool` then converted back to
 /// the original predicate type after loading.
-#[mlir::op("arm_sve.convert_from_svbool", format = "$source attr-dict `:` type($result)", results(result))]
+#[mlir::op("arm_sve.convert_from_svbool", format = "$source attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ConvertFromSvboolOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -109,7 +109,7 @@ pub struct ConvertToSvboolIntrOp<'a> {
 /// represented as `vector<[16]xi1>`. Smaller SVE predicate types
 /// (`vector<[1|2|4|8]xi1>`) must be converted to a `svbool` before they can be
 /// stored.
-#[mlir::op("arm_sve.convert_to_svbool", format = "$source attr-dict `:` type($source)", results(result))]
+#[mlir::op("arm_sve.convert_to_svbool", format = "$source attr-dict `:` type($source)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ConvertToSvboolOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -151,7 +151,7 @@ pub struct DupQLaneIntrOp<'a> {
 ///
 /// Note: The semantics of the operation match those of the `svdupq_lane` intrinsics.
 /// [Source](https://developer.arm.com/architectures/instruction-sets/intrinsics/#q=svdupq_lane)
-#[mlir::op("arm_sve.dupq_lane", format = "$src `[` $lane `]` attr-dict `:` type($dst)", results(dst))]
+#[mlir::op("arm_sve.dupq_lane", format = "$src `[` $lane `]` attr-dict `:` type($dst)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct DupQLaneOp<'a> {
     #[slot(dst)]
     pub src: ValueId,
@@ -162,7 +162,7 @@ pub struct DupQLaneOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("arm_sve.intr.psel", results(res))]
+#[mlir::op("arm_sve.intr.psel", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct PselIntrOp<'a> {
     #[slot(p1_ty)]
     pub p1: ValueId,
@@ -194,7 +194,7 @@ pub struct PselIntrOp<'a> {
 /// ```
 ///
 /// Note: This requires SME or SVE2.1 (`+sme` or `+sve2p1` in LLVM target features).
-#[mlir::op("arm_sve.psel", format = "$p1 `,` $p2 `[` $index `]` attr-dict `:` type($p1) `,` type($p2)", results(result))]
+#[mlir::op("arm_sve.psel", format = "$p1 `,` $p2 `[` $index `]` attr-dict `:` type($p1) `,` type($p2)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct PselOp<'a> {
     #[slot(result)]
     pub p1: ValueId,
@@ -229,7 +229,7 @@ pub struct ScalableMaskedAddFIntrOp<'a> {
 /// The `arm_sve.masked.addf` operation takes one scalable vector mask
 /// and two scalable vector operands, and perform floating point addition on active lanes. Inactive lanes will keep the value of
 /// the first operand.
-#[mlir::op("arm_sve.masked.addf", format = "$mask `,` $src1 `,` $src2 attr-dict `:` type($mask) `,` type($res)", results(res))]
+#[mlir::op("arm_sve.masked.addf", format = "$mask `,` $src1 `,` $src2 attr-dict `:` type($mask) `,` type($res)", results(res), traits(IsCommutative))]
 pub struct ScalableMaskedAddFOp<'a> {
     #[slot(mask_ty)]
     pub mask: ValueId,
@@ -263,7 +263,7 @@ pub struct ScalableMaskedAddIIntrOp<'a> {
 /// The `arm_sve.masked.addi` operation takes one scalable vector mask
 /// and two scalable vector operands, and perform integer addition on active lanes. Inactive lanes will keep the value of
 /// the first operand.
-#[mlir::op("arm_sve.masked.addi", format = "$mask `,` $src1 `,` $src2 attr-dict `:` type($mask) `,` type($res)", results(res))]
+#[mlir::op("arm_sve.masked.addi", format = "$mask `,` $src1 `,` $src2 attr-dict `:` type($mask) `,` type($res)", results(res), traits(IsCommutative))]
 pub struct ScalableMaskedAddIOp<'a> {
     #[slot(mask_ty)]
     pub mask: ValueId,
@@ -331,7 +331,7 @@ pub struct ScalableMaskedMulFIntrOp<'a> {
 /// The `arm_sve.masked.mulf` operation takes one scalable vector mask
 /// and two scalable vector operands, and perform floating point multiplication on active lanes. Inactive lanes will keep the value of
 /// the first operand.
-#[mlir::op("arm_sve.masked.mulf", format = "$mask `,` $src1 `,` $src2 attr-dict `:` type($mask) `,` type($res)", results(res))]
+#[mlir::op("arm_sve.masked.mulf", format = "$mask `,` $src1 `,` $src2 attr-dict `:` type($mask) `,` type($res)", results(res), traits(IsCommutative))]
 pub struct ScalableMaskedMulFOp<'a> {
     #[slot(mask_ty)]
     pub mask: ValueId,
@@ -365,7 +365,7 @@ pub struct ScalableMaskedMulIIntrOp<'a> {
 /// The `arm_sve.masked.muli` operation takes one scalable vector mask
 /// and two scalable vector operands, and perform integer multiplication on active lanes. Inactive lanes will keep the value of
 /// the first operand.
-#[mlir::op("arm_sve.masked.muli", format = "$mask `,` $src1 `,` $src2 attr-dict `:` type($mask) `,` type($res)", results(res))]
+#[mlir::op("arm_sve.masked.muli", format = "$mask `,` $src1 `,` $src2 attr-dict `:` type($mask) `,` type($res)", results(res), traits(IsCommutative))]
 pub struct ScalableMaskedMulIOp<'a> {
     #[slot(mask_ty)]
     pub mask: ValueId,
@@ -542,7 +542,7 @@ pub struct SdotIntrOp<'a> {
 ///
 /// Source:
 /// https://developer.arm.com/documentation/100987/0000
-#[mlir::op("arm_sve.sdot", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($dst)", results(dst))]
+#[mlir::op("arm_sve.sdot", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($dst)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct SdotOp<'a> {
     #[slot(dst)]
     pub acc: ValueId,
@@ -585,7 +585,7 @@ pub struct SmmlaIntrOp<'a> {
 ///
 /// Source:
 /// https://developer.arm.com/documentation/100987/0000
-#[mlir::op("arm_sve.smmla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($dst)", results(dst))]
+#[mlir::op("arm_sve.smmla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($dst)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct SmmlaOp<'a> {
     #[slot(dst)]
     pub acc: ValueId,
@@ -625,7 +625,7 @@ pub struct UdotIntrOp<'a> {
 ///
 /// Source:
 /// https://developer.arm.com/documentation/100987/0000
-#[mlir::op("arm_sve.udot", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($dst)", results(dst))]
+#[mlir::op("arm_sve.udot", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($dst)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct UdotOp<'a> {
     #[slot(dst)]
     pub acc: ValueId,
@@ -668,7 +668,7 @@ pub struct UmmlaIntrOp<'a> {
 ///
 /// Source:
 /// https://developer.arm.com/documentation/100987/0000
-#[mlir::op("arm_sve.ummla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($dst)", results(dst))]
+#[mlir::op("arm_sve.ummla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($dst)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct UmmlaOp<'a> {
     #[slot(dst)]
     pub acc: ValueId,
@@ -709,7 +709,7 @@ pub struct UsmmlaIntrOp<'a> {
 ///
 /// Source:
 /// https://developer.arm.com/documentation/100987/0000
-#[mlir::op("arm_sve.usmmla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($dst)", results(dst))]
+#[mlir::op("arm_sve.usmmla", format = "$acc `,` $src1 `,` $src2 attr-dict `:` type($src1) `to` type($dst)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct UsmmlaOp<'a> {
     #[slot(dst)]
     pub acc: ValueId,
@@ -723,7 +723,7 @@ pub struct UsmmlaOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("arm_sve.intr.whilelt", results(res))]
+#[mlir::op("arm_sve.intr.whilelt", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct WhileLTIntrOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,
@@ -766,7 +766,7 @@ pub struct ZipX2IntrOp<'a> {
 /// Note: This requires SME 2 (`+sme2` in LLVM target features)
 ///
 /// [Source](https://developer.arm.com/documentation/ddi0602/2023-12/SME-Instructions/ZIP--two-registers---Interleave-elements-from-two-vectors-?lang=en)
-#[mlir::op("arm_sve.zip.x2", format = "$sourceV1 `,` $sourceV2 attr-dict `:` type($sourceV1)", results(result_v1, result_v2))]
+#[mlir::op("arm_sve.zip.x2", format = "$sourceV1 `,` $sourceV2 attr-dict `:` type($sourceV1)", results(result_v1, result_v2), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ZipX2Op<'a> {
     #[slot(result_v1, name = "sourceV1")]
     pub source_v1: ValueId,
@@ -820,7 +820,7 @@ pub struct ZipX4IntrOp<'a> {
 /// Note: This requires SME 2 (`+sme2` in LLVM target features)
 ///
 /// [Source](https://developer.arm.com/documentation/ddi0602/2023-12/SME-Instructions/ZIP--four-registers---Interleave-elements-from-four-vectors-?lang=en)
-#[mlir::op("arm_sve.zip.x4", format = "$sourceV1 `,` $sourceV2 `,` $sourceV3 `,` $sourceV4 attr-dict `:` type($sourceV1)", results(result_v1, result_v2, result_v3, result_v4))]
+#[mlir::op("arm_sve.zip.x4", format = "$sourceV1 `,` $sourceV2 `,` $sourceV3 `,` $sourceV4 attr-dict `:` type($sourceV1)", results(result_v1, result_v2, result_v3, result_v4), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ZipX4Op<'a> {
     #[slot(result_v1, name = "sourceV1")]
     pub source_v1: ValueId,

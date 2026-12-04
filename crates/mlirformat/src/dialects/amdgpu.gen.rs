@@ -96,7 +96,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 ///   Disabled lanes retain `old`.
 /// * `$bound_ctrl` (default false): When false, out of bounds lanes retain
 ///   `old`. When true, out-of-bounds lanes receive zero.
-#[mlir::op("amdgpu.dpp", format = "$old $src $kind (`(` $permArgument^ `)`)? attr-dict `:` type($result)", results(result))]
+#[mlir::op("amdgpu.dpp", format = "$old $src $kind (`(` $permArgument^ `)`)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameTypeOperands), effects())]
 pub struct DPPOp<'a> {
     #[slot(result)]
     pub old: ValueId,
@@ -149,7 +149,7 @@ pub struct DPPOp<'a> {
 /// %r5 = amdgpu.dot %a * %b + %c
 ///     : vector<4xf8E4M3FN>, vector<4xf8E5M2>, f32
 /// ```
-#[mlir::op("amdgpu.dot", format = "$sourceA `*` $sourceB `+` $destC attr-dict `:` type($sourceA) `,` type($sourceB) `,` type($destC)", results(dest_d))]
+#[mlir::op("amdgpu.dot", format = "$sourceA `*` $sourceB `+` $destC attr-dict `:` type($sourceA) `,` type($sourceB) `,` type($destC)", results(dest_d), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct DotOp<'a> {
     #[slot(source_a_ty, name = "sourceA")]
     pub source_a: ValueId,
@@ -189,7 +189,7 @@ pub struct DotOp<'a> {
 /// ```
 ///
 /// This operation is only available on gfx1250+.
-#[mlir::op("amdgpu.ds_async_barrier_arrive", format = "$base `[` $indices `]` attr-dict `:` type($base)")]
+#[mlir::op("amdgpu.ds_async_barrier_arrive", format = "$base `[` $indices `]` attr-dict `:` type($base)", effects(read(operand = 0), write(operand = 0)))]
 pub struct DsAsyncBarrierArriveOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,
@@ -217,7 +217,7 @@ pub struct DsAsyncBarrierArriveOp<'a> {
 /// ```
 ///
 /// This operation is only available on gfx1250+.
-#[mlir::op("amdgpu.ds_barrier_arrive", format = "$base `[` $indices `]` `,` $count attr-dict `:` type($base) `,` type($count) `->` type($out)", results(out))]
+#[mlir::op("amdgpu.ds_barrier_arrive", format = "$base `[` $indices `]` `,` $count attr-dict `:` type($base) `,` type($count) `->` type($out)", results(out), effects(read(operand = 0), write(operand = 0)))]
 pub struct DsBarrierArriveOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,
@@ -259,7 +259,7 @@ pub struct DsBarrierArriveOp<'a> {
 /// ```
 ///
 /// This operation is only available on gfx1250+.
-#[mlir::op("amdgpu.ds_barrier_init", format = "$base `[` $indices `]` `,` $participants attr-dict `:` type($base) `,` type($participants)")]
+#[mlir::op("amdgpu.ds_barrier_init", format = "$base `[` $indices `]` `,` $participants attr-dict `:` type($base) `,` type($participants)", effects(read(operand = 0), write(operand = 0)))]
 pub struct DsBarrierInitOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,
@@ -289,7 +289,7 @@ pub struct DsBarrierInitOp<'a> {
 /// ```
 ///
 /// This operation is only available on gfx1250+.
-#[mlir::op("amdgpu.ds_barrier_poll_state", format = "$base `[` $indices `]` attr-dict `:` type($base) `->` type($out)", results(out))]
+#[mlir::op("amdgpu.ds_barrier_poll_state", format = "$base `[` $indices `]` attr-dict `:` type($base) `->` type($out)", results(out), effects(read(operand = 0), write(operand = 0)))]
 pub struct DsBarrierPollStateOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,
@@ -310,7 +310,7 @@ pub struct DsBarrierPollStateOp<'a> {
 /// ```mlir
 /// %init = amdgpu.ds_barrier_state_init_count %state : !amdgpu.ds_barrier_state -> i32
 /// ```
-#[mlir::op("amdgpu.ds_barrier_state_init_count", format = "$state attr-dict `:` type($state) `->` type($res)", results(res))]
+#[mlir::op("amdgpu.ds_barrier_state_init_count", format = "$state attr-dict `:` type($state) `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct DsBarrierStateInitCountOp<'a> {
     #[slot(state_ty)]
     pub state: ValueId,
@@ -328,7 +328,7 @@ pub struct DsBarrierStateInitCountOp<'a> {
 /// ```mlir
 /// %pending = amdgpu.ds_barrier_state_pending_count %state : !amdgpu.ds_barrier_state -> i32
 /// ```
-#[mlir::op("amdgpu.ds_barrier_state_pending_count", format = "$state attr-dict `:` type($state) `->` type($res)", results(res))]
+#[mlir::op("amdgpu.ds_barrier_state_pending_count", format = "$state attr-dict `:` type($state) `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct DsBarrierStatePendingCountOp<'a> {
     #[slot(state_ty)]
     pub state: ValueId,
@@ -346,7 +346,7 @@ pub struct DsBarrierStatePendingCountOp<'a> {
 /// ```mlir
 /// %phase = amdgpu.ds_barrier_state_phase %state : !amdgpu.ds_barrier_state -> i32
 /// ```
-#[mlir::op("amdgpu.ds_barrier_state_phase", format = "$state attr-dict `:` type($state) `->` type($res)", results(res))]
+#[mlir::op("amdgpu.ds_barrier_state_phase", format = "$state attr-dict `:` type($state) `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct DsBarrierStatePhaseOp<'a> {
     #[slot(state_ty)]
     pub state: ValueId,
@@ -368,7 +368,7 @@ pub struct DsBarrierStatePhaseOp<'a> {
 /// ```mlir
 /// %parity = amdgpu.ds_barrier_state_phase_parity %state : !amdgpu.ds_barrier_state -> i1
 /// ```
-#[mlir::op("amdgpu.ds_barrier_state_phase_parity", format = "$state attr-dict `:` type($state) `->` type($res)", results(res))]
+#[mlir::op("amdgpu.ds_barrier_state_phase_parity", format = "$state attr-dict `:` type($state) `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct DsBarrierStatePhaseParity<'a> {
     #[slot(state_ty)]
     pub state: ValueId,
@@ -391,7 +391,7 @@ pub struct DsBarrierStatePhaseParity<'a> {
 /// If the passed-in vector has fewer than four elements, or the input is scalar,
 /// the remaining values in the <4 x i8> will be filled with
 /// undefined values as needed.
-#[mlir::op("amdgpu.ext_packed_fp8", format = "attr-dict $source `[` $index `]` `:` type($source) `to` type($res)", results(res))]
+#[mlir::op("amdgpu.ext_packed_fp8", format = "attr-dict $source `[` $index `]` `:` type($source) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ExtPackedFp8Op<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -436,7 +436,7 @@ pub struct ExtPackedFp8Op<'a> {
 /// If the value of the memref's offset is not uniform (independent of the lane/thread ID),
 /// this will lead to substantially decreased performance due to the need for
 /// a waterfall loop on the base address of the buffer resource.
-#[mlir::op("amdgpu.fat_raw_buffer_cast", format = "$source oilist (`validBytes` `(` $validBytes `)` | `cacheSwizzleStride` `(` $cacheSwizzleStride `)` | `boundsCheck` `(` $boundsCheck `)` | `resetOffset` $resetOffset ) attr-dict `:` type($source) `to` type($result)", results(result))]
+#[mlir::op("amdgpu.fat_raw_buffer_cast", format = "$source oilist (`validBytes` `(` $validBytes `)` | `cacheSwizzleStride` `(` $cacheSwizzleStride `)` | `boundsCheck` `(` $boundsCheck `)` | `resetOffset` $resetOffset ) attr-dict `:` type($source) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct FatRawBufferCastOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -489,7 +489,7 @@ pub struct FatRawBufferCastOp<'a> {
 /// will write to.
 ///
 /// Note: only supported on gfx9 and gfx10.
-#[mlir::op("amdgpu.gather_to_lds", format = "(`async` $async^)? $src `[` $srcIndices `]` `,` $dst `[` $dstIndices `]` attr-dict `:` $transferType `,` type($src) `,` type($dst)")]
+#[mlir::op("amdgpu.gather_to_lds", format = "(`async` $async^)? $src `[` $srcIndices `]` `,` $dst `[` $dstIndices `]` attr-dict `:` $transferType `,` type($src) `,` type($dst)", traits(AttrSizedOperandSegments), effects(read(operand = 0), write(operand = 2)))]
 pub struct GatherToLDSOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -546,7 +546,7 @@ pub struct GatherToLDSOp<'a> {
 ///     : i8, memref<512xi8, #gpu.address_space<global>>,
 ///       memref<256xi8, #gpu.address_space<workgroup>>
 /// ```
-#[mlir::op("amdgpu.global_load_async_to_lds", format = "$src `[` $srcIndices `]` `,` $dst `[` $dstIndices `]` (`,` $mask^)? attr-dict `:` $transferType `,` type($src) `,` type($dst)")]
+#[mlir::op("amdgpu.global_load_async_to_lds", format = "$src `[` $srcIndices `]` `,` $dst `[` $dstIndices `]` (`,` $mask^)? attr-dict `:` $transferType `,` type($src) `,` type($dst)", traits(AttrSizedOperandSegments), effects(read(operand = 0), write(operand = 2)))]
 pub struct GlobalLoadAsyncToLDSOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -585,7 +585,7 @@ pub struct GlobalLoadAsyncToLDSOp<'a> {
 /// ```mlir
 /// amdgpu.global_prefetch %src[%i, %j] RT SE speculative : memref<64x64xf16, #gpu.address_space<global>>
 /// ```
-#[mlir::op("amdgpu.global_prefetch", format = "$src `[` $indices `]` $temporalHint $cacheScope (`speculative` $speculative^)? attr-dict `:` qualified(type($src))")]
+#[mlir::op("amdgpu.global_prefetch", format = "$src `[` $indices `]` $temporalHint $cacheScope (`speculative` $speculative^)? attr-dict `:` qualified(type($src))", effects(write(op), read(op)))]
 pub struct GlobalPrefetchOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -634,7 +634,7 @@ pub struct GlobalPrefetchOp<'a> {
 ///
 /// Note: 8-bit and 16-bit element lowering requires gfx1200+.
 ///       4-bit and 6-bit element lowering requires gfx1250+.
-#[mlir::op("amdgpu.global_transpose_load", format = "$src `[` $srcIndices `]` attr-dict `:` type($src) `->` type($result)", results(result))]
+#[mlir::op("amdgpu.global_transpose_load", format = "$src `[` $srcIndices `]` attr-dict `:` type($src) `->` type($result)", results(result), effects(read(operand = 0)))]
 pub struct GlobalTransposeLoadOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -714,7 +714,7 @@ pub struct LDSBarrierOp<'a> {
 ///     { abid = 1 : i32, cbsz = 1 : i32, blocks = 2 : i32 }
 ///     blgp = bcast_second_32 : f32, f32, vector<32xf32>
 /// ```
-#[mlir::op("amdgpu.mfma", format = "custom<MNKDimensionList>($m, $n, $k) $sourceA `*` $sourceB `+` $destC attr-dict `blgp` `=` $blgp `:` type($sourceA) `,` type($sourceB) `,` type($destC)", results(dest_d))]
+#[mlir::op("amdgpu.mfma", format = "custom<MNKDimensionList>($m, $n, $k) $sourceA `*` $sourceB `+` $destC attr-dict `blgp` `=` $blgp `:` type($sourceA) `,` type($sourceB) `,` type($destC)", results(dest_d), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct MFMAOp<'a> {
     #[slot(source_a_ty, name = "sourceA")]
     pub source_a: ValueId,
@@ -789,7 +789,7 @@ pub struct MFMAOp<'a> {
 /// ```
 ///
 /// These tensor DMA operations were introduced in gfx1250.
-#[mlir::op("amdgpu.make_dma_base", format = "$global `[` $global_indices `]` `,` $lds `[` $lds_indices `]` attr-dict `:` type($global) `,` type($lds) `->` qualified(type($base))", results(base))]
+#[mlir::op("amdgpu.make_dma_base", format = "$global `[` $global_indices `]` `,` $lds `[` $lds_indices `]` attr-dict `:` type($global) `,` type($lds) `->` qualified(type($base))", results(base), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct MakeDmaBaseOp<'a> {
     #[slot(global_ty)]
     pub global: ValueId,
@@ -853,7 +853,7 @@ pub struct MakeDmaBaseOp<'a> {
 ///  %descriptor = amdgpu.make_dma_descriptor %base globalSize [32, 32] globalStride [32, 1] sharedSize [64, 64] padShared(%pad_amount every %pad_interval) : !amdgpu.tdm_base<i32> -> !amdgpu.tdm_descriptor
 ///  amdgpu.tensor_load_to_lds %descriptor : !amdgpu.tdm_descriptor
 /// ```
-#[mlir::op("amdgpu.make_dma_descriptor", format = "$base `globalSize` custom<DynamicIndexList>($global_dynamic_sizes, $global_static_sizes) `globalStride` custom<DynamicIndexList>($global_dynamic_strides, $global_static_strides) `sharedSize` custom<DynamicIndexList>($shared_dynamic_sizes, $shared_static_sizes) ( `padShared` `(` $pad_amount^ `every` $pad_interval `)` )? ( `workgroupMask` $workgroup_mask^ ( `earlyTimeout` $early_timeout^)?)? ( `atomicBarrier` `(` $atomic_barrier_address^ `[` $atomic_barrier_indices `]` `:` type($atomic_barrier_address) `)`)? ( `iterate` $global_increment^ `,` $lds_increment `,` $iteration_count )? attr-dict `:` qualified(type($base)) `->` qualified(type($desc))", results(desc))]
+#[mlir::op("amdgpu.make_dma_descriptor", format = "$base `globalSize` custom<DynamicIndexList>($global_dynamic_sizes, $global_static_sizes) `globalStride` custom<DynamicIndexList>($global_dynamic_strides, $global_static_strides) `sharedSize` custom<DynamicIndexList>($shared_dynamic_sizes, $shared_static_sizes) ( `padShared` `(` $pad_amount^ `every` $pad_interval `)` )? ( `workgroupMask` $workgroup_mask^ ( `earlyTimeout` $early_timeout^)?)? ( `atomicBarrier` `(` $atomic_barrier_address^ `[` $atomic_barrier_indices `]` `:` type($atomic_barrier_address) `)`)? ( `iterate` $global_increment^ `,` $lds_increment `,` $iteration_count )? attr-dict `:` qualified(type($base)) `->` qualified(type($desc))", results(desc), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct MakeDmaDescriptorOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,
@@ -937,7 +937,7 @@ pub struct MakeDmaDescriptorOp<'a> {
 ///   %descriptor = amdgpu.make_gather_dma_descriptor %base[%indices] globalSize [2, 2] globalStride [2, 1] sharedSize [2, 2] : !amdgpu.tdm_gather_base<i32, i16>, i16 -> !amdgpu.tdm_descriptor
 ///   amdgpu.tensor_load_to_lds %descriptor : !amdgpu.tdm_descriptor
 /// ```
-#[mlir::op("amdgpu.make_gather_dma_base", format = "$global `[` $global_indices `]` `,` $lds `[` $lds_indices `]` attr-dict `:` type($global) `,` type($lds) `->` qualified(type($base))", results(base))]
+#[mlir::op("amdgpu.make_gather_dma_base", format = "$global `[` $global_indices `]` `,` $lds `[` $lds_indices `]` attr-dict `:` type($global) `,` type($lds) `->` qualified(type($base))", results(base), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct MakeGatherDmaBaseOp<'a> {
     #[slot(global_ty)]
     pub global: ValueId,
@@ -964,7 +964,7 @@ pub struct MakeGatherDmaBaseOp<'a> {
 ///
 /// If an atomic barrier is provided, its indices must be non-negative and
 /// in-bounds for the corresponding dimensions of the barrier memref.
-#[mlir::op("amdgpu.make_gather_dma_descriptor", format = "$base `[` $indices `]` `globalSize` custom<DynamicIndexList>($global_dynamic_sizes, $global_static_sizes) `globalStride` custom<DynamicIndexList>($global_dynamic_strides, $global_static_strides) `sharedSize` custom<DynamicIndexList>($shared_dynamic_sizes, $shared_static_sizes) ( `padShared` `(` $pad_amount^ `every` $pad_interval `)` )? ( `workgroupMask` $workgroup_mask^ ( `earlyTimeout` $early_timeout^)?)? ( `atomicBarrier` `(` $atomic_barrier_address^ `[` $atomic_barrier_indices `]` `:` type($atomic_barrier_address) `)`)? ( `iterate` $global_increment^ `,` $lds_increment `,` $iteration_count )? attr-dict `:` qualified(type($base)) `,` type($indices) `->` qualified(type($desc))", results(desc))]
+#[mlir::op("amdgpu.make_gather_dma_descriptor", format = "$base `[` $indices `]` `globalSize` custom<DynamicIndexList>($global_dynamic_sizes, $global_static_sizes) `globalStride` custom<DynamicIndexList>($global_dynamic_strides, $global_static_strides) `sharedSize` custom<DynamicIndexList>($shared_dynamic_sizes, $shared_static_sizes) ( `padShared` `(` $pad_amount^ `every` $pad_interval `)` )? ( `workgroupMask` $workgroup_mask^ ( `earlyTimeout` $early_timeout^)?)? ( `atomicBarrier` `(` $atomic_barrier_address^ `[` $atomic_barrier_indices `]` `:` type($atomic_barrier_address) `)`)? ( `iterate` $global_increment^ `,` $lds_increment `,` $iteration_count )? attr-dict `:` qualified(type($base)) `,` type($indices) `->` qualified(type($desc))", results(desc), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct MakeGatherDmaDescriptorOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,
@@ -1062,7 +1062,7 @@ pub struct MemoryCounterWaitOp<'a> {
 /// The reason for this odd signature is that AMD GPUs cannot easily work with
 /// sub-registers, and so the conversion intrinsics take 32-bit wide
 /// packed vectors of float values.
-#[mlir::op("amdgpu.packed_scaled_trunc", format = "attr-dict $source `into` ($existing^):(`undef`)? `[` $index `]` `,` $scale `:` type($source) `to` type($res) (`into` type($existing)^)?", results(res))]
+#[mlir::op("amdgpu.packed_scaled_trunc", format = "attr-dict $source `into` ($existing^):(`undef`)? `[` $index `]` `,` $scale `:` type($source) `to` type($res) (`into` type($existing)^)?", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct PackedScaledTruncOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -1091,7 +1091,7 @@ pub struct PackedScaledTruncOp<'a> {
 /// sub-registers, and so the conversion intrinsics (which are currently the
 /// only way to work with 8-bit float types) take packed vectors of 4 8-bit
 /// values.
-#[mlir::op("amdgpu.packed_stoch_round_fp8", format = "attr-dict $source `+` $stochiasticParam `into` ($existing^):(`undef`)? `[` $storeIndex `]` `:` type($source) `to` type($res) (`into` type($existing)^)?", results(res))]
+#[mlir::op("amdgpu.packed_stoch_round_fp8", format = "attr-dict $source `+` $stochiasticParam `into` ($existing^):(`undef`)? `[` $storeIndex `]` `:` type($source) `to` type($res) (`into` type($existing)^)?", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct PackedStochRoundFp8Op<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -1120,7 +1120,7 @@ pub struct PackedStochRoundFp8Op<'a> {
 /// sub-registers, and so the conversion intrinsics (which are currently the
 /// only way to work with 8-bit float types) take packed vectors of 4 8-bit
 /// values.
-#[mlir::op("amdgpu.packed_trunc_2xfp8", format = "attr-dict $sourceA `,` ($sourceB^):(`undef`)? `into` ($existing^):(`undef`)? `[` `word` $wordIndex `]` `:` type($sourceA) `to` type($res) (`into` type($existing)^)?", results(res))]
+#[mlir::op("amdgpu.packed_trunc_2xfp8", format = "attr-dict $sourceA `,` ($sourceB^):(`undef`)? `into` ($existing^):(`undef`)? `[` `word` $wordIndex `]` `:` type($sourceA) `to` type($res) (`into` type($existing)^)?", results(res), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct PackedTrunc2xFp8Op<'a> {
     #[slot(source_a_ty, name = "sourceA")]
     pub source_a: ValueId,
@@ -1167,7 +1167,7 @@ pub struct PackedTrunc2xFp8Op<'a> {
 ///   `bound_ctrl = true`: Use zero as input if source is from a disabled lane
 ///
 /// Note: Lowering is only supported on gfx950 and up.
-#[mlir::op("amdgpu.permlane_swap", format = "$src $row_length attr-dict `:` type($result)", results(result))]
+#[mlir::op("amdgpu.permlane_swap", format = "$src $row_length attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct PermlaneSwapOp<'a> {
     #[slot(result)]
     pub src: ValueId,
@@ -1203,7 +1203,7 @@ pub struct PermlaneSwapOp<'a> {
 /// ```
 ///
 /// Note: Lowering is only supported on GFX12+.
-#[mlir::op("amdgpu.permlane_var", format = "$src `,` $selector attr-dict `:` type($result)", results(result))]
+#[mlir::op("amdgpu.permlane_var", format = "$src `,` $selector attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct PermlaneVarOp<'a> {
     #[slot(result)]
     pub src: ValueId,
@@ -1237,7 +1237,7 @@ pub struct PermlaneVarOp<'a> {
 ///
 /// See `amdgpu.raw_buffer_load` for a description of how the underlying
 /// instruction is constructed.
-#[mlir::op("amdgpu.raw_buffer_atomic_cmpswap", format = "attr-dict $src `,` $cmp `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) `,` type($indices)", results(value))]
+#[mlir::op("amdgpu.raw_buffer_atomic_cmpswap", format = "attr-dict $src `,` $cmp `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) `,` type($indices)", results(value), traits(AttrSizedOperandSegments), effects(read(operand = 2), write(operand = 2)))]
 pub struct RawBufferAtomicCmpswapOp<'a> {
     #[slot(value)]
     pub src: ValueId,
@@ -1279,7 +1279,7 @@ pub struct RawBufferAtomicCmpswapOp<'a> {
 ///
 /// See `amdgpu.raw_buffer_load` for a description of how the underlying
 /// instruction is constructed.
-#[mlir::op("amdgpu.raw_buffer_atomic_fadd", format = "attr-dict $value `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) `,` type($indices)", results(old_value))]
+#[mlir::op("amdgpu.raw_buffer_atomic_fadd", format = "attr-dict $value `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) `,` type($indices)", results(old_value), traits(AttrSizedOperandSegments), effects(read(operand = 1), write(operand = 1)))]
 pub struct RawBufferAtomicFaddOp<'a> {
     #[slot(old_value)]
     pub value: ValueId,
@@ -1319,7 +1319,7 @@ pub struct RawBufferAtomicFaddOp<'a> {
 ///
 /// See `amdgpu.raw_buffer_load` for a description of how the underlying
 /// instruction is constructed.
-#[mlir::op("amdgpu.raw_buffer_atomic_fmax", format = "attr-dict $value `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) `,` type($indices)", results(old_value))]
+#[mlir::op("amdgpu.raw_buffer_atomic_fmax", format = "attr-dict $value `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) `,` type($indices)", results(old_value), traits(AttrSizedOperandSegments), effects(read(operand = 1), write(operand = 1)))]
 pub struct RawBufferAtomicFmaxOp<'a> {
     #[slot(old_value)]
     pub value: ValueId,
@@ -1359,7 +1359,7 @@ pub struct RawBufferAtomicFmaxOp<'a> {
 ///
 /// See `amdgpu.raw_buffer_load` for a description of how the underlying
 /// instruction is constructed.
-#[mlir::op("amdgpu.raw_buffer_atomic_smax", format = "attr-dict $value `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) `,` type($indices)", results(old_value))]
+#[mlir::op("amdgpu.raw_buffer_atomic_smax", format = "attr-dict $value `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) `,` type($indices)", results(old_value), traits(AttrSizedOperandSegments), effects(read(operand = 1), write(operand = 1)))]
 pub struct RawBufferAtomicSmaxOp<'a> {
     #[slot(old_value)]
     pub value: ValueId,
@@ -1400,7 +1400,7 @@ pub struct RawBufferAtomicSmaxOp<'a> {
 ///
 /// See `amdgpu.raw_buffer_load` for a description of how the underlying
 /// instruction is constructed.
-#[mlir::op("amdgpu.raw_buffer_atomic_umin", format = "attr-dict $value `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) `,` type($indices)", results(old_value))]
+#[mlir::op("amdgpu.raw_buffer_atomic_umin", format = "attr-dict $value `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) `,` type($indices)", results(old_value), traits(AttrSizedOperandSegments), effects(read(operand = 1), write(operand = 1)))]
 pub struct RawBufferAtomicUminOp<'a> {
     #[slot(old_value)]
     pub value: ValueId,
@@ -1453,7 +1453,7 @@ pub struct RawBufferAtomicUminOp<'a> {
 /// - If `boundsCheck` is false and the target chipset is RDNA, OOB_SELECT is set
 ///   to 2 to disable bounds checks, otherwise it is 3
 /// - The cache coherency bits are off
-#[mlir::op("amdgpu.raw_buffer_load", format = "attr-dict $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($memref) (`,` type($indices)^)? `->` type($value)", results(value))]
+#[mlir::op("amdgpu.raw_buffer_load", format = "attr-dict $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($memref) (`,` type($indices)^)? `->` type($value)", results(value), traits(AttrSizedOperandSegments), effects(read(operand = 0)))]
 pub struct RawBufferLoadOp<'a> {
     #[slot(memref_ty)]
     pub memref: ValueId,
@@ -1491,7 +1491,7 @@ pub struct RawBufferLoadOp<'a> {
 ///
 /// See `amdgpu.raw_buffer_load` for a description of how the underlying
 /// instruction is constructed.
-#[mlir::op("amdgpu.raw_buffer_store", format = "attr-dict $value `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) (`,` type($indices)^)?")]
+#[mlir::op("amdgpu.raw_buffer_store", format = "attr-dict $value `->` $memref `[` $indices `]` (`sgprOffset` $sgprOffset^)? `:` type($value) `->` type($memref) (`,` type($indices)^)?", traits(AttrSizedOperandSegments), effects(write(operand = 1)))]
 pub struct RawBufferStoreOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -1582,7 +1582,7 @@ pub struct RawBufferStoreOp<'a> {
 /// all other combinations are reserved.
 ///
 /// Available on gfx1250+.
-#[mlir::op("amdgpu.scaled_ext_packed_matrix", format = "attr-dict $source `scale` `(` $scale `)` `blockSize` `(` $blockSize `)` `firstScaleLane` `(` $firstScaleLane`)` `firstScaleByte` `(` $firstScaleByte `)` `:` type($source) `,` type($scale) `->` type($res)", results(res))]
+#[mlir::op("amdgpu.scaled_ext_packed_matrix", format = "attr-dict $source `scale` `(` $scale `)` `blockSize` `(` $blockSize `)` `firstScaleLane` `(` $firstScaleLane`)` `firstScaleByte` `(` $firstScaleByte `)` `:` type($source) `,` type($scale) `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ScaledExtPackedMatrixOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -1612,7 +1612,7 @@ pub struct ScaledExtPackedMatrixOp<'a> {
 /// If the passed-in vector has fewer than two elements, or the input is scalar,
 /// the remaining values in the <2 x i8> will be filled with
 /// undefined values as needed.
-#[mlir::op("amdgpu.scaled_ext_packed", format = "attr-dict $source `[` $index `]` `,` $scale `:` type($source) `to` type($res)", results(res))]
+#[mlir::op("amdgpu.scaled_ext_packed", format = "attr-dict $source `[` $index `]` `,` $scale `:` type($source) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ScaledExtPackedOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -1657,7 +1657,7 @@ pub struct ScaledExtPackedOp<'a> {
 ///   %0 = amdgpu.scaled_mfma 32x32x64 (%arg0[0] * %arg1) * (%arg0[1] * %arg1) + %arg2
 ///     : vector<4xf8E8M0FNU>, vector<32xf6E2M3FN>, f8E8M0FNU, vector<32xf6E2M3FN>, vector<16xf32>
 /// ```
-#[mlir::op("amdgpu.scaled_mfma", format = "custom<MNKDimensionList>($m, $n, $k) ` ` `(` $scalesA `[` $scalesIdxA `]` `*` $sourceA `)` `*` `(` $scalesB `[` $scalesIdxB `]` `*` $sourceB `)` `+` $destC attr-dict `:` type($scalesA) `,` type($sourceA) `,` type($scalesB) `,` type($sourceB) `,` type($destC)", results(dest_d))]
+#[mlir::op("amdgpu.scaled_mfma", format = "custom<MNKDimensionList>($m, $n, $k) ` ` `(` $scalesA `[` $scalesIdxA `]` `*` $sourceA `)` `*` `(` $scalesB `[` $scalesIdxB `]` `*` $sourceB `)` `+` $destC attr-dict `:` type($scalesA) `,` type($sourceA) `,` type($scalesB) `,` type($sourceB) `,` type($destC)", results(dest_d), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ScaledMFMAOp<'a> {
     #[slot(source_a_ty, name = "sourceA")]
     pub source_a: ValueId,
@@ -1733,7 +1733,7 @@ pub struct ScaledMFMAOp<'a> {
 ///     : vector<8xf8E4M3FN>, vector<128xf4E2M1FN>,
 ///     vector<8xf8E4M3FN>, vector<64xf4E2M1FN>, vector<16xf32>
 /// ```
-#[mlir::op("amdgpu.scaled_wmma", format = "custom<MNKDimensionList>($m, $n, $k) ` ` `(` $scaleA `*` $sourceA `)` `*` `(` $scaleB `*` $sourceB `)` `+` $destC attr-dict `:` type($scaleA) `,` type($sourceA) `,` type($scaleB) `,` type($sourceB) `,` type($destC)", results(dest_d))]
+#[mlir::op("amdgpu.scaled_wmma", format = "custom<MNKDimensionList>($m, $n, $k) ` ` `(` $scaleA `*` $sourceA `)` `*` `(` $scaleB `*` $sourceB `)` `+` $destC attr-dict `:` type($scaleA) `,` type($sourceA) `,` type($scaleB) `,` type($sourceB) `,` type($destC)", results(dest_d), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ScaledWMMAOp<'a> {
     #[slot(source_a_ty, name = "sourceA")]
     pub source_a: ValueId,
@@ -1822,7 +1822,7 @@ pub struct SchedBarrierOp<'a> {
 ///   %3 = amdgpu.sparse_mfma 16x16x128 %matA * %matB + %matC sparse(%idx : i32)
 ///     : vector<16xf8E4M3FN>, vector<32xf8E4M3FN>, vector<4xf32>
 /// ```
-#[mlir::op("amdgpu.sparse_mfma", format = "custom<MNKDimensionList>($m, $n, $k) $sourceA `*` $sourceB `+` $destC `sparse` `(` $sparseIdx `:` type($sparseIdx) `)` attr-dict `:` type($sourceA) `,` type($sourceB) `,` type($destC)", results(dest_d))]
+#[mlir::op("amdgpu.sparse_mfma", format = "custom<MNKDimensionList>($m, $n, $k) $sourceA `*` $sourceB `+` $destC `sparse` `(` $sparseIdx `:` type($sparseIdx) `)` attr-dict `:` type($sourceA) `,` type($sourceB) `,` type($destC)", results(dest_d), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct SparseMFMAOp<'a> {
     #[slot(source_a_ty, name = "sourceA")]
     pub source_a: ValueId,
@@ -1885,7 +1885,7 @@ pub struct SparseMFMAOp<'a> {
 ///     { unsignedA = 0 : i1, unsignedB = 1 : i1, clamp = 0 : i1 }
 ///     : vector<8xf8E4M3FNUZ>, vector<16xf8E4M3FNUZ>, vector<4xf32>
 /// ```
-#[mlir::op("amdgpu.sparse_wmma", format = "custom<MNKDimensionList>($m, $n, $k) $sourceA `*` $sourceB `+` $destC `sparse` `(` $sparseIdx `:` type($sparseIdx) `)` attr-dict `:` type($sourceA) `,` type($sourceB) `,` type($destC)", results(dest_d))]
+#[mlir::op("amdgpu.sparse_wmma", format = "custom<MNKDimensionList>($m, $n, $k) $sourceA `*` $sourceB `+` $destC `sparse` `(` $sparseIdx `:` type($sparseIdx) `)` attr-dict `:` type($sourceA) `,` type($sourceB) `,` type($destC)", results(dest_d), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct SparseWMMAOp<'a> {
     #[slot(source_a_ty, name = "sourceA")]
     pub source_a: ValueId,
@@ -1924,7 +1924,7 @@ pub struct SparseWMMAOp<'a> {
 ///
 /// Supports arbitrary int/float/vector types, which will be repacked to i32 and
 /// one or more `rocdl.ds_swizzle` ops during lowering.
-#[mlir::op("amdgpu.swizzle_bitmode", format = "$src $and_mask $or_mask $xor_mask attr-dict `:` type($result)", results(result))]
+#[mlir::op("amdgpu.swizzle_bitmode", format = "$src $and_mask $or_mask $xor_mask attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct SwizzleBitModeOp<'a> {
     #[slot(result)]
     pub src: ValueId,
@@ -1942,7 +1942,7 @@ pub struct SwizzleBitModeOp<'a> {
 /// Load tensors of up to five dimensions from global memory to LDS.
 ///
 /// This operation was introduced in gfx1250.
-#[mlir::op("amdgpu.tensor_load_to_lds", format = "$desc attr-dict `:` qualified(type($desc))")]
+#[mlir::op("amdgpu.tensor_load_to_lds", format = "$desc attr-dict `:` qualified(type($desc))", effects(write(op), read(op)))]
 pub struct TensorLoadToLDSOp<'a> {
     #[slot(desc_ty)]
     pub desc: ValueId,
@@ -1955,7 +1955,7 @@ pub struct TensorLoadToLDSOp<'a> {
 /// Store tensors of up to five dimensions from LDS to global memory.
 ///
 /// This operation was introduced in gfx1250.
-#[mlir::op("amdgpu.tensor_store_from_lds", format = "$desc attr-dict `:` qualified(type($desc))")]
+#[mlir::op("amdgpu.tensor_store_from_lds", format = "$desc attr-dict `:` qualified(type($desc))", effects(write(op), read(op)))]
 pub struct TensorStoreFromLDSOp<'a> {
     #[slot(desc_ty)]
     pub desc: ValueId,
@@ -1992,7 +1992,7 @@ pub struct TensorStoreFromLDSOp<'a> {
 ///
 /// Note: Lowering is only supported on gfx950 and gfx1250, with different
 /// permitted load types.
-#[mlir::op("amdgpu.transpose_load", format = "$src `[` $srcIndices `]` attr-dict `:` type($src) `->` type($result)", results(result))]
+#[mlir::op("amdgpu.transpose_load", format = "$src `[` $srcIndices `]` attr-dict `:` type($src) `->` type($result)", results(result), effects(read(operand = 0)))]
 pub struct TransposeLoadOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -2041,7 +2041,7 @@ pub struct TransposeLoadOp<'a> {
 ///
 ///   %3 = amdgpu.wmma 16x16x4 %matJ * %matK + %matL : vector<2xf32>, vector<2xf32>, vector<8xf32>
 /// ```
-#[mlir::op("amdgpu.wmma", format = "custom<MNKDimensionList>($m, $n, $k) $sourceA `*` $sourceB `+` $destC attr-dict `:` type($sourceA) `,` type($sourceB) `,` type($destC)", results(dest_d))]
+#[mlir::op("amdgpu.wmma", format = "custom<MNKDimensionList>($m, $n, $k) $sourceA `*` $sourceB `+` $destC attr-dict `:` type($sourceA) `,` type($sourceB) `,` type($destC)", results(dest_d), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct WMMAOp<'a> {
     #[slot(source_a_ty, name = "sourceA")]
     pub source_a: ValueId,

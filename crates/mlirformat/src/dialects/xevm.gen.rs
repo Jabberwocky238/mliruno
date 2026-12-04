@@ -43,7 +43,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 ///                   cache_control=#xevm.load_cache_control<Default>}>
 ///                 : (!llvm.ptr<1>, i32, i32, i32, i32, i32) -> vector<8xi16>
 /// ```
-#[mlir::op("xevm.blockload2d", format = "$ptr `,` $base_width `,` $base_height `,` $base_pitch `,` $x `,` $y prop-dict attr-dict `:` functional-type($ptr $base_width $base_height $base_pitch $x $y, $res)", results(res))]
+#[mlir::op("xevm.blockload2d", format = "$ptr `,` $base_width `,` $base_height `,` $base_pitch `,` $x `,` $y prop-dict attr-dict `:` functional-type($ptr $base_width $base_height $base_pitch $x $y, $res)", results(res), effects(read(operand = 0)))]
 pub struct BlockLoad2dOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
@@ -110,7 +110,7 @@ pub struct BlockLoad2dOp<'a> {
 ///                   <{cache_control=#xevm.load_cache_control<L1uc_L2uc_L3uc>}>
 ///                 : (!llvm.ptr<1>) -> vector<4xi16>
 /// ```
-#[mlir::op("xevm.blockload", format = "$ptr prop-dict attr-dict `:` functional-type($ptr, $res)", results(res))]
+#[mlir::op("xevm.blockload", format = "$ptr prop-dict attr-dict `:` functional-type($ptr, $res)", results(res), effects(read(operand = 0)))]
 pub struct BlockLoadOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
@@ -214,7 +214,7 @@ pub struct BlockPrefetch2dOp<'a> {
 ///       cache_control=#xevm.load_cache_control<Default>}>
 ///     : (!llvm.ptr<1>, i32, i32, i32, i32, i32, vector<8xi32>)
 /// ```
-#[mlir::op("xevm.blockstore2d", format = "$ptr `,` $base_width `,` $base_height `,` $base_pitch `,` $x `,` $y `,` $stored_val prop-dict attr-dict `:` `(` qualified(type($ptr)) `,` qualified(type($base_width)) `,` qualified(type($base_height)) `,` qualified(type($base_pitch)) `,` qualified(type($x)) `,` qualified(type($y)) `,` qualified(type($stored_val)) `)`")]
+#[mlir::op("xevm.blockstore2d", format = "$ptr `,` $base_width `,` $base_height `,` $base_pitch `,` $x `,` $y `,` $stored_val prop-dict attr-dict `:` `(` qualified(type($ptr)) `,` qualified(type($base_width)) `,` qualified(type($base_height)) `,` qualified(type($base_pitch)) `,` qualified(type($x)) `,` qualified(type($y)) `,` qualified(type($stored_val)) `)`", effects(write(operand = 0)))]
 pub struct BlockStore2dOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
@@ -278,7 +278,7 @@ pub struct BlockStore2dOp<'a> {
 ///     <{cache_control=#xevm.store_cache_control<L1uc_L2uc_L3uc>}>
 ///     : (!llvm.ptr<1>, vector<4xi16>)
 /// ```
-#[mlir::op("xevm.blockstore", format = "$ptr `,` $val prop-dict attr-dict `:` `(` qualified(type($ptr)) `,` qualified(type($val)) `)`")]
+#[mlir::op("xevm.blockstore", format = "$ptr `,` $val prop-dict attr-dict `:` `(` qualified(type($ptr)) `,` qualified(type($val)) `)`", effects(write(operand = 0)))]
 pub struct BlockStoreOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,

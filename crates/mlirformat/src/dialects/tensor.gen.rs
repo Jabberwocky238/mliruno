@@ -15,7 +15,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 /// // Bitcast from unsigned to signed or signless integer.
 /// %2 = tensor.bitcast %1 : tensor<4xui32> to tensor<4xi32>
 /// ```
-#[mlir::op("tensor.bitcast", format = "$source attr-dict `:` type($source) `to` type($dest)", results(dest))]
+#[mlir::op("tensor.bitcast", format = "$source attr-dict `:` type($source) `to` type($dest)", results(dest), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct BitcastOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -44,7 +44,7 @@ pub struct BitcastOp<'a> {
 /// %4 = tensor.cast %3 : tensor<4x?xf32> to tensor<?x?xf32>
 /// %5 = tensor.cast %4 : tensor<?x?xf32> to tensor<*xf32>
 /// ```
-#[mlir::op("tensor.cast", format = "$source attr-dict `:` type($source) `to` type($dest)", results(dest))]
+#[mlir::op("tensor.cast", format = "$source attr-dict `:` type($source) `to` type($dest)", results(dest), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CastOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -69,7 +69,7 @@ pub struct CastOp<'a> {
 /// %b = tensor.collapse_shape %a [[0, 1], [2]]
 ///     : tensor<?x?x?xf32> into tensor<?x?xf32>
 /// ```
-#[mlir::op("tensor.collapse_shape", format = "$src $reassociation attr-dict `:` type($src) `into` type($result)", results(result))]
+#[mlir::op("tensor.collapse_shape", format = "$src $reassociation attr-dict `:` type($src) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CollapseShapeOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -99,7 +99,7 @@ pub struct CollapseShapeOp<'a> {
 /// %0 = tensor.concat dim(1) %0, %1, %2 :
 ///     (tensor<3x?xf32>, tensor<3x2xf32>, tensor<3x?xf32) -> tensor<3x10xf32>
 /// ```
-#[mlir::op("tensor.concat", format = "`dim` `(` $dim `)` $inputs attr-dict `:` functional-type($inputs, $result)", results(result))]
+#[mlir::op("tensor.concat", format = "`dim` `(` $dim `)` $inputs attr-dict `:` functional-type($inputs, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ConcatOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,
@@ -132,7 +132,7 @@ pub struct ConcatOp<'a> {
 /// %x = "tensor.dim"(%A, %c0) : (tensor<4x?xf32>, index) -> index
 /// %y = "tensor.dim"(%A, %c1) : (tensor<4x?xf32>, index) -> index
 /// ```
-#[mlir::op("tensor.dim", format = "attr-dict $source `,` $index `:` type($source)", results(result))]
+#[mlir::op("tensor.dim", format = "attr-dict $source `,` $index `:` type($source)", results(result), traits(ConditionallySpeculatable), effects())]
 pub struct DimOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -159,7 +159,7 @@ pub struct DimOp<'a> {
 ///
 /// Note: This op can be lowered to a `bufferization.alloc_tensor`, at which
 /// point it turns into an explicit buffer allocation.
-#[mlir::op("tensor.empty", format = "`(`$dynamicSizes`)` attr-dict `:` type($result)", results(result))]
+#[mlir::op("tensor.empty", format = "`(`$dynamicSizes`)` attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EmptyOp<'a> {
     #[slot(dynamic_sizes_ty, name = "dynamicSizes")]
     pub dynamic_sizes: Vec<ValueId>,
@@ -194,7 +194,7 @@ pub struct EmptyOp<'a> {
 /// %b = tensor.expand_shape %a [[0, 1], [2]] output_shape [%sz0, %sz1, 32]
 ///     : tensor<?x32xf32> into tensor<?x?x32xf32>
 /// ```
-#[mlir::op("tensor.expand_shape", format = "$src $reassociation `output_shape` custom<DynamicIndexList>($output_shape, $static_output_shape) attr-dict `:` type($src) `into` type($result)", results(result))]
+#[mlir::op("tensor.expand_shape", format = "$src $reassociation `output_shape` custom<DynamicIndexList>($output_shape, $static_output_shape) attr-dict `:` type($src) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ExpandShapeOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -222,7 +222,7 @@ pub struct ExpandShapeOp<'a> {
 /// %4 = tensor.extract %t[%1, %2] : tensor<4x4xi32>
 /// %5 = tensor.extract %rt[%1, %2] : tensor<?x?xi32>
 /// ```
-#[mlir::op("tensor.extract", format = "$tensor `[` $indices `]` attr-dict `:` type($tensor)", results(result))]
+#[mlir::op("tensor.extract", format = "$tensor `[` $indices `]` attr-dict `:` type($tensor)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ExtractOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,
@@ -293,7 +293,7 @@ pub struct ExtractOp<'a> {
 /// %3 = tensor.extract_slice %2[%o0, 4, %o2][1, %sz1, 1][1, %st1, 1] :
 ///   tensor<8x16x4xf32> to tensor<1x?xf32>
 /// ```
-#[mlir::op("tensor.extract_slice", format = "$source `` custom<DynamicIndexList>($offsets, $static_offsets) custom<DynamicIndexList>($sizes, $static_sizes) custom<DynamicIndexList>($strides, $static_strides) attr-dict `:` type($source) `to` type($result)", results(result))]
+#[mlir::op("tensor.extract_slice", format = "$source `` custom<DynamicIndexList>($offsets, $static_offsets) custom<DynamicIndexList>($sizes, $static_sizes) custom<DynamicIndexList>($strides, $static_strides) attr-dict `:` type($source) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct ExtractSliceOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -335,7 +335,7 @@ pub struct ExtractSliceOp<'a> {
 ///
 /// [[%a, %b, %c]
 ///  [%d, %e, %f]]
-#[mlir::op("tensor.from_elements", format = "$elements attr-dict `:` type($result)", results(result))]
+#[mlir::op("tensor.from_elements", format = "$elements attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct FromElementsOp<'a> {
     #[slot(elements_ty)]
     pub elements: Vec<ValueId>,
@@ -439,7 +439,7 @@ pub struct FromElementsOp<'a> {
 ///     %out = memref.gather %source[%indices] gather_dims([1]) :
 ///       (memref<4x4xf32>, memref<?x 1xindex>) -> memref<? x memref<4x1xf32>>
 /// ```
-#[mlir::op("tensor.gather", format = "$source `[` $indices `]` `gather_dims` `(` $gather_dims `)` (`unique` $unique^)? attr-dict `:` functional-type($source $indices, $result)", results(result))]
+#[mlir::op("tensor.gather", format = "$source `[` $indices `]` `gather_dims` `(` $gather_dims `)` (`unique` $unique^)? attr-dict `:` functional-type($source $indices, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GatherOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -473,7 +473,7 @@ pub struct GatherOp<'a> {
 ///     yield %elem : f32
 ///   } : tensor<?x3x?f32>
 /// ```
-#[mlir::op("tensor.generate", format = "$dynamicExtents $body attr-dict `:` type($result)", results(result))]
+#[mlir::op("tensor.generate", format = "$dynamicExtents $body attr-dict `:` type($result)", results(result), traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = YieldOp))]
 pub struct GenerateOp<'a> {
     #[slot(dynamic_extents_ty, name = "dynamicExtents")]
     pub dynamic_extents: Vec<ValueId>,
@@ -500,7 +500,7 @@ pub struct GenerateOp<'a> {
 /// %4 = tensor.insert %t into %dest[%1, %2] : tensor<4x4xi32>
 /// %5 = tensor.insert %rt into %dest[%1, %2] : tensor<?x?xi32>
 /// ```
-#[mlir::op("tensor.insert", format = "$scalar `into` $dest `[` $indices `]` attr-dict `:` type($dest)", results(result))]
+#[mlir::op("tensor.insert", format = "$scalar `into` $dest `[` $indices `]` attr-dict `:` type($dest)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct InsertOp<'a> {
     #[slot(scalar_ty)]
     pub scalar: ValueId,
@@ -567,7 +567,7 @@ pub struct InsertOp<'a> {
 /// %3 = tensor.insert_slice %tt into %2[%o0, 4, %o2][1, %sz1, 1][1, %st1, 1] :
 ///   tensor<1x?xf32> into tensor<8x16x4xf32>
 /// ```
-#[mlir::op("tensor.insert_slice", format = "$source `into` $dest `` custom<DynamicIndexList>($offsets, $static_offsets) custom<DynamicIndexList>($sizes, $static_sizes) custom<DynamicIndexList>($strides, $static_strides) attr-dict `:` type($source) `into` type($dest)", results(result))]
+#[mlir::op("tensor.insert_slice", format = "$source `into` $dest `` custom<DynamicIndexList>($offsets, $static_offsets) custom<DynamicIndexList>($sizes, $static_sizes) custom<DynamicIndexList>($strides, $static_strides) attr-dict `:` type($source) `into` type($dest)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct InsertSliceOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -681,7 +681,7 @@ pub struct InsertSliceOp<'a> {
 ///     tensor.yield %pad_value : f32
 ///   } : tensor<2x3xf32> to tensor<2x3xf32>
 /// ```
-#[mlir::op("tensor.pad", format = "$source (`nofold` $nofold^)? `low` `` custom<DynamicIndexList>($low, $static_low) `high` `` custom<DynamicIndexList>($high, $static_high) $region attr-dict `:` type($source) `to` type($result)", results(result))]
+#[mlir::op("tensor.pad", format = "$source (`nofold` $nofold^)? `low` `` custom<DynamicIndexList>($low, $static_low) `high` `` custom<DynamicIndexList>($high, $static_high) $region attr-dict `:` type($source) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, SingleBlock, SingleBlockImplicitTerminator = YieldOp), effects())]
 pub struct PadOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -761,7 +761,7 @@ pub struct PadOp<'a> {
 ///
 /// The same verification discussion and mechanisms apply as for ExtractSliceOp.
 /// Unlike ExtractSliceOp however, there is no need for a specific inference.
-#[mlir::op("tensor.parallel_insert_slice", format = "$source `into` $dest `` custom<DynamicIndexList>($offsets, $static_offsets) custom<DynamicIndexList>($sizes, $static_sizes) custom<DynamicIndexList>($strides, $static_strides) attr-dict `:` type($source) `into` type($dest)")]
+#[mlir::op("tensor.parallel_insert_slice", format = "$source `into` $dest `` custom<DynamicIndexList>($offsets, $static_offsets) custom<DynamicIndexList>($sizes, $static_sizes) custom<DynamicIndexList>($strides, $static_strides) attr-dict `:` type($source) `into` type($dest)", traits(AttrSizedOperandSegments))]
 pub struct ParallelInsertSliceOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -799,7 +799,7 @@ pub struct ParallelInsertSliceOp<'a> {
 /// %0 = tensor.rank %arg0 : tensor<*xf32>
 /// %1 = tensor.rank %arg1 : tensor<?x?xf32>
 /// ```
-#[mlir::op("tensor.rank", format = "$tensor attr-dict `:` type($tensor)", results(result))]
+#[mlir::op("tensor.rank", format = "$tensor attr-dict `:` type($tensor)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct RankOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,
@@ -840,7 +840,7 @@ pub struct RankOp<'a> {
 /// %dst = tensor.reshape %src(%shape)
 ///          : (tensor<*xf32>, tensor<?xi32>) -> tensor<*xf32>
 /// ```
-#[mlir::op("tensor.reshape", format = "$source `(` $shape `)` attr-dict `:` functional-type($source $shape, $result)", results(result))]
+#[mlir::op("tensor.reshape", format = "$source `(` $shape `)` attr-dict `:` functional-type($source $shape, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ReshapeOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -949,7 +949,7 @@ pub struct ReshapeOp<'a> {
 ///       memref<? x memref<4xf32>>
 ///     some_side_effecting_op_writing_into %v, ...: memref<? x memref<4xf32>>
 /// ```
-#[mlir::op("tensor.scatter", format = "$source `into` $dest `[` $indices `]` `scatter_dims` `(` $scatter_dims `)` (`unique` $unique^)? attr-dict `:` functional-type($source $dest $indices, $result)", results(result))]
+#[mlir::op("tensor.scatter", format = "$source `into` $dest `[` $indices `]` `scatter_dims` `(` $scatter_dims `)` (`unique` $unique^)? attr-dict `:` functional-type($source $dest $indices, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ScatterOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -989,7 +989,7 @@ pub struct ScatterOp<'a> {
 /// %n = arith.constant 30 : index
 /// %t = tensor.splat %s[%m, %n] : tensor<?x20x?xf32>
 /// ```
-#[mlir::op("tensor.splat", format = "$input (`[` $dynamicSizes^ `]`)? attr-dict `:` type($aggregate)", results(aggregate))]
+#[mlir::op("tensor.splat", format = "$input (`[` $dynamicSizes^ `]`)? attr-dict `:` type($aggregate)", results(aggregate), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct SplatOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -1007,7 +1007,7 @@ pub struct SplatOp<'a> {
 /// This operation is used to yield a single value from a within a region. It
 /// is used to create dynamically sized tensors
 /// (see `tensor.generate` and `tensor.pad` ops).
-#[mlir::op("tensor.yield", format = "$value attr-dict `:` type($value)")]
+#[mlir::op("tensor.yield", format = "$value attr-dict `:` type($value)", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [GenerateOp, PadOp], IsTerminator, ReturnLike), effects())]
 pub struct YieldOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,

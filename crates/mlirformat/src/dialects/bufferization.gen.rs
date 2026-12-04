@@ -55,7 +55,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 ///
 /// Note: An `alloc_tensor` with a `copy` should also be expressed as an
 /// `alloc_tensor` without `copy`, followed by a `copy_tensor`.
-#[mlir::op("bufferization.alloc_tensor", format = "`(` $dynamic_sizes `)` (`copy` `(` $copy^ `)`)? (`size_hint` `` `=` `` $size_hint^)? attr-dict `:` type($result)", results(result))]
+#[mlir::op("bufferization.alloc_tensor", format = "`(` $dynamic_sizes `)` (`copy` `(` $copy^ `)`)? (`size_hint` `` `=` `` $size_hint^)? attr-dict `:` type($result)", results(result), traits(AttrSizedOperandSegments))]
 pub struct AllocTensorOp<'a> {
     #[slot(dynamic_sizes_ty)]
     pub dynamic_sizes: Vec<ValueId>,
@@ -85,7 +85,7 @@ pub struct AllocTensorOp<'a> {
 /// views or create an actual copy. Mutating the source or result
 /// of the clone operation after the clone operation thus leads to undefined
 /// behavior.
-#[mlir::op("bufferization.clone", format = "$input attr-dict `:` type($input) `to` type($output)", results(output))]
+#[mlir::op("bufferization.clone", format = "$input attr-dict `:` type($input) `to` type($output)", results(output), effects(read(operand = 0), write(result = 0), alloc(result = 0)))]
 pub struct CloneOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -144,7 +144,7 @@ pub struct CloneOp<'a> {
 /// cost in terms of memory space is `O(|memrefs|+|retained|)`. As a result, it
 /// is recommended to place it carefully in the IR such that most operands can
 /// be optimized away by running the `buffer-deallocation-simplification` pass.
-#[mlir::op("bufferization.dealloc", format = "(` ``(` $memrefs^ `:` type($memrefs) `)` `if` ` ` `(` $conditions `)` )? (`retain` ` ` `(` $retained^ `:` type($retained) `)` )? attr-dict", results(updated_conditions))]
+#[mlir::op("bufferization.dealloc", format = "(` ``(` $memrefs^ `:` type($memrefs) `)` `if` ` ` `(` $conditions `)` )? (`retain` ` ` `(` $retained^ `:` type($retained) `)` )? attr-dict", results(updated_conditions), traits(AttrSizedOperandSegments))]
 pub struct DeallocOp<'a> {
     #[slot(memrefs_ty)]
     pub memrefs: Vec<ValueId>,
@@ -207,7 +207,7 @@ pub struct DeallocTensorOp<'a> {
 /// The `read_only` attribute can optionally be set, indicating to the
 /// bufferization that the buffer returned by this op (or an alias created from
 /// the returned buffer) will not be written to.
-#[mlir::op("bufferization.to_buffer", format = "$tensor (`read_only` $read_only^)? attr-dict `:` type($tensor) `to` type($buffer)", results(buffer))]
+#[mlir::op("bufferization.to_buffer", format = "$tensor (`read_only` $read_only^)? attr-dict `:` type($tensor) `to` type($buffer)", results(buffer), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType, SameOperandsAndResultShape), effects())]
 pub struct ToBufferOp<'a> {
     #[slot(tensor_ty)]
     pub tensor: ValueId,
@@ -266,7 +266,7 @@ pub struct ToBufferOp<'a> {
 /// bufferization. If there are non-bufferizable ops in the IR and
 /// `allowUnknownOps` is set, they may be part of the resulting IR and not fold
 /// away. However, such IR is no longer bufferizable with One-Shot Bufferize.
-#[mlir::op("bufferization.to_tensor", format = "$buffer (`restrict` $restrict^)? (`writable` $writable^)? attr-dict `:` type($buffer) `to` type($result)", results(result))]
+#[mlir::op("bufferization.to_tensor", format = "$buffer (`restrict` $restrict^)? (`writable` $writable^)? attr-dict `:` type($buffer) `to` type($result)", results(result), traits(SameOperandsAndResultElementType, SameOperandsAndResultShape), effects(read(operand = 0)))]
 pub struct ToTensorOp<'a> {
     #[slot(buffer_ty)]
     pub buffer: ValueId,

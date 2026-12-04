@@ -63,7 +63,7 @@ pub struct AndOp<'a> {
 ///
 /// } > ^successor
 /// ```
-#[mlir::op("wasmssa.block", format = "(`(`$inputs^`)` `:` type($inputs))? attr-dict `:` $body `>` $target")]
+#[mlir::op("wasmssa.block", format = "(`(`$inputs^`)` `:` type($inputs))? attr-dict `:` $body `>` $target", traits(IsTerminator))]
 pub struct BlockOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,
@@ -89,7 +89,7 @@ pub struct BlockOp<'a> {
 /// ```mlir
 /// wasmssa.block_return
 /// ```
-#[mlir::op("wasmssa.block_return", format = "($inputs^ `:` type($inputs))? attr-dict")]
+#[mlir::op("wasmssa.block_return", format = "($inputs^ `:` type($inputs))? attr-dict", traits(IsTerminator))]
 pub struct BlockReturnOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,
@@ -105,7 +105,7 @@ pub struct BlockReturnOp<'a> {
 /// ```mlir
 /// wasmssa.branch_if %a to level 0 with args(%b : i32) else ^bb1
 /// ```
-#[mlir::op("wasmssa.branch_if", format = "$condition `to` `level` $exitLevel (`with` `args` `(`$inputs^ `:` type($inputs)`)`)? `else` $elseSuccessor attr-dict")]
+#[mlir::op("wasmssa.branch_if", format = "$condition `to` `level` $exitLevel (`with` `args` `(`$inputs^ `:` type($inputs)`)`)? `else` $elseSuccessor attr-dict", traits(IsTerminator))]
 pub struct BranchIfOp<'a> {
     #[slot(condition_ty)]
     pub condition: ValueId,
@@ -161,7 +161,7 @@ pub struct ClzOp<'a> {
 /// // Example of floating point constant
 /// %b = wasmssa.const 9.000000e+00 : f64
 /// ```
-#[mlir::op("wasmssa.const", format = "$value attr-dict", results(result))]
+#[mlir::op("wasmssa.const", format = "$value attr-dict", results(result), traits(ConstantExprOpTrait))]
 pub struct ConstOp<'a> {
     pub value: Attribute<'a>,
     #[dtype(of = value)]
@@ -470,7 +470,7 @@ pub struct FuncImportOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("wasmssa.func")]
+#[mlir::op("wasmssa.func", traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove))]
 pub struct FuncOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -547,7 +547,7 @@ pub struct GeUIOp<'a> {
 /// // Gets the value of `@global_0` and stores its value in %a
 /// %a = wasmssa.global_get @global_0 : i32
 /// ```
-#[mlir::op("wasmssa.global_get", format = "$global attr-dict `:` type($global_val)", results(global_val))]
+#[mlir::op("wasmssa.global_get", format = "$global attr-dict `:` type($global_val)", results(global_val), traits(ConstantExprOpTrait))]
 pub struct GlobalGetOp<'a> {
     pub global: Attribute<'a>,
     pub global_val: Type<'a>,
@@ -625,7 +625,7 @@ pub struct GtUIOp<'a> {
 /// ```
 ///
 /// Generic form only (directive `custom<ElseRegion>`).
-#[mlir::op("wasmssa.if")]
+#[mlir::op("wasmssa.if", traits(IsTerminator))]
 pub struct IfOp<'a> {
     #[slot(condition_ty)]
     pub condition: ValueId,
@@ -772,7 +772,7 @@ pub struct LocalTeeOp<'a> {
 ///
 /// } > ^successor
 /// ```
-#[mlir::op("wasmssa.loop", format = "(`(`$inputs^`)` `:` type($inputs))? attr-dict `:` $body `>` $target")]
+#[mlir::op("wasmssa.loop", format = "(`(`$inputs^`)` `:` type($inputs))? attr-dict `:` $body `>` $target", traits(IsTerminator))]
 pub struct LoopOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,
@@ -1070,7 +1070,7 @@ pub struct RemUIOp<'a> {
 }
 
 /// `wasmssa.return`: Return from the current function frame
-#[mlir::op("wasmssa.return", format = "attr-dict ($operands^ `:` type($operands))?")]
+#[mlir::op("wasmssa.return", format = "attr-dict ($operands^ `:` type($operands))?", traits(IsTerminator))]
 pub struct ReturnOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,

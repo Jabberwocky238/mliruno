@@ -8,7 +8,7 @@ use crate::ValueId;
 use core::fmt::{self, Write};
 
 /// `ptr.get_metadata %p : t` (PtrOps.td): the result `!ptr.ptr_metadata<t>`
-#[mlir::op("ptr.get_metadata", custom, results(result))]
+#[mlir::op("ptr.get_metadata", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GetMetadataOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
@@ -45,7 +45,7 @@ fn metadata_of<'a>(t: &Type<'_>) -> Option<Type<'a>> {
 }
 
 /// `ptr.from_ptr %p [metadata %m] : t -> u` (PtrOps.td): the metadata `!ptr.ptr_metadata<u>`
-#[mlir::op("ptr.from_ptr", custom, results(result))]
+#[mlir::op("ptr.from_ptr", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct FromPtrOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,

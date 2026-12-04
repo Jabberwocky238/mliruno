@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use core::fmt::{self, Write};
 
 /// `shape.assuming %w -> (types) { .. } {attrs}`: the terminator left out where nothing is yielded
-#[mlir::op("shape.assuming", custom, results(results))]
+#[mlir::op("shape.assuming", custom, results(results), traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::shape::AssumingYieldOp))]
 pub struct AssumingOp<'a> {
     #[slot(witness_ty)]
     pub witness: ValueId,
@@ -53,7 +53,7 @@ impl Parse for AssumingOp<'_> {
 
 /// `shape.const_shape [1, 2] : tensor<2xindex>` (Shape.cpp): the extents of the `dense<..>` index
 /// tensor the op holds
-#[mlir::op("shape.const_shape", custom, results(result))]
+#[mlir::op("shape.const_shape", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
 pub struct ConstShapeOp<'a> {
     pub shape: Attribute<'a>,
     pub result: Type<'a>,
@@ -117,7 +117,7 @@ impl Parse for ConstShapeOp<'_> {
 
 /// `shape.reduce(%shape, %a, %b) : t -> (u, v) { ^bb0(..): .. } {attrs}` (Shape.cpp): the init
 /// values the result types, `, ` after the shape even with none
-#[mlir::op("shape.reduce", custom, results(result))]
+#[mlir::op("shape.reduce", custom, results(result), traits(SingleBlock, SingleBlockImplicitTerminator = crate::dialects::shape::YieldOp))]
 pub struct ReduceOp<'a> {
     #[slot(shape_ty)]
     pub shape: ValueId,

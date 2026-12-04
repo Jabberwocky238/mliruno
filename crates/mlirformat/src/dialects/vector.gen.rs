@@ -15,7 +15,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 /// op can be used to calculate the step in vector-length agnostic (VLA) loops.
 /// Right now we only support one contiguous set of scalable dimensions, all of
 /// them grouped and scaled with the value returned by 'vscale'.
-#[mlir::op("vector.vscale", format = "attr-dict", results(res))]
+#[mlir::op("vector.vscale", format = "attr-dict", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VectorScaleOp<'a> {
     #[dtype(is = index)]
     pub res: Type<'a>,
@@ -43,7 +43,7 @@ pub struct VectorScaleOp<'a> {
 /// // Example casting of 0-D vectors.
 /// %7 = vector.bitcast %6 : vector<f32> to vector<i32>
 /// ```
-#[mlir::op("vector.bitcast", format = "$source attr-dict `:` type($source) `to` type($result)", results(result))]
+#[mlir::op("vector.bitcast", format = "$source attr-dict `:` type($source) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct BitCastOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -83,7 +83,7 @@ pub struct BitCastOp<'a> {
 /// %1 = vector.broadcast %0 : f32 to vector<16xf32>
 /// %2 = vector.broadcast %1 : vector<16xf32> to vector<4x16xf32>
 /// ```
-#[mlir::op("vector.broadcast", format = "$source attr-dict `:` type($source) `to` type($vector)", results(vector))]
+#[mlir::op("vector.broadcast", format = "$source attr-dict `:` type($source) `to` type($vector)", results(vector), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct BroadcastOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -135,7 +135,7 @@ pub struct BroadcastOp<'a> {
 /// vector.compressstore %base[%i, %j], %mask, %value
 ///   : memref<?x?xf32>, vector<16xi1>, vector<16xf32>
 /// ```
-#[mlir::op("vector.compressstore", format = "$base `[` $indices `]` `,` $mask `,` $valueToStore attr-dict `:` type($base) `,` type($mask) `,` type($valueToStore)")]
+#[mlir::op("vector.compressstore", format = "$base `[` $indices `]` `,` $mask `,` $valueToStore attr-dict `:` type($base) `,` type($mask) `,` type($valueToStore)", effects(write(operand = 0)))]
 pub struct CompressStoreOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,
@@ -186,7 +186,7 @@ pub struct CompressStoreOp<'a> {
 ///         2 | 1    1    0
 ///         3 | 0    0    0
 /// ```
-#[mlir::op("vector.constant_mask", format = "$mask_dim_sizes attr-dict `:` qualified(type($result))", results(result))]
+#[mlir::op("vector.constant_mask", format = "$mask_dim_sizes attr-dict `:` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ConstantMaskOp<'a> {
     #[attr(dense = "i64")]
     pub mask_dim_sizes: Attribute<'a>,
@@ -307,7 +307,7 @@ pub struct ConstantMaskOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("vector.contract", results(result))]
+#[mlir::op("vector.contract", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ContractionOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -355,7 +355,7 @@ pub struct ContractionOp<'a> {
 ///         2 | 1    1    0
 ///         3 | 0    0    0
 /// ```
-#[mlir::op("vector.create_mask", format = "$mask_dim_sizes attr-dict `:` qualified(type($result))", results(result))]
+#[mlir::op("vector.create_mask", format = "$mask_dim_sizes attr-dict `:` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CreateMaskOp<'a> {
     #[slot(mask_dim_sizes_ty)]
     pub mask_dim_sizes: Vec<ValueId>,
@@ -393,7 +393,7 @@ pub struct CreateMaskOp<'a> {
 /// %10, %11 = vector.deinterleave %f
 ///            : vector<2x4x[6]xf64> -> vector<2x4x[3]xf64>
 /// ```
-#[mlir::op("vector.deinterleave", format = "$source attr-dict `:` type($source) `->` type($res1)", results(res1, res2))]
+#[mlir::op("vector.deinterleave", format = "$source attr-dict `:` type($source) `->` type($res1)", results(res1, res2), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct DeinterleaveOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -447,7 +447,7 @@ pub struct DeinterleaveOp<'a> {
 /// %1 = vector.expandload %base[%i, %j], %mask, %pass_thru
 ///    : memref<?x?xf32>, vector<16xi1>, vector<16xf32> into vector<16xf32>
 /// ```
-#[mlir::op("vector.expandload", format = "$base `[` $indices `]` `,` $mask `,` $pass_thru attr-dict `:` type($base) `,` type($mask) `,` type($pass_thru) `into` type($result)", results(result))]
+#[mlir::op("vector.expandload", format = "$base `[` $indices `]` `,` $mask `,` $pass_thru attr-dict `:` type($base) `,` type($mask) `,` type($pass_thru) `into` type($result)", results(result), effects(read(operand = 0)))]
 pub struct ExpandLoadOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,
@@ -487,7 +487,7 @@ pub struct ExpandLoadOp<'a> {
 /// %5 = vector.extract %0[2, %b]: vector<16xf32> from vector<4x8x16xf32>
 /// %6 = vector.extract %10[-1, %c]: f32 from vector<4x16xf32>
 /// ```
-#[mlir::op("vector.extract", format = "$source `` custom<DynamicIndexList>($dynamic_position, $static_position) attr-dict `:` type($result) `from` type($source)", results(result))]
+#[mlir::op("vector.extract", format = "$source `` custom<DynamicIndexList>($dynamic_position, $static_position) attr-dict `:` type($result) `from` type($source)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ExtractOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -526,7 +526,7 @@ pub struct ExtractOp<'a> {
 /// ```
 ///
 /// TODO: Implement support for poison indices.
-#[mlir::op("vector.extract_strided_slice", format = "$source attr-dict `:` type($source) `to` qualified(type($result))", results(result))]
+#[mlir::op("vector.extract_strided_slice", format = "$source attr-dict `:` type($source) `to` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ExtractStridedSliceOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -552,7 +552,7 @@ pub struct ExtractStridedSliceOp<'a> {
 /// ```mlir
 /// %3 = vector.fma %0, %1, %2: vector<8x16xf32>
 /// ```
-#[mlir::op("vector.fma", format = "$lhs `,` $rhs `,` $acc attr-dict `:` type($lhs)", results(result))]
+#[mlir::op("vector.fma", format = "$lhs `,` $rhs `,` $acc attr-dict `:` type($lhs)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise, Scalarizable, Tensorizable, Vectorizable), effects())]
 pub struct FMAOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,
@@ -590,7 +590,7 @@ pub struct FMAOp<'a> {
 /// %3 = vector.from_elements %f1, %f2, %f3, %f4, %f5, %f6 : vector<3x1x2xf32>
 /// // [[[%f1, %f2]], [[%f3, %f4]], [[%f5, %f6]]]
 /// ```
-#[mlir::op("vector.from_elements", format = "$elements attr-dict `:` type($dest)", results(dest))]
+#[mlir::op("vector.from_elements", format = "$elements attr-dict `:` type($dest)", results(dest), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct FromElementsOp<'a> {
     #[slot(elements_ty)]
     pub elements: Vec<ValueId>,
@@ -657,7 +657,7 @@ pub struct FromElementsOp<'a> {
 /// %1 = vector.gather %base[%i, %j][%v], %mask, %pass_thru
 ///    : memref<16x16xf32>, vector<16xi32>, vector<16xi1>, vector<16xf32> into vector<16xf32>
 /// ```
-#[mlir::op("vector.gather", format = "$base `[` $offsets `]` `[` $indices `]` `,` $mask `,` $pass_thru attr-dict `:` type($base) `,` type($indices) `,` type($mask) `,` type($pass_thru) `into` type($result)", results(result))]
+#[mlir::op("vector.gather", format = "$base `[` $offsets `]` `[` $indices `]` `,` $mask `,` $pass_thru attr-dict `:` type($base) `,` type($indices) `,` type($mask) `,` type($pass_thru) `into` type($result)", results(result), effects(read(operand = 0)))]
 pub struct GatherOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,
@@ -700,7 +700,7 @@ pub struct GatherOp<'a> {
 /// %12 = vector.insert %4, %10[2, %b] : vector<16xf32> into vector<4x8x16xf32>
 /// %13 = vector.insert %20, %1[-1, %c] : f32 into vector<4x16xf32>
 /// ```
-#[mlir::op("vector.insert", format = "$valueToStore `,` $dest custom<DynamicIndexList>($dynamic_position, $static_position) attr-dict `:` type($valueToStore) `into` type($dest)", results(result))]
+#[mlir::op("vector.insert", format = "$valueToStore `,` $dest custom<DynamicIndexList>($dynamic_position, $static_position) attr-dict `:` type($valueToStore) `into` type($dest)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct InsertOp<'a> {
     #[slot(value_to_store_ty, name = "valueToStore")]
     pub value_to_store: ValueId,
@@ -736,7 +736,7 @@ pub struct InsertOp<'a> {
 ///     {offsets = [0, 0, 2], strides = [1, 1]}:
 ///   vector<2x4xf32> into vector<16x4x8xf32>
 /// ```
-#[mlir::op("vector.insert_strided_slice", format = "$valueToStore `,` $dest attr-dict `:` type($valueToStore) `into` type($dest)", results(result))]
+#[mlir::op("vector.insert_strided_slice", format = "$valueToStore `,` $dest attr-dict `:` type($valueToStore) `into` type($dest)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct InsertStridedSliceOp<'a> {
     #[slot(value_to_store_ty, name = "valueToStore")]
     pub value_to_store: ValueId,
@@ -774,7 +774,7 @@ pub struct InsertStridedSliceOp<'a> {
 /// %3 = vector.interleave %g, %h : vector<[4]xi32> -> vector<[8]xi32>
 /// %4 = vector.interleave %i, %j : vector<2x4x[2]xf64> -> vector<2x4x[4]xf64>
 /// ```
-#[mlir::op("vector.interleave", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `->` type($result)", results(result))]
+#[mlir::op("vector.interleave", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct InterleaveOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -852,7 +852,7 @@ pub struct InterleaveOp<'a> {
 /// load operation. It must be a positive power of 2. The operation must access
 /// memory at an address aligned to this boundary. Violating this requirement
 /// triggers immediate undefined behavior.
-#[mlir::op("vector.load", format = "$base `[` $indices `]` attr-dict `:` type($base) `,` type($result)", results(result))]
+#[mlir::op("vector.load", format = "$base `[` $indices `]` attr-dict `:` type($base) `,` type($result)", results(result), effects(read(operand = 0)))]
 pub struct LoadOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,
@@ -923,7 +923,7 @@ pub struct LoadOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("vector.mask", results(results))]
+#[mlir::op("vector.mask", results(results), traits(HasRecursiveMemoryEffects, NoRegionArguments, SingleBlock, SingleBlockImplicitTerminator = YieldOp))]
 pub struct MaskOp<'a> {
     #[slot(mask_ty)]
     pub mask: ValueId,
@@ -976,7 +976,7 @@ pub struct MaskOp<'a> {
 /// load operation. It must be a positive power of 2. The operation must access
 /// memory at an address aligned to this boundary. Violating this requirement
 /// triggers immediate undefined behavior.
-#[mlir::op("vector.maskedload", format = "$base `[` $indices `]` `,` $mask `,` $pass_thru attr-dict `:` type($base) `,` type($mask) `,` type($pass_thru) `into` type($result)", results(result))]
+#[mlir::op("vector.maskedload", format = "$base `[` $indices `]` `,` $mask `,` $pass_thru attr-dict `:` type($base) `,` type($mask) `,` type($pass_thru) `into` type($result)", results(result), effects(read(operand = 0)))]
 pub struct MaskedLoadOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,
@@ -1036,7 +1036,7 @@ pub struct MaskedLoadOp<'a> {
 /// store operation. It must be a positive power of 2. The operation must access
 /// memory at an address aligned to this boundary. Violating this requirement
 /// triggers immediate undefined behavior.
-#[mlir::op("vector.maskedstore", format = "$base `[` $indices `]` `,` $mask `,` $valueToStore attr-dict `:` type($base) `,` type($mask) `,` type($valueToStore)")]
+#[mlir::op("vector.maskedstore", format = "$base `[` $indices `]` `,` $mask `,` $valueToStore attr-dict `:` type($base) `,` type($mask) `,` type($valueToStore)", effects(write(operand = 0)))]
 pub struct MaskedStoreOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,
@@ -1071,7 +1071,7 @@ pub struct MaskedStoreOp<'a> {
 /// %2 = vector.multi_reduction <add>, %1, %acc1 [0, 1] :
 ///   vector<4x16xf32> to f32
 /// ```
-#[mlir::op("vector.multi_reduction", format = "$kind `,` $source `,` $acc attr-dict $reduction_dims `:` type($source) `to` type($dest)", results(dest))]
+#[mlir::op("vector.multi_reduction", format = "$kind `,` $source `,` $acc attr-dict $reduction_dims `:` type($source) `to` type($dest)", results(dest), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct MultiDimReductionOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -1134,7 +1134,7 @@ pub struct MultiDimReductionOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("vector.outerproduct", results(result))]
+#[mlir::op("vector.outerproduct", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct OuterProductOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -1194,7 +1194,7 @@ pub struct OuterProductOp<'a> {
 /// ```mlir
 /// vector.print str "Hello, World!"
 /// ```
-#[mlir::op("vector.print", format = "($source^ `:` type($source))? oilist( `str` $stringLiteral | `punctuation` $punctuation) attr-dict")]
+#[mlir::op("vector.print", format = "($source^ `:` type($source))? oilist( `str` $stringLiteral | `punctuation` $punctuation) attr-dict", effects(write(op)))]
 pub struct PrintOp<'a> {
     #[slot(source_ty)]
     pub source: Vec<ValueId>,
@@ -1226,7 +1226,7 @@ pub struct PrintOp<'a> {
 ///
 /// %4 = vector.reduction <mul>, %0, %1 : vector<16xf32> into f32
 /// ```
-#[mlir::op("vector.reduction", format = "$kind `,` $vector (`,` $acc^)? (`fastmath` `` $fastmath^)? attr-dict `:` type($vector) `into` type($dest)", results(dest))]
+#[mlir::op("vector.reduction", format = "$kind `,` $vector (`,` $acc^)? (`fastmath` `` $fastmath^)? attr-dict `:` type($vector) `into` type($dest)", results(dest), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ReductionOp<'a> {
     #[slot(vector_ty)]
     pub vector: ValueId,
@@ -1262,7 +1262,7 @@ pub struct ReductionOp<'a> {
 /// ```mlir
 /// %1 = vector.scalable.extract %0[5] : vector<4xf32> from vector<[16]xf32>
 /// ```
-#[mlir::op("vector.scalable.extract", format = "$source `[` $pos `]` attr-dict `:` type($result) `from` type($source)", results(result))]
+#[mlir::op("vector.scalable.extract", format = "$source `[` $pos `]` attr-dict `:` type($result) `from` type($source)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ScalableExtractOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -1298,7 +1298,7 @@ pub struct ScalableExtractOp<'a> {
 /// ```mlir
 /// %2 = vector.scalable.insert %0, %1[5] : vector<4xf32> into vector<[16]xf32>
 /// ```
-#[mlir::op("vector.scalable.insert", format = "$valueToStore `,` $dest `[` $pos `]` attr-dict `:` type($valueToStore) `into` type($dest)", results(result))]
+#[mlir::op("vector.scalable.insert", format = "$valueToStore `,` $dest `[` $pos `]` attr-dict `:` type($valueToStore) `into` type($dest)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ScalableInsertOp<'a> {
     #[slot(value_to_store_ty, name = "valueToStore")]
     pub value_to_store: ValueId,
@@ -1325,7 +1325,7 @@ pub struct ScalableInsertOp<'a> {
 /// %1:2 = vector.scan <add>, %0, %acc {inclusive = false, reduction_dim = 1 : i64} :
 ///   vector<4x8x16x32xf32>, vector<4x16x32xf32>
 /// ```
-#[mlir::op("vector.scan", format = "$kind `,` $source `,` $initial_value attr-dict `:` type($source) `,` type($initial_value)", results(dest, accumulated_value))]
+#[mlir::op("vector.scan", format = "$kind `,` $source `,` $initial_value attr-dict `:` type($source) `,` type($initial_value)", results(dest, accumulated_value), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ScanOp<'a> {
     #[slot(dest)]
     pub source: ValueId,
@@ -1385,7 +1385,7 @@ pub struct ScanOp<'a> {
 /// vector.scatter %base[%i, %j][%v], %mask, %value
 ///     : memref<16x16xf32>, vector<16xi32>, vector<16xi1>, vector<16xf32>
 /// ```
-#[mlir::op("vector.scatter", format = "$base `[` $offsets `]` `[` $indices `]` `,` $mask `,` $valueToStore attr-dict `:` type($base) `,` type($indices) `,` type($mask) `,` type($valueToStore) (`->` type($result)^)?", results(result))]
+#[mlir::op("vector.scatter", format = "$base `[` $offsets `]` `[` $indices `]` `,` $mask `,` $valueToStore attr-dict `:` type($base) `,` type($indices) `,` type($mask) `,` type($valueToStore) (`->` type($result)^)?", results(result), effects(write(operand = 0)))]
 pub struct ScatterOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,
@@ -1429,7 +1429,7 @@ pub struct ScatterOp<'a> {
 /// // with 2 scalable dimensions (number of which must be preserved).
 /// %3 = vector.shape_cast %2 : vector<[2]x3x[4]xi8> to vector<3x[1]x[8]xi8>
 /// ```
-#[mlir::op("vector.shape_cast", format = "$source attr-dict `:` type($source) `to` type($result)", results(result))]
+#[mlir::op("vector.shape_cast", format = "$source attr-dict `:` type($source) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ShapeCastOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -1456,7 +1456,7 @@ pub struct ShapeCastOp<'a> {
 /// %2 = vector.step : vector<258xi8>    // [0, 1, .., 255, 0, 1]
 /// %3 = vector.step : vector<[4]xindex> // [0, 1, .., <vscale * 4 - 1>]
 /// ```
-#[mlir::op("vector.step", format = "attr-dict `:` type($result)", results(result))]
+#[mlir::op("vector.step", format = "attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct StepOp<'a> {
     pub result: Type<'a>,
 }
@@ -1527,7 +1527,7 @@ pub struct StepOp<'a> {
 /// store operation. It must be a positive power of 2. The operation must access
 /// memory at an address aligned to this boundary. Violating this requirement
 /// triggers immediate undefined behavior.
-#[mlir::op("vector.store", format = "$valueToStore `,` $base `[` $indices `]` attr-dict `:` type($base) `,` type($valueToStore)")]
+#[mlir::op("vector.store", format = "$valueToStore `,` $base `[` $indices `]` attr-dict `:` type($base) `,` type($valueToStore)", effects(write(operand = 1)))]
 pub struct StoreOp<'a> {
     #[slot(value_to_store_ty, name = "valueToStore")]
     pub value_to_store: ValueId,
@@ -1583,7 +1583,7 @@ pub struct StoreOp<'a> {
 /// // %0#4 = %v3[2, 0, 0]
 /// // %0#5 = %v3[2, 0, 1]
 /// ```
-#[mlir::op("vector.to_elements", format = "$source attr-dict `:` type($source)", results(elements))]
+#[mlir::op("vector.to_elements", format = "$source attr-dict `:` type($source)", results(elements), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ToElementsOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -1777,7 +1777,7 @@ pub struct ToElementsOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("vector.transfer_read", results(vector))]
+#[mlir::op("vector.transfer_read", results(vector), traits(AttrSizedOperandSegments, ConditionallySpeculatable), effects(custom))]
 pub struct TransferReadOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,
@@ -1897,7 +1897,7 @@ pub struct TransferReadOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("vector.transfer_write", results(result))]
+#[mlir::op("vector.transfer_write", results(result), traits(AttrSizedOperandSegments, ConditionallySpeculatable), effects(custom))]
 pub struct TransferWriteOp<'a> {
     #[slot(value_to_store_ty, name = "valueToStore")]
     pub value_to_store: ValueId,
@@ -1942,7 +1942,7 @@ pub struct TransferWriteOp<'a> {
 ///    [d, e, f] ]  ->    [b, e],
 ///                       [c, f] ]
 /// ```
-#[mlir::op("vector.transpose", format = "$vector `,` $permutation attr-dict `:` type($vector) `to` type($result)", results(result))]
+#[mlir::op("vector.transpose", format = "$vector `,` $permutation attr-dict `:` type($vector) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TransposeOp<'a> {
     #[slot(vector_ty)]
     pub vector: ValueId,
@@ -1966,7 +1966,7 @@ pub struct TransposeOp<'a> {
 /// %A  = memref.alloc() : memref<5x4x3xf32>
 /// %VA = vector.type_cast %A : memref<5x4x3xf32> to memref<vector<5x4x3xf32>>
 /// ```
-#[mlir::op("vector.type_cast", format = "$memref attr-dict `:` type($memref) `to` type($result)", results(result))]
+#[mlir::op("vector.type_cast", format = "$memref attr-dict `:` type($memref) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TypeCastOp<'a> {
     #[slot(memref_ty)]
     pub memref: ValueId,
@@ -1983,7 +1983,7 @@ pub struct TypeCastOp<'a> {
 /// parent operation's results.
 /// If the parent operation defines no value the vector.yield may be omitted
 /// when printing the region.
-#[mlir::op("vector.yield", format = "attr-dict ($operands^ `:` type($operands))?")]
+#[mlir::op("vector.yield", format = "attr-dict ($operands^ `:` type($operands))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, ReturnLike), effects())]
 pub struct YieldOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,

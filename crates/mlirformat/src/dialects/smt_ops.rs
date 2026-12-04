@@ -11,7 +11,7 @@ use core::fmt::{self, Write};
 
 /// `smt.eq %a, %b : t` (SMTOps.cpp `parseSameOperandTypeVariadicToBoolOp`): the operands' one
 /// type once
-#[mlir::op("smt.eq", custom, results(result))]
+#[mlir::op("smt.eq", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameTypeOperands), effects())]
 pub struct EqOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,
@@ -44,7 +44,7 @@ impl Parse for EqOp<'_> {
 }
 
 /// `smt.distinct %a, %b : t`, as `smt.eq`
-#[mlir::op("smt.distinct", custom, results(result))]
+#[mlir::op("smt.distinct", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameTypeOperands), effects())]
 pub struct DistinctOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

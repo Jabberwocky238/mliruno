@@ -84,7 +84,7 @@ pub struct AllocNbarrierOp<'a> {
 /// - `layout`: [optional] An attribute that identifies the operation as an anchor,
 ///   enabling users to assign a layout that governs distribution at the subgroup
 ///   and/or lane level. Only valid at workgroup and subgroup levels.
-#[mlir::op("xegpu.atomic_rmw", format = "$kind $tensorDesc `,` $mask `,` $value attr-dict `:` qualified(type($tensorDesc)) `,` type($mask) `,` type($value) `->` type($result)", results(result))]
+#[mlir::op("xegpu.atomic_rmw", format = "$kind $tensorDesc `,` $mask `,` $value attr-dict `:` qualified(type($tensorDesc)) `,` type($mask) `,` type($value) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(read(op), write(op)))]
 pub struct AtomicRMWOp<'a> {
     #[slot(tensor_desc_ty, name = "tensorDesc")]
     pub tensor_desc: ValueId,
@@ -127,7 +127,7 @@ pub struct AtomicRMWOp<'a> {
 ///           target_layout = #xegpu.layout<sg_layout = [8, 8], sg_data = [16, 16]>}>
 ///       : vector<128x128xf16>
 /// ```
-#[mlir::op("xegpu.convert_layout", format = "$source prop-dict attr-dict `:` type($source)", results(result))]
+#[mlir::op("xegpu.convert_layout", format = "$source prop-dict attr-dict `:` type($source)", results(result), effects(read(op), write(op)))]
 pub struct ConvertLayoutOp<'a> {
     #[slot(result)]
     pub source: ValueId,
@@ -160,7 +160,7 @@ pub struct ConvertLayoutOp<'a> {
 ///     : memref<4096xi8, 3>
 ///       -> !xegpu.mem_desc<32x64xf16, #xegpu.mem_layout<stride = [1, 32], block = [16, 16]>>
 /// ```
-#[mlir::op("xegpu.create_mem_desc", format = "$source prop-dict attr-dict `` `:` type($source) `->` qualified(type($mem_desc))", results(mem_desc))]
+#[mlir::op("xegpu.create_mem_desc", format = "$source prop-dict attr-dict `` `:` type($source) `->` qualified(type($mem_desc))", results(mem_desc), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CreateMemDescOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -217,7 +217,7 @@ pub struct CreateMemDescOp<'a> {
 /// %c1 = arith.constant 1 : index
 /// %1 = xegpu.create_nd_tdesc %0, shape:[%h, %w], strides:[%w, %c1]: ui64 -> TensorDesc<8x16xf32>
 /// ```
-#[mlir::op("xegpu.create_nd_tdesc", format = "$source `` (`,` `shape` `:` custom<DynamicIndexList>($shape, $const_shape)^ `,` `strides``:` custom<DynamicIndexList>($strides, $const_strides))? attr-dict `:` type($source) `->` qualified(type($TensorDesc))", results(tensor_desc))]
+#[mlir::op("xegpu.create_nd_tdesc", format = "$source `` (`,` `shape` `:` custom<DynamicIndexList>($shape, $const_shape)^ `,` `strides``:` custom<DynamicIndexList>($strides, $const_strides))? attr-dict `:` type($source) `->` qualified(type($TensorDesc))", results(tensor_desc), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct CreateNdDescOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -287,7 +287,7 @@ pub struct CreateNdDescOp<'a> {
 ///   operation as anchor for operands A, B, and the accumulator/result, enabling users to assign layouts
 ///   that govern distribution at the subgroup and/or lane level. Only valid at workgroup and subgroup
 ///   level.
-#[mlir::op("xegpu.dpas_mx", format = "$a `,` $b (`,` $acc^)? (`scale_a` `=` $scale_a^)? (`scale_b` `=` $scale_b^)? attr-dict `:` functional-type($a $b $acc $scale_a $scale_b, $result)", results(result))]
+#[mlir::op("xegpu.dpas_mx", format = "$a `,` $b (`,` $acc^)? (`scale_a` `=` $scale_a^)? (`scale_b` `=` $scale_b^)? attr-dict `:` functional-type($a $b $acc $scale_a $scale_b, $result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct DpasMxOp<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -381,7 +381,7 @@ pub struct DpasMxOp<'a> {
 ///   %d = xegpu.dpas %a, %b, %c
 ///       : vector<4x8x16xf16>, vector<4x16x16xf16>, vector<4x8x16xf32> -> vector<4x8x16xf32>
 /// ```
-#[mlir::op("xegpu.dpas", format = "$lhs `,` $rhs (`,` $acc^)? attr-dict `:` type($lhs)`,` type($rhs) (`,` type($acc)^)? `->` type($result)", results(result))]
+#[mlir::op("xegpu.dpas", format = "$lhs `,` $rhs (`,` $acc^)? attr-dict `:` type($lhs)`,` type($rhs) (`,` type($acc)^)? `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct DpasOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -497,7 +497,7 @@ pub struct InitNbarrierOp<'a> {
 ///                            l3_hint = #xegpu.cache_hint<uncached>}>
 ///         : memref<128xf32>, vector<1xindex>, vector<1xi1> -> vector<8xf32>
 /// ```
-#[mlir::op("xegpu.load", format = "$source `[` $offsets `]` `,` $mask prop-dict attr-dict `:` qualified(type($source)) `,` qualified(type($offsets)) `,` qualified(type($mask)) `->` type($value)", results(value))]
+#[mlir::op("xegpu.load", format = "$source `[` $offsets `]` `,` $mask prop-dict attr-dict `:` qualified(type($source)) `,` qualified(type($offsets)) `,` qualified(type($mask)) `->` type($value)", results(value), effects(read(op)))]
 pub struct LoadGatherOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -555,7 +555,7 @@ pub struct LoadGatherOp<'a> {
 ///       : !xegpu.mem_desc<128x128xf16, #xegpu.mem_layout<stride = [1, 128], block = [16, 16]>>
 ///       , index, index -> vector<128x128xf16>
 /// ```
-#[mlir::op("xegpu.load_matrix", format = "$mem_desc `` custom<DynamicIndexList>($offsets, $const_offsets) prop-dict attr-dict `` `:` type($mem_desc, $offsets) `->` qualified(type($res))", results(res))]
+#[mlir::op("xegpu.load_matrix", format = "$mem_desc `` custom<DynamicIndexList>($offsets, $const_offsets) prop-dict attr-dict `` `:` type($mem_desc, $offsets) `->` qualified(type($res))", results(res), effects(read(op)))]
 pub struct LoadMatrixOp<'a> {
     #[slot(mem_desc_ty)]
     pub mem_desc: ValueId,
@@ -643,7 +643,7 @@ pub struct LoadMatrixOp<'a> {
 ///   %result = xegpu.load_nd %tdesc[0, 0, 0] <{l1_hint = #xegpu.cache_hint<cached>}>
 ///     : !xegpu.tensor_desc<4x8x16xf16> -> vector<4x8x16xf16>
 /// ```
-#[mlir::op("xegpu.load_nd", format = "$TensorDesc `` custom<DynamicIndexList>($offsets, $const_offsets) prop-dict attr-dict `:` qualified(type($TensorDesc)) `->` type($value)", results(value))]
+#[mlir::op("xegpu.load_nd", format = "$TensorDesc `` custom<DynamicIndexList>($offsets, $const_offsets) prop-dict attr-dict `:` qualified(type($TensorDesc)) `->` type($value)", results(value), effects(read(op)))]
 pub struct LoadNdOp<'a> {
     #[slot(tensor_desc_ty, name = "TensorDesc")]
     pub tensor_desc: ValueId,
@@ -880,7 +880,7 @@ pub struct PrefetchOp<'a> {
 ///             layout = #xegpu.layout<sg_layout = [4, 8], sg_data = [32, 16]> }>
 ///       : vector<128x128xf16>, !xegpu.mem_desc<128x128xf16>>, index, index
 /// ```
-#[mlir::op("xegpu.store_matrix", format = "$data `,` $mem_desc `` custom<DynamicIndexList>($offsets, $const_offsets) prop-dict attr-dict `` `:` type($data, $mem_desc, $offsets)")]
+#[mlir::op("xegpu.store_matrix", format = "$data `,` $mem_desc `` custom<DynamicIndexList>($offsets, $const_offsets) prop-dict attr-dict `` `:` type($data, $mem_desc, $offsets)", effects(write(op)))]
 pub struct StoreMatrixOp<'a> {
     #[slot(data_ty)]
     pub data: ValueId,
@@ -962,7 +962,7 @@ pub struct StoreMatrixOp<'a> {
 ///   xegpu.store_nd %value, %tdesc[0, 0, 0] <{l1_hint = #xegpu.cache_hint<write_back>}>
 ///     : vector<4x8x16xf16>, !xegpu.tensor_desc<4x8x16xf16>
 /// ```
-#[mlir::op("xegpu.store_nd", format = "$value `,` $TensorDesc `` custom<DynamicIndexList>($offsets, $const_offsets) prop-dict attr-dict `:` type($value) `,` qualified(type($TensorDesc))")]
+#[mlir::op("xegpu.store_nd", format = "$value `,` $TensorDesc `` custom<DynamicIndexList>($offsets, $const_offsets) prop-dict attr-dict `:` type($value) `,` qualified(type($TensorDesc))", effects(write(op)))]
 pub struct StoreNdOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -1048,7 +1048,7 @@ pub struct StoreNdOp<'a> {
 ///                            l3_hint = #xegpu.cache_hint<write_through>}>
 ///         : vector<8xf32>, memref<256xf32>, vector<1xindex>, vector<1xi1>
 /// ```
-#[mlir::op("xegpu.store", format = "$value `,` $dest `[` $offsets `]` `,` $mask prop-dict attr-dict `:` qualified(type($value)) `,` qualified(type($dest)) `,` qualified(type($offsets)) `,` qualified(type($mask))")]
+#[mlir::op("xegpu.store", format = "$value `,` $dest `[` $offsets `]` `,` $mask prop-dict attr-dict `:` qualified(type($value)) `,` qualified(type($dest)) `,` qualified(type($offsets)) `,` qualified(type($mask))", effects(write(op)))]
 pub struct StoreScatterOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -1086,7 +1086,7 @@ pub struct StoreScatterOp<'a> {
 /// ```mlir
 ///   %res = xegpu.truncf %src : vector<16xf16> -> vector<16xf8E5M2>
 /// ```
-#[mlir::op("xegpu.truncf", format = "$source attr-dict `:` qualified(type($source)) `->` qualified(type($result))", results(result))]
+#[mlir::op("xegpu.truncf", format = "$source attr-dict `:` qualified(type($source)) `->` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TruncfOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

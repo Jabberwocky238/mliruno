@@ -90,7 +90,7 @@ pub enum MatchCmpIPredicate {
 ///   transform.yield %arg0 : !transform.any_op
 /// }
 /// ```
-#[mlir::op("transform.alternatives", format = "($scope^ `:` type($scope))? (`->` type($results)^)? attr-dict-with-keyword $alternatives", results(results))]
+#[mlir::op("transform.alternatives", format = "($scope^ `:` type($scope))? (`->` type($results)^)? attr-dict-with-keyword $alternatives", results(results), traits(IsIsolatedFromAbove, PossibleTopLevelTransformOpTrait, SingleBlock, SingleBlockImplicitTerminator = YieldOp), effects(custom))]
 pub struct AlternativesOp<'a> {
     #[slot(scope_ty)]
     pub scope: Vec<ValueId>,
@@ -110,7 +110,7 @@ pub struct AlternativesOp<'a> {
 /// Produces a silenceable failure if the length of the parameter payload does
 /// not match the length of the target payload. Does not consume the provided
 /// handles.
-#[mlir::op("transform.annotate", format = "$target $name attr-dict (`=` $param^)?`:` type($target) (`,` type($param)^)?")]
+#[mlir::op("transform.annotate", format = "$target $name attr-dict (`=` $param^)?`:` type($target) (`,` type($param)^)?", effects(custom))]
 pub struct AnnotateOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -139,7 +139,7 @@ pub struct ApplyCanonicalizationPatternsOp<'a> {
 /// necessary. Note that this can lead to situations where a handle, that was
 /// previously mapped to multiple distinct (but equivalent) operations, is now
 /// mapped to the same operation multiple times.
-#[mlir::op("transform.apply_cse", format = "`to` $target attr-dict `:` type($target)")]
+#[mlir::op("transform.apply_cse", format = "`to` $target attr-dict `:` type($target)", traits(ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait), effects(custom))]
 pub struct ApplyCommonSubexpressionEliminationOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -189,7 +189,7 @@ pub struct ApplyCommonSubexpressionEliminationOp<'a> {
 ///
 /// This transform produces a silenceable failure if the dialect conversion was
 /// unsuccessful or the tracking listener failed to find a replacement op.
-#[mlir::op("transform.apply_conversion_patterns", format = "`to` $target $patterns (`with` `type_converter` $default_type_converter_region^)? attr-dict `:` type($target)")]
+#[mlir::op("transform.apply_conversion_patterns", format = "`to` $target $patterns (`with` `type_converter` $default_type_converter_region^)? attr-dict `:` type($target)", traits(HasOnlyGraphRegion, NoTerminator, ReportTrackingListenerFailuresOpTrait, SingleBlock), effects(custom))]
 pub struct ApplyConversionPatternsOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -215,7 +215,7 @@ pub struct ApplyConversionPatternsOp<'a> {
 ///
 /// This transform reads the target handle and modifies the payload. Note that
 /// this transform may silently remove payload ops from handles.
-#[mlir::op("transform.apply_dce", format = "`to` $target attr-dict `:` type($target)")]
+#[mlir::op("transform.apply_dce", format = "`to` $target attr-dict `:` type($target)", traits(ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait), effects(custom))]
 pub struct ApplyDeadCodeEliminationOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -232,7 +232,7 @@ pub struct ApplyDeadCodeEliminationOp<'a> {
 /// to each loop of the loop nest, starting with the inner-most loop.
 ///
 /// This transform reads the target handle and modifies the payload.
-#[mlir::op("transform.apply_licm", format = "`to` $target attr-dict `:` type($target)")]
+#[mlir::op("transform.apply_licm", format = "`to` $target attr-dict `:` type($target)", traits(ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait), effects(custom))]
 pub struct ApplyLoopInvariantCodeMotionOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -267,7 +267,7 @@ pub struct ApplyLoopInvariantCodeMotionOp<'a> {
 /// This transform also produces a silenceable failure if the pattern
 /// application did not converge within the default number of
 /// iterations/rewrites of the greedy pattern rewrite driver.
-#[mlir::op("transform.apply_patterns", format = "`to` $target $patterns attr-dict `:` type($target)")]
+#[mlir::op("transform.apply_patterns", format = "`to` $target $patterns attr-dict `:` type($target)", traits(HasOnlyGraphRegion, NoTerminator, ReportTrackingListenerFailuresOpTrait, SingleBlock, TransformEachOpTrait), effects(custom))]
 pub struct ApplyPatternsOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -314,7 +314,7 @@ pub struct ApplyPatternsOp<'a> {
 /// that they operate on, so the target op is guaranteed to still exist. The
 /// target handle is invalidated because a pass may arbitrarily modify the body
 /// of targeted ops.
-#[mlir::op("transform.apply_registered_pass", format = "$pass_name (`with` `options` `=` custom<ApplyRegisteredPassOptions>($options, $dynamic_options)^)? `to` $target attr-dict `:` functional-type($target $dynamic_options, $result)", results(result))]
+#[mlir::op("transform.apply_registered_pass", format = "$pass_name (`with` `options` `=` custom<ApplyRegisteredPassOptions>($options, $dynamic_options)^)? `to` $target attr-dict `:` functional-type($target $dynamic_options, $result)", results(result), effects(custom))]
 pub struct ApplyRegisteredPassOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -341,7 +341,7 @@ pub struct ApplyToLLVMConversionPatternsOp<'a> {
     pub dialect_name: Attribute<'a>,
 }
 
-#[mlir::op("transform.cast", format = "$input attr-dict `:` type($input) `to` type($output)", results(output))]
+#[mlir::op("transform.cast", format = "$input attr-dict `:` type($input) `to` type($output)", results(output), traits(TransformEachOpTrait), effects(custom))]
 pub struct CastOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -367,7 +367,7 @@ pub struct CastOp<'a> {
 ///
 /// The operation succeeds unless the matcher sequence produced a definite
 /// failure for any invocation.
-#[mlir::op("transform.collect_matching", format = "$matcher `in` $root attr-dict `:` functional-type($root, $results)", results(results))]
+#[mlir::op("transform.collect_matching", format = "$matcher `in` $root attr-dict `:` functional-type($root, $results)", results(results), effects(custom))]
 pub struct CollectMatchingOp<'a> {
     #[slot(root_ty)]
     pub root: ValueId,
@@ -440,7 +440,7 @@ pub struct CollectMatchingOp<'a> {
 /// the resulting handle is associated with an empty payload. The operation
 /// produces a definite failure if any of the applied matchers or actions
 /// produced a definite failure.
-#[mlir::op("transform.foreach_match", format = "oilist( `restrict_root` $restrict_root | `flatten_results` $flatten_results ) `in` $root (`,` $forwarded_inputs^)? custom<ForeachMatchSymbols>($matchers, $actions) attr-dict `:` functional-type($root $forwarded_inputs, $updated $forwarded_outputs)", results(updated, forwarded_outputs))]
+#[mlir::op("transform.foreach_match", format = "oilist( `restrict_root` $restrict_root | `flatten_results` $flatten_results ) `in` $root (`,` $forwarded_inputs^)? custom<ForeachMatchSymbols>($matchers, $actions) attr-dict `:` functional-type($root $forwarded_inputs, $updated $forwarded_outputs)", results(updated, forwarded_outputs), effects(custom))]
 pub struct ForeachMatchOp<'a> {
     #[slot(root_ty)]
     pub root: ValueId,
@@ -488,7 +488,7 @@ pub struct ForeachMatchOp<'a> {
 /// sequence fails immediately with the same failure, leaving the payload IR in
 /// a potentially invalid state, i.e., this operation offers no transformation
 /// rollback capabilities.
-#[mlir::op("transform.foreach", format = "$targets oilist(`with_zip_shortest` $with_zip_shortest) `:` type($targets) (`->` type($results)^)? $body attr-dict", results(results))]
+#[mlir::op("transform.foreach", format = "$targets oilist(`with_zip_shortest` $with_zip_shortest) `:` type($targets) (`->` type($results)^)? $body attr-dict", results(results), traits(SingleBlock, SingleBlockImplicitTerminator = YieldOp), effects(custom))]
 pub struct ForeachOp<'a> {
     #[slot(targets_ty)]
     pub targets: Vec<ValueId>,
@@ -507,7 +507,7 @@ pub struct ForeachOp<'a> {
 /// a definite failure.
 /// The return handle points to the consuming operations operations, which can
 /// be empty.
-#[mlir::op("transform.get_consumers_of_result", format = "$target `[` $result_number `]` attr-dict `:` functional-type($target, $consumers)", results(consumers))]
+#[mlir::op("transform.get_consumers_of_result", format = "$target `[` $result_number `]` attr-dict `:` functional-type($target, $consumers)", results(consumers), traits(NavigationTransformOpTrait), effects(custom))]
 pub struct GetConsumersOfResult<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -524,7 +524,7 @@ pub struct GetConsumersOfResult<'a> {
 ///
 /// This transform produces a silenceable failure if the targeted value is a
 /// block argument.
-#[mlir::op("transform.get_defining_op", format = "$target attr-dict `:` functional-type($target, $result)", results(result))]
+#[mlir::op("transform.get_defining_op", format = "$target attr-dict `:` functional-type($target, $result)", results(result), traits(NavigationTransformOpTrait), effects(custom))]
 pub struct GetDefiningOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -547,7 +547,7 @@ pub struct GetDefiningOp<'a> {
 /// This transform produces a silenceable failure if any of the operand indices
 /// exceeds the number of operands in the target. It reads the target handle and
 /// produces the result handle.
-#[mlir::op("transform.get_operand", format = "$target `[`custom<TransformMatchDims>($raw_position_list, $is_inverted, $is_all)`]` attr-dict `:` functional-type($target, $result)", results(result))]
+#[mlir::op("transform.get_operand", format = "$target `[`custom<TransformMatchDims>($raw_position_list, $is_inverted, $is_all)`]` attr-dict `:` functional-type($target, $result)", results(result), traits(NavigationTransformOpTrait), effects(custom))]
 pub struct GetOperandOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -584,7 +584,7 @@ pub struct GetOperandOp<'a> {
 /// If any of the given Payload IR ops has no such suitable parent, then:
 ///   - if `allow_empty_results` is set, the result handle is empty
 ///   - otherwise, the transformation produces a silenceable failure.
-#[mlir::op("transform.get_parent_op", format = "$target attr-dict `:` functional-type($target, $parent)", results(parent))]
+#[mlir::op("transform.get_parent_op", format = "$target attr-dict `:` functional-type($target, $parent)", results(parent), traits(NavigationTransformOpTrait), effects(custom))]
 pub struct GetParentOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -606,7 +606,7 @@ pub struct GetParentOp<'a> {
 /// a block argument), the transform produces a silenceable failure.
 /// The return handle points to only the subset of successfully produced
 /// computational operations, which can be empty.
-#[mlir::op("transform.get_producer_of_operand", format = "$target `[` $operand_number `]` attr-dict `:` functional-type($target, $producer)", results(producer))]
+#[mlir::op("transform.get_producer_of_operand", format = "$target `[` $operand_number `]` attr-dict `:` functional-type($target, $producer)", results(producer), traits(NavigationTransformOpTrait), effects(custom))]
 pub struct GetProducerOfOperand<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -638,7 +638,7 @@ pub struct GetProducerOfOperand<'a> {
 /// This transform produces a silenceable failure if any of the result indices
 /// exceeds the number of results returned by the target. It reads the target
 /// handle and produces the result handle.
-#[mlir::op("transform.get_result", format = "$target `[`custom<TransformMatchDims>($raw_position_list, $is_inverted, $is_all)`]` attr-dict `:` functional-type($target, $result)", results(result))]
+#[mlir::op("transform.get_result", format = "$target `[`custom<TransformMatchDims>($raw_position_list, $is_inverted, $is_all)`]` attr-dict `:` functional-type($target, $result)", results(result), traits(NavigationTransformOpTrait), effects(custom))]
 pub struct GetResultOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -656,7 +656,7 @@ pub struct GetResultOp<'a> {
 /// type(s) of the value(s) associated with the operand handle.
 ///
 /// This transform never fails.
-#[mlir::op("transform.get_type", format = "(`elemental` $elemental^)? $value attr-dict `:`functional-type($value, $type_param)", results(type_param))]
+#[mlir::op("transform.get_type", format = "(`elemental` $elemental^)? $value attr-dict `:`functional-type($value, $type_param)", results(type_param), effects(custom))]
 pub struct GetTypeOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -683,7 +683,7 @@ pub struct GetTypeOp<'a> {
 /// immediately regardless of the mode. The objects associated with the results
 /// of this operation are the same as those associated with the operands of the
 /// `transform.yield` in the referenced named sequence.
-#[mlir::op("transform.include", format = "$target `failures` `(` $failure_propagation_mode `)``(` $operands `)` attr-dict `:` functional-type($operands, $results)", results(results))]
+#[mlir::op("transform.include", format = "$target `failures` `(` $failure_propagation_mode `)``(` $operands `)` attr-dict `:` functional-type($operands, $results)", results(results), effects(custom))]
 pub struct IncludeOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
@@ -699,7 +699,7 @@ pub struct IncludeOp<'a> {
 /// `transform.match.operation_empty`: Matches if the handle is not associated to any op
 ///
 /// Succeeds if the handle is not associated to any op.
-#[mlir::op("transform.match.operation_empty", format = "$operand_handle attr-dict `:` type($operand_handle)")]
+#[mlir::op("transform.match.operation_empty", format = "$operand_handle attr-dict `:` type($operand_handle)", traits(AtMostOneOpMatcherOpTrait), effects(custom))]
 pub struct MatchOperationEmptyOp<'a> {
     #[slot(operand_handle_ty)]
     pub operand_handle: ValueId,
@@ -713,7 +713,7 @@ pub struct MatchOperationEmptyOp<'a> {
 ///
 /// If more than one payload operation is associated with the operand handle,
 /// produces a definite failure.
-#[mlir::op("transform.match.operation_name", format = "$operand_handle $op_names attr-dict `:` type($operand_handle)")]
+#[mlir::op("transform.match.operation_name", format = "$operand_handle $op_names attr-dict `:` type($operand_handle)", traits(SingleOpMatcherOpTrait), effects(custom))]
 pub struct MatchOperationNameOp<'a> {
     #[slot(operand_handle_ty)]
     pub operand_handle: ValueId,
@@ -727,7 +727,7 @@ pub struct MatchOperationNameOp<'a> {
 /// parameters relate as specified by the predicate (greater than, less than,
 /// equal to, or their combinations). Comparison treats all values as signed.
 /// Produces a silenceable failure otherwise.
-#[mlir::op("transform.match.param.cmpi", format = "$predicate $param `,` $reference attr-dict `:` type($param)")]
+#[mlir::op("transform.match.param.cmpi", format = "$predicate $param `,` $reference attr-dict `:` type($param)", traits(SameTypeOperands), effects(custom))]
 pub struct MatchParamCmpIOp<'a> {
     #[slot(param_ty)]
     pub param: ValueId,
@@ -748,7 +748,7 @@ pub struct MatchParamCmpIOp<'a> {
 /// `deduplicate` is set, do not add the given Payload IR operation, value, or
 /// parameter more than once to the final list regardless of it coming from the
 /// same or different handles. Consumes the operands and produces a new handle.
-#[mlir::op("transform.merge_handles", format = "(`deduplicate` $deduplicate^)? $handles attr-dict `:` type($result)", results(result))]
+#[mlir::op("transform.merge_handles", format = "(`deduplicate` $deduplicate^)? $handles attr-dict `:` type($result)", results(result), traits(SameOperandsAndResultType), effects(custom))]
 pub struct MergeHandlesOp<'a> {
     #[slot(result)]
     pub handles: Vec<ValueId>,
@@ -783,7 +783,7 @@ pub struct MergeHandlesOp<'a> {
 /// but recursion is *not* allowed.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("transform.named_sequence")]
+#[mlir::op("transform.named_sequence", traits(IsIsolatedFromAbove), effects(custom))]
 pub struct NamedSequenceOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -802,7 +802,7 @@ pub struct NamedSequenceOp<'a> {
 /// associated with the argument.
 ///
 /// Always succeeds.
-#[mlir::op("transform.num_associations", format = "$handle attr-dict `:` functional-type($handle, $num)", results(num))]
+#[mlir::op("transform.num_associations", format = "$handle attr-dict `:` functional-type($handle, $num)", results(num), traits(ParamProducerTransformOpTrait), effects(custom))]
 pub struct NumAssociationsOp<'a> {
     #[slot(handle_ty)]
     pub handle: ValueId,
@@ -816,7 +816,7 @@ pub struct NumAssociationsOp<'a> {
 /// list containing the given attribute. The operation itself always succeeds,
 /// but the general association check may fail if the parameter type does not
 /// accept the given kind of attribute as valid.
-#[mlir::op("transform.param.constant", format = "$value attr-dict `->` type($param)", results(param))]
+#[mlir::op("transform.param.constant", format = "$value attr-dict `->` type($param)", results(param), traits(ParamProducerTransformOpTrait), effects(custom))]
 pub struct ParamConstantOp<'a> {
     pub value: Attribute<'a>,
     pub param: Type<'a>,
@@ -828,7 +828,7 @@ pub struct ParamConstantOp<'a> {
 /// storage location for information between multiple transform invocations.
 ///
 /// The operations contained in this payload must satisfy the normal forms specified by the `normal_forms` attribute.
-#[mlir::op("transform.payload", format = "attr-dict-with-keyword $body")]
+#[mlir::op("transform.payload", format = "attr-dict-with-keyword $body", traits(NoRegionArguments, NoTerminator))]
 pub struct PayloadOp<'a> {
     pub normal_forms: Attribute<'a>,
     pub body: RegionId,
@@ -851,7 +851,7 @@ pub struct PayloadOp<'a> {
 ///   printing within the full module.
 /// * `skip_regions` -- does not print regions of operations when the unit
 ///   attribute is specified.
-#[mlir::op("transform.print", format = "$target attr-dict (`:` type($target)^)?")]
+#[mlir::op("transform.print", format = "$target attr-dict (`:` type($target)^)?", effects(custom))]
 pub struct PrintOp<'a> {
     #[slot(target_ty)]
     pub target: Vec<ValueId>,
@@ -885,7 +885,7 @@ pub struct PrintOp<'a> {
 /// MergeHandlesOp may be used to deduplicate the associated list of payload IR
 /// ops when necessary. Furthermore, a combination of ReplicateOp and
 /// MergeHandlesOp can be used to construct arbitrary lists with repetitions.
-#[mlir::op("transform.replicate", format = "`num` `(` $pattern `)` $handles attr-dict `:` type($pattern) `,` type($handles)", results(replicated))]
+#[mlir::op("transform.replicate", format = "`num` `(` $pattern `)` $handles attr-dict `:` type($pattern) `,` type($handles)", results(replicated), effects(custom))]
 pub struct ReplicateOp<'a> {
     #[slot(pattern_ty)]
     pub pattern: ValueId,
@@ -908,7 +908,7 @@ pub struct ReplicateOp<'a> {
 /// The result payload ops are in the same relative order as the targeted ops.
 /// This transform op reads the `target` handle and produces the `result`
 /// handle. It reads the payload, but does not modify it.
-#[mlir::op("transform.select", format = "$op_name `in` $target attr-dict `:` functional-type($target, $result)", results(result))]
+#[mlir::op("transform.select", format = "$op_name `in` $target attr-dict `:` functional-type($target, $result)", results(result), traits(NavigationTransformOpTrait), effects(custom))]
 pub struct SelectOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -966,7 +966,7 @@ pub struct SelectOp<'a> {
 /// The body of the sequence terminates with an implicit or explicit
 /// `transform.yield` op. The operands of the terminator are returned as the
 /// results of the sequence op.
-#[mlir::op("transform.sequence", format = "custom<SequenceOpOperands>($root, type($root), $extra_bindings, type($extra_bindings)) (`->` type($results)^)? `failures` `(` $failure_propagation_mode `)` attr-dict-with-keyword $body", results(results))]
+#[mlir::op("transform.sequence", format = "custom<SequenceOpOperands>($root, type($root), $extra_bindings, type($extra_bindings)) (`->` type($results)^)? `failures` `(` $failure_propagation_mode `)` attr-dict-with-keyword $body", results(results), traits(AttrSizedOperandSegments, PossibleTopLevelTransformOpTrait, SingleBlock, SingleBlockImplicitTerminator = YieldOp), effects(custom))]
 pub struct SequenceOp<'a> {
     #[slot(root_ty)]
     pub root: Vec<ValueId>,
@@ -1004,7 +1004,7 @@ pub struct SequenceOp<'a> {
 /// anything. It also succeeds if `handle` is empty and
 /// `pass_through_empty_handle` is set to "true", regardless of
 /// `fail_on_payload_too_small`.
-#[mlir::op("transform.split_handle", format = "$handle attr-dict `:` functional-type($handle, $results)", results(results))]
+#[mlir::op("transform.split_handle", format = "$handle attr-dict `:` functional-type($handle, $results)", results(results), traits(FunctionalStyleTransformOpTrait), effects(custom))]
 pub struct SplitHandleOp<'a> {
     #[slot(handle_ty)]
     pub handle: ValueId,
@@ -1029,7 +1029,7 @@ pub struct SplitHandleOp<'a> {
 /// op.
 ///
 /// This transform reads the target handle.
-#[mlir::op("transform.verify", format = "$target attr-dict `:` type($target)")]
+#[mlir::op("transform.verify", format = "$target attr-dict `:` type($target)", traits(ReportTrackingListenerFailuresOpTrait, TransformEachOpTrait), effects(custom))]
 pub struct VerifyOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -1041,7 +1041,7 @@ pub struct VerifyOp<'a> {
 /// This terminator operation yields operation handles from regions of the
 /// transform IR ops back to the containing op. It is not itself associated with
 /// any transformation on the payload IR and is used for flow purposes only.
-#[mlir::op("transform.yield", format = "$operands attr-dict (`:` type($operands)^)?")]
+#[mlir::op("transform.yield", format = "$operands attr-dict (`:` type($operands)^)?", traits(IsTerminator), effects(custom))]
 pub struct YieldOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,

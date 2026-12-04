@@ -6,14 +6,14 @@ use core::fmt::{self, Write};
 
 use crate::{Attribute, FunctionType, NamedAttr, Op, Parse, Print, Parser, Printer, R, Reborrow, RegionId, Str, Type, ValueId, mlir};
 
-#[mlir::op("func.return", format = "attr-dict ($operands^ `:` type($operands))?")]
+#[mlir::op("func.return", format = "attr-dict ($operands^ `:` type($operands))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [FuncOp], IsTerminator, MemRefsNormalizable, ReturnLike), effects())]
 pub struct Return<'a> {
     #[slot(types)]
     pub operands: Vec<ValueId>,
     pub types: Vec<Type<'a>>,
 }
 
-#[mlir::op("func.call", format = "$callee `(` $operands `)` attr-dict `:` functional-type($operands, $results)", results(results))]
+#[mlir::op("func.call", format = "$callee `(` $operands `)` attr-dict `:` functional-type($operands, $results)", results(results), traits(MemRefsNormalizable))]
 pub struct Call<'a> {
     pub callee: Attribute<'a>,
     #[slot(arg_types)]
@@ -25,7 +25,7 @@ pub struct Call<'a> {
     pub results: Vec<Type<'a>>,
 }
 
-#[mlir::op("func.func", custom)]
+#[mlir::op("func.func", custom, traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove))]
 pub struct FuncOp<'a> {
     pub sym_name: String,
     #[attr]
@@ -129,7 +129,7 @@ impl Parse for FuncOp<'_> {
     }
 }
 
-#[mlir::op("func.constant", format = "$value attr-dict `:` type($result)", results(result))]
+#[mlir::op("func.constant", format = "$value attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
 pub struct Constant<'a> {
     pub value: Attribute<'a>,
     pub result: Type<'a>,

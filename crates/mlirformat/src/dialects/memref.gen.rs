@@ -52,7 +52,7 @@ pub enum AtomicRMWKind {
 /// alignment assumption holds true. It is intended for optimization purposes,
 /// allowing the compiler to generate more efficient code based on the
 /// alignment assumption. The optimization is best-effort.
-#[mlir::op("memref.assume_alignment", format = "$memref `,` $alignment attr-dict `:` type($memref)", results(result))]
+#[mlir::op("memref.assume_alignment", format = "$memref `,` $alignment attr-dict `:` type($memref)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct AssumeAlignmentOp<'a> {
     #[slot(result)]
     pub memref: ValueId,
@@ -76,7 +76,7 @@ pub struct AssumeAlignmentOp<'a> {
 /// ```mlir
 /// %x = memref.atomic_rmw "addf" %value, %I[%i] : (f32, memref<10xf32>) -> f32
 /// ```
-#[mlir::op("memref.atomic_rmw", format = "$kind $value `,` $memref `[` $indices `]` attr-dict `:` `(` type($value) `,` type($memref) `)` `->` type($result)", results(result))]
+#[mlir::op("memref.atomic_rmw", format = "$kind $value `,` $memref `[` $indices `]` attr-dict `:` `(` type($value) `,` type($memref) `)` `->` type($result)", results(result), effects(read(operand = 2), write(operand = 2)))]
 pub struct AtomicRMWOp<'a> {
     #[slot(result)]
     pub value: ValueId,
@@ -97,7 +97,7 @@ pub struct AtomicRMWOp<'a> {
 ///
 /// "memref.atomic_yield" yields an SSA value from a
 /// GenericAtomicRMWOp region.
-#[mlir::op("memref.atomic_yield", format = "$result attr-dict `:` type($result)")]
+#[mlir::op("memref.atomic_yield", format = "$result attr-dict `:` type($result)", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [crate::dialects::memref_ops::GenericAtomicRMWOp], IsTerminator, ReturnLike), effects())]
 pub struct AtomicYieldOp<'a> {
     #[slot(result_ty)]
     pub result: ValueId,
@@ -115,7 +115,7 @@ pub struct AtomicYieldOp<'a> {
 ///
 /// Source and destination are expected to have the same element type and shape.
 /// Otherwise, the result is undefined. They may have different layouts.
-#[mlir::op("memref.copy", format = "$source `,` $target attr-dict `:` type($source) `to` type($target)")]
+#[mlir::op("memref.copy", format = "$source `,` $target attr-dict `:` type($source) `to` type($target)", traits(SameOperandsElementType, SameOperandsShape), effects(read(operand = 0), write(operand = 1)))]
 pub struct CopyOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -143,7 +143,7 @@ pub struct CopyOp<'a> {
 /// ```mlir
 /// %1, %2 = memref.distinct_objects %a, %b : memref<?xf32>, memref<?xf32>
 /// ```
-#[mlir::op("memref.distinct_objects", format = "$operands attr-dict `:` type($operands)", results(results))]
+#[mlir::op("memref.distinct_objects", format = "$operands attr-dict `:` type($operands)", results(results), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, DistinctObjectsTrait), effects())]
 pub struct DistinctObjectsOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
@@ -191,7 +191,7 @@ pub struct DistinctObjectsOp<'a> {
 /// ```mlir
 /// %0 = memref.load %A[%a, %b] : memref<8x?xi32, #layout, memspace0>
 /// ```
-#[mlir::op("memref.load", format = "$memref `[` $indices `]` attr-dict `:` type($memref)", results(result))]
+#[mlir::op("memref.load", format = "$memref `[` $indices `]` attr-dict `:` type($memref)", results(result), traits(MemRefsNormalizable), effects(read(operand = 0)))]
 pub struct LoadOp<'a> {
     #[slot(memref_ty)]
     pub memref: ValueId,
@@ -249,7 +249,7 @@ pub struct LoadOp<'a> {
 /// %0 = memref.alloc()[%s] {alignment = 8} :
 ///   memref<8x64xf32, affine_map<(d0, d1)[s0] -> ((d0 + s0), d1)>, 1>
 /// ```
-#[mlir::op("memref.alloc", format = "`(`$dynamicSizes`)` (`` `[` $symbolOperands^ `]`)? attr-dict `:` type($memref)", results(memref))]
+#[mlir::op("memref.alloc", format = "`(`$dynamicSizes`)` (`` `[` $symbolOperands^ `]`)? attr-dict `:` type($memref)", results(memref), traits(AttrSizedOperandSegments), effects(alloc(result = 0)))]
 pub struct AllocOp<'a> {
     #[slot(dynamic_sizes_ty, name = "dynamicSizes")]
     pub dynamic_sizes: Vec<ValueId>,
@@ -299,7 +299,7 @@ pub struct AllocOp<'a> {
 /// specified, guarantees alignment at least to that boundary. If not specified,
 /// an alignment on any convenient boundary compatible with the type will be
 /// chosen.
-#[mlir::op("memref.alloca", format = "`(`$dynamicSizes`)` (`` `[` $symbolOperands^ `]`)? attr-dict `:` type($memref)", results(memref))]
+#[mlir::op("memref.alloca", format = "`(`$dynamicSizes`)` (`` `[` $symbolOperands^ `]`)? attr-dict `:` type($memref)", results(memref), traits(AttrSizedOperandSegments), effects(alloc(result = 0, resource = "AutomaticAllocationScopeResource")))]
 pub struct AllocaOp<'a> {
     #[slot(dynamic_sizes_ty, name = "dynamicSizes")]
     pub dynamic_sizes: Vec<ValueId>,
@@ -324,7 +324,7 @@ pub struct AllocaOp<'a> {
 /// ```mlir
 /// memref.alloca_scope.return %value : f32
 /// ```
-#[mlir::op("memref.alloca_scope.return", format = "attr-dict ($results^ `:` type($results))?")]
+#[mlir::op("memref.alloca_scope.return", format = "attr-dict ($results^ `:` type($results))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [crate::dialects::memref_ops::AllocaScopeOp], IsTerminator, ReturnLike), effects())]
 pub struct AllocaScopeReturnOp<'a> {
     #[slot(results_ty)]
     pub results: Vec<ValueId>,
@@ -379,7 +379,7 @@ pub struct AllocaScopeReturnOp<'a> {
 /// // Erase rank information.
 /// %5 = memref.cast %1 : memref<4x?xf32> to memref<*xf32>
 /// ```
-#[mlir::op("memref.cast", format = "$source attr-dict `:` type($source) `to` type($dest)", results(dest))]
+#[mlir::op("memref.cast", format = "$source attr-dict `:` type($source) `to` type($dest)", results(dest), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, MemRefsNormalizable, SameOperandsAndResultShape), effects())]
 pub struct CastOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -428,7 +428,7 @@ pub struct CastOp<'a> {
 ///
 /// Note: This op currently assumes that the inner strides are of the
 /// source/result layout map are the faster-varying ones.
-#[mlir::op("memref.collapse_shape", format = "$src $reassociation attr-dict `:` type($src) `into` type($result)", results(result))]
+#[mlir::op("memref.collapse_shape", format = "$src $reassociation attr-dict `:` type($src) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CollapseShapeOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -450,7 +450,7 @@ pub struct CollapseShapeOp<'a> {
 /// %0 = memref.alloc() : memref<8x64xf32, affine_map<(d0, d1) -> (d0, d1)>, 1>
 /// memref.dealloc %0 : memref<8x64xf32,  affine_map<(d0, d1) -> (d0, d1)>, 1>
 /// ```
-#[mlir::op("memref.dealloc", format = "$memref attr-dict `:` type($memref)")]
+#[mlir::op("memref.dealloc", format = "$memref attr-dict `:` type($memref)", traits(MemRefsNormalizable), effects(free(operand = 0)))]
 pub struct DeallocOp<'a> {
     #[slot(memref_ty)]
     pub memref: ValueId,
@@ -480,7 +480,7 @@ pub struct DeallocOp<'a> {
 /// %x = "memref.dim"(%A, %c0) : (memref<4 x ? x f32>, index) -> index
 /// %y = "memref.dim"(%A, %c1) : (memref<4 x ? x f32>, index) -> index
 /// ```
-#[mlir::op("memref.dim", format = "attr-dict $source `,` $index `:` type($source)", results(result))]
+#[mlir::op("memref.dim", format = "attr-dict $source `,` $index `:` type($source)", results(result), traits(ConditionallySpeculatable, MemRefsNormalizable), effects())]
 pub struct DimOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -570,7 +570,7 @@ pub struct DmaWaitOp<'a> {
 ///
 /// Note: This op currently assumes that the inner strides are of the
 /// source/result layout map are the faster-varying ones.
-#[mlir::op("memref.expand_shape", format = "$src $reassociation `output_shape` custom<DynamicIndexList>($output_shape, $static_output_shape) attr-dict `:` type($src) `into` type($result)", results(result))]
+#[mlir::op("memref.expand_shape", format = "$src $reassociation `output_shape` custom<DynamicIndexList>($output_shape, $static_output_shape) attr-dict `:` type($src) `into` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ExpandShapeOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -605,7 +605,7 @@ pub struct ExpandShapeOp<'a> {
 ///   %2 = llvm.inttoptr %1 : i64 to !llvm.ptr
 ///   call @foo(%2) : (!llvm.ptr) ->()
 /// ```
-#[mlir::op("memref.extract_aligned_pointer_as_index", format = "$source `:` type($source) `->` qualified(type($aligned_pointer)) attr-dict", results(aligned_pointer))]
+#[mlir::op("memref.extract_aligned_pointer_as_index", format = "$source `:` type($source) `->` qualified(type($aligned_pointer)) attr-dict", results(aligned_pointer), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ExtractAlignedPointerAsIndexOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -656,7 +656,7 @@ pub struct ExtractAlignedPointerAsIndexOp<'a> {
 ///       strides: [%strides#0, %strides#1]
 ///     : memref<f32> to memref<?x?xf32, strided<[?, ?], offset:?>>
 /// ```
-#[mlir::op("memref.extract_strided_metadata", format = "$source `:` type($source) `->` type($base_buffer, $offset, $sizes, $strides) attr-dict", results(base_buffer, offset, sizes, strides))]
+#[mlir::op("memref.extract_strided_metadata", format = "$source `:` type($source) `->` type($base_buffer, $offset, $sizes, $strides) attr-dict", results(base_buffer, offset, sizes, strides), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ExtractStridedMetadataOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -682,7 +682,7 @@ pub struct ExtractStridedMetadataOp<'a> {
 /// ```mlir
 /// %x = memref.get_global @foo : memref<2xf32>
 /// ```
-#[mlir::op("memref.get_global", format = "$name `:` type($result) attr-dict", results(result))]
+#[mlir::op("memref.get_global", format = "$name `:` type($result) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GetGlobalOp<'a> {
     pub name: Attribute<'a>,
     pub result: Type<'a>,
@@ -764,7 +764,7 @@ pub struct GlobalOp<'a> {
 /// %6 = memref.memory_space_cast %5
 ///   : memref<*xmemref<?xf32>, 5> to memref<*xmemref<?xf32>, 3>
 /// ```
-#[mlir::op("memref.memory_space_cast", format = "$source attr-dict `:` type($source) `to` type($dest)", results(dest))]
+#[mlir::op("memref.memory_space_cast", format = "$source attr-dict `:` type($source) `to` type($dest)", results(dest), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, MemRefsNormalizable, SameOperandsAndResultElementType, SameOperandsAndResultShape), effects())]
 pub struct MemorySpaceCastOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -782,7 +782,7 @@ pub struct MemorySpaceCastOp<'a> {
 /// %0 = memref.rank %arg0 : memref<*xf32>
 /// %1 = memref.rank %arg1 : memref<?x?xf32>
 /// ```
-#[mlir::op("memref.rank", format = "$memref attr-dict `:` type($memref)", results(result))]
+#[mlir::op("memref.rank", format = "$memref attr-dict `:` type($memref)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct RankOp<'a> {
     #[slot(memref_ty)]
     pub memref: ValueId,
@@ -847,7 +847,7 @@ pub struct RankOp<'a> {
 /// %4 = memref.load %new[%index] : memref<124xf32> // ok
 /// %5 = memref.load %old[%index] : memref<64xf32>  // undefined behavior
 /// ```
-#[mlir::op("memref.realloc", format = "$source (`(` $dynamicResultSize^ `)`)? attr-dict `:` type($source) `to` qualified(type($result))", results(result))]
+#[mlir::op("memref.realloc", format = "$source (`(` $dynamicResultSize^ `)`)? attr-dict `:` type($source) `to` qualified(type($result))", results(result), effects(free(operand = 0), alloc(result = 0)))]
 pub struct ReallocOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -970,7 +970,7 @@ pub struct ReallocOp<'a> {
 /// %dst.sizes = %sizes
 /// %dst.strides = %strides
 /// ```
-#[mlir::op("memref.reinterpret_cast", format = "$source `to` `offset` `` `:` custom<DynamicIndexList>($offsets, $static_offsets) `` `,` `sizes` `` `:` custom<DynamicIndexList>($sizes, $static_sizes) `` `,` `strides` `` `:` custom<DynamicIndexList>($strides, $static_strides) attr-dict `:` type($source) `to` type($result)", results(result))]
+#[mlir::op("memref.reinterpret_cast", format = "$source `to` `offset` `` `:` custom<DynamicIndexList>($offsets, $static_offsets) `` `,` `sizes` `` `:` custom<DynamicIndexList>($sizes, $static_sizes) `` `,` `strides` `` `:` custom<DynamicIndexList>($strides, $static_strides) attr-dict `:` type($source) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, MemRefsNormalizable), effects())]
 pub struct ReinterpretCastOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -1029,7 +1029,7 @@ pub struct ReinterpretCastOp<'a> {
 /// %dst = memref.reshape %src(%shape)
 ///          : (memref<*xf32>, memref<?xi32>) -> memref<*xf32>
 /// ```
-#[mlir::op("memref.reshape", format = "$source `(` $shape `)` attr-dict `:` functional-type($source $shape, $result)", results(result))]
+#[mlir::op("memref.reshape", format = "$source `(` $shape `)` attr-dict `:` functional-type($source $shape, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(read(operand = 1)))]
 pub struct ReshapeOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -1070,7 +1070,7 @@ pub struct ReshapeOp<'a> {
 /// ```mlir
 /// memref.store %val, %A[%a, %b] : memref<8x?xi32, #layout, memspace0>
 /// ```
-#[mlir::op("memref.store", format = "$value `,` $memref `[` $indices `]` attr-dict `:` type($memref)")]
+#[mlir::op("memref.store", format = "$value `,` $memref `[` $indices `]` attr-dict `:` type($memref)", traits(MemRefsNormalizable), effects(write(operand = 1)))]
 pub struct StoreOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -1125,7 +1125,7 @@ pub struct StoreOp<'a> {
 /// %2 = memref.view %0[%offset_1024][%size0, %size1] :
 ///   memref<2048xi8> to memref<?x4x?xf32>
 /// ```
-#[mlir::op("memref.view", format = "$source `[` $byte_shift `]` `` `[` $sizes `]` attr-dict `:` type($source) `to` qualified(type($result))", results(result))]
+#[mlir::op("memref.view", format = "$source `[` $byte_shift `]` `` `[` $sizes `]` attr-dict `:` type($source) `to` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ViewOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,
@@ -1284,7 +1284,7 @@ pub struct ViewOp<'a> {
 /// %1 = memref.subview %0[0, 0, 0] [8, 16, 4] [1, 1, 1]
 ///     : memref<8x16x4xf32> to memref<8x16x4xf32>
 /// ```
-#[mlir::op("memref.subview", format = "$source `` custom<DynamicIndexList>($offsets, $static_offsets) custom<DynamicIndexList>($sizes, $static_sizes) custom<DynamicIndexList>($strides, $static_strides) attr-dict `:` type($source) `to` type($result)", results(result))]
+#[mlir::op("memref.subview", format = "$source `` custom<DynamicIndexList>($offsets, $static_offsets) custom<DynamicIndexList>($sizes, $static_sizes) custom<DynamicIndexList>($strides, $static_strides) attr-dict `:` type($source) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable), effects())]
 pub struct SubViewOp<'a> {
     #[slot(source_ty)]
     pub source: ValueId,

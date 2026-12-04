@@ -4,7 +4,7 @@ use core::fmt::{self, Write};
 
 use crate::{Attribute, NamedAttr, Op, Parse, Print, Parser, Printer, R, RegionId, Type, ValueId, mlir};
 
-#[mlir::op("builtin.module", custom)]
+#[mlir::op("builtin.module", custom, traits(AffineScope, HasOnlyGraphRegion, IsIsolatedFromAbove, NoRegionArguments, NoTerminator, SingleBlock, SymbolTable))]
 pub struct ModuleOp<'a> {
     pub sym_name: Option<String>,
     pub sym_visibility: Option<String>,

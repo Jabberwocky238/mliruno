@@ -218,7 +218,7 @@ pub enum Visibility {
     Protected,
 }
 
-#[mlir::op("llvm.intr.acos", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.acos", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct ACosOp<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -227,7 +227,7 @@ pub struct ACosOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.ashr", format = "(`exact` $isExact^)? $lhs `,` $rhs attr-dict `:` type($res)", results(res))]
+#[mlir::op("llvm.ashr", format = "(`exact` $isExact^)? $lhs `,` $rhs attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct AShrOp<'a> {
     #[slot(res)]
     pub lhs: ValueId,
@@ -238,7 +238,7 @@ pub struct AShrOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.asin", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.asin", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct ASinOp<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -247,7 +247,7 @@ pub struct ASinOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.atan2", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
+#[mlir::op("llvm.intr.atan2", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct ATan2Op<'a> {
     #[slot(res)]
     pub a: ValueId,
@@ -258,7 +258,7 @@ pub struct ATan2Op<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.atan", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.atan", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct ATanOp<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -269,7 +269,7 @@ pub struct ATanOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.abs", results(res))]
+#[mlir::op("llvm.intr.abs", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct AbsOp<'a> {
     #[slot(in_ty, name = "in")]
     pub in_: ValueId,
@@ -279,7 +279,7 @@ pub struct AbsOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.add", format = "$lhs `,` $rhs ($overflowFlags^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("llvm.add", format = "$lhs `,` $rhs ($overflowFlags^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SameOperandsAndResultType), effects())]
 pub struct AddOp<'a> {
     #[slot(res)]
     pub lhs: ValueId,
@@ -290,7 +290,7 @@ pub struct AddOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.addrspacecast", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res))]
+#[mlir::op("llvm.addrspacecast", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct AddrSpaceCastOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -334,7 +334,7 @@ pub struct AddrSpaceCastOp<'a> {
 ///   llvm.return %0 : !llvm.ptr
 /// }
 /// ```
-#[mlir::op("llvm.mlir.addressof", format = "$global_name attr-dict `:` qualified(type($res))", results(res))]
+#[mlir::op("llvm.mlir.addressof", format = "$global_name attr-dict `:` qualified(type($res))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
 pub struct AddressOfOp<'a> {
     pub global_name: Attribute<'a>,
     pub res: Type<'a>,
@@ -376,7 +376,7 @@ pub struct AddressOfOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("llvm.mlir.alias")]
+#[mlir::op("llvm.mlir.alias", traits(IsIsolatedFromAbove, SingleBlock, SingleBlockImplicitTerminator = ReturnOp))]
 pub struct AliasOp<'a> {
     pub alias_type: Attribute<'a>,
     pub sym_name: Attribute<'a>,
@@ -393,7 +393,7 @@ pub struct AliasOp<'a> {
 
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("llvm.alloca", results(res))]
+#[mlir::op("llvm.alloca", results(res), effects(alloc(result = 0, resource = "AutomaticAllocationScopeResource")))]
 pub struct AllocaOp<'a> {
     #[slot(array_size_ty, name = "arraySize")]
     pub array_size: ValueId,
@@ -405,7 +405,7 @@ pub struct AllocaOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.and", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res))]
+#[mlir::op("llvm.and", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct AndOp<'a> {
     #[slot(res)]
     pub lhs: ValueId,
@@ -432,7 +432,7 @@ pub struct Annotation<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.arithmetic.fence", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.arithmetic.fence", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct ArithmeticFenceOp<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -502,14 +502,14 @@ pub struct AtomicRMWOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.bitreverse", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.bitreverse", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct BitReverseOp<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.bitcast", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res))]
+#[mlir::op("llvm.bitcast", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct BitcastOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -537,7 +537,7 @@ pub struct BitcastOp<'a> {
 ///   llvm.return
 /// }
 /// ```
-#[mlir::op("llvm.blockaddress", format = "$block_addr attr-dict `:` qualified(type($res))", results(res))]
+#[mlir::op("llvm.blockaddress", format = "$block_addr attr-dict `:` qualified(type($res))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
 pub struct BlockAddressOp<'a> {
     #[attr(dialect = "llvm.blockaddress")]
     pub block_addr: Attribute<'a>,
@@ -569,7 +569,7 @@ pub struct BlockTagOp<'a> {
     pub tag: Attribute<'a>,
 }
 
-#[mlir::op("llvm.br", format = "$dest (`(` $destOperands^ `:` type($destOperands) `)`)? attr-dict")]
+#[mlir::op("llvm.br", format = "$dest (`(` $destOperands^ `:` type($destOperands) `)`)? attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct BrOp<'a> {
     #[slot(dest_operands_ty, name = "destOperands")]
     pub dest_operands: Vec<ValueId>,
@@ -580,7 +580,7 @@ pub struct BrOp<'a> {
     pub dest_operands_ty: Vec<Type<'a>>,
 }
 
-#[mlir::op("llvm.intr.bswap", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.bswap", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct ByteSwapOp<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -593,7 +593,7 @@ pub struct ByteSwapOp<'a> {
 /// the MLIR function type of this op to determine which intrinsic to call.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("llvm.call_intrinsic", results(results))]
+#[mlir::op("llvm.call_intrinsic", results(results), traits(AttrSizedOperandSegments))]
 pub struct CallIntrinsicOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,
@@ -656,7 +656,7 @@ pub struct CallIntrinsicOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("llvm.call", results(result))]
+#[mlir::op("llvm.call", results(result), traits(AttrSizedOperandSegments))]
 pub struct CallOp<'a> {
     #[slot(callee_operands_ty)]
     pub callee_operands: Vec<ValueId>,
@@ -722,7 +722,7 @@ pub struct CallOp<'a> {
 /// }
 /// llvm.mlir.global internal constant @has_any_comdat(1 : i64) comdat(@__llvm_comdat::@any) : i64
 /// ```
-#[mlir::op("llvm.comdat", format = "$sym_name $body attr-dict")]
+#[mlir::op("llvm.comdat", format = "$sym_name $body attr-dict", traits(NoRegionArguments, NoTerminator, SymbolTable))]
 pub struct ComdatOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -748,7 +748,7 @@ pub struct ComdatSelectorOp<'a> {
     pub comdat: Comdat,
 }
 
-#[mlir::op("llvm.cond_br", format = "$condition ( `weights` `(` $branch_weights^ `)` )? `,` $trueDest (`(` $trueDestOperands^ `:` type($trueDestOperands) `)`)? `,` $falseDest (`(` $falseDestOperands^ `:` type($falseDestOperands) `)`)? attr-dict")]
+#[mlir::op("llvm.cond_br", format = "$condition ( `weights` `(` $branch_weights^ `)` )? `,` $trueDest (`(` $trueDestOperands^ `:` type($trueDestOperands) `)`)? `,` $falseDest (`(` $falseDestOperands^ `:` type($falseDestOperands) `)`)? attr-dict", traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct CondBrOp<'a> {
     #[slot(condition_ty)]
     pub condition: ValueId,
@@ -819,13 +819,13 @@ pub struct CondBrOp<'a> {
 /// // Splat dense vector constant.
 /// %3 = llvm.mlir.constant(dense<1.0> : vector<4xf32>) : vector<4xf32>
 /// ```
-#[mlir::op("llvm.mlir.constant", format = "`(` $value `)` attr-dict `:` type($res)", results(res))]
+#[mlir::op("llvm.mlir.constant", format = "`(` $value `)` attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
 pub struct ConstantOp<'a> {
     pub value: Attribute<'a>,
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.experimental.constrained.fadd", format = "$arg_0 `,` $arg_1 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0)", results(res))]
+#[mlir::op("llvm.intr.experimental.constrained.fadd", format = "$arg_0 `,` $arg_1 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct ConstrainedFAddIntr<'a> {
     #[slot(res)]
     pub arg_0: ValueId,
@@ -838,7 +838,7 @@ pub struct ConstrainedFAddIntr<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.experimental.constrained.fdiv", format = "$arg_0 `,` $arg_1 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0)", results(res))]
+#[mlir::op("llvm.intr.experimental.constrained.fdiv", format = "$arg_0 `,` $arg_1 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct ConstrainedFDivIntr<'a> {
     #[slot(res)]
     pub arg_0: ValueId,
@@ -851,7 +851,7 @@ pub struct ConstrainedFDivIntr<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.experimental.constrained.fma", format = "$arg_0 `,` $arg_1 `,` $arg_2 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0)", results(res))]
+#[mlir::op("llvm.intr.experimental.constrained.fma", format = "$arg_0 `,` $arg_1 `,` $arg_2 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct ConstrainedFMAIntr<'a> {
     #[slot(res)]
     pub arg_0: ValueId,
@@ -866,7 +866,7 @@ pub struct ConstrainedFMAIntr<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.experimental.constrained.fmuladd", format = "$arg_0 `,` $arg_1 `,` $arg_2 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0)", results(res))]
+#[mlir::op("llvm.intr.experimental.constrained.fmuladd", format = "$arg_0 `,` $arg_1 `,` $arg_2 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct ConstrainedFMulAddIntr<'a> {
     #[slot(res)]
     pub arg_0: ValueId,
@@ -881,7 +881,7 @@ pub struct ConstrainedFMulAddIntr<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.experimental.constrained.fmul", format = "$arg_0 `,` $arg_1 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0)", results(res))]
+#[mlir::op("llvm.intr.experimental.constrained.fmul", format = "$arg_0 `,` $arg_1 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct ConstrainedFMulIntr<'a> {
     #[slot(res)]
     pub arg_0: ValueId,
@@ -894,7 +894,7 @@ pub struct ConstrainedFMulIntr<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.experimental.constrained.fpext", format = "$arg_0 $fpExceptionBehavior attr-dict `:` type($arg_0) `to` qualified(type($res))", results(res))]
+#[mlir::op("llvm.intr.experimental.constrained.fpext", format = "$arg_0 $fpExceptionBehavior attr-dict `:` type($arg_0) `to` qualified(type($res))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ConstrainedFPExtIntr<'a> {
     #[slot(arg_0_ty)]
     pub arg_0: ValueId,
@@ -904,7 +904,7 @@ pub struct ConstrainedFPExtIntr<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.experimental.constrained.fptrunc", format = "$arg_0 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0) `to` qualified(type($res))", results(res))]
+#[mlir::op("llvm.intr.experimental.constrained.fptrunc", format = "$arg_0 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0) `to` qualified(type($res))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ConstrainedFPTruncIntr<'a> {
     #[slot(arg_0_ty)]
     pub arg_0: ValueId,
@@ -916,7 +916,7 @@ pub struct ConstrainedFPTruncIntr<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.experimental.constrained.frem", format = "$arg_0 `,` $arg_1 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0)", results(res))]
+#[mlir::op("llvm.intr.experimental.constrained.frem", format = "$arg_0 `,` $arg_1 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct ConstrainedFRemIntr<'a> {
     #[slot(res)]
     pub arg_0: ValueId,
@@ -929,7 +929,7 @@ pub struct ConstrainedFRemIntr<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.experimental.constrained.fsub", format = "$arg_0 `,` $arg_1 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0)", results(res))]
+#[mlir::op("llvm.intr.experimental.constrained.fsub", format = "$arg_0 `,` $arg_1 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct ConstrainedFSubIntr<'a> {
     #[slot(res)]
     pub arg_0: ValueId,
@@ -942,7 +942,7 @@ pub struct ConstrainedFSubIntr<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.experimental.constrained.sitofp", format = "$arg_0 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0) `to` qualified(type($res))", results(res))]
+#[mlir::op("llvm.intr.experimental.constrained.sitofp", format = "$arg_0 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0) `to` qualified(type($res))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ConstrainedSIToFP<'a> {
     #[slot(arg_0_ty)]
     pub arg_0: ValueId,
@@ -954,7 +954,7 @@ pub struct ConstrainedSIToFP<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.experimental.constrained.uitofp", format = "$arg_0 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0) `to` qualified(type($res))", results(res))]
+#[mlir::op("llvm.intr.experimental.constrained.uitofp", format = "$arg_0 $roundingmode $fpExceptionBehavior attr-dict `:` type($arg_0) `to` qualified(type($res))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ConstrainedUIToFP<'a> {
     #[slot(arg_0_ty)]
     pub arg_0: ValueId,
@@ -966,7 +966,7 @@ pub struct ConstrainedUIToFP<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.copysign", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
+#[mlir::op("llvm.intr.copysign", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CopySignOp<'a> {
     #[slot(res)]
     pub a: ValueId,
@@ -1022,7 +1022,7 @@ pub struct CoroFreeOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.coro.id", format = "$align `,` $promise `,` $coroaddr `,` $fnaddrs attr-dict `:` functional-type($align $promise $coroaddr $fnaddrs, $res)", results(res))]
+#[mlir::op("llvm.intr.coro.id", format = "$align `,` $promise `,` $coroaddr `,` $fnaddrs attr-dict `:` functional-type($align $promise $coroaddr $fnaddrs, $res)", results(res), traits(TokenProducerTrait))]
 pub struct CoroIdOp<'a> {
     #[slot(align_ty)]
     pub align: ValueId,
@@ -1063,7 +1063,7 @@ pub struct CoroResumeOp<'a> {
     pub handle_ty: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.coro.save", format = "$handle attr-dict `:` functional-type($handle, $res)", results(res))]
+#[mlir::op("llvm.intr.coro.save", format = "$handle attr-dict `:` functional-type($handle, $res)", results(res), traits(TokenProducerTrait))]
 pub struct CoroSaveOp<'a> {
     #[slot(handle_ty)]
     pub handle: ValueId,
@@ -1089,7 +1089,7 @@ pub struct CoroSuspendOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.cos", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.cos", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CosOp<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -1098,7 +1098,7 @@ pub struct CosOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.cosh", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.cosh", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CoshOp<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -1109,7 +1109,7 @@ pub struct CoshOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.ctlz", results(res))]
+#[mlir::op("llvm.intr.ctlz", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CountLeadingZerosOp<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -1120,7 +1120,7 @@ pub struct CountLeadingZerosOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.cttz", results(res))]
+#[mlir::op("llvm.intr.cttz", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CountTrailingZerosOp<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -1129,7 +1129,7 @@ pub struct CountTrailingZerosOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.ctpop", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.ctpop", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CtPopOp<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -1154,7 +1154,7 @@ pub struct CtPopOp<'a> {
 ///   llvm.return %4 : i64
 /// }
 /// ```
-#[mlir::op("llvm.dso_local_equivalent", format = "$function_name attr-dict `:` qualified(type($res))", results(res))]
+#[mlir::op("llvm.dso_local_equivalent", format = "$function_name attr-dict `:` qualified(type($res))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
 pub struct DSOLocalEquivalentOp<'a> {
     pub function_name: Attribute<'a>,
     pub res: Type<'a>,
@@ -1203,7 +1203,7 @@ pub struct EhTypeidForOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.exp10", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.exp10", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct Exp10Op<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -1212,7 +1212,7 @@ pub struct Exp10Op<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.exp2", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.exp2", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct Exp2Op<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -1221,7 +1221,7 @@ pub struct Exp2Op<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.exp", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.exp", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct ExpOp<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -1230,7 +1230,7 @@ pub struct ExpOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.expect", format = "$val `,` $expected attr-dict `:` type($val)", results(res))]
+#[mlir::op("llvm.intr.expect", format = "$val `,` $expected attr-dict `:` type($val)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct ExpectOp<'a> {
     #[slot(res)]
     pub val: ValueId,
@@ -1239,7 +1239,7 @@ pub struct ExpectOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.expect.with.probability", format = "$val `,` $expected `,` $prob attr-dict `:` type($val)", results(res))]
+#[mlir::op("llvm.intr.expect.with.probability", format = "$val `,` $expected `,` $prob attr-dict `:` type($val)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ExpectWithProbabilityOp<'a> {
     #[slot(res)]
     pub val: ValueId,
@@ -1251,7 +1251,7 @@ pub struct ExpectWithProbabilityOp<'a> {
 }
 
 /// `llvm.extractelement`: Extract an element from an LLVM vector.
-#[mlir::op("llvm.extractelement", format = "$vector `[` $position `:` type($position) `]` attr-dict `:` type($vector)", results(res))]
+#[mlir::op("llvm.extractelement", format = "$vector `[` $position `:` type($position) `]` attr-dict `:` type($vector)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ExtractElementOp<'a> {
     #[slot(vector_ty)]
     pub vector: ValueId,
@@ -1264,7 +1264,7 @@ pub struct ExtractElementOp<'a> {
 }
 
 /// `llvm.extractvalue`: Extract a value from an LLVM struct.
-#[mlir::op("llvm.extractvalue", format = "$container `` $position attr-dict `:` type($container)", results(res))]
+#[mlir::op("llvm.extractvalue", format = "$container `` $position attr-dict `:` type($container)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ExtractValueOp<'a> {
     #[slot(container_ty)]
     pub container: ValueId,
@@ -1275,7 +1275,7 @@ pub struct ExtractValueOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.fabs", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.fabs", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct FAbsOp<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -1284,7 +1284,7 @@ pub struct FAbsOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.fadd", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res))]
+#[mlir::op("llvm.fadd", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct FAddOp<'a> {
     #[slot(res)]
     pub lhs: ValueId,
@@ -1295,7 +1295,7 @@ pub struct FAddOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.ceil", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.ceil", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct FCeilOp<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -1306,7 +1306,7 @@ pub struct FCeilOp<'a> {
 
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("llvm.fcmp", results(res))]
+#[mlir::op("llvm.fcmp", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameTypeOperands), effects())]
 pub struct FCmpOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -1321,7 +1321,7 @@ pub struct FCmpOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.fdiv", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res))]
+#[mlir::op("llvm.fdiv", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct FDivOp<'a> {
     #[slot(res)]
     pub lhs: ValueId,
@@ -1332,7 +1332,7 @@ pub struct FDivOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.floor", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.floor", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct FFloorOp<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -1341,7 +1341,7 @@ pub struct FFloorOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.fma", format = "`(` $a `,` $b `,` $c `)` attr-dict `:` functional-type($a $b $c, $res)", results(res))]
+#[mlir::op("llvm.intr.fma", format = "`(` $a `,` $b `,` $c `)` attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct FMAOp<'a> {
     #[slot(res)]
     pub a: ValueId,
@@ -1354,7 +1354,7 @@ pub struct FMAOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.fmuladd", format = "`(` $a `,` $b `,` $c `)` attr-dict `:` functional-type($a $b $c, $res)", results(res))]
+#[mlir::op("llvm.intr.fmuladd", format = "`(` $a `,` $b `,` $c `)` attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct FMulAddOp<'a> {
     #[slot(res)]
     pub a: ValueId,
@@ -1367,7 +1367,7 @@ pub struct FMulAddOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.fmul", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res))]
+#[mlir::op("llvm.fmul", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct FMulOp<'a> {
     #[slot(res)]
     pub lhs: ValueId,
@@ -1378,7 +1378,7 @@ pub struct FMulOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.fneg", format = "$operand attr-dict `:` type($res)", results(res))]
+#[mlir::op("llvm.fneg", format = "$operand attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct FNegOp<'a> {
     #[slot(res)]
     pub operand: ValueId,
@@ -1387,7 +1387,7 @@ pub struct FNegOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.fpext", format = "$arg (`fastmath` `` $fastmathFlags^)? attr-dict `:` type($arg) `to` type($res)", results(res))]
+#[mlir::op("llvm.fpext", format = "$arg (`fastmath` `` $fastmathFlags^)? attr-dict `:` type($arg) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct FPExtOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -1397,7 +1397,7 @@ pub struct FPExtOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.fptosi", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res))]
+#[mlir::op("llvm.fptosi", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct FPToSIOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -1405,7 +1405,7 @@ pub struct FPToSIOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.fptoui", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res))]
+#[mlir::op("llvm.fptoui", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct FPToUIOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -1413,7 +1413,7 @@ pub struct FPToUIOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.fptrunc", format = "$arg (`fastmath` `` $fastmathFlags^)? attr-dict `:` type($arg) `to` type($res)", results(res))]
+#[mlir::op("llvm.fptrunc", format = "$arg (`fastmath` `` $fastmathFlags^)? attr-dict `:` type($arg) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct FPTruncOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -1423,7 +1423,7 @@ pub struct FPTruncOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.frem", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res))]
+#[mlir::op("llvm.frem", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct FRemOp<'a> {
     #[slot(res)]
     pub lhs: ValueId,
@@ -1434,7 +1434,7 @@ pub struct FRemOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.fsub", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res))]
+#[mlir::op("llvm.fsub", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct FSubOp<'a> {
     #[slot(res)]
     pub lhs: ValueId,
@@ -1445,7 +1445,7 @@ pub struct FSubOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.trunc", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.trunc", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct FTruncOp<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -1468,7 +1468,7 @@ pub struct FenceOp<'a> {
     pub syncscope: Option<Attribute<'a>>,
 }
 
-#[mlir::op("llvm.intr.frexp", format = "`(` $val `)` attr-dict `:` functional-type($val, $res)", results(res))]
+#[mlir::op("llvm.intr.frexp", format = "`(` $val `)` attr-dict `:` functional-type($val, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct FractionExpOp<'a> {
     #[slot(val_ty)]
     pub val: ValueId,
@@ -1478,14 +1478,14 @@ pub struct FractionExpOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.freeze", format = "$val attr-dict `:` type($val)", results(res))]
+#[mlir::op("llvm.freeze", format = "$val attr-dict `:` type($val)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct FreezeOp<'a> {
     #[slot(res)]
     pub val: ValueId,
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.fshl", format = "`(` $a `,` $b `,` $c `)` attr-dict `:` functional-type($a $b $c, $res)", results(res))]
+#[mlir::op("llvm.intr.fshl", format = "`(` $a `,` $b `,` $c `)` attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct FshlOp<'a> {
     #[slot(res)]
     pub a: ValueId,
@@ -1496,7 +1496,7 @@ pub struct FshlOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.fshr", format = "`(` $a `,` $b `,` $c `)` attr-dict `:` functional-type($a $b $c, $res)", results(res))]
+#[mlir::op("llvm.intr.fshr", format = "`(` $a `,` $b `,` $c `)` attr-dict `:` functional-type($a $b $c, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct FshrOp<'a> {
     #[slot(res)]
     pub a: ValueId,
@@ -1537,7 +1537,7 @@ pub struct FshrOp<'a> {
 /// ```
 ///
 /// Generic form only (directive `custom<GEPIndices>`).
-#[mlir::op("llvm.getelementptr", results(res))]
+#[mlir::op("llvm.getelementptr", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GEPOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,
@@ -1553,7 +1553,7 @@ pub struct GEPOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.get.active.lane.mask", format = "$base `,` $n attr-dict `:` type($base) `,` type($n) `to` type($res)", results(res))]
+#[mlir::op("llvm.intr.get.active.lane.mask", format = "$base `,` $n attr-dict `:` type($base) `,` type($n) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GetActiveLaneMaskOp<'a> {
     #[slot(base_ty)]
     pub base: ValueId,
@@ -1730,7 +1730,7 @@ pub struct GlobalDtorsOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("llvm.mlir.global")]
+#[mlir::op("llvm.mlir.global", traits(IsIsolatedFromAbove, SingleBlock, SingleBlockImplicitTerminator = ReturnOp))]
 pub struct GlobalOp<'a> {
     pub global_type: Attribute<'a>,
     pub constant: bool,
@@ -1758,7 +1758,7 @@ pub struct GlobalOp<'a> {
 
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("llvm.icmp", results(res))]
+#[mlir::op("llvm.icmp", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameTypeOperands), effects())]
 pub struct ICmpOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -1803,7 +1803,7 @@ pub struct ICmpOp<'a> {
 ///   %res = llvm.call @foo(%value) : i64 -> f32
 /// }
 /// ```
-#[mlir::op("llvm.mlir.ifunc", format = "custom<LLVMLinkage>($linkage) ($visibility_^)? ($unnamed_addr^)? $sym_name `:` $i_func_type `,` $resolver_type $resolver attr-dict")]
+#[mlir::op("llvm.mlir.ifunc", format = "custom<LLVMLinkage>($linkage) ($visibility_^)? ($unnamed_addr^)? $sym_name `:` $i_func_type `,` $resolver_type $resolver attr-dict", traits(IsIsolatedFromAbove))]
 pub struct IFuncOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -1850,7 +1850,7 @@ pub struct IFuncOp<'a> {
 /// ^tail(%r1 : i32, %r2 : i32):
 ///   ...
 /// ```
-#[mlir::op("llvm.indirectbr", format = "$addr `:` type($addr) `,` custom<IndirectBrOpSucessors>(ref(type($addr)), $successors, $succOperands, type($succOperands)) attr-dict")]
+#[mlir::op("llvm.indirectbr", format = "$addr `:` type($addr) `,` custom<IndirectBrOpSucessors>(ref(type($addr)), $successors, $succOperands, type($succOperands)) attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct IndirectBrOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,
@@ -1874,7 +1874,7 @@ pub struct IndirectBrOp<'a> {
 /// If `tail_call_kind` is used, the operation behaves like the specified
 /// tail call kind. The `musttail` kind it's not available for this operation,
 /// since it isn't supported by LLVM's inline asm.
-#[mlir::op("llvm.inline_asm", format = "(`has_side_effects` $has_side_effects^)? (`is_align_stack` $is_align_stack^)? (`tail_call_kind` `=` $tail_call_kind^)? (`asm_dialect` `=` $asm_dialect^)? (`operand_attrs` `=` $operand_attrs^)? attr-dict $asm_string `,` $constraints $operands `:` functional-type($operands, $res)", results(res))]
+#[mlir::op("llvm.inline_asm", format = "(`has_side_effects` $has_side_effects^)? (`is_align_stack` $is_align_stack^)? (`tail_call_kind` `=` $tail_call_kind^)? (`asm_dialect` `=` $asm_dialect^)? (`operand_attrs` `=` $operand_attrs^)? attr-dict $asm_string `,` $constraints $operands `:` functional-type($operands, $res)", results(res), effects(custom))]
 pub struct InlineAsmOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
@@ -1892,7 +1892,7 @@ pub struct InlineAsmOp<'a> {
 }
 
 /// `llvm.insertelement`: Insert an element into an LLVM vector.
-#[mlir::op("llvm.insertelement", format = "$value `,` $vector `[` $position `:` type($position) `]` attr-dict `:` type($vector)", results(res))]
+#[mlir::op("llvm.insertelement", format = "$value `,` $vector `[` $position `:` type($position) `]` attr-dict `:` type($vector)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct InsertElementOp<'a> {
     #[slot(res)]
     pub vector: ValueId,
@@ -1907,7 +1907,7 @@ pub struct InsertElementOp<'a> {
 }
 
 /// `llvm.insertvalue`: Insert a value into an LLVM struct.
-#[mlir::op("llvm.insertvalue", format = "$value `,` $container `` $position attr-dict `:` type($container)", results(res))]
+#[mlir::op("llvm.insertvalue", format = "$value `,` $container `` $position attr-dict `:` type($container)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct InsertValueOp<'a> {
     #[slot(res)]
     pub container: ValueId,
@@ -1920,7 +1920,7 @@ pub struct InsertValueOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.inttoptr", format = "$arg (`dereferenceable` `` $dereferenceable^)? attr-dict `:` type($arg) `to` type($res)", results(res))]
+#[mlir::op("llvm.inttoptr", format = "$arg (`dereferenceable` `` $dereferenceable^)? attr-dict `:` type($arg) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct IntToPtrOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -1956,7 +1956,7 @@ pub struct InvariantStartOp<'a> {
 
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("llvm.invoke", results(result))]
+#[mlir::op("llvm.invoke", results(result), traits(AttrSizedOperandSegments, IsTerminator))]
 pub struct InvokeOp<'a> {
     #[slot(callee_operands_ty)]
     pub callee_operands: Vec<ValueId>,
@@ -1990,7 +1990,7 @@ pub struct InvokeOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.is.constant", results(res))]
+#[mlir::op("llvm.intr.is.constant", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct IsConstantOp<'a> {
     #[slot(val_ty)]
     pub val: ValueId,
@@ -2001,7 +2001,7 @@ pub struct IsConstantOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.is.fpclass", results(res))]
+#[mlir::op("llvm.intr.is.fpclass", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct IsFPClass<'a> {
     #[slot(in_ty, name = "in")]
     pub in_: ValueId,
@@ -2045,7 +2045,7 @@ pub struct IsFPClass<'a> {
 /// `#llvm.function_entry_count` attribute.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("llvm.func")]
+#[mlir::op("llvm.func", traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove))]
 pub struct LLVMFuncOp<'a> {
     pub sym_name: Attribute<'a>,
     pub sym_visibility: Option<Attribute<'a>>,
@@ -2134,7 +2134,7 @@ pub struct LLVMFuncOp<'a> {
     pub body: RegionId,
 }
 
-#[mlir::op("llvm.lshr", format = "(`exact` $isExact^)? $lhs `,` $rhs attr-dict `:` type($res)", results(res))]
+#[mlir::op("llvm.lshr", format = "(`exact` $isExact^)? $lhs `,` $rhs attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct LShrOp<'a> {
     #[slot(res)]
     pub lhs: ValueId,
@@ -2156,7 +2156,7 @@ pub struct LandingpadOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.launder.invariant.group", format = "$ptr attr-dict `:` qualified(type($ptr))", results(res))]
+#[mlir::op("llvm.intr.launder.invariant.group", format = "$ptr attr-dict `:` qualified(type($ptr))", results(res), traits(SameOperandsAndResultType))]
 pub struct LaunderInvariantGroupOp<'a> {
     #[slot(res)]
     pub ptr: ValueId,
@@ -2196,7 +2196,7 @@ pub struct LinkerOptionsOp<'a> {
     pub options: Attribute<'a>,
 }
 
-#[mlir::op("llvm.intr.llrint", format = "`(` $val `)` attr-dict `:` functional-type($val, $res)", results(res))]
+#[mlir::op("llvm.intr.llrint", format = "`(` $val `)` attr-dict `:` functional-type($val, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct LlrintOp<'a> {
     #[slot(val_ty)]
     pub val: ValueId,
@@ -2204,7 +2204,7 @@ pub struct LlrintOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.llround", format = "`(` $val `)` attr-dict `:` functional-type($val, $res)", results(res))]
+#[mlir::op("llvm.intr.llround", format = "`(` $val `)` attr-dict `:` functional-type($val, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct LlroundOp<'a> {
     #[slot(val_ty)]
     pub val: ValueId,
@@ -2212,7 +2212,7 @@ pub struct LlroundOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.ldexp", format = "`(` $val `,` $power `)` attr-dict `:` functional-type($val $power, $res)", results(res))]
+#[mlir::op("llvm.intr.ldexp", format = "`(` $val `,` $power `)` attr-dict `:` functional-type($val $power, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct LoadExpOp<'a> {
     #[slot(val_ty)]
     pub val: ValueId,
@@ -2248,7 +2248,7 @@ pub struct LoadExpOp<'a> {
 ///
 /// See the following link for more details:
 /// https://llvm.org/docs/LangRef.html#load-instruction
-#[mlir::op("llvm.load", format = "(`volatile` $volatile_^)? $addr (`atomic` (`syncscope` `(` $syncscope^ `)`)? $ordering^)? (`invariant` $invariant^)? (`invariant_group` $invariantGroup^)? (`dereferenceable` `` $dereferenceable^)? attr-dict `:` qualified(type($addr)) `->` type($res)", results(res))]
+#[mlir::op("llvm.load", format = "(`volatile` $volatile_^)? $addr (`atomic` (`syncscope` `(` $syncscope^ `)`)? $ordering^)? (`invariant` $invariant^)? (`invariant_group` $invariantGroup^)? (`dereferenceable` `` $dereferenceable^)? attr-dict `:` qualified(type($addr)) `->` type($res)", results(res), effects(custom))]
 pub struct LoadOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,
@@ -2272,7 +2272,7 @@ pub struct LoadOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.log10", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.log10", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct Log10Op<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -2281,7 +2281,7 @@ pub struct Log10Op<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.log2", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.log2", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct Log2Op<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -2290,7 +2290,7 @@ pub struct Log2Op<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.log", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.log", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct LogOp<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -2299,7 +2299,7 @@ pub struct LogOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.lrint", format = "`(` $val `)` attr-dict `:` functional-type($val, $res)", results(res))]
+#[mlir::op("llvm.intr.lrint", format = "`(` $val `)` attr-dict `:` functional-type($val, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct LrintOp<'a> {
     #[slot(val_ty)]
     pub val: ValueId,
@@ -2307,7 +2307,7 @@ pub struct LrintOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.lround", format = "`(` $val `)` attr-dict `:` functional-type($val, $res)", results(res))]
+#[mlir::op("llvm.intr.lround", format = "`(` $val `)` attr-dict `:` functional-type($val, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct LroundOp<'a> {
     #[slot(val_ty)]
     pub val: ValueId,
@@ -2413,7 +2413,7 @@ pub struct MatrixTransposeOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.maxnum", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
+#[mlir::op("llvm.intr.maxnum", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct MaxNumOp<'a> {
     #[slot(res)]
     pub a: ValueId,
@@ -2424,7 +2424,7 @@ pub struct MaxNumOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.maximum", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
+#[mlir::op("llvm.intr.maximum", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct MaximumOp<'a> {
     #[slot(res)]
     pub a: ValueId,
@@ -2437,7 +2437,7 @@ pub struct MaximumOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.memcpy.inline")]
+#[mlir::op("llvm.intr.memcpy.inline", effects(write(operand = 0), read(operand = 1)))]
 pub struct MemcpyInlineOp<'a> {
     #[slot(dst_ty)]
     pub dst: ValueId,
@@ -2458,7 +2458,7 @@ pub struct MemcpyInlineOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.memcpy")]
+#[mlir::op("llvm.intr.memcpy", effects(write(operand = 0), read(operand = 1)))]
 pub struct MemcpyOp<'a> {
     #[slot(dst_ty)]
     pub dst: ValueId,
@@ -2481,7 +2481,7 @@ pub struct MemcpyOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.memmove")]
+#[mlir::op("llvm.intr.memmove", effects(write(operand = 0), read(operand = 1)))]
 pub struct MemmoveOp<'a> {
     #[slot(dst_ty)]
     pub dst: ValueId,
@@ -2504,7 +2504,7 @@ pub struct MemmoveOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.memset.inline")]
+#[mlir::op("llvm.intr.memset.inline", effects(write(operand = 0)))]
 pub struct MemsetInlineOp<'a> {
     #[slot(dst_ty)]
     pub dst: ValueId,
@@ -2526,7 +2526,7 @@ pub struct MemsetInlineOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.memset")]
+#[mlir::op("llvm.intr.memset", effects(write(operand = 0)))]
 pub struct MemsetOp<'a> {
     #[slot(dst_ty)]
     pub dst: ValueId,
@@ -2579,14 +2579,14 @@ pub struct MemsetOp<'a> {
 /// %nr = llvm.mlir.metadata_as_value #llvm.md_node<#llvm.md_string<"sp">>
 ///     : !llvm.metadata
 /// ```
-#[mlir::op("llvm.mlir.metadata_as_value", format = "$metadata attr-dict", results(res))]
+#[mlir::op("llvm.mlir.metadata_as_value", format = "$metadata attr-dict", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
 pub struct MetadataAsValueOp<'a> {
     pub metadata: Attribute<'a>,
     #[dtype(is = "!llvm.metadata")]
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.minnum", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
+#[mlir::op("llvm.intr.minnum", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct MinNumOp<'a> {
     #[slot(res)]
     pub a: ValueId,
@@ -2597,7 +2597,7 @@ pub struct MinNumOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.minimum", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
+#[mlir::op("llvm.intr.minimum", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct MinimumOp<'a> {
     #[slot(res)]
     pub a: ValueId,
@@ -2628,7 +2628,7 @@ pub struct ModuleFlagsOp<'a> {
     pub flags: Attribute<'a>,
 }
 
-#[mlir::op("llvm.mul", format = "$lhs `,` $rhs ($overflowFlags^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("llvm.mul", format = "$lhs `,` $rhs ($overflowFlags^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SameOperandsAndResultType), effects())]
 pub struct MulOp<'a> {
     #[slot(res)]
     pub lhs: ValueId,
@@ -2677,7 +2677,7 @@ pub struct NamedMetadataOp<'a> {
     pub nodes: Attribute<'a>,
 }
 
-#[mlir::op("llvm.intr.nearbyint", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.nearbyint", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct NearbyintOp<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -2703,13 +2703,13 @@ pub struct NoAliasScopeDeclOp<'a> {
 /// ```mlir
 /// %0 = llvm.mlir.none : !token
 /// ```
-#[mlir::op("llvm.mlir.none", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("llvm.mlir.none", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct NoneTokenOp<'a> {
     #[dtype(is = token)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.or", format = "(`disjoint` $isDisjoint^)? $lhs `,` $rhs attr-dict `:` type($res)", results(res))]
+#[mlir::op("llvm.or", format = "(`disjoint` $isDisjoint^)? $lhs `,` $rhs attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct OrOp<'a> {
     #[slot(res)]
     pub lhs: ValueId,
@@ -2734,12 +2734,12 @@ pub struct OrOp<'a> {
 /// // by a float.
 /// %0 = llvm.mlir.poison : !llvm.struct<(i32, f32)>
 /// ```
-#[mlir::op("llvm.mlir.poison", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("llvm.mlir.poison", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
 pub struct PoisonOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.powi", format = "`(` $val `,` $power `)` attr-dict `:` functional-type($val $power, $res)", results(res))]
+#[mlir::op("llvm.intr.powi", format = "`(` $val `,` $power `)` attr-dict `:` functional-type($val $power, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct PowIOp<'a> {
     #[slot(val_ty)]
     pub val: ValueId,
@@ -2752,7 +2752,7 @@ pub struct PowIOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.pow", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
+#[mlir::op("llvm.intr.pow", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct PowOp<'a> {
     #[slot(res)]
     pub a: ValueId,
@@ -2798,7 +2798,7 @@ pub struct PtrAnnotation<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.ptrmask", format = "$ptr `,` $mask attr-dict `:` functional-type($ptr $mask, $res)", results(res))]
+#[mlir::op("llvm.intr.ptrmask", format = "$ptr `,` $mask attr-dict `:` functional-type($ptr $mask, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct PtrMaskOp<'a> {
     #[slot(res)]
     pub ptr: ValueId,
@@ -2840,7 +2840,7 @@ pub struct PtrMaskOp<'a> {
 ///   }
 /// }
 /// ```
-#[mlir::op("llvm.ptrtoaddr", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res))]
+#[mlir::op("llvm.ptrtoaddr", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct PtrToAddrOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -2848,7 +2848,7 @@ pub struct PtrToAddrOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.ptrtoint", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res))]
+#[mlir::op("llvm.ptrtoint", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct PtrToIntOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -2856,21 +2856,21 @@ pub struct PtrToIntOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.resume", format = "$value attr-dict `:` type($value)")]
+#[mlir::op("llvm.resume", format = "$value attr-dict `:` type($value)", traits(IsTerminator))]
 pub struct ResumeOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
     pub value_ty: Type<'a>,
 }
 
-#[mlir::op("llvm.return", format = "attr-dict ($arg^ `:` type($arg))?")]
+#[mlir::op("llvm.return", format = "attr-dict ($arg^ `:` type($arg))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, ReturnLike), effects())]
 pub struct ReturnOp<'a> {
     #[slot(arg_ty)]
     pub arg: Vec<ValueId>,
     pub arg_ty: Vec<Type<'a>>,
 }
 
-#[mlir::op("llvm.intr.rint", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.rint", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct RintOp<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -2879,7 +2879,7 @@ pub struct RintOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.roundeven", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.roundeven", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct RoundEvenOp<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -2888,7 +2888,7 @@ pub struct RoundEvenOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.round", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.round", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct RoundOp<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -2897,7 +2897,7 @@ pub struct RoundOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.sadd.sat", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
+#[mlir::op("llvm.intr.sadd.sat", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct SAddSat<'a> {
     #[slot(res)]
     pub a: ValueId,
@@ -2908,7 +2908,7 @@ pub struct SAddSat<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.sadd.with.overflow", results(res))]
+#[mlir::op("llvm.intr.sadd.with.overflow", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsElementType), effects())]
 pub struct SAddWithOverflowOp<'a> {
     #[slot(operand0_ty)]
     pub operand0: ValueId,
@@ -2919,7 +2919,7 @@ pub struct SAddWithOverflowOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.scmp", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
+#[mlir::op("llvm.intr.scmp", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameTypeOperands), effects())]
 pub struct SCmpOp<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -2929,7 +2929,7 @@ pub struct SCmpOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.sdiv", format = "(`exact` $isExact^)? $lhs `,` $rhs attr-dict `:` type($res)", results(res))]
+#[mlir::op("llvm.sdiv", format = "(`exact` $isExact^)? $lhs `,` $rhs attr-dict `:` type($res)", results(res), traits(ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct SDivOp<'a> {
     #[slot(res)]
     pub lhs: ValueId,
@@ -2940,7 +2940,7 @@ pub struct SDivOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.sext", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res))]
+#[mlir::op("llvm.sext", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct SExtOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -2948,7 +2948,7 @@ pub struct SExtOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.sitofp", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res))]
+#[mlir::op("llvm.sitofp", format = "$arg attr-dict `:` type($arg) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct SIToFPOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -2956,7 +2956,7 @@ pub struct SIToFPOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.smax", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
+#[mlir::op("llvm.intr.smax", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct SMaxOp<'a> {
     #[slot(res)]
     pub a: ValueId,
@@ -2965,7 +2965,7 @@ pub struct SMaxOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.smin", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
+#[mlir::op("llvm.intr.smin", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct SMinOp<'a> {
     #[slot(res)]
     pub a: ValueId,
@@ -2976,7 +2976,7 @@ pub struct SMinOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.smul.with.overflow", results(res))]
+#[mlir::op("llvm.intr.smul.with.overflow", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsElementType), effects())]
 pub struct SMulWithOverflowOp<'a> {
     #[slot(operand0_ty)]
     pub operand0: ValueId,
@@ -2987,7 +2987,7 @@ pub struct SMulWithOverflowOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.srem", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res))]
+#[mlir::op("llvm.srem", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct SRemOp<'a> {
     #[slot(res)]
     pub lhs: ValueId,
@@ -2996,14 +2996,14 @@ pub struct SRemOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.ssa.copy", format = "$operand attr-dict `:` type($operand)", results(res))]
+#[mlir::op("llvm.intr.ssa.copy", format = "$operand attr-dict `:` type($operand)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct SSACopyOp<'a> {
     #[slot(res)]
     pub operand: ValueId,
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.sshl.sat", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
+#[mlir::op("llvm.intr.sshl.sat", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct SSHLSat<'a> {
     #[slot(res)]
     pub a: ValueId,
@@ -3012,7 +3012,7 @@ pub struct SSHLSat<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.ssub.sat", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
+#[mlir::op("llvm.intr.ssub.sat", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct SSubSat<'a> {
     #[slot(res)]
     pub a: ValueId,
@@ -3023,7 +3023,7 @@ pub struct SSubSat<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.ssub.with.overflow", results(res))]
+#[mlir::op("llvm.intr.ssub.with.overflow", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsElementType), effects())]
 pub struct SSubWithOverflowOp<'a> {
     #[slot(operand0_ty)]
     pub operand0: ValueId,
@@ -3034,7 +3034,7 @@ pub struct SSubWithOverflowOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.select", format = "$condition `,` $trueValue `,` $falseValue attr-dict `:` type($condition) `,` type($res)", results(res))]
+#[mlir::op("llvm.select", format = "$condition `,` $trueValue `,` $falseValue attr-dict `:` type($condition) `,` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct SelectOp<'a> {
     #[slot(condition_ty)]
     pub condition: ValueId,
@@ -3048,7 +3048,7 @@ pub struct SelectOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.shl", format = "$lhs `,` $rhs ($overflowFlags^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("llvm.shl", format = "$lhs `,` $rhs ($overflowFlags^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct ShlOp<'a> {
     #[slot(res)]
     pub lhs: ValueId,
@@ -3062,7 +3062,7 @@ pub struct ShlOp<'a> {
 /// `llvm.shufflevector`: Construct a permutation of two vectors.
 ///
 /// Generic form only (directive `custom<ShuffleType>`).
-#[mlir::op("llvm.shufflevector", results(res))]
+#[mlir::op("llvm.shufflevector", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ShuffleVectorOp<'a> {
     #[slot(v1_ty)]
     pub v1: ValueId,
@@ -3074,7 +3074,7 @@ pub struct ShuffleVectorOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.sin", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.sin", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct SinOp<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -3083,7 +3083,7 @@ pub struct SinOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.sincos", format = "`(` $val `)` attr-dict `:` functional-type($val, $res)", results(res))]
+#[mlir::op("llvm.intr.sincos", format = "`(` $val `)` attr-dict `:` functional-type($val, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct SincosOp<'a> {
     #[slot(val_ty)]
     pub val: ValueId,
@@ -3093,7 +3093,7 @@ pub struct SincosOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.sinh", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.sinh", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct SinhOp<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -3102,7 +3102,7 @@ pub struct SinhOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.sqrt", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.sqrt", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct SqrtOp<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -3123,7 +3123,7 @@ pub struct StackSaveOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.stepvector", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("llvm.intr.stepvector", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct StepVectorOp<'a> {
     pub res: Type<'a>,
 }
@@ -3151,7 +3151,7 @@ pub struct StepVectorOp<'a> {
 ///
 /// See the following link for more details:
 /// https://llvm.org/docs/LangRef.html#store-instruction
-#[mlir::op("llvm.store", format = "(`volatile` $volatile_^)? $value `,` $addr (`atomic` (`syncscope` `(` $syncscope^ `)`)? $ordering^)? (`invariant_group` $invariantGroup^)? attr-dict `:` type($value) `,` qualified(type($addr))")]
+#[mlir::op("llvm.store", format = "(`volatile` $volatile_^)? $value `,` $addr (`atomic` (`syncscope` `(` $syncscope^ `)`)? $ordering^)? (`invariant_group` $invariantGroup^)? attr-dict `:` type($value) `,` qualified(type($addr))", effects(custom))]
 pub struct StoreOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -3174,14 +3174,14 @@ pub struct StoreOp<'a> {
     pub addr_ty: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.strip.invariant.group", format = "$ptr attr-dict `:` qualified(type($ptr))", results(res))]
+#[mlir::op("llvm.intr.strip.invariant.group", format = "$ptr attr-dict `:` qualified(type($ptr))", results(res), traits(SameOperandsAndResultType))]
 pub struct StripInvariantGroupOp<'a> {
     #[slot(res)]
     pub ptr: ValueId,
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.sub", format = "$lhs `,` $rhs ($overflowFlags^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("llvm.sub", format = "$lhs `,` $rhs ($overflowFlags^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct SubOp<'a> {
     #[slot(res)]
     pub lhs: ValueId,
@@ -3192,7 +3192,7 @@ pub struct SubOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.switch", format = "$value `:` type($value) `,` $defaultDestination (`(` $defaultOperands^ `:` type($defaultOperands) `)`)? custom<SwitchOpCases>(ref(type($value)), $case_values, $caseDestinations, $caseOperands, type($caseOperands)) attr-dict")]
+#[mlir::op("llvm.switch", format = "$value `:` type($value) `,` $defaultDestination (`(` $defaultOperands^ `:` type($defaultOperands) `)`)? custom<SwitchOpCases>(ref(type($value)), $case_values, $caseDestinations, $caseOperands, type($caseOperands)) attr-dict", traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct SwitchOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -3214,7 +3214,7 @@ pub struct SwitchOp<'a> {
     pub case_operands_ty: Vec<Type<'a>>,
 }
 
-#[mlir::op("llvm.intr.tan", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.tan", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct TanOp<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -3223,7 +3223,7 @@ pub struct TanOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.tanh", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.tanh", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct TanhOp<'a> {
     #[slot(res, name = "in")]
     pub in_: ValueId,
@@ -3234,7 +3234,7 @@ pub struct TanhOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.threadlocal.address", results(res))]
+#[mlir::op("llvm.intr.threadlocal.address", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ThreadlocalAddressOp<'a> {
     #[slot(global_ty)]
     pub global: ValueId,
@@ -3246,7 +3246,7 @@ pub struct ThreadlocalAddressOp<'a> {
 pub struct Trap<'a> {
 }
 
-#[mlir::op("llvm.trunc", format = "$arg ($overflowFlags^)? attr-dict `:` type($arg) `to` type($res)", results(res))]
+#[mlir::op("llvm.trunc", format = "$arg ($overflowFlags^)? attr-dict `:` type($arg) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TruncOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -3256,7 +3256,7 @@ pub struct TruncOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.uadd.sat", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
+#[mlir::op("llvm.intr.uadd.sat", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct UAddSat<'a> {
     #[slot(res)]
     pub a: ValueId,
@@ -3267,7 +3267,7 @@ pub struct UAddSat<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.uadd.with.overflow", results(res))]
+#[mlir::op("llvm.intr.uadd.with.overflow", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsElementType), effects())]
 pub struct UAddWithOverflowOp<'a> {
     #[slot(operand0_ty)]
     pub operand0: ValueId,
@@ -3284,7 +3284,7 @@ pub struct UBSanTrap<'a> {
     pub failure_kind: Attribute<'a>,
 }
 
-#[mlir::op("llvm.intr.ucmp", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
+#[mlir::op("llvm.intr.ucmp", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameTypeOperands), effects())]
 pub struct UCmpOp<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -3294,7 +3294,7 @@ pub struct UCmpOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.udiv", format = "(`exact` $isExact^)? $lhs `,` $rhs attr-dict `:` type($res)", results(res))]
+#[mlir::op("llvm.udiv", format = "(`exact` $isExact^)? $lhs `,` $rhs attr-dict `:` type($res)", results(res), traits(ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct UDivOp<'a> {
     #[slot(res)]
     pub lhs: ValueId,
@@ -3305,7 +3305,7 @@ pub struct UDivOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.uitofp", format = "(`nneg` $nonNeg^)? $arg attr-dict `:` type($arg) `to` type($res)", results(res))]
+#[mlir::op("llvm.uitofp", format = "(`nneg` $nonNeg^)? $arg attr-dict `:` type($arg) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct UIToFPOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -3315,7 +3315,7 @@ pub struct UIToFPOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.umax", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
+#[mlir::op("llvm.intr.umax", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct UMaxOp<'a> {
     #[slot(res)]
     pub a: ValueId,
@@ -3324,7 +3324,7 @@ pub struct UMaxOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.umin", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
+#[mlir::op("llvm.intr.umin", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct UMinOp<'a> {
     #[slot(res)]
     pub a: ValueId,
@@ -3335,7 +3335,7 @@ pub struct UMinOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.umul.with.overflow", results(res))]
+#[mlir::op("llvm.intr.umul.with.overflow", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsElementType), effects())]
 pub struct UMulWithOverflowOp<'a> {
     #[slot(operand0_ty)]
     pub operand0: ValueId,
@@ -3346,7 +3346,7 @@ pub struct UMulWithOverflowOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.urem", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res))]
+#[mlir::op("llvm.urem", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct URemOp<'a> {
     #[slot(res)]
     pub lhs: ValueId,
@@ -3355,7 +3355,7 @@ pub struct URemOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.ushl.sat", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
+#[mlir::op("llvm.intr.ushl.sat", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct USHLSat<'a> {
     #[slot(res)]
     pub a: ValueId,
@@ -3364,7 +3364,7 @@ pub struct USHLSat<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.usub.sat", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res))]
+#[mlir::op("llvm.intr.usub.sat", format = "`(` $a `,` $b `)` attr-dict `:` functional-type($a $b, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct USubSat<'a> {
     #[slot(res)]
     pub a: ValueId,
@@ -3375,7 +3375,7 @@ pub struct USubSat<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.usub.with.overflow", results(res))]
+#[mlir::op("llvm.intr.usub.with.overflow", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsElementType), effects())]
 pub struct USubWithOverflowOp<'a> {
     #[slot(operand0_ty)]
     pub operand0: ValueId,
@@ -3399,18 +3399,18 @@ pub struct USubWithOverflowOp<'a> {
 /// // Create a structure with a 32-bit integer followed by a float.
 /// %0 = llvm.mlir.undef : !llvm.struct<(i32, f32)>
 /// ```
-#[mlir::op("llvm.mlir.undef", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("llvm.mlir.undef", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
 pub struct UndefOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.unreachable", format = "attr-dict")]
+#[mlir::op("llvm.unreachable", format = "attr-dict", traits(IsTerminator))]
 pub struct UnreachableOp<'a> {
 }
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.ashr", results(res))]
+#[mlir::op("llvm.intr.vp.ashr", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPAShrOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -3430,7 +3430,7 @@ pub struct VPAShrOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.add", results(res))]
+#[mlir::op("llvm.intr.vp.add", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPAddOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -3450,7 +3450,7 @@ pub struct VPAddOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.and", results(res))]
+#[mlir::op("llvm.intr.vp.and", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPAndOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -3470,7 +3470,7 @@ pub struct VPAndOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.fadd", results(res))]
+#[mlir::op("llvm.intr.vp.fadd", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPFAddOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -3490,7 +3490,7 @@ pub struct VPFAddOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.fdiv", results(res))]
+#[mlir::op("llvm.intr.vp.fdiv", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPFDivOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -3510,7 +3510,7 @@ pub struct VPFDivOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.fmuladd", results(res))]
+#[mlir::op("llvm.intr.vp.fmuladd", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPFMulAddOp<'a> {
     #[slot(op1_ty)]
     pub op1: ValueId,
@@ -3533,7 +3533,7 @@ pub struct VPFMulAddOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.fmul", results(res))]
+#[mlir::op("llvm.intr.vp.fmul", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPFMulOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -3553,7 +3553,7 @@ pub struct VPFMulOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.fneg", results(res))]
+#[mlir::op("llvm.intr.vp.fneg", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPFNegOp<'a> {
     #[slot(op_ty)]
     pub op: ValueId,
@@ -3570,7 +3570,7 @@ pub struct VPFNegOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.fpext", results(res))]
+#[mlir::op("llvm.intr.vp.fpext", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPFPExtOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -3587,7 +3587,7 @@ pub struct VPFPExtOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.fptosi", results(res))]
+#[mlir::op("llvm.intr.vp.fptosi", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPFPToSIOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -3604,7 +3604,7 @@ pub struct VPFPToSIOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.fptoui", results(res))]
+#[mlir::op("llvm.intr.vp.fptoui", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPFPToUIOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -3621,7 +3621,7 @@ pub struct VPFPToUIOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.fptrunc", results(res))]
+#[mlir::op("llvm.intr.vp.fptrunc", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPFPTruncOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -3638,7 +3638,7 @@ pub struct VPFPTruncOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.frem", results(res))]
+#[mlir::op("llvm.intr.vp.frem", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPFRemOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -3658,7 +3658,7 @@ pub struct VPFRemOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.fsub", results(res))]
+#[mlir::op("llvm.intr.vp.fsub", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPFSubOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -3678,7 +3678,7 @@ pub struct VPFSubOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.fma", results(res))]
+#[mlir::op("llvm.intr.vp.fma", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPFmaOp<'a> {
     #[slot(op1_ty)]
     pub op1: ValueId,
@@ -3701,7 +3701,7 @@ pub struct VPFmaOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.inttoptr", results(res))]
+#[mlir::op("llvm.intr.vp.inttoptr", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPIntToPtrOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -3718,7 +3718,7 @@ pub struct VPIntToPtrOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.lshr", results(res))]
+#[mlir::op("llvm.intr.vp.lshr", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPLShrOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -3755,7 +3755,7 @@ pub struct VPLoadOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.merge", results(res))]
+#[mlir::op("llvm.intr.vp.merge", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPMergeMinOp<'a> {
     #[slot(cond_ty)]
     pub cond: ValueId,
@@ -3775,7 +3775,7 @@ pub struct VPMergeMinOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.mul", results(res))]
+#[mlir::op("llvm.intr.vp.mul", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPMulOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -3795,7 +3795,7 @@ pub struct VPMulOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.or", results(res))]
+#[mlir::op("llvm.intr.vp.or", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPOrOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -3815,7 +3815,7 @@ pub struct VPOrOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.ptrtoint", results(res))]
+#[mlir::op("llvm.intr.vp.ptrtoint", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPPtrToIntOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -3832,7 +3832,7 @@ pub struct VPPtrToIntOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.reduce.add", results(res))]
+#[mlir::op("llvm.intr.vp.reduce.add", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPReduceAddOp<'a> {
     #[slot(satrt_value_ty)]
     pub satrt_value: ValueId,
@@ -3852,7 +3852,7 @@ pub struct VPReduceAddOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.reduce.and", results(res))]
+#[mlir::op("llvm.intr.vp.reduce.and", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPReduceAndOp<'a> {
     #[slot(satrt_value_ty)]
     pub satrt_value: ValueId,
@@ -3872,7 +3872,7 @@ pub struct VPReduceAndOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.reduce.fadd", results(res))]
+#[mlir::op("llvm.intr.vp.reduce.fadd", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPReduceFAddOp<'a> {
     #[slot(satrt_value_ty)]
     pub satrt_value: ValueId,
@@ -3892,7 +3892,7 @@ pub struct VPReduceFAddOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.reduce.fmax", results(res))]
+#[mlir::op("llvm.intr.vp.reduce.fmax", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPReduceFMaxOp<'a> {
     #[slot(satrt_value_ty)]
     pub satrt_value: ValueId,
@@ -3912,7 +3912,7 @@ pub struct VPReduceFMaxOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.reduce.fmin", results(res))]
+#[mlir::op("llvm.intr.vp.reduce.fmin", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPReduceFMinOp<'a> {
     #[slot(satrt_value_ty)]
     pub satrt_value: ValueId,
@@ -3932,7 +3932,7 @@ pub struct VPReduceFMinOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.reduce.fmul", results(res))]
+#[mlir::op("llvm.intr.vp.reduce.fmul", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPReduceFMulOp<'a> {
     #[slot(satrt_value_ty)]
     pub satrt_value: ValueId,
@@ -3952,7 +3952,7 @@ pub struct VPReduceFMulOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.reduce.mul", results(res))]
+#[mlir::op("llvm.intr.vp.reduce.mul", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPReduceMulOp<'a> {
     #[slot(satrt_value_ty)]
     pub satrt_value: ValueId,
@@ -3972,7 +3972,7 @@ pub struct VPReduceMulOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.reduce.or", results(res))]
+#[mlir::op("llvm.intr.vp.reduce.or", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPReduceOrOp<'a> {
     #[slot(satrt_value_ty)]
     pub satrt_value: ValueId,
@@ -3992,7 +3992,7 @@ pub struct VPReduceOrOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.reduce.smax", results(res))]
+#[mlir::op("llvm.intr.vp.reduce.smax", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPReduceSMaxOp<'a> {
     #[slot(satrt_value_ty)]
     pub satrt_value: ValueId,
@@ -4012,7 +4012,7 @@ pub struct VPReduceSMaxOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.reduce.smin", results(res))]
+#[mlir::op("llvm.intr.vp.reduce.smin", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPReduceSMinOp<'a> {
     #[slot(satrt_value_ty)]
     pub satrt_value: ValueId,
@@ -4032,7 +4032,7 @@ pub struct VPReduceSMinOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.reduce.umax", results(res))]
+#[mlir::op("llvm.intr.vp.reduce.umax", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPReduceUMaxOp<'a> {
     #[slot(satrt_value_ty)]
     pub satrt_value: ValueId,
@@ -4052,7 +4052,7 @@ pub struct VPReduceUMaxOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.reduce.umin", results(res))]
+#[mlir::op("llvm.intr.vp.reduce.umin", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPReduceUMinOp<'a> {
     #[slot(satrt_value_ty)]
     pub satrt_value: ValueId,
@@ -4072,7 +4072,7 @@ pub struct VPReduceUMinOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.reduce.xor", results(res))]
+#[mlir::op("llvm.intr.vp.reduce.xor", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPReduceXorOp<'a> {
     #[slot(satrt_value_ty)]
     pub satrt_value: ValueId,
@@ -4092,7 +4092,7 @@ pub struct VPReduceXorOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.sdiv", results(res))]
+#[mlir::op("llvm.intr.vp.sdiv", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPSDivOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -4112,7 +4112,7 @@ pub struct VPSDivOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.sext", results(res))]
+#[mlir::op("llvm.intr.vp.sext", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPSExtOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -4129,7 +4129,7 @@ pub struct VPSExtOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.sitofp", results(res))]
+#[mlir::op("llvm.intr.vp.sitofp", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPSIToFPOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -4146,7 +4146,7 @@ pub struct VPSIToFPOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.smax", results(res))]
+#[mlir::op("llvm.intr.vp.smax", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPSMaxOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -4166,7 +4166,7 @@ pub struct VPSMaxOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.smin", results(res))]
+#[mlir::op("llvm.intr.vp.smin", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPSMinOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -4186,7 +4186,7 @@ pub struct VPSMinOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.srem", results(res))]
+#[mlir::op("llvm.intr.vp.srem", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPSRemOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -4206,7 +4206,7 @@ pub struct VPSRemOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.select", results(res))]
+#[mlir::op("llvm.intr.vp.select", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPSelectMinOp<'a> {
     #[slot(cond_ty)]
     pub cond: ValueId,
@@ -4226,7 +4226,7 @@ pub struct VPSelectMinOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.shl", results(res))]
+#[mlir::op("llvm.intr.vp.shl", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPShlOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -4307,7 +4307,7 @@ pub struct VPStridedStoreOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.sub", results(res))]
+#[mlir::op("llvm.intr.vp.sub", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPSubOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -4327,7 +4327,7 @@ pub struct VPSubOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.trunc", results(res))]
+#[mlir::op("llvm.intr.vp.trunc", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPTruncOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -4344,7 +4344,7 @@ pub struct VPTruncOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.udiv", results(res))]
+#[mlir::op("llvm.intr.vp.udiv", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPUDivOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -4364,7 +4364,7 @@ pub struct VPUDivOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.uitofp", results(res))]
+#[mlir::op("llvm.intr.vp.uitofp", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPUIToFPOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -4381,7 +4381,7 @@ pub struct VPUIToFPOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.umax", results(res))]
+#[mlir::op("llvm.intr.vp.umax", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPUMaxOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -4401,7 +4401,7 @@ pub struct VPUMaxOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.umin", results(res))]
+#[mlir::op("llvm.intr.vp.umin", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPUMinOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -4421,7 +4421,7 @@ pub struct VPUMinOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.urem", results(res))]
+#[mlir::op("llvm.intr.vp.urem", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPURemOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -4441,7 +4441,7 @@ pub struct VPURemOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.xor", results(res))]
+#[mlir::op("llvm.intr.vp.xor", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPXorOp<'a> {
     #[slot(lhs_ty)]
     pub lhs: ValueId,
@@ -4461,7 +4461,7 @@ pub struct VPXorOp<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vp.zext", results(res))]
+#[mlir::op("llvm.intr.vp.zext", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VPZExtOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -4531,7 +4531,7 @@ pub struct VarAnnotation<'a> {
     pub line_ty: Type<'a>,
 }
 
-#[mlir::op("llvm.xor", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res))]
+#[mlir::op("llvm.xor", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct XOrOp<'a> {
     #[slot(res)]
     pub lhs: ValueId,
@@ -4540,7 +4540,7 @@ pub struct XOrOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.zext", format = "(`nneg` $nonNeg^)? $arg attr-dict `:` type($arg) `to` type($res)", results(res))]
+#[mlir::op("llvm.zext", format = "(`nneg` $nonNeg^)? $arg attr-dict `:` type($arg) `to` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ZExtOp<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -4564,7 +4564,7 @@ pub struct ZExtOp<'a> {
 /// // followed by a float.
 /// %0 = llvm.mlir.zero : !llvm.struct<(i32, f32)>
 /// ```
-#[mlir::op("llvm.mlir.zero", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("llvm.mlir.zero", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
 pub struct ZeroOp<'a> {
     pub res: Type<'a>,
 }
@@ -4637,7 +4637,7 @@ pub struct masked_scatter<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vector.deinterleave2", results(res))]
+#[mlir::op("llvm.intr.vector.deinterleave2", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct vector_deinterleave2<'a> {
     #[slot(vec_ty)]
     pub vec: ValueId,
@@ -4645,7 +4645,7 @@ pub struct vector_deinterleave2<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.vector.extract", format = "$srcvec `[` $pos `]` attr-dict `:` type($res) `from` type($srcvec)", results(res))]
+#[mlir::op("llvm.intr.vector.extract", format = "$srcvec `[` $pos `]` attr-dict `:` type($res) `from` type($srcvec)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct vector_extract<'a> {
     #[slot(srcvec_ty)]
     pub srcvec: ValueId,
@@ -4655,7 +4655,7 @@ pub struct vector_extract<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.vector.insert", format = "$srcvec `,` $dstvec `[` $pos `]` attr-dict `:` type($srcvec) `into` type($res)", results(res))]
+#[mlir::op("llvm.intr.vector.insert", format = "$srcvec `,` $dstvec `[` $pos `]` attr-dict `:` type($srcvec) `into` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct vector_insert<'a> {
     #[slot(res)]
     pub dstvec: ValueId,
@@ -4669,7 +4669,7 @@ pub struct vector_insert<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vector.interleave2", results(res))]
+#[mlir::op("llvm.intr.vector.interleave2", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct vector_interleave2<'a> {
     #[slot(vec1_ty)]
     pub vec1: ValueId,
@@ -4681,7 +4681,7 @@ pub struct vector_interleave2<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vector.reduce.add", results(res))]
+#[mlir::op("llvm.intr.vector.reduce.add", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType), effects())]
 pub struct vector_reduce_add<'a> {
     #[slot(in_ty, name = "in")]
     pub in_: ValueId,
@@ -4691,7 +4691,7 @@ pub struct vector_reduce_add<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vector.reduce.and", results(res))]
+#[mlir::op("llvm.intr.vector.reduce.and", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType), effects())]
 pub struct vector_reduce_and<'a> {
     #[slot(in_ty, name = "in")]
     pub in_: ValueId,
@@ -4701,7 +4701,7 @@ pub struct vector_reduce_and<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vector.reduce.fadd", results(res))]
+#[mlir::op("llvm.intr.vector.reduce.fadd", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType), effects())]
 pub struct vector_reduce_fadd<'a> {
     #[slot(start_value_ty)]
     pub start_value: ValueId,
@@ -4714,7 +4714,7 @@ pub struct vector_reduce_fadd<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.vector.reduce.fmax", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.vector.reduce.fmax", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType), effects())]
 pub struct vector_reduce_fmax<'a> {
     #[slot(in_ty, name = "in")]
     pub in_: ValueId,
@@ -4724,7 +4724,7 @@ pub struct vector_reduce_fmax<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.vector.reduce.fmaximum", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.vector.reduce.fmaximum", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType), effects())]
 pub struct vector_reduce_fmaximum<'a> {
     #[slot(in_ty, name = "in")]
     pub in_: ValueId,
@@ -4734,7 +4734,7 @@ pub struct vector_reduce_fmaximum<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.vector.reduce.fmin", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.vector.reduce.fmin", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType), effects())]
 pub struct vector_reduce_fmin<'a> {
     #[slot(in_ty, name = "in")]
     pub in_: ValueId,
@@ -4744,7 +4744,7 @@ pub struct vector_reduce_fmin<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("llvm.intr.vector.reduce.fminimum", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res))]
+#[mlir::op("llvm.intr.vector.reduce.fminimum", format = "`(` $in `)` attr-dict `:` functional-type($in, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType), effects())]
 pub struct vector_reduce_fminimum<'a> {
     #[slot(in_ty, name = "in")]
     pub in_: ValueId,
@@ -4756,7 +4756,7 @@ pub struct vector_reduce_fminimum<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vector.reduce.fmul", results(res))]
+#[mlir::op("llvm.intr.vector.reduce.fmul", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType), effects())]
 pub struct vector_reduce_fmul<'a> {
     #[slot(start_value_ty)]
     pub start_value: ValueId,
@@ -4771,7 +4771,7 @@ pub struct vector_reduce_fmul<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vector.reduce.mul", results(res))]
+#[mlir::op("llvm.intr.vector.reduce.mul", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType), effects())]
 pub struct vector_reduce_mul<'a> {
     #[slot(in_ty, name = "in")]
     pub in_: ValueId,
@@ -4781,7 +4781,7 @@ pub struct vector_reduce_mul<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vector.reduce.or", results(res))]
+#[mlir::op("llvm.intr.vector.reduce.or", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType), effects())]
 pub struct vector_reduce_or<'a> {
     #[slot(in_ty, name = "in")]
     pub in_: ValueId,
@@ -4791,7 +4791,7 @@ pub struct vector_reduce_or<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vector.reduce.smax", results(res))]
+#[mlir::op("llvm.intr.vector.reduce.smax", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType), effects())]
 pub struct vector_reduce_smax<'a> {
     #[slot(in_ty, name = "in")]
     pub in_: ValueId,
@@ -4801,7 +4801,7 @@ pub struct vector_reduce_smax<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vector.reduce.smin", results(res))]
+#[mlir::op("llvm.intr.vector.reduce.smin", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType), effects())]
 pub struct vector_reduce_smin<'a> {
     #[slot(in_ty, name = "in")]
     pub in_: ValueId,
@@ -4811,7 +4811,7 @@ pub struct vector_reduce_smin<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vector.reduce.umax", results(res))]
+#[mlir::op("llvm.intr.vector.reduce.umax", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType), effects())]
 pub struct vector_reduce_umax<'a> {
     #[slot(in_ty, name = "in")]
     pub in_: ValueId,
@@ -4821,7 +4821,7 @@ pub struct vector_reduce_umax<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vector.reduce.umin", results(res))]
+#[mlir::op("llvm.intr.vector.reduce.umin", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType), effects())]
 pub struct vector_reduce_umin<'a> {
     #[slot(in_ty, name = "in")]
     pub in_: ValueId,
@@ -4831,7 +4831,7 @@ pub struct vector_reduce_umin<'a> {
 
 ///
 /// Generic form only (no assembly format).
-#[mlir::op("llvm.intr.vector.reduce.xor", results(res))]
+#[mlir::op("llvm.intr.vector.reduce.xor", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultElementType), effects())]
 pub struct vector_reduce_xor<'a> {
     #[slot(in_ty, name = "in")]
     pub in_: ValueId,

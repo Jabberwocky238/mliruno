@@ -81,7 +81,7 @@ impl Parse for AddressOfOp<'_> {
 
 /// `emitc.if %c { .. } else { .. } {attrs}` (EmitC.cpp): the `emitc.yield`s left out, the else
 /// region where it has a block
-#[mlir::op("emitc.if", custom)]
+#[mlir::op("emitc.if", custom, traits(HasRecursiveMemoryEffects, NoRegionArguments, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::emitc::YieldOp))]
 pub struct IfOp<'a> {
     #[slot(condition_ty)]
     pub condition: crate::ValueId,
@@ -129,7 +129,7 @@ impl Parse for IfOp<'_> {
 
 /// `emitc.expression %a, %b noinline : (t, u) -> r { .. }` (EmitC.cpp): when the operands are
 /// distinct, the region's arguments take their names and its entry block is written without them
-#[mlir::op("emitc.expression", custom, results(result))]
+#[mlir::op("emitc.expression", custom, results(result), traits(HasOnlyGraphRegion, IsIsolatedFromAbove, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::emitc::YieldOp))]
 pub struct ExpressionOp<'a> {
     #[slot(defs_ty)]
     pub defs: alloc::vec::Vec<crate::ValueId>,
@@ -195,7 +195,7 @@ impl Parse for ExpressionOp<'_> {
 
 /// `emitc.for %i = %lb to %ub step %s  : t { .. } {attrs}` (EmitC.cpp): the induction variable
 /// written before the region, `: t` when it is no `index`, the `emitc.yield` left out
-#[mlir::op("emitc.for", custom)]
+#[mlir::op("emitc.for", custom, traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::emitc::YieldOp))]
 pub struct ForOp<'a> {
     #[slot(lower_bound_ty, name = "lowerBound")]
     pub lower_bound: crate::ValueId,

@@ -29,7 +29,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 ///
 /// If `uniform` flag is set either none or all work items of a workgroup
 /// need to execute this op in convergence.
-#[mlir::op("gpu.all_reduce", format = "custom<AllReduceOperation>($op) $value (`uniform` $uniform^)? $body attr-dict `:` functional-type($value, $result)", results(result))]
+#[mlir::op("gpu.all_reduce", format = "custom<AllReduceOperation>($op) $value (`uniform` $uniform^)? $body attr-dict `:` functional-type($value, $result)", results(result), traits(IsIsolatedFromAbove, SameOperandsAndResultType))]
 pub struct AllReduceOp<'a> {
     #[slot(result)]
     pub value: ValueId,
@@ -60,7 +60,7 @@ pub struct AllReduceOp<'a> {
 /// ```mlir
 /// %memref, %token = gpu.alloc async [%dep] host_shared (%width) : memref<64x?xf32, 1>
 /// ```
-#[mlir::op("gpu.alloc", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) (` ` `host_shared` $hostShared^)? ` ` `(` $dynamicSizes `)` (`` `[` $symbolOperands^ `]`)? attr-dict `:` type($memref)", results(memref, async_token))]
+#[mlir::op("gpu.alloc", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) (` ` `host_shared` $hostShared^)? ` ` `(` $dynamicSizes `)` (`` `[` $symbolOperands^ `]`)? attr-dict `:` type($memref)", results(memref, async_token), traits(AttrSizedOperandSegments), effects(alloc(result = 0)))]
 pub struct AllocOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -95,7 +95,7 @@ pub struct AllocOp<'a> {
 /// %0 = gpu.ballot %pred : i32
 /// %1 = gpu.ballot %pred : i64
 /// ```
-#[mlir::op("gpu.ballot", format = "$predicate attr-dict `:` type($result)", results(result))]
+#[mlir::op("gpu.ballot", format = "$predicate attr-dict `:` type($result)", results(result), effects())]
 pub struct BallotOp<'a> {
     #[slot(predicate_ty)]
     pub predicate: ValueId,
@@ -239,7 +239,7 @@ pub struct BinaryOp<'a> {
 /// exceeds `upper_bound` cause undefined behavior.
 ///
 /// There is an implicit upper bound of `kMaxDim` (currently uint32_t::max).
-#[mlir::op("gpu.block_dim", format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result))]
+#[mlir::op("gpu.block_dim", format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct BlockDimOp<'a> {
     #[attr(dialect = "gpu<dim")]
     pub dimension: Attribute<'a>,
@@ -265,7 +265,7 @@ pub struct BlockDimOp<'a> {
 /// takes priority over bounds inferrable from context.
 ///
 /// There is an implicit upper bound of `kMaxDim` (currently uint32_t::max).
-#[mlir::op("gpu.block_id", format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result))]
+#[mlir::op("gpu.block_id", format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct BlockIdOp<'a> {
     #[attr(dialect = "gpu<dim")]
     pub dimension: Attribute<'a>,
@@ -289,7 +289,7 @@ pub struct BlockIdOp<'a> {
 /// is greater than `upper_bound` causes undefined behavior.
 ///
 /// There is an implicit upper bound of `kMaxClusterDim` (currently 8).
-#[mlir::op("gpu.cluster_block_id", format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result))]
+#[mlir::op("gpu.cluster_block_id", format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ClusterBlockIdOp<'a> {
     #[attr(dialect = "gpu<dim")]
     pub dimension: Attribute<'a>,
@@ -314,7 +314,7 @@ pub struct ClusterBlockIdOp<'a> {
 /// causes undefined behavior.
 ///
 /// There is an implicit upper bound of `kMaxClusterDim` (currently 8).
-#[mlir::op("gpu.cluster_dim_blocks", format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result))]
+#[mlir::op("gpu.cluster_dim_blocks", format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ClusterDimBlocksOp<'a> {
     #[attr(dialect = "gpu<dim")]
     pub dimension: Attribute<'a>,
@@ -339,7 +339,7 @@ pub struct ClusterDimBlocksOp<'a> {
 /// undefined behavior.
 ///
 /// There is an implicit upper bound of `kMaxDim` (currently uint32_t::max).
-#[mlir::op("gpu.cluster_dim", format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result))]
+#[mlir::op("gpu.cluster_dim", format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ClusterDimOp<'a> {
     #[attr(dialect = "gpu<dim")]
     pub dimension: Attribute<'a>,
@@ -364,7 +364,7 @@ pub struct ClusterDimOp<'a> {
 /// greater than `upper_bound` causes undefined behavior.
 ///
 /// There is an implicit upper bound of `kMaxDim` (currently uint32_t::max).
-#[mlir::op("gpu.cluster_id", format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result))]
+#[mlir::op("gpu.cluster_id", format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ClusterIdOp<'a> {
     #[attr(dialect = "gpu<dim")]
     pub dimension: Attribute<'a>,
@@ -706,7 +706,7 @@ pub struct CreateCsrOp<'a> {
 /// ```mlir
 /// %dmat, %token = gpu.create_dn_tensor async [%dep] %mem, %dims : index, index into memref<?xf64>
 /// ```
-#[mlir::op("gpu.create_dn_tensor", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $memref `,` $dims attr-dict `:` type($dims) `into` type($memref)", results(dn_tensor, async_token))]
+#[mlir::op("gpu.create_dn_tensor", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $memref `,` $dims attr-dict `:` type($dims) `into` type($memref)", results(dn_tensor, async_token), traits(AttrSizedOperandSegments))]
 pub struct CreateDnTensorOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -743,7 +743,7 @@ pub struct CreateDnTensorOp<'a> {
 /// ```mlir
 /// %token = gpu.dealloc async [%dep] %memref : memref<8x64xf32, 1>
 /// ```
-#[mlir::op("gpu.dealloc", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $memref attr-dict `:` type($memref)", results(async_token))]
+#[mlir::op("gpu.dealloc", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $memref attr-dict `:` type($memref)", results(async_token), effects(free(operand = 1)))]
 pub struct DeallocOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -830,7 +830,7 @@ pub struct DestroySpMatOp<'a> {
 /// %2 = memref.view %0[%c16384][] : memref<?xi8, #gpu.address_space<workgroup>>
 ///                         to memref<32x64xf32, #gpu.address_space<workgroup>>
 /// ```
-#[mlir::op("gpu.dynamic_shared_memory", format = "attr-dict `:` type($resultMemref)", results(result_memref))]
+#[mlir::op("gpu.dynamic_shared_memory", format = "attr-dict `:` type($resultMemref)", results(result_memref), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct DynamicSharedMemoryOp<'a> {
     #[dtype(name = "resultMemref")]
     pub result_memref: Type<'a>,
@@ -873,7 +873,7 @@ pub struct DynamicSharedMemoryOp<'a> {
 ///     ...
 /// }
 /// ```
-#[mlir::op("gpu.module", format = "$sym_name (`<` $offloadingHandler^ `>`)? ($targets^)? attr-dict-with-keyword $bodyRegion")]
+#[mlir::op("gpu.module", format = "$sym_name (`<` $offloadingHandler^ `>`)? ($targets^)? attr-dict-with-keyword $bodyRegion", traits(HasDefaultDLTIDataLayout, HasOnlyGraphRegion, IsIsolatedFromAbove, NoRegionArguments, NoTerminator, SingleBlock, SymbolTable))]
 pub struct GPUModuleOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -899,7 +899,7 @@ pub struct GPUModuleOp<'a> {
 /// The `upper_bound` attribute defines an upper bound analogously to the ones on
 /// `thread_id` and `block_id`. If one is not set, the bound may be inferred from
 /// a combination of `known_block_size` and `known_grid_size`-type annotations.
-#[mlir::op("gpu.global_id", format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result))]
+#[mlir::op("gpu.global_id", format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GlobalIdOp<'a> {
     #[attr(dialect = "gpu<dim")]
     pub dimension: Attribute<'a>,
@@ -932,7 +932,7 @@ pub struct GlobalIdOp<'a> {
 /// exceed `upper_bound` cause undefined behavior.
 ///
 /// There is an implicit upper bound of `kMaxDim` (currently uint32_t::max).
-#[mlir::op("gpu.grid_dim", format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result))]
+#[mlir::op("gpu.grid_dim", format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GridDimOp<'a> {
     #[attr(dialect = "gpu<dim")]
     pub dimension: Attribute<'a>,
@@ -981,7 +981,7 @@ pub struct HostUnregisterOp<'a> {
 /// ```mlir
 /// %nb = gpu.initialize_named_barrier %num_members : i32 -> !gpu.named_barrier
 /// ```
-#[mlir::op("gpu.initialize_named_barrier", format = "$member_count attr-dict `:` type($member_count) `->` type($result)", results(result))]
+#[mlir::op("gpu.initialize_named_barrier", format = "$member_count attr-dict `:` type($member_count) `->` type($result)", results(result), effects(alloc(op)))]
 pub struct InitializeNamedBarrierOp<'a> {
     #[slot(member_count_ty)]
     pub member_count: ValueId,
@@ -1002,7 +1002,7 @@ pub struct InitializeNamedBarrierOp<'a> {
 /// subgroup cause undefined behavior. In the abscence of `upper_bound`,
 /// the lane id is still assumed to be non-negative and less than the
 /// target-independent `kMaxSubgroupSize` (currently 128).
-#[mlir::op("gpu.lane_id", format = "(`upper_bound` $upper_bound^)? attr-dict", results(result))]
+#[mlir::op("gpu.lane_id", format = "(`upper_bound` $upper_bound^)? attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct LaneIdOp<'a> {
     #[attr(int = "index")]
     pub upper_bound: Option<Attribute<'a>>,
@@ -1026,7 +1026,7 @@ pub struct LaneIdOp<'a> {
 /// ```mlir
 /// %token = gpu.memcpy async [%dep] %dst, %src : memref<?xf32, 1>, memref<?xf32>
 /// ```
-#[mlir::op("gpu.memcpy", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $dst`,` $src `:` type($dst)`,` type($src) attr-dict", results(async_token))]
+#[mlir::op("gpu.memcpy", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $dst`,` $src `:` type($dst)`,` type($src) attr-dict", results(async_token), effects(write(operand = 1), read(operand = 2)))]
 pub struct MemcpyOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -1058,7 +1058,7 @@ pub struct MemcpyOp<'a> {
 /// ```mlir
 /// %token = gpu.memset async [%dep] %dst, %value : memref<?xf32, 1>, f32
 /// ```
-#[mlir::op("gpu.memset", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $dst`,` $value `:` type($dst)`,` type($value) attr-dict", results(async_token))]
+#[mlir::op("gpu.memset", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $dst`,` $value `:` type($dst)`,` type($value) attr-dict", results(async_token), effects(write(operand = 1)))]
 pub struct MemsetOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -1086,7 +1086,7 @@ pub struct MemsetOp<'a> {
 /// If `upper_bound` is set, executions with more than `upper_bound` subgroups
 /// per workgroup cause undefined behavior. There is a default upper bound of
 /// `kMaxDim` (currently uint32_t::max).
-#[mlir::op("gpu.num_subgroups", format = "(`upper_bound` $upper_bound^)? attr-dict `:` type($result)", results(result))]
+#[mlir::op("gpu.num_subgroups", format = "(`upper_bound` $upper_bound^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct NumSubgroupsOp<'a> {
     #[attr(int = "index")]
     pub upper_bound: Option<Attribute<'a>>,
@@ -1101,7 +1101,7 @@ pub struct NumSubgroupsOp<'a> {
 ///
 /// The format string is a C-style printf string, subject to any restrictions
 /// imposed by one's target platform.
-#[mlir::op("gpu.printf", format = "$format attr-dict (`,` $args^ `:` type($args))?")]
+#[mlir::op("gpu.printf", format = "$format attr-dict (`,` $args^ `:` type($args))?", effects(write(op)))]
 pub struct PrintfOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,
@@ -1114,7 +1114,7 @@ pub struct PrintfOp<'a> {
 /// A terminator operation for regions that appear in the body of `gpu.func`
 /// functions. The operands to the `gpu.return` are the result values returned
 /// by an invocation of the `gpu.func`.
-#[mlir::op("gpu.return", format = "attr-dict ($operands^ `:` type($operands))?")]
+#[mlir::op("gpu.return", format = "attr-dict ($operands^ `:` type($operands))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [crate::dialects::gpu_ops::Func], IsTerminator), effects())]
 pub struct ReturnOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
@@ -1149,7 +1149,7 @@ pub struct ReturnOp<'a> {
 /// ```
 ///
 /// For lane `k`, returns the value from lane `(k + cst1) % width`.
-#[mlir::op("gpu.rotate", format = "$value `,` $offset `,` $width attr-dict `:` type($value)", results(rotate_result, valid))]
+#[mlir::op("gpu.rotate", format = "$value `,` $offset `,` $width attr-dict `:` type($value)", results(rotate_result, valid), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct RotateOp<'a> {
     #[slot(rotate_result)]
     pub value: ValueId,
@@ -1307,7 +1307,7 @@ pub struct SetCsrPointersOp<'a> {
 /// Operation that sets the current default GPU, using a zero-based index
 /// into the set of GPUs on the system. The default GPU setting may be
 /// thread-local.
-#[mlir::op("gpu.set_default_device", format = "attr-dict $devIndex")]
+#[mlir::op("gpu.set_default_device", format = "attr-dict $devIndex", effects(write(op)))]
 pub struct SetDefaultDeviceOp<'a> {
     #[slot(dev_index_ty, name = "devIndex")]
     pub dev_index: ValueId,
@@ -1366,7 +1366,7 @@ pub struct SetDefaultDeviceOp<'a> {
 /// ```
 ///
 /// Broadcasts the value from lane 0 to all lanes.
-#[mlir::op("gpu.shuffle", format = "$mode $value `,` $offset `,` $width attr-dict `:` type($value)", results(shuffle_result, valid))]
+#[mlir::op("gpu.shuffle", format = "$mode $value `,` $offset `,` $width attr-dict `:` type($value)", results(shuffle_result, valid), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ShuffleOp<'a> {
     #[slot(shuffle_result)]
     pub value: ValueId,
@@ -1580,7 +1580,7 @@ pub struct SpGEMMWorkEstimationOrComputeOp<'a> {
 /// ```mlir
 /// %bufferszs, %token = gpu.spmm_buffer_size async [%dep] %spmatA{TRANSPOSE}, %dnmatB{TRANSPOSE}, %dnmatC : i64 into f32
 /// ```
-#[mlir::op("gpu.spmm_buffer_size", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $spmatA (`{` $modeA^ `}`)? `,` $dnmatB (`{` $modeB^ `}`)? `,` $dnmatC attr-dict `:` type($bufferSzs) `into` $computeType", results(buffer_szs, async_token), segments = "results")]
+#[mlir::op("gpu.spmm_buffer_size", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $spmatA (`{` $modeA^ `}`)? `,` $dnmatB (`{` $modeB^ `}`)? `,` $dnmatC attr-dict `:` type($bufferSzs) `into` $computeType", results(buffer_szs, async_token), segments = "results", traits(AttrSizedResultSegments))]
 pub struct SpMMBufferSizeOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -1630,7 +1630,7 @@ pub struct SpMMBufferSizeOp<'a> {
 /// ```mlir
 /// %token = gpu.spmm async [%dep] %spmatA{TRANSPOSE}, %dnmatB{TRANSPOSE}, %dnmatC, %buffers : type($buffers) into f32
 /// ```
-#[mlir::op("gpu.spmm", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $spmatA (`{` $modeA^ `}`)? `,` $dnmatB (`{` $modeB^ `}`)? `,` $dnmatC `,` $buffers attr-dict `:` type($buffers) `into` $computeType", results(async_token))]
+#[mlir::op("gpu.spmm", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) $spmatA (`{` $modeA^ `}`)? `,` $dnmatB (`{` $modeB^ `}`)? `,` $dnmatC `,` $buffers attr-dict `:` type($buffers) `into` $computeType", results(async_token), traits(AttrSizedOperandSegments))]
 pub struct SpMMOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -1805,7 +1805,7 @@ pub struct SpMatGetSizeOp<'a> {
 /// must be uniform and within the subgroup size. The result is poison if the
 /// lane index is invalid, non subgroup-uniform, or if the source lane is not
 /// active.
-#[mlir::op("gpu.subgroup_broadcast", format = "$src `,` $broadcast_type ($lane^)? attr-dict `:` type($result)", results(result))]
+#[mlir::op("gpu.subgroup_broadcast", format = "$src `,` $broadcast_type ($lane^)? attr-dict `:` type($result)", results(result), traits(ConditionallySpeculatable, Elementwise, Scalarizable, Tensorizable, Vectorizable), effects())]
 pub struct SubgroupBroadcastOp<'a> {
     #[slot(result)]
     pub src: ValueId,
@@ -1831,7 +1831,7 @@ pub struct SubgroupBroadcastOp<'a> {
 /// Executions where there are more than `upper_bound` subgroups per workgroup
 /// cause undefined behavior. There is an implicit upper bound of `kMaxDim`
 /// (currently uint32_t::max).
-#[mlir::op("gpu.subgroup_id", format = "(`upper_bound` $upper_bound^)? attr-dict `:` type($result)", results(result))]
+#[mlir::op("gpu.subgroup_id", format = "(`upper_bound` $upper_bound^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct SubgroupIdOp<'a> {
     #[attr(int = "index")]
     pub upper_bound: Option<Attribute<'a>>,
@@ -1868,7 +1868,7 @@ pub struct SubgroupIdOp<'a> {
 ///   !gpu.mma_matrix<16x16xf16, "AOp">, !gpu.mma_matrix<16x16xf16, "BOp">>
 ///   -> !gpu.mma_matrix<16x16xf16, "COp">
 /// ```
-#[mlir::op("gpu.subgroup_mma_compute", format = "$opA`,` $opB`,` $opC attr-dict `:` type($opA)`,` type($opB) `->` type($res)", results(res))]
+#[mlir::op("gpu.subgroup_mma_compute", format = "$opA`,` $opB`,` $opC attr-dict `:` type($opA)`,` type($opB) `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct SubgroupMmaComputeOp<'a> {
     #[slot(op_a_ty, name = "opA")]
     pub op_a: ValueId,
@@ -1904,7 +1904,7 @@ pub struct SubgroupMmaComputeOp<'a> {
 ///  %1 = gpu.subgroup_mma_constant_matrix %b :
 ///    !gpu.mma_matrix<16x16xf32, "COp">
 /// ```
-#[mlir::op("gpu.subgroup_mma_constant_matrix", format = "$value attr-dict `:` type($res)", results(res))]
+#[mlir::op("gpu.subgroup_mma_constant_matrix", format = "$value attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct SubgroupMmaConstantMatrixOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -1931,7 +1931,7 @@ pub struct SubgroupMmaConstantMatrixOp<'a> {
 ///   (!gpu.mma_matrix<16x16xf16, "COp">, !gpu.mma_matrix<16x16xf16, "COp">)
 ///   -> !gpu.mma_matrix<16x16xf16, "COp">
 /// ```
-#[mlir::op("gpu.subgroup_mma_elementwise", format = "$opType $args attr-dict `:` functional-type($args, $res)", results(res))]
+#[mlir::op("gpu.subgroup_mma_elementwise", format = "$opType $args attr-dict `:` functional-type($args, $res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct SubgroupMmaElementwiseOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,
@@ -1966,7 +1966,7 @@ pub struct SubgroupMmaElementwiseOp<'a> {
 /// %c0 = arith.constant 0 : index
 /// %val = gpu.subgroup_mma_extract_thread_local %m[%c0] : !gpu.mma_matrix<16x16xf32, "AOp"> -> f32
 /// ```
-#[mlir::op("gpu.subgroup_mma_extract_thread_local", format = "$matrix`[`$indices`]` attr-dict `:` type($matrix) `->` type($res)", results(res))]
+#[mlir::op("gpu.subgroup_mma_extract_thread_local", format = "$matrix`[`$indices`]` attr-dict `:` type($matrix) `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct SubgroupMmaExtractThreadLocalOp<'a> {
     #[slot(matrix_ty)]
     pub matrix: ValueId,
@@ -2006,7 +2006,7 @@ pub struct SubgroupMmaExtractThreadLocalOp<'a> {
 /// %s0 = gpu.subgroup_mma_insert_thread_local %val, %m[%c0] : f16, !gpu.mma_matrix<16x16xf16, "COp">
 ///         -> !gpu.mma_matrix<16x16xf16, "COp">
 /// ```
-#[mlir::op("gpu.subgroup_mma_insert_thread_local", format = "$value`,` $matrix`[`$indices`]` attr-dict `:` type($value)`,` type($matrix) `->` type($res)", results(res))]
+#[mlir::op("gpu.subgroup_mma_insert_thread_local", format = "$value`,` $matrix`[`$indices`]` attr-dict `:` type($value)`,` type($matrix) `->` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct SubgroupMmaInsertThreadLocalOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -2051,7 +2051,7 @@ pub struct SubgroupMmaInsertThreadLocalOp<'a> {
 ///  %0 = gpu.subgroup_mma_load_matrix src[%i,%j] : {leadDimension = 32 : i32}
 ///       : memref<32x32xf16, 3>, !gpu.mma_matrix<16x16xf16, "AOp">
 /// ```
-#[mlir::op("gpu.subgroup_mma_load_matrix", format = "$srcMemref`[`$indices`]` attr-dict `:` type($srcMemref) `->` type($res)", results(res))]
+#[mlir::op("gpu.subgroup_mma_load_matrix", format = "$srcMemref`[`$indices`]` attr-dict `:` type($srcMemref) `->` type($res)", results(res), effects(read(op), read(operand = 0)))]
 pub struct SubgroupMmaLoadMatrixOp<'a> {
     #[slot(src_memref_ty, name = "srcMemref")]
     pub src_memref: ValueId,
@@ -2090,7 +2090,7 @@ pub struct SubgroupMmaLoadMatrixOp<'a> {
 /// gpu.subgroup_mma_store_matrix %D, %sg[%i,%j] : { leadDimension = 32 : i32}
 ///                 : !gpu.mma_matrix<16x16xf16, "COp">, memref<32x32xf16, 3>
 /// ```
-#[mlir::op("gpu.subgroup_mma_store_matrix", format = "$src`,` $dstMemref`[`$indices`]` attr-dict `:` type($src)`,` type($dstMemref)")]
+#[mlir::op("gpu.subgroup_mma_store_matrix", format = "$src`,` $dstMemref`[`$indices`]` attr-dict `:` type($src)`,` type($dstMemref)", effects(write(op), write(operand = 1)))]
 pub struct SubgroupMmaStoreMatrixOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -2139,7 +2139,7 @@ pub struct SubgroupMmaStoreMatrixOp<'a> {
 ///    `or`, `xor`
 /// *  Floating point types: `add`, `mul`, `minnumf`, `maxnumf`, `minimumf`,
 ///    `maximumf`
-#[mlir::op("gpu.subgroup_reduce", format = "custom<AllReduceOperation>($op) $value (`uniform` $uniform^)? (`cluster` `(` `size` `=` $cluster_size^ (`,` `stride` `=` $cluster_stride^)? `)`)? attr-dict `:` functional-type($value, $result)", results(result))]
+#[mlir::op("gpu.subgroup_reduce", format = "custom<AllReduceOperation>($op) $value (`uniform` $uniform^)? (`cluster` `(` `size` `=` $cluster_size^ (`,` `stride` `=` $cluster_stride^)? `)`)? attr-dict `:` functional-type($value, $result)", results(result), traits(SameOperandsAndResultType), effects())]
 pub struct SubgroupReduceOp<'a> {
     #[slot(result)]
     pub value: ValueId,
@@ -2166,7 +2166,7 @@ pub struct SubgroupReduceOp<'a> {
 /// undefined behavior. When no `upper_bound` is specified, range analyses and
 /// similar machinery assume the default bound of `kMaxSubgroupSize`, currently
 /// 128.
-#[mlir::op("gpu.subgroup_size", format = "(`upper_bound` $upper_bound^)? attr-dict `:` type($result)", results(result))]
+#[mlir::op("gpu.subgroup_size", format = "(`upper_bound` $upper_bound^)? attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct SubgroupSizeOp<'a> {
     #[attr(int = "index")]
     pub upper_bound: Option<Attribute<'a>>,
@@ -2179,7 +2179,7 @@ pub struct SubgroupSizeOp<'a> {
 /// A terminator operation for regions that appear in the body of `gpu.launch`
 /// operation.  These regions are not expected to return any value so the
 /// terminator takes no operands.
-#[mlir::op("gpu.terminator", format = "attr-dict")]
+#[mlir::op("gpu.terminator", format = "attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [crate::dialects::gpu_ops::LaunchOp], IsTerminator), effects())]
 pub struct TerminatorOp<'a> {
 }
 
@@ -2198,7 +2198,7 @@ pub struct TerminatorOp<'a> {
 /// than or equal to that bound cause undefined behavior.
 ///
 /// There is an implicit upper bound of `kMaxDim` (currently uint32_t::max).
-#[mlir::op("gpu.thread_id", format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result))]
+#[mlir::op("gpu.thread_id", format = "$dimension (`upper_bound` $upper_bound^)? attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ThreadIdOp<'a> {
     #[attr(dialect = "gpu<dim")]
     pub dimension: Attribute<'a>,
@@ -2259,7 +2259,7 @@ pub struct WaitOp<'a> {
 /// ```mlir
 /// gpu.yield %f0, %f1 : f32, f32
 /// ```
-#[mlir::op("gpu.yield", format = "attr-dict ($values^ `:` type($values))?")]
+#[mlir::op("gpu.yield", format = "attr-dict ($values^ `:` type($values))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, ReturnLike), effects())]
 pub struct YieldOp<'a> {
     #[slot(values_ty)]
     pub values: Vec<ValueId>,

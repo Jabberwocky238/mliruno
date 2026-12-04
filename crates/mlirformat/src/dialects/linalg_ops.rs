@@ -7,7 +7,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
 
-#[mlir::op("linalg.generic", custom, results(result_tensors))]
+#[mlir::op("linalg.generic", custom, results(result_tensors), traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom))]
 pub struct Generic<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,
@@ -123,7 +123,7 @@ impl Parse for Generic<'_> {
     }
 }
 
-#[mlir::op("linalg.yield", custom)]
+#[mlir::op("linalg.yield", custom, traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, ReturnLike), effects())]
 pub struct Yield<'a> {
     #[slot(values_ty)]
     pub values: Vec<ValueId>,
@@ -495,14 +495,14 @@ impl<'a> Named<'a> {
 }
 
 macro_rules! named_ops {
-    ($($ty:ident = $name:literal { $($attr:ident = $aname:literal),* } [$(($fname:literal, $fdefault:literal)),*] [$($yield:expr),*];)*) => {
+    ($($ty:ident = $name:literal $([$($traits_effects:tt)*])? { $($attr:ident = $aname:literal),* } [$(($fname:literal, $fdefault:literal)),*] [$($yield:expr),*];)*) => {
         #[inline]
         pub fn named_templates() -> Vec<crate::Template> {
             alloc::vec![$($ty::template()),*]
         }
         $(
         #[doc = concat!("`", $name, "`（OpDSL）。")]
-        #[mlir::op($name, custom, results(result_tensors))]
+        #[mlir::op($name, custom, results(result_tensors) $(, $($traits_effects)*)?)]
         pub struct $ty<'a> {
             #[slot(inputs_ty)]
             pub inputs: Vec<ValueId>,
@@ -578,14 +578,14 @@ impl Contraction {
 }
 
 macro_rules! contraction_ops {
-    ($($ty:ident = $name:literal, $style:ident, [$($map:literal),*], $cast:literal, [$($elide:literal),*];)*) => {
+    ($($ty:ident = $name:literal $([$($traits_effects:tt)*])?, $style:ident, [$($map:literal),*], $cast:literal, [$($elide:literal),*];)*) => {
         #[inline]
         pub fn contraction_templates() -> Vec<crate::Template> {
             alloc::vec![$($ty::template()),*]
         }
         $(
         #[doc = concat!("`", $name, "`。")]
-        #[mlir::op($name, custom, results(result_tensors))]
+        #[mlir::op($name, custom, results(result_tensors) $(, $($traits_effects)*)?)]
         pub struct $ty<'a> {
             #[slot(inputs_ty)]
             pub inputs: Vec<ValueId>,
@@ -637,10 +637,10 @@ macro_rules! contraction_ops {
 }
 
 contraction_ops! {
-    Matmul = "linalg.matmul", Keyword, ["(d0, d1, d2) -> (d0, d2)", "(d0, d1, d2) -> (d2, d1)", "(d0, d1, d2) -> (d0, d1)"], true, ["indexing_maps"];
-    BatchMatmul = "linalg.batch_matmul", Keyword, ["(d0, d1, d2, d3) -> (d0, d1, d3)", "(d0, d1, d2, d3) -> (d0, d3, d2)", "(d0, d1, d2, d3) -> (d0, d1, d2)"], true, ["indexing_maps"];
-    BatchReduceMatmul = "linalg.batch_reduce_matmul", Keyword, ["(d0, d1, d2, d3) -> (d0, d1, d3)", "(d0, d1, d2, d3) -> (d0, d3, d2)", "(d0, d1, d2, d3) -> (d1, d2)"], false, ["indexing_maps"];
-    Contract = "linalg.contract", Always, [], true, ["indexing_maps"];
+    Matmul = "linalg.matmul" [traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom)], Keyword, ["(d0, d1, d2) -> (d0, d2)", "(d0, d1, d2) -> (d2, d1)", "(d0, d1, d2) -> (d0, d1)"], true, ["indexing_maps"];
+    BatchMatmul = "linalg.batch_matmul" [traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom)], Keyword, ["(d0, d1, d2, d3) -> (d0, d1, d3)", "(d0, d1, d2, d3) -> (d0, d3, d2)", "(d0, d1, d2, d3) -> (d0, d1, d2)"], true, ["indexing_maps"];
+    BatchReduceMatmul = "linalg.batch_reduce_matmul" [traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom)], Keyword, ["(d0, d1, d2, d3) -> (d0, d1, d3)", "(d0, d1, d2, d3) -> (d0, d3, d2)", "(d0, d1, d2, d3) -> (d1, d2)"], false, ["indexing_maps"];
+    Contract = "linalg.contract" [traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom)], Always, [], true, ["indexing_maps"];
 }
 
 impl<'o, 'a> RegionBuilder<'o, 'a> {
@@ -789,9 +789,9 @@ impl Dst {
 }
 
 macro_rules! identity_ops {
-    ($($ty:ident = $name:literal, $attr:ident = $aname:literal;)*) => {$(
+    ($($ty:ident = $name:literal $([$($traits_effects:tt)*])?, $attr:ident = $aname:literal;)*) => {$(
         #[doc = concat!("`", $name, "`。")]
-        #[mlir::op($name, custom, results(result))]
+        #[mlir::op($name, custom, results(result) $(, $($traits_effects)*)?)]
         pub struct $ty<'a> {
             #[slot(input_ty)]
             pub input: ValueId,
@@ -835,11 +835,11 @@ macro_rules! identity_ops {
 }
 
 identity_ops! {
-    Transpose = "linalg.transpose", permutation = "permutation";
-    Broadcast = "linalg.broadcast", dimensions = "dimensions";
+    Transpose = "linalg.transpose" [traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom)], permutation = "permutation";
+    Broadcast = "linalg.broadcast" [traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom)], dimensions = "dimensions";
 }
 
-#[mlir::op("linalg.map", custom, results(result))]
+#[mlir::op("linalg.map", custom, results(result), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom))]
 pub struct Map<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,
@@ -889,7 +889,7 @@ impl Parse for Map<'_> {
     }
 }
 
-#[mlir::op("linalg.reduce", custom, results(result))]
+#[mlir::op("linalg.reduce", custom, results(result), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom))]
 pub struct Reduce<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
@@ -940,7 +940,7 @@ impl Parse for Reduce<'_> {
     }
 }
 
-#[mlir::op("linalg.elementwise", custom, results(result_tensors))]
+#[mlir::op("linalg.elementwise", custom, results(result_tensors), traits(AttrSizedOperandSegments, ConditionallySpeculatable, HasRecursiveMemoryEffects, LinalgOp, SingleBlock, SingleBlockImplicitTerminator = Yield), effects(custom))]
 pub struct Elementwise<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,

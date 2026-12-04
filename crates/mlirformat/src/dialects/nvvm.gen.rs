@@ -14,7 +14,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 /// For more information, see PTX ISA:
 /// - [floating point addition](https://docs.nvidia.com/cuda/parallel-thread-execution/#floating-point-instructions-add)
 /// - [half-precision floating point addition](https://docs.nvidia.com/cuda/parallel-thread-execution/#half-precision-floating-point-instructions-add)
-#[mlir::op("nvvm.addf", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.addf", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SameOperandsAndResultType), effects())]
 pub struct AddFOp<'a> {
     #[slot(res)]
     pub lhs: ValueId,
@@ -29,7 +29,7 @@ pub struct AddFOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.aggr.smem.size", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.aggr.smem.size", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NVVMRequiresSM = [900]), effects())]
 pub struct AggrSmemSize<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
@@ -92,7 +92,7 @@ pub struct BarrierArriveOp<'a> {
 /// the barrier is reinitialized so that it can be immediately reused.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-bar)
-#[mlir::op("nvvm.barrier", format = "(`id` `=` $barrierId^)? (`number_of_threads` `=` $numberOfThreads^)? attr-dict")]
+#[mlir::op("nvvm.barrier", format = "(`id` `=` $barrierId^)? (`number_of_threads` `=` $numberOfThreads^)? attr-dict", traits(AttrSizedOperandSegments))]
 pub struct BarrierOp<'a> {
     #[slot(barrier_id_ty, name = "barrierId")]
     pub barrier_id: Vec<ValueId>,
@@ -146,7 +146,7 @@ pub struct BarrierReductionOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.ntid.x", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.ntid.x", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct BlockDimXOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -154,7 +154,7 @@ pub struct BlockDimXOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.ntid.y", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.ntid.y", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct BlockDimYOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -162,7 +162,7 @@ pub struct BlockDimYOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.ntid.z", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.ntid.z", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct BlockDimZOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -170,7 +170,7 @@ pub struct BlockDimZOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.ctaid.x", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.ctaid.x", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct BlockIdXOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -178,7 +178,7 @@ pub struct BlockIdXOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.ctaid.y", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.ctaid.y", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct BlockIdYOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -186,7 +186,7 @@ pub struct BlockIdYOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.ctaid.z", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.ctaid.z", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct BlockIdZOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -194,7 +194,7 @@ pub struct BlockIdZOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.cluster.ctaid.x", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.cluster.ctaid.x", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NVVMRequiresSM = [900]), effects())]
 pub struct BlockInClusterIdXOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -202,7 +202,7 @@ pub struct BlockInClusterIdXOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.cluster.ctaid.y", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.cluster.ctaid.y", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NVVMRequiresSM = [900]), effects())]
 pub struct BlockInClusterIdYOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -210,7 +210,7 @@ pub struct BlockInClusterIdYOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.cluster.ctaid.z", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.cluster.ctaid.z", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NVVMRequiresSM = [900]), effects())]
 pub struct BlockInClusterIdZOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -286,12 +286,12 @@ pub struct ClusterArriveOp<'a> {
 /// `cluster.arrive`.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-barrier-cluster)
-#[mlir::op("nvvm.cluster.arrive.relaxed", format = "attr-dict")]
+#[mlir::op("nvvm.cluster.arrive.relaxed", format = "attr-dict", traits(NVVMRequiresSM = [900]))]
 pub struct ClusterArriveRelaxedOp<'a> {
     pub aligned: bool,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.cluster.nctarank", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.cluster.nctarank", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ClusterDim<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -299,7 +299,7 @@ pub struct ClusterDim<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.cluster.nctaid.x", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.cluster.nctaid.x", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NVVMRequiresSM = [900]), effects())]
 pub struct ClusterDimBlocksXOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -307,7 +307,7 @@ pub struct ClusterDimBlocksXOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.cluster.nctaid.y", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.cluster.nctaid.y", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NVVMRequiresSM = [900]), effects())]
 pub struct ClusterDimBlocksYOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -315,7 +315,7 @@ pub struct ClusterDimBlocksYOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.cluster.nctaid.z", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.cluster.nctaid.z", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ClusterDimBlocksZOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -323,7 +323,7 @@ pub struct ClusterDimBlocksZOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.nclusterid.x", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.nclusterid.x", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ClusterDimXOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -331,7 +331,7 @@ pub struct ClusterDimXOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.nclusterid.y", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.nclusterid.y", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ClusterDimYOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -339,7 +339,7 @@ pub struct ClusterDimYOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.nclusterid.z", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.nclusterid.z", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ClusterDimZOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -347,7 +347,7 @@ pub struct ClusterDimZOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.cluster.ctarank", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.cluster.ctarank", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NVVMRequiresSM = [900]), effects())]
 pub struct ClusterId<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -355,7 +355,7 @@ pub struct ClusterId<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.clusterid.x", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.clusterid.x", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NVVMRequiresSM = [900]), effects())]
 pub struct ClusterIdXOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -363,7 +363,7 @@ pub struct ClusterIdXOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.clusterid.y", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.clusterid.y", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ClusterIdYOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -371,7 +371,7 @@ pub struct ClusterIdYOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.clusterid.z", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.clusterid.z", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ClusterIdZOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -394,7 +394,7 @@ pub struct ClusterIdZOp<'a> {
 /// cancel request succeeded.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#parallel-synchronization-and-communication-instructions-clusterlaunchcontrol-query-cancel)
-#[mlir::op("nvvm.clusterlaunchcontrol.query.cancel", format = "`query` `=` $query_type `,` $try_cancel_response attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.clusterlaunchcontrol.query.cancel", format = "`query` `=` $query_type `,` $try_cancel_response attr-dict `:` type($res)", results(res), traits(NVVMRequiresSM = [1000]))]
 pub struct ClusterLaunchControlQueryCancelOp<'a> {
     #[slot(try_cancel_response_ty)]
     pub try_cancel_response: ValueId,
@@ -423,7 +423,7 @@ pub struct ClusterLaunchControlQueryCancelOp<'a> {
 /// in the requesting cluster.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#parallel-synchronization-and-communication-instructions-clusterlaunchcontrol-try-cancel)
-#[mlir::op("nvvm.clusterlaunchcontrol.try.cancel", format = "(`multicast` $multicast^ `,`)? $smemAddress `,` $mbarrier attr-dict")]
+#[mlir::op("nvvm.clusterlaunchcontrol.try.cancel", format = "(`multicast` $multicast^ `,`)? $smemAddress `,` $mbarrier attr-dict", traits(NVVMRequiresSM = [1000]))]
 pub struct ClusterLaunchControlTryCancelOp<'a> {
     #[slot(smem_address_ty, name = "smemAddress")]
     pub smem_address: ValueId,
@@ -443,7 +443,7 @@ pub struct ClusterLaunchControlTryCancelOp<'a> {
 /// generates the .aligned version of the PTX instruction.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#parallel-synchronization-and-communication-instructions-barrier-cluster)
-#[mlir::op("nvvm.cluster.wait", format = "attr-dict")]
+#[mlir::op("nvvm.cluster.wait", format = "attr-dict", traits(NVVMRequiresSM = [900]))]
 pub struct ClusterWaitOp<'a> {
     pub aligned: bool,
 }
@@ -647,7 +647,7 @@ pub struct ConvertF16x2ToF8x2Op<'a> {
 /// The `sat` attribute determines saturation behavior.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cvt)
-#[mlir::op("nvvm.convert.f32x2.to.bf16x2", format = "$src_hi `,` $src_lo (`,` $random_bits^)? attr-dict `:` type($dst)", results(dst))]
+#[mlir::op("nvvm.convert.f32x2.to.bf16x2", format = "$src_hi `,` $src_lo (`,` $random_bits^)? attr-dict `:` type($dst)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ConvertF32x2ToBF16x2Op<'a> {
     #[slot(src_hi_ty)]
     pub src_hi: ValueId,
@@ -684,7 +684,7 @@ pub struct ConvertF32x2ToBF16x2Op<'a> {
 /// The `sat` attribute determines saturation behavior.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cvt)
-#[mlir::op("nvvm.convert.f32x2.to.f16x2", format = "$src_hi `,` $src_lo (`,` $random_bits^)? attr-dict `:` type($dst)", results(dst))]
+#[mlir::op("nvvm.convert.f32x2.to.f16x2", format = "$src_hi `,` $src_lo (`,` $random_bits^)? attr-dict `:` type($dst)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ConvertF32x2ToF16x2Op<'a> {
     #[slot(src_hi_ty)]
     pub src_hi: ValueId,
@@ -850,7 +850,7 @@ pub struct ConvertF32x2ToS2F6x2Op<'a> {
 /// Note: These operations always use RS rounding mode and SATFINITE saturation mode.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cvt)
-#[mlir::op("nvvm.convert.f32x4.to.f4x4", format = "$src `,` $rbits attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst))]
+#[mlir::op("nvvm.convert.f32x4.to.f4x4", format = "$src `,` $rbits attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NVVMRequiresSM = [1003, 1033]), effects())]
 pub struct ConvertF32x4ToF4x4Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -877,7 +877,7 @@ pub struct ConvertF32x4ToF4x4Op<'a> {
 /// Note: These operations always use RS rounding mode and SATFINITE saturation mode.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cvt)
-#[mlir::op("nvvm.convert.f32x4.to.f6x4", format = "$src `,` $rbits attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst))]
+#[mlir::op("nvvm.convert.f32x4.to.f6x4", format = "$src `,` $rbits attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NVVMRequiresSM = [1003, 1033]), effects())]
 pub struct ConvertF32x4ToF6x4Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -903,7 +903,7 @@ pub struct ConvertF32x4ToF6x4Op<'a> {
 /// Note: These operations always use RS rounding mode and SATFINITE saturation mode.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cvt)
-#[mlir::op("nvvm.convert.f32x4.to.f8x4", format = "$src `,` $rbits attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst))]
+#[mlir::op("nvvm.convert.f32x4.to.f8x4", format = "$src `,` $rbits attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, NVVMRequiresSM = [1003, 1033]), effects())]
 pub struct ConvertF32x4ToF8x4Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -1202,7 +1202,7 @@ pub struct ConvertS2F6x2ToBF16x2Op<'a> {
 /// Computes a fast approximation of the cosine of the input value (in
 /// radians). The `ftz` attribute, when set, flushes subnormal inputs
 /// and results to sign-preserving zero.
-#[mlir::op("nvvm.cos", format = "$src attr-dict `:` type($src)", results(res))]
+#[mlir::op("nvvm.cos", format = "$src attr-dict `:` type($src)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CosOp<'a> {
     #[slot(res)]
     pub src: ValueId,
@@ -1237,7 +1237,7 @@ pub struct CpAsyncBulkCommitGroupOp<'a> {
 /// eviction policy that may be used during the memory access.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk)
-#[mlir::op("nvvm.cp.async.bulk.shared.cluster.global", format = "$dstMem `,` $srcMem `,` $mbar `,` $size (`multicast_mask` `=` $multicastMask^)? (`l2_cache_hint` `=` $l2CacheHint^)? attr-dict `:` type($dstMem) `,` type($srcMem)")]
+#[mlir::op("nvvm.cp.async.bulk.shared.cluster.global", format = "$dstMem `,` $srcMem `,` $mbar `,` $size (`multicast_mask` `=` $multicastMask^)? (`l2_cache_hint` `=` $l2CacheHint^)? attr-dict `:` type($dstMem) `,` type($srcMem)", traits(AttrSizedOperandSegments))]
 pub struct CpAsyncBulkGlobalToSharedClusterOp<'a> {
     #[slot(dst_mem_ty, name = "dstMem")]
     pub dst_mem: ValueId,
@@ -1328,7 +1328,7 @@ pub struct CpAsyncBulkPrefetchOp<'a> {
 /// ```
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk)
-#[mlir::op("nvvm.cp.async.bulk.global.shared.cta", format = "$dstMem `,` $srcMem `,` $size (`l2_cache_hint` `=` $l2CacheHint^)? (`byte_mask` `=` $byteMask^)? attr-dict `:` type($dstMem) `,` type($srcMem)")]
+#[mlir::op("nvvm.cp.async.bulk.global.shared.cta", format = "$dstMem `,` $srcMem `,` $size (`l2_cache_hint` `=` $l2CacheHint^)? (`byte_mask` `=` $byteMask^)? attr-dict `:` type($dstMem) `,` type($srcMem)", traits(AttrSizedOperandSegments))]
 pub struct CpAsyncBulkSharedCTAToGlobalOp<'a> {
     #[slot(dst_mem_ty, name = "dstMem")]
     pub dst_mem: ValueId,
@@ -1397,7 +1397,7 @@ pub struct CpAsyncBulkSharedCTAToSharedClusterOp<'a> {
 /// when `isCTAOnly` is true.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk-tensor)
-#[mlir::op("nvvm.cp.async.bulk.tensor.shared.cluster.global", format = "$dstMem `,` $tmaDescriptor `,` $mbar `,` `box` `[`$coordinates `]` (`im2col` `[` $im2colOffsets^ `]` )? (`multicast_mask` `=` $multicastMask^)? (`l2_cache_hint` `=` $l2CacheHint^)? (`predicate` `=` $predicate^)? attr-dict `:` type($dstMem) `,` type($tmaDescriptor)")]
+#[mlir::op("nvvm.cp.async.bulk.tensor.shared.cluster.global", format = "$dstMem `,` $tmaDescriptor `,` $mbar `,` `box` `[`$coordinates `]` (`im2col` `[` $im2colOffsets^ `]` )? (`multicast_mask` `=` $multicastMask^)? (`l2_cache_hint` `=` $l2CacheHint^)? (`predicate` `=` $predicate^)? attr-dict `:` type($dstMem) `,` type($tmaDescriptor)", traits(AttrSizedOperandSegments, NVVMRequiresSM = [900]))]
 pub struct CpAsyncBulkTensorGlobalToSharedClusterOp<'a> {
     #[slot(dst_mem_ty, name = "dstMem")]
     pub dst_mem: ValueId,
@@ -1447,7 +1447,7 @@ pub struct CpAsyncBulkTensorGlobalToSharedClusterOp<'a> {
 /// eviction policy that may be used during the memory access.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk-prefetch-tensor)
-#[mlir::op("nvvm.cp.async.bulk.tensor.prefetch", format = "$tmaDescriptor `,` `box` `[`$coordinates `]` (`im2col` `[` $im2colOffsets^ `]` )? (`l2_cache_hint` `=` $l2CacheHint^)? attr-dict `:` type($tmaDescriptor)")]
+#[mlir::op("nvvm.cp.async.bulk.tensor.prefetch", format = "$tmaDescriptor `,` `box` `[`$coordinates `]` (`im2col` `[` $im2colOffsets^ `]` )? (`l2_cache_hint` `=` $l2CacheHint^)? attr-dict `:` type($tmaDescriptor)", traits(AttrSizedOperandSegments))]
 pub struct CpAsyncBulkTensorPrefetchOp<'a> {
     #[slot(tma_descriptor_ty, name = "tmaDescriptor")]
     pub tma_descriptor: ValueId,
@@ -1482,7 +1482,7 @@ pub struct CpAsyncBulkTensorPrefetchOp<'a> {
 /// eviction policy that may be used during the memory access.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-reduce-async-bulk-tensor)
-#[mlir::op("nvvm.cp.async.bulk.tensor.reduce", format = "$tmaDescriptor `,` $srcMem `,` `box` `[`$coordinates `]` (`l2_cache_hint` `=` $l2CacheHint^)? attr-dict `:` type($tmaDescriptor) `,` type($srcMem)")]
+#[mlir::op("nvvm.cp.async.bulk.tensor.reduce", format = "$tmaDescriptor `,` $srcMem `,` `box` `[`$coordinates `]` (`l2_cache_hint` `=` $l2CacheHint^)? attr-dict `:` type($tmaDescriptor) `,` type($srcMem)", traits(AttrSizedOperandSegments))]
 pub struct CpAsyncBulkTensorReduceOp<'a> {
     #[slot(tma_descriptor_ty, name = "tmaDescriptor")]
     pub tma_descriptor: ValueId,
@@ -1515,7 +1515,7 @@ pub struct CpAsyncBulkTensorReduceOp<'a> {
 /// eviction policy that may be used during the memory access.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#data-movement-and-conversion-instructions-cp-async-bulk-tensor)
-#[mlir::op("nvvm.cp.async.bulk.tensor.global.shared.cta", format = "$tmaDescriptor `,` $srcMem `,` `box` `[`$coordinates `]` (`l2_cache_hint` `=` $l2CacheHint^)? (`,` `predicate` `=` $predicate^)? attr-dict `:` type($tmaDescriptor) `,` type($srcMem)")]
+#[mlir::op("nvvm.cp.async.bulk.tensor.global.shared.cta", format = "$tmaDescriptor `,` $srcMem `,` `box` `[`$coordinates `]` (`l2_cache_hint` `=` $l2CacheHint^)? (`,` `predicate` `=` $predicate^)? attr-dict `:` type($tmaDescriptor) `,` type($srcMem)", traits(AttrSizedOperandSegments))]
 pub struct CpAsyncBulkTensorSharedCTAToGlobalOp<'a> {
     #[slot(tma_descriptor_ty, name = "tmaDescriptor")]
     pub tma_descriptor: ValueId,
@@ -1553,7 +1553,7 @@ pub struct CpAsyncBulkTensorSharedCTAToGlobalOp<'a> {
 /// from their source locations.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cp-async-bulk-wait-group)
-#[mlir::op("nvvm.cp.async.bulk.wait_group", format = "$group attr-dict")]
+#[mlir::op("nvvm.cp.async.bulk.wait_group", format = "$group attr-dict", traits(NVVMRequiresSM = [900]))]
 pub struct CpAsyncBulkWaitGroupOp<'a> {
     #[attr(int = "i32")]
     pub group: Attribute<'a>,
@@ -1615,7 +1615,7 @@ pub struct CpAsyncWaitGroupOp<'a> {
 /// Divides lhs by rhs, stores result in res (`res = lhs / rhs`).
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#floating-point-instructions-div)
-#[mlir::op("nvvm.divf", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.divf", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct DivFOp<'a> {
     #[slot(res)]
     pub lhs: ValueId,
@@ -1716,7 +1716,7 @@ pub struct DotAccumulate4WayOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.dynamic.smem.size", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.dynamic.smem.size", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct DynamicSmemSize<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
@@ -1741,193 +1741,193 @@ pub struct ElectSyncOp<'a> {
     pub pred: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg0", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg0", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg0Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg10", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg10", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg10Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg11", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg11", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg11Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg12", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg12", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg12Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg13", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg13", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg13Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg14", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg14", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg14Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg15", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg15", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg15Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg16", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg16", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg16Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg17", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg17", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg17Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg18", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg18", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg18Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg19", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg19", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg19Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg1", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg1", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg1Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg20", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg20", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg20Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg21", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg21", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg21Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg22", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg22", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg22Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg23", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg23", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg23Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg24", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg24", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg24Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg25", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg25", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg25Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg26", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg26", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg26Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg27", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg27", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg27Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg28", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg28", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg28Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg29", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg29", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg29Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg2", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg2", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg2Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg30", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg30", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg30Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg31", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg31", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg31Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg3", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg3", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg3Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg4", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg4", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg4Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg5", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg5", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg5Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg6", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg6", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg6Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg7", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg7", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg7Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg8", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg8", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg8Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.envreg9", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.envreg9", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EnvReg9Op<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
@@ -1938,7 +1938,7 @@ pub struct EnvReg9Op<'a> {
 /// Computes a fast approximation of 2 raised to the power of the input
 /// value. The `ftz` attribute, when set, flushes subnormal inputs and
 /// results to sign-preserving zero.
-#[mlir::op("nvvm.ex2", format = "$src attr-dict `:` type($src)", results(res))]
+#[mlir::op("nvvm.ex2", format = "$src attr-dict `:` type($src)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct Ex2Op<'a> {
     #[slot(res)]
     pub src: ValueId,
@@ -2078,7 +2078,7 @@ pub struct FenceSyncRestrictOp<'a> {
 /// For more information, see PTX ISA:
 /// - [floating point fused multiply-add](https://docs.nvidia.com/cuda/parallel-thread-execution/#floating-point-instructions-fma)
 /// - [half-precision floating point fused multiply-add](https://docs.nvidia.com/cuda/parallel-thread-execution/#half-precision-floating-point-instructions-fma)
-#[mlir::op("nvvm.fma", format = "$a `,` $b `,` $c attr-dict `:` type($a)", results(res))]
+#[mlir::op("nvvm.fma", format = "$a `,` $b `,` $c attr-dict `:` type($a)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct FmaOp<'a> {
     #[slot(res)]
     pub a: ValueId,
@@ -2111,7 +2111,7 @@ pub struct GlobalTimerOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.nctaid.x", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.nctaid.x", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GridDimXOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -2119,7 +2119,7 @@ pub struct GridDimXOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.nctaid.y", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.nctaid.y", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GridDimYOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -2127,7 +2127,7 @@ pub struct GridDimYOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.nctaid.z", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.nctaid.z", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GridDimZOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -2135,7 +2135,7 @@ pub struct GridDimZOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.gridid", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.gridid", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GridIdOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -2201,7 +2201,7 @@ pub struct GriddepcontrolOp<'a> {
 ///   "@$2 mbarrier.init.b64 [$0], $1;", "l,r,b" %arg0, %arg2, %arg3
 ///   : (!llvm.ptr, i32, i1) -> ()
 /// ```
-#[mlir::op("nvvm.inline_ptx", format = "$ptxCode ( `ro` `(` $readOnlyArgs^ `:` type($readOnlyArgs) `)` )? ( `rw` `(` $readWriteArgs^ `:` type($readWriteArgs) `)` )? (`,` `predicate` `=` $predicate^)? attr-dict ( `->` type($writeOnlyArgs)^)?", results(write_only_args))]
+#[mlir::op("nvvm.inline_ptx", format = "$ptxCode ( `ro` `(` $readOnlyArgs^ `:` type($readOnlyArgs) `)` )? ( `rw` `(` $readWriteArgs^ `:` type($readWriteArgs) `)` )? (`,` `predicate` `=` $predicate^)? attr-dict ( `->` type($writeOnlyArgs)^)?", results(write_only_args), traits(AttrSizedOperandSegments))]
 pub struct InlinePtxOp<'a> {
     #[slot(read_only_args_ty, name = "readOnlyArgs")]
     pub read_only_args: Vec<ValueId>,
@@ -2219,7 +2219,7 @@ pub struct InlinePtxOp<'a> {
     pub write_only_args: Vec<Type<'a>>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.laneid", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.laneid", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct LaneIdOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -2227,31 +2227,31 @@ pub struct LaneIdOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.lanemask.eq", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.lanemask.eq", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct LaneMaskEqOp<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.lanemask.ge", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.lanemask.ge", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct LaneMaskGeOp<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.lanemask.gt", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.lanemask.gt", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct LaneMaskGtOp<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.lanemask.le", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.lanemask.le", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct LaneMaskLeOp<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.lanemask.lt", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.lanemask.lt", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct LaneMaskLtOp<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
@@ -2280,7 +2280,7 @@ pub struct LdMatrixOp<'a> {
 /// Computes a fast approximation of the base-2 logarithm of the input
 /// value. The `ftz` attribute, when set, flushes subnormal inputs and
 /// results to sign-preserving zero.
-#[mlir::op("nvvm.log2", format = "$src attr-dict `:` type($src)", results(res))]
+#[mlir::op("nvvm.log2", format = "$src attr-dict `:` type($src)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct Log2Op<'a> {
     #[slot(res)]
     pub src: ValueId,
@@ -2772,7 +2772,7 @@ pub struct MBarrierTryWaitParityOp<'a> {
     pub ticks_ty: Type<'a>,
 }
 
-#[mlir::op("nvvm.mapa", format = "$a`,` $b attr-dict `:` type($a) `->` type($res)", results(res))]
+#[mlir::op("nvvm.mapa", format = "$a`,` $b attr-dict `:` type($a) `->` type($res)", results(res), traits(NVVMRequiresSM = [900]))]
 pub struct MapaOp<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -2855,7 +2855,7 @@ pub struct MembarOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("nvvm.mma.block_scale", results(res))]
+#[mlir::op("nvvm.mma.block_scale", results(res), traits(AttrSizedOperandSegments))]
 pub struct MmaBlockScaleOp<'a> {
     #[slot(operand_a_ty, name = "operandA")]
     pub operand_a: Vec<ValueId>,
@@ -2973,7 +2973,7 @@ pub struct MmaBlockScaleOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("nvvm.mma.sync", results(res))]
+#[mlir::op("nvvm.mma.sync", results(res), traits(AttrSizedOperandSegments))]
 pub struct MmaOp<'a> {
     #[slot(operand_a_ty, name = "operandA")]
     pub operand_a: Vec<ValueId>,
@@ -3042,7 +3042,7 @@ pub struct MmaOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("nvvm.mma.sp.block_scale", results(res))]
+#[mlir::op("nvvm.mma.sp.block_scale", results(res), traits(AttrSizedOperandSegments))]
 pub struct MmaSpBlockScaleOp<'a> {
     #[slot(operand_a_ty, name = "operandA")]
     pub operand_a: Vec<ValueId>,
@@ -3145,7 +3145,7 @@ pub struct MmaSpBlockScaleOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("nvvm.mma.sp.sync", results(res))]
+#[mlir::op("nvvm.mma.sp.sync", results(res), traits(AttrSizedOperandSegments))]
 pub struct MmaSpOp<'a> {
     #[slot(operand_a_ty, name = "operandA")]
     pub operand_a: Vec<ValueId>,
@@ -3196,7 +3196,7 @@ pub struct MmaSpOp<'a> {
 /// %dst = nvvm.movmatrix %src {shape = #nvvm.ld_st_matrix_shape<m = 8, n = 8>,
 ///                             eltType = #nvvm.ld_st_matrix_elt_type<b16>} : i32
 /// ```
-#[mlir::op("nvvm.movmatrix", format = "$src attr-dict `:` type($src)", results(dst))]
+#[mlir::op("nvvm.movmatrix", format = "$src attr-dict `:` type($src)", results(dst), traits(NVVMRequiresSM = [750]))]
 pub struct MovMatrixOp<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -3328,7 +3328,7 @@ pub struct PMEventOp<'a> {
 ///
 /// [For more information, see PTX ISA]
 /// (https://docs.nvidia.com/cuda/parallel-thread-execution/#data-movement-and-conversion-instructions-prmt)
-#[mlir::op("nvvm.prmt", format = "$mode $selector `,` $lo (`,` $hi^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.prmt", format = "$mode $selector `,` $lo (`,` $hi^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct PermuteOp<'a> {
     #[slot(lo_ty)]
     pub lo: ValueId,
@@ -3392,7 +3392,7 @@ pub struct PrefetchOp<'a> {
     pub predicate_ty: Type<'a>,
 }
 
-#[mlir::op("nvvm.rcp.approx.ftz.f", format = "$arg attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.rcp.approx.ftz.f", format = "$arg attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct RcpApproxFtzF32Op<'a> {
     #[slot(arg_ty)]
     pub arg: ValueId,
@@ -3414,7 +3414,7 @@ pub struct RcpApproxFtzF32Op<'a> {
 /// NaN.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#parallel-synchronization-and-communication-instructions-redux-sync)
-#[mlir::op("nvvm.redux.sync", format = "$kind $val `,` $mask_and_clamp attr-dict `:` type($val) `->` type($res)", results(res))]
+#[mlir::op("nvvm.redux.sync", format = "$kind $val `,` $mask_and_clamp attr-dict `:` type($val) `->` type($res)", results(res), traits(NVVMRequiresSM = [800]))]
 pub struct ReduxOp<'a> {
     #[slot(res)]
     pub val: ValueId,
@@ -3445,7 +3445,7 @@ pub struct ReduxOp<'a> {
 ///
 /// For more information, see PTX ISA:
 /// [rsqrt](https://docs.nvidia.com/cuda/parallel-thread-execution/#floating-point-instructions-rsqrt)
-#[mlir::op("nvvm.rsqrt", format = "$src attr-dict `:` type($src)", results(res))]
+#[mlir::op("nvvm.rsqrt", format = "$src attr-dict `:` type($src)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct RsqrtOp<'a> {
     #[slot(res)]
     pub src: ValueId,
@@ -3479,7 +3479,7 @@ pub struct SetMaxRegisterOp<'a> {
 /// computed source lane index is valid.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#data-movement-and-conversion-instructions-shfl-sync)
-#[mlir::op("nvvm.shfl.sync", format = "$kind $thread_mask `,` $val `,` $offset `,` $mask_and_clamp attr-dict `:` type($val) `->` type($res)", results(res))]
+#[mlir::op("nvvm.shfl.sync", format = "$kind $thread_mask `,` $val `,` $offset `,` $mask_and_clamp attr-dict `:` type($val) `->` type($res)", results(res), traits(NVVMRequiresSM = [300]))]
 pub struct ShflOp<'a> {
     #[slot(thread_mask_ty)]
     pub thread_mask: ValueId,
@@ -3510,7 +3510,7 @@ pub struct ShflOp<'a> {
 ///
 /// For more information, see PTX ISA:
 /// [sin](https://docs.nvidia.com/cuda/parallel-thread-execution/#floating-point-instructions-sin)
-#[mlir::op("nvvm.sin", format = "$src attr-dict `:` type($src)", results(res))]
+#[mlir::op("nvvm.sin", format = "$src attr-dict `:` type($src)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct SinOp<'a> {
     #[slot(res)]
     pub src: ValueId,
@@ -3520,7 +3520,7 @@ pub struct SinOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.nsmid", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.nsmid", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct SmDimOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -3528,7 +3528,7 @@ pub struct SmDimOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.smid", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.smid", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct SmIdOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -3547,7 +3547,7 @@ pub struct SmIdOp<'a> {
 ///
 /// For more information, see PTX ISA:
 /// [sqrt](https://docs.nvidia.com/cuda/parallel-thread-execution/#floating-point-instructions-sqrt)
-#[mlir::op("nvvm.sqrt.approx", format = "$src attr-dict `:` type($src)", results(res))]
+#[mlir::op("nvvm.sqrt.approx", format = "$src attr-dict `:` type($src)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct SqrtApproxOp<'a> {
     #[slot(res)]
     pub src: ValueId,
@@ -3563,7 +3563,7 @@ pub struct SqrtApproxOp<'a> {
 ///
 /// For more information, see PTX ISA:
 /// [sqrt](https://docs.nvidia.com/cuda/parallel-thread-execution/#floating-point-instructions-sqrt)
-#[mlir::op("nvvm.sqrt", format = "$src attr-dict `:` type($src)", results(res))]
+#[mlir::op("nvvm.sqrt", format = "$src attr-dict `:` type($src)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct SqrtOp<'a> {
     #[slot(res)]
     pub src: ValueId,
@@ -3609,7 +3609,7 @@ pub struct StMatrixOp<'a> {
 /// For more information, see PTX ISA:
 /// - [floating point subtraction](https://docs.nvidia.com/cuda/parallel-thread-execution/#floating-point-instructions-sub)
 /// - [half-precision floating point subtraction](https://docs.nvidia.com/cuda/parallel-thread-execution/#half-precision-floating-point-instructions-sub)
-#[mlir::op("nvvm.subf", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.subf", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct SubFOp<'a> {
     #[slot(res)]
     pub lhs: ValueId,
@@ -3664,7 +3664,7 @@ pub struct SyncWarpOp<'a> {
 /// address to the `addr` argument. The `nCols` operand specifies the
 /// number of columns to be allocated and it must be a power-of-two.
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-memory-alloc-manage-instructions)
-#[mlir::op("nvvm.tcgen05.alloc", format = "$addr `,` $nCols attr-dict `:` qualified(type($addr)) `,` qualified(type($nCols))")]
+#[mlir::op("nvvm.tcgen05.alloc", format = "$addr `,` $nCols attr-dict `:` qualified(type($addr)) `,` qualified(type($nCols))", traits(NVVMRequiresSM = [1002, 1012, 1102]))]
 pub struct Tcgen05AllocOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,
@@ -3688,7 +3688,7 @@ pub struct Tcgen05AllocOp<'a> {
 /// that each bit position in the 16-bit `multicastMask` operand
 /// corresponds to the `nvvm.read.ptx.sreg.ctaid` of the destination CTA.
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen-async-sync-operations-commit)
-#[mlir::op("nvvm.tcgen05.commit", format = "$addr (`,` `multicast_mask` `=` $multicastMask^)? attr-dict `:` type($addr, $multicastMask)")]
+#[mlir::op("nvvm.tcgen05.commit", format = "$addr (`,` `multicast_mask` `=` $multicastMask^)? attr-dict `:` type($addr, $multicastMask)", traits(NVVMRequiresSM = [1002, 1012, 1102]))]
 pub struct Tcgen05CommitOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,
@@ -3719,7 +3719,7 @@ pub struct Tcgen05CommitOp<'a> {
 ///   }
 /// ```
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tensorcore-5th-generation-instructions-tcgen05-cp)
-#[mlir::op("nvvm.tcgen05.cp", format = "$taddr`,` $smem_desc attr-dict")]
+#[mlir::op("nvvm.tcgen05.cp", format = "$taddr`,` $smem_desc attr-dict", traits(NVVMRequiresSM = [1002, 1012, 1102]))]
 pub struct Tcgen05CpOp<'a> {
     #[slot(taddr_ty)]
     pub taddr: ValueId,
@@ -3746,7 +3746,7 @@ pub struct Tcgen05CpOp<'a> {
 /// memory allocation. The `nCols` operand specifies the number
 /// of columns to be de-allocated, and it must be a power-of-two.
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-memory-alloc-manage-instructions)
-#[mlir::op("nvvm.tcgen05.dealloc", format = "$taddr `,` $nCols attr-dict `:` qualified(type($taddr)) `,` qualified(type($nCols))")]
+#[mlir::op("nvvm.tcgen05.dealloc", format = "$taddr `,` $nCols attr-dict `:` qualified(type($taddr)) `,` qualified(type($nCols))", traits(NVVMRequiresSM = [1002, 1012, 1102]))]
 pub struct Tcgen05DeallocOp<'a> {
     #[slot(taddr_ty)]
     pub taddr: ValueId,
@@ -3768,7 +3768,7 @@ pub struct Tcgen05DeallocOp<'a> {
 /// with respect to the prior tcgen05 and execution ordering operations.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tensorcore-5th-generation-instructions-tcgen05-fence)
-#[mlir::op("nvvm.tcgen05.fence", format = "$kind attr-dict")]
+#[mlir::op("nvvm.tcgen05.fence", format = "$kind attr-dict", traits(NVVMRequiresSM = [1002, 1012, 1102]))]
 pub struct Tcgen05FenceOp<'a> {
     #[attr(dialect = "nvvm.tcgen05_fence")]
     pub kind: Attribute<'a>,
@@ -3820,7 +3820,7 @@ pub struct Tcgen05FenceOp<'a> {
 /// ```
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-instructions-tcgen05-st)
-#[mlir::op("nvvm.tcgen05.ld", format = "$tmemAddr (`,` $offset^)? (`pack` $pack^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.tcgen05.ld", format = "$tmemAddr (`,` $offset^)? (`pack` $pack^)? attr-dict `:` type($res)", results(res), traits(NVVMRequiresSM = [1002, 1012, 1102]))]
 pub struct Tcgen05LdOp<'a> {
     #[slot(tmem_addr_ty, name = "tmemAddr")]
     pub tmem_addr: ValueId,
@@ -3884,7 +3884,7 @@ pub struct Tcgen05LdOp<'a> {
 /// ```
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-instructions-tcgen05-ld)
-#[mlir::op("nvvm.tcgen05.ld.red", format = "$op $addr (`,` $offset^)? attr-dict `:` type($data) `,` type($redVal)", results(data, red_val))]
+#[mlir::op("nvvm.tcgen05.ld.red", format = "$op $addr (`,` $offset^)? attr-dict `:` type($data) `,` type($redVal)", results(data, red_val), traits(NVVMRequiresSM = [1013, 1103, 1012, 1032, 1102]))]
 pub struct Tcgen05LdRedOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,
@@ -3938,7 +3938,7 @@ pub struct Tcgen05LdRedOp<'a> {
 /// - collectorOp is a Tcgen05MMACollectorOp attribute with matrix A as the collector buffer
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-mma-instructions-mma)
-#[mlir::op("nvvm.tcgen05.mma.block_scale", format = "$matrixD `,` $matrixA `,` $matrixB `,` $idesc `,` $enableInputD `,` $scaleA `,` $scaleB attr-dict `:` `(` qualified(type($matrixD)) `,` qualified(type($matrixA)) `,` qualified(type($matrixB)) `,` qualified(type($idesc)) `,` qualified(type($enableInputD)) `,` qualified(type($scaleA)) `,` qualified(type($scaleB)) `)`")]
+#[mlir::op("nvvm.tcgen05.mma.block_scale", format = "$matrixD `,` $matrixA `,` $matrixB `,` $idesc `,` $enableInputD `,` $scaleA `,` $scaleB attr-dict `:` `(` qualified(type($matrixD)) `,` qualified(type($matrixA)) `,` qualified(type($matrixB)) `,` qualified(type($idesc)) `,` qualified(type($enableInputD)) `,` qualified(type($scaleA)) `,` qualified(type($scaleB)) `)`", traits(NVVMRequiresSM = [1002, 1012, 1102]))]
 pub struct Tcgen05MMABlockScaleOp<'a> {
     #[slot(matrix_d_ty, name = "matrixD")]
     pub matrix_d: ValueId,
@@ -4020,7 +4020,7 @@ pub struct Tcgen05MMABlockScaleOp<'a> {
 ///    applied if A is in tensor memory
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-mma-instructions-mma)
-#[mlir::op("nvvm.tcgen05.mma", format = "$matrixD `,` $matrixA `,` $matrixB `,` $idesc `,` $enableInputD (`scale` `=` $scaleInputD^)? (`mask` `=` $disableOutputLane^)? attr-dict `:` `(` type($matrixD, $matrixA, $matrixB, $idesc, $enableInputD, $scaleInputD, $disableOutputLane) `)`")]
+#[mlir::op("nvvm.tcgen05.mma", format = "$matrixD `,` $matrixA `,` $matrixB `,` $idesc `,` $enableInputD (`scale` `=` $scaleInputD^)? (`mask` `=` $disableOutputLane^)? attr-dict `:` `(` type($matrixD, $matrixA, $matrixB, $idesc, $enableInputD, $scaleInputD, $disableOutputLane) `)`", traits(AttrSizedOperandSegments, NVVMRequiresSM = [1002, 1012, 1102]))]
 pub struct Tcgen05MMAOp<'a> {
     #[slot(matrix_d_ty, name = "matrixD")]
     pub matrix_d: ValueId,
@@ -4080,7 +4080,7 @@ pub struct Tcgen05MMAOp<'a> {
 /// Other attributes and operands are similar to that of tcgen05.mma.block_scale Op
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-mma-instructions-mma-sp)
-#[mlir::op("nvvm.tcgen05.mma.sp.block_scale", format = "$matrixD `,` $matrixA `,` $matrixB `,` $idesc `,` $enableInputD `,` $sparseMetadata `,` $scaleA `,` $scaleB attr-dict `:` `(` qualified(type($matrixD)) `,` qualified(type($matrixA)) `,` qualified(type($matrixB)) `,` qualified(type($idesc)) `,` qualified(type($enableInputD)) `,` qualified(type($sparseMetadata)) `,` qualified(type($scaleA)) `,` qualified(type($scaleB)) `)`")]
+#[mlir::op("nvvm.tcgen05.mma.sp.block_scale", format = "$matrixD `,` $matrixA `,` $matrixB `,` $idesc `,` $enableInputD `,` $sparseMetadata `,` $scaleA `,` $scaleB attr-dict `:` `(` qualified(type($matrixD)) `,` qualified(type($matrixA)) `,` qualified(type($matrixB)) `,` qualified(type($idesc)) `,` qualified(type($enableInputD)) `,` qualified(type($sparseMetadata)) `,` qualified(type($scaleA)) `,` qualified(type($scaleB)) `)`", traits(NVVMRequiresSM = [1002, 1012, 1102]))]
 pub struct Tcgen05MMASparseBlockScaleOp<'a> {
     #[slot(matrix_d_ty, name = "matrixD")]
     pub matrix_d: ValueId,
@@ -4146,7 +4146,7 @@ pub struct Tcgen05MMASparseBlockScaleOp<'a> {
 /// Other attributes and operands are similar to that of tcgen05.mma Op
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-mma-instructions-mma-sp)
-#[mlir::op("nvvm.tcgen05.mma.sp", format = "$matrixD `,` $matrixA `,` $matrixB `,` $idesc `,` $enableInputD `,` $sparseMetadata (`scale` `=` $scaleInputD^)? (`mask` `=` $disableOutputLane^)? attr-dict `:` `(` type($matrixD, $matrixA, $matrixB, $idesc, $enableInputD, $sparseMetadata, $scaleInputD, $disableOutputLane) `)`")]
+#[mlir::op("nvvm.tcgen05.mma.sp", format = "$matrixD `,` $matrixA `,` $matrixB `,` $idesc `,` $enableInputD `,` $sparseMetadata (`scale` `=` $scaleInputD^)? (`mask` `=` $disableOutputLane^)? attr-dict `:` `(` type($matrixD, $matrixA, $matrixB, $idesc, $enableInputD, $sparseMetadata, $scaleInputD, $disableOutputLane) `)`", traits(AttrSizedOperandSegments, NVVMRequiresSM = [1002, 1012, 1102]))]
 pub struct Tcgen05MMASparseOp<'a> {
     #[slot(matrix_d_ty, name = "matrixD")]
     pub matrix_d: ValueId,
@@ -4221,7 +4221,7 @@ pub struct Tcgen05MMASparseOp<'a> {
 /// - collectorOp is a Tcgen05MMACollectorOp attribute with matrix B as the collector buffer
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-mma-instructions-mma-ws)
-#[mlir::op("nvvm.tcgen05.mma.ws", format = "$matrixD `,` $matrixA `,` $matrixB `,` $idesc `,` $enableInputD (`,` $zeroColMask^)? attr-dict `:` `(` type($matrixD, $matrixA, $matrixB, $idesc, $enableInputD, $zeroColMask) `)`")]
+#[mlir::op("nvvm.tcgen05.mma.ws", format = "$matrixD `,` $matrixA `,` $matrixB `,` $idesc `,` $enableInputD (`,` $zeroColMask^)? attr-dict `:` `(` type($matrixD, $matrixA, $matrixB, $idesc, $enableInputD, $zeroColMask) `)`", traits(NVVMRequiresSM = [1002, 1012, 1102]))]
 pub struct Tcgen05MMAWsOp<'a> {
     #[slot(matrix_d_ty, name = "matrixD")]
     pub matrix_d: ValueId,
@@ -4277,7 +4277,7 @@ pub struct Tcgen05MMAWsOp<'a> {
 /// Other attributes and operands are similar to that of tcgen05.mma.ws Op
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-mma-instructions-mma-ws-sp)
-#[mlir::op("nvvm.tcgen05.mma.ws.sp", format = "$matrixD `,` $matrixA `,` $matrixB `,` $idesc `,` $enableInputD `,` $sparseMetadata (`,` $zeroColMask^)? attr-dict `:` `(` type($matrixD, $matrixA, $matrixB, $idesc, $enableInputD, $sparseMetadata, $zeroColMask) `)`")]
+#[mlir::op("nvvm.tcgen05.mma.ws.sp", format = "$matrixD `,` $matrixA `,` $matrixB `,` $idesc `,` $enableInputD `,` $sparseMetadata (`,` $zeroColMask^)? attr-dict `:` `(` type($matrixD, $matrixA, $matrixB, $idesc, $enableInputD, $sparseMetadata, $zeroColMask) `)`", traits(NVVMRequiresSM = [1002, 1012, 1102]))]
 pub struct Tcgen05MMAWsSparseOp<'a> {
     #[slot(matrix_d_ty, name = "matrixD")]
     pub matrix_d: ValueId,
@@ -4389,7 +4389,7 @@ pub struct Tcgen05MmaSmemDescOp<'a> {
 /// Tensor Memory. So, it is illegal for a CTA to perform `tcgen05.alloc`
 /// after any of its constituent threads execute `tcgen05.relinquish_alloc_permit`.
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-memory-alloc-manage-instructions)
-#[mlir::op("nvvm.tcgen05.relinquish_alloc_permit", format = "attr-dict")]
+#[mlir::op("nvvm.tcgen05.relinquish_alloc_permit", format = "attr-dict", traits(NVVMRequiresSM = [1002, 1012, 1102]))]
 pub struct Tcgen05RelinquishAllocPermitOp<'a> {
     #[attr(dialect = "nvvm.cta_group", default = "<cta_1>")]
     pub group: Option<Attribute<'a>>,
@@ -4403,7 +4403,7 @@ pub struct Tcgen05RelinquishAllocPermitOp<'a> {
 /// address of the matrix in Tensor Memory whose rows must be down shifted.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-instructions-tcgen05-shift)
-#[mlir::op("nvvm.tcgen05.shift", format = "$taddr attr-dict `:` qualified(type($taddr))")]
+#[mlir::op("nvvm.tcgen05.shift", format = "$taddr attr-dict `:` qualified(type($taddr))", traits(NVVMRequiresSM = [1003, 1013, 1033, 1103]))]
 pub struct Tcgen05ShiftOp<'a> {
     #[slot(taddr_ty)]
     pub taddr: ValueId,
@@ -4458,7 +4458,7 @@ pub struct Tcgen05ShiftOp<'a> {
 /// ```
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-instructions-tcgen05-st)
-#[mlir::op("nvvm.tcgen05.st", format = "$tmemAddr `,` $val (`,` $offset^)? (`unpack` $unpack^)? attr-dict `:` type($val)")]
+#[mlir::op("nvvm.tcgen05.st", format = "$tmemAddr `,` $val (`,` $offset^)? (`unpack` $unpack^)? attr-dict `:` type($val)", traits(NVVMRequiresSM = [1002, 1012, 1102]))]
 pub struct Tcgen05StOp<'a> {
     #[slot(tmem_addr_ty, name = "tmemAddr")]
     pub tmem_addr: ValueId,
@@ -4484,7 +4484,7 @@ pub struct Tcgen05StOp<'a> {
 /// thread to block until all prior `tcgen05.st` operations issued by the
 /// executing thread have completed.
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#tcgen05-instructions-tcgen05-wait)
-#[mlir::op("nvvm.tcgen05.wait", format = "$kind attr-dict")]
+#[mlir::op("nvvm.tcgen05.wait", format = "$kind attr-dict", traits(NVVMRequiresSM = [1002, 1012, 1102]))]
 pub struct Tcgen05WaitOp<'a> {
     #[attr(dialect = "nvvm.tcgen05_wait")]
     pub kind: Attribute<'a>,
@@ -4520,7 +4520,7 @@ pub struct Tcgen05WaitOp<'a> {
 /// `element_stride` fields.
 ///
 /// [For more information, see PTX ISA.](https://docs.nvidia.com/cuda/parallel-thread-execution/#data-movement-and-conversion-instructions-tensormap-replace)
-#[mlir::op("nvvm.tensormap.replace", format = "`field` `=` $field (`[` $ord^ `]`)? `,` `new_value` `=` ($new_value_attr^):($new_value)? `in` $addr attr-dict `:` type($addr, $new_value)")]
+#[mlir::op("nvvm.tensormap.replace", format = "`field` `=` $field (`[` $ord^ `]`)? `,` `new_value` `=` ($new_value_attr^):($new_value)? `in` $addr attr-dict `:` type($addr, $new_value)", traits(NVVMRequiresSM = [903, 1033, 1002, 1012, 1102, 1202]))]
 pub struct TensormapReplaceOp<'a> {
     #[slot(addr_ty)]
     pub addr: ValueId,
@@ -4535,7 +4535,7 @@ pub struct TensormapReplaceOp<'a> {
     pub new_value_ty: Vec<Type<'a>>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.tid.x", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.tid.x", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ThreadIdXOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -4543,7 +4543,7 @@ pub struct ThreadIdXOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.tid.y", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.tid.y", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ThreadIdYOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -4551,7 +4551,7 @@ pub struct ThreadIdYOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.tid.z", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.tid.z", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ThreadIdZOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -4559,7 +4559,7 @@ pub struct ThreadIdZOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.total.smem.size", format = "attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.total.smem.size", format = "attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TotalSmemSize<'a> {
     #[dtype(is = i32)]
     pub res: Type<'a>,
@@ -4673,7 +4673,7 @@ pub struct WMMAStoreOp<'a> {
     pub stride_ty: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.nwarpid", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.nwarpid", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct WarpDimOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -4681,7 +4681,7 @@ pub struct WarpDimOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.warpid", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.warpid", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct WarpIdOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -4689,7 +4689,7 @@ pub struct WarpIdOp<'a> {
     pub res: Type<'a>,
 }
 
-#[mlir::op("nvvm.read.ptx.sreg.warpsize", format = "(`range` $range^)? attr-dict `:` type($res)", results(res))]
+#[mlir::op("nvvm.read.ptx.sreg.warpsize", format = "(`range` $range^)? attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct WarpSizeOp<'a> {
     #[attr(dialect = "llvm.constant_range")]
     pub range: Option<Attribute<'a>>,
@@ -4702,7 +4702,7 @@ pub struct WarpSizeOp<'a> {
 /// multiplication and other operations.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#asynchronous-warpgroup-level-matrix-instructions-wgmma-fence)
-#[mlir::op("nvvm.wgmma.fence.aligned", format = "attr-dict")]
+#[mlir::op("nvvm.wgmma.fence.aligned", format = "attr-dict", traits(NVVMRequiresSM = [903]))]
 pub struct WgmmaFenceAlignedOp<'a> {
 }
 
@@ -4710,7 +4710,7 @@ pub struct WgmmaFenceAlignedOp<'a> {
 /// Commits all prior uncommitted warpgroup level matrix multiplication operations.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#asynchronous-warpgroup-level-matrix-instructions-wgmma-commit-group)
-#[mlir::op("nvvm.wgmma.commit.group.sync.aligned", format = "attr-dict")]
+#[mlir::op("nvvm.wgmma.commit.group.sync.aligned", format = "attr-dict", traits(NVVMRequiresSM = [903]))]
 pub struct WgmmaGroupSyncAlignedOp<'a> {
 }
 
@@ -4810,7 +4810,7 @@ pub struct WgmmaMmaAsyncOp<'a> {
 /// Signal the completion of a preceding warpgroup operation.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#asynchronous-warpgroup-level-matrix-instructions-wgmma-wait-group)
-#[mlir::op("nvvm.wgmma.wait.group.sync.aligned", format = "attr-dict $group")]
+#[mlir::op("nvvm.wgmma.wait.group.sync.aligned", format = "attr-dict $group", traits(NVVMRequiresSM = [903]))]
 pub struct WgmmaWaitGroupSyncOp<'a> {
     #[attr(int = "i64")]
     pub group: Attribute<'a>,

@@ -38,7 +38,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 /// %2 = spirv.AccessChain %1[%0] : !spirv.ptr<!spirv.struct<f32, !spirv.array<4xf32>>, Function> -> !spirv.ptr<!spirv.array<4xf32>, Function>
 /// %3 = spirv.Load "Function" %2 ["Volatile"] : !spirv.array<4xf32>
 /// ```
-#[mlir::op("spirv.AccessChain", format = "$base_ptr `[` $indices `]` attr-dict `:` type($base_ptr) `,` type($indices) `->` qualified(type($component_ptr))", results(component_ptr))]
+#[mlir::op("spirv.AccessChain", format = "$base_ptr `[` $indices `]` attr-dict `:` type($base_ptr) `,` type($indices) `->` qualified(type($component_ptr))", results(component_ptr), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct AccessChainOp<'a> {
     #[slot(base_ptr_ty)]
     pub base_ptr: ValueId,
@@ -64,7 +64,7 @@ pub struct AccessChainOp<'a> {
 /// ```mlir
 /// %0 = spirv.mlir.addressof @global_var : !spirv.ptr<f32, Input>
 /// ```
-#[mlir::op("spirv.mlir.addressof", format = "$variable attr-dict `:` type($pointer)", results(pointer))]
+#[mlir::op("spirv.mlir.addressof", format = "$variable attr-dict `:` type($pointer)", results(pointer), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct AddressOfOp<'a> {
     pub variable: Attribute<'a>,
     pub pointer: Type<'a>,
@@ -83,7 +83,7 @@ pub struct AddressOfOp<'a> {
 /// ```mlir
 /// %result = spirv.All %vector : vector<4xi1>
 /// ```
-#[mlir::op("spirv.All", format = "$vector attr-dict `:` type($vector)", results(result))]
+#[mlir::op("spirv.All", format = "$vector attr-dict `:` type($vector)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct AllOp<'a> {
     #[slot(vector_ty)]
     pub vector: ValueId,
@@ -105,7 +105,7 @@ pub struct AllOp<'a> {
 /// ```mlir
 /// %result = spirv.Any %vector : vector<4xi1>
 /// ```
-#[mlir::op("spirv.Any", format = "$vector attr-dict `:` type($vector)", results(result))]
+#[mlir::op("spirv.Any", format = "$vector attr-dict `:` type($vector)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct AnyOp<'a> {
     #[slot(vector_ty)]
     pub vector: ValueId,
@@ -674,7 +674,7 @@ pub struct AtomicStoreOp<'a> {
 /// %0 = spirv.AtomicUMax <Device> <None> %pointer, %value :
 ///                     !spirv.ptr<i32, StorageBuffer>
 /// ```
-#[mlir::op("spirv.AtomicUMax", format = "$memory_scope $semantics $pointer `,` $value attr-dict `:` type($pointer)", results(result))]
+#[mlir::op("spirv.AtomicUMax", format = "$memory_scope $semantics $pointer `,` $value attr-dict `:` type($pointer)", results(result), traits(UnsignedOp))]
 pub struct AtomicUMaxOp<'a> {
     #[slot(pointer_ty)]
     pub pointer: ValueId,
@@ -717,7 +717,7 @@ pub struct AtomicUMaxOp<'a> {
 /// %0 = spirv.AtomicUMin <Device> <None> %pointer, %value :
 ///                     !spirv.ptr<i32, StorageBuffer>
 /// ```
-#[mlir::op("spirv.AtomicUMin", format = "$memory_scope $semantics $pointer `,` $value attr-dict `:` type($pointer)", results(result))]
+#[mlir::op("spirv.AtomicUMin", format = "$memory_scope $semantics $pointer `,` $value attr-dict `:` type($pointer)", results(result), traits(UnsignedOp))]
 pub struct AtomicUMinOp<'a> {
     #[slot(pointer_ty)]
     pub pointer: ValueId,
@@ -798,7 +798,7 @@ pub struct AtomicXorOp<'a> {
 /// %2 = spirv.BitCount %0: i32
 /// %3 = spirv.BitCount %1: vector<4xi32>
 /// ```
-#[mlir::op("spirv.BitCount", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.BitCount", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct BitCountOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -834,7 +834,7 @@ pub struct BitCountOp<'a> {
 /// ```mlir
 /// %0 = spirv.BitFieldInsert %base, %insert, %offset, %count : vector<3xi32>, i8, i8
 /// ```
-#[mlir::op("spirv.BitFieldInsert", format = "$base `,` $insert `,` $offset `,` $count attr-dict `:` type($base) `,` type($offset) `,` type($count)", results(result))]
+#[mlir::op("spirv.BitFieldInsert", format = "$base `,` $insert `,` $offset `,` $count attr-dict `:` type($base) `,` type($offset) `,` type($count)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct BitFieldInsertOp<'a> {
     #[slot(result)]
     pub base: ValueId,
@@ -878,7 +878,7 @@ pub struct BitFieldInsertOp<'a> {
 /// ```mlir
 /// %0 = spirv.BitFieldSExtract %base, %offset, %count : vector<3xi32>, i8, i8
 /// ```
-#[mlir::op("spirv.BitFieldSExtract", format = "$base `,` $offset `,` $count attr-dict `:` type($base) `,` type($offset) `,` type($count)", results(result))]
+#[mlir::op("spirv.BitFieldSExtract", format = "$base `,` $offset `,` $count attr-dict `:` type($base) `,` type($offset) `,` type($count)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SignedOp), effects())]
 pub struct BitFieldSExtractOp<'a> {
     #[slot(result)]
     pub base: ValueId,
@@ -902,7 +902,7 @@ pub struct BitFieldSExtractOp<'a> {
 /// ```mlir
 /// %0 = spirv.BitFieldUExtract %base, %offset, %count : vector<3xi32>, i8, i8
 /// ```
-#[mlir::op("spirv.BitFieldUExtract", format = "$base `,` $offset `,` $count attr-dict `:` type($base) `,` type($offset) `,` type($count)", results(result))]
+#[mlir::op("spirv.BitFieldUExtract", format = "$base `,` $offset `,` $count attr-dict `:` type($base) `,` type($offset) `,` type($count)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, UnsignedOp), effects())]
 pub struct BitFieldUExtractOp<'a> {
     #[slot(result)]
     pub base: ValueId,
@@ -932,7 +932,7 @@ pub struct BitFieldUExtractOp<'a> {
 /// %2 = spirv.BitReverse %0 : i32
 /// %3 = spirv.BitReverse %1 : vector<4xi32>
 /// ```
-#[mlir::op("spirv.BitReverse", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.BitReverse", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct BitReverseOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -969,7 +969,7 @@ pub struct BitReverseOp<'a> {
 /// %1 = spirv.Bitcast %0 : vector<2xf32> to i64
 /// %1 = spirv.Bitcast %0 : !spirv.ptr<f32, Function> to !spirv.ptr<i32, Function>
 /// ```
-#[mlir::op("spirv.Bitcast", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result))]
+#[mlir::op("spirv.Bitcast", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct BitcastOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -992,7 +992,7 @@ pub struct BitcastOp<'a> {
 /// %2 = spirv.BitwiseAnd %0, %1 : i32
 /// %2 = spirv.BitwiseAnd %0, %1 : vector<4xi32>
 /// ```
-#[mlir::op("spirv.BitwiseAnd", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.BitwiseAnd", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SameOperandsAndResultType, UsableInSpecConstantOp), effects())]
 pub struct BitwiseAndOp<'a> {
     #[slot(result)]
     pub operand1: ValueId,
@@ -1016,7 +1016,7 @@ pub struct BitwiseAndOp<'a> {
 /// %2 = spirv.BitwiseOr %0, %1 : i32
 /// %2 = spirv.BitwiseOr %0, %1 : vector<4xi32>
 /// ```
-#[mlir::op("spirv.BitwiseOr", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.BitwiseOr", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SameOperandsAndResultType, UsableInSpecConstantOp), effects())]
 pub struct BitwiseOrOp<'a> {
     #[slot(result)]
     pub operand1: ValueId,
@@ -1040,7 +1040,7 @@ pub struct BitwiseOrOp<'a> {
 /// %2 = spirv.BitwiseXor %0, %1 : i32
 /// %2 = spirv.BitwiseXor %0, %1 : vector<4xi32>
 /// ```
-#[mlir::op("spirv.BitwiseXor", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.BitwiseXor", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SameOperandsAndResultType, UsableInSpecConstantOp), effects())]
 pub struct BitwiseXorOp<'a> {
     #[slot(result)]
     pub operand1: ValueId,
@@ -1059,7 +1059,7 @@ pub struct BitwiseXorOp<'a> {
 /// spirv.Branch ^target
 /// spirv.Branch ^target(%0, %1: i32, f32)
 /// ```
-#[mlir::op("spirv.Branch", format = "$target (`(` $targetOperands^ `:` type($targetOperands) `)`)? attr-dict")]
+#[mlir::op("spirv.Branch", format = "$target (`(` $targetOperands^ `:` type($targetOperands) `)`)? attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct BranchOp<'a> {
     #[slot(target_operands_ty, name = "targetOperands")]
     pub target_operands: Vec<ValueId>,
@@ -1084,7 +1084,7 @@ pub struct BranchOp<'a> {
 /// %2 = spirv.CL.acos %0 : f32
 /// %3 = spirv.CL.acos %1 : vector<4xf16>
 /// ```
-#[mlir::op("spirv.CL.acos", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.acos", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLAcosOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -1107,7 +1107,7 @@ pub struct CLAcosOp<'a> {
 /// %2 = spirv.CL.acosh %0 : f32
 /// %3 = spirv.CL.acosh %1 : vector<4xf16>
 /// ```
-#[mlir::op("spirv.CL.acosh", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.acosh", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLAcoshOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -1130,7 +1130,7 @@ pub struct CLAcoshOp<'a> {
 /// %2 = spirv.CL.asin %0 : f32
 /// %3 = spirv.CL.asin %1 : vector<4xf16>
 /// ```
-#[mlir::op("spirv.CL.asin", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.asin", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLAsinOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -1153,7 +1153,7 @@ pub struct CLAsinOp<'a> {
 /// %2 = spirv.CL.asinh %0 : f32
 /// %3 = spirv.CL.asinh %1 : vector<4xf16>
 /// ```
-#[mlir::op("spirv.CL.asinh", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.asinh", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLAsinhOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -1176,7 +1176,7 @@ pub struct CLAsinhOp<'a> {
 /// %2 = spirv.CL.atan2 %0, %1 : f32
 /// %3 = spirv.CL.atan2 %0, %1 : vector<4xf16>
 /// ```
-#[mlir::op("spirv.CL.atan2", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.CL.atan2", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLAtan2Op<'a> {
     #[slot(result)]
     pub lhs: ValueId,
@@ -1201,7 +1201,7 @@ pub struct CLAtan2Op<'a> {
 /// %2 = spirv.CL.atan %0 : f32
 /// %3 = spirv.CL.atan %1 : vector<4xf16>
 /// ```
-#[mlir::op("spirv.CL.atan", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.atan", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLAtanOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -1224,7 +1224,7 @@ pub struct CLAtanOp<'a> {
 /// %2 = spirv.CL.atanh %0 : f32
 /// %3 = spirv.CL.atanh %1 : vector<4xf16>
 /// ```
-#[mlir::op("spirv.CL.atanh", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.atanh", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLAtanhOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -1245,7 +1245,7 @@ pub struct CLAtanhOp<'a> {
 /// %2 = spirv.CL.cbrt %0 : f32
 /// %3 = spirv.CL.cbrt %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.cbrt", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.cbrt", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLCbrtOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -1266,7 +1266,7 @@ pub struct CLCbrtOp<'a> {
 /// %2 = spirv.CL.ceil %0 : f32
 /// %3 = spirv.CL.ceil %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.ceil", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.ceil", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLCeilOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -1289,7 +1289,7 @@ pub struct CLCeilOp<'a> {
 /// %2 = spirv.CL.clz %0 : i32
 /// %3 = spirv.CL.clz %1 : vector<3xi16>
 /// ```
-#[mlir::op("spirv.CL.clz", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.clz", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLClzOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -1310,7 +1310,7 @@ pub struct CLClzOp<'a> {
 /// %2 = spirv.CL.copysign %0, %1 : f32
 /// %3 = spirv.CL.copysign %0, %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.copysign", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.CL.copysign", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLCopysignOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,
@@ -1333,7 +1333,7 @@ pub struct CLCopysignOp<'a> {
 /// %2 = spirv.CL.cos %0 : f32
 /// %3 = spirv.CL.cos %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.cos", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.cos", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLCosOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -1354,7 +1354,7 @@ pub struct CLCosOp<'a> {
 /// %2 = spirv.CL.cosh %0 : f32
 /// %3 = spirv.CL.cosh %1 : vector<4xf16>
 /// ```
-#[mlir::op("spirv.CL.cosh", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.cosh", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLCoshOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -1375,7 +1375,7 @@ pub struct CLCoshOp<'a> {
 /// %2 = spirv.CL.erf %0 : f32
 /// %3 = spirv.CL.erf %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.erf", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.erf", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLErfOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -1396,7 +1396,7 @@ pub struct CLErfOp<'a> {
 /// %2 = spirv.CL.erfc %0 : f32
 /// %3 = spirv.CL.erfc %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.erfc", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.erfc", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLErfcOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -1417,7 +1417,7 @@ pub struct CLErfcOp<'a> {
 /// %2 = spirv.CL.exp10 %0 : f32
 /// %3 = spirv.CL.exp10 %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.exp10", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.exp10", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLExp10Op<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -1438,7 +1438,7 @@ pub struct CLExp10Op<'a> {
 /// %2 = spirv.CL.exp2 %0 : f32
 /// %3 = spirv.CL.exp2 %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.exp2", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.exp2", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLExp2Op<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -1461,7 +1461,7 @@ pub struct CLExp2Op<'a> {
 /// %2 = spirv.CL.exp %0 : f32
 /// %3 = spirv.CL.exp %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.exp", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.exp", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLExpOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -1482,7 +1482,7 @@ pub struct CLExpOp<'a> {
 /// %2 = spirv.CL.expm1 %0 : f32
 /// %3 = spirv.CL.expm1 %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.expm1", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.expm1", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLExpm1Op<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -1505,7 +1505,7 @@ pub struct CLExpm1Op<'a> {
 /// %2 = spirv.CL.fabs %0 : f32
 /// %3 = spirv.CL.fabs %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.fabs", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.fabs", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLFAbsOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -1529,7 +1529,7 @@ pub struct CLFAbsOp<'a> {
 /// %2 = spirv.CL.fmax %0, %1 : f32
 /// %3 = spirv.CL.fmax %0, %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.fmax", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.CL.fmax", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLFMaxOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,
@@ -1553,7 +1553,7 @@ pub struct CLFMaxOp<'a> {
 /// %2 = spirv.CL.fmin %0, %1 : f32
 /// %3 = spirv.CL.fmin %0, %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.fmin", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.CL.fmin", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLFMinOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,
@@ -1578,7 +1578,7 @@ pub struct CLFMinOp<'a> {
 /// %2 = spirv.CL.fdim %0, %1 : f32
 /// %3 = spirv.CL.fdim %0, %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.fdim", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.CL.fdim", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLFdimOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,
@@ -1601,7 +1601,7 @@ pub struct CLFdimOp<'a> {
 /// %2 = spirv.CL.floor %0 : f32
 /// %3 = spirv.CL.floor %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.floor", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.floor", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLFloorOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -1622,7 +1622,7 @@ pub struct CLFloorOp<'a> {
 /// %0 = spirv.CL.fma %a, %b, %c : f32
 /// %1 = spirv.CL.fma %a, %b, %c : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.fma", format = "$x `,` $y `,` $z attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.CL.fma", format = "$x `,` $y `,` $z attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLFmaOp<'a> {
     #[slot(result)]
     pub x: ValueId,
@@ -1647,7 +1647,7 @@ pub struct CLFmaOp<'a> {
 /// %2 = spirv.CL.fmod %0, %1 : f32
 /// %3 = spirv.CL.fmod %0, %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.fmod", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.CL.fmod", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLFmodOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,
@@ -1670,7 +1670,7 @@ pub struct CLFmodOp<'a> {
 /// %2 = spirv.CL.hypot %0, %1 : f32
 /// %3 = spirv.CL.hypot %0, %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.hypot", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.CL.hypot", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLHypotOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,
@@ -1701,7 +1701,7 @@ pub struct CLHypotOp<'a> {
 /// %y = spirv.CL.ldexp %x, %exp : f32, i32 -> f32
 /// %y = spirv.CL.ldexp %x, %exp : vector<3xf32>, vector<3xi32> -> vector<3xf32>
 /// ```
-#[mlir::op("spirv.CL.ldexp", format = "attr-dict $x `,` $exp `:` type($x) `,` type($exp) `->` type($y)", results(y))]
+#[mlir::op("spirv.CL.ldexp", format = "attr-dict $x `,` $exp `:` type($x) `,` type($exp) `->` type($y)", results(y), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CLLdexpOp<'a> {
     #[slot(y)]
     pub x: ValueId,
@@ -1725,7 +1725,7 @@ pub struct CLLdexpOp<'a> {
 /// %2 = spirv.CL.log10 %0 : f32
 /// %3 = spirv.CL.log10 %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.log10", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.log10", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLLog10Op<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -1746,7 +1746,7 @@ pub struct CLLog10Op<'a> {
 /// %2 = spirv.CL.log1p %0 : f32
 /// %3 = spirv.CL.log1p %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.log1p", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.log1p", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLLog1pOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -1767,7 +1767,7 @@ pub struct CLLog1pOp<'a> {
 /// %2 = spirv.CL.log2 %0 : f32
 /// %3 = spirv.CL.log2 %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.log2", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.log2", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLLog2Op<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -1788,7 +1788,7 @@ pub struct CLLog2Op<'a> {
 /// %2 = spirv.CL.log %0 : f32
 /// %3 = spirv.CL.log %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.log", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.log", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLLogOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -1812,7 +1812,7 @@ pub struct CLLogOp<'a> {
 /// %0 = spirv.CL.mix %a, %b, %c : f32
 /// %1 = spirv.CL.mix %a, %b, %c : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.mix", format = "$x `,` $y `,` $z attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.CL.mix", format = "$x `,` $y `,` $z attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLMixOp<'a> {
     #[slot(result)]
     pub x: ValueId,
@@ -1837,7 +1837,7 @@ pub struct CLMixOp<'a> {
 /// %2 = spirv.CL.pow %0, %1 : f32
 /// %3 = spirv.CL.pow %0, %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.pow", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.CL.pow", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLPowOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,
@@ -1865,7 +1865,7 @@ pub struct CLPowOp<'a> {
 /// %2 = spirv.CL.pown %0, %1 : f32, i32 -> f32
 /// %2 = spirv.CL.pown %0, %1 : vector<3xf32>, vector<3xi32> -> vector<3xf32>
 /// ```
-#[mlir::op("spirv.CL.pown", format = "attr-dict $x `,` $y `:` type($x) `,` type($y) `->` type($result)", results(result))]
+#[mlir::op("spirv.CL.pown", format = "attr-dict $x `,` $y `:` type($x) `,` type($y) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CLPownOp<'a> {
     #[slot(result)]
     pub x: ValueId,
@@ -1919,7 +1919,7 @@ pub struct CLPrintfOp<'a> {
 /// %0 = spirv.CL.rint %0 : f32
 /// %1 = spirv.CL.rint %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.rint", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.rint", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLRintOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -1945,7 +1945,7 @@ pub struct CLRintOp<'a> {
 /// %2 = spirv.CL.rootn %0, %1 : f32, i32 -> f32
 /// %2 = spirv.CL.rootn %0, %1 : vector<3xf32>, vector<3xi32> -> vector<3xf32>
 /// ```
-#[mlir::op("spirv.CL.rootn", format = "attr-dict $x `,` $n `:` type($x) `,` type($n) `->` type($result)", results(result))]
+#[mlir::op("spirv.CL.rootn", format = "attr-dict $x `,` $n `:` type($x) `,` type($n) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CLRootnOp<'a> {
     #[slot(result)]
     pub x: ValueId,
@@ -1969,7 +1969,7 @@ pub struct CLRootnOp<'a> {
 /// %2 = spirv.CL.round %0 : f32
 /// %3 = spirv.CL.round %0 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.round", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.round", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLRoundOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -1990,7 +1990,7 @@ pub struct CLRoundOp<'a> {
 /// %2 = spirv.CL.rsqrt %0 : f32
 /// %3 = spirv.CL.rsqrt %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.rsqrt", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.rsqrt", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLRsqrtOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -2013,7 +2013,7 @@ pub struct CLRsqrtOp<'a> {
 /// %2 = spirv.CL.s_abs %0 : i32
 /// %3 = spirv.CL.s_abs %1 : vector<3xi16>
 /// ```
-#[mlir::op("spirv.CL.s_abs", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.s_abs", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLSAbsOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -2034,7 +2034,7 @@ pub struct CLSAbsOp<'a> {
 /// %2 = spirv.CL.s_max %0, %1 : i32
 /// %3 = spirv.CL.s_max %0, %1 : vector<3xi16>
 /// ```
-#[mlir::op("spirv.CL.s_max", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.CL.s_max", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLSMaxOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,
@@ -2057,7 +2057,7 @@ pub struct CLSMaxOp<'a> {
 /// %2 = spirv.CL.s_min %0, %1 : i32
 /// %3 = spirv.CL.s_min %0, %1 : vector<3xi16>
 /// ```
-#[mlir::op("spirv.CL.s_min", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.CL.s_min", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLSMinOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,
@@ -2080,7 +2080,7 @@ pub struct CLSMinOp<'a> {
 /// %2 = spirv.CL.sin %0 : f32
 /// %3 = spirv.CL.sin %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.sin", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.sin", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLSinOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -2101,7 +2101,7 @@ pub struct CLSinOp<'a> {
 /// %2 = spirv.CL.sinh %0 : f32
 /// %3 = spirv.CL.sinh %1 : vector<4xf16>
 /// ```
-#[mlir::op("spirv.CL.sinh", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.sinh", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLSinhOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -2122,7 +2122,7 @@ pub struct CLSinhOp<'a> {
 /// %2 = spirv.CL.sqrt %0 : f32
 /// %3 = spirv.CL.sqrt %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.sqrt", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.sqrt", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLSqrtOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -2143,7 +2143,7 @@ pub struct CLSqrtOp<'a> {
 /// %2 = spirv.CL.tan %0 : f32
 /// %3 = spirv.CL.tan %1 : vector<4xf16>
 /// ```
-#[mlir::op("spirv.CL.tan", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.tan", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLTanOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -2164,7 +2164,7 @@ pub struct CLTanOp<'a> {
 /// %2 = spirv.CL.tanh %0 : f32
 /// %3 = spirv.CL.tanh %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.tanh", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.tanh", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLTanhOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -2185,7 +2185,7 @@ pub struct CLTanhOp<'a> {
 /// %2 = spirv.CL.trunc %0 : f32
 /// %3 = spirv.CL.trunc %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.CL.trunc", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.CL.trunc", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLTruncOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -2206,7 +2206,7 @@ pub struct CLTruncOp<'a> {
 /// %2 = spirv.CL.u_max %0, %1 : i32
 /// %3 = spirv.CL.u_max %0, %1 : vector<3xi16>
 /// ```
-#[mlir::op("spirv.CL.u_max", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.CL.u_max", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLUMaxOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,
@@ -2229,7 +2229,7 @@ pub struct CLUMaxOp<'a> {
 /// %2 = spirv.CL.u_min %0, %1 : i32
 /// %3 = spirv.CL.u_min %0, %1 : vector<3xi16>
 /// ```
-#[mlir::op("spirv.CL.u_min", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.CL.u_min", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct CLUMinOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,
@@ -2271,7 +2271,7 @@ pub struct CLUMinOp<'a> {
 ///   (vector<3xf32>, !spirv.array<4xf32>, !spirv.struct<(f32)>) ->
 ///     !spirv.struct<(vector<3xf32>, !spirv.array<4xf32>, !spirv.struct<(f32)>)>
 /// ```
-#[mlir::op("spirv.CompositeConstruct", format = "$constituents attr-dict `:` `(` qualified(type($constituents)) `)` `->` type($result)", results(result))]
+#[mlir::op("spirv.CompositeConstruct", format = "$constituents attr-dict `:` `(` qualified(type($constituents)) `)` `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct CompositeConstructOp<'a> {
     #[slot(constituents_ty)]
     pub constituents: Vec<ValueId>,
@@ -2337,7 +2337,7 @@ pub struct ControlBarrierOp<'a> {
 /// %1 = spirv.ConvertFToS %0 : f32 to i32
 /// %3 = spirv.ConvertFToS %2 : vector<3xf32> to vector<3xi32>
 /// ```
-#[mlir::op("spirv.ConvertFToS", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result))]
+#[mlir::op("spirv.ConvertFToS", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape), effects())]
 pub struct ConvertFToSOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -2361,7 +2361,7 @@ pub struct ConvertFToSOp<'a> {
 /// %1 = spirv.ConvertFToU %0 : f32 to i32
 /// %3 = spirv.ConvertFToU %2 : vector<3xf32> to vector<3xi32>
 /// ```
-#[mlir::op("spirv.ConvertFToU", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result))]
+#[mlir::op("spirv.ConvertFToU", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape), effects())]
 pub struct ConvertFToUOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -2408,7 +2408,7 @@ pub struct ConvertPtrToUOp<'a> {
 /// %1 = spirv.ConvertSToF %0 : i32 to f32
 /// %3 = spirv.ConvertSToF %2 : vector<3xi32> to vector<3xf32>
 /// ```
-#[mlir::op("spirv.ConvertSToF", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result))]
+#[mlir::op("spirv.ConvertSToF", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SignedOp), effects())]
 pub struct ConvertSToFOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -2431,7 +2431,7 @@ pub struct ConvertSToFOp<'a> {
 /// %1 = spirv.ConvertUToF %0 : i32 to f32
 /// %3 = spirv.ConvertUToF %2 : vector<3xi32> to vector<3xf32>
 /// ```
-#[mlir::op("spirv.ConvertUToF", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result))]
+#[mlir::op("spirv.ConvertUToF", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, UnsignedOp), effects())]
 pub struct ConvertUToFOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -2456,7 +2456,7 @@ pub struct ConvertUToFOp<'a> {
 /// ```mlir
 /// %1 = spirv.ConvertUToPtr %0 :  i32 to !spirv.ptr<i32, Generic>
 /// ```
-#[mlir::op("spirv.ConvertUToPtr", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result))]
+#[mlir::op("spirv.ConvertUToPtr", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result), traits(UnsignedOp))]
 pub struct ConvertUToPtrOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -2476,7 +2476,7 @@ pub struct ConvertUToPtrOp<'a> {
 /// ```mlir
 /// %0 = spirv.Dot %v1, %v2 : vector<4xf32> -> f32
 /// ```
-#[mlir::op("spirv.Dot", format = "$vector1 `,` $vector2 attr-dict `:` type($vector1) `->` type($result)", results(result))]
+#[mlir::op("spirv.Dot", format = "$vector1 `,` $vector2 attr-dict `:` type($vector1) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct DotOp<'a> {
     #[slot(vector1_ty)]
     pub vector1: ValueId,
@@ -2543,7 +2543,7 @@ pub struct EXTAtomicFAddOp<'a> {
 /// %1 = spirv.EXT.ConstantCompositeReplicate [1 : i32] : !spirv.array<2 x vector<2xi32>>
 /// %2 = spirv.EXT.ConstantCompositeReplicate [dense<[1, 2]> : vector<2xi32>] : !spirv.array<2 x vector<2xi32>>
 /// ```
-#[mlir::op("spirv.EXT.ConstantCompositeReplicate", format = "` ` `[` $value `]` `:` type($replicated_constant) attr-dict", results(replicated_constant))]
+#[mlir::op("spirv.EXT.ConstantCompositeReplicate", format = "` ` `[` $value `]` `:` type($replicated_constant) attr-dict", results(replicated_constant), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct EXTConstantCompositeReplicateOp<'a> {
     pub value: Attribute<'a>,
     pub replicated_constant: Type<'a>,
@@ -2587,7 +2587,7 @@ pub struct EXTConstantCompositeReplicateOp<'a> {
 /// spirv.EmitMeshTasksEXT %x, %y, %z : i32, i32, i32
 /// spirv.EmitMeshTasksEXT %x, %x, %z, %payload : i32, i32, i32, !spirv.ptr<i32, TaskPayloadWorkgroupEXT>
 /// ```
-#[mlir::op("spirv.EXT.EmitMeshTasks", format = "$group_count_x `,` $group_count_y `,` $group_count_z (`,` $payload^)? attr-dict `:` type($group_count_x, $group_count_y, $group_count_z, $payload)")]
+#[mlir::op("spirv.EXT.EmitMeshTasks", format = "$group_count_x `,` $group_count_y `,` $group_count_z (`,` $payload^)? attr-dict `:` type($group_count_x, $group_count_y, $group_count_z, $payload)", traits(IsTerminator))]
 pub struct EXTEmitMeshTasksOp<'a> {
     #[slot(group_count_x_ty)]
     pub group_count_x: ValueId,
@@ -2691,7 +2691,7 @@ pub struct ExperimentalMLCallOp<'a> {
 /// %4 = spirv.FAdd %0, %1 : f32
 /// %5 = spirv.FAdd %2, %3 : vector<4xf32>
 /// ```
-#[mlir::op("spirv.FAdd", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.FAdd", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects())]
 pub struct FAddOp<'a> {
     #[slot(result)]
     pub operand1: ValueId,
@@ -2716,7 +2716,7 @@ pub struct FAddOp<'a> {
 /// %1 = spirv.FConvert %0 : f32 to f64
 /// %3 = spirv.FConvert %2 : vector<3xf32> to vector<3xf64>
 /// ```
-#[mlir::op("spirv.FConvert", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result))]
+#[mlir::op("spirv.FConvert", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, UsableInSpecConstantOp), effects())]
 pub struct FConvertOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -2740,7 +2740,7 @@ pub struct FConvertOp<'a> {
 /// %4 = spirv.FDiv %0, %1 : f32
 /// %5 = spirv.FDiv %2, %3 : vector<4xf32>
 /// ```
-#[mlir::op("spirv.FDiv", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.FDiv", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct FDivOp<'a> {
     #[slot(result)]
     pub operand1: ValueId,
@@ -2767,7 +2767,7 @@ pub struct FDivOp<'a> {
 /// %4 = spirv.FMod %0, %1 : f32
 /// %5 = spirv.FMod %2, %3 : vector<4xf32>
 /// ```
-#[mlir::op("spirv.FMod", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.FMod", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct FModOp<'a> {
     #[slot(result)]
     pub operand1: ValueId,
@@ -2791,7 +2791,7 @@ pub struct FModOp<'a> {
 /// %4 = spirv.FMul %0, %1 : f32
 /// %5 = spirv.FMul %2, %3 : vector<4xf32>
 /// ```
-#[mlir::op("spirv.FMul", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.FMul", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects())]
 pub struct FMulOp<'a> {
     #[slot(result)]
     pub operand1: ValueId,
@@ -2814,7 +2814,7 @@ pub struct FMulOp<'a> {
 /// %1 = spirv.FNegate %0 : f32
 /// %3 = spirv.FNegate %2 : vector<4xf32>
 /// ```
-#[mlir::op("spirv.FNegate", format = "$operand attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.FNegate", format = "$operand attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct FNegateOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -2837,7 +2837,7 @@ pub struct FNegateOp<'a> {
 /// %4 = spirv.FOrdEqual %0, %1 : f32
 /// %5 = spirv.FOrdEqual %2, %3 : vector<4xf32>
 /// ```
-#[mlir::op("spirv.FOrdEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.FOrdEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SameOperandsAndResultShape, SameTypeOperands), effects())]
 pub struct FOrdEqualOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -2864,7 +2864,7 @@ pub struct FOrdEqualOp<'a> {
 /// %4 = spirv.FOrdGreaterThanEqual %0, %1 : f32
 /// %5 = spirv.FOrdGreaterThanEqual %2, %3 : vector<4xf32>
 /// ```
-#[mlir::op("spirv.FOrdGreaterThanEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.FOrdGreaterThanEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands), effects())]
 pub struct FOrdGreaterThanEqualOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -2891,7 +2891,7 @@ pub struct FOrdGreaterThanEqualOp<'a> {
 /// %4 = spirv.FOrdGreaterThan %0, %1 : f32
 /// %5 = spirv.FOrdGreaterThan %2, %3 : vector<4xf32>
 /// ```
-#[mlir::op("spirv.FOrdGreaterThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.FOrdGreaterThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands), effects())]
 pub struct FOrdGreaterThanOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -2918,7 +2918,7 @@ pub struct FOrdGreaterThanOp<'a> {
 /// %4 = spirv.FOrdLessThanEqual %0, %1 : f32
 /// %5 = spirv.FOrdLessThanEqual %2, %3 : vector<4xf32>
 /// ```
-#[mlir::op("spirv.FOrdLessThanEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.FOrdLessThanEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands), effects())]
 pub struct FOrdLessThanEqualOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -2945,7 +2945,7 @@ pub struct FOrdLessThanEqualOp<'a> {
 /// %4 = spirv.FOrdLessThan %0, %1 : f32
 /// %5 = spirv.FOrdLessThan %2, %3 : vector<4xf32>
 /// ```
-#[mlir::op("spirv.FOrdLessThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.FOrdLessThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands), effects())]
 pub struct FOrdLessThanOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -2972,7 +2972,7 @@ pub struct FOrdLessThanOp<'a> {
 /// %4 = spirv.FOrdNotEqual %0, %1 : f32
 /// %5 = spirv.FOrdNotEqual %2, %3 : vector<4xf32>
 /// ```
-#[mlir::op("spirv.FOrdNotEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.FOrdNotEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SameOperandsAndResultShape, SameTypeOperands), effects())]
 pub struct FOrdNotEqualOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -3001,7 +3001,7 @@ pub struct FOrdNotEqualOp<'a> {
 /// %4 = spirv.FRem %0, %1 : f32
 /// %5 = spirv.FRem %2, %3 : vector<4xf32>
 /// ```
-#[mlir::op("spirv.FRem", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.FRem", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct FRemOp<'a> {
     #[slot(result)]
     pub operand1: ValueId,
@@ -3025,7 +3025,7 @@ pub struct FRemOp<'a> {
 /// %4 = spirv.FSub %0, %1 : f32
 /// %5 = spirv.FSub %2, %3 : vector<4xf32>
 /// ```
-#[mlir::op("spirv.FSub", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.FSub", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct FSubOp<'a> {
     #[slot(result)]
     pub operand1: ValueId,
@@ -3050,7 +3050,7 @@ pub struct FSubOp<'a> {
 /// %4 = spirv.FUnordEqual %0, %1 : f32
 /// %5 = spirv.FUnordEqual %2, %3 : vector<4xf32>
 /// ```
-#[mlir::op("spirv.FUnordEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.FUnordEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SameOperandsAndResultShape, SameTypeOperands), effects())]
 pub struct FUnordEqualOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -3077,7 +3077,7 @@ pub struct FUnordEqualOp<'a> {
 /// %4 = spirv.FUnordGreaterThanEqual %0, %1 : f32
 /// %5 = spirv.FUnordGreaterThanEqual %2, %3 : vector<4xf32>
 /// ```
-#[mlir::op("spirv.FUnordGreaterThanEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.FUnordGreaterThanEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands), effects())]
 pub struct FUnordGreaterThanEqualOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -3104,7 +3104,7 @@ pub struct FUnordGreaterThanEqualOp<'a> {
 /// %4 = spirv.FUnordGreaterThan %0, %1 : f32
 /// %5 = spirv.FUnordGreaterThan %2, %3 : vector<4xf32>
 /// ```
-#[mlir::op("spirv.FUnordGreaterThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.FUnordGreaterThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands), effects())]
 pub struct FUnordGreaterThanOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -3131,7 +3131,7 @@ pub struct FUnordGreaterThanOp<'a> {
 /// %4 = spirv.FUnordLessThanEqual %0, %1 : f32
 /// %5 = spirv.FUnordLessThanEqual %2, %3 : vector<4xf32>
 /// ```
-#[mlir::op("spirv.FUnordLessThanEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.FUnordLessThanEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands), effects())]
 pub struct FUnordLessThanEqualOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -3158,7 +3158,7 @@ pub struct FUnordLessThanEqualOp<'a> {
 /// %4 = spirv.FUnordLessThan %0, %1 : f32
 /// %5 = spirv.FUnordLessThan %2, %3 : vector<4xf32>
 /// ```
-#[mlir::op("spirv.FUnordLessThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.FUnordLessThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands), effects())]
 pub struct FUnordLessThanOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -3185,7 +3185,7 @@ pub struct FUnordLessThanOp<'a> {
 /// %4 = spirv.FUnordNotEqual %0, %1 : f32
 /// %5 = spirv.FUnordNotEqual %2, %3 : vector<4xf32>
 /// ```
-#[mlir::op("spirv.FUnordNotEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.FUnordNotEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SameOperandsAndResultShape, SameTypeOperands), effects())]
 pub struct FUnordNotEqualOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -3248,7 +3248,7 @@ pub struct FUnordNotEqualOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.func")]
+#[mlir::op("spirv.func", traits(AutomaticAllocationScope, IsIsolatedFromAbove))]
 pub struct FuncOp<'a> {
     pub function_type: Attribute<'a>,
     pub arg_attrs: Option<Attribute<'a>>,
@@ -3312,7 +3312,7 @@ pub struct FunctionCallOp<'a> {
 /// %2 = spirv.GL.Acos %0 : f32
 /// %3 = spirv.GL.Acos %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Acos", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.Acos", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLAcosOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -3336,7 +3336,7 @@ pub struct GLAcosOp<'a> {
 /// %2 = spirv.GL.Acosh %0 : f32
 /// %3 = spirv.GL.Acosh %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Acosh", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.Acosh", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLAcoshOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -3362,7 +3362,7 @@ pub struct GLAcoshOp<'a> {
 /// %2 = spirv.GL.Asin %0 : f32
 /// %3 = spirv.GL.Asin %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Asin", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.Asin", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLAsinOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -3385,7 +3385,7 @@ pub struct GLAsinOp<'a> {
 /// %2 = spirv.GL.Asinh %0 : f32
 /// %3 = spirv.GL.Asinh %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Asinh", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.Asinh", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLAsinhOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -3410,7 +3410,7 @@ pub struct GLAsinhOp<'a> {
 /// %2 = spirv.GL.Atan2 %0, %1 : f32
 /// %3 = spirv.GL.Atan2 %0, %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Atan2", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.GL.Atan2", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(SameOperandsAndResultType), effects())]
 pub struct GLAtan2Op<'a> {
     #[slot(result)]
     pub lhs: ValueId,
@@ -3438,7 +3438,7 @@ pub struct GLAtan2Op<'a> {
 /// %2 = spirv.GL.Atan %0 : f32
 /// %3 = spirv.GL.Atan %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Atan", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.Atan", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLAtanOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -3462,7 +3462,7 @@ pub struct GLAtanOp<'a> {
 /// %2 = spirv.GL.Atanh %0 : f32
 /// %3 = spirv.GL.Atanh %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Atanh", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.Atanh", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLAtanhOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -3486,7 +3486,7 @@ pub struct GLAtanhOp<'a> {
 /// %2 = spirv.GL.Ceil %0 : f32
 /// %3 = spirv.GL.Ceil %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Ceil", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.Ceil", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLCeilOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -3509,7 +3509,7 @@ pub struct GLCeilOp<'a> {
 /// %2 = spirv.GL.Cos %0 : f32
 /// %3 = spirv.GL.Cos %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Cos", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.Cos", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLCosOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -3532,7 +3532,7 @@ pub struct GLCosOp<'a> {
 /// %2 = spirv.GL.Cosh %0 : f32
 /// %3 = spirv.GL.Cosh %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Cosh", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.Cosh", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLCoshOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -3559,7 +3559,7 @@ pub struct GLCoshOp<'a> {
 /// %2 = spirv.GL.Cross %0, %1 : vector<3xf32>
 /// %3 = spirv.GL.Cross %0, %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Cross", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.GL.Cross", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLCrossOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,
@@ -3585,7 +3585,7 @@ pub struct GLCrossOp<'a> {
 /// %2 = spirv.GL.Degrees %0 : f32
 /// %3 = spirv.GL.Degrees %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Degrees", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.Degrees", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLDegreesOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -3605,7 +3605,7 @@ pub struct GLDegreesOp<'a> {
 /// ```mlir
 /// %2 = spirv.GL.Distance %0, %1 : vector<3xf32>, vector<3xf32> -> f32
 /// ```
-#[mlir::op("spirv.GL.Distance", format = "$p0 `,` $p1 attr-dict `:` type($p0) `,` type($p1) `->` type($result)", results(result))]
+#[mlir::op("spirv.GL.Distance", format = "$p0 `,` $p1 attr-dict `:` type($p0) `,` type($p1) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GLDistanceOp<'a> {
     #[slot(p0_ty)]
     pub p0: ValueId,
@@ -3636,7 +3636,7 @@ pub struct GLDistanceOp<'a> {
 /// %2 = spirv.GL.Exp2 %0 : f32
 /// %3 = spirv.GL.Exp2 %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Exp2", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.Exp2", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLExp2Op<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -3659,7 +3659,7 @@ pub struct GLExp2Op<'a> {
 /// %2 = spirv.GL.Exp %0 : f32
 /// %3 = spirv.GL.Exp %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Exp", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.Exp", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLExpOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -3682,7 +3682,7 @@ pub struct GLExpOp<'a> {
 /// %2 = spirv.GL.FAbs %0 : f32
 /// %3 = spirv.GL.FAbs %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.FAbs", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.FAbs", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLFAbsOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -3712,7 +3712,7 @@ pub struct GLFAbsOp<'a> {
 /// %2 = spirv.GL.FClamp %x, %min, %max : f32
 /// %3 = spirv.GL.FClamp %x, %min, %max : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.FClamp", format = "$x `,` $y `,` $z attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.GL.FClamp", format = "$x `,` $y `,` $z attr-dict `:` type($result)", results(result), effects())]
 pub struct GLFClampOp<'a> {
     #[slot(result)]
     pub x: ValueId,
@@ -3740,7 +3740,7 @@ pub struct GLFClampOp<'a> {
 /// %2 = spirv.GL.FMax %0, %1 : f32
 /// %3 = spirv.GL.FMax %0, %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.FMax", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.GL.FMax", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLFMaxOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,
@@ -3766,7 +3766,7 @@ pub struct GLFMaxOp<'a> {
 /// %2 = spirv.GL.FMin %0, %1 : f32
 /// %3 = spirv.GL.FMin %0, %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.FMin", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.GL.FMin", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLFMinOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,
@@ -3791,7 +3791,7 @@ pub struct GLFMinOp<'a> {
 /// %0 = spirv.GL.FMix %x : f32, %y : f32, %a : f32 -> f32
 /// %0 = spirv.GL.FMix %x : vector<4xf32>, %y : vector<4xf32>, %a : vector<4xf32> -> vector<4xf32>
 /// ```
-#[mlir::op("spirv.GL.FMix", format = "attr-dict $x `:` type($x) `,` $y `:` type($y) `,` $a `:` type($a) `->` type($result)", results(result))]
+#[mlir::op("spirv.GL.FMix", format = "attr-dict $x `:` type($x) `,` $y `:` type($y) `,` $a `:` type($a) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GLFMixOp<'a> {
     #[slot(result)]
     pub x: ValueId,
@@ -3818,7 +3818,7 @@ pub struct GLFMixOp<'a> {
 /// %2 = spirv.GL.FSign %0 : f32
 /// %3 = spirv.GL.FSign %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.FSign", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.FSign", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLFSignOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -3834,7 +3834,7 @@ pub struct GLFSignOp<'a> {
 /// integer vector types. Result Type and operand types must have the
 /// same number of components with the same component width. Results are
 /// computed per component.
-#[mlir::op("spirv.GL.FindILsb", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.FindILsb", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLFindILsbOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -3853,7 +3853,7 @@ pub struct GLFindILsbOp<'a> {
 /// computed per component.
 ///
 /// This instruction is currently limited to 32-bit width components.
-#[mlir::op("spirv.GL.FindSMsb", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.FindSMsb", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLFindSMsbOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -3871,7 +3871,7 @@ pub struct GLFindSMsbOp<'a> {
 /// computed per component.
 ///
 /// This instruction is currently limited to 32-bit width components.
-#[mlir::op("spirv.GL.FindUMsb", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.FindUMsb", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLFindUMsbOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -3895,7 +3895,7 @@ pub struct GLFindUMsbOp<'a> {
 /// %2 = spirv.GL.Floor %0 : f32
 /// %3 = spirv.GL.Floor %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Floor", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.Floor", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLFloorOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -3935,7 +3935,7 @@ pub struct GLFloorOp<'a> {
 /// %0 = spirv.GL.Fma %a, %b, %c : f32
 /// %1 = spirv.GL.Fma %a, %b, %c : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Fma", format = "$x `,` $y `,` $z attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.GL.Fma", format = "$x `,` $y `,` $z attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GLFmaOp<'a> {
     #[slot(result)]
     pub x: ValueId,
@@ -3966,7 +3966,7 @@ pub struct GLFmaOp<'a> {
 /// %result = spirv.GL.Sqrt %x : f32
 /// %result = spirv.GL.Sqrt %x : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Fract", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.Fract", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLFractOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -3999,7 +3999,7 @@ pub struct GLFractOp<'a> {
 /// %2 = spirv.GL.FrexpStruct %0 : f32 -> !spirv.struct<f32, i32>
 /// %3 = spirv.GL.FrexpStruct %0 : vector<3xf32> -> !spirv.struct<vector<3xf32>, vector<3xi32>>
 /// ```
-#[mlir::op("spirv.GL.FrexpStruct", format = "attr-dict $operand `:` type($operand) `->` type($result)", results(result))]
+#[mlir::op("spirv.GL.FrexpStruct", format = "attr-dict $operand `:` type($operand) `->` type($result)", results(result), effects())]
 pub struct GLFrexpStructOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -4023,7 +4023,7 @@ pub struct GLFrexpStructOp<'a> {
 /// %2 = spirv.GL.InverseSqrt %0 : f32
 /// %3 = spirv.GL.InverseSqrt %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.InverseSqrt", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.InverseSqrt", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLInverseSqrtOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -4062,7 +4062,7 @@ pub struct GLInverseSqrtOp<'a> {
 /// %y = spirv.GL.Ldexp %x : f32, %exp : i32 -> f32
 /// %y = spirv.GL.Ldexp %x : vector<3xf32>, %exp : vector<3xi32> -> vector<3xf32>
 /// ```
-#[mlir::op("spirv.GL.Ldexp", format = "attr-dict $x `:` type($x) `,` $exp `:` type($exp) `->` type($y)", results(y))]
+#[mlir::op("spirv.GL.Ldexp", format = "attr-dict $x `:` type($x) `,` $exp `:` type($exp) `->` type($y)", results(y), effects())]
 pub struct GLLdexpOp<'a> {
     #[slot(y)]
     pub x: ValueId,
@@ -4086,7 +4086,7 @@ pub struct GLLdexpOp<'a> {
 /// %2 = spirv.GL.Length %0 : vector<3xf32> -> f32
 /// %3 = spirv.GL.Length %1 : f32 -> f32
 /// ```
-#[mlir::op("spirv.GL.Length", format = "$operand attr-dict `:` type($operand) `->` type($result)", results(result))]
+#[mlir::op("spirv.GL.Length", format = "$operand attr-dict `:` type($operand) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GLLengthOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -4117,7 +4117,7 @@ pub struct GLLengthOp<'a> {
 /// %2 = spirv.GL.Log2 %0 : f32
 /// %3 = spirv.GL.Log2 %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Log2", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.Log2", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLLog2Op<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -4141,7 +4141,7 @@ pub struct GLLog2Op<'a> {
 /// %2 = spirv.GL.Log %0 : f32
 /// %3 = spirv.GL.Log %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Log", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.Log", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLLogOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -4166,7 +4166,7 @@ pub struct GLLogOp<'a> {
 /// %2 = spirv.GL.NClamp %x, %min, %max : f32
 /// %3 = spirv.GL.NClamp %x, %min, %max : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.NClamp", format = "$x `,` $y `,` $z attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.GL.NClamp", format = "$x `,` $y `,` $z attr-dict `:` type($result)", results(result), effects())]
 pub struct GLNClampOp<'a> {
     #[slot(result)]
     pub x: ValueId,
@@ -4196,7 +4196,7 @@ pub struct GLNClampOp<'a> {
 /// %2 = spirv.GL.NMax %0, %1 : f32
 /// %3 = spirv.GL.NMax %0, %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.NMax", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.GL.NMax", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLNMaxOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,
@@ -4224,7 +4224,7 @@ pub struct GLNMaxOp<'a> {
 /// %2 = spirv.GL.NMin %0, %1 : f32
 /// %3 = spirv.GL.NMin %0, %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.NMin", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.GL.NMin", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLNMinOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,
@@ -4247,7 +4247,7 @@ pub struct GLNMinOp<'a> {
 /// %2 = spirv.GL.Normalize %0 : vector<3xf32>
 /// %3 = spirv.GL.Normalize %1 : vector<4xf16>
 /// ```
-#[mlir::op("spirv.GL.Normalize", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.Normalize", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLNormalizeOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -4273,7 +4273,7 @@ pub struct GLNormalizeOp<'a> {
 /// ```mlir
 /// %1 = spirv.GL.PackHalf2x16 %0 : vector<2xf32> -> i32
 /// ```
-#[mlir::op("spirv.GL.PackHalf2x16", format = "attr-dict $operand `:` type($operand) `->` type($result)", results(result))]
+#[mlir::op("spirv.GL.PackHalf2x16", format = "attr-dict $operand `:` type($operand) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GLPackHalf2x16Op<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -4307,7 +4307,7 @@ pub struct GLPackHalf2x16Op<'a> {
 /// ```mlir
 /// %0 = spirv.GL.PackSnorm4x8 %1 : vector<4xf32> -> i32
 /// ```
-#[mlir::op("spirv.GL.PackSnorm4x8", format = "attr-dict $operand `:` type($operand) `->` type($result)", results(result))]
+#[mlir::op("spirv.GL.PackSnorm4x8", format = "attr-dict $operand `:` type($operand) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GLPackSnorm4x8Op<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -4334,7 +4334,7 @@ pub struct GLPackSnorm4x8Op<'a> {
 /// %2 = spirv.GL.Pow %0, %1 : f32
 /// %3 = spirv.GL.Pow %0, %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Pow", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.GL.Pow", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(SameOperandsAndResultType), effects())]
 pub struct GLPowOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,
@@ -4360,7 +4360,7 @@ pub struct GLPowOp<'a> {
 /// %2 = spirv.GL.Radians %0 : f32
 /// %3 = spirv.GL.Radians %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Radians", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.Radians", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLRadiansOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -4385,7 +4385,7 @@ pub struct GLRadiansOp<'a> {
 /// %2 = spirv.GL.Reflect %0, %1 : f32
 /// %3 = spirv.GL.Reflect %0, %1 : vector<3xf32>
 /// ```
-#[mlir::op("spirv.GL.Reflect", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.GL.Reflect", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLReflectOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,
@@ -4412,7 +4412,7 @@ pub struct GLReflectOp<'a> {
 /// %2 = spirv.GL.RoundEven %0 : f32
 /// %3 = spirv.GL.RoundEven %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.RoundEven", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.RoundEven", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLRoundEvenOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -4438,7 +4438,7 @@ pub struct GLRoundEvenOp<'a> {
 /// %2 = spirv.GL.Round %0 : f32
 /// %3 = spirv.GL.Round %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Round", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.Round", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLRoundOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -4460,7 +4460,7 @@ pub struct GLRoundOp<'a> {
 /// %2 = spirv.GL.SAbs %0 : i32
 /// %3 = spirv.GL.SAbs %1 : vector<3xi16>
 /// ```
-#[mlir::op("spirv.GL.SAbs", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.SAbs", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLSAbsOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -4489,7 +4489,7 @@ pub struct GLSAbsOp<'a> {
 /// %2 = spirv.GL.SClamp %x, %min, %max : si32
 /// %3 = spirv.GL.SClamp %x, %min, %max : vector<3xsi16>
 /// ```
-#[mlir::op("spirv.GL.SClamp", format = "$x `,` $y `,` $z attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.GL.SClamp", format = "$x `,` $y `,` $z attr-dict `:` type($result)", results(result), effects())]
 pub struct GLSClampOp<'a> {
     #[slot(result)]
     pub x: ValueId,
@@ -4516,7 +4516,7 @@ pub struct GLSClampOp<'a> {
 /// %2 = spirv.GL.SMax %0, %1 : i32
 /// %3 = spirv.GL.SMax %0, %1 : vector<3xi16>
 /// ```
-#[mlir::op("spirv.GL.SMax", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.GL.SMax", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLSMaxOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,
@@ -4541,7 +4541,7 @@ pub struct GLSMaxOp<'a> {
 /// %2 = spirv.GL.SMin %0, %1 : i32
 /// %3 = spirv.GL.SMin %0, %1 : vector<3xi16>
 /// ```
-#[mlir::op("spirv.GL.SMin", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.GL.SMin", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLSMinOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,
@@ -4565,7 +4565,7 @@ pub struct GLSMinOp<'a> {
 /// %2 = spirv.GL.SSign %0 : i32
 /// %3 = spirv.GL.SSign %1 : vector<3xi16>
 /// ```
-#[mlir::op("spirv.GL.SSign", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.SSign", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLSSignOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -4588,7 +4588,7 @@ pub struct GLSSignOp<'a> {
 /// %2 = spirv.GL.Sin %0 : f32
 /// %3 = spirv.GL.Sin %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Sin", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.Sin", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLSinOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -4611,7 +4611,7 @@ pub struct GLSinOp<'a> {
 /// %2 = spirv.GL.Sinh %0 : f32
 /// %3 = spirv.GL.Sinh %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Sinh", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.Sinh", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLSinhOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -4640,7 +4640,7 @@ pub struct GLSinhOp<'a> {
 /// %2 = spirv.GL.SmoothStep %edge0, %edge1, %x : f32
 /// %3 = spirv.GL.SmoothStep %edge0, %edge1, %x : vector<3xf32>
 /// ```
-#[mlir::op("spirv.GL.SmoothStep", format = "$x `,` $y `,` $z attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.GL.SmoothStep", format = "$x `,` $y `,` $z attr-dict `:` type($result)", results(result), effects())]
 pub struct GLSmoothStepOp<'a> {
     #[slot(result)]
     pub x: ValueId,
@@ -4667,7 +4667,7 @@ pub struct GLSmoothStepOp<'a> {
 /// %2 = spirv.GL.Sqrt %0 : f32
 /// %3 = spirv.GL.Sqrt %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Sqrt", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.Sqrt", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLSqrtOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -4690,7 +4690,7 @@ pub struct GLSqrtOp<'a> {
 /// %2 = spirv.GL.Step %edge, %x : f32
 /// %3 = spirv.GL.Step %edge, %x : vector<3xf32>
 /// ```
-#[mlir::op("spirv.GL.Step", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.GL.Step", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLStepOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,
@@ -4715,7 +4715,7 @@ pub struct GLStepOp<'a> {
 /// %2 = spirv.GL.Tan %0 : f32
 /// %3 = spirv.GL.Tan %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Tan", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.Tan", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLTanOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -4738,7 +4738,7 @@ pub struct GLTanOp<'a> {
 /// %2 = spirv.GL.Tanh %0 : f32
 /// %3 = spirv.GL.Tanh %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Tanh", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.Tanh", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLTanhOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -4762,7 +4762,7 @@ pub struct GLTanhOp<'a> {
 /// %2 = spirv.GL.Trunc %0 : f32
 /// %3 = spirv.GL.Trunc %1 : vector<3xf16>
 /// ```
-#[mlir::op("spirv.GL.Trunc", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.GL.Trunc", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLTruncOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -4791,7 +4791,7 @@ pub struct GLTruncOp<'a> {
 /// %2 = spirv.GL.UClamp %x, %min, %max : i32
 /// %3 = spirv.GL.UClamp %x, %min, %max : vector<3xui16>
 /// ```
-#[mlir::op("spirv.GL.UClamp", format = "$x `,` $y `,` $z attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.GL.UClamp", format = "$x `,` $y `,` $z attr-dict `:` type($result)", results(result), effects())]
 pub struct GLUClampOp<'a> {
     #[slot(result)]
     pub x: ValueId,
@@ -4818,7 +4818,7 @@ pub struct GLUClampOp<'a> {
 /// %2 = spirv.GL.UMax %0, %1 : i32
 /// %3 = spirv.GL.UMax %0, %1 : vector<3xi16>
 /// ```
-#[mlir::op("spirv.GL.UMax", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.GL.UMax", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLUMaxOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,
@@ -4843,7 +4843,7 @@ pub struct GLUMaxOp<'a> {
 /// %2 = spirv.GL.UMin %0, %1 : i32
 /// %3 = spirv.GL.UMin %0, %1 : vector<3xi16>
 /// ```
-#[mlir::op("spirv.GL.UMin", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.GL.UMin", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects())]
 pub struct GLUMinOp<'a> {
     #[slot(result)]
     pub lhs: ValueId,
@@ -4875,7 +4875,7 @@ pub struct GLUMinOp<'a> {
 /// ```mlir
 /// %1 = spirv.GL.UnpackHalf2x16 %0 : i32 -> vector<2xf32>
 /// ```
-#[mlir::op("spirv.GL.UnpackHalf2x16", format = "attr-dict $operand `:` type($operand) `->` type($result)", results(result))]
+#[mlir::op("spirv.GL.UnpackHalf2x16", format = "attr-dict $operand `:` type($operand) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GLUnpackHalf2x16Op<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -4909,7 +4909,7 @@ pub struct GLUnpackHalf2x16Op<'a> {
 /// ```mlir
 /// %0 = spirv.GL.UnpackSnorm4x8 %1 : i32 -> vector<4xf32>
 /// ```
-#[mlir::op("spirv.GL.UnpackSnorm4x8", format = "attr-dict $operand `:` type($operand) `->` type($result)", results(result))]
+#[mlir::op("spirv.GL.UnpackSnorm4x8", format = "attr-dict $operand `:` type($operand) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GLUnpackSnorm4x8Op<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -4938,7 +4938,7 @@ pub struct GLUnpackSnorm4x8Op<'a> {
 /// %1 = spirv.GenericCastToPtrExplicit %0 : !spirv.ptr<f32, Generic> to
 ///      !spirv.ptr<f32, CrossWorkgroup>
 /// ```
-#[mlir::op("spirv.GenericCastToPtrExplicit", format = "$pointer attr-dict `:` type($pointer) `to` type($result)", results(result))]
+#[mlir::op("spirv.GenericCastToPtrExplicit", format = "$pointer attr-dict `:` type($pointer) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GenericCastToPtrExplicitOp<'a> {
     #[slot(pointer_ty)]
     pub pointer: ValueId,
@@ -4963,7 +4963,7 @@ pub struct GenericCastToPtrExplicitOp<'a> {
 /// %1 = spirv.GenericCastToPtr %0 : !spirv.ptr<f32, Generic> to
 ///      !spirv.ptr<f32, CrossWorkgroup>
 /// ```
-#[mlir::op("spirv.GenericCastToPtr", format = "$pointer attr-dict `:` type($pointer) `to` type($result)", results(result))]
+#[mlir::op("spirv.GenericCastToPtr", format = "$pointer attr-dict `:` type($pointer) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GenericCastToPtrOp<'a> {
     #[slot(pointer_ty)]
     pub pointer: ValueId,
@@ -5003,7 +5003,7 @@ pub struct GenericCastToPtrOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.ARM.Graph")]
+#[mlir::op("spirv.ARM.Graph", traits(AutomaticAllocationScope, IsIsolatedFromAbove))]
 pub struct GraphARMOp<'a> {
     pub function_type: Attribute<'a>,
     pub arg_attrs: Option<Attribute<'a>>,
@@ -5031,7 +5031,7 @@ pub struct GraphARMOp<'a> {
 /// That Vulkan structure provides a list of VkDataGraphPipelineConstantARM
 /// which contains the bindings from id to data. (For more details see
 /// https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html#graphs)
-#[mlir::op("spirv.ARM.GraphConstant", format = "attr-dict `:` type($output)", results(output))]
+#[mlir::op("spirv.ARM.GraphConstant", format = "attr-dict `:` type($output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GraphConstantARMOp<'a> {
     #[attr(int = "i32")]
     pub graph_constant_id: Attribute<'a>,
@@ -5053,7 +5053,7 @@ pub struct GraphConstantARMOp<'a> {
 ///     spirv.ARM.GraphOutputs %arg0 : !spirv.arm.tensor<14x19xi16>
 /// }
 /// ```
-#[mlir::op("spirv.ARM.GraphOutputs", format = "$value attr-dict `:` type($value)")]
+#[mlir::op("spirv.ARM.GraphOutputs", format = "$value attr-dict `:` type($value)", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct GraphOutputsARMOp<'a> {
     #[slot(value_ty)]
     pub value: Vec<ValueId>,
@@ -5090,7 +5090,7 @@ pub struct GraphOutputsARMOp<'a> {
 /// %1 = spirv.GroupBroadcast <Workgroup> %vector_value, %vector_localid :
 ///   vector<4xf32>, vector<3xi32>
 /// ```
-#[mlir::op("spirv.GroupBroadcast", format = "$execution_scope $value `,` $localid attr-dict `:` type($value) `,` type($localid)", results(result))]
+#[mlir::op("spirv.GroupBroadcast", format = "$execution_scope $value `,` $localid attr-dict `:` type($value) `,` type($localid)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GroupBroadcastOp<'a> {
     #[slot(result)]
     pub value: ValueId,
@@ -5123,7 +5123,7 @@ pub struct GroupBroadcastOp<'a> {
 /// ```mlir
 /// %0 = spirv.GroupFAdd <Workgroup> <Reduce> %value : f32
 /// ```
-#[mlir::op("spirv.GroupFAdd", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result))]
+#[mlir::op("spirv.GroupFAdd", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GroupFAddOp<'a> {
     #[slot(result)]
     pub x: ValueId,
@@ -5155,7 +5155,7 @@ pub struct GroupFAddOp<'a> {
 /// ```mlir
 /// %0 = spirv.GroupFMax <Workgroup> <Reduce> %value : f32
 /// ```
-#[mlir::op("spirv.GroupFMax", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result))]
+#[mlir::op("spirv.GroupFMax", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GroupFMaxOp<'a> {
     #[slot(result)]
     pub x: ValueId,
@@ -5187,7 +5187,7 @@ pub struct GroupFMaxOp<'a> {
 /// ```mlir
 /// %0 = spirv.GroupFMin <Workgroup> <Reduce> %value : f32
 /// ```
-#[mlir::op("spirv.GroupFMin", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result))]
+#[mlir::op("spirv.GroupFMin", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GroupFMinOp<'a> {
     #[slot(result)]
     pub x: ValueId,
@@ -5220,7 +5220,7 @@ pub struct GroupFMinOp<'a> {
 /// ```mlir
 /// %0 = spirv.KHR.GroupFMul <Workgroup> <Reduce> %value : f32
 /// ```
-#[mlir::op("spirv.KHR.GroupFMul", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result))]
+#[mlir::op("spirv.KHR.GroupFMul", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GroupFMulKHROp<'a> {
     #[slot(result)]
     pub x: ValueId,
@@ -5252,7 +5252,7 @@ pub struct GroupFMulKHROp<'a> {
 /// ```mlir
 /// %0 = spirv.GroupIAdd <Workgroup> <Reduce> %value : i32
 /// ```
-#[mlir::op("spirv.GroupIAdd", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result))]
+#[mlir::op("spirv.GroupIAdd", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GroupIAddOp<'a> {
     #[slot(result)]
     pub x: ValueId,
@@ -5284,7 +5284,7 @@ pub struct GroupIAddOp<'a> {
 /// ```mlir
 /// %0 = spirv.KHR.GroupIMul <Workgroup> <Reduce> %value : i32
 /// ```
-#[mlir::op("spirv.KHR.GroupIMul", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result))]
+#[mlir::op("spirv.KHR.GroupIMul", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GroupIMulKHROp<'a> {
     #[slot(result)]
     pub x: ValueId,
@@ -5689,7 +5689,7 @@ pub struct GroupNonUniformBitwiseXorOp<'a> {
 /// %0 = spirv.GroupNonUniformBroadcastFirst <Subgroup> %scalar_value : f32
 /// %1 = spirv.GroupNonUniformBroadcastFirst <Subgroup> %vector_value : vector<4xf32>
 /// ```
-#[mlir::op("spirv.GroupNonUniformBroadcastFirst", format = "$execution_scope $value attr-dict `:` type($value)", results(result))]
+#[mlir::op("spirv.GroupNonUniformBroadcastFirst", format = "$execution_scope $value attr-dict `:` type($value)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GroupNonUniformBroadcastFirstOp<'a> {
     #[slot(result)]
     pub value: ValueId,
@@ -5725,7 +5725,7 @@ pub struct GroupNonUniformBroadcastFirstOp<'a> {
 /// %1 = spirv.GroupNonUniformBroadcast <Workgroup> %vector_value, %id :
 ///   vector<4xf32>, i32
 /// ```
-#[mlir::op("spirv.GroupNonUniformBroadcast", format = "$execution_scope $value `,` $id attr-dict `:` type($value) `,` type($id)", results(result))]
+#[mlir::op("spirv.GroupNonUniformBroadcast", format = "$execution_scope $value `,` $id attr-dict `:` type($value) `,` type($id)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GroupNonUniformBroadcastOp<'a> {
     #[slot(result)]
     pub value: ValueId,
@@ -6258,7 +6258,7 @@ pub struct GroupNonUniformQuadSwapOp<'a> {
 /// %1 = spirv.GroupNonUniformRotateKHR <Workgroup> %value, %delta,
 ///      cluster_size(%four) : f32, i32, i32 -> f32
 /// ```
-#[mlir::op("spirv.GroupNonUniformRotateKHR", format = "$execution_scope $value `,` $delta (`,` `cluster_size` `(` $cluster_size^ `)`)? attr-dict `:` type($value) `,` type($delta) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result))]
+#[mlir::op("spirv.GroupNonUniformRotateKHR", format = "$execution_scope $value `,` $delta (`,` `cluster_size` `(` $cluster_size^ `)`)? attr-dict `:` type($value) `,` type($delta) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GroupNonUniformRotateKHROp<'a> {
     #[slot(result)]
     pub value: ValueId,
@@ -6301,7 +6301,7 @@ pub struct GroupNonUniformRotateKHROp<'a> {
 /// %0 = spirv.GroupNonUniformSMax <Workgroup> <Reduce> %scalar : i32
 /// %1 = spirv.GroupNonUniformSMax <Subgroup> <ClusteredReduce> %vector cluster_size(%four) : vector<4xi32>, i32 -> vector<4xi32>
 /// ```
-#[mlir::op("spirv.GroupNonUniformSMax", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result))]
+#[mlir::op("spirv.GroupNonUniformSMax", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result), traits(SignedOp))]
 pub struct GroupNonUniformSMaxOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -6344,7 +6344,7 @@ pub struct GroupNonUniformSMaxOp<'a> {
 /// %0 = spirv.GroupNonUniformSMin <Workgroup> <Reduce> %scalar : i32 -> i32
 /// %1 = spirv.GroupNonUniformSMin <Subgroup> <ClusteredReduce> %vector cluster_size(%four) : vector<4xi32>, i32 -> vector<4xi32>
 /// ```
-#[mlir::op("spirv.GroupNonUniformSMin", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result))]
+#[mlir::op("spirv.GroupNonUniformSMin", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result), traits(SignedOp))]
 pub struct GroupNonUniformSMinOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -6382,7 +6382,7 @@ pub struct GroupNonUniformSMinOp<'a> {
 /// ```mlir
 /// %0 = spirv.GroupNonUniformShuffleDown <Subgroup> %val, %delta : f32, i32
 /// ```
-#[mlir::op("spirv.GroupNonUniformShuffleDown", format = "$execution_scope $value `,` $delta attr-dict `:` type($value) `,` type($delta)", results(result))]
+#[mlir::op("spirv.GroupNonUniformShuffleDown", format = "$execution_scope $value `,` $delta attr-dict `:` type($value) `,` type($delta)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GroupNonUniformShuffleDownOp<'a> {
     #[slot(result)]
     pub value: ValueId,
@@ -6415,7 +6415,7 @@ pub struct GroupNonUniformShuffleDownOp<'a> {
 /// ```mlir
 /// %0 = spirv.GroupNonUniformShuffle <Subgroup> %val, %id : f32, i32
 /// ```
-#[mlir::op("spirv.GroupNonUniformShuffle", format = "$execution_scope $value `,` $id attr-dict `:` type($value) `,` type($id)", results(result))]
+#[mlir::op("spirv.GroupNonUniformShuffle", format = "$execution_scope $value `,` $id attr-dict `:` type($value) `,` type($id)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GroupNonUniformShuffleOp<'a> {
     #[slot(result)]
     pub value: ValueId,
@@ -6449,7 +6449,7 @@ pub struct GroupNonUniformShuffleOp<'a> {
 /// ```mlir
 /// %0 = spirv.GroupNonUniformShuffleUp <Subgroup> %val, %delta : f32, i32
 /// ```
-#[mlir::op("spirv.GroupNonUniformShuffleUp", format = "$execution_scope $value `,` $delta attr-dict `:` type($value) `,` type($delta)", results(result))]
+#[mlir::op("spirv.GroupNonUniformShuffleUp", format = "$execution_scope $value `,` $delta attr-dict `:` type($value) `,` type($delta)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GroupNonUniformShuffleUpOp<'a> {
     #[slot(result)]
     pub value: ValueId,
@@ -6483,7 +6483,7 @@ pub struct GroupNonUniformShuffleUpOp<'a> {
 /// ```mlir
 /// %0 = spirv.GroupNonUniformShuffleXor <Subgroup> %val, %mask : f32, i32
 /// ```
-#[mlir::op("spirv.GroupNonUniformShuffleXor", format = "$execution_scope $value `,` $mask attr-dict `:` type($value) `,` type($mask)", results(result))]
+#[mlir::op("spirv.GroupNonUniformShuffleXor", format = "$execution_scope $value `,` $mask attr-dict `:` type($value) `,` type($mask)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GroupNonUniformShuffleXorOp<'a> {
     #[slot(result)]
     pub value: ValueId,
@@ -6524,7 +6524,7 @@ pub struct GroupNonUniformShuffleXorOp<'a> {
 /// %0 = spirv.GroupNonUniformUMax <Workgroup> <Reduce> %scalar : i32 -> i32
 /// %1 = spirv.GroupNonUniformUMax <Subgroup> <ClusteredReduce> %vector cluster_size(%four) : vector<4xi32>, i32 -> vector<4xi32>
 /// ```
-#[mlir::op("spirv.GroupNonUniformUMax", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result))]
+#[mlir::op("spirv.GroupNonUniformUMax", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result), traits(UnsignedOp))]
 pub struct GroupNonUniformUMaxOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -6568,7 +6568,7 @@ pub struct GroupNonUniformUMaxOp<'a> {
 /// %0 = spirv.GroupNonUniformUMin <Workgroup> <Reduce> %scalar : i32 -> i32
 /// %1 = spirv.GroupNonUniformUMin <Subgroup> <ClusteredReduce> %vector cluster_size(%four) : vector<4xi32>, i32 -> vector<4xi32>
 /// ```
-#[mlir::op("spirv.GroupNonUniformUMin", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result))]
+#[mlir::op("spirv.GroupNonUniformUMin", format = "$execution_scope $group_operation $value (`cluster_size``(` $cluster_size^ `)`)? attr-dict `:` type($value) (`,` type($cluster_size)^)? `->` qualified(type($result))", results(result), traits(UnsignedOp))]
 pub struct GroupNonUniformUMinOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -6605,7 +6605,7 @@ pub struct GroupNonUniformUMinOp<'a> {
 /// ```mlir
 /// %0 = spirv.GroupSMax <Workgroup> <Reduce> %value : i32
 /// ```
-#[mlir::op("spirv.GroupSMax", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result))]
+#[mlir::op("spirv.GroupSMax", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GroupSMaxOp<'a> {
     #[slot(result)]
     pub x: ValueId,
@@ -6638,7 +6638,7 @@ pub struct GroupSMaxOp<'a> {
 /// ```mlir
 /// %0 = spirv.GroupSMin <Workgroup> <Reduce> %value : i32
 /// ```
-#[mlir::op("spirv.GroupSMin", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result))]
+#[mlir::op("spirv.GroupSMin", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GroupSMinOp<'a> {
     #[slot(result)]
     pub x: ValueId,
@@ -6670,7 +6670,7 @@ pub struct GroupSMinOp<'a> {
 /// ```mlir
 /// %0 = spirv.GroupUMax <Workgroup> <Reduce> %value : i32
 /// ```
-#[mlir::op("spirv.GroupUMax", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result))]
+#[mlir::op("spirv.GroupUMax", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GroupUMaxOp<'a> {
     #[slot(result)]
     pub x: ValueId,
@@ -6703,7 +6703,7 @@ pub struct GroupUMaxOp<'a> {
 /// ```mlir
 /// %0 = spirv.GroupUMin <Workgroup> <Reduce> %value : i32
 /// ```
-#[mlir::op("spirv.GroupUMin", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result))]
+#[mlir::op("spirv.GroupUMin", format = "$execution_scope $group_operation $x attr-dict `:` type($x)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct GroupUMinOp<'a> {
     #[slot(result)]
     pub x: ValueId,
@@ -6743,7 +6743,7 @@ pub struct GroupUMinOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.IAddCarry", results(result))]
+#[mlir::op("spirv.IAddCarry", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects())]
 pub struct IAddCarryOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -6775,7 +6775,7 @@ pub struct IAddCarryOp<'a> {
 /// %5 = spirv.IAdd %2, %3 : vector<4xi32>
 ///
 /// ```
-#[mlir::op("spirv.IAdd", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.IAdd", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, UsableInSpecConstantOp), effects())]
 pub struct IAddOp<'a> {
     #[slot(result)]
     pub operand1: ValueId,
@@ -6800,7 +6800,7 @@ pub struct IAddOp<'a> {
 /// %4 = spirv.IEqual %0, %1 : i32
 /// %5 = spirv.IEqual %2, %3 : vector<4xi32>
 /// ```
-#[mlir::op("spirv.IEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.IEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SameOperandsAndResultShape, SameTypeOperands, UsableInSpecConstantOp), effects())]
 pub struct IEqualOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -6832,7 +6832,7 @@ pub struct IEqualOp<'a> {
 /// %5 = spirv.IMul %2, %3 : vector<4xi32>
 ///
 /// ```
-#[mlir::op("spirv.IMul", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.IMul", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, UsableInSpecConstantOp), effects())]
 pub struct IMulOp<'a> {
     #[slot(result)]
     pub operand1: ValueId,
@@ -6925,7 +6925,7 @@ pub struct INTELControlBarrierWaitOp<'a> {
 /// %1 = spirv.ConvertBF16ToF %0 : i16 to f32
 /// %3 = spirv.ConvertBF16ToF %2 : vector<3xi16> to vector<3xf32>
 /// ```
-#[mlir::op("spirv.INTEL.ConvertBF16ToF", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result))]
+#[mlir::op("spirv.INTEL.ConvertBF16ToF", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result), traits(SameOperandsAndResultShape))]
 pub struct INTELConvertBF16ToFOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -6952,7 +6952,7 @@ pub struct INTELConvertBF16ToFOp<'a> {
 /// %1 = spirv.ConvertFToBF16 %0 : f32 to i16
 /// %3 = spirv.ConvertFToBF16 %2 : vector<3xf32> to vector<3xi16>
 /// ```
-#[mlir::op("spirv.INTEL.ConvertFToBF16", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result))]
+#[mlir::op("spirv.INTEL.ConvertFToBF16", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result), traits(SameOperandsAndResultShape))]
 pub struct INTELConvertFToBF16Op<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -7064,7 +7064,7 @@ pub struct INTELMaskedScatterOp<'a> {
 /// %1 = spirv.RoundFToTF32 %0 : f32 to f32
 /// %3 = spirv.RoundFToTF32 %2 : vector<3xf32> to vector<3xf32>
 /// ```
-#[mlir::op("spirv.INTEL.RoundFToTF32", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result))]
+#[mlir::op("spirv.INTEL.RoundFToTF32", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result), traits(SameOperandsAndResultShape))]
 pub struct INTELRoundFToTF32Op<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -7166,7 +7166,7 @@ pub struct INTELSubgroupBlockWriteOp<'a> {
 /// %5 = spirv.INotEqual %2, %3 : vector<4xi32>
 ///
 /// ```
-#[mlir::op("spirv.INotEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.INotEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SameOperandsAndResultShape, SameTypeOperands, UsableInSpecConstantOp), effects())]
 pub struct INotEqualOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -7208,7 +7208,7 @@ pub struct INotEqualOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.ISubBorrow", results(result))]
+#[mlir::op("spirv.ISubBorrow", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ISubBorrowOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -7240,7 +7240,7 @@ pub struct ISubBorrowOp<'a> {
 /// %5 = spirv.ISub %2, %3 : vector<4xi32>
 ///
 /// ```
-#[mlir::op("spirv.ISub", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.ISub", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, UsableInSpecConstantOp), effects())]
 pub struct ISubOp<'a> {
     #[slot(result)]
     pub operand1: ValueId,
@@ -7275,7 +7275,7 @@ pub struct ISubOp<'a> {
 /// %0 = spirv.ImageDrefGather %1, %2, %3 : !spirv.sampled_image<!spirv.image<i32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Unknown>>, vector<4xf32>, f32 -> vector<4xi32>
 /// %0 = spirv.ImageDrefGather %1, %2, %3 ["NonPrivateTexel"] : !spirv.sampled_image<!spirv.image<i32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Unknown>>, vector<4xf32>, f32 -> vector<4xi32>
 /// ```
-#[mlir::op("spirv.ImageDrefGather", format = "$sampled_image `,` $coordinate `,` $dref custom<ImageOperands>($image_operands) ( `,` $operand_arguments^)? attr-dict `:` type($sampled_image) `,` type($coordinate) `,` type($dref) ( `,` type($operand_arguments)^)? `->` type($result)", results(result))]
+#[mlir::op("spirv.ImageDrefGather", format = "$sampled_image `,` $coordinate `,` $dref custom<ImageOperands>($image_operands) ( `,` $operand_arguments^)? attr-dict `:` type($sampled_image) `,` type($coordinate) `,` type($dref) ( `,` type($operand_arguments)^)? `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ImageDrefGatherOp<'a> {
     #[slot(sampled_image_ty)]
     pub sampled_image: ValueId,
@@ -7346,7 +7346,7 @@ pub struct ImageFetchOp<'a> {
 /// ```mlir
 /// %0 = spirv.Image %1 : !spirv.sampled_image<!spirv.image<f32, Cube, NoDepth, NonArrayed, SingleSampled, NoSampler, Unknown>>
 /// ```
-#[mlir::op("spirv.Image", format = "$sampled_image attr-dict `:` type($sampled_image)", results(result))]
+#[mlir::op("spirv.Image", format = "$sampled_image attr-dict `:` type($sampled_image)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ImageOp<'a> {
     #[slot(sampled_image_ty)]
     pub sampled_image: ValueId,
@@ -7387,7 +7387,7 @@ pub struct ImageOp<'a> {
 /// %4 = spirv.ImageQuerySize %1 : !spirv.image<i32, Dim2D, NoDepth, NonArrayed, SingleSampled, NoSampler, Unknown> -> vector<2xi32>
 /// %5 = spirv.ImageQuerySize %2 : !spirv.image<i32, Dim2D, NoDepth, Arrayed, SingleSampled, NoSampler, Unknown> -> vector<3xi32>
 /// ```
-#[mlir::op("spirv.ImageQuerySize", format = "$image attr-dict `:` type($image) `->` type($result)", results(result))]
+#[mlir::op("spirv.ImageQuerySize", format = "$image attr-dict `:` type($image) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ImageQuerySizeOp<'a> {
     #[slot(image_ty)]
     pub image: ValueId,
@@ -7655,7 +7655,7 @@ pub struct ImageWriteOp<'a> {
 ///   ...
 /// }
 /// ```
-#[mlir::op("spirv.InBoundsPtrAccessChain", format = "$base_ptr `[` $element ($indices^)? `]` attr-dict `:` type($base_ptr) `,` type($element) (`,` type($indices)^)? `->` type($result)", results(result))]
+#[mlir::op("spirv.InBoundsPtrAccessChain", format = "$base_ptr `[` $element ($indices^)? `]` attr-dict `:` type($base_ptr) `,` type($element) (`,` type($indices)^)? `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct InBoundsPtrAccessChainOp<'a> {
     #[slot(base_ptr_ty)]
     pub base_ptr: ValueId,
@@ -7684,7 +7684,7 @@ pub struct InBoundsPtrAccessChainOp<'a> {
 /// %2 = spirv.IsFinite %0: f32
 /// %3 = spirv.IsFinite %1: vector<4xf32>
 /// ```
-#[mlir::op("spirv.IsFinite", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.IsFinite", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands), effects())]
 pub struct IsFiniteOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -7708,7 +7708,7 @@ pub struct IsFiniteOp<'a> {
 /// %2 = spirv.IsInf %0: f32
 /// %3 = spirv.IsInf %1: vector<4xf32>
 /// ```
-#[mlir::op("spirv.IsInf", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.IsInf", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands), effects())]
 pub struct IsInfOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -7732,7 +7732,7 @@ pub struct IsInfOp<'a> {
 /// %2 = spirv.IsNan %0: f32
 /// %3 = spirv.IsNan %1: vector<4xf32>
 /// ```
-#[mlir::op("spirv.IsNan", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.IsNan", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands), effects())]
 pub struct IsNanOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -7756,7 +7756,7 @@ pub struct IsNanOp<'a> {
 /// %2 = spirv.IsNormal %0: f32
 /// %3 = spirv.IsNormal %1: vector<4xf32>
 /// ```
-#[mlir::op("spirv.IsNormal", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.IsNormal", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands), effects())]
 pub struct IsNormalOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -7795,7 +7795,7 @@ pub struct KHRAssumeTrueOp<'a> {
 /// %0 = spirv.KHR.CooperativeMatrixLength :
 ///        !spirv.coopmatrix<8x16xi32, Subgroup, MatrixA>
 /// ```
-#[mlir::op("spirv.KHR.CooperativeMatrixLength", format = "attr-dict `:` $cooperative_matrix_type", results(result))]
+#[mlir::op("spirv.KHR.CooperativeMatrixLength", format = "attr-dict `:` $cooperative_matrix_type", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct KHRCooperativeMatrixLengthOp<'a> {
     pub cooperative_matrix_type: Attribute<'a>,
     #[dtype(is = i32)]
@@ -7939,7 +7939,7 @@ pub struct KHRCooperativeMatrixLoadOp<'a> {
 ///   !spirv.coopmatrix<16x4xi32, Subgroup, MatrixB> ->
 ///     !spirv.coopmatrix<8x4xi32, Subgroup, MatrixAcc>
 /// ```
-#[mlir::op("spirv.KHR.CooperativeMatrixMulAdd", format = "$a `,` $b `,` $c ( `,` $matrix_operands^)? attr-dict `:` type($a) `,` type($b) `->` type($c)", results(result))]
+#[mlir::op("spirv.KHR.CooperativeMatrixMulAdd", format = "$a `,` $b `,` $c ( `,` $matrix_operands^)? attr-dict `:` type($a) `,` type($b) `->` type($c)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct KHRCooperativeMatrixMulAddOp<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -8031,7 +8031,7 @@ pub struct KHRCooperativeMatrixStoreOp<'a> {
 /// %2 = spirv.KHR.Expect %0, %1 : i32
 /// %5 = spirv.KHR.Expect %3, %4 : vector<4xi1>
 /// ```
-#[mlir::op("spirv.KHR.Expect", format = "$value `,` $expectedValue attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.KHR.Expect", format = "$value `,` $expectedValue attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct KHRExpectOp<'a> {
     #[slot(result)]
     pub value: ValueId,
@@ -8098,7 +8098,7 @@ pub struct KHRSubgroupBallotOp<'a> {
 /// ```mlir
 /// spirv.Kill
 /// ```
-#[mlir::op("spirv.Kill", format = "attr-dict")]
+#[mlir::op("spirv.Kill", format = "attr-dict", traits(IsTerminator))]
 pub struct KillOp<'a> {
 }
 
@@ -8118,7 +8118,7 @@ pub struct KillOp<'a> {
 /// %2 = spirv.LogicalAnd %0, %1 : i1
 /// %2 = spirv.LogicalAnd %0, %1 : vector<4xi1>
 /// ```
-#[mlir::op("spirv.LogicalAnd", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.LogicalAnd", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SameOperandsAndResultShape, SameTypeOperands, UsableInSpecConstantOp), effects())]
 pub struct LogicalAndOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -8145,7 +8145,7 @@ pub struct LogicalAndOp<'a> {
 /// %2 = spirv.LogicalEqual %0, %1 : i1
 /// %2 = spirv.LogicalEqual %0, %1 : vector<4xi1>
 /// ```
-#[mlir::op("spirv.LogicalEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.LogicalEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SameOperandsAndResultShape, SameTypeOperands, UsableInSpecConstantOp), effects())]
 pub struct LogicalEqualOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -8172,7 +8172,7 @@ pub struct LogicalEqualOp<'a> {
 /// %2 = spirv.LogicalNotEqual %0, %1 : i1
 /// %2 = spirv.LogicalNotEqual %0, %1 : vector<4xi1>
 /// ```
-#[mlir::op("spirv.LogicalNotEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.LogicalNotEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SameOperandsAndResultShape, SameTypeOperands, UsableInSpecConstantOp), effects())]
 pub struct LogicalNotEqualOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -8197,7 +8197,7 @@ pub struct LogicalNotEqualOp<'a> {
 /// %2 = spirv.LogicalNot %0 : i1
 /// %2 = spirv.LogicalNot %0 : vector<4xi1>
 /// ```
-#[mlir::op("spirv.LogicalNot", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.LogicalNot", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands, UsableInSpecConstantOp), effects())]
 pub struct LogicalNotOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -8222,7 +8222,7 @@ pub struct LogicalNotOp<'a> {
 /// %2 = spirv.LogicalOr %0, %1 : i1
 /// %2 = spirv.LogicalOr %0, %1 : vector<4xi1>
 /// ```
-#[mlir::op("spirv.LogicalOr", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.LogicalOr", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SameOperandsAndResultShape, SameTypeOperands, UsableInSpecConstantOp), effects())]
 pub struct LogicalOrOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -8253,7 +8253,7 @@ pub struct LogicalOrOp<'a> {
 ///     !spirv.matrix<4 x vector<3xf32>>, !spirv.matrix<3 x vector<4xf32>> ->
 ///     !spirv.matrix<4 x vector<4xf32>>
 /// ```
-#[mlir::op("spirv.MatrixTimesMatrix", format = "$leftmatrix `,` $rightmatrix attr-dict `:` type($leftmatrix) `,` type($rightmatrix) `->` type($result)", results(result))]
+#[mlir::op("spirv.MatrixTimesMatrix", format = "$leftmatrix `,` $rightmatrix attr-dict `:` type($leftmatrix) `,` type($rightmatrix) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct MatrixTimesMatrixOp<'a> {
     #[slot(leftmatrix_ty)]
     pub leftmatrix: ValueId,
@@ -8280,7 +8280,7 @@ pub struct MatrixTimesMatrixOp<'a> {
 /// !spirv.matrix<3 x vector<3xf32>>, f32 -> !spirv.matrix<3 x vector<3xf32>>
 ///
 /// ```
-#[mlir::op("spirv.MatrixTimesScalar", format = "$matrix `,` $scalar attr-dict `:` type($matrix) `,` type($scalar)", results(result))]
+#[mlir::op("spirv.MatrixTimesScalar", format = "$matrix `,` $scalar attr-dict `:` type($matrix) `,` type($scalar)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct MatrixTimesScalarOp<'a> {
     #[slot(result)]
     pub matrix: ValueId,
@@ -8304,7 +8304,7 @@ pub struct MatrixTimesScalarOp<'a> {
 /// %0 = spirv.MatrixTimesVector %matrix, %vector :
 ///     !spirv.matrix<3 x vector<2xf32>>, vector<3xf32> -> vector<2xf32>
 /// ```
-#[mlir::op("spirv.MatrixTimesVector", format = "$matrix `,` $vector attr-dict `:` type($matrix) `,` type($vector) `->` type($result)", results(result))]
+#[mlir::op("spirv.MatrixTimesVector", format = "$matrix `,` $vector attr-dict `:` type($matrix) `,` type($vector) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct MatrixTimesVectorOp<'a> {
     #[slot(matrix_ty)]
     pub matrix: ValueId,
@@ -8389,7 +8389,7 @@ pub struct MemoryNamedBarrierOp<'a> {
 ///
 /// The instruction is also used to yield values from inside the selection/loop region
 /// to the outside, as values that were sunk into the region cannot otherwise escape it.
-#[mlir::op("spirv.mlir.merge", format = "attr-dict ($operands^ `:` type($operands))?")]
+#[mlir::op("spirv.mlir.merge", format = "attr-dict ($operands^ `:` type($operands))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [crate::dialects::spirv_ops::SelectionOp, crate::dialects::spirv_ops::LoopOp], IsTerminator, ReturnLike), effects())]
 pub struct MergeOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
@@ -8439,7 +8439,7 @@ pub struct MergeOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.module")]
+#[mlir::op("spirv.module", traits(IsIsolatedFromAbove, NoRegionArguments, NoTerminator, SingleBlock, SymbolTable))]
 pub struct ModuleOp<'a> {
     #[attr(dialect = "spirv.addressing_model")]
     pub addressing_model: Attribute<'a>,
@@ -8493,7 +8493,7 @@ pub struct NamedBarrierInitializeOp<'a> {
 /// %2 = spirv.Not %0 : i32
 /// %3 = spirv.Not %1 : vector<4xi32>
 /// ```
-#[mlir::op("spirv.Not", format = "$operand `:` type($operand) attr-dict", results(result))]
+#[mlir::op("spirv.Not", format = "$operand `:` type($operand) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType, UsableInSpecConstantOp), effects())]
 pub struct NotOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -8517,7 +8517,7 @@ pub struct NotOp<'a> {
 /// %4 = spirv.Ordered %0, %1 : f32
 /// %5 = spirv.Ordered %2, %3 : vector<4xf32>
 /// ```
-#[mlir::op("spirv.Ordered", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.Ordered", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SameOperandsAndResultShape, SameTypeOperands), effects())]
 pub struct OrderedOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -8545,7 +8545,7 @@ pub struct OrderedOp<'a> {
 /// %0 = spirv.OuterProduct %vector1, %vector2 :
 ///     vector<3xf32>, vector<2xf32> -> !spirv.matrix<2 x vector<3xf32>>
 /// ```
-#[mlir::op("spirv.OuterProduct", format = "$vector1 `,` $vector2 attr-dict `:` type($vector1) `,` type($vector2) `->` type($result)", results(result))]
+#[mlir::op("spirv.OuterProduct", format = "$vector1 `,` $vector2 attr-dict `:` type($vector1) `,` type($vector2) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct OuterProductOp<'a> {
     #[slot(vector1_ty)]
     pub vector1: ValueId,
@@ -8593,7 +8593,7 @@ pub struct OuterProductOp<'a> {
 ///   ...
 /// }
 /// ```
-#[mlir::op("spirv.PtrAccessChain", format = "$base_ptr `[` $element ($indices^)? `]` attr-dict `:` type($base_ptr) `,` type($element) (`,` type($indices)^)? `->` type($result)", results(result))]
+#[mlir::op("spirv.PtrAccessChain", format = "$base_ptr `[` $element ($indices^)? `]` attr-dict `:` type($base_ptr) `,` type($element) (`,` type($indices)^)? `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct PtrAccessChainOp<'a> {
     #[slot(base_ptr_ty)]
     pub base_ptr: ValueId,
@@ -8624,7 +8624,7 @@ pub struct PtrAccessChainOp<'a> {
 /// %1 = spirv.PtrCastToGeneric %0 : !spirv.ptr<f32, CrossWorkgroup> to
 ///      !spirv.ptr<f32, Generic>
 /// ```
-#[mlir::op("spirv.PtrCastToGeneric", format = "$pointer attr-dict `:` type($pointer) `to` type($result)", results(result))]
+#[mlir::op("spirv.PtrCastToGeneric", format = "$pointer attr-dict `:` type($pointer) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct PtrCastToGenericOp<'a> {
     #[slot(pointer_ty)]
     pub pointer: ValueId,
@@ -8648,7 +8648,7 @@ pub struct PtrCastToGenericOp<'a> {
 /// ```
 ///
 /// TODO Add support for composite specialization constants.
-#[mlir::op("spirv.mlir.referenceof", format = "$spec_const attr-dict `:` type($reference)", results(reference))]
+#[mlir::op("spirv.mlir.referenceof", format = "$spec_const attr-dict `:` type($reference)", results(reference), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ReferenceOfOp<'a> {
     pub spec_const: Attribute<'a>,
     pub reference: Type<'a>,
@@ -8663,7 +8663,7 @@ pub struct ReferenceOfOp<'a> {
 /// ```mlir
 /// spirv.Return
 /// ```
-#[mlir::op("spirv.Return", format = "attr-dict")]
+#[mlir::op("spirv.Return", format = "attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, ReturnLike), effects())]
 pub struct ReturnOp<'a> {
 }
 
@@ -8680,7 +8680,7 @@ pub struct ReturnOp<'a> {
 /// ```mlir
 /// spirv.ReturnValue %0 : f32
 /// ```
-#[mlir::op("spirv.ReturnValue", format = "$value attr-dict `:` type($value)")]
+#[mlir::op("spirv.ReturnValue", format = "$value attr-dict `:` type($value)", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, ReturnLike), effects())]
 pub struct ReturnValueOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -8703,7 +8703,7 @@ pub struct ReturnValueOp<'a> {
 /// %1 = spirv.SConvert %0 : i32 to i64
 /// %3 = spirv.SConvert %2 : vector<3xi32> to vector<3xi64>
 /// ```
-#[mlir::op("spirv.SConvert", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result))]
+#[mlir::op("spirv.SConvert", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SignedOp, UsableInSpecConstantOp), effects())]
 pub struct SConvertOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -8729,7 +8729,7 @@ pub struct SConvertOp<'a> {
 /// %5 = spirv.SDiv %2, %3 : vector<4xi32>
 ///
 /// ```
-#[mlir::op("spirv.SDiv", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.SDiv", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, UsableInSpecConstantOp), effects())]
 pub struct SDivOp<'a> {
     #[slot(result)]
     pub operand1: ValueId,
@@ -8775,7 +8775,7 @@ pub struct SDivOp<'a> {
 /// %r = spirv.SDotAccSat %a, %b, %acc, <PackedVectorFormat4x8Bit> : i32 -> i64
 /// %r = spirv.SDotAccSat %a, %b, %acc : vector<4xi8> -> i32
 /// ```
-#[mlir::op("spirv.SDotAccSat", format = "$vector1 `,` $vector2 `,` $accumulator ( `,` $format^)? attr-dict `:` type($vector1) `->` type($result)", results(result))]
+#[mlir::op("spirv.SDotAccSat", format = "$vector1 `,` $vector2 `,` $accumulator ( `,` $format^)? attr-dict `:` type($vector1) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SignedOp), effects())]
 pub struct SDotAccSatOp<'a> {
     #[slot(vector1_ty)]
     pub vector1: ValueId,
@@ -8821,7 +8821,7 @@ pub struct SDotAccSatOp<'a> {
 /// %r = spirv.SDot %a, %b, <PackedVectorFormat4x8Bit> : i32 -> i64
 /// %r = spirv.SDot %a, %b : vector<4xi8> -> i32
 /// ```
-#[mlir::op("spirv.SDot", format = "$vector1 `,` $vector2 ( `,` $format^)? attr-dict `:` type($vector1) `->` type($result)", results(result))]
+#[mlir::op("spirv.SDot", format = "$vector1 `,` $vector2 ( `,` $format^)? attr-dict `:` type($vector1) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SignedOp), effects())]
 pub struct SDotOp<'a> {
     #[slot(vector1_ty)]
     pub vector1: ValueId,
@@ -8849,7 +8849,7 @@ pub struct SDotOp<'a> {
 /// %4 = spirv.SGreaterThanEqual %0, %1 : i32
 /// %5 = spirv.SGreaterThanEqual %2, %3 : vector<4xi32>
 /// ```
-#[mlir::op("spirv.SGreaterThanEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.SGreaterThanEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands, SignedOp, UsableInSpecConstantOp), effects())]
 pub struct SGreaterThanEqualOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -8877,7 +8877,7 @@ pub struct SGreaterThanEqualOp<'a> {
 /// %5 = spirv.SGreaterThan %2, %3 : vector<4xi32>
 ///
 /// ```
-#[mlir::op("spirv.SGreaterThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.SGreaterThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands, SignedOp, UsableInSpecConstantOp), effects())]
 pub struct SGreaterThanOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -8904,7 +8904,7 @@ pub struct SGreaterThanOp<'a> {
 /// %4 = spirv.SLessThanEqual %0, %1 : i32
 /// %5 = spirv.SLessThanEqual %2, %3 : vector<4xi32>
 /// ```
-#[mlir::op("spirv.SLessThanEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.SLessThanEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands, SignedOp, UsableInSpecConstantOp), effects())]
 pub struct SLessThanEqualOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -8932,7 +8932,7 @@ pub struct SLessThanEqualOp<'a> {
 /// %5 = spirv.SLessThan %2, %3 : vector<4xi32>
 ///
 /// ```
-#[mlir::op("spirv.SLessThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.SLessThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands, SignedOp, UsableInSpecConstantOp), effects())]
 pub struct SLessThanOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -8963,7 +8963,7 @@ pub struct SLessThanOp<'a> {
 /// %5 = spirv.SMod %2, %3 : vector<4xi32>
 ///
 /// ```
-#[mlir::op("spirv.SMod", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.SMod", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, UsableInSpecConstantOp), effects())]
 pub struct SModOp<'a> {
     #[slot(result)]
     pub operand1: ValueId,
@@ -8997,7 +8997,7 @@ pub struct SModOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.SMulExtended", results(result))]
+#[mlir::op("spirv.SMulExtended", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects())]
 pub struct SMulExtendedOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -9026,7 +9026,7 @@ pub struct SMulExtendedOp<'a> {
 /// %1 = spirv.SNegate %0 : i32
 /// %3 = spirv.SNegate %2 : vector<4xi32>
 /// ```
-#[mlir::op("spirv.SNegate", format = "$operand attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.SNegate", format = "$operand attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, UsableInSpecConstantOp), effects())]
 pub struct SNegateOp<'a> {
     #[slot(result)]
     pub operand: ValueId,
@@ -9053,7 +9053,7 @@ pub struct SNegateOp<'a> {
 /// %5 = spirv.SRem %2, %3 : vector<4xi32>
 ///
 /// ```
-#[mlir::op("spirv.SRem", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.SRem", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, UsableInSpecConstantOp), effects())]
 pub struct SRemOp<'a> {
     #[slot(result)]
     pub operand1: ValueId,
@@ -9101,7 +9101,7 @@ pub struct SRemOp<'a> {
 /// %r = spirv.SUDotAccSat %a, %b, %acc, <PackedVectorFormat4x8Bit> : i32 -> i64
 /// %r = spirv.SUDotAccSat %a, %b, %acc : vector<4xi8> -> i32
 /// ```
-#[mlir::op("spirv.SUDotAccSat", format = "$vector1 `,` $vector2 `,` $accumulator ( `,` $format^)? attr-dict `:` type($vector1) `->` type($result)", results(result))]
+#[mlir::op("spirv.SUDotAccSat", format = "$vector1 `,` $vector2 `,` $accumulator ( `,` $format^)? attr-dict `:` type($vector1) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SignedOp, UnsignedOp), effects())]
 pub struct SUDotAccSatOp<'a> {
     #[slot(vector1_ty)]
     pub vector1: ValueId,
@@ -9149,7 +9149,7 @@ pub struct SUDotAccSatOp<'a> {
 /// %r = spirv.SUDot %a, %b, <PackedVectorFormat4x8Bit> : i32 -> i64
 /// %r = spirv.SUDot %a, %b : vector<4xi8> -> i32
 /// ```
-#[mlir::op("spirv.SUDot", format = "$vector1 `,` $vector2 ( `,` $format^)? attr-dict `:` type($vector1) `->` type($result)", results(result))]
+#[mlir::op("spirv.SUDot", format = "$vector1 `,` $vector2 ( `,` $format^)? attr-dict `:` type($vector1) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SignedOp, UnsignedOp), effects())]
 pub struct SUDotOp<'a> {
     #[slot(vector1_ty)]
     pub vector1: ValueId,
@@ -9180,7 +9180,7 @@ pub struct SUDotOp<'a> {
 /// ```mlir
 /// %0 = spirv.SampledImage %image, %sampler : !spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NeedSampler, Unknown>, !spirv.sampler -> !spirv.sampled_image<!spirv.image<f32, Dim2D, NoDepth, NonArrayed, SingleSampled, NeedSampler, Unknown>>
 /// ```
-#[mlir::op("spirv.SampledImage", format = "$image `,` $sampler attr-dict `:` type($image) `,` type($sampler) `->` type($result)", results(result))]
+#[mlir::op("spirv.SampledImage", format = "$image `,` $sampler attr-dict `:` type($image) `,` type($sampler) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct SampledImageOp<'a> {
     #[slot(image_ty)]
     pub image: ValueId,
@@ -9216,7 +9216,7 @@ pub struct SampledImageOp<'a> {
 /// %3 = spirv.Select %0, %1, %2 : i1, vector<3xi32>
 /// %3 = spirv.Select %0, %1, %2 : vector<3xi1>, vector<3xf32>
 /// ```
-#[mlir::op("spirv.Select", format = "$condition `,` $true_value `,` $false_value attr-dict `:` type($condition) `,` type($result)", results(result))]
+#[mlir::op("spirv.Select", format = "$condition `,` $true_value `,` $false_value attr-dict `:` type($condition) `,` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, UsableInSpecConstantOp), effects())]
 pub struct SelectOp<'a> {
     #[slot(condition_ty)]
     pub condition: ValueId,
@@ -9251,7 +9251,7 @@ pub struct SelectOp<'a> {
 /// %2 = spirv.ShiftLeftLogical %0, %1 : i32, i16
 /// %5 = spirv.ShiftLeftLogical %3, %4 : vector<3xi32>, vector<3xi16>
 /// ```
-#[mlir::op("spirv.ShiftLeftLogical", format = "$operand1 `,` $operand2 attr-dict `:` type($operand1) `,` type($operand2)", results(result))]
+#[mlir::op("spirv.ShiftLeftLogical", format = "$operand1 `,` $operand2 attr-dict `:` type($operand1) `,` type($operand2)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, UsableInSpecConstantOp), effects())]
 pub struct ShiftLeftLogicalOp<'a> {
     #[slot(result)]
     pub operand1: ValueId,
@@ -9281,7 +9281,7 @@ pub struct ShiftLeftLogicalOp<'a> {
 /// %2 = spirv.ShiftRightArithmetic %0, %1 : i32, i16
 /// %5 = spirv.ShiftRightArithmetic %3, %4 : vector<3xi32>, vector<3xi16>
 /// ```
-#[mlir::op("spirv.ShiftRightArithmetic", format = "$operand1 `,` $operand2 attr-dict `:` type($operand1) `,` type($operand2)", results(result))]
+#[mlir::op("spirv.ShiftRightArithmetic", format = "$operand1 `,` $operand2 attr-dict `:` type($operand1) `,` type($operand2)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, UsableInSpecConstantOp), effects())]
 pub struct ShiftRightArithmeticOp<'a> {
     #[slot(result)]
     pub operand1: ValueId,
@@ -9312,7 +9312,7 @@ pub struct ShiftRightArithmeticOp<'a> {
 /// %2 = spirv.ShiftRightLogical %0, %1 : i32, i16
 /// %5 = spirv.ShiftRightLogical %3, %4 : vector<3xi32>, vector<3xi16>
 /// ```
-#[mlir::op("spirv.ShiftRightLogical", format = "$operand1 `,` $operand2 attr-dict `:` type($operand1) `,` type($operand2)", results(result))]
+#[mlir::op("spirv.ShiftRightLogical", format = "$operand1 `,` $operand2 attr-dict `:` type($operand1) `,` type($operand2)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, UsableInSpecConstantOp), effects())]
 pub struct ShiftRightLogicalOp<'a> {
     #[slot(result)]
     pub operand1: ValueId,
@@ -9391,7 +9391,7 @@ pub struct ShiftRightLogicalOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.SpecConstantOperation", results(result))]
+#[mlir::op("spirv.SpecConstantOperation", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SingleBlock, SingleBlockImplicitTerminator = YieldOp), effects())]
 pub struct SpecConstantOperationOp<'a> {
     pub body: RegionId,
     pub result: Type<'a>,
@@ -9427,7 +9427,7 @@ pub struct SpecConstantOperationOp<'a> {
 ///   1: ^bb3(%c : i32)
 /// ]
 /// ```
-#[mlir::op("spirv.Switch", format = "$selector `:` type($selector) `,` `[` `\\n` custom<SwitchOpCases>(ref(type($selector)),$defaultTarget, $defaultOperands, type($defaultOperands), $literals, $targets, $targetOperands, type($targetOperands)) `]` attr-dict")]
+#[mlir::op("spirv.Switch", format = "$selector `:` type($selector) `,` `[` `\\n` custom<SwitchOpCases>(ref(type($selector)),$defaultTarget, $defaultOperands, type($defaultOperands), $literals, $targets, $targetOperands, type($targetOperands)) `]` attr-dict", traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct SwitchOp<'a> {
     #[slot(selector_ty)]
     pub selector: ValueId,
@@ -9462,7 +9462,7 @@ pub struct SwitchOp<'a> {
 /// %0 = spirv.Tosa.Abs %input1 : !spirv.arm.tensor<5x1x4x4xi32> -> !spirv.arm.tensor<5x1x4x4xi32>
 /// %0 = spirv.Tosa.Abs %input1 : !spirv.arm.tensor<3x6x14x8xf16> -> !spirv.arm.tensor<3x6x14x8xf16>
 /// ```
-#[mlir::op("spirv.Tosa.Abs", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Abs", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output), effects())]
 pub struct TosaAbsOp<'a> {
     #[slot(output)]
     pub input1: ValueId,
@@ -9485,7 +9485,7 @@ pub struct TosaAbsOp<'a> {
 /// %0 = spirv.Tosa.Add %input1, %input2 : !spirv.arm.tensor<4x7x3x10xi32>, !spirv.arm.tensor<4x7x3x1xi32> -> !spirv.arm.tensor<4x7x3x10xi32>
 /// %0 = spirv.Tosa.Add %input1, %input2 : !spirv.arm.tensor<26x37x18xf16>, !spirv.arm.tensor<1x37x18xf16> -> !spirv.arm.tensor<26x37x18xf16>
 /// ```
-#[mlir::op("spirv.Tosa.Add", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Add", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output), effects())]
 pub struct TosaAddOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -9512,7 +9512,7 @@ pub struct TosaAddOp<'a> {
 /// %2 = spirv.Tosa.ArgMax axis = 3, nan_mode = <Propagate>, %input : !spirv.arm.tensor<3x28x17x17xi8> -> !spirv.arm.tensor<3x28x17xi32>
 /// %2 = spirv.Tosa.ArgMax axis = 2, nan_mode = <Propagate>, %input : !spirv.arm.tensor<2x2x7x14xf32> -> !spirv.arm.tensor<2x2x14xi32>
 /// ```
-#[mlir::op("spirv.Tosa.ArgMax", format = "`axis` `=` $axis `,` `nan_mode` `=` $nan_mode `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.ArgMax", format = "`axis` `=` $axis `,` `nan_mode` `=` $nan_mode `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaArgMaxOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -9544,7 +9544,7 @@ pub struct TosaArgMaxOp<'a> {
 /// If an element of `%shift` is `3`, the matching element of `%input1` is
 /// shifted right by 3 bits; because this is an arithmetic shift, the sign bit
 /// is preserved.
-#[mlir::op("spirv.Tosa.ArithmeticRightShift", format = "`round` `=` $round `,` $input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.ArithmeticRightShift", format = "`round` `=` $round `,` $input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output), effects())]
 pub struct TosaArithmeticRightShiftOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -9576,7 +9576,7 @@ pub struct TosaArithmeticRightShiftOp<'a> {
 /// ```
 ///
 /// Generic form only (directive `custom<SPIRV_I32_1DArmTensor>`).
-#[mlir::op("spirv.Tosa.AvgPool2D", results(output))]
+#[mlir::op("spirv.Tosa.AvgPool2D", results(output), effects())]
 pub struct TosaAvgPool2DOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -9609,7 +9609,7 @@ pub struct TosaAvgPool2DOp<'a> {
 /// ```mlir
 /// %0 = spirv.Tosa.BitwiseAnd %input1, %input2 : !spirv.arm.tensor<4x1x7x12xi16>, !spirv.arm.tensor<4x13x7x12xi16> -> !spirv.arm.tensor<4x13x7x12xi16>
 /// ```
-#[mlir::op("spirv.Tosa.BitwiseAnd", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.BitwiseAnd", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaBitwiseAndOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -9632,7 +9632,7 @@ pub struct TosaBitwiseAndOp<'a> {
 /// ```mlir
 /// %0 = spirv.Tosa.BitwiseNot %input1 : !spirv.arm.tensor<12x56x50xi32> -> !spirv.arm.tensor<12x56x50xi32>
 /// ```
-#[mlir::op("spirv.Tosa.BitwiseNot", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.BitwiseNot", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaBitwiseNotOp<'a> {
     #[slot(output)]
     pub input1: ValueId,
@@ -9653,7 +9653,7 @@ pub struct TosaBitwiseNotOp<'a> {
 /// ```mlir
 /// %0 = spirv.Tosa.BitwiseOr %input1, %input2 : !spirv.arm.tensor<11x30x23xi32>, !spirv.arm.tensor<1x30x23xi32> -> !spirv.arm.tensor<11x30x23xi32>
 /// ```
-#[mlir::op("spirv.Tosa.BitwiseOr", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.BitwiseOr", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaBitwiseOrOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -9678,7 +9678,7 @@ pub struct TosaBitwiseOrOp<'a> {
 /// ```mlir
 /// %0 = spirv.Tosa.BitwiseXor %input1, %input2 : !spirv.arm.tensor<4x8x13x9xi16>, !spirv.arm.tensor<4x8x1x9xi16> -> !spirv.arm.tensor<4x8x13x9xi16>
 /// ```
-#[mlir::op("spirv.Tosa.BitwiseXor", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.BitwiseXor", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaBitwiseXorOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -9753,7 +9753,7 @@ pub struct TosaBitwiseXorOp<'a> {
 /// %0 = spirv.Tosa.Cast %input : !spirv.arm.tensor<1x65538x1x2xi8> -> !spirv.arm.tensor<1x65538x1x2xi32>
 /// %0 = spirv.Tosa.Cast %input : !spirv.arm.tensor<11x5x14x4xf32> -> !spirv.arm.tensor<11x5x14x4xf16>
 /// ```
-#[mlir::op("spirv.Tosa.Cast", format = "$input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Cast", format = "$input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaCastOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -9773,7 +9773,7 @@ pub struct TosaCastOp<'a> {
 /// ```mlir
 /// %0 = spirv.Tosa.Ceil %input1 : !spirv.arm.tensor<46x55x53xf16> -> !spirv.arm.tensor<46x55x53xf16>
 /// ```
-#[mlir::op("spirv.Tosa.Ceil", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Ceil", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaCeilOp<'a> {
     #[slot(output)]
     pub input1: ValueId,
@@ -9798,7 +9798,7 @@ pub struct TosaCeilOp<'a> {
 /// %3 = spirv.Tosa.Clamp min_val = -102 : i8, max_val = -100 : i8, nan_mode = <Propagate>, %input : !spirv.arm.tensor<27x44x55xi8> -> !spirv.arm.tensor<27x44x55xi8>
 /// %3 = spirv.Tosa.Clamp min_val = -1.19339396E+38 : f32, max_val = 2.38255944E+38 : f32, nan_mode = <Ignore>, %input : !spirv.arm.tensor<18x5x17x6xf32> -> !spirv.arm.tensor<18x5x17x6xf32>
 /// ```
-#[mlir::op("spirv.Tosa.Clamp", format = "`min_val` `=` $min_val `,` `max_val` `=` $max_val `,` `nan_mode` `=` $nan_mode `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Clamp", format = "`min_val` `=` $min_val `,` `max_val` `=` $max_val `,` `nan_mode` `=` $nan_mode `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaClampOp<'a> {
     #[slot(output)]
     pub input: ValueId,
@@ -9821,7 +9821,7 @@ pub struct TosaClampOp<'a> {
 /// ```mlir
 /// %0 = spirv.Tosa.Clz %input1 : !spirv.arm.tensor<14x10x7x5xi32> -> !spirv.arm.tensor<14x10x7x5xi32>
 /// ```
-#[mlir::op("spirv.Tosa.Clz", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Clz", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaClzOp<'a> {
     #[slot(output)]
     pub input1: ValueId,
@@ -9842,7 +9842,7 @@ pub struct TosaClzOp<'a> {
 /// %1 = spirv.Tosa.Concat axis = 2, %input1, %input2, %input3, %input4 : !spirv.arm.tensor<12x13x3x14xi8>, !spirv.arm.tensor<12x13x3x14xi8>, !spirv.arm.tensor<12x13x3x14xi8>, !spirv.arm.tensor<12x13x3x14xi8> -> !spirv.arm.tensor<12x13x12x14xi8>
 /// %1 = spirv.Tosa.Concat axis = 1, %input1, %input2, %input3 : !spirv.arm.tensor<40x31x19xf32>, !spirv.arm.tensor<40x15x19xf32>, !spirv.arm.tensor<40x16x19xf32> -> !spirv.arm.tensor<40x62x19xf32>
 /// ```
-#[mlir::op("spirv.Tosa.Concat", format = "`axis` `=` $axis `,` $input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Concat", format = "`axis` `=` $axis `,` $input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaConcatOp<'a> {
     #[slot(input1_ty)]
     pub input1: Vec<ValueId>,
@@ -9873,7 +9873,7 @@ pub struct TosaConcatOp<'a> {
 /// ```
 ///
 /// Generic form only (directive `custom<SPIRV_I32_1DArmTensor>`).
-#[mlir::op("spirv.Tosa.Conv2D", results(output))]
+#[mlir::op("spirv.Tosa.Conv2D", results(output), effects())]
 pub struct TosaConv2DOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -9919,7 +9919,7 @@ pub struct TosaConv2DOp<'a> {
 /// ```
 ///
 /// Generic form only (directive `custom<SPIRV_I32_1DArmTensor>`).
-#[mlir::op("spirv.Tosa.Conv3D", results(output))]
+#[mlir::op("spirv.Tosa.Conv3D", results(output), effects())]
 pub struct TosaConv3DOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -9957,7 +9957,7 @@ pub struct TosaConv3DOp<'a> {
 /// ```mlir
 /// %0 = spirv.Tosa.Cos %input1 : !spirv.arm.tensor<44x49x51xf32> -> !spirv.arm.tensor<44x49x51xf32>
 /// ```
-#[mlir::op("spirv.Tosa.Cos", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Cos", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaCosOp<'a> {
     #[slot(output)]
     pub input1: ValueId,
@@ -9985,7 +9985,7 @@ pub struct TosaCosOp<'a> {
 /// ```
 ///
 /// Generic form only (directive `custom<SPIRV_I32_1DArmTensor>`).
-#[mlir::op("spirv.Tosa.DepthwiseConv2D", results(output))]
+#[mlir::op("spirv.Tosa.DepthwiseConv2D", results(output), effects())]
 pub struct TosaDepthwiseConv2DOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -10025,7 +10025,7 @@ pub struct TosaDepthwiseConv2DOp<'a> {
 /// %0 = spirv.Tosa.Equal %input1, %input2 : !spirv.arm.tensor<51x28x59xi32>, !spirv.arm.tensor<51x1x59xi32> -> !spirv.arm.tensor<51x28x59xi1>
 /// %0 = spirv.Tosa.Equal %input1, %input2 : !spirv.arm.tensor<16x11x5x3xf32>, !spirv.arm.tensor<16x1x5x3xf32> -> !spirv.arm.tensor<16x11x5x3xi1>
 /// ```
-#[mlir::op("spirv.Tosa.Equal", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Equal", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaEqualOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -10049,7 +10049,7 @@ pub struct TosaEqualOp<'a> {
 /// ```mlir
 /// %0 = spirv.Tosa.Erf %input : !spirv.arm.tensor<47x38x51xf32> -> !spirv.arm.tensor<47x38x51xf32>
 /// ```
-#[mlir::op("spirv.Tosa.Erf", format = "$input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Erf", format = "$input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaErfOp<'a> {
     #[slot(output)]
     pub input: ValueId,
@@ -10068,7 +10068,7 @@ pub struct TosaErfOp<'a> {
 /// ```mlir
 /// %0 = spirv.Tosa.Exp %input1 : !spirv.arm.tensor<37x53x47xf32> -> !spirv.arm.tensor<37x53x47xf32>
 /// ```
-#[mlir::op("spirv.Tosa.Exp", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Exp", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaExpOp<'a> {
     #[slot(output)]
     pub input1: ValueId,
@@ -10093,7 +10093,7 @@ pub struct TosaExpOp<'a> {
 /// %1 = spirv.CompositeExtract %0[0 : i32] : !spirv.struct<(!spirv.arm.tensor<1x32x32xf32>, !spirv.arm.tensor<1x32x32xf32>)>
 /// %2 = spirv.CompositeExtract %0[1 : i32] : !spirv.struct<(!spirv.arm.tensor<1x32x32xf32>, !spirv.arm.tensor<1x32x32xf32>)>
 /// ```
-#[mlir::op("spirv.Tosa.FFT2D", format = "`inverse` `=` $inverse `,` `local_bound` `=` $local_bound `,` $input_real `,` $input_imag attr-dict `:` qualified(type($input_real)) `,` qualified(type($input_imag)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.FFT2D", format = "`inverse` `=` $inverse `,` `local_bound` `=` $local_bound `,` $input_real `,` $input_imag attr-dict `:` qualified(type($input_real)) `,` qualified(type($input_imag)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaFFT2DOp<'a> {
     #[slot(input_real_ty)]
     pub input_real: ValueId,
@@ -10118,7 +10118,7 @@ pub struct TosaFFT2DOp<'a> {
 /// ```mlir
 /// %0 = spirv.Tosa.Floor %input1 : !spirv.arm.tensor<40x52x42xf32> -> !spirv.arm.tensor<40x52x42xf32>
 /// ```
-#[mlir::op("spirv.Tosa.Floor", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Floor", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaFloorOp<'a> {
     #[slot(output)]
     pub input1: ValueId,
@@ -10143,7 +10143,7 @@ pub struct TosaFloorOp<'a> {
 ///
 /// If a row of `%indices` is `[4, 4, 0]`, the corresponding output row copies
 /// slices 4, 4, and 0 from the matching batch of `%values`.
-#[mlir::op("spirv.Tosa.Gather", format = "$values `,` $indices attr-dict `:` qualified(type($values)) `,` qualified(type($indices)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Gather", format = "$values `,` $indices attr-dict `:` qualified(type($values)) `,` qualified(type($indices)) `->` qualified(type($output))", results(output), effects())]
 pub struct TosaGatherOp<'a> {
     #[slot(values_ty)]
     pub values: ValueId,
@@ -10168,7 +10168,7 @@ pub struct TosaGatherOp<'a> {
 /// %0 = spirv.Tosa.GreaterEqual %input1, %input2 : !spirv.arm.tensor<10x17x7x1xi32>, !spirv.arm.tensor<10x17x7x16xi32> -> !spirv.arm.tensor<10x17x7x16xi1>
 /// %0 = spirv.Tosa.GreaterEqual %input1, %input2 : !spirv.arm.tensor<3x17x6x3xf32>, !spirv.arm.tensor<1x17x6x3xf32> -> !spirv.arm.tensor<3x17x6x3xi1>
 /// ```
-#[mlir::op("spirv.Tosa.GreaterEqual", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.GreaterEqual", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaGreaterEqualOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -10193,7 +10193,7 @@ pub struct TosaGreaterEqualOp<'a> {
 /// %0 = spirv.Tosa.Greater %input1, %input2 : !spirv.arm.tensor<11x10x10x2xi32>, !spirv.arm.tensor<11x10x10x1xi32> -> !spirv.arm.tensor<11x10x10x2xi1>
 /// %0 = spirv.Tosa.Greater %input1, %input2 : !spirv.arm.tensor<6x3x12x4xf16>, !spirv.arm.tensor<6x3x1x4xf16> -> !spirv.arm.tensor<6x3x12x4xi1>
 /// ```
-#[mlir::op("spirv.Tosa.Greater", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Greater", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaGreaterOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -10225,7 +10225,7 @@ pub struct TosaGreaterOp<'a> {
 /// ```mlir
 /// %0 = spirv.Tosa.IntDiv %input1, %input2 : !spirv.arm.tensor<1x65533x1xi32>, !spirv.arm.tensor<2x65533x1xi32> -> !spirv.arm.tensor<2x65533x1xi32>
 /// ```
-#[mlir::op("spirv.Tosa.IntDiv", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.IntDiv", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output), effects())]
 pub struct TosaIntDivOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -10248,7 +10248,7 @@ pub struct TosaIntDivOp<'a> {
 /// ```mlir
 /// %0 = spirv.Tosa.Log %input1 : !spirv.arm.tensor<45x43x36xf16> -> !spirv.arm.tensor<45x43x36xf16>
 /// ```
-#[mlir::op("spirv.Tosa.Log", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Log", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaLogOp<'a> {
     #[slot(output)]
     pub input1: ValueId,
@@ -10268,7 +10268,7 @@ pub struct TosaLogOp<'a> {
 /// ```mlir
 /// %0 = spirv.Tosa.LogicalAnd %input1, %input2 : !spirv.arm.tensor<2x1x7x11xi1>, !spirv.arm.tensor<2x4x7x11xi1> -> !spirv.arm.tensor<2x4x7x11xi1>
 /// ```
-#[mlir::op("spirv.Tosa.LogicalAnd", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.LogicalAnd", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaLogicalAndOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -10298,7 +10298,7 @@ pub struct TosaLogicalAndOp<'a> {
 ///
 /// If an element of `%shift` is `2`, the matching element of `%input1` is
 /// shifted left by 2 bits.
-#[mlir::op("spirv.Tosa.LogicalLeftShift", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.LogicalLeftShift", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output), effects())]
 pub struct TosaLogicalLeftShiftOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -10321,7 +10321,7 @@ pub struct TosaLogicalLeftShiftOp<'a> {
 /// ```mlir
 /// %0 = spirv.Tosa.LogicalNot %input1 : !spirv.arm.tensor<54x26x10xi1> -> !spirv.arm.tensor<54x26x10xi1>
 /// ```
-#[mlir::op("spirv.Tosa.LogicalNot", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.LogicalNot", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaLogicalNotOp<'a> {
     #[slot(output)]
     pub input1: ValueId,
@@ -10341,7 +10341,7 @@ pub struct TosaLogicalNotOp<'a> {
 /// ```mlir
 /// %0 = spirv.Tosa.LogicalOr %input1, %input2 : !spirv.arm.tensor<3x6x12x5xi1>, !spirv.arm.tensor<3x6x1x5xi1> -> !spirv.arm.tensor<3x6x12x5xi1>
 /// ```
-#[mlir::op("spirv.Tosa.LogicalOr", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.LogicalOr", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaLogicalOrOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -10371,7 +10371,7 @@ pub struct TosaLogicalOrOp<'a> {
 ///
 /// If an element of `%shift` is `2`, the matching element of `%input1` is
 /// shifted right by 2 bits, filling the new high bits with zero.
-#[mlir::op("spirv.Tosa.LogicalRightShift", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.LogicalRightShift", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output), effects())]
 pub struct TosaLogicalRightShiftOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -10395,7 +10395,7 @@ pub struct TosaLogicalRightShiftOp<'a> {
 /// ```mlir
 /// %0 = spirv.Tosa.LogicalXor %input1, %input2 : !spirv.arm.tensor<11x4x9x12xi1>, !spirv.arm.tensor<11x4x9x1xi1> -> !spirv.arm.tensor<11x4x9x12xi1>
 /// ```
-#[mlir::op("spirv.Tosa.LogicalXor", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.LogicalXor", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaLogicalXorOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -10423,7 +10423,7 @@ pub struct TosaLogicalXorOp<'a> {
 /// %2 = spirv.Tosa.MatMul %A, %B, %A_zp, %B_zp : !spirv.arm.tensor<8x2x3xi8>, !spirv.arm.tensor<8x3x8xi8>, !spirv.arm.tensor<1xi8>, !spirv.arm.tensor<1xi8> -> !spirv.arm.tensor<8x2x8xi32>
 /// %2 = spirv.Tosa.MatMul %A, %B, %A_zp, %B_zp : !spirv.arm.tensor<15x39x50xf16>, !spirv.arm.tensor<15x50x24xf16>, !spirv.arm.tensor<1xf16>, !spirv.arm.tensor<1xf16> -> !spirv.arm.tensor<15x39x24xf16>
 /// ```
-#[mlir::op("spirv.Tosa.MatMul", format = "$A `,` $B `,` $A_zp `,` $B_zp attr-dict `:` qualified(type($A)) `,` qualified(type($B)) `,` qualified(type($A_zp)) `,` qualified(type($B_zp)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.MatMul", format = "$A `,` $B `,` $A_zp `,` $B_zp attr-dict `:` qualified(type($A)) `,` qualified(type($B)) `,` qualified(type($A_zp)) `,` qualified(type($B_zp)) `->` qualified(type($output))", results(output), effects())]
 pub struct TosaMatMulOp<'a> {
     #[slot(a_ty, name = "A")]
     pub a: ValueId,
@@ -10458,7 +10458,7 @@ pub struct TosaMatMulOp<'a> {
 /// ```
 ///
 /// Generic form only (directive `custom<SPIRV_I32_1DArmTensor>`).
-#[mlir::op("spirv.Tosa.MaxPool2D", results(output))]
+#[mlir::op("spirv.Tosa.MaxPool2D", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaMaxPool2DOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -10487,7 +10487,7 @@ pub struct TosaMaxPool2DOp<'a> {
 /// %1 = spirv.Tosa.Maximum nan_mode = <Propagate>, %input1, %input2 : !spirv.arm.tensor<1x2x65533x1xi32>, !spirv.arm.tensor<1x2x65533x2xi32> -> !spirv.arm.tensor<1x2x65533x2xi32>
 /// %1 = spirv.Tosa.Maximum nan_mode = <Ignore>, %input1, %input2 : !spirv.arm.tensor<1x12x14x7xf16>, !spirv.arm.tensor<11x12x14x7xf16> -> !spirv.arm.tensor<11x12x14x7xf16>
 /// ```
-#[mlir::op("spirv.Tosa.Maximum", format = "`nan_mode` `=` $nan_mode `,` $input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Maximum", format = "`nan_mode` `=` $nan_mode `,` $input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaMaximumOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -10516,7 +10516,7 @@ pub struct TosaMaximumOp<'a> {
 /// %1 = spirv.Tosa.Minimum nan_mode = <Propagate>, %input1, %input2 : !spirv.arm.tensor<15x2x10x11xi32>, !spirv.arm.tensor<15x1x10x11xi32> -> !spirv.arm.tensor<15x2x10x11xi32>
 /// %1 = spirv.Tosa.Minimum nan_mode = <Propagate>, %input1, %input2 : !spirv.arm.tensor<1x65531x2x1xf32>, !spirv.arm.tensor<1x1x2x1xf32> -> !spirv.arm.tensor<1x65531x2x1xf32>
 /// ```
-#[mlir::op("spirv.Tosa.Minimum", format = "`nan_mode` `=` $nan_mode `,` $input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Minimum", format = "`nan_mode` `=` $nan_mode `,` $input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaMinimumOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -10553,7 +10553,7 @@ pub struct TosaMinimumOp<'a> {
 /// For integer multiplication, `%shift = [7]` would round the product and
 /// shift it right by 7 bits; for floating-point inputs the shift tensor must
 /// be `[0]`.
-#[mlir::op("spirv.Tosa.Mul", format = "$input1 `,` $input2 `,` $shift attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `,` qualified(type($shift)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Mul", format = "$input1 `,` $input2 `,` $shift attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `,` qualified(type($shift)) `->` qualified(type($output))", results(output), effects())]
 pub struct TosaMulOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -10582,7 +10582,7 @@ pub struct TosaMulOp<'a> {
 /// %2 = spirv.Tosa.Negate %input1, %input1_zp, %output_zp : !spirv.arm.tensor<3x1x65540x1xi8>, !spirv.arm.tensor<1xi8>, !spirv.arm.tensor<1xi8> -> !spirv.arm.tensor<3x1x65540x1xi8>
 /// %2 = spirv.Tosa.Negate %input1, %input1_zp, %output_zp : !spirv.arm.tensor<2x7x15x13xf16>, !spirv.arm.tensor<1xf16>, !spirv.arm.tensor<1xf16> -> !spirv.arm.tensor<2x7x15x13xf16>
 /// ```
-#[mlir::op("spirv.Tosa.Negate", format = "$input1 `,` $input1_zp `,` $output_zp attr-dict `:` qualified(type($input1)) `,` qualified(type($input1_zp)) `,` qualified(type($output_zp)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Negate", format = "$input1 `,` $input1_zp `,` $output_zp attr-dict `:` qualified(type($input1)) `,` qualified(type($input1_zp)) `,` qualified(type($output_zp)) `->` qualified(type($output))", results(output), effects())]
 pub struct TosaNegateOp<'a> {
     #[slot(output)]
     pub input1: ValueId,
@@ -10613,7 +10613,7 @@ pub struct TosaNegateOp<'a> {
 ///
 /// For the first example, `%padding = [8, 9, 6, 6]` pads dimension 0 by 8
 /// before and 9 after, and dimension 1 by 6 on both sides.
-#[mlir::op("spirv.Tosa.Pad", format = "$input1 `,` $padding `,` $pad_const attr-dict `:` qualified(type($input1)) `,` qualified(type($padding)) `,` qualified(type($pad_const)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Pad", format = "$input1 `,` $padding `,` $pad_const attr-dict `:` qualified(type($input1)) `,` qualified(type($padding)) `,` qualified(type($pad_const)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaPadOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -10643,7 +10643,7 @@ pub struct TosaPadOp<'a> {
 /// ```mlir
 /// %0 = spirv.Tosa.Pow %input1, %input2 : !spirv.arm.tensor<1x52x53xf16>, !spirv.arm.tensor<44x52x53xf16> -> !spirv.arm.tensor<44x52x53xf16>
 /// ```
-#[mlir::op("spirv.Tosa.Pow", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Pow", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output), effects())]
 pub struct TosaPowOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -10675,7 +10675,7 @@ pub struct TosaPowOp<'a> {
 /// %1 = spirv.CompositeExtract %0[0 : i32] : !spirv.struct<(!spirv.arm.tensor<1x32x17xf32>, !spirv.arm.tensor<1x32x17xf32>)>
 /// %2 = spirv.CompositeExtract %0[1 : i32] : !spirv.struct<(!spirv.arm.tensor<1x32x17xf32>, !spirv.arm.tensor<1x32x17xf32>)>
 /// ```
-#[mlir::op("spirv.Tosa.RFFT2D", format = "`local_bound` `=` $local_bound `,` $input_real attr-dict `:` qualified(type($input_real)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.RFFT2D", format = "`local_bound` `=` $local_bound `,` $input_real attr-dict `:` qualified(type($input_real)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaRFFT2DOp<'a> {
     #[slot(input_real_ty)]
     pub input_real: ValueId,
@@ -10697,7 +10697,7 @@ pub struct TosaRFFT2DOp<'a> {
 /// ```mlir
 /// %0 = spirv.Tosa.Reciprocal %input1 : !spirv.arm.tensor<38x47x44xf32> -> !spirv.arm.tensor<38x47x44xf32>
 /// ```
-#[mlir::op("spirv.Tosa.Reciprocal", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Reciprocal", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaReciprocalOp<'a> {
     #[slot(output)]
     pub input1: ValueId,
@@ -10716,7 +10716,7 @@ pub struct TosaReciprocalOp<'a> {
 /// ```mlir
 /// %1 = spirv.Tosa.ReduceAll axis = 2, %input1 : !spirv.arm.tensor<18x22x23x12xi1> -> !spirv.arm.tensor<18x22x1x12xi1>
 /// ```
-#[mlir::op("spirv.Tosa.ReduceAll", format = "`axis` `=` $axis `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.ReduceAll", format = "`axis` `=` $axis `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaReduceAllOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -10738,7 +10738,7 @@ pub struct TosaReduceAllOp<'a> {
 /// ```mlir
 /// %1 = spirv.Tosa.ReduceAny axis = 2, %input1 : !spirv.arm.tensor<25x13x30x8xi1> -> !spirv.arm.tensor<25x13x1x8xi1>
 /// ```
-#[mlir::op("spirv.Tosa.ReduceAny", format = "`axis` `=` $axis `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.ReduceAny", format = "`axis` `=` $axis `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaReduceAnyOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -10762,7 +10762,7 @@ pub struct TosaReduceAnyOp<'a> {
 /// %2 = spirv.Tosa.ReduceMax axis = 2, nan_mode = <Propagate>, %input1 : !spirv.arm.tensor<8x30x12x3xi8> -> !spirv.arm.tensor<8x30x1x3xi8>
 /// %2 = spirv.Tosa.ReduceMax axis = 2, nan_mode = <Propagate>, %input1 : !spirv.arm.tensor<16x20x10xf16> -> !spirv.arm.tensor<16x20x1xf16>
 /// ```
-#[mlir::op("spirv.Tosa.ReduceMax", format = "`axis` `=` $axis `,` `nan_mode` `=` $nan_mode `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.ReduceMax", format = "`axis` `=` $axis `,` `nan_mode` `=` $nan_mode `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaReduceMaxOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -10788,7 +10788,7 @@ pub struct TosaReduceMaxOp<'a> {
 /// %2 = spirv.Tosa.ReduceMin axis = 2, nan_mode = <Propagate>, %input1 : !spirv.arm.tensor<2x5x5x1xi8> -> !spirv.arm.tensor<2x5x1x1xi8>
 /// %2 = spirv.Tosa.ReduceMin axis = 2, nan_mode = <Propagate>, %input1 : !spirv.arm.tensor<27x10x25x9xf16> -> !spirv.arm.tensor<27x10x1x9xf16>
 /// ```
-#[mlir::op("spirv.Tosa.ReduceMin", format = "`axis` `=` $axis `,` `nan_mode` `=` $nan_mode `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.ReduceMin", format = "`axis` `=` $axis `,` `nan_mode` `=` $nan_mode `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaReduceMinOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -10812,7 +10812,7 @@ pub struct TosaReduceMinOp<'a> {
 /// ```mlir
 /// %1 = spirv.Tosa.ReduceProduct axis = 2, %input1 : !spirv.arm.tensor<2x16x25xf16> -> !spirv.arm.tensor<2x16x1xf16>
 /// ```
-#[mlir::op("spirv.Tosa.ReduceProduct", format = "`axis` `=` $axis `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.ReduceProduct", format = "`axis` `=` $axis `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaReduceProductOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -10838,7 +10838,7 @@ pub struct TosaReduceProductOp<'a> {
 /// %1 = spirv.Tosa.ReduceSum axis = 1, %input1 : !spirv.arm.tensor<20x24x22xi32> -> !spirv.arm.tensor<20x1x22xi32>
 /// %1 = spirv.Tosa.ReduceSum axis = 1, %input1 : !spirv.arm.tensor<32x32x33xf32> -> !spirv.arm.tensor<32x1x33xf32>
 /// ```
-#[mlir::op("spirv.Tosa.ReduceSum", format = "`axis` `=` $axis `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.ReduceSum", format = "`axis` `=` $axis `,` $input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output), effects())]
 pub struct TosaReduceSumOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -10886,7 +10886,7 @@ pub struct TosaReduceSumOp<'a> {
 /// `%multiplier = [1073741824]`, `%shift = [30]`, `%input_zp = [0]`, and
 /// `%output_zp = [128]` mean "apply one global rescale to every element, then
 /// store the result using output zero point 128".
-#[mlir::op("spirv.Tosa.Rescale", format = "`scale32` `=` $scale32 `,` `rounding_mode` `=` $rounding_mode `,` `per_channel` `=` $per_channel `,` `input_unsigned` `=` $input_unsigned `,` `output_unsigned` `=` $output_unsigned `,` $input `,` $multiplier `,` $shift `,` $input_zp `,` $output_zp attr-dict `:` qualified(type($input)) `,` qualified(type($multiplier)) `,` qualified(type($shift)) `,` qualified(type($input_zp)) `,` qualified(type($output_zp)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Rescale", format = "`scale32` `=` $scale32 `,` `rounding_mode` `=` $rounding_mode `,` `per_channel` `=` $per_channel `,` `input_unsigned` `=` $input_unsigned `,` `output_unsigned` `=` $output_unsigned `,` $input `,` $multiplier `,` $shift `,` $input_zp `,` $output_zp attr-dict `:` qualified(type($input)) `,` qualified(type($multiplier)) `,` qualified(type($shift)) `,` qualified(type($input_zp)) `,` qualified(type($output_zp)) `->` qualified(type($output))", results(output), effects())]
 pub struct TosaRescaleOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -10927,7 +10927,7 @@ pub struct TosaRescaleOp<'a> {
 /// %1 = spirv.Tosa.Reshape %input1, %shape : !spirv.arm.tensor<25x6x29x35xi16>, !spirv.arm.tensor<4xi32> -> !spirv.arm.tensor<125x6x7x29xi16>
 /// %1 = spirv.Tosa.Reshape %input1, %shape : !spirv.arm.tensor<1x2x7x2xf32>, !spirv.arm.tensor<3xi32> -> !spirv.arm.tensor<2x1x14xf32>
 /// ```
-#[mlir::op("spirv.Tosa.Reshape", format = "$input1 `,` $shape attr-dict `:` qualified(type($input1)) `,` qualified(type($shape)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Reshape", format = "$input1 `,` $shape attr-dict `:` qualified(type($input1)) `,` qualified(type($shape)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaReshapeOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -10980,7 +10980,7 @@ pub struct TosaReshapeOp<'a> {
 /// `%offset = [offset_y, offset_x]`, and `%border = [border_y, border_x]`;
 /// for example, `%scale = [2, 1, 3, 2]` means "double height and scale width
 /// by 3/2".
-#[mlir::op("spirv.Tosa.Resize", format = "`mode` `=` $mode `,` $input `,` $scale `,` $offset `,` $border attr-dict `:` qualified(type($input)) `,` qualified(type($scale)) `,` qualified(type($offset)) `,` qualified(type($border)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Resize", format = "`mode` `=` $mode `,` $input `,` $scale `,` $offset `,` $border attr-dict `:` qualified(type($input)) `,` qualified(type($scale)) `,` qualified(type($offset)) `,` qualified(type($border)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaResizeOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -11014,7 +11014,7 @@ pub struct TosaResizeOp<'a> {
 /// %1 = spirv.Tosa.Reverse axis = 2, %input1 : !spirv.arm.tensor<20x5x28x31xi32> -> !spirv.arm.tensor<20x5x28x31xi32>
 /// %1 = spirv.Tosa.Reverse axis = 1, %input1 : !spirv.arm.tensor<21x34x47xf32> -> !spirv.arm.tensor<21x34x47xf32>
 /// ```
-#[mlir::op("spirv.Tosa.Reverse", format = "`axis` `=` $axis `,` $input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Reverse", format = "`axis` `=` $axis `,` $input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaReverseOp<'a> {
     #[slot(output)]
     pub input1: ValueId,
@@ -11037,7 +11037,7 @@ pub struct TosaReverseOp<'a> {
 /// ```mlir
 /// %0 = spirv.Tosa.Rsqrt %input1 : !spirv.arm.tensor<40x57x56xf32> -> !spirv.arm.tensor<40x57x56xf32>
 /// ```
-#[mlir::op("spirv.Tosa.Rsqrt", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Rsqrt", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaRsqrtOp<'a> {
     #[slot(output)]
     pub input1: ValueId,
@@ -11065,7 +11065,7 @@ pub struct TosaRsqrtOp<'a> {
 ///
 /// If a row of `%indices` is `[4, 9]`, the two subtensors from `%input1` are
 /// written into slices 4 and 9 of `%values_in` for that batch.
-#[mlir::op("spirv.Tosa.Scatter", format = "$values_in `,` $indices `,` $input attr-dict `:` qualified(type($values_in)) `,` qualified(type($indices)) `,` qualified(type($input)) `->` qualified(type($values_out))", results(values_out))]
+#[mlir::op("spirv.Tosa.Scatter", format = "$values_in `,` $indices `,` $input attr-dict `:` qualified(type($values_in)) `,` qualified(type($indices)) `,` qualified(type($input)) `->` qualified(type($values_out))", results(values_out), effects())]
 pub struct TosaScatterOp<'a> {
     #[slot(values_out)]
     pub values_in: ValueId,
@@ -11091,7 +11091,7 @@ pub struct TosaScatterOp<'a> {
 /// %0 = spirv.Tosa.Select %cond, %trueVal, %falseVal : !spirv.arm.tensor<4x1x4x5xi1>, !spirv.arm.tensor<4x6x4x5xi8>, !spirv.arm.tensor<4x6x4x5xi8> -> !spirv.arm.tensor<4x6x4x5xi8>
 /// %0 = spirv.Tosa.Select %cond, %trueVal, %falseVal : !spirv.arm.tensor<9x2x15x8xi1>, !spirv.arm.tensor<9x2x15x8xf16>, !spirv.arm.tensor<9x1x15x8xf16> -> !spirv.arm.tensor<9x2x15x8xf16>
 /// ```
-#[mlir::op("spirv.Tosa.Select", format = "$condition `,` $true_value `,` $false_value attr-dict `:` qualified(type($condition)) `,` qualified(type($true_value)) `,` qualified(type($false_value)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Select", format = "$condition `,` $true_value `,` $false_value attr-dict `:` qualified(type($condition)) `,` qualified(type($true_value)) `,` qualified(type($false_value)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaSelectOp<'a> {
     #[slot(condition_ty)]
     pub condition: ValueId,
@@ -11120,7 +11120,7 @@ pub struct TosaSelectOp<'a> {
 /// ```mlir
 /// %0 = spirv.Tosa.Sigmoid %input : !spirv.arm.tensor<28x43x45xf32> -> !spirv.arm.tensor<28x43x45xf32>
 /// ```
-#[mlir::op("spirv.Tosa.Sigmoid", format = "$input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Sigmoid", format = "$input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaSigmoidOp<'a> {
     #[slot(output)]
     pub input: ValueId,
@@ -11139,7 +11139,7 @@ pub struct TosaSigmoidOp<'a> {
 /// ```mlir
 /// %0 = spirv.Tosa.Sin %input1 : !spirv.arm.tensor<49x38x58xf16> -> !spirv.arm.tensor<49x38x58xf16>
 /// ```
-#[mlir::op("spirv.Tosa.Sin", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Sin", format = "$input1 attr-dict `:` qualified(type($input1)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaSinOp<'a> {
     #[slot(output)]
     pub input1: ValueId,
@@ -11164,7 +11164,7 @@ pub struct TosaSinOp<'a> {
 ///
 /// For the first example, `%start = [3, 10, 20]` and `%size = [21, 5, 2]`
 /// extract `%input1[3:24, 10:15, 20:22]`.
-#[mlir::op("spirv.Tosa.Slice", format = "$input1 `,` $start `,` $size attr-dict `:` qualified(type($input1)) `,` qualified(type($start)) `,` qualified(type($size)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Slice", format = "$input1 `,` $start `,` $size attr-dict `:` qualified(type($input1)) `,` qualified(type($start)) `,` qualified(type($size)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaSliceOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -11194,7 +11194,7 @@ pub struct TosaSliceOp<'a> {
 /// %0 = spirv.Tosa.Sub %input1, %input2 : !spirv.arm.tensor<6x10x6x6xi32>, !spirv.arm.tensor<1x10x6x6xi32> -> !spirv.arm.tensor<6x10x6x6xi32>
 /// %0 = spirv.Tosa.Sub %input1, %input2 : !spirv.arm.tensor<1x10x13x12xf16>, !spirv.arm.tensor<6x10x13x12xf16> -> !spirv.arm.tensor<6x10x13x12xf16>
 /// ```
-#[mlir::op("spirv.Tosa.Sub", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Sub", format = "$input1 `,` $input2 attr-dict `:` qualified(type($input1)) `,` qualified(type($input2)) `->` qualified(type($output))", results(output), effects())]
 pub struct TosaSubOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -11236,7 +11236,7 @@ pub struct TosaSubOp<'a> {
 ///
 /// In the example, `%table` is the 256-entry lookup table, such as a
 /// precomputed quantized activation curve.
-#[mlir::op("spirv.Tosa.Table", format = "$input1 `,` $table attr-dict `:` qualified(type($input1)) `,` qualified(type($table)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Table", format = "$input1 `,` $table attr-dict `:` qualified(type($input1)) `,` qualified(type($table)) `->` qualified(type($output))", results(output), effects())]
 pub struct TosaTableOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -11261,7 +11261,7 @@ pub struct TosaTableOp<'a> {
 /// ```mlir
 /// %0 = spirv.Tosa.Tanh %input : !spirv.arm.tensor<46x50x36xf16> -> !spirv.arm.tensor<46x50x36xf16>
 /// ```
-#[mlir::op("spirv.Tosa.Tanh", format = "$input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Tanh", format = "$input attr-dict `:` qualified(type($input)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaTanhOp<'a> {
     #[slot(output)]
     pub input: ValueId,
@@ -11284,7 +11284,7 @@ pub struct TosaTanhOp<'a> {
 ///
 /// For `%multiples = [1, 1, 3]`, the first two dimensions will be tiled once,
 /// while the third will be tiled 3 times.
-#[mlir::op("spirv.Tosa.Tile", format = "$input1 `,` $multiples attr-dict `:` qualified(type($input1)) `,` qualified(type($multiples)) `->` qualified(type($output))", results(output))]
+#[mlir::op("spirv.Tosa.Tile", format = "$input1 `,` $multiples attr-dict `:` qualified(type($input1)) `,` qualified(type($multiples)) `->` qualified(type($output))", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaTileOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -11316,7 +11316,7 @@ pub struct TosaTileOp<'a> {
 /// ```
 ///
 /// Generic form only (directive `custom<SPIRV_I32_1DArmTensor>`).
-#[mlir::op("spirv.Tosa.TransposeConv2D", results(output))]
+#[mlir::op("spirv.Tosa.TransposeConv2D", results(output), effects())]
 pub struct TosaTransposeConv2DOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -11358,7 +11358,7 @@ pub struct TosaTransposeConv2DOp<'a> {
 /// ```
 ///
 /// Generic form only (directive `custom<SPIRV_I32_1DArmTensor>`).
-#[mlir::op("spirv.Tosa.Transpose", results(output))]
+#[mlir::op("spirv.Tosa.Transpose", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaTransposeOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -11384,7 +11384,7 @@ pub struct TosaTransposeOp<'a> {
 /// %0 = spirv.Transpose %matrix: !spirv.matrix<2 x vector<3xf32>> ->
 /// !spirv.matrix<3 x vector<2xf32>>
 /// ```
-#[mlir::op("spirv.Transpose", format = "$matrix attr-dict `:` type($matrix) `->` type($result)", results(result))]
+#[mlir::op("spirv.Transpose", format = "$matrix attr-dict `:` type($matrix) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TransposeOp<'a> {
     #[slot(matrix_ty)]
     pub matrix: ValueId,
@@ -11409,7 +11409,7 @@ pub struct TransposeOp<'a> {
 /// %1 = spirv.UConvert %0 : i32 to i64
 /// %3 = spirv.UConvert %2 : vector<3xi32> to vector<3xi64>
 /// ```
-#[mlir::op("spirv.UConvert", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result))]
+#[mlir::op("spirv.UConvert", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, UnsignedOp, UsableInSpecConstantOp), effects())]
 pub struct UConvertOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
@@ -11434,7 +11434,7 @@ pub struct UConvertOp<'a> {
 /// %4 = spirv.UDiv %0, %1 : i32
 /// %5 = spirv.UDiv %2, %3 : vector<4xi32>
 /// ```
-#[mlir::op("spirv.UDiv", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.UDiv", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, UnsignedOp, UsableInSpecConstantOp), effects())]
 pub struct UDivOp<'a> {
     #[slot(result)]
     pub operand1: ValueId,
@@ -11482,7 +11482,7 @@ pub struct UDivOp<'a> {
 /// %r = spirv.UDotAccSat %a, %b, %acc, <PackedVectorFormat4x8Bit> : i32 -> i64
 /// %r = spirv.UDotAccSat %a, %b, %acc : vector<4xi8> -> i32
 /// ```
-#[mlir::op("spirv.UDotAccSat", format = "$vector1 `,` $vector2 `,` $accumulator ( `,` $format^)? attr-dict `:` type($vector1) `->` type($result)", results(result))]
+#[mlir::op("spirv.UDotAccSat", format = "$vector1 `,` $vector2 `,` $accumulator ( `,` $format^)? attr-dict `:` type($vector1) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, UnsignedOp), effects())]
 pub struct UDotAccSatOp<'a> {
     #[slot(vector1_ty)]
     pub vector1: ValueId,
@@ -11530,7 +11530,7 @@ pub struct UDotAccSatOp<'a> {
 /// %r = spirv.UDot %a, %b, <PackedVectorFormat4x8Bit> : i32 -> i64
 /// %r = spirv.UDot %a, %b : vector<4xi8> -> i32
 /// ```
-#[mlir::op("spirv.UDot", format = "$vector1 `,` $vector2 ( `,` $format^)? attr-dict `:` type($vector1) `->` type($result)", results(result))]
+#[mlir::op("spirv.UDot", format = "$vector1 `,` $vector2 ( `,` $format^)? attr-dict `:` type($vector1) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, UnsignedOp), effects())]
 pub struct UDotOp<'a> {
     #[slot(vector1_ty)]
     pub vector1: ValueId,
@@ -11558,7 +11558,7 @@ pub struct UDotOp<'a> {
 /// %4 = spirv.UGreaterThanEqual %0, %1 : i32
 /// %5 = spirv.UGreaterThanEqual %2, %3 : vector<4xi32>
 /// ```
-#[mlir::op("spirv.UGreaterThanEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.UGreaterThanEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands, UnsignedOp, UsableInSpecConstantOp), effects())]
 pub struct UGreaterThanEqualOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -11585,7 +11585,7 @@ pub struct UGreaterThanEqualOp<'a> {
 /// %4 = spirv.UGreaterThan %0, %1 : i32
 /// %5 = spirv.UGreaterThan %2, %3 : vector<4xi32>
 /// ```
-#[mlir::op("spirv.UGreaterThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.UGreaterThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands, UnsignedOp, UsableInSpecConstantOp), effects())]
 pub struct UGreaterThanOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -11612,7 +11612,7 @@ pub struct UGreaterThanOp<'a> {
 /// %4 = spirv.ULessThanEqual %0, %1 : i32
 /// %5 = spirv.ULessThanEqual %2, %3 : vector<4xi32>
 /// ```
-#[mlir::op("spirv.ULessThanEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.ULessThanEqual", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands, UnsignedOp, UsableInSpecConstantOp), effects())]
 pub struct ULessThanEqualOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -11639,7 +11639,7 @@ pub struct ULessThanEqualOp<'a> {
 /// %4 = spirv.ULessThan %0, %1 : i32
 /// %5 = spirv.ULessThan %2, %3 : vector<4xi32>
 /// ```
-#[mlir::op("spirv.ULessThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.ULessThan", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, SameTypeOperands, UnsignedOp, UsableInSpecConstantOp), effects())]
 pub struct ULessThanOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -11667,7 +11667,7 @@ pub struct ULessThanOp<'a> {
 /// %4 = spirv.UMod %0, %1 : i32
 /// %5 = spirv.UMod %2, %3 : vector<4xi32>
 /// ```
-#[mlir::op("spirv.UMod", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.UMod", format = "$operand1 `,` $operand2 attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, UnsignedOp, UsableInSpecConstantOp), effects())]
 pub struct UModOp<'a> {
     #[slot(result)]
     pub operand1: ValueId,
@@ -11702,7 +11702,7 @@ pub struct UModOp<'a> {
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.UMulExtended", results(result))]
+#[mlir::op("spirv.UMulExtended", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects())]
 pub struct UMulExtendedOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -11727,7 +11727,7 @@ pub struct UMulExtendedOp<'a> {
 /// %0 = spirv.Undef : f32
 /// %1 = spirv.Undef : !spirv.struct<!spirv.array<4 x vector<4xi32>>>
 /// ```
-#[mlir::op("spirv.Undef", format = "attr-dict `:` type($result)", results(result))]
+#[mlir::op("spirv.Undef", format = "attr-dict `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct UndefOp<'a> {
     pub result: Type<'a>,
 }
@@ -11749,7 +11749,7 @@ pub struct UndefOp<'a> {
 /// %4 = spirv.Unordered %0, %1 : f32
 /// %5 = spirv.Unordered %2, %3 : vector<4xf32>
 /// ```
-#[mlir::op("spirv.Unordered", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result))]
+#[mlir::op("spirv.Unordered", format = "$operand1 `,` $operand2 `:` type($operand1) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative, SameOperandsAndResultShape, SameTypeOperands), effects())]
 pub struct UnorderedOp<'a> {
     #[slot(operand1_ty)]
     pub operand1: ValueId,
@@ -11763,7 +11763,7 @@ pub struct UnorderedOp<'a> {
 /// `spirv.Unreachable`: Behavior is undefined if this instruction is executed.
 ///
 /// This instruction must be the last instruction in a block.
-#[mlir::op("spirv.Unreachable", format = "attr-dict")]
+#[mlir::op("spirv.Unreachable", format = "attr-dict", traits(IsTerminator))]
 pub struct UnreachableOp<'a> {
 }
 
@@ -11787,7 +11787,7 @@ pub struct UnreachableOp<'a> {
 /// ```text
 /// %2 = spirv.VectorExtractDynamic %0[%1] : vector<8xf32>, i32
 /// ```
-#[mlir::op("spirv.VectorExtractDynamic", format = "$vector `[` $index `]` attr-dict `:` type($vector) `,` type($index)", results(result))]
+#[mlir::op("spirv.VectorExtractDynamic", format = "$vector `[` $index `]` attr-dict `:` type($vector) `,` type($index)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VectorExtractDynamicOp<'a> {
     #[slot(vector_ty)]
     pub vector: ValueId,
@@ -11821,7 +11821,7 @@ pub struct VectorExtractDynamicOp<'a> {
 /// %scalar = ... : f32
 /// %2 = spirv.VectorInsertDynamic %scalar, %0[%1] : vector<8xf32>, i32
 /// ```
-#[mlir::op("spirv.VectorInsertDynamic", format = "$component `,` $vector `[` $index `]` attr-dict `:` type($vector) `,` type($index)", results(result))]
+#[mlir::op("spirv.VectorInsertDynamic", format = "$component `,` $vector `[` $index `]` attr-dict `:` type($vector) `,` type($index)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VectorInsertDynamicOp<'a> {
     #[slot(result)]
     pub vector: ValueId,
@@ -11869,7 +11869,7 @@ pub struct VectorInsertDynamicOp<'a> {
 /// %0 = spirv.VectorShuffle [1: i32, 3: i32, 5: i32] %vector1, %vector2 :
 ///   vector<4xf32>, vector<2xf32> -> vector<3xf32>
 /// ```
-#[mlir::op("spirv.VectorShuffle", format = "attr-dict $components $vector1 `,` $vector2 `:` type($vector1) `,` type($vector2) `->` type($result)", results(result))]
+#[mlir::op("spirv.VectorShuffle", format = "attr-dict $components $vector1 `,` $vector2 `:` type($vector1) `,` type($vector2) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VectorShuffleOp<'a> {
     #[slot(vector1_ty)]
     pub vector1: ValueId,
@@ -11900,7 +11900,7 @@ pub struct VectorShuffleOp<'a> {
 /// ```mlir
 /// %result = spirv.VectorTimesMatrix %vector, %matrix : vector<4xf32>, !spirv.matrix<4 x vector<4xf32>> -> vector<4xf32>
 /// ```
-#[mlir::op("spirv.VectorTimesMatrix", format = "$vector `,` $matrix attr-dict `:` type($vector) `,` type($matrix) `->` type($result)", results(result))]
+#[mlir::op("spirv.VectorTimesMatrix", format = "$vector `,` $matrix attr-dict `:` type($vector) `,` type($matrix) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VectorTimesMatrixOp<'a> {
     #[slot(vector_ty)]
     pub vector: ValueId,
@@ -11927,7 +11927,7 @@ pub struct VectorTimesMatrixOp<'a> {
 /// ```mlir
 /// %0 = spirv.VectorTimesScalar %vector, %scalar : vector<4xf32>
 /// ```
-#[mlir::op("spirv.VectorTimesScalar", format = "$vector `,` $scalar attr-dict `:` `(` qualified(type($vector)) `,` qualified(type($scalar)) `)` `->` type($result)", results(result))]
+#[mlir::op("spirv.VectorTimesScalar", format = "$vector `,` $scalar attr-dict `:` `(` qualified(type($vector)) `,` qualified(type($scalar)) `)` `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct VectorTimesScalarOp<'a> {
     #[slot(vector_ty)]
     pub vector: ValueId,
@@ -11952,7 +11952,7 @@ pub struct VectorTimesScalarOp<'a> {
 /// %0 = ... (some op supported by SPIR-V OpSpecConstantOp)
 /// spirv.mlir.yield %0
 /// ```
-#[mlir::op("spirv.mlir.yield", format = "attr-dict $operand `:` type($operand)")]
+#[mlir::op("spirv.mlir.yield", format = "attr-dict $operand `:` type($operand)", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [SpecConstantOperationOp], IsTerminator), effects())]
 pub struct YieldOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,

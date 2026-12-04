@@ -17,7 +17,7 @@ use mlirformat::{mlir, Attribute, BlockId, RegionId, Str, Type, ValueId, __Vec a
 /// // Apply constraint `with_result` to `root`. This constraint returns an attribute.
 /// %attr = pdl.apply_native_constraint "with_result"(%root : !pdl.operation) : !pdl.attribute
 /// ```
-#[mlir::op("pdl.apply_native_constraint", format = "$name `(` $args `:` type($args) `)` (`:` type($results)^)? attr-dict", results(results))]
+#[mlir::op("pdl.apply_native_constraint", format = "$name `(` $args `:` type($args) `)` (`:` type($results)^)? attr-dict", results(results), traits(HasParent = [PatternOp]))]
 pub struct ApplyNativeConstraintOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,
@@ -54,7 +54,7 @@ pub struct ApplyNativeConstraintOp<'a> {
 ///   pdlModule.registerRewriteFunction("myNativeFunc", myNativeFunc);
 /// }
 /// ```
-#[mlir::op("pdl.apply_native_rewrite", format = "$name (`(` $args^ `:` type($args) `)`)? (`:` type($results)^)? attr-dict", results(results))]
+#[mlir::op("pdl.apply_native_rewrite", format = "$name (`(` $args^ `:` type($args) `)`)? (`:` type($results)^)? attr-dict", results(results), traits(HasParent = [RewriteOp]))]
 pub struct ApplyNativeRewriteOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,
@@ -108,7 +108,7 @@ pub struct AttributeOp<'a> {
 /// ```mlir
 /// pdl.erase %root
 /// ```
-#[mlir::op("pdl.erase", format = "$opValue attr-dict")]
+#[mlir::op("pdl.erase", format = "$opValue attr-dict", traits(HasParent = [RewriteOp]))]
 pub struct EraseOp<'a> {
     #[slot(op_value_ty, name = "opValue")]
     pub op_value: ValueId,
@@ -135,7 +135,7 @@ pub struct EraseOp<'a> {
 /// %type = pdl.type : i32
 /// %operand = pdl.operand : %type
 /// ```
-#[mlir::op("pdl.operand", format = "(`:` $valueType^)? attr-dict", results(value))]
+#[mlir::op("pdl.operand", format = "(`:` $valueType^)? attr-dict", results(value), traits(HasParent = [PatternOp]))]
 pub struct OperandOp<'a> {
     #[slot(value_type_ty, name = "valueType")]
     pub value_type: Vec<ValueId>,
@@ -164,7 +164,7 @@ pub struct OperandOp<'a> {
 /// %types = pdl.types : [i32, i64, i32]
 /// %typed_operands = pdl.operands : %types
 /// ```
-#[mlir::op("pdl.operands", format = "(`:` $valueType^)? attr-dict", results(value))]
+#[mlir::op("pdl.operands", format = "(`:` $valueType^)? attr-dict", results(value), traits(HasParent = [PatternOp]))]
 pub struct OperandsOp<'a> {
     #[slot(value_type_ty, name = "valueType")]
     pub value_type: Vec<ValueId>,
@@ -269,7 +269,7 @@ pub struct OperandsOp<'a> {
 /// %otherResults = pdl.types
 /// %op = pdl.operation "foo.op" -> (%result, %otherResults : !pdl.type, !pdl.range<type>)
 /// ```
-#[mlir::op("pdl.operation", format = "($opName^)? (`(` $operandValues^ `:` type($operandValues) `)`)? custom<OperationOpAttributes>($attributeValues, $attributeValueNames) (`->` `(` $typeValues^ `:` type($typeValues) `)`)? attr-dict", results(op))]
+#[mlir::op("pdl.operation", format = "($opName^)? (`(` $operandValues^ `:` type($operandValues) `)`)? custom<OperationOpAttributes>($attributeValues, $attributeValueNames) (`->` `(` $typeValues^ `:` type($typeValues) `)`)? attr-dict", results(op), traits(AttrSizedOperandSegments))]
 pub struct OperationOp<'a> {
     #[slot(operand_values_ty, name = "operandValues")]
     pub operand_values: Vec<ValueId>,
@@ -311,7 +311,7 @@ pub struct OperationOp<'a> {
 ///   }
 /// }
 /// ```
-#[mlir::op("pdl.pattern", format = "($sym_name^)? `:` `benefit` `(` $benefit `)` attr-dict-with-keyword $bodyRegion")]
+#[mlir::op("pdl.pattern", format = "($sym_name^)? `:` `benefit` `(` $benefit `)` attr-dict-with-keyword $bodyRegion", traits(IsIsolatedFromAbove, SingleBlock))]
 pub struct PatternOp<'a> {
     #[attr(int = "i16")]
     pub benefit: Attribute<'a>,
@@ -346,7 +346,7 @@ pub struct PatternOp<'a> {
 /// determine how to extract the underlying elements. If we can't, e.g. if
 /// there are multiple sub ranges used for construction, we won't be able
 /// to determine their sizes during constraint time.
-#[mlir::op("pdl.range", format = "($arguments^ `:` type($arguments))? custom<RangeType>(ref(type($arguments)), type($result)) attr-dict", results(result))]
+#[mlir::op("pdl.range", format = "($arguments^ `:` type($arguments))? custom<RangeType>(ref(type($arguments)), type($result)) attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [RewriteOp]), effects())]
 pub struct RangeOp<'a> {
     #[slot(arguments_ty)]
     pub arguments: Vec<ValueId>,
@@ -378,7 +378,7 @@ pub struct RangeOp<'a> {
 /// // Replace root with another operation:
 /// pdl.replace %root with %otherOp
 /// ```
-#[mlir::op("pdl.replace", format = "$opValue `with` (`(` $replValues^ `:` type($replValues) `)`)? ($replOperation^)? attr-dict")]
+#[mlir::op("pdl.replace", format = "$opValue `with` (`(` $replValues^ `:` type($replValues) `)`)? ($replOperation^)? attr-dict", traits(AttrSizedOperandSegments, HasParent = [RewriteOp]))]
 pub struct ReplaceOp<'a> {
     #[slot(op_value_ty, name = "opValue")]
     pub op_value: ValueId,
@@ -413,7 +413,7 @@ pub struct ReplaceOp<'a> {
 /// // If the example pattern snippet above were matching against `foo.op` in
 /// // the IR snippet, `%pdl_result` would correspond to `%result_1`.
 /// ```
-#[mlir::op("pdl.result", format = "$index `of` $parent attr-dict", results(val))]
+#[mlir::op("pdl.result", format = "$index `of` $parent attr-dict", results(val), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ResultOp<'a> {
     #[slot(parent_ty)]
     pub parent: ValueId,
@@ -454,7 +454,7 @@ pub struct ResultOp<'a> {
 /// ```
 ///
 /// Generic form only (directive `custom<ResultsValueType>`).
-#[mlir::op("pdl.results", results(val))]
+#[mlir::op("pdl.results", results(val), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct ResultsOp<'a> {
     #[slot(parent_ty)]
     pub parent: ValueId,
@@ -502,7 +502,7 @@ pub struct ResultsOp<'a> {
 ///   pdl.replace %root2 with %op2
 /// }
 /// ```
-#[mlir::op("pdl.rewrite", format = "($root^)? (`with` $name^ (`(` $externalArgs^ `:` type($externalArgs) `)`)?)? ($bodyRegion^)? attr-dict-with-keyword")]
+#[mlir::op("pdl.rewrite", format = "($root^)? (`with` $name^ (`(` $externalArgs^ `:` type($externalArgs) `)`)?)? ($bodyRegion^)? attr-dict-with-keyword", traits(AttrSizedOperandSegments, HasParent = [PatternOp], IsTerminator, NoRegionArguments, NoTerminator, SingleBlock))]
 pub struct RewriteOp<'a> {
     #[slot(root_ty)]
     pub root: Vec<ValueId>,
