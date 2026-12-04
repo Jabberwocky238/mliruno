@@ -3025,7 +3025,7 @@ impl Spacer {
     pub fn skip(&mut self, elems: &[Elem<'_>]) {
         for e in elems {
             match e {
-                Elem::Lit("\\n") => (self.space, self.punct) = (false, true),
+                Elem::Lit("\\n") => {}
                 Elem::Lit(l) => match l.as_bytes().first() {
                     None => (self.space, self.punct) = (false, true),
                     Some(_) if *l == " " => (self.space, self.punct) = (false, true),
@@ -3101,10 +3101,8 @@ impl Format<'_> {
         let first = elems.iter().position(|e| !matches!(e, Elem::Lit(l) if l.trim().is_empty() || *l == "\\n"));
         for (i, e) in elems.iter().enumerate() {
             match e {
-                Elem::Lit("\\n") => {
-                    p.nl().map_err(io)?;
-                    (s.space, s.punct) = (false, true);
-                }
+                // a new line leaves the spacing as it was (MLIR's `printNewline`)
+                Elem::Lit("\\n") => p.nl().map_err(io)?,
                 Elem::Lit(l) => s.lit(p, l).map_err(io)?,
                 Elem::Either { anchor, then, other } => {
                     if self.present(self.field(anchor)?, v, p)? {
