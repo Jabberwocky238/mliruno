@@ -38,7 +38,8 @@ macro_rules! keywords {
     )*};
 }
 
-pub mod affine_expr;
+mod affine_expr;
+pub use affine_expr::{Cmp as AffineCmpText, Expr as AffineExprText, Map as AffineMapText, Op as AffineOpText, Set as IntegerSetText};
 mod interfaces;
 pub use interfaces::*;
 mod common;

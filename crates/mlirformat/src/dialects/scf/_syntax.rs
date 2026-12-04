@@ -24,7 +24,7 @@ pub(super) fn bind(p: &mut Printer<'_, '_>, args: &[crate::BlockArg<'_>], inits:
 
 /// The scf ops of a custom form of MLIR's C++ over their generated structs: `scf.forall` and
 /// `scf.parallel`
-pub mod by_hand {
+mod by_hand {
     use crate::common::{Attribute, FunctionType, Operation, Str, Template, Type};
     use crate::dialects::hand::{self, by_hand, prop, segments, split, visible};
     use crate::parse::{Parser, R};
@@ -283,4 +283,9 @@ pub mod by_hand {
             p.loc(&op.loc)
         })())
     }
+}
+
+/// The ops of the dialect read and written by hand
+pub(crate) fn hand_templates() -> alloc::vec::Vec<crate::Template> {
+    by_hand::templates()
 }

@@ -3,7 +3,7 @@ use super::*;
 
 /// The vector ops of a custom form of MLIR's C++ over their generated structs: transfers,
 /// contraction, outer product and mask
-pub mod by_hand {
+mod by_hand {
     use crate::affine_expr::{Expr, Map};
     use crate::common::{Attribute, Dim, FunctionType, NamedAttr, Operation, Shaped, ShapedKind, Str, Template, Type};
     use crate::dialects::hand::{self, by_hand, map_attr, map_shown, map_text, minor_identity, named, prop, segments, split, visible};
@@ -404,4 +404,9 @@ pub mod by_hand {
             p.loc(&op.loc)
         })())
     }
+}
+
+/// The ops of the dialect read and written by hand
+pub(crate) fn hand_templates() -> alloc::vec::Vec<crate::Template> {
+    by_hand::templates()
 }

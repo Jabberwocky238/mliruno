@@ -262,7 +262,7 @@ impl MlirOpt {
             opt.inject(t);
         }
         #[cfg(feature = "dialect.affine")]
-        for t in affine::by_hand::templates() {
+        for t in affine::hand_templates() {
             opt.inject(t);
         }
         #[cfg(feature = "dialect.transform")]
@@ -278,11 +278,11 @@ impl MlirOpt {
             opt.inject(t);
         }
         #[cfg(feature = "dialect.vector")]
-        for t in vector::by_hand::templates() {
+        for t in vector::hand_templates() {
             opt.inject(t);
         }
         #[cfg(feature = "dialect.scf")]
-        for t in scf::by_hand::templates() {
+        for t in scf::hand_templates() {
             opt.inject(t);
         }
         #[cfg(feature = "dialect.omp")]

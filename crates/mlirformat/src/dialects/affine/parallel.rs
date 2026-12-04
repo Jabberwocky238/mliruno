@@ -54,8 +54,8 @@ impl Print for Parallel<'_> {
         if !shaped {
             return self.print_generic(p);
         }
-        let (lt, ht) = (indices::texts(p, &self.map_operands[..split]), indices::texts(p, &self.map_operands[split..]));
-        if indices::read(&indices::write(&lm, &lt)) != Some((lo_text.clone(), lt.clone())) || indices::read(&indices::write(&hm, &ht)) != Some((hi_text.clone(), ht.clone())) {
+        let (lt, ht) = (indices_texts(p, &self.map_operands[..split]), indices_texts(p, &self.map_operands[split..]));
+        if indices_read(&indices_write(&lm, &lt)) != Some((lo_text.clone(), lt.clone())) || indices_read(&indices_write(&hm, &ht)) != Some((hi_text.clone(), ht.clone())) {
             return self.print_generic(p);
         }
         let (lows, highs) = (grouped(&lm, &lt, &lg, "max"), grouped(&hm, &ht, &ug, "min"));

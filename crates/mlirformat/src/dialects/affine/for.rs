@@ -35,8 +35,8 @@ impl Print for For<'_> {
     fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
         let bounds = {
             let alias = |n: &str| p.alias(n).map(String::from);
-            let lo = bound::write(p, &self.lower_bound_map, &self.lower_bound_operands, "max", &alias);
-            let hi = bound::write(p, &self.upper_bound_map, &self.upper_bound_operands, "min", &alias);
+            let lo = bound_write(p, &self.lower_bound_map, &self.lower_bound_operands, "max", &alias);
+            let hi = bound_write(p, &self.upper_bound_map, &self.upper_bound_operands, "min", &alias);
             lo.zip(hi)
         };
         let args = p.blocks_of(self.region).first().map(|b| p.args_of(*b));
@@ -49,9 +49,9 @@ impl Print for For<'_> {
         p.value(args[0].value)?;
         p.loc(&args[0].loc)?;
         p.write_str(" = ")?;
-        bound::put(p, &lo)?;
+        bound_put(p, &lo)?;
         p.write_str(" to ")?;
-        bound::put(p, &hi)?;
+        bound_put(p, &hi)?;
         if step != 1 {
             write!(p, " step {step}")?;
         }

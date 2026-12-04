@@ -1,6 +1,6 @@
 mod common;
 
-use mlirformat::affine_expr::{Map, Set};
+use mlirformat::{AffineMapText as Map, IntegerSetText as Set};
 use std::fmt::Display;
 
 fn bodies<'a>(src: &'a str, tag: &str) -> Vec<&'a str> {

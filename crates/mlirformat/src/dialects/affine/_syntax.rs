@@ -53,146 +53,140 @@ pub(super) fn read_call<'a>(p: &mut Parser<'a, '_>) -> R<Vec<ValueId>> {
     Ok(out)
 }
 
-pub(super) mod indices {
-    use super::{Attribute, Extended, Map, Printer, Str, ValueId, format};
-    use alloc::string::String;
-    use alloc::vec::Vec;
+use alloc::string::String;
+use alloc::vec::Vec;
 
-    pub fn read(text: &str) -> Option<(String, Vec<String>)> {
-        let (mut dims, mut syms, mut out) = (Vec::<String>::new(), Vec::<String>::new(), String::new());
-        let b = text.as_bytes();
-        let mut i = 0;
-        let slot = |list: &mut Vec<String>, name: &str| {
-            list.iter().position(|n| n == name).unwrap_or_else(|| {
-                list.push(String::from(name));
-                list.len() - 1
-            })
-        };
-        while i < b.len() {
-            let symbol = text[i..].starts_with("symbol(%");
-            if b[i] != b'%' && !symbol {
-                out.push(char::from(b[i]));
-                i += 1;
-                continue;
-            }
-            if symbol {
-                i += "symbol(".len();
-            }
-            let start = i;
+pub(super) fn indices_read(text: &str) -> Option<(String, Vec<String>)> {
+    let (mut dims, mut syms, mut out) = (Vec::<String>::new(), Vec::<String>::new(), String::new());
+    let b = text.as_bytes();
+    let mut i = 0;
+    let slot = |list: &mut Vec<String>, name: &str| {
+        list.iter().position(|n| n == name).unwrap_or_else(|| {
+            list.push(String::from(name));
+            list.len() - 1
+        })
+    };
+    while i < b.len() {
+        let symbol = text[i..].starts_with("symbol(%");
+        if b[i] != b'%' && !symbol {
+            out.push(char::from(b[i]));
             i += 1;
-            while i < b.len() && (b[i].is_ascii_alphanumeric() || matches!(b[i], b'_' | b'$' | b'.' | b'#')) {
-                i += 1;
-            }
-            let name = &text[start..i];
-            if symbol {
-                if b.get(i) != Some(&b')') {
-                    return None;
-                }
-                i += 1;
-                out.push_str(&format!("s{}", slot(&mut syms, name)));
-            } else {
-                out.push_str(&format!("d{}", slot(&mut dims, name)));
-            }
+            continue;
         }
-        let names = |list: &[String], c: char| (0..list.len()).map(|k| format!("{c}{k}")).collect::<Vec<_>>().join(", ");
-        let body = match syms.is_empty() {
-            true => format!("({}) -> ({out})", names(&dims, 'd')),
-            false => format!("({})[{}] -> ({out})", names(&dims, 'd'), names(&syms, 's')),
-        };
-        Map::try_from(body.as_str()).ok()?;
-        dims.extend(syms);
-        Some((body, dims))
-    }
-
-    pub fn attr<'a>(body: &str, named: Option<String>) -> Attribute<'a> {
-        match named {
-            Some(name) => Attribute::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::Owned(name), body: None, params: Vec::new() }), ty: None },
-            None => Attribute::Builtin { name: Str::Borrowed("affine_map"), body: Str::Owned(format!("<{body}>")), ty: None },
+        if symbol {
+            i += "symbol(".len();
+        }
+        let start = i;
+        i += 1;
+        while i < b.len() && (b[i].is_ascii_alphanumeric() || matches!(b[i], b'_' | b'$' | b'.' | b'#')) {
+            i += 1;
+        }
+        let name = &text[start..i];
+        if symbol {
+            if b.get(i) != Some(&b')') {
+                return None;
+            }
+            i += 1;
+            out.push_str(&format!("s{}", slot(&mut syms, name)));
+        } else {
+            out.push_str(&format!("d{}", slot(&mut dims, name)));
         }
     }
+    let names = |list: &[String], c: char| (0..list.len()).map(|k| format!("{c}{k}")).collect::<Vec<_>>().join(", ");
+    let body = match syms.is_empty() {
+        true => format!("({}) -> ({out})", names(&dims, 'd')),
+        false => format!("({})[{}] -> ({out})", names(&dims, 'd'), names(&syms, 's')),
+    };
+    Map::try_from(body.as_str()).ok()?;
+    dims.extend(syms);
+    Some((body, dims))
+}
 
-    #[inline]
-    pub fn args(map: &Map<'_>, values: &[String]) -> Vec<(String, String)> {
-        let dims = map.dims.iter().map(|d| (String::from(*d), false));
-        let syms = map.syms.iter().flatten().map(|s| (String::from(*s), true));
-        dims.chain(syms).zip(values).map(|((name, symbol), v)| (name, if symbol { format!("symbol({v})") } else { v.clone() })).collect()
-    }
-
-    #[inline]
-    pub fn write(map: &Map<'_>, values: &[String]) -> String {
-        let args = args(map, values);
-        let args: Vec<(&str, &str)> = args.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
-        map.results.iter().map(|e| format!("{}", e.show(&args))).collect::<Vec<_>>().join(", ")
-    }
-
-    #[inline]
-    pub fn texts(p: &Printer<'_, '_>, values: &[ValueId]) -> Vec<String> {
-        values.iter().map(|v| p.value_text(*v)).collect()
+pub(super) fn indices_attr<'a>(body: &str, named: Option<String>) -> Attribute<'a> {
+    match named {
+        Some(name) => Attribute::Extended { ext: alloc::boxed::Box::new(Extended { name: Str::Owned(name), body: None, params: Vec::new() }), ty: None },
+        None => Attribute::Builtin { name: Str::Borrowed("affine_map"), body: Str::Owned(format!("<{body}>")), ty: None },
     }
 }
 
-pub(super) mod bound {
-    use super::{indices, map_body, Attribute, Map, Printer, ValueId};
-    use crate::affine_expr::Expr;
-    use alloc::format;
-    use alloc::string::String;
-    use alloc::vec::Vec;
-    use core::fmt::Write;
+#[inline]
+pub(super) fn indices_args(map: &Map<'_>, values: &[String]) -> Vec<(String, String)> {
+    let dims = map.dims.iter().map(|d| (String::from(*d), false));
+    let syms = map.syms.iter().flatten().map(|s| (String::from(*s), true));
+    dims.chain(syms).zip(values).map(|((name, symbol), v)| (name, if symbol { format!("symbol({v})") } else { v.clone() })).collect()
+}
 
-    pub fn write(p: &Printer<'_, '_>, map: &Attribute<'_>, operands: &[ValueId], pick: &str, alias: &dyn Fn(&str) -> Option<String>) -> Option<String> {
-        let body = map_body(map, alias)?;
-        let m = Map::try_from(body.as_str()).ok()?;
-        let syms = m.syms.as_ref().map_or(0, Vec::len);
-        if m.dims.len() + syms != operands.len() {
-            return None;
-        }
-        match (&*m.results, m.dims.len(), syms) {
-            ([Expr::Const(c)], 0, 0) => Some(format!("{c}")),
-            ([Expr::Id(d)], 1, 0) if *d == m.dims[0] => Some(p.value_text(operands[0])),
-            (results, dims, _) => {
-                let mut out = String::new();
-                if results.len() > 1 {
-                    let _ = write!(out, "{pick} ");
-                }
-                let _ = write!(out, "{map}");
-                let _ = write!(out, "({})", list(p, &operands[..dims]));
-                if syms > 0 {
-                    let _ = write!(out, "[{}]", list(p, &operands[dims..]));
-                }
-                Some(out)
+#[inline]
+pub(super) fn indices_write(map: &Map<'_>, values: &[String]) -> String {
+    let args = indices_args(map, values);
+    let args: Vec<(&str, &str)> = args.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+    map.results.iter().map(|e| format!("{}", e.show(&args))).collect::<Vec<_>>().join(", ")
+}
+
+#[inline]
+pub(super) fn indices_texts(p: &Printer<'_, '_>, values: &[ValueId]) -> Vec<String> {
+    values.iter().map(|v| p.value_text(*v)).collect()
+}
+
+
+use crate::affine_expr::Expr;
+use alloc::format;
+use core::fmt::Write;
+
+pub(super) fn bound_write(p: &Printer<'_, '_>, map: &Attribute<'_>, operands: &[ValueId], pick: &str, alias: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let body = map_body(map, alias)?;
+    let m = Map::try_from(body.as_str()).ok()?;
+    let syms = m.syms.as_ref().map_or(0, Vec::len);
+    if m.dims.len() + syms != operands.len() {
+        return None;
+    }
+    match (&*m.results, m.dims.len(), syms) {
+        ([Expr::Const(c)], 0, 0) => Some(format!("{c}")),
+        ([Expr::Id(d)], 1, 0) if *d == m.dims[0] => Some(p.value_text(operands[0])),
+        (results, dims, _) => {
+            let mut out = String::new();
+            if results.len() > 1 {
+                let _ = write!(out, "{pick} ");
             }
+            let _ = write!(out, "{map}");
+            let _ = write!(out, "({})", list(p, &operands[..dims]));
+            if syms > 0 {
+                let _ = write!(out, "[{}]", list(p, &operands[dims..]));
+            }
+            Some(out)
         }
-    }
-
-    #[inline]
-    fn list(p: &Printer<'_, '_>, vs: &[ValueId]) -> String {
-        vs.iter().map(|v| p.value_text(*v)).collect::<Vec<_>>().join(", ")
-    }
-
-    #[inline]
-    pub fn put(p: &mut Printer<'_, '_>, text: &str) -> core::fmt::Result {
-        p.write_str(text)
-    }
-
-    #[inline]
-    pub fn of_constant<'a>(c: i64, named: &dyn Fn(&str) -> Option<String>) -> Attribute<'a> {
-        let body = format!("() -> ({c})");
-        indices::attr(&body, named(&format!("affine_map<{body}>")))
-    }
-
-    #[inline]
-    pub fn of_operand<'a>(named: &dyn Fn(&str) -> Option<String>) -> Attribute<'a> {
-        let body = String::from("(d0) -> (d0)");
-        indices::attr(&body, named(&format!("affine_map<{body}>")))
     }
 }
+
+#[inline]
+fn list(p: &Printer<'_, '_>, vs: &[ValueId]) -> String {
+    vs.iter().map(|v| p.value_text(*v)).collect::<Vec<_>>().join(", ")
+}
+
+#[inline]
+pub(super) fn bound_put(p: &mut Printer<'_, '_>, text: &str) -> core::fmt::Result {
+    p.write_str(text)
+}
+
+#[inline]
+pub(super) fn bound_of_constant<'a>(c: i64, named: &dyn Fn(&str) -> Option<String>) -> Attribute<'a> {
+    let body = format!("() -> ({c})");
+    indices_attr(&body, named(&format!("affine_map<{body}>")))
+}
+
+#[inline]
+pub(super) fn bound_of_operand<'a>(named: &dyn Fn(&str) -> Option<String>) -> Attribute<'a> {
+    let body = String::from("(d0) -> (d0)");
+    indices_attr(&body, named(&format!("affine_map<{body}>")))
+}
+
 
 pub(super) fn read_bound<'a>(p: &mut Parser<'a, '_>, prefix: &str) -> R<(Attribute<'static>, Vec<ValueId>)> {
     let prefixed = p.eat_kw(prefix);
     if p.at(b'%') {
         let v = p.value()?;
         let named = |t: &str| p.alias_named(t).map(String::from);
-        return Ok((bound::of_operand(&named), alloc::vec![v]));
+        return Ok((bound_of_operand(&named), alloc::vec![v]));
     }
     if p.at(b'#') || p.rest().starts_with("affine_map") {
         let map = p.attr()?;
@@ -210,7 +204,7 @@ pub(super) fn read_bound<'a>(p: &mut Parser<'a, '_>, prefix: &str) -> R<(Attribu
     }
     let c = p.attr()?.int().or_else(|e| p.err(e.0))?;
     let named = |t: &str| p.alias_named(t).map(String::from);
-    Ok((bound::of_constant(i64::try_from(c).unwrap_or_default(), &named), Vec::new()))
+    Ok((bound_of_constant(i64::try_from(c).unwrap_or_default(), &named), Vec::new()))
 }
 
 pub(super) const ATOMIC_RMW_KINDS: [&str; 16] = [
@@ -275,7 +269,7 @@ pub(super) fn read_bounds<'a>(p: &mut Parser<'a, '_>) -> R<(Attribute<'static>, 
             }
         }
     }
-    let Some((body, names)) = indices::read(&flat.join(", ")) else { return p.err("affine.parallel: a bound list") };
+    let Some((body, names)) = indices_read(&flat.join(", ")) else { return p.err("affine.parallel: a bound list") };
     let named = p.alias_named(&format!("affine_map<{body}>")).map(String::from);
     let mut values = Vec::new();
     for n in &names {
@@ -284,7 +278,7 @@ pub(super) fn read_bounds<'a>(p: &mut Parser<'a, '_>) -> R<(Attribute<'static>, 
             None => return p.err("affine.parallel: a bound operand"),
         }
     }
-    Ok((indices::attr(&body, named), values, groups))
+    Ok((indices_attr(&body, named), values, groups))
 }
 
 pub(super) fn top_level(text: &str) -> Vec<&str> {
@@ -305,7 +299,7 @@ pub(super) fn top_level(text: &str) -> Vec<&str> {
 }
 
 pub(super) fn grouped(map: &Map<'_>, values: &[String], groups: &[usize], word: &str) -> String {
-    let args = indices::args(map, values);
+    let args = indices_args(map, values);
     let args: Vec<(&str, &str)> = args.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
     let mut exprs = map.results.iter().map(|e| format!("{}", e.show(&args)));
     let parts: Vec<String> = groups
@@ -320,8 +314,8 @@ pub(super) fn grouped(map: &Map<'_>, values: &[String], groups: &[usize], word: 
 
 /// The affine ops of a custom form of MLIR's C++ over their generated structs: subscripted
 /// memory ops, prefetch and DMA, and index (de)linearization
-pub mod by_hand {
-    use super::{indices, map_body, Map};
+mod by_hand {
+    use super::*;
     use crate::affine;
     use crate::common::{Attribute, FunctionType, NamedAttr, Operation, Str, Template, Type};
     use crate::dialects::hand::{self, by_hand, named, prop, split, visible};
@@ -351,9 +345,9 @@ pub mod by_hand {
         let memref = p.value()?;
         let list = p.group()?;
         let inner = list.get(1..list.len() - 1).unwrap_or_default();
-        let Some((body, names)) = indices::read(inner) else { return p.err("affine index list") };
+        let Some((body, names)) = indices_read(inner) else { return p.err("affine index list") };
         let named = p.alias_named(&format!("affine_map<{body}>")).map(String::from);
-        let map = indices::attr(&body, named);
+        let map = indices_attr(&body, named);
         let mut operands = Vec::new();
         for n in &names {
             match p.value_named(n) {
@@ -374,9 +368,9 @@ pub mod by_hand {
         if m.dims.len() + m.syms.as_ref().map_or(0, Vec::len) != operands.len() {
             return None;
         }
-        let texts = indices::texts(p, operands);
-        let list = indices::write(&m, &texts);
-        (indices::read(&list) == Some((body, texts))).then(|| format!("[{list}]"))
+        let texts = indices_texts(p, operands);
+        let list = indices_write(&m, &texts);
+        (indices_read(&list) == Some((body, texts))).then(|| format!("[{list}]"))
     }
 
     fn finish<'a>(p: &mut Parser<'a, '_>, name: &'static str, operands: Vec<ValueId>, props: Vec<NamedAttr<'a>>, dict: Vec<NamedAttr<'a>>, ty: FunctionType<'a>) -> R<Operation<'a>> {
@@ -681,4 +675,9 @@ pub mod by_hand {
             p.loc(&op.loc)
         })())
     }
+}
+
+/// The ops of the dialect read and written by hand
+pub(crate) fn hand_templates() -> alloc::vec::Vec<crate::Template> {
+    by_hand::templates()
 }

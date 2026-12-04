@@ -29,9 +29,9 @@ impl Print for Load<'_> {
                     m.syms.as_ref().is_none_or(Vec::is_empty) &&
                         m.dims.len() == self.indices.len());
         let Some(map) = shown else { return self.print_generic(p); };
-        let texts = indices::texts(p, &self.indices);
-        let list = indices::write(&map, &texts);
-        if indices::read(&list) !=
+        let texts = indices_texts(p, &self.indices);
+        let list = indices_write(&map, &texts);
+        if indices_read(&list) !=
                 Some((body.clone().unwrap_or_default(), texts)) {
             return self.print_generic(p);
         }
@@ -50,10 +50,10 @@ impl Parse for Load<'_> {
         let list = p.group()?;
         let inner = list.get(1..list.len() - 1).unwrap_or_default();
         let Some((body, names)) =
-            indices::read(inner) else { return p.err("affine index list") };
+            indices_read(inner) else { return p.err("affine index list") };
         let named =
             p.alias_named(&format!("affine_map<{body}>")).map(String::from);
-        let map = indices::attr(&body, named);
+        let map = indices_attr(&body, named);
         let attrs = p.opt_dict()?;
         p.expect(":")?;
         let memref_ty = p.ty()?;
