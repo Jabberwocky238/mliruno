@@ -10,6 +10,7 @@ use mlircontext::OperationState;
 /// type once
 #[mlir::op(
     "smt.eq",
+    verifier,
     custom,
     results(result),
     traits(
@@ -50,6 +51,18 @@ impl<'a> Parse<'a> for EqOp<'a> {
         let op = EqOp { ..Default::default() };
         let state = EqOp::state(p, EqOpParts { inputs: __inputs, inputs_ty: __inputs_ty, result: __result }, __attrs, __loc);
         Ok((op, state))
+    }
+}
+
+impl<'a> crate::VerifyOp<'a> for EqOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if ssa.operands(op).len() < 2 {
+                return Err(alloc::format!("'inputs' must have at least size 2, but got {}", ssa.operands(op).len()));
+            }
+            Ok(())
+        })
     }
 }
 

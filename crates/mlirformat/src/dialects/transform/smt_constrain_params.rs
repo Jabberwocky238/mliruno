@@ -1,6 +1,5 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
-use super::_verify::Transform as Rules;
 
 /// `transform.smt.constrain_params`: Express contraints on params interpreted as symbolic values
 ///
@@ -48,7 +47,7 @@ pub struct ConstrainParamsOp<'a> {
 impl<'a> crate::VerifyOp<'a> for ConstrainParamsOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            if let Some((_, args)) = Rules::body(v, op, 0)
+            if let Some((_, args)) = body(v.ssa(), op, 0)
                 && args != v.ssa().operands(op).len()
             {
                 return Err("must have the same number of block arguments as operands".into());

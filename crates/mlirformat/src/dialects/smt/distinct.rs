@@ -7,6 +7,7 @@ use mlircontext::OperationState;
 /// `smt.distinct %a, %b : t`, as `smt.eq`
 #[mlir::op(
     "smt.distinct",
+    verifier,
     custom,
     results(result),
     traits(
@@ -47,6 +48,18 @@ impl<'a> Parse<'a> for DistinctOp<'a> {
         let op = DistinctOp { ..Default::default() };
         let state = DistinctOp::state(p, DistinctOpParts { inputs: __inputs, inputs_ty: __inputs_ty, result: __result }, __attrs, __loc);
         Ok((op, state))
+    }
+}
+
+impl<'a> crate::VerifyOp<'a> for DistinctOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            if ssa.operands(op).len() < 2 {
+                return Err(alloc::format!("'inputs' must have at least size 2, but got {}", ssa.operands(op).len()));
+            }
+            Ok(())
+        })
     }
 }
 

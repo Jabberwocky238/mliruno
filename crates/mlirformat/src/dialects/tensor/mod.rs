@@ -51,7 +51,6 @@ mod scatter;
 pub use scatter::*;
 mod splat;
 pub use splat::*;
-mod _verify;
 mod r#yield;
 pub use r#yield::*;
 

@@ -1,6 +1,5 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
-use super::_verify::Transform as Rules;
 
 /// `transform.foreach`: Executes the body for each element of the payload
 ///
@@ -58,7 +57,7 @@ pub struct ForeachOp<'a> {
 impl<'a> crate::VerifyOp<'a> for ForeachOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            if let Some((_, args)) = Rules::body(v, op, 0)
+            if let Some((_, args)) = body(v.ssa(), op, 0)
                 && args != v.ssa().operands(op).len()
             {
                 return Err("expects the same number of targets as the body has block arguments".into());

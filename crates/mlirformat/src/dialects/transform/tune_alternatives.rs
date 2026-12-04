@@ -1,7 +1,5 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
-use super::_verify::Transform as Rules;
-use super::_verify::YIELD_COUNT;
 
 /// `transform.tune.alternatives`: Represents a choice among its regions, i.e. sub-schedules
 ///
@@ -36,9 +34,9 @@ impl<'a> crate::VerifyOp<'a> for TuneAlternativesOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
             for r in 0..v.ssa().regions(op).len() {
-                if let Some((Some(t), _)) = Rules::body(v, op, r)
-                    && t.name == "transform.yield"
-                    && t.operands.len() != v.ssa().results(op).len()
+                if let Some((Some(t), _)) = body(v.ssa(), op, r)
+                    && v.ssa().name(t) == "transform.yield"
+                    && v.ssa().operands(t).len() != v.ssa().results(op).len()
                 {
                     return Err(YIELD_COUNT.into());
                 }
