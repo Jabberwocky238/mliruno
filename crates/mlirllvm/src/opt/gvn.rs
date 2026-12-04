@@ -10,16 +10,18 @@
 //!
 //! Not (yet): PRE (scalar or of loads: a partially available value stays), branches on a
 //! constant (their dead blocks), loads of another type than what was stored (coercion), calls
-//! (each its own value; any call may write), `llvm.assume`, MemorySSA.
+//! (each its own value; any call but a pure intrinsic may write), `llvm.assume`, MemorySSA,
+//! translating an address through phis.
 
 use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::hash::{Hash, Hasher};
 
+use super::basicaa::Alias;
 use super::dom::DomTree;
 use super::earlycse::{Fnv, and_flags, finverse, fswapped, unflagged};
-use super::simplify::{Query, removable, simplify};
+use super::simplify::{Query, pure_call, removable, simplify};
 use super::simplifycfg::{Preds, merge_into_predecessor, phis};
 use super::uses::Uses;
 use super::{Context, FunctionPass};
@@ -149,13 +151,6 @@ enum Dep {
     Other,
 }
 
-#[derive(PartialEq)]
-enum Alias {
-    No,
-    May,
-    Partial,
-    Must,
-}
 
 fn is_unordered(volatile: bool, atomic: &Option<crate::ir::Atomic>) -> bool {
     !volatile && atomic.as_ref().is_none_or(|a| a.ordering == Ordering::Unordered)
@@ -423,48 +418,19 @@ impl State<'_> {
         true
     }
 
-    /// The object a pointer is into, and its offset there when known.
-    fn decompose(&self, f: &Function, p: &Value) -> (Value, Option<i64>) {
+    /// The object a pointer is into.
+    fn object(&self, f: &Function, p: &Value) -> Value {
         let mut p = p.clone();
-        let mut off = Some(0i64);
         while let Value::Inst(i) = p {
             let inst = f.inst(i);
-            let Op::Gep { elem, .. } = &inst.op else { break };
-            let consts: Option<Vec<i64>> = inst.args[1..].iter().map(|a| a.as_const().and_then(super::fold::int).map(|(w, v)| crate::ir::sign_extend(v, w) as i64)).collect();
-            off = match (off, consts.and_then(|c| self.layout.offset(elem, &c).ok())) {
-                (Some(o), Some((d, _))) => Some(o.wrapping_add(d)),
-                _ => None,
-            };
+            let Op::Gep { .. } = &inst.op else { break };
             p = inst.args[0].clone();
         }
-        (p, off)
+        p
     }
 
-    /// BasicAA's answer for two accesses (a pointer and how many bytes), what it is sure of.
     fn alias(&self, f: &Function, p: &Value, ps: u64, q: &Value, qs: u64) -> Alias {
-        if p == q {
-            return Alias::Must;
-        }
-        let (a, ao) = self.decompose(f, p);
-        let (b, bo) = self.decompose(f, q);
-        if a == b {
-            return match (ao, bo) {
-                (Some(x), Some(y)) if x == y && ps == qs => Alias::Must,
-                (Some(x), Some(y)) if x.wrapping_add(ps as i64) <= y || y.wrapping_add(qs as i64) <= x => Alias::No,
-                (Some(_), Some(_)) => Alias::Partial,
-                _ => Alias::May,
-            };
-        }
-        let identified = |v: &Value| match v {
-            Value::Inst(i) => matches!(f.inst(*i).op, Op::Alloca { .. }),
-            Value::Const(c) => matches!(c.kind, ConstKind::Global(_)),
-            Value::Arg(_) => false,
-        };
-        let local = |v: &Value| matches!(v, Value::Inst(i) if matches!(f.inst(*i).op, Op::Alloca { .. }));
-        if (identified(&a) && identified(&b)) || (matches!(a, Value::Arg(_)) && local(&b)) || (matches!(b, Value::Arg(_)) && local(&a)) {
-            return Alias::No;
-        }
-        Alias::May
+        super::basicaa::alias(f, self.layout, p, ps, q, qs)
     }
 
     /// MemDep's `getPointerDependencyFrom` for a load of `size` bytes at `ptr`, from the
@@ -514,12 +480,14 @@ impl State<'_> {
                     }
                 }
                 Op::Alloca { .. } => {
-                    if self.decompose(f, ptr).0 == Value::Inst(j) {
+                    if self.object(f, ptr) == Value::Inst(j) {
                         return Dep::Def(j);
                     }
                 }
                 Op::Select(_) if *ptr == Value::Inst(j) => return Dep::Def(j),
                 Op::Fence(a) if a.ordering == Ordering::Release => {}
+                // touches no memory
+                Op::Call(_) if pure_call(inst) => {}
                 Op::Call(_) | Op::Invoke { .. } | Op::AtomicRmw { .. } | Op::CmpXchg { .. } | Op::Fence(_) | Op::VaArg => return Dep::Clobber,
                 _ => {}
             }
@@ -591,11 +559,14 @@ impl State<'_> {
             if core::mem::replace(&mut seen[p.0 as usize], true) {
                 continue;
             }
-            if !self.dt.is_reachable(p) || defined_in(p) {
+            if !self.dt.is_reachable(p) {
                 return None;
             }
             match self.scan(f, p, None, ptr, size, matches!(f.inst(i).op, Op::Load { atomic: Some(_), .. })) {
                 Dep::Def(d) => deps.push((p, d)),
+                // past a block the address is made in it would need translating (LLVM's
+                // `PHITransAddr`)
+                Dep::NonLocal if defined_in(p) => return None,
                 Dep::NonLocal => work.extend(self.dt.preds(p).iter().copied()),
                 Dep::Clobber | Dep::Other => return None,
             }
@@ -802,5 +773,10 @@ mod tests {
     #[test]
     fn loads() {
         check("gvn", include_str!("../../tests/opt/gvn/loads.ll"), include_str!("../../tests/opt/gvn/loads.expected.ll"));
+    }
+
+    #[test]
+    fn alias() {
+        check("gvn", include_str!("../../tests/opt/gvn/alias.ll"), include_str!("../../tests/opt/gvn/alias.expected.ll"));
     }
 }

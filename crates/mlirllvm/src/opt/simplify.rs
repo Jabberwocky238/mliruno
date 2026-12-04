@@ -966,7 +966,7 @@ const PURE_INTRINSICS: &[&str] = &[
 ];
 
 /// Whether a call is of one of [`PURE_INTRINSICS`].
-fn pure_call(inst: &Inst) -> bool {
+pub(super) fn pure_call(inst: &Inst) -> bool {
     match (&inst.op, inst.args.first()) {
         (Op::Call(_), Some(Value::Const(Constant { kind: ConstKind::Global(n), .. }))) => n
             .strip_prefix("llvm.")

@@ -10,6 +10,7 @@
 //! Each pass is one file, its tests the output of LLVM 23.1.5's `opt -passes=<pass>` on the
 //! inputs under `tests/opt/<pass>/` (`scripts/opt/expect.sh` writes the expected files).
 
+mod basicaa;
 mod dom;
 mod earlycse;
 mod fold;
