@@ -3067,6 +3067,8 @@ const STRUCT_ORDER: &[(&str, &[&str])] = &[
     ),
     ("#llvm.tbaa_tag", &["base_type", "access_type", "offset", "constant"]),
     ("#gpu.loop_dim_map", &["processor", "map", "bound"]),
+    ("#nvvm.target", &["O", "triple", "chip", "features", "flags", "link", "verifyTarget"]),
+    ("#rocdl.target", &["O", "triple", "chip", "features", "abi", "flags", "link"]),
     // a DictionaryAttr's entries, by name
     ("#xegpu.mem_layout", &["block", "stride"]),
 ];
@@ -3078,6 +3080,8 @@ const STRUCT_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
     ("#llvm.vec_type_hint", &[("is_signed", "false")]),
     ("#llvm.dereferenceable", &[("mayBeNull", "false")]),
     ("#acc.declare", &[("implicit", "false")]),
+    ("#nvvm.target", &[("O", "2"), ("triple", "\"nvptx64-nvidia-cuda\""), ("chip", "\"sm_75\""), ("features", "\"\""), ("verifyTarget", "true")]),
+    ("#rocdl.target", &[("O", "2"), ("triple", "\"amdgcn-amd-amdhsa\""), ("chip", "\"gfx900\""), ("features", "\"\""), ("abi", "\"600\"")]),
     ("#spirv.resource_limits", &[("max_compute_shared_memory_size", "16384"), ("max_compute_workgroup_invocations", "128"), ("subgroup_size", "32")]),
     ("#omp.atomic_control", &[("ignore_denormal_mode", "false"), ("fine_grained_memory", "false"), ("remote_memory", "false")]),
     (
@@ -3131,6 +3135,26 @@ fn canonical_struct_params(text: &str) -> String {
                         }
                     }
                     pairs.sort_by_key(|(k, _)| *k);
+                    // a parameter at its default not printed; a dictionary's entries by name
+                    let defaults = STRUCT_DEFAULTS.iter().find(|(n, _)| head[word_start - 1..] == **n).map_or(&[][..], |(_, d)| *d);
+                    let split = |e: &str| top_level_eq(e).map(|at| (String::from(e[..at].trim()), String::from(e[at + 1..].trim())));
+                    pairs.retain(|(_, e)| !split(e).is_some_and(|(k, v)| defaults.iter().any(|(n, d)| *n == k && *d == v)));
+                    for (_, e) in &mut pairs {
+                        if let Some((k, v)) = split(e)
+                            && let Some(dict) = v.strip_prefix('{').and_then(|d| d.strip_suffix('}'))
+                        {
+                            let mut items: Vec<&str> = top_level_split(dict).into_iter().map(str::trim).filter(|x| !x.is_empty()).collect();
+                            let key = |x: &str| String::from(top_level_eq(x).map_or(x, |at| x[..at].trim()));
+                            items.sort_by_key(|x| key(x));
+                            *e = format!("{k} = {{{}}}", items.join(", "));
+                        }
+                    }
+                    // every parameter at its default: the optional group `(`<` struct(..) `>`)?` not printed
+                    if pairs.is_empty() && !defaults.is_empty() {
+                        out.push_str(&text[from..i]);
+                        (i, from) = (end, end);
+                        continue;
+                    }
                     out.push_str(&text[from..=i]);
                     let parts: Vec<String> = pairs.iter().map(|(_, e)| canonical_struct_params(e)).collect();
                     out.push_str(&parts.join(", "));
