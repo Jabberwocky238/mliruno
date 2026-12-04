@@ -5,7 +5,7 @@
 //! the drivers read it back ([`Rewriter::take_changes`]).
 
 use alloc::vec::Vec;
-use mlircontext::{At, BlockId, Contains, Registry, Mapping, OperationState, OpId, RegionId, Str, Type, ValueId, SSA};
+use mlircontext::{At, Attribute, BlockId, Contains, Mapping, OpId, OperationState, RegionId, Registry, Str, Type, ValueId, SSA};
 
 use crate::analysis::is_trivially_dead;
 
@@ -517,6 +517,225 @@ impl<'a, O: Registry, P: Patterns<'a, O>> Selection<'a, O, P> {
     }
 }
 
+// ---- folding, canonicalization, constants: static, by type lists ----
+//
+// mlirpass defines these traits and implements them for the ops of mlirformat (a trait of this
+// crate on a type of another: the orphan rule allows it). An op folds (`Fold`) and has
+// canonicalization patterns (`Canonicalize`); a dialect says which of its ops do and how it makes
+// constants (`DialectRewrites`, type lists of ops); a registry says its dialects (`Rewrites`, a
+// type list of dialects: mlirformat's `Registry::Dialects`). Every step is a type: no function
+// pointer, no macro, no dynamic dispatch.
+
+/// One result of a fold: a value already there, or a constant to make
+#[derive(Debug, Clone, PartialEq)]
+pub enum Folded<'a> {
+    Value(ValueId),
+    Attr(Attribute<'a>),
+}
+
+/// What a fold gives: one per result of the op
+pub type Folds<'a> = Vec<Folded<'a>>;
+
+/// The constant value of each operand of an op, where it has one (upstream's fold adaptor)
+pub type Operands<'o, 'a> = &'o [Option<Attribute<'a>>];
+
+/// An op that folds (upstream `hasFolder`): from the op and the constant values of its operands,
+/// its results without the op (`None`: it does not fold). A constant-like op folds to its value:
+/// that is how the values of the operands of others are known.
+pub trait Fold<'a> {
+    fn fold<O: Registry>(&self, ssa: &SSA<'a, O>, op: OpId, operands: Operands<'_, 'a>) -> Option<Folds<'a>>;
+}
+
+/// An op with canonicalization patterns (upstream `hasCanonicalizer`), for registry `O`
+pub trait Canonicalize<'a, O> {
+    type Patterns: Patterns<'a, O>;
+}
+
+/// How a dialect makes a constant op of value `value` and type `ty` at the rewriter's insertion
+/// point (upstream `Dialect::materializeConstant`); `None`: it cannot
+pub trait Materialize<'a, O> {
+    fn materialize(r: &mut Rewriter<'_, 'a, O>, value: &Attribute<'a>, ty: &Type<'a>) -> Option<ValueId>;
+}
+
+/// The constants of a dialect that makes none
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct NoConstants;
+
+impl<'a, O> Materialize<'a, O> for NoConstants {
+    #[inline]
+    fn materialize(_: &mut Rewriter<'_, 'a, O>, _: &Attribute<'a>, _: &Type<'a>) -> Option<ValueId> {
+        None
+    }
+}
+
+/// A type list of ops that fold: `()`, `(T, Rest)`
+pub trait FoldList<'a, O> {
+    /// The fold of `op` if it is one of the list (`None`: it is not; `Some(None)`: it is and
+    /// does not fold)
+    fn fold(ssa: &SSA<'a, O>, op: OpId, operands: Operands<'_, 'a>) -> Option<Option<Folds<'a>>>;
+}
+
+impl<'a, O> FoldList<'a, O> for () {
+    #[inline]
+    fn fold(_: &SSA<'a, O>, _: OpId, _: Operands<'_, 'a>) -> Option<Option<Folds<'a>>> {
+        None
+    }
+}
+
+impl<'a, O: Registry + Contains<T>, T: Fold<'a>, Rest: FoldList<'a, O>> FoldList<'a, O> for (T, Rest) {
+    #[inline]
+    fn fold(ssa: &SSA<'a, O>, op: OpId, operands: Operands<'_, 'a>) -> Option<Option<Folds<'a>>> {
+        match ssa.get::<T>(op) {
+            Some(x) => Some(x.fold(ssa, op, operands)),
+            None => Rest::fold(ssa, op, operands),
+        }
+    }
+}
+
+/// mlirpass's side of a dialect, for registry `O`: its ops that fold, the canonicalization
+/// patterns of its ops, and how it makes constants. Written once per dialect, in the dialect's
+/// `mod.rs` of mlirpass.
+pub trait DialectRewrites<'a, O> {
+    type Folds: FoldList<'a, O>;
+    type Canonicalizations: Patterns<'a, O>;
+    type Constants: Materialize<'a, O>;
+}
+
+/// A type list of dialects: `()`, `(D, Rest)`
+pub trait DialectList<'a, O> {
+    /// The canonicalization patterns of every dialect of the list
+    type Patterns: Patterns<'a, O>;
+
+    /// Folds `op` by the dialect of the list that has it, its constants made by that dialect;
+    /// whether it folded
+    fn try_fold(r: &mut Rewriter<'_, 'a, O>, op: OpId, operands: Operands<'_, 'a>) -> bool;
+
+    /// The value of constant-like `op`, by the dialect that has it
+    fn constant(ssa: &SSA<'a, O>, op: OpId) -> Option<Attribute<'a>>;
+}
+
+impl<'a, O> DialectList<'a, O> for () {
+    type Patterns = ();
+
+    #[inline]
+    fn try_fold(_: &mut Rewriter<'_, 'a, O>, _: OpId, _: Operands<'_, 'a>) -> bool {
+        false
+    }
+
+    #[inline]
+    fn constant(_: &SSA<'a, O>, _: OpId) -> Option<Attribute<'a>> {
+        None
+    }
+}
+
+impl<'a, O: Registry, D: DialectRewrites<'a, O>, Rest: DialectList<'a, O>> DialectList<'a, O> for (D, Rest) {
+    type Patterns = BothPatterns<D::Canonicalizations, Rest::Patterns>;
+
+    fn try_fold(r: &mut Rewriter<'_, 'a, O>, op: OpId, operands: Operands<'_, 'a>) -> bool {
+        match D::Folds::fold(r.ssa, op, operands) {
+            Some(Some(folds)) => apply_fold::<O, D::Constants>(r, op, folds),
+            Some(None) => false,
+            None => Rest::try_fold(r, op, operands),
+        }
+    }
+
+    fn constant(ssa: &SSA<'a, O>, op: OpId) -> Option<Attribute<'a>> {
+        match D::Folds::fold(ssa, op, &[]) {
+            Some(Some(folds)) => match folds.as_slice() {
+                [Folded::Attr(a)] => Some(a.clone()),
+                _ => None,
+            },
+            Some(None) => None,
+            None => Rest::constant(ssa, op),
+        }
+    }
+}
+
+/// What the rewriting passes need of a registry: its dialects (mlirformat's `Registry::Dialects`
+/// once mlirpass is on the mlirformat that has it)
+pub trait Rewrites<'a>: Registry {
+    type Dialects: DialectList<'a, Self>;
+}
+
+/// The value of a constant-like op (what it folds to), if it is one (upstream `m_Constant`)
+pub fn constant_value<'a, O: Rewrites<'a>>(ssa: &SSA<'a, O>, op: OpId) -> Option<Attribute<'a>> {
+    if !ssa.spec(op).traits.set.constant_like {
+        return None;
+    }
+    O::Dialects::constant(ssa, op)
+}
+
+/// The constant value of each operand of `op`, where its definition is constant-like
+pub fn operand_constants<'a, O: Rewrites<'a>>(ssa: &SSA<'a, O>, op: OpId) -> Vec<Option<Attribute<'a>>> {
+    ssa.operands(op).iter().map(|v| ssa.defining_op(*v).and_then(|d| constant_value(ssa, d))).collect()
+}
+
+/// Folds `op`: its results replaced by the values of its fold, constants made before it by its
+/// dialect; whether it folded. A constant stays (it is what others fold to), and an op that folds
+/// to its own results is left as is.
+pub fn try_fold<'a, O: Rewrites<'a>>(r: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+    if r.ssa.spec(op).traits.set.constant_like {
+        return false;
+    }
+    let operands = operand_constants(r.ssa, op);
+    O::Dialects::try_fold(r, op, &operands)
+}
+
+fn apply_fold<'a, O: Registry, M: Materialize<'a, O>>(r: &mut Rewriter<'_, 'a, O>, op: OpId, folds: Folds<'a>) -> bool {
+    let results: Vec<ValueId> = r.ssa.results(op).to_vec();
+    if folds.len() != results.len() || folds.iter().zip(&results).all(|(f, v)| *f == Folded::Value(*v)) {
+        return false;
+    }
+    let saved = r.at.replace(At::Before(op));
+    let mut with = Vec::with_capacity(folds.len());
+    for (f, v) in folds.into_iter().zip(&results) {
+        match f {
+            Folded::Value(x) => with.push(x),
+            Folded::Attr(a) => {
+                let ty = r.ssa.value_type(*v).clone();
+                match M::materialize(r, &a, &ty) {
+                    Some(x) => with.push(x),
+                    None => {
+                        r.at = saved;
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    r.at = saved;
+    r.replace_op(op, &with);
+    true
+}
+
+/// What the greedy driver folds with: [`Folding`] for a registry with [`Rewrites`], or
+/// [`NoFolding`]
+pub trait Folder<'a, O> {
+    fn try_fold(r: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool;
+}
+
+/// Folds each op by its dialect
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Folding;
+
+impl<'a, O: Rewrites<'a>> Folder<'a, O> for Folding {
+    #[inline]
+    fn try_fold(r: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        try_fold(r, op)
+    }
+}
+
+/// Folds nothing
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct NoFolding;
+
+impl<'a, O> Folder<'a, O> for NoFolding {
+    #[inline]
+    fn try_fold(_: &mut Rewriter<'_, 'a, O>, _: OpId) -> bool {
+        false
+    }
+}
+
 /// How the greedy driver runs (upstream `GreedyRewriteConfig`)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GreedyConfig {
@@ -568,9 +787,10 @@ impl Worklist {
     }
 }
 
-/// Applies `patterns` to the ops inside `root` (not `root` itself) until none applies, as
-/// upstream's `applyPatternsGreedily` on its regions. Whether anything changed.
-pub fn apply_greedily<'a, O: Registry, P: Patterns<'a, O>>(ssa: &mut SSA<'a, O>, root: OpId, patterns: &Selection<'a, O, P>, config: &GreedyConfig) -> Result<bool, NotConverged> {
+/// Applies `patterns` to the ops inside `root` (not `root` itself) until none applies, each op
+/// folded by `F` before its patterns, as upstream's `applyPatternsGreedily` on its regions.
+/// Whether anything changed.
+pub fn apply_greedily<'a, O: Registry, P: Patterns<'a, O>, F: Folder<'a, O>>(ssa: &mut SSA<'a, O>, root: OpId, patterns: &Selection<'a, O, P>, config: &GreedyConfig) -> Result<bool, NotConverged> {
     let mut changed = false;
     let mut rewrites = 0u64;
     for iteration in 0..config.max_iterations.max(1) {
@@ -594,7 +814,7 @@ pub fn apply_greedily<'a, O: Registry, P: Patterns<'a, O>>(ssa: &mut SSA<'a, O>,
                 r.erase_op(op);
             } else {
                 r.set_before(op);
-                if !patterns.apply_one(&mut r, op) {
+                if !F::try_fold(&mut r, op) && !patterns.apply_one(&mut r, op) {
                     continue;
                 }
                 rewrites += 1;

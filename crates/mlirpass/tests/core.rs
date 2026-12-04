@@ -5,7 +5,7 @@ mod toy;
 
 use mlircontext::{At, BlockId, Error, OperationState, OpId, Str, Type, ValueId, SSA};
 use mlircontext::Contains;
-use mlirpass::{apply_greedily, check_unique, parse, walk_and_apply, BothPatterns, Change, Dominance, GreedyConfig, Options, Pass, PassManager, Pattern, Rewriter, Selection, Verify};
+use mlirpass::{apply_greedily, check_unique, Folding, NoFolding, parse, walk_and_apply, BothPatterns, Change, Dominance, GreedyConfig, Options, Pass, PassManager, Pattern, Rewriter, Selection, Verify};
 use moremath::{Executor, ThreadMulti, ThreadSingle};
 use toy::*;
 
@@ -163,10 +163,10 @@ fn greedy_folds_to_a_fixed_point_and_erases_the_dead() {
     sums(&mut ssa, entries[0]);
     let p = ssa.create(Print, OperationState::default().operand(ssa.result(ssa.first_op(entries[0]).unwrap(), 0)));
     ssa.insert(p, At::Before(ssa.last_op(entries[0]).unwrap()));
-    assert_eq!(apply_greedily(&mut ssa, m, &folds(), &GreedyConfig::default()), Ok(true));
+    assert_eq!(apply_greedily::<_, _, NoFolding>(&mut ssa, m, &folds(), &GreedyConfig::default()), Ok(true));
     // the printed constant stays (print writes); the rest folds into one, made where the last add was
     assert_eq!(show(&ssa, entries[0]), "const 1; const 6; print; ret");
-    assert_eq!(apply_greedily(&mut ssa, m, &folds(), &GreedyConfig::default()), Ok(false));
+    assert_eq!(apply_greedily::<_, _, NoFolding>(&mut ssa, m, &folds(), &GreedyConfig::default()), Ok(false));
 }
 
 #[test]
@@ -175,14 +175,14 @@ fn greedy_bottom_up_and_with_a_rewrite_limit() {
     let (m, entries) = module(&mut ssa, &["f"]);
     sums(&mut ssa, entries[0]);
     let up = GreedyConfig { top_down: false, ..GreedyConfig::default() };
-    assert_eq!(apply_greedily(&mut ssa, m, &folds(), &up), Ok(true));
+    assert_eq!(apply_greedily::<_, _, NoFolding>(&mut ssa, m, &folds(), &up), Ok(true));
     assert_eq!(show(&ssa, entries[0]), "const 6; ret");
 
     let mut ssa = Ir::new();
     let (m, entries) = module(&mut ssa, &["f"]);
     sums(&mut ssa, entries[0]);
     let once = GreedyConfig { max_rewrites: Some(1), erase_dead: false, ..GreedyConfig::default() };
-    assert_eq!(apply_greedily(&mut ssa, m, &folds(), &once), Ok(true));
+    assert_eq!(apply_greedily::<_, _, NoFolding>(&mut ssa, m, &folds(), &once), Ok(true));
     assert_eq!(ssa.block_ops(entries[0]).filter(|o| ssa.is::<Add>(*o)).count(), 1);
 }
 
@@ -197,7 +197,7 @@ fn patterns_are_tried_by_benefit_whatever_the_order_of_the_set() {
     let mut ssa = Ir::new();
     let (m, entries) = module(&mut ssa, &["f"]);
     sums(&mut ssa, entries[0]);
-    apply_greedily(&mut ssa, m, &other, &GreedyConfig::default()).unwrap();
+    apply_greedily::<_, _, NoFolding>(&mut ssa, m, &other, &GreedyConfig::default()).unwrap();
     assert_eq!(show(&ssa, entries[0]), "const 0; ret");
     let without: Selection<'_, Toy<'_>, (FoldAdd, (ToZero, ()))> = Selection::filtered(|n| n != "to-zero");
     assert_eq!(without.names(), ["fold-add"]);
@@ -229,7 +229,7 @@ fn a_pattern_that_never_settles_does_not_converge() {
     let v = konst(&mut ssa, At::End(entries[0]), 1);
     ret(&mut ssa, At::End(entries[0]), &[v]);
     let f = ssa.block_parent_op(entries[0]).unwrap();
-    let err = apply_greedily(&mut ssa, f, &ps, &GreedyConfig { max_iterations: 3, ..GreedyConfig::default() }).unwrap_err();
+    let err = apply_greedily::<_, _, NoFolding>(&mut ssa, f, &ps, &GreedyConfig { max_iterations: 3, ..GreedyConfig::default() }).unwrap_err();
     assert_eq!(err.iterations, 3);
 }
 
@@ -253,7 +253,7 @@ impl<'a, X: Executor + Sync> Pass<'a, Toy<'a>, X> for FoldPass {
 
     fn run(ssa: &mut Ir<'a>, op: OpId, o: &Options<'_>, _: &X) -> Result<(), Error> {
         let config = GreedyConfig { max_iterations: o.value("max-iterations", 10)?, ..GreedyConfig::default() };
-        apply_greedily(ssa, op, &folds(), &config).map_err(|e| Error(e.to_string()))?;
+        apply_greedily::<_, _, NoFolding>(ssa, op, &folds(), &config).map_err(|e| Error(e.to_string()))?;
         Ok(())
     }
 }
@@ -418,4 +418,44 @@ fn dominance_in_a_diamond_and_across_regions() {
     let mb = ssa.blocks(ssa.region(m, 0))[0];
     assert!(d.dominates_block(&ssa, mb, join));
     assert!(!d.dominates_block(&ssa, join, mb));
+}
+
+#[test]
+fn greedy_folds_by_the_dialects_and_makes_constants_by_them() {
+    let mut ssa = Ir::new();
+    let (m, entries) = module(&mut ssa, &["f"]);
+    let b = entries[0];
+    let (x, zero) = (konst(&mut ssa, At::End(b), 4), konst(&mut ssa, At::End(b), 0));
+    let p = ssa.create(Print, OperationState::default().operand(x));
+    ssa.insert(p, At::End(b));
+    let arg = ssa.add_arg(b, i64(), None);
+    let s = add(&mut ssa, At::End(b), arg, zero);
+    let t = add(&mut ssa, At::End(b), x, x);
+    ret(&mut ssa, At::End(b), &[s, t]);
+    let none: Selection<'_, Toy<'_>, ()> = Selection::all();
+    assert_eq!(apply_greedily::<_, _, Folding>(&mut ssa, m, &none, &GreedyConfig::default()), Ok(true));
+    // `arg + 0` is `arg`; `4 + 4` a new constant 8 made by toy's materializer
+    let r = ssa.last_op(b).unwrap();
+    assert_eq!(ssa.operand(r, 0), arg);
+    assert_eq!(show(&ssa, b), "const 4; print; const 8; ret");
+}
+
+#[test]
+fn canonicalize_takes_every_dialects_patterns_and_folds() {
+    let mut ssa = Ir::new();
+    let (m, entries) = module(&mut ssa, &["f"]);
+    let b = entries[0];
+    let k = konst(&mut ssa, At::End(b), 5);
+    let arg = ssa.add_arg(b, i64(), None);
+    let s = add(&mut ssa, At::End(b), k, arg);
+    ret(&mut ssa, At::End(b), &[s]);
+    type Up = mlirpass::Transforms;
+    let pm = parse::<Toy<'_>, ThreadSingle, Up, mlirpass::NoVerify>("toy.module(canonicalize{fold=false})").unwrap();
+    pm.run(&mut ssa, m, &ThreadSingle).unwrap();
+    // the constant moved to the right
+    let sum = ssa.defining_op(ssa.operand(ssa.last_op(b).unwrap(), 0)).unwrap();
+    assert_eq!(ssa.operand(sum, 0), arg);
+    assert!(parse::<Toy<'_>, ThreadSingle, Up, mlirpass::NoVerify>("toy.module(canonicalize{region-simplify=odd})").is_ok());
+    let bad = parse::<Toy<'_>, ThreadSingle, Up, mlirpass::NoVerify>("toy.module(canonicalize{region-simplify=odd})").unwrap();
+    assert!(bad.run(&mut ssa, m, &ThreadSingle).is_err());
 }
