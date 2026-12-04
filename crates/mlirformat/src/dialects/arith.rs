@@ -1,8 +1,17 @@
-use core::fmt::{self, Write};
-
-use serde::{Deserialize, Serialize};
-
-use crate::{Attribute, Op, Parse, Print, Parser, Printer, R, Type, ValueId, mlir};
+use core::fmt;
+use core::fmt::Write;
+use serde::Deserialize;
+use serde::Serialize;
+use crate::Attribute;
+use crate::Op;
+use crate::Parse;
+use crate::Print;
+use crate::Parser;
+use crate::Printer;
+use crate::R;
+use crate::Type;
+use crate::ValueId;
+use crate::mlir;
 
 macro_rules! binops {
     ($($ty:ident = $name:literal $([$($traits_effects:tt)*])?),* $(,)?) => {$(

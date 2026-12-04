@@ -1,4 +1,6 @@
-use crate::{Attribute, Type, mlir};
+use crate::Attribute;
+use crate::Type;
+use crate::mlir;
 
 #[mlir::op("ub.poison", format = "attr-dict (`<` $value^ `>`)? `:` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects())]
 pub struct PoisonOp<'a> {

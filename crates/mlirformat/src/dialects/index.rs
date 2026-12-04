@@ -1,9 +1,18 @@
 use crate::Str;
-use core::fmt::{self, Write};
-
+use core::fmt;
+use core::fmt::Write;
 use alloc::format;
-
-use crate::{Attribute, Extended, Op, Parse, Print, Parser, Printer, R, Type, ValueId, mlir};
+use crate::Attribute;
+use crate::Extended;
+use crate::Op;
+use crate::Parse;
+use crate::Print;
+use crate::Parser;
+use crate::Printer;
+use crate::R;
+use crate::Type;
+use crate::ValueId;
+use crate::mlir;
 
 macro_rules! binops {
     ($($ty:ident = $name:literal $([$($traits_effects:tt)*])?),* $(,)?) => {$(

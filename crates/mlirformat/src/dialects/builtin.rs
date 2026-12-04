@@ -1,8 +1,19 @@
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::fmt::{self, Write};
-
-use crate::{Attribute, NamedAttr, Op, Parse, Print, Parser, Printer, R, RegionId, Type, ValueId, mlir};
+use core::fmt;
+use core::fmt::Write;
+use crate::Attribute;
+use crate::NamedAttr;
+use crate::Op;
+use crate::Parse;
+use crate::Print;
+use crate::Parser;
+use crate::Printer;
+use crate::R;
+use crate::RegionId;
+use crate::Type;
+use crate::ValueId;
+use crate::mlir;
 
 #[mlir::op("builtin.module", custom, traits(AffineScope, HasOnlyGraphRegion, IsIsolatedFromAbove, NoRegionArguments, NoTerminator, SingleBlock, SymbolTable))]
 pub struct ModuleOp<'a> {

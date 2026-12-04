@@ -2,9 +2,23 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use core::fmt::{self, Write};
-
-use crate::{BlockId, Attribute, Dim, Op, Parse, Print, Parser, Printer, R, Shaped, ShapedKind, Str, Type, ValueId, mlir};
+use core::fmt;
+use core::fmt::Write;
+use crate::BlockId;
+use crate::Attribute;
+use crate::Dim;
+use crate::Op;
+use crate::Parse;
+use crate::Print;
+use crate::Parser;
+use crate::Printer;
+use crate::R;
+use crate::Shaped;
+use crate::ShapedKind;
+use crate::Str;
+use crate::Type;
+use crate::ValueId;
+use crate::mlir;
 
 #[mlir::op("cf.br", format = "$dest (`(` $destOperands^ `:` type($destOperands) `)`)? attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator), effects())]
 pub struct Br<'a> {

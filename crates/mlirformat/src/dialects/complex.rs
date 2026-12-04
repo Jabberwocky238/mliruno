@@ -1,4 +1,7 @@
-use crate::{Attribute, Type, ValueId, mlir};
+use crate::Attribute;
+use crate::Type;
+use crate::ValueId;
+use crate::mlir;
 
 macro_rules! unary {
     ($($ty:ident = $name:literal $([$($traits_effects:tt)*])?),* $(,)?) => {$(

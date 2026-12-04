@@ -2,9 +2,23 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::format;
 use alloc::vec::Vec;
-use core::fmt::{self, Write};
-
-use crate::{Attribute, FunctionType, NamedAttr, Op, Parse, Print, Parser, Printer, R, Reborrow, RegionId, Str, Type, ValueId, mlir};
+use core::fmt;
+use core::fmt::Write;
+use crate::Attribute;
+use crate::FunctionType;
+use crate::NamedAttr;
+use crate::Op;
+use crate::Parse;
+use crate::Print;
+use crate::Parser;
+use crate::Printer;
+use crate::R;
+use crate::Reborrow;
+use crate::RegionId;
+use crate::Str;
+use crate::Type;
+use crate::ValueId;
+use crate::mlir;
 
 #[mlir::op("func.return", format = "attr-dict ($operands^ `:` type($operands))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [FuncOp], IsTerminator, MemRefsNormalizable, ReturnLike), effects())]
 pub struct Return<'a> {

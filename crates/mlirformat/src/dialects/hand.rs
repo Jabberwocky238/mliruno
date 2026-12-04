@@ -1,13 +1,20 @@
 //! What the ops of a custom form MLIR's C++ reads and prints share: a template over the
 //! generated struct of an op with its parse and print by hand, and the pieces they are made of
 
-use crate::common::{Attribute, NamedAttr, Operation, Str, Template, Type};
-use crate::parse::{Parser, R};
+use crate::common::Attribute;
+use crate::common::NamedAttr;
+use crate::common::Operation;
+use crate::common::Str;
+use crate::common::Template;
+use crate::common::Type;
+use crate::parse::Parser;
+use crate::parse::R;
 use crate::print::Printer;
 use crate::ValueId;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::fmt::{self, Write};
+use core::fmt;
+use core::fmt::Write;
 
 pub type ParseFn = for<'a> fn(&mut Parser<'a, '_>) -> R<Operation<'a>>;
 pub type PrintFn = fn(&Operation<'_>, &mut Printer<'_, '_>) -> Option<fmt::Result>;

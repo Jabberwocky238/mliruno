@@ -1,11 +1,11 @@
 mod common;
 
 use common::Fixtures;
-use mlirformat::affine_ops::{Apply, For, If, Load, Max, Min, Parallel, Store};
-use mlirformat::gpu_hand::{Func as GpuFunc, LaunchFunc};
-use mlirformat::linalg_hand::{Generic as LinalgGeneric, Yield as LinalgYield};
-use mlirformat::scf_hand::{For as ScfFor, If as ScfIf, While as ScfWhile};
-use mlirformat::vector_hand::Shuffle as VectorShuffle;
+use mlirformat::affine::{Apply, For, If, Load, Max, Min, Parallel, Store};
+use mlirformat::gpu::{Func as GpuFunc, LaunchFunc};
+use mlirformat::linalg::{Generic as LinalgGeneric, Yield as LinalgYield};
+use mlirformat::scf::{For as ScfFor, If as ScfIf, While as ScfWhile};
+use mlirformat::vector::Shuffle as VectorShuffle;
 use mlirformat::MlirOpt;
 
 macro_rules! dialects {
@@ -19,14 +19,14 @@ macro_rules! dialects {
             }
             opt.inject(Apply::template()).inject(Min::template()).inject(Max::template()).inject(Load::template()).inject(Store::template()).inject(For::template()).inject(If::template()).inject(Parallel::template()).inject(ScfFor::template()).inject(ScfIf::template()).inject(ScfWhile::template()).inject(VectorShuffle::template()).inject(GpuFunc::template()).inject(LaunchFunc::template());
             if $ns == "llvm" {
-                for t in mlirformat::llvm_hand::LlvmHand::templates() {
+                for t in mlirformat::llvm::LlvmHand::templates() {
                     opt.inject(t);
                 }
             }
             if $ns == "linalg" {
                 opt.load(mlirformat::arith::ArithDialect).load(mlirformat::math::MathDialect).load(mlirformat::complex::ComplexDialect);
                 opt.inject(LinalgGeneric::template()).inject(LinalgYield::template());
-                for t in mlirformat::linalg_hand::named_templates().into_iter().chain(mlirformat::linalg_hand::contraction_templates()).chain(mlirformat::linalg_hand::dst_templates()) {
+                for t in mlirformat::linalg::named_templates().into_iter().chain(mlirformat::linalg::contraction_templates()).chain(mlirformat::linalg::dst_templates()) {
                     opt.inject(t);
                 }
             }

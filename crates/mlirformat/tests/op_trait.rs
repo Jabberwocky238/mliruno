@@ -1,7 +1,7 @@
 //! An op struct through `dyn Op`: built from an `Operation`, its parts and attributes read and
 //! changed, and back
 
-use mlirformat::{Attribute, MlirOpt, Op, Operation, Type, arith, downcast, downcast_mut, downcast_ref, scf_hand};
+use mlirformat::{Attribute, MlirOpt, Op, Operation, Type, arith, downcast, downcast_mut, downcast_ref, scf};
 
 fn built<'a>(opt: &MlirOpt, op: &Operation<'a>) -> Box<dyn Op<'a> + 'a> {
     opt.build(op.clone()).unwrap_or_else(|op| panic!("`{}` built no struct", op.name))
@@ -65,10 +65,10 @@ fn for_has_groups_of_its_fields() {
 
     assert_eq!(x.attr("unsignedCmp"), None);
     x.set_attr("unsignedCmp", Some(Attribute::Unit)).unwrap();
-    assert!(downcast_mut::<scf_hand::For>(&mut *x).unwrap().unsigned_cmp);
+    assert!(downcast_mut::<scf::For>(&mut *x).unwrap().unsigned_cmp);
     assert_eq!(x.attr("unsignedCmp"), Some(Attribute::Unit));
     x.set_attr("unsignedCmp", None).unwrap();
-    assert!(!downcast_ref::<scf_hand::For>(&*x).unwrap().unsigned_cmp);
+    assert!(!downcast_ref::<scf::For>(&*x).unwrap().unsigned_cmp);
 }
 
 #[test]
