@@ -1,0 +1,212 @@
+//! `#[dialect("ns", ops = [A<'a>, B<'a>, ..])]` on an empty enum `XDialect<'a>`: a dialect, the one
+//! place it is declared. It writes the enum (one variant per op, boxed) and
+//!
+//! * mlircontext's `Registry` (a dialect alone is a registry too) and `Contains<T>` for each op;
+//! * mlirformat's `Dialect` (its namespace), `Leaf` for each op (its dialect), and `Registry`: how the
+//!   dialect reads, prints and checks its ops, by `match` to each op's `Op` (no dynamic dispatch);
+//! * a check, when the program compiles, that each op is named `ns.<..>`.
+//!
+//! `verifier`: the dialect writes its own `impl VerifyDialect` (its types' and attributes' checks);
+//! without, it checks nothing of them.
+
+use proc_macro2::{Span, TokenStream as Ts};
+use quote::quote;
+use syn::parse::{Parse, ParseStream};
+use syn::punctuated::Punctuated;
+use syn::visit_mut::VisitMut;
+use syn::{bracketed, Error, Ident, ItemEnum, Lifetime, LitStr, Token, Type};
+
+/// `"cf", ops = [Br<'a>, CondBr<'a>], verifier`
+pub struct Args {
+    namespace: LitStr,
+    ops: Punctuated<Type, Token![,]>,
+    verifier: bool,
+}
+
+impl Parse for Args {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let namespace: LitStr = input.parse()?;
+        let (mut ops, mut verifier) = (None, false);
+        while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
+            let key: Ident = input.parse()?;
+            match key.to_string().as_str() {
+                "ops" => {
+                    input.parse::<Token![=]>()?;
+                    let list;
+                    bracketed!(list in input);
+                    ops = Some(list.parse_terminated(Type::parse, Token![,])?);
+                }
+                "verifier" => verifier = true,
+                _ => return Err(Error::new(key.span(), "expected `ops = [..]` or `verifier`")),
+            }
+        }
+        let ops = ops.ok_or_else(|| input.error("expected `ops = [..]`"))?;
+        Ok(Self { namespace, ops, verifier })
+    }
+}
+
+/// Every lifetime made `'static`: the type, named where no lifetime is in scope
+struct Static;
+
+impl VisitMut for Static {
+    fn visit_lifetime_mut(&mut self, l: &mut Lifetime) {
+        *l = Lifetime::new("'static", l.span());
+    }
+}
+
+/// The name of the variant of op type `t`: its last path segment
+fn variant_of(t: &Type) -> syn::Result<Ident> {
+    match t {
+        Type::Path(p) if p.qself.is_none() => Ok(p.path.segments.last().expect("a path has a segment").ident.clone()),
+        _ => Err(Error::new_spanned(t, "an op is a struct, named by its path")),
+    }
+}
+
+pub fn expand(args: Args, e: ItemEnum) -> syn::Result<Ts> {
+    let Args { namespace, ops: listed, verifier } = args;
+    if !e.variants.is_empty() {
+        return Err(Error::new_spanned(&e.variants, "`#[dialect(..)]` writes the variants: leave the enum empty"));
+    }
+    if namespace.value().is_empty() || namespace.value().contains('.') {
+        return Err(Error::new_spanned(&namespace, "a dialect's namespace is one word, without `.`"));
+    }
+    let lt = e.generics.lifetimes().next().map(|l| l.lifetime.clone()).ok_or_else(|| Error::new_spanned(&e.ident, "a dialect takes its ops' lifetime: `XDialect<'a>`"))?;
+    if e.generics.params.len() != 1 {
+        return Err(Error::new_spanned(&e.generics, "a dialect takes one lifetime and nothing else"));
+    }
+    let (name, vis, attrs, generics) = (&e.ident, &e.vis, &e.attrs, &e.generics);
+    let (ig, tg, wc) = generics.split_for_impl();
+    let tys: Vec<&Type> = listed.iter().collect();
+    let vars = tys.iter().map(|t| variant_of(t)).collect::<syn::Result<Vec<_>>>()?;
+    let ops: Vec<(&Ident, &Type)> = vars.iter().zip(tys.iter().copied()).collect();
+    let _ = Span::call_site();
+    let checks = tys.iter().map(|t| {
+        let mut st = (*t).clone();
+        Static.visit_type_mut(&mut st);
+        let msg = format!("{} is not an op of dialect `{}`: its name is not `{}.<..>`", quote!(#t), namespace.value(), namespace.value());
+        quote! {
+            const _: () = ::core::assert!(::mlirformat::__in_dialect(<#st as ::mlircontext::Op>::SPEC.name, #namespace), #msg);
+        }
+    });
+    let contains = ops.iter().map(|(v, t)| {
+        quote! {
+            #[allow(unreachable_patterns)]
+            impl #ig ::mlircontext::Contains<#t> for #name #tg #wc {
+                #[inline]
+                fn from_op(op: #t) -> Self {
+                    Self::#v(::mlirformat::__Box::new(op))
+                }
+                #[inline]
+                fn as_op(&self) -> ::core::option::Option<&#t> {
+                    match self { Self::#v(op) => ::core::option::Option::Some(op), _ => ::core::option::Option::None }
+                }
+                #[inline]
+                fn as_op_mut(&mut self) -> ::core::option::Option<&mut #t> {
+                    match self { Self::#v(op) => ::core::option::Option::Some(op), _ => ::core::option::Option::None }
+                }
+                #[inline]
+                fn into_op(self) -> ::core::result::Result<#t, Self> {
+                    match self { Self::#v(op) => ::core::result::Result::Ok(*op), other => ::core::result::Result::Err(other) }
+                }
+            }
+
+            impl #ig ::mlirformat::Leaf<#lt> for #t {
+                type Dialect = #name #tg;
+            }
+        }
+    });
+    let format = ops.iter().map(|(_, t)| quote!(if name == <#t as ::mlircontext::Op>::SPEC.name { return ::core::option::Option::Some(<#t as ::mlirformat::Op<#lt>>::FORMAT); }));
+    let parse = ops.iter().map(|(v, t)| quote!(if name == <#t as ::mlircontext::Op>::SPEC.name {
+        return ::core::option::Option::Some(<#t as ::mlirformat::Op<#lt>>::parse(p).map(|(op, new)| (Self::#v(::mlirformat::__Box::new(op)), new)));
+    }));
+    let from_props = ops.iter().map(|(v, t)| quote!(if name == <#t as ::mlircontext::Op>::SPEC.name {
+        return ::core::option::Option::Some(<#t as ::mlirformat::Op<#lt>>::from_props(f).map(|op| Self::#v(::mlirformat::__Box::new(op))));
+    }));
+    let arms = |call: Ts| -> Vec<Ts> { ops.iter().map(|(v, t)| quote!(Self::#v(x) => <#t as ::mlirformat::Op<#lt>>::#call)).collect() };
+    let (props, prop, set_prop, print, verify, verify_regions) = (
+        arms(quote!(props(x))),
+        arms(quote!(prop(x, name))),
+        arms(quote!(set_prop(x, name, a))),
+        arms(quote!(print(x, ssa, op, p))),
+        arms(quote!(verify(x, cx, op))),
+        arms(quote!(verify_regions(x, cx, op))),
+    );
+    let verify_dialect = if verifier { quote!() } else { quote!(impl #ig ::mlirformat::VerifyDialect for #name #tg #wc {}) };
+        Ok(quote! {
+        #(#attrs)*
+        #[derive(::core::clone::Clone, ::core::cmp::PartialEq, ::core::fmt::Debug)]
+        #vis enum #name #generics #wc {
+            #(#vars(::mlirformat::__Box<#tys>),)*
+        }
+
+        impl #ig ::mlircontext::Registry for #name #tg #wc {
+            #[inline]
+            fn spec(&self) -> &'static ::mlircontext::OpSpec {
+                match self { #(Self::#vars(_) => <#tys as ::mlircontext::Op>::SPEC,)* }
+            }
+
+            fn specs() -> ::mlirformat::__Vec<&'static ::mlircontext::OpSpec> {
+                ::mlirformat::__vec![#(<#tys as ::mlircontext::Op>::SPEC),*]
+            }
+        }
+
+        impl #ig ::mlirformat::Dialect<#lt> for #name #tg #wc {
+            const NAMESPACE: &'static str = #namespace;
+        }
+
+        #(#checks)*
+
+        #(#contains)*
+
+        impl #ig ::mlirformat::Registry<#lt> for #name #tg #wc {
+            fn format_of(name: &str) -> ::core::option::Option<&'static ::mlirformat::FormatSpec> {
+                #(#format)*
+                ::core::option::Option::None
+            }
+
+            fn parse_custom<__O: ::mlirformat::Registry<#lt>>(name: &str, p: &mut ::mlirformat::Parser<#lt, '_, __O>) -> ::core::option::Option<::mlirformat::R<(Self, ::mlircontext::New<#lt>)>> {
+                #(#parse)*
+                ::core::option::Option::None
+            }
+
+            fn from_props(name: &str, f: &mut ::mlirformat::Fields) -> ::core::option::Option<::core::result::Result<Self, ::mlircontext::Error>> {
+                #(#from_props)*
+                ::core::option::Option::None
+            }
+
+            fn props(&self) -> ::core::result::Result<::mlirformat::__Vec<(&'static str, ::mlirformat::Content)>, ::mlircontext::Error> {
+                match self { #(#props,)* }
+            }
+
+            fn prop(&self, name: &str) -> ::core::option::Option<::mlircontext::Attribute<#lt>> {
+                match self { #(#prop,)* }
+            }
+
+            fn set_prop(&mut self, name: &str, a: ::core::option::Option<::mlircontext::Attribute<#lt>>) -> ::core::result::Result<bool, ::mlircontext::Error> {
+                match self { #(#set_prop,)* }
+            }
+
+            fn print<__O: ::mlirformat::Registry<#lt>>(&self, ssa: &::mlircontext::SSA<#lt, __O>, op: ::mlircontext::OpId, p: &mut ::mlirformat::Printer<'_, '_>) -> ::core::fmt::Result {
+                match self { #(#print,)* }
+            }
+
+            fn verify<__O: ::mlirformat::Registry<#lt>>(&self, cx: &::mlirformat::VerifyCx<'_, #lt, __O>, op: ::mlircontext::OpId) -> ::core::result::Result<(), ::mlirformat::Invalid> {
+                match self { #(#verify,)* }
+            }
+
+            fn verify_regions<__O: ::mlirformat::Registry<#lt>>(&self, cx: &::mlirformat::VerifyCx<'_, #lt, __O>, op: ::mlircontext::OpId) -> ::core::result::Result<(), ::mlirformat::Invalid> {
+                match self { #(#verify_regions,)* }
+            }
+
+            fn verify_type<__O: ::mlirformat::Registry<#lt>>(cx: &::mlirformat::VerifyCx<'_, #lt, __O>, t: &::mlircontext::Type<'_>) -> ::core::option::Option<::core::result::Result<(), ::mlirformat::Invalid>> {
+                (::mlirformat::__type_dialect(t)? == <Self as ::mlirformat::Dialect<#lt>>::NAMESPACE).then(|| <Self as ::mlirformat::VerifyDialect>::verify_type(cx, t))
+            }
+
+            fn verify_attr<__O: ::mlirformat::Registry<#lt>>(cx: &::mlirformat::VerifyCx<'_, #lt, __O>, a: &::mlircontext::Attribute<'_>) -> ::core::option::Option<::core::result::Result<(), ::mlirformat::Invalid>> {
+                (::mlirformat::__attr_dialect(a)? == <Self as ::mlirformat::Dialect<#lt>>::NAMESPACE).then(|| <Self as ::mlirformat::VerifyDialect>::verify_attr(cx, a))
+            }
+        }
+
+        #verify_dialect
+    })
+}

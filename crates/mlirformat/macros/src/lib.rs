@@ -2,17 +2,19 @@
 //! own, this file only their entries.
 //!
 //! * `#[op("ns.name", ..)]` on a struct: an op, its syntax, traits, effects and checks.
-//! * `#[derive(Ops)]` on a dialect's enum or a set of dialects: reading, printing and checks by `match`.
+//! * `#[dialect("ns", ops = [..])]` on an empty enum: a dialect, the one place it is declared.
+//! * `#[registry]` on an enum of dialects: a registry, the ops a program knows.
 //! * `#[derive(Cases)]`, `syntax! { .. }`: a dialect enum attribute's cases, a hand-written syntax.
 //! * `mlir_cases! { .. }`: the unit tests of an op or a dialect, their expectations `mlir-opt`'s.
 
 use proc_macro::TokenStream;
-use syn::{parse_macro_input, DeriveInput, Error, ItemEnum, ItemStruct};
+use syn::{parse_macro_input, Error, ItemEnum, ItemStruct};
 
 mod cases;
+mod dialect;
 mod mlir_cases;
 mod op;
-mod ops;
+mod registry;
 mod syntax;
 
 #[proc_macro_attribute]
@@ -22,10 +24,20 @@ pub fn op(args: TokenStream, item: TokenStream) -> TokenStream {
     args.expand(item).unwrap_or_else(Error::into_compile_error).into()
 }
 
-#[proc_macro_derive(Ops, attributes(ops))]
-pub fn ops(item: TokenStream) -> TokenStream {
-    let item = parse_macro_input!(item as DeriveInput);
-    ops::expand(&item).unwrap_or_else(Error::into_compile_error).into()
+#[proc_macro_attribute]
+pub fn dialect(args: TokenStream, item: TokenStream) -> TokenStream {
+    let args = parse_macro_input!(args as dialect::Args);
+    let item = parse_macro_input!(item as ItemEnum);
+    dialect::expand(args, item).unwrap_or_else(Error::into_compile_error).into()
+}
+
+#[proc_macro_attribute]
+pub fn registry(args: TokenStream, item: TokenStream) -> TokenStream {
+    if !args.is_empty() {
+        return Error::new(proc_macro2::Span::call_site(), "`#[registry]` takes no argument").into_compile_error().into();
+    }
+    let item = parse_macro_input!(item as ItemEnum);
+    registry::expand(item).unwrap_or_else(Error::into_compile_error).into()
 }
 
 #[proc_macro_derive(Cases)]

@@ -718,12 +718,12 @@ impl OpArgs {
         let hand = if self.custom {
             quote! {
                 #[inline]
-                fn parse<__O: ::mlirformat::Ops<#lt>>(p: &mut ::mlirformat::Parser<#lt, '_, __O>) -> ::mlirformat::R<(Self, ::mlircontext::New<#lt>)> {
+                fn parse<__O: ::mlirformat::Registry<#lt>>(p: &mut ::mlirformat::Parser<#lt, '_, __O>) -> ::mlirformat::R<(Self, ::mlircontext::New<#lt>)> {
                     <Self as ::mlirformat::Parse<#lt>>::parse(p)
                 }
 
                 #[inline]
-                fn print<__O: ::mlirformat::Ops<#lt>>(&self, ssa: &::mlircontext::SSA<#lt, __O>, op: ::mlircontext::OpId, p: &mut ::mlirformat::Printer<'_, '_>) -> ::core::fmt::Result {
+                fn print<__O: ::mlirformat::Registry<#lt>>(&self, ssa: &::mlircontext::SSA<#lt, __O>, op: ::mlircontext::OpId, p: &mut ::mlirformat::Printer<'_, '_>) -> ::core::fmt::Result {
                     <Self as ::mlirformat::Print<#lt>>::print(self, ssa, op, p)
                 }
             }
@@ -736,7 +736,7 @@ impl OpArgs {
         let (mut gets, mut sets, mut prop_keys) = (Vec::new(), Vec::new(), Vec::new());
         for (i, m) in marked.iter().enumerate().filter(|(_, m)| matches!(m.kind, Kind::Prop { .. })) {
             let (id, key, fty) = (&m.ident, &m.name, &tys[i]);
-            let field = quote!(<Self as ::mlirformat::Syntax<#lt>>::FORMAT.fields[#i]);
+            let field = quote!(<Self as ::mlirformat::Op<#lt>>::FORMAT.fields[#i]);
             let inner = option_of(fty);
             let is_attr = last_segment(inner.unwrap_or(fty)).as_deref() == Some("Attribute");
             let without = format!("`{}` cannot be without `{key}`", self.name.value());
@@ -789,12 +789,12 @@ impl OpArgs {
         let verify = if self.verifier {
             quote! {
                 #[inline]
-                fn verify<__O: ::mlirformat::Ops<#lt>>(&self, cx: &::mlirformat::VerifyCx<'_, #lt, __O>, op: ::mlircontext::OpId) -> ::core::result::Result<(), ::mlirformat::Invalid> {
+                fn verify<__O: ::mlirformat::Registry<#lt>>(&self, cx: &::mlirformat::VerifyCx<'_, #lt, __O>, op: ::mlircontext::OpId) -> ::core::result::Result<(), ::mlirformat::Invalid> {
                     <Self as ::mlirformat::VerifyOp<#lt>>::verify(self, cx, op)
                 }
 
                 #[inline]
-                fn verify_regions<__O: ::mlirformat::Ops<#lt>>(&self, cx: &::mlirformat::VerifyCx<'_, #lt, __O>, op: ::mlircontext::OpId) -> ::core::result::Result<(), ::mlirformat::Invalid> {
+                fn verify_regions<__O: ::mlirformat::Registry<#lt>>(&self, cx: &::mlirformat::VerifyCx<'_, #lt, __O>, op: ::mlircontext::OpId) -> ::core::result::Result<(), ::mlirformat::Invalid> {
                     <Self as ::mlirformat::VerifyOp<#lt>>::verify_regions(self, cx, op)
                 }
             }
@@ -821,7 +821,7 @@ impl OpArgs {
                 };
             }
 
-            impl #ig ::mlirformat::Syntax<#lt> for #ty #tg #wc {
+            impl #ig ::mlirformat::Op<#lt> for #ty #tg #wc {
                 const FORMAT: &'static ::mlirformat::FormatSpec = &::mlirformat::FormatSpec {
                     name: #name,
                     keys: &[#(#all_keys),*],
