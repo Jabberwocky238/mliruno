@@ -7,7 +7,7 @@ repository = "https://github.com/Jabberwocky238/mliruno"
 description = "What mlirpass compiles to: EmitC, SPIR-V binaries, GLSL source and CPU machine code, and the lowerings into them"
 
 [dependencies]
-mlirformat = { version = "=0.13.0", default-features = false }
+mlirformat = { version = "=0.13.1", default-features = false }
 mlirpass.workspace = true
 mlirllvm = { version = "=0.1.0", default-features = false }
 mlirbytecode.workspace = true

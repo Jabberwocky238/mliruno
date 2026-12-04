@@ -16,17 +16,20 @@ autotests = false
 [dependencies]
 # The IR (SSA<O>) and the op sets passes are generic over.
 mlircontext = { version = "=0.1.6", default-features = false }
+# The ops, their dialects and registries, reading, printing and verifying. Its dialect features are
+# not forwarded from ours (SPEC): all of them, explicitly.
+mlirformat = { version = "=0.13.1", default-features = false, features = ["all-dialects"] }
 thiserror = { version = "2", default-features = false }
 # What runs tasks: a pipeline runs on any `moremath::Executor`.
 moremath = { version = "=0.2.3", default-features = false, features = ["alloc"] }
 
 [features]
 default = ["std", "all-dialects"]
-std = ["mlircontext/std", "moremath/std", "thiserror/std"]
+std = ["mlircontext/std", "mlirformat/std", "moremath/std", "thiserror/std"]
 # One feature per dialect: its op interfaces, folds, canonicalization patterns, its own
 # transforms and its lowerings to other dialects (`dialect.scf`). A lowering into a backend
 # lives in mlirllvm / mlirtarget.
-all-dialects = ["dialect.acc", "dialect.affine", "dialect.amdgpu", "dialect.arith", "dialect.bufferization", "dialect.cf", "dialect.complex", "dialect.emitc", "dialect.func", "dialect.gpu", "dialect.index", "dialect.linalg", "dialect.llvm", "dialect.math", "dialect.memref", "dialect.ml_program", "dialect.mpi", "dialect.nvgpu", "dialect.nvvm", "dialect.omp", "dialect.ptr", "dialect.quant", "dialect.scf", "dialect.shape", "dialect.sparse_tensor", "dialect.spirv", "dialect.tensor", "dialect.tosa", "dialect.ub", "dialect.vector", "dialect.x86", "dialect.xegpu", "dialect.xevm"]
+all-dialects = ["dialect.acc", "dialect.affine", "dialect.amdgpu", "dialect.arith", "dialect.arm_neon", "dialect.arm_sme", "dialect.arm_sve", "dialect.async", "dialect.bufferization", "dialect.cf", "dialect.complex", "dialect.emitc", "dialect.func", "dialect.gpu", "dialect.index", "dialect.irdl", "dialect.linalg", "dialect.llvm", "dialect.math", "dialect.memref", "dialect.ml_program", "dialect.mpi", "dialect.nvgpu", "dialect.nvvm", "dialect.omp", "dialect.pdl", "dialect.pdl_interp", "dialect.ptr", "dialect.quant", "dialect.rocdl", "dialect.scf", "dialect.shape", "dialect.shard", "dialect.smt", "dialect.sparse_tensor", "dialect.spirv", "dialect.tensor", "dialect.tosa", "dialect.transform", "dialect.ub", "dialect.vcix", "dialect.vector", "dialect.wasmssa", "dialect.x86", "dialect.xegpu", "dialect.xevm"]
 "dialect.acc" = []
 "dialect.affine" = ["dialect.arith"]
 "dialect.amdgpu" = ["dialect.memref"]
@@ -60,6 +63,19 @@ all-dialects = ["dialect.acc", "dialect.affine", "dialect.amdgpu", "dialect.arit
 "dialect.x86" = ["dialect.memref"]
 "dialect.xegpu" = ["dialect.xevm", "dialect.vector", "dialect.memref", "dialect.arith", "dialect.index", "dialect.scf", "dialect.gpu"]
 "dialect.xevm" = []
+"dialect.arm_neon" = []
+"dialect.arm_sme" = []
+"dialect.arm_sve" = []
+"dialect.async" = []
+"dialect.irdl" = []
+"dialect.pdl" = []
+"dialect.pdl_interp" = []
+"dialect.rocdl" = []
+"dialect.shard" = []
+"dialect.smt" = []
+"dialect.transform" = []
+"dialect.vcix" = []
+"dialect.wasmssa" = []
 # Kept, empty, only so the crates still on the old mlirpass (tests/test_passes, mlirtarget) resolve;
 # SPEC phase 2 drops them once those move off it.
 all-targets = ["target.emitc", "target.spirv"]
