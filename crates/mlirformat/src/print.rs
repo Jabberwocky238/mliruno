@@ -1957,7 +1957,7 @@ fn one_line(text: &str) -> String {
             && bytes[open] == b'<'
             && let Some(end) = angle_end(bytes, open)
         {
-            if !text[open..end].contains('\n') {
+            if !text[open..end].contains(['\n', '\t']) && !text[open..end].contains("  ") {
                 i = end;
                 continue;
             }
@@ -2195,7 +2195,20 @@ fn llvm_body(text: &str, foreign: &[&str]) -> String {
             continue;
         }
         if !after_word && (c.is_ascii_alphabetic() || c == b'_') {
-            let open = i + bytes[i..].iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'_').count();
+            let word = i + bytes[i..].iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'_').count();
+            // `array <2 x i32>`: no space before an LLVM type's parameters
+            let spaced = word + bytes[word..].iter().take_while(|c| **c == b' ').count();
+            if spaced > word && bytes.get(spaced) == Some(&b'<') && matches!(&text[i..word], "array" | "struct" | "vec" | "func" | "ptr" | "target")
+                && let Some(end) = angle_end(bytes, spaced)
+            {
+                out.push_str(&text[i..word]);
+                out.push('<');
+                out.push_str(&llvm_body(&text[spaced + 1..end - 1], foreign));
+                out.push('>');
+                i = end;
+                continue;
+            }
+            let open = word;
             if bytes.get(open) == Some(&b'<')
                 && let Some(end) = angle_end(bytes, open)
             {
