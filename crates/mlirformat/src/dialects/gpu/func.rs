@@ -41,13 +41,7 @@ pub struct Func<'a> {
     pub body: RegionId,
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> Func<'a> {
-    #[inline]
-    pub(super) fn attr(&self, name: &str) -> Option<&Option<Attribute<'a>>> {
-        self.attrs.iter().find(|a| a.name == name).map(|a| &a.value)
-    }
-
     pub(super) fn known(&self) -> [(&'static str, &Option<Attribute<'a>>); 3] {
         [("known_block_size", &self.known_block_size), ("known_cluster_size", &self.known_cluster_size), ("known_grid_size", &self.known_grid_size)]
     }
@@ -60,7 +54,7 @@ impl<'a> Func<'a> {
         }
     }
 
-    pub(super) fn attributions<'a, O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, keyword: &str, args: &[BlockArg<'_>], dicts: &Option<Attribute<'a>>) -> fmt::Result {
+    pub(super) fn attributions<O: crate::Registry<'a>>(p: &mut Printer<'_, '_, 'a, O>, keyword: &str, args: &[ValueId], dicts: &Option<Attribute<'a>>) -> fmt::Result {
         if args.is_empty() {
             return Ok(());
         }
@@ -69,8 +63,9 @@ impl<'a> Func<'a> {
             if i > 0 {
                 p.write_str(", ")?;
             }
-            p.value(a.value)?;
-            write!(p, " : {}", a.ty)?;
+            p.value(*a)?;
+            let ty = p.ssa().value_type(*a);
+            write!(p, " : {ty}")?;
             if let Some(d) = dicts.as_ref().and_then(|a| a.dict_at(i)) {
                 write!(p, " {d}")?;
             }
@@ -93,17 +88,19 @@ impl<'a> Func<'a> {
     }
 }
 
-#[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
-impl Print for Func<'_> {
-    fn print<'a, O: crate::Registry<'a>>(&self, p: &mut Printer<'_, '_, 'a, O>) -> fmt::Result {
-        let (Type::Function(ty), Some(Some(Attribute::Str { lit: name, .. })), Some(workgroups)) = (&self.function_type, self.attr("sym_name"), self.workgroups()) else {
-            return self.print_generic(p);
+impl<'a> crate::Print<'a> for Func<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = Func::parts(p.ssa(), op);
+        let attrs0 = p.attributes(op);
+        let attr = |name: &str| attrs0.iter().find(|a| a.name == name).map(|a| &a.value);
+        let (Type::Function(ty), Some(Some(Attribute::Str { lit: name, .. })), Some(workgroups)) = (&self.function_type, attr("sym_name"), self.workgroups()) else {
+            return p.generic(op);
         };
-        let args = p.entry_args(self.body).unwrap_or_default();
+        let args = p.entry_args(parts.body).unwrap_or_default();
         if args.len() < ty.inputs.len() + workgroups {
-            return self.print_generic(p);
+            return p.generic(op);
         }
-        p.op_name(Self::spec().name)?;
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
         p.write_char(' ')?;
         p.sym_name(name)?;
         p.func_signature(ty, &args[..ty.inputs.len()], self.arg_attrs.as_ref(), self.res_attrs.as_ref())?;
@@ -111,10 +108,10 @@ impl Print for Func<'_> {
         let (workgroup, private) = extra.split_at(workgroups);
         Self::attributions(p, "workgroup", workgroup, &self.workgroup_attrib_attrs)?;
         Self::attributions(p, "private", private, &self.private_attrib_attrs)?;
-        if self.kernel || self.attr("gpu.kernel").is_some() {
+        if self.kernel || attr("gpu.kernel").is_some() {
             p.write_str(" kernel")?;
         }
-        let mut attrs = self.attrs.clone();
+        let mut attrs = attrs0.clone();
         for (name, a) in self.known() {
             if let Some(a) = a {
                 attrs.push(NamedAttr { name: name.into(), value: Some(a.clone()) });
@@ -123,19 +120,11 @@ impl Print for Func<'_> {
         attrs.sort_by(|a, b| a.name.cmp(&b.name));
         p.attr_dict("attributes ", &attrs, &HEAD)?;
         p.write_char(' ')?;
-        p.region(self.body, false)?;
-        p.loc(&self.loc)
+        p.region(parts.body, false)?;
+        p.loc(&None)
     }
 }
 
-// phase 4 2c: gated, a placeholder (the generic form) until its Print is on the SSA
-impl<'a> crate::Print<'a> for Func<'a> {
-    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
-        p.generic(op)
-    }
-}
-
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> Parse<'a> for Func<'a> {
     fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, OperationState<'a>)> {
         let sym_name = p.sym_name()?;
@@ -498,9 +487,3 @@ mod tests {
     }
 }
 
-// phase 4 2c: gated placeholder
-impl<'a> crate::Parse<'a> for Func<'a> {
-    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
-        p.err("`Func`: its custom form is not read yet (phase 4 2c)")
-    }
-}
