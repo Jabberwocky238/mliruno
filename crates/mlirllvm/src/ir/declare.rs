@@ -54,6 +54,7 @@ const LIBRARY: &[(&str, &str, &[&str], &str)] = &[
         "nofree nounwind",
     ),
     ("__memcpy_chk", "", &[], "nounwind"),
+    ("bcmp", "", &["captures(none)", "captures(none)", ""], "nocallback nofree nosync nounwind willreturn memory(argmem: read)"),
     ("strlen", "", &["captures(none)"], "nocallback nofree nosync nounwind willreturn memory(argmem: read)"),
 ];
 

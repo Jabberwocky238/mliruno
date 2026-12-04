@@ -733,6 +733,7 @@ impl<'f> Combiner<'f> {
                 Value::Const(Constant { kind: ConstKind::Global(n), .. }) if n.starts_with("llvm.va_end.") => self.va_end(i),
                 _ => match simplify(&self.query(i), i) {
                     Some(v) => self.replace(i, v),
+                    None if self.caller_nounwind(i) => Act::Same,
                     None if self.constant_to_rhs(i) => Act::Same,
                     None => self.call_base(i),
                 },
@@ -2256,6 +2257,15 @@ mod tests {
             "instcombine",
             include_str!("../../tests/opt/instcombine/strcat.ll"),
             include_str!("../../tests/opt/instcombine/strcat.expected.ll"),
+        );
+    }
+
+    #[test]
+    fn bcmp_and_constant_allocas() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/bcmp.ll"),
+            include_str!("../../tests/opt/instcombine/bcmp.expected.ll"),
         );
     }
 

@@ -1,10 +1,11 @@
 //! `alloca` in `instcombine` (LLVM's `visitAllocaInst`), the part of it there is: an `alloca`
 //! written only by one `memcpy` / `memmove` from a constant global, and otherwise only read,
-//! is that global (`isOnlyCopiedFromConstantMemory`); one of a constant count is one of an
+//! is that global (`isOnlyCopiedFromConstantMemory`; a call that does not capture it and only
+//! reads it reads); one of a constant count is one of an
 //! array (`simplifyAllocaArraySize`).
 //!
 //! Not (yet): zero-sized `alloca`s, a source global whose alignment would have to be raised,
-//! calls that only read the `alloca` (they are taken to write it), `addrspace` casts.
+//! `addrspace` casts.
 
 use alloc::boxed::Box;
 use alloc::vec;
@@ -140,7 +141,15 @@ impl Combiner<'_> {
                         let transfer = ["llvm.memcpy.", "llvm.memmove.", "llvm.memcpy.inline."]
                             .iter()
                             .any(|p| callee.starts_with(p));
-                        if !transfer || inst.args.get(4).and_then(Value::as_int) != Some(0) {
+                        if !transfer {
+                            // a call that does not capture it and only reads it: a load
+                            let ks: Vec<usize> = (1..inst.args.len()).filter(|&k| inst.args[k] == Value::Inst(v)).collect();
+                            if ks.iter().all(|&k| self.param_no_capture(u, k - 1) && (self.call_reads_only(u) || self.param_has(u, k - 1, "readonly") || self.param_has(u, k - 1, "readnone"))) {
+                                continue;
+                            }
+                            return None;
+                        }
+                        if inst.args.get(4).and_then(Value::as_int) != Some(0) {
                             return None;
                         }
                         // the alloca as the source: a read

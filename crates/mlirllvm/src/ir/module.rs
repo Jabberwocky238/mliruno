@@ -109,11 +109,8 @@ impl Module {
     pub(crate) fn renumber_groups(&mut self) {
         let old = core::mem::take(&mut self.attr_groups);
         let mut sets: Vec<Vec<String>> = Vec::new();
-        let mut slot = |gs: &mut Vec<String>| {
-            if gs.is_empty() || gs.iter().any(|g| !old.contains_key(g)) {
-                return;
-            }
-            let content: Vec<String> = gs.iter().filter_map(|g| old.get(g)).flatten().cloned().collect();
+        // the number of a set of attributes
+        let mut number = |content: Vec<String>| -> String {
             let n = match sets.iter().position(|x| *x == content) {
                 Some(n) => n,
                 None => {
@@ -121,20 +118,42 @@ impl Module {
                     sets.len() - 1
                 }
             };
-            *gs = alloc::vec![alloc::format!("{n}")];
+            alloc::format!("{n}")
         };
-        for g in &mut self.globals {
-            slot(&mut g.groups);
-        }
-        for f in &mut self.functions {
-            slot(&mut f.groups);
+        // the attributes of groups `gs`, `None` if one is not defined
+        let content = |gs: &[String]| -> Option<Vec<String>> {
+            let mut out = Vec::new();
+            for g in gs {
+                out.extend(old.get(g)?.iter().cloned());
+            }
+            Some(out)
+        };
+        for gs in self.globals.iter_mut().map(|g| &mut g.groups).chain(self.functions.iter_mut().map(|f| &mut f.groups)) {
+            if !gs.is_empty()
+                && let Some(c) = content(gs)
+            {
+                *gs = alloc::vec![number(c)];
+            }
         }
         for f in &mut self.functions {
             let ids: Vec<InstId> = f.layout.iter().flat_map(|&b| f.block(b).insts.clone()).collect();
             for i in ids {
-                if let Op::Call(c) | Op::Invoke { call: c, .. } = &mut f.inst_mut(i).op {
-                    slot(&mut c.attrs.groups);
+                let (Op::Call(c) | Op::Invoke { call: c, .. }) = &mut f.inst_mut(i).op else {
+                    continue;
+                };
+                if c.attrs.groups.is_empty() && c.attrs.func.is_empty() {
+                    continue;
                 }
+                let Some(mut set) = content(&c.attrs.groups) else {
+                    continue;
+                };
+                // the attributes written on the call are of its set too
+                for w in core::mem::take(&mut c.attrs.func) {
+                    let r = super::Attr::Other(w.clone()).rank();
+                    let at = set.iter().position(|x| super::Attr::Other(x.clone()).rank() > r).unwrap_or(set.len());
+                    set.insert(at, w);
+                }
+                c.attrs.groups = alloc::vec![number(set)];
             }
         }
         self.attr_groups = sets.into_iter().enumerate().map(|(n, a)| (alloc::format!("{n}"), a)).collect();

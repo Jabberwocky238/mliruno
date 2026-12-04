@@ -221,6 +221,58 @@ impl Combiner<'_> {
     }
 
     /// LLVM's `paramHasAttr`: on the call, or on the callee's declaration.
+    /// `visitCallInst`'s call in a `nounwind` function marked `nounwind`: whether it was.
+    pub(super) fn caller_nounwind(&mut self, i: InstId) -> bool {
+        let module = self.module;
+        let mine = self.f.suffix.iter().chain(self.f.groups.iter().filter_map(|g| module.attr_groups.get(g)).flatten()).any(|a| a == "nounwind");
+        if !mine || super::super::effects::call_is(module, self.f, i, "nounwind") {
+            return false;
+        }
+        if let Value::Const(Constant { kind: ConstKind::Global(n), .. }) = &self.f.inst(i).args[0]
+            && module.function(n).is_none()
+            && self.cx.function(n, |g| g.suffix.iter().any(|a| a == "nounwind")).unwrap_or(false)
+        {
+            return false;
+        }
+        let Op::Call(c) = &mut self.f.inst_mut(i).op else {
+            return false;
+        };
+        c.attrs.func.push(String::from("nounwind"));
+        true
+    }
+
+    /// Whether call `i` does not capture its argument `k` (`captures(none)`, on it or its
+    /// callee's parameter).
+    pub(super) fn param_no_capture(&self, i: InstId, k: usize) -> bool {
+        let inst = self.f.inst(i);
+        let (Op::Call(c) | Op::Invoke { call: c, .. }) = &inst.op else {
+            return false;
+        };
+        let none = |a: &crate::ir::ParamAttrs| {
+            matches!(a.get("captures"), Some(crate::ir::Attr::Other(w)) if w == "captures(none)") || a.get("nocapture").is_some()
+        };
+        if c.attrs.args.get(k).is_some_and(none) {
+            return true;
+        }
+        let Value::Const(Constant { kind: ConstKind::Global(n), .. }) = &inst.args[0] else {
+            return false;
+        };
+        self.cx.function(n, |g| g.params.get(k).is_some_and(|p| none(&p.attrs))).unwrap_or(false)
+    }
+
+    /// Whether call `i` only reads memory (LLVM's `onlyReadsMemory`), its callee declared on
+    /// the way included.
+    pub(super) fn call_reads_only(&self, i: InstId) -> bool {
+        if super::super::effects::call_memory(self.module, self.f, i).is_some_and(|(w, _)| !w) {
+            return true;
+        }
+        let Value::Const(Constant { kind: ConstKind::Global(n), .. }) = &self.f.inst(i).args[0] else {
+            return false;
+        };
+        self.module.function(n).is_none()
+            && self.cx.function(n, |g| !super::super::effects::memory_effects(&g.suffix).0).unwrap_or(false)
+    }
+
     pub(super) fn param_has(&self, i: InstId, k: usize, keyword: &str) -> bool {
         let inst = self.f.inst(i);
         let (Op::Call(c) | Op::Invoke { call: c, .. }) = &inst.op else {

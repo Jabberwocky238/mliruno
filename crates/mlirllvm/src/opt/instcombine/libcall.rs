@@ -21,7 +21,7 @@ use alloc::vec::Vec;
 use super::super::{basicaa, fold};
 use super::{Combiner, int_of, ones};
 use crate::ir::{
-    Attr, BinOp, Call, CastOp, ConstKind, Constant, Flags, FunctionType, InstId, Op, ParamAttrs,
+    Attr, BinOp, Call, CastOp, ConstKind, Constant, Flags, FunctionType, IPred, InstId, Op, ParamAttrs,
     Tail, Type, Value,
 };
 
@@ -33,6 +33,7 @@ const KNOWN: &[(&str, &str, char, bool)] = &[
     ("strlen", "P", 'S', false),
     ("strcmp", "PP", 'I', false),
     ("memcmp", "PPS", 'I', false),
+    ("bcmp", "PPS", 'I', false),
     ("strcpy", "PP", 'P', false),
     ("strcat", "PP", 'P', false),
     ("snprintf", "PSP", 'I', true),
@@ -291,7 +292,8 @@ impl Combiner<'_> {
                 None
             }
             "strcmp" => self.strcmp(i),
-            "memcmp" => self.memcmp(i),
+            "memcmp" => self.memcmp(i).or_else(|| self.memcmp_bcmp(i)),
+            "bcmp" => self.memcmp(i),
             "strcpy" => self.strcpy(i),
             "strcat" => self.strcat(i),
             "snprintf" => self.snprintf(i),
@@ -641,6 +643,34 @@ impl Combiner<'_> {
             self.annotate_access(i, 0);
         }
         None
+    }
+
+    /// `optimizeMemCmp`'s `memcmp(x, y, n) == 0` as `bcmp(x, y, n) == 0`, where the C library
+    /// has `bcmp` (LLVM's `hasBcmp`).
+    fn memcmp_bcmp(&mut self, i: InstId) -> Option<Value> {
+        let triple = self.module.triple.as_deref()?;
+        let mut parts = triple.split('-').skip(2);
+        let (os, env) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+        let has = if os.starts_with("linux") {
+            env.starts_with("gnu") || env.starts_with("musl")
+        } else {
+            os.starts_with("freebsd") || os.starts_with("solaris")
+        };
+        // isOnlyUsedInZeroEqualityComparison
+        let users = self.users_of(i);
+        if !has
+            || users.is_empty()
+            || !users.iter().all(|&u| {
+                matches!(self.f.inst(u).op, Op::ICmp(IPred::Eq | IPred::Ne, _)) && int_of(&self.arg(u, 1)).is_some_and(|(_, z)| z == 0)
+            })
+        {
+            return None;
+        }
+        let w = self.layout.ptr_bytes as u32 * 8;
+        let fty = function(Type::Int(32), vec![Type::Ptr(0), Type::Ptr(0), Type::Int(w)], false);
+        let args = vec![self.arg(i, 1), self.arg(i, 2), self.arg(i, 3)];
+        self.at = i;
+        Some(self.emit_call(i, "bcmp", fty, args))
     }
 
     /// LLVM's `optimizeMemCmp`, the part of `optimizeMemCmpBCmpCommon` there is.
