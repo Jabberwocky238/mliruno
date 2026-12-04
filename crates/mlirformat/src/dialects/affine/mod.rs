@@ -1051,5 +1051,69 @@ module {
 
 "#,
         }
+        accept affine_dialect_cover_1 {
+            input: r#"func.func @delin_apply_cancel_exact_dim(%arg0: memref<?xindex>) {
+  affine.for %arg1 = 0 to 256 {
+    %a:3 = affine.delinearize_index %arg1 into (2, 2, 64) : index, index, index
+    %i = affine.apply affine_map<(d0, d1, d2) -> (d0 + d1 * 128 + d2 * 64)>(%a#2, %a#0, %a#1)
+    memref.store %i, %arg0[%i] : memref<?xindex>
+  }
+  return
+}
+
+func.func @many_to_one_dynamic_tail(%a: index, %b: index, %c: index, %dyn: index) -> (index, index) {
+  %dyn_times_8 = affine.apply affine_map<()[s0] -> (s0 * 8)>()[%dyn]
+  %0 = affine.linearize_index disjoint [%a, %b, %c] by (4, %dyn, 8) : index
+  %1:2 = affine.delinearize_index %0 into (4, %dyn_times_8) : index, index
+  return %1#0, %1#1 : index, index
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1, d2) -> (d0 + d1 * 128 + d2 * 64)>
+#map1 = affine_map<()[s0] -> (s0 * 8)>
+module {
+  func.func @delin_apply_cancel_exact_dim(%arg0: memref<?xindex>) {
+    affine.for %arg1 = 0 to 256 {
+      %0:3 = affine.delinearize_index %arg1 into (2, 2, 64) : index, index, index
+      %1 = affine.apply #map(%0#2, %0#0, %0#1)
+      memref.store %1, %arg0[%1] : memref<?xindex>
+    }
+    return
+  }
+  func.func @many_to_one_dynamic_tail(%arg0: index, %arg1: index, %arg2: index, %arg3: index) -> (index, index) {
+    %0 = affine.apply #map1()[%arg3]
+    %1 = affine.linearize_index disjoint [%arg0, %arg1, %arg2] by (4, %arg3, 8) : index
+    %2:2 = affine.delinearize_index %1 into (4, %0) : index, index
+    return %2#0, %2#1 : index, index
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0 + d1 * 128 + d2 * 64)>
+#map1 = affine_map<() -> (0)>
+#map2 = affine_map<() -> (256)>
+#map3 = affine_map<()[s0] -> (s0 * 8)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<?xindex>) -> (), sym_name = "delin_apply_cancel_exact_dim"}> ({
+  ^bb0(%arg4: memref<?xindex>):
+    "affine.for"() <{lowerBoundMap = #map1, operandSegmentSizes = array<i32: 0, 0, 0>, step = 1 : index, upperBoundMap = #map2}> ({
+    ^bb0(%arg5: index):
+      %3:3 = "affine.delinearize_index"(%arg5) <{static_basis = array<i64: 2, 2, 64>}> : (index) -> (index, index, index)
+      %4 = "affine.apply"(%3#2, %3#0, %3#1) <{map = #map}> : (index, index, index) -> index
+      "memref.store"(%4, %arg4, %4) : (index, memref<?xindex>, index) -> ()
+      "affine.yield"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (index, index, index, index) -> (index, index), sym_name = "many_to_one_dynamic_tail"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index, %arg3: index):
+    %0 = "affine.apply"(%arg3) <{map = #map3}> : (index) -> index
+    %1 = "affine.linearize_index"(%arg0, %arg1, %arg2, %arg3) <{disjoint, operandSegmentSizes = array<i32: 3, 1>, static_basis = array<i64: 4, -9223372036854775808, 8>}> : (index, index, index, index) -> index
+    %2:2 = "affine.delinearize_index"(%1, %0) <{static_basis = array<i64: 4, -9223372036854775808>}> : (index, index) -> (index, index)
+    "func.return"(%2#0, %2#1) : (index, index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

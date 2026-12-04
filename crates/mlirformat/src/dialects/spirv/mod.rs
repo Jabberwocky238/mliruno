@@ -12971,5 +12971,29 @@ func.func @view_memref_as_rank0(%offset: index, %mem: memref<2xi8>) {
 
 "#,
         }
+        accept spirv_dialect_cover_82 {
+            input: r#"func.func @subgroup_block_read_intel_vector(%ptr : !spirv.ptr<i32, StorageBuffer>) -> vector<3xi32> {
+  %0 = spirv.INTEL.SubgroupBlockRead %ptr : !spirv.ptr<i32, StorageBuffer> -> vector<3xi32>
+  return %0: vector<3xi32>
+}
+"#,
+            custom: r#"module {
+  func.func @subgroup_block_read_intel_vector(%arg0: !spirv.ptr<i32, StorageBuffer>) -> vector<3xi32> {
+    %0 = spirv.INTEL.SubgroupBlockRead %arg0 : !spirv.ptr<i32, StorageBuffer> -> vector<3xi32>
+    return %0 : vector<3xi32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!spirv.ptr<i32, StorageBuffer>) -> vector<3xi32>, sym_name = "subgroup_block_read_intel_vector"}> ({
+  ^bb0(%arg0: !spirv.ptr<i32, StorageBuffer>):
+    %0 = "spirv.INTEL.SubgroupBlockRead"(%arg0) : (!spirv.ptr<i32, StorageBuffer>) -> vector<3xi32>
+    "func.return"(%0) : (vector<3xi32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }
