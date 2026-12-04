@@ -311,6 +311,39 @@ pub(super) fn grouped(map: &AffineMap, values: &[String], groups: &[usize], word
     parts.join(", ")
 }
 
+/// `%m[%i + 1, %j]`: the memref, the map of the subscript and its operands
+pub(super) fn read_sub<'a, O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(crate::ValueId, crate::Attribute<'a>, alloc::vec::Vec<crate::ValueId>)> {
+    let memref = p.value()?;
+    let list = p.group()?;
+    let inner = list.get(1..list.len() - 1).unwrap_or_default();
+    let Some((body, names)) = indices_read(inner) else { return p.err("affine index list") };
+    let named = p.alias_named(&alloc::format!("affine_map<{body}>")).map(alloc::string::String::from);
+    let map = indices_attr(&body, named);
+    let mut operands = alloc::vec::Vec::new();
+    for n in &names {
+        match p.value_named(n) {
+            Some(v) => operands.push(v),
+            None => return p.err("affine index list: an operand"),
+        }
+    }
+    Ok((memref, map, operands))
+}
+
+/// `[%i + 1, %j]` of `map` over `operands`, where it reads back the same
+pub(super) fn write_sub<'a, O: crate::Registry<'a>>(p: &crate::Printer<'_, '_, 'a, O>, map: &crate::Attribute<'_>, operands: &[crate::ValueId]) -> Option<alloc::string::String> {
+    let body = {
+        let alias = |n: &str| p.alias(n).map(alloc::string::String::from);
+        map_body(map, &alias)?
+    };
+    let m = AffineMap::parse(&body)?;
+    if (m.dims as usize) + (m.syms as usize) != operands.len() {
+        return None;
+    }
+    let texts = indices_texts(p, operands);
+    let list = indices_write(&m, &texts);
+    (indices_read(&list) == Some((body, texts))).then(|| alloc::format!("[{list}]"))
+}
+
 #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
 /// The affine ops of a custom form of MLIR's C++ over their generated structs: subscripted
 /// memory ops, prefetch and DMA, and index (de)linearization
@@ -340,38 +373,6 @@ mod by_hand {
         ]
     }
 
-    /// `%m[%i + 1, %j]`: the memref, the map of the subscript and its operands
-    fn read_sub<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(ValueId, Attribute<'a>, Vec<ValueId>)> {
-        let memref = p.value()?;
-        let list = p.group()?;
-        let inner = list.get(1..list.len() - 1).unwrap_or_default();
-        let Some((body, names)) = indices_read(inner) else { return p.err("affine index list") };
-        let named = p.alias_named(&format!("affine_map<{body}>")).map(String::from);
-        let map = indices_attr(&body, named);
-        let mut operands = Vec::new();
-        for n in &names {
-            match p.value_named(n) {
-                Some(v) => operands.push(v),
-                None => return p.err("affine index list: an operand"),
-            }
-        }
-        Ok((memref, map, operands))
-    }
-
-    /// `[%i + 1, %j]` of `map` over `operands`, where it reads back the same
-    fn write_sub<'a, O: crate::Registry<'a>>(p: &Printer<'_, '_, 'a, O>, map: &Attribute<'_>, operands: &[ValueId]) -> Option<String> {
-        let body = {
-            let alias = |n: &str| p.alias(n).map(String::from);
-            map_body(map, &alias)?
-        };
-        let m = AffineMap::parse(&body)?;
-        if (m.dims as usize) + (m.syms as usize) != operands.len() {
-            return None;
-        }
-        let texts = indices_texts(p, operands);
-        let list = indices_write(&m, &texts);
-        (indices_read(&list) == Some((body, texts))).then(|| format!("[{list}]"))
-    }
 
     fn finish<'a, O: crate::Registry<'a>>(p: &mut Parser<'a, '_, O>, name: &'static str, operands: Vec<ValueId>, props: Vec<NamedAttr<'a>>, dict: Vec<NamedAttr<'a>>, ty: FunctionType<'a>) -> R<Operation<'a>> {
         let (properties, attributes) = split(p, name, props, dict);

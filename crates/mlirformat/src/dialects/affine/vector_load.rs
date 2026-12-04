@@ -44,6 +44,7 @@ use crate::ShapedKind;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "affine.vector_load",
+    custom,
     results(result),
     traits(MemRefsNormalizable),
     effects(read(operand = 0)),
@@ -95,6 +96,38 @@ impl<'a> crate::VerifyOp<'a> for AffineVectorLoadOp<'a> {
             }
             Ok(())
         })
+    }
+}
+
+/// `affine.vector_load %m[%i + 1] {..} : memref<..>, vector<..>`
+impl<'a> crate::Parse<'a> for AffineVectorLoadOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (memref, map, indices) = read_sub(p)?;
+        let mut dict = p.opt_dict()?;
+        p.expect(":")?;
+        let memref_ty = p.ty()?;
+        p.expect(",")?;
+        let result = p.ty()?;
+        dict.push(crate::op::named("map", map));
+        let mut op = AffineVectorLoadOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        let parts = AffineVectorLoadOpParts { memref, indices, memref_ty, indices_ty: crate::Type::Index, result };
+        Ok((op, AffineVectorLoadOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for AffineVectorLoadOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = AffineVectorLoadOp::parts(p.ssa(), op);
+        let Some(sub) = write_sub(p, &self.map, &parts.indices) else { return p.generic(op) };
+        let attrs = crate::op::visible(p, op, &["map"]);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_char(' ')?;
+        p.value(parts.memref)?;
+        p.write_str(&sub)?;
+        p.attr_dict("", &attrs, &[])?;
+        write!(p, " : {}, {}", parts.memref_ty, parts.result)
     }
 }
 
