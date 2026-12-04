@@ -539,11 +539,13 @@ pub type Folds<'a> = Vec<Folded<'a>>;
 /// The constant value of each operand of an op, where it has one (upstream's fold adaptor)
 pub type Operands<'o, 'a> = &'o [Option<Attribute<'a>>];
 
-/// An op that folds (upstream `hasFolder`): from the op and the constant values of its operands,
-/// its results without the op (`None`: it does not fold). A constant-like op folds to its value:
-/// that is how the values of the operands of others are known.
-pub trait Fold<'a> {
-    fn fold<O: Registry>(&self, ssa: &SSA<'a, O>, op: OpId, operands: Operands<'_, 'a>) -> Option<Folds<'a>>;
+/// An op that folds (upstream `hasFolder`), in registry `O` (a fold that looks at the ops
+/// defining its operands asks `O` for them: `O: Contains<NegF>`): from the op and the constant
+/// values of its operands, its results without the op (`None`: it does not fold). A
+/// constant-like op folds to its value: that is how the values of the operands of others are
+/// known.
+pub trait Fold<'a, O> {
+    fn fold(&self, ssa: &SSA<'a, O>, op: OpId, operands: Operands<'_, 'a>) -> Option<Folds<'a>>;
 }
 
 /// An op with canonicalization patterns (upstream `hasCanonicalizer`), for registry `O`
@@ -582,7 +584,7 @@ impl<'a, O> FoldList<'a, O> for () {
     }
 }
 
-impl<'a, O: Registry + Contains<T>, T: Fold<'a>, Rest: FoldList<'a, O>> FoldList<'a, O> for (T, Rest) {
+impl<'a, O: Registry + Contains<T>, T: Fold<'a, O>, Rest: FoldList<'a, O>> FoldList<'a, O> for (T, Rest) {
     #[inline]
     fn fold(ssa: &SSA<'a, O>, op: OpId, operands: Operands<'_, 'a>) -> Option<Option<Folds<'a>>> {
         match ssa.get::<T>(op) {
