@@ -60,6 +60,7 @@ pub fn expand(e: ItemEnum) -> syn::Result<Ts> {
             }
         }
     });
+    let dialects = tys.iter().rev().fold(quote!(()), |rest, t| quote!((#t, #rest)));
     Ok(quote! {
         #[derive(::core::clone::Clone, ::core::cmp::PartialEq, ::core::fmt::Debug)]
         #e
@@ -105,6 +106,8 @@ pub fn expand(e: ItemEnum) -> syn::Result<Ts> {
         }
 
         impl #ig ::mlirformat::Registry<#lt> for #name #tg #wc {
+            type Dialects = #dialects;
+
             fn format_of(name: &str) -> ::core::option::Option<&'static ::mlirformat::FormatSpec> {
                 #(#format)*
                 ::core::option::Option::None

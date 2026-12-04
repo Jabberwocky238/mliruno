@@ -110,6 +110,8 @@ impl mlircontext::Registry for NoOps {
 }
 
 impl<'a> crate::Registry<'a> for NoOps {
+    type Dialects = ();
+
     fn format_of(_: &str) -> Option<&'static crate::FormatSpec> {
         None
     }

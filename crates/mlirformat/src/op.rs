@@ -354,6 +354,11 @@ pub trait Op<'a>: mlircontext::Op + Default + 'a {
 /// A registry as mlirformat reads, prints and checks its ops (`#[mlir::dialect]`,
 /// `#[mlir::registry]` write it): by `match`, op by op, no dynamic dispatch
 pub trait Registry<'a>: mlircontext::Registry + 'a {
+    /// Its dialects, a type-level list: `(CfDialect<'a>, (ArithDialect<'a>, ()))` of a registry of
+    /// cf and arith, `(Self, ())` of a dialect alone, `()` of none; what code generic over a
+    /// registry walks to reach each of its dialects, statically
+    type Dialects;
+
     /// The format of the op of name `name`, if the registry has it
     fn format_of(name: &str) -> Option<&'static FormatSpec>;
 

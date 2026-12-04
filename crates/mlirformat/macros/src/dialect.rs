@@ -160,6 +160,8 @@ pub fn expand(args: Args, e: ItemEnum) -> syn::Result<Ts> {
         #(#contains)*
 
         impl #ig ::mlirformat::Registry<#lt> for #name #tg #wc {
+            type Dialects = (Self, ());
+
             fn format_of(name: &str) -> ::core::option::Option<&'static ::mlirformat::FormatSpec> {
                 #(#format)*
                 ::core::option::Option::None
