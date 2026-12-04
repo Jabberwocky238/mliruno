@@ -33,3 +33,63 @@ pub struct mfma_f32_32x32x4f16<'a> {
     #[dtype(is = "vector<32xf32>")]
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept mfma_f32_32x32x4f16_upstream {
+            input: r#"llvm.func @rocdl.xdlops(%arg0 : f32, %arg1 : f32,
+                   %arg2 : vector<32 x f32>, %arg3: i32,
+                   %arg4 : vector<16 x f32>, %arg5 : vector<4xf32>,
+                   %arg6 : vector<4xf16>, %arg7 : vector<32 x i32>,
+                   %arg8 : vector<16 x i32>, %arg9 : vector<4xi32>,
+                   %arg10 : vector<2xi16>, %arg11 : i64,
+                   %arg12 : vector<8xbf16>, %arg13 : vector<4xi32>,
+                   %arg16 : vector<4xf64>) -> vector<32 x f32> {
+  %r0 = rocdl.mfma.f32.32x32x1f32 %arg0, %arg1, %arg2, 0, 0, bcast_first_32 :
+                            (f32, f32, vector<32 x f32>) -> vector<32 x f32>
+  %r5 = rocdl.mfma.f32.32x32x4f16 %arg6, %arg6, %arg2, 0, 0, none :
+                            (vector<4xf16>, vector<4xf16>, vector<32 x f32>) -> vector<32 x f32>
+  %r26 = rocdl.mfma.f32.32x32x16.fp8.bf8 %arg11, %arg11, %arg4, 0, 0, none :
+                            (i64, i64, vector<16xf32>) -> vector<16xf32>
+  %r28 = rocdl.mfma.f32.16x16x32.bf16 %arg12, %arg12, %arg5, 0, 0, none :
+                              (vector<8xbf16>, vector<8xbf16>, vector<4xf32>) -> vector<4xf32>
+  %r29 = rocdl.mfma.i32.16x16x64.i8 %arg9, %arg9, %arg9, 0, 0, none :
+                              (vector<4xi32>, vector<4xi32>, vector<4xi32>) -> vector<4xi32>
+  %r32 = rocdl.mfma.i32.32x32x32.i8 %arg9, %arg9, %arg8, 0, 0, none :
+                               (vector<4xi32>, vector<4xi32>, vector<16xi32>) -> vector<16xi32>
+  llvm.return %r0 : vector<32 x f32>
+}
+"#,
+            custom: r#"module {
+  llvm.func @rocdl.xdlops(%arg0: f32, %arg1: f32, %arg2: vector<32xf32>, %arg3: i32, %arg4: vector<16xf32>, %arg5: vector<4xf32>, %arg6: vector<4xf16>, %arg7: vector<32xi32>, %arg8: vector<16xi32>, %arg9: vector<4xi32>, %arg10: vector<2xi16>, %arg11: i64, %arg12: vector<8xbf16>, %arg13: vector<4xi32>, %arg14: vector<4xf64>) -> vector<32xf32> {
+    %0 = rocdl.mfma.f32.32x32x1f32 %arg0, %arg1, %arg2, 0, 0, bcast_first_32 : (f32, f32, vector<32xf32>) -> vector<32xf32>
+    %1 = rocdl.mfma.f32.32x32x4f16 %arg6, %arg6, %arg2, 0, 0, none : (vector<4xf16>, vector<4xf16>, vector<32xf32>) -> vector<32xf32>
+    %2 = rocdl.mfma.f32.32x32x16.fp8.bf8 %arg11, %arg11, %arg4, 0, 0, none : (i64, i64, vector<16xf32>) -> vector<16xf32>
+    %3 = rocdl.mfma.f32.16x16x32.bf16 %arg12, %arg12, %arg5, 0, 0, none : (vector<8xbf16>, vector<8xbf16>, vector<4xf32>) -> vector<4xf32>
+    %4 = rocdl.mfma.i32.16x16x64.i8 %arg9, %arg9, %arg9, 0, 0, none : (vector<4xi32>, vector<4xi32>, vector<4xi32>) -> vector<4xi32>
+    %5 = rocdl.mfma.i32.32x32x32.i8 %arg9, %arg9, %arg8, 0, 0, none : (vector<4xi32>, vector<4xi32>, vector<16xi32>) -> vector<16xi32>
+    llvm.return %0 : vector<32xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<32xf32> (f32, f32, vector<32xf32>, i32, vector<16xf32>, vector<4xf32>, vector<4xf16>, vector<32xi32>, vector<16xi32>, vector<4xi32>, vector<2xi16>, i64, vector<8xbf16>, vector<4xi32>, vector<4xf64>)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.xdlops", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: f32, %arg1: f32, %arg2: vector<32xf32>, %arg3: i32, %arg4: vector<16xf32>, %arg5: vector<4xf32>, %arg6: vector<4xf16>, %arg7: vector<32xi32>, %arg8: vector<16xi32>, %arg9: vector<4xi32>, %arg10: vector<2xi16>, %arg11: i64, %arg12: vector<8xbf16>, %arg13: vector<4xi32>, %arg14: vector<4xf64>):
+    %0 = "rocdl.mfma.f32.32x32x1f32"(%arg0, %arg1, %arg2) <{abid = 0 : i32, blgp = #rocdl<mfma_perm_b bcast_first_32>, cbsz = 0 : i32}> : (f32, f32, vector<32xf32>) -> vector<32xf32>
+    %1 = "rocdl.mfma.f32.32x32x4f16"(%arg6, %arg6, %arg2) <{abid = 0 : i32, blgp = #rocdl<mfma_perm_b none>, cbsz = 0 : i32}> : (vector<4xf16>, vector<4xf16>, vector<32xf32>) -> vector<32xf32>
+    %2 = "rocdl.mfma.f32.32x32x16.fp8.bf8"(%arg11, %arg11, %arg4) <{abid = 0 : i32, blgp = #rocdl<mfma_perm_b none>, cbsz = 0 : i32}> : (i64, i64, vector<16xf32>) -> vector<16xf32>
+    %3 = "rocdl.mfma.f32.16x16x32.bf16"(%arg12, %arg12, %arg5) <{abid = 0 : i32, blgp = #rocdl<mfma_perm_b none>, cbsz = 0 : i32}> : (vector<8xbf16>, vector<8xbf16>, vector<4xf32>) -> vector<4xf32>
+    %4 = "rocdl.mfma.i32.16x16x64.i8"(%arg9, %arg9, %arg9) <{abid = 0 : i32, blgp = #rocdl<mfma_perm_b none>, cbsz = 0 : i32}> : (vector<4xi32>, vector<4xi32>, vector<4xi32>) -> vector<4xi32>
+    %5 = "rocdl.mfma.i32.32x32x32.i8"(%arg9, %arg9, %arg8) <{abid = 0 : i32, blgp = #rocdl<mfma_perm_b none>, cbsz = 0 : i32}> : (vector<4xi32>, vector<4xi32>, vector<16xi32>) -> vector<16xi32>
+    "llvm.return"(%0) : (vector<32xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

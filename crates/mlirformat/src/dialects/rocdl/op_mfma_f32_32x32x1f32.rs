@@ -33,3 +33,38 @@ pub struct mfma_f32_32x32x1f32<'a> {
     #[dtype(is = "vector<32xf32>")]
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept mfma_f32_32x32x1f32_upstream {
+            input: r#"llvm.func @rocdl.xdlops(%arg0 : f32, %arg1 : f32,
+                   %arg2 : vector<32 x f32>, %arg3: i32,
+                   %arg16 : vector<4xf64>) -> vector<32 x f32> {
+  %r0 = rocdl.mfma.f32.32x32x1f32 %arg0, %arg1, %arg2, 0, 0, bcast_first_32 :
+                            (f32, f32, vector<32 x f32>) -> vector<32 x f32>
+  llvm.return %r0 : vector<32 x f32>
+}
+"#,
+            custom: r#"module {
+  llvm.func @rocdl.xdlops(%arg0: f32, %arg1: f32, %arg2: vector<32xf32>, %arg3: i32, %arg4: vector<4xf64>) -> vector<32xf32> {
+    %0 = rocdl.mfma.f32.32x32x1f32 %arg0, %arg1, %arg2, 0, 0, bcast_first_32 : (f32, f32, vector<32xf32>) -> vector<32xf32>
+    llvm.return %0 : vector<32xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<32xf32> (f32, f32, vector<32xf32>, i32, vector<4xf64>)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.xdlops", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: f32, %arg1: f32, %arg2: vector<32xf32>, %arg3: i32, %arg4: vector<4xf64>):
+    %0 = "rocdl.mfma.f32.32x32x1f32"(%arg0, %arg1, %arg2) <{abid = 0 : i32, blgp = #rocdl<mfma_perm_b bcast_first_32>, cbsz = 0 : i32}> : (f32, f32, vector<32xf32>) -> vector<32xf32>
+    "llvm.return"(%0) : (vector<32xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -33,3 +33,39 @@ pub struct mfma_f32_16x16x8_xf32<'a> {
     #[dtype(is = "vector<4xf32>")]
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept mfma_f32_16x16x8_xf32_upstream {
+            input: r#"func.func @rocdl.xdlops(%arg0 : f32, %arg1 : f32,
+                   %arg4 : vector<16xf32>, %arg5 : vector<4xf32>,
+                   %arg14 : i64, %arg15 : vector<2xf32>,
+                   %arg16: vector<8xbf16>, %arg17 : vector<8xf16>) {
+  %r29 = rocdl.mfma.f32.16x16x8.xf32 %arg15, %arg15, %arg5, 0, 0, none :
+                            (vector<2xf32>, vector<2xf32>, vector<4xf32>) -> vector<4xf32>
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  func.func @rocdl.xdlops(%arg0: f32, %arg1: f32, %arg2: vector<16xf32>, %arg3: vector<4xf32>, %arg4: i64, %arg5: vector<2xf32>, %arg6: vector<8xbf16>, %arg7: vector<8xf16>) {
+    %0 = rocdl.mfma.f32.16x16x8.xf32 %arg5, %arg5, %arg3, 0, 0, none : (vector<2xf32>, vector<2xf32>, vector<4xf32>) -> vector<4xf32>
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, f32, vector<16xf32>, vector<4xf32>, i64, vector<2xf32>, vector<8xbf16>, vector<8xf16>) -> (), sym_name = "rocdl.xdlops"}> ({
+  ^bb0(%arg0: f32, %arg1: f32, %arg2: vector<16xf32>, %arg3: vector<4xf32>, %arg4: i64, %arg5: vector<2xf32>, %arg6: vector<8xbf16>, %arg7: vector<8xf16>):
+    %0 = "rocdl.mfma.f32.16x16x8.xf32"(%arg5, %arg5, %arg3) <{abid = 0 : i32, blgp = #rocdl<mfma_perm_b none>, cbsz = 0 : i32}> : (vector<2xf32>, vector<2xf32>, vector<4xf32>) -> vector<4xf32>
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

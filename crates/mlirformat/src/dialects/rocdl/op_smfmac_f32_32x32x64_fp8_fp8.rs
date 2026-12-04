@@ -49,3 +49,49 @@ pub struct smfmac_f32_32x32x64_fp8_fp8<'a> {
     #[dtype(is = "vector<16xf32>")]
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept smfmac_f32_32x32x64_fp8_fp8_upstream {
+            input: r#"llvm.func @rocdl.smfmac(%arg0 : i32,
+                   %arg1 : vector<4 x f16>,
+                   %arg2 : vector<8 x f16>,
+                   %arg3 : vector<4 x f32>,
+                   %arg4 : vector<16 x f32>,
+                   %arg8 : vector<4xi32>,
+                   %arg13 : vector<8 x i32>) -> vector<4 x f32> {
+  %index = llvm.mlir.constant(42 : i32) : i32
+  %r0 = rocdl.smfmac.f32.16x16x32.f16 %arg1, %arg2, %arg3, %index, 0, 0 :
+                                (vector<4xf16>, vector<8xf16>, vector<4xf32>, i32) -> vector<4xf32>
+  %r27 = rocdl.smfmac.f32.32x32x64.fp8.fp8 %arg8, %arg13, %arg4, %index, 0, 0 :
+                                (vector<4xi32>, vector<8xi32>, vector<16xf32>, i32) -> vector<16xf32>
+  llvm.return %r0 : vector<4 x f32>
+}
+"#,
+            custom: r#"module {
+  llvm.func @rocdl.smfmac(%arg0: i32, %arg1: vector<4xf16>, %arg2: vector<8xf16>, %arg3: vector<4xf32>, %arg4: vector<16xf32>, %arg5: vector<4xi32>, %arg6: vector<8xi32>) -> vector<4xf32> {
+    %0 = llvm.mlir.constant(42 : i32) : i32
+    %1 = rocdl.smfmac.f32.16x16x32.f16 %arg1, %arg2, %arg3, %0, 0, 0 : (vector<4xf16>, vector<8xf16>, vector<4xf32>, i32) -> vector<4xf32>
+    %2 = rocdl.smfmac.f32.32x32x64.fp8.fp8 %arg5, %arg6, %arg4, %0, 0, 0 : (vector<4xi32>, vector<8xi32>, vector<16xf32>, i32) -> vector<16xf32>
+    llvm.return %1 : vector<4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<4xf32> (i32, vector<4xf16>, vector<8xf16>, vector<4xf32>, vector<16xf32>, vector<4xi32>, vector<8xi32>)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.smfmac", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32, %arg1: vector<4xf16>, %arg2: vector<8xf16>, %arg3: vector<4xf32>, %arg4: vector<16xf32>, %arg5: vector<4xi32>, %arg6: vector<8xi32>):
+    %0 = "llvm.mlir.constant"() <{value = 42 : i32}> : () -> i32
+    %1 = "rocdl.smfmac.f32.16x16x32.f16"(%arg1, %arg2, %arg3, %0) <{abid = 0 : i32, cbsz = 0 : i32}> : (vector<4xf16>, vector<8xf16>, vector<4xf32>, i32) -> vector<4xf32>
+    %2 = "rocdl.smfmac.f32.32x32x64.fp8.fp8"(%arg5, %arg6, %arg4, %0) <{abid = 0 : i32, cbsz = 0 : i32}> : (vector<4xi32>, vector<8xi32>, vector<16xf32>, i32) -> vector<16xf32>
+    "llvm.return"(%1) : (vector<4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

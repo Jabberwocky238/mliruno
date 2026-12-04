@@ -2,7 +2,8 @@
 """SPEC phase 1, P1-10: a case for each op that has none yet, from upstream's own tests
 (`~/llvm-project/mlir/test/**/*.mlir`, llvm-project 23.1.5): of the pieces of the files that use
 the op (each `// -----` split, and in it each top-level op with the file's aliases) the smallest
-mlir-opt 23.1.5 reads and verifies as it stands, with the op in it.
+mlir-opt 23.1.5 reads and verifies as it stands, with the op in it; where every such piece is
+too big, the smallest cut down line by line while mlir-opt still takes it.
 
     python3 scripts/accept/upstream_cases.py [--dialect NS ..] [--jobs N] [--max BYTES]
 """
@@ -75,18 +76,46 @@ def pieces(files, name, limit):
                 yield whole
 
 
+def takes(text, name):
+    """(custom, generic) if mlir-opt reads and verifies `text` and `name` is in it"""
+    rc, custom, _ = run([], text)
+    if rc:
+        return None
+    rc, generic, _ = run(["--mlir-print-op-generic"], text)
+    return (custom, generic) if rc == 0 and f'"{name}"' in generic else None
+
+
+def shrink(text, name):
+    """`text` with as many lines dropped as leave it taken (`takes`): runs of lines first, of
+    half the lines down to one"""
+    lines = text.rstrip("\n").split("\n")
+    n = len(lines) // 2
+    while n >= 1:
+        i = 0
+        while i < len(lines):
+            trial = lines[:i] + lines[i + n:]
+            if trial and takes("\n".join(trial) + "\n", name):
+                lines = trial
+            else:
+                i += n
+        n //= 2
+    return "\n".join(lines) + "\n"
+
+
 def case_for(item):
     name, files, limit = item
-    best = None
     for p in sorted(pieces(files, name, limit), key=len)[:40]:
-        rc, custom, _ = run([], p)
-        if rc:
-            continue
-        rc, generic, _ = run(["--mlir-print-op-generic"], p)
-        if rc == 0 and f'"{name}"' in generic:
-            best = (p, custom, generic)
-            break
-    return name, best
+        got = takes(p, name)
+        if got:
+            return name, (p, *got)
+    # only bigger pieces: the smallest taken, cut down
+    for p in sorted(pieces(files, name, 40 * limit), key=len)[:8]:
+        if len(p) > limit and takes(p, name):
+            small = shrink(p, name)
+            got = takes(small, name)
+            if got and len(small) <= limit:
+                return name, (small, *got)
+    return name, None
 
 
 def main():
