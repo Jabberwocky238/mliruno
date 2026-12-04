@@ -32,6 +32,7 @@ use crate::ir::{
     Inst, InstId, Module, Op, Type, Value, sign_extend, truncate,
 };
 
+mod alloca;
 mod gep;
 mod select;
 
@@ -623,6 +624,7 @@ impl<'f> Combiner<'f> {
             Op::CondBr(..) => self.cond_br(i),
             Op::Cast(op @ (CastOp::ZExt | CastOp::SExt), flags) => self.ext(i, op, flags),
             Op::Gep { .. } => self.gep(i),
+            Op::Alloca { .. } => self.alloca(i),
             Op::Select(_) => self.select(i),
             Op::Load {
                 volatile: false,
@@ -1764,6 +1766,15 @@ mod tests {
             "instcombine",
             include_str!("../../tests/opt/instcombine/dom.ll"),
             include_str!("../../tests/opt/instcombine/dom.expected.ll"),
+        );
+    }
+
+    #[test]
+    fn alloca_copied_from_constant() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/alloca.ll"),
+            include_str!("../../tests/opt/instcombine/alloca.expected.ll"),
         );
     }
 }
