@@ -457,7 +457,7 @@ impl Spirv {
             if ms.len() != 2 {
                 return Err("expected result struct type containing two members".into());
             }
-            if a != b || ms.iter().any(|m| m != a) {
+            if !Self::same(a, b) || ms.iter().any(|m| !Self::same(m, a)) {
                 return Err("expected all operand types and struct member types are the same".into());
             }
         }
@@ -479,6 +479,12 @@ impl Spirv {
             }
         }
         Self::functions(v, op)
+    }
+
+    /// Whether two types are one, a SPIR-V type written with spaces or not
+    fn same(a: &Type<'_>, b: &Type<'_>) -> bool {
+        let bare = |t: &Type<'_>| t.to_string().chars().filter(|c| !c.is_whitespace()).collect::<String>();
+        a == b || bare(a) == bare(b)
     }
 
     /// The function type of a `spirv.func`
@@ -513,7 +519,7 @@ impl Spirv {
                 } else if ft.results.len() != 1 {
                     return Err(alloc::format!("returns 1 value but enclosing function requires {} results", ft.results.len()));
                 } else if let Some(t) = op.ty.inputs.first().filter(|_| op.ty.inputs.len() == op.operands.len())
-                    && *t != ft.results[0]
+                    && !Self::same(t, &ft.results[0])
                 {
                     return Err(alloc::format!(" return value's type ({t}) mismatch with function's result type ({})", ft.results[0]));
                 }
