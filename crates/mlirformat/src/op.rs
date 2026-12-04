@@ -8618,6 +8618,42 @@ pub fn prop<'o, 'a>(op: &'o Operation<'a>, name: &str) -> Option<&'o Attribute<'
     }
 }
 
+/// The integer attribute `a` as MLIR prints an `APInt` of `width` bits in a value's name: signed,
+/// in decimal (`-1` for `0xFF : i8`); `None` where `a` is no integer
+pub fn asm_int(a: &Attribute<'_>, width: u32) -> Option<String> {
+    let Attribute::Int { lit, .. } = a else { return None };
+    let lit = lit.trim();
+    if width == 0 || width > 128 {
+        return Some(String::from(lit));
+    }
+    let (neg, digits) = match lit.strip_prefix('-') {
+        Some(d) => (true, d),
+        None => (false, lit),
+    };
+    let bits = match digits.strip_prefix("0x").or_else(|| digits.strip_prefix("0X")) {
+        Some(h) => u128::from_str_radix(h, 16).ok()?,
+        None => digits.parse::<u128>().ok()?,
+    };
+    let bits = if neg { bits.wrapping_neg() } else { bits };
+    Some(format!("{}", crate::ApInt::from_bits(width, bits).signed()))
+}
+
+/// The leaf of the symbol reference `a` (`@a::@b` → `b`)
+pub fn asm_leaf(a: &Attribute<'_>) -> Option<String> {
+    match a {
+        Attribute::SymbolRef(path) => path.last().map(|s| String::from(&**s)),
+        _ => None,
+    }
+}
+
+/// The sizes of `op`'s operand groups (its `operandSegmentSizes`), where it has them
+pub fn operand_segments(op: &Operation<'_>) -> Option<Vec<usize>> {
+    match prop(op, "operandSegmentSizes")? {
+        Attribute::DenseArray { values, .. } => values.iter().map(|v| v.trim().parse().ok()).collect(),
+        _ => None,
+    }
+}
+
 /// Whether `op` has the property `name`, a unit one too
 pub fn has_prop(op: &Operation<'_>, name: &str) -> bool {
     matches!(&op.properties, Some(Attribute::Dict(d)) if d.iter().any(|a| a.name == name))
