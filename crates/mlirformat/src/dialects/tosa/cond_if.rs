@@ -9,6 +9,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "tosa.cond_if",
+    custom,
     results(output_list),
     traits(
         HasRecursiveMemoryEffects,
@@ -64,6 +65,64 @@ pub struct IfOp<'a> {
     pub condition_ty: Type<'a>,
     pub input_list_ty: Vec<Type<'a>>,
     pub output_list: Vec<Type<'a>>,
+}
+
+/// `tosa.cond_if %c (%a = %x) : i1 (t) -> (r) { .. } else { .. } {..}`
+impl<'a> crate::Parse<'a> for IfOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let condition = p.value()?;
+        let (names, input_list) = if p.at(b'(') { crate::op::bindings(p)? } else { Default::default() };
+        p.expect(":")?;
+        let condition_ty = p.ty()?;
+        let input_list_ty = if p.at(b'(') {
+            p.expect("(")?;
+            if p.eat(")") { alloc::vec::Vec::new() } else { let ts = crate::op::types(p)?; p.expect(")")?; ts }
+        } else {
+            alloc::vec::Vec::new()
+        };
+        if input_list_ty.len() != input_list.len() {
+            return p.err("as many input types as inputs");
+        }
+        p.expect("->")?;
+        let output_list = crate::op::result_types(p)?;
+        // each region's entry block takes the inputs' names
+        let entry = |names: &[crate::Str<'a>]| names.iter().cloned().zip(input_list_ty.iter().cloned()).map(|(n, t)| (n, t, None)).collect::<alloc::vec::Vec<_>>();
+        let then_graph = p.region_with_entry(entry(&names))?;
+        p.expect_lit("else")?;
+        let else_graph = p.region_with_entry(entry(&names))?;
+        let dict = p.opt_dict()?;
+        let mut op = IfOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        let parts = IfOpParts { condition, input_list, then_graph, else_graph, condition_ty, input_list_ty, output_list };
+        Ok((op, IfOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for IfOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = IfOp::parts(p.ssa(), op);
+        let attrs = crate::op::visible(p, op, &[]);
+        let (then_args, else_args) = (p.entry_has_args(parts.then_graph), p.entry_has_args(parts.else_graph));
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_char(' ')?;
+        p.value(parts.condition)?;
+        if !parts.input_list.is_empty() {
+            p.write_char(' ')?;
+            p.bindings(parts.then_graph, &parts.input_list).unwrap_or(Err(core::fmt::Error))?;
+        }
+        write!(p, " : {}", parts.condition_ty)?;
+        if !parts.input_list_ty.is_empty() {
+            write!(p, " ({})", crate::Sep(&parts.input_list_ty, ", "))?;
+        }
+        p.write_str(" -> ")?;
+        crate::op::write_results(p, &parts.output_list)?;
+        p.write_char(' ')?;
+        p.region(parts.then_graph, then_args)?;
+        p.write_str(" else ")?;
+        p.region(parts.else_graph, else_args)?;
+        p.attr_dict("", &attrs, &[])
+    }
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@ use super::*;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "tosa.while_loop",
+    custom,
     results(output_list),
     traits(
         HasRecursiveMemoryEffects,
@@ -49,6 +50,50 @@ pub struct WhileOp<'a> {
     pub body_graph: RegionId,
     pub input_list_ty: Vec<Type<'a>>,
     pub output_list: Vec<Type<'a>>,
+}
+
+/// `tosa.while_loop (%a = %x) : (t) -> (t) { cond } do { body } attributes {..}`
+impl<'a> crate::Parse<'a> for WhileOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let (names, input_list) = if p.at(b'(') { crate::op::bindings(p)? } else { Default::default() };
+        p.expect(":")?;
+        let crate::FunctionType { inputs: input_list_ty, results: output_list } = p.fn_ty()?;
+        if input_list_ty.len() != input_list.len() {
+            return p.err(alloc::format!("expected as many input types as operands (expected {} got {})", input_list.len(), input_list_ty.len()));
+        }
+        let entry = names.into_iter().zip(input_list_ty.iter().cloned()).map(|(n, t)| (n, t, None)).collect();
+        let cond_graph = p.region_with_entry(entry)?;
+        p.expect_lit("do")?;
+        let body_graph = p.region()?;
+        let dict = if p.eat_kw("attributes") { p.dict()? } else { alloc::vec::Vec::new() };
+        let mut op = WhileOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        let parts = WhileOpParts { input_list, cond_graph, body_graph, input_list_ty, output_list };
+        Ok((op, WhileOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for WhileOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = WhileOp::parts(p.ssa(), op);
+        let attrs = crate::op::visible(p, op, &[]);
+        let body_args = p.entry_has_args(parts.body_graph);
+        if !p.entry_args(parts.cond_graph).is_some_and(|a| a.len() == parts.input_list.len()) {
+            return p.generic(op);
+        }
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        // (`printInitializationList` writes nothing of no inputs)
+        if !parts.input_list.is_empty() {
+            p.write_char(' ')?;
+            p.bindings(parts.cond_graph, &parts.input_list).unwrap_or(Err(core::fmt::Error))?;
+        }
+        write!(p, " : {} ", crate::Signature(&parts.input_list_ty, &parts.output_list))?;
+        p.region(parts.cond_graph, false)?;
+        p.write_str(" do ")?;
+        p.region(parts.body_graph, body_args)?;
+        p.attr_dict("attributes ", &attrs, &[])
+    }
 }
 
 #[cfg(test)]
