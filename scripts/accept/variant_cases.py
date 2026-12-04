@@ -117,6 +117,8 @@ def ticks(generic, name, d):
         lhs = line.split(f'"{name}"', 1)[0]
         n_results = 0 if "=" not in lhs else (int(m[3]) if m[3] else len(re.findall(r"%[\w$.-]+", lhs)))
         after = generic[m.end() - 1 + len(ops_text) + 2:]
+        if after.startswith("["):  # the successors, before the properties
+            after = after[len(balanced(after, 0)) + 2:]
         pdict = balanced(after, after.index("<{") + 1) if after.startswith(" <{") else ""
         keys = {}
         for part in top_split(pdict):

@@ -148,5 +148,41 @@ llvm.mlir.global constant @foo() : i32
 
 "#,
         }
+        accept cond_br_hand_cover_0 {
+            input: r#"#loop = #llvm.loop_annotation<disableNonforced = true>
+llvm.func @f(%c: i1, %x: i32) -> i32 {
+  llvm.cond_br %c, ^bb1(%x : i32), ^bb2(%x : i32) {loop_annotation = #loop}
+^bb1(%a: i32):
+  llvm.return %a : i32
+^bb2(%b: i32):
+  llvm.return %b : i32
+}
+"#,
+            custom: r#"#loop_annotation = #llvm.loop_annotation<disableNonforced = true>
+module {
+  llvm.func @f(%arg0: i1, %arg1: i32) -> i32 {
+    llvm.cond_br %arg0, ^bb1(%arg1 : i32), ^bb2(%arg1 : i32) {loop_annotation = #loop_annotation}
+  ^bb1(%0: i32):  // pred: ^bb0
+    llvm.return %0 : i32
+  ^bb2(%1: i32):  // pred: ^bb0
+    llvm.return %1 : i32
+  }
+}
+
+"#,
+            generic: r#"#loop_annotation = #llvm.loop_annotation<disableNonforced = true>
+"builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (i1, i32)>, linkage = #llvm.linkage<external>, sym_name = "f", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i1, %arg1: i32):
+    "llvm.cond_br"(%arg0, %arg1, %arg1)[^bb1, ^bb2] <{loop_annotation = #loop_annotation, operandSegmentSizes = array<i32: 1, 1, 1>}> : (i1, i32, i32) -> ()
+  ^bb1(%0: i32):  // pred: ^bb0
+    "llvm.return"(%0) : (i32) -> ()
+  ^bb2(%1: i32):  // pred: ^bb0
+    "llvm.return"(%1) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

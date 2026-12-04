@@ -50,5 +50,39 @@ mod cases {
 
 "#,
         }
+        accept return_cover_0 {
+            input: r#""builtin.module"() ({
+  "shape.function_library"() <{mapping = {test.same_operand_result_type = @same_result_shape}, sym_name = "shape_lib"}> ({
+    "shape.func"() <{function_type = (!shape.value_shape) -> !shape.shape, sym_name = "same_result_shape"}> ({
+    ^bb0(%arg0: !shape.value_shape):
+      %0 = "shape.shape_of"(%arg0) : (!shape.value_shape) -> !shape.shape
+      "shape.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  shape.function_library @shape_lib {
+    func @same_result_shape(%arg0: !shape.value_shape) -> !shape.shape {
+      %0 = shape_of %arg0 : !shape.value_shape -> !shape.shape
+      return
+    }
+  } mapping {test.same_operand_result_type = @same_result_shape}
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "shape.function_library"() <{mapping = {test.same_operand_result_type = @same_result_shape}, sym_name = "shape_lib"}> ({
+    "shape.func"() <{function_type = (!shape.value_shape) -> !shape.shape, sym_name = "same_result_shape"}> ({
+    ^bb0(%arg0: !shape.value_shape):
+      %0 = "shape.shape_of"(%arg0) : (!shape.value_shape) -> !shape.shape
+      "shape.return"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

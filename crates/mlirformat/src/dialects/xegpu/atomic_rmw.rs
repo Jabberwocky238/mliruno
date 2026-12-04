@@ -83,5 +83,39 @@ mod cases {
 
 "#,
         }
+        accept atomic_rmw_cover_0 {
+            input: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "m"}> ({
+    "gpu.func"() <{function_type = (!xegpu.tensor_desc<16xf32>, vector<16xf32>, vector<16xi1>) -> ()}> ({
+    ^bb0(%arg0: !xegpu.tensor_desc<16xf32>, %arg1: vector<16xf32>, %arg2: vector<16xi1>):
+      %0 = "xegpu.atomic_rmw"(%arg0, %arg2, %arg1) <{kind = 0 : i64, layout = #xegpu.layout<lane_layout = [1, 16], lane_data = [1, 1]>}> : (!xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32>) -> vector<16xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "f"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            custom: r#"module {
+  gpu.module @m {
+    gpu.func @f(%arg0: !xegpu.tensor_desc<16xf32>, %arg1: vector<16xf32>, %arg2: vector<16xi1>) {
+      %0 = xegpu.atomic_rmw addf %arg0, %arg2, %arg1 {layout = #xegpu.layout<lane_layout = [1, 16], lane_data = [1, 1]>} : !xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32> -> vector<16xf32>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "m"}> ({
+    "gpu.func"() <{function_type = (!xegpu.tensor_desc<16xf32>, vector<16xf32>, vector<16xi1>) -> ()}> ({
+    ^bb0(%arg0: !xegpu.tensor_desc<16xf32>, %arg1: vector<16xf32>, %arg2: vector<16xi1>):
+      %0 = "xegpu.atomic_rmw"(%arg0, %arg2, %arg1) <{kind = 0 : i64, layout = #xegpu.layout<lane_layout = [1, 16], lane_data = [1, 1]>}> : (!xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32>) -> vector<16xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "f"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

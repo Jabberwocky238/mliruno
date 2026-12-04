@@ -280,5 +280,53 @@ mod tests {
 
 "#,
         }
+        accept switch_cover_0 {
+            input: r#"func.func @switch(%flag : i32, %caseOperand : i32) {
+  cf.switch %flag : i32, [
+    default: ^bb1(%caseOperand : i32),
+    42: ^bb2(%caseOperand : i32),
+    43: ^bb3(%caseOperand : i32)
+  ]
+
+  ^bb1(%bb1arg : i32):
+    return
+  ^bb2(%bb2arg : i32):
+    return
+  ^bb3(%bb3arg : i32):
+    return
+}
+"#,
+            custom: r#"module {
+  func.func @switch(%arg0: i32, %arg1: i32) {
+    cf.switch %arg0 : i32, [
+      default: ^bb1(%arg1 : i32),
+      42: ^bb2(%arg1 : i32),
+      43: ^bb3(%arg1 : i32)
+    ]
+  ^bb1(%0: i32):  // pred: ^bb0
+    return
+  ^bb2(%1: i32):  // pred: ^bb0
+    return
+  ^bb3(%2: i32):  // pred: ^bb0
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, i32) -> (), sym_name = "switch"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    "cf.switch"(%arg0, %arg1, %arg1, %arg1)[^bb1, ^bb2, ^bb3] <{case_operand_segments = array<i32: 1, 1>, case_values = dense<[42, 43]> : vector<2xi32>, operandSegmentSizes = array<i32: 1, 1, 2>}> : (i32, i32, i32, i32) -> ()
+  ^bb1(%0: i32):  // pred: ^bb0
+    "func.return"() : () -> ()
+  ^bb2(%1: i32):  // pred: ^bb0
+    "func.return"() : () -> ()
+  ^bb3(%2: i32):  // pred: ^bb0
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

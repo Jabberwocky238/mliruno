@@ -270,5 +270,109 @@ llvm.func @qux(f32)
 
 "#,
         }
+        accept switch_cover_0 {
+            input: r#"llvm.func @switch_args(%arg0: i32) -> i32 {
+  %0 = llvm.mlir.constant(5 : i32) : i32
+  %1 = llvm.mlir.constant(7 : i32) : i32
+  %2 = llvm.mlir.constant(11 : i32) : i32
+  llvm.switch %arg0 : i32, ^bb1 [
+    -1: ^bb2(%0 : i32),
+    1: ^bb3(%1, %2 : i32, i32)
+  ]
+
+^bb1:  // pred: ^bb0
+  llvm.return %arg0 : i32
+
+^bb2(%3: i32): // pred: ^bb0
+  llvm.return %1 : i32
+
+^bb3(%4: i32, %5: i32): // pred: ^bb0
+  llvm.return %4 : i32
+}
+
+llvm.func @switch_weights(%arg0: i32) -> i32 {
+  %0 = llvm.mlir.constant(19 : i32) : i32
+  %1 = llvm.mlir.constant(23 : i32) : i32
+  %2 = llvm.mlir.constant(29 : i32) : i32
+  llvm.switch %arg0 : i32, ^bb1(%0 : i32) [
+    9: ^bb2(%1, %2 : i32, i32),
+    99: ^bb3
+  ] {branch_weights = array<i32 : 13, 17, 19>}
+
+^bb1(%3: i32):  // pred: ^bb0
+  llvm.return %3 : i32
+
+^bb2(%4: i32, %5: i32): // pred: ^bb0
+  llvm.return %5 : i32
+
+^bb3: // pred: ^bb0
+  llvm.return %arg0 : i32
+}
+"#,
+            custom: r#"module {
+  llvm.func @switch_args(%arg0: i32) -> i32 {
+    %0 = llvm.mlir.constant(5 : i32) : i32
+    %1 = llvm.mlir.constant(7 : i32) : i32
+    %2 = llvm.mlir.constant(11 : i32) : i32
+    llvm.switch %arg0 : i32, ^bb1 [
+      -1: ^bb2(%0 : i32),
+      1: ^bb3(%1, %2 : i32, i32)
+    ]
+  ^bb1:  // pred: ^bb0
+    llvm.return %arg0 : i32
+  ^bb2(%3: i32):  // pred: ^bb0
+    llvm.return %1 : i32
+  ^bb3(%4: i32, %5: i32):  // pred: ^bb0
+    llvm.return %4 : i32
+  }
+  llvm.func @switch_weights(%arg0: i32) -> i32 {
+    %0 = llvm.mlir.constant(19 : i32) : i32
+    %1 = llvm.mlir.constant(23 : i32) : i32
+    %2 = llvm.mlir.constant(29 : i32) : i32
+    llvm.switch %arg0 : i32, ^bb1(%0 : i32) [
+      9: ^bb2(%1, %2 : i32, i32),
+      99: ^bb3
+    ] {branch_weights = array<i32: 13, 17, 19>}
+  ^bb1(%3: i32):  // pred: ^bb0
+    llvm.return %3 : i32
+  ^bb2(%4: i32, %5: i32):  // pred: ^bb0
+    llvm.return %5 : i32
+  ^bb3:  // pred: ^bb0
+    llvm.return %arg0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (i32)>, linkage = #llvm.linkage<external>, sym_name = "switch_args", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg1: i32):
+    %6 = "llvm.mlir.constant"() <{value = 5 : i32}> : () -> i32
+    %7 = "llvm.mlir.constant"() <{value = 7 : i32}> : () -> i32
+    %8 = "llvm.mlir.constant"() <{value = 11 : i32}> : () -> i32
+    "llvm.switch"(%arg1, %6, %7, %8)[^bb1, ^bb2, ^bb3] <{case_operand_segments = array<i32: 1, 2>, case_values = dense<[-1, 1]> : vector<2xi32>, operandSegmentSizes = array<i32: 1, 0, 3>}> : (i32, i32, i32, i32) -> ()
+  ^bb1:  // pred: ^bb0
+    "llvm.return"(%arg1) : (i32) -> ()
+  ^bb2(%9: i32):  // pred: ^bb0
+    "llvm.return"(%7) : (i32) -> ()
+  ^bb3(%10: i32, %11: i32):  // pred: ^bb0
+    "llvm.return"(%10) : (i32) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (i32)>, linkage = #llvm.linkage<external>, sym_name = "switch_weights", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32):
+    %0 = "llvm.mlir.constant"() <{value = 19 : i32}> : () -> i32
+    %1 = "llvm.mlir.constant"() <{value = 23 : i32}> : () -> i32
+    %2 = "llvm.mlir.constant"() <{value = 29 : i32}> : () -> i32
+    "llvm.switch"(%arg0, %0, %1, %2)[^bb1, ^bb2, ^bb3] <{branch_weights = array<i32: 13, 17, 19>, case_operand_segments = array<i32: 2, 0>, case_values = dense<[9, 99]> : vector<2xi32>, operandSegmentSizes = array<i32: 1, 1, 2>}> : (i32, i32, i32, i32) -> ()
+  ^bb1(%3: i32):  // pred: ^bb0
+    "llvm.return"(%3) : (i32) -> ()
+  ^bb2(%4: i32, %5: i32):  // pred: ^bb0
+    "llvm.return"(%5) : (i32) -> ()
+  ^bb3:  // pred: ^bb0
+    "llvm.return"(%arg0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

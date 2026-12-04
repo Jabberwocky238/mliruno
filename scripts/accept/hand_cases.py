@@ -79,6 +79,7 @@ INPUTS.update({
 
 
 INPUTS["cf.cond_br"] = "func.func @f(%c: i1, %x: i32) -> i32 {\n  cf.cond_br %c, ^bb1(%x : i32), ^bb2\n^bb1(%a: i32):\n  return %a : i32\n^bb2:\n  return %x : i32\n}\n"
+INPUTS["llvm.cond_br"] = "#loop = #llvm.loop_annotation<disableNonforced = true>\nllvm.func @f(%c: i1, %x: i32) -> i32 {\n  llvm.cond_br %c, ^bb1(%x : i32), ^bb2(%x : i32) {loop_annotation = #loop}\n^bb1(%a: i32):\n  llvm.return %a : i32\n^bb2(%b: i32):\n  llvm.return %b : i32\n}\n"
 
 def op_files():
     out = {}

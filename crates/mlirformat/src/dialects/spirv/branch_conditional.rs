@@ -232,5 +232,55 @@ mod tests {
 "#,
             error: r#"'spirv.BranchConditional' op requires 2 successors but found 1"#,
         }
+        accept branchconditional_cover_0 {
+            input: r#"func.func @cond_branch_argument() -> () {
+  %true = spirv.Constant true
+  %zero = spirv.Constant 0 : i32
+  spirv.BranchConditional %true, ^true1(%zero, %zero: i32, i32), ^false1
+^true1(%arg0: i32, %arg1: i32):
+  spirv.BranchConditional %true, ^true2, ^false2(%zero, %zero: i32, i32)
+^false1:
+  spirv.Return
+^true2:
+  spirv.Return
+^false2(%arg3: i32, %arg4: i32):
+  spirv.Return
+}
+"#,
+            custom: r#"module {
+  func.func @cond_branch_argument() {
+    %true = spirv.Constant true
+    %cst0_i32 = spirv.Constant 0 : i32
+    spirv.BranchConditional %true, ^bb1(%cst0_i32, %cst0_i32 : i32, i32), ^bb2
+  ^bb1(%0: i32, %1: i32):  // pred: ^bb0
+    spirv.BranchConditional %true, ^bb3, ^bb4(%cst0_i32, %cst0_i32 : i32, i32)
+  ^bb2:  // pred: ^bb0
+    spirv.Return
+  ^bb3:  // pred: ^bb1
+    spirv.Return
+  ^bb4(%2: i32, %3: i32):  // pred: ^bb1
+    spirv.Return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "cond_branch_argument"}> ({
+    %0 = "spirv.Constant"() <{value = true}> : () -> i1
+    %1 = "spirv.Constant"() <{value = 0 : i32}> : () -> i32
+    "spirv.BranchConditional"(%0, %1, %1)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 2, 0>}> : (i1, i32, i32) -> ()
+  ^bb1(%2: i32, %3: i32):  // pred: ^bb0
+    "spirv.BranchConditional"(%0, %1, %1)[^bb3, ^bb4] <{operandSegmentSizes = array<i32: 1, 0, 2>}> : (i1, i32, i32) -> ()
+  ^bb2:  // pred: ^bb0
+    "spirv.Return"() : () -> ()
+  ^bb3:  // pred: ^bb1
+    "spirv.Return"() : () -> ()
+  ^bb4(%4: i32, %5: i32):  // pred: ^bb1
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }
