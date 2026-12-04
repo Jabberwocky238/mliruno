@@ -212,13 +212,15 @@ pub struct ReferenceOfOp<'a> {
     pub reference: Type<'a>,
 }
 
-impl crate::VerifyOp for ReferenceOfOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for ReferenceOfOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
-            let (ins, outs) = (&op.ty.inputs, &op.ty.results);
+            let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let typed = __inputs.len() == v.ssa().operands(op).len() && __outputs.len() == v.ssa().results(op).len();
+            let (ins, outs) = (&__inputs, &__outputs);
             if typed {
-                let Some(Attribute::SymbolRef(r)) = crate::op::prop(op, "spec_const") else { return Ok(()) };
+                let Some(Attribute::SymbolRef(r)) = crate::Op::prop(self, "spec_const").as_ref() else { return Ok(()) };
                 let name = r.last().map_or("", |n| n.trim_matches('"'));
                 let found = v.nearest_symbol(name);
                 let ty = match found {

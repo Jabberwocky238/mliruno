@@ -110,19 +110,21 @@ pub struct PadOp<'a> {
     pub output: Type<'a>,
 }
 
-impl crate::VerifyOp for PadOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for PadOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != op.results.len() {
+            let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            if __inputs.len() != v.ssa().operands(op).len() || __outputs.len() != v.ssa().results(op).len() {
                         return Ok(());
                     }
-            let (ins, out) = (&op.ty.inputs, op.ty.results.first());
+            let (ins, out) = (&__inputs, __outputs.first());
             let dims = |i: usize| ins.get(i).and_then(Rules::dims);
             let (Some(i), Some(o)) = (dims(0), out.and_then(Rules::dims)) else { return Ok(()) };
             if i.len() != o.len() {
                 return Ok(());
             }
-            let Some(pads) = op.operands.get(1).and_then(|x| Rules::const_ints(v, *x)) else { return Ok(()) };
+            let Some(pads) = v.ssa().operands(op).get(1).and_then(|x| Rules::const_ints(v, *x)) else { return Ok(()) };
             if pads.len() != i.len() * 2 {
                 return Err(format!("padding tensor must have {} * 2 = {} elements, but got {}", i.len(), i.len() * 2, pads.len()));
             }

@@ -87,11 +87,11 @@ pub struct BarrierOp<'a> {
     pub named_barrier_ty: Vec<Type<'a>>,
 }
 
-impl crate::VerifyOp for BarrierOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for BarrierOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
             let named = crate::op::operand_group(v, op, "named_barrier").unwrap_or(0) > 0;
-            let workgroup = crate::op::prop(op, "scope").is_none_or(|a| a.to_string().contains("workgroup"));
+            let workgroup = crate::Op::prop(self, "scope").as_ref().is_none_or(|a| a.to_string().contains("workgroup"));
             if named && !workgroup {
                 return Err("named barriers require workgroup scope".into());
             }

@@ -108,10 +108,12 @@ pub struct ScatterOp<'a> {
     pub values_out: Type<'a>,
 }
 
-impl crate::VerifyOp for ScatterOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
-            let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
+impl<'a> crate::VerifyOp<'a> for ScatterOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let typed = __inputs.len() == v.ssa().operands(op).len() && __outputs.len() == v.ssa().results(op).len();
             if !typed {
                         return Ok(());
                     }

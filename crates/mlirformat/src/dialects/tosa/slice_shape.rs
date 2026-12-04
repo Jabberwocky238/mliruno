@@ -86,15 +86,17 @@ pub struct SliceShapeOp<'a> {
     pub output: Type<'a>,
 }
 
-impl crate::VerifyOp for SliceShapeOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for SliceShapeOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != op.results.len() {
+            let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            if __inputs.len() != v.ssa().operands(op).len() || __outputs.len() != v.ssa().results(op).len() {
                         return Ok(());
                     }
-            let (ins, out) = (&op.ty.inputs, op.ty.results.first());
-            let start = op.operands.get(1).and_then(|x| Rules::const_ints(v, *x)).and_then(|x| x.first().copied());
-            let size = op.operands.get(2).and_then(|x| Rules::const_ints(v, *x)).and_then(|x| x.first().copied());
+            let (ins, out) = (&__inputs, __outputs.first());
+            let start = v.ssa().operands(op).get(1).and_then(|x| Rules::const_ints(v, *x)).and_then(|x| x.first().copied());
+            let size = v.ssa().operands(op).get(2).and_then(|x| Rules::const_ints(v, *x)).and_then(|x| x.first().copied());
             if let Some(st) = start
                 && st < 0
             {

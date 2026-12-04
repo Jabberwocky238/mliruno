@@ -67,11 +67,11 @@ pub struct CastAndCallOp<'a> {
     pub result: Type<'a>,
 }
 
-impl crate::VerifyOp for CastAndCallOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for CastAndCallOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
             let handle = crate::op::operand_group(v, op, "function").unwrap_or(0) > 0;
-            let name = crate::op::prop(op, "function_name").is_some();
+            let name = crate::Op::prop(self, "function_name").as_ref().is_some();
             if !handle && !name {
                 return Err("expected a function handle or name to call".into());
             }

@@ -44,10 +44,10 @@ pub struct AssumingAllOp<'a> {
     pub result: Type<'a>,
 }
 
-impl crate::VerifyOp for AssumingAllOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
-            if op.operands.is_empty() {
+impl<'a> crate::VerifyOp<'a> for AssumingAllOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            if v.ssa().operands(op).is_empty() {
                 return Err("no operands specified".into());
             }
             Ok(())

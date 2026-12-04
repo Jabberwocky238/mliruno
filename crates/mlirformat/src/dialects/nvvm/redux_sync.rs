@@ -89,11 +89,12 @@ pub struct ReduxOp<'a> {
     pub res: Type<'a>,
 }
 
-impl crate::VerifyOp for ReduxOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
+impl<'a> crate::VerifyOp<'a> for ReduxOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
             let is = |k: FloatKind| matches!(Rules::base(op), Some(Type::Float(f)) if *f == k);
-            if !is(FloatKind::F32) && op.ty.results.len() == 1 {
+            if !is(FloatKind::F32) && __outputs.len() == 1 {
                 if Rules::flag(op, "abs") {
                     return Err("abs attribute is supported only for f32 type".into());
                 }

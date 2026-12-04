@@ -389,15 +389,17 @@ pub struct FunctionCallOp<'a> {
     pub return_value: Vec<Type<'a>>,
 }
 
-impl crate::VerifyOp for FunctionCallOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for FunctionCallOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
-            let (ins, outs) = (&op.ty.inputs, &op.ty.results);
+            let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let typed = __inputs.len() == v.ssa().operands(op).len() && __outputs.len() == v.ssa().results(op).len();
+            let (ins, outs) = (&__inputs, &__outputs);
             if typed {
-                let Some(Attribute::SymbolRef(callee)) = crate::op::prop(op, "callee") else { return Ok(()) };
+                let Some(Attribute::SymbolRef(callee)) = crate::Op::prop(self, "callee").as_ref() else { return Ok(()) };
                 let name = callee.last().map_or("", |n| n.trim_matches('"'));
-                let Some(f) = v.nearest_symbol(name).filter(|f| f.name == "spirv.func") else {
+                let Some(f) = v.nearest_symbol(name).filter(|f| v.ssa().name(*f) == "spirv.func") else {
                     return Err(alloc::format!("callee function '{name}' not found in nearest symbol table"));
                 };
                 let Some(ft) = Rules::function_type(f) else { return Ok(()) };

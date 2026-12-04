@@ -34,20 +34,22 @@ pub struct ConcatShapeOp<'a> {
     pub output: Type<'a>,
 }
 
-impl crate::VerifyOp for ConcatShapeOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
-            let input = op.ty.inputs.first().filter(|_| op.ty.inputs.len() == op.operands.len());
-            if op.ty.inputs.len() == op.operands.len() {
-                if op.operands.is_empty() {
+impl<'a> crate::VerifyOp<'a> for ConcatShapeOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let input = __inputs.first().filter(|_| __inputs.len() == v.ssa().operands(op).len());
+            if __inputs.len() == v.ssa().operands(op).len() {
+                if v.ssa().operands(op).is_empty() {
                     return Err("requires at least one input shape".into());
                 }
-                let Some(ins) = op.ty.inputs.iter().map(Rules::shape_rank).collect::<Option<Vec<u64>>>() else { return Ok(()) };
+                let Some(ins) = __inputs.iter().map(Rules::shape_rank).collect::<Option<Vec<u64>>>() else { return Ok(()) };
                 if ins.contains(&0) {
                     return Err("requires all inputs shapes have a rank greater than 0".into());
                 }
                 let sum: u64 = ins.iter().sum();
-                if let Some(out) = op.ty.results.first().and_then(Rules::shape_rank)
+                if let Some(out) = __outputs.first().and_then(Rules::shape_rank)
                     && out != sum
                 {
                     return Err(format!("requires output shape rank to be equal to the sum of the input shape ranks ({sum}), got {out}"));

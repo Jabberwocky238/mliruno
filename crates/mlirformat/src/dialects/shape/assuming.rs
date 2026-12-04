@@ -67,20 +67,20 @@ impl<'a> Parse<'a> for AssumingOp<'a> {
     }
 }
 
-impl crate::VerifyOp for AssumingOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for AssumingOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
             // the region's `shape.assuming_yield` gives the op's results
-            let (Some(ir), Some(r)) = (v.ir(), op.regions.first()) else { return Ok(()) };
+            let (Some(ir), Some(r)) = (Some(v.ssa()), v.ssa().regions(op).first()) else { return Ok(()) };
             if let Some(b) = ir.blocks(*r).first()
                 && let Some(y) = ir.node(*b).ops.last()
                 && y.name == "shape.assuming_yield"
-                && y.operands.len() != op.results.len()
+                && y.operands.len() != v.ssa().results(op).len()
             {
                 return Err(format!(
                     "along control flow edge from Operation shape.assuming_yield to Operation shape.assuming: region branch point has {} operands, but region successor needs {} inputs",
                     y.operands.len(),
-                    op.results.len()
+                    v.ssa().results(op).len()
                 ));
             }
             Ok(())

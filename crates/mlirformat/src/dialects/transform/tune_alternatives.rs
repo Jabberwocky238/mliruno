@@ -32,13 +32,13 @@ pub struct TuneAlternativesOp<'a> {
     pub results: Vec<Type<'a>>,
 }
 
-impl crate::VerifyOp for TuneAlternativesOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for TuneAlternativesOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            for r in 0..op.regions.len() {
+            for r in 0..v.ssa().regions(op).len() {
                 if let Some((Some(t), _)) = Rules::body(v, op, r)
                     && t.name == "transform.yield"
-                    && t.operands.len() != op.results.len()
+                    && t.operands.len() != v.ssa().results(op).len()
                 {
                     return Err(YIELD_COUNT.into());
                 }

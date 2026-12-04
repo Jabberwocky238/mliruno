@@ -79,11 +79,13 @@ pub struct AffineVectorStoreOp<'a> {
     pub indices_ty: Type<'a>,
 }
 
-impl crate::VerifyOp for AffineVectorStoreOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
-            let typed = op.ty.inputs.len() == op.operands.len();
-            let (memref, vector) = match (&*op.name, op.ty.inputs.as_slice(), op.ty.results.first()) {
+impl<'a> crate::VerifyOp<'a> for AffineVectorStoreOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let typed = __inputs.len() == v.ssa().operands(op).len();
+            let (memref, vector) = match (&*v.ssa().name(op), __inputs.as_slice(), __outputs.first()) {
                 ("affine.vector_load", [m, ..], Some(r)) if typed => (m, r),
                 ("affine.vector_store", [val, m, ..], _) if typed => (m, val),
                 _ => return Ok(()),

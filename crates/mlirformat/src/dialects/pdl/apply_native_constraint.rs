@@ -38,10 +38,10 @@ pub struct ApplyNativeConstraintOp<'a> {
     pub results: Vec<Type<'a>>,
 }
 
-impl crate::VerifyOp for ApplyNativeConstraintOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
-            if op.operands.is_empty() {
+impl<'a> crate::VerifyOp<'a> for ApplyNativeConstraintOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            if v.ssa().operands(op).is_empty() {
                 return {
                     Err("expected at least one argument".into())
                 };

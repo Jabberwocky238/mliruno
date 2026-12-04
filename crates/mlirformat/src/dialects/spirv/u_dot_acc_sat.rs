@@ -274,14 +274,16 @@ pub struct UDotAccSatOp<'a> {
     pub result: Type<'a>,
 }
 
-impl crate::VerifyOp for UDotAccSatOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
-            let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
-            let (ins, outs) = (&op.ty.inputs, &op.ty.results);
+impl<'a> crate::VerifyOp<'a> for UDotAccSatOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let typed = __inputs.len() == v.ssa().operands(op).len() && __outputs.len() == v.ssa().results(op).len();
+            let (ins, outs) = (&__inputs, &__outputs);
             if typed {
                 let (Some(f), Some(r)) = (ins.first(), outs.first()) else { return Ok(()) };
-                let format = crate::op::prop(op, "format");
+                let format = crate::Op::prop(self, "format").as_ref();
                 if let Type::Integer { width, .. } = f {
                     let Some(fmt) = format else { return Err("requires Packed Vector Format attribute for integer vector operands".into()) };
                     if *width != 32 {

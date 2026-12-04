@@ -140,9 +140,9 @@ pub struct AddFOp<'a> {
     pub res: Type<'a>,
 }
 
-impl crate::VerifyOp for AddFOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
+impl<'a> crate::VerifyOp<'a> for AddFOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
             let is = |k: FloatKind| matches!(Rules::base(op), Some(Type::Float(f)) if *f == k);
             let (rnd, sat, ftz) = (Rules::case(op, "rnd", "none"), Rules::case(op, "sat", "none"), Rules::flag(op, "ftz"));
             if is(FloatKind::F64) && (sat != "none" || ftz) {

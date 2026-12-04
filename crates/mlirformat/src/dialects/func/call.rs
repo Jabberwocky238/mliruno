@@ -26,30 +26,32 @@ pub struct Call<'a> {
     pub results: Vec<Type<'a>>,
 }
 
-impl crate::VerifyOp for Call<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for Call<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            let Some(Attribute::SymbolRef(callee)) = crate::op::prop(op, "callee") else { return Ok(()) };
-            if callee.len() != 1 || v.ir().is_none() || op.ty.inputs.len() != op.operands.len() {
+            let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let Some(Attribute::SymbolRef(callee)) = crate::Op::prop(self, "callee").as_ref() else { return Ok(()) };
+            if callee.len() != 1 || Some(v.ssa()).is_none() || __inputs.len() != v.ssa().operands(op).len() {
                 return Ok(());
             }
             let name = callee[0].trim_matches('"');
-            let Some(f) = v.nearest_symbol(name).filter(|f| f.name == "func.func") else {
+            let Some(f) = v.nearest_symbol(name).filter(|f| v.ssa().name(*f) == "func.func") else {
                 return Err(format!("'{name}' does not reference a valid function"));
             };
             let Some(ft) = Rules::function_type(f) else { return Ok(()) };
-            if ft.inputs.len() != op.operands.len() {
+            if ft.inputs.len() != v.ssa().operands(op).len() {
                 return Err("incorrect number of operands for callee".into());
             }
-            for (i, (want, got)) in ft.inputs.iter().zip(&op.ty.inputs).enumerate() {
+            for (i, (want, got)) in ft.inputs.iter().zip(&__inputs).enumerate() {
                 if want != got {
                     return Err(format!("operand type mismatch: expected operand type '{want}', but provided '{got}' for operand number {i}"));
                 }
             }
-            if ft.results.len() != op.results.len() {
+            if ft.results.len() != v.ssa().results(op).len() {
                 return Err("incorrect number of results for callee".into());
             }
-            if let Some(i) = ft.results.iter().zip(&op.ty.results).position(|(a, b)| a != b) {
+            if let Some(i) = ft.results.iter().zip(&__outputs).position(|(a, b)| a != b) {
                 return Err(format!("result type mismatch at index {i}"));
             }
             Ok(())

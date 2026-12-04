@@ -118,11 +118,13 @@ pub struct KHRCooperativeMatrixMulAddOp<'a> {
     pub result: Type<'a>,
 }
 
-impl crate::VerifyOp for KHRCooperativeMatrixMulAddOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
-            let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
-            let (ins, outs) = (&op.ty.inputs, &op.ty.results);
+impl<'a> crate::VerifyOp<'a> for KHRCooperativeMatrixMulAddOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let typed = __inputs.len() == v.ssa().operands(op).len() && __outputs.len() == v.ssa().results(op).len();
+            let (ins, outs) = (&__inputs, &__outputs);
             if typed {
                 // `!spirv.coopmatrix<RxCxT, scope, use>`: rows, columns, element, scope, use
                 let coop = |t: &Type<'_>| -> Option<(String, String, String, String, String)> {
@@ -152,7 +154,7 @@ impl crate::VerifyOp for KHRCooperativeMatrixMulAddOp<'_> {
                 if a.1 != b.0 {
                     return Err("matrix size mismatch on dimension 'K'".into());
                 }
-                if crate::op::prop(op, "matrix_operands").is_some() && [&a.2, &b.2, &c.2].iter().any(|e| !e.starts_with('i') && !e.starts_with("si") && !e.starts_with("ui")) {
+                if crate::Op::prop(self, "matrix_operands").as_ref().is_some() && [&a.2, &b.2, &c.2].iter().any(|e| !e.starts_with('i') && !e.starts_with("si") && !e.starts_with("ui")) {
                     return Err("Matrix Operands require all matrix element types to be Integer Types".into());
                 }
             }

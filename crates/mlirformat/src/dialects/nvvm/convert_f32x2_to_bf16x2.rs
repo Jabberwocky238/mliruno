@@ -96,16 +96,16 @@ pub struct ConvertF32x2ToBF16x2Op<'a> {
     pub dst: Type<'a>,
 }
 
-impl crate::VerifyOp for ConvertF32x2ToBF16x2Op<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
+impl<'a> crate::VerifyOp<'a> for ConvertF32x2ToBF16x2Op<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
             let is = |k: FloatKind| matches!(Rules::base(op), Some(Type::Float(f)) if *f == k);
-            let dst = if op.name.ends_with("to.f16x2") { "f16x2" } else { "bf16x2" };
+            let dst = if v.ssa().name(op).ends_with("to.f16x2") { "f16x2" } else { "bf16x2" };
             let rnd = Rules::case(op, "rnd", "none");
             if !matches!(&*rnd, "rn" | "rz" | "rs") {
                 return Err(format!("Only RN, RZ, and RS rounding modes are supported for conversions from f32x2 to {dst}."));
             }
-            let random = op.operands.len() > 2;
+            let random = v.ssa().operands(op).len() > 2;
             if rnd == "rs" && !random {
                 return Err("random_bits is required for RS rounding mode.".into());
             }

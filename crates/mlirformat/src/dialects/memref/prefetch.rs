@@ -83,8 +83,8 @@ impl<'a> Parse<'a> for PrefetchOp<'a> {
     }
 }
 
-impl crate::VerifyOp for PrefetchOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for PrefetchOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
             if let Some((rank, n)) = crate::op::index_count_mismatch(v, op, 0, 1) {
                 return Err(format!("invalid number of indices for accessed memref, expected {rank} but got {n}"));

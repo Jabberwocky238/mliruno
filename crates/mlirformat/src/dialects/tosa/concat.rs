@@ -62,10 +62,12 @@ pub struct ConcatOp<'a> {
     pub output: Type<'a>,
 }
 
-impl crate::VerifyOp for ConcatOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
-            let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
+impl<'a> crate::VerifyOp<'a> for ConcatOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let typed = __inputs.len() == v.ssa().operands(op).len() && __outputs.len() == v.ssa().results(op).len();
             if !typed {
                         return Ok(());
                     }
@@ -75,14 +77,14 @@ impl crate::VerifyOp for ConcatOp<'_> {
                             _ => None,
                         }
                     }
-            if op.operands.is_empty() {
+            if v.ssa().operands(op).is_empty() {
                 return Err("expect at least one input".into());
             }
-            let axis = match crate::op::prop(op, "axis") {
+            let axis = match crate::Op::prop(self, "axis").as_ref() {
                 Some(Attribute::Int { lit, .. }) => lit.trim().parse::<i64>().ok(),
                 _ => None,
             };
-            if let (Some(axis), Some(r)) = (axis, op.ty.inputs.iter().find_map(Rules::rank))
+            if let (Some(axis), Some(r)) = (axis, __inputs.iter().find_map(Rules::rank))
                 && (axis < 0 || axis >= r as i64)
             {
                 return Err(format!("expect axis to be within range 0 < axis < rank(input1[firstRankedTensorIdx]), got {axis}"));

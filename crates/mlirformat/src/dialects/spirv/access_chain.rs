@@ -87,18 +87,20 @@ pub struct AccessChainOp<'a> {
     pub component_ptr: Type<'a>,
 }
 
-impl crate::VerifyOp for AccessChainOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for AccessChainOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != op.results.len() {
+            let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            if __inputs.len() != v.ssa().operands(op).len() || __outputs.len() != v.ssa().results(op).len() {
                         return Ok(());
                     }
-            let (ins, outs) = (&op.ty.inputs, &op.ty.results);
+            let (ins, outs) = (&__inputs, &__outputs);
             let Some(base) = ins.first() else { return Ok(()) };
             let bt = base.to_string();
             let Some(mut t) = bt.trim().strip_prefix("!spirv.ptr<").and_then(|b| b.strip_suffix('>')).and_then(|b| b.rsplit_once(',')).map(|(p, _)| String::from(p.trim())) else { return Ok(()) };
             let mut index = 0i64;
-            for ix in op.operands.iter().skip(1) {
+            for ix in v.ssa().operands(op).iter().skip(1) {
                 let Some((n, elems)) = Rules::composite(&t) else {
                     return Err(alloc::format!("cannot extract from non-composite type '{t}' with index {index}"));
                 };

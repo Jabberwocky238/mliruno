@@ -80,14 +80,14 @@ pub struct FuncOp<'a> {
     pub body: RegionId,
 }
 
-impl crate::VerifyOp for FuncOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for FuncOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
             let Some(ft) = Rules::function_type(op) else { return Ok(()) };
             if ft.results.len() > 1 {
                 return Err("cannot have more than one result".into());
             }
-            if let (Some(ir), Some(r)) = (v.ir(), op.regions.first())
+            if let (Some(ir), Some(r)) = (Some(v.ssa()), v.ssa().regions(op).first())
                 && let Some(b) = ir.blocks(*r).first()
                 && ir.node(*b).args.len() != ft.inputs.len()
             {

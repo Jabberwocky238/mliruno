@@ -157,20 +157,22 @@ pub struct MatMulTOp<'a> {
     pub output: Type<'a>,
 }
 
-impl crate::VerifyOp for MatMulTOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
-            if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != op.results.len() {
+impl<'a> crate::VerifyOp<'a> for MatMulTOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            if __inputs.len() != v.ssa().operands(op).len() || __outputs.len() != v.ssa().results(op).len() {
                         return Ok(());
                     }
-            let (ins, out) = (&op.ty.inputs, op.ty.results.first());
+            let (ins, out) = (&__inputs, __outputs.first());
             let dims = |i: usize| ins.get(i).and_then(Rules::dims);
             let (a, b) = (dims(0).filter(|d| d.len() == 3), dims(1).filter(|d| d.len() == 3));
             let (mut n, mut h, mut c, mut w) = (None, None, None, None);
             if let Some(a) = &a {
                 (n, h, c) = (a[0], a[1], a[2]);
             }
-            if op.name == "tosa.matmul" {
+            if v.ssa().name(op) == "tosa.matmul" {
                 if let Some(b) = &b {
                     Rules::unify(&mut n, b[0]).map_err(|got| format!("expected batch of b to match size {}, got {got}", n.unwrap_or(0)))?;
                     Rules::unify(&mut c, b[1]).map_err(|got| format!("expected channels of b to match size {}, got {got}", c.unwrap_or(0)))?;

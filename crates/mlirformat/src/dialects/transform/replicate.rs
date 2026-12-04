@@ -49,11 +49,13 @@ pub struct ReplicateOp<'a> {
     pub replicated: Vec<Type<'a>>,
 }
 
-impl crate::VerifyOp for ReplicateOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
-            let handles = op.ty.inputs.get(1..).unwrap_or(&[]);
-            if op.ty.inputs.len() == op.operands.len() && handles != op.ty.results.as_slice() {
+impl<'a> crate::VerifyOp<'a> for ReplicateOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let handles = __inputs.get(1..).unwrap_or(&[]);
+            if __inputs.len() == v.ssa().operands(op).len() && handles != __outputs.as_slice() {
                 return Err("failed to verify that all of {handles, replicated} have same type".into());
             }
             Ok(())

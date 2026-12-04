@@ -53,8 +53,8 @@ impl<'a> Parse<'a> for Max<'a> {
     }
 }
 
-impl crate::VerifyOp for Max<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for Max<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
             if Rules::map(v, op, "map").is_some_and(|m| m.results == 0) {
                 return Err("affine map expect at least one result".into());

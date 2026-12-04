@@ -68,11 +68,12 @@ pub struct AllocOp<'a> {
     pub memref: Type<'a>,
 }
 
-impl crate::VerifyOp for AllocOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
+impl<'a> crate::VerifyOp<'a> for AllocOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
             // a memref of no layout has no symbol
-            if let (Some(sizes), Some(crate::Type::Shaped(s))) = (crate::op::operand_segments(op), op.ty.results.first())
+            if let (Some(sizes), Some(crate::Type::Shaped(s))) = (crate::op::operand_segments(op), __outputs.first())
                 && s.extras.is_empty()
                 && let Some(n) = sizes.get(1).filter(|n| **n != 0)
             {

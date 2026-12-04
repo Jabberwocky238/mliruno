@@ -431,10 +431,10 @@ impl<'a> Parse<'a> for BranchConditionalOp<'a> {
     }
 }
 
-impl crate::VerifyOp for BranchConditionalOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
-            if let Some(Attribute::Array(ws)) = crate::op::prop(op, "branch_weights") {
+impl<'a> crate::VerifyOp<'a> for BranchConditionalOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            if let Some(Attribute::Array(ws)) = crate::Op::prop(self, "branch_weights").as_ref() {
                 if ws.len() != 2 {
                     return Err("must have exactly two branch weights".into());
                 }

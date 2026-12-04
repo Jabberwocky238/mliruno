@@ -98,13 +98,15 @@ pub struct MulOp<'a> {
     pub output: Type<'a>,
 }
 
-impl crate::VerifyOp for MulOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
-            if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != op.results.len() {
+impl<'a> crate::VerifyOp<'a> for MulOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            if __inputs.len() != v.ssa().operands(op).len() || __outputs.len() != v.ssa().results(op).len() {
                         return Ok(());
                     }
-            let (ins, out) = (&op.ty.inputs, op.ty.results.first());
+            let (ins, out) = (&__inputs, __outputs.first());
             let dims = |i: usize| ins.get(i).and_then(Rules::dims);
             let (a, b) = (dims(0), dims(1));
             let mut want = None;

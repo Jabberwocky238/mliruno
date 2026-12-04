@@ -67,15 +67,15 @@ pub struct RewriteOp<'a> {
     pub external_args_ty: Vec<Type<'a>>,
 }
 
-impl crate::VerifyOp for RewriteOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for RewriteOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            let empty = match (v.ir(), op.regions.first()) {
+            let empty = match (Some(v.ssa()), v.ssa().regions(op).first()) {
                 (Some(ir), Some(r)) => ir.blocks(*r).is_empty(),
                 (_, None) => true,
                 (None, _) => false,
             };
-            if crate::op::prop(op, "name").is_none() && empty {
+            if crate::Op::prop(self, "name").as_ref().is_none() && empty {
                 return Err("expected rewrite region to be non-empty if external name is not specified".into());
             }
             Ok(())

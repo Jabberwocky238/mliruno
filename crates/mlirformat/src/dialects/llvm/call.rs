@@ -146,16 +146,17 @@ pub struct CallOp<'a> {
     pub result: Vec<Type<'a>>,
 }
 
-impl crate::VerifyOp for CallOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for CallOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            let Some(Attribute::SymbolRef(callee)) = crate::op::prop(op, "callee") else {
-                if op.operands.is_empty() {
+            let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let Some(Attribute::SymbolRef(callee)) = crate::Op::prop(self, "callee").as_ref() else {
+                if v.ssa().operands(op).is_empty() {
                     return Err("must have either a `callee` attribute or at least an operand".into());
                 }
                 return Ok(());
             };
-            if callee.len() != 1 || v.ir().is_none() {
+            if callee.len() != 1 || Some(v.ssa()).is_none() {
                 return Ok(());
             }
             let name = callee[0].trim_matches('"');
@@ -167,14 +168,14 @@ impl crate::VerifyOp for CallOp<'_> {
             }
             let Some(Attribute::Type(ft)) = crate::op::prop(f, "function_type") else { return Ok(()) };
             let Some((ret, params)) = Rules::func_type(&ft.to_string()) else { return Ok(()) };
-            if params.iter().any(|p| p == "...") || op.ty.inputs.len() != op.operands.len() {
+            if params.iter().any(|p| p == "...") || __inputs.len() != v.ssa().operands(op).len() {
                 return Ok(());
             }
             let void = ret == "void" || ret == "!llvm.void";
-            if op.results.is_empty() && !void {
+            if v.ssa().results(op).is_empty() && !void {
                 return Err("expected function call to produce a value".into());
             }
-            if !op.results.is_empty() && void {
+            if !v.ssa().results(op).is_empty() && void {
                 return Err("calling function with void result must not produce values".into());
             }
             Ok(())

@@ -227,8 +227,8 @@ pub struct LLVMFuncOp<'a> {
     pub body: RegionId,
 }
 
-impl crate::VerifyOp for LLVMFuncOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for LLVMFuncOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
             let linkage = Rules::linkage(op);
             if linkage.as_deref() == Some("common") {

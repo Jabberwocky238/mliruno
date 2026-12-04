@@ -255,13 +255,13 @@ pub struct GroupNonUniformBroadcastOp<'a> {
     pub result: Type<'a>,
 }
 
-impl crate::VerifyOp for GroupNonUniformBroadcastOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for GroupNonUniformBroadcastOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
             // before SPIR-V 1.5 (the default target), a constant id
             let newer = v.parents().iter().any(|p| p.attributes.iter().any(|a| a.name == "spirv.target_env" && a.value.as_ref().is_some_and(|val| ["v1.5", "v1.6"].iter().any(|x| val.to_string().contains(x)))));
             if !newer
-                && let Some(id) = op.operands.get(1)
+                && let Some(id) = v.ssa().operands(op).get(1)
                 && matches!(v.producer(*id), Some(p) if !p.is_some_and(|p| matches!(&*p.name, "spirv.Constant" | "spirv.mlir.referenceof")))
             {
                 return Err("id must be the result of a constant op".into());

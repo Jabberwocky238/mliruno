@@ -70,16 +70,18 @@ pub struct SliceOp<'a> {
     pub output: Type<'a>,
 }
 
-impl crate::VerifyOp for SliceOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for SliceOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != op.results.len() {
+            let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            if __inputs.len() != v.ssa().operands(op).len() || __outputs.len() != v.ssa().results(op).len() {
                         return Ok(());
                     }
-            let (ins, out) = (&op.ty.inputs, op.ty.results.first());
+            let (ins, out) = (&__inputs, __outputs.first());
             let dims = |i: usize| ins.get(i).and_then(Rules::dims);
-            let starts = op.operands.get(1).and_then(|x| Rules::const_ints(v, *x));
-            let sizes = op.operands.get(2).and_then(|x| Rules::const_ints(v, *x));
+            let starts = v.ssa().operands(op).get(1).and_then(|x| Rules::const_ints(v, *x));
+            let sizes = v.ssa().operands(op).get(2).and_then(|x| Rules::const_ints(v, *x));
             if let (Some(i), Some(st), Some(sz)) = (dims(0), starts, sizes)
                 && st.len() == i.len()
                 && sz.len() == i.len()

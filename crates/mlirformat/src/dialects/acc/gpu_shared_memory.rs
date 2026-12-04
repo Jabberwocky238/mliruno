@@ -113,9 +113,10 @@ pub struct GPUSharedMemoryOp<'a> {
     pub result: Type<'a>,
 }
 
-impl crate::VerifyOp for GPUSharedMemoryOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
+impl<'a> crate::VerifyOp<'a> for GPUSharedMemoryOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
             let int = |n: &str| match crate::op::prop(op, n) {
                 Some(Attribute::Int { lit, .. }) => lit.trim().parse::<i64>().ok(),
                 _ => None,
@@ -126,10 +127,10 @@ impl crate::VerifyOp for GPUSharedMemoryOp<'_> {
             if int("static_upper_bound_bytes").is_some_and(|k| k <= 0) {
                 return Err("static_upper_bound_bytes must be positive".into());
             }
-            if crate::op::has_prop(op, "dynamic_shared_memory_scaling_bytes") != crate::op::has_prop(op, "dynamic_shared_memory_fixed_bytes") {
+            if crate::op::has_crate::Op::prop(self, "dynamic_shared_memory_scaling_bytes").as_ref() != crate::op::has_crate::Op::prop(self, "dynamic_shared_memory_fixed_bytes").as_ref() {
                 return Err("dynamic_shared_memory_scaling_bytes and dynamic_shared_memory_fixed_bytes must both be present or both be absent".into());
             }
-            if let Some(crate::Type::Shaped(s)) = op.ty.results.first()
+            if let Some(crate::Type::Shaped(s)) = __outputs.first()
                 && !s.extras.iter().any(|a| a.to_string().replace(' ', "") == "#gpu.address_space<workgroup>")
             {
                 return Err("result memref must use #gpu.address_space<workgroup>".into());

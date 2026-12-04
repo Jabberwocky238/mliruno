@@ -106,11 +106,11 @@ pub struct ConvertBF16x2ToF8x2Op<'a> {
     pub dst: Type<'a>,
 }
 
-impl crate::VerifyOp for ConvertBF16x2ToF8x2Op<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
+impl<'a> crate::VerifyOp<'a> for ConvertBF16x2ToF8x2Op<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
             let is = |k: FloatKind| matches!(Rules::base(op), Some(Type::Float(f)) if *f == k);
-            let dst = match crate::op::prop(op, "dstTy") {
+            let dst = match crate::Op::prop(self, "dstTy").as_ref() {
                 Some(Attribute::Type(t)) => t.to_string(),
                 _ => return Ok(()),
             };

@@ -44,10 +44,10 @@ pub struct CstrBroadcastableOp<'a> {
     pub result: Type<'a>,
 }
 
-impl crate::VerifyOp for CstrBroadcastableOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
-            if op.operands.len() < 2 {
+impl<'a> crate::VerifyOp<'a> for CstrBroadcastableOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            if v.ssa().operands(op).len() < 2 {
                 return Err("required at least 2 input shapes".into());
             }
             Ok(())

@@ -49,10 +49,12 @@ pub struct DistinctObjectsOp<'a> {
     pub results: Vec<Type<'a>>,
 }
 
-impl crate::VerifyOp for DistinctObjectsOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
-            if op.ty.inputs != op.ty.results {
+impl<'a> crate::VerifyOp<'a> for DistinctObjectsOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            if __inputs != __outputs {
                 return Err("operand types and result types must match".into());
             }
             Ok(())

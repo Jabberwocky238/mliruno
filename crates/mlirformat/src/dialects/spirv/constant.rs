@@ -278,11 +278,13 @@ fn names<'a, O: crate::Registry<'a>>(op: &ConstantOp<'a>, ssa: &mlircontext::SSA
     vec![Some(name)]
 }
 
-impl crate::VerifyOp for ConstantOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
-            let (ins, outs) = (&op.ty.inputs, &op.ty.results);
-            match crate::op::prop(op, "value") {
+impl<'a> crate::VerifyOp<'a> for ConstantOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let (ins, outs) = (&__inputs, &__outputs);
+            match crate::Op::prop(self, "value").as_ref() {
                 Some(Attribute::Unit) => return Err("cannot have attribute: unit".into()),
                 Some(Attribute::Array(_)) => {
                     if let Some(r) = outs.first()

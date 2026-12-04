@@ -92,16 +92,16 @@ impl<'a> Parse<'a> for VariableOp<'a> {
     }
 }
 
-impl crate::VerifyOp for VariableOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for VariableOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            if let Some(init) = op.operands.first()
+            if let Some(init) = v.ssa().operands(op).first()
                 && matches!(v.producer(*init), Some(p) if !p.is_some_and(|p| matches!(&*p.name, "spirv.Constant" | "spirv.mlir.referenceof" | "spirv.mlir.addressof")))
             {
                 return Err("initializer must be the result of a constant or spirv.GlobalVariable op".into());
             }
             for d in ["descriptor_set", "binding", "built_in"] {
-                if op.attributes.iter().any(|a| a.name == d) {
+                if v.ssa().attrs(op).iter().any(|a| a.name == d) {
                     return Err(alloc::format!("cannot have '{d}' attribute (only allowed in spirv.GlobalVariable)"));
                 }
             }

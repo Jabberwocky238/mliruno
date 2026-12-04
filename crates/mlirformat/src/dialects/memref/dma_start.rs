@@ -96,10 +96,10 @@ impl<'a> Parse<'a> for DmaStartOp<'a> {
     }
 }
 
-impl crate::VerifyOp for DmaStartOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
-            if op.operands.len() < 4 {
+impl<'a> crate::VerifyOp<'a> for DmaStartOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            if v.ssa().operands(op).len() < 4 {
                 return Err("expected at least 4 operands".into());
             }
             Ok(())

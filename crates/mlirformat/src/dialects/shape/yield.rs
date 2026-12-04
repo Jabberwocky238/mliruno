@@ -25,14 +25,15 @@ pub struct YieldOp<'a> {
     pub operands_ty: Vec<Type<'a>>,
 }
 
-impl crate::VerifyOp for YieldOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for YieldOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
+            let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
             let Some(parent) = v.parents().last() else { return Ok(()) };
-            if parent.results.len() != op.operands.len() {
+            if parent.results.len() != v.ssa().operands(op).len() {
                 return Err("number of operands does not match number of results of its parent".into());
             }
-            if parent.ty.results.len() == op.ty.inputs.len() && parent.ty.results.iter().zip(&op.ty.inputs).any(|(a, b)| a != b) {
+            if parent.ty.results.len() == __inputs.len() && parent.ty.results.iter().zip(&__inputs).any(|(a, b)| a != b) {
                 return Err("types mismatch between yield op and its parent".into());
             }
             Ok(())

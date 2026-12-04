@@ -13,10 +13,10 @@ use super::*;
 pub struct UnreachableOp<'a> {
 }
 
-impl crate::VerifyOp for UnreachableOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for UnreachableOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            let (Some(ir), Some(p)) = (v.ir(), v.parents().last()) else { return Ok(()) };
+            let (Some(ir), Some(p)) = (Some(v.ssa()), v.parents().last()) else { return Ok(()) };
             let entry = p.regions.iter().filter_map(|r| ir.blocks(*r).first()).any(|b| ir.node(*b).ops.iter().any(|o| core::ptr::eq(o, op)));
             if entry {
                 return Err("cannot be used in reachable block".into());

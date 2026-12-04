@@ -103,11 +103,11 @@ pub struct AffineDelinearizeIndexOp<'a> {
     pub multi_index: Vec<Type<'a>>,
 }
 
-impl crate::VerifyOp for AffineDelinearizeIndexOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
+impl<'a> crate::VerifyOp<'a> for AffineDelinearizeIndexOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
             let Some(basis) = Rules::ints(op, "static_basis") else { return Ok(()) };
-            let n = op.results.len();
+            let n = v.ssa().results(op).len();
             if n != basis.len() && n != basis.len() + 1 {
                 return Err("should return an index for each basis element and up to one extra index".into());
             }

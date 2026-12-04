@@ -51,10 +51,10 @@ pub struct NamedSequenceOp<'a> {
     pub body: RegionId,
 }
 
-impl crate::VerifyOp for NamedSequenceOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for NamedSequenceOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            let Some(Attribute::Type(crate::Type::Function(ft))) = crate::op::prop(op, "function_type") else { return Ok(()) };
+            let Some(Attribute::Type(crate::Type::Function(ft))) = crate::Op::prop(self, "function_type").as_ref() else { return Ok(()) };
             if let Some((Some(t), _)) = Rules::body(v, op, 0)
                 && t.name == "transform.yield"
                 && t.operands.len() != ft.results.len()

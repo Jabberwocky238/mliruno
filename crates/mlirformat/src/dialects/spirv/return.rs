@@ -26,17 +26,18 @@ use super::_verify::Spirv as Rules;
 pub struct ReturnOp<'a> {
 }
 
-impl crate::VerifyOp for ReturnOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for ReturnOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
+            let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
             let Some(ft) = v.parents().iter().rev().find(|p| p.name == "spirv.func").and_then(|f| Rules::function_type(f)) else { return Ok(()) };
-            if op.name == "spirv.Return" {
+            if v.ssa().name(op) == "spirv.Return" {
                 if !ft.results.is_empty() {
                     return Err("cannot be used in functions returning value".into());
                 }
             } else if ft.results.len() != 1 {
                 return Err(alloc::format!("returns 1 value but enclosing function requires {} results", ft.results.len()));
-            } else if let Some(t) = op.ty.inputs.first().filter(|_| op.ty.inputs.len() == op.operands.len())
+            } else if let Some(t) = __inputs.first().filter(|_| __inputs.len() == v.ssa().operands(op).len())
                 && !Rules::same(t, &ft.results[0])
             {
                 return Err(alloc::format!(" return value's type ({t}) mismatch with function's result type ({})", ft.results[0]));

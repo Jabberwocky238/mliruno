@@ -118,18 +118,20 @@ pub struct RowGatherOp<'a> {
     pub output: Type<'a>,
 }
 
-impl crate::VerifyOp for RowGatherOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for RowGatherOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != op.results.len() {
+            let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            if __inputs.len() != v.ssa().operands(op).len() || __outputs.len() != v.ssa().results(op).len() {
                         return Ok(());
                     }
-            let (ins, out) = (&op.ty.inputs, op.ty.results.first());
+            let (ins, out) = (&__inputs, __outputs.first());
             let dims = |i: usize| ins.get(i).and_then(Rules::dims);
             // values (one or two for the block-scaled), indices, row_count
-            let k = if op.name == "tosa.row_gather" { 1 } else { crate::op::operand_group(v, op, "values").unwrap_or(1) };
-            let bs = crate::op::prop(op, "block_size").map(|a| a.to_string()).and_then(|t| t.rsplit("BLOCK_SIZE_").next().and_then(|n| n.trim_end_matches('>').trim().parse::<i64>().ok())).unwrap_or(1);
-            if op.name == "tosa.row_gather_block_scaled" {
+            let k = if v.ssa().name(op) == "tosa.row_gather" { 1 } else { crate::op::operand_group(v, op, "values").unwrap_or(1) };
+            let bs = crate::Op::prop(self, "block_size").as_ref().map(|a| a.to_string()).and_then(|t| t.rsplit("BLOCK_SIZE_").next().and_then(|n| n.trim_end_matches('>').trim().parse::<i64>().ok())).unwrap_or(1);
+            if v.ssa().name(op) == "tosa.row_gather_block_scaled" {
                 if k == 1 && bs != 1 {
                     return Err("requires block_size to be BLOCK_SIZE_1 when values tensor list length is 1".into());
                 }
@@ -137,7 +139,7 @@ impl crate::VerifyOp for RowGatherOp<'_> {
                     return Err("requires block_size to not be BLOCK_SIZE_1 when values tensor list length is 2".into());
                 }
             }
-            let rows = op.operands.get(k + 1).and_then(|x| Rules::const_ints(v, *x)).and_then(|x| x.first().copied());
+            let rows = v.ssa().operands(op).get(k + 1).and_then(|x| Rules::const_ints(v, *x)).and_then(|x| x.first().copied());
             if let Some(r) = rows
                 && r <= 0
             {
@@ -147,19 +149,19 @@ impl crate::VerifyOp for RowGatherOp<'_> {
             if let Some(d) = dims(0).filter(|d| d.len() == 3) {
                 (n, c) = (d[0], d[2]);
             }
-            let out = if op.name == "tosa.row_gather" { "output" } else { "output[0]" };
+            let out = if v.ssa().name(op) == "tosa.row_gather" { "output" } else { "output[0]" };
             if let Some(d) = dims(k).filter(|d| d.len() >= 2) {
                 Rules::unify(&mut n, d[0]).map_err(|got| format!("expected batch of indices to match size {}, got {got}", n.unwrap_or(0)))?;
                 w = d[1];
             }
-            if let Some(o) = op.ty.results.first().and_then(Rules::dims).filter(|d| d.len() == 3) {
+            if let Some(o) = __outputs.first().and_then(Rules::dims).filter(|d| d.len() == 3) {
                 Rules::unify(&mut n, o[0]).map_err(|got| format!("expected batch of {out} to match size {}, got {got}", n.unwrap_or(0)))?;
                 Rules::unify(&mut c, o[2]).map_err(|got| format!("expected channels of {out} to match size {}, got {got}", c.unwrap_or(0)))?;
                 if let (Some(r), Some(w), Some(got)) = (rows, w, o[1])
                     && r > 0
                     && got != w * r
                 {
-                    return Err(if op.name == "tosa.row_gather" {
+                    return Err(if v.ssa().name(op) == "tosa.row_gather" {
                         format!("requires output dimension to be equal to indices[1]*row_count ({}), got {got}", w * r)
                     } else {
                         format!("requires output[0] dimension 1 to have size {}, got {got}", w * r)

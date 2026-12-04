@@ -66,9 +66,9 @@ pub struct DivFOp<'a> {
     pub res: Type<'a>,
 }
 
-impl crate::VerifyOp for DivFOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
+impl<'a> crate::VerifyOp<'a> for DivFOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
             let is = |k: FloatKind| matches!(Rules::base(op), Some(Type::Float(f)) if *f == k);
             let (approx, full, rnd) = (Rules::flag(op, "approx"), Rules::flag(op, "full"), Rules::case(op, "rnd", "none"));
             if approx && full {

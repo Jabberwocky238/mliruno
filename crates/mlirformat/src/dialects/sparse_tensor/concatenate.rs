@@ -50,10 +50,10 @@ pub struct ConcatenateOp<'a> {
     pub result: Type<'a>,
 }
 
-impl crate::VerifyOp for ConcatenateOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
-            if op.operands.len() < 2 {
+impl<'a> crate::VerifyOp<'a> for ConcatenateOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            if v.ssa().operands(op).len() < 2 {
                 return {
                     Err("Need at least two tensors to concatenate.".into())
                 };

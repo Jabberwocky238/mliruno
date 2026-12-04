@@ -86,10 +86,10 @@ pub struct ModuleOp<'a> {
     pub region: RegionId,
 }
 
-impl crate::VerifyOp for ModuleOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for ModuleOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            if let (Some(ir), Some(r)) = (v.ir(), op.regions.first())
+            if let (Some(ir), Some(r)) = (Some(v.ssa()), v.ssa().regions(op).first())
                 && ir.blocks(*r).len() > 1
             {
                 return Err("expects region #0 to have 0 or 1 blocks".into());

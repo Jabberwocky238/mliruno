@@ -51,18 +51,18 @@ pub struct IncludeOp<'a> {
     pub results: Vec<Type<'a>>,
 }
 
-impl crate::VerifyOp for IncludeOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for IncludeOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            let Some(Attribute::SymbolRef(t)) = crate::op::prop(op, "target") else { return Ok(()) };
-            if t.len() != 1 || v.ir().is_none() {
+            let Some(Attribute::SymbolRef(t)) = crate::Op::prop(self, "target").as_ref() else { return Ok(()) };
+            if t.len() != 1 || Some(v.ssa()).is_none() {
                 return Ok(());
             }
-            let Some(seq) = v.nearest_symbol(t[0].trim_matches('"')).filter(|s| s.name == "transform.named_sequence") else {
+            let Some(seq) = v.nearest_symbol(t[0].trim_matches('"')).filter(|s| v.ssa().name(*s) == "transform.named_sequence") else {
                 return Err("does not reference a named transform sequence".into());
             };
             if let Some(Attribute::Type(crate::Type::Function(ft))) = crate::op::prop(seq, "function_type")
-                && ft.inputs.len() != op.operands.len()
+                && ft.inputs.len() != v.ssa().operands(op).len()
             {
                 return Err("incorrect number of operands for callee".into());
             }

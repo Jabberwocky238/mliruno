@@ -55,9 +55,9 @@ pub struct SqrtOp<'a> {
     pub res: Type<'a>,
 }
 
-impl crate::VerifyOp for SqrtOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
+impl<'a> crate::VerifyOp<'a> for SqrtOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
             let is = |k: FloatKind| matches!(Rules::base(op), Some(Type::Float(f)) if *f == k);
             if Rules::case(op, "rnd", "none") == "none" {
                 return Err("rounding mode cannot be None".into());

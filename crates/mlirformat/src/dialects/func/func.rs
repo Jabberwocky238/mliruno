@@ -115,15 +115,15 @@ impl<'a> Parse<'a> for FuncOp<'a> {
     }
 }
 
-impl crate::VerifyOp for FuncOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for FuncOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            let declaration = match (v.ir(), op.regions.first()) {
+            let declaration = match (Some(v.ssa()), v.ssa().regions(op).first()) {
                 (Some(ir), Some(r)) => ir.blocks(*r).is_empty(),
                 (_, None) => true,
                 (None, _) => false,
             };
-            let public = match crate::op::prop(op, "sym_visibility") {
+            let public = match crate::Op::prop(self, "sym_visibility").as_ref() {
                 None => true,
                 Some(Attribute::Str { lit, .. }) => lit.trim_matches('"') == "public",
                 Some(_) => false,
@@ -134,7 +134,7 @@ impl crate::VerifyOp for FuncOp<'_> {
             let Some(ft) = Rules::function_type(op) else { return Ok(()) };
             for (prop, what, n) in [("arg_attrs", "argument", ft.inputs.len()), ("res_attrs", "result", ft.results.len())] {
                 // (a property, or written in the attribute dictionary)
-                let value = crate::op::prop(op, prop).or_else(|| op.attributes.iter().find(|a| a.name == prop).and_then(|a| a.value.as_ref()));
+                let value = crate::op::prop(op, prop).or_else(|| v.ssa().attrs(op).iter().find(|a| a.name == prop).and_then(|a| a.value.as_ref()));
                 if let Some(Attribute::Array(xs)) = value
                     && xs.len() != n
                 {

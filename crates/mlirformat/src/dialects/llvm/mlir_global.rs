@@ -190,8 +190,8 @@ pub struct GlobalOp<'a> {
     pub initializer: RegionId,
 }
 
-impl crate::VerifyOp for GlobalOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for GlobalOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, _| {
             if let Some(p) = v.parents().last()
                 && !v.opt().traits(&p.name).is_some_and(|t| t.set.symbol_table)

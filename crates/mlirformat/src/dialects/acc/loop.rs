@@ -216,19 +216,19 @@ pub struct LoopOp<'a> {
     pub results: Vec<Type<'a>>,
 }
 
-impl crate::VerifyOp for LoopOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for LoopOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            if let (Some(ir), Some(r)) = (v.ir(), op.regions.first())
+            if let (Some(ir), Some(r)) = (Some(v.ssa()), v.ssa().regions(op).first())
                 && let Some(b) = ir.blocks(*r).first()
                 && let Some(y) = ir.node(*b).ops.last()
                 && y.name == "acc.yield"
-                && y.operands.len() != op.results.len()
+                && y.operands.len() != v.ssa().results(op).len()
             {
                 return Err(alloc::format!(
                     "along control flow edge from Operation acc.yield to Operation acc.loop: region branch point has {} operands, but region successor needs {} inputs",
                     y.operands.len(),
-                    op.results.len()
+                    v.ssa().results(op).len()
                 ));
             }
             Ok(())

@@ -143,10 +143,10 @@ impl<'a> Parse<'a> for For<'a> {
     }
 }
 
-impl crate::VerifyOp for For<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for For<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            let (lb, ub) = if op.name == "affine.for" { ("lowerBoundMap", "upperBoundMap") } else { ("lowerBoundsMap", "upperBoundsMap") };
+            let (lb, ub) = if v.ssa().name(op) == "affine.for" { ("lowerBoundMap", "upperBoundMap") } else { ("lowerBoundsMap", "upperBoundsMap") };
             if Rules::map(v, op, lb).is_some_and(|m| m.results == 0) {
                 return Err("expected lower bound map to have at least one result".into());
             }

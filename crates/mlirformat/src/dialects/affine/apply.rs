@@ -53,11 +53,11 @@ impl<'a> Parse<'a> for Apply<'a> {
     }
 }
 
-impl crate::VerifyOp for Apply<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for Apply<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
             if let Some(m) = Rules::map(v, op, "map")
-                && m.dims + m.syms != op.operands.len()
+                && m.dims + m.syms != v.ssa().operands(op).len()
             {
                 return Err("operand count and affine map dimension and symbol count must match".into());
             }

@@ -45,11 +45,11 @@ pub struct ConstrainParamsOp<'a> {
     pub results: Vec<Type<'a>>,
 }
 
-impl crate::VerifyOp for ConstrainParamsOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for ConstrainParamsOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
             if let Some((_, args)) = Rules::body(v, op, 0)
-                && args != op.operands.len()
+                && args != v.ssa().operands(op).len()
             {
                 return Err("must have the same number of block arguments as operands".into());
             }

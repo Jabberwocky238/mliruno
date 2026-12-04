@@ -52,16 +52,18 @@ pub struct DimOp<'a> {
     pub output: Type<'a>,
 }
 
-impl crate::VerifyOp for DimOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
-            let input = op.ty.inputs.first().filter(|_| op.ty.inputs.len() == op.operands.len());
-            if let Some(out) = op.ty.results.first().and_then(Rules::shape_rank)
+impl<'a> crate::VerifyOp<'a> for DimOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let input = __inputs.first().filter(|_| __inputs.len() == v.ssa().operands(op).len());
+            if let Some(out) = __outputs.first().and_then(Rules::shape_rank)
                 && out != 1
             {
-                return Err(format!("expect output shape type to contain one element, got {}", op.ty.results[0]));
+                return Err(format!("expect output shape type to contain one element, got {}", __outputs[0]));
             }
-            let axis = match crate::op::prop(op, "axis") {
+            let axis = match crate::Op::prop(self, "axis").as_ref() {
                 Some(Attribute::Int { lit, .. }) => lit.trim().parse::<i64>().ok(),
                 _ => None,
             };

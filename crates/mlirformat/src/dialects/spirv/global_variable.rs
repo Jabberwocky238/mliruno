@@ -151,10 +151,10 @@ impl<'a> Parse<'a> for GlobalVariableOp<'a> {
     }
 }
 
-impl crate::VerifyOp for GlobalVariableOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
-            if let Some(Attribute::Type(t)) = crate::op::prop(op, "type")
+impl<'a> crate::VerifyOp<'a> for GlobalVariableOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            if let Some(Attribute::Type(t)) = crate::Op::prop(self, "type").as_ref()
                 && let Some(sc @ ("Generic" | "Function")) = Rules::storage_class(t)
             {
                 return Err(alloc::format!("storage class cannot be '{sc}'"));

@@ -58,11 +58,12 @@ pub struct AddressOfOp<'a> {
     pub res: Type<'a>,
 }
 
-impl crate::VerifyOp for AddressOfOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+impl<'a> crate::VerifyOp<'a> for AddressOfOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, op| {
-            let Some(Attribute::SymbolRef(r)) = crate::op::prop(op, "global_name") else { return Ok(()) };
-            if r.len() != 1 || v.ir().is_none() {
+            let __outputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().results(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let Some(Attribute::SymbolRef(r)) = crate::Op::prop(self, "global_name").as_ref() else { return Ok(()) };
+            if r.len() != 1 || Some(v.ssa()).is_none() {
                 return Ok(());
             }
             let found = v.nearest_symbol(r[0].trim_matches('"')).filter(|g| matches!(&*g.name, "llvm.mlir.global" | "llvm.mlir.alias" | "llvm.func" | "llvm.mlir.ifunc"));
@@ -70,7 +71,7 @@ impl crate::VerifyOp for AddressOfOp<'_> {
                 return Err("must reference a global defined by 'llvm.mlir.global', 'llvm.mlir.alias' or 'llvm.func' or 'llvm.mlir.ifunc'".into());
             };
             if matches!(&*g.name, "llvm.mlir.global" | "llvm.mlir.alias")
-                && let Some(t) = op.ty.results.first()
+                && let Some(t) = __outputs.first()
             {
                 let space = |text: &str| text.trim().strip_prefix("!llvm.ptr").map(|r| r.trim().trim_start_matches('<').trim_end_matches('>').trim().parse::<i64>().unwrap_or(0));
                 let want = match crate::op::prop(g, "addr_space") {

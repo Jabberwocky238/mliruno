@@ -70,10 +70,11 @@ pub struct TransposeOp<'a> {
     pub output: Type<'a>,
 }
 
-impl crate::VerifyOp for TransposeOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
-            let input = op.ty.inputs.first().filter(|_| op.ty.inputs.len() == op.operands.len());
+impl<'a> crate::VerifyOp<'a> for TransposeOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
+            let input = __inputs.first().filter(|_| __inputs.len() == v.ssa().operands(op).len());
             if let (Some(r), Some(perms)) = (input.and_then(Rules::rank), Rules::ints(op, "perms"))
                 && perms.len() != r
             {

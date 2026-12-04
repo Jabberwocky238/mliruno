@@ -57,10 +57,10 @@ pub struct StMatrixOp<'a> {
     pub sources_ty: Type<'a>,
 }
 
-impl crate::VerifyOp for StMatrixOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
-            let n = op.operands.len().saturating_sub(1);
+impl<'a> crate::VerifyOp<'a> for StMatrixOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let n = v.ssa().operands(op).len().saturating_sub(1);
             if !matches!(n, 1 | 2 | 4) {
                 return Err("expected num attribute to be 1, 2 or 4".into());
             }

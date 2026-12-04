@@ -47,10 +47,10 @@ pub struct SimplifyBoundedAffineOpsOp<'a> {
     pub bounded_values_ty: Vec<Type<'a>>,
 }
 
-impl crate::VerifyOp for SimplifyBoundedAffineOpsOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
-            let n = op.operands.len().saturating_sub(1);
+impl<'a> crate::VerifyOp<'a> for SimplifyBoundedAffineOpsOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let n = v.ssa().operands(op).len().saturating_sub(1);
             for (prop, what) in [("lower_bounds", "lower"), ("upper_bounds", "upper")] {
                 let k = match crate::op::prop(op, prop) {
                     Some(Attribute::Array(xs)) => xs.len(),

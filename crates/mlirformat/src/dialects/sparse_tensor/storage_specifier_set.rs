@@ -65,12 +65,12 @@ pub struct SetStorageSpecifierOp<'a> {
     pub result: Type<'a>,
 }
 
-impl crate::VerifyOp for SetStorageSpecifierOp<'_> {
-    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
-        cx.check(|_, op| {
-            let kind = crate::op::prop(op, "specifierKind").map(|a| a.to_string()).unwrap_or_default();
+impl<'a> crate::VerifyOp<'a> for SetStorageSpecifierOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let kind = crate::Op::prop(self, "specifierKind").as_ref().map(|a| a.to_string()).unwrap_or_default();
             let val = kind.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|w| w == "val_mem_sz");
-            if !kind.is_empty() && !val && crate::op::prop(op, "level").is_none() {
+            if !kind.is_empty() && !val && crate::Op::prop(self, "level").as_ref().is_none() {
                 return Err("missing level argument".into());
             }
             Ok(())
