@@ -42,13 +42,19 @@ fn named_types_as_used() {
 
 #[test]
 fn floats_as_llvm_writes_them() {
-    let src = "define double @h(float %x) {\n  %1 = fpext float %x to double\n  %2 = fadd fast double %1, 1.000000e-01\n  %3 = fmul nnan nsz double %2, 0x3FD3333340000000\n  %4 = fsub double %3, -0.000000e+00\n  ret double %4\n}\n";
+    let src = "define double @h(float %x) {\n  %1 = fpext float %x to double\n  %2 = fadd fast double %1, 1.000000e-01\n  %3 = fmul nnan nsz double %2, f0x3FD3333340000000\n  %4 = fsub double %3, -0.000000e+00\n  ret double %4\n}\n";
     assert_eq!(roundtrip(src), src);
     let m = parse("@a = global float 0x3FD3333340000000\n@b = global half 0xH3C00\n@c = global x86_fp80 0xK3FFF8000000000000000\n@d = global fp128 0xL00000000000000003FFF000000000000\n").unwrap();
     assert_eq!(m.globals[0].init.as_ref().unwrap().kind, ConstKind::Float(u128::from(0.3f32.to_bits())));
     assert_eq!(m.globals[1].init.as_ref().unwrap().kind, ConstKind::Float(0x3c00));
     assert_eq!(m.globals[3].init.as_ref().unwrap().kind, ConstKind::Float(0x3fff_0000_0000_0000_u128 << 64));
     roundtrip("@a = global float 0x3FD3333340000000\n@b = global half 0xH3C00\n@c = global x86_fp80 0xK3FFF8000000000000000\n@d = global fp128 0xL00000000000000003FFF000000000000\n");
+    // LLVM 23: six significant digits in each kind's own precision, else f0x and the bits;
+    // infinities and NaNs by name
+    let src = "@a = global float 1.000000e-01\n@b = global half 5.960460e-08\n@c = global x86_fp80 f0x3FFFC000000000000001\n@d = global fp128 1.000000e+00\n@e = global double f0x44B52D02C7E14AF6\n@f = global double -inf\n@g = global float +qnan\n@h = global double +snan(0x4000000000001)\n@i = global half -nan(0x1)\n@j = global double 1.500000e-310\n\n";
+    assert_eq!(roundtrip(src), src);
+    assert!(parse("@a = global half 1.000000e+05\n").is_err());
+    assert!(parse("@a = global float 1.000000e-50\n").is_err());
 }
 
 #[test]

@@ -5,6 +5,7 @@
 //! [`Function::blocks`]) and their order apart ([`Function::layout`], [`Block::insts`]); an
 //! operand is a [`Value`]: an instruction's result, a parameter or a constant.
 
+mod float;
 mod func;
 mod inst;
 mod lex;

@@ -9,7 +9,7 @@ use core::fmt::{self, Write};
 use super::func::{Attr, BlockId, Function, ParamAttrs};
 use super::inst::{Atomic, Call, FastMath, Flags, Inst, InstId, Op, Tail};
 use super::module::{Global, Module};
-use super::ty::{FloatKind, Type};
+use super::ty::Type;
 use super::value::{ConstExpr, ConstKind, Constant, GepFlags, IntFlags, Value, sign_extend};
 
 /// An LLVM IR name (after `%` / `@`), quoted unless every character may stand bare.
@@ -799,7 +799,7 @@ pub fn write_const(f: &mut impl Write, c: &Constant) -> fmt::Result {
             _ => write!(f, "{v}"),
         },
         ConstKind::Float(bits) => match c.ty {
-            Type::Float(k) => write_float(f, k, *bits),
+            Type::Float(k) => super::float::write(f, k, *bits),
             _ => write!(f, "{bits}"),
         },
         ConstKind::Null => f.write_str(if c.ty == Type::Token { "none" } else { "null" }),
@@ -906,36 +906,4 @@ fn write_expr(f: &mut impl Write, e: &ConstExpr, ty: &Type) -> fmt::Result {
             f.write_str(")")
         }
     }
-}
-
-/// A float as LLVM writes it: a `double` / `float` as `%e` with six digits when that reads back
-/// as the same value, else the double's bits in hex; the other kinds in their hex forms.
-pub fn write_float(f: &mut impl Write, k: FloatKind, bits: u128) -> fmt::Result {
-    match k {
-        FloatKind::Double | FloatKind::Float => {
-            let d = if k == FloatKind::Double { f64::from_bits(bits as u64) } else { f64::from(f32::from_bits(bits as u32)) };
-            if d.is_finite() {
-                let s = scientific(d);
-                if s.parse::<f64>().is_ok_and(|r| r == d) {
-                    return f.write_str(&s);
-                }
-            }
-            write!(f, "0x{:016X}", d.to_bits())
-        }
-        FloatKind::Half => write!(f, "0xH{:04X}", bits as u16),
-        FloatKind::BFloat => write!(f, "0xR{:04X}", bits as u16),
-        FloatKind::X86Fp80 => write!(f, "0xK{:04X}{:016X}", (bits >> 64) as u16, bits as u64),
-        FloatKind::Fp128 => write!(f, "0xL{:016X}{:016X}", bits as u64, (bits >> 64) as u64),
-    }
-}
-
-/// `d` as `1.000000e+00`.
-fn scientific(d: f64) -> String {
-    let s = alloc::format!("{d:.6e}");
-    let (m, e) = s.split_once('e').unwrap_or((&s, "0"));
-    let (sign, digits) = match e.strip_prefix('-') {
-        Some(x) => ('-', x),
-        None => ('+', e),
-    };
-    alloc::format!("{m}e{sign}{digits:0>2}")
 }

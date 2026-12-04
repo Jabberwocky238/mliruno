@@ -36,6 +36,20 @@ pub enum Tok {
     Eof,
 }
 
+/// The length of the special float that `b` starts with (after its sign): `inf`, `qnan`,
+/// `nan(0x..)`, `snan(0x..)`; 0 for none.
+fn special_float(b: &[u8]) -> usize {
+    let word = b.iter().take_while(|&&c| name_char(c)).count();
+    match &b[..word] {
+        b"inf" | b"qnan" => word,
+        b"nan" | b"snan" if b.get(word) == Some(&b'(') => match b[word..].iter().position(|&c| c == b')') {
+            Some(p) => word + p + 1,
+            None => 0,
+        },
+        _ => 0,
+    }
+}
+
 fn name_char(c: u8) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, b'-' | b'$' | b'.' | b'_')
 }
@@ -150,6 +164,21 @@ pub fn lex(src: &str) -> Result<(Vec<Tok>, Vec<u32>), Error> {
                 while i < b.len() && b[i].is_ascii_alphanumeric() {
                     i += 1;
                 }
+                out.push(Tok::Float(String::from_utf8_lossy(&b[s..i]).into_owned()));
+            }
+            // f0x.. (a float's bits)
+            b'f' if b[i..].starts_with(b"f0x") && b.get(i + 3).is_some_and(u8::is_ascii_hexdigit) => {
+                let s = i;
+                i += 3;
+                while i < b.len() && b[i].is_ascii_hexdigit() {
+                    i += 1;
+                }
+                out.push(Tok::Float(String::from_utf8_lossy(&b[s..i]).into_owned()));
+            }
+            // +inf, -qnan, +nan(0x..), -snan(0x..)
+            b'+' | b'-' if special_float(&b[i + 1..]) > 0 => {
+                let s = i;
+                i += 1 + special_float(&b[i + 1..]);
                 out.push(Tok::Float(String::from_utf8_lossy(&b[s..i]).into_owned()));
             }
             b'-' | b'0'..=b'9' if c != b'-' || b.get(i + 1).is_some_and(|d| d.is_ascii_digit()) => {
