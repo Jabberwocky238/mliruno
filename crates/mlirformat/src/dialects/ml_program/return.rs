@@ -10,6 +10,7 @@ use super::*;
 /// that contains the operation.
 #[mlir::op(
     "ml_program.return",
+    verifier,
     format = "attr-dict ($operands^ `:` type($operands))?",
     traits(
         AlwaysSpeculatableImplTrait,
@@ -25,6 +26,24 @@ pub struct ReturnOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
     pub operands_ty: Vec<Type<'a>>,
+}
+
+impl<'a> crate::VerifyOp<'a> for ReturnOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            let Some(&f) = v.parents().first() else { return Ok(()) };
+            let Some(crate::Attribute::Type(crate::Type::Function(ft))) = ssa.op(f).prop("function_type") else { return Ok(()) };
+            if ft.results.len() != ssa.operands(op).len() {
+                let name = match ssa.op(f).prop("sym_name") {
+                    Some(crate::Attribute::Str { lit, .. }) => alloc::string::String::from(lit.trim_matches('"')),
+                    _ => alloc::string::String::new(),
+                };
+                return Err(alloc::format!("has {} operands, but enclosing function (@{name}) outputs {}", ssa.operands(op).len(), ft.results.len()));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

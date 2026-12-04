@@ -26,6 +26,7 @@ use super::*;
 /// | [BFMOPS (widening, 2-way, BF16 to FP32)](https://developer.arm.com/documentation/ddi0602/2023-09/SME-Instructions/BMOPS--Bitwise-exclusive-NOR-population-count-outer-product-and-subtract-) | +sme |
 #[mlir::op(
     "arm_sme.fmops_2way",
+    verifier,
     format = "$lhs `,` $rhs oilist(`acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)`) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)",
     results(result),
     traits(
@@ -142,6 +143,26 @@ pub struct FMops2WayOp<'a> {
     #[dtype(i1 = lhs_ty)]
     pub rhs_mask_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for FMops2WayOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            // lhs, rhs, lhsMask, rhsMask, acc
+            let sizes: alloc::vec::Vec<usize> = (0..ssa.spec(op).operands.len()).map(|k| ssa.operand_group(op, k).len()).collect();
+            if sizes.len() == 5 && (sizes[2] == 0) != (sizes[3] == 0) {
+                return Err("failed to verify that both `lhsMask` and `rhsMask` should be provided or neither".into());
+            }
+            let width = |v: Option<&mlircontext::ValueId>| v.and_then(|v| ssa.value_type(*v).element_type().bit_width());
+            if let (Some(tile), Some(lhs)) = (width(ssa.results(op).first()), width(ssa.operands(op).first()))
+                && tile != lhs * 2
+            {
+                return Err("failed to verify that tile element size equals input element size * 2".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

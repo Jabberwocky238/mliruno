@@ -33,6 +33,7 @@ use super::*;
 /// ```
 #[mlir::op(
     "arm_sme.outerproduct",
+    verifier,
     format = "$lhs `,` $rhs oilist(`kind` `` $kind | `acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)`) attr-dict `:` type($lhs) `,` type($rhs)",
     results(result),
     traits(
@@ -618,6 +619,20 @@ pub struct OuterProductOp<'a> {
     pub acc_ty: Vec<Type<'a>>,
     #[dtype(outer = lhs_ty)]
     pub result: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for OuterProductOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            // lhs, rhs, lhsMask, rhsMask, acc
+            let sizes: alloc::vec::Vec<usize> = (0..ssa.spec(op).operands.len()).map(|k| ssa.operand_group(op, k).len()).collect();
+            if sizes.len() == 5 && (sizes[2] == 0) != (sizes[3] == 0) {
+                return Err("failed to verify that both `lhsMask` and `rhsMask` should be provided or neither".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

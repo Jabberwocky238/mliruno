@@ -21,6 +21,7 @@ use super::*;
 /// | [USMOPA (4-way)](https://developer.arm.com/documentation/ddi0602/2023-09/SME-Instructions/USMOPA--Unsigned-by-signed-integer-sum-of-outer-products-and-accumulate-) | +sme (32-bit), +sme-i16i64 (64-bit)|
 #[mlir::op(
     "arm_sme.usmopa_4way",
+    verifier,
     format = "$lhs `,` $rhs oilist(`acc` `` `(` $acc `)` | `masks` `` `(` $lhsMask `,` $rhsMask `)`) attr-dict `:` type($lhs) `,` type($rhs) `into` type($result)",
     results(result),
     traits(
@@ -179,6 +180,26 @@ pub struct UsMopa4WayOp<'a> {
     #[dtype(i1 = lhs_ty)]
     pub rhs_mask_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
+}
+
+impl<'a> crate::VerifyOp<'a> for UsMopa4WayOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            // lhs, rhs, lhsMask, rhsMask, acc
+            let sizes: alloc::vec::Vec<usize> = (0..ssa.spec(op).operands.len()).map(|k| ssa.operand_group(op, k).len()).collect();
+            if sizes.len() == 5 && (sizes[2] == 0) != (sizes[3] == 0) {
+                return Err("failed to verify that both `lhsMask` and `rhsMask` should be provided or neither".into());
+            }
+            let width = |v: Option<&mlircontext::ValueId>| v.and_then(|v| ssa.value_type(*v).element_type().bit_width());
+            if let (Some(tile), Some(lhs)) = (width(ssa.results(op).first()), width(ssa.operands(op).first()))
+                && tile != lhs * 4
+            {
+                return Err("failed to verify that tile element size equals input element size * 4".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]
