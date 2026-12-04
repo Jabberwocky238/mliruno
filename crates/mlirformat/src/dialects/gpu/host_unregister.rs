@@ -13,3 +13,35 @@ pub struct HostUnregisterOp<'a> {
     pub value: ValueId,
     pub value_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept host_unregister_hand {
+            input: r#"func.func @f(%m: memref<*xf32>) {
+  gpu.host_unregister %m : memref<*xf32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: memref<*xf32>) {
+    gpu.host_unregister %arg0 : memref<*xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<*xf32>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: memref<*xf32>):
+    "gpu.host_unregister"(%arg0) : (memref<*xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

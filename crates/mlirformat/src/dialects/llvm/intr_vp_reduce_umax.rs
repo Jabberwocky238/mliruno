@@ -20,3 +20,35 @@ pub struct VPReduceUMaxOp<'a> {
     pub evl_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept intr_vp_reduce_umax_hand {
+            input: r#"llvm.func @f(%i: i32, %f: f32, %A: vector<8xi32>, %B: vector<8xi32>, %F: vector<8xf32>, %G: vector<8xf32>, %mask: vector<8xi1>, %evl: i32) {
+  %r = "llvm.intr.vp.reduce.umax"(%i, %A, %mask, %evl) : (i32, vector<8xi32>, vector<8xi1>, i32) -> i32
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @f(%arg0: i32, %arg1: f32, %arg2: vector<8xi32>, %arg3: vector<8xi32>, %arg4: vector<8xf32>, %arg5: vector<8xf32>, %arg6: vector<8xi1>, %arg7: i32) {
+    %0 = "llvm.intr.vp.reduce.umax"(%arg0, %arg2, %arg6, %arg7) : (i32, vector<8xi32>, vector<8xi1>, i32) -> i32
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32, f32, vector<8xi32>, vector<8xi32>, vector<8xf32>, vector<8xf32>, vector<8xi1>, i32)>, linkage = #llvm.linkage<external>, sym_name = "f", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32, %arg1: f32, %arg2: vector<8xi32>, %arg3: vector<8xi32>, %arg4: vector<8xf32>, %arg5: vector<8xf32>, %arg6: vector<8xi1>, %arg7: i32):
+    %0 = "llvm.intr.vp.reduce.umax"(%arg0, %arg2, %arg6, %arg7) : (i32, vector<8xi32>, vector<8xi1>, i32) -> i32
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

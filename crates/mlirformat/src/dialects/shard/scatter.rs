@@ -66,3 +66,43 @@ pub struct ScatterOp<'a> {
     pub root_dynamic_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept scatter_upstream {
+            input: r#"shard.grid @grid0(shape = 2x4)
+func.func @scatter_empty_grid_axes(
+    %arg0 : tensor<4xf32>) -> tensor<4xf32> {
+  %0 = shard.scatter %arg0 on @grid0
+    grid_axes = []
+    scatter_dim = 0
+    root = []
+    : (tensor<4xf32>) -> tensor<4xf32>
+  return %0 : tensor<4xf32>
+}
+"#,
+            custom: r#"module {
+  shard.grid @grid0(shape = 2x4)
+  func.func @scatter_empty_grid_axes(%arg0: tensor<4xf32>) -> tensor<4xf32> {
+    %scatter = shard.scatter %arg0 on @grid0 scatter_dim = 0 root = [] : (tensor<4xf32>) -> tensor<4xf32>
+    return %scatter : tensor<4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "shard.grid"() <{shape = array<i64: 2, 4>, sym_name = "grid0"}> : () -> ()
+  "func.func"() <{function_type = (tensor<4xf32>) -> tensor<4xf32>, sym_name = "scatter_empty_grid_axes"}> ({
+  ^bb0(%arg0: tensor<4xf32>):
+    %0 = "shard.scatter"(%arg0) <{grid = @grid0, grid_axes = array<i16>, root = array<i64>, scatter_dim = 0 : index}> : (tensor<4xf32>) -> tensor<4xf32>
+    "func.return"(%0) : (tensor<4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

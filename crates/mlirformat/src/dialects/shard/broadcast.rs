@@ -50,3 +50,42 @@ pub struct BroadcastOp<'a> {
     pub root_dynamic_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept broadcast_upstream {
+            input: r#"shard.grid @grid0(shape = 2x4)
+func.func @broadcast_empty_grid_axes(
+    %arg0 : tensor<4xf32>) -> tensor<4xf32> {
+  %0 = shard.broadcast %arg0 on @grid0
+    grid_axes = []
+    root = []
+    : (tensor<4xf32>) -> tensor<4xf32>
+  return %0 : tensor<4xf32>
+}
+"#,
+            custom: r#"module {
+  shard.grid @grid0(shape = 2x4)
+  func.func @broadcast_empty_grid_axes(%arg0: tensor<4xf32>) -> tensor<4xf32> {
+    %broadcast = shard.broadcast %arg0 on @grid0 root = [] : (tensor<4xf32>) -> tensor<4xf32>
+    return %broadcast : tensor<4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "shard.grid"() <{shape = array<i64: 2, 4>, sym_name = "grid0"}> : () -> ()
+  "func.func"() <{function_type = (tensor<4xf32>) -> tensor<4xf32>, sym_name = "broadcast_empty_grid_axes"}> ({
+  ^bb0(%arg0: tensor<4xf32>):
+    %0 = "shard.broadcast"(%arg0) <{grid = @grid0, grid_axes = array<i16>, root = array<i64>}> : (tensor<4xf32>) -> tensor<4xf32>
+    "func.return"(%0) : (tensor<4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

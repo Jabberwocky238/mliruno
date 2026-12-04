@@ -21,3 +21,42 @@ pub struct SendOp<'a> {
     pub destination_dynamic_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept send_upstream {
+            input: r#"shard.grid @grid0(shape = 2x4)
+func.func @send_empty_grid_axes(
+    %arg0 : tensor<4xf32>) -> tensor<4xf32> {
+  %0 = shard.send %arg0 on @grid0
+    grid_axes = []
+    destination = []
+    : (tensor<4xf32>) -> tensor<4xf32>
+  return %0 : tensor<4xf32>
+}
+"#,
+            custom: r#"module {
+  shard.grid @grid0(shape = 2x4)
+  func.func @send_empty_grid_axes(%arg0: tensor<4xf32>) -> tensor<4xf32> {
+    %send = shard.send %arg0 on @grid0 destination = [] : (tensor<4xf32>) -> tensor<4xf32>
+    return %send : tensor<4xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "shard.grid"() <{shape = array<i64: 2, 4>, sym_name = "grid0"}> : () -> ()
+  "func.func"() <{function_type = (tensor<4xf32>) -> tensor<4xf32>, sym_name = "send_empty_grid_axes"}> ({
+  ^bb0(%arg0: tensor<4xf32>):
+    %0 = "shard.send"(%arg0) <{destination = array<i64>, grid = @grid0, grid_axes = array<i16>}> : (tensor<4xf32>) -> tensor<4xf32>
+    "func.return"(%0) : (tensor<4xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """SPEC phase 1, P1-10: a case for each op that has none yet, from upstream's own tests
 (`~/llvm-project/mlir/test/**/*.mlir`, llvm-project 23.1.5): of the pieces of the files that use
-the op (each `// -----` split, and in it each top-level op with the file's aliases) the smallest
+the op (each `// -----` split, and in it each top-level op with the file's aliases and the top-level ops whose symbols it refers to) the smallest
 mlir-opt 23.1.5 reads and verifies as it stands, with the op in it; where every such piece is
 too big, the smallest cut down line by line while mlir-opt still takes it.
 
@@ -41,6 +41,21 @@ def tops(chunk):
     return "\n".join(aliases), ["\n".join(i).rstrip() + "\n" for i in items]
 
 
+def defines(item):
+    """The symbol the first line of a top-level op names (`shard.grid @grid0(..)`), if any"""
+    m = re.search(r"@([\w$.-]+)", item.split("\n", 1)[0])
+    return m[1] if m else None
+
+
+def with_symbols(item, items):
+    """`item` after the other top-level ops whose symbols it refers to (a grid, a global, a
+    callee)"""
+    refs = set(re.findall(r"@([\w$.-]+)", item))
+    own = defines(item)
+    need = [o for o in items if o is not item and defines(o) in refs and defines(o) != own]
+    return "".join(need) + item
+
+
 def clean(text):
     """`text` without the test's directive comments (RUN, CHECK, expected-*)"""
     out = [l for l in text.split("\n") if not re.match(r"\s*//\s*(RUN|CHECK|expected-|REQUIRES|XFAIL|UNSUPPORTED)", l)]
@@ -66,7 +81,8 @@ def pieces(files, name, limit):
             aliases, items = tops(clean(chunk))
             for it in items:
                 if uses(it, name):
-                    p = (aliases + "\n" + it if aliases else it)
+                    p = with_symbols(it, items)
+                    p = (aliases + "\n" + p if aliases else p)
                     if len(p) <= limit and p not in seen:
                         seen.add(p)
                         yield p

@@ -20,3 +20,40 @@ pub struct ReductionCombineRegionOp<'a> {
     pub region: RegionId,
     pub dest_var_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept reduction_combine_region_hand {
+            input: r#"func.func @f(%a: memref<i32>, %b: memref<i32>) {
+  acc.reduction_combine_region %a into %b : memref<i32> {
+    acc.yield
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: memref<i32>, %arg1: memref<i32>) {
+    acc.reduction_combine_region %arg0 into %arg1 : memref<i32> {
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<i32>, memref<i32>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: memref<i32>, %arg1: memref<i32>):
+    "acc.reduction_combine_region"(%arg1, %arg0) ({
+      "acc.yield"() : () -> ()
+    }) : (memref<i32>, memref<i32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}
