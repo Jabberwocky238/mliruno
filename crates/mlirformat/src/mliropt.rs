@@ -6,7 +6,99 @@ use alloc::vec::Vec;
 use core::fmt;
 
 pub use crate::common::*;
-pub use crate::dialects::{affine, arith, bufferization, tosa, transform, spirv, wasmssa, omp, scf, vector, gpu, llvm, linalg, builtin, cf, complex, emitc, func, index, math, memref, pdl, r#async, shape, tensor, ub, x86, amdgpu, arm_neon, arm_sme, arm_sve, nvgpu, nvvm, rocdl, xegpu, xevm, acc, irdl, ml_program, mpi, pdl_interp, ptr, quant, shard, smt, sparse_tensor, vcix};
+#[cfg(feature = "dialect.affine")]
+pub use crate::dialects::affine;
+#[cfg(feature = "dialect.arith")]
+pub use crate::dialects::arith;
+#[cfg(feature = "dialect.bufferization")]
+pub use crate::dialects::bufferization;
+#[cfg(feature = "dialect.tosa")]
+pub use crate::dialects::tosa;
+#[cfg(feature = "dialect.transform")]
+pub use crate::dialects::transform;
+#[cfg(feature = "dialect.spirv")]
+pub use crate::dialects::spirv;
+#[cfg(feature = "dialect.wasmssa")]
+pub use crate::dialects::wasmssa;
+#[cfg(feature = "dialect.omp")]
+pub use crate::dialects::omp;
+#[cfg(feature = "dialect.scf")]
+pub use crate::dialects::scf;
+#[cfg(feature = "dialect.vector")]
+pub use crate::dialects::vector;
+#[cfg(feature = "dialect.gpu")]
+pub use crate::dialects::gpu;
+#[cfg(feature = "dialect.llvm")]
+pub use crate::dialects::llvm;
+#[cfg(feature = "dialect.linalg")]
+pub use crate::dialects::linalg;
+pub use crate::dialects::builtin;
+#[cfg(feature = "dialect.cf")]
+pub use crate::dialects::cf;
+#[cfg(feature = "dialect.complex")]
+pub use crate::dialects::complex;
+#[cfg(feature = "dialect.emitc")]
+pub use crate::dialects::emitc;
+#[cfg(feature = "dialect.func")]
+pub use crate::dialects::func;
+#[cfg(feature = "dialect.index")]
+pub use crate::dialects::index;
+#[cfg(feature = "dialect.math")]
+pub use crate::dialects::math;
+#[cfg(feature = "dialect.memref")]
+pub use crate::dialects::memref;
+#[cfg(feature = "dialect.pdl")]
+pub use crate::dialects::pdl;
+#[cfg(feature = "dialect.async")]
+pub use crate::dialects::r#async;
+#[cfg(feature = "dialect.shape")]
+pub use crate::dialects::shape;
+#[cfg(feature = "dialect.tensor")]
+pub use crate::dialects::tensor;
+#[cfg(feature = "dialect.ub")]
+pub use crate::dialects::ub;
+#[cfg(feature = "dialect.x86")]
+pub use crate::dialects::x86;
+#[cfg(feature = "dialect.amdgpu")]
+pub use crate::dialects::amdgpu;
+#[cfg(feature = "dialect.arm_neon")]
+pub use crate::dialects::arm_neon;
+#[cfg(feature = "dialect.arm_sme")]
+pub use crate::dialects::arm_sme;
+#[cfg(feature = "dialect.arm_sve")]
+pub use crate::dialects::arm_sve;
+#[cfg(feature = "dialect.nvgpu")]
+pub use crate::dialects::nvgpu;
+#[cfg(feature = "dialect.nvvm")]
+pub use crate::dialects::nvvm;
+#[cfg(feature = "dialect.rocdl")]
+pub use crate::dialects::rocdl;
+#[cfg(feature = "dialect.xegpu")]
+pub use crate::dialects::xegpu;
+#[cfg(feature = "dialect.xevm")]
+pub use crate::dialects::xevm;
+#[cfg(feature = "dialect.acc")]
+pub use crate::dialects::acc;
+#[cfg(feature = "dialect.irdl")]
+pub use crate::dialects::irdl;
+#[cfg(feature = "dialect.ml_program")]
+pub use crate::dialects::ml_program;
+#[cfg(feature = "dialect.mpi")]
+pub use crate::dialects::mpi;
+#[cfg(feature = "dialect.pdl_interp")]
+pub use crate::dialects::pdl_interp;
+#[cfg(feature = "dialect.ptr")]
+pub use crate::dialects::ptr;
+#[cfg(feature = "dialect.quant")]
+pub use crate::dialects::quant;
+#[cfg(feature = "dialect.shard")]
+pub use crate::dialects::shard;
+#[cfg(feature = "dialect.smt")]
+pub use crate::dialects::smt;
+#[cfg(feature = "dialect.sparse_tensor")]
+pub use crate::dialects::sparse_tensor;
+#[cfg(feature = "dialect.vcix")]
+pub use crate::dialects::vcix;
 pub use crate::print::{Emit, IdText, Ids, IntoStatic, Printer, Reborrow, Sep, Shown, ShownFrom, ShownIn, Signature, Spacer, Untyped};
 use crate::Source;
 pub use crate::parse::{Fields, Parser, R, Read};
@@ -68,55 +160,141 @@ impl MlirOpt {
 
     pub fn upstream() -> Self {
         let mut opt = Self::new();
-        opt.load(arith::ArithDialect)
-            .load(func::FuncDialect)
-            .load(cf::CfDialect)
-            .load(builtin::BuiltinDialect)
-            .load(math::MathDialect)
-            .load(index::IndexDialect)
-            .load(ub::UbDialect)
-            .load(complex::ComplexDialect)
-            .load(affine::AffineDialect)
-            .load(r#async::AsyncDialect)
-            .load(bufferization::BufferizationDialect)
-            .load(emitc::EmitcDialect)
-            .load(gpu::GpuDialect)
-            .load(linalg::LinalgDialect)
-            .load(llvm::LlvmDialect)
-            .load(memref::MemrefDialect)
-            .load(pdl::PdlDialect)
-            .load(scf::ScfDialect)
-            .load(shape::ShapeDialect)
-            .load(tensor::TensorDialect)
-            .load(spirv::SpirvDialect)
-            .load(tosa::TosaDialect)
-            .load(vector::VectorDialect)
-            .load(x86::X86Dialect)
-            .load(arm_neon::ArmNeonDialect)
-            .load(arm_sve::ArmSveDialect)
-            .load(arm_sme::ArmSmeDialect)
-            .load(nvgpu::NvgpuDialect)
-            .load(nvvm::NvvmDialect)
-            .load(amdgpu::AmdgpuDialect)
-            .load(rocdl::RocdlDialect)
-            .load(xegpu::XegpuDialect)
-            .load(xevm::XevmDialect)
-            .load(acc::AccDialect)
-            .load(irdl::IrdlDialect)
-            .load(ml_program::MlProgramDialect)
-            .load(mpi::MpiDialect)
-            .load(omp::OmpDialect)
-            .load(pdl_interp::PdlInterpDialect)
-            .load(ptr::PtrDialect)
-            .load(quant::QuantDialect)
-            .load(shard::ShardDialect)
-            .load(smt::SmtDialect)
-            .load(sparse_tensor::SparseTensorDialect)
-            .load(transform::TransformDialect)
-            .load(vcix::VcixDialect)
-            .load(wasmssa::WasmssaDialect);
-        for t in llvm::LlvmHand::templates().into_iter().chain(tosa::templates()).chain(affine::by_hand::templates()).chain(transform::templates()).chain(spirv::templates()).chain(wasmssa::templates()).chain(vector::by_hand::templates()).chain(scf::by_hand::templates()).chain(omp::templates())
-            .chain(crate::dialects::llvm::templates()).chain(crate::dialects::nvvm::templates()) {
+        #[cfg(feature = "dialect.arith")]
+        opt.load(arith::ArithDialect);
+        #[cfg(feature = "dialect.func")]
+        opt.load(func::FuncDialect);
+        #[cfg(feature = "dialect.cf")]
+        opt.load(cf::CfDialect);
+        opt.load(builtin::BuiltinDialect);
+        #[cfg(feature = "dialect.math")]
+        opt.load(math::MathDialect);
+        #[cfg(feature = "dialect.index")]
+        opt.load(index::IndexDialect);
+        #[cfg(feature = "dialect.ub")]
+        opt.load(ub::UbDialect);
+        #[cfg(feature = "dialect.complex")]
+        opt.load(complex::ComplexDialect);
+        #[cfg(feature = "dialect.affine")]
+        opt.load(affine::AffineDialect);
+        #[cfg(feature = "dialect.async")]
+        opt.load(r#async::AsyncDialect);
+        #[cfg(feature = "dialect.bufferization")]
+        opt.load(bufferization::BufferizationDialect);
+        #[cfg(feature = "dialect.emitc")]
+        opt.load(emitc::EmitcDialect);
+        #[cfg(feature = "dialect.gpu")]
+        opt.load(gpu::GpuDialect);
+        #[cfg(feature = "dialect.linalg")]
+        opt.load(linalg::LinalgDialect);
+        #[cfg(feature = "dialect.llvm")]
+        opt.load(llvm::LlvmDialect);
+        #[cfg(feature = "dialect.memref")]
+        opt.load(memref::MemrefDialect);
+        #[cfg(feature = "dialect.pdl")]
+        opt.load(pdl::PdlDialect);
+        #[cfg(feature = "dialect.scf")]
+        opt.load(scf::ScfDialect);
+        #[cfg(feature = "dialect.shape")]
+        opt.load(shape::ShapeDialect);
+        #[cfg(feature = "dialect.tensor")]
+        opt.load(tensor::TensorDialect);
+        #[cfg(feature = "dialect.spirv")]
+        opt.load(spirv::SpirvDialect);
+        #[cfg(feature = "dialect.tosa")]
+        opt.load(tosa::TosaDialect);
+        #[cfg(feature = "dialect.vector")]
+        opt.load(vector::VectorDialect);
+        #[cfg(feature = "dialect.x86")]
+        opt.load(x86::X86Dialect);
+        #[cfg(feature = "dialect.arm_neon")]
+        opt.load(arm_neon::ArmNeonDialect);
+        #[cfg(feature = "dialect.arm_sve")]
+        opt.load(arm_sve::ArmSveDialect);
+        #[cfg(feature = "dialect.arm_sme")]
+        opt.load(arm_sme::ArmSmeDialect);
+        #[cfg(feature = "dialect.nvgpu")]
+        opt.load(nvgpu::NvgpuDialect);
+        #[cfg(feature = "dialect.nvvm")]
+        opt.load(nvvm::NvvmDialect);
+        #[cfg(feature = "dialect.amdgpu")]
+        opt.load(amdgpu::AmdgpuDialect);
+        #[cfg(feature = "dialect.rocdl")]
+        opt.load(rocdl::RocdlDialect);
+        #[cfg(feature = "dialect.xegpu")]
+        opt.load(xegpu::XegpuDialect);
+        #[cfg(feature = "dialect.xevm")]
+        opt.load(xevm::XevmDialect);
+        #[cfg(feature = "dialect.acc")]
+        opt.load(acc::AccDialect);
+        #[cfg(feature = "dialect.irdl")]
+        opt.load(irdl::IrdlDialect);
+        #[cfg(feature = "dialect.ml_program")]
+        opt.load(ml_program::MlProgramDialect);
+        #[cfg(feature = "dialect.mpi")]
+        opt.load(mpi::MpiDialect);
+        #[cfg(feature = "dialect.omp")]
+        opt.load(omp::OmpDialect);
+        #[cfg(feature = "dialect.pdl_interp")]
+        opt.load(pdl_interp::PdlInterpDialect);
+        #[cfg(feature = "dialect.ptr")]
+        opt.load(ptr::PtrDialect);
+        #[cfg(feature = "dialect.quant")]
+        opt.load(quant::QuantDialect);
+        #[cfg(feature = "dialect.shard")]
+        opt.load(shard::ShardDialect);
+        #[cfg(feature = "dialect.smt")]
+        opt.load(smt::SmtDialect);
+        #[cfg(feature = "dialect.sparse_tensor")]
+        opt.load(sparse_tensor::SparseTensorDialect);
+        #[cfg(feature = "dialect.transform")]
+        opt.load(transform::TransformDialect);
+        #[cfg(feature = "dialect.vcix")]
+        opt.load(vcix::VcixDialect);
+        #[cfg(feature = "dialect.wasmssa")]
+        opt.load(wasmssa::WasmssaDialect);
+        #[cfg(feature = "dialect.llvm")]
+        for t in llvm::LlvmHand::templates() {
+            opt.inject(t);
+        }
+        #[cfg(feature = "dialect.tosa")]
+        for t in tosa::templates() {
+            opt.inject(t);
+        }
+        #[cfg(feature = "dialect.affine")]
+        for t in affine::by_hand::templates() {
+            opt.inject(t);
+        }
+        #[cfg(feature = "dialect.transform")]
+        for t in transform::templates() {
+            opt.inject(t);
+        }
+        #[cfg(feature = "dialect.spirv")]
+        for t in spirv::templates() {
+            opt.inject(t);
+        }
+        #[cfg(feature = "dialect.wasmssa")]
+        for t in wasmssa::templates() {
+            opt.inject(t);
+        }
+        #[cfg(feature = "dialect.vector")]
+        for t in vector::by_hand::templates() {
+            opt.inject(t);
+        }
+        #[cfg(feature = "dialect.scf")]
+        for t in scf::by_hand::templates() {
+            opt.inject(t);
+        }
+        #[cfg(feature = "dialect.omp")]
+        for t in omp::templates() {
+            opt.inject(t);
+        }
+        #[cfg(feature = "dialect.llvm")]
+        for t in crate::dialects::llvm::templates() {
+            opt.inject(t);
+        }
+        #[cfg(feature = "dialect.nvvm")]
+        for t in crate::dialects::nvvm::templates() {
             opt.inject(t);
         }
         opt

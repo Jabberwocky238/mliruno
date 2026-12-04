@@ -257,7 +257,10 @@ impl Builtin {
             t => t.to_string(),
         };
         let text = text.chars().filter(|c| !c.is_whitespace()).collect::<String>().replace(",offset:0>", ">");
-        super::quant::Quant::canonical(&text)
+        #[cfg(feature = "dialect.quant")]
+        return super::quant::Quant::canonical(&text);
+        #[cfg(not(feature = "dialect.quant"))]
+        text
     }
 }
 

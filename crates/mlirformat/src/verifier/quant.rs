@@ -326,6 +326,7 @@ impl<'a, 'd> QuantText<'a, 'd> {
 pub(super) struct Quant;
 
 impl Quant {
+    #[cfg(feature = "dialect.quant")]
     pub(super) fn canonical(text: &str) -> String {
         let Some(at) = text.find("!quant.uniform<") else { return text.into() };
         let mut out = String::from(&text[..at]);
