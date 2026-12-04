@@ -47,6 +47,8 @@ mod avx_intr_dot;
 pub use avx_intr_dot::*;
 mod avx_rsqrt;
 pub use avx_rsqrt::*;
+mod _verify;
+pub(crate) use _verify::X86 as Rules;
 
 /// The `x86` dialect.
 #[mlir::dialect(

@@ -25,6 +25,8 @@ mod intr_usmmla;
 pub use intr_usmmla::*;
 mod op_2d_sdot;
 pub use op_2d_sdot::*;
+mod _verify;
+pub(crate) use _verify::ArmNeon as Rules;
 
 /// The `arm_neon` dialect.
 #[mlir::dialect(

@@ -9,6 +9,8 @@ pub(crate) struct Memref;
 impl Memref {
     fn why(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
         match &*op.name {
+            "memref.distinct_objects" if op.ty.inputs != op.ty.results => return Err("operand types and result types must match".into()),
+            "memref.dma_start" if op.operands.len() < 4 => return Err("expected at least 4 operands".into()),
             "memref.prefetch" | "memref.generic_atomic_rmw" => {
                 if let Some((rank, n)) = crate::op::index_count_mismatch(v, op, 0, 1) {
                     return Err(format!("invalid number of indices for accessed memref, expected {rank} but got {n}"));

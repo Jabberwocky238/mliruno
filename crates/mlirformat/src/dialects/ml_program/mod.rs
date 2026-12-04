@@ -33,6 +33,8 @@ mod subgraph;
 pub use subgraph::*;
 mod token;
 pub use token::*;
+mod _verify;
+pub(crate) use _verify::MlProgram as Rules;
 
 /// The `ml_program` dialect.
 #[mlir::dialect(

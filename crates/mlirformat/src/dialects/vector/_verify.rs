@@ -9,6 +9,15 @@ pub(crate) struct Vector;
 impl Vector {
     fn why(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
         let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
+        if op.name == "vector.mask"
+            && let (Some(ir), Some(r)) = (v.ir(), op.regions.first())
+            && let Some(b) = ir.blocks(*r).first()
+            && let Some(y) = ir.node(*b).ops.last()
+            && y.name == "vector.yield"
+            && y.operands.len() != op.results.len()
+        {
+            return Err("expects number of results to match mask region yielded values".into());
+        }
         if op.name == "vector.create_mask"
             && op.operands.len() != 1
             && matches!(op.ty.results.first(), Some(crate::Type::Shaped(s)) if s.shape.as_ref().is_some_and(|d| d.is_empty()))

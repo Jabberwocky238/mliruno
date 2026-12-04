@@ -130,6 +130,8 @@ mod solver;
 pub use solver::*;
 mod xor;
 pub use xor::*;
+mod _verify;
+pub(crate) use _verify::Smt as Rules;
 mod r#yield;
 pub use r#yield::*;
 

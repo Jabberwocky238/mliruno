@@ -2933,10 +2933,32 @@ impl Builtin {
     }
 }
 
+impl Builtin {
+    /// `builtin.module`'s verifier and its `NoRegionArguments` trait
+    fn module(v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), String> {
+        if op.name != "builtin.module" {
+            return Ok(());
+        }
+        if let (Some(ir), Some(r)) = (v.ir(), op.regions.first())
+            && ir.blocks(*r).first().is_some_and(|b| !ir.node(*b).args.is_empty())
+        {
+            return Err("region should have no arguments".into());
+        }
+        if let Some(a) = op.attributes.iter().find(|a| !a.name.contains('.') && !matches!(&*a.name, "sym_name" | "sym_visibility")) {
+            return Err(alloc::format!("can only contain attributes with dialect-prefixed names, found: '{}'", a.name));
+        }
+        Ok(())
+    }
+}
+
 impl DialectRules for Builtin {
     #[inline]
     fn namespace(&self) -> &str {
         "builtin"
+    }
+
+    fn op(&self, v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
+        Self::module(v, op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
     }
 
     fn ty(&self, _v: &Verifier<'_>, t: &Type<'_>) -> Result<(), Invalid> {

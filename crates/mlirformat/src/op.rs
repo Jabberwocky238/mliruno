@@ -1925,6 +1925,8 @@ impl MlirOpt {
         opt.load(emitc::EmitcDialect);
         #[cfg(feature = "dialect.gpu")]
         opt.load(gpu::GpuDialect);
+        #[cfg(feature = "dialect.gpu")]
+        opt.rules(crate::dialects::gpu::Rules);
         #[cfg(feature = "dialect.linalg")]
         opt.load(linalg::LinalgDialect);
         #[cfg(feature = "dialect.linalg")]
@@ -1951,6 +1953,8 @@ impl MlirOpt {
         opt.rules(crate::dialects::shape::Rules);
         #[cfg(feature = "dialect.tensor")]
         opt.load(tensor::TensorDialect);
+        #[cfg(feature = "dialect.tensor")]
+        opt.rules(crate::dialects::tensor::Rules);
         #[cfg(feature = "dialect.spirv")]
         opt.load(spirv::SpirvDialect);
         #[cfg(feature = "dialect.spirv")]
@@ -1965,8 +1969,12 @@ impl MlirOpt {
         opt.rules(crate::dialects::vector::Rules);
         #[cfg(feature = "dialect.x86")]
         opt.load(x86::X86Dialect);
+        #[cfg(feature = "dialect.x86")]
+        opt.rules(crate::dialects::x86::Rules);
         #[cfg(feature = "dialect.arm_neon")]
         opt.load(arm_neon::ArmNeonDialect);
+        #[cfg(feature = "dialect.arm_neon")]
+        opt.rules(crate::dialects::arm_neon::Rules);
         #[cfg(feature = "dialect.arm_sve")]
         opt.load(arm_sve::ArmSveDialect);
         #[cfg(feature = "dialect.arm_sve")]
@@ -2011,6 +2019,8 @@ impl MlirOpt {
         opt.rules(crate::dialects::irdl::Rules);
         #[cfg(feature = "dialect.ml_program")]
         opt.load(ml_program::MlProgramDialect);
+        #[cfg(feature = "dialect.ml_program")]
+        opt.rules(crate::dialects::ml_program::Rules);
         #[cfg(feature = "dialect.mpi")]
         opt.load(mpi::MpiDialect);
         #[cfg(feature = "dialect.omp")]
@@ -2031,6 +2041,8 @@ impl MlirOpt {
         opt.load(shard::ShardDialect);
         #[cfg(feature = "dialect.smt")]
         opt.load(smt::SmtDialect);
+        #[cfg(feature = "dialect.smt")]
+        opt.rules(crate::dialects::smt::Rules);
         #[cfg(feature = "dialect.sparse_tensor")]
         opt.load(sparse_tensor::SparseTensorDialect);
         #[cfg(feature = "dialect.sparse_tensor")]
