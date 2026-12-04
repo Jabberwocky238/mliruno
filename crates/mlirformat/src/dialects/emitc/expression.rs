@@ -3,7 +3,7 @@ use super::*;
 
 /// `emitc.expression %a, %b noinline : (t, u) -> r { .. }` (EmitC.cpp): when the operands are
 /// distinct, the region's arguments take their names and its entry block is written without them
-#[mlir::op("emitc.expression", custom, results(result), traits(HasOnlyGraphRegion, IsIsolatedFromAbove, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::emitc::YieldOp), ods("do_not_inline" = C::Unit))]
+#[mlir::op("emitc.expression", default_dialect = "emitc", custom, results(result), traits(HasOnlyGraphRegion, IsIsolatedFromAbove, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::emitc::YieldOp), ods("do_not_inline" = C::Unit))]
 pub struct ExpressionOp<'a> {
     #[slot(defs_ty)]
     pub defs: alloc::vec::Vec<crate::ValueId>,

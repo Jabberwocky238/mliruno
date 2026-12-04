@@ -18,7 +18,7 @@ use super::*;
 ///   }
 /// }
 /// ```
-#[mlir::op("emitc.file", format = "$id attr-dict-with-keyword $bodyRegion", traits(HasOnlyGraphRegion, IsIsolatedFromAbove, NoRegionArguments, NoTerminator, SingleBlock, SymbolTable))]
+#[mlir::op("emitc.file", default_dialect = "emitc", format = "$id attr-dict-with-keyword $bodyRegion", traits(HasOnlyGraphRegion, IsIsolatedFromAbove, NoRegionArguments, NoTerminator, SingleBlock, SymbolTable))]
 pub struct FileOp<'a> {
     pub id: Attribute<'a>,
     #[region(name = "bodyRegion")]

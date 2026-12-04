@@ -38,7 +38,7 @@ use super::*;
 ///   pdl.replace %root2 with %op2
 /// }
 /// ```
-#[mlir::op("pdl.rewrite", format = "($root^)? (`with` $name^ (`(` $externalArgs^ `:` type($externalArgs) `)`)?)? ($bodyRegion^)? attr-dict-with-keyword", traits(AttrSizedOperandSegments, HasParent = [PatternOp], IsTerminator, NoRegionArguments, NoTerminator, SingleBlock), ods("name" = C::Str))]
+#[mlir::op("pdl.rewrite", default_dialect = "pdl", format = "($root^)? (`with` $name^ (`(` $externalArgs^ `:` type($externalArgs) `)`)?)? ($bodyRegion^)? attr-dict-with-keyword", traits(AttrSizedOperandSegments, HasParent = [PatternOp], IsTerminator, NoRegionArguments, NoTerminator, SingleBlock), ods("name" = C::Str))]
 pub struct RewriteOp<'a> {
     #[slot(root_ty)]
     pub root: Vec<ValueId>,
@@ -118,6 +118,81 @@ mod tests {
 }) {transform.with_named_sequence} : () -> ()
 
 "#,
+        }
+        reject_verify rewrite_cover_0 {
+            input: r#""builtin.module"() ({
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    "transform.with_pdl_patterns"(%arg0) ({
+    ^bb0(%arg1: !transform.any_op):
+      "pdl.pattern"() <{benefit = 1 : i16, sym_name = "func_return"}> ({
+        %1 = "pdl.operation"() <{attributeValueNames = [], opName = "func.return", operandSegmentSizes = array<i32: 0, 0, 0>}> : () -> !pdl.operation
+        "pdl.rewrite"(%1, %arg1) <{name = "transform.dialect", operandSegmentSizes = array<i32: 1, 1>}> ({
+        }) : (!pdl.operation, !transform.any_op) -> ()
+      }) : () -> ()
+      "transform.sequence"(%arg1) <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 1, 0>}> ({
+      ^bb0(%arg2: !transform.any_op):
+        %0 = "transform.pdl_match"(%arg2) <{pattern_name = @func_return}> : (!transform.any_op) -> !transform.op<"func.return">
+        "transform.debug.emit_remark_at"(%0) <{message = "matched"}> : (!transform.op<"func.return">) -> ()
+        "transform.yield"() : () -> ()
+      }) : (!transform.any_op) -> ()
+    }) : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+            error: r#"'pdl.rewrite' op operand #1 must be variadic of pdl type, but got '!transform.any_op'"#,
+        }
+        reject_verify rewrite_cover_1 {
+            input: r#""builtin.module"() ({
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    "transform.with_pdl_patterns"(%arg0) ({
+    ^bb0(%arg1: !transform.any_op):
+      "pdl.pattern"() <{benefit = 1 : i16, sym_name = "func_return"}> ({
+        %1 = "pdl.operation"() <{attributeValueNames = [], opName = "func.return", operandSegmentSizes = array<i32: 0, 0, 0>}> : () -> !pdl.operation
+        "pdl.rewrite"(%1) <{operandSegmentSizes = array<i32: 1, 0>}> ({
+        }) : (!pdl.operation) -> ()
+      }) : () -> ()
+      "transform.sequence"(%arg1) <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 1, 0>}> ({
+      ^bb0(%arg2: !transform.any_op):
+        %0 = "transform.pdl_match"(%arg2) <{pattern_name = @func_return}> : (!transform.any_op) -> !transform.op<"func.return">
+        "transform.debug.emit_remark_at"(%0) <{message = "matched"}> : (!transform.op<"func.return">) -> ()
+        "transform.yield"() : () -> ()
+      }) : (!transform.any_op) -> ()
+    }) : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+            error: r#"'pdl.rewrite' op expected rewrite region to be non-empty if external name is not specified"#,
+        }
+        reject_verify rewrite_cover_2 {
+            input: r#""builtin.module"() ({
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    "transform.with_pdl_patterns"(%arg0) ({
+    ^bb0(%arg1: !transform.any_op):
+      "pdl.pattern"() <{benefit = 1 : i16, sym_name = "func_return"}> ({
+        %1 = "pdl.operation"() <{attributeValueNames = [], opName = "func.return", operandSegmentSizes = array<i32: 0, 0, 0>}> : () -> !pdl.operation
+        "pdl.rewrite"() <{name = "transform.dialect", operandSegmentSizes = array<i32: 0, 0>}> ({
+        }) : () -> ()
+      }) : () -> ()
+      "transform.sequence"(%arg1) <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 1, 0>}> ({
+      ^bb0(%arg2: !transform.any_op):
+        %0 = "transform.pdl_match"(%arg2) <{pattern_name = @func_return}> : (!transform.any_op) -> !transform.op<"func.return">
+        "transform.debug.emit_remark_at"(%0) <{message = "matched"}> : (!transform.op<"func.return">) -> ()
+        "transform.yield"() : () -> ()
+      }) : (!transform.any_op) -> ()
+    }) : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+            error: r#"'pdl.operation' op expected a bindable user when defined in the matcher body of a `pdl.pattern`"#,
         }
     }
 }

@@ -8,7 +8,7 @@ use super::*;
 /// function.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("shape.func", traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove), ods("sym_name" = C::Str, "function_type" = C::Type(Some(TypeOf::Function)), "sym_visibility" = C::Str))]
+#[mlir::op("shape.func", default_dialect = "shape", traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove), ods("sym_name" = C::Str, "function_type" = C::Type(Some(TypeOf::Function)), "sym_visibility" = C::Str))]
 pub struct FuncOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

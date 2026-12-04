@@ -102,6 +102,9 @@ pub struct Printer<'p, 'd> {
     generic: bool,
     /// The names mlir-opt writes the values and blocks with, where the printer gives its own
     canon: Option<&'d Canon>,
+    /// The default dialect of the op being written: its regions name that dialect's ops without
+    /// it (MLIR's printRegion pushes the parent op's `getDefaultDialect`, `""` for one without)
+    op_ns: Option<&'static str>,
 }
 
 type Run<'t> = Box<dyn FnOnce() -> Result<String, fmt::Error> + Send + 't>;
@@ -160,7 +163,7 @@ impl<'p, 'd> Printer<'p, 'd> {
 
     #[inline]
     fn into(out: Sink<'p>, opt: &'d MlirOpt) -> Self {
-        Self { out, indent: 0, opt, default_ns: Some("builtin"), aliases: Vec::new(), source: None, par: None, shadow: Vec::new(), generic: false, canon: None }
+        Self { out, indent: 0, opt, default_ns: Some("builtin"), aliases: Vec::new(), source: None, par: None, shadow: Vec::new(), generic: false, canon: None, op_ns: None }
     }
 
     /// The printer reading `source`: what the ops printed point at
@@ -187,7 +190,7 @@ impl<'p, 'd> Printer<'p, 'd> {
 
     #[inline]
     pub fn fork<'q>(&self, out: &'q mut dyn Write) -> Printer<'q, 'd> {
-        Printer { out: Sink::Write(out), indent: self.indent, opt: self.opt, default_ns: self.default_ns, aliases: self.aliases.clone(), source: self.source, par: self.par, shadow: self.shadow.clone(), generic: self.generic, canon: self.canon }
+        Printer { out: Sink::Write(out), indent: self.indent, opt: self.opt, default_ns: self.default_ns, aliases: self.aliases.clone(), source: self.source, par: self.par, shadow: self.shadow.clone(), generic: self.generic, canon: self.canon, op_ns: self.op_ns }
     }
 
     pub(crate) fn attempt(&mut self, f: impl FnOnce(&mut Printer<'_, 'd>) -> Option<fmt::Result>) -> Option<fmt::Result> {
@@ -199,7 +202,7 @@ impl<'p, 'd> Printer<'p, 'd> {
             }
             Sink::Write(_) => (&mut aside, None),
         };
-        let mut q = Printer { out: Sink::Text(text), indent: self.indent, opt: self.opt, default_ns: self.default_ns, aliases: self.aliases.clone(), source: self.source, par: self.par, shadow: self.shadow.clone(), generic: self.generic, canon: self.canon };
+        let mut q = Printer { out: Sink::Text(text), indent: self.indent, opt: self.opt, default_ns: self.default_ns, aliases: self.aliases.clone(), source: self.source, par: self.par, shadow: self.shadow.clone(), generic: self.generic, canon: self.canon, op_ns: self.op_ns };
         let done = f(&mut q).and_then(Result::ok);
         match (done, at) {
             (Some(()), Some(_)) => Some(Ok(())),
@@ -269,7 +272,7 @@ impl<'p, 'd> Printer<'p, 'd> {
     /// The text `v` is written as, `%x` or `%x#1`
     pub fn value_text(&self, v: ValueId) -> String {
         let mut out = String::new();
-        let mut q = Printer { out: Sink::Text(&mut out), indent: 0, opt: self.opt, default_ns: None, aliases: Vec::new(), source: self.source, par: None, shadow: self.shadow.clone(), generic: self.generic, canon: self.canon };
+        let mut q = Printer { out: Sink::Text(&mut out), indent: 0, opt: self.opt, default_ns: None, aliases: Vec::new(), source: self.source, par: None, shadow: self.shadow.clone(), generic: self.generic, canon: self.canon, op_ns: self.op_ns };
         let _ = q.value(v);
         out
     }
@@ -338,7 +341,7 @@ impl<'p, 'd> Printer<'p, 'd> {
         let implicit = !matches!(ops.as_slice(), [op] if op.name == "builtin.module");
         let canon = Canon::new(src, opt, generic, &ops, implicit);
         let mut body = String::new();
-        let mut q = Printer { out: Sink::Text(&mut body), indent: 0, opt, default_ns: Some("builtin"), aliases: m.aliases(), source: Some(src), par: None, shadow: Vec::new(), generic, canon: Some(&canon) };
+        let mut q = Printer { out: Sink::Text(&mut body), indent: 0, opt, default_ns: Some("builtin"), aliases: m.aliases(), source: Some(src), par: None, shadow: Vec::new(), generic, canon: Some(&canon), op_ns: None };
         if implicit {
             q.write_str(if generic { "\"builtin.module\"() ({" } else { "module {" })?;
             q.indent += 2;
@@ -379,7 +382,7 @@ impl<'p, 'd> Printer<'p, 'd> {
     pub fn items(&mut self, m: &Module<'_>) -> fmt::Result {
         if self.source.is_none() {
             let (opt, generic) = (self.opt, self.generic);
-            let mut q = Printer { out: Sink::Write(self), indent: 0, opt, default_ns: Some("builtin"), aliases: Vec::new(), source: Some(&m.ir), par: None, shadow: Vec::new(), generic, canon: None };
+            let mut q = Printer { out: Sink::Write(self), indent: 0, opt, default_ns: Some("builtin"), aliases: Vec::new(), source: Some(&m.ir), par: None, shadow: Vec::new(), generic, canon: None, op_ns: None };
             return q.items_in(m);
         }
         self.items_in(m)
@@ -419,10 +422,13 @@ impl<'p, 'd> Printer<'p, 'd> {
     }
 
     fn op_body_as_read(&mut self, op: &Operation<'_>) -> fmt::Result {
-        match self.opt.template(&op.name).filter(|_| !self.generic).and_then(|t| (t.print)(op, self)) {
+        let saved = core::mem::replace(&mut self.op_ns, self.opt.template(&op.name).and_then(|t| (t.spec)().asm.dialect));
+        let done = match self.opt.template(&op.name).filter(|_| !self.generic).and_then(|t| (t.print)(op, self)) {
             Some(r) => r,
             None => self.generic(op),
-        }
+        };
+        self.op_ns = saved;
+        done
     }
 
     pub fn generic(&mut self, g: &Operation<'_>) -> fmt::Result {
@@ -519,7 +525,7 @@ impl<'p, 'd> Printer<'p, 'd> {
 
     #[inline]
     pub fn region(&mut self, r: RegionId, entry_label: bool) -> fmt::Result {
-        self.region_in(None, r, entry_label)
+        self.region_in(self.op_ns, r, entry_label)
     }
 
     pub fn region_in(&mut self, ns: Option<&'static str>, r: RegionId, entry_label: bool) -> fmt::Result {
@@ -531,14 +537,14 @@ impl<'p, 'd> Printer<'p, 'd> {
 
     /// [`Self::region_body`] with the entry block's arguments written
     pub fn region_body_with_args(&mut self, r: RegionId, terminator: &str) -> fmt::Result {
-        let saved = self.default_ns.take();
+        let saved = core::mem::replace(&mut self.default_ns, self.op_ns);
         let done = self.blocks(r, true, Some(terminator));
         self.default_ns = saved;
         done
     }
 
     pub fn region_body(&mut self, r: RegionId, terminator: &str) -> fmt::Result {
-        let saved = self.default_ns.take();
+        let saved = core::mem::replace(&mut self.default_ns, self.op_ns);
         let done = self.blocks(r, false, Some(terminator));
         self.default_ns = saved;
         done
@@ -657,7 +663,7 @@ impl<'p, 'd> Printer<'p, 'd> {
             .map(|from| {
                 Box::new(move || {
                     let mut out = String::new();
-                    let mut p = Printer { out: Sink::Text(&mut out), indent, opt, default_ns, aliases: aliases.clone(), source: Some(src), par: None, shadow: shadow.clone(), generic, canon };
+                    let mut p = Printer { out: Sink::Text(&mut out), indent, opt, default_ns, aliases: aliases.clone(), source: Some(src), par: None, shadow: shadow.clone(), generic, canon, op_ns: None };
                     p.ops_from(src, b, from..(from + step).min(n), n, elide)?;
                     Ok(out)
                 }) as Run<'_>

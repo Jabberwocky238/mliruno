@@ -3,7 +3,7 @@ use super::*;
 
 /// `emitc.for %i = %lb to %ub step %s  : t { .. } {attrs}` (EmitC.cpp): the induction variable
 /// written before the region, `: t` when it is no `index`, the `emitc.yield` left out
-#[mlir::op("emitc.for", custom, traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::emitc::YieldOp))]
+#[mlir::op("emitc.for", default_dialect = "emitc", custom, traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::emitc::YieldOp))]
 pub struct ForOp<'a> {
     #[slot(lower_bound_ty, name = "lowerBound")]
     pub lower_bound: crate::ValueId,

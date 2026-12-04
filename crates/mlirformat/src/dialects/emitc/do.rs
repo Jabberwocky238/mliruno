@@ -80,7 +80,7 @@ use super::*;
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("emitc.do", traits(HasRecursiveMemoryEffects, NoTerminator))]
+#[mlir::op("emitc.do", default_dialect = "emitc", traits(HasRecursiveMemoryEffects, NoTerminator))]
 pub struct DoOp<'a> {
     #[region(name = "bodyRegion")]
     pub body_region: RegionId,

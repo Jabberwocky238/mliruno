@@ -63,6 +63,9 @@ pub struct Parser<'a, 'd> {
     pos: usize,
     opt: &'d MlirOpt,
     default_ns: Option<&'static str>,
+    /// The default dialect of the op whose custom form is being read: its regions' (MLIR's
+    /// `defaultDialectStack`, pushed for a custom op, `""` for one without `getDefaultDialect`)
+    op_ns: Option<&'static str>,
     bare: bool,
     aliases: Vec<(String, String)>,
     type_aliases: Vec<(&'a str, Type<'a>)>,
@@ -233,7 +236,7 @@ impl<'a, 'd> Parser<'a, 'd> {
 
     #[inline]
     pub fn new(src: &'a str, opt: &'d MlirOpt) -> Self {
-        Self { src, pos: 0, opt, default_ns: None, bare: false, aliases: Vec::new(), type_aliases: Vec::new(), results: 0, written: Vec::new(), fork: None, file: None, ir: Ir::default(), seg: 0, segs: None }
+        Self { src, pos: 0, opt, default_ns: None, op_ns: None, bare: false, aliases: Vec::new(), type_aliases: Vec::new(), results: 0, written: Vec::new(), fork: None, file: None, ir: Ir::default(), seg: 0, segs: None }
     }
 
     /// The IR the ops read so far point at
@@ -1240,7 +1243,10 @@ impl<'a, 'd> Parser<'a, 'd> {
         };
         let mut first = None;
         for t in templates {
-            match (t.parse)(self) {
+            let saved = core::mem::replace(&mut self.op_ns, (t.spec)().asm.dialect);
+            let parsed = (t.parse)(self);
+            self.op_ns = saved;
+            match parsed {
                 Ok(op) => return Ok(op),
                 Err(e) => {
                     first.get_or_insert(e);
@@ -1256,7 +1262,7 @@ impl<'a, 'd> Parser<'a, 'd> {
 
     #[inline]
     pub fn region(&mut self) -> R<RegionId> {
-        self.region_in(None)
+        self.region_in(self.op_ns)
     }
 
     fn region_body(&mut self) -> R<RegionId> {

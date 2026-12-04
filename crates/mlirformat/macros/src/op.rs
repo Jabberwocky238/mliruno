@@ -30,6 +30,9 @@ pub struct OpArgs {
     /// `asm_arg_names = f`: `fn(&Operation<'_>, region, args) -> Vec<Option<String>>`, the names of
     /// a region's entry arguments (MLIR's `getAsmBlockArgumentNames`)
     asm_arg_names: Option<syn::Path>,
+    /// `default_dialect = "pdl"`: the dialect whose ops the op's regions name without it (MLIR's
+    /// `getDefaultDialect`)
+    default_dialect: Option<LitStr>,
     /// `interfaces(BranchOpInterface, RegionBranchOpInterface<Cx>)`: the interfaces the op struct
     /// implements, offered by the generated `OpInterface::as_interface`; `interfaces(hand)`: the
     /// op file writes its `impl OpInterface` itself. `None`: the op implements none
@@ -221,6 +224,10 @@ impl OpArgs {
             Some(f) => quote!(::core::option::Option::Some(#f as fn(&::mlirformat::Operation<'_>) -> ::mlirformat::AsmNamed)),
             None => quote!(::core::option::Option::None),
         };
+        let dialect = match &self.default_dialect {
+            Some(d) => quote!(::core::option::Option::Some(#d)),
+            None => quote!(::core::option::Option::None),
+        };
         let asm_args = match &self.asm_arg_names {
             Some(f) => quote!(::core::option::Option::Some(#f as fn(&::mlirformat::Operation<'_>, usize, usize) -> ::mlirformat::AsmNamed)),
             None => quote!(::core::option::Option::None),
@@ -241,14 +248,14 @@ impl OpArgs {
                 use ::mlirformat::OdsKind as K;
                 #outs
             },
-            asm: ::mlirformat::AsmNames { name: #asm_name, results: #asm_names, args: #asm_args },
+            asm: ::mlirformat::AsmNames { name: #asm_name, results: #asm_names, args: #asm_args, dialect: #dialect },
         }
     }
 }
 
 impl Parse for OpArgs {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let mut a = Self { name: input.parse()?, format: None, results: Vec::new(), custom: false, segments: None, traits: Vec::new(), effects: None, ods: Vec::new(), kinds: (None, None), asm_name: None, asm_names: None, asm_arg_names: None, interfaces: Some(Vec::new()) };
+        let mut a = Self { name: input.parse()?, format: None, results: Vec::new(), custom: false, segments: None, traits: Vec::new(), effects: None, ods: Vec::new(), kinds: (None, None), asm_name: None, asm_names: None, asm_arg_names: None, default_dialect: None, interfaces: Some(Vec::new()) };
         while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
             match key.to_string().as_str() {
@@ -325,6 +332,10 @@ impl Parse for OpArgs {
                     input.parse::<Token![=]>()?;
                     a.asm_arg_names = Some(input.parse()?);
                 }
+                "default_dialect" => {
+                    input.parse::<Token![=]>()?;
+                    a.default_dialect = Some(input.parse()?);
+                }
                 "interfaces" => {
                     let c;
                     syn::parenthesized!(c in input);
@@ -334,7 +345,7 @@ impl Parse for OpArgs {
                         _ => Some(paths),
                     };
                 }
-                _ => return Err(Error::new(key.span(), "expected `format = \"...\"`, `results(...)`, `segments = \"...\"`, `traits(..)`, `effects(..)`, `ods(..)`, `kinds(..)`, `asm_name = \"..\"`, `asm_names = f`, `asm_arg_names = f`, `interfaces(..)` or `custom`")),
+                _ => return Err(Error::new(key.span(), "expected `format = \"...\"`, `results(...)`, `segments = \"...\"`, `traits(..)`, `effects(..)`, `ods(..)`, `kinds(..)`, `asm_name = \"..\"`, `asm_names = f`, `asm_arg_names = f`, `default_dialect = \"..\"`, `interfaces(..)` or `custom`")),
             }
         }
         Ok(a)

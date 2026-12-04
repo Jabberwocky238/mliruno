@@ -189,6 +189,9 @@ pub struct AsmNames {
     /// The names of the entry arguments of the op's region (its index, how many it has)
     /// (`getAsmBlockArgumentNames`)
     pub args: Option<fn(&Operation<'_>, usize, usize) -> AsmNamed>,
+    /// The dialect whose ops the op's regions name without it (`getDefaultDialect`): `pdl` for
+    /// `pdl.pattern`, whose body writes `operation` for `pdl.operation`
+    pub dialect: Option<&'static str>,
 }
 
 impl AsmNames {
