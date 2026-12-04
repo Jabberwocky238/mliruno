@@ -1,7 +1,7 @@
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::{DialectRules, Invalid, Verifier};
+use crate::{DialectRules, Invalid, Operation, ShapedKind, Verifier};
 use crate::{Attribute, MlirOpt, Parser, Type};
 
 keywords! {
@@ -211,7 +211,147 @@ impl XeGpu {
     }
 }
 
+impl XeGpu {
+    /// The case of a `#xegpu.cache_hint<..>` property (`None`: unset)
+    fn hint(op: &Operation<'_>, name: &str) -> Option<String> {
+        let text = crate::op::prop(op, name)?.to_string();
+        Some(text.rsplit_once('<').and_then(|(_, r)| r.split_once('>')).map_or(text.clone(), |(c, _)| c.trim().into()))
+    }
+
+    /// The rank of a `!xegpu.tensor_desc<AxBxT, ..>`
+    fn tdesc_rank(t: &Type<'_>) -> Option<usize> {
+        let crate::Extended { name, body: Some(body), .. } = t.extended()? else { return None };
+        (name == "xegpu.tensor_desc").then_some(())?;
+        let shape = body.trim().strip_prefix('<')?.split([',', '>']).next()?;
+        Some(shape.split('x').count() - 1)
+    }
+
+    fn ints(op: &Operation<'_>, name: &str) -> Option<Vec<i64>> {
+        match crate::op::prop(op, name)? {
+            Attribute::DenseArray { values, .. } => values.iter().map(|v| v.trim().parse().ok()).collect(),
+            _ => None,
+        }
+    }
+
+    fn dims(t: &Type<'_>) -> Option<Vec<i64>> {
+        match t {
+            Type::Shaped(s) if s.kind == ShapedKind::Vector => s.shape.as_ref()?.iter().map(|d| match d {
+                crate::ir::Dim::Static(k) | crate::ir::Dim::Scalable(k) => Some(*k),
+                crate::ir::Dim::Dynamic => None,
+            }).collect(),
+            _ => None,
+        }
+    }
+
+    /// `verifyDpasDimensions`
+    fn dpas(a: &[i64], b: &[i64], r: &[i64]) -> Result<(), String> {
+        let (ar, br, rr) = (a.len(), b.len(), r.len());
+        if ar == 1 && br == 1 && rr == 1 {
+            return Ok(());
+        }
+        if ar < 2 {
+            return Err("A operand must be at least a 2D vector.".into());
+        }
+        if br < 2 {
+            return Err("B operand must be at least a 2D vector.".into());
+        }
+        if rr < 2 {
+            return Err("Result must be at least a 2D vector.".into());
+        }
+        if br == ar + 1 {
+            return Ok(());
+        }
+        if ar != br || ar != rr {
+            return Err("Rank mismatch among A, B, and result.".into());
+        }
+        let n = ar - 2;
+        for i in 0..n {
+            if a[i] != r[i] {
+                return Err(alloc::format!("Batch dimension mismatch at dim {i}: A has {} but result has {}.", a[i], r[i]));
+            }
+            if a[i] != b[i] {
+                return Err(alloc::format!("Batch dimension mismatch at dim {i}: A has {} but B has {}.", a[i], b[i]));
+            }
+        }
+        if b[n] != a[n + 1] {
+            return Err(alloc::format!("K-dimension mismatch: A has K={} but B has K={}.", a[n + 1], b[n]));
+        }
+        if a[n] != r[n] {
+            return Err(alloc::format!("M-dimension mismatch: A has M={} but result has M={}.", a[n], r[n]));
+        }
+        if b[n + 1] != r[n + 1] {
+            return Err(alloc::format!("N-dimension mismatch: B has N={} but result has N={}.", b[n + 1], r[n + 1]));
+        }
+        Ok(())
+    }
+
+    fn op_why(op: &Operation<'_>) -> Result<(), String> {
+        let typed = op.ty.inputs.len() == op.operands.len();
+        let name = op.name.strip_prefix("xegpu.").unwrap_or("");
+        // the cache hints: of reads, or of writes
+        let allowed: Option<&[&str]> = match name {
+            "prefetch_nd" | "load_nd" | "prefetch" | "load" => Some(&["cached", "uncached", "streaming", "read_invalidate"]),
+            "store_nd" | "store" => Some(&["cached", "uncached", "write_back", "write_through"]),
+            _ => None,
+        };
+        if let Some(allowed) = allowed {
+            for (k, h) in ["l1_hint", "l2_hint", "l3_hint"].iter().enumerate() {
+                if let Some(c) = Self::hint(op, h)
+                    && !allowed.contains(&&*c)
+                {
+                    let a = crate::op::prop(op, h).map(|a| a.to_string()).unwrap_or_default();
+                    return Err(alloc::format!("invalid l{}_hint: {a}", k + 1));
+                }
+            }
+        }
+        match name {
+            "prefetch_nd" | "load_nd" | "store_nd" if typed => {
+                let desc = if name == "store_nd" { op.ty.inputs.get(1) } else { op.ty.inputs.first() };
+                if let (Some(rank), Some(offs)) = (desc.and_then(Self::tdesc_rank), Self::ints(op, "const_offsets"))
+                    && offs.len() != rank
+                {
+                    return Err("Mismatched ranks between offsets and tensor descriptor".into());
+                }
+            }
+            "prefetch" if typed => {
+                let int = matches!(op.ty.inputs.first(), Some(Type::Integer { .. }));
+                let align = crate::op::prop(op, "offset_align_byte").is_some();
+                if int && !align {
+                    return Err("offset_align_byte is required with integer source.".into());
+                }
+                if align && !int {
+                    return Err("offset_align_byte only allowed with integer source.".into());
+                }
+            }
+            "create_nd_tdesc" if typed => {
+                let empty = |n: &str| Self::ints(op, n).is_none_or(|v| v.is_empty());
+                if matches!(op.ty.inputs.first(), Some(Type::Integer { .. })) && (empty("const_shape") || empty("const_strides")) {
+                    return Err("expecting strides and shape to be present for integer source.".into());
+                }
+            }
+            "dpas" | "dpas_mx" if typed => {
+                if let (Some(a), Some(b), Some(r)) = (op.ty.inputs.first().and_then(Self::dims), op.ty.inputs.get(1).and_then(Self::dims), op.ty.results.first().and_then(Self::dims)) {
+                    Self::dpas(&a, &b, &r)?;
+                }
+            }
+            "truncf" if typed => {
+                if let (Some(a), Some(b)) = (op.ty.inputs.first().and_then(Type::bit_width), op.ty.results.first().and_then(Type::bit_width))
+                    && a <= b
+                {
+                    return Err("input type must be wider than result type.".into());
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
 impl DialectRules for XeGpu {
+    fn op(&self, _v: &Verifier<'_>, op: &Operation<'_>) -> Result<(), Invalid> {
+        Self::op_why(op).map_err(|why| Invalid::DialectOp { op: op.name.to_string(), why })
+    }
+
     #[inline]
     fn namespace(&self) -> &str {
         "xegpu"
