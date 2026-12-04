@@ -7,7 +7,7 @@ use crate::{DialectRules, Invalid, Operation, VerifyCx};
 pub(crate) struct ArmNeon;
 
 impl ArmNeon {
-    fn why(_v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
+    pub(super) fn why(_v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         if op.name != "arm_neon.2d.sdot" || op.ty.inputs.len() != op.operands.len() {
             return Ok(());
         }

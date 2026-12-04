@@ -1,5 +1,6 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Transform as Rules;
 
 /// `transform.foreach`: Executes the body for each element of the payload
 ///
@@ -33,7 +34,7 @@ use super::*;
 /// sequence fails immediately with the same failure, leaving the payload IR in
 /// a potentially invalid state, i.e., this operation offers no transformation
 /// rollback capabilities.
-#[mlir::op("transform.foreach", format = "$targets oilist(`with_zip_shortest` $with_zip_shortest) `:` type($targets) (`->` type($results)^)? $body attr-dict", results(results), traits(SingleBlock, SingleBlockImplicitTerminator = YieldOp), effects(custom), ods("with_zip_shortest" = C::Unit))]
+#[mlir::op("transform.foreach", format = "$targets oilist(`with_zip_shortest` $with_zip_shortest) `:` type($targets) (`->` type($results)^)? $body attr-dict", results(results), traits(SingleBlock, SingleBlockImplicitTerminator = YieldOp), effects(custom), ods("with_zip_shortest" = C::Unit), verifier)]
 pub struct ForeachOp<'a> {
     #[slot(targets_ty)]
     pub targets: Vec<ValueId>,
@@ -41,6 +42,19 @@ pub struct ForeachOp<'a> {
     pub body: RegionId,
     pub targets_ty: Vec<Type<'a>>,
     pub results: Vec<Type<'a>>,
+}
+
+impl crate::VerifyOp for ForeachOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            if let Some((_, args)) = Rules::body(v, op, 0)
+                && args != op.operands.len()
+            {
+                return Err("expects the same number of targets as the body has block arguments".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

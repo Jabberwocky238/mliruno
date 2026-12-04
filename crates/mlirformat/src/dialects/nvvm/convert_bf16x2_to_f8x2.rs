@@ -1,5 +1,10 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Nvvm as Rules;
+use crate::Attribute;
+use crate::FloatKind;
+use alloc::string::ToString;
+use crate::Type;
 
 /// `nvvm.convert.bf16x2.to.f8x2`: Convert a pair of bf16 inputs to f8x2
 ///
@@ -16,7 +21,7 @@ use super::*;
 /// respectively.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cvt)
-#[mlir::op("nvvm.convert.bf16x2.to.f8x2", format = "$src attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst), ods("rnd" = C::DialectCases("nvvm.fp_rnd_mode", Pick::OneOf(&["none", "rn", "rm", "rp", "rz", "rna", "rs"])), "sat" = C::DialectCases("nvvm.sat_mode", Pick::OneOf(&["none", "satfinite", "sat"])), "relu" = C::Bool), kinds(operands = [K::Vector]), types("src" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::BF16)), Tp::NumElements(Cmp::Eq, 2)]), "dstTy" = Tp::Or(&[Tp::Float(FloatKind::F8E8M0FNU), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)]), "dst" = Tp::Or(&[Tp::Int(Some(16), Some(Sign::Signless)), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Int(Some(8), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 2)])])))]
+#[mlir::op("nvvm.convert.bf16x2.to.f8x2", format = "$src attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst), ods("rnd" = C::DialectCases("nvvm.fp_rnd_mode", Pick::OneOf(&["none", "rn", "rm", "rp", "rz", "rna", "rs"])), "sat" = C::DialectCases("nvvm.sat_mode", Pick::OneOf(&["none", "satfinite", "sat"])), "relu" = C::Bool), kinds(operands = [K::Vector]), types("src" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::BF16)), Tp::NumElements(Cmp::Eq, 2)]), "dstTy" = Tp::Or(&[Tp::Float(FloatKind::F8E8M0FNU), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)]), "dst" = Tp::Or(&[Tp::Int(Some(16), Some(Sign::Signless)), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Int(Some(8), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 2)])])), verifier)]
 pub struct ConvertBF16x2ToF8x2Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,
@@ -30,6 +35,35 @@ pub struct ConvertBF16x2ToF8x2Op<'a> {
     pub dst_ty: Attribute<'a>,
     pub src_ty: Type<'a>,
     pub dst: Type<'a>,
+}
+
+impl crate::VerifyOp for ConvertBF16x2ToF8x2Op<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let is = |k: FloatKind| matches!(Rules::base(op), Some(Type::Float(f)) if *f == k);
+            let dst = match crate::op::prop(op, "dstTy") {
+                Some(Attribute::Type(t)) => t.to_string(),
+                _ => return Ok(()),
+            };
+            let (rnd, sat) = (Rules::case(op, "rnd", "none"), Rules::case(op, "sat", "none"));
+            if matches!(&*dst, "f8E4M3FN" | "f8E5M2") {
+                if rnd != "rn" {
+                    return Err("Only RN rounding mode is supported for conversions from bf16x2 to 'f8E4M3FN' and 'f8E5M2' types".into());
+                }
+                if sat != "satfinite" {
+                    return Err("Only SATFINITE saturation mode is supported for conversions from bf16x2 to 'f8E4M3FN' and 'f8E5M2' types".into());
+                }
+            } else if dst == "f8E8M0FNU" {
+                if !matches!(&*rnd, "rz" | "rp") {
+                    return Err("Only RZ and RP rounding modes are supported for conversions from bf16x2 to 'f8E8M0FNU' type".into());
+                }
+                if Rules::flag(op, "relu") {
+                    return Err("relu not supported for conversions to 'f8E8M0FNU' type".into());
+                }
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

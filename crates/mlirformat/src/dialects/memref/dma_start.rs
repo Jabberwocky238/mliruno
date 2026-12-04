@@ -3,7 +3,7 @@ use super::*;
 
 /// `memref.dma_start %src[..], %dst[..], %n, %tag[..][, %stride, %per] {attrs} : src, dst, tag`
 /// (MemRefOps.cpp): one operand list, split by the ranks of the three memrefs
-#[mlir::op("memref.dma_start", custom, types("operands" = Tp::Not(&Tp::Token)))]
+#[mlir::op("memref.dma_start", custom, types("operands" = Tp::Not(&Tp::Token)), verifier)]
 pub struct DmaStartOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
@@ -84,6 +84,17 @@ impl Parse for DmaStartOp<'_> {
         operands.extend(stride);
         let op = DmaStartOp { operands, operands_ty, attrs, loc: p.opt_loc()? };
         Self::owned(op, p)
+    }
+}
+
+impl crate::VerifyOp for DmaStartOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            if op.operands.len() < 4 {
+                return Err("expected at least 4 operands".into());
+            }
+            Ok(())
+        })
     }
 }
 

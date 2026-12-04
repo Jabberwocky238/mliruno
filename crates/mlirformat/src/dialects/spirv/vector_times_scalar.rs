@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Spirv as Rules;
+use crate::Type;
 
 /// `spirv.VectorTimesScalar`: Scale a floating-point vector.
 ///
@@ -17,7 +19,7 @@ use super::*;
 /// ```mlir
 /// %0 = spirv.VectorTimesScalar %vector, %scalar : vector<4xf32>
 /// ```
-#[mlir::op("spirv.VectorTimesScalar", format = "$vector `,` $scalar attr-dict `:` `(` qualified(type($vector)) `,` qualified(type($scalar)) `)` `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Any], results = [K::Vector]), types("vector" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4)])]), "scalar" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "result" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4)])])))]
+#[mlir::op("spirv.VectorTimesScalar", format = "$vector `,` $scalar attr-dict `:` `(` qualified(type($vector)) `,` qualified(type($scalar)) `)` `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(operands = [K::Vector, K::Any], results = [K::Vector]), types("vector" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4)])]), "scalar" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "result" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4)])])), verifier)]
 pub struct VectorTimesScalarOp<'a> {
     #[slot(vector_ty)]
     pub vector: ValueId,
@@ -26,6 +28,26 @@ pub struct VectorTimesScalarOp<'a> {
     pub vector_ty: Type<'a>,
     pub scalar_ty: Type<'a>,
     pub result: Type<'a>,
+}
+
+impl crate::VerifyOp for VectorTimesScalarOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
+            let (ins, outs) = (&op.ty.inputs, &op.ty.results);
+            if typed {
+                if let ([vec, scalar], [r]) = (ins.as_slice(), outs.as_slice()) {
+                    if !Rules::same(vec, r) {
+                        return Err("vector operand and result type mismatch".into());
+                    }
+                    if matches!(r, Type::Shaped(_)) && !Rules::same(scalar, r.element_type()) {
+                        return Err("scalar operand and result element type match".into());
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

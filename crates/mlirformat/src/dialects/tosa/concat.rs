@@ -1,11 +1,15 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Tosa as Rules;
+use crate::Attribute;
+use crate::Type;
+use alloc::format;
 
 /// `tosa.concat`: Concatenates tensors along one dimension.
 ///
 /// Concatenate a list of tensors along a given axis.
 /// No data conversion happens during a concat operation.
-#[mlir::op("tosa.concat", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects(), ods("axis" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(results = [K::Tensor]), types("input1" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::Rank(Cmp::Ge, 1)])]), "output" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::Rank(Cmp::Ge, 1)])])))]
+#[mlir::op("tosa.concat", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects(), ods("axis" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(results = [K::Tensor]), types("input1" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::Rank(Cmp::Ge, 1)])]), "output" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::Rank(Cmp::Ge, 1)])])), verifier)]
 pub struct ConcatOp<'a> {
     #[slot(input1_ty)]
     pub input1: Vec<ValueId>,
@@ -13,6 +17,36 @@ pub struct ConcatOp<'a> {
     pub axis: Attribute<'a>,
     pub input1_ty: Vec<Type<'a>>,
     pub output: Type<'a>,
+}
+
+impl crate::VerifyOp for ConcatOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
+            if !typed {
+                        return Ok(());
+                    }
+                    fn elem<'t>(t: Option<&'t Type<'t>>) -> Option<&'t Type<'t>> {
+                        match t {
+                            Some(Type::Shaped(s)) => Some(&*s.elem),
+                            _ => None,
+                        }
+                    }
+            if op.operands.is_empty() {
+                return Err("expect at least one input".into());
+            }
+            let axis = match crate::op::prop(op, "axis") {
+                Some(Attribute::Int { lit, .. }) => lit.trim().parse::<i64>().ok(),
+                _ => None,
+            };
+            if let (Some(axis), Some(r)) = (axis, op.ty.inputs.iter().find_map(Rules::rank))
+                && (axis < 0 || axis >= r as i64)
+            {
+                return Err(format!("expect axis to be within range 0 < axis < rank(input1[firstRankedTensorIdx]), got {axis}"));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

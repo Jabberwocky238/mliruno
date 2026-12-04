@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Tosa as Rules;
+use crate::Type;
 
 /// `tosa.gather`: Gather operation.
 ///
@@ -10,7 +12,7 @@ use super::*;
 ///
 /// This operation is not pure. Undefined behaviour may occur if the specified
 /// indices are out of range.
-#[mlir::op("tosa.gather", format = "$values `,` $indices attr-dict `:` functional-type($values $indices, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Any], results = [K::Tensor]), types("values" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 3)])]), "indices" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 2), Tp::Elem(&Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]))])]), "output" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 3)])])))]
+#[mlir::op("tosa.gather", format = "$values `,` $indices attr-dict `:` functional-type($values $indices, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Any], results = [K::Tensor]), types("values" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 3)])]), "indices" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 2), Tp::Elem(&Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]))])]), "output" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 3)])])), verifier)]
 pub struct GatherOp<'a> {
     #[slot(values_ty)]
     pub values: ValueId,
@@ -19,6 +21,25 @@ pub struct GatherOp<'a> {
     pub values_ty: Type<'a>,
     pub indices_ty: Type<'a>,
     pub output: Type<'a>,
+}
+
+impl crate::VerifyOp for GatherOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
+            if !typed {
+                        return Ok(());
+                    }
+                    fn elem<'t>(t: Option<&'t Type<'t>>) -> Option<&'t Type<'t>> {
+                        match t {
+                            Some(Type::Shaped(s)) => Some(&*s.elem),
+                            _ => None,
+                        }
+                    }
+            Rules::gather_scatter(op)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

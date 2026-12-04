@@ -30,7 +30,7 @@ const INDEXED: &[(&str, &[(usize, usize, &str)])] = &[
 ];
 
 impl Amdgpu {
-    fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
+    pub(super) fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let Some((_, pairs)) = INDEXED.iter().find(|(n, _)| *n == op.name) else { return Ok(()) };
         for (memref, indices, word) in *pairs {
             if let Some((rank, n)) = crate::op::index_count_mismatch(v, op, *memref, *indices) {

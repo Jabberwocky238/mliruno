@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Type;
+use alloc::format;
 
 /// `tosa.avg_pool2d`: Performs average pooling on the input.
 ///
@@ -11,7 +13,7 @@ use super::*;
 ///
 /// This operation is not pure. Undefined behaviour may occur if the accumulated
 /// result overflows.
-#[mlir::op("tosa.avg_pool2d", format = "$input `,` $input_zp `,` $output_zp attr-dict `:` functional-type($input $input_zp $output_zp, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Any, K::Any], results = [K::Tensor]), types("input" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 4)])]), "input_zp" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Unsigned)), Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::DimsOne, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Unsigned)), Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]))])]), "output_zp" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Unsigned)), Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::DimsOne, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Unsigned)), Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]))])]), "acc_type" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(48), Some(Sign::Signless)), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32)]), "output" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 4)])])))]
+#[mlir::op("tosa.avg_pool2d", format = "$input `,` $input_zp `,` $output_zp attr-dict `:` functional-type($input $input_zp $output_zp, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Any, K::Any], results = [K::Tensor]), types("input" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 4)])]), "input_zp" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Unsigned)), Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::DimsOne, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Unsigned)), Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]))])]), "output_zp" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Unsigned)), Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::DimsOne, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Unsigned)), Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]))])]), "acc_type" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(48), Some(Sign::Signless)), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32)]), "output" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 4)])])), verifier)]
 pub struct AvgPool2dOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -30,6 +32,29 @@ pub struct AvgPool2dOp<'a> {
     pub input_zp_ty: Type<'a>,
     pub output_zp_ty: Type<'a>,
     pub output: Type<'a>,
+}
+
+impl crate::VerifyOp for AvgPool2dOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
+            if !typed {
+                        return Ok(());
+                    }
+                    fn elem<'t>(t: Option<&'t Type<'t>>) -> Option<&'t Type<'t>> {
+                        match t {
+                            Some(Type::Shaped(s)) => Some(&*s.elem),
+                            _ => None,
+                        }
+                    }
+            if let (Some(a), Some(b)) = (elem(op.ty.inputs.first()), elem(op.ty.results.first()))
+                && a != b
+            {
+                return Err(format!("expect input and output to have same element type, got '{a}' and '{b}'"));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

@@ -2,11 +2,26 @@
 use super::*;
 
 /// `shape.yield`: Returns the value to parent op
-#[mlir::op("shape.yield", format = "attr-dict ($operands^ `:` type($operands))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [crate::dialects::shape::ReduceOp, FunctionLibraryOp], IsTerminator, ReturnLike), effects(), types("operands" = Tp::Not(&Tp::Token)))]
+#[mlir::op("shape.yield", format = "attr-dict ($operands^ `:` type($operands))?", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, HasParent = [crate::dialects::shape::ReduceOp, FunctionLibraryOp], IsTerminator, ReturnLike), effects(), types("operands" = Tp::Not(&Tp::Token)), verifier)]
 pub struct YieldOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
     pub operands_ty: Vec<Type<'a>>,
+}
+
+impl crate::VerifyOp for YieldOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let Some(parent) = v.parents().last() else { return Ok(()) };
+            if parent.results.len() != op.operands.len() {
+                return Err("number of operands does not match number of results of its parent".into());
+            }
+            if parent.ty.results.len() == op.ty.inputs.len() && parent.ty.results.iter().zip(&op.ty.inputs).any(|(a, b)| a != b) {
+                return Err("types mismatch between yield op and its parent".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

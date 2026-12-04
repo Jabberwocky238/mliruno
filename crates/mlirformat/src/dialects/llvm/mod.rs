@@ -648,7 +648,6 @@ pub struct LlvmDialect;
 
 // the dialect's verification rules (registered with the dialect by MlirOpt::upstream)
 mod _verify;
-pub(crate) use _verify::Llvm as Rules;
 
 #[cfg(test)]
 mod tests {

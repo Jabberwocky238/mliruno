@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Spirv as Rules;
+use crate::Attribute;
 
 /// `spirv.FunctionCall`: Call a function.
 ///
@@ -22,7 +24,7 @@ use super::*;
 /// spirv.FunctionCall @f_void(%arg0) : (i32) ->  ()
 /// %0 = spirv.FunctionCall @f_iadd(%arg0, %arg1) : (i32, i32) -> i32
 /// ```
-#[mlir::op("spirv.FunctionCall", format = "$callee `(` $arguments `)` attr-dict `:` functional-type($arguments, $return_value)", results(return_value), ods("callee" = C::FlatSymbolRef), types("arguments" = Tp::Or(&[Tp::NoneType, Tp::Int(Some(1), Some(Sign::Signless)), Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Int(Some(1), Some(Sign::Signless)), Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), Tp::Dialect("spirv.ptr"), Tp::Dialect("spirv.array"), Tp::Dialect("spirv.rtarray"), Tp::Dialect("spirv.struct"), Tp::Dialect("spirv.coopmatrix"), Tp::Dialect("spirv.matrix"), Tp::Dialect("spirv.sampled_image"), Tp::Dialect("spirv.sampler"), Tp::Dialect("spirv.image"), Tp::Dialect("spirv.arm.tensor"), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])])]), "return_value" = Tp::Or(&[Tp::NoneType, Tp::Int(Some(1), Some(Sign::Signless)), Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Int(Some(1), Some(Sign::Signless)), Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), Tp::Dialect("spirv.ptr"), Tp::Dialect("spirv.array"), Tp::Dialect("spirv.rtarray"), Tp::Dialect("spirv.struct"), Tp::Dialect("spirv.coopmatrix"), Tp::Dialect("spirv.matrix"), Tp::Dialect("spirv.sampled_image"), Tp::Dialect("spirv.sampler"), Tp::Dialect("spirv.image"), Tp::Dialect("spirv.arm.tensor"), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])])])))]
+#[mlir::op("spirv.FunctionCall", format = "$callee `(` $arguments `)` attr-dict `:` functional-type($arguments, $return_value)", results(return_value), ods("callee" = C::FlatSymbolRef), types("arguments" = Tp::Or(&[Tp::NoneType, Tp::Int(Some(1), Some(Sign::Signless)), Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Int(Some(1), Some(Sign::Signless)), Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), Tp::Dialect("spirv.ptr"), Tp::Dialect("spirv.array"), Tp::Dialect("spirv.rtarray"), Tp::Dialect("spirv.struct"), Tp::Dialect("spirv.coopmatrix"), Tp::Dialect("spirv.matrix"), Tp::Dialect("spirv.sampled_image"), Tp::Dialect("spirv.sampler"), Tp::Dialect("spirv.image"), Tp::Dialect("spirv.arm.tensor"), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])])]), "return_value" = Tp::Or(&[Tp::NoneType, Tp::Int(Some(1), Some(Sign::Signless)), Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Int(Some(1), Some(Sign::Signless)), Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), Tp::Dialect("spirv.ptr"), Tp::Dialect("spirv.array"), Tp::Dialect("spirv.rtarray"), Tp::Dialect("spirv.struct"), Tp::Dialect("spirv.coopmatrix"), Tp::Dialect("spirv.matrix"), Tp::Dialect("spirv.sampled_image"), Tp::Dialect("spirv.sampler"), Tp::Dialect("spirv.image"), Tp::Dialect("spirv.arm.tensor"), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])])])), verifier)]
 pub struct FunctionCallOp<'a> {
     #[slot(arguments_ty)]
     pub arguments: Vec<ValueId>,
@@ -31,6 +33,40 @@ pub struct FunctionCallOp<'a> {
     pub res_attrs: Option<Attribute<'a>>,
     pub arguments_ty: Vec<Type<'a>>,
     pub return_value: Vec<Type<'a>>,
+}
+
+impl crate::VerifyOp for FunctionCallOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
+            let (ins, outs) = (&op.ty.inputs, &op.ty.results);
+            if typed {
+                let Some(Attribute::SymbolRef(callee)) = crate::op::prop(op, "callee") else { return Ok(()) };
+                let name = callee.last().map_or("", |n| n.trim_matches('"'));
+                let Some(f) = v.nearest_symbol(name).filter(|f| f.name == "spirv.func") else {
+                    return Err(alloc::format!("callee function '{name}' not found in nearest symbol table"));
+                };
+                let Some(ft) = Rules::function_type(f) else { return Ok(()) };
+                if ft.inputs.len() != ins.len() {
+                    return Err(alloc::format!("has incorrect number of operands for callee: expected {}, but provided {}", ft.inputs.len(), ins.len()));
+                }
+                for (i, (want, got)) in ft.inputs.iter().zip(ins).enumerate() {
+                    if !Rules::same(want, got) {
+                        return Err(alloc::format!("operand type mismatch: expected operand type '{want}', but provided '{got}' for operand number {i}"));
+                    }
+                }
+                if ft.results.len() != outs.len() {
+                    return Err(alloc::format!("has incorrect number of results has for callee: expected {}, but provided {}", ft.results.len(), outs.len()));
+                }
+                if let (Some(want), Some(got)) = (ft.results.first(), outs.first())
+                    && !Rules::same(want, got)
+                {
+                    return Err(alloc::format!("result type mismatch: expected '{want}', but provided '{got}'"));
+                }
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

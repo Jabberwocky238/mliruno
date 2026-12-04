@@ -8,7 +8,7 @@ pub(crate) struct Irdl;
 
 impl Irdl {
     /// The elements of an array attribute, or of `#irdl<variadicity_array[..]>`
-    fn count(a: Option<&Attribute<'_>>) -> usize {
+    pub(super) fn count(a: Option<&Attribute<'_>>) -> usize {
         match a {
             None => 0,
             Some(Attribute::Array(xs)) => xs.len(),
@@ -20,7 +20,7 @@ impl Irdl {
         }
     }
 
-    fn why(_v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
+    pub(super) fn why(_v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let n = op.operands.len();
         let names = || Self::count(crate::op::prop(op, "names"));
         let kind = match &*op.name {

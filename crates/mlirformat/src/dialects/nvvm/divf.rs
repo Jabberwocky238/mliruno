@@ -1,12 +1,15 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Nvvm as Rules;
+use crate::FloatKind;
+use crate::Type;
 
 /// `nvvm.divf`: Divide one value by another
 ///
 /// Divides lhs by rhs, stores result in res (`res = lhs / rhs`).
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#floating-point-instructions-div)
-#[mlir::op("nvvm.divf", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects(), ods("rnd" = C::DialectCases("nvvm.fp_rnd_mode", Pick::OneOf(&["none", "rm", "rn", "rp", "rz"])), "ftz" = C::Bool, "approx" = C::Bool, "full" = C::Bool), types("lhs" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "rhs" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "res" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])))]
+#[mlir::op("nvvm.divf", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects(), ods("rnd" = C::DialectCases("nvvm.fp_rnd_mode", Pick::OneOf(&["none", "rm", "rn", "rp", "rz"])), "ftz" = C::Bool, "approx" = C::Bool, "full" = C::Bool), types("lhs" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "rhs" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "res" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), verifier)]
 pub struct DivFOp<'a> {
     #[slot(res)]
     pub lhs: ValueId,
@@ -21,6 +24,31 @@ pub struct DivFOp<'a> {
     #[attr(default = "false")]
     pub full: Option<Attribute<'a>>,
     pub res: Type<'a>,
+}
+
+impl crate::VerifyOp for DivFOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let is = |k: FloatKind| matches!(Rules::base(op), Some(Type::Float(f)) if *f == k);
+            let (approx, full, rnd) = (Rules::flag(op, "approx"), Rules::flag(op, "full"), Rules::case(op, "rnd", "none"));
+            if approx && full {
+                return Err("'approx' and 'full' are mutually exclusive".into());
+            }
+            if approx || full {
+                if is(FloatKind::F64) {
+                    return Err("'approx' and 'full' forms are f32-only".into());
+                }
+                if rnd != "none" {
+                    return Err("'approx' and 'full' forms do not accept a rounding mode".into());
+                }
+            } else if rnd == "none" {
+                return Err("rounding mode cannot be None for the rounded divide".into());
+            } else if is(FloatKind::F64) && Rules::flag(op, "ftz") {
+                return Err("FTZ is not supported for f64".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

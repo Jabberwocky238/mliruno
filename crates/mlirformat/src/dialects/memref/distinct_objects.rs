@@ -19,13 +19,24 @@ use super::*;
 /// ```mlir
 /// %1, %2 = memref.distinct_objects %a, %b : memref<?xf32>, memref<?xf32>
 /// ```
-#[mlir::op("memref.distinct_objects", format = "$operands attr-dict `:` type($operands)", results(results), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, DistinctObjectsTrait), effects(), types("operands" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "results" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op("memref.distinct_objects", format = "$operands attr-dict `:` type($operands)", results(results), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, DistinctObjectsTrait), effects(), types("operands" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "results" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))])), verifier)]
 pub struct DistinctObjectsOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
     pub operands_ty: Vec<Type<'a>>,
     #[dtype(eq = operands_ty)]
     pub results: Vec<Type<'a>>,
+}
+
+impl crate::VerifyOp for DistinctObjectsOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            if op.ty.inputs != op.ty.results {
+                return Err("operand types and result types must match".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

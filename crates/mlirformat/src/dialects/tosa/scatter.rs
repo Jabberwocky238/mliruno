@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Tosa as Rules;
+use crate::Type;
 
 /// `tosa.scatter`: Scatter operation.
 ///
@@ -14,7 +16,7 @@ use super::*;
 ///
 /// This operation is not pure. Undefined behaviour may occur if the specified
 /// indices are out of range or duplicate indices are provided.
-#[mlir::op("tosa.scatter", format = "$values_in `,` $indices `,` $input attr-dict `:` functional-type($values_in $indices $input, $values_out)", results(values_out), traits(TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Any, K::Tensor], results = [K::Tensor]), types("values_in" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 3)])]), "indices" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 2), Tp::Elem(&Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]))])]), "input" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 3)])]), "values_out" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 3)])])))]
+#[mlir::op("tosa.scatter", format = "$values_in `,` $indices `,` $input attr-dict `:` functional-type($values_in $indices $input, $values_out)", results(values_out), traits(TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Any, K::Tensor], results = [K::Tensor]), types("values_in" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 3)])]), "indices" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 2), Tp::Elem(&Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]))])]), "input" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 3)])]), "values_out" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 3)])])), verifier)]
 pub struct ScatterOp<'a> {
     #[slot(values_in_ty)]
     pub values_in: ValueId,
@@ -26,6 +28,25 @@ pub struct ScatterOp<'a> {
     pub indices_ty: Type<'a>,
     pub input_ty: Type<'a>,
     pub values_out: Type<'a>,
+}
+
+impl crate::VerifyOp for ScatterOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
+            if !typed {
+                        return Ok(());
+                    }
+                    fn elem<'t>(t: Option<&'t Type<'t>>) -> Option<&'t Type<'t>> {
+                        match t {
+                            Some(Type::Shaped(s)) => Some(&*s.elem),
+                            _ => None,
+                        }
+                    }
+            Rules::gather_scatter(op)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

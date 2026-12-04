@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Attribute;
+use alloc::format;
 
 ///
 /// Simplify the targeted affine.min / affine.max ops given the supplied
@@ -27,7 +29,7 @@ use super::*;
 ///
 /// TODO: Support affine.apply targets.
 /// TODO: Allow mixed PDL_Operation/int64_t for lower_bounds and upper_bounds.
-#[mlir::op("transform.affine.simplify_bounded_affine_ops", format = "$target `with` `[` ($bounded_values^ `:` type($bounded_values))? `]` `within` $lower_bounds `and` $upper_bounds attr-dict `:` type($target)")]
+#[mlir::op("transform.affine.simplify_bounded_affine_ops", format = "$target `with` `[` ($bounded_values^ `:` type($bounded_values))? `]` `within` $lower_bounds `and` $upper_bounds attr-dict `:` type($target)", verifier)]
 pub struct SimplifyBoundedAffineOpsOp<'a> {
     #[slot(target_ty)]
     pub target: ValueId,
@@ -39,6 +41,25 @@ pub struct SimplifyBoundedAffineOpsOp<'a> {
     pub upper_bounds: Attribute<'a>,
     pub target_ty: Type<'a>,
     pub bounded_values_ty: Vec<Type<'a>>,
+}
+
+impl crate::VerifyOp for SimplifyBoundedAffineOpsOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let n = op.operands.len().saturating_sub(1);
+            for (prop, what) in [("lower_bounds", "lower"), ("upper_bounds", "upper")] {
+                let k = match crate::op::prop(op, prop) {
+                    Some(Attribute::Array(xs)) => xs.len(),
+                    Some(Attribute::DenseArray { values, .. }) => values.len(),
+                    _ => continue,
+                };
+                if k != n {
+                    return Err(format!("incorrect number of {what} bounds, expected {n} but found {k}"));
+                }
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

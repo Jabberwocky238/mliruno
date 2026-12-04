@@ -41,7 +41,7 @@ use super::*;
 /// target function, or if it fails to materialize the conversion casts of
 /// either the inputs to the function argument types, or the call results to
 /// the output types.
-#[mlir::op("transform.func.cast_and_call", format = "($function_name^)? ($function^)? ( `(` $inputs^ `)` )? ( `->` $outputs^)? (`after` $insert_after^):(`before`)? $insertion_point ($conversions^)? attr-dict `:` functional-type($insertion_point $inputs $outputs $function, $result)", results(result), traits(NoTerminator))]
+#[mlir::op("transform.func.cast_and_call", format = "($function_name^)? ($function^)? ( `(` $inputs^ `)` )? ( `->` $outputs^)? (`after` $insert_after^):(`before`)? $insertion_point ($conversions^)? attr-dict `:` functional-type($insertion_point $inputs $outputs $function, $result)", results(result), traits(NoTerminator), verifier)]
 pub struct CastAndCallOp<'a> {
     #[slot(insertion_point_ty)]
     pub insertion_point: ValueId,
@@ -59,6 +59,22 @@ pub struct CastAndCallOp<'a> {
     pub outputs_ty: Vec<Type<'a>>,
     pub function_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
+}
+
+impl crate::VerifyOp for CastAndCallOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let handle = crate::op::operand_group(v, op, "function").unwrap_or(0) > 0;
+            let name = crate::op::prop(op, "function_name").is_some();
+            if !handle && !name {
+                return Err("expected a function handle or name to call".into());
+            }
+            if handle && name {
+                return Err("function handle and name are mutually exclusive".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

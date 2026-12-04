@@ -7,7 +7,7 @@ use crate::{DialectRules, Invalid, Operation, VerifyCx};
 pub(crate) struct Smt;
 
 impl Smt {
-    fn why(_v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
+    pub(super) fn why(_v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         if matches!(&*op.name, "smt.distinct" | "smt.eq") && op.operands.len() < 2 {
             return Err(format!("'inputs' must have at least size 2, but got {}", op.operands.len()));
         }

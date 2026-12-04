@@ -1,8 +1,10 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Affine as Rules;
+use crate::ShapedKind;
 
 #[doc = "`affine.store %v, %A[%i + 1]`: the value stored where the map says."]
-#[mlir::op("affine.store", custom, results(), traits(MemRefsNormalizable), effects(write(operand = 1)), types("value" = Tp::Not(&Tp::Token), "memref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "indices" = Tp::Index))]
+#[mlir::op("affine.store", custom, results(), traits(MemRefsNormalizable), effects(write(operand = 1)), types("value" = Tp::Not(&Tp::Token), "memref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "indices" = Tp::Index), verifier)]
 pub struct Store<'a> {
     #[slot(result, name = "value")]
     pub value: ValueId,
@@ -87,6 +89,23 @@ impl Parse for Store<'_> {
                 loc: p.opt_loc()?,
             };
         Self::owned(op, p)
+    }
+}
+
+impl crate::VerifyOp for Store<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let typed = op.ty.inputs.len() == op.operands.len();
+            if typed {
+                if let [value, memref, ..] = op.ty.inputs.as_slice()
+                    && let Some(e) = Rules::elem(memref, ShapedKind::MemRef)
+                    && e != value
+                {
+                    return Err("value to store must have the same type as memref element type".into());
+                }
+            }
+            Ok(())
+        })
     }
 }
 

@@ -1,10 +1,13 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Tosa as Rules;
+use crate::Attribute;
+use alloc::format;
 
 /// `tosa.dim`: Extract size of dimension from input tensor.
 ///
 /// Returns a length 1 shape_t of the size of the input tensor for the given axis.
-#[mlir::op("tosa.dim", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator), effects(), ods("axis" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Tensor]), types("input1" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::Rank(Cmp::Ge, 1)])]), "output" = Tp::Dialect("tosa.shape")))]
+#[mlir::op("tosa.dim", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator), effects(), ods("axis" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }), kinds(operands = [K::Tensor]), types("input1" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::Rank(Cmp::Ge, 1)])]), "output" = Tp::Dialect("tosa.shape")), verifier)]
 pub struct DimOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -13,6 +16,29 @@ pub struct DimOp<'a> {
     pub input1_ty: Type<'a>,
     #[dtype(strip = "tosa.shape")]
     pub output: Type<'a>,
+}
+
+impl crate::VerifyOp for DimOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let input = op.ty.inputs.first().filter(|_| op.ty.inputs.len() == op.operands.len());
+            if let Some(out) = op.ty.results.first().and_then(Rules::shape_rank)
+                && out != 1
+            {
+                return Err(format!("expect output shape type to contain one element, got {}", op.ty.results[0]));
+            }
+            let axis = match crate::op::prop(op, "axis") {
+                Some(Attribute::Int { lit, .. }) => lit.trim().parse::<i64>().ok(),
+                _ => None,
+            };
+            if let (Some(r), Some(axis)) = (input.and_then(Rules::rank), axis)
+                && (axis < 0 || axis >= r as i64)
+            {
+                return Err(format!("expect axis to be in the range [0, {r}), got {axis}"));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

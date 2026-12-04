@@ -15,14 +15,14 @@ const OTHER: &[&str] = &["broadcast", "index", "map", "pack", "reduce", "softmax
 impl Linalg {
     /// The type of the block argument of an operand of type `t`: its element where it is a memref
     /// or a ranked tensor, `t` otherwise
-    fn element<'t, 'a>(t: &'t Type<'a>) -> &'t Type<'a> {
+    pub(super) fn element<'t, 'a>(t: &'t Type<'a>) -> &'t Type<'a> {
         match t {
             Type::Shaped(s) if s.shape.is_some() && s.kind != ShapedKind::Vector => &s.elem,
             t => t,
         }
     }
 
-    fn structured(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
+    pub(super) fn structured(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let Some([ins, outs]) = crate::op::operand_segments(op).as_deref().map(|s| <[usize; 2]>::try_from(s).ok()).flatten() else { return Ok(()) };
         let tys = &op.ty.inputs;
         if tys.len() != ins + outs {
@@ -64,7 +64,7 @@ impl Linalg {
 
     /// `linalg.yield`'s verifier, on the yield ending `op`'s body: one value of each of `inits`'
     /// elements
-    fn yields(v: &VerifyCx<'_, '_>, op: &Operation<'_>, inits: &[Type<'_>]) -> Result<(), String> {
+    pub(super) fn yields(v: &VerifyCx<'_, '_>, op: &Operation<'_>, inits: &[Type<'_>]) -> Result<(), String> {
         let Some(ir) = v.ir() else { return Ok(()) };
         let Some(block) = op.regions.first().and_then(|r| ir.blocks(*r).first()) else { return Ok(()) };
         let Some(y) = ir.node(*block).ops.last().filter(|y| y.name == "linalg.yield") else { return Ok(()) };
@@ -81,7 +81,7 @@ impl Linalg {
     }
 
     /// `linalg.map`: its last operand its init
-    fn map(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
+    pub(super) fn map(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         match op.ty.inputs.split_last() {
             Some((init, _)) if op.ty.inputs.len() == op.operands.len() => Self::yields(v, op, core::slice::from_ref(init)),
             _ => Ok(()),
@@ -89,7 +89,7 @@ impl Linalg {
     }
 
     /// `linalg.reduce` (`SameVariadicOperandSize`): its inputs, then as many inits
-    fn reduce(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
+    pub(super) fn reduce(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let tys = &op.ty.inputs;
         if tys.len() != op.operands.len() {
             return Ok(());

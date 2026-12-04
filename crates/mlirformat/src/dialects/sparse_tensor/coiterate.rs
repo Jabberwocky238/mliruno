@@ -5,7 +5,7 @@ use super::*;
 /// `case %it0, _ { .. }` for each region: each region's arguments the iteration arguments, the
 /// coordinates and the iterators of its case, those of the first region written; the terminators
 /// written where there are iteration arguments; no attribute dictionary
-#[mlir::op("sparse_tensor.coiterate", custom, results(results), traits(AttrSizedOperandSegments, HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::sparse_tensor::YieldOp), types("iterSpaces" = Tp::Dialect("sparse_tensor.iter_space"), "initArgs" = Tp::Not(&Tp::Token), "results" = Tp::Not(&Tp::Token)))]
+#[mlir::op("sparse_tensor.coiterate", custom, results(results), traits(AttrSizedOperandSegments, HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::sparse_tensor::YieldOp), types("iterSpaces" = Tp::Dialect("sparse_tensor.iter_space"), "initArgs" = Tp::Not(&Tp::Token), "results" = Tp::Not(&Tp::Token)), verifier)]
 pub struct CoIterateOp<'a> {
     #[slot(iter_spaces_ty, name = "iterSpaces")]
     pub iter_spaces: Vec<ValueId>,
@@ -133,6 +133,19 @@ impl Parse for CoIterateOp<'_> {
         let crd_used_lvls = Attribute::Int { lit: Str::Owned(format!("{used}")), ty: Some(Type::int(64)) };
         let op = CoIterateOp { iter_spaces, init_args, crd_used_lvls, cases: Attribute::Array(cases), case_regions, iter_spaces_ty, init_args_ty: results.clone(), results, attrs, loc: p.opt_loc()? };
         Self::owned(op, p)
+    }
+}
+
+impl crate::VerifyOp for CoIterateOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            if crate::op::operand_group(v, op, "init_args").is_some_and(|n| n != op.results.len()) {
+                return {
+                    Err("mismatch in number of loop-carried values and defined values".into())
+                };
+            }
+            Ok(())
+        })
     }
 }
 

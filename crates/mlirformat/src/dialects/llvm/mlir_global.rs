@@ -114,7 +114,7 @@ use super::*;
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("llvm.mlir.global", traits(IsIsolatedFromAbove, SingleBlock, SingleBlockImplicitTerminator = ReturnOp), ods("global_type" = C::Type(None), "constant" = C::Unit, "sym_name" = C::Str, "dso_local" = C::Unit, "thread_local_" = C::Unit, "externally_initialized" = C::Unit, "alignment" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "addr_space" = C::Int { width: 32, sign: Sign::Signless, min: Some(0), cases: None }, "unnamed_addr" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[0, 1, 2]) }, "section" = C::Str, "comdat" = C::SymbolRef, "visibility_" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[0, 1, 2]) }))]
+#[mlir::op("llvm.mlir.global", traits(IsIsolatedFromAbove, SingleBlock, SingleBlockImplicitTerminator = ReturnOp), ods("global_type" = C::Type(None), "constant" = C::Unit, "sym_name" = C::Str, "dso_local" = C::Unit, "thread_local_" = C::Unit, "externally_initialized" = C::Unit, "alignment" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "addr_space" = C::Int { width: 32, sign: Sign::Signless, min: Some(0), cases: None }, "unnamed_addr" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[0, 1, 2]) }, "section" = C::Str, "comdat" = C::SymbolRef, "visibility_" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[0, 1, 2]) }), verifier)]
 pub struct GlobalOp<'a> {
     pub global_type: Attribute<'a>,
     pub constant: bool,
@@ -138,6 +138,19 @@ pub struct GlobalOp<'a> {
     pub visibility_: Option<Visibility>,
     pub target_specific_attrs: Option<Attribute<'a>>,
     pub initializer: RegionId,
+}
+
+impl crate::VerifyOp for GlobalOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, _| {
+            if let Some(p) = v.parents().last()
+                && !v.opt().traits(&p.name).is_some_and(|t| t.set.symbol_table)
+            {
+                return Err("symbol's parent must have the SymbolTable trait".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

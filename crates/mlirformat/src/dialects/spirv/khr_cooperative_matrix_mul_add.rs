@@ -1,5 +1,8 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use alloc::string::String;
+use alloc::string::ToString;
+use crate::Type;
 
 /// `spirv.KHR.CooperativeMatrixMulAdd`: Returns the result of `(A x B) + C` of matrices A, B, and C
 ///
@@ -76,7 +79,7 @@ use super::*;
 ///   !spirv.coopmatrix<16x4xi32, Subgroup, MatrixB> ->
 ///     !spirv.coopmatrix<8x4xi32, Subgroup, MatrixAcc>
 /// ```
-#[mlir::op("spirv.KHR.CooperativeMatrixMulAdd", format = "$a `,` $b `,` $c ( `,` $matrix_operands^)? attr-dict `:` type($a) `,` type($b) `->` type($c)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("matrix_operands" = C::Dialect("spirv.cooperative_matrix_operands_khr")), types("a" = Tp::Dialect("spirv.coopmatrix"), "b" = Tp::Dialect("spirv.coopmatrix"), "c" = Tp::Dialect("spirv.coopmatrix"), "result" = Tp::Dialect("spirv.coopmatrix")), matches("all of {c, result} have same type" = Same(What::Type, &["c", "result"])))]
+#[mlir::op("spirv.KHR.CooperativeMatrixMulAdd", format = "$a `,` $b `,` $c ( `,` $matrix_operands^)? attr-dict `:` type($a) `,` type($b) `->` type($c)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("matrix_operands" = C::Dialect("spirv.cooperative_matrix_operands_khr")), types("a" = Tp::Dialect("spirv.coopmatrix"), "b" = Tp::Dialect("spirv.coopmatrix"), "c" = Tp::Dialect("spirv.coopmatrix"), "result" = Tp::Dialect("spirv.coopmatrix")), matches("all of {c, result} have same type" = Same(What::Type, &["c", "result"])), verifier)]
 pub struct KHRCooperativeMatrixMulAddOp<'a> {
     #[slot(a_ty)]
     pub a: ValueId,
@@ -89,6 +92,49 @@ pub struct KHRCooperativeMatrixMulAddOp<'a> {
     pub a_ty: Type<'a>,
     pub b_ty: Type<'a>,
     pub result: Type<'a>,
+}
+
+impl crate::VerifyOp for KHRCooperativeMatrixMulAddOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
+            let (ins, outs) = (&op.ty.inputs, &op.ty.results);
+            if typed {
+                // `!spirv.coopmatrix<RxCxT, scope, use>`: rows, columns, element, scope, use
+                let coop = |t: &Type<'_>| -> Option<(String, String, String, String, String)> {
+                    let text = t.to_string();
+                    let b = text.trim().strip_prefix("!spirv.coopmatrix<")?.strip_suffix('>')?;
+                    let mut ps = b.split(',').map(str::trim);
+                    let (shape, scope, usage) = (ps.next()?, ps.next()?, ps.next()?);
+                    let mut d = shape.splitn(3, 'x');
+                    Some((String::from(d.next()?), String::from(d.next()?), String::from(d.next()?), String::from(scope), String::from(usage)))
+                };
+                let [a, b, c] = ins.as_slice() else { return Ok(()) };
+                let (Some(a), Some(b), Some(c)) = (coop(a), coop(b), coop(c)) else { return Ok(()) };
+                for (i, (m, want)) in [(&a, "MatrixA"), (&b, "MatrixB"), (&c, "MatrixAcc")].into_iter().enumerate() {
+                    if m.4 != want {
+                        return Err(alloc::format!("operand #{i} must be of use '{want}'"));
+                    }
+                }
+                if a.3 != b.3 || a.3 != c.3 {
+                    return Err("matrix scope mismatch".into());
+                }
+                if a.0 != c.0 {
+                    return Err("matrix size mismatch on dimension 'M'".into());
+                }
+                if b.1 != c.1 {
+                    return Err("matrix size mismatch on dimension 'N'".into());
+                }
+                if a.1 != b.0 {
+                    return Err("matrix size mismatch on dimension 'K'".into());
+                }
+                if crate::op::prop(op, "matrix_operands").is_some() && [&a.2, &b.2, &c.2].iter().any(|e| !e.starts_with('i') && !e.starts_with("si") && !e.starts_with("ui")) {
+                    return Err("Matrix Operands require all matrix element types to be Integer Types".into());
+                }
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

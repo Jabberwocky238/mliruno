@@ -1,5 +1,9 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use alloc::string::String;
+use alloc::string::ToString;
+use crate::Type;
+use alloc::format;
 
 /// `tosa.conv2d_block_scaled`: Performs two dimensional convolution using block scaled tensors.
 ///
@@ -11,7 +15,7 @@ use super::*;
 /// result overflows.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.conv2d_block_scaled", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), ods("block_size" = C::DialectCases("tosa.block_size", Pick::OneOf(&["BLOCK_SIZE_1", "BLOCK_SIZE_32"]))), kinds(operands = [K::Any, K::Any, K::Any, K::Any, K::Tensor, K::Any, K::Any, K::Any], results = [K::Tensor]), types("input_data" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::Float(FloatKind::F4E2M1FN), Tp::Float(FloatKind::F6E2M3FN), Tp::Float(FloatKind::F6E3M2FN), Tp::Dialect("tosa.mxint8")]))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 4), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::Float(FloatKind::F4E2M1FN), Tp::Float(FloatKind::F6E2M3FN), Tp::Float(FloatKind::F6E3M2FN), Tp::Dialect("tosa.mxint8")]))])]), "input_scale" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Float(FloatKind::F8E8M0FNU))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 4), Tp::Elem(&Tp::Float(FloatKind::F8E8M0FNU))])]), "weight_data" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::Float(FloatKind::F4E2M1FN), Tp::Float(FloatKind::F6E2M3FN), Tp::Float(FloatKind::F6E3M2FN), Tp::Dialect("tosa.mxint8")]))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 4), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::Float(FloatKind::F4E2M1FN), Tp::Float(FloatKind::F6E2M3FN), Tp::Float(FloatKind::F6E3M2FN), Tp::Dialect("tosa.mxint8")]))])]), "weight_scale" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Float(FloatKind::F8E8M0FNU))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 4), Tp::Elem(&Tp::Float(FloatKind::F8E8M0FNU))])]), "bias" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 1)])]), "output" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 4)])])))]
+#[mlir::op("tosa.conv2d_block_scaled", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), ods("block_size" = C::DialectCases("tosa.block_size", Pick::OneOf(&["BLOCK_SIZE_1", "BLOCK_SIZE_32"]))), kinds(operands = [K::Any, K::Any, K::Any, K::Any, K::Tensor, K::Any, K::Any, K::Any], results = [K::Tensor]), types("input_data" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::Float(FloatKind::F4E2M1FN), Tp::Float(FloatKind::F6E2M3FN), Tp::Float(FloatKind::F6E3M2FN), Tp::Dialect("tosa.mxint8")]))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 4), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::Float(FloatKind::F4E2M1FN), Tp::Float(FloatKind::F6E2M3FN), Tp::Float(FloatKind::F6E3M2FN), Tp::Dialect("tosa.mxint8")]))])]), "input_scale" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Float(FloatKind::F8E8M0FNU))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 4), Tp::Elem(&Tp::Float(FloatKind::F8E8M0FNU))])]), "weight_data" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::Float(FloatKind::F4E2M1FN), Tp::Float(FloatKind::F6E2M3FN), Tp::Float(FloatKind::F6E3M2FN), Tp::Dialect("tosa.mxint8")]))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 4), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::Float(FloatKind::F4E2M1FN), Tp::Float(FloatKind::F6E2M3FN), Tp::Float(FloatKind::F6E3M2FN), Tp::Dialect("tosa.mxint8")]))])]), "weight_scale" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Float(FloatKind::F8E8M0FNU))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 4), Tp::Elem(&Tp::Float(FloatKind::F8E8M0FNU))])]), "bias" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 1)])]), "output" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 4)])])), verifier)]
 pub struct Conv2DBlockScaledOp<'a> {
     #[slot(input_data_ty)]
     pub input_data: ValueId,
@@ -40,6 +44,34 @@ pub struct Conv2DBlockScaledOp<'a> {
     pub stride_ty: Type<'a>,
     pub dilation_ty: Type<'a>,
     pub output: Type<'a>,
+}
+
+impl crate::VerifyOp for Conv2DBlockScaledOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != op.results.len() {
+                        return Ok(());
+                    }
+            let (ins, out) = (&op.ty.inputs, op.ty.results.first());
+            // `verifySameElementTypes` of the pairs: input_data 0, input_scale 1, weight_data 2,
+            // weight_scale 3, bias 4; output the result
+            // the element of a tensor of integers, indices or floats, as text
+            fn elem(t: Option<&Type<'_>>) -> Option<String> {
+                match t {
+                    Some(Type::Shaped(s)) if matches!(*s.elem, Type::Integer { .. } | Type::Float(_) | Type::Index) => Some(s.elem.to_string()),
+                    _ => None,
+                }
+            }
+            for (a, an, b, bn) in [(ins.first(), "input_data", ins.get(2), "weight_data"), (ins.get(1), "input_scale", ins.get(3), "weight_scale"), (ins.get(4), "bias", out, "output")] {
+                if let (Some(x), Some(y)) = (elem(a), elem(b))
+                    && x != y
+                {
+                    return Err(format!("expect {an} and {bn} to have same element type, got '{x}' and '{y}'"));
+                }
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

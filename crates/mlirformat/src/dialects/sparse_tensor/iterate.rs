@@ -4,7 +4,7 @@ use super::*;
 /// `sparse_tensor.iterate %it in %space at(%c0, _) iter_args(%a = %init) : space_ty -> t { .. }`:
 /// the entry block's arguments the iteration arguments, the coordinates used and the iterator, as
 /// written before the region; the terminator written where there are iteration arguments
-#[mlir::op("sparse_tensor.iterate", custom, results(results), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, RecursivelySpeculatableImplTrait, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::sparse_tensor::YieldOp), types("iterSpace" = Tp::Dialect("sparse_tensor.iter_space"), "initArgs" = Tp::Not(&Tp::Token), "results" = Tp::Not(&Tp::Token)))]
+#[mlir::op("sparse_tensor.iterate", custom, results(results), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, RecursivelySpeculatableImplTrait, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::sparse_tensor::YieldOp), types("iterSpace" = Tp::Dialect("sparse_tensor.iter_space"), "initArgs" = Tp::Not(&Tp::Token), "results" = Tp::Not(&Tp::Token)), verifier)]
 pub struct IterateOp<'a> {
     #[slot(iter_space_ty, name = "iterSpace")]
     pub iter_space: ValueId,
@@ -127,6 +127,19 @@ impl Parse for IterateOp<'_> {
         let results = init_args_ty.clone();
         let op = IterateOp { iter_space, init_args, crd_used_lvls, region, iter_space_ty, init_args_ty, results, attrs, loc: p.opt_loc()? };
         Self::owned(op, p)
+    }
+}
+
+impl crate::VerifyOp for IterateOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            if crate::op::operand_group(v, op, "init_args").is_some_and(|n| n != op.results.len()) {
+                return {
+                    Err("mismatch in number of loop-carried values and defined values".into())
+                };
+            }
+            Ok(())
+        })
     }
 }
 

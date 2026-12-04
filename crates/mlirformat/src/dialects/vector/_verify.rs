@@ -7,7 +7,7 @@ use crate::{DialectRules, Invalid, Operation, VerifyCx};
 pub(crate) struct Vector;
 
 impl Vector {
-    fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
+    pub(super) fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
         if op.name == "vector.mask"
             && let (Some(ir), Some(r)) = (v.ir(), op.regions.first())

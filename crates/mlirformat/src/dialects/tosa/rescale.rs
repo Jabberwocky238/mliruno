@@ -1,5 +1,8 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Tosa as Rules;
+use crate::Attribute;
+use crate::Type;
 
 /// `tosa.rescale`: Tosa rescale operator.
 ///
@@ -40,7 +43,7 @@ use super::*;
 /// | signed 8 to unsigned 8 | int8  | uint8  |  false         |  true           |
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("tosa.rescale", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), ods("scale32" = C::Bool, "rounding_mode" = C::DialectCases("tosa.rounding_mode", Pick::OneOf(&["SINGLE_ROUND", "INEXACT_ROUND", "DOUBLE_ROUND"])), "per_channel" = C::Bool, "input_unsigned" = C::Bool, "output_unsigned" = C::Bool), kinds(operands = [K::Tensor, K::Tensor, K::Tensor, K::Any, K::Any], results = [K::Tensor]), types("input" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])]), "multiplier" = Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Int(Some(16), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Signless))]))]), "shift" = Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Int(Some(8), Some(Sign::Signless)))]), "input_zp" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Unsigned)), Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::DimsOne, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Unsigned)), Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]))])]), "output_zp" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Unsigned)), Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::DimsOne, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Unsigned)), Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]))])]), "output" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])])))]
+#[mlir::op("tosa.rescale", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), ods("scale32" = C::Bool, "rounding_mode" = C::DialectCases("tosa.rounding_mode", Pick::OneOf(&["SINGLE_ROUND", "INEXACT_ROUND", "DOUBLE_ROUND"])), "per_channel" = C::Bool, "input_unsigned" = C::Bool, "output_unsigned" = C::Bool), kinds(operands = [K::Tensor, K::Tensor, K::Tensor, K::Any, K::Any], results = [K::Tensor]), types("input" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])]), "multiplier" = Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Int(Some(16), Some(Sign::Signless)), Tp::Int(Some(32), Some(Sign::Signless))]))]), "shift" = Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Int(Some(8), Some(Sign::Signless)))]), "input_zp" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Unsigned)), Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::DimsOne, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Unsigned)), Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]))])]), "output_zp" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Unsigned)), Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::DimsOne, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Unsigned)), Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]))])]), "output" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])])), verifier)]
 pub struct RescaleOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -64,6 +67,40 @@ pub struct RescaleOp<'a> {
     pub input_zp_ty: Type<'a>,
     pub output_zp_ty: Type<'a>,
     pub output: Type<'a>,
+}
+
+impl crate::VerifyOp for RescaleOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
+            if !typed {
+                        return Ok(());
+                    }
+                    fn elem<'t>(t: Option<&'t Type<'t>>) -> Option<&'t Type<'t>> {
+                        match t {
+                            Some(Type::Shaped(s)) => Some(&*s.elem),
+                            _ => None,
+                        }
+                    }
+            if matches!(crate::op::prop(op, "per_channel"), Some(Attribute::Bool(true) | Attribute::Unit))
+                && op.ty.inputs.first().and_then(Rules::rank) == Some(0)
+            {
+                return Err("requires input to be at least rank 1 when per_channel is true, but got rank 0".into());
+            }
+            Ok(())
+        })?;
+        cx.check(|_, op| {
+            if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != op.results.len() {
+                        return Ok(());
+                    }
+            let (ins, out) = (&op.ty.inputs, op.ty.results.first());
+            let dims = |i: usize| ins.get(i).and_then(Rules::dims);
+            if let Some(i) = dims(0) {
+                Rules::out_compatible(out, &i)?;
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

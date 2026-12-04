@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Affine as Rules;
+use crate::ShapedKind;
 
 /// `affine.vector_load`: affine vector load operation
 ///
@@ -40,7 +42,7 @@ use super::*;
 /// (see [vector.transfer_read](../Vector/#vectortransfer_read-mlirvectortransferreadop)).
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("affine.vector_load", results(result), traits(MemRefsNormalizable), effects(read(operand = 0)), kinds(results = [K::Vector]), types("memref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "indices" = Tp::Index, "result" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op("affine.vector_load", results(result), traits(MemRefsNormalizable), effects(read(operand = 0)), kinds(results = [K::Vector]), types("memref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "indices" = Tp::Index, "result" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))])), verifier)]
 pub struct AffineVectorLoadOp<'a> {
     #[slot(memref_ty)]
     pub memref: ValueId,
@@ -51,6 +53,25 @@ pub struct AffineVectorLoadOp<'a> {
     #[dtype(is = index)]
     pub indices_ty: Type<'a>,
     pub result: Type<'a>,
+}
+
+impl crate::VerifyOp for AffineVectorLoadOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let typed = op.ty.inputs.len() == op.operands.len();
+            let (memref, vector) = match (&*op.name, op.ty.inputs.as_slice(), op.ty.results.first()) {
+                ("affine.vector_load", [m, ..], Some(r)) if typed => (m, r),
+                ("affine.vector_store", [val, m, ..], _) if typed => (m, val),
+                _ => return Ok(()),
+            };
+            if let (Some(a), Some(b)) = (Rules::elem(memref, ShapedKind::MemRef), Rules::elem(vector, ShapedKind::Vector))
+                && a != b
+            {
+                return Err("requires memref and vector types of the same elemental type".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

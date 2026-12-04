@@ -44,7 +44,7 @@ use super::*;
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.module", traits(IsIsolatedFromAbove, NoRegionArguments, NoTerminator, SingleBlock, SymbolTable), ods("addressing_model" = C::DialectCases("spirv.addressing_model", Pick::OneOf(&["Logical", "Physical32", "Physical64", "PhysicalStorageBuffer64"])), "memory_model" = C::DialectCases("spirv.memory_model", Pick::OneOf(&["Simple", "GLSL450", "OpenCL", "Vulkan"])), "sym_name" = C::Str))]
+#[mlir::op("spirv.module", traits(IsIsolatedFromAbove, NoRegionArguments, NoTerminator, SingleBlock, SymbolTable), ods("addressing_model" = C::DialectCases("spirv.addressing_model", Pick::OneOf(&["Logical", "Physical32", "Physical64", "PhysicalStorageBuffer64"])), "memory_model" = C::DialectCases("spirv.memory_model", Pick::OneOf(&["Simple", "GLSL450", "OpenCL", "Vulkan"])), "sym_name" = C::Str), verifier)]
 pub struct ModuleOp<'a> {
     #[attr(dialect = "spirv.addressing_model")]
     pub addressing_model: Attribute<'a>,
@@ -53,6 +53,19 @@ pub struct ModuleOp<'a> {
     pub vce_triple: Option<Attribute<'a>>,
     pub sym_name: Option<Attribute<'a>>,
     pub region: RegionId,
+}
+
+impl crate::VerifyOp for ModuleOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            if let (Some(ir), Some(r)) = (v.ir(), op.regions.first())
+                && ir.blocks(*r).len() > 1
+            {
+                return Err("expects region #0 to have 0 or 1 blocks".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

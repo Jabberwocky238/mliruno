@@ -1,5 +1,6 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Llvm as Rules;
 
 /// `llvm.func`: LLVM dialect function.
 ///
@@ -35,7 +36,7 @@ use super::*;
 /// `#llvm.function_entry_count` attribute.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("llvm.func", traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove), ods("sym_name" = C::Str, "sym_visibility" = C::Str, "function_type" = C::Type(Some(TypeOf::LlvmFunction)), "dso_local" = C::Unit, "comdat" = C::SymbolRef, "convergent" = C::Unit, "personality" = C::FlatSymbolRef, "garbageCollector" = C::Str, "visibility_" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[0, 1, 2]) }, "arm_streaming" = C::Unit, "arm_locally_streaming" = C::Unit, "arm_streaming_compatible" = C::Unit, "arm_new_za" = C::Unit, "arm_in_za" = C::Unit, "arm_out_za" = C::Unit, "arm_inout_za" = C::Unit, "arm_preserves_za" = C::Unit, "section" = C::Str, "unnamed_addr" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[0, 1, 2]) }, "alignment" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "target_cpu" = C::Str, "tune_cpu" = C::Str, "reciprocal_estimates" = C::Str, "prefer_vector_width" = C::Str, "no_signed_zeros_fp_math" = C::Bool, "fp_contract" = C::Str, "instrument_function_entry" = C::Str, "instrument_function_exit" = C::Str, "no_inline" = C::Unit, "always_inline" = C::Unit, "inline_hint" = C::Unit, "no_unwind" = C::Unit, "will_return" = C::Unit, "noreturn" = C::Unit, "optimize_none" = C::Unit, "returns_twice" = C::Unit, "hot" = C::Unit, "cold" = C::Unit, "noduplicate" = C::Unit, "no_caller_saved_registers" = C::Unit, "nocallback" = C::Unit, "modular_format" = C::Str, "allocsize" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }, "optsize" = C::Unit, "minsize" = C::Unit, "save_reg_params" = C::Unit, "zero_call_used_regs" = C::Str, "work_group_size_hint" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }, "reqd_work_group_size" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }, "intel_reqd_sub_group_size" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "use_sample_profile" = C::Bool), types("function_type" = Tp::Dialect("llvm.func")))]
+#[mlir::op("llvm.func", traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove), ods("sym_name" = C::Str, "sym_visibility" = C::Str, "function_type" = C::Type(Some(TypeOf::LlvmFunction)), "dso_local" = C::Unit, "comdat" = C::SymbolRef, "convergent" = C::Unit, "personality" = C::FlatSymbolRef, "garbageCollector" = C::Str, "visibility_" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[0, 1, 2]) }, "arm_streaming" = C::Unit, "arm_locally_streaming" = C::Unit, "arm_streaming_compatible" = C::Unit, "arm_new_za" = C::Unit, "arm_in_za" = C::Unit, "arm_out_za" = C::Unit, "arm_inout_za" = C::Unit, "arm_preserves_za" = C::Unit, "section" = C::Str, "unnamed_addr" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: Some(&[0, 1, 2]) }, "alignment" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "target_cpu" = C::Str, "tune_cpu" = C::Str, "reciprocal_estimates" = C::Str, "prefer_vector_width" = C::Str, "no_signed_zeros_fp_math" = C::Bool, "fp_contract" = C::Str, "instrument_function_entry" = C::Str, "instrument_function_exit" = C::Str, "no_inline" = C::Unit, "always_inline" = C::Unit, "inline_hint" = C::Unit, "no_unwind" = C::Unit, "will_return" = C::Unit, "noreturn" = C::Unit, "optimize_none" = C::Unit, "returns_twice" = C::Unit, "hot" = C::Unit, "cold" = C::Unit, "noduplicate" = C::Unit, "no_caller_saved_registers" = C::Unit, "nocallback" = C::Unit, "modular_format" = C::Str, "allocsize" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }, "optsize" = C::Unit, "minsize" = C::Unit, "save_reg_params" = C::Unit, "zero_call_used_regs" = C::Str, "work_group_size_hint" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }, "reqd_work_group_size" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }, "intel_reqd_sub_group_size" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "use_sample_profile" = C::Bool), types("function_type" = Tp::Dialect("llvm.func")), verifier)]
 pub struct LLVMFuncOp<'a> {
     pub sym_name: Attribute<'a>,
     pub sym_visibility: Option<Attribute<'a>>,
@@ -122,6 +123,21 @@ pub struct LLVMFuncOp<'a> {
     pub uwtable_kind: Option<Attribute<'a>>,
     pub use_sample_profile: Option<Attribute<'a>>,
     pub body: RegionId,
+}
+
+impl crate::VerifyOp for LLVMFuncOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let linkage = Rules::linkage(op);
+            if linkage.as_deref() == Some("common") {
+                return Err("functions cannot have 'common' linkage".into());
+            }
+            if Rules::empty_body(v, op) == Some(true) && !matches!(linkage.as_deref(), None | Some("external" | "extern_weak")) {
+                return Err("external functions must have 'external' or 'extern_weak' linkage".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

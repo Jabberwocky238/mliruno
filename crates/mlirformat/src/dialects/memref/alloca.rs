@@ -1,5 +1,6 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use alloc::format;
 
 /// `memref.alloca`: stack memory allocation operation
 ///
@@ -36,7 +37,7 @@ use super::*;
 /// specified, guarantees alignment at least to that boundary. If not specified,
 /// an alignment on any convenient boundary compatible with the type will be
 /// chosen.
-#[mlir::op("memref.alloca", asm_name = "alloca", format = "`(`$dynamicSizes`)` (`` `[` $symbolOperands^ `]`)? attr-dict `:` type($memref)", results(memref), traits(AttrSizedOperandSegments), effects(alloc(result = 0, resource = "AutomaticAllocationScopeResource")), types("dynamicSizes" = Tp::Index, "symbolOperands" = Tp::Index))]
+#[mlir::op("memref.alloca", asm_name = "alloca", format = "`(`$dynamicSizes`)` (`` `[` $symbolOperands^ `]`)? attr-dict `:` type($memref)", results(memref), traits(AttrSizedOperandSegments), effects(alloc(result = 0, resource = "AutomaticAllocationScopeResource")), types("dynamicSizes" = Tp::Index, "symbolOperands" = Tp::Index), verifier)]
 pub struct AllocaOp<'a> {
     #[slot(dynamic_sizes_ty, name = "dynamicSizes")]
     pub dynamic_sizes: Vec<ValueId>,
@@ -49,6 +50,21 @@ pub struct AllocaOp<'a> {
     #[dtype(is = index)]
     pub symbol_operands_ty: Type<'a>,
     pub memref: Type<'a>,
+}
+
+impl crate::VerifyOp for AllocaOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            // a memref of no layout has no symbol
+            if let (Some(sizes), Some(crate::Type::Shaped(s))) = (crate::op::operand_segments(op), op.ty.results.first())
+                && s.extras.is_empty()
+                && let Some(n) = sizes.get(1).filter(|n| **n != 0)
+            {
+                return Err(format!("symbol operand count does not equal memref symbol count: expected 0, got {n}"));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Type;
 
 /// `tosa.reshape_block_scaled`: Reshape with support for block scaled tensors.
 ///
@@ -11,7 +12,7 @@ use super::*;
 /// and their scale in a block for block-scaled content.
 ///
 /// Generic form only (directive `operands`).
-#[mlir::op("tosa.reshape_block_scaled", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects(), ods("block_size" = C::DialectCases("tosa.block_size", Pick::OneOf(&["BLOCK_SIZE_1", "BLOCK_SIZE_32"]))), types("input" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])]), "new_value_shape" = Tp::Dialect("tosa.shape"), "output" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])])))]
+#[mlir::op("tosa.reshape_block_scaled", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects(), ods("block_size" = C::DialectCases("tosa.block_size", Pick::OneOf(&["BLOCK_SIZE_1", "BLOCK_SIZE_32"]))), types("input" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])]), "new_value_shape" = Tp::Dialect("tosa.shape"), "output" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])])), verifier)]
 pub struct ReshapeBlockScaledOp<'a> {
     #[slot(input_ty)]
     pub input: Vec<ValueId>,
@@ -23,6 +24,27 @@ pub struct ReshapeBlockScaledOp<'a> {
     #[dtype(strip = "tosa.shape")]
     pub new_value_shape_ty: Type<'a>,
     pub output: Vec<Type<'a>>,
+}
+
+impl crate::VerifyOp for ReshapeBlockScaledOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
+            if !typed {
+                        return Ok(());
+                    }
+                    fn elem<'t>(t: Option<&'t Type<'t>>) -> Option<&'t Type<'t>> {
+                        match t {
+                            Some(Type::Shaped(s)) => Some(&*s.elem),
+                            _ => None,
+                        }
+                    }
+            if crate::op::operand_groups(v, op).and_then(|g| g.first().copied()) == Some(0) {
+                return Err("requires at least one input".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

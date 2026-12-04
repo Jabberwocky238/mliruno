@@ -1,8 +1,11 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Spirv as Rules;
+use super::_verify::bare;
+use alloc::string::ToString;
 
 /// `spirv.CompositeExtract %v[0 : i32] : vector<4xf32>`
-#[mlir::op("spirv.CompositeExtract", custom, results(component), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, UsableInSpecConstantOp), effects(), types("composite" = Tp::Or(&[Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Int(Some(1), Some(Sign::Signless)), Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), Tp::Dialect("spirv.array"), Tp::Dialect("spirv.rtarray"), Tp::Dialect("spirv.struct"), Tp::Dialect("spirv.coopmatrix"), Tp::Dialect("spirv.matrix"), Tp::Dialect("spirv.arm.tensor")]), "component" = Tp::Or(&[Tp::NoneType, Tp::Int(Some(1), Some(Sign::Signless)), Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Int(Some(1), Some(Sign::Signless)), Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), Tp::Dialect("spirv.ptr"), Tp::Dialect("spirv.array"), Tp::Dialect("spirv.rtarray"), Tp::Dialect("spirv.struct"), Tp::Dialect("spirv.coopmatrix"), Tp::Dialect("spirv.matrix"), Tp::Dialect("spirv.sampled_image"), Tp::Dialect("spirv.sampler"), Tp::Dialect("spirv.image"), Tp::Dialect("spirv.arm.tensor"), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])])])))]
+#[mlir::op("spirv.CompositeExtract", custom, results(component), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, UsableInSpecConstantOp), effects(), types("composite" = Tp::Or(&[Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Int(Some(1), Some(Sign::Signless)), Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), Tp::Dialect("spirv.array"), Tp::Dialect("spirv.rtarray"), Tp::Dialect("spirv.struct"), Tp::Dialect("spirv.coopmatrix"), Tp::Dialect("spirv.matrix"), Tp::Dialect("spirv.arm.tensor")]), "component" = Tp::Or(&[Tp::NoneType, Tp::Int(Some(1), Some(Sign::Signless)), Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Int(Some(1), Some(Sign::Signless)), Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), Tp::Dialect("spirv.ptr"), Tp::Dialect("spirv.array"), Tp::Dialect("spirv.rtarray"), Tp::Dialect("spirv.struct"), Tp::Dialect("spirv.coopmatrix"), Tp::Dialect("spirv.matrix"), Tp::Dialect("spirv.sampled_image"), Tp::Dialect("spirv.sampler"), Tp::Dialect("spirv.image"), Tp::Dialect("spirv.arm.tensor"), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])])])), verifier)]
 pub struct CompositeExtractOp<'a> {
     #[slot(composite_ty)]
     pub composite: crate::ValueId,
@@ -33,6 +36,24 @@ impl crate::op::Parse for CompositeExtractOp<'_> {
         let Some(component) = element_at(&composite_ty, &indices) else { return p.err("indices pick no element of the composite type") };
         let op = CompositeExtractOp { composite, indices, composite_ty, component, attrs: Vec::new(), loc: p.opt_loc()? };
         Self::owned(op, p)
+    }
+}
+
+impl crate::VerifyOp for CompositeExtractOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != op.results.len() {
+                        return Ok(());
+                    }
+            let (ins, outs) = (&op.ty.inputs, &op.ty.results);
+            if let (Some(c), Some(r)) = (ins.first(), outs.first())
+                && let Some(want) = Rules::extracted(op, c)?
+                && bare(&want) != bare(&r.to_string())
+            {
+                return Err(alloc::format!("invalid result type: expected '{want}' but provided '{r}'"));
+            }
+            Ok(())
+        })
     }
 }
 

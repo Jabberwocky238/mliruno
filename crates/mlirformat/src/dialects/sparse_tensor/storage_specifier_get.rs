@@ -1,5 +1,6 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use alloc::string::ToString;
 
 ///
 /// Returns the requested field of the given storage_specifier.
@@ -10,7 +11,7 @@ use super::*;
 /// %0 = sparse_tensor.storage_specifier.get %arg0 crd_mem_sz at 0
 ///      : !sparse_tensor.storage_specifier<#COO>
 /// ```
-#[mlir::op("sparse_tensor.storage_specifier.get", format = "$specifier $specifierKind (`at` $level^)? attr-dict`:` qualified(type($specifier))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("specifierKind" = C::DialectCases("sparse_tensor.kind", Pick::OneOf(&["lvl_sz", "pos_mem_sz", "crd_mem_sz", "val_mem_sz", "dim_offset", "dim_stride"]))), kinds(results = [K::Index]), types("specifier" = Tp::Dialect("sparse_tensor.storage_specifier"), "result" = Tp::Index))]
+#[mlir::op("sparse_tensor.storage_specifier.get", format = "$specifier $specifierKind (`at` $level^)? attr-dict`:` qualified(type($specifier))", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("specifierKind" = C::DialectCases("sparse_tensor.kind", Pick::OneOf(&["lvl_sz", "pos_mem_sz", "crd_mem_sz", "val_mem_sz", "dim_offset", "dim_stride"]))), kinds(results = [K::Index]), types("specifier" = Tp::Dialect("sparse_tensor.storage_specifier"), "result" = Tp::Index), verifier)]
 pub struct GetStorageSpecifierOp<'a> {
     #[slot(specifier_ty)]
     pub specifier: ValueId,
@@ -22,6 +23,19 @@ pub struct GetStorageSpecifierOp<'a> {
     pub specifier_ty: Type<'a>,
     #[dtype(is = index)]
     pub result: Type<'a>,
+}
+
+impl crate::VerifyOp for GetStorageSpecifierOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let kind = crate::op::prop(op, "specifierKind").map(|a| a.to_string()).unwrap_or_default();
+            let val = kind.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|w| w == "val_mem_sz");
+            if !kind.is_empty() && !val && crate::op::prop(op, "level").is_none() {
+                return Err("missing level argument".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

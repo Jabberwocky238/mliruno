@@ -1,5 +1,9 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Llvm as Rules;
+use crate::Attribute;
+use alloc::string::ToString;
+use alloc::format;
 
 /// `llvm.call`: Call to an LLVM function.
 ///
@@ -45,7 +49,7 @@ use super::*;
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("llvm.call", results(result), traits(AttrSizedOperandSegments), ods("var_callee_type" = C::Type(Some(TypeOf::LlvmFunction)), "callee" = C::FlatSymbolRef, "fastmathFlags" = C::Dialect("llvm.fastmath"), "convergent" = C::Unit, "no_unwind" = C::Unit, "will_return" = C::Unit, "noreturn" = C::Unit, "returns_twice" = C::Unit, "hot" = C::Unit, "cold" = C::Unit, "noduplicate" = C::Unit, "no_caller_saved_registers" = C::Unit, "nocallback" = C::Unit, "modular_format" = C::Str, "allocsize" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }, "optsize" = C::Unit, "minsize" = C::Unit, "builtin" = C::Unit, "nobuiltin" = C::Unit, "save_reg_params" = C::Unit, "zero_call_used_regs" = C::Str, "trap_func_name" = C::Str, "op_bundle_sizes" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }, "no_inline" = C::Unit, "always_inline" = C::Unit, "inline_hint" = C::Unit), types("var_callee_type" = Tp::Dialect("llvm.func")))]
+#[mlir::op("llvm.call", results(result), traits(AttrSizedOperandSegments), ods("var_callee_type" = C::Type(Some(TypeOf::LlvmFunction)), "callee" = C::FlatSymbolRef, "fastmathFlags" = C::Dialect("llvm.fastmath"), "convergent" = C::Unit, "no_unwind" = C::Unit, "will_return" = C::Unit, "noreturn" = C::Unit, "returns_twice" = C::Unit, "hot" = C::Unit, "cold" = C::Unit, "noduplicate" = C::Unit, "no_caller_saved_registers" = C::Unit, "nocallback" = C::Unit, "modular_format" = C::Str, "allocsize" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }, "optsize" = C::Unit, "minsize" = C::Unit, "builtin" = C::Unit, "nobuiltin" = C::Unit, "save_reg_params" = C::Unit, "zero_call_used_regs" = C::Str, "trap_func_name" = C::Str, "op_bundle_sizes" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }, "no_inline" = C::Unit, "always_inline" = C::Unit, "inline_hint" = C::Unit), types("var_callee_type" = Tp::Dialect("llvm.func")), verifier)]
 pub struct CallOp<'a> {
     #[slot(callee_operands_ty)]
     pub callee_operands: Vec<ValueId>,
@@ -98,6 +102,42 @@ pub struct CallOp<'a> {
     pub callee_operands_ty: Vec<Type<'a>>,
     pub op_bundle_operands_ty: Vec<Type<'a>>,
     pub result: Vec<Type<'a>>,
+}
+
+impl crate::VerifyOp for CallOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let Some(Attribute::SymbolRef(callee)) = crate::op::prop(op, "callee") else {
+                if op.operands.is_empty() {
+                    return Err("must have either a `callee` attribute or at least an operand".into());
+                }
+                return Ok(());
+            };
+            if callee.len() != 1 || v.ir().is_none() {
+                return Ok(());
+            }
+            let name = callee[0].trim_matches('"');
+            let Some(f) = v.nearest_symbol(name) else {
+                return Err(format!("'{name}' does not reference a symbol in the current scope"));
+            };
+            if f.name != "llvm.func" {
+                return Ok(());
+            }
+            let Some(Attribute::Type(ft)) = crate::op::prop(f, "function_type") else { return Ok(()) };
+            let Some((ret, params)) = Rules::func_type(&ft.to_string()) else { return Ok(()) };
+            if params.iter().any(|p| p == "...") || op.ty.inputs.len() != op.operands.len() {
+                return Ok(());
+            }
+            let void = ret == "void" || ret == "!llvm.void";
+            if op.results.is_empty() && !void {
+                return Err("expected function call to produce a value".into());
+            }
+            if !op.results.is_empty() && void {
+                return Err("calling function with void result must not produce values".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

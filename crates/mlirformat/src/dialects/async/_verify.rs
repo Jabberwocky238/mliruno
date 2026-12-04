@@ -9,16 +9,16 @@ pub(crate) struct Async;
 
 impl Async {
     /// `T` of `!async.value<T>`, as written
-    fn value_of(t: &Type<'_>) -> Option<String> {
+    pub(super) fn value_of(t: &Type<'_>) -> Option<String> {
         let Type::Extended(e) = t else { return None };
         (e.name == "async.value").then(|| e.body.as_deref().unwrap_or("").trim().trim_start_matches('<').trim_end_matches('>').trim().to_string())
     }
 
-    fn token(t: &Type<'_>) -> bool {
+    pub(super) fn token(t: &Type<'_>) -> bool {
         matches!(t, Type::Extended(e) if e.name == "async.token")
     }
 
-    fn func(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
+    pub(super) fn func(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let Some(Attribute::Type(Type::Function(f))) = crate::op::prop(op, "function_type") else { return Ok(()) };
         if f.results.is_empty() {
             return Err("result is expected to be at least of size 1, but got 0".into());

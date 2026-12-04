@@ -1,7 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
 
-#[mlir::op("affine.if", custom, results(results), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, NoRegionArguments, RecursivelySpeculatableImplTrait, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::affine::AffineYieldOp), types("results" = Tp::Not(&Tp::Token)))]
+#[mlir::op("affine.if", custom, results(results), traits(ConditionallySpeculatable, HasRecursiveMemoryEffects, NoRegionArguments, RecursivelySpeculatableImplTrait, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::affine::AffineYieldOp), types("results" = Tp::Not(&Tp::Token)), verifier)]
 pub struct If<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,
@@ -75,6 +75,19 @@ impl Parse for If<'_> {
             loc: p.opt_loc()?,
         };
         Self::owned(op, p)
+    }
+}
+
+impl crate::VerifyOp for If<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            if let (Some(ir), Some(r)) = (v.ir(), op.regions.first())
+                && ir.blocks(*r).first().is_some_and(|b| !ir.node(*b).args.is_empty())
+            {
+                return Err("region #0 should have no arguments".into());
+            }
+            Ok(())
+        })
     }
 }
 

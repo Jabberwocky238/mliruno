@@ -24,7 +24,7 @@ use super::*;
 /// MergeHandlesOp may be used to deduplicate the associated list of payload IR
 /// ops when necessary. Furthermore, a combination of ReplicateOp and
 /// MergeHandlesOp can be used to construct arbitrary lists with repetitions.
-#[mlir::op("transform.replicate", format = "`num` `(` $pattern `)` $handles attr-dict `:` type($pattern) `,` type($handles)", results(replicated), effects(custom), matches("all of {handles, replicated} have same type" = Same(What::Type, &["handles", "replicated"])))]
+#[mlir::op("transform.replicate", format = "`num` `(` $pattern `)` $handles attr-dict `:` type($pattern) `,` type($handles)", results(replicated), effects(custom), matches("all of {handles, replicated} have same type" = Same(What::Type, &["handles", "replicated"])), verifier)]
 pub struct ReplicateOp<'a> {
     #[slot(pattern_ty)]
     pub pattern: ValueId,
@@ -34,6 +34,18 @@ pub struct ReplicateOp<'a> {
     pub handles_ty: Vec<Type<'a>>,
     #[dtype(eq = handles_ty)]
     pub replicated: Vec<Type<'a>>,
+}
+
+impl crate::VerifyOp for ReplicateOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let handles = op.ty.inputs.get(1..).unwrap_or(&[]);
+            if op.ty.inputs.len() == op.operands.len() && handles != op.ty.results.as_slice() {
+                return Err("failed to verify that all of {handles, replicated} have same type".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

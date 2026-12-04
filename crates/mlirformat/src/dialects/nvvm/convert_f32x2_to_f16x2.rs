@@ -1,5 +1,9 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Nvvm as Rules;
+use crate::FloatKind;
+use crate::Type;
+use alloc::format;
 
 /// `nvvm.convert.f32x2.to.f16x2`: Convert two F32 values to packed f16x2.
 ///
@@ -15,7 +19,7 @@ use super::*;
 /// The `sat` attribute determines saturation behavior.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#data-movement-and-conversion-instructions-cvt)
-#[mlir::op("nvvm.convert.f32x2.to.f16x2", format = "$src_hi `,` $src_lo (`,` $random_bits^)? attr-dict `:` type($dst)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("rnd" = C::DialectCases("nvvm.fp_rnd_mode", Pick::OneOf(&["none", "rn", "rm", "rp", "rz", "rna", "rs"])), "sat" = C::DialectCases("nvvm.sat_mode", Pick::OneOf(&["none", "satfinite", "sat"])), "relu" = C::Bool), kinds(results = [K::Vector]), types("src_hi" = Tp::Float(FloatKind::F32), "src_lo" = Tp::Float(FloatKind::F32), "random_bits" = Tp::Int(Some(32), Some(Sign::Signless)), "dst" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::F16)), Tp::NumElements(Cmp::Eq, 2)])))]
+#[mlir::op("nvvm.convert.f32x2.to.f16x2", format = "$src_hi `,` $src_lo (`,` $random_bits^)? attr-dict `:` type($dst)", results(dst), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("rnd" = C::DialectCases("nvvm.fp_rnd_mode", Pick::OneOf(&["none", "rn", "rm", "rp", "rz", "rna", "rs"])), "sat" = C::DialectCases("nvvm.sat_mode", Pick::OneOf(&["none", "satfinite", "sat"])), "relu" = C::Bool), kinds(results = [K::Vector]), types("src_hi" = Tp::Float(FloatKind::F32), "src_lo" = Tp::Float(FloatKind::F32), "random_bits" = Tp::Int(Some(32), Some(Sign::Signless)), "dst" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::F16)), Tp::NumElements(Cmp::Eq, 2)])), verifier)]
 pub struct ConvertF32x2ToF16x2Op<'a> {
     #[slot(src_hi_ty)]
     pub src_hi: ValueId,
@@ -36,6 +40,27 @@ pub struct ConvertF32x2ToF16x2Op<'a> {
     #[dtype(is = i32)]
     pub random_bits_ty: Type<'a>,
     pub dst: Type<'a>,
+}
+
+impl crate::VerifyOp for ConvertF32x2ToF16x2Op<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let is = |k: FloatKind| matches!(Rules::base(op), Some(Type::Float(f)) if *f == k);
+            let dst = if op.name.ends_with("to.f16x2") { "f16x2" } else { "bf16x2" };
+            let rnd = Rules::case(op, "rnd", "none");
+            if !matches!(&*rnd, "rn" | "rz" | "rs") {
+                return Err(format!("Only RN, RZ, and RS rounding modes are supported for conversions from f32x2 to {dst}."));
+            }
+            let random = op.operands.len() > 2;
+            if rnd == "rs" && !random {
+                return Err("random_bits is required for RS rounding mode.".into());
+            }
+            if rnd != "rs" && random {
+                return Err("random_bits not supported for RN and RZ rounding modes.".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

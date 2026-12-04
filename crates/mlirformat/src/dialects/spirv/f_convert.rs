@@ -1,5 +1,6 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Type;
 
 /// `spirv.FConvert`: Convert value numerically from one floating-point width to another     width.
 ///
@@ -17,12 +18,31 @@ use super::*;
 /// %1 = spirv.FConvert %0 : f32 to f64
 /// %3 = spirv.FConvert %2 : vector<3xf32> to vector<3xf64>
 /// ```
-#[mlir::op("spirv.FConvert", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, UsableInSpecConstantOp), effects(), types("operand" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), Tp::Dialect("spirv.coopmatrix")]), "result" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), Tp::Dialect("spirv.coopmatrix")])))]
+#[mlir::op("spirv.FConvert", format = "$operand attr-dict `:` type($operand) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultShape, UsableInSpecConstantOp), effects(), types("operand" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), Tp::Dialect("spirv.coopmatrix")]), "result" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), Tp::Dialect("spirv.coopmatrix")])), verifier)]
 pub struct FConvertOp<'a> {
     #[slot(operand_ty)]
     pub operand: ValueId,
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
+}
+
+impl crate::VerifyOp for FConvertOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
+            let (ins, outs) = (&op.ty.inputs, &op.ty.results);
+            if typed {
+                if let (Some(a), Some(b)) = (ins.first(), outs.first())
+                    && matches!(a, Type::Integer { .. } | Type::Float(_) | Type::Shaped(_))
+                    && let (Some(x), Some(y)) = (a.bit_width(), b.bit_width())
+                    && x == y
+                {
+                    return Err(alloc::format!("expected the different bit widths for operand type and result type, but provided {} and {}", a.element_type(), b.element_type()));
+                }
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

@@ -1,7 +1,8 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Affine as Rules;
 
-#[mlir::op("affine.parallel", custom, results(results), traits(AutomaticAllocationScope, ConditionallySpeculatable, HasRecursiveMemoryEffects, MemRefsNormalizable, RecursivelySpeculatableImplTrait, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::affine::AffineYieldOp), ods("lowerBoundsGroups" = C::Elements { elem: Elem::Int(32), shape: None }, "upperBoundsGroups" = C::Elements { elem: Elem::Int(32), shape: None }), types("mapOperands" = Tp::Index, "results" = Tp::Not(&Tp::Token)))]
+#[mlir::op("affine.parallel", custom, results(results), traits(AutomaticAllocationScope, ConditionallySpeculatable, HasRecursiveMemoryEffects, MemRefsNormalizable, RecursivelySpeculatableImplTrait, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::affine::AffineYieldOp), ods("lowerBoundsGroups" = C::Elements { elem: Elem::Int(32), shape: None }, "upperBoundsGroups" = C::Elements { elem: Elem::Int(32), shape: None }), types("mapOperands" = Tp::Index, "results" = Tp::Not(&Tp::Token)), verifier)]
 pub struct Parallel<'a> {
     #[slot(map_operands_ty, name = "mapOperands")]
     pub map_operands: Vec<ValueId>,
@@ -119,6 +120,21 @@ impl Parse for Parallel<'_> {
             loc: p.opt_loc()?,
         };
         Self::owned(op, p)
+    }
+}
+
+impl crate::VerifyOp for Parallel<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let (lb, ub) = if op.name == "affine.for" { ("lowerBoundMap", "upperBoundMap") } else { ("lowerBoundsMap", "upperBoundsMap") };
+            if Rules::map(v, op, lb).is_some_and(|m| m.results == 0) {
+                return Err("expected lower bound map to have at least one result".into());
+            }
+            if Rules::map(v, op, ub).is_some_and(|m| m.results == 0) {
+                return Err("expected upper bound map to have at least one result".into());
+            }
+            Ok(())
+        })
     }
 }
 

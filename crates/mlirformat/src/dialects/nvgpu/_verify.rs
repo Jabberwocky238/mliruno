@@ -7,7 +7,7 @@ use crate::{DialectRules, Invalid, Operation, VerifyCx};
 pub(crate) struct Nvgpu;
 
 impl Nvgpu {
-    fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
+    pub(super) fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         if matches!(&*op.name, "nvgpu.tma.async.load" | "nvgpu.tma.async.store")
             && let Some(n) = crate::op::operand_group(v, op, "coordinates")
         {

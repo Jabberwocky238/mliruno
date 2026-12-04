@@ -1,10 +1,13 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Tosa as Rules;
+use crate::Type;
+use alloc::format;
 
 /// `tosa.slice_shape`: Extract slice of a shape.
 ///
 /// Extract a shape of size from input.
-#[mlir::op("tosa.slice_shape", format = "$input `,` $start `,` $size attr-dict `:` functional-type($input $start $size, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator), effects(), types("input" = Tp::Dialect("tosa.shape"), "start" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless)))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::DimsOne, Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless)))])]), "size" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless)))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::DimsOne, Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless)))])]), "output" = Tp::Dialect("tosa.shape")))]
+#[mlir::op("tosa.slice_shape", format = "$input `,` $start `,` $size attr-dict `:` functional-type($input $start $size, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator), effects(), types("input" = Tp::Dialect("tosa.shape"), "start" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless)))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::DimsOne, Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless)))])]), "size" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless)))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::DimsOne, Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless)))])]), "output" = Tp::Dialect("tosa.shape")), verifier)]
 pub struct SliceShapeOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
@@ -18,6 +21,40 @@ pub struct SliceShapeOp<'a> {
     pub size_ty: Type<'a>,
     #[dtype(strip = "tosa.shape")]
     pub output: Type<'a>,
+}
+
+impl crate::VerifyOp for SliceShapeOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != op.results.len() {
+                        return Ok(());
+                    }
+            let (ins, out) = (&op.ty.inputs, op.ty.results.first());
+            let start = op.operands.get(1).and_then(|x| Rules::const_ints(v, *x)).and_then(|x| x.first().copied());
+            let size = op.operands.get(2).and_then(|x| Rules::const_ints(v, *x)).and_then(|x| x.first().copied());
+            if let Some(st) = start
+                && st < 0
+            {
+                return Err(format!("expected non-negative start index, got {st}"));
+            }
+            let Some(sz) = size else { return Ok(()) };
+            if sz <= 0 {
+                return Err(format!("expected positive size, got {sz}"));
+            }
+            let rank_of = |t: Option<&Type<'_>>| t.and_then(Rules::shape_rank);
+            if let Some(r) = rank_of(out)
+                && r as i64 != sz
+            {
+                return Err(format!("expected output type size to be equal to size attribute, got {r} vs {sz}"));
+            }
+            if let (Some(st), Some(r)) = (start, rank_of(ins.first()))
+                && st + sz > r as i64
+            {
+                return Err(format!("expected start + size to be less than or equal to input shape rank ({r}), got {}", st + sz));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

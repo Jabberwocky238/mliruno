@@ -1,17 +1,44 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Tosa as Rules;
+use alloc::vec::Vec;
+use alloc::format;
 
 /// `tosa.concat_shape`: Concatenates a list of shapes.
 ///
 /// Concatenates a list of shapes into a new shape with length equal to the sum
 /// of the lengths of the inputs.
-#[mlir::op("tosa.concat_shape", format = "$input attr-dict `:` functional-type($input, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator), effects(), types("input" = Tp::Dialect("tosa.shape"), "output" = Tp::Dialect("tosa.shape")))]
+#[mlir::op("tosa.concat_shape", format = "$input attr-dict `:` functional-type($input, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands, TosaShapeOperator), effects(), types("input" = Tp::Dialect("tosa.shape"), "output" = Tp::Dialect("tosa.shape")), verifier)]
 pub struct ConcatShapeOp<'a> {
     #[slot(input_ty)]
     pub input: Vec<ValueId>,
     pub input_ty: Vec<Type<'a>>,
     #[dtype(strip = "tosa.shape")]
     pub output: Type<'a>,
+}
+
+impl crate::VerifyOp for ConcatShapeOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let input = op.ty.inputs.first().filter(|_| op.ty.inputs.len() == op.operands.len());
+            if op.ty.inputs.len() == op.operands.len() {
+                if op.operands.is_empty() {
+                    return Err("requires at least one input shape".into());
+                }
+                let Some(ins) = op.ty.inputs.iter().map(Rules::shape_rank).collect::<Option<Vec<u64>>>() else { return Ok(()) };
+                if ins.contains(&0) {
+                    return Err("requires all inputs shapes have a rank greater than 0".into());
+                }
+                let sum: u64 = ins.iter().sum();
+                if let Some(out) = op.ty.results.first().and_then(Rules::shape_rank)
+                    && out != sum
+                {
+                    return Err(format!("requires output shape rank to be equal to the sum of the input shape ranks ({sum}), got {out}"));
+                }
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

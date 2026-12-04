@@ -2,10 +2,12 @@
 use super::*;
 use alloc::{format, string::String, vec};
 use crate::{AsmNamed, Operation, asm_int, prop};
+use crate::Attribute;
+use alloc::string::ToString;
 
 /// `spirv.Constant 1 : i32`, `spirv.Constant [..] : !spirv.array<..>`: the value, then the type
 /// where the value has none of its own or is an array or a struct
-#[mlir::op("spirv.Constant", custom, asm_names = names, results(constant), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects(), types("constant" = Tp::Or(&[Tp::NoneType, Tp::Int(Some(1), Some(Sign::Signless)), Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Int(Some(1), Some(Sign::Signless)), Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), Tp::Dialect("spirv.ptr"), Tp::Dialect("spirv.array"), Tp::Dialect("spirv.rtarray"), Tp::Dialect("spirv.struct"), Tp::Dialect("spirv.coopmatrix"), Tp::Dialect("spirv.matrix"), Tp::Dialect("spirv.sampled_image"), Tp::Dialect("spirv.sampler"), Tp::Dialect("spirv.image"), Tp::Dialect("spirv.arm.tensor"), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])])])))]
+#[mlir::op("spirv.Constant", custom, asm_names = names, results(constant), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects(), types("constant" = Tp::Or(&[Tp::NoneType, Tp::Int(Some(1), Some(Sign::Signless)), Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Int(Some(1), Some(Sign::Signless)), Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), Tp::Dialect("spirv.ptr"), Tp::Dialect("spirv.array"), Tp::Dialect("spirv.rtarray"), Tp::Dialect("spirv.struct"), Tp::Dialect("spirv.coopmatrix"), Tp::Dialect("spirv.matrix"), Tp::Dialect("spirv.sampled_image"), Tp::Dialect("spirv.sampler"), Tp::Dialect("spirv.image"), Tp::Dialect("spirv.arm.tensor"), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])]), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])])])), verifier)]
 pub struct ConstantOp<'a> {
     pub value: Attribute<'a>,
     pub constant: crate::Type<'a>,
@@ -85,6 +87,27 @@ fn names(op: &Operation<'_>) -> AsmNamed {
         _ => {}
     }
     vec![Some(name)]
+}
+
+impl crate::VerifyOp for ConstantOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let (ins, outs) = (&op.ty.inputs, &op.ty.results);
+            match crate::op::prop(op, "value") {
+                Some(Attribute::Unit) => return Err("cannot have attribute: unit".into()),
+                Some(Attribute::Array(_)) => {
+                    if let Some(r) = outs.first()
+                        && let Some(b) = r.to_string().trim().strip_prefix("!spirv.struct<")
+                        && !b.trim_start().starts_with('(')
+                    {
+                        return Err("cannot have an identified struct as a constant type".into());
+                    }
+                }
+                _ => {}
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

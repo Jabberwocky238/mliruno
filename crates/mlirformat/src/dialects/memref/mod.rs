@@ -22,7 +22,6 @@ use mlirformat::Str;
 
 mod _syntax;
 mod _verify;
-pub(crate) use _verify::Memref as Rules;
 use _syntax::*;
 mod _types;
 pub use _types::*;

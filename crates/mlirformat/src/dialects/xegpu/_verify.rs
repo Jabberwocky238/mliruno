@@ -145,7 +145,7 @@ fn params(body: &str) -> Vec<(&str, &str)> {
 pub(crate) struct XeGpu;
 
 impl XeGpu {
-    fn tensor_desc(opt: &MlirOpt, body: &str) -> Result<(), String> {
+    pub(super) fn tensor_desc(opt: &MlirOpt, body: &str) -> Result<(), String> {
         let mut p = Parser::new(body, opt);
         let mut shape = Vec::new();
         let r: crate::R<(Type<'_>, Vec<Attribute<'_>>)> = (|| {
@@ -213,27 +213,27 @@ impl XeGpu {
 
 impl XeGpu {
     /// The case of a `#xegpu.cache_hint<..>` property (`None`: unset)
-    fn hint(op: &Operation<'_>, name: &str) -> Option<String> {
+    pub(super) fn hint(op: &Operation<'_>, name: &str) -> Option<String> {
         let text = crate::op::prop(op, name)?.to_string();
         Some(text.rsplit_once('<').and_then(|(_, r)| r.split_once('>')).map_or(text.clone(), |(c, _)| c.trim().into()))
     }
 
     /// The rank of a `!xegpu.tensor_desc<AxBxT, ..>`
-    fn tdesc_rank(t: &Type<'_>) -> Option<usize> {
+    pub(super) fn tdesc_rank(t: &Type<'_>) -> Option<usize> {
         let crate::Extended { name, body: Some(body), .. } = t.extended()? else { return None };
         (name == "xegpu.tensor_desc").then_some(())?;
         let shape = body.trim().strip_prefix('<')?.split([',', '>']).next()?;
         Some(shape.split('x').count() - 1)
     }
 
-    fn ints(op: &Operation<'_>, name: &str) -> Option<Vec<i64>> {
+    pub(super) fn ints(op: &Operation<'_>, name: &str) -> Option<Vec<i64>> {
         match crate::op::prop(op, name)? {
             Attribute::DenseArray { values, .. } => values.iter().map(|v| v.trim().parse().ok()).collect(),
             _ => None,
         }
     }
 
-    fn dims(t: &Type<'_>) -> Option<Vec<i64>> {
+    pub(super) fn dims(t: &Type<'_>) -> Option<Vec<i64>> {
         match t {
             Type::Shaped(s) if s.kind == ShapedKind::Vector => s.shape.as_ref()?.iter().map(|d| match d {
                 crate::ir::Dim::Static(k) | crate::ir::Dim::Scalable(k) => Some(*k),
@@ -244,7 +244,7 @@ impl XeGpu {
     }
 
     /// `verifyDpasDimensions`
-    fn dpas(a: &[i64], b: &[i64], r: &[i64]) -> Result<(), String> {
+    pub(super) fn dpas(a: &[i64], b: &[i64], r: &[i64]) -> Result<(), String> {
         let (ar, br, rr) = (a.len(), b.len(), r.len());
         if ar == 1 && br == 1 && rr == 1 {
             return Ok(());
@@ -286,7 +286,7 @@ impl XeGpu {
     }
 
     /// `StoreNdOp::verify`: the value's shape against the tensor descriptor's
-    fn store_nd(op: &Operation<'_>) -> Result<(), String> {
+    pub(super) fn store_nd(op: &Operation<'_>) -> Result<(), String> {
         let (Some(val), Some(desc)) = (op.ty.inputs.first(), op.ty.inputs.get(1)) else { return Ok(()) };
         let Some(v) = Self::dims(val) else { return Ok(()) };
         let text = desc.to_string();
@@ -311,7 +311,7 @@ impl XeGpu {
         Ok(())
     }
 
-    fn op_why(op: &Operation<'_>) -> Result<(), String> {
+    pub(super) fn op_why(op: &Operation<'_>) -> Result<(), String> {
         let typed = op.ty.inputs.len() == op.operands.len();
         let name = op.name.strip_prefix("xegpu.").unwrap_or("");
         // the cache hints: of reads, or of writes

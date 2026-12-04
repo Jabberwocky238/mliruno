@@ -1913,8 +1913,6 @@ impl MlirOpt {
         opt.load(arith::ArithDialect);
         #[cfg(feature = "dialect.func")]
         opt.load(func::FuncDialect);
-        #[cfg(feature = "dialect.func")]
-        opt.rules(crate::dialects::func::Rules);
         #[cfg(feature = "dialect.cf")]
         opt.load(cf::CfDialect);
         opt.load(builtin::BuiltinDialect);
@@ -1940,36 +1938,24 @@ impl MlirOpt {
         opt.rules(crate::dialects::emitc::Rules);
         #[cfg(feature = "dialect.gpu")]
         opt.load(gpu::GpuDialect);
-        #[cfg(feature = "dialect.gpu")]
-        opt.rules(crate::dialects::gpu::Rules);
         #[cfg(feature = "dialect.linalg")]
         opt.load(linalg::LinalgDialect);
         #[cfg(feature = "dialect.linalg")]
         opt.rules(crate::dialects::linalg::Rules);
         #[cfg(feature = "dialect.llvm")]
         opt.load(llvm::LlvmDialect);
-        #[cfg(feature = "dialect.llvm")]
-        opt.rules(crate::dialects::llvm::Rules);
         #[cfg(feature = "dialect.memref")]
         opt.load(memref::MemrefDialect);
-        #[cfg(feature = "dialect.memref")]
-        opt.rules(crate::dialects::memref::Rules);
         #[cfg(feature = "dialect.pdl")]
         opt.load(pdl::PdlDialect);
-        #[cfg(feature = "dialect.pdl")]
-        opt.rules(crate::dialects::pdl::Rules);
         #[cfg(feature = "dialect.scf")]
         opt.load(scf::ScfDialect);
         #[cfg(feature = "dialect.scf")]
         opt.rules(crate::dialects::scf::Rules);
         #[cfg(feature = "dialect.shape")]
         opt.load(shape::ShapeDialect);
-        #[cfg(feature = "dialect.shape")]
-        opt.rules(crate::dialects::shape::Rules);
         #[cfg(feature = "dialect.tensor")]
         opt.load(tensor::TensorDialect);
-        #[cfg(feature = "dialect.tensor")]
-        opt.rules(crate::dialects::tensor::Rules);
         #[cfg(feature = "dialect.spirv")]
         opt.load(spirv::SpirvDialect);
         #[cfg(feature = "dialect.spirv")]
@@ -2054,12 +2040,8 @@ impl MlirOpt {
         opt.rules(crate::dialects::smt::Rules);
         #[cfg(feature = "dialect.sparse_tensor")]
         opt.load(sparse_tensor::SparseTensorDialect);
-        #[cfg(feature = "dialect.sparse_tensor")]
-        opt.rules(crate::dialects::sparse_tensor::Rules);
         #[cfg(feature = "dialect.transform")]
         opt.load(transform::TransformDialect);
-        #[cfg(feature = "dialect.transform")]
-        opt.rules(crate::dialects::transform::Rules);
         #[cfg(feature = "dialect.vcix")]
         opt.load(vcix::VcixDialect);
         #[cfg(feature = "dialect.wasmssa")]

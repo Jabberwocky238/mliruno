@@ -4,8 +4,21 @@ use super::*;
 /// `spirv.Unreachable`: Behavior is undefined if this instruction is executed.
 ///
 /// This instruction must be the last instruction in a block.
-#[mlir::op("spirv.Unreachable", format = "attr-dict", traits(IsTerminator))]
+#[mlir::op("spirv.Unreachable", format = "attr-dict", traits(IsTerminator), verifier)]
 pub struct UnreachableOp<'a> {
+}
+
+impl crate::VerifyOp for UnreachableOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let (Some(ir), Some(p)) = (v.ir(), v.parents().last()) else { return Ok(()) };
+            let entry = p.regions.iter().filter_map(|r| ir.blocks(*r).first()).any(|b| ir.node(*b).ops.iter().any(|o| core::ptr::eq(o, op)));
+            if entry {
+                return Err("cannot be used in reachable block".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

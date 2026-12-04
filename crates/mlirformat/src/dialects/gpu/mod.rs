@@ -160,7 +160,6 @@ pub use wait::*;
 mod warp_execute_on_lane_0;
 pub use warp_execute_on_lane_0::*;
 mod _verify;
-pub(crate) use _verify::Gpu as Rules;
 mod r#yield;
 pub use r#yield::*;
 

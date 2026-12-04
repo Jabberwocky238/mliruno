@@ -1,5 +1,8 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Nvvm as Rules;
+use crate::FloatKind;
+use crate::Type;
 
 /// `nvvm.subf`: Performs floating point subtraction of the given arguments `lhs` and `rhs`
 ///
@@ -12,7 +15,7 @@ use super::*;
 /// For more information, see PTX ISA:
 /// - [floating point subtraction](https://docs.nvidia.com/cuda/parallel-thread-execution/#floating-point-instructions-sub)
 /// - [half-precision floating point subtraction](https://docs.nvidia.com/cuda/parallel-thread-execution/#half-precision-floating-point-instructions-sub)
-#[mlir::op("nvvm.subf", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects(), ods("rnd" = C::DialectCases("nvvm.fp_rnd_mode", Pick::OneOf(&["none", "rm", "rn", "rp", "rz"])), "sat" = C::DialectCases("nvvm.sat_mode", Pick::OneOf(&["none", "sat"])), "ftz" = C::Bool), types("lhs" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::NumElements(Cmp::Eq, 2)])]), "rhs" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::NumElements(Cmp::Eq, 2)])]), "res" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::NumElements(Cmp::Eq, 2)])])))]
+#[mlir::op("nvvm.subf", format = "$lhs `,` $rhs attr-dict `:` type($res)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects(), ods("rnd" = C::DialectCases("nvvm.fp_rnd_mode", Pick::OneOf(&["none", "rm", "rn", "rp", "rz"])), "sat" = C::DialectCases("nvvm.sat_mode", Pick::OneOf(&["none", "sat"])), "ftz" = C::Bool), types("lhs" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::NumElements(Cmp::Eq, 2)])]), "rhs" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::NumElements(Cmp::Eq, 2)])]), "res" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::NumElements(Cmp::Eq, 2)])])), verifier)]
 pub struct SubFOp<'a> {
     #[slot(res)]
     pub lhs: ValueId,
@@ -25,6 +28,33 @@ pub struct SubFOp<'a> {
     #[attr(default = "false")]
     pub ftz: Option<Attribute<'a>>,
     pub res: Type<'a>,
+}
+
+impl crate::VerifyOp for SubFOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let is = |k: FloatKind| matches!(Rules::base(op), Some(Type::Float(f)) if *f == k);
+            let (rnd, sat, ftz) = (Rules::case(op, "rnd", "none"), Rules::case(op, "sat", "none"), Rules::flag(op, "ftz"));
+            if is(FloatKind::F64) && (sat != "none" || ftz) {
+                return Err("FTZ and saturation are not supported for additions/subtractions involving f64 type".into());
+            }
+            if is(FloatKind::F16) && !matches!(&*rnd, "rn" | "none") {
+                return Err("only RN rounding mode is supported for f16 and vector<2xf16> additions/subtractions".into());
+            }
+            if is(FloatKind::BF16) {
+                if !matches!(&*rnd, "rn" | "none") {
+                    return Err("only RN rounding mode is supported for bf16 and vector<2xbf16> additions/subtractions".into());
+                }
+                if sat != "none" || ftz {
+                    return Err("FTZ and saturation are not supported for bf16 and vector<2xbf16> additions/subtractions".into());
+                }
+            }
+            if is(FloatKind::F16) && ftz && sat == "none" {
+                return Err("FTZ with no saturation is not supported for f16 and vector<2xf16> additions/subtractions".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

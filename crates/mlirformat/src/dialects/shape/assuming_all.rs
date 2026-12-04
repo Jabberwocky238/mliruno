@@ -19,7 +19,7 @@ use super::*;
 /// %wf = shape.assuming_all %w0, %w1 // Failure
 /// %wt = shape.assuming_all %w0, %w2 // Passing
 /// ```
-#[mlir::op("shape.assuming_all", format = "$inputs attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects(), types("inputs" = Tp::Dialect("shape.witness"), "result" = Tp::Dialect("shape.witness")))]
+#[mlir::op("shape.assuming_all", format = "$inputs attr-dict", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsCommutative), effects(), types("inputs" = Tp::Dialect("shape.witness"), "result" = Tp::Dialect("shape.witness")), verifier)]
 pub struct AssumingAllOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,
@@ -27,6 +27,17 @@ pub struct AssumingAllOp<'a> {
     pub inputs_ty: Type<'a>,
     #[dtype(is = "!shape.witness")]
     pub result: Type<'a>,
+}
+
+impl crate::VerifyOp for AssumingAllOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            if op.operands.is_empty() {
+                return Err("no operands specified".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

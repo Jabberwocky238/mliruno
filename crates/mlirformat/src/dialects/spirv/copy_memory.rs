@@ -1,9 +1,11 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Spirv as Rules;
+use super::_verify::bare;
 
 /// `spirv.CopyMemory  "Function" %t,  "Function" %s ["Volatile"],  ["Aligned", 4] : f32`
 /// (MemoryOps.cpp), MLIR's spacing kept
-#[mlir::op("spirv.CopyMemory", custom, ods("memory_access" = C::Dialect("spirv.memory_access"), "source_memory_access" = C::Dialect("spirv.memory_access")), types("target" = Tp::Dialect("spirv.ptr"), "source" = Tp::Dialect("spirv.ptr")))]
+#[mlir::op("spirv.CopyMemory", custom, ods("memory_access" = C::Dialect("spirv.memory_access"), "source_memory_access" = C::Dialect("spirv.memory_access")), types("target" = Tp::Dialect("spirv.ptr"), "source" = Tp::Dialect("spirv.ptr")), verifier)]
 pub struct CopyMemoryOp<'a> {
     #[slot(target_ty)]
     pub target: crate::ValueId,
@@ -59,6 +61,26 @@ impl crate::op::Parse for CopyMemoryOp<'_> {
         let (Some(target_ty), Some(source_ty)) = (pointer_to(&pointee, &target_class), pointer_to(&pointee, &source_class)) else { return p.err("no pointer of the storage class") };
         let op = CopyMemoryOp { target, source, memory_access, alignment, source_memory_access, source_alignment, target_ty, source_ty, attrs, loc: p.opt_loc()? };
         Self::owned(op, p)
+    }
+}
+
+impl crate::VerifyOp for CopyMemoryOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
+            let (ins, outs) = (&op.ty.inputs, &op.ty.results);
+            if typed {
+                if let [a, b] = ins.as_slice()
+                    && let (Some((pa, _)), Some((pb, _))) = (Rules::ptr_parts(a), Rules::ptr_parts(b))
+                    && bare(&pa) != bare(&pb)
+                {
+                    return Err("both operands must be pointers to the same type".into());
+                }
+                Rules::memory_access(op, "memory_access", "alignment")?;
+                Rules::memory_access(op, "source_memory_access", "source_alignment")?;
+            }
+            Ok(())
+        })
     }
 }
 

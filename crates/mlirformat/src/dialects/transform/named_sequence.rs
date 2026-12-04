@@ -1,5 +1,8 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Transform as Rules;
+use super::_verify::YIELD_COUNT;
+use crate::Attribute;
 
 /// `transform.named_sequence`: Named transform sequence that can be included elsewhere
 ///
@@ -28,7 +31,7 @@ use super::*;
 /// but recursion is *not* allowed.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("transform.named_sequence", traits(IsIsolatedFromAbove), effects(custom), ods("sym_name" = C::Str, "sym_visibility" = C::Str))]
+#[mlir::op("transform.named_sequence", traits(IsIsolatedFromAbove), effects(custom), ods("sym_name" = C::Str, "sym_visibility" = C::Str), verifier)]
 pub struct NamedSequenceOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
@@ -37,6 +40,21 @@ pub struct NamedSequenceOp<'a> {
     pub arg_attrs: Option<Attribute<'a>>,
     pub res_attrs: Option<Attribute<'a>>,
     pub body: RegionId,
+}
+
+impl crate::VerifyOp for NamedSequenceOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let Some(Attribute::Type(crate::Type::Function(ft))) = crate::op::prop(op, "function_type") else { return Ok(()) };
+            if let Some((Some(t), _)) = Rules::body(v, op, 0)
+                && t.name == "transform.yield"
+                && t.operands.len() != ft.results.len()
+            {
+                return Err(YIELD_COUNT.into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

@@ -14,13 +14,24 @@ use super::*;
 /// %w0 = shape.cstr_broadcastable [2,2], [3,1,2] // Passing
 /// %w1 = shape.cstr_broadcastable [2,2], [3,2] // Failure
 /// ```
-#[mlir::op("shape.cstr_broadcastable", format = "$shapes attr-dict `:` type($shapes)", results(result), traits(IsCommutative), types("shapes" = Tp::Or(&[Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])]), "result" = Tp::Dialect("shape.witness")))]
+#[mlir::op("shape.cstr_broadcastable", format = "$shapes attr-dict `:` type($shapes)", results(result), traits(IsCommutative), types("shapes" = Tp::Or(&[Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])]), "result" = Tp::Dialect("shape.witness")), verifier)]
 pub struct CstrBroadcastableOp<'a> {
     #[slot(shapes_ty)]
     pub shapes: Vec<ValueId>,
     pub shapes_ty: Vec<Type<'a>>,
     #[dtype(is = "!shape.witness")]
     pub result: Type<'a>,
+}
+
+impl crate::VerifyOp for CstrBroadcastableOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            if op.operands.len() < 2 {
+                return Err("required at least 2 input shapes".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

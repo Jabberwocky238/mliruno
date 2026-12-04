@@ -22,7 +22,7 @@ use super::*;
 /// %0 = tensor.concat dim(1) %0, %1, %2 :
 ///     (tensor<3x?xf32>, tensor<3x2xf32>, tensor<3x?xf32) -> tensor<3x10xf32>
 /// ```
-#[mlir::op("tensor.concat", asm_name = "concat", format = "`dim` `(` $dim `)` $inputs attr-dict `:` functional-type($inputs, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("dim" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }), kinds(results = [K::Tensor]), types("inputs" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op("tensor.concat", asm_name = "concat", format = "`dim` `(` $dim `)` $inputs attr-dict `:` functional-type($inputs, $result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), ods("dim" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }), kinds(results = [K::Tensor]), types("inputs" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])), verifier)]
 pub struct ConcatOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,
@@ -30,6 +30,19 @@ pub struct ConcatOp<'a> {
     pub dim: Attribute<'a>,
     pub inputs_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
+}
+
+impl crate::VerifyOp for ConcatOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            if op.operands.is_empty() {
+                return {
+                    Err("requires at least one input".into())
+                };
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

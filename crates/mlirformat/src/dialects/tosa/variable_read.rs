@@ -1,14 +1,35 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Tosa as Rules;
+use crate::Type;
 
 /// `tosa.variable_read`: read_buffer operator
 ///
 /// Reads the value from a pseudo-buffer resource holding a persistent mutable tensor.
-#[mlir::op("tosa.variable_read", format = "$name attr-dict `:` type($output1)", results(output1), traits(TosaOp, TosaResolvableShapeOperands), ods("name" = C::Str), kinds(results = [K::Tensor]), types("output1" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])])))]
+#[mlir::op("tosa.variable_read", format = "$name attr-dict `:` type($output1)", results(output1), traits(TosaOp, TosaResolvableShapeOperands), ods("name" = C::Str), kinds(results = [K::Tensor]), types("output1" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])])), verifier)]
 pub struct VariableReadOp<'a> {
     #[attr(symbol)]
     pub name: Attribute<'a>,
     pub output1: Type<'a>,
+}
+
+impl crate::VerifyOp for VariableReadOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
+            if !typed {
+                        return Ok(());
+                    }
+                    fn elem<'t>(t: Option<&'t Type<'t>>) -> Option<&'t Type<'t>> {
+                        match t {
+                            Some(Type::Shaped(s)) => Some(&*s.elem),
+                            _ => None,
+                        }
+                    }
+            Rules::variable(v, op)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

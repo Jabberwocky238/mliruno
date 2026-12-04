@@ -1,5 +1,6 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Attribute;
 
 /// `transform.include`: Includes a named transform sequence
 ///
@@ -19,7 +20,7 @@ use super::*;
 /// immediately regardless of the mode. The objects associated with the results
 /// of this operation are the same as those associated with the operands of the
 /// `transform.yield` in the referenced named sequence.
-#[mlir::op("transform.include", format = "$target `failures` `(` $failure_propagation_mode `)``(` $operands `)` attr-dict `:` functional-type($operands, $results)", results(results), effects(custom), ods("target" = C::SymbolRef, "failure_propagation_mode" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: Some(&[1, 2]) }))]
+#[mlir::op("transform.include", format = "$target `failures` `(` $failure_propagation_mode `)``(` $operands `)` attr-dict `:` functional-type($operands, $results)", results(results), effects(custom), ods("target" = C::SymbolRef, "failure_propagation_mode" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: Some(&[1, 2]) }), verifier)]
 pub struct IncludeOp<'a> {
     #[slot(operands_ty)]
     pub operands: Vec<ValueId>,
@@ -30,6 +31,26 @@ pub struct IncludeOp<'a> {
     pub res_attrs: Option<Attribute<'a>>,
     pub operands_ty: Vec<Type<'a>>,
     pub results: Vec<Type<'a>>,
+}
+
+impl crate::VerifyOp for IncludeOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let Some(Attribute::SymbolRef(t)) = crate::op::prop(op, "target") else { return Ok(()) };
+            if t.len() != 1 || v.ir().is_none() {
+                return Ok(());
+            }
+            let Some(seq) = v.nearest_symbol(t[0].trim_matches('"')).filter(|s| s.name == "transform.named_sequence") else {
+                return Err("does not reference a named transform sequence".into());
+            };
+            if let Some(Attribute::Type(crate::Type::Function(ft))) = crate::op::prop(seq, "function_type")
+                && ft.inputs.len() != op.operands.len()
+            {
+                return Err("incorrect number of operands for callee".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

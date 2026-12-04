@@ -1,12 +1,14 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Tosa as Rules;
+use alloc::format;
 
 /// `tosa.transpose`: Transpose operator.
 ///
 /// Permutes the dimensions of the input tensor input1 based on the perms
 /// argument. Each value in the perms list must be a valid dimension of the
 /// input tensor and may not be repeated.
-#[mlir::op("tosa.transpose", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects(), ods("perms" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }), kinds(operands = [K::Tensor], results = [K::Tensor]), types("input1" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::Rank(Cmp::Ge, 1)])]), "output" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::Rank(Cmp::Ge, 1)])])), matches("all of {input1, output} have same element type" = Same(What::Elem, &["input1", "output"])))]
+#[mlir::op("tosa.transpose", format = "$input1 attr-dict `:` functional-type($input1, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects(), ods("perms" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }), kinds(operands = [K::Tensor], results = [K::Tensor]), types("input1" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::Rank(Cmp::Ge, 1)])]), "output" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::Rank(Cmp::Ge, 1)])])), matches("all of {input1, output} have same element type" = Same(What::Elem, &["input1", "output"])), verifier)]
 pub struct TransposeOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -14,6 +16,20 @@ pub struct TransposeOp<'a> {
     pub perms: Attribute<'a>,
     pub input1_ty: Type<'a>,
     pub output: Type<'a>,
+}
+
+impl crate::VerifyOp for TransposeOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let input = op.ty.inputs.first().filter(|_| op.ty.inputs.len() == op.operands.len());
+            if let (Some(r), Some(perms)) = (input.and_then(Rules::rank), Rules::ints(op, "perms"))
+                && perms.len() != r
+            {
+                return Err(format!("expected perms attribute to have size {r} (input rank) but got size {}", perms.len()));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

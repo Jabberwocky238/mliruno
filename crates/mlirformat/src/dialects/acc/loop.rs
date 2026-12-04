@@ -1,5 +1,6 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Operation;
 
 /// `acc.loop`: loop construct
 ///
@@ -55,7 +56,7 @@ use super::*;
 /// operations. When this flag is set, the acc.loop should have no induction
 /// variables and the loop must be implemented via explicit control flow
 /// inside its body.
-#[mlir::op("acc.loop", format = "( `combined` `(` custom<CombinedConstructsLoop>($combined)^ `)` )? oilist( `gang` `` custom<GangClause>($gangOperands, type($gangOperands), $gangOperandsArgType, $gangOperandsDeviceType, $gangOperandsSegments, $gang) | `worker` `` custom<DeviceTypeOperandsWithKeywordOnly>( $workerNumOperands, type($workerNumOperands), $workerNumOperandsDeviceType, $worker) | `vector` `` custom<DeviceTypeOperandsWithKeywordOnly>($vectorOperands, type($vectorOperands), $vectorOperandsDeviceType, $vector) | `private` `(` $privateOperands `:` type($privateOperands) `)` | `firstprivate` `(` $firstprivateOperands `:` type($firstprivateOperands) `)` | `tile` `(` custom<DeviceTypeOperandsWithSegment>($tileOperands, type($tileOperands), $tileOperandsDeviceType, $tileOperandsSegments) `)` | `reduction` `(` $reductionOperands `:` type($reductionOperands) `)` | `cache` `(` $cacheOperands `:` type($cacheOperands) `)` ) custom<LoopControl>($region, $lowerbound, type($lowerbound), $upperbound, type($upperbound), $step, type($step)) ( `(` type($results)^ `)` )? attr-dict-with-keyword", results(results), traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasRecursiveMemoryEffects), effects(write(op, resource = "ConstructResource")), ods("inclusiveUpperbound" = C::DenseArray { elem: Elem::Int(1), order: None, min: None }, "gangOperandsSegments" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }, "tileOperandsSegments" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }, "combined" = C::DialectCases("acc.combined_constructs", Pick::OneOf(&["kernels_loop", "parallel_loop", "serial_loop"])), "unstructured" = C::Unit), types("lowerbound" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "upperbound" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "step" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "gangOperands" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "workerNumOperands" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "vectorOperands" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "tileOperands" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "reductionOperands" = Tp::Not(&Tp::Token), "results" = Tp::Not(&Tp::Token)))]
+#[mlir::op("acc.loop", format = "( `combined` `(` custom<CombinedConstructsLoop>($combined)^ `)` )? oilist( `gang` `` custom<GangClause>($gangOperands, type($gangOperands), $gangOperandsArgType, $gangOperandsDeviceType, $gangOperandsSegments, $gang) | `worker` `` custom<DeviceTypeOperandsWithKeywordOnly>( $workerNumOperands, type($workerNumOperands), $workerNumOperandsDeviceType, $worker) | `vector` `` custom<DeviceTypeOperandsWithKeywordOnly>($vectorOperands, type($vectorOperands), $vectorOperandsDeviceType, $vector) | `private` `(` $privateOperands `:` type($privateOperands) `)` | `firstprivate` `(` $firstprivateOperands `:` type($firstprivateOperands) `)` | `tile` `(` custom<DeviceTypeOperandsWithSegment>($tileOperands, type($tileOperands), $tileOperandsDeviceType, $tileOperandsSegments) `)` | `reduction` `(` $reductionOperands `:` type($reductionOperands) `)` | `cache` `(` $cacheOperands `:` type($cacheOperands) `)` ) custom<LoopControl>($region, $lowerbound, type($lowerbound), $upperbound, type($upperbound), $step, type($step)) ( `(` type($results)^ `)` )? attr-dict-with-keyword", results(results), traits(AttrSizedOperandSegments, AutomaticAllocationScope, HasRecursiveMemoryEffects), effects(write(op, resource = "ConstructResource")), ods("inclusiveUpperbound" = C::DenseArray { elem: Elem::Int(1), order: None, min: None }, "gangOperandsSegments" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }, "tileOperandsSegments" = C::DenseArray { elem: Elem::Int(32), order: None, min: None }, "combined" = C::DialectCases("acc.combined_constructs", Pick::OneOf(&["kernels_loop", "parallel_loop", "serial_loop"])), "unstructured" = C::Unit), types("lowerbound" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "upperbound" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "step" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "gangOperands" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "workerNumOperands" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "vectorOperands" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "tileOperands" = Tp::Or(&[Tp::Int(None, None), Tp::Index]), "reductionOperands" = Tp::Not(&Tp::Token), "results" = Tp::Not(&Tp::Token)), verifier)]
 pub struct LoopOp<'a> {
     #[slot(lowerbound_ty)]
     pub lowerbound: Vec<ValueId>,
@@ -120,6 +121,26 @@ pub struct LoopOp<'a> {
     pub firstprivate_operands_ty: Vec<Type<'a>>,
     pub reduction_operands_ty: Vec<Type<'a>>,
     pub results: Vec<Type<'a>>,
+}
+
+impl crate::VerifyOp for LoopOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            if let (Some(ir), Some(r)) = (v.ir(), op.regions.first())
+                && let Some(b) = ir.blocks(*r).first()
+                && let Some(y) = ir.node(*b).ops.last()
+                && y.name == "acc.yield"
+                && y.operands.len() != op.results.len()
+            {
+                return Err(alloc::format!(
+                    "along control flow edge from Operation acc.yield to Operation acc.loop: region branch point has {} operands, but region successor needs {} inputs",
+                    y.operands.len(),
+                    op.results.len()
+                ));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

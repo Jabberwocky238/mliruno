@@ -1,9 +1,10 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use alloc::format;
 
 /// `shape.reduce(%shape, %a, %b) : t -> (u, v) { ^bb0(..): .. } {attrs}` (Shape.cpp): the init
 /// values the result types, `, ` after the shape even with none
-#[mlir::op("shape.reduce", custom, results(result), traits(SingleBlock, SingleBlockImplicitTerminator = crate::dialects::shape::YieldOp), types("shape" = Tp::Or(&[Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])]), "initVals" = Tp::Not(&Tp::Token), "result" = Tp::Not(&Tp::Token)))]
+#[mlir::op("shape.reduce", custom, results(result), traits(SingleBlock, SingleBlockImplicitTerminator = crate::dialects::shape::YieldOp), types("shape" = Tp::Or(&[Tp::Dialect("shape.shape"), Tp::And(&[Tp::RankedTensor, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::Elem(&Tp::Index)])]), "initVals" = Tp::Not(&Tp::Token), "result" = Tp::Not(&Tp::Token)), verifier)]
 pub struct ReduceOp<'a> {
     #[slot(shape_ty)]
     pub shape: ValueId,
@@ -56,6 +57,21 @@ impl Parse for ReduceOp<'_> {
         let attrs = p.opt_dict()?;
         let op = ReduceOp { shape, init_vals, region, shape_ty, init_vals_ty: result.clone(), result, attrs, loc: p.opt_loc()? };
         Self::owned(op, p)
+    }
+}
+
+impl crate::VerifyOp for ReduceOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let (Some(ir), Some(r)) = (v.ir(), op.regions.first()) else { return Ok(()) };
+            let n = op.operands.len() + 1;
+            if let Some(b) = ir.blocks(*r).first()
+                && ir.node(*b).args.len() != n
+            {
+                return Err(format!("ReduceOp body is expected to have {n} arguments"));
+            }
+            Ok(())
+        })
     }
 }
 

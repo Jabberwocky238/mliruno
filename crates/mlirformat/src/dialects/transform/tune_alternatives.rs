@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Transform as Rules;
+use super::_verify::YIELD_COUNT;
 
 /// `transform.tune.alternatives`: Represents a choice among its regions, i.e. sub-schedules
 ///
@@ -14,7 +16,7 @@ use super::*;
 /// The `selected_region` argument is either an `IntegerAttr` or a param holding
 /// an `IntegerAttr`, which should provide a valid zero-based index with respect
 /// to the number of alternatives, i.e. regions.
-#[mlir::op("transform.tune.alternatives", format = "`<` $name `>` (`selected_region` `=` custom<AlternativesOpSelectedRegion>( $selected_region_attr, $selected_region_param)^)? attr-dict-with-keyword (`:` type($selected_region_param)^)? (`->` type($results)^)? $alternatives", results(results))]
+#[mlir::op("transform.tune.alternatives", format = "`<` $name `>` (`selected_region` `=` custom<AlternativesOpSelectedRegion>( $selected_region_attr, $selected_region_param)^)? attr-dict-with-keyword (`:` type($selected_region_param)^)? (`->` type($results)^)? $alternatives", results(results), verifier)]
 pub struct TuneAlternativesOp<'a> {
     #[slot(selected_region_param_ty)]
     pub selected_region_param: Vec<ValueId>,
@@ -23,6 +25,22 @@ pub struct TuneAlternativesOp<'a> {
     pub alternatives: Vec<RegionId>,
     pub selected_region_param_ty: Vec<Type<'a>>,
     pub results: Vec<Type<'a>>,
+}
+
+impl crate::VerifyOp for TuneAlternativesOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            for r in 0..op.regions.len() {
+                if let Some((Some(t), _)) = Rules::body(v, op, r)
+                    && t.name == "transform.yield"
+                    && t.operands.len() != op.results.len()
+                {
+                    return Err(YIELD_COUNT.into());
+                }
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

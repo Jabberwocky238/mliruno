@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Attribute;
+use alloc::string::ToString;
 
 /// `acc.gpu_shared_memory`: GPU workgroup (shared) memory allocation in a compute region
 ///
@@ -61,7 +63,7 @@ use super::*;
 ///      dynamic_shared_memory_fixed_bytes = 24 : i64}
 ///     : (index) -> memref<?xf32, #gpu.address_space<workgroup>>
 /// ```
-#[mlir::op("acc.gpu_shared_memory", format = "(`(` $dynamic_sizes^ `)`)? attr-dict `:` functional-type($dynamic_sizes, $result)", results(result), effects(alloc(result = 0)), ods("num_copies" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "static_upper_bound_bytes" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "dynamic_shared_memory_scaling_bytes" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "dynamic_shared_memory_fixed_bytes" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }), types("dynamic_sizes" = Tp::Index))]
+#[mlir::op("acc.gpu_shared_memory", format = "(`(` $dynamic_sizes^ `)`)? attr-dict `:` functional-type($dynamic_sizes, $result)", results(result), effects(alloc(result = 0)), ods("num_copies" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "static_upper_bound_bytes" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "dynamic_shared_memory_scaling_bytes" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }, "dynamic_shared_memory_fixed_bytes" = C::Int { width: 64, sign: Sign::Signless, min: None, cases: None }), types("dynamic_sizes" = Tp::Index), verifier)]
 pub struct GPUSharedMemoryOp<'a> {
     #[slot(dynamic_sizes_ty)]
     pub dynamic_sizes: Vec<ValueId>,
@@ -76,6 +78,32 @@ pub struct GPUSharedMemoryOp<'a> {
     #[dtype(is = index)]
     pub dynamic_sizes_ty: Type<'a>,
     pub result: Type<'a>,
+}
+
+impl crate::VerifyOp for GPUSharedMemoryOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let int = |n: &str| match crate::op::prop(op, n) {
+                Some(Attribute::Int { lit, .. }) => lit.trim().parse::<i64>().ok(),
+                _ => None,
+            };
+            if int("num_copies").is_some_and(|k| k <= 0) {
+                return Err("num_copies must be positive".into());
+            }
+            if int("static_upper_bound_bytes").is_some_and(|k| k <= 0) {
+                return Err("static_upper_bound_bytes must be positive".into());
+            }
+            if crate::op::has_prop(op, "dynamic_shared_memory_scaling_bytes") != crate::op::has_prop(op, "dynamic_shared_memory_fixed_bytes") {
+                return Err("dynamic_shared_memory_scaling_bytes and dynamic_shared_memory_fixed_bytes must both be present or both be absent".into());
+            }
+            if let Some(crate::Type::Shaped(s)) = op.ty.results.first()
+                && !s.extras.iter().any(|a| a.to_string().replace(' ', "") == "#gpu.address_space<workgroup>")
+            {
+                return Err("result memref must use #gpu.address_space<workgroup>".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

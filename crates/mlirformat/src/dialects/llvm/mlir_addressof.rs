@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Attribute;
+use alloc::string::ToString;
 
 /// `llvm.mlir.addressof`: Creates a pointer pointing to a global, alias or a function
 ///
@@ -37,10 +39,40 @@ use super::*;
 ///   llvm.return %0 : !llvm.ptr
 /// }
 /// ```
-#[mlir::op("llvm.mlir.addressof", format = "$global_name attr-dict `:` qualified(type($res))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects(), ods("global_name" = C::FlatSymbolRef), types("res" = Tp::Dialect("llvm.ptr")))]
+#[mlir::op("llvm.mlir.addressof", format = "$global_name attr-dict `:` qualified(type($res))", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, ConstantLike), effects(), ods("global_name" = C::FlatSymbolRef), types("res" = Tp::Dialect("llvm.ptr")), verifier)]
 pub struct AddressOfOp<'a> {
     pub global_name: Attribute<'a>,
     pub res: Type<'a>,
+}
+
+impl crate::VerifyOp for AddressOfOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let Some(Attribute::SymbolRef(r)) = crate::op::prop(op, "global_name") else { return Ok(()) };
+            if r.len() != 1 || v.ir().is_none() {
+                return Ok(());
+            }
+            let found = v.nearest_symbol(r[0].trim_matches('"')).filter(|g| matches!(&*g.name, "llvm.mlir.global" | "llvm.mlir.alias" | "llvm.func" | "llvm.mlir.ifunc"));
+            let Some(g) = found else {
+                return Err("must reference a global defined by 'llvm.mlir.global', 'llvm.mlir.alias' or 'llvm.func' or 'llvm.mlir.ifunc'".into());
+            };
+            if matches!(&*g.name, "llvm.mlir.global" | "llvm.mlir.alias")
+                && let Some(t) = op.ty.results.first()
+            {
+                let space = |text: &str| text.trim().strip_prefix("!llvm.ptr").map(|r| r.trim().trim_start_matches('<').trim_end_matches('>').trim().parse::<i64>().unwrap_or(0));
+                let want = match crate::op::prop(g, "addr_space") {
+                    Some(Attribute::Int { lit, .. }) => lit.trim().parse::<i64>().unwrap_or(0),
+                    _ => 0,
+                };
+                if let Some(got) = space(&t.to_string())
+                    && got != want
+                {
+                    return Err("pointer address space must match address space of the referenced global or alias".into());
+                }
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

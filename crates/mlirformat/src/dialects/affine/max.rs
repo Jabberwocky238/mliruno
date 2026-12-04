@@ -1,8 +1,9 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Affine as Rules;
 
 #[doc = "`affine.max #map(%i)[%n]`: the greatest of the map's results."]
-#[mlir::op("affine.max", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Index]), types("operands" = Tp::Index))]
+#[mlir::op("affine.max", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Index]), types("operands" = Tp::Index), verifier)]
 pub struct Max<'a> {
     #[slot(operands_ty, name = "mapOperands")]
     pub map_operands: Vec<ValueId>,
@@ -41,6 +42,17 @@ impl Parse for Max<'_> {
                 loc: p.opt_loc()?,
             };
         Self::owned(op, p)
+    }
+}
+
+impl crate::VerifyOp for Max<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            if Rules::map(v, op, "map").is_some_and(|m| m.results == 0) {
+                return Err("affine map expect at least one result".into());
+            }
+            Ok(())
+        })
     }
 }
 

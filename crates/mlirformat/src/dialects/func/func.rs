@@ -1,6 +1,9 @@
 use super::*;
+use super::_verify::Func as Rules;
+use crate::Attribute;
+use alloc::format;
 
-#[mlir::op("func.func", default_dialect = "func", custom, traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove), ods("sym_name" = C::Str, "function_type" = C::Type(Some(TypeOf::Function)), "sym_visibility" = C::Str, "no_inline" = C::Unit), types("function_type" = Tp::Function))]
+#[mlir::op("func.func", default_dialect = "func", custom, traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove), ods("sym_name" = C::Str, "function_type" = C::Type(Some(TypeOf::Function)), "sym_visibility" = C::Str, "no_inline" = C::Unit), types("function_type" = Tp::Function), verifier)]
 pub struct FuncOp<'a> {
     pub sym_name: String,
     #[attr]
@@ -101,6 +104,38 @@ impl Parse for FuncOp<'_> {
             loc: p.opt_loc()?,
         };
         Self::owned(op, p)
+    }
+}
+
+impl crate::VerifyOp for FuncOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let declaration = match (v.ir(), op.regions.first()) {
+                (Some(ir), Some(r)) => ir.blocks(*r).is_empty(),
+                (_, None) => true,
+                (None, _) => false,
+            };
+            let public = match crate::op::prop(op, "sym_visibility") {
+                None => true,
+                Some(Attribute::Str { lit, .. }) => lit.trim_matches('"') == "public",
+                Some(_) => false,
+            };
+            if declaration && public {
+                return Err("symbol declaration cannot have public visibility".into());
+            }
+            let Some(ft) = Rules::function_type(op) else { return Ok(()) };
+            for (prop, what, n) in [("arg_attrs", "argument", ft.inputs.len()), ("res_attrs", "result", ft.results.len())] {
+                // (a property, or written in the attribute dictionary)
+                let value = crate::op::prop(op, prop).or_else(|| op.attributes.iter().find(|a| a.name == prop).and_then(|a| a.value.as_ref()));
+                if let Some(Attribute::Array(xs)) = value
+                    && xs.len() != n
+                {
+                    let whose = if what == "argument" { "arguments" } else { "results" };
+                    return Err(format!("expects {what} attribute array to have the same number of elements as the number of function {whose}, got {}, but expected {n}", xs.len()));
+                }
+            }
+            Ok(())
+        })
     }
 }
 

@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Tosa as Rules;
+use alloc::format;
 
 /// `tosa.pad`: Pads a tensor with value specified.
 ///
@@ -22,7 +24,7 @@ use super::*;
 /// %padding = tosa.const_shape {values = dense<[-1, 2, 3, 4]> : tensor<4xindex>} : () -> !tosa.shape<4>
 /// tosa.pad %arg0, %padding, %pad_const : (tensor<1x2xf32>, !tosa.shape<4>, tensor<1xf32>)  -> (tensor<?x9xf32>)
 /// ```
-#[mlir::op("tosa.pad", format = "$input1 `,` $padding `,` $pad_const attr-dict `:` functional-type($input1 $padding $pad_const, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Any, K::Any], results = [K::Tensor]), types("input1" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::Rank(Cmp::Ge, 1)])]), "padding" = Tp::Dialect("tosa.shape"), "pad_const" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Unsigned)), Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::DimsOne])]), "output" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::Rank(Cmp::Ge, 1)])])))]
+#[mlir::op("tosa.pad", format = "$input1 `,` $padding `,` $pad_const attr-dict `:` functional-type($input1 $padding $pad_const, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Any, K::Any], results = [K::Tensor]), types("input1" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::Rank(Cmp::Ge, 1)])]), "padding" = Tp::Dialect("tosa.shape"), "pad_const" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Unsigned)), Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::DimsOne])]), "output" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::Rank(Cmp::Ge, 1)])])), verifier)]
 pub struct PadOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -35,6 +37,38 @@ pub struct PadOp<'a> {
     pub padding_ty: Type<'a>,
     pub pad_const_ty: Type<'a>,
     pub output: Type<'a>,
+}
+
+impl crate::VerifyOp for PadOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != op.results.len() {
+                        return Ok(());
+                    }
+            let (ins, out) = (&op.ty.inputs, op.ty.results.first());
+            let dims = |i: usize| ins.get(i).and_then(Rules::dims);
+            let (Some(i), Some(o)) = (dims(0), out.and_then(Rules::dims)) else { return Ok(()) };
+            if i.len() != o.len() {
+                return Ok(());
+            }
+            let Some(pads) = op.operands.get(1).and_then(|x| Rules::const_ints(v, *x)) else { return Ok(()) };
+            if pads.len() != i.len() * 2 {
+                return Err(format!("padding tensor must have {} * 2 = {} elements, but got {}", i.len(), i.len() * 2, pads.len()));
+            }
+            for k in 0..i.len() {
+                let (a, b) = (pads[2 * k], pads[2 * k + 1]);
+                if (a < 0 && a != -1) || (b < 0 && b != -1) {
+                    return Err(format!("invalid padding values at dimension {k}: values must be non-negative or -1 for dynamic padding, got [{a}, {b}]"));
+                }
+                if let (Some(x), Some(y)) = (i[k], o[k])
+                    && y != x + a + b
+                {
+                    return Err(format!("mismatch in output shape at dimension {k}: expected {x} + {a} + {b} = {}, but got {y}", x + a + b));
+                }
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

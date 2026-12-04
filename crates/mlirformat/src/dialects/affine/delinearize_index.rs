@@ -1,5 +1,6 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Affine as Rules;
 
 // ---- from affine.gen.rs ----
 
@@ -55,7 +56,7 @@ use super::*;
 /// As with other affine operations, lowerings of delinearize_index may assume
 /// that the underlying computations do not overflow the index type in a signed sense
 /// - that is, the product of all basis elements is positive as an `index` as well.
-#[mlir::op("affine.delinearize_index", format = "$linear_index `into` custom<DynamicIndexList>($dynamic_basis, $static_basis, \"{}\", \"::mlir::AsmParser::Delimiter::Paren\") attr-dict `:` type($multi_index)", results(multi_index), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise), effects(), ods("static_basis" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), types("linear_index" = Tp::Or(&[Tp::Index, Tp::And(&[Tp::Vector, Tp::Elem(&Tp::Index)])]), "dynamic_basis" = Tp::Index, "multi_index" = Tp::Or(&[Tp::Index, Tp::And(&[Tp::Vector, Tp::Elem(&Tp::Index)])])))]
+#[mlir::op("affine.delinearize_index", format = "$linear_index `into` custom<DynamicIndexList>($dynamic_basis, $static_basis, \"{}\", \"::mlir::AsmParser::Delimiter::Paren\") attr-dict `:` type($multi_index)", results(multi_index), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, Elementwise), effects(), ods("static_basis" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }), types("linear_index" = Tp::Or(&[Tp::Index, Tp::And(&[Tp::Vector, Tp::Elem(&Tp::Index)])]), "dynamic_basis" = Tp::Index, "multi_index" = Tp::Or(&[Tp::Index, Tp::And(&[Tp::Vector, Tp::Elem(&Tp::Index)])])), verifier)]
 pub struct AffineDelinearizeIndexOp<'a> {
     #[slot(linear_index_ty)]
     pub linear_index: ValueId,
@@ -67,6 +68,22 @@ pub struct AffineDelinearizeIndexOp<'a> {
     #[dtype(is = index)]
     pub dynamic_basis_ty: Type<'a>,
     pub multi_index: Vec<Type<'a>>,
+}
+
+impl crate::VerifyOp for AffineDelinearizeIndexOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let Some(basis) = Rules::ints(op, "static_basis") else { return Ok(()) };
+            let n = op.results.len();
+            if n != basis.len() && n != basis.len() + 1 {
+                return Err("should return an index for each basis element and up to one extra index".into());
+            }
+            if basis.iter().any(|b| *b <= 0 && *b != i64::MIN) {
+                return Err("no basis element may be statically non-positive".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

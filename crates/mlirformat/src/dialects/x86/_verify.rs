@@ -7,7 +7,7 @@ use crate::{DialectRules, Invalid, Operation, VerifyCx};
 pub(crate) struct X86;
 
 impl X86 {
-    fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
+    pub(super) fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         if matches!(&*op.name, "x86.amx.tile_load" | "x86.amx.tile_store")
             && let Some((rank, _)) = crate::op::index_count_mismatch(v, op, 0, 1)
         {

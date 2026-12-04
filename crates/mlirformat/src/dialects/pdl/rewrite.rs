@@ -38,7 +38,7 @@ use super::*;
 ///   pdl.replace %root2 with %op2
 /// }
 /// ```
-#[mlir::op("pdl.rewrite", default_dialect = "pdl", format = "($root^)? (`with` $name^ (`(` $externalArgs^ `:` type($externalArgs) `)`)?)? ($bodyRegion^)? attr-dict-with-keyword", traits(AttrSizedOperandSegments, HasParent = [PatternOp], IsTerminator, NoRegionArguments, NoTerminator, SingleBlock), ods("name" = C::Str), types("root" = Tp::Dialect("pdl.operation")))]
+#[mlir::op("pdl.rewrite", default_dialect = "pdl", format = "($root^)? (`with` $name^ (`(` $externalArgs^ `:` type($externalArgs) `)`)?)? ($bodyRegion^)? attr-dict-with-keyword", traits(AttrSizedOperandSegments, HasParent = [PatternOp], IsTerminator, NoRegionArguments, NoTerminator, SingleBlock), ods("name" = C::Str), types("root" = Tp::Dialect("pdl.operation")), verifier)]
 pub struct RewriteOp<'a> {
     #[slot(root_ty)]
     pub root: Vec<ValueId>,
@@ -50,6 +50,22 @@ pub struct RewriteOp<'a> {
     #[dtype(is = "!pdl.operation")]
     pub root_ty: Type<'a>,
     pub external_args_ty: Vec<Type<'a>>,
+}
+
+impl crate::VerifyOp for RewriteOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let empty = match (v.ir(), op.regions.first()) {
+                (Some(ir), Some(r)) => ir.blocks(*r).is_empty(),
+                (_, None) => true,
+                (None, _) => false,
+            };
+            if crate::op::prop(op, "name").is_none() && empty {
+                return Err("expected rewrite region to be non-empty if external name is not specified".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

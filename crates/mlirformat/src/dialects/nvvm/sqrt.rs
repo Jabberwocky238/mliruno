@@ -1,5 +1,8 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Nvvm as Rules;
+use crate::FloatKind;
+use crate::Type;
 
 /// `nvvm.sqrt`: Take the square root of a value
 ///
@@ -7,7 +10,7 @@ use super::*;
 ///
 /// For more information, see PTX ISA:
 /// [sqrt](https://docs.nvidia.com/cuda/parallel-thread-execution/#floating-point-instructions-sqrt)
-#[mlir::op("nvvm.sqrt", format = "$src attr-dict `:` type($src)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects(), ods("rnd" = C::DialectCases("nvvm.fp_rnd_mode", Pick::OneOf(&["none", "rm", "rn", "rp", "rz"])), "ftz" = C::Bool), types("src" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "res" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])))]
+#[mlir::op("nvvm.sqrt", format = "$src attr-dict `:` type($src)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects(), ods("rnd" = C::DialectCases("nvvm.fp_rnd_mode", Pick::OneOf(&["none", "rm", "rn", "rp", "rz"])), "ftz" = C::Bool), types("src" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)]), "res" = Tp::Or(&[Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), verifier)]
 pub struct SqrtOp<'a> {
     #[slot(res)]
     pub src: ValueId,
@@ -16,6 +19,21 @@ pub struct SqrtOp<'a> {
     #[attr(default = "false")]
     pub ftz: Option<Attribute<'a>>,
     pub res: Type<'a>,
+}
+
+impl crate::VerifyOp for SqrtOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let is = |k: FloatKind| matches!(Rules::base(op), Some(Type::Float(f)) if *f == k);
+            if Rules::case(op, "rnd", "none") == "none" {
+                return Err("rounding mode cannot be None".into());
+            }
+            if is(FloatKind::F64) && Rules::flag(op, "ftz") {
+                return Err("FTZ is not supported for f64".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

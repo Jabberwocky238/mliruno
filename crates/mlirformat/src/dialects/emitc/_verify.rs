@@ -7,7 +7,7 @@ use crate::{DialectRules, Invalid, Operation, VerifyCx};
 pub(crate) struct Emitc;
 
 impl Emitc {
-    fn why(_v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
+    pub(super) fn why(_v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         if op.name == "emitc.subscript"
             && op.ty.inputs.len() == op.operands.len()
             && let Some(t) = op.ty.inputs.first()

@@ -1,5 +1,6 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Affine as Rules;
 
 /// `affine.linearize_index`: linearize an index
 ///
@@ -52,7 +53,7 @@ use super::*;
 /// #map = affine_map<()[s0, s1, s2] -> (s0 * 15 + s1 * 5 + s2)>
 /// %linear_index = affine.apply #map()[%index_0, %index_1, %index_2]
 /// ```
-#[mlir::op("affine.linearize_index", format = "(`disjoint` $disjoint^)? ` ` `[` $multi_index `]` `by` custom<DynamicIndexList>($dynamic_basis, $static_basis, \"{}\", \"::mlir::AsmParser::Delimiter::Paren\") attr-dict `:` type($linear_index)", results(linear_index), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, Elementwise), effects(), ods("static_basis" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "disjoint" = C::Unit), types("multi_index" = Tp::Or(&[Tp::Index, Tp::And(&[Tp::Vector, Tp::Elem(&Tp::Index)])]), "dynamic_basis" = Tp::Index, "linear_index" = Tp::Or(&[Tp::Index, Tp::And(&[Tp::Vector, Tp::Elem(&Tp::Index)])])), matches("multi_index types must match result type" = With("linear_index", "multi_index", Xf::Same)))]
+#[mlir::op("affine.linearize_index", format = "(`disjoint` $disjoint^)? ` ` `[` $multi_index `]` `by` custom<DynamicIndexList>($dynamic_basis, $static_basis, \"{}\", \"::mlir::AsmParser::Delimiter::Paren\") attr-dict `:` type($linear_index)", results(linear_index), traits(AlwaysSpeculatableImplTrait, AttrSizedOperandSegments, ConditionallySpeculatable, Elementwise), effects(), ods("static_basis" = C::DenseArray { elem: Elem::Int(64), order: None, min: None }, "disjoint" = C::Unit), types("multi_index" = Tp::Or(&[Tp::Index, Tp::And(&[Tp::Vector, Tp::Elem(&Tp::Index)])]), "dynamic_basis" = Tp::Index, "linear_index" = Tp::Or(&[Tp::Index, Tp::And(&[Tp::Vector, Tp::Elem(&Tp::Index)])])), matches("multi_index types must match result type" = With("linear_index", "multi_index", Xf::Same)), verifier)]
 pub struct AffineLinearizeIndexOp<'a> {
     #[slot(linear_index)]
     pub multi_index: Vec<ValueId>,
@@ -65,6 +66,22 @@ pub struct AffineLinearizeIndexOp<'a> {
     #[dtype(is = index)]
     pub dynamic_basis_ty: Type<'a>,
     pub linear_index: Type<'a>,
+}
+
+impl crate::VerifyOp for AffineLinearizeIndexOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let (Some(basis), Some(sizes)) = (Rules::ints(op, "static_basis"), crate::op::operand_segments(op)) else { return Ok(()) };
+            let n = sizes.first().copied().unwrap_or(0);
+            if n != basis.len() && n != basis.len() + 1 {
+                return Err("should be passed a basis element for each index except possibly the first".into());
+            }
+            if basis.iter().any(|b| *b <= 0 && *b != i64::MIN) {
+                return Err("no basis element may be statically non-positive".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

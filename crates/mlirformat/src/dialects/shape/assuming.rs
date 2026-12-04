@@ -1,10 +1,12 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::Operation;
+use alloc::format;
 
 // ---- from shape_ops.rs ----
 
 /// `shape.assuming %w -> (types) { .. } {attrs}`: the terminator left out where nothing is yielded
-#[mlir::op("shape.assuming", custom, results(results), traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::shape::AssumingYieldOp), types("witness" = Tp::Dialect("shape.witness"), "results" = Tp::Not(&Tp::Token)))]
+#[mlir::op("shape.assuming", custom, results(results), traits(HasRecursiveMemoryEffects, SingleBlock, SingleBlockImplicitTerminator = crate::dialects::shape::AssumingYieldOp), types("witness" = Tp::Dialect("shape.witness"), "results" = Tp::Not(&Tp::Token)), verifier)]
 pub struct AssumingOp<'a> {
     #[slot(witness_ty)]
     pub witness: ValueId,
@@ -43,6 +45,27 @@ impl Parse for AssumingOp<'_> {
         let witness_ty = Type::try_from("!shape.witness").or_else(|e| p.err(e.msg))?;
         let op = AssumingOp { witness, do_region, witness_ty, results, attrs: p.opt_dict()?, loc: p.opt_loc()? };
         Self::owned(op, p)
+    }
+}
+
+impl crate::VerifyOp for AssumingOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            // the region's `shape.assuming_yield` gives the op's results
+            let (Some(ir), Some(r)) = (v.ir(), op.regions.first()) else { return Ok(()) };
+            if let Some(b) = ir.blocks(*r).first()
+                && let Some(y) = ir.node(*b).ops.last()
+                && y.name == "shape.assuming_yield"
+                && y.operands.len() != op.results.len()
+            {
+                return Err(format!(
+                    "along control flow edge from Operation shape.assuming_yield to Operation shape.assuming: region branch point has {} operands, but region successor needs {} inputs",
+                    y.operands.len(),
+                    op.results.len()
+                ));
+            }
+            Ok(())
+        })
     }
 }
 

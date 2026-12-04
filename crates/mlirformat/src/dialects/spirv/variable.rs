@@ -2,7 +2,7 @@
 use super::*;
 
 /// `spirv.Variable init(%v) bind(0, 1) {..} : !spirv.ptr<f32, Function>`
-#[mlir::op("spirv.Variable", custom, results(pointer), ods("storage_class" = C::DialectCases("spirv.storage_class", Pick::OneOf(&["UniformConstant", "Input", "Uniform", "Output", "Workgroup", "CrossWorkgroup", "Private", "Function", "Generic", "PushConstant", "AtomicCounter", "Image", "StorageBuffer", "CallableDataKHR", "IncomingCallableDataKHR", "RayPayloadKHR", "HitAttributeKHR", "IncomingRayPayloadKHR", "ShaderRecordBufferKHR", "PhysicalStorageBuffer", "TaskPayloadWorkgroupEXT", "CodeSectionINTEL", "DeviceOnlyINTEL", "HostOnlyINTEL"]))), types("initializer" = Tp::Not(&Tp::Token), "pointer" = Tp::Dialect("spirv.ptr")))]
+#[mlir::op("spirv.Variable", custom, results(pointer), ods("storage_class" = C::DialectCases("spirv.storage_class", Pick::OneOf(&["UniformConstant", "Input", "Uniform", "Output", "Workgroup", "CrossWorkgroup", "Private", "Function", "Generic", "PushConstant", "AtomicCounter", "Image", "StorageBuffer", "CallableDataKHR", "IncomingCallableDataKHR", "RayPayloadKHR", "HitAttributeKHR", "IncomingRayPayloadKHR", "ShaderRecordBufferKHR", "PhysicalStorageBuffer", "TaskPayloadWorkgroupEXT", "CodeSectionINTEL", "DeviceOnlyINTEL", "HostOnlyINTEL"]))), types("initializer" = Tp::Not(&Tp::Token), "pointer" = Tp::Dialect("spirv.ptr")), verifier)]
 pub struct VariableOp<'a> {
     #[slot(initializer_ty)]
     pub initializer: Vec<crate::ValueId>,
@@ -47,6 +47,24 @@ impl crate::op::Parse for VariableOp<'_> {
         let storage_class = Attribute::dialect_with("spirv.storage_class", &class);
         let op = VariableOp { initializer, storage_class, initializer_ty, pointer: pointer_ty, attrs, loc: p.opt_loc()? };
         Self::owned(op, p)
+    }
+}
+
+impl crate::VerifyOp for VariableOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            if let Some(init) = op.operands.first()
+                && matches!(v.producer(*init), Some(p) if !p.is_some_and(|p| matches!(&*p.name, "spirv.Constant" | "spirv.mlir.referenceof" | "spirv.mlir.addressof")))
+            {
+                return Err("initializer must be the result of a constant or spirv.GlobalVariable op".into());
+            }
+            for d in ["descriptor_set", "binding", "built_in"] {
+                if op.attributes.iter().any(|a| a.name == d) {
+                    return Err(alloc::format!("cannot have '{d}' attribute (only allowed in spirv.GlobalVariable)"));
+                }
+            }
+            Ok(())
+        })
     }
 }
 

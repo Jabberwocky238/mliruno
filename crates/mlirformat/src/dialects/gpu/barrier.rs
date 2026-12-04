@@ -1,5 +1,6 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use alloc::string::ToString;
 
 /// `gpu.barrier`: Synchronizes work items within an execution scope.
 ///
@@ -71,7 +72,7 @@ use super::*;
 /// before any thread executes any other instance of it. That is, you cannot, for
 /// example, have the two subgroups of a workgroup arrive at `gpu.barrier` ops in
 /// different branches of an if statement and have this work.
-#[mlir::op("gpu.barrier", format = "oilist( `named` `(` $named_barrier `:` type($named_barrier) `)` | `memfence` $address_spaces | `scope` $scope ) attr-dict", ods("scope" = C::Dialect("gpu.barrier_scope")))]
+#[mlir::op("gpu.barrier", format = "oilist( `named` `(` $named_barrier `:` type($named_barrier) `)` | `memfence` $address_spaces | `scope` $scope ) attr-dict", ods("scope" = C::Dialect("gpu.barrier_scope")), verifier)]
 pub struct BarrierOp<'a> {
     #[slot(named_barrier_ty)]
     pub named_barrier: Vec<ValueId>,
@@ -79,6 +80,19 @@ pub struct BarrierOp<'a> {
     #[attr(dialect = "gpu.barrier_scope", default = "<workgroup>")]
     pub scope: Option<Attribute<'a>>,
     pub named_barrier_ty: Vec<Type<'a>>,
+}
+
+impl crate::VerifyOp for BarrierOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let named = crate::op::operand_group(v, op, "named_barrier").unwrap_or(0) > 0;
+            let workgroup = crate::op::prop(op, "scope").is_none_or(|a| a.to_string().contains("workgroup"));
+            if named && !workgroup {
+                return Err("named barriers require workgroup scope".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

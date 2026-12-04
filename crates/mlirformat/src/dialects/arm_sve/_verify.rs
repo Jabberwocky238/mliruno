@@ -6,7 +6,7 @@ use crate::{Dim, Operation, ShapedKind, Signedness, Type};
 pub(crate) struct ArmSve;
 
 impl ArmSve {
-    fn mask(t: &Type<'_>, sizes: &[i64]) -> bool {
+    pub(super) fn mask(t: &Type<'_>, sizes: &[i64]) -> bool {
         let Type::Shaped(s) = t else { return false };
         let Some((last, lead)) = s.shape.as_deref().and_then(<[Dim]>::split_last) else { return false };
         s.kind == ShapedKind::Vector

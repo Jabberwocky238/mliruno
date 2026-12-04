@@ -1,5 +1,9 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Tosa as Rules;
+use alloc::string::ToString;
+use crate::Type;
+use alloc::format;
 
 /// `tosa.row_gather_block_scaled`: Row gather operation for block-scaled and non-block-scaled data.
 ///
@@ -19,7 +23,7 @@ use super::*;
 /// indices are out of range.
 ///
 /// Generic form only (directive `operands`).
-#[mlir::op("tosa.row_gather_block_scaled", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), ods("block_size" = C::DialectCases("tosa.block_size", Pick::OneOf(&["BLOCK_SIZE_1", "BLOCK_SIZE_32"]))), types("values" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 3)])]), "indices" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 2), Tp::Elem(&Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]))])]), "row_count" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless)))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::DimsOne, Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless)))])]), "output" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 3)])])))]
+#[mlir::op("tosa.row_gather_block_scaled", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), ods("block_size" = C::DialectCases("tosa.block_size", Pick::OneOf(&["BLOCK_SIZE_1", "BLOCK_SIZE_32"]))), types("values" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 3)])]), "indices" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 2), Tp::Elem(&Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Int(Some(64), Some(Sign::Signless))]))])]), "row_count" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless)))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::DimsOne, Tp::Elem(&Tp::Int(Some(32), Some(Sign::Signless)))])]), "output" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 3)])])), verifier)]
 pub struct RowGatherBlockScaledOp<'a> {
     #[slot(values_ty)]
     pub values: Vec<ValueId>,
@@ -33,6 +37,77 @@ pub struct RowGatherBlockScaledOp<'a> {
     pub indices_ty: Type<'a>,
     pub row_count_ty: Type<'a>,
     pub output: Vec<Type<'a>>,
+}
+
+impl crate::VerifyOp for RowGatherBlockScaledOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
+            if !typed {
+                        return Ok(());
+                    }
+                    fn elem<'t>(t: Option<&'t Type<'t>>) -> Option<&'t Type<'t>> {
+                        match t {
+                            Some(Type::Shaped(s)) => Some(&*s.elem),
+                            _ => None,
+                        }
+                    }
+            if let Some(n) = crate::op::operand_groups(v, op).and_then(|g| g.first().copied())
+                && !matches!(n, 1 | 2)
+            {
+                return Err(format!("expects values tensor list length to be 1 or 2, got {n}"));
+            }
+            Ok(())
+        })?;
+        cx.check(|v, op| {
+            if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != op.results.len() {
+                        return Ok(());
+                    }
+            let (ins, out) = (&op.ty.inputs, op.ty.results.first());
+            let dims = |i: usize| ins.get(i).and_then(Rules::dims);
+            // values (one or two for the block-scaled), indices, row_count
+            let k = if op.name == "tosa.row_gather" { 1 } else { crate::op::operand_group(v, op, "values").unwrap_or(1) };
+            let bs = crate::op::prop(op, "block_size").map(|a| a.to_string()).and_then(|t| t.rsplit("BLOCK_SIZE_").next().and_then(|n| n.trim_end_matches('>').trim().parse::<i64>().ok())).unwrap_or(1);
+            if op.name == "tosa.row_gather_block_scaled" {
+                if k == 1 && bs != 1 {
+                    return Err("requires block_size to be BLOCK_SIZE_1 when values tensor list length is 1".into());
+                }
+                if k == 2 && bs == 1 {
+                    return Err("requires block_size to not be BLOCK_SIZE_1 when values tensor list length is 2".into());
+                }
+            }
+            let rows = op.operands.get(k + 1).and_then(|x| Rules::const_ints(v, *x)).and_then(|x| x.first().copied());
+            if let Some(r) = rows
+                && r <= 0
+            {
+                return Err(format!("requires row_count to be > 0, got {r}"));
+            }
+            let (mut n, mut c, mut w) = (None, None, None);
+            if let Some(d) = dims(0).filter(|d| d.len() == 3) {
+                (n, c) = (d[0], d[2]);
+            }
+            let out = if op.name == "tosa.row_gather" { "output" } else { "output[0]" };
+            if let Some(d) = dims(k).filter(|d| d.len() >= 2) {
+                Rules::unify(&mut n, d[0]).map_err(|got| format!("expected batch of indices to match size {}, got {got}", n.unwrap_or(0)))?;
+                w = d[1];
+            }
+            if let Some(o) = op.ty.results.first().and_then(Rules::dims).filter(|d| d.len() == 3) {
+                Rules::unify(&mut n, o[0]).map_err(|got| format!("expected batch of {out} to match size {}, got {got}", n.unwrap_or(0)))?;
+                Rules::unify(&mut c, o[2]).map_err(|got| format!("expected channels of {out} to match size {}, got {got}", c.unwrap_or(0)))?;
+                if let (Some(r), Some(w), Some(got)) = (rows, w, o[1])
+                    && r > 0
+                    && got != w * r
+                {
+                    return Err(if op.name == "tosa.row_gather" {
+                        format!("requires output dimension to be equal to indices[1]*row_count ({}), got {got}", w * r)
+                    } else {
+                        format!("requires output[0] dimension 1 to have size {}, got {got}", w * r)
+                    });
+                }
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

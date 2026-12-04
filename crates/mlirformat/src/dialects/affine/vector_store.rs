@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Affine as Rules;
+use crate::ShapedKind;
 
 /// `affine.vector_store`: affine vector store operation
 ///
@@ -42,7 +44,7 @@ use super::*;
 /// (see [vector.transfer_write](../Vector/#vectortransfer_write-mlirvectortransferwriteop)).
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("affine.vector_store", traits(MemRefsNormalizable), effects(write(operand = 1)), types("value" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))]), "memref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "indices" = Tp::Index))]
+#[mlir::op("affine.vector_store", traits(MemRefsNormalizable), effects(write(operand = 1)), types("value" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Not(&Tp::Token))]), "memref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "indices" = Tp::Index), verifier)]
 pub struct AffineVectorStoreOp<'a> {
     #[slot(value_ty)]
     pub value: ValueId,
@@ -55,6 +57,25 @@ pub struct AffineVectorStoreOp<'a> {
     pub memref_ty: Type<'a>,
     #[dtype(is = index)]
     pub indices_ty: Type<'a>,
+}
+
+impl crate::VerifyOp for AffineVectorStoreOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let typed = op.ty.inputs.len() == op.operands.len();
+            let (memref, vector) = match (&*op.name, op.ty.inputs.as_slice(), op.ty.results.first()) {
+                ("affine.vector_load", [m, ..], Some(r)) if typed => (m, r),
+                ("affine.vector_store", [val, m, ..], _) if typed => (m, val),
+                _ => return Ok(()),
+            };
+            if let (Some(a), Some(b)) = (Rules::elem(memref, ShapedKind::MemRef), Rules::elem(vector, ShapedKind::Vector))
+                && a != b
+            {
+                return Err("requires memref and vector types of the same elemental type".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

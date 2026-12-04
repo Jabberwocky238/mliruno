@@ -32,14 +32,14 @@ const BLOCK_ARGS: &[(&str, &[&str])] = &[
 
 impl Omp {
     /// Each operand group's size by its name, as `operandSegmentSizes` gives them
-    fn sizes(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Option<Vec<(&'static str, usize)>> {
+    pub(super) fn sizes(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Option<Vec<(&'static str, usize)>> {
         let sizes = crate::op::operand_segments(op)?;
         let schema = (v.opt().template(&op.name)?.schema)();
         let names: Vec<&'static str> = schema.fields.iter().filter(|f| matches!(f.role, crate::op::Role::Operand { .. })).map(|f| f.name).collect();
         (names.len() == sizes.len()).then(|| names.into_iter().zip(sizes).collect())
     }
 
-    fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
+    pub(super) fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let Some(sizes) = Self::sizes(v, op) else { return Ok(()) };
         let size = |name: &str| sizes.iter().find(|(n, _)| *n == name).map_or(0, |(_, k)| *k);
         if op.name == "omp.tile" {

@@ -1,5 +1,7 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Tosa as Rules;
+use alloc::format;
 
 /// `tosa.mul`: Multiplication operator.
 ///
@@ -9,7 +11,7 @@ use super::*;
 ///
 /// This operation is not pure. Undefined behaviour may occur if the specifed
 /// shift is out of range or the result overflows.
-#[mlir::op("tosa.mul", format = "$input1 `,` $input2 `,` $shift attr-dict `:` functional-type($input1 $input2 $shift, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Tensor, K::Any], results = [K::Tensor]), types("input1" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])]), "input2" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])]), "shift" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Int(Some(8), Some(Sign::Signless)))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::DimsOne, Tp::Elem(&Tp::Int(Some(8), Some(Sign::Signless)))])]), "output" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])])))]
+#[mlir::op("tosa.mul", format = "$input1 `,` $input2 `,` $shift attr-dict `:` functional-type($input1 $input2 $shift, $output)", results(output), traits(TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Tensor, K::Any], results = [K::Tensor]), types("input1" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])]), "input2" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])]), "shift" = Tp::Or(&[Tp::And(&[Tp::UnrankedTensor, Tp::Elem(&Tp::Int(Some(8), Some(Sign::Signless)))]), Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::HasRank, Tp::Rank(Cmp::Eq, 1), Tp::DimsOne, Tp::Elem(&Tp::Int(Some(8), Some(Sign::Signless)))])]), "output" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])])), verifier)]
 pub struct MulOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -21,6 +23,44 @@ pub struct MulOp<'a> {
     pub input2_ty: Type<'a>,
     pub shift_ty: Type<'a>,
     pub output: Type<'a>,
+}
+
+impl crate::VerifyOp for MulOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != op.results.len() {
+                        return Ok(());
+                    }
+            let (ins, out) = (&op.ty.inputs, op.ty.results.first());
+            let dims = |i: usize| ins.get(i).and_then(Rules::dims);
+            let (a, b) = (dims(0), dims(1));
+            let mut want = None;
+            if let (Some(a), Some(b)) = (&a, &b) {
+                if a.len() != b.len() {
+                    return Err(format!("a and b operands don't have matching ranks, got {} and {}", a.len(), b.len()));
+                }
+                let Some(w) = Rules::broadcast(a, b) else {
+                    return Err(format!("a and b operands don't have broadcast-compatible shapes, got '{}' and '{}'", ins[0], ins[1]));
+                };
+                want = Some(w);
+            }
+            let Some(r) = out.and_then(Rules::dims) else { return Ok(()) };
+            if let Some(a) = &a
+                && a.len() != r.len()
+            {
+                return Err(format!("result type has different rank than a, got {} vs {}", r.len(), a.len()));
+            }
+            if let Some(b) = &b
+                && b.len() != r.len()
+            {
+                return Err(format!("result type has different rank than b, got {} vs {}", r.len(), b.len()));
+            }
+            if let Some(w) = want {
+                Rules::out_compatible(out, &w)?;
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

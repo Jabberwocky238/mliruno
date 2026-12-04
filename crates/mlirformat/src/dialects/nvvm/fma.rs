@@ -1,5 +1,9 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Nvvm as Rules;
+use crate::FloatKind;
+use crate::Type;
+use alloc::format;
 
 /// `nvvm.fma`: Performs floating point fused multiply-add operation with support for mixed      precision operands
 ///
@@ -16,7 +20,7 @@ use super::*;
 /// For more information, see PTX ISA:
 /// - [floating point fused multiply-add](https://docs.nvidia.com/cuda/parallel-thread-execution/#floating-point-instructions-fma)
 /// - [half-precision floating point fused multiply-add](https://docs.nvidia.com/cuda/parallel-thread-execution/#half-precision-floating-point-instructions-fma)
-#[mlir::op("nvvm.fma", format = "$a `,` $b `,` $c attr-dict `:` type($a)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects(), ods("rnd" = C::DialectCases("nvvm.fp_rnd_mode", Pick::OneOf(&["none", "rm", "rn", "rp", "rz"])), "sat" = C::DialectCases("nvvm.sat_mode", Pick::OneOf(&["none", "sat"])), "ftz" = C::Bool, "relu" = C::Bool, "oob" = C::Bool), types("a" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::NumElements(Cmp::Eq, 2)])]), "b" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::NumElements(Cmp::Eq, 2)])]), "c" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::NumElements(Cmp::Eq, 2)])]), "res" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::NumElements(Cmp::Eq, 2)])])))]
+#[mlir::op("nvvm.fma", format = "$a `,` $b `,` $c attr-dict `:` type($a)", results(res), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SameOperandsAndResultType), effects(), ods("rnd" = C::DialectCases("nvvm.fp_rnd_mode", Pick::OneOf(&["none", "rm", "rn", "rp", "rz"])), "sat" = C::DialectCases("nvvm.sat_mode", Pick::OneOf(&["none", "sat"])), "ftz" = C::Bool, "relu" = C::Bool, "oob" = C::Bool), types("a" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::NumElements(Cmp::Eq, 2)])]), "b" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::NumElements(Cmp::Eq, 2)])]), "c" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::NumElements(Cmp::Eq, 2)])]), "res" = Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Or(&[Tp::Float(FloatKind::F16), Tp::Float(FloatKind::BF16), Tp::Float(FloatKind::F32), Tp::Float(FloatKind::F64)])), Tp::NumElements(Cmp::Eq, 2)])])), verifier)]
 pub struct FmaOp<'a> {
     #[slot(res)]
     pub a: ValueId,
@@ -35,6 +39,39 @@ pub struct FmaOp<'a> {
     #[attr(default = "false")]
     pub oob: Option<Attribute<'a>>,
     pub res: Type<'a>,
+}
+
+impl crate::VerifyOp for FmaOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let is = |k: FloatKind| matches!(Rules::base(op), Some(Type::Float(f)) if *f == k);
+            let (rnd, sat, ftz) = (Rules::case(op, "rnd", "none"), Rules::case(op, "sat", "none"), Rules::flag(op, "ftz"));
+            let (relu, oob) = (Rules::flag(op, "relu"), Rules::flag(op, "oob"));
+            if rnd == "none" {
+                return Err("rounding mode must be specified".into());
+            }
+            if relu && sat == "sat" {
+                return Err("relu and saturation are not supported together".into());
+            }
+            if oob && (sat == "sat" || ftz) {
+                return Err("oob is not supported with saturation or FTZ".into());
+            }
+            if !(is(FloatKind::F16) || is(FloatKind::BF16)) && (relu || oob) {
+                return Err("relu and oob are only supported for f16 and bf16".into());
+            }
+            if is(FloatKind::F64) && (sat != "none" || ftz) {
+                return Err("FTZ and saturation are not supported for f64 type".into());
+            }
+            if (is(FloatKind::F16) || is(FloatKind::BF16)) && rnd != "rn" {
+                let t = if is(FloatKind::F16) { "f16" } else { "bf16" };
+                return Err(format!("only RN rounding mode is supported for {t} and vector<2x{t}>"));
+            }
+            if is(FloatKind::BF16) && (sat != "none" || ftz) {
+                return Err("FTZ and saturation are not supported for bf16 and vector<2xbf16>".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

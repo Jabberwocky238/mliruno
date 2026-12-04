@@ -17,7 +17,7 @@ use super::*;
 /// // Apply constraint `with_result` to `root`. This constraint returns an attribute.
 /// %attr = pdl.apply_native_constraint "with_result"(%root : !pdl.operation) : !pdl.attribute
 /// ```
-#[mlir::op("pdl.apply_native_constraint", format = "$name `(` $args `:` type($args) `)` (`:` type($results)^)? attr-dict", results(results), traits(HasParent = [PatternOp]), ods("name" = C::Str, "isNegated" = C::Bool))]
+#[mlir::op("pdl.apply_native_constraint", format = "$name `(` $args `:` type($args) `)` (`:` type($results)^)? attr-dict", results(results), traits(HasParent = [PatternOp]), ods("name" = C::Str, "isNegated" = C::Bool), verifier)]
 pub struct ApplyNativeConstraintOp<'a> {
     #[slot(args_ty)]
     pub args: Vec<ValueId>,
@@ -26,6 +26,19 @@ pub struct ApplyNativeConstraintOp<'a> {
     pub is_negated: Option<Attribute<'a>>,
     pub args_ty: Vec<Type<'a>>,
     pub results: Vec<Type<'a>>,
+}
+
+impl crate::VerifyOp for ApplyNativeConstraintOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            if op.operands.is_empty() {
+                return {
+                    Err("expected at least one argument".into())
+                };
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

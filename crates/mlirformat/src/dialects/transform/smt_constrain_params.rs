@@ -1,5 +1,6 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Transform as Rules;
 
 /// `transform.smt.constrain_params`: Express contraints on params interpreted as symbolic values
 ///
@@ -26,13 +27,26 @@ use super::*;
 /// to always fail. The intention is build out support for hooking in your own
 /// operational semantics so you can invoke your favourite solver to determine
 /// satisfiability of the corresponding constraint problem.
-#[mlir::op("transform.smt.constrain_params", format = "`(` $params `)` attr-dict `:` functional-type($params, $results) $body", results(results), traits(SingleBlock, SingleBlockImplicitTerminator = crate::dialects::smt::YieldOp))]
+#[mlir::op("transform.smt.constrain_params", format = "`(` $params `)` attr-dict `:` functional-type($params, $results) $body", results(results), traits(SingleBlock, SingleBlockImplicitTerminator = crate::dialects::smt::YieldOp), verifier)]
 pub struct ConstrainParamsOp<'a> {
     #[slot(params_ty)]
     pub params: Vec<ValueId>,
     pub body: RegionId,
     pub params_ty: Vec<Type<'a>>,
     pub results: Vec<Type<'a>>,
+}
+
+impl crate::VerifyOp for ConstrainParamsOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            if let Some((_, args)) = Rules::body(v, op, 0)
+                && args != op.operands.len()
+            {
+                return Err("must have the same number of block arguments as operands".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

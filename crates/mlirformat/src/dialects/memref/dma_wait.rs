@@ -1,5 +1,6 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use alloc::format;
 
 /// `memref.dma_wait`: blocking DMA operation that waits for transfer completion
 ///
@@ -19,7 +20,7 @@ use super::*;
 ///  ...
 ///  dma_wait %tag[%index], %num_elements : memref<1 x i32, affine_map<(d0) -> (d0)>, 2>
 /// ```
-#[mlir::op("memref.dma_wait", format = "$tagMemRef `[` $tagIndices `]` `,` $numElements attr-dict `:` type($tagMemRef)", types("tagMemRef" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "tagIndices" = Tp::Index, "numElements" = Tp::Index))]
+#[mlir::op("memref.dma_wait", format = "$tagMemRef `[` $tagIndices `]` `,` $numElements attr-dict `:` type($tagMemRef)", types("tagMemRef" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "tagIndices" = Tp::Index, "numElements" = Tp::Index), verifier)]
 pub struct DmaWaitOp<'a> {
     #[slot(tag_mem_ref_ty, name = "tagMemRef")]
     pub tag_mem_ref: ValueId,
@@ -32,6 +33,17 @@ pub struct DmaWaitOp<'a> {
     pub tag_indices_ty: Type<'a>,
     #[dtype(is = index)]
     pub num_elements_ty: Type<'a>,
+}
+
+impl crate::VerifyOp for DmaWaitOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            if let Some((rank, n)) = crate::op::index_count_mismatch(v, op, 0, 1) {
+                return Err(format!("expected tagIndices to have the same number of elements as the tagMemRef rank, expected {rank}, but got {n}"));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

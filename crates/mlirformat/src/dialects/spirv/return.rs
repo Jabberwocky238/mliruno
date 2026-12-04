@@ -1,5 +1,6 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Spirv as Rules;
 
 /// `spirv.Return`: Return with no value from a function with void return type.
 ///
@@ -10,8 +11,28 @@ use super::*;
 /// ```mlir
 /// spirv.Return
 /// ```
-#[mlir::op("spirv.Return", format = "attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, ReturnLike), effects())]
+#[mlir::op("spirv.Return", format = "attr-dict", traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, IsTerminator, ReturnLike), effects(), verifier)]
 pub struct ReturnOp<'a> {
+}
+
+impl crate::VerifyOp for ReturnOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let Some(ft) = v.parents().iter().rev().find(|p| p.name == "spirv.func").and_then(|f| Rules::function_type(f)) else { return Ok(()) };
+            if op.name == "spirv.Return" {
+                if !ft.results.is_empty() {
+                    return Err("cannot be used in functions returning value".into());
+                }
+            } else if ft.results.len() != 1 {
+                return Err(alloc::format!("returns 1 value but enclosing function requires {} results", ft.results.len()));
+            } else if let Some(t) = op.ty.inputs.first().filter(|_| op.ty.inputs.len() == op.operands.len())
+                && !Rules::same(t, &ft.results[0])
+            {
+                return Err(alloc::format!(" return value's type ({t}) mismatch with function's result type ({})", ft.results[0]));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

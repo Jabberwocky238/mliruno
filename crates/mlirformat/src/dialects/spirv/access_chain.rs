@@ -1,5 +1,8 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Spirv as Rules;
+use alloc::string::String;
+use alloc::string::ToString;
 
 // The spirv ops of a custom form of MLIR's C++: `spirv.module` and `spirv.func`
 
@@ -41,7 +44,7 @@ use super::*;
 /// %2 = spirv.AccessChain %1[%0] : !spirv.ptr<!spirv.struct<f32, !spirv.array<4xf32>>, Function> -> !spirv.ptr<!spirv.array<4xf32>, Function>
 /// %3 = spirv.Load "Function" %2 ["Volatile"] : !spirv.array<4xf32>
 /// ```
-#[mlir::op("spirv.AccessChain", format = "$base_ptr `[` $indices `]` attr-dict `:` type($base_ptr) `,` type($indices) `->` qualified(type($component_ptr))", results(component_ptr), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("base_ptr" = Tp::Dialect("spirv.ptr"), "indices" = Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None)]), "component_ptr" = Tp::Dialect("spirv.ptr")))]
+#[mlir::op("spirv.AccessChain", format = "$base_ptr `[` $indices `]` attr-dict `:` type($base_ptr) `,` type($indices) `->` qualified(type($component_ptr))", results(component_ptr), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), types("base_ptr" = Tp::Dialect("spirv.ptr"), "indices" = Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None)]), "component_ptr" = Tp::Dialect("spirv.ptr")), verifier)]
 pub struct AccessChainOp<'a> {
     #[slot(base_ptr_ty)]
     pub base_ptr: ValueId,
@@ -50,6 +53,44 @@ pub struct AccessChainOp<'a> {
     pub base_ptr_ty: Type<'a>,
     pub indices_ty: Vec<Type<'a>>,
     pub component_ptr: Type<'a>,
+}
+
+impl crate::VerifyOp for AccessChainOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != op.results.len() {
+                        return Ok(());
+                    }
+            let (ins, outs) = (&op.ty.inputs, &op.ty.results);
+            let Some(base) = ins.first() else { return Ok(()) };
+            let bt = base.to_string();
+            let Some(mut t) = bt.trim().strip_prefix("!spirv.ptr<").and_then(|b| b.strip_suffix('>')).and_then(|b| b.rsplit_once(',')).map(|(p, _)| String::from(p.trim())) else { return Ok(()) };
+            let mut index = 0i64;
+            for ix in op.operands.iter().skip(1) {
+                let Some((n, elems)) = Rules::composite(&t) else {
+                    return Err(alloc::format!("cannot extract from non-composite type '{t}' with index {index}"));
+                };
+                index = 0;
+                if t.trim_start().starts_with("!spirv.struct<") {
+                    match v.producer(*ix) {
+                        None => return Ok(()),
+                        Some(None) => return Err("index must be an integer spirv.Constant to access element of spirv.struct".into()),
+                        Some(Some(p)) => match Rules::constant(v, *ix) {
+                            Ok(Some(c)) => index = c,
+                            Ok(None) => return Ok(()),
+                            Err(()) => return Err(alloc::format!("index must be an integer spirv.Constant to access element of spirv.struct, but provided {}", p.name)),
+                        },
+                    }
+                    if index < 0 || n.is_some_and(|n| index as usize >= n) {
+                        return Err(alloc::format!("index {index} out of bounds for '{t}'"));
+                    }
+                }
+                let Some(e) = Rules::member(&elems, usize::try_from(index).unwrap_or(0)) else { return Ok(()) };
+                t = e.clone();
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

@@ -7,7 +7,7 @@ use super::*;
 /// location indicated by the address operand $ptr in shared memory.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#warp-level-matrix-store-instruction-stmatrix)
-#[mlir::op("nvvm.stmatrix", format = "$ptr `,` $sources attr-dict `:` type($ptr, $sources)", ods("layout" = C::DialectCases("nvvm.mma_layout", Pick::OneOf(&["row", "col"])), "eltType" = C::DialectCases("nvvm.ld_st_matrix_elt_type", Pick::OneOf(&["b16", "b8", "b8x16.b6x16_p32", "b8x16.b4x16_p64"]))), types("ptr" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)]), "sources" = Tp::Int(Some(32), Some(Sign::Signless))))]
+#[mlir::op("nvvm.stmatrix", format = "$ptr `,` $sources attr-dict `:` type($ptr, $sources)", ods("layout" = C::DialectCases("nvvm.mma_layout", Pick::OneOf(&["row", "col"])), "eltType" = C::DialectCases("nvvm.ld_st_matrix_elt_type", Pick::OneOf(&["b16", "b8", "b8x16.b6x16_p32", "b8x16.b4x16_p64"]))), types("ptr" = Tp::And(&[Tp::Dialect("llvm.ptr"), Tp::AddressSpace(3)]), "sources" = Tp::Int(Some(32), Some(Sign::Signless))), verifier)]
 pub struct StMatrixOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
@@ -23,6 +23,18 @@ pub struct StMatrixOp<'a> {
     pub ptr_ty: Type<'a>,
     #[dtype(is = i32)]
     pub sources_ty: Type<'a>,
+}
+
+impl crate::VerifyOp for StMatrixOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let n = op.operands.len().saturating_sub(1);
+            if !matches!(n, 1 | 2 | 4) {
+                return Err("expected num attribute to be 1, 2 or 4".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

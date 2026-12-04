@@ -98,7 +98,6 @@ pub use unary::*;
 mod values;
 pub use values::*;
 mod _verify;
-pub(crate) use _verify::SparseTensor as Rules;
 mod r#yield;
 pub use r#yield::*;
 

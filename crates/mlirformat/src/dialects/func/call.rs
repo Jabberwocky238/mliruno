@@ -1,6 +1,9 @@
 use super::*;
+use super::_verify::Func as Rules;
+use crate::Attribute;
+use alloc::format;
 
-#[mlir::op("func.call", format = "$callee `(` $operands `)` attr-dict `:` functional-type($operands, $results)", results(results), traits(MemRefsNormalizable), ods("callee" = C::FlatSymbolRef, "no_inline" = C::Unit), types("operands" = Tp::Not(&Tp::Token)))]
+#[mlir::op("func.call", format = "$callee `(` $operands `)` attr-dict `:` functional-type($operands, $results)", results(results), traits(MemRefsNormalizable), ods("callee" = C::FlatSymbolRef, "no_inline" = C::Unit), types("operands" = Tp::Not(&Tp::Token)), verifier)]
 pub struct Call<'a> {
     pub callee: Attribute<'a>,
     #[slot(arg_types)]
@@ -10,6 +13,37 @@ pub struct Call<'a> {
     pub no_inline: bool,
     pub arg_types: Vec<Type<'a>>,
     pub results: Vec<Type<'a>>,
+}
+
+impl crate::VerifyOp for Call<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let Some(Attribute::SymbolRef(callee)) = crate::op::prop(op, "callee") else { return Ok(()) };
+            if callee.len() != 1 || v.ir().is_none() || op.ty.inputs.len() != op.operands.len() {
+                return Ok(());
+            }
+            let name = callee[0].trim_matches('"');
+            let Some(f) = v.nearest_symbol(name).filter(|f| f.name == "func.func") else {
+                return Err(format!("'{name}' does not reference a valid function"));
+            };
+            let Some(ft) = Rules::function_type(f) else { return Ok(()) };
+            if ft.inputs.len() != op.operands.len() {
+                return Err("incorrect number of operands for callee".into());
+            }
+            for (i, (want, got)) in ft.inputs.iter().zip(&op.ty.inputs).enumerate() {
+                if want != got {
+                    return Err(format!("operand type mismatch: expected operand type '{want}', but provided '{got}' for operand number {i}"));
+                }
+            }
+            if ft.results.len() != op.results.len() {
+                return Err("incorrect number of results for callee".into());
+            }
+            if let Some(i) = ft.results.iter().zip(&op.ty.results).position(|(a, b)| a != b) {
+                return Err(format!("result type mismatch at index {i}"));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

@@ -1,5 +1,8 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Spirv as Rules;
+use alloc::string::ToString;
+use crate::Type;
 
 /// `spirv.SUDot`: Mixed-signedness integer dot product of Vector 1 and Vector 2.     Components of Vector 1 are treated as signed, components of Vector 2 are     treated as unsigned.
 ///
@@ -35,7 +38,7 @@ use super::*;
 /// %r = spirv.SUDot %a, %b, <PackedVectorFormat4x8Bit> : i32 -> i64
 /// %r = spirv.SUDot %a, %b : vector<4xi8> -> i32
 /// ```
-#[mlir::op("spirv.SUDot", format = "$vector1 `,` $vector2 ( `,` $format^)? attr-dict `:` type($vector1) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SignedOp, UnsignedOp), effects(), ods("format" = C::DialectCases("spirv.packed_vector_format", Pick::OneOf(&["PackedVectorFormat4x8Bit"]))), kinds(results = [K::Integer]), types("vector1" = Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])])]), "vector2" = Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])])]), "result" = Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None)])), matches("all of {vector1, vector2} have same type" = Same(What::Type, &["vector1", "vector2"])))]
+#[mlir::op("spirv.SUDot", format = "$vector1 `,` $vector2 ( `,` $format^)? attr-dict `:` type($vector1) `->` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, SignedOp, UnsignedOp), effects(), ods("format" = C::DialectCases("spirv.packed_vector_format", Pick::OneOf(&["PackedVectorFormat4x8Bit"]))), kinds(results = [K::Integer]), types("vector1" = Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])])]), "vector2" = Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Rank(Cmp::Eq, 1), Tp::FixedVector, Tp::Elem(&Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None)])), Tp::Or(&[Tp::NumElements(Cmp::Eq, 2), Tp::NumElements(Cmp::Eq, 3), Tp::NumElements(Cmp::Eq, 4), Tp::NumElements(Cmp::Eq, 8), Tp::NumElements(Cmp::Eq, 16)])])]), "result" = Tp::Or(&[Tp::Int(Some(8), None), Tp::Int(Some(16), None), Tp::Int(Some(32), None), Tp::Int(Some(64), None)])), matches("all of {vector1, vector2} have same type" = Same(What::Type, &["vector1", "vector2"])), verifier)]
 pub struct SUDotOp<'a> {
     #[slot(vector1_ty)]
     pub vector1: ValueId,
@@ -45,6 +48,35 @@ pub struct SUDotOp<'a> {
     pub format: Option<Attribute<'a>>,
     pub vector1_ty: Type<'a>,
     pub result: Type<'a>,
+}
+
+impl crate::VerifyOp for SUDotOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
+            let (ins, outs) = (&op.ty.inputs, &op.ty.results);
+            if typed {
+                let (Some(f), Some(r)) = (ins.first(), outs.first()) else { return Ok(()) };
+                let format = crate::op::prop(op, "format");
+                if let Type::Integer { width, .. } = f {
+                    let Some(fmt) = format else { return Err("requires Packed Vector Format attribute for integer vector operands".into()) };
+                    if *width != 32 {
+                        let text = fmt.to_string();
+                        let name = text.rsplit(['<', ' ']).next().unwrap_or("").trim_end_matches('>');
+                        return Err(alloc::format!("with specified Packed Vector Format ({name}) requires integer vector operands to be 32-bits wide"));
+                    }
+                } else if format.is_some() {
+                    return Err(alloc::format!("with invalid format attribute for vector operands of type '{f}'"));
+                }
+                if let (Some(x), Some(y)) = (Rules::bits(f), Rules::bits(r))
+                    && x > y
+                {
+                    return Err(alloc::format!("result type has insufficient bit-width ({y} bits) for the specified vector operand type ({x} bits)"));
+                }
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

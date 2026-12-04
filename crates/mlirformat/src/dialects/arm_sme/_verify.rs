@@ -6,7 +6,7 @@ use crate::{DialectRules, Invalid, Operation, VerifyCx};
 pub(crate) struct ArmSme;
 
 impl ArmSme {
-    fn why(op: &Operation<'_>) -> Result<(), String> {
+    pub(super) fn why(op: &Operation<'_>) -> Result<(), String> {
         let name = op.name.strip_prefix("arm_sme.").unwrap_or("");
         // `outerproduct`, `*_2way`, `*_4way`: lhs, rhs, lhsMask, rhsMask, acc
         let ways = match name {

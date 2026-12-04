@@ -1,5 +1,6 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Spirv as Rules;
 
 /// `spirv.func`: Declare or define a function
 ///
@@ -53,7 +54,7 @@ use super::*;
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("spirv.func", traits(AutomaticAllocationScope, IsIsolatedFromAbove), ods("function_type" = C::Type(Some(TypeOf::Function)), "sym_name" = C::Str, "function_control" = C::Dialect("spirv.function_control")), types("function_type" = Tp::Function))]
+#[mlir::op("spirv.func", traits(AutomaticAllocationScope, IsIsolatedFromAbove), ods("function_type" = C::Type(Some(TypeOf::Function)), "sym_name" = C::Str, "function_control" = C::Dialect("spirv.function_control")), types("function_type" = Tp::Function), verifier)]
 pub struct FuncOp<'a> {
     pub function_type: Attribute<'a>,
     pub arg_attrs: Option<Attribute<'a>>,
@@ -64,6 +65,24 @@ pub struct FuncOp<'a> {
     #[attr(dialect = "spirv.linkage_attributes")]
     pub linkage_attributes: Option<Attribute<'a>>,
     pub body: RegionId,
+}
+
+impl crate::VerifyOp for FuncOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let Some(ft) = Rules::function_type(op) else { return Ok(()) };
+            if ft.results.len() > 1 {
+                return Err("cannot have more than one result".into());
+            }
+            if let (Some(ir), Some(r)) = (v.ir(), op.regions.first())
+                && let Some(b) = ir.blocks(*r).first()
+                && ir.node(*b).args.len() != ft.inputs.len()
+            {
+                return Err(alloc::format!("entry block must have {} arguments to match function signature", ft.inputs.len()));
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

@@ -29,7 +29,6 @@ pub use constant::*;
 mod func;
 pub use func::*;
 mod _verify;
-pub(crate) use _verify::Func as Rules;
 mod r#return;
 pub use r#return::*;
 

@@ -18,7 +18,7 @@ use super::*;
 /// %0 = sparse_tensor.concatenate %1, %2 { dimension = 0 : index }
 ///   : tensor<64x64xf64, #CSR>, tensor<64x64xf64, #CSR> to tensor<128x64xf64, #CSR>
 /// ```
-#[mlir::op("sparse_tensor.concatenate", format = "$inputs attr-dict `:` type($inputs) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, StageWithSortSparseOp), effects(), kinds(results = [K::Tensor]), types("inputs" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])))]
+#[mlir::op("sparse_tensor.concatenate", format = "$inputs attr-dict `:` type($inputs) `to` type($result)", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, StageWithSortSparseOp), effects(), kinds(results = [K::Tensor]), types("inputs" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))]), "result" = Tp::And(&[Tp::RankedTensor, Tp::Elem(&Tp::Not(&Tp::Token))])), verifier)]
 pub struct ConcatenateOp<'a> {
     #[slot(inputs_ty)]
     pub inputs: Vec<ValueId>,
@@ -26,6 +26,19 @@ pub struct ConcatenateOp<'a> {
     pub dimension: Attribute<'a>,
     pub inputs_ty: Vec<Type<'a>>,
     pub result: Type<'a>,
+}
+
+impl crate::VerifyOp for ConcatenateOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            if op.operands.len() < 2 {
+                return {
+                    Err("Need at least two tensors to concatenate.".into())
+                };
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

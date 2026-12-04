@@ -21,7 +21,7 @@ use super::*;
 /// ```mlir
 /// %memref, %token = gpu.alloc async [%dep] host_shared (%width) : memref<64x?xf32, 1>
 /// ```
-#[mlir::op("gpu.alloc", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) (` ` `host_shared` $hostShared^)? ` ` `(` $dynamicSizes `)` (`` `[` $symbolOperands^ `]`)? attr-dict `:` type($memref)", results(memref, async_token), traits(AttrSizedOperandSegments), effects(alloc(result = 0)), ods("hostShared" = C::Unit), types("dynamicSizes" = Tp::Index, "symbolOperands" = Tp::Index))]
+#[mlir::op("gpu.alloc", format = "custom<AsyncDependencies>(type($asyncToken), $asyncDependencies) (` ` `host_shared` $hostShared^)? ` ` `(` $dynamicSizes `)` (`` `[` $symbolOperands^ `]`)? attr-dict `:` type($memref)", results(memref, async_token), traits(AttrSizedOperandSegments), effects(alloc(result = 0)), ods("hostShared" = C::Unit), types("dynamicSizes" = Tp::Index, "symbolOperands" = Tp::Index), verifier)]
 pub struct AllocOp<'a> {
     #[slot(async_dependencies_ty, name = "asyncDependencies")]
     pub async_dependencies: Vec<ValueId>,
@@ -40,6 +40,21 @@ pub struct AllocOp<'a> {
     pub memref: Type<'a>,
     #[dtype(name = "asyncToken", is = "!gpu.async.token")]
     pub async_token: Vec<Type<'a>>,
+}
+
+impl crate::VerifyOp for AllocOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            // a memref of no layout has no symbol
+            if let (Some(sizes), Some(crate::Type::Shaped(s))) = (crate::op::operand_segments(op), op.ty.results.first())
+                && s.extras.is_empty()
+                && sizes.get(2).is_some_and(|n| *n != 0)
+            {
+                return Err("symbol operand count does not equal memref symbol count".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

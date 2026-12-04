@@ -44,9 +44,27 @@ use super::*;
 ///   acc.yield
 /// } {origin = "acc.parallel"}
 /// ```
-#[mlir::op("acc.predicate_region", format = "$region attr-dict", traits(HasRecursiveMemoryEffects, NoTerminator))]
+#[mlir::op("acc.predicate_region", format = "$region attr-dict", traits(HasRecursiveMemoryEffects, NoTerminator), verifier)]
 pub struct PredicateRegionOp<'a> {
     pub region: RegionId,
+}
+
+impl crate::VerifyOp for PredicateRegionOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            if let (Some(ir), Some(r)) = (v.ir(), op.regions.first()) {
+                match ir.blocks(*r).first() {
+                    None => return Err("region needs to have at least one block".into()),
+                    Some(b) if !ir.node(*b).args.is_empty() => return Err("region cannot have any arguments".into()),
+                    _ => {}
+                }
+            }
+            if !v.parents().iter().any(|p| p.name == "acc.compute_region") {
+                return Err("must be nested within an acc.compute_region operation".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

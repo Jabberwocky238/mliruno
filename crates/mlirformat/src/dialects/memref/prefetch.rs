@@ -1,8 +1,9 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use alloc::format;
 
 /// `memref.prefetch %m[%i, ..], read|write, locality<3>, data|instr {attrs} : t` (MemRefOps.cpp)
-#[mlir::op("memref.prefetch", custom, effects(write(operand = 0)), ods("isWrite" = C::Bool, "isDataCache" = C::Bool), types("memref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "indices" = Tp::Index))]
+#[mlir::op("memref.prefetch", custom, effects(write(operand = 0)), ods("isWrite" = C::Bool, "isDataCache" = C::Bool), types("memref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Not(&Tp::Token))]), "indices" = Tp::Index), verifier)]
 pub struct PrefetchOp<'a> {
     #[slot(memref_ty)]
     pub memref: ValueId,
@@ -69,6 +70,17 @@ impl Parse for PrefetchOp<'_> {
             loc: p.opt_loc()?,
         };
         Self::owned(op, p)
+    }
+}
+
+impl crate::VerifyOp for PrefetchOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            if let Some((rank, n)) = crate::op::index_count_mismatch(v, op, 0, 1) {
+                return Err(format!("invalid number of indices for accessed memref, expected {rank} but got {n}"));
+            }
+            Ok(())
+        })
     }
 }
 

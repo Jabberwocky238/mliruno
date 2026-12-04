@@ -1,8 +1,11 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Spirv as Rules;
+use crate::Attribute;
+use crate::Type;
 
 /// `spirv.GlobalVariable @var initializer(@init) bind(0, 1) built_in("..") {..} : !spirv.ptr<..>`
-#[mlir::op("spirv.GlobalVariable", custom, ods("type" = C::Type(None), "sym_name" = C::Str, "initializer" = C::FlatSymbolRef, "location" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "binding" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "descriptor_set" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "built_in" = C::Str))]
+#[mlir::op("spirv.GlobalVariable", custom, ods("type" = C::Type(None), "sym_name" = C::Str, "initializer" = C::FlatSymbolRef, "location" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "binding" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "descriptor_set" = C::Int { width: 32, sign: Sign::Signless, min: None, cases: None }, "built_in" = C::Str), verifier)]
 pub struct GlobalVariableOp<'a> {
     #[attr(name = "type")]
     pub type_: Attribute<'a>,
@@ -113,6 +116,19 @@ impl crate::op::Parse for GlobalVariableOp<'_> {
         let type_ = Attribute::Type(ty);
         let op = GlobalVariableOp { type_, sym_name, initializer, location, binding, descriptor_set, built_in, linkage_attributes, attrs, loc: p.opt_loc()? };
         Self::owned(op, p)
+    }
+}
+
+impl crate::VerifyOp for GlobalVariableOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            if let Some(Attribute::Type(t)) = crate::op::prop(op, "type")
+                && let Some(sc @ ("Generic" | "Function")) = Rules::storage_class(t)
+            {
+                return Err(alloc::format!("storage class cannot be '{sc}'"));
+            }
+            Ok(())
+        })
     }
 }
 

@@ -1,16 +1,37 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Tosa as Rules;
+use crate::Type;
 
 /// `tosa.variable_write`: write_buffer operator
 ///
 /// Assigns a value to the pseudo-buffer resource holding a persistent mutable tensor.
-#[mlir::op("tosa.variable_write", format = "$name attr-dict `,` $input1 `:` type($input1)", traits(TosaOp, TosaResolvableShapeOperands), ods("name" = C::Str), kinds(operands = [K::Tensor]), types("input1" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])])))]
+#[mlir::op("tosa.variable_write", format = "$name attr-dict `,` $input1 `:` type($input1)", traits(TosaOp, TosaResolvableShapeOperands), ods("name" = C::Str), kinds(operands = [K::Tensor]), types("input1" = Tp::And(&[Tp::Tensor, Tp::Or(&[Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero]), Tp::UnrankedTensor])])), verifier)]
 pub struct VariableWriteOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
     #[attr(symbol)]
     pub name: Attribute<'a>,
     pub input1_ty: Type<'a>,
+}
+
+impl crate::VerifyOp for VariableWriteOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let typed = op.ty.inputs.len() == op.operands.len() && op.ty.results.len() == op.results.len();
+            if !typed {
+                        return Ok(());
+                    }
+                    fn elem<'t>(t: Option<&'t Type<'t>>) -> Option<&'t Type<'t>> {
+                        match t {
+                            Some(Type::Shaped(s)) => Some(&*s.elem),
+                            _ => None,
+                        }
+                    }
+            Rules::variable(v, op)?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

@@ -1,9 +1,10 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use alloc::format;
 
 /// `memref.generic_atomic_rmw %m[%i] : t { ^bb0(%cur: e): .. } {attrs}` (MemRefOps.cpp): the
 /// result the memref's element
-#[mlir::op("memref.generic_atomic_rmw", custom, results(result), traits(SingleBlock, SingleBlockImplicitTerminator = crate::dialects::memref::AtomicYieldOp), effects(read(operand = 0), write(operand = 0)), types("memref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]))]), "indices" = Tp::Index, "result" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat])), matches("result type matches element type of memref" = With("memref", "result", Xf::Elem)))]
+#[mlir::op("memref.generic_atomic_rmw", custom, results(result), traits(SingleBlock, SingleBlockImplicitTerminator = crate::dialects::memref::AtomicYieldOp), effects(read(operand = 0), write(operand = 0)), types("memref" = Tp::And(&[Tp::MemRef, Tp::Elem(&Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat]))]), "indices" = Tp::Index, "result" = Tp::Or(&[Tp::Int(None, Some(Sign::Signless)), Tp::AnyFloat])), matches("result type matches element type of memref" = With("memref", "result", Xf::Elem)), verifier)]
 pub struct GenericAtomicRMWOp<'a> {
     #[slot(memref_ty)]
     pub memref: ValueId,
@@ -40,6 +41,17 @@ impl Parse for GenericAtomicRMWOp<'_> {
         let Some(result) = memref_ty.shaped().map(|s| (*s.elem).clone()) else { return p.err("expected a memref") };
         let op = GenericAtomicRMWOp { memref, indices, atomic_body, memref_ty, indices_ty: Type::Index, result, attrs, loc: p.opt_loc()? };
         Self::owned(op, p)
+    }
+}
+
+impl crate::VerifyOp for GenericAtomicRMWOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            if let Some((rank, n)) = crate::op::index_count_mismatch(v, op, 0, 1) {
+                return Err(format!("invalid number of indices for accessed memref, expected {rank} but got {n}"));
+            }
+            Ok(())
+        })
     }
 }
 

@@ -1,8 +1,9 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Affine as Rules;
 
 #[doc = "`affine.apply #map(%i)[%n]`: the map applied to its operands."]
-#[mlir::op("affine.apply", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Index]), types("mapOperands" = Tp::Index))]
+#[mlir::op("affine.apply", custom, results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Index]), types("mapOperands" = Tp::Index), verifier)]
 pub struct Apply<'a> {
     #[slot(operands_ty, name = "mapOperands")]
     pub map_operands: Vec<ValueId>,
@@ -41,6 +42,19 @@ impl Parse for Apply<'_> {
                 loc: p.opt_loc()?,
             };
         Self::owned(op, p)
+    }
+}
+
+impl crate::VerifyOp for Apply<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            if let Some(m) = Rules::map(v, op, "map")
+                && m.dims + m.syms != op.operands.len()
+            {
+                return Err("operand count and affine map dimension and symbol count must match".into());
+            }
+            Ok(())
+        })
     }
 }
 

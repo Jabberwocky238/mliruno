@@ -1,5 +1,8 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Nvvm as Rules;
+use crate::FloatKind;
+use crate::Type;
 
 /// `nvvm.redux.sync`: Redux Sync Op
 ///
@@ -13,7 +16,7 @@ use super::*;
 /// NaN.
 ///
 /// [For more information, see PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/#parallel-synchronization-and-communication-instructions-redux-sync)
-#[mlir::op("nvvm.redux.sync", format = "$kind $val `,` $mask_and_clamp attr-dict `:` type($val) `->` type($res)", results(res), traits(NVVMRequiresSM = [800]), ods("kind" = C::DialectCases("nvvm.reduction_kind", Pick::OneOf(&["add", "and", "max", "min", "or", "umax", "umin", "xor", "fmin", "fmax"])), "abs" = C::Bool, "nan" = C::Bool), kinds(operands = [K::Any, K::Integer]), types("val" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Float(FloatKind::F32)]), "mask_and_clamp" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Float(FloatKind::F32)])), matches("all of {res, val} have same type" = Same(What::Type, &["res", "val"])))]
+#[mlir::op("nvvm.redux.sync", format = "$kind $val `,` $mask_and_clamp attr-dict `:` type($val) `->` type($res)", results(res), traits(NVVMRequiresSM = [800]), ods("kind" = C::DialectCases("nvvm.reduction_kind", Pick::OneOf(&["add", "and", "max", "min", "or", "umax", "umin", "xor", "fmin", "fmax"])), "abs" = C::Bool, "nan" = C::Bool), kinds(operands = [K::Any, K::Integer]), types("val" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Float(FloatKind::F32)]), "mask_and_clamp" = Tp::Int(Some(32), Some(Sign::Signless)), "res" = Tp::Or(&[Tp::Int(Some(32), Some(Sign::Signless)), Tp::Float(FloatKind::F32)])), matches("all of {res, val} have same type" = Same(What::Type, &["res", "val"])), verifier)]
 pub struct ReduxOp<'a> {
     #[slot(res)]
     pub val: ValueId,
@@ -28,6 +31,23 @@ pub struct ReduxOp<'a> {
     #[dtype(is = i32)]
     pub mask_and_clamp_ty: Type<'a>,
     pub res: Type<'a>,
+}
+
+impl crate::VerifyOp for ReduxOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|_, op| {
+            let is = |k: FloatKind| matches!(Rules::base(op), Some(Type::Float(f)) if *f == k);
+            if !is(FloatKind::F32) && op.ty.results.len() == 1 {
+                if Rules::flag(op, "abs") {
+                    return Err("abs attribute is supported only for f32 type".into());
+                }
+                if Rules::flag(op, "nan") {
+                    return Err("nan attribute is supported only for f32 type".into());
+                }
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]

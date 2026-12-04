@@ -20,7 +20,7 @@ pub(crate) struct Acc;
 impl Acc {
     /// `checkRecipe` of `acc.private` / `acc.firstprivate` / `acc.reduction` (no type upstream
     /// is a `MappableType`, which would need none)
-    fn recipe(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
+    pub(super) fn recipe(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         let Some(what) = op.name.strip_prefix("acc.").filter(|n| matches!(*n, "private" | "firstprivate" | "reduction")) else { return Ok(()) };
         let Some(r) = crate::op::prop(op, "recipe") else { return Err(alloc::format!("recipe expected for {what}")) };
         let Attribute::SymbolRef(names) = r else { return Ok(()) };
@@ -32,57 +32,9 @@ impl Acc {
         Ok(())
     }
 
-    fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
+    pub(super) fn why(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
         Self::recipe(v, op)?;
-        match &*op.name {
-            "acc.gpu_shared_memory" => {
-                let int = |n: &str| match crate::op::prop(op, n) {
-                    Some(Attribute::Int { lit, .. }) => lit.trim().parse::<i64>().ok(),
-                    _ => None,
-                };
-                if int("num_copies").is_some_and(|k| k <= 0) {
-                    return Err("num_copies must be positive".into());
-                }
-                if int("static_upper_bound_bytes").is_some_and(|k| k <= 0) {
-                    return Err("static_upper_bound_bytes must be positive".into());
-                }
-                if crate::op::has_prop(op, "dynamic_shared_memory_scaling_bytes") != crate::op::has_prop(op, "dynamic_shared_memory_fixed_bytes") {
-                    return Err("dynamic_shared_memory_scaling_bytes and dynamic_shared_memory_fixed_bytes must both be present or both be absent".into());
-                }
-                if let Some(crate::Type::Shaped(s)) = op.ty.results.first()
-                    && !s.extras.iter().any(|a| a.to_string().replace(' ', "") == "#gpu.address_space<workgroup>")
-                {
-                    return Err("result memref must use #gpu.address_space<workgroup>".into());
-                }
-            }
-            "acc.predicate_region" => {
-                if let (Some(ir), Some(r)) = (v.ir(), op.regions.first()) {
-                    match ir.blocks(*r).first() {
-                        None => return Err("region needs to have at least one block".into()),
-                        Some(b) if !ir.node(*b).args.is_empty() => return Err("region cannot have any arguments".into()),
-                        _ => {}
-                    }
-                }
-                if !v.parents().iter().any(|p| p.name == "acc.compute_region") {
-                    return Err("must be nested within an acc.compute_region operation".into());
-                }
-            }
-            "acc.loop" => {
-                if let (Some(ir), Some(r)) = (v.ir(), op.regions.first())
-                    && let Some(b) = ir.blocks(*r).first()
-                    && let Some(y) = ir.node(*b).ops.last()
-                    && y.name == "acc.yield"
-                    && y.operands.len() != op.results.len()
-                {
-                    return Err(alloc::format!(
-                        "along control flow edge from Operation acc.yield to Operation acc.loop: region branch point has {} operands, but region successor needs {} inputs",
-                        y.operands.len(),
-                        op.results.len()
-                    ));
-                }
-            }
-            _ => {}
-        }
+        
         let why = match &*op.name {
             "acc.host_data" => "at least one operand must appear on the host_data operation",
             "acc.enter_data" => "at least one operand must be present in dataOperands on the enter data operation",

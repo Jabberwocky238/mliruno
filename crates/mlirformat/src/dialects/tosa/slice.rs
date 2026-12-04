@@ -1,12 +1,14 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use super::_verify::Tosa as Rules;
+use alloc::format;
 
 /// `tosa.slice`: Slice operator.
 ///
 /// Extracts a slice of input1, beginning at the start coordinates,
 /// and extending for size elements in each direction.
 /// No data conversion happens during a slice operation.
-#[mlir::op("tosa.slice", format = "$input1 `,` $start `,` $size attr-dict `:` functional-type($input1 $start $size, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Any, K::Any], results = [K::Tensor]), types("input1" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::Rank(Cmp::Ge, 1)])]), "start" = Tp::Dialect("tosa.shape"), "size" = Tp::Dialect("tosa.shape"), "output" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::Rank(Cmp::Ge, 1)])])))]
+#[mlir::op("tosa.slice", format = "$input1 `,` $start `,` $size attr-dict `:` functional-type($input1 $start $size, $output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable, TosaOp, TosaResolvableShapeOperands), effects(), kinds(operands = [K::Tensor, K::Any, K::Any], results = [K::Tensor]), types("input1" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::Rank(Cmp::Ge, 1)])]), "start" = Tp::Dialect("tosa.shape"), "size" = Tp::Dialect("tosa.shape"), "output" = Tp::Or(&[Tp::UnrankedTensor, Tp::And(&[Tp::RankedTensor, Tp::DimsNonZero, Tp::Rank(Cmp::Ge, 1)])])), verifier)]
 pub struct SliceOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,
@@ -20,6 +22,32 @@ pub struct SliceOp<'a> {
     #[dtype(strip = "tosa.shape")]
     pub size_ty: Type<'a>,
     pub output: Type<'a>,
+}
+
+impl crate::VerifyOp for SliceOp<'_> {
+    fn verify(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != op.results.len() {
+                        return Ok(());
+                    }
+            let (ins, out) = (&op.ty.inputs, op.ty.results.first());
+            let dims = |i: usize| ins.get(i).and_then(Rules::dims);
+            let starts = op.operands.get(1).and_then(|x| Rules::const_ints(v, *x));
+            let sizes = op.operands.get(2).and_then(|x| Rules::const_ints(v, *x));
+            if let (Some(i), Some(st), Some(sz)) = (dims(0), starts, sizes)
+                && st.len() == i.len()
+                && sz.len() == i.len()
+            {
+                for (k, ((a, b), d)) in st.iter().zip(&sz).zip(&i).enumerate() {
+                    let (Some(d), true, true) = (d, *a != -1, *b != -1) else { continue };
+                    if a + b > *d {
+                        return Err(format!("start + size must be less than or equal to input dimension size, got start={a}, size={b} vs input dim size={d} at dimension {k}"));
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]
