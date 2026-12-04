@@ -2,10 +2,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use mlirformat::{arith, Attribute, FloatKind, Type};
+use mlircontext::{ApFloat, ApInt, Attribute, Const, Contains, FloatKind, OpId, Scalar, Type, ValueId, SSA};
+use mlirformat::arith;
 
-use crate::{Body, Fold, Folded, OpId, Rewriter, ValueId};
-use mlirformat::{ApFloat, ApInt, Const, Scalar};
+use crate::rewrite::{FoldResult, Folded, Operands};
 
 const EQ: i64 = 0;
 const NE: i64 = 1;
@@ -24,17 +24,7 @@ fn overflow(a: Option<&Attribute<'_>>) -> u8 {
     u8::from(body.contains("nsw")) | (u8::from(body.contains("nuw")) << 1)
 }
 
-fn overflow_attr<'a>(bits: u8) -> Attribute<'a> {
-    let body = match bits {
-        0 => "<none>",
-        1 => "<nsw>",
-        2 => "<nuw>",
-        _ => "<nsw, nuw>",
-    };
-    Attribute::dialect("arith.overflow", body)
-}
-
-pub(crate) fn float_layout(kind: FloatKind) -> Option<(u32, u32)> {
+pub(super) fn float_layout(kind: FloatKind) -> Option<(u32, u32)> {
     Some(match kind {
         FloatKind::F64 => (11, 52),
         FloatKind::F32 => (8, 23),
@@ -152,7 +142,7 @@ fn minmax(a: ApFloat, b: ApFloat, max: bool, nan_wins: bool) -> ApFloat {
 
 /// The arith ops with a folder
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ArithFold {
+pub(super) enum ArithFold {
     Constant,
     Addi,
     Subi,
@@ -207,81 +197,90 @@ enum ArithFold {
     MuluiExtended,
 }
 
-crate::patterns::canonicalize::op_folds!(implement_folds, Folder::fold_arith;
-    arith::Constant => ArithFold::Constant,
-    arith::AddI => ArithFold::Addi,
-    arith::SubI => ArithFold::Subi,
-    arith::MulI => ArithFold::Muli,
-    arith::DivUI => ArithFold::Divui,
-    arith::DivSI => ArithFold::Divsi,
-    arith::CeilDivUI => ArithFold::Ceildivui,
-    arith::CeilDivSI => ArithFold::Ceildivsi,
-    arith::FloorDivSI => ArithFold::Floordivsi,
-    arith::RemUI => ArithFold::Remui,
-    arith::RemSI => ArithFold::Remsi,
-    arith::AndI => ArithFold::Andi,
-    arith::OrI => ArithFold::Ori,
-    arith::XOrI => ArithFold::Xori,
-    arith::NegF => ArithFold::Negf,
-    arith::AddF => ArithFold::Addf,
-    arith::SubF => ArithFold::Subf,
-    arith::MaximumF => ArithFold::Maximumf,
-    arith::MinimumF => ArithFold::Minimumf,
-    arith::MaxNumF => ArithFold::Maxnumf,
-    arith::MinNumF => ArithFold::Minnumf,
-    arith::MaxSI => ArithFold::Maxsi,
-    arith::MaxUI => ArithFold::Maxui,
-    arith::MinSI => ArithFold::Minsi,
-    arith::MinUI => ArithFold::Minui,
-    arith::MulF => ArithFold::Mulf,
-    arith::DivF => ArithFold::Divf,
-    arith::FlushDenormals => ArithFold::FlushDenormals,
-    arith::ConvertF => ArithFold::Convertf,
-    arith::RemF => ArithFold::Remf,
-    arith::ExtUI => ArithFold::Extui,
-    arith::ExtSI => ArithFold::Extsi,
-    arith::TruncI => ArithFold::Trunci,
-    arith::ExtF => ArithFold::Extf,
-    arith::TruncF => ArithFold::Truncf,
-    arith::UIToFP => ArithFold::Uitofp,
-    arith::SIToFP => ArithFold::Sitofp,
-    arith::FPToUI => ArithFold::Fptoui,
-    arith::FPToSI => ArithFold::Fptosi,
-    arith::IndexCast => ArithFold::IndexCast,
-    arith::IndexCastUI => ArithFold::IndexCastui,
-    arith::Bitcast => ArithFold::Bitcast,
-    arith::CmpI => ArithFold::Cmpi,
-    arith::CmpF => ArithFold::Cmpf,
-    arith::Select => ArithFold::Select,
-    arith::ShLI => ArithFold::Shli,
-    arith::ShRUI => ArithFold::Shrui,
-    arith::ShRSI => ArithFold::Shrsi,
-    arith::AddUIExtended => ArithFold::AdduiExtended,
-    arith::SubUIExtended => ArithFold::SubuiExtended,
-    arith::MulSIExtended => ArithFold::MulsiExtended,
-    arith::MulUIExtended => ArithFold::MuluiExtended,
-);
 
-pub struct Folder<'x, 'a> {
-    pub b: &'x mut Body<'a>,
-    pub op: OpId,
-    pub c: &'x [Option<Attribute<'a>>],
+/// What arith's folds need of a registry: reading and setting properties by name (mlirformat's
+/// `Registry`), and the arith ops they look for among the definitions of their operands
+pub(super) trait ArithRegistry<'a>:
+    mlirformat::Registry<'a>
+    + Contains<arith::Constant<'a>>
+    + Contains<arith::AddI<'a>>
+    + Contains<arith::SubI<'a>>
+    + Contains<arith::MulI<'a>>
+    + Contains<arith::AndI<'a>>
+    + Contains<arith::XOrI<'a>>
+    + Contains<arith::NegF<'a>>
+    + Contains<arith::FlushDenormals<'a>>
+    + Contains<arith::ExtSI<'a>>
+    + Contains<arith::ExtUI<'a>>
+    + Contains<arith::ExtF<'a>>
+    + Contains<arith::TruncI<'a>>
+    + Contains<arith::TruncF<'a>>
+    + Contains<arith::IndexCast<'a>>
+    + Contains<arith::IndexCastUI<'a>>
+    + Contains<arith::CmpI<'a>>
+{
 }
 
-impl<'x, 'a> Folder<'x, 'a> {
+impl<'a, O> ArithRegistry<'a> for O where
+    O: mlirformat::Registry<'a>
+        + Contains<arith::Constant<'a>>
+        + Contains<arith::AddI<'a>>
+        + Contains<arith::SubI<'a>>
+        + Contains<arith::MulI<'a>>
+        + Contains<arith::AndI<'a>>
+        + Contains<arith::XOrI<'a>>
+        + Contains<arith::NegF<'a>>
+        + Contains<arith::FlushDenormals<'a>>
+        + Contains<arith::ExtSI<'a>>
+        + Contains<arith::ExtUI<'a>>
+        + Contains<arith::ExtF<'a>>
+        + Contains<arith::TruncI<'a>>
+        + Contains<arith::TruncF<'a>>
+        + Contains<arith::IndexCast<'a>>
+        + Contains<arith::IndexCastUI<'a>>
+        + Contains<arith::CmpI<'a>>
+{
+}
+
+/// The fold of one arith op: the IR, the op, the constant values of its operands
+pub(super) struct Folder<'x, 'a, O> {
+    pub ssa: &'x mut SSA<'a, O>,
+    pub op: OpId,
+    pub c: Operands<'x, 'a>,
+}
+
+impl<'x, 'a, O: ArithRegistry<'a>> Folder<'x, 'a, O> {
+    /// The op defining `v`, if it is a `T`
+    fn def_of<T>(&self, v: ValueId) -> Option<OpId>
+    where
+        O: Contains<T>,
+    {
+        self.ssa.defining_op(v).filter(|d| self.ssa.is::<T>(*d))
+    }
+
+    /// The property `name` of op `op`
+    fn prop_of(&self, op: OpId, name: &str) -> Option<Attribute<'a>> {
+        mlirformat::Registry::prop(self.ssa.op(op), name)
+    }
+
+    /// The value of `v` if an `arith.constant` defines it
+    fn constant_of(&self, v: ValueId) -> Option<Attribute<'a>> {
+        self.def_of::<arith::Constant<'a>>(v).and_then(|d| self.ssa.get::<arith::Constant<'a>>(d)).map(|c| c.value.clone())
+    }
+
     fn v(&self, i: usize) -> ValueId {
-        self.b[self.op].operands()[i]
+        self.ssa.operand(self.op, i)
     }
 
     fn res(&self) -> ValueId {
-        self.b[self.op].results[0]
+        self.ssa.result(self.op, 0)
     }
 
-    pub(crate) fn ty(&self) -> Type<'a> {
-        self.b[self.res()].ty.clone()
+    pub(super) fn ty(&self) -> Type<'a> {
+        self.ssa.value_type(self.res()).clone()
     }
 
-    pub(crate) fn cst(&self, i: usize) -> Option<Const<'a>> {
+    pub(super) fn cst(&self, i: usize) -> Option<Const<'a>> {
         self.c.get(i)?.as_ref().and_then(|a| Const::try_from(a).ok())
     }
 
@@ -306,15 +305,15 @@ impl<'x, 'a> Folder<'x, 'a> {
     }
 
     fn prop(&self, name: &str) -> Option<Attribute<'a>> {
-        self.b[self.op].get(name)
+        self.prop_of(self.op, name)
     }
 
     /// The `arith.extsi` (`signed`) or `arith.extui` defining operand `i`
     fn ext(&self, i: usize, signed: bool) -> Option<OpId> {
-        if signed { self.b.def_of::<arith::ExtSI>(self.v(i)) } else { self.b.def_of::<arith::ExtUI>(self.v(i)) }
+        if signed { self.def_of::<arith::ExtSI<'a>>(self.v(i)) } else { self.def_of::<arith::ExtUI<'a>>(self.v(i)) }
     }
 
-    pub(crate) fn binary(&self, ty: Option<Type<'a>>, f: impl Fn(Scalar, Scalar) -> Option<Scalar>) -> Option<Attribute<'a>> {
+    pub(super) fn binary(&self, ty: Option<Type<'a>>, f: impl Fn(Scalar, Scalar) -> Option<Scalar>) -> Option<Attribute<'a>> {
         for i in 0..2 {
             if self.poison(i) {
                 return self.c[i].clone();
@@ -330,29 +329,29 @@ impl<'x, 'a> Folder<'x, 'a> {
         Some(Const { ty, values, elements: l.elements }.into())
     }
 
-    fn int_binary(&self, f: impl Fn(ApInt, ApInt) -> Option<ApInt>) -> Fold<'a> {
+    fn int_binary(&self, f: impl Fn(ApInt, ApInt) -> Option<ApInt>) -> FoldResult<'a> {
         self.binary(None, |a, b| Some(Scalar::Int(f(a.int()?, b.int()?)?))).map(Folded::Attr).into()
     }
 
-    fn float_binary(&self, f: impl Fn(ApFloat, ApFloat) -> ApFloat) -> Fold<'a> {
+    fn float_binary(&self, f: impl Fn(ApFloat, ApFloat) -> ApFloat) -> FoldResult<'a> {
         self.binary(None, |a, b| Some(Scalar::Float(f(a.float()?, b.float()?)))).map(Folded::Attr).into()
     }
 
-    pub(crate) fn unary(&self, ty: Type<'a>, f: impl Fn(Scalar) -> Option<Scalar>) -> Fold<'a> {
+    pub(super) fn unary(&self, ty: Type<'a>, f: impl Fn(Scalar) -> Option<Scalar>) -> FoldResult<'a> {
         if self.poison(0) {
             return self.c[0].clone().map(Folded::Attr).into();
         }
-        let Some(c) = self.cst(0) else { return Fold::Failed };
+        let Some(c) = self.cst(0) else { return FoldResult::Failed };
         let elem = ty.element_type().clone();
         let ty = if c.elements { ty } else { elem };
         c.map(ty, f).map(|c| Folded::Attr(c.into())).into()
     }
 
-    fn value(v: ValueId) -> Fold<'a> {
+    fn value(v: ValueId) -> FoldResult<'a> {
         Folded::Value(v).into()
     }
 
-    fn attr(a: Option<Attribute<'a>>) -> Fold<'a> {
+    fn attr(a: Option<Attribute<'a>>) -> FoldResult<'a> {
         a.map(Folded::Attr).into()
     }
 
@@ -363,7 +362,7 @@ impl<'x, 'a> Folder<'x, 'a> {
             t => Scalar::Int(ApInt::zero(t.int_width()?.0)),
         };
         Some(match ty {
-            Type::Shaped(s) if s.kind != mlirformat::ShapedKind::MemRef => Const::splat(z, ty.clone()).into(),
+            Type::Shaped(s) if s.kind != mlircontext::ShapedKind::MemRef => Const::splat(z, ty.clone()).into(),
             Type::Shaped(_) => return None,
             t => Const::scalar(z, t.clone()).into(),
         })
@@ -371,21 +370,17 @@ impl<'x, 'a> Folder<'x, 'a> {
 
     fn bool_attr(ty: &Type<'a>, v: bool) -> Option<Attribute<'a>> {
         match ty {
-            Type::Shaped(s) if s.shape.as_ref().is_none_or(|d| d.contains(&mlirformat::Dim::Dynamic)) => None,
+            Type::Shaped(s) if s.shape.as_ref().is_none_or(|d| d.contains(&mlircontext::Dim::Dynamic)) => None,
             Type::Shaped(_) => Some(Const::splat(Scalar::Int(ApInt::new(1, i128::from(v))), ty.clone()).into()),
             _ => Some(Attribute::Bool(v)),
         }
     }
 
     fn width_of(&self, v: ValueId) -> Option<u32> {
-        self.b[v].ty.element_type().int_width().map(|w| w.0)
+        self.ssa.value_type(v).element_type().int_width().map(|w| w.0)
     }
 
-    fn fold_arith(b: &mut Body<'a>, op: OpId, c: &[Option<Attribute<'a>>], kind: ArithFold) -> Fold<'a> {
-        Folder { b, op, c }.fold(kind)
-    }
-
-    fn fold(&mut self, kind: ArithFold) -> Fold<'a> {
+        pub(super) fn fold(&mut self, kind: ArithFold) -> FoldResult<'a> {
         match kind {
             ArithFold::Constant => Self::attr(self.prop("value")),
             ArithFold::Addi => self.addi(),
@@ -443,8 +438,8 @@ impl<'x, 'a> Folder<'x, 'a> {
             ArithFold::Ori => self.ori(),
             ArithFold::Xori => self.xori(),
             ArithFold::Negf => {
-                if let Some(inner) = self.b.def_of::<arith::NegF>(self.v(0)) {
-                    return Self::value(self.b[inner].operands()[0]);
+                if let Some(inner) = self.def_of::<arith::NegF<'a>>(self.v(0)) {
+                    return Self::value(self.ssa.operand(inner, 0));
                 }
                 let ty = self.ty();
                 self.unary(ty, |a| Some(Scalar::Float(a.float()?.neg())))
@@ -490,8 +485,8 @@ impl<'x, 'a> Folder<'x, 'a> {
                 self.rounded_binary(Rounded::Div)
             }
             ArithFold::FlushDenormals => {
-                if let Some(inner) = self.b.def_of::<arith::FlushDenormals>(self.v(0)) {
-                    return Self::value(self.b[inner].results[0]);
+                if let Some(inner) = self.def_of::<arith::FlushDenormals<'a>>(self.v(0)) {
+                    return Self::value(self.ssa.result(inner, 0));
                 }
                 let ty = self.ty();
                 self.unary(ty, |a| {
@@ -502,14 +497,14 @@ impl<'x, 'a> Folder<'x, 'a> {
             ArithFold::Convertf => self.float_convert(),
             ArithFold::Remf => self.float_binary(|a, b| a.binary(b, |x, y| x % y, |x, y| x % y)),
             ArithFold::Extui | ArithFold::Extsi => {
-                let same = if kind == ArithFold::Extsi { self.b.def_of::<arith::ExtSI>(self.v(0)) } else { self.b.def_of::<arith::ExtUI>(self.v(0)) };
+                let same = if kind == ArithFold::Extsi { self.def_of::<arith::ExtSI<'a>>(self.v(0)) } else { self.def_of::<arith::ExtUI<'a>>(self.v(0)) };
                 if let Some(inner) = same {
-                    let src = self.b[inner].operands()[0];
-                    self.b.set_operand(self.op, 0, src);
+                    let src = self.ssa.operand(inner, 0);
+                    self.ssa.set_operand(self.op, 0, src);
                     return Self::value(self.res());
                 }
                 let ty = self.ty();
-                let Some(w) = ty.element_type().int_width().map(|w| w.0) else { return Fold::Failed };
+                let Some(w) = ty.element_type().int_width().map(|w| w.0) else { return FoldResult::Failed };
                 let signed = kind == ArithFold::Extsi;
                 self.unary(ty, move |a| Some(Scalar::Int(if signed { a.int()?.sext(w) } else { a.int()?.zext(w) })))
             }
@@ -518,7 +513,7 @@ impl<'x, 'a> Folder<'x, 'a> {
             ArithFold::Truncf => self.truncf(),
             ArithFold::Uitofp | ArithFold::Sitofp => {
                 let ty = self.ty();
-                let Type::Float(k) = *ty.element_type() else { return Fold::Failed };
+                let Type::Float(k) = *ty.element_type() else { return FoldResult::Failed };
                 let signed = kind == ArithFold::Sitofp;
                 self.unary(ty, move |a| {
                     let i = a.int()?;
@@ -534,7 +529,7 @@ impl<'x, 'a> Folder<'x, 'a> {
             }
             ArithFold::Fptoui | ArithFold::Fptosi => {
                 let ty = self.ty();
-                let Some(w) = ty.element_type().int_width().map(|w| w.0) else { return Fold::Failed };
+                let Some(w) = ty.element_type().int_width().map(|w| w.0) else { return FoldResult::Failed };
                 let signed = kind == ArithFold::Fptosi;
                 self.unary(ty, move |a| {
                     let x = a.float()?.to_f64();
@@ -560,15 +555,15 @@ impl<'x, 'a> Folder<'x, 'a> {
                         Some(Scalar::Int(if signed { i.sext(w.max(i.width)).trunc(w) } else { i.zext(w.max(i.width)).trunc(w) }))
                     });
                 }
-                let same = if signed { self.b.def_of::<arith::IndexCast>(self.v(0)) } else { self.b.def_of::<arith::IndexCastUI>(self.v(0)) };
+                let same = if signed { self.def_of::<arith::IndexCast<'a>>(self.v(0)) } else { self.def_of::<arith::IndexCastUI<'a>>(self.v(0)) };
                 if let Some(inner) = same {
-                    let x = self.b[inner].operands()[0];
+                    let x = self.ssa.operand(inner, 0);
                     let width = |t: &Type<'_>| t.element_type().int_width().map_or(64, |w| w.0);
-                    if self.b[x].ty == ty && width(&self.b[self.b[inner].results[0]].ty) >= width(&self.b[x].ty) {
+                    if *self.ssa.value_type(x) == ty && width(self.ssa.value_type(self.ssa.result(inner, 0))) >= width(self.ssa.value_type(x)) {
                         return Self::value(x);
                     }
                 }
-                Fold::Failed
+                FoldResult::Failed
             }
             ArithFold::Bitcast => self.bitcast(),
             ArithFold::Cmpi => self.cmpi(),
@@ -580,7 +575,7 @@ impl<'x, 'a> Folder<'x, 'a> {
                 if r.is_some_and(ApFloat::is_nan) {
                     l = r;
                 }
-                let (Some(l), Some(r), Some(p)) = (l, r, pred_of(self.prop("predicate").as_ref())) else { return Fold::Failed };
+                let (Some(l), Some(r), Some(p)) = (l, r, pred_of(self.prop("predicate").as_ref())) else { return FoldResult::Failed };
                 Self::attr(Some(Attribute::Bool(cmpf(p, l, r))))
             }
             ArithFold::Select => self.select(),
@@ -606,24 +601,24 @@ impl<'x, 'a> Folder<'x, 'a> {
         }
     }
 
-    fn addi(&mut self) -> Fold<'a> {
+    fn addi(&mut self) -> FoldResult<'a> {
         if self.zero(1) {
             return Self::value(self.v(0));
         }
-        if let Some(sub) = self.b.def_of::<arith::SubI>(self.v(0))
-            && self.v(1) == self.b[sub].operands()[1]
+        if let Some(sub) = self.def_of::<arith::SubI<'a>>(self.v(0))
+            && self.v(1) == self.ssa.operand(sub, 1)
         {
-            return Self::value(self.b[sub].operands()[0]);
+            return Self::value(self.ssa.operand(sub, 0));
         }
-        if let Some(sub) = self.b.def_of::<arith::SubI>(self.v(1))
-            && self.v(0) == self.b[sub].operands()[1]
+        if let Some(sub) = self.def_of::<arith::SubI<'a>>(self.v(1))
+            && self.v(0) == self.ssa.operand(sub, 1)
         {
-            return Self::value(self.b[sub].operands()[0]);
+            return Self::value(self.ssa.operand(sub, 0));
         }
         self.int_binary(|a, b| Some(a.add(b)))
     }
 
-    fn subi(&mut self) -> Fold<'a> {
+    fn subi(&mut self) -> FoldResult<'a> {
         if self.v(0) == self.v(1) {
             let ty = self.ty();
             let dynamic = matches!(&ty, Type::Shaped(_)) && ty.element_count().is_none();
@@ -634,13 +629,13 @@ impl<'x, 'a> Folder<'x, 'a> {
         if self.zero(1) {
             return Self::value(self.v(0));
         }
-        if let Some(sub) = self.b.def_of::<arith::SubI>(self.v(1))
-            && self.b[sub].operands()[0] == self.v(0)
+        if let Some(sub) = self.def_of::<arith::SubI<'a>>(self.v(1))
+            && self.ssa.operand(sub, 0) == self.v(0)
         {
-            return Self::value(self.b[sub].operands()[1]);
+            return Self::value(self.ssa.operand(sub, 1));
         }
-        if let Some(add) = self.b.def_of::<arith::AddI>(self.v(0)) {
-            let (x, y) = (self.b[add].operands()[0], self.b[add].operands()[1]);
+        if let Some(add) = self.def_of::<arith::AddI<'a>>(self.v(0)) {
+            let (x, y) = (self.ssa.operand(add, 0), self.ssa.operand(add, 1));
             if self.v(1) == y {
                 return Self::value(x);
             }
@@ -651,14 +646,14 @@ impl<'x, 'a> Folder<'x, 'a> {
         self.int_binary(|a, b| Some(a.sub(b)))
     }
 
-    fn div(&mut self, signed: bool) -> Fold<'a> {
+    fn div(&mut self, signed: bool) -> FoldResult<'a> {
         if self.one(1) {
             return Self::value(self.v(0));
         }
-        if let Some(mul) = self.b.def_of::<arith::MulI>(self.v(0)) {
+        if let Some(mul) = self.def_of::<arith::MulI<'a>>(self.v(0)) {
             let need = if signed { 1 } else { 2 };
-            if overflow(self.b[mul].get("overflowFlags").as_ref()) & need == need {
-                let (x, y) = (self.b[mul].operands()[0], self.b[mul].operands()[1]);
+            if overflow(self.prop_of(mul, "overflowFlags").as_ref()) & need == need {
+                let (x, y) = (self.ssa.operand(mul, 0), self.ssa.operand(mul, 1));
                 if x == self.v(1) {
                     return Self::value(y);
                 }
@@ -710,7 +705,7 @@ impl<'x, 'a> Folder<'x, 'a> {
         (!ov).then_some(res)
     }
 
-    fn andi(&mut self) -> Fold<'a> {
+    fn andi(&mut self) -> FoldResult<'a> {
         if self.zero(1) {
             return Self::value(self.v(1));
         }
@@ -718,24 +713,24 @@ impl<'x, 'a> Folder<'x, 'a> {
             return Self::value(self.v(0));
         }
         for (x, other) in [(0, 1), (1, 0)] {
-            if let Some(xor) = self.b.def_of::<arith::XOrI>(self.v(other))
-                && self.b[xor].operands()[0] == self.v(x)
-                && self.b.constant_of(self.b[xor].operands()[1]).and_then(|a| Const::try_from(&a).ok()).and_then(|c| c.as_int()).is_some_and(ApInt::is_all_ones)
+            if let Some(xor) = self.def_of::<arith::XOrI<'a>>(self.v(other))
+                && self.ssa.operand(xor, 0) == self.v(x)
+                && self.constant_of(self.ssa.operand(xor, 1)).and_then(|a| Const::try_from(&a).ok()).and_then(|c| c.as_int()).is_some_and(ApInt::is_all_ones)
             {
                 return Self::attr(Self::zero_attr(&self.ty()));
             }
         }
         for (prev, other) in [(0, 1), (1, 0)] {
-            if let Some(p) = self.b.def_of::<arith::AndI>(self.v(prev))
-                && self.b[p].operands().contains(&self.v(other))
+            if let Some(p) = self.def_of::<arith::AndI<'a>>(self.v(prev))
+                && self.ssa.operands(p).contains(&self.v(other))
             {
-                return Self::value(self.b[p].results[0]);
+                return Self::value(self.ssa.result(p, 0));
             }
         }
         self.int_binary(|a, b| Some(a.and(b)))
     }
 
-    fn ori(&mut self) -> Fold<'a> {
+    fn ori(&mut self) -> FoldResult<'a> {
         if let Some(r) = self.int(1) {
             if r.is_zero() {
                 return Self::value(self.v(0));
@@ -745,17 +740,17 @@ impl<'x, 'a> Folder<'x, 'a> {
             }
         }
         for (x, other) in [(0, 1), (1, 0)] {
-            if let Some(xor) = self.b.def_of::<arith::XOrI>(self.v(other))
-                && self.b[xor].operands()[0] == self.v(x)
-                && self.b.constant_of(self.b[xor].operands()[1]).and_then(|a| Const::try_from(&a).ok()).and_then(|c| c.as_int()).is_some_and(ApInt::is_all_ones)
+            if let Some(xor) = self.def_of::<arith::XOrI<'a>>(self.v(other))
+                && self.ssa.operand(xor, 0) == self.v(x)
+                && self.constant_of(self.ssa.operand(xor, 1)).and_then(|a| Const::try_from(&a).ok()).and_then(|c| c.as_int()).is_some_and(ApInt::is_all_ones)
             {
-                return Self::value(self.b[xor].operands()[1]);
+                return Self::value(self.ssa.operand(xor, 1));
             }
         }
         self.int_binary(|a, b| Some(a.or(b)))
     }
 
-    fn xori(&mut self) -> Fold<'a> {
+    fn xori(&mut self) -> FoldResult<'a> {
         if self.zero(1) {
             return Self::value(self.v(0));
         }
@@ -763,8 +758,8 @@ impl<'x, 'a> Folder<'x, 'a> {
             return Self::attr(Self::zero_attr(&self.ty()));
         }
         for (prev, other) in [(0, 1), (1, 0)] {
-            if let Some(p) = self.b.def_of::<arith::XOrI>(self.v(prev)) {
-                let (pl, pr) = (self.b[p].operands()[0], self.b[p].operands()[1]);
+            if let Some(p) = self.def_of::<arith::XOrI<'a>>(self.v(prev)) {
+                let (pl, pr) = (self.ssa.operand(p, 0), self.ssa.operand(p, 1));
                 if pr == self.v(other) {
                     return Self::value(pl);
                 }
@@ -776,7 +771,7 @@ impl<'x, 'a> Folder<'x, 'a> {
         self.int_binary(|a, b| Some(a.xor(b)))
     }
 
-    fn int_minmax(&mut self, kind: ArithFold) -> Fold<'a> {
+    fn int_minmax(&mut self, kind: ArithFold) -> FoldResult<'a> {
         if self.v(0) == self.v(1) {
             return Self::value(self.v(1));
         }
@@ -798,53 +793,53 @@ impl<'x, 'a> Folder<'x, 'a> {
         })
     }
 
-    fn trunci(&mut self) -> Fold<'a> {
+    fn trunci(&mut self) -> FoldResult<'a> {
         let res_w = self.width_of(self.res());
         for signed in [false, true] {
             if let Some(e) = self.ext(0, signed) {
-                let src = self.b[e].operands()[0];
+                let src = self.ssa.operand(e, 0);
                 let src_w = self.width_of(src);
                 if src_w > res_w {
-                    self.b.set_operand(self.op, 0, src);
+                    self.ssa.set_operand(self.op, 0, src);
                     return Self::value(self.res());
                 }
-                if self.b[src].ty.element_type() == self.ty().element_type() {
+                if self.ssa.value_type(src).element_type() == self.ty().element_type() {
                     return Self::value(src);
                 }
             }
         }
-        if let Some(t) = self.b.def_of::<arith::TruncI>(self.v(0)) {
-            let src = self.b[t].operands()[0];
-            self.b.set_operand(self.op, 0, src);
+        if let Some(t) = self.def_of::<arith::TruncI<'a>>(self.v(0)) {
+            let src = self.ssa.operand(t, 0);
+            self.ssa.set_operand(self.op, 0, src);
             return Self::value(self.res());
         }
         let ty = self.ty();
-        let Some(w) = res_w else { return Fold::Failed };
+        let Some(w) = res_w else { return FoldResult::Failed };
         self.unary(ty, move |a| Some(Scalar::Int(a.int()?.trunc(w))))
     }
 
     fn float_kind(&self, v: ValueId) -> Option<FloatKind> {
-        match self.b[v].ty.element_type() {
+        match self.ssa.value_type(v).element_type() {
             Type::Float(k) => Some(*k),
             _ => None,
         }
     }
 
-    fn extf(&mut self) -> Fold<'a> {
-        if let Some(t) = self.b.def_of::<arith::TruncF>(self.v(0)) {
-            let src = self.b[t].operands()[0];
-            if self.b[src].ty == self.ty() && fastmath_has(self.b[t].get("fastmath").as_ref(), &["contract"]) && fastmath_has(self.prop("fastmath").as_ref(), &["contract"]) {
+    fn extf(&mut self) -> FoldResult<'a> {
+        if let Some(t) = self.def_of::<arith::TruncF<'a>>(self.v(0)) {
+            let src = self.ssa.operand(t, 0);
+            if *self.ssa.value_type(src) == self.ty() && fastmath_has(self.prop_of(t, "fastmath").as_ref(), &["contract"]) && fastmath_has(self.prop("fastmath").as_ref(), &["contract"]) {
                 return Self::value(src);
             }
         }
         self.float_convert()
     }
 
-    fn float_convert(&self) -> Fold<'a> {
+    fn float_convert(&self) -> FoldResult<'a> {
         let ty = self.ty();
-        let Some(k) = self.float_kind(self.res()) else { return Fold::Failed };
+        let Some(k) = self.float_kind(self.res()) else { return FoldResult::Failed };
         self.unary(ty, move |a| {
-            if matches!(a, Scalar::Wide(_)) || mlirformat::WideFloat::wide(k) {
+            if matches!(a, Scalar::Wide(_)) || mlircontext::WideFloat::wide(k) {
                 return a.convert_float(k);
             }
             let f = a.float()?;
@@ -857,16 +852,16 @@ impl<'x, 'a> Folder<'x, 'a> {
         })
     }
 
-    fn truncf(&mut self) -> Fold<'a> {
-        if let Some(e) = self.b.def_of::<arith::ExtF>(self.v(0)) {
-            let src = self.b[e].operands()[0];
-            let (s, mid, res) = (self.float_kind(src), self.float_kind(self.b[e].results[0]), self.float_kind(self.res()));
+    fn truncf(&mut self) -> FoldResult<'a> {
+        if let Some(e) = self.def_of::<arith::ExtF<'a>>(self.v(0)) {
+            let src = self.ssa.operand(e, 0);
+            let (s, mid, res) = (self.float_kind(src), self.float_kind(self.ssa.result(e, 0)), self.float_kind(self.res()));
             if let (Some(s), Some(mid), Some(res)) = (s, mid, res)
                 && representable_by(s, mid)
             {
                 let (sw, rw) = (Type::Float(s).bit_width(), Type::Float(res).bit_width());
                 if sw > rw {
-                    self.b.set_operand(self.op, 0, src);
+                    self.ssa.set_operand(self.op, 0, src);
                     return Self::value(self.res());
                 }
                 if s == res {
@@ -877,15 +872,15 @@ impl<'x, 'a> Folder<'x, 'a> {
         self.float_convert()
     }
 
-    fn bitcast(&self) -> Fold<'a> {
+    fn bitcast(&self) -> FoldResult<'a> {
         let ty = self.ty();
-        let Some(a) = self.c[0].as_ref() else { return Fold::Failed };
+        let Some(a) = self.c[0].as_ref() else { return FoldResult::Failed };
         if a.is_poison() && !matches!(ty, Type::Shaped(_)) {
             return Self::attr(Some(a.clone()));
         }
-        let Ok(c) = Const::try_from(a) else { return Fold::Failed };
+        let Ok(c) = Const::try_from(a) else { return FoldResult::Failed };
         if !c.elements && matches!(ty, Type::Shaped(_)) {
-            return Fold::Failed;
+            return FoldResult::Failed;
         }
         let elem = ty.element_type().clone();
         let target = if c.elements { ty.clone() } else { elem.clone() };
@@ -904,32 +899,32 @@ impl<'x, 'a> Folder<'x, 'a> {
         .into()
     }
 
-    fn cmpi(&mut self) -> Fold<'a> {
-        let Some(pred) = pred_of(self.prop("predicate").as_ref()) else { return Fold::Failed };
+    fn cmpi(&mut self) -> FoldResult<'a> {
+        let Some(pred) = pred_of(self.prop("predicate").as_ref()) else { return FoldResult::Failed };
         let ty = self.ty();
         if self.v(0) == self.v(1) {
             return Self::attr(Self::bool_attr(&ty, matches!(pred, EQ | SLE | SGE | ULE | UGE)));
         }
         if self.zero(1) {
             for signed in [true, false] {
-                let src = self.ext(0, signed).map(|e| self.b[e].operands()[0]);
-                let width1 = src.is_some_and(|v| match &self.b[v].ty {
+                let src = self.ext(0, signed).map(|e| self.ssa.operand(e, 0));
+                let width1 = src.is_some_and(|v| match &self.ssa.value_type(v) {
                     Type::Integer { width: 1, .. } => true,
-                    Type::Shaped(s) if s.kind == mlirformat::ShapedKind::Vector => matches!(*s.elem, Type::Integer { width: 1, .. }),
+                    Type::Shaped(s) if s.kind == mlircontext::ShapedKind::Vector => matches!(*s.elem, Type::Integer { width: 1, .. }),
                     _ => false,
                 });
                 if let Some(e) = self.ext(0, signed)
                     && width1
                     && pred == NE
                 {
-                    return Self::value(self.b[e].operands()[0]);
+                    return Self::value(self.ssa.operand(e, 0));
                 }
             }
-            if self.width_of(self.v(0)) == Some(1) && matches!(self.b[self.v(0)].ty.element_type(), Type::Integer { .. }) && pred == NE {
+            if self.width_of(self.v(0)) == Some(1) && matches!(self.ssa.value_type(self.v(0)).element_type(), Type::Integer { .. }) && pred == NE {
                 return Self::value(self.v(0));
             }
         }
-        if self.one(1) && self.width_of(self.v(0)) == Some(1) && matches!(self.b[self.v(0)].ty.element_type(), Type::Integer { .. }) && pred == EQ {
+        if self.one(1) && self.width_of(self.v(0)) == Some(1) && matches!(self.ssa.value_type(self.v(0)).element_type(), Type::Integer { .. }) && pred == EQ {
             return Self::value(self.v(0));
         }
         if self.c[0].is_some() && self.c[1].is_none() {
@@ -945,16 +940,20 @@ impl<'x, 'a> Folder<'x, 'a> {
                 p => p,
             };
             let (l, r) = (self.v(0), self.v(1));
-            self.b[self.op].set("predicate", Attribute::i64(swapped));
-            self.b.set_operands(self.op, vec![r, l]);
+            if let Some(cmp) = self.ssa.get_mut::<arith::CmpI<'a>>(self.op) {
+                // a predicate it does not know is dropped by set_prop: the op keeps its own
+                let _ = mlirformat::Op::set_prop(cmp, "predicate", Some(Attribute::i64(swapped)));
+            }
+            self.ssa.set_operand(self.op, 0, r);
+            self.ssa.set_operand(self.op, 1, l);
             return Self::value(self.res());
         }
-        let Some(lhs) = self.cst(0) else { return Fold::Failed };
+        let Some(lhs) = self.cst(0) else { return FoldResult::Failed };
         let i1 = lhs.ty.with_element(Type::I1);
         self.binary(Some(i1), |a, b| Some(Scalar::Int(ApInt::new(1, i128::from(cmpi(pred, a.int()?, b.int()?)))))).map(Folded::Attr).into()
     }
 
-    fn select(&mut self) -> Fold<'a> {
+    fn select(&mut self) -> FoldResult<'a> {
         let (cond, t, f) = (self.v(0), self.v(1), self.v(2));
         if t == f {
             return Self::value(t);
@@ -971,86 +970,86 @@ impl<'x, 'a> Folder<'x, 'a> {
         if self.poison(2) {
             return Self::value(t);
         }
-        if matches!(self.ty(), Type::Integer { width: 1, signedness: mlirformat::Signedness::Signless }) && self.one(1) && self.zero(2) {
+        if matches!(self.ty(), Type::Integer { width: 1, signedness: mlircontext::Signedness::Signless }) && self.one(1) && self.zero(2) {
             return Self::value(cond);
         }
-        if let Some(cmp) = self.b.def_of::<arith::CmpI>(cond)
-            && let Some(p @ (EQ | NE)) = pred_of(self.b[cmp].get("predicate").as_ref())
+        if let Some(cmp) = self.def_of::<arith::CmpI<'a>>(cond)
+            && let Some(p @ (EQ | NE)) = pred_of(self.prop_of(cmp, "predicate").as_ref())
         {
-            let (cl, cr) = (self.b[cmp].operands()[0], self.b[cmp].operands()[1]);
+            let (cl, cr) = (self.ssa.operand(cmp, 0), self.ssa.operand(cmp, 1));
             if (cl == t && cr == f) || (cr == t && cl == f) {
                 return Self::value(if p == NE { t } else { f });
             }
         }
-        let (Some(c), Some(l), Some(r)) = (self.cst(0), self.cst(1), self.cst(2)) else { return Fold::Failed };
+        let (Some(c), Some(l), Some(r)) = (self.cst(0), self.cst(1), self.cst(2)) else { return FoldResult::Failed };
         if !(c.elements && l.elements && r.elements) {
-            return Fold::Failed;
+            return FoldResult::Failed;
         }
         let n = l.ty.element_count().unwrap_or(1);
         let values = (0..n).map(|i| if c.at(i).int().is_some_and(|b| !b.is_zero()) { l.at(i) } else { r.at(i) }).collect();
         Self::attr(Some(Const { ty: l.ty.clone(), values, elements: true }.into()))
     }
 
-    fn addui_extended(&mut self) -> Fold<'a> {
-        let overflow_ty = self.b[self.b[self.op].results[1]].ty.clone();
+    fn addui_extended(&mut self) -> FoldResult<'a> {
+        let overflow_ty = self.ssa.value_type(self.ssa.result(self.op, 1)).clone();
         if self.zero(1) {
-            let Some(z) = Self::zero_attr(&overflow_ty) else { return Fold::Failed };
-            return Fold::Results(vec![Folded::Value(self.v(0)), Folded::Attr(z)]);
+            let Some(z) = Self::zero_attr(&overflow_ty) else { return FoldResult::Failed };
+            return FoldResult::Results(vec![Folded::Value(self.v(0)), Folded::Attr(z)]);
         }
-        let Some(sum) = self.binary(None, |a, b| Some(Scalar::Int(a.int()?.add(b.int()?)))) else { return Fold::Failed };
+        let Some(sum) = self.binary(None, |a, b| Some(Scalar::Int(a.int()?.add(b.int()?)))) else { return FoldResult::Failed };
         if sum.is_poison() {
-            return Fold::Results(vec![Folded::Attr(sum.clone()), Folded::Attr(sum)]);
+            return FoldResult::Results(vec![Folded::Attr(sum.clone()), Folded::Attr(sum)]);
         }
-        let (Ok(s), Some(l)) = (Const::try_from(&sum), self.cst(0)) else { return Fold::Failed };
+        let (Ok(s), Some(l)) = (Const::try_from(&sum), self.cst(0)) else { return FoldResult::Failed };
         let i1 = s.ty.with_element(Type::I1);
         let n = s.values.len().max(l.values.len());
         let values = (0..n).map(|i| Scalar::Int(ApInt::new(1, i128::from(s.at(i).int().zip(l.at(i).int()).is_some_and(|(x, y)| x.ucmp(y) == Ordering::Less))))).collect();
-        Fold::Results(vec![Folded::Attr(sum), Folded::Attr(Const { ty: i1, values, elements: s.elements }.into())])
+        FoldResult::Results(vec![Folded::Attr(sum), Folded::Attr(Const { ty: i1, values, elements: s.elements }.into())])
     }
 
-    fn subui_extended(&mut self) -> Fold<'a> {
-        let borrow_ty = self.b[self.b[self.op].results[1]].ty.clone();
+    fn subui_extended(&mut self) -> FoldResult<'a> {
+        let borrow_ty = self.ssa.value_type(self.ssa.result(self.op, 1)).clone();
         if self.zero(1) {
-            let Some(z) = Self::zero_attr(&borrow_ty) else { return Fold::Failed };
-            return Fold::Results(vec![Folded::Value(self.v(0)), Folded::Attr(z)]);
+            let Some(z) = Self::zero_attr(&borrow_ty) else { return FoldResult::Failed };
+            return FoldResult::Results(vec![Folded::Value(self.v(0)), Folded::Attr(z)]);
         }
         if self.v(0) == self.v(1) {
-            let diff_ty = self.b[self.b[self.op].results[0]].ty.clone();
-            let (Some(d), Some(z)) = (Self::zero_attr(&diff_ty), Self::zero_attr(&borrow_ty)) else { return Fold::Failed };
-            return Fold::Results(vec![Folded::Attr(d), Folded::Attr(z)]);
+            let diff_ty = self.ssa.value_type(self.ssa.result(self.op, 0)).clone();
+            let (Some(d), Some(z)) = (Self::zero_attr(&diff_ty), Self::zero_attr(&borrow_ty)) else { return FoldResult::Failed };
+            return FoldResult::Results(vec![Folded::Attr(d), Folded::Attr(z)]);
         }
-        let Some(diff) = self.binary(None, |a, b| Some(Scalar::Int(a.int()?.sub(b.int()?)))) else { return Fold::Failed };
+        let Some(diff) = self.binary(None, |a, b| Some(Scalar::Int(a.int()?.sub(b.int()?)))) else { return FoldResult::Failed };
         if diff.is_poison() {
-            return Fold::Results(vec![Folded::Attr(diff.clone()), Folded::Attr(diff)]);
+            return FoldResult::Results(vec![Folded::Attr(diff.clone()), Folded::Attr(diff)]);
         }
-        let Ok(d) = Const::try_from(&diff) else { return Fold::Failed };
+        let Ok(d) = Const::try_from(&diff) else { return FoldResult::Failed };
         let i1 = d.ty.with_element(Type::I1);
-        let Some(borrow) = self.binary(Some(i1), |a, b| Some(Scalar::Int(ApInt::new(1, i128::from(a.int()?.ucmp(b.int()?) == Ordering::Less))))) else { return Fold::Failed };
-        Fold::Results(vec![Folded::Attr(diff), Folded::Attr(borrow)])
+        let Some(borrow) = self.binary(Some(i1), |a, b| Some(Scalar::Int(ApInt::new(1, i128::from(a.int()?.ucmp(b.int()?) == Ordering::Less))))) else { return FoldResult::Failed };
+        FoldResult::Results(vec![Folded::Attr(diff), Folded::Attr(borrow)])
     }
 
-    fn rounded_binary(&self, kind: Rounded) -> Fold<'a> {
+    fn rounded_binary(&self, kind: Rounded) -> FoldResult<'a> {
         let mode = match self.prop("roundingmode").as_ref() {
             None => RoundingMode::NearestEven,
             Some(Attribute::Int { lit, .. }) => match lit.parse::<i64>().ok().and_then(|m| RoundingMode::try_from(m).ok()) {
                 Some(m) => m,
-                None => return Fold::Failed,
+                None => return FoldResult::Failed,
             },
-            Some(_) => return Fold::Failed,
+            Some(_) => return FoldResult::Failed,
         };
         self.binary(None, |a, b| Some(Scalar::Float(kind.apply(a.float()?, b.float()?, mode)?))).map(Folded::Attr).into()
     }
 
-    fn mul_extended(&mut self, signed: bool) -> Fold<'a> {
+    fn mul_extended(&mut self, signed: bool) -> FoldResult<'a> {
         if self.zero(1) {
             let z = self.c[1].clone().expect("constant");
-            return Fold::Results(vec![Folded::Attr(z.clone()), Folded::Attr(z)]);
+            return FoldResult::Results(vec![Folded::Attr(z.clone()), Folded::Attr(z)]);
         }
         if !signed && self.one(1) {
-            let Some(z) = Self::zero_attr(&self.b[self.v(0)].ty.clone()) else { return Fold::Failed };
-            return Fold::Results(vec![Folded::Value(self.v(0)), Folded::Attr(z)]);
+            let Some(z) = Self::zero_attr(&self.ssa.value_type(self.v(0)).clone()) else { return FoldResult::Failed };
+            return FoldResult::Results(vec![Folded::Value(self.v(0)), Folded::Attr(z)]);
         }
-        let Some(low) = self.binary(None, |a, b| Some(Scalar::Int(a.int()?.mul(b.int()?)))) else { return Fold::Failed };
+        let Some(low) = self.binary(None, |a, b| Some(Scalar::Int(a.int()?.mul(b.int()?)))) else { return FoldResult::Failed };
         let high = self.binary(None, |a, b| {
             let (a, b) = (a.int()?, b.int()?);
             let w = a.width;
@@ -1060,8 +1059,8 @@ impl<'x, 'a> Folder<'x, 'a> {
             let full = if signed { (a.signed() * b.signed()) >> w } else { ((a.unsigned() * b.unsigned()) >> w) as i128 };
             Some(Scalar::Int(ApInt::new(w, full)))
         });
-        let Some(high) = high else { return Fold::Failed };
-        Fold::Results(vec![Folded::Attr(low), Folded::Attr(high)])
+        let Some(high) = high else { return FoldResult::Failed };
+        FoldResult::Results(vec![Folded::Attr(low), Folded::Attr(high)])
     }
 }
 
@@ -1167,5 +1166,24 @@ impl Rounded {
             _ if r_inf => Some(nearest),
             _ => Some(nearest),
         }
+    }
+}
+
+/// Whether every value of float kind `a` is one of kind `b` (also in the legacy patterns, until they are ported)
+fn representable_by(a: FloatKind, b: FloatKind) -> bool {
+    use FloatKind::*;
+    let rank = |k: FloatKind| match k {
+        F16 => Some((5, 11)),
+        BF16 => Some((8, 8)),
+        TF32 => Some((8, 11)),
+        F32 => Some((8, 24)),
+        F64 => Some((11, 53)),
+        F80 => Some((15, 64)),
+        F128 => Some((15, 113)),
+        _ => None,
+    };
+    match (rank(a), rank(b)) {
+        (Some((ea, pa)), Some((eb, pb))) => ea <= eb && pa <= pb,
+        _ => a == b,
     }
 }

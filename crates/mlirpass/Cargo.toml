@@ -20,6 +20,8 @@ mlircontext = { version = "=0.1.6", default-features = false }
 # not forwarded from ours (SPEC): all of them, explicitly.
 mlirformat = { version = "=0.13.2", default-features = false, features = ["all-dialects"] }
 thiserror = { version = "2", default-features = false }
+# f64 trunc / ldexp / rint without std (arith's float folds; all exact).
+libm = "0.2"
 # What runs tasks: a pipeline runs on any `moremath::Executor`.
 moremath = { version = "=0.2.3", default-features = false, features = ["alloc"] }
 

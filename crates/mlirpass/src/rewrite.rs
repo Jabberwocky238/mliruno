@@ -731,8 +731,13 @@ pub fn try_fold<'a, O: Rewrites<'a>>(r: &mut Rewriter<'_, 'a, O>, op: OpId) -> b
 
 fn apply_fold<'a, O: Registry, M: Materialize<'a, O>>(r: &mut Rewriter<'_, 'a, O>, op: OpId, folds: Folds<'a>) -> bool {
     let results: Vec<ValueId> = r.ssa.results(op).to_vec();
-    if folds.len() != results.len() || folds.iter().zip(&results).all(|(f, v)| *f == Folded::Value(*v)) {
+    if folds.len() != results.len() {
         return false;
+    }
+    // its own results: it changed in place (upstream's fold returning the op's result)
+    if folds.iter().zip(&results).all(|(f, v)| *f == Folded::Value(*v)) {
+        r.changes.push(Change::Modified(op));
+        return true;
     }
     let saved = r.at.replace(At::Before(op));
     let mut with = Vec::with_capacity(folds.len());
