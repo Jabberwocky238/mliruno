@@ -16,7 +16,7 @@ use crate::ir::{
 };
 
 /// LLVM's `RecursionLimit`.
-const RECURSION: u32 = 3;
+pub(super) const RECURSION: u32 = 3;
 
 /// What simplification asks of: a function, its dominator tree, the instruction being
 /// simplified.
@@ -137,7 +137,7 @@ impl Query<'_> {
     }
 
     /// `a op b`, its operands those given (LLVM's `simplifyBinOp`).
-    fn bin(&self, op: BinOp, a: Value, b: Value, flags: Flags, depth: u32) -> Option<Value> {
+    pub(super) fn bin(&self, op: BinOp, a: Value, b: Value, flags: Flags, depth: u32) -> Option<Value> {
         let (mut a, mut b) = (a, b);
         // foldOrCommuteConstant
         if let (Some(x), Some(y)) = (konst(&a), konst(&b)) {

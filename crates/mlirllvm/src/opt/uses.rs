@@ -30,8 +30,27 @@ impl Uses {
         Uses { users, dead: vec![false; f.insts.len()], block }
     }
 
+    /// A new instruction `i`, in `b`: its operands gain it as a user.
+    pub fn insert(&mut self, f: &Function, i: InstId, b: BlockId) {
+        let n = f.insts.len();
+        self.users.resize(n, Vec::new());
+        self.dead.resize(n, false);
+        self.block.resize(n, None);
+        self.block[i.0 as usize] = Some(b);
+        for a in &f.inst(i).args {
+            if let Value::Inst(d) = a {
+                self.users[d.0 as usize].push(i);
+            }
+        }
+    }
+
+    /// How many operands (left) are `i`.
+    pub fn count(&self, i: InstId) -> usize {
+        self.users[i.0 as usize].iter().filter(|u| !self.dead[u.0 as usize]).count()
+    }
+
     pub fn is_dead(&self, i: InstId) -> bool {
-        self.dead[i.0 as usize]
+        self.dead.get(i.0 as usize).copied().unwrap_or(false)
     }
 
     pub fn block(&self, i: InstId) -> Option<BlockId> {
@@ -89,6 +108,11 @@ impl Uses {
 
     /// Removes `i` from its block.
     pub fn erase(&mut self, f: &mut Function, i: InstId) {
+        if self.dead.len() <= i.0 as usize {
+            self.users.resize(f.insts.len(), Vec::new());
+            self.dead.resize(f.insts.len(), false);
+            self.block.resize(f.insts.len(), None);
+        }
         if core::mem::replace(&mut self.dead[i.0 as usize], true) {
             return;
         }

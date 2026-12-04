@@ -8,8 +8,10 @@
 //! Not (yet): calls that only read or do not touch memory (a call is taken to read and write),
 //! `llvm.assume` / `invariant.start` / guards, target memory intrinsics.
 
+use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::hash::{Hash, Hasher};
 
 use super::dom::DomTree;
 use super::poison::Facts;
@@ -134,6 +136,10 @@ struct Cse<'a> {
     uses: Uses,
     /// LLVM's `AvailableValues`: an instruction, and the value an equal one is.
     values: Vec<(InstId, Value)>,
+    /// The indices in `values` of each [`Cse::bucket`], oldest first.
+    buckets: BTreeMap<u64, Vec<usize>>,
+    /// Each value's bucket, as when it was added.
+    keys: Vec<u64>,
     /// LLVM's `AvailableLoads`: an address, and what is there.
     loads: Vec<(Value, LoadValue)>,
     /// LLVM's `AvailableGEPs`: a `getelementptr`, its constant offset, and the value it is.
@@ -151,7 +157,7 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
             children[d.0 as usize].push(b);
         }
     }
-    let mut cse = Cse { dt: &dt, layout, uses: Uses::of(f), values: Vec::new(), loads: Vec::new(), geps: Vec::new(), generation: 0, changed: false };
+    let mut cse = Cse { dt: &dt, layout, uses: Uses::of(f), values: Vec::new(), buckets: BTreeMap::new(), keys: Vec::new(), loads: Vec::new(), geps: Vec::new(), generation: 0, changed: false };
     // a node, the scopes' sizes to go back to, the generation its children start at, the
     // children left
     struct Node {
@@ -178,7 +184,7 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
             stack.push(node);
         } else {
             let (v, l, g) = top.scopes;
-            cse.values.truncate(v);
+            cse.pop_values(v);
             cse.loads.truncate(l);
             cse.geps.truncate(g);
             stack.pop();
@@ -279,7 +285,63 @@ impl Cse<'_> {
     }
 
     fn lookup_value(&self, f: &Function, i: InstId) -> Option<Value> {
-        self.values.iter().rev().find(|(k, _)| self.equal(f, *k, i)).map(|(_, v)| v.clone())
+        let list = self.buckets.get(&self.bucket(f, i))?;
+        list.iter().rev().map(|&n| &self.values[n]).find(|(k, _)| self.equal(f, *k, i)).map(|(_, v)| v.clone())
+    }
+
+    /// A hash equal instructions ([`Cse::equal`]) share: the operation, and the operands (as
+    /// a set where they may be swapped).
+    fn bucket(&self, f: &Function, i: InstId) -> u64 {
+        let inst = f.inst(i);
+        let one = |v: &Value| {
+            let mut h = Fnv::default();
+            v.hash(&mut h);
+            h.finish()
+        };
+        let mut h = Fnv::default();
+        core::mem::discriminant(&inst.op).hash(&mut h);
+        match &inst.op {
+            Op::Bin(b, _) => {
+                b.hash(&mut h);
+                h.write_u64(one(&inst.args[0]).wrapping_add(one(&inst.args[1])));
+            }
+            Op::ICmp(..) | Op::FCmp(..) => h.write_u64(one(&inst.args[0]).wrapping_add(one(&inst.args[1]))),
+            Op::Select(_) => {
+                if let Some((_, a, b, _)) = self.select_parts(f, inst) {
+                    h.write_u64(one(a).wrapping_add(one(b)));
+                }
+            }
+            op => {
+                if let Op::Cast(c, _) = op {
+                    c.hash(&mut h);
+                }
+                for a in &inst.args {
+                    a.hash(&mut h);
+                }
+            }
+        }
+        h.finish()
+    }
+
+    fn push_value(&mut self, f: &Function, i: InstId, v: Value) {
+        let k = self.bucket(f, i);
+        self.buckets.entry(k).or_default().push(self.values.len());
+        self.values.push((i, v));
+        self.keys.push(k);
+    }
+
+    /// Back to the first `n` values (a scope left).
+    fn pop_values(&mut self, n: usize) {
+        while self.values.len() > n {
+            self.values.pop();
+            let k = self.keys.pop().expect("a key each");
+            if let Some(l) = self.buckets.get_mut(&k) {
+                l.pop();
+                if l.is_empty() {
+                    self.buckets.remove(&k);
+                }
+            }
+        }
     }
 
     /// A `getelementptr`'s constant offset, when its indices are constants.
@@ -331,7 +393,7 @@ impl Cse<'_> {
         let mut work = vec![cond];
         let mut visited = vec![cond];
         while let Some(c) = work.pop() {
-            self.values.push((c, known.clone()));
+            self.push_value(f, c, known.clone());
             let dt = self.dt;
             let block_of = |u: InstId| self.uses.block(u);
             let at: Vec<(InstId, Option<BlockId>, Option<Vec<BlockId>>)> = self
@@ -428,7 +490,7 @@ impl Cse<'_> {
                     self.replace(f, i, &v, true);
                     continue;
                 }
-                self.values.push((i, Value::Inst(i)));
+                self.push_value(f, i, Value::Inst(i));
                 continue;
             }
             match inst.op.clone() {
@@ -590,6 +652,27 @@ fn finverse(p: crate::ir::FPred) -> crate::ir::FPred {
         Ueq => One,
         Ord => Uno,
         Uno => Ord,
+    }
+}
+
+/// FNV-1a, for [`Cse::bucket`].
+struct Fnv(u64);
+
+impl Default for Fnv {
+    fn default() -> Fnv {
+        Fnv(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Hasher for Fnv {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
+        }
     }
 }
 

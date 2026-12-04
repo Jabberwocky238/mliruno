@@ -52,16 +52,26 @@ pub fn run(f: &mut Function) -> bool {
     }
 }
 
-/// Each block's predecessors, once per edge, in block order.
-fn preds(f: &Function, b: BlockId) -> Vec<BlockId> {
-    f.layout.iter().flat_map(|&p| f.successors(p).into_iter().filter(move |&s| s == b).map(move |_| p)).collect()
-}
+/// Each block's predecessors, once per edge, in block order ([`Function::predecessors`]): made
+/// when first asked for, dropped when the edges change.
+#[derive(Default)]
+struct Preds(Option<Vec<Vec<BlockId>>>);
 
-/// The one predecessor of `b`, if it has one edge in (LLVM's `getSinglePredecessor`).
-fn single_pred(f: &Function, b: BlockId) -> Option<BlockId> {
-    match preds(f, b)[..] {
-        [p] => Some(p),
-        _ => None,
+impl Preds {
+    fn of(&mut self, f: &Function, b: BlockId) -> Vec<BlockId> {
+        self.0.get_or_insert_with(|| f.predecessors())[b.0 as usize].clone()
+    }
+
+    /// The one predecessor of `b`, if it has one edge in (LLVM's `getSinglePredecessor`).
+    fn single(&mut self, f: &Function, b: BlockId) -> Option<BlockId> {
+        match self.of(f, b)[..] {
+            [p] => Some(p),
+            _ => None,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.0 = None;
     }
 }
 
@@ -280,16 +290,29 @@ fn loop_headers(f: &Function) -> BTreeSet<BlockId> {
 fn iterate(f: &mut Function) -> bool {
     let headers = loop_headers(f);
     let mut changed = false;
+    let mut cache = Preds::default();
     loop {
         let mut local = false;
+        let mut live = vec![false; f.blocks.len()];
+        for &b in &f.layout {
+            live[b.0 as usize] = true;
+        }
         for b in f.layout.clone() {
-            if !f.layout.contains(&b) {
+            if !live[b.0 as usize] {
                 continue;
             }
             loop {
-                let (c, again) = simplify_once(f, b, &headers);
+                let (c, again) = simplify_once(f, b, &headers, &mut cache);
                 local |= c;
-                if !again || !f.layout.contains(&b) {
+                if c {
+                    cache.clear();
+                    // what is left of the layout
+                    live.iter_mut().for_each(|x| *x = false);
+                    for &x in &f.layout {
+                        live[x.0 as usize] = true;
+                    }
+                }
+                if !again || !live[b.0 as usize] {
                     break;
                 }
             }
@@ -302,23 +325,26 @@ fn iterate(f: &mut Function) -> bool {
 }
 
 /// LLVM's `simplifyOnce`: whether it changed something, and whether to look at `b` again.
-fn simplify_once(f: &mut Function, b: BlockId, headers: &BTreeSet<BlockId>) -> (bool, bool) {
+fn simplify_once(f: &mut Function, b: BlockId, headers: &BTreeSet<BlockId>, cache: &mut Preds) -> (bool, bool) {
     let entry = f.entry() == Some(b);
-    let ps = preds(f, b);
+    let ps = cache.of(f, b);
     if (ps.is_empty() && !entry) || ps == [b] {
         delete_block(f, b);
         return (true, false);
     }
     let mut changed = constant_fold_terminator(f, b);
+    if changed {
+        cache.clear();
+    }
     changed |= duplicate_phis(f, b);
-    if merge_into_predecessor(f, b) {
+    if merge_into_predecessor(f, b, cache) {
         return (true, false);
     }
     let Some(t) = f.terminator(b) else { return (changed, false) };
     if let Op::Br(succ) = f.inst(t).op {
         let first = f.block(b).insts.iter().copied().find(|&i| !f.is_phi(i));
-        let need_loop = !headers.is_empty() && preds(f, b).len() >= 2 && (headers.contains(&b) || headers.contains(&succ));
-        if first == Some(t) && !entry && !need_loop && fold_empty(f, b, succ) {
+        let need_loop = !headers.is_empty() && cache.of(f, b).len() >= 2 && (headers.contains(&b) || headers.contains(&succ));
+        if first == Some(t) && !entry && !need_loop && fold_empty(f, b, succ, cache) {
             return (true, false);
         }
     }
@@ -427,8 +453,8 @@ fn phi_blocks(i: &Inst) -> &[BlockId] {
 
 /// LLVM's `MergeBlockIntoPredecessor`: `b` into the one block that jumps to it, when that
 /// jumps nowhere else.
-fn merge_into_predecessor(f: &mut Function, b: BlockId) -> bool {
-    let ps = preds(f, b);
+fn merge_into_predecessor(f: &mut Function, b: BlockId, cache: &mut Preds) -> bool {
+    let ps = cache.of(f, b);
     let Some(&p) = ps.first() else { return false };
     if ps.iter().any(|&x| x != p) || p == b {
         return false;
@@ -475,8 +501,8 @@ fn merge_into_predecessor(f: &mut Function, b: BlockId) -> bool {
 }
 
 /// LLVM's `CanPropagatePredecessorsForPHIs`.
-fn can_propagate(f: &Function, b: BlockId, succ: BlockId, bpreds: &[BlockId]) -> bool {
-    if single_pred(f, succ).is_some() {
+fn can_propagate(f: &Function, b: BlockId, succ: BlockId, bpreds: &[BlockId], cache: &mut Preds) -> bool {
+    if cache.single(f, succ).is_some() {
         return true;
     }
     let merge = |x: &Value, y: &Value| x == y || x.as_const().is_some_and(|c| super::fold::is_undef(c) || super::fold::is_poison(c)) || y.as_const().is_some_and(|c| super::fold::is_undef(c) || super::fold::is_poison(c));
@@ -507,11 +533,11 @@ fn incoming(i: &Inst, b: BlockId) -> Option<&Value> {
 
 /// LLVM's `TryToSimplifyUncondBranchFromEmptyBlock`, when `b`'s phis need not be merged
 /// with a common predecessor's.
-fn fold_empty(f: &mut Function, b: BlockId, succ: BlockId) -> bool {
+fn fold_empty(f: &mut Function, b: BlockId, succ: BlockId, cache: &mut Preds) -> bool {
     if b == succ {
         return false;
     }
-    let mut bpreds = preds(f, b);
+    let mut bpreds = cache.of(f, b);
     bpreds.dedup();
     let mut unique: Vec<BlockId> = Vec::new();
     for &p in &bpreds {
@@ -519,11 +545,12 @@ fn fold_empty(f: &mut Function, b: BlockId, succ: BlockId) -> bool {
             unique.push(p);
         }
     }
-    if !can_propagate(f, b, succ, &unique) {
+    if !can_propagate(f, b, succ, &unique, cache) {
         return false;
     }
     let bphis = phis(f, b);
-    if single_pred(f, succ).is_none() {
+    let succ_single = cache.single(f, succ).is_some();
+    if !succ_single {
         // b's phis are used only by succ's phis, from b
         for &bp in &bphis {
             for u in f.users(&Value::Inst(bp)) {
@@ -539,7 +566,7 @@ fn fold_empty(f: &mut Function, b: BlockId, succ: BlockId) -> bool {
     if !succ_phis.is_empty() {
         // LLVM's `redirectValuesFromPredecessorsToPhi`, each predecessor of `b` in LLVM's
         // order (its uses: the last made first)
-        let order: Vec<BlockId> = preds(f, b).into_iter().rev().collect();
+        let order: Vec<BlockId> = cache.of(f, b).into_iter().rev().collect();
         let undef = |v: &Value| v.as_const().is_some_and(|c| super::fold::is_undef(c) || super::fold::is_poison(c));
         for pn in succ_phis {
             let inst = f.inst(pn);
@@ -576,7 +603,7 @@ fn fold_empty(f: &mut Function, b: BlockId, succ: BlockId) -> bool {
             }
         }
     }
-    if single_pred(f, succ).is_some() {
+    if succ_single {
         // move b's phis to the start of succ
         let at = phis(f, succ).len();
         let insts = &mut f.block_mut(succ).insts;
