@@ -1,24 +1,36 @@
-use mlirformat::Attribute;
-use mlirformat::func;
+//! `func.call_indirect`: its canonicalization pattern (upstream `CallIndirectOp`'s
+//! `SimplifyIndirectCallWithKnownCallee`): an indirect call of a `func.constant` becomes a direct
+//! `func.call` of the symbol
 
+use alloc::vec::Vec;
+use mlircontext::{Attribute, Contains, OpId, Registry, Type};
+use mlirformat::func::{Call, CallIndirect, CallParts, Constant};
 
-pub struct FuncCanon;
+use crate::rewrite::{Canonicalize, Pattern, Rewriter};
 
-#[crate::patterns]
-impl FuncCanon {
-    #[rewrite(func::CallIndirect)]
-    fn call_indirect_of_constant<'a>(rw: &mut crate::Rewriter<'_, 'a>, op: crate::OpId, _: func::CallIndirect<'a>) -> bool {
-        let b = &*rw.body;
-        let Some(callee @ Attribute::SymbolRef(_)) = b.constant_of(b[op].operands()[0]) else { return false };
-        let args = b[op].operands()[1..].to_vec();
-        let types = b.types(&b[op].results);
-        { let o_: &[mlirformat::ValueId] = &args; rw.replace_by(op, func::Call { callee, operands: o_[0..].to_vec(), arg_types: rw.body.types(&o_[0..]), results: (types).to_vec(), ..Default::default() }) };
+/// `call_indirect (func.constant @f)(args)` to `call @f(args)`
+pub struct CallIndirectOfConstant;
+
+impl<'a, O: Registry + Contains<CallIndirect<'a>> + Contains<Constant<'a>> + Contains<Call<'a>>> Pattern<'a, O> for CallIndirectOfConstant {
+    const NAME: &'static str = "CallIndirectOfConstant";
+
+    fn matches(op: &O) -> bool {
+        Contains::<CallIndirect<'a>>::as_op(op).is_some()
+    }
+
+    fn apply(rw: &mut Rewriter<'_, 'a, O>, op: OpId) -> bool {
+        let b = rw.ssa();
+        let callee = b.operand(op, 0);
+        let Some(callee @ Attribute::SymbolRef(_)) = b.defining_op(callee).and_then(|d| b.get::<Constant<'a>>(d)).map(|c| c.value.clone()) else { return false };
+        let args: Vec<_> = b.operands(op)[1..].to_vec();
+        let arg_types: Vec<Type<'a>> = args.iter().map(|v| b.value_type(*v).clone()).collect();
+        let results: Vec<Type<'a>> = b.results(op).iter().map(|v| b.value_type(*v).clone()).collect();
+        let state = Call::state(CallParts { operands: args, arg_types, results }, Vec::new(), None);
+        rw.replace_with(op, Call { callee, ..Default::default() }, state);
         true
     }
 }
 
-impl FuncCanon {
-    pub fn canonicalization(set: &mut crate::PatternSet) {
-        set.add(CallIndirectOfConstant);
-    }
+impl<'a, O: Registry + Contains<CallIndirect<'a>> + Contains<Constant<'a>> + Contains<Call<'a>>> Canonicalize<'a, O> for CallIndirect<'a> {
+    type Patterns = (CallIndirectOfConstant, ());
 }
