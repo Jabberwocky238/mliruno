@@ -1445,7 +1445,7 @@ const ALIASED: &[(&str, &str, bool)] = &[
 /// written by it, the definitions first (by depth, types first, then by name, then as first met;
 /// the second `map` is `map1`)
 fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> String {
-    let canonical = |t: &str| canonical_di(&llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_block_scaled(&canonical_dialect_types(&canonical_smt_bv(&canonical_hex_params(&canonical_fastmath(&canonical_dims(&canonical_affine(&canonical_struct_params(&canonical_locs(&one_line(&expand(t, read, 0))))))))))))))));
+    let canonical = |t: &str| canonical_di(&llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_block_scaled(&canonical_dialect_types(&canonical_smt_bv(&canonical_hex_params(&canonical_fastmath(&canonical_dims(&canonical_affine(&canonical_struct_params(&canonical_locs(&canonical_strings(&one_line(&expand(t, read, 0)))))))))))))))));
     let body = canonical(text);
     // where they are first met: in the order MLIR's alias walk visits them (the generic form), else
     // as written
@@ -2257,6 +2257,67 @@ fn canonical_dims(text: &str) -> String {
 
 /// The dialect types whose text a dialect reads and prints again (`!spirv.ptr<f32,Private>` as
 /// `!spirv.ptr<f32, Private>`), innermost first
+/// Its string literals escaped as MLIR's `printEscapedString` writes them: `"` and the characters
+/// that do not print as `\XX` in upper-case hex, `\\` as it is; those of an unregistered
+/// dialect's `#foo<"..">` (kept as written) as they are
+fn canonical_strings(text: &str) -> String {
+    let b = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] != b'"' {
+            let n = text[i..].find('"').unwrap_or(b.len() - i);
+            out.push_str(&text[i..i + n]);
+            i += n;
+            continue;
+        }
+        // `#foo<` or `!foo<` right before it, `foo` without a `.`
+        let head = text[..i].strip_suffix('<').map(|h| {
+            let s = h.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
+            (s.ends_with(['#', '!']) && s.len() < h.len(), &h[s.len()..])
+        });
+        let opaque = matches!(head, Some((true, name)) if !name.contains('.'));
+        let mut j = i + 1;
+        let mut lit = String::from("\"");
+        while j < b.len() && b[j] != b'"' {
+            if b[j] == b'\\' && j + 1 < b.len() {
+                let c = b[j + 1];
+                let hex = |c: u8| c.is_ascii_hexdigit();
+                match c {
+                    b'"' => lit.push_str("\\22"),
+                    b'n' => lit.push_str("\\0A"),
+                    b't' => lit.push_str("\\09"),
+                    b'\\' => lit.push_str("\\\\"),
+                    _ if hex(c) && j + 2 < b.len() && hex(b[j + 2]) => {
+                        lit.push('\\');
+                        lit.push(c.to_ascii_uppercase() as char);
+                        lit.push(b[j + 2].to_ascii_uppercase() as char);
+                        j += 1;
+                    }
+                    _ => {
+                        lit.push('\\');
+                        lit.push(c as char);
+                    }
+                }
+                j += 2;
+            } else {
+                let n = text[j..].find(['"', '\\']).unwrap_or(b.len() - j);
+                lit.push_str(&text[j..j + n]);
+                j += n;
+            }
+        }
+        let end = (j + 1).min(b.len());
+        if opaque || j >= b.len() {
+            out.push_str(&text[i..end]);
+        } else {
+            out.push_str(&lit);
+            out.push('"');
+        }
+        i = end;
+    }
+    out
+}
+
 /// `#smt.bv<v> : !smt.bv<w>` with `v` signed in `w` bits, as MLIR prints the value (`15` of 4
 /// bits as `-1`)
 fn canonical_smt_bv(text: &str) -> String {
