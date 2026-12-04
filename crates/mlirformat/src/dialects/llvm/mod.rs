@@ -10814,5 +10814,1374 @@ func.func @test_constant_address_ops() -> (!ptr.ptr<#ptr.generic_space>, !ptr.pt
 
 "#,
         }
+        accept llvm_types_cover_12 {
+            input: r#"omp.private {type = private} @simple_var.privatizer : i32
+
+llvm.func @target_map_single_private() attributes {fir.internal_name = "_QPtarget_map_single_private"} {
+  %0 = llvm.mlir.constant(1 : i64) : i64
+  %1 = llvm.alloca %0 x i32 {bindc_name = "simple_var"} : (i64) -> !llvm.ptr
+  %3 = llvm.alloca %0 x i32 {bindc_name = "a"} : (i64) -> !llvm.ptr
+  %4 = llvm.mlir.constant(2 : i32) : i32
+  llvm.store %4, %3 : i32, !llvm.ptr
+  %5 = omp.map.info var_ptr(%3 : !llvm.ptr, i32) map_clauses(to) capture(ByRef) -> !llvm.ptr {name = "a"}
+  omp.target kernel_type(generic) map_entries(%5 -> %arg0 : !llvm.ptr) private(@simple_var.privatizer %1 -> %arg1 : !llvm.ptr) {
+    %6 = llvm.mlir.constant(10 : i32) : i32
+    %7 = llvm.load %arg0 : !llvm.ptr -> i32
+    %8 = llvm.add %7, %6 : i32
+    llvm.store %8, %arg1 : i32, !llvm.ptr
+    omp.terminator
+  }
+  llvm.return
+}
+
+omp.private {type = private} @n.privatizer : f32
+
+llvm.func @target_map_2_privates() attributes {fir.internal_name = "_QPtarget_map_2_privates"} {
+  %0 = llvm.mlir.constant(1 : i64) : i64
+  %1 = llvm.alloca %0 x i32 {bindc_name = "simple_var"} : (i64) -> !llvm.ptr
+  %3 = llvm.alloca %0 x f32 {bindc_name = "n"} : (i64) -> !llvm.ptr
+  %5 = llvm.alloca %0 x i32 {bindc_name = "a"} : (i64) -> !llvm.ptr
+  %6 = llvm.mlir.constant(2 : i32) : i32
+  llvm.store %6, %5 : i32, !llvm.ptr
+  %7 = omp.map.info var_ptr(%5 : !llvm.ptr, i32) map_clauses(to) capture(ByRef) -> !llvm.ptr {name = "a"}
+  omp.target kernel_type(generic) map_entries(%7 -> %arg0 : !llvm.ptr) private(@simple_var.privatizer %1 -> %arg1, @n.privatizer %3 -> %arg2 : !llvm.ptr, !llvm.ptr) {
+    %8 = llvm.mlir.constant(1.100000e+01 : f32) : f32
+    %9 = llvm.mlir.constant(10 : i32) : i32
+    %10 = llvm.load %arg0 : !llvm.ptr -> i32
+    %11 = llvm.add %10, %9 : i32
+    llvm.store %11, %arg1 : i32, !llvm.ptr
+    %12 = llvm.load %arg1 : !llvm.ptr -> i32
+    %13 = llvm.sitofp %12 : i32 to f32
+    %14 = llvm.fadd %13, %8  {fastmathFlags = #llvm.fastmath<contract>} : f32
+    llvm.store %14, %arg2 : f32, !llvm.ptr
+    omp.terminator
+  }
+  llvm.return
+}
+
+
+// An entirely artifical privatizer that is meant to check multi-block
+// privatizers. The idea here is to prove that we set the correct
+// insertion points for the builder when generating, first, LLVM IR for the
+// privatizer fmaximumnum then for the actual target region.
+omp.private {type = private} @multi_block.privatizer : f32 init {
+^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+  llvm.br ^bb1
+
+^bb1:
+  omp.yield(%arg1 : !llvm.ptr)
+}
+
+llvm.func @target_op_private_multi_block(%arg0: !llvm.ptr) {
+  omp.target kernel_type(generic) private(@multi_block.privatizer %arg0 -> %arg2 : !llvm.ptr) {
+    %0 = llvm.load %arg2 : !llvm.ptr -> f32
+    omp.terminator
+  }
+  llvm.return
+}
+
+// Descriptors are needed for CHARACTER arrays and their type is
+// !fir.boxchar<KIND>. When such arrays are used in the private construct, the
+// privatizer takes a !fir.boxchar<KIND> as input. This type is lowered to
+// !llvm.struct<(ptr, i64)>. This is unique because with other types of data,
+// typically, the privatizer funtion takes a !llvm.ptr. Now, on the host side,
+// we map the descriptor using the map clause of the omp.target op. Map clauses
+// take only !llvm.ptr types. This means, we have a case where the descriptor is
+// mapped by its pointer whereas the privatizer function expects the descriptor
+// by value. So, we have this test to ensure that the compiler correctly loads
+// from the mapped pointer before passing that to the privatizer function.
+omp.private {type = private} @_QFtarget_boxcharEchar_var_private_boxchar_c8xU : !llvm.struct<(ptr, i64)> init {
+^bb0(%arg0: !llvm.struct<(ptr, i64)>, %arg1: !llvm.struct<(ptr, i64)>):
+  %0 = llvm.extractvalue %arg0[0] : !llvm.struct<(ptr, i64)>
+  %1 = llvm.extractvalue %arg0[1] : !llvm.struct<(ptr, i64)>
+  %2 = llvm.mlir.constant(1 : i64) : i64
+  %3 = llvm.alloca %1 x i8 {bindc_name = "char_var", pinned} : (i64) -> !llvm.ptr
+  %4 = llvm.mlir.undef : !llvm.struct<(ptr, i64)>
+  %5 = llvm.insertvalue %3, %4[0] : !llvm.struct<(ptr, i64)>
+  %6 = llvm.insertvalue %1, %5[1] : !llvm.struct<(ptr, i64)>
+  omp.yield(%6 : !llvm.struct<(ptr, i64)>)
+}
+llvm.func @target_boxchar_(%arg0: !llvm.ptr {fir.bindc_name = "l"}) attributes {fir.internal_name = "_QPtarget_boxchar"} {
+  %0 = llvm.mlir.constant(1 : i64) : i64
+  %1 = llvm.alloca %0 x i32 {bindc_name = "mapped_var"} : (i64) -> !llvm.ptr
+  %3 = llvm.alloca %0 x !llvm.struct<(ptr, i64)> : (i64) -> !llvm.ptr
+  %4 = llvm.mlir.constant(0 : i64) : i64
+  %5 = llvm.load %arg0 : !llvm.ptr -> i64
+  %6 = llvm.icmp "sgt" %5, %4 : i64
+  %7 = llvm.select %6, %5, %4 : i1, i64
+  %9 = llvm.alloca %7 x i8 {bindc_name = "char_var"} : (i64) -> !llvm.ptr
+  %10 = llvm.mlir.undef : !llvm.struct<(ptr, i64)>
+  %11 = llvm.insertvalue %9, %10[0] : !llvm.struct<(ptr, i64)>
+  %12 = llvm.insertvalue %7, %11[1] : !llvm.struct<(ptr, i64)>
+  %13 = omp.map.info var_ptr(%1 : !llvm.ptr, i32) map_clauses(implicit, exit_release_or_enter_alloc) capture(ByCopy) -> !llvm.ptr {name = "mapped_var"}
+  llvm.store %12, %3 : !llvm.struct<(ptr, i64)>, !llvm.ptr
+  %14 = omp.map.info var_ptr(%3 : !llvm.ptr, !llvm.struct<(ptr, i64)>) map_clauses(to) capture(ByRef) -> !llvm.ptr
+  omp.target kernel_type(generic) map_entries(%13 -> %arg1, %14 -> %arg2 : !llvm.ptr, !llvm.ptr) private(@_QFtarget_boxcharEchar_var_private_boxchar_c8xU %12 -> %arg3 [map_idx=1] : !llvm.struct<(ptr, i64)>) {
+    %15 = llvm.mlir.constant(0 : index) : i64
+    %16 = llvm.mlir.constant(32 : i8) : i8
+    %17 = llvm.mlir.constant(1 : index) : i64
+    %18 = llvm.mlir.constant(false) : i1
+    %19 = llvm.mlir.constant(5 : index) : i64
+    %20 = llvm.mlir.constant(5 : i32) : i32
+    %21 = llvm.extractvalue %arg3[0] : !llvm.struct<(ptr, i64)>
+    %22 = llvm.extractvalue %arg3[1] : !llvm.struct<(ptr, i64)>
+    llvm.store %20, %arg1 : i32, !llvm.ptr
+    %23 = llvm.mlir.addressof @_QQclX68656C6C6F : !llvm.ptr
+    %24 = llvm.icmp "slt" %22, %19 : i64
+    %25 = llvm.select %24, %22, %19 : i1, i64
+    llvm.call @llvm.memmove.p0.p0.i64(%21, %23, %25, %18) : (!llvm.ptr, !llvm.ptr, i64, i1) -> ()
+    %26 = llvm.sub %22, %17 : i64
+    %27 = llvm.mlir.undef : !llvm.array<1 x i8>
+    %28 = llvm.insertvalue %16, %27[0] : !llvm.array<1 x i8>
+    %29 = llvm.sub %26, %25 : i64
+    %30 = llvm.add %29, %17 : i64
+    llvm.br ^bb1(%25, %30 : i64, i64)
+  ^bb1(%31: i64, %32: i64):  // 2 preds: ^bb0, ^bb2
+    %33 = llvm.icmp "sgt" %32, %15 : i64
+    llvm.cond_br %33, ^bb2, ^bb3
+  ^bb2:  // pred: ^bb1
+    %34 = llvm.getelementptr %21[%31] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<1 x i8>
+    llvm.store %28, %34 : !llvm.array<1 x i8>, !llvm.ptr
+    %35 = llvm.add %31, %17 : i64
+    %36 = llvm.sub %32, %17 : i64
+    llvm.br ^bb1(%35, %36 : i64, i64)
+  ^bb3:  // pred: ^bb1
+    omp.terminator
+  }
+  llvm.return
+}
+llvm.mlir.global linkonce constant @_QQclX68656C6C6F() comdat(@__llvm_comdat::@_QQclX68656C6C6F) {addr_space = 0 : i32} : !llvm.array<5 x i8> {
+  %0 = llvm.mlir.constant("hello") : !llvm.array<5 x i8>
+  llvm.return %0 : !llvm.array<5 x i8>
+}
+llvm.comdat @__llvm_comdat {
+  llvm.comdat_selector @_QQclX68656C6C6F any
+}
+llvm.func @llvm.memmove.p0.p0.i64(!llvm.ptr, !llvm.ptr, i64, i1) attributes {sym_visibility = "private"}
+
+
+
+omp.private {type = firstprivate} @sf.firstprivate : f32 copy {
+^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+  %0 = llvm.load %arg0 : !llvm.ptr -> f32
+  llvm.store %0, %arg1 : f32, !llvm.ptr
+  omp.yield(%arg1 : !llvm.ptr)
+}
+omp.private {type = firstprivate} @sv.firstprivate : i32 copy {
+^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+  %0 = llvm.load %arg0 : !llvm.ptr -> i32
+  llvm.store %0, %arg1 : i32, !llvm.ptr
+  omp.yield(%arg1 : !llvm.ptr)
+}
+llvm.func @target_firstprivate_() attributes {fir.internal_name = "_QPtarget_firstprivate"} {
+  %0 = llvm.mlir.constant(1 : i64) : i64
+  %sv = llvm.alloca %0 x i32 {bindc_name = "sv"} : (i64) -> !llvm.ptr
+  %sf = llvm.alloca %0 x f32 {bindc_name = "sf"} : (i64) -> !llvm.ptr
+  %6 = omp.map.info var_ptr(%sv : !llvm.ptr, i32) map_clauses(to) capture(ByRef) -> !llvm.ptr
+  %7 = omp.map.info var_ptr(%sf : !llvm.ptr, f32) map_clauses(to) capture(ByRef) -> !llvm.ptr
+  omp.target kernel_type(generic) map_entries(%6 -> %arg0, %7 -> %arg1 : !llvm.ptr, !llvm.ptr) private(@sv.firstprivate %sv -> %arg2 [map_idx=0], @sf.firstprivate %sf -> %arg3 [map_idx=1] : !llvm.ptr, !llvm.ptr) {
+    %8 = llvm.mlir.constant(2.000000e+00 : f64) : f64
+    %9 = llvm.mlir.constant(10 : i32) : i32
+    %10 = llvm.load %arg2 : !llvm.ptr -> i32
+    %11 = llvm.add %10, %9 : i32
+    llvm.store %11, %arg2 : i32, !llvm.ptr
+    %12 = llvm.load %arg3 : !llvm.ptr -> f32
+    %13 = llvm.fpext %12 : f32 to f64
+    %14 = llvm.fadd %13, %8 {fastmathFlags = #llvm.fastmath<contract>} : f64
+    %15 = llvm.fptrunc %14 : f64 to f32
+    llvm.store %15, %arg3 : f32, !llvm.ptr
+    omp.terminator
+  }
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  omp.private {type = private} @simple_var.privatizer : i32
+  llvm.func @target_map_single_private() attributes {fir.internal_name = "_QPtarget_map_single_private"} {
+    %0 = llvm.mlir.constant(1 : i64) : i64
+    %1 = llvm.alloca %0 x i32 {bindc_name = "simple_var"} : (i64) -> !llvm.ptr
+    %2 = llvm.alloca %0 x i32 {bindc_name = "a"} : (i64) -> !llvm.ptr
+    %3 = llvm.mlir.constant(2 : i32) : i32
+    llvm.store %3, %2 : i32, !llvm.ptr
+    %4 = omp.map.info var_ptr(%2 : !llvm.ptr, i32) map_clauses(to) capture(ByRef) -> !llvm.ptr {name = "a"}
+    omp.target kernel_type(generic) map_entries(%4 -> %arg0 : !llvm.ptr) private(@simple_var.privatizer %1 -> %arg1 : !llvm.ptr) {
+      %5 = llvm.mlir.constant(10 : i32) : i32
+      %6 = llvm.load %arg0 : !llvm.ptr -> i32
+      %7 = llvm.add %6, %5 : i32
+      llvm.store %7, %arg1 : i32, !llvm.ptr
+      omp.terminator
+    }
+    llvm.return
+  }
+  omp.private {type = private} @n.privatizer : f32
+  llvm.func @target_map_2_privates() attributes {fir.internal_name = "_QPtarget_map_2_privates"} {
+    %0 = llvm.mlir.constant(1 : i64) : i64
+    %1 = llvm.alloca %0 x i32 {bindc_name = "simple_var"} : (i64) -> !llvm.ptr
+    %2 = llvm.alloca %0 x f32 {bindc_name = "n"} : (i64) -> !llvm.ptr
+    %3 = llvm.alloca %0 x i32 {bindc_name = "a"} : (i64) -> !llvm.ptr
+    %4 = llvm.mlir.constant(2 : i32) : i32
+    llvm.store %4, %3 : i32, !llvm.ptr
+    %5 = omp.map.info var_ptr(%3 : !llvm.ptr, i32) map_clauses(to) capture(ByRef) -> !llvm.ptr {name = "a"}
+    omp.target kernel_type(generic) map_entries(%5 -> %arg0 : !llvm.ptr) private(@simple_var.privatizer %1 -> %arg1, @n.privatizer %2 -> %arg2 : !llvm.ptr, !llvm.ptr) {
+      %6 = llvm.mlir.constant(1.100000e+01 : f32) : f32
+      %7 = llvm.mlir.constant(10 : i32) : i32
+      %8 = llvm.load %arg0 : !llvm.ptr -> i32
+      %9 = llvm.add %8, %7 : i32
+      llvm.store %9, %arg1 : i32, !llvm.ptr
+      %10 = llvm.load %arg1 : !llvm.ptr -> i32
+      %11 = llvm.sitofp %10 : i32 to f32
+      %12 = llvm.fadd %11, %6 {fastmathFlags = #llvm.fastmath<contract>} : f32
+      llvm.store %12, %arg2 : f32, !llvm.ptr
+      omp.terminator
+    }
+    llvm.return
+  }
+  omp.private {type = private} @multi_block.privatizer : f32 init {
+  ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+    llvm.br ^bb1
+  ^bb1:  // pred: ^bb0
+    omp.yield(%arg1 : !llvm.ptr)
+  }
+  llvm.func @target_op_private_multi_block(%arg0: !llvm.ptr) {
+    omp.target kernel_type(generic) private(@multi_block.privatizer %arg0 -> %arg1 : !llvm.ptr) {
+      %0 = llvm.load %arg1 : !llvm.ptr -> f32
+      omp.terminator
+    }
+    llvm.return
+  }
+  omp.private {type = private} @_QFtarget_boxcharEchar_var_private_boxchar_c8xU : !llvm.struct<(ptr, i64)> init {
+  ^bb0(%arg0: !llvm.struct<(ptr, i64)>, %arg1: !llvm.struct<(ptr, i64)>):
+    %0 = llvm.extractvalue %arg0[0] : !llvm.struct<(ptr, i64)> 
+    %1 = llvm.extractvalue %arg0[1] : !llvm.struct<(ptr, i64)> 
+    %2 = llvm.mlir.constant(1 : i64) : i64
+    %3 = llvm.alloca %1 x i8 {bindc_name = "char_var", pinned} : (i64) -> !llvm.ptr
+    %4 = llvm.mlir.undef : !llvm.struct<(ptr, i64)>
+    %5 = llvm.insertvalue %3, %4[0] : !llvm.struct<(ptr, i64)> 
+    %6 = llvm.insertvalue %1, %5[1] : !llvm.struct<(ptr, i64)> 
+    omp.yield(%6 : !llvm.struct<(ptr, i64)>)
+  }
+  llvm.func @target_boxchar_(%arg0: !llvm.ptr {fir.bindc_name = "l"}) attributes {fir.internal_name = "_QPtarget_boxchar"} {
+    %0 = llvm.mlir.constant(1 : i64) : i64
+    %1 = llvm.alloca %0 x i32 {bindc_name = "mapped_var"} : (i64) -> !llvm.ptr
+    %2 = llvm.alloca %0 x !llvm.struct<(ptr, i64)> : (i64) -> !llvm.ptr
+    %3 = llvm.mlir.constant(0 : i64) : i64
+    %4 = llvm.load %arg0 : !llvm.ptr -> i64
+    %5 = llvm.icmp "sgt" %4, %3 : i64
+    %6 = llvm.select %5, %4, %3 : i1, i64
+    %7 = llvm.alloca %6 x i8 {bindc_name = "char_var"} : (i64) -> !llvm.ptr
+    %8 = llvm.mlir.undef : !llvm.struct<(ptr, i64)>
+    %9 = llvm.insertvalue %7, %8[0] : !llvm.struct<(ptr, i64)> 
+    %10 = llvm.insertvalue %6, %9[1] : !llvm.struct<(ptr, i64)> 
+    %11 = omp.map.info var_ptr(%1 : !llvm.ptr, i32) map_clauses(implicit) capture(ByCopy) -> !llvm.ptr {name = "mapped_var"}
+    llvm.store %10, %2 : !llvm.struct<(ptr, i64)>, !llvm.ptr
+    %12 = omp.map.info var_ptr(%2 : !llvm.ptr, !llvm.struct<(ptr, i64)>) map_clauses(to) capture(ByRef) -> !llvm.ptr
+    omp.target kernel_type(generic) map_entries(%11 -> %arg1, %12 -> %arg2 : !llvm.ptr, !llvm.ptr) private(@_QFtarget_boxcharEchar_var_private_boxchar_c8xU %10 -> %arg3 [map_idx=1] : !llvm.struct<(ptr, i64)>) {
+      %13 = llvm.mlir.constant(0 : index) : i64
+      %14 = llvm.mlir.constant(32 : i8) : i8
+      %15 = llvm.mlir.constant(1 : index) : i64
+      %16 = llvm.mlir.constant(false) : i1
+      %17 = llvm.mlir.constant(5 : index) : i64
+      %18 = llvm.mlir.constant(5 : i32) : i32
+      %19 = llvm.extractvalue %arg3[0] : !llvm.struct<(ptr, i64)> 
+      %20 = llvm.extractvalue %arg3[1] : !llvm.struct<(ptr, i64)> 
+      llvm.store %18, %arg1 : i32, !llvm.ptr
+      %21 = llvm.mlir.addressof @_QQclX68656C6C6F : !llvm.ptr
+      %22 = llvm.icmp "slt" %20, %17 : i64
+      %23 = llvm.select %22, %20, %17 : i1, i64
+      llvm.call @llvm.memmove.p0.p0.i64(%19, %21, %23, %16) : (!llvm.ptr, !llvm.ptr, i64, i1) -> ()
+      %24 = llvm.sub %20, %15 : i64
+      %25 = llvm.mlir.undef : !llvm.array<1 x i8>
+      %26 = llvm.insertvalue %14, %25[0] : !llvm.array<1 x i8> 
+      %27 = llvm.sub %24, %23 : i64
+      %28 = llvm.add %27, %15 : i64
+      llvm.br ^bb1(%23, %28 : i64, i64)
+    ^bb1(%29: i64, %30: i64):  // 2 preds: ^bb0, ^bb2
+      %31 = llvm.icmp "sgt" %30, %13 : i64
+      llvm.cond_br %31, ^bb2, ^bb3
+    ^bb2:  // pred: ^bb1
+      %32 = llvm.getelementptr %19[%29] : (!llvm.ptr, i64) -> !llvm.ptr, !llvm.array<1 x i8>
+      llvm.store %26, %32 : !llvm.array<1 x i8>, !llvm.ptr
+      %33 = llvm.add %29, %15 : i64
+      %34 = llvm.sub %30, %15 : i64
+      llvm.br ^bb1(%33, %34 : i64, i64)
+    ^bb3:  // pred: ^bb1
+      omp.terminator
+    }
+    llvm.return
+  }
+  llvm.mlir.global linkonce constant @_QQclX68656C6C6F() comdat(@__llvm_comdat::@_QQclX68656C6C6F) {addr_space = 0 : i32} : !llvm.array<5 x i8> {
+    %0 = llvm.mlir.constant("hello") : !llvm.array<5 x i8>
+    llvm.return %0 : !llvm.array<5 x i8>
+  }
+  llvm.comdat @__llvm_comdat {
+    llvm.comdat_selector @_QQclX68656C6C6F any
+  }
+  llvm.func @llvm.memmove.p0.p0.i64(!llvm.ptr, !llvm.ptr, i64, i1) attributes {sym_visibility = "private"}
+  omp.private {type = firstprivate} @sf.firstprivate : f32 copy {
+  ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+    %0 = llvm.load %arg0 : !llvm.ptr -> f32
+    llvm.store %0, %arg1 : f32, !llvm.ptr
+    omp.yield(%arg1 : !llvm.ptr)
+  }
+  omp.private {type = firstprivate} @sv.firstprivate : i32 copy {
+  ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr):
+    %0 = llvm.load %arg0 : !llvm.ptr -> i32
+    llvm.store %0, %arg1 : i32, !llvm.ptr
+    omp.yield(%arg1 : !llvm.ptr)
+  }
+  llvm.func @target_firstprivate_() attributes {fir.internal_name = "_QPtarget_firstprivate"} {
+    %0 = llvm.mlir.constant(1 : i64) : i64
+    %1 = llvm.alloca %0 x i32 {bindc_name = "sv"} : (i64) -> !llvm.ptr
+    %2 = llvm.alloca %0 x f32 {bindc_name = "sf"} : (i64) -> !llvm.ptr
+    %3 = omp.map.info var_ptr(%1 : !llvm.ptr, i32) map_clauses(to) capture(ByRef) -> !llvm.ptr
+    %4 = omp.map.info var_ptr(%2 : !llvm.ptr, f32) map_clauses(to) capture(ByRef) -> !llvm.ptr
+    omp.target kernel_type(generic) map_entries(%3 -> %arg0, %4 -> %arg1 : !llvm.ptr, !llvm.ptr) private(@sv.firstprivate %1 -> %arg2 [map_idx=0], @sf.firstprivate %2 -> %arg3 [map_idx=1] : !llvm.ptr, !llvm.ptr) {
+      %5 = llvm.mlir.constant(2.000000e+00 : f64) : f64
+      %6 = llvm.mlir.constant(10 : i32) : i32
+      %7 = llvm.load %arg2 : !llvm.ptr -> i32
+      %8 = llvm.add %7, %6 : i32
+      llvm.store %8, %arg2 : i32, !llvm.ptr
+      %9 = llvm.load %arg3 : !llvm.ptr -> f32
+      %10 = llvm.fpext %9 : f32 to f64
+      %11 = llvm.fadd %10, %5 {fastmathFlags = #llvm.fastmath<contract>} : f64
+      %12 = llvm.fptrunc %11 : f64 to f32
+      llvm.store %12, %arg3 : f32, !llvm.ptr
+      omp.terminator
+    }
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = private}>, sym_name = "simple_var.privatizer", type = i32}> ({
+  }, {
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "target_map_single_private", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %72 = "llvm.mlir.constant"() <{value = 1 : i64}> : () -> i64
+    %73 = "llvm.alloca"(%72) <{elem_type = i32}> {bindc_name = "simple_var"} : (i64) -> !llvm.ptr
+    %74 = "llvm.alloca"(%72) <{elem_type = i32}> {bindc_name = "a"} : (i64) -> !llvm.ptr
+    %75 = "llvm.mlir.constant"() <{value = 2 : i32}> : () -> i32
+    "llvm.store"(%75, %74) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+    %76 = "omp.map.info"(%74) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags to>, name = "a", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = i32}> : (!llvm.ptr) -> !llvm.ptr
+    "omp.target"(%76, %73) <{kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0>, private_maps = array<i64: -1>, private_syms = [@simple_var.privatizer]}> ({
+    ^bb0(%arg21: !llvm.ptr, %arg22: !llvm.ptr):
+      %77 = "llvm.mlir.constant"() <{value = 10 : i32}> : () -> i32
+      %78 = "llvm.load"(%arg21) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+      %79 = "llvm.add"(%78, %77) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+      "llvm.store"(%79, %arg22) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+      "omp.terminator"() : () -> ()
+    }) : (!llvm.ptr, !llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) {fir.internal_name = "_QPtarget_map_single_private"} : () -> ()
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = private}>, sym_name = "n.privatizer", type = f32}> ({
+  }, {
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "target_map_2_privates", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %59 = "llvm.mlir.constant"() <{value = 1 : i64}> : () -> i64
+    %60 = "llvm.alloca"(%59) <{elem_type = i32}> {bindc_name = "simple_var"} : (i64) -> !llvm.ptr
+    %61 = "llvm.alloca"(%59) <{elem_type = f32}> {bindc_name = "n"} : (i64) -> !llvm.ptr
+    %62 = "llvm.alloca"(%59) <{elem_type = i32}> {bindc_name = "a"} : (i64) -> !llvm.ptr
+    %63 = "llvm.mlir.constant"() <{value = 2 : i32}> : () -> i32
+    "llvm.store"(%63, %62) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+    %64 = "omp.map.info"(%62) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags to>, name = "a", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = i32}> : (!llvm.ptr) -> !llvm.ptr
+    "omp.target"(%64, %60, %61) <{kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2, 0>, private_maps = array<i64: -1, -1>, private_syms = [@simple_var.privatizer, @n.privatizer]}> ({
+    ^bb0(%arg18: !llvm.ptr, %arg19: !llvm.ptr, %arg20: !llvm.ptr):
+      %65 = "llvm.mlir.constant"() <{value = 1.100000e+01 : f32}> : () -> f32
+      %66 = "llvm.mlir.constant"() <{value = 10 : i32}> : () -> i32
+      %67 = "llvm.load"(%arg18) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+      %68 = "llvm.add"(%67, %66) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+      "llvm.store"(%68, %arg19) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+      %69 = "llvm.load"(%arg19) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+      %70 = "llvm.sitofp"(%69) : (i32) -> f32
+      %71 = "llvm.fadd"(%70, %65) <{fastmathFlags = #llvm.fastmath<contract>}> : (f32, f32) -> f32
+      "llvm.store"(%71, %arg20) <{ordering = 0 : i64}> : (f32, !llvm.ptr) -> ()
+      "omp.terminator"() : () -> ()
+    }) : (!llvm.ptr, !llvm.ptr, !llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) {fir.internal_name = "_QPtarget_map_2_privates"} : () -> ()
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = private}>, sym_name = "multi_block.privatizer", type = f32}> ({
+  ^bb0(%arg16: !llvm.ptr, %arg17: !llvm.ptr):
+    "llvm.br"()[^bb1] : () -> ()
+  ^bb1:  // pred: ^bb0
+    "omp.yield"(%arg17) : (!llvm.ptr) -> ()
+  }, {
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "target_op_private_multi_block", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg14: !llvm.ptr):
+    "omp.target"(%arg14) <{kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0>, private_maps = array<i64: -1>, private_syms = [@multi_block.privatizer]}> ({
+    ^bb0(%arg15: !llvm.ptr):
+      %58 = "llvm.load"(%arg15) <{ordering = 0 : i64}> : (!llvm.ptr) -> f32
+      "omp.terminator"() : () -> ()
+    }) : (!llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = private}>, sym_name = "_QFtarget_boxcharEchar_var_private_boxchar_c8xU", type = !llvm.struct<(ptr, i64)>}> ({
+  ^bb0(%arg12: !llvm.struct<(ptr, i64)>, %arg13: !llvm.struct<(ptr, i64)>):
+    %51 = "llvm.extractvalue"(%arg12) <{position = array<i64: 0>}> : (!llvm.struct<(ptr, i64)>) -> !llvm.ptr
+    %52 = "llvm.extractvalue"(%arg12) <{position = array<i64: 1>}> : (!llvm.struct<(ptr, i64)>) -> i64
+    %53 = "llvm.mlir.constant"() <{value = 1 : i64}> : () -> i64
+    %54 = "llvm.alloca"(%52) <{elem_type = i8}> {bindc_name = "char_var", pinned} : (i64) -> !llvm.ptr
+    %55 = "llvm.mlir.undef"() : () -> !llvm.struct<(ptr, i64)>
+    %56 = "llvm.insertvalue"(%55, %54) <{position = array<i64: 0>}> : (!llvm.struct<(ptr, i64)>, !llvm.ptr) -> !llvm.struct<(ptr, i64)>
+    %57 = "llvm.insertvalue"(%56, %52) <{position = array<i64: 1>}> : (!llvm.struct<(ptr, i64)>, i64) -> !llvm.struct<(ptr, i64)>
+    "omp.yield"(%57) : (!llvm.struct<(ptr, i64)>) -> ()
+  }, {
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, arg_attrs = [{fir.bindc_name = "l"}], function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "target_boxchar_", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg8: !llvm.ptr):
+    %16 = "llvm.mlir.constant"() <{value = 1 : i64}> : () -> i64
+    %17 = "llvm.alloca"(%16) <{elem_type = i32}> {bindc_name = "mapped_var"} : (i64) -> !llvm.ptr
+    %18 = "llvm.alloca"(%16) <{elem_type = !llvm.struct<(ptr, i64)>}> : (i64) -> !llvm.ptr
+    %19 = "llvm.mlir.constant"() <{value = 0 : i64}> : () -> i64
+    %20 = "llvm.load"(%arg8) <{ordering = 0 : i64}> : (!llvm.ptr) -> i64
+    %21 = "llvm.icmp"(%20, %19) <{predicate = 4 : i64}> : (i64, i64) -> i1
+    %22 = "llvm.select"(%21, %20, %19) <{fastmathFlags = #llvm.fastmath<none>}> : (i1, i64, i64) -> i64
+    %23 = "llvm.alloca"(%22) <{elem_type = i8}> {bindc_name = "char_var"} : (i64) -> !llvm.ptr
+    %24 = "llvm.mlir.undef"() : () -> !llvm.struct<(ptr, i64)>
+    %25 = "llvm.insertvalue"(%24, %23) <{position = array<i64: 0>}> : (!llvm.struct<(ptr, i64)>, !llvm.ptr) -> !llvm.struct<(ptr, i64)>
+    %26 = "llvm.insertvalue"(%25, %22) <{position = array<i64: 1>}> : (!llvm.struct<(ptr, i64)>, i64) -> !llvm.struct<(ptr, i64)>
+    %27 = "omp.map.info"(%17) <{map_capture_type = #omp<variable_capture_kind(ByCopy)>, map_type = #omp<clause_map_flags implicit>, name = "mapped_var", operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = i32}> : (!llvm.ptr) -> !llvm.ptr
+    "llvm.store"(%26, %18) <{ordering = 0 : i64}> : (!llvm.struct<(ptr, i64)>, !llvm.ptr) -> ()
+    %28 = "omp.map.info"(%18) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags to>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = !llvm.struct<(ptr, i64)>}> : (!llvm.ptr) -> !llvm.ptr
+    "omp.target"(%27, %28, %26) <{kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0>, private_maps = array<i64: 1>, private_syms = [@_QFtarget_boxcharEchar_var_private_boxchar_c8xU]}> ({
+    ^bb0(%arg9: !llvm.ptr, %arg10: !llvm.ptr, %arg11: !llvm.struct<(ptr, i64)>):
+      %29 = "llvm.mlir.constant"() <{value = 0 : index}> : () -> i64
+      %30 = "llvm.mlir.constant"() <{value = 32 : i8}> : () -> i8
+      %31 = "llvm.mlir.constant"() <{value = 1 : index}> : () -> i64
+      %32 = "llvm.mlir.constant"() <{value = false}> : () -> i1
+      %33 = "llvm.mlir.constant"() <{value = 5 : index}> : () -> i64
+      %34 = "llvm.mlir.constant"() <{value = 5 : i32}> : () -> i32
+      %35 = "llvm.extractvalue"(%arg11) <{position = array<i64: 0>}> : (!llvm.struct<(ptr, i64)>) -> !llvm.ptr
+      %36 = "llvm.extractvalue"(%arg11) <{position = array<i64: 1>}> : (!llvm.struct<(ptr, i64)>) -> i64
+      "llvm.store"(%34, %arg9) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+      %37 = "llvm.mlir.addressof"() <{global_name = @_QQclX68656C6C6F}> : () -> !llvm.ptr
+      %38 = "llvm.icmp"(%36, %33) <{predicate = 2 : i64}> : (i64, i64) -> i1
+      %39 = "llvm.select"(%38, %36, %33) <{fastmathFlags = #llvm.fastmath<none>}> : (i1, i64, i64) -> i64
+      "llvm.call"(%35, %37, %39, %32) <{CConv = #llvm.cconv<ccc>, TailCallKind = #llvm.tailcallkind<none>, callee = @llvm.memmove.p0.p0.i64, fastmathFlags = #llvm.fastmath<none>, op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: 4, 0>}> : (!llvm.ptr, !llvm.ptr, i64, i1) -> ()
+      %40 = "llvm.sub"(%36, %31) <{overflowFlags = 0 : i32}> : (i64, i64) -> i64
+      %41 = "llvm.mlir.undef"() : () -> !llvm.array<1 x i8>
+      %42 = "llvm.insertvalue"(%41, %30) <{position = array<i64: 0>}> : (!llvm.array<1 x i8>, i8) -> !llvm.array<1 x i8>
+      %43 = "llvm.sub"(%40, %39) <{overflowFlags = 0 : i32}> : (i64, i64) -> i64
+      %44 = "llvm.add"(%43, %31) <{overflowFlags = 0 : i32}> : (i64, i64) -> i64
+      "llvm.br"(%39, %44)[^bb1] : (i64, i64) -> ()
+    ^bb1(%45: i64, %46: i64):  // 2 preds: ^bb0, ^bb2
+      %47 = "llvm.icmp"(%46, %29) <{predicate = 4 : i64}> : (i64, i64) -> i1
+      "llvm.cond_br"(%47)[^bb2, ^bb3] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+    ^bb2:  // pred: ^bb1
+      %48 = "llvm.getelementptr"(%35, %45) <{elem_type = !llvm.array<1 x i8>, noWrapFlags = 0 : i32, rawConstantIndices = array<i32: -2147483648>}> : (!llvm.ptr, i64) -> !llvm.ptr
+      "llvm.store"(%42, %48) <{ordering = 0 : i64}> : (!llvm.array<1 x i8>, !llvm.ptr) -> ()
+      %49 = "llvm.add"(%45, %31) <{overflowFlags = 0 : i32}> : (i64, i64) -> i64
+      %50 = "llvm.sub"(%46, %31) <{overflowFlags = 0 : i32}> : (i64, i64) -> i64
+      "llvm.br"(%49, %50)[^bb1] : (i64, i64) -> ()
+    ^bb3:  // pred: ^bb1
+      "omp.terminator"() : () -> ()
+    }) : (!llvm.ptr, !llvm.ptr, !llvm.struct<(ptr, i64)>) -> ()
+    "llvm.return"() : () -> ()
+  }) {fir.internal_name = "_QPtarget_boxchar"} : () -> ()
+  "llvm.mlir.global"() <{addr_space = 0 : i32, comdat = @__llvm_comdat::@_QQclX68656C6C6F, constant, global_type = !llvm.array<5 x i8>, linkage = #llvm.linkage<linkonce>, sym_name = "_QQclX68656C6C6F", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %15 = "llvm.mlir.constant"() <{value = "hello"}> : () -> !llvm.array<5 x i8>
+    "llvm.return"(%15) : (!llvm.array<5 x i8>) -> ()
+  }) : () -> ()
+  "llvm.comdat"() <{sym_name = "__llvm_comdat"}> ({
+    "llvm.comdat_selector"() <{comdat = 0 : i64, sym_name = "_QQclX68656C6C6F"}> : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, ptr, i64, i1)>, linkage = #llvm.linkage<external>, sym_name = "llvm.memmove.p0.p0.i64", sym_visibility = "private", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = firstprivate}>, sym_name = "sf.firstprivate", type = f32}> ({
+  }, {
+  ^bb0(%arg6: !llvm.ptr, %arg7: !llvm.ptr):
+    %14 = "llvm.load"(%arg6) <{ordering = 0 : i64}> : (!llvm.ptr) -> f32
+    "llvm.store"(%14, %arg7) <{ordering = 0 : i64}> : (f32, !llvm.ptr) -> ()
+    "omp.yield"(%arg7) : (!llvm.ptr) -> ()
+  }, {
+  }) : () -> ()
+  "omp.private"() <{data_sharing_type = #omp<data_sharing_type{type = firstprivate}>, sym_name = "sv.firstprivate", type = i32}> ({
+  }, {
+  ^bb0(%arg4: !llvm.ptr, %arg5: !llvm.ptr):
+    %13 = "llvm.load"(%arg4) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    "llvm.store"(%13, %arg5) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+    "omp.yield"(%arg5) : (!llvm.ptr) -> ()
+  }, {
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "target_firstprivate_", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.constant"() <{value = 1 : i64}> : () -> i64
+    %1 = "llvm.alloca"(%0) <{elem_type = i32}> {bindc_name = "sv"} : (i64) -> !llvm.ptr
+    %2 = "llvm.alloca"(%0) <{elem_type = f32}> {bindc_name = "sf"} : (i64) -> !llvm.ptr
+    %3 = "omp.map.info"(%1) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags to>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = i32}> : (!llvm.ptr) -> !llvm.ptr
+    %4 = "omp.map.info"(%2) <{map_capture_type = #omp<variable_capture_kind(ByRef)>, map_type = #omp<clause_map_flags to>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, partial_map = false, var_ptr_type = f32}> : (!llvm.ptr) -> !llvm.ptr
+    "omp.target"(%3, %4, %1, %2) <{kernel_type = #omp<kernel_type(generic)>, operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0>, private_maps = array<i64: 0, 1>, private_syms = [@sv.firstprivate, @sf.firstprivate]}> ({
+    ^bb0(%arg0: !llvm.ptr, %arg1: !llvm.ptr, %arg2: !llvm.ptr, %arg3: !llvm.ptr):
+      %5 = "llvm.mlir.constant"() <{value = 2.000000e+00 : f64}> : () -> f64
+      %6 = "llvm.mlir.constant"() <{value = 10 : i32}> : () -> i32
+      %7 = "llvm.load"(%arg2) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+      %8 = "llvm.add"(%7, %6) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+      "llvm.store"(%8, %arg2) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+      %9 = "llvm.load"(%arg3) <{ordering = 0 : i64}> : (!llvm.ptr) -> f32
+      %10 = "llvm.fpext"(%9) <{fastmathFlags = #llvm.fastmath<none>}> : (f32) -> f64
+      %11 = "llvm.fadd"(%10, %5) <{fastmathFlags = #llvm.fastmath<contract>}> : (f64, f64) -> f64
+      %12 = "llvm.fptrunc"(%11) <{fastmathFlags = #llvm.fastmath<none>}> : (f64) -> f32
+      "llvm.store"(%12, %arg3) <{ordering = 0 : i64}> : (f32, !llvm.ptr) -> ()
+      "omp.terminator"() : () -> ()
+    }) : (!llvm.ptr, !llvm.ptr, !llvm.ptr, !llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) {fir.internal_name = "_QPtarget_firstprivate"} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept llvm_types_cover_13 {
+            input: r#"llvm.func @volatile_load(%x : !llvm.ptr) {
+  // A volatile load may have side-effects such as a write operation to arbitrary memory.
+  // Make sure it is not removed.
+  %0 = llvm.load volatile %x : !llvm.ptr -> i8
+  // Same with monotonic atomics and any stricter modes.
+  %2 = llvm.load %x atomic monotonic { alignment = 1 } : !llvm.ptr -> i8
+  // But not 3!
+  %3 = llvm.load %x  atomic unordered { alignment = 1 } : !llvm.ptr -> i8
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @volatile_load(%arg0: !llvm.ptr) {
+    %0 = llvm.load volatile %arg0 : !llvm.ptr -> i8
+    %1 = llvm.load %arg0 atomic monotonic {alignment = 1 : i64} : !llvm.ptr -> i8
+    %2 = llvm.load %arg0 atomic unordered {alignment = 1 : i64} : !llvm.ptr -> i8
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "volatile_load", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "llvm.load"(%arg0) <{ordering = 0 : i64, volatile_}> : (!llvm.ptr) -> i8
+    %1 = "llvm.load"(%arg0) <{alignment = 1 : i64, ordering = 2 : i64}> : (!llvm.ptr) -> i8
+    %2 = "llvm.load"(%arg0) <{alignment = 1 : i64, ordering = 1 : i64}> : (!llvm.ptr) -> i8
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept llvm_types_cover_14 {
+            input: r#"llvm.func @volatile_load(%x : !llvm.ptr) {
+  // A volatile load may have side-effects such as a write operation to arbitrary memory.
+  // Make sure it is not removed.
+  %0 = llvm.load volatile %x : !llvm.ptr -> i8
+  // Same with monotonic atomics and any stricter modes.
+  %2 = llvm.load %x atomic monotonic { alignment = 1 } : !llvm.ptr -> i8
+  // But not not_atomic!
+  %3 = llvm.load %x  atomic unordered { alignment = 1 } : !llvm.ptr -> i8
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @volatile_load(%arg0: !llvm.ptr) {
+    %0 = llvm.load volatile %arg0 : !llvm.ptr -> i8
+    %1 = llvm.load %arg0 atomic monotonic {alignment = 1 : i64} : !llvm.ptr -> i8
+    %2 = llvm.load %arg0 atomic unordered {alignment = 1 : i64} : !llvm.ptr -> i8
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "volatile_load", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "llvm.load"(%arg0) <{ordering = 0 : i64, volatile_}> : (!llvm.ptr) -> i8
+    %1 = "llvm.load"(%arg0) <{alignment = 1 : i64, ordering = 2 : i64}> : (!llvm.ptr) -> i8
+    %2 = "llvm.load"(%arg0) <{alignment = 1 : i64, ordering = 1 : i64}> : (!llvm.ptr) -> i8
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept llvm_types_cover_15 {
+            input: r#"llvm.func @arm_sve_sdot(%arg0: vector<[16]xi8>,
+                        %arg1: vector<[16]xi8>,
+                        %arg2: vector<[4]xi32>)
+                        -> vector<[4]xi32> {
+  %0 = "arm_sve.intr.sdot"(%arg2, %arg0, %arg1) :
+    (vector<[4]xi32>, vector<[16]xi8>, vector<[16]xi8>)
+        -> vector<[4]xi32>
+  llvm.return %0 : vector<[4]xi32>
+}
+
+llvm.func @arm_sve_smmla(%arg0: vector<[16]xi8>,
+                         %arg1: vector<[16]xi8>,
+                         %arg2: vector<[4]xi32>)
+                         -> vector<[4]xi32> {
+  %0 = "arm_sve.intr.smmla"(%arg2, %arg0, %arg1) :
+    (vector<[4]xi32>, vector<[16]xi8>, vector<[16]xi8>)
+        -> vector<[4]xi32>
+  llvm.return %0 : vector<[4]xi32>
+}
+
+llvm.func @arm_sve_udot(%arg0: vector<[16]xi8>,
+                        %arg1: vector<[16]xi8>,
+                        %arg2: vector<[4]xi32>)
+                        -> vector<[4]xi32> {
+  %0 = "arm_sve.intr.udot"(%arg2, %arg0, %arg1) :
+    (vector<[4]xi32>, vector<[16]xi8>, vector<[16]xi8>)
+        -> vector<[4]xi32>
+  llvm.return %0 : vector<[4]xi32>
+}
+
+llvm.func @arm_sve_ummla(%arg0: vector<[16]xi8>,
+                         %arg1: vector<[16]xi8>,
+                         %arg2: vector<[4]xi32>)
+                         -> vector<[4]xi32> {
+  %0 = "arm_sve.intr.ummla"(%arg2, %arg0, %arg1) :
+    (vector<[4]xi32>, vector<[16]xi8>, vector<[16]xi8>)
+        -> vector<[4]xi32>
+  llvm.return %0 : vector<[4]xi32>
+}
+
+llvm.func @arm_sve_usmmla(%arg0: vector<[16]xi8>,
+                         %arg1: vector<[16]xi8>,
+                         %arg2: vector<[4]xi32>)
+                         -> vector<[4]xi32> {
+  %0 = "arm_sve.intr.usmmla"(%arg2, %arg0, %arg1) :
+    (vector<[4]xi32>, vector<[16]xi8>, vector<[16]xi8>)
+        -> vector<[4]xi32>
+  llvm.return %0 : vector<[4]xi32>
+}
+
+llvm.func @arm_sve_bfmmla(%arg0: vector<[8]xbf16>,
+                          %arg1: vector<[8]xbf16>,
+                          %arg2: vector<[4]xf32>)
+                          -> vector<[4]xf32> {
+  %0 = "arm_sve.intr.bfmmla"(%arg2, %arg0, %arg1) :
+    (vector<[4]xf32>, vector<[8]xbf16>, vector<[8]xbf16>)
+        -> vector<[4]xf32>
+  llvm.return %0 : vector<[4]xf32>
+}
+
+llvm.func @arm_sve_arithi(%arg0: vector<[4]xi32>,
+                          %arg1: vector<[4]xi32>,
+                          %arg2: vector<[4]xi32>)
+                          -> vector<[4]xi32> {
+  %0 = llvm.mul %arg0, %arg1 : vector<[4]xi32>
+  %1 = llvm.add %0, %arg2 : vector<[4]xi32>
+  llvm.return %1 : vector<[4]xi32>
+}
+
+llvm.func @arm_sve_arithf(%arg0: vector<[4]xf32>,
+                          %arg1: vector<[4]xf32>,
+                          %arg2: vector<[4]xf32>)
+                          -> vector<[4]xf32> {
+  %0 = llvm.fmul %arg0, %arg1 : vector<[4]xf32>
+  %1 = llvm.fadd %0, %arg2 : vector<[4]xf32>
+  llvm.return %1 : vector<[4]xf32>
+}
+
+llvm.func @arm_sve_arithi_masked(%arg0: vector<[4]xi32>,
+                                 %arg1: vector<[4]xi32>,
+                                 %arg2: vector<[4]xi32>,
+                                 %arg3: vector<[4]xi32>,
+                                 %arg4: vector<[4]xi32>,
+                                 %arg5: vector<[4]xi1>)
+                                 -> vector<[4]xi32> {
+  %0 = "arm_sve.intr.add"(%arg5, %arg0, %arg1) : (vector<[4]xi1>,
+                                                  vector<[4]xi32>,
+                                                  vector<[4]xi32>)
+                                                  -> vector<[4]xi32>
+  %1 = "arm_sve.intr.sub"(%arg5, %0, %arg1) : (vector<[4]xi1>,
+                                               vector<[4]xi32>,
+                                               vector<[4]xi32>)
+                                               -> vector<[4]xi32>
+  %2 = "arm_sve.intr.mul"(%arg5, %1, %arg3) : (vector<[4]xi1>,
+                                               vector<[4]xi32>,
+                                               vector<[4]xi32>)
+                                               -> vector<[4]xi32>
+  %3 = "arm_sve.intr.sdiv"(%arg5, %2, %arg4) : (vector<[4]xi1>,
+                                               vector<[4]xi32>,
+                                               vector<[4]xi32>)
+                                               -> vector<[4]xi32>
+  %4 = "arm_sve.intr.udiv"(%arg5, %3, %arg4) : (vector<[4]xi1>,
+                                               vector<[4]xi32>,
+                                               vector<[4]xi32>)
+                                               -> vector<[4]xi32>
+  llvm.return %4 : vector<[4]xi32>
+}
+
+llvm.func @arm_sve_arithf_masked(%arg0: vector<[4]xf32>,
+                                 %arg1: vector<[4]xf32>,
+                                 %arg2: vector<[4]xf32>,
+                                 %arg3: vector<[4]xf32>,
+                                 %arg4: vector<[4]xf32>,
+                                 %arg5: vector<[4]xi1>)
+                                 -> vector<[4]xf32> {
+  %0 = "arm_sve.intr.fadd"(%arg5, %arg0, %arg1) : (vector<[4]xi1>,
+                                                   vector<[4]xf32>,
+                                                   vector<[4]xf32>)
+                                                   -> vector<[4]xf32>
+  %1 = "arm_sve.intr.fsub"(%arg5, %0, %arg2) : (vector<[4]xi1>,
+                                                vector<[4]xf32>,
+                                                vector<[4]xf32>)
+                                                -> vector<[4]xf32>
+  %2 = "arm_sve.intr.fmul"(%arg5, %1, %arg3) : (vector<[4]xi1>,
+                                                vector<[4]xf32>,
+                                                vector<[4]xf32>)
+                                                -> vector<[4]xf32>
+  %3 = "arm_sve.intr.fdiv"(%arg5, %2, %arg4) : (vector<[4]xi1>,
+                                                vector<[4]xf32>,
+                                                vector<[4]xf32>)
+                                                -> vector<[4]xf32>
+  llvm.return %3 : vector<[4]xf32>
+}
+
+llvm.func @arm_sve_mask_genf(%arg0: vector<[4]xf32>,
+                             %arg1: vector<[4]xf32>)
+                             -> vector<[4]xi1> {
+  %0 = llvm.fcmp "oeq" %arg0, %arg1 : vector<[4]xf32>
+  llvm.return %0 : vector<[4]xi1>
+}
+
+llvm.func @arm_sve_mask_geni(%arg0: vector<[4]xi32>,
+                             %arg1: vector<[4]xi32>)
+                             -> vector<[4]xi1> {
+  %0 = llvm.icmp "uge" %arg0, %arg1 : vector<[4]xi32>
+  llvm.return %0 : vector<[4]xi1>
+}
+
+llvm.func @arm_sve_abs_diff(%arg0: vector<[4]xi32>,
+                            %arg1: vector<[4]xi32>)
+                            -> vector<[4]xi32> {
+  %0 = llvm.sub %arg0, %arg0  : vector<[4]xi32>
+  %1 = llvm.icmp "sge" %arg0, %arg1 : vector<[4]xi32>
+  %2 = llvm.icmp "slt" %arg0, %arg1 : vector<[4]xi32>
+  %3 = "arm_sve.intr.sub"(%1, %arg0, %arg1) : (vector<[4]xi1>,
+                                               vector<[4]xi32>,
+                                               vector<[4]xi32>)
+                                               -> vector<[4]xi32>
+  %4 = "arm_sve.intr.sub"(%2, %arg1, %arg0) : (vector<[4]xi1>,
+                                               vector<[4]xi32>,
+                                               vector<[4]xi32>)
+                                               -> vector<[4]xi32>
+  %5 = "arm_sve.intr.add"(%1, %0, %3) : (vector<[4]xi1>,
+                                         vector<[4]xi32>,
+                                         vector<[4]xi32>)
+                                         -> vector<[4]xi32>
+  %6 = "arm_sve.intr.add"(%2, %5, %4) : (vector<[4]xi1>,
+                                         vector<[4]xi32>,
+                                         vector<[4]xi32>)
+                                         -> vector<[4]xi32>
+  llvm.return %6 : vector<[4]xi32>
+}
+
+llvm.func @memcopy(%arg0: !llvm.ptr, %arg1: !llvm.ptr,
+                   %arg2: i64, %arg3: i64, %arg4: i64,
+                   %arg5: !llvm.ptr, %arg6: !llvm.ptr,
+                   %arg7: i64, %arg8: i64, %arg9: i64,
+                   %arg10: i64) {
+  %0 = llvm.mlir.undef : !llvm.struct<(ptr, ptr, i64,
+                                       array<1 x i64>, array<1 x i64>)>
+  %1 = llvm.insertvalue %arg0, %0[0] : !llvm.struct<(ptr, ptr, i64,
+                                                     array<1 x i64>,
+                                                     array<1 x i64>)>
+  %2 = llvm.insertvalue %arg1, %1[1] : !llvm.struct<(ptr, ptr, i64,
+                                                     array<1 x i64>,
+                                                     array<1 x i64>)>
+  %3 = llvm.insertvalue %arg2, %2[2] : !llvm.struct<(ptr, ptr, i64,
+                                                     array<1 x i64>,
+                                                     array<1 x i64>)>
+  %4 = llvm.insertvalue %arg3, %3[3, 0] : !llvm.struct<(ptr, ptr, i64,
+                                                        array<1 x i64>,
+                                                        array<1 x i64>)>
+  %5 = llvm.insertvalue %arg4, %4[4, 0] : !llvm.struct<(ptr, ptr, i64,
+                                                        array<1 x i64>,
+                                                        array<1 x i64>)>
+  %6 = llvm.mlir.undef : !llvm.struct<(ptr, ptr, i64,
+                                       array<1 x i64>,
+                                       array<1 x i64>)>
+  %7 = llvm.insertvalue %arg5, %6[0] : !llvm.struct<(ptr, ptr, i64,
+                                                     array<1 x i64>,
+                                                     array<1 x i64>)>
+  %8 = llvm.insertvalue %arg6, %7[1] : !llvm.struct<(ptr, ptr, i64,
+                                                     array<1 x i64>,
+                                                     array<1 x i64>)>
+  %9 = llvm.insertvalue %arg7, %8[2] : !llvm.struct<(ptr, ptr, i64,
+                                                     array<1 x i64>,
+                                                     array<1 x i64>)>
+  %10 = llvm.insertvalue %arg8, %9[3, 0] : !llvm.struct<(ptr, ptr, i64,
+                                                         array<1 x i64>,
+                                                         array<1 x i64>)>
+  %11 = llvm.insertvalue %arg9, %10[4, 0] : !llvm.struct<(ptr, ptr, i64,
+                                                         array<1 x i64>,
+                                                         array<1 x i64>)>
+  %12 = llvm.mlir.constant(0 : index) : i64
+  %13 = llvm.mlir.constant(4 : index) : i64
+  %14 = "llvm.intr.vscale"() : () -> i64
+  %15 = llvm.mul %14, %13  : i64
+  llvm.br ^bb1(%12 : i64)
+^bb1(%16: i64):
+  %17 = llvm.icmp "slt" %16, %arg10 : i64
+  llvm.cond_br %17, ^bb2, ^bb3
+^bb2:
+  %18 = llvm.extractvalue %5[1] : !llvm.struct<(ptr, ptr, i64,
+                                                array<1 x i64>,
+                                                array<1 x i64>)>
+  %19 = llvm.getelementptr %18[%16] : (!llvm.ptr, i64) -> !llvm.ptr, f32
+  %21 = llvm.load %19 : !llvm.ptr -> vector<[4]xf32>
+  %22 = llvm.extractvalue %11[1] : !llvm.struct<(ptr, ptr, i64,
+                                                 array<1 x i64>,
+                                                 array<1 x i64>)>
+  %23 = llvm.getelementptr %22[%16] : (!llvm.ptr, i64) -> !llvm.ptr, f32
+  llvm.store %21, %23 : vector<[4]xf32>, !llvm.ptr
+  %25 = llvm.add %16, %15  : i64
+  llvm.br ^bb1(%25 : i64)
+^bb3:
+  llvm.return
+}
+
+llvm.func @get_vector_scale() -> i64 {
+  %0 = "llvm.intr.vscale"() : () -> i64
+  llvm.return %0 : i64
+}
+
+llvm.func @arm_sve_convert_from_svbool(%nxv16i1 : vector<[16]xi1>) {
+  %res0 = "arm_sve.intr.convert.from.svbool"(%nxv16i1)
+    : (vector<[16]xi1>) -> vector<[8]xi1>
+  %res1 = "arm_sve.intr.convert.from.svbool"(%nxv16i1)
+    : (vector<[16]xi1>) -> vector<[4]xi1>
+  %res2 = "arm_sve.intr.convert.from.svbool"(%nxv16i1)
+    : (vector<[16]xi1>) -> vector<[2]xi1>
+  %res3 = "arm_sve.intr.convert.from.svbool"(%nxv16i1)
+    : (vector<[16]xi1>) -> vector<[1]xi1>
+  llvm.return
+}
+
+llvm.func @arm_sve_convert_to_svbool(
+                                       %nxv8i1  : vector<[8]xi1>,
+                                       %nxv4i1  : vector<[4]xi1>,
+                                       %nxv2i1  : vector<[2]xi1>,
+                                       %nxv1i1  : vector<[1]xi1>
+) {
+  %res0 = "arm_sve.intr.convert.to.svbool"(%nxv8i1)
+    : (vector<[8]xi1>) -> vector<[16]xi1>
+  %res1 = "arm_sve.intr.convert.to.svbool"(%nxv4i1)
+    : (vector<[4]xi1>) -> vector<[16]xi1>
+  %res2 = "arm_sve.intr.convert.to.svbool"(%nxv2i1)
+    : (vector<[2]xi1>) -> vector<[16]xi1>
+  %res3 = "arm_sve.intr.convert.to.svbool"(%nxv1i1)
+    : (vector<[1]xi1>) -> vector<[16]xi1>
+  llvm.return
+}
+
+llvm.func @arm_sve_zip_x2(%nxv16i8: vector<[16]xi8>, %nxv8i16: vector<[8]xi16>, %nxv4i32: vector<[4]xi32>, %nxv2i64: vector<[2]xi64>) {
+  %0 = "arm_sve.intr.zip.x2"(%nxv16i8, %nxv16i8) : (vector<[16]xi8>, vector<[16]xi8>)
+    -> !llvm.struct<(vector<[16]xi8>, vector<[16]xi8>)>
+  %1 = "arm_sve.intr.zip.x2"(%nxv8i16, %nxv8i16) : (vector<[8]xi16>, vector<[8]xi16>)
+    -> !llvm.struct<(vector<[8]xi16>, vector<[8]xi16>)>
+  %2 = "arm_sve.intr.zip.x2"(%nxv4i32, %nxv4i32) : (vector<[4]xi32>, vector<[4]xi32>)
+    -> !llvm.struct<(vector<[4]xi32>, vector<[4]xi32>)>
+  %3 = "arm_sve.intr.zip.x2"(%nxv2i64, %nxv2i64) : (vector<[2]xi64>, vector<[2]xi64>)
+     -> !llvm.struct<(vector<[2]xi64>, vector<[2]xi64>)>
+  llvm.return
+}
+
+llvm.func @arm_sve_zip_x4(%nxv16i8: vector<[16]xi8>, %nxv8i16: vector<[8]xi16>, %nxv4i32: vector<[4]xi32>, %nxv2i64: vector<[2]xi64>) {
+  %0 = "arm_sve.intr.zip.x4"(%nxv16i8, %nxv16i8, %nxv16i8, %nxv16i8) : (vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>)
+    -> !llvm.struct<(vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>)>
+  %1 = "arm_sve.intr.zip.x4"(%nxv8i16, %nxv8i16, %nxv8i16, %nxv8i16) : (vector<[8]xi16>, vector<[8]xi16>, vector<[8]xi16>, vector<[8]xi16>)
+    -> !llvm.struct<(vector<[8]xi16>, vector<[8]xi16>, vector<[8]xi16>, vector<[8]xi16>)>
+  %2 = "arm_sve.intr.zip.x4"(%nxv4i32, %nxv4i32, %nxv4i32, %nxv4i32) : (vector<[4]xi32>, vector<[4]xi32>, vector<[4]xi32>, vector<[4]xi32>)
+    -> !llvm.struct<(vector<[4]xi32>, vector<[4]xi32>, vector<[4]xi32>, vector<[4]xi32>)>
+  %3 = "arm_sve.intr.zip.x4"(%nxv2i64, %nxv2i64, %nxv2i64, %nxv2i64) : (vector<[2]xi64>, vector<[2]xi64>, vector<[2]xi64>, vector<[2]xi64>)
+     -> !llvm.struct<(vector<[2]xi64>, vector<[2]xi64>, vector<[2]xi64>, vector<[2]xi64>)>
+  llvm.return
+}
+
+llvm.func @arm_sve_whilelt(%base: i64, %n: i64) {
+  // call <vscale x 2 x i1> @llvm.aarch64.sve.whilelt.nxv2i1.i64(i64 %[[BASE]], i64 %[[N]])
+  %1 = "arm_sve.intr.whilelt"(%base, %n) : (i64, i64) -> vector<[2]xi1>
+  // call <vscale x 4 x i1> @llvm.aarch64.sve.whilelt.nxv4i1.i64(i64 %[[BASE]], i64 %[[N]])
+  %2 = "arm_sve.intr.whilelt"(%base, %n) : (i64, i64) -> vector<[4]xi1>
+  // call <vscale x 8 x i1> @llvm.aarch64.sve.whilelt.nxv8i1.i64(i64 %[[BASE]], i64 %[[N]])
+  %3 = "arm_sve.intr.whilelt"(%base, %n) : (i64, i64) -> vector<[8]xi1>
+  // call <vscale x 16 x i1> @llvm.aarch64.sve.whilelt.nxv16i1.i64(i64 %[[BASE]], i64 %[[N]])
+  %4 = "arm_sve.intr.whilelt"(%base, %n) : (i64, i64) -> vector<[16]xi1>
+  llvm.return
+}
+
+llvm.func @arm_sve_psel(%pn: vector<[16]xi1>, %p1: vector<[2]xi1>, %p2: vector<[4]xi1>, %p3: vector<[8]xi1>, %p4: vector<[16]xi1>, %index: i32) {
+  "arm_sve.intr.psel"(%pn, %p1, %index) : (vector<[16]xi1>, vector<[2]xi1>, i32) -> vector<[16]xi1>
+  "arm_sve.intr.psel"(%pn, %p2, %index) : (vector<[16]xi1>, vector<[4]xi1>, i32) -> vector<[16]xi1>
+  "arm_sve.intr.psel"(%pn, %p3, %index) : (vector<[16]xi1>, vector<[8]xi1>, i32) -> vector<[16]xi1>
+  "arm_sve.intr.psel"(%pn, %p4, %index) : (vector<[16]xi1>, vector<[16]xi1>, i32) -> vector<[16]xi1>
+  llvm.return
+}
+
+llvm.func @arm_sve_dupq_lane(%nxv16i8: vector<[16]xi8>, %nxv8i16:  vector<[8]xi16>,
+                             %nxv8f16: vector<[8]xf16>, %nxv8bf16: vector<[8]xbf16>,
+                             %nxv4i32: vector<[4]xi32>, %nxv4f32:  vector<[4]xf32>,
+                             %nxv2i64: vector<[2]xi64>, %nxv2f64:  vector<[2]xf64>) {
+  %0 = "arm_sve.intr.dupq_lane"(%nxv16i8) <{lane = 0 : i64}> : (vector<[16]xi8>) -> vector<[16]xi8>
+  %1 = "arm_sve.intr.dupq_lane"(%nxv8i16) <{lane = 1 : i64}> : (vector<[8]xi16>) -> vector<[8]xi16>
+  %2 = "arm_sve.intr.dupq_lane"(%nxv8f16) <{lane = 2 : i64}> : (vector<[8]xf16>) -> vector<[8]xf16>
+  %3 = "arm_sve.intr.dupq_lane"(%nxv8bf16) <{lane = 3 : i64}> : (vector<[8]xbf16>) -> vector<[8]xbf16>
+  %4 = "arm_sve.intr.dupq_lane"(%nxv4i32) <{lane = 4 : i64}> : (vector<[4]xi32>) -> vector<[4]xi32>
+  %5 = "arm_sve.intr.dupq_lane"(%nxv4f32) <{lane = 5 : i64}> : (vector<[4]xf32>) -> vector<[4]xf32>
+  %6 = "arm_sve.intr.dupq_lane"(%nxv2i64) <{lane = 5 : i64}> : (vector<[2]xi64>) -> vector<[2]xi64>
+  %7 = "arm_sve.intr.dupq_lane"(%nxv2f64) <{lane = 7 : i64}> : (vector<[2]xf64>) -> vector<[2]xf64>
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @arm_sve_sdot(%arg0: vector<[16]xi8>, %arg1: vector<[16]xi8>, %arg2: vector<[4]xi32>) -> vector<[4]xi32> {
+    %0 = "arm_sve.intr.sdot"(%arg2, %arg0, %arg1) : (vector<[4]xi32>, vector<[16]xi8>, vector<[16]xi8>) -> vector<[4]xi32>
+    llvm.return %0 : vector<[4]xi32>
+  }
+  llvm.func @arm_sve_smmla(%arg0: vector<[16]xi8>, %arg1: vector<[16]xi8>, %arg2: vector<[4]xi32>) -> vector<[4]xi32> {
+    %0 = "arm_sve.intr.smmla"(%arg2, %arg0, %arg1) : (vector<[4]xi32>, vector<[16]xi8>, vector<[16]xi8>) -> vector<[4]xi32>
+    llvm.return %0 : vector<[4]xi32>
+  }
+  llvm.func @arm_sve_udot(%arg0: vector<[16]xi8>, %arg1: vector<[16]xi8>, %arg2: vector<[4]xi32>) -> vector<[4]xi32> {
+    %0 = "arm_sve.intr.udot"(%arg2, %arg0, %arg1) : (vector<[4]xi32>, vector<[16]xi8>, vector<[16]xi8>) -> vector<[4]xi32>
+    llvm.return %0 : vector<[4]xi32>
+  }
+  llvm.func @arm_sve_ummla(%arg0: vector<[16]xi8>, %arg1: vector<[16]xi8>, %arg2: vector<[4]xi32>) -> vector<[4]xi32> {
+    %0 = "arm_sve.intr.ummla"(%arg2, %arg0, %arg1) : (vector<[4]xi32>, vector<[16]xi8>, vector<[16]xi8>) -> vector<[4]xi32>
+    llvm.return %0 : vector<[4]xi32>
+  }
+  llvm.func @arm_sve_usmmla(%arg0: vector<[16]xi8>, %arg1: vector<[16]xi8>, %arg2: vector<[4]xi32>) -> vector<[4]xi32> {
+    %0 = "arm_sve.intr.usmmla"(%arg2, %arg0, %arg1) : (vector<[4]xi32>, vector<[16]xi8>, vector<[16]xi8>) -> vector<[4]xi32>
+    llvm.return %0 : vector<[4]xi32>
+  }
+  llvm.func @arm_sve_bfmmla(%arg0: vector<[8]xbf16>, %arg1: vector<[8]xbf16>, %arg2: vector<[4]xf32>) -> vector<[4]xf32> {
+    %0 = arm_sve.intr.bfmmla %arg2, %arg0, %arg1 : vector<[8]xbf16> to vector<[4]xf32>
+    llvm.return %0 : vector<[4]xf32>
+  }
+  llvm.func @arm_sve_arithi(%arg0: vector<[4]xi32>, %arg1: vector<[4]xi32>, %arg2: vector<[4]xi32>) -> vector<[4]xi32> {
+    %0 = llvm.mul %arg0, %arg1 : vector<[4]xi32>
+    %1 = llvm.add %0, %arg2 : vector<[4]xi32>
+    llvm.return %1 : vector<[4]xi32>
+  }
+  llvm.func @arm_sve_arithf(%arg0: vector<[4]xf32>, %arg1: vector<[4]xf32>, %arg2: vector<[4]xf32>) -> vector<[4]xf32> {
+    %0 = llvm.fmul %arg0, %arg1 : vector<[4]xf32>
+    %1 = llvm.fadd %0, %arg2 : vector<[4]xf32>
+    llvm.return %1 : vector<[4]xf32>
+  }
+  llvm.func @arm_sve_arithi_masked(%arg0: vector<[4]xi32>, %arg1: vector<[4]xi32>, %arg2: vector<[4]xi32>, %arg3: vector<[4]xi32>, %arg4: vector<[4]xi32>, %arg5: vector<[4]xi1>) -> vector<[4]xi32> {
+    %0 = "arm_sve.intr.add"(%arg5, %arg0, %arg1) : (vector<[4]xi1>, vector<[4]xi32>, vector<[4]xi32>) -> vector<[4]xi32>
+    %1 = "arm_sve.intr.sub"(%arg5, %0, %arg1) : (vector<[4]xi1>, vector<[4]xi32>, vector<[4]xi32>) -> vector<[4]xi32>
+    %2 = "arm_sve.intr.mul"(%arg5, %1, %arg3) : (vector<[4]xi1>, vector<[4]xi32>, vector<[4]xi32>) -> vector<[4]xi32>
+    %3 = "arm_sve.intr.sdiv"(%arg5, %2, %arg4) : (vector<[4]xi1>, vector<[4]xi32>, vector<[4]xi32>) -> vector<[4]xi32>
+    %4 = "arm_sve.intr.udiv"(%arg5, %3, %arg4) : (vector<[4]xi1>, vector<[4]xi32>, vector<[4]xi32>) -> vector<[4]xi32>
+    llvm.return %4 : vector<[4]xi32>
+  }
+  llvm.func @arm_sve_arithf_masked(%arg0: vector<[4]xf32>, %arg1: vector<[4]xf32>, %arg2: vector<[4]xf32>, %arg3: vector<[4]xf32>, %arg4: vector<[4]xf32>, %arg5: vector<[4]xi1>) -> vector<[4]xf32> {
+    %0 = "arm_sve.intr.fadd"(%arg5, %arg0, %arg1) : (vector<[4]xi1>, vector<[4]xf32>, vector<[4]xf32>) -> vector<[4]xf32>
+    %1 = "arm_sve.intr.fsub"(%arg5, %0, %arg2) : (vector<[4]xi1>, vector<[4]xf32>, vector<[4]xf32>) -> vector<[4]xf32>
+    %2 = "arm_sve.intr.fmul"(%arg5, %1, %arg3) : (vector<[4]xi1>, vector<[4]xf32>, vector<[4]xf32>) -> vector<[4]xf32>
+    %3 = "arm_sve.intr.fdiv"(%arg5, %2, %arg4) : (vector<[4]xi1>, vector<[4]xf32>, vector<[4]xf32>) -> vector<[4]xf32>
+    llvm.return %3 : vector<[4]xf32>
+  }
+  llvm.func @arm_sve_mask_genf(%arg0: vector<[4]xf32>, %arg1: vector<[4]xf32>) -> vector<[4]xi1> {
+    %0 = llvm.fcmp "oeq" %arg0, %arg1 : vector<[4]xf32>
+    llvm.return %0 : vector<[4]xi1>
+  }
+  llvm.func @arm_sve_mask_geni(%arg0: vector<[4]xi32>, %arg1: vector<[4]xi32>) -> vector<[4]xi1> {
+    %0 = llvm.icmp "uge" %arg0, %arg1 : vector<[4]xi32>
+    llvm.return %0 : vector<[4]xi1>
+  }
+  llvm.func @arm_sve_abs_diff(%arg0: vector<[4]xi32>, %arg1: vector<[4]xi32>) -> vector<[4]xi32> {
+    %0 = llvm.sub %arg0, %arg0 : vector<[4]xi32>
+    %1 = llvm.icmp "sge" %arg0, %arg1 : vector<[4]xi32>
+    %2 = llvm.icmp "slt" %arg0, %arg1 : vector<[4]xi32>
+    %3 = "arm_sve.intr.sub"(%1, %arg0, %arg1) : (vector<[4]xi1>, vector<[4]xi32>, vector<[4]xi32>) -> vector<[4]xi32>
+    %4 = "arm_sve.intr.sub"(%2, %arg1, %arg0) : (vector<[4]xi1>, vector<[4]xi32>, vector<[4]xi32>) -> vector<[4]xi32>
+    %5 = "arm_sve.intr.add"(%1, %0, %3) : (vector<[4]xi1>, vector<[4]xi32>, vector<[4]xi32>) -> vector<[4]xi32>
+    %6 = "arm_sve.intr.add"(%2, %5, %4) : (vector<[4]xi1>, vector<[4]xi32>, vector<[4]xi32>) -> vector<[4]xi32>
+    llvm.return %6 : vector<[4]xi32>
+  }
+  llvm.func @memcopy(%arg0: !llvm.ptr, %arg1: !llvm.ptr, %arg2: i64, %arg3: i64, %arg4: i64, %arg5: !llvm.ptr, %arg6: !llvm.ptr, %arg7: i64, %arg8: i64, %arg9: i64, %arg10: i64) {
+    %0 = llvm.mlir.undef : !llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)>
+    %1 = llvm.insertvalue %arg0, %0[0] : !llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)> 
+    %2 = llvm.insertvalue %arg1, %1[1] : !llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)> 
+    %3 = llvm.insertvalue %arg2, %2[2] : !llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)> 
+    %4 = llvm.insertvalue %arg3, %3[3, 0] : !llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)> 
+    %5 = llvm.insertvalue %arg4, %4[4, 0] : !llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)> 
+    %6 = llvm.mlir.undef : !llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)>
+    %7 = llvm.insertvalue %arg5, %6[0] : !llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)> 
+    %8 = llvm.insertvalue %arg6, %7[1] : !llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)> 
+    %9 = llvm.insertvalue %arg7, %8[2] : !llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)> 
+    %10 = llvm.insertvalue %arg8, %9[3, 0] : !llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)> 
+    %11 = llvm.insertvalue %arg9, %10[4, 0] : !llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)> 
+    %12 = llvm.mlir.constant(0 : index) : i64
+    %13 = llvm.mlir.constant(4 : index) : i64
+    %14 = "llvm.intr.vscale"() : () -> i64
+    %15 = llvm.mul %14, %13 : i64
+    llvm.br ^bb1(%12 : i64)
+  ^bb1(%16: i64):  // 2 preds: ^bb0, ^bb2
+    %17 = llvm.icmp "slt" %16, %arg10 : i64
+    llvm.cond_br %17, ^bb2, ^bb3
+  ^bb2:  // pred: ^bb1
+    %18 = llvm.extractvalue %5[1] : !llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)> 
+    %19 = llvm.getelementptr %18[%16] : (!llvm.ptr, i64) -> !llvm.ptr, f32
+    %20 = llvm.load %19 : !llvm.ptr -> vector<[4]xf32>
+    %21 = llvm.extractvalue %11[1] : !llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)> 
+    %22 = llvm.getelementptr %21[%16] : (!llvm.ptr, i64) -> !llvm.ptr, f32
+    llvm.store %20, %22 : vector<[4]xf32>, !llvm.ptr
+    %23 = llvm.add %16, %15 : i64
+    llvm.br ^bb1(%23 : i64)
+  ^bb3:  // pred: ^bb1
+    llvm.return
+  }
+  llvm.func @get_vector_scale() -> i64 {
+    %0 = "llvm.intr.vscale"() : () -> i64
+    llvm.return %0 : i64
+  }
+  llvm.func @arm_sve_convert_from_svbool(%arg0: vector<[16]xi1>) {
+    %0 = "arm_sve.intr.convert.from.svbool"(%arg0) : (vector<[16]xi1>) -> vector<[8]xi1>
+    %1 = "arm_sve.intr.convert.from.svbool"(%arg0) : (vector<[16]xi1>) -> vector<[4]xi1>
+    %2 = "arm_sve.intr.convert.from.svbool"(%arg0) : (vector<[16]xi1>) -> vector<[2]xi1>
+    %3 = "arm_sve.intr.convert.from.svbool"(%arg0) : (vector<[16]xi1>) -> vector<[1]xi1>
+    llvm.return
+  }
+  llvm.func @arm_sve_convert_to_svbool(%arg0: vector<[8]xi1>, %arg1: vector<[4]xi1>, %arg2: vector<[2]xi1>, %arg3: vector<[1]xi1>) {
+    %0 = "arm_sve.intr.convert.to.svbool"(%arg0) : (vector<[8]xi1>) -> vector<[16]xi1>
+    %1 = "arm_sve.intr.convert.to.svbool"(%arg1) : (vector<[4]xi1>) -> vector<[16]xi1>
+    %2 = "arm_sve.intr.convert.to.svbool"(%arg2) : (vector<[2]xi1>) -> vector<[16]xi1>
+    %3 = "arm_sve.intr.convert.to.svbool"(%arg3) : (vector<[1]xi1>) -> vector<[16]xi1>
+    llvm.return
+  }
+  llvm.func @arm_sve_zip_x2(%arg0: vector<[16]xi8>, %arg1: vector<[8]xi16>, %arg2: vector<[4]xi32>, %arg3: vector<[2]xi64>) {
+    %0 = "arm_sve.intr.zip.x2"(%arg0, %arg0) : (vector<[16]xi8>, vector<[16]xi8>) -> !llvm.struct<(vector<[16]xi8>, vector<[16]xi8>)>
+    %1 = "arm_sve.intr.zip.x2"(%arg1, %arg1) : (vector<[8]xi16>, vector<[8]xi16>) -> !llvm.struct<(vector<[8]xi16>, vector<[8]xi16>)>
+    %2 = "arm_sve.intr.zip.x2"(%arg2, %arg2) : (vector<[4]xi32>, vector<[4]xi32>) -> !llvm.struct<(vector<[4]xi32>, vector<[4]xi32>)>
+    %3 = "arm_sve.intr.zip.x2"(%arg3, %arg3) : (vector<[2]xi64>, vector<[2]xi64>) -> !llvm.struct<(vector<[2]xi64>, vector<[2]xi64>)>
+    llvm.return
+  }
+  llvm.func @arm_sve_zip_x4(%arg0: vector<[16]xi8>, %arg1: vector<[8]xi16>, %arg2: vector<[4]xi32>, %arg3: vector<[2]xi64>) {
+    %0 = "arm_sve.intr.zip.x4"(%arg0, %arg0, %arg0, %arg0) : (vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>) -> !llvm.struct<(vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>)>
+    %1 = "arm_sve.intr.zip.x4"(%arg1, %arg1, %arg1, %arg1) : (vector<[8]xi16>, vector<[8]xi16>, vector<[8]xi16>, vector<[8]xi16>) -> !llvm.struct<(vector<[8]xi16>, vector<[8]xi16>, vector<[8]xi16>, vector<[8]xi16>)>
+    %2 = "arm_sve.intr.zip.x4"(%arg2, %arg2, %arg2, %arg2) : (vector<[4]xi32>, vector<[4]xi32>, vector<[4]xi32>, vector<[4]xi32>) -> !llvm.struct<(vector<[4]xi32>, vector<[4]xi32>, vector<[4]xi32>, vector<[4]xi32>)>
+    %3 = "arm_sve.intr.zip.x4"(%arg3, %arg3, %arg3, %arg3) : (vector<[2]xi64>, vector<[2]xi64>, vector<[2]xi64>, vector<[2]xi64>) -> !llvm.struct<(vector<[2]xi64>, vector<[2]xi64>, vector<[2]xi64>, vector<[2]xi64>)>
+    llvm.return
+  }
+  llvm.func @arm_sve_whilelt(%arg0: i64, %arg1: i64) {
+    %0 = "arm_sve.intr.whilelt"(%arg0, %arg1) : (i64, i64) -> vector<[2]xi1>
+    %1 = "arm_sve.intr.whilelt"(%arg0, %arg1) : (i64, i64) -> vector<[4]xi1>
+    %2 = "arm_sve.intr.whilelt"(%arg0, %arg1) : (i64, i64) -> vector<[8]xi1>
+    %3 = "arm_sve.intr.whilelt"(%arg0, %arg1) : (i64, i64) -> vector<[16]xi1>
+    llvm.return
+  }
+  llvm.func @arm_sve_psel(%arg0: vector<[16]xi1>, %arg1: vector<[2]xi1>, %arg2: vector<[4]xi1>, %arg3: vector<[8]xi1>, %arg4: vector<[16]xi1>, %arg5: i32) {
+    %0 = "arm_sve.intr.psel"(%arg0, %arg1, %arg5) : (vector<[16]xi1>, vector<[2]xi1>, i32) -> vector<[16]xi1>
+    %1 = "arm_sve.intr.psel"(%arg0, %arg2, %arg5) : (vector<[16]xi1>, vector<[4]xi1>, i32) -> vector<[16]xi1>
+    %2 = "arm_sve.intr.psel"(%arg0, %arg3, %arg5) : (vector<[16]xi1>, vector<[8]xi1>, i32) -> vector<[16]xi1>
+    %3 = "arm_sve.intr.psel"(%arg0, %arg4, %arg5) : (vector<[16]xi1>, vector<[16]xi1>, i32) -> vector<[16]xi1>
+    llvm.return
+  }
+  llvm.func @arm_sve_dupq_lane(%arg0: vector<[16]xi8>, %arg1: vector<[8]xi16>, %arg2: vector<[8]xf16>, %arg3: vector<[8]xbf16>, %arg4: vector<[4]xi32>, %arg5: vector<[4]xf32>, %arg6: vector<[2]xi64>, %arg7: vector<[2]xf64>) {
+    %0 = "arm_sve.intr.dupq_lane"(%arg0) <{lane = 0 : i64}> : (vector<[16]xi8>) -> vector<[16]xi8>
+    %1 = "arm_sve.intr.dupq_lane"(%arg1) <{lane = 1 : i64}> : (vector<[8]xi16>) -> vector<[8]xi16>
+    %2 = "arm_sve.intr.dupq_lane"(%arg2) <{lane = 2 : i64}> : (vector<[8]xf16>) -> vector<[8]xf16>
+    %3 = "arm_sve.intr.dupq_lane"(%arg3) <{lane = 3 : i64}> : (vector<[8]xbf16>) -> vector<[8]xbf16>
+    %4 = "arm_sve.intr.dupq_lane"(%arg4) <{lane = 4 : i64}> : (vector<[4]xi32>) -> vector<[4]xi32>
+    %5 = "arm_sve.intr.dupq_lane"(%arg5) <{lane = 5 : i64}> : (vector<[4]xf32>) -> vector<[4]xf32>
+    %6 = "arm_sve.intr.dupq_lane"(%arg6) <{lane = 5 : i64}> : (vector<[2]xi64>) -> vector<[2]xi64>
+    %7 = "arm_sve.intr.dupq_lane"(%arg7) <{lane = 7 : i64}> : (vector<[2]xf64>) -> vector<[2]xf64>
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<[4]xi32> (vector<[16]xi8>, vector<[16]xi8>, vector<[4]xi32>)>, linkage = #llvm.linkage<external>, sym_name = "arm_sve_sdot", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg79: vector<[16]xi8>, %arg80: vector<[16]xi8>, %arg81: vector<[4]xi32>):
+    %84 = "arm_sve.intr.sdot"(%arg81, %arg79, %arg80) : (vector<[4]xi32>, vector<[16]xi8>, vector<[16]xi8>) -> vector<[4]xi32>
+    "llvm.return"(%84) : (vector<[4]xi32>) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<[4]xi32> (vector<[16]xi8>, vector<[16]xi8>, vector<[4]xi32>)>, linkage = #llvm.linkage<external>, sym_name = "arm_sve_smmla", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg76: vector<[16]xi8>, %arg77: vector<[16]xi8>, %arg78: vector<[4]xi32>):
+    %83 = "arm_sve.intr.smmla"(%arg78, %arg76, %arg77) : (vector<[4]xi32>, vector<[16]xi8>, vector<[16]xi8>) -> vector<[4]xi32>
+    "llvm.return"(%83) : (vector<[4]xi32>) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<[4]xi32> (vector<[16]xi8>, vector<[16]xi8>, vector<[4]xi32>)>, linkage = #llvm.linkage<external>, sym_name = "arm_sve_udot", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg73: vector<[16]xi8>, %arg74: vector<[16]xi8>, %arg75: vector<[4]xi32>):
+    %82 = "arm_sve.intr.udot"(%arg75, %arg73, %arg74) : (vector<[4]xi32>, vector<[16]xi8>, vector<[16]xi8>) -> vector<[4]xi32>
+    "llvm.return"(%82) : (vector<[4]xi32>) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<[4]xi32> (vector<[16]xi8>, vector<[16]xi8>, vector<[4]xi32>)>, linkage = #llvm.linkage<external>, sym_name = "arm_sve_ummla", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg70: vector<[16]xi8>, %arg71: vector<[16]xi8>, %arg72: vector<[4]xi32>):
+    %81 = "arm_sve.intr.ummla"(%arg72, %arg70, %arg71) : (vector<[4]xi32>, vector<[16]xi8>, vector<[16]xi8>) -> vector<[4]xi32>
+    "llvm.return"(%81) : (vector<[4]xi32>) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<[4]xi32> (vector<[16]xi8>, vector<[16]xi8>, vector<[4]xi32>)>, linkage = #llvm.linkage<external>, sym_name = "arm_sve_usmmla", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg67: vector<[16]xi8>, %arg68: vector<[16]xi8>, %arg69: vector<[4]xi32>):
+    %80 = "arm_sve.intr.usmmla"(%arg69, %arg67, %arg68) : (vector<[4]xi32>, vector<[16]xi8>, vector<[16]xi8>) -> vector<[4]xi32>
+    "llvm.return"(%80) : (vector<[4]xi32>) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<[4]xf32> (vector<[8]xbf16>, vector<[8]xbf16>, vector<[4]xf32>)>, linkage = #llvm.linkage<external>, sym_name = "arm_sve_bfmmla", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg64: vector<[8]xbf16>, %arg65: vector<[8]xbf16>, %arg66: vector<[4]xf32>):
+    %79 = "arm_sve.intr.bfmmla"(%arg66, %arg64, %arg65) : (vector<[4]xf32>, vector<[8]xbf16>, vector<[8]xbf16>) -> vector<[4]xf32>
+    "llvm.return"(%79) : (vector<[4]xf32>) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<[4]xi32> (vector<[4]xi32>, vector<[4]xi32>, vector<[4]xi32>)>, linkage = #llvm.linkage<external>, sym_name = "arm_sve_arithi", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg61: vector<[4]xi32>, %arg62: vector<[4]xi32>, %arg63: vector<[4]xi32>):
+    %77 = "llvm.mul"(%arg61, %arg62) <{overflowFlags = 0 : i32}> : (vector<[4]xi32>, vector<[4]xi32>) -> vector<[4]xi32>
+    %78 = "llvm.add"(%77, %arg63) <{overflowFlags = 0 : i32}> : (vector<[4]xi32>, vector<[4]xi32>) -> vector<[4]xi32>
+    "llvm.return"(%78) : (vector<[4]xi32>) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<[4]xf32> (vector<[4]xf32>, vector<[4]xf32>, vector<[4]xf32>)>, linkage = #llvm.linkage<external>, sym_name = "arm_sve_arithf", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg58: vector<[4]xf32>, %arg59: vector<[4]xf32>, %arg60: vector<[4]xf32>):
+    %75 = "llvm.fmul"(%arg58, %arg59) <{fastmathFlags = #llvm.fastmath<none>}> : (vector<[4]xf32>, vector<[4]xf32>) -> vector<[4]xf32>
+    %76 = "llvm.fadd"(%75, %arg60) <{fastmathFlags = #llvm.fastmath<none>}> : (vector<[4]xf32>, vector<[4]xf32>) -> vector<[4]xf32>
+    "llvm.return"(%76) : (vector<[4]xf32>) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<[4]xi32> (vector<[4]xi32>, vector<[4]xi32>, vector<[4]xi32>, vector<[4]xi32>, vector<[4]xi32>, vector<[4]xi1>)>, linkage = #llvm.linkage<external>, sym_name = "arm_sve_arithi_masked", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg52: vector<[4]xi32>, %arg53: vector<[4]xi32>, %arg54: vector<[4]xi32>, %arg55: vector<[4]xi32>, %arg56: vector<[4]xi32>, %arg57: vector<[4]xi1>):
+    %70 = "arm_sve.intr.add"(%arg57, %arg52, %arg53) : (vector<[4]xi1>, vector<[4]xi32>, vector<[4]xi32>) -> vector<[4]xi32>
+    %71 = "arm_sve.intr.sub"(%arg57, %70, %arg53) : (vector<[4]xi1>, vector<[4]xi32>, vector<[4]xi32>) -> vector<[4]xi32>
+    %72 = "arm_sve.intr.mul"(%arg57, %71, %arg55) : (vector<[4]xi1>, vector<[4]xi32>, vector<[4]xi32>) -> vector<[4]xi32>
+    %73 = "arm_sve.intr.sdiv"(%arg57, %72, %arg56) : (vector<[4]xi1>, vector<[4]xi32>, vector<[4]xi32>) -> vector<[4]xi32>
+    %74 = "arm_sve.intr.udiv"(%arg57, %73, %arg56) : (vector<[4]xi1>, vector<[4]xi32>, vector<[4]xi32>) -> vector<[4]xi32>
+    "llvm.return"(%74) : (vector<[4]xi32>) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<[4]xf32> (vector<[4]xf32>, vector<[4]xf32>, vector<[4]xf32>, vector<[4]xf32>, vector<[4]xf32>, vector<[4]xi1>)>, linkage = #llvm.linkage<external>, sym_name = "arm_sve_arithf_masked", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg46: vector<[4]xf32>, %arg47: vector<[4]xf32>, %arg48: vector<[4]xf32>, %arg49: vector<[4]xf32>, %arg50: vector<[4]xf32>, %arg51: vector<[4]xi1>):
+    %66 = "arm_sve.intr.fadd"(%arg51, %arg46, %arg47) : (vector<[4]xi1>, vector<[4]xf32>, vector<[4]xf32>) -> vector<[4]xf32>
+    %67 = "arm_sve.intr.fsub"(%arg51, %66, %arg48) : (vector<[4]xi1>, vector<[4]xf32>, vector<[4]xf32>) -> vector<[4]xf32>
+    %68 = "arm_sve.intr.fmul"(%arg51, %67, %arg49) : (vector<[4]xi1>, vector<[4]xf32>, vector<[4]xf32>) -> vector<[4]xf32>
+    %69 = "arm_sve.intr.fdiv"(%arg51, %68, %arg50) : (vector<[4]xi1>, vector<[4]xf32>, vector<[4]xf32>) -> vector<[4]xf32>
+    "llvm.return"(%69) : (vector<[4]xf32>) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<[4]xi1> (vector<[4]xf32>, vector<[4]xf32>)>, linkage = #llvm.linkage<external>, sym_name = "arm_sve_mask_genf", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg44: vector<[4]xf32>, %arg45: vector<[4]xf32>):
+    %65 = "llvm.fcmp"(%arg44, %arg45) <{fastmathFlags = #llvm.fastmath<none>, predicate = 1 : i64}> : (vector<[4]xf32>, vector<[4]xf32>) -> vector<[4]xi1>
+    "llvm.return"(%65) : (vector<[4]xi1>) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<[4]xi1> (vector<[4]xi32>, vector<[4]xi32>)>, linkage = #llvm.linkage<external>, sym_name = "arm_sve_mask_geni", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg42: vector<[4]xi32>, %arg43: vector<[4]xi32>):
+    %64 = "llvm.icmp"(%arg42, %arg43) <{predicate = 9 : i64}> : (vector<[4]xi32>, vector<[4]xi32>) -> vector<[4]xi1>
+    "llvm.return"(%64) : (vector<[4]xi1>) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<[4]xi32> (vector<[4]xi32>, vector<[4]xi32>)>, linkage = #llvm.linkage<external>, sym_name = "arm_sve_abs_diff", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg40: vector<[4]xi32>, %arg41: vector<[4]xi32>):
+    %57 = "llvm.sub"(%arg40, %arg40) <{overflowFlags = 0 : i32}> : (vector<[4]xi32>, vector<[4]xi32>) -> vector<[4]xi32>
+    %58 = "llvm.icmp"(%arg40, %arg41) <{predicate = 5 : i64}> : (vector<[4]xi32>, vector<[4]xi32>) -> vector<[4]xi1>
+    %59 = "llvm.icmp"(%arg40, %arg41) <{predicate = 2 : i64}> : (vector<[4]xi32>, vector<[4]xi32>) -> vector<[4]xi1>
+    %60 = "arm_sve.intr.sub"(%58, %arg40, %arg41) : (vector<[4]xi1>, vector<[4]xi32>, vector<[4]xi32>) -> vector<[4]xi32>
+    %61 = "arm_sve.intr.sub"(%59, %arg41, %arg40) : (vector<[4]xi1>, vector<[4]xi32>, vector<[4]xi32>) -> vector<[4]xi32>
+    %62 = "arm_sve.intr.add"(%58, %57, %60) : (vector<[4]xi1>, vector<[4]xi32>, vector<[4]xi32>) -> vector<[4]xi32>
+    %63 = "arm_sve.intr.add"(%59, %62, %61) : (vector<[4]xi1>, vector<[4]xi32>, vector<[4]xi32>) -> vector<[4]xi32>
+    "llvm.return"(%63) : (vector<[4]xi32>) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, ptr, i64, i64, i64, ptr, ptr, i64, i64, i64, i64)>, linkage = #llvm.linkage<external>, sym_name = "memcopy", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg29: !llvm.ptr, %arg30: !llvm.ptr, %arg31: i64, %arg32: i64, %arg33: i64, %arg34: !llvm.ptr, %arg35: !llvm.ptr, %arg36: i64, %arg37: i64, %arg38: i64, %arg39: i64):
+    %33 = "llvm.mlir.undef"() : () -> !llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)>
+    %34 = "llvm.insertvalue"(%33, %arg29) <{position = array<i64: 0>}> : (!llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)>, !llvm.ptr) -> !llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)>
+    %35 = "llvm.insertvalue"(%34, %arg30) <{position = array<i64: 1>}> : (!llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)>, !llvm.ptr) -> !llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)>
+    %36 = "llvm.insertvalue"(%35, %arg31) <{position = array<i64: 2>}> : (!llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)>, i64) -> !llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)>
+    %37 = "llvm.insertvalue"(%36, %arg32) <{position = array<i64: 3, 0>}> : (!llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)>, i64) -> !llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)>
+    %38 = "llvm.insertvalue"(%37, %arg33) <{position = array<i64: 4, 0>}> : (!llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)>, i64) -> !llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)>
+    %39 = "llvm.mlir.undef"() : () -> !llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)>
+    %40 = "llvm.insertvalue"(%39, %arg34) <{position = array<i64: 0>}> : (!llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)>, !llvm.ptr) -> !llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)>
+    %41 = "llvm.insertvalue"(%40, %arg35) <{position = array<i64: 1>}> : (!llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)>, !llvm.ptr) -> !llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)>
+    %42 = "llvm.insertvalue"(%41, %arg36) <{position = array<i64: 2>}> : (!llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)>, i64) -> !llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)>
+    %43 = "llvm.insertvalue"(%42, %arg37) <{position = array<i64: 3, 0>}> : (!llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)>, i64) -> !llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)>
+    %44 = "llvm.insertvalue"(%43, %arg38) <{position = array<i64: 4, 0>}> : (!llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)>, i64) -> !llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)>
+    %45 = "llvm.mlir.constant"() <{value = 0 : index}> : () -> i64
+    %46 = "llvm.mlir.constant"() <{value = 4 : index}> : () -> i64
+    %47 = "llvm.intr.vscale"() : () -> i64
+    %48 = "llvm.mul"(%47, %46) <{overflowFlags = 0 : i32}> : (i64, i64) -> i64
+    "llvm.br"(%45)[^bb1] : (i64) -> ()
+  ^bb1(%49: i64):  // 2 preds: ^bb0, ^bb2
+    %50 = "llvm.icmp"(%49, %arg39) <{predicate = 2 : i64}> : (i64, i64) -> i1
+    "llvm.cond_br"(%50)[^bb2, ^bb3] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+  ^bb2:  // pred: ^bb1
+    %51 = "llvm.extractvalue"(%38) <{position = array<i64: 1>}> : (!llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)>) -> !llvm.ptr
+    %52 = "llvm.getelementptr"(%51, %49) <{elem_type = f32, noWrapFlags = 0 : i32, rawConstantIndices = array<i32: -2147483648>}> : (!llvm.ptr, i64) -> !llvm.ptr
+    %53 = "llvm.load"(%52) <{ordering = 0 : i64}> : (!llvm.ptr) -> vector<[4]xf32>
+    %54 = "llvm.extractvalue"(%44) <{position = array<i64: 1>}> : (!llvm.struct<(ptr, ptr, i64, array<1 x i64>, array<1 x i64>)>) -> !llvm.ptr
+    %55 = "llvm.getelementptr"(%54, %49) <{elem_type = f32, noWrapFlags = 0 : i32, rawConstantIndices = array<i32: -2147483648>}> : (!llvm.ptr, i64) -> !llvm.ptr
+    "llvm.store"(%53, %55) <{ordering = 0 : i64}> : (vector<[4]xf32>, !llvm.ptr) -> ()
+    %56 = "llvm.add"(%49, %48) <{overflowFlags = 0 : i32}> : (i64, i64) -> i64
+    "llvm.br"(%56)[^bb1] : (i64) -> ()
+  ^bb3:  // pred: ^bb1
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i64 ()>, linkage = #llvm.linkage<external>, sym_name = "get_vector_scale", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %32 = "llvm.intr.vscale"() : () -> i64
+    "llvm.return"(%32) : (i64) -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (vector<[16]xi1>)>, linkage = #llvm.linkage<external>, sym_name = "arm_sve_convert_from_svbool", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg28: vector<[16]xi1>):
+    %28 = "arm_sve.intr.convert.from.svbool"(%arg28) : (vector<[16]xi1>) -> vector<[8]xi1>
+    %29 = "arm_sve.intr.convert.from.svbool"(%arg28) : (vector<[16]xi1>) -> vector<[4]xi1>
+    %30 = "arm_sve.intr.convert.from.svbool"(%arg28) : (vector<[16]xi1>) -> vector<[2]xi1>
+    %31 = "arm_sve.intr.convert.from.svbool"(%arg28) : (vector<[16]xi1>) -> vector<[1]xi1>
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (vector<[8]xi1>, vector<[4]xi1>, vector<[2]xi1>, vector<[1]xi1>)>, linkage = #llvm.linkage<external>, sym_name = "arm_sve_convert_to_svbool", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg24: vector<[8]xi1>, %arg25: vector<[4]xi1>, %arg26: vector<[2]xi1>, %arg27: vector<[1]xi1>):
+    %24 = "arm_sve.intr.convert.to.svbool"(%arg24) : (vector<[8]xi1>) -> vector<[16]xi1>
+    %25 = "arm_sve.intr.convert.to.svbool"(%arg25) : (vector<[4]xi1>) -> vector<[16]xi1>
+    %26 = "arm_sve.intr.convert.to.svbool"(%arg26) : (vector<[2]xi1>) -> vector<[16]xi1>
+    %27 = "arm_sve.intr.convert.to.svbool"(%arg27) : (vector<[1]xi1>) -> vector<[16]xi1>
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (vector<[16]xi8>, vector<[8]xi16>, vector<[4]xi32>, vector<[2]xi64>)>, linkage = #llvm.linkage<external>, sym_name = "arm_sve_zip_x2", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg20: vector<[16]xi8>, %arg21: vector<[8]xi16>, %arg22: vector<[4]xi32>, %arg23: vector<[2]xi64>):
+    %20 = "arm_sve.intr.zip.x2"(%arg20, %arg20) : (vector<[16]xi8>, vector<[16]xi8>) -> !llvm.struct<(vector<[16]xi8>, vector<[16]xi8>)>
+    %21 = "arm_sve.intr.zip.x2"(%arg21, %arg21) : (vector<[8]xi16>, vector<[8]xi16>) -> !llvm.struct<(vector<[8]xi16>, vector<[8]xi16>)>
+    %22 = "arm_sve.intr.zip.x2"(%arg22, %arg22) : (vector<[4]xi32>, vector<[4]xi32>) -> !llvm.struct<(vector<[4]xi32>, vector<[4]xi32>)>
+    %23 = "arm_sve.intr.zip.x2"(%arg23, %arg23) : (vector<[2]xi64>, vector<[2]xi64>) -> !llvm.struct<(vector<[2]xi64>, vector<[2]xi64>)>
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (vector<[16]xi8>, vector<[8]xi16>, vector<[4]xi32>, vector<[2]xi64>)>, linkage = #llvm.linkage<external>, sym_name = "arm_sve_zip_x4", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg16: vector<[16]xi8>, %arg17: vector<[8]xi16>, %arg18: vector<[4]xi32>, %arg19: vector<[2]xi64>):
+    %16 = "arm_sve.intr.zip.x4"(%arg16, %arg16, %arg16, %arg16) : (vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>) -> !llvm.struct<(vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>, vector<[16]xi8>)>
+    %17 = "arm_sve.intr.zip.x4"(%arg17, %arg17, %arg17, %arg17) : (vector<[8]xi16>, vector<[8]xi16>, vector<[8]xi16>, vector<[8]xi16>) -> !llvm.struct<(vector<[8]xi16>, vector<[8]xi16>, vector<[8]xi16>, vector<[8]xi16>)>
+    %18 = "arm_sve.intr.zip.x4"(%arg18, %arg18, %arg18, %arg18) : (vector<[4]xi32>, vector<[4]xi32>, vector<[4]xi32>, vector<[4]xi32>) -> !llvm.struct<(vector<[4]xi32>, vector<[4]xi32>, vector<[4]xi32>, vector<[4]xi32>)>
+    %19 = "arm_sve.intr.zip.x4"(%arg19, %arg19, %arg19, %arg19) : (vector<[2]xi64>, vector<[2]xi64>, vector<[2]xi64>, vector<[2]xi64>) -> !llvm.struct<(vector<[2]xi64>, vector<[2]xi64>, vector<[2]xi64>, vector<[2]xi64>)>
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i64, i64)>, linkage = #llvm.linkage<external>, sym_name = "arm_sve_whilelt", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg14: i64, %arg15: i64):
+    %12 = "arm_sve.intr.whilelt"(%arg14, %arg15) : (i64, i64) -> vector<[2]xi1>
+    %13 = "arm_sve.intr.whilelt"(%arg14, %arg15) : (i64, i64) -> vector<[4]xi1>
+    %14 = "arm_sve.intr.whilelt"(%arg14, %arg15) : (i64, i64) -> vector<[8]xi1>
+    %15 = "arm_sve.intr.whilelt"(%arg14, %arg15) : (i64, i64) -> vector<[16]xi1>
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (vector<[16]xi1>, vector<[2]xi1>, vector<[4]xi1>, vector<[8]xi1>, vector<[16]xi1>, i32)>, linkage = #llvm.linkage<external>, sym_name = "arm_sve_psel", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg8: vector<[16]xi1>, %arg9: vector<[2]xi1>, %arg10: vector<[4]xi1>, %arg11: vector<[8]xi1>, %arg12: vector<[16]xi1>, %arg13: i32):
+    %8 = "arm_sve.intr.psel"(%arg8, %arg9, %arg13) : (vector<[16]xi1>, vector<[2]xi1>, i32) -> vector<[16]xi1>
+    %9 = "arm_sve.intr.psel"(%arg8, %arg10, %arg13) : (vector<[16]xi1>, vector<[4]xi1>, i32) -> vector<[16]xi1>
+    %10 = "arm_sve.intr.psel"(%arg8, %arg11, %arg13) : (vector<[16]xi1>, vector<[8]xi1>, i32) -> vector<[16]xi1>
+    %11 = "arm_sve.intr.psel"(%arg8, %arg12, %arg13) : (vector<[16]xi1>, vector<[16]xi1>, i32) -> vector<[16]xi1>
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (vector<[16]xi8>, vector<[8]xi16>, vector<[8]xf16>, vector<[8]xbf16>, vector<[4]xi32>, vector<[4]xf32>, vector<[2]xi64>, vector<[2]xf64>)>, linkage = #llvm.linkage<external>, sym_name = "arm_sve_dupq_lane", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: vector<[16]xi8>, %arg1: vector<[8]xi16>, %arg2: vector<[8]xf16>, %arg3: vector<[8]xbf16>, %arg4: vector<[4]xi32>, %arg5: vector<[4]xf32>, %arg6: vector<[2]xi64>, %arg7: vector<[2]xf64>):
+    %0 = "arm_sve.intr.dupq_lane"(%arg0) <{lane = 0 : i64}> : (vector<[16]xi8>) -> vector<[16]xi8>
+    %1 = "arm_sve.intr.dupq_lane"(%arg1) <{lane = 1 : i64}> : (vector<[8]xi16>) -> vector<[8]xi16>
+    %2 = "arm_sve.intr.dupq_lane"(%arg2) <{lane = 2 : i64}> : (vector<[8]xf16>) -> vector<[8]xf16>
+    %3 = "arm_sve.intr.dupq_lane"(%arg3) <{lane = 3 : i64}> : (vector<[8]xbf16>) -> vector<[8]xbf16>
+    %4 = "arm_sve.intr.dupq_lane"(%arg4) <{lane = 4 : i64}> : (vector<[4]xi32>) -> vector<[4]xi32>
+    %5 = "arm_sve.intr.dupq_lane"(%arg5) <{lane = 5 : i64}> : (vector<[4]xf32>) -> vector<[4]xf32>
+    %6 = "arm_sve.intr.dupq_lane"(%arg6) <{lane = 5 : i64}> : (vector<[2]xi64>) -> vector<[2]xi64>
+    %7 = "arm_sve.intr.dupq_lane"(%arg7) <{lane = 7 : i64}> : (vector<[2]xf64>) -> vector<[2]xf64>
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept llvm_types_cover_16 {
+            input: r#"llvm.func @_QQmain() {
+  %0 = llvm.mlir.constant(0 : index) : i64
+  %1 = llvm.mlir.constant(6 : index) : i64
+  %2 = llvm.mlir.constant(1 : index) : i64
+  %3 = llvm.mlir.constant(1 : i64) : i64
+  %4 = llvm.alloca %3 x i32 : (i64) -> !llvm.ptr
+  omp.taskgroup   {
+    %5 = llvm.trunc %2 : i64 to i32
+    llvm.br ^bb1(%5, %1 : i32, i64)
+  ^bb1(%6: i32, %7: i64):  // 2 preds: ^bb0, ^bb2
+    %8 = llvm.icmp "sgt" %7, %0 : i64
+    llvm.cond_br %8, ^bb2, ^bb3
+  ^bb2:  // pred: ^bb1
+    llvm.store %6, %4 : i32, !llvm.ptr
+    omp.task   {
+      llvm.call @_QFPdo_work(%4) : (!llvm.ptr) -> ()
+      omp.terminator
+    }
+    %9 = llvm.load %4 : !llvm.ptr -> i32
+    %10 = llvm.add %9, %5  : i32
+    %11 = llvm.sub %7, %2  : i64
+    llvm.br ^bb1(%10, %11 : i32, i64)
+  ^bb3:  // pred: ^bb1
+    llvm.store %6, %4 : i32, !llvm.ptr
+    omp.terminator
+  }
+  llvm.return
+}
+llvm.func @_QFPdo_work(%arg0: !llvm.ptr {fir.bindc_name = "i"}) {
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @_QQmain() {
+    %0 = llvm.mlir.constant(0 : index) : i64
+    %1 = llvm.mlir.constant(6 : index) : i64
+    %2 = llvm.mlir.constant(1 : index) : i64
+    %3 = llvm.mlir.constant(1 : i64) : i64
+    %4 = llvm.alloca %3 x i32 : (i64) -> !llvm.ptr
+    omp.taskgroup {
+      %5 = llvm.trunc %2 : i64 to i32
+      llvm.br ^bb1(%5, %1 : i32, i64)
+    ^bb1(%6: i32, %7: i64):  // 2 preds: ^bb0, ^bb2
+      %8 = llvm.icmp "sgt" %7, %0 : i64
+      llvm.cond_br %8, ^bb2, ^bb3
+    ^bb2:  // pred: ^bb1
+      llvm.store %6, %4 : i32, !llvm.ptr
+      omp.task {
+        llvm.call @_QFPdo_work(%4) : (!llvm.ptr) -> ()
+        omp.terminator
+      }
+      %9 = llvm.load %4 : !llvm.ptr -> i32
+      %10 = llvm.add %9, %5 : i32
+      %11 = llvm.sub %7, %2 : i64
+      llvm.br ^bb1(%10, %11 : i32, i64)
+    ^bb3:  // pred: ^bb1
+      llvm.store %6, %4 : i32, !llvm.ptr
+      omp.terminator
+    }
+    llvm.return
+  }
+  llvm.func @_QFPdo_work(%arg0: !llvm.ptr {fir.bindc_name = "i"}) {
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "_QQmain", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.constant"() <{value = 0 : index}> : () -> i64
+    %1 = "llvm.mlir.constant"() <{value = 6 : index}> : () -> i64
+    %2 = "llvm.mlir.constant"() <{value = 1 : index}> : () -> i64
+    %3 = "llvm.mlir.constant"() <{value = 1 : i64}> : () -> i64
+    %4 = "llvm.alloca"(%3) <{elem_type = i32}> : (i64) -> !llvm.ptr
+    "omp.taskgroup"() <{operandSegmentSizes = array<i32: 0, 0, 0>}> ({
+      %5 = "llvm.trunc"(%2) <{overflowFlags = 0 : i32}> : (i64) -> i32
+      "llvm.br"(%5, %1)[^bb1] : (i32, i64) -> ()
+    ^bb1(%6: i32, %7: i64):  // 2 preds: ^bb0, ^bb2
+      %8 = "llvm.icmp"(%7, %0) <{predicate = 4 : i64}> : (i64, i64) -> i1
+      "llvm.cond_br"(%8)[^bb2, ^bb3] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+    ^bb2:  // pred: ^bb1
+      "llvm.store"(%6, %4) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+      "omp.task"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+        "llvm.call"(%4) <{CConv = #llvm.cconv<ccc>, TailCallKind = #llvm.tailcallkind<none>, callee = @_QFPdo_work, fastmathFlags = #llvm.fastmath<none>, op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: 1, 0>}> : (!llvm.ptr) -> ()
+        "omp.terminator"() : () -> ()
+      }) : () -> ()
+      %9 = "llvm.load"(%4) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+      %10 = "llvm.add"(%9, %5) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+      %11 = "llvm.sub"(%7, %2) <{overflowFlags = 0 : i32}> : (i64, i64) -> i64
+      "llvm.br"(%10, %11)[^bb1] : (i32, i64) -> ()
+    ^bb3:  // pred: ^bb1
+      "llvm.store"(%6, %4) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, arg_attrs = [{fir.bindc_name = "i"}], function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "_QFPdo_work", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

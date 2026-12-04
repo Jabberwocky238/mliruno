@@ -3,7 +3,8 @@
 by its `#[serde(rename = "..")]`, and each keyword a `"..." =>` arm reads) is in one of the
 dialect's own cases (its `mod.rs`): a word of a case's input, not inside an op name or a value
 name. Missing ones are filled from upstream's test chunks (and their top-level ops), taken
-greedily: the chunk mlir-opt 23.1.5 reads and verifies that has the most missing spellings.
+greedily: the chunk mlir-opt 23.1.5 reads and verifies that has the most missing spellings; then
+a case with another case of the same enum, that one swapped for the missing one.
 
     python3 scripts/accept/types_cases.py [--dialect NS ..] [--jobs N] [--max BYTES] [--report]
 """
@@ -95,7 +96,35 @@ def work(item):
             continue
         added.append((q, custom, generic))
         missing -= words_of(q)
+    # what no chunk has: a case of the dialect with a sibling case of the same enum, the one
+    # spelling put for the other
+    if missing:
+        inputs = case_inputs((DIALECTS / d / "mod.rs").read_text()) + [q for q, _, _ in added]
+        for e in enums(d):
+            for w in sorted(missing & e):
+                for sib in sorted(e - {w}):
+                    hit = next((i for i in inputs if re.search(r"(?<![\w.%@^])" + re.escape(sib) + r"(?![\w.])", i)), None)
+                    if not hit:
+                        continue
+                    q = re.sub(r"(?<![\w.%@^])" + re.escape(sib) + r"(?![\w.])", w, hit, count=1)
+                    rc, custom, _ = run([], q)
+                    rc2, generic, _ = run(["--mlir-print-op-generic"], q) if rc == 0 else (1, "", "")
+                    if rc == 0 and rc2 == 0:
+                        added.append((q, custom, generic))
+                        missing = missing - words_of(q)
+                        break
     return d, added, missing
+
+
+def enums(d):
+    """The spellings of each enum of `d`'s `_types.rs`"""
+    t = (DIALECTS / d / "_types.rs").read_text()
+    out = []
+    for m in re.finditer(r"pub enum \w+[^{]*\{(.*?)\n\}", t, re.S):
+        e = {w.lstrip("_") for w in re.findall(r'#\[serde\(rename = "([^"]+)"\)\]', m[1])}
+        if len(e) > 1:
+            out.append(e)
+    return out
 
 
 def main():

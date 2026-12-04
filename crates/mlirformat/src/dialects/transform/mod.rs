@@ -16326,5 +16326,2988 @@ module {
 
 "#,
         }
+        accept transform_types_cover_3 {
+            input: r#"module attributes { transform.with_named_sequence } {
+  transform.named_sequence @_reduce_leading_trailing(%entry: !transform.any_op {transform.readonly})
+      -> (!transform.any_op) {
+    %c1 = transform.param.constant 1 : i64 -> !transform.param<i64>
+
+    transform.match.structured %entry : !transform.any_op {
+    ^bb0(%struct: !transform.any_op):
+      transform.match.structured.dim %struct[all] {parallel} : !transform.any_op
+      transform.match.structured.input %struct[all] {projected_permutation} : !transform.any_op
+      transform.match.structured.init %struct[all] {permutation} : !transform.any_op
+      %ni = transform.match.structured.num_inits %struct : (!transform.any_op) -> !transform.param<i64>
+      transform.match.param.cmpi gt %ni, %c1 : !transform.param<i64>
+    }
+    transform.yield %entry : !transform.any_op
+  }
+
+  transform.named_sequence @fill_reduce_leading_trailing(%entry: !transform.any_op {transform.readonly})
+      -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op,
+          !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) {
+    %c1 = transform.param.constant 1 : i64 -> !transform.param<i64>
+    %c2 = transform.param.constant 2 : i64 -> !transform.param<i64>
+    %c4 = transform.param.constant 4 : i64 -> !transform.param<i64>
+
+    %rk, %dms, %bw, %operand_o, %init_v, %trailing_o = transform.match.structured failures(propagate) %entry
+        : (!transform.any_op) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>,
+                                  !transform.any_op, !transform.any_value, !transform.any_op) {
+    ^bb0(%struct: !transform.any_op):
+      %rank = transform.match.structured.rank %struct : (!transform.any_op) -> !transform.param<i64>
+      transform.match.param.cmpi ge %rank, %c2 : !transform.param<i64>
+      transform.match.param.cmpi le %rank, %c4 : !transform.param<i64>
+
+      transform.match.structured.dim %struct[-1] {reduction} : !transform.any_op
+      transform.match.structured.dim %struct[except(-1)] {parallel} : !transform.any_op
+      %dims = transform.match.structured.dim %struct[all] : (!transform.any_op) -> !transform.param<i64>
+
+      %n_inputs = transform.match.structured.num_inputs %struct : (!transform.any_op) -> !transform.param<i64>
+      %n_outputs = transform.match.structured.num_inits %struct : (!transform.any_op) -> !transform.param<i64>
+      transform.match.param.cmpi eq %n_inputs, %c1 : !transform.param<i64>
+      transform.match.param.cmpi eq %n_outputs, %c1 : !transform.param<i64>
+
+      transform.match.structured.input %struct[0] {projected_permutation} : !transform.any_op
+      transform.match.structured.init %struct[0] {projected_permutation} : !transform.any_op
+      %init = transform.match.structured.init %struct[0] : (!transform.any_op) -> !transform.any_value
+
+      // This danse is necessary to create an empty handle if there is no single
+      // user without failing the entire match
+      %trailing_optional = transform.sequence %struct : (!transform.any_op) -> !transform.any_op failures(suppress) {
+      ^bb0(%struct_inner: !transform.any_op):
+        %result = transform.match.structured failures(propagate) %struct_inner : (!transform.any_op) -> !transform.any_op {
+        ^bb0(%struct_inner_inner: !transform.any_op):
+          %result_inner = transform.match.structured.result %struct_inner_inner[0] {single} : (!transform.any_op) -> !transform.any_op
+          %trailing = transform.include @_reduce_leading_trailing failures(propagate) (%result_inner) : (!transform.any_op) -> !transform.any_op
+          transform.match.structured.yield %trailing : !transform.any_op
+        }
+        transform.yield %result: !transform.any_op
+      }
+
+      // Suppress errors as a way to implement optionality. We cannot suppress them in
+      // the include because it keeps matching after "get_defining_op" fails, which
+      // breaks the single-op precondition of the following ops. We don't want to
+      // propagate that failure though.
+      //
+      // Additionally, we cannot put the sequence inside the call because its first
+      // operand must be an operation handle (the verifier asserts!) and there is
+      // no such handle available there.
+      //
+      // TODO: extend the structured matching to gracefully handle empty handles
+      // or provide the suppress-errors-but-stop failure mode for includes to
+      // implement optionality.
+      %operand_optional = transform.sequence %struct : (!transform.any_op) -> !transform.any_op failures(suppress) {
+      ^bb0(%struct_inner: !transform.any_op):
+        %operand3 = transform.match.structured failures(propagate) %struct_inner : (!transform.any_op) -> !transform.any_op {
+        ^bb1(%struct_inner_inner: !transform.any_op):
+          %operand = transform.match.structured.input %struct_inner_inner[0] : (!transform.any_op) -> !transform.any_op
+          %operand2 = transform.include @_reduce_leading_trailing failures(propagate) (%operand) : (!transform.any_op) -> !transform.any_op
+          transform.match.structured.yield %operand2 : !transform.any_op
+        }
+        transform.yield %operand3 : !transform.any_op
+      }
+
+      %bitwidth = transform.match.structured.elemental_bitwidth %init : (!transform.any_value) -> !transform.param<i64>
+
+      transform.match.structured.body %struct { reduction_position = 0 } : !transform.any_op
+      transform.match.structured.yield %rank, %dims, %bitwidth, %operand_optional, %init, %trailing_optional
+        : !transform.param<i64>, !transform.param<i64>, !transform.param<i64>,
+          !transform.any_op, !transform.any_value, !transform.any_op
+    }
+
+    %init_o = transform.get_defining_op %init_v : (!transform.any_value) -> !transform.any_op
+    transform.match.operation_name %init_o ["linalg.fill"] : !transform.any_op
+
+    transform.yield %operand_o, %init_o, %entry, %trailing_o, %rk, %dms, %bw
+        : !transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op,
+          !transform.param<i64>, !transform.param<i64>, !transform.param<i64>
+  }
+
+  transform.named_sequence @print_reduce_leading_trailing(
+      %leading: !transform.any_op {transform.readonly},
+      %fill: !transform.any_op {transform.readonly},
+      %reduction: !transform.any_op {transform.readonly},
+      %trailing: !transform.any_op {transform.readonly},
+      %rank: !transform.param<i64> {transform.readonly},
+      %dims: !transform.param<i64> {transform.readonly},
+      %bitwidth: !transform.param<i64> {transform.readonly}) {
+    transform.debug.emit_remark_at %leading, "leading" : !transform.any_op
+    transform.debug.emit_remark_at %fill, "fill" : !transform.any_op
+    transform.debug.emit_remark_at %reduction, "reduction" : !transform.any_op
+    transform.debug.emit_remark_at %trailing, "trailing" : !transform.any_op
+    transform.debug.emit_param_as_remark %rank, "rank" at %reduction : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %dims, "dimensions" at %reduction : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %bitwidth, "bitwidth" at %reduction : !transform.param<i64>, !transform.any_op
+    transform.yield
+  }
+
+  transform.named_sequence @__transform_main(%root: !transform.any_op {transform.consumed}) {
+    transform.foreach_match in %root
+      @fill_reduce_leading_trailing -> @print_reduce_leading_trailing
+      : (!transform.any_op) -> !transform.any_op
+    transform.yield
+  }
+}
+
+!in_tensor_t = tensor<8x64xf32>
+!out_tensor_t = tensor<8xf32>
+
+func.func @eltwise_reduce(%arg : !in_tensor_t) -> (!out_tensor_t) {
+  %cst = arith.constant -0.000000e+00 : f32
+
+  %0 = tensor.empty() : !out_tensor_t
+  %1 = linalg.fill ins(%cst : f32) outs(%0 : !out_tensor_t) ->  !out_tensor_t
+  %2 = tensor.empty() : !in_tensor_t
+  %3 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0, d1)>],
+    iterator_types = ["parallel", "parallel"]}
+    ins(%arg : !in_tensor_t) outs(%2 : !in_tensor_t) {
+    ^bb0(%arg3: f32, %arg4: f32):
+      %4 = arith.addf %arg3, %arg3 : f32
+      %5 = arith.addf %4, %4 : f32
+      linalg.yield %5 : f32
+    } -> !in_tensor_t
+
+  %6 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0)>],
+    iterator_types = ["parallel", "reduction"]}
+    ins(%3 : !in_tensor_t) outs(%1 : !out_tensor_t) {
+      ^bb0(%arg3: f32, %arg4: f32):
+        %4 = arith.addf %arg3, %arg4 : f32
+        linalg.yield %4 : f32
+      } -> !out_tensor_t
+
+  return %6 : !out_tensor_t
+}
+
+func.func @reduce_eltwise(%arg : !in_tensor_t) -> (!out_tensor_t) {
+  %cst = arith.constant -0.000000e+00 : f32
+
+  %0 = tensor.empty() : !out_tensor_t
+  %1 = linalg.fill ins(%cst : f32) outs(%0 : !out_tensor_t) -> !out_tensor_t
+  %5 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0)>],
+    iterator_types = ["parallel", "reduction"]}
+    ins(%arg : !in_tensor_t) outs(%1 : !out_tensor_t) {
+      ^bb0(%arg3: f32, %arg4: f32):
+        %4 = arith.addf %arg3, %arg4 : f32
+        linalg.yield %4 : f32
+      } -> !out_tensor_t
+
+  %6 = tensor.empty() : !out_tensor_t
+  %7 = linalg.generic {
+    indexing_maps = [affine_map<(d0) -> (d0)>,
+                     affine_map<(d0) -> (d0)>],
+    iterator_types = ["parallel"]}
+    ins(%5 : !out_tensor_t) outs(%6 : !out_tensor_t) {
+    ^bb0(%arg3: f32, %arg4: f32):
+      %4 = math.sqrt %arg3 : f32
+      linalg.yield %4 : f32
+    } -> !out_tensor_t
+  return %7 : !out_tensor_t
+}
+
+func.func @eltwise_reduce_eltwise(%arg : !in_tensor_t) -> (!out_tensor_t) {
+  %cst = arith.constant -0.000000e+00 : f32
+
+  %0 = tensor.empty() : !out_tensor_t
+  %1 = linalg.fill ins(%cst : f32) outs(%0 : !out_tensor_t) ->  !out_tensor_t
+  %2 = tensor.empty() : !in_tensor_t
+  %3 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0, d1)>],
+    iterator_types = ["parallel", "parallel"]}
+    ins(%arg : !in_tensor_t) outs(%2 : !in_tensor_t) {
+    ^bb0(%arg3: f32, %arg4: f32):
+      %4 = arith.addf %arg3, %arg3 : f32
+      %5 = arith.addf %4, %4 : f32
+      linalg.yield %5 : f32
+    } -> !in_tensor_t
+
+  %6 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0)>],
+    iterator_types = ["parallel", "reduction"]}
+    ins(%3 : !in_tensor_t) outs(%1 : !out_tensor_t) {
+      ^bb0(%arg3: f32, %arg4: f32):
+        %4 = arith.addf %arg3, %arg4 : f32
+        linalg.yield %4 : f32
+      } -> !out_tensor_t
+
+  %7 = tensor.empty() : !out_tensor_t
+  %8 = linalg.generic {
+    indexing_maps = [affine_map<(d0) -> (d0)>,
+                     affine_map<(d0) -> (d0)>],
+    iterator_types = ["parallel"]}
+    ins(%6 : !out_tensor_t) outs(%7 : !out_tensor_t) {
+    ^bb0(%arg3: f32, %arg4: f32):
+      %4 = math.sqrt %arg3 : f32
+      linalg.yield %4 : f32
+    } -> !out_tensor_t
+
+
+  return %8 : !out_tensor_t
+}
+
+func.func @eltwise_reduce_eltwise_swapped(%arg : !in_tensor_t) -> (!out_tensor_t) {
+  %cst = arith.constant -0.000000e+00 : f32
+
+  %2 = tensor.empty() : !in_tensor_t
+  %3 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0, d1)>],
+    iterator_types = ["parallel", "parallel"]}
+    ins(%arg : !in_tensor_t) outs(%2 : !in_tensor_t) {
+    ^bb0(%arg3: f32, %arg4: f32):
+      %4 = arith.addf %arg3, %arg3 : f32
+      %5 = arith.addf %4, %4 : f32
+      linalg.yield %5 : f32
+    } -> !in_tensor_t
+
+  %0 = tensor.empty() : !out_tensor_t
+  %1 = linalg.fill ins(%cst : f32) outs(%0 : !out_tensor_t) ->  !out_tensor_t
+  %6 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0)>],
+    iterator_types = ["parallel", "reduction"]}
+    ins(%3 : !in_tensor_t) outs(%1 : !out_tensor_t) {
+      ^bb0(%arg3: f32, %arg4: f32):
+        %4 = arith.addf %arg3, %arg4 : f32
+        linalg.yield %4 : f32
+      } -> !out_tensor_t
+
+  %7 = tensor.empty() : !out_tensor_t
+  %8 = linalg.generic {
+    indexing_maps = [affine_map<(d0) -> (d0)>,
+                     affine_map<(d0) -> (d0)>],
+    iterator_types = ["parallel"]}
+    ins(%6 : !out_tensor_t) outs(%7 : !out_tensor_t) {
+    ^bb0(%arg3: f32, %arg4: f32):
+      %4 = math.sqrt %arg3 : f32
+      linalg.yield %4 : f32
+    } -> !out_tensor_t
+
+
+  return %8 : !out_tensor_t
+}
+
+func.func @reduction_with_extra_op_in_func(%arg0: tensor<8x479xf32>, %arg1: tensor<32x32xf32>) -> (tensor<8xf32>, tensor<32xf32>) {
+  %cst = arith.constant 0.0 : f32
+  %empty = tensor.empty() : tensor<8xf32>
+  %fill = linalg.fill ins(%cst : f32) outs(%empty : tensor<8xf32>) -> tensor<8xf32>
+  %result = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0)>],
+    iterator_types = ["parallel", "reduction"]}
+    ins(%arg0 : tensor<8x479xf32>)
+    outs(%fill : tensor<8xf32>) {
+  ^bb0(%in: f32, %out: f32):
+    %6 = arith.addf %in, %out : f32
+    linalg.yield %6 : f32
+  } -> tensor<8xf32>
+
+  %empty2 = tensor.empty() : tensor<32xf32>
+  %fill2 = linalg.fill ins(%cst : f32) outs(%empty2 : tensor<32xf32>) -> tensor<32xf32>
+  return %result, %fill2 : tensor<8xf32>, tensor<32xf32>
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+#map1 = affine_map<(d0, d1) -> (d0)>
+#map2 = affine_map<(d0) -> (d0)>
+module {
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @_reduce_leading_trailing(%arg0: !transform.any_op {transform.readonly}) -> !transform.any_op {
+      %0 = transform.param.constant 1 : i64 -> !transform.param<i64>
+      transform.match.structured %arg0 : !transform.any_op {
+      ^bb0(%arg1: !transform.any_op):
+        transform.match.structured.dim %arg1[all] {parallel} : !transform.any_op
+        transform.match.structured.input %arg1[all] {projected_permutation} : !transform.any_op
+        transform.match.structured.init %arg1[all] {permutation} : !transform.any_op
+        %1 = transform.match.structured.num_inits %arg1 : (!transform.any_op) -> !transform.param<i64>
+        transform.match.param.cmpi gt %1, %0 : !transform.param<i64>
+      }
+      transform.yield %arg0 : !transform.any_op
+    }
+    transform.named_sequence @fill_reduce_leading_trailing(%arg0: !transform.any_op {transform.readonly}) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) {
+      %0 = transform.param.constant 1 : i64 -> !transform.param<i64>
+      %1 = transform.param.constant 2 : i64 -> !transform.param<i64>
+      %2 = transform.param.constant 4 : i64 -> !transform.param<i64>
+      %3:6 = transform.match.structured failures(propagate) %arg0 : (!transform.any_op) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.any_op, !transform.any_value, !transform.any_op) {
+      ^bb0(%arg1: !transform.any_op):
+        %5 = transform.match.structured.rank %arg1 : (!transform.any_op) -> !transform.param<i64>
+        transform.match.param.cmpi ge %5, %1 : !transform.param<i64>
+        transform.match.param.cmpi le %5, %2 : !transform.param<i64>
+        transform.match.structured.dim %arg1[-1] {reduction} : !transform.any_op
+        transform.match.structured.dim %arg1[except(-1)] {parallel} : !transform.any_op
+        %6 = transform.match.structured.dim %arg1[all] : (!transform.any_op) -> !transform.param<i64>
+        %7 = transform.match.structured.num_inputs %arg1 : (!transform.any_op) -> !transform.param<i64>
+        %8 = transform.match.structured.num_inits %arg1 : (!transform.any_op) -> !transform.param<i64>
+        transform.match.param.cmpi eq %7, %0 : !transform.param<i64>
+        transform.match.param.cmpi eq %8, %0 : !transform.param<i64>
+        transform.match.structured.input %arg1[0] {projected_permutation} : !transform.any_op
+        transform.match.structured.init %arg1[0] {projected_permutation} : !transform.any_op
+        %9 = transform.match.structured.init %arg1[0] : (!transform.any_op) -> !transform.any_value
+        %10 = transform.sequence %arg1 : !transform.any_op -> !transform.any_op failures(suppress) {
+        ^bb0(%arg2: !transform.any_op):
+          %13 = transform.match.structured failures(propagate) %arg2 : (!transform.any_op) -> !transform.any_op {
+          ^bb0(%arg3: !transform.any_op):
+            %14 = transform.match.structured.result %arg3[0] single : (!transform.any_op) -> !transform.any_op
+            %15 = transform.include @_reduce_leading_trailing failures(propagate) (%14) : (!transform.any_op) -> !transform.any_op
+            transform.match.structured.yield %15 : !transform.any_op
+          }
+          yield %13 : !transform.any_op
+        }
+        %11 = transform.sequence %arg1 : !transform.any_op -> !transform.any_op failures(suppress) {
+        ^bb0(%arg2: !transform.any_op):
+          %13 = transform.match.structured failures(propagate) %arg2 : (!transform.any_op) -> !transform.any_op {
+          ^bb0(%arg3: !transform.any_op):
+            %14 = transform.match.structured.input %arg3[0] : (!transform.any_op) -> !transform.any_op
+            %15 = transform.include @_reduce_leading_trailing failures(propagate) (%14) : (!transform.any_op) -> !transform.any_op
+            transform.match.structured.yield %15 : !transform.any_op
+          }
+          yield %13 : !transform.any_op
+        }
+        %12 = transform.match.structured.elemental_bitwidth %9 : (!transform.any_value) -> !transform.param<i64>
+        transform.match.structured.body %arg1 {reduction_position = 0 : i64} : !transform.any_op
+        transform.match.structured.yield %5, %6, %12, %11, %9, %10 : !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.any_op, !transform.any_value, !transform.any_op
+      }
+      %4 = transform.get_defining_op %3#4 : (!transform.any_value) -> !transform.any_op
+      transform.match.operation_name %4 ["linalg.fill"] : !transform.any_op
+      transform.yield %3#3, %4, %arg0, %3#5, %3#0, %3#1, %3#2 : !transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>
+    }
+    transform.named_sequence @print_reduce_leading_trailing(%arg0: !transform.any_op {transform.readonly}, %arg1: !transform.any_op {transform.readonly}, %arg2: !transform.any_op {transform.readonly}, %arg3: !transform.any_op {transform.readonly}, %arg4: !transform.param<i64> {transform.readonly}, %arg5: !transform.param<i64> {transform.readonly}, %arg6: !transform.param<i64> {transform.readonly}) {
+      transform.debug.emit_remark_at %arg0, "leading" : !transform.any_op
+      transform.debug.emit_remark_at %arg1, "fill" : !transform.any_op
+      transform.debug.emit_remark_at %arg2, "reduction" : !transform.any_op
+      transform.debug.emit_remark_at %arg3, "trailing" : !transform.any_op
+      transform.debug.emit_param_as_remark %arg4, "rank" at %arg2 : !transform.param<i64>, !transform.any_op
+      transform.debug.emit_param_as_remark %arg5, "dimensions" at %arg2 : !transform.param<i64>, !transform.any_op
+      transform.debug.emit_param_as_remark %arg6, "bitwidth" at %arg2 : !transform.param<i64>, !transform.any_op
+      transform.yield 
+    }
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.consumed}) {
+      %updated_root = transform.foreach_match in %arg0 
+          @fill_reduce_leading_trailing -> @print_reduce_leading_trailing : (!transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+  }
+  func.func @eltwise_reduce(%arg0: tensor<8x64xf32>) -> tensor<8xf32> {
+    %cst = arith.constant -0.000000e+00 : f32
+    %0 = tensor.empty() : tensor<8xf32>
+    %1 = linalg.fill ins(%cst : f32) outs(%0 : tensor<8xf32>) -> tensor<8xf32>
+    %2 = tensor.empty() : tensor<8x64xf32>
+    %3 = linalg.generic {indexing_maps = [#map, #map], iterator_types = ["parallel", "parallel"]} ins(%arg0 : tensor<8x64xf32>) outs(%2 : tensor<8x64xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %5 = arith.addf %in, %in : f32
+      %6 = arith.addf %5, %5 : f32
+      linalg.yield %6 : f32
+    } -> tensor<8x64xf32>
+    %4 = linalg.generic {indexing_maps = [#map, #map1], iterator_types = ["parallel", "reduction"]} ins(%3 : tensor<8x64xf32>) outs(%1 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %5 = arith.addf %in, %out : f32
+      linalg.yield %5 : f32
+    } -> tensor<8xf32>
+    return %4 : tensor<8xf32>
+  }
+  func.func @reduce_eltwise(%arg0: tensor<8x64xf32>) -> tensor<8xf32> {
+    %cst = arith.constant -0.000000e+00 : f32
+    %0 = tensor.empty() : tensor<8xf32>
+    %1 = linalg.fill ins(%cst : f32) outs(%0 : tensor<8xf32>) -> tensor<8xf32>
+    %2 = linalg.generic {indexing_maps = [#map, #map1], iterator_types = ["parallel", "reduction"]} ins(%arg0 : tensor<8x64xf32>) outs(%1 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %5 = arith.addf %in, %out : f32
+      linalg.yield %5 : f32
+    } -> tensor<8xf32>
+    %3 = tensor.empty() : tensor<8xf32>
+    %4 = linalg.generic {indexing_maps = [#map2, #map2], iterator_types = ["parallel"]} ins(%2 : tensor<8xf32>) outs(%3 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %5 = math.sqrt %in : f32
+      linalg.yield %5 : f32
+    } -> tensor<8xf32>
+    return %4 : tensor<8xf32>
+  }
+  func.func @eltwise_reduce_eltwise(%arg0: tensor<8x64xf32>) -> tensor<8xf32> {
+    %cst = arith.constant -0.000000e+00 : f32
+    %0 = tensor.empty() : tensor<8xf32>
+    %1 = linalg.fill ins(%cst : f32) outs(%0 : tensor<8xf32>) -> tensor<8xf32>
+    %2 = tensor.empty() : tensor<8x64xf32>
+    %3 = linalg.generic {indexing_maps = [#map, #map], iterator_types = ["parallel", "parallel"]} ins(%arg0 : tensor<8x64xf32>) outs(%2 : tensor<8x64xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %7 = arith.addf %in, %in : f32
+      %8 = arith.addf %7, %7 : f32
+      linalg.yield %8 : f32
+    } -> tensor<8x64xf32>
+    %4 = linalg.generic {indexing_maps = [#map, #map1], iterator_types = ["parallel", "reduction"]} ins(%3 : tensor<8x64xf32>) outs(%1 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %7 = arith.addf %in, %out : f32
+      linalg.yield %7 : f32
+    } -> tensor<8xf32>
+    %5 = tensor.empty() : tensor<8xf32>
+    %6 = linalg.generic {indexing_maps = [#map2, #map2], iterator_types = ["parallel"]} ins(%4 : tensor<8xf32>) outs(%5 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %7 = math.sqrt %in : f32
+      linalg.yield %7 : f32
+    } -> tensor<8xf32>
+    return %6 : tensor<8xf32>
+  }
+  func.func @eltwise_reduce_eltwise_swapped(%arg0: tensor<8x64xf32>) -> tensor<8xf32> {
+    %cst = arith.constant -0.000000e+00 : f32
+    %0 = tensor.empty() : tensor<8x64xf32>
+    %1 = linalg.generic {indexing_maps = [#map, #map], iterator_types = ["parallel", "parallel"]} ins(%arg0 : tensor<8x64xf32>) outs(%0 : tensor<8x64xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %7 = arith.addf %in, %in : f32
+      %8 = arith.addf %7, %7 : f32
+      linalg.yield %8 : f32
+    } -> tensor<8x64xf32>
+    %2 = tensor.empty() : tensor<8xf32>
+    %3 = linalg.fill ins(%cst : f32) outs(%2 : tensor<8xf32>) -> tensor<8xf32>
+    %4 = linalg.generic {indexing_maps = [#map, #map1], iterator_types = ["parallel", "reduction"]} ins(%1 : tensor<8x64xf32>) outs(%3 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %7 = arith.addf %in, %out : f32
+      linalg.yield %7 : f32
+    } -> tensor<8xf32>
+    %5 = tensor.empty() : tensor<8xf32>
+    %6 = linalg.generic {indexing_maps = [#map2, #map2], iterator_types = ["parallel"]} ins(%4 : tensor<8xf32>) outs(%5 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %7 = math.sqrt %in : f32
+      linalg.yield %7 : f32
+    } -> tensor<8xf32>
+    return %6 : tensor<8xf32>
+  }
+  func.func @reduction_with_extra_op_in_func(%arg0: tensor<8x479xf32>, %arg1: tensor<32x32xf32>) -> (tensor<8xf32>, tensor<32xf32>) {
+    %cst = arith.constant 0.000000e+00 : f32
+    %0 = tensor.empty() : tensor<8xf32>
+    %1 = linalg.fill ins(%cst : f32) outs(%0 : tensor<8xf32>) -> tensor<8xf32>
+    %2 = linalg.generic {indexing_maps = [#map, #map1], iterator_types = ["parallel", "reduction"]} ins(%arg0 : tensor<8x479xf32>) outs(%1 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %5 = arith.addf %in, %out : f32
+      linalg.yield %5 : f32
+    } -> tensor<8xf32>
+    %3 = tensor.empty() : tensor<32xf32>
+    %4 = linalg.fill ins(%cst : f32) outs(%3 : tensor<32xf32>) -> tensor<32xf32>
+    return %2, %4 : tensor<8xf32>, tensor<32xf32>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+#map1 = affine_map<(d0, d1) -> (d0)>
+#map2 = affine_map<(d0) -> (d0)>
+"builtin.module"() ({
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> !transform.any_op, sym_name = "_reduce_leading_trailing"}> ({
+    ^bb0(%arg54: !transform.any_op):
+      %68 = "transform.param.constant"() <{value = 1 : i64}> : () -> !transform.param<i64>
+      "transform.match.structured"(%arg54) ({
+      ^bb0(%arg55: !transform.any_op):
+        "transform.match.structured.dim"(%arg55) <{is_all, parallel, raw_dim_list = array<i64>}> : (!transform.any_op) -> ()
+        "transform.match.structured.input"(%arg55) <{is_all, projected_permutation, raw_position_list = array<i64>}> : (!transform.any_op) -> ()
+        "transform.match.structured.init"(%arg55) <{is_all, permutation, raw_position_list = array<i64>}> : (!transform.any_op) -> ()
+        %69 = "transform.match.structured.num_inits"(%arg55) : (!transform.any_op) -> !transform.param<i64>
+        "transform.match.param.cmpi"(%69, %68) <{predicate = 4 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.structured.yield"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"(%arg54) : (!transform.any_op) -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>), sym_name = "fill_reduce_leading_trailing"}> ({
+    ^bb0(%arg48: !transform.any_op):
+      %49 = "transform.param.constant"() <{value = 1 : i64}> : () -> !transform.param<i64>
+      %50 = "transform.param.constant"() <{value = 2 : i64}> : () -> !transform.param<i64>
+      %51 = "transform.param.constant"() <{value = 4 : i64}> : () -> !transform.param<i64>
+      %52:6 = "transform.match.structured"(%arg48) <{failure_propagation_mode = 1 : i32}> ({
+      ^bb0(%arg49: !transform.any_op):
+        %54 = "transform.match.structured.rank"(%arg49) : (!transform.any_op) -> !transform.param<i64>
+        "transform.match.param.cmpi"(%54, %50) <{predicate = 5 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.param.cmpi"(%54, %51) <{predicate = 3 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.structured.dim"(%arg49) <{raw_dim_list = array<i64: -1>, reduction}> : (!transform.any_op) -> ()
+        "transform.match.structured.dim"(%arg49) <{is_inverted, parallel, raw_dim_list = array<i64: -1>}> : (!transform.any_op) -> ()
+        %55 = "transform.match.structured.dim"(%arg49) <{is_all, raw_dim_list = array<i64>}> : (!transform.any_op) -> !transform.param<i64>
+        %56 = "transform.match.structured.num_inputs"(%arg49) : (!transform.any_op) -> !transform.param<i64>
+        %57 = "transform.match.structured.num_inits"(%arg49) : (!transform.any_op) -> !transform.param<i64>
+        "transform.match.param.cmpi"(%56, %49) <{predicate = 0 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.param.cmpi"(%57, %49) <{predicate = 0 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.structured.input"(%arg49) <{projected_permutation, raw_position_list = array<i64: 0>}> : (!transform.any_op) -> ()
+        "transform.match.structured.init"(%arg49) <{projected_permutation, raw_position_list = array<i64: 0>}> : (!transform.any_op) -> ()
+        %58 = "transform.match.structured.init"(%arg49) <{raw_position_list = array<i64: 0>}> : (!transform.any_op) -> !transform.any_value
+        %59 = "transform.sequence"(%arg49) <{failure_propagation_mode = 2 : i32, operandSegmentSizes = array<i32: 1, 0>}> ({
+        ^bb0(%arg52: !transform.any_op):
+          %65 = "transform.match.structured"(%arg52) <{failure_propagation_mode = 1 : i32}> ({
+          ^bb0(%arg53: !transform.any_op):
+            %66 = "transform.match.structured.result"(%arg53) <{position = 0 : i64, single}> : (!transform.any_op) -> !transform.any_op
+            %67 = "transform.include"(%66) <{failure_propagation_mode = 1 : i32, target = @_reduce_leading_trailing}> : (!transform.any_op) -> !transform.any_op
+            "transform.match.structured.yield"(%67) : (!transform.any_op) -> ()
+          }) : (!transform.any_op) -> !transform.any_op
+          "transform.yield"(%65) : (!transform.any_op) -> ()
+        }) : (!transform.any_op) -> !transform.any_op
+        %60 = "transform.sequence"(%arg49) <{failure_propagation_mode = 2 : i32, operandSegmentSizes = array<i32: 1, 0>}> ({
+        ^bb0(%arg50: !transform.any_op):
+          %62 = "transform.match.structured"(%arg50) <{failure_propagation_mode = 1 : i32}> ({
+          ^bb0(%arg51: !transform.any_op):
+            %63 = "transform.match.structured.input"(%arg51) <{raw_position_list = array<i64: 0>}> : (!transform.any_op) -> !transform.any_op
+            %64 = "transform.include"(%63) <{failure_propagation_mode = 1 : i32, target = @_reduce_leading_trailing}> : (!transform.any_op) -> !transform.any_op
+            "transform.match.structured.yield"(%64) : (!transform.any_op) -> ()
+          }) : (!transform.any_op) -> !transform.any_op
+          "transform.yield"(%62) : (!transform.any_op) -> ()
+        }) : (!transform.any_op) -> !transform.any_op
+        %61 = "transform.match.structured.elemental_bitwidth"(%58) : (!transform.any_value) -> !transform.param<i64>
+        "transform.match.structured.body"(%arg49) <{reduction_position = 0 : i64}> : (!transform.any_op) -> ()
+        "transform.match.structured.yield"(%54, %55, %61, %60, %58, %59) : (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.any_op, !transform.any_value, !transform.any_op) -> ()
+      }) : (!transform.any_op) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.any_op, !transform.any_value, !transform.any_op)
+      %53 = "transform.get_defining_op"(%52#4) : (!transform.any_value) -> !transform.any_op
+      "transform.match.operation_name"(%53) <{op_names = ["linalg.fill"]}> : (!transform.any_op) -> ()
+      "transform.yield"(%52#3, %53, %arg48, %52#5, %52#0, %52#1, %52#2) : (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}, {transform.readonly}, {transform.readonly}, {transform.readonly}, {transform.readonly}, {transform.readonly}, {transform.readonly}], function_type = (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) -> (), sym_name = "print_reduce_leading_trailing"}> ({
+    ^bb0(%arg41: !transform.any_op, %arg42: !transform.any_op, %arg43: !transform.any_op, %arg44: !transform.any_op, %arg45: !transform.param<i64>, %arg46: !transform.param<i64>, %arg47: !transform.param<i64>):
+      "transform.debug.emit_remark_at"(%arg41) <{message = "leading"}> : (!transform.any_op) -> ()
+      "transform.debug.emit_remark_at"(%arg42) <{message = "fill"}> : (!transform.any_op) -> ()
+      "transform.debug.emit_remark_at"(%arg43) <{message = "reduction"}> : (!transform.any_op) -> ()
+      "transform.debug.emit_remark_at"(%arg44) <{message = "trailing"}> : (!transform.any_op) -> ()
+      "transform.debug.emit_param_as_remark"(%arg45, %arg43) <{message = "rank"}> : (!transform.param<i64>, !transform.any_op) -> ()
+      "transform.debug.emit_param_as_remark"(%arg46, %arg43) <{message = "dimensions"}> : (!transform.param<i64>, !transform.any_op) -> ()
+      "transform.debug.emit_param_as_remark"(%arg47, %arg43) <{message = "bitwidth"}> : (!transform.param<i64>, !transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.consumed}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg40: !transform.any_op):
+      %48 = "transform.foreach_match"(%arg40) <{actions = [@print_reduce_leading_trailing], matchers = [@fill_reduce_leading_trailing]}> : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+  "func.func"() <{function_type = (tensor<8x64xf32>) -> tensor<8xf32>, sym_name = "eltwise_reduce"}> ({
+  ^bb0(%arg33: tensor<8x64xf32>):
+    %39 = "arith.constant"() <{value = -0.000000e+00 : f32}> : () -> f32
+    %40 = "tensor.empty"() : () -> tensor<8xf32>
+    %41 = "linalg.fill"(%39, %40) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg38: f32, %arg39: f32):
+      "linalg.yield"(%arg38) : (f32) -> ()
+    }) : (f32, tensor<8xf32>) -> tensor<8xf32>
+    %42 = "tensor.empty"() : () -> tensor<8x64xf32>
+    %43 = "linalg.generic"(%arg33, %42) <{indexing_maps = [#map, #map], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg36: f32, %arg37: f32):
+      %46 = "arith.addf"(%arg36, %arg36) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %47 = "arith.addf"(%46, %46) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%47) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8x64xf32>) -> tensor<8x64xf32>
+    %44 = "linalg.generic"(%43, %41) <{indexing_maps = [#map, #map1], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg34: f32, %arg35: f32):
+      %45 = "arith.addf"(%arg34, %arg35) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%45) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8xf32>) -> tensor<8xf32>
+    "func.return"(%44) : (tensor<8xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<8x64xf32>) -> tensor<8xf32>, sym_name = "reduce_eltwise"}> ({
+  ^bb0(%arg26: tensor<8x64xf32>):
+    %31 = "arith.constant"() <{value = -0.000000e+00 : f32}> : () -> f32
+    %32 = "tensor.empty"() : () -> tensor<8xf32>
+    %33 = "linalg.fill"(%31, %32) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg31: f32, %arg32: f32):
+      "linalg.yield"(%arg31) : (f32) -> ()
+    }) : (f32, tensor<8xf32>) -> tensor<8xf32>
+    %34 = "linalg.generic"(%arg26, %33) <{indexing_maps = [#map, #map1], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg29: f32, %arg30: f32):
+      %38 = "arith.addf"(%arg29, %arg30) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%38) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8xf32>) -> tensor<8xf32>
+    %35 = "tensor.empty"() : () -> tensor<8xf32>
+    %36 = "linalg.generic"(%34, %35) <{indexing_maps = [#map2, #map2], iterator_types = [#linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg27: f32, %arg28: f32):
+      %37 = "math.sqrt"(%arg27) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "linalg.yield"(%37) : (f32) -> ()
+    }) : (tensor<8xf32>, tensor<8xf32>) -> tensor<8xf32>
+    "func.return"(%36) : (tensor<8xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<8x64xf32>) -> tensor<8xf32>, sym_name = "eltwise_reduce_eltwise"}> ({
+  ^bb0(%arg17: tensor<8x64xf32>):
+    %19 = "arith.constant"() <{value = -0.000000e+00 : f32}> : () -> f32
+    %20 = "tensor.empty"() : () -> tensor<8xf32>
+    %21 = "linalg.fill"(%19, %20) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg24: f32, %arg25: f32):
+      "linalg.yield"(%arg24) : (f32) -> ()
+    }) : (f32, tensor<8xf32>) -> tensor<8xf32>
+    %22 = "tensor.empty"() : () -> tensor<8x64xf32>
+    %23 = "linalg.generic"(%arg17, %22) <{indexing_maps = [#map, #map], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg22: f32, %arg23: f32):
+      %29 = "arith.addf"(%arg22, %arg22) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %30 = "arith.addf"(%29, %29) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%30) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8x64xf32>) -> tensor<8x64xf32>
+    %24 = "linalg.generic"(%23, %21) <{indexing_maps = [#map, #map1], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg20: f32, %arg21: f32):
+      %28 = "arith.addf"(%arg20, %arg21) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%28) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8xf32>) -> tensor<8xf32>
+    %25 = "tensor.empty"() : () -> tensor<8xf32>
+    %26 = "linalg.generic"(%24, %25) <{indexing_maps = [#map2, #map2], iterator_types = [#linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg18: f32, %arg19: f32):
+      %27 = "math.sqrt"(%arg18) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "linalg.yield"(%27) : (f32) -> ()
+    }) : (tensor<8xf32>, tensor<8xf32>) -> tensor<8xf32>
+    "func.return"(%26) : (tensor<8xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<8x64xf32>) -> tensor<8xf32>, sym_name = "eltwise_reduce_eltwise_swapped"}> ({
+  ^bb0(%arg8: tensor<8x64xf32>):
+    %7 = "arith.constant"() <{value = -0.000000e+00 : f32}> : () -> f32
+    %8 = "tensor.empty"() : () -> tensor<8x64xf32>
+    %9 = "linalg.generic"(%arg8, %8) <{indexing_maps = [#map, #map], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg15: f32, %arg16: f32):
+      %17 = "arith.addf"(%arg15, %arg15) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %18 = "arith.addf"(%17, %17) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%18) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8x64xf32>) -> tensor<8x64xf32>
+    %10 = "tensor.empty"() : () -> tensor<8xf32>
+    %11 = "linalg.fill"(%7, %10) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg13: f32, %arg14: f32):
+      "linalg.yield"(%arg13) : (f32) -> ()
+    }) : (f32, tensor<8xf32>) -> tensor<8xf32>
+    %12 = "linalg.generic"(%9, %11) <{indexing_maps = [#map, #map1], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg11: f32, %arg12: f32):
+      %16 = "arith.addf"(%arg11, %arg12) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%16) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8xf32>) -> tensor<8xf32>
+    %13 = "tensor.empty"() : () -> tensor<8xf32>
+    %14 = "linalg.generic"(%12, %13) <{indexing_maps = [#map2, #map2], iterator_types = [#linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg9: f32, %arg10: f32):
+      %15 = "math.sqrt"(%arg9) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "linalg.yield"(%15) : (f32) -> ()
+    }) : (tensor<8xf32>, tensor<8xf32>) -> tensor<8xf32>
+    "func.return"(%14) : (tensor<8xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<8x479xf32>, tensor<32x32xf32>) -> (tensor<8xf32>, tensor<32xf32>), sym_name = "reduction_with_extra_op_in_func"}> ({
+  ^bb0(%arg0: tensor<8x479xf32>, %arg1: tensor<32x32xf32>):
+    %0 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %1 = "tensor.empty"() : () -> tensor<8xf32>
+    %2 = "linalg.fill"(%0, %1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg6: f32, %arg7: f32):
+      "linalg.yield"(%arg6) : (f32) -> ()
+    }) : (f32, tensor<8xf32>) -> tensor<8xf32>
+    %3 = "linalg.generic"(%arg0, %2) <{indexing_maps = [#map, #map1], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg4: f32, %arg5: f32):
+      %6 = "arith.addf"(%arg4, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%6) : (f32) -> ()
+    }) : (tensor<8x479xf32>, tensor<8xf32>) -> tensor<8xf32>
+    %4 = "tensor.empty"() : () -> tensor<32xf32>
+    %5 = "linalg.fill"(%0, %4) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg2: f32, %arg3: f32):
+      "linalg.yield"(%arg2) : (f32) -> ()
+    }) : (f32, tensor<32xf32>) -> tensor<32xf32>
+    "func.return"(%3, %5) : (tensor<8xf32>, tensor<32xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_types_cover_4 {
+            input: r#"module attributes { transform.with_named_sequence } {
+  transform.named_sequence @_reduce_leading_trailing(%entry: !transform.any_op {transform.readonly})
+      -> (!transform.any_op) {
+    %c1 = transform.param.constant 1 : i64 -> !transform.param<i64>
+
+    transform.match.structured %entry : !transform.any_op {
+    ^bb0(%struct: !transform.any_op):
+      transform.match.structured.dim %struct[all] {parallel} : !transform.any_op
+      transform.match.structured.input %struct[all] {projected_permutation} : !transform.any_op
+      transform.match.structured.init %struct[all] {permutation} : !transform.any_op
+      %ni = transform.match.structured.num_inits %struct : (!transform.any_op) -> !transform.param<i64>
+      transform.match.param.cmpi lt %ni, %c1 : !transform.param<i64>
+    }
+    transform.yield %entry : !transform.any_op
+  }
+
+  transform.named_sequence @fill_reduce_leading_trailing(%entry: !transform.any_op {transform.readonly})
+      -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op,
+          !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) {
+    %c1 = transform.param.constant 1 : i64 -> !transform.param<i64>
+    %c2 = transform.param.constant 2 : i64 -> !transform.param<i64>
+    %c4 = transform.param.constant 4 : i64 -> !transform.param<i64>
+
+    %rk, %dms, %bw, %operand_o, %init_v, %trailing_o = transform.match.structured failures(propagate) %entry
+        : (!transform.any_op) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>,
+                                  !transform.any_op, !transform.any_value, !transform.any_op) {
+    ^bb0(%struct: !transform.any_op):
+      %rank = transform.match.structured.rank %struct : (!transform.any_op) -> !transform.param<i64>
+      transform.match.param.cmpi ge %rank, %c2 : !transform.param<i64>
+      transform.match.param.cmpi le %rank, %c4 : !transform.param<i64>
+
+      transform.match.structured.dim %struct[-1] {reduction} : !transform.any_op
+      transform.match.structured.dim %struct[except(-1)] {parallel} : !transform.any_op
+      %dims = transform.match.structured.dim %struct[all] : (!transform.any_op) -> !transform.param<i64>
+
+      %n_inputs = transform.match.structured.num_inputs %struct : (!transform.any_op) -> !transform.param<i64>
+      %n_outputs = transform.match.structured.num_inits %struct : (!transform.any_op) -> !transform.param<i64>
+      transform.match.param.cmpi eq %n_inputs, %c1 : !transform.param<i64>
+      transform.match.param.cmpi eq %n_outputs, %c1 : !transform.param<i64>
+
+      transform.match.structured.input %struct[0] {projected_permutation} : !transform.any_op
+      transform.match.structured.init %struct[0] {projected_permutation} : !transform.any_op
+      %init = transform.match.structured.init %struct[0] : (!transform.any_op) -> !transform.any_value
+
+      // This danse is necessary to create an empty handle if there is no single
+      // user without failing the entire match
+      %trailing_optional = transform.sequence %struct : (!transform.any_op) -> !transform.any_op failures(suppress) {
+      ^bb0(%struct_inner: !transform.any_op):
+        %result = transform.match.structured failures(propagate) %struct_inner : (!transform.any_op) -> !transform.any_op {
+        ^bb0(%struct_inner_inner: !transform.any_op):
+          %result_inner = transform.match.structured.result %struct_inner_inner[0] {single} : (!transform.any_op) -> !transform.any_op
+          %trailing = transform.include @_reduce_leading_trailing failures(propagate) (%result_inner) : (!transform.any_op) -> !transform.any_op
+          transform.match.structured.yield %trailing : !transform.any_op
+        }
+        transform.yield %result: !transform.any_op
+      }
+
+      // Suppress errors as a way to implement optionality. We cannot suppress them in
+      // the include because it keeps matching after "get_defining_op" fails, which
+      // breaks the single-op precondition of the following ops. We don't want to
+      // propagate that failure though.
+      //
+      // Additionally, we cannot put the sequence inside the call because its first
+      // operand must be an operation handle (the verifier asserts!) and there is
+      // no such handle available there.
+      //
+      // TODO: extend the structured matching to gracefully handle empty handles
+      // or provide the suppress-errors-but-stop failure mode for includes to
+      // implement optionality.
+      %operand_optional = transform.sequence %struct : (!transform.any_op) -> !transform.any_op failures(suppress) {
+      ^bb0(%struct_inner: !transform.any_op):
+        %operand3 = transform.match.structured failures(propagate) %struct_inner : (!transform.any_op) -> !transform.any_op {
+        ^bb1(%struct_inner_inner: !transform.any_op):
+          %operand = transform.match.structured.input %struct_inner_inner[0] : (!transform.any_op) -> !transform.any_op
+          %operand2 = transform.include @_reduce_leading_trailing failures(propagate) (%operand) : (!transform.any_op) -> !transform.any_op
+          transform.match.structured.yield %operand2 : !transform.any_op
+        }
+        transform.yield %operand3 : !transform.any_op
+      }
+
+      %bitwidth = transform.match.structured.elemental_bitwidth %init : (!transform.any_value) -> !transform.param<i64>
+
+      transform.match.structured.body %struct { reduction_position = 0 } : !transform.any_op
+      transform.match.structured.yield %rank, %dims, %bitwidth, %operand_optional, %init, %trailing_optional
+        : !transform.param<i64>, !transform.param<i64>, !transform.param<i64>,
+          !transform.any_op, !transform.any_value, !transform.any_op
+    }
+
+    %init_o = transform.get_defining_op %init_v : (!transform.any_value) -> !transform.any_op
+    transform.match.operation_name %init_o ["linalg.fill"] : !transform.any_op
+
+    transform.yield %operand_o, %init_o, %entry, %trailing_o, %rk, %dms, %bw
+        : !transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op,
+          !transform.param<i64>, !transform.param<i64>, !transform.param<i64>
+  }
+
+  transform.named_sequence @print_reduce_leading_trailing(
+      %leading: !transform.any_op {transform.readonly},
+      %fill: !transform.any_op {transform.readonly},
+      %reduction: !transform.any_op {transform.readonly},
+      %trailing: !transform.any_op {transform.readonly},
+      %rank: !transform.param<i64> {transform.readonly},
+      %dims: !transform.param<i64> {transform.readonly},
+      %bitwidth: !transform.param<i64> {transform.readonly}) {
+    transform.debug.emit_remark_at %leading, "leading" : !transform.any_op
+    transform.debug.emit_remark_at %fill, "fill" : !transform.any_op
+    transform.debug.emit_remark_at %reduction, "reduction" : !transform.any_op
+    transform.debug.emit_remark_at %trailing, "trailing" : !transform.any_op
+    transform.debug.emit_param_as_remark %rank, "rank" at %reduction : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %dims, "dimensions" at %reduction : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %bitwidth, "bitwidth" at %reduction : !transform.param<i64>, !transform.any_op
+    transform.yield
+  }
+
+  transform.named_sequence @__transform_main(%root: !transform.any_op {transform.consumed}) {
+    transform.foreach_match in %root
+      @fill_reduce_leading_trailing -> @print_reduce_leading_trailing
+      : (!transform.any_op) -> !transform.any_op
+    transform.yield
+  }
+}
+
+!in_tensor_t = tensor<8x64xf32>
+!out_tensor_t = tensor<8xf32>
+
+func.func @eltwise_reduce(%arg : !in_tensor_t) -> (!out_tensor_t) {
+  %cst = arith.constant -0.000000e+00 : f32
+
+  %0 = tensor.empty() : !out_tensor_t
+  %1 = linalg.fill ins(%cst : f32) outs(%0 : !out_tensor_t) ->  !out_tensor_t
+  %2 = tensor.empty() : !in_tensor_t
+  %3 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0, d1)>],
+    iterator_types = ["parallel", "parallel"]}
+    ins(%arg : !in_tensor_t) outs(%2 : !in_tensor_t) {
+    ^bb0(%arg3: f32, %arg4: f32):
+      %4 = arith.addf %arg3, %arg3 : f32
+      %5 = arith.addf %4, %4 : f32
+      linalg.yield %5 : f32
+    } -> !in_tensor_t
+
+  %6 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0)>],
+    iterator_types = ["parallel", "reduction"]}
+    ins(%3 : !in_tensor_t) outs(%1 : !out_tensor_t) {
+      ^bb0(%arg3: f32, %arg4: f32):
+        %4 = arith.addf %arg3, %arg4 : f32
+        linalg.yield %4 : f32
+      } -> !out_tensor_t
+
+  return %6 : !out_tensor_t
+}
+
+func.func @reduce_eltwise(%arg : !in_tensor_t) -> (!out_tensor_t) {
+  %cst = arith.constant -0.000000e+00 : f32
+
+  %0 = tensor.empty() : !out_tensor_t
+  %1 = linalg.fill ins(%cst : f32) outs(%0 : !out_tensor_t) -> !out_tensor_t
+  %5 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0)>],
+    iterator_types = ["parallel", "reduction"]}
+    ins(%arg : !in_tensor_t) outs(%1 : !out_tensor_t) {
+      ^bb0(%arg3: f32, %arg4: f32):
+        %4 = arith.addf %arg3, %arg4 : f32
+        linalg.yield %4 : f32
+      } -> !out_tensor_t
+
+  %6 = tensor.empty() : !out_tensor_t
+  %7 = linalg.generic {
+    indexing_maps = [affine_map<(d0) -> (d0)>,
+                     affine_map<(d0) -> (d0)>],
+    iterator_types = ["parallel"]}
+    ins(%5 : !out_tensor_t) outs(%6 : !out_tensor_t) {
+    ^bb0(%arg3: f32, %arg4: f32):
+      %4 = math.sqrt %arg3 : f32
+      linalg.yield %4 : f32
+    } -> !out_tensor_t
+  return %7 : !out_tensor_t
+}
+
+func.func @eltwise_reduce_eltwise(%arg : !in_tensor_t) -> (!out_tensor_t) {
+  %cst = arith.constant -0.000000e+00 : f32
+
+  %0 = tensor.empty() : !out_tensor_t
+  %1 = linalg.fill ins(%cst : f32) outs(%0 : !out_tensor_t) ->  !out_tensor_t
+  %2 = tensor.empty() : !in_tensor_t
+  %3 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0, d1)>],
+    iterator_types = ["parallel", "parallel"]}
+    ins(%arg : !in_tensor_t) outs(%2 : !in_tensor_t) {
+    ^bb0(%arg3: f32, %arg4: f32):
+      %4 = arith.addf %arg3, %arg3 : f32
+      %5 = arith.addf %4, %4 : f32
+      linalg.yield %5 : f32
+    } -> !in_tensor_t
+
+  %6 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0)>],
+    iterator_types = ["parallel", "reduction"]}
+    ins(%3 : !in_tensor_t) outs(%1 : !out_tensor_t) {
+      ^bb0(%arg3: f32, %arg4: f32):
+        %4 = arith.addf %arg3, %arg4 : f32
+        linalg.yield %4 : f32
+      } -> !out_tensor_t
+
+  %7 = tensor.empty() : !out_tensor_t
+  %8 = linalg.generic {
+    indexing_maps = [affine_map<(d0) -> (d0)>,
+                     affine_map<(d0) -> (d0)>],
+    iterator_types = ["parallel"]}
+    ins(%6 : !out_tensor_t) outs(%7 : !out_tensor_t) {
+    ^bb0(%arg3: f32, %arg4: f32):
+      %4 = math.sqrt %arg3 : f32
+      linalg.yield %4 : f32
+    } -> !out_tensor_t
+
+
+  return %8 : !out_tensor_t
+}
+
+func.func @eltwise_reduce_eltwise_swapped(%arg : !in_tensor_t) -> (!out_tensor_t) {
+  %cst = arith.constant -0.000000e+00 : f32
+
+  %2 = tensor.empty() : !in_tensor_t
+  %3 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0, d1)>],
+    iterator_types = ["parallel", "parallel"]}
+    ins(%arg : !in_tensor_t) outs(%2 : !in_tensor_t) {
+    ^bb0(%arg3: f32, %arg4: f32):
+      %4 = arith.addf %arg3, %arg3 : f32
+      %5 = arith.addf %4, %4 : f32
+      linalg.yield %5 : f32
+    } -> !in_tensor_t
+
+  %0 = tensor.empty() : !out_tensor_t
+  %1 = linalg.fill ins(%cst : f32) outs(%0 : !out_tensor_t) ->  !out_tensor_t
+  %6 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0)>],
+    iterator_types = ["parallel", "reduction"]}
+    ins(%3 : !in_tensor_t) outs(%1 : !out_tensor_t) {
+      ^bb0(%arg3: f32, %arg4: f32):
+        %4 = arith.addf %arg3, %arg4 : f32
+        linalg.yield %4 : f32
+      } -> !out_tensor_t
+
+  %7 = tensor.empty() : !out_tensor_t
+  %8 = linalg.generic {
+    indexing_maps = [affine_map<(d0) -> (d0)>,
+                     affine_map<(d0) -> (d0)>],
+    iterator_types = ["parallel"]}
+    ins(%6 : !out_tensor_t) outs(%7 : !out_tensor_t) {
+    ^bb0(%arg3: f32, %arg4: f32):
+      %4 = math.sqrt %arg3 : f32
+      linalg.yield %4 : f32
+    } -> !out_tensor_t
+
+
+  return %8 : !out_tensor_t
+}
+
+func.func @reduction_with_extra_op_in_func(%arg0: tensor<8x479xf32>, %arg1: tensor<32x32xf32>) -> (tensor<8xf32>, tensor<32xf32>) {
+  %cst = arith.constant 0.0 : f32
+  %empty = tensor.empty() : tensor<8xf32>
+  %fill = linalg.fill ins(%cst : f32) outs(%empty : tensor<8xf32>) -> tensor<8xf32>
+  %result = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0)>],
+    iterator_types = ["parallel", "reduction"]}
+    ins(%arg0 : tensor<8x479xf32>)
+    outs(%fill : tensor<8xf32>) {
+  ^bb0(%in: f32, %out: f32):
+    %6 = arith.addf %in, %out : f32
+    linalg.yield %6 : f32
+  } -> tensor<8xf32>
+
+  %empty2 = tensor.empty() : tensor<32xf32>
+  %fill2 = linalg.fill ins(%cst : f32) outs(%empty2 : tensor<32xf32>) -> tensor<32xf32>
+  return %result, %fill2 : tensor<8xf32>, tensor<32xf32>
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+#map1 = affine_map<(d0, d1) -> (d0)>
+#map2 = affine_map<(d0) -> (d0)>
+module {
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @_reduce_leading_trailing(%arg0: !transform.any_op {transform.readonly}) -> !transform.any_op {
+      %0 = transform.param.constant 1 : i64 -> !transform.param<i64>
+      transform.match.structured %arg0 : !transform.any_op {
+      ^bb0(%arg1: !transform.any_op):
+        transform.match.structured.dim %arg1[all] {parallel} : !transform.any_op
+        transform.match.structured.input %arg1[all] {projected_permutation} : !transform.any_op
+        transform.match.structured.init %arg1[all] {permutation} : !transform.any_op
+        %1 = transform.match.structured.num_inits %arg1 : (!transform.any_op) -> !transform.param<i64>
+        transform.match.param.cmpi lt %1, %0 : !transform.param<i64>
+      }
+      transform.yield %arg0 : !transform.any_op
+    }
+    transform.named_sequence @fill_reduce_leading_trailing(%arg0: !transform.any_op {transform.readonly}) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) {
+      %0 = transform.param.constant 1 : i64 -> !transform.param<i64>
+      %1 = transform.param.constant 2 : i64 -> !transform.param<i64>
+      %2 = transform.param.constant 4 : i64 -> !transform.param<i64>
+      %3:6 = transform.match.structured failures(propagate) %arg0 : (!transform.any_op) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.any_op, !transform.any_value, !transform.any_op) {
+      ^bb0(%arg1: !transform.any_op):
+        %5 = transform.match.structured.rank %arg1 : (!transform.any_op) -> !transform.param<i64>
+        transform.match.param.cmpi ge %5, %1 : !transform.param<i64>
+        transform.match.param.cmpi le %5, %2 : !transform.param<i64>
+        transform.match.structured.dim %arg1[-1] {reduction} : !transform.any_op
+        transform.match.structured.dim %arg1[except(-1)] {parallel} : !transform.any_op
+        %6 = transform.match.structured.dim %arg1[all] : (!transform.any_op) -> !transform.param<i64>
+        %7 = transform.match.structured.num_inputs %arg1 : (!transform.any_op) -> !transform.param<i64>
+        %8 = transform.match.structured.num_inits %arg1 : (!transform.any_op) -> !transform.param<i64>
+        transform.match.param.cmpi eq %7, %0 : !transform.param<i64>
+        transform.match.param.cmpi eq %8, %0 : !transform.param<i64>
+        transform.match.structured.input %arg1[0] {projected_permutation} : !transform.any_op
+        transform.match.structured.init %arg1[0] {projected_permutation} : !transform.any_op
+        %9 = transform.match.structured.init %arg1[0] : (!transform.any_op) -> !transform.any_value
+        %10 = transform.sequence %arg1 : !transform.any_op -> !transform.any_op failures(suppress) {
+        ^bb0(%arg2: !transform.any_op):
+          %13 = transform.match.structured failures(propagate) %arg2 : (!transform.any_op) -> !transform.any_op {
+          ^bb0(%arg3: !transform.any_op):
+            %14 = transform.match.structured.result %arg3[0] single : (!transform.any_op) -> !transform.any_op
+            %15 = transform.include @_reduce_leading_trailing failures(propagate) (%14) : (!transform.any_op) -> !transform.any_op
+            transform.match.structured.yield %15 : !transform.any_op
+          }
+          yield %13 : !transform.any_op
+        }
+        %11 = transform.sequence %arg1 : !transform.any_op -> !transform.any_op failures(suppress) {
+        ^bb0(%arg2: !transform.any_op):
+          %13 = transform.match.structured failures(propagate) %arg2 : (!transform.any_op) -> !transform.any_op {
+          ^bb0(%arg3: !transform.any_op):
+            %14 = transform.match.structured.input %arg3[0] : (!transform.any_op) -> !transform.any_op
+            %15 = transform.include @_reduce_leading_trailing failures(propagate) (%14) : (!transform.any_op) -> !transform.any_op
+            transform.match.structured.yield %15 : !transform.any_op
+          }
+          yield %13 : !transform.any_op
+        }
+        %12 = transform.match.structured.elemental_bitwidth %9 : (!transform.any_value) -> !transform.param<i64>
+        transform.match.structured.body %arg1 {reduction_position = 0 : i64} : !transform.any_op
+        transform.match.structured.yield %5, %6, %12, %11, %9, %10 : !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.any_op, !transform.any_value, !transform.any_op
+      }
+      %4 = transform.get_defining_op %3#4 : (!transform.any_value) -> !transform.any_op
+      transform.match.operation_name %4 ["linalg.fill"] : !transform.any_op
+      transform.yield %3#3, %4, %arg0, %3#5, %3#0, %3#1, %3#2 : !transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>
+    }
+    transform.named_sequence @print_reduce_leading_trailing(%arg0: !transform.any_op {transform.readonly}, %arg1: !transform.any_op {transform.readonly}, %arg2: !transform.any_op {transform.readonly}, %arg3: !transform.any_op {transform.readonly}, %arg4: !transform.param<i64> {transform.readonly}, %arg5: !transform.param<i64> {transform.readonly}, %arg6: !transform.param<i64> {transform.readonly}) {
+      transform.debug.emit_remark_at %arg0, "leading" : !transform.any_op
+      transform.debug.emit_remark_at %arg1, "fill" : !transform.any_op
+      transform.debug.emit_remark_at %arg2, "reduction" : !transform.any_op
+      transform.debug.emit_remark_at %arg3, "trailing" : !transform.any_op
+      transform.debug.emit_param_as_remark %arg4, "rank" at %arg2 : !transform.param<i64>, !transform.any_op
+      transform.debug.emit_param_as_remark %arg5, "dimensions" at %arg2 : !transform.param<i64>, !transform.any_op
+      transform.debug.emit_param_as_remark %arg6, "bitwidth" at %arg2 : !transform.param<i64>, !transform.any_op
+      transform.yield 
+    }
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.consumed}) {
+      %updated_root = transform.foreach_match in %arg0 
+          @fill_reduce_leading_trailing -> @print_reduce_leading_trailing : (!transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+  }
+  func.func @eltwise_reduce(%arg0: tensor<8x64xf32>) -> tensor<8xf32> {
+    %cst = arith.constant -0.000000e+00 : f32
+    %0 = tensor.empty() : tensor<8xf32>
+    %1 = linalg.fill ins(%cst : f32) outs(%0 : tensor<8xf32>) -> tensor<8xf32>
+    %2 = tensor.empty() : tensor<8x64xf32>
+    %3 = linalg.generic {indexing_maps = [#map, #map], iterator_types = ["parallel", "parallel"]} ins(%arg0 : tensor<8x64xf32>) outs(%2 : tensor<8x64xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %5 = arith.addf %in, %in : f32
+      %6 = arith.addf %5, %5 : f32
+      linalg.yield %6 : f32
+    } -> tensor<8x64xf32>
+    %4 = linalg.generic {indexing_maps = [#map, #map1], iterator_types = ["parallel", "reduction"]} ins(%3 : tensor<8x64xf32>) outs(%1 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %5 = arith.addf %in, %out : f32
+      linalg.yield %5 : f32
+    } -> tensor<8xf32>
+    return %4 : tensor<8xf32>
+  }
+  func.func @reduce_eltwise(%arg0: tensor<8x64xf32>) -> tensor<8xf32> {
+    %cst = arith.constant -0.000000e+00 : f32
+    %0 = tensor.empty() : tensor<8xf32>
+    %1 = linalg.fill ins(%cst : f32) outs(%0 : tensor<8xf32>) -> tensor<8xf32>
+    %2 = linalg.generic {indexing_maps = [#map, #map1], iterator_types = ["parallel", "reduction"]} ins(%arg0 : tensor<8x64xf32>) outs(%1 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %5 = arith.addf %in, %out : f32
+      linalg.yield %5 : f32
+    } -> tensor<8xf32>
+    %3 = tensor.empty() : tensor<8xf32>
+    %4 = linalg.generic {indexing_maps = [#map2, #map2], iterator_types = ["parallel"]} ins(%2 : tensor<8xf32>) outs(%3 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %5 = math.sqrt %in : f32
+      linalg.yield %5 : f32
+    } -> tensor<8xf32>
+    return %4 : tensor<8xf32>
+  }
+  func.func @eltwise_reduce_eltwise(%arg0: tensor<8x64xf32>) -> tensor<8xf32> {
+    %cst = arith.constant -0.000000e+00 : f32
+    %0 = tensor.empty() : tensor<8xf32>
+    %1 = linalg.fill ins(%cst : f32) outs(%0 : tensor<8xf32>) -> tensor<8xf32>
+    %2 = tensor.empty() : tensor<8x64xf32>
+    %3 = linalg.generic {indexing_maps = [#map, #map], iterator_types = ["parallel", "parallel"]} ins(%arg0 : tensor<8x64xf32>) outs(%2 : tensor<8x64xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %7 = arith.addf %in, %in : f32
+      %8 = arith.addf %7, %7 : f32
+      linalg.yield %8 : f32
+    } -> tensor<8x64xf32>
+    %4 = linalg.generic {indexing_maps = [#map, #map1], iterator_types = ["parallel", "reduction"]} ins(%3 : tensor<8x64xf32>) outs(%1 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %7 = arith.addf %in, %out : f32
+      linalg.yield %7 : f32
+    } -> tensor<8xf32>
+    %5 = tensor.empty() : tensor<8xf32>
+    %6 = linalg.generic {indexing_maps = [#map2, #map2], iterator_types = ["parallel"]} ins(%4 : tensor<8xf32>) outs(%5 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %7 = math.sqrt %in : f32
+      linalg.yield %7 : f32
+    } -> tensor<8xf32>
+    return %6 : tensor<8xf32>
+  }
+  func.func @eltwise_reduce_eltwise_swapped(%arg0: tensor<8x64xf32>) -> tensor<8xf32> {
+    %cst = arith.constant -0.000000e+00 : f32
+    %0 = tensor.empty() : tensor<8x64xf32>
+    %1 = linalg.generic {indexing_maps = [#map, #map], iterator_types = ["parallel", "parallel"]} ins(%arg0 : tensor<8x64xf32>) outs(%0 : tensor<8x64xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %7 = arith.addf %in, %in : f32
+      %8 = arith.addf %7, %7 : f32
+      linalg.yield %8 : f32
+    } -> tensor<8x64xf32>
+    %2 = tensor.empty() : tensor<8xf32>
+    %3 = linalg.fill ins(%cst : f32) outs(%2 : tensor<8xf32>) -> tensor<8xf32>
+    %4 = linalg.generic {indexing_maps = [#map, #map1], iterator_types = ["parallel", "reduction"]} ins(%1 : tensor<8x64xf32>) outs(%3 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %7 = arith.addf %in, %out : f32
+      linalg.yield %7 : f32
+    } -> tensor<8xf32>
+    %5 = tensor.empty() : tensor<8xf32>
+    %6 = linalg.generic {indexing_maps = [#map2, #map2], iterator_types = ["parallel"]} ins(%4 : tensor<8xf32>) outs(%5 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %7 = math.sqrt %in : f32
+      linalg.yield %7 : f32
+    } -> tensor<8xf32>
+    return %6 : tensor<8xf32>
+  }
+  func.func @reduction_with_extra_op_in_func(%arg0: tensor<8x479xf32>, %arg1: tensor<32x32xf32>) -> (tensor<8xf32>, tensor<32xf32>) {
+    %cst = arith.constant 0.000000e+00 : f32
+    %0 = tensor.empty() : tensor<8xf32>
+    %1 = linalg.fill ins(%cst : f32) outs(%0 : tensor<8xf32>) -> tensor<8xf32>
+    %2 = linalg.generic {indexing_maps = [#map, #map1], iterator_types = ["parallel", "reduction"]} ins(%arg0 : tensor<8x479xf32>) outs(%1 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %5 = arith.addf %in, %out : f32
+      linalg.yield %5 : f32
+    } -> tensor<8xf32>
+    %3 = tensor.empty() : tensor<32xf32>
+    %4 = linalg.fill ins(%cst : f32) outs(%3 : tensor<32xf32>) -> tensor<32xf32>
+    return %2, %4 : tensor<8xf32>, tensor<32xf32>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+#map1 = affine_map<(d0, d1) -> (d0)>
+#map2 = affine_map<(d0) -> (d0)>
+"builtin.module"() ({
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> !transform.any_op, sym_name = "_reduce_leading_trailing"}> ({
+    ^bb0(%arg54: !transform.any_op):
+      %68 = "transform.param.constant"() <{value = 1 : i64}> : () -> !transform.param<i64>
+      "transform.match.structured"(%arg54) ({
+      ^bb0(%arg55: !transform.any_op):
+        "transform.match.structured.dim"(%arg55) <{is_all, parallel, raw_dim_list = array<i64>}> : (!transform.any_op) -> ()
+        "transform.match.structured.input"(%arg55) <{is_all, projected_permutation, raw_position_list = array<i64>}> : (!transform.any_op) -> ()
+        "transform.match.structured.init"(%arg55) <{is_all, permutation, raw_position_list = array<i64>}> : (!transform.any_op) -> ()
+        %69 = "transform.match.structured.num_inits"(%arg55) : (!transform.any_op) -> !transform.param<i64>
+        "transform.match.param.cmpi"(%69, %68) <{predicate = 2 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.structured.yield"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"(%arg54) : (!transform.any_op) -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>), sym_name = "fill_reduce_leading_trailing"}> ({
+    ^bb0(%arg48: !transform.any_op):
+      %49 = "transform.param.constant"() <{value = 1 : i64}> : () -> !transform.param<i64>
+      %50 = "transform.param.constant"() <{value = 2 : i64}> : () -> !transform.param<i64>
+      %51 = "transform.param.constant"() <{value = 4 : i64}> : () -> !transform.param<i64>
+      %52:6 = "transform.match.structured"(%arg48) <{failure_propagation_mode = 1 : i32}> ({
+      ^bb0(%arg49: !transform.any_op):
+        %54 = "transform.match.structured.rank"(%arg49) : (!transform.any_op) -> !transform.param<i64>
+        "transform.match.param.cmpi"(%54, %50) <{predicate = 5 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.param.cmpi"(%54, %51) <{predicate = 3 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.structured.dim"(%arg49) <{raw_dim_list = array<i64: -1>, reduction}> : (!transform.any_op) -> ()
+        "transform.match.structured.dim"(%arg49) <{is_inverted, parallel, raw_dim_list = array<i64: -1>}> : (!transform.any_op) -> ()
+        %55 = "transform.match.structured.dim"(%arg49) <{is_all, raw_dim_list = array<i64>}> : (!transform.any_op) -> !transform.param<i64>
+        %56 = "transform.match.structured.num_inputs"(%arg49) : (!transform.any_op) -> !transform.param<i64>
+        %57 = "transform.match.structured.num_inits"(%arg49) : (!transform.any_op) -> !transform.param<i64>
+        "transform.match.param.cmpi"(%56, %49) <{predicate = 0 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.param.cmpi"(%57, %49) <{predicate = 0 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.structured.input"(%arg49) <{projected_permutation, raw_position_list = array<i64: 0>}> : (!transform.any_op) -> ()
+        "transform.match.structured.init"(%arg49) <{projected_permutation, raw_position_list = array<i64: 0>}> : (!transform.any_op) -> ()
+        %58 = "transform.match.structured.init"(%arg49) <{raw_position_list = array<i64: 0>}> : (!transform.any_op) -> !transform.any_value
+        %59 = "transform.sequence"(%arg49) <{failure_propagation_mode = 2 : i32, operandSegmentSizes = array<i32: 1, 0>}> ({
+        ^bb0(%arg52: !transform.any_op):
+          %65 = "transform.match.structured"(%arg52) <{failure_propagation_mode = 1 : i32}> ({
+          ^bb0(%arg53: !transform.any_op):
+            %66 = "transform.match.structured.result"(%arg53) <{position = 0 : i64, single}> : (!transform.any_op) -> !transform.any_op
+            %67 = "transform.include"(%66) <{failure_propagation_mode = 1 : i32, target = @_reduce_leading_trailing}> : (!transform.any_op) -> !transform.any_op
+            "transform.match.structured.yield"(%67) : (!transform.any_op) -> ()
+          }) : (!transform.any_op) -> !transform.any_op
+          "transform.yield"(%65) : (!transform.any_op) -> ()
+        }) : (!transform.any_op) -> !transform.any_op
+        %60 = "transform.sequence"(%arg49) <{failure_propagation_mode = 2 : i32, operandSegmentSizes = array<i32: 1, 0>}> ({
+        ^bb0(%arg50: !transform.any_op):
+          %62 = "transform.match.structured"(%arg50) <{failure_propagation_mode = 1 : i32}> ({
+          ^bb0(%arg51: !transform.any_op):
+            %63 = "transform.match.structured.input"(%arg51) <{raw_position_list = array<i64: 0>}> : (!transform.any_op) -> !transform.any_op
+            %64 = "transform.include"(%63) <{failure_propagation_mode = 1 : i32, target = @_reduce_leading_trailing}> : (!transform.any_op) -> !transform.any_op
+            "transform.match.structured.yield"(%64) : (!transform.any_op) -> ()
+          }) : (!transform.any_op) -> !transform.any_op
+          "transform.yield"(%62) : (!transform.any_op) -> ()
+        }) : (!transform.any_op) -> !transform.any_op
+        %61 = "transform.match.structured.elemental_bitwidth"(%58) : (!transform.any_value) -> !transform.param<i64>
+        "transform.match.structured.body"(%arg49) <{reduction_position = 0 : i64}> : (!transform.any_op) -> ()
+        "transform.match.structured.yield"(%54, %55, %61, %60, %58, %59) : (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.any_op, !transform.any_value, !transform.any_op) -> ()
+      }) : (!transform.any_op) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.any_op, !transform.any_value, !transform.any_op)
+      %53 = "transform.get_defining_op"(%52#4) : (!transform.any_value) -> !transform.any_op
+      "transform.match.operation_name"(%53) <{op_names = ["linalg.fill"]}> : (!transform.any_op) -> ()
+      "transform.yield"(%52#3, %53, %arg48, %52#5, %52#0, %52#1, %52#2) : (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}, {transform.readonly}, {transform.readonly}, {transform.readonly}, {transform.readonly}, {transform.readonly}, {transform.readonly}], function_type = (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) -> (), sym_name = "print_reduce_leading_trailing"}> ({
+    ^bb0(%arg41: !transform.any_op, %arg42: !transform.any_op, %arg43: !transform.any_op, %arg44: !transform.any_op, %arg45: !transform.param<i64>, %arg46: !transform.param<i64>, %arg47: !transform.param<i64>):
+      "transform.debug.emit_remark_at"(%arg41) <{message = "leading"}> : (!transform.any_op) -> ()
+      "transform.debug.emit_remark_at"(%arg42) <{message = "fill"}> : (!transform.any_op) -> ()
+      "transform.debug.emit_remark_at"(%arg43) <{message = "reduction"}> : (!transform.any_op) -> ()
+      "transform.debug.emit_remark_at"(%arg44) <{message = "trailing"}> : (!transform.any_op) -> ()
+      "transform.debug.emit_param_as_remark"(%arg45, %arg43) <{message = "rank"}> : (!transform.param<i64>, !transform.any_op) -> ()
+      "transform.debug.emit_param_as_remark"(%arg46, %arg43) <{message = "dimensions"}> : (!transform.param<i64>, !transform.any_op) -> ()
+      "transform.debug.emit_param_as_remark"(%arg47, %arg43) <{message = "bitwidth"}> : (!transform.param<i64>, !transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.consumed}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg40: !transform.any_op):
+      %48 = "transform.foreach_match"(%arg40) <{actions = [@print_reduce_leading_trailing], matchers = [@fill_reduce_leading_trailing]}> : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+  "func.func"() <{function_type = (tensor<8x64xf32>) -> tensor<8xf32>, sym_name = "eltwise_reduce"}> ({
+  ^bb0(%arg33: tensor<8x64xf32>):
+    %39 = "arith.constant"() <{value = -0.000000e+00 : f32}> : () -> f32
+    %40 = "tensor.empty"() : () -> tensor<8xf32>
+    %41 = "linalg.fill"(%39, %40) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg38: f32, %arg39: f32):
+      "linalg.yield"(%arg38) : (f32) -> ()
+    }) : (f32, tensor<8xf32>) -> tensor<8xf32>
+    %42 = "tensor.empty"() : () -> tensor<8x64xf32>
+    %43 = "linalg.generic"(%arg33, %42) <{indexing_maps = [#map, #map], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg36: f32, %arg37: f32):
+      %46 = "arith.addf"(%arg36, %arg36) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %47 = "arith.addf"(%46, %46) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%47) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8x64xf32>) -> tensor<8x64xf32>
+    %44 = "linalg.generic"(%43, %41) <{indexing_maps = [#map, #map1], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg34: f32, %arg35: f32):
+      %45 = "arith.addf"(%arg34, %arg35) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%45) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8xf32>) -> tensor<8xf32>
+    "func.return"(%44) : (tensor<8xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<8x64xf32>) -> tensor<8xf32>, sym_name = "reduce_eltwise"}> ({
+  ^bb0(%arg26: tensor<8x64xf32>):
+    %31 = "arith.constant"() <{value = -0.000000e+00 : f32}> : () -> f32
+    %32 = "tensor.empty"() : () -> tensor<8xf32>
+    %33 = "linalg.fill"(%31, %32) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg31: f32, %arg32: f32):
+      "linalg.yield"(%arg31) : (f32) -> ()
+    }) : (f32, tensor<8xf32>) -> tensor<8xf32>
+    %34 = "linalg.generic"(%arg26, %33) <{indexing_maps = [#map, #map1], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg29: f32, %arg30: f32):
+      %38 = "arith.addf"(%arg29, %arg30) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%38) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8xf32>) -> tensor<8xf32>
+    %35 = "tensor.empty"() : () -> tensor<8xf32>
+    %36 = "linalg.generic"(%34, %35) <{indexing_maps = [#map2, #map2], iterator_types = [#linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg27: f32, %arg28: f32):
+      %37 = "math.sqrt"(%arg27) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "linalg.yield"(%37) : (f32) -> ()
+    }) : (tensor<8xf32>, tensor<8xf32>) -> tensor<8xf32>
+    "func.return"(%36) : (tensor<8xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<8x64xf32>) -> tensor<8xf32>, sym_name = "eltwise_reduce_eltwise"}> ({
+  ^bb0(%arg17: tensor<8x64xf32>):
+    %19 = "arith.constant"() <{value = -0.000000e+00 : f32}> : () -> f32
+    %20 = "tensor.empty"() : () -> tensor<8xf32>
+    %21 = "linalg.fill"(%19, %20) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg24: f32, %arg25: f32):
+      "linalg.yield"(%arg24) : (f32) -> ()
+    }) : (f32, tensor<8xf32>) -> tensor<8xf32>
+    %22 = "tensor.empty"() : () -> tensor<8x64xf32>
+    %23 = "linalg.generic"(%arg17, %22) <{indexing_maps = [#map, #map], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg22: f32, %arg23: f32):
+      %29 = "arith.addf"(%arg22, %arg22) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %30 = "arith.addf"(%29, %29) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%30) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8x64xf32>) -> tensor<8x64xf32>
+    %24 = "linalg.generic"(%23, %21) <{indexing_maps = [#map, #map1], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg20: f32, %arg21: f32):
+      %28 = "arith.addf"(%arg20, %arg21) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%28) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8xf32>) -> tensor<8xf32>
+    %25 = "tensor.empty"() : () -> tensor<8xf32>
+    %26 = "linalg.generic"(%24, %25) <{indexing_maps = [#map2, #map2], iterator_types = [#linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg18: f32, %arg19: f32):
+      %27 = "math.sqrt"(%arg18) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "linalg.yield"(%27) : (f32) -> ()
+    }) : (tensor<8xf32>, tensor<8xf32>) -> tensor<8xf32>
+    "func.return"(%26) : (tensor<8xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<8x64xf32>) -> tensor<8xf32>, sym_name = "eltwise_reduce_eltwise_swapped"}> ({
+  ^bb0(%arg8: tensor<8x64xf32>):
+    %7 = "arith.constant"() <{value = -0.000000e+00 : f32}> : () -> f32
+    %8 = "tensor.empty"() : () -> tensor<8x64xf32>
+    %9 = "linalg.generic"(%arg8, %8) <{indexing_maps = [#map, #map], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg15: f32, %arg16: f32):
+      %17 = "arith.addf"(%arg15, %arg15) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %18 = "arith.addf"(%17, %17) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%18) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8x64xf32>) -> tensor<8x64xf32>
+    %10 = "tensor.empty"() : () -> tensor<8xf32>
+    %11 = "linalg.fill"(%7, %10) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg13: f32, %arg14: f32):
+      "linalg.yield"(%arg13) : (f32) -> ()
+    }) : (f32, tensor<8xf32>) -> tensor<8xf32>
+    %12 = "linalg.generic"(%9, %11) <{indexing_maps = [#map, #map1], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg11: f32, %arg12: f32):
+      %16 = "arith.addf"(%arg11, %arg12) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%16) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8xf32>) -> tensor<8xf32>
+    %13 = "tensor.empty"() : () -> tensor<8xf32>
+    %14 = "linalg.generic"(%12, %13) <{indexing_maps = [#map2, #map2], iterator_types = [#linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg9: f32, %arg10: f32):
+      %15 = "math.sqrt"(%arg9) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "linalg.yield"(%15) : (f32) -> ()
+    }) : (tensor<8xf32>, tensor<8xf32>) -> tensor<8xf32>
+    "func.return"(%14) : (tensor<8xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<8x479xf32>, tensor<32x32xf32>) -> (tensor<8xf32>, tensor<32xf32>), sym_name = "reduction_with_extra_op_in_func"}> ({
+  ^bb0(%arg0: tensor<8x479xf32>, %arg1: tensor<32x32xf32>):
+    %0 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %1 = "tensor.empty"() : () -> tensor<8xf32>
+    %2 = "linalg.fill"(%0, %1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg6: f32, %arg7: f32):
+      "linalg.yield"(%arg6) : (f32) -> ()
+    }) : (f32, tensor<8xf32>) -> tensor<8xf32>
+    %3 = "linalg.generic"(%arg0, %2) <{indexing_maps = [#map, #map1], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg4: f32, %arg5: f32):
+      %6 = "arith.addf"(%arg4, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%6) : (f32) -> ()
+    }) : (tensor<8x479xf32>, tensor<8xf32>) -> tensor<8xf32>
+    %4 = "tensor.empty"() : () -> tensor<32xf32>
+    %5 = "linalg.fill"(%0, %4) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg2: f32, %arg3: f32):
+      "linalg.yield"(%arg2) : (f32) -> ()
+    }) : (f32, tensor<32xf32>) -> tensor<32xf32>
+    "func.return"(%3, %5) : (tensor<8xf32>, tensor<32xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_types_cover_5 {
+            input: r#"module attributes { transform.with_named_sequence } {
+  transform.named_sequence @_reduce_leading_trailing(%entry: !transform.any_op {transform.readonly})
+      -> (!transform.any_op) {
+    %c1 = transform.param.constant 1 : i64 -> !transform.param<i64>
+
+    transform.match.structured %entry : !transform.any_op {
+    ^bb0(%struct: !transform.any_op):
+      transform.match.structured.dim %struct[all] {parallel} : !transform.any_op
+      transform.match.structured.input %struct[all] {projected_permutation} : !transform.any_op
+      transform.match.structured.init %struct[all] {permutation} : !transform.any_op
+      %ni = transform.match.structured.num_inits %struct : (!transform.any_op) -> !transform.param<i64>
+      transform.match.param.cmpi ne %ni, %c1 : !transform.param<i64>
+    }
+    transform.yield %entry : !transform.any_op
+  }
+
+  transform.named_sequence @fill_reduce_leading_trailing(%entry: !transform.any_op {transform.readonly})
+      -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op,
+          !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) {
+    %c1 = transform.param.constant 1 : i64 -> !transform.param<i64>
+    %c2 = transform.param.constant 2 : i64 -> !transform.param<i64>
+    %c4 = transform.param.constant 4 : i64 -> !transform.param<i64>
+
+    %rk, %dms, %bw, %operand_o, %init_v, %trailing_o = transform.match.structured failures(propagate) %entry
+        : (!transform.any_op) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>,
+                                  !transform.any_op, !transform.any_value, !transform.any_op) {
+    ^bb0(%struct: !transform.any_op):
+      %rank = transform.match.structured.rank %struct : (!transform.any_op) -> !transform.param<i64>
+      transform.match.param.cmpi ge %rank, %c2 : !transform.param<i64>
+      transform.match.param.cmpi le %rank, %c4 : !transform.param<i64>
+
+      transform.match.structured.dim %struct[-1] {reduction} : !transform.any_op
+      transform.match.structured.dim %struct[except(-1)] {parallel} : !transform.any_op
+      %dims = transform.match.structured.dim %struct[all] : (!transform.any_op) -> !transform.param<i64>
+
+      %n_inputs = transform.match.structured.num_inputs %struct : (!transform.any_op) -> !transform.param<i64>
+      %n_outputs = transform.match.structured.num_inits %struct : (!transform.any_op) -> !transform.param<i64>
+      transform.match.param.cmpi eq %n_inputs, %c1 : !transform.param<i64>
+      transform.match.param.cmpi eq %n_outputs, %c1 : !transform.param<i64>
+
+      transform.match.structured.input %struct[0] {projected_permutation} : !transform.any_op
+      transform.match.structured.init %struct[0] {projected_permutation} : !transform.any_op
+      %init = transform.match.structured.init %struct[0] : (!transform.any_op) -> !transform.any_value
+
+      // This danse is necessary to create an empty handle if there is no single
+      // user without failing the entire match
+      %trailing_optional = transform.sequence %struct : (!transform.any_op) -> !transform.any_op failures(suppress) {
+      ^bb0(%struct_inner: !transform.any_op):
+        %result = transform.match.structured failures(propagate) %struct_inner : (!transform.any_op) -> !transform.any_op {
+        ^bb0(%struct_inner_inner: !transform.any_op):
+          %result_inner = transform.match.structured.result %struct_inner_inner[0] {single} : (!transform.any_op) -> !transform.any_op
+          %trailing = transform.include @_reduce_leading_trailing failures(propagate) (%result_inner) : (!transform.any_op) -> !transform.any_op
+          transform.match.structured.yield %trailing : !transform.any_op
+        }
+        transform.yield %result: !transform.any_op
+      }
+
+      // Suppress errors as a way to implement optionality. We cannot suppress them in
+      // the include because it keeps matching after "get_defining_op" fails, which
+      // breaks the single-op precondition of the following ops. We don't want to
+      // propagate that failure though.
+      //
+      // Additionally, we cannot put the sequence inside the call because its first
+      // operand must be an operation handle (the verifier asserts!) and there is
+      // no such handle available there.
+      //
+      // TODO: extend the structured matching to gracefully handle empty handles
+      // or provide the suppress-errors-but-stop failure mode for includes to
+      // implement optionality.
+      %operand_optional = transform.sequence %struct : (!transform.any_op) -> !transform.any_op failures(suppress) {
+      ^bb0(%struct_inner: !transform.any_op):
+        %operand3 = transform.match.structured failures(propagate) %struct_inner : (!transform.any_op) -> !transform.any_op {
+        ^bb1(%struct_inner_inner: !transform.any_op):
+          %operand = transform.match.structured.input %struct_inner_inner[0] : (!transform.any_op) -> !transform.any_op
+          %operand2 = transform.include @_reduce_leading_trailing failures(propagate) (%operand) : (!transform.any_op) -> !transform.any_op
+          transform.match.structured.yield %operand2 : !transform.any_op
+        }
+        transform.yield %operand3 : !transform.any_op
+      }
+
+      %bitwidth = transform.match.structured.elemental_bitwidth %init : (!transform.any_value) -> !transform.param<i64>
+
+      transform.match.structured.body %struct { reduction_position = 0 } : !transform.any_op
+      transform.match.structured.yield %rank, %dims, %bitwidth, %operand_optional, %init, %trailing_optional
+        : !transform.param<i64>, !transform.param<i64>, !transform.param<i64>,
+          !transform.any_op, !transform.any_value, !transform.any_op
+    }
+
+    %init_o = transform.get_defining_op %init_v : (!transform.any_value) -> !transform.any_op
+    transform.match.operation_name %init_o ["linalg.fill"] : !transform.any_op
+
+    transform.yield %operand_o, %init_o, %entry, %trailing_o, %rk, %dms, %bw
+        : !transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op,
+          !transform.param<i64>, !transform.param<i64>, !transform.param<i64>
+  }
+
+  transform.named_sequence @print_reduce_leading_trailing(
+      %leading: !transform.any_op {transform.readonly},
+      %fill: !transform.any_op {transform.readonly},
+      %reduction: !transform.any_op {transform.readonly},
+      %trailing: !transform.any_op {transform.readonly},
+      %rank: !transform.param<i64> {transform.readonly},
+      %dims: !transform.param<i64> {transform.readonly},
+      %bitwidth: !transform.param<i64> {transform.readonly}) {
+    transform.debug.emit_remark_at %leading, "leading" : !transform.any_op
+    transform.debug.emit_remark_at %fill, "fill" : !transform.any_op
+    transform.debug.emit_remark_at %reduction, "reduction" : !transform.any_op
+    transform.debug.emit_remark_at %trailing, "trailing" : !transform.any_op
+    transform.debug.emit_param_as_remark %rank, "rank" at %reduction : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %dims, "dimensions" at %reduction : !transform.param<i64>, !transform.any_op
+    transform.debug.emit_param_as_remark %bitwidth, "bitwidth" at %reduction : !transform.param<i64>, !transform.any_op
+    transform.yield
+  }
+
+  transform.named_sequence @__transform_main(%root: !transform.any_op {transform.consumed}) {
+    transform.foreach_match in %root
+      @fill_reduce_leading_trailing -> @print_reduce_leading_trailing
+      : (!transform.any_op) -> !transform.any_op
+    transform.yield
+  }
+}
+
+!in_tensor_t = tensor<8x64xf32>
+!out_tensor_t = tensor<8xf32>
+
+func.func @eltwise_reduce(%arg : !in_tensor_t) -> (!out_tensor_t) {
+  %cst = arith.constant -0.000000e+00 : f32
+
+  %0 = tensor.empty() : !out_tensor_t
+  %1 = linalg.fill ins(%cst : f32) outs(%0 : !out_tensor_t) ->  !out_tensor_t
+  %2 = tensor.empty() : !in_tensor_t
+  %3 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0, d1)>],
+    iterator_types = ["parallel", "parallel"]}
+    ins(%arg : !in_tensor_t) outs(%2 : !in_tensor_t) {
+    ^bb0(%arg3: f32, %arg4: f32):
+      %4 = arith.addf %arg3, %arg3 : f32
+      %5 = arith.addf %4, %4 : f32
+      linalg.yield %5 : f32
+    } -> !in_tensor_t
+
+  %6 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0)>],
+    iterator_types = ["parallel", "reduction"]}
+    ins(%3 : !in_tensor_t) outs(%1 : !out_tensor_t) {
+      ^bb0(%arg3: f32, %arg4: f32):
+        %4 = arith.addf %arg3, %arg4 : f32
+        linalg.yield %4 : f32
+      } -> !out_tensor_t
+
+  return %6 : !out_tensor_t
+}
+
+func.func @reduce_eltwise(%arg : !in_tensor_t) -> (!out_tensor_t) {
+  %cst = arith.constant -0.000000e+00 : f32
+
+  %0 = tensor.empty() : !out_tensor_t
+  %1 = linalg.fill ins(%cst : f32) outs(%0 : !out_tensor_t) -> !out_tensor_t
+  %5 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0)>],
+    iterator_types = ["parallel", "reduction"]}
+    ins(%arg : !in_tensor_t) outs(%1 : !out_tensor_t) {
+      ^bb0(%arg3: f32, %arg4: f32):
+        %4 = arith.addf %arg3, %arg4 : f32
+        linalg.yield %4 : f32
+      } -> !out_tensor_t
+
+  %6 = tensor.empty() : !out_tensor_t
+  %7 = linalg.generic {
+    indexing_maps = [affine_map<(d0) -> (d0)>,
+                     affine_map<(d0) -> (d0)>],
+    iterator_types = ["parallel"]}
+    ins(%5 : !out_tensor_t) outs(%6 : !out_tensor_t) {
+    ^bb0(%arg3: f32, %arg4: f32):
+      %4 = math.sqrt %arg3 : f32
+      linalg.yield %4 : f32
+    } -> !out_tensor_t
+  return %7 : !out_tensor_t
+}
+
+func.func @eltwise_reduce_eltwise(%arg : !in_tensor_t) -> (!out_tensor_t) {
+  %cst = arith.constant -0.000000e+00 : f32
+
+  %0 = tensor.empty() : !out_tensor_t
+  %1 = linalg.fill ins(%cst : f32) outs(%0 : !out_tensor_t) ->  !out_tensor_t
+  %2 = tensor.empty() : !in_tensor_t
+  %3 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0, d1)>],
+    iterator_types = ["parallel", "parallel"]}
+    ins(%arg : !in_tensor_t) outs(%2 : !in_tensor_t) {
+    ^bb0(%arg3: f32, %arg4: f32):
+      %4 = arith.addf %arg3, %arg3 : f32
+      %5 = arith.addf %4, %4 : f32
+      linalg.yield %5 : f32
+    } -> !in_tensor_t
+
+  %6 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0)>],
+    iterator_types = ["parallel", "reduction"]}
+    ins(%3 : !in_tensor_t) outs(%1 : !out_tensor_t) {
+      ^bb0(%arg3: f32, %arg4: f32):
+        %4 = arith.addf %arg3, %arg4 : f32
+        linalg.yield %4 : f32
+      } -> !out_tensor_t
+
+  %7 = tensor.empty() : !out_tensor_t
+  %8 = linalg.generic {
+    indexing_maps = [affine_map<(d0) -> (d0)>,
+                     affine_map<(d0) -> (d0)>],
+    iterator_types = ["parallel"]}
+    ins(%6 : !out_tensor_t) outs(%7 : !out_tensor_t) {
+    ^bb0(%arg3: f32, %arg4: f32):
+      %4 = math.sqrt %arg3 : f32
+      linalg.yield %4 : f32
+    } -> !out_tensor_t
+
+
+  return %8 : !out_tensor_t
+}
+
+func.func @eltwise_reduce_eltwise_swapped(%arg : !in_tensor_t) -> (!out_tensor_t) {
+  %cst = arith.constant -0.000000e+00 : f32
+
+  %2 = tensor.empty() : !in_tensor_t
+  %3 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0, d1)>],
+    iterator_types = ["parallel", "parallel"]}
+    ins(%arg : !in_tensor_t) outs(%2 : !in_tensor_t) {
+    ^bb0(%arg3: f32, %arg4: f32):
+      %4 = arith.addf %arg3, %arg3 : f32
+      %5 = arith.addf %4, %4 : f32
+      linalg.yield %5 : f32
+    } -> !in_tensor_t
+
+  %0 = tensor.empty() : !out_tensor_t
+  %1 = linalg.fill ins(%cst : f32) outs(%0 : !out_tensor_t) ->  !out_tensor_t
+  %6 = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0)>],
+    iterator_types = ["parallel", "reduction"]}
+    ins(%3 : !in_tensor_t) outs(%1 : !out_tensor_t) {
+      ^bb0(%arg3: f32, %arg4: f32):
+        %4 = arith.addf %arg3, %arg4 : f32
+        linalg.yield %4 : f32
+      } -> !out_tensor_t
+
+  %7 = tensor.empty() : !out_tensor_t
+  %8 = linalg.generic {
+    indexing_maps = [affine_map<(d0) -> (d0)>,
+                     affine_map<(d0) -> (d0)>],
+    iterator_types = ["parallel"]}
+    ins(%6 : !out_tensor_t) outs(%7 : !out_tensor_t) {
+    ^bb0(%arg3: f32, %arg4: f32):
+      %4 = math.sqrt %arg3 : f32
+      linalg.yield %4 : f32
+    } -> !out_tensor_t
+
+
+  return %8 : !out_tensor_t
+}
+
+func.func @reduction_with_extra_op_in_func(%arg0: tensor<8x479xf32>, %arg1: tensor<32x32xf32>) -> (tensor<8xf32>, tensor<32xf32>) {
+  %cst = arith.constant 0.0 : f32
+  %empty = tensor.empty() : tensor<8xf32>
+  %fill = linalg.fill ins(%cst : f32) outs(%empty : tensor<8xf32>) -> tensor<8xf32>
+  %result = linalg.generic {
+    indexing_maps = [affine_map<(d0, d1) -> (d0, d1)>,
+                     affine_map<(d0, d1) -> (d0)>],
+    iterator_types = ["parallel", "reduction"]}
+    ins(%arg0 : tensor<8x479xf32>)
+    outs(%fill : tensor<8xf32>) {
+  ^bb0(%in: f32, %out: f32):
+    %6 = arith.addf %in, %out : f32
+    linalg.yield %6 : f32
+  } -> tensor<8xf32>
+
+  %empty2 = tensor.empty() : tensor<32xf32>
+  %fill2 = linalg.fill ins(%cst : f32) outs(%empty2 : tensor<32xf32>) -> tensor<32xf32>
+  return %result, %fill2 : tensor<8xf32>, tensor<32xf32>
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+#map1 = affine_map<(d0, d1) -> (d0)>
+#map2 = affine_map<(d0) -> (d0)>
+module {
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @_reduce_leading_trailing(%arg0: !transform.any_op {transform.readonly}) -> !transform.any_op {
+      %0 = transform.param.constant 1 : i64 -> !transform.param<i64>
+      transform.match.structured %arg0 : !transform.any_op {
+      ^bb0(%arg1: !transform.any_op):
+        transform.match.structured.dim %arg1[all] {parallel} : !transform.any_op
+        transform.match.structured.input %arg1[all] {projected_permutation} : !transform.any_op
+        transform.match.structured.init %arg1[all] {permutation} : !transform.any_op
+        %1 = transform.match.structured.num_inits %arg1 : (!transform.any_op) -> !transform.param<i64>
+        transform.match.param.cmpi ne %1, %0 : !transform.param<i64>
+      }
+      transform.yield %arg0 : !transform.any_op
+    }
+    transform.named_sequence @fill_reduce_leading_trailing(%arg0: !transform.any_op {transform.readonly}) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) {
+      %0 = transform.param.constant 1 : i64 -> !transform.param<i64>
+      %1 = transform.param.constant 2 : i64 -> !transform.param<i64>
+      %2 = transform.param.constant 4 : i64 -> !transform.param<i64>
+      %3:6 = transform.match.structured failures(propagate) %arg0 : (!transform.any_op) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.any_op, !transform.any_value, !transform.any_op) {
+      ^bb0(%arg1: !transform.any_op):
+        %5 = transform.match.structured.rank %arg1 : (!transform.any_op) -> !transform.param<i64>
+        transform.match.param.cmpi ge %5, %1 : !transform.param<i64>
+        transform.match.param.cmpi le %5, %2 : !transform.param<i64>
+        transform.match.structured.dim %arg1[-1] {reduction} : !transform.any_op
+        transform.match.structured.dim %arg1[except(-1)] {parallel} : !transform.any_op
+        %6 = transform.match.structured.dim %arg1[all] : (!transform.any_op) -> !transform.param<i64>
+        %7 = transform.match.structured.num_inputs %arg1 : (!transform.any_op) -> !transform.param<i64>
+        %8 = transform.match.structured.num_inits %arg1 : (!transform.any_op) -> !transform.param<i64>
+        transform.match.param.cmpi eq %7, %0 : !transform.param<i64>
+        transform.match.param.cmpi eq %8, %0 : !transform.param<i64>
+        transform.match.structured.input %arg1[0] {projected_permutation} : !transform.any_op
+        transform.match.structured.init %arg1[0] {projected_permutation} : !transform.any_op
+        %9 = transform.match.structured.init %arg1[0] : (!transform.any_op) -> !transform.any_value
+        %10 = transform.sequence %arg1 : !transform.any_op -> !transform.any_op failures(suppress) {
+        ^bb0(%arg2: !transform.any_op):
+          %13 = transform.match.structured failures(propagate) %arg2 : (!transform.any_op) -> !transform.any_op {
+          ^bb0(%arg3: !transform.any_op):
+            %14 = transform.match.structured.result %arg3[0] single : (!transform.any_op) -> !transform.any_op
+            %15 = transform.include @_reduce_leading_trailing failures(propagate) (%14) : (!transform.any_op) -> !transform.any_op
+            transform.match.structured.yield %15 : !transform.any_op
+          }
+          yield %13 : !transform.any_op
+        }
+        %11 = transform.sequence %arg1 : !transform.any_op -> !transform.any_op failures(suppress) {
+        ^bb0(%arg2: !transform.any_op):
+          %13 = transform.match.structured failures(propagate) %arg2 : (!transform.any_op) -> !transform.any_op {
+          ^bb0(%arg3: !transform.any_op):
+            %14 = transform.match.structured.input %arg3[0] : (!transform.any_op) -> !transform.any_op
+            %15 = transform.include @_reduce_leading_trailing failures(propagate) (%14) : (!transform.any_op) -> !transform.any_op
+            transform.match.structured.yield %15 : !transform.any_op
+          }
+          yield %13 : !transform.any_op
+        }
+        %12 = transform.match.structured.elemental_bitwidth %9 : (!transform.any_value) -> !transform.param<i64>
+        transform.match.structured.body %arg1 {reduction_position = 0 : i64} : !transform.any_op
+        transform.match.structured.yield %5, %6, %12, %11, %9, %10 : !transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.any_op, !transform.any_value, !transform.any_op
+      }
+      %4 = transform.get_defining_op %3#4 : (!transform.any_value) -> !transform.any_op
+      transform.match.operation_name %4 ["linalg.fill"] : !transform.any_op
+      transform.yield %3#3, %4, %arg0, %3#5, %3#0, %3#1, %3#2 : !transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>
+    }
+    transform.named_sequence @print_reduce_leading_trailing(%arg0: !transform.any_op {transform.readonly}, %arg1: !transform.any_op {transform.readonly}, %arg2: !transform.any_op {transform.readonly}, %arg3: !transform.any_op {transform.readonly}, %arg4: !transform.param<i64> {transform.readonly}, %arg5: !transform.param<i64> {transform.readonly}, %arg6: !transform.param<i64> {transform.readonly}) {
+      transform.debug.emit_remark_at %arg0, "leading" : !transform.any_op
+      transform.debug.emit_remark_at %arg1, "fill" : !transform.any_op
+      transform.debug.emit_remark_at %arg2, "reduction" : !transform.any_op
+      transform.debug.emit_remark_at %arg3, "trailing" : !transform.any_op
+      transform.debug.emit_param_as_remark %arg4, "rank" at %arg2 : !transform.param<i64>, !transform.any_op
+      transform.debug.emit_param_as_remark %arg5, "dimensions" at %arg2 : !transform.param<i64>, !transform.any_op
+      transform.debug.emit_param_as_remark %arg6, "bitwidth" at %arg2 : !transform.param<i64>, !transform.any_op
+      transform.yield 
+    }
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.consumed}) {
+      %updated_root = transform.foreach_match in %arg0 
+          @fill_reduce_leading_trailing -> @print_reduce_leading_trailing : (!transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+  }
+  func.func @eltwise_reduce(%arg0: tensor<8x64xf32>) -> tensor<8xf32> {
+    %cst = arith.constant -0.000000e+00 : f32
+    %0 = tensor.empty() : tensor<8xf32>
+    %1 = linalg.fill ins(%cst : f32) outs(%0 : tensor<8xf32>) -> tensor<8xf32>
+    %2 = tensor.empty() : tensor<8x64xf32>
+    %3 = linalg.generic {indexing_maps = [#map, #map], iterator_types = ["parallel", "parallel"]} ins(%arg0 : tensor<8x64xf32>) outs(%2 : tensor<8x64xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %5 = arith.addf %in, %in : f32
+      %6 = arith.addf %5, %5 : f32
+      linalg.yield %6 : f32
+    } -> tensor<8x64xf32>
+    %4 = linalg.generic {indexing_maps = [#map, #map1], iterator_types = ["parallel", "reduction"]} ins(%3 : tensor<8x64xf32>) outs(%1 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %5 = arith.addf %in, %out : f32
+      linalg.yield %5 : f32
+    } -> tensor<8xf32>
+    return %4 : tensor<8xf32>
+  }
+  func.func @reduce_eltwise(%arg0: tensor<8x64xf32>) -> tensor<8xf32> {
+    %cst = arith.constant -0.000000e+00 : f32
+    %0 = tensor.empty() : tensor<8xf32>
+    %1 = linalg.fill ins(%cst : f32) outs(%0 : tensor<8xf32>) -> tensor<8xf32>
+    %2 = linalg.generic {indexing_maps = [#map, #map1], iterator_types = ["parallel", "reduction"]} ins(%arg0 : tensor<8x64xf32>) outs(%1 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %5 = arith.addf %in, %out : f32
+      linalg.yield %5 : f32
+    } -> tensor<8xf32>
+    %3 = tensor.empty() : tensor<8xf32>
+    %4 = linalg.generic {indexing_maps = [#map2, #map2], iterator_types = ["parallel"]} ins(%2 : tensor<8xf32>) outs(%3 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %5 = math.sqrt %in : f32
+      linalg.yield %5 : f32
+    } -> tensor<8xf32>
+    return %4 : tensor<8xf32>
+  }
+  func.func @eltwise_reduce_eltwise(%arg0: tensor<8x64xf32>) -> tensor<8xf32> {
+    %cst = arith.constant -0.000000e+00 : f32
+    %0 = tensor.empty() : tensor<8xf32>
+    %1 = linalg.fill ins(%cst : f32) outs(%0 : tensor<8xf32>) -> tensor<8xf32>
+    %2 = tensor.empty() : tensor<8x64xf32>
+    %3 = linalg.generic {indexing_maps = [#map, #map], iterator_types = ["parallel", "parallel"]} ins(%arg0 : tensor<8x64xf32>) outs(%2 : tensor<8x64xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %7 = arith.addf %in, %in : f32
+      %8 = arith.addf %7, %7 : f32
+      linalg.yield %8 : f32
+    } -> tensor<8x64xf32>
+    %4 = linalg.generic {indexing_maps = [#map, #map1], iterator_types = ["parallel", "reduction"]} ins(%3 : tensor<8x64xf32>) outs(%1 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %7 = arith.addf %in, %out : f32
+      linalg.yield %7 : f32
+    } -> tensor<8xf32>
+    %5 = tensor.empty() : tensor<8xf32>
+    %6 = linalg.generic {indexing_maps = [#map2, #map2], iterator_types = ["parallel"]} ins(%4 : tensor<8xf32>) outs(%5 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %7 = math.sqrt %in : f32
+      linalg.yield %7 : f32
+    } -> tensor<8xf32>
+    return %6 : tensor<8xf32>
+  }
+  func.func @eltwise_reduce_eltwise_swapped(%arg0: tensor<8x64xf32>) -> tensor<8xf32> {
+    %cst = arith.constant -0.000000e+00 : f32
+    %0 = tensor.empty() : tensor<8x64xf32>
+    %1 = linalg.generic {indexing_maps = [#map, #map], iterator_types = ["parallel", "parallel"]} ins(%arg0 : tensor<8x64xf32>) outs(%0 : tensor<8x64xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %7 = arith.addf %in, %in : f32
+      %8 = arith.addf %7, %7 : f32
+      linalg.yield %8 : f32
+    } -> tensor<8x64xf32>
+    %2 = tensor.empty() : tensor<8xf32>
+    %3 = linalg.fill ins(%cst : f32) outs(%2 : tensor<8xf32>) -> tensor<8xf32>
+    %4 = linalg.generic {indexing_maps = [#map, #map1], iterator_types = ["parallel", "reduction"]} ins(%1 : tensor<8x64xf32>) outs(%3 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %7 = arith.addf %in, %out : f32
+      linalg.yield %7 : f32
+    } -> tensor<8xf32>
+    %5 = tensor.empty() : tensor<8xf32>
+    %6 = linalg.generic {indexing_maps = [#map2, #map2], iterator_types = ["parallel"]} ins(%4 : tensor<8xf32>) outs(%5 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %7 = math.sqrt %in : f32
+      linalg.yield %7 : f32
+    } -> tensor<8xf32>
+    return %6 : tensor<8xf32>
+  }
+  func.func @reduction_with_extra_op_in_func(%arg0: tensor<8x479xf32>, %arg1: tensor<32x32xf32>) -> (tensor<8xf32>, tensor<32xf32>) {
+    %cst = arith.constant 0.000000e+00 : f32
+    %0 = tensor.empty() : tensor<8xf32>
+    %1 = linalg.fill ins(%cst : f32) outs(%0 : tensor<8xf32>) -> tensor<8xf32>
+    %2 = linalg.generic {indexing_maps = [#map, #map1], iterator_types = ["parallel", "reduction"]} ins(%arg0 : tensor<8x479xf32>) outs(%1 : tensor<8xf32>) {
+    ^bb0(%in: f32, %out: f32):
+      %5 = arith.addf %in, %out : f32
+      linalg.yield %5 : f32
+    } -> tensor<8xf32>
+    %3 = tensor.empty() : tensor<32xf32>
+    %4 = linalg.fill ins(%cst : f32) outs(%3 : tensor<32xf32>) -> tensor<32xf32>
+    return %2, %4 : tensor<8xf32>, tensor<32xf32>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1) -> (d0, d1)>
+#map1 = affine_map<(d0, d1) -> (d0)>
+#map2 = affine_map<(d0) -> (d0)>
+"builtin.module"() ({
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> !transform.any_op, sym_name = "_reduce_leading_trailing"}> ({
+    ^bb0(%arg54: !transform.any_op):
+      %68 = "transform.param.constant"() <{value = 1 : i64}> : () -> !transform.param<i64>
+      "transform.match.structured"(%arg54) ({
+      ^bb0(%arg55: !transform.any_op):
+        "transform.match.structured.dim"(%arg55) <{is_all, parallel, raw_dim_list = array<i64>}> : (!transform.any_op) -> ()
+        "transform.match.structured.input"(%arg55) <{is_all, projected_permutation, raw_position_list = array<i64>}> : (!transform.any_op) -> ()
+        "transform.match.structured.init"(%arg55) <{is_all, permutation, raw_position_list = array<i64>}> : (!transform.any_op) -> ()
+        %69 = "transform.match.structured.num_inits"(%arg55) : (!transform.any_op) -> !transform.param<i64>
+        "transform.match.param.cmpi"(%69, %68) <{predicate = 1 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.structured.yield"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"(%arg54) : (!transform.any_op) -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>), sym_name = "fill_reduce_leading_trailing"}> ({
+    ^bb0(%arg48: !transform.any_op):
+      %49 = "transform.param.constant"() <{value = 1 : i64}> : () -> !transform.param<i64>
+      %50 = "transform.param.constant"() <{value = 2 : i64}> : () -> !transform.param<i64>
+      %51 = "transform.param.constant"() <{value = 4 : i64}> : () -> !transform.param<i64>
+      %52:6 = "transform.match.structured"(%arg48) <{failure_propagation_mode = 1 : i32}> ({
+      ^bb0(%arg49: !transform.any_op):
+        %54 = "transform.match.structured.rank"(%arg49) : (!transform.any_op) -> !transform.param<i64>
+        "transform.match.param.cmpi"(%54, %50) <{predicate = 5 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.param.cmpi"(%54, %51) <{predicate = 3 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.structured.dim"(%arg49) <{raw_dim_list = array<i64: -1>, reduction}> : (!transform.any_op) -> ()
+        "transform.match.structured.dim"(%arg49) <{is_inverted, parallel, raw_dim_list = array<i64: -1>}> : (!transform.any_op) -> ()
+        %55 = "transform.match.structured.dim"(%arg49) <{is_all, raw_dim_list = array<i64>}> : (!transform.any_op) -> !transform.param<i64>
+        %56 = "transform.match.structured.num_inputs"(%arg49) : (!transform.any_op) -> !transform.param<i64>
+        %57 = "transform.match.structured.num_inits"(%arg49) : (!transform.any_op) -> !transform.param<i64>
+        "transform.match.param.cmpi"(%56, %49) <{predicate = 0 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.param.cmpi"(%57, %49) <{predicate = 0 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.structured.input"(%arg49) <{projected_permutation, raw_position_list = array<i64: 0>}> : (!transform.any_op) -> ()
+        "transform.match.structured.init"(%arg49) <{projected_permutation, raw_position_list = array<i64: 0>}> : (!transform.any_op) -> ()
+        %58 = "transform.match.structured.init"(%arg49) <{raw_position_list = array<i64: 0>}> : (!transform.any_op) -> !transform.any_value
+        %59 = "transform.sequence"(%arg49) <{failure_propagation_mode = 2 : i32, operandSegmentSizes = array<i32: 1, 0>}> ({
+        ^bb0(%arg52: !transform.any_op):
+          %65 = "transform.match.structured"(%arg52) <{failure_propagation_mode = 1 : i32}> ({
+          ^bb0(%arg53: !transform.any_op):
+            %66 = "transform.match.structured.result"(%arg53) <{position = 0 : i64, single}> : (!transform.any_op) -> !transform.any_op
+            %67 = "transform.include"(%66) <{failure_propagation_mode = 1 : i32, target = @_reduce_leading_trailing}> : (!transform.any_op) -> !transform.any_op
+            "transform.match.structured.yield"(%67) : (!transform.any_op) -> ()
+          }) : (!transform.any_op) -> !transform.any_op
+          "transform.yield"(%65) : (!transform.any_op) -> ()
+        }) : (!transform.any_op) -> !transform.any_op
+        %60 = "transform.sequence"(%arg49) <{failure_propagation_mode = 2 : i32, operandSegmentSizes = array<i32: 1, 0>}> ({
+        ^bb0(%arg50: !transform.any_op):
+          %62 = "transform.match.structured"(%arg50) <{failure_propagation_mode = 1 : i32}> ({
+          ^bb0(%arg51: !transform.any_op):
+            %63 = "transform.match.structured.input"(%arg51) <{raw_position_list = array<i64: 0>}> : (!transform.any_op) -> !transform.any_op
+            %64 = "transform.include"(%63) <{failure_propagation_mode = 1 : i32, target = @_reduce_leading_trailing}> : (!transform.any_op) -> !transform.any_op
+            "transform.match.structured.yield"(%64) : (!transform.any_op) -> ()
+          }) : (!transform.any_op) -> !transform.any_op
+          "transform.yield"(%62) : (!transform.any_op) -> ()
+        }) : (!transform.any_op) -> !transform.any_op
+        %61 = "transform.match.structured.elemental_bitwidth"(%58) : (!transform.any_value) -> !transform.param<i64>
+        "transform.match.structured.body"(%arg49) <{reduction_position = 0 : i64}> : (!transform.any_op) -> ()
+        "transform.match.structured.yield"(%54, %55, %61, %60, %58, %59) : (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.any_op, !transform.any_value, !transform.any_op) -> ()
+      }) : (!transform.any_op) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.any_op, !transform.any_value, !transform.any_op)
+      %53 = "transform.get_defining_op"(%52#4) : (!transform.any_value) -> !transform.any_op
+      "transform.match.operation_name"(%53) <{op_names = ["linalg.fill"]}> : (!transform.any_op) -> ()
+      "transform.yield"(%52#3, %53, %arg48, %52#5, %52#0, %52#1, %52#2) : (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}, {transform.readonly}, {transform.readonly}, {transform.readonly}, {transform.readonly}, {transform.readonly}, {transform.readonly}], function_type = (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>) -> (), sym_name = "print_reduce_leading_trailing"}> ({
+    ^bb0(%arg41: !transform.any_op, %arg42: !transform.any_op, %arg43: !transform.any_op, %arg44: !transform.any_op, %arg45: !transform.param<i64>, %arg46: !transform.param<i64>, %arg47: !transform.param<i64>):
+      "transform.debug.emit_remark_at"(%arg41) <{message = "leading"}> : (!transform.any_op) -> ()
+      "transform.debug.emit_remark_at"(%arg42) <{message = "fill"}> : (!transform.any_op) -> ()
+      "transform.debug.emit_remark_at"(%arg43) <{message = "reduction"}> : (!transform.any_op) -> ()
+      "transform.debug.emit_remark_at"(%arg44) <{message = "trailing"}> : (!transform.any_op) -> ()
+      "transform.debug.emit_param_as_remark"(%arg45, %arg43) <{message = "rank"}> : (!transform.param<i64>, !transform.any_op) -> ()
+      "transform.debug.emit_param_as_remark"(%arg46, %arg43) <{message = "dimensions"}> : (!transform.param<i64>, !transform.any_op) -> ()
+      "transform.debug.emit_param_as_remark"(%arg47, %arg43) <{message = "bitwidth"}> : (!transform.param<i64>, !transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.consumed}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg40: !transform.any_op):
+      %48 = "transform.foreach_match"(%arg40) <{actions = [@print_reduce_leading_trailing], matchers = [@fill_reduce_leading_trailing]}> : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+  "func.func"() <{function_type = (tensor<8x64xf32>) -> tensor<8xf32>, sym_name = "eltwise_reduce"}> ({
+  ^bb0(%arg33: tensor<8x64xf32>):
+    %39 = "arith.constant"() <{value = -0.000000e+00 : f32}> : () -> f32
+    %40 = "tensor.empty"() : () -> tensor<8xf32>
+    %41 = "linalg.fill"(%39, %40) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg38: f32, %arg39: f32):
+      "linalg.yield"(%arg38) : (f32) -> ()
+    }) : (f32, tensor<8xf32>) -> tensor<8xf32>
+    %42 = "tensor.empty"() : () -> tensor<8x64xf32>
+    %43 = "linalg.generic"(%arg33, %42) <{indexing_maps = [#map, #map], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg36: f32, %arg37: f32):
+      %46 = "arith.addf"(%arg36, %arg36) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %47 = "arith.addf"(%46, %46) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%47) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8x64xf32>) -> tensor<8x64xf32>
+    %44 = "linalg.generic"(%43, %41) <{indexing_maps = [#map, #map1], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg34: f32, %arg35: f32):
+      %45 = "arith.addf"(%arg34, %arg35) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%45) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8xf32>) -> tensor<8xf32>
+    "func.return"(%44) : (tensor<8xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<8x64xf32>) -> tensor<8xf32>, sym_name = "reduce_eltwise"}> ({
+  ^bb0(%arg26: tensor<8x64xf32>):
+    %31 = "arith.constant"() <{value = -0.000000e+00 : f32}> : () -> f32
+    %32 = "tensor.empty"() : () -> tensor<8xf32>
+    %33 = "linalg.fill"(%31, %32) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg31: f32, %arg32: f32):
+      "linalg.yield"(%arg31) : (f32) -> ()
+    }) : (f32, tensor<8xf32>) -> tensor<8xf32>
+    %34 = "linalg.generic"(%arg26, %33) <{indexing_maps = [#map, #map1], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg29: f32, %arg30: f32):
+      %38 = "arith.addf"(%arg29, %arg30) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%38) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8xf32>) -> tensor<8xf32>
+    %35 = "tensor.empty"() : () -> tensor<8xf32>
+    %36 = "linalg.generic"(%34, %35) <{indexing_maps = [#map2, #map2], iterator_types = [#linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg27: f32, %arg28: f32):
+      %37 = "math.sqrt"(%arg27) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "linalg.yield"(%37) : (f32) -> ()
+    }) : (tensor<8xf32>, tensor<8xf32>) -> tensor<8xf32>
+    "func.return"(%36) : (tensor<8xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<8x64xf32>) -> tensor<8xf32>, sym_name = "eltwise_reduce_eltwise"}> ({
+  ^bb0(%arg17: tensor<8x64xf32>):
+    %19 = "arith.constant"() <{value = -0.000000e+00 : f32}> : () -> f32
+    %20 = "tensor.empty"() : () -> tensor<8xf32>
+    %21 = "linalg.fill"(%19, %20) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg24: f32, %arg25: f32):
+      "linalg.yield"(%arg24) : (f32) -> ()
+    }) : (f32, tensor<8xf32>) -> tensor<8xf32>
+    %22 = "tensor.empty"() : () -> tensor<8x64xf32>
+    %23 = "linalg.generic"(%arg17, %22) <{indexing_maps = [#map, #map], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg22: f32, %arg23: f32):
+      %29 = "arith.addf"(%arg22, %arg22) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %30 = "arith.addf"(%29, %29) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%30) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8x64xf32>) -> tensor<8x64xf32>
+    %24 = "linalg.generic"(%23, %21) <{indexing_maps = [#map, #map1], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg20: f32, %arg21: f32):
+      %28 = "arith.addf"(%arg20, %arg21) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%28) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8xf32>) -> tensor<8xf32>
+    %25 = "tensor.empty"() : () -> tensor<8xf32>
+    %26 = "linalg.generic"(%24, %25) <{indexing_maps = [#map2, #map2], iterator_types = [#linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg18: f32, %arg19: f32):
+      %27 = "math.sqrt"(%arg18) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "linalg.yield"(%27) : (f32) -> ()
+    }) : (tensor<8xf32>, tensor<8xf32>) -> tensor<8xf32>
+    "func.return"(%26) : (tensor<8xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<8x64xf32>) -> tensor<8xf32>, sym_name = "eltwise_reduce_eltwise_swapped"}> ({
+  ^bb0(%arg8: tensor<8x64xf32>):
+    %7 = "arith.constant"() <{value = -0.000000e+00 : f32}> : () -> f32
+    %8 = "tensor.empty"() : () -> tensor<8x64xf32>
+    %9 = "linalg.generic"(%arg8, %8) <{indexing_maps = [#map, #map], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg15: f32, %arg16: f32):
+      %17 = "arith.addf"(%arg15, %arg15) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %18 = "arith.addf"(%17, %17) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%18) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8x64xf32>) -> tensor<8x64xf32>
+    %10 = "tensor.empty"() : () -> tensor<8xf32>
+    %11 = "linalg.fill"(%7, %10) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg13: f32, %arg14: f32):
+      "linalg.yield"(%arg13) : (f32) -> ()
+    }) : (f32, tensor<8xf32>) -> tensor<8xf32>
+    %12 = "linalg.generic"(%9, %11) <{indexing_maps = [#map, #map1], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg11: f32, %arg12: f32):
+      %16 = "arith.addf"(%arg11, %arg12) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%16) : (f32) -> ()
+    }) : (tensor<8x64xf32>, tensor<8xf32>) -> tensor<8xf32>
+    %13 = "tensor.empty"() : () -> tensor<8xf32>
+    %14 = "linalg.generic"(%12, %13) <{indexing_maps = [#map2, #map2], iterator_types = [#linalg.iterator_type<parallel>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg9: f32, %arg10: f32):
+      %15 = "math.sqrt"(%arg9) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "linalg.yield"(%15) : (f32) -> ()
+    }) : (tensor<8xf32>, tensor<8xf32>) -> tensor<8xf32>
+    "func.return"(%14) : (tensor<8xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<8x479xf32>, tensor<32x32xf32>) -> (tensor<8xf32>, tensor<32xf32>), sym_name = "reduction_with_extra_op_in_func"}> ({
+  ^bb0(%arg0: tensor<8x479xf32>, %arg1: tensor<32x32xf32>):
+    %0 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %1 = "tensor.empty"() : () -> tensor<8xf32>
+    %2 = "linalg.fill"(%0, %1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg6: f32, %arg7: f32):
+      "linalg.yield"(%arg6) : (f32) -> ()
+    }) : (f32, tensor<8xf32>) -> tensor<8xf32>
+    %3 = "linalg.generic"(%arg0, %2) <{indexing_maps = [#map, #map1], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg4: f32, %arg5: f32):
+      %6 = "arith.addf"(%arg4, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%6) : (f32) -> ()
+    }) : (tensor<8x479xf32>, tensor<8xf32>) -> tensor<8xf32>
+    %4 = "tensor.empty"() : () -> tensor<32xf32>
+    %5 = "linalg.fill"(%0, %4) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg2: f32, %arg3: f32):
+      "linalg.yield"(%arg2) : (f32) -> ()
+    }) : (f32, tensor<32xf32>) -> tensor<32xf32>
+    "func.return"(%3, %5) : (tensor<8xf32>, tensor<32xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_types_cover_6 {
+            input: r#"func.func @matmul_not_divisible(%A: tensor<1023x1023xf32>,
+                                %B: tensor<1023x1023xf32>,
+                                %C: tensor<1023x1023xf32>)
+    -> tensor<1023x1023xf32>
+{
+  %cst = arith.constant 0.000000e+00 : f32
+  %0 = linalg.fill ins(%cst : f32)
+                   outs(%C : tensor<1023x1023xf32>)
+      -> tensor<1023x1023xf32>
+  %1 = linalg.matmul ins(%A, %B : tensor<1023x1023xf32>, tensor<1023x1023xf32>)
+                     outs(%0 : tensor<1023x1023xf32>)
+      -> tensor<1023x1023xf32>
+  return %1 : tensor<1023x1023xf32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.consumed}) {
+    // Fuse linalg.fill into linalg.matmul and tile.
+    %matmul_op = transform.structured.match ops{["linalg.matmul"]} in %arg1
+        : (!transform.any_op) -> !transform.any_op
+    %fill_op = transform.structured.match ops{["linalg.fill"]} in %arg1
+        : (!transform.any_op) -> !transform.any_op
+    %tiled_matmul_op, %forall_op = transform.structured.tile_using_forall %matmul_op num_threads [] tile_sizes [128, 128](mapping = [#gpu.block<y>, #gpu.block<x>])
+        : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+    %fused_op, %new_containing_op = transform.structured.fuse_into_containing_op %fill_op into %forall_op
+        : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+
+    // Tile linalg.matmul a second time.
+    %tiled_linalg_op, %loops = transform.structured.tile_using_for %tiled_matmul_op tile_sizes [0, 0, 16] : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+
+    // Pad linalg.matmul.
+    %padded, %pad, %copy_back = transform.structured.pad %tiled_linalg_op
+        {padding_values=[0.0 : f32, 0.0 : f32, 0.0 : f32],
+         padding_dimensions=[0, 1, 2], nofold_flags=[1, 1, 1],
+         copy_back_op = "linalg.copy"}
+        : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+
+    // Map and tile tensor.pad.
+    %pad_forall_op, %tiled_pad_op = transform.structured.gpu.map_copy_to_threads
+        %pad total_num_threads = 32 desired_bit_alignment = 128
+        : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+    transform.foreach %pad_forall_op : !transform.any_op {
+    ^bb2(%arg2 : !transform.any_op):
+      %if_op = transform.structured.match ops{["scf.if"]} in %arg2
+          : (!transform.any_op) -> !transform.any_op
+      // TODO: The scf.if can be avoided with 0x... tensors.
+      transform.scf.take_assumed_branch %if_op take_else_branch
+          : (!transform.any_op) -> ()
+    }
+
+    // Apply masked vectorization to padding ops.
+    transform.structured.vectorize %tiled_pad_op vector_sizes [128, 4]
+        : !transform.any_op
+
+    // Assign shared memory buffer to padding.
+    %buffer, %new_ops = transform.structured.bufferize_to_allocation
+        %pad_forall_op {memory_space = 3, bufferize_destination_only, emit_dealloc}
+        : !transform.any_op
+
+    // Bufferize.
+    %func_op_1 = transform.structured.match ops{["func.func"]} in %arg1
+        : (!transform.any_op) -> !transform.any_op
+    transform.bufferization.eliminate_empty_tensors %func_op_1 : !transform.any_op
+    transform.apply_dce to %func_op_1 : !transform.any_op
+    transform.apply_cse to %func_op_1 : !transform.any_op
+    %bufferized = transform.bufferization.one_shot_bufferize
+        layout{FullyDynamicLayoutMap} %arg1 {bufferize_function_boundaries=true}
+        : (!transform.any_op) -> !transform.any_op
+
+    // Apply vectorization to copy back from shared memory.
+    // TODO: Find a way to retain the handle to linalg.copy throughout
+    // bufferization.
+    %func_op_2 = transform.structured.match ops{["func.func"]} in %bufferized
+        : (!transform.any_op) -> !transform.any_op
+    %bufferized_copy_back = transform.structured.match ops{["linalg.copy"]} in %func_op_2
+        : (!transform.any_op) -> !transform.any_op
+    transform.structured.vectorize
+        %bufferized_copy_back vector_sizes [128, 4] : !transform.any_op
+
+    // Canonicalize, cleanup and vector lowering. This step also removes buffer
+    // self-copies.
+    transform.apply_patterns to %func_op_2 {
+      transform.apply_patterns.canonicalization
+      transform.apply_patterns.vector.lower_masked_transfers
+    } {apply_cse} : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @matmul_not_divisible(%arg0: tensor<1023x1023xf32>, %arg1: tensor<1023x1023xf32>, %arg2: tensor<1023x1023xf32>) -> tensor<1023x1023xf32> {
+    %cst = arith.constant 0.000000e+00 : f32
+    %0 = linalg.fill ins(%cst : f32) outs(%arg2 : tensor<1023x1023xf32>) -> tensor<1023x1023xf32>
+    %1 = linalg.matmul ins(%arg0, %arg1 : tensor<1023x1023xf32>, tensor<1023x1023xf32>) outs(%0 : tensor<1023x1023xf32>) -> tensor<1023x1023xf32>
+    return %1 : tensor<1023x1023xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.consumed}) {
+      %0 = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.structured.match ops{["linalg.fill"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %tiled_op, %forall_op = transform.structured.tile_using_forall %0 tile_sizes [128, 128](mapping = [#gpu.block<y>, #gpu.block<x>]) : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %fused_op, %new_containing_op = transform.structured.fuse_into_containing_op %1 into %forall_op : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %tiled_linalg_op, %loops = transform.structured.tile_using_for %tiled_op tile_sizes [0, 0, 16] : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %padded, %pad, %copy = transform.structured.pad %tiled_linalg_op {copy_back_op = "linalg.copy", nofold_flags = [1, 1, 1], padding_dimensions = [0, 1, 2], padding_values = [0.000000e+00 : f32, 0.000000e+00 : f32, 0.000000e+00 : f32]} : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %forall_op_0, %tiled_op_1 = transform.structured.gpu.map_copy_to_threads %pad total_num_threads = 32 desired_bit_alignment = 128 : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      transform.foreach %forall_op_0 : !transform.any_op {
+      ^bb0(%arg1: !transform.any_op):
+        %6 = transform.structured.match ops{["scf.if"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+        transform.scf.take_assumed_branch %6 take_else_branch : (!transform.any_op) -> ()
+      }
+      transform.structured.vectorize %tiled_op_1 vector_sizes [128, 4] : !transform.any_op
+      %allocated_buffer, %new_ops = transform.structured.bufferize_to_allocation %forall_op_0 {bufferize_destination_only, emit_dealloc, memory_space = 3 : i64} : !transform.any_op
+      %2 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.bufferization.eliminate_empty_tensors %2 : !transform.any_op
+      transform.apply_dce to %2 : !transform.any_op
+      transform.apply_cse to %2 : !transform.any_op
+      %3 = transform.bufferization.one_shot_bufferize layout{FullyDynamicLayoutMap} %arg0 {bufferize_function_boundaries = true} : (!transform.any_op) -> !transform.any_op
+      %4 = transform.structured.match ops{["func.func"]} in %3 : (!transform.any_op) -> !transform.any_op
+      %5 = transform.structured.match ops{["linalg.copy"]} in %4 : (!transform.any_op) -> !transform.any_op
+      transform.structured.vectorize %5 vector_sizes [128, 4] : !transform.any_op
+      transform.apply_patterns to %4 {
+        transform.apply_patterns.canonicalization
+        transform.apply_patterns.vector.lower_masked_transfers
+      } {apply_cse} : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1023x1023xf32>, tensor<1023x1023xf32>, tensor<1023x1023xf32>) -> tensor<1023x1023xf32>, sym_name = "matmul_not_divisible"}> ({
+  ^bb0(%arg2: tensor<1023x1023xf32>, %arg3: tensor<1023x1023xf32>, %arg4: tensor<1023x1023xf32>):
+    %13 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %14 = "linalg.fill"(%13, %arg4) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg8: f32, %arg9: f32):
+      "linalg.yield"(%arg8) : (f32) -> ()
+    }) : (f32, tensor<1023x1023xf32>) -> tensor<1023x1023xf32>
+    %15 = "linalg.matmul"(%arg2, %arg3, %14) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg5: f32, %arg6: f32, %arg7: f32):
+      %16 = "arith.mulf"(%arg5, %arg6) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %17 = "arith.addf"(%arg7, %16) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%17) : (f32) -> ()
+    }) : (tensor<1023x1023xf32>, tensor<1023x1023xf32>, tensor<1023x1023xf32>) -> tensor<1023x1023xf32>
+    "func.return"(%15) : (tensor<1023x1023xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.consumed}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.matmul"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.structured.match"(%arg0) <{ops = ["linalg.fill"]}> : (!transform.any_op) -> !transform.any_op
+      %2:2 = "transform.structured.tile_using_forall"(%0) <{mapping = [#gpu.block<y>, #gpu.block<x>], operandSegmentSizes = array<i32: 1, 0, 0, 0, 0>, static_num_threads = array<i64>, static_tile_sizes = array<i64: 128, 128>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %3:2 = "transform.structured.fuse_into_containing_op"(%1, %2#1) : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %4:2 = "transform.structured.tile_using_for"(%2#0) <{scalable_sizes = array<i1: false, false, false>, static_sizes = array<i64: 0, 0, 16>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %5:3 = "transform.structured.pad"(%4#0) <{copy_back_op = "linalg.copy", nofold_flags = [1, 1, 1], padding_dimensions = [0, 1, 2], padding_values = [0.000000e+00 : f32, 0.000000e+00 : f32, 0.000000e+00 : f32], transpose_paddings = []}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %6:2 = "transform.structured.gpu.map_copy_to_threads"(%5#1) <{desired_bit_alignment = 128 : i64, total_num_threads = 32 : i64}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      "transform.foreach"(%6#0) ({
+      ^bb0(%arg1: !transform.any_op):
+        %12 = "transform.structured.match"(%arg1) <{ops = ["scf.if"]}> : (!transform.any_op) -> !transform.any_op
+        "transform.scf.take_assumed_branch"(%12) <{take_else_branch}> : (!transform.any_op) -> ()
+        "transform.yield"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.structured.vectorize"(%6#1) <{scalable_sizes = array<i1: false, false>, static_vector_sizes = array<i64: 128, 4>}> : (!transform.any_op) -> ()
+      %7:2 = "transform.structured.bufferize_to_allocation"(%6#0) <{alloc_op = "memref.alloc", bufferize_destination_only, emit_dealloc, memcpy_op = "bufferization.materialize_in_destination", memory_space = 3 : i64}> : (!transform.any_op) -> (!transform.any_value, !transform.any_op)
+      %8 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.bufferization.eliminate_empty_tensors"(%8) : (!transform.any_op) -> ()
+      "transform.apply_dce"(%8) : (!transform.any_op) -> ()
+      "transform.apply_cse"(%8) : (!transform.any_op) -> ()
+      %9 = "transform.bufferization.one_shot_bufferize"(%arg0) <{allow_return_allocs_from_loops = false, allow_unknown_ops = false, bufferize_function_boundaries = true, check_parallel_regions = true, dump_alias_sets = false, function_boundary_type_conversion = 2 : i32, memcpy_op = "memref.copy", print_conflicts = false, test_analysis_only = false}> : (!transform.any_op) -> !transform.any_op
+      %10 = "transform.structured.match"(%9) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      %11 = "transform.structured.match"(%10) <{ops = ["linalg.copy"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.structured.vectorize"(%11) <{scalable_sizes = array<i1: false, false>, static_vector_sizes = array<i64: 128, 4>}> : (!transform.any_op) -> ()
+      "transform.apply_patterns"(%10) <{apply_cse, max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.canonicalization"() : () -> ()
+        "transform.apply_patterns.vector.lower_masked_transfers"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_types_cover_7 {
+            input: r#"func.func @matmul_not_divisible(%A: tensor<1023x1023xf32>,
+                                %B: tensor<1023x1023xf32>,
+                                %C: tensor<1023x1023xf32>)
+    -> tensor<1023x1023xf32>
+{
+  %cst = arith.constant 0.000000e+00 : f32
+  %0 = linalg.fill ins(%cst : f32)
+                   outs(%C : tensor<1023x1023xf32>)
+      -> tensor<1023x1023xf32>
+  %1 = linalg.matmul ins(%A, %B : tensor<1023x1023xf32>, tensor<1023x1023xf32>)
+                     outs(%0 : tensor<1023x1023xf32>)
+      -> tensor<1023x1023xf32>
+  return %1 : tensor<1023x1023xf32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op {transform.consumed}) {
+    // Fuse linalg.fill into linalg.matmul and tile.
+    %matmul_op = transform.structured.match ops{["linalg.matmul"]} in %arg1
+        : (!transform.any_op) -> !transform.any_op
+    %fill_op = transform.structured.match ops{["linalg.fill"]} in %arg1
+        : (!transform.any_op) -> !transform.any_op
+    %tiled_matmul_op, %forall_op = transform.structured.tile_using_forall %matmul_op num_threads [] tile_sizes [128, 128](mapping = [#gpu.block<y>, #gpu.block<x>])
+        : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+    %fused_op, %new_containing_op = transform.structured.fuse_into_containing_op %fill_op into %forall_op
+        : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+
+    // Tile linalg.matmul a second time.
+    %tiled_linalg_op, %loops = transform.structured.tile_using_for %tiled_matmul_op tile_sizes [0, 0, 16] : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+
+    // Pad linalg.matmul.
+    %padded, %pad, %copy_back = transform.structured.pad %tiled_linalg_op
+        {padding_values=[0.0 : f32, 0.0 : f32, 0.0 : f32],
+         padding_dimensions=[0, 1, 2], nofold_flags=[1, 1, 1],
+         copy_back_op = "linalg.copy"}
+        : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+
+    // Map and tile tensor.pad.
+    %pad_forall_op, %tiled_pad_op = transform.structured.gpu.map_copy_to_threads
+        %pad total_num_threads = 32 desired_bit_alignment = 128
+        : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+    transform.foreach %pad_forall_op : !transform.any_op {
+    ^bb2(%arg2 : !transform.any_op):
+      %if_op = transform.structured.match ops{["scf.if"]} in %arg2
+          : (!transform.any_op) -> !transform.any_op
+      // TODO: The scf.if can be avoided with 0x... tensors.
+      transform.scf.take_assumed_branch %if_op take_else_branch
+          : (!transform.any_op) -> ()
+    }
+
+    // Apply masked vectorization to padding ops.
+    transform.structured.vectorize %tiled_pad_op vector_sizes [128, 4]
+        : !transform.any_op
+
+    // Assign shared memory buffer to padding.
+    %buffer, %new_ops = transform.structured.bufferize_to_allocation
+        %pad_forall_op {memory_space = 3, bufferize_destination_only, emit_dealloc}
+        : !transform.any_op
+
+    // Bufferize.
+    %func_op_1 = transform.structured.match ops{["func.func"]} in %arg1
+        : (!transform.any_op) -> !transform.any_op
+    transform.bufferization.eliminate_empty_tensors %func_op_1 : !transform.any_op
+    transform.apply_dce to %func_op_1 : !transform.any_op
+    transform.apply_cse to %func_op_1 : !transform.any_op
+    %bufferized = transform.bufferization.one_shot_bufferize
+        layout{InferLayoutMap} %arg1 {bufferize_function_boundaries=true}
+        : (!transform.any_op) -> !transform.any_op
+
+    // Apply vectorization to copy back from shared memory.
+    // TODO: Find a way to retain the handle to linalg.copy throughout
+    // bufferization.
+    %func_op_2 = transform.structured.match ops{["func.func"]} in %bufferized
+        : (!transform.any_op) -> !transform.any_op
+    %bufferized_copy_back = transform.structured.match ops{["linalg.copy"]} in %func_op_2
+        : (!transform.any_op) -> !transform.any_op
+    transform.structured.vectorize
+        %bufferized_copy_back vector_sizes [128, 4] : !transform.any_op
+
+    // Canonicalize, cleanup and vector lowering. This step also removes buffer
+    // self-copies.
+    transform.apply_patterns to %func_op_2 {
+      transform.apply_patterns.canonicalization
+      transform.apply_patterns.vector.lower_masked_transfers
+    } {apply_cse} : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @matmul_not_divisible(%arg0: tensor<1023x1023xf32>, %arg1: tensor<1023x1023xf32>, %arg2: tensor<1023x1023xf32>) -> tensor<1023x1023xf32> {
+    %cst = arith.constant 0.000000e+00 : f32
+    %0 = linalg.fill ins(%cst : f32) outs(%arg2 : tensor<1023x1023xf32>) -> tensor<1023x1023xf32>
+    %1 = linalg.matmul ins(%arg0, %arg1 : tensor<1023x1023xf32>, tensor<1023x1023xf32>) outs(%0 : tensor<1023x1023xf32>) -> tensor<1023x1023xf32>
+    return %1 : tensor<1023x1023xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.consumed}) {
+      %0 = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.structured.match ops{["linalg.fill"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %tiled_op, %forall_op = transform.structured.tile_using_forall %0 tile_sizes [128, 128](mapping = [#gpu.block<y>, #gpu.block<x>]) : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %fused_op, %new_containing_op = transform.structured.fuse_into_containing_op %1 into %forall_op : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %tiled_linalg_op, %loops = transform.structured.tile_using_for %tiled_op tile_sizes [0, 0, 16] : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %padded, %pad, %copy = transform.structured.pad %tiled_linalg_op {copy_back_op = "linalg.copy", nofold_flags = [1, 1, 1], padding_dimensions = [0, 1, 2], padding_values = [0.000000e+00 : f32, 0.000000e+00 : f32, 0.000000e+00 : f32]} : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %forall_op_0, %tiled_op_1 = transform.structured.gpu.map_copy_to_threads %pad total_num_threads = 32 desired_bit_alignment = 128 : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      transform.foreach %forall_op_0 : !transform.any_op {
+      ^bb0(%arg1: !transform.any_op):
+        %6 = transform.structured.match ops{["scf.if"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+        transform.scf.take_assumed_branch %6 take_else_branch : (!transform.any_op) -> ()
+      }
+      transform.structured.vectorize %tiled_op_1 vector_sizes [128, 4] : !transform.any_op
+      %allocated_buffer, %new_ops = transform.structured.bufferize_to_allocation %forall_op_0 {bufferize_destination_only, emit_dealloc, memory_space = 3 : i64} : !transform.any_op
+      %2 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.bufferization.eliminate_empty_tensors %2 : !transform.any_op
+      transform.apply_dce to %2 : !transform.any_op
+      transform.apply_cse to %2 : !transform.any_op
+      %3 = transform.bufferization.one_shot_bufferize layout{InferLayoutMap} %arg0 {bufferize_function_boundaries = true} : (!transform.any_op) -> !transform.any_op
+      %4 = transform.structured.match ops{["func.func"]} in %3 : (!transform.any_op) -> !transform.any_op
+      %5 = transform.structured.match ops{["linalg.copy"]} in %4 : (!transform.any_op) -> !transform.any_op
+      transform.structured.vectorize %5 vector_sizes [128, 4] : !transform.any_op
+      transform.apply_patterns to %4 {
+        transform.apply_patterns.canonicalization
+        transform.apply_patterns.vector.lower_masked_transfers
+      } {apply_cse} : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<1023x1023xf32>, tensor<1023x1023xf32>, tensor<1023x1023xf32>) -> tensor<1023x1023xf32>, sym_name = "matmul_not_divisible"}> ({
+  ^bb0(%arg2: tensor<1023x1023xf32>, %arg3: tensor<1023x1023xf32>, %arg4: tensor<1023x1023xf32>):
+    %13 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %14 = "linalg.fill"(%13, %arg4) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg8: f32, %arg9: f32):
+      "linalg.yield"(%arg8) : (f32) -> ()
+    }) : (f32, tensor<1023x1023xf32>) -> tensor<1023x1023xf32>
+    %15 = "linalg.matmul"(%arg2, %arg3, %14) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg5: f32, %arg6: f32, %arg7: f32):
+      %16 = "arith.mulf"(%arg5, %arg6) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %17 = "arith.addf"(%arg7, %16) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%17) : (f32) -> ()
+    }) : (tensor<1023x1023xf32>, tensor<1023x1023xf32>, tensor<1023x1023xf32>) -> tensor<1023x1023xf32>
+    "func.return"(%15) : (tensor<1023x1023xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.consumed}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.matmul"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.structured.match"(%arg0) <{ops = ["linalg.fill"]}> : (!transform.any_op) -> !transform.any_op
+      %2:2 = "transform.structured.tile_using_forall"(%0) <{mapping = [#gpu.block<y>, #gpu.block<x>], operandSegmentSizes = array<i32: 1, 0, 0, 0, 0>, static_num_threads = array<i64>, static_tile_sizes = array<i64: 128, 128>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %3:2 = "transform.structured.fuse_into_containing_op"(%1, %2#1) : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %4:2 = "transform.structured.tile_using_for"(%2#0) <{scalable_sizes = array<i1: false, false, false>, static_sizes = array<i64: 0, 0, 16>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      %5:3 = "transform.structured.pad"(%4#0) <{copy_back_op = "linalg.copy", nofold_flags = [1, 1, 1], padding_dimensions = [0, 1, 2], padding_values = [0.000000e+00 : f32, 0.000000e+00 : f32, 0.000000e+00 : f32], transpose_paddings = []}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op)
+      %6:2 = "transform.structured.gpu.map_copy_to_threads"(%5#1) <{desired_bit_alignment = 128 : i64, total_num_threads = 32 : i64}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op)
+      "transform.foreach"(%6#0) ({
+      ^bb0(%arg1: !transform.any_op):
+        %12 = "transform.structured.match"(%arg1) <{ops = ["scf.if"]}> : (!transform.any_op) -> !transform.any_op
+        "transform.scf.take_assumed_branch"(%12) <{take_else_branch}> : (!transform.any_op) -> ()
+        "transform.yield"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.structured.vectorize"(%6#1) <{scalable_sizes = array<i1: false, false>, static_vector_sizes = array<i64: 128, 4>}> : (!transform.any_op) -> ()
+      %7:2 = "transform.structured.bufferize_to_allocation"(%6#0) <{alloc_op = "memref.alloc", bufferize_destination_only, emit_dealloc, memcpy_op = "bufferization.materialize_in_destination", memory_space = 3 : i64}> : (!transform.any_op) -> (!transform.any_value, !transform.any_op)
+      %8 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.bufferization.eliminate_empty_tensors"(%8) : (!transform.any_op) -> ()
+      "transform.apply_dce"(%8) : (!transform.any_op) -> ()
+      "transform.apply_cse"(%8) : (!transform.any_op) -> ()
+      %9 = "transform.bufferization.one_shot_bufferize"(%arg0) <{allow_return_allocs_from_loops = false, allow_unknown_ops = false, bufferize_function_boundaries = true, check_parallel_regions = true, dump_alias_sets = false, function_boundary_type_conversion = 0 : i32, memcpy_op = "memref.copy", print_conflicts = false, test_analysis_only = false}> : (!transform.any_op) -> !transform.any_op
+      %10 = "transform.structured.match"(%9) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      %11 = "transform.structured.match"(%10) <{ops = ["linalg.copy"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.structured.vectorize"(%11) <{scalable_sizes = array<i1: false, false>, static_vector_sizes = array<i64: 128, 4>}> : (!transform.any_op) -> ()
+      "transform.apply_patterns"(%10) <{apply_cse, max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.canonicalization"() : () -> ()
+        "transform.apply_patterns.vector.lower_masked_transfers"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_types_cover_8 {
+            input: r#"// `arith.mulf` + `vector.multi_reduction` matches what `linalg.matmul` produces
+// after `transform.structured.vectorize` (with matmul-style transfer_read layout).
+// This checks the follow-on stack: multi_reduction → contract → (transfer layout
+// cleanup) → outer-product-style contraction lowering → `vector.fma`.
+
+#map_lhs = affine_map<(d0, d1) -> (d0, 0, d1)>
+#map_rhs = affine_map<(d0, d1) -> (0, d1, d0)>
+
+// One llvmintr-product row uses three fused multiply-adds along K; 3 output rows × 4 K steps.
+func.func @multi_reduction_to_fma(%A: memref<3x4xf32>, %B: memref<4x3xf32>, %C: memref<3x3xf32>) {
+  %c0 = arith.constant 0 : index
+  %p = ub.poison : f32
+  %va = vector.transfer_read %A[%c0, %c0], %p {permutation_map = #map_lhs} : memref<3x4xf32>, vector<3x3x4xf32>
+  %vb = vector.transfer_read %B[%c0, %c0], %p {permutation_map = #map_rhs} : memref<4x3xf32>, vector<3x3x4xf32>
+  %vc = vector.transfer_read %C[%c0, %c0], %p : memref<3x3xf32>, vector<3x3xf32>
+  %mul = arith.mulf %va, %vb : vector<3x3x4xf32>
+  %acc = vector.multi_reduction <add>, %mul, %vc [2] : vector<3x3x4xf32> to vector<3x3xf32>
+  vector.transfer_write %acc, %C[%c0, %c0] : vector<3x3xf32>, memref<3x3xf32>
+  return
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%module: !transform.any_op {transform.readonly}) {
+    %f = transform.structured.match ops{["func.func"]} in %module : (!transform.any_op) -> !transform.any_op
+    transform.apply_patterns to %f {
+      transform.apply_patterns.vector.reduction_to_contract
+      transform.apply_patterns.vector.transfer_permutation_patterns
+    } : !transform.any_op
+    transform.apply_patterns to %f {
+      transform.apply_patterns.vector.lower_contraction lowering_strategy = "outerproduct"
+    } : !transform.any_op
+    transform.apply_patterns to %f {
+      transform.apply_patterns.vector.lower_outerproduct
+    } : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1) -> (d0, 0, d1)>
+#map1 = affine_map<(d0, d1) -> (0, d1, d0)>
+module {
+  func.func @multi_reduction_to_fma(%arg0: memref<3x4xf32>, %arg1: memref<4x3xf32>, %arg2: memref<3x3xf32>) {
+    %c0 = arith.constant 0 : index
+    %0 = ub.poison : f32
+    %1 = vector.transfer_read %arg0[%c0, %c0], %0 {permutation_map = #map} : memref<3x4xf32>, vector<3x3x4xf32>
+    %2 = vector.transfer_read %arg1[%c0, %c0], %0 {permutation_map = #map1} : memref<4x3xf32>, vector<3x3x4xf32>
+    %3 = vector.transfer_read %arg2[%c0, %c0], %0 : memref<3x3xf32>, vector<3x3xf32>
+    %4 = arith.mulf %1, %2 : vector<3x3x4xf32>
+    %5 = vector.multi_reduction <add>, %4, %3 [2] : vector<3x3x4xf32> to vector<3x3xf32>
+    vector.transfer_write %5, %arg2[%c0, %c0] : vector<3x3xf32>, memref<3x3xf32>
+    return
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.vector.reduction_to_contract
+        transform.apply_patterns.vector.transfer_permutation_patterns
+      } : !transform.any_op
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.vector.lower_contraction
+      } : !transform.any_op
+      transform.apply_patterns to %0 {
+        transform.apply_patterns.vector.lower_outerproduct
+      } : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1) -> (d0, 0, d1)>
+#map1 = affine_map<(d0, d1) -> (0, d1, d0)>
+#map2 = affine_map<(d0, d1) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<3x4xf32>, memref<4x3xf32>, memref<3x3xf32>) -> (), sym_name = "multi_reduction_to_fma"}> ({
+  ^bb0(%arg1: memref<3x4xf32>, %arg2: memref<4x3xf32>, %arg3: memref<3x3xf32>):
+    %1 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %2 = "ub.poison"() <{value = #ub.poison}> : () -> f32
+    %3 = "vector.transfer_read"(%arg1, %1, %1, %2) <{in_bounds = [false, false, false], operandSegmentSizes = array<i32: 1, 2, 1, 0>, permutation_map = #map}> : (memref<3x4xf32>, index, index, f32) -> vector<3x3x4xf32>
+    %4 = "vector.transfer_read"(%arg2, %1, %1, %2) <{in_bounds = [false, false, false], operandSegmentSizes = array<i32: 1, 2, 1, 0>, permutation_map = #map1}> : (memref<4x3xf32>, index, index, f32) -> vector<3x3x4xf32>
+    %5 = "vector.transfer_read"(%arg3, %1, %1, %2) <{in_bounds = [false, false], operandSegmentSizes = array<i32: 1, 2, 1, 0>, permutation_map = #map2}> : (memref<3x3xf32>, index, index, f32) -> vector<3x3xf32>
+    %6 = "arith.mulf"(%3, %4) <{fastmath = #arith.fastmath<none>}> : (vector<3x3x4xf32>, vector<3x3x4xf32>) -> vector<3x3x4xf32>
+    %7 = "vector.multi_reduction"(%6, %5) <{kind = #vector.kind<add>, reduction_dims = array<i64: 2>}> : (vector<3x3x4xf32>, vector<3x3xf32>) -> vector<3x3xf32>
+    "vector.transfer_write"(%7, %arg3, %1, %1) <{in_bounds = [false, false], operandSegmentSizes = array<i32: 1, 1, 2, 0>, permutation_map = #map2}> : (vector<3x3xf32>, memref<3x3xf32>, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.reduction_to_contract"() : () -> ()
+        "transform.apply_patterns.vector.transfer_permutation_patterns"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.lower_contraction"() <{lowering_strategy = 2 : i32}> : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.apply_patterns"(%0) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.lower_outerproduct"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_types_cover_9 {
+            input: r#"func.func @matmul_tensors(
+  %arg0: tensor<2x4xf32>, %arg1: tensor<4x6xf32>, %arg2: tensor<2x6xf32>)
+    -> tensor<2x6xf32> {
+  %0 = linalg.matmul  ins(%arg0, %arg1: tensor<2x4xf32>, tensor<4x6xf32>)
+                     outs(%arg2: tensor<2x6xf32>)
+    -> tensor<2x6xf32>
+  return %0 : tensor<2x6xf32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%module_op: !transform.any_op {transform.consumed}) {
+    %0 = transform.structured.match ops{["linalg.matmul"]} in %module_op : (!transform.any_op) -> !transform.any_op
+    %1, %loops:3 = transform.structured.tile_using_for %0 tile_sizes [2, 2, 2] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+    %2 = transform.get_parent_op %1 {isolated_from_above} : (!transform.any_op) -> !transform.any_op
+    transform.structured.vectorize_children_and_apply_patterns %2 : (!transform.any_op) -> !transform.any_op
+    %b = transform.bufferization.one_shot_bufferize layout{IdentityLayoutMap}
+        %module_op {bufferize_function_boundaries = true}
+        : (!transform.any_op) -> !transform.any_op
+
+    %f = transform.structured.match ops{["func.func"]} in %b
+      : (!transform.any_op) -> !transform.any_op
+
+    // TODO: group these lower-level controls into various properly named vector
+    // lowering TD macros.
+    transform.apply_patterns to %f {
+      transform.apply_patterns.vector.lower_contraction lowering_strategy = "outerproduct"
+      transform.apply_patterns.vector.transfer_permutation_patterns
+      transform.apply_patterns.vector.reorder_multi_reduction_dims lowering_strategy = "innerparallel"
+      transform.apply_patterns.vector.multi_reduction_flattening lowering_strategy = "innerparallel"
+      transform.apply_patterns.vector.multi_reduction_unrolling lowering_strategy = "innerparallel"
+      transform.apply_patterns.vector.split_transfer_full_partial split_transfer_strategy = "force-in-bounds"
+      transform.apply_patterns.vector.transfer_to_scf max_transfer_rank = 1 full_unroll = true
+      transform.apply_patterns.vector.lower_transfer max_transfer_rank = 1
+      transform.apply_patterns.vector.lower_shape_cast
+      transform.apply_patterns.vector.lower_transpose lowering_strategy = "shuffle_1d"
+    } : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @matmul_tensors(%arg0: tensor<2x4xf32>, %arg1: tensor<4x6xf32>, %arg2: tensor<2x6xf32>) -> tensor<2x6xf32> {
+    %0 = linalg.matmul ins(%arg0, %arg1 : tensor<2x4xf32>, tensor<4x6xf32>) outs(%arg2 : tensor<2x6xf32>) -> tensor<2x6xf32>
+    return %0 : tensor<2x6xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.consumed}) {
+      %0 = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %tiled_linalg_op, %loops:3 = transform.structured.tile_using_for %0 tile_sizes [2, 2, 2] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      %1 = transform.get_parent_op %tiled_linalg_op {isolated_from_above} : (!transform.any_op) -> !transform.any_op
+      %2 = transform.structured.vectorize_children_and_apply_patterns %1 : (!transform.any_op) -> !transform.any_op
+      %3 = transform.bufferization.one_shot_bufferize layout{IdentityLayoutMap} %arg0 {bufferize_function_boundaries = true} : (!transform.any_op) -> !transform.any_op
+      %4 = transform.structured.match ops{["func.func"]} in %3 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %4 {
+        transform.apply_patterns.vector.lower_contraction
+        transform.apply_patterns.vector.transfer_permutation_patterns
+        transform.apply_patterns.vector.reorder_multi_reduction_dims
+        transform.apply_patterns.vector.multi_reduction_flattening
+        transform.apply_patterns.vector.multi_reduction_unrolling
+        transform.apply_patterns.vector.split_transfer_full_partial split_transfer_strategy = "force-in-bounds"
+        transform.apply_patterns.vector.transfer_to_scf full_unroll = true
+        transform.apply_patterns.vector.lower_transfer
+        transform.apply_patterns.vector.lower_shape_cast
+        transform.apply_patterns.vector.lower_transpose lowering_strategy = shuffle_1d
+      } : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2x4xf32>, tensor<4x6xf32>, tensor<2x6xf32>) -> tensor<2x6xf32>, sym_name = "matmul_tensors"}> ({
+  ^bb0(%arg1: tensor<2x4xf32>, %arg2: tensor<4x6xf32>, %arg3: tensor<2x6xf32>):
+    %6 = "linalg.matmul"(%arg1, %arg2, %arg3) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg4: f32, %arg5: f32, %arg6: f32):
+      %7 = "arith.mulf"(%arg4, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %8 = "arith.addf"(%arg6, %7) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%8) : (f32) -> ()
+    }) : (tensor<2x4xf32>, tensor<4x6xf32>, tensor<2x6xf32>) -> tensor<2x6xf32>
+    "func.return"(%6) : (tensor<2x6xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.consumed}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.matmul"]}> : (!transform.any_op) -> !transform.any_op
+      %1:4 = "transform.structured.tile_using_for"(%0) <{scalable_sizes = array<i1: false, false, false>, static_sizes = array<i64: 2, 2, 2>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      %2 = "transform.get_parent_op"(%1#0) <{isolated_from_above, nth_parent = 1 : i64}> : (!transform.any_op) -> !transform.any_op
+      %3 = "transform.structured.vectorize_children_and_apply_patterns"(%2) : (!transform.any_op) -> !transform.any_op
+      %4 = "transform.bufferization.one_shot_bufferize"(%arg0) <{allow_return_allocs_from_loops = false, allow_unknown_ops = false, bufferize_function_boundaries = true, check_parallel_regions = true, dump_alias_sets = false, function_boundary_type_conversion = 1 : i32, memcpy_op = "memref.copy", print_conflicts = false, test_analysis_only = false}> : (!transform.any_op) -> !transform.any_op
+      %5 = "transform.structured.match"(%4) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%5) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.lower_contraction"() <{lowering_strategy = 2 : i32}> : () -> ()
+        "transform.apply_patterns.vector.transfer_permutation_patterns"() : () -> ()
+        "transform.apply_patterns.vector.reorder_multi_reduction_dims"() <{lowering_strategy = 0 : i32}> : () -> ()
+        "transform.apply_patterns.vector.multi_reduction_flattening"() <{lowering_strategy = 0 : i32}> : () -> ()
+        "transform.apply_patterns.vector.multi_reduction_unrolling"() <{lowering_strategy = 0 : i32}> : () -> ()
+        "transform.apply_patterns.vector.split_transfer_full_partial"() <{split_transfer_strategy = 3 : i32}> : () -> ()
+        "transform.apply_patterns.vector.transfer_to_scf"() <{full_unroll = true, max_transfer_rank = 1 : i64}> : () -> ()
+        "transform.apply_patterns.vector.lower_transfer"() <{max_transfer_rank = 1 : i64}> : () -> ()
+        "transform.apply_patterns.vector.lower_shape_cast"() : () -> ()
+        "transform.apply_patterns.vector.lower_transpose"() <{avx2_lowering_strategy = false, lowering_strategy = 2 : i32}> : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_types_cover_10 {
+            input: r#"// Matmul as a named operation.
+func.func @named(
+    %lhs: tensor<512x512xf32>, %rhs: tensor<512x512xf32>,
+    %bias: tensor<512x512xf32>, %output: tensor<512x512xf32>)
+    -> tensor<512x512xf32> {
+  %matmul = linalg.matmul ins(%lhs, %rhs: tensor<512x512xf32>, tensor<512x512xf32>)
+                          outs(%output: tensor<512x512xf32>) -> tensor<512x512xf32>
+  func.return %matmul : tensor<512x512xf32>
+}
+
+// Matmul as a generic operation.
+func.func @generic(
+    %lhs: tensor<512x512xf32>, %rhs: tensor<512x512xf32>,
+    %bias: tensor<512x512xf32>, %output: tensor<512x512xf32>)
+    -> tensor<512x512xf32> {
+  %matmul = linalg.generic {
+    iterator_types = ["parallel", "parallel", "reduction"],
+    indexing_maps = [
+      affine_map<(d0, d1, d2) -> (d0, d2)>,
+      affine_map<(d0, d1, d2) -> (d2, d1)>,
+      affine_map<(d0, d1, d2) -> (d0, d1)>]
+  } ins(%lhs, %rhs: tensor<512x512xf32>, tensor<512x512xf32>)
+    outs(%output: tensor<512x512xf32>) {
+  ^bb0(%arg0: f32, %arg1: f32, %arg2: f32):
+    %0 = arith.mulf %arg0, %arg1 : f32
+    %1 = arith.addf %0, %arg2 : f32
+    linalg.yield %1 : f32
+  } -> tensor<512x512xf32>
+  return %matmul : tensor<512x512xf32>
+}
+
+// The module containing named sequences must have an attribute allowing them
+// to enable verification.
+module @transforms attributes { transform.with_named_sequence } {
+  // Entry point. This takes as the only argument the root operation (typically
+  // pass root) given to the transform interpreter.
+  transform.named_sequence @__transform_main(
+      %root: !transform.any_op {transform.consumed}) {
+
+    // Traverses the payload IR associated with the operand handle, invoking
+    // @match_matmul_elemwise on each of the operations. If the named sequence
+    // succeeds, i.e., if linalg-copy of the nested match (transform) operations
+    // produced a silenceable failure, invokes @print_matmul_elemwise and
+    // forwards the values yielded as arguments of the new invocation. If the
+    // named sequence fails with a silenceable failure, silences it (the message
+    // is forwarded to the debug stream). Definite failures are propagated
+    // immediately and unconditionally, as usual.
+    transform.foreach_match in %root
+      @match_generic_matmul -> @print_generic_matmul
+      : (!transform.any_op) -> !transform.any_op
+
+    transform.yield
+  }
+
+  // This is an action sequence.
+  transform.named_sequence @print_generic_matmul(
+      %matmul: !transform.any_op {transform.readonly}) {
+    transform.debug.emit_remark_at %matmul, "matmul" : !transform.any_op
+    transform.yield
+  }
+
+  transform.named_sequence @match_generic_matmul(
+      %candidate: !transform.any_op {transform.readonly}) -> !transform.any_op {
+    // Match a structured linear algebra operation.
+    transform.match.structured %candidate : !transform.any_op {
+    ^bb0(%c: !transform.any_op):
+      // With a rank equal to 3.
+      %rank = transform.match.structured.rank %c
+        : (!transform.any_op) -> !transform.param<i64>
+      %c3 = transform.param.constant 3 : i64 -> !transform.param<i64>
+      transform.match.param.cmpi eq %rank, %c3 : !transform.param<i64>
+
+      // With 2 inputs.
+      %n_ins = transform.match.structured.num_inputs %c
+        : (!transform.any_op) -> !transform.param<i64>
+      %c2 = transform.param.constant 2 : i64 -> !transform.param<i64>
+      transform.match.param.cmpi eq %n_ins, %c2 : !transform.param<i64>
+
+      // With 1 output (note that structured ops in destination passing style
+      // has as many inits as outputs).
+      %n_inits = transform.match.structured.num_inits %c
+        : (!transform.any_op) -> !transform.param<i64>
+      %c1 = transform.param.constant 1 : i64 -> !transform.param<i64>
+      transform.match.param.cmpi eq %n_inits, %c1 : !transform.param<i64>
+
+      // All inputs and inits are accessed with a projected permutation.
+      transform.match.structured.input %c[all] {projected_permutation}
+        : !transform.any_op
+      transform.match.structured.init %c[0] {projected_permutation}
+        : !transform.any_op
+
+      // The body is a mulf/addf contraction with appropriate dimensions.
+      transform.match.structured.body %c 
+        { contraction = ["arith.mulf", "arith.addf"] } : !transform.any_op
+      %batch, %lhs, %rhs, %reduction =
+      transform.match.structured.classify_contraction_dims %c
+        : (!transform.any_op)
+        -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>,
+            !transform.param<i64>)
+
+      // There is one of lhs, rhs and reduction dimensions and zero batch
+      // dimensions.
+      %n_batch = transform.num_associations %batch
+        : (!transform.param<i64>) -> !transform.param<i64>
+      %n_lhs = transform.num_associations %lhs
+        : (!transform.param<i64>) -> !transform.param<i64>
+      %n_rhs = transform.num_associations %rhs
+        : (!transform.param<i64>) -> !transform.param<i64>
+      %n_reduction = transform.num_associations %reduction
+        : (!transform.param<i64>) -> !transform.param<i64>
+      %c0 = transform.param.constant 0 : i64 -> !transform.param<i64>
+      transform.match.param.cmpi eq %n_batch, %c0 : !transform.param<i64>
+      transform.match.param.cmpi eq %n_lhs, %c1 : !transform.param<i64>
+      transform.match.param.cmpi eq %n_rhs, %c1 : !transform.param<i64>
+      transform.match.param.cmpi eq %n_reduction, %c1 : !transform.param<i64>
+    }
+    transform.yield %candidate : !transform.any_op
+  }
+}
+"#,
+            custom: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+module {
+  func.func @named(%arg0: tensor<512x512xf32>, %arg1: tensor<512x512xf32>, %arg2: tensor<512x512xf32>, %arg3: tensor<512x512xf32>) -> tensor<512x512xf32> {
+    %0 = linalg.matmul ins(%arg0, %arg1 : tensor<512x512xf32>, tensor<512x512xf32>) outs(%arg3 : tensor<512x512xf32>) -> tensor<512x512xf32>
+    return %0 : tensor<512x512xf32>
+  }
+  func.func @generic(%arg0: tensor<512x512xf32>, %arg1: tensor<512x512xf32>, %arg2: tensor<512x512xf32>, %arg3: tensor<512x512xf32>) -> tensor<512x512xf32> {
+    %0 = linalg.generic {indexing_maps = [#map, #map1, #map2], iterator_types = ["parallel", "parallel", "reduction"]} ins(%arg0, %arg1 : tensor<512x512xf32>, tensor<512x512xf32>) outs(%arg3 : tensor<512x512xf32>) {
+    ^bb0(%in: f32, %in_0: f32, %out: f32):
+      %1 = arith.mulf %in, %in_0 : f32
+      %2 = arith.addf %1, %out : f32
+      linalg.yield %2 : f32
+    } -> tensor<512x512xf32>
+    return %0 : tensor<512x512xf32>
+  }
+  module @transforms attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.consumed}) {
+      %updated_root = transform.foreach_match in %arg0 
+          @match_generic_matmul -> @print_generic_matmul : (!transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+    transform.named_sequence @print_generic_matmul(%arg0: !transform.any_op {transform.readonly}) {
+      transform.debug.emit_remark_at %arg0, "matmul" : !transform.any_op
+      transform.yield 
+    }
+    transform.named_sequence @match_generic_matmul(%arg0: !transform.any_op {transform.readonly}) -> !transform.any_op {
+      transform.match.structured %arg0 : !transform.any_op {
+      ^bb0(%arg1: !transform.any_op):
+        %0 = transform.match.structured.rank %arg1 : (!transform.any_op) -> !transform.param<i64>
+        %1 = transform.param.constant 3 : i64 -> !transform.param<i64>
+        transform.match.param.cmpi eq %0, %1 : !transform.param<i64>
+        %2 = transform.match.structured.num_inputs %arg1 : (!transform.any_op) -> !transform.param<i64>
+        %3 = transform.param.constant 2 : i64 -> !transform.param<i64>
+        transform.match.param.cmpi eq %2, %3 : !transform.param<i64>
+        %4 = transform.match.structured.num_inits %arg1 : (!transform.any_op) -> !transform.param<i64>
+        %5 = transform.param.constant 1 : i64 -> !transform.param<i64>
+        transform.match.param.cmpi eq %4, %5 : !transform.param<i64>
+        transform.match.structured.input %arg1[all] {projected_permutation} : !transform.any_op
+        transform.match.structured.init %arg1[0] {projected_permutation} : !transform.any_op
+        transform.match.structured.body %arg1 {contraction = ["arith.mulf", "arith.addf"]} : !transform.any_op
+        %batch, %m, %n, %k = transform.match.structured.classify_contraction_dims %arg1 : (!transform.any_op) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>)
+        %6 = transform.num_associations %batch : (!transform.param<i64>) -> !transform.param<i64>
+        %7 = transform.num_associations %m : (!transform.param<i64>) -> !transform.param<i64>
+        %8 = transform.num_associations %n : (!transform.param<i64>) -> !transform.param<i64>
+        %9 = transform.num_associations %k : (!transform.param<i64>) -> !transform.param<i64>
+        %10 = transform.param.constant 0 : i64 -> !transform.param<i64>
+        transform.match.param.cmpi eq %6, %10 : !transform.param<i64>
+        transform.match.param.cmpi eq %7, %5 : !transform.param<i64>
+        transform.match.param.cmpi eq %8, %5 : !transform.param<i64>
+        transform.match.param.cmpi eq %9, %5 : !transform.param<i64>
+      }
+      transform.yield %arg0 : !transform.any_op
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<512x512xf32>, tensor<512x512xf32>, tensor<512x512xf32>, tensor<512x512xf32>) -> tensor<512x512xf32>, sym_name = "named"}> ({
+  ^bb0(%arg11: tensor<512x512xf32>, %arg12: tensor<512x512xf32>, %arg13: tensor<512x512xf32>, %arg14: tensor<512x512xf32>):
+    %16 = "linalg.matmul"(%arg11, %arg12, %arg14) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg15: f32, %arg16: f32, %arg17: f32):
+      %17 = "arith.mulf"(%arg15, %arg16) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %18 = "arith.addf"(%arg17, %17) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%18) : (f32) -> ()
+    }) : (tensor<512x512xf32>, tensor<512x512xf32>, tensor<512x512xf32>) -> tensor<512x512xf32>
+    "func.return"(%16) : (tensor<512x512xf32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (tensor<512x512xf32>, tensor<512x512xf32>, tensor<512x512xf32>, tensor<512x512xf32>) -> tensor<512x512xf32>, sym_name = "generic"}> ({
+  ^bb0(%arg4: tensor<512x512xf32>, %arg5: tensor<512x512xf32>, %arg6: tensor<512x512xf32>, %arg7: tensor<512x512xf32>):
+    %13 = "linalg.generic"(%arg4, %arg5, %arg7) <{indexing_maps = [#map, #map1, #map2], iterator_types = [#linalg.iterator_type<parallel>, #linalg.iterator_type<parallel>, #linalg.iterator_type<reduction>], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg8: f32, %arg9: f32, %arg10: f32):
+      %14 = "arith.mulf"(%arg8, %arg9) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %15 = "arith.addf"(%14, %arg10) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%15) : (f32) -> ()
+    }) : (tensor<512x512xf32>, tensor<512x512xf32>, tensor<512x512xf32>) -> tensor<512x512xf32>
+    "func.return"(%13) : (tensor<512x512xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() <{sym_name = "transforms"}> ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.consumed}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg3: !transform.any_op):
+      %12 = "transform.foreach_match"(%arg3) <{actions = [@print_generic_matmul], matchers = [@match_generic_matmul]}> : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "print_generic_matmul"}> ({
+    ^bb0(%arg2: !transform.any_op):
+      "transform.debug.emit_remark_at"(%arg2) <{message = "matmul"}> : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+    "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> !transform.any_op, sym_name = "match_generic_matmul"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      "transform.match.structured"(%arg0) ({
+      ^bb0(%arg1: !transform.any_op):
+        %0 = "transform.match.structured.rank"(%arg1) : (!transform.any_op) -> !transform.param<i64>
+        %1 = "transform.param.constant"() <{value = 3 : i64}> : () -> !transform.param<i64>
+        "transform.match.param.cmpi"(%0, %1) <{predicate = 0 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        %2 = "transform.match.structured.num_inputs"(%arg1) : (!transform.any_op) -> !transform.param<i64>
+        %3 = "transform.param.constant"() <{value = 2 : i64}> : () -> !transform.param<i64>
+        "transform.match.param.cmpi"(%2, %3) <{predicate = 0 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        %4 = "transform.match.structured.num_inits"(%arg1) : (!transform.any_op) -> !transform.param<i64>
+        %5 = "transform.param.constant"() <{value = 1 : i64}> : () -> !transform.param<i64>
+        "transform.match.param.cmpi"(%4, %5) <{predicate = 0 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.structured.input"(%arg1) <{is_all, projected_permutation, raw_position_list = array<i64>}> : (!transform.any_op) -> ()
+        "transform.match.structured.init"(%arg1) <{projected_permutation, raw_position_list = array<i64: 0>}> : (!transform.any_op) -> ()
+        "transform.match.structured.body"(%arg1) <{contraction = ["arith.mulf", "arith.addf"]}> : (!transform.any_op) -> ()
+        %6:4 = "transform.match.structured.classify_contraction_dims"(%arg1) : (!transform.any_op) -> (!transform.param<i64>, !transform.param<i64>, !transform.param<i64>, !transform.param<i64>)
+        %7 = "transform.num_associations"(%6#0) : (!transform.param<i64>) -> !transform.param<i64>
+        %8 = "transform.num_associations"(%6#1) : (!transform.param<i64>) -> !transform.param<i64>
+        %9 = "transform.num_associations"(%6#2) : (!transform.param<i64>) -> !transform.param<i64>
+        %10 = "transform.num_associations"(%6#3) : (!transform.param<i64>) -> !transform.param<i64>
+        %11 = "transform.param.constant"() <{value = 0 : i64}> : () -> !transform.param<i64>
+        "transform.match.param.cmpi"(%7, %11) <{predicate = 0 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.param.cmpi"(%8, %5) <{predicate = 0 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.param.cmpi"(%9, %5) <{predicate = 0 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.param.cmpi"(%10, %5) <{predicate = 0 : i32}> : (!transform.param<i64>, !transform.param<i64>) -> ()
+        "transform.match.structured.yield"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"(%arg0) : (!transform.any_op) -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept transform_types_cover_11 {
+            input: r#"func.func @matmul_tensors(
+  %arg0: tensor<2x4xf32>, %arg1: tensor<4x6xf32>, %arg2: tensor<2x6xf32>)
+    -> tensor<2x6xf32> {
+  %0 = linalg.matmul  ins(%arg0, %arg1: tensor<2x4xf32>, tensor<4x6xf32>)
+                     outs(%arg2: tensor<2x6xf32>)
+    -> tensor<2x6xf32>
+  return %0 : tensor<2x6xf32>
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%module_op: !transform.any_op {transform.consumed}) {
+    %0 = transform.structured.match ops{["linalg.matmul"]} in %module_op : (!transform.any_op) -> !transform.any_op
+    %1, %loops:3 = transform.structured.tile_using_for %0 tile_sizes [2, 2, 2] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+    %2 = transform.get_parent_op %1 {isolated_from_above} : (!transform.any_op) -> !transform.any_op
+    transform.structured.vectorize_children_and_apply_patterns %2 : (!transform.any_op) -> !transform.any_op
+    %b = transform.bufferization.one_shot_bufferize layout{IdentityLayoutMap}
+        %module_op {bufferize_function_boundaries = true}
+        : (!transform.any_op) -> !transform.any_op
+
+    %f = transform.structured.match ops{["func.func"]} in %b
+      : (!transform.any_op) -> !transform.any_op
+
+    // TODO: group these lower-level controls into various properly named vector
+    // lowering TD macros.
+    transform.apply_patterns to %f {
+      transform.apply_patterns.vector.lower_contraction lowering_strategy = "outerproduct"
+      transform.apply_patterns.vector.transfer_permutation_patterns
+      transform.apply_patterns.vector.reorder_multi_reduction_dims lowering_strategy = "innerparallel"
+      transform.apply_patterns.vector.multi_reduction_flattening lowering_strategy = "innerparallel"
+      transform.apply_patterns.vector.multi_reduction_unrolling lowering_strategy = "innerparallel"
+      transform.apply_patterns.vector.split_transfer_full_partial split_transfer_strategy = "vector-transfer"
+      transform.apply_patterns.vector.transfer_to_scf max_transfer_rank = 1 full_unroll = true
+      transform.apply_patterns.vector.lower_transfer max_transfer_rank = 1
+      transform.apply_patterns.vector.lower_shape_cast
+      transform.apply_patterns.vector.lower_transpose lowering_strategy = "shuffle_1d"
+    } : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  func.func @matmul_tensors(%arg0: tensor<2x4xf32>, %arg1: tensor<4x6xf32>, %arg2: tensor<2x6xf32>) -> tensor<2x6xf32> {
+    %0 = linalg.matmul ins(%arg0, %arg1 : tensor<2x4xf32>, tensor<4x6xf32>) outs(%arg2 : tensor<2x6xf32>) -> tensor<2x6xf32>
+    return %0 : tensor<2x6xf32>
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.consumed}) {
+      %0 = transform.structured.match ops{["linalg.matmul"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %tiled_linalg_op, %loops:3 = transform.structured.tile_using_for %0 tile_sizes [2, 2, 2] : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      %1 = transform.get_parent_op %tiled_linalg_op {isolated_from_above} : (!transform.any_op) -> !transform.any_op
+      %2 = transform.structured.vectorize_children_and_apply_patterns %1 : (!transform.any_op) -> !transform.any_op
+      %3 = transform.bufferization.one_shot_bufferize layout{IdentityLayoutMap} %arg0 {bufferize_function_boundaries = true} : (!transform.any_op) -> !transform.any_op
+      %4 = transform.structured.match ops{["func.func"]} in %3 : (!transform.any_op) -> !transform.any_op
+      transform.apply_patterns to %4 {
+        transform.apply_patterns.vector.lower_contraction
+        transform.apply_patterns.vector.transfer_permutation_patterns
+        transform.apply_patterns.vector.reorder_multi_reduction_dims
+        transform.apply_patterns.vector.multi_reduction_flattening
+        transform.apply_patterns.vector.multi_reduction_unrolling
+        transform.apply_patterns.vector.split_transfer_full_partial split_transfer_strategy = "vector-transfer"
+        transform.apply_patterns.vector.transfer_to_scf full_unroll = true
+        transform.apply_patterns.vector.lower_transfer
+        transform.apply_patterns.vector.lower_shape_cast
+        transform.apply_patterns.vector.lower_transpose lowering_strategy = shuffle_1d
+      } : !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> (d0, d1)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2x4xf32>, tensor<4x6xf32>, tensor<2x6xf32>) -> tensor<2x6xf32>, sym_name = "matmul_tensors"}> ({
+  ^bb0(%arg1: tensor<2x4xf32>, %arg2: tensor<4x6xf32>, %arg3: tensor<2x6xf32>):
+    %6 = "linalg.matmul"(%arg1, %arg2, %arg3) <{indexing_maps = [#map, #map1, #map2], operandSegmentSizes = array<i32: 2, 1>}> ({
+    ^bb0(%arg4: f32, %arg5: f32, %arg6: f32):
+      %7 = "arith.mulf"(%arg4, %arg5) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %8 = "arith.addf"(%arg6, %7) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%8) : (f32) -> ()
+    }) : (tensor<2x4xf32>, tensor<4x6xf32>, tensor<2x6xf32>) -> tensor<2x6xf32>
+    "func.return"(%6) : (tensor<2x6xf32>) -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{arg_attrs = [{transform.consumed}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["linalg.matmul"]}> : (!transform.any_op) -> !transform.any_op
+      %1:4 = "transform.structured.tile_using_for"(%0) <{scalable_sizes = array<i1: false, false, false>, static_sizes = array<i64: 2, 2, 2>}> : (!transform.any_op) -> (!transform.any_op, !transform.any_op, !transform.any_op, !transform.any_op)
+      %2 = "transform.get_parent_op"(%1#0) <{isolated_from_above, nth_parent = 1 : i64}> : (!transform.any_op) -> !transform.any_op
+      %3 = "transform.structured.vectorize_children_and_apply_patterns"(%2) : (!transform.any_op) -> !transform.any_op
+      %4 = "transform.bufferization.one_shot_bufferize"(%arg0) <{allow_return_allocs_from_loops = false, allow_unknown_ops = false, bufferize_function_boundaries = true, check_parallel_regions = true, dump_alias_sets = false, function_boundary_type_conversion = 1 : i32, memcpy_op = "memref.copy", print_conflicts = false, test_analysis_only = false}> : (!transform.any_op) -> !transform.any_op
+      %5 = "transform.structured.match"(%4) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      "transform.apply_patterns"(%5) <{max_iterations = -1 : i64, max_num_rewrites = -1 : i64}> ({
+        "transform.apply_patterns.vector.lower_contraction"() <{lowering_strategy = 2 : i32}> : () -> ()
+        "transform.apply_patterns.vector.transfer_permutation_patterns"() : () -> ()
+        "transform.apply_patterns.vector.reorder_multi_reduction_dims"() <{lowering_strategy = 0 : i32}> : () -> ()
+        "transform.apply_patterns.vector.multi_reduction_flattening"() <{lowering_strategy = 0 : i32}> : () -> ()
+        "transform.apply_patterns.vector.multi_reduction_unrolling"() <{lowering_strategy = 0 : i32}> : () -> ()
+        "transform.apply_patterns.vector.split_transfer_full_partial"() <{split_transfer_strategy = 1 : i32}> : () -> ()
+        "transform.apply_patterns.vector.transfer_to_scf"() <{full_unroll = true, max_transfer_rank = 1 : i64}> : () -> ()
+        "transform.apply_patterns.vector.lower_transfer"() <{max_transfer_rank = 1 : i64}> : () -> ()
+        "transform.apply_patterns.vector.lower_shape_cast"() : () -> ()
+        "transform.apply_patterns.vector.lower_transpose"() <{avx2_lowering_strategy = false, lowering_strategy = 2 : i32}> : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

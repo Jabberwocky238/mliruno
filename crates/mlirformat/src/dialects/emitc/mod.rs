@@ -2768,5 +2768,31 @@ emitc.file "file_two" {
 
 "#,
         }
+        accept emitc_types_cover_1 {
+            input: r#"emitc.class class @structClass {
+  emitc.field @x : i32
+  emitc.field @y : i32
+}
+
+
+// union does not emit a public: section.
+"#,
+            custom: r#"module {
+  emitc.class @structClass {
+    emitc.field @x : i32
+    emitc.field @y : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "emitc.class"() <{class_type = 0 : i32, sym_name = "structClass"}> ({
+    "emitc.field"() <{sym_name = "x", type = i32}> : () -> ()
+    "emitc.field"() <{sym_name = "y", type = i32}> : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }
