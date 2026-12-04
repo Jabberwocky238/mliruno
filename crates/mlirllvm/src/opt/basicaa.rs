@@ -6,6 +6,9 @@
 //! the scales' greatest common divisor (`aliasGEP`). Two distinct allocas or globals, or an
 //! argument and an alloca, do not alias.
 //!
+//! One variable index known not zero (`isKnownNonZero`) keeps the offset at least its scale
+//! away.
+//!
 //! Not (yet): known bits and ranges of the indices, `nuw` offsets, GEPs of constants, phis and
 //! selects, `noalias` arguments, escapes.
 
@@ -467,5 +470,45 @@ pub(super) fn alias(
     if m >= s2 && g - m >= s1 {
         return Alias::No;
     }
+    // one variable index known not zero: the offset is at least its scale away
+    // (`MinAbsVarIndex`)
+    if let [v] = &a.vars[..]
+        && v.nsw
+    {
+        let min = v.scale.unsigned_abs() as i128;
+        let (lo, hi) = (i128::from(a.offset) - min, i128::from(a.offset) + min);
+        if lo < 0 && -lo >= i128::from(s1) && hi >= i128::from(s2) && non_zero(f, &v.val.v, 0) {
+            return Alias::No;
+        }
+    }
     Alias::May
+}
+
+/// LLVM's `isKnownNonZero`, the part of it there is: a constant, a `phi` of values not zero
+/// (looked into one level deep), an `add nuw` or an `or` of a value not zero, an extension of
+/// one, a value with a bit known set.
+fn non_zero(f: &Function, v: &Value, depth: u32) -> bool {
+    if let Some((_, c)) = v.as_const().and_then(super::fold::int) {
+        return c != 0;
+    }
+    // LLVM's `MaxAnalysisRecursionDepth`
+    if depth >= MAX_LOOKUP {
+        return false;
+    }
+    let Value::Inst(i) = v else { return false };
+    let inst = f.inst(*i);
+    match &inst.op {
+        Op::Phi { .. } => {
+            let d = depth.max(MAX_LOOKUP - 1);
+            inst.args.iter().all(|a| *a == *v || non_zero(f, a, d))
+        }
+        Op::Bin(BinOp::Add, flags) if flags.int.nuw => {
+            non_zero(f, &inst.args[0], depth + 1) || non_zero(f, &inst.args[1], depth + 1)
+        }
+        Op::Bin(BinOp::Or, _) => {
+            non_zero(f, &inst.args[0], depth + 1) || non_zero(f, &inst.args[1], depth + 1)
+        }
+        Op::Cast(CastOp::ZExt | CastOp::SExt, _) => non_zero(f, &inst.args[0], depth + 1),
+        _ => matches!(f.value_type(v), Type::Int(_)) && super::known::known(f, v, depth).min() != 0,
+    }
 }

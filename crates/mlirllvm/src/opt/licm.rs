@@ -464,4 +464,9 @@ mod tests {
     fn hoists_loads() {
         check("licm", include_str!("../../tests/opt/licm/loads.ll"), include_str!("../../tests/opt/licm/loads.expected.ll"));
     }
+
+    #[test]
+    fn promotes_constant_pointers() {
+        check("licm", include_str!("../../tests/opt/licm/constptr.ll"), include_str!("../../tests/opt/licm/constptr.expected.ll"));
+    }
 }

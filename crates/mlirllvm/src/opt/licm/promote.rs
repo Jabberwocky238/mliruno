@@ -26,7 +26,7 @@ use super::super::loops::Loops;
 use super::super::simplifycfg::value_name;
 use crate::codegen::Layout;
 use crate::ir::{
-    Atomic, BlockId, ConstKind, Constant, Function, Inst, InstId, Module, Op, Ordering, Type, Value,
+    Atomic, BlockId, Constant, Function, Inst, InstId, Module, Op, Ordering, Type, Value,
 };
 
 /// A size for an access of unknown size.
@@ -602,7 +602,7 @@ impl Promoter<'_> {
         let invariant = |v: &Value| match v {
             Value::Inst(d) => at.get(d.0 as usize).copied().flatten().is_none_or(|b| !l.contains(b)),
             Value::Arg(_) => true,
-            Value::Const(c) => matches!(c.kind, ConstKind::Global(_)),
+            Value::Const(_) => true,
         };
         let mut attempting: Vec<InstId> = Vec::new();
         let mut sets: Vec<AliasSet> = Vec::new();
