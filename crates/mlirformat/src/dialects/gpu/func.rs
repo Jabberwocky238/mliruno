@@ -3,7 +3,7 @@ use super::*;
 
 // ---- from gpu_ops.rs ----
 
-#[mlir::op("gpu.func", custom, traits(AffineScope, AutomaticAllocationScope, HasParent = [crate::dialects::gpu::GPUModuleOp], IsIsolatedFromAbove), ods("function_type" = C::Type(Some(TypeOf::Function)), "workgroup_attributions" = C::Int { width: 64, sign: Sign::Signless, min: Some(0), cases: None }, "kernel" = C::Unit))]
+#[mlir::op("gpu.func", custom, traits(AffineScope, AutomaticAllocationScope, HasParent = [crate::dialects::gpu::GPUModuleOp], IsIsolatedFromAbove), ods("function_type" = C::Type(Some(TypeOf::Function)), "workgroup_attributions" = C::Int { width: 64, sign: Sign::Signless, min: Some(0), cases: None }, "kernel" = C::Unit), types("function_type" = Tp::Function))]
 pub struct Func<'a> {
     #[attr]
     pub function_type: Type<'a>,

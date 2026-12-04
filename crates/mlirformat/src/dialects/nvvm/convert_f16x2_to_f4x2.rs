@@ -10,7 +10,7 @@ use super::*;
 /// element of `a` is stored in the upper 4 bits of `dst`.
 /// The `relu` attribute, when set, lowers to the '.relu' variant of
 /// the cvt instruction.
-#[mlir::op("nvvm.convert.f16x2.to.f4x2", format = "$src attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst), ods("relu" = C::Bool), kinds(operands = [K::Vector], results = [K::Integer]), types("src" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::F16)), Tp::NumElements(Cmp::Eq, 2)]), "dst" = Tp::Int(Some(8), Some(Sign::Signless))))]
+#[mlir::op("nvvm.convert.f16x2.to.f4x2", format = "$src attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst), ods("relu" = C::Bool), kinds(operands = [K::Vector], results = [K::Integer]), types("src" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::F16)), Tp::NumElements(Cmp::Eq, 2)]), "dstTy" = Tp::Float(FloatKind::F4E2M1FN), "dst" = Tp::Int(Some(8), Some(Sign::Signless))))]
 pub struct ConvertF16x2ToF4x2Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

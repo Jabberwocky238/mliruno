@@ -35,7 +35,7 @@ use super::*;
 /// %res3 = nvvm.convert.f8x2.to.bf16x2 %src, %scaleFactor
 ///     : vector<2xi8> (f8E4M3FN) -> vector<2xbf16>
 /// ```
-#[mlir::op("nvvm.convert.f8x2.to.bf16x2", format = "$src (`,` $scaleFactor^)? attr-dict `:` type($src) `(` $srcType `)` `->` type($dst)", results(dst), ods("sat" = C::DialectCases("nvvm.sat_mode", Pick::OneOf(&["none", "satfinite"])), "relu" = C::Bool), kinds(results = [K::Vector]), types("src" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Int(Some(8), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 2)]), "scaleFactor" = Tp::Int(Some(16), Some(Sign::Signless)), "dst" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::BF16)), Tp::NumElements(Cmp::Eq, 2)])))]
+#[mlir::op("nvvm.convert.f8x2.to.bf16x2", format = "$src (`,` $scaleFactor^)? attr-dict `:` type($src) `(` $srcType `)` `->` type($dst)", results(dst), ods("sat" = C::DialectCases("nvvm.sat_mode", Pick::OneOf(&["none", "satfinite"])), "relu" = C::Bool), kinds(results = [K::Vector]), types("src" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Int(Some(8), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 2)]), "scaleFactor" = Tp::Int(Some(16), Some(Sign::Signless)), "srcType" = Tp::Or(&[Tp::Float(FloatKind::F8E8M0FNU), Tp::Float(FloatKind::F8E4M3FN), Tp::Float(FloatKind::F8E5M2)]), "dst" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::BF16)), Tp::NumElements(Cmp::Eq, 2)])))]
 pub struct ConvertF8x2ToBF16x2Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

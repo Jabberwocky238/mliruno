@@ -35,7 +35,7 @@ use super::*;
 /// %res3 = nvvm.convert.f4x2.to.bf16x2 %src, %scaleFactor
 ///     : i8 (f4E2M1FN) -> vector<2xbf16>
 /// ```
-#[mlir::op("nvvm.convert.f4x2.to.bf16x2", format = "$src (`,` $scaleFactor^)? attr-dict `:` type($src) `(` $srcType `)` `->` type($dst)", results(dst), ods("sat" = C::DialectCases("nvvm.sat_mode", Pick::OneOf(&["none", "satfinite"])), "relu" = C::Bool), kinds(results = [K::Vector]), types("src" = Tp::Int(Some(8), Some(Sign::Signless)), "scaleFactor" = Tp::Int(Some(16), Some(Sign::Signless)), "dst" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::BF16)), Tp::NumElements(Cmp::Eq, 2)])))]
+#[mlir::op("nvvm.convert.f4x2.to.bf16x2", format = "$src (`,` $scaleFactor^)? attr-dict `:` type($src) `(` $srcType `)` `->` type($dst)", results(dst), ods("sat" = C::DialectCases("nvvm.sat_mode", Pick::OneOf(&["none", "satfinite"])), "relu" = C::Bool), kinds(results = [K::Vector]), types("src" = Tp::Int(Some(8), Some(Sign::Signless)), "scaleFactor" = Tp::Int(Some(16), Some(Sign::Signless)), "srcType" = Tp::Float(FloatKind::F4E2M1FN), "dst" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::BF16)), Tp::NumElements(Cmp::Eq, 2)])))]
 pub struct ConvertF4x2ToBF16x2Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

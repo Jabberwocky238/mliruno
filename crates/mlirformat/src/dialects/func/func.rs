@@ -1,6 +1,6 @@
 use super::*;
 
-#[mlir::op("func.func", default_dialect = "func", custom, traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove), ods("sym_name" = C::Str, "function_type" = C::Type(Some(TypeOf::Function)), "sym_visibility" = C::Str, "no_inline" = C::Unit))]
+#[mlir::op("func.func", default_dialect = "func", custom, traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove), ods("sym_name" = C::Str, "function_type" = C::Type(Some(TypeOf::Function)), "sym_visibility" = C::Str, "no_inline" = C::Unit), types("function_type" = Tp::Function))]
 pub struct FuncOp<'a> {
     pub sym_name: String,
     #[attr]

@@ -14,7 +14,7 @@ use super::*;
 /// %0 = spirv.KHR.CooperativeMatrixLength :
 ///        !spirv.coopmatrix<8x16xi32, Subgroup, MatrixA>
 /// ```
-#[mlir::op("spirv.KHR.CooperativeMatrixLength", format = "attr-dict `:` $cooperative_matrix_type", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Integer]), types("result" = Tp::Int(Some(32), Some(Sign::Signless))))]
+#[mlir::op("spirv.KHR.CooperativeMatrixLength", format = "attr-dict `:` $cooperative_matrix_type", results(result), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects(), kinds(results = [K::Integer]), types("cooperative_matrix_type" = Tp::Dialect("spirv.coopmatrix"), "result" = Tp::Int(Some(32), Some(Sign::Signless))))]
 pub struct KHRCooperativeMatrixLengthOp<'a> {
     pub cooperative_matrix_type: Attribute<'a>,
     #[dtype(is = i32)]

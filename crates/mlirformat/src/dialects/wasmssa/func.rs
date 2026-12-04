@@ -32,7 +32,7 @@ use super::*;
 /// ```
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("wasmssa.func", traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove), ods("sym_name" = C::Str, "functionType" = C::Type(Some(TypeOf::Function)), "exported" = C::Unit))]
+#[mlir::op("wasmssa.func", traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove), ods("sym_name" = C::Str, "functionType" = C::Type(Some(TypeOf::Function)), "exported" = C::Unit), types("functionType" = Tp::Function))]
 pub struct FuncOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

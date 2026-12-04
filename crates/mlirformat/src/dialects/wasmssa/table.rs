@@ -2,7 +2,7 @@
 use super::*;
 
 /// `wasmssa.table`: WebAssembly table value
-#[mlir::op("wasmssa.table", format = "(`exported` $exported^)? $sym_name $type attr-dict", ods("sym_name" = C::Str, "exported" = C::Unit))]
+#[mlir::op("wasmssa.table", format = "(`exported` $exported^)? $sym_name $type attr-dict", ods("sym_name" = C::Str, "exported" = C::Unit), types("type" = Tp::Dialect("wasmssa.tabletype")))]
 pub struct TableOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,

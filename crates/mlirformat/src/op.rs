@@ -1649,7 +1649,7 @@ impl Tp<'_> {
             Tp::Dialect(name) => match t {
                 Type::Extended(e) if e.name == *name => true,
                 Type::Extended(e) => name.split_once('.').is_some_and(|(ns, mnemonic)| {
-                    e.name == ns && e.body.as_deref().and_then(|b| b.trim_start().strip_prefix('<')?.trim_start().strip_prefix(mnemonic)).is_some_and(|rest| rest.starts_with([' ', '<', '>']))
+                    e.name == ns && e.body.as_deref().and_then(|b| b.trim_start().strip_prefix('<')?.trim_start().strip_prefix(mnemonic)).is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '$')))
                 }),
                 _ => false,
             },
@@ -1904,6 +1904,8 @@ impl MlirOpt {
         opt.load(pdl::PdlDialect);
         #[cfg(feature = "dialect.scf")]
         opt.load(scf::ScfDialect);
+        #[cfg(feature = "dialect.scf")]
+        opt.rules(crate::dialects::scf::Rules);
         #[cfg(feature = "dialect.shape")]
         opt.load(shape::ShapeDialect);
         #[cfg(feature = "dialect.tensor")]

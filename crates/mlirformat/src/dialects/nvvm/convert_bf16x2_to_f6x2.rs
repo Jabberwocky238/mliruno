@@ -14,7 +14,7 @@ use super::*;
 /// i8 element in the vector with 2 MSB bits padded with zeros.
 /// The `relu` attribute, when set, lowers to the '.relu' variant of
 /// the cvt instruction.
-#[mlir::op("nvvm.convert.bf16x2.to.f6x2", format = "$src attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst), ods("relu" = C::Bool), kinds(operands = [K::Vector]), types("src" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::BF16)), Tp::NumElements(Cmp::Eq, 2)]), "dst" = Tp::Or(&[Tp::Int(Some(16), Some(Sign::Signless)), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Int(Some(8), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 2)])])))]
+#[mlir::op("nvvm.convert.bf16x2.to.f6x2", format = "$src attr-dict `:` type($src) `->` type($dst) `(` $dstTy `)`", results(dst), ods("relu" = C::Bool), kinds(operands = [K::Vector]), types("src" = Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Float(FloatKind::BF16)), Tp::NumElements(Cmp::Eq, 2)]), "dstTy" = Tp::Or(&[Tp::Float(FloatKind::F6E2M3FN), Tp::Float(FloatKind::F6E3M2FN)]), "dst" = Tp::Or(&[Tp::Int(Some(16), Some(Sign::Signless)), Tp::And(&[Tp::Vector, Tp::Rank(Cmp::Ge, 1), Tp::Elem(&Tp::Int(Some(8), Some(Sign::Signless))), Tp::NumElements(Cmp::Eq, 2)])])))]
 pub struct ConvertBF16x2ToF6x2Op<'a> {
     #[slot(src_ty)]
     pub src: ValueId,

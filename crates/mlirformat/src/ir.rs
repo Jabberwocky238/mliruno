@@ -2334,6 +2334,16 @@ impl<'x> Verify<'x> for Operation<'x> {
                 let what = match f.role {
                     crate::op::Role::Operand { .. } => "operand",
                     crate::op::Role::Type { result: Some(_), .. } => "result",
+                    // a `TypeAttrOf<..>`: its type
+                    crate::op::Role::Prop { .. } => {
+                        let a = props.iter().find(|a| a.name == *name).or_else(|| self.attributes.iter().find(|a| a.name == *name));
+                        if let Some(NamedAttr { value: Some(Attribute::Type(t)), .. }) = a
+                            && c.admits(t) == Some(false)
+                        {
+                            return Err(Invalid::AttrConstraint { op: self.name.to_string(), attr: (*name).into() });
+                        }
+                        continue;
+                    }
                     _ => continue,
                 };
                 let index = schema.fields.iter().filter(|g| core::mem::discriminant(&g.role) == core::mem::discriminant(&f.role)).position(|g| g.name == f.name).unwrap_or(0);

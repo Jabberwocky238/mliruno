@@ -24,6 +24,8 @@ use mlirformat::BlockId;
 use mlirformat::Str;
 
 mod _syntax;
+mod _verify;
+pub(crate) use _verify::Scf as Rules;
 pub use _syntax::*;
 mod condition;
 pub use condition::*;

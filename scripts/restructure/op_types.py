@@ -241,6 +241,25 @@ def constraint(j: dict, d: str, types: dict[str, str]) -> str | None:
     return None if x == UNKNOWN else x
 
 
+TYPE_ATTR_VALUE = "::llvm::cast<::mlir::TypeAttr>($_self).getValue()"
+
+
+def type_attr(j: dict, d: str, types: dict[str, str]) -> str | None:
+    """A `TypeAttrOf<T>` (optional or with a default too): the constraint of its type"""
+    c = j[d]
+    while "baseAttr" in c and isinstance(c["baseAttr"], dict):
+        c = j[c["baseAttr"]["def"]]
+    if "TypeAttrOf" not in c.get("!superclasses", []) or not isinstance(c.get("predicate"), dict):
+        return None
+    p = j[c["predicate"]["def"]]
+    for k in p.get("children", []):
+        r = j[k["def"]]
+        if "SubstLeaves" in r.get("!superclasses", []) and r.get("pattern") == "$_self" and r.get("replacement") == TYPE_ATTR_VALUE:
+            x = pred(j, r["children"][0]["def"], types)
+            return None if x == UNKNOWN else x
+    return None
+
+
 def op_constraints(docs: list[dict]) -> dict[str, list[tuple[str, str]]]:
     out: dict[str, list[tuple[str, str]]] = {}
     types: dict[str, str] = {}
@@ -256,7 +275,7 @@ def op_constraints(docs: list[dict]) -> dict[str, list[tuple[str, str]]]:
             groups = []
             for a in r["arguments"]["args"] + r["results"]["args"]:
                 if isinstance(a[0], dict) and "def" in a[0] and a[1]:
-                    if (x := constraint(j, a[0]["def"], types)) is not None:
+                    if (x := constraint(j, a[0]["def"], types) or type_attr(j, a[0]["def"], types)) is not None:
                         groups.append((a[1], x))
             out[name] = groups
     return out
