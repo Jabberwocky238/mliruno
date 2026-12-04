@@ -190,7 +190,6 @@ pub struct GlobalOp<'a> {
     pub initializer: RegionId,
 }
 
-#[cfg(any())] // phase 4 2c: gated
 impl<'a> crate::VerifyOp<'a> for GlobalOp<'a> {
     fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
         cx.check(|v, _| {
@@ -442,5 +441,3 @@ llvm.mlir.global external @g(0 : i32) comdat(@c::@g) : i32
     }
 }
 
-// phase 4 2c: gated placeholder
-impl<'a> crate::VerifyOp<'a> for GlobalOp<'a> {}
