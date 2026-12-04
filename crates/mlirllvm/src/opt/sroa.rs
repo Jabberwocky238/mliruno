@@ -396,6 +396,26 @@ pub fn run(f: &mut Function, layout: &Layout) -> bool {
                         f.inst_mut(s.inst).args[s.operand] = Value::Inst(part);
                     }
                     Kind::Store if s.begin >= p.begin && s.end <= p.end && s.ty == *ty => f.inst_mut(s.inst).args[s.operand] = Value::Inst(part),
+                    // an element of a vector (LLVM's `rewriteVectorizedLoadInst` /
+                    // `rewriteVectorizedStoreInst`): the vector loaded, the element extracted or
+                    // inserted
+                    Kind::Load | Kind::Store if let Some(k) = vector_element(layout, ty, s, p) => {
+                        let prefix = format!("{part_name}.{}.", s.begin);
+                        let name = st.name(f, &format!("{prefix}load"));
+                        let l = st.insert(f, s.inst, Inst { op: Op::Load { align: part_align, volatile: false, atomic: None }, ty: ty.clone(), args: vec![Value::Inst(part)], name: Some(name) });
+                        let idx = Value::Const(Constant::int(64, u128::from(k)));
+                        if s.kind == Kind::Load {
+                            let name = st.name(f, &format!("{prefix}vec.extract"));
+                            let e = st.insert(f, s.inst, Inst { op: Op::ExtractElement, ty: s.ty.clone(), args: vec![Value::Inst(l), idx], name: Some(name) });
+                            st.replace(f, s.inst, &Value::Inst(e));
+                        } else {
+                            let name = st.name(f, &format!("{prefix}vec.insert"));
+                            let v = f.inst(s.inst).args[0].clone();
+                            let n = st.insert(f, s.inst, Inst { op: Op::InsertElement, ty: ty.clone(), args: vec![Value::Inst(l), v, idx], name: Some(name) });
+                            st.insert(f, s.inst, Inst { op: Op::Store { align: part_align, volatile: false, atomic: None }, ty: Type::Void, args: vec![Value::Inst(n), Value::Inst(part)], name: None });
+                        }
+                        split.push(s.inst);
+                    }
                     Kind::Load => {
                         // a load of another type, or a piece of a wider integer load
                         let prefix = format!("{part_name}.{}.", s.begin);
@@ -671,6 +691,10 @@ fn convertible(layout: &Layout, from: &Type, to: &Type) -> bool {
     if from == to {
         return true;
     }
+    // vectors of as many bits: a bitcast
+    if fixed_vector(from) && fixed_vector(to) {
+        return layout.bits(from).is_ok_and(|b| layout.bits(to) == Ok(b));
+    }
     if !scalar(from) || !scalar(to) || matches!((from, to), (Type::Int(_), Type::Int(_))) {
         return false;
     }
@@ -757,6 +781,25 @@ fn int_widening(layout: &Layout, slices: &[Slice], p: &Part, ty: &Type) -> bool 
         }
     }
     whole
+}
+
+/// The element of a vector partition of type `ty` a load or store is all of, if it is one.
+fn vector_element(layout: &Layout, ty: &Type, s: &Slice, p: &Part) -> Option<u64> {
+    let Type::Vector { scalable: false, elem, .. } = ty else { return None };
+    if !matches!(s.kind, Kind::Load | Kind::Store) || s.ty != **elem || s.volatile {
+        return None;
+    }
+    let es = layout.size(elem).ok()?;
+    if es == 0 || u64::from(layout.bits(elem).ok()?) != es * 8 {
+        return None;
+    }
+    let off = s.begin.checked_sub(p.begin)?;
+    (off.is_multiple_of(es) && s.end - s.begin == es && s.end <= p.end).then_some(off / es)
+}
+
+/// A vector of a fixed length.
+fn fixed_vector(t: &Type) -> bool {
+    matches!(t, Type::Vector { scalable: false, .. })
 }
 
 /// A type a partition with loads and stores may be promoted as (no aggregates or vectors).
@@ -953,7 +996,7 @@ fn plan(f: &Function, layout: &Layout, st: &State, promotable: &[InstId], a: Ins
     {
         return Plan::Leave;
     }
-    if matches!(elem, Type::Vector { .. }) {
+    if matches!(elem, Type::Vector { scalable: true, .. }) {
         return Plan::Leave;
     }
     let Ok(size) = layout.size(elem) else { return Plan::Leave };
@@ -1013,7 +1056,7 @@ fn plan(f: &Function, layout: &Layout, st: &State, promotable: &[InstId], a: Ins
             let n = match len {
                 Some(n) => n,
                 None => {
-                    if !scalar(&ty) {
+                    if !scalar(&ty) && !fixed_vector(&ty) {
                         return Plan::Leave;
                     }
                     let Ok(n) = layout.store_size(&ty) else { return Plan::Leave };
@@ -1114,7 +1157,15 @@ fn plan(f: &Function, layout: &Layout, st: &State, promotable: &[InstId], a: Ins
         // a partition only memcpys (and lifetime markers) cover, of an aggregate: a new alloca
         // of its own, not promoted, the memcpys of it (LLVM's `EmitMemCpy`)
         let mut promote = true;
-        if (accesses || !bytes.is_empty() || copies) && !scalar(&ty) {
+        // a vector: loads and stores all of it, of its type (no element accesses, no vector
+        // promotion of other types)
+        let whole_vector = fixed_vector(&ty)
+            && bytes.is_empty()
+            && p.slices().all(|k| {
+                let s = &slices[k];
+                !matches!(s.kind, Kind::Load | Kind::Store) || (s.begin == p.begin && s.end == p.end && convertible(layout, &s.ty, &ty)) || vector_element(layout, &ty, s, &p).is_some()
+            });
+        if (accesses || !bytes.is_empty() || copies) && !scalar(&ty) && !(accesses && whole_vector) {
             if accesses || !bytes.is_empty() {
                 return Plan::Leave;
             }
@@ -1139,7 +1190,7 @@ fn plan(f: &Function, layout: &Layout, st: &State, promotable: &[InstId], a: Ins
                 continue;
             }
             let ok = if s.begin >= p.begin && s.end <= p.end {
-                s.begin == p.begin && s.end == p.end && convertible(layout, &s.ty, &ty)
+                (s.begin == p.begin && s.end == p.end && convertible(layout, &s.ty, &ty)) || vector_element(layout, &ty, s, &p).is_some()
             } else {
                 s.splittable && s.begin <= p.begin && s.end >= p.end && convertible(layout, &Type::Int((len * 8) as u32), &ty)
             };
@@ -1205,5 +1256,10 @@ mod tests {
     #[test]
     fn volatile() {
         check("sroa", include_str!("../../tests/opt/sroa/volatile.ll"), include_str!("../../tests/opt/sroa/volatile.expected.ll"));
+    }
+
+    #[test]
+    fn vectors() {
+        check("sroa", include_str!("../../tests/opt/sroa/vector.ll"), include_str!("../../tests/opt/sroa/vector.expected.ll"));
     }
 }

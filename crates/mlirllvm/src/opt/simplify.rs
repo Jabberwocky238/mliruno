@@ -51,6 +51,8 @@ pub fn simplify(q: &Query<'_>, i: InstId) -> Option<Value> {
         }
         Op::ExtractValue(idx) => q.extract_value(&a[0], idx),
         Op::InsertValue(idx) => insert_value(&a[0], &a[1], idx),
+        Op::ExtractElement => q.extract_element(&a[0], &a[1]),
+        Op::InsertElement => q.insert_element(&a[0], &a[1], &a[2]),
         // constant folding of an intrinsic's call (ConstantFoldCall)
         Op::Call(c) if !c.attrs.func.iter().any(|w| w == "nobuiltin" || w == "strictfp") => {
             let Value::Const(Constant { kind: ConstKind::Global(name), .. }) = &a[0] else { return None };
@@ -952,6 +954,64 @@ impl Query<'_> {
                 return None;
             }
             v = &d.args[0];
+        }
+        None
+    }
+}
+
+impl Query<'_> {
+    /// LLVM's `simplifyExtractElementInst`, the part of it there is.
+    fn extract_element(&self, v: &Value, idx: &Value) -> Option<Value> {
+        let Type::Vector { len, scalable: false, elem } = self.f.value_type(v) else { return None };
+        if let (Some(c), Some(k)) = (konst(v), konst(idx).and_then(fold::int)) {
+            return fold::extract_element(c, k.1).map(Value::Const);
+        }
+        if konst(idx).is_some_and(|c| matches!(c.kind, ConstKind::Undef | ConstKind::Poison)) {
+            return Some(Value::Const(Constant::poison(*elem)));
+        }
+        let (_, k) = konst(idx).and_then(fold::int)?;
+        if k >= u128::from(len) {
+            return Some(Value::Const(Constant::poison(*elem)));
+        }
+        // findScalarElement: through inserts of other places
+        let mut v = v;
+        loop {
+            if let Some(c) = konst(v) {
+                return fold::extract_element(c, k).map(Value::Const);
+            }
+            let d = self.def(v)?;
+            if !matches!(d.op, Op::InsertElement) {
+                return None;
+            }
+            let (_, at) = konst(&d.args[2]).and_then(fold::int)?;
+            if at == k {
+                return Some(d.args[1].clone());
+            }
+            v = &d.args[0];
+        }
+    }
+
+    /// LLVM's `simplifyInsertElementInst`, the part of it there is.
+    fn insert_element(&self, v: &Value, x: &Value, idx: &Value) -> Option<Value> {
+        if let (Some(c), Some(e), Some(k)) = (konst(v), konst(x), konst(idx).and_then(fold::int)) {
+            return fold::insert_element(c, e, k.1).map(Value::Const);
+        }
+        let Type::Vector { len, scalable: false, .. } = self.f.value_type(v) else { return None };
+        if let Some((_, k)) = konst(idx).and_then(fold::int)
+            && k >= u128::from(len)
+        {
+            return Some(Value::Const(Constant::poison(self.f.value_type(v))));
+        }
+        if konst(x).is_some_and(fold::is_poison) {
+            return Some(v.clone());
+        }
+        // insertelement V, (extractelement V, i), i
+        if let Some(d) = self.def(x)
+            && matches!(d.op, Op::ExtractElement)
+            && d.args[0] == *v
+            && d.args[1] == *idx
+        {
+            return Some(v.clone());
         }
         None
     }

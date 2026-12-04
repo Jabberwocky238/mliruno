@@ -717,4 +717,9 @@ mod tests {
     fn constants() {
         check("early-cse", include_str!("../../tests/opt/early-cse/constants.ll"), include_str!("../../tests/opt/early-cse/constants.expected.ll"));
     }
+
+    #[test]
+    fn vectors() {
+        check("early-cse", include_str!("../../tests/opt/early-cse/vectors.ll"), include_str!("../../tests/opt/early-cse/vectors.expected.ll"));
+    }
 }

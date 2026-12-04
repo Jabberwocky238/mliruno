@@ -103,7 +103,9 @@ pub fn bin(op: BinOp, a: &Constant, b: &Constant) -> Option<Constant> {
         return Some(Constant::poison(ty.clone()));
     }
     if matches!(ty, Type::Vector { .. }) {
-        return None;
+        let (x, y) = (elements(a)?, elements(b)?);
+        let r = x.iter().zip(&y).map(|(x, y)| bin(op, x, y)).collect::<Option<Vec<_>>>()?;
+        return Some(vector(ty.clone(), r));
     }
     if is_undef(a) || is_undef(b) {
         let both = is_undef(a) && is_undef(b);
@@ -227,8 +229,10 @@ pub fn true_when_equal(pred: IPred) -> bool {
 
 /// `icmp pred a, b`.
 pub fn icmp(pred: IPred, a: &Constant, b: &Constant) -> Option<Constant> {
-    if matches!(a.ty, Type::Vector { .. }) {
-        return None;
+    if let Some((n, _)) = vector_of(&a.ty) {
+        let (x, y) = (elements(a)?, elements(b)?);
+        let r = x.iter().zip(&y).map(|(x, y)| icmp(pred, x, y)).collect::<Option<Vec<_>>>()?;
+        return Some(vector(bools(n), r));
     }
     if is_poison(a) || is_poison(b) {
         return Some(Constant::poison(Type::I1));
@@ -245,8 +249,10 @@ pub fn icmp(pred: IPred, a: &Constant, b: &Constant) -> Option<Constant> {
 
 /// `fcmp pred a, b`.
 pub fn fcmp(pred: FPred, a: &Constant, b: &Constant) -> Option<Constant> {
-    if matches!(a.ty, Type::Vector { .. }) {
-        return None;
+    if let Some((n, _)) = vector_of(&a.ty) {
+        let (x, y) = (elements(a)?, elements(b)?);
+        let r = x.iter().zip(&y).map(|(x, y)| fcmp(pred, x, y)).collect::<Option<Vec<_>>>()?;
+        return Some(vector(bools(n), r));
     }
     if is_poison(a) || is_poison(b) {
         return Some(Constant::poison(Type::I1));
@@ -277,7 +283,21 @@ pub fn fcmp(pred: FPred, a: &Constant, b: &Constant) -> Option<Constant> {
 /// `op v to ty`.
 pub fn cast(op: CastOp, v: &Constant, ty: &Type) -> Option<Constant> {
     if matches!(ty, Type::Vector { .. }) || matches!(v.ty, Type::Vector { .. }) {
-        return None;
+        if is_poison(v) {
+            return Some(Constant::poison(ty.clone()));
+        }
+        // element by element, but for a bitcast to elements of another size
+        if let (Some((n, _)), Some((m, e))) = (vector_of(&v.ty), vector_of(ty))
+            && n == m
+            && (op != CastOp::BitCast || element_bits(&v.ty) == element_bits(ty))
+        {
+            let r = elements(v)?.iter().map(|x| cast(op, x, e)).collect::<Option<Vec<_>>>()?;
+            return Some(vector(ty.clone(), r));
+        }
+        if op != CastOp::BitCast {
+            return None;
+        }
+        return from_bits(ty, to_bits(v)?);
     }
     if is_poison(v) {
         return Some(Constant::poison(ty.clone()));
@@ -391,6 +411,10 @@ pub fn select(c: &Constant, t: &Constant, f: &Constant) -> Option<Constant> {
 pub fn fneg(v: &Constant) -> Option<Constant> {
     if is_poison(v) {
         return Some(v.clone());
+    }
+    if matches!(v.ty, Type::Vector { .. }) {
+        let r = elements(v)?.iter().map(fneg).collect::<Option<Vec<_>>>()?;
+        return Some(vector(v.ty.clone(), r));
     }
     make_float(&v.ty, -float(v)?)
 }
@@ -651,6 +675,148 @@ pub(super) fn load(module: &Module, layout: &Layout, p: &Constant, ty: &Type) ->
         Type::Int(w) if w <= 128 => Some(Constant::int(w, truncate(v, w))),
         Type::Float(k @ (FloatKind::Float | FloatKind::Double)) => Some(Constant::float(k, v)),
         Type::Ptr(a) if v == 0 => Some(Constant::null(a)),
+        _ => None,
+    }
+}
+
+/// A fixed vector's length and element type.
+fn vector_of(ty: &Type) -> Option<(u32, &Type)> {
+    match ty {
+        Type::Vector {
+            len,
+            scalable: false,
+            elem,
+        } => Some((*len, elem)),
+        _ => None,
+    }
+}
+
+/// `<n x i1>`.
+fn bools(n: u32) -> Type {
+    Type::Vector {
+        len: n,
+        scalable: false,
+        elem: alloc::boxed::Box::new(Type::I1),
+    }
+}
+
+/// The bits of a vector's element.
+fn element_bits(ty: &Type) -> Option<u32> {
+    match vector_of(ty)?.1 {
+        Type::Int(w) => Some(*w),
+        Type::Float(k) => Some(k.bits()),
+        _ => None,
+    }
+}
+
+/// A fixed vector constant's elements (LLVM's `getAggregateElement`).
+pub fn elements(c: &Constant) -> Option<Vec<Constant>> {
+    let (n, e) = vector_of(&c.ty)?;
+    let n = n as usize;
+    Some(match &c.kind {
+        ConstKind::Aggregate(v) => v.clone(),
+        ConstKind::Splat(x) => alloc::vec![(**x).clone(); n],
+        ConstKind::Zero => alloc::vec![
+            match e {
+                Type::Int(w) => Constant::int(*w, 0),
+                t => Constant::zero(t.clone()),
+            };
+            n
+        ],
+        ConstKind::Poison => alloc::vec![Constant::poison(e.clone()); n],
+        ConstKind::Undef => alloc::vec![Constant::undef(e.clone()); n],
+        _ => return None,
+    })
+}
+
+/// Whether a scalar constant is its type's zero (LLVM's `isNullValue`).
+fn null_value(c: &Constant) -> bool {
+    match &c.kind {
+        ConstKind::Zero | ConstKind::Null => true,
+        ConstKind::Int(v) | ConstKind::Float(v) => *v == 0,
+        _ => false,
+    }
+}
+
+/// The vector of `elems` (LLVM's `ConstantVector::get`): `zeroinitializer`, `poison` or
+/// `undef` when every element is that.
+pub fn vector(ty: Type, elems: Vec<Constant>) -> Constant {
+    let first = &elems[0];
+    let all_same = elems.iter().all(|x| x == first);
+    if all_same && null_value(first) {
+        return Constant::zero(ty);
+    }
+    if all_same && is_poison(first) {
+        return Constant::poison(ty);
+    }
+    if all_same && matches!(first.kind, ConstKind::Undef) {
+        return Constant::undef(ty);
+    }
+    Constant {
+        ty,
+        kind: ConstKind::Aggregate(elems),
+    }
+}
+
+/// A vector's element `k`: poison past its end.
+pub fn extract_element(v: &Constant, k: u128) -> Option<Constant> {
+    let (n, e) = vector_of(&v.ty)?;
+    if k >= u128::from(n) {
+        return Some(Constant::poison(e.clone()));
+    }
+    elements(v)?.into_iter().nth(k as usize)
+}
+
+/// A vector with element `k` `x`: poison past its end.
+pub fn insert_element(v: &Constant, x: &Constant, k: u128) -> Option<Constant> {
+    let (n, _) = vector_of(&v.ty)?;
+    if k >= u128::from(n) {
+        return Some(Constant::poison(v.ty.clone()));
+    }
+    let mut elems = elements(v)?;
+    elems[k as usize] = x.clone();
+    Some(vector(v.ty.clone(), elems))
+}
+
+/// A constant's bits, the first element lowest (little-endian), up to 128 of them.
+fn to_bits(c: &Constant) -> Option<u128> {
+    match (&c.ty, &c.kind) {
+        (Type::Vector { .. }, _) => {
+            let w = element_bits(&c.ty)?;
+            let (n, _) = vector_of(&c.ty)?;
+            if u64::from(w) * u64::from(n) > 128 {
+                return None;
+            }
+            let mut bits = 0u128;
+            for (k, x) in elements(c)?.iter().enumerate() {
+                bits |= to_bits(x)? << (k as u32 * w);
+            }
+            Some(bits)
+        }
+        (Type::Int(_), _) => int(c).map(|x| x.1),
+        (Type::Float(_), ConstKind::Float(b)) => Some(*b),
+        (Type::Float(_), ConstKind::Zero) => Some(0),
+        _ => None,
+    }
+}
+
+/// The constant of `ty` of these bits; `None` for a NaN (whose payload a target may not keep).
+fn from_bits(ty: &Type, bits: u128) -> Option<Constant> {
+    match ty {
+        Type::Vector { .. } => {
+            let w = element_bits(ty)?;
+            let (n, e) = vector_of(ty)?;
+            if u64::from(w) * u64::from(n) > 128 {
+                return None;
+            }
+            let elems = (0..n).map(|k| from_bits(e, truncate(bits >> (k * w), w))).collect::<Option<Vec<_>>>()?;
+            Some(vector(ty.clone(), elems))
+        }
+        Type::Int(w) => Some(Constant::int(*w, truncate(bits, *w))),
+        Type::Float(k @ (FloatKind::Float | FloatKind::Double)) => {
+            let c = Constant::float(*k, bits);
+            if float(&c)?.is_nan() { None } else { Some(c) }
+        }
         _ => None,
     }
 }
