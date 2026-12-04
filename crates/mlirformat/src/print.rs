@@ -1463,11 +1463,15 @@ const ALIASED: &[(&str, &str, bool)] = &[
 /// the second `map` is `map1`)
 fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> String {
     let canonical = |t: &str| canonical_list_commas(&canonical_attr_params(&canonical_di(&llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_block_scaled(&canonical_dialect_types(&canonical_smt_bv(&canonical_constant_range(&canonical_hex_params(&canonical_fastmath(&canonical_dims(&canonical_affine(&canonical_struct_params(&canonical_locs(&canonical_pretty(&canonical_strings(&one_line(&expand(t, read, 0)))))))))))))))))))));
-    let body = canonical(text);
+    // the encoding of a `!sparse_tensor.storage_specifier<..>`: another attribute than the
+    // tensor's that prints the same (its `getNormalizedEncodingForSpecifier`), aliased apart; a
+    // mark (`\u{1}`) keeps it apart and goes before the text is returned
+    let apart = |t: String| t.replace(SPECIFIER, &format!("{SPECIFIER}\u{1}"));
+    let body = apart(canonical(text));
     // where they are first met: in the order MLIR's alias walk visits them (the generic form), else
     // as written
     let scan = match visits {
-        Some(v) => canonical(v) + &body,
+        Some(v) => apart(canonical(v)) + &body,
         None => body.clone(),
     };
     // every aliased attribute or type, by its text: (start, end, alias, is a type)
@@ -1525,7 +1529,7 @@ fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> Strin
         i += 1;
     }
     if found.is_empty() {
-        return renumber_distinct(&body);
+        return renumber_distinct(&body.replace('\u{1}', ""));
     }
     // distinct texts in first-met order, each with its depth (1 + its deepest aliased part)
     let mut texts: Vec<(&str, &str, bool, usize)> = Vec::new();
@@ -1584,8 +1588,10 @@ fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> Strin
         out.push('\n');
     }
     out.push_str(&swap(&body, None));
-    renumber_distinct(&out)
+    renumber_distinct(&out.replace('\u{1}', ""))
 }
+
+const SPECIFIER: &str = "!sparse_tensor.storage_specifier<#sparse_tensor.encoding<";
 
 /// `text` with `from` replaced by `to`; a `from` that ends in a word (`#llvm.tbaa_root`) only where
 /// the word ends there, not inside `#llvm.tbaa_root<..>`
