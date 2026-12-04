@@ -1225,6 +1225,22 @@ impl<'a, 'd> Parser<'a, 'd> {
                 properties = Some(Attribute::Dict(props));
             }
         }
+        // the properties of a default the text leaves out, as MLIR's properties start from them
+        let defaults = self.opt.defaults(&name);
+        if !defaults.is_empty() {
+            match &mut properties {
+                Some(Attribute::Dict(props)) => {
+                    for d in defaults {
+                        if !props.iter().any(|a| a.name == d.name) {
+                            props.push(d);
+                        }
+                    }
+                    props.sort_by(|a, b| a.name.cmp(&b.name));
+                }
+                Some(_) => {}
+                None => properties = Some(Attribute::Dict(defaults)),
+            }
+        }
         self.expect(":")?;
         let ty = self.fn_ty()?;
         let loc = self.opt_loc()?;
