@@ -11,6 +11,7 @@ pub struct RawBufferAtomicFAddOp<'a> {
     pub offset: ValueId,
     #[slot(soffset_ty)]
     pub soffset: ValueId,
+    #[attr(int = "i32", default = "0")]
     pub aux: Option<Attribute<'a>>,
     #[dtype(is = "vector<4xi32>")]
     pub rsrc_ty: Type<'a>,

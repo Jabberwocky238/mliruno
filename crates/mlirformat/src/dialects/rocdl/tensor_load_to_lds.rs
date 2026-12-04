@@ -30,7 +30,7 @@ pub struct TensorLoadToLDSOp<'a> {
     pub dgroup3: ValueId,
     #[slot(dgroup4_ty)]
     pub dgroup4: ValueId,
-    #[attr(name = "cachePolicy")]
+    #[attr(name = "cachePolicy", int = "i32", default = "0")]
     pub cache_policy: Option<Attribute<'a>>,
     pub alias_scopes: Option<Attribute<'a>>,
     pub noalias_scopes: Option<Attribute<'a>>,

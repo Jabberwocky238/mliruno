@@ -11,6 +11,7 @@ pub struct RawPtrBufferAtomicFaddOp<'a> {
     pub offset: ValueId,
     #[slot(soffset_ty)]
     pub soffset: ValueId,
+    #[attr(int = "i32", default = "0")]
     pub aux: Option<Attribute<'a>>,
     pub alias_scopes: Option<Attribute<'a>>,
     pub noalias_scopes: Option<Attribute<'a>>,

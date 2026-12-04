@@ -14,7 +14,7 @@ use super::*;
 pub struct FlatPrefetchOp<'a> {
     #[slot(ptr_ty)]
     pub ptr: ValueId,
-    #[attr(name = "cachePolicy")]
+    #[attr(name = "cachePolicy", int = "i32", default = "0")]
     pub cache_policy: Option<Attribute<'a>>,
     pub alias_scopes: Option<Attribute<'a>>,
     pub noalias_scopes: Option<Attribute<'a>>,

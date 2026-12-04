@@ -30,6 +30,7 @@ pub struct RawPtrBufferLoadAsyncLdsOp<'a> {
     pub soffset: ValueId,
     #[slot(offset_ty)]
     pub offset: ValueId,
+    #[attr(int = "i32", default = "0")]
     pub aux: Option<Attribute<'a>>,
     pub alias_scopes: Option<Attribute<'a>>,
     pub noalias_scopes: Option<Attribute<'a>>,

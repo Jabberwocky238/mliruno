@@ -11,6 +11,7 @@ pub struct RawBufferStoreOp<'a> {
     pub offset: ValueId,
     #[slot(soffset_ty)]
     pub soffset: ValueId,
+    #[attr(int = "i32", default = "0")]
     pub aux: Option<Attribute<'a>>,
     pub vdata_ty: Type<'a>,
     #[dtype(is = "vector<4xi32>")]
