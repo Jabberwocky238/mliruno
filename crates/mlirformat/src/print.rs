@@ -1089,7 +1089,7 @@ const ALIASED: &[(&str, &str, bool)] = &[("affine_map<", "map", false), ("affine
 /// written by it, the definitions first (by depth, types first, then by name, then as first met;
 /// the second `map` is `map1`)
 fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> String {
-    let body = canonical_affine(&expand(text, read, 0));
+    let body = canonical_llvm(&canonical_affine(&expand(text, read, 0)));
     // where they are first met: in the order MLIR's alias walk visits them (the generic form), else
     // as written
     let scan = match visits {
@@ -1417,6 +1417,143 @@ fn expand(text: &str, read: &[(String, String)], level: usize) -> String {
 }
 
 /// `i` at a `"`: the index after the string
+/// `text` with the LLVM types inside an LLVM type written without their `!llvm.` (the dialect
+/// prints its nested types bare: `!llvm.array<2 x struct<(i16, ptr)>>`), but `!llvm.ppc_fp128`; a
+/// builtin type inside one (`vector<4x!llvm.ptr>`) keeps the prefixes of its own
+fn canonical_llvm(text: &str) -> String {
+    const PREFIX: &str = "!llvm.";
+    let bytes = text.as_bytes();
+    // the identified structs that hold a type LLVM has not: their references (`struct<"foo">`) too
+    let mut foreign: Vec<&str> = Vec::new();
+    let mut at = 0;
+    while let Some(k) = text[at..].find("struct<\"") {
+        let open = at + k + "struct".len();
+        at = open + 1;
+        let (Some(end), name_end) = (angle_end(bytes, open), string_end(bytes, open + 1)) else { continue };
+        let name = &text[open + 2..name_end.saturating_sub(1).max(open + 2)];
+        if name_end < end - 1 && !llvm_compatible(&text[name_end..end - 1], &[]) && !foreign.contains(&name) {
+            foreign.push(name);
+        }
+    }
+    let mut out = String::new();
+    let (mut i, mut from) = (0, 0);
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            i = string_end(bytes, i);
+            continue;
+        }
+        let after_word = i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || b"_$.".contains(&bytes[i - 1]));
+        if !after_word && text[i..].starts_with(PREFIX) {
+            let name = i + PREFIX.len();
+            let open = name + bytes[name..].iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'_').count();
+            if bytes.get(open) == Some(&b'<')
+                && let Some(end) = angle_end(bytes, open)
+            {
+                out.push_str(&text[from..=open]);
+                out.push_str(&llvm_body(&text[open + 1..end - 1], &foreign));
+                out.push('>');
+                (i, from) = (end, end);
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out.push_str(&text[from.min(text.len())..]);
+    out
+}
+
+/// Whether the parameters of an LLVM type hold only types LLVM has (no `index`, no signed or
+/// unsigned integer, no tensor, memref, complex, tuple or other dialect's type)
+fn llvm_compatible(text: &str, foreign: &[&str]) -> bool {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            let end = string_end(bytes, i);
+            // a reference to an identified struct that holds one (the name a struct's own body starts with)
+            if (i == 0 || text[..i].ends_with("struct<")) && foreign.contains(&&text[i + 1..end.saturating_sub(1).max(i + 1)]) {
+                return false;
+            }
+            i = end;
+            continue;
+        }
+        let after_word = i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || b"_$.!".contains(&bytes[i - 1]));
+        if !after_word && bytes[i].is_ascii_alphabetic() {
+            let end = i + bytes[i..].iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'_').count();
+            let word = &text[i..end];
+            let sized = |p: &str| word.strip_prefix(p).is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()));
+            if matches!(word, "index" | "none" | "tensor" | "memref" | "complex" | "tuple") || sized("si") || sized("ui") {
+                return false;
+            }
+            i = end;
+            continue;
+        }
+        if bytes[i] == b'!' && !text[i..].starts_with("!llvm.") {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The parameters of an LLVM type, its LLVM types bare (see [`canonical_llvm`])
+fn llvm_body(text: &str, foreign: &[&str]) -> String {
+    const BUILTIN: [&str; 5] = ["vector", "tensor", "memref", "complex", "tuple"];
+    let bytes = text.as_bytes();
+    let mut out = String::new();
+    let mut i = 0;
+    let mut fresh = false;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c == b'"' {
+            let end = string_end(bytes, i).min(bytes.len());
+            out.push_str(&text[i..end]);
+            i = end;
+            continue;
+        }
+        let after_word = !fresh && i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || b"_$.".contains(&bytes[i - 1]));
+        fresh = false;
+        // `ppc_fp128` keeps its prefix (as mlir-opt 23.1.5 prints it), and so does a type that holds
+        // one LLVM has not (`struct<(index)>`: MLIR's `isCompatibleType`)
+        if !after_word && text[i..].starts_with("!llvm.") && !text[i..].starts_with("!llvm.ppc_fp128") {
+            let name = i + "!llvm.".len();
+            let open = name + bytes[name..].iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'_').count();
+            let foreign = bytes.get(open) == Some(&b'<') && angle_end(bytes, open).is_some_and(|end| !llvm_compatible(&text[open + 1..end - 1], foreign));
+            if foreign {
+                out.push_str(&text[i..name]);
+                i = name;
+            } else {
+                i = name;
+            }
+            fresh = true;
+            continue;
+        }
+        if !after_word && (c.is_ascii_alphabetic() || c == b'_') {
+            let open = i + bytes[i..].iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'_').count();
+            if bytes.get(open) == Some(&b'<')
+                && let Some(end) = angle_end(bytes, open)
+            {
+                if BUILTIN.contains(&&text[i..open]) {
+                    out.push_str(&text[i..end]);
+                } else {
+                    out.push_str(&text[i..=open]);
+                    out.push_str(&llvm_body(&text[open + 1..end - 1], foreign));
+                    out.push('>');
+                }
+                i = end;
+                continue;
+            }
+            out.push_str(&text[i..open]);
+            i = open;
+            continue;
+        }
+        let n = text[i..].chars().next().map_or(1, char::len_utf8);
+        out.push_str(&text[i..i + n]);
+        i += n;
+    }
+    out
+}
+
 fn string_end(b: &[u8], mut i: usize) -> usize {
     i += 1;
     while i < b.len() && b[i] != b'"' {
