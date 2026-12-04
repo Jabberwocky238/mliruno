@@ -142,6 +142,38 @@ impl Traits {
 }
 
 /// The traits of an op struct, written by `#[mlir::op]`
+///
+/// `#[mlir::op]` checks a declaration against the struct: an op of `SameOperandsAndResultType`
+/// takes its operands and results of one type variable, so this does not compile:
+///
+/// ```compile_fail
+/// use mlirformat::{mlir, Type, ValueId};
+///
+/// #[mlir::op("demo.add", format = "$lhs `,` $rhs attr-dict `:` type($lhs) `,` type($result)", results(result), traits(SameOperandsAndResultType))]
+/// pub struct Add<'a> {
+///     #[slot(lhs_ty)]
+///     pub lhs: ValueId,
+///     #[slot(lhs_ty)]
+///     pub rhs: ValueId,
+///     pub lhs_ty: Type<'a>,
+///     pub result: Type<'a>,
+/// }
+/// ```
+///
+/// and with one type variable it does:
+///
+/// ```
+/// use mlirformat::{mlir, Type, ValueId};
+///
+/// #[mlir::op("demo.add", format = "$lhs `,` $rhs attr-dict `:` type($result)", results(result), traits(SameOperandsAndResultType))]
+/// pub struct Add<'a> {
+///     #[slot(result)]
+///     pub lhs: ValueId,
+///     #[slot(result)]
+///     pub rhs: ValueId,
+///     pub result: Type<'a>,
+/// }
+/// ```
 pub trait OpTraits {
     const TRAITS: Traits;
 }

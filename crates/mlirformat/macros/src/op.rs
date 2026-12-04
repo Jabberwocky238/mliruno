@@ -426,6 +426,25 @@ impl OpArgs {
             let by_ref = if m.unit_prop { put.clone() } else { quote!((#key, ::mlirformat::Content::of(&self.#id)?)) };
             keys.push((key.clone(), take, put, by_ref));
         }
+        // `SameOperandsAndResultType`: the operands and results are of one type variable
+        if self.traits.iter().any(|t| t.name == "SameOperandsAndResultType") {
+            let var_of = |id: &Ident| -> String {
+                let mut at = id.clone();
+                for _ in 0..marked.len() {
+                    match marked.iter().find(|m| m.ident == at).map(|m| &m.kind) {
+                        Some(Kind::DType(Some((rule, Some(x))), _)) if rule == "eq" => at = x.clone(),
+                        _ => break,
+                    }
+                }
+                at.to_string()
+            };
+            let mut vars: Vec<String> = marked.iter().filter_map(|m| if let Kind::Slot(t, _) = &m.kind { Some(var_of(t)) } else { None }).chain(self.results.iter().map(var_of)).collect();
+            vars.sort();
+            vars.dedup();
+            if vars.len() > 1 {
+                return Err(Error::new(self.name.span(), format!("`SameOperandsAndResultType`: the operands and results take one type variable, not {}", vars.join(", "))));
+            }
+        }
         if let Some(r) = self.results.iter().find(|r| !marked.iter().any(|m| m.ident == **r && matches!(m.kind, Kind::DType(..)))) {
             return Err(Error::new(r.span(), format!("`{r}` is not a #[dtype] field")));
         }
