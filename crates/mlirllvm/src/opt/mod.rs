@@ -11,6 +11,7 @@
 //! inputs under `tests/opt/<pass>/` (`scripts/opt/expect.sh` writes the expected files).
 
 mod basicaa;
+mod declare;
 mod dom;
 mod earlycse;
 mod fold;
@@ -32,11 +33,12 @@ mod tailcallelim;
 mod uses;
 
 use alloc::boxed::Box;
+use core::cell::RefCell;
 use alloc::format;
 use alloc::vec::Vec;
 
 use crate::codegen::{Layout, OptLevel};
-use crate::ir::{ConstKind, Constant, Error, Function, Module, Op, Param, ParamAttrs, Type};
+use crate::ir::{ConstKind, Constant, Error, Function, Module, Op, Type};
 
 pub use earlycse::EarlyCse;
 pub use gvn::Gvn;
@@ -51,17 +53,47 @@ pub use tailcallelim::TailCallElim;
 
 /// What a function pass sees of the module besides its function: everything but the functions
 /// with bodies (they are being worked on, each by its own pass run); the declarations are
-/// there.
+/// there. One for each function: what its passes declare is added to the module after them.
 pub struct Context<'m> {
     pub module: &'m Module,
     /// The module's data layout (LLVM's defaults when it has none).
-    pub layout: Layout,
+    pub layout: &'m Layout,
+    /// The functions declared on the way, in the order declared.
+    declared: RefCell<Vec<Function>>,
 }
 
 impl<'m> Context<'m> {
-    pub fn new(module: &'m Module) -> Context<'m> {
-        let layout = Layout::new(module.datalayout.as_deref().unwrap_or("e"), 64, &module.types);
-        Context { module, layout }
+    /// `layout` is `module`'s ([`Context::layout_of`]).
+    pub fn new(module: &'m Module, layout: &'m Layout) -> Context<'m> {
+        Context { module, layout, declared: RefCell::new(Vec::new()) }
+    }
+
+    /// The data layout of `module`.
+    pub fn layout_of(module: &Module) -> Layout {
+        Layout::new(module.datalayout.as_deref().unwrap_or("e"), 64, &module.types)
+    }
+
+    /// Declares `f` (a declaration) in the module unless it has a function of its name, as
+    /// LLVM's `getOrInsertFunction` does when a pass first calls it: added at the module's end
+    /// after the passes on this function ran (a function pass cannot change the module), in
+    /// the order declared; the attributes after its parameters (`suffix`) are written as an
+    /// attribute group.
+    pub fn declare(&self, f: Function) {
+        if self.module.function(&f.name).is_some() {
+            return;
+        }
+        let mut declared = self.declared.borrow_mut();
+        if !declared.iter().any(|d| d.name == f.name) {
+            declared.push(f);
+        }
+    }
+
+    /// What `see` makes of the function `name`, of the module or declared on the way.
+    pub fn function<R>(&self, name: &str, see: impl FnOnce(&Function) -> R) -> Option<R> {
+        match self.module.function(name) {
+            Some(f) => Some(see(f)),
+            None => self.declared.borrow().iter().find(|d| d.name == name).map(see),
+        }
     }
 }
 
@@ -185,31 +217,58 @@ impl Pipeline<'_, '_> {
                     fs.push(f);
                 }
             }
-            {
-                let cx = Context::new(m);
-                let (cx, group) = (&cx, &group);
+            let layout = Context::layout_of(m);
+            let declared: Vec<Vec<Function>> = {
+                let (m, layout, group) = (&*m, &layout, &group);
                 let tasks: Vec<_> = fs
                     .iter_mut()
                     .map(|f| {
                         move || {
+                            let cx = Context::new(m, layout);
                             for p in group {
-                                p.run(f, cx);
+                                p.run(f, &cx);
                             }
+                            cx.declared.into_inner()
                         }
                     })
                     .collect();
-                moremath::Executor::execute(x, tasks);
-            }
+                moremath::Executor::execute(x, tasks)
+            };
             let (mut decls, mut defs) = (core::mem::take(&mut m.functions).into_iter(), fs.into_iter());
             m.functions = defined.iter().filter_map(|&d| if d { defs.next() } else { decls.next() }).collect();
+            for f in declared.into_iter().flatten() {
+                add_declaration(m, f);
+            }
             declare_intrinsics(m);
         }
     }
 }
 
+/// `f` added at the end of `m` unless it has a function of its name, its `suffix` an attribute
+/// group (one of the same attributes, or a new one).
+fn add_declaration(m: &mut Module, mut f: Function) {
+    if m.function(&f.name).is_some() {
+        return;
+    }
+    let attrs = core::mem::take(&mut f.suffix);
+    if !attrs.is_empty() {
+        let group = match m.attr_groups.iter().find(|(_, a)| **a == attrs) {
+            Some((n, _)) => n.clone(),
+            None => {
+                let n = m.attr_groups.keys().filter_map(|k| k.parse::<u32>().ok()).max().map_or(0, |n| n + 1);
+                let n = format!("{n}");
+                m.attr_groups.insert(n.clone(), attrs);
+                n
+            }
+        };
+        f.groups = alloc::vec![group];
+    }
+    m.functions.push(f);
+}
+
 /// The intrinsics the functions call that the module does not declare, declared at its end in
-/// the order the functions call them (as LLVM's `getOrInsertDeclaration` adds one when a pass
-/// first calls it: a function pass here sees the module but cannot change it).
+/// the order the functions call them: those a pass called without declaring them
+/// ([`Context::declare`]).
 fn declare_intrinsics(m: &mut Module) {
     let mut new: Vec<Function> = Vec::new();
     for f in &m.functions {
@@ -221,16 +280,12 @@ fn declare_intrinsics(m: &mut Module) {
                 continue;
             }
             let Type::Function(ft) = &c.fty else { continue };
-            new.push(Function {
-                name: name.clone(),
-                ret: ft.ret.clone(),
-                params: ft.params.iter().map(|t| Param { ty: t.clone(), attrs: ParamAttrs::default(), name: None }).collect(),
-                vararg: ft.vararg,
-                ..Function::default()
-            });
+            new.push(declare::declaration(name, ft));
         }
     }
-    m.functions.extend(new);
+    for f in new {
+        add_declaration(m, f);
+    }
 }
 
 /// `opt`'s output for a test: `input` through `pipeline` on one thread and on many (the same,

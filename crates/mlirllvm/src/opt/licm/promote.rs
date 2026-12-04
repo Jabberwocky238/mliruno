@@ -801,38 +801,8 @@ impl Promoter<'_> {
         if exit == yes { r == 0 } else { r != 0 }
     }
 
-    /// `isDereferenceableAndAlignedPointer` of `size` bytes at `p`, aligned to `align`: into a
-    /// global or an `alloca` at a constant offset.
     fn dereferenceable(&self, f: &Function, p: &Value, size: u64, align: u64) -> bool {
-        let Some((base, offset)) = basicaa::constant_offset(f, self.layout, p) else { return false };
-        if offset < 0 || !(offset as u64).is_multiple_of(align.max(1)) {
-            return false;
-        }
-        let (bytes, base_align) = match &base {
-            Value::Const(Constant { kind: ConstKind::Global(n), .. }) => {
-                let Some(g) = self.module.global(n) else { return false };
-                if g.linkage.as_deref() == Some("extern_weak") {
-                    return false;
-                }
-                let Ok(bytes) = self.layout.store_size(&g.ty) else { return false };
-                let a = g.align.or_else(|| self.layout.align(&g.ty).ok()).unwrap_or(1);
-                (bytes, a)
-            }
-            Value::Inst(i) => {
-                let Op::Alloca { elem, align: a, .. } = &f.inst(*i).op else { return false };
-                let count = match f.inst(*i).args.first() {
-                    None => 1,
-                    Some(c) => match c.as_int() {
-                        Some(n) => n as u64,
-                        None => return false,
-                    },
-                };
-                let Ok(s) = self.layout.size(elem) else { return false };
-                (s * count, a.or_else(|| self.layout.align(elem).ok()).unwrap_or(1))
-            }
-            _ => return false,
-        };
-        base_align >= align && offset as u64 + size <= bytes
+        basicaa::dereferenceable(f, self.module, self.layout, p, size, align)
     }
 
     /// LLVM's `promoteLoopAccessesToScalars` of one set's pointers.

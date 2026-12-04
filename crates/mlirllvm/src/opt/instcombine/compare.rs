@@ -481,8 +481,9 @@ impl Combiner<'_> {
         Some(icmp(p, v, Value::Const(Constant::int(w, k))))
     }
 
-    /// `zext (x <s 0)`: `x >>u (w-1)` (`transformZExtICmp`, its first case).
-    pub(super) fn zext_sign(&mut self, i: InstId) -> Option<Act> {
+    /// `zext (x <s 0)`: `x >>u (w-1)`; `sext (x <s 0)`: `x >>s (w-1)` (`transformZExtICmp`,
+    /// `transformSExtICmp`, their first cases), as extension `op`.
+    pub(super) fn ext_sign(&mut self, i: InstId, op: CastOp) -> Option<Act> {
         let c = self.arg(i, 0).as_inst()?;
         if !matches!(self.f.inst(c).op, Op::ICmp(IPred::Slt, _))
             || int_of(&self.arg(c, 1)).is_none_or(|(_, k)| k != 0)
@@ -494,8 +495,9 @@ impl Combiner<'_> {
             return None;
         };
         let name = format!("{}.lobit", value_name(self.f, &x));
+        let shift = if op == CastOp::SExt { BinOp::AShr } else { BinOp::LShr };
         let mut v = self.build(
-            Op::Bin(BinOp::LShr, Flags::default()),
+            Op::Bin(shift, Flags::default()),
             Type::Int(w),
             vec![x, Value::Const(Constant::int(w, u128::from(w - 1)))],
             &name,
@@ -504,7 +506,7 @@ impl Combiner<'_> {
         if let Type::Int(to) = ty
             && to != w
         {
-            let op = if to < w { CastOp::Trunc } else { CastOp::ZExt };
+            let op = if to < w { CastOp::Trunc } else { op };
             v = self.build(Op::Cast(op, Flags::default()), ty, vec![v], "");
         }
         Some(self.replace(i, v))

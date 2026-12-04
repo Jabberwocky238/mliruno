@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 
 use super::{Act, Combiner};
 use super::super::simplify::pure_call;
-use crate::ir::{Attr, BinOp, CastOp, ConstKind, Constant, Function, IPred, InstId, Op, Type, Value};
+use crate::ir::{Attr, BinOp, CastOp, ConstKind, Constant, Function, IPred, InstId, Op, Tail, Type, Value};
 
 /// The intrinsics whose first two arguments commute (`Commutative` in LLVM's `Intrinsics.td`).
 const COMMUTATIVE: &[&str] = &[
@@ -39,6 +39,19 @@ impl Combiner<'_> {
         }
         if changed {
             return Act::Same;
+        }
+        // the uses of a call of a `returned` argument: the argument's (getReturnedArgOperand)
+        if !self.users[i.0 as usize].is_empty()
+            && let Op::Call(c) = &self.f.inst(i).op
+            && c.tail != Tail::MustTail
+        {
+            let ty = self.f.inst(i).ty.clone();
+            let n = self.f.inst(i).args.len() - 1;
+            if let Some(k) = (0..n).find(|&k| self.param_has(i, k, "returned"))
+                && self.f.value_type(&self.arg(i, k + 1)) == ty
+            {
+                return self.replace(i, self.arg(i, k + 1));
+            }
         }
         // the arguments marked: no more
         if self.f.inst(i).op != before {
@@ -211,11 +224,9 @@ impl Combiner<'_> {
         let Value::Const(Constant { kind: ConstKind::Global(n), .. }) = &inst.args[0] else {
             return false;
         };
-        self.module
-            .functions
-            .iter()
-            .find(|g| g.name == *n)
-            .is_some_and(|g| g.params.get(k).is_some_and(|p| p.attrs.get(keyword).is_some()))
+        self.cx
+            .function(n, |g| g.params.get(k).is_some_and(|p| p.attrs.get(keyword).is_some()))
+            .unwrap_or(false)
     }
 
     fn null_defined(&self) -> bool {

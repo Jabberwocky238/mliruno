@@ -106,6 +106,9 @@ impl Combiner<'_> {
                 .any(|g| g.name == name && g.constant)
         {
             let new = callee.replacen("llvm.memmove.", "llvm.memcpy.", 1);
+            if let Op::Call(c) = &self.f.inst(i).op {
+                self.declare(&new, &c.fty);
+            }
             self.set_arg(i, 0, Value::Const(Constant::global(new)));
             return Act::Same;
         }

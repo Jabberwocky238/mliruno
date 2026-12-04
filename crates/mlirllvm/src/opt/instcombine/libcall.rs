@@ -1,21 +1,28 @@
 //! Calls of the C library in `instcombine`: an allocation's size on its result
 //! (`annotateAnyAllocSite`), and LLVM's `LibCallSimplifier`, the part of it there is: what
-//! `printf`, `puts`, `strlen`, `strcmp`, `memcmp` read marked on their arguments (`noundef`,
-//! `nonnull`, `dereferenceable`), and what of them folds to a constant or a byte loaded.
+//! `printf`, `puts`, `strlen`, `strcmp`, `memcmp`, `strcpy`, `snprintf` read marked on their
+//! arguments (`noundef`, `nonnull`, `dereferenceable`), what of them folds to a constant or a
+//! byte loaded, `strcmp` of a constant string as `memcmp`, `strcpy` of one as `llvm.memcpy`,
+//! and the fortified `__strcpy_chk` / `__snprintf_chk` as the plain functions when the object
+//! is known big enough (the functions called anew declared, as LLVM's `getOrInsertLibFunc`).
 //!
-//! Not (yet): the transformations that call a function the module may not declare (`printf` as
-//! `puts` / `putchar`, `strcmp` as `memcmp`, `memcmp` as `bcmp`), `memcmp` of constants or as
-//! one wide load, the fortified (`__*_chk`)
-//! functions, the mathematical ones, `strlen` of a `select` or of an offset into a string.
+//! Not (yet): `printf` as `puts` / `putchar`, `memcmp` as `bcmp`, `memcmp` of constants or as
+//! one wide load, the other fortified functions, `snprintf` of a format of no conversion or of
+//! `%c` / `%s` alone, the mathematical functions, `strlen` of a `select` or of an offset into
+//! a string.
 
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 
-use super::super::fold;
-use super::{Combiner, int_of};
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+
+use super::super::{basicaa, fold};
+use super::{Combiner, int_of, ones};
 use crate::ir::{
-    Attr, BinOp, CastOp, ConstKind, Constant, Flags, InstId, Op, ParamAttrs, Tail, Type, Value,
+    Attr, BinOp, Call, CastOp, ConstKind, Constant, Flags, FunctionType, InstId, Op, ParamAttrs,
+    Tail, Type, Value,
 };
 
 /// The library functions known, with their prototypes: the parameters and the result
@@ -26,6 +33,10 @@ const KNOWN: &[(&str, &str, char, bool)] = &[
     ("strlen", "P", 'S', false),
     ("strcmp", "PP", 'I', false),
     ("memcmp", "PPS", 'I', false),
+    ("strcpy", "PP", 'P', false),
+    ("snprintf", "PSP", 'I', true),
+    ("__strcpy_chk", "PPS", 'P', false),
+    ("__snprintf_chk", "PSISP", 'I', true),
 ];
 
 impl Combiner<'_> {
@@ -280,6 +291,10 @@ impl Combiner<'_> {
             }
             "strcmp" => self.strcmp(i),
             "memcmp" => self.memcmp(i),
+            "strcpy" => self.strcpy(i),
+            "snprintf" => self.snprintf(i),
+            "__strcpy_chk" => self.strcpy_chk(i),
+            "__snprintf_chk" => self.snprintf_chk(i),
             _ => None,
         }
     }
@@ -388,14 +403,207 @@ impl Combiner<'_> {
             return Some(first_byte(self, p1));
         }
         // GetStringLength: with the NUL
-        if let Some(s) = &s1 {
-            self.annotate_bytes(i, 0, s.len() as u64 + 1);
+        let (n1, n2) = (s1.map(|s| s.len() as u64 + 1), s2.map(|s| s.len() as u64 + 1));
+        if let Some(n) = n1 {
+            self.annotate_bytes(i, 0, n);
         }
-        if let Some(s) = &s2 {
-            self.annotate_bytes(i, 1, s.len() as u64 + 1);
+        if let Some(n) = n2 {
+            self.annotate_bytes(i, 1, n);
+        }
+        // memcmp of the constant string's bytes, and its NUL
+        let n = match (n1, n2) {
+            (None, Some(n)) if self.memcmp_of(i, &p1, n) => Some(n),
+            (Some(n), None) if self.memcmp_of(i, &p2, n) => Some(n),
+            _ => None,
+        };
+        if let Some(n) = n {
+            let w = self.layout.ptr_bytes as u32 * 8;
+            let fty = function(Type::Int(32), vec![Type::Ptr(0), Type::Ptr(0), Type::Int(w)], false);
+            let size = Value::Const(Constant::int(w, u128::from(n)));
+            return Some(self.emit_call(i, "memcmp", fty, vec![p1, p2, size]));
         }
         self.annotate_access(i, 0);
         self.annotate_access(i, 1);
+        None
+    }
+
+    /// LLVM's `canTransformToMemCmp`: whether `strcmp` call `i`, of a constant string of `n`
+    /// bytes and `p`, may be `memcmp` of `n` bytes: only compared with zero, `p` known to have
+    /// the bytes.
+    fn memcmp_of(&self, i: InstId, p: &Value, n: u64) -> bool {
+        self.users_of(i).iter().all(|&u| {
+            let inst = self.f.inst(u);
+            matches!(inst.op, Op::ICmp(..)) && int_of(&inst.args[1]).is_some_and(|(_, v)| v == 0)
+        }) && basicaa::dereferenceable(self.f, self.module, self.layout, p, n, 1)
+            && !self.module.fn_has(self.f, "sanitize_memory")
+    }
+
+    /// A call of the library function or intrinsic `name`, of type `fty`, before the call `i`,
+    /// the function declared (LLVM's `emitLibCall`): named after it, `tail` as `i` is
+    /// (`copyFlags`).
+    fn emit_call(&mut self, i: InstId, name: &str, fty: Type, args: Vec<Value>) -> Value {
+        self.emit_call_named(i, name, fty, args, name)
+    }
+
+    /// [`Combiner::emit_call`], the call named `value` (if not empty and not `void`).
+    fn emit_call_named(&mut self, i: InstId, name: &str, fty: Type, args: Vec<Value>, value: &str) -> Value {
+        self.declare(name, &fty);
+        let Type::Function(ft) = &fty else {
+            unreachable!("a function type")
+        };
+        let ret = ft.ret.clone();
+        let tail = match &self.f.inst(i).op {
+            Op::Call(c) => c.tail,
+            _ => Tail::None,
+        };
+        let mut all = vec![Value::Const(Constant::global(String::from(name)))];
+        all.extend(args);
+        let named = if ret == Type::Void { "" } else { value };
+        self.build(Op::Call(Call { fty, tail, ..Call::default() }), ret, all, named)
+    }
+
+    /// LLVM's `isFortifiedCallFoldable` of call `i`: whether the checks of argument `obj`, the
+    /// size of the object, are not needed, with the arguments `size` (the bytes written),
+    /// `string` (the string copied) and `flag` (which must be 0).
+    fn fortified_foldable(
+        &mut self,
+        i: InstId,
+        obj: usize,
+        size: Option<usize>,
+        string: Option<usize>,
+        flag: Option<usize>,
+    ) -> bool {
+        if let Some(k) = flag
+            && int_of(&self.arg(i, k + 1)).is_none_or(|(_, v)| v != 0)
+        {
+            return false;
+        }
+        if let Some(k) = size
+            && self.arg(i, obj + 1) == self.arg(i, k + 1)
+        {
+            return true;
+        }
+        let Some((w, o)) = int_of(&self.arg(i, obj + 1)) else {
+            return false;
+        };
+        if o == ones(w) {
+            return true;
+        }
+        if let Some(k) = string {
+            let Some(s) = self.string(&self.arg(i, k + 1)) else {
+                return false;
+            };
+            let n = s.len() as u64 + 1;
+            self.annotate_bytes(i, k, n);
+            return o >= u128::from(n);
+        }
+        if let Some(k) = size
+            && let Some((_, n)) = int_of(&self.arg(i, k + 1))
+        {
+            return o >= n;
+        }
+        false
+    }
+
+    /// LLVM's `optimizeStrpCpyChk` of `__strcpy_chk`: `strcpy` when the string fits, that
+    /// simplified at once; `__memcpy_chk` of a constant string that may not.
+    fn strcpy_chk(&mut self, i: InstId) -> Option<Value> {
+        if !self.fortified_foldable(i, 2, None, Some(1), None) {
+            // `__memcpy_chk` of the string and its NUL
+            let n = self.string(&self.arg(i, 2))?.len() as u64 + 1;
+            self.annotate_bytes(i, 1, n);
+            let w = self.layout.ptr_bytes as u32 * 8;
+            let fty = function(Type::Ptr(0), vec![Type::Ptr(0), Type::Ptr(0), Type::Int(w), Type::Int(w)], false);
+            let args = vec![self.arg(i, 1), self.arg(i, 2), Value::Const(Constant::int(w, u128::from(n))), self.arg(i, 3)];
+            return Some(self.emit_call_named(i, "__memcpy_chk", fty, args, ""));
+        }
+        let fty = function(Type::Ptr(0), vec![Type::Ptr(0), Type::Ptr(0)], false);
+        let args = vec![self.arg(i, 1), self.arg(i, 2)];
+        let call = self.emit_call(i, "strcpy", fty, args);
+        let c = call.as_inst()?;
+        match self.strcpy(c) {
+            Some(v) => {
+                self.erase(c);
+                Some(v)
+            }
+            None => Some(call),
+        }
+    }
+
+    /// LLVM's `optimizeStrCpy`: of a constant string, `llvm.memcpy` of it and its NUL.
+    fn strcpy(&mut self, i: InstId) -> Option<Value> {
+        let (dst, src) = (self.arg(i, 1), self.arg(i, 2));
+        if dst == src {
+            return Some(src);
+        }
+        self.annotate_access(i, 0);
+        self.annotate_access(i, 1);
+        let n = self.string(&src)?.len() as u64 + 1;
+        self.annotate_bytes(i, 1, n);
+        let w = self.layout.ptr_bytes as u32 * 8;
+        let (pd, ps) = (self.f.value_type(&dst), self.f.value_type(&src));
+        let (Type::Ptr(ad), Type::Ptr(as_)) = (&pd, &ps) else {
+            return None;
+        };
+        let name = format!("llvm.memcpy.p{ad}.p{as_}.i{w}");
+        let fty = function(Type::Void, vec![pd.clone(), ps.clone(), Type::Int(w), Type::Int(1)], false);
+        let size = Value::Const(Constant::int(w, u128::from(n)));
+        let args = vec![dst.clone(), src, size, Value::Const(Constant::int(1, 0))];
+        let m = self.emit_call(i, &name, fty, args).as_inst()?;
+        // mergeAttributesAndFlags: the call's attributes, the ones of a result dropped
+        let Op::Call(old) = &self.f.inst(i).op else {
+            return None;
+        };
+        let mut attrs = old.attrs.clone();
+        attrs.ret = ParamAttrs::default();
+        attrs.args.resize(2, ParamAttrs::default());
+        for a in &mut attrs.args {
+            if a.align().is_none() {
+                a.add(Attr::Align(1));
+            }
+        }
+        if let Op::Call(c) = &mut self.f.inst_mut(m).op {
+            c.attrs = attrs;
+        }
+        Some(dst)
+    }
+
+    /// LLVM's `optimizeSNPrintfChk`: `snprintf` when the size fits.
+    fn snprintf_chk(&mut self, i: InstId) -> Option<Value> {
+        if !self.fortified_foldable(i, 3, Some(1), None, Some(2)) {
+            return None;
+        }
+        let args = self.f.inst(i).args.clone();
+        let size = self.f.value_type(&args[2]);
+        let fty = function(Type::Int(32), vec![Type::Ptr(0), size, Type::Ptr(0)], true);
+        let mut new = vec![args[1].clone(), args[2].clone(), args[5].clone()];
+        new.extend(args[6..].iter().cloned());
+        Some(self.emit_call(i, "snprintf", fty, new))
+    }
+
+    /// LLVM's `optimizeSnPrintF`, the destination marked when the size is not zero. Not (yet):
+    /// what `optimizeSnPrintFString` makes of a format of no conversion, or of `%c` / `%s` of a
+    /// constant string alone: such a call is left as it is.
+    fn snprintf(&mut self, i: InstId) -> Option<Value> {
+        let n = self.f.inst(i).args.len() - 1;
+        if let Some((_, size)) = int_of(&self.arg(i, 2))
+            && size <= i32::MAX as u128
+            && let Some(fmt) = self.string(&self.arg(i, 3))
+        {
+            let unported = match (n, fmt.as_slice()) {
+                (3, f) => !f.contains(&b'%'),
+                (4, b"%c") => true,
+                (4, b"%s") => self.string(&self.arg(i, 4)).is_some(),
+                _ => false,
+            };
+            if unported {
+                return None;
+            }
+        }
+        let size = self.arg(i, 2);
+        if int_of(&size).is_some_and(|(_, v)| v != 0) || self.known(&size).one != 0 {
+            self.annotate_access(i, 0);
+        }
         None
     }
 
@@ -442,6 +650,11 @@ impl Combiner<'_> {
         }
         None
     }
+}
+
+/// The function type of `params` to `ret`.
+fn function(ret: Type, params: Vec<Type>, vararg: bool) -> Type {
+    Type::Function(Box::new(FunctionType { ret, params, vararg }))
 }
 
 /// `n` of `dereferenceable(n)`.

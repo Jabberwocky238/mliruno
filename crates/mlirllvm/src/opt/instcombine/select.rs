@@ -197,6 +197,7 @@ impl Combiner<'_> {
             params: vec![ty.clone(), ty.clone()],
             vararg: false,
         }));
+        self.declare(&name, &fty);
         let callee = Value::Const(Constant {
             ty: Type::Ptr(0),
             kind: ConstKind::Global(name),

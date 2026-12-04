@@ -39,7 +39,7 @@ impl FunctionPass for Gvn {
     }
 
     fn run(&self, f: &mut Function, cx: &Context<'_>) -> bool {
-        run(f, cx.module, &cx.layout)
+        run(f, cx.module, cx.layout)
     }
 }
 

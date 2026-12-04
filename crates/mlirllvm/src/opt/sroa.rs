@@ -39,7 +39,7 @@ impl FunctionPass for Sroa {
     }
 
     fn run(&self, f: &mut Function, cx: &Context<'_>) -> bool {
-        run(f, &cx.layout)
+        run(f, cx.layout)
     }
 }
 

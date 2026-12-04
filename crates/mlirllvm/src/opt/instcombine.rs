@@ -50,18 +50,18 @@ impl FunctionPass for InstCombine {
     }
 
     fn run(&self, f: &mut Function, cx: &Context<'_>) -> bool {
-        run(f, cx.module, &cx.layout)
+        run(f, cx)
     }
 }
 
 /// LLVM's `MaxSinkNumUsers`.
 const MAX_SINK_USERS: usize = 32;
 
-pub fn run(f: &mut Function, module: &Module, layout: &Layout) -> bool {
+fn run(f: &mut Function, cx: &Context<'_>) -> bool {
     if f.is_declaration() {
         return false;
     }
-    let mut c = Combiner::new(f, module, layout);
+    let mut c = Combiner::new(f, cx);
     let prepared = c.prepare();
     let ran = c.run();
     prepared | ran
@@ -80,10 +80,12 @@ struct Combiner<'f> {
     f: &'f mut Function,
     module: &'f Module,
     layout: &'f Layout,
+    /// Where the functions called anew are declared.
+    cx: &'f Context<'f>,
     dt: DomTree,
     /// Each instruction's users, once per use, the newest last.
     users: Vec<Vec<InstId>>,
-    /// Each argument's users at the start, once per use (some may no longer use it).
+    /// Each argument's users, once per use, the newest last (some may no longer use it).
     arg_users: Vec<Vec<InstId>>,
     block: Vec<Option<BlockId>>,
     dead: Vec<bool>,
@@ -114,7 +116,8 @@ fn ones(w: u32) -> u128 {
 }
 
 impl<'f> Combiner<'f> {
-    fn new(f: &'f mut Function, module: &'f Module, layout: &'f Layout) -> Combiner<'f> {
+    fn new(f: &'f mut Function, cx: &'f Context<'f>) -> Combiner<'f> {
+        let (module, layout) = (cx.module, cx.layout);
         let dt = DomTree::of(f);
         let n = f.insts.len();
         let mut users = vec![Vec::new(); n];
@@ -138,6 +141,7 @@ impl<'f> Combiner<'f> {
             f,
             module,
             layout,
+            cx,
             dt,
             users,
             arg_users,
@@ -219,20 +223,36 @@ impl<'f> Combiner<'f> {
     // ---- the IR, its uses kept ----
 
     fn unuse(&mut self, v: &Value, user: InstId) {
-        if let Value::Inst(d) = v {
-            let us = &mut self.users[d.0 as usize];
-            if let Some(p) = us.iter().rposition(|&u| u == user) {
-                us.remove(p);
+        let us = match v {
+            Value::Inst(d) => &mut self.users[d.0 as usize],
+            Value::Arg(k) => match self.arg_users.get_mut(*k as usize) {
+                Some(us) => us,
+                None => return,
+            },
+            Value::Const(_) => return,
+        };
+        if let Some(p) = us.iter().rposition(|&u| u == user) {
+            us.remove(p);
+        }
+    }
+
+    /// `user` a new user of `v`.
+    fn use_by(&mut self, v: &Value, user: InstId) {
+        match v {
+            Value::Inst(n) => self.users[n.0 as usize].push(user),
+            Value::Arg(k) => {
+                if let Some(us) = self.arg_users.get_mut(*k as usize) {
+                    us.push(user);
+                }
             }
+            Value::Const(_) => {}
         }
     }
 
     fn set_arg(&mut self, u: InstId, k: usize, v: Value) {
         let old = core::mem::replace(&mut self.f.inst_mut(u).args[k], v.clone());
         self.unuse(&old, u);
-        if let Value::Inst(n) = v {
-            self.users[n.0 as usize].push(u);
-        }
+        self.use_by(&v, u);
     }
 
     /// LLVM's `replaceOperand`.
@@ -313,9 +333,7 @@ impl<'f> Combiner<'f> {
         self.f.block_mut(b).insts.insert(pos, n);
         self.block[n.0 as usize] = Some(b);
         for a in self.f.inst(n).args.clone() {
-            if let Value::Inst(d) = a {
-                self.users[d.0 as usize].push(n);
-            }
+            self.use_by(&a, n);
         }
         n
     }
@@ -325,6 +343,13 @@ impl<'f> Combiner<'f> {
         let n = self.f.unique_name(base, &mut names);
         self.names = Some(names);
         n
+    }
+
+    /// `name`, of type `fty`, declared in the module, for a call made of it.
+    fn declare(&self, name: &str, fty: &Type) {
+        if let Type::Function(ft) = fty {
+            self.cx.declare(super::declare::declaration(name, ft));
+        }
     }
 
     /// A new instruction before the one visited (LLVM's `Builder`), named `name` if not empty;
@@ -1471,9 +1496,7 @@ impl<'f> Combiner<'f> {
         if us.len() == 1 && matches!(self.f.inst(us[0]).op, Op::Cast(CastOp::Trunc, _)) {
             return Act::Nothing;
         }
-        if op == CastOp::ZExt
-            && let Some(a) = self.zext_sign(i)
-        {
+        if let Some(a) = self.ext_sign(i, op) {
             return a;
         }
         let src = self.arg(i, 0);
@@ -1946,6 +1969,15 @@ mod tests {
             "instcombine",
             include_str!("../../tests/opt/instcombine/libcall.ll"),
             include_str!("../../tests/opt/instcombine/libcall.expected.ll"),
+        );
+    }
+
+    #[test]
+    fn fortified_libcalls() {
+        check(
+            "instcombine",
+            include_str!("../../tests/opt/instcombine/fortify.ll"),
+            include_str!("../../tests/opt/instcombine/fortify.expected.ll"),
         );
     }
 

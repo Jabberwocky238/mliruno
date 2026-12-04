@@ -12,7 +12,7 @@
 use alloc::vec::Vec;
 
 use crate::codegen::{Layout, Shape};
-use crate::ir::{BinOp, CastOp, ConstKind, Function, Op, Type, Value, sign_extend};
+use crate::ir::{BinOp, CastOp, ConstKind, Constant, Function, Module, Op, Type, Value, sign_extend};
 
 /// LLVM's `MaxLookupSearchDepth`.
 const MAX_LOOKUP: u32 = 6;
@@ -333,6 +333,40 @@ fn gcd(a: u64, b: u64) -> u64 {
 pub(super) fn constant_offset(f: &Function, layout: &Layout, p: &Value) -> Option<(Value, i64)> {
     let d = decompose(f, layout, p);
     d.vars.is_empty().then_some((d.base, d.offset))
+}
+
+/// `isDereferenceableAndAlignedPointer` of `size` bytes at `p`, aligned to `align`: into a
+/// global or an `alloca` at a constant offset.
+pub(super) fn dereferenceable(f: &Function, module: &Module, layout: &Layout, p: &Value, size: u64, align: u64) -> bool {
+    let Some((base, offset)) = constant_offset(f, layout, p) else { return false };
+    if offset < 0 || !(offset as u64).is_multiple_of(align.max(1)) {
+        return false;
+    }
+    let (bytes, base_align) = match &base {
+        Value::Const(Constant { kind: ConstKind::Global(n), .. }) => {
+            let Some(g) = module.global(n) else { return false };
+            if g.linkage.as_deref() == Some("extern_weak") {
+                return false;
+            }
+            let Ok(bytes) = layout.store_size(&g.ty) else { return false };
+            let a = g.align.or_else(|| layout.align(&g.ty).ok()).unwrap_or(1);
+            (bytes, a)
+        }
+        Value::Inst(i) => {
+            let Op::Alloca { elem, align: a, .. } = &f.inst(*i).op else { return false };
+            let count = match f.inst(*i).args.first() {
+                None => 1,
+                Some(c) => match c.as_int() {
+                    Some(n) => n as u64,
+                    None => return false,
+                },
+            };
+            let Ok(s) = layout.size(elem) else { return false };
+            (s * count, a.or_else(|| layout.align(elem).ok()).unwrap_or(1))
+        }
+        _ => return false,
+    };
+    base_align >= align && offset as u64 + size <= bytes
 }
 
 /// What is known of an access of `ps` bytes at `p` and one of `qs` at `q`.

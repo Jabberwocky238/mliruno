@@ -59,10 +59,10 @@ fn run(f: &mut Function, cx: &Context<'_>) -> bool {
     }
     let sinker = sink::Sinker {
         module: cx.module,
-        layout: &cx.layout,
+        layout: cx.layout,
         target: sink::Target::of(cx.module),
     };
-    let promoter = promote::Promoter { module: cx.module, layout: &cx.layout };
+    let promoter = promote::Promoter { module: cx.module, layout: cx.layout };
     for k in order(&dt, &loops) {
         if simple[k] {
             changed |= sinker.run(f, &dt, &loops, k);
