@@ -8,6 +8,8 @@ description = "What mlirpass compiles to: EmitC, SPIR-V binaries, GLSL source an
 
 [dependencies]
 mlirformat.workspace = true
+# The GLSL plugin dialect, for `target.glsl`.
+mlirglsl = { workspace = true, optional = true }
 mlirpass.workspace = true
 mlirllvm.workspace = true
 mlirbytecode.workspace = true
@@ -68,7 +70,7 @@ all-dialects = ["dialect.acc", "dialect.affine", "dialect.amdgpu", "dialect.arit
 "dialect.x86" = ["mlirllvm/dialect.x86", "dialect.memref"]
 "dialect.xegpu" = ["mlirllvm/dialect.xegpu", "dialect.xevm", "dialect.vector", "dialect.memref", "dialect.arith", "dialect.index", "dialect.scf", "dialect.gpu"]
 "dialect.xevm" = ["mlirllvm/dialect.xevm"]
-"dialect.glsl" = ["mlirllvm/dialect.glsl", "target.spirv"]
+"dialect.glsl" = ["dep:mlirglsl", "mlirllvm/dialect.glsl", "target.spirv"]
 "dialect.nir" = ["mlirllvm/dialect.nir"]
 # One feature per target. The conversions into spirv and emitc are mlirpass's; what is emitted
 # from them (SPIR-V's GLSL source, `SpirvGlsl`) is here.

@@ -3,7 +3,7 @@
 #[path = "algebraic.gen.rs"]
 mod algebraic;
 
-use mlirformat::nir::NirBase;
+use mlirnir::NirBase;
 
 /// A constant of a rule: an integer, a float (its f64 bits, as Mesa writes it) or a boolean
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

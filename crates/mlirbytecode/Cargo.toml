@@ -12,6 +12,8 @@ exclude = ["tests"]
 
 [dependencies]
 mlirformat.workspace = true
+# The GLSL source format reads into and writes from this plugin dialect.
+mlirglsl.workspace = true
 moremath = { workspace = true, features = ["alloc"] }
 
 [features]

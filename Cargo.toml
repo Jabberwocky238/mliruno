@@ -31,6 +31,8 @@ name = "bytecode"
 path = "tests/bytecode/main.rs"
 
 [dev-dependencies]
+mlirglsl = { path = "crates/mlirglsl", version = "0.1.0" }
+mlirnir = { path = "crates/mlirnir", version = "0.1.0" }
 mlirbytecode = { path = "crates/mlirbytecode" }
 moremath = { workspace = true, features = ["std"] }
 mliruno-test-dialect = { path = "tests/test_dialect" }
@@ -47,6 +49,9 @@ members = [
     "crates/mlirpass/macros",
     "crates/mlirllvm",
     "crates/mlirtarget",
+    # The dialects that are not MLIR's, as plugin crates of mlirformat.
+    "crates/mlirglsl",
+    "crates/mlirnir",
     # MLIR's `test` dialect as a plugin crate, for the tests alone (never published).
     "tests/test_dialect",
     # What the `test` dialect brings to mlirpass, as a plugin crate (never published).

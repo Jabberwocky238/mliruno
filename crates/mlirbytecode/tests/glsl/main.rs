@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use mlirbytecode::{GlslFormat, Read};
-use mlirformat::glsl::{GlslDialect, GlslStage};
+use mlirglsl::{GlslDialect, GlslStage};
 use mlirformat::{Ir, Item, MlirOpt, Module, Operation};
 
 #[path = "../common/mod.rs"]

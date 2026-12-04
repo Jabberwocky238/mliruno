@@ -4,7 +4,7 @@ mod write;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mlirformat::glsl::{GlslDialect, GlslStage};
+use mlirglsl::{GlslDialect, GlslStage};
 use mlirformat::{Dialect, Error, MlirOpt, OpInfos, Operation};
 
 use crate::{Pool, Read, Write};

@@ -8,7 +8,7 @@ use mlirformat::spirv_types::{SpirvDecoration, SpirvMember, SpirvType};
 use mlirformat::{Attribute, Dim, Error, Type};
 
 use crate::{Body, Heads, OpId, Quiet, Rewriter, Run, Symbol, pass};
-use mlirformat::glsl::{GlslGlobal, GlslLoad, GlslShader, Storage};
+use mlirglsl::{GlslGlobal, GlslLoad, GlslShader, Storage};
 use mlirformat::arith;
 
 #[pass("glsl-default-block", on = "builtin.module")]

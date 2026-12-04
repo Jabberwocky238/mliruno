@@ -1,7 +1,7 @@
 //! The nir dialect (generated from Mesa's nir_opcodes.py) reads and prints its ops as written
 
 use mlirformat::MlirOpt;
-use mlirformat::nir::NirDialect;
+use mlirnir::NirDialect;
 
 #[test]
 fn nir_round_trips() {

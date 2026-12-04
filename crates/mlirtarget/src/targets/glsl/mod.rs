@@ -9,7 +9,7 @@ pub use spirv::SpirvGlsl;
 
 use alloc::string::String;
 
-use mlirformat::glsl::GlslStage;
+use mlirglsl::GlslStage;
 use mlirformat::{Error, Item, OpId};
 
 use crate::{Body, Emit, Shift};

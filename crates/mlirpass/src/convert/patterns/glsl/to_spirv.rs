@@ -5,14 +5,15 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::str::FromStr;
-use mlirformat::{arith, glsl};
+use mlirformat::arith;
+use mlirglsl as glsl;
 
 use mlirformat::spirv_types::SpirvType;
 use mlirformat::{Attribute, Dim, Error, Op, ShapedKind, Type};
 
 use crate::patterns;
 use crate::{Attrs, Body, ConversionRewriter, Heads, OpId, Quiet, Rewriter, Symbol, ValueId};
-use mlirformat::glsl::{Builtin, BuiltinVar, GlslCall, GlslConstruct, GlslGlobal, GlslStage, Interpolation, GlslLoad, Lod, GlslShader, Storage, GlslStore, GlslTexelFetch, GlslTexture};
+use mlirglsl::{Builtin, BuiltinVar, GlslCall, GlslConstruct, GlslGlobal, GlslStage, Interpolation, GlslLoad, Lod, GlslShader, Storage, GlslStore, GlslTexelFetch, GlslTexture};
 use crate::prelude::*;
 use mlirformat::spirv;
 
@@ -916,8 +917,8 @@ impl GlslToSpirv {
         true
     }
 
-    #[convert(mlirformat::glsl::GlslDiscard)]
-    fn discard(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], _: GlslClient, _: mlirformat::glsl::GlslDiscard) -> bool {
+    #[convert(mlirglsl::GlslDiscard)]
+    fn discard(cr: &mut Cr<'_, '_, '_>, op: OpId, _: &[Vec<ValueId>], _: GlslClient, _: mlirglsl::GlslDiscard) -> bool {
         cr.replace_by(op, spirv::KillOp { ..Default::default() });
         true
     }

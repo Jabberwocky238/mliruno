@@ -7,7 +7,7 @@ use mlirformat::spirv_types::SpirvType;
 use mlirformat::{Attribute, Error, Type};
 
 use crate::{Body, Heads, OpId, Quiet, Rewriter, Symbol, pass};
-use mlirformat::glsl::{GlslGlobal, GlslShader, GlslStage, Storage};
+use mlirglsl::{GlslGlobal, GlslShader, GlslStage, Storage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Slot {

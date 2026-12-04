@@ -6,7 +6,7 @@ use mlirformat::spirv_types::SpirvType;
 use mlirformat::{ApFloat, Attribute, Const, FloatKind, Scalar, Type};
 
 use crate::{ArithToSpirv, ConversionRewriter, GlslToSpirv, ValueId};
-use mlirformat::glsl::Builtin;
+use mlirglsl::Builtin;
 use crate::prelude::*;
 use mlirformat::spirv;
 

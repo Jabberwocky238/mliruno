@@ -15,7 +15,7 @@ use mlirformat::{ApFloat, ApInt, Attribute, Const, Error, FloatKind, FunctionTyp
 
 use lex::{Lexed, Version};
 use syntax::{BinOp, BlockLayout, Decl, Expr, Item, ParamQual, Parser, Qual, SamplerDim, Scalar, Stmt, StorageQual, StructDef, Ty, UnOp};
-use mlirformat::glsl::{Builtin, BuiltinVar, Derivative, GlslCall, GlslConstruct, GlslDeriv, GlslDiscard, GlslGlobal, GlslLoad, GlslShader, GlslStage, GlslStore, GlslTexelFetch, GlslTexture, GlslTextureSize, Lod, Storage};
+use mlirglsl::{Builtin, BuiltinVar, Derivative, GlslCall, GlslConstruct, GlslDeriv, GlslDiscard, GlslGlobal, GlslLoad, GlslShader, GlslStage, GlslStore, GlslTexelFetch, GlslTexture, GlslTextureSize, Lod, Storage};
 
 use mlirformat::MlirOpt;
 

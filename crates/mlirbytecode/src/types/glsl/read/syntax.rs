@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use mlirformat::Error;
 
 use super::lex::{Punct, Tok, Token};
-use mlirformat::glsl::{Interpolation, Precision};
+use mlirglsl::{Interpolation, Precision};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scalar {

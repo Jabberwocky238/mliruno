@@ -4,25 +4,29 @@
 //! `!spirv.*` aggregate and sampler types. Not an upstream dialect: not in `MlirOpt::upstream()`,
 //! loaded with `MlirOpt::load(GlslDialect)`.
 
+#![no_std]
+
+extern crate alloc;
+
 use alloc::vec::Vec;
 
-use crate::{Attribute, RegionId, Type, ValueId, mlir};
+use mlirformat::{Attribute, RegionId, Type, ValueId, mlir};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct GlslDialect;
 
-impl crate::Dialect for GlslDialect {
+impl mlirformat::Dialect for GlslDialect {
     fn namespace(&self) -> &'static str {
         "glsl"
     }
 
-    fn ops(&self) -> Vec<crate::Template> {
+    fn ops(&self) -> Vec<mlirformat::Template> {
         GlslOps.ops()
     }
 
-    fn op_infos(&self) -> Vec<crate::OpInfo> {
-        GlslDialect::INHERENT.iter().map(|(name, inherent)| crate::OpInfo { name, traits: &[], effects: crate::Effects::Unknown, inherent }).collect()
+    fn op_infos(&self) -> Vec<mlirformat::OpInfo> {
+        GlslDialect::INHERENT.iter().map(|(name, inherent)| mlirformat::OpInfo { name, traits: &[], effects: mlirformat::Effects::Unknown, inherent }).collect()
     }
 }
 
@@ -121,10 +125,10 @@ impl BuiltinVar {
 }
 
 impl TryFrom<&str> for BuiltinVar {
-    type Error = crate::Error;
+    type Error = mlirformat::Error;
 
     fn try_from(name: &str) -> Result<Self, Self::Error> {
-        BuiltinVar::ALL.into_iter().find(|b| b.glsl() == name).ok_or_else(|| crate::Error(alloc::format!("{name} is not a GLSL built-in variable")))
+        BuiltinVar::ALL.into_iter().find(|b| b.glsl() == name).ok_or_else(|| mlirformat::Error(alloc::format!("{name} is not a GLSL built-in variable")))
     }
 }
 

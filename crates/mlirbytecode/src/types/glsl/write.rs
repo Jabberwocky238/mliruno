@@ -6,7 +6,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use mlirformat::arith::{CmpFPredicate, CmpIPredicate};
-use mlirformat::glsl::{Builtin, Derivative, GlslCall, GlslDeriv, GlslGlobal, GlslShader, GlslStage, GlslTexture, Interpolation, Lod, Precision, Storage};
+use mlirglsl::{Builtin, Derivative, GlslCall, GlslDeriv, GlslGlobal, GlslShader, GlslStage, GlslTexture, Interpolation, Lod, Precision, Storage};
 use mlirformat::spirv_types::{SpirvMember, SpirvType};
 use mlirformat::{Attribute, Const, Error, FloatKind, Operation, Scalar, Signedness, Type};
 

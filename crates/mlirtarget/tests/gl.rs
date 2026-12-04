@@ -4,7 +4,7 @@ use std::process::Command;
 
 use mlirformat::MlirOpt;
 use mlirpass::{Body, Ctx, Emit, Interfaces, PassManager};
-use mlirformat::glsl::{GlslDialect, GlslStage};
+use mlirglsl::{GlslDialect, GlslStage};
 use mlirpass::SpirvBinary;
 use mlirtarget::GlslReader;
 
