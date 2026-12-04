@@ -79,7 +79,7 @@ pub struct Const<'a> {
 }
 
 impl Scalar {
-    fn parse(lit: &str, ty: &Type<'_>) -> Option<Self> {
+    pub(crate) fn parse(lit: &str, ty: &Type<'_>) -> Option<Self> {
         let lit = lit.trim();
         if let Type::Complex(part) = ty {
             let (re, im) = lit.strip_prefix('(')?.strip_suffix(')')?.split_once(',')?;
@@ -122,7 +122,7 @@ impl Scalar {
         }
     }
 
-    fn print(self, ty: &Type<'_>) -> String {
+    pub(crate) fn print(self, ty: &Type<'_>) -> String {
         if let Some([re, im]) = self.parts() {
             let part = if let Type::Complex(p) = ty { &**p } else { ty };
             return format!("({},{})", re.print(part), im.print(part));

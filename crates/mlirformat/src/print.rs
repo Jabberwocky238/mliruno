@@ -1351,6 +1351,9 @@ fn canonical_sparse_elements(body: &str, ty: &Type<'_>) -> Option<String> {
     let inner = body.trim().strip_prefix('<')?.strip_suffix('>')?;
     let [indices, values] = top_level_split(inner)[..] else { return None };
     let scalar = |x: &str| -> Option<String> {
+        if let Some(v) = crate::Scalar::parse(x, &s.elem) {
+            return Some(v.print(&s.elem));
+        }
         Some(match &*s.elem {
             Type::Float(k) => crate::ApFloat::parse(*k, x).filter(|_| crate::ApFloat::supported(*k))?.print(),
             Type::Integer { width: 1, .. } => String::from(x),
