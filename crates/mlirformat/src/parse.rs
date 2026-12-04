@@ -2713,7 +2713,7 @@ impl Format<'_> {
                     if p.eat("<") {
                         let spelled = self.spelled();
                         for a in p.dict()? {
-                            match self.schema.field(&a.name).filter(|f| matches!(f.role, Role::Prop { .. }) && !spelled.contains(&f.name)) {
+                            match self.schema.field(&a.name).filter(|f| matches!(f.role, Role::Prop { .. }) && (!spelled.contains(&f.name) || r.attr(f).is_none())) {
                                 Some(&f) => r.set(&f, a.value.unwrap_or(Attribute::Unit)),
                                 None => return p.err(format!("`{}` is not a property of this op", a.name)),
                             }
@@ -2730,7 +2730,7 @@ impl Format<'_> {
                         false => p.opt_dict()?,
                     };
                     for a in dict {
-                        match self.schema.field(&a.name).filter(|f| matches!(f.role, Role::Prop { .. }) && !spelled.contains(&f.name)) {
+                        match self.schema.field(&a.name).filter(|f| matches!(f.role, Role::Prop { .. }) && (!spelled.contains(&f.name) || r.attr(f).is_none())) {
                             Some(&f) => r.set(&f, a.value.unwrap_or(Attribute::Unit)),
                             None => rest.push(a),
                         }
