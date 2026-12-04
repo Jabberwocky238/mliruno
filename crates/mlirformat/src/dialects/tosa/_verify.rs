@@ -85,10 +85,9 @@ impl Tosa {
         Ok(())
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// The values of a `array<i64: ..>` property (`None`: not one)
-    pub(super) fn ints(op: &Operation<'_>, name: &str) -> Option<Vec<i64>> {
-        match crate::op::prop(op, name)? {
+    pub(super) fn ints<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId, name: &str) -> Option<Vec<i64>> {
+        match ssa.op(op).prop(name)? {
             Attribute::DenseArray { values, .. } => values.iter().map(|v| v.trim().parse().ok()).collect(),
             _ => None,
         }
@@ -153,15 +152,15 @@ impl Tosa {
         }
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// `tosa.gather` and `tosa.scatter`'s checks of their dimensions
-    pub(super) fn gather_scatter(op: &Operation<'_>) -> Result<(), String> {
-        let ins = &op.ty.inputs;
+    pub(super) fn gather_scatter<'a, O: crate::Registry<'a>>(ssa: &mlircontext::SSA<'a, O>, op: mlircontext::OpId) -> Result<(), String> {
+        let ins: Vec<Type<'_>> = ssa.operands(op).iter().map(|v| ssa.value_type(*v).clone()).collect();
+        let results: Vec<Type<'_>> = ssa.results(op).iter().map(|v| ssa.value_type(*v).clone()).collect();
         let dim = |t: Option<&Type<'_>>, i: usize| t.and_then(Self::dims).and_then(|d| d.get(i).copied());
         let ranked = |t: Option<&Type<'_>>| t.and_then(Self::dims).is_some_and(|d| d.len() >= 2);
-        let outs = op.ty.results.first();
+        let outs = results.first();
         let mismatch = |what: &str, i: usize, n: i64, got: i64| format!("requires {what} dimension {i} to have size {n}, got {got}");
-        if op.name == "tosa.gather" {
+        if ssa.name(op) == "tosa.gather" {
             let (values, indices) = (ins.first(), ins.get(1));
             let (mut n, mut w, c) = (dim(values, 0).flatten(), None, dim(values, 2).flatten());
             if ranked(indices) {
@@ -213,27 +212,23 @@ impl Tosa {
         Ok(())
     }
 
-    #[cfg(any())] // phase 4 2c: gated, still on the old Operation; to move onto the SSA
     /// `verifyVariableOpErrorIf`: the `tosa.variable` of the name, in the nearest symbol table,
     /// and its element type
-    pub(super) fn variable(v: &VerifyCx<'_, '_>, op: &Operation<'_>) -> Result<(), String> {
-        let Some(ir) = v.ir() else { return Ok(()) };
+    pub(super) fn variable<'a, O: crate::Registry<'a>>(v: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), String> {
+        let ssa = v.ssa();
         // (a `SymbolNameAttr`: a string)
-        let wanted = match crate::op::prop(op, "name") {
+        let name = ssa.op(op).prop("name");
+        let wanted = match &name {
             Some(Attribute::Str { lit, .. }) => lit.trim_matches('"'),
             Some(Attribute::SymbolRef(name)) => name.last().map_or("", |n| n.trim_matches('"')),
             _ => return Ok(()),
         };
-        let is = |o: &&Operation<'_>| o.name == "tosa.variable" && matches!(crate::op::prop(o, "sym_name"), Some(Attribute::Str { lit, .. }) if lit.trim_matches('"') == wanted);
-        // the nearest symbol table: an op's, or the implicit module
-        let found = match v.parents().iter().rev().find(|p| v.opt().traits(&p.name).is_some_and(|t| t.set.symbol_table)) {
-            Some(table) => table.regions.iter().flat_map(|r| ir.blocks(*r)).flat_map(|b| &ir.node(*b).ops).find(is),
-            None => v.top_ops().find(is),
-        };
-        let Some(var) = found else { return Err(format!("'{wanted}' has not been declared by 'tosa.variable'")) };
-        let (what, t) = if op.name == "tosa.variable_read" { ("output1", op.ty.results.first()) } else { ("input1", op.ty.inputs.first()) };
-        if let (Some(Attribute::Type(elem)), Some(Type::Shaped(s))) = (crate::op::prop(var, "type"), t)
-            && *s.elem != *elem
+        // the nearest symbol table's `tosa.variable` of that name
+        let Some(var) = v.nearest_symbol(wanted).filter(|o| ssa.name(*o) == "tosa.variable") else { return Err(format!("'{wanted}' has not been declared by 'tosa.variable'")) };
+        let (what, t) = if ssa.name(op) == "tosa.variable_read" { ("output1", ssa.results(op).first()) } else { ("input1", ssa.operands(op).first()) };
+        let t = t.map(|v| ssa.value_type(*v));
+        if let (Some(Attribute::Type(elem)), Some(Type::Shaped(s))) = (ssa.op(var).prop("type"), t)
+            && *s.elem != elem
         {
             return Err(format!("require same element type for '{what}' ({}) and the input tensor ({elem})", s.elem));
         }

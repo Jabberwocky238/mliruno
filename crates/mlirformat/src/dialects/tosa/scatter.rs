@@ -124,7 +124,7 @@ impl<'a> crate::VerifyOp<'a> for ScatterOp<'a> {
                             _ => None,
                         }
                     }
-            Rules::gather_scatter(op)?;
+            Rules::gather_scatter(v.ssa(), op)?;
             Ok(())
         })
     }

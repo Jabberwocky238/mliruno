@@ -130,7 +130,7 @@ impl<'a> crate::VerifyOp<'a> for RowGatherOp<'a> {
             let (ins, out) = (&__inputs, __outputs.first());
             let dims = |i: usize| ins.get(i).and_then(Rules::dims);
             // values (one or two for the block-scaled), indices, row_count
-            let k = if v.ssa().name(op) == "tosa.row_gather" { 1 } else { crate::op::operand_group(v, op, "values").unwrap_or(1) };
+            let k = if v.ssa().name(op) == "tosa.row_gather" { 1 } else { v.ssa().spec(op).operands.iter().position(|g| g.name == "values").map(|k| v.ssa().operand_group(op, k).len()).unwrap_or(1) };
             let bs = crate::Op::prop(self, "block_size").as_ref().map(|a| a.to_string()).and_then(|t| t.rsplit("BLOCK_SIZE_").next().and_then(|n| n.trim_end_matches('>').trim().parse::<i64>().ok())).unwrap_or(1);
             if v.ssa().name(op) == "tosa.row_gather_block_scaled" {
                 if k == 1 && bs != 1 {

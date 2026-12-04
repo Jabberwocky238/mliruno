@@ -76,7 +76,7 @@ impl<'a> crate::VerifyOp<'a> for TransposeOp<'a> {
         cx.check(|v, op| {
             let __inputs: alloc::vec::Vec<crate::Type<'_>> = v.ssa().operands(op).iter().map(|x| v.ssa().value_type(*x).clone()).collect();
             let input = __inputs.first().filter(|_| __inputs.len() == v.ssa().operands(op).len());
-            if let (Some(r), Some(perms)) = (input.and_then(Rules::rank), Rules::ints(op, "perms"))
+            if let (Some(r), Some(perms)) = (input.and_then(Rules::rank), Rules::ints(v.ssa(), op, "perms"))
                 && perms.len() != r
             {
                 return Err(format!("expected perms attribute to have size {r} (input rank) but got size {}", perms.len()));

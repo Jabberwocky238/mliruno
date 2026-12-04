@@ -83,7 +83,7 @@ impl<'a> crate::VerifyOp<'a> for ReshapeBlockScaledOp<'a> {
                             _ => None,
                         }
                     }
-            if crate::op::operand_groups(v, op).and_then(|g| g.first().copied()) == Some(0) {
+            if Some((0..v.ssa().spec(op).operands.len()).map(|k| v.ssa().operand_group(op, k).len()).collect::<alloc::vec::Vec<usize>>()).and_then(|g| g.first().copied()) == Some(0) {
                 return Err("requires at least one input".into());
             }
             Ok(())
