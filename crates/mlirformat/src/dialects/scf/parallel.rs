@@ -60,6 +60,7 @@ use mlircontext::OperationState;
 /// Generic form only (custom C++ syntax).
 #[mlir::op(
     "scf.parallel",
+    verifier,
     custom,
     results(results),
     traits(
@@ -131,6 +132,31 @@ impl<'a> Parse<'a> for ParallelOp<'a> {
         let parts = ParallelOpParts { lower_bound: lbs, upper_bound: ubs, step: steps, init_vals: inits, region, lower_bound_ty: Type::Index, upper_bound_ty: Type::Index, step_ty: Type::Index, init_vals_ty: results.clone(), results };
         let state = ParallelOp::state(p, parts, attrs, loc);
         Ok((op, state))
+    }
+}
+
+impl<'a> crate::VerifyOp<'a> for ParallelOp<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            // one step or more (`ParallelOp::verify`)
+            if ParallelOp::step(ssa, op).is_empty() {
+                return Err("needs at least one tuple element for lowerBound, upperBound and step".into());
+            }
+            // as many results as reductions (its `scf.reduce`'s regions) and inits
+            let results = ssa.results(op).len();
+            if let Some(&r) = ssa.regions(op).first()
+                && let Some(reduce) = ssa.blocks(r).first().and_then(|b| ssa.last_op(*b)).filter(|o| ssa.name(*o) == "scf.reduce")
+                && ssa.regions(reduce).len() != results
+            {
+                return Err(alloc::format!("expects number of results: {results} to be the same as number of reductions: {}", ssa.regions(reduce).len()));
+            }
+            let inits = ParallelOp::init_vals(ssa, op).len();
+            if inits != results {
+                return Err(alloc::format!("expects number of results: {results} to be the same as number of initial values: {inits}"));
+            }
+            Ok(())
+        })
     }
 }
 

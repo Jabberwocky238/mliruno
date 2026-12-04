@@ -5,6 +5,7 @@ use mlircontext::OperationState;
 
 #[mlir::op(
     "scf.for",
+    verifier,
     custom,
     results(results),
     traits(
@@ -136,6 +137,19 @@ impl<'a> Parse<'a> for For<'a> {
         let op = For { unsigned_cmp: __unsigned_cmp, ..Default::default() };
         let state = For::state(p, ForParts { lower_bound: __lower_bound, upper_bound: __upper_bound, step: __step, init_args: __init_args, region: __region, lower_bound_ty: __lower_bound_ty, results: __results }, __attrs, __loc);
         Ok((op, state))
+    }
+}
+
+impl<'a> crate::VerifyOp<'a> for For<'a> {
+    fn verify<O: crate::Registry<'a>>(&self, cx: &crate::VerifyCx<'_, 'a, O>, op: mlircontext::OpId) -> Result<(), crate::Invalid> {
+        cx.check(|v, op| {
+            let ssa = v.ssa();
+            // as many inits as results
+            if For::init_args(ssa, op).len() != ssa.results(op).len() {
+                return Err("mismatch in number of loop-carried values and defined values".into());
+            }
+            Ok(())
+        })
     }
 }
 
