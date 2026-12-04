@@ -1,7 +1,7 @@
 //! SPIR-V: the binary `SpirvWriter` writes (`spirv.module` ⇒ words, as `mlir-translate
-//! --serialize-spirv` does) and `SpirvReader` reads back, and the grammar tables both use.
+//! --serialize-spirv` does), and the grammar tables it uses. One way: reading SPIR-V back is not
+//! in this crate.
 
-mod read;
 mod write;
 #[path = "tables.gen.rs"]
 mod tables;
@@ -11,7 +11,6 @@ use alloc::vec::Vec;
 
 use mlirformat::Attribute;
 
-pub use read::SpirvReader;
 pub use write::SpirvWriter;
 
 pub struct Avail<'t> {

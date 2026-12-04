@@ -1,16 +1,12 @@
-//! SPIR-V: reading, writing and reading then writing as `mlir-translate` does, and writing as GLSL
+//! SPIR-V binaries written as `mlir-translate --serialize-spirv` (23.1.5) writes them
 
 use std::path::{Path, PathBuf};
 
-#[path = "../common/mod.rs"]
-mod common;
-mod read;
-mod roundtrip;
 mod write;
 
-/// `tests/spirv/fixtures/<name>`
+/// `tests/spirv_serialize/fixtures/<name>`
 fn fixtures(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/spirv/fixtures").join(name)
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/spirv_serialize/fixtures").join(name)
 }
 
 /// The workspace corpus's SPIR-V chunks (`tests/corpus/spirv/<name>.in.mlir`), each in generic form

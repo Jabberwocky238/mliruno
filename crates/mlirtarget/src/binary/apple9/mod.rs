@@ -12,7 +12,7 @@ use crate::dialects::apple9::{APPLE9_GPRS, Apple9Kernel, Apple9Op};
 use crate::dialects::isa::ShaderStage;
 use mlirformat::{Attribute, Error, NamedAttr, Op, Operation};
 
-use mlirbytecode::{Pool, Write};
+use crate::{Pool, Write};
 use mlirformat::numbering::OpId;
 use mlirformat::{Index, Ir};
 

@@ -2,7 +2,7 @@ use alloc::boxed::Box;
 use alloc::format;
 use alloc::vec::Vec;
 
-use mlirformat::{Error, Ir, Module, Operation};
+use mlirformat::{Error, Ir, Operation};
 use moremath::Executor;
 
 /// The thread pool a format runs its work on: any moremath `Executor`, the same pools
@@ -26,55 +26,35 @@ impl<X: Executor + Sync> Pool for X {
     }
 }
 
-/// Reading a format: the op some bytes hold. A crate outside mlirbinary implements it for its own
-/// format and hands it to `Binaries::reads`, the way a dialect goes to mlirformat's `MlirOpt::load`.
-pub trait Read: Send + Sync {
-    /// The format's name ("spirv")
-    fn name(&self) -> &'static str;
-
-    /// Whether `bytes` are in this format (its magic number); `Binaries::read` asks each reader
-    fn recognizes(&self, bytes: &[u8]) -> bool;
-
-    /// The op `bytes` hold (a module of it alone), work spread over `pool`
-    fn read(&self, bytes: &[u8], pool: &dyn Pool) -> Result<Module<'static>, Error>;
-}
-
 /// Writing a format: an op (the format's root op, a `spirv.module`, a GPU's kernel) as bytes
 pub trait Write: Send + Sync {
-    /// The format's name, the one `Binaries::write` takes ("spirv")
+    /// The format's name, the one `Writers::write` takes ("spirv")
     fn name(&self) -> &'static str;
 
     /// `op` (whose regions are `ir`'s) as bytes, work spread over `pool`
     fn write(&self, ir: &Ir<'_>, op: &Operation<'_>, pool: &dyn Pool) -> Result<Vec<u8>, Error>;
 }
 
-/// The formats a program reads and writes, loaded one by one; nothing is global.
+/// The formats a program writes, added one by one; nothing is global.
 #[derive(Default)]
-pub struct Binaries {
-    readers: Vec<Box<dyn Read>>,
+pub struct Writers {
     writers: Vec<Box<dyn Write>>,
 }
 
-impl Binaries {
+impl Writers {
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Every format this crate has
+    /// Every format this crate writes
     pub fn builtin() -> Self {
         let mut b = Self::new();
-        b.reads(crate::SpirvReader::default()).writes(crate::SpirvWriter::default());
-        b.reads(crate::BytecodeFormat::default()).writes(crate::BytecodeFormat::default());
-        b.reads(crate::LlvmIrFormat::default()).writes(crate::LlvmIrFormat::default());
-        b.reads(crate::LlvmBitcodeFormat::default()).writes(crate::LlvmBitcodeFormat::default());
+        #[cfg(feature = "target.spirv")]
+        b.writes(crate::SpirvWriter::default()).writes(crate::SpirvGlsl);
+        b.writes(crate::LlvmIrFormat);
+        #[cfg(feature = "target.gpu")]
+        b.writes(crate::binary::Apple9Writer).writes(crate::binary::AgxWriter).writes(crate::binary::Rdna2Writer);
         b
-    }
-
-    /// Adds `reader`, replacing one of the same name
-    pub fn reads(&mut self, reader: impl Read + 'static) -> &mut Self {
-        self.readers.retain(|f| f.name() != reader.name());
-        self.readers.push(Box::new(reader));
-        self
     }
 
     /// Adds `writer`, replacing one of the same name
@@ -84,26 +64,17 @@ impl Binaries {
         self
     }
 
-    pub fn reader(&self, name: &str) -> Option<&dyn Read> {
-        self.readers.iter().find(|f| f.name() == name).map(|f| &**f)
-    }
-
     pub fn writer(&self, name: &str) -> Option<&dyn Write> {
         self.writers.iter().find(|f| f.name() == name).map(|f| &**f)
     }
 
-    /// The formats read, then those written
-    pub fn names(&self) -> (Vec<&'static str>, Vec<&'static str>) {
-        (self.readers.iter().map(|f| f.name()).collect(), self.writers.iter().map(|f| f.name()).collect())
+    /// The formats written
+    pub fn names(&self) -> Vec<&'static str> {
+        self.writers.iter().map(|f| f.name()).collect()
     }
 
     /// `op` in format `name`, on the threads of `x`
     pub fn write<X: Executor + Sync>(&self, name: &str, ir: &Ir<'_>, op: &Operation<'_>, x: &X) -> Result<Vec<u8>, Error> {
         self.writer(name).ok_or_else(|| Error(format!("no writer for format {name}")))?.write(ir, op, x)
-    }
-
-    /// Reads `bytes` with the first reader that recognizes them, on the threads of `x`
-    pub fn read<X: Executor + Sync>(&self, bytes: &[u8], x: &X) -> Result<Module<'static>, Error> {
-        self.readers.iter().find(|f| f.recognizes(bytes)).ok_or_else(|| Error(format!("no reader recognizes these {} bytes", bytes.len())))?.read(bytes, x)
     }
 }

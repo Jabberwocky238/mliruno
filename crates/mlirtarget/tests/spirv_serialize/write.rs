@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use mlirbytecode::{Binaries, Read, SpirvReader};
+use mlirtarget::Writers;
 use mlirformat::{Ir, MlirOpt, Operation};
 
 fn dir() -> PathBuf {
@@ -20,7 +20,7 @@ fn writes_as_mlir_translate() {
     let filter = std::env::var("FILTER").ok();
     let mut stems: Vec<String> = fs::read_dir(dir()).unwrap().filter_map(|e| e.ok()?.file_name().into_string().ok()?.strip_suffix(".spv").filter(|s| !s.ends_with(".rt")).map(str::to_owned)).collect();
     stems.sort();
-    let binaries = Binaries::builtin();
+    let writers = Writers::builtin();
     let (mut exact, mut failed) = (0, Vec::new());
     for stem in stems.iter().filter(|s| filter.as_deref().is_none_or(|f| s.contains(f))) {
         let want = fs::read(dir().join(format!("{stem}.spv"))).unwrap();
@@ -28,7 +28,7 @@ fn writes_as_mlir_translate() {
         let got = opt.parse(&text).map_err(|e| e.to_string()).and_then(|m| {
             let ops: Vec<Operation<'_>> = m.ops().cloned().collect();
             let module = find(&m.ir, &ops).ok_or("no spirv.module")?;
-            binaries.write("spirv", &m.ir, module, &moremath::ThreadSingle).map_err(|e| e.0)
+            writers.write("spirv", &m.ir, module, &moremath::ThreadSingle).map_err(|e| e.0)
         });
         match got {
             Ok(got) if got == want => exact += 1,
@@ -40,7 +40,7 @@ fn writes_as_mlir_translate() {
                 }
                 let word = |b: &[u8], i: usize| b.get(i * 4..i * 4 + 4).map(|w| u32::from_le_bytes(w.try_into().unwrap()));
                 let at = (0..).find(|i| word(&got, *i) != word(&want, *i)).unwrap();
-                failed.push(format!("{stem}: word {at}: mlir-translate {:08x?}, mlirbinary {:08x?} ({} vs {} words)", word(&want, at), word(&got, at), want.len() / 4, got.len() / 4));
+                failed.push(format!("{stem}: word {at}: mlir-translate {:08x?}, mlirtarget {:08x?} ({} vs {} words)", word(&want, at), word(&got, at), want.len() / 4, got.len() / 4));
             }
             Err(e) => failed.push(format!("{stem}: {e}")),
         }
@@ -52,5 +52,4 @@ fn writes_as_mlir_translate() {
     for f in &failed {
         eprintln!("  {f}");
     }
-    assert!(SpirvReader::default().recognizes(&fs::read(dir().join(format!("{}.spv", stems[0]))).unwrap()));
 }

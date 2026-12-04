@@ -12,7 +12,6 @@ use mlirformat::spirv_types::{SpirvDecoration, SpirvType};
 use mlirformat::{Attribute, Const, Error, FloatKind, NamedAttr, Scalar, ShapedKind, Signedness, Type};
 
 use super::{Arg, AttrKind, Code, EnumSpec, Group, OpSpec};
-use super::SpirvReader;
 use crate::{Pool, Write};
 use mlirformat::Index;
 use mlirformat::numbering::{BlockId, OpId, ValueId};
@@ -50,7 +49,7 @@ impl SpirvWriter {
 
 impl Write for SpirvWriter {
     fn name(&self) -> &'static str {
-        SpirvReader::NAME
+        "spirv"
     }
 
     fn write(&self, ir: &mlirformat::Ir<'_>, op: &Operation<'_>, _pool: &dyn Pool) -> Result<Vec<u8>, Error> {

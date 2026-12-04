@@ -12,7 +12,7 @@ pub struct Fixtures;
 
 impl Fixtures {
     pub fn dir() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../mlirpass/tests/fixtures")
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/mlirpass/tests/fixtures")
     }
 
     pub fn runs() -> Vec<Run> {
@@ -32,7 +32,7 @@ impl Fixtures {
     /// The workspace's upstream corpus (`tests/corpus`): `generic/` (mlir-opt's generic form of
     /// each upstream test file) and `spirv/` (the SPIR-V chunks that serialize)
     pub fn corpus() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus")
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus")
     }
 
     /// The input of a run (`<name>.<k>`) or a Vulkan test (`<name>`): its own `.in.mlir`, or, where

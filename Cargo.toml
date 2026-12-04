@@ -17,6 +17,7 @@ mlirpass = { path = "crates/mlirpass", version = "0.16.0", default-features = fa
 mlirllvm = { version = "=0.1.0", default-features = false }
 # The command line's export (`translate`); a library user takes mlirtarget itself.
 mlirtarget = { path = "crates/mlirtarget", version = "0.1.0", default-features = false, optional = true }
+moremath = { version = "=0.2.3", default-features = false, optional = true }
 
 # The command line's global allocator: glibc malloc fragments on the exact-length lists the parser
 # allocates. The library leaves the allocator to the program that links it.
@@ -34,7 +35,7 @@ all-targets = ["mlirllvm/all-targets"]
 "target.aarch64" = ["mlirllvm/target.aarch64"]
 # The command line (`src/main.rs`): `mliruno opt` (mlir-opt) and `mliruno translate`
 # (mlir-translate), with jemalloc as its allocator (not on MSVC).
-cli = ["std", "dep:mlirtarget", "mlirtarget/std", "mlirtarget/all-targets", "dep:tikv-jemallocator"]
+cli = ["std", "dep:moremath", "moremath/std", "dep:mlirtarget", "mlirtarget/std", "mlirtarget/all-targets", "dep:tikv-jemallocator"]
 
 [[bin]]
 name = "mliruno"
@@ -57,6 +58,7 @@ required-features = ["cli", "all-dialects"]
 [dev-dependencies]
 moremath = { version = "=0.2.3", default-features = false, features = ["std"] }
 mliruno-test-dialect = { path = "tests/test_dialect" }
+mliruno-test-passes = { path = "tests/test_passes" }
 
 [workspace]
 resolver = "3"

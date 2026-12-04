@@ -7,7 +7,7 @@ use core::fmt::Write as _;
 use mlirformat::spirv_types::{SpirvMember, SpirvType};
 use mlirformat::{ApFloat, Attribute, Const, Error, FloatKind, Scalar, ShapedKind, Signedness, Type};
 
-use mlirbytecode::EnumSpec;
+use crate::EnumSpec;
 use mlirformat::numbering::{BlockId, OpId, ValueId};
 use mlirformat::{Index, Ir};
 use mlirformat::Operation;

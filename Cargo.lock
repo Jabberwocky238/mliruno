@@ -241,6 +241,7 @@ dependencies = [
  "mlirpass 0.16.0",
  "mlirtarget",
  "mliruno-test-dialect",
+ "mliruno-test-passes",
  "moremath 0.2.3 (registry+https://github.com/rust-lang/crates.io-index)",
  "tikv-jemallocator",
 ]

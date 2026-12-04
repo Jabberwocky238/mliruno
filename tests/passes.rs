@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use common::Fixtures;
 use mlirformat::MlirOpt;
-use mlirpass::{Body, Ctx, Invocation};
+use mlirpass::{Body, Ctx, Interfaces, Invocation};
 
 const FLOOR: usize = 7616;
 
@@ -42,7 +42,7 @@ fn first_diff(a: &str, b: &str) -> String {
 fn passes() {
     // the upstream dialects, passes and interfaces, and the `test` dialect's plugin
     let test = mliruno_test_passes::TestPasses;
-    let (mut opt, mut passes, mut interfaces) = (MlirOpt::upstream(), mlirtarget::passes(), mlirtarget::interfaces());
+    let (mut opt, mut passes, mut interfaces) = (MlirOpt::upstream(), mlirpass::passes(), Interfaces::upstream());
     mlirpass::Registry { format: &mut opt, passes: &mut passes, interfaces: &mut interfaces }.plugin(&test);
     let ctx = Ctx::new(&opt, &interfaces);
     let pool = moremath::ThreadMulti::default();

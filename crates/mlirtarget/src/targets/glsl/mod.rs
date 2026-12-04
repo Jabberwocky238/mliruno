@@ -4,18 +4,18 @@ mod spirv;
 
 pub use spirv::SpirvGlsl;
 
-use alloc::string::String;
+use alloc::vec::Vec;
 
-use mlirformat::{Error, Item, OpId};
+use mlirformat::{Error, Ir, Operation};
 
-use crate::{Body, Emit};
+use crate::{Pool, Write};
 
-impl Emit for SpirvGlsl {
-    type Output = String;
+impl Write for SpirvGlsl {
+    fn name(&self) -> &'static str {
+        "glsl"
+    }
 
-    fn emit<X: moremath::Executor + Sync>(&self, body: &Body<'_>, op: OpId, x: &X) -> Result<String, Error> {
-        let m = body.operation(op, x);
-        let Some(Item::Op(o)) = m.items.first() else { return Err(Error::from("glsl: no op to write")) };
-        SpirvGlsl::text(&m.ir, o)
+    fn write(&self, ir: &Ir<'_>, op: &Operation<'_>, _pool: &dyn Pool) -> Result<Vec<u8>, Error> {
+        Ok(SpirvGlsl::text(ir, op)?.into_bytes())
     }
 }

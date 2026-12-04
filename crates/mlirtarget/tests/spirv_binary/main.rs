@@ -1,4 +1,4 @@
-//! A `spirv.module` written as GLSL (reading and writing SPIR-V binaries is mlirbytecode's, tested there)
+//! A `spirv.module` written as GLSL (SPIR-V binaries are tested in `spirv_serialize`)
 
 use std::path::{Path, PathBuf};
 

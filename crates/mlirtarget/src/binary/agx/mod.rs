@@ -11,7 +11,7 @@ use crate::dialects::agx::{AGX, AgxKernel, Usc, UscKind};
 use crate::dialects::isa::{IsaInt, ShaderStage};
 use mlirformat::{Attribute, Error, NamedAttr, Op, Operation};
 
-use mlirbytecode::{Pool, Write};
+use crate::{Pool, Write};
 use mlirformat::numbering::OpId;
 use mlirformat::{Index, Ir};
 use crate::binary::image::{ImageTarget, Pack};
