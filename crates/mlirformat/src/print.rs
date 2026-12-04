@@ -1252,12 +1252,20 @@ fn canonical_value<'a>(a: &Attribute<'a>) -> Attribute<'a> {
 
 fn canonical_attr<'a>(a: &Attribute<'a>) -> Attribute<'a> {
     match a {
-        // an element's `: i64` MLIR elides (`AttrTypeElision::May`)
+        // an element's `: i64` and `: f64` MLIR elides (`AttrTypeElision::May`), a float's where it
+        // is not written in hex; an untyped float is an f64
         Attribute::Array(xs) => Attribute::Array(
             xs.iter()
-                .map(|x| match canonical_attr(x) {
-                    Attribute::Int { lit, ty: Some(Type::Integer { width: 64, signedness: Signedness::Signless }) } => Attribute::Int { lit, ty: None },
-                    x => x,
+                .map(|x| {
+                    let x = match x {
+                        Attribute::Float { lit, ty: None } => Attribute::Float { lit: lit.clone(), ty: Some(Type::Float(FloatKind::F64)) },
+                        x => x.clone(),
+                    };
+                    match canonical_attr(&x) {
+                        Attribute::Int { lit, ty: Some(Type::Integer { width: 64, signedness: Signedness::Signless }) } => Attribute::Int { lit, ty: None },
+                        Attribute::Float { lit, ty: Some(Type::Float(FloatKind::F64)) } if !lit.starts_with("0x") && !lit.starts_with("-0x") => Attribute::Float { lit, ty: None },
+                        x => x,
+                    }
                 })
                 .collect(),
         ),
