@@ -33,6 +33,7 @@ use super::*;
 /// Generic form only (directive `custom<GEPIndices>`).
 #[mlir::op(
     "llvm.getelementptr",
+    custom,
     results(res),
     traits(
         AlwaysSpeculatableImplTrait,
@@ -81,6 +82,116 @@ pub struct GEPOp<'a> {
     pub base_ty: Type<'a>,
     pub dynamic_indices_ty: Vec<Type<'a>>,
     pub res: Type<'a>,
+}
+
+/// The text of `noWrapFlags`: `inbounds`, `nusw`, `inbounds_flag`, `nuw`, joined by `|`
+fn gep_flags(v: i64) -> alloc::string::String {
+    let mut parts = alloc::vec::Vec::new();
+    match v & (GEP_INBOUNDS_FLAG | GEP_NUSW) {
+        3 => parts.push("inbounds"),
+        GEP_NUSW => parts.push("nusw"),
+        GEP_INBOUNDS_FLAG => parts.push("inbounds_flag"),
+        _ => {}
+    }
+    if v & GEP_NUW != 0 {
+        parts.push("nuw");
+    }
+    parts.join("|")
+}
+
+/// `llvm.getelementptr flags %base[%i, 1] {..} : (ptr, i64) -> ptr, elem`
+impl<'a> crate::Parse<'a> for GEPOp<'a> {
+    fn parse<O: crate::Registry<'a>>(p: &mut crate::Parser<'a, '_, O>) -> crate::R<(Self, mlircontext::OperationState<'a>)> {
+        let mut flags = 0i64;
+        while { p.ws(); p.peek() } != Some(b'%') {
+            flags |= match p.ident()? {
+                "inbounds" => GEP_INBOUNDS_FLAG | GEP_NUSW,
+                "inbounds_flag" => GEP_INBOUNDS_FLAG,
+                "nusw" => GEP_NUSW,
+                "nuw" => GEP_NUW,
+                "none" => 0,
+                other => return p.err(alloc::format!("unknown getelementptr flag {other}")),
+            };
+            p.eat("|");
+        }
+        let base = p.value()?;
+        p.expect("[")?;
+        let items = p.list("]", |p| {
+            if { p.ws(); p.peek() } == Some(b'%') {
+                return Ok(Err(p.value()?));
+            }
+            let neg = p.eat("-");
+            let v: i64 = p.number()?;
+            Ok(Ok(if neg { -v } else { v }))
+        })?;
+        let mut dict = p.opt_dict()?;
+        p.expect(":")?;
+        let ty = p.fn_ty()?;
+        p.expect(",")?;
+        let elem = p.ty()?;
+        let (mut dynamic_indices, mut raw) = (alloc::vec::Vec::new(), alloc::vec::Vec::new());
+        for item in items {
+            match item {
+                Ok(k) => raw.push(k),
+                Err(v) => {
+                    raw.push(DYNAMIC_INDEX);
+                    dynamic_indices.push(v);
+                }
+            }
+        }
+        dict.push(crate::op::named("elem_type", Attribute::Type(elem)));
+        dict.push(crate::op::named("rawConstantIndices", Attribute::dense_i32(&raw)));
+        dict.push(crate::op::named("noWrapFlags", Attribute::Int { lit: Str::Owned(alloc::format!("{flags}")), ty: Some(Type::int(32)) }));
+        let mut op = GEPOp::default();
+        let attrs = op.take_inherent(dict);
+        let loc = p.opt_loc()?;
+        let mut inputs = ty.inputs.into_iter();
+        let base_ty = inputs.next().unwrap_or(Type::NoneType);
+        let res = ty.results.into_iter().next().unwrap_or(Type::NoneType);
+        let parts = GEPOpParts { base, dynamic_indices, base_ty, dynamic_indices_ty: inputs.collect(), res };
+        Ok((op, GEPOp::state(parts.typed(p), attrs, loc)))
+    }
+}
+
+impl<'a> crate::Print<'a> for GEPOp<'a> {
+    fn print<O: crate::Registry<'a>>(&self, op: mlircontext::OpId, p: &mut crate::Printer<'_, '_, 'a, O>) -> core::fmt::Result {
+        let parts = GEPOp::parts(p.ssa(), op);
+        let (Some(raw), Attribute::Type(elem)) = (self.raw_constant_indices.dense_values(), &self.elem_type) else { return p.generic(op) };
+        let flags = gep_flags(match &self.no_wrap_flags {
+            Some(Attribute::Int { lit, .. }) => lit.trim().parse().unwrap_or(0),
+            _ => 0,
+        });
+        if raw.iter().filter(|&&i| i == DYNAMIC_INDEX).count() != parts.dynamic_indices.len() {
+            return p.generic(op);
+        }
+        let attrs = crate::op::visible(p, op, &["elem_type", "noWrapFlags", "rawConstantIndices"]);
+        p.op_name(<Self as mlircontext::Op>::SPEC.name)?;
+        p.write_char(' ')?;
+        if !flags.is_empty() {
+            write!(p, "{flags} ")?;
+        }
+        p.value(parts.base)?;
+        p.write_char('[')?;
+        let mut next = parts.dynamic_indices.iter();
+        for (i, &k) in raw.iter().enumerate() {
+            p.write_str(if i > 0 { ", " } else { "" })?;
+            match (k, next.clone().next()) {
+                (DYNAMIC_INDEX, Some(v)) => {
+                    next.next();
+                    p.value(*v)?;
+                }
+                _ => write!(p, "{k}")?,
+            }
+        }
+        p.write_char(']')?;
+        p.attr_dict("", &attrs, &[])?;
+        p.write_str(" : (")?;
+        write!(p, "{}", parts.base_ty)?;
+        for t in &parts.dynamic_indices_ty {
+            write!(p, ", {t}")?;
+        }
+        write!(p, ") -> {}, {elem}", parts.res)
+    }
 }
 
 #[cfg(test)]
