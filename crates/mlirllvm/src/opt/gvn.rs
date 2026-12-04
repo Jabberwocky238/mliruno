@@ -853,4 +853,9 @@ mod tests {
     fn coerce() {
         check("gvn", include_str!("../../tests/opt/gvn/coerce.ll"), include_str!("../../tests/opt/gvn/coerce.expected.ll"));
     }
+
+    #[test]
+    fn constant_geps() {
+        check("gvn", include_str!("../../tests/opt/gvn/constgep.ll"), include_str!("../../tests/opt/gvn/constgep.expected.ll"));
+    }
 }

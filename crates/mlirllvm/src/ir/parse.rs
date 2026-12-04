@@ -322,7 +322,7 @@ impl Parser {
                         match self.next() {
                             Tok::Word(w) => {
                                 let g = if self.is_punct('(') { self.group() } else { String::new() };
-                                attrs.push(format!("{w}{g}"));
+                                attrs.push(attr_text(&w, &g));
                             }
                             Tok::Str(k) => {
                                 let mut a = format!("\"{}\"", super::print::escape_str(&k));
@@ -403,7 +403,7 @@ impl Parser {
                 _ => {
                     let w = tok_text(&self.next());
                     let grp = if self.is_punct('(') { self.group() } else { String::new() };
-                    g.suffix.push(format!("{w}{grp}"));
+                    g.suffix.push(attr_text(&w, &grp));
                 }
             }
         }
@@ -465,7 +465,7 @@ impl Parser {
                         }
                         _ => {
                             let grp = if self.is_punct('(') { self.group() } else { String::new() };
-                            Attr::Other(format!("{w}{grp}"))
+                            Attr::Other(attr_text(&w, &grp))
                         }
                     };
                     a.0.push(x);
@@ -546,7 +546,7 @@ impl Parser {
                     self.next();
                     if self.is_punct('(') {
                         let g = self.group();
-                        f.suffix.push(format!("{w}{g}"));
+                        f.suffix.push(attr_text(&w, &g));
                     } else {
                         let n = self.int()?;
                         f.suffix.push(format!("{w} {n}"));
@@ -555,7 +555,7 @@ impl Parser {
                 Tok::Word(w) => {
                     self.next();
                     let g = if self.is_punct('(') { self.group() } else { String::new() };
-                    f.suffix.push(format!("{w}{g}"));
+                    f.suffix.push(attr_text(&w, &g));
                 }
                 Tok::Str(k) => {
                     self.next();
@@ -1122,7 +1122,7 @@ impl Parser {
                 Tok::Word(w) if same_line && w != "to" => {
                     self.next();
                     let g = if self.is_punct('(') { self.group() } else { String::new() };
-                    call.attrs.func.push(format!("{w}{g}"));
+                    call.attrs.func.push(attr_text(&w, &g));
                 }
                 Tok::Str(k) if same_line => {
                     self.next();
@@ -1510,4 +1510,14 @@ fn parse_int(s: &str, width: u32) -> Result<u128, Error> {
 /// A float literal's bits.
 pub(super) fn float_bits(k: FloatKind, s: &str) -> Result<u128, Error> {
     super::float::parse(k, s).ok_or_else(|| Error(format!("llvm ir: bad float {s}")))
+}
+
+/// An attribute as LLVM writes it: its keyword, its parenthesized part (`allocsize(0,1)` and
+/// `vscale_range(1,16)` with no space after a comma).
+fn attr_text(w: &str, g: &str) -> String {
+    if matches!(w, "allocsize" | "vscale_range") {
+        format!("{w}{}", g.replace(", ", ","))
+    } else {
+        format!("{w}{g}")
+    }
 }

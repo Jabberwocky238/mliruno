@@ -2303,6 +2303,11 @@ mod tests {
     }
 
     #[test]
+    fn allocation_sites_by_allocsize_only() {
+        check("instcombine", include_str!("../../tests/opt/instcombine/allocsite.ll"), include_str!("../../tests/opt/instcombine/allocsite.expected.ll"));
+    }
+
+    #[test]
     fn strcat() {
         check(
             "instcombine",

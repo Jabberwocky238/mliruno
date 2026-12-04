@@ -12,7 +12,7 @@
 use alloc::vec::Vec;
 
 use crate::codegen::{Layout, Shape};
-use crate::ir::{BinOp, CastOp, ConstKind, Constant, Function, Module, Op, Type, Value, sign_extend};
+use crate::ir::{BinOp, CastOp, ConstExpr, ConstKind, Constant, Function, Module, Op, Type, Value, sign_extend};
 
 /// LLVM's `MaxLookupSearchDepth`.
 const MAX_LOOKUP: u32 = 6;
@@ -214,6 +214,24 @@ fn decompose(f: &Function, layout: &Layout, p: &Value) -> Decomposed {
         vars: Vec::new(),
     };
     for _ in 0..MAX_LOOKUP {
+        // a constant gep or bitcast too (LLVM's `GEPOperator`, `Operator`)
+        if let Value::Const(Constant { kind: ConstKind::Expr(e), .. }) = d.base.clone() {
+            match &*e {
+                ConstExpr::Gep { elem, flags, base, indices } => {
+                    let idx: Vec<Value> = indices.iter().cloned().map(Value::Const).collect();
+                    if !gep(f, layout, elem, flags.inbounds || flags.nusw, &idx, &mut d) {
+                        break;
+                    }
+                    d.base = Value::Const(base.clone());
+                    continue;
+                }
+                ConstExpr::Cast { op: CastOp::BitCast, v } => {
+                    d.base = Value::Const(v.clone());
+                    continue;
+                }
+                _ => break,
+            }
+        }
         let Value::Inst(i) = &d.base else { break };
         let inst = f.inst(*i);
         match &inst.op {

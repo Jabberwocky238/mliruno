@@ -165,8 +165,8 @@ impl Combiner<'_> {
     }
 
     /// The arguments an allocation's size is (`allocsize`): as written on the call or the
-    /// declaration, or, as attribute groups are not kept, the C library's allocation functions
-    /// as clang declares them.
+    /// declaration, or in their attribute groups (as LLVM 23, not by the C library's names: a
+    /// `malloc` declared without it is not one).
     fn alloc_size_args(&self, i: InstId) -> Option<(usize, Option<usize>)> {
         let inst = self.f.inst(i);
         let Op::Call(c) = &inst.op else {
@@ -183,31 +183,18 @@ impl Combiner<'_> {
             return None;
         }
         let decl = self.module.functions.iter().find(|g| g.name == *name);
-        let written = c
-            .attrs
-            .func
-            .iter()
-            .chain(decl.into_iter().flat_map(|g| g.suffix.iter()))
-            .find_map(|a| a.strip_prefix("allocsize(")?.strip_suffix(')'));
-        if let Some(w) = written {
-            let mut k = w.split(',').map(|x| x.trim().parse::<usize>().ok());
-            return Some((k.next()??, k.next().flatten()));
-        }
-        let Type::Function(ft) = &c.fty else {
-            return None;
+        let grouped = |gs: &[alloc::string::String]| {
+            gs.iter().flat_map(|g| self.module.attr_groups.get(g).into_iter().flatten()).cloned().collect::<Vec<_>>()
         };
-        if !ft.ret.is_ptr() {
-            return None;
+        let mut attrs: Vec<alloc::string::String> = c.attrs.func.clone();
+        attrs.extend(grouped(&c.attrs.groups));
+        if let Some(g) = decl {
+            attrs.extend(g.suffix.iter().cloned());
+            attrs.extend(grouped(&g.groups));
         }
-        let size = Type::Int(self.layout.ptr_bytes as u32 * 8);
-        let (args, at) = match name.as_str() {
-            "malloc" | "valloc" => (alloc::vec![size.clone()], (0, None)),
-            "calloc" => (alloc::vec![size.clone(), size.clone()], (0, Some(1))),
-            "realloc" | "reallocf" => (alloc::vec![Type::Ptr(0), size.clone()], (1, None)),
-            "aligned_alloc" => (alloc::vec![size.clone(), size.clone()], (1, None)),
-            _ => return None,
-        };
-        (ft.params == args && !ft.vararg).then_some(at)
+        let w = attrs.iter().find_map(|a| a.strip_prefix("allocsize(")?.strip_suffix(')'))?;
+        let mut k = w.split(',').map(|x| x.trim().parse::<usize>().ok());
+        Some((k.next()??, k.next().flatten()))
     }
 
     /// LLVM's `annotateAnyAllocSite`: the size allocated, when constant, as
