@@ -1,11 +1,12 @@
 //! LLVM's `LoopSimplify` (as the loop pass manager runs it before `licm`, not keeping LCSSA),
 //! the part of it there is: each loop, inner ones first, given a preheader (`.preheader`, a
 //! block the edges from outside go through, placed after one of them) and exits only it
-//! leads to (`.loopexit`); then the header's `phi`s simplified.
+//! leads to (`.loopexit`); a loop of several back edges split into an outer loop and an inner
+//! one where a header `phi` tells them apart (`separateNestedLoop`, `.outer`), else given one
+//! latch (`insertUniqueBackedgeBlock`, `.backedge`); then the header's `phi`s simplified.
 //!
-//! Not (yet): a loop of several back edges split into nested loops (`separateNestedLoop`) or
-//! given one latch (`insertUniqueBackedgeBlock`), exiting blocks folded together, dead
-//! predecessors cut, branches on `undef` resolved.
+//! Not (yet): exiting blocks folded together, dead predecessors cut, branches on `undef`
+//! resolved.
 
 use alloc::format;
 use alloc::vec;
@@ -46,13 +47,17 @@ pub(super) fn run(f: &mut Function) -> (bool, DomTree, Loops) {
     }
     let mut changed = false;
     let mut cached = Some((dt, loops));
-    for h in order {
+    // a stack: what separateNestedLoop splits out is looked at next
+    order.reverse();
+    while let Some(h) = order.pop() {
         let (dt, loops) = cached.take().unwrap_or_else(|| analyses(f));
-        if simplify_one(f, h, &dt, &loops) {
+        let mut outers = Vec::new();
+        if simplify_one(f, h, &dt, &loops, &mut outers) {
             changed = true;
         } else {
             cached = Some((dt, loops));
         }
+        order.extend(outers);
     }
     let (dt, loops) = cached.unwrap_or_else(|| analyses(f));
     (changed, dt, loops)
@@ -68,90 +73,258 @@ fn preds(dt: &DomTree, b: BlockId) -> Vec<BlockId> {
     out
 }
 
-/// LLVM's `simplifyOneLoop` of the loop headed by `h`.
-fn simplify_one(f: &mut Function, h: BlockId, dt: &DomTree, loops: &Loops) -> bool {
+/// LLVM's `simplifyOneLoop` of the loop headed by `h`; the headers of the loops it splits out
+/// around it (`separateNestedLoop`) go to `outers`.
+fn simplify_one(
+    f: &mut Function,
+    h: BlockId,
+    dt: &DomTree,
+    loops: &Loops,
+    outers: &mut Vec<BlockId>,
+) -> bool {
     let mut changed = false;
-    let Some(k) = loops.loop_of(h).filter(|&k| loops.all[k].header == h) else {
-        return false;
-    };
-    if loops.preheader(f, dt, k).is_none() {
+    let mut first = true;
+    // ReprocessLoop
+    loop {
+        let mut fresh;
+        let (mut dt, mut loops) = if first {
+            (dt, loops)
+        } else {
+            fresh = analyses(f);
+            (&fresh.0, &fresh.1)
+        };
+        first = false;
+        let Some(mut k) = loops.loop_of(h).filter(|&k| loops.all[k].header == h) else {
+            return changed;
+        };
+        let mut local = false;
+        if loops.preheader(f, dt, k).is_none() {
+            let l = &loops.all[k];
+            let outside: Vec<BlockId> = unique(
+                preds(dt, h)
+                    .into_iter()
+                    .filter(|&p| !l.contains(p) && dt.is_reachable(p)),
+            );
+            if !outside.is_empty() {
+                let blocks = l.blocks.clone();
+                let pre = split_predecessors(f, h, &outside, ".preheader");
+                place_carefully(f, pre, &outside, &blocks);
+                local = true;
+            }
+        }
+        if local {
+            fresh = analyses(f);
+            (dt, loops) = (&fresh.0, &fresh.1);
+            k = loops.loop_of(h).expect("still a loop");
+        }
+        // formDedicatedExitBlocks: each exit once, in the loop's block order
         let l = &loops.all[k];
-        let outside: Vec<BlockId> = unique(
-            preds(dt, h)
-                .into_iter()
-                .filter(|&p| !l.contains(p) && dt.is_reachable(p)),
-        );
-        if !outside.is_empty() {
-            let blocks = l.blocks.clone();
-            let pre = split_predecessors(f, h, &outside, ".preheader");
-            place_carefully(f, pre, &outside, &blocks);
+        let mut seen: Vec<BlockId> = Vec::new();
+        let mut rewrite: Vec<(BlockId, Vec<BlockId>)> = Vec::new();
+        for &b in &l.blocks {
+            for s in f.successors(b) {
+                if l.contains(s) || seen.contains(&s) {
+                    continue;
+                }
+                seen.push(s);
+                let ps = unique(preds(dt, s).into_iter());
+                let inside: Vec<BlockId> = ps.iter().copied().filter(|&p| l.contains(p)).collect();
+                if inside.len() != ps.len() {
+                    rewrite.push((s, inside));
+                }
+            }
+        }
+        if !rewrite.is_empty() {
+            for (s, inside) in rewrite {
+                split_predecessors(f, s, &inside, ".loopexit");
+            }
+            local = true;
+            fresh = analyses(f);
+            (dt, loops) = (&fresh.0, &fresh.1);
+            k = loops.loop_of(h).expect("still a loop");
+        }
+        changed |= local;
+        // several back edges: a nested loop split out, else one block they all go through
+        let l = &loops.all[k];
+        if l.latches.len() > 1
+            && let Some(pre) = loops.preheader(f, dt, k)
+        {
+            let backedges: Vec<BlockId> = preds(dt, h).into_iter().filter(|&p| p != pre).collect();
+            if backedges.len() < 8 && !convergent(f, &l.blocks) {
+                // (it may simplify phis: something changes below anyway)
+                if let Some(outer) = partition(f, h, l) {
+                    let blocks = l.blocks.clone();
+                    let nb = split_predecessors(f, h, &outer, ".outer");
+                    place_carefully(f, nb, &outer, &blocks);
+                    outers.push(nb);
+                    changed = true;
+                    continue;
+                }
+            }
+            unique_backedge(f, h, pre, &backedges);
             changed = true;
         }
+        changed |= simplify_header_phis(f, h);
+        return changed;
     }
-    // formDedicatedExitBlocks: each exit once, in the loop's block order
-    let fresh;
-    let (dt, loops) = if changed {
-        fresh = analyses(f);
-        (&fresh.0, &fresh.1)
-    } else {
-        (dt, loops)
-    };
-    let k = if changed {
-        loops.loop_of(h).expect("still a loop")
-    } else {
-        k
-    };
-    let l = &loops.all[k];
-    let mut seen: Vec<BlockId> = Vec::new();
-    let mut rewrite: Vec<(BlockId, Vec<BlockId>)> = Vec::new();
-    for &b in &l.blocks {
-        for s in f.successors(b) {
-            if l.contains(s) || seen.contains(&s) {
-                continue;
+}
+
+/// Whether a block of the loop calls something `convergent`.
+fn convergent(f: &Function, blocks: &[BlockId]) -> bool {
+    blocks.iter().any(|&b| {
+        f.block(b).insts.iter().any(|&i| match &f.inst(i).op {
+            Op::Call(c) | Op::Invoke { call: c, .. } => {
+                c.attrs.func.iter().any(|a| a == "convergent")
             }
-            seen.push(s);
-            let ps = unique(preds(dt, s).into_iter());
-            let inside: Vec<BlockId> = ps.iter().copied().filter(|&p| l.contains(p)).collect();
-            if inside.len() != ps.len() {
-                rewrite.push((s, inside));
-            }
-        }
-    }
-    for (s, inside) in rewrite {
-        split_predecessors(f, s, &inside, ".loopexit");
-        changed = true;
-    }
-    // the header's phis, now of the preheader and the latches (dominance only asked of one
-    // with an undef value)
-    let phis: Vec<_> = f
-        .block(h)
-        .insts
-        .iter()
-        .copied()
-        .take_while(|&i| f.is_phi(i))
-        .collect();
+            _ => false,
+        })
+    })
+}
+
+/// What a `phi` simplifies to, if it does without dominance (all its values but itself the
+/// same), else asking [`simplify`].
+fn simple_phi(f: &Function, phi: crate::ir::InstId) -> Option<Value> {
     let undef = |a: &Value| {
         a.as_const()
             .is_some_and(|c| super::fold::is_undef(c) || super::fold::is_poison(c))
     };
-    let mut fresh_dt = None;
-    for phi in phis {
-        let simple = if f.inst(phi).args.iter().any(undef) {
-            let dt = fresh_dt.get_or_insert_with(|| DomTree::of(f));
-            simplify(&Query { f, dt, at: phi }, phi)
-        } else {
-            let me = Value::Inst(phi);
-            let mut vals = f.inst(phi).args.iter().filter(|a| **a != me);
-            let first = vals.next().cloned();
-            first.filter(|v| vals.all(|a| a == v))
-        };
-        if let Some(v) = simple {
+    if f.inst(phi).args.iter().any(undef) {
+        let dt = DomTree::of(f);
+        return simplify(
+            &Query {
+                f,
+                dt: &dt,
+                at: phi,
+            },
+            phi,
+        );
+    }
+    let me = Value::Inst(phi);
+    let mut vals = f.inst(phi).args.iter().filter(|a| **a != me);
+    let first = vals.next().cloned();
+    first.filter(|v| vals.all(|a| a == v))
+}
+
+/// The header's `phi`s that simplify replaced. Whether there was one.
+fn simplify_header_phis(f: &mut Function, h: BlockId) -> bool {
+    let mut changed = false;
+    for phi in header_phis(f, h) {
+        if let Some(v) = simple_phi(f, phi) {
             f.replace_all_uses(&Value::Inst(phi), &v);
             f.remove(h, phi);
             changed = true;
         }
     }
     changed
+}
+
+fn header_phis(f: &Function, h: BlockId) -> Vec<crate::ir::InstId> {
+    f.block(h)
+        .insts
+        .iter()
+        .copied()
+        .take_while(|&i| f.is_phi(i))
+        .collect()
+}
+
+/// LLVM's `findPHIToPartitionLoops`: the header's `phi`s simplified until one takes itself
+/// from inside the loop; the blocks it takes something else from (the outer loop's
+/// predecessors).
+fn partition(f: &mut Function, h: BlockId, l: &super::loops::Loop) -> Option<Vec<BlockId>> {
+    for phi in header_phis(f, h) {
+        if let Some(v) = simple_phi(f, phi) {
+            f.replace_all_uses(&Value::Inst(phi), &v);
+            f.remove(h, phi);
+            continue;
+        }
+        let inst = f.inst(phi);
+        let Op::Phi { blocks, .. } = &inst.op else {
+            unreachable!()
+        };
+        let me = Value::Inst(phi);
+        if (0..blocks.len()).any(|n| inst.args[n] == me && l.contains(blocks[n])) {
+            let outer = (0..blocks.len())
+                .filter(|&n| inst.args[n] != me || !l.contains(blocks[n]))
+                .map(|n| blocks[n])
+                .collect();
+            return Some(outer);
+        }
+    }
+    None
+}
+
+/// LLVM's `insertUniqueBackedgeBlock`: a block `<header>.backedge` after the last of
+/// `backedges` that they jump to instead of the header, which it jumps to; each header `phi`
+/// takes the preheader's value and, from it, a `phi` of the back edges' (`<name>.be`), or
+/// their one value.
+fn unique_backedge(f: &mut Function, h: BlockId, pre: BlockId, backedges: &[BlockId]) -> BlockId {
+    let mut names = f.names();
+    let base = format!("{}.backedge", f.block(h).name.as_deref().unwrap_or(""));
+    let name = f.unique_name(&base, &mut names);
+    let nb = f.new_block(Some(name));
+    let last = *backedges.last().expect("a back edge");
+    let at = f
+        .layout
+        .iter()
+        .position(|&x| x == last)
+        .expect("in the layout");
+    f.layout.insert(at + 1, nb);
+    let br = f.new_inst(Inst {
+        op: Op::Br(h),
+        ty: Type::Void,
+        args: Vec::new(),
+        name: None,
+    });
+    f.block_mut(nb).insts.push(br);
+    for phi in header_phis(f, h) {
+        let inst = f.inst(phi).clone();
+        let Op::Phi { blocks, fmf } = &inst.op else {
+            unreachable!()
+        };
+        let base = format!("{}.be", inst.name.as_deref().unwrap_or(""));
+        let name = f.unique_name(&base, &mut names);
+        let (mut bb, mut ba): (Vec<BlockId>, Vec<Value>) = (Vec::new(), Vec::new());
+        let mut pre_val = None;
+        for n in 0..blocks.len() {
+            if blocks[n] == pre {
+                pre_val = Some(inst.args[n].clone());
+            } else {
+                bb.push(blocks[n]);
+                ba.push(inst.args[n].clone());
+            }
+        }
+        let v = if ba.iter().all(|a| *a == ba[0]) {
+            names.remove(&name);
+            ba[0].clone()
+        } else {
+            let np = f.new_inst(Inst {
+                op: Op::Phi {
+                    blocks: bb,
+                    fmf: *fmf,
+                },
+                ty: inst.ty.clone(),
+                args: ba,
+                name: Some(name),
+            });
+            let t = f.block(nb).insts.len() - 1;
+            f.block_mut(nb).insts.insert(t, np);
+            Value::Inst(np)
+        };
+        let p = f.inst_mut(phi);
+        if let Op::Phi { blocks, .. } = &mut p.op {
+            *blocks = vec![pre, nb];
+        }
+        p.args = vec![pre_val.expect("a preheader value"), v];
+    }
+    for &b in backedges {
+        let t = f.terminator(b).expect("a terminator");
+        for s in f.inst_mut(t).op.successors_mut() {
+            if *s == h {
+                *s = nb;
+            }
+        }
+    }
+    nb
 }
 
 fn analyses(f: &Function) -> (DomTree, Loops) {

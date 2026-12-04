@@ -251,4 +251,9 @@ mod tests {
     fn loop_simplify() {
         check("licm", include_str!("../../tests/opt/licm/simplify.ll"), include_str!("../../tests/opt/licm/simplify.expected.ll"));
     }
+
+    #[test]
+    fn back_edges() {
+        check("licm", include_str!("../../tests/opt/licm/backedge.ll"), include_str!("../../tests/opt/licm/backedge.expected.ll"));
+    }
 }
