@@ -431,7 +431,225 @@ const MATRIX: &[(&str, &[MatRule])] = {
     ]
 };
 
+/// A trait of an image op on its image (`SPIRVImageOps.td`)
+#[derive(Clone, Copy)]
+enum ImgRule {
+    DimIs(&'static [&'static str]),
+    DimIsNot(&'static [&'static str]),
+    MsIs(&'static [&'static str]),
+    SampledIs(&'static [&'static str]),
+    /// `SPIRV_NoneOrElementMatchImage` of the named value at that place (operands, then the result)
+    ElemMatch(&'static str, usize),
+    /// `SPIRV_ImageOperandIsPresent<"image_operands", ["Lod", "Grad"]>`
+    LodOrGrad,
+    /// The result is the `!spirv.sampled_image` of the image
+    Wraps,
+    /// The result is the image of the sampled image
+    ImageOf,
+    /// The result is the element type of the sampled image's image
+    ElemOf,
+}
+
+/// The image ops: whether their operand 0 is a sampled image (else an image), and their traits
+const IMAGE: &[(&str, bool, &[ImgRule])] = {
+    use ImgRule::*;
+    &[
+        ("spirv.SampledImage", false, &[Wraps, DimIsNot(&["SubpassData"]), SampledIs(&["SamplerUnknown", "NeedSampler"])]),
+        ("spirv.ImageDrefGather", true, &[DimIs(&["Dim2D", "Cube", "Rect"]), MsIs(&["SingleSampled"]), ElemMatch("result", RES)]),
+        ("spirv.ImageRead", false, &[SampledIs(&["SamplerUnknown", "NoSampler"]), ElemMatch("result", RES)]),
+        ("spirv.ImageWrite", false, &[SampledIs(&["SamplerUnknown", "NoSampler"]), DimIsNot(&["SubpassData"]), ElemMatch("texel", 2)]),
+        ("spirv.Image", true, &[ImageOf]),
+        ("spirv.ImageSampleExplicitLod", true, &[DimIsNot(&["Buffer"]), MsIs(&["SingleSampled"]), ElemMatch("result", RES), LodOrGrad]),
+        ("spirv.ImageSampleImplicitLod", true, &[DimIsNot(&["Buffer"]), MsIs(&["SingleSampled"]), ElemMatch("result", RES)]),
+        ("spirv.ImageSampleProjDrefImplicitLod", true, &[DimIsNot(&["Buffer"]), MsIs(&["SingleSampled"]), ElemOf]),
+        ("spirv.ImageFetch", false, &[DimIsNot(&["Cube"]), SampledIs(&["NeedSampler"]), ElemMatch("result", RES)]),
+    ]
+};
+
+/// `text` without whitespace
+fn bare(text: &str) -> String {
+    text.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
 impl Spirv {
+    /// The parameters of an image type's text `!spirv.image<T, Dim, Depth, Arrayed, MS, Sampled,
+    /// Format>`, or of the image of a `!spirv.sampled_image<..>`, without whitespace
+    fn image_params(text: &str, sampled: bool) -> Option<Vec<String>> {
+        let mut t = bare(text);
+        if sampled {
+            t = String::from(t.strip_prefix("!spirv.sampled_image<")?.strip_suffix('>')?);
+        }
+        let body = t.strip_prefix("!spirv.image<")?.strip_suffix('>')?;
+        let (mut out, mut depth, mut start) = (Vec::new(), 0i32, 0);
+        for (i, c) in body.char_indices() {
+            match c {
+                '<' | '(' | '[' => depth += 1,
+                '>' | ')' | ']' => depth -= 1,
+                ',' if depth == 0 => {
+                    out.push(String::from(&body[start..i]));
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        out.push(String::from(&body[start..]));
+        (out.len() == 7).then_some(out)
+    }
+
+    fn image_ops(op: &Operation<'_>) -> Result<(), String> {
+        let Some((_, sampled, rules)) = IMAGE.iter().find(|(n, ..)| *n == &*op.name) else { return Ok(()) };
+        if op.ty.inputs.len() != op.operands.len() || op.ty.results.len() != op.results.len() {
+            return Ok(());
+        }
+        let Some(img) = op.ty.inputs.first() else { return Ok(()) };
+        let img_text = img.to_string();
+        let Some(ps) = Self::image_params(&img_text, *sampled) else { return Ok(()) };
+        let at = |i: usize| if i == RES { op.ty.results.first() } else { op.ty.inputs.get(i) };
+        let is = |k: usize, vs: &[&str]| vs.contains(&&*ps[k]);
+        for r in *rules {
+            let (ok, what) = match *r {
+                ImgRule::DimIs(vs) => (is(1, vs), alloc::format!("the Dim operand of the underlying image must be {}", vs.join(" or "))),
+                ImgRule::DimIsNot(vs) => (!is(1, vs), alloc::format!("the Dim operand of the underlying image must not be {}", vs.join(" or "))),
+                ImgRule::MsIs(vs) => (is(4, vs), alloc::format!("the MS operand of the underlying image type must be {}", vs.join(" or "))),
+                ImgRule::SampledIs(vs) => (is(5, vs), alloc::format!("the sampled operand of the underlying image must be {}", vs.join(" or "))),
+                ImgRule::ElemMatch(name, i) => {
+                    let Some(t) = at(i) else { continue };
+                    let ok = ps[0] == "none" || bare(&t.element_type().to_string()) == ps[0];
+                    (ok, alloc::format!("the {name} component type must match the image sampled type"))
+                }
+                ImgRule::LodOrGrad => {
+                    let Some(a) = crate::op::prop(op, "image_operands") else { continue };
+                    let text = a.to_string();
+                    let words = text.split(|c: char| !c.is_ascii_alphanumeric());
+                    (words.clone().any(|w| w == "Lod" || w == "Grad"), String::from("either Lod or Grad image operands must be present"))
+                }
+                ImgRule::Wraps => {
+                    let Some(r) = at(RES) else { continue };
+                    let ok = bare(&r.to_string()).strip_prefix("!spirv.sampled_image<").and_then(|x| x.strip_suffix('>')).is_none_or(|x| x == bare(&img_text));
+                    (ok, String::from("type of 'result' wraps the image type of 'image'"))
+                }
+                ImgRule::ImageOf => {
+                    let Some(r) = at(RES) else { continue };
+                    let inner = bare(&img_text);
+                    let ok = inner.strip_prefix("!spirv.sampled_image<").and_then(|x| x.strip_suffix('>')).is_none_or(|x| x == bare(&r.to_string()));
+                    (ok, String::from("type of 'result' matches image type of 'sampled_image'"))
+                }
+                ImgRule::ElemOf => {
+                    let Some(r) = at(RES) else { continue };
+                    (bare(&r.to_string()) == ps[0], String::from("type of 'result' matches image type of 'sampled_image'"))
+                }
+            };
+            if !ok {
+                return Err(alloc::format!("failed to verify that {what}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// `verifyImageOperands`: the image operands' arguments, after the op's fixed operands
+    fn image_operands(op: &Operation<'_>) -> Result<(), String> {
+        // the fixed operands, and whether the op is sampling / implicit-lod / explicit-lod / fetch
+        let (fixed, implicit, explicit, fetch) = match &*op.name {
+            "spirv.ImageDrefGather" => (3, false, false, false),
+            "spirv.ImageRead" => (2, false, false, false),
+            "spirv.ImageWrite" => (3, false, false, false),
+            "spirv.ImageSampleExplicitLod" => (2, false, true, false),
+            "spirv.ImageSampleImplicitLod" => (2, true, false, false),
+            "spirv.ImageSampleProjDrefImplicitLod" => (3, true, false, false),
+            "spirv.ImageFetch" => (2, false, false, true),
+            _ => return Ok(()),
+        };
+        if op.ty.inputs.len() != op.operands.len() || op.operands.len() < fixed {
+            return Ok(());
+        }
+        let args = &op.ty.inputs[fixed..];
+        let sampling = IMAGE.iter().any(|(n, sampled, _)| *n == &*op.name && *sampled);
+        let Some(attr) = crate::op::prop(op, "image_operands") else {
+            return if args.is_empty() { Ok(()) } else { Err("the Image Operands should encode what operands follow, as per Image Operands".into()) };
+        };
+        let text = attr.to_string();
+        let has = |w: &str| text.split(|c: char| !c.is_ascii_alphanumeric()).any(|x| x == w);
+        if has("Lod") && has("Grad") {
+            return Err("it is invalid to set both the Lod and Grad bits".into());
+        }
+        let Some(ps) = op.ty.inputs.first().and_then(|t| Self::image_params(&t.to_string(), sampling)) else { return Ok(()) };
+        let dims_ok = ["Dim1D", "Dim2D", "Dim3D", "Cube"].contains(&&*ps[1]);
+        let single = ps[4] == "SingleSampled";
+        let float = |t: &Type<'_>| matches!(t, Type::Float(_));
+        let mut index = 0;
+        if has("Bias") {
+            if !implicit {
+                return Err("Bias is only valid with implicit-lod instructions".into());
+            }
+            let Some(t) = args.get(index) else { return Err("Bias operand requires 1 argument".into()) };
+            if !float(t) {
+                return Err("Bias must be a floating-point type scalar".into());
+            }
+            if !dims_ok {
+                return Err("Bias must only be used with an image type that has a dim operand of 1D, 2D, 3D, or Cube".into());
+            }
+            if !single {
+                return Err("Bias must only be used with an image type that has a MS operand of 0".into());
+            }
+            index += 1;
+        }
+        if has("Lod") {
+            if !explicit && !fetch {
+                return Err("Lod is only valid with explicit-lod and fetch instructions".into());
+            }
+            let Some(t) = args.get(index) else { return Err("Lod operand requires 1 argument".into()) };
+            if sampling && !float(t) {
+                return Err("for sampling operations, Lod must be a floating-point type scalar".into());
+            }
+            if !sampling && !matches!(t, Type::Integer { .. }) {
+                return Err("for fetch operations, Lod must be an integer type scalar".into());
+            }
+            if !dims_ok {
+                return Err("Lod must only be used with an image type that has a dim operand of 1D, 2D, 3D, or Cube".into());
+            }
+            if !single {
+                return Err("Lod must only be used with an image type that has a MS operand of 0".into());
+            }
+            index += 1;
+        }
+        if has("Grad") {
+            if !explicit {
+                return Err("Grad is only valid with explicit-lod instructions".into());
+            }
+            let (Some(dx), Some(dy)) = (args.get(index), args.get(index + 1)) else { return Err("Grad operand requires 2 arguments (scalars or vectors)".into()) };
+            if !single {
+                return Err("Grad must only be used with an image type that has a MS operand of 0".into());
+            }
+            let coord = &op.ty.inputs[1];
+            let n = match Self::lanes(coord) {
+                Some(k) => k - usize::from(ps[3] == "Arrayed"),
+                None => 1,
+            };
+            const COUNT: &str = "number of components of each Grad argument must equal the number of components in coordinate, minus the array layer component, if present";
+            match (Self::lanes(dx), Self::lanes(dy)) {
+                (Some(x), Some(y)) => {
+                    if x != y || x != n {
+                        return Err(COUNT.into());
+                    }
+                    if !float(dx.element_type()) || !float(dy.element_type()) {
+                        return Err("Grad arguments must be a vector of floating-point type".into());
+                    }
+                }
+                _ if float(dx) && float(dy) => {
+                    if n != 1 {
+                        return Err(COUNT.into());
+                    }
+                }
+                _ => return Err("Grad arguments must be a scalar or vector of floating-point type".into()),
+            }
+            index += 2;
+        }
+        if index < args.len() {
+            return Err("too many image operand arguments have been provided".into());
+        }
+        Ok(())
+    }
+
     /// A `!spirv.matrix<C x vector<RxT>>`: its columns, rows and element type (as text)
     fn matrix(t: &Type<'_>) -> Option<(usize, usize, String)> {
         let crate::Extended { name, body: Some(body), .. } = t.extended()? else { return None };
@@ -593,6 +811,8 @@ impl Spirv {
         }
         Self::functions(v, op)?;
         Self::matrix_ops(op)?;
+        Self::image_ops(op)?;
+        Self::image_operands(op)?;
         Self::values(v, op)
     }
 
