@@ -126,12 +126,68 @@ pub use uitofp::*;
 mod xori;
 pub use xori::*;
 
-#[mlir::dialect(
+#[mlircontext::dialect(
     "arith",
-    ops = [AndI, OrI, XOrI, MaxSI, MaxUI, MinSI, MinUI, DivSI, DivUI, RemSI, RemUI, CeilDivSI, CeilDivUI, FloorDivSI, ShRSI, ShRUI, AddI, SubI, MulI, ShLI, AddF, SubF, MulF, DivF, RemF, MaximumF, MinimumF, MaxNumF, MinNumF, IndexCast, IndexCastUI, ExtSI, ExtUI, SIToFP, UIToFP, FPToSI, FPToUI, Bitcast, NegF, CmpI, CmpF, Constant, ExtF, TruncF, Select, TruncI, MulSIExtended, MulUIExtended, AddUIExtended, SubUIExtended, FlushDenormals, ConvertF, ScalingExtF, ScalingTruncF],
-    materializer
+    ops = [
+        AndI<'a>,
+        OrI<'a>,
+        XOrI<'a>,
+        MaxSI<'a>,
+        MaxUI<'a>,
+        MinSI<'a>,
+        MinUI<'a>,
+        DivSI<'a>,
+        DivUI<'a>,
+        RemSI<'a>,
+        RemUI<'a>,
+        CeilDivSI<'a>,
+        CeilDivUI<'a>,
+        FloorDivSI<'a>,
+        ShRSI<'a>,
+        ShRUI<'a>,
+        AddI<'a>,
+        SubI<'a>,
+        MulI<'a>,
+        ShLI<'a>,
+        AddF<'a>,
+        SubF<'a>,
+        MulF<'a>,
+        DivF<'a>,
+        RemF<'a>,
+        MaximumF<'a>,
+        MinimumF<'a>,
+        MaxNumF<'a>,
+        MinNumF<'a>,
+        IndexCast<'a>,
+        IndexCastUI<'a>,
+        ExtSI<'a>,
+        ExtUI<'a>,
+        SIToFP<'a>,
+        UIToFP<'a>,
+        FPToSI<'a>,
+        FPToUI<'a>,
+        Bitcast<'a>,
+        NegF<'a>,
+        CmpI<'a>,
+        CmpF<'a>,
+        Constant<'a>,
+        ExtF<'a>,
+        TruncF<'a>,
+        Select<'a>,
+        TruncI<'a>,
+        MulSIExtended<'a>,
+        MulUIExtended<'a>,
+        AddUIExtended<'a>,
+        SubUIExtended<'a>,
+        FlushDenormals<'a>,
+        ConvertF<'a>,
+        ScalingExtF<'a>,
+        ScalingTruncF<'a>,
+    ]
 )]
-pub struct ArithDialect;
+#[derive(mlir::Ops)]
+#[ops(materializer)]
+pub enum ArithDialect<'a> {}
 
 #[cfg(test)]
 mod tests {

@@ -32,12 +32,19 @@ mod _verify;
 mod r#return;
 pub use r#return::*;
 
-#[mlir::dialect(
+#[mlircontext::dialect(
     "func",
-    ops = [FuncOp, Return, Call, Constant, CallIndirect],
-    materializer
+    ops = [
+        FuncOp<'a>,
+        Return<'a>,
+        Call<'a>,
+        Constant<'a>,
+        CallIndirect<'a>,
+    ]
 )]
-pub struct FuncDialect;
+#[derive(mlir::Ops)]
+#[ops(materializer)]
+pub enum FuncDialect<'a> {}
 
 #[cfg(test)]
 mod tests {

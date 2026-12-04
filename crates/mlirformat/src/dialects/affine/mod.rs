@@ -68,13 +68,30 @@ mod r#yield;
 pub use r#yield::*;
 
 /// The `affine` dialect.
-#[mlir::dialect(
+#[mlircontext::dialect(
     "affine",
-    ops = [crate::dialects::affine::Apply, AffineDelinearizeIndexOp, AffineDmaStartOp, AffineDmaWaitOp, crate::dialects::affine::For, crate::dialects::affine::If, AffineLinearizeIndexOp, crate::dialects::affine::Load, crate::dialects::affine::Max, crate::dialects::affine::Min, crate::dialects::affine::Parallel, AffinePrefetchOp, crate::dialects::affine::Store, AffineVectorLoadOp, AffineVectorStoreOp, AffineYieldOp],
-    dependents = ["arith", "ub"],
-    materializer
+    ops = [
+        crate::dialects::affine::Apply<'a>,
+        AffineDelinearizeIndexOp<'a>,
+        AffineDmaStartOp<'a>,
+        AffineDmaWaitOp<'a>,
+        crate::dialects::affine::For<'a>,
+        crate::dialects::affine::If<'a>,
+        AffineLinearizeIndexOp<'a>,
+        crate::dialects::affine::Load<'a>,
+        crate::dialects::affine::Max<'a>,
+        crate::dialects::affine::Min<'a>,
+        crate::dialects::affine::Parallel<'a>,
+        AffinePrefetchOp<'a>,
+        crate::dialects::affine::Store<'a>,
+        AffineVectorLoadOp<'a>,
+        AffineVectorStoreOp<'a>,
+        AffineYieldOp<'a>,
+    ]
 )]
-pub struct AffineDialect;
+#[derive(mlir::Ops)]
+#[ops(materializer)]
+pub enum AffineDialect<'a> {}
 
 #[cfg(test)]
 mod tests {

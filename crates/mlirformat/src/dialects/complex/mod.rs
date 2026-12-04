@@ -62,13 +62,43 @@ pub use tan::*;
 mod tanh;
 pub use tanh::*;
 
-#[mlir::dialect(
+#[mlircontext::dialect(
     "complex",
-    ops = [ConjOp, CosOp, ExpOp, Expm1Op, LogOp, Log1pOp, NegOp, RsqrtOp, SignOp, SinOp, SqrtOp, TanOp, TanhOp, ReOp, ImOp, AbsOp, AngleOp, AddOp, SubOp, MulOp, DivOp, PowOp, Atan2Op, EqualOp, NotEqualOp, ConstantOp, CreateOp, BitcastOp, PowiOp],
-    dependents = ["arith"],
-    materializer
+    ops = [
+        ConjOp<'a>,
+        CosOp<'a>,
+        ExpOp<'a>,
+        Expm1Op<'a>,
+        LogOp<'a>,
+        Log1pOp<'a>,
+        NegOp<'a>,
+        RsqrtOp<'a>,
+        SignOp<'a>,
+        SinOp<'a>,
+        SqrtOp<'a>,
+        TanOp<'a>,
+        TanhOp<'a>,
+        ReOp<'a>,
+        ImOp<'a>,
+        AbsOp<'a>,
+        AngleOp<'a>,
+        AddOp<'a>,
+        SubOp<'a>,
+        MulOp<'a>,
+        DivOp<'a>,
+        PowOp<'a>,
+        Atan2Op<'a>,
+        EqualOp<'a>,
+        NotEqualOp<'a>,
+        ConstantOp<'a>,
+        CreateOp<'a>,
+        BitcastOp<'a>,
+        PowiOp<'a>,
+    ]
 )]
-pub struct ComplexDialect;
+#[derive(mlir::Ops)]
+#[ops(materializer)]
+pub enum ComplexDialect<'a> {}
 
 #[cfg(test)]
 mod tests {

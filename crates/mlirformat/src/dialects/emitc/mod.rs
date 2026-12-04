@@ -128,12 +128,63 @@ mod r#yield;
 pub use r#yield::*;
 
 /// The `emitc` dialect.
-#[mlir::dialect(
+#[mlircontext::dialect(
     "emitc",
-    ops = [AddOp, crate::dialects::emitc::AddressOfOp, AssignOp, BitwiseAndOp, BitwiseLeftShiftOp, BitwiseNotOp, BitwiseOrOp, BitwiseRightShiftOp, BitwiseXorOp, CallOp, CallOpaqueOp, CastOp, ClassOp, CmpOp, ConditionalOp, ConstantOp, DeclareFuncOp, crate::dialects::emitc::DereferenceOp, DivOp, DoOp, crate::dialects::emitc::ExpressionOp, FieldOp, FileOp, crate::dialects::emitc::ForOp, FuncOp, GetFieldOp, GetGlobalOp, GlobalOp, crate::dialects::emitc::IfOp, crate::dialects::emitc::IncludeOp, LiteralOp, LoadOp, LogicalAndOp, LogicalNotOp, LogicalOrOp, MemberCallOpaqueOp, MemberOfPtrOp, MemberOp, MulOp, RemOp, ReturnOp, SubOp, SubscriptOp, SwitchOp, UnaryMinusOp, UnaryPlusOp, VariableOp, VerbatimOp, YieldOp],
-    materializer
+    ops = [
+        AddOp<'a>,
+        crate::dialects::emitc::AddressOfOp<'a>,
+        AssignOp<'a>,
+        BitwiseAndOp<'a>,
+        BitwiseLeftShiftOp<'a>,
+        BitwiseNotOp<'a>,
+        BitwiseOrOp<'a>,
+        BitwiseRightShiftOp<'a>,
+        BitwiseXorOp<'a>,
+        CallOp<'a>,
+        CallOpaqueOp<'a>,
+        CastOp<'a>,
+        ClassOp<'a>,
+        CmpOp<'a>,
+        ConditionalOp<'a>,
+        ConstantOp<'a>,
+        DeclareFuncOp<'a>,
+        crate::dialects::emitc::DereferenceOp<'a>,
+        DivOp<'a>,
+        DoOp<'a>,
+        crate::dialects::emitc::ExpressionOp<'a>,
+        FieldOp<'a>,
+        FileOp<'a>,
+        crate::dialects::emitc::ForOp<'a>,
+        FuncOp<'a>,
+        GetFieldOp<'a>,
+        GetGlobalOp<'a>,
+        GlobalOp<'a>,
+        crate::dialects::emitc::IfOp<'a>,
+        crate::dialects::emitc::IncludeOp<'a>,
+        LiteralOp<'a>,
+        LoadOp<'a>,
+        LogicalAndOp<'a>,
+        LogicalNotOp<'a>,
+        LogicalOrOp<'a>,
+        MemberCallOpaqueOp<'a>,
+        MemberOfPtrOp<'a>,
+        MemberOp<'a>,
+        MulOp<'a>,
+        RemOp<'a>,
+        ReturnOp<'a>,
+        SubOp<'a>,
+        SubscriptOp<'a>,
+        SwitchOp<'a>,
+        UnaryMinusOp<'a>,
+        UnaryPlusOp<'a>,
+        VariableOp<'a>,
+        VerbatimOp<'a>,
+        YieldOp<'a>,
+    ]
 )]
-pub struct EmitcDialect;
+#[derive(mlir::Ops)]
+#[ops(materializer)]
+pub enum EmitcDialect<'a> {}
 
 #[cfg(test)]
 mod tests {

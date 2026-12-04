@@ -103,13 +103,54 @@ mod r#yield;
 pub use r#yield::*;
 
 /// The `shape` dialect.
-#[mlir::dialect(
+#[mlircontext::dialect(
     "shape",
-    ops = [AddOp, AnyOp, AssumingAllOp, crate::dialects::shape::AssumingOp, AssumingYieldOp, BroadcastOp, ConcatOp, crate::dialects::shape::ConstShapeOp, ConstSizeOp, ConstWitnessOp, CstrBroadcastableOp, CstrEqOp, CstrRequireOp, DebugPrintOp, DimOp, DivOp, FromExtentTensorOp, FromExtentsOp, FuncOp, FunctionLibraryOp, GetExtentOp, IndexToSizeOp, IsBroadcastableOp, MaxOp, MeetOp, MinOp, MulOp, NumElementsOp, RankOp, crate::dialects::shape::ReduceOp, ReturnOp, ShapeEqOp, ShapeOfOp, SizeToIndexOp, SplitAtOp, ToExtentTensorOp, ValueAsShapeOp, ValueOfOp, WithOp, YieldOp],
-    dependents = ["arith", "tensor"],
-    materializer
+    ops = [
+        AddOp<'a>,
+        AnyOp<'a>,
+        AssumingAllOp<'a>,
+        crate::dialects::shape::AssumingOp<'a>,
+        AssumingYieldOp<'a>,
+        BroadcastOp<'a>,
+        ConcatOp<'a>,
+        crate::dialects::shape::ConstShapeOp<'a>,
+        ConstSizeOp<'a>,
+        ConstWitnessOp<'a>,
+        CstrBroadcastableOp<'a>,
+        CstrEqOp<'a>,
+        CstrRequireOp<'a>,
+        DebugPrintOp<'a>,
+        DimOp<'a>,
+        DivOp<'a>,
+        FromExtentTensorOp<'a>,
+        FromExtentsOp<'a>,
+        FuncOp<'a>,
+        FunctionLibraryOp<'a>,
+        GetExtentOp<'a>,
+        IndexToSizeOp<'a>,
+        IsBroadcastableOp<'a>,
+        MaxOp<'a>,
+        MeetOp<'a>,
+        MinOp<'a>,
+        MulOp<'a>,
+        NumElementsOp<'a>,
+        RankOp<'a>,
+        crate::dialects::shape::ReduceOp<'a>,
+        ReturnOp<'a>,
+        ShapeEqOp<'a>,
+        ShapeOfOp<'a>,
+        SizeToIndexOp<'a>,
+        SplitAtOp<'a>,
+        ToExtentTensorOp<'a>,
+        ValueAsShapeOp<'a>,
+        ValueOfOp<'a>,
+        WithOp<'a>,
+        YieldOp<'a>,
+    ]
 )]
-pub struct ShapeDialect;
+#[derive(mlir::Ops)]
+#[ops(materializer)]
+pub enum ShapeDialect<'a> {}
 
 #[cfg(test)]
 mod tests {

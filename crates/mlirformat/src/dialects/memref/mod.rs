@@ -91,13 +91,46 @@ mod view;
 pub use view::*;
 
 /// The `memref` dialect.
-#[mlir::dialect(
+#[mlircontext::dialect(
     "memref",
-    ops = [AssumeAlignmentOp, AtomicRMWOp, AtomicYieldOp, CopyOp, DistinctObjectsOp, crate::dialects::memref::GenericAtomicRMWOp, LoadOp, AllocOp, AllocaOp, crate::dialects::memref::AllocaScopeOp, AllocaScopeReturnOp, CastOp, CollapseShapeOp, DeallocOp, DimOp, crate::dialects::memref::DmaStartOp, DmaWaitOp, ExpandShapeOp, ExtractAlignedPointerAsIndexOp, ExtractStridedMetadataOp, GetGlobalOp, GlobalOp, MemorySpaceCastOp, crate::dialects::memref::PrefetchOp, RankOp, ReallocOp, ReinterpretCastOp, ReshapeOp, StoreOp, crate::dialects::memref::TransposeOp, ViewOp, SubViewOp],
-    dependents = ["arith", "ub"],
-    materializer
+    ops = [
+        AssumeAlignmentOp<'a>,
+        AtomicRMWOp<'a>,
+        AtomicYieldOp<'a>,
+        CopyOp<'a>,
+        DistinctObjectsOp<'a>,
+        crate::dialects::memref::GenericAtomicRMWOp<'a>,
+        LoadOp<'a>,
+        AllocOp<'a>,
+        AllocaOp<'a>,
+        crate::dialects::memref::AllocaScopeOp<'a>,
+        AllocaScopeReturnOp<'a>,
+        CastOp<'a>,
+        CollapseShapeOp<'a>,
+        DeallocOp<'a>,
+        DimOp<'a>,
+        crate::dialects::memref::DmaStartOp<'a>,
+        DmaWaitOp<'a>,
+        ExpandShapeOp<'a>,
+        ExtractAlignedPointerAsIndexOp<'a>,
+        ExtractStridedMetadataOp<'a>,
+        GetGlobalOp<'a>,
+        GlobalOp<'a>,
+        MemorySpaceCastOp<'a>,
+        crate::dialects::memref::PrefetchOp<'a>,
+        RankOp<'a>,
+        ReallocOp<'a>,
+        ReinterpretCastOp<'a>,
+        ReshapeOp<'a>,
+        StoreOp<'a>,
+        crate::dialects::memref::TransposeOp<'a>,
+        ViewOp<'a>,
+        SubViewOp<'a>,
+    ]
 )]
-pub struct MemrefDialect;
+#[derive(mlir::Ops)]
+#[ops(materializer)]
+pub enum MemrefDialect<'a> {}
 
 #[cfg(test)]
 mod tests {

@@ -57,13 +57,36 @@ mod update_halo;
 pub use update_halo::*;
 
 /// The `shard` dialect.
-#[mlir::dialect(
+#[mlircontext::dialect(
     "shard",
-    ops = [AllGatherOp, AllReduceOp, AllSliceOp, AllToAllOp, BroadcastOp, GatherOp, GetShardingOp, GridOp, GridShapeOp, NeighborsLinearIndicesOp, ProcessLinearIndexOp, ProcessMultiIndexOp, RecvOp, ReduceOp, ReduceScatterOp, ScatterOp, SendOp, ShardOp, ShardShapeOp, ShardingOp, ShiftOp, UpdateHaloOp],
-    dependents = ["arith"],
-    materializer
+    ops = [
+        AllGatherOp<'a>,
+        AllReduceOp<'a>,
+        AllSliceOp<'a>,
+        AllToAllOp<'a>,
+        BroadcastOp<'a>,
+        GatherOp<'a>,
+        GetShardingOp<'a>,
+        GridOp<'a>,
+        GridShapeOp<'a>,
+        NeighborsLinearIndicesOp<'a>,
+        ProcessLinearIndexOp<'a>,
+        ProcessMultiIndexOp<'a>,
+        RecvOp<'a>,
+        ReduceOp<'a>,
+        ReduceScatterOp<'a>,
+        ScatterOp<'a>,
+        SendOp<'a>,
+        ShardOp<'a>,
+        ShardShapeOp<'a>,
+        ShardingOp<'a>,
+        ShiftOp<'a>,
+        UpdateHaloOp<'a>,
+    ]
 )]
-pub struct ShardDialect;
+#[derive(mlir::Ops)]
+#[ops(materializer)]
+pub enum ShardDialect<'a> {}
 
 #[cfg(test)]
 mod tests {

@@ -29,11 +29,20 @@ mod _verify;
 pub(crate) use _verify::ArmNeon as Rules;
 
 /// The `arm_neon` dialect.
-#[mlir::dialect(
+#[mlircontext::dialect(
     "arm_neon",
-    ops = [BfmmlaOp, SMullOp, Sdot2dOp, SdotOp, SmmlaOp, UmmlaOp, UsmmlaOp]
+    ops = [
+        BfmmlaOp<'a>,
+        SMullOp<'a>,
+        Sdot2dOp<'a>,
+        SdotOp<'a>,
+        SmmlaOp<'a>,
+        UmmlaOp<'a>,
+        UsmmlaOp<'a>,
+    ]
 )]
-pub struct ArmNeonDialect;
+#[derive(mlir::Ops)]
+pub enum ArmNeonDialect<'a> {}
 
 #[cfg(test)]
 mod cases {

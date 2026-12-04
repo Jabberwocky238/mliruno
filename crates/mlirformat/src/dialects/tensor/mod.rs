@@ -56,14 +56,35 @@ mod r#yield;
 pub use r#yield::*;
 
 /// The `tensor` dialect.
-#[mlir::dialect(
+#[mlircontext::dialect(
     "tensor",
-    ops = [BitcastOp, CastOp, CollapseShapeOp, ConcatOp, DimOp, EmptyOp, ExpandShapeOp, ExtractOp, ExtractSliceOp, FromElementsOp, GatherOp, GenerateOp, InsertOp, InsertSliceOp, PadOp, ParallelInsertSliceOp, RankOp, ReshapeOp, ScatterOp, SplatOp, YieldOp],
-    dependents = ["affine", "arith", "complex"],
-    materializer,
-    canonicalizer
+    ops = [
+        BitcastOp<'a>,
+        CastOp<'a>,
+        CollapseShapeOp<'a>,
+        ConcatOp<'a>,
+        DimOp<'a>,
+        EmptyOp<'a>,
+        ExpandShapeOp<'a>,
+        ExtractOp<'a>,
+        ExtractSliceOp<'a>,
+        FromElementsOp<'a>,
+        GatherOp<'a>,
+        GenerateOp<'a>,
+        InsertOp<'a>,
+        InsertSliceOp<'a>,
+        PadOp<'a>,
+        ParallelInsertSliceOp<'a>,
+        RankOp<'a>,
+        ReshapeOp<'a>,
+        ScatterOp<'a>,
+        SplatOp<'a>,
+        YieldOp<'a>,
+    ]
 )]
-pub struct TensorDialect;
+#[derive(mlir::Ops)]
+#[ops(materializer, canonicalizer)]
+pub enum TensorDialect<'a> {}
 
 #[cfg(test)]
 mod tests {

@@ -51,12 +51,27 @@ mod type_offset;
 pub use type_offset::*;
 
 /// The `ptr` dialect.
-#[mlir::dialect(
+#[mlircontext::dialect(
     "ptr",
-    ops = [ConstantOp, crate::dialects::ptr::FromPtrOp, GatherOp, crate::dialects::ptr::GetMetadataOp, LoadOp, MaskedLoadOp, MaskedStoreOp, PtrAddOp, PtrDiffOp, ScatterOp, StoreOp, ToPtrOp, TypeOffsetOp],
-    verifier,
+    ops = [
+        ConstantOp<'a>,
+        crate::dialects::ptr::FromPtrOp<'a>,
+        GatherOp<'a>,
+        crate::dialects::ptr::GetMetadataOp<'a>,
+        LoadOp<'a>,
+        MaskedLoadOp<'a>,
+        MaskedStoreOp<'a>,
+        PtrAddOp<'a>,
+        PtrDiffOp<'a>,
+        ScatterOp<'a>,
+        StoreOp<'a>,
+        ToPtrOp<'a>,
+        TypeOffsetOp<'a>,
+    ]
 )]
-pub struct PtrDialect;
+#[derive(mlir::Ops)]
+#[ops(verifier)]
+pub enum PtrDialect<'a> {}
 
 // the dialect's verification rules (registered with the dialect by MlirOpt::upstream)
 mod _verify;

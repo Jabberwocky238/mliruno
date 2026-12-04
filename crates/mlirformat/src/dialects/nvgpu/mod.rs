@@ -67,12 +67,39 @@ mod warpgroup_mma_store;
 pub use warpgroup_mma_store::*;
 
 /// The `nvgpu` dialect.
-#[mlir::dialect(
+#[mlircontext::dialect(
     "nvgpu",
-    ops = [DeviceAsyncCopyOp, DeviceAsyncCreateGroupOp, DeviceAsyncWaitOp, ExtfOp, LdMatrixOp, MBarrierArriveExpectTxOp, MBarrierArriveNoCompleteOp, MBarrierArriveOp, MBarrierCreateOp, MBarrierGetOp, MBarrierInitOp, MBarrierTestWaitOp, MBarrierTryWaitParityOp, MmaSparseSyncOp, MmaSyncOp, RcpOp, TmaAsyncLoadOp, TmaAsyncStoreOp, TmaCreateDescriptorOp, TmaFenceOp, TmaPrefetchOp, TruncfOp, WarpgroupGenerateDescriptorOp, WarpgroupMmaInitAccumulatorOp, WarpgroupMmaOp, WarpgroupMmaStoreOp],
-    dependents = ["nvvm"]
+    ops = [
+        DeviceAsyncCopyOp<'a>,
+        DeviceAsyncCreateGroupOp<'a>,
+        DeviceAsyncWaitOp<'a>,
+        ExtfOp<'a>,
+        LdMatrixOp<'a>,
+        MBarrierArriveExpectTxOp<'a>,
+        MBarrierArriveNoCompleteOp<'a>,
+        MBarrierArriveOp<'a>,
+        MBarrierCreateOp<'a>,
+        MBarrierGetOp<'a>,
+        MBarrierInitOp<'a>,
+        MBarrierTestWaitOp<'a>,
+        MBarrierTryWaitParityOp<'a>,
+        MmaSparseSyncOp<'a>,
+        MmaSyncOp<'a>,
+        RcpOp<'a>,
+        TmaAsyncLoadOp<'a>,
+        TmaAsyncStoreOp<'a>,
+        TmaCreateDescriptorOp<'a>,
+        TmaFenceOp<'a>,
+        TmaPrefetchOp<'a>,
+        TruncfOp<'a>,
+        WarpgroupGenerateDescriptorOp<'a>,
+        WarpgroupMmaInitAccumulatorOp<'a>,
+        WarpgroupMmaOp<'a>,
+        WarpgroupMmaStoreOp<'a>,
+    ]
 )]
-pub struct NvgpuDialect;
+#[derive(mlir::Ops)]
+pub enum NvgpuDialect<'a> {}
 
 #[cfg(test)]
 mod tests {

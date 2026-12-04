@@ -176,12 +176,79 @@ mod r#yield;
 pub use r#yield::*;
 
 /// The `omp` dialect.
-#[mlir::dialect(
+#[mlircontext::dialect(
     "omp",
-    ops = [AffinityEntryOp, AllocSharedMemOp, AllocateDirOp, AllocateFreeOp, AtomicCaptureOp, AtomicCompareOp, AtomicReadOp, AtomicUpdateOp, AtomicWriteOp, BarrierOp, CancelOp, CancellationPointOp, crate::dialects::omp::CanonicalLoopOp, CriticalDeclareOp, CriticalOp, DeclareMapperInfoOp, DeclareMapperOp, DeclareReductionOp, DeclareSimdOp, DistributeOp, FlushOp, FreeSharedMemOp, FuseOp, GroupprivateOp, IteratorOp, LoopNestOp, LoopOp, MapBoundsOp, MapInfoOp, MaskedOp, MasterOp, NewCliOp, OrderedOp, OrderedRegionOp, ParallelOp, PrivateClauseOp, ScanOp, ScopeOp, SectionOp, SectionsOp, SimdOp, SingleOp, TargetAllocMemOp, TargetDataOp, TargetEnterDataOp, TargetExitDataOp, TargetFreeMemOp, TargetOp, TargetUpdateOp, TaskOp, TaskgroupOp, TaskloopContextOp, TaskloopWrapperOp, TaskwaitOp, TaskyieldOp, TeamsOp, TerminatorOp, ThreadprivateOp, TileOp, crate::dialects::omp::UnrollHeuristicOp, crate::dialects::omp::UnrollPartialOp, WorkdistributeOp, WorkshareLoopWrapperOp, WorkshareOp, WsloopOp, YieldOp],
-    dependents = ["llvm"]
+    ops = [
+        AffinityEntryOp<'a>,
+        AllocSharedMemOp<'a>,
+        AllocateDirOp<'a>,
+        AllocateFreeOp<'a>,
+        AtomicCaptureOp<'a>,
+        AtomicCompareOp<'a>,
+        AtomicReadOp<'a>,
+        AtomicUpdateOp<'a>,
+        AtomicWriteOp<'a>,
+        BarrierOp<'a>,
+        CancelOp<'a>,
+        CancellationPointOp<'a>,
+        crate::dialects::omp::CanonicalLoopOp<'a>,
+        CriticalDeclareOp<'a>,
+        CriticalOp<'a>,
+        DeclareMapperInfoOp<'a>,
+        DeclareMapperOp<'a>,
+        DeclareReductionOp<'a>,
+        DeclareSimdOp<'a>,
+        DistributeOp<'a>,
+        FlushOp<'a>,
+        FreeSharedMemOp<'a>,
+        FuseOp<'a>,
+        GroupprivateOp<'a>,
+        IteratorOp<'a>,
+        LoopNestOp<'a>,
+        LoopOp<'a>,
+        MapBoundsOp<'a>,
+        MapInfoOp<'a>,
+        MaskedOp<'a>,
+        MasterOp<'a>,
+        NewCliOp<'a>,
+        OrderedOp<'a>,
+        OrderedRegionOp<'a>,
+        ParallelOp<'a>,
+        PrivateClauseOp<'a>,
+        ScanOp<'a>,
+        ScopeOp<'a>,
+        SectionOp<'a>,
+        SectionsOp<'a>,
+        SimdOp<'a>,
+        SingleOp<'a>,
+        TargetAllocMemOp<'a>,
+        TargetDataOp<'a>,
+        TargetEnterDataOp<'a>,
+        TargetExitDataOp<'a>,
+        TargetFreeMemOp<'a>,
+        TargetOp<'a>,
+        TargetUpdateOp<'a>,
+        TaskOp<'a>,
+        TaskgroupOp<'a>,
+        TaskloopContextOp<'a>,
+        TaskloopWrapperOp<'a>,
+        TaskwaitOp<'a>,
+        TaskyieldOp<'a>,
+        TeamsOp<'a>,
+        TerminatorOp<'a>,
+        ThreadprivateOp<'a>,
+        TileOp<'a>,
+        crate::dialects::omp::UnrollHeuristicOp<'a>,
+        crate::dialects::omp::UnrollPartialOp<'a>,
+        WorkdistributeOp<'a>,
+        WorkshareLoopWrapperOp<'a>,
+        WorkshareOp<'a>,
+        WsloopOp<'a>,
+        YieldOp<'a>,
+    ]
 )]
-pub struct OmpDialect;
+#[derive(mlir::Ops)]
+pub enum OmpDialect<'a> {}
 
 #[cfg(test)]
 mod tests {

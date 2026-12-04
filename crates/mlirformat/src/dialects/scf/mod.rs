@@ -53,12 +53,25 @@ mod r#yield;
 pub use r#yield::*;
 
 /// The `scf` dialect.
-#[mlir::dialect(
+#[mlircontext::dialect(
     "scf",
-    ops = [ConditionOp, crate::dialects::scf::ExecuteRegion, crate::dialects::scf::For, ForallOp, crate::dialects::scf::If, InParallelOp, crate::dialects::scf::IndexSwitch, ParallelOp, ReduceOp, ReduceReturnOp, crate::dialects::scf::While, YieldOp],
-    dependents = ["arith"]
+    ops = [
+        ConditionOp<'a>,
+        crate::dialects::scf::ExecuteRegion<'a>,
+        crate::dialects::scf::For<'a>,
+        ForallOp<'a>,
+        crate::dialects::scf::If<'a>,
+        InParallelOp<'a>,
+        crate::dialects::scf::IndexSwitch<'a>,
+        ParallelOp<'a>,
+        ReduceOp<'a>,
+        ReduceReturnOp<'a>,
+        crate::dialects::scf::While<'a>,
+        YieldOp<'a>,
+    ]
 )]
-pub struct ScfDialect;
+#[derive(mlir::Ops)]
+pub enum ScfDialect<'a> {}
 
 #[cfg(test)]
 mod tests {

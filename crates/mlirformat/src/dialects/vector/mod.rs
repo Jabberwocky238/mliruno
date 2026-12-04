@@ -108,13 +108,53 @@ mod r#yield;
 pub use r#yield::*;
 
 /// The `vector` dialect.
-#[mlir::dialect(
+#[mlircontext::dialect(
     "vector",
-    ops = [VectorScaleOp, BitCastOp, BroadcastOp, CompressStoreOp, ConstantMaskOp, ContractionOp, CreateMaskOp, DeinterleaveOp, ExpandLoadOp, ExtractOp, ExtractStridedSliceOp, FMAOp, FromElementsOp, GatherOp, InsertOp, InsertStridedSliceOp, InterleaveOp, LoadOp, MaskOp, MaskedLoadOp, MaskedStoreOp, MultiDimReductionOp, OuterProductOp, PrintOp, ReductionOp, ScalableExtractOp, ScalableInsertOp, ScanOp, ScatterOp, ShapeCastOp, crate::dialects::vector::Shuffle, StepOp, StoreOp, ToElementsOp, TransferReadOp, TransferWriteOp, TransposeOp, TypeCastOp, YieldOp],
-    dependents = ["arith", "ub"],
-    materializer
+    ops = [
+        VectorScaleOp<'a>,
+        BitCastOp<'a>,
+        BroadcastOp<'a>,
+        CompressStoreOp<'a>,
+        ConstantMaskOp<'a>,
+        ContractionOp<'a>,
+        CreateMaskOp<'a>,
+        DeinterleaveOp<'a>,
+        ExpandLoadOp<'a>,
+        ExtractOp<'a>,
+        ExtractStridedSliceOp<'a>,
+        FMAOp<'a>,
+        FromElementsOp<'a>,
+        GatherOp<'a>,
+        InsertOp<'a>,
+        InsertStridedSliceOp<'a>,
+        InterleaveOp<'a>,
+        LoadOp<'a>,
+        MaskOp<'a>,
+        MaskedLoadOp<'a>,
+        MaskedStoreOp<'a>,
+        MultiDimReductionOp<'a>,
+        OuterProductOp<'a>,
+        PrintOp<'a>,
+        ReductionOp<'a>,
+        ScalableExtractOp<'a>,
+        ScalableInsertOp<'a>,
+        ScanOp<'a>,
+        ScatterOp<'a>,
+        ShapeCastOp<'a>,
+        crate::dialects::vector::Shuffle<'a>,
+        StepOp<'a>,
+        StoreOp<'a>,
+        ToElementsOp<'a>,
+        TransferReadOp<'a>,
+        TransferWriteOp<'a>,
+        TransposeOp<'a>,
+        TypeCastOp<'a>,
+        YieldOp<'a>,
+    ]
 )]
-pub struct VectorDialect;
+#[derive(mlir::Ops)]
+#[ops(materializer)]
+pub enum VectorDialect<'a> {}
 
 #[cfg(test)]
 mod tests {

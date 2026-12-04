@@ -109,12 +109,60 @@ mod wmma;
 pub use wmma::*;
 
 /// The `amdgpu` dialect.
-#[mlir::dialect(
+#[mlircontext::dialect(
     "amdgpu",
-    ops = [DPPOp, DotOp, DsAsyncBarrierArriveOp, DsBarrierArriveOp, DsBarrierInitOp, DsBarrierPollStateOp, DsBarrierStateInitCountOp, DsBarrierStatePendingCountOp, DsBarrierStatePhaseOp, DsBarrierStatePhaseParity, ExtPackedFp8Op, FatRawBufferCastOp, GatherToLDSOp, GlobalLoadAsyncToLDSOp, GlobalPrefetchOp, GlobalTransposeLoadOp, LDSBarrierOp, MFMAOp, MakeDmaBaseOp, MakeDmaDescriptorOp, MakeGatherDmaBaseOp, MakeGatherDmaDescriptorOp, MemoryCounterWaitOp, PackedScaledTruncOp, PackedStochRoundFp8Op, PackedTrunc2xFp8Op, PermlaneSwapOp, PermlaneVarOp, RawBufferAtomicCmpswapOp, RawBufferAtomicFaddOp, RawBufferAtomicFmaxOp, RawBufferAtomicSmaxOp, RawBufferAtomicUminOp, RawBufferLoadOp, RawBufferStoreOp, ScaledExtPackedMatrixOp, ScaledExtPackedOp, ScaledMFMAOp, ScaledWMMAOp, SchedBarrierOp, SparseMFMAOp, SparseWMMAOp, SwizzleBitModeOp, TensorLoadToLDSOp, TensorStoreFromLDSOp, TransposeLoadOp, WMMAOp],
-    dependents = ["rocdl", "arith", "gpu"]
+    ops = [
+        DPPOp<'a>,
+        DotOp<'a>,
+        DsAsyncBarrierArriveOp<'a>,
+        DsBarrierArriveOp<'a>,
+        DsBarrierInitOp<'a>,
+        DsBarrierPollStateOp<'a>,
+        DsBarrierStateInitCountOp<'a>,
+        DsBarrierStatePendingCountOp<'a>,
+        DsBarrierStatePhaseOp<'a>,
+        DsBarrierStatePhaseParity<'a>,
+        ExtPackedFp8Op<'a>,
+        FatRawBufferCastOp<'a>,
+        GatherToLDSOp<'a>,
+        GlobalLoadAsyncToLDSOp<'a>,
+        GlobalPrefetchOp<'a>,
+        GlobalTransposeLoadOp<'a>,
+        LDSBarrierOp<'a>,
+        MFMAOp<'a>,
+        MakeDmaBaseOp<'a>,
+        MakeDmaDescriptorOp<'a>,
+        MakeGatherDmaBaseOp<'a>,
+        MakeGatherDmaDescriptorOp<'a>,
+        MemoryCounterWaitOp<'a>,
+        PackedScaledTruncOp<'a>,
+        PackedStochRoundFp8Op<'a>,
+        PackedTrunc2xFp8Op<'a>,
+        PermlaneSwapOp<'a>,
+        PermlaneVarOp<'a>,
+        RawBufferAtomicCmpswapOp<'a>,
+        RawBufferAtomicFaddOp<'a>,
+        RawBufferAtomicFmaxOp<'a>,
+        RawBufferAtomicSmaxOp<'a>,
+        RawBufferAtomicUminOp<'a>,
+        RawBufferLoadOp<'a>,
+        RawBufferStoreOp<'a>,
+        ScaledExtPackedMatrixOp<'a>,
+        ScaledExtPackedOp<'a>,
+        ScaledMFMAOp<'a>,
+        ScaledWMMAOp<'a>,
+        SchedBarrierOp<'a>,
+        SparseMFMAOp<'a>,
+        SparseWMMAOp<'a>,
+        SwizzleBitModeOp<'a>,
+        TensorLoadToLDSOp<'a>,
+        TensorStoreFromLDSOp<'a>,
+        TransposeLoadOp<'a>,
+        WMMAOp<'a>,
+    ]
 )]
-pub struct AmdgpuDialect;
+#[derive(mlir::Ops)]
+pub enum AmdgpuDialect<'a> {}
 
 #[cfg(test)]
 mod tests {

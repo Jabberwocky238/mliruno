@@ -67,12 +67,40 @@ pub use sub::*;
 mod xor;
 pub use xor::*;
 
-#[mlir::dialect(
+#[mlircontext::dialect(
     "index",
-    ops = [AddOp, SubOp, MulOp, DivSOp, DivUOp, CeilDivSOp, CeilDivUOp, FloorDivSOp, RemSOp, RemUOp, MaxSOp, MaxUOp, MinSOp, MinUOp, ShlOp, ShrSOp, ShrUOp, AndOp, OrOp, XOrOp, CastSOp, CastUOp, ConstantOp, BoolConstantOp, SizeOfOp, CmpOp],
-    materializer
+    ops = [
+        AddOp<'a>,
+        SubOp<'a>,
+        MulOp<'a>,
+        DivSOp<'a>,
+        DivUOp<'a>,
+        CeilDivSOp<'a>,
+        CeilDivUOp<'a>,
+        FloorDivSOp<'a>,
+        RemSOp<'a>,
+        RemUOp<'a>,
+        MaxSOp<'a>,
+        MaxUOp<'a>,
+        MinSOp<'a>,
+        MinUOp<'a>,
+        ShlOp<'a>,
+        ShrSOp<'a>,
+        ShrUOp<'a>,
+        AndOp<'a>,
+        OrOp<'a>,
+        XOrOp<'a>,
+        CastSOp<'a>,
+        CastUOp<'a>,
+        ConstantOp<'a>,
+        BoolConstantOp<'a>,
+        SizeOfOp<'a>,
+        CmpOp<'a>,
+    ]
 )]
-pub struct IndexDialect;
+#[derive(mlir::Ops)]
+#[ops(materializer)]
+pub enum IndexDialect<'a> {}
 
 #[cfg(test)]
 mod tests {

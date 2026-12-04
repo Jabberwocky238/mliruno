@@ -96,13 +96,60 @@ pub use tanh::*;
 mod trunc;
 pub use trunc::*;
 
-#[mlir::dialect(
+#[mlircontext::dialect(
     "math",
-    ops = [AbsF, AcosOp, AcoshOp, AsinOp, AsinhOp, AtanOp, AtanhOp, CbrtOp, CeilOp, CosOp, CoshOp, ErfOp, ErfcOp, ExpOp, Exp2Op, ExpM1Op, FloorOp, LogOp, Log10Op, Log1pOp, Log2Op, RoundOp, RoundEvenOp, RsqrtOp, SinOp, SinhOp, SqrtOp, TanOp, TanhOp, TruncOp, Atan2Op, CopySignOp, PowFOp, AbsIOp, CountLeadingZerosOp, CountTrailingZerosOp, CtPopOp, IsFiniteOp, IsInfOp, IsNaNOp, IsNormalOp, IPowIOp, FPowIOp, FmaOp, SincosOp, ClampFOp],
-    dependents = ["arith"],
-    materializer
+    ops = [
+        AbsF<'a>,
+        AcosOp<'a>,
+        AcoshOp<'a>,
+        AsinOp<'a>,
+        AsinhOp<'a>,
+        AtanOp<'a>,
+        AtanhOp<'a>,
+        CbrtOp<'a>,
+        CeilOp<'a>,
+        CosOp<'a>,
+        CoshOp<'a>,
+        ErfOp<'a>,
+        ErfcOp<'a>,
+        ExpOp<'a>,
+        Exp2Op<'a>,
+        ExpM1Op<'a>,
+        FloorOp<'a>,
+        LogOp<'a>,
+        Log10Op<'a>,
+        Log1pOp<'a>,
+        Log2Op<'a>,
+        RoundOp<'a>,
+        RoundEvenOp<'a>,
+        RsqrtOp<'a>,
+        SinOp<'a>,
+        SinhOp<'a>,
+        SqrtOp<'a>,
+        TanOp<'a>,
+        TanhOp<'a>,
+        TruncOp<'a>,
+        Atan2Op<'a>,
+        CopySignOp<'a>,
+        PowFOp<'a>,
+        AbsIOp<'a>,
+        CountLeadingZerosOp<'a>,
+        CountTrailingZerosOp<'a>,
+        CtPopOp<'a>,
+        IsFiniteOp<'a>,
+        IsInfOp<'a>,
+        IsNaNOp<'a>,
+        IsNormalOp<'a>,
+        IPowIOp<'a>,
+        FPowIOp<'a>,
+        FmaOp<'a>,
+        SincosOp<'a>,
+        ClampFOp<'a>,
+    ]
 )]
-pub struct MathDialect;
+#[derive(mlir::Ops)]
+#[ops(materializer)]
+pub enum MathDialect<'a> {}
 
 #[cfg(test)]
 mod tests {

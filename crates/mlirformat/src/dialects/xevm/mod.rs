@@ -65,12 +65,39 @@ mod truncf;
 pub use truncf::*;
 
 /// The `xevm` dialect.
-#[mlir::dialect(
+#[mlircontext::dialect(
     "xevm",
-    ops = [BlockLoad2dOp, BlockLoadOp, BlockPrefetch2dOp, BlockStore2dOp, BlockStoreOp, ExtfOp, GridDimXOp, GridDimYOp, GridDimZOp, LaneIdOp, MMAMxOp, MMAOp, MemfenceOp, PrefetchOp, SubgroupIdOp, SubgroupSizeOp, TruncfOp, WorkgroupDimXOp, WorkgroupDimYOp, WorkgroupDimZOp, WorkgroupIdXOp, WorkgroupIdYOp, WorkgroupIdZOp, WorkitemIdXOp, WorkitemIdYOp, WorkitemIdZOp],
-    dependents = ["llvm"]
+    ops = [
+        BlockLoad2dOp<'a>,
+        BlockLoadOp<'a>,
+        BlockPrefetch2dOp<'a>,
+        BlockStore2dOp<'a>,
+        BlockStoreOp<'a>,
+        ExtfOp<'a>,
+        GridDimXOp<'a>,
+        GridDimYOp<'a>,
+        GridDimZOp<'a>,
+        LaneIdOp<'a>,
+        MMAMxOp<'a>,
+        MMAOp<'a>,
+        MemfenceOp<'a>,
+        PrefetchOp<'a>,
+        SubgroupIdOp<'a>,
+        SubgroupSizeOp<'a>,
+        TruncfOp<'a>,
+        WorkgroupDimXOp<'a>,
+        WorkgroupDimYOp<'a>,
+        WorkgroupDimZOp<'a>,
+        WorkgroupIdXOp<'a>,
+        WorkgroupIdYOp<'a>,
+        WorkgroupIdZOp<'a>,
+        WorkitemIdXOp<'a>,
+        WorkitemIdYOp<'a>,
+        WorkitemIdZOp<'a>,
+    ]
 )]
-pub struct XevmDialect;
+#[derive(mlir::Ops)]
+pub enum XevmDialect<'a> {}
 
 #[cfg(test)]
 mod tests {

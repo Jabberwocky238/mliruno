@@ -37,11 +37,24 @@ mod _verify;
 pub(crate) use _verify::MlProgram as Rules;
 
 /// The `ml_program` dialect.
-#[mlir::dialect(
+#[mlircontext::dialect(
     "ml_program",
-    ops = [FuncOp, GlobalLoadConstOp, GlobalLoadGraphOp, GlobalLoadOp, GlobalOp, GlobalStoreGraphOp, GlobalStoreOp, OutputOp, ReturnOp, SubgraphOp, TokenOp]
+    ops = [
+        FuncOp<'a>,
+        GlobalLoadConstOp<'a>,
+        GlobalLoadGraphOp<'a>,
+        GlobalLoadOp<'a>,
+        GlobalOp<'a>,
+        GlobalStoreGraphOp<'a>,
+        GlobalStoreOp<'a>,
+        OutputOp<'a>,
+        ReturnOp<'a>,
+        SubgraphOp<'a>,
+        TokenOp<'a>,
+    ]
 )]
-pub struct MlProgramDialect;
+#[derive(mlir::Ops)]
+pub enum MlProgramDialect<'a> {}
 
 #[cfg(test)]
 mod tests {

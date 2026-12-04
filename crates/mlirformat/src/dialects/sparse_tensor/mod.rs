@@ -102,12 +102,51 @@ mod r#yield;
 pub use r#yield::*;
 
 /// The `sparse_tensor` dialect.
-#[mlir::dialect(
+#[mlircontext::dialect(
     "sparse_tensor",
-    ops = [ExtractIterSpaceOp, ExtractValOp, crate::dialects::sparse_tensor::IterateOp, AssembleOp, BinaryOp, crate::dialects::sparse_tensor::CoIterateOp, CompressOp, ConcatenateOp, ConvertOp, CrdTranslateOp, DisassembleOp, ExpandOp, ForeachOp, GetStorageSpecifierOp, HasRuntimeLibraryOp, LoadOp, LvlOp, NewOp, NumberOfEntriesOp, OutOp, PrintOp, PushBackOp, ReduceOp, ReinterpretMapOp, ReorderCOOOp, SelectOp, SetStorageSpecifierOp, SortOp, StorageSpecifierInitOp, ToCoordinatesBufferOp, ToCoordinatesOp, ToPositionsOp, ToSliceOffsetOp, ToSliceStrideOp, ToValuesOp, UnaryOp, YieldOp],
-    materializer
+    ops = [
+        ExtractIterSpaceOp<'a>,
+        ExtractValOp<'a>,
+        crate::dialects::sparse_tensor::IterateOp<'a>,
+        AssembleOp<'a>,
+        BinaryOp<'a>,
+        crate::dialects::sparse_tensor::CoIterateOp<'a>,
+        CompressOp<'a>,
+        ConcatenateOp<'a>,
+        ConvertOp<'a>,
+        CrdTranslateOp<'a>,
+        DisassembleOp<'a>,
+        ExpandOp<'a>,
+        ForeachOp<'a>,
+        GetStorageSpecifierOp<'a>,
+        HasRuntimeLibraryOp<'a>,
+        LoadOp<'a>,
+        LvlOp<'a>,
+        NewOp<'a>,
+        NumberOfEntriesOp<'a>,
+        OutOp<'a>,
+        PrintOp<'a>,
+        PushBackOp<'a>,
+        ReduceOp<'a>,
+        ReinterpretMapOp<'a>,
+        ReorderCOOOp<'a>,
+        SelectOp<'a>,
+        SetStorageSpecifierOp<'a>,
+        SortOp<'a>,
+        StorageSpecifierInitOp<'a>,
+        ToCoordinatesBufferOp<'a>,
+        ToCoordinatesOp<'a>,
+        ToPositionsOp<'a>,
+        ToSliceOffsetOp<'a>,
+        ToSliceStrideOp<'a>,
+        ToValuesOp<'a>,
+        UnaryOp<'a>,
+        YieldOp<'a>,
+    ]
 )]
-pub struct SparseTensorDialect;
+#[derive(mlir::Ops)]
+#[ops(materializer)]
+pub enum SparseTensorDialect<'a> {}
 
 #[cfg(test)]
 mod tests {

@@ -20,11 +20,15 @@ pub use unrealized_conversion_cast::*;
 mod module;
 pub use module::*;
 
-#[mlir::dialect(
+#[mlircontext::dialect(
     "builtin",
-    ops = [ModuleOp, UnrealizedConversionCast]
+    ops = [
+        ModuleOp<'a>,
+        UnrealizedConversionCast<'a>,
+    ]
 )]
-pub struct BuiltinDialect;
+#[derive(mlir::Ops)]
+pub enum BuiltinDialect<'a> {}
 
 #[cfg(test)]
 mod cases {

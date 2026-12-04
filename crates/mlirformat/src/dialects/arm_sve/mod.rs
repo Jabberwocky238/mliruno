@@ -97,12 +97,55 @@ mod zip_x4;
 pub use zip_x4::*;
 
 /// The `arm_sve` dialect.
-#[mlir::dialect(
+#[mlircontext::dialect(
     "arm_sve",
-    ops = [BfmmlaOp, ConvertFromSvboolIntrOp, ConvertFromSvboolOp, ConvertToSvboolIntrOp, ConvertToSvboolOp, DupQLaneIntrOp, DupQLaneOp, PselIntrOp, PselOp, ScalableMaskedAddFIntrOp, ScalableMaskedAddFOp, ScalableMaskedAddIIntrOp, ScalableMaskedAddIOp, ScalableMaskedDivFIntrOp, ScalableMaskedDivFOp, ScalableMaskedMulFIntrOp, ScalableMaskedMulFOp, ScalableMaskedMulIIntrOp, ScalableMaskedMulIOp, ScalableMaskedSDivIIntrOp, ScalableMaskedSDivIOp, ScalableMaskedSubFIntrOp, ScalableMaskedSubFOp, ScalableMaskedSubIIntrOp, ScalableMaskedSubIOp, ScalableMaskedUDivIIntrOp, ScalableMaskedUDivIOp, SdotIntrOp, SdotOp, SmmlaIntrOp, SmmlaOp, UdotIntrOp, UdotOp, UmmlaIntrOp, UmmlaOp, UsmmlaIntrOp, UsmmlaOp, WhileLTIntrOp, ZipX2IntrOp, ZipX2Op, ZipX4IntrOp, ZipX4Op],
-    dependents = ["vector"]
+    ops = [
+        BfmmlaOp<'a>,
+        ConvertFromSvboolIntrOp<'a>,
+        ConvertFromSvboolOp<'a>,
+        ConvertToSvboolIntrOp<'a>,
+        ConvertToSvboolOp<'a>,
+        DupQLaneIntrOp<'a>,
+        DupQLaneOp<'a>,
+        PselIntrOp<'a>,
+        PselOp<'a>,
+        ScalableMaskedAddFIntrOp<'a>,
+        ScalableMaskedAddFOp<'a>,
+        ScalableMaskedAddIIntrOp<'a>,
+        ScalableMaskedAddIOp<'a>,
+        ScalableMaskedDivFIntrOp<'a>,
+        ScalableMaskedDivFOp<'a>,
+        ScalableMaskedMulFIntrOp<'a>,
+        ScalableMaskedMulFOp<'a>,
+        ScalableMaskedMulIIntrOp<'a>,
+        ScalableMaskedMulIOp<'a>,
+        ScalableMaskedSDivIIntrOp<'a>,
+        ScalableMaskedSDivIOp<'a>,
+        ScalableMaskedSubFIntrOp<'a>,
+        ScalableMaskedSubFOp<'a>,
+        ScalableMaskedSubIIntrOp<'a>,
+        ScalableMaskedSubIOp<'a>,
+        ScalableMaskedUDivIIntrOp<'a>,
+        ScalableMaskedUDivIOp<'a>,
+        SdotIntrOp<'a>,
+        SdotOp<'a>,
+        SmmlaIntrOp<'a>,
+        SmmlaOp<'a>,
+        UdotIntrOp<'a>,
+        UdotOp<'a>,
+        UmmlaIntrOp<'a>,
+        UmmlaOp<'a>,
+        UsmmlaIntrOp<'a>,
+        UsmmlaOp<'a>,
+        WhileLTIntrOp<'a>,
+        ZipX2IntrOp<'a>,
+        ZipX2Op<'a>,
+        ZipX4IntrOp<'a>,
+        ZipX4Op<'a>,
+    ]
 )]
-pub struct ArmSveDialect;
+#[derive(mlir::Ops)]
+pub enum ArmSveDialect<'a> {}
 
 // the dialect's verification rules (registered with the dialect by MlirOpt::upstream)
 mod _verify;

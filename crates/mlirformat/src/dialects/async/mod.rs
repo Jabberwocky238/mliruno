@@ -84,11 +84,42 @@ mod r#yield;
 pub use r#yield::*;
 
 /// The `async` dialect.
-#[mlir::dialect(
+#[mlircontext::dialect(
     "async",
-    ops = [AddToGroupOp, AwaitAllOp, AwaitOp, CallOp, CoroBeginOp, CoroEndOp, CoroFreeOp, CoroIdOp, CoroSaveOp, CoroSuspendOp, CreateGroupOp, crate::dialects::r#async::ExecuteOp, FuncOp, ReturnOp, RuntimeAddRefOp, RuntimeAddToGroupOp, RuntimeAwaitAndResumeOp, RuntimeAwaitOp, RuntimeCreateGroupOp, RuntimeCreateOp, RuntimeDropRefOp, RuntimeIsErrorOp, RuntimeLoadOp, RuntimeNumWorkerThreadsOp, RuntimeResumeOp, RuntimeSetAvailableOp, RuntimeSetErrorOp, RuntimeStoreOp, YieldOp]
+    ops = [
+        AddToGroupOp<'a>,
+        AwaitAllOp<'a>,
+        AwaitOp<'a>,
+        CallOp<'a>,
+        CoroBeginOp<'a>,
+        CoroEndOp<'a>,
+        CoroFreeOp<'a>,
+        CoroIdOp<'a>,
+        CoroSaveOp<'a>,
+        CoroSuspendOp<'a>,
+        CreateGroupOp<'a>,
+        crate::dialects::r#async::ExecuteOp<'a>,
+        FuncOp<'a>,
+        ReturnOp<'a>,
+        RuntimeAddRefOp<'a>,
+        RuntimeAddToGroupOp<'a>,
+        RuntimeAwaitAndResumeOp<'a>,
+        RuntimeAwaitOp<'a>,
+        RuntimeCreateGroupOp<'a>,
+        RuntimeCreateOp<'a>,
+        RuntimeDropRefOp<'a>,
+        RuntimeIsErrorOp<'a>,
+        RuntimeLoadOp<'a>,
+        RuntimeNumWorkerThreadsOp<'a>,
+        RuntimeResumeOp<'a>,
+        RuntimeSetAvailableOp<'a>,
+        RuntimeSetErrorOp<'a>,
+        RuntimeStoreOp<'a>,
+        YieldOp<'a>,
+    ]
 )]
-pub struct AsyncDialect;
+#[derive(mlir::Ops)]
+pub enum AsyncDialect<'a> {}
 
 #[cfg(test)]
 mod tests {

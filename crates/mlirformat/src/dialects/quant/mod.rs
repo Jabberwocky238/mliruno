@@ -19,12 +19,17 @@ mod scast;
 pub use scast::*;
 
 /// The `quant` dialect.
-#[mlir::dialect(
+#[mlircontext::dialect(
     "quant",
-    ops = [DequantizeCastOp, QuantizeCastOp, StorageCastOp],
-    verifier,
+    ops = [
+        DequantizeCastOp<'a>,
+        QuantizeCastOp<'a>,
+        StorageCastOp<'a>,
+    ]
 )]
-pub struct QuantDialect;
+#[derive(mlir::Ops)]
+#[ops(verifier)]
+pub enum QuantDialect<'a> {}
 
 // the dialect's verification rules (registered with the dialect by MlirOpt::upstream)
 mod _verify;

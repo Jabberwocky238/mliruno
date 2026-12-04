@@ -55,13 +55,34 @@ mod truncf;
 pub use truncf::*;
 
 /// The `xegpu` dialect.
-#[mlir::dialect(
+#[mlircontext::dialect(
     "xegpu",
-    ops = [AllocNbarrierOp, AtomicRMWOp, ConvertLayoutOp, CreateMemDescOp, CreateNdDescOp, DpasMxOp, DpasOp, FenceOp, InitNbarrierOp, LoadGatherOp, LoadMatrixOp, LoadNdOp, NbarrierArriveOp, NbarrierWaitOp, PrefetchNdOp, PrefetchOp, StoreMatrixOp, StoreNdOp, StoreScatterOp, TruncfOp],
-    dependents = ["arith"],
-    verifier,
+    ops = [
+        AllocNbarrierOp<'a>,
+        AtomicRMWOp<'a>,
+        ConvertLayoutOp<'a>,
+        CreateMemDescOp<'a>,
+        CreateNdDescOp<'a>,
+        DpasMxOp<'a>,
+        DpasOp<'a>,
+        FenceOp<'a>,
+        InitNbarrierOp<'a>,
+        LoadGatherOp<'a>,
+        LoadMatrixOp<'a>,
+        LoadNdOp<'a>,
+        NbarrierArriveOp<'a>,
+        NbarrierWaitOp<'a>,
+        PrefetchNdOp<'a>,
+        PrefetchOp<'a>,
+        StoreMatrixOp<'a>,
+        StoreNdOp<'a>,
+        StoreScatterOp<'a>,
+        TruncfOp<'a>,
+    ]
 )]
-pub struct XegpuDialect;
+#[derive(mlir::Ops)]
+#[ops(verifier)]
+pub enum XegpuDialect<'a> {}
 
 // the dialect's verification rules (registered with the dialect by MlirOpt::upstream)
 mod _verify;

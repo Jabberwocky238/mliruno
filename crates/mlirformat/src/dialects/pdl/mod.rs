@@ -44,11 +44,28 @@ pub use types::*;
 mod _verify;
 
 /// The `pdl` dialect.
-#[mlir::dialect(
+#[mlircontext::dialect(
     "pdl",
-    ops = [ApplyNativeConstraintOp, ApplyNativeRewriteOp, AttributeOp, EraseOp, OperandOp, OperandsOp, OperationOp, PatternOp, RangeOp, ReplaceOp, ResultOp, ResultsOp, RewriteOp, TypeOp, TypesOp]
+    ops = [
+        ApplyNativeConstraintOp<'a>,
+        ApplyNativeRewriteOp<'a>,
+        AttributeOp<'a>,
+        EraseOp<'a>,
+        OperandOp<'a>,
+        OperandsOp<'a>,
+        OperationOp<'a>,
+        PatternOp<'a>,
+        RangeOp<'a>,
+        ReplaceOp<'a>,
+        ResultOp<'a>,
+        ResultsOp<'a>,
+        RewriteOp<'a>,
+        TypeOp<'a>,
+        TypesOp<'a>,
+    ]
 )]
-pub struct PdlDialect;
+#[derive(mlir::Ops)]
+pub enum PdlDialect<'a> {}
 
 #[cfg(test)]
 mod tests {

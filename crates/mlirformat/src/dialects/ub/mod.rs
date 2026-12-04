@@ -7,12 +7,16 @@ pub use poison::*;
 mod unreachable;
 pub use unreachable::*;
 
-#[mlir::dialect(
+#[mlircontext::dialect(
     "ub",
-    ops = [PoisonOp, UnreachableOp],
-    materializer
+    ops = [
+        PoisonOp<'a>,
+        UnreachableOp<'a>,
+    ]
 )]
-pub struct UbDialect;
+#[derive(mlir::Ops)]
+#[ops(materializer)]
+pub enum UbDialect<'a> {}
 
 #[cfg(test)]
 mod tests {

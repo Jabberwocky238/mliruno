@@ -136,12 +136,68 @@ mod r#yield;
 pub use r#yield::*;
 
 /// The `smt` dialect.
-#[mlir::dialect(
+#[mlircontext::dialect(
     "smt",
-    ops = [AndOp, ApplyFuncOp, ArrayBroadcastOp, ArraySelectOp, ArrayStoreOp, AssertOp, BV2IntOp, BVAShrOp, BVAddOp, BVAndOp, BVCmpOp, BVConstantOp, BVLShrOp, BVMulOp, BVNegOp, BVNotOp, BVOrOp, BVSDivOp, BVSModOp, BVSRemOp, BVShlOp, BVUDivOp, BVURemOp, BVXOrOp, BoolConstantOp, CheckOp, crate::dialects::smt::ConcatOp, DeclareFunOp, crate::dialects::smt::DistinctOp, crate::dialects::smt::EqOp, ExistsOp, ExtractOp, ForallOp, ImpliesOp, Int2BVOp, IntAbsOp, IntAddOp, IntCmpOp, crate::dialects::smt::IntConstantOp, IntDivOp, IntModOp, IntMulOp, IntSubOp, IteOp, NotOp, OrOp, PopOp, PushOp, crate::dialects::smt::RepeatOp, ResetOp, SetLogicOp, SolverOp, XOrOp, YieldOp],
-    materializer
+    ops = [
+        AndOp<'a>,
+        ApplyFuncOp<'a>,
+        ArrayBroadcastOp<'a>,
+        ArraySelectOp<'a>,
+        ArrayStoreOp<'a>,
+        AssertOp<'a>,
+        BV2IntOp<'a>,
+        BVAShrOp<'a>,
+        BVAddOp<'a>,
+        BVAndOp<'a>,
+        BVCmpOp<'a>,
+        BVConstantOp<'a>,
+        BVLShrOp<'a>,
+        BVMulOp<'a>,
+        BVNegOp<'a>,
+        BVNotOp<'a>,
+        BVOrOp<'a>,
+        BVSDivOp<'a>,
+        BVSModOp<'a>,
+        BVSRemOp<'a>,
+        BVShlOp<'a>,
+        BVUDivOp<'a>,
+        BVURemOp<'a>,
+        BVXOrOp<'a>,
+        BoolConstantOp<'a>,
+        CheckOp<'a>,
+        crate::dialects::smt::ConcatOp<'a>,
+        DeclareFunOp<'a>,
+        crate::dialects::smt::DistinctOp<'a>,
+        crate::dialects::smt::EqOp<'a>,
+        ExistsOp<'a>,
+        ExtractOp<'a>,
+        ForallOp<'a>,
+        ImpliesOp<'a>,
+        Int2BVOp<'a>,
+        IntAbsOp<'a>,
+        IntAddOp<'a>,
+        IntCmpOp<'a>,
+        crate::dialects::smt::IntConstantOp<'a>,
+        IntDivOp<'a>,
+        IntModOp<'a>,
+        IntMulOp<'a>,
+        IntSubOp<'a>,
+        IteOp<'a>,
+        NotOp<'a>,
+        OrOp<'a>,
+        PopOp<'a>,
+        PushOp<'a>,
+        crate::dialects::smt::RepeatOp<'a>,
+        ResetOp<'a>,
+        SetLogicOp<'a>,
+        SolverOp<'a>,
+        XOrOp<'a>,
+        YieldOp<'a>,
+    ]
 )]
-pub struct SmtDialect;
+#[derive(mlir::Ops)]
+#[ops(materializer)]
+pub enum SmtDialect<'a> {}
 
 #[cfg(test)]
 mod tests {

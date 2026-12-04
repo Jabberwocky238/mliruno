@@ -36,12 +36,20 @@ mod to_tensor;
 pub use to_tensor::*;
 
 /// The `bufferization` dialect.
-#[mlir::dialect(
+#[mlircontext::dialect(
     "bufferization",
-    ops = [AllocTensorOp, CloneOp, DeallocOp, DeallocTensorOp, crate::dialects::bufferization::MaterializeInDestination, ToBufferOp, ToTensorOp],
-    dependents = ["affine", "memref", "tensor", "arith"]
+    ops = [
+        AllocTensorOp<'a>,
+        CloneOp<'a>,
+        DeallocOp<'a>,
+        DeallocTensorOp<'a>,
+        crate::dialects::bufferization::MaterializeInDestination<'a>,
+        ToBufferOp<'a>,
+        ToTensorOp<'a>,
+    ]
 )]
-pub struct BufferizationDialect;
+#[derive(mlir::Ops)]
+pub enum BufferizationDialect<'a> {}
 
 #[cfg(test)]
 mod tests {

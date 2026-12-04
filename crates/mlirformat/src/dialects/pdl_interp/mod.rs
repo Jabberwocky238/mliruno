@@ -91,12 +91,52 @@ mod switch_types;
 pub use switch_types::*;
 
 /// The `pdl_interp` dialect.
-#[mlir::dialect(
+#[mlircontext::dialect(
     "pdl_interp",
-    ops = [ApplyConstraintOp, ApplyRewriteOp, AreEqualOp, BranchOp, CheckAttributeOp, CheckOperandCountOp, CheckOperationNameOp, CheckResultCountOp, CheckTypeOp, CheckTypesOp, ContinueOp, CreateAttributeOp, CreateOperationOp, CreateRangeOp, CreateTypeOp, CreateTypesOp, EraseOp, ExtractOp, FinalizeOp, ForEachOp, FuncOp, GetAttributeOp, GetAttributeTypeOp, GetDefiningOpOp, GetOperandOp, GetOperandsOp, GetResultOp, GetResultsOp, GetUsersOp, GetValueTypeOp, IsNotNullOp, RecordMatchOp, ReplaceOp, SwitchAttributeOp, SwitchOperandCountOp, SwitchOperationNameOp, SwitchResultCountOp, SwitchTypeOp, SwitchTypesOp],
-    dependents = ["pdl"]
+    ops = [
+        ApplyConstraintOp<'a>,
+        ApplyRewriteOp<'a>,
+        AreEqualOp<'a>,
+        BranchOp<'a>,
+        CheckAttributeOp<'a>,
+        CheckOperandCountOp<'a>,
+        CheckOperationNameOp<'a>,
+        CheckResultCountOp<'a>,
+        CheckTypeOp<'a>,
+        CheckTypesOp<'a>,
+        ContinueOp<'a>,
+        CreateAttributeOp<'a>,
+        CreateOperationOp<'a>,
+        CreateRangeOp<'a>,
+        CreateTypeOp<'a>,
+        CreateTypesOp<'a>,
+        EraseOp<'a>,
+        ExtractOp<'a>,
+        FinalizeOp<'a>,
+        ForEachOp<'a>,
+        FuncOp<'a>,
+        GetAttributeOp<'a>,
+        GetAttributeTypeOp<'a>,
+        GetDefiningOpOp<'a>,
+        GetOperandOp<'a>,
+        GetOperandsOp<'a>,
+        GetResultOp<'a>,
+        GetResultsOp<'a>,
+        GetUsersOp<'a>,
+        GetValueTypeOp<'a>,
+        IsNotNullOp<'a>,
+        RecordMatchOp<'a>,
+        ReplaceOp<'a>,
+        SwitchAttributeOp<'a>,
+        SwitchOperandCountOp<'a>,
+        SwitchOperationNameOp<'a>,
+        SwitchResultCountOp<'a>,
+        SwitchTypeOp<'a>,
+        SwitchTypesOp<'a>,
+    ]
 )]
-pub struct PdlInterpDialect;
+#[derive(mlir::Ops)]
+pub enum PdlInterpDialect<'a> {}
 
 #[cfg(test)]
 mod cases {

@@ -49,11 +49,30 @@ mod wait;
 pub use wait::*;
 
 /// The `mpi` dialect.
-#[mlir::dialect(
+#[mlircontext::dialect(
     "mpi",
-    ops = [AllGatherOp, AllReduceOp, Barrier, CommRankOp, CommSizeOp, CommSplitOp, CommWorldOp, ErrorClassOp, FinalizeOp, IRecvOp, ISendOp, InitOp, RecvOp, ReduceScatterBlockOp, RetvalCheckOp, SendOp, Wait]
+    ops = [
+        AllGatherOp<'a>,
+        AllReduceOp<'a>,
+        Barrier<'a>,
+        CommRankOp<'a>,
+        CommSizeOp<'a>,
+        CommSplitOp<'a>,
+        CommWorldOp<'a>,
+        ErrorClassOp<'a>,
+        FinalizeOp<'a>,
+        IRecvOp<'a>,
+        ISendOp<'a>,
+        InitOp<'a>,
+        RecvOp<'a>,
+        ReduceScatterBlockOp<'a>,
+        RetvalCheckOp<'a>,
+        SendOp<'a>,
+        Wait<'a>,
+    ]
 )]
-pub struct MpiDialect;
+#[derive(mlir::Ops)]
+pub enum MpiDialect<'a> {}
 
 #[cfg(test)]
 mod tests {

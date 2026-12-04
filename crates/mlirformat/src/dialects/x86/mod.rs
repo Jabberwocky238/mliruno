@@ -51,11 +51,31 @@ mod _verify;
 pub(crate) use _verify::X86 as Rules;
 
 /// The `x86` dialect.
-#[mlir::dialect(
+#[mlircontext::dialect(
     "x86",
-    ops = [AVX10DotInt8Op, BcstToPackedF32Op, CvtPackedEvenIndexedToF32Op, CvtPackedF32ToBF16Op, CvtPackedOddIndexedToF32Op, DotBF16Op, DotInt8Op, DotOp, MaskCompressOp, MaskRndScaleOp, MaskScaleFOp, RsqrtOp, TileLoadOp, TileMulFOp, TileMulIOp, TileStoreOp, TileZeroOp, Vp2IntersectOp]
+    ops = [
+        AVX10DotInt8Op<'a>,
+        BcstToPackedF32Op<'a>,
+        CvtPackedEvenIndexedToF32Op<'a>,
+        CvtPackedF32ToBF16Op<'a>,
+        CvtPackedOddIndexedToF32Op<'a>,
+        DotBF16Op<'a>,
+        DotInt8Op<'a>,
+        DotOp<'a>,
+        MaskCompressOp<'a>,
+        MaskRndScaleOp<'a>,
+        MaskScaleFOp<'a>,
+        RsqrtOp<'a>,
+        TileLoadOp<'a>,
+        TileMulFOp<'a>,
+        TileMulIOp<'a>,
+        TileStoreOp<'a>,
+        TileZeroOp<'a>,
+        Vp2IntersectOp<'a>,
+    ]
 )]
-pub struct X86Dialect;
+#[derive(mlir::Ops)]
+pub enum X86Dialect<'a> {}
 
 #[cfg(test)]
 mod tests {

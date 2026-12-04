@@ -31,12 +31,17 @@ pub use br::*;
 mod switch;
 pub use switch::*;
 
-#[mlir::dialect(
+#[mlircontext::dialect(
     "cf",
-    ops = [Br, CondBr, Assert, Switch],
-    dependents = ["arith"]
+    ops = [
+        Br<'a>,
+        CondBr<'a>,
+        Assert<'a>,
+        Switch<'a>,
+    ]
 )]
-pub struct CfDialect;
+#[derive(mlir::Ops)]
+pub enum CfDialect<'a> {}
 
 #[cfg(test)]
 mod tests {
