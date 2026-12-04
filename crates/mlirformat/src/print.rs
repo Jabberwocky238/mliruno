@@ -1433,7 +1433,7 @@ const ALIASED: &[(&str, &str, bool)] = &[
 /// written by it, the definitions first (by depth, types first, then by name, then as first met;
 /// the second `map` is `map1`)
 fn realias(text: &str, read: &[(String, String)], visits: Option<&str>) -> String {
-    let canonical = |t: &str| canonical_di(&llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_block_scaled(&canonical_dialect_types(&canonical_hex_params(&canonical_fastmath(&canonical_dims(&canonical_affine(&canonical_struct_params(&canonical_locs(&one_line(&expand(t, read, 0)))))))))))))));
+    let canonical = |t: &str| canonical_di(&llvm_params(&canonical_dlti(&canonical_quant(&canonical_llvm(&canonical_block_scaled(&canonical_dialect_types(&canonical_smt_bv(&canonical_hex_params(&canonical_fastmath(&canonical_dims(&canonical_affine(&canonical_struct_params(&canonical_locs(&one_line(&expand(t, read, 0))))))))))))))));
     let body = canonical(text);
     // where they are first met: in the order MLIR's alias walk visits them (the generic form), else
     // as written
@@ -2245,6 +2245,28 @@ fn canonical_dims(text: &str) -> String {
 
 /// The dialect types whose text a dialect reads and prints again (`!spirv.ptr<f32,Private>` as
 /// `!spirv.ptr<f32, Private>`), innermost first
+/// `#smt.bv<v> : !smt.bv<w>` with `v` signed in `w` bits, as MLIR prints the value (`15` of 4
+/// bits as `-1`)
+fn canonical_smt_bv(text: &str) -> String {
+    const OPEN: &str = "#smt.bv<";
+    let mut out = String::new();
+    let (mut i, mut from) = (0, 0);
+    while let Some(k) = text[i..].find(OPEN) {
+        let at = i + k + OPEN.len();
+        i = at;
+        let Some((v, rest)) = text[at..].split_once('>') else { break };
+        let Some(w) = rest.strip_prefix(" : !smt.bv<").and_then(|r| r.split_once('>')).and_then(|(w, _)| w.parse::<u32>().ok()) else { continue };
+        let lit = Attribute::Int { lit: Str::Owned(String::from(v)), ty: None };
+        let Some(signed) = crate::asm_int(&lit, w) else { continue };
+        out.push_str(&text[from..at]);
+        out.push_str(&signed);
+        from = at + v.len();
+        i = from;
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
 /// A dialect attribute whose one parameter is an integer written in hex (`#gpu.mask<0x2f1>`), the
 /// integer in decimal as MLIR prints it
 fn canonical_hex_params(text: &str) -> String {

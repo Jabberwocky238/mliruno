@@ -64,9 +64,16 @@ impl Parse for IntConstantOp<'_> {
     }
 }
 
-/// MLIR's `smt::IntConstantOp::getAsmResultNames`: `%c<value>`
+/// MLIR's `smt::IntConstantOp::getAsmResultNames`: `%c<value>`, the value signed as it prints
 fn names(op: &Operation<'_>) -> AsmNamed {
     let v = match crate::prop(op, "value") {
+        Some(Attribute::Int { lit, ty: Some(Type::Integer { width, .. }) }) if *width > 0 && !lit.starts_with('-') => match text_limbs(lit.trim(), *width) {
+            Some(mut limbs) if top_bit(&limbs, *width) => {
+                negate(&mut limbs, *width);
+                format!("-{}", limbs_text(&limbs))
+            }
+            _ => String::from(lit.trim()),
+        },
         Some(Attribute::Int { lit, .. }) => String::from(lit.trim()),
         _ => String::new(),
     };
