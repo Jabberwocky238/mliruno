@@ -1119,6 +1119,26 @@ impl<'a, O: DialectSet> SSA<'a, O> {
         self.new_block(None)
     }
 
+    /// A new region on no op: a reader reads an op's regions before it makes the op; their
+    /// blocks go to the op's by [`splice_region`](Self::splice_region), and the region by
+    /// [`drop_region`](Self::drop_region)
+    pub fn create_region(&mut self) -> RegionId {
+        let r = RegionId::at(self.seg, self.regions.next(self.seg));
+        self.regions.put(r, RegionData { blocks: Ids::new(), parent: None });
+        r
+    }
+
+    /// Takes away region `r`, on no op and with no block
+    ///
+    /// # Panics
+    ///
+    /// If `r` is on an op or has blocks
+    pub fn drop_region(&mut self, r: RegionId) {
+        let d = self.region_data(r);
+        assert!(d.parent.is_none() && d.blocks.is_empty(), "dropping a region on an op, or with blocks");
+        self.regions.take(r);
+    }
+
     /// A new block at the end of `r`
     pub fn add_block(&mut self, r: RegionId) -> BlockId {
         let n = self.blocks(r).len();

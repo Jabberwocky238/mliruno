@@ -1,6 +1,6 @@
 [package]
 name = "mlircontext"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
 description = "The core of MLIR in Rust: SSA (the IR, with use-def) over an op set, an enum of the ops a program knows"
 license = "MIT"

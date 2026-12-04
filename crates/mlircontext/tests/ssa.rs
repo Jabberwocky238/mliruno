@@ -378,3 +378,22 @@ fn forward_uses_are_defined_later() {
     assert_eq!(ssa.blocks(r), &[entry, later]);
     check(&ssa);
 }
+
+/// A reader reads an op's region before the op: its blocks move onto the op's region after
+#[test]
+fn a_region_read_before_its_op() {
+    let mut ssa: Ir<'_> = SSA::new();
+    let top = ssa.top();
+    let r = ssa.create_region();
+    let b = ssa.add_block(r);
+    let k = ssa.create(Const { value: 1 }, New::default().result(i32()));
+    ssa.insert(k, At::End(b));
+    let f = ssa.create(Func { name: Str::from("f") }, New::default().region());
+    ssa.insert(f, At::End(top));
+    let body = ssa.region(f, 0);
+    ssa.splice_region(r, body, 0);
+    ssa.drop_region(r);
+    assert_eq!(ssa.blocks(body), &[b]);
+    assert_eq!(ssa.parent_op(k), Some(f));
+    check(&ssa);
+}
