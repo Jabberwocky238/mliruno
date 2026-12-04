@@ -600,5 +600,42 @@ module attributes {transform.with_named_sequence} {
 
 "#,
         }
+        accept match_structured_init_variant5_hand_cover_0 {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @m(%op: !transform.any_op {transform.readonly}) {
+    transform.match.structured %op : !transform.any_op {
+    ^bb0(%s: !transform.any_op):
+      "transform.match.structured.init"(%s) <{raw_position_list = array<i64: 0>}> : (!transform.any_op) -> ()
+      transform.match.structured.yield
+    }
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @m(%arg0: !transform.any_op {transform.readonly}) {
+    transform.match.structured %arg0 : !transform.any_op {
+    ^bb0(%arg1: !transform.any_op):
+      transform.match.structured.init %arg1[0] : !transform.any_op
+    }
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "m"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    "transform.match.structured"(%arg0) ({
+    ^bb0(%arg1: !transform.any_op):
+      "transform.match.structured.init"(%arg1) <{raw_position_list = array<i64: 0>}> : (!transform.any_op) -> ()
+      "transform.match.structured.yield"() : () -> ()
+    }) : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
     }
 }

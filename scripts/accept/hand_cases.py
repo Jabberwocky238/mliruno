@@ -278,6 +278,15 @@ VARIANTS4 = {
  "omp.target_update": OMP_DATA_DEPEND.format("to", "omp.target_update"),
  "pdl_interp.record_match": "module @matcher {\n  pdl_interp.func @matcher(%root: !pdl.operation) {\n    pdl_interp.record_match @rewriters::@success(%root : !pdl.operation) : benefit(1), generatedOps([\"foo.op\"]), loc([%root]), root(\"foo.op\") -> ^end\n  ^end:\n    pdl_interp.finalize\n  }\n  module @rewriters {\n    pdl_interp.func @success(%root: !pdl.operation) {\n      pdl_interp.finalize\n    }\n  }\n}\n",
 }
+# a sixth case of an op, by what the checklist still misses: `<op>_variant5_hand`
+VARIANTS5 = {
+    'shape.reduce': 'func.func @f(%s: !shape.shape) {\n  "shape.reduce"(%s) ({\n  ^bb0(%i: index, %e: !shape.size):\n    "shape.yield"() : () -> ()\n  }) : (!shape.shape) -> ()\n  return\n}\n',
+    'sparse_tensor.iterate': '#COO = #sparse_tensor.encoding<{ map = (i, j) -> (i : compressed(nonunique), j : singleton(soa)) }>\nfunc.func @f(%sp: tensor<4x8xf32, #COO>) {\n  %l = sparse_tensor.extract_iteration_space %sp lvls = 0 : tensor<4x8xf32, #COO> -> !sparse_tensor.iter_space<#COO, lvls = 0>\n  sparse_tensor.iterate %it in %l at(%c) : !sparse_tensor.iter_space<#COO, lvls = 0> {\n  }\n  return\n}\n',
+    'transform.replicate': 'module attributes {transform.with_named_sequence} {\n  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {\n    "transform.replicate"(%arg0) : (!transform.any_op) -> ()\n    transform.yield\n  }\n}\n',
+    'transform.collect_matching': 'module attributes {transform.with_named_sequence} {\n  transform.named_sequence @m(%a: !transform.any_op {transform.readonly}) {\n    transform.yield\n  }\n  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {\n    "transform.collect_matching"(%arg0) <{matcher = @m}> : (!transform.any_op) -> ()\n    transform.yield\n  }\n}\n',
+    'transform.alternatives': 'module attributes {transform.with_named_sequence} {\n  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {\n    %0 = transform.alternatives %arg0 : !transform.any_op -> !transform.any_op {\n    ^bb0(%a: !transform.any_op):\n      transform.yield %a : !transform.any_op\n    }\n    transform.yield\n  }\n}\n',
+    'transform.match.structured.init': 'module attributes {transform.with_named_sequence} {\n  transform.named_sequence @m(%op: !transform.any_op {transform.readonly}) {\n    transform.match.structured %op : !transform.any_op {\n    ^bb0(%s: !transform.any_op):\n      "transform.match.structured.init"(%s) <{raw_position_list = array<i64: 0>}> : (!transform.any_op) -> ()\n      transform.match.structured.yield\n    }\n    transform.yield\n  }\n}\n',
+}
 
 def op_files():
     out = {}
@@ -298,7 +307,7 @@ def main():
     opts = ap.parse_args()
     files = op_files()
     wrote, refused = 0, {}
-    for name, text, suffix in [(n, x, "") for n, x in INPUTS.items()] + [(n, x, "_variant") for n, x in VARIANTS.items()] + [(n, x, "_variant2") for n, x in VARIANTS2.items()] + [(n, x, "_variant3") for n, x in VARIANTS3.items()] + [(n, x, "_variant4") for n, x in VARIANTS4.items()]:
+    for name, text, suffix in [(n, x, "") for n, x in INPUTS.items()] + [(n, x, "_variant") for n, x in VARIANTS.items()] + [(n, x, "_variant2") for n, x in VARIANTS2.items()] + [(n, x, "_variant3") for n, x in VARIANTS3.items()] + [(n, x, "_variant4") for n, x in VARIANTS4.items()] + [(n, x, "_variant5") for n, x in VARIANTS5.items()]:
         if name not in files or (opts.only and name not in opts.only):
             continue
         rc, custom, err = run([], text)

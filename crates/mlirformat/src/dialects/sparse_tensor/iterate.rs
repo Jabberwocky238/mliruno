@@ -262,5 +262,40 @@ module {
 "#,
             error: r#"'sparse_tensor.iterate' op mismatch in number of loop-carried values and defined values"#,
         }
+        accept iterate_variant5_hand_cover_0 {
+            input: r#"#COO = #sparse_tensor.encoding<{ map = (i, j) -> (i : compressed(nonunique), j : singleton(soa)) }>
+func.func @f(%sp: tensor<4x8xf32, #COO>) {
+  %l = sparse_tensor.extract_iteration_space %sp lvls = 0 : tensor<4x8xf32, #COO> -> !sparse_tensor.iter_space<#COO, lvls = 0>
+  sparse_tensor.iterate %it in %l at(%c) : !sparse_tensor.iter_space<#COO, lvls = 0> {
+  }
+  return
+}
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : compressed(nonunique), d1 : singleton(soa)) }>
+module {
+  func.func @f(%arg0: tensor<4x8xf32, #sparse>) {
+    %0 = sparse_tensor.extract_iteration_space %arg0 lvls = 0 : tensor<4x8xf32, #sparse> -> !sparse_tensor.iter_space<#sparse, lvls = 0>
+    sparse_tensor.iterate %arg2 in %0 at(%arg1) : !sparse_tensor.iter_space<#sparse, lvls = 0>  {
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : compressed(nonunique), d1 : singleton(soa)) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<4x8xf32, #sparse>) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: tensor<4x8xf32, #sparse>):
+    %0 = "sparse_tensor.extract_iteration_space"(%arg0) <{hiLvl = 1 : index, loLvl = 0 : index}> : (tensor<4x8xf32, #sparse>) -> !sparse_tensor.iter_space<#sparse, lvls = 0>
+    "sparse_tensor.iterate"(%0) <{crdUsedLvls = 1 : i64}> ({
+    ^bb0(%arg1: index, %arg2: !sparse_tensor.iterator<#sparse, lvls = 0>):
+      "sparse_tensor.yield"() : () -> ()
+    }) : (!sparse_tensor.iter_space<#sparse, lvls = 0>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

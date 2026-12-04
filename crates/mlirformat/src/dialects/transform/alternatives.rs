@@ -116,5 +116,40 @@ mod cases {
 
 "#,
         }
+        accept alternatives_variant5_hand_cover_0 {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    %0 = transform.alternatives %arg0 : !transform.any_op -> !transform.any_op {
+    ^bb0(%a: !transform.any_op):
+      transform.yield %a : !transform.any_op
+    }
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    %0 = transform.alternatives %arg0 : !transform.any_op -> !transform.any_op {
+    ^bb0(%arg1: !transform.any_op):
+      transform.yield %arg1 : !transform.any_op
+    }
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    %0 = "transform.alternatives"(%arg0) ({
+    ^bb0(%arg1: !transform.any_op):
+      "transform.yield"(%arg1) : (!transform.any_op) -> ()
+    }) : (!transform.any_op) -> !transform.any_op
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
     }
 }

@@ -75,6 +75,7 @@ const UNREACHABLE: &[(&str, &str, &str, &str)] = &[
     ("memref.distinct_objects", "results", "empty", "the verifier: one operand at least, a result each"),
     ("shard.grid_shape", "result", "empty", "a result for each axis, of a grid of rank 1 at least"),
     ("shard.process_multi_index", "result", "empty", "a result for each axis, of a grid of rank 1 at least"),
+    ("transform.alternatives", "scope", "empty", "the verifier: without a scope its entry block takes an argument nothing passes"),
     ("vector.to_elements", "elements", "empty", "a vector type has one element at least (`vector<0xf32>` is no type)"),
 ];
 
