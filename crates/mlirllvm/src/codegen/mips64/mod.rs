@@ -1,12 +1,15 @@
-//! MIPS64r2 machine code (n64, little-endian, the FPU's 64-bit mode) from the llvm dialect, as
+//! MIPS64r2 machine code (n64, little-endian, the FPU's 64-bit mode) from legalized LLVM IR (`lir`), as
 //! LLVM's fast instruction selector does (from `O1` its integers in registers): the patterns are `isel.gen.rs` (`scripts/isel.py`,
 //! from LLVM's `Mips` TableGen), the rest MIPS32's `lower.rs`.
 
 #[path = "../mips32/encode.rs"]
+#[allow(clippy::duplicate_mod, reason = "MIPS32's encoder and lowering, compiled again against MIPS64's `isa` and tables")]
 mod encode;
 #[path = "isel.gen.rs"]
+#[allow(clippy::upper_case_acronyms, clippy::enum_variant_names, reason = "the names are LLVM's (opcodes, registers, classes), as its TableGen spells them")]
 mod isel;
 #[path = "../mips32/lower.rs"]
+#[allow(clippy::duplicate_mod, reason = "MIPS32's encoder and lowering, compiled again against MIPS64's `isa` and tables")]
 mod lower;
 
 use alloc::string::String;

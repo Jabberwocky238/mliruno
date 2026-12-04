@@ -1,4 +1,4 @@
-//! i686 machine code (SSE2, cdecl) from the llvm dialect, as LLVM's fast instruction selector
+//! i686 machine code (SSE2, cdecl) from legalized LLVM IR (`lir`), as LLVM's fast instruction selector
 //! does: the patterns of one node are `isel.gen.rs` (`scripts/isel.py`, from LLVM's `X86`
 //! TableGen without 64-bit mode); what `X86FastISel.cpp` writes by hand (memory, compares,
 //! branches, calls, divisions, shifts by a register) is here, and the encoding is `encode.rs`.
@@ -12,6 +12,7 @@
 
 mod encode;
 #[path = "isel.gen.rs"]
+#[allow(clippy::upper_case_acronyms, clippy::enum_variant_names, reason = "the names are LLVM's (opcodes, registers, classes), as its TableGen spells them")]
 mod isel;
 
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -334,7 +335,7 @@ impl<'b, 'a> Lower<'b, 'a> {
         }
         let (store, class) = match bits {
             ..=8 => (Opcode::MOV8mr, Class::GR8),
-            ..=16 => (Opcode::MOV16mr, Class::GR16),
+            9..=16 => (Opcode::MOV16mr, Class::GR16),
             _ => (Opcode::MOV32mr, Class::GR32),
         };
         self.inst(store, &[m, X::R(class.of(src))]);
@@ -394,7 +395,7 @@ impl<'b, 'a> Lower<'b, 'a> {
     fn load(&mut self, e: Reg, m: X, bits: u32) {
         let op = match bits {
             ..=8 => Opcode::MOVZX32rm8,
-            ..=16 => Opcode::MOVZX32rm16,
+            9..=16 => Opcode::MOVZX32rm16,
             _ => Opcode::MOV32rm,
         };
         self.inst(op, &[X::R(e), m]);
@@ -426,8 +427,8 @@ impl<'b, 'a> Lower<'b, 'a> {
     fn bytes(&self, v: Val) -> Result<i32, Error> {
         Ok(match self.bits(v)? {
             ..=8 => 1,
-            ..=16 => 2,
-            ..=32 => 4,
+            9..=16 => 2,
+            17..=32 => 4,
             _ => 8,
         })
     }
@@ -645,7 +646,7 @@ impl<'b, 'a> Lower<'b, 'a> {
                 if !self.mvt(v)?.is_float() {
                     let (store, class) = match self.bits(v)? {
                         ..=8 => (Opcode::MOV8mr, Class::GR8),
-                        ..=16 => (Opcode::MOV16mr, Class::GR16),
+                        9..=16 => (Opcode::MOV16mr, Class::GR16),
                         _ => (Opcode::MOV32mr, Class::GR32),
                     };
                     let x = self.src(v, Reg::EAX, class, false)?;
@@ -815,7 +816,7 @@ impl<'b, 'a> Lower<'b, 'a> {
     /// A node a pattern of the fast selector takes: `false` if none does.
     fn fast(&mut self, op: InstId, node: Isd) -> Result<bool, Error> {
         let func = self.f;
-        let args: Vec<Val> = func.args(op).iter().copied().collect();
+        let args: Vec<Val> = func.args(op).to_vec();
         let (Some(&first), Some(&r)) = (args.first(), func.inst(op).results.first()) else { return Ok(false) };
         if args.len() > 2 {
             return Ok(false);
@@ -1026,7 +1027,7 @@ impl<'b, 'a> Lower<'b, 'a> {
         let Op::Call { abi, .. } = func.op(op) else { return Err(Error("not a call".into())) };
         let callee = Template::callee(func, op).map(String::from);
         let mut at = 0;
-        let all: Vec<Val> = func.args(op).iter().copied().collect();
+        let all: Vec<Val> = func.args(op).to_vec();
         let (target, args) = if callee.is_some() { (None, &all[..]) } else { (Some(all[0]), &all[1..]) };
         for &v in args {
             let t = self.mvt(v)?;
@@ -1135,8 +1136,8 @@ impl<'b, 'a> Lower<'b, 'a> {
         let func = self.f;
         let text = String::from_utf8_lossy(&a.asm).into_owned();
         let constraints = String::from_utf8_lossy(&a.constraints).into_owned();
-        let ins: Vec<Val> = func.args(op).iter().copied().collect();
-        let outs: Vec<Val> = func.inst(op).results.iter().copied().collect();
+        let ins: Vec<Val> = func.args(op).to_vec();
+        let outs: Vec<Val> = func.inst(op).results.to_vec();
         const REGS: [Reg; 3] = [Reg::EAX, Reg::ECX, Reg::EDX];
         const NAMES: [&str; 3] = ["eax", "ecx", "edx"];
         let (mut n, mut nout) = (0usize, 0usize);

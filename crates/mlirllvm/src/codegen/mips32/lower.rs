@@ -1,4 +1,4 @@
-//! MIPS machine code from the llvm dialect, MIPS32 (o32) and MIPS64 (n64) alike: this file is
+//! MIPS machine code from legalized LLVM IR (`lir`), MIPS32 (o32) and MIPS64 (n64) alike: this file is
 //! each backend's module (`super::isa` names its instructions and its convention), selected as
 //! LLVM's fast instruction selector does at `-O0`. The patterns of one node are `isel.gen.rs`'s;
 //! memory, compares, conversions, branches (each with its delay slot filled by a `nop`) and calls
@@ -349,8 +349,8 @@ impl<'b, 'a> Lower<'b, 'a> {
     fn bytes(&self, v: Val) -> Result<u32, Error> {
         Ok(match self.bits(v)? {
             ..=8 => 1,
-            ..=16 => 2,
-            ..=32 => 4,
+            9..=16 => 2,
+            17..=32 => 4,
             _ => 8,
         })
     }
@@ -602,7 +602,7 @@ impl<'b, 'a> Lower<'b, 'a> {
             self.inst(isa::SDC1, &[A::R(freg(Mvt::F64, r)), A::M(g(FP), at.into())]);
         }
         let blocks = self.frame.blocks.clone();
-        let params: Vec<Val> = func.blk(blocks[0]).params.iter().copied().collect();
+        let params: Vec<Val> = func.blk(blocks[0]).params.to_vec();
         let types = params.iter().map(|&v| self.mvt(v)).collect::<Result<Vec<_>, _>>()?;
         let pad = self.pad;
         for ((&p, &t), loc) in params.iter().zip(&types).zip(assign(&types, types.len())) {
@@ -949,7 +949,7 @@ impl<'b, 'a> Lower<'b, 'a> {
             Op::Ret => {
                 // integers in `$v0`, `$v1`; floats in `$f0`, `$f2`
                 let (mut ints, mut floats) = (0u32, 0u32);
-                for v in func.args(op).iter().copied().collect::<Vec<_>>() {
+                for v in func.args(op).to_vec() {
                     if self.mvt(v)?.is_float() {
                         self.fread(v, 2 * floats)?;
                         floats += 1;
@@ -986,7 +986,7 @@ impl<'b, 'a> Lower<'b, 'a> {
     /// computed in 32 bits (as LLVM promotes them): `false` if none does.
     fn fast(&mut self, op: InstId, node: Isd) -> Result<bool, Error> {
         let func = self.f;
-        let args: Vec<Val> = func.args(op).iter().copied().collect();
+        let args: Vec<Val> = func.args(op).to_vec();
         let (Some(&first), Some(&r)) = (args.first(), func.inst(op).results.first()) else { return Ok(false) };
         if args.len() > 2 {
             return Ok(false);
@@ -1217,7 +1217,7 @@ impl<'b, 'a> Lower<'b, 'a> {
     fn call(&mut self, op: InstId) -> Result<(), Error> {
         let func = self.f;
         let callee = Template::callee(func, op).map(String::from);
-        let all: Vec<Val> = func.args(op).iter().copied().collect();
+        let all: Vec<Val> = func.args(op).to_vec();
         let (target, args) = if callee.is_some() { (None, all) } else { (Some(all[0]), all[1..].to_vec()) };
         let types = args.iter().map(|&v| self.mvt(v)).collect::<Result<Vec<_>, _>>()?;
         let Op::Call { fixed, .. } = func.op(op) else { return Err(Error("not a call".into())) };
@@ -1276,7 +1276,7 @@ impl<'b, 'a> Lower<'b, 'a> {
         }
         self.branch(isa::JALR, &[A::R(g(RA)), A::R(g(T9))]);
         // integers from `$v0`, `$v1`, floats from `$f0`, `$f2`: the last first (`$v1` may be a home)
-        let results: Vec<Val> = func.inst(op).results.iter().copied().collect();
+        let results: Vec<Val> = func.inst(op).results.to_vec();
         let mut places = Vec::new();
         let (mut ints, mut floats) = (0u32, 0u32);
         for &r in &results {
@@ -1382,8 +1382,8 @@ impl<'b, 'a> Lower<'b, 'a> {
         let func = self.f;
         let text = String::from_utf8_lossy(&a.asm).into_owned();
         let constraints = String::from_utf8_lossy(&a.constraints).into_owned();
-        let ins: Vec<Val> = func.args(op).iter().copied().collect();
-        let outs: Vec<Val> = func.inst(op).results.iter().copied().collect();
+        let ins: Vec<Val> = func.args(op).to_vec();
+        let outs: Vec<Val> = func.inst(op).results.to_vec();
         let (mut n, mut nout) = (0usize, 0usize);
         for c in constraints.split(',').map(str::trim) {
             if c.starts_with('~') {

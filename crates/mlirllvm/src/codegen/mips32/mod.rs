@@ -1,10 +1,11 @@
-//! MIPS32r2 machine code (o32, little-endian, the FPU's 32-bit mode) from the llvm dialect, as
+//! MIPS32r2 machine code (o32, little-endian, the FPU's 32-bit mode) from legalized LLVM IR (`lir`), as
 //! LLVM's fast instruction selector does (from `O1` its integers in registers): the patterns are `isel.gen.rs` (`scripts/isel.py`,
 //! from LLVM's `Mips` TableGen), the rest `lower.rs`, shared with MIPS64. Integers wider than
 //! 32 bits are not supported.
 
 mod encode;
 #[path = "isel.gen.rs"]
+#[allow(clippy::upper_case_acronyms, clippy::enum_variant_names, reason = "the names are LLVM's (opcodes, registers, classes), as its TableGen spells them")]
 mod isel;
 mod lower;
 

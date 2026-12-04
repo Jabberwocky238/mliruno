@@ -10,6 +10,7 @@
 mod dag;
 mod encode;
 #[path = "isel.gen.rs"]
+#[allow(clippy::upper_case_acronyms, clippy::enum_variant_names, reason = "the names are LLVM's (opcodes, registers, classes), as its TableGen spells them")]
 mod isel;
 
 use alloc::collections::BTreeMap;
@@ -18,7 +19,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use super::lir::{ArgAbi, BlockId, Callee as Target, Function, InstId, Math, Op, Val};
-use super::machine::{Allocas, Callee, Constant, Fast, FastEmit, Func, Interval, Isd, Kinds, Ops, Template};
+use super::machine::{Allocas, Callee, Constant, Edge, Fast, FastEmit, Func, Interval, Isd, Kinds, Ops, Template};
 use super::{CodeModel, Emit, Hole, HoleKind, MachineCode, MachineReloc, Mvt, OptLevel, RelocKind, Stencil, StencilEmit};
 use crate::ir::{BinOp, CastOp, Error, FPred, FloatKind, IPred, Type};
 use encode::{A, Asm, Cond, Placed};
@@ -1064,7 +1065,7 @@ impl<'b, 'a> Lower<'b, 'a> {
                 self.store_slot(r, Mvt::F64, self.save_area + 64 + 16 * i as i32);
             }
         }
-        let args: Vec<Val> = self.f.blk(blocks[0]).params.iter().copied().collect();
+        let args: Vec<Val> = self.f.blk(blocks[0]).params.to_vec();
         let abi = self.params.clone();
         let (places, stack) = self.places(&args, args.len(), &abi)?;
         self.stack_in = stack;
@@ -1159,7 +1160,7 @@ impl<'b, 'a> Lower<'b, 'a> {
         if self.selected.is_none() || self.stencil.is_some() || self.frame != 0 || !self.saved.is_empty() || self.variadic || self.save_area != 0 {
             return Ok(false);
         }
-        let params: Vec<Val> = self.f.blk(blocks[0]).params.iter().copied().collect();
+        let params: Vec<Val> = self.f.blk(blocks[0]).params.to_vec();
         if self.places(&params, params.len(), &self.params)?.1 != 0 {
             return Ok(false);
         }
@@ -1341,7 +1342,7 @@ impl<'b, 'a> Lower<'b, 'a> {
 
     /// A node a pattern of the fast selector takes: `false` if none does.
     fn fast(&mut self, op: InstId, node: Isd) -> Result<bool, Error> {
-        let args: Vec<Val> = self.f.args(op).iter().copied().collect();
+        let args: Vec<Val> = self.f.args(op).to_vec();
         let Some(&first) = args.first() else { return Ok(false) };
         let r = self.result(op)?;
         let (vt, ret) = (self.mvt(first)?.legal(), self.mvt(r)?.legal());
@@ -1925,7 +1926,7 @@ impl<'b, 'a> Lower<'b, 'a> {
     }
 
     fn pass(&mut self, values: &[Val], to: BlockId) -> Result<(), Error> {
-        let args: Vec<Val> = self.f.blk(to).params.iter().copied().collect();
+        let args: Vec<Val> = self.f.blk(to).params.to_vec();
         if self.stencil.is_some() && !values.is_empty() {
             return Err(Error("a stencil passes no block arguments".into()));
         }
@@ -2079,7 +2080,7 @@ impl<'b, 'a> Lower<'b, 'a> {
     }
 
     /// The padded edge of `br` ([`pads`](Self::pads)): its successor and values, and the other's.
-    fn pad_edge(&self, br: InstId) -> Result<((BlockId, Vec<Val>), (BlockId, Vec<Val>)), Error> {
+    fn pad_edge(&self, br: InstId) -> Result<(Edge, Edge), Error> {
         let [t, f] = self.edges(br);
         if self.pads.get(&t.0) == Some(&br) {
             Ok((t, f))
@@ -2152,7 +2153,7 @@ impl<'b, 'a> Lower<'b, 'a> {
             return Ok(());
         }
         let (mut ints, mut floats) = (0usize, 0usize);
-        for v in self.f.args(op).iter().copied().collect::<Vec<_>>() {
+        for v in self.f.args(op).to_vec() {
             let t = self.mvt(v)?;
             let (n, list) = if t.is_float() { (&mut floats, Reg::rets(Mvt::F64)) } else { (&mut ints, Reg::rets(Mvt::I64)) };
             let ret = *list.get(*n).ok_or_else(|| Error("too many values returned".into()))?;
@@ -2261,7 +2262,7 @@ impl<'b, 'a> Lower<'b, 'a> {
         };
         // (`fixed` counts an indirect callee's address)
         let fixed = fixed.map_or(args.len(), |n| n as usize - usize::from(target.is_some()));
-        let (places, stack) = self.places(args, fixed, &abi)?;
+        let (places, stack) = self.places(args, fixed, abi)?;
         let area = (stack + 15) & !15;
         if area > 0 {
             self.inst(Opcode::SUBXri, &[A::R(Reg::SP), A::R(Reg::SP), A::I(area.into())]);
@@ -2304,7 +2305,7 @@ impl<'b, 'a> Lower<'b, 'a> {
             }
         }
         // a sibling call: the frame left, a jump to the callee, which returns to our caller
-        if let Some(ret) = self.sibcall(op, callee.as_deref(), stack, &abi)
+        if let Some(ret) = self.sibcall(op, callee.as_deref(), stack, abi)
             && let Some(callee) = callee.clone()
         {
             self.leave();
@@ -2337,7 +2338,7 @@ impl<'b, 'a> Lower<'b, 'a> {
             self.inst(Opcode::ADDXri, &[A::R(Reg::SP), A::R(Reg::SP), A::I(area.into())]);
         }
         let (mut ints, mut floats) = (0usize, 0usize);
-        for r in self.f.inst(op).results.iter().copied().collect::<Vec<_>>() {
+        for r in self.f.inst(op).results.iter().copied() {
             let t = self.mvt(r)?;
             let (n, list) = if t.is_float() { (&mut floats, Reg::rets(Mvt::F64)) } else { (&mut ints, Reg::rets(Mvt::I64)) };
             let ret = *list.get(*n).ok_or_else(|| Error("too many results".into()))?;
@@ -2457,8 +2458,8 @@ impl<'b, 'a> Lower<'b, 'a> {
     fn inline_asm(&mut self, op: InstId, a: &crate::ir::InlineAsm) -> Result<(), Error> {
         let text = String::from_utf8_lossy(&a.asm).into_owned();
         let constraints = String::from_utf8_lossy(&a.constraints).into_owned();
-        let ins: Vec<Val> = self.f.args(op).iter().copied().collect();
-        let outs: Vec<Val> = self.f.inst(op).results.iter().copied().collect();
+        let ins: Vec<Val> = self.f.args(op).to_vec();
+        let outs: Vec<Val> = self.f.inst(op).results.to_vec();
         let mut regs: Vec<Reg> = Vec::new();
         let (mut nout, mut nin) = (0usize, 0usize);
         for c in constraints.split(',') {

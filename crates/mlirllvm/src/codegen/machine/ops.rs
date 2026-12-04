@@ -11,6 +11,9 @@ use super::{Constant, Func, MachineCode, Mvt};
 /// The legalized instructions as the backends read them.
 pub struct Ops;
 
+/// A branch's target and the values it passes the target's parameters.
+pub type Edge = (BlockId, Vec<Val>);
+
 impl Ops {
     pub fn operand(f: &Func<'_>, i: InstId, k: usize) -> Result<Val, Error> {
         f.args(i).get(k).copied().ok_or_else(|| Error(format!("{:?} needs operand {k}", f.op(i))))
@@ -32,7 +35,7 @@ impl Ops {
     }
 
     /// A conditional branch's condition and its two successors with their arguments.
-    pub fn cond_br(f: &Func<'_>, i: InstId) -> Result<(Val, [(BlockId, Vec<Val>); 2]), Error> {
+    pub fn cond_br(f: &Func<'_>, i: InstId) -> Result<(Val, [Edge; 2]), Error> {
         let Op::CondBr { then, else_, .. } = *f.op(i) else { return Err(Error("not a conditional branch".into())) };
         let c = Self::operand(f, i, 0)?;
         Ok((c, [(then, f.branch_args(i, 0).to_vec()), (else_, f.branch_args(i, 1).to_vec())]))

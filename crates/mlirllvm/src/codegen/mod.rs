@@ -5,6 +5,10 @@
 
 pub mod lir;
 mod legal;
+#[cfg_attr(
+    not(all(feature = "target.x86_64", feature = "target.aarch64", feature = "target.x86", feature = "target.mips32", feature = "target.mips64", feature = "target.riscv32")),
+    allow(dead_code, unused_imports, reason = "the backends share these tables and helpers: a build with some of them uses part")
+)]
 mod machine;
 mod stencil;
 #[cfg(feature = "target.aarch64")]
@@ -40,6 +44,7 @@ pub use x86::X86Emit;
 #[cfg(feature = "target.x86_64")]
 pub use x86_64::X86_64Emit;
 
+#[cfg_attr(not(any(feature = "target.x86_64", feature = "target.aarch64", feature = "target.x86", feature = "target.mips32", feature = "target.mips64", feature = "target.riscv32")), allow(unused_imports, reason = "with no backend nothing reads a type's machine value type"))]
 use machine::Mvt;
 
 /// A backend: machine code for each function of a module.

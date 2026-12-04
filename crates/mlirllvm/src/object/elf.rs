@@ -8,6 +8,7 @@
 //! where it does not (`AdrpLdr`, `GotPcRel`), as a linker relaxes it.
 
 use alloc::format;
+use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::ir::Error;
@@ -257,8 +258,7 @@ pub(super) fn write(target: Target, obj: &Obj) -> Result<Vec<u8>, Error> {
         .collect();
 
     let ehsize = if elf64 { 64 } else { 52 };
-    let mut out = Vec::new();
-    out.resize(ehsize, 0);
+    let mut out = vec![0; ehsize];
     let mut placed = Vec::new();
     for (i, sec) in obj.sections.iter().enumerate() {
         out.align(sec.align.clamp(1, 64) as usize);

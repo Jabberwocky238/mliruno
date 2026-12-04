@@ -29,10 +29,8 @@ fn check(triple: &str, codes: Vec<(String, Vec<u8>)>, same: &[(&str, &str)]) {
         return;
     };
     let mut bad = Vec::new();
-    let mut at = 0;
-    for (name, bytes) in &codes {
+    for (at, (name, bytes)) in codes.iter().enumerate() {
         let got = names.get(at).cloned().unwrap_or_default();
-        at += 1;
         let ok = got == *name || same.iter().any(|&(a, b)| a == name && b == got);
         if !ok {
             bad.push(format!("{name}: {} => {got}", bytes.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ")));

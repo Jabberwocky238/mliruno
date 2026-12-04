@@ -7,7 +7,6 @@ repository = "https://github.com/Jabberwocky238/mliruno"
 description = "LLVM in Rust: LLVM IR read from and written as .ll, its intrinsics, -O0..-O3, and CPU machine code and object files"
 
 [dependencies]
-libm = "0.2"
 smallvec = { version = "1.15", default-features = false, features = ["union", "const_generics"] }
 moremath = { version = "=0.2.3", default-features = false, features = ["alloc"] }
 

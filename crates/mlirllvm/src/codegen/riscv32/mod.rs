@@ -1,4 +1,4 @@
-//! RV32I machine code from the llvm dialect, selected as LLVM's fast instruction selector does: the patterns of one node and their instructions are `isel.gen.rs` (`scripts/isel.py`,
+//! RV32I machine code from legalized LLVM IR (`lir`), selected as LLVM's fast instruction selector does: the patterns of one node and their instructions are `isel.gen.rs` (`scripts/isel.py`,
 //! from LLVM's `RISCV` TableGen for RV32I: no `M`, no `F`); the rest (memory, compares, branches,
 //! calls and the `ilp32` convention) is here, and the encoding is `encode.rs`.
 //!
@@ -11,6 +11,7 @@
 
 mod encode;
 #[path = "isel.gen.rs"]
+#[allow(clippy::upper_case_acronyms, clippy::enum_variant_names, reason = "the names are LLVM's (opcodes, registers, classes), as its TableGen spells them")]
 mod isel;
 
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -326,7 +327,7 @@ impl<'b, 'a> Lower<'b, 'a> {
         let (base, off) = self.near(FP, self.frame.slot(v)?);
         let store = match bits {
             ..=8 => Opcode::SB,
-            ..=16 => Opcode::SH,
+            9..=16 => Opcode::SH,
             _ => Opcode::SW,
         };
         self.inst(store, &[A::R(r), A::R(base), A::I(off)]);
@@ -375,7 +376,7 @@ impl<'b, 'a> Lower<'b, 'a> {
             self.inst(Opcode::SW, &[A::R(r), A::R(FP), A::I(at.into())]);
         }
         let blocks = self.frame.blocks.clone();
-        let params: Vec<Val> = func.blk(blocks[0]).params.iter().copied().collect();
+        let params: Vec<Val> = func.blk(blocks[0]).params.to_vec();
         let (offsets, _) = stack_offsets(&self.params, params.len());
         for (i, &p) in params.iter().enumerate() {
             match ARGS.get(i) {
@@ -463,7 +464,7 @@ impl<'b, 'a> Lower<'b, 'a> {
                 let p = self.src(Ops::operand(func, op, 0)?, T[1], false)?;
                 let load = match Ops::bits(func, r, PTR)? {
                     ..=8 => Opcode::LBU,
-                    ..=16 => Opcode::LHU,
+                    9..=16 => Opcode::LHU,
                     _ => Opcode::LW,
                 };
                 self.mvt(r)?;
@@ -477,7 +478,7 @@ impl<'b, 'a> Lower<'b, 'a> {
                 let p = self.src(Ops::operand(func, op, 1)?, T[1], false)?;
                 let store = match Ops::bits(func, v, PTR)? {
                     ..=8 => Opcode::SB,
-                    ..=16 => Opcode::SH,
+                    9..=16 => Opcode::SH,
                     _ => Opcode::SW,
                 };
                 self.inst(store, &[A::R(x), A::R(p), A::I(0)]);
@@ -526,13 +527,13 @@ impl<'b, 'a> Lower<'b, 'a> {
                 self.write(r, T[0])
             }
             Op::Call { abi, .. } => {
-                let all: Vec<Val> = func.args(op).iter().copied().collect();
+                let all: Vec<Val> = func.args(op).to_vec();
                 match Template::callee(func, op) {
                     Some(callee) => self.call_at(None, callee, &all, false, abi)?,
                     None => self.call_at(Some(all[0]), "", &all[1..], false, abi)?,
                 }
                 // from `a0`, `a1`: the last first (neither is a home)
-                let results: Vec<Val> = func.inst(op).results.iter().copied().collect();
+                let results: Vec<Val> = func.inst(op).results.to_vec();
                 for (k, &r) in results.iter().enumerate().rev() {
                     self.write(r, ARGS[k])?;
                 }
@@ -632,7 +633,7 @@ impl<'b, 'a> Lower<'b, 'a> {
     /// computed in 32 bits (as LLVM promotes them): `false` if none does.
     fn fast(&mut self, op: InstId, node: Isd) -> Result<bool, Error> {
         let func = self.f;
-        let args: Vec<Val> = func.args(op).iter().copied().collect();
+        let args: Vec<Val> = func.args(op).to_vec();
         let (Some(&first), Some(&r)) = (args.first(), func.inst(op).results.first()) else { return Ok(false) };
         if self.mvt(first)?.is_float() || self.mvt(r)?.is_float() || args.len() > 2 {
             return Ok(false);
@@ -729,7 +730,7 @@ impl<'b, 'a> Lower<'b, 'a> {
         let r = Ops::result(func, op)?;
         self.mvt(r)?;
         let callee = libcall(func.op(op)).expect("a libcall");
-        let args: Vec<Val> = func.args(op).iter().copied().collect();
+        let args: Vec<Val> = func.args(op).to_vec();
         self.call(callee, &args, matches!(b, BinOp::SDiv | BinOp::SRem))?;
         self.write(r, ARGS[0])
     }
@@ -770,8 +771,8 @@ impl<'b, 'a> Lower<'b, 'a> {
         let func = self.f;
         let text = String::from_utf8_lossy(&a.asm).into_owned();
         let constraints = String::from_utf8_lossy(&a.constraints).into_owned();
-        let ins: Vec<Val> = func.args(op).iter().copied().collect();
-        let outs: Vec<Val> = func.inst(op).results.iter().copied().collect();
+        let ins: Vec<Val> = func.args(op).to_vec();
+        let outs: Vec<Val> = func.inst(op).results.to_vec();
         const NAMES: [&str; 3] = ["t0", "t1", "t2"];
         let (mut n, mut nout) = (0usize, 0usize);
         for c in constraints.split(',').map(str::trim) {

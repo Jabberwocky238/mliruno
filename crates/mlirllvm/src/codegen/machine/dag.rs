@@ -13,7 +13,9 @@ pub enum DagSrc<'t, C, R, P, K> {
     Complex { pat: K, names: &'t [u8] },
     Phys(R),
     Int(i64),
+    #[allow(dead_code, reason = "a form -gen-dag-isel has that no generated table uses yet")]
     Bb(u8),
+    #[allow(dead_code, reason = "a form -gen-dag-isel has that no generated table uses yet")]
     Any { name: Option<u8> },
 }
 
@@ -21,31 +23,28 @@ pub enum DagSrc<'t, C, R, P, K> {
 /// registers, and the target-independent nodes (sub-registers, `IMPLICIT_DEF`, `COPY`, transforms).
 #[derive(Clone, Copy, Debug)]
 pub enum DagDst<'t, O, R, S, X> {
-    Inst { op: O, vt: Option<Mvt>, kids: &'t [DagDst<'t, O, R, S, X>] },
+    Inst {
+        op: O,
+        #[allow(dead_code, reason = "the result type the table records; the emitters take it from the value")]
+        vt: Option<Mvt>,
+        kids: &'t [DagDst<'t, O, R, S, X>],
+    },
     Ref(u8),
     Int(i64),
     Phys(R),
     Extract(&'t DagDst<'t, O, R, S, X>, S),
     Insert(&'t DagDst<'t, O, R, S, X>, &'t DagDst<'t, O, R, S, X>, S),
     SubregToReg(&'t DagDst<'t, O, R, S, X>, S),
-    ImplicitDef(Option<Mvt>),
+    ImplicitDef(#[allow(dead_code, reason = "the result type the table records; the emitters take it from the value")] Option<Mvt>),
     Copy(&'t DagDst<'t, O, R, S, X>),
     XForm(X, &'t DagDst<'t, O, R, S, X>),
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct DagPattern<'t, O, C, R, P, K, S, X> {
+    /// The order `-gen-dag-isel` tries patterns in: the table is sorted by it.
+    #[allow(dead_code, reason = "the table is generated in this order; nothing re-sorts it")]
     pub complexity: u16,
     pub src: DagSrc<'t, C, R, P, K>,
     pub dst: DagDst<'t, O, R, S, X>,
-}
-
-impl<'t, C, R, P, K> DagSrc<'t, C, R, P, K> {
-    /// The node a pattern is rooted at.
-    pub fn root(&self) -> Option<Sd> {
-        match self {
-            DagSrc::Node { op, .. } => Some(*op),
-            _ => None,
-        }
-    }
 }

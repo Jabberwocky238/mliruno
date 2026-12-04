@@ -9,6 +9,7 @@
 mod dag;
 mod encode;
 #[path = "isel.gen.rs"]
+#[allow(clippy::upper_case_acronyms, clippy::enum_variant_names, reason = "the names are LLVM's (opcodes, registers, classes), as its TableGen spells them")]
 mod isel;
 
 use alloc::collections::BTreeMap;
@@ -1289,7 +1290,7 @@ impl Lower<'_, '_> {
             Target::Direct(_) => (None, &ops[..]),
             Target::Indirect => (Some(ops[0]), &ops[1..]),
         };
-        let (places, stack) = self.places(args, &abi)?;
+        let (places, stack) = self.places(args, abi)?;
         let area = (stack + 15) & !15;
         if area > 0 {
             self.inst(Opcode::SUB64ri32, &[X::R(Reg::RSP), X::R(Reg::RSP), X::I(area.into())]);

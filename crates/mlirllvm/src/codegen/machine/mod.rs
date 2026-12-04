@@ -21,7 +21,7 @@ pub use code::*;
 pub use isd::*;
 pub use dag::*;
 pub use func::Func;
-pub use ops::Ops;
+pub use ops::{Edge, Ops};
 #[cfg(any(feature = "target.x86", feature = "target.mips32", feature = "target.mips64", feature = "target.riscv32"))]
 pub use frame::*;
 #[cfg(any(feature = "target.x86_64", feature = "target.aarch64"))]
@@ -158,6 +158,7 @@ pub enum Kinds {
     Rrr,
     Ri,
     I,
+    #[allow(dead_code, reason = "a float immediate: a fast-selector form no generated table uses yet")]
     F,
 }
 

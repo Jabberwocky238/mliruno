@@ -174,7 +174,8 @@ impl<R: Copy + PartialEq> Homes<R> {
         }
         let home = |v: Val| -> Result<Home<R>, Error> { Ok(self.reg(v).map_or(Home::Slot(frame.slot(v)?), Home::Reg)) };
         // (source, its home if still there, destination, its home)
-        let mut pending: Vec<(Src, Option<Home<R>>, Val, Home<R>)> = Vec::new();
+        type Pending<R> = (Src, Option<Home<R>>, Val, Home<R>);
+        let mut pending: Vec<Pending<R>> = Vec::new();
         for &(s, d) in moves {
             let (hs, hd) = (home(s)?, home(d)?);
             if hs != hd {

@@ -128,6 +128,7 @@ impl Target {
 /// intrinsics checked and expanded (`intrinsics`) and the module legalized for the target, on a
 /// copy; calls PC-relative where the target has them (`CodeModel::Small`); the functions are
 /// compiled on `x`.
+#[cfg_attr(not(any(feature = "target.x86_64", feature = "target.aarch64", feature = "target.x86", feature = "target.mips32", feature = "target.mips64", feature = "target.riscv32")), allow(unused_variables, reason = "with no backend nothing runs on the executor"))]
 pub fn compile<X: moremath::Executor + Sync>(m: &crate::ir::Module, intrinsics: &Intrinsics<'_>, target: Target, level: OptLevel, x: &X) -> Result<Compiled, Error> {
     let mut legal = target.legal();
     // NEON vectors through the DAG selector (the fast selector of `O0` takes the lanes)
@@ -374,7 +375,7 @@ fn pad(target: Target, bytes: &mut Vec<u8>) {
         Arch::Mips32 | Arch::Mips64 => &[0, 0, 0, 0],
         Arch::Riscv32 => &[0x13, 0, 0, 0],
     };
-    while bytes.len() % ALIGN != 0 {
+    while !bytes.len().is_multiple_of(ALIGN) {
         bytes.extend_from_slice(nop);
     }
 }
@@ -463,7 +464,7 @@ impl Put for Vec<u8> {
         self.extend_from_slice(&v.to_le_bytes());
     }
     fn align(&mut self, n: usize) {
-        while self.len() % n != 0 {
+        while !self.len().is_multiple_of(n) {
             self.push(0);
         }
     }

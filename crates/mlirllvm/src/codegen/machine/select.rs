@@ -94,6 +94,9 @@ impl<R> Match<R> {
     }
 }
 
+/// A pattern of target `T`'s table.
+pub type Pattern<'t, T> = DagPattern<'t, <T as Lowering>::Opcode, <T as Lowering>::Class, <T as Lowering>::Reg, <T as Lowering>::Pred, <T as Lowering>::Complex, <T as Lowering>::SubReg, <T as Lowering>::XForm>;
+
 /// A target's side of the selection.
 pub trait Lowering: Sized {
     type Opcode: Copy;
@@ -109,7 +112,7 @@ pub trait Lowering: Sized {
     /// The node a condition code is (`timm` on x86, `imm` on AArch64).
     const COND: Sd;
 
-    fn patterns<'t>() -> &'t [DagPattern<'t, Self::Opcode, Self::Class, Self::Reg, Self::Pred, Self::Complex, Self::SubReg, Self::XForm>];
+    fn patterns<'t>() -> &'t [Pattern<'t, Self>];
     fn is_float(c: Self::Class) -> bool;
     /// The node `k` is, as the target's lowering leaves the legalized function.
     fn view(s: &Selector<'_, '_, Self>, k: Kid) -> Option<View>;
