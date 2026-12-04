@@ -7,6 +7,7 @@
 #[allow(unused_imports)]
 use crate::{AffineBin, AffineExpr, AffineMap, ApFloat, ApInt, Attribute, BlockId, Const, Dim, Error, Extended, FloatKind, FunctionType, Id, IntegerSet, IntoStatic, Loc, NamedAttr, OpId, Reborrow, RegionId, Scalar, Sep, Shaped, ShapedKind, Signature, Signedness, Str, StridedLayout, Type, UNKNOWN_LOC, Untyped, ValueId, WideFloat};
 use crate::ir::*;
+use mlircontext::{Contains, New, SSA};
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
@@ -132,17 +133,23 @@ pub use crate::dialects::vcix;
 // ---- common.rs (an op's declaration) ----
 
 
-pub trait Print {
-    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result;
+/// How an op of a syntax of its own (`#[mlir::op(.., custom)]`) reads: its properties, and its
+/// groups and their types as the SSA is to take them
+pub trait Parse<'a>: Sized {
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, New<'a>)>;
 }
 
-pub trait Parse: Sized {
-    fn parse(p: &mut Parser<'_, '_>) -> R<Self>;
+/// How an op of a syntax of its own prints, from its properties and the SSA around it
+pub trait Print<'a> {
+    fn print<O: Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, p: &mut Printer<'_, '_>) -> fmt::Result;
 }
 
-/// What a typed op is, the same for each of its values
+/// How an op reads and prints (`#[mlir::op]` writes it): its fields as the format names them (its
+/// properties, and the groups and types it declares, which are the SSA's), its format, its ODS
+/// constraints, the names it gives its values. What it is (its groups, traits and effects) is
+/// mlircontext's `OpSpec`.
 #[derive(Debug, Clone, Copy)]
-pub struct OpSpec {
+pub struct FormatSpec {
     pub name: &'static str,
     pub keys: &'static [&'static str],
     pub fields: &'static [Field],
@@ -202,7 +209,7 @@ impl AsmNames {
     }
 }
 
-impl OpSpec {
+impl FormatSpec {
     /// The names of the op's inherent attributes: its property fields (the sizes of its variadic
     /// groups, `operandSegmentSizes` / `resultSegmentSizes`, are [`segments`](Self::segments))
     pub fn inherent(&self) -> impl Iterator<Item = &'static str> + '_ {
@@ -225,204 +232,133 @@ pub struct Segments {
     pub results: bool,
 }
 
-/// An op: a struct of `#[mlir::op]`. It is object safe: `Box<dyn Op<'a>>` holds any, and
-/// [`downcast_ref`] gets the struct back. An [`Operation`] is not one: it is the form any op
-/// takes in text, and the one an op of no struct keeps.
-///
-/// Operands, results, successors and regions come in groups, in the order the op declares
-/// them: a group is one field (one id, or a `Vec` of them for a variadic one).
-///
-/// # Safety
-///
-/// `type_key` is the `TypeId` of `Self` with each lifetime `'static`, and `static_key` the
-/// same; a type with a lifetime `'x` implements `Op<'x>` alone. [`downcast_ref`] relies on
-/// both; `#[mlir::op]` writes the impl so.
-pub unsafe trait Op<'a>: Print + Send + Sync + 'a {
-    fn spec() -> &'static OpSpec
-    where
-        Self: Sized;
+/// An op as mlirformat reads, prints and checks it (`#[mlir::op]` writes it): its properties (the
+/// struct), how they read and print, and its checks. Static: no trait object, no `TypeId`.
+pub trait Op<'a>: mlircontext::Op + Default + 'a {
+    const FORMAT: &'static FormatSpec;
 
-    fn static_key() -> TypeId
-    where
-        Self: Sized;
+    /// The struct, from its properties by name
+    fn from_props(f: &mut Fields) -> Result<Self, Error>;
 
-    /// Turns `op` into this struct, or gives it back with why not
-    #[allow(clippy::type_complexity)]
-    fn build<'b>(op: Operation<'b>) -> Result<Box<dyn Op<'b> + 'b>, (Error, Operation<'b>)>
-    where
-        Self: Sized;
+    /// Its properties by name
+    fn props(&self) -> Result<Vec<(&'static str, Content)>, Error>;
 
-    fn from_fields(f: &mut Fields) -> Result<Self, Error>
-    where
-        Self: Sized;
+    /// The property `name` as an attribute (`None`: not one of them, or not set)
+    fn prop(&self, name: &str) -> Option<Attribute<'a>>;
 
-    fn into_fields(self) -> Result<Vec<(&'static str, Content)>, Error>
-    where
-        Self: Sized;
+    /// Sets property `name` (`None` takes it away); `false` where the op has no property of the name
+    fn set_prop(&mut self, name: &str, a: Option<Attribute<'a>>) -> Result<bool, Error>;
 
-    fn fields(&self) -> Result<Vec<(&'static str, Content)>, Error>
-    where
-        Self: Sized;
-
-    fn name(&self) -> &str;
-
-    /// What `#[mlir::op]` declares of the op's traits and effects ([`OpTraits::TRAITS`](crate::OpTraits))
-    fn traits(&self) -> crate::Traits;
-
-    fn type_key(&self) -> TypeId;
-
-    /// The op as its [`OpInterface`](crate::OpInterface), to see it as an interface
-    /// ([`cast`](crate::cast)); `#[mlir::op]` writes it
-    fn interfaces(&self) -> &dyn crate::OpInterface<'a>;
-
-    /// The op's own checks before its regions' ([`VerifyOp::verify`](crate::VerifyOp::verify));
-    /// `#[mlir::op(.., verifier)]` writes it, `Ok` without
-    fn verify_op(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid>;
-
-    /// The op's own checks after its regions' ([`VerifyOp::verify_regions`](crate::VerifyOp::verify_regions))
-    fn verify_op_regions(&self, cx: &crate::VerifyCx<'_, '_>) -> Result<(), crate::Invalid>;
-
-    /// The operands, result types, successors and regions, a slice for each group, and the
-    /// discardable attributes and location
-    fn parts(&self) -> Parts<'_, 'a>;
-
-    /// As [`parts`](Self::parts), to change in place
-    fn parts_mut(&mut self) -> PartsMut<'_, 'a>;
-
-    /// The attribute `name`: a property field, else one of the dictionary
-    fn attr(&self, name: &str) -> Option<Attribute<'a>>;
-
-    /// Sets `name` (`None` takes it away): a property field if the op has one of the name (an
-    /// error if `a` is not of its kind, or it cannot be without), else the dictionary
-    fn set_attr(&mut self, name: &str, a: Option<Attribute<'a>>) -> Result<(), Error>;
-
-    /// The op as an [`Operation`], its results left for the caller
-    fn to_operation(&self) -> Result<Operation<'a>, Error>;
-
-    fn clone_box(&self) -> Box<dyn Op<'a> + 'a>;
-
-    /// Whether `other` is the same op with the same fields
-    fn eq_dyn(&self, other: &dyn Op<'a>) -> bool;
-
+    /// Its custom form read: by its format, or its own `Parse`
     #[inline]
-    fn serialize_fields<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error>
-    where
-        Self: Sized,
-    {
-        Content::Struct(Self::spec().name, self.fields().map_err(serde::ser::Error::custom)?).serialize(s)
+    fn parse<O: Registry<'a>>(p: &mut Parser<'a, '_, O>) -> R<(Self, New<'a>)> {
+        crate::parse::by_format::<Self, O>(p)
     }
 
+    /// Its custom form printed: by its format, or its own `Print`
     #[inline]
-    fn into_content(self) -> Result<Content, Error>
-    where
-        Self: Sized,
-    {
-        Ok(Content::Struct(Self::spec().name, self.into_fields()?))
+    fn print<O: Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, p: &mut Printer<'_, '_>) -> fmt::Result {
+        crate::print::by_format(self, ssa, op, p)
     }
 
+    /// Its own checks before its regions' (`#[mlir::op(.., verifier)]`: its `VerifyOp`)
     #[inline]
-    fn from_content(c: Content) -> Result<Self, Error>
-    where
-        Self: Sized,
-    {
-        Self::from_fields(&mut Fields::try_from(c)?)
+    fn verify<O: Registry<'a>>(&self, cx: &VerifyCx<'_, 'a, O>, op: OpId) -> Result<(), Invalid> {
+        let _ = (cx, op);
+        Ok(())
     }
 
+    /// Its own checks after its regions'
     #[inline]
-    fn print_generic(&self, p: &mut Printer<'_, '_>) -> fmt::Result
-    where
-        Self: Sized,
-    {
-        p.generic(&Operation::of_op(self).map_err(|_| fmt::Error)?)
+    fn verify_regions<O: Registry<'a>>(&self, cx: &VerifyCx<'_, 'a, O>, op: OpId) -> Result<(), Invalid> {
+        let _ = (cx, op);
+        Ok(())
     }
+}
 
-    #[inline]
-    fn owned<'b, B: Op<'b>>(borrowed: B, p: &mut Parser<'_, '_>) -> R<Self>
-    where
-        Self: Sized,
-    {
-        borrowed.into_content().and_then(Self::from_content).or_else(|e| p.err(e.0))
+/// A registry as mlirformat reads, prints and checks its ops (`#[mlir::dialect]`,
+/// `#[mlir::registry]` write it): by `match`, op by op, no dynamic dispatch
+pub trait Registry<'a>: mlircontext::Registry + 'a {
+    /// The format of the op of name `name`, if the registry has it
+    fn format_of(name: &str) -> Option<&'static FormatSpec>;
+
+    /// The custom form of op `name` read (`None`: the registry has no op of the name)
+    fn parse_custom<O: Registry<'a>>(name: &str, p: &mut Parser<'a, '_, O>) -> Option<R<(Self, New<'a>)>>;
+
+    /// Op `name` from its properties (the generic form; `None`: no op of the name)
+    fn from_props(name: &str, f: &mut Fields) -> Option<Result<Self, Error>>;
+
+    fn props(&self) -> Result<Vec<(&'static str, Content)>, Error>;
+
+    fn prop(&self, name: &str) -> Option<Attribute<'a>>;
+
+    fn set_prop(&mut self, name: &str, a: Option<Attribute<'a>>) -> Result<bool, Error>;
+
+    /// The op's custom form printed
+    fn print<O: Registry<'a>>(&self, ssa: &SSA<'a, O>, op: OpId, p: &mut Printer<'_, '_>) -> fmt::Result;
+
+    fn verify<O: Registry<'a>>(&self, cx: &VerifyCx<'_, 'a, O>, op: OpId) -> Result<(), Invalid>;
+
+    fn verify_regions<O: Registry<'a>>(&self, cx: &VerifyCx<'_, 'a, O>, op: OpId) -> Result<(), Invalid>;
+
+    /// The checks of `t` by its dialect (`None`: no dialect of the registry owns it)
+    fn verify_type<O: Registry<'a>>(cx: &VerifyCx<'_, 'a, O>, t: &Type<'_>) -> Option<Result<(), Invalid>>;
+
+    fn verify_attr<O: Registry<'a>>(cx: &VerifyCx<'_, 'a, O>, a: &Attribute<'_>) -> Option<Result<(), Invalid>>;
+}
+
+/// A dialect (`#[mlir::dialect]`): a registry of its own ops, and its namespace
+pub trait Dialect<'a>: Registry<'a> {
+    const NAMESPACE: &'static str;
+}
+
+/// An op of a dialect: the dialect that holds it (`#[mlir::dialect]` writes it); how a registry of
+/// several dialects has each of their ops (`Contains<T>`)
+pub trait Leaf<'a>: mlircontext::Op {
+    type Dialect: Dialect<'a> + Contains<Self>;
+}
+
+/// A registry has dialect `D` (`#[mlir::registry]` writes it)
+pub trait Embed<D>: mlircontext::Registry {
+    fn from_dialect(d: D) -> Self;
+    fn as_dialect(&self) -> Option<&D>;
+    fn as_dialect_mut(&mut self) -> Option<&mut D>;
+    fn into_dialect(self) -> Result<D, Self>;
+}
+
+/// Whether op name `name` is in dialect `namespace` (`namespace.<..>`): `#[mlir::dialect]` checks
+/// each of its ops with it when the program compiles
+#[doc(hidden)]
+pub const fn __in_dialect(name: &str, namespace: &str) -> bool {
+    let (n, d) = (name.as_bytes(), namespace.as_bytes());
+    if n.len() <= d.len() || n[d.len()] != b'.' {
+        return false;
     }
-
-    fn print_by_format(&self, p: &mut Printer<'_, '_>) -> fmt::Result
-    where
-        Self: Sized,
-    {
-        if !Self::spec().custom {
-            return self.print_generic(p);
+    let mut i = 0;
+    while i < d.len() {
+        if n[i] != d[i] {
+            return false;
         }
-        Format::of::<Self>().map_err(|_| fmt::Error)?.print(self, p)
+        i += 1;
     }
+    true
+}
 
-    fn parse_by_format(p: &mut Parser<'_, '_>) -> R<Self>
-    where
-        Self: Sized,
-    {
-        if !Self::spec().custom {
-            return p.err(format!("`{}` has no custom form", Self::spec().name));
-        }
-        Format::of::<Self>().or_else(|e| p.err(e.0))?.parse(p)
+/// The dialect of a type of a dialect (`!llvm.ptr`: `llvm`)
+#[doc(hidden)]
+pub fn __type_dialect<'t>(t: &'t Type<'_>) -> Option<&'t str> {
+    match t {
+        Type::Extended(e) => Some(e.name.split_once('.').map_or(&*e.name, |(d, _)| d)),
+        _ => None,
     }
 }
 
-/// The groups of an op, in the order it declares them: one slice for each field
-#[derive(Debug, Default)]
-pub struct Parts<'s, 'a> {
-    pub operands: SmallVec<[&'s [ValueId]; 4]>,
-    pub results: SmallVec<[&'s [Type<'a>]; 2]>,
-    pub successors: SmallVec<[&'s [BlockId]; 2]>,
-    pub regions: SmallVec<[&'s [RegionId]; 2]>,
-    pub attrs: &'s [NamedAttr<'a>],
-    pub loc: Option<&'s Str<'a>>,
-}
-
-/// [`Parts`] to change in place
-#[derive(Debug, Default)]
-pub struct PartsMut<'s, 'a> {
-    pub operands: SmallVec<[&'s mut [ValueId]; 4]>,
-    pub results: SmallVec<[&'s mut [Type<'a>]; 2]>,
-    pub successors: SmallVec<[&'s mut [BlockId]; 2]>,
-    pub regions: SmallVec<[&'s mut [RegionId]; 2]>,
-    pub attrs: Option<&'s mut Vec<NamedAttr<'a>>>,
-    pub loc: Option<&'s mut Option<Str<'a>>>,
-}
-
-impl<'s, 'a> Parts<'s, 'a> {
-    #[inline]
-    pub fn operands(&self) -> impl Iterator<Item = ValueId> + '_ {
-        self.operands.iter().flat_map(|g| g.iter().copied())
-    }
-
-    #[inline]
-    pub fn result_types(&self) -> impl Iterator<Item = &Type<'a>> + '_ {
-        self.results.iter().flat_map(|g| g.iter())
-    }
-
-    #[inline]
-    pub fn successors(&self) -> impl Iterator<Item = BlockId> + '_ {
-        self.successors.iter().flat_map(|g| g.iter().copied())
-    }
-
-    #[inline]
-    pub fn regions(&self) -> impl Iterator<Item = RegionId> + '_ {
-        self.regions.iter().flat_map(|g| g.iter().copied())
-    }
-}
-
-impl<'s, 'a> PartsMut<'s, 'a> {
-    #[inline]
-    pub fn operands(&mut self) -> impl Iterator<Item = &mut ValueId> + '_ {
-        self.operands.iter_mut().flat_map(|g| g.iter_mut())
-    }
-
-    #[inline]
-    pub fn successors(&mut self) -> impl Iterator<Item = &mut BlockId> + '_ {
-        self.successors.iter_mut().flat_map(|g| g.iter_mut())
-    }
-
-    #[inline]
-    pub fn regions(&mut self) -> impl Iterator<Item = &mut RegionId> + '_ {
-        self.regions.iter_mut().flat_map(|g| g.iter_mut())
+/// The dialect of an attribute of a dialect (`#llvm.linkage<..>`: `llvm`)
+#[doc(hidden)]
+pub fn __attr_dialect<'t>(a: &'t Attribute<'_>) -> Option<&'t str> {
+    match a {
+        Attribute::Extended { ext, .. } => Some(ext.name.split_once('.').map_or(&*ext.name, |(d, _)| d)),
+        _ => None,
     }
 }
 
@@ -448,99 +384,6 @@ pub fn __set_in<'a>(attrs: &mut Vec<NamedAttr<'a>>, name: &str, a: Option<Attrib
             attrs.insert(i, NamedAttr { name: Str::Owned(name.into()), value: (a != Attribute::Unit).then_some(a) });
         }
         (None, None) => {}
-    }
-}
-
-/// The op struct `T` in `op`, if it is one
-#[inline]
-pub fn downcast_ref<'s, 'a, T: Op<'a>>(op: &'s dyn Op<'a>) -> Option<&'s T> {
-    // SAFETY: the same type up to lifetimes, which `Op<'a>` fixes to those of `op` (see `Op`)
-    (op.type_key() == T::static_key()).then(|| unsafe { &*(op as *const dyn Op<'a> as *const T) })
-}
-
-/// The op struct `T` in `op`, if it is one
-#[inline]
-pub fn downcast_mut<'s, 'a, T: Op<'a>>(op: &'s mut dyn Op<'a>) -> Option<&'s mut T> {
-    // SAFETY: as in `downcast_ref`
-    (op.type_key() == T::static_key()).then(|| unsafe { &mut *(op as *mut dyn Op<'a> as *mut T) })
-}
-
-/// The op struct `T` in `op`, if it is one; else `op` back
-#[inline]
-pub fn downcast<'a, T: Op<'a>>(op: Box<dyn Op<'a> + 'a>) -> Result<Box<T>, Box<dyn Op<'a> + 'a>> {
-    match op.type_key() == T::static_key() {
-        // SAFETY: as in `downcast_ref`
-        true => Ok(unsafe { Box::from_raw(Box::into_raw(op) as *mut T) }),
-        false => Err(op),
-    }
-}
-
-impl<'s, 'a> dyn Op<'a> + 's {
-    #[inline]
-    pub fn is<T: Op<'a>>(&self) -> bool {
-        self.type_key() == T::static_key()
-    }
-}
-
-impl<'a> Clone for Box<dyn Op<'a> + 'a> {
-    #[inline]
-    fn clone(&self) -> Self {
-        self.clone_box()
-    }
-}
-
-impl fmt::Debug for dyn Op<'_> + '_ {
-    #[inline]
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.to_operation() {
-            Ok(op) => fmt::Debug::fmt(&op, f),
-            Err(_) => write!(f, "Op({})", self.name()),
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-pub struct Template {
-    pub name: &'static str,
-    pub custom: bool,
-    pub parse: for<'a> fn(&mut Parser<'a, '_>) -> R<Operation<'a>>,
-    pub print: fn(&Operation<'_>, &mut Printer<'_, '_>) -> Option<fmt::Result>,
-    pub defaults: fn() -> Vec<NamedAttr<'static>>,
-    pub format: fn() -> Option<Format<'static>>,
-    /// The fields of the op struct, a format or not
-    pub schema: fn() -> Schema,
-    /// The op struct's spec: its fields, traits and effects
-    pub spec: fn() -> &'static OpSpec,
-    /// The op struct of an op of the name, or the op back
-    pub build: for<'b> fn(Operation<'b>) -> Result<Box<dyn Op<'b> + 'b>, (Error, Operation<'b>)>,
-    /// The names the op gives its results (MLIR's `OpAsmOpInterface::getAsmResultNames`): each
-    /// result read under a number (`%0`) takes its name, where it has one
-    pub result_names: fn(&Operation<'_>) -> Vec<Option<String>>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct DialectTraits {
-    pub dependents: &'static [&'static str],
-    pub constant_materializer: bool,
-    pub canonicalizer: bool,
-}
-
-/// A dialect: its ops, and through [`VerifyDialect`](crate::VerifyDialect) the checks of its
-/// types and attributes, registered together by [`MlirOpt::load`]
-pub trait Dialect: crate::VerifyDialect + Send + Sync {
-    fn namespace(&self) -> &'static str;
-
-    #[inline]
-    fn traits(&self) -> DialectTraits {
-        DialectTraits::default()
-    }
-
-    fn ops(&self) -> Vec<Template>;
-
-    #[inline]
-    fn parse_params<'a>(&self, kind: SymKind, name: &str, p: &mut Parser<'a, '_>) -> Option<R<Vec<Attribute<'a>>>> {
-        let _ = (kind, name, p);
-        None
     }
 }
 
