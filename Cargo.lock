@@ -196,6 +196,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "libm",
+ "mlirbytecode",
  "mlirformat",
  "mlirpass",
  "moremath",
@@ -235,6 +236,8 @@ dependencies = [
  "mlirformat",
  "mlirllvm",
  "mlirpass",
+ "mliruno-test-dialect",
+ "mliruno-test-passes",
  "moremath",
  "serde",
  "smallvec",
@@ -259,6 +262,16 @@ name = "mliruno-test-dialect"
 version = "0.1.0"
 dependencies = [
  "mlirformat",
+ "mlirpass",
+]
+
+[[package]]
+name = "mliruno-test-passes"
+version = "0.1.0"
+dependencies = [
+ "mlirformat",
+ "mlirpass",
+ "mliruno-test-dialect",
 ]
 
 [[package]]

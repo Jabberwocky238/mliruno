@@ -49,6 +49,8 @@ members = [
     "crates/mlirtarget",
     # MLIR's `test` dialect as a plugin crate, for the tests alone (never published).
     "tests/test_dialect",
+    # What the `test` dialect brings to mlirpass, as a plugin crate (never published).
+    "tests/test_passes",
     # The GPU dialects' generators, from Mesa's data (crates/mlirtarget/data).
     "crates/mlirtarget/tools/agxgen",
     "crates/mlirtarget/tools/rdna2gen",
