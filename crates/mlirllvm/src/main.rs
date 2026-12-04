@@ -1,11 +1,13 @@
-//! `mlirllvm`: LLVM IR (`.ll`) to an object file, as `llc -filetype=obj` does.
+//! `mlirllvm`: LLVM IR (`.ll`) to an object file, as `llc -filetype=obj` does; with `-S`, the
+//! module after the passes of the level written back as LLVM IR, as `opt -O<n> -S` does.
 //!
 //! ```text
-//! mlirllvm [-O0|-O1|-O2|-O3] [-mtriple=<triple>] [-filetype=obj] [-o <out>] [<in.ll>|-]
+//! mlirllvm [-O0|-O1|-O2|-O3] [-mtriple=<triple>] [-filetype=obj] [-S] [-o <out>] [<in.ll>|-]
 //! ```
 //!
 //! The triple is `-mtriple`'s, else the module's `target triple`. With no `-o` the object is
-//! written beside the input as `<stem>.o` (to standard output when the input is). The functions
+//! written beside the input as `<stem>.o` (to standard output when the input is); the LLVM IR of
+//! `-S`, with no `-o`, to standard output. The functions
 //! are compiled on a thread pool (`moremath::ThreadMulti`), `--threads=1` on one thread.
 
 use std::io::{Read, Write};
@@ -23,11 +25,13 @@ struct Args {
     threads: Option<usize>,
     /// `-print-lir`: the legalized functions to standard error.
     print_lir: bool,
+    /// `-S`: LLVM IR out, not an object.
+    ir: bool,
 }
 
 impl Args {
     fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
-        let mut out = Args { input: None, output: None, triple: None, level: OptLevel::O2, threads: None, print_lir: false };
+        let mut out = Args { input: None, output: None, triple: None, level: OptLevel::O2, threads: None, print_lir: false, ir: false };
         let mut args = args.into_iter();
         while let Some(a) = args.next() {
             // `-x=v`, `--x=v` and `-x v` alike
@@ -66,6 +70,7 @@ impl Args {
                 }
                 "threads" => out.threads = Some(value("--threads")?.parse().map_err(|_| "--threads takes a number")?),
                 "print-lir" => out.print_lir = true,
+                "S" => out.ir = true,
                 "h" | "help" => return Err(USAGE.into()),
                 _ => return Err(format!("unknown option {a}\n{USAGE}")),
             }
@@ -74,7 +79,7 @@ impl Args {
     }
 }
 
-const USAGE: &str = "usage: mlirllvm [-O0|-O1|-O2|-O3] [-mtriple=<triple>] [-filetype=obj] [-o <out>] [--threads=<n>] [-print-lir] [<in.ll>|-]";
+const USAGE: &str = "usage: mlirllvm [-O0|-O1|-O2|-O3] [-mtriple=<triple>] [-filetype=obj] [-S] [-o <out>] [--threads=<n>] [-print-lir] [<in.ll>|-]";
 
 fn run(args: Args) -> Result<(), String> {
     let src = match args.input.as_deref() {
@@ -87,9 +92,23 @@ fn run(args: Args) -> Result<(), String> {
     };
     let name = args.input.as_deref().unwrap_or("<stdin>");
     let m = mlirllvm::parse(&src).map_err(|e| format!("{name}: {e}"))?;
+    let registry = Registry::builtin();
+    if args.ir {
+        let mut m = m;
+        let passes = registry.passes();
+        let pipeline = passes.level(args.level);
+        match args.threads {
+            Some(1) => pipeline.run(&mut m, &moremath::ThreadSingle),
+            _ => pipeline.run(&mut m, &moremath::ThreadMulti::default()),
+        }
+        let text = m.to_string();
+        return match args.output.as_deref() {
+            None | Some("-") => std::io::stdout().write_all(text.as_bytes()).map_err(|e| format!("<stdout>: {e}")),
+            Some(o) => std::fs::write(o, text).map_err(|e| format!("{o}: {e}")),
+        };
+    }
     let triple = args.triple.as_deref().or(m.triple.as_deref()).ok_or("no -mtriple and no target triple in the module")?;
     let target = Target::parse(triple).map_err(|e| e.0)?;
-    let registry = Registry::builtin();
     let intrinsics = registry.intrinsics();
     if args.print_lir {
         let mut m = m.clone();
