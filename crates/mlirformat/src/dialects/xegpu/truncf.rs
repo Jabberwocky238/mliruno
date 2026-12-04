@@ -33,5 +33,35 @@ mod tests {
 "#,
             error: r#"'xegpu.truncf' op input type must be wider than result type."#,
         }
+        accept truncf_hand_cover_0 {
+            input: r#"gpu.module @m {
+  gpu.func @f(%a: vector<8x16xf16>) {
+    %r = xegpu.truncf %a : vector<8x16xf16> -> vector<8x16xf8E5M2>
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @m {
+    gpu.func @f(%arg0: vector<8x16xf16>) {
+      %0 = xegpu.truncf %arg0 : vector<8x16xf16> -> vector<8x16xf8E5M2>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "m"}> ({
+    "gpu.func"() <{function_type = (vector<8x16xf16>) -> ()}> ({
+    ^bb0(%arg0: vector<8x16xf16>):
+      %0 = "xegpu.truncf"(%arg0) : (vector<8x16xf16>) -> vector<8x16xf8E5M2>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "f"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

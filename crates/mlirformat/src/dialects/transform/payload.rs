@@ -12,3 +12,37 @@ pub struct PayloadOp<'a> {
     pub normal_forms: Attribute<'a>,
     pub body: RegionId,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept payload_hand {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.payload attributes {normal_forms = []} {
+    builtin.module {
+    }
+  }
+}
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.payload attributes {normal_forms = []} {
+    builtin.module {
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.payload"() <{normal_forms = []}> ({
+    "builtin.module"() ({
+    ^bb0:
+    }) : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
+    }
+}

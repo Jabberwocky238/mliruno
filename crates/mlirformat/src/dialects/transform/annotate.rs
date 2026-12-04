@@ -22,3 +22,43 @@ pub struct AnnotateOp<'a> {
     pub target_ty: Type<'a>,
     pub param_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept annotate_hand {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    %p = transform.param.constant 2 -> !transform.param<i64>
+    transform.annotate %arg0 "new_attr" = %p : !transform.any_op, !transform.param<i64>
+    transform.annotate %arg0 "unit_attr" : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    %0 = transform.param.constant 2 : i64 -> !transform.param<i64>
+    transform.annotate %arg0 "new_attr" = %0 : !transform.any_op, !transform.param<i64>
+    transform.annotate %arg0 "unit_attr" : !transform.any_op
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    %0 = "transform.param.constant"() <{value = 2 : i64}> : () -> !transform.param<i64>
+    "transform.annotate"(%arg0, %0) <{name = "new_attr"}> : (!transform.any_op, !transform.param<i64>) -> ()
+    "transform.annotate"(%arg0) <{name = "unit_attr"}> : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
+    }
+}

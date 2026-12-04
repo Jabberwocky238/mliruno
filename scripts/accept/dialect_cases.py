@@ -7,7 +7,8 @@ The cases are upstream's test chunks (`~/llvm-project/mlir/test`, each `// -----
 the test's directives, and each top-level op of one with the aliases and symbols it uses), taken
 greedily (small ones then put together, as long as mlir-opt takes the whole; an op no chunk has
 comes with its own first case; a dialect no chunk gives nested regions, blocks and an alias to
-gets one of its op cases put in two nested regions in the second of three blocks): the chunk mlir-opt 23.1.5 reads and verifies that has the
+gets one of its op cases put in two nested regions in the second of three blocks, or, of `RICH`,
+one written by hand): the chunk mlir-opt 23.1.5 reads and verifies that has the
 most ops of the dialect no case has yet, until every op is in one or no chunk adds one. The
 expectations are mlir-opt's.
 
@@ -120,6 +121,8 @@ def work(item):
             is_rich = is_rich or r
     # what no upstream chunk has: the op's own first accept case, put together with others
     for o in sorted(missing):
+        if o not in missing:  # an earlier op's case has it
+            continue
         f = op_file(d, o)
         m = re.search(r'accept \w+ \{\s*input: r(#+)"(.*?)"\1', f.read_text(), re.S) if f else None
         if not m:
@@ -132,7 +135,7 @@ def work(item):
             missing = missing - shown(generic, missing)
     out = merged(added, limit)
     if not is_rich:
-        r = rich_case(d)
+        r = rich_case(d) or hand_rich(d)
         if r:
             out.append(r)
             is_rich = True
@@ -175,6 +178,25 @@ def rich_case(d):
             if rc == 0 and rc2 == 0 and rich(generic):
                 return c, custom, generic
     return None
+
+
+# a dialect whose ops are all top-level (or none of whose op cases is one `func.func`): its
+# case of nested regions, several blocks and an alias, written by hand
+RICH_BLOCKS = "func.func @rich(%rich_c: i1, %x: !rich_t) {{\n  cf.cond_br %rich_c, ^bb1, ^bb2\n^bb1:\n  scf.execute_region {{\n    scf.execute_region {{\n{}\n      scf.yield\n    }}\n    scf.yield\n  }}\n  cf.br ^bb2\n^bb2:\n  return\n}}\n"
+RICH = {
+    "builtin": "!rich_t = i32\n" + RICH_BLOCKS.format("      %0 = builtin.unrealized_conversion_cast %x : !rich_t to i64"),
+    "ml_program": "!rich_t = tensor<i64>\nml_program.global private mutable @g(dense<0> : tensor<i64>) : tensor<i64>\n" + RICH_BLOCKS.format("      %0 = ml_program.global_load @g : tensor<i64>\n      ml_program.global_store @g = %x : !rich_t"),
+    "irdl": "!rich_t = i32\nirdl.dialect @rich_d {\n  irdl.operation @op {\n    %0 = irdl.is i32\n    %1 = irdl.any_of(%0)\n    irdl.operands(x: %1)\n  }\n}\n" + RICH_BLOCKS.format("      %0 = arith.addi %x, %x : !rich_t"),
+}
+
+
+def hand_rich(d):
+    c = RICH.get(d)
+    if not c:
+        return None
+    rc, custom, _ = run([], c)
+    rc2, generic, _ = run(["--mlir-print-op-generic"], c) if rc == 0 else (1, "", "")
+    return (c, custom, generic) if rc == 0 and rc2 == 0 and rich(generic) else None
 
 
 def op_file(d, o):

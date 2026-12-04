@@ -987,5 +987,81 @@ mod tests {
 "##,
             error: r#"'arith.addi' op using value defined outside the region"#,
         }
+        accept irdl_dialect_cover_2 {
+            input: r#"!rich_t = i32
+irdl.dialect @rich_d {
+  irdl.operation @op {
+    %0 = irdl.is i32
+    %1 = irdl.any_of(%0)
+    irdl.operands(x: %1)
+  }
+}
+func.func @rich(%rich_c: i1, %x: !rich_t) {
+  cf.cond_br %rich_c, ^bb1, ^bb2
+^bb1:
+  scf.execute_region {
+    scf.execute_region {
+      %0 = arith.addi %x, %x : !rich_t
+      scf.yield
+    }
+    scf.yield
+  }
+  cf.br ^bb2
+^bb2:
+  return
+}
+"#,
+            custom: r#"module {
+  irdl.dialect @rich_d {
+    irdl.operation @op {
+      %0 = irdl.is i32 
+      %1 = irdl.any_of(%0) 
+      irdl.operands(x: %1)
+    }
+  }
+  func.func @rich(%arg0: i1, %arg1: i32) {
+    cf.cond_br %arg0, ^bb1, ^bb2
+  ^bb1:  // pred: ^bb0
+    scf.execute_region {
+      scf.execute_region {
+        %0 = arith.addi %arg1, %arg1 : i32
+        scf.yield
+      }
+      scf.yield
+    }
+    cf.br ^bb2
+  ^bb2:  // 2 preds: ^bb0, ^bb1
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "irdl.dialect"() <{sym_name = "rich_d"}> ({
+    "irdl.operation"() <{sym_name = "op"}> ({
+      %1 = "irdl.is"() <{expected = i32}> : () -> !irdl.attribute
+      %2 = "irdl.any_of"(%1) : (!irdl.attribute) -> !irdl.attribute
+      "irdl.operands"(%2) <{names = ["x"], variadicity = #irdl<variadicity_array[single]>}> : (!irdl.attribute) -> ()
+    }) : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (i1, i32) -> (), sym_name = "rich"}> ({
+  ^bb0(%arg0: i1, %arg1: i32):
+    "cf.cond_br"(%arg0)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+  ^bb1:  // pred: ^bb0
+    "scf.execute_region"() ({
+      "scf.execute_region"() ({
+        %0 = "arith.addi"(%arg1, %arg1) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+        "scf.yield"() : () -> ()
+      }) : () -> ()
+      "scf.yield"() : () -> ()
+    }) : () -> ()
+    "cf.br"()[^bb2] : () -> ()
+  ^bb2:  // 2 preds: ^bb0, ^bb1
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -375,5 +375,66 @@ ml_program.func @global_load_const() -> tensor<4xi32> {
 "#,
             error: r#"'arith.addi' op using value defined outside the region"#,
         }
+        accept ml_program_dialect_cover_2 {
+            input: r#"!rich_t = tensor<i64>
+ml_program.global private mutable @g(dense<0> : tensor<i64>) : tensor<i64>
+func.func @rich(%rich_c: i1, %x: !rich_t) {
+  cf.cond_br %rich_c, ^bb1, ^bb2
+^bb1:
+  scf.execute_region {
+    scf.execute_region {
+      %0 = ml_program.global_load @g : tensor<i64>
+      ml_program.global_store @g = %x : !rich_t
+      scf.yield
+    }
+    scf.yield
+  }
+  cf.br ^bb2
+^bb2:
+  return
+}
+"#,
+            custom: r#"module {
+  ml_program.global private mutable @g(dense<0> : tensor<i64>) : tensor<i64>
+  func.func @rich(%arg0: i1, %arg1: tensor<i64>) {
+    cf.cond_br %arg0, ^bb1, ^bb2
+  ^bb1:  // pred: ^bb0
+    scf.execute_region {
+      scf.execute_region {
+        %g = ml_program.global_load @g : tensor<i64>
+        ml_program.global_store @g = %arg1 : tensor<i64>
+        scf.yield
+      }
+      scf.yield
+    }
+    cf.br ^bb2
+  ^bb2:  // 2 preds: ^bb0, ^bb1
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "ml_program.global"() <{is_mutable, sym_name = "g", sym_visibility = "private", type = tensor<i64>, value = dense<0> : tensor<i64>}> : () -> ()
+  "func.func"() <{function_type = (i1, tensor<i64>) -> (), sym_name = "rich"}> ({
+  ^bb0(%arg0: i1, %arg1: tensor<i64>):
+    "cf.cond_br"(%arg0)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+  ^bb1:  // pred: ^bb0
+    "scf.execute_region"() ({
+      "scf.execute_region"() ({
+        %0 = "ml_program.global_load"() <{global = @g}> : () -> tensor<i64>
+        "ml_program.global_store"(%arg1) <{global = @g}> : (tensor<i64>) -> ()
+        "scf.yield"() : () -> ()
+      }) : () -> ()
+      "scf.yield"() : () -> ()
+    }) : () -> ()
+    "cf.br"()[^bb2] : () -> ()
+  ^bb2:  // 2 preds: ^bb0, ^bb1
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -59,5 +59,60 @@ func.func private @foo()
 "#,
             error: r#"'arith.addi' op using value defined outside the region"#,
         }
+        accept builtin_dialect_cover_1 {
+            input: r#"!rich_t = i32
+func.func @rich(%rich_c: i1, %x: !rich_t) {
+  cf.cond_br %rich_c, ^bb1, ^bb2
+^bb1:
+  scf.execute_region {
+    scf.execute_region {
+      %0 = builtin.unrealized_conversion_cast %x : !rich_t to i64
+      scf.yield
+    }
+    scf.yield
+  }
+  cf.br ^bb2
+^bb2:
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @rich(%arg0: i1, %arg1: i32) {
+    cf.cond_br %arg0, ^bb1, ^bb2
+  ^bb1:  // pred: ^bb0
+    scf.execute_region {
+      scf.execute_region {
+        %0 = builtin.unrealized_conversion_cast %arg1 : i32 to i64
+        scf.yield
+      }
+      scf.yield
+    }
+    cf.br ^bb2
+  ^bb2:  // 2 preds: ^bb0, ^bb1
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1, i32) -> (), sym_name = "rich"}> ({
+  ^bb0(%arg0: i1, %arg1: i32):
+    "cf.cond_br"(%arg0)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+  ^bb1:  // pred: ^bb0
+    "scf.execute_region"() ({
+      "scf.execute_region"() ({
+        %0 = "builtin.unrealized_conversion_cast"(%arg1) : (i32) -> i64
+        "scf.yield"() : () -> ()
+      }) : () -> ()
+      "scf.yield"() : () -> ()
+    }) : () -> ()
+    "cf.br"()[^bb2] : () -> ()
+  ^bb2:  // 2 preds: ^bb0, ^bb1
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

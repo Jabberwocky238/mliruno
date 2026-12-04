@@ -17,3 +17,37 @@ pub struct ExtendUI32Op<'a> {
     #[dtype(is = i64)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept extend_i32_u_hand {
+            input: r#"wasmssa.func @f() -> i64 {
+  %c = wasmssa.const 10 : i32
+  %r = wasmssa.extend_i32_u %c to i64
+  wasmssa.return %r : i64
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @f() -> i64 {
+    %0 = wasmssa.const 10 : i32
+    %1 = wasmssa.extend_i32_u %0 to i64
+    wasmssa.return %1 : i64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = () -> i64, sym_name = "f"}> ({
+    %0 = "wasmssa.const"() <{value = 10 : i32}> : () -> i32
+    %1 = "wasmssa.extend_i32_u"(%0) : (i32) -> i64
+    "wasmssa.return"(%1) : (i64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

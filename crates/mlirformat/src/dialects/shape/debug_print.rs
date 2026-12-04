@@ -15,3 +15,35 @@ pub struct DebugPrintOp<'a> {
     pub input_ty: Type<'a>,
     pub output: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept debug_print_hand {
+            input: r#"func.func @f(%s: !shape.shape) -> !shape.shape {
+  %r = "shape.debug_print"(%s) : (!shape.shape) -> !shape.shape
+  return %r : !shape.shape
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !shape.shape) -> !shape.shape {
+    %0 = "shape.debug_print"(%arg0) : (!shape.shape) -> !shape.shape
+    return %0 : !shape.shape
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!shape.shape) -> !shape.shape, sym_name = "f"}> ({
+  ^bb0(%arg0: !shape.shape):
+    %0 = "shape.debug_print"(%arg0) : (!shape.shape) -> !shape.shape
+    "func.return"(%0) : (!shape.shape) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

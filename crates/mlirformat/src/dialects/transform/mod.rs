@@ -19385,5 +19385,206 @@ func.func @continuous_tile_linalg_matmul(
 
 "#,
         }
+        accept transform_dialect_cover_123 {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    transform.alternatives %arg0 : !transform.any_op {
+    ^bb0(%a: !transform.any_op):
+      transform.yield
+    }, {
+    ^bb0(%b: !transform.any_op):
+      transform.yield
+    }
+    transform.yield
+  }
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    %p = transform.param.constant 2 -> !transform.param<i64>
+    transform.annotate %arg0 "new_attr" = %p : !transform.any_op, !transform.param<i64>
+    transform.annotate %arg0 "unit_attr" : !transform.any_op
+    transform.yield
+  }
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    transform.apply_conversion_patterns to %arg0 {
+      transform.apply_conversion_patterns.gpu.gpu_to_rocdl chipset = "gfx942"
+    } with type_converter {
+      transform.apply_conversion_patterns.memref.memref_to_llvm_type_converter
+    } : !transform.any_op
+    transform.yield
+  }
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    %0 = transform.irdl.collect_matching in %arg0 : (!transform.any_op) -> (!transform.any_op){
+    ^bb0(%arg1: !transform.any_op):
+      irdl.dialect @test {
+        irdl.operation @whatever {
+          %0 = irdl.is i32
+          irdl.operands(x: %0)
+        }
+      }
+    }
+    transform.yield
+  }
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.payload attributes {normal_forms = []} {
+    builtin.module {
+    }
+  }
+}
+
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    %1 = transform.structured.replace %0 {
+      builtin.module {
+      }
+    } : (!transform.any_op) -> !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module {
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+      transform.alternatives %arg0 : !transform.any_op {
+      ^bb0(%arg1: !transform.any_op):
+      }, {
+      ^bb0(%arg1: !transform.any_op):
+      }
+      transform.yield 
+    }
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+      %0 = transform.param.constant 2 : i64 -> !transform.param<i64>
+      transform.annotate %arg0 "new_attr" = %0 : !transform.any_op, !transform.param<i64>
+      transform.annotate %arg0 "unit_attr" : !transform.any_op
+      transform.yield 
+    }
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+      transform.apply_conversion_patterns to %arg0 {
+        transform.apply_conversion_patterns.gpu.gpu_to_rocdl chipset = "gfx942"
+      } with type_converter {
+        transform.apply_conversion_patterns.memref.memref_to_llvm_type_converter
+      } : !transform.any_op
+      transform.yield 
+    }
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+      %0 = transform.irdl.collect_matching in %arg0 : (!transform.any_op) -> !transform.any_op {
+      ^bb0(%arg1: !transform.any_op):
+        irdl.dialect @test {
+          irdl.operation @whatever {
+            %1 = irdl.is i32 
+            irdl.operands(x: %1)
+          }
+        }
+      }
+      transform.yield 
+    }
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.payload attributes {normal_forms = []} {
+      builtin.module {
+      }
+    }
+  }
+  module attributes {transform.with_named_sequence} {
+    transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+      %0 = transform.structured.match ops{["func.func"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+      %1 = transform.structured.replace %0 {
+        builtin.module {
+        }
+      } : (!transform.any_op) -> !transform.any_op
+      transform.yield 
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "builtin.module"() ({
+    "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg5: !transform.any_op):
+      "transform.alternatives"(%arg5) ({
+      ^bb0(%arg7: !transform.any_op):
+        "transform.yield"() : () -> ()
+      }, {
+      ^bb0(%arg6: !transform.any_op):
+        "transform.yield"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg4: !transform.any_op):
+      %4 = "transform.param.constant"() <{value = 2 : i64}> : () -> !transform.param<i64>
+      "transform.annotate"(%arg4, %4) <{name = "new_attr"}> : (!transform.any_op, !transform.param<i64>) -> ()
+      "transform.annotate"(%arg4) <{name = "unit_attr"}> : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg3: !transform.any_op):
+      "transform.apply_conversion_patterns"(%arg3) ({
+        "transform.apply_conversion_patterns.gpu.gpu_to_rocdl"() <{chipset = "gfx942"}> : () -> ()
+      }, {
+        "transform.apply_conversion_patterns.memref.memref_to_llvm_type_converter"() : () -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg1: !transform.any_op):
+      %2 = "transform.irdl.collect_matching"(%arg1) ({
+      ^bb0(%arg2: !transform.any_op):
+        "irdl.dialect"() <{sym_name = "test"}> ({
+          "irdl.operation"() <{sym_name = "whatever"}> ({
+            %3 = "irdl.is"() <{expected = i32}> : () -> !irdl.attribute
+            "irdl.operands"(%3) <{names = ["x"], variadicity = #irdl<variadicity_array[single]>}> : (!irdl.attribute) -> ()
+          }) : () -> ()
+        }) : () -> ()
+      }) : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+  "builtin.module"() ({
+    "transform.payload"() <{normal_forms = []}> ({
+      "builtin.module"() ({
+      ^bb0:
+      }) : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      %0 = "transform.structured.match"(%arg0) <{ops = ["func.func"]}> : (!transform.any_op) -> !transform.any_op
+      %1 = "transform.structured.replace"(%0) ({
+        "builtin.module"() ({
+        ^bb0:
+        }) : () -> ()
+      }) : (!transform.any_op) -> !transform.any_op
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

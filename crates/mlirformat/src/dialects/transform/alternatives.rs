@@ -68,3 +68,53 @@ pub struct AlternativesOp<'a> {
     pub scope_ty: Vec<Type<'a>>,
     pub results: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept alternatives_hand {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    transform.alternatives %arg0 : !transform.any_op {
+    ^bb0(%a: !transform.any_op):
+      transform.yield
+    }, {
+    ^bb0(%b: !transform.any_op):
+      transform.yield
+    }
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    transform.alternatives %arg0 : !transform.any_op {
+    ^bb0(%arg1: !transform.any_op):
+    }, {
+    ^bb0(%arg1: !transform.any_op):
+    }
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    "transform.alternatives"(%arg0) ({
+    ^bb0(%arg2: !transform.any_op):
+      "transform.yield"() : () -> ()
+    }, {
+    ^bb0(%arg1: !transform.any_op):
+      "transform.yield"() : () -> ()
+    }) : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
+    }
+}

@@ -14,6 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from op_cases import FMT, run, tests_block  # noqa: E402
+import variant_cases as vc  # noqa: E402
 
 BUSY = set(subprocess.run(["git", "diff", "--name-only"], capture_output=True, text=True, cwd=Path(__file__).parents[2]).stdout.split())
 
@@ -47,6 +48,35 @@ INPUTS.update({
     "linalg.quantized_batch_matmul": "func.func @f(%a: tensor<2x3x4xi8>, %b: tensor<2x4x5xi8>, %az: i32, %bz: i32, %c: tensor<2x3x5xi32>) -> tensor<2x3x5xi32> {\n  %r = linalg.quantized_batch_matmul ins(%a, %b, %az, %bz : tensor<2x3x4xi8>, tensor<2x4x5xi8>, i32, i32) outs(%c : tensor<2x3x5xi32>) -> tensor<2x3x5xi32>\n  return %r : tensor<2x3x5xi32>\n}\n",
 })
 
+# P1-11: the ops no dialect case had (vcix has none: mlir-opt 23.1.5 does not register it)
+TRANSFORM_MAIN = "module attributes {{transform.with_named_sequence}} {{\n  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {{\n{}\n    transform.yield\n  }}\n}}\n"
+INPUTS.update({
+ "omp.scan": "omp.declare_reduction @add_f32 : f32 init {\n^bb0(%arg: f32):\n  %0 = llvm.mlir.constant(0.0 : f32) : f32\n  omp.yield (%0 : f32)\n} combiner {\n^bb1(%arg0: f32, %arg1: f32):\n  %1 = llvm.fadd %arg0, %arg1 : f32\n  omp.yield (%1 : f32)\n}\n\nfunc.func @f(%lb: index, %ub: index, %step: index, %p: !llvm.ptr) {\n  omp.wsloop reduction(mod: inscan, @add_f32 %p -> %prv : !llvm.ptr) {\n    omp.loop_nest (%iv) : index = (%lb) to (%ub) step (%step) {\n      omp.scan inclusive(%prv : !llvm.ptr)\n      omp.yield\n    }\n  }\n  return\n}\n",
+ "pdl.apply_native_rewrite": "pdl.pattern @p : benefit(1) {\n  %root = operation \"foo.op\"\n  rewrite %root {\n    %r = apply_native_rewrite \"NativeRewrite\"(%root : !pdl.operation) : !pdl.operation\n    replace %root with %r\n  }\n}\n",
+ "rocdl.mfma.f32.32x32x16.fp8.fp8": "llvm.func @f(%a: i64, %b: i64, %c: vector<16xf32>) -> vector<16xf32> {\n  %r = rocdl.mfma.f32.32x32x16.fp8.fp8 %a, %b, %c, 0, 0, none : (i64, i64, vector<16xf32>) -> vector<16xf32>\n  llvm.return %r : vector<16xf32>\n}\n",
+ "shape.debug_print": "func.func @f(%s: !shape.shape) -> !shape.shape {\n  %r = \"shape.debug_print\"(%s) : (!shape.shape) -> !shape.shape\n  return %r : !shape.shape\n}\n",
+ "shape.value_as_shape": "func.func @f(%t: tensor<2xindex>) -> !shape.shape {\n  %r = shape.value_as_shape %t : tensor<2xindex> -> !shape.shape\n  return %r : !shape.shape\n}\n",
+ "shape.function_library": "shape.function_library @shape_lib {\n  func @same_result_shape(%arg: !shape.value_shape) -> !shape.shape {\n    %0 = shape_of %arg : !shape.value_shape -> !shape.shape\n    return %0 : !shape.shape\n  }\n} mapping {\n  test.same_operand_result_type = @same_result_shape\n}\n",
+ "shape.func": "shape.function_library @shape_lib {\n  func @same_result_shape(%arg: !shape.value_shape) -> !shape.shape {\n    %0 = shape_of %arg : !shape.value_shape -> !shape.shape\n    return %0 : !shape.shape\n  }\n} mapping {\n  test.same_operand_result_type = @same_result_shape\n}\n",
+ "shape.return": "shape.function_library @shape_lib {\n  func @same_result_shape(%arg: !shape.value_shape) -> !shape.shape {\n    %0 = shape_of %arg : !shape.value_shape -> !shape.shape\n    return %0 : !shape.shape\n  }\n} mapping {\n  test.same_operand_result_type = @same_result_shape\n}\n",
+ "transform.alternatives": TRANSFORM_MAIN.format("    transform.alternatives %arg0 : !transform.any_op {\n    ^bb0(%a: !transform.any_op):\n      transform.yield\n    }, {\n    ^bb0(%b: !transform.any_op):\n      transform.yield\n    }"),
+ "transform.annotate": TRANSFORM_MAIN.format("    %p = transform.param.constant 2 -> !transform.param<i64>\n    transform.annotate %arg0 \"new_attr\" = %p : !transform.any_op, !transform.param<i64>\n    transform.annotate %arg0 \"unit_attr\" : !transform.any_op"),
+ "transform.apply_conversion_patterns.gpu.gpu_to_rocdl": TRANSFORM_MAIN.format("    transform.apply_conversion_patterns to %arg0 {\n      transform.apply_conversion_patterns.gpu.gpu_to_rocdl chipset = \"gfx942\"\n    } with type_converter {\n      transform.apply_conversion_patterns.memref.memref_to_llvm_type_converter\n    } : !transform.any_op"),
+ "transform.irdl.collect_matching": TRANSFORM_MAIN.format("    %0 = transform.irdl.collect_matching in %arg0 : (!transform.any_op) -> (!transform.any_op){\n    ^bb0(%arg1: !transform.any_op):\n      irdl.dialect @test {\n        irdl.operation @whatever {\n          %0 = irdl.is i32\n          irdl.operands(x: %0)\n        }\n      }\n    }"),
+ "transform.payload": "module attributes {transform.with_named_sequence} {\n  transform.payload attributes {normal_forms = []} {\n    builtin.module {\n    }\n  }\n}\n",
+ "transform.structured.replace": TRANSFORM_MAIN.format("    %0 = transform.structured.match ops{[\"func.func\"]} in %arg0 : (!transform.any_op) -> !transform.any_op\n    %1 = transform.structured.replace %0 {\n      builtin.module {\n      }\n    } : (!transform.any_op) -> !transform.any_op"),
+ "wasmssa.block": "wasmssa.func @f() -> i32 {\n  wasmssa.block : {\n    %c = wasmssa.const 1 : i32\n    wasmssa.block_return %c : i32\n  }> ^bb1\n^bb1(%r: i32):\n  wasmssa.return %r : i32\n}\n",
+ "wasmssa.loop": "wasmssa.func @f() -> i32 {\n  wasmssa.loop : {\n    %c = wasmssa.const 1 : i32\n    wasmssa.block_return %c : i32\n  }> ^bb1\n^bb1(%r: i32):\n  wasmssa.return %r : i32\n}\n",
+ "wasmssa.branch_if": "wasmssa.func @f(%x: !wasmssa<local ref to i32>) -> i32 {\n  wasmssa.block : {\n    %c = wasmssa.const 1 : i32\n    wasmssa.branch_if %c to level 0 else ^bb1\n  ^bb1:\n    wasmssa.block_return\n  }> ^bb1\n^bb1:\n  %r = wasmssa.const 2 : i32\n  wasmssa.return %r : i32\n}\n",
+ "wasmssa.extend": "wasmssa.func @f() -> i32 {\n  %c = wasmssa.const 10 : i32\n  %r = wasmssa.extend 8 low bits from %c : i32\n  wasmssa.return %r : i32\n}\n",
+ "wasmssa.extend_i32_u": "wasmssa.func @f() -> i64 {\n  %c = wasmssa.const 10 : i32\n  %r = wasmssa.extend_i32_u %c to i64\n  wasmssa.return %r : i64\n}\n",
+ "xegpu.init_nbarrier": "gpu.module @m {\n  gpu.func @f() {\n    %a = arith.constant 1 : i8\n    %b = arith.constant 16 : i8\n    %n = xegpu.init_nbarrier %a, %b : i8, i8 -> !xegpu.nbarrier\n    gpu.return\n  }\n}\n",
+ "xegpu.nbarrier_arrive": "gpu.module @m {\n  gpu.func @f(%n: !xegpu.nbarrier) {\n    xegpu.nbarrier_arrive %n : !xegpu.nbarrier\n    gpu.return\n  }\n}\n",
+ "xegpu.nbarrier_wait": "gpu.module @m {\n  gpu.func @f(%n: !xegpu.nbarrier) {\n    xegpu.nbarrier_wait %n : !xegpu.nbarrier\n    gpu.return\n  }\n}\n",
+ "xegpu.truncf": "gpu.module @m {\n  gpu.func @f(%a: vector<8x16xf16>) {\n    %r = xegpu.truncf %a : vector<8x16xf16> -> vector<8x16xf8E5M2>\n    gpu.return\n  }\n}\n",
+ "xegpu.atomic_rmw": "gpu.module @m {\n  gpu.func @f(%t: !xegpu.tensor_desc<16xf32>, %v: vector<16xf32>, %m: vector<16xi1>) {\n    %r = xegpu.atomic_rmw addf %t, %m, %v : !xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32> -> vector<16xf32>\n    gpu.return\n  }\n}\n",
+})
+
 
 def op_files():
     out = {}
@@ -54,7 +84,7 @@ def op_files():
         if f.name.startswith("_") or f.name == "mod.rs":
             continue
         t = f.read_text()
-        if "mlir_cases!" in t or str(f.relative_to(Path(__file__).parents[2])) in BUSY:
+        if str(f.relative_to(Path(__file__).parents[2])) in BUSY:
             continue
         for m in re.finditer(r'#\[mlir::op\("([^"]+)"', t):
             out[m[1]] = f
@@ -78,7 +108,13 @@ def main():
         base = re.sub(r"\W", "_", name.split(".", 1)[1]).lower()
         base = "op_" + base if base[0].isdigit() else base
         f = files[name]
-        f.write_text(f.read_text().rstrip("\n") + "\n\n" + tests_block([("accept", f"{base}_hand", text, custom, generic)]))
+        old = f.read_text()
+        if f"{base}_hand" in old:
+            continue
+        if "mlir_cases!" in old:
+            f.write_text(vc.insert(old, [(text, custom, generic)], f"{base}_hand"))
+        else:
+            f.write_text(old.rstrip("\n") + "\n\n" + tests_block([("accept", f"{base}_hand", text, custom, generic)]))
         wrote += 1
     for name, why in refused.items():
         print(f"refused {name}: {why}")

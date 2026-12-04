@@ -4339,5 +4339,29 @@ llvm.func @rocdl.tensor.store.from.lds(%dgroup0 : vector<4xi32>, %dgroup1 : vect
 
 "#,
         }
+        accept rocdl_dialect_cover_26 {
+            input: r#"llvm.func @f(%a: i64, %b: i64, %c: vector<16xf32>) -> vector<16xf32> {
+  %r = rocdl.mfma.f32.32x32x16.fp8.fp8 %a, %b, %c, 0, 0, none : (i64, i64, vector<16xf32>) -> vector<16xf32>
+  llvm.return %r : vector<16xf32>
+}
+"#,
+            custom: r#"module {
+  llvm.func @f(%arg0: i64, %arg1: i64, %arg2: vector<16xf32>) -> vector<16xf32> {
+    %0 = rocdl.mfma.f32.32x32x16.fp8.fp8 %arg0, %arg1, %arg2, 0, 0, none : (i64, i64, vector<16xf32>) -> vector<16xf32>
+    llvm.return %0 : vector<16xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<16xf32> (i64, i64, vector<16xf32>)>, linkage = #llvm.linkage<external>, sym_name = "f", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i64, %arg1: i64, %arg2: vector<16xf32>):
+    %0 = "rocdl.mfma.f32.32x32x16.fp8.fp8"(%arg0, %arg1, %arg2) <{abid = 0 : i32, blgp = #rocdl<mfma_perm_b none>, cbsz = 0 : i32}> : (i64, i64, vector<16xf32>) -> vector<16xf32>
+    "llvm.return"(%0) : (vector<16xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

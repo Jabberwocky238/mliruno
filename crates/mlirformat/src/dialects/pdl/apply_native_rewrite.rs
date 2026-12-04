@@ -35,3 +35,43 @@ pub struct ApplyNativeRewriteOp<'a> {
     pub args_ty: Vec<Type<'a>>,
     pub results: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept apply_native_rewrite_hand {
+            input: r#"pdl.pattern @p : benefit(1) {
+  %root = operation "foo.op"
+  rewrite %root {
+    %r = apply_native_rewrite "NativeRewrite"(%root : !pdl.operation) : !pdl.operation
+    replace %root with %r
+  }
+}
+"#,
+            custom: r#"module {
+  pdl.pattern @p : benefit(1) {
+    %0 = operation "foo.op" 
+    rewrite %0 {
+      %1 = apply_native_rewrite "NativeRewrite"(%0 : !pdl.operation) : !pdl.operation
+      replace %0 with %1
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "pdl.pattern"() <{benefit = 1 : i16, sym_name = "p"}> ({
+    %0 = "pdl.operation"() <{attributeValueNames = [], opName = "foo.op", operandSegmentSizes = array<i32: 0, 0, 0>}> : () -> !pdl.operation
+    "pdl.rewrite"(%0) <{operandSegmentSizes = array<i32: 1, 0>}> ({
+      %1 = "pdl.apply_native_rewrite"(%0) <{name = "NativeRewrite"}> : (!pdl.operation) -> !pdl.operation
+      "pdl.replace"(%0, %1) <{operandSegmentSizes = array<i32: 1, 1, 0>}> : (!pdl.operation, !pdl.operation) -> ()
+    }) : (!pdl.operation) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

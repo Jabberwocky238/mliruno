@@ -2602,5 +2602,172 @@ wasmssa.memory exported @mem2 !wasmssa<limit[0:65536]>
 "#,
             error: r#"'arith.addi' op using value defined outside the region"#,
         }
+        accept wasmssa_dialect_cover_52 {
+            input: r#"wasmssa.func @f() -> i32 {
+  wasmssa.block : {
+    %c = wasmssa.const 1 : i32
+    wasmssa.block_return %c : i32
+  }> ^bb1
+^bb1(%r: i32):
+  wasmssa.return %r : i32
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @f() -> i32 {
+    wasmssa.block : {
+      %1 = wasmssa.const 1 : i32
+      wasmssa.block_return %1 : i32
+    }> ^bb1
+  ^bb1(%0: i32):  // pred: ^bb0
+    wasmssa.return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = () -> i32, sym_name = "f"}> ({
+    "wasmssa.block"()[^bb1] ({
+      %1 = "wasmssa.const"() <{value = 1 : i32}> : () -> i32
+      "wasmssa.block_return"(%1) : (i32) -> ()
+    }) : () -> ()
+  ^bb1(%0: i32):  // pred: ^bb0
+    "wasmssa.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_53 {
+            input: r#"wasmssa.func @f(%x: !wasmssa<local ref to i32>) -> i32 {
+  wasmssa.block : {
+    %c = wasmssa.const 1 : i32
+    wasmssa.branch_if %c to level 0 else ^bb1
+  ^bb1:
+    wasmssa.block_return
+  }> ^bb1
+^bb1:
+  %r = wasmssa.const 2 : i32
+  wasmssa.return %r : i32
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @f(%arg0: !wasmssa<local ref to i32>) -> i32 {
+    wasmssa.block : {
+      %1 = wasmssa.const 1 : i32
+      wasmssa.branch_if %1 to level 0 else ^bb1
+    ^bb1:  // pred: ^bb0
+      wasmssa.block_return
+    }> ^bb1
+  ^bb1:  // pred: ^bb0
+    %0 = wasmssa.const 2 : i32
+    wasmssa.return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = (i32) -> i32, sym_name = "f"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to i32>):
+    "wasmssa.block"()[^bb1] ({
+      %1 = "wasmssa.const"() <{value = 1 : i32}> : () -> i32
+      "wasmssa.branch_if"(%1)[^bb1] <{exitLevel = 0 : ui32}> : (i32) -> ()
+    ^bb1:  // pred: ^bb0
+      "wasmssa.block_return"() : () -> ()
+    }) : () -> ()
+  ^bb1:  // pred: ^bb0
+    %0 = "wasmssa.const"() <{value = 2 : i32}> : () -> i32
+    "wasmssa.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_54 {
+            input: r#"wasmssa.func @f() -> i32 {
+  %c = wasmssa.const 10 : i32
+  %r = wasmssa.extend 8 low bits from %c : i32
+  wasmssa.return %r : i32
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @f() -> i32 {
+    %0 = wasmssa.const 10 : i32
+    %1 = wasmssa.extend 8 : i64 low bits from %0 : i32
+    wasmssa.return %1 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = () -> i32, sym_name = "f"}> ({
+    %0 = "wasmssa.const"() <{value = 10 : i32}> : () -> i32
+    %1 = "wasmssa.extend"(%0) <{bitsToTake = 8 : i64}> : (i32) -> i32
+    "wasmssa.return"(%1) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_55 {
+            input: r#"wasmssa.func @f() -> i64 {
+  %c = wasmssa.const 10 : i32
+  %r = wasmssa.extend_i32_u %c to i64
+  wasmssa.return %r : i64
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @f() -> i64 {
+    %0 = wasmssa.const 10 : i32
+    %1 = wasmssa.extend_i32_u %0 to i64
+    wasmssa.return %1 : i64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = () -> i64, sym_name = "f"}> ({
+    %0 = "wasmssa.const"() <{value = 10 : i32}> : () -> i32
+    %1 = "wasmssa.extend_i32_u"(%0) : (i32) -> i64
+    "wasmssa.return"(%1) : (i64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept wasmssa_dialect_cover_56 {
+            input: r#"wasmssa.func @f() -> i32 {
+  wasmssa.loop : {
+    %c = wasmssa.const 1 : i32
+    wasmssa.block_return %c : i32
+  }> ^bb1
+^bb1(%r: i32):
+  wasmssa.return %r : i32
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @f() -> i32 {
+    wasmssa.loop : {
+      %1 = wasmssa.const 1 : i32
+      wasmssa.block_return %1 : i32
+    }> ^bb1
+  ^bb1(%0: i32):  // pred: ^bb0
+    wasmssa.return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = () -> i32, sym_name = "f"}> ({
+    "wasmssa.loop"()[^bb1] ({
+      %1 = "wasmssa.const"() <{value = 1 : i32}> : () -> i32
+      "wasmssa.block_return"(%1) : (i32) -> ()
+    }) : () -> ()
+  ^bb1(%0: i32):  // pred: ^bb0
+    "wasmssa.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

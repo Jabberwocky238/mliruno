@@ -24,3 +24,56 @@ pub struct BranchIfOp<'a> {
     pub condition_ty: Type<'a>,
     pub inputs_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept branch_if_hand {
+            input: r#"wasmssa.func @f(%x: !wasmssa<local ref to i32>) -> i32 {
+  wasmssa.block : {
+    %c = wasmssa.const 1 : i32
+    wasmssa.branch_if %c to level 0 else ^bb1
+  ^bb1:
+    wasmssa.block_return
+  }> ^bb1
+^bb1:
+  %r = wasmssa.const 2 : i32
+  wasmssa.return %r : i32
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @f(%arg0: !wasmssa<local ref to i32>) -> i32 {
+    wasmssa.block : {
+      %1 = wasmssa.const 1 : i32
+      wasmssa.branch_if %1 to level 0 else ^bb1
+    ^bb1:  // pred: ^bb0
+      wasmssa.block_return
+    }> ^bb1
+  ^bb1:  // pred: ^bb0
+    %0 = wasmssa.const 2 : i32
+    wasmssa.return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = (i32) -> i32, sym_name = "f"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to i32>):
+    "wasmssa.block"()[^bb1] ({
+      %1 = "wasmssa.const"() <{value = 1 : i32}> : () -> i32
+      "wasmssa.branch_if"(%1)[^bb1] <{exitLevel = 0 : ui32}> : (i32) -> ()
+    ^bb1:  // pred: ^bb0
+      "wasmssa.block_return"() : () -> ()
+    }) : () -> ()
+  ^bb1:  // pred: ^bb0
+    %0 = "wasmssa.const"() <{value = 2 : i32}> : () -> i32
+    "wasmssa.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

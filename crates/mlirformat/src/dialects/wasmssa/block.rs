@@ -24,3 +24,46 @@ pub struct BlockOp<'a> {
     pub target: BlockId,
     pub inputs_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept block_hand {
+            input: r#"wasmssa.func @f() -> i32 {
+  wasmssa.block : {
+    %c = wasmssa.const 1 : i32
+    wasmssa.block_return %c : i32
+  }> ^bb1
+^bb1(%r: i32):
+  wasmssa.return %r : i32
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @f() -> i32 {
+    wasmssa.block : {
+      %1 = wasmssa.const 1 : i32
+      wasmssa.block_return %1 : i32
+    }> ^bb1
+  ^bb1(%0: i32):  // pred: ^bb0
+    wasmssa.return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = () -> i32, sym_name = "f"}> ({
+    "wasmssa.block"()[^bb1] ({
+      %1 = "wasmssa.const"() <{value = 1 : i32}> : () -> i32
+      "wasmssa.block_return"(%1) : (i32) -> ()
+    }) : () -> ()
+  ^bb1(%0: i32):  // pred: ^bb0
+    "wasmssa.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

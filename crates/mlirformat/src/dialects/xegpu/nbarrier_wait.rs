@@ -13,3 +13,41 @@ pub struct NbarrierWaitOp<'a> {
     #[dtype(is = "!xegpu.nbarrier")]
     pub nbarrier_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept nbarrier_wait_hand {
+            input: r#"gpu.module @m {
+  gpu.func @f(%n: !xegpu.nbarrier) {
+    xegpu.nbarrier_wait %n : !xegpu.nbarrier
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @m {
+    gpu.func @f(%arg0: !xegpu.nbarrier) {
+      xegpu.nbarrier_wait %arg0 : !xegpu.nbarrier
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "m"}> ({
+    "gpu.func"() <{function_type = (!xegpu.nbarrier) -> ()}> ({
+    ^bb0(%arg0: !xegpu.nbarrier):
+      "xegpu.nbarrier_wait"(%arg0) : (!xegpu.nbarrier) -> ()
+      "gpu.return"() : () -> ()
+    }) {sym_name = "f"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

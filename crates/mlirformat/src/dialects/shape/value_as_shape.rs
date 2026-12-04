@@ -24,3 +24,35 @@ pub struct ValueAsShapeOp<'a> {
     pub arg_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept value_as_shape_hand {
+            input: r#"func.func @f(%t: tensor<2xindex>) -> !shape.shape {
+  %r = shape.value_as_shape %t : tensor<2xindex> -> !shape.shape
+  return %r : !shape.shape
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: tensor<2xindex>) -> !shape.shape {
+    %0 = shape.value_as_shape %arg0 : tensor<2xindex> -> !shape.shape
+    return %0 : !shape.shape
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2xindex>) -> !shape.shape, sym_name = "f"}> ({
+  ^bb0(%arg0: tensor<2xindex>):
+    %0 = "shape.value_as_shape"(%arg0) : (tensor<2xindex>) -> !shape.shape
+    "func.return"(%0) : (!shape.shape) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

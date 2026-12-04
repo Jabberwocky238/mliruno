@@ -24,3 +24,37 @@ pub struct ExtendLowBitsSOp<'a> {
     pub bits_to_take: Attribute<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept extend_hand {
+            input: r#"wasmssa.func @f() -> i32 {
+  %c = wasmssa.const 10 : i32
+  %r = wasmssa.extend 8 low bits from %c : i32
+  wasmssa.return %r : i32
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @f() -> i32 {
+    %0 = wasmssa.const 10 : i32
+    %1 = wasmssa.extend 8 : i64 low bits from %0 : i32
+    wasmssa.return %1 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = () -> i32, sym_name = "f"}> ({
+    %0 = "wasmssa.const"() <{value = 10 : i32}> : () -> i32
+    %1 = "wasmssa.extend"(%0) <{bitsToTake = 8 : i64}> : (i32) -> i32
+    "wasmssa.return"(%1) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -3994,5 +3994,160 @@ gpu.func @prefetch_i64_src_value_offset(%src: i64, %offset: vector<1xindex>) {
 
 "#,
         }
+        accept xegpu_dialect_cover_8 {
+            input: r#"gpu.module @m {
+  gpu.func @f(%t: !xegpu.tensor_desc<16xf32>, %v: vector<16xf32>, %m: vector<16xi1>) {
+    %r = xegpu.atomic_rmw addf %t, %m, %v : !xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32> -> vector<16xf32>
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @m {
+    gpu.func @f(%arg0: !xegpu.tensor_desc<16xf32>, %arg1: vector<16xf32>, %arg2: vector<16xi1>) {
+      %0 = xegpu.atomic_rmw addf %arg0, %arg2, %arg1 : !xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32> -> vector<16xf32>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "m"}> ({
+    "gpu.func"() <{function_type = (!xegpu.tensor_desc<16xf32>, vector<16xf32>, vector<16xi1>) -> ()}> ({
+    ^bb0(%arg0: !xegpu.tensor_desc<16xf32>, %arg1: vector<16xf32>, %arg2: vector<16xi1>):
+      %0 = "xegpu.atomic_rmw"(%arg0, %arg2, %arg1) <{kind = 0 : i64}> : (!xegpu.tensor_desc<16xf32>, vector<16xi1>, vector<16xf32>) -> vector<16xf32>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "f"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept xegpu_dialect_cover_9 {
+            input: r#"gpu.module @m {
+  gpu.func @f() {
+    %a = arith.constant 1 : i8
+    %b = arith.constant 16 : i8
+    %n = xegpu.init_nbarrier %a, %b : i8, i8 -> !xegpu.nbarrier
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @m {
+    gpu.func @f() {
+      %c1_i8 = arith.constant 1 : i8
+      %c16_i8 = arith.constant 16 : i8
+      %0 = xegpu.init_nbarrier %c1_i8, %c16_i8 : i8, i8 -> !xegpu.nbarrier
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "m"}> ({
+    "gpu.func"() <{function_type = () -> ()}> ({
+      %0 = "arith.constant"() <{value = 1 : i8}> : () -> i8
+      %1 = "arith.constant"() <{value = 16 : i8}> : () -> i8
+      %2 = "xegpu.init_nbarrier"(%0, %1) : (i8, i8) -> !xegpu.nbarrier
+      "gpu.return"() : () -> ()
+    }) {sym_name = "f"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept xegpu_dialect_cover_10 {
+            input: r#"gpu.module @m {
+  gpu.func @f(%n: !xegpu.nbarrier) {
+    xegpu.nbarrier_arrive %n : !xegpu.nbarrier
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @m {
+    gpu.func @f(%arg0: !xegpu.nbarrier) {
+      xegpu.nbarrier_arrive %arg0 : !xegpu.nbarrier
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "m"}> ({
+    "gpu.func"() <{function_type = (!xegpu.nbarrier) -> ()}> ({
+    ^bb0(%arg0: !xegpu.nbarrier):
+      "xegpu.nbarrier_arrive"(%arg0) : (!xegpu.nbarrier) -> ()
+      "gpu.return"() : () -> ()
+    }) {sym_name = "f"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept xegpu_dialect_cover_11 {
+            input: r#"gpu.module @m {
+  gpu.func @f(%n: !xegpu.nbarrier) {
+    xegpu.nbarrier_wait %n : !xegpu.nbarrier
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @m {
+    gpu.func @f(%arg0: !xegpu.nbarrier) {
+      xegpu.nbarrier_wait %arg0 : !xegpu.nbarrier
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "m"}> ({
+    "gpu.func"() <{function_type = (!xegpu.nbarrier) -> ()}> ({
+    ^bb0(%arg0: !xegpu.nbarrier):
+      "xegpu.nbarrier_wait"(%arg0) : (!xegpu.nbarrier) -> ()
+      "gpu.return"() : () -> ()
+    }) {sym_name = "f"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept xegpu_dialect_cover_12 {
+            input: r#"gpu.module @m {
+  gpu.func @f(%a: vector<8x16xf16>) {
+    %r = xegpu.truncf %a : vector<8x16xf16> -> vector<8x16xf8E5M2>
+    gpu.return
+  }
+}
+"#,
+            custom: r#"module {
+  gpu.module @m {
+    gpu.func @f(%arg0: vector<8x16xf16>) {
+      %0 = xegpu.truncf %arg0 : vector<8x16xf16> -> vector<8x16xf8E5M2>
+      gpu.return
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "m"}> ({
+    "gpu.func"() <{function_type = (vector<8x16xf16>) -> ()}> ({
+    ^bb0(%arg0: vector<8x16xf16>):
+      %0 = "xegpu.truncf"(%arg0) : (vector<8x16xf16>) -> vector<8x16xf8E5M2>
+      "gpu.return"() : () -> ()
+    }) {sym_name = "f"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

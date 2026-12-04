@@ -2193,5 +2193,85 @@ func.func @f() -> (!shape.shape, !shape.shape) {
 "#,
             error: r#"'shape.assuming_yield' op expects parent op 'shape.assuming'"#,
         }
+        accept shape_dialect_cover_6 {
+            input: r#"func.func @f(%s: !shape.shape) -> !shape.shape {
+  %r = "shape.debug_print"(%s) : (!shape.shape) -> !shape.shape
+  return %r : !shape.shape
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: !shape.shape) -> !shape.shape {
+    %0 = "shape.debug_print"(%arg0) : (!shape.shape) -> !shape.shape
+    return %0 : !shape.shape
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!shape.shape) -> !shape.shape, sym_name = "f"}> ({
+  ^bb0(%arg0: !shape.shape):
+    %0 = "shape.debug_print"(%arg0) : (!shape.shape) -> !shape.shape
+    "func.return"(%0) : (!shape.shape) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept shape_dialect_cover_7 {
+            input: r#"shape.function_library @shape_lib {
+  func @same_result_shape(%arg: !shape.value_shape) -> !shape.shape {
+    %0 = shape_of %arg : !shape.value_shape -> !shape.shape
+    return %0 : !shape.shape
+  }
+} mapping {
+  test.same_operand_result_type = @same_result_shape
+}
+"#,
+            custom: r#"module {
+  shape.function_library @shape_lib {
+    func @same_result_shape(%arg0: !shape.value_shape) -> !shape.shape {
+      %0 = shape_of %arg0 : !shape.value_shape -> !shape.shape
+      return %0 : !shape.shape
+    }
+  } mapping {test.same_operand_result_type = @same_result_shape}
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "shape.function_library"() <{mapping = {test.same_operand_result_type = @same_result_shape}, sym_name = "shape_lib"}> ({
+    "shape.func"() <{function_type = (!shape.value_shape) -> !shape.shape, sym_name = "same_result_shape"}> ({
+    ^bb0(%arg0: !shape.value_shape):
+      %0 = "shape.shape_of"(%arg0) : (!shape.value_shape) -> !shape.shape
+      "shape.return"(%0) : (!shape.shape) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+        accept shape_dialect_cover_8 {
+            input: r#"func.func @f(%t: tensor<2xindex>) -> !shape.shape {
+  %r = shape.value_as_shape %t : tensor<2xindex> -> !shape.shape
+  return %r : !shape.shape
+}
+"#,
+            custom: r#"module {
+  func.func @f(%arg0: tensor<2xindex>) -> !shape.shape {
+    %0 = shape.value_as_shape %arg0 : tensor<2xindex> -> !shape.shape
+    return %0 : !shape.shape
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<2xindex>) -> !shape.shape, sym_name = "f"}> ({
+  ^bb0(%arg0: tensor<2xindex>):
+    %0 = "shape.value_as_shape"(%arg0) : (tensor<2xindex>) -> !shape.shape
+    "func.return"(%0) : (!shape.shape) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }
