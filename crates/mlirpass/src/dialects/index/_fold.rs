@@ -1,14 +1,17 @@
-use mlirformat::{Attribute, Const, Type};
+//! The folds of index's ops (upstream `IndexOps.cpp`): a binary op of two constants folds when
+//! its value is the same computed on 64 and on 32 bits (the width of `index` is not known), `x + 0`,
+//! `x - 0`, `x * 1` to `x`; and how index makes its constants
 
-use crate::{Body, Fold, Folded, OpId};
-use mlirformat::ApInt;
+use mlircontext::{ApInt, Attribute, Const, Contains, OpId, Registry, Type, ValueId, SSA};
 use mlirformat::index;
+
+use crate::rewrite::{FoldResult, Folded, Materialize, Operands, Rewriter};
 
 const INDEX_BITS: u32 = 64;
 const NARROW_BITS: u32 = 32;
 
 #[derive(Clone, Copy)]
-enum Binary {
+pub(super) enum Binary {
     Add,
     Sub,
     Mul,
@@ -58,40 +61,20 @@ impl Binary {
     }
 }
 
-crate::patterns::canonicalize::op_folds!(implement_folds, IndexCanon::fold;
-    index::ConstantOp => None,
-    index::AddOp => Some(Binary::Add),
-    index::SubOp => Some(Binary::Sub),
-    index::MulOp => Some(Binary::Mul),
-    index::DivSOp => Some(Binary::DivS),
-    index::DivUOp => Some(Binary::DivU),
-    index::RemSOp => Some(Binary::RemS),
-    index::RemUOp => Some(Binary::RemU),
-    index::MaxSOp => Some(Binary::MaxS),
-    index::MaxUOp => Some(Binary::MaxU),
-    index::MinSOp => Some(Binary::MinS),
-    index::MinUOp => Some(Binary::MinU),
-    index::ShlOp => Some(Binary::Shl),
-    index::ShrSOp => Some(Binary::ShrS),
-    index::ShrUOp => Some(Binary::ShrU),
-    index::AndOp => Some(Binary::And),
-    index::OrOp => Some(Binary::Or),
-    index::XOrOp => Some(Binary::Xor),
-);
 
-pub struct IndexCanon;
+fn int(a: Option<&Attribute<'_>>) -> Option<ApInt> {
+    Const::try_from(a?).ok().filter(|k| !k.elements)?.as_int()
+}
 
-impl IndexCanon {
-    fn int(a: Option<&Attribute<'_>>) -> Option<ApInt> {
-        Const::try_from(a?).ok().filter(|k| !k.elements)?.as_int()
-    }
+/// The fold of `index.constant`: its value
+pub(super) fn constant<'a, O: Registry + Contains<index::ConstantOp<'a>>>(ssa: &SSA<'a, O>, op: OpId) -> FoldResult<'a> {
+    ssa.get::<index::ConstantOp<'a>>(op).map_or(FoldResult::Failed, |k| Folded::Attr(Attribute::index(k.value)).into())
+}
 
-    /// Folds an index op: a binary one of `k`, the constant when `None`
-    fn fold<'a>(b: &mut Body<'a>, op: OpId, c: &[Option<Attribute<'a>>], k: Option<Binary>) -> Fold<'a> {
-        let Some(k) = k else {
-            return b[op].typed::<index::ConstantOp>().map_or(Fold::Failed, |k| Folded::Attr(Attribute::index(k.value)).into());
-        };
-        let (l, r) = (Self::int(c.first().and_then(Option::as_ref)), Self::int(c.get(1).and_then(Option::as_ref)));
+/// The fold of a binary index op of kind `k`
+pub(super) fn binary<'a, O: Registry>(ssa: &SSA<'a, O>, op: OpId, c: Operands<'_, 'a>, k: Binary) -> FoldResult<'a> {
+    {
+        let (l, r) = (int(c.first().and_then(Option::as_ref)), int(c.get(1).and_then(Option::as_ref)));
         if let (Some(l), Some(r)) = (l, r) {
             let (l, r) = (l.sext(INDEX_BITS), r.sext(INDEX_BITS));
             let wide = k.apply(l, r);
@@ -103,17 +86,27 @@ impl IndexCanon {
                 return Folded::Attr(Attribute::index(w.signed() as i64)).into();
             }
         }
-        let x = b[op].operands()[0];
+        let x = ssa.operand(op, 0);
         match (k, r) {
             (Binary::Add | Binary::Sub, Some(r)) if r.is_zero() => Folded::Value(x).into(),
             (Binary::Mul, Some(r)) if r.is_one() => Folded::Value(x).into(),
-            _ => Fold::Failed,
+            _ => FoldResult::Failed,
         }
     }
+}
 
-    pub fn materialize<'a>(value: &Attribute<'a>, ty: &Type<'a>) -> Option<alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>> {
+/// index's constants (upstream `IndexDialect::materializeConstant`): an `index.constant` of an
+/// `index` value
+pub struct IndexConstants;
+
+impl<'a, O: Registry + Contains<index::ConstantOp<'a>>> Materialize<'a, O> for IndexConstants {
+    fn materialize(r: &mut Rewriter<'_, 'a, O>, value: &Attribute<'a>, ty: &Type<'a>) -> Option<ValueId> {
         let k = Const::try_from(value).ok().filter(|k| !k.elements && k.ty == Type::Index)?;
         let v = i64::try_from(k.as_int()?.signed()).ok()?;
-        (*ty == Type::Index).then(|| alloc::boxed::Box::new(mlirformat::index::ConstantOp { value: v, result: Type::Index, ..Default::default() }) as alloc::boxed::Box<dyn mlirformat::Op<'a> + 'a>)
+        if *ty != Type::Index {
+            return None;
+        }
+        let state = index::ConstantOp::state(index::ConstantOpParts { result: Type::Index }, alloc::vec::Vec::new(), None);
+        Some(r.put(index::ConstantOp { value: v, ..Default::default() }, state))
     }
 }
