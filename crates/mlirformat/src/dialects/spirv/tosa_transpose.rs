@@ -18,7 +18,7 @@ use super::*;
 /// ```
 ///
 /// Generic form only (directive `custom<SPIRV_I32_1DArmTensor>`).
-#[mlir::op("spirv.Tosa.Transpose", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
+#[mlir::op("spirv.Tosa.Transpose", format = "`perms` `=` custom<SPIRV_I32_1DArmTensor>($perms) `,` $input1 attr-dict `:` type($input1) `->` type($output)", results(output), traits(AlwaysSpeculatableImplTrait, ConditionallySpeculatable), effects())]
 pub struct TosaTransposeOp<'a> {
     #[slot(input1_ty)]
     pub input1: ValueId,

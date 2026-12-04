@@ -2025,6 +2025,7 @@ const DIRECTIVES: &[(&str, Directive)] = &[
     ("PackedOrDynamicIndexList", Directive { parse: packed_parse, print: packed_print, ahead: never_ahead }),
     ("InnerTileAlignmentArray", Directive { parse: alignments_parse, print: alignments_print, ahead: never_ahead }),
     ("DynamicIndexList", Directive { parse: index_list_parse, print: index_list_print, ahead: never_ahead }),
+    ("SPIRV_I32_1DArmTensor", Directive { parse: arm_i32_list_parse, print: arm_i32_list_print, ahead: never_ahead }),
     ("AwaitResultType", Directive { parse: await_parse, print: await_print, ahead: never_ahead }),
     ("GlobalMemrefOpTypeAndInitialValue", Directive { parse: global_parse, print: global_print, ahead: never_ahead }),
     ("SemiFunctionType", Directive { parse: semi_parse, print: semi_print, ahead: never_ahead }),
@@ -2855,6 +2856,46 @@ impl<'f> IndexList<'f> {
 
 /// `[1, %v, [4], %w : i32]`: integers, values (with their types where the directive has them)
 /// and scalable sizes in square brackets
+/// `[1, 0, 0, 0]`: a `dense<[..]> : !spirv.arm.tensor<4xi32>` (MLIR's `parseSPIRV_I32_1DArmTensor`)
+fn arm_i32_list_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
+    let [field] = at(p, fields::<1>(f, "SPIRV_I32_1DArmTensor", args))?;
+    p.expect("[")?;
+    let values: Vec<i64> = p.list("]", |p| p.number())?;
+    let ty = Type::Extended(alloc::boxed::Box::new(crate::Extended { name: crate::Str::Borrowed("spirv.arm.tensor"), body: Some(crate::Str::Owned(format!("<{}xi32>", values.len()))), params: Vec::new() }));
+    // a splat as MLIR's DenseElementsAttr keeps it: one value
+    let body = match values.as_slice() {
+        [first, rest @ ..] if rest.iter().all(|v| v == first) => format!("<{first}>"),
+        _ => format!("<[{}]>", values.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(", ")),
+    };
+    r.set(field, Attribute::Builtin { name: crate::Str::Borrowed("dense"), body: crate::Str::Owned(body), ty: Some(ty) });
+    Ok(())
+}
+
+fn arm_i32_list_print(f: &Format<'_>, args: &[Elem<'_>], v: &View<'_, '_>, p: &mut Printer<'_, '_>) -> Result<(), Error> {
+    let [field] = fields::<1>(f, "SPIRV_I32_1DArmTensor", args)?;
+    // the elements of its `dense<[..]>` (the arm tensor type is the dialect's: read the text)
+    let values: Vec<i128> = match v.prop(field)?.as_deref() {
+        Some(Attribute::Builtin { name, body, ty }) if name == "dense" => {
+            let inner = body.trim().strip_prefix('<').and_then(|b| b.strip_suffix('>')).map(str::trim);
+            match inner.map(|i| (i.strip_prefix('[').and_then(|i| i.strip_suffix(']')), i)) {
+                Some((Some(list), _)) => list.split(',').filter(|s| !s.trim().is_empty()).map(|s| s.trim().parse::<i128>().ok()).collect::<Option<Vec<_>>>(),
+                // a splat: its value as many times as the tensor `<Nxi32>` has elements
+                Some((None, one)) => {
+                    let n = match ty {
+                        Some(Type::Extended(e)) => e.body.as_deref().and_then(|b| b.trim_start_matches('<').split('x').next()?.parse::<usize>().ok()),
+                        _ => None,
+                    };
+                    one.parse::<i128>().ok().zip(n).map(|(v, n)| alloc::vec![v; n])
+                }
+                None => None,
+            }
+        }
+        _ => None,
+    }
+    .ok_or_else(|| Error(format!("`{}`: no i32 tensor", field.name)))?;
+    write!(p, "[{}]", values.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(", ")).map_err(io)
+}
+
 fn index_list_parse<'a>(f: &Format<'_>, args: &[Elem<'_>], r: &mut Slots<'a>, p: &mut Parser<'a, '_>) -> R<()> {
     let l = at(p, IndexList::of(f, args))?;
     let (open, close) = l.delims;

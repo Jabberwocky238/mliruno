@@ -22,7 +22,7 @@ use super::*;
 /// ```
 ///
 /// Generic form only (directive `custom<SPIRV_I32_1DArmTensor>`).
-#[mlir::op("spirv.Tosa.TransposeConv2D", results(output), effects(), ods("acc_type" = C::DialectCases("spirv.tosa_ext_acc_type", Pick::OneOf(&["INT32", "FP16", "FP32", "INT48"])), "local_bound" = C::Bool))]
+#[mlir::op("spirv.Tosa.TransposeConv2D", format = "`out_pad` `=` custom<SPIRV_I32_1DArmTensor>($out_pad) `,` `stride` `=` custom<SPIRV_I32_1DArmTensor>($stride) `,` `acc_type` `=` $acc_type `,` `local_bound` `=` $local_bound `,` $input `,` $weight `,` $bias `,` $input_zp `,` $weight_zp attr-dict `:` type($input, $weight, $bias, $input_zp, $weight_zp) `->` type($output)", results(output), effects(), ods("acc_type" = C::DialectCases("spirv.tosa_ext_acc_type", Pick::OneOf(&["INT32", "FP16", "FP32", "INT48"])), "local_bound" = C::Bool))]
 pub struct TosaTransposeConv2DOp<'a> {
     #[slot(input_ty)]
     pub input: ValueId,
