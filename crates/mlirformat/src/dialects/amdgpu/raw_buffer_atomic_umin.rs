@@ -41,3 +41,38 @@ pub struct RawBufferAtomicUminOp<'a> {
     #[dtype(is = i32)]
     pub old_value: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept raw_buffer_atomic_umin_upstream {
+            input: r#"func.func @gpu_gcn_raw_buffer_atomic_umin_i32(%value: i32, %buf: memref<64xi32>, %idx: i32) -> i32 {
+  // GFX9:  %[[flags:.*]] = llvm.mlir.constant(159744 : i32)
+  // RDNA:  %[[flags:.*]] = llvm.mlir.constant(822243328 : i32)
+  // GFX1250: %[[flags:.*]] = llvm.mlir.constant(0 : i32)
+  %old = amdgpu.raw_buffer_atomic_umin {boundsCheck = true} %value -> %buf[%idx] : i32 -> memref<64xi32>, i32
+  func.return %old : i32
+}
+"#,
+            custom: r#"module {
+  func.func @gpu_gcn_raw_buffer_atomic_umin_i32(%arg0: i32, %arg1: memref<64xi32>, %arg2: i32) -> i32 {
+    %0 = amdgpu.raw_buffer_atomic_umin %arg0 -> %arg1[%arg2] : i32 -> memref<64xi32>, i32
+    return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32, memref<64xi32>, i32) -> i32, sym_name = "gpu_gcn_raw_buffer_atomic_umin_i32"}> ({
+  ^bb0(%arg0: i32, %arg1: memref<64xi32>, %arg2: i32):
+    %0 = "amdgpu.raw_buffer_atomic_umin"(%arg0, %arg1, %arg2) <{boundsCheck = true, operandSegmentSizes = array<i32: 1, 1, 1, 0>}> : (i32, memref<64xi32>, i32) -> i32
+    "func.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

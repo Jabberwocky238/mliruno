@@ -45,3 +45,40 @@ pub struct LoadOp<'a> {
     pub ptr_ty: Type<'a>,
     pub value: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept load_upstream {
+            input: r#"func.func @llvm_load(%arg0: !ptr.ptr<#llvm.address_space<1>>) -> (f32, i32) {
+  %0 = ptr.load %arg0 : !ptr.ptr<#llvm.address_space<1>> -> f32
+  %1 = ptr.load volatile %arg0 atomic acquire alignment = 4 : !ptr.ptr<#llvm.address_space<1>> -> i32
+  return %0, %1 : f32, i32
+}
+
+/// Test store operations with llvm.address_space memory space
+"#,
+            custom: r#"module {
+  func.func @llvm_load(%arg0: !ptr.ptr<#llvm.address_space<1>>) -> (f32, i32) {
+    %0 = ptr.load %arg0 : !ptr.ptr<#llvm.address_space<1>> -> f32
+    %1 = ptr.load volatile %arg0 atomic acquire alignment = 4 : !ptr.ptr<#llvm.address_space<1>> -> i32
+    return %0, %1 : f32, i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!ptr.ptr<#llvm.address_space<1>>) -> (f32, i32), sym_name = "llvm_load"}> ({
+  ^bb0(%arg0: !ptr.ptr<#llvm.address_space<1>>):
+    %0 = "ptr.load"(%arg0) <{alignment = [], invariant = false, invariantGroup = false, nontemporal = false, ordering = 0 : i32, volatile_ = false}> : (!ptr.ptr<#llvm.address_space<1>>) -> f32
+    %1 = "ptr.load"(%arg0) <{alignment = [4], invariant = false, invariantGroup = false, nontemporal = false, ordering = 3 : i32, volatile_}> : (!ptr.ptr<#llvm.address_space<1>>) -> i32
+    "func.return"(%0, %1) : (f32, i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

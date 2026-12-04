@@ -40,3 +40,35 @@ pub struct PtrToAddrOp<'a> {
     pub arg_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept ptrtoaddr_upstream {
+            input: r#"llvm.func @addrpointerconversion_scalar(%arg0 : !llvm.ptr) -> i64 {
+  %1 = llvm.ptrtoaddr %arg0 : !llvm.ptr to i64
+  llvm.return %1 : i64
+}
+"#,
+            custom: r#"module {
+  llvm.func @addrpointerconversion_scalar(%arg0: !llvm.ptr) -> i64 {
+    %0 = llvm.ptrtoaddr %arg0 : !llvm.ptr to i64
+    llvm.return %0 : i64
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i64 (ptr)>, linkage = #llvm.linkage<external>, sym_name = "addrpointerconversion_scalar", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "llvm.ptrtoaddr"(%arg0) : (!llvm.ptr) -> i64
+    "llvm.return"(%0) : (i64) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

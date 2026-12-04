@@ -37,3 +37,81 @@ pub struct CpAsyncBulkTensorReduceOp<'a> {
     #[dtype(is = i64)]
     pub l2_cache_hint_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept cp_async_bulk_tensor_reduce_upstream {
+            input: r#"llvm.func @tma_store_reduce_2d(%src : !llvm.ptr<3>, %tma_desc : !llvm.ptr, %d0 : i32, %d1 : i32, %ch : i64) {
+  nvvm.cp.async.bulk.tensor.reduce %tma_desc, %src, box[%d0, %d1] l2_cache_hint = %ch {redKind = #nvvm.tma_redux_kind<add>} : !llvm.ptr, !llvm.ptr<3>
+  nvvm.cp.async.bulk.tensor.reduce %tma_desc, %src, box[%d0, %d1] l2_cache_hint = %ch {redKind = #nvvm.tma_redux_kind<min>} : !llvm.ptr, !llvm.ptr<3>
+  nvvm.cp.async.bulk.tensor.reduce %tma_desc, %src, box[%d0, %d1] l2_cache_hint = %ch {redKind = #nvvm.tma_redux_kind<max>} : !llvm.ptr, !llvm.ptr<3>
+  nvvm.cp.async.bulk.tensor.reduce %tma_desc, %src, box[%d0, %d1] l2_cache_hint = %ch {redKind = #nvvm.tma_redux_kind<inc>} : !llvm.ptr, !llvm.ptr<3>
+  nvvm.cp.async.bulk.tensor.reduce %tma_desc, %src, box[%d0, %d1] l2_cache_hint = %ch {redKind = #nvvm.tma_redux_kind<dec>} : !llvm.ptr, !llvm.ptr<3>
+  nvvm.cp.async.bulk.tensor.reduce %tma_desc, %src, box[%d0, %d1] l2_cache_hint = %ch {redKind = #nvvm.tma_redux_kind<and>} : !llvm.ptr, !llvm.ptr<3>
+  nvvm.cp.async.bulk.tensor.reduce %tma_desc, %src, box[%d0, %d1] l2_cache_hint = %ch {redKind = #nvvm.tma_redux_kind<or>}  : !llvm.ptr, !llvm.ptr<3>
+  nvvm.cp.async.bulk.tensor.reduce %tma_desc, %src, box[%d0, %d1] l2_cache_hint = %ch {redKind = #nvvm.tma_redux_kind<xor>} : !llvm.ptr, !llvm.ptr<3>
+
+  nvvm.cp.async.bulk.tensor.reduce %tma_desc, %src, box[%d0, %d1] {redKind = #nvvm.tma_redux_kind<add>} : !llvm.ptr, !llvm.ptr<3>
+  nvvm.cp.async.bulk.tensor.reduce %tma_desc, %src, box[%d0, %d1] {redKind = #nvvm.tma_redux_kind<min>} : !llvm.ptr, !llvm.ptr<3>
+  nvvm.cp.async.bulk.tensor.reduce %tma_desc, %src, box[%d0, %d1] {redKind = #nvvm.tma_redux_kind<max>} : !llvm.ptr, !llvm.ptr<3>
+  nvvm.cp.async.bulk.tensor.reduce %tma_desc, %src, box[%d0, %d1] {redKind = #nvvm.tma_redux_kind<inc>} : !llvm.ptr, !llvm.ptr<3>
+  nvvm.cp.async.bulk.tensor.reduce %tma_desc, %src, box[%d0, %d1] {redKind = #nvvm.tma_redux_kind<dec>} : !llvm.ptr, !llvm.ptr<3>
+  nvvm.cp.async.bulk.tensor.reduce %tma_desc, %src, box[%d0, %d1] {redKind = #nvvm.tma_redux_kind<and>} : !llvm.ptr, !llvm.ptr<3>
+  nvvm.cp.async.bulk.tensor.reduce %tma_desc, %src, box[%d0, %d1] {redKind = #nvvm.tma_redux_kind<or>}  : !llvm.ptr, !llvm.ptr<3>
+  nvvm.cp.async.bulk.tensor.reduce %tma_desc, %src, box[%d0, %d1] {redKind = #nvvm.tma_redux_kind<xor>} : !llvm.ptr, !llvm.ptr<3>
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @tma_store_reduce_2d(%arg0: !llvm.ptr<3>, %arg1: !llvm.ptr, %arg2: i32, %arg3: i32, %arg4: i64) {
+    nvvm.cp.async.bulk.tensor.reduce %arg1, %arg0, box[%arg2, %arg3] l2_cache_hint = %arg4 {redKind = #nvvm.tma_redux_kind<add>} : !llvm.ptr, <3>
+    nvvm.cp.async.bulk.tensor.reduce %arg1, %arg0, box[%arg2, %arg3] l2_cache_hint = %arg4 {redKind = #nvvm.tma_redux_kind<min>} : !llvm.ptr, <3>
+    nvvm.cp.async.bulk.tensor.reduce %arg1, %arg0, box[%arg2, %arg3] l2_cache_hint = %arg4 {redKind = #nvvm.tma_redux_kind<max>} : !llvm.ptr, <3>
+    nvvm.cp.async.bulk.tensor.reduce %arg1, %arg0, box[%arg2, %arg3] l2_cache_hint = %arg4 {redKind = #nvvm.tma_redux_kind<inc>} : !llvm.ptr, <3>
+    nvvm.cp.async.bulk.tensor.reduce %arg1, %arg0, box[%arg2, %arg3] l2_cache_hint = %arg4 {redKind = #nvvm.tma_redux_kind<dec>} : !llvm.ptr, <3>
+    nvvm.cp.async.bulk.tensor.reduce %arg1, %arg0, box[%arg2, %arg3] l2_cache_hint = %arg4 {redKind = #nvvm.tma_redux_kind<and>} : !llvm.ptr, <3>
+    nvvm.cp.async.bulk.tensor.reduce %arg1, %arg0, box[%arg2, %arg3] l2_cache_hint = %arg4 {redKind = #nvvm.tma_redux_kind<or>} : !llvm.ptr, <3>
+    nvvm.cp.async.bulk.tensor.reduce %arg1, %arg0, box[%arg2, %arg3] l2_cache_hint = %arg4 {redKind = #nvvm.tma_redux_kind<xor>} : !llvm.ptr, <3>
+    nvvm.cp.async.bulk.tensor.reduce %arg1, %arg0, box[%arg2, %arg3] {redKind = #nvvm.tma_redux_kind<add>} : !llvm.ptr, <3>
+    nvvm.cp.async.bulk.tensor.reduce %arg1, %arg0, box[%arg2, %arg3] {redKind = #nvvm.tma_redux_kind<min>} : !llvm.ptr, <3>
+    nvvm.cp.async.bulk.tensor.reduce %arg1, %arg0, box[%arg2, %arg3] {redKind = #nvvm.tma_redux_kind<max>} : !llvm.ptr, <3>
+    nvvm.cp.async.bulk.tensor.reduce %arg1, %arg0, box[%arg2, %arg3] {redKind = #nvvm.tma_redux_kind<inc>} : !llvm.ptr, <3>
+    nvvm.cp.async.bulk.tensor.reduce %arg1, %arg0, box[%arg2, %arg3] {redKind = #nvvm.tma_redux_kind<dec>} : !llvm.ptr, <3>
+    nvvm.cp.async.bulk.tensor.reduce %arg1, %arg0, box[%arg2, %arg3] {redKind = #nvvm.tma_redux_kind<and>} : !llvm.ptr, <3>
+    nvvm.cp.async.bulk.tensor.reduce %arg1, %arg0, box[%arg2, %arg3] {redKind = #nvvm.tma_redux_kind<or>} : !llvm.ptr, <3>
+    nvvm.cp.async.bulk.tensor.reduce %arg1, %arg0, box[%arg2, %arg3] {redKind = #nvvm.tma_redux_kind<xor>} : !llvm.ptr, <3>
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<3>, ptr, i32, i32, i64)>, linkage = #llvm.linkage<external>, sym_name = "tma_store_reduce_2d", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<3>, %arg1: !llvm.ptr, %arg2: i32, %arg3: i32, %arg4: i64):
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3, %arg4) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 1>, redKind = #nvvm.tma_redux_kind<add>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32, i64) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3, %arg4) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 1>, redKind = #nvvm.tma_redux_kind<min>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32, i64) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3, %arg4) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 1>, redKind = #nvvm.tma_redux_kind<max>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32, i64) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3, %arg4) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 1>, redKind = #nvvm.tma_redux_kind<inc>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32, i64) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3, %arg4) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 1>, redKind = #nvvm.tma_redux_kind<dec>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32, i64) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3, %arg4) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 1>, redKind = #nvvm.tma_redux_kind<and>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32, i64) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3, %arg4) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 1>, redKind = #nvvm.tma_redux_kind<or>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32, i64) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3, %arg4) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 1>, redKind = #nvvm.tma_redux_kind<xor>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32, i64) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 0>, redKind = #nvvm.tma_redux_kind<add>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 0>, redKind = #nvvm.tma_redux_kind<min>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 0>, redKind = #nvvm.tma_redux_kind<max>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 0>, redKind = #nvvm.tma_redux_kind<inc>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 0>, redKind = #nvvm.tma_redux_kind<dec>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 0>, redKind = #nvvm.tma_redux_kind<and>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 0>, redKind = #nvvm.tma_redux_kind<or>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32) -> ()
+    "nvvm.cp.async.bulk.tensor.reduce"(%arg1, %arg0, %arg2, %arg3) <{mode = #nvvm.tma_store_mode<tile>, operandSegmentSizes = array<i32: 1, 1, 2, 0>, redKind = #nvvm.tma_redux_kind<xor>}> : (!llvm.ptr, !llvm.ptr<3>, i32, i32) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -69,3 +69,41 @@ pub struct AttachOp<'a> {
     #[dtype(name = "accVar")]
     pub acc_var: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept attach_upstream {
+            input: r#"func.func @attach(%arg0 : memref<i32>) attributes {acc.specialized_routine = #acc.specialized_routine<@acc_routine_0, <seq>, "attach">} {
+  %c0 = arith.constant 0 : i32
+  %0 = acc.attach varPtr(%arg0 : memref<i32>) -> memref<i32>
+  memref.store %c0, %0[] : memref<i32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @attach(%arg0: memref<i32>) attributes {acc.specialized_routine = #acc.specialized_routine<@acc_routine_0, <seq>, "attach">} {
+    %c0_i32 = arith.constant 0 : i32
+    %0 = acc.attach varPtr(%arg0 : memref<i32>) -> memref<i32>
+    memref.store %c0_i32, %0[] : memref<i32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<i32>) -> (), sym_name = "attach"}> ({
+  ^bb0(%arg0: memref<i32>):
+    %0 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "acc.attach"(%arg0) <{dataClause = #acc<data_clause acc_attach>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (memref<i32>) -> memref<i32>
+    "memref.store"(%0, %1) : (i32, memref<i32>) -> ()
+    "func.return"() : () -> ()
+  }) {acc.specialized_routine = #acc.specialized_routine<@acc_routine_0, <seq>, "attach">} : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

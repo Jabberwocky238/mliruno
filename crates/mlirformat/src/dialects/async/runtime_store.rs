@@ -16,3 +16,35 @@ pub struct RuntimeStoreOp<'a> {
     #[dtype(strip = "async.value")]
     pub storage_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept runtime_store_upstream {
+            input: r#"func.func @store(%arg0: f32, %arg1: !async.value<f32>) {
+  async.runtime.store %arg0, %arg1 : <f32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @store(%arg0: f32, %arg1: !async.value<f32>) {
+    async.runtime.store %arg0, %arg1 : <f32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32, !async.value<f32>) -> (), sym_name = "store"}> ({
+  ^bb0(%arg0: f32, %arg1: !async.value<f32>):
+    "async.runtime.store"(%arg0, %arg1) : (f32, !async.value<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

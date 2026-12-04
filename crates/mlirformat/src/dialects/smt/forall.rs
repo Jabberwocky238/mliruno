@@ -47,3 +47,89 @@ pub struct ForallOp<'a> {
     #[dtype(is = "!smt.bool")]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept forall_upstream {
+            input: r#"smt.solver () : () -> () {
+  %1 = smt.forall ["a"] {
+  ^bb0(%arg2: !smt.int):
+    %c2_1 = smt.int.constant 2
+    %2 = smt.int.mul %arg2, %c2_1
+
+    %3 = smt.exists {
+    ^bb0(%arg1: !smt.int):
+      %c2 = smt.int.constant 2
+      %4 = smt.int.mul %c2, %arg1
+      %5 = smt.eq %4, %2 : !smt.int
+      smt.yield %5 : !smt.bool
+    }
+
+    smt.yield %3 : !smt.bool
+  }
+  smt.assert %1
+
+  smt.check sat {} unknown {} unsat {}
+}
+
+
+// Push and pop
+"#,
+            custom: r#"module {
+  smt.solver() : () -> () {
+    %0 = smt.forall ["a"] {
+    ^bb0(%arg0: !smt.int):
+      %c2 = smt.int.constant 2
+      %1 = smt.int.mul %arg0, %c2
+      %2 = smt.exists {
+      ^bb0(%arg1: !smt.int):
+        %c2_0 = smt.int.constant 2
+        %3 = smt.int.mul %c2_0, %arg1
+        %4 = smt.eq %3, %1 : !smt.int
+        smt.yield %4 : !smt.bool
+      }
+      smt.yield %2 : !smt.bool
+    }
+    smt.assert %0
+    smt.check sat {
+    } unknown {
+    } unsat {
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "smt.solver"() ({
+    %0 = "smt.forall"() <{boundVarNames = ["a"], weight = 0 : i32}> ({
+    ^bb0(%arg0: !smt.int):
+      %1 = "smt.int.constant"() <{value = 2 : ui4}> : () -> !smt.int
+      %2 = "smt.int.mul"(%arg0, %1) : (!smt.int, !smt.int) -> !smt.int
+      %3 = "smt.exists"() <{weight = 0 : i32}> ({
+      ^bb0(%arg1: !smt.int):
+        %4 = "smt.int.constant"() <{value = 2 : ui4}> : () -> !smt.int
+        %5 = "smt.int.mul"(%4, %arg1) : (!smt.int, !smt.int) -> !smt.int
+        %6 = "smt.eq"(%5, %2) : (!smt.int, !smt.int) -> !smt.bool
+        "smt.yield"(%6) : (!smt.bool) -> ()
+      }) : () -> !smt.bool
+      "smt.yield"(%3) : (!smt.bool) -> ()
+    }) : () -> !smt.bool
+    "smt.assert"(%0) : (!smt.bool) -> ()
+    "smt.check"() ({
+      "smt.yield"() : () -> ()
+    }, {
+      "smt.yield"() : () -> ()
+    }, {
+      "smt.yield"() : () -> ()
+    }) : () -> ()
+    "smt.yield"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

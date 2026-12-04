@@ -27,3 +27,34 @@ pub struct FieldOp<'a> {
     pub type_: Attribute<'a>,
     pub initial_value: Option<Attribute<'a>>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept field_upstream {
+            input: r#"emitc.class struct @return_i32_i32 {
+  emitc.field @field0 : i32
+  emitc.field @field1 : i32
+}
+"#,
+            custom: r#"module {
+  emitc.class struct @return_i32_i32 {
+    emitc.field @field0 : i32
+    emitc.field @field1 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "emitc.class"() <{class_type = 1 : i32, sym_name = "return_i32_i32"}> ({
+    "emitc.field"() <{sym_name = "field0", type = i32}> : () -> ()
+    "emitc.field"() <{sym_name = "field1", type = i32}> : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -23,3 +23,35 @@ pub struct ExtPackedFp8Op<'a> {
     pub source_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept ext_packed_fp8_upstream {
+            input: r#"func.func @ext_scalar(%v: f8E5M2) -> f32 {
+  %ret = amdgpu.ext_packed_fp8 %v[0] : f8E5M2 to f32
+  func.return %ret : f32
+}
+"#,
+            custom: r#"module {
+  func.func @ext_scalar(%arg0: f8E5M2) -> f32 {
+    %0 = amdgpu.ext_packed_fp8 %arg0[0] : f8E5M2 to f32
+    return %0 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f8E5M2) -> f32, sym_name = "ext_scalar"}> ({
+  ^bb0(%arg0: f8E5M2):
+    %0 = "amdgpu.ext_packed_fp8"(%arg0) <{index = 0 : i32}> : (f8E5M2) -> f32
+    "func.return"(%0) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

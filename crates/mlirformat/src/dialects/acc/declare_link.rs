@@ -69,3 +69,110 @@ pub struct DeclareLinkOp<'a> {
     #[dtype(name = "accVar")]
     pub acc_var: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept declare_link_upstream {
+            input: r#"func.func @testdeclareop(%a: memref<f32>, %b: memref<f32>, %c: memref<f32>) -> () {
+  %0 = acc.copyin varPtr(%a : memref<f32>) -> memref<f32>
+  // copyin(zero)
+  %1 = acc.copyin varPtr(%b : memref<f32>) -> memref<f32> {dataClause = #acc<data_clause acc_copyin_readonly>}
+  // copy
+  %2 = acc.copyin varPtr(%c : memref<f32>) -> memref<f32> {dataClause = #acc<data_clause acc_copy>}
+  acc.declare_enter dataOperands(%0, %1, %2 : memref<f32>, memref<f32>, memref<f32>)
+
+  %3 = acc.create varPtr(%a : memref<f32>) -> memref<f32>
+  // copyout
+  %4 = acc.create varPtr(%b : memref<f32>) -> memref<f32> {dataClause = #acc<data_clause acc_copyout>}
+  %5 = acc.present varPtr(%c : memref<f32>) -> memref<f32>
+  acc.declare_enter dataOperands(%3, %4, %5 : memref<f32>, memref<f32>, memref<f32>)
+
+  %6 = acc.deviceptr varPtr(%a : memref<f32>) -> memref<f32>
+  %7 = acc.declare_device_resident varPtr(%b : memref<f32>) -> memref<f32>
+  %8 = acc.declare_link varPtr(%c : memref<f32>) -> memref<f32>
+  acc.declare_enter dataOperands(%6, %7, %8 : memref<f32>, memref<f32>, memref<f32>)
+
+  acc.declare_exit dataOperands(%7, %8 : memref<f32>, memref<f32>)
+  acc.delete accPtr(%7 : memref<f32>) {dataClause = #acc<data_clause acc_declare_device_resident> }
+  acc.delete accPtr(%8 : memref<f32>) {dataClause = #acc<data_clause acc_declare_link> }
+
+  acc.declare_exit dataOperands(%3, %4, %5 : memref<f32>, memref<f32>, memref<f32>)
+  acc.delete accPtr(%3 : memref<f32>) {dataClause = #acc<data_clause acc_create> }
+  acc.copyout accPtr(%4 : memref<f32>) to varPtr(%b : memref<f32>)
+  acc.delete accPtr(%5 : memref<f32>) {dataClause = #acc<data_clause acc_present> }
+
+  acc.declare_exit dataOperands(%0, %1, %2 : memref<f32>, memref<f32>, memref<f32>)
+  acc.delete accPtr(%0 : memref<f32>) {dataClause = #acc<data_clause acc_copyin> }
+  acc.delete accPtr(%1 : memref<f32>) {dataClause = #acc<data_clause acc_copyin_readonly> }
+  acc.copyout accPtr(%2 : memref<f32>) to varPtr(%c : memref<f32>) { dataClause = #acc<data_clause acc_copy> }
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @testdeclareop(%arg0: memref<f32>, %arg1: memref<f32>, %arg2: memref<f32>) {
+    %0 = acc.copyin varPtr(%arg0 : memref<f32>) -> memref<f32>
+    %1 = acc.copyin varPtr(%arg1 : memref<f32>) -> memref<f32> {dataClause = #acc<data_clause acc_copyin_readonly>}
+    %2 = acc.copyin varPtr(%arg2 : memref<f32>) -> memref<f32> {dataClause = #acc<data_clause acc_copy>}
+    %3 = acc.declare_enter dataOperands(%0, %1, %2 : memref<f32>, memref<f32>, memref<f32>)
+    %4 = acc.create varPtr(%arg0 : memref<f32>) -> memref<f32>
+    %5 = acc.create varPtr(%arg1 : memref<f32>) -> memref<f32> {dataClause = #acc<data_clause acc_copyout>}
+    %6 = acc.present varPtr(%arg2 : memref<f32>) -> memref<f32>
+    %7 = acc.declare_enter dataOperands(%4, %5, %6 : memref<f32>, memref<f32>, memref<f32>)
+    %8 = acc.deviceptr varPtr(%arg0 : memref<f32>) -> memref<f32>
+    %9 = acc.declare_device_resident varPtr(%arg1 : memref<f32>) -> memref<f32>
+    %10 = acc.declare_link varPtr(%arg2 : memref<f32>) -> memref<f32>
+    %11 = acc.declare_enter dataOperands(%8, %9, %10 : memref<f32>, memref<f32>, memref<f32>)
+    acc.declare_exit dataOperands(%9, %10 : memref<f32>, memref<f32>)
+    acc.delete accPtr(%9 : memref<f32>) {dataClause = #acc<data_clause acc_declare_device_resident>}
+    acc.delete accPtr(%10 : memref<f32>) {dataClause = #acc<data_clause acc_declare_link>}
+    acc.declare_exit dataOperands(%4, %5, %6 : memref<f32>, memref<f32>, memref<f32>)
+    acc.delete accPtr(%4 : memref<f32>) {dataClause = #acc<data_clause acc_create>}
+    acc.copyout accPtr(%5 : memref<f32>) to varPtr(%arg1 : memref<f32>)
+    acc.delete accPtr(%6 : memref<f32>) {dataClause = #acc<data_clause acc_present>}
+    acc.declare_exit dataOperands(%0, %1, %2 : memref<f32>, memref<f32>, memref<f32>)
+    acc.delete accPtr(%0 : memref<f32>) {dataClause = #acc<data_clause acc_copyin>}
+    acc.delete accPtr(%1 : memref<f32>) {dataClause = #acc<data_clause acc_copyin_readonly>}
+    acc.copyout accPtr(%2 : memref<f32>) to varPtr(%arg2 : memref<f32>) {dataClause = #acc<data_clause acc_copy>}
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<f32>, memref<f32>, memref<f32>) -> (), sym_name = "testdeclareop"}> ({
+  ^bb0(%arg0: memref<f32>, %arg1: memref<f32>, %arg2: memref<f32>):
+    %0 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<f32>) -> memref<f32>
+    %1 = "acc.copyin"(%arg1) <{dataClause = #acc<data_clause acc_copyin_readonly>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<f32>) -> memref<f32>
+    %2 = "acc.copyin"(%arg2) <{dataClause = #acc<data_clause acc_copy>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<f32>) -> memref<f32>
+    %3 = "acc.declare_enter"(%0, %1, %2) : (memref<f32>, memref<f32>, memref<f32>) -> !acc.declare_token
+    %4 = "acc.create"(%arg0) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<f32>) -> memref<f32>
+    %5 = "acc.create"(%arg1) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<f32>) -> memref<f32>
+    %6 = "acc.present"(%arg2) <{dataClause = #acc<data_clause acc_present>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<f32>) -> memref<f32>
+    %7 = "acc.declare_enter"(%4, %5, %6) : (memref<f32>, memref<f32>, memref<f32>) -> !acc.declare_token
+    %8 = "acc.deviceptr"(%arg0) <{dataClause = #acc<data_clause acc_deviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<f32>) -> memref<f32>
+    %9 = "acc.declare_device_resident"(%arg1) <{dataClause = #acc<data_clause acc_declare_device_resident>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<f32>) -> memref<f32>
+    %10 = "acc.declare_link"(%arg2) <{dataClause = #acc<data_clause acc_declare_link>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<f32>) -> memref<f32>
+    %11 = "acc.declare_enter"(%8, %9, %10) : (memref<f32>, memref<f32>, memref<f32>) -> !acc.declare_token
+    "acc.declare_exit"(%9, %10) <{operandSegmentSizes = array<i32: 0, 2>}> : (memref<f32>, memref<f32>) -> ()
+    "acc.delete"(%9) <{dataClause = #acc<data_clause acc_declare_device_resident>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0>, structured = true}> : (memref<f32>) -> ()
+    "acc.delete"(%10) <{dataClause = #acc<data_clause acc_declare_link>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0>, structured = true}> : (memref<f32>) -> ()
+    "acc.declare_exit"(%4, %5, %6) <{operandSegmentSizes = array<i32: 0, 3>}> : (memref<f32>, memref<f32>, memref<f32>) -> ()
+    "acc.delete"(%4) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0>, structured = true}> : (memref<f32>) -> ()
+    "acc.copyout"(%5, %arg1) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = f32}> : (memref<f32>, memref<f32>) -> ()
+    "acc.delete"(%6) <{dataClause = #acc<data_clause acc_present>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0>, structured = true}> : (memref<f32>) -> ()
+    "acc.declare_exit"(%0, %1, %2) <{operandSegmentSizes = array<i32: 0, 3>}> : (memref<f32>, memref<f32>, memref<f32>) -> ()
+    "acc.delete"(%0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0>, structured = true}> : (memref<f32>) -> ()
+    "acc.delete"(%1) <{dataClause = #acc<data_clause acc_copyin_readonly>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0>, structured = true}> : (memref<f32>) -> ()
+    "acc.copyout"(%2, %arg2) <{dataClause = #acc<data_clause acc_copy>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = f32}> : (memref<f32>, memref<f32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

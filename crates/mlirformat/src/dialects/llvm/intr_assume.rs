@@ -14,3 +14,35 @@ pub struct AssumeOp<'a> {
     pub cond_ty: Type<'a>,
     pub op_bundle_operands_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept intr_assume_upstream {
+            input: r#"llvm.func @assume_without_opbundles(%cond: i1) {
+  llvm.intr.assume %cond : i1
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @assume_without_opbundles(%arg0: i1) {
+    llvm.intr.assume %arg0 : i1
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i1)>, linkage = #llvm.linkage<external>, sym_name = "assume_without_opbundles", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i1):
+    "llvm.intr.assume"(%arg0) <{op_bundle_sizes = array<i32>}> : (i1) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

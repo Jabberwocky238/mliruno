@@ -14,3 +14,35 @@ pub struct FromExtentTensorOp<'a> {
     #[dtype(is = "!shape.shape")]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept from_extent_tensor_upstream {
+            input: r#"func.func @test_from_extent_tensor(%arg: tensor<?xindex>) -> !shape.shape {
+  %0 = shape.from_extent_tensor %arg : tensor<?xindex>
+  return %0 : !shape.shape
+}
+"#,
+            custom: r#"module {
+  func.func @test_from_extent_tensor(%arg0: tensor<?xindex>) -> !shape.shape {
+    %0 = shape.from_extent_tensor %arg0 : tensor<?xindex>
+    return %0 : !shape.shape
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<?xindex>) -> !shape.shape, sym_name = "test_from_extent_tensor"}> ({
+  ^bb0(%arg0: tensor<?xindex>):
+    %0 = "shape.from_extent_tensor"(%arg0) : (tensor<?xindex>) -> !shape.shape
+    "func.return"(%0) : (!shape.shape) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

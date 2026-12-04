@@ -33,3 +33,70 @@ pub struct DmaWaitOp<'a> {
     #[dtype(is = index)]
     pub num_elements_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept dma_wait_upstream {
+            input: r#"func.func @dma_ops() {
+  %c0 = arith.constant 0 : index
+  %stride = arith.constant 32 : index
+  %elt_per_stride = arith.constant 16 : index
+
+  %A = memref.alloc() : memref<256 x f32, affine_map<(d0) -> (d0)>, 0>
+  %Ah = memref.alloc() : memref<256 x f32, affine_map<(d0) -> (d0)>, 1>
+  %tag = memref.alloc() : memref<1 x f32>
+
+  %num_elements = arith.constant 256 : index
+
+  memref.dma_start %A[%c0], %Ah[%c0], %num_elements, %tag[%c0] : memref<256 x f32>, memref<256 x f32, 1>, memref<1 x f32>
+  memref.dma_wait %tag[%c0], %num_elements : memref<1 x f32>
+
+  // DMA with strides
+  memref.dma_start %A[%c0], %Ah[%c0], %num_elements, %tag[%c0], %stride, %elt_per_stride : memref<256 x f32>, memref<256 x f32, 1>, memref<1 x f32>
+  memref.dma_wait %tag[%c0], %num_elements : memref<1 x f32>
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @dma_ops() {
+    %c0 = arith.constant 0 : index
+    %c32 = arith.constant 32 : index
+    %c16 = arith.constant 16 : index
+    %alloc = memref.alloc() : memref<256xf32>
+    %alloc_0 = memref.alloc() : memref<256xf32, 1>
+    %alloc_1 = memref.alloc() : memref<1xf32>
+    %c256 = arith.constant 256 : index
+    memref.dma_start %alloc[%c0], %alloc_0[%c0], %c256, %alloc_1[%c0] : memref<256xf32>, memref<256xf32, 1>, memref<1xf32>
+    memref.dma_wait %alloc_1[%c0], %c256 : memref<1xf32>
+    memref.dma_start %alloc[%c0], %alloc_0[%c0], %c256, %alloc_1[%c0], %c32, %c16 : memref<256xf32>, memref<256xf32, 1>, memref<1xf32>
+    memref.dma_wait %alloc_1[%c0], %c256 : memref<1xf32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "dma_ops"}> ({
+    %0 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 32 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 16 : index}> : () -> index
+    %3 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<256xf32>
+    %4 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<256xf32, 1>
+    %5 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<1xf32>
+    %6 = "arith.constant"() <{value = 256 : index}> : () -> index
+    "memref.dma_start"(%3, %0, %4, %0, %6, %5, %0) : (memref<256xf32>, index, memref<256xf32, 1>, index, index, memref<1xf32>, index) -> ()
+    "memref.dma_wait"(%5, %0, %6) : (memref<1xf32>, index, index) -> ()
+    "memref.dma_start"(%3, %0, %4, %0, %6, %5, %0, %1, %2) : (memref<256xf32>, index, memref<256xf32, 1>, index, index, memref<1xf32>, index, index, index) -> ()
+    "memref.dma_wait"(%5, %0, %6) : (memref<1xf32>, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

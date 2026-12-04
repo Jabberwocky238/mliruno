@@ -23,3 +23,48 @@ pub struct wmma_f32_16x16x16_fp8_fp8<'a> {
     pub c_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept wmma_f32_16x16x16_fp8_fp8_upstream {
+            input: r#"llvm.func @rocdl.wmma.fp8(%arg0 : vector<2 x i32>, %arg1 : vector<8xf32>) -> vector<8xf32> {
+  %r0 = rocdl.wmma.f32.16x16x16.fp8_fp8 %arg0, %arg0, %arg1: (vector<2xi32>, vector<2xi32>, vector<8xf32>) -> vector<8xf32>
+
+  %r1 = rocdl.wmma.f32.16x16x16.fp8_bf8 %arg0, %arg0, %arg1: (vector<2xi32>, vector<2xi32>, vector<8xf32>) -> vector<8xf32>
+
+  %r2 = rocdl.wmma.f32.16x16x16.bf8_bf8 %arg0, %arg0, %arg1: (vector<2xi32>, vector<2xi32>, vector<8xf32>) -> vector<8xf32>
+
+  %r3 = rocdl.wmma.f32.16x16x16.bf8_fp8 %arg0, %arg0, %arg1: (vector<2xi32>, vector<2xi32>, vector<8xf32>) -> vector<8xf32>
+
+  llvm.return %r0 : vector<8 x f32>
+}
+"#,
+            custom: r#"module {
+  llvm.func @rocdl.wmma.fp8(%arg0: vector<2xi32>, %arg1: vector<8xf32>) -> vector<8xf32> {
+    %0 = rocdl.wmma.f32.16x16x16.fp8_fp8 %arg0, %arg0, %arg1 : (vector<2xi32>, vector<2xi32>, vector<8xf32>) -> vector<8xf32>
+    %1 = rocdl.wmma.f32.16x16x16.fp8_bf8 %arg0, %arg0, %arg1 : (vector<2xi32>, vector<2xi32>, vector<8xf32>) -> vector<8xf32>
+    %2 = rocdl.wmma.f32.16x16x16.bf8_bf8 %arg0, %arg0, %arg1 : (vector<2xi32>, vector<2xi32>, vector<8xf32>) -> vector<8xf32>
+    %3 = rocdl.wmma.f32.16x16x16.bf8_fp8 %arg0, %arg0, %arg1 : (vector<2xi32>, vector<2xi32>, vector<8xf32>) -> vector<8xf32>
+    llvm.return %0 : vector<8xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<8xf32> (vector<2xi32>, vector<8xf32>)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.wmma.fp8", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: vector<2xi32>, %arg1: vector<8xf32>):
+    %0 = "rocdl.wmma.f32.16x16x16.fp8_fp8"(%arg0, %arg0, %arg1) : (vector<2xi32>, vector<2xi32>, vector<8xf32>) -> vector<8xf32>
+    %1 = "rocdl.wmma.f32.16x16x16.fp8_bf8"(%arg0, %arg0, %arg1) : (vector<2xi32>, vector<2xi32>, vector<8xf32>) -> vector<8xf32>
+    %2 = "rocdl.wmma.f32.16x16x16.bf8_bf8"(%arg0, %arg0, %arg1) : (vector<2xi32>, vector<2xi32>, vector<8xf32>) -> vector<8xf32>
+    %3 = "rocdl.wmma.f32.16x16x16.bf8_fp8"(%arg0, %arg0, %arg1) : (vector<2xi32>, vector<2xi32>, vector<8xf32>) -> vector<8xf32>
+    "llvm.return"(%0) : (vector<8xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

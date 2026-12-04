@@ -12,3 +12,50 @@ pub struct ConstrainedUIToFP<'a> {
     pub arg_0_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept intr_experimental_constrained_uitofp_upstream {
+            input: r#"llvm.func @experimental_constrained_uitofp(%s: i32, %v: vector<4 x i32>) {
+  %0 = llvm.intr.experimental.constrained.uitofp %s towardzero ignore : i32 to f32
+  %1 = llvm.intr.experimental.constrained.uitofp %s tonearest maytrap : i32 to f32
+  %2 = llvm.intr.experimental.constrained.uitofp %s upward strict : i32 to f32
+  %3 = llvm.intr.experimental.constrained.uitofp %s downward ignore : i32 to f32
+  %4 = llvm.intr.experimental.constrained.uitofp %s tonearestaway ignore : i32 to f32
+  %5 = llvm.intr.experimental.constrained.uitofp %v upward strict : vector<4 x i32> to vector<4 x f32>
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @experimental_constrained_uitofp(%arg0: i32, %arg1: vector<4xi32>) {
+    %0 = llvm.intr.experimental.constrained.uitofp %arg0 towardzero ignore : i32 to f32
+    %1 = llvm.intr.experimental.constrained.uitofp %arg0 tonearest maytrap : i32 to f32
+    %2 = llvm.intr.experimental.constrained.uitofp %arg0 upward strict : i32 to f32
+    %3 = llvm.intr.experimental.constrained.uitofp %arg0 downward ignore : i32 to f32
+    %4 = llvm.intr.experimental.constrained.uitofp %arg0 tonearestaway ignore : i32 to f32
+    %5 = llvm.intr.experimental.constrained.uitofp %arg1 upward strict : vector<4xi32> to vector<4xf32>
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (i32, vector<4xi32>)>, linkage = #llvm.linkage<external>, sym_name = "experimental_constrained_uitofp", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32, %arg1: vector<4xi32>):
+    %0 = "llvm.intr.experimental.constrained.uitofp"(%arg0) <{fpExceptionBehavior = 0 : i64, roundingmode = 0 : i64}> : (i32) -> f32
+    %1 = "llvm.intr.experimental.constrained.uitofp"(%arg0) <{fpExceptionBehavior = 1 : i64, roundingmode = 1 : i64}> : (i32) -> f32
+    %2 = "llvm.intr.experimental.constrained.uitofp"(%arg0) <{fpExceptionBehavior = 2 : i64, roundingmode = 2 : i64}> : (i32) -> f32
+    %3 = "llvm.intr.experimental.constrained.uitofp"(%arg0) <{fpExceptionBehavior = 0 : i64, roundingmode = 3 : i64}> : (i32) -> f32
+    %4 = "llvm.intr.experimental.constrained.uitofp"(%arg0) <{fpExceptionBehavior = 0 : i64, roundingmode = 4 : i64}> : (i32) -> f32
+    %5 = "llvm.intr.experimental.constrained.uitofp"(%arg1) <{fpExceptionBehavior = 2 : i64, roundingmode = 2 : i64}> : (vector<4xi32>) -> vector<4xf32>
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

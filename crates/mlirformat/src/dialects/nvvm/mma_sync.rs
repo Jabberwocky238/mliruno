@@ -96,3 +96,39 @@ pub struct MmaOp<'a> {
     pub operand_c_ty: Vec<Type<'a>>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept mma_sync_upstream {
+            input: r#"llvm.func @nvvm_mma_m8n8k4_f64_f64(%a0 : f64,
+                                   %b0 : f64,
+                                   %c0 : f64, %c1 : f64) -> !llvm.struct<(f64, f64)> {
+  %0 = nvvm.mma.sync A[%a0] B[%b0] C[%c0, %c1]
+    {layoutA = #nvvm.mma_layout<row>, layoutB = #nvvm.mma_layout<col>,
+     shape = #nvvm.shape<m = 8, n = 8, k = 4>} : (f64, f64, f64) -> !llvm.struct<(f64, f64)>
+  llvm.return %0 : !llvm.struct<(f64, f64)>
+}
+"#,
+            custom: r#"module {
+  llvm.func @nvvm_mma_m8n8k4_f64_f64(%arg0: f64, %arg1: f64, %arg2: f64, %arg3: f64) -> !llvm.struct<(f64, f64)> {
+    %0 = nvvm.mma.sync A[%arg0]  B[%arg1]  C[%arg2, %arg3]  {layoutA = #nvvm.mma_layout<row>, layoutB = #nvvm.mma_layout<col>, shape = #nvvm.shape<m = 8, n = 8, k = 4>} : (f64, f64, f64) -> !llvm.struct<(f64, f64)>
+    llvm.return %0 : !llvm.struct<(f64, f64)>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<struct<(f64, f64)> (f64, f64, f64, f64)>, linkage = #llvm.linkage<external>, sym_name = "nvvm_mma_m8n8k4_f64_f64", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: f64, %arg1: f64, %arg2: f64, %arg3: f64):
+    %0 = "nvvm.mma.sync"(%arg0, %arg1, %arg2, %arg3) <{layoutA = #nvvm.mma_layout<row>, layoutB = #nvvm.mma_layout<col>, multiplicandAPtxType = #nvvm.mma_type<f64>, multiplicandBPtxType = #nvvm.mma_type<f64>, operandSegmentSizes = array<i32: 1, 1, 2>, shape = #nvvm.shape<m = 8, n = 8, k = 4>}> : (f64, f64, f64, f64) -> !llvm.struct<(f64, f64)>
+    "llvm.return"(%0) : (!llvm.struct<(f64, f64)>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

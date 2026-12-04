@@ -29,3 +29,35 @@ pub struct PackedTrunc2xFp8Op<'a> {
     pub existing_ty: Vec<Type<'a>>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept packed_trunc_2xfp8_upstream {
+            input: r#"func.func @packed_trunc(%v: f32) -> vector<4xf8E4M3FN> {
+  %ret = amdgpu.packed_trunc_2xfp8 %v, undef into undef[word 0] : f32 to vector<4xf8E4M3FN>
+  func.return %ret : vector<4xf8E4M3FN>
+}
+"#,
+            custom: r#"module {
+  func.func @packed_trunc(%arg0: f32) -> vector<4xf8E4M3FN> {
+    %0 = amdgpu.packed_trunc_2xfp8 %arg0, undef into undef[word 0] : f32 to vector<4xf8E4M3FN>
+    return %0 : vector<4xf8E4M3FN>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (f32) -> vector<4xf8E4M3FN>, sym_name = "packed_trunc"}> ({
+  ^bb0(%arg0: f32):
+    %0 = "amdgpu.packed_trunc_2xfp8"(%arg0) <{operandSegmentSizes = array<i32: 1, 0, 0>, wordIndex = 0 : i32}> : (f32) -> vector<4xf8E4M3FN>
+    "func.return"(%0) : (vector<4xf8E4M3FN>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -27,3 +27,35 @@ pub struct ScaledExtPackedOp<'a> {
     pub scale_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept scaled_ext_packed_upstream {
+            input: r#"func.func @scaled_ext_one_f8e5m2_f32(%v: vector<1xf8E5M2>, %scale: f32) -> vector<2xf32> {
+  %ret = amdgpu.scaled_ext_packed %v[0], %scale : vector<1xf8E5M2> to vector<2xf32>
+  func.return %ret : vector<2xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @scaled_ext_one_f8e5m2_f32(%arg0: vector<1xf8E5M2>, %arg1: f32) -> vector<2xf32> {
+    %0 = amdgpu.scaled_ext_packed %arg0[0], %arg1 : vector<1xf8E5M2> to vector<2xf32>
+    return %0 : vector<2xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<1xf8E5M2>, f32) -> vector<2xf32>, sym_name = "scaled_ext_one_f8e5m2_f32"}> ({
+  ^bb0(%arg0: vector<1xf8E5M2>, %arg1: f32):
+    %0 = "amdgpu.scaled_ext_packed"(%arg0, %arg1) <{index = 0 : i32}> : (vector<1xf8E5M2>, f32) -> vector<2xf32>
+    "func.return"(%0) : (vector<2xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

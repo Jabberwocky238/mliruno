@@ -32,3 +32,25 @@ impl crate::op::Parse for GraphEntryPointARMOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept arm_graphentrypoint_upstream {
+            input: r#"spirv.ARM.GraphEntryPoint @entrypoint, @entrypoint_arg_0, @entrypoint_res_0
+"#,
+            custom: r#"module {
+  spirv.ARM.GraphEntryPoint @entrypoint, @entrypoint_arg_0, @entrypoint_res_0
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "spirv.ARM.GraphEntryPoint"() <{fn = @entrypoint, interface = [@entrypoint_arg_0, @entrypoint_res_0]}> : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

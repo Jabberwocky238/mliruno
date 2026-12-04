@@ -30,3 +30,41 @@ pub struct CvtScaleF32PkBf8F32Op<'a> {
     #[dtype(is = "vector<2xi16>")]
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept cvt_scalef32_pk_bf8_f32_upstream {
+            input: r#"llvm.func @rocdl_8bit_packed_v2i16(%sourceA: f32, %sourceB: f32, %old: vector<2xi16>) -> vector<2xi16> {
+  %c0 = llvm.mlir.constant(1.0 : f32) : f32
+  %source_scaled = rocdl.cvt.scalef32.pk.fp8.f32 %sourceA, %sourceB, %c0 -> %old[false] : vector<2xi16>
+  %source2_scaled = rocdl.cvt.scalef32.pk.bf8.f32 %sourceA, %sourceB, %c0 -> %old[false] : vector<2xi16>
+  llvm.return %source_scaled : vector<2xi16>
+}
+"#,
+            custom: r#"module {
+  llvm.func @rocdl_8bit_packed_v2i16(%arg0: f32, %arg1: f32, %arg2: vector<2xi16>) -> vector<2xi16> {
+    %0 = llvm.mlir.constant(1.000000e+00 : f32) : f32
+    %1 = rocdl.cvt.scalef32.pk.fp8.f32 %arg0, %arg1, %0 -> %arg2[false] : vector<2xi16>
+    %2 = rocdl.cvt.scalef32.pk.bf8.f32 %arg0, %arg1, %0 -> %arg2[false] : vector<2xi16>
+    llvm.return %1 : vector<2xi16>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<2xi16> (f32, f32, vector<2xi16>)>, linkage = #llvm.linkage<external>, sym_name = "rocdl_8bit_packed_v2i16", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: f32, %arg1: f32, %arg2: vector<2xi16>):
+    %0 = "llvm.mlir.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+    %1 = "rocdl.cvt.scalef32.pk.fp8.f32"(%arg2, %arg0, %arg1, %0) <{dstLoHiSel = false}> : (vector<2xi16>, f32, f32, f32) -> vector<2xi16>
+    %2 = "rocdl.cvt.scalef32.pk.bf8.f32"(%arg2, %arg0, %arg1, %0) <{dstLoHiSel = false}> : (vector<2xi16>, f32, f32, f32) -> vector<2xi16>
+    "llvm.return"(%1) : (vector<2xi16>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

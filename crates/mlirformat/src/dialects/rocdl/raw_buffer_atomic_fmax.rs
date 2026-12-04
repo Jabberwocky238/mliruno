@@ -20,3 +20,45 @@ pub struct RawBufferAtomicFMaxOp<'a> {
     pub soffset_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept raw_buffer_atomic_fmax_upstream {
+            input: r#"llvm.func @rocdl.raw.buffer.atomic.f32(%rsrc : vector<4xi32>,
+                        %offset : i32, %soffset : i32,
+                        %vdata1 : f32) -> f32 {
+  %aux = llvm.mlir.constant(0 : i32) : i32
+
+  %fadd = rocdl.raw.buffer.atomic.fadd %vdata1, %rsrc, %offset, %soffset, 0 : f32
+  %fmax = rocdl.raw.buffer.atomic.fmax %vdata1, %rsrc, %offset, %soffset, 0 : f32
+
+  llvm.return %fmax : f32
+}
+"#,
+            custom: r#"module {
+  llvm.func @rocdl.raw.buffer.atomic.f32(%arg0: vector<4xi32>, %arg1: i32, %arg2: i32, %arg3: f32) -> f32 {
+    %0 = llvm.mlir.constant(0 : i32) : i32
+    %1 = rocdl.raw.buffer.atomic.fadd %arg3, %arg0, %arg1, %arg2, 0 : f32
+    %2 = rocdl.raw.buffer.atomic.fmax %arg3, %arg0, %arg1, %arg2, 0 : f32
+    llvm.return %2 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<f32 (vector<4xi32>, i32, i32, f32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.raw.buffer.atomic.f32", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: vector<4xi32>, %arg1: i32, %arg2: i32, %arg3: f32):
+    %0 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "rocdl.raw.buffer.atomic.fadd"(%arg3, %arg0, %arg1, %arg2) <{aux = 0 : i32}> : (f32, vector<4xi32>, i32, i32) -> f32
+    %2 = "rocdl.raw.buffer.atomic.fmax"(%arg3, %arg0, %arg1, %arg2) <{aux = 0 : i32}> : (f32, vector<4xi32>, i32, i32) -> f32
+    "llvm.return"(%2) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -59,3 +59,43 @@ impl Parse for ForOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept for_upstream {
+            input: r#"func.func @test_for(%arg0 : index, %arg1 : index, %arg2 : index) {
+  emitc.for %i0 = %arg0 to %arg1 step %arg2 {
+    %0 = emitc.call_opaque "func_const"(%i0) : (index) -> i32
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @test_for(%arg0: index, %arg1: index, %arg2: index) {
+    emitc.for %arg3 = %arg0 to %arg1 step %arg2 {
+      %0 = call_opaque "func_const"(%arg3)  : (index) -> i32
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index) -> (), sym_name = "test_for"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index):
+    "emitc.for"(%arg0, %arg1, %arg2) ({
+    ^bb0(%arg3: index):
+      %0 = "emitc.call_opaque"(%arg3) <{callee = "func_const"}> : (index) -> i32
+      "emitc.yield"() : () -> ()
+    }) : (index, index, index) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

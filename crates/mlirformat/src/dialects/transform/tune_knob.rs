@@ -27,3 +27,39 @@ pub struct KnobOp<'a> {
     pub selected: Option<Attribute<'a>>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept tune_knob_upstream {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+    %value_in_half_range = transform.tune.knob<"bounded"> = 4242 from options = affine_set<(d0) : (d0 - 2 >= 0)>  -> !transform.any_param
+    transform.yield
+  }
+}
+"#,
+            custom: r#"#set = affine_set<(d0) : (d0 - 2 >= 0)>
+module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op {transform.readonly}) {
+    %0 = transform.tune.knob<"bounded"> = 4242 : i64 from options = #set -> !transform.any_param
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#"#set = affine_set<(d0) : (d0 - 2 >= 0)>
+"builtin.module"() ({
+  "transform.named_sequence"() <{arg_attrs = [{transform.readonly}], function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    %0 = "transform.tune.knob"() <{name = "bounded", options = #set, selected = 4242 : i64}> : () -> !transform.any_param
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
+    }
+}

@@ -77,3 +77,45 @@ pub struct MmaSpOp<'a> {
     pub sparsity_selector_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept mma_sp_sync_upstream {
+            input: r#"llvm.func @nvvm_mma_sp_m16n8k16_f16_f32(
+    %a0: vector<2xf16>, %a1: vector<2xf16>,
+    %b0: vector<2xf16>, %b1: vector<2xf16>,
+    %c0: f32, %c1: f32, %c2: f32, %c3: f32,
+    %meta: i32) -> !llvm.struct<(f32, f32, f32, f32)> {
+  %sel = llvm.mlir.constant(0 : i32) : i32
+  %res = nvvm.mma.sp.sync A[%a0, %a1] B[%b0, %b1] C[%c0, %c1, %c2, %c3]
+      sparseMetadata[%meta] selector[%sel]
+      {shape = #nvvm.shape<m = 16, n = 8, k = 16>}
+      : (vector<2xf16>, vector<2xf16>, f32) -> !llvm.struct<(f32, f32, f32, f32)>
+  llvm.return %res : !llvm.struct<(f32, f32, f32, f32)>
+}
+"#,
+            custom: r#"module {
+  llvm.func @nvvm_mma_sp_m16n8k16_f16_f32(%arg0: vector<2xf16>, %arg1: vector<2xf16>, %arg2: vector<2xf16>, %arg3: vector<2xf16>, %arg4: f32, %arg5: f32, %arg6: f32, %arg7: f32, %arg8: i32) -> !llvm.struct<(f32, f32, f32, f32)> {
+    %0 = llvm.mlir.constant(0 : i32) : i32
+    %1 = nvvm.mma.sp.sync A[%arg0, %arg1] B[%arg2, %arg3] C[%arg4, %arg5, %arg6, %arg7] sparseMetadata[%arg8] selector[%0] {shape = #nvvm.shape<m = 16, n = 8, k = 16>} : (vector<2xf16>, vector<2xf16>, f32) -> !llvm.struct<(f32, f32, f32, f32)>
+    llvm.return %1 : !llvm.struct<(f32, f32, f32, f32)>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<struct<(f32, f32, f32, f32)> (vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, f32, f32, f32, f32, i32)>, linkage = #llvm.linkage<external>, sym_name = "nvvm_mma_sp_m16n8k16_f16_f32", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: vector<2xf16>, %arg1: vector<2xf16>, %arg2: vector<2xf16>, %arg3: vector<2xf16>, %arg4: f32, %arg5: f32, %arg6: f32, %arg7: f32, %arg8: i32):
+    %0 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "nvvm.mma.sp.sync"(%arg0, %arg1, %arg2, %arg3, %arg4, %arg5, %arg6, %arg7, %arg8, %0) <{multiplicandAPtxType = #nvvm.mma_type<f16>, multiplicandBPtxType = #nvvm.mma_type<f16>, operandSegmentSizes = array<i32: 2, 2, 4, 1, 1>, shape = #nvvm.shape<m = 16, n = 8, k = 16>}> : (vector<2xf16>, vector<2xf16>, vector<2xf16>, vector<2xf16>, f32, f32, f32, f32, i32, i32) -> !llvm.struct<(f32, f32, f32, f32)>
+    "llvm.return"(%1) : (!llvm.struct<(f32, f32, f32, f32)>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

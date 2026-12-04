@@ -22,3 +22,42 @@ pub struct EmitParamAsRemarkOp<'a> {
     pub param_ty: Type<'a>,
     pub anchor_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept debug_emit_param_as_remark_upstream {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(
+      %arg0: !transform.any_op, %arg1: !transform.param<i64>,
+      %arg2: !transform.param<i64>) {
+    transform.debug.emit_param_as_remark %arg1 : !transform.param<i64>
+    transform.debug.emit_param_as_remark %arg2 : !transform.param<i64>
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op, %arg1: !transform.param<i64>, %arg2: !transform.param<i64>) {
+    transform.debug.emit_param_as_remark %arg1 : !transform.param<i64>
+    transform.debug.emit_param_as_remark %arg2 : !transform.param<i64>
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{function_type = (!transform.any_op, !transform.param<i64>, !transform.param<i64>) -> (), sym_name = "__transform_main"}> ({
+  ^bb0(%arg0: !transform.any_op, %arg1: !transform.param<i64>, %arg2: !transform.param<i64>):
+    "transform.debug.emit_param_as_remark"(%arg1) : (!transform.param<i64>) -> ()
+    "transform.debug.emit_param_as_remark"(%arg2) : (!transform.param<i64>) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
+    }
+}

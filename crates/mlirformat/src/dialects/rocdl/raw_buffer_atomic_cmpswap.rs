@@ -22,3 +22,41 @@ pub struct RawBufferAtomicCmpSwap<'a> {
     pub soffset_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept raw_buffer_atomic_cmpswap_upstream {
+            input: r#"llvm.func @rocdl.raw.buffer.atomic.cmpswap(%rsrc : vector<4xi32>,
+                        %offset : i32, %soffset : i32,
+                        %src : i32, %cmp : i32) -> i32 {
+  %aux = llvm.mlir.constant(0 : i32) : i32
+
+  %val = rocdl.raw.buffer.atomic.cmpswap(%src, %cmp, %rsrc, %offset, %soffset, 0) : i32, vector<4xi32>
+  llvm.return %val : i32
+}
+"#,
+            custom: r#"module {
+  llvm.func @rocdl.raw.buffer.atomic.cmpswap(%arg0: vector<4xi32>, %arg1: i32, %arg2: i32, %arg3: i32, %arg4: i32) -> i32 {
+    %0 = llvm.mlir.constant(0 : i32) : i32
+    %1 = rocdl.raw.buffer.atomic.cmpswap(%arg3, %arg4, %arg0, %arg1, %arg2, 0) : i32, vector<4xi32>
+    llvm.return %1 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (vector<4xi32>, i32, i32, i32, i32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.raw.buffer.atomic.cmpswap", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: vector<4xi32>, %arg1: i32, %arg2: i32, %arg3: i32, %arg4: i32):
+    %0 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "rocdl.raw.buffer.atomic.cmpswap"(%arg3, %arg4, %arg0, %arg1, %arg2) <{aux = 0 : i32}> : (i32, i32, vector<4xi32>, i32, i32) -> i32
+    "llvm.return"(%1) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -16,3 +16,36 @@ pub struct RuntimeAwaitAndResumeOp<'a> {
     #[dtype(is = "!async.coro.handle")]
     pub handle_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept runtime_await_and_resume_upstream {
+            input: r#"func.func @await_and_resume_token(%arg0: !async.token,
+                             %arg1: !async.coro.handle) {
+  async.runtime.await_and_resume %arg0, %arg1 : !async.token
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @await_and_resume_token(%arg0: !async.token, %arg1: !async.coro.handle) {
+    async.runtime.await_and_resume %arg0, %arg1 : !async.token
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!async.token, !async.coro.handle) -> (), sym_name = "await_and_resume_token"}> ({
+  ^bb0(%arg0: !async.token, %arg1: !async.coro.handle):
+    "async.runtime.await_and_resume"(%arg0, %arg1) : (!async.token, !async.coro.handle) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

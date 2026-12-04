@@ -66,3 +66,34 @@ pub struct DeclareSimdOp<'a> {
     pub linear_step_vars_ty: Vec<Type<'a>>,
     pub uniform_vars_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept declare_simd_upstream {
+            input: r#"func.func @omp_declare_simd() -> () {
+  omp.declare_simd
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @omp_declare_simd() {
+    omp.declare_simd
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "omp_declare_simd"}> ({
+    "omp.declare_simd"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0>}> : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

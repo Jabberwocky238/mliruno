@@ -46,3 +46,70 @@ impl Parse for RepeatOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept bv_repeat_upstream {
+            input: r#"smt.solver () : () -> () {
+  %xf = smt.bv.constant #smt.bv<0xf> : !smt.bv<4>
+  %x0 = smt.bv.constant #smt.bv<0> : !smt.bv<4>
+  %xff = smt.bv.constant #smt.bv<0xff> : !smt.bv<8>
+
+  %0 = smt.bv.concat %xf, %x0 : !smt.bv<4>, !smt.bv<4>
+  %1 = smt.bv.extract %0 from 4 : (!smt.bv<8>) -> !smt.bv<4>
+  %2 = smt.bv.repeat 2 times %1 : !smt.bv<4>
+  %3 = smt.eq %2, %xff : !smt.bv<8>
+  smt.assert %3
+
+  smt.check sat {} unknown {} unsat {}
+}
+
+
+// Quantifiers
+"#,
+            custom: r#"module {
+  smt.solver() : () -> () {
+    %c-1_bv4 = smt.bv.constant #smt.bv<-1> : !smt.bv<4>
+    %c0_bv4 = smt.bv.constant #smt.bv<0> : !smt.bv<4>
+    %c-1_bv8 = smt.bv.constant #smt.bv<-1> : !smt.bv<8>
+    %0 = smt.bv.concat %c-1_bv4, %c0_bv4 : !smt.bv<4>, !smt.bv<4>
+    %1 = smt.bv.extract %0 from 4 : (!smt.bv<8>) -> !smt.bv<4>
+    %2 = smt.bv.repeat 2 times %1 : !smt.bv<4>
+    %3 = smt.eq %2, %c-1_bv8 : !smt.bv<8>
+    smt.assert %3
+    smt.check sat {
+    } unknown {
+    } unsat {
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "smt.solver"() ({
+    %0 = "smt.bv.constant"() <{value = #smt.bv<-1> : !smt.bv<4>}> : () -> !smt.bv<4>
+    %1 = "smt.bv.constant"() <{value = #smt.bv<0> : !smt.bv<4>}> : () -> !smt.bv<4>
+    %2 = "smt.bv.constant"() <{value = #smt.bv<-1> : !smt.bv<8>}> : () -> !smt.bv<8>
+    %3 = "smt.bv.concat"(%0, %1) : (!smt.bv<4>, !smt.bv<4>) -> !smt.bv<8>
+    %4 = "smt.bv.extract"(%3) <{lowBit = 4 : i32}> : (!smt.bv<8>) -> !smt.bv<4>
+    %5 = "smt.bv.repeat"(%4) : (!smt.bv<4>) -> !smt.bv<8>
+    %6 = "smt.eq"(%5, %2) : (!smt.bv<8>, !smt.bv<8>) -> !smt.bool
+    "smt.assert"(%6) : (!smt.bool) -> ()
+    "smt.check"() ({
+      "smt.yield"() : () -> ()
+    }, {
+      "smt.yield"() : () -> ()
+    }, {
+      "smt.yield"() : () -> ()
+    }) : () -> ()
+    "smt.yield"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

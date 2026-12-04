@@ -13,3 +13,35 @@ pub struct TensorStoreFromLDSOp<'a> {
     #[dtype(is = "!amdgpu.tdm_descriptor")]
     pub desc_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept tensor_store_from_lds_upstream {
+            input: r#"func.func @tensor_store_from_lds(%desc: !amdgpu.tdm_descriptor) {
+  amdgpu.tensor_store_from_lds %desc : !amdgpu.tdm_descriptor
+  func.return
+}
+"#,
+            custom: r#"module {
+  func.func @tensor_store_from_lds(%arg0: !amdgpu.tdm_descriptor) {
+    amdgpu.tensor_store_from_lds %arg0 : !amdgpu.tdm_descriptor
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!amdgpu.tdm_descriptor) -> (), sym_name = "tensor_store_from_lds"}> ({
+  ^bb0(%arg0: !amdgpu.tdm_descriptor):
+    "amdgpu.tensor_store_from_lds"(%arg0) : (!amdgpu.tdm_descriptor) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

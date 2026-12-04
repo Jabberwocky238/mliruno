@@ -12,3 +12,35 @@ pub struct RuntimeResumeOp<'a> {
     #[dtype(is = "!async.coro.handle")]
     pub handle_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept runtime_resume_upstream {
+            input: r#"func.func @resume(%arg0: !async.coro.handle) {
+  async.runtime.resume %arg0
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @resume(%arg0: !async.coro.handle) {
+    async.runtime.resume %arg0
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!async.coro.handle) -> (), sym_name = "resume"}> ({
+  ^bb0(%arg0: !async.coro.handle):
+    "async.runtime.resume"(%arg0) : (!async.coro.handle) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

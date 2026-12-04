@@ -53,3 +53,145 @@ pub struct DetachOp<'a> {
     pub bounds_ty: Type<'a>,
     pub async_operands_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept detach_upstream {
+            input: r#"func.func @testexitdataop(%a: !llvm.ptr) -> () {
+  %ifCond = arith.constant true
+  %i64Value = arith.constant 1 : i64
+  %i32Value = arith.constant 1 : i32
+  %idxValue = arith.constant 1 : index
+
+  %0 = acc.getdeviceptr varPtr(%a : !llvm.ptr) varType(f64) -> !llvm.ptr
+  acc.exit_data dataOperands(%0 : !llvm.ptr)
+  acc.copyout accPtr(%0 : !llvm.ptr) to varPtr(%a : !llvm.ptr) varType(f64)
+
+  %1 = acc.getdeviceptr varPtr(%a : !llvm.ptr) varType(f64) -> !llvm.ptr
+  acc.exit_data dataOperands(%1 : !llvm.ptr)
+  acc.delete accPtr(%1 : !llvm.ptr)
+
+  %2 = acc.getdeviceptr varPtr(%a : !llvm.ptr) varType(f64) -> !llvm.ptr
+  acc.exit_data async dataOperands(%2 : !llvm.ptr) attributes {finalize}
+  acc.delete accPtr(%2 : !llvm.ptr)
+
+  %3 = acc.getdeviceptr varPtr(%a : !llvm.ptr) varType(f64) -> !llvm.ptr
+  acc.exit_data dataOperands(%3 : !llvm.ptr)
+  acc.detach accPtr(%3 : !llvm.ptr)
+
+  %4 = acc.getdeviceptr varPtr(%a : !llvm.ptr) varType(f64) -> !llvm.ptr
+  acc.exit_data async dataOperands(%4 : !llvm.ptr)
+  acc.copyout accPtr(%4 : !llvm.ptr) to varPtr(%a : !llvm.ptr) varType(f64)
+
+  %5 = acc.getdeviceptr varPtr(%a : !llvm.ptr) varType(f64) -> !llvm.ptr
+  acc.exit_data wait dataOperands(%5 : !llvm.ptr)
+  acc.delete accPtr(%5 : !llvm.ptr)
+
+  %6 = acc.getdeviceptr varPtr(%a : !llvm.ptr) varType(f64) -> !llvm.ptr
+  acc.exit_data async(%i64Value : i64) dataOperands(%6 : !llvm.ptr)
+  acc.copyout accPtr(%6 : !llvm.ptr) to varPtr(%a : !llvm.ptr) varType(f64)
+
+  %7 = acc.getdeviceptr varPtr(%a : !llvm.ptr) varType(f64) -> !llvm.ptr
+  acc.exit_data dataOperands(%7 : !llvm.ptr) async(%i64Value : i64)
+  acc.copyout accPtr(%7 : !llvm.ptr) to varPtr(%a : !llvm.ptr) varType(f64)
+
+  %8 = acc.getdeviceptr varPtr(%a : !llvm.ptr) varType(f64) -> !llvm.ptr
+  acc.exit_data if(%ifCond) dataOperands(%8 : !llvm.ptr)
+  acc.copyout accPtr(%8 : !llvm.ptr) to varPtr(%a : !llvm.ptr) varType(f64)
+
+  %9 = acc.getdeviceptr varPtr(%a : !llvm.ptr) varType(f64) -> !llvm.ptr
+  acc.exit_data wait_devnum(%i64Value: i64) wait(%i32Value, %idxValue : i32, index) dataOperands(%9 : !llvm.ptr)
+  acc.copyout accPtr(%9 : !llvm.ptr) to varPtr(%a : !llvm.ptr) varType(f64)
+
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @testexitdataop(%arg0: !llvm.ptr) {
+    %true = arith.constant true
+    %c1_i64 = arith.constant 1 : i64
+    %c1_i32 = arith.constant 1 : i32
+    %c1 = arith.constant 1 : index
+    %0 = acc.getdeviceptr varPtr(%arg0 : !llvm.ptr) varType(f64) -> !llvm.ptr
+    acc.exit_data dataOperands(%0 : !llvm.ptr)
+    acc.copyout accPtr(%0 : !llvm.ptr) to varPtr(%arg0 : !llvm.ptr) varType(f64)
+    %1 = acc.getdeviceptr varPtr(%arg0 : !llvm.ptr) varType(f64) -> !llvm.ptr
+    acc.exit_data dataOperands(%1 : !llvm.ptr)
+    acc.delete accPtr(%1 : !llvm.ptr)
+    %2 = acc.getdeviceptr varPtr(%arg0 : !llvm.ptr) varType(f64) -> !llvm.ptr
+    acc.exit_data async dataOperands(%2 : !llvm.ptr) attributes {finalize}
+    acc.delete accPtr(%2 : !llvm.ptr)
+    %3 = acc.getdeviceptr varPtr(%arg0 : !llvm.ptr) varType(f64) -> !llvm.ptr
+    acc.exit_data dataOperands(%3 : !llvm.ptr)
+    acc.detach accPtr(%3 : !llvm.ptr)
+    %4 = acc.getdeviceptr varPtr(%arg0 : !llvm.ptr) varType(f64) -> !llvm.ptr
+    acc.exit_data async dataOperands(%4 : !llvm.ptr)
+    acc.copyout accPtr(%4 : !llvm.ptr) to varPtr(%arg0 : !llvm.ptr) varType(f64)
+    %5 = acc.getdeviceptr varPtr(%arg0 : !llvm.ptr) varType(f64) -> !llvm.ptr
+    acc.exit_data wait dataOperands(%5 : !llvm.ptr)
+    acc.delete accPtr(%5 : !llvm.ptr)
+    %6 = acc.getdeviceptr varPtr(%arg0 : !llvm.ptr) varType(f64) -> !llvm.ptr
+    acc.exit_data async(%c1_i64 : i64) dataOperands(%6 : !llvm.ptr)
+    acc.copyout accPtr(%6 : !llvm.ptr) to varPtr(%arg0 : !llvm.ptr) varType(f64)
+    %7 = acc.getdeviceptr varPtr(%arg0 : !llvm.ptr) varType(f64) -> !llvm.ptr
+    acc.exit_data async(%c1_i64 : i64) dataOperands(%7 : !llvm.ptr)
+    acc.copyout accPtr(%7 : !llvm.ptr) to varPtr(%arg0 : !llvm.ptr) varType(f64)
+    %8 = acc.getdeviceptr varPtr(%arg0 : !llvm.ptr) varType(f64) -> !llvm.ptr
+    acc.exit_data if(%true) dataOperands(%8 : !llvm.ptr)
+    acc.copyout accPtr(%8 : !llvm.ptr) to varPtr(%arg0 : !llvm.ptr) varType(f64)
+    %9 = acc.getdeviceptr varPtr(%arg0 : !llvm.ptr) varType(f64) -> !llvm.ptr
+    acc.exit_data wait_devnum(%c1_i64 : i64) wait(%c1_i32, %c1 : i32, index) dataOperands(%9 : !llvm.ptr)
+    acc.copyout accPtr(%9 : !llvm.ptr) to varPtr(%arg0 : !llvm.ptr) varType(f64)
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr) -> (), sym_name = "testexitdataop"}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "arith.constant"() <{value = true}> : () -> i1
+    %1 = "arith.constant"() <{value = 1 : i64}> : () -> i64
+    %2 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+    %3 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %4 = "acc.getdeviceptr"(%arg0) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f64}> : (!llvm.ptr) -> !llvm.ptr
+    "acc.exit_data"(%4) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 1>}> : (!llvm.ptr) -> ()
+    "acc.copyout"(%4, %arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = f64}> : (!llvm.ptr, !llvm.ptr) -> ()
+    %5 = "acc.getdeviceptr"(%arg0) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f64}> : (!llvm.ptr) -> !llvm.ptr
+    "acc.exit_data"(%5) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 1>}> : (!llvm.ptr) -> ()
+    "acc.delete"(%5) <{dataClause = #acc<data_clause acc_delete>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0>, structured = true}> : (!llvm.ptr) -> ()
+    %6 = "acc.getdeviceptr"(%arg0) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f64}> : (!llvm.ptr) -> !llvm.ptr
+    "acc.exit_data"(%6) <{async, finalize, operandSegmentSizes = array<i32: 0, 0, 0, 0, 1>}> : (!llvm.ptr) -> ()
+    "acc.delete"(%6) <{dataClause = #acc<data_clause acc_delete>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0>, structured = true}> : (!llvm.ptr) -> ()
+    %7 = "acc.getdeviceptr"(%arg0) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f64}> : (!llvm.ptr) -> !llvm.ptr
+    "acc.exit_data"(%7) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 1>}> : (!llvm.ptr) -> ()
+    "acc.detach"(%7) <{dataClause = #acc<data_clause acc_detach>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0>, structured = true}> : (!llvm.ptr) -> ()
+    %8 = "acc.getdeviceptr"(%arg0) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f64}> : (!llvm.ptr) -> !llvm.ptr
+    "acc.exit_data"(%8) <{async, operandSegmentSizes = array<i32: 0, 0, 0, 0, 1>}> : (!llvm.ptr) -> ()
+    "acc.copyout"(%8, %arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = f64}> : (!llvm.ptr, !llvm.ptr) -> ()
+    %9 = "acc.getdeviceptr"(%arg0) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f64}> : (!llvm.ptr) -> !llvm.ptr
+    "acc.exit_data"(%9) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 1>, wait}> : (!llvm.ptr) -> ()
+    "acc.delete"(%9) <{dataClause = #acc<data_clause acc_delete>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0>, structured = true}> : (!llvm.ptr) -> ()
+    %10 = "acc.getdeviceptr"(%arg0) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f64}> : (!llvm.ptr) -> !llvm.ptr
+    "acc.exit_data"(%1, %10) <{operandSegmentSizes = array<i32: 0, 1, 0, 0, 1>}> : (i64, !llvm.ptr) -> ()
+    "acc.copyout"(%10, %arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = f64}> : (!llvm.ptr, !llvm.ptr) -> ()
+    %11 = "acc.getdeviceptr"(%arg0) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f64}> : (!llvm.ptr) -> !llvm.ptr
+    "acc.exit_data"(%1, %11) <{operandSegmentSizes = array<i32: 0, 1, 0, 0, 1>}> : (i64, !llvm.ptr) -> ()
+    "acc.copyout"(%11, %arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = f64}> : (!llvm.ptr, !llvm.ptr) -> ()
+    %12 = "acc.getdeviceptr"(%arg0) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f64}> : (!llvm.ptr) -> !llvm.ptr
+    "acc.exit_data"(%0, %12) <{operandSegmentSizes = array<i32: 1, 0, 0, 0, 1>}> : (i1, !llvm.ptr) -> ()
+    "acc.copyout"(%12, %arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = f64}> : (!llvm.ptr, !llvm.ptr) -> ()
+    %13 = "acc.getdeviceptr"(%arg0) <{dataClause = #acc<data_clause acc_getdeviceptr>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f64}> : (!llvm.ptr) -> !llvm.ptr
+    "acc.exit_data"(%1, %2, %3, %13) <{operandSegmentSizes = array<i32: 0, 0, 1, 2, 1>}> : (i64, i32, index, !llvm.ptr) -> ()
+    "acc.copyout"(%13, %arg0) <{dataClause = #acc<data_clause acc_copyout>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 1, 0, 0>, structured = true, varType = f64}> : (!llvm.ptr, !llvm.ptr) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

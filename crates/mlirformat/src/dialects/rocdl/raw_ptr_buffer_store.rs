@@ -23,3 +23,61 @@ pub struct RawPtrBufferStoreOp<'a> {
     #[dtype(is = i32)]
     pub soffset_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept raw_ptr_buffer_store_upstream {
+            input: r#"llvm.func @rocdl.raw.ptr.buffer(%rsrc : !llvm.ptr<8>,
+                        %offset : i32, %soffset : i32,
+                        %vdata1 : i32,
+                        %vdata2 : vector<2xi32>,
+                        %vdata4 : vector<4xi32>) {
+  %aux = llvm.mlir.constant(0 : i32) : i32
+
+
+  %r1 = rocdl.raw.ptr.buffer.load %rsrc, %offset, %soffset, 0 : i32
+  %r2 = rocdl.raw.ptr.buffer.load %rsrc, %offset, %soffset, 0 : vector<2xi32>
+  %r4 = rocdl.raw.ptr.buffer.load %rsrc, %offset, %soffset, 0 : vector<4xi32>
+
+  rocdl.raw.ptr.buffer.store %vdata1, %rsrc, %offset, %soffset, 0 : i32
+  rocdl.raw.ptr.buffer.store %vdata2, %rsrc, %offset, %soffset, 0 : vector<2xi32>
+  rocdl.raw.ptr.buffer.store %vdata4, %rsrc, %offset, %soffset, 0 : vector<4xi32>
+
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @rocdl.raw.ptr.buffer(%arg0: !llvm.ptr<8>, %arg1: i32, %arg2: i32, %arg3: i32, %arg4: vector<2xi32>, %arg5: vector<4xi32>) {
+    %0 = llvm.mlir.constant(0 : i32) : i32
+    %1 = rocdl.raw.ptr.buffer.load %arg0, %arg1, %arg2, 0 : i32
+    %2 = rocdl.raw.ptr.buffer.load %arg0, %arg1, %arg2, 0 : vector<2xi32>
+    %3 = rocdl.raw.ptr.buffer.load %arg0, %arg1, %arg2, 0 : vector<4xi32>
+    rocdl.raw.ptr.buffer.store %arg3, %arg0, %arg1, %arg2, 0 : i32
+    rocdl.raw.ptr.buffer.store %arg4, %arg0, %arg1, %arg2, 0 : vector<2xi32>
+    rocdl.raw.ptr.buffer.store %arg5, %arg0, %arg1, %arg2, 0 : vector<4xi32>
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<8>, i32, i32, i32, vector<2xi32>, vector<4xi32>)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.raw.ptr.buffer", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<8>, %arg1: i32, %arg2: i32, %arg3: i32, %arg4: vector<2xi32>, %arg5: vector<4xi32>):
+    %0 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "rocdl.raw.ptr.buffer.load"(%arg0, %arg1, %arg2) <{aux = 0 : i32}> : (!llvm.ptr<8>, i32, i32) -> i32
+    %2 = "rocdl.raw.ptr.buffer.load"(%arg0, %arg1, %arg2) <{aux = 0 : i32}> : (!llvm.ptr<8>, i32, i32) -> vector<2xi32>
+    %3 = "rocdl.raw.ptr.buffer.load"(%arg0, %arg1, %arg2) <{aux = 0 : i32}> : (!llvm.ptr<8>, i32, i32) -> vector<4xi32>
+    "rocdl.raw.ptr.buffer.store"(%arg3, %arg0, %arg1, %arg2) <{aux = 0 : i32}> : (i32, !llvm.ptr<8>, i32, i32) -> ()
+    "rocdl.raw.ptr.buffer.store"(%arg4, %arg0, %arg1, %arg2) <{aux = 0 : i32}> : (vector<2xi32>, !llvm.ptr<8>, i32, i32) -> ()
+    "rocdl.raw.ptr.buffer.store"(%arg5, %arg0, %arg1, %arg2) <{aux = 0 : i32}> : (vector<4xi32>, !llvm.ptr<8>, i32, i32) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

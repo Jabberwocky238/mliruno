@@ -69,3 +69,61 @@ pub struct Tcgen05LdRedOp<'a> {
     #[dtype(name = "redVal")]
     pub red_val: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept tcgen05_ld_red_upstream {
+            input: r#"llvm.func @nvvm_tcgen05_ld_32x32b_min_abs_nan(%addr : !llvm.ptr<6>) {
+
+
+  %data7, %redval7 = nvvm.tcgen05.ld.red min %addr { shape = #nvvm.tcgen05_ldst_shape<shape_32x32b>, abs, nan} : vector<2 x f32>, f32
+
+  %data8, %redval8 = nvvm.tcgen05.ld.red min %addr { shape = #nvvm.tcgen05_ldst_shape<shape_32x32b>, abs, nan} : vector<4 x f32>, f32
+
+  %data9, %redval9 = nvvm.tcgen05.ld.red min %addr { shape = #nvvm.tcgen05_ldst_shape<shape_32x32b>, abs, nan} : vector<8 x f32>, f32
+
+  %data10, %redval10 = nvvm.tcgen05.ld.red min %addr { shape = #nvvm.tcgen05_ldst_shape<shape_32x32b>, abs, nan} : vector<16 x f32>, f32
+
+  %data11, %redval11 = nvvm.tcgen05.ld.red min %addr { shape = #nvvm.tcgen05_ldst_shape<shape_32x32b>, abs, nan} : vector<32 x f32>, f32
+
+  %data12, %redval12 = nvvm.tcgen05.ld.red min %addr { shape = #nvvm.tcgen05_ldst_shape<shape_32x32b>, abs, nan} : vector<64 x f32>, f32
+
+  %data13, %redval13 = nvvm.tcgen05.ld.red min %addr { shape = #nvvm.tcgen05_ldst_shape<shape_32x32b>, abs, nan} : vector<128 x f32>, f32
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @nvvm_tcgen05_ld_32x32b_min_abs_nan(%arg0: !llvm.ptr<6>) {
+    %data, %redVal = nvvm.tcgen05.ld.red min %arg0 {abs, nan, shape = #nvvm.tcgen05_ldst_shape<shape_32x32b>} : vector<2xf32>, f32
+    %data_0, %redVal_1 = nvvm.tcgen05.ld.red min %arg0 {abs, nan, shape = #nvvm.tcgen05_ldst_shape<shape_32x32b>} : vector<4xf32>, f32
+    %data_2, %redVal_3 = nvvm.tcgen05.ld.red min %arg0 {abs, nan, shape = #nvvm.tcgen05_ldst_shape<shape_32x32b>} : vector<8xf32>, f32
+    %data_4, %redVal_5 = nvvm.tcgen05.ld.red min %arg0 {abs, nan, shape = #nvvm.tcgen05_ldst_shape<shape_32x32b>} : vector<16xf32>, f32
+    %data_6, %redVal_7 = nvvm.tcgen05.ld.red min %arg0 {abs, nan, shape = #nvvm.tcgen05_ldst_shape<shape_32x32b>} : vector<32xf32>, f32
+    %data_8, %redVal_9 = nvvm.tcgen05.ld.red min %arg0 {abs, nan, shape = #nvvm.tcgen05_ldst_shape<shape_32x32b>} : vector<64xf32>, f32
+    %data_10, %redVal_11 = nvvm.tcgen05.ld.red min %arg0 {abs, nan, shape = #nvvm.tcgen05_ldst_shape<shape_32x32b>} : vector<128xf32>, f32
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr<6>)>, linkage = #llvm.linkage<external>, sym_name = "nvvm_tcgen05_ld_32x32b_min_abs_nan", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<6>):
+    %0:2 = "nvvm.tcgen05.ld.red"(%arg0) <{abs, nan, op = #nvvm<reduction_kind min>, shape = #nvvm.tcgen05_ldst_shape<shape_32x32b>}> : (!llvm.ptr<6>) -> (vector<2xf32>, f32)
+    %1:2 = "nvvm.tcgen05.ld.red"(%arg0) <{abs, nan, op = #nvvm<reduction_kind min>, shape = #nvvm.tcgen05_ldst_shape<shape_32x32b>}> : (!llvm.ptr<6>) -> (vector<4xf32>, f32)
+    %2:2 = "nvvm.tcgen05.ld.red"(%arg0) <{abs, nan, op = #nvvm<reduction_kind min>, shape = #nvvm.tcgen05_ldst_shape<shape_32x32b>}> : (!llvm.ptr<6>) -> (vector<8xf32>, f32)
+    %3:2 = "nvvm.tcgen05.ld.red"(%arg0) <{abs, nan, op = #nvvm<reduction_kind min>, shape = #nvvm.tcgen05_ldst_shape<shape_32x32b>}> : (!llvm.ptr<6>) -> (vector<16xf32>, f32)
+    %4:2 = "nvvm.tcgen05.ld.red"(%arg0) <{abs, nan, op = #nvvm<reduction_kind min>, shape = #nvvm.tcgen05_ldst_shape<shape_32x32b>}> : (!llvm.ptr<6>) -> (vector<32xf32>, f32)
+    %5:2 = "nvvm.tcgen05.ld.red"(%arg0) <{abs, nan, op = #nvvm<reduction_kind min>, shape = #nvvm.tcgen05_ldst_shape<shape_32x32b>}> : (!llvm.ptr<6>) -> (vector<64xf32>, f32)
+    %6:2 = "nvvm.tcgen05.ld.red"(%arg0) <{abs, nan, op = #nvvm<reduction_kind min>, shape = #nvvm.tcgen05_ldst_shape<shape_32x32b>}> : (!llvm.ptr<6>) -> (vector<128xf32>, f32)
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

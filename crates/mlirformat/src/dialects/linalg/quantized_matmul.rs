@@ -57,3 +57,64 @@ impl Parse for QuantizedMatmul<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept quantized_matmul_upstream {
+            input: r#"#SparseVector = #sparse_tensor.encoding<{ map = (d0) -> (d0 : compressed) }>
+#DCSR = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : compressed, d1 : compressed) }>
+func.func @quantized_matmul(%input1: tensor<5x3xi8>,
+                       %input2: tensor<3x6xi8, #DCSR>,
+                       %output: tensor<5x6xi64>) -> tensor<5x6xi64> {
+  %c0 = arith.constant 0 : i32
+  %c2 = arith.constant 2 : i32
+  %0 = linalg.quantized_matmul
+    ins(%input1, %input2, %c2, %c0 : tensor<5x3xi8>, tensor<3x6xi8, #DCSR>, i32, i32)
+    outs(%output : tensor<5x6xi64>) -> tensor<5x6xi64>
+  return %0: tensor<5x6xi64>
+}
+"#,
+            custom: r#"#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : compressed, d1 : compressed) }>
+module {
+  func.func @quantized_matmul(%arg0: tensor<5x3xi8>, %arg1: tensor<3x6xi8, #sparse>, %arg2: tensor<5x6xi64>) -> tensor<5x6xi64> {
+    %c0_i32 = arith.constant 0 : i32
+    %c2_i32 = arith.constant 2 : i32
+    %0 = linalg.quantized_matmul ins(%arg0, %arg1, %c2_i32, %c0_i32 : tensor<5x3xi8>, tensor<3x6xi8, #sparse>, i32, i32) outs(%arg2 : tensor<5x6xi64>) -> tensor<5x6xi64>
+    return %0 : tensor<5x6xi64>
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2) -> (d0, d2)>
+#map1 = affine_map<(d0, d1, d2) -> (d2, d1)>
+#map2 = affine_map<(d0, d1, d2) -> ()>
+#map3 = affine_map<(d0, d1, d2) -> (d0, d1)>
+#sparse = #sparse_tensor.encoding<{ map = (d0, d1) -> (d0 : compressed, d1 : compressed) }>
+"builtin.module"() ({
+  "func.func"() <{function_type = (tensor<5x3xi8>, tensor<3x6xi8, #sparse>, tensor<5x6xi64>) -> tensor<5x6xi64>, sym_name = "quantized_matmul"}> ({
+  ^bb0(%arg0: tensor<5x3xi8>, %arg1: tensor<3x6xi8, #sparse>, %arg2: tensor<5x6xi64>):
+    %0 = "arith.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "arith.constant"() <{value = 2 : i32}> : () -> i32
+    %2 = "linalg.quantized_matmul"(%arg0, %arg1, %1, %0, %arg2) <{operandSegmentSizes = array<i32: 4, 1>}> ({
+    ^bb0(%arg3: i8, %arg4: i8, %arg5: i32, %arg6: i32, %arg7: i64):
+      %3 = "arith.extsi"(%arg3) : (i8) -> i64
+      %4 = "arith.extsi"(%arg5) : (i32) -> i64
+      %5 = "arith.subi"(%3, %4) <{overflowFlags = #arith.overflow<none>}> : (i64, i64) -> i64
+      %6 = "arith.extsi"(%arg4) : (i8) -> i64
+      %7 = "arith.extsi"(%arg6) : (i32) -> i64
+      %8 = "arith.subi"(%6, %7) <{overflowFlags = #arith.overflow<none>}> : (i64, i64) -> i64
+      %9 = "arith.muli"(%5, %8) <{overflowFlags = #arith.overflow<none>}> : (i64, i64) -> i64
+      %10 = "arith.addi"(%arg7, %9) <{overflowFlags = #arith.overflow<none>}> : (i64, i64) -> i64
+      "linalg.yield"(%10) : (i64) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2, #map2, #map3]} : (tensor<5x3xi8>, tensor<3x6xi8, #sparse>, i32, i32, tensor<5x6xi64>) -> tensor<5x6xi64>
+    "func.return"(%2) : (tensor<5x6xi64>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

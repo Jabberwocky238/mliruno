@@ -37,3 +37,35 @@ impl Parse for DereferenceOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept dereference_upstream {
+            input: r#"func.func @dereference(%arg0: !emitc.ptr<i32>) {
+  %1 = emitc.dereference %arg0 : !emitc.ptr<i32>
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @dereference(%arg0: !emitc.ptr<i32>) {
+    %0 = emitc.dereference %arg0 : !emitc.ptr<i32>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!emitc.ptr<i32>) -> (), sym_name = "dereference"}> ({
+  ^bb0(%arg0: !emitc.ptr<i32>):
+    %0 = "emitc.dereference"(%arg0) : (!emitc.ptr<i32>) -> !emitc.lvalue<i32>
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

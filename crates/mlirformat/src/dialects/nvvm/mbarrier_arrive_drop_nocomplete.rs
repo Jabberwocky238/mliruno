@@ -21,3 +21,38 @@ pub struct MBarrierArriveDropNocompleteOp<'a> {
     #[dtype(is = i64)]
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept mbarrier_arrive_drop_nocomplete_upstream {
+            input: r#"llvm.func @mbarrier_arrive_drop_nocomplete(%barrier: !llvm.ptr) {
+  %count = nvvm.read.ptx.sreg.ntid.x : i32
+  %0 = nvvm.mbarrier.arrive_drop.nocomplete %barrier, %count : !llvm.ptr, i32 -> i64
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @mbarrier_arrive_drop_nocomplete(%arg0: !llvm.ptr) {
+    %0 = nvvm.read.ptx.sreg.ntid.x : i32
+    %1 = nvvm.mbarrier.arrive_drop.nocomplete %arg0, %0 : !llvm.ptr, i32 -> i64
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "mbarrier_arrive_drop_nocomplete", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "nvvm.read.ptx.sreg.ntid.x"() : () -> i32
+    %1 = "nvvm.mbarrier.arrive_drop.nocomplete"(%arg0, %0) : (!llvm.ptr, i32) -> i64
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

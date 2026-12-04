@@ -34,3 +34,37 @@ impl Parse for GetMetadataOp<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept get_metadata_upstream {
+            input: r#"func.func @test_get_metadata_static(%arg0: memref<10x20xf32, #ptr.generic_space>) -> !ptr.ptr_metadata<memref<10x20xf32, #ptr.generic_space>> {
+  %0 = ptr.get_metadata %arg0 : memref<10x20xf32, #ptr.generic_space>
+  return %0 : !ptr.ptr_metadata<memref<10x20xf32, #ptr.generic_space>>
+}
+
+// Tests extracting metadata from a dynamically-sized memref
+"#,
+            custom: r#"module {
+  func.func @test_get_metadata_static(%arg0: memref<10x20xf32, #ptr.generic_space>) -> !ptr.ptr_metadata<memref<10x20xf32, #ptr.generic_space>> {
+    %0 = ptr.get_metadata %arg0 : memref<10x20xf32, #ptr.generic_space>
+    return %0 : !ptr.ptr_metadata<memref<10x20xf32, #ptr.generic_space>>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<10x20xf32, #ptr.generic_space>) -> !ptr.ptr_metadata<memref<10x20xf32, #ptr.generic_space>>, sym_name = "test_get_metadata_static"}> ({
+  ^bb0(%arg0: memref<10x20xf32, #ptr.generic_space>):
+    %0 = "ptr.get_metadata"(%arg0) : (memref<10x20xf32, #ptr.generic_space>) -> !ptr.ptr_metadata<memref<10x20xf32, #ptr.generic_space>>
+    "func.return"(%0) : (!ptr.ptr_metadata<memref<10x20xf32, #ptr.generic_space>>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

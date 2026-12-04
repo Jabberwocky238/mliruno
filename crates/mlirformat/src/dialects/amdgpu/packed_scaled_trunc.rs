@@ -27,3 +27,35 @@ pub struct PackedScaledTruncOp<'a> {
     pub existing_ty: Vec<Type<'a>>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept packed_scaled_trunc_upstream {
+            input: r#"func.func @packed_scaled_trunc_f8e5m2_f32(%v: vector<2xf32>, %scale: f32) -> vector<4xf8E5M2> {
+  %ret = amdgpu.packed_scaled_trunc %v into undef[0], %scale : vector<2xf32> to vector<4xf8E5M2>
+  func.return %ret : vector<4xf8E5M2>
+}
+"#,
+            custom: r#"module {
+  func.func @packed_scaled_trunc_f8e5m2_f32(%arg0: vector<2xf32>, %arg1: f32) -> vector<4xf8E5M2> {
+    %0 = amdgpu.packed_scaled_trunc %arg0 into undef[0], %arg1 : vector<2xf32> to vector<4xf8E5M2>
+    return %0 : vector<4xf8E5M2>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (vector<2xf32>, f32) -> vector<4xf8E5M2>, sym_name = "packed_scaled_trunc_f8e5m2_f32"}> ({
+  ^bb0(%arg0: vector<2xf32>, %arg1: f32):
+    %0 = "amdgpu.packed_scaled_trunc"(%arg0, %arg1) <{index = 0 : i32}> : (vector<2xf32>, f32) -> vector<4xf8E5M2>
+    "func.return"(%0) : (vector<4xf8E5M2>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

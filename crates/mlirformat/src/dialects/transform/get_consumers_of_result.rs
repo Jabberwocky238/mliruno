@@ -19,3 +19,43 @@ pub struct GetConsumersOfResult<'a> {
     pub target_ty: Type<'a>,
     pub consumers: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept get_consumers_of_result_upstream {
+            input: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg1: !transform.any_op) {
+    %muli = transform.structured.match ops{["arith.muli"]} in %arg1 : (!transform.any_op) -> !transform.any_op
+    %addi = transform.get_consumers_of_result %muli[0] : (!transform.any_op) -> !transform.any_op
+    transform.debug.emit_remark_at %addi, "found addi" : !transform.any_op
+    transform.yield
+  }
+}
+"#,
+            custom: r#"module attributes {transform.with_named_sequence} {
+  transform.named_sequence @__transform_main(%arg0: !transform.any_op) {
+    %0 = transform.structured.match ops{["arith.muli"]} in %arg0 : (!transform.any_op) -> !transform.any_op
+    %1 = transform.get_consumers_of_result %0[0] : (!transform.any_op) -> !transform.any_op
+    transform.debug.emit_remark_at %1, "found addi" : !transform.any_op
+    transform.yield 
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+  ^bb0(%arg0: !transform.any_op):
+    %0 = "transform.structured.match"(%arg0) <{ops = ["arith.muli"]}> : (!transform.any_op) -> !transform.any_op
+    %1 = "transform.get_consumers_of_result"(%0) <{result_number = 0 : i64}> : (!transform.any_op) -> !transform.any_op
+    "transform.debug.emit_remark_at"(%1) <{message = "found addi"}> : (!transform.any_op) -> ()
+    "transform.yield"() : () -> ()
+  }) : () -> ()
+}) {transform.with_named_sequence} : () -> ()
+
+"#,
+        }
+    }
+}

@@ -64,3 +64,45 @@ impl Parse for DepthwiseConv2dNchwChw<'_> {
         Self::owned(op, p)
     }
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept depthwise_conv_2d_nchw_chw_upstream {
+            input: r#"func.func @depthwise_conv_2d_nchw_chw_memref(%input: memref<1x96x113x113xf32>, %filter: memref<96x3x3xf32>, %output: memref<1x96x56x56xf32>) {
+  linalg.depthwise_conv_2d_nchw_chw {dilations = dense<1> : vector<2xi64>, strides = dense<2> : vector<2xi64>}
+    ins(%input, %filter: memref<1x96x113x113xf32>, memref<96x3x3xf32>)
+    outs(%output: memref<1x96x56x56xf32>)
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @depthwise_conv_2d_nchw_chw_memref(%arg0: memref<1x96x113x113xf32>, %arg1: memref<96x3x3xf32>, %arg2: memref<1x96x56x56xf32>) {
+    linalg.depthwise_conv_2d_nchw_chw {dilations = dense<1> : vector<2xi64>, strides = dense<2> : vector<2xi64>} ins(%arg0, %arg1 : memref<1x96x113x113xf32>, memref<96x3x3xf32>) outs(%arg2 : memref<1x96x56x56xf32>)
+    return
+  }
+}
+
+"#,
+            generic: r#"#map = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d3, d1 * 2 + d4, d2 * 2 + d5)>
+#map1 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d3, d4, d5)>
+#map2 = affine_map<(d0, d1, d2, d3, d4, d5) -> (d0, d3, d1, d2)>
+"builtin.module"() ({
+  "func.func"() <{function_type = (memref<1x96x113x113xf32>, memref<96x3x3xf32>, memref<1x96x56x56xf32>) -> (), sym_name = "depthwise_conv_2d_nchw_chw_memref"}> ({
+  ^bb0(%arg0: memref<1x96x113x113xf32>, %arg1: memref<96x3x3xf32>, %arg2: memref<1x96x56x56xf32>):
+    "linalg.depthwise_conv_2d_nchw_chw"(%arg0, %arg1, %arg2) <{dilations = dense<1> : vector<2xi64>, operandSegmentSizes = array<i32: 2, 1>, strides = dense<2> : vector<2xi64>}> ({
+    ^bb0(%arg3: f32, %arg4: f32, %arg5: f32):
+      %0 = "arith.mulf"(%arg3, %arg4) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      %1 = "arith.addf"(%arg5, %0) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%1) : (f32) -> ()
+    }) {linalg.memoized_indexing_maps = [#map, #map1, #map2]} : (memref<1x96x113x113xf32>, memref<96x3x3xf32>, memref<1x96x56x56xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

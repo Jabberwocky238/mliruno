@@ -35,3 +35,59 @@ pub struct IfOp<'a> {
     pub condition_ty: Type<'a>,
     pub inputs_ty: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept if_upstream {
+            input: r#"wasmssa.func @func_0(%arg0 : !wasmssa<local ref to i32>) -> i32 {
+  %cond = wasmssa.local_get %arg0 : ref to i32
+  wasmssa.if %cond : {
+    %c0 = wasmssa.const 0.5 : f32
+    wasmssa.block_return %c0 : f32
+  } else {
+   %c1 = wasmssa.const 0.25 : f32
+   wasmssa.block_return %c1 : f32
+  } >^bb1
+ ^bb1(%retVal: f32):
+  wasmssa.return %retVal : f32
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @func_0(%arg0: !wasmssa<local ref to i32>) -> i32 {
+    %0 = wasmssa.local_get %arg0 : ref to i32
+    wasmssa.if %0 : {
+      %2 = wasmssa.const 5.000000e-01 : f32
+      wasmssa.block_return %2 : f32
+    } "else "{
+      %2 = wasmssa.const 2.500000e-01 : f32
+      wasmssa.block_return %2 : f32
+    }> ^bb1
+  ^bb1(%1: f32):  // pred: ^bb0
+    wasmssa.return %1 : f32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = (i32) -> i32, sym_name = "func_0"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to i32>):
+    %0 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to i32>) -> i32
+    "wasmssa.if"(%0)[^bb1] ({
+      %3 = "wasmssa.const"() <{value = 5.000000e-01 : f32}> : () -> f32
+      "wasmssa.block_return"(%3) : (f32) -> ()
+    }, {
+      %2 = "wasmssa.const"() <{value = 2.500000e-01 : f32}> : () -> f32
+      "wasmssa.block_return"(%2) : (f32) -> ()
+    }) : (i32) -> ()
+  ^bb1(%1: f32):  // pred: ^bb0
+    "wasmssa.return"(%1) : (f32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

@@ -26,3 +26,50 @@ pub struct MemberOp<'a> {
     pub operand_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept member_upstream {
+            input: r#"emitc.func @return_two(%arg0: i32, %arg1: i32) -> !emitc.opaque<"struct return_i32_i32"> {
+  %0 = "emitc.variable"() <{value = #emitc.opaque<"">}> : () -> !emitc.lvalue<!emitc.opaque<"struct return_i32_i32">>
+  %1 = "emitc.member"(%0) <{member = "field0"}> : (!emitc.lvalue<!emitc.opaque<"struct return_i32_i32">>) -> !emitc.lvalue<i32>
+  assign %arg0 : i32 to %1 : <i32>
+  %2 = "emitc.member"(%0) <{member = "field1"}> : (!emitc.lvalue<!emitc.opaque<"struct return_i32_i32">>) -> !emitc.lvalue<i32>
+  assign %arg1 : i32 to %2 : <i32>
+  %3 = load %0 : <!emitc.opaque<"struct return_i32_i32">>
+  return %3 : !emitc.opaque<"struct return_i32_i32">
+}
+"#,
+            custom: r#"module {
+  emitc.func @return_two(%arg0: i32, %arg1: i32) -> !emitc.opaque<"struct return_i32_i32"> {
+    %0 = "emitc.variable"() <{value = #emitc.opaque<"">}> : () -> !emitc.lvalue<!emitc.opaque<"struct return_i32_i32">>
+    %1 = "emitc.member"(%0) <{member = "field0"}> : (!emitc.lvalue<!emitc.opaque<"struct return_i32_i32">>) -> !emitc.lvalue<i32>
+    assign %arg0 : i32 to %1 : <i32>
+    %2 = "emitc.member"(%0) <{member = "field1"}> : (!emitc.lvalue<!emitc.opaque<"struct return_i32_i32">>) -> !emitc.lvalue<i32>
+    assign %arg1 : i32 to %2 : <i32>
+    %3 = load %0 : <!emitc.opaque<"struct return_i32_i32">>
+    return %3 : !emitc.opaque<"struct return_i32_i32">
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "emitc.func"() <{function_type = (i32, i32) -> !emitc.opaque<"struct return_i32_i32">, sym_name = "return_two"}> ({
+  ^bb0(%arg0: i32, %arg1: i32):
+    %0 = "emitc.variable"() <{value = #emitc.opaque<"">}> : () -> !emitc.lvalue<!emitc.opaque<"struct return_i32_i32">>
+    %1 = "emitc.member"(%0) <{member = "field0"}> : (!emitc.lvalue<!emitc.opaque<"struct return_i32_i32">>) -> !emitc.lvalue<i32>
+    "emitc.assign"(%1, %arg0) : (!emitc.lvalue<i32>, i32) -> ()
+    %2 = "emitc.member"(%0) <{member = "field1"}> : (!emitc.lvalue<!emitc.opaque<"struct return_i32_i32">>) -> !emitc.lvalue<i32>
+    "emitc.assign"(%2, %arg1) : (!emitc.lvalue<i32>, i32) -> ()
+    %3 = "emitc.load"(%0) : (!emitc.lvalue<!emitc.opaque<"struct return_i32_i32">>) -> !emitc.opaque<"struct return_i32_i32">
+    "emitc.return"(%3) : (!emitc.opaque<"struct return_i32_i32">) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

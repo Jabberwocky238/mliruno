@@ -50,3 +50,35 @@ pub struct MBarrierArriveOp<'a> {
     #[dtype(is = i64)]
     pub res: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept mbarrier_arrive_upstream {
+            input: r#"llvm.func private @mbarrier_arrive(%barrier: !llvm.ptr) {
+  %0 = nvvm.mbarrier.arrive %barrier : !llvm.ptr  -> i64
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func private @mbarrier_arrive(%arg0: !llvm.ptr) {
+    %0 = nvvm.mbarrier.arrive %arg0 : !llvm.ptr -> i64
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<private>, sym_name = "mbarrier_arrive", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "nvvm.mbarrier.arrive"(%arg0) <{relaxed = false, scope = #nvvm.mem_scope<cta>}> : (!llvm.ptr) -> i64
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

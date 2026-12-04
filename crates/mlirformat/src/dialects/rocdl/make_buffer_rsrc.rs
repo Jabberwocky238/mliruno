@@ -22,3 +22,38 @@ pub struct MakeBufferRsrcOp<'a> {
     #[dtype(strip = "llvm.ptr")]
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept make_buffer_rsrc_upstream {
+            input: r#"llvm.func @rocdl.make.buffer.rsrc.p7.p1(%ptr : !llvm.ptr<1>,
+                                  %stride : i16,
+                                  %numRecords : i64,
+                                  %flags : i32) -> !llvm.ptr<7> {
+  %rsrc = rocdl.make.buffer.rsrc %ptr, %stride, %numRecords, %flags : <1> to <7>
+  llvm.return %rsrc : !llvm.ptr<7>
+}
+"#,
+            custom: r#"module {
+  llvm.func @rocdl.make.buffer.rsrc.p7.p1(%arg0: !llvm.ptr<1>, %arg1: i16, %arg2: i64, %arg3: i32) -> !llvm.ptr<7> {
+    %0 = rocdl.make.buffer.rsrc %arg0, %arg1, %arg2, %arg3 : <1> to <7>
+    llvm.return %0 : !llvm.ptr<7>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<ptr<7> (ptr<1>, i16, i64, i32)>, linkage = #llvm.linkage<external>, sym_name = "rocdl.make.buffer.rsrc.p7.p1", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr<1>, %arg1: i16, %arg2: i64, %arg3: i32):
+    %0 = "rocdl.make.buffer.rsrc"(%arg0, %arg1, %arg2, %arg3) : (!llvm.ptr<1>, i16, i64, i32) -> !llvm.ptr<7>
+    "llvm.return"(%0) : (!llvm.ptr<7>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

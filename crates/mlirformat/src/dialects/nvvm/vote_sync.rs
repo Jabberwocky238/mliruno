@@ -33,3 +33,44 @@ pub struct VoteSyncOp<'a> {
     pub pred_ty: Type<'a>,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept vote_sync_upstream {
+            input: r#"llvm.func @nvvm_vote(%0 : i32, %1 : i1) -> i32 {
+  %3 = nvvm.vote.sync ballot %0, %1 -> i32
+  %4 = nvvm.vote.sync all %0, %1 -> i1
+  %5 = nvvm.vote.sync any %0, %1 -> i1
+  %6 = nvvm.vote.sync uni %0, %1 -> i1
+  llvm.return %3 : i32
+}
+"#,
+            custom: r#"module {
+  llvm.func @nvvm_vote(%arg0: i32, %arg1: i1) -> i32 {
+    %0 = nvvm.vote.sync ballot %arg0, %arg1 -> i32
+    %1 = nvvm.vote.sync all %arg0, %arg1 -> i1
+    %2 = nvvm.vote.sync any %arg0, %arg1 -> i1
+    %3 = nvvm.vote.sync uni %arg0, %arg1 -> i1
+    llvm.return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (i32, i1)>, linkage = #llvm.linkage<external>, sym_name = "nvvm_vote", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32, %arg1: i1):
+    %0 = "nvvm.vote.sync"(%arg0, %arg1) <{kind = #nvvm<vote_sync_kind ballot>}> : (i32, i1) -> i32
+    %1 = "nvvm.vote.sync"(%arg0, %arg1) <{kind = #nvvm<vote_sync_kind all>}> : (i32, i1) -> i1
+    %2 = "nvvm.vote.sync"(%arg0, %arg1) <{kind = #nvvm<vote_sync_kind any>}> : (i32, i1) -> i1
+    %3 = "nvvm.vote.sync"(%arg0, %arg1) <{kind = #nvvm<vote_sync_kind uni>}> : (i32, i1) -> i1
+    "llvm.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

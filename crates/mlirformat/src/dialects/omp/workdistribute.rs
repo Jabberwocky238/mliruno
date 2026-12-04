@@ -17,3 +17,49 @@ use super::*;
 pub struct WorkdistributeOp<'a> {
     pub region: RegionId,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept workdistribute_upstream {
+            input: r#"func.func @omp_workdistribute() {
+  omp.teams {
+  omp.workdistribute {
+    omp.terminator
+  }
+  omp.terminator
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @omp_workdistribute() {
+    omp.teams {
+      omp.workdistribute {
+        omp.terminator
+      }
+      omp.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "omp_workdistribute"}> ({
+    "omp.teams"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+      "omp.workdistribute"() ({
+        "omp.terminator"() : () -> ()
+      }) : () -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

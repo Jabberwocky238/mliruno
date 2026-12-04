@@ -20,3 +20,46 @@ pub struct WorkshareOp<'a> {
     pub nowait: bool,
     pub region: RegionId,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept workshare_upstream {
+            input: r#"func.func @omp_workshare_multiple_blocks() {
+  omp.workshare {
+    cf.br ^bb2
+    ^bb2:
+    omp.terminator
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @omp_workshare_multiple_blocks() {
+    omp.workshare {
+      cf.br ^bb1
+    ^bb1:  // pred: ^bb0
+      omp.terminator
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "omp_workshare_multiple_blocks"}> ({
+    "omp.workshare"() ({
+      "cf.br"()[^bb1] : () -> ()
+    ^bb1:  // pred: ^bb0
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

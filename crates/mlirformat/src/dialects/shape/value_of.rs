@@ -14,3 +14,35 @@ pub struct ValueOfOp<'a> {
     pub arg_ty: Type<'a>,
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept value_of_upstream {
+            input: r#"func.func @test_value_of(%arg0: !shape.value_shape) -> tensor<?xf32> {
+  %0 = shape.value_of %arg0 : tensor<?xf32>
+  return %0 : tensor<?xf32>
+}
+"#,
+            custom: r#"module {
+  func.func @test_value_of(%arg0: !shape.value_shape) -> tensor<?xf32> {
+    %0 = shape.value_of %arg0 : tensor<?xf32>
+    return %0 : tensor<?xf32>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!shape.value_shape) -> tensor<?xf32>, sym_name = "test_value_of"}> ({
+  ^bb0(%arg0: !shape.value_shape):
+    %0 = "shape.value_of"(%arg0) : (!shape.value_shape) -> tensor<?xf32>
+    "func.return"(%0) : (tensor<?xf32>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

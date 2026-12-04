@@ -9,3 +9,34 @@ use super::*;
 pub struct RuntimeCreateOp<'a> {
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept runtime_create_upstream {
+            input: r#"func.func @create_token() {
+  %0 = async.runtime.create : !async.token
+  return
+}
+"#,
+            custom: r#"module {
+  func.func @create_token() {
+    %0 = async.runtime.create : !async.token
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "create_token"}> ({
+    %0 = "async.runtime.create"() : () -> !async.token
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

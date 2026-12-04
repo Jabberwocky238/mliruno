@@ -34,3 +34,71 @@ pub struct ApplyConstraintOp<'a> {
     pub args_ty: Vec<Type<'a>>,
     pub results: Vec<Type<'a>>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept apply_constraint_upstream {
+            input: r#"module @patterns {
+  pdl_interp.func @matcher(%root : !pdl.operation) {
+    %new_type:2 = pdl_interp.apply_constraint "op_multiple_returns_failure"(%root : !pdl.operation) : !pdl.type, !pdl.type -> ^pat2, ^end
+
+  ^pat2:
+    pdl_interp.record_match @rewriters::@success(%root, %new_type#0 : !pdl.operation, !pdl.type) : benefit(1), loc([%root]) -> ^end
+
+  ^end:
+    pdl_interp.finalize
+  }
+
+  module @rewriters {
+    pdl_interp.func @success(%root : !pdl.operation, %new_type : !pdl.type) {
+      %op = pdl_interp.create_operation "test.replaced_by_pattern" -> (%new_type : !pdl.type)
+      pdl_interp.erase %root
+      pdl_interp.finalize
+    }
+  }
+}
+"#,
+            custom: r#"module @patterns {
+  pdl_interp.func @matcher(%arg0: !pdl.operation) {
+    %0:2 = pdl_interp.apply_constraint "op_multiple_returns_failure"(%arg0 : !pdl.operation) : !pdl.type, !pdl.type -> ^bb1, ^bb2
+  ^bb1:  // pred: ^bb0
+    pdl_interp.record_match @rewriters::@success(%arg0, %0#0 : !pdl.operation, !pdl.type) : benefit(1), loc([%arg0]) -> ^bb2
+  ^bb2:  // 2 preds: ^bb0, ^bb1
+    pdl_interp.finalize
+  }
+  module @rewriters {
+    pdl_interp.func @success(%arg0: !pdl.operation, %arg1: !pdl.type) {
+      %0 = pdl_interp.create_operation "test.replaced_by_pattern"  -> (%arg1 : !pdl.type)
+      pdl_interp.erase %arg0
+      pdl_interp.finalize
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() <{sym_name = "patterns"}> ({
+  "pdl_interp.func"() <{function_type = (!pdl.operation) -> (), sym_name = "matcher"}> ({
+  ^bb0(%arg2: !pdl.operation):
+    %1:2 = "pdl_interp.apply_constraint"(%arg2)[^bb1, ^bb2] <{isNegated = false, name = "op_multiple_returns_failure"}> : (!pdl.operation) -> (!pdl.type, !pdl.type)
+  ^bb1:  // pred: ^bb0
+    "pdl_interp.record_match"(%arg2, %1#0, %arg2)[^bb2] <{benefit = 1 : i16, operandSegmentSizes = array<i32: 2, 1>, rewriter = @rewriters::@success}> : (!pdl.operation, !pdl.type, !pdl.operation) -> ()
+  ^bb2:  // 2 preds: ^bb0, ^bb1
+    "pdl_interp.finalize"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() <{sym_name = "rewriters"}> ({
+    "pdl_interp.func"() <{function_type = (!pdl.operation, !pdl.type) -> (), sym_name = "success"}> ({
+    ^bb0(%arg0: !pdl.operation, %arg1: !pdl.type):
+      %0 = "pdl_interp.create_operation"(%arg1) <{inputAttributeNames = [], name = "test.replaced_by_pattern", operandSegmentSizes = array<i32: 0, 0, 1>}> : (!pdl.type) -> !pdl.operation
+      "pdl_interp.erase"(%arg0) : (!pdl.operation) -> ()
+      "pdl_interp.finalize"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

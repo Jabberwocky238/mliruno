@@ -19,3 +19,76 @@ pub struct ApplyFuncOp<'a> {
     #[dtype(el = func_ty)]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept apply_func_upstream {
+            input: r#"smt.solver () : () -> () {
+  %0 = smt.declare_fun "b" : !smt.bv<32>
+  %1 = smt.declare_fun : !smt.int
+  %2 = smt.declare_fun : !smt.func<(!smt.int, !smt.bv<32>) !smt.bool>
+  %3 = smt.apply_func %2(%1, %0) : !smt.func<(!smt.int, !smt.bv<32>) !smt.bool>
+  smt.assert %3
+
+  %4 = smt.declare_fun : !smt.sort<"uninterpreted">
+  %5 = smt.declare_fun : !smt.sort<"other"[!smt.sort<"uninterpreted">]>
+  %6 = smt.declare_fun : !smt.func<(!smt.sort<"other"[!smt.sort<"uninterpreted">]>, !smt.sort<"uninterpreted">) !smt.bool>
+  %7 = smt.apply_func %6(%5, %4) : !smt.func<(!smt.sort<"other"[!smt.sort<"uninterpreted">]>, !smt.sort<"uninterpreted">) !smt.bool>
+  smt.assert %7
+
+  smt.check sat {} unknown {} unsat {}
+}
+
+
+// Big expression
+"#,
+            custom: r#"module {
+  smt.solver() : () -> () {
+    %b = smt.declare_fun "b" : !smt.bv<32>
+    %0 = smt.declare_fun : !smt.int
+    %1 = smt.declare_fun : !smt.func<(!smt.int, !smt.bv<32>) !smt.bool>
+    %2 = smt.apply_func %1(%0, %b) : !smt.func<(!smt.int, !smt.bv<32>) !smt.bool>
+    smt.assert %2
+    %3 = smt.declare_fun : !smt.sort<"uninterpreted">
+    %4 = smt.declare_fun : !smt.sort<"other"[!smt.sort<"uninterpreted">]>
+    %5 = smt.declare_fun : !smt.func<(!smt.sort<"other"[!smt.sort<"uninterpreted">]>, !smt.sort<"uninterpreted">) !smt.bool>
+    %6 = smt.apply_func %5(%4, %3) : !smt.func<(!smt.sort<"other"[!smt.sort<"uninterpreted">]>, !smt.sort<"uninterpreted">) !smt.bool>
+    smt.assert %6
+    smt.check sat {
+    } unknown {
+    } unsat {
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "smt.solver"() ({
+    %0 = "smt.declare_fun"() <{namePrefix = "b"}> : () -> !smt.bv<32>
+    %1 = "smt.declare_fun"() : () -> !smt.int
+    %2 = "smt.declare_fun"() : () -> !smt.func<(!smt.int, !smt.bv<32>) !smt.bool>
+    %3 = "smt.apply_func"(%2, %1, %0) : (!smt.func<(!smt.int, !smt.bv<32>) !smt.bool>, !smt.int, !smt.bv<32>) -> !smt.bool
+    "smt.assert"(%3) : (!smt.bool) -> ()
+    %4 = "smt.declare_fun"() : () -> !smt.sort<"uninterpreted">
+    %5 = "smt.declare_fun"() : () -> !smt.sort<"other"[!smt.sort<"uninterpreted">]>
+    %6 = "smt.declare_fun"() : () -> !smt.func<(!smt.sort<"other"[!smt.sort<"uninterpreted">]>, !smt.sort<"uninterpreted">) !smt.bool>
+    %7 = "smt.apply_func"(%6, %5, %4) : (!smt.func<(!smt.sort<"other"[!smt.sort<"uninterpreted">]>, !smt.sort<"uninterpreted">) !smt.bool>, !smt.sort<"other"[!smt.sort<"uninterpreted">]>, !smt.sort<"uninterpreted">) -> !smt.bool
+    "smt.assert"(%7) : (!smt.bool) -> ()
+    "smt.check"() ({
+      "smt.yield"() : () -> ()
+    }, {
+      "smt.yield"() : () -> ()
+    }, {
+      "smt.yield"() : () -> ()
+    }) : () -> ()
+    "smt.yield"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

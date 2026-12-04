@@ -32,3 +32,35 @@ pub struct ConvertBF16x2ToS2F6x2Op<'a> {
     pub scale_factor_ty: Type<'a>,
     pub dst: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept convert_bf16x2_to_s2f6x2_upstream {
+            input: r#"llvm.func @convert_bf16x2_to_s2f6x2_vector(%srcA : vector<2xbf16>) -> vector<2xi8> {
+  %res1 = nvvm.convert.bf16x2.to.s2f6x2 %srcA : vector<2xbf16> -> vector<2xi8>
+  llvm.return %res1 : vector<2xi8>
+}
+"#,
+            custom: r#"module {
+  llvm.func @convert_bf16x2_to_s2f6x2_vector(%arg0: vector<2xbf16>) -> vector<2xi8> {
+    %0 = nvvm.convert.bf16x2.to.s2f6x2 %arg0 : vector<2xbf16> -> vector<2xi8>
+    llvm.return %0 : vector<2xi8>
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<vector<2xi8> (vector<2xbf16>)>, linkage = #llvm.linkage<external>, sym_name = "convert_bf16x2_to_s2f6x2_vector", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: vector<2xbf16>):
+    %0 = "nvvm.convert.bf16x2.to.s2f6x2"(%arg0) <{relu = false}> : (vector<2xbf16>) -> vector<2xi8>
+    "llvm.return"(%0) : (vector<2xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

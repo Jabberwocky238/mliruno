@@ -13,3 +13,38 @@ pub struct ConstrainedFRemIntr<'a> {
     pub fp_exception_behavior: FPExceptionBehavior,
     pub res: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept intr_experimental_constrained_frem_upstream {
+            input: r#"llvm.func @experimental_constrained_frem(%s: f32, %v: vector<4 x f32>) {
+  %0 = llvm.intr.experimental.constrained.frem %s, %s towardzero ignore : f32
+  %1 = llvm.intr.experimental.constrained.frem %v, %v towardzero ignore : vector<4 x f32>
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @experimental_constrained_frem(%arg0: f32, %arg1: vector<4xf32>) {
+    %0 = llvm.intr.experimental.constrained.frem %arg0, %arg0 towardzero ignore : f32
+    %1 = llvm.intr.experimental.constrained.frem %arg1, %arg1 towardzero ignore : vector<4xf32>
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (f32, vector<4xf32>)>, linkage = #llvm.linkage<external>, sym_name = "experimental_constrained_frem", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: f32, %arg1: vector<4xf32>):
+    %0 = "llvm.intr.experimental.constrained.frem"(%arg0, %arg0) <{fpExceptionBehavior = 0 : i64, roundingmode = 0 : i64}> : (f32, f32) -> f32
+    %1 = "llvm.intr.experimental.constrained.frem"(%arg1, %arg1) <{fpExceptionBehavior = 0 : i64, roundingmode = 0 : i64}> : (vector<4xf32>, vector<4xf32>) -> vector<4xf32>
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

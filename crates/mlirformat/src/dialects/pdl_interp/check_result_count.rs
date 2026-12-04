@@ -33,3 +33,78 @@ pub struct CheckResultCountOp<'a> {
     #[dtype(is = "!pdl.operation")]
     pub input_op_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept check_result_count_upstream {
+            input: r#"module @patterns {
+  pdl_interp.func @matcher(%root : !pdl.operation) {
+    pdl_interp.check_result_count of %root is at_least 1 -> ^exact_check, ^end
+
+  ^exact_check:
+    pdl_interp.check_result_count of %root is 2 -> ^pat, ^end
+
+  ^pat:
+    pdl_interp.record_match @rewriters::@success(%root : !pdl.operation) : benefit(1), loc([%root]) -> ^end
+
+  ^end:
+    pdl_interp.finalize
+  }
+
+  module @rewriters {
+    pdl_interp.func @success(%root : !pdl.operation) {
+      %op = pdl_interp.create_operation "test.success"
+      pdl_interp.erase %root
+      pdl_interp.finalize
+    }
+  }
+}
+"#,
+            custom: r#"module @patterns {
+  pdl_interp.func @matcher(%arg0: !pdl.operation) {
+    pdl_interp.check_result_count of %arg0 is at_least 1 -> ^bb1, ^bb3
+  ^bb1:  // pred: ^bb0
+    pdl_interp.check_result_count of %arg0 is 2 -> ^bb2, ^bb3
+  ^bb2:  // pred: ^bb1
+    pdl_interp.record_match @rewriters::@success(%arg0 : !pdl.operation) : benefit(1), loc([%arg0]) -> ^bb3
+  ^bb3:  // 3 preds: ^bb0, ^bb1, ^bb2
+    pdl_interp.finalize
+  }
+  module @rewriters {
+    pdl_interp.func @success(%arg0: !pdl.operation) {
+      %0 = pdl_interp.create_operation "test.success" 
+      pdl_interp.erase %arg0
+      pdl_interp.finalize
+    }
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() <{sym_name = "patterns"}> ({
+  "pdl_interp.func"() <{function_type = (!pdl.operation) -> (), sym_name = "matcher"}> ({
+  ^bb0(%arg1: !pdl.operation):
+    "pdl_interp.check_result_count"(%arg1)[^bb1, ^bb3] <{compareAtLeast, count = 1 : i32}> : (!pdl.operation) -> ()
+  ^bb1:  // pred: ^bb0
+    "pdl_interp.check_result_count"(%arg1)[^bb2, ^bb3] <{count = 2 : i32}> : (!pdl.operation) -> ()
+  ^bb2:  // pred: ^bb1
+    "pdl_interp.record_match"(%arg1, %arg1)[^bb3] <{benefit = 1 : i16, operandSegmentSizes = array<i32: 1, 1>, rewriter = @rewriters::@success}> : (!pdl.operation, !pdl.operation) -> ()
+  ^bb3:  // 3 preds: ^bb0, ^bb1, ^bb2
+    "pdl_interp.finalize"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() <{sym_name = "rewriters"}> ({
+    "pdl_interp.func"() <{function_type = (!pdl.operation) -> (), sym_name = "success"}> ({
+    ^bb0(%arg0: !pdl.operation):
+      %0 = "pdl_interp.create_operation"() <{inputAttributeNames = [], name = "test.success", operandSegmentSizes = array<i32: 0, 0, 0>}> : () -> !pdl.operation
+      "pdl_interp.erase"(%arg0) : (!pdl.operation) -> ()
+      "pdl_interp.finalize"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

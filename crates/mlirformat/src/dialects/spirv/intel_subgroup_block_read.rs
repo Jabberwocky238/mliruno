@@ -37,3 +37,35 @@ pub struct INTELSubgroupBlockReadOp<'a> {
     pub ptr_ty: Type<'a>,
     pub value: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept intel_subgroupblockread_upstream {
+            input: r#"func.func @subgroup_block_read_intel(%ptr : !spirv.ptr<i32, StorageBuffer>) -> i32 {
+  %0 = spirv.INTEL.SubgroupBlockRead %ptr : !spirv.ptr<i32, StorageBuffer> -> i32
+  return %0: i32
+}
+"#,
+            custom: r#"module {
+  func.func @subgroup_block_read_intel(%arg0: !spirv.ptr<i32, StorageBuffer>) -> i32 {
+    %0 = spirv.INTEL.SubgroupBlockRead %arg0 : !spirv.ptr<i32, StorageBuffer> -> i32
+    return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!spirv.ptr<i32, StorageBuffer>) -> i32, sym_name = "subgroup_block_read_intel"}> ({
+  ^bb0(%arg0: !spirv.ptr<i32, StorageBuffer>):
+    %0 = "spirv.INTEL.SubgroupBlockRead"(%arg0) : (!spirv.ptr<i32, StorageBuffer>) -> i32
+    "func.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

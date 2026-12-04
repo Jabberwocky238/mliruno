@@ -44,3 +44,40 @@ pub struct StoreOp<'a> {
     #[dtype(strip = "ptr.ptr")]
     pub ptr_ty: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept store_upstream {
+            input: r#"func.func @llvm_store(%arg0: !ptr.ptr<#llvm.address_space<2>>, %arg1: f32, %arg2: i64) {
+  ptr.store %arg1, %arg0 : f32, !ptr.ptr<#llvm.address_space<2>>
+  ptr.store %arg2, %arg0 atomic release alignment = 8 : i64, !ptr.ptr<#llvm.address_space<2>>
+  return
+}
+
+/// Test gather operations
+"#,
+            custom: r#"module {
+  func.func @llvm_store(%arg0: !ptr.ptr<#llvm.address_space<2>>, %arg1: f32, %arg2: i64) {
+    ptr.store %arg1, %arg0 : f32, !ptr.ptr<#llvm.address_space<2>>
+    ptr.store %arg2, %arg0 atomic release alignment = 8 : i64, !ptr.ptr<#llvm.address_space<2>>
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!ptr.ptr<#llvm.address_space<2>>, f32, i64) -> (), sym_name = "llvm_store"}> ({
+  ^bb0(%arg0: !ptr.ptr<#llvm.address_space<2>>, %arg1: f32, %arg2: i64):
+    "ptr.store"(%arg1, %arg0) <{alignment = [], invariantGroup = false, nontemporal = false, ordering = 0 : i32, volatile_ = false}> : (f32, !ptr.ptr<#llvm.address_space<2>>) -> ()
+    "ptr.store"(%arg2, %arg0) <{alignment = [8], invariantGroup = false, nontemporal = false, ordering = 4 : i32, volatile_ = false}> : (i64, !ptr.ptr<#llvm.address_space<2>>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}

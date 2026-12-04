@@ -12,3 +12,35 @@ pub struct GetShardingOp<'a> {
     #[dtype(is = "!shard.sharding")]
     pub result: Type<'a>,
 }
+
+#[cfg(test)]
+mod cases {
+    use crate::mlir::mlir_cases;
+
+    mlir_cases! {
+        accept get_sharding_upstream {
+            input: r#"func.func @grid_get_sharding(%arg0 : tensor<4x8xf32>) -> !shard.sharding {
+  %0 = shard.get_sharding %arg0 : tensor<4x8xf32> -> !shard.sharding
+  return %0 : !shard.sharding
+}
+"#,
+            custom: r#"module {
+  func.func @grid_get_sharding(%arg0: tensor<4x8xf32>) -> !shard.sharding {
+    %0 = shard.get_sharding %arg0 : tensor<4x8xf32> -> !shard.sharding
+    return %0 : !shard.sharding
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<4x8xf32>) -> !shard.sharding, sym_name = "grid_get_sharding"}> ({
+  ^bb0(%arg0: tensor<4x8xf32>):
+    %0 = "shard.get_sharding"(%arg0) : (tensor<4x8xf32>) -> !shard.sharding
+    "func.return"(%0) : (!shard.sharding) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
+    }
+}
