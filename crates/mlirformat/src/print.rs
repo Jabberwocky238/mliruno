@@ -224,7 +224,9 @@ impl<'p, 'd> Printer<'p, 'd> {
 
     #[inline]
     pub fn op_name(&mut self, name: &str) -> fmt::Result {
-        let short = name.split_once('.').filter(|(ns, _)| Some(*ns) == self.default_ns).map_or(name, |(_, n)| n);
+        // without the default dialect, but where the rest has a `.` of its own (MLIR's
+        // printOpName: `transform.structured.tile_using_for` in a `transform` region stays whole)
+        let short = name.split_once('.').filter(|(ns, n)| Some(*ns) == self.default_ns && !n.contains('.')).map_or(name, |(_, n)| n);
         self.write_str(short)
     }
 
@@ -2380,7 +2382,7 @@ fn canonical_struct_params(text: &str) -> String {
             let word_start = head.rfind(|c: char| !(c.is_ascii_alphanumeric() || "._$".contains(c))).map_or(0, |k| k + 1);
             let named = head[..word_start].ends_with(['#', '!']) && head[word_start..].contains('.');
             // one written without its name: after `= ` (an attribute) or `-> ` / `: ` (a dialect type)
-            let bare = head.ends_with("= ") || head.ends_with('=') || head.ends_with("-> ") || head.ends_with(": ");
+            let bare = head.ends_with("= ") || head.ends_with('=') || head.ends_with("-> ") || head.ends_with(": ") || head.ends_with(", ");
             if (named || bare) && let Some(end) = angle_end(bytes, i) {
                 let inner = &text[i + 1..end - 1];
                 let entries = top_level_split(inner);
