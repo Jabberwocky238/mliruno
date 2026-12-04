@@ -209,5 +209,26 @@ emitc.file "file_two" {
 
 "#,
         }
+        accept func_variant_hand_cover_0 {
+            input: r#"emitc.func @f(%a: i32 {emitc.x}) {
+  emitc.return
+}
+"#,
+            custom: r#"module {
+  emitc.func @f(%arg0: i32 {emitc.x}) {
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "emitc.func"() <{arg_attrs = [{emitc.x}], function_type = (i32) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: i32):
+    "emitc.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

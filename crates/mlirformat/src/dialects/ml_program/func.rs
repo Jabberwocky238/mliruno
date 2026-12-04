@@ -64,5 +64,26 @@ ml_program.func @compute(%arg0 : i32) -> i32 {
 
 "#,
         }
+        accept func_variant_hand_cover_0 {
+            input: r#"ml_program.func @f(%a: i32 {ml.x}) -> (i32 {ml.y}) {
+  ml_program.return %a : i32
+}
+"#,
+            custom: r#"module {
+  ml_program.func @f(%arg0: i32 {ml.x}) -> (i32 {ml.y}) {
+    ml_program.return %arg0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "ml_program.func"() <{arg_attrs = [{ml.x}], function_type = (i32) -> i32, res_attrs = [{ml.y}], sym_name = "f"}> ({
+  ^bb0(%arg0: i32):
+    "ml_program.return"(%arg0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

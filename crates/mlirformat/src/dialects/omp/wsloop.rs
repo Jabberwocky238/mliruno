@@ -731,5 +731,75 @@ llvm.func @test_omp_wsloop_dynamic_chunk_var3(%lb : i32, %ub : i32, %step : i32,
 "#,
             error: r#"'omp.wsloop' op operand #0 must be variadic of OpenMP-compatible variable type, but got 'index'"#,
         }
+        accept wsloop_variant_hand_cover_0 {
+            input: r#"omp.declare_reduction @add_f32 : f32 init {
+^bb0(%arg: f32):
+  %0 = llvm.mlir.constant(0.0 : f32) : f32
+  omp.yield (%0 : f32)
+} combiner {
+^bb1(%arg0: f32, %arg1: f32):
+  %1 = llvm.fadd %arg0, %arg1 : f32
+  omp.yield (%1 : f32)
+}
+
+func.func @f(%lb: index, %ub: index, %step: index, %p: !llvm.ptr) {
+  omp.wsloop order(reproducible:concurrent) reduction(@add_f32 %p -> %prv : !llvm.ptr) {
+    omp.loop_nest (%iv) : index = (%lb) to (%ub) step (%step) {
+      omp.yield
+    }
+  }
+  return
+}
+"#,
+            custom: r#"module {
+  omp.declare_reduction @add_f32 : f32 init {
+  ^bb0(%arg0: f32):
+    %0 = llvm.mlir.constant(0.000000e+00 : f32) : f32
+    omp.yield(%0 : f32)
+  } combiner {
+  ^bb0(%arg0: f32, %arg1: f32):
+    %0 = llvm.fadd %arg0, %arg1 : f32
+    omp.yield(%0 : f32)
+  }
+  func.func @f(%arg0: index, %arg1: index, %arg2: index, %arg3: !llvm.ptr) {
+    omp.wsloop order(reproducible:concurrent) reduction(@add_f32 %arg3 -> %arg4 : !llvm.ptr) {
+      omp.loop_nest (%arg5) : index = (%arg0) to (%arg1) step (%arg2) {
+        omp.yield
+      }
+    }
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "omp.declare_reduction"() <{sym_name = "add_f32", type = f32}> ({
+  }, {
+  ^bb0(%arg8: f32):
+    %1 = "llvm.mlir.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    "omp.yield"(%1) : (f32) -> ()
+  }, {
+  ^bb0(%arg6: f32, %arg7: f32):
+    %0 = "llvm.fadd"(%arg6, %arg7) <{fastmathFlags = #llvm.fastmath<none>}> : (f32, f32) -> f32
+    "omp.yield"(%0) : (f32) -> ()
+  }, {
+  }, {
+  }, {
+  }) : () -> ()
+  "func.func"() <{function_type = (index, index, index, !llvm.ptr) -> (), sym_name = "f"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index, %arg3: !llvm.ptr):
+    "omp.wsloop"(%arg3) <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 1, 0>, order = #omp<orderkind concurrent>, order_mod = #omp<order_mod reproducible>, reduction_byref = array<i1: false>, reduction_syms = [@add_f32]}> ({
+    ^bb0(%arg4: !llvm.ptr):
+      "omp.loop_nest"(%arg0, %arg1, %arg2) ({
+      ^bb0(%arg5: index):
+        "omp.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+    }) : (!llvm.ptr) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

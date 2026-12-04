@@ -193,5 +193,25 @@ mod tests {
 
 "#,
         }
+        accept func_variant_hand_cover_0 {
+            input: r#"async.func @f() -> (!async.token {as.x}) {
+  async.return
+}
+"#,
+            custom: r#"module {
+  async.func @f() -> (!async.token {as.x}) {
+    return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "async.func"() <{function_type = () -> !async.token, res_attrs = [{as.x}], sym_name = "f"}> ({
+    "async.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

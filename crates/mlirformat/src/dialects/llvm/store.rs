@@ -366,5 +366,29 @@ mod tests {
 
 "#,
         }
+        accept store_variant_hand_cover_0 {
+            input: r#"llvm.func @f(%p: !llvm.ptr, %x: i32) {
+  llvm.store %x, %p atomic syncscope("agent") release {alignment = 4 : i64} : i32, !llvm.ptr
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.func @f(%arg0: !llvm.ptr, %arg1: i32) {
+    llvm.store %arg1, %arg0 atomic syncscope("agent") release {alignment = 4 : i64} : i32, !llvm.ptr
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, i32)>, linkage = #llvm.linkage<external>, sym_name = "f", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr, %arg1: i32):
+    "llvm.store"(%arg1, %arg0) <{alignment = 4 : i64, ordering = 5 : i64, syncscope = "agent"}> : (i32, !llvm.ptr) -> ()
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

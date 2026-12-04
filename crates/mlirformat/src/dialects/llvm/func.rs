@@ -1309,5 +1309,34 @@ mod tests {
 
 "#,
         }
+        accept func_variant_hand_cover_0 {
+            input: r#"llvm.comdat @c {
+  llvm.comdat_selector @f any
+}
+llvm.func @f() comdat(@c::@f) attributes {vscale_range = #llvm.vscale_range<minRange = 1, maxRange = 16>} {
+  llvm.return
+}
+"#,
+            custom: r#"module {
+  llvm.comdat @c {
+    llvm.comdat_selector @f any
+  }
+  llvm.func @f() vscale_range(1, 16) comdat(@c::@f) {
+    llvm.return
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.comdat"() <{sym_name = "c"}> ({
+    "llvm.comdat_selector"() <{comdat = 0 : i64, sym_name = "f"}> : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, comdat = @c::@f, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "f", unnamed_addr = 0 : i64, visibility_ = 0 : i64, vscale_range = #llvm.vscale_range<minRange = 1 : i64, maxRange = 16 : i64>}> ({
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

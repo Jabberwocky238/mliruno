@@ -188,5 +188,28 @@ mod tests {
 
 "#,
         }
+        accept func_variant_hand_cover_0 {
+            input: r#"wasmssa.func @f() -> (i32 {wa.x}) {
+  %c = wasmssa.const 1 : i32
+  wasmssa.return %c : i32
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @f() -> (i32 {wa.x}) {
+    %0 = wasmssa.const 1 : i32
+    wasmssa.return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = () -> i32, res_attrs = [{wa.x}], sym_name = "f"}> ({
+    %0 = "wasmssa.const"() <{value = 1 : i32}> : () -> i32
+    "wasmssa.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -200,6 +200,30 @@ def on_memrefs(name):
 
 
 INPUTS.update({n: c for n in ON_MEMREFS if (c := on_memrefs(n))})
+# a second case of an op, for what the checklist misses (`arg_attrs: set`, a group not empty,
+# a property set): the case is `<op>_variant_hand`
+VARIANTS = {
+ "emitc.func": "emitc.func @f(%a: i32 {emitc.x}) {\n  emitc.return\n}\n",
+ "ml_program.func": "ml_program.func @f(%a: i32 {ml.x}) -> (i32 {ml.y}) {\n  ml_program.return %a : i32\n}\n",
+ "ml_program.subgraph": "ml_program.subgraph @f(%a: i32 {ml.x}) -> (i32 {ml.y}) {\n  ml_program.output %a : i32\n}\n",
+ "shape.func": "shape.function_library @lib {\n  func @f(%a: !shape.value_shape {sh.x}) -> (!shape.shape {sh.y}) {\n    %0 = shape_of %a : !shape.value_shape -> !shape.shape\n    return %0 : !shape.shape\n  }\n} mapping {\n  test.op = @f\n}\n",
+ "pdl_interp.func": "module @matcher {\n  pdl_interp.func @matcher(%root: !pdl.operation {pd.x}) {\n    pdl_interp.finalize\n  }\n}\n",
+ "async.func": "async.func @f() -> (!async.token {as.x}) {\n  async.return\n}\n",
+ "wasmssa.func": "wasmssa.func @f() -> (i32 {wa.x}) {\n  %c = wasmssa.const 1 : i32\n  wasmssa.return %c : i32\n}\n",
+ "llvm.br": "llvm.func @f(%x: i32) -> i32 {\n  llvm.br ^bb1(%x : i32)\n^bb1(%a: i32):\n  llvm.return %a : i32\n}\n",
+ "llvm.load": "llvm.func @f(%p: !llvm.ptr) -> i32 {\n  %0 = llvm.load %p atomic syncscope(\"agent\") acquire {alignment = 4 : i64} : !llvm.ptr -> i32\n  %1 = llvm.load %p dereferenceable<bytes = 8> : !llvm.ptr -> !llvm.ptr\n  llvm.return %0 : i32\n}\n",
+ "llvm.store": "llvm.func @f(%p: !llvm.ptr, %x: i32) {\n  llvm.store %x, %p atomic syncscope(\"agent\") release {alignment = 4 : i64} : i32, !llvm.ptr\n  llvm.return\n}\n",
+ "llvm.func": "llvm.comdat @c {\n  llvm.comdat_selector @f any\n}\nllvm.func @f() comdat(@c::@f) attributes {vscale_range = #llvm.vscale_range<minRange = 1, maxRange = 16>} {\n  llvm.return\n}\n",
+ "llvm.mlir.global": "llvm.comdat @c {\n  llvm.comdat_selector @g any\n}\nllvm.mlir.global external @g(0 : i32) comdat(@c::@g) : i32\n",
+ "omp.scan": "omp.declare_reduction @add_f32 : f32 init {\n^bb0(%arg: f32):\n  %0 = llvm.mlir.constant(0.0 : f32) : f32\n  omp.yield (%0 : f32)\n} combiner {\n^bb1(%arg0: f32, %arg1: f32):\n  %1 = llvm.fadd %arg0, %arg1 : f32\n  omp.yield (%1 : f32)\n}\n\nfunc.func @f(%lb: index, %ub: index, %step: index, %p: !llvm.ptr) {\n  omp.wsloop reduction(mod: inscan, @add_f32 %p -> %prv : !llvm.ptr) {\n    omp.loop_nest (%iv) : index = (%lb) to (%ub) step (%step) {\n      omp.scan exclusive(%prv : !llvm.ptr)\n      omp.yield\n    }\n  }\n  return\n}\n",
+ "omp.wsloop": "omp.declare_reduction @add_f32 : f32 init {\n^bb0(%arg: f32):\n  %0 = llvm.mlir.constant(0.0 : f32) : f32\n  omp.yield (%0 : f32)\n} combiner {\n^bb1(%arg0: f32, %arg1: f32):\n  %1 = llvm.fadd %arg0, %arg1 : f32\n  omp.yield (%1 : f32)\n}\n\nfunc.func @f(%lb: index, %ub: index, %step: index, %p: !llvm.ptr) {\n  omp.wsloop order(reproducible:concurrent) reduction(@add_f32 %p -> %prv : !llvm.ptr) {\n    omp.loop_nest (%iv) : index = (%lb) to (%ub) step (%step) {\n      omp.yield\n    }\n  }\n  return\n}\n",
+ "omp.parallel": "omp.declare_reduction @add_f32 : f32 init {\n^bb0(%arg: f32):\n  %0 = llvm.mlir.constant(0.0 : f32) : f32\n  omp.yield (%0 : f32)\n} combiner {\n^bb1(%arg0: f32, %arg1: f32):\n  %1 = llvm.fadd %arg0, %arg1 : f32\n  omp.yield (%1 : f32)\n}\n\nfunc.func @f(%p: !llvm.ptr) {\n  omp.parallel reduction(@add_f32 %p -> %prv : !llvm.ptr) {\n    omp.terminator\n  }\n  return\n}\n",
+ "omp.target_update": "func.func @f(%p: !llvm.ptr) {\n  %m = omp.map.info var_ptr(%p : !llvm.ptr, i32) map_clauses(to) capture(ByRef) -> !llvm.ptr\n  omp.target_update depend(taskdependin -> %p : !llvm.ptr) map_entries(%m : !llvm.ptr)\n  return\n}\n",
+ "omp.target_enter_data": "func.func @f(%p: !llvm.ptr) {\n  %m = omp.map.info var_ptr(%p : !llvm.ptr, i32) map_clauses(to) capture(ByRef) -> !llvm.ptr\n  omp.target_enter_data depend(taskdependin -> %p : !llvm.ptr) map_entries(%m : !llvm.ptr)\n  return\n}\n",
+ "omp.target_exit_data": "func.func @f(%p: !llvm.ptr) {\n  %m = omp.map.info var_ptr(%p : !llvm.ptr, i32) map_clauses(from) capture(ByRef) -> !llvm.ptr\n  omp.target_exit_data depend(taskdependin -> %p : !llvm.ptr) map_entries(%m : !llvm.ptr)\n  return\n}\n",
+ "wasmssa.block": "wasmssa.func @f() -> i32 {\n  %c = wasmssa.const 1 : i32\n  wasmssa.block(%c) : i32 : {\n  ^bb0(%a: i32):\n    wasmssa.block_return %a : i32\n  }> ^bb1\n^bb1(%r: i32):\n  wasmssa.return %r : i32\n}\n",
+ "wasmssa.loop": "wasmssa.func @f() -> i32 {\n  %c = wasmssa.const 1 : i32\n  wasmssa.loop(%c) : i32 : {\n  ^bb0(%a: i32):\n    wasmssa.block_return %a : i32\n  }> ^bb1\n^bb1(%r: i32):\n  wasmssa.return %r : i32\n}\n",
+}
 
 def op_files():
     out = {}
@@ -220,7 +244,7 @@ def main():
     opts = ap.parse_args()
     files = op_files()
     wrote, refused = 0, {}
-    for name, text in INPUTS.items():
+    for name, text, suffix in [(n, x, "") for n, x in INPUTS.items()] + [(n, x, "_variant") for n, x in VARIANTS.items()]:
         if name not in files or (opts.only and name not in opts.only):
             continue
         rc, custom, err = run([], text)
@@ -232,6 +256,7 @@ def main():
         base = "op_" + base if base[0].isdigit() else base
         if name in ON_MEMREFS:
             base += "_memref"
+        base += suffix
         f = files[name]
         old = f.read_text()
         if f"{base}_hand" in old:

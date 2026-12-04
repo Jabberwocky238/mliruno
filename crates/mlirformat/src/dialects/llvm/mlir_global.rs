@@ -351,5 +351,29 @@ llvm.mlir.global private constant @y(dense<1.0> : tensor<8xf32>) { alignment = 3
 
 "#,
         }
+        accept mlir_global_variant_hand_cover_0 {
+            input: r#"llvm.comdat @c {
+  llvm.comdat_selector @g any
+}
+llvm.mlir.global external @g(0 : i32) comdat(@c::@g) : i32
+"#,
+            custom: r#"module {
+  llvm.comdat @c {
+    llvm.comdat_selector @g any
+  }
+  llvm.mlir.global external @g(0 : i32) comdat(@c::@g) {addr_space = 0 : i32} : i32
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.comdat"() <{sym_name = "c"}> ({
+    "llvm.comdat_selector"() <{comdat = 0 : i64, sym_name = "g"}> : () -> ()
+  }) : () -> ()
+  "llvm.mlir.global"() <{addr_space = 0 : i32, comdat = @c::@g, global_type = i32, linkage = #llvm.linkage<external>, sym_name = "g", unnamed_addr = 0 : i64, value = 0 : i32, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

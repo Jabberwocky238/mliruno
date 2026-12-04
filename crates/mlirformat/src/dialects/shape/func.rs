@@ -90,5 +90,37 @@ mod cases {
 
 "#,
         }
+        accept func_variant_hand_cover_0 {
+            input: r#"shape.function_library @lib {
+  func @f(%a: !shape.value_shape {sh.x}) -> (!shape.shape {sh.y}) {
+    %0 = shape_of %a : !shape.value_shape -> !shape.shape
+    return %0 : !shape.shape
+  }
+} mapping {
+  test.op = @f
+}
+"#,
+            custom: r#"module {
+  shape.function_library @lib {
+    func @f(%arg0: !shape.value_shape {sh.x}) -> (!shape.shape {sh.y}) {
+      %0 = shape_of %arg0 : !shape.value_shape -> !shape.shape
+      return %0 : !shape.shape
+    }
+  } mapping {test.op = @f}
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "shape.function_library"() <{mapping = {test.op = @f}, sym_name = "lib"}> ({
+    "shape.func"() <{arg_attrs = [{sh.x}], function_type = (!shape.value_shape) -> !shape.shape, res_attrs = [{sh.y}], sym_name = "f"}> ({
+    ^bb0(%arg0: !shape.value_shape):
+      %0 = "shape.shape_of"(%arg0) : (!shape.value_shape) -> !shape.shape
+      "shape.return"(%0) : (!shape.shape) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

@@ -65,5 +65,43 @@ mod cases {
 
 "#,
         }
+        accept block_variant_hand_cover_0 {
+            input: r#"wasmssa.func @f() -> i32 {
+  %c = wasmssa.const 1 : i32
+  wasmssa.block(%c) : i32 : {
+  ^bb0(%a: i32):
+    wasmssa.block_return %a : i32
+  }> ^bb1
+^bb1(%r: i32):
+  wasmssa.return %r : i32
+}
+"#,
+            custom: r#"module {
+  wasmssa.func @f() -> i32 {
+    %0 = wasmssa.const 1 : i32
+    wasmssa.block(%0) : i32 : {
+    ^bb0(%arg0: i32):
+      wasmssa.block_return %arg0 : i32
+    }> ^bb1
+  ^bb1(%1: i32):  // pred: ^bb0
+    wasmssa.return %1 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = () -> i32, sym_name = "f"}> ({
+    %0 = "wasmssa.const"() <{value = 1 : i32}> : () -> i32
+    "wasmssa.block"(%0)[^bb1] ({
+    ^bb0(%arg0: i32):
+      "wasmssa.block_return"(%arg0) : (i32) -> ()
+    }) : (i32) -> ()
+  ^bb1(%1: i32):  // pred: ^bb0
+    "wasmssa.return"(%1) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

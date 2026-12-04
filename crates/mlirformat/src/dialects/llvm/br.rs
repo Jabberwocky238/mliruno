@@ -108,5 +108,32 @@ module {
 
 "#,
         }
+        accept br_variant_hand_cover_0 {
+            input: r#"llvm.func @f(%x: i32) -> i32 {
+  llvm.br ^bb1(%x : i32)
+^bb1(%a: i32):
+  llvm.return %a : i32
+}
+"#,
+            custom: r#"module {
+  llvm.func @f(%arg0: i32) -> i32 {
+    llvm.br ^bb1(%arg0 : i32)
+  ^bb1(%0: i32):  // pred: ^bb0
+    llvm.return %0 : i32
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (i32)>, linkage = #llvm.linkage<external>, sym_name = "f", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: i32):
+    "llvm.br"(%arg0)[^bb1] : (i32) -> ()
+  ^bb1(%0: i32):  // pred: ^bb0
+    "llvm.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }

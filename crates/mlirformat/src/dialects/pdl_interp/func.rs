@@ -92,5 +92,28 @@ mod cases {
 
 "#,
         }
+        accept func_variant_hand_cover_0 {
+            input: r#"module @matcher {
+  pdl_interp.func @matcher(%root: !pdl.operation {pd.x}) {
+    pdl_interp.finalize
+  }
+}
+"#,
+            custom: r#"module @matcher {
+  pdl_interp.func @matcher(%arg0: !pdl.operation {pd.x}) {
+    pdl_interp.finalize
+  }
+}
+
+"#,
+            generic: r#""builtin.module"() <{sym_name = "matcher"}> ({
+  "pdl_interp.func"() <{arg_attrs = [{pd.x}], function_type = (!pdl.operation) -> (), sym_name = "matcher"}> ({
+  ^bb0(%arg0: !pdl.operation):
+    "pdl_interp.finalize"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+        }
     }
 }
