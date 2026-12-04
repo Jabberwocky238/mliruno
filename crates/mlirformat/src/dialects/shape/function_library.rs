@@ -1,5 +1,6 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::ir::NamedAttr;
 
 /// `shape.function_library`: Represents shape functions and corresponding ops
 ///
@@ -19,14 +20,48 @@ use super::*;
 /// }
 /// ```
 ///
-/// Generic form only (custom C++ syntax).
-#[mlir::op("shape.function_library", default_dialect = "shape", traits(AffineScope, IsIsolatedFromAbove, NoRegionArguments, NoTerminator, SingleBlock, SymbolTable), ods("sym_name" = C::Str, "sym_visibility" = C::Str))]
+/// `shape.function_library @name [attributes {..}] { .. } mapping {..}` (`FunctionLibraryOp::print`)
+#[mlir::op("shape.function_library", default_dialect = "shape", custom, traits(AffineScope, IsIsolatedFromAbove, NoRegionArguments, NoTerminator, SingleBlock, SymbolTable), ods("sym_name" = C::Str, "sym_visibility" = C::Str))]
 pub struct FunctionLibraryOp<'a> {
     #[attr(symbol)]
     pub sym_name: Attribute<'a>,
     pub sym_visibility: Option<Attribute<'a>>,
     pub mapping: Attribute<'a>,
     pub body: RegionId,
+}
+
+impl Print for FunctionLibraryOp<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let Attribute::Str { lit: name, .. } = &self.sym_name else { return self.print_generic(p) };
+        p.op_name(Self::spec().name)?;
+        p.write_char(' ')?;
+        p.sym_name(name)?;
+        // its attributes, `sym_visibility` with them (`getAttrs`)
+        let mut attrs = self.attrs.clone();
+        if let Some(v) = &self.sym_visibility {
+            let at = attrs.partition_point(|a| *a.name < *"sym_visibility");
+            attrs.insert(at, NamedAttr { name: "sym_visibility".into(), value: Some(v.clone()) });
+        }
+        p.attr_dict("attributes ", &attrs, &[])?;
+        p.write_char(' ')?;
+        p.region(self.body, false)?;
+        write!(p, " mapping {}", self.mapping)?;
+        p.loc(&self.loc)
+    }
+}
+
+impl Parse for FunctionLibraryOp<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let sym_name = Attribute::str(&p.sym_name()?);
+        let mut attrs: Vec<NamedAttr<'_>> = if p.eat_kw("attributes") { p.dict()? } else { Vec::new() };
+        let sym_visibility = attrs.iter().position(|a| a.name == "sym_visibility").and_then(|i| attrs.remove(i).value);
+        let body = p.region()?;
+        p.ensure_block(body, "bb0");
+        p.expect_lit("mapping")?;
+        let mapping = p.attr()?;
+        let loc = p.opt_loc()?;
+        Self::owned(FunctionLibraryOp { sym_name, sym_visibility, mapping, body, attrs, loc }, p)
+    }
 }
 
 #[cfg(test)]

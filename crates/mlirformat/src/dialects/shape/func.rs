@@ -1,5 +1,9 @@
 #![allow(non_camel_case_types, unused_imports, clippy::all, rustdoc::all)]
 use super::*;
+use crate::ir::FunctionType;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
 
 /// `shape.func`: Shape function
 ///
@@ -8,16 +12,100 @@ use super::*;
 /// function.
 ///
 /// Generic form only (custom C++ syntax).
-#[mlir::op("shape.func", default_dialect = "shape", traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove), ods("sym_name" = C::Str, "function_type" = C::Type(Some(TypeOf::Function)), "sym_visibility" = C::Str))]
+#[mlir::op("shape.func", default_dialect = "shape", custom, traits(AffineScope, AutomaticAllocationScope, IsIsolatedFromAbove), ods("sym_name" = C::Str, "function_type" = C::Type(Some(TypeOf::Function)), "sym_visibility" = C::Str))]
 pub struct FuncOp<'a> {
-    #[attr(symbol)]
-    pub sym_name: Attribute<'a>,
-    pub function_type: Attribute<'a>,
+    pub sym_name: String,
+    #[attr]
+    pub function_type: Type<'a>,
+    pub sym_visibility: Option<String>,
     pub arg_attrs: Option<Attribute<'a>>,
     pub res_attrs: Option<Attribute<'a>>,
-    pub sym_visibility: Option<Attribute<'a>>,
     pub body: RegionId,
 }
+
+/// As `func.func` (`function_interface_impl::printFunctionOp`)
+impl Print for FuncOp<'_> {
+    fn print(&self, p: &mut Printer<'_, '_>) -> fmt::Result {
+        let Type::Function(ty) = &self.function_type else { return Err(fmt::Error) };
+        p.op_name(Self::spec().name)?;
+        if let Some(v) = &self.sym_visibility {
+            write!(p, " {v}")?;
+        }
+        p.write_char(' ')?;
+        p.sym_name(&self.sym_name)?;
+        let args = p.entry_args(self.body).unwrap_or_default();
+        p.func_signature(ty, &args, self.arg_attrs.as_ref(), self.res_attrs.as_ref())?;
+        p.attr_dict("attributes ", &self.attrs, &[])?;
+        if !p.region_empty(self.body) {
+            p.write_char(' ')?;
+            p.region_in(Some("shape"), self.body, false)?;
+        }
+        p.loc(&self.loc)
+    }
+}
+
+impl Parse for FuncOp<'_> {
+    fn parse(p: &mut Parser<'_, '_>) -> R<Self> {
+        let sym_visibility = ["private", "public", "nested"].into_iter().find(|v| p.eat_kw(v)).map(String::from);
+        let sym_name = p.sym_name()?;
+        p.expect("(")?;
+        let entries = p.list(")", |p| {
+            let start = p.here();
+            let named = if p.at(b'%') {
+                let name = p.sigil('%')?;
+                p.expect(":")?;
+                Some(name)
+            } else {
+                None
+            };
+            let ty = p.ty()?;
+            let attrs = p.opt_dict()?;
+            let loc = p.opt_loc()?;
+            let loc = p.loc_or_file(loc, start);
+            Ok((named.map(|name| (name, loc)), ty, attrs))
+        })?;
+        let results = if !p.eat("->") {
+            Vec::new()
+        } else if p.eat("(") {
+            p.list(")", |p| Ok((p.ty()?, p.opt_dict()?)))?
+        } else {
+            vec![(p.ty()?, Vec::new())]
+        };
+        let attrs = if p.eat_kw("attributes") { p.dict()? } else { Vec::new() };
+        if let Some(a) = attrs.iter().find(|a| ["sym_name", "sym_visibility", "function_type"].contains(&&*a.name)) {
+            return p.err(format!("'{}' is an inferred attribute and should not be specified in the explicit attribute dictionary", a.name));
+        }
+        if entries.iter().any(|(a, ..)| a.is_some()) && entries.iter().any(|(a, ..)| a.is_none()) {
+            return p.err("shape.func: arguments are either all named or all unnamed");
+        }
+        let body = if p.at(b'{') { p.region_in(Some("shape"))? } else { p.empty_region() };
+        let mut args = Vec::new();
+        let (mut inputs, mut arg_dicts) = (Vec::new(), Vec::new());
+        for (arg, ty, d) in entries {
+            if let Some((name, loc)) = arg {
+                args.push(p.new_arg(name, ty.clone(), loc));
+            }
+            inputs.push(ty);
+            arg_dicts.push(d);
+        }
+        if !args.is_empty() || inputs.is_empty() {
+            p.set_entry(body, args);
+        }
+        let (results, res_dicts): (Vec<_>, Vec<_>) = results.into_iter().unzip();
+        let op = FuncOp {
+            sym_name,
+            function_type: Type::Function(alloc::boxed::Box::new(FunctionType { inputs, results })),
+            sym_visibility,
+            arg_attrs: Attribute::dicts(arg_dicts),
+            res_attrs: Attribute::dicts(res_dicts),
+            body,
+            attrs,
+            loc: p.opt_loc()?,
+        };
+        Self::owned(op, p)
+    }
+}
+
 
 #[cfg(test)]
 mod cases {
