@@ -6937,5 +6937,81 @@ func.func @unary_broadcasted(%A: tensor<8x32xf32>, %B: tensor<8x16x32xf32>) -> t
 
 "#,
         }
+        reject_verify linalg_rule_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<7x14x21xf32>, memref<7x14x21xf32>) -> (), sym_name = "unary_ops"}> ({
+  ^bb0(%arg0: memref<7x14x21xf32>, %arg1: memref<7x14x21xf32>):
+    "linalg.exp"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg26: f32, %arg27: f32):
+      %13 = "math.exp"(%arg26) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+    }) : (memref<7x14x21xf32>, memref<7x14x21xf32>) -> ()
+    "linalg.log"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg24: f32, %arg25: f32):
+      %12 = "math.log"(%arg24) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "linalg.yield"(%12) : (f32) -> ()
+    }) : (memref<7x14x21xf32>, memref<7x14x21xf32>) -> ()
+    "linalg.abs"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg22: f32, %arg23: f32):
+      %11 = "math.absf"(%arg22) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "linalg.yield"(%11) : (f32) -> ()
+    }) : (memref<7x14x21xf32>, memref<7x14x21xf32>) -> ()
+    "linalg.ceil"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg20: f32, %arg21: f32):
+      %10 = "math.ceil"(%arg20) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "linalg.yield"(%10) : (f32) -> ()
+    }) : (memref<7x14x21xf32>, memref<7x14x21xf32>) -> ()
+    "linalg.floor"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg18: f32, %arg19: f32):
+      %9 = "math.floor"(%arg18) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "linalg.yield"(%9) : (f32) -> ()
+    }) : (memref<7x14x21xf32>, memref<7x14x21xf32>) -> ()
+    "linalg.negf"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg16: f32, %arg17: f32):
+      %8 = "arith.negf"(%arg16) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "linalg.yield"(%8) : (f32) -> ()
+    }) : (memref<7x14x21xf32>, memref<7x14x21xf32>) -> ()
+    "linalg.reciprocal"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg14: f32, %arg15: f32):
+      %6 = "arith.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+      %7 = "arith.divf"(%6, %arg14) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%7) : (f32) -> ()
+    }) : (memref<7x14x21xf32>, memref<7x14x21xf32>) -> ()
+    "linalg.round"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg12: f32, %arg13: f32):
+      %5 = "math.round"(%arg12) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "linalg.yield"(%5) : (f32) -> ()
+    }) : (memref<7x14x21xf32>, memref<7x14x21xf32>) -> ()
+    "linalg.sqrt"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg10: f32, %arg11: f32):
+      %4 = "math.sqrt"(%arg10) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "linalg.yield"(%4) : (f32) -> ()
+    }) : (memref<7x14x21xf32>, memref<7x14x21xf32>) -> ()
+    "linalg.rsqrt"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg8: f32, %arg9: f32):
+      %3 = "math.rsqrt"(%arg8) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "linalg.yield"(%3) : (f32) -> ()
+    }) : (memref<7x14x21xf32>, memref<7x14x21xf32>) -> ()
+    "linalg.square"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg6: f32, %arg7: f32):
+      %2 = "arith.mulf"(%arg6, %arg6) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "linalg.yield"(%2) : (f32) -> ()
+    }) : (memref<7x14x21xf32>, memref<7x14x21xf32>) -> ()
+    "linalg.tanh"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg4: f32, %arg5: f32):
+      %1 = "math.tanh"(%arg4) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "linalg.yield"(%1) : (f32) -> ()
+    }) : (memref<7x14x21xf32>, memref<7x14x21xf32>) -> ()
+    "linalg.erf"(%arg0, %arg1) <{operandSegmentSizes = array<i32: 1, 1>}> ({
+    ^bb0(%arg2: f32, %arg3: f32):
+      %0 = "math.erf"(%arg2) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "linalg.yield"(%0) : (f32) -> ()
+    }) : (memref<7x14x21xf32>, memref<7x14x21xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"block with no terminator, has %13 = "math.exp"(%arg26) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32"#,
+        }
     }
 }

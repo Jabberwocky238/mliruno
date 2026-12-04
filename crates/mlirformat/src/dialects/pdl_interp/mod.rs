@@ -1736,5 +1736,54 @@ func.func @operations(%attribute: !pdl.attribute,
 
 "#,
         }
+        reject_verify pdl_interp_rule_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!pdl.range<operation>) -> (), sym_name = "foreach"}> ({
+  ^bb0(%arg0: !pdl.range<operation>):
+    "pdl_interp.foreach"(%arg0)[^bb1] ({
+    ^bb0(%arg1: !pdl.operation):
+      %0 = "pdl_interp.get_result"(%arg1) <{index = 0 : i32}> : (!pdl.operation) -> !pdl.value
+    }) : (!pdl.range<operation>) -> ()
+  ^bb1:  // pred: ^bb0
+    "pdl_interp.finalize"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"block with no terminator, has %0 = "pdl_interp.get_result"(%arg1) <{index = 0 : i32}> : (!pdl.operation) -> !pdl.value"#,
+        }
+        reject_verify pdl_interp_rule_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!pdl.range<operation>) -> (), sym_name = "foreach"}> ({
+  ^bb0(%arg0: !pdl.range<operation>):
+    "pdl_interp.continue"() : () -> ()
+    "pdl_interp.foreach"(%arg0)[^bb1] ({
+    ^bb0(%arg1: !pdl.operation):
+      %0 = "pdl_interp.get_result"(%arg1) <{index = 0 : i32}> : (!pdl.operation) -> !pdl.value
+    }) : (!pdl.range<operation>) -> ()
+  ^bb1:  // pred: ^bb0
+    "pdl_interp.finalize"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'pdl_interp.continue' op expects parent op 'pdl_interp.foreach'"#,
+        }
+        reject_verify pdl_interp_rule_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (!pdl.range<operation>) -> (), sym_name = "foreach"}> ({
+  ^bb0(%arg0: !pdl.range<operation>):
+    "pdl_interp.foreach"(%arg0)[^bb1] ({
+    ^bb0(%arg1: !pdl.operation):
+      %0 = "pdl_interp.get_result"(%arg1) <{index = 0 : i32}> : (!pdl.operation) -> !pdl.value
+      "pdl_interp.continue"() : () -> ()
+    }) : (!pdl.range<operation>) -> ()
+  ^bb1:  // pred: ^bb0
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"empty block: expect at least a terminator"#,
+        }
     }
 }

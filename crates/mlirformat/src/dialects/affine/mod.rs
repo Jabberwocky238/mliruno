@@ -1037,5 +1037,26 @@ module {
 
 "#,
         }
+        reject_verify affine_rule_cover_0 {
+            input: r#"#map = affine_map<(d0) -> (d0 + 1)>
+#map1 = affine_map<(d0) -> (d0)>
+#map2 = affine_map<() -> (0)>
+#map3 = affine_map<() -> (10)>
+"builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "test7"}> ({
+    %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<10xf32>
+    "affine.for"() <{lowerBoundMap = #map2, operandSegmentSizes = array<i32: 0, 0, 0>, step = 1 : index, upperBoundMap = #map3}> ({
+    ^bb0(%arg0: index):
+      %1 = "affine.apply"(%arg0) <{map = #map}> : (index) -> index
+      %2 = "affine.load"(%0, %1) <{map = #map1}> : (memref<10xf32>, index) -> f32
+      "affine.store"(%2, %0, %1) <{map = #map1}> : (f32, memref<10xf32>, index) -> ()
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"block with no terminator, has "affine.store"(%2, %0, %1) <{map = affine_map<(d0) -> (d0)>}> : (f32, memref<10xf32>, index) -> ()"#,
+        }
     }
 }

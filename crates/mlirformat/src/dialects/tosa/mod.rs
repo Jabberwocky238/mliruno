@@ -2938,5 +2938,31 @@ func.func @apply_scale_test_vector_rank_0(%arg0 : vector<i32>, %arg1 : vector<i3
 
 "#,
         }
+        reject_verify tosa_rule_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (tensor<10xi32>, tensor<i32>) -> (), sym_name = "test_while_loop"}> ({
+  ^bb0(%arg0: tensor<10xi32>, %arg1: tensor<i32>):
+    %0 = "tosa.const"() <{values = dense<0> : tensor<i32>}> : () -> tensor<i32>
+    %1:3 = "tosa.while_loop"(%0, %0, %arg0) ({
+    ^bb0(%arg5: tensor<i32>, %arg6: tensor<i32>, %arg7: tensor<10xi32>):
+      %8 = "tosa.greater_equal"(%arg6, %arg1) : (tensor<i32>, tensor<i32>) -> tensor<i1>
+      %9 = "tosa.logical_not"(%8) : (tensor<i1>) -> tensor<i1>
+    }, {
+    ^bb0(%arg2: tensor<i32>, %arg3: tensor<i32>, %arg4: tensor<10xi32>):
+      %2 = "tosa.const"() <{values = dense<1> : tensor<i32>}> : () -> tensor<i32>
+      %3 = "tosa.add"(%arg3, %2) : (tensor<i32>, tensor<i32>) -> tensor<i32>
+      %4 = "tosa.const_shape"() <{values = dense<1> : tensor<1xindex>}> : () -> !tosa.shape<1>
+      %5 = "tosa.reshape"(%2, %4) : (tensor<i32>, !tosa.shape<1>) -> tensor<1xi32>
+      %6 = "tosa.add"(%arg4, %5) : (tensor<10xi32>, tensor<1xi32>) -> tensor<10xi32>
+      %7 = "tosa.add"(%arg2, %2) : (tensor<i32>, tensor<i32>) -> tensor<i32>
+      "tosa.yield"(%7, %3, %6) : (tensor<i32>, tensor<i32>, tensor<10xi32>) -> ()
+    }) : (tensor<i32>, tensor<i32>, tensor<10xi32>) -> (tensor<i32>, tensor<i32>, tensor<10xi32>)
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"block with no terminator, has %9 = "tosa.logical_not"(%8) : (tensor<i1>) -> tensor<i1>"#,
+        }
     }
 }

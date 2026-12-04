@@ -695,5 +695,155 @@ pdl.pattern @infer_type_from_operation_replace : benefit(1) {
 
 "#,
         }
+        reject_verify pdl_rule_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index) -> (), sym_name = "foo"}> ({
+  ^bb0(%arg3: index):
+    %7 = "arith.addi"(%arg3, %arg3) <{overflowFlags = #arith.overflow<none>}> : (index, index) -> index
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "builtin.module"() ({
+    "transform.named_sequence"() <{function_type = (!transform.any_op) -> (), sym_name = "__transform_main"}> ({
+    ^bb0(%arg0: !transform.any_op):
+      "transform.with_pdl_patterns"(%arg0) ({
+      ^bb0(%arg1: !transform.any_op):
+        %4 = "pdl.operands"() : () -> !pdl.range<value>
+        "pdl.pattern"() <{benefit = 1 : i16, sym_name = "addi"}> ({
+          %5 = "pdl.types"() : () -> !pdl.range<type>
+          %6 = "pdl.operation"(%4, %5) <{attributeValueNames = [], opName = "arith.addi", operandSegmentSizes = array<i32: 1, 0, 1>}> : (!pdl.range<value>, !pdl.range<type>) -> !pdl.operation
+          "pdl.rewrite"(%6) <{name = "transform.dialect", operandSegmentSizes = array<i32: 1, 0>}> ({
+          }) : (!pdl.operation) -> ()
+        }) : () -> ()
+        "transform.sequence"(%arg1) <{failure_propagation_mode = 1 : i32, operandSegmentSizes = array<i32: 1, 0>}> ({
+        ^bb0(%arg2: !transform.any_op):
+          %0 = "transform.pdl_match"(%arg2) <{pattern_name = @addi}> : (!transform.any_op) -> !transform.any_op
+          %1 = "transform.pdl_match"(%arg2) <{pattern_name = @addi}> : (!transform.any_op) -> !transform.any_op
+          %2 = "transform.merge_handles"(%0, %1) <{deduplicate}> : (!transform.any_op, !transform.any_op) -> !transform.any_op
+          %3 = "transform.num_associations"(%2) : (!transform.any_op) -> !transform.param<i64>
+          "transform.debug.emit_param_as_remark"(%3) : (!transform.param<i64>) -> ()
+          "transform.yield"() : () -> ()
+        }) : (!transform.any_op) -> ()
+      }) : (!transform.any_op) -> ()
+      "transform.yield"() : () -> ()
+    }) : () -> ()
+  }) {transform.with_named_sequence} : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'transform.with_pdl_patterns' op expects only pattern and top-level transform ops in its body"#,
+        }
+        reject_verify pdl_rule_cover_1 {
+            input: r#""builtin.module"() <{sym_name = "variadic_results_at"}> ({
+  %2 = "pdl.operand"() : () -> !pdl.value
+  "pdl.pattern"() <{benefit = 1 : i16, sym_name = "variadic_results_at"}> ({
+    %0 = "pdl.type"() : () -> !pdl.type
+    %1 = "pdl.types"() : () -> !pdl.range<type>
+    %3 = "pdl.operation"(%1, %0) <{attributeValueNames = [], operandSegmentSizes = array<i32: 0, 0, 2>}> : (!pdl.range<type>, !pdl.type) -> !pdl.operation
+    %4 = "pdl.results"(%3) <{index = 0 : i32}> : (!pdl.operation) -> !pdl.range<value>
+    %5 = "pdl.operation"(%4, %2) <{attributeValueNames = [], operandSegmentSizes = array<i32: 2, 0, 0>}> : (!pdl.range<value>, !pdl.value) -> !pdl.operation
+    %6 = "pdl.operation"(%2, %4) <{attributeValueNames = [], operandSegmentSizes = array<i32: 2, 0, 0>}> : (!pdl.value, !pdl.range<value>) -> !pdl.operation
+    "pdl.rewrite"(%5, %6) <{name = "rewriter", operandSegmentSizes = array<i32: 0, 2>}> ({
+    }) : (!pdl.operation, !pdl.operation) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'pdl.operand' op expects parent op 'pdl.pattern'"#,
+        }
+        reject_verify pdl_rule_cover_2 {
+            input: r#""builtin.module"() <{sym_name = "range_op"}> ({
+  "pdl.pattern"() <{benefit = 1 : i16}> ({
+    %0 = "pdl.operand"() : () -> !pdl.value
+    %1 = "pdl.operation"(%0) <{attributeValueNames = [], opName = "foo.op", operandSegmentSizes = array<i32: 1, 0, 0>}> : (!pdl.value) -> !pdl.operation
+    %2 = "pdl.range"() : () -> !pdl.range<value>
+    "pdl.rewrite"(%1) <{operandSegmentSizes = array<i32: 1, 0>}> ({
+      %3 = "pdl.range"(%0, %2) : (!pdl.value, !pdl.range<value>) -> !pdl.range<value>
+    }) : (!pdl.operation) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'pdl.range' op expects parent op 'pdl.rewrite'"#,
+        }
+        reject_verify pdl_rule_cover_3 {
+            input: r#""builtin.module"() <{sym_name = "patterns"}> ({
+  "pdl.pattern"() <{benefit = 1 : i16}> ({
+    %41 = "pdl.type"() : () -> !pdl.type
+    %42 = "pdl.type"() : () -> !pdl.type
+    %43 = "pdl.type"() : () -> !pdl.type
+    %44 = "pdl.operand"(%41) : (!pdl.type) -> !pdl.value
+    %45 = "pdl.operand"(%43) : (!pdl.type) -> !pdl.value
+    %46 = "pdl.attribute"() <{value = false}> : () -> !pdl.attribute
+    %47 = "pdl.operation"(%44, %45, %46, %46, %42) <{attributeValueNames = ["transpose_a", "transpose_b"], opName = "tf.MatMul", operandSegmentSizes = array<i32: 2, 2, 1>}> : (!pdl.value, !pdl.value, !pdl.attribute, !pdl.attribute, !pdl.type) -> !pdl.operation
+    "pdl.rewrite"(%47) <{operandSegmentSizes = array<i32: 1, 0>}> ({
+      %48 = "pdl.operation"(%44, %45, %42) <{attributeValueNames = [], opName = "kernel.FcFwd", operandSegmentSizes = array<i32: 2, 0, 1>}> : (!pdl.value, !pdl.value, !pdl.type) -> !pdl.operation
+      %49 = "pdl.result"(%48) <{index = 0 : i32}> : (!pdl.operation) -> !pdl.value
+      "pdl.replace"(%47, %49) <{operandSegmentSizes = array<i32: 1, 0, 1>}> : (!pdl.operation, !pdl.value) -> ()
+    }) : (!pdl.operation) -> ()
+  }) : () -> ()
+  "pdl.pattern"() <{benefit = 4 : i16}> ({
+    %23 = "pdl.type"() : () -> !pdl.type
+    %24 = "pdl.type"() : () -> !pdl.type
+    %25 = "pdl.type"() : () -> !pdl.type
+    %26 = "pdl.type"() : () -> !pdl.type
+    %27 = "pdl.operand"(%23) : (!pdl.type) -> !pdl.value
+    %28 = "pdl.operand"(%24) : (!pdl.type) -> !pdl.value
+    %29 = "pdl.operand"(%25) : (!pdl.type) -> !pdl.value
+    %30 = "pdl.attribute"() <{value = true}> : () -> !pdl.attribute
+    %31 = "pdl.attribute"() <{value = false}> : () -> !pdl.attribute
+    %32 = "pdl.operation"(%27, %28, %30, %31, %25) <{attributeValueNames = ["transpose_a", "transpose_b"], opName = "tf.MatMul", operandSegmentSizes = array<i32: 2, 2, 1>}> : (!pdl.value, !pdl.value, !pdl.attribute, !pdl.attribute, !pdl.type) -> !pdl.operation
+    %33 = "pdl.result"(%32) <{index = 0 : i32}> : (!pdl.operation) -> !pdl.value
+    %34 = "pdl.operation"(%26) <{attributeValueNames = [], opName = "tf.Const", operandSegmentSizes = array<i32: 0, 0, 1>}> : (!pdl.type) -> !pdl.operation
+    %35 = "pdl.result"(%34) <{index = 0 : i32}> : (!pdl.operation) -> !pdl.value
+    %36 = "pdl.operation"(%33, %35, %25) <{attributeValueNames = [], opName = "tf.Mul", operandSegmentSizes = array<i32: 2, 0, 1>}> : (!pdl.value, !pdl.value, !pdl.type) -> !pdl.operation
+    %37 = "pdl.result"(%36) <{index = 0 : i32}> : (!pdl.operation) -> !pdl.value
+    %38 = "pdl.operation"(%29, %37, %25) <{attributeValueNames = [], opName = "tf.Sub", operandSegmentSizes = array<i32: 2, 0, 1>}> : (!pdl.value, !pdl.value, !pdl.type) -> !pdl.operation
+    "pdl.erase"(%36) : (!pdl.operation) -> ()
+    "pdl.rewrite"(%38) <{operandSegmentSizes = array<i32: 1, 0>}> ({
+      %39 = "pdl.operation"(%27, %28, %29, %25) <{attributeValueNames = [], opName = "kernel.FcBwd", operandSegmentSizes = array<i32: 3, 0, 1>}> : (!pdl.value, !pdl.value, !pdl.value, !pdl.type) -> !pdl.operation
+      %40 = "pdl.result"(%39) <{index = 0 : i32}> : (!pdl.operation) -> !pdl.value
+      "pdl.replace"(%38, %40) <{operandSegmentSizes = array<i32: 1, 0, 1>}> : (!pdl.operation, !pdl.value) -> ()
+      "pdl.erase"(%34) : (!pdl.operation) -> ()
+      "pdl.erase"(%32) : (!pdl.operation) -> ()
+    }) : (!pdl.operation) -> ()
+  }) : () -> ()
+  "pdl.pattern"() <{benefit = 6 : i16}> ({
+    %0 = "pdl.type"() : () -> !pdl.type
+    %1 = "pdl.type"() : () -> !pdl.type
+    %2 = "pdl.type"() : () -> !pdl.type
+    %3 = "pdl.type"() : () -> !pdl.type
+    %4 = "pdl.type"() : () -> !pdl.type
+    %5 = "pdl.type"() : () -> !pdl.type
+    %6 = "pdl.operand"(%0) : (!pdl.type) -> !pdl.value
+    %7 = "pdl.operand"(%1) : (!pdl.type) -> !pdl.value
+    %8 = "pdl.operation"(%6, %7, %2, %0) <{attributeValueNames = [], opName = "tf.SparseSoftmaxCrossEntropyWithLogits", operandSegmentSizes = array<i32: 2, 0, 2>}> : (!pdl.value, !pdl.value, !pdl.type, !pdl.type) -> !pdl.operation
+    %9 = "pdl.result"(%8) <{index = 0 : i32}> : (!pdl.operation) -> !pdl.value
+    %10 = "pdl.result"(%8) <{index = 1 : i32}> : (!pdl.operation) -> !pdl.value
+    %11 = "pdl.operation"(%4) <{attributeValueNames = [], opName = "tf.Const", operandSegmentSizes = array<i32: 0, 0, 1>}> : (!pdl.type) -> !pdl.operation
+    %12 = "pdl.result"(%11) <{index = 0 : i32}> : (!pdl.operation) -> !pdl.value
+    %13 = "pdl.operation"(%9, %12, %3) <{attributeValueNames = [], opName = "tf.Mean", operandSegmentSizes = array<i32: 2, 0, 1>}> : (!pdl.value, !pdl.value, !pdl.type) -> !pdl.operation
+    %14 = "pdl.result"(%13) <{index = 0 : i32}> : (!pdl.operation) -> !pdl.value
+    %15 = "pdl.operation"(%10, %0) <{attributeValueNames = [], opName = "tf.PreventGradient", operandSegmentSizes = array<i32: 1, 0, 1>}> : (!pdl.value, !pdl.type) -> !pdl.operation
+    %16 = "pdl.result"(%15) <{index = 0 : i32}> : (!pdl.operation) -> !pdl.value
+    %17 = "pdl.operation"(%5) <{attributeValueNames = [], opName = "tf.Const", operandSegmentSizes = array<i32: 0, 0, 1>}> : (!pdl.type) -> !pdl.operation
+    %18 = "pdl.result"(%17) <{index = 0 : i32}> : (!pdl.operation) -> !pdl.value
+    %19 = "pdl.operation"(%16, %18, %0) <{attributeValueNames = [], opName = "tf.Mul", operandSegmentSizes = array<i32: 2, 0, 1>}> : (!pdl.value, !pdl.value, !pdl.type) -> !pdl.operation
+    "pdl.rewrite"() <{operandSegmentSizes = array<i32: 0, 0>}> ({
+      %20 = "pdl.operation"(%6, %7, %3, %0) <{attributeValueNames = [], opName = "kernel.SoftmaxCrossEntropy", operandSegmentSizes = array<i32: 2, 0, 2>}> : (!pdl.value, !pdl.value, !pdl.type, !pdl.type) -> !pdl.operation
+      %21 = "pdl.result"(%20) <{index = 0 : i32}> : (!pdl.operation) -> !pdl.value
+      %22 = "pdl.result"(%20) <{index = 1 : i32}> : (!pdl.operation) -> !pdl.value
+      "pdl.replace"(%19, %22) <{operandSegmentSizes = array<i32: 1, 0, 1>}> : (!pdl.operation, !pdl.value) -> ()
+      "pdl.erase"(%17) : (!pdl.operation) -> ()
+      "pdl.erase"(%15) : (!pdl.operation) -> ()
+      "pdl.replace"(%13, %21) <{operandSegmentSizes = array<i32: 1, 0, 1>}> : (!pdl.operation, !pdl.value) -> ()
+      "pdl.erase"(%11) : (!pdl.operation) -> ()
+      "pdl.erase"(%8) : (!pdl.operation) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'pdl.erase' op expects parent op 'pdl.rewrite'"#,
+        }
     }
 }

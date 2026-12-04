@@ -584,5 +584,261 @@ module attributes {transform.with_named_sequence} {
 
 "#,
         }
+        reject_verify scf_rule_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1) -> f32, sym_name = "if_yield"}> ({
+  ^bb0(%arg7: i1):
+    %11 = "scf.if"(%arg7) ({
+      %14 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+      %15 = "math.sqrt"(%14) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+    }, {
+      %12 = "arith.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+      %13 = "math.exp"(%12) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "scf.yield"(%13) : (f32) -> ()
+    }) : (i1) -> f32
+    "func.return"(%11) : (f32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (i32, i32) -> i32, sym_name = "while"}> ({
+  ^bb0(%arg3: i32, %arg4: i32):
+    %7 = "arith.constant"() <{value = 2 : i32}> : () -> i32
+    %8 = "scf.while"(%arg3) ({
+    ^bb0(%arg6: i32):
+      %10 = "arith.cmpi"(%arg6, %arg4) <{predicate = 2 : i64}> : (i32, i32) -> i1
+      "scf.condition"(%10, %arg6) : (i1, i32) -> ()
+    }, {
+    ^bb0(%arg5: i32):
+      %9 = "arith.muli"(%arg5, %7) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      "scf.yield"(%9) : (i32) -> ()
+    }) : (i32) -> i32
+    "func.return"(%8) : (i32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "for"}> ({
+    %0 = "arith.constant"() <{value = 4 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 42 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 2 : index}> : () -> index
+    %3 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %4 = "arith.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+    %5:2 = "scf.for"(%0, %1, %2, %3, %4) ({
+    ^bb0(%arg0: index, %arg1: f32, %arg2: f32):
+      %6 = "arith.addf"(%arg1, %arg1) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "scf.yield"(%6, %6) : (f32, f32) -> ()
+    }) : (index, index, index, f32, f32) -> (f32, f32)
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"block with no terminator, has %4 = "math.sqrt"(%3) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32"#,
+        }
+        reject_verify scf_rule_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1) -> f32, sym_name = "if_yield"}> ({
+  ^bb0(%arg7: i1):
+    "scf.yield"(%15) : (f32) -> ()
+    %11 = "scf.if"(%arg7) ({
+      %14 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+      %15 = "math.sqrt"(%14) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+    }, {
+      %12 = "arith.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+      %13 = "math.exp"(%12) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "scf.yield"(%13) : (f32) -> ()
+    }) : (i1) -> f32
+    "func.return"(%11) : (f32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (i32, i32) -> i32, sym_name = "while"}> ({
+  ^bb0(%arg3: i32, %arg4: i32):
+    %7 = "arith.constant"() <{value = 2 : i32}> : () -> i32
+    %8 = "scf.while"(%arg3) ({
+    ^bb0(%arg6: i32):
+      %10 = "arith.cmpi"(%arg6, %arg4) <{predicate = 2 : i64}> : (i32, i32) -> i1
+      "scf.condition"(%10, %arg6) : (i1, i32) -> ()
+    }, {
+    ^bb0(%arg5: i32):
+      %9 = "arith.muli"(%arg5, %7) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      "scf.yield"(%9) : (i32) -> ()
+    }) : (i32) -> i32
+    "func.return"(%8) : (i32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "for"}> ({
+    %0 = "arith.constant"() <{value = 4 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 42 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 2 : index}> : () -> index
+    %3 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %4 = "arith.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+    %5:2 = "scf.for"(%0, %1, %2, %3, %4) ({
+    ^bb0(%arg0: index, %arg1: f32, %arg2: f32):
+      %6 = "arith.addf"(%arg1, %arg1) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "scf.yield"(%6, %6) : (f32, f32) -> ()
+    }) : (index, index, index, f32, f32) -> (f32, f32)
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'scf.yield' op expects parent op to be one of 'scf.execute_region, scf.for, scf.if, scf.index_switch, scf.while'"#,
+        }
+        reject_verify scf_rule_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1) -> f32, sym_name = "if_yield"}> ({
+  ^bb0(%arg7: i1):
+    %11 = "scf.if"(%arg7) ({
+      %14 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+      %15 = "math.sqrt"(%14) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "scf.yield"(%15) : (f32) -> ()
+    }, {
+      %12 = "arith.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+      %13 = "math.exp"(%12) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "scf.yield"(%13) : (f32) -> ()
+    }) : (i1) -> f32
+    "func.return"(%11) : (f32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (i32, i32) -> i32, sym_name = "while"}> ({
+  ^bb0(%arg3: i32, %arg4: i32):
+    %7 = "arith.constant"() <{value = 2 : i32}> : () -> i32
+    %8 = "scf.while"(%arg3) ({
+    ^bb0(%arg6: i32):
+      %10 = "arith.cmpi"(%arg6, %arg4) <{predicate = 2 : i64}> : (i32, i32) -> i1
+    }, {
+    ^bb0(%arg5: i32):
+      %9 = "arith.muli"(%arg5, %7) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      "scf.yield"(%9) : (i32) -> ()
+    }) : (i32) -> i32
+    "func.return"(%8) : (i32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "for"}> ({
+    %0 = "arith.constant"() <{value = 4 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 42 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 2 : index}> : () -> index
+    %3 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %4 = "arith.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+    %5:2 = "scf.for"(%0, %1, %2, %3, %4) ({
+    ^bb0(%arg0: index, %arg1: f32, %arg2: f32):
+      %6 = "arith.addf"(%arg1, %arg1) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "scf.yield"(%6, %6) : (f32, f32) -> ()
+    }) : (index, index, index, f32, f32) -> (f32, f32)
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'scf.while' op expects the 'before' region to terminate with 'scf.condition'"#,
+        }
+        reject_verify scf_rule_cover_3 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i1) -> f32, sym_name = "if_yield"}> ({
+  ^bb0(%arg7: i1):
+    %11 = "scf.if"(%arg7) ({
+      %14 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+      %15 = "math.sqrt"(%14) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "scf.yield"(%15) : (f32) -> ()
+    }, {
+      %12 = "arith.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+      %13 = "math.exp"(%12) <{fastmath = #arith.fastmath<none>}> : (f32) -> f32
+      "scf.yield"(%13) : (f32) -> ()
+    }) : (i1) -> f32
+    "func.return"(%11) : (f32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (i32, i32) -> i32, sym_name = "while"}> ({
+  ^bb0(%arg3: i32, %arg4: i32):
+    %7 = "arith.constant"() <{value = 2 : i32}> : () -> i32
+    "scf.condition"(%10, %arg6) : (i1, i32) -> ()
+    %8 = "scf.while"(%arg3) ({
+    ^bb0(%arg6: i32):
+      %10 = "arith.cmpi"(%arg6, %arg4) <{predicate = 2 : i64}> : (i32, i32) -> i1
+    }, {
+    ^bb0(%arg5: i32):
+      %9 = "arith.muli"(%arg5, %7) <{overflowFlags = #arith.overflow<none>}> : (i32, i32) -> i32
+      "scf.yield"(%9) : (i32) -> ()
+    }) : (i32) -> i32
+    "func.return"(%8) : (i32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "for"}> ({
+    %0 = "arith.constant"() <{value = 4 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 42 : index}> : () -> index
+    %2 = "arith.constant"() <{value = 2 : index}> : () -> index
+    %3 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %4 = "arith.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+    %5:2 = "scf.for"(%0, %1, %2, %3, %4) ({
+    ^bb0(%arg0: index, %arg1: f32, %arg2: f32):
+      %6 = "arith.addf"(%arg1, %arg1) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      "scf.yield"(%6, %6) : (f32, f32) -> ()
+    }) : (index, index, index, f32, f32) -> (f32, f32)
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'scf.condition' op expects parent op 'scf.while'"#,
+        }
+        reject_verify scf_rule_cover_4 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index, i1) -> i32, sym_name = "parallel_if_store"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index, %arg3: i1):
+    %0 = "arith.constant"() <{value = 5 : i32}> : () -> i32
+    %1 = "arith.constant"() <{value = 7 : i32}> : () -> i32
+    %2 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i32>
+    "memref.store"(%0, %2) : (i32, memref<i32>) -> ()
+    "scf.parallel"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 1, 1, 1, 0>}> ({
+    ^bb0(%arg4: index):
+      "scf.if"(%arg3) ({
+        "memref.store"(%1, %2) : (i32, memref<i32>) -> ()
+        "scf.yield"() : () -> ()
+      }, {
+      }) : (i1) -> ()
+    }) : (index, index, index) -> ()
+    %3 = "memref.load"(%2) : (memref<i32>) -> i32
+    "func.return"(%3) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'scf.parallel' op expects body to terminate with 'scf.reduce'"#,
+        }
+        reject_verify scf_rule_cover_5 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index, i1) -> i32, sym_name = "parallel_if_store"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index, %arg3: i1):
+    %0 = "arith.constant"() <{value = 5 : i32}> : () -> i32
+    %1 = "arith.constant"() <{value = 7 : i32}> : () -> i32
+    %2 = "memref.alloca"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<i32>
+    "memref.store"(%0, %2) : (i32, memref<i32>) -> ()
+    "scf.reduce"() : () -> ()
+    "scf.parallel"(%arg0, %arg1, %arg2) <{operandSegmentSizes = array<i32: 1, 1, 1, 0>}> ({
+    ^bb0(%arg4: index):
+      "scf.if"(%arg3) ({
+        "memref.store"(%1, %2) : (i32, memref<i32>) -> ()
+        "scf.yield"() : () -> ()
+      }, {
+      }) : (i1) -> ()
+    }) : (index, index, index) -> ()
+    %3 = "memref.load"(%2) : (memref<i32>) -> i32
+    "func.return"(%3) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'scf.reduce' op expects parent op 'scf.parallel'"#,
+        }
+        reject_verify scf_rule_cover_6 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, index, index, index, index) -> (), sym_name = "reduction1"}> ({
+  ^bb0(%arg0: index, %arg1: index, %arg2: index, %arg3: index, %arg4: index):
+    %0 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %1 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %2 = "scf.parallel"(%arg0, %arg1, %arg2, %arg3, %arg4, %0, %1) <{operandSegmentSizes = array<i32: 2, 2, 2, 1>}> ({
+    ^bb0(%arg5: index, %arg6: index):
+      %3 = "arith.constant"() <{value = 1.000000e+00 : f32}> : () -> f32
+      "scf.reduce"(%3) ({
+      ^bb0(%arg7: f32, %arg8: f32):
+        %4 = "arith.addf"(%arg7, %arg8) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32
+      }) : (f32) -> ()
+    }) : (index, index, index, index, index, index, f32) -> f32
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"block with no terminator, has %4 = "arith.addf"(%arg7, %arg8) <{fastmath = #arith.fastmath<none>}> : (f32, f32) -> f32"#,
+        }
     }
 }

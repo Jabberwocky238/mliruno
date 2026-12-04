@@ -2495,5 +2495,74 @@ wasmssa.memory exported @mem2 !wasmssa<limit[0:65536]>
 
 "#,
         }
+        reject_verify wasmssa_rule_cover_0 {
+            input: r#""builtin.module"() ({
+  "wasmssa.func"() <{exported, functionType = () -> f32, sym_name = "func_0"}> ({
+    %9 = "wasmssa.local"() <{type = f32}> : () -> !wasmssa<local ref to f32>
+    %10 = "wasmssa.local"() <{type = f32}> : () -> !wasmssa<local ref to f32>
+    %11 = "wasmssa.const"() <{value = 8.000000e+00 : f32}> : () -> f32
+    "wasmssa.local_set"(%9, %11) : (!wasmssa<local ref to f32>, f32) -> ()
+    %12 = "wasmssa.local_get"(%9) : (!wasmssa<local ref to f32>) -> f32
+    %13 = "wasmssa.const"() <{value = 1.200000e+01 : f32}> : () -> f32
+    %14 = "wasmssa.local_tee"(%10, %13) : (!wasmssa<local ref to f32>, f32) -> f32
+    %15 = "wasmssa.add"(%12, %14) : (f32, f32) -> f32
+  }) : () -> ()
+  "wasmssa.func"() <{exported, functionType = () -> i32, sym_name = "func_1"}> ({
+    %2 = "wasmssa.local"() <{type = i32}> : () -> !wasmssa<local ref to i32>
+    %3 = "wasmssa.local"() <{type = i32}> : () -> !wasmssa<local ref to i32>
+    %4 = "wasmssa.const"() <{value = 8 : i32}> : () -> i32
+    "wasmssa.local_set"(%2, %4) : (!wasmssa<local ref to i32>, i32) -> ()
+    %5 = "wasmssa.local_get"(%2) : (!wasmssa<local ref to i32>) -> i32
+    %6 = "wasmssa.const"() <{value = 12 : i32}> : () -> i32
+    %7 = "wasmssa.local_tee"(%3, %6) : (!wasmssa<local ref to i32>, i32) -> i32
+    %8 = "wasmssa.add"(%5, %7) : (i32, i32) -> i32
+    "wasmssa.return"(%8) : (i32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{exported, functionType = (i32) -> i32, sym_name = "func_2"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to i32>):
+    %0 = "wasmssa.const"() <{value = 3 : i32}> : () -> i32
+    "wasmssa.local_set"(%arg0, %0) : (!wasmssa<local ref to i32>, i32) -> ()
+    %1 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to i32>) -> i32
+    "wasmssa.return"(%1) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"block with no terminator, has %6 = "wasmssa.add"(%3, %5) : (f32, f32) -> f32"#,
+        }
+        reject_verify wasmssa_rule_cover_1 {
+            input: r#""builtin.module"() ({
+  "wasmssa.func"() <{functionType = (i32) -> i32, sym_name = "func_0"}> ({
+  ^bb0(%arg1: !wasmssa<local ref to i32>):
+    %5 = "wasmssa.local_get"(%arg1) : (!wasmssa<local ref to i32>) -> i32
+    "wasmssa.if"(%5)[^bb1] ({
+      %8 = "wasmssa.const"() <{value = 5.000000e-01 : f32}> : () -> f32
+    }, {
+      %7 = "wasmssa.const"() <{value = 2.500000e-01 : f32}> : () -> f32
+      "wasmssa.block_return"(%7) : (f32) -> ()
+    }) : (i32) -> ()
+  ^bb1(%6: f32):  // pred: ^bb0
+    "wasmssa.return"(%6) : (f32) -> ()
+  }) : () -> ()
+  "wasmssa.func"() <{functionType = (i32) -> i32, sym_name = "func_1"}> ({
+  ^bb0(%arg0: !wasmssa<local ref to i32>):
+    %0 = "wasmssa.local_get"(%arg0) : (!wasmssa<local ref to i32>) -> i32
+    %1 = "wasmssa.local"() <{type = i32}> : () -> !wasmssa<local ref to i32>
+    %2 = "wasmssa.const"() <{value = 0 : i64}> : () -> i64
+    "wasmssa.if"(%0)[^bb1] ({
+      %4 = "wasmssa.const"() <{value = 1 : i32}> : () -> i32
+      "wasmssa.local_set"(%1, %4) : (!wasmssa<local ref to i32>, i32) -> ()
+      "wasmssa.block_return"() : () -> ()
+    }, {
+    }) : (i32) -> ()
+  ^bb1:  // pred: ^bb0
+    %3 = "wasmssa.local_get"(%1) : (!wasmssa<local ref to i32>) -> i32
+    "wasmssa.return"(%3) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"block with no terminator, has %3 = "wasmssa.const"() <{value = 5.000000e-01 : f32}> : () -> f32"#,
+        }
     }
 }

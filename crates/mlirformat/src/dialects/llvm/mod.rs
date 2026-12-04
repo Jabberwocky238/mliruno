@@ -9173,5 +9173,119 @@ func.func @vector_interleave2(%vec1: vector<[4]xf16>, %vec2 : vector<[4]xf16>) {
 
 "#,
         }
+        reject_verify llvm_rule_cover_0 {
+            input: r#""builtin.module"() ({
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void ()>, linkage = #llvm.linkage<external>, sym_name = "_QQmain", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.constant"() <{value = 0 : index}> : () -> i64
+    %1 = "llvm.mlir.constant"() <{value = 5 : index}> : () -> i64
+    %2 = "llvm.mlir.constant"() <{value = 1 : index}> : () -> i64
+    %3 = "llvm.mlir.constant"() <{value = 1 : i64}> : () -> i64
+    %4 = "llvm.alloca"(%3) <{elem_type = i32}> : (i64) -> !llvm.ptr
+    "omp.taskgroup"() <{operandSegmentSizes = array<i32: 0, 0, 0>}> ({
+      %5 = "llvm.trunc"(%2) <{overflowFlags = 0 : i32}> : (i64) -> i32
+      "llvm.br"(%5, %1)[^bb1] : (i32, i64) -> ()
+    ^bb1(%6: i32, %7: i64):  // 2 preds: ^bb0, ^bb2
+      %8 = "llvm.icmp"(%7, %0) <{predicate = 4 : i64}> : (i64, i64) -> i1
+      "llvm.cond_br"(%8)[^bb2, ^bb3] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+    ^bb2:  // pred: ^bb1
+      "llvm.store"(%6, %4) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+      "omp.task"() <{operandSegmentSizes = array<i32: 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0>}> ({
+        "llvm.call"(%4) <{CConv = #llvm.cconv<ccc>, TailCallKind = #llvm.tailcallkind<none>, callee = @_QFPdo_work, fastmathFlags = #llvm.fastmath<none>, op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: 1, 0>}> : (!llvm.ptr) -> ()
+        "omp.terminator"() : () -> ()
+      }) : () -> ()
+      %9 = "llvm.load"(%4) <{ordering = 0 : i64}> : (!llvm.ptr) -> i32
+      %10 = "llvm.add"(%9, %5) <{overflowFlags = 0 : i32}> : (i32, i32) -> i32
+      %11 = "llvm.sub"(%7, %2) <{overflowFlags = 0 : i32}> : (i64, i64) -> i64
+      "llvm.br"(%10, %11)[^bb1] : (i32, i64) -> ()
+    ^bb3:  // pred: ^bb1
+      "llvm.store"(%6, %4) <{ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+      "omp.terminator"() : () -> ()
+    }) : () -> ()
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, arg_attrs = [{fir.bindc_name = "i"}], function_type = !llvm.func<void (ptr)>, linkage = #llvm.linkage<external>, sym_name = "_QFPdo_work", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    "llvm.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"block with no terminator, has "#,
+        }
+        reject_verify llvm_rule_cover_1 {
+            input: r#"#di_file = #llvm.di_file<"foo.mlir" in "/foo/">
+#di_label = #llvm.di_label<scope = #di_file>
+#di_local_variable = #llvm.di_local_variable<scope = #di_file>
+"builtin.module"() ({
+  "func.func"() <{function_type = (!llvm.ptr) -> i32, sym_name = "inner_func_inlinable"}> ({
+  ^bb0(%arg1: !llvm.ptr):
+    %1 = "llvm.mlir.constant"() <{value = 42 : i32}> : () -> i32
+    %2 = "llvm.intr.stacksave"() : () -> !llvm.ptr
+    "llvm.store"(%1, %arg1) <{alignment = 8 : i64, ordering = 0 : i64}> : (i32, !llvm.ptr) -> ()
+    %3 = "llvm.load"(%arg1) <{alignment = 8 : i64, ordering = 0 : i64}> : (!llvm.ptr) -> i32
+    "llvm.intr.dbg.value"(%1) <{locationExpr = #llvm.di_expression<>, varInfo = #di_local_variable}> : (i32) -> ()
+    "llvm.intr.dbg.declare"(%arg1) <{locationExpr = #llvm.di_expression<>, varInfo = #di_local_variable}> : (!llvm.ptr) -> ()
+    "llvm.intr.dbg.label"() <{label = #di_label}> : () -> ()
+    %4 = "llvm.mlir.constant"() <{value = 43 : i8}> : () -> i8
+    %5 = "llvm.mlir.constant"() <{value = true}> : () -> i1
+    "llvm.intr.memset"(%arg1, %4, %1) <{isVolatile = true}> : (!llvm.ptr, i8, i32) -> ()
+    "llvm.intr.memmove"(%arg1, %arg1, %1) <{isVolatile = true}> : (!llvm.ptr, !llvm.ptr, i32) -> ()
+    "llvm.intr.memcpy"(%arg1, %arg1, %1) <{isVolatile = true}> : (!llvm.ptr, !llvm.ptr, i32) -> ()
+    "llvm.intr.assume"(%5) <{op_bundle_sizes = array<i32>}> : (i1) -> ()
+    "llvm.fence"() <{ordering = 5 : i64}> : () -> ()
+    %6 = "llvm.atomicrmw"(%arg1, %1) <{bin_op = 1 : i64, ordering = 2 : i64}> : (!llvm.ptr, i32) -> i32
+    %7 = "llvm.cmpxchg"(%arg1, %1, %3) <{failure_ordering = 2 : i64, success_ordering = 6 : i64}> : (!llvm.ptr, i32, i32) -> !llvm.struct<(i32, i1)>
+    "llvm.inline_asm"() <{asm_string = "foo", constraints = "bar", has_side_effects, tail_call_kind = #llvm.tailcallkind<none>}> : () -> ()
+    "llvm.cond_br"(%5)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+  ^bb1:  // pred: ^bb0
+  ^bb2:  // pred: ^bb0
+    "llvm.intr.stackrestore"(%2) : (!llvm.ptr) -> ()
+    %8 = "llvm.call_intrinsic"() <{fastmathFlags = #llvm.fastmath<none>, intrin = "llvm.x86.sse41.round.ss", op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: 0, 0>}> : () -> vector<8xf32>
+    "func.return"(%3) : (i32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (!llvm.ptr) -> i32, sym_name = "test_inline"}> ({
+  ^bb0(%arg0: !llvm.ptr):
+    %0 = "func.call"(%arg0) <{callee = @inner_func_inlinable}> : (!llvm.ptr) -> i32
+    "func.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"empty block: expect at least a terminator"#,
+        }
+        reject_verify llvm_rule_cover_2 {
+            input: r#""builtin.module"() ({
+  "llvm.mlir.global"() <{addr_space = 0 : i32, constant, global_type = !llvm.ptr, linkage = #llvm.linkage<external>, sym_name = "_ZTIi", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<struct<(i32, f64, i32)> (i32)>, linkage = #llvm.linkage<external>, sym_name = "foo", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<void (ptr, ptr, ptr)>, linkage = #llvm.linkage<external>, sym_name = "bar", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 (...)>, linkage = #llvm.linkage<external>, sym_name = "__gxx_personality_v0", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+  }) : () -> ()
+  "llvm.func"() <{CConv = #llvm.cconv<ccc>, function_type = !llvm.func<i32 ()>, linkage = #llvm.linkage<external>, personality = @__gxx_personality_v0, sym_name = "invokeLandingpad", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %0 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    %1 = "llvm.mlir.constant"() <{value = 3 : i32}> : () -> i32
+    %2 = "llvm.mlir.constant"() <{value = "\01"}> : () -> !llvm.array<1 x i8>
+    %3 = "llvm.mlir.zero"() : () -> !llvm.ptr
+    %4 = "llvm.mlir.zero"() : () -> !llvm.ptr
+    %5 = "llvm.mlir.addressof"() <{global_name = @_ZTIi}> : () -> !llvm.ptr
+    %6 = "llvm.mlir.constant"() <{value = 1 : i32}> : () -> i32
+    %7 = "llvm.alloca"(%6) <{elem_type = i8}> : (i32) -> !llvm.ptr
+    %8 = "llvm.invoke"(%6)[^bb2, ^bb1] <{CConv = #llvm.cconv<ccc>, callee = @foo, op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: 1, 0, 0, 0>}> : (i32) -> !llvm.struct<(i32, f64, i32)>
+  ^bb1:  // 2 preds: ^bb0, ^bb3
+    %9 = "llvm.landingpad"(%3, %5, %2) <{cleanup}> : (!llvm.ptr, !llvm.ptr, !llvm.array<1 x i8>) -> !llvm.struct<(ptr, i32)>
+    %10 = "llvm.intr.eh.typeid.for"(%5) : (!llvm.ptr) -> i32
+  ^bb2:  // 2 preds: ^bb0, ^bb3
+    "llvm.return"(%6) : (i32) -> ()
+  ^bb3:  // no predecessors
+    "llvm.invoke"(%7, %5, %4)[^bb2, ^bb1] <{CConv = #llvm.cconv<ccc>, callee = @bar, op_bundle_sizes = array<i32>, operandSegmentSizes = array<i32: 3, 0, 0, 0>}> : (!llvm.ptr, !llvm.ptr, !llvm.ptr) -> ()
+  ^bb4:  // no predecessors
+    "llvm.return"(%0) : (i32) -> ()
+  }) : () -> ()
+}) {test.name = "Invoke call"} : () -> ()
+
+"#,
+            error: r#"block with no terminator, has %10 = "llvm.intr.eh.typeid.for"(%5) : (!llvm.ptr) -> i32"#,
+        }
     }
 }

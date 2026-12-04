@@ -3617,5 +3617,91 @@ acc.set default_async(%i32Value : i32)
 
 "#,
         }
+        reject_verify acc_rule_cover_0 {
+            input: r#""builtin.module"() ({
+  "llvm.mlir.global"() <{addr_space = 0 : i32, global_type = i32, linkage = #llvm.linkage<external>, sym_name = "globalvar", unnamed_addr = 0 : i64, visibility_ = 0 : i64}> ({
+    %5 = "llvm.mlir.constant"() <{value = 0 : i32}> : () -> i32
+    "llvm.return"(%5) : (i32) -> ()
+  }) {acc.declare = #acc.declare<dataClause = acc_create>} : () -> ()
+  "acc.global_ctor"() <{sym_name = "acc_constructor"}> ({
+    %2 = "llvm.mlir.addressof"() <{global_name = @globalvar}> {acc.declare = #acc.declare<dataClause = acc_create>} : () -> !llvm.ptr
+    %3 = "acc.create"(%2) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (!llvm.ptr) -> !llvm.ptr
+    %4 = "acc.declare_enter"(%3) : (!llvm.ptr) -> !acc.declare_token
+  }) : () -> ()
+  "acc.global_dtor"() <{sym_name = "acc_destructor"}> ({
+    %0 = "llvm.mlir.addressof"() <{global_name = @globalvar}> {acc.declare = #acc.declare<dataClause = acc_create>} : () -> !llvm.ptr
+    %1 = "acc.getdeviceptr"(%0) <{dataClause = #acc<data_clause acc_create>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = i32}> : (!llvm.ptr) -> !llvm.ptr
+    "acc.declare_exit"(%1) <{operandSegmentSizes = array<i32: 0, 1>}> : (!llvm.ptr) -> ()
+    "acc.delete"(%1) <{dataClause = #acc<data_clause acc_delete>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0>, structured = true}> : (!llvm.ptr) -> ()
+    "acc.terminator"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"block with no terminator, has %2 = "acc.declare_enter"(%1) : (!llvm.ptr) -> !acc.declare_token"#,
+        }
+        reject_verify acc_rule_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<64xf32>) -> (), sym_name = "privatize_inside_compute_region"}> ({
+  ^bb0(%arg0: memref<64xf32>):
+    %0 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<64xf32>) -> memref<64xf32>
+    "acc.kernel_environment"(%0) <{operandSegmentSizes = array<i32: 1, 0, 0, 0>}> ({
+      %1 = "arith.constant"() <{value = 64 : index}> : () -> index
+      %2 = "acc.par_width"(%1) <{par_dim = #acc.par_dim<thread_x>}> : (index) -> index
+      "acc.compute_region"(%2, %0) <{operandSegmentSizes = array<i32: 1, 1, 0>, origin = "acc.parallel"}> ({
+      ^bb0(%arg1: index, %arg2: memref<64xf32>):
+        %3 = "acc.privatize"() <{par_dims = #acc<par_dims[thread_x]>}> : () -> !acc.private_type<memref<f32>>
+        %4 = "arith.constant"() <{value = 0 : index}> : () -> index
+        %5 = "arith.constant"() <{value = 1 : index}> : () -> index
+        %6 = "arith.constant"() <{value = 64 : index}> : () -> index
+        "scf.parallel"(%4, %6, %5) <{operandSegmentSizes = array<i32: 1, 1, 1, 0>}> ({
+        ^bb0(%arg3: index):
+          %7 = "acc.private_local"(%3) : (!acc.private_type<memref<f32>>) -> memref<f32>
+          %8 = "memref.load"(%arg2, %arg3) : (memref<64xf32>, index) -> f32
+          "memref.store"(%8, %7) : (f32, memref<f32>) -> ()
+          "scf.reduce"() : () -> ()
+        }) {acc.par_dims = #acc<par_dims[thread_x]>} : (index, index, index) -> ()
+      }) : (index, memref<64xf32>) -> ()
+    }) : (memref<64xf32>) -> ()
+    "acc.delete"(%0) <{dataClause = #acc<data_clause acc_delete>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0>, structured = true}> : (memref<64xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"block with no terminator, has "#,
+        }
+        reject_verify acc_rule_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (memref<64xf32>) -> (), sym_name = "privatize_inside_compute_region"}> ({
+  ^bb0(%arg0: memref<64xf32>):
+    %0 = "acc.copyin"(%arg0) <{dataClause = #acc<data_clause acc_copyin>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0, 0>, structured = true, varType = f32}> : (memref<64xf32>) -> memref<64xf32>
+    "acc.kernel_environment"(%0) <{operandSegmentSizes = array<i32: 1, 0, 0, 0>}> ({
+      %1 = "arith.constant"() <{value = 64 : index}> : () -> index
+      %2 = "acc.par_width"(%1) <{par_dim = #acc.par_dim<thread_x>}> : (index) -> index
+      "acc.yield"() : () -> ()
+      "acc.compute_region"(%2, %0) <{operandSegmentSizes = array<i32: 1, 1, 0>, origin = "acc.parallel"}> ({
+      ^bb0(%arg1: index, %arg2: memref<64xf32>):
+        %3 = "acc.privatize"() <{par_dims = #acc<par_dims[thread_x]>}> : () -> !acc.private_type<memref<f32>>
+        %4 = "arith.constant"() <{value = 0 : index}> : () -> index
+        %5 = "arith.constant"() <{value = 1 : index}> : () -> index
+        %6 = "arith.constant"() <{value = 64 : index}> : () -> index
+        "scf.parallel"(%4, %6, %5) <{operandSegmentSizes = array<i32: 1, 1, 1, 0>}> ({
+        ^bb0(%arg3: index):
+          %7 = "acc.private_local"(%3) : (!acc.private_type<memref<f32>>) -> memref<f32>
+          %8 = "memref.load"(%arg2, %arg3) : (memref<64xf32>, index) -> f32
+          "memref.store"(%8, %7) : (f32, memref<f32>) -> ()
+          "scf.reduce"() : () -> ()
+        }) {acc.par_dims = #acc<par_dims[thread_x]>} : (index, index, index) -> ()
+      }) : (index, memref<64xf32>) -> ()
+    }) : (memref<64xf32>) -> ()
+    "acc.delete"(%0) <{dataClause = #acc<data_clause acc_delete>, implicit = false, modifiers = #acc<data_clause_modifier none>, operandSegmentSizes = array<i32: 1, 0, 0>, structured = true}> : (memref<64xf32>) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'acc.yield' op expects parent op to be one of 'acc.firstprivate.recipe, acc.loop, acc.parallel, acc.private.recipe, acc.reduction.recipe, acc.reduction_init, acc.reduction_combine_region, acc.serial, acc.atomic.update, acc.compute_region'"#,
+        }
     }
 }

@@ -12459,5 +12459,416 @@ func.func @inbounds_ptr_access_chain1(%arg0: !spirv.ptr<f32, CrossWorkgroup>, %a
 
 "#,
         }
+        reject_verify spirv_rule_cover_0 {
+            input: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.GlobalVariable"() <{binding = 0 : i32, descriptor_set = 0 : i32, sym_name = "arg_0", type = !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>}> : () -> ()
+    "spirv.GlobalVariable"() <{binding = 1 : i32, descriptor_set = 0 : i32, sym_name = "arg_1", type = !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>}> : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> (), sym_name = "inline_into_selection_region"}> ({
+      %1 = "spirv.Constant"() <{value = 0 : i32}> : () -> i32
+      %2 = "spirv.mlir.addressof"() <{variable = @arg_0}> : () -> !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>
+      %3 = "spirv.mlir.addressof"() <{variable = @arg_1}> : () -> !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>
+      %4 = "spirv.AccessChain"(%2, %1) : (!spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>, i32) -> !spirv.ptr<i32, StorageBuffer>
+      %5 = "spirv.Load"(%4) : (!spirv.ptr<i32, StorageBuffer>) -> i32
+      %6 = "spirv.SGreaterThan"(%5, %1) : (i32, i32) -> i1
+      "spirv.mlir.selection"() <{selection_control = #spirv.selection_control<None>}> ({
+        "spirv.BranchConditional"(%6)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+      ^bb1:  // pred: ^bb0
+        %7 = "spirv.AccessChain"(%3, %1) : (!spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>, i32) -> !spirv.ptr<i32, StorageBuffer>
+        "spirv.FunctionCall"(%5, %7) <{callee = @atomic_add}> : (i32, !spirv.ptr<i32, StorageBuffer>) -> ()
+        "spirv.Branch"()[^bb2] : () -> ()
+      ^bb2:  // 2 preds: ^bb0, ^bb1
+      }) : () -> ()
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i32, !spirv.ptr<i32, StorageBuffer>) -> (), sym_name = "atomic_add"}> ({
+    ^bb0(%arg0: i32, %arg1: !spirv.ptr<i32, StorageBuffer>):
+      %0 = "spirv.AtomicIAdd"(%arg1, %arg0) <{memory_scope = #spirv.scope<Device>, semantics = #spirv.memory_semantics<AcquireRelease>}> : (!spirv.ptr<i32, StorageBuffer>, i32) -> i32
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+    "spirv.EntryPoint"() <{execution_model = #spirv.execution_model<GLCompute>, fn = @inline_into_selection_region, interface = []}> : () -> ()
+    "spirv.ExecutionMode"() <{execution_mode = #spirv.execution_mode<LocalSize>, fn = @inline_into_selection_region, values = [32 : i32, 1 : i32, 1 : i32]}> : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"empty block: expect at least a terminator"#,
+        }
+        reject_verify spirv_rule_cover_1 {
+            input: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.GlobalVariable"() <{binding = 0 : i32, descriptor_set = 0 : i32, sym_name = "arg_0", type = !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>}> : () -> ()
+    "spirv.GlobalVariable"() <{binding = 1 : i32, descriptor_set = 0 : i32, sym_name = "arg_1", type = !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>}> : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> (), sym_name = "inline_into_selection_region"}> ({
+      %1 = "spirv.Constant"() <{value = 0 : i32}> : () -> i32
+      %2 = "spirv.mlir.addressof"() <{variable = @arg_0}> : () -> !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>
+      %3 = "spirv.mlir.addressof"() <{variable = @arg_1}> : () -> !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>
+      %4 = "spirv.AccessChain"(%2, %1) : (!spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>, i32) -> !spirv.ptr<i32, StorageBuffer>
+      %5 = "spirv.Load"(%4) : (!spirv.ptr<i32, StorageBuffer>) -> i32
+      %6 = "spirv.SGreaterThan"(%5, %1) : (i32, i32) -> i1
+      "spirv.mlir.merge"() : () -> ()
+      "spirv.mlir.selection"() <{selection_control = #spirv.selection_control<None>}> ({
+        "spirv.BranchConditional"(%6)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+      ^bb1:  // pred: ^bb0
+        %7 = "spirv.AccessChain"(%3, %1) : (!spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>, i32) -> !spirv.ptr<i32, StorageBuffer>
+        "spirv.FunctionCall"(%5, %7) <{callee = @atomic_add}> : (i32, !spirv.ptr<i32, StorageBuffer>) -> ()
+        "spirv.Branch"()[^bb2] : () -> ()
+      ^bb2:  // 2 preds: ^bb0, ^bb1
+      }) : () -> ()
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i32, !spirv.ptr<i32, StorageBuffer>) -> (), sym_name = "atomic_add"}> ({
+    ^bb0(%arg0: i32, %arg1: !spirv.ptr<i32, StorageBuffer>):
+      %0 = "spirv.AtomicIAdd"(%arg1, %arg0) <{memory_scope = #spirv.scope<Device>, semantics = #spirv.memory_semantics<AcquireRelease>}> : (!spirv.ptr<i32, StorageBuffer>, i32) -> i32
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+    "spirv.EntryPoint"() <{execution_model = #spirv.execution_model<GLCompute>, fn = @inline_into_selection_region, interface = []}> : () -> ()
+    "spirv.ExecutionMode"() <{execution_mode = #spirv.execution_mode<LocalSize>, fn = @inline_into_selection_region, values = [32 : i32, 1 : i32, 1 : i32]}> : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'spirv.mlir.merge' op expects parent op to be one of 'spirv.mlir.selection, spirv.mlir.loop'"#,
+        }
+        reject_verify spirv_rule_cover_2 {
+            input: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    "spirv.GlobalVariable"() <{binding = 0 : i32, descriptor_set = 0 : i32, sym_name = "arg_0", type = !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>}> : () -> ()
+    "spirv.GlobalVariable"() <{binding = 1 : i32, descriptor_set = 0 : i32, sym_name = "arg_1", type = !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>}> : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> (), sym_name = "inline_into_selection_region"}> ({
+      %1 = "spirv.Constant"() <{value = 0 : i32}> : () -> i32
+      %2 = "spirv.mlir.addressof"() <{variable = @arg_0}> : () -> !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>
+      %3 = "spirv.mlir.addressof"() <{variable = @arg_1}> : () -> !spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>
+      %4 = "spirv.AccessChain"(%2, %1) : (!spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>, i32) -> !spirv.ptr<i32, StorageBuffer>
+      %5 = "spirv.Load"(%4) : (!spirv.ptr<i32, StorageBuffer>) -> i32
+      %6 = "spirv.SGreaterThan"(%5, %1) : (i32, i32) -> i1
+      "spirv.mlir.selection"() <{selection_control = #spirv.selection_control<None>}> ({
+        "spirv.BranchConditional"(%6)[^bb1, ^bb2] <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (i1) -> ()
+      ^bb1:  // pred: ^bb0
+        %7 = "spirv.AccessChain"(%3, %1) : (!spirv.ptr<!spirv.struct<(i32 [0])>, StorageBuffer>, i32) -> !spirv.ptr<i32, StorageBuffer>
+        "spirv.FunctionCall"(%5, %7) <{callee = @atomic_add}> : (i32, !spirv.ptr<i32, StorageBuffer>) -> ()
+        "spirv.Branch"()[^bb2] : () -> ()
+      ^bb2:  // 2 preds: ^bb0, ^bb1
+        "spirv.mlir.merge"() : () -> ()
+      }) : () -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i32, !spirv.ptr<i32, StorageBuffer>) -> (), sym_name = "atomic_add"}> ({
+    ^bb0(%arg0: i32, %arg1: !spirv.ptr<i32, StorageBuffer>):
+      %0 = "spirv.AtomicIAdd"(%arg1, %arg0) <{memory_scope = #spirv.scope<Device>, semantics = #spirv.memory_semantics<AcquireRelease>}> : (!spirv.ptr<i32, StorageBuffer>, i32) -> i32
+      "spirv.Return"() : () -> ()
+    }) : () -> ()
+    "spirv.EntryPoint"() <{execution_model = #spirv.execution_model<GLCompute>, fn = @inline_into_selection_region, interface = []}> : () -> ()
+    "spirv.ExecutionMode"() <{execution_mode = #spirv.execution_mode<LocalSize>, fn = @inline_into_selection_region, values = [32 : i32, 1 : i32, 1 : i32]}> : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"block with no terminator, has "#,
+        }
+        reject_verify spirv_rule_cover_3 {
+            input: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>, vce_triple = #spirv.vce<v1.3, [Shader, Linkage, GroupNonUniformBallot, GroupNonUniformArithmetic, GroupNonUniformClustered, GroupNonUniformShuffle, GroupNonUniformShuffleRelative, GroupNonUniformVote, GroupNonUniformQuad], []>}> ({
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i1) -> vector<4xi32>, sym_name = "group_non_uniform_ballot"}> ({
+    ^bb0(%arg26: i1):
+      %25 = "spirv.GroupNonUniformBallot"(%arg26) <{execution_scope = #spirv.scope<Workgroup>}> : (i1) -> vector<4xi32>
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (f32) -> f32, sym_name = "group_non_uniform_broadcast"}> ({
+    ^bb0(%arg25: f32):
+      %23 = "spirv.Constant"() <{value = 1 : i32}> : () -> i32
+      %24 = "spirv.GroupNonUniformBroadcast"(%arg25, %23) <{execution_scope = #spirv.scope<Subgroup>}> : (f32, i32) -> f32
+      "spirv.ReturnValue"(%24) : (f32) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (f32) -> f32, sym_name = "group_non_uniform_broadcast_first"}> ({
+    ^bb0(%arg24: f32):
+      %22 = "spirv.GroupNonUniformBroadcastFirst"(%arg24) <{execution_scope = #spirv.scope<Subgroup>}> : (f32) -> f32
+      "spirv.ReturnValue"(%22) : (f32) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> i1, sym_name = "group_non_uniform_elect"}> ({
+      %21 = "spirv.GroupNonUniformElect"() <{execution_scope = #spirv.scope<Workgroup>}> : () -> i1
+      "spirv.ReturnValue"(%21) : (i1) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (f32) -> f32, sym_name = "group_non_uniform_fadd_reduce"}> ({
+    ^bb0(%arg23: f32):
+      %20 = "spirv.GroupNonUniformFAdd"(%arg23) <{execution_scope = #spirv.scope<Workgroup>, group_operation = #spirv.group_operation<Reduce>}> : (f32) -> f32
+      "spirv.ReturnValue"(%20) : (f32) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (f32) -> f32, sym_name = "group_non_uniform_fmax_reduce"}> ({
+    ^bb0(%arg22: f32):
+      %19 = "spirv.GroupNonUniformFMax"(%arg22) <{execution_scope = #spirv.scope<Workgroup>, group_operation = #spirv.group_operation<Reduce>}> : (f32) -> f32
+      "spirv.ReturnValue"(%19) : (f32) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (f32) -> f32, sym_name = "group_non_uniform_fmin_reduce"}> ({
+    ^bb0(%arg21: f32):
+      %18 = "spirv.GroupNonUniformFMin"(%arg21) <{execution_scope = #spirv.scope<Workgroup>, group_operation = #spirv.group_operation<Reduce>}> : (f32) -> f32
+      "spirv.ReturnValue"(%18) : (f32) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (f32) -> f32, sym_name = "group_non_uniform_fmul_reduce"}> ({
+    ^bb0(%arg20: f32):
+      %17 = "spirv.GroupNonUniformFMul"(%arg20) <{execution_scope = #spirv.scope<Workgroup>, group_operation = #spirv.group_operation<Reduce>}> : (f32) -> f32
+      "spirv.ReturnValue"(%17) : (f32) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i32) -> i32, sym_name = "group_non_uniform_iadd_reduce"}> ({
+    ^bb0(%arg19: i32):
+      %16 = "spirv.GroupNonUniformIAdd"(%arg19) <{execution_scope = #spirv.scope<Workgroup>, group_operation = #spirv.group_operation<Reduce>}> : (i32) -> i32
+      "spirv.ReturnValue"(%16) : (i32) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (vector<2xi32>) -> vector<2xi32>, sym_name = "group_non_uniform_iadd_clustered_reduce"}> ({
+    ^bb0(%arg18: vector<2xi32>):
+      %14 = "spirv.Constant"() <{value = 4 : i32}> : () -> i32
+      %15 = "spirv.GroupNonUniformIAdd"(%arg18, %14) <{execution_scope = #spirv.scope<Workgroup>, group_operation = #spirv.group_operation<ClusteredReduce>}> : (vector<2xi32>, i32) -> vector<2xi32>
+      "spirv.ReturnValue"(%15) : (vector<2xi32>) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i32) -> i32, sym_name = "group_non_uniform_imul_reduce"}> ({
+    ^bb0(%arg17: i32):
+      %13 = "spirv.GroupNonUniformIMul"(%arg17) <{execution_scope = #spirv.scope<Workgroup>, group_operation = #spirv.group_operation<Reduce>}> : (i32) -> i32
+      "spirv.ReturnValue"(%13) : (i32) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i32) -> i32, sym_name = "group_non_uniform_smax_reduce"}> ({
+    ^bb0(%arg16: i32):
+      %12 = "spirv.GroupNonUniformSMax"(%arg16) <{execution_scope = #spirv.scope<Workgroup>, group_operation = #spirv.group_operation<Reduce>}> : (i32) -> i32
+      "spirv.ReturnValue"(%12) : (i32) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i32) -> i32, sym_name = "group_non_uniform_smin_reduce"}> ({
+    ^bb0(%arg15: i32):
+      %11 = "spirv.GroupNonUniformSMin"(%arg15) <{execution_scope = #spirv.scope<Workgroup>, group_operation = #spirv.group_operation<Reduce>}> : (i32) -> i32
+      "spirv.ReturnValue"(%11) : (i32) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i32) -> i32, sym_name = "group_non_uniform_umax_reduce"}> ({
+    ^bb0(%arg14: i32):
+      %10 = "spirv.GroupNonUniformUMax"(%arg14) <{execution_scope = #spirv.scope<Workgroup>, group_operation = #spirv.group_operation<Reduce>}> : (i32) -> i32
+      "spirv.ReturnValue"(%10) : (i32) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i32) -> i32, sym_name = "group_non_uniform_umin_reduce"}> ({
+    ^bb0(%arg13: i32):
+      %9 = "spirv.GroupNonUniformUMin"(%arg13) <{execution_scope = #spirv.scope<Workgroup>, group_operation = #spirv.group_operation<Reduce>}> : (i32) -> i32
+      "spirv.ReturnValue"(%9) : (i32) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (f32, i32) -> f32, sym_name = "group_non_uniform_shuffle"}> ({
+    ^bb0(%arg11: f32, %arg12: i32):
+      %8 = "spirv.GroupNonUniformShuffle"(%arg11, %arg12) <{execution_scope = #spirv.scope<Subgroup>}> : (f32, i32) -> f32
+      "spirv.ReturnValue"(%8) : (f32) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (f32, i32) -> f32, sym_name = "group_non_uniform_shuffle_up"}> ({
+    ^bb0(%arg9: f32, %arg10: i32):
+      %7 = "spirv.GroupNonUniformShuffleUp"(%arg9, %arg10) <{execution_scope = #spirv.scope<Subgroup>}> : (f32, i32) -> f32
+      "spirv.ReturnValue"(%7) : (f32) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (f32, i32) -> f32, sym_name = "group_non_uniform_shuffle_down"}> ({
+    ^bb0(%arg7: f32, %arg8: i32):
+      %6 = "spirv.GroupNonUniformShuffleDown"(%arg7, %arg8) <{execution_scope = #spirv.scope<Subgroup>}> : (f32, i32) -> f32
+      "spirv.ReturnValue"(%6) : (f32) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (f32, i32) -> f32, sym_name = "group_non_uniform_shuffle_xor"}> ({
+    ^bb0(%arg5: f32, %arg6: i32):
+      %5 = "spirv.GroupNonUniformShuffleXor"(%arg5, %arg6) <{execution_scope = #spirv.scope<Subgroup>}> : (f32, i32) -> f32
+      "spirv.ReturnValue"(%5) : (f32) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i1) -> i1, sym_name = "group_non_uniform_all"}> ({
+    ^bb0(%arg4: i1):
+      %4 = "spirv.GroupNonUniformAll"(%arg4) <{execution_scope = #spirv.scope<Subgroup>}> : (i1) -> i1
+      "spirv.ReturnValue"(%4) : (i1) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (i1) -> i1, sym_name = "group_non_uniform_any"}> ({
+    ^bb0(%arg3: i1):
+      %3 = "spirv.GroupNonUniformAny"(%arg3) <{execution_scope = #spirv.scope<Subgroup>}> : (i1) -> i1
+      "spirv.ReturnValue"(%3) : (i1) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (vector<4xi32>) -> i1, sym_name = "group_non_uniform_all_equal"}> ({
+    ^bb0(%arg2: vector<4xi32>):
+      %2 = "spirv.GroupNonUniformAllEqual"(%arg2) <{execution_scope = #spirv.scope<Subgroup>}> : (vector<4xi32>) -> i1
+      "spirv.ReturnValue"(%2) : (i1) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (vector<4xf32>) -> vector<4xf32>, sym_name = "group_non_uniform_quad_swap_vec"}> ({
+    ^bb0(%arg1: vector<4xf32>):
+      %1 = "spirv.GroupNonUniformQuadSwap"(%arg1) <{direction = #spirv.quad_swap_direction<Vertical>, execution_scope = #spirv.scope<Subgroup>}> : (vector<4xf32>) -> vector<4xf32>
+      "spirv.ReturnValue"(%1) : (vector<4xf32>) -> ()
+    }) : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = (f32) -> f32, sym_name = "group_non_uniform_quad_swap_scalar"}> ({
+    ^bb0(%arg0: f32):
+      %0 = "spirv.GroupNonUniformQuadSwap"(%arg0) <{direction = #spirv.quad_swap_direction<Horizontal>, execution_scope = #spirv.scope<Subgroup>}> : (f32) -> f32
+      "spirv.ReturnValue"(%0) : (f32) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"block with no terminator, has %0 = "spirv.GroupNonUniformBallot"(%arg0) <{execution_scope = #spirv.scope<Workgroup>}> : (i1) -> vector<4xi32>"#,
+        }
+        reject_verify spirv_rule_cover_4 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (i32) -> i32, sym_name = "iadd"}> ({
+  ^bb0(%arg34: i32):
+    %22 = "spirv.IAdd"(%arg34, %arg34) : (i32, i32) -> i32
+    "func.return"(%22) : (i32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (!spirv.ptr<i32, Workgroup>, i32, i32) -> i32, sym_name = "atomic_compare_exchange_weak"}> ({
+  ^bb0(%arg31: !spirv.ptr<i32, Workgroup>, %arg32: i32, %arg33: i32):
+    %21 = "spirv.AtomicCompareExchangeWeak"(%arg31, %arg32, %arg33) <{equal_semantics = #spirv.memory_semantics<Release>, memory_scope = #spirv.scope<Workgroup>, unequal_semantics = #spirv.memory_semantics<Acquire>}> : (!spirv.ptr<i32, Workgroup>, i32, i32) -> i32
+    "func.return"(%21) : (i32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (i1) -> vector<4xi32>, sym_name = "subgroup_ballot"}> ({
+  ^bb0(%arg30: i1):
+    %20 = "spirv.GroupNonUniformBallot"(%arg30) <{execution_scope = #spirv.scope<Workgroup>}> : (i1) -> vector<4xi32>
+    "func.return"(%20) : (vector<4xi32>) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "module_logical_glsl450"}> ({
+    "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>}> ({
+    ^bb0:
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "module_physical_storage_buffer64_vulkan"}> ({
+    "spirv.module"() <{addressing_model = #spirv.addressing_model<PhysicalStorageBuffer64>, memory_model = #spirv.memory_model<Vulkan>}> ({
+    ^bb0:
+    }) : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (i32) -> i32, sym_name = "sdot_scalar_i32_i32"}> ({
+  ^bb0(%arg29: i32):
+    %19 = "spirv.SDot"(%arg29, %arg29) <{format = #spirv.packed_vector_format<PackedVectorFormat4x8Bit>}> : (i32, i32) -> i32
+    "func.return"(%19) : (i32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<4xi8>) -> i64, sym_name = "sdot_vector_4xi8_i64"}> ({
+  ^bb0(%arg28: vector<4xi8>):
+    %18 = "spirv.SDot"(%arg28, %arg28) : (vector<4xi8>, vector<4xi8>) -> i64
+    "func.return"(%18) : (i64) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<4xi16>) -> i64, sym_name = "sdot_vector_4xi16_i64"}> ({
+  ^bb0(%arg27: vector<4xi16>):
+    %17 = "spirv.SDot"(%arg27, %arg27) : (vector<4xi16>, vector<4xi16>) -> i64
+    "func.return"(%17) : (i64) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (i32) -> i32, sym_name = "sudot_scalar_i32_i32"}> ({
+  ^bb0(%arg26: i32):
+    %16 = "spirv.SUDot"(%arg26, %arg26) <{format = #spirv.packed_vector_format<PackedVectorFormat4x8Bit>}> : (i32, i32) -> i32
+    "func.return"(%16) : (i32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<4xi8>) -> i64, sym_name = "sudot_vector_4xi8_i64"}> ({
+  ^bb0(%arg25: vector<4xi8>):
+    %15 = "spirv.SUDot"(%arg25, %arg25) : (vector<4xi8>, vector<4xi8>) -> i64
+    "func.return"(%15) : (i64) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<4xi16>) -> i64, sym_name = "sudot_vector_4xi16_i64"}> ({
+  ^bb0(%arg24: vector<4xi16>):
+    %14 = "spirv.SUDot"(%arg24, %arg24) : (vector<4xi16>, vector<4xi16>) -> i64
+    "func.return"(%14) : (i64) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (i32) -> i32, sym_name = "udot_scalar_i32_i32"}> ({
+  ^bb0(%arg23: i32):
+    %13 = "spirv.UDot"(%arg23, %arg23) <{format = #spirv.packed_vector_format<PackedVectorFormat4x8Bit>}> : (i32, i32) -> i32
+    "func.return"(%13) : (i32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<4xi8>) -> i64, sym_name = "udot_vector_4xi8_i64"}> ({
+  ^bb0(%arg22: vector<4xi8>):
+    %12 = "spirv.UDot"(%arg22, %arg22) : (vector<4xi8>, vector<4xi8>) -> i64
+    "func.return"(%12) : (i64) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<4xi16>) -> i64, sym_name = "udot_vector_4xi16_i64"}> ({
+  ^bb0(%arg21: vector<4xi16>):
+    %11 = "spirv.UDot"(%arg21, %arg21) : (vector<4xi16>, vector<4xi16>) -> i64
+    "func.return"(%11) : (i64) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (i32) -> i32, sym_name = "sdot_acc_sat_scalar_i32_i32"}> ({
+  ^bb0(%arg20: i32):
+    %10 = "spirv.SDotAccSat"(%arg20, %arg20, %arg20) <{format = #spirv.packed_vector_format<PackedVectorFormat4x8Bit>}> : (i32, i32, i32) -> i32
+    "func.return"(%10) : (i32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<4xi8>, i64) -> i64, sym_name = "sdot_acc_sat_vector_4xi8_i64"}> ({
+  ^bb0(%arg18: vector<4xi8>, %arg19: i64):
+    %9 = "spirv.SDotAccSat"(%arg18, %arg18, %arg19) : (vector<4xi8>, vector<4xi8>, i64) -> i64
+    "func.return"(%9) : (i64) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<4xi16>, i64) -> i64, sym_name = "sdot_acc_sat_vector_4xi16_i64"}> ({
+  ^bb0(%arg16: vector<4xi16>, %arg17: i64):
+    %8 = "spirv.SDotAccSat"(%arg16, %arg16, %arg17) : (vector<4xi16>, vector<4xi16>, i64) -> i64
+    "func.return"(%8) : (i64) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (i32) -> i32, sym_name = "sudot_acc_sat_scalar_i32_i32"}> ({
+  ^bb0(%arg15: i32):
+    %7 = "spirv.SUDotAccSat"(%arg15, %arg15, %arg15) <{format = #spirv.packed_vector_format<PackedVectorFormat4x8Bit>}> : (i32, i32, i32) -> i32
+    "func.return"(%7) : (i32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<4xi8>, i64) -> i64, sym_name = "sudot_acc_sat_vector_4xi8_i64"}> ({
+  ^bb0(%arg13: vector<4xi8>, %arg14: i64):
+    %6 = "spirv.SUDotAccSat"(%arg13, %arg13, %arg14) : (vector<4xi8>, vector<4xi8>, i64) -> i64
+    "func.return"(%6) : (i64) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<4xi16>, i64) -> i64, sym_name = "sudot_acc_sat_vector_4xi16_i64"}> ({
+  ^bb0(%arg11: vector<4xi16>, %arg12: i64):
+    %5 = "spirv.SUDotAccSat"(%arg11, %arg11, %arg12) : (vector<4xi16>, vector<4xi16>, i64) -> i64
+    "func.return"(%5) : (i64) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (i32) -> i32, sym_name = "udot_acc_sat_scalar_i32_i32"}> ({
+  ^bb0(%arg10: i32):
+    %4 = "spirv.UDotAccSat"(%arg10, %arg10, %arg10) <{format = #spirv.packed_vector_format<PackedVectorFormat4x8Bit>}> : (i32, i32, i32) -> i32
+    "func.return"(%4) : (i32) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<4xi8>, i64) -> i64, sym_name = "udot_acc_sat_vector_4xi8_i64"}> ({
+  ^bb0(%arg8: vector<4xi8>, %arg9: i64):
+    %3 = "spirv.UDotAccSat"(%arg8, %arg8, %arg9) : (vector<4xi8>, vector<4xi8>, i64) -> i64
+    "func.return"(%3) : (i64) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<4xi16>, i64) -> i64, sym_name = "udot_acc_sat_vector_4xi16_i64"}> ({
+  ^bb0(%arg6: vector<4xi16>, %arg7: i64):
+    %2 = "spirv.UDotAccSat"(%arg6, %arg6, %arg7) : (vector<4xi16>, vector<4xi16>, i64) -> i64
+    "func.return"(%2) : (i64) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (vector<4xbf16>, vector<4xbf16>) -> bf16, sym_name = "dot_vector_4xbf16_bf16"}> ({
+  ^bb0(%arg4: vector<4xbf16>, %arg5: vector<4xbf16>):
+    %1 = "spirv.Dot"(%arg4, %arg4) : (vector<4xbf16>, vector<4xbf16>) -> bf16
+    "func.return"(%1) : (bf16) -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "emit_vertex"}> ({
+    "spirv.EmitVertex"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "end_primitive"}> ({
+    "spirv.EndPrimitive"() : () -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = (i32) -> (), sym_name = "emit_mesh_tasks"}> ({
+  ^bb0(%arg3: i32):
+  }) : () -> ()
+  "func.func"() <{function_type = (i32, i32) -> (), sym_name = "set_mesh_outputs"}> ({
+  ^bb0(%arg1: i32, %arg2: i32):
+    "spirv.EXT.SetMeshOutputs"(%arg1, %arg2) : (i32, i32) -> ()
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+  "func.func"() <{function_type = () -> (), sym_name = "constant_composite_replicate"}> ({
+    %0 = "spirv.EXT.ConstantCompositeReplicate"() <{value = 1 : i32}> : () -> vector<2xi32>
+    "spirv.Return"() : () -> ()
+  }) : () -> ()
+  "spirv.ARM.Graph"() <{function_type = (!spirv.arm.tensor<1x16x16x16xi8>) -> !spirv.arm.tensor<1x16x16x16xi8>, sym_name = "graph_arm"}> ({
+  ^bb0(%arg0: !spirv.arm.tensor<1x16x16x16xi8>):
+    "spirv.ARM.GraphOutputs"(%arg0) : (!spirv.arm.tensor<1x16x16x16xi8>) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"empty block: expect at least a terminator"#,
+        }
+        reject_verify spirv_rule_cover_5 {
+            input: r#""builtin.module"() ({
+  "spirv.module"() <{addressing_model = #spirv.addressing_model<Logical>, memory_model = #spirv.memory_model<GLSL450>, vce_triple = #spirv.vce<v1.0, [Shader, Linkage], []>}> ({
+    "spirv.SpecConstant"() <{default_value = 1 : i32, sym_name = "sc_i32_1"}> : () -> ()
+    "spirv.func"() <{function_control = #spirv.function_control<None>, function_type = () -> i32, sym_name = "use_composite"}> ({
+      %0 = "spirv.mlir.referenceof"() <{spec_const = @sc_i32_1}> : () -> i32
+      %1 = "spirv.Constant"() <{value = 0 : i32}> : () -> i32
+      "spirv.mlir.yield"(%5) : (i32) -> ()
+      %2 = "spirv.SpecConstantOperation"() ({
+        %5 = "spirv.ISub"(%0, %1) : (i32, i32) -> i32
+      }) : () -> i32
+      %3 = "spirv.SpecConstantOperation"() ({
+        %4 = "spirv.IMul"(%2, %2) : (i32, i32) -> i32
+        "spirv.mlir.yield"(%4) : (i32) -> ()
+      }) : () -> i32
+      "spirv.ReturnValue"(%3) : (i32) -> ()
+    }) : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'spirv.mlir.yield' op expects parent op 'spirv.SpecConstantOperation'"#,
+        }
     }
 }

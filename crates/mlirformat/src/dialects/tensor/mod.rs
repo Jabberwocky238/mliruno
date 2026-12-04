@@ -2450,5 +2450,40 @@ module {
 
 "#,
         }
+        reject_verify tensor_rule_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, tensor<*xf32>) -> index, sym_name = "extract_from_tensor.generate"}> ({
+  ^bb0(%arg0: index, %arg1: tensor<*xf32>):
+    %0 = "tensor.rank"(%arg1) : (tensor<*xf32>) -> index
+    %1 = "tensor.generate"(%0) ({
+    ^bb0(%arg2: index):
+      %3 = "tensor.dim"(%arg1, %arg2) : (tensor<*xf32>, index) -> index
+    }) : (index) -> tensor<?xindex>
+    %2 = "tensor.extract"(%1, %arg0) : (tensor<?xindex>, index) -> index
+    "func.return"(%2) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"block with no terminator, has %3 = "tensor.dim"(%arg1, %arg2) : (tensor<*xf32>, index) -> index"#,
+        }
+        reject_verify tensor_rule_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = (index, tensor<*xf32>) -> index, sym_name = "extract_from_tensor.generate"}> ({
+  ^bb0(%arg0: index, %arg1: tensor<*xf32>):
+    %0 = "tensor.rank"(%arg1) : (tensor<*xf32>) -> index
+    "tensor.yield"(%3) : (index) -> ()
+    %1 = "tensor.generate"(%0) ({
+    ^bb0(%arg2: index):
+      %3 = "tensor.dim"(%arg1, %arg2) : (tensor<*xf32>, index) -> index
+    }) : (index) -> tensor<?xindex>
+    %2 = "tensor.extract"(%1, %arg0) : (tensor<?xindex>, index) -> index
+    "func.return"(%2) : (index) -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'tensor.yield' op expects parent op to be one of 'tensor.generate, tensor.pad'"#,
+        }
     }
 }

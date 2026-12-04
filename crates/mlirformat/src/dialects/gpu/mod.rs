@@ -3244,5 +3244,176 @@ func.func @f(%dep: !gpu.async.token, %rows: index, %cols: index, %nnz: index, %i
 
 "#,
         }
+        reject_verify gpu_rule_cover_0 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "main"}> ({
+    %3 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %4 = "arith.constant"() <{value = 100 : i32}> : () -> i32
+    %5 = "arith.constant"() <{value = 3.144000e+02 : f32}> : () -> f32
+    "gpu.launch_func"(%3, %3, %3, %3, %3, %3, %4, %5) <{kernel = @kernels1::@printf_args, operandSegmentSizes = array<i32: 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 2, 0>}> : (index, index, index, index, index, index, i32, f32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "gpu.module"() <{sym_name = "kernels1"}> ({
+    "gpu.func"() <{function_type = (i32, f32) -> (), kernel}> ({
+    ^bb0(%arg0: i32, %arg1: f32):
+      %0 = "gpu.block_id"() <{dimension = #gpu<dim x>}> : () -> index
+      %1 = "gpu.block_id"() <{dimension = #gpu<dim y>}> : () -> index
+      %2 = "gpu.thread_id"() <{dimension = #gpu<dim x>}> : () -> index
+      "gpu.printf"(%arg0, %arg1, %2) <{format = "\0AHello, world : %d %f \0A Thread id: %d\0A"}> : (i32, f32, index) -> ()
+    }) {spirv.entry_point_abi = #spirv.entry_point_abi<>, sym_name = "printf_args"} : () -> ()
+  }) : () -> ()
+}) {gpu.container_module, spirv.target_env = #spirv.target_env<#spirv.vce<v1.0, [Addresses, Int8, Kernel], []>, #spirv.resource_limits<>>} : () -> ()
+
+"#,
+            error: r#"block with no terminator, has "gpu.printf"(%arg0, %arg1, %2) <{format = "\0AHello, world : %d %f \0A Thread id: %d\0A"}> : (i32, f32, index) -> ()"#,
+        }
+        reject_verify gpu_rule_cover_1 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "main"}> ({
+    %3 = "arith.constant"() <{value = 1 : index}> : () -> index
+    %4 = "arith.constant"() <{value = 100 : i32}> : () -> i32
+    %5 = "arith.constant"() <{value = 3.144000e+02 : f32}> : () -> f32
+    "gpu.launch_func"(%3, %3, %3, %3, %3, %3, %4, %5) <{kernel = @kernels1::@printf_args, operandSegmentSizes = array<i32: 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 2, 0>}> : (index, index, index, index, index, index, i32, f32) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+  "gpu.module"() <{sym_name = "kernels1"}> ({
+    "gpu.return"() : () -> ()
+    "gpu.func"() <{function_type = (i32, f32) -> (), kernel}> ({
+    ^bb0(%arg0: i32, %arg1: f32):
+      %0 = "gpu.block_id"() <{dimension = #gpu<dim x>}> : () -> index
+      %1 = "gpu.block_id"() <{dimension = #gpu<dim y>}> : () -> index
+      %2 = "gpu.thread_id"() <{dimension = #gpu<dim x>}> : () -> index
+      "gpu.printf"(%arg0, %arg1, %2) <{format = "\0AHello, world : %d %f \0A Thread id: %d\0A"}> : (i32, f32, index) -> ()
+    }) {spirv.entry_point_abi = #spirv.entry_point_abi<>, sym_name = "printf_args"} : () -> ()
+  }) : () -> ()
+}) {gpu.container_module, spirv.target_env = #spirv.target_env<#spirv.vce<v1.0, [Addresses, Int8, Kernel], []>, #spirv.resource_limits<>>} : () -> ()
+
+"#,
+            error: r#"'gpu.return' op expects parent op 'gpu.func'"#,
+        }
+        reject_verify gpu_rule_cover_2 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "main"}> ({
+    %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<16x16xf16>
+    %1 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<16x16xf32>
+    %2 = "arith.constant"() <{value = 1.000000e+00 : f16}> : () -> f16
+    %3 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %4 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %5 = "arith.constant"() <{value = 16 : index}> : () -> index
+    %6 = "arith.constant"() <{value = 32 : index}> : () -> index
+    %7 = "arith.constant"() <{value = 1 : index}> : () -> index
+    "scf.for"(%4, %5, %7) ({
+    ^bb0(%arg14: index):
+      "scf.for"(%4, %5, %7) ({
+      ^bb0(%arg15: index):
+        "memref.store"(%2, %0, %arg14, %arg15) : (f16, memref<16x16xf16>, index, index) -> ()
+        "scf.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+      "scf.yield"() : () -> ()
+    }) : (index, index, index) -> ()
+    "scf.for"(%4, %5, %7) ({
+    ^bb0(%arg12: index):
+      "scf.for"(%4, %5, %7) ({
+      ^bb0(%arg13: index):
+        "memref.store"(%3, %1, %arg12, %arg13) : (f32, memref<16x16xf32>, index, index) -> ()
+        "scf.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+      "scf.yield"() : () -> ()
+    }) : (index, index, index) -> ()
+    %8 = "gpu.wait"() : () -> !gpu.async.token
+    %9:2 = "gpu.alloc"(%8) <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (!gpu.async.token) -> (memref<16x16xf16>, !gpu.async.token)
+    %10:2 = "gpu.alloc"(%8) <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (!gpu.async.token) -> (memref<16x16xf32>, !gpu.async.token)
+    %11 = "gpu.memcpy"(%8, %9#0, %0) : (!gpu.async.token, memref<16x16xf16>, memref<16x16xf16>) -> !gpu.async.token
+    %12 = "gpu.memcpy"(%8, %10#0, %1) : (!gpu.async.token, memref<16x16xf32>, memref<16x16xf32>) -> !gpu.async.token
+    "gpu.launch"(%7, %7, %7, %6, %7, %7) <{operandSegmentSizes = array<i32: 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0>}> ({
+    ^bb0(%arg0: index, %arg1: index, %arg2: index, %arg3: index, %arg4: index, %arg5: index, %arg6: index, %arg7: index, %arg8: index, %arg9: index, %arg10: index, %arg11: index):
+      %15 = "gpu.subgroup_mma_load_matrix"(%9#0, %4, %4) <{leadDimension = 16 : index}> : (memref<16x16xf16>, index, index) -> !gpu.mma_matrix<16x16xf16, "AOp">
+      %16 = "gpu.subgroup_mma_load_matrix"(%9#0, %4, %4) <{leadDimension = 16 : index}> : (memref<16x16xf16>, index, index) -> !gpu.mma_matrix<16x16xf16, "BOp">
+      %17 = "gpu.subgroup_mma_load_matrix"(%10#0, %4, %4) <{leadDimension = 16 : index}> : (memref<16x16xf32>, index, index) -> !gpu.mma_matrix<16x16xf32, "COp">
+      %18 = "gpu.subgroup_mma_compute"(%15, %16, %17) : (!gpu.mma_matrix<16x16xf16, "AOp">, !gpu.mma_matrix<16x16xf16, "BOp">, !gpu.mma_matrix<16x16xf32, "COp">) -> !gpu.mma_matrix<16x16xf32, "COp">
+      "gpu.subgroup_mma_store_matrix"(%18, %10#0, %4, %4) <{leadDimension = 16 : index}> : (!gpu.mma_matrix<16x16xf32, "COp">, memref<16x16xf32>, index, index) -> ()
+      "gpu.printf"() <{format = "Success\0A"}> : () -> ()
+    }) : (index, index, index, index, index, index) -> ()
+    %13 = "gpu.dealloc"(%8, %9#0) : (!gpu.async.token, memref<16x16xf16>) -> !gpu.async.token
+    %14 = "gpu.dealloc"(%8, %10#0) : (!gpu.async.token, memref<16x16xf32>) -> !gpu.async.token
+    "gpu.wait"(%8) : (!gpu.async.token) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"block with no terminator, has "gpu.printf"() <{format = "Success\0A"}> : () -> ()"#,
+        }
+        reject_verify gpu_rule_cover_3 {
+            input: r#""builtin.module"() ({
+  "func.func"() <{function_type = () -> (), sym_name = "main"}> ({
+    %0 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<16x16xf16>
+    %1 = "memref.alloc"() <{operandSegmentSizes = array<i32: 0, 0>}> : () -> memref<16x16xf32>
+    %2 = "arith.constant"() <{value = 1.000000e+00 : f16}> : () -> f16
+    %3 = "arith.constant"() <{value = 0.000000e+00 : f32}> : () -> f32
+    %4 = "arith.constant"() <{value = 0 : index}> : () -> index
+    %5 = "arith.constant"() <{value = 16 : index}> : () -> index
+    %6 = "arith.constant"() <{value = 32 : index}> : () -> index
+    %7 = "arith.constant"() <{value = 1 : index}> : () -> index
+    "scf.for"(%4, %5, %7) ({
+    ^bb0(%arg14: index):
+      "scf.for"(%4, %5, %7) ({
+      ^bb0(%arg15: index):
+        "memref.store"(%2, %0, %arg14, %arg15) : (f16, memref<16x16xf16>, index, index) -> ()
+        "scf.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+      "scf.yield"() : () -> ()
+    }) : (index, index, index) -> ()
+    "scf.for"(%4, %5, %7) ({
+    ^bb0(%arg12: index):
+      "scf.for"(%4, %5, %7) ({
+      ^bb0(%arg13: index):
+        "memref.store"(%3, %1, %arg12, %arg13) : (f32, memref<16x16xf32>, index, index) -> ()
+        "scf.yield"() : () -> ()
+      }) : (index, index, index) -> ()
+      "scf.yield"() : () -> ()
+    }) : (index, index, index) -> ()
+    %8 = "gpu.wait"() : () -> !gpu.async.token
+    %9:2 = "gpu.alloc"(%8) <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (!gpu.async.token) -> (memref<16x16xf16>, !gpu.async.token)
+    %10:2 = "gpu.alloc"(%8) <{operandSegmentSizes = array<i32: 1, 0, 0>}> : (!gpu.async.token) -> (memref<16x16xf32>, !gpu.async.token)
+    %11 = "gpu.memcpy"(%8, %9#0, %0) : (!gpu.async.token, memref<16x16xf16>, memref<16x16xf16>) -> !gpu.async.token
+    %12 = "gpu.memcpy"(%8, %10#0, %1) : (!gpu.async.token, memref<16x16xf32>, memref<16x16xf32>) -> !gpu.async.token
+    "gpu.terminator"() : () -> ()
+    "gpu.launch"(%7, %7, %7, %6, %7, %7) <{operandSegmentSizes = array<i32: 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0>}> ({
+    ^bb0(%arg0: index, %arg1: index, %arg2: index, %arg3: index, %arg4: index, %arg5: index, %arg6: index, %arg7: index, %arg8: index, %arg9: index, %arg10: index, %arg11: index):
+      %15 = "gpu.subgroup_mma_load_matrix"(%9#0, %4, %4) <{leadDimension = 16 : index}> : (memref<16x16xf16>, index, index) -> !gpu.mma_matrix<16x16xf16, "AOp">
+      %16 = "gpu.subgroup_mma_load_matrix"(%9#0, %4, %4) <{leadDimension = 16 : index}> : (memref<16x16xf16>, index, index) -> !gpu.mma_matrix<16x16xf16, "BOp">
+      %17 = "gpu.subgroup_mma_load_matrix"(%10#0, %4, %4) <{leadDimension = 16 : index}> : (memref<16x16xf32>, index, index) -> !gpu.mma_matrix<16x16xf32, "COp">
+      %18 = "gpu.subgroup_mma_compute"(%15, %16, %17) : (!gpu.mma_matrix<16x16xf16, "AOp">, !gpu.mma_matrix<16x16xf16, "BOp">, !gpu.mma_matrix<16x16xf32, "COp">) -> !gpu.mma_matrix<16x16xf32, "COp">
+      "gpu.subgroup_mma_store_matrix"(%18, %10#0, %4, %4) <{leadDimension = 16 : index}> : (!gpu.mma_matrix<16x16xf32, "COp">, memref<16x16xf32>, index, index) -> ()
+      "gpu.printf"() <{format = "Success\0A"}> : () -> ()
+    }) : (index, index, index, index, index, index) -> ()
+    %13 = "gpu.dealloc"(%8, %9#0) : (!gpu.async.token, memref<16x16xf16>) -> !gpu.async.token
+    %14 = "gpu.dealloc"(%8, %10#0) : (!gpu.async.token, memref<16x16xf32>) -> !gpu.async.token
+    "gpu.wait"(%8) : (!gpu.async.token) -> ()
+    "func.return"() : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"'gpu.terminator' op expects parent op 'gpu.launch'"#,
+        }
+        reject_verify gpu_rule_cover_4 {
+            input: r#""builtin.module"() ({
+  "gpu.module"() <{sym_name = "test_module"}> ({
+    "gpu.func"() <{function_type = () -> ()}> ({
+      %0 = "arith.constant"() <{value = 1 : i32}> : () -> i32
+      %1 = "gpu.all_reduce"(%0) <{uniform}> ({
+      ^bb0(%arg0: i32, %arg1: i32):
+        %2 = "arith.xori"(%arg0, %arg1) : (i32, i32) -> i32
+      }) : (i32) -> i32
+      "gpu.return"() : () -> ()
+    }) {sym_name = "gpu_all_reduce_region"} : () -> ()
+  }) : () -> ()
+}) : () -> ()
+
+"#,
+            error: r#"block with no terminator, has %1 = "arith.xori"(%arg0, %arg1) : (i32, i32) -> i32"#,
+        }
     }
 }
